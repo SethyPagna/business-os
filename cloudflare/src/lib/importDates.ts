@@ -7,13 +7,25 @@ import { quantityCellText } from './importQuantities'
 // The received date of a products file or a stock sheet is not read here: its header names the order (lib/batchCode.ts readBatchDateCell).
 
 export const IMPORT_DATE_COLUMNS: readonly string[] = ['sale_date', 'expiry_date', 'discount_starts_at', 'discount_ends_at']
+/** The day a contact was added, under every name the template ever had: the first filled one counts. */
+export const CONTACT_DATE_COLUMNS: readonly string[] = ['created_date', 'created_at', 'created', 'join_date', 'date_joined']
 /** The one date of an inventory file is in "date", a header that names no order. */
-export const importDateColumns = (type: string | null | undefined): readonly string[] => (type === 'inventory' ? ['date', 'received_date'] : IMPORT_DATE_COLUMNS)
+export const importDateColumns = (type: string | null | undefined): readonly string[] => (
+  type === 'inventory' ? ['date', 'received_date'] : ['customers', 'suppliers', 'delivery_contacts'].includes(String(type)) ? CONTACT_DATE_COLUMNS : IMPORT_DATE_COLUMNS)
 export type DateOrderEvidence = { dayFirst?: boolean; monthFirst?: boolean }
 export type ImportDate =
   | { kind: 'blank' }
   | { kind: 'date'; date: string; time: string }
   | { kind: 'refused'; code: 'import_date_unreadable' | 'import_date_unclear'; message: string; params: Record<string, string> }
+export type DateRefusal = Extract<ImportDate, { kind: 'refused' }>
+
+export function unreadableDate(value: unknown): DateRefusal {
+  const shown = quantityCellText(value).slice(0, 40)
+  return {
+    kind: 'refused', code: 'import_date_unreadable', params: { value: shown },
+    message: `The date "${shown}" cannot be read. Write it as year-month-day, for example 2027-01-31.`,
+  }
+}
 
 const TIME = String.raw`((?:[ T]\d{1,2}:\d{2}.*)?)$`
 const ISO = new RegExp(String.raw`^(\d{4}-\d{1,2}-\d{1,2})` + TIME)
@@ -55,11 +67,24 @@ export function readImportDate(value: unknown, evidence: DateOrderEvidence = {})
     }
   }
   const date = iso ? normalizeToIsoDate(iso[1], 'day-first') : dayFirst && monthFirst ? (evidence.monthFirst ? monthFirst : dayFirst) : dayFirst || monthFirst
-  if (date) return { kind: 'date', date, time: iso ? iso[2] : short!.time }
-  return {
-    kind: 'refused', code: 'import_date_unreadable', params: { value: shown },
-    message: `"${shown}" is not a date. Write it as year-month-day, for example 2027-01-31.`,
+  return date ? { kind: 'date', date, time: iso ? iso[2] : short!.time } : unreadableDate(value)
+}
+
+/** The warning on the row of a saved contact: it keeps the day it was added, whatever the file says. */
+export const CONTACT_DATE_NOT_USED = 'contact_date_not_used'
+/** The moment a contact was added. A time without a zone is UTC, as this app's own export writes it. */
+export function readContactDate(row: Record<string, unknown>): { at: string | null; refused: DateRefusal | null } {
+  let at: string | null = null
+  for (const column of CONTACT_DATE_COLUMNS) {
+    const cell = readImportDate(row[column])
+    if (cell.kind === 'blank') continue
+    if (cell.kind === 'refused') return { at: null, refused: cell }
+    const clock = cell.time.replace(/^[ T]/, '').replace(/^(\d):/, '0$1:').trim()
+    const moment = new Date(`${cell.date}T${clock || '00:00'}${/(?:Z|[+-]\d{2}:\d{2})$/i.test(clock) ? '' : 'Z'}`)
+    if (Number.isNaN(moment.getTime())) return { at: null, refused: unreadableDate(row[column]) }
+    at ??= moment.toISOString()
   }
+  return { at, refused: null }
 }
 
 /** Dates whose order is clear are year-month-day from here on; every other cell stays as typed and is judged with its row. */

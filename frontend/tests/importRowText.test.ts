@@ -111,7 +111,16 @@ const since = { product: 'Night Cream', branch: 'LC Store', count: '3', date: '2
 assert.equal(importRowMessageText(fill(en.dated_count_sold_since, since), translate), fill(km.dated_count_sold_since, since))
 // The date reader's two refusals say in the pack's English what the Worker says (cloudflare/src/lib/importDates.ts).
 const dates = fs.readFileSync(new URL('../../cloudflare/src/lib/importDates.ts', import.meta.url), 'utf8')
-for (const part of ['Write it as year-month-day, for example 2027-01-31.', ' is not a date. ']) assert.ok(dates.includes(part) && en.import_date_unreadable.includes(part), part)
+for (const part of ['The date "', '" cannot be read. Write it as year-month-day, for example 2027-01-31.']) assert.ok(dates.includes(part) && en.import_date_unreadable.includes(part), part)
+// A saved contact keeps the day it was added: the file's date is named, on the row and in the review table alike.
+assert.ok(engine.includes('" cannot be read and is not used. A saved contact keeps the day it was added.') && en.contact_date_not_used.endsWith('" cannot be read and is not used. A saved contact keeps the day it was added.'))
+for (const row of [{ code: 'contact_date_not_used', params: { value: 'soon' }, message: 'x' }, { message: null, warnings: [{ kind: 'other', code: 'contact_date_not_used', params: { value: 'soon' }, message: 'x' }] }]) {
+  assert.equal(importRowDetailText(row, translate), fill(km.contact_date_not_used, { value: 'soon' }))
+}
+for (const [code, key] of [['import_name_missing', 'name_required'], ['masked_phone_input', 'masked_phone_input']]) {
+  assert.ok(engine.includes(`code: '${code}'`), code)
+  assert.equal(importRowDetailText({ code, params: null, message: 'x' }, translate), km[key])
+}
 assert.ok(dates.includes('Write it as year-month-day.') && en.import_date_unclear.endsWith('Write it as year-month-day.'))
 assert.equal(importRowDetailText({ code: 'import_date_unclear', params: { value: '03/04/2026', first: '2026-04-03', second: '2026-03-04' }, message: 'x' }, translate),
   fill(km.import_date_unclear, { value: '03/04/2026', first: '2026-04-03', second: '2026-03-04' }))

@@ -15,7 +15,7 @@ import { IMPORT_SAME_FILE_POLICY_KEYS, lastUseOfFile, importFileHash, noNewerImp
 import { stockSheetLinesRaisingPrice, runImportAnalyze, runImportApply, buildErrorsCsv, contactValuesToEmpty, loadAndClassify, judgeChosenRows, resetMaterializeState, productImportChangesImages, productImportChangesSupplier, productImportChangesPrice, productImportChangesStock, isStockAdjustImportType, PRODUCT_IMPORT_STOCK_REFUSAL, summarizeImportWarnings, countRowsWithWarningKinds, runD1BatchInChunks, importBranchRedirectGate, missingDestructiveImportPermission, isImportApplyAuthorizationError, IMPORT_FILE_SKIPPED_ERROR_CODE, SERIOUS_IMPORT_WARNING_KINDS, IMPORT_WARNING_LABELS, type ImportBranchRedirectGate, type ImportRowResult, type RowAction } from '../lib/importEngine'
 import { IMPORT_BRANCH_REDIRECT_POLICY_KEY } from '../lib/importBranchAuthority'
 import { writeAgainOf } from '../lib/importRowsWritten'
-import { IMPORT_READ_AGAIN, IMPORT_ROWS_AGAIN, importAnalysisIsOld, importsOfKnownRows, planImport, planImportStock, stockToZeroRefusal } from '../lib/importStockPlan'
+import { contactDatesNotUsed, IMPORT_READ_AGAIN, IMPORT_ROWS_AGAIN, importAnalysisIsOld, importsOfKnownRows, planImport, planImportStock, refusedContactRows, stockToZeroRefusal, type ToldRows } from '../lib/importStockPlan'
 import { branchRedirectTarget } from '../lib/branchEffect'
 import { readCentralDirectory, extractZipEntry, ZipFormatError, type ZipEntry } from '../lib/zipReader'
 import { MAX_IMAGES_PER_PRODUCT, buildImageDisplayName } from '../lib/importImageMatch'
@@ -26,7 +26,7 @@ import { importJobFullDeleteStatements, importJobStagingDeleteStatements } from 
 import { importSourceUnavailableForRetry, purgeImportIncomingFiles, IMPORT_FILE_PURGED_STATUS } from '../lib/importIncomingFiles'
 import { canSeeFullPhones } from '../lib/phoneAccess'
 import { maskQuotedPhones } from '../lib/phoneMask'
-import { buildImportReviewOrder, buildImportReviewWhere, buildUnresolvedContactReviewWhere, buildUnresolvedProductReviewWhere } from '../lib/importReviewQuery'
+import { buildImportReviewOrder, buildImportReviewWhere, buildUnresolvedContactReviewWhere, buildUnresolvedProductReviewWhere, CONTACT_REVIEW_WARNING_KINDS } from '../lib/importReviewQuery'
 import type { Env } from '../index'
 import { actorSnapshot } from '../lib/actorSnapshot'
 import { getPlanLimits, resolvePlanTier } from '../lib/planTier'
@@ -679,7 +679,12 @@ app.get('/:id/review', async (c) => {
   const contactJob = ['customers', 'suppliers', 'delivery_contacts'].includes(String(job.type || ''))
   let unresolvedContactConflicts = 0
   let emptied: (Awaited<ReturnType<typeof contactValuesToEmpty>> & { answer?: string | null }) | null = null
+  let refused: ToldRows | null = null
+  let unusedDates: ToldRows | null = null
   if (contactJob) {
+    const summary = safeJsonParse<Record<string, unknown>>(job.summary_json as string, {})
+    if (Number(summary.errored) > 0) refused = await refusedContactRows(db, id, CONTACT_REVIEW_WARNING_KINDS)
+    if (Number(summary.unused_dates) > 0) unusedDates = await contactDatesNotUsed(db, id)
     emptied = await valuesToEmpty(db, job, decisionsByRowNumber)
     const { answer = null, list } = policyForDecisions.empty_cells ?? {}
     if (emptied) emptied.answer = answer === 'keep' || list === emptied.list ? answer : null
@@ -712,7 +717,8 @@ app.get('/:id/review', async (c) => {
   // doesn't have to re-derive this client-side from raw per-row messages.
   const warningSummary = summarizeImportWarnings(pageResults)
 
-  return c.json({ success: true, rows: pageResultsWithDecisions, page, pageSize, total, counts, warned: warnedRow?.n || 0, warningSummary, unresolvedContactConflicts, unresolvedProductConflicts, ...(emptied ? { emptied } : {}) })
+  return c.json({ success: true, rows: pageResultsWithDecisions, page, pageSize, total, counts, warned: warnedRow?.n || 0, warningSummary, unresolvedContactConflicts, unresolvedProductConflicts,
+    ...(emptied ? { emptied } : {}), ...(refused?.count ? { refused } : {}), ...(unusedDates?.count ? { unusedDates } : {}) })
 })
 
 // GET /:id/stock-plan -- the step before applying: stock from and to, the products a count sets to 0, each product field from

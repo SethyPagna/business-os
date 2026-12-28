@@ -87,7 +87,7 @@ import {
   type ParsedCsvRow,
 } from './importCsv'
 import { exportedStockCell, isStoredAmountAsShown, parseImportCost, importCostSource, parseImportNumericValue, normalizeImportMoney, normalizeImportSellingPrice } from './importNumbers'
-import { addRowDateEvidence, dateCellAsTyped, importDateColumns, readImportDate, rowHasShortDate, settleDateRow, type DateOrderEvidence, type ImportDate } from './importDates'
+import { addRowDateEvidence, CONTACT_DATE_NOT_USED, dateCellAsTyped, importDateColumns, readContactDate, readImportDate, rowHasShortDate, settleDateRow, unreadableDate, type DateOrderEvidence, type DateRefusal } from './importDates'
 import { addRowQuantityEvidence, importQuantityRefusal, quantityCellText, readImportQuantity, rowHasGroupedQuantity, settleQuantityRow, type QuantityEvidenceByColumn } from './importQuantities'
 import { createMembershipNumberAllocator, membershipGlob } from './membershipNumber'
 import {
@@ -2267,7 +2267,7 @@ export async function classifyProducts(
     // An empty number cell says nothing (null); one that is not a number refuses the row instead of becoming 0.
     // `field` is the product field the column states (its first name), for the mode that writes chosen fields only.
     const unreadableCells: Array<{ field: string; column: string; value: string; flag?: true }> = []
-    const unreadableDates: Array<{ column: typeof PRODUCT_DATE_COLUMNS[number]; refusal: Extract<ImportDate, { kind: 'refused' }> }> = []
+    const unreadableDates: Array<{ column: typeof PRODUCT_DATE_COLUMNS[number]; refusal: DateRefusal }> = []
     const filledCell = (columns: readonly string[]) => columns.find((column) => !isBlankCell(row[column]))
     const refuseCell = (field: string, column: string, flag?: true): null => {
       unreadableCells.push({ field, column, value: quantityCellText(row[column]).slice(0, 40), ...(flag ? { flag } : {}) })
@@ -2292,7 +2292,7 @@ export async function classifyProducts(
     }
     const stockCell = readImportQuantity(row[filledCell(['stock_quantity', 'quantity']) ?? 'stock_quantity'])
     if (!name) {
-      results.push({ rowNumber: row._rowNumber, action: 'error', identifier: sku || barcode || null, existingId: null, message: 'Missing required field: name', changes: {}, data: row })
+      results.push({ rowNumber: row._rowNumber, action: 'error', code: 'import_name_missing', identifier: sku || barcode || null, existingId: null, message: 'Missing required field: name', changes: {}, data: row })
       continue
     }
     if (dateWindowReversed(str(row.discount_starts_at), str(row.discount_ends_at))) {
@@ -2458,17 +2458,9 @@ export async function classifyProducts(
     // display string put "08/24/2026" verbatim into 6,031 production lots
     // (Aug-28 catalog import), where date() returns NULL and ordering is
     // lexicographic garbage. Migration 0077 repairs the stored rows; this
-    // keeps new ones ISO. An unreadable non-blank cell falls back to today
-    // WITH a visible warning below, never silently.
-    const { raw: rawReceivedDate, order: receivedDateOrder, header: receivedDateHeader } = readBatchDateCell(row as Record<string, unknown>)
-    // ONE read of the cell, whose result the unreadable-date warning below
-    // is derived from. It used to be read TWICE -- here with the header's
-    // own order and again in the warning guard with normalizeToIsoDate's
-    // bare (month-first) default -- so every readable day-first cell whose
-    // day was > 12 (25/12/2026 under the template's own batch(dd/mm/yyyy)
-    // header) was stored correctly AND reported "unreadable, received as
-    // today". Both halves of that message were false. A single parse cannot
-    // disagree with itself.
+    // keeps new ones ISO. Only an empty cell is today: one that cannot be read
+    // refuses the row (wrongDay below).
+    const { raw: rawReceivedDate, order: receivedDateOrder } = readBatchDateCell(row as Record<string, unknown>)
     const parsedReceivedDate = normalizeToIsoDate(rawReceivedDate, receivedDateOrder)
     data.received_date = parsedReceivedDate || todayIso()
     data.__receivedDateGiven = parsedReceivedDate ? 1 : 0
@@ -2487,14 +2479,6 @@ export async function classifyProducts(
     data.lot_code = dateToBatchCode(data.received_date as string)
     data.expiry_alert_days = numberCell('expiry_alert_days') ?? 30
     const rowWarnings: ImportRowWarning[] = []
-    if (rawReceivedDate && !parsedReceivedDate) {
-      // Name the header AND the order it dictates: "not a readable date" on
-      // its own leaves the operator guessing which way round their own
-      // column is read, and a fixed "mm/dd/yyyy" was a lie under the
-      // day-first header the template ships.
-      const expected = receivedDateOrder === 'day-first' ? 'dd/mm/yyyy' : 'mm/dd/yyyy'
-      rowWarnings.push({ kind: 'unreadable_batch_date', message: `Received date "${rawReceivedDate}" is not a readable date for the ${receivedDateHeader} column, which is read ${expected}; the stock was received as today instead.` })
-    }
     // Only set image_path when this row actually resolved one, and only
     // then if the row didn't explicitly ask to keep whatever the existing
     // product already has (image_conflict_mode='keep_existing') -- see
@@ -2794,7 +2778,10 @@ export async function classifyProducts(
       continue
     }
     const unreadable = unreadableCells.find((cell) => columnCounts(cell.field))
+    // Goods are never taken in as today because their date cannot be read. A row without goods goes on, and the date is named as not used.
+    const wrongDay = rawReceivedDate && !parsedReceivedDate ? unreadableDate(rawReceivedDate) : null
     const wrongDate = unreadableDates.find(({ column }) => columnCounts(column) && !repeatedDates.includes(column))?.refusal
+      ?? (rowWritesStock && (!match || Number(data.stock_quantity) > 0) ? wrongDay : null)
     const cellRefusal = stockCell.kind === 'refused' && rowWritesStock
       ? importQuantityRefusal(stockCell)
       : unreadable ? importCellRefusal(unreadable) : wrongDate ? { code: wrongDate.code, message: wrongDate.message, params: wrongDate.params } : null
@@ -2883,6 +2870,7 @@ export async function classifyProducts(
     // merge_stock writes no details. A person who chose it for the row knows; otherwise the row's details are named as not used.
     const unused = match && requestedRowMode !== 'merge_stock'
       ? typedValuesNotUsed(row, typed, plannedMode === 'merge_stock' ? (match as unknown as Record<string, unknown>) : data, { columnCounts, stockHasNoBranch: rowWritesStock && data.__stockGiven === 1 && !data.branch_id_explicit }) : []
+    if (match && wrongDay) unused.push({ field: 'received_date', kept: null, given: wrongDay.params.value })
 
     results.push({
       rowNumber: row._rowNumber,
@@ -3111,7 +3099,7 @@ export async function classifyContacts(
     const name = str(row.name)
     // A file exported while the number was hidden (012 *** 678) must not overwrite the real one.
     if (rowHasMaskedPhone(row)) {
-      results.push({ rowNumber: row._rowNumber, action: 'error', identifier: name || null, existingId: null, message: MASKED_PHONE_MESSAGE, changes: {}, data: row })
+      results.push({ rowNumber: row._rowNumber, action: 'error', code: 'masked_phone_input', identifier: name || null, existingId: null, message: MASKED_PHONE_MESSAGE, changes: {}, data: row })
       continue
     }
     const contactState = buildImportedContactState(row, contactMode)
@@ -3120,7 +3108,7 @@ export async function classifyContacts(
     const phoneKey = canonicalizePhone(phone)
     const phoneKeys = collectContactPhones({ phone, address }, contactMode)
     if (!name) {
-      results.push({ rowNumber: row._rowNumber, action: 'error', identifier: phone || null, existingId: null, message: 'Missing required field: name', changes: {}, data: row })
+      results.push({ rowNumber: row._rowNumber, action: 'error', code: 'import_name_missing', identifier: phone || null, existingId: null, message: 'Missing required field: name', changes: {}, data: row })
       continue
     }
     // Membership identifies an existing customer. A phone may identify the
@@ -3188,29 +3176,14 @@ export async function classifyContacts(
       address,
       notes: str(row.notes) || null,
     }
-    // Historical join/creation date -- see the Created/created_date/
-    // created_at CSV column this reads from and the generic contacts
-    // INSERT in runImportApply for why this only matters on a genuinely
-    // new row (a matched/merged contact's existing created_at is never
-    // touched by import). `created_date` is the column every contact
-    // template now ships (plain-English header for CSVs coming from other
-    // systems); `created_at`/`created`/`join_date`/`date_joined` stay
-    // accepted too so existing hand-built CSVs aren't broken by the
-    // rename. Same inline parse-and-validate pattern classifySales already
-    // uses for its own `sale_date` column -- an unparseable/blank cell
-    // just leaves this null, which falls back to "now" at write time
-    // exactly like before this column existed, rather than failing the
-    // row. Applies uniformly to customers/suppliers/delivery_contacts --
-    // previously this was customers-only, silently dropping a supplier's
-    // or delivery contact's own imported creation date even though the
-    // generic INSERT already knew how to honor `d.created_at` for all
-    // three tables.
-    data.created_at = (() => {
-      const raw = str(row.created_date) || str(row.created_at) || str(row.created) || str(row.join_date) || str(row.date_joined)
-      if (!raw) return null
-      const parsed = new Date(raw)
-      return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString()
-    })()
+    // The day the contact was added: an empty cell is now. Only a new contact takes it, a saved one keeps its own, so a date
+    // that cannot be read refuses the first and is named as not used for the second.
+    const added = readContactDate(row)
+    data.created_at = added.at
+    const dateNotUsed: ImportRowWarning[] = added.refused ? [{
+      kind: 'other', code: CONTACT_DATE_NOT_USED, params: { value: added.refused.params.value },
+      message: `The date "${added.refused.params.value}" cannot be read and is not used. A saved contact keeps the day it was added.`,
+    }] : []
     if (table === 'customers') {
       data.email = contactState.primary.email || str(row.email) || null
       data.phone_normalized = phoneKey
@@ -3378,7 +3351,7 @@ export async function classifyContacts(
           identifier: phone || name,
           existingId: match.id,
           message: dupWarning.message,
-          warnings: [dupWarning],
+          warnings: [dupWarning, ...dateNotUsed],
           changes: {},
           data,
         })
@@ -3391,11 +3364,16 @@ export async function classifyContacts(
         identifier: phone || name,
         existingId: match.id,
         message: matchWarnings[0]?.message || null,
-        warnings: matchWarnings,
+        warnings: [...matchWarnings, ...dateNotUsed],
         changes: diffFields(match as unknown as Record<string, unknown>, merged),
         data: merged,
         expectedUpdatedAt: str(match.updated_at) || null,
       })
+      continue
+    }
+    if (added.refused) {
+      const { code, message, params } = added.refused
+      results.push({ rowNumber: row._rowNumber, action: 'error', code, message, params, identifier: phone || name, existingId: null, changes: {}, data })
       continue
     }
     // No DB match, but does this name collide with an earlier new row
@@ -4220,8 +4198,7 @@ export async function classifyInventory(db: D1Compat, rows: ParsedCsvRow[], inve
       if (dateCell.kind === 'date') movementDate = dateCell.time ? parseSalesImportDateTime(`${dateCell.date}${dateCell.time}`) : `${dateCell.date}T00:00:00.000Z`
     } catch { /* refused below: a day with an impossible time */ }
     if (dateCell.kind !== 'blank' && !movementDate) {
-      const shown = str(typedDate).slice(0, 40)
-      const refusal = dateCell.kind === 'refused' ? dateCell : { code: 'import_date_unreadable', params: { value: shown }, message: `"${shown}" is not a date. Write it as year-month-day, for example 2027-01-31.` }
+      const refusal = dateCell.kind === 'refused' ? dateCell : unreadableDate(typedDate)
       results.push({ rowNumber: row._rowNumber, action: 'error', code: refusal.code, params: refusal.params, identifier: str(row.sku) || str(row.barcode) || str(row.name) || null, existingId: Number(product.id) || null, message: refusal.message, changes: {}, data: row })
       continue
     }
@@ -4836,7 +4813,7 @@ export async function classifySales(db: D1Compat, rows: ParsedCsvRow[], branchOp
     // shares it, see the `null` case above) intentionally resolves to no
     // match rather than guessing -- same as leaving it unmatched today.
     if (rowHasMaskedPhone(first)) {
-      results.push({ rowNumber: first._rowNumber, action: 'error', identifier, existingId: null, message: MASKED_PHONE_MESSAGE, changes: {}, data: first })
+      results.push({ rowNumber: first._rowNumber, action: 'error', code: 'masked_phone_input', identifier, existingId: null, message: MASKED_PHONE_MESSAGE, changes: {}, data: first })
       continue
     }
     const rowCustomerPhoneRaw = str(first.customer_phone).trim()
@@ -6191,11 +6168,16 @@ export async function runImportAnalyze(env: Env, jobId: string, queueLatencyMs?:
       duplicateHeaderKeys: materializeState.duplicateHeaderKeys || [],
     }
 
-    const emptied = ['customers', 'suppliers', 'delivery_contacts'].includes(meta.type) ? await contactValuesToEmpty(db, jobId, {}) : null
+    const isContactFile = ['customers', 'suppliers', 'delivery_contacts'].includes(meta.type)
+    const emptied = isContactFile ? await contactValuesToEmpty(db, jobId, {}) : null
+    const unusedDates = isContactFile
+      ? await db.staging.prepare(`SELECT COUNT(*) AS n FROM import_job_rows WHERE job_id = @id AND phase = 'analyze' AND action != 'error' AND instr(result_json, '"${CONTACT_DATE_NOT_USED}"')`).get<{ n: number }>({ id: jobId })
+      : null
 
     const summary = {
       created: byAction.create, updated: byAction.update, skipped: byAction.skip, errored: byAction.error, warned, total,
       ...(emptied ? { emptied_values: emptied.values } : {}),
+      ...(unusedDates?.n ? { unused_dates: unusedDates.n } : {}),
       analyzed_rows: total,
       // Which reading of a file these rows come from (lib/importStockPlan.ts importAnalysisIsOld).
       analysis_rules: 2,

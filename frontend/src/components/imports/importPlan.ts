@@ -10,6 +10,7 @@ export interface StockChangeSummary {
 /** `redacted`: a field this person may not see (supplier, costs). Only its name arrives, no count and no values. */
 export interface ImportFieldChange { field: string; count?: number; examples?: Array<{ name: string; from: unknown; to: unknown }>; redacted?: boolean }
 export interface RefusedRow { rowNumber: number; identifier?: string | null; code?: string | null; params?: Record<string, unknown> | null; message?: string | null }
+export interface RefusedRows { count: number; rows: RefusedRow[] }
 export interface ImportPlan extends StockChangeSummary {
   created?: number
   /** The import that already applied this same file with the same action: applying it again moves the stock again. */
@@ -23,7 +24,9 @@ export interface ImportPlan extends StockChangeSummary {
   /** A stock sheet only: products booked as a sale and for how much, and products whose stock is corrected downward. */
   sold?: { count: number; usd: number }
   lowered?: { count: number }
-  refused?: { count: number; rows: RefusedRow[] }
+  refused?: RefusedRows
+  /** Rows that bring goods and leave the received date empty. */
+  receivedToday?: { count: number }
   fields?: ImportFieldChange[]
   /** Values in the file that stay unwritten: `from` is what the product keeps, `to` what the file says. */
   unused?: ImportFieldChange[]
@@ -94,6 +97,7 @@ const FIELD_LABELS: Record<string, readonly [string, string]> = {
   image_path: ['image', 'Image'],
   // Only among the values that are not used: a known product's stock is written in the branch the row names.
   stock_quantity: ['import_unused_stock', 'Stock, no branch named'],
+  received_date: ['import_unused_received', 'Received date, no stock in the row'],
 }
 
 export function importFieldLabel(field: string, translate: Translate): string {
