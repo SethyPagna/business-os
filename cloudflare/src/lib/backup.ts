@@ -955,14 +955,14 @@ const BACKUP_COPY_QUIET_MS = 15 * 60 * 1000
  * The full backup a reset must have before it deletes anything, pictures included. `ready` false: change nothing and ask
  * again. A set still copying is waited for; a new one then finds its pictures already copied, and holds today's rows.
  */
-export async function createBackupForReset(env: Env): Promise<{ ready: boolean; copied: number; total: number }> {
+export async function createBackupForReset(env: Env): Promise<{ ready: boolean; copied: number; total: number; key?: string }> {
   const copying = (await listCloudflareBackups(env)).find((item) => item.status === 'copying' && item.scope !== 'section')
   const state = copying ? await getCloudflareBackupState(env, copying.name.replace(/\.json$/, '')) : null
   if (state && Date.now() - Date.parse(state.updatedAt) < BACKUP_COPY_QUIET_MS) {
     return { ready: false, copied: state.copiedKeys.length, total: state.assets.length }
   }
   const backup = await createCloudflareBackup(env, 'manual')
-  return { ready: backup.status === 'finalized', copied: backup.summary.assetsBackedUp, total: backup.summary.assetCount }
+  return { ready: backup.status === 'finalized', copied: backup.summary.assetsBackedUp, total: backup.summary.assetCount, key: backup.key }
 }
 
 /**
@@ -2212,17 +2212,7 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
   // pre-destructive table/dependency/migration decision uses this live graph.
   const liveSchema = await discoverRestoreSchema(env)
   const presentTables = [...documentTables].filter(table => (BACKUP_TABLES as readonly string[]).includes(table) && liveSchema.tables.has(table))
-  if (presentTables.includes('products') || presentTables.includes('audit_logs')) {
-    const predicates = [
-      liveSchema.hasCostReview ? 'EXISTS(SELECT 1 FROM products WHERE cost_review_key IS NOT NULL)' : '',
-      liveSchema.tables.has('audit_logs') ? `EXISTS(SELECT 1 FROM audit_logs WHERE action='cost_override' AND entity='product'
-        AND json_extract(CASE WHEN json_valid(details) THEN details ELSE '{}' END,'$.cost_review.version')=1)` : '',
-    ].filter(Boolean)
-    if (predicates.length) {
-      const blocked = await env.DB.prepare(`SELECT ${predicates.join(' OR ')} AS blocked`).first<{ blocked: number }>()
-      if (blocked?.blocked) throw new Error(MERGE_COST_RESTORE_UNSUPPORTED)
-    }
-  }
+  if (await liveMergeCostReview(env, liveSchema, presentTables)) throw new Error(MERGE_COST_RESTORE_UNSUPPORTED)
 
   // Schema guard (Part-77): the insert below writes only the intersection of
   // the backup's columns and the live table's columns, so restoring a backup
@@ -2468,6 +2458,33 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
     // Includes callback/SQL/parser failures; never mask the original failure.
     // The route retains maintenance on failure. No source objects are deleted.
     await restoreSource.body.cancel().catch(() => {})
+  }
+}
+
+/** A restore is refused while the live data holds the cost review of a product merge (MERGE_COST_RESTORE_UNSUPPORTED). */
+async function liveMergeCostReview(env: Env, schema: RestoreSchema, tables: readonly string[]): Promise<boolean> {
+  if (!tables.includes('products') && !tables.includes('audit_logs')) return false
+  const predicates = [
+    schema.hasCostReview ? 'EXISTS(SELECT 1 FROM products WHERE cost_review_key IS NOT NULL)' : '',
+    schema.tables.has('audit_logs') ? `EXISTS(SELECT 1 FROM audit_logs WHERE action='cost_override' AND entity='product'
+        AND json_extract(CASE WHEN json_valid(details) THEN details ELSE '{}' END,'$.cost_review.version')=1)` : '',
+  ].filter(Boolean)
+  if (!predicates.length) return false
+  return Boolean((await env.DB.prepare(`SELECT ${predicates.join(' OR ')} AS blocked`).first<{ blocked: number }>())?.blocked)
+}
+
+/** A set of these tables could not be restored now, however well it is written. */
+export async function restoreBlockedByMerge(env: Env, tables: readonly string[]): Promise<boolean> {
+  return liveMergeCostReview(env, await discoverRestoreSchema(env), [...restoreSafeSectionTables(tables)])
+}
+
+/** Reads a set made just now to its end: why its restore would be refused, or null. A reset asks this before it deletes anything. */
+export async function whyNotRestorable(env: Env, key: string): Promise<string | null> {
+  try {
+    const set = await validateCloudflareBackup(env, key)
+    return set.restorable ? null : set.restoreError || 'The backup is not complete.'
+  } catch (error) {
+    return `The backup cannot be read: ${(error as Error).message || 'unknown error'}`
   }
 }
 
