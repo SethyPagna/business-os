@@ -20,7 +20,7 @@ import {
   storeSystemJob,
   validateCloudflareBackup,
 } from '../lib/backup'
-import { beginMaintenance, endMaintenance, getMaintenance, updateMaintenance, maintenanceStatus, restoreHoldStopped, MaintenanceAdmissionConflictError } from '../lib/maintenance'
+import { beginMaintenance, endMaintenance, getMaintenance, updateMaintenance, maintenanceStatus, isHalfRestored, restoreHoldStopped, MaintenanceAdmissionConflictError } from '../lib/maintenance'
 import { invalidateCachesAfterMaintenance } from '../lib/cache'
 import { rotateDataEpoch } from '../lib/dataEpoch'
 import { admitRequestBody, SMALL_BODY_BYTES } from '../lib/requestBodyGuard'
@@ -273,7 +273,9 @@ app.post('/', finishWithoutCaller(async (c) => {
         const need = await planCloudflareRestore(c.env, sourceDir)
         if (!need.fits) throw new RestoreTooLargeError(need)
       } catch (error) { return refused(error) }
-      if (stoppedRestore && !await finishesStoppedRestore(c.env, sourceDir, stoppedRestore.backupKey)) return c.json({ ...RESTORE_NOT_COMPLETE, maintenance: maintenanceStatus(stoppedRestore) }, 409)
+      // One that stopped while it saved the present data has touched nothing: the shop is whole, and any backup may be restored.
+      const halfRestored = isHalfRestored(stoppedRestore)
+      if (stoppedRestore && halfRestored && !await finishesStoppedRestore(c.env, sourceDir, stoppedRestore.backupKey)) return c.json({ ...RESTORE_NOT_COMPLETE, maintenance: maintenanceStatus(stoppedRestore) }, 409)
       // Slice C (Part-77): the restore runs under a write-blocking
       // maintenance flag (lib/maintenance.ts + the index.ts gate) with its
       // progress persisted into the flag -- a crash mid-restore leaves
@@ -282,7 +284,7 @@ app.post('/', finishWithoutCaller(async (c) => {
       // import job is active: import queue consumers write outside the HTTP
       // gate, so an in-flight apply would interleave with the restore.
       // Over a stopped restore every import is one the stopped run put back: its hold has refused new ones since it began.
-      const activeImports = stoppedRestore ? { n: 0 } : await c.env.DB.prepare(
+      const activeImports = halfRestored ? { n: 0 } : await c.env.DB.prepare(
         "SELECT COUNT(*) AS n FROM import_jobs WHERE status IN ('pending','queued','running','analyzing','approved','applying','cancelling')",
       ).first<{ n: number }>().catch(() => null)
       // Unknown is not idle. Never begin destructive restore when the admission
@@ -315,21 +317,24 @@ app.post('/', finishWithoutCaller(async (c) => {
       // never released here: that database is still half-restored.
       try { await rotateDataEpoch(c.env) } catch (error) {
         console.error('[backups] data epoch not rotated at restore entry', (error as Error)?.message || error)
-        if (stoppedRestore) await updateMaintenance(c.env, maintenance.token, { phase: 'failed', error: 'The cache epoch could not be rotated. Run the restore again.' })
-        if (stoppedRestore || await endMaintenance(c.env, maintenance.token)) {
+        if (halfRestored) await updateMaintenance(c.env, maintenance.token, { phase: 'failed', error: 'The cache epoch could not be rotated. Run the restore again.' })
+        if (halfRestored || await endMaintenance(c.env, maintenance.token)) {
           return c.json({ code: 'data_epoch_not_rotated', error: 'The cache epoch could not be rotated. No restore was started.' }, 503)
         }
         throw error
       }
       let restore: Awaited<ReturnType<typeof restoreCloudflareBackup>>
       // restoreCloudflareBackup reports progress only from the deletion phase on, after every refusal it can make has been
-      // checked, so "no progress reported" means no row was touched. After a stopped restore the rows were touched before this one began.
-      let destructiveStarted = Boolean(stoppedRestore)
+      // checked, so "no progress reported" means no row was touched. After a half-done restore the rows were touched before this one began.
+      let destructiveStarted = halfRestored
+      // The present data is backed up first, or nothing happens. `withoutBackup` is the person's second confirmation, asked for only after that
+      // backup could not be made: it is tried once more and may fail, and is not tried again when it already ended the run before this one.
+      const presentData = halfRestored ? 'leave' : body.withoutBackup !== true ? 'save' : stoppedRestore ? 'leave' : 'save-if-possible'
       try {
         restore = await restoreCloudflareBackup(c.env, sourceDir, async (progress) => {
-          destructiveStarted = true
+          if (progress.phase !== 'saving') destructiveStarted = true
           await updateMaintenance(c.env, maintenance.token, progress)
-        }, maintenance.token)
+        }, maintenance.token, presentData)
       } catch (error) {
         // A restore refused before it deleted anything changed nothing, so it must not leave the app write-blocked:
         // release the hold it took and report the refusal. If the release itself fails, the hold stays and says why.
@@ -337,8 +342,9 @@ app.post('/', finishWithoutCaller(async (c) => {
         // Otherwise leave maintenance SET -- the database is half-restored and must
         // not quietly serve writes. Record where it died; the admin either
         // restarts the restore (safe: full delete+reinsert) or force-clears.
+        // 'saving' stays when no row was touched: the next restore then still backs up the present data first.
         const message = error instanceof Error ? error.message : 'Restore failed'
-        await updateMaintenance(c.env, maintenance.token, { phase: 'failed', error: message })
+        await updateMaintenance(c.env, maintenance.token, { phase: destructiveStarted ? 'failed' : 'saving', error: message })
         throw error
       }
       // The whole database just rolled back to this backup -- the single most
@@ -353,6 +359,7 @@ app.post('/', finishWithoutCaller(async (c) => {
       try {
         await auditOrThrow(c.env, user.id, user.username || null, 'restore', 'backup', sourceDir, {
           restored_key: restore.key,
+          present_backup: restore.presentBackup,
           ...(stoppedRestore ? { replaced_stopped_restore: maintenanceStatus(stoppedRestore) } : {}),
         })
       } catch (error) {

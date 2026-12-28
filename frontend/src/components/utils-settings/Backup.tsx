@@ -116,6 +116,7 @@ interface BackupJobResult {
   backupKey?: string
   validation?: unknown
   manifestOnly?: boolean
+  restore?: { presentBackup?: string | null }
 }
 
 interface BackupJob {
@@ -205,7 +206,7 @@ interface BackupApi {
   disconnectGoogleDriveSync?(): Promise<unknown>
   forgetGoogleDriveSyncCredentials?(payload: { confirm: boolean }): Promise<unknown>
   queueBackupFolderExport?(destinationDir: string): Promise<QueuedJobResponse>
-  queueBackupFolderRestore?(sourceDir: string, confirmation: { currentPassword: string }): Promise<QueuedJobResponse>
+  queueBackupFolderRestore?(sourceDir: string, confirmation: { currentPassword: string; withoutBackup?: boolean }): Promise<QueuedJobResponse>
 }
 
 interface JobProgressCardProps {
@@ -300,9 +301,22 @@ function getBackupApi(): BackupApi {
 // another device shows up here); the 15 s poll runs only while it is on, to
 // follow its phase and notice it being cleared elsewhere.
 //
+/** The second confirmation: asked only after the server could not back up the present data. */
+function restoreWithoutBackupQuestion(copy: CopyFn, backupKey: string) {
+  return {
+    title: copy('restore_without_backup', 'Restore without backup'),
+    message: `${copy('restore_backup_failed', 'A backup of the present data could not be made. No data was changed.')} ${copy('restore_without_backup_confirm', 'If you go on, the present data cannot be brought back. Go on only if it is damaged or no longer needed.')}`,
+    items: [{ label: copy('backup_folder', 'Folder'), value: backupKey }],
+    note: copy('restore_keep_page_open', 'Keep this page open until the restore is finished.'),
+    confirmLabel: copy('restore_without_backup', 'Restore without backup'),
+    cancelLabel: copy('cancel', 'Cancel'),
+    danger: true,
+  }
+}
+
 // A restore the platform cut off never says 'failed'; the server calls it `stopped` after ten silent minutes. Both offer Run again and Clear, in
 // any phase; a running one offers nothing (and the server refuses it).
-function RestoreMaintenanceBanner({ copy, notify, refreshSignal, onRunAgain }: { copy: CopyFn; notify: NotifyFn; refreshSignal: number; onRunAgain?: (backupKey: string, password: string) => Promise<void> }) {
+function RestoreMaintenanceBanner({ copy, notify, refreshSignal, onRunAgain }: { copy: CopyFn; notify: NotifyFn; refreshSignal: number; onRunAgain?: (backupKey: string, password: string, withoutBackup?: boolean) => Promise<void> }) {
   const [state, setState] = useState<RestoreMaintenanceState>(null)
   const [clearing, setClearing] = useState(false)
   const [clearPassword, setClearPassword] = useState('')
@@ -341,6 +355,9 @@ function RestoreMaintenanceBanner({ copy, notify, refreshSignal, onRunAgain }: {
   if (!state) return null
   const failed = state.phase === 'failed'
   const stopped = failed || state.stopped === true
+  // It stopped while the present data was being backed up: no row was touched.
+  const untouched = state.phase === 'saving'
+  const clearLabel = untouched ? copy('restore_audit_pending_clear', 'Clear maintenance') : copy('restore_maintenance_clear', 'Force clear (accept half-state)')
   const auditPending = isRestoreAuditNotRecordedState(state)
   // The state's own English sentence is replaced by the translated hint below.
   const detail = auditPending ? '' : [
@@ -368,14 +385,14 @@ function RestoreMaintenanceBanner({ copy, notify, refreshSignal, onRunAgain }: {
       confirmLabel: copy('restore_audit_pending_clear', 'Clear maintenance'),
       cancelLabel: copy('cancel', 'Cancel'),
     } : {
-      title: copy('restore_maintenance_clear', 'Force clear (accept half-state)'),
-      message: copy(
+      title: clearLabel,
+      message: untouched ? copy('restore_untouched_clear_confirm', 'Clear it now? The restore had not begun. No data was changed.') : copy(
         'restore_maintenance_clear_confirm',
         'Clear it now? The restore did not finish: part of the data is missing. Run the restore again instead if you can.',
       ),
-      confirmLabel: copy('restore_maintenance_clear', 'Force clear (accept half-state)'),
+      confirmLabel: clearLabel,
       cancelLabel: copy('cancel', 'Cancel'),
-      danger: true,
+      danger: !untouched,
     }))) return
     setClearing(true)
     try {
@@ -394,7 +411,8 @@ function RestoreMaintenanceBanner({ copy, notify, refreshSignal, onRunAgain }: {
   const handleRunAgain = async () => {
     if (clearing || !onRunAgain || !state.backupKey) return
     if (!clearPassword) return notify(copy('current_password_required', 'Enter your current password to confirm. No data was changed.'), 'error')
-    if (!(await askToConfirm({
+    // The backup of the present data ended the last run, so running it again means going on without that backup.
+    if (!(await askToConfirm(untouched ? restoreWithoutBackupQuestion(copy, state.backupKey) : {
       title: copy('restore_run_again', 'Run again'),
       message: copy('restore_run_again_confirm', 'Restore this backup again? It replaces all data with the backup.'),
       items: [{ label: copy('backup_folder', 'Folder'), value: state.backupKey }],
@@ -404,7 +422,7 @@ function RestoreMaintenanceBanner({ copy, notify, refreshSignal, onRunAgain }: {
     }))) return
     setClearing(true)
     try {
-      await onRunAgain(state.backupKey, clearPassword)
+      await onRunAgain(state.backupKey, clearPassword, untouched)
     } finally {
       if (aliveRef.current) {
         setClearPassword('')
@@ -469,7 +487,7 @@ function RestoreMaintenanceBanner({ copy, notify, refreshSignal, onRunAgain }: {
             </button>
           ) : null}
           <button type="button" className="btn-secondary whitespace-nowrap text-xs" onClick={handleClear} disabled={clearing}>
-            {clearing ? copy('working', 'Working...') : copy('restore_maintenance_clear', 'Force clear (accept half-state)')}
+            {clearing ? copy('working', 'Working...') : clearLabel}
           </button>
         </>
       ) : null}
@@ -1993,6 +2011,8 @@ export default function Backup() {
     setFolderImportPath(backupKey)
     setBackupSection('restore')
   }, [])
+  // The name under which the data from before the last restore was saved: what to type here to go back to it.
+  const [savedBefore, setSavedBefore] = useState('')
   // Stays on the page until the next try: a notice alone goes away before its last sentence is read.
   const [refusedSet, setRefusedSet] = useState<RefusedSetCode | null>(null)
   const refusedSetText = useMemo<Record<RefusedSetCode, string>>(() => ({
@@ -2118,7 +2138,7 @@ export default function Backup() {
     if (!restorePassword) return notify(copy('current_password_required', 'Enter your current password to confirm. No data was changed.'), 'error')
     if (!(await askToConfirm({
       title: copy('import_backup', 'Import Backup'),
-      message: copy('import_backup_warning', 'This will replace existing data. Export a fresh backup first if you want to keep your current data.'),
+      message: copy('import_backup_warning', 'This replaces all data with the backup. The present data is backed up first.'),
       items: [{ label: copy('backup_folder', 'Folder'), value: folderImportPath }],
       note: copy('restore_keep_page_open', 'Keep this page open until the restore is finished.'),
       confirmLabel: copy('continue', 'Continue'),
@@ -2131,13 +2151,15 @@ export default function Backup() {
   }
 
   // The Restore button and the banner's Run again: the caller has checked the account, asked for the password and confirmed.
-  const restoreFrom = async (sourceDir: string, currentPassword: string) => {
+  const restoreFrom = async (sourceDir: string, currentPassword: string, withoutBackup = false): Promise<void> => {
     if (!beginBackupAction('folder-import')) return
     setRefusedSet(null)
+    setSavedBefore('')
+    let presentNotSaved = false
     try {
       await yieldToBrowser()
       const queued = await withLoaderTimeout(
-        () => Promise.resolve(getBackupApi().queueBackupFolderRestore?.(sourceDir, { currentPassword }))
+        () => Promise.resolve(getBackupApi().queueBackupFolderRestore?.(sourceDir, { currentPassword, ...(withoutBackup ? { withoutBackup } : {}) }))
           .catch((error: unknown) => { throw translateStepUpRefusal(error, copy) }),
         'Queue backup restore',
         BACKUP_RESTORE_UI_TIMEOUT_MS,
@@ -2147,6 +2169,7 @@ export default function Backup() {
         const queuedJob = queued.item || { id: jobId, status: 'queued', progress: 0, message: copy('backup_restore_queued', 'Backup restore queued') }
         activeJobSignatureRef.current = getJobSignature(queuedJob)
         setActiveJob(queuedJob)
+        setSavedBefore(String(queuedJob.result?.restore?.presentBackup || '').split('/').pop() || '')
       }
       if (jobId) {
         notify(copy('backup_restore_queued', 'Backup restore queued'), 'info')
@@ -2200,6 +2223,8 @@ export default function Backup() {
         notify(copy('restore_audit_not_recorded', 'The backup data was restored, but the restore could not be recorded in the audit log, so writes stay paused. Clear maintenance, then run the same restore again.'), 'error')
       } else if (isRefusedSetCode((error as { code?: unknown } | null)?.code)) {
         refuseSet((error as { code: RefusedSetCode }).code)
+      } else if (!withoutBackup && (error as { code?: unknown } | null)?.code === 'restore_backup_failed') {
+        presentNotSaved = true
       } else {
         notify(`${copy('import_failed', 'Import failed')}: ${getErrorMessage(error, copy('unknown_error', 'Unknown error'))}`, 'error')
       }
@@ -2207,6 +2232,7 @@ export default function Backup() {
       setRestorePassword('')
       finishBackupAction('folder-import')
     }
+    if (presentNotSaved && aliveRef.current && await askToConfirm(restoreWithoutBackupQuestion(copy, sourceDir))) await restoreFrom(sourceDir, currentPassword, true)
   }
 
   const activeBackupJobRunning = ['queued', 'running', 'cancelling'].includes(String(activeJob?.status || '').toLowerCase())
@@ -2248,6 +2274,11 @@ export default function Backup() {
           <div role="alert" data-testid="backup-restore-refused" className="flex items-start gap-2 rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200">
             <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <span className="min-w-0 leading-relaxed"><Sentences text={refusedSetText[refusedSet]} /></span>
+          </div>
+        ) : null}
+        {savedBefore ? (
+          <div role="status" data-testid="backup-restore-saved-before" className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-blue-200">
+            {copy('restore_saved_before', 'The data from before this restore is saved as:')} <span className="select-all break-all font-mono text-xs">{savedBefore}</span>
           </div>
         ) : null}
         {/* Sections get their own full-width row now that History sits next

@@ -78,7 +78,7 @@ function restorePermit(authority: RestoreStockAuthority): { sql: string; values:
   if (!state || Array.isArray(state) || state.mode !== 'restore'
     || !authority.token?.trim() || !authority.backupKey?.trim()
     || state.token !== authority.token || state.backupKey !== authority.backupKey
-    || !['deleting','inserting','assets','failed'].includes(String(state.phase))
+    || !['saving','deleting','inserting','assets','failed'].includes(String(state.phase))
     || !['startedAt','startedBy','updatedAt'].every(key => typeof state[key] === 'string' && String(state[key]).trim())
     || !Number.isFinite(Date.parse(String(state.startedAt))) || !Number.isFinite(Date.parse(String(state.updatedAt)))
     || (state.table !== undefined && typeof state.table !== 'string')

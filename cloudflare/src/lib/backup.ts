@@ -11,6 +11,7 @@ import { containsEmbeddedMarkup, judgeStoredMedia, otherMediaContentType } from 
 
 export const CLOUDFLARE_BACKUP_PREFIX = 'backups/cloudflare/'
 export const CLOUDFLARE_BACKUP_KEEP = 2
+export const CLOUDFLARE_BACKUP_SECTION_KEEP = 3
 // Drive restores are first staged and structurally validated under this flat
 // prefix. They are intentionally excluded from normal R2 backup listing and
 // retention so a temporary recovery candidate can never evict either of the
@@ -170,13 +171,13 @@ export const BACKUP_TABLES = [
   'units',
   'suppliers',
   'customers',
-  // 0166: the merged customers as they were (names, phones), the only way back from that merge. No foreign keys, so its position is free.
-  'customer_merge_map_0166',
   'customer_receivables',
   'supplier_invoices',
   'customer_share_submissions',
   'delivery_contacts',
   'contact_duplicate_dismissals',
+  // 0166: the merged customers as they were (names, phones), the only way back from that merge. No foreign keys, so its position is free.
+  'customer_merge_map_0166',
   'products',
   'product_duplicate_dismissals',
   'product_conflict_marks',
@@ -1250,13 +1251,17 @@ export async function continueCloudflareBackupAssetCopy(env: Env, backupName: st
 
 // `keep` is the newest-N for MANUAL (and unstamped legacy) backups; scheduled backups have their own pool,
 // getPlanLimits(env).scheduledBackupKeep (7 daily, owner 13 Nov 2026), so a manual "Back up now" can never
-// evict the week of daily backups and a daily one can never evict the manual pair.
+// evict the week of daily backups and a daily one can never evict the manual pair. The few-table sets a reset
+// or a repair takes are a third pool, being no substitute for a full one. The newest full set is never removed.
 export async function pruneCloudflareBackups(env: Env, keep = CLOUDFLARE_BACKUP_KEEP, keepScheduled = getPlanLimits(env).scheduledBackupKeep) {
   const backups = await listCloudflareBackups(env)
   const finalized = backups.filter((item) => item.finalized)
-  const finalizedScheduled = finalized.filter((item) => item.source === 'scheduled')
-  const finalizedManual = finalized.filter((item) => item.source !== 'scheduled')
-  const evicted = [...finalizedManual.slice(Math.max(0, keep)), ...finalizedScheduled.slice(Math.max(0, keepScheduled))]
+  const full = finalized.filter((item) => item.scope !== 'section')
+  const evicted = [
+    ...full.filter((item) => item.source !== 'scheduled').slice(Math.max(0, keep)),
+    ...full.filter((item) => item.source === 'scheduled').slice(Math.max(0, keepScheduled)),
+    ...finalized.filter((item) => item.scope === 'section').slice(CLOUDFLARE_BACKUP_SECTION_KEEP),
+  ].filter((item) => item !== full[0])
   const incomplete = backups.filter((item) => !item.finalized)
   const removed: string[] = []
   const staleRemoved: string[] = []
@@ -1657,7 +1662,9 @@ async function openPinnedBackupSource(env: Env, key: string, expected?: BackupSo
 // flag's state so a crashed restore shows exactly where it died. Errors from
 // the callback are deliberately not caught: if progress cannot be recorded,
 // the restore's crash-visibility contract is already broken.
-export type RestoreProgress = { phase: 'deleting' | 'inserting' | 'assets'; table?: string; rowsDone?: number }
+export type RestoreProgress = { phase: 'saving' | 'deleting' | 'inserting' | 'assets'; table?: string; rowsDone?: number }
+/** The data a restore is about to replace: back it up first or stop; back it up if that is possible; or leave it (a half-restored shop). */
+export type PresentData = 'save' | 'save-if-possible' | 'leave'
 
 // Replay snapshots and revision counters have application-level links that
 // SQLite FKs cannot express. Restoring their sales/stock independently can
@@ -1727,7 +1734,16 @@ const RESTORE_RUN_MAX_PICTURES = 2_000
 /** The part of the limit a run may plan with; the rest is for what cannot be counted ahead (signs of life, retries, middleware). */
 const RUN_SHARE_PERCENT = 80
 
-export type RestoreRunNeed = { tables: number; rows: number; pictures: number; databaseCalls: number; allowedDatabaseCalls: number; fits: boolean }
+export type RestoreRunNeed = {
+  tables: number; rows: number; pictures: number
+  databaseCalls: number; allowedDatabaseCalls: number
+  /** Everything the platform counts in one number: the restore, the backup of the present data before it, and a read and a write per picture. */
+  serviceCalls: number; allowedServiceCalls: number
+  fits: boolean
+}
+
+/** Calls of the backup a restore makes of the data it is about to replace: the columns and the pages of each table, and the file itself. */
+const presentBackupCalls = (tables: number, rows: number): number => 10 + 2 * tables + Math.ceil(rows / TABLE_PAGE_SIZE)
 
 /** The database calls one restore of these tables (rows per table) needs, against what one run may make on the plan in force. */
 export function restoreRunNeed(env: Env, tableRows: ReadonlyMap<string, number>, pictures = 0): RestoreRunNeed {
@@ -1743,9 +1759,11 @@ export function restoreRunNeed(env: Env, tableRows: ReadonlyMap<string, number>,
   const { serviceCallsPerInvocation } = getPlanLimits(env)
   const share = (calls: number) => Math.floor(calls * RUN_SHARE_PERCENT / 100)
   const allowedDatabaseCalls = share(Math.min(serviceCallsPerInvocation, RESTORE_RUN_MAX_CALLS))
-  // The platform counts the storage calls of the pictures (a read and a write each) in the same number.
-  const fits = databaseCalls <= allowedDatabaseCalls && pictures <= RESTORE_RUN_MAX_PICTURES && databaseCalls + 2 * pictures <= share(serviceCallsPerInvocation)
-  return { tables: tableRows.size, rows, pictures, databaseCalls, allowedDatabaseCalls, fits }
+  const allowedServiceCalls = share(serviceCallsPerInvocation)
+  // The present data is not counted yet: taken to be as many rows as the set holds, until savePresentData counts them.
+  const serviceCalls = databaseCalls + 2 * pictures + presentBackupCalls(tableRows.size, rows)
+  const fits = databaseCalls <= allowedDatabaseCalls && pictures <= RESTORE_RUN_MAX_PICTURES && serviceCalls <= allowedServiceCalls
+  return { tables: tableRows.size, rows, pictures, databaseCalls, allowedDatabaseCalls, serviceCalls, allowedServiceCalls, fits }
 }
 
 /** The English of the language pack key with the same name as the code. */
@@ -1764,6 +1782,25 @@ export const RESTORE_NEWER_CODE = 'restore_newer_version'
 export const RESTORE_NEWER_TEXT = 'This backup comes from a newer version of the system. Nothing was changed. Update the system first, then restore it.'
 export const RESTORE_UNREADABLE_CODE = 'restore_unreadable'
 export const RESTORE_UNREADABLE_TEXT = 'This backup file is incomplete or cannot be read. Nothing was changed. Choose another backup.'
+
+export const RESTORE_BACKUP_FAILED_CODE = 'restore_backup_failed'
+export const RESTORE_BACKUP_FAILED_TEXT = 'A backup of the present data could not be made. No data was changed.'
+
+// The backup a restore makes of what it is about to replace: the rows of the same tables, by the same function the resets use, and like theirs
+// without pictures (a restore deletes none). It is whole when this returns.
+async function savePresentData(env: Env, tables: readonly string[], restoredKey: string, need: RestoreRunNeed): Promise<string> {
+  try {
+    // The rows that are really here, before any is read: a run that ends halfway through its own backup would only leave the shop locked.
+    const rows = [...(await captureRowidUpperBounds(env, tables, 'COUNT(*)')).values()].reduce<number>((sum, count) => sum + (count ?? 0), 0)
+    const calls = need.serviceCalls - presentBackupCalls(need.tables, need.rows) + presentBackupCalls(tables.length, rows)
+    if (calls > need.allowedServiceCalls) throw new Error(`Saving ${rows} rows and restoring needs ${calls} calls; one run may make ${need.allowedServiceCalls}`)
+    // Two sets made in one second share a name: never write over the one that is about to be restored.
+    while (restoredKey === `${CLOUDFLARE_BACKUP_PREFIX}business-os-cloudflare-${stamp()}.json`) await new Promise((resolve) => setTimeout(resolve, 200))
+    return (await createSectionBackup(env, tables, 'manual')).key
+  } catch (error) {
+    throw new RestoreRefusedError(RESTORE_BACKUP_FAILED_CODE, RESTORE_BACKUP_FAILED_TEXT, { cause: error })
+  }
+}
 
 /** What a set says about itself and what it really holds, collected while its rows go by. */
 type SetContents = { format: string; formatVersion: number; summary: BackupPayload['summary'] | null; columns: Map<string, string[]>; rows: number }
@@ -2111,7 +2148,7 @@ function restoreStockAdmission() {
   }
 }
 
-export async function restoreCloudflareBackup(env: Env, source: string, onProgress?: (progress: RestoreProgress) => Promise<void>, restoreToken?: string) {
+export async function restoreCloudflareBackup(env: Env, source: string, onProgress?: (progress: RestoreProgress) => Promise<void>, restoreToken?: string, presentData: PresentData = 'leave') {
   const key = resolveBackupKey(source)
 
   // Streaming restore (10.1). The old path called object.json() -- the ENTIRE
@@ -2233,6 +2270,17 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
   const need = restoreRunNeed(env, new Map(orderedTables.map((table) => [table, documentRows.get(table) ?? 0])), lifecycle?.copiedKeys.length ?? documentPictures)
   if (!need.fits) throw new RestoreTooLargeError(need)
   await restoreStockAuthority(env, restoreToken || '', source)
+
+  // Every refusal has been asked, and the hold keeps every other write out: this is the last state of the shop before the restore.
+  let presentBackup: string | null = null
+  if (presentData !== 'leave') {
+    await onProgress?.({ phase: 'saving' })
+    try { presentBackup = await savePresentData(env, [...orderedTables, ...clearedOptionalTables], key, need) } catch (error) {
+      const goOn = presentData === 'save-if-possible' && error instanceof RestoreRefusedError && error.code === RESTORE_BACKUP_FAILED_CODE
+      if (!goOn) throw error
+      console.error('[backup] the present data could not be backed up; restoring without it, as confirmed', (error.cause as Error)?.message || error)
+    }
+  }
 
   // Acquire and verify the second response BEFORE any destructive callback or
   // DELETE. A later overwrite cannot substitute bytes into this held response.
@@ -2409,6 +2457,8 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
       schemaMigration: backupMigration,
       permissionRowsMaterialized: permissionRowsMaterialized || undefined,
       repeatedMigrations: repeatedMigrations.length ? repeatedMigrations : undefined,
+      // The backup made of the data this restore replaced; null when there was none to make or it was confirmed to go on without.
+      presentBackup,
       schemaMismatch: schemaMismatch || undefined,
       tablesNotInBackup: tablesNotInBackup.length ? tablesNotInBackup : undefined,
     }

@@ -111,9 +111,12 @@ async function main() {
     assert.deepEqual(after, before)
     assert.equal(small.hold(), null)
     const need = lib.restoreRunNeed(small.env, new Map(tables.map((table) => [table, table === 'audit_logs' ? 0 : small.count(table)])))
-    assert.ok(answer.calls <= need.databaseCalls, `counted ${need.databaseCalls}, made ${answer.calls}`)
-    assert.ok(need.databaseCalls - answer.calls < 20, 'and the count is not far off')
-    console.log(`     ${largestRows + 8} rows: ${answer.calls} calls made, ${need.databaseCalls} counted, ${need.allowedDatabaseCalls} allowed`)
+    // The backup of the present data is part of the run. A table without rows needs one call less in it than counted, and the calls of the
+    // file store are counted but not metered here.
+    const empty = tables.filter((table) => small.count(table) === 0).length
+    assert.ok(answer.calls <= need.serviceCalls, `counted ${need.serviceCalls}, made ${answer.calls}`)
+    assert.ok(need.serviceCalls - answer.calls < 45 + empty, `and the count is not far off: ${need.serviceCalls}, made ${answer.calls}, ${empty} empty tables`)
+    console.log(`     ${largestRows + 8} rows: ${answer.calls} calls made, ${need.serviceCalls} counted; the restore alone ${need.databaseCalls} of ${need.allowedDatabaseCalls}`)
   })
 
   await check('Free: a small shop is restored inside its 1,000 calls, a set that does not fit is refused from its last bytes alone', async () => {
@@ -141,9 +144,9 @@ async function main() {
     assert.equal(free.hold(), null)
     // Each picture is a storage read and a write, and on Free they share the 1,000 calls with the database.
     const need = (pictures) => lib.restoreRunNeed(free.env, new Map(tables.map((table) => [table, 1])), pictures)
-    const { databaseCalls } = need(0)
-    const most = Math.floor((800 - databaseCalls) / 2)
-    assert.ok(most > 50, `${most} pictures still fit beside ${databaseCalls} database calls`)
+    const { serviceCalls } = need(0)
+    const most = Math.floor((800 - serviceCalls) / 2)
+    assert.ok(most > 50, `${most} pictures still fit beside ${serviceCalls} other calls`)
     assert.equal(need(most).fits, true)
     assert.equal(need(most + 1).fits, false)
     routes.planTier.__resetPlanTierCacheForTests()

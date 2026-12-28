@@ -102,16 +102,20 @@ export async function exportBackupFolder(destinationDir = ''): Promise<Record<st
 // SYNC.REQUEST_TIMEOUT_MS. cloudflare/scripts/test-plan-tier-pure.cjs keeps this timeout above the Free settle.
 // The restore itself takes the long action timeout: the server works for as long as this request stays open, and a page that gives up while
 // rows are being put back stops the restore part-way.
-export async function queueBackupFolderRestore(sourceDir: string, confirmation: { currentPassword: string }): Promise<Record<string, unknown>> {
+/** `withoutBackup`: the second confirmation, after the server could not back up the present data first. */
+export type RestoreConfirmation = { currentPassword: string; withoutBackup?: boolean }
+
+export async function queueBackupFolderRestore(sourceDir: string, confirmation: RestoreConfirmation): Promise<Record<string, unknown>> {
   if (!confirmation?.currentPassword) throw new Error('Restoring a backup requires the current password.')
   return apiFetch('POST', '/api/backups', {
     type: 'import-folder',
     sourceDir,
     currentPassword: confirmation.currentPassword,
+    ...(confirmation.withoutBackup === true ? { withoutBackup: true } : {}),
   }, LONG_SYSTEM_ACTION_TIMEOUT_MS) as Promise<Record<string, unknown>>
 }
 
-export async function importBackupFolder(sourceDir: string, confirmation: { currentPassword: string }): Promise<Record<string, unknown>> {
+export async function importBackupFolder(sourceDir: string, confirmation: RestoreConfirmation): Promise<Record<string, unknown>> {
   return queueBackupFolderRestore(sourceDir, confirmation)
 }
 

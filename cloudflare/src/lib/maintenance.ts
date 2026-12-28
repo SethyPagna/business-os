@@ -37,8 +37,8 @@ export interface RestoreMaintenanceState {
   startedAt: string
   startedBy: string
   // Progress -- updated as the restore streams; after a crash this shows
-  // exactly where it died.
-  phase: 'deleting' | 'inserting' | 'assets' | 'failed'
+  // exactly where it died. 'saving' (a backup of the present data is being made) promises that no row has been touched yet.
+  phase: 'saving' | 'deleting' | 'inserting' | 'assets' | 'failed'
   table?: string
   rowsDone?: number
   error?: string
@@ -129,7 +129,7 @@ function parseState(raw: unknown): MaintenanceState | null {
       if (typeof value[field] !== 'string' || !value[field].trim()) return null
     }
     if (!Number.isFinite(Date.parse(value.startedAt)) || !Number.isFinite(Date.parse(value.updatedAt))) return null
-    if (!['deleting', 'inserting', 'assets', 'failed'].includes(value.phase)) return null
+    if (!['saving', 'deleting', 'inserting', 'assets', 'failed'].includes(value.phase)) return null
     if (value.table !== undefined && typeof value.table !== 'string') return null
     if (value.error !== undefined && typeof value.error !== 'string') return null
     if (value.rowsDone !== undefined && (typeof value.rowsDone !== 'number' || !Number.isFinite(value.rowsDone) || value.rowsDone < 0)) return null
@@ -175,11 +175,15 @@ export const RESTORE_SILENT_MS = 10 * 60 * 1000
 /**
  * A restore the platform stopped (call limit, processor time, a caller that went away) never writes 'failed', so its age decides:
  * only a stopped hold may be cleared or replaced. A last sign that far in the FUTURE is a wrong clock, not a running restore.
+ * An error is written only when the run is over; over 'saving' it means that no row was touched and only the release failed.
  */
 export function restoreHoldStopped(state: MaintenanceState | null, nowMs: number = Date.now()): boolean {
   if (state?.mode !== 'restore') return false
-  return state.phase === 'failed' || Math.abs(nowMs - Date.parse(state.updatedAt)) >= RESTORE_SILENT_MS
+  return state.phase === 'failed' || state.error !== undefined || Math.abs(nowMs - Date.parse(state.updatedAt)) >= RESTORE_SILENT_MS
 }
+
+/** Whether the stopped restore behind this hold had begun to change rows: then only a finished restore makes the shop whole again. */
+export const isHalfRestored = (stopped: RestoreMaintenanceState | undefined): boolean => stopped !== undefined && stopped.phase !== 'saving'
 
 // Begins maintenance; refuses if another restore already holds it. `replaceStopped` is a stopped hold the caller has seen: it is
 // exchanged for the new one in a single write, so the half-restored database never takes a write in between, and a run that is
@@ -191,7 +195,7 @@ export async function beginMaintenance(env: Env, input: { backupKey: string; sta
     backupKey: input.backupKey,
     startedAt: new Date().toISOString(),
     startedBy: input.startedBy,
-    phase: 'deleting',
+    phase: isHalfRestored(input.replaceStopped) ? 'deleting' : 'saving',
     updatedAt: new Date().toISOString(),
   }
   await admitHold(env, state, input.replaceStopped)

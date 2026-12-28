@@ -20,9 +20,9 @@ type Held = Record<string, unknown> | null
 async function mount(lang: string, held: Held, restore: () => Promise<unknown>, asUser: Record<string, unknown> = user) {
   const words = packs[lang]
   const notices: string[] = []
-  const state = { held, restores: [] as Array<{ path: string; password: string }>, clears: 0 }
+  const state = { held, restores: [] as Array<{ path: string; password: string; withoutBackup?: boolean }>, clears: 0 }
   ;(window as unknown as { api: Record<string, unknown> }).api = {
-    queueBackupFolderRestore: async (path: string, confirmation: { currentPassword: string }) => { state.restores.push({ path, password: confirmation.currentPassword }); return restore() },
+    queueBackupFolderRestore: async (path: string, { currentPassword: password, ...rest }: { currentPassword: string; withoutBackup?: boolean }) => { state.restores.push({ path, password, ...rest }); return restore() },
     getSystemJob: async () => ({ item: { id: 'job', status: 'completed', progress: 100, result: {} } }),
   }
   const surface = await harness.mount({
@@ -105,6 +105,56 @@ try {
         assert.equal(panel().length, 0, 'the next try takes it away')
       } finally { await surface.unmount() }
     })
+
+    await check(`${lang}: the present data could not be backed up: a second confirmation, and only a yes goes on without it`, async () => {
+      let answer: () => Promise<unknown> = refusedWith('restore_backup_failed')
+      const { surface, notices, state } = await mount(lang, { mode: 'restore', phase: 'inserting', backupKey: BACKUP, stopped: true }, () => answer())
+      const first = async () => {
+        await surface.type(surface.field('backup-maintenance-clear-password'), PASSWORD)
+        await surface.click(buttons(surface, words.restore_run_again)[0])
+        await surface.click(buttons(surface, words.restore_run_again).at(-1)!)
+        await surface.settle()
+      }
+      try {
+        await first()
+        assert.deepEqual(state.restores, [{ path: BACKUP, password: PASSWORD }], 'the first request does not ask to go without')
+        assert.ok(says(surface, words.restore_backup_failed) && says(surface, words.restore_without_backup_confirm), 'it says what happened and what is lost')
+        assert.equal(notices.length, 0, 'the question is the notice')
+        await surface.click(buttons(surface, words.cancel).at(-1)!)
+        await surface.settle()
+        assert.equal(state.restores.length, 1, 'no is no')
+        await first()
+        const saved = BACKUP.replace('020000Z', '030000Z')
+        answer = async () => { state.held = null; return { job_id: 'job', item: { id: 'job', status: 'completed', progress: 100, result: { restore: { presentBackup: saved } } } } }
+        await surface.click(buttons(surface, words.restore_without_backup).at(-1)!)
+        await surface.settle()
+        assert.deepEqual(state.restores.at(-1), { path: BACKUP, password: PASSWORD, withoutBackup: true })
+        assert.ok(surface.text().includes(words.restore_saved_before) && surface.text().includes(saved.split('/').pop()!), 'a set that was made is named, to go back to')
+      } finally { await surface.unmount() }
+    })
+
+    await check(`${lang}: stopped while it saved the present data: nothing is missing, and Run again goes without that backup`, async () => {
+      const { surface, state } = await mount(lang, { mode: 'restore', phase: 'saving', backupKey: BACKUP, stopped: true }, done)
+      try {
+        assert.ok(says(surface, words.restore_maintenance_stopped))
+        assert.equal(buttons(surface, words.restore_maintenance_clear).length, 0, 'there is no half state to accept')
+        await surface.type(surface.field('backup-maintenance-clear-password'), PASSWORD)
+        await surface.click(buttons(surface, words.restore_run_again)[0])
+        assert.ok(says(surface, words.restore_without_backup_confirm))
+        await surface.click(buttons(surface, words.cancel).at(-1)!)
+        assert.equal(state.restores.length, 0)
+        await surface.click(buttons(surface, words.restore_run_again)[0])
+        await surface.click(buttons(surface, words.restore_without_backup).at(-1)!)
+        await surface.settle()
+        assert.deepEqual(state.restores, [{ path: BACKUP, password: PASSWORD, withoutBackup: true }])
+        await surface.type(surface.field('backup-maintenance-clear-password'), PASSWORD)
+        await surface.click(buttons(surface, words.restore_audit_pending_clear)[0])
+        assert.ok(says(surface, words.restore_untouched_clear_confirm) && !says(surface, words.restore_maintenance_clear_confirm))
+        await surface.click(buttons(surface, words.restore_audit_pending_clear).at(-1)!)
+        await surface.settle()
+        assert.equal(state.clears, 1)
+      } finally { await surface.unmount() }
+    })
   }
 
   await check('only the built-in admin account is offered Run again (the server refuses the others)', async () => {
@@ -115,7 +165,7 @@ try {
   await check('the Worker sends the codes this page translates, with the English of the pack', async () => {
     const lib = readFileSync(new URL('../../cloudflare/src/lib/backup.ts', import.meta.url), 'utf8')
     const route = readFileSync(new URL('../../cloudflare/src/routes/backups.ts', import.meta.url), 'utf8')
-    for (const [name, code] of [['TOO_LARGE', 'restore_too_large'], ['NEWER', 'restore_newer_version'], ['UNREADABLE', 'restore_unreadable']]) {
+    for (const [name, code] of [['TOO_LARGE', 'restore_too_large'], ['NEWER', 'restore_newer_version'], ['UNREADABLE', 'restore_unreadable'], ['BACKUP_FAILED', 'restore_backup_failed']]) {
       assert.ok(lib.includes(`RESTORE_${name}_CODE = '${code}'`) && lib.includes(`RESTORE_${name}_TEXT = '${packs.en[code]}'`), code)
     }
     assert.ok(lib.includes(`RESET_TOO_LARGE_CODE = 'reset_too_large'`) && lib.includes(`'${packs.en.reset_too_large}'`))
