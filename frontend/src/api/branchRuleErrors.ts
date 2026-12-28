@@ -100,6 +100,8 @@ export const BRANCH_RULE_CODE_KEYS: Readonly<Record<string, string>> = {
   product_in_open_sale: 'product_in_open_sale',
   date_window_reversed: 'date_window_reversed',
   movement_reason_locked: 'movement_reason_locked',
+  loss_sorting_unknown: 'loss_sorting_unknown',
+  loss_sorting_changed: 'loss_sorting_changed',
   promotion_rule_limit: 'promotion_rule_limit',
   promotion_rule_products: 'promotion_rule_products',
   request_rate_limited: 'request_rate_limited',

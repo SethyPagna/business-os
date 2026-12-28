@@ -10,6 +10,7 @@ import Boxes from 'lucide-react/dist/esm/icons/boxes.js'
 import Download from 'lucide-react/dist/esm/icons/download.js'
 import Upload from 'lucide-react/dist/esm/icons/upload.js'
 import Settings2 from 'lucide-react/dist/esm/icons/settings-2.js'
+import ListChecks from 'lucide-react/dist/esm/icons/list-checks.js'
 import Tags from 'lucide-react/dist/esm/icons/tags.js'
 import { isBrokenLocalizedString, useApp, useSync } from '../../AppContext'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
@@ -50,6 +51,7 @@ import { scopedWorkDraftKey } from '../../utils/workDrafts.ts'
 import { registerDirtyWork } from '../../utils/dirtyWork.ts'
 const ExportOptionsDialog = lazyRetry(() => import('../shared/ExportOptionsDialog'), 'inventory-export-options') as any
 const ManageBatchesModal = lazyRetry(() => import('./ManageBatchesModal'), 'inventory-manage-batches-modal') as any
+const OldLossesModal = lazyRetry(() => import('./OldLossesModal'), 'inventory-old-losses')
 const StockReasonsManagerModal = lazyRetry(() => import('../shared/StockReasonsManagerModal'), 'inventory-stock-reasons-manager')
 const MovementDetailFloat = lazyRetry(() => import('./MovementDetailFloat'), 'inventory-movement-detail-float') as any
 const ProductHistoryPreviewModal = lazyRetry(() => import('./ProductHistoryPreviewModal'), 'inventory-product-history-preview-modal') as any
@@ -546,6 +548,7 @@ export default function Inventory({ hostSection, onHostSectionChange, embedded =
   }, [])
   // Manage > Reasons opens the one stock reasons manager (spec 9).
   const [reasonsManagerOpen, setReasonsManagerOpen] = useState(false)
+  const [oldLossesOpen, setOldLossesOpen] = useState(false)
   const canEditStockReasons = can('inventory', 'edit_reasons')
   const [historyReady, setHistoryReady] = useState(false)
   const movementSelectAllRef = useRef<HTMLInputElement | null>(null)
@@ -2391,8 +2394,9 @@ ${inventoryFeesFormulaText}`,
             // Import = Upload (data INTO the app), Export = Download -- same
             // icon convention as HeaderActions; these two were swapped.
             { label: tr('import', 'Import'), onClick: () => setShowImport(true), color: 'blue', icon: <Upload className="h-4 w-4 shrink-0" /> },
-            { label: tr('adjust', 'Adjust'), onClick: () => openFastStockIn(null), color: 'green', icon: <Boxes className="h-4 w-4 shrink-0" /> },
+            ...(canAdjustStock ? [{ label: tr('adjust', 'Adjust'), onClick: () => openFastStockIn(null), color: 'green', icon: <Boxes className="h-4 w-4 shrink-0" /> }] : []),
             ...(canEditStockReasons ? [{ label: tr('reasons', 'Reasons'), onClick: () => setReasonsManagerOpen(true), icon: <Tags className="h-4 w-4 shrink-0" /> }] : []),
+            ...(isAdmin ? [{ label: tr('old_losses', 'Old losses'), onClick: () => setOldLossesOpen(true), icon: <ListChecks className="h-4 w-4 shrink-0" /> }] : []),
           ] as PortalMenuItem[])}
         />
       </div>
@@ -2622,6 +2626,12 @@ ${inventoryFeesFormulaText}`,
       {reasonsManagerOpen ? (
         <Suspense fallback={null}>
           <StockReasonsManagerModal initialTab="adjust" onClose={() => setReasonsManagerOpen(false)} />
+        </Suspense>
+      ) : null}
+
+      {oldLossesOpen && isAdmin ? (
+        <Suspense fallback={null}>
+          <OldLossesModal tr={tr} usdSymbol={usdSymbol} onClose={() => setOldLossesOpen(false)} />
         </Suspense>
       ) : null}
 

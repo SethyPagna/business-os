@@ -42,6 +42,9 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
   date_window_reversed: 'date_window_reversed',
   // The reason of a dated count or of a merge of duplicate rows, edited in Stock Change (PATCH /inventory/movements/:id/reason).
   movement_reason_locked: 'movement_reason_locked',
+  // Sorting old losses (POST /inventory/unsorted-losses, and its Undo).
+  loss_sorting_unknown: 'loss_sorting_unknown',
+  loss_sorting_changed: 'loss_sorting_changed',
   promotion_rule_limit: 'promotion_rule_limit',
   promotion_rule_products: 'promotion_rule_products',
   // Too many requests from one network in a minute, refused before the database is read (lib/edgeLimit.ts).

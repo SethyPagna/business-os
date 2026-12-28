@@ -26,6 +26,12 @@ const LABEL = 'text-xs font-semibold text-gray-600 dark:text-gray-300'
 const LOSS = 'border-red-600 bg-red-50 text-red-700 dark:border-red-400 dark:bg-red-900/30 dark:text-red-200'
 const CHOSEN: Record<StockKind, string> = { count: 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-400 dark:bg-blue-900/30 dark:text-blue-200', broken: LOSS, lost: LOSS }
 
+/** As many in a row as there is room for: three on a phone of 320 px, one under the other in very large text. */
+export const STOCK_KIND_ROW = 'grid grid-cols-[repeat(auto-fit,minmax(min(5rem,100%),1fr))] gap-1.5'
+/** The box of one operation, here and where one tap saves it (OldLossesModal). */
+export const stockKindBox = (kind: StockKind, { chosen, disabled, red = false }: { chosen: boolean; disabled: boolean; red?: boolean }): string =>
+  `flex min-h-11 min-w-0 items-center justify-center rounded-lg border px-2 py-1.5 text-center text-sm font-semibold focus-within:ring-2 focus-within:ring-blue-500 ${disabled ? 'opacity-60' : 'cursor-pointer'} ${chosen ? CHOSEN[kind] : red ? INVALID_INPUT_CLASS : 'border-gray-300 text-gray-800 dark:border-gray-600 dark:text-gray-100'}`
+
 /** Operation (Count, Broken or Lost; `kind` in the code) and Note, asked in the same way wherever stock is lowered by hand. The rule is utils/stockKindNote.ts. */
 export default function StockKindNote({ value, onChange, asks, tr, offers = STOCK_KINDS, refusals = 0, disabled = false, above = null, onEnter }: StockKindNoteProps) {
   const id = useId()
@@ -50,12 +56,11 @@ export default function StockKindNote({ value, onChange, asks, tr, offers = STOC
       {asks === 'kind-note' ? (
         <div role="radiogroup" aria-labelledby={`${id}-kind`} aria-required="true" aria-invalid={red.kind || undefined} aria-describedby={[red.kind ? `${id}-kind-gap` : '', allOffered ? `${id}-kind-hint` : ''].filter(Boolean).join(' ') || undefined}>
           <span id={`${id}-kind`} className={LABEL}>{tr('stock_kind', 'Operation', 'ប្រតិបត្តិការ')}<RequiredMark /></span>
-          {/* As many in a row as there is room for: three on a phone of 320 px, one under the other in very large text. */}
-          <div className="mt-1 grid grid-cols-[repeat(auto-fit,minmax(min(5rem,100%),1fr))] gap-1.5">
+          <div className={`mt-1 ${STOCK_KIND_ROW}`}>
             {offers.map((kind, index) => (
               <label
                 key={kind}
-                className={`flex min-h-11 min-w-0 items-center justify-center rounded-lg border px-2 py-1.5 text-center text-sm font-semibold focus-within:ring-2 focus-within:ring-blue-500 ${disabled ? 'opacity-60' : 'cursor-pointer'} ${value.kind === kind ? CHOSEN[kind] : red.kind ? INVALID_INPUT_CLASS : 'border-gray-300 text-gray-800 dark:border-gray-600 dark:text-gray-100'}`}
+                className={stockKindBox(kind, { chosen: value.kind === kind, disabled, red: red.kind })}
               >
                 <input
                   ref={index === 0 ? firstKind : undefined}
