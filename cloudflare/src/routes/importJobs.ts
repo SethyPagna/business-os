@@ -9,12 +9,13 @@ import { hasPermission, hasAnyPermission, isActionBlocked, getActionTier } from 
 import { audit } from '../lib/audit'
 import { sanitizeOriginalFileName, buildUniqueStoredName, getMediaType } from '../lib/fileAssets'
 import { classifyImportUpload, validateUploadedBuffer, EMBEDDED_MARKUP_MESSAGE, MISMATCHED_UPLOAD_MESSAGE, UNSUPPORTED_IMAGE_MESSAGE, UNSUPPORTED_UPLOAD_MESSAGE } from '../lib/uploadSecurity'
+import { refusedRowNumbers } from '../lib/importNumbers'
 import { keepImportInHistory, noOtherSheetWriting, otherSheetWriting } from '../lib/stockSheetWritten'
 import { IMPORT_SAME_FILE_POLICY_KEYS, lastUseOfFile, importFileHash, noNewerImportOfFile, sameFileRefusal, type EarlierImport } from '../lib/importSameFile'
-import { runImportAnalyze, runImportApply, buildErrorsCsv, contactValuesToEmpty, loadAndClassify, judgeChosenRows, resetMaterializeState, productImportChangesImages, productImportChangesSupplier, productImportChangesPrice, productImportChangesStock, isStockAdjustImportType, PRODUCT_IMPORT_STOCK_REFUSAL, summarizeImportWarnings, countRowsWithWarningKinds, runD1BatchInChunks, importBranchRedirectGate, missingDestructiveImportPermission, isImportApplyAuthorizationError, IMPORT_FILE_SKIPPED_ERROR_CODE, SERIOUS_IMPORT_WARNING_KINDS, IMPORT_WARNING_LABELS, type ImportBranchRedirectGate, type ImportRowResult, type RowAction } from '../lib/importEngine'
+import { stockSheetLinesRaisingPrice, runImportAnalyze, runImportApply, buildErrorsCsv, contactValuesToEmpty, loadAndClassify, judgeChosenRows, resetMaterializeState, productImportChangesImages, productImportChangesSupplier, productImportChangesPrice, productImportChangesStock, isStockAdjustImportType, PRODUCT_IMPORT_STOCK_REFUSAL, summarizeImportWarnings, countRowsWithWarningKinds, runD1BatchInChunks, importBranchRedirectGate, missingDestructiveImportPermission, isImportApplyAuthorizationError, IMPORT_FILE_SKIPPED_ERROR_CODE, SERIOUS_IMPORT_WARNING_KINDS, IMPORT_WARNING_LABELS, type ImportBranchRedirectGate, type ImportRowResult, type RowAction } from '../lib/importEngine'
 import { IMPORT_BRANCH_REDIRECT_POLICY_KEY } from '../lib/importBranchAuthority'
 import { writeAgainOf } from '../lib/importRowsWritten'
-import { IMPORT_READ_AGAIN, IMPORT_ROWS_AGAIN, importAnalysisIsOld, importsOfKnownRows, planImport, planImportStock, stockToZeroRefusal } from '../lib/importStockPlan'
+import { contactDatesNotUsed, IMPORT_READ_AGAIN, IMPORT_ROWS_AGAIN, importAnalysisIsOld, importsOfKnownRows, planImport, planImportStock, refusedContactRows, stockToZeroRefusal, type ToldRows } from '../lib/importStockPlan'
 import { branchRedirectTarget } from '../lib/branchEffect'
 import { readCentralDirectory, extractZipEntry, ZipFormatError, type ZipEntry } from '../lib/zipReader'
 import { MAX_IMAGES_PER_PRODUCT, buildImageDisplayName } from '../lib/importImageMatch'
@@ -25,7 +26,7 @@ import { importJobFullDeleteStatements, importJobStagingDeleteStatements } from 
 import { importSourceUnavailableForRetry, purgeImportIncomingFiles, IMPORT_FILE_PURGED_STATUS } from '../lib/importIncomingFiles'
 import { canSeeFullPhones } from '../lib/phoneAccess'
 import { maskQuotedPhones } from '../lib/phoneMask'
-import { buildImportReviewOrder, buildImportReviewWhere, buildUnresolvedContactReviewWhere, buildUnresolvedProductReviewWhere } from '../lib/importReviewQuery'
+import { buildImportReviewOrder, buildImportReviewWhere, buildUnresolvedContactReviewWhere, buildUnresolvedProductReviewWhere, CONTACT_REVIEW_WARNING_KINDS } from '../lib/importReviewQuery'
 import type { Env } from '../index'
 import { actorSnapshot } from '../lib/actorSnapshot'
 import { getPlanLimits, resolvePlanTier } from '../lib/planTier'
@@ -320,8 +321,15 @@ async function requireChangedProductImportSupplierAction(c: any, job: Record<str
 
 // Owner, 19 Oct 2026: a file that changes a matched product's price or discount (or creates a discounted product)
 // needs products:price, refused whole with the PUT route's code. Cost is covered by the cost-entry gate on every products import.
+// A stock sheet raises the price of what it adds to: the same right, and the refusal names the lines.
 async function requireChangedProductImportPriceAction(c: any, job: Record<string, unknown>) {
-  if (String(job.type || '') !== 'products' || getActionTier(c.get('user'), 'products', 'price') !== 'none') return null
+  const type = String(job.type || '')
+  if (!['products', 'stock_actions'].includes(type) || getActionTier(c.get('user'), 'products', 'price') !== 'none') return null
+  if (type === 'stock_actions') {
+    const lines = await stockSheetLinesRaisingPrice(c.env, job as any)
+    if (!lines.length) return null
+    return c.json({ success: false, ...PRODUCT_DISCOUNT_PRICE_REFUSAL, params: refusedRowNumbers(lines) }, 403)
+  }
   if (!(await productImportChangesPrice(c.env, job as any))) return null
   return c.json({ success: false, ...PRODUCT_DISCOUNT_PRICE_REFUSAL }, 403)
 }
@@ -671,7 +679,12 @@ app.get('/:id/review', async (c) => {
   const contactJob = ['customers', 'suppliers', 'delivery_contacts'].includes(String(job.type || ''))
   let unresolvedContactConflicts = 0
   let emptied: (Awaited<ReturnType<typeof contactValuesToEmpty>> & { answer?: string | null }) | null = null
+  let refused: ToldRows | null = null
+  let unusedDates: ToldRows | null = null
   if (contactJob) {
+    const summary = safeJsonParse<Record<string, unknown>>(job.summary_json as string, {})
+    if (Number(summary.errored) > 0) refused = await refusedContactRows(db, id, CONTACT_REVIEW_WARNING_KINDS)
+    if (Number(summary.unused_dates) > 0) unusedDates = await contactDatesNotUsed(db, id)
     emptied = await valuesToEmpty(db, job, decisionsByRowNumber)
     const { answer = null, list } = policyForDecisions.empty_cells ?? {}
     if (emptied) emptied.answer = answer === 'keep' || list === emptied.list ? answer : null
@@ -704,7 +717,8 @@ app.get('/:id/review', async (c) => {
   // doesn't have to re-derive this client-side from raw per-row messages.
   const warningSummary = summarizeImportWarnings(pageResults)
 
-  return c.json({ success: true, rows: pageResultsWithDecisions, page, pageSize, total, counts, warned: warnedRow?.n || 0, warningSummary, unresolvedContactConflicts, unresolvedProductConflicts, ...(emptied ? { emptied } : {}) })
+  return c.json({ success: true, rows: pageResultsWithDecisions, page, pageSize, total, counts, warned: warnedRow?.n || 0, warningSummary, unresolvedContactConflicts, unresolvedProductConflicts,
+    ...(emptied ? { emptied } : {}), ...(refused?.count ? { refused } : {}), ...(unusedDates?.count ? { unusedDates } : {}) })
 })
 
 // GET /:id/stock-plan -- the step before applying: stock from and to, the products a count sets to 0, each product field from

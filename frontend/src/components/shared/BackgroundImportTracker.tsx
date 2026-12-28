@@ -80,8 +80,9 @@ type ImportJobSummary = {
   skippedKept?: unknown
   // Rows another import wrote after the step was shown; `skipped` of them are among the skipped ones.
   leftOutSince?: { count?: number; skipped?: number } | null
-  // Contacts: saved values that empty cells of the file would empty (importJobApproveGate.ts).
+  // Contacts: saved values that empty cells of the file would empty, and dates that are not used (contactImportPostStartFlow.ts).
   emptied_values?: unknown
+  unused_dates?: unknown
   errored?: unknown
   warned?: unknown
   imported?: unknown

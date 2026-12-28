@@ -21,7 +21,7 @@ const load = async (path: string, answer?: string): Promise<any> => {
   new Function('require', 'module', 'exports', bundle.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports)
   return module.exports
 }
-const { default: ImportStockPlan, ImportLeftOut } = await load('../src/components/imports/ImportStockPlan.tsx')
+const { default: ImportStockPlan, ImportLeftOut, ImportRefusedRows } = await load('../src/components/imports/ImportStockPlan.tsx')
 const { default: ImportEmptyCells, emptyCellsSentence } = await load('../src/components/imports/ImportEmptyCells.tsx')
 const { projectSupplier } = await load('../../cloudflare/src/lib/acquisitionCostAccess.ts')
 
@@ -42,6 +42,21 @@ for (const language of ['en', 'km'] as const) {
   assert.ok(!/Supplier (One|Two|Three)/.test(closed), `${language}: no supplier value`)
   assert.equal(closed.split(packs[language].supplier).length - 1, 2, `${language}: the field is still named in both lists`)
   assert.ok(closed.includes('Skin') && closed.includes('Hair'), `${language}: the other fields keep their values`)
+}
+// Rows that are left out and dates that are not used, by row and in words (the contact window draws the same list); goods without a date are received today.
+for (const language of ['en', 'km'] as const) {
+  const words = (key: string, values: Record<string, string>) => packs[language][key].replace(/\{(\w+)\}/g, (_token: string, name: string) => values[name]).replaceAll('"', '&quot;')
+  const refused = { count: 60, rows: [{ rowNumber: 4, identifier: 'Mina', code: 'import_date_unreadable', params: { value: 'soon' }, message: 'server words' }] }
+  for (const drawn of [draw({ ...plan, refused }, language), renderToStaticMarkup(React.createElement(ImportRefusedRows, { refused, t: (key: string) => packs[language][key] }))]) {
+    const text = drawn.replace(/<!-- -->/g, '')
+    assert.ok(text.includes(words('import_plan_refused', { count: '60' })) && text.includes(`4 · Mina: ${words('import_date_unreadable', { value: 'soon' })}`) && text.includes(words('import_plan_more', { count: '59' })), text.slice(0, 900))
+  }
+  const unused = renderToStaticMarkup(React.createElement(ImportRefusedRows, { unused: true, t: (key: string) => packs[language][key], refused: { count: 1, rows: [{ rowNumber: 2, identifier: 'Mina', code: 'contact_date_not_used', params: { value: 'soon' } }] } })).replace(/<!-- -->/g, '')
+  assert.ok(unused.includes(words('import_plan_unused', { count: '1' })) && unused.includes(`2 · Mina: ${words('contact_date_not_used', { value: 'soon' })}`) && !unused.includes('ui-error'), unused)
+  for (const none of [undefined, null, { count: 0, rows: [] }]) assert.equal(renderToStaticMarkup(React.createElement(ImportRefusedRows, { refused: none })), '')
+  assert.ok(draw({ ...plan, receivedToday: { count: 3 } }, language).includes(words('import_plan_received_today', { count: '3' })))
+  assert.ok(!draw(plan, language).includes(packs[language].import_plan_received_today.replace('{count}', '').trim().slice(-12)))
+  assert.ok(draw({ ...plan, unused: [{ field: 'received_date', count: 1, examples: [{ name: 'Night Cream', from: null, to: 'soon' }] }] }, language).includes(packs[language].import_unused_received))
 }
 // A stock sheet: what is booked as a sale and what is only corrected; an older server sends neither.
 for (const language of ['en', 'km'] as const) {

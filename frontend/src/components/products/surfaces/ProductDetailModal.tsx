@@ -151,6 +151,27 @@ type PriceCellProps = {
   children: ReactNode
 }
 
+// Both live outside the window: a component declared inside it is a new one on every redraw, which rebuilds the links in
+// it and loses a tap that is under way.
+// The word stands right beside its value (owner, 27 Dec: no gap between Stock and 0).
+function Row({ label, children }: DetailRowProps) {
+  return (
+    <div className="flex min-w-0 items-baseline gap-1.5">
+      <span className="shrink-0 text-xs leading-relaxed text-gray-500 dark:text-gray-400">{label}</span>
+      <span className="min-w-0 flex-1 text-sm text-gray-800 dark:text-gray-200">{children}</span>
+    </div>
+  )
+}
+
+function PriceCell({ label, children }: PriceCellProps) {
+  return (
+    <div className="flex min-w-0 flex-wrap items-baseline gap-x-1">
+      <span className="shrink-0 text-xs leading-relaxed text-gray-500 dark:text-gray-400">{label}</span>
+      <span className="min-w-0 text-sm font-medium tabular-nums">{children}</span>
+    </div>
+  )
+}
+
 export default function ProductDetailModal({
   visible,
   children,
@@ -256,20 +277,6 @@ export default function ProductDetailModal({
   const showBatchChip = batchCount > 0 || (!showHistory && !!onManageBatches && productId > 0)
   // The branch choice of this product lasts while its details are open.
   useProductBranchChoice(productId)
-  // The word stands right beside its value (owner, 27 Dec: no gap between Stock and 0).
-  const Row = ({ label, children }: DetailRowProps) => (
-    <div className="flex min-w-0 items-baseline gap-1.5">
-      <span className="shrink-0 text-xs leading-relaxed text-gray-500 dark:text-gray-400">{label}</span>
-      <span className="min-w-0 flex-1 text-sm text-gray-800 dark:text-gray-200">{children}</span>
-    </div>
-  )
-  const PriceCell = ({ label, children }: PriceCellProps) => (
-    <div className="flex min-w-0 flex-wrap items-baseline gap-x-1">
-      <span className="shrink-0 text-xs leading-relaxed text-gray-500 dark:text-gray-400">{label}</span>
-      <span className="min-w-0 text-sm font-medium tabular-nums">{children}</span>
-    </div>
-  )
-
   // Received dates leads the links row; the report renders it first inside its
   // own chip row (and so does its loading fallback).
   const leadingPills = (

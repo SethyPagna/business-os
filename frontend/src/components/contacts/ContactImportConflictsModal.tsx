@@ -23,6 +23,8 @@ import {
 } from './contactImportReviewModel'
 import { normalizeContactName } from '../../utils/contactName'
 import ImportEmptyCells, { emptyCellsSentence, type EmptyCellsAnswer, type ImportEmptied } from '../imports/ImportEmptyCells'
+import { ImportRefusedRows } from '../imports/ImportStockPlan'
+import type { RefusedRows } from '../imports/importPlan.ts'
 
 type TranslateFn = (key: string) => string | undefined
 type NotifyFn = (message: string, tone?: string) => void
@@ -109,6 +111,8 @@ export default function ContactImportConflictsModal({ jobId, entityLabel, t, not
   const [total, setTotal] = useState(0)
   const [unresolvedTotal, setUnresolvedTotal] = useState(0)
   const [emptied, setEmptied] = useState<ImportEmptied | null>(null)
+  // Rows that are left out, and dates in the file that are not used: nothing to decide, but said before anything is written.
+  const [told, setTold] = useState<{ refused?: RefusedRows; unusedDates?: RefusedRows }>({})
   // What the person pressed here; until then the answer saved before, or the one that loses nothing.
   const [pressedAnswer, setPressedAnswer] = useState<EmptyCellsAnswer | null>(null)
   const emptyAnswer = pressedAnswer ?? emptied?.answer ?? 'keep'
@@ -147,12 +151,13 @@ export default function ContactImportConflictsModal({ jobId, entityLabel, t, not
     })
       .then((result) => {
         if (cancelled) return
-        const payload = (result || {}) as { rows?: ReviewRow[]; total?: number; page?: number; unresolvedContactConflicts?: number; emptied?: ImportEmptied | null }
+        const payload = (result || {}) as { rows?: ReviewRow[]; total?: number; page?: number; unresolvedContactConflicts?: number; emptied?: ImportEmptied | null; refused?: RefusedRows; unusedDates?: RefusedRows }
         const loadedRows = Array.isArray(payload.rows) ? payload.rows : []
         setRows(loadedRows)
         setTotal(Math.max(0, Number(payload.total) || 0))
         setUnresolvedTotal(Math.max(0, Number(payload.unresolvedContactConflicts) || 0))
         setEmptied(payload.emptied?.values ? payload.emptied : null)
+        setTold({ refused: payload.refused, unusedDates: payload.unusedDates })
         // A row's decision (saved via PATCH /:id/decisions) used to only
         // ever live in local component state -- reopening this modal, or
         // BackgroundImportTracker remounting it, re-fetched the same rows
@@ -433,6 +438,7 @@ export default function ContactImportConflictsModal({ jobId, entityLabel, t, not
     else onClose()
   }
   const noConflicts = total === 0 && !searchQuery && conflictFilter === 'all'
+  const onlyToLookAt = noConflicts && Boolean(emptied || told.refused || told.unusedDates)
 
   const unresolvedCount = rows.filter((row) => !resolvedRows.has(row.rowNumber)).length
 
@@ -445,10 +451,12 @@ export default function ContactImportConflictsModal({ jobId, entityLabel, t, not
     <PaginationControls compact rangeAsPageSize page={page} pageSize={CONTACT_REVIEW_PAGE_SIZE} totalItems={total} label={tr('records', 'records')} t={t} onPageChange={setPage} />
   )
   return (
-    <Modal title={<span className="inline-flex min-w-0 items-center gap-2"><ConflictIcon aria-hidden="true" className={`h-4 w-4 shrink-0 ${CONFLICT_ICON_CLASS}`} /><span className="min-w-0">{noConflicts && emptied ? tr('import_review_title', 'Review before importing') : tr('contacts_import_conflicts_title', 'Resolve name conflicts').replace('{type}', entityLabel)}</span></span>} onClose={onClose} size="lg" draggable unsavedChanges={{ dirty: hasTypedRenameDraft }}>
+    <Modal title={<span className="inline-flex min-w-0 items-center gap-2"><ConflictIcon aria-hidden="true" className={`h-4 w-4 shrink-0 ${CONFLICT_ICON_CLASS}`} /><span className="min-w-0">{onlyToLookAt ? tr('import_review_title', 'Review before importing') : tr('contacts_import_conflicts_title', 'Resolve name conflicts').replace('{type}', entityLabel)}</span></span>} onClose={onClose} size="lg" draggable unsavedChanges={{ dirty: hasTypedRenameDraft }}>
       <div className="space-y-4">
         {emptied ? <ImportEmptyCells emptied={emptied} answer={emptyAnswer} onAnswer={setPressedAnswer} t={t} disabled={confirming || savingBulk} /> : null}
-        {noConflicts && emptied ? null : (
+        <ImportRefusedRows refused={told.refused} t={t} />
+        <ImportRefusedRows refused={told.unusedDates} unused t={t} />
+        {onlyToLookAt ? null : (
           <p className="text-sm text-gray-500 dark:text-gray-400">
             <Sentences text={tr(
               'contacts_import_conflicts_intro',
@@ -464,7 +472,7 @@ export default function ContactImportConflictsModal({ jobId, entityLabel, t, not
           </div>
         ) : error ? (
           <div role="alert" className="ui-error my-4 text-center"><Sentences text={error} /></div>
-        ) : noConflicts && emptied ? null : noConflicts ? (
+        ) : onlyToLookAt ? null : noConflicts ? (
           <div className="flex items-center gap-2 rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-700 dark:border-green-900/40 dark:bg-green-900/10 dark:text-green-400">
             <CheckCircle2 className="h-4 w-4" />
             {tr('contacts_import_no_conflicts', 'No name or phone conflicts on this import.')}

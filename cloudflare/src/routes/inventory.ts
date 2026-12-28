@@ -49,7 +49,7 @@ import { findIdentityMatch, identityBarcodeKey, type ProductIdentityRow } from '
 import { buildIssueStateClauses, buildLikeAliasClause, foldNativeDigits, tokenizeSearchWords } from '../lib/searchMatch'
 import { buildFamilyRelevanceOrderSql, buildProductSearchQuery, parseRankedIds } from '../lib/productSearchQuery'
 import { fifoRemovalAllocations, isStockRemovalConflict, listBatchesForProduct, parseReceiptSellingPrice, planBranchStockRemoval, planMovementLotShares, planReceiptSellingPrice, planRemovalLotRecord, planReceiveBatchStock, planRemoveStockAcrossBatches, prepareReceiptLotTarget, receiveBatchStock, restoreBatchStockStatements, InsufficientBatchStockError, type ReceiptCostPreimage, type ReceiptSellingPriceRow, type StockWriteStatement } from '../lib/productBatches'
-import { applyMovementRevert, type RevertMovementRow } from '../lib/stockRevert'
+import { applyMovementRevert, DATED_STOCK_COUNT_REASON, movementReasonLocked, type RevertMovementRow } from '../lib/stockRevert'
 import { isStorableDate, normalizeTypedDate } from '../lib/batchCode'
 import { appendReceiptNotes, FREE_GOODS_REASON_NOTE, FREE_QUANTITY_NOT_RECEIPT, parseFreeQuantity, stockReceiptGateCode, stockReceiptGateMessage } from '../lib/stockReceiptGate'
 import { effectiveUnitCost } from '../lib/stockSessionMath'
@@ -58,7 +58,7 @@ import { parseDatedStockCountEntries, buildDatedStockCountPlan } from '../lib/da
 import { planDatedCountStock, stockToZeroRefusal } from '../lib/importStockPlan'
 import { applyDatedStockCountPlan, DatedStockCountConflictError } from '../lib/datedStockCountApply'
 import { parseRawDatedCountRows, resolveDatedStockCountRows } from '../lib/datedStockCountResolve'
-import { applyDatedStockCountDecisions, type DatedCountDecision } from '../lib/datedStockCountDecisions'
+import { applyDatedStockCountDecisions, datedCountRowsNeedingRights, PRODUCT_DISCOUNT_PRICE_REFUSAL, refusedRowNumbers, type DatedCountDecision } from '../lib/datedStockCountDecisions'
 import { formatStockChangeTelegramLines, formatTransferTelegramLines, sendTelegramEvent } from '../lib/telegram'
 import { TRANSFER_DIRECTION_ERROR, transferDirectionError } from '../lib/branchRoleGuards'
 import { catalogCostRecomputeIfChangedStatement, mirrorCostColumns, roundStoredCost } from '../lib/catalogCostRecompute'
@@ -1173,7 +1173,7 @@ app.get('/movements/:id/balance', async (c) => {
 app.get('/reasons', async (c) => c.json({ items: await readReasons(getDb(c.env)) }))
 
 // The movements a rename also changes: "Old", and "Old: note", of which only the first word is the reason.
-const LINKED_REASON = `lower(trim(COALESCE(reason,''))) = @from OR substr(lower(trim(COALESCE(reason,''))),1,length(@from)+1) = @from || ':'`
+const LINKED_REASON = `(lower(trim(COALESCE(reason,''))) = @from OR substr(lower(trim(COALESCE(reason,''))),1,length(@from)+1) = @from || ':')`
 
 app.get('/reasons/impact', async (c) => {
   const type = String(c.req.query('type') || 'adjust').trim().toLowerCase()
@@ -1225,8 +1225,9 @@ app.post('/reasons/replace', async (c) => {
     params: { value: JSON.stringify(next) },
   }]
   if (scope === 'linked') statements.push({
-    sql: `UPDATE inventory_movements SET reason = @to || substr(trim(reason),length(@from)+1) WHERE ${LINKED_REASON}`,
-    params: { from: from.toLowerCase(), to },
+    // A dated count is found again by its reason: those lines keep it.
+    sql: `UPDATE inventory_movements SET reason = @to || substr(trim(reason),length(@from)+1) WHERE ${LINKED_REASON} AND reason IS NOT @kept`,
+    params: { from: from.toLowerCase(), to, kept: DATED_STOCK_COUNT_REASON },
   })
   const results = await ordinaryBusinessBatch(db, statements)
   const linkedResult = results[1] as unknown as { changes?: number; meta?: { changes?: number } } | undefined
@@ -2874,12 +2875,26 @@ app.post('/dated-stock-count/resolve/apply-decisions', async (c) => {
   const decisionsIn = Array.isArray(body.decisions) ? body.decisions : []
   if (!resolvedIn || !unresolvedIn) return c.json({ success: false, error: 'resolved and unresolved (from a prior /resolve call) are both required' }, 400)
 
+  // A price and a new product take the rights of the product window; the refusal names the rows and nothing is written.
+  const needs = datedCountRowsNeedingRights(resolvedIn as any, unresolvedIn as any, decisionsIn as DatedCountDecision[])
+  if (needs.price.length && (getActionTier(user, 'products', 'edit') !== 'full' || getActionTier(user, 'products', 'price') === 'none')) {
+    return c.json({ success: false, ...PRODUCT_DISCOUNT_PRICE_REFUSAL, params: refusedRowNumbers(needs.price) }, 403)
+  }
+  const addRefused = getActionTier(user, 'products', 'add') !== 'full' ? needs.add : getActionTier(user, 'products', 'variant') !== 'full' ? needs.child : []
+  if (addRefused.length) {
+    return c.json({ success: false, error: 'You do not have permission to add products', code: 'import_product_add_required', params: refusedRowNumbers(addRefused) }, 403)
+  }
+
   const db = getDb(c.env)
   const result = await applyDatedStockCountDecisions(db, resolvedIn as any, unresolvedIn as any, decisionsIn as DatedCountDecision[])
 
   // New products, and a price decision on an existing one, both change product rows: the product lists turn over now, not at their TTL.
   // Awaited before any announcement (W3 Slice A).
   if (result.productsCreated.length || decisionsIn.length) await bumpVersion(c.env, 'products')
+  for (const { productId, before, after } of result.pricesChanged) {
+    const change = changedFields({ ...before }, { ...after })
+    if (change) await audit(c.env, user?.id ?? null, actorSnapshot(user), 'update', 'product', String(productId), null, change)
+  }
   if (result.productsCreated.length) {
     await audit(c.env, user?.id ?? null, actorSnapshot(user), 'dated_stock_count_resolve_products_created', 'inventory', null, { productsCreated: result.productsCreated })
     c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'update' }))
@@ -3382,9 +3397,10 @@ app.patch('/movements/:id/reason', async (c) => {
   // (lib/stockReason.ts), so the editor can always save back what they stored.
   if (stockReasonTooLong(reason)) return c.json({ error: `Reason is too long (max ${STOCK_REASON_MAX_LENGTH} characters)`, code: 'reason_too_long' }, 400)
   const db = getDb(c.env)
-  const mv = await db.prepare('SELECT id, product_id, reason FROM inventory_movements WHERE id = @id')
-    .get<{ id: number; product_id: number; reason: string | null }>({ id })
+  const mv = await db.prepare('SELECT id, product_id, movement_type, reason FROM inventory_movements WHERE id = @id')
+    .get<{ id: number; product_id: number; movement_type: string; reason: string | null }>({ id })
   if (!mv) return c.json({ error: 'Stock movement not found' }, 404)
+  if (movementReasonLocked(mv)) return c.json({ error: 'The app finds this change by its reason, so the reason cannot be edited. Nothing was changed.', code: 'movement_reason_locked' }, 409)
   await runOrdinaryBusinessWrite(db, 'UPDATE inventory_movements SET reason = @reason WHERE id = @id', { id, reason })
   const productId = Number(mv.product_id) || 0
   await audit(c.env, user?.id ?? null, actorSnapshot(user), 'stock_movement_reason_edit', 'product', productId || null, {

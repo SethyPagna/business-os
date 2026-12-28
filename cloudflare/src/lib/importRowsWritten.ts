@@ -21,8 +21,11 @@ export interface WrittenBy { id: string; at: string; by: string; ids: string[] }
 
 const contentOf = (row: WrittenRow) => [row.productId, row.branchId, row.kind, Math.round(row.quantity * 1e6) / 1e6, row.date.slice(0, 10)].join(':')
 const placeOf = (row: WrittenRow) => row.date ? MARKS : UNDATED_MARKS
-/** When and by whom the file was sent, the import and the row: the same however often the import is tried again. */
-const markSql = (row: string) => `replace(o.created_at, ' ', 'T') || '|' || COALESCE(o.created_by_id, '') || '|' || o.id || '|' || CAST(${row} AS INTEGER)`
+/**
+ * When the import was confirmed, who sent the file, the import and the row. Not the day the file was sent: it may wait while the
+ * shop is reset. Confirmed again after Retry it has another time, so a row can stand here twice (findWrittenRows counts it once).
+ */
+const markSql = (row: string) => `replace(COALESCE(json_extract(o.policy_json, '$.apply_authorized_at'), o.created_at), ' ', 'T') || '|' || COALESCE(o.created_by_id, '') || '|' || o.id || '|' || CAST(${row} AS INTEGER)`
 
 interface StockRow { rowNumber: number; action: string; existingId: unknown; plannedMode?: string; stockTarget?: { branchId: number; quantity: number }; code?: string; params?: Record<string, string | number>; message: string | null; data: Record<string, unknown>; known?: WrittenBy; changes?: Record<string, unknown>; unused?: unknown[] }
 
@@ -93,9 +96,12 @@ export async function findWrittenRows(db: D1Compat, job: { id: string; policy: R
   const again = writeAgainOf(job.policy)
   const since = undatedSince()
   const free = new Map<string, { ids: Set<string>; marks: Array<Omit<WrittenBy, 'ids'>> }>()
+  const counted = new Set<string>()
   for (const { content, mark, by } of marks) {
-    const [at, , id] = mark.split('|')
-    if (id === job.id || again.includes(id) || (content.endsWith(':') && at < since)) continue
+    const [at, , id, line] = mark.split('|')
+    const place = `${content}|${id}|${line}`
+    if (id === job.id || again.includes(id) || counted.has(place) || (content.endsWith(':') && at < since)) continue
+    counted.add(place)
     const same = free.get(content) ?? { ids: new Set(), marks: [] }
     free.set(content, same)
     same.ids.add(id)

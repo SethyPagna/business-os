@@ -264,7 +264,7 @@ runTest('links row: Received dates leads the report chips in one wrapping row, w
   assert.doesNotMatch(sheet, /data-product-field-history|field_history/, 'the edits are part of Stock records')
   assert.match(sheet, /canReadFieldHistory && productId > 0/, 'the edits keep their audit_log full gate')
   const root = report.indexOf('<div className="flex flex-wrap gap-1.5">\n      {leadingPills}')
-  assert.ok(root > 0 && root < report.indexOf('<Pill section="movements"'), 'the report renders the leading chips first inside its own wrapping root')
+  assert.ok(root > 0 && root < report.indexOf("pill({ section: 'movements'"), 'the report renders the leading chips first inside its own wrapping root')
   assert.match(report, /basis-full[^"]*"><Sentences text=\{error\} \/>/, 'a load error takes its own line')
   assert.doesNotMatch(report, /ChevronRight/, 'chips carry no chevron')
   // Content-sized chips, bounded by the row; a label longer than the row scrolls inside its chip.

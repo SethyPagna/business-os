@@ -202,8 +202,6 @@ console.log('PASS routes: ' + TYPED_DATE_SITES.length + ' typed-date surfaces re
 const MONTH_FIRST_ALLOWED = new Map([
   // The column header IS the format. Stated data, not advice.
   ['lib/batchCode.ts', /BATCH_DATE_COLUMN_MONTH_FIRST = 'batch\(mm\/dd\/yyyy\)'/],
-  // The warning quotes whichever order the row's own header dictates.
-  ['lib/importEngine.ts', /receivedDateOrder === 'day-first' \? 'dd\/mm\/yyyy' : 'mm\/dd\/yyyy'/],
   // The unified stock sheet's bare `date` column is month-first forever, and
   // the message says so in those words. Client mirror:
   // frontend/src/components/products/import/unifiedStockImport.ts.
@@ -223,7 +221,7 @@ for (const full of walk(SRC)) {
     if (!allowed || !allowed.test(line)) messageOffenders.push(rel + ': ' + trimmed)
   }
 }
-assert.ok(monthFirstMentions >= 3, 'the message sweep must have found the known month-first strings, saw ' + monthFirstMentions)
+assert.ok(monthFirstMentions >= MONTH_FIRST_ALLOWED.size,'the message sweep must have found the known month-first strings, saw ' + monthFirstMentions)
 assert.deepStrictEqual(
   messageOffenders, [],
   'a live string still tells someone to type month-first:\n' + messageOffenders.join('\n'),
@@ -274,11 +272,10 @@ assert.equal(
   REFUSAL.test("params.received_at = resolvedIso"), false,
   'control: and does not match an ordinary line',
 )
-// The importer's warning quotes the column it read and that column's order,
-// instead of asserting one fixed order for every header.
+// The importer reads a received date in the order its column names, and asks for the one form that no order can turn around.
 assert.ok(
-  read('lib/importEngine.ts').includes('${receivedDateHeader} column, which is read ${expected}'),
-  'the unreadable_batch_date warning names the header it read and the order it used',
+  read('lib/importEngine.ts').includes('normalizeToIsoDate(rawReceivedDate, receivedDateOrder)') && read('lib/importDates.ts').includes('cannot be read. Write it as year-month-day'),
+  'a received date that cannot be read is refused with the form to retype it in',
 )
 console.log('PASS messages: ' + monthFirstMentions + ' month-first strings remain, all naming a spreadsheet column rather than advising a person')
 

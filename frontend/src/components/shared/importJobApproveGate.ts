@@ -19,9 +19,11 @@
 // sure a reviewer SEES the conflicts before committing, not forcing every
 // row to be individually resolved before Approve can ever run.
 
+import { contactImportHasToShow, type ContactImportSummary } from '../contacts/contactImportPostStartFlow.ts'
+
 export interface ApproveGateJob {
   type?: unknown
-  summary?: { warned?: unknown; emptied_values?: unknown } | null
+  summary?: ContactImportSummary
 }
 
 export const CONTACT_IMPORT_JOB_TYPES = new Set(['customers', 'suppliers', 'delivery_contacts'])
@@ -43,7 +45,6 @@ export function shouldPromptConflictReviewBeforeApprove(
   jobId: string,
 ): boolean {
   if (!CONTACT_IMPORT_JOB_TYPES.has(String(job.type || ''))) return false
-  // Saved values that the file's empty cells would empty are a question of the same window.
-  if (!(Number(job.summary?.warned || 0) > 0 || Number(job.summary?.emptied_values || 0) > 0)) return false
+  if (!contactImportHasToShow(job.summary)) return false
   return !reviewedJobIds.has(jobId)
 }

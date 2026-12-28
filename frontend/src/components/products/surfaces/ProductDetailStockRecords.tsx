@@ -410,6 +410,8 @@ export function StockRecordsList({ data, t, fmtUSD, fmtKHR, canViewCosts, onLeav
         <p className="py-2 text-center text-xs text-gray-400">{tr('loading', 'Loading...')}</p>
       ) : (
         <>
+          {/* Owner, 5 Oct 2026: the list says its rows open. */}
+          {data.entries.length ? <p data-records-hint="" className="text-xs leading-relaxed text-gray-500 dark:text-gray-400">{tr('tap_to_view_details', 'Tap a record to view details.')}</p> : null}
           {data.entries.map((entry) => entry.kind === 'movement' ? movementRow(entry.row) : editRow(entry.record))}
           {!data.entries.length && !data.error ? <p className="py-2 text-center text-xs text-gray-400">{tr('no_data_found', 'No data found')}</p> : null}
           {data.history && data.movements && data.movements.length < data.total ? (
