@@ -121,7 +121,7 @@ runTest('Enter still queues the current line', () => {
 runTest('a set can target zero; an add or a remove of nothing still cannot', () => {
   // "Set to 0" is how an operator empties a received date. The Worker half is
   // proven in cloudflare/scripts/test-stock-set-zero-pure.cjs. One rule, both halves.
-  assert.equal(refusalFor({ mode: 'set', quantity: '0', lot: null }), null, 'a set to zero is allowed')
+  assert.equal(refusalFor({ mode: 'set', quantity: '0', lot: null, lotChoice: 'none' }), null, 'a set to zero is allowed')
   assert.equal(refusalFor({ mode: 'set', quantity: '' })?.key, 'fast_stockin_set_qty', 'a blank box never queues "set to 0" by accident')
   assert.equal(refusalFor({ mode: 'set', quantity: '-1' })?.key, 'fast_stockin_set_qty', 'a set cannot go negative')
   assert.equal(refusalFor({ mode: 'remove', quantity: '0' })?.key, 'fast_stockin_qty', 'a remove of nothing is refused')
@@ -160,10 +160,11 @@ runTest('the write honours the mode through the one adjust kernel; add keeps its
   }
   // add: exactly one call site to the receipt transport (the sequential fallback)
   assert.equal((modalSource.match(/await receiveBatchStock\(/g) || []).length, 1)
-  // the receipt gate guards adds only; a remove or set has no supplier or cost to gate
+  // the receipt gate guards adds, and a set that puts its units on a new date; a remove or any other set has no supplier or cost to gate
+  assert.equal(refusalFor({ mode: 'set', supplierName: '', unitCost: '', quantity: '3', lot: null, lotChoice: 'new', branchQuantity: 2 })?.gate, 'supplier_required')
   assert.equal(refusalFor({ mode: 'add', supplierName: '' })?.gate, 'supplier_required')
   assert.equal(refusalFor({ mode: 'remove', supplierName: '', unitCost: '' }), null)
-  assert.equal(refusalFor({ mode: 'set', supplierName: '', unitCost: '', quantity: '3' }), null)
+  assert.equal(refusalFor({ mode: 'set', supplierName: '', unitCost: '', quantity: '3', lotChoice: 4 }), null)
   assert.equal(refusalFor({ mode: 'add', canEditCosts: false })?.key, 'product_cost_edit_required', 'hidden receipt inputs refuse an add, never a correction')
   // only a session with an Add is a receipt: only then is there a Payment step (credit + due date)
   assert.deepEqual(sessionSteps('add', []), ['items', 'payment', 'review'])

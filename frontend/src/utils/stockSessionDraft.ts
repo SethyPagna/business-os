@@ -45,7 +45,7 @@ export type StockSessionLine = {
   quantity: number
   /** Add only: units the supplier gave at no cost. */
   freeQuantity: number
-  /** Add only: the unit cost PAID (4 dp), before free units dilute it. */
+  /** Add: the unit cost PAID (4 dp), before free units dilute it. Set with a new received date: the cost of the units it adds. */
   unitCost: string
   /** The cost as typed on the Items step, so Payment's reset can restore it. */
   typedUnitCost?: string
@@ -135,7 +135,7 @@ function normalizeLine(raw: unknown, mintRequestId: () => string): StockSessionL
     mode,
     quantity: Number.isFinite(quantity) ? quantity : 0,
     freeQuantity: mode === 'add' && Number.isSafeInteger(free) && free > 0 ? free : 0,
-    unitCost: mode === 'add' ? asString(line.unitCost) : '',
+    unitCost: mode === 'add' || (mode === 'set' && line.batchChoice === 'new') ? asString(line.unitCost) : '',
     ...(typeof line.typedUnitCost === 'string' ? { typedUnitCost: line.typedUnitCost } : {}),
     sellingPrice: mode === 'add' ? asString(line.sellingPrice) : '',
     freeGoods: mode === 'add' && line.freeGoods === true,
@@ -373,6 +373,12 @@ export function buildStockLineRequest(line: StockSessionLine, ctx: LineRequestCo
       ...kindNote, branchId,
       // A lot-scoped count correction; without a dated lot, the branch total.
       ...(batchId != null ? { setScope: line.setScope || 'lot', batchId, expectedLotQuantity: line.expectedLotQuantity } : {}),
+      // A new date: the units the figure adds are a receipt, with its date, supplier and cost. The server refuses it to a person who may not add stock with cost.
+      ...(line.batchChoice === 'new' ? {
+        receivedDate: ctx.receivedDate.trim() || null, attribution: 'receipt',
+        supplierId: ctx.supplier.supplierId, supplierName: ctx.supplier.supplierName.trim() || null,
+        unitCostUsd: lineWireUnitCost(line), paymentStatus: 'paid',
+      } : {}),
       conditionTag: line.conditionTag || undefined,
       sessionId: ctx.sessionId,
       client_request_id: line.requestId,
@@ -643,6 +649,12 @@ export function lineEntryRefusal(input: {
       const preview = scopedSetPreview({ scope: 'lot', targetQuantity: qty, lotQuantity: input.lot.quantity, branchQuantity: input.branchQuantity })
       if (!preview.valid) return { key: 'stock_set_lot_negative', fallback: 'The selected received date does not have enough stock for this branch total.', field: 'qty' }
     }
+    if (input.lotChoice === 'new') {
+      if (qty <= input.branchQuantity) return { key: 'stock_set_new_date_higher', fallback: 'A new received date is only for a higher figure.', field: 'qty' }
+      const gate = stockReceiptGateCode({ isStockIn: true, supplierName: input.supplierName, unitCostUsd: input.unitCost, quantity: qty - input.branchQuantity })
+      if (gate === 'free_goods_required') return { key: 'stock_set_new_date_free', fallback: 'Enter a cost above $0, or put free goods in with Add.', field: 'cost' }
+      if (gate) return { key: gate, fallback: gate, field: gate === 'supplier_required' ? 'supplier' : 'cost', gate }
+    }
     return null
   }
   if (input.mode === 'remove') {
@@ -718,8 +730,9 @@ export function kindNoteLinesRefusal(lines: readonly StockSessionLine[], branchI
  * now -- it can be cleared after the items were added (spec 4.1).
  */
 export function sessionLinesRefusal(lines: readonly StockSessionLine[], shared: { supplierName: string; supplierHidden?: boolean }): SessionLinesRefusal | null {
-  const pending = lines.filter((line) => line.status !== 'saved' && line.mode === 'add')
-  const empty = pending.find((line) => !line.createPayload && line.quantity + line.freeQuantity <= 0)
+  // A Set with a new received date is a receipt of the units it adds, so it needs the shared Supplier too.
+  const pending = lines.filter((line) => line.status !== 'saved' && (line.mode === 'add' || (line.mode === 'set' && line.batchChoice === 'new')))
+  const empty = pending.find((line) => line.mode === 'add' && !line.createPayload && line.quantity + line.freeQuantity <= 0)
   if (empty) return { key: empty.key, messageKey: 'fast_stockin_qty', fallback: 'Quantity must be at least 1', field: 'qty' }
   for (const line of pending) {
     if (line.quantity + line.freeQuantity <= 0) continue
@@ -774,6 +787,8 @@ export type StockLineReview = {
   kind: StockKind | ''
   reason: string
   freeQuantity: number
+  /** A Set that puts its units on a new received date (lotLabel): their unit cost. */
+  newUnitCost: number | null
 }
 
 export type ReceivingCostEstimate =
@@ -793,6 +808,7 @@ export function reviewStockLine(line: StockSessionLine, branchId: string, costPr
     key: line.key, name: line.productName, barcode: String(line.product.barcode || ''), mode: line.mode, stockBefore, lotLabel: line.batchLabel,
     tag: line.conditionTag, kind: line.kind, reason: line.reason, freeQuantity: line.freeQuantity,
     costBefore: null, costAfter: null, priceBefore: null, priceAfter: null,
+    newUnitCost: line.mode === 'set' && line.batchChoice === 'new' ? toNumber(line.unitCost) : null,
   }
   if (line.mode === 'add') {
     const added = Math.max(0, line.quantity) + Math.max(0, line.freeQuantity)

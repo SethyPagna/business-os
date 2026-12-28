@@ -280,7 +280,10 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
             invalid={ring('qty')}
             onEnter={onAdd}
           />
-          {tagSelect}
+          {/* A new date: its cost, as on Add, in the place of the condition, which only units that go can have. */}
+          {mode === 'set' && lotValue === 'new' ? (
+            <InsetNumberField label={tr('cost', 'Cost')} value={unitCost} onChange={onUnitCost} step="0.0001" disabled={busy || !canEditCosts} invalid={ring('cost')} onEnter={onAdd} />
+          ) : tagSelect}
         </div>
       )}
 

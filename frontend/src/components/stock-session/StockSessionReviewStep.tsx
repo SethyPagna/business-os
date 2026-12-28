@@ -49,7 +49,7 @@ export default function StockSessionReviewStep({ tr, usdSymbol, canViewCosts, su
               </div>
               {review.barcode ? <span className="block break-all dense-id text-[10px] text-gray-400">{review.barcode}</span> : null}
               <div className="flex flex-wrap gap-x-2 gap-y-0.5 text-xs text-gray-600 dark:text-gray-300">
-                {review.mode === 'set' ? <>{lot}{lot ? <span aria-hidden="true">·</span> : null}{stock}{review.kind ? <><span aria-hidden="true">·</span><span>{operation(review)}</span></> : null}</> : null}
+                {review.mode === 'set' ? <>{lot}{lot ? <span aria-hidden="true">·</span> : null}{stock}{review.newUnitCost != null ? <><span aria-hidden="true">·</span><span>{tr('received_date_new', 'New · {date}').replace('{date}', review.lotLabel)}</span>{canViewCosts ? <><span aria-hidden="true">·</span><span>{tr('cost', 'Cost')} {cost4(review.newUnitCost)}</span></> : null}</> : null}{review.kind ? <><span aria-hidden="true">·</span><span>{operation(review)}</span></> : null}</> : null}
                 {review.mode === 'remove' ? <>{stock}{lot ? <><span aria-hidden="true">·</span>{lot}</> : null}<span aria-hidden="true">·</span><span>{review.tag || operation(review) || tr('stock_remove_entirely', 'Remove entirely')}</span></> : null}
                 {review.mode === 'add' ? (
                   <>

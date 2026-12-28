@@ -545,6 +545,9 @@ export default function FastStockInModal({
     return () => window.removeEventListener('keydown', onEscape, true)
   })
 
+  // A new received date carries a cost: on a higher Set it is offered only to a person who may add stock with cost (the server's rule too).
+  const newDateOffered = mode === 'add' || (mode === 'set' && canReceive && canEditCosts)
+
   // ---- received dates (lots) of the picked product at the session branch ----
   useEffect(() => {
     if (!lotsKey) { setBatchOptions([]); setLotsFailed(false); setLotsLoadedFor(''); return }
@@ -560,7 +563,7 @@ export default function FastStockInModal({
         pendingBatchRestoreRef.current = null
         const choices = sessionLotChoices(mode, lots, supplier)
         if (typeof restore === 'number' && choices.some((lot) => Number(lot.id) === restore)) setBatchChoice(restore)
-        else if (restore === 'new' && mode === 'add') setBatchChoice('new')
+        else if (restore === 'new' && newDateOffered) setBatchChoice('new')
         else setBatchChoice(defaultLotChoice({ mode, choices, sheetBatchId: sheetBatchRef.current, sharedDate: receivedDate }))
         sheetBatchRef.current = null
       })
@@ -580,7 +583,8 @@ export default function FastStockInModal({
   // The shared Supplier narrows Remove/Set lots; a lot it filters out is not kept.
   useEffect(() => {
     if (!lotsReady || !lotsKey || mode === 'add') return
-    const valid = typeof batchChoice === 'number' ? lotChoices.some((lot) => Number(lot.id) === batchChoice) : (batchChoice === 'none' && !lotChoices.length)
+    const valid = typeof batchChoice === 'number' ? lotChoices.some((lot) => Number(lot.id) === batchChoice)
+      : batchChoice === 'new' ? newDateOffered : !lotChoices.length
     if (!valid) setBatchChoice(defaultLotChoice({ mode, choices: lotChoices, sharedDate: receivedDate }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lotChoices, lotsReady])
@@ -630,8 +634,9 @@ export default function FastStockInModal({
   if (!refusal && picked && lotsKey && !lotsReady) refusal = { key: 'loading', fallback: 'Loading...', field: 'lot' }
   if (!refusal && picked && lotsKey && lotsFailed) refusal = { key: 'batches_load_failed', fallback: 'Could not load received dates.', field: 'lot' }
   if (!refusal && picked && mode === 'set' && batchChoice === 'none' && Number(quantity) > branchQuantity) {
-    // Without a dated lot a Set can only lower the branch; raising is a receipt (Add).
-    refusal = { key: 'no_batches_for_branch', fallback: 'No received dates for this branch', field: 'lot' }
+    // Without a dated lot a Set can only lower the branch; a higher figure needs a date for its units.
+    refusal = newDateOffered ? { key: 'stock_date_required', fallback: 'Choose the received date.', field: 'lot' }
+      : { key: 'no_batches_for_branch', fallback: 'No received dates for this branch', field: 'lot' }
   }
   if (!refusal && editedLine?.asked?.includes('date') && batchChoice === 'none') refusal = { key: 'stock_date_required', fallback: 'Choose the received date.', field: 'lot' }
   const refusalMessage = refusal
@@ -778,7 +783,7 @@ export default function FastStockInModal({
     // The free row belongs to the item: an edit of the paid row keeps it.
     const free = mode === 'add' ? editingLine?.freeQuantity || 0 : 0
     // Kept on a Qty 0 item too: its free row shows it; the wire sends 0 (lineWireUnitCost).
-    const lineCost = mode !== 'add' ? '' : unitCost.trim()
+    const lineCost = mode === 'add' || (mode === 'set' && batchChoice === 'new') ? unitCost.trim() : ''
     const linePrice = mode === 'add' ? sellingPrice.trim() : ''
     // A product made in this session is created with the price and cost the line shows.
     const heldPayload = createPayload ? {
@@ -1283,8 +1288,10 @@ export default function FastStockInModal({
       label: `${batchDisplayLabel(lot, tr('batch', 'Received date'))} · ${lot.quantity}${mode === 'add' && lot.supplier_name ? ` · ${lot.supplier_name}` : ''}`,
     })
     if (mode === 'add') return [{ value: 'new', label: newLabel }, ...lotChoices.map(lotRow)]
-    if (!lotChoices.length) return [{ value: 'none', label: `${tr('stock_set_branch_total', 'Branch total')} · ${branchQuantity}`, disabled: true }]
-    return lotChoices.map(lotRow)
+    // Dates that exist first: a new delivery goes in with Add, not with a count.
+    const newDate = newDateOffered ? [{ value: 'new', label: newLabel }] : []
+    if (!lotChoices.length) return [{ value: 'none', label: `${tr('stock_set_branch_total', 'Branch total')} · ${branchQuantity}`, disabled: true }, ...newDate]
+    return [...lotChoices.map(lotRow), ...newDate]
   })()
 
   const onLot = (value: string) => {
@@ -1442,7 +1449,7 @@ export default function FastStockInModal({
                   setSupplier(next)
                   if (supplierRefused && next.supplierName.trim()) { setSupplierRefused(false); setLinesInvalidKey('') }
                 }}
-                showSupplier={mode === 'add' || canViewSupplier(user)}
+                showSupplier={mode === 'add' || batchChoice === 'new' || canViewSupplier(user)}
                 supplierInvalid={invalidField === 'supplier' || (supplierRefused && !supplier.supplierName.trim())}
                 branchId={branchId}
                 onBranch={changeBranch}

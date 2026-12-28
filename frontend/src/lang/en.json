@@ -6606,6 +6606,8 @@
   "lot_quantity": "Received-date quantity",
   "branch_total": "Branch total",
   "stock_set_lot_negative": "The selected received date does not have enough stock for this branch total.",
+  "stock_set_new_date_higher": "A new received date is only for a higher figure.",
+  "stock_set_new_date_free": "Enter a cost above $0, or put free goods in with Add.",
   "selected_received_date": "Selected received date",
   "stock_adjust_set_lot_quantity": "Set received-date quantity",
   "stock_correction_use_history": "Use Undo/Redo in history for this Set",
