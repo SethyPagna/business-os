@@ -69,7 +69,7 @@ let movements = []
 function fill() {
   movements = []
   seedStockFixture(db, () => {
-    db.exec("DELETE FROM sale_items; DELETE FROM sales; DELETE FROM inventory_movements; DELETE FROM product_batches; INSERT OR IGNORE INTO branches (id, name) VALUES (1, 'Main'), (2, 'Second'); INSERT OR IGNORE INTO products (id, name, unit, is_active) VALUES (1, 'Item', 'pcs', 1)")
+    db.exec("DELETE FROM return_items; DELETE FROM sale_items; DELETE FROM sales; DELETE FROM inventory_movements; DELETE FROM product_batches; INSERT OR IGNORE INTO branches (id, name) VALUES (1, 'Main'), (2, 'Second'); INSERT OR IGNORE INTO products (id, name, unit, is_active) VALUES (1, 'Item', 'pcs', 1)")
     db.exec("INSERT INTO product_batches (id, variant_product_id, batch_key, received_at, unit_cost_usd) VALUES (1, 1, 'a', '2026-08-01', 3.3333)")
     for (let id = 1; id <= 14; id += 1) {
       const branch = pick([1, 2]), total = pick([10, 7.35, 0.99])
@@ -78,13 +78,22 @@ function fill() {
     }
     // One day has a cancelled sale and nothing else.
     db.prepare("INSERT INTO sales (id, receipt_number, created_at, sale_status, branch_id, branch_name, subtotal_usd, total_usd, payment_method) VALUES (15,'T-15',?,'cancelled',1,'B',5,5,'Cash')").run(['2026-09-16 05:00:00'])
-    // Returns 101 and 102 belong to sales that count, 103 to the cancelled sale, 104 has no sale, 105 is cancelled itself.
-    for (const [id, sale, status] of [[101, 1, 'completed'], [102, 2, 'completed'], [103, 15, 'completed'], [104, null, 'completed'], [105, 3, 'cancelled']]) db.prepare("INSERT OR REPLACE INTO returns (id, sale_id, status, return_scope) VALUES (?, ?, ?, 'customer')").run([id, sale, status])
+    // Two sales profit has no cost of: one of $0, and one whose line has no recorded cost.
+    for (const [id, total, cost] of [[16, 0, 0.4], [17, 10, null]]) {
+      db.prepare("INSERT INTO sales (id, receipt_number, created_at, sale_status, branch_id, branch_name, subtotal_usd, total_usd, payment_method) VALUES (?,?,'2026-08-30 05:00:00','completed',1,'B',?,?,'Cash')").run([id, `T-${id}`, total, total])
+      db.prepare("INSERT INTO sale_items (sale_id, product_id, product_name, quantity, applied_price_usd, total_usd, cost_price_usd) VALUES (?,1,'Item',1,?,?,?)").run([id, total, total, cost])
+    }
+    db.exec("INSERT INTO sale_items (sale_id, product_id, product_name, quantity, applied_price_usd, total_usd, cost_price_usd) VALUES (15,1,'Item',1,5,5,0.4)")
+    // Returns 101 and 102 belong to sales that count, 103 to the cancelled sale, 104 has no sale, 105 is cancelled itself, 106 and 107 belong to the two sales above.
+    for (const [id, sale, status] of [[101, 1, 'completed'], [102, 2, 'completed'], [103, 15, 'completed'], [104, null, 'completed'], [105, 3, 'cancelled'], [106, 16, 'completed'], [107, 17, 'completed']]) {
+      db.prepare("INSERT OR REPLACE INTO returns (id, sale_id, status, return_scope) VALUES (?, ?, ?, 'customer')").run([id, sale, status])
+      db.prepare("INSERT INTO return_items (return_id, sale_item_id, product_id, product_name, quantity, applied_price_usd, total_usd, cost_price_usd, stock_action, return_to_stock, branch_id) VALUES (?, (SELECT MIN(id) FROM sale_items WHERE sale_id = ?), 1, 'Item', 1, 0, 0, 0.4, 'damaged', 0, 1)").run([id, sale])
+    }
     for (let id = 1; id <= 46; id += 1) {
       const row = { id, branch_id: pick([1, 1, 2]), movement_type: pick(['remove', 'remove', 'remove', 'write_off', 'sale', 'transfer_out']), quantity: pick([1, 2, 5, 0.5]), unit_cost_usd: pick([null, 0, 1.2345, 8]), batch_id: pick([null, null, 1]),
         removal_kind: pick(['broken', 'broken', 'lost', 'lost', 'count', null]), created_at: at(pick([0, 1, 2, 2, 5, 6, 9, 21, 40, 41])), reference_id: null }
       // Goods a customer brought back broken and that were thrown away with the return.
-      if (id > 40) Object.assign(row, { movement_type: pick(['write_off', 'write_off', 'remove']), reference_id: String(pick([101, 101, 102, 102, 103, 104, 105])), removal_kind: 'broken' })
+      if (id > 40) Object.assign(row, { movement_type: pick(['write_off', 'write_off', 'remove']), reference_id: String(pick([101, 101, 101, 102, 102, 103, 104, 105, 106, 107])), removal_kind: 'broken' })
       else if (id > 30 && rnd() < 0.6) Object.assign(row, { movement_type: 'add', reference_id: `revert:${id - 30}`, removal_kind: null })
       movements.push(row)
       db.prepare('INSERT INTO inventory_movements (id, product_id, branch_id, movement_type, quantity, unit_cost_usd, total_cost_usd, batch_id, removal_kind, created_at, reference_id) VALUES (?,1,?,?,?,?,NULL,?,?,?,?)')
@@ -109,7 +118,7 @@ function walk({ startDate, endDate, branchId, granularity }) {
     const sum = periods.get(periodOf(day, granularity)) ?? { usd: 0, broken: 0, lost: 0, unsorted: 0, qty: 0, unvalued: 0, returned: 0, returnedQty: 0 }
     periods.set(periodOf(day, granularity), sum)
     const unit = row.unit_cost_usd ?? (row.batch_id ? 3.3333 : null)
-    // Profit already carries the cost of what came back broken, as long as the sale and the return count.
+    // Profit already carries the cost of what came back broken, as long as the sale and the return count and that sale brought its cost into profit.
     if (row.movement_type === 'write_off' && ['101', '102'].includes(row.reference_id)) { sum.returned += (unit ?? 0) * row.quantity; sum.returnedQty += row.quantity; continue }
     sum.qty += row.quantity
     if (unit === null) { sum.unvalued += 1; continue }
@@ -173,6 +182,8 @@ async function main() {
   const CONTROLS = {
     'the graph shows the day of the server clock': ['lib/salesAnalytics.ts', "(row) => periodKeyFor({ id: 0, created_at: row.created_at }, granularity), BUCKET_MONEY_PLACES)]", '(row) => String(row.created_at).slice(0, 10), BUCKET_MONEY_PLACES)]'],
     'every range is drawn by day': ['lib/salesAnalytics.ts', "(row) => periodKeyFor({ id: 0, created_at: row.created_at }, granularity), BUCKET_MONEY_PLACES)]", "(row) => periodKeyFor({ id: 0, created_at: row.created_at }, 'day'), BUCKET_MONEY_PLACES)]"],
+    'a return of a $0 sale is left out of the losses': ['lib/removalLosses.ts', 'AND ${SALE_IN_PROFIT} AND si.cost_price_usd IS NOT NULL', 'AND si.cost_price_usd IS NOT NULL'],
+    'a return of a line without a cost is left out of the losses': ['lib/removalLosses.ts', 'AND ${SALE_IN_PROFIT} AND si.cost_price_usd IS NOT NULL', 'AND ${SALE_IN_PROFIT}'],
     'broken goods from returns are counted twice': ['lib/removalLosses.ts', 'if (Number(row.cost_in_profit) === 1) {', 'if (false) {'],
     'a count is a loss': ['lib/removalLosses.ts', "`${alias}.removal_kind IS NOT 'count'`", '`1 = 1`'],
     'only days with a sale show a loss': ['routes/compat.ts', '? { lossPeriods } : {})', '? { lossPeriods: lossPeriods.filter((row) => periodData.some((sold) => sold.period === row.period)) } : {})'],
@@ -190,7 +201,7 @@ async function main() {
   state = 11; fill()
   const query = { startDate: '2026-08-29', endDate: '2026-10-31', granularity: 'day' }, sales = (answer) => JSON.stringify([answer.periodData, answer.totals.revenue_usd, answer.totals.profit_usd, answer.byPayment])
   const before = await app.get('/analytics', query, ADMIN)
-  db.exec('ALTER TABLE inventory_movements DROP COLUMN removal_kind')
+  db.exec('DROP INDEX idx_inventory_movements_unsorted_loss; ALTER TABLE inventory_movements DROP COLUMN removal_kind')
   const old = await app.get('/analytics', query, ADMIN), report = await app.get('/reports/periods', query, ADMIN)
   assert.ok(before.lossPeriods.length > 0 && !/removal_loss|after_losses|lossPeriods/.test(JSON.stringify([old, report.rows])), 'no loss figure without the column')
   assert.equal(sales(old), sales(before))
