@@ -414,6 +414,8 @@ export default function ReceiptSettings() {
   ]
   const appliedReceiptConfig = useMemo(() => buildAppliedReceiptConfig({ settings, template: tpl }), [settings, tpl])
   const typedPreviewTargetRef = previewTargetRef as RefObject<HTMLElement | null>
+  // A new printed language is what the preview shows again.
+  useEffect(() => setPreviewLanguage(null), [tpl.receipt_language])
   const shownLanguage = previewLanguage || tpl.receipt_language || 'en'
   const previewTemplate = previewLanguage ? { ...appliedReceiptConfig.template, receipt_language: previewLanguage } as ReceiptTemplate : appliedReceiptConfig.template
 

@@ -18,6 +18,8 @@ import { readdirSync, readFileSync } from 'node:fs'
 import ts from 'typescript'
 import { saleSubmitRefusalText } from '../src/api/saleSubmitErrors.ts'
 import { cashShiftRefusalOutcome, KEPT_SALE_REFUSALS, saleRefusalReleaseKind } from '../src/components/pos/cashShiftRefusalRelease.ts'
+import { newSaleRequestId, savedSaleIsSent, savedSalePaidOtherwise } from '../src/components/pos/posOrderTabs.ts'
+import { saleStatusDisplay } from '../src/utils/saleStatusDisplay.ts'
 import { OFFLINE_OWNER_REVIEW_MESSAGE } from '../src/api/offlineQueueOwnership.ts'
 
 const posSource = readFileSync(new URL('../src/components/pos/POS.tsx', import.meta.url), 'utf8').replace(/\r\n?/g, '\n')
@@ -44,14 +46,16 @@ function firstPressCatchBlock(): string {
   assert.ok(block, 'the first-press catch is in handleCheckout')
   return block
 }
-const RETRY_CODE = compile(`${extract('releaseCashShiftRefusal')}\n${extract('handleCheckout')}`, 'handleCheckout')
+const RETRY_CODE = compile(`${extract('releaseCashShiftRefusal')}\n${extract('keepChangedOrder')}\n${extract('notedReceipt')}\n${extract('handleCheckout')}`, 'handleCheckout')
 const FIRST_PRESS_CODE = compile(`${extract('releaseCashShiftRefusal')}\nasync function firstPress(e, submittedRequestId) ${firstPressCatchBlock()}`, 'firstPress')
 
-type Order = { id: string; checkoutRequestId: string; checkoutPayload?: Record<string, unknown>; checkoutReviewRequestId?: string }
+type Order = { id: string; checkoutRequestId: string; checkoutPayload?: Record<string, unknown>; checkoutReviewRequestId?: string; saleRequestId?: string; earlierReceipt?: string }
 type Refusal = Error & { status?: number; code?: string }
 
-/** `stored`: the order exactly as an older version left it in the browser storage. `recordedOnPress`: the press (counted from 1) the server records. */
-async function scenario(refusal: Refusal, options: { receipt?: boolean; lookupFails?: boolean; stored?: string; recordedOnPress?: number } = {}) {
+/** `stored`: the order exactly as an older version left it in the browser storage. `recordedOnPress`: the press (counted from 1) the server records.
+ *  `savedSale`: the sale the server has under this number, found by the receipt check with this number (counted from 1). */
+async function scenario(refusal: Refusal, options: { receipt?: boolean; lookupFails?: boolean; stored?: string; recordedOnPress?: number; savedSale?: Record<string, unknown>; savedFrom?: number; pack?: Record<string, string> } = {}) {
+  let looked = 0
   let orders: Order[] = JSON.parse(options.stored ?? JSON.stringify([{ id: 'order-1', checkoutRequestId: 'frozen-1', checkoutPayload: { client_request_id: 'frozen-1' } }]))
   const activeOrder: Record<string, unknown> = { ...orders[0] }
   const ref = { current: new Map([['order-1', 'frozen-1']]) }
@@ -62,25 +66,28 @@ async function scenario(refusal: Refusal, options: { receipt?: boolean; lookupFa
   let recorded: unknown = null
   const shared = {
     captureActorReadScope: () => ({}), isActorReadScopeCurrent: () => true, assertActorSessionDispatchAllowed: () => {},
-    cashShiftRefusalOutcome, saleRefusalReleaseKind, SHIFT_STATE_CHANGED_EVENT: 'shift-state-changed', window: { dispatchEvent: (event: { type: string }) => { events.push(event.type) } },
+    cashShiftRefusalOutcome, saleRefusalReleaseKind, newSaleRequestId, takeOrdersFromOtherTab: () => false, SHIFT_STATE_CHANGED_EVENT: 'shift-state-changed', window: { dispatchEvent: (event: { type: string }) => { events.push(event.type) } },
     Event: class { type: string; constructor(type: string) { this.type = type } },
     CustomEvent: class { type: string; constructor(type: string) { this.type = type } },
     checkoutInFlightRef: { current: false }, checkoutRequestIdsRef: ref, resolvedActiveId: 'order-1',
     getSaleWriteTransport: async () => ({ recoverSaleCreateReceipt: async () => {
       if (options.lookupFails) throw new Error('network')
+      looked += 1
+      if (options.savedSale && looked >= (options.savedFrom ?? 1)) return { committed: true, response: { id: options.savedSale.id, duplicate: true, sale: options.savedSale } }
       return options.receipt ? { committed: true, response: { id: 7 } } : { committed: false }
     } }),
     setOrders: (update: (previous: Order[]) => Order[]) => { orders = update(orders); for (const key of Object.keys(activeOrder)) delete (activeOrder as Record<string, unknown>)[key]; Object.assign(activeOrder, orders[0]) },
-    setLoading: () => {}, notify: (message: string) => notes.push(message), t: (key: string) => key,
+    setLoading: () => {}, notify: (message: string) => notes.push(message), t: (key: string) => options.pack?.[key] ?? key,
+    saleStatusDisplay, getStatusBadgeLabel: (status: string, t: (key: string) => string) => t(`status_${status}`).replace(/^[⏳🚚\s]+/u, ''), fmtUSD: (value: number) => `$${value.toFixed(2)}`, fmtKHR: (value: number) => `${value}r`,
     getErrorMessage: (error: Error) => error.message, saleSubmitRefusalText: () => null, localizeBranchRuleError: (value: string) => value,
     withLoaderTimeout: (fn: () => unknown) => fn(), POS_CHECKOUT_TIMEOUT_MS: 45000,
     createPosSale: async (body: Record<string, unknown>) => { sent.push(body); if (sent.length === options.recordedOnPress) return { id: 7 }; throw refusal },
     frozenSaleCheckoutBody: (id: string, payload: unknown) => ({ ...(payload as object), client_request_id: id }),
-    canonicalSaleReceipt: (value: unknown) => value, isSaleRecorded: (value: { id?: unknown } | null) => !!value?.id, SaleCheckoutRecoveryRequiredError: class extends Error {},
+    canonicalSaleReceipt: (value: { sale?: unknown }) => value.sale ?? value, savedSaleIsSent, savedSalePaidOtherwise, isSaleRecorded: (value: { id?: unknown } | null) => !!value?.id, SaleCheckoutRecoveryRequiredError: class extends Error {},
     assertPosCheckoutOwner: (payload: Record<string, unknown> | undefined) => { if (!payload || !payload.client_request_id) throw new Error(OFFLINE_OWNER_REVIEW_MESSAGE) },
     loading: false, savingBlocked: false, savingBlockedText: '', user: { id: 1 }, moneyVersion: 0,
     setReceiptQueue: (update: (previous: unknown[]) => unknown[]) => { recorded = update([]) }, closeOrder: (...args: unknown[]) => { closed.push(args) }, loadCatalogData: () => {}, POS_CHECKOUT_SYNC_SOURCE: 'pos',
-    active: activeOrder,
+    active: activeOrder, ordersRef: { current: [activeOrder] },
   }
   const { handleCheckout } = evaluate(RETRY_CODE, shared)
   const { firstPress } = evaluate(FIRST_PRESS_CODE, { ...shared, checkoutScope: {}, finishRecorded: (result: unknown) => { recorded = [result] }, posCopy: (en: string) => en })
@@ -111,6 +118,71 @@ console.log('--- a repeated definitive refusal releases the order')
   assert.deepEqual(run.notes, ['money_precision_unavailable'], 'the next press is a fresh checkout, not the frozen retry')
   assert.equal(run.dispatched, 1, 'nothing is resent from the old frozen body')
   console.log('PASS delivery_contact_missing releases once and the next press is fresh')
+}
+
+console.log('--- an earlier press landed after the order was opened again and changed')
+{
+  const early = { id: 7, receipt_number: '20261228-101500', customer_id: null, customer_name: 'Buyer A', total_usd: 10, items: [{ product_id: 1, quantity: 2 }] }
+  const body = (more: object) => ({ client_request_id: 'frozen-1', customer_id: null, customer_name: 'Buyer A', total_usd: 10, items: [{ id: 1, quantity: 2 }], ...more })
+  const stored = (payload: object) => JSON.stringify([{ id: 'order-1', saleRequestId: 'frozen-1', checkoutRequestId: 'frozen-1', checkoutReviewRequestId: 'frozen-1', checkoutPayload: payload }])
+  const changed = body({ customer_name: 'Buyer B', total_usd: 15, items: [{ id: 3, quantity: 3 }] })
+  // The receipt check before the resend finds the early sale; or it lands between that check and the one after the refusal.
+  for (const savedFrom of [1, 2]) {
+    const run = await scenario(refusal(409, 'insufficient_stock_for_item'), { stored: stored(changed), savedSale: early, savedFrom })
+    await run.handleCheckout()
+    const [order] = run.orders
+    assert.deepEqual([run.closed, order.checkoutRequestId, order.checkoutPayload, order.checkoutReviewRequestId, order.earlierReceipt], [[], '', undefined, undefined, '20261228-101500'], `check ${savedFrom}: the changed order stays open`)
+    assert.ok(/^sale_/.test(String(order.saleRequestId)) && !run.ref.current.has('order-1'), 'under a number of its own')
+    assert.deepEqual([run.notes, run.recorded], [['pos_earlier_press_saved'], [early]], 'the page says so and shows the receipt that was saved')
+    const same = await scenario(refusal(409, 'insufficient_stock_for_item'), { stored: stored(body({})), savedSale: early, savedFrom })
+    await same.handleCheckout()
+    assert.deepEqual([same.closed, same.notes, same.recorded], [[['order-1', true]], [], [early]], `check ${savedFrom}: an order that was not changed is that sale, and closes`)
+  }
+  for (const language of ['en', 'km']) assert.match(JSON.parse(readFileSync(new URL(`../src/lang/${language}.json`, import.meta.url), 'utf8')).pos_earlier_press_saved, /\{number\}/, language)
+  const review = extract('reviewCheckoutPrices')
+  assert.match(review, /if \(!keepChangedOrder\(orderId, proof\.response, receipt, order\.checkoutPayload\)\) closeOrder\(orderId, true\)/, 'the price review closes only the order that was saved')
+  assert.equal(posSource.match(/closeOrder\([^()]*, true\)/g)?.length, 2, 'and nothing else closes an order as sold')
+  console.log('PASS a changed order is not closed by the sale of an earlier press')
+}
+
+console.log('--- the same order, paid another way the second time')
+{
+  const pack = JSON.parse(readFileSync(new URL('../src/lang/en.json', import.meta.url), 'utf8')) as Record<string, string>
+  const paid = (method: string, usd = 10, khr = 0) => [{ method, amount_usd: usd, amount_khr: khr }]
+  const goods = { customer_id: null, customer_name: 'Buyer A', total_usd: 10 }
+  const saved = (more: object = {}) => ({ id: 7, receipt_number: '20261228-101500', ...goods, items: [{ product_id: 1, quantity: 2 }], sale_status: 'completed', delivery_pending: 0, payment_details: JSON.stringify(paid('Cash')), change_is_actual: 0, change_usd: 0, change_khr: 0, ...more })
+  const sent = (more: object = {}) => ({ client_request_id: 'frozen-1', ...goods, items: [{ id: 1, quantity: 2 }], sale_status: 'completed', payment_details: paid('Cash'), change_usd: 0, change_khr: 0, ...more })
+  const cases: [string, object, object, string][] = [
+    ['another method', saved(), sent({ payment_details: paid('ABA Bank') }), 'Already saved as Cash. Should it be ABA Bank? Change it on this sale.'],
+    ['paid, then not paid', saved(), sent({ sale_status: 'awaiting_payment', payment_details: [] }), 'Already saved as Completed, Cash. Should it be Not Paid? Change it on this sale.'],
+    ['not paid, then paid', saved({ sale_status: 'awaiting_payment', payment_details: '[]' }), sent(), 'Already saved as Not Paid. Should it be Completed, Cash? Change it on this sale.'],
+    ['another currency', saved(), sent({ payment_details: paid('Cash', 0, 41000) }), 'Already saved as Cash $10.00. Should it be Cash 41000r? Change it on this sale.'],
+    ['one payment, then two', saved(), sent({ payment_details: [...paid('Cash', 4), ...paid('ABA Bank', 6)] }), 'Already saved as Cash. Should it be Cash + ABA Bank? Change it on this sale.'],
+    ['other shares', saved({ payment_details: JSON.stringify([...paid('Cash', 5), ...paid('ABA Bank', 5)]) }), sent({ payment_details: [...paid('ABA Bank', 6), ...paid('Cash', 4)] }), 'Already saved as Cash $5.00 + ABA Bank $5.00. Should it be ABA Bank $6.00 + Cash $4.00? Change it on this sale.'],
+    ['a deposit, then none', saved({ sale_status: 'awaiting_payment', payment_details: JSON.stringify(paid('Cash', 5)) }), sent({ sale_status: 'awaiting_payment', payment_details: [] }), 'Already saved as Cash $5.00. Should it be Not Paid? Change it on this sale.'],
+    ['other change', saved({ payment_details: JSON.stringify(paid('Cash', 15)), change_is_actual: 1, change_usd: 5 }), sent({ payment_details: paid('Cash', 15), change_is_actual: true, change_usd: 4, change_khr: 4100 }), 'Already saved as Change $5.00. Should it be Change $4.00 + 4100r? Change it on this sale.'],
+    ['to be delivered, then not', saved({ delivery_pending: 1 }), sent(), 'Already saved as Awaiting Delivery. Should it be Completed? Change it on this sale.'],
+    ['cancelled since', saved({ sale_status: 'cancelled' }), sent(), 'Already saved as Cancelled. Should it be Completed? Change it on this sale.'],
+  ]
+  for (const [name, sale, payload, text] of cases) for (const savedFrom of [1, 2]) {
+    const run = await scenario(refusal(409, 'insufficient_stock_for_item'), { stored: JSON.stringify([{ id: 'order-1', saleRequestId: 'frozen-1', checkoutRequestId: 'frozen-1', checkoutPayload: payload }]), savedSale: sale as Record<string, unknown>, savedFrom, pack })
+    await run.handleCheckout()
+    assert.deepEqual([run.closed, run.notes], [[['order-1', true]], [text]], `${name}, check ${savedFrom}: it is the same sale, so the order closes, and the page says what was saved`)
+    assert.deepEqual((run.recorded as { till_note?: string }[]).map((receipt) => receipt.till_note), [text], `${name}: and so does its receipt`)
+  }
+  for (const [name, sale, payload] of [
+    ['nothing changed', saved(), sent()],
+    ['rows in another order, and an empty one', saved({ payment_details: JSON.stringify([...paid('Cash', 4), ...paid('ABA Bank', 6)]) }), sent({ payment_details: [...paid('ABA Bank', 6), ...paid('Cash', 0), ...paid('Cash', 4)] })],
+    ['change the page worked out itself', saved({ payment_details: JSON.stringify(paid('Cash', 15)), change_usd: 5, change_khr: 20500 }), sent({ payment_details: paid('Cash', 15), change_usd: 5, change_khr: 20000 })],
+    ['paid and to be delivered', saved({ delivery_pending: 1 }), sent({ sale_status: 'awaiting_delivery' })],
+  ] as [string, object, object][]) {
+    const run = await scenario(refusal(409, 'insufficient_stock_for_item'), { stored: JSON.stringify([{ id: 'order-1', checkoutRequestId: 'frozen-1', checkoutPayload: payload }]), savedSale: sale as Record<string, unknown>, pack })
+    await run.handleCheckout()
+    assert.deepEqual([run.closed, run.notes, (run.recorded as { till_note?: string }[])[0].till_note], [[['order-1', true]], [], undefined], `${name}: nothing to say`)
+  }
+  assert.match(JSON.parse(readFileSync(new URL('../src/lang/km.json', import.meta.url), 'utf8')).pos_saved_otherwise, /\{saved\}[\s\S]*\{sent\}/, 'km')
+  assert.match(posSource, /receiptQueue\[0\]\.till_note \?[\s\S]{0,300}?<Sentences text=\{String\(receiptQueue\[0\]\.till_note\)\} \/>/, 'the receipt window shows it')
+  console.log('PASS the page names what was saved when the same order was paid another way')
 }
 
 console.log('--- the refusals that locked an order for good')

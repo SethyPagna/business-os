@@ -18,9 +18,10 @@ function addBlind(w) {
   w.app.users.blind = BLIND
 }
 const world = (edits, lotCounts = 'on') => { const w = buildWorld(edits); w.app.setSwitch('ic_fix_stock', 'off'); w.app.setSwitch('ic_lot_counts', lotCounts); if (lotCounts === 'off') w.app.setSwitch('ic_wired', 'off'); addBlind(w); return w }
-const qty = (w, product) => w.row('SELECT COALESCE(SUM(quantity),0) AS q FROM branch_stock WHERE product_id=? AND branch_id=?', product, BRANCH).q
+const withFixStock = (w) => { w.app.setSwitch('ic_fix_stock', 'on'); return w }
+const qty = (w, product) =>w.row('SELECT COALESCE(SUM(quantity),0) AS q FROM branch_stock WHERE product_id=? AND branch_id=?', product, BRANCH).q
 const written = (w) => ({ sessions: w.row('SELECT COUNT(*) AS n FROM inventory_check_sessions').n, items: w.row('SELECT COUNT(*) AS n FROM inventory_check_items').n })
-const send = (w, who, lines) => w.call(who, 'POST', '/api/inventory-checks/submissions', { branchId: BRANCH, requestId: w.rid('sub'), lines, reasons: 1 })
+const send = (w, who, lines, extra = { reasons: 1 }) => w.call(who, 'POST', '/api/inventory-checks/submissions', { branchId: BRANCH, requestId: w.rid('sub'), lines, ...extra })
 const reasonsOf = (w) => w.rows('SELECT product_id,state,reason FROM inventory_check_items ORDER BY product_id').map((r) => [r.product_id, r.state, r.reason])
 const plain = (w, product, by, note) => ({ productId: product, countedQuantity: qty(w, product) + by, seenQuantity: qty(w, product), ...(note ? { note } : {}) })
 
@@ -51,11 +52,25 @@ async function blind(w) {
   assert.deepEqual(reasonsOf(w), [[100, 'done', null], [101, 'done', null]])
 }
 
-/** For one release a page without the mark (it has no Reason field) is recorded as before, with the server's sentence. */
+/** A page without the mark is asked like every request: the leniency was for one release, which is past. */
 async function unmarked(w) {
-  const answered = await w.call('emp1', 'POST', '/api/inventory-checks/submissions', { branchId: BRANCH, requestId: w.rid('sub'), lines: [plain(w, 100, 0), plain(w, 101, 2)] })
-  assert.equal(answered.status, 201, JSON.stringify(answered.json))
-  assert.deepEqual(reasonsOf(w), [[100, 'done', null], [101, 'issue', 'Count differs from stock']])
+  const before = written(w)
+  const refused = await send(w, 'emp1', [plain(w, 100, 0), plain(w, 101, 2)], {})
+  assert.equal(refused.status, 400, JSON.stringify(refused.json))
+  assert.equal(refused.json.code, 'inventory_check_reason_required')
+  assert.deepEqual(refused.json.productIds, [101])
+  assert.deepEqual(written(w), before)
+  assert.equal((await send(w, 'emp1', [plain(w, 100, 0), plain(w, 101, 2, 'Two found')], {})).status, 201)
+  assert.deepEqual(reasonsOf(w), [[100, 'done', null], [101, 'issue', 'Two found']])
+}
+/** A figure the counter gave no reason for is changed by an approver only with one, whatever the request says. A counter without stock view is never asked, so their line has none. */
+async function changedByApprover(w) {
+  const counted = qty(w, 101) + 2
+  assert.equal((await send(w, 'blind', [{ productId: 101, countedQuantity: counted }], {})).status, 201)
+  const id = w.row('SELECT session_id AS id FROM inventory_check_approvals').id
+  const modify = (body) => w.call('admin', 'POST', `/api/inventory-checks/sessions/${id}/approval/lines`, { productId: 101, action: 'modify', counted: counted + 1, requestId: w.rid('line'), ...body })
+  for (const body of [{}, { note: '  ' }, { reasons: 1 }]) assert.equal((await modify(body)).json.code, 'inventory_check_reason_required', JSON.stringify(body))
+  assert.equal((await modify({ note: 'Counted again' })).status, 200)
 }
 
 async function main() {
@@ -64,6 +79,7 @@ async function main() {
   const run = async (name, fn) => { try { await fn(); console.log(`PASS ${name}`) } catch (error) { failures.push(name); console.log(`FAIL ${name}\n     ${String(error && error.stack || error).split('\n').slice(0, 5).join('\n     ')}`) } }
   await run('old page, plain writer', () => unmarked(world(undefined, 'off')))
   await run('old page, lot writer', () => unmarked(world()))
+  await run('an approver changes a figure with no reason', () => changedByApprover(withFixStock(world())))
   await run('plain writer', () => rule(world(undefined, 'off')))
   await run('lot writer, one total', () => rule(world()))
   await run('lot writer, by received date', () => dated(world()))
@@ -79,9 +95,15 @@ async function main() {
     try { await target() } catch { killed = true }
     console.log(`${killed ? 'KILLED' : 'SURVIVED'} ${label}`); if (!killed) failures.push(`mutant: ${label}`)
   }
-  let leniencyKilled = false
-  try { await unmarked(world({ [file]: [['body.reasons === 1', 'true']] })) } catch { leniencyKilled = true }
-  console.log((leniencyKilled ? 'KILLED' : 'SURVIVED') + ' leniency for a page without the mark'); if (!leniencyKilled) failures.push('mutant: leniency')
+  for (const [label, edits, target] of [
+    ['leniency in the plain writer', { [file]: [["baseline, matched, state, reason: state === 'issue' ? line.note : null", "baseline, matched, state, reason: state === 'issue' ? line.note ?? (body.reasons === 1 ? null : DEFAULT_COUNT_NOTE) : null"]] }, (edits) => unmarked(world(edits, 'off'))],
+    ['leniency in the lot writer', { [file]: [["seen, matched, state, reason: state === 'issue' ? line.note : null", "seen, matched, state, reason: state === 'issue' ? line.note ?? (body.reasons === 1 ? null : DEFAULT_COUNT_NOTE) : null"]] }, (edits) => unmarked(world(edits))],
+    ['leniency in the approver\'s change', { 'lib/inventoryCheckApprovals.ts': [['if (!parsed.note && (!line.reason', 'if (false && (!line.reason']] }, (edits) => changedByApprover(withFixStock(world(edits)))],
+  ]) {
+    let dead = false
+    try { await target(edits) } catch (error) { if (/source edit must match once/.test(String(error && error.message))) throw error; dead = true }
+    console.log(`${dead ? 'KILLED' : 'SURVIVED'} ${label}`); if (!dead) failures.push(`mutant: ${label}`)
+  }
   if (failures.length) { console.log(`FAILED: ${failures.join(', ')}`); process.exit(1) }
   console.log('OK')
 }

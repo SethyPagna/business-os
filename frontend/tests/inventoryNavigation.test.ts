@@ -58,7 +58,7 @@ test('Inventory access is independent of Branches while legacy RFID grants survi
     const authority = effectivePermissions(user)
     const canAccess = actualCallback(source, 'canAccessPage', { user, ...authority, PAGE_PERMISSIONS: permissions })
     assert.equal(canAccess('inventory'), allowed, 'explicit metadata denial cannot fall back to physical stock access')
-    assert.equal(hubs.getHubDestinations('inventory', { ...authority, canAccessPage: canAccess }).length, allowed ? 3 : 0)
+    assert.equal(hubs.getHubDestinations('inventory', { ...authority, canAccessPage: canAccess }).length, allowed ? 2 : 0)
   }
   const checker = { permissions: { inventory_checks: true } }
   const checkerAuthority = effectivePermissions(checker)
@@ -80,7 +80,7 @@ test('Inventory access is independent of Branches while legacy RFID grants survi
     const bothAccess = actualCallback(source, 'canAccessPage', { user: both, ...bothAuthority, PAGE_PERMISSIONS: permissions })
     assert.equal(bothAccess('inventory'), true)
     assert.equal(bothAccess('branches'), true)
-    assert.deepEqual(hubs.getHubDestinations('inventory', bothAuthority).map(item => item.id), ['products', 'sessions', 'tasks'])
+    assert.deepEqual(hubs.getHubDestinations('inventory', bothAuthority).map(item => item.id), ['products', 'tasks'])
   }
   for (const user of [null, { permissions: {} }, { permissions: { branches: true } }, { permissions: { inventory: true, 'inventory:view': false } }]) {
     const authority = effectivePermissions(user)
@@ -148,6 +148,7 @@ function branchHarness(path: string, hash: string, grants: Record<string, unknow
     if (id.includes('AppContext')) return { useApp: () => ({ ...authority, t: (key: string) => key, navigateTo }) }
     if (id.includes('pageActivity')) return { useIsPageActive: () => page === 'branches' }
     if (id.includes('HubSectionNav')) return { default: 'hub-nav', __esModule: true }
+    if (id.includes('useTodayRange')) return { useTodayRange: () => [{ startDate: '2026-10-19', endDate: '2026-10-19' }, () => {}] }
     if (id.includes('DateTimeRangePicker')) return { todayDateTimeRange: () => ({ startDate: '2026-10-19', endDate: '2026-10-19' }) }
     if (id.startsWith('lucide-react/')) return { default: 'icon', __esModule: true }
     throw new Error(`Unexpected dependency ${id}`)

@@ -1195,7 +1195,7 @@ export async function commitStockSession(env: Env, user: SessionUser, raw: unkno
     const plan = planReceiveBatchStock({
       productId: line.product_id, productClientRequestId: productRequestId, branchId: line.branch_id,
       quantity: line.quantity, expiryDate: line.expiry_date, receivedDate: line.received_date,
-      notes: line.notes, batchId: line.batch_id, supplierId: line.supplier_id,
+      notes: line.notes, noteActor: { id: user.id, name: actorSnapshot(user) }, batchId: line.batch_id, supplierId: line.supplier_id,
       supplierName: line.supplier_name, unitCostUsd: line.unit_cost_usd,
       paymentStatus: line.payment_status, creditDueDate: line.credit_due_date,
       receiptLotTarget: receiptTargets.get(line.line_id),

@@ -1,5 +1,5 @@
 import { stockTransactionStatementCount } from './stockTransaction'
-import { executeGoodsMove, goodsOrigins, strandedDateRefusal, type GoodsOrigin, type ProductNotes } from './removedProducts'
+import { executeGoodsMove, goodsOrigins, productListVersions, strandedDateRefusal, type GoodsOrigin, type ProductNotes } from './removedProducts'
 import { productStockGuardStatement, productStockGuardError } from './productStockGuard'
 import { getDb, type D1Compat } from './db';
 import type { Env } from '../index';
@@ -365,8 +365,8 @@ function auditStatement(user: SessionUser, operationId: string, direction: strin
     return { sql: 'INSERT INTO audit_logs(user_id,user_name,action,entity,entity_id,details,table_name,record_id,new_value) VALUES(@uid,@name,@action,\'sale\',@id,@details,\'sales\',@id,@details)', params: { uid: user.id, name: actorSnapshot(user), action: direction, id: operationId, details: JSON.stringify({ kind: BULK_STATUS_KIND, count }) } };
 }
 // W3 Slice A: a route awaits the bump before its response and hands the announce to waitUntil, in that order. notifyBulkStatus keeps both for the History replay.
-export async function bumpBulkStatus(env: Env) {
-    await bumpVersions(env, ['sales', 'stock']);
+export async function bumpBulkStatus(env: Env, moved: ProductNotes = {}) {
+    await bumpVersions(env, ['sales', 'stock', ...productListVersions(moved)]);
 }
 export async function announceBulkStatus(env: Env) {
     await Promise.allSettled((['sales', 'products', 'inventory', 'returns', 'fees'] as const).map(channel => broadcast(env, channel, { action: 'update' })));
@@ -387,6 +387,7 @@ export async function applySaleBulkStatus(env: Env, user: SessionUser, raw: Row,
     if (previous) {
         if (previous.request_json !== canonical)
             fail('Request id was already used with different data.');
+        await bumpVersions(env, productListVersions());
         return JSON.parse(String(previous.receipt_json));
     }
     // A lost fee is paid out of the drawer: its riel is whole 100-riel notes (owner, 27 Oct 2026). Asked after the receipt
@@ -652,6 +653,7 @@ export async function applySaleBulkStatus(env: Env, user: SessionUser, raw: Row,
         if (retry?.request_json === canonical) {
             // Committed, only the answer was lost: the alert may never have run, and its claim keys make a second run safe.
             announceStockTaken(members);
+            await bumpVersions(env, productListVersions());
             return JSON.parse(String(retry.receipt_json));
         }
         const activeGuard = productStockGuardError(error)

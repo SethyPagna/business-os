@@ -58,6 +58,14 @@ test('a kept count larger than the skipped count can never show more kept rows t
   assert.deepEqual(resultParts({ summary: { skippedKept: 4 } }, labelsFor(en)), [])
 })
 
+test('rows another import wrote after the step was shown get their own chip, taken out of the plain skipped count', () => {
+  const labels = { ...labelsFor(en), leftOut: en.import_left_out_chip }
+  assert.deepEqual(resultParts({ summary: { updated: 1, skipped: 3, leftOutSince: { count: 2, skipped: 1, rows: [] } } }, labels), ['1 updated', '2 skipped', `2 ${en.import_left_out_chip}`])
+  assert.deepEqual(resultParts({ summary: { skipped: 2, leftOutSince: { count: 2, skipped: 2, rows: [] } } }, labels), [`2 ${en.import_left_out_chip}`])
+  assert.match(tracker, /leftOut: t\('import_left_out_chip'\)/)
+  assert.match(report, /<ImportLeftOut leftOut=\{report\?\.job\?\.summary\?\.leftOutSince\}/)
+})
+
 test('the tracker, the import report and the server review screen all use translated keys', () => {
   assert.match(tracker, /skippedKept: t\('import_skipped_kept'\)/)
   assert.match(report, /t\('import_report_skipped_kept'\)/)

@@ -51,6 +51,7 @@ import {
 import { type CheckedRefund, REFUND_COLUMNS, refundColumnList, refundHeldSql, RefundPartsError, refundValueList, requestedRefund, storedRefund } from '../lib/refundParts'
 import type { SaleReturnState } from '../lib/saleStatusResolution'
 import { refundDrawerKhrSql, refundDrawerUsdSql } from '../lib/shiftReconciliation'
+import { returnSaleCancelledSql } from '../lib/salesAnalytics'
 // A replacement line is an ordinary sale line, so the warehouse may not
 // carry one -- the same rule, and the same message, POST /sales enforces.
 import { WAREHOUSE_NOT_SELLABLE_ERROR } from '../lib/branchRoleGuards'
@@ -718,13 +719,15 @@ function returnsFilter(query: Record<string, string>, range: { sql: string; para
     // concatenation exactly as buildSalesSearchWhere does -- additive, so a
     // folded query matches folded storage while a row without a blob still
     // searches through the raw columns as before. See the migration comment.
+    // A return keeps the customer name it was made with and is found by the present one too.
+    const presentCustomerName = `COALESCE((SELECT pc.name FROM customers pc WHERE pc.id = r.customer_id), '')`
     const flatHaystack = `(
       COALESCE(r.search_normalized, '') || ' ' ||
       COALESCE(r.return_number, '') || ' ' || CAST(r.id AS TEXT) || ' ' ||
       COALESCE(r.receipt_number, '') || ' ' || COALESCE(r.cashier_name, '') || ' ' ||
       COALESCE(r.customer_name, '') || ' ' || COALESCE(r.supplier_name, '') || ' ' ||
       COALESCE(r.reason, '') || ' ' || COALESCE(r.notes, '') || ' ' ||
-      COALESCE(r.return_type, '') || ' ' || COALESCE(r.supplier_settlement, '')
+      COALESCE(r.return_type, '') || ' ' || COALESCE(r.supplier_settlement, '') || ' ' || ${presentCustomerName}
     )`
     const itemHaystack = `(
       COALESCE(rii.product_name, '') || ' ' || COALESCE(rip.sku, '') || ' ' ||
@@ -739,7 +742,7 @@ function returnsFilter(query: Record<string, string>, range: { sql: string; para
     const digitWordHaystack = `(${restrictedHaystackParts([
       'r.return_number', { sql: 'CAST(r.id AS TEXT)', key: 'id' }, 'r.receipt_number', 'r.cashier_name',
       'r.supplier_name', 'r.reason', 'r.notes', 'r.return_type', 'r.supplier_settlement',
-    ]).concat(customerNameLookupSql('r.customer_name')).join(" || ' ' || ")})`
+    ]).concat(customerNameLookupSql('r.customer_name'), presentCustomerName).join(" || ' ' || ")})`
     let usesRestrictedHaystack = false
     let groupIndex = 0
     const groupClauses = searchGroups.map((words) => {
@@ -784,7 +787,7 @@ app.get('/', async (c) => {
   const returns = await db.prepare(`
     SELECT r.*, EXISTS (SELECT 1 FROM customers ic WHERE ic.id=r.customer_id AND ic.is_anonymous=1) AS customer_is_anonymous, replacement_sale.receipt_number AS replacement_receipt_number,
       replacement_sale.total_usd AS replacement_total_usd,
-      list_origin_sale.money_precision_version AS sale_money_precision_version,
+      list_origin_sale.money_precision_version AS sale_money_precision_version, COALESCE(list_origin_sale.sale_status = 'cancelled', 0) AS sale_cancelled,
       ${DAMAGED_ITEM_COUNT_SQL}
     FROM returns r
     LEFT JOIN sales replacement_sale ON replacement_sale.id = r.replacement_sale_id
@@ -918,7 +921,8 @@ app.get('/export', async (c) => {
       SELECT COUNT(*) AS total, COALESCE(SUM(r.id), 0) AS id_sum, COALESCE(SUM(COALESCE(v.revision, 0)), 0) AS revision_sum,
         COALESCE(MAX(r.updated_at), '') AS updated_max,
         COALESCE(SUM(CASE WHEN EXISTS (SELECT 1 FROM customers ic WHERE ic.id = r.customer_id AND ic.is_anonymous = 1) THEN 1 ELSE 0 END), 0) AS anonymous_count,
-        COALESCE(SUM(COALESCE(sv.revision, 0)), 0) AS replacement_revision_sum
+        COALESCE(SUM(COALESCE(sv.revision, 0)), 0) AS replacement_revision_sum,
+        COALESCE(SUM(CASE WHEN ${returnSaleCancelledSql('r')} THEN r.id ELSE 0 END), 0) AS sale_cancelled_id_sum
       FROM returns r
       LEFT JOIN return_write_revisions v ON v.return_id = r.id
       LEFT JOIN sale_write_revisions sv ON sv.sale_id = r.replacement_sale_id
@@ -929,7 +933,7 @@ app.get('/export', async (c) => {
       return c.json({ error: 'This period has too many returns to export at once. Choose a shorter period and export again.', code: 'return_export_too_large', total }, 400)
     }
     const sortedParams = Object.keys(filter.params).sort().map((key) => [key, filter.params[key]])
-    snapshotToken = await sha256Hex(JSON.stringify([whereSql, sortedParams, total, stamp?.id_sum, stamp?.revision_sum, stamp?.updated_max, stamp?.anonymous_count, stamp?.replacement_revision_sum]))
+    snapshotToken = await sha256Hex(JSON.stringify([whereSql, sortedParams, total, stamp?.id_sum, stamp?.revision_sum, stamp?.updated_max, stamp?.anonymous_count, stamp?.replacement_revision_sum, stamp?.sale_cancelled_id_sum]))
     if (presented && presented !== snapshotToken) {
       return c.json({ error: 'The returns changed while the statement was being read. Restart the download.', code: 'return_statement_changed' }, 409)
     }
@@ -947,7 +951,7 @@ app.get('/export', async (c) => {
   const fetched = await db.prepare(`
     SELECT r.*, r.created_at AS export_sort_at,
       EXISTS (SELECT 1 FROM customers ic WHERE ic.id=r.customer_id AND ic.is_anonymous=1) AS customer_is_anonymous, replacement_sale.receipt_number AS replacement_receipt_number,
-      replacement_sale.total_usd AS replacement_total_usd,
+      replacement_sale.total_usd AS replacement_total_usd, ${returnSaleCancelledSql('r')} AS sale_cancelled,
       ${DAMAGED_ITEM_COUNT_SQL}
     FROM returns r
     LEFT JOIN sales replacement_sale ON replacement_sale.id = r.replacement_sale_id
@@ -1097,6 +1101,7 @@ app.get('/report', async (c) => {
     range.sql,
     `COALESCE(return_scope, 'customer') = @scope`,
     `COALESCE(status, 'completed') <> 'cancelled'`,
+    `NOT ${returnSaleCancelledSql('returns')}`,
   ]
   const params: Record<string, unknown> = { scope, ...range.params }
   if (query.branchId) { clauses.push('branch_id = @branchId'); params.branchId = query.branchId }
@@ -2137,8 +2142,8 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
     })
     const candidateCustomerId = Number(body.customer_id || saleMeta?.customer_id) || null
     const candidateCustomer = candidateCustomerId
-      ? await db.prepare('SELECT id,membership_number,is_anonymous FROM customers WHERE id=?')
-        .get<{ id: number; membership_number: string | null; is_anonymous: number | null }>([candidateCustomerId])
+      ? await db.prepare('SELECT id,membership_number,is_anonymous,name,phone,address FROM customers WHERE id=?')
+        .get<{ id: number; membership_number: string | null; is_anonymous: number | null; name: string | null; phone: string | null; address: string | null }>([candidateCustomerId])
       : null
     if (candidateCustomerId) {
       replacementCustomerGuard = {
@@ -2149,9 +2154,10 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
     }
     const candidateIsAnonymous = isAnonymousCustomer(candidateCustomer)
     replacementCustomerId = candidateCustomer && !candidateIsAnonymous ? candidateCustomerId : null
-    replacementCustomerName = candidateIsAnonymous ? null : body.customer_name || saleMeta?.customer_name || null
-    replacementCustomerPhone = candidateIsAnonymous ? null : saleMeta?.customer_phone || null
-    replacementCustomerAddress = candidateIsAnonymous ? null : contactDisplayAddress(saleMeta?.customer_address) || null
+    // The replacement sale is made today: it takes the customer's present details, and the old sale's own only when that sale has no customer.
+    replacementCustomerName = candidateIsAnonymous ? null : candidateCustomer?.name || body.customer_name || saleMeta?.customer_name || null
+    replacementCustomerPhone = candidateIsAnonymous ? null : (candidateCustomer ? candidateCustomer.phone : saleMeta?.customer_phone) || null
+    replacementCustomerAddress = candidateIsAnonymous ? null : contactDisplayAddress(candidateCustomer ? candidateCustomer.address : saleMeta?.customer_address) || null
     replacementMembershipNumber = candidateCustomer && !candidateIsAnonymous ? candidateCustomer.membership_number || null : null
     const paymentDetails = replacementPaymentMethod && subtotalUsd > 0 ? [{ method: replacementPaymentMethod, amount_usd: subtotalUsd, amount_khr: 0 }] : []
     const replacementShiftRefused = cashShiftRefusal({

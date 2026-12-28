@@ -23,7 +23,7 @@ function Fixture() {
 createRoot(document.getElementById('root')).render(<Fixture />);
 `
 const server = await createServer({
-  root, logLevel: 'error', server: { host: '127.0.0.1', port: 0 },
+  root, cacheDir: path.join(root, '.vite-lane-cache/fixtures/fold-tap'), logLevel: 'error', server: { host: '127.0.0.1', port: 0 },
   plugins: [{
     name: 'fold-tap-fixture', enforce: 'pre',
     resolveId: (id) => id === 'virtual:fold-tap' ? '\0fold-tap' : null,
@@ -43,8 +43,14 @@ try {
   const page = await browser.newPage({ viewport: { width: 375, height: 800 }, hasTouch: true, isMobile: true })
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
-  // The first visit can reload the page while the packages are still being prepared.
-  await page.goto(`http://127.0.0.1:${(server.httpServer!.address() as { port: number }).port}/fold-tap`, { waitUntil: 'networkidle' })
+  // The first visit can reload the page while the packages are still being prepared, and on a busy machine it does not finish: the next one goes on from what is ready.
+  const address = `http://127.0.0.1:${(server.httpServer!.address() as { port: number }).port}/fold-tap`
+  for (let load = 1; ; load += 1) {
+    try { await page.goto(address, { waitUntil: 'networkidle', timeout: 60_000 }); break } catch (error) {
+      if (load === 8) throw error
+      console.warn(`load ${load} was not ready in time: ${await page.evaluate(() => `${performance.getEntriesByType('resource').length} files, page drawn: ${Boolean(document.querySelector('[data-row]'))}`)}`)
+    }
+  }
   const clicks = () => page.evaluate(() => (window as unknown as { __clicks: number[] }).__clicks)
   const sheet = page.getByRole('dialog')
   await page.locator('[data-row="9"]').tap()

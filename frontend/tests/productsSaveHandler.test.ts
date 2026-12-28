@@ -7,7 +7,7 @@ import { normalizeProductGallery } from '../src/components/products/helpers/prod
 import { cloneHistorySnapshot, extractHistoryResultId, resolveCreatedHistorySnapshot } from '../src/utils/historyHelpers.ts'
 import { UNDO_HIDDEN_VALUE_FALLBACK, undoNeedsHiddenValue } from '../src/utils/hiddenValueUndo.ts'
 import { createClientRequestId } from '../src/api/requestIds.ts'
-import { saveResolvingClashes } from '../src/components/products/helpers/productWriteHelpers.ts'
+import { keepNewerUntouched, saveResolvingClashes } from '../src/components/products/helpers/productWriteHelpers.ts'
 
 // Execute the actual wired closure and its actual gallery uploader. Only the
 // network and surrounding React state are fixtures; no copied save algorithm.
@@ -25,7 +25,7 @@ function initializer(name: string): string {
   return matches[0].initializer!.getText(ast)
 }
 assert.doesNotMatch(source, /const handleSave\s*=/, 'obsolete unwired handler must remain removed')
-assert.match(source, /onSave=\{\(payload, opened\?: unknown\) => handleSaveWithGallery\(/, 'exercise the actual ProductForm callback')
+assert.match(source, /onSave=\{\(payload, opened\) => handleSaveWithGallery\(/, 'exercise the actual ProductForm callback')
 const javascript = ts.transpileModule(`const uploadGalleryImages = ${initializer('uploadGalleryImages')};
 const save = ${initializer('handleSaveWithGallery')}; return save;`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
@@ -64,7 +64,7 @@ function fixture(options: { edit?: boolean; granted?: boolean; pending?: boolean
     captureProductWriteGuard: (extra?: () => void) => { const captured = actor; return () => { if (actor !== captured) throw new Error('stale actor'); extra?.() } },
     selected: options.edit ? { id: 12, name: 'Before' } : null,
     openedProductRef: { current: options.edit ? { id: 12, name: 'Before' } : null },
-    loadProductWriteHelpers: async () => ({ saveResolvingClashes }),
+    loadProductWriteHelpers: async () => ({ keepNewerUntouched, saveResolvingClashes }),
     askToConfirm: async () => false, bulkFieldLabel: (field: string) => field,
     omitUnauthorizedCatalogCosts, beginSingleAction, finishSingleAction, productSaveInFlightRef: guard,
     t: (key: string) => key, tr: (_key: string, fallback: string) => fallback,

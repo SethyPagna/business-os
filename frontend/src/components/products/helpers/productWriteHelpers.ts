@@ -631,6 +631,18 @@ export function buildProductBulkPriceAdjustments(
   return results
 }
 
+/** Products a cut would leave with a selling or wholesale price of 0: the cut is refused, as on the whole catalogue (routes/products.ts). */
+export function countPricesCutToZero(products: ProductRecord[] = [], adjustment: BulkPriceAdjustment): number {
+  if (adjustment?.direction !== 'decrease') return 0
+  const magnitude = Math.abs(toFiniteNumber(adjustment.amount, 0))
+  if (!magnitude) return 0
+  return products.filter((product) => (adjustment.fields || []).some((field) => {
+    if (isPurchasePriceField(field)) return false
+    const current = toFiniteNumber(product?.[field], 0)
+    return current > 0 && roundCatalogPrice(current - magnitude, field) <= 0
+  })).length
+}
+
 /** How many products a given adjustment would actually change. For preview text. */
 export function countProductBulkPriceAdjustments(
   products: ProductRecord[] = [],
@@ -671,4 +683,35 @@ export function resolveRestoredProductParentId(
   if (!deletedIdSet.has(originalParentId)) return originalParentId
   const restoredParentId = Number(restoredIdMap.get(originalParentId) || 0)
   return Number.isFinite(restoredParentId) && restoredParentId > 0 ? restoredParentId : 0
+}
+
+// What the form writes for a figure the row does not hold: not a change of the person's.
+const FORM_EMPTY: Record<string, unknown> = { discount_enabled: 0, discount_type: 'percent', discount_percent: 0, discount_amount_usd: 0,
+  discount_amount_khr: 0, discount_badge_color: '#e11d48', low_stock_threshold: 10, out_of_stock_threshold: 0, expiry_alert_days: 30 }
+// Each is one thing: one part changed by the person keeps all of theirs, so a clash is asked and never mixed.
+const ONE_THING = [['discount_enabled', 'discount_type', 'discount_percent', 'discount_amount_usd', 'discount_amount_khr', 'discount_label', 'discount_badge_color', 'discount_starts_at', 'discount_ends_at'], ['image_path', 'image_gallery']]
+// Not the row's figures: stock has its own writers, the rest only steers the save.
+const NEVER_TAKEN = new Set(['id', 'stock_quantity', 'updated_at', 'expectedUpdatedAt', 'client_request_id', 'userId', 'userName'])
+
+function leftAsOpened(typed: unknown, was: unknown, field: string): boolean {
+  // A sale price left empty reads 0. A cost does not: unknown and free differ.
+  if (/^(selling|wholesale)_price_/.test(field)) return (Number(typed) || 0) === (Number(was) || 0)
+  const plain = (value: unknown) => value === undefined || value === null || value === '' ? FORM_EMPTY[field] ?? '' : value
+  const [a, b] = [plain(typed), plain(was)]
+  if (typeof a === 'object' || typeof b === 'object') return JSON.stringify(a) === JSON.stringify(b)
+  return String(a) === String(b) || (a !== '' && b !== '' && Number(a) === Number(b))
+}
+
+/** A field the person left as the form opened it takes the row's present value, so a change somebody else saved meanwhile is not written over. */
+export function keepNewerUntouched<F extends object>(form: F, opened: object | null | undefined, current: object | null | undefined): F {
+  const was = opened as Record<string, unknown> | null | undefined
+  const now = current as Record<string, unknown> | null | undefined
+  if (!was?.id || !now || Number(was.id) !== Number(now.id)) return form
+  const out = { ...form } as Record<string, unknown>
+  const touched = new Set(Object.keys(out).filter((field) => !leftAsOpened(out[field], was[field], field)))
+  for (const group of ONE_THING) if (group.some((field) => touched.has(field))) for (const field of group) touched.add(field)
+  for (const field of Object.keys(out)) {
+    if (field in now && !touched.has(field) && !NEVER_TAKEN.has(field) && !field.startsWith('__')) out[field] = now[field]
+  }
+  return out as F
 }

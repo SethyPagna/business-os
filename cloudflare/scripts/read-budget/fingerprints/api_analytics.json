@@ -9,7 +9,7 @@
    "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?)"
   ],
   [
-   "30a136f2a95e",
+   "780cce7dd60a",
    "WITH matching_returns AS ( SELECT r.id, r.total_refund_usd FROM returns r WHERE date(r.created_at, '+7 hours')"
   ],
   [

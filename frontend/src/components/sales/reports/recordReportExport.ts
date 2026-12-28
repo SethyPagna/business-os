@@ -37,6 +37,7 @@ export function validateRecordExportRow(kind: RecordExportKind, raw: unknown): R
     output[key] = input[key] === null ? 0 : finite(input[key])
     if (Math.abs(output[key] as number) > MAX_MONEY_ABS) invalid()
   }
+  if (kind === 'returns') output.sale_cancelled = Number(input.sale_cancelled) === 1
   return output as unknown as RecordExportRow & { cursor_at: string }
 }
 export function validateRecordExportTotals(kind: RecordExportKind, raw: unknown): RecordExportTotals {
@@ -50,9 +51,13 @@ function exactTotal(values: number[], khr = false): number {
   if (Math.abs(value) > MAX_MONEY_ABS) invalid()
   return value
 }
+/** A return whose sale was cancelled is in the file but in no total, as on the server (lib/reportExport.ts recordExportTotals). */
 export function recordExportTotals(kind: RecordExportKind, rows: RecordExportRow[]): RecordExportTotals {
-  return kind === 'returns' ? { count: rows.length, refund_usd: exactTotal((rows as ReturnRow[]).map(row => row.refund_usd)) }
-    : { count: rows.length, amount_usd: exactTotal((rows as ExpenseRow[]).map(row => row.amount_usd)), amount_khr: exactTotal((rows as ExpenseRow[]).map(row => row.amount_khr), true) }
+  if (kind === 'returns') {
+    const counted = (rows as ReturnRow[]).filter(row => !row.sale_cancelled)
+    return { count: counted.length, refund_usd: exactTotal(counted.map(row => row.refund_usd)) }
+  }
+  return { count: rows.length, amount_usd: exactTotal((rows as ExpenseRow[]).map(row => row.amount_usd)), amount_khr: exactTotal((rows as ExpenseRow[]).map(row => row.amount_khr), true) }
 }
 export async function collectRecordExport(kind: RecordExportKind, query: QueryParams, fetchPage: (query: QueryParams) => Promise<unknown>, current: () => boolean): Promise<CompletedRecordExport> {
   return collectReportExport(query, fetchPage, current, { queryKeys: QUERY_KEYS, validateRow: raw => validateRecordExportRow(kind, raw), validateTotals: raw => validateRecordExportTotals(kind, raw) })

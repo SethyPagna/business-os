@@ -21,7 +21,7 @@ const { loadAll } = require('./harness/load_migrations.cjs')
 
 const ROOT = path.join(__dirname, '..')
 const ENTRY = `export { rankProductFamilies } from './src/lib/familyPagination'
-export { readStoredListOrder, storedListOrder, listOrderStatements } from './src/lib/productListOrder'
+export { listOrderIsStamped, readListProof, readStoredListOrder, storedListOrder, listOrderStatements } from './src/lib/productListOrder'
 export { productPromotedSql, promotedRankReadsDiscountOnly } from './src/lib/promotionRulesSql'
 export { catalogProductSql } from './src/lib/productStockGuard'`
 
@@ -105,7 +105,7 @@ async function differences(lib, { independent = false } = {}) {
       for (const rules of RULES) {
         const opts = request(lib, order, rules)
         const sorted = await lib.rankProductFamilies(opts)
-        const walked = await lib.readStoredListOrder(opts)
+        const walked = await lib.readStoredListOrder(opts, true)
         compared += 1
         if (!walked || walked.total !== sorted.total || JSON.stringify(walked.keys) !== JSON.stringify(sorted.keys)) differing += 1
         if (!independent) continue
@@ -144,15 +144,32 @@ async function main() {
     'name Z to A': { familyOrderSql: 'family_promoted DESC, family_name DESC' }, 'a list without promotions': { promotedRankSql: undefined }, 'a grouping': { other: true },
   })) {
     assert.equal(lib.storedListOrder({ ...base, ...change }), null, `${label} is not answered by the walk`)
-    assert.equal(await lib.readStoredListOrder({ ...base, ...change }), null)
+    assert.equal(await lib.readStoredListOrder({ ...base, ...change }, true), null)
   }
   // An answer that is not whole is no answer: never a list with products missing.
   for (const missing of [0, 1, 2, 3]) {
     const batch = async (statements) => (await base.db.batch(statements)).map((answer, index) => (index === missing ? { ...answer, results: undefined } : answer))
-    assert.equal(await lib.readStoredListOrder({ ...base, db: { ...base.db, batch } }), null)
-    assert.equal(await lib.readStoredListOrder({ ...base, db: { ...base.db, batch: async (statements) => (await base.db.batch(statements)).slice(0, missing) } }), null)
+    assert.equal(await lib.readStoredListOrder({ ...base, db: { ...base.db, batch } }, true), null)
+    assert.equal(await lib.readStoredListOrder({ ...base, db: { ...base.db, batch: async (statements) => (await base.db.batch(statements)).slice(0, missing) } }, true), null)
   }
   console.log('ok  a filter, a join, another order and a grouping keep the sorted statement')
+
+  // What a kept order is compared with: the database's stamp, or without its row the newest product.
+  const setStamp = (value) => { world.db.prepare("DELETE FROM system_flags WHERE key = 'product_list_stamp'").run(); if (value !== null) world.db.prepare("INSERT INTO system_flags (key, value) VALUES ('product_list_stamp', ?)").run(value) }
+  setStamp('abc')
+  assert.equal((await lib.readStoredListOrder(base, true)).proof, 'abc')
+  assert.equal(await lib.readListProof(base.db, true), 'abc')
+  assert.equal(lib.listOrderIsStamped(), true)
+  assert.equal((await lib.readStoredListOrder(base, false)).proof, world.db.prepare('SELECT MAX(id) AS id FROM products').get().id)
+  for (const nothing of [null, '']) {
+    const fresh = await load()
+    setStamp(nothing)
+    assert.equal((await fresh.readStoredListOrder(base, true)).proof, null, 'no stamp proves nothing')
+    assert.equal(fresh.listOrderIsStamped(), false)
+    assert.equal(fresh.listOrderIsStamped(Date.now() + 61_000), true, 'asked again after a minute')
+  }
+  setStamp('abc')
+  console.log('ok  the proof of a kept order: the stamp, or without one the newest product')
 
   fill(300)
   assert.equal(lib.promotedRankReadsDiscountOnly(base.promotedRankSql), true)

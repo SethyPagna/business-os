@@ -32,6 +32,12 @@ async function main() {
     await db.prepare("CREATE TABLE import_job_files(id INTEGER PRIMARY KEY,job_id TEXT,kind TEXT,original_name TEXT,status TEXT DEFAULT 'stored')").run()
     await db.prepare('CREATE TABLE dispatch_probe(job_id TEXT,kind TEXT)').run()
     await db.prepare('CREATE TABLE audit_probe(id INTEGER PRIMARY KEY)').run()
+    // Approve reads what the import would change before it writes anything: its rows, and what it wrote in an earlier run.
+    await db.prepare('CREATE TABLE import_stock_action_guards(job_id TEXT,action_key TEXT,guard_key TEXT,guard_value INTEGER,PRIMARY KEY(job_id,action_key,guard_key))').run()
+    // ...and whether this file was imported before (lib/importSameFile.ts).
+    for (const table of ['users(id INTEGER PRIMARY KEY,name TEXT,username TEXT)', 'audit_logs(id INTEGER PRIMARY KEY,action TEXT,entity TEXT,entity_id TEXT,details TEXT,created_at TEXT)',
+      'import_stock_action_commits(job_id TEXT,status TEXT)', 'import_sales_commits(job_id TEXT,status TEXT)']) await db.prepare(`CREATE TABLE ${table}`).run()
+    await (await mf.getD1Database('IMPORT_DB')).prepare('CREATE TABLE import_job_rows(job_id TEXT,phase TEXT,row_number INTEGER,group_index INTEGER,action TEXT,identifier TEXT,result_json TEXT,PRIMARY KEY(job_id,phase,row_number))').run()
     // CUTOVER-LR: approve/retry read the branch directory (are any rows addressed to a disabled branch?).
     await db.prepare('CREATE TABLE branches(id INTEGER PRIMARY KEY,name TEXT,role TEXT,is_active INTEGER DEFAULT 1,successor_branch_id INTEGER)').run()
     for (const [id, status] of [['start','pending'],['approve','awaiting_review'],['retry','failed']]) {

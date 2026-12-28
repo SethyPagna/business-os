@@ -53,6 +53,21 @@ function cancelPending(pending: PendingConfirm | null) {
   pending?.resolve(false)
 }
 
+// Escape answers no to the newest question, ahead of Modal's own rule for a question: that one listens on document, where a window that opened earlier hears
+// the key first (the sale window). Here, not in Modal: Modal sits in app-shared, which the public catalog loads; this hook is admin-only.
+// One listener, on window, added when this file loads (App.tsx imports it): the first node a key reaches, and ahead of every window that opens later. It stops
+// the key there; a window that asked and listens for Escape itself would close under its own question.
+const openQuestions: Array<() => void> = []
+if (typeof window !== 'undefined') {
+  window.addEventListener('keydown', (event) => {
+    const answerNo = openQuestions.at(-1)
+    if (!answerNo || event.key !== 'Escape' || event.defaultPrevented) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    answerNo()
+  }, true)
+}
+
 export function useConfirmDialog(t?: Translate) {
   // A host that passes no t still gets Cancel/Confirm in the operator's language.
   const appT = (useAppHook() as { t?: Translate }).t
@@ -114,6 +129,15 @@ export function useConfirmDialog(t?: Translate) {
     cancelPending(pendingRef.current)
     pendingRef.current = null
   }, [])
+
+  const open = pending !== null
+  useEffect(() => {
+    if (!open) return undefined
+    // Mid-attempt the write may still commit, so Escape must not report "cancelled" (Cancel is disabled too).
+    const answerNo = () => { if (!workingRef.current) settle(false) }
+    openQuestions.push(answerNo)
+    return () => { openQuestions.splice(openQuestions.indexOf(answerNo), 1) }
+  }, [open, settle])
 
   const submitPassword = async () => {
     const current = pendingRef.current

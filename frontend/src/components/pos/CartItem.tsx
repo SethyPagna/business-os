@@ -72,6 +72,8 @@ interface CartItemProps {
   branches: BranchOption[]
   t?: Translate
   onQtyChange: (lineId: string | number, quantity: number) => void
+  /** The box was left empty or on a number that is not above 0: the old number stays. */
+  onQtyRefused?: () => void
   onPriceChange: (lineId: string | number, kind: MoneyKind, value: string) => void
   onDiscountChange: (lineId: string | number, type: ManualDiscountType | null, value: string) => void
   onBranchChange: (lineId: string | number, branchId: string) => void
@@ -111,6 +113,7 @@ export default function CartItem({
   branches,
   t,
   onQtyChange,
+  onQtyRefused,
   onPriceChange,
   onDiscountChange,
   onBranchChange,
@@ -137,13 +140,30 @@ export default function CartItem({
     if (draft.field === 'discount') onDiscountChange(lineId, item.manual_discount_type ?? 'fixed', draft.text)
     else onPriceChange(lineId, draft.field, draft.text)
   }
+  // The quantity is a draft while its box is open, so an emptied box on the way to a new number never reads as 0, which removes the line. A number above 0
+  // is sent when the box is left or on Enter; anything else puts the old number back. A scan into the box ends as one number the stock check refuses.
+  const [quantityDraft, setQuantityDraft] = useState<string | null>(null)
+  const readQuantity = (text: string) => moneyPrecisionVersion === 1 ? Number(text) : Number.parseInt(text, 10)
+  const commitQuantity = () => {
+    if (quantityDraft === null) return
+    setQuantityDraft(null)
+    const quantity = readQuantity(quantityDraft)
+    if (!(quantity > 0)) onQtyRefused?.()
+    else if (quantity !== item.quantity) onQtyChange(lineId, quantity)
+  }
+  // On a tablet a touched button does not leave the box: plus and minus count from the number typed there.
+  const stepQuantity = (step: number) => {
+    const typed = readQuantity(quantityDraft ?? '')
+    setQuantityDraft(null)
+    onQtyChange(lineId, (typed > 0 ? typed : item.quantity) + step)
+  }
   // Wholesale is the only discounted tier a line can be marked with since the
   // 2026-09-04 ruling deleted the "VIP" tier -- it was the wholesale price
   // misnamed, and migration 0111 moved its values into wholesale_price_*. The
   // chip is kept separate from `price_mode` so it stays visible (just
   // unhighlighted) after the marker is switched off, and it uses the shared
   // wholesale_price key so it matches the POS grid/detail sheet.
-  const hasWholesalePrice = Number(item.wholesale_price_usd || 0) > 0 || Number(item.wholesale_price_khr || 0) > 0
+  const hasWholesalePrice = Number(item.wholesale_price_usd || 0) > 0
   const wholesaleTagActive = (item.display_price_mode ?? item.price_mode) === 'wholesale'
   // Capped to the SAME 40 characters as the receipt and sale detail (see
   // promotionLabelText in utils/saleItemNameLayout) -- a merchant's own
@@ -271,16 +291,20 @@ export default function CartItem({
 
       <div className="mb-1.5 flex flex-wrap items-center gap-1.5" onClick={(event) => event.stopPropagation()}>
         <div className="flex flex-shrink-0 items-center overflow-hidden rounded-lg border border-gray-200 [@media(pointer:coarse)]:overflow-visible dark:border-gray-600">
-          <button type="button" className="flex h-7 w-7 items-center justify-center rounded-l-[7px] text-sm text-gray-600 [--hit-x:0px] hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700" title={translate(t, 'decrease_quantity', 'Decrease quantity')} aria-label={translate(t, 'decrease_quantity', 'Decrease quantity')} onClick={() => onQtyChange(lineId, item.quantity - 1)}><Minus className="h-3.5 w-3.5" aria-hidden="true" /></button>
+          <button type="button" className="flex h-7 w-7 items-center justify-center rounded-l-[7px] text-sm text-gray-600 [--hit-x:0px] hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700" title={translate(t, 'decrease_quantity', 'Decrease quantity')} aria-label={translate(t, 'decrease_quantity', 'Decrease quantity')} onClick={() => stepQuantity(-1)}><Minus className="h-3.5 w-3.5" aria-hidden="true" /></button>
           <input
             className="w-10 border-x border-gray-200 bg-transparent py-1 text-center text-xs text-gray-900 dark:border-gray-600 dark:text-white"
             type="number"
             min={moneyPrecisionVersion === 1 ? '0' : '1'}
             step={moneyPrecisionVersion === 1 ? 'any' : '1'}
-            value={item.quantity}
-            onChange={(event) => onQtyChange(lineId, moneyPrecisionVersion === 1 ? Number(event.target.value) : Number.parseInt(event.target.value, 10) || 1)}
+            aria-label={translate(t, 'quantity', 'Quantity')}
+            data-pos-quantity
+            value={quantityDraft ?? item.quantity}
+            onChange={(event) => setQuantityDraft(event.target.value)}
+            onBlur={commitQuantity}
+            onKeyDown={(event) => { if (event.key !== 'Enter') return; event.preventDefault(); event.stopPropagation(); event.currentTarget.blur() }}
           />
-          <button type="button" className="flex h-7 w-7 items-center justify-center rounded-r-[7px] text-sm text-gray-600 [--hit-x:0px] hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700" title={translate(t, 'increase_quantity', 'Increase quantity')} aria-label={translate(t, 'increase_quantity', 'Increase quantity')} onClick={() => onQtyChange(lineId, item.quantity + 1)}><Plus className="h-3.5 w-3.5" aria-hidden="true" /></button>
+          <button type="button" className="flex h-7 w-7 items-center justify-center rounded-r-[7px] text-sm text-gray-600 [--hit-x:0px] hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700" title={translate(t, 'increase_quantity', 'Increase quantity')} aria-label={translate(t, 'increase_quantity', 'Increase quantity')} onClick={() => stepQuantity(1)}><Plus className="h-3.5 w-3.5" aria-hidden="true" /></button>
         </div>
         {/* Z2: the price input shows the line's SELLING/base price and stays
             put when a discount is applied -- the discount reduces the line

@@ -144,11 +144,13 @@ async function lotMain() {
       { product_id: 910002, batch_id: 910002, scope: 'lot', seen_quantity: 5, counted_quantity: 5, seen_source: 'screen' },
     ])
     assert.deepEqual(physical(), stock, 'a count never moves stock')
-    const text = queries.join('\n')
+    // The one look at the ledger: the newest movement id, kept with the approval (the last row of the primary key, not a history read).
+    const text = queries.join('\n').replace(/\(SELECT COALESCE\(MAX\(id\),0\) FROM inventory_movements\)/g, '(movement mark)')
     assert.ok(!/inventory_movements|recorded_ordinary|recorded_lot|stock_ledger/i.test(text), 'no stock ledger statement runs')
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM inventory_check_approvals WHERE status='pending'").get().n, 1, 'the differing count queues one approval')
     assert.equal(db.prepare('SELECT lines FROM inventory_check_approvals').get().lines, 1)
-    assert.deepEqual(JSON.parse(db.prepare('SELECT baselines_json AS b FROM inventory_check_approvals').get().b), { 910001: 9, 910002: 5 })
+    const { since, ...seen } = JSON.parse(db.prepare('SELECT baselines_json AS b FROM inventory_check_approvals').get().b)
+    assert.ok(Number.isSafeInteger(since?.movement), 'the movement mark is recorded at submit'); assert.deepEqual(seen, { 910001: 9, 910002: 5 })
     const listed = (await products('branchId=1&pageSize=12', ADMIN)).body.items
     assert.equal(listed.find(row => row.id === 910001).check_status, 'issue'); assert.equal(listed.find(row => row.id === 910001).check_counted_quantity, 7)
   })

@@ -84,7 +84,7 @@ async function main() {
     const db = await mf.getD1Database('DB')
     const staging = await mf.getD1Database('IMPORT_DB')
     await db.prepare('CREATE TABLE system_flags(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT)').run()
-    await db.prepare(`CREATE TABLE import_jobs(id TEXT PRIMARY KEY,status TEXT,cancel_requested INTEGER DEFAULT 0,
+    await db.prepare(`CREATE TABLE import_jobs(id TEXT PRIMARY KEY,type TEXT,status TEXT,cancel_requested INTEGER DEFAULT 0,
       started_at TEXT,lease_token TEXT,lease_expires_at TEXT,updated_at TEXT)`).run()
     await db.prepare(`CREATE TABLE bulk_delete_jobs(id TEXT PRIMARY KEY,entity_type TEXT,status TEXT,reason TEXT,
       ids_json TEXT,total_count INTEGER,processed_count INTEGER DEFAULT 0,failed_count INTEGER DEFAULT 0,
@@ -112,6 +112,9 @@ async function main() {
     await db.prepare(`CREATE TABLE import_stock_action_commits(job_id TEXT NOT NULL,action_key TEXT NOT NULL,
       row_number INTEGER,action_kind TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',
       created_at TEXT DEFAULT CURRENT_TIMESTAMP,applied_at TEXT,PRIMARY KEY(job_id,action_key))`).run()
+    // The bulk removal looks for unfinished sales of the product.
+    await db.prepare('CREATE TABLE sales(id INTEGER PRIMARY KEY,sale_status TEXT)').run()
+    await db.prepare('CREATE TABLE sale_items(id INTEGER PRIMARY KEY,sale_id INTEGER,product_id INTEGER)').run()
     await db.prepare('CREATE TABLE effects(id TEXT PRIMARY KEY)').run()
     await staging.prepare('CREATE TABLE import_job_rows(id INTEGER PRIMARY KEY,job_id TEXT)').run()
     await db.prepare("INSERT INTO branches(id,name,is_active) VALUES(1,'Shop',1)").run()

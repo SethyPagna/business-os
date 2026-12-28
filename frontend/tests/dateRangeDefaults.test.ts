@@ -173,7 +173,7 @@ for (const [file, stateName] of pages) {
   now = new Date(2026, 8, 11, 12)
   let current: any
   const useState = (init: () => unknown) => { current = init(); return [current, (next: unknown) => { current = next }] }
-  const [, select] = evaluate(variable(read(file), stateName), { useState, todayDateTimeRange: () => preset('today'), statsPresetRange: preset })
+  const [, select] = evaluate(variable(read(file), stateName), { useTodayRange: () => useState(() => preset('today')) })
   expectDates(current, day1)
   select(preset('all'))
   expectDates(current, '')

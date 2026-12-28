@@ -126,11 +126,9 @@ try {
   assert.equal(last().query.get('page'), '3'); noError(products, 'page 3'); assert.ok(products.text().includes('Product page 3'))
   neither(wire.slice(productsFrom), 'Products pages 1-3 (OFF)')
 
-  // ---- OFF: there is no Issues section any more; Tasks needs the list switch, which GET /tasks answers with 404 once a branch is chosen, and then the section goes ----
+  // ---- OFF: there is no Issues section any more; Tasks needs the list switch, which GET /tasks answers with 404 for all branches as for one, and then the section goes ----
   assert.equal(products.findAll(node => node.tagName === 'BUTTON' && node.textContent === 'issues').length, 0, 'no Issues section chip any more')
   await products.click(products.button('inventory_check_tasks'))
-  assert.ok(products.text().includes('Choose a branch first.'), 'with several branches the board asks for one, and reads nothing')
-  await products.click(products.button('Branch one'))
   assert.equal(products.findAll(node => node.tagName === 'BUTTON' && node.textContent === 'inventory_check_tasks').length, 0, 'GET /tasks answered 404: this server has no Tasks, so the chip is gone')
   assert.equal(products.button('inventory').getAttribute('aria-pressed'), 'true', 'and the page is back on Inventory')
 

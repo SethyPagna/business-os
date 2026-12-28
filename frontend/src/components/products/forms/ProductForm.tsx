@@ -1417,6 +1417,16 @@ function ProductFormContent({
       const before = openedRef.current?.[key]
       return typed === 0 && openedRef.current?.id && (before === null || before === '') ? before as unknown as number : typed
     }
+    // The server's rule (lib/productWrites.ts): a new riel price needs a dollar price; one already stored that way stays editable.
+    const rielAlone = (['selling', 'wholesale'] as const).some((kind) => {
+      const [usd, khr] = [`${kind}_price_usd`, `${kind}_price_khr`].map((key) => normalizePriceValue(parseNumericInput(form[key as 'selling_price_usd'])))
+      const [usdBefore, khrBefore] = [`${kind}_price_usd`, `${kind}_price_khr`].map((key) => Number(openedRef.current?.[key as 'selling_price_usd']) || 0)
+      return khr > 0 && usd <= 0 && (usd !== usdBefore || khr !== khrBefore)
+    })
+    if (rielAlone) {
+      notify(tr('price_needs_usd', 'Enter a dollar price too. A riel price alone sells for $0.'), 'error')
+      return
+    }
     const payload: ProductSavePayload = omitUnauthorizedCatalogCosts<ProductSavePayload>({
       ...manualForm,
       selling_price_usd: normalizePriceValue(parseNumericInput(form.selling_price_usd)),

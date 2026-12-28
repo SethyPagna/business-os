@@ -45,7 +45,23 @@ const guardCode = ts.transpileModule(source.slice(start, source.indexOf('\n}\n',
 const assertPosCheckoutOwner = new Function('env', `with(env) { ${guardCode}; return assertPosCheckoutOwner }`)({
   normalizeOfflineSaleOwner: ownership.normalizeOfflineSaleOwner, frozenSaleOwnerStillCurrent: ownership.frozenSaleOwnerStillCurrent,
   organizationAssignedSince: ownership.organizationAssignedSince, captureOfflineSaleOwner: ownership.captureOfflineSaleOwner, OFFLINE_OWNER_REVIEW_MESSAGE: ownership.OFFLINE_OWNER_REVIEW_MESSAGE,
-}) as (payload: Record<string, unknown>, user: { id: number; organization_id: number | null }) => void
+  authenticatedOrganizationId: ownership.authenticatedOrganizationId,
+}) as (payload: Record<string, unknown>, user: { id: number; organization_id?: number | null; organizationId?: number | null } | null) => void
+
+await check('a sale made right after signing in goes out: the sign-in answer spells it organizationId, the first server answer organization_id', () => {
+  signIn(3)
+  const stored = window.localStorage.getItem('businessos_user')
+  window.localStorage.setItem('businessos_user', JSON.stringify({ id: 7, organizationId: 3 }))
+  window.sessionStorage.removeItem('businessos_user')
+  const sale = ownership.stampOfflineSaleOwner({ client_request_id: 'first' })
+  assertPosCheckoutOwner(sale, { id: 7, organizationId: 3 })
+  assertPosCheckoutOwner(sale, { id: 7, organization_id: 3 })
+  assert.throws(() => assertPosCheckoutOwner({ offline_owner: owner(4) }, { id: 7, organizationId: 3 }), /Keep this pending sale/, 'another organisation')
+  assert.throws(() => assertPosCheckoutOwner(sale, { id: 7, organizationId: null }), /Keep this pending sale/, 'an account without one')
+  assert.throws(() => assertPosCheckoutOwner(sale, { id: 8, organizationId: 3 }), /Keep this pending sale/, 'another account')
+  assert.throws(() => assertPosCheckoutOwner(sale, null), /Keep this pending sale/, 'nobody signed in')
+  window.localStorage.setItem('businessos_user', String(stored))
+})
 
 await check('the till retries and reviews a sale frozen with no organisation once the account has one; the other directions keep the pending sale', () => {
   signIn(3)

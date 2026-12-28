@@ -784,14 +784,17 @@ await runTest('product page save and delete actions use shared guards and bounde
   const saveEnd = source.indexOf('  // Opens DeleteConfirmModal', saveStart)
   assert.ok(saveStart >= 0 && saveEnd > saveStart, 'wired gallery save must be found independently')
   const save = source.slice(saveStart, saveEnd)
-  assert.match(source, /onSave=\{\(payload, opened\?: unknown\) => handleSaveWithGallery\(/, 'ProductForm must use the tested handler')
+  assert.match(source, /onSave=\{\(payload, opened\) => handleSaveWithGallery\(/, 'ProductForm must use the tested handler')
   assert.match(save, /if \(!beginSingleAction\(productSaveInFlightRef\)\) throw new Error/)
   assert.match(save, /runProductWriteMutation\(\(\) => productApi\.createProduct\(payload, assertCurrent\), 'Create product'\)/)
   assert.match(save, /finally \{\s*finishSingleAction\(productSaveInFlightRef\)/)
   assert.match(save, /runProductWriteMutation\(\(\) => productApi\.updateProduct\(selected\.id \|\| 0, body, assertCurrent\), 'Update product'\)/)
   assert.match(source, /runProductWriteMutation\([\s\S]*\(\) => productApi\.uploadProductImage\(\{ productId, filePath: entry, fileName \}, assertCurrent\),[\s\S]*PRODUCT_IMAGE_UPLOAD_TIMEOUT_MS/)
+  // The export window's PDF or CSV choice reaches the writer (it gave Excel whatever was chosen).
+  assert.match(source, /onConfirm=\{\(groups, format\) => \{[\s\S]{0,1500}void exportProductsCsv\(scope\?\.rows \?\? filtered, scope\?\.filePrefix \?\? 'products', groups, branchId, format\)/)
+  assert.match(source, /<button type="button" onClick=\{\(\) => load\(false\)\} className="btn-primary">\{tr\('retry', 'Retry', '[^']+'\)\}<\/button>/, 'the load error speaks the page language')
   // RET-B F2: Undo/Redo restores product fields only, through the shared helper.
-  assert.match(source, /restoreProductSnapshotFields\(targets, written, \{[\s\S]*runProductWriteMutation\(\(\) => productApi\.updateProduct\(productId, payload\), 'Restore product'\)/)
+  assert.match(source, /restoreProductSnapshotFields\(targets, written, \{[\s\S]*runProductWriteMutation\(\(\) => productApi\.updateProduct\(productId, \{ \.\.\.payload, restore_prices: true \}\), 'Restore product'\)/)
   assert.match(source, /runProductWriteMutation\(\(\) => productApi\.createProduct\(createPayload\), 'Restore deleted product'\)/)
   assert.match(source, /runProductWriteMutation\([\s\S]*\(\) => productApi\.updateProduct\([\s\S]*'Bulk update product'/)
   // C-1: every Redo is the same field restore as Undo, never a second write of its own.
