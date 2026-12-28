@@ -543,9 +543,9 @@ export default function ManageBatchesModal({
                         {tr('batch_quantity_at_branch', 'Quantity at this branch')}
                       </span>
                       {/* One quantity per save, for one branch: named beside the box, picked only when more than one is possible. */}
-                      <span className="flex min-w-0 items-center gap-2">
+                      <span className="flex min-w-0 flex-wrap items-center gap-2">
                         <input
-                          className="input min-w-0 flex-1 text-sm"
+                          className="input min-w-[5rem] flex-1 text-sm"
                           type="number"
                           min={0}
                           step="any"
@@ -559,7 +559,7 @@ export default function ManageBatchesModal({
                             value={draft.branchId}
                             onChange={(branchId) => { setAsked([]); setDraft((prev) => ({ ...prev, branchId, quantity: String(heldAt(batch, branchId)) })) }}
                             ariaLabel={t('branch') || 'Branch'}
-                            className="w-36 shrink-0"
+                            className="w-36 max-w-full"
                             buttonClassName="h-10 w-full text-sm"
                             menuClassName="min-w-[13rem]"
                             optionClassName="text-sm"

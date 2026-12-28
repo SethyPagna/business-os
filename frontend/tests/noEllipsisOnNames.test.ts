@@ -540,9 +540,6 @@ const DELIBERATELY_CLIPPED: Record<string, Array<[string, Mechanism, string]>> =
   'components/shared/NotesWidget.tsx': [
     ['label', 'static-label', 'The floating widget header caption; the notes it holds scroll.'],
   ],
-  'components/stock-session/StockSessionSharedDetails.tsx': [
-    ['label', 'static-label', 'The tiny inset caption of a number box (Qty / Cost / Price) from the pack; the label title and aria-label carry it whole, and the typed number never clips.'],
-  ],
   'components/users/UserProfileModal.tsx': [
     ["tr('session_duration', 'Default login duration')", 'language-pack', 'A field caption from the language pack.'],
   ],
@@ -625,7 +622,7 @@ const SCROLLED_VALUES: Array<[string, string]> = [
   ['components/products/lookups/ManageUnitsModal.tsx', 'unit.name'],
   // The stock, return and expense managers all list their rows through the
   // one shared editor since 30 Sep 2026.
-  ['components/shared/ReasonListEditor.tsx', 'item.label'],
+  ['components/shared/ReasonListEditor.tsx', 'labelText(item)'],
   ['components/inventory/InventoryMovementsSurface.tsx', 'movementReasonWords(group.reasonPrimary, t)'],
   ['components/inventory/ManageBatchesModal.tsx', 'batch.notes'],
   ['components/branches/Branches.tsx', 'branch.notes'],

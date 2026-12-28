@@ -4,13 +4,15 @@ import { createRequire } from 'node:module'
 import React, { type ComponentType } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { transformSync } from 'esbuild'
+import * as stockKindNote from '../src/utils/stockKindNote.ts'
 import { buildStockLineRequest, reviewStockLine, type StockLineReview, type StockSessionLine, type LineRequestContext } from '../src/utils/stockSessionDraft.ts'
 
 const source = readFileSync(new URL('../src/components/stock-session/StockSessionReviewStep.tsx', import.meta.url), 'utf8')
 const compiled = transformSync(source, { loader: 'tsx', format: 'cjs', jsx: 'automatic', target: 'es2022' }).code
 const exported: { default?: ComponentType<{ tr: (key: string, fallback?: string) => string; usdSymbol: string; canViewCosts: boolean; summary: string[]; reviews: StockLineReview[] }> } = {}
 const moduleBox = { exports: exported }
-new Function('require', 'exports', 'module', compiled)(createRequire(import.meta.url), moduleBox.exports, moduleBox)
+const packages = createRequire(import.meta.url)
+new Function('require', 'exports', 'module', compiled)((id: string) => id === '../../utils/stockKindNote.ts' ? stockKindNote : packages(id), moduleBox.exports, moduleBox)
 const Component = moduleBox.exports.default!
 const line: StockSessionLine = {
   key: 'selected', requestId: 'stockline-selected', product: { id: 1, name: 'Date fixture', stock_quantity: 20, branch_stock: [{ branch_id: 1, quantity: 20 }], cost_price_usd: 4, selling_price_usd: 12 },
