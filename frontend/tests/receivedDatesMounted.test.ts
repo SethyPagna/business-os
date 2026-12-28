@@ -1,11 +1,12 @@
 // Manage Received Dates over several branches (owner, 27 Dec 2026): each date once with the branches' figures, the latest
 // three with stock in view, the dates without stock behind one row, one quantity per save for one named branch, and the
-// same window against a server from before (branch by branch). A lower quantity asks Operation and Note right under it, a
-// higher one the Note (owner, A263).
+// same window against a server from before (branch by branch). A lower quantity asks Reason and Note right under it, a
+// higher one the Note (owner, A263 and A274).
 //
 // Run: node tests/receivedDatesMounted.test.ts
 import assert from 'node:assert/strict'
 import { accessibleText, createHarness, type MountedSurface } from './mountedComponentHarness.ts'
+import { chooseReason, reasonsDouble } from './stockReasonPick.ts'
 
 const date = (id: number, month: number, quantities: number[]) => ({
   id, lot_code: null, batch_number: id, received_at: `2026-${String(month).padStart(2, '0')}-01 03:00:00`, expiry_date: null, notes: null, is_active: 1,
@@ -19,6 +20,7 @@ let oldServer = false
 let detailsSaved = 0
 let refuse: (() => Error) | null = null
 const doubles = {
+  ...reasonsDouble,
   'api/batchesTransport.ts': {
     getProductBatches: async (_product: number, branchId: string) => {
       calls.push(['one', String(branchId)])
@@ -60,9 +62,6 @@ const setCalls = () => calls.filter((entry) => entry[0] === 'set')
 const quantity = (surface: MountedSurface) => surface.find((node) => node.tagName === 'INPUT' && node.getAttribute('type') === 'number', 'quantity')
 const asks = (surface: MountedSurface) => surface.findAll((node) => node.getAttribute('data-stock-kind-note') !== null).map((node) => node.getAttribute('data-stock-kind-note')).join()
 const noteBox = (surface: MountedSurface) => surface.find((node) => node.getAttribute('placeholder') === 'What happened?', 'the note')
-const choose = async (surface: MountedSurface, kind: string) => {
-  await surface.call(surface.find((node) => node.tagName === 'INPUT' && node.getAttribute('type') === 'radio' && valueOf(node) === kind, kind), 'onChange', [{}])
-}
 const pressSave = (surface: MountedSurface) => surface.click(surface.button(/^save$|^Save$/))
 const confirm = async (surface: MountedSurface) => { await surface.click(surface.button(/^Save$/)); await surface.settle() }
 const card = (surface: MountedSurface, id: number) => surface.find((node) => node.getAttribute('data-received-date') === String(id), `date ${id}`)
@@ -94,23 +93,23 @@ try {
   assert.equal(valueOf(quantity(surface)), '4', 'date 5 is held only in Warehouse, so the box opens for Warehouse with its 4')
   assert.equal(asks(surface), '', 'nothing is asked while the quantity is what it was')
   await surface.type(quantity(surface), '3')
-  assert.equal(asks(surface), 'kind-note', 'lower: Operation and Note open under it')
+  assert.equal(asks(surface), 'reason-note', 'lower: Reason and Note open under it')
   await pressSave(surface)
-  assert.ok(surface.text().includes('Choose Count, Broken or Lost.') && surface.text().includes('Write a note.'), 'Save says what is missing, at the fields')
+  assert.ok(surface.text().includes('Choose a reason.') && surface.text().includes('Write a note.'), 'Save says what is missing, at the fields')
   assert.deepEqual(calls.filter((entry) => entry[0] !== 'many'), [], 'nothing went out and no question was asked')
-  await choose(surface, 'lost')
+  await chooseReason(surface, 'Missing')
   await surface.type(noteBox(surface), 'One missing')
   await pressSave(surface)
   await confirm(surface)
-  assert.deepEqual(setCalls(), [['set', 5, '2', 3, 4, { reason: 'One missing', removal_kind: 'lost' }]], 'one quantity, for the branch that holds the date, with its words')
+  assert.deepEqual(setCalls(), [['set', 5, '2', 3, 4, { reason: 'One missing', stock_reason: 'Missing' }]], 'one quantity, for the branch that holds the date, with its words')
   await surface.unmount()
-  console.log('PASS a lower quantity asks Operation and Note under it and sets the branch holding the date')
+  console.log('PASS a lower quantity asks Reason and Note under it and sets the branch holding the date')
 
-  // Higher: only the note. An operation chosen on the way there does not go along.
+  // Higher: only the note. A reason chosen on the way there does not go along.
   const raised = await mount()
   await raised.click(raised.button(/^edit$/, card(raised, 4)))
   await raised.type(quantity(raised), '1')
-  await choose(raised, 'broken')
+  await chooseReason(raised, 'Broken')
   await raised.type(quantity(raised), '12')
   assert.equal(asks(raised), 'note')
   await raised.type(noteBox(raised), 'Found behind the shelf')
@@ -125,15 +124,15 @@ try {
   await refused.click(refused.button(/^edit$/, card(refused, 4)))
   await refused.type(quantity(refused), '3')
   await refused.type(noteBox(refused), 'Counted again')
-  refuse = () => Object.assign(new Error('Choose Count, Broken or Lost.'), { code: 'stock_kind_required', status: 400 })
+  refuse = () => Object.assign(new Error('Choose a reason.'), { code: 'stock_reason_required', status: 400 })
   await pressSave(refused)
   await confirm(refused)
-  assert.equal(asks(refused), 'kind-note', 'the server asked for the Operation')
+  assert.equal(asks(refused), 'reason-note', 'the server asked for the Reason')
   assert.deepEqual([valueOf(quantity(refused)), valueOf(noteBox(refused))], ['3', 'Counted again'], 'what was typed stays')
-  await choose(refused, 'count')
+  await chooseReason(refused, 'Correction')
   await pressSave(refused)
   await confirm(refused)
-  assert.deepEqual(setCalls().at(-1), ['set', 4, '1', 3, 2, { reason: 'Counted again', removal_kind: 'count' }], 'the second Save is not refused as a change by somebody else')
+  assert.deepEqual(setCalls().at(-1), ['set', 4, '1', 3, 2, { reason: 'Counted again', stock_reason: 'Correction' }], 'the second Save is not refused as a change by somebody else')
   assert.equal(asks(refused), '', 'saved: the row is closed')
   await refused.unmount()
   console.log('PASS a refused save keeps everything typed and opens the missing field')
@@ -173,11 +172,11 @@ try {
   assert.equal(chosen.findAll((node) => node.getAttribute('data-quantity-branch') !== null).map((node) => node.textContent).join(), 'Warehouse', 'the quantity names its branch')
   calls.length = 0
   await chosen.type(quantity(chosen), '1')
-  await choose(chosen, 'broken')
+  await chooseReason(chosen, 'Broken')
   await chosen.type(noteBox(chosen), 'Three cracked')
   await pressSave(chosen)
   await confirm(chosen)
-  assert.deepEqual(setCalls(), [['set', 5, '2', 1, 4, { reason: 'Three cracked', removal_kind: 'broken' }]], 'the branch chosen in the filter')
+  assert.deepEqual(setCalls(), [['set', 5, '2', 1, 4, { reason: 'Three cracked', stock_reason: 'Broken' }]], 'the branch chosen in the filter')
   await chosen.unmount()
   console.log('PASS one chosen branch')
 } finally {

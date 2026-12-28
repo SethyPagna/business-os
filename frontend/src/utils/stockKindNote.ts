@@ -1,21 +1,36 @@
-// Stock that a person lowers says what it is and why (owner, A258 and A263, 27 Dec 2026). Count is a correction and no loss; Broken and Lost are losses, each with
-// its own figure. The Note is the person's own words. Nothing is chosen or written for him. The server asks the same (cloudflare/src/lib/stockKindRule.ts) and
-// refuses with stock_kind_required and stock_note_required.
+// Stock that a person lowers says why (owner, A263 and A274, 28 Dec 2026): a saved Reason, and a Note in the person's own words. Nothing is chosen or written for
+// him. What a reason counts as is marked once by an administrator (Manage reasons) and looked up by the server (cloudflare/src/lib/stockKindRule.ts): a page never
+// sends it. The server asks the same as this file and refuses with stock_reason_required and stock_note_required.
 
-/** A new group is one more word here, with its name (stock_kind_<word>) in both packs. */
+/** What a removal is in the records: Count is a correction and no loss, Broken and Lost are losses. Its name is stock_kind_<word> in both packs. */
 export const STOCK_KINDS = ['count', 'broken', 'lost'] as const
 export type StockKind = typeof STOCK_KINDS[number]
-/** Where a count makes no sense: a merge that removes stock. */
-export const LOSS_STOCK_KINDS: readonly StockKind[] = STOCK_KINDS.filter((kind) => kind !== 'count')
-export type StockKindNoteValue = { kind: StockKind | ''; note: string }
+/** What an administrator can mark a saved reason as (`counts_as`); null is a reason nobody has marked. */
+export const STOCK_REASON_MARKS = ['none', 'broken', 'lost'] as const
+export type StockReasonMark = typeof STOCK_REASON_MARKS[number]
+export const readStockReasonMark = (raw: unknown): StockReasonMark | null => STOCK_REASON_MARKS.find((mark) => mark === raw) ?? null
+
+/** `reason` is the label of a saved reason. */
+export type StockKindNoteValue = { reason: string; note: string }
 /** What a change asks for: both, or only the note. */
-export type StockKindNoteAsks = 'kind-note' | 'note'
+export type StockKindNoteAsks = 'reason-note' | 'note'
 
-export const EMPTY_STOCK_KIND_NOTE: StockKindNoteValue = { kind: '', note: '' }
-/** Every reason field on the wire takes 512; undo puts 'Undo: ' in front of a full one. */
+export const EMPTY_STOCK_KIND_NOTE: StockKindNoteValue = { reason: '', note: '' }
+/** A record's text takes 512; undo puts 'Undo: ' in front of a full one. */
 export const STOCK_NOTE_MAX = 500
+/** The record is written as "reason: note", so a long reason leaves less room for the note. */
+export const stockNoteRoom = (reason: string): number => STOCK_NOTE_MAX - (reason ? reason.length + 2 : 0)
 
-export const readStockKind = (raw: unknown, offers: readonly StockKind[] = STOCK_KINDS): StockKind | '' => offers.find((kind) => kind === raw) ?? ''
+/** The reasons every shop starts with, in the reader's language. The stored word stays as it is. */
+const FIRST_REASONS: Record<string, [key: string, fallback: string]> = {
+  broken: ['stock_kind_broken', 'Broken'], expired: ['expired', 'Expired'], 'return damaged': ['stock_reason_return_damaged', 'Return damaged'],
+  missing: ['stock_reason_missing', 'Missing'], correction: ['stock_reason_correction', 'Correction'],
+}
+/** A saved reason, or a record's "reason: note", in the reader's language. */
+export function stockReasonWords(text: string, tr: (key: string, fallback: string) => string): string {
+  const end = text.indexOf(': '), label = end < 0 ? text : text.slice(0, end), known = FIRST_REASONS[label.trim().toLowerCase()]
+  return known ? tr(...known) + text.slice(label.length) : text
+}
 
 /** Invisible characters (Khmer typing leaves zero-width spaces) are not a note: the server's own rule. */
 const isBlank = (text: string): boolean => text.replace(/[\s\u200B-\u200D\u2060\uFEFF]/g, '') === ''
@@ -27,13 +42,13 @@ const isBlank = (text: string): boolean => text.replace(/[\s\u200B-\u200D\u2060\
 export function stockKindNoteAsks(change: { mode: 'add' | 'remove' | 'set'; from?: number; to?: number; conditionTag?: string }): StockKindNoteAsks | null {
   if (change.mode === 'add') return null
   const lowers = change.mode === 'remove' || Number(change.to) < Number(change.from)
-  if (lowers) return change.conditionTag ? 'note' : 'kind-note'
+  if (lowers) return change.conditionTag ? 'note' : 'reason-note'
   return Number(change.to) > Number(change.from) ? 'note' : null
 }
 
 /** What the server said is missing in a line it refused by the rule. */
-export type StockRuleAsk = 'kind' | 'note' | 'date'
-const STOCK_RULE_REFUSALS: Record<string, StockRuleAsk> = { stock_kind_required: 'kind', stock_note_required: 'note', stock_date_required: 'date', stock_new_date_not_allowed: 'date' }
+export type StockRuleAsk = 'reason' | 'note' | 'date'
+const STOCK_RULE_REFUSALS: Record<string, StockRuleAsk> = { stock_reason_required: 'reason', stock_note_required: 'note', stock_date_required: 'date', stock_new_date_not_allowed: 'date' }
 
 /**
  * A refusal by the rule, or null. It comes before the first write, and an answer the server has saved is given again before the rule is asked: nothing was
@@ -45,22 +60,22 @@ export function stockRuleAsk(error: unknown): StockRuleAsk | null {
 
 /** The page's own answer, or more where the server asked for more: this page can hold an older stock figure and take a lowered Set for a raise. */
 export function withServerAsk(asks: StockKindNoteAsks | null, asked: readonly StockRuleAsk[] | undefined): StockKindNoteAsks | null {
-  if (asked?.includes('kind')) return 'kind-note'
+  if (asked?.includes('reason')) return 'reason-note'
   return asks ?? (asked?.includes('note') ? 'note' : null)
 }
 
-export function stockKindNoteGaps(value: StockKindNoteValue, asks: StockKindNoteAsks | null, offers: readonly StockKind[] = STOCK_KINDS): { kind: boolean; note: boolean } {
-  return { kind: asks === 'kind-note' && !readStockKind(value.kind, offers), note: asks !== null && isBlank(value.note) }
+export function stockKindNoteGaps(value: StockKindNoteValue, asks: StockKindNoteAsks | null): { reason: boolean; note: boolean } {
+  return { reason: asks === 'reason-note' && isBlank(value.reason), note: asks !== null && isBlank(value.note) }
 }
 
 /** The first gap, in the order the fields stand: the server's own code, which is also the key of its sentence. */
-export function stockKindNoteRefusal(value: StockKindNoteValue, asks: StockKindNoteAsks | null, offers: readonly StockKind[] = STOCK_KINDS): 'stock_kind_required' | 'stock_note_required' | null {
-  const gaps = stockKindNoteGaps(value, asks, offers)
-  return gaps.kind ? 'stock_kind_required' : gaps.note ? 'stock_note_required' : null
+export function stockKindNoteRefusal(value: StockKindNoteValue, asks: StockKindNoteAsks | null): 'stock_reason_required' | 'stock_note_required' | null {
+  const gaps = stockKindNoteGaps(value, asks)
+  return gaps.reason ? 'stock_reason_required' : gaps.note ? 'stock_note_required' : null
 }
 
-/** The fields of the request. A kind chosen before the change became one that asks for none is not sent. */
-export function stockKindNoteWire(value: StockKindNoteValue, asks: StockKindNoteAsks | null, offers: readonly StockKind[] = STOCK_KINDS): { reason?: string; removal_kind?: StockKind } {
-  const kind = asks === 'kind-note' ? readStockKind(value.kind, offers) : '', note = isBlank(value.note) ? '' : value.note.trim().slice(0, STOCK_NOTE_MAX)
-  return { ...(note ? { reason: note } : {}), ...(kind ? { removal_kind: kind } : {}) }
+/** The fields of the request: `reason` on the wire is the note. A reason chosen before the change became one that asks for none is not sent. */
+export function stockKindNoteWire(value: StockKindNoteValue, asks: StockKindNoteAsks | null): { reason?: string; stock_reason?: string } {
+  const note = isBlank(value.note) ? '' : value.note.trim().slice(0, STOCK_NOTE_MAX)
+  return { ...(note ? { reason: note } : {}), ...(asks === 'reason-note' && !isBlank(value.reason) ? { stock_reason: value.reason } : {}) }
 }

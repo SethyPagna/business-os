@@ -77,7 +77,7 @@ runTest('every queued line freezes its reason and every adjust write sends it', 
         const line = {
           key: 'line', requestId: 'req', product: { id: 7, name: 'Serum' }, productName: 'Serum', mode, conditionTag,
           quantity: 2, freeQuantity: 0, unitCost: '1.2345', sellingPrice: '', expiryDate: '', batchChoice: 'new',
-          batchLabel: '', freeGoods: false, reason, createdProduct: false, status: 'queued', detail: '',
+          batchLabel: '', freeGoods: false, savedReason: '', reason, createdProduct: false, status: 'queued', detail: '',
         } as unknown as StockSessionLine
         const request = buildStockLineRequest(line, {
           branchId: '1', receivedDate: '2026-09-20', supplier: { supplierId: 2, supplierName: 'Supplier' },
@@ -109,7 +109,7 @@ runTest('the Stock Session has ONE reason control, fed by the saved-reason catal
   assert.match(modal, /const \{ reasons: savedReasons, reload: reloadReasons \} = useSavedStockReasonCatalog\('adjust'\)/)
   // The catalog fetch + type filter + { id, label } mapping lives in ONE
   // place; no surface keeps its own copy of it.
-  assert.equal((loader.match(/item\?\.type === type/g) || []).length, 1, 'the adjust-type filter is written once')
+  assert.equal((loader.match(/item\?\.type !== type/g) || []).length, 1, 'the adjust-type filter is written once')
   assert.match(loader, /export function useSavedStockReasons\(type = 'adjust', enabled = true\)/, 'adjust is the default catalog')
   for (const surface of [modal, lineEntry]) {
     assert.doesNotMatch(surface, /getInventoryReasons\(\)/, 'no surface re-implements the catalog read')

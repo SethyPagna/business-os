@@ -709,7 +709,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
             </IconField>
             {seesSupplier ? <CompactSupplierBox idPrefix="stock-in-line-edit" value={{ supplierId: lineEdit.draft.supplierId, supplierName: lineEdit.draft.supplierName }} onChange={(choice) => patchLineDraft({ supplierId: choice.supplierId ?? null, supplierName: choice.supplierName || '' })} tr={tr} /> : null}
             {stockInLineAsks(lineEdit.row, lineEdit.draft.quantity) && pendingAttempt?.body.revert !== true ? <div className="col-span-2 sm:col-span-4">
-              <StockKindNote asks="note" tr={tr} value={{ kind: '', note: lineEdit.draft.reason }} refusals={lineEdit.noteRefusals} onChange={(next) => patchLineDraft({ reason: next.note })} onEnter={() => void saveLineEdit()} />
+              <StockKindNote asks="note" tr={tr} value={{ reason: '', note: lineEdit.draft.reason }} refusals={lineEdit.noteRefusals} onChange={(next) => patchLineDraft({ reason: next.note })} onEnter={() => void saveLineEdit()} />
               <p className="mt-1 text-[11px] text-gray-600 dark:text-gray-300">{tr('stock_in_line_not_a_loss', 'For broken or lost goods, use Remove Stock.')}</p>
             </div> : <IconField icon={MessageSquare} title={tr('reason', 'Reason')} className="col-span-2 sm:col-span-4">
               <input className="input h-10 w-full pl-8 text-sm" maxLength={512} aria-label={tr('reason', 'Reason')} value={lineEdit.draft.reason} placeholder={tr('stock_in_line_edit_reason_placeholder', 'e.g. typo on the invoice')} onChange={(event) => patchLineDraft({ reason: event.target.value })} />

@@ -54,7 +54,7 @@ function line(overrides: Partial<StockSessionLine> = {}): StockSessionLine {
     expiryDate: '',
     batchChoice: 'new',
     batchLabel: 'New',
-    kind: '',
+    savedReason: '',
     reason: '',
     conditionTag: '',
     createdProduct: false,

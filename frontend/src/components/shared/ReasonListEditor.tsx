@@ -45,6 +45,8 @@ export type ReasonListEditorProps<T extends ReasonListItem> = {
   deleteConfirm?: (item: T) => ConfirmRequest
   /** Extra per-row control placed before the icons (the expense type select). */
   renderExtra?: (item: T) => ReactNode
+  /** What the row shows for its label, when that is not the stored word itself. */
+  labelText?: (item: T) => string
   emptyText?: ReactNode
   /** Reports typed-but-unsaved text (the add row or an open rename) to the host's close guard. */
   onDirtyChange?: (dirty: boolean) => void
@@ -92,7 +94,7 @@ export function useAskConfirm(tr: Translate) {
 }
 export default function ReasonListEditor<T extends ReasonListItem>({
   items, tr, loading = false, busy = false, draft = '', onDraftChange, onAdd, addPlaceholder,
-  onRename, canRename, onDelete, deleteConfirm, renderExtra, emptyText, onDirtyChange,
+  onRename, canRename, onDelete, deleteConfirm, renderExtra, labelText = (item) => item.label, emptyText, onDirtyChange,
 }: ReasonListEditorProps<T>) {
   const { askToConfirm, confirmDialog } = useAskConfirm(tr)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -183,7 +185,7 @@ export default function ReasonListEditor<T extends ReasonListItem>({
             ) : (
               <>
                 <div className="min-w-0 flex-1">
-                  <div className="detail-scroll-text text-sm leading-relaxed text-slate-700 dark:text-slate-200">{item.label}</div>
+                  <div className="detail-scroll-text text-sm leading-relaxed text-slate-700 dark:text-slate-200">{labelText(item)}</div>
                   {item.meta ? <div className="detail-scroll-text text-[11px] leading-relaxed text-slate-400">{item.meta}</div> : null}
                 </div>
                 {renderExtra?.(item)}

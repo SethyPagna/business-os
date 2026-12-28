@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { reviewStockLine, buildStockLineRequest, emptyStockSessionDraft, type StockSessionLine } from '../src/utils/stockSessionDraft.ts'
 
 function line(product: StockSessionLine['product'], changes: Partial<StockSessionLine> = {}): StockSessionLine {
-  return { key: 'preview-a', requestId: 'synthetic-preview-a', product, productName: 'Synthetic receiving', mode: 'add', quantity: 5, freeQuantity: 0, unitCost: '8', sellingPrice: '', freeGoods: false, expiryDate: '', kind: '', batchChoice: 'new', batchLabel: '', reason: '', conditionTag: '', createdProduct: false, status: 'queued', detail: '', ...changes }
+  return { key: 'preview-a', requestId: 'synthetic-preview-a', product, productName: 'Synthetic receiving', mode: 'add', quantity: 5, freeQuantity: 0, unitCost: '8', sellingPrice: '', freeGoods: false, expiryDate: '', savedReason: '', batchChoice: 'new', batchLabel: '', reason: '', conditionTag: '', createdProduct: false, status: 'queued', detail: '', ...changes }
 }
 
 const excludedFree = line({ id: 1, stock_quantity: 10, cost_price_usd: 4 })

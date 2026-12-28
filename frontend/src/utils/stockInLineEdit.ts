@@ -155,7 +155,7 @@ export function buildStockInLineEditBody(
   }
   const reason = draft.reason.trim()
   if (reason.length > STOCK_IN_LINE_REASON_MAX) return { ok: false, errorKey: 'stock_in_line_error_reason', fallback: 'The reason is too long (max 512 characters).' }
-  const asks = stockInLineAsks(row, draft.quantity), words = { kind: '' as const, note: draft.reason }
+  const asks = stockInLineAsks(row, draft.quantity), words = { reason: '', note: draft.reason }
   const missing = stockKindNoteRefusal(words, asks)
   if (missing) return { ok: false, errorKey: missing, fallback: STOCK_IN_LINE_EDIT_ERRORS[missing][1], field: 'note' }
   if (asks) Object.assign(body, stockKindNoteWire(words, asks))

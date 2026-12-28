@@ -2975,11 +2975,11 @@ function ProductsFullEditor() {
         const key = JSON.stringify(part)
         // Unanswered before: the same words are the same request. Other words are a new one; it can only take out what is still there.
         const unanswered = pendingClearRef.current.get(key)
-        const id = unanswered && unanswered.words.kind === words.kind && unanswered.words.note === words.note ? unanswered.id : createClientRequestId('clear')
+        const id = unanswered && unanswered.words.reason === words.reason && unanswered.words.note === words.note ? unanswered.id : createClientRequestId('clear')
         pendingClearRef.current.set(key, { id, words })
         try {
           const result = await runProductStockMutation(
-            () => productApi.clearStock({ client_request_id: id, ...stockKindNoteWire(words, 'kind-note'), products: part }),
+            () => productApi.clearStock({ client_request_id: id, ...stockKindNoteWire(words, 'reason-note'), products: part }),
             'Set products to no stock',
           )
           pendingClearRef.current.delete(key)

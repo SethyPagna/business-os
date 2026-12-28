@@ -9,7 +9,7 @@ const en = JSON.parse(readFileSync(new URL('../src/lang/en.json', import.meta.ur
 const product = { id: 7, name: 'Serum 30ml', barcode: '8850001', cost_price_usd: 4, stock_quantity: 6, branch_stock: [{ branch_id: 1, quantity: 6 }] }
 const line: StockSessionLine = {
   key: 'k', requestId: 'stockline-1', product, productName: product.name, mode: 'set', quantity: 8, freeQuantity: 0, unitCost: '3.5', sellingPrice: '', freeGoods: false, expiryDate: '',
-  batchChoice: 'new', batchLabel: '15/10/2026', kind: '', reason: 'Two behind the shelf', conditionTag: '', createdProduct: false, status: 'queued', detail: '',
+  batchChoice: 'new', batchLabel: '15/10/2026', savedReason: '', reason: 'Two behind the shelf', conditionTag: '', createdProduct: false, status: 'queued', detail: '',
 }
 const context = { branchId: '1', receivedDate: '2026-10-15', supplier: { supplierId: 4, supplierName: 'Glow Supply' }, paymentStatus: 'paid' as const, creditDueDate: '', sessionId: 5, canEditPrice: true, reasonFor: () => '' }
 
@@ -86,7 +86,7 @@ try {
     assert.ok(float.text().includes('$3.5'), 'the review shows the cost')
     await press(float, en.complete_session)
     const body = commits[0][0].body
-    assert.deepEqual([body.type, body.quantity, body.batchId, body.receivedDate, body.attribution, body.supplierName, body.unitCostUsd, body.removal_kind], ['set', 8, undefined, '2026-10-15', 'receipt', 'Glow Supply', 3.5, undefined])
+    assert.deepEqual([body.type, body.quantity, body.batchId, body.receivedDate, body.attribution, body.supplierName, body.unitCostUsd, body.stock_reason], ['set', 8, undefined, '2026-10-15', 'receipt', 'Glow Supply', 3.5, undefined])
     await float.unmount()
     console.log('PASS with both rights: a new date takes cost and supplier, and only a higher figure')
   }

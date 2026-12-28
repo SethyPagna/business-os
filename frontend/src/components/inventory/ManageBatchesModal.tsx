@@ -253,7 +253,7 @@ export default function ManageBatchesModal({
     setDraft({ expiryDate: batch.expiry_date || '', receivedAt: batchReceivedIsoDay(batch.received_at), notes: batch.notes || '', quantity: branchId ? String(heldAt(batch, branchId)) : '', branchId, supplierId: batch.supplier_id ?? null, supplierName: String(batch.supplier_name || '') })
   }
 
-  /** The quantity typed for this date at its branch, and what that change asks: lower, Operation and Note; higher, the Note (owner, A263). */
+  /** The quantity typed for this date at its branch, and what that change asks: lower, Reason and Note; higher, the Note (owner, A263 and A274). */
   const quantityEdit = (batch: ProductBatch) => {
     const held = heldAt(batch, draft.branchId)
     const next = Number(draft.quantity)

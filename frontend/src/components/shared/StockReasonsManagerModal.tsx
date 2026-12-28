@@ -4,9 +4,13 @@ import {
   STOCK_REASON_TYPES,
   stockReasonsOfType,
   useStockReasonCatalog,
+  type StockReasonEntry,
   type StockReasonType,
 } from '../../utils/useStockReasonCatalog.ts'
 import { PENDING_REVIEW_NEW } from '../../utils/pendingReviewTargets.ts'
+import { isAdminControlUser, type PermissionUser } from '../../utils/permissions.ts'
+import { STOCK_REASON_MARKS, stockReasonWords, type StockReasonMark } from '../../utils/stockKindNote.ts'
+import AppSelect from './AppSelect.tsx'
 import Modal from './Modal.tsx'
 import PendingReviewSync from './PendingReviewSync.tsx'
 import PendingReviewTag from './PendingReviewTag.tsx'
@@ -21,6 +25,7 @@ const useApp = useAppHook as unknown as () => {
   t: (key: string) => string
   notify: (message: string, type?: string) => void
   can: (section: string, action: string) => boolean
+  user: PermissionUser
 }
 
 const TAB_LABELS: Record<StockReasonType, [key: string, fallback: string]> = {
@@ -28,6 +33,12 @@ const TAB_LABELS: Record<StockReasonType, [key: string, fallback: string]> = {
   transfer: ['transfer', 'Transfer'],
   move: ['reason_tab_move', 'Move row'],
   delete: ['delete', 'Delete'],
+}
+
+const MARK_WORDS: Record<StockReasonMark, [key: string, fallback: string]> = {
+  none: ['stock_reason_no_loss', 'No loss'],
+  broken: ['stock_kind_broken', 'Broken'],
+  lost: ['stock_kind_lost', 'Lost'],
 }
 
 export type StockReasonsManagerModalProps = {
@@ -39,7 +50,8 @@ export type StockReasonsManagerModalProps = {
 }
 
 export default function StockReasonsManagerModal({ initialTab = 'adjust', onClose, onChanged, layer = 'default' }: StockReasonsManagerModalProps) {
-  const { t, notify, can } = useApp()
+  const { t, notify, can, user } = useApp()
+  const isAdmin = isAdminControlUser(user)
   const tr = useCallback((key: string, fallback: string) => {
     const value = t(key)
     return value && value !== key ? value : fallback
@@ -50,6 +62,24 @@ export default function StockReasonsManagerModal({ initialTab = 'adjust', onClos
   const [draft, setDraft] = useState('')
   const [dirty, setDirty] = useState(false)
   const rows = useMemo(() => stockReasonsOfType(catalog.items, tab), [catalog.items, tab])
+  // What stock taken out with this reason counts as (owner, A274): an administrator sets it once, everybody else reads it.
+  const renderMark = (entry: StockReasonEntry) => {
+    if (!isAdmin) return entry.counts_as ? <span className="shrink-0 px-1 text-xs text-slate-500 dark:text-slate-400">{tr(...MARK_WORDS[entry.counts_as])}</span> : null
+    return (
+      <AppSelect
+        value={entry.counts_as ?? ''}
+        ariaLabel={`${tr('stock_reason_counts_as', 'Counts as')}: ${stockReasonWords(entry.label, tr)}`}
+        className="shrink-0"
+        buttonClassName={`h-8 w-[6rem] px-2 py-0 text-xs ${entry.counts_as ? '' : '!border-amber-500 !text-amber-700 dark:!text-amber-300'}`}
+        options={[
+          ...(entry.counts_as ? [] : [{ value: '', label: tr('stock_reason_not_set', 'Not set'), disabled: true }]),
+          ...STOCK_REASON_MARKS.map((mark) => ({ value: mark, label: tr(...MARK_WORDS[mark]) })),
+        ]}
+        onChange={(mark) => { void catalog.mark(entry, mark as StockReasonMark) }}
+        disabled={catalog.saving}
+      />
+    )
+  }
   // A Review Required edit of the saved reasons waits for approval and the list
   // below keeps its old content until then, so the title says so: a 10px slot
   // beside the words holds the "waiting for review" tag. The slot is the one
@@ -94,6 +124,8 @@ export default function StockReasonsManagerModal({ initialTab = 'adjust', onClos
           onAdd={async (label) => { if (await catalog.add(tab, label)) setDraft('') }}
           onRename={can('inventory', 'rename_reasons') ? (entry, to) => catalog.rename(entry, to) : undefined}
           onDelete={async (entry) => { await catalog.remove(entry) }}
+          renderExtra={tab === 'adjust' ? renderMark : undefined}
+          labelText={tab === 'adjust' ? (entry) => stockReasonWords(entry.label, tr) : undefined}
           onDirtyChange={setDirty}
         />
       </div>

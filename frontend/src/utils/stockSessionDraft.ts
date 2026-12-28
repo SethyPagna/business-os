@@ -7,7 +7,7 @@ import { matchCostsToPaid, paidItemsTotal, supplierTotalMatches } from './stockS
 import { formatBatchReceivedDate, lotCodeAsDate } from './batchLabel.ts'
 import { batchReceivedInstant, sortLotsForDisplay } from './lotDisplayOrder.ts'
 import type { ProductRecord } from './productGrouping.ts'
-import { readStockKind, stockKindNoteAsks, stockKindNoteRefusal, stockKindNoteWire, withServerAsk, type StockKind, type StockKindNoteAsks, type StockRuleAsk } from './stockKindNote.ts'
+import { stockKindNoteAsks, stockKindNoteRefusal, stockKindNoteWire, withServerAsk, type StockKindNoteAsks, type StockRuleAsk } from './stockKindNote.ts'
 import type { FastStockInCommitLine } from '../api/inventoryWriteTransport.ts'
 
 export type StockMode = 'add' | 'remove' | 'set'
@@ -63,8 +63,8 @@ export type StockSessionLine = {
   setScope?: 'lot' | 'branch'
   /** The lot figure the line was previewed against (Set guard, Remove/Set review). */
   expectedLotQuantity?: number
-  /** Remove, and a Set that lowers: the Operation. '' on a line queued before it was asked: it stays, but cannot be sent until one is chosen. */
-  kind: StockKind | ''
+  /** Remove, and a Set that lowers: the saved Reason, by its label. '' on a line queued before it was asked: it stays, but cannot be sent until one is chosen. */
+  savedReason: string
   /** Remove and Set: the Note. Add: the reason, which may be blank. */
   reason: string
   conditionTag: string
@@ -97,7 +97,7 @@ export type StockSessionDraft = {
   unitCost: string
   sellingPrice: string
   expiryDate: string
-  kind: StockKind | ''
+  savedReason: string
   reason: string
   conditionTag: string
   batchChoice: LotChoice
@@ -146,13 +146,13 @@ function normalizeLine(raw: unknown, mintRequestId: () => string): StockSessionL
     ...(line.lotSourceKnown === false ? { lotSourceKnown: false } : {}),
     ...(line.setScope === 'lot' || line.setScope === 'branch' ? { setScope: line.setScope } : {}),
     ...(Number.isFinite(Number(line.expectedLotQuantity)) && line.expectedLotQuantity != null ? { expectedLotQuantity: Number(line.expectedLotQuantity) } : {}),
-    kind: mode === 'add' ? '' : readStockKind(line.kind),
+    savedReason: mode === 'add' ? '' : asString(line.savedReason),
     reason: asString(line.reason),
     conditionTag: asString(line.conditionTag),
     createdProduct: Boolean(line.createdProduct),
     ...(line.createPayload && typeof line.createPayload === 'object' ? { createPayload: line.createPayload } : {}),
     ...(typeof line.createRequestId === 'string' && line.createRequestId ? { createRequestId: line.createRequestId } : {}),
-    ...(Array.isArray(line.asked) && line.asked.length ? { asked: line.asked.filter((ask) => ask === 'kind' || ask === 'note' || ask === 'date') } : {}),
+    ...(Array.isArray(line.asked) && line.asked.length ? { asked: line.asked.filter((ask) => ask === 'reason' || ask === 'note' || ask === 'date') } : {}),
     // A line caught mid-save by a reload was never answered; it is queued again.
     status: line.status === 'saving' ? 'queued' : status,
     detail: asString(line.detail),
@@ -187,7 +187,7 @@ export function emptyStockSessionDraft(seed: {
     unitCost: '',
     sellingPrice: '',
     expiryDate: '',
-    kind: '',
+    savedReason: '',
     reason: '',
     conditionTag: '',
     batchChoice: seed.mode === 'add' ? 'new' : 'none',
@@ -234,7 +234,7 @@ export function normalizeStockSessionDraft(raw: unknown, mintRequestId: () => st
     unitCost: asString(draft.unitCost),
     sellingPrice: asString(draft.sellingPrice),
     expiryDate: asString(draft.expiryDate),
-    kind: readStockKind(draft.kind),
+    savedReason: asString(draft.savedReason),
     reason: asString(draft.reason),
     conditionTag: asString(draft.conditionTag),
     batchChoice: normalizeLotChoice(draft.batchChoice),
@@ -340,7 +340,7 @@ export type LineRequestContext = {
   reasonFor: (line: StockSessionLine) => string
 }
 
-/** What this line has to say about itself: Operation and Note, only the Note, or neither. Read from the same before and after as its review. */
+/** What this line has to say about itself: Reason and Note, only the Note, or neither. Read from the same before and after as its review. */
 export function stockLineAsks(line: StockSessionLine, branchId: string): StockKindNoteAsks | null {
   const { stockBefore, stockAfter } = reviewStockLine(line, branchId)
   return withServerAsk(stockKindNoteAsks({ mode: line.mode, from: stockBefore, to: stockAfter, conditionTag: line.conditionTag }), line.asked)
@@ -356,7 +356,7 @@ export function buildStockLineRequest(line: StockSessionLine, ctx: LineRequestCo
   const productId = Number(line.product.id)
   const branchId = Number(ctx.branchId)
   const batchId = typeof line.batchChoice === 'number' ? line.batchChoice : null
-  const kindNote = stockKindNoteWire({ kind: line.kind, note: line.reason }, stockLineAsks(line, ctx.branchId))
+  const kindNote = stockKindNoteWire({ reason: line.savedReason, note: line.reason }, stockLineAsks(line, ctx.branchId))
   if (line.mode === 'remove') {
     return { key: line.key, wire: 'adjust', body: {
       productId, type: 'remove', quantity: line.quantity,
@@ -430,7 +430,7 @@ export const STOCK_SESSION_FAILURE_KEYS: Record<string, string> = {
   supplier_total_mismatch: 'supplier_total_mismatch',
   price_edit_required: 'price_edit_required',
   free_quantity_not_receipt: 'free_quantity_not_receipt',
-  stock_kind_required: 'stock_kind_required',
+  stock_reason_required: 'stock_reason_required',
   stock_note_required: 'stock_note_required',
   stock_date_required: 'stock_date_required',
   stock_new_date_not_allowed: 'stock_new_date_not_allowed',
@@ -682,8 +682,8 @@ export function lineEntryRefusal(input: {
   return { key: gate, fallback: gate, field: gate === 'supplier_required' ? 'supplier' : 'cost', gate }
 }
 
-/** `kind` and `note` only for Remove and Set, where clearing the row drops them. */
-export type LineEntryValues = { quantity: string; unitCost: string; sellingPrice: string; expiryDate: string; kind?: string; note?: string }
+/** `savedReason` and `note` only for Remove and Set, where clearing the row drops them. */
+export type LineEntryValues = { quantity: string; unitCost: string; sellingPrice: string; expiryDate: string; savedReason?: string; note?: string }
 
 const sameEntryValue = (typed: string, filled: string): boolean => {
   const a = String(typed ?? '').trim()
@@ -699,10 +699,10 @@ const sameEntryValue = (typed: string, filled: string): boolean => {
  */
 export function lineEntryHasTypedValues(entry: LineEntryValues & { holdsNewProduct: boolean }, loaded: Partial<LineEntryValues>): boolean {
   if (entry.holdsNewProduct) return true
-  return (['quantity', 'unitCost', 'sellingPrice', 'expiryDate', 'kind', 'note'] as const).some((field) => !sameEntryValue(entry[field] ?? '', loaded[field] ?? ''))
+  return (['quantity', 'unitCost', 'sellingPrice', 'expiryDate', 'savedReason', 'note'] as const).some((field) => !sameEntryValue(entry[field] ?? '', loaded[field] ?? ''))
 }
 
-export type SessionLinesRefusal = { key: string; messageKey: string; fallback: string; field: 'qty' | 'supplier' | 'cost' | 'kind' | 'date' }
+export type SessionLinesRefusal = { key: string; messageKey: string; fallback: string; field: 'qty' | 'supplier' | 'cost' | 'words' | 'date' }
 
 /** A line the server refused by the stock rule waits again, with everything in it, and says what is missing. */
 export function askedLine(line: StockSessionLine, ask: StockRuleAsk, detail: string): StockSessionLine {
@@ -710,15 +710,15 @@ export function askedLine(line: StockSessionLine, ask: StockRuleAsk, detail: str
 }
 
 /**
- * Next, and Complete: a Remove or Set item says its Operation and Note, also when it was queued before they were
+ * Next, and Complete: a Remove or Set item says its Reason and Note, also when it was queued before they were
  * asked or came from another page. `wasSent`: a line whose request went out goes again exactly as it was, to get
  * its saved answer.
  */
 export function kindNoteLinesRefusal(lines: readonly StockSessionLine[], branchId: string, wasSent: (key: string) => boolean): SessionLinesRefusal | null {
   for (const line of lines) {
     if (line.status === 'saved' || line.mode === 'add' || wasSent(line.key)) continue
-    const code = stockKindNoteRefusal({ kind: line.kind, note: line.reason }, stockLineAsks(line, branchId))
-    if (code) return { key: line.key, messageKey: code, fallback: code === 'stock_kind_required' ? 'Choose Count, Broken or Lost.' : 'Write a note.', field: 'kind' }
+    const code = stockKindNoteRefusal({ reason: line.savedReason, note: line.reason }, stockLineAsks(line, branchId))
+    if (code) return { key: line.key, messageKey: code, fallback: code === 'stock_reason_required' ? 'Choose a reason.' : 'Write a note.', field: 'words' }
     if (line.asked?.includes('date') && line.batchChoice === 'none') return { key: line.key, messageKey: 'stock_date_required', fallback: 'Choose the received date.', field: 'date' }
   }
   return null
@@ -784,7 +784,7 @@ export type StockLineReview = {
   priceBefore: number | null
   priceAfter: number | null
   tag: string
-  kind: StockKind | ''
+  savedReason: string
   reason: string
   freeQuantity: number
   /** A Set that puts its units on a new received date (lotLabel): their unit cost. */
@@ -806,7 +806,7 @@ export function reviewStockLine(line: StockSessionLine, branchId: string, costPr
   const stockBefore = adjustBranchQuantity(line.product.branch_stock, branchId, line.product.stock_quantity)
   const base = {
     key: line.key, name: line.productName, barcode: String(line.product.barcode || ''), mode: line.mode, stockBefore, lotLabel: line.batchLabel,
-    tag: line.conditionTag, kind: line.kind, reason: line.reason, freeQuantity: line.freeQuantity,
+    tag: line.conditionTag, savedReason: line.savedReason, reason: line.reason, freeQuantity: line.freeQuantity,
     costBefore: null, costAfter: null, priceBefore: null, priceAfter: null,
     newUnitCost: line.mode === 'set' && line.batchChoice === 'new' ? toNumber(line.unitCost) : null,
   }

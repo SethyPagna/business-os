@@ -74,7 +74,7 @@ function line(created: boolean): StockSessionLine {
     createPayload: created ? { name: `New ${key}` } : null,
     product: { id: created ? '' : 1, name: created ? 'New' : 'Existing' }, productName: created ? 'New' : 'Existing',
     mode: 'add', quantity: 2, freeQuantity: 0, unitCost: '3.25', sellingPrice: '', expiryDate: '', freeGoods: false,
-    batchChoice: 'new', batchLabel: '', kind: '', reason: 'Delivery', conditionTag: '', createdProduct: created, status: 'queued', detail: '',
+    batchChoice: 'new', batchLabel: '', savedReason: '', reason: 'Delivery', conditionTag: '', createdProduct: created, status: 'queued', detail: '',
   }
 }
 

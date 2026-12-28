@@ -81,7 +81,7 @@ type LineEntryProps = {
   conditionTag: string
   onConditionTag: (next: string) => void
   tagDisabled: boolean
-  // E4: Remove and Set ask Operation and Note once a product is picked; Add has its own reason, which may stay blank.
+  // E4: Remove and Set ask Reason and Note once a product is picked; Add has its own reason, which may stay blank.
   kindNote: Pick<StockKindNoteProps, 'value' | 'onChange' | 'asks' | 'refusals' | 'above'> | null
   reason: string
   onReason: (next: string) => void
@@ -289,7 +289,7 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
         </div>
       )}
 
-      {/* E4: Remove and Set: Operation and Note, then Add across the row on a phone. */}
+      {/* E4: Remove and Set: Reason and Note, then Add across the row on a phone. */}
       {mode !== 'add' ? (
         <>
           {kindNote ? <StockKindNote {...kindNote} tr={tr} disabled={busy} onEnter={onAdd} /> : null}

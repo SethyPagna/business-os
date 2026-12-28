@@ -53,7 +53,7 @@ runTest('a lowered line asks a Note and no Operation; a raised one and a Revert 
   assert.deepEqual([stockInLineAsks(row, '9'), stockInLineAsks(row, '0'), stockInLineAsks(row, '10'), stockInLineAsks(row, '11'), stockInLineAsks(row, '')], ['note', 'note', null, null, null])
   for (const reason of ['', ' ', '\u200B']) assert.deepEqual(edit({ quantity: '9', reason }), { ok: false, errorKey: 'stock_note_required', fallback: 'Write a note.', field: 'note' })
   const lowered = edit({ quantity: '9', reason: ' Miscounted ' }), raised = edit({ quantity: '11', reason: 'Two more in the box' })
-  assert.deepEqual(lowered.ok && ['removal_kind' in lowered.body, lowered.body.reason, lowered.body.quantity], [false, 'Miscounted', 9], 'no operation: the server refuses Broken and Lost here')
+  assert.deepEqual(lowered.ok && ['stock_reason' in lowered.body, lowered.body.reason, lowered.body.quantity], [false, 'Miscounted', 9], 'only the note: a loss is not written here')
   assert.deepEqual(raised.ok && raised.body.reason, 'Two more in the box')
   const revert = buildStockInLineRevertBody(row, 'sil-request-0006')
   assert.deepEqual(revert.ok && revert.body, { client_request_id: 'sil-request-0006', quantity: 0, expected_quantity: 10, expected_batch_id: 7, expected_batch_revision: 4, revert: true }, 'the Revert of an edited line is told apart from an edit to 0')

@@ -269,8 +269,8 @@ export function updateBatch(id: number | string, patch: { expiryDate?: string | 
 // itself). The lot-scope Set (cloudflare lib/stockLotAdjustment.ts):
 // the lot figure it was read at rides along as a 409 guard, and one request id
 // per call makes a retried PATCH replay instead of setting stock twice.
-// `words`: Operation and Note of the change (utils/stockKindNote.ts stockKindNoteWire).
-export function updateBatchBranchQuantity(id: number | string, branchId: number | string, quantity: number, expectedLotQuantity?: number, words: { reason?: string; removal_kind?: string } = {}): Promise<{ success: boolean }> {
+// `words`: Reason and Note of the change (utils/stockKindNote.ts stockKindNoteWire).
+export function updateBatchBranchQuantity(id: number | string, branchId: number | string, quantity: number, expectedLotQuantity?: number, words: { reason?: string; stock_reason?: string } = {}): Promise<{ success: boolean }> {
   const body = {
     quantity,
     ...words,
