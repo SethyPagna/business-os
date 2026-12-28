@@ -94,7 +94,13 @@ assert.strictEqual(validatePreservedProductImageGallery(['/1', '/2', '/3', '/4',
 const routesSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'products.ts'), 'utf8')
 assert.match(routesSource, /validateImageGalleryPayload\(c\.env, user, body/)
 assert.match(routesSource, /code: imageLimitError\.code[\s\S]*}, 409\)/)
-assert.doesNotMatch(routesSource, /sanitizeMediaList\(rawPaths\)\.slice\(0, ADMIN_MAX_IMAGES_PER_PRODUCT\)/, 'imports must not inherit the admin override')
+// A new fourth photo of a manager is cut or refused on every road. One road reads five: a photo run, because its Undo gives back what
+// an administrator had put. There a photo beyond the third must have been on the product before a run, or the list is cut to three,
+// before anything is written (test-exact-photo-run-undo.cjs runs it as administrator and as manager).
+const readsFive = /sanitizeMediaList\(rawPaths\)\.slice\(0, ADMIN_MAX_IMAGES_PER_PRODUCT\)/g
+const photoRun = routesSource.slice(routesSource.indexOf("app.post('/wire-images', "), routesSource.indexOf("app.post('/unwire-images'"))
+assert.deepStrictEqual([routesSource.match(readsFive).length, photoRun.match(readsFive)?.length], [1, 1], 'no other road inherits the admin override')
+assert.match(photoRun, /slice\(MAX_IMAGES_PER_PRODUCT\)\.every\(\(path\) => had\.has\(.+\)\)\) entry\.imagePaths = entry\.imagePaths\.slice\(0, MAX_IMAGES_PER_PRODUCT\)[\s\S]+syncProductImageGallery\(/)
 
 const formSource = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'src', 'components', 'products', 'forms', 'ProductForm.tsx'), 'utf8')
 assert.doesNotMatch(formSource, /Math\.min\(5, existingCount/)
