@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { acquisitionCostResponses, canViewAcquisitionCosts, canEditAcquisitionCosts, isAcquisitionCostImport } from '../lib/acquisitionCostAccess'
 import { enqueueImageNormalization } from '../lib/imageAudit'
-import { getDb } from '../lib/db'
+import { getDb, type D1Compat } from '../lib/db'
 import { countRawRows } from '../lib/stockTransaction'
 import { getImportFencedDb, isImportMaintenanceFenceError } from '../lib/importMaintenanceFence'
 import { requireAuth, type SessionUser } from '../lib/auth'
@@ -243,6 +243,15 @@ function permissionsForType(type: string): string[] {
 function permittedTypes(user: SessionUser): string[] {
   return [...ALLOWED_TYPES].filter((type) => permissionsForType(type).every((permission) => hasPermission(user, permission))
     && (!isAcquisitionCostImport(type) || canViewAcquisitionCosts(user)))
+}
+
+/** What the empty cells of a contact file would empty now, or null. Its reading noted whether there is anything to look for. */
+const valuesToEmpty = (db: D1Compat, job: Record<string, unknown>, decisions: unknown) =>
+  Number(safeJsonParse<Record<string, unknown>>(job.summary_json as string, {}).emptied_values) > 0 ? contactValuesToEmpty(db, String(job.id), decisions) : null
+/** The person's answer about the list that was on the screen (`empty_list`). Another list needs another answer. */
+function noteEmptyCellsAnswer(policy: Record<string, any>, body: Record<string, any> | null, userId: unknown) {
+  if (!['keep', 'empty'].includes(body?.empty_cells)) return
+  policy.empty_cells = { answer: body!.empty_cells, list: String(body!.empty_list ?? '').slice(0, 64), by: userId ?? null, at: new Date().toISOString() }
 }
 
 async function getJob(env: Env, id: string) {
@@ -663,8 +672,9 @@ app.get('/:id/review', async (c) => {
   let unresolvedContactConflicts = 0
   let emptied: (Awaited<ReturnType<typeof contactValuesToEmpty>> & { answer?: string | null }) | null = null
   if (contactJob) {
-    emptied = await contactValuesToEmpty(db, id, decisionsByRowNumber)
-    if (emptied) emptied.answer = policyForDecisions.empty_cells?.answer ?? null
+    emptied = await valuesToEmpty(db, job, decisionsByRowNumber)
+    const { answer = null, list } = policyForDecisions.empty_cells ?? {}
+    if (emptied) emptied.answer = answer === 'keep' || list === emptied.list ? answer : null
     const unresolvedWhere = buildUnresolvedContactReviewWhere(id, JSON.stringify(decisionsByRowNumber))
     const unresolvedRow = await db.staging.prepare(`SELECT COUNT(*) AS n FROM import_job_rows WHERE ${unresolvedWhere.sql}`)
       .get<{ n: number }>(unresolvedWhere.params)
@@ -822,10 +832,7 @@ app.patch('/:id/decisions', async (c) => {
   const policy = safeJsonParse<Record<string, any>>(job.policy_json as string, {})
   const current = policy.decisionsByRowNumber && typeof policy.decisionsByRowNumber === 'object' ? policy.decisionsByRowNumber : {}
   policy.decisionsByRowNumber = { ...current, ...incoming }
-  // Whether empty cells of a contact file empty the saved values the person was shown (contactValuesToEmpty); /approve compares the number.
-  if (['keep', 'empty'].includes(body?.empty_cells)) {
-    policy.empty_cells = { answer: body.empty_cells, values: Number(body.empty_values) || 0, by: c.get('user')?.id ?? null, at: new Date().toISOString() }
-  }
+  noteEmptyCellsAnswer(policy, body, c.get('user')?.id)
   await db.prepare(`UPDATE import_jobs SET policy_json = @policy_json, updated_at = CURRENT_TIMESTAMP WHERE id = @id`).run({ id, policy_json: JSON.stringify(policy) })
   const updated = await getJob(c.env, id)
   await auditImportEvent(c, 'import_job_decisions', id, job, updated || null, { source: body?.source || 'api', mode: 'review' })
@@ -1603,18 +1610,16 @@ app.post('/:id/approve', async (c) => {
         unresolvedRows: Number(unresolved?.n || 0),
       }, 409)
     }
-    const emptied = await contactValuesToEmpty(getDb(c.env), id, decisions)
-    if (['keep', 'empty'].includes(body?.empty_cells)) {
-      policy.empty_cells = { answer: body.empty_cells, values: Number(body.empty_values) || 0, by: c.get('user')?.id ?? null, at: new Date().toISOString() }
-    }
-    const { answer, values = 0 } = (policy.empty_cells ?? {}) as { answer?: string; values?: number }
-    if (emptied && answer !== 'keep' && !(answer === 'empty' && values >= emptied.values)) {
+    const emptied = await valuesToEmpty(getDb(c.env), job, decisions)
+    noteEmptyCellsAnswer(policy, body, c.get('user')?.id)
+    const { answer, list } = (policy.empty_cells ?? {}) as { answer?: string; list?: string }
+    if (emptied && answer !== 'keep' && !(answer === 'empty' && list === emptied.list)) {
       const params = { values: emptied.values, contacts: emptied.contacts }
       const figure = `${params.values} saved ${params.values === 1 ? 'value' : 'values'} of ${params.contacts} ${params.contacts === 1 ? 'contact' : 'contacts'}`
       return c.json({
         success: false, code: 'import_contacts_emptied', params,
         error: `This file would empty ${figure}. Nothing was changed. Reload the page, open the import again and choose whether they stay.`,
-        confirm: { empty_cells: 'empty', empty_values: params.values },
+        confirm: { empty_cells: 'empty', empty_list: emptied.list },
       }, 409)
     }
   }

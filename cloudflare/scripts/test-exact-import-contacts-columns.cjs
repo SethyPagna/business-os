@@ -166,9 +166,9 @@ cases['a customer whose address is one plain line keeps it, and the columns of e
   const plain = w.row(`SELECT email, address FROM customers WHERE id=${FIRST}`)
   assert.deepEqual([plain.email, plain.address.startsWith('[') ? JSON.parse(plain.address)[0].address : plain.address], ['new@example.test', 'Old street 1'])
   save(w, 'customers', FIRST + 1, { name: 'Vanna Extra', phone: '012 700 011' })
-  await run(s, file('customers', [{ name: 'Vanna Extra', phone: '012 700 011', contact_label_1: 'Shop', contact_phone_1: '012 700 055', contact_address_1: 'Shop street 5' }], ROADS.Overwrite()))
+  await run(s, file('customers', [{ name: 'Vanna Extra', phone: '012 700 011', contact_label_1: 'Shop', contact_phone_1: '012 700 002', contact_address_1: 'Shop street 5' }], ROADS.Overwrite()))
   const after = seen(w, 'customers', FIRST + 1)
-  assert.deepEqual([after.street, after.fields.phone, after.extra], ['Old street 1', '012 700 011', [option({ label: 'Shop', name: 'Rith', phone: '012 700 055', address: 'Shop street 5' }), ...EXTRA('customers').slice(1)]])
+  assert.deepEqual([after.street, after.fields.phone, after.extra], ['Old street 1', '012 700 011', [option({ label: 'Shop', name: 'Rith', phone: '012 700 002', address: 'Shop street 5' }), ...EXTRA('customers').slice(1)]])
 }
 cases['a whole set of options in one cell still replaces the set, and a hidden or unreadable value changes nothing'] = async (s, w) => {
   save(w, 'customers')

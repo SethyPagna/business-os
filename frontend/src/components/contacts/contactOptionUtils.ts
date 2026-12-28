@@ -168,7 +168,17 @@ export function contactDisplayAddress(raw: unknown, mode: 'address' | 'area' = '
 }
 
 export function deliveryDisplayAddress(raw: unknown): string {
-  return contactDisplayAddress(raw, 'address') || contactDisplayAddress(raw, 'area')
+  const street = contactDisplayAddress(raw, 'address')
+  if (street) return street
+  // An imported address is kept as the option named "Address", in its area: that one goes before the area of any other option.
+  let named: unknown[] = []
+  try {
+    const options: unknown = JSON.parse(String(raw))
+    if (Array.isArray(options)) named = options.filter((option) => option && !option.name && !option.phone && String(option.label ?? '').trim().toLowerCase() === 'address')
+  } catch (_) {
+    named = []
+  }
+  return contactDisplayAddress(JSON.stringify(named), 'area') || contactDisplayAddress(raw, 'area')
 }
 
 export function deliveryOptionHint(option: { phone?: unknown; address?: unknown; area?: unknown }): string {

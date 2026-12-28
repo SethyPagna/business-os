@@ -49,14 +49,14 @@ cases['a saved contact: the address changes alone, a file without the column lea
   assert.deepEqual([seen(w).area, options(seen(w))], ['South', [['Default', null, PHONE, 'South'], shop, ['Address', null, null, 'Street 9']]])
   await run(s, file('delivery_contacts', [{ name: NAME, phone: PHONE, address: 'Street 11' }], MERGE))
   assert.deepEqual(options(seen(w))[2], ['Address', null, null, 'Street 9'], '"Merge into empty fields" leaves the saved address')
-  // New extra options replace the extra ones; the address is a column of its own.
-  await run(s, file('delivery_contacts', [{ name: NAME, phone: PHONE, contact_label_1: 'Depot', contact_phone_1: '012 700 003' }]))
-  assert.deepEqual(options(seen(w)).slice(1), [['Depot', null, '012 700 003', null], ['Address', null, null, 'Street 9']])
+  // The extra option changes, the address is a column of its own.
+  await run(s, file('delivery_contacts', [{ name: NAME, phone: PHONE, contact_label_1: 'Depot', contact_phone_1: '012 700 002' }]))
+  assert.deepEqual(options(seen(w)).slice(1), [['Depot', null, '012 700 002', null], ['Address', null, null, 'Street 9']])
   const id = await s.imports.prepare(file('delivery_contacts', [{ name: NAME, phone: PHONE, address: '' }]))
   const { emptied } = (await s.call('GET', `/api/import-jobs/${id}/review?page=1`)).json
   assert.deepEqual([emptied?.values, emptied?.rows[0].fields], [1, ['address']])
-  assert.equal((await s.imports.approve(id, { empty_cells: 'empty', empty_values: 1 })).status, 200)
-  assert.deepEqual(options(seen(w)).slice(1), [['Depot', null, '012 700 003', null]])
+  assert.equal((await s.imports.approve(id, { empty_cells: 'empty', empty_list: emptied.list })).status, 200)
+  assert.deepEqual(options(seen(w)).slice(1), [['Depot', null, '012 700 002', null]])
 }
 for (const [type, place] of [['customers', 'address'], ['suppliers', 'address'], ['delivery_contacts', 'area']]) {
   const extra = (count) => Object.fromEntries(Array.from({ length: count }, (_, index) => [[`contact_label_${index + 1}`, `Place ${index + 1}`], [`contact_phone_${index + 1}`, `012 700 01${index}`]]).flat())

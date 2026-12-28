@@ -22,7 +22,9 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
     await call('POST', `/api/import-jobs/${job.id}/start`, {}, { as })
     const checked = (await call('GET', `/api/import-jobs/${job.id}`, undefined, { as })).job
     assert.equal(checked.status, 'awaiting_review', JSON.stringify(checked).slice(0, 400))
-    await call('POST', `/api/import-jobs/${job.id}/approve`, yes, { as })
+    // The yes to emptied values names the list the person read.
+    const { emptied } = yes.empty_cells ? await call('GET', `/api/import-jobs/${job.id}/review?page=1`, undefined, { as }) : {}
+    await call('POST', `/api/import-jobs/${job.id}/approve`, { ...yes, ...(emptied ? { empty_list: emptied.list } : {}) }, { as })
     const done = (await call('GET', `/api/import-jobs/${job.id}`, undefined, { as })).job
     assert.match(String(done.status), /^completed/, JSON.stringify(done).slice(0, 600))
     return job.id
@@ -63,7 +65,7 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
   await world.run(async () => {
     const dara = await call('POST', '/api/customers', { name: 'Dara', phone: '012 555 777', address: 'Street 5', notes: 'Pays on Friday' })
     const number = world.row('SELECT membership_number AS n FROM customers WHERE id=?', dara.id).n
-    await importFile('customers', { conflictMode: 'overwrite', fieldRules: { notes: 'clear_value' } }, `name,phone,address,notes,membership_number\nDara,012 999 888,Street 9,,${number}\n`, 'keeper', { empty_cells: 'empty', empty_values: 1 })
+    await importFile('customers', { conflictMode: 'overwrite', fieldRules: { notes: 'clear_value' } }, `name,phone,address,notes,membership_number\nDara,012 999 888,Street 9,,${number}\n`, 'keeper', { empty_cells: 'empty' })
     const row = world.row('SELECT phone,address,notes FROM customers WHERE id=?', dara.id)
     assert.match(row.phone, /999 ?888/); assert.match(row.address, /Street 9/); assert.equal(row.notes, null)
     const old = JSON.parse((await records('customer', dara.id)).find((entry) => JSON.parse(entry.details || '{}').source === 'import').old_value)

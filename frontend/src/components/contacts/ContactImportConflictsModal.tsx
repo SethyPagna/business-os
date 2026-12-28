@@ -414,14 +414,14 @@ export default function ContactImportConflictsModal({ jobId, entityLabel, t, not
     if (emptied || resolvedRows.size) {
       setSavingBulk(true)
       try {
-        // The choices made in this window change which rows are written: more values than the list showed are shown first.
+        // Choices made here, or in another window, change which rows are written: nothing is emptied from a list that was not shown.
         const { emptied: now } = (await getImportJobReview(jobId, { page: 1, pageSize: 1 }) || {}) as { emptied?: ImportEmptied | null }
         setEmptied(now?.values ? now : null)
-        if (now && now.values > (emptied?.values ?? 0)) {
+        if (now && now.list !== emptied?.list && (!emptied || emptyAnswer === 'empty')) {
           notify(emptyCellsSentence(now, tr), 'info')
           return
         }
-        if (now) await updateImportJobDecisions(jobId, {}, { answer: emptyAnswer, values: now.values })
+        if (now) await updateImportJobDecisions(jobId, {}, { answer: emptyAnswer, list: now.list })
       } catch (err) {
         notify(err instanceof Error ? err.message : tr('contacts_import_conflict_save_failed', 'Could not save this decision'), 'error')
         return

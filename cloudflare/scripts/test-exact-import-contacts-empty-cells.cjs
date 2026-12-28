@@ -26,6 +26,8 @@ const file = (type, rows, policy = OVERWRITE) => ({ type, policy, csv: `${Object
 const row = (type) => ({ name: 'Mina Kept', phone: '012 700 001', gender: 'male', notes: '', ...(type === 'delivery_contacts' ? { area: '' } : { email: '', address: '' }), ...(type === 'suppliers' ? { company: '', contact_person: '' } : {}) })
 const EMPTIES = { customers: ['email', 'address'], suppliers: ['email', 'company', 'contact_person', 'address'], delivery_contacts: ['area'] }
 const reviewOf = async (s, id) => (await s.call('GET', `/api/import-jobs/${id}/review?warningKind=name_match&page=1`)).json
+/** An answer about the list that is shown now, as the window sends it. */
+const say = async (s, id, answer = 'empty') => ({ empty_cells: answer, empty_list: (await reviewOf(s, id)).emptied?.list })
 const figure = (values, contacts) => `This file would empty ${values} saved ${values === 1 ? 'value' : 'values'} of ${contacts} ${contacts === 1 ? 'contact' : 'contacts'}. Nothing was changed.`
 const asks = (answer, values, contacts, label) => {
   assert.deepEqual([answer.status, answer.json.code, answer.json.params], [409, 'import_contacts_emptied', { values, contacts }], `${label}: ${JSON.stringify(answer.json)}`)
@@ -44,8 +46,8 @@ for (const type of Object.keys(SAVED)) {
     assert.deepEqual([emptied.values, emptied.contacts, emptied.rows.map((line) => [line.row, line.name, [...line.fields].sort()])], [count, 1, [[2, 'Mina Kept', [...EMPTIES[type]].sort()]]])
     asks(await s.imports.approve(id), count, 1, 'an older page or a script')
     assert.deepEqual(contact(w, type), before)
-    asks(await s.imports.approve(id, { empty_cells: 'empty' }), count, 1, 'a yes without the number')
-    asks(await s.imports.approve(id, { empty_cells: 'empty', empty_values: count - 1 }), count, 1, 'a yes to fewer')
+    asks(await s.imports.approve(id, { empty_cells: 'empty' }), count, 1, 'a yes to no list')
+    asks(await s.imports.approve(id, { empty_cells: 'empty', empty_list: 'another list' }), count, 1, 'a yes to another list')
     assert.equal(s.imports.jobRow(id).status, 'awaiting_review')
   }
   cases[`${type}: "Keep saved values" writes what the file says and empties nothing`] = async (s, w) => {
@@ -53,7 +55,7 @@ for (const type of Object.keys(SAVED)) {
     const before = contact(w, type)
     const id = await s.imports.prepare(file(type, [row(type)]))
     // The window saves the answer first; its Confirm sends nothing about it.
-    assert.equal((await s.call('PATCH', `/api/import-jobs/${id}/decisions`, { decisions: {}, empty_cells: 'keep', empty_values: count })).status, 200)
+    assert.equal((await s.call('PATCH', `/api/import-jobs/${id}/decisions`, { decisions: {}, ...await say(s, id, 'keep') })).status, 200)
     assert.equal((await reviewOf(s, id)).emptied.answer, 'keep')
     assert.equal((await s.imports.approve(id)).status, 200)
     const after = contact(w, type)
@@ -63,7 +65,7 @@ for (const type of Object.keys(SAVED)) {
     save(w, type)
     const before = contact(w, type)
     const id = await s.imports.prepare(file(type, [row(type)]))
-    assert.equal((await s.call('PATCH', `/api/import-jobs/${id}/decisions`, { decisions: {}, empty_cells: 'empty', empty_values: count })).status, 200)
+    assert.equal((await s.call('PATCH', `/api/import-jobs/${id}/decisions`, { decisions: {}, ...await say(s, id) })).status, 200)
     assert.equal((await s.imports.approve(id)).status, 200)
     const after = contact(w, type)
     const [own, office] = JSON.parse(after.address)
@@ -96,15 +98,21 @@ cases['a yes counts for what was shown: not from the file itself, not for more r
   const decide = (body) => s.call('PATCH', `/api/import-jobs/${id}/decisions`, body)
   await decide({ decisions: { 3: { action: 'skip' } } })
   assert.equal((await reviewOf(s, id)).emptied.values, 2)
-  await decide({ decisions: { 3: { action: 'apply' } }, empty_cells: 'empty', empty_values: 2 })
+  const one = await say(s, id)
+  await decide({ decisions: { 3: { action: 'apply' } }, ...one })
+  assert.equal((await reviewOf(s, id)).emptied.answer, null, 'the answer belongs to the other list')
   asks(await s.imports.approve(id), 4, 2, 'more rows than the yes')
+  // The other row left out instead: as many values, but not the ones the person read.
+  await decide({ decisions: { 2: { action: 'skip' } }, ...one })
+  asks(await s.imports.approve(id), 2, 1, 'as many values, another row')
+  await decide({ decisions: { 2: { action: 'apply' } } })
   // The first one had no email when the step was shown. One saved since is not in the yes, so it stays.
   w.exec(`UPDATE customers SET email=NULL, address=json_set(address,'$[0].email',NULL) WHERE id=${ID}`)
   assert.equal((await s.call('POST', `/api/import-jobs/${id}/cancel`, {})).status, 200)
   const next = await s.imports.prepare(file('customers', both))
   assert.equal((await reviewOf(s, next)).emptied.values, 3)
   w.exec(`UPDATE customers SET email='saved-since@example.test' WHERE id=${ID}`)
-  assert.equal((await s.imports.approve(next, { empty_cells: 'empty', empty_values: 3 })).status, 200)
+  assert.equal((await s.imports.approve(next, await say(s, next))).status, 200)
   assert.deepEqual([contact(w, 'customers').email, contact(w, 'customers', ID + 1).email], ['saved-since@example.test', null])
 }
 cases['a contact somebody changed after the list was made keeps its values, the other one is emptied as agreed'] = async (s, w) => {
@@ -114,7 +122,7 @@ cases['a contact somebody changed after the list was made keeps its values, the 
   assert.equal((await reviewOf(s, id)).emptied.values, 4)
   const hand = await s.call('PUT', `/api/customers/${ID}`, { ...contact(w, 'customers'), email: 'by-hand@example.test' })
   assert.equal(hand.status, 200, JSON.stringify(hand.json))
-  assert.equal((await s.imports.approve(id, { empty_cells: 'empty', empty_values: 4 })).status, 200)
+  assert.equal((await s.imports.approve(id, await say(s, id))).status, 200)
   const [first, second] = [contact(w, 'customers'), contact(w, 'customers', ID + 1)]
   assert.deepEqual([first.email, JSON.parse(first.address)[0].address, first.gender], ['by-hand@example.test', 'Old street 1', 'male'])
   assert.deepEqual([second.email, JSON.parse(second.address)[0].address, second.gender], [null, null, 'male'])
@@ -123,7 +131,7 @@ cases['an import confirmed before this question existed goes on and empties noth
   save(w, 'customers')
   const before = contact(w, 'customers')
   const id = await s.imports.prepare(file('customers', [row('customers')]))
-  assert.equal((await s.call('POST', `/api/import-jobs/${id}/approve`, { empty_cells: 'empty', empty_values: 2 })).status, 200)
+  assert.equal((await s.call('POST', `/api/import-jobs/${id}/approve`, await say(s, id))).status, 200)
   w.exec(`UPDATE import_jobs SET policy_json=json_remove(policy_json,'$.empty_cells') WHERE id='${id}'`)
   await s.imports.drain()
   const after = contact(w, 'customers')
@@ -134,7 +142,7 @@ cases['two rows of one contact: an empty cell of the later row does not undo the
   const id = await s.imports.prepare(file('customers', [{ name: 'Mina Kept', phone: '012 700 001', email: 'new@example.test', address: '' }, { name: 'Mina Kept', phone: '012 700 001', email: '', address: '' }]))
   const { emptied } = await reviewOf(s, id)
   assert.deepEqual([emptied.values, emptied.contacts, emptied.rows[0].fields], [1, 1, ['address']])
-  assert.equal((await s.imports.approve(id, { empty_cells: 'empty', empty_values: 1 })).status, 200)
+  assert.equal((await s.imports.approve(id, await say(s, id))).status, 200)
   assert.deepEqual([contact(w, 'customers').email, JSON.parse(contact(w, 'customers').address)[0].address], ['new@example.test', null])
 }
 cases['empty columns of extra options, and Retry: the question comes again'] = async (s, w) => {
@@ -143,7 +151,7 @@ cases['empty columns of extra options, and Retry: the question comes again'] = a
   const id = await s.imports.prepare(file('customers', [extra]))
   assert.deepEqual((await reviewOf(s, id)).emptied.rows[0].fields, ['contact_options'])
   w.exec("CREATE TRIGGER lost_line BEFORE UPDATE ON customers BEGIN SELECT RAISE(ABORT, 'D1_ERROR: Network connection lost.'); END")
-  await s.imports.approve(id, { empty_cells: 'empty', empty_values: 1 }).catch(() => {})
+  await s.imports.approve(id, await say(s, id)).catch(() => {})
   w.exec('DROP TRIGGER lost_line')
   s.imports.messages.length = 0
   w.exec(`UPDATE import_jobs SET status='failed', phase='failed', lease_token=NULL, lease_expires_at=NULL WHERE id='${id}'`)
@@ -151,7 +159,7 @@ cases['empty columns of extra options, and Retry: the question comes again'] = a
   await s.imports.drain()
   if (s.imports.jobRow(id).status === 'awaiting_review') {
     asks(await s.imports.approve(id), 1, 1, 'after Retry')
-    assert.equal((await s.imports.approve(id, { empty_cells: 'empty', empty_values: 1 })).status, 200)
+    assert.equal((await s.imports.approve(id, await say(s, id))).status, 200)
   }
   // Its name and its street have no column in the file: they stay.
   const [, office] = JSON.parse(contact(w, 'customers').address)

@@ -1,6 +1,13 @@
 'use strict'
 // Contact files on the exact shop: a saved contact holds several numbers, names and places, and a file changes only the one it means.
+const fs = require('node:fs')
+const path = require('node:path')
+const ts = require('typescript')
 const { runImportCases, assert } = require('./harness/exact-import.cjs')
+
+const lib = { exports: {} }
+new Function('module', 'exports', ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/lib/contactOptions.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(lib, lib.exports)
+const { deliveryDisplayAddress, serializeContactOptions, parseStoredContactOptions } = lib.exports
 
 const OVERWRITE = { source: 'contacts_modal', conflictMode: 'overwrite', fieldRules: {} }
 const MERGE = { source: 'contacts_modal', conflictMode: 'merge', fieldRules: {} }
@@ -27,6 +34,8 @@ async function run(s, job, body = {}) {
   assert.match(s.imports.jobRow(id).status, /^completed/, s.imports.jobRow(id).last_error)
   return id
 }
+/** "Empty them", about the list that is shown now. */
+const yes = async (s, id) => ({ empty_cells: 'empty', empty_list: (await s.call('GET', `/api/import-jobs/${id}/review?page=1`)).json.emptied?.list })
 const rowsOf = (s, id) => s.imports.rowsOf(id, 'apply').map((row) => [row.action, row.code ?? null])
 
 const cases = {}
@@ -50,18 +59,64 @@ for (const type of TYPES) {
     await run(s, file(type, [{ name: 'Mina Kept', phone: '012 700 099' }]))
     assert.deepEqual([contact(w, type).phone, optionsOf(contact(w, type), type)], ['012 700 099', [['Default', null, '012 700 099', 'Old street 1'], ['Office', 'Rith', '012 700 002', 'Office street 2']]])
   }
-  cases[`${type}: the columns of extra options change the parts they name, by position`] = async (s, w) => {
+  const me = { name: 'Mina Kept', phone: '012 700 001' }
+  const [OWN, OFFICE, SECOND] = [['Default', null, '012 700 001', 'Old street 1'], ['Office', 'Rith', '012 700 002', 'Office street 2'], ['Second', null, '012 700 003', null]]
+  /** The three groups of columns of the template, all there; what is not named is empty. */
+  const template = (values) => ({ ...me, ...Object.fromEntries([1, 2, 3].flatMap((n) => ['label', 'name', 'phone', ...(type === 'delivery_contacts' ? ['area'] : ['email', 'address'])].map((part) => [`contact_${part}_${n}`, '']))), ...values })
+  cases[`${type}: an extra option is found by its number, then by its label, wherever it stands`] = async (s, w) => {
     save(w, type, person, [own, office, second])
-    await run(s, file(type, [{ name: 'Mina Kept', phone: '012 700 001', contact_phone_1: '012 700 002' }]))
-    assert.deepEqual(optionsOf(contact(w, type), type), [['Default', null, '012 700 001', 'Old street 1'], ['Office', 'Rith', '012 700 002', 'Office street 2'], ['Second', null, '012 700 003', null]])
-    await run(s, file(type, [{ name: 'Mina Kept', phone: '012 700 001', contact_label_1: 'Depot', [`contact_${HOME[type]}_1`]: 'Depot street 8' }]))
-    assert.deepEqual(optionsOf(contact(w, type), type).slice(1), [['Depot', 'Rith', '012 700 002', 'Depot street 8'], ['Second', null, '012 700 003', null]])
-    // An empty cell of a column that is there asks; a word more in the file is no loss, a word less is one.
-    const id = await s.imports.prepare(file(type, [{ name: 'Mina Kept', phone: '012 700 001', contact_label_1: 'Depot', contact_name_1: '', contact_label_2: '', contact_phone_2: '' }]))
+    const before = contact(w, type)
+    for (const cells of [{ contact_label_1: 'Second', contact_phone_1: '012 700 003' }, { contact_phone_2: '012700002' }, { contact_label_3: 'Office' }, { contact_phone_1: '012 700 001' }]) {
+      const id = await run(s, file(type, [{ ...me, ...cells }]))
+      assert.deepEqual([rowsOf(s, id), contact(w, type)], [[['skip', 'contact_import_unchanged']], before], JSON.stringify(cells))
+    }
+    await run(s, file(type, [{ ...me, contact_label_1: 'Second', contact_phone_1: '012 700 033' }]))
+    assert.deepEqual(optionsOf(contact(w, type), type), [OWN, OFFICE, ['Second', null, '012 700 033', null]])
+    await run(s, file(type, [{ ...me, contact_label_1: 'Store', contact_name_1: 'Sok', contact_phone_1: '012 700 033' }]))
+    assert.deepEqual(optionsOf(contact(w, type), type), [OWN, OFFICE, ['Store', 'Sok', '012 700 033', null]])
+  }
+  cases[`${type}: an option of somebody else is added and takes nothing from the one at its place`] = async (s, w) => {
+    save(w, type, person, [own, office])
+    const rows = [template({ contact_label_1: 'Warehouse', contact_phone_1: '012 700 021' })]
+    const id = await s.imports.prepare(file(type, rows))
+    assert.equal((await s.call('GET', `/api/import-jobs/${id}/review?page=1`)).json.emptied ?? null, null, 'nothing is emptied, so nothing is asked')
+    assert.equal((await s.imports.approve(id)).status, 200)
+    assert.deepEqual(optionsOf(contact(w, type), type), [OWN, OFFICE, ['Warehouse', null, '012 700 021', null]])
+    const written = contact(w, type)
+    const again = await run(s, file(type, rows), { same_file: true })
+    assert.deepEqual([rowsOf(s, again), contact(w, type)], [[['skip', 'contact_import_unchanged']], written], 'the same file once more')
+    // Another number without a label is another number too. There is no room for it: the row is refused and nothing is cut.
+    const refused = await run(s, file(type, [{ ...me, notes: 'New note', contact_phone_1: '012 700 044' }]))
+    assert.deepEqual([rowsOf(s, refused), contact(w, type)], [[['error', 'contact_options_too_many']], written])
+  }
+  cases[`${type}: the place decides only when the file names neither number nor label; an empty cell of a column that is there asks`] = async (s, w) => {
+    save(w, type, person, [own, office, second])
+    await run(s, file(type, [{ ...me, [`contact_${HOME[type]}_2`]: 'Second street 3' }]))
+    await run(s, file(type, [{ ...me, contact_label_2: 'Third' }]))
+    assert.deepEqual(optionsOf(contact(w, type), type), [OWN, OFFICE, ['Third', null, '012 700 003', 'Second street 3']])
+    const id = await s.imports.prepare(file(type, [{ ...me, contact_label_1: 'Office', contact_name_1: '', ...Object.fromEntries(['label', 'phone', HOME[type]].map((part) => [`contact_${part}_2`, ''])) }]))
     const { emptied } = (await s.call('GET', `/api/import-jobs/${id}/review?page=1`)).json
     assert.deepEqual([emptied?.values, emptied?.rows[0].fields], [1, ['contact_options']])
-    assert.equal((await s.imports.approve(id, { empty_cells: 'empty', empty_values: 1 })).status, 200)
-    assert.deepEqual(optionsOf(contact(w, type), type).slice(1), [['Depot', null, '012 700 002', 'Depot street 8']])
+    assert.equal((await s.imports.approve(id, await yes(s, id))).status, 200)
+    assert.deepEqual(optionsOf(contact(w, type), type), [OWN, ['Office', null, '012 700 002', 'Office street 2']])
+  }
+  cases[`${type}: "Keep them" on a whole set keeps the number and the place of the contact too`] = async (s, w) => {
+    save(w, type, person, [own, office, second])
+    const before = contact(w, type)
+    const set = JSON.stringify([option(type, 'Home', null, '012 700 001', 'Set street', 'set@example.test')])
+    const id = await s.imports.prepare(file(type, [{ ...me, notes: 'New note', contact_options: set }]))
+    assert.equal((await s.imports.approve(id, { empty_cells: 'keep' })).status, 200)
+    assert.deepEqual({ ...contact(w, type), updated_at: 0 }, { ...before, notes: 'New note', updated_at: 0 })
+  }
+  cases[`${type}: an own number that is empty in the file is in the list also when the first option holds another one`] = async (s, w) => {
+    save(w, type, person, [office])
+    const id = await s.imports.prepare(file(type, [{ name: 'Mina Kept', phone: '', [type === 'delivery_contacts' ? 'area' : 'email']: '' }]))
+    await s.call('PATCH', `/api/import-jobs/${id}/decisions`, { decisions: { 2: { action: 'apply', target_existing_id: 9001 } } })
+    const { emptied } = (await s.call('GET', `/api/import-jobs/${id}/review?page=1`)).json
+    assert.deepEqual([emptied?.values, emptied?.rows[0].fields], [2, ['phone', type === 'delivery_contacts' ? 'area' : 'email']])
+    assert.equal((await s.imports.approve(id, await yes(s, id))).status, 200)
+    const after = contact(w, type)
+    assert.deepEqual([after.phone, after.area ?? after.email ?? null, optionsOf(after, type)], [null, null, [OFFICE]])
   }
   cases[`${type}: "Keep them" keeps the parts of the extra options too`] = async (s, w) => {
     save(w, type, person, [own, office, second])
@@ -101,8 +156,27 @@ for (const type of TYPES) {
     assert.deepEqual([rowsOf(s, both), contact(w, type).phone, contact(w, type, 9002).phone, contact(w, type, 9002).notes], [[first, refused, ['create', null]], '012 700 099', '012 700 011', 'Old note'])
     const newThenSaved = await run(s, later([['First New', '012 700 088', 'One'], ['Vanna Kept', '012 700 088', 'Two']]))
     assert.deepEqual([rowsOf(s, newThenSaved), contact(w, type, 9002).phone], [[['create', null], refused], '012 700 011'])
+    // The first of the two rows left out by hand: its number is free for the other one.
+    const free = await s.imports.prepare(later([['Mina Kept', '012 700 055', 'One'], ['Vanna Kept', '012 700 055', 'Two']]))
+    await s.call('PATCH', `/api/import-jobs/${free}/decisions`, { decisions: { 2: { action: 'skip' }, 3: { action: 'apply', target_existing_id: 9002 } } })
+    assert.equal((await s.imports.approve(free)).status, 200)
+    assert.deepEqual([rowsOf(s, free).map(([action]) => action), contact(w, type).phone, contact(w, type, 9002).phone], [['skip', 'update'], '012 700 099', '012 700 055'])
     const savedThenNew = await run(s, later([['Vanna Kept', '012 700 066', 'One'], ['Second New', '012 700 066', 'Two']]))
     assert.deepEqual([rowsOf(s, savedThenNew), contact(w, type, 9002).phone, w.row(`SELECT COUNT(*) AS n FROM ${type} WHERE name='Second New'`).n], [[first, refused], '012 700 066', 0])
+  }
+}
+for (const type of TYPES) for (const leftOut of [2, 3]) {
+  cases[`${type}: of two rows of one person row ${leftOut} is left out: it writes nothing, the other one is written, saved and new`] = async (s, w) => {
+    save(w, type, { id: 9001, gender: null })
+    const rows = (name, phone) => [{ name, phone, notes: 'Note of 2', gender: '' }, { name, phone, notes: 'Note of 3', gender: 'male' }]
+    for (const [name, phone] of [['Mina Kept', '012 700 001'], ['New Person', '012 700 077']]) {
+      const id = await s.imports.prepare(file(type, rows(name, phone)))
+      await s.call('PATCH', `/api/import-jobs/${id}/decisions`, { decisions: { [leftOut]: { action: 'skip' }, [5 - leftOut]: { action: 'apply' } } })
+      const answer = await s.imports.approve(id)
+      assert.equal(answer.status, 200, JSON.stringify(answer.json))
+      const after = w.row(`SELECT notes, gender FROM ${type} WHERE name=?`, name)
+      assert.deepEqual([after?.notes, after?.gender], leftOut === 3 ? ['Note of 2', null] : ['Note of 3', 'male'], name)
+    }
   }
 }
 cases['delivery contact: a saved street stays when the file has the area, and stays when anything else is written'] = async (s, w) => {
@@ -110,14 +184,32 @@ cases['delivery contact: a saved street stays when the file has the area, and st
   await run(s, file('delivery_contacts', [{ name: 'Mina Kept', phone: '012 700 001', area: 'South' }]))
   assert.deepEqual([contact(w, 'delivery_contacts').area, contact(w, 'delivery_contacts').address], ['South', 'Street 5'])
   await run(s, file('delivery_contacts', [{ name: 'Mina Kept', phone: '012 700 001', contact_label_1: 'Depot', contact_phone_1: '012 700 003' }]))
-  assert.deepEqual(optionsOf(contact(w, 'delivery_contacts'), 'delivery_contacts'), [['Default', null, '012 700 001', 'South'], ['Depot', null, '012 700 003', null], ['Address', null, null, 'Street 5']])
+  assert.deepEqual(optionsOf(contact(w, 'delivery_contacts'), 'delivery_contacts'), [['Default', null, '012 700 001', 'South'], ['Address', null, null, 'Street 5'], ['Depot', null, '012 700 003', null]])
   // An option saved with an address of its own, by another road than the window.
   save(w, 'delivery_contacts', { id: 9002, name: 'Vanna Kept', phone: '012 700 011', area: 'North' }, [{ label: 'Default', name: null, phone: '012 700 011', email: null, address: 'Street 7', area: 'North' }])
   await run(s, file('delivery_contacts', [{ name: 'Vanna Kept', phone: '012 700 012' }]))
-  const { deliveryDisplayAddress } = s.world.load ? s.world.load('lib/contactOptions.ts') : {}
   assert.deepEqual(optionsOf(contact(w, 'delivery_contacts', 9002), 'delivery_contacts'), [['Default', null, '012 700 012', 'North'], ['Address', null, null, 'Street 7']])
-  if (deliveryDisplayAddress) assert.equal(deliveryDisplayAddress(contact(w, 'delivery_contacts', 9002).address), 'Street 7', 'a receipt prints the street, not the area')
-  assert.equal(JSON.parse(contact(w, 'delivery_contacts', 9002).address)[1].address, 'Street 7', 'a receipt looks for the street first')
+  assert.equal(deliveryDisplayAddress(contact(w, 'delivery_contacts', 9002).address), 'Street 7', 'a receipt prints the street, not the area')
+  // Three options with a street in each, from an older record: there is no room for three more, so each street stays where it is.
+  const old = ['A', 'B', 'C'].map((label, index) => ({ label, name: null, phone: `012 700 05${index}`, email: null, address: `Street ${index}`, area: 'North' }))
+  save(w, 'delivery_contacts', { id: 9003, name: 'Sokha Kept', phone: '012 700 050', area: 'North' }, old)
+  await run(s, file('delivery_contacts', [{ name: 'Sokha Kept', phone: '012 700 059' }]))
+  assert.deepEqual(JSON.parse(contact(w, 'delivery_contacts', 9003).address), [{ ...old[0], phone: '012 700 059' }, old[1], old[2]])
+}
+cases['delivery contact: the option "Address" is printed on the receipt, also after the window saved it, and an import adds it once'] = async (s, w) => {
+  const printed = (id) => deliveryDisplayAddress(contact(w, 'delivery_contacts', id).address)
+  const row = (name, phone, street) => file('delivery_contacts', [{ name, phone, area: 'North', address: street }])
+  await run(s, row('Rider New', '012 700 071', 'Street 5'))
+  const id = w.row("SELECT id FROM delivery_contacts WHERE name='Rider New'").id
+  assert.equal(printed(id), 'Street 5')
+  // As the window saves it: every option again, with its area and no address of its own; the first one has another label.
+  const options = parseStoredContactOptions(contact(w, 'delivery_contacts', id).address, 'area')
+  assert.equal(deliveryDisplayAddress(serializeContactOptions([{ ...options[0], label: 'Home' }, options[1]], 'area')), 'Street 5')
+  assert.equal(deliveryDisplayAddress(serializeContactOptions([options[0], { ...options[1], area: 'Street 9' }], 'area')), 'Street 9')
+  // A first option that is named "Address" and has the rider's number is the rider's own.
+  save(w, 'delivery_contacts', { id: 9001, area: 'North' }, [option('delivery_contacts', 'Address', null, '012 700 001', 'North')])
+  for (let time = 0; time < 3; time += 1) await run(s, row('Mina Kept', '012 700 001', 'Street 9'), time ? { same_file: true } : {})
+  assert.deepEqual([optionsOf(contact(w, 'delivery_contacts'), 'delivery_contacts'), printed(9001)], [[['Address', null, '012 700 001', 'North'], ['Address', null, null, 'Street 9']], 'Street 9'])
 }
 cases['a set of options in one cell: "keep" for the address keeps it, whichever column brings the set'] = async (s, w) => {
   save(w, 'customers', { id: 9001, email: 'mina@example.test' }, [option('customers', 'Default', null, '012 700 001', 'Old street 1', 'mina@example.test')])

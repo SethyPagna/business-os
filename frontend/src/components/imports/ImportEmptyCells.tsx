@@ -6,6 +6,8 @@ type TranslateFn = (key: string) => string | undefined
 export interface ImportEmptied {
   values: number
   contacts: number
+  /** Stands for exactly these rows. The answer names it, so it counts for no other list. */
+  list: string
   rows: Array<{ row: number; name: string; fields: string[] }>
   answer?: EmptyCellsAnswer | null
 }
