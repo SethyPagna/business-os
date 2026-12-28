@@ -1,7 +1,9 @@
 'use strict'
 // The follower inside the real Worker on local D1: what an apply costs where no Node bridge is crossed per statement.
 // The seeded database is opened twice, as the serving side and as its follower; sales go through the real route; each
-// apply is one request. Beside it, once, the same sale applied from Node through the binding bridge. Ends by itself.
+// apply is one request. It holds the number of waits in a row for one sale (calls sent together are one wait), and shows
+// what a sale takes when every call travels 25 ms. Beside it, once, the same sale applied from Node through the binding
+// bridge. Ends by itself.
 
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -18,8 +20,8 @@ const { loadMove } = require('./harness/move_capture_load.cjs')
 const SALES = 5
 const SALE_BOUND_MS = 3000
 const HARD_END_MS = 8 * 60_000
-/** A run for the figures: they are printed by failing at the end, which is all a cloud check shows of a test. */
-const SHOW_FIGURES = false
+const SALE_WAITS = 6
+const TRAVEL_MS = 25
 
 const ENTRY = `
 import app from './src/index'
@@ -30,24 +32,31 @@ import { setTriggerGates } from './src/lib/moveTriggers'
 import { applyChanges } from './src/lib/moveApply'
 
 const texts = new WeakMap<object, string>()
-function nameOf(list: any[]): string {
-  const all = list.map((one) => texts.get(one) || '')
-  if (all.some((sql) => sql.includes('apply_pass=1'))) return 'the writing transaction'
-  if (all.some((sql) => sql.includes('table_info') || sql.includes('index_list') || sql.includes('index_xinfo'))) return 'table shapes'
-  if (all.some((sql) => sql.includes('FROM sqlite_master'))) return 'the schema list'
-  if (all.some((sql) => sql.startsWith('WITH n('))) return 'holder and link lookups'
-  if (all.some((sql) => sql.includes('_move_log'))) return 'the source: log and rows'
-  if (all.some((sql) => sql.includes('_move_route'))) return 'the follower state'
-  return 'the follower rows'
+function nameOf(list: any[], side: string): string {
+  const sql = list.map((one) => texts.get(one) || '').join(' ; ')
+  if (sql.includes('apply_pass=1')) return 'write'
+  if (sql.includes('pragma_table_info')) return 'schema'
+  if (sql.includes('WITH n(')) return side === 'source' ? 'parents by key' : 'holders and parents'
+  if (sql.includes('sqlite_sequence')) return side === 'source' ? 'the moment' : 'own rows and counters'
+  if (sql.includes('_move_log')) return 'position check and log'
+  if (sql.includes('_move_state')) return 'state'
+  return 'rows'
 }
-function driverOf(d1: any, side: string, calls: any[]) {
+/** Counts waits in a row: a call sent while another is still out costs no wait of its own. */
+function driverOf(d1: any, side: string, trip: { calls: any[]; out: number; waits: number }, travel: number) {
   return createD1Driver({
     prepare: (sql: string) => ({ bind: (...args: any[]) => { const bound = d1.prepare(sql).bind(...args); texts.set(bound, sql); return bound } }),
     batch: async (list: any[]) => {
+      if (trip.out++ === 0) trip.waits += 1
+      const wait = trip.waits
       const at = Date.now()
-      const results = await d1.batch(list)
-      calls.push({ side, name: nameOf(list), statements: list.length, ms: Date.now() - at })
-      return results
+      try {
+        if (travel) await new Promise((resolve) => setTimeout(resolve, travel))
+        return await d1.batch(list)
+      } finally {
+        trip.out -= 1
+        trip.calls.push({ side, name: nameOf(list, side), statements: list.length, ms: Date.now() - at, wait })
+      }
     },
   } as any)
 }
@@ -57,9 +66,10 @@ export default {
   async fetch(request: Request, env: any, ctx: any) {
     const url = new URL(request.url)
     if (!url.pathname.startsWith('/__move/')) return (app as any).fetch(request, env, ctx)
-    const calls: any[] = []
-    const source = driverOf(env.DB, 'source', calls)
-    const target = driverOf(env.DST, 'follower', calls)
+    const trip = { calls: [] as any[], out: 0, waits: 0 }
+    const travel = Number(url.searchParams.get('travel') || 0)
+    const source = driverOf(env.DB, 'source', trip, travel)
+    const target = driverOf(env.DST, 'follower', trip, travel)
     const at = Date.now()
     if (url.pathname === '/__move/setup') {
       await installCapture(source, { phase: 'live', gen: 1 })
@@ -68,7 +78,7 @@ export default {
       return Response.json({ ms: Date.now() - at })
     }
     const result = await applyChanges(source, target, { untilMs: Date.now() + 120000, first: true })
-    return Response.json({ ms: Date.now() - at, result, calls })
+    return Response.json({ ms: Date.now() - at, result, calls: trip.calls, waits: trip.waits })
   },
 }
 `
@@ -79,6 +89,8 @@ async function end(code) {
   setTimeout(() => process.exit(code), 30_000).unref()
   for (const close of opened.splice(0).reverse()) await close().catch(() => {})
   console.log(lines.join('\n'))
+  // A cloud check keeps a green test's figures only in the run's summary.
+  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, ['```', ...lines, '```', ''].join('\n'))
   process.exit(code)
 }
 setTimeout(() => { lines.push('HARD END: not done in 8 minutes'); end(3) }, HARD_END_MS)
@@ -153,15 +165,15 @@ async function main() {
     assert.equal(response.status, 200, `${pathname}: ${text.slice(0, 300)}`)
     return JSON.parse(text)
   }
-  const applyInside = async (label) => {
-    const done = await ask('/__move/apply')
+  const applyInside = async (label, query = '') => {
+    const done = await ask(`/__move/apply${query}`)
     assert.equal(done.result.stopped, undefined, `${label}: ${JSON.stringify(done.result.stopped)}`)
     assert.equal(done.result.whole, true, `${label}: ${JSON.stringify(done.result)}`)
     return done
   }
   const row = (label, done) => {
     const slowest = done.calls.reduce((worst, one) => (one.ms > worst.ms ? one : worst), done.calls[0])
-    lines.push(`${label} | rows ${done.result.rows} | calls ${done.calls.length} | statements ${done.calls.reduce((n, one) => n + one.statements, 0)} | ${done.ms} ms inside the Worker | slowest ${slowest.ms} ms: ${slowest.side}, ${slowest.name}, ${slowest.statements} statements`)
+    lines.push(`${label} | rows ${done.result.rows} | waits ${done.waits} | calls ${done.calls.length} | statements ${done.calls.reduce((n, one) => n + one.statements, 0)} | ${done.ms} ms inside the Worker | slowest ${slowest.ms} ms: ${slowest.side}, ${slowest.name}, ${slowest.statements} statements`)
   }
 
   const setup = await ask('/__move/setup')
@@ -189,14 +201,22 @@ async function main() {
     assert.ok(sale.status < 300, `sale: ${sale.status} ${sale.text.slice(0, 200)}`)
   }
   const sales = []
+  const waits = []
   for (let run = 1; run <= SALES; run += 1) {
     await sell()
     const done = await applyInside(`sale ${run}`)
     sales.push(done.ms)
     row(`sale of 3 lines, ${run}`, done)
+    waits.push(done.waits)
   }
   const middle = [...sales].sort((a, b) => a - b)[Math.floor(SALES / 2)]
   lines.push(`sale of 3 lines inside the Worker: middle ${middle} ms, worst ${Math.max(...sales)} ms`)
+
+  await sell()
+  const far = await applyInside('a sale, calls travelling', `?travel=${TRAVEL_MS}`)
+  waits.push(far.waits)
+  const inOrder = [...far.calls].sort((a, b) => a.wait - b.wait).map((one) => `${one.wait} ${one.side}: ${one.name} (${one.statements})`)
+  lines.push(`a sale with ${TRAVEL_MS} ms on every call: ${far.ms} ms, ${far.waits} waits, ${far.calls.length} calls: ${inOrder.join(' | ')}`)
 
   await sell()
   const meter = { calls: 0, statements: 0, batch: 0, making: 0 }
@@ -232,7 +252,7 @@ async function main() {
   }
   lines.push(`PASS both sides equal over ${tables.length} tables`)
   assert.ok(middle < SALE_BOUND_MS, `a sale takes ${middle} ms inside the Worker`)
-  if (SHOW_FIGURES) assert.fail('a run for the figures')
+  assert.ok(Math.max(...waits) <= SALE_WAITS, `waits in a row for a sale: ${waits.join(', ')}`)
 }
 
 main().then(() => end(0), (error) => { lines.push(String(error && error.message).split('\n')[0]); return end(1) })

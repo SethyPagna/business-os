@@ -67,26 +67,35 @@ function parkOf(exprs: string[], columns: string[], info: Row[], checks: string)
   return null
 }
 
-/** Columns, unique keys and links of the named tables, read in two batches. */
-export async function loadTables(driver: SqlDriver, master: MasterRow[], names: string[]): Promise<Table[]> {
-  const pragmas = await read(driver, names.flatMap((name) => ['table_info', 'foreign_key_list', 'index_list'].map((pragma) => stmt(`PRAGMA ${pragma}(${quoteIdent(name)})`))))
-  const unique = names.map((_, i) => pragmas[i * 3 + 2].filter((index) => Number(index.unique) === 1).map((index) => String(index.name)))
-  const columnsOfIndexes = await read(driver, unique.flat().map((index) => stmt(`PRAGMA index_xinfo(${quoteIdent(index)})`)))
-  let at = 0
-  return names.map((name, i) => {
-    const info = pragmas[i * 3]
+// The pragmas are asked as tables, so that one trip to a side answers for every table of a part and their parents.
+const NAMED = 'WITH t(name) AS (SELECT value FROM json_each(?) UNION SELECT k."table" FROM json_each(?) j, pragma_foreign_key_list(j.value) k)'
+const named = (names: string[], sql: string): Stmt => stmt(`${NAMED} ${sql}`, [JSON.stringify(names), JSON.stringify(names)])
+const columnsStmt = (names: string[]) => named(names, 'SELECT t.name AS tbl, c.name, c.type, c."notnull" FROM t, pragma_table_info(t.name) c ORDER BY t.name, c.cid')
+const linksStmt = (names: string[]) => named(names, 'SELECT t.name AS tbl, k.id, k.seq, k."table", k."from", k."to" FROM t, pragma_foreign_key_list(t.name) k ORDER BY t.name, k.id, k.seq')
+const keysStmt = (names: string[]) => named(names, 'SELECT t.name AS tbl, i.name AS idx, x.name, x.coll FROM t, pragma_index_list(t.name) i, pragma_index_xinfo(i.name) x WHERE i."unique" = 1 AND x."key" = 1 ORDER BY t.name, i.seq, x.seqno')
+const masterStmt = stmt('SELECT type, name, tbl_name, sql FROM sqlite_master')
+
+function groupBy(rows: Row[], column: string): Map<string, Row[]> {
+  const groups = new Map<string, Row[]>()
+  for (const row of rows) groups.set(String(row[column]), [...(groups.get(String(row[column])) ?? []), row])
+  return groups
+}
+
+function tablesOf(master: MasterRow[], columnRows: Row[], linkRows: Row[], keyRows: Row[]): Table[] {
+  const linksByTable = groupBy(linkRows, 'tbl')
+  const keysByTable = groupBy(keyRows, 'tbl')
+  return [...groupBy(columnRows, 'tbl')].map(([name, info]) => {
     const columns = info.map((column) => String(column.name))
     const checks = checkTexts(master.find((row) => row.type === 'table' && row.name === name)?.sql ?? '')
-    const keys = unique[i].map((index): UniqueKey => {
+    const keys = [...groupBy(keysByTable.get(name) ?? [], 'idx')].map(([index, own]): UniqueKey => {
       const made = master.find((row) => row.type === 'index' && row.name === index)?.sql
       // An index SQLite made for a constraint has no text of its own.
-      const own = columnsOfIndexes[at++].filter((column) => Number(column.key) === 1).sort((a, b) => Number(a.seqno) - Number(b.seqno))
       const parts = made ? indexParts(made) : { exprs: own.map((column) => `${quoteIdent(String(column.name))} COLLATE ${String(column.coll)}`), where: null }
       const used = columns.filter((column) => parts.exprs.some((expr) => word(column).test(unquoted(expr))))
       return { ...parts, columns: used, park: parkOf(parts.exprs, used, info, checks) }
     })
     const links = new Map<number, ForeignKey>()
-    for (const row of [...pragmas[i * 3 + 1]].sort((a, b) => Number(a.seq) - Number(b.seq))) {
+    for (const row of linksByTable.get(name) ?? []) {
       const link = links.get(Number(row.id)) ?? { from: [], parent: String(row.table), to: [] }
       link.from.push(String(row.from))
       link.to.push(row.to === null ? 'rowid' : String(row.to))
@@ -96,28 +105,46 @@ export async function loadTables(driver: SqlDriver, master: MasterRow[], names: 
   })
 }
 
-/** The follower's tables, loaded when first needed; the source must have the same columns. */
-export async function schemaOf(source: SqlDriver, target: SqlDriver) {
-  const master = (await read(target, [stmt('SELECT type, name, tbl_name, sql FROM sqlite_master')]))[0] as unknown as MasterRow[]
-  const tables = planSchema(master).tables.filter((table) => !table.virtual)
-  const order = loadOrder(tables)
+/** Columns, unique keys and links of the named tables and of the tables they link to, in one batch. */
+export async function loadTables(driver: SqlDriver, names: string[]): Promise<Table[]> {
+  const [master, columns, links, keys] = await read(driver, [masterStmt, columnsStmt(names), linksStmt(names), keysStmt(names)])
+  return tablesOf(master as unknown as MasterRow[], columns, links, keys)
+}
+
+/** The follower's tables, loaded when first needed, both sides at once; the source must have the same columns. */
+export function schemaOf(source: SqlDriver, target: SqlDriver) {
+  let master: MasterRow[] | null = null
+  let tables: MasterRow[] = []
+  let order: string[] = []
   const known = new Map<string, Table>()
+  /** Asked for by name: their parents are loaded too. */
+  const complete = new Set<string>()
   const load = async (names: string[]): Promise<Table[]> => {
-    const missing = names.filter((name) => !known.has(name))
-    for (const name of missing) if (!order.includes(name)) throw new Stop('table_missing', name)
-    if (missing.length) {
-      const theirs = await read(source, missing.map((name) => stmt(`PRAGMA table_info(${quoteIdent(name)})`)))
-      ;(await loadTables(target, master, missing)).forEach((table, i) => {
-        if (theirs[i].map((column) => String(column.name)).join() !== table.columns.join()) throw new Stop('schema_differs', table.name)
+    const missing = names.filter((name) => !complete.has(name))
+    if (missing.length || !master) {
+      const [mine, [theirs]] = await Promise.all([
+        read(target, [...(master ? [] : [masterStmt]), columnsStmt(missing), linksStmt(missing), keysStmt(missing)]),
+        read(source, [columnsStmt(missing)]),
+      ])
+      if (!master) {
+        master = mine.shift() as unknown as MasterRow[]
+        tables = planSchema(master).tables.filter((table) => !table.virtual)
+        order = loadOrder(tables)
+      }
+      for (const name of missing) if (!order.includes(name)) throw new Stop('table_missing', name)
+      const sourceColumns = groupBy(theirs, 'tbl')
+      for (const table of tablesOf(master, mine[0], mine[1], mine[2])) {
+        if ((sourceColumns.get(table.name) ?? []).map((column) => String(column.name)).join() !== table.columns.join()) throw new Stop('schema_differs', table.name)
         known.set(table.name, table)
-      })
+      }
+      for (const name of missing) complete.add(name)
     }
     return names.map((name) => known.get(name) as Table)
   }
   const linksTo = async (parent: string) => {
-    const names = tables.filter((table) => new RegExp(`\\bREFERENCES\\s+["\`\\[]?${parent}\\b`, 'i').test(table.sql)).map((table) => table.name)
+    const names = tables.filter((table) => new RegExp(`\\bREFERENCES\\s+["\`\\[]?${parent}\\b`, 'i').test(table.sql ?? '')).map((table) => table.name)
     return (await load(names)).flatMap((child) => child.links.filter((link) => link.parent === parent).map((link) => ({ child, link })))
   }
-  return { order, load, linksTo }
+  return { get order() { return order }, load, linksTo }
 }
-export type Schema = Awaited<ReturnType<typeof schemaOf>>
+export type Schema = ReturnType<typeof schemaOf>

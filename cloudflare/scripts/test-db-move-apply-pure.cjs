@@ -512,7 +512,7 @@ async function lostAnswers(core) {
         equalSides(core, from.db, to.db, `${which} call ${at}`)
         if (counter.calls < at) break
       }
-      assert.ok(at > (which === 'source' ? 3 : 6) && at < 200, `${which}: every call was lost once (${at - 1})`)
+      assert.ok(at > (which === 'source' ? 3 : 4) && at < 200, `${which}: every call was lost once (${at - 1})`)
       console.log(`PASS ${fromKind} to ${toKind}: the answer of each of ${at - 1} ${which} calls lost once; equal again, nothing twice`)
     }
   }
@@ -886,7 +886,7 @@ async function parkedValues(core) {
   const driver = core.createD1Driver(d1Over(db))
   const rows = master(db)
   const names = core.planSchema(rows).tables.filter((table) => !table.virtual).map((table) => table.name)
-  const tables = await core.loadTables(driver, rows, names)
+  const tables = await core.loadTables(driver, names)
   const checked = []
   const never = []
   db.exec('PRAGMA foreign_keys = OFF')
@@ -930,7 +930,7 @@ async function lookupsUseIndexes(core) {
   const db = migrated()
   const rows = master(db)
   const names = core.planSchema(rows).tables.filter((table) => !table.virtual).map((table) => table.name)
-  const tables = await core.loadTables(core.createD1Driver(d1Over(db)), rows, names)
+  const tables = await core.loadTables(core.createD1Driver(d1Over(db)), names)
   const read = []
   for (const table of tables) {
     const columns = [table.rid, ...table.columns.map((column) => `"${column}"`)]
@@ -1037,7 +1037,7 @@ async function controls() {
   await mustFail('the row is replaced instead of updated', [['moveApply.ts', 'return withRow(table, row, `UPDATE ${quoteIdent(table.name)} SET (${columns}) = (SELECT ${columns} FROM n) WHERE ${table.rid} = ${row.rid}`)',
     "const insert = insertStmt(table.name, table.rid, table.columns, row)\n  return columns ? { ...insert, sql: insert.sql.replace('INSERT INTO', 'INSERT OR REPLACE INTO') } : insert"]], partsLinksAndHeldValues)
   await mustFail('nothing is parked', [['moveApply.ts', 'else if (key.park) parks.push(', 'else if (key.park) void (']], partsLinksAndHeldValues)
-  await mustFail('no parents or children are taken along', [['moveApply.ts', 'if (enforced) {', 'if (enforced === null) {']], partsLinksAndHeldValues)
+  await mustFail('no parents or children are taken along', [['moveApply.ts', 'enforced ? writes : []) {\n    for (const link', 'false ? writes : []) {\n    for (const link']], partsLinksAndHeldValues)
   await mustFail('the list is never stored', [['moveApply.ts', '(unlisted ? [] : listTail(moment.later, listFrom as number))', '([])']], partsLinksAndHeldValues)
   await mustFail('the position is not checked in the transaction', [['moveApply.ts', 'AND gen=${gen} AND position=${position})', 'AND gen=${gen})']], twoRunners)
   await mustFail('a new log number counts as read', [['moveApply.ts', 'if (!wanted.get(entry.tbl)?.has(entry.rid)) break', 'if (!wanted.has(entry.tbl)) break']], fillingUnderWrites)

@@ -121,41 +121,33 @@ function writesOf(table: Table, rids: Iterable<string>, theirs: Map<string, Page
 interface Park { table: string; rid: string; column: string; statement: Stmt }
 
 /**
+ * Everything a part asks about its own writes, both sides at once.
+ *
  * The old holder of a unique value that a written row takes is parked: it gets a value nobody holds, until its own write
- * in this same transaction. A holder that is not in the part is added to `wanted`, and `added` says to read again. The
- * few keys with no column that may take another value are the keys of receipts, which never pass from row to row: if one
- * ever did, the transaction is refused.
+ * in this same transaction. A holder that is not in the part is added to `wanted`. The few keys with no column that may
+ * take another value are the keys of receipts, which never pass from row to row: if one ever did, the transaction is
+ * refused.
+ *
+ * For a follower that checks links itself (`enforced`): the parents of what is written come along, and so do the children
+ * of what goes, or its cascades would remove rows the source still has. `moment` is the newest log number the part was
+ * read at. 'grown' and 'read again' say the part is not ready.
  */
-async function parkHolders(target: SqlDriver, writes: Writes[], wanted: Wanted): Promise<{ parks: Park[]; added: boolean }> {
+async function lookUp(source: SqlDriver, target: SqlDriver, schema: Schema, writes: Writes[], wanted: Wanted, moment: number, enforced: boolean): Promise<{ parks: Park[]; next: 'ready' | 'grown' | 'read again' }> {
   const takers = writes.flatMap((one) => one.table.keys.flatMap((key) => [
     ...one.inserts.map((row) => ({ table: one.table, key, row })),
     ...one.updates.filter((change) => key.where || differs(one.table, key.columns, change)).map(({ row }) => ({ table: one.table, key, row })),
   ]))
-  const holders = await read(target, takers.map(({ table, key, row }) => {
+  const holderStmts = takers.map(({ table, key, row }) => {
     const condition = key.where ? ` WHERE ${key.where}` : ''
     const also = key.where ? ` AND (${key.where})` : ''
     return withRow(table, row, `SELECT CAST(${table.rid} AS TEXT) AS r FROM ${quoteIdent(table.name)} WHERE ${matching(key.exprs, key.exprs, condition)}${also} AND ${table.rid} <> ${row.rid}`)
-  }))
-  const parks: Park[] = []
-  let added = false
-  takers.forEach(({ table, key }, i) => {
-    for (const holder of holders[i]) {
-      const rid = String(holder.r)
-      if (want(wanted, table.name, rid)) added = true
-      else if (key.park) parks.push({ table: table.name, rid, column: key.park.column, statement: stmt(`UPDATE ${quoteIdent(table.name)} SET ${quoteIdent(key.park.column)} = ${key.park.value} WHERE ${table.rid} = ${rid}`) })
-    }
   })
-  return { parks, added }
-}
 
-/**
- * For a follower that checks links itself: the parents of what is written come along, and so do the children of what
- * goes, or its cascades would remove rows the source still has. `moment` is the newest log number the part was read at.
- */
-async function linkedRows(source: SqlDriver, target: SqlDriver, schema: Schema, writes: Writes[], wanted: Wanted, moment: number): Promise<'whole' | 'grown' | 'read again'> {
-  let added = false
-  const take = (tbl: string, rows: Row[]) => { for (const row of rows) added = want(wanted, tbl, String(row.r)) || added }
-  for (const { table, inserts, updates, deletes } of writes) {
+  // Each written link of each row: is the parent on the follower, and which row is it on the source.
+  const links: Array<{ table: Table; parent: Table }> = []
+  const there: Stmt[] = []
+  const theirs: Stmt[] = []
+  for (const { table, inserts, updates } of enforced ? writes : []) {
     for (const link of table.links) {
       const written = [...inserts, ...updates.filter((change) => differs(table, link.from, change)).map(({ row }) => row)]
       if (!written.length) continue
@@ -164,29 +156,50 @@ async function linkedRows(source: SqlDriver, target: SqlDriver, schema: Schema, 
       const going = JSON.stringify(goingAway ? [...goingAway.deletes, ...goingAway.updates.map(({ row }) => row)].map((row) => row.rid) : [])
       const match = matching(quoted(link.to), quoted(link.from))
       const set = link.from.map((column) => `${quoteIdent(column)} IS NOT NULL`).join(' AND ')
-      const there = await read(target, written.map((row) => withRow(table, row,
-        `SELECT (SELECT count(*) FROM n WHERE ${set}) AS asked, EXISTS(SELECT 1 FROM ${quoteIdent(parent.name)} WHERE ${match} AND ${parent.rid} NOT IN (SELECT CAST(value AS INTEGER) FROM json_each(?))) AS found`, [going])))
-      const missing = written.filter((_, i) => Number(there[i][0].asked) && !Number(there[i][0].found))
-      if (!missing.length) continue
-      const [[top], ...parents] = await read(source, [newestStmt, ...missing.map((row) => withRow(table, row, `SELECT CAST(${parent.rid} AS TEXT) AS r FROM ${quoteIdent(parent.name)} WHERE ${match}`))])
-      for (const rows of parents) {
-        // Nothing written since the moment: the source itself holds a row without its parent, and taking it along would
-        // never end. Otherwise the parent has just gone, its row with it, and the part is read again.
-        if (!rows.length) {
-          if (int(top.seq) === moment) throw new Stop('link_broken', table.name)
-          return 'read again'
-        }
-        take(parent.name, rows)
+      for (const row of written) {
+        links.push({ table, parent })
+        there.push(withRow(table, row, `SELECT (SELECT count(*) FROM n WHERE ${set}) AS asked, EXISTS(SELECT 1 FROM ${quoteIdent(parent.name)} WHERE ${match} AND ${parent.rid} NOT IN (SELECT CAST(value AS INTEGER) FROM json_each(?))) AS found`, [going]))
+        theirs.push(withRow(table, row, `SELECT CAST(${parent.rid} AS TEXT) AS r FROM ${quoteIdent(parent.name)} WHERE ${match}`))
       }
     }
-    if (!deletes.length && !updates.length) continue
+  }
+  const [mine, parents] = await Promise.all([read(target, [...holderStmts, ...there]), read(source, theirs.length ? [newestStmt, ...theirs] : [])])
+
+  const parks: Park[] = []
+  let added = false
+  const take = (tbl: string, rows: Row[]) => { for (const row of rows) added = want(wanted, tbl, String(row.r)) || added }
+  takers.forEach(({ table, key }, i) => {
+    for (const holder of mine[i]) {
+      const rid = String(holder.r)
+      if (want(wanted, table.name, rid)) added = true
+      else if (key.park) parks.push({ table: table.name, rid, column: key.park.column, statement: stmt(`UPDATE ${quoteIdent(table.name)} SET ${quoteIdent(key.park.column)} = ${key.park.value} WHERE ${table.rid} = ${rid}`) })
+    }
+  })
+  if (added) return { parks, next: 'grown' }
+  for (const [i, { table, parent }] of links.entries()) {
+    const [found] = mine[takers.length + i]
+    if (!Number(found.asked) || Number(found.found)) continue
+    const rows = parents[i + 1]
+    // Nothing written since the moment: the source itself holds a row without its parent, and taking it along would
+    // never end. Otherwise the parent has just gone, its row with it, and the part is read again.
+    if (!rows.length) {
+      if (int(parents[0][0].seq) === moment) throw new Stop('link_broken', table.name)
+      return { parks, next: 'read again' }
+    }
+    take(parent.name, rows)
+  }
+  for (const { table, updates, deletes } of enforced ? writes : []) {
+    // A link points at a unique key: a row that keeps its keys takes no child's parent away.
+    const keys = table.keys.flatMap((key) => key.columns)
+    const moved = updates.filter((change) => differs(table, keys, change))
+    if (!deletes.length && !moved.length) continue
     for (const { child, link } of await schema.linksTo(table.name)) {
-      const leaving = [...deletes, ...updates.filter((change) => differs(table, link.to, change)).map(({ old }) => old)]
+      const leaving = [...deletes, ...moved.filter((change) => differs(table, link.to, change)).map(({ old }) => old)]
       const rows = await read(target, leaving.map((row) => withRow(table, row, `SELECT CAST(${child.rid} AS TEXT) AS r FROM ${quoteIdent(child.name)} WHERE ${matching(quoted(link.from), quoted(link.to))}`)))
       take(child.name, rows.flat())
     }
   }
-  return added ? 'grown' : 'whole'
+  return { parks, next: added ? 'grown' : 'ready' }
 }
 
 // ---- the statements of one part ----
@@ -311,11 +324,14 @@ const newestStmt = stmt(`SELECT coalesce(max(seq),0) AS seq FROM ${MOVE_LOG_TABL
 const logStmt = (after: number, limit: number): Stmt => stmt(`SELECT seq, tbl, CAST(rid AS TEXT) AS rid FROM ${MOVE_LOG_TABLE} WHERE seq > ${after} ORDER BY seq LIMIT ${limit}`)
 const entriesOf = (rows: Row[]): Entry[] => rows.map((row) => ({ seq: int(row.seq), tbl: String(row.tbl), rid: String(row.rid) }))
 
+/** The log after the position, as far as a part of `size` rows may need it. */
+const aheadStmt = (position: number, size: number): Stmt => logStmt(position, Math.min(size * 4, LIST_ROWS))
+
 /** The rows the next part is to hold: those of the first `size` different entries. */
-async function nextRows(source: SqlDriver, position: number, size: number): Promise<Wanted> {
+function firstRows(log: Row[], size: number): Wanted {
   const wanted: Wanted = new Map()
   let count = 0
-  for (const { tbl, rid } of entriesOf((await read(source, [logStmt(position, Math.min(size * 4, LIST_ROWS))]))[0])) {
+  for (const { tbl, rid } of entriesOf(log)) {
     if (!wanted.get(tbl)?.has(rid) && ++count > size) break
     want(wanted, tbl, rid)
   }
@@ -422,17 +438,18 @@ async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, 
   let follower = await followerOf(target)
   mustFollow(follower)
   result.position = follower.position
-  result.newest = (await readFollowed(source, follower, options.check === 'count', [])).newest
+  // The size of a part is kept on the follower: a size Turso refused must not be tried again by the next call.
+  let part: PartSize = JSON.parse(follower.state.get('part') ?? 'null') ?? { rows: PART_ROWS, ceiling: PART_ROWS }
+  const asked = await readFollowed(source, follower, options.check === 'count', [aheadStmt(follower.position, part.rows)])
+  result.newest = asked.newest
   // Nothing new and nothing unfinished: one question to each side, and no schema is read.
   if (result.newest === follower.position && !follower.listed && hasFilled(follower) && (!options.first || follower.state.has('filledAt'))) {
     result.whole = true
     return
   }
-  const schema = await schemaOf(source, target)
-  // The size of a part is kept on the follower: a size Turso refused must not be tried again by the next call.
-  let part: PartSize = JSON.parse(follower.state.get('part') ?? 'null') ?? { rows: PART_ROWS, ceiling: PART_ROWS }
+  const schema = schemaOf(source, target)
   let unchecked = 0
-  let wanted: Wanted | null = null
+  let wanted: Wanted | null = firstRows(asked.rows[0], part.rows)
 
   for (let parts = 0; !parts || Date.now() < options.untilMs;) {
     const { gen, position } = follower
@@ -443,9 +460,13 @@ async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, 
     const listFrom = unlisted ? null : Math.max(position, int(follower.state.get('listed') ?? 0))
 
     // Read one moment. `wanted` grows until the part holds everything its writes depend on.
-    wanted ??= await nextRows(source, position, part.rows)
+    wanted ??= firstRows((await read(source, [aheadStmt(position, part.rows)]))[0], part.rows)
     const tables = await schema.load([...wanted.keys()].filter(copied))
-    const moment = await readMoment(source, follower, tables, wanted, part.rows, listFrom)
+    // The follower's own rows can be read at the same time: the transaction refuses if anyone else wrote them.
+    const [moment, [counters, ...mine]] = await Promise.all([
+      readMoment(source, follower, tables, wanted, part.rows, listFrom),
+      read(target, [stmt(COUNTERS), ...tables.map((table) => rowsStmt(table, (wanted as Wanted).get(table.name) as Set<string>))]),
+    ])
     result.newest = moment.newest
     const cut = cutPart(moment.log, moment.rows, wanted)
     if (cut.tooBig && cut.rows < part.rows) {
@@ -466,15 +487,10 @@ async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, 
     // A Turso follower keeps its own link check while the tail fits in one part.
     const writer = options.loader && (!last || follower.listed || firstFill) ? options.loader : target
     const enforced = writer !== options.loader
-    const [counters, ...mine] = await read(target, [stmt(COUNTERS), ...tables.map((table) => rowsStmt(table, (wanted as Wanted).get(table.name) as Set<string>))])
     const writes = tables.map((table, i) => writesOf(table, (wanted as Wanted).get(table.name) as Set<string>, moment.rows.get(table.name) as Map<string, PageRow>, byNumber(mine[i], table)))
-    const { parks, added } = await parkHolders(target, writes, wanted)
-    if (added) continue
-    if (enforced) {
-      const links = await linkedRows(source, target, schema, writes, wanted, moment.newest)
-      if (links === 'read again') wanted = null
-      if (links !== 'whole') continue
-    }
+    const { parks, next: found } = await lookUp(source, target, schema, writes, wanted, moment.newest, enforced)
+    if (found === 'read again') wanted = null
+    if (found !== 'ready') continue
 
     // Write it in one transaction. A follower written without its link check is whole only after a check over all of it.
     const checkLinks = last && !enforced && (follower.listed || firstFill)
