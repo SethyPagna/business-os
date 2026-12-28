@@ -466,6 +466,10 @@ export default function ManageBatchesModal({
             const perBranch = shownIds.length > 1 && batch.branches?.length
               ? batch.branches.map((entry) => `${entry.branch_name} ${entry.quantity}`).join(' · ')
               : ''
+            // A heading that is the received day itself is the link to that day, so the card says the date once.
+            const heading = batchDisplayLabel(batch, tr('batch', 'Received date'))
+            const receivedDay = batch.received_at ? batchReceivedIsoDay(batch.received_at) : ''
+            const headingOpensDay = !!receivedDay && heading === fmtDateOnly(receivedDay)
             return (
               <div key={batch.id} data-received-date={batch.id} className={`rounded-xl border px-3 py-2.5 ${batch.is_active ? 'border-amber-100 bg-amber-50/70 dark:border-amber-900/50 dark:bg-amber-950/20' : 'border-gray-200 bg-gray-50 opacity-60 dark:border-gray-700 dark:bg-gray-900/40'} ${soldOut ? 'opacity-50' : ''}`}>
                 {isEditing ? (
@@ -570,7 +574,9 @@ export default function ManageBatchesModal({
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
                       <div className="flex min-w-0 items-baseline gap-2">
-                        <span className="shrink-0 font-semibold text-amber-700 dark:text-amber-200">{batchDisplayLabel(batch, tr('batch', 'Received date'))}</span>
+                        {headingOpensDay
+                          ? <button type="button" data-received-day="" aria-label={`${tr('received_on', 'Received', 'បានទទួល')} ${heading}`} className="shrink-0 font-semibold text-blue-600 hover:underline dark:text-blue-300" onClick={() => setDayDetail(receivedDay)}>{heading} ›</button>
+                          : <span className="shrink-0 font-semibold text-amber-700 dark:text-amber-200">{heading}</span>}
                         {perBranch ? <span data-received-branches="" className="detail-scroll-text min-w-0 flex-1 text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">{perBranch}</span> : null}
                       </div>
                       {/* Compact product-card-style meta: received date (drills
@@ -580,7 +586,7 @@ export default function ManageBatchesModal({
                           cards ... compact, less rows"). */}
                       <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-gray-500 dark:text-gray-300">
                         {[
-                          batch.received_at ? (
+                          batch.received_at && !headingOpensDay ? (
                             <button
                               type="button"
                               className="text-blue-600 hover:underline dark:text-blue-300"

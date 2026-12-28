@@ -44,6 +44,20 @@ try {
   assert.ok(asked.includes('2'), `the list is read for the chosen branch: ${asked.join('|')}`)
   await float.unmount()
   console.log('PASS Inventory\'s Stock records offers the branch choice')
+
+  // The card says the received day once: the heading is the link. Every row's arrow stands outside the scrolling part.
+  const lots = await harness.mount({
+    component: 'components/inventory/ManageBatchesModal.tsx',
+    props: { product: { id: 41, name: 'Synthetic serum', unit: 'pcs' }, branchSelectOptions: [{ value: '1', label: 'LC Store' }], defaultBranchId: '1', canEditBatches: true, onClose() {}, onChanged() {}, notify() {}, t: (key: string) => key, tr: (_key: string, fallback: string) => fallback },
+    app,
+    doubles: { 'api/batchesTransport.ts': { getProductBatches: async () => ({ batches: [{ id: 7, received_at: '2026-12-05 03:00:00', expiry_date: null, is_active: 1, quantity: 1, updated_at: 'u' }] }) } },
+  })
+  await lots.settle()
+  const card = lots.find((node) => node.getAttribute('data-received-date') === '7', 'the card')
+  assert.equal(card.textContent.split('05/12/2026').length - 1, 1, `one date per card: ${card.textContent}`)
+  assert.ok(lots.find((node) => node.getAttribute('data-received-day') !== null, 'the heading link').textContent.includes('05/12/2026 ›'))
+  await lots.unmount()
+  console.log('PASS a received-date card says its date once')
 } finally {
   await harness.close()
 }

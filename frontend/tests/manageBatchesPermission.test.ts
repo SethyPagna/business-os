@@ -48,7 +48,7 @@ try {
         assert.ok(surface.text().includes('Stored Supplier'), 'the supplier is shown as text')
         assert.equal(buttons(surface, 'edit').length, 0, `no Edit for ${JSON.stringify(extra)}`)
         assert.equal(buttons(surface, 'Deactivate').length, 0, `no Deactivate for ${JSON.stringify(extra)}`)
-        assert.equal(surface.findAll((node) => node.tagName === 'BUTTON' && accessibleText(node).startsWith('Received')).length >= 1, true, 'the read-only drill into the day stays')
+        assert.equal(surface.findAll((node) => node.tagName === 'BUTTON' && node.getAttribute('data-received-day') !== null && node.getAttribute('aria-label') === 'Received 01/07/2026').length, 1,'the read-only drill into the day stays')
       } finally {
         await surface.unmount()
       }
