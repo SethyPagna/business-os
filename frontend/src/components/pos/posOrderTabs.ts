@@ -25,13 +25,12 @@ function piecesOf(lines: unknown): string {
   return JSON.stringify([...pieces].map(([id, count]) => [id, Math.round(count * 1e6)]).sort((a, b) => a[0] - b[0]))
 }
 
-/** Whether a saved sale is the one that was sent: the same customer, the same pieces of the same products, the same total. The server answers a number it knows
- *  with the sale it saved under it, and never looks whether the order was changed since that press. */
+/** Whether a saved sale is the one that was sent: the same customer and the same pieces of the same products. The server answers a number it knows with the sale
+ *  it saved under it, and never looks whether the order was changed since that press. Another total is still that sale: sold again, the goods would leave twice. */
 export function savedSaleIsSent(saved: Record<string, unknown>, sent: Record<string, unknown>): boolean {
   const customer = Number(sent.customer_id) || 0
   const sameCustomer = customer ? Number(saved.customer_id) === customer : !saved.customer_id && nameOf(saved.customer_name) === nameOf(sent.customer_name)
-  const difference = Number(saved.total_usd) - Number(sent.total_usd)
-  return sameCustomer && piecesOf(saved.items) === piecesOf(sent.items) && !(Math.abs(difference) >= 0.005)
+  return sameCustomer && piecesOf(saved.items) === piecesOf(sent.items)
 }
 
 /** How a sale was paid, read the same way from a saved sale and from a sent one. */
@@ -53,10 +52,11 @@ function paidAs(sale: Record<string, unknown>) {
   }
 }
 
-/** The same goods, customer and total, but saved with another payment, status or change than the one sent now: what differs, as saved and as sent. Null when
- *  nothing does. `words.status` names the status of either sale. */
+/** The same goods for the same customer, but saved with another total, payment, status, change or delivery than the one sent now: what differs, as saved and as
+ *  sent. Null when nothing does. `words.status` names the status of either sale. */
 export function savedSalePaidOtherwise(savedSale: Record<string, unknown>, sentSale: Record<string, unknown>, words: {
-  status: (sale: Record<string, unknown>) => string; change: string; usd: (amount: number) => string; khr: (amount: number) => string
+  status: (sale: Record<string, unknown>) => string; change: string; delivery: string; noDelivery: string; storePays: string
+  usd: (amount: number) => string; khr: (amount: number) => string
 }): { saved: string; sent: string } | null {
   const saved = paidAs(savedSale), sent = paidAs(sentSale)
   // A request without a status is saved as completed.
@@ -67,9 +67,14 @@ export function savedSalePaidOtherwise(savedSale: Record<string, unknown>, sentS
   const amounts = (side: typeof saved) => [...side.rows].map(([method, row]) => `${method}\n${row.usd}\n${row.khr}`).sort().join('\n')
   const parts: [string, string][] = []
   if (statuses[0] !== statuses[1]) parts.push([statuses[0], statuses[1]])
-  if (amounts(saved) !== amounts(sent)) {
+  const totals = [Number(savedSale.total_usd), Number(sentSale.total_usd)]
+  const otherTotal = Math.abs(totals[0] - totals[1]) >= 0.005 && words.usd(totals[0]) !== words.usd(totals[1])
+  if (otherTotal) parts.push([words.usd(totals[0]), words.usd(totals[1])])
+  // Each paid in one row, exactly its own total: the totals already say the amounts.
+  const paidItsTotal = otherTotal && [saved, sent].every((side, index) => side.rows.size === 1 && sum(side) === `${Math.round(totals[index] * 100)},0`)
+  if (amounts(saved) !== amounts(sent) && !(paidItsTotal && methods(saved) === methods(sent))) {
     // The names say it when only the method differs; otherwise the amounts belong with them.
-    const inFull = saved.rows.size > 0 && sent.rows.size > 0 ? methods(saved) === methods(sent) || sum(saved) !== sum(sent) : !parts.length
+    const inFull = saved.rows.size > 0 && sent.rows.size > 0 ? methods(saved) === methods(sent) || (sum(saved) !== sum(sent) && !paidItsTotal) : !parts.length
     const text = (side: typeof saved) => [...side.rows].map(([method, row]) => inFull ? `${method} ${money(row)}` : method).join(' + ')
     parts.push([text(saved), text(sent)])
   }
@@ -77,6 +82,14 @@ export function savedSalePaidOtherwise(savedSale: Record<string, unknown>, sentS
     const text = (side: typeof saved) => money(side.change) ? `${words.change} ${money(side.change)}` : ''
     parts.push([text(saved), text(sent)])
   }
+  // A driver is named only when it is another one: a contact may have a new name since.
+  const otherDriver = (Number(savedSale.delivery_contact_id) || 0) !== (Number(sentSale.delivery_contact_id) || 0)
+  const delivery = (sale: Record<string, unknown>) => {
+    if (!Number(sale.is_delivery)) return words.noDelivery
+    const fee = Math.round((Number(sale.delivery_fee_usd) || 0) * 100) / 100
+    return [words.delivery, otherDriver ? nameOf(sale.delivery_contact_name) : '', fee > 0 ? words.usd(fee) : '', fee > 0 && sale.delivery_fee_paid_by === 'store' ? `(${words.storePays})` : ''].filter(Boolean).join(' ')
+  }
+  if (delivery(savedSale) !== delivery(sentSale)) parts.push([delivery(savedSale), delivery(sentSale)])
   if (!parts.length) return null
   const side = (index: 0 | 1) => parts.map((part) => part[index]).filter(Boolean).join(', ') || statuses[index]
   return { saved: side(0), sent: side(1) }

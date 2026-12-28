@@ -10,6 +10,7 @@ export interface StockChangeSummary {
 /** `redacted`: a field this person may not see (supplier, costs). Only its name arrives, no count and no values. */
 export interface ImportFieldChange { field: string; count?: number; examples?: Array<{ name: string; from: unknown; to: unknown }>; redacted?: boolean }
 export interface RefusedRow { rowNumber: number; identifier?: string | null; code?: string | null; params?: Record<string, unknown> | null; message?: string | null }
+export interface RefusedRows { count: number; rows: RefusedRow[] }
 export interface ImportPlan extends StockChangeSummary {
   created?: number
   /** The import that already applied this same file with the same action: applying it again moves the stock again. */
@@ -23,7 +24,9 @@ export interface ImportPlan extends StockChangeSummary {
   /** A stock sheet only: products booked as a sale and for how much, and products whose stock is corrected downward. */
   sold?: { count: number; usd: number }
   lowered?: { count: number }
-  refused?: { count: number; rows: RefusedRow[] }
+  refused?: RefusedRows
+  /** Rows that bring goods and leave the received date empty. */
+  receivedToday?: { count: number }
   fields?: ImportFieldChange[]
   /** Values in the file that stay unwritten: `from` is what the product keeps, `to` what the file says. */
   unused?: ImportFieldChange[]
@@ -66,7 +69,7 @@ export const isImportReadAgain = (error: unknown): boolean => ['import_read_agai
 
 /** Why the server did not apply an import, in the person's language where this page knows the reason. */
 export function importApprovalErrorText(error: unknown, translate: Translate): string {
-  const { code, params } = (error ?? {}) as { code?: string; params?: { date?: unknown; person?: unknown; file?: unknown } | null }
+  const { code, params } = (error ?? {}) as { code?: string; params?: { row_numbers?: unknown; date?: unknown; person?: unknown; file?: unknown } | null }
   if (code === 'import_sheet_running') {
     return fillCount(translate('import_sheet_running', '{person} is importing the stock sheet {file} since {date}. Nothing was changed. Wait until it is finished, then confirm again.'),
       { person: '', file: '', date: '', ...params })
@@ -78,6 +81,7 @@ export function importApprovalErrorText(error: unknown, translate: Translate): s
   if (code === 'import_stock_to_zero') return translate('import_stock_to_zero', 'The products that go to 0 have changed. Look at the list again and confirm.')
   if (code === 'import_read_again') return translate('import_read_again', 'The app was updated after this file was read. It is being read again now. Look at it in a moment and confirm.')
   if (code === 'import_rows_again') return translate('import_rows_again', 'The file is being read again with these rows. Look at it in a moment and confirm.')
+  if (code === 'product_price_edit_required' && params?.row_numbers) return translate('import_price_rows', 'You do not have permission to change product prices. Leave the price empty or ask someone who may. Rows: {row_numbers}').replace('{row_numbers}', String(params.row_numbers))
   return error instanceof Error && error.message ? error.message : translate('import_apply_failed', 'Could not approve import')
 }
 
@@ -93,6 +97,7 @@ const FIELD_LABELS: Record<string, readonly [string, string]> = {
   image_path: ['image', 'Image'],
   // Only among the values that are not used: a known product's stock is written in the branch the row names.
   stock_quantity: ['import_unused_stock', 'Stock, no branch named'],
+  received_date: ['import_unused_received', 'Received date, no stock in the row'],
 }
 
 export function importFieldLabel(field: string, translate: Translate): string {

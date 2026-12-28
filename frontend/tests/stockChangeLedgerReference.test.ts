@@ -87,7 +87,7 @@ const sc = read('components/products/StockChangeSection.tsx').replace(/\r\n/g, '
 const reasonCell = sc.match(/\{model\.reference\.label \? \([\s\S]*?<\/td>/)
 assert.ok(reasonCell, 'the desktop Reason cell must render the receipt line before the reason line')
 assert.ok(
-  reasonCell[0].indexOf('referenceText(row)') < reasonCell[0].indexOf('{model.reason}'),
+  reasonCell[0].indexOf('referenceText(row)') < reasonCell[0].indexOf('{movementReasonWords(model.reason, t)}'),
   'the receipt must lead the Reason cell, with the free-text reason under it',
 )
 
@@ -294,7 +294,7 @@ const SIBLINGS: Array<[string, string]> = [
   ['Inventory movement drill', 'components/inventory/InventoryMovementsSurface.tsx'],
   ['Product history preview', 'components/inventory/ProductHistoryPreviewModal.tsx'],
   ['Batch day movements', 'components/inventory/ManageBatchesModal.tsx'],
-  ['Product detail report', 'components/products/surfaces/ProductDetailReport.tsx'],
+  ['Product detail report', 'components/products/surfaces/ProductDetailStockRecords.tsx'],
 ]
 for (const [label, path] of SIBLINGS) {
   const source = read(path).replace(/\r\n/g, '\n')
@@ -339,7 +339,7 @@ for (const [label, path, expr] of CLIPPED_RECEIPT_LINES) {
 // is not what they would search for. The raw id may only survive as the
 // FALLBACK for a row that names no record (a stock-in session token, a
 // revert), never as the answer when the receipt is known.
-const report = read('components/products/surfaces/ProductDetailReport.tsx').replace(/\r\n/g, '\n')
+const report = read('components/products/surfaces/ProductDetailStockRecords.tsx').replace(/\r\n/g, '\n')
 const bareId = report.split('\n').filter((line) => (
   /#\{row\.reference_id\}|#\$\{row\.reference_id\}/.test(line) && !/receipt \|\|/.test(line)
 ))

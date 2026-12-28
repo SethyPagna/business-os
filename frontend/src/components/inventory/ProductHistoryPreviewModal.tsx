@@ -2,6 +2,7 @@ import Sentences from '../shared/Sentences.tsx'
 import History from 'lucide-react/dist/esm/icons/history.js'
 import Modal from '../shared/Modal'
 import { translateMovementRowType } from './movementGroups'
+import { movementReasonWords } from '../../utils/movementWords.ts'
 // N13: the same row model the Stock Change ledger and the movement drill
 // use. This preview used to DROP the branch span and silently omit the
 // actor and reason when they were absent, so one movement read three ways.
@@ -97,7 +98,7 @@ export default function ProductHistoryPreviewModal({ state, onClose, onRetry, on
               sale: T('sale', 'Sale'),
               return: T('return', 'Return'),
             })
-            const factLine = [fmtTime(movement.created_at), model.actor, receipt, model.reason].filter(Boolean).join(' · ')
+            const factLine = [fmtTime(movement.created_at), model.actor, receipt, movementReasonWords(model.reason, t)].filter(Boolean).join(' · ')
             return (
               <div
                 key={String(movement.id ?? index)}

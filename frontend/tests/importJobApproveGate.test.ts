@@ -24,6 +24,19 @@ await runTest('the same job does not prompt again once its id is in reviewedJobI
   assert.equal(shouldPromptConflictReviewBeforeApprove(job, new Set(['job-1']), 'job-1'), false)
 })
 
+await runTest('a contacts job whose empty cells would empty saved values prompts, once', () => {
+  const job = { type: 'suppliers', summary: { warned: 0, emptied_values: 2 } }
+  assert.equal(shouldPromptConflictReviewBeforeApprove(job, new Set(), 'job-1'), true)
+  assert.equal(shouldPromptConflictReviewBeforeApprove(job, new Set(['job-1']), 'job-1'), false)
+})
+
+await runTest('a contacts job with rows that are left out, or dates that are not used, prompts once', () => {
+  for (const summary of [{ warned: 0, errored: 3 }, { warned: 0, unused_dates: 3 }]) {
+    assert.equal(shouldPromptConflictReviewBeforeApprove({ type: 'customers', summary }, new Set(), 'job-1'), true)
+    assert.equal(shouldPromptConflictReviewBeforeApprove({ type: 'customers', summary }, new Set(['job-1']), 'job-1'), false)
+  }
+})
+
 await runTest('a contacts job with zero warned rows never prompts', () => {
   const job = { type: 'suppliers', summary: { warned: 0 } }
   assert.equal(shouldPromptConflictReviewBeforeApprove(job, new Set(), 'job-2'), false)

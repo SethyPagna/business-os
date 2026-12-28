@@ -64,6 +64,8 @@ console.log('PASS a letter typed and deleted again keeps the customer')
 // --- the customer is read again after a change anywhere ---
 const refresh = /if \(channel === 'customers'\) \{[\s\S]*?void \(async \(\) => \{\n([\s\S]*?)\n +const openSearch/.exec(pos)?.[1]
 assert.ok(refresh, 'POS.tsx reads the chosen customer again')
+const sayCustomerGone = /\n( {2}const sayCustomerGone = [\s\S]*?\n {2}\}\n)/.exec(pos)?.[1]
+assert.ok(sayCustomerGone, 'POS.tsx says that the customer is gone')
 async function refreshed(answer: () => Promise<unknown>, start = order(), meanwhile: (orders: Order[]) => Order[] = (orders) => orders) {
   let orders = [start, order({ id: 'two' })]
   const ordersRef = { get current() { return orders } }
@@ -71,8 +73,9 @@ async function refreshed(answer: () => Promise<unknown>, start = order(), meanwh
   const read = async () => { const result = await answer(); orders = meanwhile(orders); return result }
   const names = { ordersRef, resolvedActiveId: 'one', withLoaderTimeout, POS_CONTACT_OPTIONS_TIMEOUT_MS: 40, invalidatePosCustomerReads: async () => {}, EMPTY_CUSTOMER, resolveSelectableCustomerById, customerIsGone, withoutGoneCustomer,
     readPosCustomersByIds: (ids: string[], options: unknown) => { assert.deepEqual([ids, options], [['5'], { requireFresh: true }], 'a list kept on the device is not an answer'); return read() }, loadPosCustomersByIds: async () => ((await read()) as { items: unknown[] }).items,
-    setOrders: (next: (previous: Order[]) => Order[]) => { orders = next(orders) }, notify: (text: string) => { said.push(text) }, t: (key: string) => `${key} {name}` }
-  await new Function(...Object.keys(names), js(`return (async () => {\n${refresh}\n})()`))(...Object.values(names))
+    setOrders: (next: (previous: Order[]) => Order[]) => { orders = next(orders) }, notify: (text: string) => { said.push(text) }, t: (key: string) => `${key} {name}`,
+    setShowCustomer: (open: boolean) => { assert.equal(open, true, 'the customer box opens') }, cartViewMode: 'products', setPersistedCartViewMode: (mode: string) => { assert.equal(mode, 'all', 'and is in sight') } }
+  await new Function(...Object.keys(names), js(`${sayCustomerGone}\nreturn (async () => {\n${refresh}\n})()`))(...Object.values(names))
   return { orders, said }
 }
 const kept = { orders: [order(), order({ id: 'two' })], said: [] as string[] }
@@ -87,7 +90,7 @@ for (const [name, answer] of Object.entries(answers)) assert.deepEqual(await ref
 console.log('PASS a failed or slow read keeps the customer')
 {
   const gone = await refreshed(async () => ({ items: [] }))
-  assert.deepEqual([gone.orders[0].customer, gone.orders[0].customerSearch, gone.orders[0].membershipRedeemUnits], [EMPTY_CUSTOMER, '', ''])
+  assert.deepEqual([gone.orders[0].customer, gone.orders[0].customerSearch, gone.orders[0].membershipRedeemUnits, gone.orders[0].goneCustomer], [EMPTY_CUSTOMER, '', '', 'Sokha'])
   assert.deepEqual(gone.said, ['pos_customer_gone Sokha'], 'the till says who was taken off')
   assert.deepEqual(gone.orders[1], order({ id: 'two' }), 'another order is not touched')
 }

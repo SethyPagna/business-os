@@ -428,6 +428,7 @@ Module._load = function patchedLoad(request, parent, isMain) {
     return importNumbersModuleObj.exports // real module -- classifySales actually calls into it
   }
   if (request === './importQuantities') return loadPureSibling('importQuantities') // real module -- the quantity reader
+  if (request === './importDates') return loadPureSibling('importDates', (name) => loadPureSibling(name.slice(2))) // real module -- the date reader
   if (request === './salesImportPresent') return { readPresentReceipts: async () => new Map(), readSalesAtMinutes: async () => () => [], clockOfSaleDate: () => null } // test-exact-import-own-sales.cjs
   if (request === './searchMatch') {
     return searchMatchModuleObj.exports // real module -- product write paths call normalizeSearchText/compactSearchText
@@ -1382,21 +1383,15 @@ assert.strictEqual(isD1CpuLimitError(new Error('Network request failed')), false
     const results = await classifyProducts(db, [row({ name: 'Day First Column', selling_price_usd: '10', 'batch(dd/mm/yyyy)': '25/12/2026' }, 1)], 'job-dayfirst-ok', null, noImages)
     assert.strictEqual(results[0].data.received_date, '2026-12-25', 'the day-first header is read day-first')
     assert.strictEqual(results[0].data.lot_code, '12252026', 'the lot code identifier stays MMDDYYYY')
-    assert.ok(
-      !(results[0].warnings || []).some((w) => w.kind === 'unreadable_batch_date'),
-      "a cell the column's own order reads cleanly must not be reported unreadable (and it was NOT received as today)",
-    )
+    assert.strictEqual(results[0].action, 'create', "a cell the column's own order reads cleanly must not be reported unreadable")
   }
 
-  // Positive control for the assertion above: a guard that was simply deleted
-  // would also stop warning. A cell that is unreadable under its OWN order
-  // must still warn, and the message must name that order.
+  // Positive control for the assertion above: a cell that is unreadable under its OWN order refuses the row; it is never today
+  // (the whole road: test-exact-import-dates.cjs).
   {
     const db = makeFakeProductsDb([])
     const results = await classifyProducts(db, [row({ name: 'Unreadable Day First', selling_price_usd: '10', 'batch(dd/mm/yyyy)': '31/31/2026' }, 1)], 'job-dayfirst-bad', null, noImages)
-    const warning = (results[0].warnings || []).find((w) => w.kind === 'unreadable_batch_date')
-    assert.ok(warning, 'a genuinely unreadable cell still warns')
-    assert.ok(warning.message.includes('batch(dd/mm/yyyy)'), `the warning names the header it read: ${warning.message}`)
+    assert.deepStrictEqual([results[0].action, results[0].code, results[0].params], ['error', 'import_date_unreadable', { value: '31/31/2026' }])
   }
 
   // The mirror case, which is why the order cannot simply be flipped: under
@@ -1405,9 +1400,7 @@ assert.strictEqual(isD1CpuLimitError(new Error('Network request failed')), false
   {
     const db = makeFakeProductsDb([])
     const results = await classifyProducts(db, [row({ name: 'Month First Column', selling_price_usd: '10', 'batch(mm/dd/yyyy)': '25/12/2026' }, 1)], 'job-monthfirst-bad', null, noImages)
-    const warning = (results[0].warnings || []).find((w) => w.kind === 'unreadable_batch_date')
-    assert.ok(warning, 'month-first cannot read 25 as a month, so this one really is unreadable')
-    assert.ok(warning.message.includes('batch(mm/dd/yyyy)'), `the warning names the header it read: ${warning.message}`)
+    assert.deepStrictEqual([results[0].action, results[0].code], ['error', 'import_date_unreadable'], 'month-first cannot read 25 as a month, so this one really is unreadable')
   }
 
   // A blank/missing column still means "received now" -- unchanged
@@ -2000,9 +1993,11 @@ assert.strictEqual(isD1CpuLimitError(new Error('Network request failed')), false
   // name updates, different name refuses rather than silently auto-merging.
   {
     const existing = [{ id: 21, name: 'Acme Supply', phone: '+855 70 111 222' }]
-    const same = await classifyContacts(makeFakeDb(existing), 'suppliers', [row({ name: ' acme  supply ', phone: '070111222' }, 1)], null)
+    const same = await classifyContacts(makeFakeDb(existing), 'suppliers', [row({ name: ' acme  supply ', phone: '070111222', email: 'acme@example.test' }, 1)], null)
     assert.strictEqual(same[0].action, 'update')
     assert.strictEqual(same[0].existingId, 21)
+    const nothingNew = await classifyContacts(makeFakeDb(existing), 'suppliers', [row({ name: ' acme  supply ', phone: '070111222' }, 1)], null)
+    assert.deepStrictEqual([nothingNew[0].action, nothingNew[0].code, nothingNew[0].existingId], ['skip', 'contact_import_unchanged', 21], 'the same supplier, and nothing to write')
     const different = await classifyContacts(makeFakeDb(existing), 'suppliers', [row({ name: 'Other Supply', phone: '070 111 222' }, 1)], null)
     assert.strictEqual(different[0].action, 'error')
     assert.strictEqual(different[0].existingId, 21)

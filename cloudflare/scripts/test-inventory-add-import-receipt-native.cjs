@@ -20,7 +20,7 @@ const sqlBinding = compile('sqlBinding')
 const batches = compile('productBatches', { './stockTransaction': stockTransaction, './moneyPrecision': money, './sqlBinding': sqlBinding, './batchCode': compile('batchCode'), './businessDateWindow': compile('businessDateWindow'), './receivingBranch': compile('receivingBranch') })
 const catalog = compile('catalogCostRecompute', { './moneyPrecision': money })
 const engine = compile('importEngine', { './stockTransaction': stockTransaction, './productBatches': batches, './catalogCostRecompute': catalog,
-  './moneyPrecision': money, './sqlBinding': sqlBinding, './stockReceiptGate': compile('stockReceiptGate') }, true)
+  './moneyPrecision': money, './sqlBinding': sqlBinding, './stockReceiptGate': compile('stockReceiptGate'), './businessDateWindow': compile('businessDateWindow') }, true)
 const runGroups = (db, groups) => engine.runD1BatchGroupsInChunks(db, groups, 300, true)
 assert.match(fs.readFileSync(path.join(__dirname, '../src/lib/importEngine.ts'), 'utf8'), /runD1BatchGroupsInChunks\(importWriteDb, guardedGroups, D1_IMPORT_BATCH_CHUNK_SIZE, job\.type === 'inventory' \|\| job\.type === 'products'\)/)
 const row = (rowNumber, cost, quantity = 1, branch = 1) => ({

@@ -173,7 +173,31 @@ await runTest('many-key save without a baseline keeps the pre-fix behavior (surf
   }
 })
 
-await runTest('small (<=2 key) save keeps the original unconditional auto-retry, unaffected by this change', async () => {
+await runTest('one setting with a baseline (the website\'s FAQ list): another device\'s change is reported, not written over', async () => {
+  resetApiState()
+  setSyncServerUrl('https://sync.example.test')
+  const originalFetch = globalThis.fetch
+  let posts = 0
+  globalThis.fetch = ((...args: FetchCall) => {
+    if (String(args[1]?.method || 'GET').toUpperCase() === 'POST') {
+      posts += 1
+      return Promise.resolve(conflictResponse('server-v1', { customer_portal_faq_items: '[1,"theirs"]' }))
+    }
+    return Promise.resolve(new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+  }) as typeof fetch
+  try {
+    await assert.rejects(
+      () => saveSettings({ customer_portal_faq_items: '[1,"mine"]' }, { skipExpectedUpdatedAt: true, baselineSettings: { customer_portal_faq_items: '[1]' } }),
+      (error: any) => error?.conflict === true,
+    )
+    assert.equal(posts, 1, 'not sent a second time')
+  } finally {
+    globalThis.fetch = originalFetch
+    resetApiState()
+  }
+})
+
+await runTest('small (<=2 key) save without a baseline keeps the original unconditional auto-retry', async () => {
   resetApiState()
   setSyncServerUrl('https://sync.example.test')
   const originalFetch = globalThis.fetch

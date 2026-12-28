@@ -182,6 +182,58 @@ test.describe('Contact panel', () => {
     await expect(trigger(page)).toHaveAttribute('aria-label', 'Contact us')
   })
 
+  for (const language of ['en', 'km'] as const) test(`${language}: several accounts of one app are one row that opens their names, in the panel and in the footer; nothing gets wider`, async ({ page }, testInfo) => {
+    // CATCHES: an account missing because two share a name, one row per account pushing the page longer, a name with no action, or a sideways scroll.
+    test.setTimeout(180_000) // five widths, each with its own page load
+    const account = (id: string, use: 'page' | 'chat', app: string, link: string, name = '') => ({ id, use, app, link, name })
+    const several = { ...SHOP, socialAccounts: [
+      account('i', 'page', 'instagram', 'https://www.instagram.com/sample_ig'),
+      account('a', 'page', 'facebook', 'https://www.facebook.com/share/1ABCsample'),
+      account('b', 'page', 'facebook', 'https://www.facebook.com/share/2ABCsample'),
+      account('c', 'page', 'facebook', 'https://www.facebook.com/sample.three', 'Sample wholesale and delivery to every province'),
+      account('p', 'chat', 'phone', '012345678', 'Shop'),
+      account('q', 'chat', 'phone', '098765432', 'Delivery'),
+    ] }
+    const shots = process.env.E2E_SHOTS_DIR
+    for (const width of testInfo.project.name === 'ios-webkit' ? [320, 390] : [320, 390, 768, 1024, 1440]) {
+      const at = `${language} ${width}px`
+      await openStorefront(page, width, several, language)
+      const shopName = page.locator('header.portal-header-shell h1')
+      await expect(shopName).toHaveText('Sample Cosmetics')
+      expect(await shopName.evaluate((name) => name.scrollWidth - name.clientWidth), `${at}: no letter of the shop's name is cut`).toBeLessThanOrEqual(0)
+      if (shots) await page.screenshot({ path: `${shots}/site-${testInfo.project.name}-${language}-${width}.png` })
+      await trigger(page).click()
+      await expect(rows(page), at).toHaveCount(3)
+      const facebook = panel(page).locator('[data-portal-app-group="facebook"]')
+      await expect(facebook).toHaveText('Facebook 3')
+      await expect(facebook).toHaveAttribute('aria-expanded', 'false')
+      await expect(panel(page).locator('a'), `${at}: only the single account has its button before a row is opened`).toHaveCount(1)
+      await facebook.click()
+      await expect(facebook).toHaveAttribute('aria-expanded', 'true')
+      const names = panel(page).locator('li li[data-portal-contact-platform="facebook"]')
+      await expect(names, at).toHaveCount(3)
+      for (const text of ['Sample Cosmetics', 'Sample Cosmetics 2', 'Sample wholesale and delivery to every province']) await expect(names.filter({ hasText: text }).first(), `${at}: ${text}`).toBeVisible()
+      for (const link of await names.locator('a').all()) {
+        const box = (await link.boundingBox())!
+        expect(box.height, `${at}: a finger-sized button`).toBeGreaterThanOrEqual(44)
+        expect(box.x >= 0 && box.x + box.width <= width, `${at}: the button is on the screen`).toBe(true)
+      }
+      if (shots) await page.screenshot({ path: `${shots}/accounts-panel-${testInfo.project.name}-${language}-${width}.png` })
+      await page.keyboard.press('Escape')
+      const about = page.locator('main [data-portal-app-group="facebook"]')
+      await about.click()
+      await expect(page.locator('main a[href="https://www.facebook.com/sample.three"]'), `${at}: About opens the names too`).toBeVisible()
+      // About lists every account itself, so the footer lists them on the other screens.
+      await page.locator('[data-portal-nav-item="products"]').click()
+      const footer = page.locator('footer [data-portal-app-group="facebook"]')
+      await footer.scrollIntoViewIfNeeded()
+      await footer.click()
+      await expect(page.locator('footer a[href="https://www.facebook.com/sample.three"]'), `${at}: the footer opens the names too`).toBeVisible()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${at}: no sideways scroll`).toBeLessThanOrEqual(0)
+      if (shots) await page.screenshot({ path: `${shots}/accounts-footer-${testInfo.project.name}-${language}-${width}.png` })
+    }
+  })
+
   test('nothing configured: no Contact button and no empty panel', async ({ page }) => {
     // CATCHES: an empty panel behind a dead button on a shop that set no way to reach it.
     const bare = {

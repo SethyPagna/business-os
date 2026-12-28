@@ -33,7 +33,7 @@ const migrationsDir = path.join(__dirname, '..', 'migrations')
 // and their pure helpers -- plus the same real deps importEngine needs just
 // to finish loading (mirrors test-import-engine-pure.cjs's real set).
 const REAL = new Set(['schemaObjectProbe', 'loyaltyEligibility',
-  'batchCode', 'importNumbers', 'importQuantities', 'stockActionResolver', 'stockActionImport',
+  'batchCode', 'importNumbers', 'importQuantities', 'importDates', 'stockActionResolver', 'stockActionImport',
   'stockActionCatalog', 'stockActionCommit', 'sqlBinding', 'productDetailRule', 'stockSheetWritten', 'importRowsWritten', 'importSameFile', 'businessDateWindow',
   // P10-4: applyUnifiedStockAdd calls recomputeCatalogCost after every add
   // receipt so products.cost_price_usd tracks the distinct-cost mean across
