@@ -36,15 +36,29 @@ runImportCases({
     assert.deepEqual([(await revert(s, good)).status, s.stock(CREAM, SHOP), heldBack(w)], [200, 12, 5])
     await refusedAsHeld(s, w, broken, 'the broken one')
 
-    const later = await receive(s, w)
+    // Two lines of one delivery lie under one received date, so five are left there after five were found broken.
+    const later = await receive(s, w, { sessionId: 8 })
     const lot = w.row('SELECT batch_id FROM inventory_movements WHERE id=?', later).batch_id
-    await receive(s, w)
+    await receive(s, w, { sessionId: 8 })
     const found = await s.call('POST', '/api/inventory/adjust', { productId: CREAM, branchId: SHOP, type: 'remove', quantity: 5, batchId: lot, conditionTag: 'broken', reason: 'found broken', client_request_id: 'reason-edit-found' })
     assert.ok(found.status < 300, JSON.stringify(found.json))
     assert.equal(s.stock(CREAM, SHOP), 17)
     const answer = await revert(s, later)
     assert.deepEqual([answer.status, s.stock(CREAM, SHOP), heldBack(w)], [200, 12, 10], JSON.stringify(answer.json))
     s.assertLedgers('good receipts')
+  },
+  async 'two deliveries of one day: a Revert takes the units from its own, never from the other'(s, w) {
+    const lotOf = (id) => w.row('SELECT batch_id AS lot FROM inventory_movements WHERE id=?', id).lot
+    const inLot = (lot) => Number(w.row('SELECT SUM(quantity) AS n FROM branch_batch_stock WHERE batch_id=? AND branch_id=?', lot, SHOP).n || 0)
+    const [first, second] = [await receive(s, w), await receive(s, w)]
+    assert.notEqual(lotOf(first), lotOf(second))
+    assert.equal((await revert(s, first)).status, 200)
+    assert.deepEqual([s.stock(CREAM, SHOP), inLot(lotOf(first)), inLot(lotOf(second))], [17, 0, 5])
+    const broken = await s.call('POST', '/api/inventory/adjust', { productId: CREAM, branchId: SHOP, type: 'remove', quantity: 5, batchId: lotOf(second), conditionTag: 'broken', reason: 'found broken', client_request_id: 'reason-edit-own' })
+    assert.ok(broken.status < 300, JSON.stringify(broken.json))
+    const refused = await revert(s, second)
+    assert.deepEqual([refused.status, refused.json.code, s.stock(CREAM, SHOP)], [400, 'revert_insufficient_lot_stock', 12], JSON.stringify(refused.json))
+    s.assertLedgers('two deliveries')
   },
   async 'a dated count and a merged product keep their reason, other lines take a new one'(s, w) {
     const counted = await s.call('POST', '/api/inventory/dated-stock-count/apply', { entries: [{ date: '2026-12-20', productId: CREAM, branchId: SHOP, count: 10 }] })
