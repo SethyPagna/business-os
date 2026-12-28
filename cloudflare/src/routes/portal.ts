@@ -4,7 +4,7 @@ import { getDb } from '../lib/db'
 import { buildInClause, inlineIntegerIds, selectInChunks } from '../lib/sqlBinding'
 import { bumpVersion, getVersionsWithFallback } from '../lib/cache'
 import { deploymentId, isUnsafeVersion } from '../lib/cache'
-import { readDataEpoch } from '../lib/readSwitches'
+import { readDataEpoch, readSwitch } from '../lib/readSwitches'
 import { admitRequestBody, SMALL_BODY_BYTES, PORTAL_SCREENSHOT_BODY_BYTES, requireJsonSameOriginCredentialPost } from '../lib/requestBodyGuard'
 import { requireAuth, type SessionUser } from '../lib/auth'
 import { hasPermission } from '../lib/permissions'
@@ -14,6 +14,7 @@ import { getPlanLimits } from '../lib/planTier'
 import { BUSINESS_UTC_OFFSET_MINUTES, businessToday, dayBoundSql, explicitWindowBound } from '../lib/businessDateWindow'
 import { portalAbuseKey } from '../lib/portalAbuseKey'
 import { normalizePortalUploadPath, normalizeSafeLinkUrl } from '../lib/safeLinkUrl'
+import { publishedOldLink, publishSocialAccounts, withoutHiddenContactValues } from '../lib/portalSocialAccountsStore'
 import { AUTOMATIC_PORTAL_LANGUAGE, capPortalText, isPrivateStorefrontFieldName, normalizePortalImageAlt, plainText, portalAnnouncementConfig, portalLanguageCode, PORTAL_TRANSLATED_COLLECTION_NAMES, type PortalTranslatedCollectionName } from '../lib/portalText'
 import { buildUniqueStoredName } from '../lib/fileAssets'
 import { sanitizeMediaList } from '../lib/media'
@@ -25,7 +26,8 @@ import { ADMIN_MAX_IMAGES_PER_PRODUCT } from '../lib/importImageMatch'
 import { limitSearchTermGroups, normalizeSearchText, SEARCH_MAX_GROUPS, SEARCH_MAX_WORDS, runFuzzyFallbackMatch, tokenizeSearchWords } from '../lib/searchMatch'
 import { buildFamilyRelevanceOrderSql, buildProductSearchQuery, PRODUCT_SEARCH_CANDIDATE_ALIAS, searchCandidateRead } from '../lib/productSearchQuery'
 import { loadActivePromotionRules, productPromotedSql, singleRuleAppliesSql } from '../lib/promotionRulesSql'
-import { paginateProductFamilies } from '../lib/familyPagination'
+import { pageFamiliesByKeys, paginateProductFamilies, type FamilyPaginationOptions } from '../lib/familyPagination'
+import { readWebsiteList, websiteMenuSql, type WebsiteList } from '../lib/websiteList'
 import { PORTAL_CONSENT_VERSION, signupPortalAccount, signinPortalAccount, renewPortalConsent, loadPortalMemberView } from '../lib/portalAccounts'
 import { createPortalSessionReplacingPresented, setPortalCookie, clearPortalCookie, revokePortalSession, getPortalAccountState, portalActorLabel } from '../lib/portalSession'
 import { getPortalLockoutState, recordPortalFailure, clearPortalLockout } from '../lib/portalAuthLockout'
@@ -282,9 +284,9 @@ function normalizeTranslatedCollection(value: unknown, fields: readonly string[]
   return entries.length ? Object.fromEntries(entries) : null
 }
 
-function normalizeTranslationBlock(block: PlainRecord): PlainRecord {
+function normalizeTranslationBlock(block: PlainRecord, labelledApps: readonly string[]): PlainRecord {
   const normalized = pickTranslatedTexts(block, PORTAL_TRANSLATED_CONFIG_FIELDS)
-  const linkLabels = pickTranslatedTexts(block.linkLabels, PORTAL_TRANSLATED_LINK_LABELS)
+  const linkLabels = pickTranslatedTexts(block.linkLabels, labelledApps)
   if (hasEntries(linkLabels)) normalized.linkLabels = linkLabels
   for (const name of PORTAL_TRANSLATED_COLLECTION_NAMES) {
     const [fields, maxEntries] = PORTAL_TRANSLATED_COLLECTION_SHAPES[name]
@@ -294,7 +296,7 @@ function normalizeTranslationBlock(block: PlainRecord): PlainRecord {
   return normalized
 }
 
-function normalizePortalTranslations(value: unknown): Record<string, PlainRecord> {
+function normalizePortalTranslations(value: unknown, labelledApps: readonly string[]): Record<string, PlainRecord> {
   const translations: Record<string, PlainRecord> = {}
   const withinBound = typeof value === 'string' && value.length <= MAX_PORTAL_TRANSLATIONS_JSON_LENGTH
   const parsed = withinBound ? parseStoredJson(value) : undefined
@@ -302,7 +304,7 @@ function normalizePortalTranslations(value: unknown): Record<string, PlainRecord
   for (const [code, block] of Object.entries(parsed)) {
     const language = portalLanguageCode(code)
     if (!language || translations[language] || !isPlainRecord(block)) continue
-    const normalized = normalizeTranslationBlock(block)
+    const normalized = normalizeTranslationBlock(block, labelledApps)
     if (hasEntries(normalized)) translations[language] = normalized
   }
   return translations
@@ -446,6 +448,54 @@ function portalPublicUrl(settings: SettingsMap, env: Env): string {
   return ((configuredIsStale ? '' : configured) || fallback).replace(/\/public$/i, '')
 }
 
+/**
+ * The shop's accounts as the website reads them. A shop that saved the list gets `socialAccounts` (shown ones only, in the owner's order), and
+ * the one-account fields then carry the first of each app for a page from before the list. Without a list only those fields are sent.
+ */
+function portalAccountFields(settings: SettingsMap) {
+  const list = publishSocialAccounts(settings)
+  const own: SettingsMap = list ? { ...settings, ...list.oldFields } : withoutHiddenContactValues(settings)
+  const showContactPhone = normalizeBoolean(own.customer_portal_show_contact_phone, false)
+  return {
+    ...(list ? { socialAccounts: list.accounts } : {}),
+    links: {
+      website: publishedOldLink(own.customer_portal_website),
+      facebook: publishedOldLink(own.customer_portal_facebook),
+      instagram: publishedOldLink(own.customer_portal_instagram),
+      telegram: publishedOldLink(own.customer_portal_telegram),
+    },
+    showWebsite: normalizeBoolean(own.customer_portal_show_website, true),
+    showFacebook: normalizeBoolean(own.customer_portal_show_facebook, true),
+    showInstagram: normalizeBoolean(own.customer_portal_show_instagram, true),
+    showTelegram: normalizeBoolean(own.customer_portal_show_telegram, true),
+    linkLabels: {
+      website: own.customer_portal_website_label || 'Website',
+      facebook: own.customer_portal_facebook_label || 'Facebook',
+      instagram: own.customer_portal_instagram_label || 'Instagram',
+      telegram: own.customer_portal_telegram_label || 'Telegram',
+    },
+    contactLinks: {
+      messenger: publishedOldLink(own.customer_portal_contact_messenger),
+      telegram: publishedOldLink(own.customer_portal_contact_telegram),
+      whatsapp: publishedOldLink(own.customer_portal_contact_whatsapp),
+      phone: publishedOldLink(own.customer_portal_contact_phone) || (showContactPhone && own.business_phone) || '',
+      instagram: publishedOldLink(own.customer_portal_contact_instagram),
+    },
+    contactLinkLabels: {
+      messenger: own.customer_portal_contact_messenger_label || 'Messenger',
+      telegram: own.customer_portal_contact_telegram_label || 'Telegram',
+      whatsapp: own.customer_portal_contact_whatsapp_label || 'WhatsApp',
+      phone: own.customer_portal_contact_phone_label || '',
+      instagram: own.customer_portal_contact_instagram_label || 'Instagram',
+    },
+    showContactMessenger: normalizeBoolean(own.customer_portal_show_contact_messenger, true),
+    showContactTelegram: normalizeBoolean(own.customer_portal_show_contact_telegram, true),
+    showContactWhatsapp: normalizeBoolean(own.customer_portal_show_contact_whatsapp, false),
+    showContactPhone,
+    showContactInstagram: normalizeBoolean(own.customer_portal_show_contact_instagram, true),
+  }
+}
+
 export function buildPortalConfig(settings: SettingsMap, env: Env) {
   const exchangeRate = toNumber(settings.exchange_rate, 4100)
   const pointsBasis = ['usd', 'khr'].includes(String(settings.customer_portal_points_basis || '').toLowerCase())
@@ -454,6 +504,11 @@ export function buildPortalConfig(settings: SettingsMap, env: Env) {
   const pointsPerUsd = toNumber(settings.customer_portal_points_per_usd, 1)
   const derivedPointsPerKhr = pointsPerUsd > 0 && exchangeRate > 0 ? pointsPerUsd / exchangeRate : 0
   const languageSetting = portalLanguageCode(settings.customer_portal_language) || AUTOMATIC_PORTAL_LANGUAGE
+  const shown = withoutHiddenContactValues(settings)
+  const accounts = portalAccountFields(settings)
+  // A translated app name is published like the name itself: not for an app that is switched off, and none beside the list, whose names are the owner's own.
+  const showsApp: Record<string, boolean> = { website: accounts.showWebsite, facebook: accounts.showFacebook, instagram: accounts.showInstagram, telegram: accounts.showTelegram }
+  const labelledApps = accounts.socialAccounts ? [] : PORTAL_TRANSLATED_LINK_LABELS.filter((app) => showsApp[app])
 
   return {
     // Empty when the shop has not typed its name: each reader shows its own neutral wording.
@@ -461,7 +516,7 @@ export function buildPortalConfig(settings: SettingsMap, env: Env) {
     businessPhone: settings.business_phone || '',
     businessEmail: settings.business_email || '',
     businessAddress: settings.business_address || '',
-    addressLink: normalizePortalAddressLink(settings.customer_portal_address_link),
+    addressLink: normalizePortalAddressLink(shown.customer_portal_address_link),
     // N45: the registered identity an online seller has to display (Cambodia's
     // 2019 e-commerce law) and that the privacy/terms/cookie templates fill in.
     // Separate from businessName, which is the display/brand name. WHICH of
@@ -549,7 +604,7 @@ export function buildPortalConfig(settings: SettingsMap, env: Env) {
     translateWidgetEnabled: normalizeBoolean(settings.customer_portal_translate_widget_enabled, true),
     languageSetting,
     language: languageSetting === AUTOMATIC_PORTAL_LANGUAGE ? 'en' : languageSetting,
-    translations: normalizePortalTranslations(settings.customer_portal_translations),
+    translations: normalizePortalTranslations(settings.customer_portal_translations, labelledApps),
     aiEnabled: planHasFeature(env, 'ai') && normalizeBoolean(settings.customer_portal_ai_enabled, true),
     // G38 owner ruling (6 Oct, superseding the 5 Oct answer): phone + password
     // sign-ups are OFF until the owner turns them on. An unset setting
@@ -573,61 +628,7 @@ export function buildPortalConfig(settings: SettingsMap, env: Env) {
     // portalPublicUrl neutralises. Empty when the merchant has set no override.
     publicUrlOverride: normalizeUrl(settings.customer_portal_public_url),
     publicPath: settings.customer_portal_path || '/',
-    links: {
-      website: settings.customer_portal_website || '',
-      facebook: settings.customer_portal_facebook || '',
-      instagram: settings.customer_portal_instagram || '',
-      telegram: settings.customer_portal_telegram || '',
-    },
-    // Real bug found this session, same "editor saves it, buildPortalConfig
-    // never sends it" shape already fixed above for translateWidgetEnabled
-    // and the per-field show* toggles -- but for the entire social-links
-    // visibility row AND the whole separate "Contact us" direct-message
-    // channel block (Messenger/Telegram/WhatsApp/Phone/Instagram + their
-    // labels + their own show* toggles). CatalogEditorSurface.tsx saves
-    // all of these under customer_portal_show_facebook/_telegram/etc and
-    // customer_portal_contact_messenger/_telegram/etc, and
-    // PublicCatalogPage.tsx's socialLinks/contactChannels arrays read
-    // displayConfig.showFacebook/linkLabels/contactLinks/contactLinkLabels/
-    // showContact* -- none of which this function ever populated, so
-    // every one of those fields silently fell back to the frontend's
-    // DEFAULT_PUBLIC_CONFIG default instead of the merchant's real saved
-    // value. Concretely: a merchant typing a Messenger/Telegram handle
-    // into the "Contact us" section of the editor (confirmed via a real
-    // report: Facebook page "@leanggirlactik", Telegram "@Leang_Cosmetic")
-    // had it saved correctly to the settings table and rendered correctly
-    // in the editor's own live preview, but the real public /config
-    // endpoint never sent contactLinks/contactLinkLabels/showContact* at
-    // all, so the live storefront's contact buttons never reflected it.
-    showWebsite: normalizeBoolean(settings.customer_portal_show_website, true),
-    showFacebook: normalizeBoolean(settings.customer_portal_show_facebook, true),
-    showInstagram: normalizeBoolean(settings.customer_portal_show_instagram, true),
-    showTelegram: normalizeBoolean(settings.customer_portal_show_telegram, true),
-    linkLabels: {
-      website: settings.customer_portal_website_label || 'Website',
-      facebook: settings.customer_portal_facebook_label || 'Facebook',
-      instagram: settings.customer_portal_instagram_label || 'Instagram',
-      telegram: settings.customer_portal_telegram_label || 'Telegram',
-    },
-    contactLinks: {
-      messenger: settings.customer_portal_contact_messenger || '',
-      telegram: settings.customer_portal_contact_telegram || '',
-      whatsapp: settings.customer_portal_contact_whatsapp || '',
-      phone: settings.customer_portal_contact_phone || settings.business_phone || '',
-      instagram: settings.customer_portal_contact_instagram || '',
-    },
-    contactLinkLabels: {
-      messenger: settings.customer_portal_contact_messenger_label || 'Messenger',
-      telegram: settings.customer_portal_contact_telegram_label || 'Telegram',
-      whatsapp: settings.customer_portal_contact_whatsapp_label || 'WhatsApp',
-      phone: settings.customer_portal_contact_phone_label || '',
-      instagram: settings.customer_portal_contact_instagram_label || 'Instagram',
-    },
-    showContactMessenger: normalizeBoolean(settings.customer_portal_show_contact_messenger, true),
-    showContactTelegram: normalizeBoolean(settings.customer_portal_show_contact_telegram, true),
-    showContactWhatsapp: normalizeBoolean(settings.customer_portal_show_contact_whatsapp, false),
-    showContactPhone: normalizeBoolean(settings.customer_portal_show_contact_phone, false),
-    showContactInstagram: normalizeBoolean(settings.customer_portal_show_contact_instagram, true),
+    ...accounts,
     title: settings.customer_portal_title || settings.business_name || '',
     intro: settings.customer_portal_intro || '',
     heroGradientStart: settings.customer_portal_hero_gradient_start || '#0f172a',
@@ -647,7 +648,7 @@ export function buildPortalConfig(settings: SettingsMap, env: Env) {
     }),
     gridColumnsMobile: Math.min(3, Math.max(1, Math.round(toNumber(settings.customer_portal_grid_columns_mobile, 1)))),
     gridColumnsDesktop: Math.min(8, Math.max(2, Math.round(toNumber(settings.customer_portal_grid_columns_desktop, 4)))),
-    googleMapsEmbed: normalizeGoogleMapsEmbed(settings.customer_portal_google_maps_embed),
+    googleMapsEmbed: normalizeGoogleMapsEmbed(shown.customer_portal_google_maps_embed),
     showGoogleMap: normalizeBoolean(settings.customer_portal_show_google_map, true),
     // The owner's master switch for the whole membership-points programme
     // (user, Sep 4 2026: "make the membership points on off in settings").
@@ -988,21 +989,32 @@ async function buildPortalMeta(env: Env, showOutOfStockProducts: boolean, rule: 
   // matching fix/comment in routes/products.ts's loadProductFilters() for
   // why (imported data with inconsistent brand/category casing produced
   // two identical-looking dropdown rows that were different filter values).
+  // web_list: with every active product shown, each menu goes from name to name in its index (lib/websiteList.ts) instead of reading every product.
+  const stepped = showOutOfStockProducts && await readSwitch(env, 'web_list')
+  const menu = async (column: 'brand' | 'category', grouped: () => Promise<{ name: string }[]>) => {
+    if (!stepped) return grouped()
+    try {
+      return await db.prepare(websiteMenuSql(column)).all<{ name: string }>()
+    } catch (error) {
+      console.error('[portal] menu by index failed, using the default statement', error instanceof Error ? error.message.slice(0, 200) : 'non-error throw')
+      return grouped()
+    }
+  }
   const [categories, brands, branches] = await Promise.all([
-    db.prepare(`
+    menu('category', () => db.prepare(`
       SELECT MIN(trim(p.category)) AS name
       FROM products p INDEXED BY idx_products_portal_categories
       WHERE ${visibleFilter} AND trim(COALESCE(p.category, '')) <> ''
       GROUP BY lower(trim(p.category))
       ORDER BY lower(trim(p.category)) ASC
-    `).all<{ name: string }>(),
-    db.prepare(`
+    `).all<{ name: string }>()),
+    menu('brand', () => db.prepare(`
       SELECT MIN(trim(p.brand)) AS name
       FROM products p INDEXED BY idx_products_portal_brands
       WHERE ${visibleFilter} AND trim(COALESCE(p.brand, '')) <> ''
       GROUP BY lower(trim(p.brand))
       ORDER BY lower(trim(p.brand)) ASC
-    `).all<{ name: string }>(),
+    `).all<{ name: string }>()),
     // Branch id+name is deliberately public: these are the shop's store
     // locations, and they power the storefront's "available at branch"
     // filter. Everything else about a branch (its stock ledger, per-branch
@@ -1016,7 +1028,7 @@ async function buildPortalMeta(env: Env, showOutOfStockProducts: boolean, rule: 
   }
 }
 
-async function buildPortalCatalog(env: Env, showOutOfStockProducts: boolean, showPrices: boolean, rule: PortalStockRule) {
+async function buildPortalCatalog(env: Env, showOutOfStockProducts: boolean, showPrices: boolean, rule: PortalStockRule, keep: PortalKeep): Promise<PortalBodyResult> {
   const db = getDb(env)
   const visibleFilter = portalVisibleProductFilter(showOutOfStockProducts, rule)
   const page = 1
@@ -1026,7 +1038,8 @@ async function buildPortalCatalog(env: Env, showOutOfStockProducts: boolean, sho
   // after hydration would jump size out from under the visitor.
   const pageSize = 50
   // 6.5: group-counted, matching the search endpoint and the rail.
-  const snapshotRules = await loadActivePromotionRules(db)
+  const [snapshotRules, promotionEdgeSeconds] = await Promise.all([loadActivePromotionRules(db), portalPromotionEdgeSeconds(env)])
+  const ttl = cappedTtl(portalCatalogTtl(showOutOfStockProducts), promotionEdgeSeconds), startedAt = Date.now()
   const snapshotParams: Record<string, unknown> = {}
   const snapshotPromotedRankSql = `CASE WHEN ${productPromotedSql(snapshotRules, snapshotParams)} THEN 1 ELSE 0 END`
   // Discount + multi-taxonomy columns (G1, Part 391): the portal's price
@@ -1039,7 +1052,7 @@ async function buildPortalCatalog(env: Env, showOutOfStockProducts: boolean, sho
   // G1 promoted-first + G4 brand-first + 6.5 group pagination, via the
   // shared familyPagination helper (one ordering/paging rule with the
   // search endpoint).
-  const snapshot = await paginateProductFamilies<Record<string, unknown>>({
+  const snapshotOptions: FamilyPaginationOptions = {
     db,
     selectColumns: `p.id, p.name, p.category, p.brand, p.categories, p.brands, p.unit, p.description,
            p.selling_price_usd, p.selling_price_khr, p.stock_quantity,
@@ -1059,7 +1072,9 @@ async function buildPortalCatalog(env: Env, showOutOfStockProducts: boolean, sho
     // One ranking pass (the family total rides on it) and a keyed fetch of the page's rows, not a COUNT plus two walks of the catalogue.
     seekPage: true,
     parentSeek: true,
-  })
+  }
+  const ordered = await orderedPortalList(env, keep, {}, ttl, snapshotOptions)
+  const snapshot = ordered ? await portalListPage(snapshotOptions, ordered.list) : await paginateProductFamilies<Record<string, unknown>>(snapshotOptions)
   const items = snapshot.items
   const total = snapshot.total
   const portalRules = snapshotRules
@@ -1105,7 +1120,7 @@ async function buildPortalCatalog(env: Env, showOutOfStockProducts: boolean, sho
     // independently of the fixture's exact return shape (a real D1
     // PreparedStatement.all() is already a Promise, but this must not
     // assume every prepare().all() implementation returns one).
-    Promise.resolve(db.prepare(`
+    ordered ? ordered.list.letters : Promise.resolve(db.prepare(`
       SELECT upper(substr(trim(p.brand), 1, 1)) AS value,
              COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id AS TEXT))) AS count
       FROM products p INDEXED BY idx_products_portal_letters
@@ -1114,7 +1129,7 @@ async function buildPortalCatalog(env: Env, showOutOfStockProducts: boolean, sho
       ORDER BY value ASC
     `).all<{ value: string; count: number }>()).catch(() => [] as { value: string; count: number }[]),
   ])
-  return {
+  return { ttl: bodyTtl(startedAt, ttl, ordered), value: {
     items: itemsWithoutStock,
     total,
     page,
@@ -1126,7 +1141,7 @@ async function buildPortalCatalog(env: Env, showOutOfStockProducts: boolean, sho
     // lib/promotionRules.ts) -- the active rule set rides the catalog
     // payload so the portal never invents its own promotion math.
     promotion_rules: portalRules,
-  }
+  } }
 }
 
 // ---------------------------------------------------------------------------
@@ -1616,6 +1631,55 @@ async function buildPortalBody(
   return produced.value
 }
 
+// ---- Lists ordered by an index (read switch web_list, lib/websiteList.ts) ----
+// The order of a whole list (its card keys) and its letters, kept beside the bodies under the same version and for no longer than a body, so another page, a page size or a letter ranks nothing. A body made
+// from a kept order lives only as long as that order still has.
+type PortalKeep = (search: string, ttlSeconds: number, build: () => Promise<WebsiteList | null>) => Promise<{ list: WebsiteList; ttl: number } | null>
+type KeptList = { until: number; list: WebsiteList | null }
+
+const secondsUntil = (time: number): number => Math.max(0, Math.floor((time - Date.now()) / 1000))
+
+function portalKeep(c: PortalContext, versions: PortalVersions | null): PortalKeep {
+  return async (search, ttlSeconds, build) => {
+    const key = versions && portalEdgeKey(c.env.BUSINESS_OS_PUBLIC_URL, 'body', 'list', search, versions.body)
+    let entry = key ? await readPortalEdge<KeptList>(key) : null
+    if (!entry?.list || !secondsUntil(entry.until)) {
+      const make = async (): Promise<KeptList> => {
+        const until = Date.now() + ttlSeconds * 1000
+        const [list, maintenanceHeld] = await Promise.all([build(), key ? portalMaintenanceHeld(c.env) : true])
+        const made = { until, list }
+        if (key && list && !maintenanceHeld) storePortalResult(c, key, made, ttlSeconds)
+        return made
+      }
+      entry = key ? await coalescePortalBuild(c, key.url, make) : await make()
+    }
+    return entry.list && { list: entry.list, ttl: secondsUntil(entry.until) }
+  }
+}
+
+/** The kept or fresh order of the list that `options` describe, or null: switch off, typed text, an order the module does not know, or a failed read. The caller then runs its statement. */
+async function orderedPortalList(env: Env, keep: PortalKeep, query: Record<string, string>, ttlSeconds: number, options: FamilyPaginationOptions) {
+  if (options.candidateSql || options.matchRankSql || options.matchTierSql || options.rankCteSql || !options.promotedRankSql || !await readSwitch(env, 'web_list')) return null
+  const { db, params, joinSql, familyOrderSql, promotedRankSql } = options
+  const search = new URLSearchParams(Object.entries(query).filter(([name, value]) => value && name !== 'page' && name !== 'pageSize').sort(([a], [b]) => (a < b ? -1 : 1))).toString()
+  try {
+    return await keep(search, ttlSeconds, () => readWebsiteList({ db, params, where: options.whereSql.replace(/^WHERE /, '').split(' AND '), joinSql, familyOrderSql, promotedRankSql, groupSortSql: options.familySortValueSql ?? null, numericSortSql: options.familyNumericSortSql ?? null }))
+  } catch (error) {
+    console.error('[portal] list order by index failed, using the default statement', error instanceof Error ? error.message.slice(0, 200) : 'non-error throw')
+    return null
+  }
+}
+
+/** What is left of a body's time once it is made: the time its own reads took is spent, and it never outlives an order it was made from. */
+function bodyTtl(startedAt: number, ttlSeconds: number, ...lists: Array<{ ttl: number } | null>): number {
+  return Math.max(1, Math.min(ttlSeconds - Math.floor((Date.now() - startedAt) / 1000), ...lists.map((kept) => kept?.ttl ?? ttlSeconds)))
+}
+
+async function portalListPage(options: FamilyPaginationOptions, list: WebsiteList): Promise<{ items: Array<Record<string, unknown>>; total: number; rail?: undefined }> {
+  const offset = (options.page - 1) * options.pageSize
+  return { items: await pageFamiliesByKeys<Record<string, unknown>>(options, list.keys.slice(offset, offset + options.pageSize)), total: list.keys.length }
+}
+
 // Unreadable cache versions (KV down and D1 does not hold them) leave no safe
 // key: the request is answered uncached rather than refused.
 async function readPortalCacheVersion(c: PortalContext, scope: { stock: boolean; promotions: boolean }): Promise<PortalVersions | null> {
@@ -1631,7 +1695,7 @@ async function servePortalPublic(
   c: PortalContext,
   route: PortalPublicRoute,
   withStock: boolean,
-  produce: (params: Record<string, string>) => Promise<PortalBodyResult>,
+  produce: (params: Record<string, string>, keep: PortalKeep) => Promise<PortalBodyResult>,
   overlay: ((body: Record<string, unknown>, versions: PortalVersions | null) => Promise<Record<string, unknown>>) | null,
 ): Promise<Response> {
   const canonical = canonicalPortalQuery(route, new URL(c.req.url).search)
@@ -1650,7 +1714,7 @@ async function servePortalPublic(
       const slot = cold ? takePortalColdSlot(c.env) : null
       if (cold && !slot) throw new PortalSearchBusy()
       try {
-        return await buildPortalBody(c, key, canonical.params, produce)
+        return await buildPortalBody(c, key, canonical.params, (params) => produce(params, portalKeep(c, versions)))
       } finally {
         if (slot) portalColdSlots.delete(slot)
       }
@@ -1722,8 +1786,8 @@ type PublicPortalConfig = ReturnType<typeof buildPublicPortalConfig> & { telegra
 
 // The website shows "Continue with Telegram" only when this is sent. Without it the answer is the one every shop always got.
 async function withTelegramSignin(env: Env, settings: SettingsMap, publicConfig: PublicPortalConfig): Promise<PublicPortalConfig> {
-  const gate = { enabled: settings.customer_portal_telegram_signin_enabled === 'true', bot: settings.customer_portal_telegram_bot_name }
-  if (await telegramSigninAvailable(env, gate)) publicConfig.telegramSignin = true
+  if (settings.customer_portal_telegram_signin_enabled !== 'true') return publicConfig
+  if (await telegramSigninAvailable(env, { enabled: true, bot: settings.customer_portal_telegram_bot_name })) publicConfig.telegramSignin = true
   return publicConfig
 }
 
@@ -1751,20 +1815,16 @@ app.get('/config', (c) => servePortalPublic(c, 'config', false, async () => {
   return { value: await withActiveRecommendedProducts(c.env, config), ttl: PORTAL_BODY_TTL_SECONDS }
 }, null))
 
-app.get('/bootstrap', (c) => servePortalPublic(c, 'bootstrap', true, async () => {
+app.get('/bootstrap', (c) => servePortalPublic(c, 'bootstrap', true, async (_params, keep) => {
   const settings = await loadSettingsMap(c.env)
   const showOutOfStockProducts = portalShowsOutOfStock(settings)
   const stockRule = resolvePortalStockRule(settings)
-  const [config, meta, catalog, promotionEdgeSeconds] = await Promise.all([
+  const [config, meta, catalog] = await Promise.all([
     withTelegramSignin(c.env, settings, buildPublicPortalConfig(settings, c.env)).then((base) => withActiveRecommendedProducts(c.env, base)),
     buildPortalMeta(c.env, showOutOfStockProducts, stockRule),
-    buildPortalCatalog(c.env, showOutOfStockProducts, portalShowsPrices(settings), stockRule),
-    portalPromotionEdgeSeconds(c.env),
+    buildPortalCatalog(c.env, showOutOfStockProducts, portalShowsPrices(settings), stockRule, keep),
   ])
-  return {
-    value: { config, meta, catalog, reviewItems: [], promotions: { items: [] } },
-    ttl: cappedTtl(portalCatalogTtl(showOutOfStockProducts), promotionEdgeSeconds),
-  }
+  return { value: { config, meta, catalog: catalog.value, reviewItems: [], promotions: { items: [] } }, ttl: catalog.ttl }
 }, async (body, versions) => {
   const catalog = (body.catalog || {}) as Record<string, unknown>
   const items = await withLivePortalStock(c, catalog.items, versions)
@@ -1784,14 +1844,9 @@ app.get('/catalog/meta', (c) => servePortalPublic(c, 'meta', false, async () => 
   return { value: await buildPortalMeta(c.env, showOutOfStockProducts, resolvePortalStockRule(settings)), ttl: portalCatalogTtl(showOutOfStockProducts) }
 }, null))
 
-app.get('/catalog/products', (c) => servePortalPublic(c, 'products', true, async () => {
+app.get('/catalog/products', (c) => servePortalPublic(c, 'products', true, async (_params, keep) => {
   const settings = await loadSettingsMap(c.env)
-  const showOutOfStockProducts = portalShowsOutOfStock(settings)
-  const [catalog, promotionEdgeSeconds] = await Promise.all([
-    buildPortalCatalog(c.env, showOutOfStockProducts, portalShowsPrices(settings), resolvePortalStockRule(settings)),
-    portalPromotionEdgeSeconds(c.env),
-  ])
-  return { value: catalog, ttl: cappedTtl(portalCatalogTtl(showOutOfStockProducts), promotionEdgeSeconds) }
+  return buildPortalCatalog(c.env, portalShowsOutOfStock(settings), portalShowsPrices(settings), resolvePortalStockRule(settings), keep)
 }, async (body, versions) => ({ ...body, items: await withLivePortalStock(c, body.items, versions) })))
 
 // GET /ai/status -- whether the portal's AI shopping assistant is turned
@@ -3094,7 +3149,7 @@ export function buildPortalProductFilters(query: Record<string, string>, allowSt
 // cachedJsonResponse's own docstring says the Cache API suits and KV does not.
 // `query` is canonicalPortalQuery's output -- the object the cache key was
 // built from -- never the raw request.
-async function runPortalProductSearch(env: Env, query: Record<string, string>): Promise<PortalBodyResult> {
+async function runPortalProductSearch(env: Env, query: Record<string, string>, keep: PortalKeep): Promise<PortalBodyResult> {
   const db = getDb(env)
   const page = Math.max(1, Number.parseInt(query.page || '1', 10) || 1)
   // Default page size is 50 across the app (Part 151's decision, extended
@@ -3146,7 +3201,8 @@ async function runPortalProductSearch(env: Env, query: Record<string, string>): 
   // rule set can match (singleRuleAppliesSql answers '0' for any other), so
   // nothing internal is reachable through it; supplier-style admin facets
   // still never reach the portal (standing surface rule).
-  const searchRules = await loadActivePromotionRules(db)
+  const [searchRules, promotionEdgeSeconds] = await Promise.all([loadActivePromotionRules(db), portalPromotionEdgeSeconds(env)])
+  const ttl = cappedTtl(portalSearchDependsOnStock(query, showOutOfStockProducts, allowStockStateFilter) ? PORTAL_STOCK_TTL_SECONDS : PORTAL_BODY_TTL_SECONDS, promotionEdgeSeconds), startedAt = Date.now()
   const searchPromotedRankSql = `CASE WHEN ${productPromotedSql(searchRules, params)} THEN 1 ELSE 0 END`
   const promoFacet = String(query.promo || '').trim().toLowerCase()
   const promoClause = promoFacet === 'promoted'
@@ -3238,7 +3294,7 @@ async function runPortalProductSearch(env: Env, query: Record<string, string>): 
       GROUP BY value
       ORDER BY value ASC`
   const railInPage = Boolean(candidateRead?.cteSql && candidateRead.cteSql === initialsCandidates?.cteSql && Object.entries(initialsParams).every(([key, value]) => Object.is(params[key], value)))
-  const paginate = (withRail: boolean) => paginateProductFamilies<Record<string, unknown>>({
+  const listOptions: FamilyPaginationOptions = {
     db,
     selectColumns: selectColumnsSql,
     joinSql,
@@ -3265,10 +3321,18 @@ async function runPortalProductSearch(env: Env, query: Record<string, string>): 
     promotedRankSql: searchPromotedRankSql,
     familySortValueSql: browseOrder.groupSortSql ?? undefined,
     familyNumericSortSql: browseOrder.numericSortSql ?? undefined,
-    ...(withRail ? { railSql: railSelectSql } : {}),
+  }
+  const paginate = (withRail: boolean) => paginateProductFamilies<Record<string, unknown>>({ ...listOptions, ...(withRail ? { railSql: railSelectSql } : {}) })
+  // Typed text and one product by id are read by their statements.
+  const typed = Boolean(filters.searchWhereClause)
+  const ordered = typed || productIdClause ? null : await orderedPortalList(env, keep, query, ttl, listOptions)
+  // The letters stand above the whole list: under a letter, a promotion or one product they are those of the list without it, usually kept already.
+  const { initial: _initial, promo: _promo, productId: _productId, ...wholeQuery } = query
+  const whole = typed || !postFilterClauses.length ? ordered : await orderedPortalList(env, keep, wholeQuery, ttl, {
+    ...listOptions, joinSql: initialsJoins.join('\n'), whereSql: `WHERE ${initialsWhere.join(' AND ')}`, params: initialsParams, promotedRankSql: `CASE WHEN ${productPromotedSql(searchRules, initialsParams)} THEN 1 ELSE 0 END`,
   })
   // A rail that cannot be answered inside the page statement never fails the page: the statement runs again without it and the rail is read on its own below.
-  const paged = railInPage ? await paginate(true).catch(() => paginate(false)) : await paginate(false)
+  const paged = ordered ? await portalListPage(listOptions, ordered.list) : railInPage ? await paginate(true).catch(() => paginate(false)) : await paginate(false)
   let items = paged.items
   let total = paged.total
 
@@ -3349,7 +3413,7 @@ async function runPortalProductSearch(env: Env, query: Record<string, string>): 
   // Fan the two independent D1 round trips out together, same shape as
   // buildPortalCatalog's rail above.
   // The rail came back with the page rows, or the page is empty under the very same WHERE the rail uses (no letter, promo or product filter), so no product can be under any letter.
-  const railFromPage = paged.rail ?? (railInPage && paged.total === 0 && !postFilterClauses.length && where.join(' AND ') === initialsWhere.join(' AND ') && joinSql === initialsJoins.join('\n') ? [] : undefined)
+  const railFromPage = whole?.list.letters ?? paged.rail ?? (railInPage && paged.total === 0 && !postFilterClauses.length && where.join(' AND ') === initialsWhere.join(' AND ') && joinSql === initialsJoins.join('\n') ? [] : undefined)
   // Counts name GROUPS, not rows -- a group renders as ONE card on the
   // storefront, so counting rows would promise more products under a letter
   // than the grid can possibly show. Matches buildPortalCatalog's rail above
@@ -3358,7 +3422,7 @@ async function runPortalProductSearch(env: Env, query: Record<string, string>): 
   // rejected initials query must not turn a real search-results page into a
   // whole-request 500. Settle it independently and fall back to an empty
   // rail.
-  const [itemsWithoutStock, initials, promotionEdgeSeconds] = await Promise.all([
+  const [itemsWithoutStock, initials] = await Promise.all([
     withoutPortalStockFields((items || []) as Array<Record<string, unknown>>, showPrices),
     // See buildPortalCatalog's rail above for why this is wrapped in
     // Promise.resolve() before .catch().
@@ -3366,11 +3430,9 @@ async function runPortalProductSearch(env: Env, query: Record<string, string>): 
       ${initialsCandidates?.cteSql ? `WITH ${initialsCandidates.cteSql}` : ''}
       ${railSelectSql}
     `).all<{ value: string; count: number }>(initialsParams)).catch(() => [] as { value: string; count: number }[]),
-    portalPromotionEdgeSeconds(env),
   ])
 
-  const stockDependent = portalSearchDependsOnStock(query, showOutOfStockProducts, allowStockStateFilter)
-  return { ttl: cappedTtl(stockDependent ? PORTAL_STOCK_TTL_SECONDS : PORTAL_BODY_TTL_SECONDS, promotionEdgeSeconds), value: {
+  return { ttl: bodyTtl(startedAt, ttl, ordered, whole), value: {
     items: itemsWithoutStock,
     total,
     page,
@@ -3389,7 +3451,7 @@ async function runPortalProductSearch(env: Env, query: Record<string, string>): 
 }
 
 app.get('/catalog/products/search', (c) => servePortalPublic(c, 'search', true,
-  (params) => runPortalProductSearch(c.env, params),
+  (params, keep) => runPortalProductSearch(c.env, params, keep),
   async (body, versions) => ({ ...body, items: await withLivePortalStock(c, body.items, versions) })))
 
 export default app

@@ -389,7 +389,7 @@ export default function CatalogPreviewSurface({
                 the tab strip. The name wraps to two lines on a phone, and its column keeps room for two lines (Khmer height) from the first
                 paint, so the tabs under it do not move when the name arrives. */}
             <header className="portal-header-shell">
-              <div className="flex items-center gap-2 px-1 py-2 sm:py-3">
+              <div className="flex items-center gap-2 px-1 py-2 max-[359px]:px-0 sm:py-3">
                 <div className="flex min-h-[3.25rem] min-w-0 flex-1 flex-col justify-center sm:block sm:min-h-0">
                   {!publicView ? (
                     <div className="mb-1 inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-amber-700 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
@@ -402,7 +402,7 @@ export default function CatalogPreviewSurface({
                     </div>
                   ) : null}
                   <h1
-                    className="notranslate line-clamp-2 break-normal text-base font-semibold leading-tight tracking-tight [overflow-wrap:normal] [word-break:normal] text-[#23201b] sm:truncate sm:text-2xl dark:text-neutral-100"
+                    className="notranslate line-clamp-2 break-normal text-base max-[359px]:text-[14px] font-semibold leading-tight tracking-tight [overflow-wrap:normal] [word-break:normal] text-[#23201b] sm:truncate sm:text-2xl dark:text-neutral-100"
                     style={{ fontFamily: "'Georgia', 'Times New Roman', serif" }}
                     translate="no"
                   >

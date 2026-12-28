@@ -226,8 +226,11 @@ async function saveSettingsOnce(updates: SettingsPayload, options: SettingsOptio
     // only get the same self-heal when `attemptedKeysAreSafeToAutoRetry`
     // confirms none of the touched keys actually diverged from what the
     // caller's baseline expected -- see that function's comment above.
+    // A caller that names its baseline gets that check for every size: one
+    // setting can hold a whole list (the website's FAQ).
+    const needsUnchanged = attemptedKeys.length > 2 || !!options.baselineSettings
     const canAutoRetry = attemptedKeys.length > 0 && (
-      attemptedKeys.length <= 2
+      !needsUnchanged
       || attemptedKeysAreSafeToAutoRetry(attemptedKeys, error.currentSettings, options.baselineSettings)
     )
     if (isWriteConflictError(error) && error.actualUpdatedAt && canAutoRetry) {
@@ -245,7 +248,7 @@ async function saveSettingsOnce(updates: SettingsPayload, options: SettingsOptio
           // Re-check safety against the NEW conflict's currentSettings before
           // looping again -- a key that was safe against the first conflict
           // could still have been changed again by the time this retry lands.
-          if (attemptedKeys.length > 2 && !attemptedKeysAreSafeToAutoRetry(attemptedKeys, error.currentSettings, options.baselineSettings)) break
+          if (needsUnchanged && !attemptedKeysAreSafeToAutoRetry(attemptedKeys, error.currentSettings, options.baselineSettings)) break
           nextExpectedUpdatedAt = error.actualUpdatedAt
         }
       }
