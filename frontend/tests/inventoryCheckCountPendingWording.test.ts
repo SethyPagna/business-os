@@ -25,7 +25,7 @@ assert.match(en[KEY], /^Set is blocked .*waiting for approval.*Approve or reject
 assert.ok(!('inventory_check_error_count_pending' in en) && !('inventory_check_error_count_pending' in km), 'the dead duplicate key stays retired')
 
 // Each surface maps the code (a source pin: these components are not mounted in a unit test).
-assert.match(read('../src/components/inventory/ManageBatchesModal.tsx'), /<FastStockInModal[\s\S]*?lockMode="set"/, 'Manage received dates sets a quantity in the stock window, which says it')
+assert.match(read('../src/components/inventory/ManageBatchesModal.tsx'), /code === 'inventory_check_count_pending' \? tr\('inventoryCheckCountPending'/, 'Manage received dates')
 assert.match(read('../src/components/products/StockChangeSection.tsx'), /stockFailureText\(\{ code: row\.failure\.code, message: row\.failure\.message \}/, 'the stock sessions show the translated failure of a row')
 assert.match(read('../src/components/inventory/inventoryCheckRefusals.ts'), /inventory_check_count_pending: \{ key: 'inventoryCheckCountPending'/, 'Inventory')
 console.log('PASS inventoryCheckCountPendingWording')

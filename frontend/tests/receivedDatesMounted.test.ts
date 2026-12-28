@@ -1,6 +1,7 @@
 // Manage Received Dates over several branches (owner, 27 Dec 2026): each date once with the branches' figures, the latest
-// three with stock in view, the dates without stock behind one row, Set in the stock window at one named branch, and the
-// same window against a server from before (branch by branch).
+// three with stock in view, the dates without stock behind one row, one quantity per save for one named branch, and the
+// same window against a server from before (branch by branch). A lower quantity asks Operation and Note right under it, a
+// higher one the Note (owner, A263).
 //
 // Run: node tests/receivedDatesMounted.test.ts
 import assert from 'node:assert/strict'
@@ -15,46 +16,56 @@ const dates = [date(1, 1, [1, 0]), date(2, 2, [0, 0]), date(3, 3, [3, 5]), date(
 
 const calls: unknown[][] = []
 let oldServer = false
+let detailsSaved = 0
+let refuse: (() => Error) | null = null
 const doubles = {
   'api/batchesTransport.ts': {
     getProductBatches: async (_product: number, branchId: string) => {
       calls.push(['one', String(branchId)])
-      return { batches: dates.map(({ branches, ...lot }) => ({ ...lot, quantity: branches[Number(branchId) - 1].quantity })) }
+      return { batches: dates.map(({ branches, ...lot }) => ({ ...lot, updated_at: `u${detailsSaved}`, quantity: branches[Number(branchId) - 1].quantity })) }
     },
     getProductBatchesForBranches: async (_product: number, ids: number[]) => {
       calls.push(['many', ids.join(',')])
       if (oldServer) throw Object.assign(new Error('productId and branchId are required'), { status: 400 })
-      return { batches: dates }
+      return { batches: dates.map((lot) => ({ ...lot, updated_at: `u${detailsSaved}` })) }
     },
-    updateBatch: async () => ({ success: true }),
+    // As the server does it: an edit made on an older reading of the date is refused.
+    updateBatch: async (id: number, patch: { expectedUpdatedAt?: string }) => {
+      if (patch.expectedUpdatedAt !== `u${detailsSaved}`) throw Object.assign(new Error('Changed since'), { code: 'write_conflict', status: 409 })
+      detailsSaved += 1; calls.push(['details', id]); return { success: true }
+    },
+    updateBatchBranchQuantity: async (id: number, branchId: string, quantity: number, expected: number, words: Record<string, unknown>) => {
+      calls.push(['set', id, branchId, quantity, expected, words])
+      if (refuse) { const error = refuse(); refuse = null; throw error }
+      return { success: true }
+    },
   },
-  // The stock window a quantity is set in: which date, at which branch, with what on hand there.
-  'components/inventory/FastStockInModal.tsx': { default: (props: Record<string, any>) => {
-    const [row] = props.initialProduct.branch_stock
-    const entry = [props.initialBatchId, props.defaultBranchId, props.branchOptions.map((option: { label: string }) => option.label).join(), row.quantity]
-    if (props.lockMode === 'set' && String(row.branch_id) === props.defaultBranchId && !opened.some((other) => String(other) === String(entry))) opened.push(entry)
-    return null
-  } },
 }
-const opened: unknown[][] = []
-const harness = await createHarness({ observe: ['components/inventory/FastStockInModal.tsx'] })
+const harness = await createHarness()
 const tr = (_key: string, fallback = '') => fallback
 const mount = (): Promise<MountedSurface> => {
-  calls.length = opened.length = 0
+  calls.length = 0
   return harness.mount({
     component: 'components/inventory/ManageBatchesModal.tsx',
     props: {
-      product: { id: 7, name: 'Synthetic serum', unit: 'pcs', branch_stock: [{ branch_id: 1, quantity: 20 }, { branch_id: 2, quantity: 30 }] }, branchSelectOptions: [{ value: '1', label: 'LC Store' }, { value: '2', label: 'Warehouse' }], defaultBranchId: '1',
+      product: { id: 7, name: 'Synthetic serum', unit: 'pcs' }, branchSelectOptions: [{ value: '1', label: 'LC Store' }, { value: '2', label: 'Warehouse' }], defaultBranchId: '1',
       canEditBatches: true, notify() {}, onClose() {}, onChanged() {}, t: (key: string) => key, tr,
     },
     app: { t: (key: string) => key, user: { id: 1, role_code: 'admin', role_permissions: { all: true } }, notify() {} },
     doubles,
   })
 }
-const set = async (surface: MountedSurface, id: number) => {
-  await surface.click(surface.button('Set Set stock', surface.find((node) => node.getAttribute('data-received-date') === String(id), `date ${id}`)))
-  await surface.settle()
+const valueOf = (node: unknown) => String((node as { value: unknown }).value)
+const setCalls = () => calls.filter((entry) => entry[0] === 'set')
+const quantity = (surface: MountedSurface) => surface.find((node) => node.tagName === 'INPUT' && node.getAttribute('type') === 'number', 'quantity')
+const asks = (surface: MountedSurface) => surface.findAll((node) => node.getAttribute('data-stock-kind-note') !== null).map((node) => node.getAttribute('data-stock-kind-note')).join()
+const noteBox = (surface: MountedSurface) => surface.find((node) => node.getAttribute('placeholder') === 'What happened?', 'the note')
+const choose = async (surface: MountedSurface, kind: string) => {
+  await surface.call(surface.find((node) => node.tagName === 'INPUT' && node.getAttribute('type') === 'radio' && valueOf(node) === kind, kind), 'onChange', [{}])
 }
+const pressSave = (surface: MountedSurface) => surface.click(surface.button(/^save$|^Save$/))
+const confirm = async (surface: MountedSurface) => { await surface.click(surface.button(/^Save$/)); await surface.settle() }
+const card = (surface: MountedSurface, id: number) => surface.find((node) => node.getAttribute('data-received-date') === String(id), `date ${id}`)
 const shown = (surface: MountedSurface) => surface.findAll((node) => node.getAttribute('data-received-date') !== null).map((node) => Number(node.getAttribute('data-received-date')))
 const fold = (surface: MountedSurface, name: string) => surface.find((node) => node.getAttribute(name) !== null, name)
 
@@ -78,29 +89,76 @@ try {
   oldServer = false
 
   const surface = await mount()
+  await surface.click(surface.button(/^edit$/, card(surface, 5)))
   // Review of 28 Dec: the default branch was offered although date 5 is held only in Warehouse, so a counted figure added new stock there.
-  await set(surface, 5)
-  assert.deepEqual(opened, [[5, '2', 'Warehouse', 30]], 'date 5 is held only in Warehouse: the stock window opens there, with that branch\'s stock')
+  assert.equal(valueOf(quantity(surface)), '4', 'date 5 is held only in Warehouse, so the box opens for Warehouse with its 4')
+  assert.equal(asks(surface), '', 'nothing is asked while the quantity is what it was')
+  await surface.type(quantity(surface), '3')
+  assert.equal(asks(surface), 'kind-note', 'lower: Operation and Note open under it')
+  await pressSave(surface)
+  assert.ok(surface.text().includes('Choose Count, Broken or Lost.') && surface.text().includes('Write a note.'), 'Save says what is missing, at the fields')
+  assert.deepEqual(calls.filter((entry) => entry[0] !== 'many'), [], 'nothing went out and no question was asked')
+  await choose(surface, 'lost')
+  await surface.type(noteBox(surface), 'One missing')
+  await pressSave(surface)
+  await confirm(surface)
+  assert.deepEqual(setCalls(), [['set', 5, '2', 3, 4, { reason: 'One missing', removal_kind: 'lost' }]], 'one quantity, for the branch that holds the date, with its words')
   await surface.unmount()
-  console.log('PASS Set opens at the branch holding the date')
+  console.log('PASS a lower quantity asks Operation and Note under it and sets the branch holding the date')
 
-  // Held in several branches: nothing is preselected and no window opens before a branch is picked.
+  // Higher: only the note. An operation chosen on the way there does not go along.
+  const raised = await mount()
+  await raised.click(raised.button(/^edit$/, card(raised, 4)))
+  await raised.type(quantity(raised), '1')
+  await choose(raised, 'broken')
+  await raised.type(quantity(raised), '12')
+  assert.equal(asks(raised), 'note')
+  await raised.type(noteBox(raised), 'Found behind the shelf')
+  await pressSave(raised)
+  await confirm(raised)
+  assert.deepEqual(setCalls(), [['set', 4, '1', 12, 2, { reason: 'Found behind the shelf' }]])
+  await raised.unmount()
+  console.log('PASS a higher quantity asks only the Note')
+
+  // The server knows a newer figure and asks more than the page: everything typed stays, the field opens, and the next Save goes through.
+  const refused = await mount()
+  await refused.click(refused.button(/^edit$/, card(refused, 4)))
+  await refused.type(quantity(refused), '3')
+  await refused.type(noteBox(refused), 'Counted again')
+  refuse = () => Object.assign(new Error('Choose Count, Broken or Lost.'), { code: 'stock_kind_required', status: 400 })
+  await pressSave(refused)
+  await confirm(refused)
+  assert.equal(asks(refused), 'kind-note', 'the server asked for the Operation')
+  assert.deepEqual([valueOf(quantity(refused)), valueOf(noteBox(refused))], ['3', 'Counted again'], 'what was typed stays')
+  await choose(refused, 'count')
+  await pressSave(refused)
+  await confirm(refused)
+  assert.deepEqual(setCalls().at(-1), ['set', 4, '1', 3, 2, { reason: 'Counted again', removal_kind: 'count' }], 'the second Save is not refused as a change by somebody else')
+  assert.equal(asks(refused), '', 'saved: the row is closed')
+  await refused.unmount()
+  console.log('PASS a refused save keeps everything typed and opens the missing field')
+
+  // Held in several branches: nothing is preselected, the box stays shut, and saving sends no quantity.
   const several = await mount()
-  await set(several, 3)
-  assert.deepEqual(opened, [], 'no branch picked, no window')
-  const choices = () => several.findAll((node) => node.tagName === 'BUTTON' && /^(LC Store|Warehouse) \d+$/.test(node.textContent))
-  await several.waitFor(() => choices().length === 2, 'the branches')
-  assert.deepEqual(choices().map((node) => node.textContent), ['LC Store 3', 'Warehouse 5'], 'each with what it holds of this date')
-  await several.click(choices()[1], { until: () => opened.length > 0 })
-  assert.deepEqual(opened, [[3, '2', 'Warehouse', 30]])
+  await several.click(several.button(/^edit$/, card(several, 3)))
+  const shut = quantity(several)
+  assert.equal(shut.getAttribute('disabled') !== null || (shut as unknown as { disabled?: boolean }).disabled === true, true, 'the box waits for a branch')
+  assert.equal(valueOf(shut), '')
+  await pressSave(several)
+  await confirm(several)
+  assert.deepEqual(setCalls(), [], 'no branch chosen, no quantity sent')
   await several.unmount()
   console.log('PASS a date held in several branches asks which')
 
   // Held nowhere: the default branch.
   const none = await mount()
   await none.click(fold(none, 'data-received-empty'))
-  await set(none, 2)
-  assert.deepEqual(opened, [[2, '1', 'LC Store', 20]])
+  await none.click(none.button(/^edit$/, card(none, 2)))
+  await none.type(quantity(none), '1')
+  await none.type(noteBox(none), 'Found one')
+  await pressSave(none)
+  await confirm(none)
+  assert.deepEqual(setCalls(), [['set', 2, '1', 1, 0, { reason: 'Found one' }]])
   await none.unmount()
   console.log('PASS a date held nowhere starts at the default branch')
 
@@ -111,8 +169,15 @@ try {
   assert.deepEqual(calls.at(-1), ['one', '2'], 'one branch is read the way every server answers it')
   assert.deepEqual(shown(chosen), [5, 3], 'only the dates holding stock there')
   assert.ok(!chosen.text().includes('LC Store 3'), 'one branch needs no split')
-  await set(chosen, 3)
-  assert.deepEqual(opened, [[3, '2', 'Warehouse', 30]], 'the branch chosen in the filter, also for a date held in both')
+  await chosen.click(chosen.button(/^edit$/, card(chosen, 5)))
+  assert.equal(chosen.findAll((node) => node.getAttribute('data-quantity-branch') !== null).map((node) => node.textContent).join(), 'Warehouse', 'the quantity names its branch')
+  calls.length = 0
+  await chosen.type(quantity(chosen), '1')
+  await choose(chosen, 'broken')
+  await chosen.type(noteBox(chosen), 'Three cracked')
+  await pressSave(chosen)
+  await confirm(chosen)
+  assert.deepEqual(setCalls(), [['set', 5, '2', 1, 4, { reason: 'Three cracked', removal_kind: 'broken' }]], 'the branch chosen in the filter')
   await chosen.unmount()
   console.log('PASS one chosen branch')
 } finally {

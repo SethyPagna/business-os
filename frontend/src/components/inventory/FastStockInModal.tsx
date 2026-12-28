@@ -144,8 +144,6 @@ interface FastStockInModalProps {
   exchangeRate?: number
   /** Product detail / Branches row: the product already in the entry row. */
   initialProduct?: ProductCandidate | null
-  /** Manage Received Dates: the received date of that product to start on. */
-  initialBatchId?: number | null
   /** Products select mode: the selected products queued as Items. */
   initialLines?: StockSessionInitialLine[]
   /** Products page: uploads the new product's images and returns the payload to hold. */
@@ -200,7 +198,7 @@ const priceText = (value: unknown): string => (value == null || String(value).tr
 
 export default function FastStockInModal({
   branchOptions, receivingBranchOptions = branchOptions, defaultBranchId, tr, notify, onClose, onDone, onMinimize, initialHeader, initialMode, lockMode,
-  exchangeRate: exchangeRateOverride, initialProduct, initialBatchId, initialLines, onPrepareProduct, brandOptions, canCreateProducts, legacyDraft,
+  exchangeRate: exchangeRateOverride, initialProduct, initialLines, onPrepareProduct, brandOptions, canCreateProducts, legacyDraft,
 }: FastStockInModalProps) {
   useVisualViewportInset()
   const app = useApp() as { user: any; exchangeRate: number; usdSymbol: string; khrSymbol: string }
@@ -281,9 +279,8 @@ export default function FastStockInModal({
       rewrite = true
     }
     if (initialProduct) {
-      const entry = { ...entryFor(initialProduct, opened.mode), ...(initialBatchId ? { batchChoice: initialBatchId } : {}) }
-      opened = { ...opened, ...entry }
-      if (!stored) pristine = { ...pristine, ...entry }
+      opened = { ...opened, ...entryFor(initialProduct, opened.mode) }
+      if (!stored) pristine = { ...pristine, ...entryFor(initialProduct, opened.mode) }
     }
     const submissions = restoreReceivingSubmissions(storedRaw, opened.lines)
     overlayReceivingProductAttempts(user?.id, submissions, opened.lines)
