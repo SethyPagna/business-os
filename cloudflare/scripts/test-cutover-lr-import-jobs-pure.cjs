@@ -452,7 +452,15 @@ async function main() {
         // every bound parameter the oracle had; every other statement is still byte-identical.
         const S5_REWRITTEN = /INSERT INTO inventory_movements|received_cost_usd = /
         const now = withoutProductAdmission(fresh.writes).map((batch) => batch.filter((text) => !isLandingGuard(text)))
-        const then = withoutProductAdmission(old.writes)
+        // 6.0.4423: a row that does not raise the stored prices (12 and 0) binds none; the oracle wrote the stored ones once more.
+        const withoutStoredPrices = (text) => {
+          const statement = JSON.parse(text)
+          if (!/ELSE MAX\(COALESCE\(selling_price_usd, 0\), \?2\) END/.test(statement.sql)) return text
+          assert.deepEqual(statement.params.slice(1, 3), [12, 0], `${type}: the oracle bound the stored prices`)
+          statement.params.splice(1, 2, null, null)
+          return JSON.stringify(statement)
+        }
+        const then = withoutProductAdmission(old.writes).map((batch) => batch.map(withoutStoredPrices))
         assert.equal(now.length, then.length, `${type}: same batches`)
         now.forEach((batch, b) => {
           assert.equal(batch.length, then[b].length, `${type}: batch ${b} has the same statements`)
