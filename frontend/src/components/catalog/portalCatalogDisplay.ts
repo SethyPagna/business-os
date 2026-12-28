@@ -235,10 +235,10 @@ export function productMatchesPortalBranches(product: PortalProduct = {}, branch
 // storefront can never advertise a price POS wouldn't charge. With no
 // rules (older callers, admin preview) it stays the plain per-product
 // discount read it always was.
-export function getPortalPromotionDetails(product: PortalProduct = {}, promotionRules: readonly PromotionRule[] = []): PortalPromotionDetails {
+export function getPortalPromotionDetails(product: PortalProduct = {}, promotionRules: readonly PromotionRule[] = [], exchangeRate: unknown = 0): PortalPromotionDetails {
   if (promotionRules.length) {
     const badge = promotionBadgeForProduct(product, promotionRules)
-    const evaluation = evaluatePromotionPricing(product, 1, promotionRules)
+    const evaluation = evaluatePromotionPricing(product, 1, promotionRules, Number(exchangeRate) || 4100)
     return {
       active: badge.active,
       percentOff: Math.max(0, badge.percent_off || 0),
@@ -270,8 +270,8 @@ export function buildPortalPricePresentation(
   formatPortalPrice: PortalPriceFormatter,
   promotionRules: readonly PromotionRule[] = [],
 ) {
-  const promotion = getPortalPromotionDetails(product, promotionRules)
-  const evaluation = promotionRules.length ? evaluatePromotionPricing(product, 1, promotionRules) : null
+  const promotion = getPortalPromotionDetails(product, promotionRules, config.exchangeRate)
+  const evaluation = promotionRules.length ? evaluatePromotionPricing(product, 1, promotionRules, Number(config.exchangeRate) || 4100) : null
   const discounted = evaluation
     ? { applied_price_usd: evaluation.unit_price_usd, applied_price_khr: evaluation.unit_price_khr }
     : calculatePortalDiscount(product)
@@ -280,8 +280,10 @@ export function buildPortalPricePresentation(
   const priceCut = promotion.active && !promotion.isQuantityHint
   // The dollar price is the till's for one piece; the riel beside it is worked out from it.
   const activeUsd = tillPieceUsd(product, promotionRules, config.exchangeRate)
-  const cut = priceCut || activeUsd < normalizePriceValue(product?.selling_price_usd || 0)
-  const activeKhr = priceCut ? discounted.applied_price_khr : Number(product?.selling_price_khr || 0)
+  const normalUsd = normalizePriceValue(product?.selling_price_usd || 0)
+  // With a dollar price only a lower price is crossed out; the rule reading above may see a riel saving that moved nothing.
+  const cut = normalUsd > 0 ? activeUsd < normalUsd : priceCut
+  const activeKhr = Math.round(priceCut ? discounted.applied_price_khr : Number(product?.selling_price_khr || 0))
   // A product the server sent without any price (the store hides prices; an editor draft can still switch them
   // on) has nothing to show: blank, not "$0.00".
   const priced = product?.selling_price_usd !== undefined || product?.selling_price_khr !== undefined

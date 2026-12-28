@@ -13,11 +13,12 @@ const routes = () => world.calls.map(call => call.route).join(',')
 const confirm = async (surface: Surface, label: string) => { await surface.click(surface.findAll(node => node.tagName === 'BUTTON' && node.textContent === label).at(-1)!) }
 const foreground = async (surface: Surface) => { await act(async () => { document.dispatchEvent(new Event('visibilitychange')) }); await surface.settle() }
 
-// open Tasks: ONE board read, no list, no overlay; reopening: one again
-open('tasks'); let surface = await world.mount()
-assert.equal(routes(), 'branches,tasks', 'a cold open with no branch known: the branch list, then ONE board read')
+// open Tasks: ONE board read and ONE read of the counts listed with it, no list, no overlay; reopening: one of each again
+world.fixedVersion = 'v-open'; open('tasks'); let surface = await world.mount()
+assert.equal(routes(), 'branches,tasks,outside', 'a cold open with no branch known: the branch list, then ONE board read and ONE read of the counts')
 await surface.unmount(); world.reset(); open('tasks'); surface = await world.mount()
-assert.equal(routes(), 'branches,tasks', 'reopening the page: the branch is found again, then ONE board read (the held rows draw at once)')
+assert.equal(routes(), 'branches,tasks,outside', 'reopening the page: the branch is found again, then ONE of each (the held rows draw at once)')
+world.fixedVersion = null
 // Pick up -> the view: 1 pickup, 1 /tasks, 1 /list, 1 /overlay
 world.reset()
 await surface.click(actionIn(surface, taskRowOf(surface, 't1'), 'pickup')!); await confirm(surface, words.inventory_check_task_pickup)
@@ -30,15 +31,15 @@ await surface.type(countInput(surface, 2), '5'); world.reset()
 for (const field of surface.findAll(node => node.getAttribute('data-check-reason') !== null)) if (!(field as unknown as { value: string }).value) await surface.type(field, 'Counted again')
 await surface.click(surface.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit')); await confirm(surface, words.inventory_check_submit)
 assert.deepEqual(routes().split(',').sort(), ['list', 'overlay', 'submissions', 'tasks'], 'Submit in the view: 1 submission, the reload, 1 board read')
-// Back: one board read
+// Back: one board read and the counts
 world.reset(); await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === words.back, 'Back'))
-assert.equal(routes(), 'tasks', 'Back: ONE board read')
+assert.equal(routes(), 'tasks,outside', 'Back: ONE board read and ONE read of the counts')
 // A Submit that finishes the task reads the board ONCE: the board it returns to reads itself (it used to be read here as well)
 await openTask(surface, 't1')
 await surface.type(countInput(surface, 4), '5'); world.reset()
 for (const field of surface.findAll(node => node.getAttribute('data-check-reason') !== null)) if (!(field as unknown as { value: string }).value) await surface.type(field, 'Counted again')
 await surface.click(surface.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit')); await confirm(surface, words.inventory_check_submit)
-assert.equal(routes(), 'submissions,tasks', 'a Submit that closes the task: the submission and ONE board read')
+assert.equal(routes(), 'submissions,tasks,outside', 'a Submit that closes the task: the submission, ONE board read and ONE read of the counts')
 assert.equal(taskRowOf(surface, 't1').getAttribute('data-task-status'), 'open', 'a count never closes a task (owner rule of 4 Dec)')
 assert.ok(taskRowOf(surface, 't1').querySelector('[data-task-waiting]'), 'the board shows it waiting for approval')
 assert.equal(taskRowOf(surface, 't1').querySelectorAll('[data-task-waiting]').length + taskRowOf(surface, 't1').querySelectorAll('[data-session-status]').length, 1, 'a waiting task shows ONE state chip: Attention!, not Open beside it')
@@ -47,6 +48,8 @@ const tenMinutes = async () => {
   const clock = installSteppedClock()
   try { await act(async () => { await advanceSourceTimers(10 * 60 * 1000, clock) }); await surface.settle() } finally { clock.restore() }
 }
+// The counts are read again only when the board says something changed: with an unchanged version, ten minutes read the board alone.
+world.fixedVersion = 'v-still'; await foreground(surface)
 world.reset(); await tenMinutes()
 // Owner rule of 4 Dec (D2) replaced "nothing polls": the open board asks again every 30 s, board reads only, nothing else.
 assert.ok(world.count('tasks') >= 18 && world.count('tasks') <= 21, `ten minutes with the board shown: one board read per 30 s, got ${world.count('tasks')}`)
@@ -62,10 +65,11 @@ assert.equal(new Set(routes().split(',')).size, 1, 'and no other request')
   assert.equal(surface.findAll(node => node.getAttribute('data-tasks-pager') !== null).length, 0, 'one page: no pager')
   world.closedPages = 2; await foreground(surface); world.reset()
   await surface.click(surface.find(node => node.getAttribute('data-tasks-next') !== null, 'Next'))
-  assert.equal(world.calls.at(-1)?.params.closedPage, 2, 'Next asks the Worker for closed page 2')
+  assert.equal(world.ofRoute('tasks').at(-1)?.params.closedPage, 2, 'Next asks the Worker for closed page 2')
+  assert.equal(world.ofRoute('outside').at(-1)?.params.page, 2, 'and the same page of the closed counts')
   assert.equal(surface.find(node => node.getAttribute('data-tasks-next') !== null, 'Next').hasAttribute('disabled'), true, 'no page after the last')
   await surface.click(surface.find(node => node.getAttribute('data-tasks-prev') !== null, 'Previous'))
-  assert.equal(world.calls.at(-1)?.params.closedPage, 1, 'Previous goes back to page 1'); world.closedPages = 1; await foreground(surface)
+  assert.equal(world.ofRoute('tasks').at(-1)?.params.closedPage, 1, 'Previous goes back to page 1'); world.closedPages = 1; await foreground(surface)
 }
 // a pickup answered 409 "mine: true" opens the task I already hold: ONE board read (the view reads it when it opens), not two
 world.taskProducts.set('t2', [6, 8]); world.board.push(task('t2', { total: 2, can_pickup: true }))

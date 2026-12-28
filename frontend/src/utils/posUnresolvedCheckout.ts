@@ -1,5 +1,5 @@
 import { isActorSessionQuarantined } from '../api/actorReadScope.ts'
-import { captureOfflineSaleOwner, frozenSaleOwnerStillCurrent, normalizeOfflineSaleOwner, type OfflineSaleOwner } from '../api/offlineQueueOwnership.ts'
+import { authenticatedOrganizationId, captureOfflineSaleOwner, frozenSaleOwnerStillCurrent, normalizeOfflineSaleOwner, type OfflineSaleOwner } from '../api/offlineQueueOwnership.ts'
 import { inspectPosOrdersRecord } from './posOrdersSchema.ts'
 
 // A POS checkout whose request was sent with no confirmed answer yet. A
@@ -13,7 +13,7 @@ const ORDERS_PREFIX = 'businessos_pos_orders_'
 export const UNRESOLVED_CHECKOUT_PREFIX = 'businessos_pos_checkout_unresolved_v1:'
 
 type Order = Record<string, unknown> & { id?: unknown; checkoutRequestId?: unknown; checkoutPayload?: { offline_owner?: unknown } }
-type TillUser = { id?: unknown; organization_id?: unknown } | null | undefined
+type TillUser = { id?: unknown; organization_id?: unknown; organizationId?: unknown } | null | undefined
 
 const recordKey = (owner: OfflineSaleOwner) => UNRESOLVED_CHECKOUT_PREFIX + encodeURIComponent(JSON.stringify([owner.authority, owner.organization_id, owner.actor_id]))
 const pendingId = (order: Order) => (typeof order.checkoutRequestId === 'string' ? order.checkoutRequestId.trim() : '')
@@ -62,9 +62,9 @@ export function keepUnresolvedPosCheckouts(): void {
 export function restoreUnresolvedPosCheckouts(user: TillUser, tillScope: string): void {
   const local = store('local')
   if (!local || !user?.id || isActorSessionQuarantined()) return
-  let owner: OfflineSaleOwner
-  try { owner = captureOfflineSaleOwner() } catch { return }
-  if (owner.actor_id !== Number(user.id) || owner.organization_id !== (user.organization_id ?? null)) return
+  let owner: OfflineSaleOwner, organization: number | null
+  try { owner = captureOfflineSaleOwner(); organization = authenticatedOrganizationId(user) } catch { return }
+  if (owner.actor_id !== Number(user.id) || owner.organization_id !== organization) return
   // A checkout kept before the account had an organisation sits under the key of no organisation (organizationAssignedSince).
   const keys = owner.organization_id === null ? [recordKey(owner)] : [recordKey(owner), recordKey({ ...owner, organization_id: null })]
   for (const key of keys) restoreKeptCheckouts(local, owner, key, tillScope)

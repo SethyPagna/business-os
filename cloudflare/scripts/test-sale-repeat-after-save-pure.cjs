@@ -68,6 +68,39 @@ const CASH = [{ method: 'Cash', amount_usd: 25 }]
     if (second.status >= 300) wrong.push(`${name}: ${second.status} ${second.json?.code}`)
     else pass(`${name}: refused by the product guard after the first copy was saved, answered as saved, saved once`)
   })
+  // The look for the saved answer, after a changed line was refused. The handler looks once itself; the last look comes when its refusal is ready (savedMeanwhile).
+  // When that last one fails the refusal stands as it was; and a look that answers late still counts.
+  const LAST_LOOK = /FROM sale_mutation_receipts WHERE actor_id/, ANY_LOOK = /FROM sale_mutation_receipts\s+WHERE actor_id/
+  const withLook = async (which, before, run) => {
+    const { db } = world.live()
+    const prepare = db.prepare
+    let refused = false, looks = 0
+    const watched = (statement) => new Proxy(statement, { get: (own, name) => {
+      const value = own[name]
+      if (typeof value !== 'function') return value
+      if (name === 'bind') return (...values) => watched(value.apply(own, values))
+      return async (...values) => { if (refused) { looks += 1; await before() } return value.apply(own, values) }
+    } })
+    db.prepare = function (sql) { const statement = prepare.call(this, sql); return which.test(sql) ? watched(statement) : statement }
+    try { return await run(() => { refused = true }) } finally { db.prepare = prepare; assert.ok(looks >= 1, 'control: the look was made') }
+  }
+  await world.run(async () => {
+    const id = await openSale(), k = key()
+    world.exec('SAVEPOINT rehearsal')
+    ok(await shop.replaceLine(id, lineOf(id), { product: SERUM, quantity: 1 }, k), 'control, it can be saved')
+    const { method, url, body } = shop.last
+    world.exec('ROLLBACK TO rehearsal'); world.exec('RELEASE rehearsal')
+    world.fresh()
+    const failing = await withLook(LAST_LOOK, () => { throw new Error('D1_ERROR: Network connection lost.') }, (from) => sendRefused([method, url, body], async () => from()))
+    assert.deepEqual([failing.status, failing.json?.code], [409, 'product_has_stock'], `a look that fails: ${failing.text.slice(0, 200)}`)
+    pass('a look that fails leaves the refusal as it was, never an error 500')
+
+    let first = null
+    const late = await withLook(ANY_LOOK, () => new Promise((done) => setTimeout(done, 150)), (from) => sendRefused([method, url, body], async () => { first = await world.send(method, url, body); from() }))
+    assert.ok(first && first.status < 300, 'control, the first copy is saved')
+    assert.ok(late.status < 300, `a look that answers late: ${late.status} ${late.text.slice(0, 200)}`)
+    pass('a look that answers late still tells the second copy it was saved')
+  })
   world.dispose()
   assert.deepEqual(wrong, [], 'the second copy of a saved request is told it was saved')
   console.log(`${passed} checks passed`)

@@ -137,8 +137,10 @@ for (const [file, single, bulk] of [
 ok(/getDeliveryApi\(\)\.deleteDeliveryContact\(id, expectedUpdatedAt\)/.test(read('src/components/contacts/DeliveryTab.tsx')), 'DeliveryTab.tsx: removeDeliveryContact forwards the row version to the API')
 const products = read('src/components/products/Products.tsx')
 // RET-B F2: the field-only restore lives in productWriteHelpers; Products.tsx wires it.
-ok(/payload\.expectedUpdatedAt = current\.updated_at \|\| undefined\s*\n\s*await deps\.updateProduct\(productId, payload\)/.test(read('src/components/products/helpers/productWriteHelpers.ts')),
-  'undo/redo restore writes over the version it just re-read')
+// C-1 (27 Dec): a restore holds no version of its own. It sends what the action wrote, and the server writes each field
+// only where the product still holds it.
+ok(/seen: Object\.fromEntries\(changed\.map\([\s\S]{0,80}\),\s*\n\s*restore: true,/.test(read('src/components/products/helpers/productWriteHelpers.ts')),
+  'undo/redo restore sends what the action wrote, not a version it just re-read')
 ok(/updateProduct: \(productId, payload\) => runProductWriteMutation\(\(\) => productApi\.updateProduct\(productId, \{ \.\.\.payload, restore_prices: true \}\), 'Restore product'\)/.test(products),
   'and Products.tsx routes that write through the bounded product mutation')
 ok(/const latestById = buildProductIdMap\(await fetchProductsByIds\(idsToDelete\)\)[\s\S]{0,200}productApi\.deleteProduct\(id, reason, latestById\.get\(Number\(id\)\)\?\.updated_at\)/.test(products),

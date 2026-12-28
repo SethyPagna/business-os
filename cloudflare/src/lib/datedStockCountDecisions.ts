@@ -184,6 +184,8 @@ export async function applyDatedStockCountDecisions(
   // ---- Part 2: unresolved rows -- every single one must be accounted
   // for below (resolved, skipped, or errors), never silently dropped.
   for (const row of unresolved) {
+    // An empty count cell asks for nothing: the stock stays as it is.
+    if (row.reason === 'blank_count') { skipped.push({ rowNumber: row.rowNumber }); continue }
     // Rows that failed BEFORE product/branch matching (invalid_date,
     // invalid_count, missing_branch, missing_identifier) have no
     // meaningful decision to make -- there's no product action that

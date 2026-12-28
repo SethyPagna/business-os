@@ -26,6 +26,14 @@ export function posV1Tender(rows: readonly { method: string; usd: string; khr: s
   return { details, paidUsd: sumMoney4(details.map(row => row.amount_usd)), paidKhr: sumMoney4(details.map(row => row.amount_khr)) }
 }
 
+/** The payment rows of a sale already sent, as the till shows them; null when the stored request carries none to read. */
+export function sentPaymentRows(body: Record<string, unknown> | undefined) {
+  if (!Array.isArray(body?.payment_details)) return null
+  const text = (value: unknown) => Number(value) > 0 ? String(value) : ''
+  const rows = (body.payment_details as Record<string, unknown>[]).map((row, index) => ({ id: `sent-${index}`, method: String(row?.method ?? ''), usd: text(row?.amount_usd), khr: text(row?.amount_khr) }))
+  return rows.length ? rows : [{ id: 'sent-0', method: '', usd: '', khr: '' }]
+}
+
 /** New-cart preview only. A saved/frozen checkout never enters this helper. */
 export function posV1BasketTotals(input: {
   lines: readonly { total_usd: number }[]; exchangeRate: number;

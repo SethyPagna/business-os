@@ -1,6 +1,6 @@
 {
  "version": 15,
- "aggregate": "d05c2cdd20a7bd5011b5",
+ "aggregate": "2cac385371e8e86c564c",
  "history": [
   {
    "version": 1,
@@ -60,7 +60,7 @@
   },
   {
    "version": 15,
-   "aggregate": "d05c2cdd20a7bd5011b5"
+   "aggregate": "2cac385371e8e86c564c"
   }
  ],
  "files": {
@@ -392,12 +392,17 @@
     "function capturedDisplayPriceMode": "7b9f0feb2893cf1c2149",
     "function validateCapturedSaleBasket": "e1e261ba525a0dc9becd",
     "function materializeCapturedPricingRow": "c1d91da160c81c206db9",
-    "function pricingSourceGuard": "60c3942e94a783239e64",
+    "function pricingSourceGuard": "57f92804df14f6e8a3b5",
+    "const MAX_PRICING_RULES_BYTES": "e0706e13236eb6af5e0a",
+    "const ruleBytesSql": "0c36916e7a36bf9086e4",
+    "const LIVE_RULE_SQL": "4d612bd4f7f319fc8243",
+    "const LIVE_RULES_SQL": "8cd7c4f3e2e7fcaedb82",
+    "const liveRulesSince": "8396ab8b604845b73c67",
     "function anyOf": "29a22a9c8fa8e2b934d0",
     "function capturedRowsConflict": "a3594cc221ea8e8527f3",
     "const SALE_STOCK_CHANGED_ERROR": "95c597553b956f8294d3",
     "const SALE_STOCK_CHANGED_CODE": "68ff207dec845097ce47",
-    "function classifyPricingSourceConflict": "db13d4f7dedc4a6b796a",
+    "function classifyPricingSourceConflict": "00d0e5ceb50ff9f25774",
     "function pricingRowsStatement": "6f646bcef3c0f3232670",
     "function pricingRowsStatements": "4b66c064bc07fe31af35",
     "function projectPricingRows": "eaed975498ceb335725c",
@@ -496,6 +501,7 @@
     "function refundExcessExpr": "1b2e4ea617102fcab00f",
     "const RESTOCKED_RETURN_LINE": "b9d3e318662568bfe880",
     "const CUSTOMER_REFUND_JOIN": "43b9e26d6ddd7d1e808a",
+    "function returnSaleCancelledSql": "1fec5ec9c966a32c23de",
     "function whereActiveSales": "ea69351691383a32c151",
     "function removalLossWindowApplies": "dd4478a36748ffb9402e",
     "function whereRemovalMovements": "d5f95f917de72977852a",
@@ -687,8 +693,8 @@
     "function getProductSalesRanking": "79c11db645263e7ee17f",
     "function getBusinessSummaryPeriodRows": "ce0975f83f918c98f574",
     "function getBusinessSummaryDayRows": "5b8c3e6ab5eb3342a197",
-    "ExportDeclaration #282": "4d271846e8df55814b4d",
-    "ExportDeclaration #283": "19aef09b15b02b2ac6ec"
+    "ExportDeclaration #283": "4d271846e8df55814b4d",
+    "ExportDeclaration #284": "19aef09b15b02b2ac6ec"
    }
   },
   "src/lib/salesDailyKernel.ts": {

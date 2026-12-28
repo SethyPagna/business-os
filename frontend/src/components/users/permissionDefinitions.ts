@@ -295,7 +295,7 @@ export const PERMISSION_SECTIONS: PermissionSection[] = [
     key: 'inventory',
     tKey: 'perm_section_inventory',
     label: 'Inventory',
-    description: 'Stock levels, adjustments and transfers. Counting is set by Inventory check sessions.',
+    description: 'Stock levels, adjustments and transfers. Counting is set by Inventory counts.',
     permissions: [
       // tier: true -- Inventory's Review Required tier is wired end to
       // end, in the same mixed shape Branches uses: editing the saved
@@ -316,7 +316,7 @@ export const PERMISSION_SECTIONS: PermissionSection[] = [
         reviewTKey: 'perm_inventory_review_desc',
         reviewDescription: 'Under Review, viewing inventory works directly. Editing the saved reasons list goes to the Review/Approval queue for an admin to approve or reject. Stock adjustments, branch transfers, and moving stock between rows all require Full Access.',
       },
-      { key: 'inventory_checks', tKey: 'perm_inventory_checks', label: 'Inventory check sessions', sensitivity: 'normal', lead: true, subRow: true },
+      { key: 'inventory_checks', tKey: 'perm_inventory_checks', label: 'Inventory counts', sensitivity: 'normal', lead: true, subRow: true },
       // Price, cost, units sold and customer counts left the Inventory check list (owner, 1 Nov 2026): no chip offers them, their stored grants stay untouched.
       ...[
         ['price', 'Show selling prices'], ['barcode', 'Show barcodes and SKUs'],
@@ -339,7 +339,7 @@ export const PERMISSION_SECTIONS: PermissionSection[] = [
       {
         key: 'inventory_check_issue', tKey: 'perm_inventory_check_issue', label: 'Issue count tasks', sensitivity: 'normal', extraOf: 'inventory_checks',
         shortTKey: 'perm_short_issue_count_tasks', short: 'Issue tasks',
-        hintTKey: 'perm_hint_issue_count_tasks', hint: 'Chooses which products are counted, closes a task and hands back a pickup. Counting a task is the Tasks switch of the sessions row.',
+        hintTKey: 'perm_hint_issue_count_tasks', hint: 'Chooses which products are counted, closes a task and hands back a pickup. Counting a task is the Tasks switch of the Inventory counts row.',
       },
     ],
   },

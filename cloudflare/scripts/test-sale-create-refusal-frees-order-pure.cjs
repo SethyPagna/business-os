@@ -35,13 +35,16 @@ function load(rel) {
 }
 function loadPage(rel) {
   const mod = { exports: {} }
-  new Function('require', 'module', 'exports', transpile(path.join(root, '..', 'frontend', 'src', rel)))((name) => { throw new Error(`${rel} imports ${name}`) }, mod, mod.exports)
+  new Function('require', 'module', 'exports', transpile(path.join(root, '..', 'frontend', 'src', rel)))((name) => { if (name.startsWith('.')) return loadPage(path.posix.join(path.posix.dirname(rel), name)); throw new Error(`${rel} imports ${name}`) }, mod, mod.exports)
   return mod.exports
 }
 const salesApp = load('routes/sales.ts').default
 const ownership = load('lib/offlineSaleOwnership.ts')
 const { saleRefusalReleaseKind } = loadPage('components/pos/cashShiftRefusalRelease.ts')
 const { saleSubmitRefusalText } = loadPage('api/saleSubmitErrors.ts')
+const { savedSaleIsSent, savedSalePaidOtherwise } = loadPage('components/pos/posOrderTabs.ts')
+const { saleStatusDisplay } = loadPage('utils/saleStatusDisplay.ts')
+const paidOtherwise = (saved, sent) => savedSalePaidOtherwise(saved, sent, { status: (sale) => saleStatusDisplay(sale).status, change: 'Change', usd: (amount) => `$${amount}`, khr: (amount) => `${amount} riel` })
 const packs = Object.fromEntries(['en', 'km'].map((name) => [name, JSON.parse(fs.readFileSync(path.join(root, '..', 'frontend', 'src', 'lang', `${name}.json`), 'utf8'))]))
 const migrations = fs.readdirSync(path.join(root, 'migrations')).filter((name) => name.endsWith('.sql')).sort().map((name) => fs.readFileSync(path.join(root, 'migrations', name), 'utf8'))
 
@@ -181,6 +184,76 @@ async function refusedAndFreed(shopNow, body, expected) {
     await refusedAndFreed(now, order([line({})], { ...paidTen, change_usd: 0, change_khr: 0 }), { status: 400, code: 'invalid_actual_change_total' })
     const right = await now.ring(order([line({})], { ...paidTen, change_usd: 5, change_khr: 0 }))
     assert.equal(right.status, 200, JSON.stringify(right.body))
+  })
+  await check('a refused order keeps its number: changed and sent again it is recorded as it is now, and a second tab that sends it too gets that sale', async () => {
+    const now = shop()
+    user = till(1)
+    const refused = order([line({ batch_id: 12, batch_label: DATE_B, quantity: 6 })])
+    await refusedAndFreed(now, refused, { params: { product: 'Serum', requested: 6, available: 5, received_date: DATE_B } })
+    const changed = order([line({ batch_id: 12, batch_label: DATE_B, quantity: 5 })], { client_request_id: refused.client_request_id })
+    const [first, second] = [await now.ring(changed), await now.ring(order([line({ batch_id: 12, batch_label: DATE_B, quantity: 4 })], { client_request_id: refused.client_request_id }))]
+    assert.deepEqual([first.status, second.status, second.body.duplicate, second.body.id], [200, 200, true, first.body.id], JSON.stringify([first.body, second.body]))
+    assert.deepEqual({ ...now.sql.prepare('SELECT COUNT(*) AS lines, SUM(quantity) AS pieces, (SELECT COUNT(*) FROM sales) AS sales FROM sale_items').get() }, { lines: 1, pieces: 5, sales: 1 })
+    assert.equal(now.sql.prepare('SELECT quantity FROM branch_batch_stock WHERE batch_id=12').get().quantity, 0, 'the stock went once')
+  })
+  await check('an earlier press that lands late: the changed order gets that sale as its answer, and the till sees that it is not the one it sent', async () => {
+    const now = shop()
+    user = till(1)
+    // What the page sends: the product as `id`, and the total it shows.
+    const sent = (items, fields = {}) => { const body = order(items, { client_request_id: 'sale_kept', ...fields }); return { ...body, items: body.items.map((item) => ({ ...item, id: item.product_id })), total_usd: fields.total_usd ?? body.amount_paid_usd } }
+    const early = sent([line({ batch_id: 11, batch_label: DATE_A, quantity: 2 })], { customer_name: 'Buyer A' })
+    assert.equal((await now.ring(early)).status, 409, 'the second press of the order is refused, which opens it again')
+    assert.deepEqual((await now.receipt('sale_kept')).body, { committed: false })
+    seedStockFixture(now.sql, () => now.sql.exec('UPDATE branch_batch_stock SET quantity = 5 WHERE batch_id = 11; UPDATE branch_stock SET quantity = 10 WHERE product_id = 1; UPDATE products SET stock_quantity = 10 WHERE id = 1'))
+    const landed = await now.ring(early)
+    assert.deepEqual([landed.status, landed.body.duplicate], [200, undefined], 'the first press lands')
+    const changed = sent([line({ product_id: 3, quantity: 3 })], { customer_name: 'Buyer B' })
+    const answers = [await now.ring(changed), { body: (await now.receipt('sale_kept')).body.response }]
+    for (const { body } of answers) {
+      assert.deepEqual([body.duplicate, body.sale.customer_name], [true, 'Buyer A'])
+      assert.equal(savedSaleIsSent(body.sale, changed), false, 'another customer and other products')
+      assert.equal(savedSaleIsSent(body.sale, early), true, 'the first press itself is that sale')
+    }
+    const { sale } = answers[0].body
+    for (const [what, other] of Object.entries({
+      customer: { ...early, customer_name: 'Buyer B' }, 'a chosen customer': { ...early, customer_id: 9 }, 'no customer': { ...early, customer_name: null },
+      pieces: { ...early, items: [{ ...early.items[0], quantity: 1 }] }, 'one more product': { ...early, items: [...early.items, changed.items[0]] }, total: { ...early, total_usd: 9.5 },
+    })) assert.equal(savedSaleIsSent(sale, other), false, what)
+  })
+  await check('a repeated order that was not changed is recognised, whatever it holds', async () => {
+    user = till(1)
+    const total =(items, change) => Math.round((items.reduce((sum, item) => sum + item.pricing_quote.total_usd, 0) + change) * 100) / 100
+    const mixed = () => [line({ batch_id: 12, batch_label: DATE_B, quantity: 1 }), line({ product_id: 3, quantity: 1 }), line({ batch_id: 11, batch_label: DATE_A, quantity: 1 }), line({ product_id: 2, unlotted_stock: true, quantity: 0.5 })]
+    const cases = {
+      'one product on two lines, half a piece, no customer': [mixed(), {}, 0],
+      'a chosen customer': [[line({ product_id: 3 })], { customer_id: 9, customer_name: 'Sokha', customer_phone: '012345678' }, 0],
+      'a typed name with a space behind it': [[line({ product_id: 3 })], { customer_name: 'Buyer A ' }, 0],
+      'discount, tax and a delivery fee the customer pays': [[line({ product_id: 3 })], { discount_usd: 0.5, tax_usd: 0.45, is_delivery: 1, delivery_fee_usd: 1.25, delivery_fee_paid_by: 'customer' }, 1.2],
+      'a delivery fee the shop pays': [[line({ product_id: 3 })], { is_delivery: 1, delivery_fee_usd: 1.25, delivery_fee_paid_by: 'store' }, 0],
+      'not paid yet': [[line({ product_id: 2, batch_id: 21, batch_label: 'Batch 1: 05/12/2026' })], { sale_status: 'awaiting_payment', payment_method: '', payment_details: [], amount_paid_usd: 0 }, 0],
+      'a deposit': [[line({ product_id: 3 })], { sale_status: 'awaiting_payment', payment_details: [{ method: 'Cash', amount_usd: 1, amount_khr: 0 }], amount_paid_usd: 1 }, 0],
+      'paid and still to be delivered': [[line({ product_id: 3 })], { sale_status: 'awaiting_delivery', is_delivery: 1, delivery_fee_usd: 0, delivery_fee_paid_by: 'store' }, 0],
+      'riel and dollars, in three rows': [[line({ product_id: 3 })], { payment_details: [{ method: 'Cash', amount_usd: 1, amount_khr: 0 }, { method: 'ABA Bank', amount_usd: 0, amount_khr: 8200 }, { method: 'Cash', amount_usd: 2, amount_khr: 0 }], amount_paid_usd: 3, amount_paid_khr: 8200 }, 0],
+      'too much paid, the change worked out by the page': [[line({ product_id: 3 })], { payment_details: [{ method: 'Cash', amount_usd: 20, amount_khr: 0 }], amount_paid_usd: 20, change_usd: 15, change_khr: 61500 }, 0],
+      'too much paid, the change typed': [[line({ product_id: 3 })], { payment_details: [{ method: 'Cash', amount_usd: 20, amount_khr: 0 }], amount_paid_usd: 20, change_is_actual: true, change_usd: 14, change_khr: 4100 }, 0],
+    }
+    for (const [name, [items, fields, change]] of Object.entries(cases)) {
+      const now = shop()
+      now.sql.exec("INSERT INTO customers(id,name,phone) VALUES(9,'Sokha','012345678')")
+      const body = order(items), paid = total(items, change)
+      const whole = { ...body, payment_details: [{ method: 'ABA Bank', amount_usd: paid, amount_khr: 0 }], amount_paid_usd: paid, ...fields, total_usd: paid, items: body.items.map((item) => ({ ...item, id: item.product_id })) }
+      const first = await now.ring(whole), second = await now.ring(whole)
+      assert.deepEqual([first.status, second.status, second.body.duplicate], [200, 200, true], `${name}: ${JSON.stringify([first.body.error, second.body.error])}`)
+      assert.equal(savedSaleIsSent(second.body.sale, whole), true, `${name}: ${JSON.stringify([second.body.sale.total_usd, paid, second.body.sale.customer_id, second.body.sale.customer_name])}`)
+      const checked = (await now.receipt(whole.client_request_id)).body.response.sale
+      assert.equal(savedSaleIsSent(checked, whole), true, `${name}, by the receipt check`)
+      assert.deepEqual([paidOtherwise(second.body.sale, whole), paidOtherwise(checked, whole)], [null, null], `${name}: the payment is the one that was sent`)
+      // The same order under the same number, paid another way: still one sale, and the till can say what is saved.
+      const card = { ...whole, payment_details: [{ method: 'Wing', amount_usd: paid, amount_khr: 0 }], amount_paid_usd: paid, amount_paid_khr: 0, change_is_actual: false }
+      const answer = await now.ring(card), saved = paidOtherwise(answer.body.sale, card)
+      assert.deepEqual([answer.body.duplicate, savedSaleIsSent(answer.body.sale, card), now.sql.prepare('SELECT COUNT(*) AS n FROM sales').get().n], [true, true, 1], name)
+      assert.ok(saved.sent.includes('Wing') && !saved.saved.includes('Wing'), `${name}: ${JSON.stringify(saved)}`)
+    }
   })
   await check('another account at the till: its receipt check cannot see the sale, so the order is kept for the account that rang it', async () => {
     const now = shop()

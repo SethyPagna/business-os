@@ -40,4 +40,12 @@ for (const [name, fields, rules] of kinds) {
 const long = rule({ rule_type: 'percent_off', percent_off: 10, product_ids: Array.from({ length: 30_000 }, (_, index) => index + 1) })
 assert.equal(buildPortalPricePresentation({ id: 7, selling_price_usd: 1.25 }, {}, formatPortalPrice, long).primaryText, '$1.13')
 
+// A riel threshold read against the saved riel price must not cross out a price that did not move.
+const unmoved = buildPortalPricePresentation({ id: 7, selling_price_usd: 0.3, selling_price_khr: 100_000 }, { exchangeRate: RATE }, formatPortalPrice, rule({ rule_type: 'spend_save', min_spend_khr: 80_000, save_khr: 2000 }))
+assert.equal(unmoved.originalText, '', 'no crossed-out price equal to the price')
+// A product priced only in riel takes a dollar saving at the shop's rate, in whole riel.
+const riel = (fields: Record<string, unknown>) => buildPortalPricePresentation({ id: 7, selling_price_usd: 0, ...fields }, { priceDisplay: 'KHR', exchangeRate: 4000 }, formatPortalPrice, rule({ rule_type: 'fixed_off', save_usd: 1 })).primaryText.replace(/[,៛]/g, '')
+assert.equal(riel({ selling_price_khr: 62_000 }), '58000')
+assert.doesNotMatch(buildPortalPricePresentation({ id: 7, selling_price_usd: 0, selling_price_khr: 12_345 }, { priceDisplay: 'KHR', exchangeRate: 4000 }, formatPortalPrice, rule({ rule_type: 'percent_off', percent_off: 10 })).primaryText, /\./, 'riel has no decimals')
+
 console.log('PASS the public shop prices one piece as the till does (10,000 prices)')

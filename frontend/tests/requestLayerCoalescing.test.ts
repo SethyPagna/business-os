@@ -245,7 +245,7 @@ await test('Dashboard re-activation / sync refresh: summary + analytics = 1 read
   const env: Record<string, unknown> = {
     useCallback: (fn: unknown) => fn, console,
     dashboardScope: 's', dashboardScopeRef: { current: 's' },
-    summaryRequestRef: { current: 0 }, analyticsRequestRef: { current: 0 }, analyticsLoadingRef: { current: false },
+    summaryRequestRef: { current: 0 }, analyticsRequestRef: { current: 0 }, analyticsLoadingRef: { current: false }, refreshedRef: { current: { summary: 0, analytics: 0 } },
     beginTrackedRequest, isTrackedRequestCurrent, invalidateStockAlertPageRequests() {},
     getCurrentDashboardRange: () => ({ startDate: '2026-10-20', endDate: '2026-10-20', granularity: 'day' }),
     getDashboardApi: () => transportModule.exports,

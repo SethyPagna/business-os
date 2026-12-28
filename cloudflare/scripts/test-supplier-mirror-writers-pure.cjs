@@ -372,7 +372,11 @@ function readers(sql) {
   const productsSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'products.ts'), 'utf8').replace(/\r\n/g, '\n')
   const resolvedIdSql = productsSource.match(/const RESOLVED_SUPPLIER_ID_SQL\s*=\s*`([\s\S]*?)`/)[1]
   const supplierKeySql = productsSource.match(/const SUPPLIER_KEY_SQL\s*=\s*`([\s\S]*?)`/)[1].replace('${RESOLVED_SUPPLIER_ID_SQL}', resolvedIdSql)
+  // The lot sums and the lots shown, as productLotScope writes them when no branch is chosen.
+  const allBranches = (name, next) => productsSource.match(new RegExp(name + ': `([\\s\\S]*?)`,\\n\\s*' + next))[1]
+    .replace(/\$\{branchIds \? `[^`]*` : ''\}/, '').replace(/\$\{chosen\('[^']*'\)\}/g, '')
   const detailSuppliersSql = productsSource.match(/const suppliers = await db\.prepare\(`([\s\S]*?)`\)\.all</)[1]
+    .replace('${scope.lotSums}', allBranches('lotSums', 'shownLots')).replace('${scope.shownLots}', allBranches('shownLots', 'params'))
     .split('${SUPPLIER_KEY_SQL}').join(supplierKeySql).split('${RESOLVED_SUPPLIER_ID_SQL}').join(resolvedIdSql)
   const detailSuppliers = (productId) => raw.prepare(detailSuppliersSql).all({ productId })
     .filter((r) => r.supplier_key === `id:${SUPPLIER.id}`).map((r) => ({ key: r.supplier_key, lots: Number(r.lot_count) }))

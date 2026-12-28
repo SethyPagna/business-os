@@ -33,8 +33,8 @@ const migrationsDir = path.join(__dirname, '..', 'migrations')
 // and their pure helpers -- plus the same real deps importEngine needs just
 // to finish loading (mirrors test-import-engine-pure.cjs's real set).
 const REAL = new Set(['schemaObjectProbe', 'loyaltyEligibility',
-  'batchCode', 'importNumbers', 'stockActionResolver', 'stockActionImport',
-  'stockActionCatalog', 'stockActionCommit', 'sqlBinding', 'productDetailRule',
+  'batchCode', 'importNumbers', 'importQuantities', 'stockActionResolver', 'stockActionImport',
+  'stockActionCatalog', 'stockActionCommit', 'sqlBinding', 'productDetailRule', 'stockSheetWritten', 'importRowsWritten', 'importSameFile', 'businessDateWindow',
   // P10-4: applyUnifiedStockAdd calls recomputeCatalogCost after every add
   // receipt so products.cost_price_usd tracks the distinct-cost mean across
   // active lots (owner ruling 2026-09-16). Real here for the same reason
@@ -156,9 +156,11 @@ function makeDb() {
     CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
     CREATE TABLE sales (loyalty_accrual INTEGER DEFAULT 1,id INTEGER PRIMARY KEY AUTOINCREMENT, receipt_number TEXT, client_request_id TEXT UNIQUE,
       cashier_name TEXT, branch_id INTEGER, branch_name TEXT, payment_method TEXT, payment_currency TEXT,
+      exchange_rate REAL DEFAULT 4100, subtotal_khr REAL DEFAULT 0, total_khr REAL DEFAULT 0,
       subtotal_usd REAL, total_usd REAL, amount_paid_usd REAL, sale_status TEXT, notes TEXT, items TEXT,
       creation_snapshot_json TEXT, created_at TEXT, updated_at TEXT);
     CREATE TABLE sale_items (id INTEGER PRIMARY KEY AUTOINCREMENT, sale_id INTEGER, product_id INTEGER,
+      applied_price_khr REAL DEFAULT 0, base_price_khr REAL DEFAULT 0, total_khr REAL DEFAULT 0,
       product_name TEXT, quantity REAL, unit TEXT, applied_price_usd REAL, cost_price_usd REAL, total_usd REAL,
       branch_id INTEGER, price_mode TEXT, base_price_usd REAL, batch_id INTEGER, batch_label TEXT, batch_expiry_date TEXT);
     CREATE TABLE sale_item_batch_allocations (id INTEGER PRIMARY KEY AUTOINCREMENT, sale_item_id INTEGER,
@@ -170,13 +172,16 @@ function makeDb() {
       started_at TEXT, materialize_state_json TEXT, materialize_done INTEGER DEFAULT 0,
       processed_rows INTEGER DEFAULT 0, failed_rows INTEGER DEFAULT 0, warning_count INTEGER DEFAULT 0,
       summary_json TEXT, finished_at TEXT, cancel_requested INTEGER DEFAULT 0, updated_at TEXT,
-      lease_token TEXT, lease_expires_at TEXT, chunk_cursor INTEGER DEFAULT 0, chunk_state_json TEXT);
+      lease_token TEXT, lease_expires_at TEXT, chunk_cursor INTEGER DEFAULT 0, chunk_state_json TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP, created_by_id INTEGER);
     CREATE TABLE import_job_source_rows (job_id TEXT, sequence INTEGER, row_number INTEGER, data_json TEXT);
     CREATE TABLE import_job_rows (job_id TEXT, phase TEXT, row_number INTEGER, group_index INTEGER,
       action TEXT, identifier TEXT, result_json TEXT, PRIMARY KEY(job_id, phase, row_number));
     CREATE TABLE product_cost_entries (id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL,
       cost_usd REAL NOT NULL, cost_khr REAL, source TEXT NOT NULL, user_id INTEGER, user_name TEXT,
       baseline_batch_id INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, username TEXT);
+    CREATE TABLE audit_logs (id INTEGER PRIMARY KEY, action TEXT, details TEXT, created_at TEXT);
   `)
   sqlite.exec(fs.readFileSync(path.join(migrationsDir, '0056_import_stock_action_commits.sql'), 'utf8'))
   sqlite.exec(fs.readFileSync(path.join(migrationsDir, '0057_import_stock_action_guards.sql'), 'utf8'))
@@ -425,7 +430,8 @@ async function test(name, fn) {
     seedProduct(sqlite, { id: 52, name: 'Bounded', barcode: 'B52' })
     const rows = Array.from({ length: STOCK_ACTION_MAX_UNITS + 1 }, (_, index) => ({
       _rowNumber: index + 2, name: 'Bounded', barcode: 'B52', shop: String(index + 1), warehouse: '',
-      date: '08/27/2026', action: 'add', selling_price: '', vip_price: '', cost_price: '4', supplier: 'Bong Long', batch: '',
+      // A day each: two different counts of one day contradict each other and are refused.
+      date: new Date(Date.UTC(2025, 0, 1 + index)).toISOString().slice(0, 10), action: 'add', selling_price: '', vip_price: '', cost_price: '4', supplier: 'Bong Long', batch: '',
     }))
     seedJob(sqlite, 'job-units-bound', rows, { stock_action_mode: 'reconcile' })
     await assert.rejects(

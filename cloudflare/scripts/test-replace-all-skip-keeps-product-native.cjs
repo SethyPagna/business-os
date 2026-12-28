@@ -53,7 +53,7 @@ function makeWorld(patches = []) {
     'lib/db': () => ({ getDb: env => env.DB, ...fence() }),
     'lib/importMaintenanceFence': fence,
     'lib/auth': () => ({ requireAuth }),
-    'lib/audit': () => ({ audit: async (...args) => { audits.push(args) } }),
+    'lib/audit': real => ({ ...real(), audit: async (...args) => { audits.push(args) } }),
     'lib/cache': () => ({ bumpVersion: async () => {} }),
     'durable-objects/broadcastHub': () => ({ broadcast: async () => {} }),
     'lib/imageAudit': () => ({ enqueueImageNormalization: async () => {} }),
@@ -74,7 +74,10 @@ function makeWorld(patches = []) {
     const mod = { exports: {} }
     cache.set(key, mod)
     const stub = stubs[key.replace(/\.ts$/, '')]
-    if (stub) { mod.exports = stub(); return mod.exports }
+    mod.exports = stub ? stub(() => loadReal(file, mod)) : loadReal(file, mod)
+    return mod.exports
+  }
+  function loadReal(file, mod) {
     const text = source(file)
     if (!transpiled.has(text)) {
       transpiled.set(text, ts.transpileModule(text, {

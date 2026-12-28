@@ -29,6 +29,8 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
   bulk_delete_queue_unavailable: 'bulk_delete_queue_unavailable',
   bulk_delete_queue_resume_required: 'bulk_delete_queue_resume_required',
   product_has_stock: 'product_has_stock',
+  product_in_stock_in: 'product_in_stock_in',
+  product_in_open_sale: 'product_in_open_sale',
   // A write that came without a usable request id (lib/stockMutationReceipt.ts): the pack says to reload and try again.
   client_request_id_required: 'client_request_id_required',
   invalid_client_request_id: 'invalid_client_request_id',
@@ -40,6 +42,10 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
   date_window_reversed: 'date_window_reversed',
   // The reason of a dated count or of a merge of duplicate rows, edited in Stock Change (PATCH /inventory/movements/:id/reason).
   movement_reason_locked: 'movement_reason_locked',
+  promotion_rule_limit: 'promotion_rule_limit',
+  promotion_rule_products: 'promotion_rule_products',
+  // Too many requests from one network in a minute, refused before the database is read (lib/edgeLimit.ts).
+  request_rate_limited: 'request_rate_limited',
   repair_integrity_restore_permission_required: 'repair_integrity_restore_permission_required',
   product_status_unsupported: 'product_status_unsupported',
   product_replacement_incomplete: 'product_replacement_incomplete',
@@ -50,6 +56,10 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
   return_refund_khr_unavailable: 'return_refund_khr_unavailable',
   return_reopens_paid_sale_debt: 'return_reopens_paid_sale_debt',
   product_supplier_edit_required: 'product_supplier_edit_required',
+  product_supplier_view_required: 'product_supplier_view_required',
+  // Undo and Redo of a Conflicts decision without the right for it.
+  product_conflicts_access_required: 'product_conflicts_access_required',
+  zero_cost_rights_required: 'zero_cost_rights_required',
   // Return and supplier-return refusals (6.0.926 follow-up). The last three are the Worker's own sentence word for word; idempotency_conflict is shared by every request-id
   // refusal (about fifteen Worker sentences), so its pack text is one operator-language sentence for the whole class, not any one of them.
   idempotency_conflict: 'idempotency_conflict',

@@ -1,4 +1,4 @@
-import { localizeBranchRuleError } from '../../api/branchRuleErrors.ts'
+import { importRowMessageText } from '../imports/importRowText.ts'
 import { Suspense, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { describeJobPolicy } from '../products/import/importTemplateRouter.ts'
 import { parseServerTimestampMs } from '../../utils/formatters.ts'
@@ -44,6 +44,9 @@ const ImportReportModal = lazyRetry(() => import('./ImportReportModal'), 'Backgr
 // ContactImportConflictsModal.tsx's own header comment.
 const ContactImportConflictsModal = lazyRetry(() => import('../contacts/ContactImportConflictsModal'), 'BackgroundImportTracker-ContactImportConflictsModal')
 const ProductImportConflictsModal = lazyRetry(() => import('../products/import/ProductImportConflictsModal'), 'BackgroundImportTracker-ProductImportConflictsModal')
+// A job that waits because products would go to 0: the reason in its row, and the list with the button that applies it.
+const ImportWaiting = lazyRetry(() => import('../imports/ImportWaiting'), 'BackgroundImportTracker-ImportWaiting')
+const STOCK_JOB_TYPES = new Set(['products', 'inventory', 'stock_actions'])
 const CONTACT_JOB_TYPES = new Set(['customers', 'suppliers', 'delivery_contacts'])
 const CONTACT_JOB_TYPE_LABELS: Record<string, string> = {
   customers: 'Customers',
@@ -75,6 +78,8 @@ type ImportJobSummary = {
   // Replace-all only: how many skipped rows kept their matched product (owner
   // ruling 17, 13 Oct). A subset of `skipped`: both count rows.
   skippedKept?: unknown
+  // Rows another import wrote after the step was shown; `skipped` of them are among the skipped ones.
+  leftOutSince?: { count?: number; skipped?: number } | null
   errored?: unknown
   warned?: unknown
   imported?: unknown
@@ -149,7 +154,7 @@ type ProgressLabels = Partial<Record<
   string
 >>
 
-type ResultLabels = Partial<Record<'created' | 'updated' | 'duplicate' | 'skippedKept' | 'imageMatched' | 'imageSkipped' | 'rowIssue' | 'needsReview', string>>
+type ResultLabels = Partial<Record<'created' | 'updated' | 'duplicate' | 'skippedKept' | 'leftOut' | 'imageMatched' | 'imageSkipped' | 'rowIssue' | 'needsReview', string>>
 
 type TrackerAction = {
   jobId: string
@@ -572,9 +577,11 @@ function getJobResultParts(job: ImportJob, labels: ResultLabels = {}): string[] 
   // Skipped rows whose product a replace-all import kept are shown on their own
   // chip, and taken out of the plain "skipped" tally so no row is counted twice.
   const skippedKept = Math.min(Math.max(0, Number(summary?.skippedKept || 0)), Math.max(0, Number(summary?.skipped || 0)))
-  const skippedPlain = Math.max(0, Number(summary?.skipped || 0)) - skippedKept
+  const leftOut = Number(summary?.leftOutSince?.count || 0)
+  const skippedPlain = Math.max(0, Number(summary?.skipped || 0)) - skippedKept - Number(summary?.leftOutSince?.skipped || 0)
   if (skippedPlain > 0) parts.push(`${skippedPlain.toLocaleString()} ${labels.duplicate || 'skipped'}`)
   if (skippedKept > 0) parts.push(`${skippedKept.toLocaleString()} ${labels.skippedKept || 'skipped (kept)'}`)
+  if (leftOut > 0) parts.push(`${leftOut.toLocaleString()} ${labels.leftOut || 'written by another import'}`)
   add('errored', labels.rowIssue || 'row issue')
   // Non-blocking notices (barcode reused by a different product, negative
   // stock reset to 0 -- see classifyProducts in importEngine.ts) that
@@ -789,6 +796,7 @@ export default function BackgroundImportTracker() {
   const [reportJobId, setReportJobId] = useState<string | null>(null)
   const [conflictsJob, setConflictsJob] = useState<{ id: string; entityLabel: string } | null>(null)
   const [productConflictsJobId, setProductConflictsJobId] = useState('')
+  const [waitingJobId, setWaitingJobId] = useState('')
   // Per-session "has this job's conflicts list been opened at least once"
   // set -- see importJobApproveGate.ts's header comment. Deliberately not
   // persisted (readDismissedJobs-style) -- this only needs to survive
@@ -1108,7 +1116,13 @@ export default function BackgroundImportTracker() {
       if (!policy || policy.auto_approve !== true) continue
       if (normalizeJobStatus(job) !== 'awaiting_review') continue
       autoApprovedJobIdsRef.current.add(jobId)
-      approve(job)
+      if (!STOCK_JOB_TYPES.has(String(job?.type || ''))) { approve(job); continue }
+      // Something a person has to say yes to: the file waits, its row says why, and the list opens. Any other file goes on.
+      void import('../imports/ImportWaiting').then(({ importJobNeedsAYes }) => importJobNeedsAYes(jobId)).then((waits) => {
+        if (!waits) { (autoApproveHandlerRef.current ?? approve)(job); return }
+        setExpanded(true)
+        setWaitingJobId(jobId)
+      }).catch(() => { autoApprovedJobIdsRef.current.delete(jobId) }) // not read (no line): asked again at the next look
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobs])
@@ -1161,6 +1175,7 @@ export default function BackgroundImportTracker() {
     updated: t('updated') || 'updated',
     duplicate: t('skipped') || 'skipped',
     skippedKept: t('import_skipped_kept') || 'skipped (kept)',
+    leftOut: t('import_left_out_chip') || 'written by another import',
     imageMatched: t('image_matched') || 'image matched',
     imageSkipped: t('image_skipped') || 'image skipped',
     rowIssue: t('row_issue') || 'row issue',
@@ -1276,6 +1291,18 @@ export default function BackgroundImportTracker() {
       if ((error as { code?: string } | null)?.code === 'product_conflicts_unresolved') {
         setProductConflictsJobId(jobId)
         notify(t('import_resolve_product_conflicts') || 'Some rows need a decision — resolve them to continue.', 'info')
+      } else if (['import_stock_to_zero', 'import_same_file'].includes(String((error as { code?: string } | null)?.code))) {
+        setExpanded(true)
+        setWaitingJobId(jobId)
+      } else if ((error as { code?: string } | null)?.code === 'import_read_again') {
+        notify(t('import_read_again') || getErrorMessage(error), 'info')
+        autoApprovedJobIdsRef.current.delete(jobId) // a file that applies by itself does so after the new reading
+        await loadJobs()
+      } else if ((error as { code?: string } | null)?.code === 'import_sheet_running') {
+        // One stock sheet at a time: this one waits in the list until the person confirms it.
+        const { params = {} } = error as { params?: Record<string, unknown> }
+        notify((t('import_sheet_running') || getErrorMessage(error)).replace('{person}', String(params.person ?? '')).replace('{file}', String(params.file ?? '')).replace('{date}', String(params.date ?? '')), 'info')
+        setExpanded(true)
       } else {
         notify(getErrorMessage(error) || (t('import_apply_failed') || 'Could not approve import'), 'error')
       }
@@ -1536,7 +1563,7 @@ export default function BackgroundImportTracker() {
             const isJobDismissable = DISMISSABLE_STATUSES.has(jobStatus)
             const isJobRemovable = REMOVABLE_STATUSES.has(jobStatus)
             const isAwaitingReview = jobStatus === 'awaiting_review'
-            const lastError = localizeBranchRuleError(String(job.last_error || '').trim(), t)
+            const lastError = importRowMessageText(String(job.last_error || '').trim(), (key, fallback) => { const text = t(key); return text && text !== key ? text : fallback })
             // Active status but either carrying an error, or simply not
             // having checked in for a long time (worker died mid-phase
             // without updating status at all -- see CANCELLABLE/REMOVABLE
@@ -1584,6 +1611,15 @@ export default function BackgroundImportTracker() {
                       <div className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-300">
                         {lastError || (t('import_stalled_no_error') || 'No updates for a while — likely stopped; safe to cancel or remove.')}
                       </div>
+                    ) : null}
+                    {isAwaitingReview && STOCK_JOB_TYPES.has(String(job.type || '')) ? (
+                      <Suspense fallback={null}>
+                        <ImportWaiting
+                          jobId={String(job.id || '')} revision={String(job.updated_at || '')} stockActions={String(job.type || '') === 'stock_actions'} t={t}
+                          open={waitingJobId === String(job.id || '')} onOpen={() => setWaitingJobId(String(job.id || ''))} onClose={() => setWaitingJobId('')}
+                          onApproved={() => { setWaitingJobId(''); notify(t('import_apply_started') || 'Applying in the background.', 'success'); void loadJobs() }}
+                        />
+                      </Suspense>
                     ) : null}
                     {hasFoldableDetails ? (
                       <div className="mt-1">

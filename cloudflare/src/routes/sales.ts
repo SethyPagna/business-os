@@ -9,7 +9,7 @@ import { broadcast } from '../durable-objects/broadcastHub'
 import { getDb } from '../lib/db'
 import { ordinaryBusinessMaintenanceGuard, runOrdinaryBusinessWrite } from '../lib/businessMaintenanceGuard'
 import { hasColumn, tableColumnSet } from '../lib/schemaProbe'
-import { capturedPricingMetadata, capturePricingProduct, capturePricingRule, evaluateCapturedPricingPool, materializeCapturedPricingRow, parseSaleItemPricing, pricingRowsStatements, pricingSourceGuard, classifyPricingSourceConflict, SALE_STOCK_CHANGED_CODE, SALE_STOCK_CHANGED_ERROR, serializeSaleItemPricing, validateCapturedSaleBasket, SaleDiscountRefusedError, SaleItemPricingError, type CapturedPricingPool, type PricingSource } from '../lib/saleItemPricing'
+import { capturedPricingMetadata, capturePricingProduct, capturePricingRule, evaluateCapturedPricingPool, LIVE_RULES_SQL, liveRulesSince, MAX_PRICING_RULES, materializeCapturedPricingRow, parseSaleItemPricing, pricingRowsStatements, pricingSourceGuard, classifyPricingSourceConflict, SALE_STOCK_CHANGED_CODE, SALE_STOCK_CHANGED_ERROR, serializeSaleItemPricing, validateCapturedSaleBasket, SaleDiscountRefusedError, SaleItemPricingError, type CapturedPricingPool, type PricingSource } from '../lib/saleItemPricing'
 import { planHistoricalSaleLine, recordedHistoricalLineTotal, HistoricalSalePricingError } from '../lib/historicalSalePricing'
 import { normalizePromotionRule } from '../lib/promotionRules'
 import { resolveProductMergeLineage, ProductMergeLineageError, findSaleItemsRequiringIdentityReview } from '../lib/productMergeLineage'
@@ -823,7 +823,8 @@ app.post('/', async (c) => {
   const loyaltyEnabledRowRead = readStarted(db.prepare(
     `SELECT value FROM settings WHERE key = 'loyalty_points_enabled'`,
   ).get<{ value: string }>())
-  const pricingRuleRowsRead = readStarted(db.prepare('SELECT * FROM promotion_rules WHERE is_active=1 ORDER BY id LIMIT 101').all<Record<string,unknown>>())
+  const pricingRulesSince = liveRulesSince()
+  const pricingRuleRowsRead = readStarted(db.prepare(LIVE_RULES_SQL).all<Record<string,unknown>>({rules_since:pricingRulesSince}))
   const deliveryContactRead = Boolean(body.is_delivery) && body.delivery_contact_id
     ? readStarted(db.prepare('SELECT id, name, phone, area, address FROM delivery_contacts WHERE id = ?').get<{ id: number; name: string | null; phone: string | null; area: string | null; address: string | null }>([body.delivery_contact_id]))
     : null
@@ -1130,7 +1131,7 @@ app.post('/', async (c) => {
   // Capture complete active-rule membership, not only the displayed winner.
   // Source CAS below rejects concurrent product/rule changes before any write.
   const pricingRuleRows = await pricingRuleRowsRead
-  if (pricingRuleRows.length > 100) return c.json({error:'Too many active promotion rules to capture safely.',code:'sale_item_pricing_limit'},409)
+  if (pricingRuleRows.length > MAX_PRICING_RULES) return c.json({error:'Too many active promotion rules to capture safely.',code:'sale_item_pricing_limit'},409)
   const capturedRules = pricingRuleRows.map(row => normalizePromotionRule(row,1))
   if (capturedRules.some(rule => !rule)) return c.json({error:'Promotion configuration needs review.',code:'sale_item_pricing_invalid'},409)
   const pricingPool: CapturedPricingPool = {
@@ -1158,7 +1159,7 @@ app.post('/', async (c) => {
   const pricingQuantities=Object.fromEntries(normalized.map(item=>[item.client_line_key!,item.quantity]))
   // Every line of a new sale is new: a fixed discount over the price is refused (sale_discount_exceeds_price).
   const exactPricing=evaluateCapturedPricingPool(pricingPool,pricingQuantities,{refuseOversizedFixed:true})
-  const capturedSourceGuard=pricingSourceGuard(products,pricingRuleRows)
+  const capturedSourceGuard=pricingSourceGuard(products,pricingRuleRows,pricingRulesSince)
   for (const item of normalized) {
     const exact=exactPricing.get(item.client_line_key!)!
     const quote=item.pricing_quote
@@ -2034,7 +2035,7 @@ app.post('/', async (c) => {
       }
       if (/malformed JSON/i.test(message)) {
         // The guard compares every column of the product rows, so stock that moved in the window trips it too: say which.
-        const sourceConflict = await classifyPricingSourceConflict(db, products, pricingRuleRows)
+        const sourceConflict = await classifyPricingSourceConflict(db, products, pricingRuleRows, pricingRulesSince)
         if (sourceConflict === 'pricing') return c.json({error:'Pricing changed before the sale was saved. Review the current quote.',code:'sale_pricing_quote_conflict'},409)
         if (sourceConflict === 'stock') return c.json({error:SALE_STOCK_CHANGED_ERROR,code:SALE_STOCK_CHANGED_CODE},409)
       }
@@ -2331,15 +2332,17 @@ app.post('/:id/line-receipt/:kind', async (c) => {
 const savedMeanwhile = (kind: 'add_items' | 'amendment'): MiddlewareHandler<{ Bindings: Env; Variables: { user: SessionUser } }> => async (c, next) => {
   await next()
   if (c.req.method !== 'POST' || ![400, 404, 409].includes(c.res.status)) return
-  const body = await c.req.json<Record<string, unknown>>().catch(() => null)
-  const requestId = normalizeClientRequestId(body?.client_request_id)
-  if (!body || !requestId) return
-  const saved = await getDb(c.env).prepare('SELECT request_digest,response_json FROM sale_mutation_receipts WHERE actor_id=@actor AND mutation_kind=@kind AND request_id=@request')
-    .get<{ request_digest: string; response_json: string }>({ actor: c.get('user').id, kind, request: requestId }).catch(() => null)
-  if (!saved || saved.request_digest !== await saleMutationDigest(saleLineReceiptCanonical(Number(c.req.param('id')), kind, body))) return
-  const answer = c.json(storedMutationResponse(saved.response_json))
-  c.res = undefined // or the refusal's headers would be merged in
-  c.res = answer
+  try {
+    const body = await c.req.json<Record<string, unknown>>()
+    const requestId = normalizeClientRequestId(body?.client_request_id)
+    if (!requestId) return
+    const saved = await getDb(c.env).prepare('SELECT request_digest,response_json FROM sale_mutation_receipts WHERE actor_id=@actor AND mutation_kind=@kind AND request_id=@request')
+      .get<{ request_digest: string; response_json: string }>({ actor: c.get('user').id, kind, request: requestId })
+    if (!saved || saved.request_digest !== await saleMutationDigest(saleLineReceiptCanonical(Number(c.req.param('id')), kind, body))) return
+    const answer = c.json(storedMutationResponse(saved.response_json))
+    c.res = undefined // or the refusal's headers would be merged in
+    c.res = answer
+  } catch { /* the refusal stands: a failed look never turns it into another error */ }
 }
 app.use('/:id/items', savedMeanwhile('add_items'))
 app.use('/:id/amendments', savedMeanwhile('amendment'))
@@ -3766,8 +3769,9 @@ app.post('/:id/items', async (c) => {
       .filter((item) => item.branchId)
       .map((item) => ({ productId: item.productId, branchId: item.branchId as number })),
   )
-  const addRuleRows=await db.prepare('SELECT * FROM promotion_rules WHERE is_active=1 ORDER BY id LIMIT 101').all<Record<string,unknown>>()
-  const addSourceGuard=pricingSourceGuard(products,addRuleRows)
+  const pricingRulesSince=liveRulesSince()
+  const addRuleRows=await db.prepare(LIVE_RULES_SQL).all<Record<string,unknown>>({rules_since:pricingRulesSince})
+  const addSourceGuard=pricingSourceGuard(products,addRuleRows,pricingRulesSince)
   const addedPool:CapturedPricingPool={version:1,pool_key:crypto.randomUUID(),evaluation_time:new Date().toISOString(),exchange_rate:exchangeRate,rules:[],
     lines:requested.map((item,index)=>{
       const raw=rawItems[index] as SaleItemInput, product=productMap.get(item.productId)!
@@ -4114,7 +4118,7 @@ app.post('/:id/items', async (c) => {
     if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
     const message = (error as Error).message || ''
     if (/malformed JSON/i.test(message)) {
-      const sourceConflict = await classifyPricingSourceConflict(db, products, addRuleRows)
+      const sourceConflict = await classifyPricingSourceConflict(db, products, addRuleRows, pricingRulesSince)
       if (sourceConflict === 'pricing') return c.json({error:'Pricing changed before the added items were saved.',code:'sale_pricing_quote_conflict'},409)
       if (sourceConflict === 'stock') return c.json({error:SALE_STOCK_CHANGED_ERROR,code:SALE_STOCK_CHANGED_CODE},409)
     }
@@ -5298,8 +5302,9 @@ app.post('/:id/amendments', async (c) => {
       throw new SaleMoneyContractError('money_precision_pricing_intent_required')
     if (precisionBasket!.lines.some(row=>parseSaleItemPricing(row.pricing_snapshot_json as string)?.line_key===replacement.client_line_key))
       throw new SaleItemPricingError()
-    const replacementRules=await db.prepare('SELECT * FROM promotion_rules WHERE is_active=1 ORDER BY id LIMIT 101').all<Record<string,unknown>>()
-    statements.unshift(pricingSourceGuard([product],replacementRules))
+    const pricingRulesSince=liveRulesSince()
+    const replacementRules=await db.prepare(LIVE_RULES_SQL).all<Record<string,unknown>>({rules_since:pricingRulesSince})
+    statements.unshift(pricingSourceGuard([product],replacementRules,pricingRulesSince))
     const replacementPool:CapturedPricingPool={version:1,pool_key:crypto.randomUUID(),evaluation_time:new Date().toISOString(),exchange_rate:exchangeRate,rules:[],lines:[{
       line_key:replacement.client_line_key,source:replacement.pricing_source!,product:{...capturePricingProduct(product),selling_price_usd:sellingPriceCeilCent(product.selling_price_usd),
         wholesale_price_usd:product.wholesale_price_usd==null?null:sellingPriceCeilCent(Number(product.wholesale_price_usd))},

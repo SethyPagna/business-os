@@ -707,10 +707,10 @@ export function previewZeroQuantityCandidates(thresholdDays?: number): Promise<u
   return apiFetch('GET', `/api/products/zero-quantity-candidates${query}`)
 }
 
-export function deleteZeroQuantityProducts(ids: Array<string | number>): Promise<unknown> {
+export function deleteZeroQuantityProducts(ids: Array<string | number>, thresholdDays?: number): Promise<unknown> {
   return route(
     'products:zeroQuantityDelete',
-    () => apiFetch('POST', '/api/products/zero-quantity-delete', { ids }),
+    () => apiFetch('POST', '/api/products/zero-quantity-delete', { ids, thresholdDays }),
     null,
     true,
   )

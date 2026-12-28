@@ -159,21 +159,22 @@ function own(db, rowNumber, jobId = 'job-1') {
     console.log('PASS an import racing a peer for the same minted receipt number commits under a distinct retried number')
   })
 
-  // 2. A business-format receipt supplied by the file, already held by
-  //    another sale, is re-minted -- the supplied label survives as legacy.
+  // 2. A number the file names, and the shop has by now under either column,
+  //    is refused: it may be the same sale, so it is never booked as "-2".
   await scenario(2, async () => {
-    const f = fixture()
-    commitPeerSale(f.raw, '20260828-143000')
-    await applyHistoricalSaleImport(f.route, { jobId: 'job-1', rowNumber: 3, data: saleData({ receipt_number: '20260828-143000' }), nowIso: NOW, actor: ACTOR })
-    assert.deepEqual(duplicateReceiptGroups(f.raw), [])
-    const row = own(f.raw, 3)
-    assert.equal(row.receipt_number, '20260828-143000-2')
-    assert.equal(row.legacy_receipt_number, '20260828-143000', 'the displaced supplied number is kept as the source key')
-    console.log('PASS a supplied receipt number already held by another sale is re-minted and kept as legacy_receipt_number')
+    for (const [supplied, column] of [['20260828-143000', 'receipt_number'], ['R-100', 'legacy_receipt_number'], ['20260828-143000', 'legacy_receipt_number']]) {
+      const f = fixture()
+      commitPeerSale(f.raw, '20260101-080000')
+      f.raw.prepare(`UPDATE sales SET ${column}=@supplied`).run({ supplied })
+      await assert.rejects(applyHistoricalSaleImport(f.route, { jobId: 'job-1', rowNumber: 3, data: saleData({ receipt_number: supplied }), nowIso: NOW, actor: ACTOR }),
+        new RegExp(`^Error: Receipt ${supplied} came into the shop while this file was applied\\. Nothing was written for it\\.`))
+      assert.equal(f.raw.prepare('SELECT COUNT(*) AS n FROM sales').get().n, 1)
+      assert.equal(f.raw.prepare('SELECT COUNT(*) AS n FROM sale_items').get().n, 0)
+    }
+    console.log('PASS a supplied receipt number already held by another sale is refused and nothing is written')
   })
 
-  // 2b. A supplied number free at the probe but taken at the batch boundary
-  //     is displaced the same way, with the supplied label kept as legacy.
+  // 2b. The same when a peer takes it at the batch boundary.
   await scenario('2b', async () => {
     let injected = null
     const f = fixture({
@@ -183,13 +184,11 @@ function own(db, rowNumber, jobId = 'job-1') {
         if (injected) commitPeerSale(db, injected)
       },
     })
-    await applyHistoricalSaleImport(f.route, { jobId: 'job-1', rowNumber: 7, data: saleData({ receipt_number: '20260828-150000' }), nowIso: NOW, actor: ACTOR })
+    await assert.rejects(applyHistoricalSaleImport(f.route, { jobId: 'job-1', rowNumber: 7, data: saleData({ receipt_number: '20260828-150000' }), nowIso: NOW, actor: ACTOR }), /came into the shop/)
     assert.equal(injected, '20260828-150000')
     assert.deepEqual(duplicateReceiptGroups(f.raw), [])
-    const row = own(f.raw, 7)
-    assert.notEqual(row.receipt_number, '20260828-150000')
-    assert.equal(row.legacy_receipt_number, '20260828-150000', 'the supplied number that lost the race is kept as the source key')
-    console.log('PASS a supplied receipt number lost to a peer at the batch boundary is re-minted and kept as legacy')
+    assert.equal(own(f.raw, 7), undefined)
+    console.log('PASS a supplied receipt number lost to a peer at the batch boundary is refused and nothing is written')
   })
 
   // 3. Control: a free supplied business number is kept verbatim.

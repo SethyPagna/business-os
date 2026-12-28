@@ -3,6 +3,21 @@ import type { D1Compat } from './db'
 export const PRODUCT_HAS_STOCK_CODE = 'product_has_stock'
 export const PRODUCT_HAS_STOCK_MESSAGE = 'Products with stock cannot be removed. Stock can only be added to products that have not been removed.'
 
+// A sale not yet paid or delivered can still be cancelled, which puts its units back, and units are never put on a removed
+// product: such a product is not removed. Driven from the open sales (indexed by status), which are few.
+export const PRODUCT_IN_OPEN_SALE_CODE = 'product_in_open_sale'
+export const PRODUCT_IN_OPEN_SALE_MESSAGE = 'This product is on a sale that is not finished. Finish or cancel the sale first.'
+export const OPEN_SALE_PRODUCTS_SQL = `SELECT si.product_id FROM sales s CROSS JOIN sale_items si ON si.sale_id=s.id
+  WHERE s.sale_status IN ('awaiting_payment','awaiting_delivery')`
+
+export async function openSaleProductIds(db: Pick<D1Compat, 'prepare'>, ids: readonly number[]): Promise<number[]> {
+  const unique = validIds(ids)
+  if (!unique.length) return []
+  const rows = await db.prepare(`${OPEN_SALE_PRODUCTS_SQL} AND si.product_id IN (SELECT value FROM json_each(@productIds))`)
+    .all<{ product_id: number }>({ productIds: JSON.stringify(unique) })
+  return [...new Set(rows.map(row => Number(row.product_id)))]
+}
+
 export class ProductStatusUnsupportedError extends Error {
   readonly code = 'product_status_unsupported'
   readonly status = 409
@@ -54,6 +69,14 @@ export function productHasStockSql(alias = 'p'): string {
     OR EXISTS(SELECT 1 FROM product_batches pb JOIN branch_batch_stock bbs ON bbs.batch_id=pb.id
       WHERE pb.variant_product_id=${alias}.id AND bbs.quantity<>0)
     OR EXISTS(SELECT 1 FROM damaged_stock_lots dl WHERE dl.product_id=${alias}.id AND dl.quantity_remaining<>0))`
+}
+
+/** "Removed" (is_active is not 1) for every storable value, each form a seek in the indexes that start with is_active. */
+export const REMOVED_PRODUCT_SQL = '(p.is_active < 1 OR p.is_active > 1 OR p.is_active IS NULL)'
+
+/** The removed products p that still hold stock: those of the list @removed (lib/removedStock.ts), or every removed product. Each has to be removed and hold stock now. */
+export function removedWithStockSql(listed: boolean): string {
+  return `${listed ? 'p.id IN (SELECT value FROM json_each(@removed)) AND +p.is_active IS NOT 1' : REMOVED_PRODUCT_SQL} AND ${productHasStockSql()}`
 }
 
 function validIds(ids: readonly number[]): number[] {

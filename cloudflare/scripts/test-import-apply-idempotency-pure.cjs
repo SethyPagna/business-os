@@ -143,8 +143,12 @@ await check('source lock: the apply composes guarded groups for both additive br
   const guardChecks = engineSrc.match(/appliedRowGuards\.has\(`row:\$\{r\.rowNumber\}`\)/g) || []
   assert.ok(guardChecks.length >= 2, `both the products additive branch and the inventory branch must consult the guards (found ${guardChecks.length})`)
   assert.ok(
-    /const group: Array<\{ sql: string; params: Record<string, unknown> \}> = \[rowGuardStatement\(r\.rowNumber\), \.\.\.rowWriteGroup\]\s+rowWriteGroup = group/.test(engineSrc),
+    /const group: Array<\{ sql: string; params: Record<string, unknown> \}> = \[rowGuardStatement\(r\.rowNumber\), \.\.\.ownStockStatements\(targetId, d\.branch_id\), \.\.\.rowWriteGroup\]\s+rowWriteGroup = group/.test(engineSrc),
     'a product additive row must prepend its guard to the same rowWriteGroup as the product and stock writes',
+  )
+  assert.ok(
+    /if \(madeItsProduct\(r\)\) continue\s+const newId = d\.__importAssignedId as number\s+rowWriteGroup\.push\(\{ \.\.\.rowGuardStatement\(r\.rowNumber\), params: \{ \.\.\.rowGuardStatement\(r\.rowNumber\)\.params, guardKey: `made:\$\{r\.rowNumber\}` \} \}/.test(engineSrc),
+    'a row that makes a product must lead its group with a guard too, and write nothing once that guard stands',
   )
   // AL-STOCK B: inventory Remove / Set rows are planned as atomic groups (planInventoryImportStockGroups): every
   // row's guard leads the group that also carries the lot, branch and product writes and the row's movement.

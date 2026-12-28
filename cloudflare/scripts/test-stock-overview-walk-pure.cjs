@@ -44,7 +44,7 @@ function fill(size) {
 }
 
 async function load(edit) {
-  const out = await build({ stdin: { contents: "export { familyStockOverviewSql, familyStockOverviewWalkSql, getFamilyStockOverview } from './src/lib/familyStockStats'", resolveDir: ROOT, loader: 'ts' }, bundle: true, write: false, format: 'cjs', platform: 'node', external: ['cloudflare:*'], logLevel: 'error' })
+  const out = await build({ stdin: { contents: "export { familyStockOverviewSql, familyStockOverviewWalkSql, getFamilyStockOverview } from './src/lib/familyStockStats'; export { REMOVED_WITH_STOCK_SQL } from './src/lib/removedStock'", resolveDir: ROOT, loader: 'ts' }, bundle: true, write: false, format: 'cjs', platform: 'node', external: ['cloudflare:*'], logLevel: 'error' })
   let text = out.outputFiles[0].text
   if (edit) { assert.equal(text.split(edit[0]).length, 2, `the edit must match once: ${edit[0]}`); text = text.replace(edit[0], () => edit[1]) }
   const mod = { exports: {} }
@@ -68,8 +68,11 @@ function differences(lib, { independent = false, sizes = SIZES } = {}) {
     fill(size)
     for (const low of LOW) for (const previewSize of [1, 5, 1000]) {
       const old = world.prepare(lib.familyStockOverviewSql(low)).all({ previewSize }), walk = world.prepare(lib.familyStockOverviewWalkSql(low)).all({ previewSize })
-      compared += 1
-      if (!same(old, walk)) differing += 1
+      // The same with the list of removed products that hold stock (lib/removedStock.ts).
+      const removed = JSON.stringify(world.prepare(lib.REMOVED_WITH_STOCK_SQL).all().map((row) => row.id))
+      const named = world.prepare(lib.familyStockOverviewWalkSql(low, true)).all({ previewSize, removed })
+      compared += 2
+      for (const one of [walk, named]) if (!same(old, one)) differing += 1
       previews += walk.length - 1
       if (!independent || previewSize !== 1000) continue
       const rows = world.db.prepare('SELECT * FROM products').all(), byId = new Map(rows.map((row) => [row.id, row]))

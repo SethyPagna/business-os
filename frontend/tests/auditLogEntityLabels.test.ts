@@ -98,6 +98,8 @@ const BEFORE_AFTER: Array<{
   // A stock receipt's selling price is audited as a product edit (source stock_receipt).
   { entity: 'product', writtenBy: 'batches.ts', before: { selling_price_usd: 3 }, after: { selling_price_usd: 4 }, expects: en.label_selling_price },
   { entity: 'product', writtenBy: 'inventory.ts', before: { selling_price_usd: 3 }, after: { selling_price_usd: 4 }, expects: en.label_selling_price },
+  // What a products file changed (source import), in the product's own Records.
+  { entity: 'product', writtenBy: 'importEngine.ts', dir: 'lib', before: { selling_price_usd: 3 }, after: { selling_price_usd: 4 }, expects: en.label_selling_price },
   { entity: 'customer', writtenBy: 'contacts.ts', before: { phone: '012' }, after: { phone: '011' }, expects: en.phone },
   { entity: 'supplier', writtenBy: 'contacts.ts', before: { address: 'Zone A' }, after: { address: 'Zone B' }, expects: en.address },
   { entity: 'delivery_contact', writtenBy: 'contacts.ts', before: { name: 'Dara' }, after: { name: 'Dara S' }, expects: en.name },

@@ -7,7 +7,7 @@ import { normalizeProductGallery } from '../src/components/products/helpers/prod
 import { cloneHistorySnapshot, extractHistoryResultId, resolveCreatedHistorySnapshot } from '../src/utils/historyHelpers.ts'
 import { UNDO_HIDDEN_VALUE_FALLBACK, undoNeedsHiddenValue } from '../src/utils/hiddenValueUndo.ts'
 import { createClientRequestId } from '../src/api/requestIds.ts'
-import { keepNewerUntouched } from '../src/components/products/helpers/productWriteHelpers.ts'
+import { keepNewerUntouched, saveResolvingClashes } from '../src/components/products/helpers/productWriteHelpers.ts'
 
 // Execute the actual wired closure and its actual gallery uploader. Only the
 // network and surrounding React state are fixtures; no copied save algorithm.
@@ -37,7 +37,7 @@ function deferred() {
   return { promise, resolve }
 }
 type Row = Record<string, unknown>
-function fixture(options: { edit?: boolean; granted?: boolean; pending?: boolean; folded?: 'stock' | 'plain'; failure?: 'api' | 'response' | 'upload' | 'refresh'; hold?: ReturnType<typeof deferred>; holdUpload?: ReturnType<typeof deferred>; holdRefresh?: ReturnType<typeof deferred> } = {}) {
+function fixture(options: { edit?: boolean; granted?: boolean; pending?: boolean; folded?: 'stock' | 'plain'; failure?: 'api' | 'response' | 'upload' | 'refresh'; hold?: ReturnType<typeof deferred>; holdUpload?: ReturnType<typeof deferred>; holdRefresh?: ReturnType<typeof deferred>; renamedAlone?: boolean; aloneField?: string } = {}) {
   const calls: Array<{ kind: string; payload?: Row }> = []
   const notices: unknown[] = [], history: unknown[] = []
   const guard = { current: false }
@@ -54,15 +54,18 @@ function fixture(options: { edit?: boolean; granted?: boolean; pending?: boolean
     if (options.pending) return { success: true, pending: true, pendingActionId: 9 }
     if (options.folded === 'stock') return { success: true, id: 12, folded_into: 12, item: { id: 12, name: 'Existing' }, stock_in: { quantity: 6, branch_id: 2, lot_code: 'L1', unit_cost_usd: 2.5 } }
     if (options.folded === 'plain') return { success: true, id: 12, folded_into: 12, item: { id: 12, name: 'Existing' } }
+    if (options.renamedAlone) return { success: true, id: 12, renamed_alone: [options.aloneField || 'brand'] }
     return options.failure === 'response' ? { success: false, error: 'write refused' } : { success: true, id: 12 }
   }
   const createRequest = { current: '' }
   const scope = {
     productCreateRequestRef: createRequest, createClientRequestId,
-    loadProductWriteHelpers: async () => ({ keepNewerUntouched }),
     user, isActive: true, can: () => true, productSaveAuthorityRef: authority, productSaveFormRef: formIdentity,
     captureProductWriteGuard: (extra?: () => void) => { const captured = actor; return () => { if (actor !== captured) throw new Error('stale actor'); extra?.() } },
     selected: options.edit ? { id: 12, name: 'Before' } : null,
+    openedProductRef: { current: options.edit ? { id: 12, name: 'Before' } : null },
+    loadProductWriteHelpers: async () => ({ keepNewerUntouched, saveResolvingClashes }),
+    askToConfirm: async () => false, bulkFieldLabel: (field: string) => field,
     omitUnauthorizedCatalogCosts, beginSingleAction, finishSingleAction, productSaveInFlightRef: guard,
     t: (key: string) => key, tr: (_key: string, fallback: string) => fallback,
     cloneHistorySnapshot, normalizeProductGallery, extractHistoryResultId, resolveCreatedHistorySnapshot,
@@ -181,6 +184,22 @@ for (let i = 0; i < 5; i++) await tick()
 assert.deepEqual(unfolded.notices, [['product_created']])
 assert.equal(unfolded.history.length, 1, 'control: a create that did NOT fold keeps its Undo entry')
 console.log('PASS create-fold: quantity in the notice, no create-Undo for a product that was not created')
+
+// "Rename the brand everywhere" has its own History record, so the page offers no Undo of the edited product alone.
+// When the others kept the old brand (the server says renamed_alone) the page Undo is offered as for any edit.
+for (const [alone, entries] of [[false, 0], [true, 1]] as const) {
+  const f = fixture({ edit: true, renamedAlone: alone })
+  await f.save({ ...form, __brand_scope: 'all' })
+  for (let i = 0; i < 5; i++) await tick()
+  assert.equal(f.calls.length, 1)
+  assert.equal(f.history.length, entries, 'brand rename everywhere, renamed alone ' + alone)
+}
+// S-7: a name that was renamed alone says nothing about the brand, which did go everywhere.
+const nameAlone = fixture({ edit: true, renamedAlone: true, aloneField: 'name' })
+await nameAlone.save({ ...form, __brand_scope: 'all' })
+for (let i = 0; i < 5; i++) await tick()
+assert.equal(nameAlone.history.length, 0)
+console.log('PASS brand rename everywhere: no page Undo of one product')
 
 console.log('PASS queued (202) product create/edit: submitted-for-review notice, no Undo entry, form resolves')
 
