@@ -53,6 +53,17 @@ checks['the list: who joined, one proposal by the proved phone, filters and sear
   assert.ok(calls.filter((call) => call.some((sql) => sql.includes('portal_accounts'))).length <= 2, 'one read for the list, one for all proposals')
 }
 
+checks['last seen is the last visit, not the sign-in; empty when no device is signed in'] = async (w) => {
+  const { browser } = await join(w, 5550001, 'Sokha', '+855 12 345 678')
+  w.later(3 * 86400)
+  assert.ok((await browser.me()).account)
+  const staff = w.staff('sok', EDITOR)
+  const seen = async () => (await list(staff))[0].lastSeenAt
+  assert.ok(Math.abs(Date.parse(await seen()) - Date.now()) < 60e3, `three days after the sign-in: ${await seen()}`)
+  w.raw.prepare('DELETE FROM portal_sessions').run()
+  assert.equal(await seen(), null)
+}
+
 checks['link and unlink: one tap, the customer record is not touched, the history says who and when'] = async (w) => {
   const staff = w.staff('sok', EDITOR)
   customer(w, 701, 'Sokha Chan', '012345678')
@@ -207,6 +218,7 @@ checks['who may do what'] = async (w) => {
 }
 
 const faults = [
+  ['last seen is the last visit, not the sign-in; empty when no device is signed in', 'routes/portalMembers.ts', "(SELECT MAX(strftime('%Y-%m-%dT%H:%M:%fZ', s.last_seen_at)) FROM portal_sessions s WHERE s.account_id = a.id) AS last_seen_at", 'a.last_seen_at'],
   ['a member is linked only to a customer with the phone Telegram proved', 'routes/portalMembers.ts', ' AND c.phone_normalized = portal_accounts.phone', ''],
   ['a member is linked only to a customer with the phone Telegram proved', 'routes/portalMembers.ts', 'AND contact_id IS NULL AND telegram_verified_at IS NOT NULL AND EXISTS', 'AND contact_id IS NULL AND EXISTS'],
   ['two people at once: the first counts, the second is told', 'routes/portalMembers.ts', 'AND link_version = @version AND contact_id IS @before', 'AND contact_id IS @before'],

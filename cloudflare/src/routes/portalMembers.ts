@@ -45,7 +45,9 @@ type MemberRow = {
 }
 type Suggestion = { id: number; name: string | null; number: string | null }
 
-const MEMBER_SQL = `SELECT a.id, a.member_code, a.name, a.phone, a.status, a.link_version, a.contact_id, a.created_at, a.last_seen_at,
+// Last seen is the hourly stamp of the member's sessions; portal_accounts.last_seen_at is only written by a sign-in.
+const MEMBER_SQL = `SELECT a.id, a.member_code, a.name, a.phone, a.status, a.link_version, a.contact_id, a.created_at,
+    (SELECT MAX(strftime('%Y-%m-%dT%H:%M:%fZ', s.last_seen_at)) FROM portal_sessions s WHERE s.account_id = a.id) AS last_seen_at,
     a.telegram_user_id IS NOT NULL AS has_telegram, a.telegram_verified_at AS phone_proved_at,
     c.name AS customer_name, c.membership_number AS customer_number
   FROM portal_accounts a LEFT JOIN customers c ON c.id = a.contact_id`

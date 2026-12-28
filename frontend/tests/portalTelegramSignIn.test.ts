@@ -180,17 +180,20 @@ await check('a picture to scan on a computer, none on a phone', async () => {
 })
 
 await check('signed in: how many devices, and one button for the others', async () => {
-  const one = await open({ devices: () => ({ count: 1 }) }, { account: MEMBER })
-  assert.match(one.words(), /Devices1/)
-  assert.equal(one.has('Sign out others'), false)
-  await one.unmount()
+  // The button stands there whatever the count says, or if it could not be read.
+  for (const [devices, shown] of [[() => ({ count: 1 }), /DevicesSign out others1/], [() => { throw refusal(500) }, /DevicesSign out others(?!\d)/]] as const) {
+    const one = await open({ devices, signOutOthers: () => ({ revoked: 0 }) }, { account: MEMBER })
+    assert.match(one.words(), shown)
+    await one.press('Sign out others')
+    assert.match(one.words(), /Sign out others1.*Other devices are signed out\./)
+    await one.unmount()
+  }
   let tries = 0
   const three = await open({ devices: () => ({ count: 3 }), signOutOthers: () => { tries += 1; if (tries === 1) throw refusal(500); return { revoked: 2 } } }, { account: MEMBER })
   await three.press('Sign out others')
   assert.match(three.words(), /3Something went wrong/)
   await three.press('Sign out others')
-  assert.match(three.words(), /Devices1/)
-  assert.equal(three.has('Sign out others'), false)
+  assert.match(three.words(), /Sign out others1.*Other devices are signed out\./)
   await three.unmount()
 })
 
