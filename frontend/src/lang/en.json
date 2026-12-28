@@ -691,7 +691,7 @@
   "import_status_failed": "Could not read import status.",
   "inventory_action_add_hint": "Stock coming in -- new items or more of what you have.",
   "inventory_action_add_title": "Add stock",
-  "inventory_action_remove_hint": "Stock going out -- shrinkage, breakage, corrections.",
+  "inventory_action_remove_hint": "Stock going out, for example a correction.",
   "inventory_action_remove_title": "Remove stock",
   "inventory_action_set_hint": "Physical count -- sets stock to exactly this number.",
   "inventory_action_set_title": "Set exact count",

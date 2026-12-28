@@ -691,7 +691,7 @@
   "import_status_failed": "មិនអាចអានស្ថានភាពនាំចូលបានទេ។",
   "inventory_action_add_hint": "ស្តុកចូល -- ទំនិញថ្មី ឬបន្ថែមពីអ្វីដែលមាន។",
   "inventory_action_add_title": "បញ្ចូលស្តុក",
-  "inventory_action_remove_hint": "ស្តុកចេញ -- ការខាតបង់ ការបែកបាក់ ការកែតម្រូវ។",
+  "inventory_action_remove_hint": "ស្តុកចេញ ឧទាហរណ៍ ការកែតម្រូវ។",
   "inventory_action_remove_title": "ដកស្តុក",
   "inventory_action_set_hint": "ការរាប់ជាក់ស្តែង -- កំណត់ស្តុកទៅចំនួននេះពិតប្រាកដ។",
   "inventory_action_set_title": "កំណត់ចំនួនពិតប្រាកដ",
