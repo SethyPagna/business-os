@@ -17,10 +17,14 @@ const WAREHOUSE = 2
     const stock = (id, branch) => world.row('SELECT COALESCE(SUM(quantity),0) AS n FROM branch_stock WHERE product_id=? AND branch_id=?', id, branch).n
     assert.deepEqual([stock(first, WAREHOUSE), stock(second, WAREHOUSE), stock(second, SHOP)], [0, 2, 3], 'the pieces stay on their own product')
 
-    // Two deliveries of one day stay two on the other product, each with its own cost and supplier.
+    // Two deliveries of one day stay two on the other product, each with its own cost and supplier; neither joins a date the
+    // product already has at another supplier (A's $3) or another cost (B's $4).
     const into = add('Move Cream', '885004'), from = add('Move Cream', '885004')
     for (const [cost, supplier] of [[3, 'Supplier A'], [4, 'Supplier B']]) {
       shop.ok(await shop.call('POST', '/api/batches', { client_request_id: shop.key('d'), product_id: from, branch_id: SHOP, quantity: 2, unit_cost_usd: cost, supplier_name: supplier }, { as: 'admin' }), supplier)
+    }
+    for (const [cost, supplier] of [[3, 'Supplier C'], [9, 'Supplier B']]) {
+      shop.ok(await shop.call('POST', '/api/batches', { client_request_id: shop.key('e'), product_id: into, branch_id: SHOP, quantity: 1, unit_cost_usd: cost, supplier_name: supplier }, { as: 'admin' }), `held ${supplier}`)
     }
     shop.ok(await shop.call('POST', '/api/branches/transfer', { client_request_id: shop.key('t2'), productId: from, fromBranchId: SHOP, toBranchId: WAREHOUSE, quantity: 4, transfer_provenance_version: 1, note: 'Move', reason: 'Move' }, { as: 'admin' }), 'transfer to the twin')
     const landed = world.rows('SELECT pb.unit_cost_usd AS cost,pb.supplier_name AS supplier,s.quantity AS n FROM product_batches pb JOIN branch_batch_stock s ON s.batch_id=pb.id AND s.branch_id=? WHERE pb.variant_product_id=? ORDER BY pb.unit_cost_usd', WAREHOUSE, into)

@@ -246,10 +246,6 @@ export async function foldCreateWithStockInWrite(
   try {
     const received = await receiveBatchStock(db, {
       ordinaryReceiving: true,
-      // A delivery of its own: it joins no other purchase's received date.
-      ...(String(body.supplier ?? '').trim()
-        ? { purchaseTime: String(body.client_request_id ?? '').trim() || crypto.randomUUID(), supplierName: String(body.supplier).trim() }
-        : { purchaseTime: null }),
       atomicMark,
       productId,
       branchId,

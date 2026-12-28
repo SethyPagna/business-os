@@ -110,10 +110,9 @@ async function main() {
   await check('undo after a later delivery into the SAME lot applies: the session\'s 10 come off, the delivery and its attribution stay', async () => {
     const f = fixture()
     const r = await session(f, 'delta-first-0001', 10)
+    const later = await session(f, 'delta-later-0001', 4)
     const lotId = r.items[0].batchId
-    // Another delivery joins this received date only when it is picked (owner, 27 Dec 2026: a second session is another time).
-    const later = await session(f, 'delta-later-0001', 4, { item: { batch_id: lotId } })
-    assert.equal(later.items[0].batchId, lotId, 'the picked received date')
+    assert.equal(later.items[0].batchId, lotId, 'same date and cost: the same lot')
     await replay(f, r, 'undo', 0)
     assert.deepEqual([lotQty(f, lotId), branch(f), product(f)], [4, 4, 4])
     assert.deepEqual(lot(f, lotId), { received_quantity: 4, received_cost_usd: 8, supplier_name: 'Fixture Supplier', unit_cost_usd: 2, is_active: 1 })

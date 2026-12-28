@@ -87,10 +87,7 @@ async function scenarios() {
     assert.deepEqual({ ...productCost(f) }, { c: want, p: want }, 'the catalog cost follows the lot (' + typed + ')')
     assert.deepEqual(census(f), ZERO, 'census after the session receipt at ' + typed)
     // The same typed cost finds the lot it made: identity is the rounded cost, a top-up adds units to it.
-    // A second session is another delivery (owner, 27 Dec 2026), so it picks the lot; the typed cost must still match it.
-    const pick = request('cost4dp-session-b' + seq, typed, 1)
-    pick.items[0].batch_id = done.items[0].batchId
-    const again = await api.commitStockSession(f.env, user, pick)
+    const again = await api.commitStockSession(f.env, user, request('cost4dp-session-b' + seq, typed, 1))
     assert.equal(again.items[0].batchId, done.items[0].batchId, 'a second receipt at the same typed cost reuses the lot')
     assert.deepEqual(census(f), ZERO)
     // Undo and redo leave nothing long.

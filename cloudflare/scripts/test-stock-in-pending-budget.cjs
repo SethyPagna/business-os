@@ -18,8 +18,6 @@ const fixtureRequire = name => name === 'node:fs' && baseline ? { ...fs, readFil
 } } : require(name)
 
 let fixture = fs.readFileSync(path.join(__dirname, 'test-intake-full-request-budget.cjs'), 'utf8').replace(/\r/g, '').split(';(async () => {')[0]
-// The Stock In window sends one sessionId with every line of a list: the list is one delivery, so its lines share a received date.
-fixture = fixture.replace("conditionTag: 'broken' } : {}),", "conditionTag: 'broken' } : {}), sessionId: 1,")
 fixture = fixture.replace('let failures = new Set()', 'let failures = new Set(); let pairs = new Map()')
 fixture = fixture.replace('physical = 0; failures = new Set()', 'physical = 0; failures = new Set(); pairs = new Map()')
 fixture = fixture.replace('async function world(tier, mode, verified, options = {}) {', `async function world(tier, mode, verified, options = {}) { options.enforceCap ??= ${!baseline};`)

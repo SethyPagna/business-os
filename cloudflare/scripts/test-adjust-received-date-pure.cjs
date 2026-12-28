@@ -421,16 +421,17 @@ async function main() {
     assert.strictEqual(total.stock_quantity, 5, 'denormalized product total moved too')
   })
 
-  await check('a second add with the SAME date (typed dd/mm/yyyy form) is another delivery: its own received date, the same day', async () => {
+  await check('a second add with the SAME date (typed dd/mm/yyyy form) tops up that lot instead of creating a twin', async () => {
     const { status, json } = await req('POST', '/adjust', {
       productId: 1, type: 'add', supplierName: 'Fixture Supplier', unitCostUsd: 2, quantity: 3, reason: 'Late stock-in, same receipt', branchId: 1,
       batchId: 'new', receivedDate: '15/03/2025',
     })
     assert.strictEqual(status, 200, JSON.stringify(json))
     const rows = batchRows()
-    // Owner, 27 Dec 2026: two deliveries of a day join only when the time agrees too. 5 then 3 at $2: 8 in stock, $10 and $6.
-    assert.strictEqual(rows.length, 2, 'one received date per delivery')
-    assert.deepStrictEqual(rows.map((row) => [row.received_quantity, rawDb.prepare('SELECT quantity FROM branch_batch_stock WHERE batch_id = @id AND branch_id = 1').get({ id: row.id }).quantity]), [[5, 5], [3, 3]])
+    assert.strictEqual(rows.length, 1, 'same date = same lot, one row only (the Receive Batch modal rule)')
+    assert.strictEqual(rows[0].received_quantity, 8, 'cumulative received total (0067) counts both receipts')
+    const lotQty = rawDb.prepare('SELECT quantity FROM branch_batch_stock WHERE batch_id = @id AND branch_id = 1').get({ id: rows[0].id })
+    assert.strictEqual(lotQty.quantity, 8)
   })
 
   await check('new receipt costs use nearest-four units and exact quantity totals, including cumulative lot top-ups', async () => {
@@ -528,15 +529,13 @@ async function main() {
     const initial = await req('POST', '/adjust', {
       productId: 1, type: 'add', supplierName: 'Fixture Supplier', unitCostUsd: 1e11,
       quantity: 1, reason: 'maximum lot cost', branchId: 1, receivedDate: '2026-09-13',
-      // One Stock In list (one sessionId): both lines are one delivery, so they meet on one received date.
-      sessionId: 77,
     })
     assert.strictEqual(initial.status, 200, JSON.stringify(initial.json))
     seedStockFixture(rawDb,()=>rawDb.prepare('UPDATE products SET selling_price_usd=0 WHERE id=1').run())
     const beforeTopUp = durableState()
     const topUp = await req('POST', '/adjust', {
       productId: 1, type: 'add', supplierName: 'Fixture Supplier', unitCostUsd: 1e11, batchId: initial.json.batchId,
-      quantity: 1, reason: 'overflowing cumulative top-up', branchId: 1, receivedDate: '2026-09-13', sessionId: 77,
+      quantity: 1, reason: 'overflowing cumulative top-up', branchId: 1, receivedDate: '2026-09-13',
       unlockPricing: true, pricing: { selling_price_usd: 99, cost_usd: 1e11, cost_khr: 0, barcode: 'B123' },
     })
     assert.strictEqual(topUp.status, 400, JSON.stringify(topUp.json))

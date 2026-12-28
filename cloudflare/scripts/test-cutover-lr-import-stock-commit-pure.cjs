@@ -148,9 +148,7 @@ async function main() {
       await subject.applyUnifiedStockSale(w.db, { ...sale(), lines: [line, { ...line, rowNumber: 4, sellingPriceUsd: 11.5 }] })
       results.push({ capture: w.capture, ledger: ledger(w.raw), sale: saleRows(w.raw) })
     }
-    // 29 Dec 2026: a row that names a supplier keys its received date to its file; the old writer's key had no such tail.
-    const noPurchaseTag = (value) => JSON.parse(JSON.stringify(value, (_key, v) => (typeof v === 'string' ? v.replace(/:buy:%5B.*?%5D/g, '') : v)))
-    const [now, then] = results.map(noPurchaseTag)
+    const [now, then] = results
     assert.deepEqual(now.ledger, then.ledger, 'identical rows')
     assert.deepEqual([now.sale.items.length, now.sale.allocations.length, now.capture[1].length < then.capture[1].length], [2, 3, true])
     assert.deepEqual(now.sale, then.sale, 'the receipt, its lines, their received dates and the movements')

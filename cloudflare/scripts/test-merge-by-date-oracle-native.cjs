@@ -248,7 +248,7 @@ async function checkRest(ctx) {
 module.exports = { runSeed, checkRest, genWorld, build, snap, historyAction, bizDate, oracleCost, K, D, J }
 if (require.main === module) {
   (async () => {
-    const [from, to] = process.argv.slice(2).length ? process.argv.slice(2).map(Number) : [1, Number(process.env.ORACLE_SEEDS || 40)]
+    const [from, to] = process.argv.slice(2).length ? process.argv.slice(2).map(Number) : [1, Number(process.env.ORACLE_SEEDS || 150)]
     let bad = 0, seeds = 0
     for (let s = from; s <= to; s++) {
       seeds += 1

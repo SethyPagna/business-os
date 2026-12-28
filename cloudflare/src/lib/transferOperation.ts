@@ -6,7 +6,7 @@ import type { SessionUser } from './auth'
 import { getActionTier } from './permissions'
 import { actorSnapshot } from './actorSnapshot'
 import { allocateAcrossLots, readFifoLotAvailabilityForCart, type FifoLotAvailability } from './productBatches'
-import { lotPurchaseTag, movedLotJoins, type MergeLotRow } from './productMergeLots'
+import { movedLotJoins, type MergeLotRow } from './productMergeLots'
 import { canonicalTransferAuthorityGuardStatement } from './canonicalBranchIdentity'
 import { transferIntentAuditStatement } from './transferOperationReceipt'
 import { broadcast } from '../durable-objects/broadcastHub'
@@ -156,10 +156,9 @@ export async function planTransferOperation(db: D1Compat, args: {
           && movedLotJoins(source, lot)) : undefined
         destination = match ? JSON.parse(match.snapshot) as Lot : null
         const pendingKey = JSON.stringify([line.destProductId, lotCode || sourceLot.expiry_date || sourceLot.id, source.supplier_id,
-          source.supplier_name, source.unit_cost_usd, lotPurchaseTag(source.batch_key), source.payment_status, source.credit_due_date])
-        const wanted = lotCode ? lotCode + lotPurchaseTag(source.batch_key) : ''
+          source.supplier_name, source.unit_cost_usd])
         key = destination?.batch_key || pendingLots.get(pendingKey)
-          || (wanted && !takenKeys.has(`${line.destProductId}:${wanted}`) ? wanted : `transfer-${crypto.randomUUID()}${lotPurchaseTag(source.batch_key)}`)
+          || (lotCode && !takenKeys.has(`${line.destProductId}:${lotCode}`) ? lotCode : `transfer-${crypto.randomUUID()}`)
         if (!destination && !pendingLots.has(pendingKey)) {
           pendingLots.set(pendingKey, key)
           takenKeys.add(`${line.destProductId}:${key}`)

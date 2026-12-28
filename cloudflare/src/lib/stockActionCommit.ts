@@ -324,11 +324,7 @@ export async function applyUnifiedStockAdd(db: D1Compat, input: UnifiedStockAddI
   const lots = await db.prepare(`SELECT id, batch_key, received_at, unit_cost_usd, supplier_name
     FROM product_batches WHERE variant_product_id = @productId`)
     .all<ReceiptLotCandidate & { supplier_name: string | null }>({ productId })
-  // A row that names a supplier is this file's purchase of the day and joins no other delivery's received date (owner, 27 Dec 2026).
-  // A row that names the received date itself (its batch label) has picked it.
-  const target = resolveReceiptLotTarget(lots, receivedAt, costPriceUsd, Number(pre?.baseline) || 0, null,
-    !String(input.batchLabel ?? '').trim() && (String(input.supplierName ?? '').trim() || Number(input.supplierId) > 0)
-      ? { time: `import:${jobId}:${receivedAt}`, supplierId: Number(input.supplierId) || null, supplierName: input.supplierName } : null)
+  const target = resolveReceiptLotTarget(lots, receivedAt, costPriceUsd, Number(pre?.baseline) || 0)
   const { batchKey } = target
   const lotSupplierName = lots.find(lot => lot.id === target.existingBatchId)?.supplier_name ?? null
   const guard = pendingGuard()

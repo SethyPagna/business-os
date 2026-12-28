@@ -375,8 +375,7 @@ async function main() {
       // One line per branch and received date (29 Dec 2026); together each branch loses exactly what it held.
       const rows = q(d1, `SELECT branch_id, quantity, total_cost_usd, reason, user_id, user_name FROM inventory_movements
                           WHERE movement_type = 'write_off' ORDER BY branch_id`)
-      const byBranch = [...new Set(rows.map((r) => r.branch_id))].map((b) => rows.filter((r) => r.branch_id === b))
-      assert.deepEqual(byBranch.map((list) => [list[0].branch_id, list.reduce((n, r) => n + r.quantity, 0), list.reduce((n, r) => n + r.total_cost_usd, 0)]), [[SHOP, 7, 60], [WAREHOUSE, 3, 27]])
+      assert.deepEqual(rows.map((r) => [r.branch_id, r.quantity, r.total_cost_usd]).sort((a, b) => a[0] - b[0] || b[2] - a[2]), [[SHOP, 4, 36], [SHOP, 3, 24], [WAREHOUSE, 3, 27]])
       for (const r of rows) {
         assert.match(String(r.reason), /removed -- stock written off/, 'the ledger line must say WHY the stock left')
         assert.match(String(r.reason), new RegExp(`\\(#${DUP}\\)`), 'the ledger line must name the removed record')

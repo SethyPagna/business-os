@@ -39,14 +39,21 @@ run("INSERT INTO branches(id,name,is_active) VALUES(93,'Shop C',1)")
 run('INSERT INTO branch_stock(product_id,branch_id,quantity) VALUES(2,93,5)')
 lot(15, 2, 93, 3, 3)
 lot(16, 2, 93, 2, 'NULL')
-run("UPDATE products SET stock_quantity=14 WHERE id=2")
+// Two costs on one day in one branch: each piece is valued at its own, on one line for the day.
+lot(17, 2, 91, 2, 5)
+run("UPDATE product_batches SET received_at='2026-09-01' WHERE id=17")
+run('UPDATE branch_stock SET quantity=9 WHERE product_id=2 AND branch_id=91')
+run("UPDATE products SET stock_quantity=16 WHERE id=2")
 
 ;(async () => {
   const merged = await send(h.app, '/possible-duplicates/merge', { keepId: 1, mergeId: 2, stock: 'write_off' })
   assert.equal(merged.status, 200, JSON.stringify(merged.json))
-  const expected = { qty: 14, usd: 27, unvalued: 2 }
+  const expected = { qty: 16, usd: 37, unvalued: 2 }
   const read = () => { const s = lost(); return { qty: s.removal_loss_qty, usd: s.removal_loss_usd, unvalued: s.removal_loss_unvalued_rows } }
   assert.deepEqual(read(), expected)
+  // One line per branch and received date: Shop A 1 Sep 4 x $3 + 2 x $5, 2 Sep 3 x $2.
+  assert.deepEqual(raw.prepare("SELECT branch_id AS b, quantity AS q, total_cost_usd AS usd FROM inventory_movements WHERE movement_type='write_off' AND branch_id=91 ORDER BY quantity DESC").all({}).map((row) => [row.q, row.usd]),
+    [[6, 22], [3, 6]])
 
   const actions = h.load('routes/actionHistory.ts').default
   const history = raw.prepare('SELECT id FROM action_history ORDER BY id DESC LIMIT 1').get({})

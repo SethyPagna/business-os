@@ -1,6 +1,6 @@
 'use strict'
 // Two questions have one answer each, and every road that asks them is listed here:
-//   (a) which received date incoming goods join -- resolveReceiptLotTarget (a purchase arriving) or movedLotJoins / matchDuplicateLots
+//   (a) which received date incoming goods join -- resolveReceiptLotTarget (goods arriving) or movedLotJoins / matchDuplicateLots
 //       (stock that already has a date: a move, a merge);
 //   (b) which other product is the same item -- findSameIdentityProduct / findIdentityMatch(es), or twinSql inside SQL.
 // A new or changed road turns this red: make it ask the function, then list it with what it is.
@@ -44,7 +44,7 @@ const LISTS = {
     'routes/inventory.ts': 3,
     'routes/returns.ts': 2,
   }],
-  'asks which received date a purchase joins': [/(?<!function )\b(?:resolveReceiptLotTarget|prepareReceiptLotTarget|receiveBatchStock)\(/.source, {
+  'asks which received date incoming goods join': [/(?<!function )\b(?:resolveReceiptLotTarget|prepareReceiptLotTarget|receiveBatchStock)\(/.source, {
     'lib/createFold.ts': 1,
     'lib/datedStockCountApply.ts': 1,
     'lib/importEngine.ts': 2,
