@@ -1,6 +1,6 @@
 'use strict'
-// A count says what happened (A258): below stock the Operation is asked of the counter, the approver may change it, and every row the approval writes carries it.
-// A total counted above stock goes to the received date a person named. Units a count by date only found on another date are a count, not a loss.
+// A count below stock says why (A274): the counter gives a saved reason and a note, the approver may change them, and every lowered row the approval writes stores what
+// the reason counts as. More than stock, or a swap between dates, asks the note alone. A total counted above stock goes to the received date a person named.
 // Whole Worker, full schema. Run (from cloudflare/): node scripts/test-count-operation-pure.cjs
 const { createDamagedLineShop, SERUM, SHOP, assert } = require('./harness/damaged-line-shop.cjs')
 
@@ -29,31 +29,33 @@ const COUNTER = { inventory: true, products: true, branches: true, inventory_che
     const rows = (mark) => world.rows('SELECT movement_type,batch_id,quantity,removal_kind,reason FROM inventory_movements WHERE id>? ORDER BY id', mark).map((row) => ({ ...row }))
     const units = (list, kind) => list.filter((row) => row.removal_kind === kind).reduce((sum, row) => sum + row.quantity, 0)
 
-    // Below stock with no Operation: refused, and nothing is stored.
+    // Below stock with no saved reason: refused, and nothing is stored. Above stock with no note: refused as before the reasons.
     const before = world.row('SELECT COUNT(*) AS n FROM inventory_check_sessions').n
     const unsaid = await submit(total(-2))
     assert.equal(unsaid.status, 400, JSON.stringify(unsaid.json))
-    assert.equal(unsaid.json.code, 'stock_kind_required')
+    assert.equal(unsaid.json.code, 'stock_reason_required')
     assert.deepEqual(unsaid.json.productIds, [SERUM])
+    assert.equal((await submit(total(-2, { stock_reason: 'Missing', note: undefined }))).json.code, 'stock_note_required')
+    assert.equal((await submit(total(+2, { note: undefined }))).json.code, 'inventory_check_reason_required')
     assert.equal(world.row('SELECT COUNT(*) AS n FROM inventory_check_sessions').n, before, 'a refused count stores nothing')
 
-    // A count the screen showed as a match, below the stock of now, is a stale screen: it is read again, not asked for an Operation.
+    // A count the screen showed as a match, below the stock of now, is a stale screen: it is read again, not asked for a reason.
     const staleScreen = await submit({ productId: SERUM, countedQuantity: stock() - 1, seenQuantity: stock() - 1, checked: false, note: 'Seen on the shelf' })
     assert.equal(staleScreen.status, 409, JSON.stringify(staleScreen.json))
     assert.equal(staleScreen.json.code, 'inventory_check_stock_changed')
 
-    // The approver sees the counter's Operation and may change it; the note goes into the movement.
-    let id = await made(total(-2, { removal_kind: 'count', note: 'Miscounted' }), 'lower')
-    assert.equal(world.row('SELECT removal_kind FROM inventory_check_items WHERE session_id=?', id).removal_kind, 'count')
+    // The approver sees the counter's reason and may change it; the note goes into the movement.
+    let id = await made(total(-2, { stock_reason: 'Correction', note: 'Miscounted' }), 'lower')
+    assert.equal(world.row('SELECT reason FROM inventory_check_items WHERE session_id=?', id).reason, 'Correction: Miscounted')
     let held = stock(), mark = shop.movementMark()
-    let answer = await approve(id, [{ productId: SERUM, removal_kind: 'broken', note: 'Bottle cracked' }])
+    let answer = await approve(id, [{ productId: SERUM, stock_reason: 'Broken', note: 'Bottle cracked' }])
     assert.equal(answer.status, 200, JSON.stringify(answer.json))
     assert.equal(stock(), held - 2)
     assert.equal(units(rows(mark), 'broken'), 2, JSON.stringify(rows(mark)))
-    assert.ok(rows(mark).every((row) => row.reason.startsWith('Inventory check approved: counted') && row.reason.includes('Bottle cracked')), JSON.stringify(rows(mark)))
+    assert.ok(rows(mark).every((row) => row.reason.startsWith('Inventory check approved: counted') && row.reason.includes('Broken: Bottle cracked')), JSON.stringify(rows(mark)))
 
     // Without a choice the counter's own stands.
-    id = await made(total(-1, { removal_kind: 'lost', note: 'Not found' }), 'lost')
+    id = await made(total(-1, { stock_reason: 'Missing', note: 'Not found' }), 'lost')
     mark = shop.movementMark()
     assert.equal((await approve(id)).status, 200)
     assert.equal(units(rows(mark), 'lost'), 1, JSON.stringify(rows(mark)))
@@ -69,7 +71,7 @@ const COUNTER = { inventory: true, products: true, branches: true, inventory_che
     answer = await approve(id, [{ productId: SERUM, found_batch_id: 1011 }])
     assert.equal(answer.status, 200, JSON.stringify(answer.json))
     assert.equal(lot(1011), oldest + 4, 'the units went to the named date, not to the newest')
-    assert.ok(rows(mark).every((row) => row.removal_kind === null), 'a raised row has no Operation')
+    assert.ok(rows(mark).every((row) => row.removal_kind === null), 'a raised row has no kind')
 
     // The counter's own date is used; another product's date is refused at submit.
     assert.equal((await submit(total(+1, { found_batch_id: 1021 }))).status, 409)
@@ -80,7 +82,7 @@ const COUNTER = { inventory: true, products: true, branches: true, inventory_che
 
     // By date: 5 gone from one date, 3 extra on the other. Only 2 left the branch.
     const first = lot(1011), second = lot(1012)
-    id = await made({ productId: SERUM, lots: [{ batchId: 1011, scope: 'lot', counted: first - 5, seen: first }, { batchId: 1012, scope: 'lot', counted: second + 3, seen: second }], checked: false, note: 'Mixed up', removal_kind: 'lost' }, 'dated')
+    id = await made({ productId: SERUM, lots: [{ batchId: 1011, scope: 'lot', counted: first - 5, seen: first }, { batchId: 1012, scope: 'lot', counted: second + 3, seen: second }], checked: false, note: 'Mixed up', stock_reason: 'Missing' }, 'dated')
     mark = shop.movementMark()
     answer = await approve(id)
     assert.equal(answer.status, 200, JSON.stringify(answer.json))
@@ -89,36 +91,53 @@ const COUNTER = { inventory: true, products: true, branches: true, inventory_che
     assert.equal(units(rows(mark), 'lost'), 2, `only the units that left are lost: ${JSON.stringify(rows(mark))}`)
     assert.equal(units(rows(mark), 'count'), 3, 'the units that moved between dates are a count')
 
-    // A waiting count from before this rule has no Operation: the approver must say it.
-    id = await made(total(-1, { removal_kind: 'count', note: 'Old count' }), 'old')
-    world.raw.prepare('UPDATE inventory_check_items SET removal_kind=NULL WHERE session_id=?').run(id)
+    // A label at the start of the note is the reason (a page from before the choice).
+    id = await made(total(-1, { note: 'Expired: two days past' }), 'label in the note')
+    mark = shop.movementMark()
+    assert.equal((await approve(id)).status, 200)
+    assert.equal(units(rows(mark), 'broken'), 1, JSON.stringify(rows(mark)))
+
+    // A waiting count with no saved reason in its text: the approver must choose one.
+    id = await made(total(-1, { stock_reason: 'Correction', note: 'Old count' }), 'old')
+    world.raw.prepare("UPDATE inventory_check_items SET reason='Old count' WHERE session_id=?").run(id)
     held = stock(); mark = shop.movementMark()
     answer = await approve(id)
     assert.equal(answer.status, 409, JSON.stringify(answer.json))
-    assert.equal(answer.json.code, 'stock_kind_required')
+    assert.equal(answer.json.code, 'stock_reason_required')
     assert.equal(stock(), held)
-    assert.equal((await approve(id, [{ productId: SERUM, removal_kind: 'count' }])).status, 200)
+    assert.equal((await approve(id, [{ productId: SERUM, stock_reason: 'Correction' }])).status, 200)
     assert.equal(stock(), held - 1)
     assert.equal(units(rows(mark), 'count'), 1)
+    assert.ok(rows(mark).every((row) => row.reason.includes('Correction: Old count')), `the counter's note stays: ${JSON.stringify(rows(mark))}`)
 
-    // A counter who cannot see stock is asked nothing (the question would say it differs): the approver says both the Operation and the note.
+    // One with no note of its own (the sentence the server writes by itself): the approver gives both.
+    id = await made(total(-1, { stock_reason: 'Correction' }), 'no note')
+    world.raw.prepare("UPDATE inventory_check_items SET reason='Count differs from stock' WHERE session_id=?").run(id)
+    held = stock()
+    assert.equal((await approve(id)).json.code, 'stock_reason_required')
+    assert.equal((await approve(id, [{ productId: SERUM, stock_reason: 'Missing' }])).json.code, 'stock_note_required')
+    assert.equal(stock(), held)
+    assert.equal((await approve(id, [{ productId: SERUM, stock_reason: 'Missing', note: 'Checked twice' }])).status, 200)
+    assert.equal(stock(), held - 1)
+
+    // A counter who cannot see stock is asked nothing (the question would say it differs): the approver says both the reason and the note.
     const blind = await submit({ productId: SERUM, countedQuantity: stock() - 1, seenQuantity: stock(), checked: false }, 'clerk')
     assert.equal(blind.status, 201, JSON.stringify(blind.json))
     id = blind.json.item.id
     held = stock(); mark = shop.movementMark()
-    assert.equal((await approve(id)).json.code, 'stock_kind_required')
-    assert.equal((await approve(id, [{ productId: SERUM, removal_kind: 'lost' }])).json.code, 'stock_note_required')
+    assert.equal((await approve(id)).json.code, 'stock_reason_required')
+    assert.equal((await approve(id, [{ productId: SERUM, stock_reason: 'Missing' }])).json.code, 'stock_note_required')
     assert.equal(stock(), held, 'nothing written while either is missing')
-    assert.equal((await approve(id, [{ productId: SERUM, removal_kind: 'lost', note: 'Gone from the shelf' }])).status, 200)
+    assert.equal((await approve(id, [{ productId: SERUM, stock_reason: 'Missing', note: 'Gone from the shelf' }])).status, 200)
     assert.equal(units(rows(mark), 'lost'), 1, JSON.stringify(rows(mark)))
 
     // What the counter said travels with the units of the Set that follows an approval.
-    id = await made(total(-1, { removal_kind: 'broken', note: 'Seal broken' }), 'units')
+    id = await made(total(-1, { stock_reason: 'Broken', note: 'Seal broken' }), 'units')
     const read = await shop.call('GET', `/api/inventory-checks/sessions/${id}/units`)
     assert.equal(read.status, 200, JSON.stringify(read.json))
-    assert.deepEqual(read.json.units.map((unit) => [unit.removal_kind, unit.note]), [['broken', 'Seal broken']])
+    assert.deepEqual(read.json.units.map((unit) => [unit.stock_reason, unit.note]), [['Broken', 'Seal broken']])
     shop.checkFigures('end')
   })
-  console.log('PASS a count says what happened, and the approval writes it')
+  console.log('PASS a count below stock says why, and the approval writes it')
   world.dispose()
 })().catch((error) => { console.error(error); process.exit(1) })

@@ -83,6 +83,16 @@ export function reasonOfText(reasons: readonly InventoryReason[], text: unknown)
     .sort((a, b) => b.label.length - a.label.length)[0] ?? null
 }
 
+/** A count keeps the counter's reason in one text, "Expired: note". Split for the page: the saved reason it starts with, and the note
+ * alone. An old free text, or a reason renamed or deleted since, has no saved reason and is all note. */
+export function splitCountReason(reasons: readonly InventoryReason[], text: unknown): { stock_reason: string | null; note: string | null } {
+  const whole = typeof text === 'string' ? text.trim() : ''
+  const found = reasonOfText(reasons, whole), label = found ? found.label.trim() : ''
+  if (found && whole.toLowerCase() === label.toLowerCase()) return { stock_reason: found.label, note: null }
+  if (found && whole.toLowerCase().startsWith(`${label.toLowerCase()}:`)) return { stock_reason: found.label, note: whole.slice(label.length + 1).trim() || null }
+  return { stock_reason: null, note: whole || null }
+}
+
 /** The list a save writes. A mark is taken only from an administrator who sent one; everybody else, and a page that does not know the field, keeps the mark in force. */
 export function reasonsToSave(raw: unknown, inForce: readonly InventoryReason[], mayMark: boolean): InventoryReason[] {
   return normalizeReasons(raw).map((item) => (item.type !== 'adjust' ? item
