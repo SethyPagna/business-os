@@ -354,6 +354,20 @@ async function main() {
       assert.equal(w.sql.prepare('SELECT quantity FROM branch_stock WHERE product_id=10 AND branch_id=2').get().quantity, 4)
     })
   }
+  // A delivery's expiry is what its own row says: an empty cell never gives new goods the product's old date.
+  await check('products: an empty expiry cell leaves the new delivery without an expiry', async () => {
+    const w = await world('before')
+    w.sql.prepare("UPDATE products SET expiry_date='2026-12-30' WHERE id=10").run()
+    const csv = CSV.products
+    CSV.products = 'name,barcode,branch,stock_quantity,cost_price_usd,selling_price_usd,expiry_date,_action\nSerum,ABC,shop,7,4,12,,merge_stock\n'
+    try { await analysed(w, 'products', 'job-blank-expiry') } finally { CSV.products = csv }
+    const approved = await w.request('POST', '/job-blank-expiry/approve', {})
+    assert.equal(approved.status, 200, JSON.stringify(approved.body))
+    await w.drain()
+    const lots = w.sql.prepare('SELECT expiry_date,received_quantity FROM product_batches WHERE variant_product_id=10 AND id>600 AND id<>700').all()
+    assert.deepEqual(lots.map((row) => [row.expiry_date, row.received_quantity]), [[null, 7]], JSON.stringify(w.sql.prepare('SELECT status,last_error FROM import_jobs').all()))
+  })
+
   const TYPES = ['products', 'inventory', 'sales', 'stock_actions']
 
   for (const type of TYPES) {
@@ -439,6 +453,10 @@ async function main() {
               inventory_movements: old.rows.inventory_movements.map((row) => ({ ...row, unit_cost_usd: null, unit_cost_khr: null, total_cost_usd: null, total_cost_khr: null })),
             }
             : old.rows
+      // 28 Dec 2026: a file's received date is keyed to the file, so it joins no other delivery; the oracle's key had no such tail.
+      const noPurchaseTag = (text) => JSON.stringify(JSON.parse(text, (_key, value) => (typeof value === 'string' ? value.replace(/:buy:%5B.*?%5D/g, '') : value)))
+      fresh.rows = JSON.parse(noPurchaseTag(JSON.stringify(fresh.rows)))
+      fresh.writes = fresh.writes.map((batch) => batch.map(noPurchaseTag))
       assert.deepEqual(fresh.rows, expectedRows, `${type}: identical business rows`)
       if (type === 'stock_actions') {
         // The one deliberate addition: the add batch's in-batch guard that its landing branch is still active (the
