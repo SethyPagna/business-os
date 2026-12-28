@@ -42,7 +42,7 @@ const MUTANTS = {
   scopeLosesUser: [{ name: 'm-no-user', file: SALES, from: SCOPE_NEW, to: "const scope = where.length - 1 === windowClauseCount && !openEndedStart ? undefined : salesListFilterReportScope(where.filter((w) => !w.includes('@userId')), params)" }],
   scopeLosesSearch: [{ name: 'm-no-search', file: SALES, from: SCOPE_NEW, to: "const scope = where.length - 1 === windowClauseCount && !openEndedStart ? undefined : salesListFilterReportScope(query.search || query.q ? where.slice(0, -1) : where, params)" }],
   dropsReturnsAtomic: [{ name: 'm-ret-a', file: KERNEL, from: "  groups.push({ kind: 'returns', sql:", to: "  if (!options.headerOnly) groups.push({ kind: 'returns', sql:" }],
-  dropsReturnsLegacy: [{ name: 'm-ret-l', file: KERNEL, from: 'const returns = await reportKeysetRows(db, `SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope${returnDebt}${returnPrecision}', to: 'const returns = options.headerOnly ? [] : await reportKeysetRows(db, `SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope${returnDebt}${returnPrecision}' }],
+  dropsReturnsLegacy: [{ name: 'm-ret-l', file: KERNEL, from: 'const returns = await reportKeysetRows(db, `SELECT r.id,r.sale_id,r.total_refund_usd,', to: 'const returns = options.headerOnly ? [] : await reportKeysetRows(db, `SELECT r.id,r.sale_id,r.total_refund_usd,' }],
 }
 // Every date is an offset back from the seed's own anchor day (world.ctx.anchorDate = today in the business timezone, from the same seedContext the
 // seed uses), never a calendar literal. The seed hangs its sales off the real clock, so a fixed window stops containing any of them: the 'today' shape

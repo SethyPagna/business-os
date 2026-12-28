@@ -611,10 +611,10 @@ check('a courier with no recorded payout shows no $0.00 cost tail',
 const lossFigures = { ...figures, removalLossUsd: 12.5, removalLossUnvaluedUnits: 1 }
 const lossEn = render('en', () => telegram.formatShiftReport('Sunrise Mart', shift, lossFigures, NOW))
 const lossKm = render('km', () => telegram.formatShiftReport('Sunrise Mart', shift, lossFigures, NOW))
-check('the shift report Loss line carries the unvalued-count suffix in English',
-  lossEn.split('\n').includes('· Loss: $12.50 (1?)'), lossEn)
-check('...and the SAME suffix survives in the Khmer rendering of the same line',
-  lossKm.split('\n').includes('· ខាតបង់: $12.50 (1?)'), lossKm)
+check('the shift report Loss line says how many pieces have no cost, in English',
+  lossEn.split('\n').includes('· Loss: $12.50, 1 pc without a cost'), lossEn)
+check('...and the same words stand in the Khmer rendering of the same line',
+  lossKm.split('\n').includes('· ខាតបង់: $12.50, 1 ឯកតាគ្មានថ្លៃដើម'), lossKm)
 // Loss sits directly below Not Paid, the owner's "also add one row below
 // unpaid in reports as well".
 const lossBoth = render('both', () => telegram.formatShiftReport('Sunrise Mart', shift, lossFigures, NOW)).split('\n')
