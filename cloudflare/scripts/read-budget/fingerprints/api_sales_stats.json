@@ -231,8 +231,16 @@
    "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
   ],
   [
-   "88d815527646",
-   "SELECT matched_sale.id FROM sales matched_sale LEFT JOIN customers c ON c.id=matched_sale.customer_id WHERE 1="
+   "c465479bcdec",
+   "B| SELECT matched.id, COALESCE((SELECT v.revision FROM sale_write_revisions v WHERE v.sale_id = matched.id), 0"
+  ],
+  [
+   "996e0eccaba8",
+   "B| SELECT COALESCE((SELECT value FROM system_flags WHERE key='data_epoch'),'') || '|' || COALESCE((SELECT valu"
+  ],
+  [
+   "0655a3775cfb",
+   "SELECT t.value AS table_name, p.name AS name FROM json_each(?1) t JOIN pragma_table_info(t.value) p ORDER BY t"
   ],
   [
    "51360b2bda23",
@@ -287,8 +295,8 @@
    "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
   ],
   [
-   "88d815527646",
-   "SELECT matched_sale.id FROM sales matched_sale LEFT JOIN customers c ON c.id=matched_sale.customer_id WHERE 1="
+   "52aec58c6a8e",
+   "SELECT COALESCE(SUM(v.revision), 0) AS revisions, COALESCE((SELECT value FROM system_flags WHERE key='data_epo"
   ]
  ],
  "sales-stats-stored-1d": [
