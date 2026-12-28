@@ -392,7 +392,7 @@ function ResetData({ actionHistory = null }: ResetPanelProps) {
       id: 'all',
       label: T('reset_all_label', 'Full Data Reset'),
       desc: T('reset_all_desc', 'Deletes everything: sales, returns, products, customers, suppliers, stock movements. Settings, users, and branches are kept.'),
-      deleted: T('reset_all_deleted', 'All sales, returns, products, stock, stock counts, customers, suppliers, debts, delivery contacts, inventory movements'),
+      deleted: T('reset_all_deleted', 'All sales, returns, products, stock, stock counts, customers, suppliers, customer debts, supplier invoices, delivery contacts, inventory movements'),
       kept: T('reset_all_kept', 'Users, roles, branches, categories, units, settings, expenses, shifts, notes, promotions, website members'),
       word: 'DELETE ALL DATA',
       icon: Trash2,
