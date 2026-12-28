@@ -9,7 +9,8 @@
 //         mutants: drop the substr predicate from the session read, from the stamp, from the slide, from the sign-out.
 //   T-F2  every SQL text in cloudflare/src that names portal_sessions and token_hash carries the predicate (on the alias it
 //         compares), or is an allowed statement: the exported const of that name, holding the statement itself, in the file that
-//         owns it (OWNERS below: S_C1, S_C2, S_D2, S_K2, S_C3, S_C4, MEMBER_INSERT_SQL = S-J2, TICKET_INSERT_SQL = S-J3).
+//         owns it (OWNERS below: S_C1, S_C2, S_D2, S_K2, S_C3, S_C4, MEMBER_INSERT_SQL = S-J2, TICKET_INSERT_SQL = S-J3,
+//         and their twins REOPEN_SQL and REOPEN_TICKET_SQL).
 //         Concatenated literals read as one text. A plain INSERT ... VALUES is exempt; ON CONFLICT and any SELECT are not.
 //         mutants: a reader without the predicate; a statement outside the list that names token_hash; the owner check off.
 //
@@ -251,6 +252,9 @@ const OWNERS = {
   S_C4: ['lib/portalTelegramSignIn.ts'],
   MEMBER_INSERT_SQL: ['lib/portalTelegramJoin.ts'], // S-J2
   TICKET_INSERT_SQL: ['lib/portalTelegramJoin.ts'], // S-J3
+  // The same two steps for a member whose Telegram was lost: they create a ticket once and read no session.
+  REOPEN_SQL: ['lib/portalTelegramJoin.ts'],
+  REOPEN_TICKET_SQL: ['lib/portalTelegramJoin.ts'],
 }
 const srcPath = (file) => path.relative(SRC, file).split(path.sep).join('/')
 const allowedStatement = (file, stmt) => stmt.exportedConst !== null
@@ -409,7 +413,7 @@ async function main() {
         if (stmt.exportedConst !== null && Object.hasOwn(OWNERS, stmt.exportedConst)) (found[stmt.exportedConst] ||= []).push(srcPath(file))
       }
     }
-    for (const name of ['S_D2', 'S_K2', 'S_C3', 'S_C4', 'MEMBER_INSERT_SQL', 'TICKET_INSERT_SQL']) {
+    for (const name of ['S_D2', 'S_K2', 'S_C3', 'S_C4', 'MEMBER_INSERT_SQL', 'TICKET_INSERT_SQL', 'REOPEN_SQL', 'REOPEN_TICKET_SQL']) {
       assert.equal((found[name] || []).length, 1, `${name} found ${(found[name] || []).length} times`)
       assert.ok(OWNERS[name].includes(found[name][0]), `${name} lives in ${found[name][0]}`)
     }

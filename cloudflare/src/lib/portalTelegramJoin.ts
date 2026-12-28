@@ -95,7 +95,8 @@ WHERE id = @id AND phone = @phone AND status = 'active' AND telegram_user_id IS 
   AND NOT EXISTS (SELECT 1 FROM portal_accounts other WHERE other.telegram_user_id = @tg)
   AND NOT EXISTS (SELECT 1 FROM portal_sessions WHERE token_hash = @ticket)`
 
-const REOPEN_TICKET_SQL = `INSERT INTO portal_sessions (account_id, token_hash, expires_at, created_at, last_seen_at)
+// The ticket for the account REOPEN_SQL just handed over.
+export const REOPEN_TICKET_SQL = `INSERT INTO portal_sessions (account_id, token_hash, expires_at, created_at, last_seen_at)
 SELECT a.id, @ticket, @ticket_expires_at, @now, @now
 FROM portal_accounts a
 WHERE a.id = @id AND a.telegram_user_id = @tg AND a.status = 'active'
