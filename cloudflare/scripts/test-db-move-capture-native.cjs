@@ -34,7 +34,7 @@ const ROUTE_SETS = {
   'routes-c': /^w-return/,
   'routes-d': /^w-stock/,
   'routes-e': /^w-(transfer|shift|adjust|batch|fast)/,
-  'routes-f': /^w-(inventory|fee|delivery|customer|product|read|set|logout)/,
+  'routes-f': /^w-(inventory|fee|delivery|customer|supplier|product|read|set|logout)/,
 }
 const PART = process.env.MOVE_CAPTURE_PART || 'shapes'
 assert.ok([...Object.keys(ROUTE_SETS), 'cost', 'shapes'].includes(PART), `MOVE_CAPTURE_PART ${PART}`)
