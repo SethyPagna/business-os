@@ -64,6 +64,7 @@ function memberView(row: MemberRow, suggestions: Suggestion[] = []) {
 const canBeLinked = (row: MemberRow) => row.contact_id === null && row.status !== 'closed' && row.phone !== null && row.phone_proved_at !== null
 
 // The customers who carry a member's proved phone and belong to no member yet.
+// sql-bound-params: bounded by construction, at most one phone for each of the PAGE_SIZE members shown.
 async function suggestionsFor(env: Env, rows: MemberRow[]): Promise<Map<string, Suggestion[]>> {
   const phones = rows.filter(canBeLinked).map((row) => row.phone as string)
   const found = new Map<string, Suggestion[]>()

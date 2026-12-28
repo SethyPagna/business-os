@@ -200,6 +200,7 @@ async function main() {
     './routes/auth': { __esModule: true, default: authRoutes },
     './routes/system': { __esModule: true, default: system },
     './routes/sync': { createSyncRoute: () => new Hono() },
+    './routes/portalTelegram': { __esModule: true, default: new Hono(), PORTAL_TELEGRAM_WEBHOOK_PATH: '/api/portal/telegram/webhook', portalTelegramWebhookGate: (_c, next) => next() },
     // Real module, not a stub: index.ts iterates APP_DOCUMENT_ROUTES at module
     // scope to register the admin-host document handler, and the poisoned proxy
     // is not iterable.

@@ -226,7 +226,7 @@ export default function Contacts() {
           </Suspense>
         ) : null}
         {tab === 'members' && showMembers ? (
-          <Suspense fallback={<ContactTabFallback t={t} label={t('members') || 'members'} />}>
+          <Suspense fallback={<ContactTabFallback t={t} label={t('members') || 'Members'} />}>
             <MembersTab t={t} notify={notify} />
           </Suspense>
         ) : null}

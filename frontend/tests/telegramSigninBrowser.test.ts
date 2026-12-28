@@ -87,9 +87,10 @@ await browser.run('PASS Continue with Telegram: the sheet, the members and the s
         await browser.waitFor(label, async () => (await browser.evaluate<boolean>(`Boolean(${scene.after})`)) || null)
         await browser.pause(150)
       }
-      assert.deepEqual(await faults(width, scene.scope), [])
+      const found = await faults(width, scene.scope)
+      assert.ok(!found.length, found.join('; '))
       if (language === 'km') await browser.khmerRoom(label, scene.scope, scene.khmer)
-    } catch (error) { failed.push(label); console.error(`FAIL ${label}: ${error instanceof Error ? error.message : error}`) }
+    } catch (error) { failed.push(`${label}: ${error instanceof Error ? error.message : error}`) }
   }
   // The one thing a customer must see without scrolling on the smallest phone: the number and the button to Telegram.
   await openCold(browser, 320, 'scene=sheet&lang=km', scenes[1].ready, 568)
@@ -100,5 +101,6 @@ await browser.run('PASS Continue with Telegram: the sheet, the members and the s
     const bottom = await browser.evaluate<number>(`document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().bottom`)
     if (bottom > 568) failed.push(`${selector} ends at ${bottom} on a screen 568 high`)
   }
-  assert.deepEqual(failed, [])
+  // The faults come last in the output, one a line: a check that shows only the end of a red test shows them.
+  if (failed.length) throw Object.assign(new Error(`${failed.length} scenes`), { stack: failed.join('\n') })
 })

@@ -26,7 +26,7 @@ export default function PortalDevicesRow({ copy }: { copy: CopyFn }) {
 
   return (
     <div data-portal-devices-row="" className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2.5">
-      <dt className="shrink-0 text-stone-600 dark:text-neutral-300">{copy('devices', 'Devices', 'ឧបករណ៍')}</dt>
+      <dt className="shrink-0 text-stone-600 dark:text-neutral-300">{copy('accountDevices', 'Devices', 'ឧបករណ៍')}</dt>
       <dd className="flex items-center gap-3 font-medium text-[#23201b] dark:text-neutral-100">
         <button type="button" onClick={() => { void signOutOthers() }} disabled={step === 'busy'} className="min-h-11 font-semibold underline underline-offset-2 disabled:opacity-60">
           {copy('devicesSignOutOthers', 'Sign out others', 'ចេញពីឧបករណ៍ផ្សេង')}

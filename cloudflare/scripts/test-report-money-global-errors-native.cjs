@@ -120,6 +120,8 @@ Module._load = function(request, parent, isMain) {
   if (request === './lib/coreInvariantsGate') return { ensureCoreDataInvariantsForRequest: async () => {} }
   if (request === './lib/maintenance') return { getMaintenance: async () => null, isMaintenanceGatedRequest: () => false }
   if (request === './lib/errorReporting') return { reportError: async () => {} }
+  // The gate of the sign-in bot's address is middleware too and must call next().
+  if (request === './routes/portalTelegram') return { __esModule: true, default: harmless, PORTAL_TELEGRAM_WEBHOOK_PATH: '/api/portal/telegram/webhook', portalTelegramWebhookGate: async (_c, next) => next() }
   if (request.startsWith('./queue')) return new Proxy({}, { get: () => harmless })
   if (request.startsWith('./lib/') || request.startsWith('./routes/')) {
     if (request === './lib/reportMoneyPrecision' || request === './lib/moneyPrecision') {

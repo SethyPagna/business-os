@@ -133,7 +133,7 @@ export default function MembersTab({ t, notify }: { t: TranslateFn; notify: (mes
     <div className="space-y-2">
       <div className="flex items-center gap-2">
         <SearchInput id="members-search" value={search} onChange={setSearch} placeholder={t('members_search')} />
-        <AppSelect id="members-filter" className="w-36 shrink-0" ariaLabel={t('filters')} value={filter} options={FILTERS.map(([value, key]) => ({ value, label: t(key) || value }))} onChange={(value) => setFilter(value as PortalMemberFilter)} />
+        <AppSelect id="members-filter" className="w-36 shrink-0" buttonClassName="min-h-10" ariaLabel={t('filters')} value={filter} options={FILTERS.map(([value, key]) => ({ value, label: t(key) || value }))} onChange={(value) => setFilter(value as PortalMemberFilter)} />
       </div>
       {failed ? (
         <div role="alert" className="ui-error flex items-center gap-2">

@@ -126,7 +126,7 @@ check('the touch interval is the plan\'s, in code and in the SQL guard; no liter
 })
 
 check('only the start of a database move decides on last_seen_at: otherwise it is written by the touch, listed on the Devices page and used as the freshest-session fallback', () => {
-  const allowed = new Set(['lib/auth.ts', 'routes/devices.ts', 'lib/audit.ts', 'lib/auditWriteReceipt.ts', 'routes/contacts.ts', 'routes/pos.ts', 'routes/settings.ts', 'routes/users.ts', 'routes/feesCatalog.ts', 'lib/deviceTrust.ts', 'lib/portalSession.ts', 'lib/planTier.ts', 'routes/dbCopyOperator.ts', 'lib/portalTelegramSignIn.ts', 'lib/portalTelegramJoin.ts'])
+  const allowed = new Set(['lib/auth.ts', 'routes/devices.ts', 'lib/audit.ts', 'lib/auditWriteReceipt.ts', 'routes/contacts.ts', 'routes/pos.ts', 'routes/settings.ts', 'routes/users.ts', 'routes/feesCatalog.ts', 'lib/deviceTrust.ts', 'lib/portalSession.ts', 'lib/planTier.ts', 'routes/dbCopyOperator.ts', 'lib/portalTelegramSignIn.ts', 'lib/portalTelegramJoin.ts', 'routes/portalTelegram.ts', 'routes/portalMembers.ts'])
   const move = read('routes/dbCopyOperator.ts')
   assert.match(move, /FROM user_sessions/, 'control: the start of a move looks at the sessions')
   assert.doesNotMatch(move, /\b(?:UPDATE(?:\s+OR\s+\w+)?|INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|DELETE\s+FROM)\s+user_sessions\b/i, 'the start of a database move only reads sessions')

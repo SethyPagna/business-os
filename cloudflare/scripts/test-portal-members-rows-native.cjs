@@ -56,7 +56,7 @@ async function main() {
       `${numbers(CUSTOMERS)} INSERT INTO customers (id, name, phone, phone_normalized, membership_number) SELECT n, 'Customer ' || n, ${phone}, ${phone}, 'LC-' || n FROM counted`,
       // Every second member is linked to the customer with the same phone.
       `${numbers(MEMBERS)} INSERT INTO portal_accounts (id, name, phone, member_code, contact_id, status, link_version, telegram_user_id, telegram_verified_at, consent_version, consent_at, age_confirmed_at)
-        SELECT n, 'Member ' || n, ${phone}, 'W-' || n, CASE WHEN n % 2 = 0 THEN n END, 'active', 0, 5550000 + n, '2026-12-20T03:00:00.000Z', 'v', '2026-12-20T03:00:00.000Z', '2026-12-20T03:00:00.000Z' FROM counted`,
+        SELECT n, 'Member ' || n, ${phone}, printf('W-0000-%04d', n), CASE WHEN n % 2 = 0 THEN n END, 'active', 0, 5550000 + n, '2026-12-20T03:00:00.000Z', 'v', '2026-12-20T03:00:00.000Z', '2026-12-20T03:00:00.000Z' FROM counted`,
       // A phone and a PC each.
       `${numbers(2 * MEMBERS)} INSERT INTO portal_sessions (account_id, token_hash, expires_at, created_at, last_seen_at)
         SELECT (n + 1) / 2, 'session-' || n, '2099-01-01T00:00:00.000Z', '2026-12-20T03:00:00.000Z', '2026-12-27T03:00:00.000Z' FROM counted`,
