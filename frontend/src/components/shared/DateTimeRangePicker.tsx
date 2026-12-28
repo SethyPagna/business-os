@@ -207,7 +207,10 @@ export default function DateTimeRangePicker({
       const anchor = rootRef.current?.getBoundingClientRect()
       if (!anchor) return
       const viewportWidth = window.innerWidth
-      const viewportHeight = window.innerHeight
+      // What is really visible: an iPhone paints its keyboard over the layout viewport.
+      const visual = window.visualViewport
+      const visibleTop = visual?.offsetTop || 0
+      const viewportHeight = visual ? visibleTop + visual.height : window.innerHeight
       const margin = 8
       const gap = 8
       const width = Math.max(0, Math.min(336, viewportWidth - margin * 2))
@@ -218,16 +221,19 @@ export default function DateTimeRangePicker({
       const left = Math.min(Math.max(margin, preferredLeft), Math.max(margin, viewportWidth - width - margin))
       const belowTop = anchor.bottom + gap
       const belowHeight = Math.max(0, viewportHeight - belowTop - margin)
-      const aboveHeight = Math.max(0, anchor.top - gap - margin)
+      const aboveHeight = Math.max(0, anchor.top - gap - margin - visibleTop)
       const placeBelow = belowHeight >= Math.min(320, aboveHeight) || belowHeight >= aboveHeight
       const maxHeight = Math.max(96, placeBelow ? belowHeight : aboveHeight)
-      const top = placeBelow ? belowTop : Math.max(margin, anchor.top - gap - maxHeight)
+      const wanted = placeBelow ? belowTop : anchor.top - gap - maxHeight
+      const top = Math.max(visibleTop + margin, Math.min(wanted, viewportHeight - margin - maxHeight))
       setPanelPosition({ left, top, width, maxHeight })
     }
     position()
     window.addEventListener('resize', position)
     window.addEventListener('scroll', position, true)
+    window.visualViewport?.addEventListener('resize', position)
     return () => {
+      window.visualViewport?.removeEventListener('resize', position)
       window.removeEventListener('resize', position)
       window.removeEventListener('scroll', position, true)
     }
@@ -408,7 +414,11 @@ export default function DateTimeRangePicker({
             error affordance is suppressed (showError={false}) rather than
             doubling it, and Enter stays inside the panel
             (advanceOnCommit={false}) instead of jumping to the calendar. */}
+        {/* A range looks back: a date typed without its year is the last one. One typed with a later date is kept
+            (the end of this month), so no last day here. */}
         <DateEntryInput
+          when="past"
+          max="2999-12-31"
           value={iso}
           onChange={(next) => commitManual(which, next)}
           onInvalidChange={(next) => (which === 'start' ? setStartInvalid(next) : setEndInvalid(next))}

@@ -43,7 +43,7 @@ for (const expected of [
 ]) {
   assert.match(saleDetail, new RegExp(expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), `SaleDetailModal must expose the ${expected} destination`)
 }
-assert.match(saleDetail, /search=\{sale\.customer_phone\}/, 'customer phone must link to customer search')
+assert.match(saleDetail, /sale\.customer_phone \|\| sale\.customer_present_phone \? <DetailRow[^\n]*<SaleCustomerPhone sale=\{sale\} \/>/, 'customer phone: the present number, with the number of the sale beside it')
 assert.match(saleDetail, /search=\{deliveryDriverName\}/, 'delivery driver must link to delivery contact search')
 assert.doesNotMatch(saleDetail, /focus=\{\{ unit: item\.unit \}\}/, 'the compact receipt line must not grow a separate unit field')
 assert.match(saleDetail, /search=\{item\.barcode\}/, 'sale item barcodes must link to product search')

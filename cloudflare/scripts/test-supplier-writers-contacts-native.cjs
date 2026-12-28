@@ -21,6 +21,7 @@ const ANCHOR = "'../lib/anonymousCustomer': load('lib/anonymousCustomer.ts'),"
 const EXTRA = [
   "'../lib/contactSalesSource': load('lib/contactSalesSource.ts', { './permissions': permissions }),",
   "'../lib/productSupplierGate': load('lib/productSupplierGate.ts'),",
+  "'../lib/audit': load('lib/audit.ts'),",
 ].map((line) => '\n  ' + line).join('')
 const harnessReal = harnessBase.replace(ANCHOR, ANCHOR + EXTRA)
 if (harnessReal === harnessBase) throw new Error('the contacts override anchor moved')

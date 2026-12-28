@@ -97,6 +97,12 @@ const MATRIX = {
       '(bulkDeleteEngine.ts only logs an audit row); a row of this shape ' +
       'with no cost is unknown, never priced from the catalog.',
   },
+  reconciliation_remove: {
+    verdict: 'not-loss',
+    writer: '(the September 2026 import only; no current writer)',
+    costed: 'n/a',
+    note: 'a correction of the recorded quantity to a count, not a business event.',
+  },
   sale: {
     verdict: 'not-loss',
     writer: 'routes/sales.ts',

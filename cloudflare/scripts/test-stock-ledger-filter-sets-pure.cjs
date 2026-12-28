@@ -135,17 +135,23 @@ const OFF = {}
 const ON = { filterSets: true }
 
 // Digests of every statement the builder made for these filters at the base commit 4e0ff6952 (before the switch), computed from that commit's source: OFF must stay equal to them.
+// Since then only the question "is this row stock out" has changed (movementIsOutSql); it is put back in its words of that commit before the digest is taken, so nothing else may differ.
 const GOLDEN = [
   [{}, '4243fbf50f2c5269'], [{ search: 'a' }, '02322f8e3a7e1def'], [{ search: 'Cream', view: 'in' }, 'c520763c950e7fbb'], [{ search: '៨៨០២០០០០០០០៣៥', view: 'out', branchId: 1 }, '10060a9ed353f609'],
   [{ supplierId: 71 }, '3d5a16d22228bc11'], [{ supplierId: 71, view: 'in', branchId: 1, startDate: '2026-10-02', endDate: '2026-10-06' }, '9c0a2e7b8c376837'],
   [{ search: 'Fs ', supplierId: 72, view: 'out', startTime: '09:00', endTime: '18:00' }, '6446e8eebaf8664f'], [{ branchId: 2, view: 'out' }, '05690237774fccbb'], [{ productId: 9201 }, 'edd3b4a8feecacd4'],
   [{ movementId: 5, search: 'x' }, '5e2c009933c8e408'],
 ]
+const OUT_AT_BASE = "('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out', 'row_move_out', 'move_out', 'write_off', 'damage_out', 'replacement_out', 'out')"
 const offDigest = (mod, filters) => {
   const q = mod.buildStockLedgerQuery(filters)
   const plan = mod.planStockLedgerKeyset(q, { d: '2026-10-05', i: '2026-10-05 08:15:05.000', id: 77 })
   const nullPlan = mod.planStockLedgerKeyset(q, { d: null, i: null, id: 5 })
-  const text = JSON.stringify([q.whereSql, q.baseWhereSql, q.countSql, q.rowsSql, q.rowsSqlFromEnd, q.summarySql, q.leanSummarySql, q.rowsSqlWith('', 'offset', true), plan.rowsSql, plan.tailSql, nullPlan.rowsSql, q.params])
+  let text = JSON.stringify([q.whereSql, q.baseWhereSql, q.countSql, q.rowsSql, q.rowsSqlFromEnd, q.summarySql, q.leanSummarySql, q.rowsSqlWith('', 'offset', true), plan.rowsSql, plan.tailSql, nullPlan.rowsSql, q.params])
+  for (const alias of ['m', 'mt', 'mn']) {
+    const isOut = mod.movementIsOutSql(alias)
+    text = text.replaceAll(`NOT ${isOut}`, `${alias}.movement_type NOT IN ${OUT_AT_BASE}`).replaceAll(isOut, `${alias}.movement_type IN ${OUT_AT_BASE}`)
+  }
   return require('node:crypto').createHash('sha256').update(text).digest('hex').slice(0, 16)
 }
 const offDrifts = (mod) => GOLDEN.filter(([filters, digest]) => offDigest(mod, filters) !== digest).length

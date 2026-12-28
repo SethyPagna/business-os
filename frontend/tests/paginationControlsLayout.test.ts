@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { createServer, transformWithEsbuild } from 'vite'
+import { createServer, transformWithEsbuild } from './viteTestServer.ts'
 import { closeBrowserFixture, closeCdpBrowser, removeBrowserProfile, waitForBrowser } from './browserProfileTeardown.ts'
 
 // Owner 14 Nov: every pager reads [Back] [item range "21-40 / 1,234"] [page / pages] [Next], on ONE row,

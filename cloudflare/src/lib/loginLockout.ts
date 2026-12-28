@@ -29,11 +29,23 @@ function lockoutKey(username: string): string {
 // username in any case, its email, its phone, its display name) a bucket of
 // its own, so an attacker rotating aliases got 5 free guesses per alias. Once
 // a route has RESOLVED the account it also keys on this id-based value, which
-// every alias shares. The '#' prefix keeps it out of the lowercased
-// typed-username space in practice; a collision would only let someone lock
-// an account they could already lock by typing its username.
-export function userIdLockoutKey(userId: number | string): string {
-  return `#uid:${Number(userId)}`
+// every alias shares.
+export function userIdLockoutKey(userId: number | string): OwnLockoutKey {
+  return new OwnLockoutKey('uid', userId)
+}
+
+// The server's own rows ('#uid:5', '#otp:5') stand in the same column as typed names. An account named "#otp:5" that signed in cleared the wrong codes
+// of account 5, and six wrong tries under that name made account 5 wait. So an own key is a class (nothing that arrives in a request is one), and a
+// typed name of that shape gets one more '#'. Every other name keeps its key: who waits, waits on.
+const OWN_KINDS = ['uid', 'otp'] as const
+class OwnLockoutKey {
+  readonly text: string
+  constructor(kind: typeof OWN_KINDS[number], id: number | string) { this.text = `#${kind}:${Number(id)}` }
+}
+const LOOKS_OWN = new RegExp(`^#+(?:${OWN_KINDS.join('|')}):`)
+function typedLockoutKey(name: string): string {
+  const key = lockoutKey(name)
+  return LOOKS_OWN.test(key) ? `#${key}` : key
 }
 
 // S-auth4d: every lockout key is ALSO scoped to the network it came from.
@@ -46,14 +58,14 @@ export function userIdLockoutKey(userId: number | string): string {
 // per network (P2-1). A network is an IPv4 address or an IPv6 /64
 // (rateLimit.ts clientNetworkKey): one IPv6 subscriber holds 2^64 addresses
 // and would otherwise start every guess on a fresh key.
-export function perNetworkLockoutKey(key: string, ip: string | null | undefined): string {
-  return `${lockoutKey(key)}@${ip ? clientNetworkKey(String(ip)) : 'unknown'}`
+export function perNetworkLockoutKey(key: string | OwnLockoutKey, ip: string | null | undefined): string {
+  return `${key instanceof OwnLockoutKey ? key.text : typedLockoutKey(key)}@${ip ? clientNetworkKey(String(ip)) : 'unknown'}`
 }
 
 // Wrong sign-in codes, counted on their own. The two keys above are cleared by a right password, so typing the password again between codes would
 // start the wait anew; this one is cleared by a finished sign-in only.
-export function otpLockoutKey(userId: number | string): string {
-  return `#otp:${Number(userId)}`
+export function otpLockoutKey(userId: number | string): OwnLockoutKey {
+  return new OwnLockoutKey('otp', userId)
 }
 
 function computeWaitSeconds(failedCount: number): number {

@@ -40,7 +40,7 @@ const realRemoveListener = document.removeEventListener
 document.addEventListener = ((type: string, listener: KeyListener) => { if (type === 'keydown') keyListeners.add(listener) }) as typeof document.addEventListener
 document.removeEventListener = ((type: string, listener: KeyListener) => { if (type === 'keydown') keyListeners.delete(listener) }) as typeof document.removeEventListener
 async function press(key: string, shiftKey = false): Promise<{ defaultPrevented: boolean }> {
-  const event = { key, shiftKey, defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }
+  const event = { key, shiftKey, defaultPrevented: false, preventDefault() { this.defaultPrevented = true }, stopPropagation() {} }
   await act(async () => { for (const listener of [...keyListeners]) listener(event) })
   return event
 }
@@ -113,11 +113,12 @@ try {
   await press('Escape')
   assert.equal(closes, 0, 'Escape does not close the form underneath the save review')
   assert.ok(!surface.text().includes(words.unsaved_changes_title), 'and does not ask to discard it')
-  assert.ok(surface.text().includes('Selling price'), 'the save review is still there')
+  assert.ok(!surface.text().includes('Selling price'), 'the save review is a question: Escape answered Cancel')
+  assert.ok(surface.text().includes('Basic Info'), 'and the form is still there')
   await surface.unmount()
 }
 
-console.log('PASS the product form dialog closes on Escape through its guard, traps Tab, restores focus, and yields Escape to a dialog above it')
+console.log('PASS the product form dialog closes on Escape through its guard, traps Tab, restores focus, and lets a question above it answer Escape')
 } finally {
   MemoryNode.prototype.getClientRects = realClientRects
   MemoryNode.prototype.querySelectorAll = realQuerySelectorAll

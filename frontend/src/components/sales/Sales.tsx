@@ -38,7 +38,8 @@ import { getSalesCustomerPicker, getDeliveryContacts } from '../../api/contactRe
 import { customerRequestIsCurrent, saleCustomerMode } from '../../utils/saleCustomerMode.ts'
 import StatsStrip, { type StatCardDef } from '../shared/StatsStrip.tsx'
 import ShiftHistoryModal from '../shifts/ShiftHistoryModal.tsx'
-import { EMPTY_DATE_TIME_RANGE, todayDateTimeRange, type DateTimeRange } from '../shared/DateTimeRangePicker.tsx'
+import { useTodayRange } from '../shared/useTodayRange.ts'
+import { EMPTY_DATE_TIME_RANGE } from '../shared/DateTimeRangePicker.tsx'
 import { getUsers as fetchUsers } from '../../api/userReadTransport.ts'
 import {
   beginTrackedRequest,
@@ -183,6 +184,8 @@ interface SaleRecord extends Record<string, unknown> {
   customer_name?: string
   customer_membership_number?: string
   customer_phone?: string
+  customer_present_phone?: string | null
+  customer_present_address?: string | null
   customer_address?: string
   delivery_contact_id?: number | null
   delivery_contact_name?: string | null
@@ -263,7 +266,7 @@ interface SaleItemAddition {
 // it. A shape declared once cannot be updated in two places out of three.
 
 type SaleMutationReview = { client_request_id: string; expected_exchange_rate: number; expected_updated_at?: string; money_precision_version?: 1; expected_header_quote?: import('../../utils/saleMutationHeaderQuote.ts').SaleMutationHeaderQuote }
-type SaleMutationUiResult = boolean | { exchangeRateChanged: number; proven_uncommitted?: boolean } | { mutationError: string; code?: string; header_quote?: unknown; proven_uncommitted?: boolean } | { committed: true; response: unknown }
+type SaleMutationUiResult = boolean | { exchangeRateChanged: number; proven_uncommitted?: boolean } | { mutationError: string; code?: string; params?: unknown; header_quote?: unknown; proven_uncommitted?: boolean } | { committed: true; response: unknown }
 type SaleStatusUiResult = boolean | { exchangeRateChanged: number } | { settlementError: string } | { statusUpdatedAt: string }
 
 function statusReplayExtra(request: PreparedSaleStatusRequest): Record<string, unknown> | null {
@@ -323,12 +326,19 @@ function isWriteConflict(error: unknown): boolean {
   )
 }
 
-/** Refusals the sale add/amend routes return before any write, so the saved
- * request can be released. Everything else (5xx, 429, timeouts, idempotency
- * conflicts, money-contract errors) stays unproven. */
+/** The change to a sale's items was refused before any write, or never sent, so
+ * the saved request can be released: every 4xx of the add and amend routes comes
+ * before their one write (cloudflare/scripts/test-sale-line-answers-pure.cjs).
+ * No answer, 408, 425, 429 and 5xx keep it, and so do these, each with a way on:
+ *  - idempotency_conflict: the number belongs to another saved change; Discard asks and drops it.
+ *  - money_precision*: the receipt is read at once and settles it.
+ *  - a network layer's page in place of the server's answer: Retry. */
 export function saleLineRefusalProvesNoCommit(error: unknown): boolean {
-  const row = (error || {}) as { status?: unknown; code?: unknown }
-  return Number(row.status) === 403 || ['write_conflict', 'exchange_rate_changed', 'sale_header_quote_conflict', 'sale_discount_exceeds_price', 'sale_discount_exceeds_subtotal'].includes(String(row.code || ''))
+  const row = (error || {}) as { code?: unknown; reason?: unknown; outcome?: unknown; proven_uncommitted?: unknown }
+  const code = String(row.code || '')
+  if (row.outcome === 'unknown' || /^(edge_interference|cloudflare_access_required|request_(too_large|not_found|failed_page))$/.test(code)) return false
+  return row.proven_uncommitted === true || row.outcome === 'not_dispatched' || (code === 'write_requires_live_server' && row.reason === 'server_offline')
+    || (directMutationRefusedBeforeWrite(error) && !code.startsWith('money_precision'))
 }
 
 function normalizeFiniteIdsFrom<T = unknown>(items: T[] = [], getValue: (value: T) => unknown = (value) => value): number[] {
@@ -449,7 +459,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
   // stats strip AND the receipts list — there is no separate hidden Period
   // filter. Receipts initially show all time; quick ranges are chosen inside
   // the opened date/time picker rather than silently pre-filtering to Today.
-  const [stripRange, setStripRange] = useState<DateTimeRange>(() => todayDateTimeRange())
+  const [stripRange, setStripRange] = useTodayRange()
   // The exact sale a link named (salesFocus.ts): while the search box still holds its receipt and no dates are set, the list and totals read it by id.
   const [salesFocus, setSalesFocus] = useState<SalesFocus | null>(null)
   // An EntityLink elsewhere (the shift report's "changed after close" sales)
@@ -1656,7 +1666,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
         await loadSales().catch(() => {})
         return { mutationError: `${(t('write_conflict_older_version') || '').replace('{entityLower}', t('sale') || 'sale')} ${t('sale_edit_redo_latest')}`, code: 'write_conflict', proven_uncommitted: true }
       }
-      return { mutationError: `${translateOr('sale_items_add_failed', 'Could not add the items')}: ${saleInvalidRateMessage(error) ?? getErrorMessage(error, String(error || 'Unknown error'))}`, ...(typeof (error as { code?: unknown } | null)?.code === 'string' ? { code: (error as { code: string }).code } : {}), ...(saleLineRefusalProvesNoCommit(error) ? { proven_uncommitted: true } : {}) }
+      return { mutationError: `${translateOr('sale_items_add_failed', 'Could not add the items')}: ${saleInvalidRateMessage(error) ?? getErrorMessage(error, String(error || 'Unknown error'))}`, ...(typeof (error as { code?: unknown } | null)?.code === 'string' ? { code: (error as { code: string }).code, params: (error as { params?: unknown }).params } : {}), ...(saleLineRefusalProvesNoCommit(error) ? { proven_uncommitted: true } : {}) }
     }
   }
 
@@ -1727,7 +1737,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
         await loadSales().catch(() => {})
         return { mutationError: `${(t('write_conflict_older_version') || '').replace('{entityLower}', t('sale') || 'sale')} ${t('sale_edit_redo_latest')}`, code: 'write_conflict', proven_uncommitted: true }
       }
-      return { mutationError: `${translateOr('sale_amend_failed', 'Could not update the sale')}: ${saleInvalidRateMessage(error) ?? getErrorMessage(error, String(error || 'Unknown error'))}`, ...(typeof (error as { code?: unknown } | null)?.code === 'string' ? { code: (error as { code: string }).code } : {}), ...(saleLineRefusalProvesNoCommit(error) ? { proven_uncommitted: true } : {}) }
+      return { mutationError: `${translateOr('sale_amend_failed', 'Could not update the sale')}: ${saleInvalidRateMessage(error) ?? getErrorMessage(error, String(error || 'Unknown error'))}`, ...(typeof (error as { code?: unknown } | null)?.code === 'string' ? { code: (error as { code: string }).code, params: (error as { params?: unknown }).params } : {}), ...(saleLineRefusalProvesNoCommit(error) ? { proven_uncommitted: true } : {}) }
     }
   }
 
@@ -2102,7 +2112,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
         value: String(returnCount),
         sub: returnCount > 0 ? fmtUSD(refundUsd) : undefined,
         tone: returnCount > 0 ? ('warn' as const) : undefined,
-        hint: translateOr('stats_returns_hint', 'Customer returns created in the range (cancelled returns excluded). Refunds here are not subtracted from the Revenue card — Revenue matches the Dashboard for the same range.'),
+        hint: translateOr('stats_returns_hint', 'Customer returns created in the range (cancelled returns and cancelled sales excluded). Refunds here are not subtracted from the Revenue card — Revenue matches the Dashboard for the same range.'),
         details: [
           { label: t('returns') || 'Returns', value: String(returnCount) },
           { label: translateOr('stats_refunded_by_return_date', 'Refunded (by return date)'), value: fmtUSD(refundUsd), tone: returnCount > 0 ? ('crit' as const) : undefined },
@@ -2674,7 +2684,9 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
       savePendingBulkFieldRequest(payload)
       const result = await updateSalesBulkField(payload)
       if (!current()) return false
-      if (result.changedCount === 0) {
+      // Choosing the same customer again brings today's phone and address; unchanged then means the sale already has them.
+      const sameCustomer = payload.action.kind === 'customer' && payload.action.source_id != null && payload.action.source_id === payload.action.target_id
+      if (result.changedCount === 0 && !sameCustomer) {
         savePendingBulkFieldRequest(null)
         setSaleCustomerPrompt(null)
         setSaleCustomerNameForm(null)
@@ -3089,12 +3101,13 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
             key={`${statusSecurityScope}:${detailSale.id}`}
             sale={detailSale}
             lineRefreshRequired={lineRefreshGate?.security === statusSecurityScope && lineRefreshGate.saleId === Number(detailSale.id) && !mutationVersionAtLeast(detailSale.updated_at, lineRefreshGate.version)}
-            onRefreshLineReview={() => lineRefreshGate && refreshCommittedLineSale(lineRefreshGate.saleId, lineRefreshGate.version, lineRefreshGate.security)}
+            onRefreshLineReview={() => refreshCommittedLineSale(Number(detailSale.id), lineRefreshGate?.saleId === Number(detailSale.id) ? lineRefreshGate.version : '', statusSecurityScope)}
             pendingStatus={!directStatusSaving && activePendingDirectStatus?.entityId === String(detailSale.id)}
             statusRecoveryOwner={isActive && activePendingDirectStatus && pendingStatusProblemRef.current ? { actorId: activePendingDirectStatus.actorId, requestId: activePendingDirectStatus.body.client_request_id, problem: pendingStatusProblemRef.current } : null}
             onRetryStatus={canChangeSaleStatus ? retryPendingDirectStatusRequest : undefined}
             onDiscardStatus={discardPendingDirectStatus}
             settings={settings}
+            covered={Boolean(saleCustomerPrompt || saleCustomerProfile || saleCustomerNameForm || statusPrompt || cancelPrompt)}
             onClose={() => setDetailSale(null)}
             // View-only (Part 557): omit the write callbacks so the modal hides
             // its status buttons and membership form entirely.

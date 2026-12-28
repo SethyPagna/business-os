@@ -6,7 +6,7 @@ const Database = require('better-sqlite3')
 const root = path.join(__dirname, '..')
 const sql = new Database(':memory:')
 sql.exec(`
-CREATE TABLE customers(id INTEGER PRIMARY KEY, is_anonymous INTEGER DEFAULT 0);
+CREATE TABLE customers(id INTEGER PRIMARY KEY, name TEXT, phone TEXT, is_anonymous INTEGER DEFAULT 0);
 CREATE TABLE sales(id INTEGER PRIMARY KEY, created_at TEXT, sale_status TEXT, branch_id INTEGER, branch_name TEXT,
  cashier_name TEXT, cashier_id INTEGER, customer_id INTEGER, customer_name TEXT, customer_phone TEXT, receipt_number TEXT, payment_method TEXT,
  subtotal_usd REAL, discount_usd REAL DEFAULT 0, membership_discount_usd REAL DEFAULT 0, tax_usd REAL DEFAULT 0,
@@ -15,7 +15,7 @@ CREATE TABLE sales(id INTEGER PRIMARY KEY, created_at TEXT, sale_status TEXT, br
 CREATE TABLE sale_items(id INTEGER PRIMARY KEY, sale_id INTEGER, cost_price_usd REAL, quantity REAL);
 CREATE TABLE returns(id INTEGER PRIMARY KEY, sale_id INTEGER, created_at TEXT, branch_id INTEGER, return_number TEXT,
  receipt_number TEXT, customer_id INTEGER, customer_name TEXT, return_scope TEXT DEFAULT 'customer', return_type TEXT, reason TEXT,
- status TEXT DEFAULT 'completed', total_refund_usd REAL DEFAULT 0, total_refund_khr REAL DEFAULT 0, owed_reduction_usd REAL NOT NULL DEFAULT 0, refund_currency TEXT);
+ status TEXT DEFAULT 'completed', total_refund_usd REAL DEFAULT 0, total_refund_khr REAL DEFAULT 0, owed_reduction_usd REAL NOT NULL DEFAULT 0, refund_currency TEXT, refund_payments TEXT, refund_rate REAL, refund_cash_usd REAL, refund_cash_khr REAL);
 CREATE TABLE return_items(id INTEGER PRIMARY KEY, return_id INTEGER, cost_price_usd REAL, quantity REAL, stock_action TEXT, return_to_stock INTEGER);
 CREATE TABLE fees(id INTEGER PRIMARY KEY, created_at TEXT, fee_date TEXT, branch_id INTEGER, sale_id INTEGER, fee_type TEXT,
  label TEXT, notes TEXT, amount_usd REAL DEFAULT 0, amount_khr REAL DEFAULT 0);
@@ -85,7 +85,7 @@ const reportsModule=load('routes/reports.ts',{
  }},
  '../lib/permissions':load('lib/permissions.ts'),
  // The returns overview sums drawer cash with the shift kernel's SQL (0260); load it once, with the fixture DB.
- '../lib/shiftReconciliation':load('lib/shiftReconciliation.ts',{'./db':{getDb:()=>db},'./salesAnalytics':analytics,
+ '../lib/shiftReconciliation':load('lib/shiftReconciliation.ts',{'./saleStatusResolution':require('./harness/sale_status_resolution.cjs'),'./db':{getDb:()=>db},'./salesAnalytics':analytics,
    './nativeSaleChange':nativeSaleChange,'./paymentMethodRegistry':load('lib/paymentMethodRegistry.ts')}),
 })
 const app=reportsModule.default
@@ -179,7 +179,7 @@ async function overview(query='',scope='all'){const res=await app.request('http:
  const lowStockStub = { ...lowStockRule, loadLowStockConfig: async () => lowStockRule.DEFAULT_LOW_STOCK_CONFIG }
 
  const registry=load('lib/paymentMethodRegistry.ts')
- const reconciliation=load('lib/shiftReconciliation.ts',{'./db':{getDb:()=>db},'./salesAnalytics':analytics,
+ const reconciliation=load('lib/shiftReconciliation.ts',{'./saleStatusResolution':require('./harness/sale_status_resolution.cjs'),'./db':{getDb:()=>db},'./salesAnalytics':analytics,
    './nativeSaleChange':nativeSaleChange,'./paymentMethodRegistry':registry})
  const telegram=load('lib/telegram.ts',{'./lowStockSettings':lowStockStub,'./db':{getDb:()=>db},'./businessDateWindow':dates,
    './salesAnalytics':analytics,'./saleTotals':saleTotals,'./nativeSaleChange':nativeSaleChange,
@@ -235,7 +235,7 @@ async function overview(query='',scope='all'){const res=await app.request('http:
  assert.equal(canonical.unvalued_tx_count,2,'the held-out receipts are counted rather than hidden -- R5 and the header-less id 99 inserted above')
  assert.equal(canonical.unvalued_cost_usd,45)
  await assertCanonical()
- sql.exec("INSERT INTO customers VALUES(101,1),(102,0); UPDATE sales SET customer_id=101,customer_name='Old shared name' WHERE id=1; UPDATE sales SET customer_id=102,customer_name='General' WHERE id=2; UPDATE returns SET customer_id=101 WHERE id=1")
+ sql.exec("INSERT INTO customers(id,is_anonymous) VALUES(101,1),(102,0); UPDATE sales SET customer_id=101,customer_name='Old shared name' WHERE id=1; UPDATE sales SET customer_id=102,customer_name='General' WHERE id=2; UPDATE returns SET customer_id=101 WHERE id=1")
  const identities=(await get('sales','')).body.rows
  assert.equal(identities.find(r=>r.id===1).customer,'')
  assert.equal(identities.find(r=>r.id===1).customer_phone,'0123')

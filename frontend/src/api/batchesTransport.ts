@@ -31,6 +31,8 @@ export function getReceivingCostPreview(lines: ReceivingCostPreviewLine[], signa
 
 export type ProductBatch = {
   id: number
+  /** False: the date names no supplier. Sent to everyone, the name only to those who may see it. */
+  source_known?: boolean
   lot_code: string | null
   expiry_date: string | null
   received_at: string | null

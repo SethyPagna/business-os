@@ -112,6 +112,8 @@ type MovementGroupPage = {
 }
 
 type InventoryMovementsSurfaceProps = {
+  /** Without "View product costs" the server sends no cost, so no cost column is drawn. */
+  canViewCosts: boolean
   movementColorClass: (group: MovementGroup) => string
   PaginationControls: ComponentType<PaginationControlsProps>
   expandedMovementGroups: Set<MovementId>
@@ -194,6 +196,7 @@ function rowClock(raw: string | null | undefined): string {
 }
 
 export default function InventoryMovementsSurface({
+  canViewCosts,
   movementColorClass,
   PaginationControls,
   expandedMovementGroups,
@@ -242,7 +245,7 @@ export default function InventoryMovementsSurface({
   const { askToConfirm, confirmDialog } = useConfirmDialog()
   // Every data column of the desktop table, for the day/action header rows
   // to span; +1 while the Select-mode checkbox column exists.
-  const desktopColumnCount = movementSelectMode ? 8 : 7
+  const desktopColumnCount = (movementSelectMode ? 8 : 7) - (canViewCosts ? 0 : 1)
 
   // The expanded view is ONE excel-style bordered table of the group's
   // child records (user, Aug 31: "for expanded do excel style" -- replacing
@@ -293,13 +296,13 @@ export default function InventoryMovementsSurface({
           ) : null}
         </div>
         <div className="overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700">
-          <table className="w-full min-w-[560px] border-collapse text-xs">
+          <table className="table-bordered w-full min-w-[560px] text-xs">
             <thead>
-              <tr className="bg-gray-100 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:bg-gray-800 dark:text-gray-400">
+              <tr className="text-left">
                 <th className={`${cellClass} w-8 text-right`}>#</th>
                 <th className={cellClass}>{t('product') || 'Product'}</th>
                 <th className={`${cellClass} text-right`}>{t('quantity') || 'Qty'}</th>
-                <th className={`${cellClass} text-right`}>{t('cost') || 'Cost'}</th>
+                {canViewCosts ? <th className={`${cellClass} text-right`}>{t('cost') || 'Cost'}</th> : null}
                 <th className={cellClass}>{t('branch') || 'Branch'}</th>
                 <th className={cellClass}>{t('user') || 'User'}</th>
                 <th className={cellClass}>{t('time') || 'Time'}</th>
@@ -322,7 +325,7 @@ export default function InventoryMovementsSurface({
                     </button>
                   </td>
                   <td className={`${cellClass} text-right font-semibold tabular-nums text-gray-900 dark:text-white`}>{movement.quantity}</td>
-                  <td className={`${cellClass} text-right tabular-nums text-emerald-600 dark:text-emerald-400`}>{(movement.total_cost_usd || 0) > 0 ? fmtUSD(movement.total_cost_usd || 0) : ''}</td>
+                  {canViewCosts ? <td className={`${cellClass} text-right tabular-nums text-emerald-600 dark:text-emerald-400`}>{(movement.total_cost_usd || 0) > 0 ? fmtUSD(movement.total_cost_usd || 0) : ''}</td> : null}
                   <td className={`${cellClass} text-gray-600 dark:text-gray-300`}>{historyField(movement.branch_name)}</td>
                   <td className={`${cellClass} text-gray-600 dark:text-gray-300`}>{historyActor(movement.user_name)}</td>
                   <td className={`${cellClass} whitespace-nowrap tabular-nums text-gray-600 dark:text-gray-300`}>{fmtTime(movement.created_at)}</td>
@@ -547,7 +550,7 @@ export default function InventoryMovementsSurface({
                                 <div className="flex items-start gap-2 text-right">
                                   <div>
                                     <div className="text-sm font-bold text-gray-900 dark:text-white">{group.totalQuantity}</div>
-                                    <div className="text-[10px] text-emerald-600 dark:text-emerald-400">{fmtUSD(group.totalCostUsd || 0)}</div>
+                                    {canViewCosts ? <div className="text-[10px] text-emerald-600 dark:text-emerald-400">{fmtUSD(group.totalCostUsd || 0)}</div> : null}
                                   </div>
                                   <ChevronDown className={`mt-0.5 h-4 w-4 text-gray-400 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
                                 </div>
@@ -570,8 +573,8 @@ export default function InventoryMovementsSurface({
 
           <div className="card hidden overflow-hidden sm:block">
             <div className="overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead className="sticky top-0 z-10 bg-gray-50 dark:bg-gray-700/50">
+              <table className="list-table w-full text-xs">
+                <thead className="sticky top-0 z-10">
                   <tr>
                     {movementSelectMode ? (
                       <th className="w-10 px-3 py-2">
@@ -586,10 +589,10 @@ export default function InventoryMovementsSurface({
                       </th>
                     ) : null}
                     <th className="whitespace-nowrap px-3 py-2 text-left font-semibold text-gray-600 dark:text-gray-400">{t('time') || 'Time'}</th>
-                    <th className="px-3 py-2 text-left font-semibold text-gray-600 dark:text-gray-400">Activity</th>
+                    <th className="px-3 py-2 text-left font-semibold text-gray-600 dark:text-gray-400">{t('activity') || 'Activity'}</th>
                     <th className="px-3 py-2 text-left font-semibold text-gray-600 dark:text-gray-400">{t('title') || 'Title'}</th>
                     <th className="px-3 py-2 text-right font-semibold text-gray-600 dark:text-gray-400">{t('quantity')}</th>
-                    <th className="px-3 py-2 text-right font-semibold text-gray-600 dark:text-gray-400">{t('total')}</th>
+                    {canViewCosts ? <th className="px-3 py-2 text-right font-semibold text-gray-600 dark:text-gray-400">{t('total')}</th> : null}
                     <th className="px-3 py-2 text-left font-semibold text-gray-600 dark:text-gray-400 hidden lg:table-cell">{t('branch')}</th>
                     <th className="px-3 py-2 text-left font-semibold text-gray-600 dark:text-gray-400 hidden xl:table-cell">{t('user')}</th>
                   </tr>
@@ -690,7 +693,7 @@ export default function InventoryMovementsSurface({
                                     </button>
                                   </td>
                                   <td className="px-3 py-2 text-right font-bold text-gray-900 dark:text-white">{group.totalQuantity}</td>
-                                  <td className="px-3 py-2 text-right text-emerald-600 dark:text-emerald-400">{fmtUSD(group.totalCostUsd || 0)}</td>
+                                  {canViewCosts ? <td className="px-3 py-2 text-right text-emerald-600 dark:text-emerald-400">{fmtUSD(group.totalCostUsd || 0)}</td> : null}
                                   <td className="px-3 py-2 text-gray-500 hidden lg:table-cell">{group.branchSummary || ''}</td>
                                   <td className="px-3 py-2 text-gray-500 hidden xl:table-cell">{group.userSummary || ''}</td>
                                 </tr>

@@ -329,7 +329,7 @@ function normalizeNumberSeparators(value: unknown): string {
     const before = text.slice(0, lastComma)
     const hasSpaceGrouping = /\d\s+\d/.test(before)
     const commaCount = (text.match(/,/g) || []).length
-    const looksLikeThousands = !hasSpaceGrouping && commaCount === 1 && after.length === 3 && before.replace(/\D/g, '').length <= 3
+    const looksLikeThousands = (!hasSpaceGrouping && commaCount === 1 && after.length === 3 && before.replace(/\D/g, '').length <= 3) || /^\d{1,3}(?:,\d{3}){2,}$/.test(text)
     decimalSeparator = looksLikeThousands ? '' : ','
   } else if (lastDot >= 0) {
     const after = text.slice(lastDot + 1).replace(/\D/g, '')
@@ -366,7 +366,8 @@ export function normalizeCsvPercent(value: unknown, fallback = 0): number {
 }
 
 export function parseCsvCost(value: unknown): number | null | 'invalid' {
-  if (value == null || String(value).trim() === '' || /^null$/i.test(String(value).trim())) return null
+  // Characters nobody sees leave a cell empty (cloudflare/src/lib/importNumbers.ts parseImportCost).
+  if (/^(?:null)?$/i.test(String(value ?? '').replace(/[\u00A0\u200B-\u200D\u2060\uFEFF]/g, ' ').trim())) return null
   const text = normalizeNumericText(value).replace(/[\u17DB$€£¥₩฿]|(?:usd|khr|riel|reil|dollars?)/gi, '').trim()
   if (!/^[+\-]?[\d.,\s]+$/.test(text) || !/\d/.test(text)) return 'invalid'
   const number = parseCsvNumber(value, NaN)

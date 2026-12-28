@@ -206,15 +206,16 @@ export function translateMovementType(type: unknown, t?: (key: string) => string
 // genuine outflows the backend writes (the move-row out leg, damaged goods,
 // exchange replacements, CSV-import removals) that were previously mis-signed
 // as stock IN.
-function movementSign(type: unknown): -1 | 1 {
+// `quantity` matters for two kinds, Out when stored below zero: a merge's "Remove the stock" and a damaged intake's reversal.
+function movementSign(type: unknown, quantity: unknown): -1 | 1 {
   const key = String(type || '').toLowerCase()
-  if (['remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out', 'row_move_out', 'move_out', 'write_off', 'damage_out', 'replacement_out', 'out'].includes(key)) return -1
-  return 1
+  if (['remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out', 'row_move_out', 'move_out', 'write_off', 'damage_out', 'replacement_out', 'out', 'reconciliation_remove', 'delete'].includes(key)) return -1
+  return (key === 'adjustment' || key === 'damage_reversal') && Number(quantity) < 0 ? -1 : 1
 }
 
-/** A movement's quantity with the direction its type implies -- the ledger's signed_quantity. */
+/** A movement's quantity with the direction it implies -- the ledger's signed_quantity. */
 export function signedMovementQuantity(type: unknown, quantity: unknown): number {
-  return movementSign(type) * Math.abs(Number(quantity) || 0)
+  return movementSign(type, quantity) * Math.abs(Number(quantity) || 0)
 }
 
 // Semantic stock-movement color map, replacing the old scheme of 13
@@ -258,7 +259,7 @@ export function movementColorClassForRecord(movement: MovementRecord): string {
 function movementSignedValue(movement: MovementRecord, field: string): number {
   const value = Number(movement?.[field] || 0)
   if (!Number.isFinite(value)) return 0
-  return Math.abs(value) * movementSign(movement?.movement_type)
+  return Math.abs(value) * movementSign(movement?.movement_type, movement?.quantity)
 }
 
 function movementAbsoluteValue(movement: MovementRecord, field: string): number {
@@ -318,12 +319,12 @@ export function buildMovementGroups(movements: unknown[] = []): MovementGroup[] 
         signedQuantity: movementSignedValue(normalizedMovement, 'quantity'),
         signedCostUsd: movementSignedValue(normalizedMovement, 'total_cost_usd'),
         signedCostKhr: movementSignedValue(normalizedMovement, 'total_cost_khr'),
-        totalQuantityIn: movementSign(normalizedMovement.movement_type) > 0 ? movementAbsoluteValue(normalizedMovement, 'quantity') : 0,
-        totalQuantityOut: movementSign(normalizedMovement.movement_type) < 0 ? movementAbsoluteValue(normalizedMovement, 'quantity') : 0,
-        totalCostUsdIn: movementSign(normalizedMovement.movement_type) > 0 ? movementAbsoluteValue(normalizedMovement, 'total_cost_usd') : 0,
-        totalCostUsdOut: movementSign(normalizedMovement.movement_type) < 0 ? movementAbsoluteValue(normalizedMovement, 'total_cost_usd') : 0,
-        totalCostKhrIn: movementSign(normalizedMovement.movement_type) > 0 ? movementAbsoluteValue(normalizedMovement, 'total_cost_khr') : 0,
-        totalCostKhrOut: movementSign(normalizedMovement.movement_type) < 0 ? movementAbsoluteValue(normalizedMovement, 'total_cost_khr') : 0,
+        totalQuantityIn: movementSign(normalizedMovement.movement_type, normalizedMovement.quantity) > 0 ? movementAbsoluteValue(normalizedMovement, 'quantity') : 0,
+        totalQuantityOut: movementSign(normalizedMovement.movement_type, normalizedMovement.quantity) < 0 ? movementAbsoluteValue(normalizedMovement, 'quantity') : 0,
+        totalCostUsdIn: movementSign(normalizedMovement.movement_type, normalizedMovement.quantity) > 0 ? movementAbsoluteValue(normalizedMovement, 'total_cost_usd') : 0,
+        totalCostUsdOut: movementSign(normalizedMovement.movement_type, normalizedMovement.quantity) < 0 ? movementAbsoluteValue(normalizedMovement, 'total_cost_usd') : 0,
+        totalCostKhrIn: movementSign(normalizedMovement.movement_type, normalizedMovement.quantity) > 0 ? movementAbsoluteValue(normalizedMovement, 'total_cost_khr') : 0,
+        totalCostKhrOut: movementSign(normalizedMovement.movement_type, normalizedMovement.quantity) < 0 ? movementAbsoluteValue(normalizedMovement, 'total_cost_khr') : 0,
         items: [normalizedMovement],
       })
       continue
@@ -336,7 +337,7 @@ export function buildMovementGroups(movements: unknown[] = []): MovementGroup[] 
     existing.signedQuantity += movementSignedValue(normalizedMovement, 'quantity')
     existing.signedCostUsd += movementSignedValue(normalizedMovement, 'total_cost_usd')
     existing.signedCostKhr += movementSignedValue(normalizedMovement, 'total_cost_khr')
-    if (movementSign(normalizedMovement.movement_type) > 0) {
+    if (movementSign(normalizedMovement.movement_type, normalizedMovement.quantity) > 0) {
       existing.totalQuantityIn += movementAbsoluteValue(normalizedMovement, 'quantity')
       existing.totalCostUsdIn += movementAbsoluteValue(normalizedMovement, 'total_cost_usd')
       existing.totalCostKhrIn += movementAbsoluteValue(normalizedMovement, 'total_cost_khr')

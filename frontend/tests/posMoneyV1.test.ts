@@ -12,13 +12,16 @@ import { normalizePromotionRule } from '../src/utils/promotionRules.ts'
 import { capturedSaleLineEdit, saleLineEditPreview, saleRemovalSubtotal } from '../src/utils/saleLineEditor.ts'
 import { quoteSaleMutationHeader } from '../src/utils/saleMutationHeaderQuote.ts'
 import { compareSaleHeaderQuote } from '../src/utils/saleMutationHeaderQuote.ts'
-import { runSaleLineMutation, loadPendingDirectMutation, withSaleLineMutationLock, replaceReviewedSaleLineHeader, mutationVersionAtLeast } from '../src/utils/directMutationRequest.ts'
+import { runSaleLineMutation, loadPendingDirectMutation, withSaleLineMutationLock, replaceReviewedSaleLineHeader, mutationVersionAtLeast, savedSaleLineChange } from '../src/utils/directMutationRequest.ts'
+import { directMutationRefusedBeforeWrite } from '../src/utils/directMutationRefusal.ts'
 import { stagedLineFromSheetPick, stagedLinePricingIntent, mergeStagedAddLine } from '../src/components/sales/saleAddLines.ts'
 import { nativeChangeAmounts, sumMoney4, multiplyMoney4, sellingPriceCeilCent, sellingPriceDivideCeilCent } from '../src/utils/moneyPrecision.ts'
 import { applyManualDiscount } from '../src/components/pos/posCore.ts'
-import { frozenSaleOwnerStillCurrent, normalizeOfflineSaleOwner, organizationAssignedSince, OFFLINE_OWNER_REVIEW_MESSAGE } from '../src/api/offlineQueueOwnership.ts'
+import { authenticatedOrganizationId, frozenSaleOwnerStillCurrent, normalizeOfflineSaleOwner, organizationAssignedSince, OFFLINE_OWNER_REVIEW_MESSAGE } from '../src/api/offlineQueueOwnership.ts'
 import { saleSubmitRefusalText } from '../src/api/saleSubmitErrors.ts'
 import { saleRefusalReleaseKind } from '../src/components/pos/cashShiftRefusalRelease.ts'
+import { newSaleRequestId, savedSaleIsSent, savedSalePaidOtherwise } from '../src/components/pos/posOrderTabs.ts'
+import { saleStatusDisplay } from '../src/utils/saleStatusDisplay.ts'
 
 const saved = { id: 17, subtotal_usd: 1.2345, discount_usd: 0, membership_discount_usd: 0, tax_usd: 0, exchange_rate: 4000, amount_paid_usd: 1.23, amount_paid_khr: 0, items: [{ quantity: 1, applied_price_usd: 1.2345, total_usd: 1.2345 }], money_precision_version: 1, calculated_total_usd: 1.2345, rounding_adjustment_usd: -0.0045, total_usd: 1.23, subtotal_khr: 4938, discount_khr: 0, membership_discount_khr: 0, tax_khr: 0, total_khr: 4920, delivery_fee_usd: 0, delivery_fee_khr: 0, change_usd: 0, change_khr: 0 }
 const pricingJson = serializeSaleItemPricing({ version: 1, pool_key: 'callback-pool', evaluation_time: '2026-09-13T00:00:00.000Z', exchange_rate: 4000, rules: [], lines: [{ line_key: 'callback-line', source: 'manual', product: { id: 7, selling_price_usd: 1.24 }, selling_price_input_usd: 1.24, manual: { type: 'fixed', value: 0.0055 } }] }, { 'callback-line': 1 }, 'callback-line', { version: 1, lines: [{ line_key: 'callback-line', amount: 1.2345 }], discount_usd: 0, membership_discount_usd: 0, tax_usd: 0 })
@@ -56,7 +59,7 @@ const ownerGuardStart = posSource.indexOf('function assertPosCheckoutOwner(')
 const ownerGuardEnd = posSource.indexOf('\n}\n', ownerGuardStart) + 2
 assert.ok(ownerGuardStart > 0 && ownerGuardEnd > ownerGuardStart)
 const ownerGuardCode = transformSync(posSource.slice(ownerGuardStart, ownerGuardEnd), { loader: 'tsx' }).code
-const assertPosCheckoutOwner = new Function('env', `with(env) { ${ownerGuardCode}; return assertPosCheckoutOwner }`)({ normalizeOfflineSaleOwner, frozenSaleOwnerStillCurrent, organizationAssignedSince, captureOfflineSaleOwner: () => checkoutOwner, OFFLINE_OWNER_REVIEW_MESSAGE })
+const assertPosCheckoutOwner = new Function('env', `with(env) { ${ownerGuardCode}; return assertPosCheckoutOwner }`)({ authenticatedOrganizationId, normalizeOfflineSaleOwner, frozenSaleOwnerStillCurrent, organizationAssignedSince, captureOfflineSaleOwner: () => checkoutOwner, OFFLINE_OWNER_REVIEW_MESSAGE })
 const tagStart = posSource.indexOf('  const toggleTierTag = '), tagEnd = posSource.indexOf('\n  }\n', tagStart) + 4
 let tagged: any
 new Function('env', `with(env) { ${transformSync(posSource.slice(tagStart, tagEnd), { loader: 'tsx' }).code}; toggleTierTag('original-line') }`)({
@@ -84,7 +87,10 @@ assert.equal(priceUpdates.length, 2)
 const callbackStart = posSource.indexOf('  const handleCheckout = async')
 const callbackEnd = posSource.indexOf('\n  }\n', callbackStart) + 4
 assert.ok(callbackStart > 0 && callbackEnd > callbackStart)
-const callbackCode = transformSync(posSource.slice(callbackStart, callbackEnd), { loader: 'tsx' }).code
+const keepStart = posSource.indexOf('  const keepChangedOrder = ')
+assert.ok(keepStart > 0)
+const keepCode = transformSync(posSource.slice(keepStart, callbackStart), { loader: 'tsx' }).code // with notedReceipt, which stands between them
+const callbackCode = keepCode + transformSync(posSource.slice(callbackStart, callbackEnd), { loader: 'tsx' }).code
 const changeStart = posSource.indexOf('  const totalPaid    =')
 const changeEnd = posSource.indexOf('\n\n', posSource.indexOf('  const changeKhr    =', changeStart))
 const changeCode = transformSync(posSource.slice(changeStart, changeEnd), { loader: 'tsx' }).code
@@ -109,19 +115,20 @@ const pendingBasket = new Function('env', `with(env) { ${transformSync(posSource
   pricedCart: { error: new Error('current rules unavailable') }, exchangeRate: 9999, taxRate: 1, settings: { tax_rate: 100 }, SaleCheckoutRecoveryRequiredError,
 })
 assert.equal(pendingBasket.totals.totalUsd, 29, 'actual pending basket memo never recalculates against current FX/tax/rules')
-async function checkoutProbe(options: { body?: Record<string, unknown>; proof?: unknown; lookupError?: boolean; switchActor?: boolean; writeError?: string; savingBlocked?: boolean }) {
+async function checkoutProbe(options: { body?: Record<string, unknown>; proof?: unknown; lookupError?: boolean; switchActor?: boolean; writeError?: string; writeParams?: Record<string, unknown>; savingBlocked?: boolean }) {
   const sent: unknown[] = [], printed: unknown[] = [], notices: string[] = [], closed: unknown[] = []
   let generation = 1
   const env: any = {
     user: { id: 71, organization_id: null }, assertPosCheckoutOwner,
     savingBlocked: options.savingBlocked === true, savingBlockedText: 'no-connection',
     loading: false, checkoutInFlightRef: { current: false }, resolvedActiveId: 'order1',
-    active: { checkoutRequestId: 'request-1', checkoutPayload: options.body, cart: [{ intentionallyChanged: true }] },
+    active: { id: 'order1', checkoutRequestId: 'request-1', checkoutPayload: options.body, cart: [{ intentionallyChanged: true }] },
+    ordersRef: { get current() { return [env.active] } },
     checkoutRequestIdsRef: { current: new Map() },
     captureActorReadScope: () => generation, isActorReadScopeCurrent: (scope: number) => scope === generation,
     assertActorSessionDispatchAllowed: (scope: number) => { if (scope !== generation) throw new Error('stale actor') },
     getSaleWriteTransport: async () => { if (options.switchActor) generation++; return { recoverSaleCreateReceipt: async () => { if (options.lookupError) throw new Error('403'); return options.proof ?? { committed: false } } } },
-    createPosSale: async (body: unknown) => { sent.push(body); if (options.writeError) throw Object.assign(new Error(options.writeError), { code: options.writeError }); return { id: 17, sale: saved } },
+    createPosSale: async (body: unknown) => { sent.push(body); if (options.writeError) throw Object.assign(new Error(options.writeError), { code: options.writeError, params: options.writeParams }); return { id: 17, sale: saved } },
     setOrders: (update: any) => { env.reviewState = update([{ id: 'order1', checkoutRequestId: 'request-1', checkoutPayload: frozen }]) },
     canonicalSaleReceipt, frozenSaleCheckoutBody, SaleCheckoutRecoveryRequiredError, isSaleRecorded,
     withLoaderTimeout: (run: () => unknown) => run(), POS_CHECKOUT_TIMEOUT_MS: 100,
@@ -130,7 +137,7 @@ async function checkoutProbe(options: { body?: Record<string, unknown>; proof?: 
     t: (key: string) => key, notify: (message: string) => notices.push(message),
     getErrorMessage: (error: Error) => error.message, localizeBranchRuleError: (error: unknown) => error,
     // POS.tsx imports it; the extracted callback runs with the real one.
-    saleSubmitRefusalText, saleRefusalReleaseKind,
+    saleSubmitRefusalText, saleRefusalReleaseKind, newSaleRequestId, savedSaleIsSent, takeOrdersFromOtherTab: () => false,
   }
   const callback = new Function('env', `with(env) { ${callbackCode}; return handleCheckout }`)(env)
   await callback()
@@ -274,7 +281,7 @@ function rawSalesCallback(name: string, env: Record<string, unknown>) {
 function actualSalesCallback(name: string, input: Record<string, unknown>) {
   const env: Record<string, any> = { ...input, mutationVersionAtLeast }
   const provesStart = salesSource.indexOf('export function saleLineRefusalProvesNoCommit'), provesEnd = salesSource.indexOf('\n}\n', provesStart) + 3
-  env.saleLineRefusalProvesNoCommit = new Function(`${transformSync(salesSource.slice(provesStart + 'export '.length, provesEnd), { loader: 'ts' }).code}; return saleLineRefusalProvesNoCommit`)()
+  env.saleLineRefusalProvesNoCommit = new Function('directMutationRefusedBeforeWrite', `${transformSync(salesSource.slice(provesStart + 'export '.length, provesEnd), { loader: 'ts' }).code}; return saleLineRefusalProvesNoCommit`)(directMutationRefusedBeforeWrite)
   env.setLineRefreshGate = (value: any) => { env.lineRefreshGate = typeof value === 'function' ? value(env.lineRefreshGate) : value }
   env.readAuthoritativeSale = async (id: number, accept: (row: any) => boolean) => {
     const row = { id, updated_at: '2026-10-04T00:00:01.000Z', items: [] }
@@ -324,6 +331,8 @@ try {
     moneyCapability: { assertReady: () => {} }, onAmend: async (_id: unknown, body: unknown) => { sends.push(body); throw new Error('lost acknowledgement') }, onAddItems: undefined,
     t: (key: string) => key, compareSaleHeaderQuote, headerQuote: editEnv.headerQuote, setLineHeaderConflict: () => {}, setLineReviewConfirm: () => {}, setAmendConfirm: () => {}, setAddConfirmOpen: () => {},
   }
+  Object.assign(env, { lineUnreadable: null, setLineUnreadable: () => {}, setLineDiscardConfirm: () => {}, savedSaleLineChange })
+  for (const name of ['showSavedLine', 'reviewableHeader']) env[name] = actualDetailCallback(name, env)
   const call = actualDetailCallback('executeLineMutation', env)
   const body = { client_request_id: 'modal-lost', money_precision_version: 1, expected_updated_at: 'before', expected_exchange_rate: 4000, kind: 'line_removed', sale_item_id: 70, expected_header_quote: editEnv.headerQuote(20) }
   await assert.rejects(call('sale-amendment', body))
@@ -388,9 +397,9 @@ console.log('PASS actual v1 add/amend transport: exact repeated bodies, no devic
 // substituted; the receipt ordering, state guards and durable write are real.
 const reviewStart = posSource.indexOf('  const reviewCheckoutPrices = async')
 const reviewEnd = posSource.indexOf('\n  }\n', reviewStart) + 4
-const reviewCode = transformSync(posSource.slice(reviewStart, reviewEnd).replace("import('../../api/productReadTransport.ts')", 'loadProductTransport()'), { loader: 'tsx' }).code
-async function reviewProbe(options: { proof?: unknown; marker?: boolean; denied?: boolean; stale?: boolean } = {}) {
-  const initial = { id: 'order1', checkoutRequestId: 'request-1', checkoutPayload: frozen, checkoutReviewRequestId: options.marker === false ? undefined : 'request-1', cart: [{ ...cart[0], batch_id: 9, branch_id: 2, manual_discount_type: 'fixed', manual_discount_value: 0.1234 }] }
+const reviewCode = keepCode + transformSync(posSource.slice(reviewStart, reviewEnd).replace("import('../../api/productReadTransport.ts')", 'loadProductTransport()'), { loader: 'tsx' }).code
+async function reviewProbe(options: { proof?: unknown; marker?: boolean; denied?: boolean; stale?: boolean; refusedRate?: number; readRate?: unknown; presses?: number } = {}) {
+  const initial = { id: 'order1', checkoutRequestId: 'request-1', checkoutPayload: frozen, checkoutReviewRequestId: options.marker === false ? undefined : 'request-1', checkoutReviewRate: options.refusedRate, cart: [{ ...cart[0], batch_id: 9, branch_id: 2, manual_discount_type: 'fixed', manual_discount_value: 0.1234 }] }
   const ordersRef = { current: [initial] }
   const calls: string[] = [], notices: string[] = [], stored = new Map<string, string>()
   let generation = 1
@@ -401,19 +410,19 @@ async function reviewProbe(options: { proof?: unknown; marker?: boolean; denied?
     assertActorSessionDispatchAllowed: (scope: number) => { if (scope !== generation) throw new Error('stale actor') },
     setLoading: () => {}, moneyCapability: { assertReady: () => {} }, canonicalSaleReceipt, SaleCheckoutRecoveryRequiredError,
     getSaleWriteTransport: async () => ({ recoverSaleCreateReceipt: async () => { calls.push('receipt'); return options.proof ?? { committed: false } } }),
-    loadSettings: async (settingsOptions: { force?: boolean }) => { calls.push(settingsOptions?.force === true ? 'settings' : 'settings from the cache') },
+    loadSettings: async (settingsOptions: { force?: boolean }) => { calls.push(settingsOptions?.force === true ? 'settings' : 'settings from the cache'); return { exchange_rate: options.readRate ?? '4000' } },
     loadProductTransport: async () => ({ getProductsByIds: async () => { calls.push('products'); if (options.denied) throw new Error('403'); if (options.stale) generation++; return { items: [{ id: 7, selling_price_usd: 12 }], promotion_rules: capturedPool.rules } } }),
-    quoteSaleCartLines, exchangeRate: 4000, checkoutRequestIdsRef: { current: new Map([['order1', 'request-1']]) },
+    savedSaleIsSent, savedSalePaidOtherwise, saleStatusDisplay, getStatusBadgeLabel: (status: string) => status, fmtUSD: String, fmtKHR: String, newSaleRequestId, quoteSaleCartLines, exchangeRate: 4000, checkoutRequestIdsRef: { current: new Map([['order1', 'request-1']]) },
     posOrdersStorageKey: 'actor-scoped-draft', writePosDraft: (key: string, value: string) => { calls.push('persist'); stored.set(key, value) },
     // The draft read-back goes through POS.tsx's guarded readPosStorage now:
     // touching window.localStorage throws outright on an iOS device with site
     // data blocked, so the raw stores are no longer referenced by the slice.
     readPosStorage: (_kind: string, key: string) => stored.get(key) ?? null,
-    setOrders: (_value: unknown) => { calls.push('orders') }, setPromotionRules: () => {}, setPromotionReadVersion: () => {},
+    setOrders: (value: unknown) => { if (typeof value === 'function') { ordersRef.current = value(ordersRef.current); calls.push('kept') } else calls.push('orders') }, setPromotionRules: () => {}, setPromotionReadVersion: () => {},
     setReceiptQueue: () => calls.push('print'), closeOrder: () => calls.push('close'),
     notify: (message: string) => notices.push(message), getErrorMessage: (error: Error) => error.message, t: (key: string) => key,
   }
-  await new Function('env', `with(env) { ${reviewCode}; return reviewCheckoutPrices }`)(env)()
+  for (let press = 0; press < (options.presses || 1); press += 1) await new Function('env', `with(env) { ${reviewCode}; return reviewCheckoutPrices }`)(env)()
   return { initial, ordersRef, calls, notices }
 }
 const reviewed = await reviewProbe()
@@ -431,7 +440,37 @@ for (const options of [{ denied: true }, { stale: true }]) {
   assert.equal(failed.calls.includes('persist'), false)
 }
 assert.deepEqual((await reviewProbe({ proof: { committed: true, response: { id: 17, sale: saved } } })).calls, ['receipt', 'print', 'close'])
+const landedEarlier = await reviewProbe({ proof: { committed: true, response: { id: 17, duplicate: true, sale: { ...saved, customer_name: 'Another buyer' } } } })
+assert.deepEqual([landedEarlier.calls, landedEarlier.ordersRef.current[0].checkoutRequestId, landedEarlier.notices], [['receipt', 'print', 'kept'], '', ['pos_earlier_press_saved']], 'a sale of an earlier press does not close the changed order')
 console.log('PASS actual explicit price Review: proof-first, no auto submit, intent preserved, uncertainty/denial/stale actor frozen')
+
+// The shop's rate changed (27 Dec 2026): the server names it when it refuses, and a settings read that fails answers the settings on the screen without a word.
+// The cart must not open again at the old rate: it would be refused again, with the customer waiting.
+{
+  const rateRefusal = await checkoutProbe({ body: frozen, writeError: 'sale_pricing_quote_conflict', writeParams: { exchange_rate: 4200 } })
+  assert.equal(rateRefusal.env.reviewState[0].checkoutReviewRate, 4200, 'the rate of the refusal stays with the order')
+  assert.equal(conflict.env.reviewState[0].checkoutReviewRate, undefined, 'a changed price names no rate')
+  assert.equal(posSource.match(/checkoutReviewRequestId: (?:pendingId|submittedRequestId!), checkoutReviewRate: /g)?.length, 2, 'the first send and Retry both keep it')
+  for (const presses of [1, 3]) {
+    const behind = await reviewProbe({ refusedRate: 4200, readRate: '4000', presses })
+    assert.deepEqual(behind.calls, Array(presses).fill(['receipt', 'settings']).flat(), 'the read failed or is still behind: nothing is reopened')
+    assert.deepEqual([behind.ordersRef.current[0].checkoutRequestId, behind.ordersRef.current[0].checkoutPayload, behind.ordersRef.current[0].checkoutReviewRequestId], ['request-1', frozen, 'request-1'], 'the order stays in review')
+    assert.deepEqual(behind.notices, Array(presses).fill('pos_rate_not_read'), 'and says why')
+  }
+  const readNow = await reviewProbe({ refusedRate: 4200, readRate: '4200' })
+  assert.deepEqual(readNow.calls, ['receipt', 'settings', 'products', 'persist', 'orders'], 'control: the new rate was read, the cart opens at it')
+  assert.deepEqual([readNow.notices, readNow.ordersRef.current[0].checkoutReviewRate], [[], undefined])
+  // Changed once more after the refusal: never at once, but the same answer a second time is the shop's rate.
+  const twice = await reviewProbe({ refusedRate: 4200, readRate: '4300' })
+  assert.deepEqual([twice.calls, twice.notices, twice.ordersRef.current[0].checkoutRequestId], [['receipt', 'settings', 'kept'], ['pos_rate_not_read'], 'request-1'])
+  const second = await reviewProbe({ refusedRate: 4200, readRate: '4300', presses: 2 })
+  assert.equal(second.ordersRef.current[0].checkoutRequestId, '', 'no order is held for good')
+  assert.equal(second.notices.length, 1)
+  // A price that changed names no rate: the review goes on as it always did, whatever was read.
+  assert.equal((await reviewProbe({ readRate: '4300' })).ordersRef.current[0].checkoutRequestId, '')
+  for (const pack of ['en', 'km']) assert.ok(JSON.parse(fs.readFileSync(new URL(`../src/lang/${pack}.json`, import.meta.url), 'utf8')).pos_rate_not_read, pack)
+  console.log('PASS actual price Review after a changed rate: only at the rate the server named, otherwise it stays in review and says so')
+}
 
 const cartBundle = buildSync({ entryPoints: [fileURLToPath(new URL('../src/components/pos/CartItem.tsx', import.meta.url))], bundle: true, platform: 'node', format: 'cjs', external: ['react', 'react-dom'], write: false })
 const cartModule = { exports: {} as any }

@@ -2,7 +2,7 @@
 // "All branches" stands alone; the others are ticks. An empty choice means all. One branch only: its name, no button.
 import Check from 'lucide-react/dist/esm/icons/check.js'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
-import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import LazyPortalMenu from './LazyPortalMenu'
 import SoleBranchLabel from './SoleBranchLabel.tsx'
 import { branchPickIds, toggleBranchPick } from '../../utils/productBranchChoice.ts'
@@ -16,10 +16,13 @@ const word = (t: Translate, key: string, fallback: string): string => {
   return value && value !== key ? value : fallback
 }
 
-function BranchPickList({ branches, value, onChange, allLabel, closeMenu, focusTrigger }: {
+function BranchPickList({ branches, value, onChange, onAll, onEscape, allLabel, closeMenu, focusTrigger }: {
   branches: BranchOption[]
   value: number[]
   onChange: (ids: number[]) => void
+  onAll: () => void
+  /** The list holds ticks that are not sent yet: Escape drops them. Absent when every tick is sent at once. */
+  onEscape?: () => void
   allLabel: string
   closeMenu: () => void
   focusTrigger: () => void
@@ -31,7 +34,22 @@ function BranchPickList({ branches, value, onChange, allLabel, closeMenu, focusT
     ;(all.find((row) => row.getAttribute('aria-selected') === 'true') || all[0])?.focus()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+  // Escape pressed with the focus outside the list still drops the ticks: capture runs before the menu closes.
+  useEffect(() => {
+    if (!onEscape) return
+    const drop = (event: KeyboardEvent) => { if (event.key === 'Escape') onEscape() }
+    document.addEventListener('keydown', drop, true)
+    return () => document.removeEventListener('keydown', drop, true)
+  }, [onEscape])
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape' && onEscape) {
+      event.preventDefault()
+      event.stopPropagation()
+      onEscape()
+      closeMenu()
+      focusTrigger()
+      return
+    }
     if (event.key === 'Tab') {
       event.preventDefault()
       closeMenu()
@@ -66,20 +84,47 @@ function BranchPickList({ branches, value, onChange, allLabel, closeMenu, focusT
   )
   return (
     <div ref={listRef} role="listbox" aria-multiselectable="true" aria-label={allLabel} onKeyDown={onKeyDown} className="max-h-72 overflow-y-auto">
-      {row('all', allLabel, value.length === 0, false, () => onChange([]))}
+      {row('all', allLabel, value.length === 0, false, onAll)}
       {branches.map((branch) => row(branch.id, branch.name, value.includes(branch.id), true, () => onChange(toggleBranchPick(value, branch.id, branches.map((entry) => entry.id)))))}
     </div>
   )
 }
 
-export default function BranchPick({ branches, value, onChange, t, className = '' }: {
+export default function BranchPick({ branches, value, onChange, t, className = '', applyOnClose = false }: {
   branches: BranchOption[]
   value: number[]
   onChange: (ids: number[]) => void
   t: Translate
   className?: string
+  /** For a page that reloads on a new choice: ticks stay in the open menu and are sent once when it closes; Escape drops them, "All branches" is sent at once. */
+  applyOnClose?: boolean
 }) {
   const wrapRef = useRef<HTMLSpanElement | null>(null)
+  // The ticks not yet sent. Held here, so a re-render behind the open menu keeps them.
+  const [pending, setPending] = useState<number[] | null>(null)
+  const pendingRef = useRef<number[] | null>(null)
+  const hold = useCallback((ids: number[] | null) => { pendingRef.current = ids; setPending(ids) }, [])
+  const drop = useCallback(() => hold(null), [hold])
+  const sent = useRef({ ids: [] as number[], onChange })
+  sent.current = { ids: branchPickIds(value, branches.map((entry) => entry.id)), onChange }
+  const wasOpen = useRef(false)
+  const settle = useCallback((open: boolean) => {
+    if (open) { wasOpen.current = true; return }
+    if (!wasOpen.current) return
+    wasOpen.current = false
+    // Back to the chip when the focus would be lost with the menu; a tap on another control keeps it there.
+    const at = document.activeElement
+    if (!at || at === document.body || at.hasAttribute('data-branch-pick-row') || wrapRef.current?.contains(at)) {
+      const back = () => (wrapRef.current?.querySelector('button') as HTMLButtonElement | null)?.focus()
+      back()
+      // Again once the menu has gone: its first close draws the chip's button anew.
+      setTimeout(back, 0)
+    }
+    const ids = pendingRef.current
+    if (ids === null) return
+    hold(null)
+    if (ids.join() !== sent.current.ids.join()) sent.current.onChange(ids)
+  }, [hold])
   if (!branches.length) return null
   if (branches.length === 1) {
     return <SoleBranchLabel name={branches[0].name} label={word(t, 'branch', 'Branch')} className={`max-w-[9rem] text-xs font-normal text-gray-500 dark:text-gray-400 ${className}`} />
@@ -89,10 +134,12 @@ export default function BranchPick({ branches, value, onChange, t, className = '
   const label = !ids.length ? allLabel
     : ids.length === 1 ? branches.find((branch) => branch.id === ids[0])?.name || allLabel
       : word(t, 'branch_pick_count', '{n} branches').replace('{n}', String(ids.length))
+  const focusChip = () => (wrapRef.current?.querySelector('button') as HTMLButtonElement | null)?.focus()
   return (
     <span ref={wrapRef} data-branch-pick="chip" className={`inline-flex min-w-0 shrink-0 ${className}`}>
       <LazyPortalMenu
         align="auto"
+        onOpenChange={applyOnClose ? settle : undefined}
         menuClassName="w-56 max-w-[calc(100vw-1rem)]"
         trigger={(
           <button
@@ -107,11 +154,18 @@ export default function BranchPick({ branches, value, onChange, t, className = '
         content={({ closeMenu }) => (
           <BranchPickList
             branches={branches}
-            value={ids}
-            onChange={onChange}
+            value={applyOnClose ? pending ?? ids : ids}
+            onChange={applyOnClose ? hold : onChange}
+            onAll={applyOnClose ? () => {
+              hold(null)
+              closeMenu()
+              focusChip()
+              if (ids.length) onChange([])
+            } : () => onChange([])}
+            onEscape={applyOnClose ? drop : undefined}
             allLabel={allLabel}
             closeMenu={closeMenu}
-            focusTrigger={() => (wrapRef.current?.querySelector('button') as HTMLButtonElement | null)?.focus()}
+            focusTrigger={focusChip}
           />
         )}
       />

@@ -21,7 +21,8 @@ import SearchIcon from 'lucide-react/dist/esm/icons/search.js'
 import { useApp as useAppHook } from '../../AppContext.tsx'
 import { makeReportMoneyFormatter } from '../../utils/reportMoney.ts'
 import { useIsCompactViewport, useIsWideViewport } from '../../utils/useViewport.ts'
-import DateTimeRangePicker, { todayDateTimeRange, type DateTimeRange } from '../shared/DateTimeRangePicker.tsx'
+import { useTodayRange } from '../shared/useTodayRange.ts'
+import DateTimeRangePicker, { type DateTimeRange } from '../shared/DateTimeRangePicker.tsx'
 import { statsPresetRange, STATS_PRESETS, type StatsPresetKey } from '../shared/statsStripPresets.ts'
 import { Button, ControlRow, EmptyState, IconButton } from '../shared/kit'
 import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
@@ -184,7 +185,7 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
   // ---- filters ----
   // An empty range left the Expenses report without an actionable initial
   // request. Today gives every report a concrete, business-time scope.
-  const [range, setRange] = useState<DateTimeRange>(() => todayDateTimeRange())
+  const [range, setRange] = useTodayRange()
   const [branchFilter, setBranchFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [paymentFilter, setPaymentFilter] = useState('')

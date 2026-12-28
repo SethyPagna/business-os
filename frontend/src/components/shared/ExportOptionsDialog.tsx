@@ -149,7 +149,7 @@ export default function ExportOptionsDialog({
   )
 
   return (
-    <Modal title={title} onClose={onClose} unsavedChanges="read-only">
+    <Modal title={title} onClose={onClose} closeDisabled={busy} unsavedChanges="read-only">
       <div className="space-y-3">
         {note ? <p className="text-xs text-slate-600 dark:text-slate-300" role="status">{note}</p> : null}
         <div className="flex gap-2">
@@ -193,9 +193,6 @@ export default function ExportOptionsDialog({
             {rows.length} {tr(t, 'records', 'records')}
           </span>
           <div className="flex gap-2">
-            <button type="button" className="btn-secondary px-4 py-2 text-sm" onClick={onClose} disabled={busy}>
-              {tr(t, 'cancel', 'Cancel')}
-            </button>
             <button type="button" className="btn-primary px-4 py-2 text-sm" onClick={runExport} disabled={busy || rows.length === 0 || !exportAllowed()}>
               {busy ? tr(t, 'exporting', 'Exporting…') : tr(t, 'export', 'Export')}
             </button>

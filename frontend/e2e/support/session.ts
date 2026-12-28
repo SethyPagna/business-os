@@ -1,5 +1,6 @@
 import { expect, type Page } from '@playwright/test'
 import { ADMIN_ORIGIN } from './harness'
+import { typeCredentials, type LoginBox } from './credentials'
 
 /**
  * e2e/support/session.ts -- signing in and out of the admin shell.
@@ -36,27 +37,22 @@ export const USERNAME_FIELD = '#login-username'
 export const PASSWORD_FIELD = '#login-password'
 
 /**
- * Type into a login field and make sure it STAYS typed.
+ * Type the credentials and make sure both STAY typed, each in its own box (credentials.ts).
  *
- * Logging out from a deep page (say /pos) drops the app back to the login
- * route, and the form can re-mount once more as the organization resolves.
- * A value written into the pre-remount node then disappears, and the login
- * silently submits an empty username. Measured on ios-webkit in the
- * A -> logout -> B handover: the captured page snapshot showed the password
- * field holding "e2e-password" while the username field was empty, and the
- * shell never appeared.
- *
- * A person retypes when that happens; so does this.
+ * Logging out from a deep page also re-mounts the form once more as the organization resolves, and a value written
+ * into the old node disappears. A person retypes when that happens; so does this.
  */
-async function fillCredential(page: Page, selector: string, value: string): Promise<void> {
-  const field = page.locator(selector)
-  await expect(field).toBeVisible({ timeout: 30_000 })
-  await expect.poll(async () => {
-    try {
-      if ((await field.inputValue()) !== value) await field.fill(value)
-      return await field.inputValue()
-    } catch { return '' }
-  }, { message: `${selector} must hold the typed value`, timeout: 15_000 }).toBe(value)
+async function fillCredentials(page: Page, username: string, password: string): Promise<void> {
+  const box = (selector: string): LoginBox => {
+    const field = page.locator(selector)
+    return {
+      fill: (value) => field.fill(value),
+      inputValue: () => field.inputValue({ timeout: 5_000 }),
+      focused: () => field.evaluate((node) => node === document.activeElement, undefined, { timeout: 1_000 }),
+    }
+  }
+  await expect(page.locator(USERNAME_FIELD)).toBeVisible({ timeout: 30_000 })
+  expect(await typeCredentials(box(USERNAME_FIELD), box(PASSWORD_FIELD), { username, password }), 'each login box must hold its own value').toBe(true)
 }
 
 /**
@@ -119,7 +115,7 @@ export function organizationReady(page: Page): () => Promise<boolean> {
  *  2. Signing out from a deep page re-mounts the form once more as the
  *     organization resolves, and a submit landing in that window is lost: the
  *     click reaches a node about to be replaced, and the fresh form comes up
- *     with nothing in flight. fillCredential covers the half where the typed
+ *     with nothing in flight. fillCredentials covers the half where the typed
  *     value disappears; this loop covers the half where the click does.
  *
  * A cashier who taps Login and still sees the login screen taps it again. That
@@ -209,8 +205,7 @@ async function submitLogin(page: Page, account: E2EAccount, password: string): P
     if (await page.locator(APP_ROOT).count()) return 'shell'
     if (await escapeSessionQuarantine(page)) return 'was locked'
     if (!(await page.locator(USERNAME_FIELD).isVisible().catch(() => false))) return 'in flight'
-    await fillCredential(page, USERNAME_FIELD, account.username)
-    await fillCredential(page, PASSWORD_FIELD, password)
+    await fillCredentials(page, account.username, password)
     await page.getByRole('button', { name: /^Login$/ }).click({ timeout: 15_000 }).catch(() => { /* the form may be re-mounting */ })
     await page.waitForTimeout(1_500)
     return (await page.locator(APP_ROOT).count()) ? 'shell' : 'login form'
@@ -271,7 +266,7 @@ export async function signIn(page: Page, account: E2EAccount, password = 'e2e-pa
  * button stays live, which is the same prerequisite submitLogin waits for.
  *
  * So: wait for the organization the way submitLogin does, type and VERIFY both
- * fields (fillCredential retypes a value that did not stick), and only then
+ * fields (fillCredentials retypes a value that did not stick), and only then
  * start the clock. What is timed is still the app's own login -> shell cost;
  * nothing the app does is skipped or faked, and the budgets are untouched.
  * If the shell still does not come up, say what the form was showing instead
@@ -284,8 +279,7 @@ export async function signInForTiming(page: Page, account: E2EAccount = E2E_ACCO
     message: 'the organization bootstrap must land before the timed Login',
     timeout: 30_000,
   }).toBe(true)
-  await fillCredential(page, USERNAME_FIELD, account.username)
-  await fillCredential(page, PASSWORD_FIELD, password)
+  await fillCredentials(page, account.username, password)
   const started = Date.now()
   // A generous action timeout: a contended click that times out would read as a
   // broken test rather than as the slow sample it is.

@@ -58,6 +58,7 @@ function compileSubject() {
       anonymousCustomer ||= compileLib('anonymousCustomer', localRequire)
       return anonymousCustomer
     }
+    if (request === './salesImportPresent' || request === './importNumbers') return compileLib(request.slice(2), localRequire)
     if (request === './stockTransaction') return require('../src/lib/stockTransaction.ts')
     return require(request)
   }
@@ -144,6 +145,21 @@ function customerMatch(overrides = {}) {
 ;(async () => {
   const subject = compileSubject()
   const actor = { id: 41, username: 'current-importer', name: 'Ignored Full Name' }
+
+  // An old sale keeps the price of its file. Years of ended promotions beside an open one change nothing, and the import does not even read them.
+  const stored = async (rules) => {
+    const shop = setup(), read = []
+    for (let index = 0; index < rules; index += 1) shop.sqlite.prepare("INSERT INTO promotion_rules (title, rule_type, percent_off, scope_type, product_ids, ends_at, is_active) VALUES (?, 'percent_off', 50, 'products', '[10]', ?, 1)").run(`Rule ${index}`, index ? '2026-01-31' : null)
+    const { prepare, batch } = shop.db
+    shop.db.prepare = (sql) => { read.push(sql); return prepare.call(shop.db, sql) }
+    shop.db.batch = (statements) => { read.push(...statements.map(({ sql }) => sql)); return batch.call(shop.db, statements) }
+    await subject.applyHistoricalSaleImport(shop.db, { jobId: 'job-rules', rowNumber: 2, data: saleData(), nowIso: '2026-08-28T08:00:00.000Z', actor })
+    assert.ok(read.length > 3 && !read.some((sql) => /promotion_rules/.test(sql)))
+    return shop.sqlite.prepare('SELECT quantity, applied_price_usd, total_usd, product_discount_usd FROM sale_items').all()
+  }
+  const priced = await stored(151)
+  assert.deepEqual(priced, await stored(0))
+  assert.equal(priced[0].total_usd, 10)
 
   // Existing concurrent-looking row proves line linkage uses the import's
   // deterministic key, never "latest id" ordering.

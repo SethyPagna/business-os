@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { mkdirSync } from 'node:fs';
 import net from 'node:net';
-import { createServer, transformWithEsbuild } from 'vite';
+import { createServer, transformWithEsbuild } from './viteTestServer.ts';
 import { chromium, webkit, expect, type Page } from '@playwright/test';
 import { closeBrowserFixture } from './browserProfileTeardown.ts';
 const artifactDirectory = process.env.MOBILE_INPUT_ARTIFACT_DIR;

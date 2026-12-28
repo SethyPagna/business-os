@@ -42,7 +42,7 @@ function savePayloadCarriesScreenVersion(source: string): boolean {
   const at = source.indexOf('const uploadedGallery = await uploadGalleryImages(')
   if (at < 0) return false
   const block = source.slice(at, source.indexOf('let createdProductId = 0', at))
-  return block.includes('const payload = {') && block.includes(TOKEN_LINE)
+  return block.includes('let payload = {') && block.includes(TOKEN_LINE)
 }
 ok(savePayloadCarriesScreenVersion(products), 'the edit payload carries the version the form opened with')
 eq(savePayloadCarriesScreenVersion(products.replace(TOKEN_LINE, '')), false, 'negative control: a payload without the token fails the pin')

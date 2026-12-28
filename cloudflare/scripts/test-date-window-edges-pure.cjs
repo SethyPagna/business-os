@@ -43,7 +43,8 @@ async function main() {
         ['2026-12-19T16:59:59Z', opens], // 23:59:59 the day before
         ['2026-12-19T17:00:00Z', over], // 00:00 on the first day
         ['2026-12-20T16:59:59Z', over], // 23:59:59 on the last day
-        ['2026-12-20T17:00:00Z', null], // 00:00 the next day
+        ['2026-12-20T17:00:00Z', over], // 00:00 the next day: an end with a time of day counts through its last second, so nothing is kept in the second of an end
+        ['2026-12-20T17:00:01Z', null],
       ]) assert.equal(await nextPromotionEdge(db, new Date(now)), expected, `${zone} ${table} at ${now}`)
     }
     // The banner reading also keeps 20 Dec 00:00 UTC (07:00 shop time), where its text comparison turns.

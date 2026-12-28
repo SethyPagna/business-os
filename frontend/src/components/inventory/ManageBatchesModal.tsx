@@ -479,6 +479,7 @@ export default function ManageBatchesModal({
                           className="w-full text-sm"
                           t={t}
                           ariaLabel={tr('batch_date', 'Received date')}
+                          when="past"
                           value={draft.receivedAt}
                           onChange={(iso) => setDraft((prev) => ({ ...prev, receivedAt: iso }))}
                         />
@@ -499,6 +500,7 @@ export default function ManageBatchesModal({
                           className="w-full text-sm"
                           t={t}
                           ariaLabel={tr('expiry_date', 'Expiry date')}
+                          when="future"
                           value={draft.expiryDate}
                           onChange={(iso) => setDraft((prev) => ({ ...prev, expiryDate: iso }))}
                         />
