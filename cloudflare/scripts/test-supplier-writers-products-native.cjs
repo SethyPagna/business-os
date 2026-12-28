@@ -121,6 +121,8 @@ async function main() {
     state.user = WITH_SUPPLIER
   }
   const save = (body) => request('POST', '/api/products/' + KEEP + '/suppliers/backfill', { supplierId: 5, batchIds: [9101, 9102], ...body })
+  // The schema lets only a permitted stock write put a date out of use or move it to another product.
+  const elsewhere = (sql) => seedStockFixture(state.native.db, () => { state.native.db.exec(sql) })
   const suppliersNow = () => state.native.db.prepare('SELECT id, supplier_id FROM product_batches WHERE id IN (9101, 9102) ORDER BY id').all().map((row) => [row.id, row.supplier_id])
   const written = () => ["undo_snapshots WHERE kind = 'supplier.backfill'", "action_history WHERE label LIKE 'Attributed%'", "audit_logs WHERE action = 'supplier_backfill'"].map((from) => one('SELECT COUNT(*) AS n FROM ' + from).n)
 
@@ -168,7 +170,7 @@ async function main() {
   await check('a date that a product merge moves between the read and the write stops the whole write', async () => {
     twoDates()
     const batch = state.native.batch
-    state.native.batch = function (statements) { state.native.db.exec('UPDATE product_batches SET variant_product_id = ' + M1 + ' WHERE id = 9102'); return batch.call(this, statements) }
+    state.native.batch = function (statements) { elsewhere('UPDATE product_batches SET variant_product_id = ' + M1 + ' WHERE id = 9102'); return batch.call(this, statements) }
     const refused = await save()
     state.native.batch = batch
     assert.equal(refused.status, 409, JSON.stringify(refused.body))
@@ -186,7 +188,7 @@ async function main() {
     const again = await save()
     assert.deepEqual([again.status, again.body.already, written()], [200, true, [1, 1, 1]], 'the page sends it again: nothing more is written')
     twoDates()
-    state.native.batch = async function (statements) { await batch.call(this, statements); state.native.db.exec('UPDATE product_batches SET is_active = 0 WHERE id = 9102'); return batch.call(this, statements) }
+    state.native.batch = async function (statements) { await batch.call(this, statements); elsewhere('UPDATE product_batches SET is_active = 0 WHERE id = 9102'); return batch.call(this, statements) }
     const thenPutAway = await save()
     state.native.batch = batch
     assert.deepEqual([thenPutAway.status, suppliersNow(), written()], [200, [[9101, 5], [9102, 5]], [1, 1, 1]], 'saved is saved, also when a date is put out of use right after')
@@ -198,7 +200,7 @@ async function main() {
     const taken = await save()
     assert.deepEqual([taken.status, taken.body.code, suppliersNow(), written()], [409, 'supplier_already_set', [[9101, null], [9102, 6]], [0, 0, 0]], JSON.stringify(taken.body))
     twoDates()
-    state.native.db.exec('UPDATE product_batches SET is_active = 0 WHERE id = 9102')
+    elsewhere('UPDATE product_batches SET is_active = 0 WHERE id = 9102')
     for (const batchIds of [[9101, 9102], [9101, 999999]]) {
       const gone = await save({ batchIds })
       assert.deepEqual([gone.status, gone.body.code, suppliersNow(), written()], [409, 'received_date_gone', [[9101, null], [9102, null]], [0, 0, 0]], JSON.stringify(gone.body))
