@@ -32,11 +32,13 @@ export function websiteOrder(sql: string): Order | null {
   return match && { promoted: Boolean(match[1]), group: Boolean(match[2]), number: (match[3] as Order['number']) ?? null, name: match[4] as Order['name'] }
 }
 
+// Written out, so that test-indexed-by-exists-pure.cjs finds each name in the migrations.
+const FROM_INDEX = { brand: 'INDEXED BY idx_products_portal_brands', category: 'INDEXED BY idx_products_portal_categories', initial: 'INDEXED BY idx_products_portal_letters' } as const
+
 // A chosen brand, category or letter: the condition as routes/portal.ts writes it, and the same condition as the index of migration 0329 can seek it. The value is never blank, so both admit the same rows.
-const CHOSEN: ReadonlyArray<{ condition: string; index: string; seek: string }> = (['brand', 'category'] as const).flatMap((column) => {
-  const index = `idx_products_portal_${column === 'brand' ? 'brands' : 'categories'}`
-  return [`= @${column}`, `IN (SELECT value FROM json_each(@${column}List))`].map((test) => ({ condition: `lower(trim(COALESCE(p.${column}, ''))) ${test}`, index, seek: `trim(COALESCE(p.${column}, '')) <> '' AND lower(trim(p.${column})) ${test}` }))
-}).concat({ condition: "upper(substr(trim(COALESCE(p.brand, '')), 1, 1)) = @initial", index: 'idx_products_portal_letters', seek: "trim(COALESCE(p.brand, '')) <> '' AND upper(substr(trim(p.brand), 1, 1)) = @initial" })
+const CHOSEN: ReadonlyArray<{ condition: string; index: string; seek: string }> = (['brand', 'category'] as const).flatMap((column) => (
+  [`= @${column}`, `IN (SELECT value FROM json_each(@${column}List))`].map((test): { condition: string; index: string; seek: string } => ({ condition: `lower(trim(COALESCE(p.${column}, ''))) ${test}`, index: FROM_INDEX[column], seek: `trim(COALESCE(p.${column}, '')) <> '' AND lower(trim(p.${column})) ${test}` }))
+)).concat({ condition: "upper(substr(trim(COALESCE(p.brand, '')), 1, 1)) = @initial", index: FROM_INDEX.initial, seek: "trim(COALESCE(p.brand, '')) <> '' AND upper(substr(trim(p.brand), 1, 1)) = @initial" })
 
 export const BRAND_LETTER_SQL = "upper(substr(trim(COALESCE(p.brand, '')), 1, 1))"
 const LETTER_CARD_SQL = "COALESCE(NULLIF(p.name_key, ''), CAST(p.id AS TEXT))"
@@ -49,7 +51,7 @@ export function websiteListStatements(read: WebsiteListRead, order: Order): [str
       FROM products p INDEXED BY ${LIST_ORDER_INDEX} ${read.joinSql} WHERE ${where} AND p.parent_id IS NULL AND p.name_key ${name}`
   const chosen = CHOSEN.find((one) => read.where.includes(one.condition))
   return [
-    `SELECT p.name_key AS k${values} FROM products p INDEXED BY ${chosen?.index ?? LIST_ORDER_INDEX} ${read.joinSql}
+    `SELECT p.name_key AS k${values} FROM products p ${chosen?.index ?? `INDEXED BY ${LIST_ORDER_INDEX}`} ${read.joinSql}
       WHERE ${where}${chosen ? ` AND ${chosen.seek}` : ''} AND p.parent_id IS NULL AND p.name_key > '' ORDER BY p.name_key`,
     `SELECT ${FAMILY_ROOT_KEY_SQL} AS k, lower(trim(COALESCE(parent.name, p.name))) AS fn, ${LETTER_CARD_SQL} AS card${values}
       FROM products p INDEXED BY idx_products_parent_pg LEFT JOIN products parent ON parent.id = p.parent_id ${read.joinSql}
@@ -172,7 +174,7 @@ export async function readWebsiteLetters(db: D1Compat, where: readonly string[],
  * A name written in several ways is listed once, in the first of its spellings.
  */
 export function websiteMenuSql(column: 'brand' | 'category'): string {
-  const from = `FROM products INDEXED BY idx_products_portal_${column === 'brand' ? 'brands' : 'categories'} WHERE is_active = 1 AND trim(COALESCE(${column}, '')) <> ''`
+  const from = `FROM products ${FROM_INDEX[column]} WHERE is_active = 1 AND trim(COALESCE(${column}, '')) <> ''`
   const key = `lower(trim(${column}))`
   return `WITH RECURSIVE menu(v) AS (
       SELECT (SELECT ${key} ${from} ORDER BY ${key} LIMIT 1)

@@ -198,7 +198,9 @@ test.describe('Contact panel', () => {
       for (const width of [320, 390, 768, 1024, 1440]) {
         const at = `${language} ${width}px`
         await openStorefront(page, width, several, language)
-        expect(await page.locator('header.portal-header-shell h1').evaluate((name) => name.scrollWidth - name.clientWidth), `${at}: no letter of the shop's name is cut`).toBeLessThanOrEqual(0)
+        const shopName = page.locator('header.portal-header-shell h1')
+        await expect(shopName).toHaveText('Sample Cosmetics')
+        expect(await shopName.evaluate((name) => name.scrollWidth - name.clientWidth), `${at}: no letter of the shop's name is cut`).toBeLessThanOrEqual(0)
         if (shots) await page.screenshot({ path: `${shots}/site-${testInfo.project.name}-${language}-${width}.png` })
         await trigger(page).click()
         await expect(rows(page), at).toHaveCount(3)
