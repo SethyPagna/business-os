@@ -141,6 +141,20 @@ test('several sources: what comes first, dates only where the rows follow a time
   assert.match(panel(surface).textContent, /^1 record$/)
 })
 
+test('the count of the page stands beside a choice only while the dates are the page\'s', async () => {
+  const load = async () => ({ rows: people, total: 2, stopped: false })
+  const { surface } = await open({
+    pageRange: { startDate: '2026-12-27', endDate: '2026-12-27' },
+    sources: [{ id: 'matching', label: 'All matching', dated: true, count: 12, load }, { id: 'ticked', label: 'Selected', count: 3, load }],
+  })
+  const counts = () => ['All matching', 'Selected'].map((label) => surface.button(new RegExp(`^${label}`), panel(surface)).textContent)
+  assert.deepEqual(counts(), ['All matching12', 'Selected3'])
+  await surface.click(surface.button(/^Dates/))
+  await surface.click(surface.button(/^All time/))
+  await surface.click(surface.button(/^What to export/))
+  assert.deepEqual(counts(), ['All matching', 'Selected3'])
+})
+
 test('an answer that comes after the choice changed is thrown away', async () => {
   let finishSlow: (value: unknown) => void = () => {}
   let slowSignal: AbortSignal | null = null

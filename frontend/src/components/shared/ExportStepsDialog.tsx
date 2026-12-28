@@ -101,6 +101,7 @@ export default function ExportStepsDialog({
   const defaults = useMemo(() => new Set(columns.filter((column) => column.defaultSelected !== false).map((column) => column.key)), [columns])
   const [sourceId, setSourceId] = useState(sources[0]?.id ?? '')
   const [range, setRange] = useState<ExportRange>(() => ({ startDate: '', endDate: '', startTime: '', endTime: '', ...pageRange }))
+  const pageDates = useRef(exportRangeText(range))
   const [picked, setPicked] = useState<Set<string>>(() => loadRememberedColumns(rememberKey, columns) || new Set(defaults))
   const [format, setFormat] = useState<ExportFormat>('xlsx')
   const [read, setRead] = useState<Read | null>(null)
@@ -269,7 +270,8 @@ export default function ExportStepsDialog({
               <span className="block font-medium">{option.label}</span>
               {option.detail ? <span className="block break-words text-xs text-slate-600 dark:text-slate-300">{option.detail}</span> : null}
             </span>
-            {option.count == null ? null : <span className="shrink-0 tabular-nums">{number(option.count)}</span>}
+            {/* The page counted its own dates: with other dates chosen here, that number would be wrong. */}
+            {option.count == null || (option.dated && exportRangeText(range) !== pageDates.current) ? null : <span className="shrink-0 tabular-nums">{number(option.count)}</span>}
           </button>
         ))}
       </div>
