@@ -33,8 +33,6 @@ export interface ApplyOptions {
   untilMs: number
   /** The first filling: its tail is as long as the database, so it is not listed; the follower is not whole until it has it all. */
   first?: boolean
-  /** The caller's own mark, stored on the follower in the transaction that stores the position. */
-  seen?: string
   /**
    * 'whole' runs the whole capture check on the source: when a mover starts. 'count' counts the capture triggers even
    * when nothing is new: every few minutes. A call with rows to apply counts them always.
@@ -381,6 +379,28 @@ function cutPart(log: Entry[], rows: Map<string, Map<string, PageRow>>, wanted: 
   return { part, rows: different.size, tooBig: false }
 }
 
+// ---- the size of a part ----
+
+interface PartSize {
+  rows: number
+  ceiling: number
+  /** The slow part this size is half of: the next one shows whether halving helps. */
+  before?: { rows: number; ms: number }
+  /** Halving did not help, so slowness no longer halves. */
+  held?: boolean
+}
+
+/**
+ * The size after a part of `rows` rows took `ms`. Where the time does not come from the rows, halving would end at one
+ * row for good: half the rows in more than two thirds of the time gives the size before back.
+ */
+function nextSize(part: PartSize, rows: number, ms: number): PartSize {
+  const { ceiling, before, held } = part
+  if (before && rows <= before.rows >> 1 && ms > (before.ms * 2) / 3) return { rows: before.rows, ceiling, held: true }
+  if (ms <= SLOW_MS) return { rows: Math.min(PART_ROWS, ceiling, part.rows * 2), ceiling }
+  return held ? part : { rows: Math.max(1, rows >> 1), ceiling, before: { rows, ms } }
+}
+
 // ---- applying ----
 
 async function wholeCheck(source: SqlDriver): Promise<void> {
@@ -410,9 +430,7 @@ async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, 
   }
   const schema = await schemaOf(source, target)
   // The size of a part is kept on the follower: a size Turso refused must not be tried again by the next call.
-  const kept = JSON.parse(follower.state.get('part') ?? 'null')
-  let size = int(kept?.rows ?? PART_ROWS)
-  let ceiling = int(kept?.ceiling ?? PART_ROWS)
+  let part: PartSize = JSON.parse(follower.state.get('part') ?? 'null') ?? { rows: PART_ROWS, ceiling: PART_ROWS }
   let unchecked = 0
   let wanted: Wanted | null = null
 
@@ -425,13 +443,13 @@ async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, 
     const listFrom = unlisted ? null : Math.max(position, int(follower.state.get('listed') ?? 0))
 
     // Read one moment. `wanted` grows until the part holds everything its writes depend on.
-    wanted ??= await nextRows(source, position, size)
+    wanted ??= await nextRows(source, position, part.rows)
     const tables = await schema.load([...wanted.keys()].filter(copied))
-    const moment = await readMoment(source, follower, tables, wanted, size, listFrom)
+    const moment = await readMoment(source, follower, tables, wanted, part.rows, listFrom)
     result.newest = moment.newest
     const cut = cutPart(moment.log, moment.rows, wanted)
-    if (cut.tooBig && cut.rows < size) {
-      size = cut.rows
+    if (cut.tooBig && cut.rows < part.rows) {
+      part = { ...part, rows: cut.rows }
       wanted = null
       continue
     }
@@ -476,7 +494,6 @@ async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, 
           ...tail,
           stmt(`UPDATE _move_route SET position=${end}, apply_pass=0 WHERE id=1`),
           ...(lastEntry ? [setState('anchor', JSON.stringify({ gen, position: end, tbl: lastEntry.tbl, rid: lastEntry.rid }))] : []),
-          ...(options.seen !== undefined ? [setState('seen', options.seen)] : []),
         ])
       } catch (error) {
         if (!(error instanceof SqlError)) throw error
@@ -486,17 +503,16 @@ async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, 
           if (!(lost && Date.now() - started >= LIMIT_MS * 0.9)) throw new Stop(codeOf(error))
           // Refused for its time: the same rows again, in half.
           if (cut.rows <= 1) throw new Stop('row_too_slow', lastEntry?.tbl ?? null)
-          ceiling = cut.rows - 1
-          size = cut.rows >> 1
-          await target.atomic([setState('part', JSON.stringify({ rows: size, ceiling }))])
+          part = { rows: cut.rows >> 1, ceiling: cut.rows - 1 }
+          await target.atomic([setState('part', JSON.stringify(part))])
           follower = await followerOf(target)
           wanted = null
           continue
         }
       }
-      const next = Date.now() - started > SLOW_MS ? Math.max(1, cut.rows >> 1) : Math.min(PART_ROWS, ceiling, size * 2)
-      if (next !== size && !last) await target.atomic([setState('part', JSON.stringify({ rows: next, ceiling }))])
-      size = next
+      const next = nextSize(part, cut.rows, Date.now() - started)
+      if (!last && JSON.stringify(next) !== JSON.stringify(part)) await target.atomic([setState('part', JSON.stringify(next))])
+      part = next
       const changed = writes.reduce((n, one) => n + one.inserts.length + one.updates.length + one.deletes.length, 0)
       result.rows += changed
       unchecked += changed

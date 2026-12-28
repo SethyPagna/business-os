@@ -714,19 +714,16 @@ async function dailyTotalsInParts(core) {
   console.log('PASS daily totals: the stored day and its sale in different parts, not whole in between')
 }
 
-// ---- bytes, the mover's mark, a holding source, many rows ----
+// ---- bytes, a holding source, many rows ----
 
-async function limitsAndMarks(core) {
+async function limitsAndSizes(core) {
   const { from, to } = await pair(core, 'd1', 'turso')
   // 150,000 bytes each and 50,000 letters each: two fit 256 KB only when letters are counted.
   for (const letter of ['ក', 'ខ']) from.db.prepare('INSERT INTO categories(name) VALUES (?)').run(letter.repeat(50_000))
-  const first = await apply(core, from, to, { untilMs: 0, seen: 'ticket-1' })
+  const first = await apply(core, from, to, { untilMs: 0 })
   assert.deepEqual([first.stopped, first.rows, first.whole], [undefined, 1, false], 'a part is cut by bytes')
-  const seen = () => to.db.prepare("SELECT value FROM _move_state WHERE key = 'seen'").get()?.value
-  assert.equal(seen(), 'ticket-1', 'the mover\'s mark is stored with the position')
   from.db.exec("UPDATE _move_route SET phase = 'holding', hold_until = unixepoch('now','subsec') + 3600 WHERE id = 1")
   await applied(core, from, to, 'from a holding source')
-  assert.equal(seen(), 'ticket-1', 'a call without a mark leaves it')
   from.db.exec("UPDATE _move_route SET phase = 'live', hold_until = NULL WHERE id = 1")
   // A changed trigger text passes the cheap check; after more than 10,000 rows the whole check runs and sees it.
   from.db.exec('DROP TRIGGER _move_u_sales')
@@ -738,7 +735,7 @@ async function limitsAndMarks(core) {
   const big = await apply(core, from, to)
   assert.deepEqual(big.stopped, { code: 'capture_incomplete', table: 'sales' }, 'more than 10,000 rows: the whole check')
   assert.ok(big.rows > 10_000)
-  console.log('PASS 256 KB counted in bytes, the mover\'s mark, a holding source, the whole check after 10,000 rows')
+  console.log('PASS 256 KB counted in bytes, a holding source, the whole check after 10,000 rows')
 }
 
 // ---- the product list's stamp ----
@@ -762,28 +759,37 @@ async function listStamp(core) {
 
 // ---- the size of a part follows its time ----
 
-/** One part a call, under a clock of the test's own: each writing transaction takes what it is told. */
-async function partSizes(core) {
+/** One part a call, under a clock of the test's own: `cost(rows)` is what the writing transaction of a part takes. */
+async function sizesUnder(core, costs) {
   const { from, to } = await pair(core, 'd1', 'turso')
-  for (let i = 0; i < 100; i += 1) from.db.exec(`INSERT INTO categories(name) VALUES ('sized ${i}')`)
+  for (let i = 0; i < 300; i += 1) from.db.exec(`INSERT INTO categories(name) VALUES ('sized ${i}')`)
   to.db.prepare("INSERT INTO _move_state(key,value) VALUES('part',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run('{"rows":32,"ceiling":500}')
   const real = Date.now
   let clock = real()
-  let takes = 0
+  let cost = null
   Date.now = () => clock
-  const timed = (driver) => ({ ...driver, kind: driver.kind, atomic: (stmts, options) => { if (stmts.some((one) => one.sql.includes('apply_pass=1'))) clock += takes; return driver.atomic(stmts, options) } })
+  const timed = (driver) => ({ ...driver, kind: driver.kind, atomic: (stmts, options) => { if (stmts.some((one) => one.sql.includes('apply_pass=1'))) clock += cost(stmts.filter((one) => one.sql.startsWith('INSERT INTO "categories"')).length); return driver.atomic(stmts, options) } })
   const slowly = { ...to, driver: timed(to.driver), loader: timed(to.loader) }
   const rows = []
   try {
-    for (const ms of [1501, 1501, 1501, 1501, 1501, 1501, 1501, 10, 10, 10, 1500, 1500]) {
-      takes = ms
+    for (const next of costs) {
+      cost = next
       const result = await apply(core, from, slowly, { untilMs: 0 })
       assert.equal(result.stopped, undefined, JSON.stringify(result.stopped))
       rows.push(result.rows)
     }
   } finally { Date.now = real }
-  assert.deepEqual(rows, [32, 16, 8, 4, 2, 1, 1, 1, 2, 4, 8, 16], 'over 1.5 s the next part is half, down to one row; a quick one lets it grow')
-  console.log(`PASS a slow part halves the next, down to one row; a quick one grows it: ${rows.join(' ')}`)
+  return rows
+}
+
+async function partSizes(core) {
+  const perRow = (ms) => (rows) => ms * rows
+  const times = (n, cost) => Array(n).fill(cost)
+  const slow = await sizesUnder(core, [...times(7, perRow(2000)), ...times(4, perRow(10))])
+  assert.deepEqual(slow, [32, 16, 8, 4, 2, 1, 1, 1, 2, 4, 8], 'a time that comes from the rows halves down to one row, and quick ones grow it')
+  const fixed = await sizesUnder(core, times(5, () => 2000))
+  assert.deepEqual(fixed, [32, 16, 32, 32, 32], 'a time that does not come from the rows leaves the size')
+  console.log(`PASS parts by time: cost per row ${slow.join(' ')}; fixed cost ${fixed.join(' ')}`)
 }
 
 // ---- a side opened while a part is prepared; what is never taken along ----
@@ -793,6 +799,7 @@ async function openedBetween(core) {
   for (const [fromKind, toKind] of [['d1', 'turso'], ['turso', 'd1']]) {
     for (const [name, make, unmake] of [
       ['opened', "UPDATE _move_route SET phase = 'live'", "UPDATE _move_route SET phase = 'follower'"],
+      ['opened by hand', 'UPDATE _move_route SET gen = 2', 'UPDATE _move_route SET gen = 1'],
       ['gates off', "UPDATE _move_state SET value = '0' WHERE key = 'gated'", "UPDATE _move_state SET value = '1' WHERE key = 'gated'"],
     ]) {
       const { from, to } = await pair(core, fromKind, toKind)
@@ -808,7 +815,7 @@ async function openedBetween(core) {
       assert.deepEqual(state(), before, `${toKind} ${name}: nothing written`)
     }
   }
-  console.log('PASS a follower opened or ungated between the read and the write is not written')
+  console.log('PASS a follower opened, gen raised or ungated between the read and the write is not written')
 }
 
 /** The daily quota counts and a side's own flags stay its own, also when the log names them. */
@@ -1038,15 +1045,16 @@ async function controls() {
   await mustFail('a rewritten log is not noticed', [['moveApply.ts', "throw new Stop('source_log_changed')", 'void 0']], stops)
   await mustFail('no link check after parts', [['moveApply.ts', "if (broken) throw new Stop('link_broken', String(broken.name))", 'void broken']], brokenLink)
   await mustFail('the gate is off the revision and daily-total mark triggers', [['moveTriggers.ts', 'export const textOnFollower = (trigger: ShopTrigger): string => (trigger.cls ===', 'export const textOnFollower = (trigger: ShopTrigger): string => (!/^(sales_daily_mark|sale_revision)/.test(trigger.name) && trigger.cls ===']], dailyTotals)
-  await mustFail('letters are counted instead of bytes', [['moveApply.ts', 'encoder.encode(value).length', '(encoder && value.length)']], limitsAndMarks)
-  await mustFail('the mark of the mover is not stored', [['moveApply.ts', "[setState('seen', options.seen)]", '[]']], limitsAndMarks)
-  await mustFail('no whole check after many rows', [['moveApply.ts', 'unchecked > CHECK_ROWS', 'unchecked < 0']], limitsAndMarks)
+  await mustFail('letters are counted instead of bytes', [['moveApply.ts', 'encoder.encode(value).length', '(encoder && value.length)']], limitsAndSizes)
+  await mustFail('no whole check after many rows', [['moveApply.ts', 'unchecked > CHECK_ROWS', 'unchecked < 0']], limitsAndSizes)
   await mustFail('the parked column is not written back', [['moveApply.ts', 'parked.has(column) || ', '']], partsLinksAndHeldValues)
   await mustFail('the holders are looked up with IN', [['moveApply.ts', "ours.map((own, i) => `(\${own}) = (SELECT \${theirs[i]} FROM n\${condition})`).join(' AND ')", "`(\${ours}) IN (SELECT \${theirs} FROM n\${condition})`"]], lookupsUseIndexes)
   await mustFail('the condition of a partial key is forgotten', [['moveApply.ts', 'const also = key.where ? ` AND (${key.where})` : \'\'', "const also = ''"]], partialAndComputedKeys)
   await mustFail('an empty beat reads the schema', [['moveApply.ts', 'if (result.newest === follower.position && !follower.listed', 'if (result.newest < 0 && !follower.listed']], emptyBeat)
-  await mustFail('a slow part does not halve the next', [['moveApply.ts', 'Date.now() - started > SLOW_MS', 'Date.now() - started > LIMIT_MS']], partSizes)
-  await mustFail('a quick part does not grow the next', [['moveApply.ts', 'Math.min(PART_ROWS, ceiling, size * 2)', 'Math.min(PART_ROWS, ceiling, size)']], partSizes)
+  await mustFail('a slow part does not halve the next', [['moveApply.ts', 'ms <= SLOW_MS) return', 'ms <= LIMIT_MS) return']], partSizes)
+  await mustFail('a quick part does not grow the next', [['moveApply.ts', 'Math.min(PART_ROWS, ceiling, part.rows * 2)', 'Math.min(PART_ROWS, ceiling, part.rows)']], partSizes)
+  await mustFail('a halving that did not help is kept', [['moveApply.ts', 'if (before && rows <= before.rows >> 1', 'if (!before && rows <= 0']], partSizes)
+  await mustFail('the transaction does not check gen', [['moveApply.ts', 'AND gen=${gen} AND position', 'AND position']], openedBetween)
   await mustFail('the transaction does not check the phase', [['moveApply.ts', " AND phase IN ('follower','left')", '']], openedBetween)
   await mustFail('the transaction does not check the gates', [['moveApply.ts', " AND EXISTS(SELECT 1 FROM ${MOVE_STATE_TABLE} WHERE key='gated' AND value='1')", '']], openedBetween)
   await mustFail('opening does not count the triggers', [['moveApply.ts', 'found.length === triggers ? [] :', 'true ? [] :']], opening)
@@ -1065,7 +1073,7 @@ async function controls() {
   await mustFail('the permit triggers are gated too', [['moveTriggers.ts', "return PERMIT_BODY.test(body) ? 'permit' : 'gated'", "return 'gated'"]], triggerClasses)
 }
 
-const CHECKS = [triggerClasses, gatesThereAndBack, removalWithOneGate, bothDirections, partsLinksAndHeldValues, brokenLink, ordinaryBeats, emptyBeat, stops, lostAnswers, twoRunners, opening, parkedValues, slowFollower, privateValues, fillingUnderWrites, originalTriggers, dailyTotals, dailyTotalsInParts, limitsAndMarks, lookupsUseIndexes, partialAndComputedKeys, partSizes, openedBetween, leftOut, listStamp, randomChanges]
+const CHECKS = [triggerClasses, gatesThereAndBack, removalWithOneGate, bothDirections, partsLinksAndHeldValues, brokenLink, ordinaryBeats, emptyBeat, stops, lostAnswers, twoRunners, opening, parkedValues, slowFollower, privateValues, fillingUnderWrites, originalTriggers, dailyTotals, dailyTotalsInParts, limitsAndSizes, lookupsUseIndexes, partialAndComputedKeys, partSizes, openedBetween, leftOut, listStamp, randomChanges]
 
 async function main() {
   const core = await loadMove()
