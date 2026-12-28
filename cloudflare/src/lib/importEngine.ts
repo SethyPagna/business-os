@@ -8523,6 +8523,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
                 // explicit receipt.
                 group.push({
                   sql: `UPDATE product_batches SET received_at = COALESCE(NULLIF(received_at,''), @receivedAt), is_active = 1,
+                          expiry_date = COALESCE(date(@expiryDate), expiry_date),
                           unit_cost_usd = COALESCE(unit_cost_usd, @unitCostUsd),
                           received_quantity = COALESCE(received_quantity, 0) + @qty,
                           received_cost_usd = CASE WHEN @receiptTotalCostUsd IS NULL THEN NULL
@@ -8532,7 +8533,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
                           received_branch_name = CASE WHEN received_branch_id IS NULL THEN (SELECT name FROM branches WHERE id = @branchId) ELSE received_branch_name END,
                           updated_at = @updatedAt WHERE id = @id`,
                   params: {
-                    id: matchedBatch.id, receivedAt: d.received_date, updatedAt: nowIso,
+                    id: matchedBatch.id, receivedAt: d.received_date, expiryDate: d.lot_expiry_date ?? null, updatedAt: nowIso,
                     unitCostUsd: receiptUnitCostUsd, receiptTotalCostUsd, qty: d.stock_quantity, branchId: d.branch_id,
                   },
                 })
