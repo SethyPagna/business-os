@@ -82,8 +82,8 @@ async function main() {
       const reviewRows = (review && review.rows) || []
       assert.ok(reviewRows.length === created.length && reviewRows.every((r) => r.action === 'skip' && r.code === 'contact_import_unchanged'), `${table}: the review lists each row as an unchanged skip with its code: ${JSON.stringify(reviewRows).slice(0, 300)}`)
 
-      // a real change in a later file is still written
-      const changed = csv.replace(/\n/, '\n').split('\n').map((line, index) => (index === 1 ? line.replace(/,[^,]*$/, ',changed note') : line)).join('\n')
+      // a real change in a later file is still written (the last column of customers is the gender, which takes no free words)
+      const changed = csv.replace(/\n/, '\n').split('\n').map((line, index) => (index === 1 ? line.replace(/,[^,]*$/, table === 'customers' ? ',male' : ',changed note') : line)).join('\n')
       assert.notEqual(changed, csv)
       await importCsv(h, table, changed, { conflictMode: 'overwrite' })
       assert.ok(await nsVersion(table) > v1, `${table}: a later import that writes a row bumps again`)
