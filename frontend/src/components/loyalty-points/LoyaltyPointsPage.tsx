@@ -336,6 +336,8 @@ export default function LoyaltyPointsPage() {
     customer_portal_submission_reward_points: '5',
     loyalty_points_enabled: false,
   })
+  // What was typed and not saved yet: newer settings fill the other fields only.
+  const typed = useRef(new Map<keyof LoyaltySettingsForm, unknown>())
   const [saving, setSaving] = useState(false)
   const [membershipNumber, setMembershipNumber] = useState('')
   const [lookupLoading, setLookupLoading] = useState(false)
@@ -391,6 +393,7 @@ export default function LoyaltyPointsPage() {
       loyalty_points_enabled: ['1', 'true', 'yes', 'on'].includes(
         String(settings.loyalty_points_enabled ?? 'false').trim().toLowerCase(),
       ),
+      ...Object.fromEntries(typed.current),
     })
   }, [settings])
 
@@ -503,6 +506,7 @@ export default function LoyaltyPointsPage() {
   ), [customerPoints])
 
   function setValue<K extends keyof LoyaltySettingsForm>(key: K, value: LoyaltySettingsForm[K]): void {
+    typed.current.set(key, value)
     setForm((current) => ({ ...current, [key]: value }))
   }
 
@@ -526,6 +530,7 @@ export default function LoyaltyPointsPage() {
       // saveSettings answers a failed write (after its own error toast) instead
       // of throwing; "saved" is only said when the write landed.
       if (!settingsSaveSucceeded(result)) return
+      for (const [key, value] of typed.current) if (form[key] === value) typed.current.delete(key)
       notify(copy('saved', 'Point rules saved.'))
     } catch (error) {
       notify(getErrorMessage(error, 'Failed to save point rules'), 'error')

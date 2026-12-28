@@ -7,6 +7,8 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
+import { setSyncServerUrl } from '../src/api/http.ts'
+import { getSettings } from '../src/api/settingsTransport.ts'
 import { ASK_AGAIN_SECONDS, askAgain } from '../src/app/askAgain.ts'
 
 const source = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/AppContext.tsx'), 'utf8').replace(/\r\n/g, '\n')
@@ -180,6 +182,23 @@ const refused: Answer = () => Promise.reject(new Error('database_unreachable'))
   const app = p.render(), pressed = app.loadSettings({ force: true })
   app.changedElsewhere(); answer(shop)
   assert.deepEqual([await pressed, p.now.settings], [shop, old])
+}
+
+// The asking makes its own request: an ordinary read still under way was asked before the change and may bring the old rate.
+{
+  const realFetch = globalThis.fetch, waiting: Array<(settings: Record<string, string>) => void> = []
+  globalThis.fetch = (() => new Promise((done) => { waiting.push((settings) => done(new Response(JSON.stringify(settings), { headers: { 'content-type': 'application/json' } }))) })) as typeof fetch
+  try {
+    setSyncServerUrl('https://sync.example.test')
+    const sent = async (count: number) => { for (let i = 0; i < 50 && waiting.length < count; i += 1) await new Promise((done) => setTimeout(done, 5)); return waiting.length }
+    void getSettings().catch(() => {})
+    assert.equal(await sent(1), 1)
+    const asking = getSettings({ serverOnly: true })
+    asking.catch(() => {})
+    assert.equal(await sent(2), 2, 'not the answer of the slow read')
+    waiting[1]({ exchange_rate: '4150' }); waiting[0]({ exchange_rate: '4080' })
+    assert.equal((await asking).exchange_rate, '4150')
+  } finally { globalThis.fetch = realFetch; setSyncServerUrl('') }
 }
 
 // Nobody signed in: nothing is asked, whatever is owed.

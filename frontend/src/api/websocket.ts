@@ -88,6 +88,18 @@ function logWs(level: 'debug' | 'warn', ...args: unknown[]): void {
   logger('[ws]', ...args)
 }
 
+// The last thing said about the connection; null before the first word.
+let announced: boolean | null = null
+function announce(connected: boolean): void {
+  announced = connected
+  window.dispatchEvent(new CustomEvent('sync:status', { detail: { connected } }))
+}
+
+/** Nobody hears of a change while the page is hidden or offline: said once, so the next connection counts as a return and what was missed is asked for. */
+function announceWaiting(): void {
+  if (!ws && announced !== false) announce(false)
+}
+
 export function connectWS(): void {
   if (isSignoutBlocked()) { disconnectWS(); return }
   ensureWebSocketLifecycleListeners()
@@ -95,8 +107,8 @@ export function connectWS(): void {
   const syncServerUrl = getSyncServerUrl()
   if (!syncServerUrl) return
   if (isProtectedAdminHost() && !hasStoredAuthSession()) return
-  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') { announceWaiting(); return }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) { announceWaiting(); return }
   if (Date.now() < wsSuppressReconnectUntil) return
   clearReconnectTimer()
 
@@ -128,7 +140,7 @@ export function connectWS(): void {
     wsFailureStreak = 0
     wsSuppressReconnectUntil = 0
     wsLastPongAt = Date.now()
-    window.dispatchEvent(new CustomEvent('sync:status', { detail: { connected: true } }))
+    announce(true)
     if (reconnected) {
       window.dispatchEvent(new CustomEvent('sync:reconnected', { detail: { ts: Date.now() } }))
     }
@@ -177,7 +189,7 @@ export function connectWS(): void {
     const reason = ev?.reason || ''
     logWs('debug', 'disconnected', { code, reason })
     logWs('debug', 'onclose event', ev)
-    window.dispatchEvent(new CustomEvent('sync:status', { detail: { connected: false } }))
+    announce(false)
     ws = null
     wsLastPongAt = 0
     if (intentionallyClosedSockets.has(socket)) return
@@ -233,7 +245,7 @@ export function disconnectWS(): void {
     }
     ws = null
   }
-  window.dispatchEvent(new CustomEvent('sync:status', { detail: { connected: false } }))
+  announce(false)
 }
 
 export function reconnectWS(): void {
@@ -253,7 +265,7 @@ export function resumeWS(): void {
     clearPingTimer()
     ws = null
     wsLastPongAt = 0
-    window.dispatchEvent(new CustomEvent('sync:status', { detail: { connected: false } }))
+    announce(false)
   }
   reconnectWS()
 }
