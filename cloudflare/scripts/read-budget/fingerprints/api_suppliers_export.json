@@ -1,0 +1,16 @@
+{
+ "suppliers-export": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "ee779033dece",
+   "SELECT id, name, phone, email, company, contact_person, address, gender, notes, created_at FROM suppliers WHER"
+  ],
+  [
+   "24afc595d21c",
+   "SELECT COUNT(*) AS count FROM suppliers"
+  ]
+ ]
+}

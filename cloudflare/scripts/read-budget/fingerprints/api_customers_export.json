@@ -1,0 +1,26 @@
+{
+ "customers-export": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "c5fc6567e34d",
+   "SELECT id, name, membership_number, phone, email, gender, address, notes, created_at FROM customers WHERE NOT "
+  ],
+  [
+   "1e9675446fbc",
+   "SELECT COUNT(*) AS count FROM customers WHERE NOT (COALESCE(is_anonymous, 0) = 1)"
+  ]
+ ],
+ "customers-export-next-part": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "c5fc6567e34d",
+   "SELECT id, name, membership_number, phone, email, gender, address, notes, created_at FROM customers WHERE NOT "
+  ]
+ ]
+}
