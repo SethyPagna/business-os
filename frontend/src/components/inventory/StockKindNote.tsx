@@ -29,7 +29,7 @@ const LABEL = 'text-xs font-semibold text-gray-600 dark:text-gray-300'
 /** Reason (one of the saved ones) and Note, asked in the same way wherever stock is lowered by hand. The rule is utils/stockKindNote.ts. */
 export default function StockKindNote({ value, onChange, asks, tr, lossOnly = false, refusals = 0, disabled = false, above = null, onEnter }: StockKindNoteProps) {
   const id = useId()
-  const reasonBox = useRef<HTMLDivElement | null>(null), noteInput = useRef<HTMLInputElement | null>(null), handled = useRef(0)
+  const reasonBox = useRef<HTMLDivElement | null>(null), noteInput = useRef<HTMLInputElement | null>(null)
   const { reasons, state, reload } = useSavedStockReasonCatalog('adjust', asks === 'reason-note')
   const offered = lossOnly ? reasons.filter((entry) => entry.countsAs !== 'none') : reasons
   const gaps = stockKindNoteGaps(value, asks)
@@ -38,8 +38,8 @@ export default function StockKindNote({ value, onChange, asks, tr, lossOnly = fa
   const red = { reason: refusals > 0 && gaps.reason, note: refusals > 0 && gaps.note }
   useEffect(() => {
     if (refusals <= 0) return
-    if (handled.current && value.reason) reload()
-    handled.current = refusals
+    // Refused although both are given: this list and the server's are not the same.
+    if (value.reason && !gaps.note) reload()
     if (gaps.reason) reasonBox.current?.querySelector('button')?.focus()
     else if (gaps.note) noteInput.current?.focus()
   }, [refusals])
@@ -59,7 +59,7 @@ export default function StockKindNote({ value, onChange, asks, tr, lossOnly = fa
   return (
     <div className="space-y-2" data-stock-kind-note={asks}>
       {asks === 'reason-note' ? (
-        <div ref={reasonBox}>
+        <div ref={reasonBox} data-stock-gap={red.reason || undefined}>
           <label htmlFor={`${id}-reason`} className={LABEL}>{reasonName}<RequiredMark /></label>
           <AppSelect
             id={`${id}-reason`}
@@ -100,6 +100,7 @@ export default function StockKindNote({ value, onChange, asks, tr, lossOnly = fa
           disabled={disabled}
           aria-required="true"
           aria-invalid={red.note || undefined}
+          data-stock-gap={red.note || undefined}
           aria-describedby={red.note ? `${id}-note-gap` : undefined}
           {...SCAN_GUARD_PROPS}
           onChange={(event) => onChange({ ...value, note: event.target.value })}

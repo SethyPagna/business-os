@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHarness, propsOf, type MemoryNode, type MountedSurface } from './mountedComponentHarness.ts'
-import { chooseOperation, isCauseNote, operationRadios } from './inventoryCheckCauseSteps.ts'
+import { isCauseNote } from './inventoryCheckCauseSteps.ts'
+import { chooseReason, reasonsDouble } from './stockReasonPick.ts'
 import { fmtDateTime24 } from '../src/utils/formatters.ts'
 import type { InventoryCheckProduct } from '../src/types/inventoryChecks.ts'
 import { offsetDate } from '../src/utils/dateHelpers.ts'
@@ -36,7 +37,7 @@ const base = {
 const harness = await createHarness({})
 const live: MountedSurface[] = []
 const track = async (surface: Promise<MountedSurface>) => { const mounted = await surface; live.push(mounted); return mounted }
-const mount = (props: Record<string, unknown> = {}) => track(harness.mount({ component: 'components/inventory/InventoryCheckListRows.tsx', props: { ...base, ...props }, app: {}, doubles: {} }))
+const mount = (props: Record<string, unknown> = {}) => track(harness.mount({ component: 'components/inventory/InventoryCheckListRows.tsx', props: { ...base, ...props }, app: {}, doubles: reasonsDouble }))
 const mountPart = (exportName: string, props: Record<string, unknown>) => track(harness.mount({ component: 'components/inventory/InventoryCheckListRows.tsx', exportName, props, app: {}, doubles: {} }))
 const row = (surface: MountedSurface, id: number) => surface.find(node => node.getAttribute('data-inventory-check-row') === String(id), `row ${id}`)
 const inRow = (surface: MountedSurface, id: number, attribute: string) => surface.find(node => node.getAttribute(attribute) !== null && row(surface, id).contains(node), `${attribute} of ${id}`)
@@ -116,7 +117,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.deepEqual(calls.at(-1), ['count', 91, '3'], 'a blind viewer can still count')
     assert.equal(allInRow(s, 91, 'data-check-draft-note').length, 0, 'and is never asked about a difference it cannot see')
     await s.render({ ...base, selecting: true, canViewStock: false, canViewCounts: false, products: [{ id: 91, name: 'Synthetic blind row', quantity: 4444, unit: 'pcs' } as InventoryCheckProduct], drafts: { 91: { selected: true, count: '3', checked: false, note: '' } } })
-    assert.equal(allInRow(s, 91, 'data-check-cause').length, 0, 'a count typed without seeing stock asks for no Operation and no note')
+    assert.equal(allInRow(s, 91, 'data-check-cause').length, 0, 'a count typed without seeing stock asks for no reason and no note')
   }],
   ['nothing is ticked by default and there is no check box; a family header or an uncheckable product has no input and no status button', async () => {
     const s = await mount({ products: [listed[0], heading, locked] })
@@ -147,18 +148,21 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.equal((noteOf() as unknown as { value?: string }).value, 'Shelf short')
     assert.equal(allInRow(s, 503, 'data-check-draft-note').length, 0, 'a row that is not picked asks for nothing yet')
     assert.ok(inRow(s, 502, 'data-count-box').className.includes('border-amber-500'), 'a difference is amber')
-    assert.equal(inRow(s, 502, 'data-check-cause').getAttribute('data-check-cause'), 'kind-note', 'below stock the Operation is asked with the note')
+    assert.equal(inRow(s, 502, 'data-check-cause').getAttribute('data-check-cause'), 'reason-note', 'below stock a saved reason is asked with the note')
     await s.type(noteOf(), 'Two missing')
-    assert.deepEqual(calls.at(-1), ['cause', 502, { note: 'Two missing' }])
-    await chooseOperation(s, operationRadios(s, 'broken').find(node => row(s, 502).contains(node))!)
-    assert.deepEqual(calls.at(-1), ['cause', 502, { note: 'Shelf short', kind: 'broken' }])
+    assert.deepEqual(calls.at(-1), ['cause', 502, { note: 'Two missing', reason: '' }])
+    await chooseReason(s, 'Water damage', row(s, 502))
+    assert.deepEqual(calls.at(-1), ['cause', 502, { note: 'Shelf short', reason: 'Water damage' }])
     assert.equal(propsOf(noteOf()).maxLength, 500, 'the note is limited to what the server keeps')
     await s.render({ ...base, drafts: { 502: { selected: true, count: '3', checked: false, note: '' } } })
     const reason = noteOf
     assert.deepEqual([reason().getAttribute('aria-required'), reason().getAttribute('aria-invalid')], ['true', null], 'needed, not red before anything')
-    await s.render({ ...base, drafts: { 502: { selected: true, count: '3', checked: false, note: '' } }, needReason: new Set(['502']) })
+    await s.render({ ...base, drafts: { 502: { selected: true, count: '3', checked: false, note: '' } }, needReason: new Map([['502', 1]]) })
     assert.equal(reason().getAttribute('aria-invalid'), 'true'); assert.ok(reason().className.includes('!border-red-600'), 'a missing reason wears the red rectangle')
-    assert.equal(inRow(s, 502, 'data-check-cause').querySelectorAll('[role="radiogroup"]')[0].getAttribute('aria-invalid'), 'true', 'and so does the Operation nobody chose')
+    assert.equal(allInRow(s, 502, 'data-stock-gap').length, 2, 'and so does the reason nobody chose')
+    await s.render({ ...base, drafts: { 502: { selected: true, count: '9', checked: false, note: '' } }, needReason: new Map([['502', 1]]) })
+    assert.equal(inRow(s, 502, 'data-check-cause').getAttribute('data-check-cause'), 'note', 'above stock only the note is asked')
+    assert.equal(allInRow(s, 502, 'data-stock-gap').length, 1)
     await s.render({ ...base, drafts: { 501: { selected: true, count: '8', checked: true, note: '' }, 502: { selected: true, count: '3', checked: false, note: 'Shelf short' } } })
     assert.equal(inRow(s, 501, 'data-check-status-kind').getAttribute('data-check-status-kind'), 'draft_ok', 'a typed count that matches stock wears the matching icon, not yet submitted')
     assert.equal(inRow(s, 502, 'data-check-status-kind').getAttribute('data-check-status-kind'), 'draft_issue', 'one that differs wears the red x')

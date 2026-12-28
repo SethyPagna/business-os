@@ -58,7 +58,7 @@ export function markStockMoved<T extends CountDraftEntry>(drafts: Readonly<Recor
 }
 
 /** A change to a draft keeps the "stock moved" mark only when it touches nothing but what explains the count: typing, matching or clearing the count is the counter's answer to the new stock. */
-const EXPLAINS = new Set(['note', 'kind', 'found'])
+const EXPLAINS = new Set(['note', 'reason'])
 export const keepsMovedMark = (change: Readonly<Record<string, unknown>>): boolean => { const keys = Object.keys(change); return keys.length > 0 && keys.every(key => EXPLAINS.has(key)) }
 
 /** The selected entries still waiting for the counter to confirm a figure against the stock now. */

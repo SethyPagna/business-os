@@ -344,14 +344,14 @@ await browser.run('PASS Inventory count sheet and list: aligned columns, count e
   await waitFor('row 3 counted again', 'window.__drafts[3] && window.__drafts[3].count === "10"')
   await browser.press('Enter')
   const next = "document.activeElement && document.activeElement.hasAttribute('data-check-count') && document.activeElement.closest('[data-inventory-check-row]').getAttribute('data-inventory-check-row') === '4'"
-  // A count below stock stops at its Operation first; above stock at the Note.
+  // A count below stock stops at its Reason first; above stock at the Note.
   if (await browser.evaluate("!!document.activeElement && !!document.activeElement.closest('[data-inventory-check-popover] [data-check-cause]') && document.activeElement.type === 'text'")) { await type('Counted twice'); await browser.press('Enter') }
   await shut('Enter in the last field')
   await waitFor('Enter moved on to the next row', next)
   await openPopover(2)
   await type('7')
   await waitFor('difference note', "document.querySelector('" + row(2) + " [data-check-draft-note]') !== null")
-  assert.equal(await browser.evaluate("document.querySelectorAll('[data-inventory-check-popover] [data-check-cause]').length"), 1, 'its Operation and Note are asked for in the window')
+  assert.equal(await browser.evaluate("document.querySelectorAll('[data-inventory-check-popover] [data-check-cause]').length"), 1, 'its Reason and Note are asked for in the window')
   await browser.press('Escape')
   await shut('Escape again')
   assert.equal(await browser.evaluate("document.querySelector('" + row(2) + " [data-check-difference]').textContent"), '−5', 'the difference is shown with its sign')

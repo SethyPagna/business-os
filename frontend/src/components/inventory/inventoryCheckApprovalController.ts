@@ -1,6 +1,6 @@
 import type { InventoryCheckApproval, InventoryCheckApprovalDecision, InventoryCheckLineAnswer, InventoryCheckLineChoice, InventoryCheckSessionItem } from '../../api/inventoryChecksTransport.ts'
-import { readStockKind } from '../../utils/stockKindNote.ts'
-import { lineMoves, lossTotals } from './inventoryCheckApprovalChoices.ts'
+import { stockReasonWords } from '../../utils/stockKindNote.ts'
+import { lineMoves } from './inventoryCheckApprovalChoices.ts'
 import { createClientRequestId } from '../../api/requestIds.ts'
 import type { ConfirmRequest } from '../shared/useConfirmDialog.tsx'
 import { approvalRequestBound, runApprovalFlow } from './inventoryCheckApprovalFlow.ts'
@@ -68,7 +68,7 @@ export function createApprovalActions(deps: ApprovalDeps) {
   async function decideApproval(decision: ApprovalAction, productIds?: number[], choices?: InventoryCheckLineChoice[]): Promise<void> {
     const approval = deps.approval
     if (!deps.current() || !deps.sessionId || !approval || approval.status !== 'pending' || deps.inFlight.current) return
-    // The Operation, Note and date the approver set are part of the decision: changed ones are reviewed again, under a fresh request id.
+    // The Reason, Note and date the approver set are part of the decision: changed ones are reviewed again, under a fresh request id.
     const chosen = decision === 'approve' && choices?.length ? choices : undefined
     const key = `${deps.sessionId}:${decision}:${productIds ? [...productIds].sort((a, b) => a - b).join(',') : ''}${chosen ? `:${JSON.stringify(chosen)}` : ''}`
     if (!deps.approvalAttempt.current || deps.approvalAttempt.current.key !== key) {
@@ -135,10 +135,10 @@ export function createApprovalActions(deps: ApprovalDeps) {
    * shown date by date (what the counter saw → the figure applied), as the panel shows it, because each date is applied from what it held at approval, which this page does not read. */
   function lineRows(item: InventoryCheckSessionItem, approval: InventoryCheckApproval, choices?: InventoryCheckLineChoice[]): Array<{ label: string; value: string }> {
     const name = nameOf(item, item.product_id)
-    // What happened to the units that are gone is said on the line it is approved with.
+    // Why units are gone is said on the line it is approved with.
     const { lowers } = lineMoves(item, approval)
-    const kind = choices?.find(choice => choice.productId === Number(item.product_id))?.removal_kind ?? readStockKind(item.removal_kind)
-    const gone = lowers > 0 && kind ? `${tr(`stock_kind_${kind}`, kind)} ${lowers}` : ''
+    const reason = choices?.find(choice => choice.productId === Number(item.product_id))?.stock_reason ?? item.stock_reason
+    const gone = lowers > 0 && reason ? `${stockReasonWords(reason, tr)} ${lowers}` : ''
     if (item.lot_lines?.length) {
       return [...item.lot_lines.map(line => ({
         label: `${name} · ${dateLabel(line)}`,
@@ -150,14 +150,12 @@ export function createApprovalActions(deps: ApprovalDeps) {
   function approveAllReview(open: InventoryCheckSessionItem[], choices?: InventoryCheckLineChoice[]): ConfirmRequest {
     const approval = deps.approval as InventoryCheckApproval
     const rows = open.flatMap(item => lineRows(item, approval, choices)), shown = rows.slice(0, REVIEW_LINES)
-    const losses = lossTotals(open, approval, Object.fromEntries((choices ?? []).map(choice => [String(choice.productId), { kind: choice.removal_kind }])))
     return {
       title: tr('inventory_check_approve_title', 'Approve these counts?'),
       message: tr('inventory_check_approve_all_confirm', 'Every open line is applied. A modified line uses your figure; rejected lines are left out.'),
       note: tr('inventory_check_approve_message', 'Stock changes by what each count found. Sales since the count are kept.'),
       items: [
         { label: tr('inventory_check_line_open_lines', 'Open lines'), value: `${open.length} → 0` },
-        ...losses.map(loss => ({ label: tr(`stock_kind_${loss.kind}`, loss.kind), value: loss.units })),
         ...shown,
         ...(rows.length > shown.length ? [{ label: '…', value: `+${rows.length - shown.length}` }] : []),
       ],

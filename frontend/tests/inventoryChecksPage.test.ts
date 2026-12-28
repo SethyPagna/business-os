@@ -9,6 +9,8 @@ import { APP_NAVIGATION_EVENT } from '../src/app/pathRouting.ts'
 import * as dirtyWork from '../src/utils/dirtyWork.ts'
 import { fmtDateTime24 } from '../src/utils/formatters.ts'
 import { forgetDeviceDrafts } from './inventoryCheckDeviceDrafts.ts'
+import { isCauseNote, sayCauses } from './inventoryCheckCauseSteps.ts'
+import { chooseReason, reasonsDouble } from './stockReasonPick.ts'
 // Counting is its own grant and so is every field it shows (owner, 21 Oct 2026): Inventory Full no longer implies them.
 // Price, sales and customers are retired fields (owner, 1 Nov 2026) but roles still store those grants: the page must draw nothing for them.
 const COUNT_FIELDS = { inventory_check_show_price: true, inventory_check_show_barcode: true, inventory_check_show_category: true, inventory_check_show_brand: true, inventory_check_show_stock: true, inventory_check_show_received: true, inventory_check_show_sales: true, inventory_check_show_customers: true }
@@ -89,6 +91,7 @@ const app = {
   },
 }
 const doubles = {
+  ...reasonsDouble,
   // The Tasks board has no list to learn the branches from, so it reads the branch list itself; this shop has two, so a cold open must ask for one. (A failed read has its own test: inventoryCheckTasksRefusedMounted.)
   'api/branchTransport.ts': { getBranches: async () => [{ id: 1, name: 'Main', is_active: 1 }, { id: 2, name: 'Second', is_active: 1 }] },
   'utils/dirtyWork.ts': dirtyWork,
@@ -558,15 +561,17 @@ try {
   assert.equal((inside(14, 'data-check-count') as unknown as { value: string }).value, '9', 'the figure typed is the stock the person saw')
   assert.equal(barAction('submit').getAttribute('aria-disabled'), null, 'every picked row has a count: Submit is ready')
   assert.equal(rowOf(12).querySelectorAll('[data-check-draft-note]').length, 0, 'a count that matches asks for no note')
-  const reasonOf13 = () => counting.find(node => node.tagName === 'INPUT' && rowOf(13).contains(node) && node.getAttribute('aria-label') === 'Reason: Second product', 'reason of 13')
-  assert.deepEqual([reasonOf13().getAttribute('placeholder'), reasonOf13().getAttribute('aria-required'), reasonOf13().getAttribute('aria-invalid')], ['Reason *', 'true', null], 'needed, and not red before anything')
+  const noteOf13 = () => counting.find(node => isCauseNote(node) && rowOf(13).contains(node), 'note of 13')
+  const gapsOf13 = () => rowOf(13).querySelectorAll('[data-stock-gap]').length
+  assert.deepEqual([noteOf13().getAttribute('aria-required'), noteOf13().getAttribute('aria-invalid'), gapsOf13()], ['true', null, 0], 'needed, and not red before anything')
   const before13 = submissions.length
   await counting.click(barAction('submit'))
-  assert.equal(reasonOf13().getAttribute('aria-invalid'), 'true', 'a differing row with no reason wears the red rectangle')
-  assert.ok(!counting.text().includes('Submit these counts?') && counting.text().includes('Enter why the count differs.'), 'no question and the sentence: ' + counting.text().slice(0, 300))
+  assert.equal(gapsOf13(), 2, 'a row below stock with no reason and no note wears the red rectangles')
+  assert.ok(!counting.text().includes('Submit these counts?') && counting.text().includes('Choose a reason.'), 'no question and the sentence: ' + counting.text().slice(0, 300))
   assert.equal(submissions.length, before13, 'nothing is sent')
-  await counting.type(reasonOf13(), 'Two missing')
-  assert.equal(reasonOf13().getAttribute('aria-invalid'), null)
+  await counting.type(noteOf13(), 'Two missing')
+  await chooseReason(counting, 'Missing', rowOf(13))
+  assert.equal(gapsOf13(), 0)
   assert.equal(noWork(), 1, 'counts in progress register with the shared guard, so leaving the page asks first')
   const beforeGuard = window.location.hash
   await counting.click(counting.button('sessions'))
@@ -588,9 +593,9 @@ try {
   assert.match(firstSubmission.requestId, /^inventory_check_/, 'one request id per attempt')
   assert.deepEqual(firstSubmission.lines, [
     { productId: 12, countedQuantity: 8, seenQuantity: 8, checked: false },
-    { productId: 13, countedQuantity: 4, seenQuantity: 5, checked: false, note: 'Two missing' },
+    { productId: 13, countedQuantity: 4, seenQuantity: 5, checked: false, note: 'Two missing', stock_reason: 'Missing' },
     { productId: 14, countedQuantity: 9, seenQuantity: 9, checked: false },
-  ], 'every picked product with its count, the stock the person saw, whether it was marked checked, and the note of a difference')
+  ], 'every picked product with its count, the stock the person saw, whether it was marked checked, and the reason and note of a shortage')
   assert.deepEqual([saves.length, creates.length], [savesBefore, createsBefore], 'no session is opened and no observation saved: the list submits once')
   assert.deepEqual(notices.at(-1), ['Counts submitted. Waiting for approval.', 'success'])
   assert.equal(selectedText(), '', 'the counts that were sent are cleared')
@@ -600,7 +605,7 @@ try {
 
   // an answer that never came: the same request is sent again, the same lines, and the rows stay as they were
   await counting.type(inside(12, 'data-check-count'), '6')
-  await counting.type(inside(12, 'data-check-reason'), 'Two short')
+  await sayCauses(counting, 'Two short')
   submitFailure = 'unknown'
   await counting.click(barAction('submit')); await confirmInDialog(counting, 'Submit')
   assert.ok(counting.text().includes('Save result unknown'), 'an unconfirmed submit says so')
@@ -699,8 +704,8 @@ try {
   const answerOf = (applied: number, remaining: number, over: Partial<InventoryCheckApproval> = {}): InventoryCheckApprovalDecision =>
     ({ approval: { ...pendingApproval, status: remaining === 0 ? 'approved' : 'pending', applied: 2 - remaining, ...(remaining === 0 ? { decided_at: '2026-10-19T03:00:00Z', decided_by_name: 'boss' } : {}), ...over }, applied, remaining, done: remaining === 0 })
   const submittedItems: InventoryCheckSessionItem[] = [
-    { product_id: 12, state: 'issue', revision: 1, counted_quantity: 12, reason: 'Broken box', baseline_quantity: 7, current_quantity: 7, current_stock: { recorded_damaged_quantity: 2 }, product_snapshot: { ...product, id: 12, name: 'Serum A' } },
-    { product_id: 13, state: 'issue', revision: 1, counted_quantity: 3, reason: 'Broken box', baseline_quantity: 5, current_quantity: 5, product_snapshot: { ...product, id: 13, name: 'Cream B' } },
+    { product_id: 12, state: 'issue', revision: 1, counted_quantity: 12, reason: 'Broken box', found_batch_id: 7, baseline_quantity: 7, current_quantity: 7, current_stock: { recorded_damaged_quantity: 2 }, product_snapshot: { ...product, id: 12, name: 'Serum A' } },
+    { product_id: 13, state: 'issue', revision: 1, counted_quantity: 3, reason: 'Broken: Box torn', stock_reason: 'Broken', note: 'Box torn', baseline_quantity: 5, current_quantity: 5, product_snapshot: { ...product, id: 13, name: 'Cream B' } },
     { product_id: 14, state: 'done', revision: 1, counted_quantity: 5, reason: null, baseline_quantity: 5, current_quantity: 5, product_snapshot: { ...product, id: 14, name: 'Soap C' } },
   ]
   const savedSession = selected
@@ -722,6 +727,7 @@ try {
   await approving.click(approving.button('inventory')); await approving.click(approving.button('sessions'))
   assert.equal(approving.find(node => node.getAttribute('data-inventory-check-session') === 'check-1', 'row without approval').querySelectorAll('[data-approval-status]').length, 0, 'a session with no approval carries no tag')
   await clickSessionRow(approving)
+  await approving.waitFor(() => approving.findAll(node => node.getAttribute('data-inventory-check-approval') !== null).length === 1, 'the approval panel, its own chunk')
   const panelOf = () => approving.find(node => node.getAttribute('data-inventory-check-approval') !== null, 'approval panel')
   const approvalAction = (name: string) => approving.findAll(node => node.getAttribute('data-approval-action') === name)[0]
   assert.equal(panelOf().getAttribute('data-inventory-check-approval'), 'pending')
@@ -856,7 +862,8 @@ try {
   // without a second read, and accepting asks first.
   {
     const pendingState = workerState('pending'), acceptedState = workerState('accepted_one')
-    memberOverride = pendingState.items; sessionApproval = pendingState.approval
+    // Its counter could not see stock, so no line says why; here each does, and what an unexplained line asks is in inventoryCheckApprovalCause.test.ts.
+    memberOverride = pendingState.items.map(item => ({ ...item, reason: 'Broken: Box torn', stock_reason: 'Broken', note: 'Box torn' })); sessionApproval = pendingState.approval
     productOverride = [{ ...product, id: 1, name: 'Serum', quantity: 9 }, { ...product, id: 2, name: 'Toner', quantity: 5 }, { ...product, id: 3, name: 'Cream', quantity: 7, damaged_quantity: 2 }]
     await approving.click(approving.button('Leave session')); await openSession(approving)
     const rowText = (id: number) => (approving.findAll(node => node.getAttribute('data-inventory-check-row') === String(id))[0]?.textContent ?? '<no row ' + id + '>').replace(/\s+/g, ' ')
