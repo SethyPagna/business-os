@@ -19,7 +19,7 @@ const exact = /onClick=\{([^\n]*?)\}>\{t\('pos_exact_amount'\)\} \{usdSymbol\}/.
 assert.ok(exact, 'the page has the button for the exact amount in dollars')
 const payExact = /\n( {2}const \[exactDue, setExactDue\] = [\s\S]*?\n {2}\}\)\n)/.exec(pos)?.[1]
 assert.ok(payExact, 'POS.tsx has the effect that pays the exact amount')
-const takeTypedLine = /\n( {2}useEffect\(\(\) => \{\n {4}if \(!isActive\) return\n {4}const takeTypedLine = [\s\S]*?\n {2}\}, \[isActive\]\)\n)/.exec(pos)?.[1]
+const takeTypedLine = /\n( {2}useEffect\(\(\) => \{\n {4}if \(!isActive\) return\n {4}let line: [\s\S]*?\n {2}\}, \[isActive, notify, t\]\)\n)/.exec(pos)?.[1]
 assert.ok(takeTypedLine, 'POS.tsx takes a typed line before any press')
 // The automatic wholesale price follows the number on the line one drawing later.
 const wholesaleEffect = /\n( {2}const repriceWholesale = [\s\S]*?\n {2}\}, \[[^\n]*\]\)\n)/.exec(pos)?.[1]
@@ -189,9 +189,41 @@ try {
     await touch(page, '[aria-label="decrease_quantity"]')
     await touch(page, '#complete')
     assert.deepEqual([(await state()).cart, (await state()).said], [[3], []])
-    await retype(page, box, '')
-    await touch(page, '[aria-label="increase_quantity"]')
-    assert.deepEqual((await state()).cart, [4], 'an empty box counts as the number on the line')
+  })
+  // A press that ended a refused number does nothing else in that line: it would count from the old number, and at 1 the minus takes the product off the order.
+  const mouse = (page: Page, button: string) => page.locator(button).first().click()
+  const minus = '[aria-label="decrease_quantity"]', plus = '[aria-label="increase_quantity"]', bin = '[aria-label="remove"]'
+  for (const [device, press] of [['touch', touch], ['mouse', mouse]] as const) {
+    for (const [typed, button, name, again, word] of [
+      ['12', minus, 'minus', [], 'not_enough_stock'], ['12', plus, 'plus', [2], 'not_enough_stock'], ['12', bin, 'x', [], 'not_enough_stock'],
+      ['0', minus, 'minus', [], 'quantity_must_be_positive'], ['', minus, 'minus', [], 'quantity_must_be_positive'], ['', plus, 'plus', [2], 'quantity_must_be_positive'],
+    ] as const) {
+      const { page, box, state } = await till({ batch_available_quantity: 10 })
+      await retype(page, box, typed)
+      await press(page, button)
+      assert.deepEqual([await state(), await box.inputValue()], [{ cart: [1], said: [word], details: 0 }, '1'], `${device}: "${typed}" and the ${name}: the line stays as it was, and the page says why once`)
+      await press(page, button)
+      assert.deepEqual((await state()).cart, again, `${device}: "${typed}" and the ${name}: pressed again it does its work`)
+      await page.close()
+      console.log(`PASS ${device}: "${typed}" and the ${name} changes nothing, the next press does`)
+    }
+    const { page, box, state } = await till({ batch_available_quantity: 10 })
+    await retype(page, box, '5')
+    await press(page, minus)
+    assert.deepEqual(await state(), { cart: [4], said: [], details: 0 }, `${device}: a number that is taken counts before the minus`)
+    await press(page, '#add')
+    await retype(page, box, '12')
+    await page.locator(minus).nth(1).evaluate((button) => { button.id = 'second-minus' })
+    await press(page, '#second-minus')
+    assert.deepEqual(await state(), { cart: [4], said: ['not_enough_stock'], details: 0 }, `${device}: the minus of another line does what it says`)
+    await page.close()
+    console.log(`PASS ${device}: "5" and the minus gives 4, and another line is not held back`)
+  }
+  await check('a refused number left with Tab, then a press without a pointer (a screen reader): that is a press of its own', async ({ page, box, state }) => {
+    await retype(page, box, '60')
+    await page.keyboard.press('Tab')
+    await touch(page, plus)
+    assert.deepEqual([(await state()).cart, (await state()).said], [[2], ['not_enough_stock']])
   })
   // What is half typed in a line goes with the line when another order or another page is opened: it is taken before the press does its work.
   const ordersOf = (page: Page) => page.evaluate(() => (window as unknown as { orders: number[][][] }).orders)
