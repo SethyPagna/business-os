@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { movementImportId, movementReasonWords } from '../src/utils/movementWords.ts'
-import { translateMovementRowType } from '../src/components/inventory/movementGroups.ts'
+import { signedMovementQuantity, translateMovementRowType } from '../src/components/inventory/movementGroups.ts'
 
 const pack = (lang: string) => JSON.parse(fs.readFileSync(new URL(`../src/lang/${lang}.json`, import.meta.url), 'utf8')) as Record<string, string>
 const en = pack('en')
@@ -30,3 +30,18 @@ console.log('PASS stored reasons read as words in both packs')
 assert.equal(translateMovementRowType({ movement_type: 'reconciliation_add' }, t), en.add_stock)
 assert.equal(translateMovementRowType({ movement_type: 'reconciliation_remove' }, t), en.remove_stock)
 console.log('PASS the reconciliation types use the add and remove words')
+
+// The page's words and figures agree with the server's one rule for which way a row moved stock (movementIsOutSql).
+const server = fs.readFileSync(new URL('../../cloudflare/src/lib/stockLedgerQuery.ts', import.meta.url), 'utf8')
+const outTypes = [...server.match(/export const LEDGER_OUT_TYPES = \[([\s\S]*?)\] as const/)![1].matchAll(/'([a-z_]+)'/g)].map((match) => match[1])
+const belowZero = [...server.match(/export function movementIsOutSql[\s\S]*?movement_type IN \(('[a-z_', ]+')\) AND COALESCE\(\$\{movement\}\.quantity, 0\) < 0/)![1].matchAll(/'([a-z_]+)'/g)].map((match) => match[1])
+assert.ok(outTypes.includes('reconciliation_remove') && outTypes.includes('delete') && belowZero.includes('adjustment') && belowZero.includes('damage_reversal'))
+const serverOut = (type: string, quantity: number) => outTypes.includes(type) || (belowZero.includes(type) && quantity < 0)
+const types = [...outTypes, ...belowZero, 'add', 'purchase', 'return', 'set', 'transfer_in', 'row_move_in', 'move_in', 'reconciliation_add', 'csv_import', 'in']
+for (const type of types) for (const quantity of [5, -5]) {
+  assert.equal(signedMovementQuantity(type, quantity), serverOut(type, quantity) ? -5 : 5, `${type} ${quantity}: the page's sign is the server's`)
+  const label = translateMovementRowType({ movement_type: type }, t)
+  if (label === en.add_stock) assert.ok(!serverOut(type, quantity), `${type} ${quantity} says Add Stock but moves stock out`)
+  if (label === en.remove_stock && quantity > 0) assert.ok(serverOut(type, quantity), `${type} says Remove Stock but moves stock in`)
+}
+console.log('PASS words and signs agree with the server\'s Out rule')
