@@ -2,14 +2,14 @@
 // and goes out a second time with the answer. Before, the first request was sent again and again, word for word, and the only way out was to remove the line
 // (release 46). A request without a clear answer stays exactly as it was: it may have moved stock.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { createHarness } from './mountedComponentHarness.ts'
 import { buildStockLineRequest, emptyStockSessionDraft, type StockSessionLine } from '../src/utils/stockSessionDraft.ts'
 
 const actor = { id: 3, organization_id: 1, username: 'synthetic', role_code: 'admin' }
 const harness = await createHarness({ localStorage: { businessos_user: JSON.stringify(actor), businessos_read_session: 'synthetic-session' } })
 const { scopedWorkDraftKey } = await import('../src/utils/workDrafts.ts')
-const { default: en } = await import('../src/lang/en.json', { with: { type: 'json' } })
-const words = en as Record<string, string>
+const words = JSON.parse(readFileSync(new URL('../src/lang/en.json', import.meta.url), 'utf8')) as Record<string, string>
 const tr = (key: string, fallback?: string) => words[key] ?? fallback ?? key
 const app = { user: actor, language: 'en', t: tr, settings: {}, notify: () => {}, hasPermission: () => true, can: () => true, canAccessPage: () => true, getPermissions: () => ({}), fmtUSD: (v: number) => `$${v.toFixed(2)}`, fmtKHR: String, usdSymbol: '$', khrSymbol: '៛', exchangeRate: 4100 }
 const product = (id: number, name: string) => ({ id, name, barcode: `885000${id}`, stock_quantity: 6, branch_stock: [{ branch_id: 1, quantity: 6 }] })
