@@ -853,10 +853,10 @@ async function countReasons(db: D1Compat, actor: Actor, lines: ReadonlyArray<{ p
   })
   const stale = refused.filter(item => item.stale).map(item => item.productId)
   if (stale.length) fail(409, 'inventory_check_stock_changed', { productIds: stale })
-  for (const code of ['stock_reason_required', 'stock_note_required', ...refused.map(item => item.code)]) {
-    const productIds = refused.filter(item => item.code === code).map(item => item.productId)
-    if (productIds.length) fail(400, code, { productIds })
-  }
+  const asked = (code: string): number[] => refused.filter(item => item.code === code).map(item => item.productId)
+  if (asked('stock_reason_required').length) fail(400, 'stock_reason_required', { productIds: asked('stock_reason_required') })
+  // The rule's other refusal of a lowered figure is the note; a note is held under the reason's own limit, so it cannot be too long here.
+  if (refused.length) fail(400, 'stock_note_required', { productIds: refused.map(item => item.productId) })
   return texts
 }
 /** The columns are written only when a line has something to keep in them. */
