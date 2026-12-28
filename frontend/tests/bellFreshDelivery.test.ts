@@ -25,10 +25,10 @@ globalThis.fetch = (async (input: any, init: any) => {
   const p = url.pathname + url.search
   calls.push(`${method} ${p}`)
   if (method === 'GET' && p.startsWith('/api/notifications/') && gate) await gate
-  return new Response(JSON.stringify({ success: true, sections: [], items: [], unreadCount: 0, generatedAt: '2026-11-11T07:00:00.000Z' }), { status: 200, headers: { 'content-type': 'application/json' } })
+  return new Response(JSON.stringify({ success: true, id: url.searchParams.get('section'), sections: [], items: [], unreadCount: 0, generatedAt: '2026-11-11T07:00:00.000Z' }), { status: 200, headers: { 'content-type': 'application/json' } })
 }) as any
 
-const reset = () => { http.cacheInvalidate('notifications'); calls.length = 0; bell.takeBellFresh('summary'); bell.takeBellFresh('items') }
+const reset = () => { http.cacheInvalidate('notifications'); calls.length = 0; bell.takeBellFresh('summary'); bell.takeBellFresh('items'); bell.takeBellFresh('items', 'expiry') }
 const summaries = () => calls.filter((c) => c.startsWith('GET /api/notifications/summary') && !c.includes('/items'))
 const items = () => calls.filter((c) => c.startsWith('GET /api/notifications/summary/items'))
 const PLAIN = 'GET /api/notifications/summary'
@@ -114,6 +114,16 @@ assert.deepEqual(items(), [
   'GET /api/notifications/summary/items?section=inventory',
   'GET /api/notifications/summary/items?section=inventory&fresh=1',
 ], 'items: own write inside 20 s reaches the network fresh')
+
+// Two long lists at once, as the search box of the panel asks for them: each section gets its own, and after an own write each asks fresh, also inside the 20 s.
+for (const write of [false, true]) {
+  reset()
+  if (write) await http.apiFetch('PATCH', '/api/batches/5', { a: 5 })
+  const lists = await Promise.all(['inventory', 'expiry'].map((section) => getNotificationSectionItems(section))) as { id?: string }[]
+  const again = await getNotificationSectionItems('expiry') as { id?: string }
+  assert.deepEqual([...lists, again].map((list) => list?.id), ['inventory', 'expiry', 'expiry'], 'a section never shows the list of another')
+  assert.deepEqual(items(), ['inventory', 'expiry'].map((section) => `GET /api/notifications/summary/items?section=${section}${write ? '&fresh=1' : ''}`))
+}
 
 // 5. Controls: writes that cannot change a bell count, and a read-only preview, send nothing fresh.
 for (const [method, path] of [['POST', '/api/settings'], ['POST', '/api/sales/quote'], ['POST', '/api/suppliers']] as const) {

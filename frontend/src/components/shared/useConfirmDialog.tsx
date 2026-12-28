@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useApp as useAppHook } from '../../app/AppContextCore.tsx'
 import ConfirmDialog, { type ConfirmDialogLayer, type ConfirmReviewItem } from './ConfirmDialog'
 import Sentences from './Sentences.tsx'
+import { RequiredMark } from './fieldMarks.tsx'
 
 // The awaitable form of the shared ConfirmDialog -- the drop-in replacement
 // for `if (!window.confirm(text)) return` (FX-ui, 27 Sep 2026). The owner
@@ -15,7 +16,7 @@ import Sentences from './Sentences.tsx'
 //   return <>{...}{confirmDialog}</>
 //
 // askToConfirm() resolves true on Confirm (or Enter: Confirm takes focus on
-// open) and false on Cancel, the X, Escape or an unmount -- the same two
+// open) and false on Cancel, Escape, a tap outside or an unmount -- the same two
 // outcomes native confirm() had, so a call site keeps its behaviour: the
 // action on true, nothing on false. A `danger` ask focuses Cancel instead,
 // so Enter cannot confirm a delete. Asking again while a
@@ -50,6 +51,21 @@ type PendingConfirm = ConfirmRequest & { resolve: (confirmed: boolean) => void; 
 // Every outcome but Confirm answers false.
 function cancelPending(pending: PendingConfirm | null) {
   pending?.resolve(false)
+}
+
+// Escape answers no to the newest question, ahead of Modal's own rule for a question: that one listens on document, where a window that opened earlier hears
+// the key first (the sale window). Here, not in Modal: Modal sits in app-shared, which the public catalog loads; this hook is admin-only.
+// One listener, on window, added when this file loads (App.tsx imports it): the first node a key reaches, and ahead of every window that opens later. It stops
+// the key there; a window that asked and listens for Escape itself would close under its own question.
+const openQuestions: Array<() => void> = []
+if (typeof window !== 'undefined') {
+  window.addEventListener('keydown', (event) => {
+    const answerNo = openQuestions.at(-1)
+    if (!answerNo || event.key !== 'Escape' || event.defaultPrevented) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    answerNo()
+  }, true)
 }
 
 export function useConfirmDialog(t?: Translate) {
@@ -95,7 +111,7 @@ export function useConfirmDialog(t?: Translate) {
   // for before a destructive write). Confirm stays disabled until one is typed,
   // then runs `attempt` with the dialog still open. A refusal comes back as a
   // sentence shown inline; the field is cleared and refocused for a retry, and
-  // Cancel/X/Escape stay available (a way out). Resolves true once the attempt
+  // Cancel/Escape stay available (a way out). Resolves true once the attempt
   // answers null, false on every dismissal.
   const askForPassword = useCallback((request: ConfirmRequest, attempt: PasswordAttempt) => new Promise<boolean>((resolve) => {
     cancelPending(pendingRef.current)
@@ -114,22 +130,13 @@ export function useConfirmDialog(t?: Translate) {
     pendingRef.current = null
   }, [])
 
-  // Escape answers no. Here, not in ConfirmDialog: the dialog sits in
-  // app-shared, which the public catalog loads; this hook is admin-only.
-  // On the way down, and it stops there: the window that asked listens on the document too and would close under the question.
   const open = pending !== null
   useEffect(() => {
     if (!open) return undefined
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      event.preventDefault()
-      event.stopPropagation()
-      // Mid-attempt the write may still commit, so Escape must not report "cancelled" (the X and Cancel are disabled too).
-      if (workingRef.current) return
-      settle(false)
-    }
-    document.addEventListener('keydown', onKeyDown, true)
-    return () => document.removeEventListener('keydown', onKeyDown, true)
+    // Mid-attempt the write may still commit, so Escape must not report "cancelled" (Cancel is disabled too).
+    const answerNo = () => { if (!workingRef.current) settle(false) }
+    openQuestions.push(answerNo)
+    return () => { openQuestions.splice(openQuestions.indexOf(answerNo), 1) }
   }, [open, settle])
 
   const submitPassword = async () => {
@@ -166,12 +173,12 @@ export function useConfirmDialog(t?: Translate) {
       working={pending.attempt ? passwordWorking : false}
       t={translate}
       onConfirm={() => { if (pending.attempt) void submitPassword(); else settle(true) }}
-      onClose={() => settle(false)}
+      onClose={() => { if (!workingRef.current) settle(false) }}
     >
       {pending.attempt ? (
         <div>
           <label htmlFor="confirm-dialog-current-password" className="mb-1 block text-xs text-gray-500 dark:text-gray-400">
-            {translate?.('current_password') || 'Current password'}
+            {translate?.('current_password') || 'Current password'}<RequiredMark />
           </label>
           <input
             id="confirm-dialog-current-password"
@@ -179,6 +186,7 @@ export function useConfirmDialog(t?: Translate) {
             type="password"
             autoComplete="current-password"
             autoFocus
+            aria-required="true"
             ref={passwordInputRef}
             disabled={passwordWorking}
             aria-invalid={passwordError ? true : undefined}

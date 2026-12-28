@@ -156,6 +156,8 @@ const decide = (id, body, actor = ADMIN) => sessions('POST', `/sessions/${id}/ap
 const stockRows = () => ['products', 'product_batches', 'branch_stock', 'branch_batch_stock', 'damaged_stock_lots', 'inventory_movements', 'audit_logs'].map(table => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all().map(row => ({ ...row })))
 const approvalRow = () => ({ ...db.prepare('SELECT * FROM inventory_check_approvals').get() })
 const ordinary = id => db.prepare('SELECT quantity FROM branch_stock WHERE product_id=? AND branch_id=1').get(id).quantity
+/** The seen figures an approval keeps. Beside them the submission records the newest stock movement of that moment. */
+const seenOf = (json) => { const { since, ...seen } = JSON.parse(json); assert.ok(Number.isSafeInteger(since?.movement), 'the movement mark is recorded at submit'); return seen }
 /** Stock moves outside the count (a sale or a correction): every ledger together, as the real writers keep them. */
 const moveStock = (id, quantity) => { for (const sql of [`UPDATE branch_stock SET quantity=${quantity} WHERE product_id=${id} AND branch_id=1`, `UPDATE branch_batch_stock SET quantity=${quantity} WHERE batch_id=${id} AND branch_id=1`, `UPDATE products SET stock_quantity=${quantity} WHERE id=${id}`]) db.exec(sql) }
 const line = (productId, countedQuantity, extra = {}) => ({ productId, countedQuantity, ...extra })
@@ -445,7 +447,7 @@ async function main() {
   await check('the count is applied as a VARIANCE: what the counter saw is the baseline, so a sale after the count survives it (saw 5, sale leaves 4, counted 3 gives 2, not 3)', async () => {
     reset(); setSwitches('on', 'on')
     const made = await submit([line(910002, 3, { seenQuantity: 5 })]); const id = made.body.item.id
-    assert.deepEqual(JSON.parse(approvalRow().baselines_json), { 910002: 5 }, 'what the counter saw is recorded at submit')
+    assert.deepEqual(seenOf(approvalRow().baselines_json), { 910002: 5 }, 'what the counter saw is recorded at submit')
     moveStock(910002, 4)
     const done = await decide(id, {})
     assert.equal(done.status, 200, JSON.stringify(done.body)); assert.equal(done.body.done, true)
@@ -477,7 +479,7 @@ async function main() {
     // A viewer who could not see stock is measured against the stock at submit (the same variance, with that figure as the baseline).
     reset(); setSwitches('on', 'on')
     const blind = await submit([line(910002, 3)], { requestId: 'blind-request-02' }, BLIND); moveStock(910002, 4)
-    assert.deepEqual(JSON.parse(approvalRow().baselines_json), { 910002: 5 })
+    assert.deepEqual(seenOf(approvalRow().baselines_json), { 910002: 5 })
     assert.equal((await decide(blind.body.item.id, {})).status, 200); assert.equal(ordinary(910002), 2)
   })
 
@@ -692,7 +694,7 @@ async function main() {
     assert.equal(sessionCount(), 0, 'nothing is recorded'); assert.equal(db.prepare('SELECT COUNT(*) AS n FROM inventory_check_approvals').get().n, 0)
     // The same figure the counter really saw is accepted, and the figure the variance uses is the stock at submit.
     const honest = await submit([line(910002, 6, { seenQuantity: 5 })], { requestId: 'n3-honest-001' })
-    assert.equal(honest.status, 201); assert.equal(approvalRow().baselines_json, '{"910002":5}')
+    assert.equal(honest.status, 201); assert.deepEqual(seenOf(approvalRow().baselines_json), { 910002: 5 })
     assert.equal((await decide(honest.body.item.id, { requestId: 'n3-approve-001' })).status, 200); assert.equal(ordinary(910002), 6, 'the true shelf')
     // A sale before the submit (stock 4): the counter still saw 5. A differing count is a recount, never an approval measured from a stale screen.
     reset(); setSwitches('on', 'on'); moveStock(910002, 4)
@@ -705,11 +707,11 @@ async function main() {
     // A viewer who sends no seen is measured against the stock at submit (the page always sends it).
     reset(); setSwitches('on', 'on')
     const bare = await submit([line(910002, 3)], { requestId: 'n3-bare-00001' })
-    assert.equal(bare.status, 201); assert.equal(approvalRow().baselines_json, '{"910002":5}')
+    assert.equal(bare.status, 201); assert.deepEqual(seenOf(approvalRow().baselines_json), { 910002: 5 })
     // A blind counter cannot see stock, so what they send as seen means nothing: ignored, the stock at submit is the baseline.
     reset(); setSwitches('on', 'on')
     const blind = await submit([line(910002, 6, { seenQuantity: 0 })], { requestId: 'n3-blind-0001' }, BLIND)
-    assert.equal(blind.status, 201, JSON.stringify(blind.body)); assert.equal(approvalRow().baselines_json, '{"910002":5}', 'the stock at submit, not the figure the blind client made up')
+    assert.equal(blind.status, 201, JSON.stringify(blind.body)); assert.deepEqual(seenOf(approvalRow().baselines_json), { 910002: 5 }, 'the stock at submit, not the figure the blind client made up')
     assert.equal((await decide(blind.body.item.id, { requestId: 'n3-blind-appr1' })).status, 200); assert.equal(ordinary(910002), 6, 'the true shelf, not 11')
     // Without ic_fix_stock nothing is applied, so a stale seen changes nothing about the old behaviour.
     reset(); setSwitches('on', undefined)

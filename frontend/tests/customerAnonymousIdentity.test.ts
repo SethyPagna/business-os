@@ -114,7 +114,7 @@ const detailCustomer = saleDetail.slice(detailCustomerStart, saleDetail.indexOf(
 const detailSaleStart = saleDetail.indexOf("<SectionCard title={t('sale')")
 const detailSale = saleDetail.slice(detailSaleStart, saleDetail.indexOf('</SectionCard>', detailSaleStart))
 assert.match(detailCustomer, /customerIsAnonymous \? \(t\('walk_in'\) \|\| 'General'\)/, 'anonymous identity stays localized inside Customer')
-assert.match(detailCustomer, /\{sale\.customer_phone \? <DetailRow label=\{t\('phone'\)[\s\S]*?\{sale\.customer_phone\}<\/EntityLink><\/DetailRow> : null\}/)
+assert.match(detailCustomer, /\{sale\.customer_phone \|\| sale\.customer_present_phone \? <DetailRow label=\{t\('phone'\)[\s\S]*?<SaleCustomerPhone sale=\{sale\} \/><\/DetailRow> : null\}/)
 assert.doesNotMatch(detailCustomer, /!customerIsAnonymous && sale\.customer_phone/, 'General keeps its sale-specific phone without gaining a customer identity')
 assert.doesNotMatch(detailSale, /sale\.customer_name|sale\.customer_phone/, 'anonymous and ordinary customer snapshots never move into Sale/driver rows')
 assert.match(saleDetail, /customerIsAnonymous \? null : onAttachMembership/)
@@ -122,7 +122,7 @@ assert.match(saleDetail, /onClick=\{\(\) => onCustomerAction\(sale\)\}/, 'the si
 
 const pos = fs.readFileSync(new URL('../src/components/pos/POS.tsx', import.meta.url), 'utf8')
 assert.match(pos, /invalidatePosCustomerReads\(\)/)
-assert.match(pos, /resolveSelectableCustomerById\(rows, selected\.id\)/)
+assert.match(pos, /customerIsGone\(answer, selected\.id\)/, 'a chosen customer that became General leaves the order (posOrderCustomer.test.ts)')
 assert.match(pos, /const checkoutCustomer: CustomerRecord = isSelectableCustomerIdentity\(active\.customer\)/)
 
 console.log('customer anonymous identity: 16 checks passed')

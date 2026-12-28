@@ -46,6 +46,40 @@ function ratchetProblems(shapes, before) {
   return problems
 }
 
+// Reads that may stay above the programme's ceiling after its date, each by name and with an end of its own:
+//   replaced     only the way back: production runs with the switch on, and the named shape measures the read that is used now ('refused': the switch refuses the old words)
+//   switch-due   the cheaper read is built and measured, and waits for its switch
+//   unused       no page asks for it
+//   rare         asked so seldom that a day of it does not count
+const EXCEPTION_DAYS = 92
+function exceptionProblems({ programme, passes, shapes }, defs) {
+  const { rows_ceiling: ceiling, by, exceptions = [] } = programme
+  const rowsOf = new Map(shapes.map((s) => [s.id, Math.max(s.rows_max, s.rows_max_analyze)]))
+  const latest = new Date(Date.parse(`${by}T00:00:00Z`) + EXCEPTION_DAYS * 86400e3).toISOString().slice(0, 10)
+  const problems = [], seen = new Set()
+  for (const e of exceptions) {
+    const name = `${e.kind} ${e.switch || ''} ${String(e.reason).slice(0, 40)}`
+    const switched = e.kind === 'replaced' || e.kind === 'switch-due'
+    if (!switched && !['unused', 'rare'].includes(e.kind)) problems.push(`${name}: unknown kind`)
+    if (!(typeof e.reason === 'string' && e.reason.length >= 60 && typeof e.owner === 'string' && /^[a-z-]{3,}$/.test(e.owner))) problems.push(`${name}: needs a reason and an owner`)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(e.until)) || e.until <= by || e.until > latest) problems.push(`${name}: "until" is a day after ${by}, at the latest ${latest}`)
+    if (e.kind === 'replaced' && passes.live.switches[e.switch] !== 'on') problems.push(`${name}: production does not run with ${e.switch}`)
+    if (switched === Array.isArray(e.shapes)) { problems.push(`${name}: ${switched ? 'names the read that takes over for each shape' : 'is a list of shapes'}`); continue }
+    for (const [id, by2] of switched ? Object.entries(e.shapes) : e.shapes.map((x) => [x, null])) {
+      if (!(rowsOf.get(id) > ceiling)) problems.push(`${id}: ${rowsOf.has(id) ? 'is under the ceiling: take its exception out' : 'no such shape'}`)
+      if (seen.has(id)) problems.push(`${id}: listed twice`)
+      seen.add(id)
+      if (!switched) continue
+      if (by2 === 'refused') { if (e.kind !== 'replaced' || !(defs.get(id)?.without || []).includes(e.switch)) problems.push(`${id}: ${e.switch} does not refuse it`); continue }
+      const now = defs.get(by2)
+      if (!now || !(now.switches || []).includes(e.switch) || now.url.split('?')[0] !== defs.get(id)?.url.split('?')[0]) problems.push(`${id}: ${by2} is not the same read with ${e.switch} on`)
+      else if (!(rowsOf.get(by2) <= ceiling)) problems.push(`${id}: ${by2} is above the ceiling too`)
+    }
+  }
+  return problems
+}
+const exceptedOn = (programme, day) => new Set((programme.exceptions || []).filter((e) => day < e.until).flatMap((e) => (Array.isArray(e.shapes) ? e.shapes : Object.keys(e.shapes))))
+
 // The budgets before this change: HEAD while the file has uncommitted edits, else its parent commit. Null when git cannot say
 // (a shallow checkout, the commit that introduced the file).
 function previousBudgets() {
@@ -142,11 +176,39 @@ async function main() {
     console.log(`read-budget: ${live.known_failures.length} known live-state failures: ${live.known_failures.map((k) => `${k.id} ${k.cold_calls}`).join(', ') || 'none'}`)
   })
 
-  await check('from the programme date every shape reads at most 100,000 rows', () => {
-    const { rows_ceiling: ceiling, by } = budgets.programme
-    const over = shapes.filter((s) => Math.max(s.rows_max, s.rows_max_analyze) > ceiling).map((s) => `${s.id} ${Math.max(s.rows_max, s.rows_max_analyze)}`)
-    console.log(`read-budget: ${over.length} of ${shapes.length} shapes are above ${ceiling} rows until ${by}`)
-    if (on >= by) assert.deepStrictEqual(over, [], `due ${by}, ceiling ${ceiling}:\n  ${over.join('\n  ')}`)
+  const defs = new Map(getShapes(seedContext()).map((s) => [s.id, s]))
+  await check('an exception to the 100,000 rows names its kind, reason, owner and end, and holds for a shape that needs it', () => {
+    assert.deepStrictEqual(exceptionProblems(budgets, defs), [])
+    // Each rule, broken once on a copy.
+    const broken = (label, change) => {
+      const copy = structuredClone(budgets)
+      change(copy.programme.exceptions, copy)
+      assert.ok(exceptionProblems(copy, defs).length > 0, `not caught: ${label}`)
+    }
+    const of = (list, kind) => list.find((e) => e.kind === kind)
+    const first = (e) => Object.keys(e.shapes)[0]
+    broken('a kind nobody knows', (list) => { list[0].kind = 'later' })
+    broken('no reason', (list) => { list[0].reason = 'slow' })
+    broken('no owner', (list) => { delete list[0].owner })
+    broken('no end', (list) => { delete list[0].until })
+    broken('an end a year away', (list) => { list[0].until = '2027-12-31' })
+    broken('a shape listed twice', (list) => { of(list, 'rare').shapes.push(of(list, 'unused').shapes[0]) })
+    broken('a shape that came under the ceiling', (list) => { of(list, 'rare').shapes.push('auth-me') })
+    broken('a shape that is gone', (list) => { of(list, 'rare').shapes.push('nothing') })
+    broken('replaced by a switch that is off in production', (list) => { of(list, 'switch-due').kind = 'replaced' })
+    broken('a switch that does not refuse the read', (list) => { const e = of(list, 'replaced'); e.shapes[first(e)] = 'refused' })
+    broken('another read as the successor', (list) => { const e = of(list, 'switch-due'); e.shapes[first(e)] = 'auth-me' })
+    broken('the successor grew above the ceiling', (list, copy) => { const e = of(list, 'switch-due'); copy.shapes.find((s) => s.id === e.shapes[first(e)]).rows_max = 100001 })
+  })
+
+  await check('from the programme date every shape reads at most 100,000 rows, but for the exceptions whose end has not come', () => {
+    const { rows_ceiling: ceiling, by, exceptions } = budgets.programme
+    const above = (day) => shapes.filter((s) => Math.max(s.rows_max, s.rows_max_analyze) > ceiling && !exceptedOn(budgets.programme, day).has(s.id)).map((s) => `${s.id} ${Math.max(s.rows_max, s.rows_max_analyze)}`)
+    for (const e of exceptions) console.log(`read-budget: ${Object.keys(e.shapes).length} ${e.kind}${e.switch ? ` (${e.switch})` : ''} until ${e.until}, ${e.owner}: ${e.reason}`)
+    const day = on > by ? on : by
+    assert.deepStrictEqual(above(day), [], `due ${day}, ceiling ${ceiling}:\n  ${above(day).join('\n  ')}`)
+    // An exception ends by itself.
+    for (const e of exceptions) assert.strictEqual(above(e.until).length > 0, true, `${e.until}: the exception goes on after its end`)
   })
 
   await check('a Free-config refusal names the slice that lifts it, and a raised ceiling says why (printed for the reviewer)', () => {

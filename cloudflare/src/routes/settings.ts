@@ -234,6 +234,7 @@ const BUSINESS_IDENTITY_KEYS = new Set([
   'business_address',
   'business_email',
   'tax_id',
+  'license_number',
   'business_website',
   'ui_app_favicon_image',
   'ui_app_favicon_fit',
@@ -1260,6 +1261,16 @@ app.post('/', async (c) => {
       }, 400)
     }
     body.sale_amendment_window_minutes = String(parsedWindow)
+  }
+
+  // Riel for one dollar: a whole number above 0. An empty change rate means the main one (frontend utils/exchangeRate.ts).
+  for (const key of ['exchange_rate', 'change_exchange_rate']) {
+    if (!attemptedKeys.includes(key)) continue
+    const raw = String(body[key] ?? '').trim()
+    if (!raw && key === 'change_exchange_rate') continue
+    if (!/^\d+(\.0+)?$/.test(raw) || !(Number(raw) > 0)) {
+      return c.json({ error: 'The exchange rate must be a whole number above 0. អត្រាប្តូរប្រាក់ត្រូវតែជាចំនួនគត់ធំជាង 0។', code: 'invalid_exchange_rate' }, 400)
+    }
   }
 
   // A Telegram forum topic id: a positive whole number, or empty (General).

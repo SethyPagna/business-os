@@ -63,7 +63,7 @@ check('a token against a missing row is a `deleted` conflict', () => {
 const route = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'products.ts'), 'utf8')
 const PRE_READ = "SELECT id, name, barcode, updated_at FROM products WHERE id = @id"
 function pinsConflictPreRead(source) {
-  const at = source.indexOf('const expectedProductUpdatedAt = getExpectedUpdatedAt(body)')
+  const at = source.indexOf('const expectedProductUpdatedAt = stillHeld ? null : getExpectedUpdatedAt(body)')
   if (at < 0) return false
   const block = source.slice(at, source.indexOf('prepareProductMoneyWrite(c.env, body', at))
   return block.includes(PRE_READ)
@@ -76,7 +76,7 @@ check('PUT /products/:id pre-reads id, name, barcode and updated_at for the conf
 })
 
 check('negative control: the old one-column pre-read fails the same pin', () => {
-  const old = route.replace(PRE_READ, 'SELECT updated_at FROM products WHERE id = @id')
+  const old = route.replaceAll(PRE_READ,'SELECT updated_at FROM products WHERE id = @id')
   assert.notEqual(old, route, 'the replacement must change the source')
   assert.equal(pinsConflictPreRead(old), false)
 })

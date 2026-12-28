@@ -431,9 +431,11 @@ async function main() {
               ...old.rows,
               // Owner, 20 Oct 2026: the CSV's partial_return is stored as the return tag of a Completed sale.
               sales: old.rows.sales.map((row) => Object.fromEntries(Object.entries(row).map(([key, value]) => [key, typeof value === 'string'
-                ? value.replace(/"cost_price_usd":[^,]*,"cost_price_khr":[^,}]*/g, '"cost_price_usd":null,"cost_price_khr":null').replace(/"sale_status":"partial_return"/g, '"sale_status":"completed"') : value])))
-                .map((row) => row.sale_status === 'partial_return' ? { ...row, sale_status: 'completed', return_state: 'partial' } : row),
-              sale_items: old.rows.sale_items.map((row) => ({ ...row, cost_price_usd: null, cost_price_khr: null })),
+                ? value.replace(/"cost_price_usd":[^,]*,"cost_price_khr":[^,}]*/g, '"cost_price_usd":null,"cost_price_khr":null').replace(/"sale_status":"partial_return"/g, '"sale_status":"completed"')
+                  // 27 Dec 2026: a sheet without a riel price gives the dollar price at the sale's rate, as the till does (the oracle wrote 0).
+                  .replace(/"(applied_price|base_price)_khr":0/g, '"$1_khr":49200').replace(/"total_khr":0/g, '"total_khr":98400') : value])))
+                .map((row) => row.sale_status === 'partial_return' ? { ...row, sale_status: 'completed', return_state: 'partial', subtotal_khr: 98400 } : row),
+              sale_items: old.rows.sale_items.map((row) => ({ ...row, cost_price_usd: null, cost_price_khr: null, applied_price_khr: 49200, base_price_khr: 49200, total_khr: 98400 })),
               inventory_movements: old.rows.inventory_movements.map((row) => ({ ...row, unit_cost_usd: null, unit_cost_khr: null, total_cost_usd: null, total_cost_khr: null })),
             }
             : old.rows
@@ -479,7 +481,10 @@ async function main() {
         }
         const oldLotMoney = (text) => text.replace('COALESCE(?9, 0)', '?9')
         // The opening movement reads the job's approver from import_jobs, so businessWrites leaves it out; its row is pinned above.
-        const now = withoutProductAdmission(fresh.writes)
+        // A file without a choice also marks, in the batch that brings it, the stock it brought itself (its table is no business table).
+        const isOwnMark = (text) => /^{"sql":"INSERT OR IGNORE INTO import_stock_action_guards /.test(text) && /"own:\d+:\d+"/.test(text)
+        assert.ok(fresh.writes.some((batch) => batch.some(isOwnMark)), 'the mark is written with the stock')
+        const now = withoutProductAdmission(fresh.writes).map((batch) => batch.filter((text) => !isOwnMark(text)))
         const then = withoutProductAdmission(old.writes).map((batch) => batch.map((text) => oldLotMoney(asOracleWrote(text))))
         assert.deepEqual(now, then, `${type}: byte-identical business statements apart from the S8 unknown-cost rewrites`)
       } else if (type === 'sales') {
@@ -488,7 +493,15 @@ async function main() {
         // byte-identical, in the same order.
         const costBound = /^{"sql":"INSERT INTO (sales|sale_items|inventory_movements)/
         const withoutDriverGuard = (text) => text.replace(/(.*)AND \(1=1\) AND \(1=1\)/s, '$1AND (1=1)')
-        const now = withoutProductAdmission(fresh.writes).map((batch) => batch.map(withoutDriverGuard))
+        // 28 Dec 2026: the first statement also proves that the shop has no sale under the number the file names (one more bound value).
+        const withoutNumberGuard = (text) => {
+          const statement = JSON.parse(text)
+          const sql = statement.sql.replace(/ AND NOT \(EXISTS \(SELECT 1 FROM sales WHERE receipt_number = \?6[\s\S]*?legacy_receipt_number = \?6 AND client_request_id IS NOT \?5\)\)/, '')
+          if (sql === statement.sql) return text
+          assert.equal(statement.params.splice(5, 1)[0], 'R-100')
+          return JSON.stringify({ ...statement, sql: sql.replace(/\?(\d+)/g, (mark, n) => Number(n) > 6 ? `?${n - 1}` : mark) })
+        }
+        const now = withoutProductAdmission(fresh.writes).map((batch) => batch.map(withoutDriverGuard).map(withoutNumberGuard))
         const then = withoutProductAdmission(old.writes)
         assert.equal(now.length, then.length, `${type}: same batches`)
         now.forEach((batch, b) => {

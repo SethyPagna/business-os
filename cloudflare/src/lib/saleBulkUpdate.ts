@@ -21,7 +21,7 @@ import {
 import type { StockStatement } from './saleTransitions'
 import { actorSnapshot } from './actorSnapshot'
 import { contactDisplayAddress, deliveryDisplayAddress } from './contactOptions'
-import { assertSaleRecordBatchBounds, buildSaleRecordEventsInsert } from './saleRecordEvents'
+import { assertSaleRecordBatchBounds, buildSaleRecordEventsInsert, CUSTOMER_DETAILS_AFTER_MARKER, CUSTOMER_DETAILS_BEFORE_MARKER } from './saleRecordEvents'
 import type { SaleRecordChange, SaleRecordKind, SaleRecordValueState } from './saleRecords'
 import { ANONYMOUS_CUSTOMER_MUTATION_ERROR, isAnonymousCustomer } from './anonymousCustomer'
 import { prepareCustomerAssignments, LOYALTY_REASSIGNMENT_MESSAGE } from './saleCustomerAssignmentGuard'
@@ -188,6 +188,29 @@ async function rowsIn<T>(db: D1Compat, ids: number[], sql: (marks: string) => st
   return db.prepare(sql(ids.map(() => '?').join(','))).all<T>(ids)
 }
 
+/** An undo or redo refused because the sale edit window has closed (the page words it by this code). */
+export const UNDO_SALE_WINDOW_CLOSED_CODE = 'undo_sale_window_closed'
+
+/**
+ * The refusal when the edit window of any of these sales has closed for this person, else null.
+ * Parity with the delivery-cost edit (owner ruling, 9 Nov 2026): outside the window only an admin may change a sale,
+ * by hand or through undo and redo. Only the window is asked here: returned sales stay editable (23 Sep rule).
+ */
+export async function closedSaleEditWindow(db: D1Compat, user: SessionUser | null, sales: Row[]): Promise<{ message: string; saleIds: number[] } | null> {
+  if (!sales.length || isAdminControlUser(user)) return null
+  const windowRow = await db.prepare('SELECT value FROM settings WHERE key = ?').get<{ value: string }>([AMENDMENT_WINDOW_SETTING_KEY])
+  const windowMinutes = resolveAmendmentWindowMinutes(windowRow?.value)
+  const windowGuard = (sale: Row) => guardSaleAmendment({ saleStatus: 'completed', hasRecordedReturns: false, saleCreatedAt: sale.created_at, windowMinutes, isAdmin: false })
+  const closed = sales.filter((sale) => !windowGuard(sale).ok)
+  if (!closed.length) return null
+  const refusal = windowGuard(closed[0])
+  const message = refusal.ok ? 'The edit window for this sale has closed.' : refusal.error
+  return {
+    message: closed.length > 1 ? `${message} Sales: ${closed.map((sale) => String(sale.receipt_number || sale.id)).join(', ')}. Nothing in the group was changed.` : message,
+    saleIds: closed.map((sale) => Number(sale.id)),
+  }
+}
+
 function bounded(statements: StockStatement[], snapshot: BulkUpdateSnapshot, eventsBytes = 0): void {
   try {
     assertSaleRecordBatchBounds(statements.length, snapshot, eventsBytes)
@@ -245,6 +268,15 @@ function paymentDetailsState(value: unknown): SaleRecordValueState {
   }
 }
 
+// The same customer chosen again brings today's phone and address into the sale. Its records are read by everybody who reads Sales, so they
+// name the two with a marker, as a contact edit from a sale does; the values stand in the audit log (auditStatement).
+function customerContactChange(before: Row, after: Row): SaleRecordChange[] {
+  const columns = Number(before.customer_id) !== Number(after.customer_id) ? []
+    : ['phone', 'address'].filter((column) => (before[`customer_${column}`] ?? null) !== (after[`customer_${column}`] ?? null))
+  const marked = (marker: string): SaleRecordValueState => ({ state: 'known_value', value: Object.fromEntries(columns.map((column) => [column, marker])) })
+  return columns.length ? [{ field: 'customer_details', before: marked(CUSTOMER_DETAILS_BEFORE_MARKER), after: marked(CUSTOMER_DETAILS_AFTER_MARKER) }] : []
+}
+
 function comparableState(action: SaleBulkUpdateAction, row: Row): Row {
   return action.kind === 'delivery_contact'
     ? { ...row, delivery_contact_address: deliveryDisplayAddress(row.delivery_contact_address) || null }
@@ -258,7 +290,7 @@ function updateChanges(action: SaleBulkUpdateAction, before: Row, after: Row): S
     : action.kind === 'delivery_contact'
       ? [{ field: 'driver', before: driverState(before), after: driverState(after) }]
       : [{ field: 'payment_method', before: recordState(before.payment_method), after: recordState(after.payment_method) }, { field: 'payment_details', before: paymentDetailsState(before.payment_details), after: paymentDetailsState(after.payment_details) }]
-  return pairs.filter(pair => JSON.stringify(pair.before) !== JSON.stringify(pair.after))
+  return [...pairs.filter(pair => JSON.stringify(pair.before) !== JSON.stringify(pair.after)), ...(action.kind === 'customer' ? customerContactChange(before, after) : [])]
 }
 
 function bulkUpdateRecordEvents(snapshot: BulkUpdateSnapshot, generation: number, via: 'apply' | 'undo' | 'redo', user: SessionUser, stamp: string) {
@@ -347,18 +379,24 @@ function driverBrief(row: Row): Row {
   }
 }
 
+function customerBrief(row: Row): Row {
+  const text = (value: unknown) => String(value || '').trim() || null
+  return { id: row.customer_id == null ? null : Number(row.customer_id), name: text(row.customer_name), phone: text(row.customer_phone), address: text(row.customer_address) }
+}
+
 // One sale's driver edit names the sale and the driver before and after
 // (entity_id = the sale id, kind 'sale.delivery.single'); a group keeps one row
-// for the operation but lists every sale it covers. Nothing here ever reads a
-// courier cost.
+// for the operation but lists every sale it covers, as a change of customer does
+// with the details it replaced. Nothing here ever reads a courier cost.
 function auditStatement(user: SessionUser, snapshot: BulkUpdateSnapshot, direction: string, count: number, via: 'apply' | 'undo' | 'redo' = 'apply'): StockStatement {
   const action = snapshot.action
   const driverEdit = action.kind === 'delivery_contact'
   const flip = via === 'undo'
-  const sales = driverEdit
+  const brief = driverEdit ? driverBrief : action.kind === 'payment_method' ? null : customerBrief
+  const sales = brief
     ? snapshot.members.filter((member) => member.changed).map((member) => ({
       id: member.id, receipt_number: member.receipt,
-      before: driverBrief(flip ? member.after : member.before), after: driverBrief(flip ? member.before : member.after),
+      before: brief(flip ? member.after : member.before), after: brief(flip ? member.before : member.after),
     }))
     : []
   const insert = "INSERT INTO audit_logs(user_id,user_name,action,entity,entity_id,details,table_name,record_id,new_value) VALUES(@uid,@name,@event,'sale',@id,@details,'sales',@id,@details)"
@@ -371,7 +409,7 @@ function auditStatement(user: SessionUser, snapshot: BulkUpdateSnapshot, directi
     })
     return { sql: insert, params: { uid: user.id, name: actorSnapshot(user), event: direction, id: String(sale.id), details } }
   }
-  const details = JSON.stringify({ kind: BULK_UPDATE_KIND, action: action.kind, count, ...(driverEdit ? { sales, expenses_moved: snapshot.feeMoves?.ids.length ?? 0 } : {}) })
+  const details = JSON.stringify({ kind: BULK_UPDATE_KIND, action: action.kind, count, ...(brief ? { sales } : {}), ...(driverEdit ? { expenses_moved: snapshot.feeMoves?.ids.length ?? 0 } : {}) })
   return { sql: insert, params: { uid: user.id, name: actorSnapshot(user), event: direction, id: snapshot.operationId, details } }
 }
 
@@ -538,19 +576,9 @@ export async function applySaleBulkUpdate(env: Env, user: SessionUser, rawInput:
     if (sale.movement_fingerprint === null) fail(`A selected sale exceeds ${BULK_STATUS_MOVEMENT_LIMIT} stock movements and cannot join a bulk action.`, 400)
   }
   const sourceMatchedIds = request.items.filter((item) => sourceMatches.get(item.id)).map((item) => item.id)
-  // Parity with the delivery-cost edit (owner ruling, 9 Nov 2026): outside the
-  // sale edit window only an admin may change a driver. Only the window applies:
-  // returned sales stay editable (23 Sep rule) and cancelled ones were refused above.
-  if (request.action.kind === 'delivery_contact' && sourceMatchedIds.length && !isAdminControlUser(user)) {
-    const windowRow = await db.prepare('SELECT value FROM settings WHERE key = ?').get<{ value: string }>([AMENDMENT_WINDOW_SETTING_KEY])
-    const windowMinutes = resolveAmendmentWindowMinutes(windowRow?.value)
-    const windowGuard = (sale: Row) => guardSaleAmendment({ saleStatus: 'completed', hasRecordedReturns: false, saleCreatedAt: sale.created_at, windowMinutes, isAdmin: false })
-    const closed = sales.filter((sale) => sourceMatches.get(Number(sale.id)) && !windowGuard(sale).ok)
-    if (closed.length) {
-      const refusal = windowGuard(closed[0])
-      const message = refusal.ok ? 'The edit window for this sale has closed.' : refusal.error
-      throw new SaleBulkError(closed.length > 1 ? `${message} Sales: ${closed.map((sale) => String(sale.receipt_number || sale.id)).join(', ')}. Nothing in the group was changed.` : message, 400, { code: 'window', sale_ids: closed.map((sale) => Number(sale.id)) })
-    }
+  if (request.action.kind === 'delivery_contact') {
+    const closed = await closedSaleEditWindow(db, user, sales.filter((sale) => sourceMatches.get(Number(sale.id))))
+    if (closed) throw new SaleBulkError(closed.message, 400, { code: 'window', sale_ids: closed.saleIds })
   }
   const returnRows = request.action.kind === 'customer'
     ? await rowsIn<ReturnCustomerSnapshot & Row & { sale_id: number }>(db, sourceMatchedIds, (marks) => `SELECT id,sale_id,customer_id,customer_name,search_normalized,return_number,receipt_number,cashier_name,branch_name,reason,return_type,notes FROM returns WHERE sale_id IN (${marks}) ORDER BY id LIMIT 301`)
@@ -682,7 +710,8 @@ export async function applySaleBulkUpdate(env: Env, user: SessionUser, rawInput:
       const anonymousSourceGuard = anonymousReferenceGuard(request.action, before)
       if (sourceMatched && anonymousSourceGuard) guards.push(anonymousSourceGuard)
     }
-    const changed = sourceMatched && JSON.stringify(comparableState(request.action, before)) !== JSON.stringify(comparableState(request.action, after))
+    const changed = sourceMatched && (request.action.kind === 'customer' ? updateChanges(request.action, before, after).length > 0
+      : JSON.stringify(comparableState(request.action, before)) !== JSON.stringify(comparableState(request.action, after)))
     members.push({
       id: expected.id,
       receipt: String(sale.receipt_number || expected.id),
@@ -820,6 +849,11 @@ export async function replaySaleBulkUpdate(env: Env, user: SessionUser, directio
   const legacyDriverApplier = snapshot.action.kind === 'delivery_contact' && payload.applier === BULK_UPDATE_KIND
   if (payload.applier !== expectedApplier && !legacyCustomerApplier && !legacyDriverApplier) fail('This group does not match its saved permission scope.')
   permission(user, snapshot.action, snapshot.members.length)
+  if (snapshot.action.kind === 'delivery_contact') {
+    const changed = snapshot.members.filter((member) => member.changed).map((member) => member.id)
+    const closed = await closedSaleEditWindow(db, user, await rowsIn<Row>(db, changed, (marks) => `SELECT id,receipt_number,created_at FROM sales WHERE id IN (${marks})`))
+    if (closed) throw Object.assign(new SaleBulkError(closed.message, 409), { code: UNDO_SALE_WINDOW_CLOSED_CODE })
+  }
   // A relabel saved before the exchange refund credit was protected holds a damaged after-state: its redo would relabel the credit again.
   if (snapshot.action.kind === 'payment_method') {
     for (const member of snapshot.members.filter((candidate) => candidate.changed)) {

@@ -58,10 +58,10 @@ async function main() {
       assert.match(first.asOf, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/)
       w.tick(45 * 1000)
       const memoHit = await a.overview.loadDashboardStockOverview(w.env, asker(w))
-      assert.equal(heavy(w.cdb), 3, 'one compute so far')
+      assert.equal(heavy(w.cdb), 2, 'one compute so far')
       assert.equal(memoHit.asOf, first.asOf, 'a memo hit keeps the original asOf')
       const shared = await w.isolate().overview.loadDashboardStockOverview(w.env, asker(w))
-      assert.equal(heavy(w.cdb), 3, 'a new isolate read the shared cache')
+      assert.equal(heavy(w.cdb), 2, 'a new isolate read the shared cache')
       assert.equal(shared.asOf, first.asOf, 'a Cache API hit keeps the original asOf')
       assert.notEqual(shared.asOf, iso(w.ctx.now()), 'never re-stamped with the time of the hit')
       assert.deepEqual(shared, first)
@@ -71,10 +71,10 @@ async function main() {
   await check('OFF: the key is the old key under the new schema token, and the 5m key is another schema with no stock version', async () => {
     const { overview } = modules(counting(openDb(migrations)))
     const low = { enabled: true, mode: 'product', threshold: 10 }
-    assert.equal(overview.dashboardStockOverviewKey({ productsVersion: 'P', stockVersion: 'S', lowStock: low, utcDate: '2026-10-05', build: 'B', epoch: 'E' }),
-      ['dso3', '2026-10-05', 'p=P', 's=S', 'l=1:product:10', 'n=10', 'b=B', 'e=E'].join('|'))
-    const five = overview.dashboardStockOverviewFiveMinuteKey({ productsVersion: 'P', lowStock: low, bucket: 7, utcDate: '2026-10-05', build: 'B', epoch: 'E', org: '1', branchScope: '3', costGrant: 'cost' })
-    assert.equal(five, ['dso3-5m', 'b=B', 'o=1', 'e=E', 'br=3', 'cg=cost', 'l=1:product:10', 'n=10', 'p=P', 'd=2026-10-05', 't=7'].join('|'))
+    assert.equal(overview.dashboardStockOverviewKey({ productsVersion: 'P', stockVersion: 'S', lowStock: low, shopDate: '2026-10-05', build: 'B', epoch: 'E' }),
+      ['dso4', '2026-10-05', 'p=P', 's=S', 'l=1:product:10', 'n=10', 'b=B', 'e=E'].join('|'))
+    const five = overview.dashboardStockOverviewFiveMinuteKey({ productsVersion: 'P', lowStock: low, bucket: 7, shopDate: '2026-10-05', build: 'B', epoch: 'E', org: '1', branchScope: '3', costGrant: 'cost' })
+    assert.equal(five, ['dso4-5m', 'b=B', 'o=1', 'e=E', 'br=3', 'cg=cost', 'l=1:product:10', 'n=10', 'p=P', 'd=2026-10-05', 't=7'].join('|'))
     assert.doesNotMatch(five, /(^|\|)s=/, 'no stock version in the key')
   })
 
@@ -87,9 +87,9 @@ async function main() {
       const stats = await familyStockStats.getFamilyStockStats({ db: w.cdb, lowStock, joinSql: '', whereSql: 'WHERE p.is_active = 1', params: {}, qtyExpr: 'COALESCE(p.stock_quantity, 0)' })
       const low = await familyStockStats.getFamilyStockAlertPage({ db: w.cdb, lowStock, state: 'low', page: 1, pageSize: 10 })
       const out = await familyStockStats.getFamilyStockAlertPage({ db: w.cdb, lowStock, state: 'out', page: 1, pageSize: 10 })
-      const expiring = await w.cdb.prepare(overview.dashboardExpiringProductsSql(10)).all()
-      const count = await w.cdb.prepare(`SELECT (SELECT COUNT(*) FROM products p WHERE ${overview.DASHBOARD_EXPIRY_WHERE_SQL}) + (SELECT COUNT(*) FROM products p WHERE p.is_active IS NOT 1 AND (COALESCE(p.stock_quantity, 0) <> 0 OR EXISTS (SELECT 1 FROM branch_stock s WHERE s.product_id = p.id AND COALESCE(s.quantity, 0) <> 0) OR EXISTS (SELECT 1 FROM branch_batch_stock b JOIN product_batches pb ON pb.id = b.batch_id WHERE pb.variant_product_id = p.id AND COALESCE(b.quantity, 0) <> 0)) AND expiry_date IS NOT NULL AND date(expiry_date) <= date('now', '+' || COALESCE(expiry_alert_days, 30) || ' day')) AS count`).get()
-      return { inventory: stats, low, out, expiring: expiring || [], expiringCount: Number(count?.count || 0) }
+      // lib/expiryAlerts.ts has an oracle of its own (test-expiry-alerts-pure.cjs); here only that the overview passes it on.
+      const expiring = await load('lib/expiryAlerts.ts', { './businessDateWindow': load('lib/businessDateWindow.ts') }).readExpiringProducts(w.cdb, 'product', 10)
+      return { inventory: stats, low, out, expiring: expiring.rows, expiringCount: expiring.total }
     }
     let lowSeen = 0, outSeen = 0, expiringSeen = 0, changed = new Set()
     for (let state = 0; state < 24; state++) {
@@ -142,7 +142,7 @@ async function main() {
     // entries at +0 (bucket 0, 200 s left), then a new one each 300 s: +200, +500 and +800 is past the loop
     assert.equal(computes.size, 3, `three computes in 12 minutes (${[...computes].map((x) => x.slice(11, 19))})`)
     assert.ok(worst > 150 * 1000 && worst <= WINDOW_MS, `an entry really was served late in its window (${worst} ms): the sweep reaches the limit`)
-    assert.equal(heavy(w.cdb), 9, 'three computes of 1 family pass + 2 expiry statements')
+    assert.equal(heavy(w.cdb), 6, 'three computes of 1 family pass + 1 expiry statement')
     assert.ok(start > 0)
   })
 
@@ -160,7 +160,7 @@ async function main() {
       assert.equal(heavy(w.cdb), 0, `${label}: still inside the bucket at +${seconds - 1} s`)
       w.tick(2000)
       await mod.overview.loadDashboardStockOverview(w.env, asker(w, { cache: null }))
-      assert.equal(heavy(w.cdb), 3, `${label}: the next bucket computes`)
+      assert.equal(heavy(w.cdb), 2, `${label}: the next bucket computes`)
     }
   })
 
@@ -206,7 +206,7 @@ async function main() {
     w.store.set(url, JSON.stringify({ ...stale, asOf: iso(w.ctx.now() - 400 * 1000) }))
     w.cdb.log.length = 0
     const value = await w.isolate().overview.loadDashboardStockOverview(w.env, asker(w))
-    assert.equal(heavy(w.cdb), 3, 'recomputed')
+    assert.equal(heavy(w.cdb), 2, 'recomputed')
     assert.equal(value.asOf, iso(w.ctx.now()), 'and stamped now')
     // a stamp inside the window is served as it is
     await Promise.all(w.waits.splice(0))
@@ -219,7 +219,7 @@ async function main() {
     w.store.set(url, JSON.stringify({ ...stale, asOf: 'yesterday' }))
     w.cdb.log.length = 0
     await w.isolate().overview.loadDashboardStockOverview(w.env, asker(w))
-    assert.equal(heavy(w.cdb), 3, 'a garbage asOf is recomputed')
+    assert.equal(heavy(w.cdb), 2, 'a garbage asOf is recomputed')
   })
 
   await check('KEY: a stock-only bump recomputes with the switch off (control) and not on; a products bump recomputes on; stock is not read on', async () => {
@@ -231,19 +231,19 @@ async function main() {
       const mod = w.isolate()
       await mod.overview.loadDashboardStockOverview(w.env, asker(w))
       await Promise.all(w.waits.splice(0))
-      assert.equal(heavy(w.cdb), 3)
+      assert.equal(heavy(w.cdb), 2)
       assert.equal(gets.some((key) => /stock/.test(key)), !on, on ? 'the stock version is never read with the switch on' : 'CONTROL: it is read with the switch off')
       w.cdb.log.length = 0
       await mod.cache.bumpVersion(w.env, 'stock')
       w.tick(5000)
       await mod.overview.loadDashboardStockOverview(w.env, asker(w))
-      assert.equal(heavy(w.cdb), on ? 0 : 3, on ? 'a sale (stock bump) does not recompute inside the window' : 'CONTROL: off recomputes after a stock bump')
+      assert.equal(heavy(w.cdb), on ? 0 : 2, on ? 'a sale (stock bump) does not recompute inside the window' : 'CONTROL: off recomputes after a stock bump')
       await Promise.all(w.waits.splice(0))
       w.cdb.log.length = 0
       await mod.cache.bumpVersion(w.env, 'products')
       w.tick(5000)
       const afterProducts = await mod.overview.loadDashboardStockOverview(w.env, asker(w))
-      assert.equal(heavy(w.cdb), 3, 'a product edit ends the entry at once, switch on or off')
+      assert.equal(heavy(w.cdb), 2, 'a product edit ends the entry at once, switch on or off')
       assert.equal(afterProducts.asOf, iso(w.ctx.now()))
     }
   })
@@ -254,16 +254,16 @@ async function main() {
     const load = (extra) => mod.overview.loadDashboardStockOverview(w.env, asker(w, extra))
     const solo = await load({})
     await Promise.all(w.waits.splice(0))
-    assert.equal(heavy(w.cdb), 3)
+    assert.equal(heavy(w.cdb), 2)
     await load({})
-    assert.equal(heavy(w.cdb), 3, 'the same asker shares the entry')
+    assert.equal(heavy(w.cdb), 2, 'the same asker shares the entry')
     const variants = [{ branchScope: '2' }, { costGrant: 'nocost' }, { org: '2' }]
-    let expected = 3
+    let expected = 2
     for (const extra of variants) {
       w.tick(1000)
       const value = await load(extra)
       await Promise.all(w.waits.splice(0))
-      expected += 3
+      expected += 2
       assert.equal(heavy(w.cdb), expected, `${JSON.stringify(extra)} computed its own entry`)
       assert.notEqual(value.asOf, solo.asOf)
       assert.deepEqual(stripAsOf(value), stripAsOf(solo), 'same data, as the catalogue-wide body is')
@@ -288,7 +288,7 @@ async function main() {
       await mod.overview.loadDashboardStockOverview(w.env, ctx)
       await mod.overview.loadDashboardStockOverview(w.env, ctx)
       await Promise.all(w.waits.splice(0))
-      assert.equal(heavy(w.cdb), 6, `no ${missing}: two computes`)
+      assert.equal(heavy(w.cdb), 4, `no ${missing}: two computes`)
       assert.equal(w.store.size, 0, `no ${missing}: nothing stored`)
     }
     // an empty branch scope is a real answer ("all branches"), not a missing one
@@ -304,17 +304,17 @@ async function main() {
     const mod = w.isolate()
     await mod.overview.loadDashboardStockOverview(w.env, asker(w))
     await Promise.all(w.waits.splice(0))
-    assert.equal(heavy(w.cdb), 3, 'off computed')
+    assert.equal(heavy(w.cdb), 2, 'off computed')
     state.on = true
     w.tick(1000)
     const onValue = await mod.overview.loadDashboardStockOverview(w.env, asker(w))
     await Promise.all(w.waits.splice(0))
-    assert.equal(heavy(w.cdb), 6, 'on did not read the off entry: it computed its own')
+    assert.equal(heavy(w.cdb), 4, 'on did not read the off entry: it computed its own')
     assert.equal(onValue.asOf, iso(w.ctx.now()))
     state.on = false
     w.tick(1000)
     const offAgain = await w.isolate().overview.loadDashboardStockOverview(w.env, asker(w))
-    assert.equal(heavy(w.cdb), 6, 'back off: the off entry was kept, and is read from the shared cache')
+    assert.equal(heavy(w.cdb), 4, 'back off: the off entry was kept, and is read from the shared cache')
     assert.notEqual(offAgain.asOf, onValue.asOf)
     assert.equal(w.store.size, 2)
   })

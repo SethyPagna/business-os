@@ -61,6 +61,7 @@ function lifecycle(seed) {
   return new Function('normalizeOrder', 'createEmptyOrder', 'LAYOUT', 'seed', `
     let orders = seed, resolvedActiveId = seed[0].id;
     const ordersRef = { current: orders };
+    const openOrderIdRef = { get current() { return resolvedActiveId } };
     const setOrders = value => { orders = typeof value === 'function' ? value(orders) : value; ordersRef.current = orders };
     const setActiveId = id => { resolvedActiveId = id };
     const setOrderCounter = () => {};

@@ -103,7 +103,7 @@ CREATE TABLE sale_payment_events(id INTEGER PRIMARY KEY AUTOINCREMENT, sale_id I
     );
     CREATE TABLE returns (
       id INTEGER PRIMARY KEY, sale_id INTEGER, created_at TEXT, cashier_id INTEGER, branch_id INTEGER,
-      status TEXT, return_scope TEXT, total_refund_usd REAL, total_refund_khr REAL, owed_reduction_usd REAL NOT NULL DEFAULT 0, refund_currency TEXT
+      status TEXT, return_scope TEXT, total_refund_usd REAL, total_refund_khr REAL, owed_reduction_usd REAL NOT NULL DEFAULT 0, refund_currency TEXT, refund_payments TEXT, refund_rate REAL, refund_cash_usd REAL, refund_cash_khr REAL
     );
     CREATE TABLE return_items (
       id INTEGER PRIMARY KEY, return_id INTEGER, quantity REAL, cost_price_usd REAL,
@@ -156,7 +156,7 @@ async function main() {
     './schemaProbe': loadReal('lib/schemaProbe.ts'), './db': dbModule, './removalLosses': loadReal('lib/removalLosses.ts'),
     './businessDateWindow': businessDateWindow, ...analyticsPrecision,
   })
-  const shiftReconciliation = loadReal('lib/shiftReconciliation.ts', {
+  const shiftReconciliation = loadReal('lib/shiftReconciliation.ts', { './saleStatusResolution': require('./harness/sale_status_resolution.cjs'),
     './db': dbModule, './nativeSaleChange': nativeSaleChange, './salesAnalytics': salesAnalytics, './paymentMethodRegistry': paymentMethodRegistry,
   })
 
@@ -174,7 +174,7 @@ async function main() {
     './db': dbModule, './lowStockSettings': { ...lowStockRule, loadLowStockConfig: async () => lowStockRule.DEFAULT_LOW_STOCK_CONFIG },
     './saleTotals': saleTotals, './businessDateWindow': businessDateWindow, './telegramLang': lang,
     './salesAnalytics': kernelAnalytics, './nativeSaleChange': nativeSaleChange,
-    './shiftReconciliation': loadReal('lib/shiftReconciliation.ts', {
+    './shiftReconciliation': loadReal('lib/shiftReconciliation.ts', { './saleStatusResolution': require('./harness/sale_status_resolution.cjs'),
       './db': dbModule, './nativeSaleChange': nativeSaleChange, './salesAnalytics': kernelAnalytics, './paymentMethodRegistry': paymentMethodRegistry,
     }),
   })

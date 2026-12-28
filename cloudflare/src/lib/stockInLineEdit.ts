@@ -78,6 +78,7 @@ import { PRODUCT_SUPPLIER_REFUSAL } from './productSupplierGate'
 import { canEditAcquisitionCosts } from './acquisitionCostAccess'
 import { actorSnapshot } from './actorSnapshot'
 import { dateToBatchCode, normalizeTypedDate } from './batchCode'
+import { businessToday } from './businessDateWindow'
 import { resolveReceiptLotTarget, type ReceiptLotCandidate, type StockWriteStatement } from './productBatches'
 import { catalogCostRecomputeIfChangedStatement, catalogCostRecomputeStatement } from './catalogCostRecompute'
 import { STOCK_REASON_MAX_LENGTH, stockReasonTooLong } from './stockReason'
@@ -525,6 +526,8 @@ async function applyInner(db: D1Compat, user: SessionUser, movementId: number, b
   const costChanged = request.unitCostProvided && !sameMoney(request.unitCostUsd, A.unitCostUsd)
   const sourceDate = A.receivedAt ? String(A.receivedAt).slice(0, 10) : null
   const dateChanged = request.receivedDate != null && request.receivedDate !== sourceDate
+  // A date saved before the rule is kept as it is: only a changed one is asked.
+  if (dateChanged && Date.parse(request.receivedDate as string) - Date.parse(businessToday()) > 86_400_000) refuse(400, 'The date cannot be after today. កាលបរិច្ឆេទមិនអាចនៅក្រោយថ្ងៃនេះទេ។', 'date_in_future')
   // The receipt gate (lib/stockReceiptGate.ts, the kernel every stock-in wire
   // runs) on exactly the fields this edit changes: an edit can never clear a
   // receipt's supplier, nor turn it into a $0.00 receipt nobody declared free.
@@ -935,6 +938,13 @@ export async function replayStockInLineEdit(
   const revision = JSON.parse(row.revision_json) as Revision
   const forwardBefore = JSON.parse(row.before_json) as EditState
   const forwardAfter = JSON.parse(row.after_json) as EditState
+  // An edit saved before the payload named a supplier change: the saved lots say it (the lot the line left, the lot it went to).
+  if (payload.requires_supplier_edit == null && getActionTier(user, 'products', 'supplier') === 'none') {
+    const left = forwardBefore.lots.find((lot) => lot.role === 'source'), reached = forwardAfter.lots.find((lot) => lot.role === 'target') ?? forwardAfter.lots.find((lot) => lot.role === 'source')
+    if (supplierKey(left?.supplierId ?? null, left?.supplierName ?? null) !== supplierKey(reached?.supplierId ?? null, reached?.supplierName ?? null)) {
+      throw new StockInLineEditReplayError(PRODUCT_SUPPLIER_REFUSAL.error, 403, PRODUCT_SUPPLIER_REFUSAL.code)
+    }
+  }
   const targetLotId = revision.targetCreated ? Number(revision.targetLotId) || null : null
   if (revision.targetCreated && !targetLotId) throw new StockInLineEditReplayError('The received date this edit created is unknown, so it cannot be reversed exactly.')
   // A target the forward write created is retained, empty, after an undo.

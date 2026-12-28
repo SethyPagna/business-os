@@ -77,6 +77,8 @@ assert.match(detail, /pageSize: SALE_DETAIL_PRODUCT_PAGE_SIZE/)
 assert.match(detail, /surface: 'pos'/, 'sale add/replace reads through the POS permission surface')
 assert.match(detail, /loadAddProductSearchPage\(text, addSearchPage\.page \+ 1, true\)/, 'the modal can consume every family page instead of silently stopping at eight')
 assert.match(detail, /mergeSaleProductSearchCandidates\(current, result\.items\)/, 'expanded sibling rows are de-duplicated while appending pages')
+assert.match(pos, /const request = productSearchRequest\(debouncedProductSearch, \{ mode: searchMode \}\)[\s\S]{0,120}JSON\.stringify\(request\.params\)/, 'the till searches its own list when it is on this device')
+assert.match(detail, /await searchProducts\(\{\s*\.\.\.productSearchRequest\(query\)\.params,\s*page,/, 'and so does the sale window: the same words find the same products')
 assert.match(detail, /data-sale-product-search-progress=""/, 'both search entry points expose visible/total progress')
 assert.match(detail, /role="alert"[\s\S]{0,500}retryAddProductSearch/, 'search failures remain visible and explicitly retryable')
 assert.match(detail, /detailAliveRef\.current[\s\S]{0,180}detailScopeRef\.current !== requestScope[\s\S]{0,180}seq !== addSearchSeqRef\.current/, 'closed, re-scoped and stale-query responses cannot publish')
@@ -225,7 +227,8 @@ assert.match(detail, /ref=\{overlayRef\}/)
 assert.match(detail, /aria-hidden=\{addSheetGroup \|\| replacePicking \? true : undefined\}/)
 assert.match(detail, /onClick=\{addSheetGroup \|\| replacePicking \? undefined : closeGuard\.requestClose\}/)
 assert.match(detail, /<UnsavedChangesPrompt guard=\{closeGuard\}/)
-assert.match(detail, /requestAnimationFrame\(\(\) => addSearchInputRef\.current\?\.focus\(\)\)/)
+// Closed without a pick: useInert gives the focus back to the card that opened the sheet; the search field takes it only when nobody has it (useInertFocus.test.ts).
+assert.match(detail, /const closeAddPicker = \(\): void => \{\s*setAddSheetGroup\(null\)\s*requestAnimationFrame\(\(\) => \{ if \(document\.activeElement === document\.body\) addSearchInputRef\.current\?\.focus\(\) \}\)\s*\}/)
 // 6. A barcode -- typed or scanned -- NARROWS the list and never auto-adds
 //    (owner rule, every surface). The search effect may only set candidates;
 //    the ONE call that stages a line sits inside the sheet's onPick, behind a

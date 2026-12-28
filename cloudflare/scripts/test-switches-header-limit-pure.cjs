@@ -21,10 +21,13 @@ const planTier = load('lib/planTier.ts')
 const requireFor = (id) => (id === './db' ? { getDb() { throw new Error('no database here') } } : id === './analytics' ? { recordAnalytics() {} } : id === './planTier' ? planTier : require(id))
 const sw = load('lib/readSwitches.ts', requireFor)
 const frontend = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'src', 'api', 'serverSignals.ts'), 'utf8')
-const limitMatch = /export function parseSwitchesHeader[\s\S]*?value\.length > (\d+)/.exec(frontend)
+const limitMatch = /export function parseSwitchesHeader[\s\S]*?value\.length > ([\d_]+)/.exec(frontend)
 const nameMatch = /const pair = \/\^\(\[a-z\]\[a-z0-9_\]\{0,(\d+)\}\)=\(\\d\{1,(\d+)\}\)\$\/\.exec/.exec(frontend)
 assert.ok(limitMatch && nameMatch, 'the frontend parser changed shape: update this test to read its limits')
-const LIMIT = Number(limitMatch[1])
+const PAGE_LIMIT = Number(limitMatch[1].replace(/_/g, ''))
+// Until release 45 is live the pages that are open stop at 400, so the header must stay within that. After it: const LIMIT = PAGE_LIMIT.
+const LIMIT = 400
+assert.equal(PAGE_LIMIT, 1000, 'the page takes a header of up to 1,000 characters')
 const NAME_MAX = Number(nameMatch[1]) + 1
 const EPOCH_DIGITS = Number(nameMatch[2])
 
@@ -42,11 +45,11 @@ function check(name, fn) {
   try { fn(); passed += 1; console.log(`PASS ${name}`) } catch (error) { process.exitCode = 1; console.error(`FAIL ${name}\n  ${error.message}`) }
 }
 
-check(`the header for every known switch, all on, a ${EPOCH_DIGITS}-digit epoch, stays within the frontend's ${LIMIT} characters (headroom reported)`, () => {
+check(`the header for every known switch, all on, a ${EPOCH_DIGITS}-digit epoch, stays within the ${LIMIT} characters that open pages take (headroom reported)`, () => {
   const header = longestHeader(sw)
   assert.ok(header && header.startsWith('e='), 'the header is built')
   console.log(`  ${sw.KNOWN_READ_SWITCHES.length} switches, ${header.length} of ${LIMIT} characters, ${LIMIT - header.length} left`)
-  assert.ok(header.length <= LIMIT, `X-BOS-Switches is ${header.length} characters; the frontend drops the whole header above ${LIMIT}. Shorten the names or raise the frontend limit in the same release.`)
+  assert.ok(header.length <= LIMIT, `X-BOS-Switches is ${header.length} characters; a page that is open drops the whole header above ${LIMIT}. Shorten the names.`)
 })
 
 check('every known switch name parses in the frontend (lower case, digits and underscore, within the name length)', () => {
@@ -57,7 +60,7 @@ check('every known switch name parses in the frontend (lower case, digits and un
 
 check('positive control: one more switch than the limit allows is caught', () => {
   const extra = Array.from({ length: 20 }, (_, i) => `'extra_switch_number_${i}'`).join(', ')
-  const grown = load('lib/readSwitches.ts', requireFor, (text) => text.replace(/'governor'\] as const/, `'governor', ${extra}] as const`))
+  const grown = load('lib/readSwitches.ts', requireFor, (text) => text.replace(/('[a-z0-9_]+')\] as const/, `$1, ${extra}] as const`))
   assert.ok(grown.KNOWN_READ_SWITCHES.length === sw.KNOWN_READ_SWITCHES.length + 20, 'the control really added twenty switches')
   assert.ok(longestHeader(grown).length > LIMIT, 'twenty long names must exceed the limit, so the first check can fail')
 })

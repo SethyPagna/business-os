@@ -39,7 +39,7 @@ check('contact rename validates first then commits the contact and every live ca
   assert.ok(edit.indexOf('const duplicateDecision') < edit.indexOf('await db.batch(statements)'), 'duplicate validation precedes the atomic write')
   assert.ok(edit.indexOf('if (duplicateGuard) statements.push(duplicateGuard)') < edit.indexOf('statements.push(contactUpdate)'), 'the concurrent duplicate guard is the first contact write guard')
   assert.match(edit, /const statements: Array<\{ sql: string; params: Record<string, unknown> \}> = \[\]/)
-  assert.match(edit, /if \(statements\.length\) await db\.batch\(statements\)/)
+  assert.match(edit, /const historyIndex = statements\.push\(historyStatement\(\)\) - 1/, 'the old and new values ride in the same batch, so the batch is never empty')
   assert.doesNotMatch(edit, /applyRenameCarry/, 'no supplier write can happen before the contact batch')
   const supplierCarry = edit.slice(edit.indexOf("config.table === 'suppliers'"), edit.indexOf("config.table === 'delivery_contacts'"))
   assert.doesNotMatch(supplierCarry.match(/statements\.push\([\s\S]*?\n\s*\)/)?.[0] || '', /\bLIKE\b/i, 'legacy name-only supplier SQL is exact, never fuzzy')

@@ -21,19 +21,21 @@ function buildNotificationSummaryFallback(): unknown {
   })
 }
 
-// The summary carries only a preview of a long section (inventory: first 50 rows, exact count);
-// this is the explicit "load more" that fetches the whole list for one section.
+// The summary carries only a preview of a long section (inventory and expiry: first 50 rows, exact count);
+// this is the explicit "load more" that fetches the whole list for one section. Each section reads under its own
+// name: under one name the second section would be given the first one's list.
 export async function getNotificationSectionItems(sectionId: string): Promise<unknown> {
   // route() answers from its 20 s channel cache and joins a read in flight before the serverFn below ever runs, so a pending
   // fresh read must retire both first, or ?fresh=1 is never sent.
-  if (peekBellFresh('items')) cacheInvalidate('notifications:section-items')
-  return route('notifications:section-items', async () => {
+  const channel = `notifications:section-items:${sectionId}`
+  if (peekBellFresh('items', sectionId)) cacheInvalidate(channel)
+  return route(channel, async () => {
     // The Worker serves this list from a cache up to 5 minutes old; this tab's own write asks for a fresh one.
-    const fresh = takeBellFresh('items')
+    const fresh = takeBellFresh('items', sectionId)
     try {
       return await apiFetch('GET', bellPath(`/api/notifications/summary/items?section=${encodeURIComponent(sectionId)}`, fresh))
     } catch (error) {
-      if (fresh) restoreBellFresh('items', fresh)
+      if (fresh) restoreBellFresh('items', fresh, sectionId)
       throw error
     }
   })

@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { chromium } from '@playwright/test'
-import { createServer, transformWithEsbuild } from 'vite'
+import { createServer, transformWithEsbuild } from './viteTestServer.ts'
 import * as XLSX from 'xlsx'
 const root = path.resolve(import.meta.dirname, '..'), reportDir = path.join(root, 'src/components/sales/reports')
 const packs = Object.fromEntries(['en', 'km'].map(l => [l, JSON.parse(fs.readFileSync(path.join(root, 'src/lang', l+'.json'), 'utf8'))]))
@@ -25,6 +25,8 @@ import{AppContext,FALLBACK_APP_CONTEXT}from'/src/app/AppContextCore.tsx';import{
 import{makeReportMoneyFormatter}from'/src/utils/reportMoney.ts';import en from'/src/lang/en.json';import km from'/src/lang/km.json';
 import{getSyncServerUrl,setSyncServerUrl}from'/src/api/httpState.ts';window.__initialServer=getSyncServerUrl();window.__server=value=>setSyncServerUrl(value);
 import'/src/styles/main.css';import'/src/components/sales/reports/reports-surface.css';import'@fontsource/noto-sans-khmer/400.css';
+// The Excel button loads this on demand. Loaded with the page here, so that Vite knows its package from the start.
+import'/src/utils/xlsxExport.ts';
 const params=new URLSearchParams(location.search),kind=params.get('kind')||'returns',language=params.get('lang')||'en',old=params.get('old')==='1';
 window.__locale=language;const t=k=>(window.__locale==='km'?km:en)[k]||k,tr=(k,f)=>t(k)===k?f:t(k);document.body.className=language==='km'?'lang-km':'';
 window.__calls=[];window.__files=[];window.__popups=[];window.__allow=true;window.__mode='ok';window.__held=[];
@@ -64,7 +66,7 @@ try {
   const menu=async()=>{await page.getByRole('button',{name:pack.export,exact:true}).click();await page.getByText(pack.export_csv,{exact:true}).click()}
   const prepare=async()=>{await menu();await page.getByRole('dialog').waitFor({timeout:15000})}
   try {
-   await page.goto(`http://127.0.0.1:${address.port}/record-host?kind=${kind}&lang=${language}`);await page.getByRole('button',{name:each,exact:true}).click();
+   await page.goto(`http://127.0.0.1:${address.port}/record-host?kind=${kind}&lang=${language}`,{timeout:90000});await page.getByRole('button',{name:each,exact:true}).click();
    await page.waitForFunction(()=>document.querySelectorAll('tbody tr').length===250)
    await prepare();assert.equal(await page.evaluate(()=>(window as any).__calls.filter((q:any)=>q.intent==='export').length),3)
    const dialog=page.getByRole('dialog');assert((await dialog.innerText()).includes('603'));assert((await dialog.innerText()).includes('24/09/2026'))
@@ -99,6 +101,6 @@ try {
    assert.deepEqual(errors,[]);worlds++
   }finally{await page.close()}
  }
- for(const kind of ['returns','expenses']){const page=await browser.newPage();try{await page.goto(`http://127.0.0.1:${address.port}/record-host?kind=${kind}&old=1`);await page.getByRole('button',{name:kind==='returns'?'Each return':'Each expense',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('tbody tr').length===250);await page.getByRole('button',{name:'Export',exact:true}).click();await page.getByText('Export CSV',{exact:true}).click();await page.waitForFunction(()=>(window as any).__files.length===1);const lines=await page.evaluate(()=>new TextDecoder().decode(new Uint8Array((window as any).__files[0].bytes)).trim().split('\n').length);assert.equal(lines,251,'exact old runtime exports only loaded250, no complete cohort');assert.equal(await page.getByRole('dialog').count(),0)}finally{await page.close()}}
+ for(const kind of ['returns','expenses']){const page=await browser.newPage();try{await page.goto(`http://127.0.0.1:${address.port}/record-host?kind=${kind}&old=1`,{timeout:90000});await page.getByRole('button',{name:kind==='returns'?'Each return':'Each expense',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('tbody tr').length===250);await page.getByRole('button',{name:'Export',exact:true}).click();await page.getByText('Export CSV',{exact:true}).click();await page.waitForFunction(()=>(window as any).__files.length===1);const lines=await page.evaluate(()=>new TextDecoder().decode(new Uint8Array((window as any).__files[0].bytes)).trim().split('\n').length);assert.equal(lines,251,'exact old runtime exports only loaded250, no complete cohort');assert.equal(await page.getByRole('dialog').count(),0)}finally{await page.close()}}
  console.log(`PASS actual mounted Returns/Expenses ${worlds} Chromium EN/KM360/1280 worlds:603 complete CSV/XLSX/gesture print, translated/local search, exact USD/KHR, dates/viewport, stale authority/server/debounce/failure/permission; exact public440a loaded250 runtime negatives`)
 }finally{await browser.close();await server.close()}

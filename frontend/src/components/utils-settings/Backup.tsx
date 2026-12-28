@@ -1,4 +1,5 @@
 import Sentences from '../shared/Sentences.tsx'
+import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
 import { Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ButtonHTMLAttributes, ComponentType, ReactNode } from 'react'
 import { lazyRetry } from '../../utils/lazyImport.ts'
@@ -305,6 +306,7 @@ function RestoreMaintenanceBanner({ copy, notify, refreshSignal, onRunAgain }: {
   const [state, setState] = useState<RestoreMaintenanceState>(null)
   const [clearing, setClearing] = useState(false)
   const [clearPassword, setClearPassword] = useState('')
+  const [clearRefused, setClearRefused] = useState(false)
   const { askToConfirm, confirmDialog } = useConfirmDialog()
   // Same page id the GoogleDriveSyncSection below uses -- Backup renders
   // under the Settings hub.
@@ -349,6 +351,7 @@ function RestoreMaintenanceBanner({ copy, notify, refreshSignal, onRunAgain }: {
   ].filter(Boolean).join(' · ')
   const handleClear = async () => {
     if (clearing) return
+    setClearRefused(!clearPassword)
     if (!clearPassword) return notify(copy('current_password_required', 'Enter your current password to confirm. No data was changed.'), 'error')
     // Both ask before clearing; the audit-pending one shows what changes (before -> after), and is not a danger:
     // the data is already restored.
@@ -433,7 +436,9 @@ function RestoreMaintenanceBanner({ copy, notify, refreshSignal, onRunAgain }: {
             type="password"
             name="current_password"
             autoComplete="current-password"
-            className="input w-44 text-xs"
+            aria-required="true"
+            aria-invalid={clearRefused && !clearPassword ? true : undefined}
+            className={`input w-44 text-xs ${clearRefused && !clearPassword ? INVALID_INPUT_CLASS : ''}`}
             aria-label={copy('current_password', 'Current password')}
             placeholder={copy('current_password', 'Current password')}
             value={clearPassword}
@@ -1072,6 +1077,7 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
   const { askToConfirm: askDriveConfirm, confirmDialog: driveConfirmDialog } = useConfirmDialog()
   const [busy, setBusy] = useState<BackupAction>('')
   const [status, setStatus] = useState<DriveSyncStatus | null>(null)
+  const [clientIdRefused, setClientIdRefused] = useState(false)
   const [form, setForm] = useState<DriveSyncForm>({
     clientId: '',
     folderName: 'Business OS Sync',
@@ -1345,6 +1351,7 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
 
   const connectGoogleDrive = async () => {
     if (actionLockRef.current) return
+    setClientIdRefused(!String(form.clientId || '').trim() && !status?.clientId)
     if (!String(form.clientId || '').trim() && !status?.clientId) {
       notify(copy('drive_sync_client_required', 'Google OAuth client ID is required'), 'error')
       return
@@ -1549,7 +1556,7 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
     if (actionLockRef.current) return
     if (!(await askDriveConfirm({
       title: copy('drive_sync_forget_credentials', 'Forget app credentials'),
-      message: copy('drive_sync_forget_credentials_confirm', 'Forget the saved Google Drive app credentials too? This clears the client ID, client secret, and redirect URI defaults until you enter them again.'),
+      message: copy('drive_sync_forget_credentials_confirm', 'Forget the saved Google Drive app credentials? This clears the client ID, client secret, and redirect URI defaults until you enter them again.'),
       confirmLabel: copy('drive_sync_forget_credentials', 'Forget app credentials'),
       cancelLabel: copy('cancel', 'Cancel'),
       danger: true,
@@ -1630,11 +1637,13 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
 
       <div className="mt-4 grid gap-3 lg:grid-cols-2">
         <label className="grid gap-1.5 text-sm text-gray-600 dark:text-gray-300">
-          <span>{copy('drive_sync_client_id', 'OAuth client ID')}</span>
+          <span>{copy('drive_sync_client_id', 'OAuth client ID')}<RequiredMark /></span>
           <input
             id="drive-sync-client-id"
             name="drive_sync_client_id"
-            className="input"
+            aria-required="true"
+            aria-invalid={clientIdRefused && !String(form.clientId || '').trim() ? true : undefined}
+            className={`input ${clientIdRefused && !String(form.clientId || '').trim() ? INVALID_INPUT_CLASS : ''}`}
             autoComplete="off"
             value={form.clientId}
             onChange={(event) => updateDraftField('clientId', event.target.value)}
@@ -1957,6 +1966,7 @@ export default function Backup() {
   const [folderExportPath, setFolderExportPath] = useState('')
   const [folderImportPath, setFolderImportPath] = useState('')
   const [restorePassword, setRestorePassword] = useState('')
+  const [restoreRefused, setRestoreRefused] = useState(false)
   const [activeJob, setActiveJob] = useState<BackupJob | null>(null)
   const [advancedMaintenanceOpen, setAdvancedMaintenanceOpen] = useState(false)
   const [maintenanceTier, setMaintenanceTier] = useState<'section' | 'data' | 'migration' | 'factory'>('section')
@@ -2098,6 +2108,7 @@ export default function Backup() {
     if (!hasPermission('backup_restore')) return notify(copy('no_permission', 'No permission'), 'error')
     if (!isBuiltInAdmin(user)) return notify(copy('restore_builtin_admin_only', 'Only the built-in admin account can restore a backup.'), 'error')
     if (!folderImportPath) return notify(copy('choose_folder_first', 'Choose a folder first'), 'error')
+    setRestoreRefused(!restorePassword)
     if (!restorePassword) return notify(copy('current_password_required', 'Enter your current password to confirm. No data was changed.'), 'error')
     if (!(await askToConfirm({
       title: copy('import_backup', 'Import Backup'),
@@ -2338,13 +2349,15 @@ export default function Backup() {
           <div className="grid gap-3 rounded-2xl border border-amber-100 bg-amber-50/70 p-4 dark:border-amber-900/40 dark:bg-amber-900/10">
             <input type="text" name="username" autoComplete="username" value={String(user?.username || '')} readOnly className="sr-only" tabIndex={-1} aria-hidden="true" />
             <label className="block text-sm text-gray-700 dark:text-gray-300" htmlFor="backup-restore-password">
-              {copy('current_password', 'Current password')}
+              {copy('current_password', 'Current password')}<RequiredMark />
               <input
                 id="backup-restore-password"
                 name="current_password"
                 type="password"
                 autoComplete="current-password"
-                className="input mt-1 text-sm"
+                aria-required="true"
+                aria-invalid={restoreRefused && !restorePassword ? true : undefined}
+                className={`input mt-1 text-sm ${restoreRefused && !restorePassword ? INVALID_INPUT_CLASS : ''}`}
                 value={restorePassword}
                 onChange={(event) => setRestorePassword(event.target.value)}
               />

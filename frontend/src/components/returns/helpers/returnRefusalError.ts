@@ -12,6 +12,8 @@
 //                                         prices and the line names no sale item
 //   return_refund_sale_line_required 400  PATCH /:id: a line on a sale names neither a sale
 //                                         item nor a product
+//   return_sale_required             400  POST /: a new return that names no sale
+//   return_without_sale_lower_only   400  PATCH /:id: an old return without a sale asks for more units, a higher price or another item
 //   return_stock_skipped_sale        409  POST /api/returns/bulk cancelling or restoring a return
 //                                         on a sale recorded without stock changes (RET-B E1)
 //   branch_retired_no_successor      409  POST /: the sale's branch is inactive and no active branch
@@ -32,6 +34,8 @@ export const RETURN_REFUSAL_ERRORS: Readonly<Record<string, string>> = {
   'return_restore_over_capacity': 'Cannot restore: more units would count as returned than the sale sold. Nothing was changed.',
   'return_refund_price_ambiguous': 'This product was sold at different prices on this sale. Pick the exact sale item being returned.',
   'return_refund_sale_line_required': 'Each return line needs a sale item or a product.',
+  'return_sale_required': 'Choose the sale this return belongs to.',
+  'return_without_sale_lower_only': 'This return has no sale, so it can only be lowered.',
   'return_stock_skipped_sale': 'This sale never took stock off the shelf (e.g. an import), so nothing was changed.',
   'branch_retired_no_successor': 'This record belongs to an inactive branch, and no active branch has taken its place. Nothing was changed.',
   'return_edit_empty': 'A return must keep at least one line. To undo the whole return, cancel it instead.',

@@ -16,10 +16,9 @@
 //   4. a product sold on two lines at DIFFERENT prices is refused with
 //      return_refund_price_ambiguous and writes nothing;
 //   5. a product sold on two lines at the SAME price prices fine;
-//   6. a return with no sale at all still takes the posted price (unchanged);
+//   6. a return with no sale at all is refused (old ones: test-return-needs-sale-pure.cjs);
 //   7. PATCH /:id on a linked return caps a product-matched line the same way;
-//   8. PATCH /:id refuses a linked line naming neither sale item nor product;
-//   9. PATCH /:id on an unlinked return keeps the posted price (unchanged).
+//   8. PATCH /:id refuses a linked line naming neither sale item nor product.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -100,7 +99,7 @@ function kernelChecks(k) {
     { unitUsd: 10.01, unitKhr: 40040, fromSaleLine: true })
   assert.deepEqual(k.resolveRefundUnitPrice({ saleLine: lines[0], matchedBy: 'product', postedUsd: -4, postedKhr: 0 }),
     { unitUsd: 0, unitKhr: 0, fromSaleLine: true })
-  // No sale line: posted price (the manual-return contract).
+  // No sale line: posted price (the edit of an old return without a sale).
   assert.deepEqual(k.resolveRefundUnitPrice({ saleLine: null, postedUsd: 999.99, postedKhr: 0 }),
     { unitUsd: 999.99, unitKhr: 0, fromSaleLine: false })
 
@@ -246,10 +245,11 @@ async function main() {
     assert.deepEqual(await money(samePrice.body.id), { usd: 60.06, khr: 0, lines: [[30.03, 0, 60.06]] },
       'posted khr 0 is below the recorded khr, so it stays 0 (cap, not replace)')
 
-    // 6. No sale at all: the posted price is the only number (unchanged).
-    const manual = await create('manual', null, [{ product_id: 3, quantity: 1, applied_price_usd: 999.99, applied_price_khr: 3999960 }])
-    assert.equal(manual.status, 200, JSON.stringify(manual.body))
-    assert.deepEqual(await money(manual.body.id), { usd: 999.99, khr: 3999960, lines: [[999.99, 3999960, 999.99]] })
+    // 6. No sale at all: refused, nothing is written.
+    const beforeNoSale = await counts()
+    const noSale = await create('no-sale', null, [{ product_id: 3, quantity: 1, applied_price_usd: 999.99, applied_price_khr: 3999960 }])
+    assert.deepEqual([noSale.status, noSale.body.code], [400, 'return_sale_required'], JSON.stringify(noSale.body))
+    assert.equal(await counts(), beforeNoSale, 'a refused return without a sale writes nothing')
 
     // 7. PATCH on a linked return caps a product-matched line.
     const edited = await edit(linked.body.id, 'edit-spoof', [{ product_id: 3, quantity: 1, applied_price_usd: 999.99, applied_price_khr: 3999960 }])
@@ -264,12 +264,7 @@ async function main() {
     assert.equal(anonymous.body.code, 'return_refund_sale_line_required', JSON.stringify(anonymous.body))
     assert.equal(JSON.stringify(await money(linked.body.id)), beforeAnonymous, 'the refused edit rewrote no money')
 
-    // 9. PATCH on an unlinked return keeps the posted price (unchanged).
-    const manualEdit = await edit(manual.body.id, 'edit-manual', [{ product_id: 3, quantity: 1, applied_price_usd: 500, applied_price_khr: 2000000 }])
-    assert.equal(manualEdit.status, 200, JSON.stringify(manualEdit.body))
-    assert.deepEqual(await money(manual.body.id), { usd: 500, khr: 2000000, lines: [[500, 2000000, 500]] })
-
-    console.log('PASS native return refund price: a return against a sale refunds that sale\'s recorded line price (product-matched lines capped at it, ambiguous prices refused), create and edit alike; a linked line and a sale-less return are unchanged')
+    console.log('PASS native return refund price: a return against a sale refunds that sale\'s recorded line price (product-matched lines capped at it, ambiguous prices refused), create and edit alike; a linked line is unchanged; a return without a sale is refused')
   } finally {
     await mf.dispose()
   }

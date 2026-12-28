@@ -370,7 +370,7 @@ new Function('exports', 'require', 'module', ts.transpileModule(
   request => request === './moneyPrecision' ? moneyPrecisionModule.exports : require(request), catalogCostRecomputeModule)
 const movementCostSnapshotModule = loadPureSibling('movementCostSnapshot', request => request === './moneyPrecision' ? moneyPrecisionModule.exports : require(request))
 const originalResolve = Module._resolveFilename
-const stubbable = new Set(['../index', './db', './importCsv', './cache', './stockActionCatalog', './stockActionSeal', './stockActionCommit', './stockActionResolver', './stockActionImport', '../durable-objects/broadcastHub'])
+const stubbable = new Set(['../index', './db', './audit','./importCsv', './cache', './stockActionCatalog', './stockActionSeal', './stockActionCommit', './stockActionResolver', './stockActionImport', './stockSheetWritten', './importRowsWritten', '../durable-objects/broadcastHub'])
 const originalLoad = Module._load
 // The './db' stub below is one object so the errors.csv block can give it a getDb.
 const dbStub = { isImportMaintenanceFenceError: () => false }
@@ -427,6 +427,8 @@ Module._load = function patchedLoad(request, parent, isMain) {
   if (request === './importNumbers') {
     return importNumbersModuleObj.exports // real module -- classifySales actually calls into it
   }
+  if (request === './importQuantities') return loadPureSibling('importQuantities') // real module -- the quantity reader
+  if (request === './salesImportPresent') return { readPresentReceipts: async () => new Map(), readSalesAtMinutes: async () => () => [], clockOfSaleDate: () => null } // test-exact-import-own-sales.cjs
   if (request === './searchMatch') {
     return searchMatchModuleObj.exports // real module -- product write paths call normalizeSearchText/compactSearchText
   }
@@ -444,6 +446,7 @@ Module._load = function patchedLoad(request, parent, isMain) {
   }
   if (request === './planTier') return planTierModule
   if (request === './actorSnapshot') return actorSnapshotModuleObj.exports
+  if (request === './audit') return loadPureSibling('audit') // real module -- the contact import writes its history row with it
   if (request === './db') return dbStub
   if (request === './queueDispatch') return queueDispatchModule
   // S-uploads: the temporary-import-file purge is R2 work, not engine logic.
@@ -625,16 +628,12 @@ assert.strictEqual(
 
 // -- Test 7b: the fold that Test 7 now produces must ADD the second
 // receipt's units, not replace them. A folded row with no plannedMode falls
-// through to the legacy replace path, so runImportApply marks a
-// cost-differing or lot-differing fold as merge_stock at the point it folds.
+// through to the replace path, so every fold is merge_stock at the point it
+// folds, whatever its cost or lot (the stock itself: test-exact-import-add-or-set.cjs).
 {
   const engineSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'importEngine.ts'), 'utf8')
-  const foldIndex = engineSource.indexOf('const earlier = inBatchSignatureToId.get(signature)')
-  const additiveIndex = engineSource.indexOf('if (costsDiffer || lotsDiffer) {')
-  assert.ok(foldIndex !== -1 && additiveIndex > foldIndex,
-    'the in-batch fold must decide merge_stock from a cost or lot difference')
-  assert.ok(engineSource.includes("r.plannedMode = 'merge_stock'"),
-    'and the additive mode must actually be the one it sets')
+  assert.match(engineSource, /const earlier = inBatchSignatureToId\.get\(signature\)\s+if \(earlier != null\) \{\s+r\.action = 'update'\s+r\.existingId = earlier\.id\s+(?:\/\/[^\n]*\n\s+)*r\.plannedMode = 'merge_stock'/,
+    'every in-batch fold adds, with no condition in front of it')
 }
 
 console.log('PASS productImportRowSignature merges true in-batch duplicates and keeps genuinely different rows apart')
@@ -928,9 +927,11 @@ console.log('PASS resolveRowImagePath matches explicit filenames and falls back 
   const start = source.indexOf('export async function reconcileDuplicateProductSnapshotRows')
   const end = source.indexOf('async function finalizeImportApply', start)
   const block = source.slice(start, end)
-  assert.ok(/GROUP BY product_id, branch_id[\s\S]*HAVING COUNT\(\*\) > 1/.test(block), 'only duplicate resolved product+branch groups should be aggregated')
+  // Behavior: test-exact-import-product-on-two-rows.cjs.
+  assert.ok(/GROUP BY product_id, branch_id[\s\S]*HAVING SUM\(states\) > 1/.test(block), 'only product+branch groups with two rows that state a figure should be aggregated')
   assert.ok(/SUM\(quantity\) AS expected_quantity/.test(block), 'duplicate snapshot quantities must SUM rather than let the last row win')
-  assert.ok(/json_extract\(result_json, '\$\.plannedMode'\) IS NULL/.test(block), 'explicit restock/override modes must not be reinterpreted as a snapshot total')
+  assert.ok(/json_extract\(result_json, '\$\.plannedMode'\) IS NULL AS states/.test(block), 'a restock row alone must not be reinterpreted as a snapshot total')
+  assert.ok(/\$\.data\.__stockGiven'\), 1\) <> 0/.test(block), 'a row that states no quantity must never count as 0')
   assert.ok(/planReconcileBranchSnapshot/.test(block), 'duplicate and single snapshot rows share the executable lot/branch reconciliation planner')
   assert.ok(/receivedDate: group.received_date/.test(block), 'snapshot reconciliation carries the explicit import receipt date')
   assert.ok(/snapshotGroupsAggregated/.test(source), 'the completed import summary should expose how many duplicate snapshot groups were corrected')
@@ -1686,8 +1687,9 @@ assert.strictEqual(isD1CpuLimitError(new Error('Network request failed')), false
   cases.push(['name that matches several products by real barcode', await one('add', [item(1, { barcode: '8850000000011', name: 'Same' }), item(2, { barcode: '8850000000028', name: 'Same' })], { name: 'Same' }),
     'inventory_import_name_matches_several', { name: 'Same' }, 'error'])
   cases.push(['product not found', await one('add', [item(1)], { sku: 'NOPE' }), 'inventory_import_product_not_found', undefined, 'error'])
-  cases.push(['invalid quantity', await one('add', [item(1)], { sku: 'INV-1', quantity: 'abc' }), 'inventory_import_quantity_invalid', undefined, 'error'])
-  cases.push(['negative quantity', await one('add', [item(1)], { sku: 'INV-1', quantity: -3 }), 'inventory_import_quantity_negative', undefined, 'error'])
+  cases.push(['invalid quantity', await one('add', [item(1)], { sku: 'INV-1', quantity: 'abc' }), 'import_quantity_unreadable', { value: 'abc' }, 'error'])
+  cases.push(['negative quantity', await one('add', [item(1)], { sku: 'INV-1', quantity: -3 }), 'import_quantity_negative', { value: '-3' }, 'error'])
+  for (const action of ['add', 'remove', 'set', null]) cases.push([`empty quantity, ${action}`, await one(action, [item(1)], { sku: 'INV-1', quantity: '' }), 'import_quantity_blank', undefined, 'skip'])
   cases.push(['zero quantity add', await one('add', [item(1)], { sku: 'INV-1', quantity: 0 }), 'inventory_import_zero_receipt', undefined, 'skip'])
   cases.push(['zero quantity remove', await one('remove', [item(1)], { sku: 'INV-1', quantity: 0 }), 'inventory_import_zero_removal', undefined, 'skip'])
   cases.push(['zero quantity on the legacy template', await one(null, [item(1)], { sku: 'INV-1', quantity: 0 }), 'inventory_import_quantity_zero', undefined, 'error'])
@@ -3248,7 +3250,7 @@ assert.strictEqual(isD1CpuLimitError(new Error('Network request failed')), false
       _rowNumber: 1, name: 'Cost Keeper', sku: 'SKU-COST',
       selling_price_usd: '45', cost_price_usd: '', _action: 'override_replace',
     }], 'job-override-respected', null, new Map())
-    assert.strictEqual(results[0].data.cost_price_usd, null, 'a reviewer-chosen override_replace takes the row as-is (blank -> unknown, never 0)')
+    assert.strictEqual(results[0].data.cost_price_usd, 38, 'the choice "update details" takes what the row states, and an empty cell states nothing')
   }
 
   console.log('PASS preserveExistingMoneyOnBlankCells -- blank money cells on matched merge rows keep existing values (61-product cost-wipe regression)')

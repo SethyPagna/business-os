@@ -12,6 +12,7 @@ export type ReceiptTemplate = {
   show_phone: boolean
   show_email: boolean
   show_tax_id: boolean
+  show_license_number: boolean
   show_receipt_number: boolean
   show_date: boolean
   show_cashier: boolean
@@ -108,6 +109,7 @@ export const DEFAULT_TEMPLATE: ReceiptTemplate = {
   show_phone: true,
   show_email: false,
   show_tax_id: true,
+  show_license_number: true,
   show_receipt_number: true,
   show_date: true,
   show_cashier: true,
@@ -184,6 +186,7 @@ export function getFieldItems(t: TranslateReceiptLabel | null): ReceiptFieldItem
     { key: 'show_phone', label: T('phone', 'Phone'), section: sections.header, desc: T('rfd_phone', 'Business phone number') },
     { key: 'show_email', label: T('email', 'Email'), section: sections.header, desc: T('rfd_email', 'Business email address') },
     { key: 'show_tax_id', label: T('tax_id', 'Tax ID'), section: sections.header, desc: T('rfd_tax_id', 'Tax or business ID') },
+    { key: 'show_license_number', label: T('license_number', 'Licence number'), section: sections.header, desc: T('rfd_license_number', 'Business licence') },
     { key: 'show_receipt_number', label: T('receipt_number', 'Receipt Number'), section: sections.order, desc: T('rfd_receipt_number', 'Unique receipt ID') },
     { key: 'show_date', label: T('date', 'Date & Time'), section: sections.order, desc: T('rfd_date', 'Transaction date/time') },
     { key: 'show_cashier', label: T('cashier', 'Cashier'), section: sections.order, desc: T('rfd_cashier', 'Staff member name') },

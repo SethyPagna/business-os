@@ -139,7 +139,7 @@ async function runTest(name, fn) {
     assert.equal(Number(receipt.entity_id), 5)
     // Column parity with lib/audit.ts's audit(), which the no-id path still uses.
     await award(5, { points: 1, note: 'Legacy' })
-    const [receiptRow, legacyRow] = db.prepare("SELECT user_id, user_name, action, entity, entity_id, table_name, record_id, old_value, new_value = details AS new_is_details, device_name, device_tz FROM audit_logs WHERE action = 'award_points' ORDER BY id").all()
+    const [receiptRow, legacyRow] = db.prepare("SELECT user_id, user_name, action, entity, CAST(entity_id AS INTEGER) AS entity_id, table_name, CAST(record_id AS INTEGER) AS record_id, old_value, new_value = details AS new_is_details, device_name, device_tz FROM audit_logs WHERE action = 'award_points' ORDER BY id").all()
     assert.deepEqual({ ...receiptRow }, { ...legacyRow }, 'the receipt row is shaped exactly like an audit() row')
   })
 
