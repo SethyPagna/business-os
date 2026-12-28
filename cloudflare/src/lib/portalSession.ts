@@ -189,14 +189,14 @@ export async function getPortalAccountState<E extends { Bindings: Env } = { Bind
   if (!portalConsentCurrent(row)) {
     return { status: 'reconsent_required', account: null, accountId: row.id, membershipId: portalActorLabel(row) }
   }
-  const { session_created_at: _created, session_expires_at: sessionExpiresAt, session_last_seen_at: sessionLastSeenAt, ...account } = row
-  void _created
+  const { session_created_at: sessionCreatedAt, session_expires_at: sessionExpiresAt, session_last_seen_at: sessionLastSeenAt, ...account } = row
 
-  // The hourly stamp (S-S2). Due when the session was never stamped or the stamp is at least one interval old; a
-  // malformed stored time is never due. The statement repeats the interval in datetime() form, so two concurrent
-  // requests write at most once.
+  // The hourly stamp (S-S2). Due when the session was never stamped or the stamp is more than one interval old, in whole
+  // seconds as the statement compares them; a malformed stored time is never due. The statement repeats the interval in
+  // datetime() form, so two concurrent requests write at most once.
   const touchSeconds = getPlanLimits(c.env).portalSessionTouchIntervalSeconds
-  const stampDue = sessionLastSeenAt == null || asUtc(sessionLastSeenAt) <= nowMs - touchSeconds * 1000
+  const second = (ms: number) => Math.floor(ms / 1000)
+  const stampDue = sessionLastSeenAt == null || second(asUtc(sessionLastSeenAt)) < second(nowMs) - touchSeconds
   if (stampDue) {
     c.executionCtx.waitUntil(
       db.prepare(`
@@ -221,6 +221,10 @@ export async function getPortalAccountState<E extends { Bindings: Env } = { Bind
       // stays in waitUntil.
       setPortalCookie(c, token, nextExpiryIso)
       c.executionCtx.waitUntil(slidePortalSession(c, tokenHash, nextExpiryIso))
+    } else if (stampDue && sessionCreatedAt != null && asUtc(sessionCreatedAt) <= nowMs - ttlMs * SLIDE_AFTER_FRACTION) {
+      // The answer that carried a renewed cookie can be lost. An older session sends its cookie again, once an hour, with
+      // the end the row has; no database call.
+      setPortalCookie(c, token, portalNowIso(expiresAt))
     }
   }
   return { status: 'authenticated', account }
@@ -268,9 +272,8 @@ export async function revokePortalSessionsForAccount(env: Env, accountId: number
   ).run({ now: portalNowIso(), account_id: accountId })
 }
 
-// S-D1: the devices a member is signed in on. Live, not revoked, not a ticket, and either touched more than 60 s
-// after creation or created within the last day (so an orphan from a lost claim response stops counting after a day).
-// One call, no write.
+// S-D1: the devices a member is signed in on: every session that still opens the account, however little it was used, so
+// a forgotten one is seen. A session whose cookie never arrived counts too, until it is signed out. One call, no write.
 export async function countPortalDevices(env: Env, accountId: number, nowIso: string): Promise<number> {
   const row = await getDb(env).prepare(`
     SELECT COUNT(*) AS n FROM portal_sessions
@@ -278,14 +281,7 @@ export async function countPortalDevices(env: Env, accountId: number, nowIso: st
       AND revoked_at IS NULL
       AND substr(token_hash, 1, 4) <> 'tg1:'
       AND datetime(expires_at) > datetime(@now)
-      AND (datetime(last_seen_at) > datetime(created_at, '+60 seconds')
-           OR datetime(created_at) > datetime(@now, @device_window))
-  `).get<{ n: number }>({
-    account_id: accountId,
-    now: nowIso,
-    // A fixed day: a display rule, not a plan budget, so it is not a limit field (design 7, S-D1).
-    device_window: secondsAgoModifier(86_400),
-  })
+  `).get<{ n: number }>({ account_id: accountId, now: nowIso })
   return Number(row?.n ?? 0)
 }
 

@@ -238,6 +238,23 @@ async function scenarioStampConcurrent(source) {
   assert.equal(changed(stamps(w.log)), 1, 'the SQL guard lets exactly one of two concurrent requests write')
 }
 
+// The code compares in whole seconds, as the statement does: in the second after the hour nothing is sent, in the next one it is, and it writes.
+async function scenarioStampEdge(source) {
+  const w = world()
+  const mod = sessionModule(w.db, source)
+  tick = 0
+  const seen = Date.parse('2026-11-24T10:00:00.400Z')
+  clock = seen
+  await newSession(w, mod, { last_seen_at: iso(seen) })
+  for (const [past, sent] of [[0, 0], [1, 0], [599, 0], [600, 1]]) {
+    clock = seen + HOUR + past
+    const r = request()
+    await mod.getPortalAccountState(r.ctx)
+    await r.settle()
+    assert.deepEqual([stamps(w.log).length, changed(stamps(w.log))], [sent, sent], `one hour and ${past} ms after the stamp`)
+  }
+}
+
 // ---- T-F4, T-F5 ------------------------------------------------------------
 async function scenarioSlide(source) {
   const w = world()
@@ -326,6 +343,13 @@ async function main() {
   ))
   await check('T-F3 two requests inside the hour write one stamp; the 2nd is not even attempted', () => scenarioStamp(readSrc('lib/portalSession.ts')))
   await check('T-F3 a DEFAULT-format last_seen_at from earlier the same day: 30 minutes old no write, 2 hours old one ISO write', () => scenarioStampDefaultFormat(readSrc('lib/portalSession.ts')))
+  await check('T-F3 at the edge of the hour no stamp is sent that would write nothing', () => scenarioStampEdge(readSrc('lib/portalSession.ts')))
+  await check('T-F3 mutant: the due test in milliseconds -> a stamp is sent that writes nothing', () => mutant(
+    'due in milliseconds',
+    'second(asUtc(sessionLastSeenAt)) < second(nowMs) - touchSeconds',
+    'asUtc(sessionLastSeenAt) <= nowMs - touchSeconds * 1000',
+    scenarioStampEdge,
+  ))
   await check('T-F3 two concurrent requests: exactly one stamp lands', () => scenarioStampConcurrent(readSrc('lib/portalSession.ts')))
   await check('T-F3 mutant: raw last_seen_at comparison in the SQL guard -> concurrent requests both write', () => mutant(
     'raw stamp comparison',
@@ -443,7 +467,7 @@ async function main() {
   ))
 
   // ---- T-F9 ----
-  await check('T-F9 countPortalDevices counts live, used or recent sessions of the member, never a ticket', async () => {
+  await check('T-F9 countPortalDevices counts every session that still opens the account, however little used, never a ticket', async () => {
     const w = world()
     const mod = sessionModule(w.db)
     tick = 0
@@ -455,13 +479,13 @@ async function main() {
     ).run({ a: acct, h: hash, e: iso(clock + 100 * DAY), c: iso(clock - 3 * DAY), l: iso(clock - 3 * DAY), r: null, ...f })
     ins(accountId, 'h-used', { l: iso(clock - 2 * DAY) })                              // touched long after creation: counts
     ins(accountId, 'h-recent', { c: iso(clock - HOUR), l: iso(clock - HOUR) })         // created within the day: counts
-    ins(accountId, 'h-orphan', {})                                                     // never touched, 3 days old: not counted
+    ins(accountId, 'h-short', {})                                                      // used for less than an hour, 3 days ago: counts
     ins(accountId, 'h-revoked', { l: iso(clock - 2 * DAY), r: iso(clock - HOUR) })     // revoked: not counted
     ins(accountId, 'h-expired', { l: iso(clock - 2 * DAY), e: iso(clock - HOUR) })     // expired: not counted
     ins(accountId, `tg1:${'a'.repeat(64)}`, { c: iso(clock - HOUR), l: iso(clock - HOUR) }) // a ticket: not counted
     ins(accountId, 'h-default-format', { c: dflt(clock - 5 * HOUR), l: dflt(clock - 4 * HOUR) }) // DEFAULT format: counts
     ins(other, 'h-other', { l: iso(clock - 2 * DAY) })                                 // another member: not counted
-    assert.equal(await mod.countPortalDevices({}, accountId, iso(clock)), 3)
+    assert.equal(await mod.countPortalDevices({}, accountId, iso(clock)), 4)
     assert.equal(await mod.countPortalDevices({}, other, iso(clock)), 1)
     assert.equal(await mod.countPortalDevices({}, 999999, iso(clock)), 0)
     assert.equal(w.log.filter((e) => e.kind === 'read').length, 3, 'one statement per call')
@@ -507,8 +531,8 @@ async function main() {
   ))
   await check('T-F9 mutant: the device count includes tickets', () => mutant(
     'tickets counted',
-    /AND substr\(token_hash, 1, 4\) <> 'tg1:'\n(\s+)AND datetime\(expires_at\) > datetime\(@now\)\n(\s+)AND \(datetime\(last_seen_at\)/,
-    "AND @now IS NOT NULL\n$1AND datetime(expires_at) > datetime(@now)\n$2AND (datetime(last_seen_at)",
+    /AND substr\(token_hash, 1, 4\) <> 'tg1:'\n(\s+)AND datetime\(expires_at\) > datetime\(@now\)\n(\s+`\)\.get<\{ n: number \}>)/,
+    "AND @now IS NOT NULL\n$1AND datetime(expires_at) > datetime(@now)\n$2",
     async (source) => {
       const w = world()
       const mod = sessionModule(w.db, source)

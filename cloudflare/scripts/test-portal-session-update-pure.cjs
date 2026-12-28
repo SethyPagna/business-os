@@ -99,6 +99,42 @@ async function main() {
     }
   }
   console.log('ok  a sign-out in one version ends that session in the other, and only that one')
+
+  // 4. A customer who comes every day is never signed out, even when an answer that renews his cookie is lost on the way.
+  const realNow = Date.now
+  const start = Date.parse('2026-12-28T10:00:00.500Z')
+  const visitDaily = async ({ app = now, lost = 0, rowEnds = LIFE }) => {
+    const { raw, DB } = shop()
+    let calls = 0
+    const counted = { prepare: (sql) => { calls += 1; return DB.prepare(sql) }, batch: (statements) => { calls += 1; return DB.batch(statements) } }
+    let clock = start
+    Date.now = () => clock
+    try {
+      const { token } = await app.signIn(counted, 1)
+      raw.prepare('UPDATE portal_sessions SET expires_at = ?').run(iso(start + rowEnds))
+      let cookieEnds = start + LIFE
+      let sent = 0
+      calls = 0
+      for (let day = 1; day <= 1300; day += 1) {
+        for (const minute of [0, 5, 10]) {
+          clock = start + day * DAY + minute * 60e3
+          assert.ok(clock < cookieEnds, `the browser dropped the cookie on day ${day}`)
+          const { body, cookie } = await app.ask(counted, token)
+          assert.equal(body.status, 'authenticated', `day ${day}`)
+          if (!cookie) continue
+          sent += 1
+          if (sent > lost) cookieEnds = Date.parse(/Expires=([^;]+)/i.exec(cookie)[1])
+        }
+      }
+      return calls
+    } finally { Date.now = realNow }
+  }
+  await assert.rejects(visitDaily({ app: before }), /dropped the cookie on day 399/, 'release 45 set the renewed cookie after the answer had left')
+  const plain = await visitDaily({})
+  assert.equal(await visitDaily({ lost: 1 }), plain, 'the lost answer costs no database call more')
+  for (const rowEnds of [LIFE + 200 * DAY, 3650 * DAY]) await visitDaily({ rowEnds }) // rows that release 45 pushed out without their cookie
+  assert.equal(plain, 1300 * 3 + 1300 + 6, 'one read for a visit, one stamp a day, six renewals')
+  console.log(`ok  1,300 days of visits, the first renewal lost or the row pushed out alone: always signed in (${plain} database calls)`)
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1 })

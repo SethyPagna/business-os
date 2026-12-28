@@ -326,6 +326,21 @@ checks['sign out everywhere else: other devices and unused links end, this one s
   assert.equal((await stranger.post('/api/portal/account/devices/sign-out-others')).status, 401)
 }
 
+checks['a short sign-in of last week is counted, still opens the account, and can be ended'] = async (w) => {
+  const sokha = person(SOKHA)
+  const borrowed = await join(w, sokha) // a computer in a shop, used for one minute and forgotten
+  w.later(60)
+  assert.ok((await borrowed.me()).account)
+  w.later(7 * 86400)
+  const { browser: phone, started, question } = await askedToConfirm(w, sokha)
+  says(await w.telegram(sokha.taps(rightButton(question, started))), /Signed in/)
+  assert.deepEqual(await phone.poll(), { status: 'signed_in' })
+  assert.deepEqual((await phone.get('/api/portal/account/devices')).json, { count: 2 })
+  assert.deepEqual((await phone.post('/api/portal/account/devices/sign-out-others')).json, { revoked: 1 })
+  assert.equal((await borrowed.me()).account, null)
+  assert.deepEqual((await phone.get('/api/portal/account/devices')).json, { count: 1 })
+}
+
 checks['one browser, two people: the last one signed in wins, and waiting signs nobody out'] = async (w) => {
   const browser = await join(w, person(SOKHA))
   const first = (await browser.me()).account
@@ -411,6 +426,7 @@ const faults = [
   ['one browser, two people: the last one signed in wins, and waiting signs nobody out', 'routes/portalTelegram.ts', '...(held ? [{ sql: S_C2, params }] : [])', ''],
   ['two tabs: the older one does not spoil the newer one', 'routes/portalTelegram.ts', "  const state = await getPortalAccountState(c)\n  return c.json({ status: state.status", "  deleteCookie(c, START_COOKIE, { path: START_COOKIE_PATH, secure: true })\n  const state = await getPortalAccountState(c)\n  return c.json({ status: state.status"],
   ['sign out everywhere else: other devices and unused links end, this one stays', 'lib/portalSession.ts', 'AND revoked_at IS NULL AND token_hash <> @token_hash', 'AND revoked_at IS NULL'],
+  ['a short sign-in of last week is counted, still opens the account, and can be ended', 'lib/portalSession.ts', "AND datetime(expires_at) > datetime(@now)\n  `).get<{ n: number }>", "AND datetime(expires_at) > datetime(@now) AND (datetime(last_seen_at) > datetime(created_at, '+60 seconds') OR datetime(created_at) > datetime(@now, '-86400 seconds'))\n  `).get<{ n: number }>"],
   ['the waiting cookie, exactly', 'routes/portalTelegram.ts', "sameSite: 'Strict'", "sameSite: 'Lax'"],
   ['the database fails half way: no half sign-in, and the next try works', 'routes/portalTelegram.ts', "    return c.json(botMethod(update, { id: 'R-LATER', lang: languageOf(update) }))", '    throw error'],
   ['no log line holds a person, a link or a secret', 'routes/portalTelegram.ts', "error instanceof Error ? error.message : 'unknown')", 'JSON.stringify(update))'],

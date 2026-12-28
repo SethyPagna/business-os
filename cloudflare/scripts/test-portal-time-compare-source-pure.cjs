@@ -450,10 +450,10 @@ check('positive control: the file-level scan reports a seeded raw string and a s
   assert.equal(scanFiles(seeded("SELECT 1 FROM portal_sessions s WHERE s.token_hash = @h AND substr(s.expires_at, 1, 19) > @now")).length, 1)
 })
 
-check('B4 mutant: S-D1 with a raw comparison at the start of its bracket group is reported', () => {
+check('B4 mutant: S-S2 with a raw comparison at the start of its bracket group is reported', () => {
   const session = fs.readFileSync(path.join(SRC, 'lib', 'portalSession.ts'), 'utf8').replace(/\r\n/g, '\n')
-  const mutated = session.replace("(datetime(last_seen_at) > datetime(created_at, '+60 seconds')", "(last_seen_at > datetime(created_at, '+60 seconds')")
-  assert.notEqual(mutated, session, 'mutant applied: S-D1 holds the datetime() form')
+  const mutated = session.replace('(last_seen_at IS NULL OR datetime(last_seen_at) < datetime(@now, @touch_window))', '(last_seen_at < datetime(@now, @touch_window) OR last_seen_at IS NULL)')
+  assert.notEqual(mutated, session, 'mutant applied: S-S2 holds the datetime() form')
   const files = realFiles().map((f) => (/lib[\\/]portalSession\.ts$/.test(f.file) ? { ...f, text: mutated } : f))
   assert.ok(scanFiles(files).some((h) => /portalSession\.ts: raw comparison of last_seen_at/.test(h)), 'the raw bracket-group comparison goes red')
 })
