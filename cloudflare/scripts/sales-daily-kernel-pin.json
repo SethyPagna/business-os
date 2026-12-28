@@ -1,6 +1,6 @@
 {
  "version": 16,
- "aggregate": "c6ea7018c4aecf86fbd0",
+ "aggregate": "d39e00d3ccc56980860b",
  "history": [
   {
    "version": 1,
@@ -64,7 +64,7 @@
   },
   {
    "version": 16,
-   "aggregate": "c6ea7018c4aecf86fbd0"
+   "aggregate": "d39e00d3ccc56980860b"
   }
  ],
  "files": {
@@ -326,8 +326,9 @@
     "function quoted": "2e2ae4dc7d4512be2068",
     "const bareNumber": "02f50c321fd3740e0ec9",
     "function removalLossMovementWhere": "b26e598888d85a3608e5",
+    "const cameBackBroken": "6baf7b02532ce00d0c02",
     "const SALE_IN_PROFIT": "36b2833fb2ee445d5451",
-    "const COST_ALREADY_IN_PROFIT": "21644921d7f70f031db3",
+    "const COST_ALREADY_IN_PROFIT": "fe6ee54ab58c467e6f95",
     "const REMOVAL_LOSS_SELECT": "067ea2cc244322931095",
     "const REMOVAL_LOSS_FROM": "39427e13a8dad930d44c",
     "function groupFigures": "c0ceb30b4ade0b0bdb08",

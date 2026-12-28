@@ -202,6 +202,9 @@ export function removalLossMovementWhere(alias = 'm'): string {
   ].join(' AND ')
 }
 
+/** A return line whose goods came back broken, read as salesAnalytics.ts reads the action (any case, spaces around it). */
+const cameBackBroken = (line: string): string => `LOWER(TRIM(COALESCE(${line}.stock_action, ''))) = 'damaged'`
+
 /** A sale whose cost profit counts: recognizedExpr and valuedSaleExpr of salesAnalytics.ts, word for word (the test compares them; this file imports nothing). */
 const SALE_IN_PROFIT = `COALESCE(NULLIF(sl.sale_status, ''), 'completed') <> 'cancelled' AND (COALESCE(sl.subtotal_usd, 0) > 0 AND (COALESCE(sl.subtotal_usd, 0) - COALESCE(sl.discount_usd, 0) - COALESCE(sl.membership_discount_usd, 0)) >= 0)`
 
@@ -225,12 +228,12 @@ const COST_ALREADY_IN_PROFIT = `CASE WHEN m.movement_type = 'write_off' AND EXIS
     SELECT 1 FROM thrown
       CROSS JOIN returns rt ON rt.id = thrown.return_id
       CROSS JOIN sales sl ON sl.id = rt.sale_id
-      CROSS JOIN return_items ri ON ri.return_id = rt.id AND ri.product_id = m.product_id AND ri.stock_action = 'damaged'
+      CROSS JOIN return_items ri ON ri.return_id = rt.id AND ri.product_id = m.product_id AND ${cameBackBroken('ri')}
       CROSS JOIN sale_items si ON si.id = ri.sale_item_id
     WHERE COALESCE(rt.status, '') <> 'cancelled' AND COALESCE(rt.return_scope, 'customer') = 'customer'
       AND ${SALE_IN_PROFIT} AND si.cost_price_usd IS NOT NULL
       AND (ri.cost_price_usd IS thrown.cost OR NOT EXISTS (SELECT 1 FROM return_items same
-        WHERE same.return_id = rt.id AND same.product_id = m.product_id AND same.stock_action = 'damaged' AND same.cost_price_usd IS thrown.cost))
+        WHERE same.return_id = rt.id AND same.product_id = m.product_id AND ${cameBackBroken('same')} AND same.cost_price_usd IS thrown.cost))
   ) THEN 1 ELSE 0 END`
 
 /**

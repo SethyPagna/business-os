@@ -171,6 +171,14 @@ const PLACES = [
     assert.deepEqual([now.cost, now.loss, now.returned], [COST, 5, [1, COST]])
   })
 
+  await check('an old return line that spells its action in another way is read as profit reads it', async () => {
+    const f = sold()
+    returned(f, { action: 'Damaged ', refund: 0 })
+    await write(f, line('remove'))
+    const now = await figures(f)
+    assert.deepEqual([now.cost, now.loss, now.returned], [COST, 0, [1, COST]])
+  })
+
   await check('a cost typed in at the return is not in profit: the sale line has none', async () => {
     const f = sold()
     w.seed(f, 'UPDATE sale_items SET cost_price_usd=NULL WHERE id=600')
