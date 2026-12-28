@@ -108,7 +108,7 @@ const doubles = {
       answered += 1
       return answer(query)
     },
-    readInventoryCheckTasks: async (branchId: string | number) => { taskCalls.push({ branchId }); return { branchId: Number(branchId), version: 'k1:1', items: [], capabilities: { issue: false, work: true, maxProducts: 300, maxOpenTasks: 30 } } },
+    readInventoryCheckTasks: async (branchId: string | number) => { taskCalls.push({ branchId }); const ids = String(branchId).split(',').map(Number); return { branchId: ids[0], ...(ids.length > 1 ? { branchIds: ids } : {}), version: 'k1:1', items: [], capabilities: { issue: false, work: true, maxProducts: 300, maxOpenTasks: 30 } } },
     readInventoryCheckList: async (params: QueryParams) => {
       const url = appendQuery('/api/inventory-checks/list', buildQueryString(params))
       const query = new URL(url, 'https://admin.example.test').searchParams
@@ -185,10 +185,10 @@ try {
   assert.equal(branchListCalls, 1, 'the branch list (a few rows) is the only extra read')
   await tasks.unmount()
 
-  // ---- ic_wired ON, two branches, the Tasks board: no branch is chosen, so nothing is read for it; the branches are offered to choose from ----
+  // ---- ic_wired ON, two branches, the Tasks board: it looks at both (owner, A240), one read, and no product list ----
   const tasksTwo = await openPage([{ id: 1, name: 'Branch one' }, { id: 2, name: 'Branch two' }], true, true, 'tasks')
-  assert.equal(listCalls.length, 0, 'ic_wired ON, two branches, Tasks: no wired list'); assert.equal(calls.length, 0, 'and no older list'); assert.equal(taskCalls.length, 0, 'and no board read without a branch')
-  assert.ok(tasksTwo.text().includes('Choose a branch first.') && tasksTwo.text().includes('Branch two'), 'the page asks for a branch and offers them')
+  assert.equal(listCalls.length, 0, 'ic_wired ON, two branches, Tasks: no wired list'); assert.equal(calls.length, 0, 'and no older list'); assert.equal(taskCalls.length, 1, 'one board read'); assert.equal(String(taskCalls[0].branchId), '1,2', 'for both branches')
+  assert.ok(tasksTwo.text().includes('All Branches') && !tasksTwo.text().includes('Choose a branch first.'), 'the page says it looks at all branches')
   assert.equal(branchListCalls, 1, 'the branch list is read once')
   await tasksTwo.unmount()
 

@@ -71,7 +71,7 @@ const dbProxy = { getDb: (env) => dbHolder.current.getDb(env) }
 const salesAnalytics = loadReal('lib/salesAnalytics.ts', { './saleStatusResolution': require('./harness/sale_status_resolution.cjs'), './schemaProbe': schemaProbeReal, './db': dbProxy, './removalLosses': loadReal('lib/removalLosses.ts'), './businessDateWindow': businessDateWindow, ...analyticsPrecision })
 const lowStockRule = loadReal('lib/lowStockSettings.ts', { './db': dbProxy })
 const lowStockStub = { ...lowStockRule, loadLowStockConfig: async () => lowStockRule.DEFAULT_LOW_STOCK_CONFIG }
-const shiftReconciliation = loadReal('lib/shiftReconciliation.ts', { './db': dbProxy, './salesAnalytics': salesAnalytics, './nativeSaleChange': nativeSaleChange, './paymentMethodRegistry': loadReal('lib/paymentMethodRegistry.ts') })
+const shiftReconciliation = loadReal('lib/shiftReconciliation.ts', { './saleStatusResolution': require('./harness/sale_status_resolution.cjs'), './db': dbProxy, './salesAnalytics': salesAnalytics, './nativeSaleChange': nativeSaleChange, './paymentMethodRegistry': loadReal('lib/paymentMethodRegistry.ts') })
 
 // A minimal real SQLite db: empty sales/fees/inventory tables so dayStats and
 // getSalesTotals run their real SQL (COALESCE handles the zero rows) plus a

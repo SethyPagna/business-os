@@ -1115,7 +1115,35 @@ check('held: outside deploy chain, after dependencies including0195; independent
     }
     assert.equal(removalKindFile(text, migrationText + '\nUPDATE inventory_movements SET quantity = 0;'), false, 'control: a repair that writes movements is a dependency')
   }
-  const dependencies = chain.filter((f) => !removalKind.includes(f) && !oldSalesMark.includes(f) &&!costReviewDdl.includes(f)&& !(f === '0273_conflict_marks_and_indexes.sql' && conflictMarksFile(chainText(f))) && !admissionGuards.includes(f) && !indexOnly(chainText(f)) && !indexWithAssertionsOnly(chainText(f)) && !indexChangesOnly(chainText(f), migrationText, chain.filter((g) => g < f).map(chainText).join('\n')) && !additiveUnread(chainText(f), migrationText) && !schemaOnlyUnread(chainText(f), migrationText) && !mixed.includes(f) && !flagOnly.includes(f) && !backfills.includes(f) && !revisionTriggers.includes(f) && !systemMark.includes(f) && !loyaltyResets.includes(f) && !derivedDaily.includes(f) && touched.some(namedIn(chainText(f))))
+  // 0340: one flag of its own, three triggers on products that write only that flag, and two indexes. The repair writes neither products nor received dates nor flags and never names
+  // the flag, so no trigger fires in it, nothing it reads is changed, and neither order changes what the other sees.
+  const listStampFile = (text, repairText) => {
+    const statements = splitStatements(sqlCode(text)).map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean)
+    const flag = "UPDATE system_flags SET value = lower(hex(randomblob(8))) WHERE key = 'product_list_stamp'"
+    const kinds = statements.map((s) => s === "INSERT OR IGNORE INTO system_flags (key, value) VALUES ('product_list_stamp', lower(hex(randomblob(8))))" ? 'flag'
+      : /^CREATE TRIGGER IF NOT EXISTS product_list_stamp_\w+ AFTER (INSERT|DELETE|UPDATE OF [\w, ]+) ON products WHEN /.test(s) && s.endsWith(` BEGIN ${flag}`) && !/\b(INSERT INTO|REPLACE|DELETE FROM|UPDATE \w+ SET)\b/i.test(s.slice(0, s.indexOf(' BEGIN '))) ? 'trigger' : s === 'END' ? 'end'
+        : /^CREATE INDEX IF NOT EXISTS \w+ ON (products|product_batches) \(/.test(s) ? 'index' : 'other')
+    if (kinds.join() !== 'flag,trigger,end,trigger,end,trigger,end,index,index') return false
+    return !/\b(UPDATE|INTO|FROM|TABLE|ON)\s+system_flags\b|\b(UPDATE( OR \w+)?|INTO|DELETE FROM|TABLE)\s+(products|product_batches)\b|product_list_stamp/i.test(sqlCode(repairText))
+  }
+  const listStamp = chain.filter((file) => file === '0340_product_list_stamp.sql' && listStampFile(chainText(file), migrationText))
+  if (chain.includes('0340_product_list_stamp.sql')) {
+    assert.deepEqual(listStamp, ['0340_product_list_stamp.sql'])
+    const text = chainText(listStamp[0])
+    for (const [label, wrong] of [
+      ['a business write after it', text + '\nUPDATE sale_items SET cost_price_usd = 1;'],
+      ['a trigger on a table the repair writes', text.replace('AFTER INSERT ON products', 'AFTER INSERT ON sale_items')],
+      ['a trigger that writes another table', text.replace("WHERE key = 'product_list_stamp';\nEND", "WHERE key = 'product_list_stamp'; UPDATE sale_items SET cost_price_usd = 1;\nEND")],
+      ['another flag', text.replace("VALUES ('product_list_stamp'", "VALUES ('maintenance'")],
+      ['an index on a table the repair writes', text.replace('ON product_batches (', 'ON sale_items (')],
+      ['a missing trigger', text.replace(/CREATE TRIGGER IF NOT EXISTS product_list_stamp_delete[\s\S]*?\nEND;/, '')],
+    ]) {
+      assert.notEqual(wrong, text, label)
+      assert.equal(listStampFile(wrong, migrationText), false, 'control: still a dependency: ' + label)
+    }
+    for (const write of ['UPDATE products SET name = name', "UPDATE system_flags SET value = 'x'", 'DELETE FROM product_batches']) assert.equal(listStampFile(text, migrationText + '\n' + write + ';'), false, 'control: a repair that writes what it touches is a dependency: ' + write)
+  }
+  const dependencies = chain.filter((f) => !removalKind.includes(f) && !listStamp.includes(f) &&!oldSalesMark.includes(f) && !costReviewDdl.includes(f)&& !(f === '0273_conflict_marks_and_indexes.sql' && conflictMarksFile(chainText(f))) && !admissionGuards.includes(f) && !indexOnly(chainText(f)) && !indexWithAssertionsOnly(chainText(f)) && !indexChangesOnly(chainText(f), migrationText, chain.filter((g) => g < f).map(chainText).join('\n')) && !additiveUnread(chainText(f), migrationText) && !schemaOnlyUnread(chainText(f), migrationText) && !mixed.includes(f) && !flagOnly.includes(f) && !backfills.includes(f) && !revisionTriggers.includes(f) && !systemMark.includes(f) && !loyaltyResets.includes(f) && !derivedDaily.includes(f) && touched.some(namedIn(chainText(f))))
   assert.ok(['sale_items', 'return_items', 'catalog_cost_repair_0195_backup'].every((t) => touched.includes(t)), 'control: the scan sees the two tables it writes and the 0195 backup it reads')
   assert.ok(dependencies.includes('0195_catalog_cost_on_hand.sql'), 'control: the scan finds 0195')
   assert.ok(indexOnly('-- x\nCREATE INDEX IF NOT EXISTS i ON sale_items(id);\nCREATE UNIQUE INDEX j ON sale_items(id);'), 'control: an index-only file is skipped')

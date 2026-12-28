@@ -16,6 +16,7 @@
 import type { D1Compat } from './db'
 import { buildInClause, chunkForBinding, selectInChunks } from './sqlBinding'
 import { normalizeToIsoDate } from './batchCode'
+import { readImportQuantity } from './importQuantities'
 import { keeperLotByDate, mergeLotReceivedDate, type MergeLotRow } from './productMergeLots'
 import { importBranchRedirectGuards, validateCanonicalImportBranchIds } from './importBranchAuthority'
 import {
@@ -165,11 +166,13 @@ export function parseDatedStockCountEntries(body: Record<string, unknown>): { en
     const date = normalizeToIsoDate(row.date as string, 'month-first') || (ISO_DATE_RE.test(String(row.date ?? '')) ? String(row.date) : null)
     const productId = Number.parseInt(String(row.productId ?? ''), 10)
     const branchId = Number.parseInt(String(row.branchId ?? ''), 10)
-    const count = Number(row.count)
+    const countCell = readImportQuantity(row.count)
     if (!date) return { error: `Row ${i + 1}: invalid or missing date` }
     if (!Number.isFinite(productId) || productId <= 0) return { error: `Row ${i + 1}: invalid or missing productId` }
     if (!Number.isFinite(branchId) || branchId <= 0) return { error: `Row ${i + 1}: invalid or missing branchId` }
-    if (!Number.isFinite(count) || count < 0) return { error: `Row ${i + 1}: count must be a non-negative number` }
+    // An empty count is refused here too: read as a number it would be a count of 0.
+    if (countCell.kind !== 'number') return { error: `Row ${i + 1}: count must be a non-negative number` }
+    const count = countCell.value
     const addressedBranchId = Number.parseInt(String(row.addressedBranchId ?? ''), 10)
     entries.push(Number.isSafeInteger(addressedBranchId) && addressedBranchId > 0
       ? { date, productId, branchId, count, addressedBranchId }

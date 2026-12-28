@@ -24,14 +24,14 @@ import { ordinaryBusinessMaintenanceGuard } from './businessMaintenanceGuard'
 import { audit, buildAuditStatement, changedFields } from './audit'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { bumpVersion, bumpVersions } from './cache'
-import { createProductWithInitialStock, productCreateDestination, updateRow, syncProductImageGallery, readProductMoneyPlan, foldBarcodeInput, PRODUCT_MONEY_VERSION, PRODUCT_SKIP_KEYS, IMAGE_ONLY_METADATA_KEYS } from './productWrites'
+import { createProductWithInitialStock, productCreateDestination, updateRow, syncProductImageGallery, readProductMoneyPlan, foldBarcodeInput, PRODUCT_MONEY_VERSION, PRODUCT_SKIP_KEYS, IMAGE_ONLY_METADATA_KEYS, ProductMoneyWriteError, queuedProductEditClashes, productClashSentence } from './productWrites'
 import { foldCreateIntoExisting, foldCreateWithStockInWrite, type FoldDuplicate } from './createFold'
 import type { RedirectTarget } from './branchRedirectWrite'
-import { branchUpdateStatements, assertBranchExpectedState, BranchEditConflictError, isBranchEditGuardError, BranchApprovalReceiptError } from './branchWrites'
+import { branchEditHistory, branchUpdateStatements, assertBranchExpectedState, BranchEditConflictError, isBranchEditGuardError, BranchApprovalReceiptError } from './branchWrites'
 import { assertCanonicalBranchSetMutationAllowed, type BranchIdentitySnapshot } from './canonicalBranchIdentity'
 import { assertUpdatedAtMatch, getExpectedUpdatedAt } from './conflictControl'
 import { getActionTier, hasPermission } from './permissions'
-import { omitUnchangedProductImageFields, productImageFieldsChanged, productImageFieldsChangedResolved, resolveProductImageFields } from './productImagePermission'
+import { omitUnchangedProductImageFields, productImageFieldsChanged, productImageFieldsChangedResolved, resolveProductImageFields, productPicturesSinceSeen } from './productImagePermission'
 import { parseProductRemovePendingPointer, parseProductRemovePlan, productRemoveApprovalStatements, productRemovePlanDigest,
   ProductRemoveError, type ProductRemoveOperationRow } from './productDelete'
 import { findSameIdentityProduct, resolveProductIdentityEdit } from './productIdentity'
@@ -457,7 +457,7 @@ async function applyApprovedIdentityMerge(
       { id: twin.id, name: twin.name },
       { id, name: dupRow.name, image_path: dupRow.image_path },
       new Map(branchRows.map(branch => [branch.id, branch.name])),
-      'review approval identity fold', 'merge', undefined,
+      'review approval identity fold', 'merge', { merged: {}, distinctCosts: {}, issues: [], editedFrom: { name: dupRow.name, barcode: dupRow.barcode } },
       {
         operationId: crypto.randomUUID(),
         costAuthorityVersion: 3,
@@ -497,7 +497,7 @@ async function applyApprovedIdentityMerge(
 // productWrites.ts already keeps), not internal markers, and only those that differ from the stored row (a whole-form save
 // repeats the rest).
 function restUnappliedFields(body: Record<string, unknown>, stored: Record<string, unknown>): string[] {
-  return Object.keys(body).filter(key => !key.startsWith('_') && !['name', 'barcode', 'stock_quantity', PRODUCT_MONEY_VERSION].includes(key)
+  return Object.keys(body).filter(key => !key.startsWith('_') && !['name', 'barcode', 'stock_quantity', PRODUCT_MONEY_VERSION, 'seen', 'restore', 'restore_prices', 'userId', 'userName'].includes(key)
     && !PRODUCT_SKIP_KEYS.has(key) && !IMAGE_ONLY_METADATA_KEYS.has(key)
     && (!(key in stored) || String(body[key] ?? '') !== String(stored[key] ?? '')))
 }
@@ -557,7 +557,12 @@ registerApplier('products', 'update', 'product', async (env, row, reviewer, wait
   if (submittedImageFields) {
     const current = await currentProductImages(env, id)
     if (!current) return
-    const changesImages = await productImageFieldsChangedResolved(getDb(env), body, current)
+    let changesImages = await productImageFieldsChangedResolved(getDb(env), body, current)
+    if (changesImages) {
+      const since = await productPicturesSinceSeen(getDb(env), body, body.seen && typeof body.seen === 'object' ? body.seen as Record<string, unknown> : null, current)
+      if (since === 'clash') throw new ProductMoneyWriteError('product_money_state_conflict', 'Changed since this edit was requested: the pictures. Reject it and submit a new edit.')
+      changesImages = since === 'own'
+    }
     if (changesImages) {
       await assertPendingProductImagePermission(env, row)
       await resolveProductImageFields(getDb(env), body)
@@ -575,6 +580,11 @@ registerApplier('products', 'update', 'product', async (env, row, reviewer, wait
     ? await getDb(env).prepare('SELECT cost_price_usd, cost_price_khr, updated_at FROM products WHERE id = @id')
       .get<{ cost_price_usd: number | null; cost_price_khr: number | null; updated_at: string | null }>({ id })
     : null
+  // Say which field somebody else changed since the request was made (updateRow's own guard stays the atomic backstop).
+  const { clashes, stored } = await queuedProductEditClashes(env, Number(id), body)
+  if (body.seen && typeof body.seen === 'object') body.guard = stored
+  else delete body.guard
+  if (clashes.length) throw new ProductMoneyWriteError('product_money_state_conflict', `Changed since this edit was requested: ${productClashSentence(clashes)}. Reject it and submit a new edit.`)
   const changes = await updateRow(env, 'products', id, body, plannedMoney ? costActor : undefined,
     legacyCostBefore ? { before: legacyCostBefore, actor: costActor } : undefined)
   const appliedGroupRename = readProductMoneyPlan(body)?.group_rename
@@ -722,7 +732,7 @@ registerApplier('branches', 'update', 'branch', async (env, row, reviewer, waitU
         params: { requester_id: requester.id, username: requester.username, role_id: requester.role_id,
           permissions: requester.permissions, joined_role_id: requester.guard_role_id, role_code: requester.role_code, role_permissions: requester.role_permissions } },
       ...branchUpdateStatements(id, body, current, directory),
-        buildAuditStatement(reviewer.id, reviewer.name, 'update', 'branch', id, { name: current.name }),
+        buildAuditStatement(reviewer.id, reviewer.name, 'update', 'branch', id, { name: current.name }, branchEditHistory(current, body)),
       { sql: `UPDATE pending_actions SET status='approved', reviewed_by=@reviewer_id, reviewed_by_name=@reviewer_name,
         reviewed_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP WHERE id=@pending_id AND status='open'`,
         params: { pending_id: row.id, reviewer_id: reviewer.id, reviewer_name: reviewer.name } },

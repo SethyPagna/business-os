@@ -29,7 +29,7 @@ const scope = {
   runVariantMutation: (loader: () => Promise<unknown>) => loader(),
   getProductVariantApi: () => ({ createProductVariant: (body: { client_request_id: string }) => { sent.push(body.client_request_id); return answer() } }),
   seesSupplier: true, omitUnauthorizedCatalogCosts: (value: unknown) => value, normalizePriceValue: Number, parseNumericInput: Number,
-  costInputToPayload: () => null, notify: () => {}, onDone: () => {}, extractHistoryResultId: () => 1,
+  costInputToPayload: () => null, notify: () => {}, onDone: () => {}, extractHistoryResultId: () => 1, rielFor: () => 0, wholesaleRiel: () => 0,
   getErrorMessage: () => 'failed',
 }
 const save = new Function(...Object.keys(scope), javascript)(...Object.values(scope)) as () => Promise<void>

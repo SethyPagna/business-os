@@ -11,7 +11,7 @@ const { raw, summary, section, ADMIN } = require('./test-notifications-summary-t
 const EXPECTED = {
   security: ['notification_security_summary', { deviceCount: 1, countryCount: 1 }],
   inventory: ['notification_inventory_summary', { outCount: 1, lowCount: 1 }],
-  expiry: ['notification_expiry_summary', { expiredCount: 1, expiringCount: 0, days: 30 }],
+  expiry: ['notification_expiry_summary', { expiredCount: 1, expiringCount: 0, unreadableCount: 0, days: 30 }],
   supplier_credit: ['notification_supplier_credit_summary', { overdueCount: 1, dueCount: 0, days: 7 }],
   sales: ['notification_sales_summary', { awaitingPaymentCount: 1, awaitingDeliveryCount: 0 }],
   loyalty: ['notification_loyalty_summary', { count: 1, threshold: 100 }],

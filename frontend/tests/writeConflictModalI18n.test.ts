@@ -132,7 +132,7 @@ for (const language of ['en', 'km']) {
     assert(flags.html.includes(flags.messages.no)); assert(flags.html.includes(flags.messages.yes))
   })
   check(`${language}: rendered action callbacks and read-only Modal contract remain exact`, () => {
-    const { tree, calls, messages } = render(language, { entity: 'branch', current: { notes: 'Saved' } })
+    const { tree, calls } = render(language, { entity: 'branch', current: { notes: 'Saved' } })
     assert.equal(tree.props.unsavedChanges, 'read-only'); assert.equal(tree.props.size, 'lg')
     const buttons = nodes(tree).filter(node => node.type === 'button')
     assert.equal(buttons.length, 1, 'Reload only: the window X is the way out')

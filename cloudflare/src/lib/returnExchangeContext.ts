@@ -100,8 +100,8 @@ export function exchangeContextQuery(input: ExchangeContextInput): { sql: string
         `SELECT * FROM wanted LIMIT ${EXCHANGE_CONTEXT_LIMITS.lots + 1}`)} AS lots,
       ${list(pairs(['batch_id', 'branch_id', 'quantity']),
         `SELECT batch_id,branch_id,quantity FROM branch_batch_stock WHERE batch_id IN (SELECT id FROM wanted) LIMIT ${EXCHANGE_CONTEXT_LIMITS.lotStock + 1}`)} AS lot_stock,
-      ${list(pairs(['id', 'membership_number', 'is_anonymous']),
-        'SELECT id,membership_number,is_anonymous FROM customers WHERE id=COALESCE(@customerId,(SELECT customer_id FROM sales WHERE id=@saleId))')} AS customer,
+      ${list(pairs(['id', 'membership_number', 'is_anonymous', 'name', 'phone', 'address']),
+        'SELECT id,membership_number,is_anonymous,name,phone,address FROM customers WHERE id=COALESCE(@customerId,(SELECT customer_id FROM sales WHERE id=@saleId))')} AS customer,
       ${list(pairs(['key', 'value']), `SELECT key,value FROM settings WHERE key IN (${EXCHANGE_SETTING_KEYS.map((key) => `'${key}'`).join(',')})`)} AS settings,
       NULL AS snapshot_id, NULL AS snapshot_text
     UNION ALL
@@ -144,7 +144,7 @@ export type ExchangeContext = CustomerReturnQuoteRows & {
   lots: Map<number, ExchangeLot>
   /** `${batch_id}:${branch_id}` -> quantity */
   lotStock: Map<string, number>
-  customer: { id: number; membership_number: string | null; is_anonymous: number | null } | null
+  customer: { id: number; membership_number: string | null; is_anonymous: number | null; name: string | null; phone: string | null; address: string | null } | null
   settings: Record<string, string>
 }
 
@@ -210,6 +210,7 @@ export function parseExchangeContext(rows: ExchangeContextRow | readonly Exchang
     customer: customerRow ? {
       id: Number(customerRow.id), membership_number: (customerRow.membership_number as string | null) ?? null,
       is_anonymous: customerRow.is_anonymous == null ? null : Number(customerRow.is_anonymous),
+      name: (customerRow.name as string | null) ?? null, phone: (customerRow.phone as string | null) ?? null, address: (customerRow.address as string | null) ?? null,
     } : null,
     settings: Object.fromEntries(array('settings').map((entry) => [String(entry.key), String(entry.value ?? '')])),
   }

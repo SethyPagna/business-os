@@ -845,9 +845,9 @@ export const previewDatedStockCount = async (entries: unknown[] = []) => {
   const module = await loadInventoryWriteTransport()
   return module.previewDatedStockCount(entries)
 }
-export const applyDatedStockCount = async (entries: unknown[] = []) => {
+export const applyDatedStockCount = async (entries: unknown[] = [], confirmZeroKey = '') => {
   const module = await loadInventoryWriteTransport()
-  return module.applyDatedStockCount(entries)
+  return module.applyDatedStockCount(entries, confirmZeroKey)
 }
 
 export const getRfidStatus = async (params = {}) => {

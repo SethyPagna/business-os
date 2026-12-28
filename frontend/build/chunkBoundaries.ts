@@ -33,6 +33,7 @@ const neutralChunks: ReadonlyArray<readonly [string, string]> = [
   ['/src/api/serverSignals.ts', 'api-http-core'],
   ['/src/api/dataEpoch.ts', 'api-http-core'],
   ['/src/api/readBudgetShed.ts', 'api-http-core'],
+  ['/src/api/productNotes.ts', 'api-http-core'],
   ['/src/components/catalog/catalogPagination.tsx', 'catalog-public-utils'],
   ['/src/components/catalog/portalContrast.ts', 'catalog-public-utils'],
   // The one primary-button recipe and the category/brand name parser are read by the storefront surfaces, the page and the Products chunk alike.
@@ -48,6 +49,7 @@ const neutralChunks: ReadonlyArray<readonly [string, string]> = [
   ['/src/components/shared/kit/railFold.ts', 'staff-rows'],
   ['/src/components/shared/kit/RailMore.tsx', 'staff-rows'],
   ['/src/components/shared/DateTimeRangePicker.tsx', 'staff-rows'],
+  ['/src/components/shared/useTodayRange.ts', 'staff-rows'],
   ['/src/components/shared/StatsRangeRow.tsx', 'staff-rows'],
   ['/src/components/shared/StatsStrip.tsx', 'staff-rows'],
   ['/src/components/shared/ExportRangeDialog.tsx', 'staff-rows'],
@@ -68,6 +70,8 @@ const neutralChunks: ReadonlyArray<readonly [string, string]> = [
   // Dependency-free helpers shared by POS, Sales, Settings, Backup, the bell and the page host: unpinned, Rollup filed them in
   // the website editor chunk (catalog), which then loaded with the till and the sales page.
   ['/src/utils/visibilityPolling.ts', 'admin-shared-utils'],
+  // Read by the till's shift gate and by every page with a date range.
+  ['/src/components/pos/businessDayWatch.ts', 'admin-shared-utils'],
   ['/src/utils/filePicker.ts', 'admin-shared-utils'],
   // The product card and the promo strip read the one name rule at render, so it travels with the storefront utilities the Products page already loads;
   // in 'admin-shared-utils' it cost that page one more chunk (performanceBudgets).

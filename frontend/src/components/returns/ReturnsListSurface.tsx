@@ -48,6 +48,7 @@ interface ReturnRecord {
   customer_is_anonymous?: number | boolean
   reason?: string
   status?: string
+  sale_cancelled?: number | boolean | null
   cashier_name?: string
   branch_name?: string | null
   // Counted by the list read itself (routes/returns.ts DAMAGED_ITEM_COUNT_SQL)
@@ -57,6 +58,16 @@ interface ReturnRecord {
   // 6.0.992: the old-format lock (a v0 return on a v1 sale) -- GET /api/returns carries the sale's version.
   money_precision_version?: number | string | null
   sale_money_precision_version?: number | string | null
+}
+
+/** The sale was cancelled after this return, so the return is listed but in no total. */
+function SaleCancelledTag({ ret, tr }: { ret: ReturnRecord; tr: TranslateFn }) {
+  if (!Number(ret.sale_cancelled)) return null
+  return (
+    <span data-tag="sale-cancelled" className="ml-1 inline-flex items-center whitespace-nowrap rounded-full border border-gray-300 bg-gray-100 px-1.5 py-0.5 text-[10px] font-semibold text-gray-600 dark:border-zinc-600 dark:bg-zinc-700 dark:text-gray-300">
+      {tr('record_kind_cancelled', 'Sale cancelled')}
+    </span>
+  )
 }
 
 interface ReturnGroup {
@@ -357,6 +368,7 @@ export default function ReturnsListSurface({
                                     {ret.damaged_item_count} {tr('damaged_items_tag', 'damaged')}
                                   </span>
                                 ) : null}
+                                <SaleCancelledTag ret={ret} tr={tr} />
                                 <ReturnLegacyLockTag ret={ret} onConvert={onConvertLegacy} />
                               </td>
                               <td className="whitespace-nowrap text-gray-500">{fmtTime(ret.created_at)}</td>
@@ -508,6 +520,7 @@ export default function ReturnsListSurface({
                                   {ret.damaged_item_count} {tr('damaged_items_tag', 'damaged')}
                                 </span>
                               ) : null}
+                              <SaleCancelledTag ret={ret} tr={tr} />
                               <ReturnLegacyLockTag ret={ret} onConvert={onConvertLegacy} />
                             {renderAmount(ret)}
                           </div>

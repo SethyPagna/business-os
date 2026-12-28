@@ -126,7 +126,8 @@ function memoryR2() {
   return {
     store,
     head: async (key) => head(key),
-    get: async (key) => { const h = head(key); if (!h) return null; const bytes = store.get(key); return { ...h, body: new Blob([bytes]).stream(), arrayBuffer: async () => bytes.buffer, text: async () => Buffer.from(bytes).toString('utf8'), json: async () => JSON.parse(Buffer.from(bytes).toString('utf8')), writeHttpMetadata() {} } },
+    // A byte range is answered with that range: a long file is read in parts, and a store that ignores the range hands out its first lines again.
+    get: async (key, options) => { const h = head(key); if (!h) return null; const { offset, length, suffix } = options?.range ?? {}; const from = suffix === undefined ? offset ?? 0 : Math.max(0, h.size - suffix); const bytes = store.get(key).slice(from, length === undefined ? undefined : from + length); return { ...h, ...(options?.range ? { range: { offset: from, length: bytes.length } } : {}), body: new Blob([bytes]).stream(), arrayBuffer: async () => bytes.buffer, text: async () => Buffer.from(bytes).toString('utf8'), json: async () => JSON.parse(Buffer.from(bytes).toString('utf8')), writeHttpMetadata() {} } },
     put: async (key, value) => { store.set(key, new Uint8Array(await new Response(value).arrayBuffer())); return head(key) },
     delete: async (keys) => { for (const key of [].concat(keys)) store.delete(key) },
     list: async ({ prefix = '' } = {}) => ({ objects: [...store.keys()].filter((k) => k.startsWith(prefix)).map(head), truncated: false, delimitedPrefixes: [] }),

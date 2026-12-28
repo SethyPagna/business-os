@@ -39,14 +39,14 @@ function priceCsv(value: unknown): string {
 // formatHistoryReference's contract intends.
 const MOVEMENT_EXPORT_REFERENCE_WORDS = { sale: 'Sale', return: 'Return' }
 
-function buildMovementRows(groups: AnyRecord[]): AnyRecord[] {
+function buildMovementRows(groups: AnyRecord[], showCost: boolean): AnyRecord[] {
   return groups.map((group) => ({
     Date: group.latest_at || '',
     Activity: group.movementLabel || '',
     Products: group.productSummary || '',
     Records: group.items?.length || 0,
     Qty: group.totalQuantity || 0,
-    Total_Cost_USD: priceCsv(group.totalCostUsd || 0),
+    ...(showCost ? { Total_Cost_USD: priceCsv(group.totalCostUsd || 0) } : {}),
     Branch: group.branchSummary || '',
     // The record the group belongs to -- "Sale 20260901-193100" -- a Revert's
     // "#<id>" of the row it reverts, and the raw reference_id only for the
@@ -62,6 +62,6 @@ function buildMovementRows(groups: AnyRecord[]): AnyRecord[] {
 // feed the shared options dialog (column chooser + CSV/Excel/PDF) rather than
 // downloading a fixed file, which is why there is no download function beside
 // it -- there is exactly one row shape for the movements export.
-export function collectInventoryMovementRows(groups: AnyRecord[]): AnyRecord[] {
-  return buildMovementRows(groups)
+export function collectInventoryMovementRows(groups: AnyRecord[], showCost = true): AnyRecord[] {
+  return buildMovementRows(groups, showCost)
 }

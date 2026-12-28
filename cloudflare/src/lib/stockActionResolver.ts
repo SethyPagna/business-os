@@ -25,15 +25,18 @@
 //   RECONCILE -- the shop/warehouse numbers are the TOTAL count as of the
 //              date, and the system computes the delta against current
 //              stock: import > current => add the difference; import <
-//              current => sale the difference. The `action` column, when
-//              present, must AGREE with the computed direction, otherwise
-//              the row is flagged for review (a same-day add-then-sale can
-//              net to a count that hides one of the two -- the action
-//              column is how a human says which really happened).
+//              current => lower the stock by the difference. Count, Set and
+//              Remove never make a sale (owner, 27 Dec 2026): only a row on
+//              which a person wrote "sale" is one (howAFallIsWritten). The
+//              `action` column, when present, must AGREE with the computed
+//              direction, otherwise the row is flagged for review (a same-day
+//              add-then-sale can net to a count that hides one of the two --
+//              the action column is how a human says which really happened).
 //
 // Sale grouping, the user's own rule:
 //   action = 'sale'    -> ONE aggregated daily sale: every 'sale' row on
-//                         the same date is one receipt for all its products.
+//                         the same date is written together or not at all, on
+//                         receipts of at most 8 lines (applyUnifiedStockSale).
 //   action = 'sale1'/'sale2'/... -> a SPECIFIC POS sale that day: all rows
 //                         sharing 'saleN' + date are one receipt, so several
 //                         real sales in a day stay separate.
@@ -62,8 +65,11 @@ export type StockActionMode = 'direct' | 'reconcile'
 /** What one branch's stock should do for this row. */
 export interface BranchStockAction {
   branchId: number
-  direction: 'add' | 'sale' | 'none'
+  /** lower: a stock correction downward, as "Set exact count" writes it; no receipt and no revenue. */
+  direction: 'add' | 'sale' | 'lower' | 'none'
   quantity: number
+  /** The count itself, when this is the sheet's only count of the product here: what sold since is then not taken off again. */
+  target?: number
 }
 
 export interface StockActionPlan {
@@ -71,11 +77,13 @@ export interface StockActionPlan {
   /**
    * create -- new product, seed its initial stock (an add that also
    *           inserts the product row).
-   * add    -- receive stock into one or more branches (a batch/receipt).
+   * add    -- receive stock into one or more branches (a batch/receipt);
+   *           a counted row may lower another branch in the same step.
    * sale   -- deduct stock as a recorded sale.
+   * lower  -- a counted row whose branches only go down.
    * noop   -- the numbers describe no change (reconcile with zero delta).
    */
-  kind: 'create' | 'add' | 'sale' | 'noop'
+  kind: 'create' | 'add' | 'sale' | 'lower' | 'noop'
   /**
    * For a sale: the receipt this row belongs to. Rows sharing a saleGroupKey
    * are one sale. `${date}` for a plain daily 'sale'; `${date}#${n}` for
@@ -83,6 +91,12 @@ export interface StockActionPlan {
    */
   saleGroupKey: string | null
   branchActions: BranchStockAction[]
+  /** An earlier row of the same day states another count for this product and branch. */
+  contradicts?: { rowNumber: number; branchId: number }
+  /** The rows whose counts this one was measured against: when one of them is not written, this one must not be either. */
+  follows?: number[]
+  /** Branches of this row that are done: this import wrote them before, or wrote a later count there. */
+  settled?: number[]
   /**
    * Human-readable reasons this row cannot be applied unattended. A
    * non-empty list means the review screen must show the row and the whole
@@ -128,6 +142,17 @@ export function parseStockAction(raw: unknown): ParsedStockAction {
   return { kind: 'auto', saleOrdinal: null }
 }
 
+/** False for a word that is none of the sheet's actions. A sheet of changes cannot infer what it means; a counted one does not need to. */
+export function isKnownStockAction(raw: unknown): boolean {
+  const text = String(raw ?? '').trim()
+  return !text || /^auto$/i.test(text) || parseStockAction(text).kind !== 'auto'
+}
+
+/** What a count below the stock is: a sale only when the person wrote "sale" on the row, else a correction. The one place that decides it. */
+function howAFallIsWritten(parsed: ParsedStockAction): 'sale' | 'lower' {
+  return parsed.kind === 'sale' ? 'sale' : 'lower'
+}
+
 /** The receipt key for a sale row: daily, or per-POS-sale when numbered. */
 export function saleGroupKeyFor(date: string, saleOrdinal: number | null): string {
   return saleOrdinal ? `${date}#${saleOrdinal}` : date
@@ -169,6 +194,7 @@ export function resolveRowStockAction(
   const branchActions: BranchStockAction[] = []
   let sawSale = false
   let sawAdd = false
+  let sawLower = false
 
   for (const entry of row.branchValues) {
     const value = roundQty(entry.value)
@@ -194,11 +220,13 @@ export function resolveRowStockAction(
     // reconcile: value is the target total; the delta decides.
     const delta = roundQty(value - current)
     if (delta === 0) { branchActions.push({ branchId: entry.branchId, direction: 'none', quantity: 0 }); continue }
-    const direction: 'add' | 'sale' = delta > 0 ? 'add' : 'sale'
+    const direction = delta > 0 ? 'add' as const : howAFallIsWritten(parsed)
     if (direction === 'add') sawAdd = true
-    else sawSale = true
-    // Action column, when explicit, must agree with the computed direction.
-    if (parsed.kind === 'add' && direction === 'sale') {
+    else if (direction === 'sale') sawSale = true
+    else sawLower = true
+    // Action column, when explicit, must agree with the computed direction. A row
+    // that rises at one branch and falls at the other agrees with "add" in part.
+    if (parsed.kind === 'add' && direction === 'lower' && row.branchValues.every((other) => roundQty(other.value) <= roundQty(currentByBranch.get(other.branchId) ?? 0))) {
       conflicts.push(`Action says add, but the count dropped from ${current} to ${value} at branch ${entry.branchId}.`)
     }
     if (parsed.kind === 'sale' && direction === 'add') {
@@ -218,7 +246,7 @@ export function resolveRowStockAction(
   } else if (sawAdd && !sawSale) {
     kind = 'add'
   } else if (!sawAdd && !sawSale) {
-    kind = 'noop'
+    kind = sawLower ? 'lower' : 'noop'
   } else {
     // mixed add+sale in one row
     if (parsed.kind === 'sale') kind = 'sale'
@@ -300,6 +328,10 @@ export function resolveStockActions(
   currentStock: Array<{ branchId: number; productKey: string; quantity: number }>,
   mode: StockActionMode,
   identityKeyOf: (row: StockActionRow) => string,
+  // A row that will not be written (an unreadable cell, a refusal): the rows after it meet the stock as it was.
+  willBeWritten: (row: StockActionRow, plan: StockActionPlan) => boolean = () => true,
+  /** What an earlier run already wrote of this row at this branch. The stock that is there now holds it. */
+  isWritten: (row: StockActionRow, branchId: number) => boolean = () => false,
 ): StockActionResolution {
   // current stock keyed per (productKey, branchId)
   const currentByProductBranch = new Map<string, Map<number, number>>()
@@ -309,11 +341,46 @@ export function resolveStockActions(
     currentByProductBranch.set(entry.productKey, branchMap)
   }
 
-  const plans = rows.map((row) => {
+  // Counts follow each other: a row is judged against what the rows before it leave, in the order of their dates, so a
+  // product counted twice is not lowered or raised twice.
+  const counted = new Map<string, { row: StockActionRow; value: number; written: boolean; fall?: BranchStockAction }>()
+  const planOf = new Map<StockActionRow, StockActionPlan>()
+  const inOrder = mode === 'reconcile' ? rows.map((row, index) => ({ row, index })).sort((a, b) => a.row.date.localeCompare(b.row.date) || a.index - b.index).map(({ row }) => row) : rows
+  // A count that comes before one that is written already says nothing about the stock of now.
+  const lastWritten = new Map<string, number>()
+  if (mode === 'reconcile') {
+    inOrder.forEach((row, index) => { for (const entry of row.branchValues) if (isWritten(row, entry.branchId)) lastWritten.set(`${identityKeyOf(row)}|${entry.branchId}`, index) })
+  }
+  for (const [index, row] of inOrder.entries()) {
     const key = identityKeyOf(row)
     const branchMap = currentByProductBranch.get(key) ?? new Map<number, number>()
-    return resolveRowStockAction(row, branchMap, mode)
-  })
+    currentByProductBranch.set(key, branchMap)
+    const isSettled = (branchId: number) => isWritten(row, branchId) || index <= (lastWritten.get(`${key}|${branchId}`) ?? -1)
+    const open = row.branchValues.filter((entry) => !isSettled(entry.branchId))
+    const plan = resolveRowStockAction(open.length === row.branchValues.length ? row : { ...row, branchValues: open }, branchMap, mode)
+    if (open.length < row.branchValues.length) plan.settled = row.branchValues.filter((entry) => isSettled(entry.branchId)).map((entry) => entry.branchId)
+    if (plan.settled && !open.length) Object.assign(plan, { kind: 'noop', saleGroupKey: null, conflicts: [] })
+    planOf.set(row, plan)
+    if (mode !== 'reconcile') continue
+    // Two different counts of one day cannot both be true. Typed sales may follow each other.
+    const other = parseStockAction(row.action).kind === 'sale' ? undefined : row.branchValues.map((entry) => ({ entry, earlier: counted.get(`${key}|${entry.branchId}`) }))
+      .find(({ entry, earlier }) => earlier && earlier.row.date === row.date && earlier.value !== entry.value)
+    if (other) plan.contradicts = { rowNumber: other.earlier!.row.rowNumber, branchId: other.entry.branchId }
+    if (plan.contradicts || !willBeWritten(row, plan)) continue
+    const follows = new Set<number>()
+    for (const entry of row.branchValues) {
+      const at = `${key}|${entry.branchId}`
+      if (isSettled(entry.branchId)) { counted.set(at, { row, value: entry.value, written: true }); continue }
+      const fall = plan.branchActions.find((action) => action.branchId === entry.branchId && action.direction === 'lower')
+      const last = counted.get(at)
+      const earlier = last?.written ? undefined : last
+      if (earlier) { delete earlier.fall?.target; follows.add(earlier.row.rowNumber) } else if (fall) fall.target = entry.value
+      branchMap.set(entry.branchId, entry.value)
+      counted.set(at, { row, value: entry.value, written: false, fall: earlier ? undefined : fall })
+    }
+    if (follows.size) plan.follows = [...follows]
+  }
+  const plans = rows.map((row) => planOf.get(row)!)
 
   const conflictRows = detectCostBatchConflicts(
     rows.map((row) => ({

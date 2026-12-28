@@ -196,6 +196,7 @@ function loadImportRoute(state) {
     '../lib/media': media,
     '../lib/importEngine': importEngine,
     '../lib/productImagePermission': productImagePermission,
+    '../lib/importStockPlan': loadTs('lib/importStockPlan.ts'),
     '../lib/importLifecycleGate': {
       canEditImportDecisions: () => true,
       canReplaceImportCsv: () => true,

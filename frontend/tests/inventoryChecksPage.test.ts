@@ -108,7 +108,8 @@ const doubles = {
       if (delayedProducts) return new Promise(resolve => { delayedProducts = resolve })
       return { ...response(params), items: productOverride ?? (emptyPastLastPage && Number(params.page) > Math.ceil(productTotal / Number(params.pageSize)) ? [] : response(params).items), total: productOverride?.length ?? productTotal }
     },
-    readInventoryCheckTasks: async () => ({ branchId: 1, version: 'k1:1', items: [], capabilities: { issue: false, work: true, maxProducts: 300, maxOpenTasks: 30 } }),
+    readInventoryCheckTasks: async (asked: string | number) => { const ids = String(asked).split(',').map(Number); return { branchId: ids[0], ...(ids.length > 1 ? { branchIds: ids } : {}), version: 'k1:1', items: [], capabilities: { issue: false, work: true, maxProducts: 300, maxOpenTasks: 30 } } },
+    readInventoryCheckOutsideCounts: async () => ({ view: 'outside', active: [], items: [], total: 0, page: 1, pageSize: 20 }),
     readInventoryCheckSessions: async (params: Record<string, unknown>) => { sessionReads.push(params); return { items: [selected], total: 1, page: 1, pageSize: 20 } },
     readInventoryCheckSession: async () => (sessionLoads++, { item: selected, items: memberOverride ?? [observation], ...(sessionApproval ? { approval: sessionApproval } : {}) }),
     decideInventoryCheckLine: async (scope: unknown, input: Record<string, unknown>) => {
@@ -248,7 +249,7 @@ try {
   assert.ok(!/Cost|Price|Sold|Customers/.test(detailText) && modalText.includes('Selling$17.00') && !modalText.includes('913.27') && !/Cost|Margin/.test(modalText), 'an employee with the price grant sees the selling price but never the cost or the margin: ' + modalText)
   await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === 'Close', 'detail close'))
   await surface.click(surface.button('Close session'))
-  assert.ok(surface.text().includes('Close this count session?'), 'Close first shows the shared review')
+  assert.ok(surface.text().includes('Close this count?'), 'Close first shows the shared review')
   const closeReview = surface.find(node => node.tagName === 'DL', 'close review').textContent
   assert.ok(closeReview.includes('products1') && closeReview.includes('Done0') && closeReview.includes('Differs0') && closeReview.includes('Not started1'), 'the review lists total / done / issue / not started counts: ' + closeReview)
   assert.ok(surface.text().includes('19/10/2026 · Test branch'), 'the review names the session by its start date and branch, not by a stored title')
@@ -284,7 +285,7 @@ try {
   await creation.click(creation.button('Leave session'))
   await creation.click(countButton(creation))
   const reviewRows = creation.find(node => node.tagName === 'DL', 'count review').textContent
-  assert.ok(creation.text().includes('Start a count session?') && reviewRows.includes('products1') && reviewRows.includes('Test branch'), 'Count reviews the product count and branch before anything is created: ' + reviewRows)
+  assert.ok(creation.text().includes('Start a count?') && reviewRows.includes('products1') && reviewRows.includes('Test branch'), 'Count reviews the product count and branch before anything is created: ' + reviewRows)
   assert.equal(creates.length, 0, 'nothing is created until the review is confirmed')
   await creation.click(creation.button('Cancel', creation.find(node => node.tagName === 'DL', 'review').parentNode!.parentNode!))
   assert.equal(creates.length, 0, 'Cancel creates nothing')
@@ -388,7 +389,7 @@ try {
   productTotal = 41
   const cold = await mount()
   assert.equal(cold.button('inventory_check_tasks').getAttribute('aria-pressed'), 'true', 'cold Inventory URL selects Tasks through the actual shared hook')
-  assert.ok(cold.text().includes('Choose a branch first.'), 'the Tasks board with no branch chosen says so')
+  assert.ok(cold.text().includes('All Branches'), 'with two branches the board looks at both until one is chosen (A240)')
   assert.equal(window.location.hash, '#hub:inventory:tasks', 'the old anchor is republished under the new section name')
   assert.equal(window.location.search, '?retained=1', 'initial section publication preserves query state')
   await cold.click(cold.button('inventory'))

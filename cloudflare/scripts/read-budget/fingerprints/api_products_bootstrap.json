@@ -5,12 +5,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "5ade221b0a2e",
-   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
-  ],
-  [
    "3b07741ac6ea",
    "SELECT id, name, is_default, is_active FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
   ],
   [
    "603e70996cd2",

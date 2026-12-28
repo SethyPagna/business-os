@@ -41,7 +41,8 @@ export type ImageOnlyQuery = {
 }
 
 const SEARCH_KEYS = ['query', 'q', 'search'] as const
-const PLAIN_KEYS = ['page', 'pageSize', 'surface', 'sort'] as const
+// searchFallback is the metrics label a typed search may carry (lib/requestMetrics.ts); it is dropped here, never forwarded.
+const PLAIN_KEYS = ['page', 'pageSize', 'surface', 'sort', 'searchFallback'] as const
 
 export function imageOnlyGrants(mergedPermissions: Record<string, unknown> | null | undefined): ImageOnlyGrants {
   const perms = mergedPermissions || {}

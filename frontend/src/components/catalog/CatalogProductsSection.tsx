@@ -86,6 +86,7 @@ type InitialOption = ReturnType<typeof aggregateInitialOptions>[number]
 
 type PortalPreviewConfig = {
   priceDisplay?: string
+  exchangeRate?: unknown
   highlightRankLimit?: unknown
   showRecommendedBadge?: boolean
   showPromotionBadge?: boolean
@@ -853,6 +854,7 @@ export default function CatalogProductsSection(props: CatalogProductsSectionProp
                   copy={copy}
                   formatPrice={(usd, khr) => formatPortalPrice(usd, khr, previewConfig)}
                   showPrices={previewConfig.showPrices === true}
+                  exchangeRate={previewConfig.exchangeRate}
                   openProductDetail={openProductDetail}
                   promoFacet={promoFacet}
                   setPromoFacet={setPromoFacet}

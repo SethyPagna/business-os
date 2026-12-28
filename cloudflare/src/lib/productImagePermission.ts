@@ -106,6 +106,23 @@ export async function productImageFieldsChangedResolved(
   return productImageFieldsChanged(resolvedSubmitted as Record<string, unknown>, resolvedCurrent)
 }
 
+/**
+ * The pictures an edit sends, against the ones the person saw: 'own' is theirs to write, 'untouched' means they changed none,
+ * 'clash' that somebody else changed them since. Without a seen gallery (an older page) the write is as before.
+ */
+export async function productPicturesSinceSeen(
+  db: D1Compat,
+  submitted: Record<string, unknown>,
+  seen: Record<string, unknown> | null,
+  current: ProductImageState,
+): Promise<'own' | 'untouched' | 'clash'> {
+  if (!seen || !Object.prototype.hasOwnProperty.call(seen, 'image_gallery')) return 'own'
+  const before: Record<string, unknown> = { image_gallery: seen.image_gallery }
+  if (Object.prototype.hasOwnProperty.call(seen, 'image_path')) before.image_path = seen.image_path
+  if (!await productImageFieldsChangedResolved(db, submitted, before as ProductImageState)) return 'untouched'
+  return await productImageFieldsChangedResolved(db, before, current) ? 'clash' : 'own'
+}
+
 function sameOrderedPaths(left: string[], right: string[]): boolean {
   return left.length === right.length && left.every((path, index) => path === right[index])
 }

@@ -7,6 +7,7 @@
 // conflicts to their review/merge screen. These checks keep that wiring intact.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { importPlanNeedsAYes } from '../src/components/imports/importPlan.ts'
 
 let failed = 0
 function runTest(name: string, fn: () => void): void {
@@ -37,6 +38,23 @@ runTest('the tracker auto-approves auto_approve jobs once they are awaiting_revi
   assert.match(tracker, /normalizeJobStatus\(job\) !== 'awaiting_review'\) continue/, 'it must wait for analysis to finish')
   assert.match(tracker, /autoApprovedJobIdsRef\.current\.add\(jobId\)/, 'it must fire once per job')
   assert.match(tracker, /approve\(job\)/, 'it must approve through the handleApprove bridge')
+})
+
+runTest('a products file from the hub adds, as the products window says by default', () => {
+  assert.match(hub, /if \(type === 'products'\) return \{ source: 'import_hub', import_mode: 'merge' \}/)
+})
+
+runTest('a hub file waits only for a yes: products to 0, rows left out, values not used, counts that are not whole', () => {
+  assert.match(tracker, /if \(!STOCK_JOB_TYPES\.has\(String\(job\?\.type \|\| ''\)\)\) \{ approve\(job\); continue \}/, 'sales and contacts go on as before')
+  assert.match(tracker, /if \(!waits\) \{ \(autoApproveHandlerRef\.current \?\? approve\)\(job\); return \}\s*setExpanded\(true\)\s*setWaitingJobId\(jobId\)/, 'a file that waits opens its list and shows in its row why')
+  assert.match(tracker, /\.catch\(\(\) => \{ autoApprovedJobIdsRef\.current\.delete\(jobId\) \}\)/, 'a step that could not be read is no yes: it is read again at the next look')
+  const line = { productId: 1, name: 'Night Cream', branch: 'Shop', from: 12, to: 22 }
+  const plan = { lines: [line], lineCount: 1, totals: { from: 12, to: 22 }, zero: { count: 0, key: '', lines: [] }, refused: { count: 0, rows: [] }, fields: [{ field: 'category', count: 1, examples: [] }], unused: [], fraction: { count: 0, lines: [] } }
+  assert.equal(importPlanNeedsAYes(plan), false, 'stock and details that change as the file says')
+  assert.equal(importPlanNeedsAYes(null), false)
+  for (const [why, stop] of Object.entries({ zero: { zero: { count: 1, key: 'k', lines: [line] } }, refused: { refused: { count: 1, rows: [] } }, unused: { unused: [{ field: 'category', count: 1, examples: [] }] }, fraction: { fraction: { count: 1, lines: [line] } } })) {
+    assert.equal(importPlanNeedsAYes({ ...plan, ...stop }), true, why)
+  }
 })
 
 runTest('the tracker auto-approve goes through handleApprove (keeps the conflict/merge safety)', () => {
