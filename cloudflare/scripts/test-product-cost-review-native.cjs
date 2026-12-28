@@ -248,15 +248,17 @@ async function backupCases(){
   let error
   try{await backup.restoreCloudflareBackup(env,'fixture.json',undefined,'review-fixture')}catch(failure){error=failure}
   console.log('BACKUP_PROBE '+JSON.stringify({error:error?.message??null,businessChanged:JSON.stringify(tables.map(table=>[table,rows('SELECT * FROM "'+table+'" ORDER BY rowid')]))!==before}))
-  assert.match(error?.message??'',/merge cost review.*validated restore/i)
+  assert.equal(error,undefined)
+  assert.ok(one('SELECT COUNT(*) n FROM products WHERE cost_review_key IS NOT NULL').n>0,'the fixture holds a cost that still waits for a yes')
   assert.equal(JSON.stringify(tables.map(table=>[table,rows('SELECT * FROM "'+table+'" ORDER BY rowid')])),before)
-  console.log('PASS protected review snapshot refuses before DELETE and preserves complete synthetic business snapshot')
+  console.log('PASS a set with a cost that waits for a yes, and its history, comes back row by row')
   doc.tables.products.rows.forEach(row=>{row.cost_review_key=null})
   doc.tables.audit_logs.rows=doc.tables.audit_logs.rows.filter(row=>!JSON.parse(row.details||'{}').cost_review)
-  text=JSON.stringify(doc)
-  await assert.rejects(()=>backup.restoreCloudflareBackup(env,'fixture.json',undefined,'review-fixture'),/merge cost review.*validated restore/i)
-  assert.equal(JSON.stringify(tables.map(table=>[table,rows('SELECT * FROM "'+table+'" ORDER BY rowid')])),before)
-  console.log('PASS unflagged older snapshot cannot erase live review marker or its admitted history before DELETE')
+  text=JSON.stringify(withCounts(doc))
+  await backup.restoreCloudflareBackup(env,'fixture.json',undefined,'review-fixture')
+  assert.equal(one('SELECT COUNT(*) n FROM products WHERE cost_review_key IS NOT NULL').n,0)
+  assert.equal(one("SELECT COUNT(*) n FROM audit_logs WHERE action='cost_override'").n,doc.tables.audit_logs.rows.filter(row=>row.action==='cost_override').length)
+  console.log('PASS an older set from before that merge brings the time before it back')
  }finally{state.native.db.close()}
  fresh();state.native.db.close()
  state.native=require('./harness/d1compat.cjs').openDb(require('./harness/load_migrations.cjs').loadAll({through:254}))
