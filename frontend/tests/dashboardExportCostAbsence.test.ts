@@ -71,6 +71,17 @@ await test('control: a cost reader exports COGS and profit in every file', async
   assert.ok(pkg.zip!.files.find((file) => file.name === 'dashboard-sales-T.csv')!.content.every((row) => 'COGS_USD' in row && 'Profit_USD' in row))
 })
 
+await test('the losses are in every file under their own names, with broken goods from returns and what had no cost', async () => {
+  const reader = context({ cost_usd: 12, profit_usd: 28, removal_loss_usd: 5, removal_loss_broken_usd: 3, removal_loss_lost_usd: 2, removal_loss_unsorted_usd: 0, removal_loss_returned_usd: 4, removal_loss_unvalued_rows: 1, removal_loss_returned_unvalued_rows: 2, revenue_after_losses_usd: 37, profit_after_losses_usd: 23 })
+  for (const name of ['exportDashboardKpis', 'exportDashboardFull']) {
+    const rows = Object.values((await run(name, reader)).xlsx!)[0], value = (metric: string) => rows.find((row) => row.Metric === metric)?.Value
+    assert.deepEqual([value('Broken (USD)'), value('Lost (USD)'), value('Losses, stock removed (USD)'), value('Broken goods from returns, already in profit (USD)'), value('Revenue incl. losses (USD)'), value('Profit incl. losses (USD)')].map(Number), [3, 2, 5, 4, 37, 23], name)
+    assert.deepEqual([value('Losses without a recorded cost (rows)'), value('Broken goods from returns without a recorded cost (rows)')], [1, 2], name)
+  }
+  const chart = (await run('exportDashboardSalesChart', reader)).xlsx!['dashboard-sales-T.xlsx']
+  assert.deepEqual([chart[0].Losses_USD, chart[0].Broken_From_Returns_In_Profit_USD, chart[0].Profit_Incl_Losses_USD].map(Number), [5, 4, 23])
+})
+
 await test('a reader without the cost grant gets no COGS or profit row, column or chart in any export', async () => {
   for (const name of ['exportDashboardKpis', 'exportDashboardStats', 'exportDashboardFull', 'exportDashboardSalesChart']) {
     const files = (await run(name, plainReader)).xlsx!

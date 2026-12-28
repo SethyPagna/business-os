@@ -155,6 +155,9 @@ function buildDashboardKpiRows(ctx: DashboardExportContext): Row[] {
       ['Losses, stock removed (USD)', metricTotals.removal_loss_usd], ['Broken goods from returns, already in profit (USD)', metricTotals.removal_loss_returned_usd],
       ['Revenue incl. losses (USD)', metricTotals.revenue_after_losses_usd], ['Profit incl. losses (USD)', metricTotals.profit_after_losses_usd],
     ] as const).filter(([, value]) => typeof value === 'number').map(([Metric, value]) => ({ Section: 'KPI', Metric, Value: priceCsv(value), Period: ctx.rangeLabel })) : []),
+    // 0.00 beside goods nobody put a cost on would read as no loss at all.
+    ...(metricTotals.removal_loss_unvalued_rows ? [{ Section: 'KPI', Metric: 'Losses without a recorded cost (rows)', Value: metricTotals.removal_loss_unvalued_rows, Period: ctx.rangeLabel }] : []),
+    ...(metricTotals.removal_loss_returned_unvalued_rows ? [{ Section: 'KPI', Metric: 'Broken goods from returns without a recorded cost (rows)', Value: metricTotals.removal_loss_returned_unvalued_rows, Period: ctx.rangeLabel }] : []),
     ...(hasProfit ? [{ Section: 'KPI', Metric: (metricTotals as Record<string, unknown>).profit_excludes_delivery === true ? 'Est. Profit excl. delivery (USD)' : 'Est. Profit (USD)', Value: priceCsv(metricTotals.profit_usd), Period: ctx.rangeLabel }] : []),
     ...(typeof metricTotals.profit_without_not_paid_usd === 'number' ? [{ Section: 'KPI', Metric: 'Est. Profit paid only (USD)', Value: priceCsv(metricTotals.profit_without_not_paid_usd), Period: ctx.rangeLabel }] : []),
     { Section: 'KPI', Metric: 'Transactions', Value: metricTotals.tx_count || 0, Period: ctx.rangeLabel },
