@@ -78,6 +78,7 @@ function loadHistoryRoute(db, undoAppliers) {
     '../lib/undoAppliers': undoAppliers,
     '../lib/customerGenderRestoration': { CUSTOMER_GENDER_RESTORATION_KIND: 'customer.gender_restore', canRestoreCustomerGender: () => false, bumpCustomerGenderRestoration: notify, announceCustomerGenderRestoration: notify, notifyCustomerGenderRestoration: notify },
     '../lib/productDelete': { PRODUCT_REMOVE_ACTION_KIND: 'product.remove' },
+    '../lib/productMerge': { MERGE_REMOVE_STOCK_CODE: 'stock_remove_not_allowed', MERGE_REMOVE_STOCK_MESSAGE: 'Removing stock needs the Inventory right.' },
     '../lib/saleBulkStatus': { BULK_STATUS_KIND: 'sale.status.bulk', bumpBulkStatus: notify, announceBulkStatus: notify, notifyBulkStatus: notify },
     '../lib/saleBulkUpdate': { SALE_BULK_UPDATE_KINDS: new Set(['sale.fields.bulk']), bumpSaleBulkUpdate: notify, announceSaleBulkUpdate: notify, notifySaleBulkUpdate: notify },
     '../lib/saleCustomerAssignmentGuard': { isLoyaltyAssignmentError: () => false, LOYALTY_REASSIGNMENT_CODE: 'loyalty_reassignment' },
