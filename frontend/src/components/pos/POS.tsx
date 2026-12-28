@@ -3484,11 +3484,12 @@ export default function POS() {
     return true
   }
 
-  /** The same sale, saved by an earlier press with another payment, status or change than this press sent: it is not sold again, and the page and its receipt say
-   *  how it was saved, or the drawer would be wrong and nobody would know. */
+  /** The same sale, saved by an earlier press with another total, payment, status, change or delivery than this press sent: it is not sold again, and the page and
+   *  its receipt say how it was saved, or the drawer would be wrong and nobody would know. */
   const notedReceipt = (result: unknown, saved: Record<string, unknown>, sent: Record<string, unknown> | undefined): Record<string, unknown> => {
     if (!sent || (result as { duplicate?: unknown } | null)?.duplicate !== true || !savedSaleIsSent(saved, sent)) return saved
-    const otherwise = savedSalePaidOtherwise(saved, sent, { status: sale => getStatusBadgeLabel(saleStatusDisplay(sale).status, t), change: t('change'), usd: fmtUSD, khr: fmtKHR })
+    const otherwise = savedSalePaidOtherwise(saved, sent, { status: sale => getStatusBadgeLabel(saleStatusDisplay(sale).status, t), change: t('change'),
+      delivery: t('delivery'), noDelivery: t('pos_no_delivery'), storePays: t('store_pays'), usd: fmtUSD, khr: fmtKHR })
     if (!otherwise) return saved
     const note = t('pos_saved_otherwise').replace('{saved}', () => otherwise.saved).replace('{sent}', () => otherwise.sent)
     notify(note, 'warning')
