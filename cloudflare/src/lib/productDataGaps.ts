@@ -420,7 +420,7 @@ export async function replayProductConflictMark(
     throw new ProductConflictReplayError('The saved details for this action are unreadable, so it cannot be replayed.', 'undo_history_unusable')
   }
   if (mark === 'zero_cost_confirmed' && !canEditCosts) {
-    throw new ProductConflictReplayError('Confirming or reversing a $0 cost needs Edit product costs.', 'undo_refused')
+    throw new ProductConflictReplayError('Confirming or reversing a $0 cost needs View product costs and Edit product costs.', 'zero_cost_rights_required')
   }
   const target = direction === 'undo' ? !payload.set : payload.set
   const input: ProductConflictMarkInput = { product_id: productId, mark, set: target }

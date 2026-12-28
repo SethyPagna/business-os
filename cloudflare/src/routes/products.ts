@@ -1823,14 +1823,12 @@ export async function readProductSearchList(c: Context<{ Bindings: Env; Variable
     const [taggedRanked, lotsRanked] = await Promise.all([attachFoldedTaggedLots(c.env, user, include, rankedPayload, options.taggedLotsAdmitted === true), attachLotRows(c.env, user, include, rankedPayload, options.lotsAdmitted === true)])
     return lotsRanked === rankedPayload ? taggedRanked : { ...taggedRanked, items: lotsRanked.items }
   }
-  const baseVersion = await productSearchCacheVersion(c.env, query)
+  const { version: baseVersion, line: lowStock } = await productSearchCacheVersions(c.env, query)
   const version = restricted ? `${baseVersion}:ic:${options.setVersion ?? ''}` : baseVersion
   let produced = false
   const cachedPayload = await cachedJsonResponse(keyRequest, c.executionCtx, version, getPlanLimits(c.env).productListLegacyCacheSeconds, async () => {
     produced = true
-    return restricted
-      ? searchRestrictedProductsWithIndexFallback(c.env, query, { restrictIdsJson: options.restrictIdsJson, excludeIdsJson: options.excludeIdsJson, leafOnly: options.leafOnly })
-      : searchProductsWithIndexFallback(c.env, query)
+    return searchRestrictedProductsWithIndexFallback(c.env, query, { restrictIdsJson: options.restrictIdsJson, excludeIdsJson: options.excludeIdsJson, leafOnly: options.leafOnly, lowStock })
   }, cacheIdentity(c))
   // I2-1: a cache hit is refreshed to live rows + stock (see productSearchCacheVersion).
   const payload = produced ? cachedPayload

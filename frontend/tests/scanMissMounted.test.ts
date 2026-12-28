@@ -261,6 +261,8 @@ try {
     await scan(page, MISSING)
     await waitText(page, noMatch(MISSING))
     await page.click(buttonNamed(page, EN.scan_create_with_barcode)[0])
+    // The form's code is loaded on the click.
+    await page.waitFor(() => page.findAll((node) => node.getAttribute('name') === 'product-barcode' || node.getAttribute('id') === 'product-barcode').length > 0, 'the product form')
     const field = page.field('product-barcode')
     assert.equal(propsOf(field).value, MISSING, 'the form opens with the barcode prefilled')
     assert.equal(propsOf(page.field('product-name')).value, '', 'only the barcode is prefilled')

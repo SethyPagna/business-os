@@ -17,7 +17,9 @@ function Fixture() {
   const [open, setOpen] = useState(null);
   return <AppContext.Provider value={{ ...FALLBACK_APP_CONTEXT, t: (key) => key }}>
     <main>{Array.from({ length: 12 }, (_, i) => <button key={i} type="button" data-row={i} style={{ display: 'block', width: '100%', height: 60 }} onClick={() => { window.__clicks.push(i); setOpen(i) }}>row {i}</button>)}</main>
-    <Fold open={open !== null} onClose={() => setOpen(null)} title={'sheet ' + open}><div style={{ height: 320 }}>body</div></Fold>
+    <Fold open={open !== null} onClose={() => setOpen(null)} title={'sheet ' + open}><div style={{ height: 320 }}>body<br />
+      <button type="button" data-go onClick={() => { setOpen(null); window.history.pushState({}, '', '/fold-tap?gone=1') }}>go</button>
+    </div></Fold>
   </AppContext.Provider>;
 }
 createRoot(document.getElementById('root')).render(<Fixture />);
@@ -77,6 +79,17 @@ try {
   await sheet.getByRole('button', { name: /close/i }).tap()
   await sheet.waitFor({ state: 'hidden' })
   assert.deepEqual(await clicks(), [9, 1], 'closing by the X presses nothing either')
+  await page.waitForTimeout(200)
+  const marked = () => page.evaluate(() => Boolean((window.history.state as { __businessOsFold?: boolean } | null)?.__businessOsFold))
+  assert.equal(await marked(), false, "closing by the X takes the sheet's own history entry away")
+
+  // A button in the sheet that closes it and opens another page stays on that page: stepping back then would undo it.
+  await page.locator('[data-row="1"]').tap()
+  await sheet.waitFor()
+  await page.locator('[data-go]').tap()
+  await sheet.waitFor({ state: 'hidden' })
+  await page.waitForTimeout(400)
+  assert.equal(new URL(page.url()).search, '?gone=1', 'the page the button opened is still the one shown')
   assert.deepEqual(errors, [])
   console.log('PASS fold phone tap outside: the sheet closes and nothing under it is pressed')
 } finally {
