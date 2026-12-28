@@ -76,7 +76,7 @@ await runTest('T-S2: Discard puts back the loaded values and drops the private a
 
   const discarded = discardEditorDraft!(LOADED_DRAFT, STAFF, privateAi)
   privateAi = discarded.privateAi
-  const draft = { ...discarded.draft, customer_portal_business_tagline: 'New tagline' }
+  const draft: Record<string, unknown> = { ...discarded.draft, customer_portal_business_tagline: 'New tagline' }
   const edited = draftModule.markEdited(discarded.editedKeys, 'customer_portal_business_tagline')
 
   assert.deepEqual([...edited], ['customer_portal_business_tagline'], 'only the edit made after Discard counts')
