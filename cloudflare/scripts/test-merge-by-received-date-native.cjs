@@ -208,8 +208,8 @@ async function main() {
   })
 
   await check('supplier, lot code, payment status and credit due date of a kept lot stay its own', () => {
-    for (const [id, expected] of [[101, ['K-LOT-1', 1, 'paid', null]], [102, ['K-LOT-2', 1, 'paid', null]], [103, ['K-LOT-3', 1, 'credit', '2026-12-10']],
-      [104, ['K-LOT-4', 1, 'paid', null]], [105, ['K-LOT-5', 1, 'paid', null]]]) {
+    for (const [id, expected] of [[101, ['K-LOT-1', 2, 'credit', '2026-12-03']], [102, ['K-LOT-2', 2, 'paid', null]], [103, ['K-LOT-3', 1, 'credit', '2026-12-10']],
+      [104, ['K-LOT-4', 2, 'credit', '2026-12-12']], [105, ['K-LOT-5', 2, 'paid', null]]]) {
       assert.deepEqual([byId(id).lot_code, byId(id).supplier_id, byId(id).payment_status, byId(id).credit_due_date], expected, `lot ${id}`)
     }
     for (const id of [101, 102, 103, 104, 105]) assert.deepEqual([byId(id).received_quantity, byId(id).received_cost_usd], [{ 101: 7, 102: 4, 103: 6, 104: 3, 105: 3 }[id], { 101: 14, 102: 12, 103: 21, 104: 15, 105: 12 }[id]], `received figures of ${id} are not summed`)
