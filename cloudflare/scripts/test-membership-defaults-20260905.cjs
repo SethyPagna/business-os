@@ -72,6 +72,7 @@ const contactsWrite = load('routes/contacts.ts', {
   '../durable-objects/broadcastHub': { broadcast: async () => {} },
   '../lib/actorSnapshot': { actorSnapshot: () => ({}) },
 }).default
+const batchCode = load('lib/batchCode.ts')
 const imports = load('lib/importEngine.ts', {
   './phoneWriteGuard': require('./harness/phone_real_modules.cjs').phoneModule('./phoneWriteGuard'),
   './phoneAccess': require('./harness/phone_real_modules.cjs').phoneModule('./phoneAccess'),
@@ -79,7 +80,8 @@ const imports = load('lib/importEngine.ts', {
   './contactOptions': contactOptions,
   './contactDuplicates': contactDuplicates,
   './phone': phone,
-  './batchCode': load('lib/batchCode.ts'),
+  './batchCode': batchCode,
+  './importDates': load('lib/importDates.ts', { './batchCode': batchCode, './importQuantities': load('lib/importQuantities.ts') }),
   './searchMatch': load('lib/searchMatch.ts'),
 })
 async function main() {
