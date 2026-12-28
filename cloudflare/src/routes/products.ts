@@ -3401,6 +3401,11 @@ app.put('/:id', async (c) => {
   }
   delete body.__brand_scope
   delete body.__brand_from
+  // A save that merges or waits for review answers early and carries no brand rename: it says so.
+  const notCarried = () => {
+    const names = [...new Set([...renamedAlone, ...(brandRename ? ['brand' as const] : [])])]
+    return names.length ? { renamed_alone: names } : {}
+  }
   if (body.barcode !== undefined) {
     const nextBarcodeText = String(body.barcode ?? '').trim()
     if (SCIENTIFIC_NOTATION_BARCODE.test(nextBarcodeText)) {
@@ -3556,7 +3561,7 @@ app.put('/:id', async (c) => {
           // The edit renamed this row onto an existing identity and folded it in: that is a merge, announced as one.
           announceProductAlert(c, user, PRODUCT_MERGE_ALERT_HEADING, formatProductMergeAlertLines({ kept: String(duplicate.name || ''), merged: String(dupRow.name || ''), by: actorSnapshot(user) }))
           mergedAndFolded = true
-          return c.json(normalProductWriteResponse({ item, product: item, id: duplicate.id, merged_into: duplicate.id, success: true, foldResult: { quantityMoved: foldResult.quantityMoved, batchesMoved: foldResult.batchesMoved } }))
+          return c.json(normalProductWriteResponse({ item, product: item, id: duplicate.id, merged_into: duplicate.id, success: true, foldResult: { quantityMoved: foldResult.quantityMoved, batchesMoved: foldResult.batchesMoved }, ...notCarried() }))
         } finally {
           await bumpVersion(c.env, 'products')
           if (mergedAndFolded) c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'update', id: duplicate.id }))
@@ -3611,7 +3616,7 @@ app.put('/:id', async (c) => {
     if (pendingId != null) {
       // A group rename carried above is already written: queueing the rest of the edit must not hide it.
       if (renamedProductIds.length) await bumpVersion(c.env, 'products')
-      return c.json({ success: true, pending: true, pendingActionId: pendingId, ...(restoring ? { kept } : {}) }, 202)
+      return c.json({ success: true, pending: true, pendingActionId: pendingId, ...(restoring ? { kept } : {}), ...notCarried() }, 202)
     }
   }
 
