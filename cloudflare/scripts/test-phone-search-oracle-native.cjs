@@ -25,13 +25,15 @@ const subAll = (needle, replacement) => (source) => {
   if (!source.includes(needle)) throw new Error(`mutant anchor missing: ${needle}`)
   return source.split(needle).join(replacement)
 }
+// A sale and a return are found by the name and number they were made with and by the customer's present ones: a mutant closes both.
+const both = (...steps) => (source) => steps.reduce((text, step) => step(text), source)
 const MUTANTS = {
   'sales digit words read the phone': ['routes/sales.ts', sub('restricted ? restrictedWordHaystacks(word, RESTRICTED_HAYSTACK) : [flatHaystack]', '[flatHaystack]')],
   'sales digit words guarded only for a raw all-digit search': ['routes/sales.ts', sub('const restricted = !access.fullPhone && hasDigit(word)', `const restricted = !access.fullPhone && ${RAW_DIGITS}.test(raw) && hasDigit(word)`)],
-  'sales customer name closed again without the grant': ['routes/sales.ts', sub("customerNameLookupSql('s.customer_name')", "restrictedColumnSql('s.customer_name')")],
+  'sales customer name closed again without the grant': ['routes/sales.ts', both(sub("customerNameLookupSql('s.customer_name')", "restrictedColumnSql('s.customer_name')"), sub("customerNameLookupSql('c.name')", "restrictedColumnSql('c.name')"))],
   'sales customer phone not read without the grant': ['routes/sales.ts', sub("customerPhoneLookupSql('s.customer_phone')", '"\'\'"')],
-  'sales customer phone digits not read stripped': ['routes/sales.ts', sub("customerPhoneLookupSql('s.customer_phone')", '"COALESCE(s.customer_phone, \'\')"')],
-  'returns customer name closed again without the grant': ['routes/returns.ts', sub("concat(customerNameLookupSql('r.customer_name'))", 'concat("\'\'")')],
+  'sales customer phone digits not read stripped': ['routes/sales.ts', both(sub("customerPhoneLookupSql('s.customer_phone')", '"COALESCE(s.customer_phone, \'\')"'), sub("customerPhoneLookupSql('c.phone')", '"COALESCE(c.phone, \'\')"'))],
+  'returns customer name closed again without the grant': ['routes/returns.ts', sub("concat(customerNameLookupSql('r.customer_name'), presentCustomerName)", 'concat("\'\'")')],
   'delivery picker ignores the phone': ['routes/sales.ts', sub("OR lower(COALESCE(phone,'')) LIKE @pattern ESCAPE '\\\\'", 'OR 0')],
   'contacts digit run dropped (a fragment across separators is lost)': ['lib/contactSearch.ts', sub('if (forms) {', 'if (false) {')],
   'display: responses are not projected': ['lib/phoneMaskMiddleware.ts', sub('args[0] = projectPhones(args[0], actor) as typeof args[0]', 'args[0] = args[0]')],
