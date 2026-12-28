@@ -491,7 +491,7 @@ test('pieces without a cost: pieces and not rows, parts of a piece as they are, 
   }
   assert.deepEqual([[3, 1], [2.5, 1], [0.4, 1], [1, 1], [0, 0]].map(([qty, rows]) => note({ removal_loss_unvalued_qty: qty, removal_loss_unvalued_rows: rows })),
     ['3 pcs without a cost', '2.5 pcs without a cost', '0.4 pcs without a cost', '1 pc without a cost', ''])
-  const day = (qty: number) => ({ ...normalizeTotals({ ...adminTotals, removal_loss_usd: 1, removal_loss_qty: qty, removal_loss_unvalued_qty: qty, removal_loss_unvalued_rows: 1, revenue_after_losses_usd: 1, profit_after_losses_usd: 1 }) })
+  const day = (qty: number) => normalizeTotals({ ...adminTotals, removal_loss_usd: 1, removal_loss_qty: qty, removal_loss_unvalued_qty: qty, removal_loss_unvalued_rows: 1, revenue_after_losses_usd: 1, profit_after_losses_usd: 1 })!
   assert.equal(sumTotals([day(3), day(2)]).removal_loss_unvalued_qty, 5)
 })
 
