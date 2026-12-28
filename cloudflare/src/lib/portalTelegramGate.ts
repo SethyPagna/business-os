@@ -10,13 +10,15 @@ import type { Env } from '../index'
 
 export const TELEGRAM_SIGNIN_SWITCH_KEY = 'customer_portal_telegram_signin_enabled'
 
-// S-G1 (section 7): the one read the gate does. The shop's name comes with it, for the bot's question.
-const GATE_SQL = "SELECT key, value FROM settings WHERE key IN ('customer_portal_telegram_signin_enabled', 'business_name')"
+export const TELEGRAM_SIGNIN_BOT_KEY = 'customer_portal_telegram_bot_name'
+
+// S-G1 (section 7): the one read the gate does. The bot comes with it for the link, the shop's name for the bot's question.
+const GATE_SQL = "SELECT key, value FROM settings WHERE key IN ('customer_portal_telegram_signin_enabled', 'customer_portal_telegram_bot_name', 'business_name')"
 
 // everSet: the owner has used the switch at least once, on or off, so there can be members to look after.
-export type PortalTelegramGate = { enabled: boolean; everSet: boolean; shopName: string }
+export type PortalTelegramGate = { enabled: boolean; everSet: boolean; shopName: string; bot: string }
 
-const GATE_OFF: PortalTelegramGate = { enabled: false, everSet: false, shopName: '' }
+const GATE_OFF: PortalTelegramGate = { enabled: false, everSet: false, shopName: '', bot: '' }
 
 type GateDb = Pick<D1Compat, 'prepare'>
 
@@ -41,7 +43,10 @@ export async function readPortalTelegramGate(env: PortalTelegramEnv, db: GateDb,
   try {
     const rows = await db.prepare(GATE_SQL).all<{ key: string; value: unknown }>()
     const stored = new Map(rows.map((row) => [row.key, row.value]))
-    const value = { enabled: stored.get(TELEGRAM_SIGNIN_SWITCH_KEY) === 'true', everSet: stored.has(TELEGRAM_SIGNIN_SWITCH_KEY), shopName: String(stored.get('business_name') ?? '') }
+    const value = {
+      enabled: stored.get(TELEGRAM_SIGNIN_SWITCH_KEY) === 'true', everSet: stored.has(TELEGRAM_SIGNIN_SWITCH_KEY),
+      shopName: String(stored.get('business_name') ?? ''), bot: String(stored.get(TELEGRAM_SIGNIN_BOT_KEY) ?? ''),
+    }
     memo = { value, at: nowMs, graceUsed: false }
     return value
   } catch {
@@ -69,17 +74,31 @@ export function normalizeBotUsername(value: unknown): string | null {
 
 export type TelegramSigninEnv = PortalTelegramEnv & { PORTAL_TELEGRAM_BOT_USERNAME?: string }
 
-// Everything the shop must have set up before the switch means anything (section 2.9). No default for any of them: a client
-// that sets none stays dark.
+// What Connect stores of the bot (routes/portalTelegramSetup.ts): its number and the name Telegram gave. The number is in the
+// token too, so after a change of the token the old name counts for nothing until the new bot is connected.
+export function storedBot(env: PortalTelegramEnv, username: string): string {
+  return `${botIdFromToken(env.PORTAL_TELEGRAM_BOT_TOKEN)}:${username}`
+}
+
+// The bot's public name, for the link. A name in the shop's settings file goes first; no shop needs one there.
+export function telegramBotName(env: TelegramSigninEnv, stored: unknown): string | null {
+  const fromFile = normalizeBotUsername(env.PORTAL_TELEGRAM_BOT_USERNAME)
+  if (fromFile) return fromFile
+  const [id, name] = String(stored ?? '').split(':')
+  return id !== '' && id === botIdFromToken(env.PORTAL_TELEGRAM_BOT_TOKEN) ? normalizeBotUsername(name) : null
+}
+
+// The secrets the shop must have before the switch means anything (section 2.9). No default for any of them: a client that
+// sets none stays dark.
 export async function telegramSigninConfigured(env: TelegramSigninEnv): Promise<boolean> {
   if (!(await webhookSecretConfigured(env))) return false
-  if (normalizeBotUsername(env.PORTAL_TELEGRAM_BOT_USERNAME) === null) return false
   if (!isUsableSecret(env.PORTAL_ABUSE_HMAC_SECRET)) return false
   if (botIdFromToken(env.PORTAL_TELEGRAM_BOT_TOKEN) === null) return false
   if (parseWebhookCidrs(env.PORTAL_TELEGRAM_WEBHOOK_CIDRS) === null) return false
   return true
 }
 
-export async function telegramSigninAvailable(env: TelegramSigninEnv, gate: PortalTelegramGate): Promise<boolean> {
-  return gate?.enabled === true && (await telegramSigninConfigured(env))
+// On, with a connected bot and every secret: only then does a customer see the button.
+export async function telegramSigninAvailable(env: TelegramSigninEnv, gate: { enabled: boolean; bot?: unknown }): Promise<boolean> {
+  return gate?.enabled === true && telegramBotName(env, gate.bot) !== null && (await telegramSigninConfigured(env))
 }

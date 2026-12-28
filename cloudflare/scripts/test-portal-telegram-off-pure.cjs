@@ -78,10 +78,11 @@ async function main() {
   const shops = [
     ['nothing set up', { setup: {}, switchValue: null }, 0],
     ['nothing set up, the switch turned on', { setup: {}, switchValue: 'true' }, 0],
-    ['the two secrets stored, the switch never touched', { setup: { ...SETUP, PORTAL_TELEGRAM_BOT_USERNAME: undefined }, switchValue: null }, 0],
-    ['everything set up, the switch never touched', { switchValue: null }, 1],
-    ['everything set up, the switch off', { switchValue: 'false' }, 1],
-    ['everything set up, a switch value that is not exactly true', { switchValue: 'TRUE' }, 1],
+    ['the two secrets stored, nothing else', { switchValue: null, bot: null }, 1],
+    ['the two secrets stored, the switch on, no bot connected', { switchValue: 'true', bot: null }, 1],
+    ['the bot connected, the switch never touched', { switchValue: null }, 1],
+    ['the bot connected, the switch off', { switchValue: 'false' }, 1],
+    ['the bot connected, a switch value that is not exactly true', { switchValue: 'TRUE' }, 1],
   ]
   for (const [shop, options, gateReads] of shops) {
     const [old, fresh] = [await before.run(record, options), await now.run(record, options)]

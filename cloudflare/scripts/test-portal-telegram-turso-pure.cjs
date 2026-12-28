@@ -6,7 +6,7 @@
 const assert = require('node:assert/strict')
 const { createHash } = require('node:crypto')
 const { bootBackendWorld } = require('./harness/db_backend_world.cjs')
-const { browser, person, SETUP, SWITCH, SHOP_URL, STAFF_URL, WEBHOOK, TELEGRAM_IP } = require('./harness/telegram-signin-world.cjs')
+const { browser, person, SETUP, SWITCH, BOT_KEY, BOT, SHOP_URL, STAFF_URL, WEBHOOK, TELEGRAM_IP } = require('./harness/telegram-signin-world.cjs')
 
 const MEMBERS = '/api/portal-members'
 const PHONE = '+855 12 345 678'
@@ -44,7 +44,7 @@ async function play(backend) {
       return tell(`staff: ${action}`, { answer: answer.status, code: answer.json.code, status, version, signsIn, customer })
     }
 
-    await put("INSERT INTO settings(key, value) VALUES('business_name', 'Example Shop'), (?, 'true') ON CONFLICT(key) DO UPDATE SET value = excluded.value", SWITCH)
+    await put("INSERT INTO settings(key, value) VALUES('business_name', 'Example Shop'), (?, 'true'), (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", SWITCH, BOT_KEY, BOT)
     await put("INSERT INTO customers(id, name, phone, phone_normalized, membership_number) VALUES(701, 'Sokha Chan', '012345678', '012345678', 'LC-9701')")
 
     const join = async (what, who, phone = PHONE) => {

@@ -167,11 +167,11 @@ const reactProps = (node: object) => (node as Record<string, Record<string, unkn
 
 await check('the editor: connect first, then the switch; the switch saves its own key only', async () => {
   const connected = { state: 'connected', bot: 'example_test_bot', since: '2026-12-28T03:00:00.000Z', lastErrorAt: null }
-  const panel = await openPanel({ status: { state: 'not_connected', bot: 'example_test_bot' }, connect: connected })
+  const panel = await openPanel({ status: { state: 'not_connected' }, connect: connected })
   assert.match(words(panel), /The bot is not connected yet\./)
   assert.equal(reactProps(panel.box()).disabled, true, 'no customer meets a dead button')
   await panel.click(panel.button('Connect'))
-  assert.match(words(panel), /Connected since /)
+  assert.match(words(panel), /Connected to example_test_bot since .*2026/, 'the owner sees at once whether it is the right bot')
   assert.equal(reactProps(panel.box()).disabled, false)
   await panel.call(panel.box(), 'onChange', [{ target: { checked: true } }])
   assert.deepEqual(panel.saved, [{ [SWITCH]: 'true' }])

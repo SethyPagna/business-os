@@ -2631,7 +2631,7 @@
   "members_failed": "មិនបានសម្រេចទេ។ សូមពិនិត្យសមាជិក ហើយព្យាយាមម្ដងទៀត។",
   "tg_signin": "បន្តជាមួយ Telegram",
   "tg_signin_connect": "ភ្ជាប់",
-  "tg_signin_connected": "បានភ្ជាប់តាំងពី {date}",
+  "tg_signin_connected": "បានភ្ជាប់ទៅ {bot} តាំងពី {date}",
   "tg_signin_last_error": "បញ្ហាចុងក្រោយ៖ {date}",
   "tg_signin_not_connected": "បូតមិនទាន់បានភ្ជាប់ទេ។",
   "tg_signin_not_ready": "បូតមិនទាន់បានរៀបចំលើម៉ាស៊ីនមេទេ។",

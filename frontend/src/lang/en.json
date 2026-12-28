@@ -2631,7 +2631,7 @@
   "members_failed": "This did not work. Check the member and try again.",
   "tg_signin": "Continue with Telegram",
   "tg_signin_connect": "Connect",
-  "tg_signin_connected": "Connected since {date}",
+  "tg_signin_connected": "Connected to {bot} since {date}",
   "tg_signin_last_error": "Last error: {date}",
   "tg_signin_not_connected": "The bot is not connected yet.",
   "tg_signin_not_ready": "The bot is not set up on the server yet.",

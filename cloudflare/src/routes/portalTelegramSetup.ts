@@ -5,7 +5,7 @@ import { getSessionUser, type SessionUser } from '../lib/auth'
 import { bumpVersions } from '../lib/cache'
 import { getDb } from '../lib/db'
 import { isAdminControlUser } from '../lib/permissions'
-import { normalizeBotUsername, telegramSigninConfigured, type TelegramSigninEnv } from '../lib/portalTelegramGate'
+import { normalizeBotUsername, storedBot, telegramBotName, TELEGRAM_SIGNIN_BOT_KEY, telegramSigninConfigured, type TelegramSigninEnv } from '../lib/portalTelegramGate'
 import { botIdFromToken, portalNowIso } from '../lib/portalTelegramToken'
 import { isStaffHostname } from '../lib/publicHostGate'
 import type { Env } from '../index'
@@ -60,14 +60,16 @@ async function connection(c: Context) {
   const problem = await setupProblem(env)
   if (problem) return { state: problem }
   const info = await askTelegram<WebhookInfo>(env, 'getWebhookInfo')
-  const bot = normalizeBotUsername(env.PORTAL_TELEGRAM_BOT_USERNAME)
-  if (!info) return { state: 'unreachable', bot }
-  if (info.url !== webhookAddress(env)) return { state: info.url ? 'used_elsewhere' : 'not_connected', bot }
-  const stored = await getDb(env).prepare('SELECT value FROM settings WHERE key = @key').get<{ value: string }>({ key: CONNECTED_AT_KEY })
-  const since = stored?.value || null
+  if (!info) return { state: 'unreachable' }
+  if (info.url && info.url !== webhookAddress(env)) return { state: 'used_elsewhere' }
+  const stored = new Map((await getDb(env).prepare('SELECT key, value FROM settings WHERE key IN (@bot, @since)')
+    .all<{ key: string; value: string }>({ bot: TELEGRAM_SIGNIN_BOT_KEY, since: CONNECTED_AT_KEY })).map((row) => [row.key, row.value]))
+  const bot = telegramBotName(env, stored.get(TELEGRAM_SIGNIN_BOT_KEY))
+  const since = stored.get(CONNECTED_AT_KEY)
+  if (!info.url || !bot || !since) return { state: 'not_connected' }
   const failedAt = info.last_error_date ? portalNowIso(info.last_error_date * 1000) : null
   // Telegram keeps the last failure for ever; one from before the bot was connected is over.
-  return { state: 'connected', bot, since, lastErrorAt: failedAt && (!since || failedAt > since) ? failedAt : null }
+  return { state: 'connected', bot, since, lastErrorAt: failedAt && failedAt > since ? failedAt : null }
 }
 
 app.get('/', async (c) => c.json(await connection(c)))
@@ -77,18 +79,21 @@ app.post('/connect', async (c) => {
   const env = c.env as TelegramSigninEnv
   const now = await connection(c)
   if (now.state === 'not_ready' || now.state === 'staff_bot' || now.state === 'used_elsewhere') return c.json(now)
-  const me = await askTelegram<{ username?: string }>(env, 'getMe')
-  if (!me) return c.json({ ...now, state: 'unreachable' })
-  if (String(me.username).toLowerCase() !== String(now.bot).toLowerCase()) return c.json({ state: 'other_bot', bot: now.bot })
+  // Which bot the token belongs to, Telegram says; nobody types a name.
+  const bot = normalizeBotUsername((await askTelegram<{ username?: string }>(env, 'getMe'))?.username)
+  if (!bot) return c.json({ state: 'unreachable' })
+  const fromFile = normalizeBotUsername(env.PORTAL_TELEGRAM_BOT_USERNAME)
+  if (fromFile && fromFile.toLowerCase() !== bot.toLowerCase()) return c.json({ state: 'other_bot', bot: fromFile })
   const connected = await askTelegram<boolean>(env, 'setWebhook', {
     url: webhookAddress(env), secret_token: env.PORTAL_TELEGRAM_WEBHOOK_SECRET, allowed_updates: ['message', 'callback_query'], drop_pending_updates: true,
   })
-  if (!connected) return c.json({ ...now, state: 'unreachable' })
-  await getDb(env).prepare(`INSERT INTO settings (key, value, updated_at) VALUES (@key, @value, CURRENT_TIMESTAMP)
-    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`).run({ key: CONNECTED_AT_KEY, value: portalNowIso() })
+  if (!connected) return c.json({ state: 'unreachable' })
+  await getDb(env).prepare(`INSERT INTO settings (key, value, updated_at) VALUES (@bot_key, @bot, CURRENT_TIMESTAMP), (@since_key, @since, CURRENT_TIMESTAMP)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`)
+    .run({ bot_key: TELEGRAM_SIGNIN_BOT_KEY, bot: storedBot(env, bot), since_key: CONNECTED_AT_KEY, since: portalNowIso() })
   await bumpVersions(env, ['settings'])
   const user = c.get('user')
-  await audit(env, user.id, actorSnapshot(user), 'connect', 'portal_telegram', null, { bot: now.bot })
+  await audit(env, user.id, actorSnapshot(user), 'connect', 'portal_telegram', null, { bot })
   return c.json(await connection(c))
 })
 

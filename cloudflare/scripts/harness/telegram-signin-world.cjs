@@ -14,9 +14,11 @@ const SETUP = {
   PORTAL_ABUSE_HMAC_SECRET: 'NOT-A-REAL-portal-value-of-32-chars-or-more',
   PORTAL_TELEGRAM_BOT_TOKEN: '123456:TEST',
   PORTAL_TELEGRAM_WEBHOOK_SECRET: 'NOT-A-REAL-webhook-value-of-32-chars-or-more',
-  PORTAL_TELEGRAM_BOT_USERNAME: 'example_test_bot',
 }
 const SWITCH = 'customer_portal_telegram_signin_enabled'
+// What the Connect button leaves behind.
+const BOT_KEY = 'customer_portal_telegram_bot_name'
+const BOT = '123456:example_test_bot'
 
 let template = null
 let seeded = false
@@ -37,10 +39,11 @@ async function createSigninWorld(edits = {}, sourceRoot = undefined) {
   const raw = openDatabase()
 
   // `telegramApi(url, body)` plays Telegram's own side for the Worker's calls; without it every call out fails.
-  function start({ setup = SETUP, switchValue = 'true', settings = {}, telegramApi = null } = {}) {
+  function start({ setup = SETUP, switchValue = 'true', bot = BOT, settings = {}, telegramApi = null } = {}) {
     const put = raw.prepare('INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
     put.run('business_name', 'Example Shop')
     if (switchValue !== null) put.run(SWITCH, switchValue)
+    if (bot !== null) put.run(BOT_KEY, bot)
     for (const [key, value] of Object.entries(settings)) put.run(key, value)
 
     const logs = []
@@ -72,6 +75,12 @@ async function createSigninWorld(edits = {}, sourceRoot = undefined) {
       try { json = JSON.parse(text) } catch { /* not JSON */ }
       return { status: response.status, text, json, headers: [...response.headers].sort(), cookies: response.headers.getSetCookie(), header: (name) => response.headers.get(name) }
     }
+    /** One tick of the timed jobs. */
+    world.cron = async (cron) => {
+      const waits = []
+      await mod.exports.default.scheduled({ cron, scheduledTime: Date.now() }, env, { waitUntil: (p) => { waits.push(Promise.resolve(p).catch(() => {})) }, passThroughOnException() {} })
+      while (waits.length) await waits.shift()
+    }
     world.browser = () => browser(world)
     world.telegram = (update, { ip = TELEGRAM_IP, secret = SETUP.PORTAL_TELEGRAM_WEBHOOK_SECRET, host = STAFF_URL, method = 'POST', headers = {} } = {}) => world.send(`${host}${WEBHOOK}`, {
       method, body: method === 'GET' ? undefined : update,
@@ -101,7 +110,7 @@ async function createSigninWorld(edits = {}, sourceRoot = undefined) {
   }
 
   // A new shop's first request writes its organization, branches and first administrator; done once, so later runs count only their own rows.
-  if (!seeded) { await start({ switchValue: null }).send(`${SHOP_URL}/api/portal/config`); seeded = true }
+  if (!seeded) { await start({ switchValue: null, bot: null }).send(`${SHOP_URL}/api/portal/config`); seeded = true }
 
   /** Everything `fn` does is taken back afterwards; every run is a fresh Worker with empty memory. */
   return {
@@ -197,4 +206,4 @@ function person(id, { first_name = 'Test', last_name, language_code = 'en' } = {
   }
 }
 
-module.exports = { createSigninWorld, browser, person, SETUP, SWITCH, SHOP_URL, STAFF_URL, WEBHOOK, TELEGRAM_IP }
+module.exports = { createSigninWorld, browser, person, SETUP, SWITCH, BOT_KEY, BOT, SHOP_URL, STAFF_URL, WEBHOOK, TELEGRAM_IP }

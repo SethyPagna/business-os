@@ -15,7 +15,7 @@ import {
   setPortalCookie,
   type PortalAccount,
 } from '../lib/portalSession'
-import { normalizeBotUsername, readPortalTelegramGate, telegramSigninConfigured, telegramSigninPaused, type PortalTelegramGate, type TelegramSigninEnv } from '../lib/portalTelegramGate'
+import { readPortalTelegramGate, telegramBotName, telegramSigninConfigured, telegramSigninPaused, type PortalTelegramGate, type TelegramSigninEnv } from '../lib/portalTelegramGate'
 import { joinFromContact, recordPendingStart } from '../lib/portalTelegramJoin'
 import { confirmKnownMember, phnomPenhHm, startForKnownMember, type ConfirmButton } from '../lib/portalTelegramSignIn'
 import { portalTelegramButtonText, portalTelegramReplyText, replyLanguage, type PortalTelegramLang, type PortalTelegramTextParams } from '../lib/portalTelegramText'
@@ -54,10 +54,11 @@ const AUTHENTIC = 'portalTelegramAuthentic'
 
 const signinEnv = (c: Context) => c.env as TelegramSigninEnv
 
-async function openGate(env: TelegramSigninEnv): Promise<PortalTelegramGate | null> {
+async function openGate(env: TelegramSigninEnv): Promise<(PortalTelegramGate & { bot: string }) | null> {
   if (!(await telegramSigninConfigured(env))) return null
   const gate = await readPortalTelegramGate(env, getDb(env))
-  return gate.enabled ? gate : null
+  const bot = telegramBotName(env, gate.bot)
+  return gate.enabled && bot ? { ...gate, bot } : null
 }
 
 // Start and poll have a limit of their own, per network and shop, counted at the edge with the sign-in limiter of wrangler.toml.
@@ -82,7 +83,8 @@ function randomCode(): number {
 
 app.post('/auth/telegram/start', async (c, next) => {
   const env = signinEnv(c)
-  if (!(await openGate(env))) return next()
+  const gate = await openGate(env)
+  if (!gate) return next()
   const refused = (await tooManyFrom(c)) ?? (await admitRequestBody(c, SMALL_BODY_BYTES))
   if (refused) return refused
   if (telegramSigninPaused(env)) {
@@ -102,7 +104,7 @@ app.post('/auth/telegram/start', async (c, next) => {
   })
   return c.json({
     token,
-    link: `https://t.me/${normalizeBotUsername(env.PORTAL_TELEGRAM_BOT_USERNAME)}?start=${token}`,
+    link: `https://t.me/${gate.bot}?start=${token}`,
     code,
     expiresInSeconds: limits.portalTelegramTokenTtlSeconds,
     retryAfterMs: pollScheduleMs(limits)[0],

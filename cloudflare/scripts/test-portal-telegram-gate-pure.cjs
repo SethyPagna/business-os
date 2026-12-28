@@ -37,23 +37,22 @@ const GOOD_ENV = () => ({
   PORTAL_ABUSE_HMAC_SECRET: 'NOT-A-REAL-portal-value-of-32-chars-or-more',
   PORTAL_TELEGRAM_BOT_TOKEN: '123456:TEST',
   PORTAL_TELEGRAM_WEBHOOK_SECRET: 'NOT-A-REAL-webhook-value-of-32-chars-or-more',
-  PORTAL_TELEGRAM_BOT_USERNAME: 'example_test_bot',
 })
-const ON = { enabled: true }
+const BOT = '123456:example_test_bot'
+const ON = { enabled: true, bot: BOT }
 
 let passed = 0
 const tests = []
 function check(name, fn) { tests.push({ name, fn }) }
 
 // ---------------------------------------------------------------- T-C1
-check('T-C1 available when all six conditions hold, with or without a leading @ and with the default address list', async () => {
+check('T-C1 available when all six conditions hold, with the default address list or a list of its own', async () => {
   assert.equal(await gateLib.telegramSigninAvailable(GOOD_ENV(), ON), true)
-  assert.equal(await gateLib.telegramSigninAvailable({ ...GOOD_ENV(), PORTAL_TELEGRAM_BOT_USERNAME: '@example_test_bot' }, ON), true)
   assert.equal(await gateLib.telegramSigninAvailable({ ...GOOD_ENV(), PORTAL_TELEGRAM_WEBHOOK_CIDRS: '149.154.160.0/20' }, ON), true)
 })
 
 check('T-C1 the switch off: false, and a fully set up shop is still reported as set up', async () => {
-  assert.equal(await gateLib.telegramSigninAvailable(GOOD_ENV(), { enabled: false }), false)
+  assert.equal(await gateLib.telegramSigninAvailable(GOOD_ENV(), { ...ON, enabled: false }), false)
   assert.equal(await gateLib.telegramSigninConfigured(GOOD_ENV()), true)
 })
 
@@ -70,10 +69,18 @@ check('T-C1 the webhook secret missing, short, or equal to the bot token: false'
   assert.equal(await gateLib.telegramSigninAvailable({ ...GOOD_ENV(), PORTAL_TELEGRAM_WEBHOOK_SECRET: same, TELEGRAM_BOT_TOKEN: same }, ON), false)
 })
 
-check('T-C1 the bot username missing or malformed: false (no default username)', async () => {
-  for (const value of [undefined, '', '@', 'abcd', '1abcde', 'bad-name_bot', '@@example_test_bot', 'x'.repeat(33)]) {
-    assert.equal(await gateLib.telegramSigninAvailable({ ...GOOD_ENV(), PORTAL_TELEGRAM_BOT_USERNAME: value }, ON), false, String(value))
+check('T-C1 no bot connected, a name Telegram never gives, or the bot of another token: false (no default bot)', async () => {
+  for (const bot of [undefined, null, '', ':', 'example_test_bot', ':example_test_bot', 'null:example_test_bot', '654321:example_test_bot', '123456', '123456:', '123456:abcd', '123456:1abcde', '123456:bad-name_bot', `123456:${'x'.repeat(33)}`]) {
+    assert.equal(await gateLib.telegramSigninAvailable(GOOD_ENV(), { enabled: true, bot }), false, String(bot))
+    assert.equal(gateLib.telegramBotName({}, bot), null, `${bot}, without a token`)
   }
+  assert.equal(gateLib.telegramBotName(GOOD_ENV(), BOT), 'example_test_bot')
+  assert.equal(gateLib.telegramBotName(GOOD_ENV(), gateLib.storedBot(GOOD_ENV(), 'Another_Bot')), 'Another_Bot', 'what Connect stores is what is read')
+})
+
+check('T-C1 a name in the settings file goes first, with or without a leading @; one that is no name counts for nothing', async () => {
+  for (const value of ['file_name_bot', '@file_name_bot']) assert.equal(gateLib.telegramBotName({ ...GOOD_ENV(), PORTAL_TELEGRAM_BOT_USERNAME: value }, BOT), 'file_name_bot')
+  for (const value of ['', '@', 'abcd', '@@file_name_bot']) assert.equal(gateLib.telegramBotName({ ...GOOD_ENV(), PORTAL_TELEGRAM_BOT_USERNAME: value }, BOT), 'example_test_bot', value)
 })
 
 check('T-C1 the abuse secret missing or under 32 characters: false (review 2.2)', async () => {
@@ -134,19 +141,19 @@ function fakeDb(plan) {
 const PERIOD = getPlanLimits({}).portalTelegramGateMemoSeconds * 1000
 const T0 = Date.UTC(2026, 10, 24, 8, 0, 0)
 const SHOP = 'Example Shop'
-const rows = (value) => [{ key: 'business_name', value: SHOP }, { key: gateLib.TELEGRAM_SIGNIN_SWITCH_KEY, value }]
+const rows = (value) => [{ key: 'business_name', value: SHOP }, { key: gateLib.TELEGRAM_SIGNIN_BOT_KEY, value: BOT }, { key: gateLib.TELEGRAM_SIGNIN_SWITCH_KEY, value }]
 const rowOn = () => rows('true')
-const IS_ON = { enabled: true, everSet: true, shopName: SHOP }
+const IS_ON = { enabled: true, everSet: true, shopName: SHOP, bot: BOT }
 
 check('T-C2 the switch is on only for the text true; no row is off', async () => {
   for (const [value, enabled] of [['true', true], ['TRUE', false], ['True', false], [' true ', false], ['false', false], ['1', false], ['yes', false], ['', false], [null, false], [true, false]]) {
     gateLib.resetPortalTelegramGateMemo()
-    assert.deepEqual(await gateLib.readPortalTelegramGate({}, fakeDb(() => rows(value)), T0), { enabled, everSet: true, shopName: SHOP }, String(value))
+    assert.deepEqual(await gateLib.readPortalTelegramGate({}, fakeDb(() => rows(value)), T0), { enabled, everSet: true, shopName: SHOP, bot: BOT }, String(value))
   }
   gateLib.resetPortalTelegramGateMemo()
-  assert.deepEqual(await gateLib.readPortalTelegramGate({}, fakeDb(() => []), T0), { enabled: false, everSet: false, shopName: '' })
+  assert.deepEqual(await gateLib.readPortalTelegramGate({}, fakeDb(() => []), T0), { enabled: false, everSet: false, shopName: '', bot: '' })
   gateLib.resetPortalTelegramGateMemo()
-  assert.deepEqual(await gateLib.readPortalTelegramGate({}, fakeDb(() => [{ key: 'business_name', value: 'true' }]), T0), { enabled: false, everSet: false, shopName: 'true' }, 'a shop called "true" does not switch it on')
+  assert.deepEqual(await gateLib.readPortalTelegramGate({}, fakeDb(() => [{ key: 'business_name', value: 'true' }]), T0), { enabled: false, everSet: false, shopName: 'true', bot: '' },'a shop called "true" does not switch it on')
 })
 
 check('T-C2 the memo: one S-G1 per period, a second one after it; it reads the switch and the shop name', async () => {
@@ -159,7 +166,7 @@ check('T-C2 the memo: one S-G1 per period, a second one after it; it reads the s
   assert.equal(db.calls, 1)
   await gateLib.readPortalTelegramGate({}, db, T0 + PERIOD)
   assert.equal(db.calls, 2)
-  assert.equal(db.sql[0], `SELECT key, value FROM settings WHERE key IN ('${gateLib.TELEGRAM_SIGNIN_SWITCH_KEY}', 'business_name')`)
+  assert.equal(db.sql[0], `SELECT key, value FROM settings WHERE key IN ('${gateLib.TELEGRAM_SIGNIN_SWITCH_KEY}', '${gateLib.TELEGRAM_SIGNIN_BOT_KEY}', 'business_name')`)
 })
 
 check('A3 concurrent requests with an empty memo each run their own S-G1 (no read is shared while in flight)', async () => {

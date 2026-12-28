@@ -29,7 +29,7 @@ import { paginateProductFamilies } from '../lib/familyPagination'
 import { PORTAL_CONSENT_VERSION, signupPortalAccount, signinPortalAccount, renewPortalConsent, loadPortalMemberView } from '../lib/portalAccounts'
 import { createPortalSessionReplacingPresented, setPortalCookie, clearPortalCookie, revokePortalSession, getPortalAccountState, portalActorLabel } from '../lib/portalSession'
 import { getPortalLockoutState, recordPortalFailure, clearPortalLockout } from '../lib/portalAuthLockout'
-import { telegramSigninConfigured } from '../lib/portalTelegramGate'
+import { telegramSigninAvailable } from '../lib/portalTelegramGate'
 import { canonicalizePhone } from '../lib/phone'
 import type { Env } from '../index'
 import { actorSnapshot } from '../lib/actorSnapshot'
@@ -1722,7 +1722,8 @@ type PublicPortalConfig = ReturnType<typeof buildPublicPortalConfig> & { telegra
 
 // The website shows "Continue with Telegram" only when this is sent. Without it the answer is the one every shop always got.
 async function withTelegramSignin(env: Env, settings: SettingsMap, publicConfig: PublicPortalConfig): Promise<PublicPortalConfig> {
-  if (settings.customer_portal_telegram_signin_enabled === 'true' && (await telegramSigninConfigured(env))) publicConfig.telegramSignin = true
+  const gate = { enabled: settings.customer_portal_telegram_signin_enabled === 'true', bot: settings.customer_portal_telegram_bot_name }
+  if (await telegramSigninAvailable(env, gate)) publicConfig.telegramSignin = true
   return publicConfig
 }
 
