@@ -409,6 +409,8 @@ type PosOrder = Record<string, unknown> & {
   checkoutReviewRate?: number
   /** The receipt an earlier press of this order saved before the order was changed. */
   earlierReceipt?: string
+  /** The name of a customer who was taken off this order because they are no longer in Customers. */
+  goneCustomer?: string
   customPayment?: boolean
   customer: CustomerRecord & {
     _baseCustomer?: CustomerRecord
@@ -2020,7 +2022,7 @@ export default function POS() {
           const order = ordersRef.current.find((entry) => entry.id === resolvedActiveId)
           if (order && customerIsGone(answer, selected.id) && withoutGoneCustomer(order, selected.id)) {
             setOrders((previous) => previous.map((entry) => (entry.id === order.id && withoutGoneCustomer(entry, selected.id)) || entry))
-            notify(t('pos_customer_gone').replace('{name}', String(order.customer.name || '')), 'error')
+            sayCustomerGone(order.customer.name)
           }
         }
         const openSearch = posCustomerSearchRequest(customerSearchRef.current, customerPickerOpenRef.current)
@@ -2048,6 +2050,8 @@ export default function POS() {
     setCustomerSuggestions(authoritativePosCustomerSuggestions(customers, customerResultsQuery, active?.customerSearch || ''))
   }, [active?.customerSearch, customerResultsQuery, customers])
 
+  // Said until another customer is chosen or typed.
+  const customerGoneHere = Boolean(active.goneCustomer && active.customer.id == null && !active.customerSearch)
   const customerAsideRef = useRef<SetAsideCustomer | null>(null)
   const changeCustomerSearch = (value: string): void => {
     // Invalidate before the debounce starts the next request. Otherwise the
@@ -2891,7 +2895,7 @@ export default function POS() {
     }
     // Said only when the line went in and it really adds nothing.
     if (addsNothingForWantOfDollars(product, priceValues.applied_price_usd)) notify(t('pos_no_usd_price'), 'warning')
-    patchActive({ cart: newCart, money_precision_version: version, earlierReceipt: active.cart.length > 0 ? active.earlierReceipt : undefined, saleRequestId: (active.cart.length > 0 && active.saleRequestId) || newSaleRequestId() })
+    patchActive({ cart: newCart, money_precision_version: version, ...(active.cart.length > 0 ? {} : { earlierReceipt: undefined, goneCustomer: undefined }), saleRequestId: (active.cart.length > 0 && active.saleRequestId) || newSaleRequestId() })
     // Clear + refocus the search only on desktop -- both exist for the
     // barcode-scanner workflow (scan -> item added -> search cleared ->
     // ready for the next scan without touching the keyboard). On mobile
@@ -3541,7 +3545,7 @@ export default function POS() {
         if (isActorReadScopeCurrent(checkoutScope)) {
           if ((error as { code?: string })?.code === 'sale_pricing_quote_conflict') setOrders(previous => previous.map(order => order.id === resolvedActiveId && order.checkoutRequestId === pendingId ? { ...order, checkoutReviewRequestId: pendingId, checkoutReviewRate: Number((error as { params?: { exchange_rate?: unknown } }).params?.exchange_rate) || undefined } : order))
           const releaseKind = saleRefusalReleaseKind(error)
-          if (releaseKind !== 'none') { if (await releaseCashShiftRefusal(pendingId, checkoutScope, finishRecorded, releaseKind === 'shift')) return }
+          if (releaseKind !== 'none') { if (await releaseCashShiftRefusal(pendingId, checkoutScope, finishRecorded, releaseKind)) return }
           notify(saleSubmitRefusalText(error, t) ?? (getErrorMessage(error) === 'money_checkout_recovery_required' ? t('money_checkout_recovery_required') : getErrorMessage(error, t('error'))), 'error')
         }
       } finally { checkoutInFlightRef.current = false; setLoading(false) }
@@ -3762,7 +3766,7 @@ export default function POS() {
     } catch (e) {
       if (!isActorReadScopeCurrent(checkoutScope)) return
       const releaseKind = submittedRequestId ? saleRefusalReleaseKind(e) : 'none'
-      if (submittedRequestId && releaseKind !== 'none') { if (await releaseCashShiftRefusal(submittedRequestId, checkoutScope, finishRecorded, releaseKind === 'shift')) return }
+      if (submittedRequestId && releaseKind !== 'none') { if (await releaseCashShiftRefusal(submittedRequestId, checkoutScope, finishRecorded, releaseKind)) return }
       if (submittedRequestId && (e as { code?: string })?.code === 'sale_pricing_quote_conflict') setOrders(previous => previous.map(order => order.id === resolvedActiveId && order.checkoutRequestId === submittedRequestId ? { ...order, checkoutReviewRequestId: submittedRequestId!, checkoutReviewRate: Number((e as { params?: { exchange_rate?: unknown } }).params?.exchange_rate) || undefined } : order))
       // Y2: a timeout is NOT a confirmed failure -- the request keeps
       // running server-side and may commit. Say so, and say that retrying
@@ -3782,9 +3786,16 @@ export default function POS() {
     }
   }
 
+  /** The customer box opens, where the line about the customer stays until another one is chosen. */
+  const sayCustomerGone = (name: unknown): void => {
+    setShowCustomer(true)
+    if (cartViewMode === 'products') setPersistedCartViewMode('all')
+    notify(t('pos_customer_gone').replace('{name}', () => String(name || '')), 'error')
+  }
+
   // R40: the Worker refused cash for want of an open shift BEFORE writing anything (and after its duplicate lookup, so this request never committed): the
   // frozen checkout is released so the cart stays editable and the tender can change, and the shift gate re-reads the till's shift (opening prompt or closed state).
-  const releaseCashShiftRefusal = async (requestId: string, scope: ReturnType<typeof captureActorReadScope>, finishRecorded: (result: unknown) => void, rereadShift = true): Promise<boolean> => {
+  const releaseCashShiftRefusal = async (requestId: string, scope: ReturnType<typeof captureActorReadScope>, finishRecorded: (result: unknown) => void, releaseKind: ReturnType<typeof saleRefusalReleaseKind>): Promise<boolean> => {
     const orderId = resolvedActiveId
     const transport = await getSaleWriteTransport().catch(() => null)
     const outcome = transport ? await cashShiftRefusalOutcome((id) => transport.recoverSaleCreateReceipt(id), requestId) : { kind: 'keep' as const }
@@ -3793,9 +3804,16 @@ export default function POS() {
     if (outcome.kind !== 'release') return false
     const orderKey = String(orderId || 'pos-order')
     if (checkoutRequestIdsRef.current.get(orderKey) === requestId) checkoutRequestIdsRef.current.delete(orderKey)
-    setOrders(previous => previous.map(order => order.id === orderId && order.checkoutRequestId === requestId ? { ...order, checkoutRequestId: '', checkoutPayload: undefined, checkoutReviewRequestId: undefined } : order))
-    if (rereadShift) window.dispatchEvent(new Event(SHIFT_STATE_CHANGED_EVENT))
-    return false
+    const goneCustomer = releaseKind === 'customer' ? ordersRef.current.find(order => order.id === orderId)?.customer : null
+    setOrders(previous => previous.map(order => {
+      if (order.id !== orderId || order.checkoutRequestId !== requestId) return order
+      const freed = { ...order, checkoutRequestId: '', checkoutPayload: undefined, checkoutReviewRequestId: undefined }
+      return (goneCustomer && withoutGoneCustomer(freed, goneCustomer.id)) || freed
+    }))
+    if (releaseKind === 'shift') window.dispatchEvent(new Event(SHIFT_STATE_CHANGED_EVENT))
+    if (goneCustomer?.id == null) return false
+    sayCustomerGone(goneCustomer.name)
+    return true
   }
 
   const reviewCheckoutPrices = async () => {
@@ -4264,11 +4282,12 @@ export default function POS() {
                 ) : null}
                 {canAddCustomer ? <button onClick={() => { resetQuickCustomerAddressPreset(); setCustomerGenderRefused(false); setShowAddCustomer(true) }} className="ml-2 text-xs text-blue-500 hover:text-blue-700 font-medium whitespace-nowrap">{t('add_new')||'+ New'}</button> : null}
               </div>
+              {customerGoneHere ? <p role="status" className="px-3 pb-2 text-xs text-red-600 dark:text-red-400">{t('pos_customer_gone').replace('{name}', () => active.goneCustomer ?? '')}</p> : null}
               {showCustomer && (
                 <div className="px-3 pb-3 space-y-2">
                   <div className="relative">
                     <label htmlFor="pos-customer-search" className="sr-only">{t('search_customer')}</label>
-                    <input id="pos-customer-search" name="pos_customer_search" autoComplete="name" className="input text-xs py-1.5 pr-8" placeholder={t('search_customer')} value={active.customerSearch || ''}
+                    <input id="pos-customer-search" name="pos_customer_search" autoComplete="name" aria-invalid={customerGoneHere || undefined} className="input text-xs py-1.5 pr-8" placeholder={t('search_customer')} value={active.customerSearch || ''}
                       onChange={e => changeCustomerSearch(e.target.value)}
                       onFocus={() => setShowCustomerDrop(true)} />
                     {active.customerSearch && <button className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-red-500" onClick={clearCustomer}>{t('clear')||'Clear'}</button>}

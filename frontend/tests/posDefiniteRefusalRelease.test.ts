@@ -19,6 +19,7 @@ import ts from 'typescript'
 import { saleSubmitRefusalText } from '../src/api/saleSubmitErrors.ts'
 import { cashShiftRefusalOutcome, KEPT_SALE_REFUSALS, saleRefusalReleaseKind } from '../src/components/pos/cashShiftRefusalRelease.ts'
 import { newSaleRequestId, savedSaleIsSent, savedSalePaidOtherwise } from '../src/components/pos/posOrderTabs.ts'
+import { withoutGoneCustomer } from '../src/components/pos/posOrderCustomer.ts'
 import { saleStatusDisplay } from '../src/utils/saleStatusDisplay.ts'
 import { OFFLINE_OWNER_REVIEW_MESSAGE } from '../src/api/offlineQueueOwnership.ts'
 
@@ -46,8 +47,8 @@ function firstPressCatchBlock(): string {
   assert.ok(block, 'the first-press catch is in handleCheckout')
   return block
 }
-const RETRY_CODE = compile(`${extract('releaseCashShiftRefusal')}\n${extract('keepChangedOrder')}\n${extract('notedReceipt')}\n${extract('handleCheckout')}`, 'handleCheckout')
-const FIRST_PRESS_CODE = compile(`${extract('releaseCashShiftRefusal')}\nasync function firstPress(e, submittedRequestId) ${firstPressCatchBlock()}`, 'firstPress')
+const RETRY_CODE = compile(`${extract('sayCustomerGone')}\n${extract('releaseCashShiftRefusal')}\n${extract('keepChangedOrder')}\n${extract('notedReceipt')}\n${extract('handleCheckout')}`, 'handleCheckout')
+const FIRST_PRESS_CODE = compile(`${extract('sayCustomerGone')}\n${extract('releaseCashShiftRefusal')}\nasync function firstPress(e, submittedRequestId) ${firstPressCatchBlock()}`, 'firstPress')
 
 type Order = { id: string; checkoutRequestId: string; checkoutPayload?: Record<string, unknown>; checkoutReviewRequestId?: string; saleRequestId?: string; earlierReceipt?: string }
 type Refusal = Error & { status?: number; code?: string }
@@ -78,6 +79,7 @@ async function scenario(refusal: Refusal, options: { receipt?: boolean; lookupFa
     } }),
     setOrders: (update: (previous: Order[]) => Order[]) => { orders = update(orders); for (const key of Object.keys(activeOrder)) delete (activeOrder as Record<string, unknown>)[key]; Object.assign(activeOrder, orders[0]) },
     setLoading: () => {}, notify: (message: string) => notes.push(message), t: (key: string) => options.pack?.[key] ?? key,
+    withoutGoneCustomer, setShowCustomer: () => {}, cartViewMode: 'all', setPersistedCartViewMode: () => {},
     saleStatusDisplay, getStatusBadgeLabel: (status: string, t: (key: string) => string) => t(`status_${status}`).replace(/^[⏳🚚\s]+/u, ''), fmtUSD: (value: number) => `$${value.toFixed(2)}`, fmtKHR: (value: number) => `${value}r`,
     getErrorMessage: (error: Error) => error.message, saleSubmitRefusalText: () => null, localizeBranchRuleError: (value: string) => value,
     withLoaderTimeout: (fn: () => unknown) => fn(), POS_CHECKOUT_TIMEOUT_MS: 45000,
@@ -143,6 +145,36 @@ console.log('--- an earlier press landed after the order was opened again and ch
   assert.match(review, /if \(!keepChangedOrder\(orderId, proof\.response, receipt, order\.checkoutPayload\)\) closeOrder\(orderId, true\)/, 'the price review closes only the order that was saved')
   assert.equal(posSource.match(/closeOrder\([^()]*, true\)/g)?.length, 2, 'and nothing else closes an order as sold')
   console.log('PASS a changed order is not closed by the sale of an earlier press')
+}
+
+console.log('--- the customer was removed or changed before the sale was saved')
+{
+  const customer = { id: 9, name: 'Sokha', phone: '012345678', address: 'Street 1', membership_number: 'M-9' }
+  const whole = {
+    id: 'order-1', saleRequestId: 'frozen-1', checkoutRequestId: 'frozen-1', checkoutPayload: { client_request_id: 'frozen-1', customer_id: 9 },
+    cart: [{ id: 1, quantity: 2, applied_price_usd: 7.5, batch_id: 12 }], discountUsd: '1', isDelivery: true, deliveryFeeUsd: '1.5', selectedDelivery: { id: 4 }, note: 'Call first',
+    paymentDetails: [{ id: 'p', method: 'ABA Bank', usd: '10', khr: '' }], customer, customerSearch: 'Sokha', membershipDiscountUsd: '2', membershipDiscountKhr: '', membershipRedeemUnits: '4',
+  }
+  const pack = JSON.parse(readFileSync(new URL('../src/lang/en.json', import.meta.url), 'utf8')) as Record<string, string>
+  for (const press of ['the first press', 'a press again']) {
+    // The answer of POST /api/sales, word for word.
+    const run = await scenario(refusal(409, 'customer_state_conflict', 'The selected customer changed before the sale was saved. Review the customer and try again.'), { stored: JSON.stringify([whole]), pack })
+    if (press === 'the first press') await run.firstPress(run.firstPressError, 'frozen-1')
+    else await run.handleCheckout()
+    const { customer: left, customerSearch, goneCustomer, membershipDiscountUsd, membershipDiscountKhr, membershipRedeemUnits, checkoutRequestId, checkoutPayload, checkoutReviewRequestId, ...rest } = run.orders[0] as unknown as Record<string, unknown>
+    const { customer: _c, customerSearch: _s, membershipDiscountUsd: _u, membershipDiscountKhr: _k, membershipRedeemUnits: _r, checkoutRequestId: _i, checkoutPayload: _p, ...kept } = whole
+    assert.deepEqual(rest, kept, `${press}: products, prices, payment, discount, delivery and note stay, under the same number`)
+    assert.deepEqual([checkoutRequestId, checkoutPayload, checkoutReviewRequestId], ['', undefined, undefined], `${press}: the order can be changed and sold again`)
+    assert.deepEqual([(left as { id?: unknown }).id ?? null, (left as { name: unknown }).name, customerSearch, goneCustomer], [null, '', '', 'Sokha'], `${press}: the customer who is gone is off it, or the next press would be refused the same way`)
+    assert.deepEqual([membershipDiscountUsd, membershipDiscountKhr, membershipRedeemUnits], ['', '', ''], `${press}: their member discount goes with them`)
+    assert.deepEqual([run.notes, run.closed], [['Sokha is no longer in Customers: choose the customer again or sell without one.'], []], `${press}: one sentence, and the order stays open`)
+  }
+  // An unreadable receipt check: the sale may be recorded, so nothing is taken off the frozen order.
+  const unknown = await scenario(refusal(409, 'customer_state_conflict'), { stored: JSON.stringify([whole]), lookupFails: true, pack })
+  await unknown.firstPress(unknown.firstPressError, 'frozen-1')
+  assert.deepEqual(unknown.orders[0], whole)
+  assert.match(posSource, /customerGoneHere \? <p role="status"[^\n]*pos_customer_gone/, 'the line stays at the customer box after the notice is gone')
+  console.log('PASS a customer who is gone comes off the order, everything else stays, and one sentence says what to do')
 }
 
 console.log('--- the same order, paid another way the second time')
@@ -290,8 +322,8 @@ console.log('--- the keep list: each code has something that ends the wait')
   assert.equal(saleRefusalReleaseKind('delivery_contact_missing'), 'none')
   const uses = posSource.match(/saleRefusalReleaseKind\(/g) ?? []
   assert.equal(uses.length, 2, 'both refusal catches release a definitive refusal')
-  assert.ok(posSource.includes("if (submittedRequestId && releaseKind !== 'none') { if (await releaseCashShiftRefusal(submittedRequestId, checkoutScope, finishRecorded, releaseKind === 'shift')) return }"), 'both refusal catches release a definitive refusal: the first press')
-  assert.ok(posSource.includes("if (releaseKind !== 'none') { if (await releaseCashShiftRefusal(pendingId, checkoutScope, finishRecorded, releaseKind === 'shift')) return }"), 'both refusal catches release a definitive refusal: the retry')
+  assert.ok(posSource.includes("if (submittedRequestId && releaseKind !== 'none') { if (await releaseCashShiftRefusal(submittedRequestId, checkoutScope, finishRecorded, releaseKind)) return }"), 'both refusal catches release a definitive refusal: the first press')
+  assert.ok(posSource.includes("if (releaseKind !== 'none') { if (await releaseCashShiftRefusal(pendingId, checkoutScope, finishRecorded, releaseKind)) return }"), 'both refusal catches release a definitive refusal: the retry')
   console.log('PASS the keep list is exact and every kept code has its way on')
 }
 
