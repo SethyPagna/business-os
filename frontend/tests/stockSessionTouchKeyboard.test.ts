@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import ts from 'typescript'
 import { hasFinePointer } from '../src/utils/pointerFocus.ts'
 import { createHarness, propsOf, type MemoryNode, type MountedSurface } from './mountedComponentHarness.ts'
+import { chooseReason, reasonsDouble } from './stockReasonPick.ts'
 
 // Daily-use A item 2. A phone or tablet raises the on-screen keyboard whenever
 // script focuses a text field. The Stock Session float gated its OPENING focus
@@ -37,6 +38,7 @@ const realMatchMedia = memoryWindow.matchMedia
 
 const product = { id: 41, name: 'Synthetic serum', barcode: 'TEST-41', brand: 'Probe', selling_price_usd: 5, stock_quantity: 9, branch_stock: [{ branch_id: 1, branch_name: 'Synthetic branch', quantity: 9 }] }
 const doubles = {
+  ...reasonsDouble,
   'api/batchesTransport.ts': { getProductBatches: async () => ({ batches: [] }) },
   'api/methods.ts': { getProductFilters: async () => ({ brands: [] }), searchProducts: async () => ({ items: [product], total: 1 }) },
   'api/productSearchIndex.ts': { useProductSearchIndex: () => 0 },
@@ -69,7 +71,7 @@ try {
 
     const afterAdd = await mountFloat(kind, { initialProduct: product })
     await afterAdd.type(field(afterAdd, 'Set to'), '5')
-    await afterAdd.call(afterAdd.find((node) => node.tagName === 'INPUT' && propsOf(node).value === 'count', 'the Operation'), 'onChange', [{}])
+    await chooseReason(afterAdd, 'Missing')
     await afterAdd.type(afterAdd.find((node) => node.tagName === 'INPUT' && node.getAttribute('placeholder') === 'What happened?', 'the Note'), 'Counted again')
     await afterAdd.click(afterAdd.find((node) => node.tagName === 'BUTTON' && node.textContent === 'Add' && node.className.includes('btn-primary'), 'the Add button'))
     assert.ok(afterAdd.text().includes('Items 1'), `${kind}: the line was added`)

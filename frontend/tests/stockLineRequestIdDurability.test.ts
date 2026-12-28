@@ -66,7 +66,7 @@ runTest('the id reaches the Worker on both stock wires', () => {
   // /api/inventory/adjust, a plain add to /api/batches; every body carries the id.
   const base = {
     key: 'k', requestId: 'stockline_abc12345', product: { id: 7, name: 'Soap' }, productName: 'Soap', quantity: 2, freeQuantity: 0,
-    unitCost: '1', sellingPrice: '', freeGoods: false, expiryDate: '', batchChoice: 4, batchLabel: '', reason: '',
+    unitCost: '1', sellingPrice: '', freeGoods: false, expiryDate: '', batchChoice: 4, batchLabel: '', savedReason: '', reason: '',
     conditionTag: '', createdProduct: false, status: 'queued', detail: '',
   }
   const ctx = {
