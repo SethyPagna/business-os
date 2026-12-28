@@ -18,7 +18,7 @@ const TABLES = ['portal_accounts', 'portal_sessions', 'portal_member_events', 'c
 async function membersRoute() {
   const signedIn = { name: 'signed-in', setup(build) {
     build.onResolve({ filter: /lib\/auth$/ }, () => ({ path: 'auth', namespace: 'signed-in' }))
-    build.onLoad({ filter: /.*/, namespace: 'signed-in' }, () => ({ contents: "export const requireAuth = async (c, next) => { c.set('user', { id: 1, username: 'sok', name: 'Sok', permissions: { contacts: true } }); return next() }", loader: 'ts' }))
+    build.onLoad({ filter: /.*/, namespace: 'signed-in' }, () => ({ contents: "export const requireAuth = async (c, next) => { c.set('user', { id: 1, username: 'sok', name: 'Sok', permissions: '{\"contacts\":true}' }); return next() }", loader: 'ts' }))
   } }
   const out = await require('esbuild').build({
     entryPoints: [path.join(root, 'src/routes/portalMembers.ts')], bundle: true, write: false, platform: 'node', format: 'cjs', target: 'es2022',
