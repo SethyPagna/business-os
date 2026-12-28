@@ -173,7 +173,8 @@ console.log('--- the customer was removed or changed before the sale was saved')
   const unknown = await scenario(refusal(409, 'customer_state_conflict'), { stored: JSON.stringify([whole]), lookupFails: true, pack })
   await unknown.firstPress(unknown.firstPressError, 'frozen-1')
   assert.deepEqual(unknown.orders[0], whole)
-  assert.match(posSource, /customerGoneHere \? <p role="status"[^\n]*pos_customer_gone/, 'the line stays at the customer box after the notice is gone')
+  assert.match(posSource, /<div ref=\{customerSectionRef\}[\s\S]*?customerGoneHere \? <p role="status"[^\n]*pos_customer_gone[\s\S]*?id="pos-customer-search"/, 'the line stays at the customer box after the notice is gone')
+  assert.match(posSource, /useEffect\(\(\) => \{\n\s+if \(customerGoneHere\) customerSectionRef\.current\?\.scrollIntoView\(\{ block: 'nearest' \}\)\n\s+\}, \[customerGoneHere\]\)/, 'and the box is brought into view once the line is drawn: Complete is pressed with it scrolled away')
   console.log('PASS a customer who is gone comes off the order, everything else stays, and one sentence says what to do')
 }
 

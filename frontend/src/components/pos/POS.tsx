@@ -2052,6 +2052,10 @@ export default function POS() {
 
   // Said until another customer is chosen or typed.
   const customerGoneHere = Boolean(active.goneCustomer && active.customer.id == null && !active.customerSearch)
+  const customerSectionRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (customerGoneHere) customerSectionRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [customerGoneHere])
   const customerAsideRef = useRef<SetAsideCustomer | null>(null)
   const changeCustomerSearch = (value: string): void => {
     // Invalidate before the debounce starts the next request. Otherwise the
@@ -4267,7 +4271,7 @@ export default function POS() {
           >
 
             {/* Customer section (collapsible) */}
-            <div className="border-t border-gray-200 dark:border-gray-700">
+            <div ref={customerSectionRef} className="border-t border-gray-200 dark:border-gray-700">
               <div className="flex items-center justify-between px-3 py-2">
                 <button className="flex-1 text-left flex items-center gap-2 text-xs font-medium text-gray-600 dark:text-gray-400" onClick={() => setShowCustomer(v => !v)}>
                   <span>{t('pos_customer')||t('customer')||'Customer'}</span>
