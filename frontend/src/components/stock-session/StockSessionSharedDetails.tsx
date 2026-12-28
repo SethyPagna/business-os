@@ -105,7 +105,8 @@ function CompactSupplierField({ value, onChange, tr, required, disabled, invalid
         onChange={handleChange}
       />
       {required && !value.supplierName ? (
-        <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-8 flex items-center text-sm"><span className="invisible">{label}</span><RequiredMark /></span>
+        // As large as the input's own text: text-sm, and on a phone the 16 px that styles/main.css forces on every input over it.
+        <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-8 flex items-center text-sm max-md:[&&&]:!text-[length:max(16px,1em)]"><span className="invisible">{label}</span><RequiredMark /></span>
       ) : null}
     </IconField>
   )

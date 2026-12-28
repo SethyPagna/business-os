@@ -127,6 +127,8 @@ await browser.run('PASS Reason and Note in both languages: 320 px, a phone sidew
     assert.deepEqual(marked, [words.received_date, words.set_to, words.cost, words.stock_note].map((name) => `${name}*`), `raise ${at}: what is needed has the asterisk`)
     const [supplier] = await boxes('[data-stock-session-shared] [data-required-mark]'), [supplierBox] = await boxes('#stock-session-supplier')
     assert.ok(supplier.left > supplierBox.left + 60 && supplier.right < supplierBox.right && supplier.top >= supplierBox.top && supplier.bottom <= supplierBox.bottom, `raise ${at}: so has the supplier, after its name ${JSON.stringify([supplier, supplierBox])}`)
+    const [markSize, nameSize] = await browser.evaluate<string[]>("['[data-stock-session-shared] [data-required-mark]', '#stock-session-supplier'].map(selector => getComputedStyle(document.querySelector(selector)).fontSize)")
+    assert.equal(markSize, nameSize, `raise ${at}: in the size of the name, so it does not touch it`)
     assert.equal(await browser.evaluate("document.querySelectorAll('.ring-red-400').length"), 0, `raise ${at}: nothing is red before Add is pressed`)
     assert.deepEqual(await tooWide(), [], `raise ${at}: nothing is wider than its place`)
     if (lang === 'km') await browser.khmerRoom(`raise ${at}`, '[data-stock-session-entry]', 3)
