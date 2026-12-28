@@ -70,7 +70,8 @@ export function checkStockCorrection(user: PermissionUser, correction: StockCorr
     if (named && !correction.textAsSent) text = `${chosen.label}: ${note}`
   }
   if (isBlank(note)) return refuse(400, 'stock_note_required', 'Write a note. If this page has no place for it, reload it. សរសេរកំណត់ចំណាំ។ បើទំព័រនេះគ្មានកន្លែងសរសេរទេ សូមបើកទំព័រឡើងវិញ។')
-  if (stockReasonTooLong(text)) return refuse(400, 'reason_too_long', `Reason is too long (max ${STOCK_REASON_MAX_LENGTH} characters)`)
+  // The limit is for what the person writes; the label in front of it is ours.
+  if (stockReasonTooLong(note)) return refuse(400, 'reason_too_long', `Reason is too long (max ${STOCK_REASON_MAX_LENGTH} characters)`)
   if (raises) {
     if (correction.receivedDate !== 'existing' && correction.receivedDate !== 'new') {
       return refuse(400, 'stock_date_required', 'Choose the received date. If this page has no such choice, reload it. ជ្រើសរើសថ្ងៃចូល។ បើទំព័រនេះគ្មានជម្រើសនេះទេ សូមបើកទំព័រឡើងវិញ។')

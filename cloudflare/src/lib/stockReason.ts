@@ -74,10 +74,12 @@ export function reasonNamed(reasons: readonly InventoryReason[], label: unknown)
   return (words && reasons.find((item) => item.type === 'adjust' && wordsOf(item.label) === words)) || null
 }
 
-/** The saved reason a stored text starts with: "Expired" or "Expired: note". The longest label wins. */
+/** The saved reason a stored text starts with: "Expired", "Expired: note", "Expired (Set to 3)", also after what a writer puts in front of it. The longest label wins. */
 export function reasonOfText(reasons: readonly InventoryReason[], text: unknown): InventoryReason | null {
-  const words = wordsOf(text)
-  return reasons.filter((item) => item.type === 'adjust' && (words === wordsOf(item.label) || words.startsWith(`${wordsOf(item.label)}:`)))
+  // "Redo: Expired: note" and "Inventory check approved: counted 4. Expired: note".
+  const words = wordsOf(text).replace(/^(redo: )+/, '').replace(/^inventory check approved: .*?\. /, '')
+  const startsWith = (label: string) => words === label || words.startsWith(`${label}:`) || words.startsWith(`${label} (`)
+  return reasons.filter((item) => item.type === 'adjust' && startsWith(wordsOf(item.label)))
     .sort((a, b) => b.label.length - a.label.length)[0] ?? null
 }
 
@@ -85,6 +87,19 @@ export function reasonOfText(reasons: readonly InventoryReason[], text: unknown)
 export function reasonsToSave(raw: unknown, inForce: readonly InventoryReason[], mayMark: boolean): InventoryReason[] {
   return normalizeReasons(raw).map((item) => (item.type !== 'adjust' ? item
     : { type: item.type, label: item.label, counts_as: mayMark && item.counts_as !== undefined ? item.counts_as : reasonNamed(inForce, item.label)?.counts_as ?? null }))
+}
+
+export const REASON_ADMIN_ONLY = {
+  error: 'Only an administrator can change this reason. មានតែអ្នកគ្រប់គ្រងប៉ុណ្ណោះដែលអាចប្តូរមូលហេតុនេះបាន។',
+  code: 'stock_reason_admin_only',
+}
+/**
+ * Whether every reason with a mark is still there, with the same mark. Only an administrator may rename or delete one (owner, 28 Dec 2026): otherwise "Correction", renamed to
+ * the name of a loss reason that was renamed before it, would take that loss out of the figures.
+ */
+export function keepsMarkedReasons(before: readonly InventoryReason[], saved: readonly InventoryReason[]): boolean {
+  const after = savedReasons(JSON.stringify(saved))
+  return before.every((item) => !item.counts_as || reasonNamed(after, item.label)?.counts_as === item.counts_as)
 }
 
 /** For the History line: every reason whose mark is another one than before, and every marked one that is gone, so a renamed one shows both names. */

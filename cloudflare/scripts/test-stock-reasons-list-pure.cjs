@@ -21,6 +21,7 @@ const marks = (items) => Object.fromEntries(items.filter((item) => item.type ===
 const ok = (answer) => { assert.equal(answer.status, 200, JSON.stringify(answer.body)); return answer.body }
 const list = async (w, f) => ok(await w.call(f, 'GET', URL)).items
 const save = async (w, f, items) => ok(await w.call(f, 'PUT', URL, { items })).items
+const rename = (w, f, from, to, scope = 'saved_only') => w.call(f, 'POST', `${URL}/replace`, { type: 'adjust', from, to, scope })
 const lastLine = (f) => { const row = f.raw.prepare("SELECT action, details FROM audit_logs WHERE entity='inventory_reason' ORDER BY id DESC LIMIT 1").get(); return { action: row.action, ...JSON.parse(row.details) } }
 /** What a page that does not know the field sends back. */
 const olderPage = (items) => items.map(({ type, label }) => ({ type, label }))
@@ -55,15 +56,44 @@ async function main() {
     assert.deepEqual(marks(await list(boss, f)), { ...FIRST, 'Shelf 3': null })
   })
 
-  await check('anybody else may add and delete, and no mark moves by it', async () => {
+  await check('anybody else may add a reason, and rename or delete one without a mark; no mark moves by it', async () => {
     const f = staff.world()
     let now = await save(staff, f, [...(await list(staff, f)).map((item) => ({ ...item, counts_as: 'none' })), { type: 'adjust', label: 'Shelf 3', counts_as: 'none' }])
     assert.deepEqual(marks(now), { ...FIRST, 'Shelf 3': null }, 'the sent marks are not taken, the new reason has none')
     assert.deepEqual(lastLine(f), { action: 'update', count: 6 })
-    now = await save(staff, f, now.filter((item) => item.label !== 'Missing'))
-    assert.deepEqual([Object.keys(marks(now)).includes('Missing'), lastLine(f).marks], [false, 'Missing: lost -> removed'])
-    now = await save(staff, f, [...now, { type: 'adjust', label: 'Missing', counts_as: 'none' }])
-    assert.equal(marks(now).Missing, null, 'added again it waits for the administrator')
+    now = ok(await rename(staff, f, 'Shelf 3', 'Shelf 4')).items
+    assert.deepEqual([marks(now), lastLine(f).marks], [{ ...FIRST, 'Shelf 4': null }, undefined])
+    assert.deepEqual(marks(ok(await rename(staff, f, 'Shelf 4', 'missing')).items), FIRST, 'renamed to a reason that exists: that one stays as it is')
+    now = await save(staff, f, [...now, ...adjust('Shelf 5')])
+    assert.deepEqual(marks(await save(staff, f, now.filter((item) => !item.label.startsWith('Shelf')))), FIRST)
+  })
+
+  await check('only an administrator renames or deletes a reason that has a mark', async () => {
+    const f = staff.world(), before = await list(staff, f)
+    const refused = async (send) => {
+      const everything = staff.snapshot(f), answer = await send()
+      assert.deepEqual([answer.status, answer.body.code], [403, 'stock_reason_admin_only'], JSON.stringify(answer.body))
+      assert.match(answer.body.error, /^Only an administrator can change this reason\. .*[\u1780-\u17ff]/)
+      assert.deepEqual([stored(f), staff.snapshot(f)], [null, everything], 'nothing is written')
+    }
+    // Two renames that would make every later "Missing" a correction.
+    for (const scope of ['saved_only', 'linked']) for (const [from, to] of [['Missing', 'Was missing'], ['Correction', 'Missing'], ['Correction', 'Found'], ['missing', 'Correction']]) await refused(() => rename(staff, f, from, to, scope))
+    await refused(() => staff.call(f, 'PUT', URL, { items: before.filter((item) => item.label !== 'Correction') }))
+    await refused(() => staff.call(f, 'PUT', URL, { items: before.map((item) => (item.label === 'Missing' ? { ...item, label: 'Gone' } : item)) }))
+
+    const g = boss.world()
+    assert.deepEqual(marks(ok(await rename(boss, g, 'Missing', 'Was missing')).items)['Was missing'], 'lost')
+    const now = marks(ok(await rename(boss, g, 'Correction', 'Missing')).items)
+    assert.deepEqual([now['Was missing'], now.Missing, lastLine(g).marks], ['lost', 'none', 'Correction: none -> removed; Missing: new -> none'])
+    assert.deepEqual(marks(await save(boss, g, (await list(boss, g)).filter((item) => item.label !== 'Missing'))).Missing, undefined)
+    assert.equal(lastLine(g).marks, 'Missing: none -> removed')
+  })
+
+  await check('an empty or shorter list of somebody else never puts a first mark back in place of the one an administrator gave', async () => {
+    const f = staff.world()
+    have(f, [{ type: 'adjust', label: 'Missing', counts_as: 'broken' }, { type: 'adjust', label: 'Shelf 3', counts_as: null }])
+    for (const items of [[], adjust('Shelf 3')]) assert.equal((await staff.call(f, 'PUT', URL, { items })).status, 403)
+    assert.deepEqual(marks(await list(staff, f)), { Missing: 'broken', 'Shelf 3': null })
   })
 
   await check('a page that does not know the marks sends the list without them, and every mark stays, for an administrator too', async () => {
@@ -74,14 +104,14 @@ async function main() {
     }
   })
 
-  await check('a rename takes the mark along; "Old: note" is renamed too, and counted; the History line has both names', async () => {
-    const f = staff.world()
+  await check('a rename by an administrator takes the mark along; "Old: note" is renamed too, and counted; the History line has both names', async () => {
+    const f = boss.world()
     for (const [id, reason] of [[1, 'Missing: box 2'], [2, ' missing '], [3, 'Missing from delivery'], [4, 'Went missing: two']]) {
       f.raw.prepare("INSERT INTO inventory_movements(id,product_id,branch_id,movement_type,quantity,reason) VALUES(?,1,1,'remove',1,?)").run(id, reason)
     }
-    const impact = ok(await staff.call(f, 'GET', `${URL}/impact?type=adjust&from=Missing&to=Gone`))
+    const impact = ok(await boss.call(f, 'GET', `${URL}/impact?type=adjust&from=Missing&to=Gone`))
     assert.deepEqual([impact.configured, impact.target_exists, impact.linked_records], [true, false, 2])
-    const answer = ok(await staff.call(f, 'POST', `${URL}/replace`, { type: 'adjust', from: 'Missing', to: 'Gone', scope: 'linked' }))
+    const answer = ok(await rename(boss, f, 'Missing', 'Gone', 'linked'))
     const { Missing, ...rest } = FIRST
     assert.deepEqual([marks(answer.items), answer.changed], [{ ...rest, Gone: Missing }, 2])
     assert.deepEqual(f.raw.prepare('SELECT reason FROM inventory_movements ORDER BY id').all().map((row) => row.reason), ['Gone: box 2', 'Gone', 'Missing from delivery', 'Went missing: two'])
@@ -89,11 +119,11 @@ async function main() {
   })
 
   await check('renamed to a reason that exists: that one keeps its own mark', async () => {
-    const f = staff.world()
-    const answer = ok(await staff.call(f, 'POST', `${URL}/replace`, { type: 'adjust', from: 'Missing', to: 'correction', scope: 'saved_only' }))
+    const f = boss.world()
+    const answer = ok(await rename(boss, f, 'Missing', 'correction'))
     const { Missing, ...rest } = FIRST
     assert.deepEqual([Missing, marks(answer.items)], ['lost', rest])
-    const again = ok(await staff.call(f, 'POST', `${URL}/replace`, { type: 'adjust', from: 'correction', to: 'CORRECTION', scope: 'saved_only' }))
+    const again = ok(await rename(boss, f, 'correction', 'CORRECTION'))
     assert.equal(marks(again.items).CORRECTION, 'none', 'another spelling of the same reason')
   })
 
@@ -108,8 +138,18 @@ async function main() {
     // Meanwhile the administrator changes a mark: the approval keeps the one in force then, also for a request queued by an older Worker with marks in it.
     have(f, [{ type: 'adjust', label: 'Expired', counts_as: 'lost' }, { type: 'adjust', label: 'Missing', counts_as: 'lost' }])
     row.payload_json = JSON.stringify({ items: [{ type: 'adjust', label: 'Expired', counts_as: 'none' }, { type: 'adjust', label: 'Shelf 3', counts_as: 'none' }] })
-    await asking.load('lib/reviewApply.ts').applyApprovedPendingAction(f.env, row, { id: 7, name: 'Boss' }, undefined, () => {})
-    assert.deepEqual(marks(stored(f)), { Expired: 'lost', 'Shelf 3': null })
+    // The list leaves out "Missing", which has a mark: an administrator may approve that, another approver may not.
+    const approve = (reviewer) => asking.load('lib/reviewApply.ts').applyApprovedPendingAction(f.env, row, { id: 7, name: 'Boss' }, reviewer, () => {})
+    for (const other of [undefined, { ...asking.actor, permissions: JSON.stringify({ inventory: true, review: true }) }]) {
+      await assert.rejects(() => approve(other), { name: 'ReviewCodedRefusal', code: 'stock_reason_admin_only', status: 403 })
+      assert.deepEqual(marks(stored(f)), { Expired: 'lost', Missing: 'lost' })
+    }
+    await approve({ ...asking.actor, role_code: 'admin' })
+    assert.deepEqual([marks(stored(f)), lastLine(f).marks], [{ Expired: 'lost', 'Shelf 3': null }, 'Missing: lost -> removed'])
+    // Nothing marked is missing: any approver may.
+    row.payload_json = JSON.stringify({ items: adjust('Expired', 'Shelf 4') })
+    await approve(undefined)
+    assert.deepEqual(marks(stored(f)), { Expired: 'lost', 'Shelf 4': null })
   })
 
   await check('whoever may lower stock can read the list, and nothing else of Inventory opens by it', async () => {
