@@ -69,6 +69,8 @@ try {
 
     const afterAdd = await mountFloat(kind, { initialProduct: product })
     await afterAdd.type(field(afterAdd, 'Set to'), '5')
+    await afterAdd.call(afterAdd.find((node) => node.tagName === 'INPUT' && propsOf(node).value === 'count', 'the Operation'), 'onChange', [{}])
+    await afterAdd.type(afterAdd.find((node) => node.tagName === 'INPUT' && node.getAttribute('placeholder') === 'What happened?', 'the Note'), 'Counted again')
     await afterAdd.click(afterAdd.find((node) => node.tagName === 'BUTTON' && node.textContent === 'Add' && node.className.includes('btn-primary'), 'the Add button'))
     assert.ok(afterAdd.text().includes('Items 1'), `${kind}: the line was added`)
     assert.equal(focusedIn(afterAdd), wantFocus, `${kind}: after Add the search box ${wantFocus ? 'is refocused for the next product' : 'is NOT refocused, so the keyboard stays down'}`)

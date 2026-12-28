@@ -7,6 +7,7 @@ import { transferStock } from '../src/api/branchTransport.ts'
 import { createClientRequestId } from '../src/api/requestIds.ts'
 import * as helpers from '../src/components/products/helpers/productWriteHelpers.ts'
 import { runConcurrentTasks } from '../src/utils/bulkOps.ts'
+import { stockKindNoteWire } from '../src/utils/stockKindNote.ts'
 
 // Set out of stock is one request for the whole selection, repeated under the same id until the server answers. Undo / Redo
 // of a branch move must change stock once per line and direction. The callbacks below are Products.tsx's own source, run
@@ -106,7 +107,7 @@ function changeBranchPage(failingCall = 1) {
 
 const reset = () => { sent.length = 0; clearAnswers = [] }
 
-function outOfStockPage(api: typeof productApi = productApi, ids: number[] = [1, 2, 3], kept = { current: new Map<string, string>() }) {
+function outOfStockPage(api: typeof productApi = productApi, ids: number[] = [1, 2, 3], kept = { current: new Map<string, unknown>() }, answers: unknown[] = []) {
   const rows = ids.map((id) => ({ id, stock_quantity: 10, branch_stock: [{ branch_id: 1, quantity: 10 }] }))
   const seen = { notices: [] as string[], selections: [] as number[][], refreshed: 0, forgotten: 0, pinned: new Map<number, any>() }
   const press = build(handlerSource('handleBulkOutOfStock'), {
@@ -117,7 +118,9 @@ function outOfStockPage(api: typeof productApi = productApi, ids: number[] = [1,
     bulkActionBusy: false,
     productsById: new Map(rows.map((row) => [row.id, row])),
     tr: (_key: string, fallback: string) => fallback,
-    askToConfirm: async () => true,
+    // The person: the words the question already holds, else these.
+    askStockKindNote: async (question: { initial?: unknown }) => answers.length ? answers.shift() : question.initial ?? { kind: 'lost', note: 'Not on the shelf' },
+    stockKindNoteWire,
     snapshotProductsByIds: () => JSON.parse(JSON.stringify(rows)),
     setBulkActionBusy: () => {},
     pendingClearRef: kept,
@@ -149,7 +152,7 @@ try {
     await press()
     assert.deepEqual(sent.map((request) => request.url), ['https://sync.example.test/api/inventory/clear'])
     assert.deepEqual(sent[0].body.products, [1, 2, 3].map((productId) => ({ productId, shown: 10 })))
-    assert.equal(sent[0].body.reason, 'Bulk set out of stock')
+    assert.deepEqual([sent[0].body.reason, sent[0].body.removal_kind], ['Not on the shelf', 'lost'], 'the person\'s own words, none of the page')
     assert.deepEqual(seen.selections, [[]])
     assert.equal(seen.refreshed, 1, 'Undo comes from the server History')
     assert.equal(seen.pinned.get(1).stock_quantity, 0)
@@ -166,6 +169,19 @@ try {
     const ids = sent.map((request) => request.body.client_request_id)
     assert.equal(ids[1], ids[0])
     assert.notEqual(ids[2], ids[1])
+  })
+
+  await runTest('going back sends nothing; other words after a lost answer are a new request', async () => {
+    const lost = { kind: 'lost', note: 'Not on the shelf' }, broken = { kind: 'broken', note: 'All cracked' }
+    const { press } = outOfStockPage(productApi, [1], { current: new Map() }, [null, lost, broken])
+    await press()
+    assert.equal(sent.length, 0)
+    clearAnswers = [[503, { error: 'May have been recorded', code: 'stock_request_outcome_unknown' }]]
+    await press()
+    await press()
+    assert.equal(sent.length, 2)
+    assert.notEqual(sent[1].body.client_request_id, sent[0].body.client_request_id, 'one id never carries two texts')
+    assert.deepEqual([sent[1].body.reason, sent[1].body.removal_kind], ['All cracked', 'broken'])
   })
 
   await runTest('a delivery since the question is said by name and nothing is shown as empty', async () => {
@@ -206,7 +222,7 @@ try {
       if (bodies.length === failAt) throw Object.assign(new Error('lost'), { status: 503 })
       return { success: true, changed: body.products.length }
     } } as typeof productApi
-    const kept = { current: new Map<string, string>() }
+    const kept = { current: new Map<string, unknown>() }
     const first = outOfStockPage(api, ids, kept)
     await first.press()
     assert.deepEqual(bodies.map((body) => body.products.length), [100, 50])

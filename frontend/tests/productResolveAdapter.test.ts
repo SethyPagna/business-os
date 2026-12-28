@@ -97,8 +97,8 @@ function fakeApi(cluster: Cluster, extra: FakeOptions = {}) {
         ...(extra.choices ? { choicesSupported: true } : {}),
       }
     },
-    async merge(keepId: number, mergeId: number, stock: unknown, keep: unknown, costReview?: unknown) {
-      calls.push({ kind: 'merge', args: [keepId, mergeId, stock, keep, costReview] })
+    async merge(keepId: number, mergeId: number, stock: unknown, keep: unknown, costReview?: unknown, removal?: unknown) {
+      calls.push({ kind: 'merge', args: [keepId, mergeId, stock, keep, costReview, ...(removal ? [removal] : [])] })
       merges += 1
       if (extra.failMergeAt === merges) throw Object.assign(new Error('network down'), { code: 'write_outcome_unknown', outcome: 'unknown' })
       const keeper = byId.get(keepId)!
@@ -357,6 +357,18 @@ await test('stock: Carry is shown on each stocked product, Write off changes the
   const review = await adapter.review(await adapter.load(signal, writeOff), writeOff, signal)
   assert.equal(review.token.steps[0].stock, 'write_off')
   assert.ok(review.warnings!.includes('The stock of Rose Toner 100ml (#11) (2 pcs) will be written off.'))
+})
+
+await test('stock that is written off asks Broken or Lost and a note, and both go out with its own step (owner, A258)', async () => {
+  const { adapter, data, calls } = await open(CLUSTERS.three)
+  assert.equal((await adapter.review(data, EMPTY, signal)).question, undefined, 'stock that is carried over asks nothing')
+  const writeOff: Draft = { selection: { [productCellKey('stock', '51')]: { option: 'write_off' } }, columns: {} }
+  const review = await adapter.review(await adapter.load(signal, writeOff), writeOff, signal)
+  const question = review.question!
+  assert.deepEqual([question.missing(question.initial), question.missing({ kind: 'count', note: 'x' }), question.missing({ kind: 'lost', note: ' ' }), question.missing({ kind: 'lost', note: 'Not found' })], [true, true, true, false])
+  await adapter.apply(question.answered(review.token, { kind: 'lost', note: ' Not found ' }), signal, () => {})
+  assert.deepEqual(calls.filter((call) => call.kind === 'merge').map((call) => [call.args[1], call.args[2], call.args[5]]),
+    [[51, 'write_off', { reason: 'Not found', removal_kind: 'lost' }], [52, 'merge', undefined]])
 })
 
 await test('a product kept separate is not merged; only Merge in / Keep separate reads the group again', async () => {

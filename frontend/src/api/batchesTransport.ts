@@ -1,5 +1,4 @@
 import { apiFetch, route } from './http.ts'
-import { createClientRequestId } from './requestIds.ts'
 
 export type ReceivingCostPreviewLine = { key: string; wire: 'receive' | 'adjust' | 'stock_session'; body: object }
 export type ReceivingCostPreviewResult = { key: string; productId: number; status: 'ready' | 'unavailable'; beforeUsd: number | null; afterUsd: number | null; reason: string | null }
@@ -240,30 +239,6 @@ export function updateBatch(id: number | string, patch: { expiryDate?: string | 
   return route(
     'batches:update',
     () => apiFetch('PATCH', `/api/batches/${encodeURIComponent(String(id))}`, body),
-    null,
-    true,
-  )
-}
-
-// PATCH /api/batches/:id/branches/:branchId -- corrects one batch's
-// on-hand quantity at one branch (a stock-take SET, not a delta; the
-// server computes and applies the delta to branch_stock/stock_quantity
-// itself). Existed server-side with nothing calling it -- this is what
-// lets a stock change be scoped to a single batch/lot instead of the
-// product's overall quantity, per the "apply stock changes... to a
-// specific batch" request.
-// Since 0193 this is the lot-scope Set (cloudflare lib/stockLotAdjustment.ts):
-// the lot figure it was read at rides along as a 409 guard, and one request id
-// per call makes a retried PATCH replay instead of setting stock twice.
-export function updateBatchBranchQuantity(id: number | string, branchId: number | string, quantity: number, expectedLotQuantity?: number): Promise<{ success: boolean }> {
-  const body = {
-    quantity,
-    ...(Number.isFinite(expectedLotQuantity) ? { expectedLotQuantity } : {}),
-    client_request_id: createClientRequestId('lot-set'),
-  }
-  return route(
-    'batches:update-branch-quantity',
-    () => apiFetch('PATCH', `/api/batches/${encodeURIComponent(String(id))}/branches/${encodeURIComponent(String(branchId))}`, body),
     null,
     true,
   )

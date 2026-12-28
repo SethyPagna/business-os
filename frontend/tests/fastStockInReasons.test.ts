@@ -86,8 +86,9 @@ runTest('every queued line freezes its reason and every adjust write sends it', 
         const body = request.body as Record<string, unknown>
         const isPlainReceipt = mode === 'add' && !conditionTag
         assert.equal(request.wire, isPlainReceipt ? 'receive' : 'adjust')
-        // The plain add sends the text or null so the Worker keeps its lot label.
-        assert.equal(body.reason, isPlainReceipt ? reason.trim() || null : stockLineReason(line, tr))
+        // The plain add sends the text or null so the Worker keeps its lot label; a tagged add falls back to the session label. Remove and Set send the
+        // person's own Note and nothing else: a blank one is refused, never filled in (stockSessionKindNote.test.ts).
+        assert.equal(body.reason, isPlainReceipt ? reason.trim() || null : mode === 'add' ? stockLineReason(line, tr) : reason.trim() || undefined)
         assert.equal(body.productId, 7)
       }
     }

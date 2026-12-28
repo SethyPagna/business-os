@@ -43,7 +43,8 @@ assert.equal(sessionLinesRefusal([{ ...line, lotSourceKnown: false }] as never, 
 assert.equal(sessionLinesRefusal([{ ...line, lotSourceKnown: false }] as never, { supplierName: 'ABC', supplierHidden: true }), null, 'a typed one passes')
 
 const modal = fs.readFileSync(new URL('../src/components/inventory/FastStockInModal.tsx', import.meta.url), 'utf8')
-assert.equal((modal.match(/sessionLinesRefusal\(received, \{ supplierName: supplier\.supplierName, supplierHidden: !canViewSupplier\(user\) \}\)/g) || []).length, 2, 'both Next checks know the right')
+assert.equal((modal.match(/sessionLinesRefusal\(received, \{ supplierName: supplier\.supplierName, supplierHidden: !canViewSupplier\(user\) \}\)/g) || []).length, 1, 'one check knows the right')
+assert.equal((modal.match(/const linesRefusal = linesGate\(\)/g) || []).length, 3, 'and both Next and Complete ask it')
 assert.match(modal, /chosenLot\?\.source_known === false \? \{ lotSourceKnown: false \}/, 'the line remembers it')
 assert.match(modal, /showSupplier=\{mode === 'add' \|\| canViewSupplier\(user\)\}/, 'Remove and Set do not ask for a supplier that could narrow nothing')
 
