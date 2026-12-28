@@ -19,8 +19,8 @@ function kit() {
   const task = async (id, who = 'admin', b = 1) => (await board(who, b)).items.find((t) => t.id === id)
   const submit = async (lines, extra = {}, who = 'emp1') => { await sleep(3); const r = await ic(who, 'POST', '/submissions', explained({ branchId: 1, requestId: w.rid('sub'), lines, ...extra })); assert.equal(r.status, 201, JSON.stringify(r.json)); return r.json }
   const lotSet = async (p, batch, quantity, expected, route = 'adjust') => { await sleep(3); return route === 'adjust'
-    ? w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: p, branchId: 1, batchId: batch, quantity, expectedLotQuantity: expected, reason: 'Physical count', client_request_id: 'inventory_set_' + w.rid('a') })
-    : w.call('admin', 'PATCH', `/api/batches/${batch}/branches/1`, { quantity, expectedLotQuantity: expected, reason: 'Physical count', client_request_id: 'batches_set_' + w.rid('b') }) }
+    ? w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: p, branchId: 1, batchId: batch, quantity, expectedLotQuantity: expected, reason: 'Physical count', removal_kind: 'count', client_request_id: 'inventory_set_' + w.rid('a') })
+    : w.call('admin', 'PATCH', `/api/batches/${batch}/branches/1`, { quantity, expectedLotQuantity: expected, reason: 'Physical count', removal_kind: 'count', client_request_id: 'batches_set_' + w.rid('b') }) }
   const setPerm = (key, patch) => { // the user object (what requireAuth reads per request) and the database rows (what the writers re-read)
     const u = w.app.users[key], perms = { ...JSON.parse(u.permissions), ...patch }
     u.permissions = JSON.stringify(perms); u.role_permissions = JSON.stringify(perms)
@@ -61,7 +61,7 @@ async function main() {
     const a = await k.lotSet(132, 1321, 2, 3, 'adjust'); assert.equal(a.status, 200); assert.equal(a.json.issue_closed, false, 'one date still differs')
     const b = await k.lotSet(132, 1322, 6, 7, 'batches'); assert.equal(b.status, 200); assert.equal(b.json.issue_closed, true); assert.deepEqual(b.json.closed_tasks, [t132])
     assert.equal((await k.task(t)).done, 1)
-    const plain = await k.w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', productId: 105, branchId: 1, quantity: 8, reason: 'Physical count', client_request_id: 'inventory_set_' + k.w.rid('p') })
+    const plain = await k.w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', productId: 105, branchId: 1, quantity: 8, reason: 'Physical count', removal_kind: 'count', client_request_id: 'inventory_set_' + k.w.rid('p') })
     assert.equal(plain.status, 200, JSON.stringify(plain.json))
     const latest = k.w.row("SELECT i.state FROM inventory_check_items i JOIN inventory_check_sessions s ON s.id=i.session_id WHERE i.product_id=105 AND i.branch_id=1 AND s.status='closed' AND i.state IN ('done','issue') ORDER BY i.updated_at DESC LIMIT 1")
     const v = await k.task(t)

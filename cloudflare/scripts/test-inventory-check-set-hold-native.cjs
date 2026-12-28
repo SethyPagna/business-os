@@ -7,9 +7,9 @@ const { createLotSetWorld } = require('./harness/lot_set_world.cjs')
 
 const w = createLotSetWorld()
 const ON = { ic_fix_stock: 'on' }
-const set = (body = {}) => ({ type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId: 11, quantity: 6, expectedLotQuantity: 7, reason: 'Physical count', client_request_id: 'inventory_set_x1234567', ...body })
+const set = (body = {}) => ({ type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId: 11, quantity: 6, expectedLotQuantity: 7, reason: 'Physical count', removal_kind: 'count', client_request_id: 'inventory_set_x1234567', ...body })
 const adjust = (f, body) => w.call(f, 'POST', '/api/inventory/adjust', set(body))
-const patch = (f, body = {}) => w.call(f, 'PATCH', '/api/batches/11/branches/1', { quantity: 6, expectedLotQuantity: 7, reason: 'Physical count', client_request_id: 'batches_set_x1234567', ...body })
+const patch = (f, body = {}) => w.call(f, 'PATCH', '/api/batches/11/branches/1', { quantity: 6, expectedLotQuantity: 7, reason: 'Physical count', removal_kind: 'count', client_request_id: 'batches_set_x1234567', ...body })
 const lotQuantity = (f, batch = 11) => f.raw.prepare('SELECT quantity FROM branch_batch_stock WHERE batch_id=? AND branch_id=1').get(batch).quantity
 const failures = []
 async function check(name, run) { try { await run(); console.log('PASS ' + name) } catch (error) { failures.push(name); console.error('FAIL ' + name, error) } }
@@ -90,7 +90,7 @@ async function main() {
     const before = w.snapshot(f)
     const held = await viaAdjust(f)
     assert.equal(held.status, 409, JSON.stringify(held.body)); assert.equal(held.body.code, 'inventory_check_count_pending'); assert.equal(w.snapshot(f), before)
-    const heldPatch = await w.call(f, 'PATCH', '/api/batches/11/branches/2', { quantity: 6, reason: 'Physical count', client_request_id: 'batches_set_land001' }, {}, REDIRECT)
+    const heldPatch = await w.call(f, 'PATCH', '/api/batches/11/branches/2', { quantity: 6, reason: 'Physical count', removal_kind: 'count', client_request_id: 'batches_set_land001' }, {}, REDIRECT)
     assert.equal(heldPatch.status, 409, JSON.stringify(heldPatch.body)); assert.equal(heldPatch.body.code, 'inventory_check_count_pending'); assert.equal(w.snapshot(f), before)
   })
 

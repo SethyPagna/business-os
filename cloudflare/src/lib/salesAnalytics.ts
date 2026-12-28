@@ -169,7 +169,10 @@ import {
   removalLossMovementWhere,
   removalLossTotals,
   removalLossesByBucket,
+  removalLossesByDayAndBranch,
   summarizeRemovalLosses,
+  type RemovalLossDay,
+  type RemovalLossGroupFigures,
   type RemovalLossRow,
   type RemovalLossSummary,
 } from './removalLosses'
@@ -300,7 +303,7 @@ export function shiftWindowWhere(
   return { clauses, params }
 }
 
-export interface SalesTotals {
+export interface SalesTotals extends Partial<RemovalLossGroupFigures> {
   tx_count: number
   gross_sales_usd: number
   store_discount_usd: number
@@ -893,7 +896,28 @@ export async function removalLossesFor(env: Env, f: SalesFilters): Promise<Remov
   }
 }
 
-/** Attach the five loss fields to a totals object. A null summary leaves the
+/** The Cambodia business day of a stored time, the day every report bucket uses. */
+export function reportBusinessDay(createdAt: unknown): string {
+  const raw = String(createdAt || '')
+  const parsed = new Date(/(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(raw) ? raw : `${raw.replace(' ', 'T')}Z`)
+  return new Date(parsed.getTime() + 7 * 3_600_000).toISOString().slice(0, 10)
+}
+
+/**
+ * The one loss read for Reports, Dashboard and daily totals (owner, A258 and A263): the window's sum with its groups (broken, lost, not sorted), and the same
+ * rows per day and branch. One query, the rows removalLossesFor reads. null when the figure is unavailable, as there.
+ */
+export async function removalLossReportFor(env: Env, f: SalesFilters): Promise<{ total: RemovalLossSummary; days: RemovalLossDay[] } | null> {
+  if (!removalLossWindowApplies(f)) return null
+  try {
+    const rows = await readRemovalLossRows(env, f)
+    return { total: summarizeRemovalLosses(rows), days: removalLossesByDayAndBranch(rows, reportBusinessDay) }
+  } catch {
+    return null
+  }
+}
+
+/** Attach the loss fields to a totals object. A null summary leaves the
  *  totals byte-for-byte unchanged. Exported so every totals-shaped caller --
  *  getSalesTotals here and routes/sales.ts's /stats-strip -- attaches the
  *  block the same way instead of each re-deriving revenue_after_losses_usd /
@@ -4359,11 +4383,7 @@ export type BusinessSummaryDayRow = { date: string; cost_missing_snapshot_lines:
 
 export async function getBusinessSummaryPeriodRows(env: Env, f: SalesFilters, granularity: 'day' | 'week' | 'month') {
   const snapshot = await readSalesReportSnapshot(env, f)
-  const dayFor = (sale: ReportScalarRow) => {
-    const raw = String(sale.created_at || '')
-    const parsed = new Date(/(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(raw) ? raw : `${raw.replace(' ', 'T')}Z`)
-    return new Date(parsed.getTime() + 7 * 3_600_000).toISOString().slice(0, 10)
-  }
+  const dayFor = (sale: ReportScalarRow) => reportBusinessDay(sale.created_at)
   const periodFor = (sale: ReportScalarRow) => {
     const day = dayFor(sale)
     if (granularity === 'month') return day.slice(0, 7)

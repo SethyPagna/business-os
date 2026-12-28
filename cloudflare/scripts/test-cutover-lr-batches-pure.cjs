@@ -42,7 +42,7 @@ async function main() {
     const cases = [
       [batches, 'POST', '/', receive(2)],
       [batches, 'POST', '/', receive(2, { batch_id: 500 })],
-      [batches, 'PATCH', '/500/branches/2', { quantity: 7, reason: 'count' }],
+      [batches, 'PATCH', '/500/branches/2', { quantity: 7, reason: 'count', removal_kind: 'count' }],
       [inventory, 'POST', '/move-row', moveRow(2)],
     ]
     for (const [app, method, url, body] of cases) {
@@ -97,7 +97,7 @@ async function main() {
       assert.equal(W.qty(db, 'branch_batch_stock', 'batch_id', 500, 1), null)
       assert.deepEqual(W.movements(db, since).map((m) => [m.branch_id, m.addressed_branch_name, m.batch_id]), [[1, 'Old Shop', 600]])
     }],
-    ['PATCH lot Set of 500 at Old Shop sets the survivor 600 at LC Store', batches, 'PATCH', '/500/branches/2', { quantity: 9 }, (db, since) => {
+    ['PATCH lot Set of 500 at Old Shop sets the survivor 600 at LC Store', batches, 'PATCH', '/500/branches/2', { quantity: 9, reason: 'count', removal_kind: 'count' }, (db, since) => {
       assert.equal(W.qty(db, 'branch_batch_stock', 'batch_id', 600, 1), 9)
       assert.equal(W.qty(db, 'branch_stock', 'product_id', 10, 1), 9)
       assert.deepEqual(W.movements(db, since).map((m) => [m.branch_id, m.addressed_branch_name, m.movement_type, m.quantity]), [[1, 'Old Shop', 'remove', 6]])
@@ -122,7 +122,7 @@ async function main() {
     })
   }
 
-  for (const [label, app, method, url, body] of [['receive', batches, 'POST', '/', receive(2)], ['move-row', inventory, 'POST', '/move-row', moveRow(2)], ['PATCH lot Set', batches, 'PATCH', '/500/branches/2', { quantity: 9 }]]) {
+  for (const [label, app, method, url, body] of [['receive', batches, 'POST', '/', receive(2)], ['move-row', inventory, 'POST', '/move-row', moveRow(2)], ['PATCH lot Set', batches, 'PATCH', '/500/branches/2', { quantity: 9, reason: 'count', removal_kind: 'count' }]]) {
     await W.check(`race: ${label}: the target disabled between plan and commit aborts the batch, nothing written`, async () => {
       const db = W.build('after')
       W.seed(db, () => db.prepare("INSERT INTO branches(id,name,role,is_default,is_active) VALUES(3,'Annex','shop',0,1)").run())

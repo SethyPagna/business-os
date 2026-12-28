@@ -180,15 +180,18 @@ async function main() {
     }
   })
 
-  await check('the stock a merge writes off is recorded with an unknown cost too', async () => {
+  await check('the stock a merge writes off has the cost of its received date, and an unknown cost stays unknown', async () => {
     fresh()
-    const done = await merge({ keepId: 10, mergeId: 11, keep: true, stock: 'write_off' })
+    const cost = new Map(rows('SELECT id, unit_cost_usd FROM product_batches WHERE variant_product_id = 11').map((lot) => [lot.id, lot.unit_cost_usd]))
+    const done = await merge({ keepId: 10, mergeId: 11, keep: true, stock: 'write_off', removal_kind: 'lost', reason: 'Not on the shelf' })
     assert.equal(done.status, 200, JSON.stringify(done.body))
-    const written = adjustmentCosts()
+    assert.deepEqual(adjustmentCosts(), [], 'the units are written once, as the loss the person named')
+    const written = rows("SELECT quantity, batch_id, unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr FROM inventory_movements WHERE movement_type = 'write_off' ORDER BY id")
     assert.ok(written.length >= 1)
     for (const movement of written) {
-      assert.equal(movement.quantity < 0, true)
-      assert.deepEqual([movement.unit_cost_usd, movement.unit_cost_khr, movement.total_cost_usd, movement.total_cost_khr], [null, null, null, null])
+      const unit = movement.batch_id === null ? null : cost.get(movement.batch_id) ?? null
+      assert.equal(movement.quantity > 0, true)
+      assert.deepEqual([movement.unit_cost_usd, movement.unit_cost_khr, movement.total_cost_usd, movement.total_cost_khr], [unit, null, unit === null ? null : unit * movement.quantity, null])
     }
   })
 

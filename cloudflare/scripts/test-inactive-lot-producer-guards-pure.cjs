@@ -124,6 +124,7 @@ const batchRoute = loadReal('routes/batches.ts', {
   // The one shared reason-length cap (lib/stockReason.ts). REAL, not a
   // stub: the point of the module is that every wire measures the same way.
   '../lib/stockReason': loadReal('lib/stockReason.ts'),
+  '../lib/stockKindRule': require('./harness/stock-kind-rule.cjs'),
   '../lib/actorSnapshot': { actorSnapshot: () => 'Tester' },
   '../lib/catalogCostRecompute': loadReal('lib/catalogCostRecompute.ts'),
 }).default
@@ -141,7 +142,8 @@ const stockLotAdjustment = loadReal('lib/stockLotAdjustment.ts', {
   './branchRedirectWrite': require('./harness/branch_redirect_write.cjs'),
   './movementCostSnapshot': loadReal('lib/movementCostSnapshot.ts'),
   './damagedLotActions': { planHoldAsTagged: () => { throw new Error('not used') } },
-  './stockReason': loadReal('lib/stockReason.ts'),
+  './stockKindRule': require('./harness/stock-kind-rule.cjs'),
+  './removalLosses': loadReal('lib/removalLosses.ts'),
   '../durable-objects/broadcastHub': { broadcast: async () => {} },
   './cache': { bumpVersion: async () => {}, bumpVersions: async () => {} },
   // INV S6: the narrow-bump switch (OFF here) and the Issue-closing statements (not under test) the writer now imports.
@@ -227,7 +229,7 @@ async function main() {
     routeFixture = setup()
     seedLot(routeFixture, { active: 1, quantity: 4 })
 
-    const zeroed = await request('PATCH', '/100/branches/1', { quantity: 0 })
+    const zeroed = await request('PATCH', '/100/branches/1', { quantity: 0, removal_kind: 'count', reason: 'Physical count' })
     assert.strictEqual(zeroed.status, 200, JSON.stringify(zeroed.json))
     assert.strictEqual(routeFixture.rawDb.prepare('SELECT quantity FROM branch_stock WHERE product_id = 1 AND branch_id = 1').get().quantity, 0)
     assert.strictEqual(routeFixture.rawDb.prepare('SELECT stock_quantity FROM products WHERE id = 1').get().stock_quantity, 0)
@@ -236,7 +238,7 @@ async function main() {
     assert.strictEqual(deactivated.status, 200, JSON.stringify(deactivated.json))
     assert.strictEqual(routeFixture.rawDb.prepare('SELECT is_active FROM product_batches WHERE id = 100').get().is_active, 0)
 
-    const corrected = await request('PATCH', '/100/branches/1', { quantity: 3 })
+    const corrected = await request('PATCH', '/100/branches/1', { quantity: 3, reason: 'Physical count' })
     assert.strictEqual(corrected.status, 200, JSON.stringify(corrected.json))
     assert.deepStrictEqual(
       { ...routeFixture.rawDb.prepare('SELECT is_active FROM product_batches WHERE id = 100').get() },

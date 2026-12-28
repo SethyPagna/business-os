@@ -197,7 +197,7 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
     })
     shop.as = 'admin'
     const sale = shop.ok(await shop.sell({ items: [{ product: 201, quantity: 4 }], payment: [{ method: 'ABA', amount_usd: 50 }] }), 'sell').id
-    shop.ok(await shop.call('POST', '/api/products/possible-duplicates/merge', { keepId: SERUM, mergeId: 201, stock: 'write_off' }), 'merge')
+    shop.ok(await shop.call('POST', '/api/products/possible-duplicates/merge', { keepId: SERUM, mergeId: 201, stock: 'write_off', removal_kind: 'lost', reason: 'Not on the shelf' }), 'merge')
     assert.equal(active(201), 0)
     shop.as = 'till'
     const line = shop.saleItems(sale)[0].id

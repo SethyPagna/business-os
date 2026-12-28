@@ -10,7 +10,7 @@ const { createLotSetWorld } = require('./harness/lot_set_world.cjs')
 const w = createLotSetWorld({ admin: true })
 const planTier = w.load('lib/planTier.ts')
 const ON = { ic_simple: 'on', ic_fix_stock: 'on', ic_lot_counts: 'on' }
-const unscoped = (body = {}) => ({ type: 'set', productId: 1, branchId: 1, quantity: 8, reason: 'Physical count', client_request_id: 'inventory_set_u1234567', ...body })
+const unscoped = (body = {}) => ({ type: 'set', productId: 1, branchId: 1, quantity: 8, reason: 'Physical count', removal_kind: 'count', client_request_id: 'inventory_set_u1234567', ...body })
 const adjust = (f, body) => w.call(f, 'POST', '/api/inventory/adjust', unscoped(body))
 const failures = []
 async function check(name, run) { try { await run(); console.log('PASS ' + name) } catch (error) { failures.push(name); console.error('FAIL ' + name, error) } }
@@ -50,7 +50,7 @@ async function main() {
     const f = w.world({ switches: { ic_simple: 'on', ic_lot_counts: 'on' } })
     w.seed(f, 'UPDATE branch_batch_stock SET quantity=5 WHERE batch_id=10; UPDATE branch_batch_stock SET quantity=4 WHERE batch_id=11; UPDATE branch_stock SET quantity=9 WHERE product_id=1; UPDATE products SET stock_quantity=9 WHERE id=1')
     w.dateCount(f, { lines: [[10, 3, 5]] })
-    const raised = await adjust(f, { quantity: 12, supplierName: 'Acme', unitCostUsd: 2 })
+    const raised = await adjust(f, { quantity: 12, receivedDate: '2026-09-01', supplierName: 'Acme', unitCostUsd: 2 })
     assert.equal(raised.status, 200, JSON.stringify(raised.body))
     const moved = f.raw.prepare('SELECT movement_type,reason FROM inventory_movements ORDER BY id DESC LIMIT 1').get()
     assert.equal(moved.movement_type, 'add'); assert.match(moved.reason, /\(Set to 12\)$/)

@@ -715,7 +715,7 @@ async function main() {
   await check('M17: a write-off merge marks exactly the lots it deactivated that were active, and undo clears it', async () => {
     const w = creditWorld()
     const prior = state(w)
-    const res = await w.request('POST', '/possible-duplicates/merge', { keepId: K, mergeId: D, stock: 'write_off' })
+    const res = await w.request('POST', '/possible-duplicates/merge', { keepId: K, mergeId: D, stock: 'write_off', removal_kind: 'lost', reason: 'Not on the shelf' })
     assert.equal(res.status, 200, JSON.stringify(res.json))
     const writtenOff = lots(w).filter((row) => row.variant_product_id === D && row.is_active === 0)
     assert.ok(writtenOff.length >= 5, 'the discarded product lots are deactivated in place')

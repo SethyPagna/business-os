@@ -100,6 +100,7 @@ const shared = {
   '../lib/batchCode': batchCodeMod,
   '../lib/stockReceiptGate': gateMod,
   '../lib/stockReason': stockReasonMod,
+  '../lib/stockKindRule': require('./harness/stock-kind-rule.cjs'),
   '../lib/actorSnapshot': actorSnapshotMod,
   '../lib/stockMutationReceipt': stockMutationReceiptMod,
   '../lib/moneyPrecision': moneyMod,

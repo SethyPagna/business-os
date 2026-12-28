@@ -128,7 +128,7 @@ function loadRoute(d1) {
     '../lib/actorSnapshot': actor, '../lib/productDetailRule': detail, '../lib/sqlBinding': binding,
     '../lib/productIdentity': identity, '../lib/productMerge': merge, '../lib/productMergeSnapshot': snapshot,
     '../lib/productConflictMergeBatch': selected, '../lib/undoAppliers': undo, '../lib/permissions': permissions,
-    '../lib/catalogCostRecompute': catalogCost,
+    '../lib/catalogCostRecompute': catalogCost, '../lib/stockKindRule': require('./harness/stock-kind-rule.cjs'),
     '../lib/audit': { audit: async () => {} }, '../lib/cache': { bumpVersion: async () => {}, cachedJsonResponse: async () => null, getVersionWithFallback: async () => '1' },
     '../durable-objects/broadcastHub': { broadcast: async () => {} },
   })
@@ -587,11 +587,34 @@ async function main() {
   assert.equal(exactRetry.status, 200)
   assert.equal(exactRetry.body.complete, true)
   assert.deepEqual(tableCounts(d1), countsAfter, 'exact retry adds no graph, stock, history, audit, or receipt row')
-  const conflict = await call(app, '/possible-duplicates/merge-batch', {
-    ...applyBody, cases: applyBody.cases.map((item, index) => index ? item : { ...item, stock: 'write_off' }),
-  })
+  const writeOffBody = { ...applyBody, cases: applyBody.cases.map((item, index) => index ? item : { ...item, stock: 'write_off' }) }
+  const lost = { removal_kind: 'lost', reason: 'Not on the shelf' }
+  const conflict = await call(app, '/possible-duplicates/merge-batch', { ...writeOffBody, ...lost })
   assert.equal(conflict.status, 409)
   assert.equal(conflict.body.code, 'idempotency_conflict')
+
+  // Stock written off in a batch says Broken or Lost and has a Note, once for the whole request; the same request goes through once it does.
+  {
+    const lostDb = seed()
+    const { app: lostApp } = loadRoute(lostDb)
+    const lostPreview = await call(lostApp, '/possible-duplicates/merge-batch/preview', previewBody)
+    const body = { ...writeOffBody, manifest_digest: lostPreview.body.manifest_digest,
+      cases: writeOffBody.cases.map((item, index) => ({ ...item, state_digest: lostPreview.body.cases[index].state_digest })) }
+    const counts = tableCounts(lostDb)
+    for (const [words, code] of [[{}, 'stock_kind_required'], [{ removal_kind: 'count', reason: 'counted' }, 'stock_kind_required'], [{ removal_kind: 'lost' }, 'stock_note_required']]) {
+      const refused = await call(lostApp, '/possible-duplicates/merge-batch', { ...body, ...words })
+      assert.equal(refused.status, 400)
+      assert.equal(refused.body.code, code)
+      assert.deepEqual(tableCounts(lostDb), counts, 'a refusal writes nothing')
+    }
+    const done = await call(lostApp, '/possible-duplicates/merge-batch', { ...body, ...lost })
+    assert.equal(done.status, 200, JSON.stringify(done.body))
+    assert.equal(done.body.complete, true)
+    const written = lostDb.db.prepare("SELECT SUM(quantity) n, MIN(removal_kind) kind, MIN(reason) reason FROM inventory_movements WHERE movement_type='write_off'").get()
+    assert.deepEqual([written.n, written.kind], [2, 'lost'])
+    assert.ok(written.reason.startsWith('Not on the shelf -- '))
+    assert.equal(lostDb.db.prepare("SELECT COUNT(*) n FROM inventory_movements WHERE movement_type='adjustment'").get().n, 0, 'and no second row for the same units')
+  }
 
   d1.db.prepare('DELETE FROM action_history').run()
   const missingHistory = await call(app, '/possible-duplicates/merge-batch', applyBody)
