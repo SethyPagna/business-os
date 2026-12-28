@@ -42,7 +42,7 @@ async function setThenRevert(k, { revert = true } = {}) {
   const t = await k.issue([105])
   k.install()
   await sleep(4)
-  const set = await w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', productId: 105, branchId: 1, quantity: 8, reason: 'Physical count', client_request_id: 'inventory_set_' + w.rid('p') })
+  const set = await w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', productId: 105, branchId: 1, quantity: 8, reason: 'Physical count', removal_kind: 'count', client_request_id: 'inventory_set_' + w.rid('p') })
   assert.equal(set.status, 200, JSON.stringify(set.json))
   if (!revert) return { t, set }
   assert.equal(k.status(t), 'open', 'the Set closed the difference; the task it completed waits for approval')

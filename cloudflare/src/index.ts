@@ -16,6 +16,7 @@ import inventoryChecksRoute from './routes/inventoryChecks'
 import inventoryCheckProductsRoute from './routes/inventoryCheckProducts'
 import stockInCommitRoute from './routes/stockInCommit'
 import stockClearRoute from './routes/stockClear'
+import lossSortingRoute from './routes/lossSorting'
 import compatRoute from './routes/compat'
 import aiRoute from './routes/ai'
 import importJobsRoute from './routes/importJobs'
@@ -695,6 +696,7 @@ app.route('/api/inventory-checks/products', inventoryCheckProductsRoute)
 app.route('/api/inventory-checks', inventoryChecksRoute)
 app.route('/api/inventory/fast-stock-in', stockInCommitRoute)
 app.route('/api/inventory/clear', stockClearRoute)
+app.route('/api/inventory/unsorted-losses', lossSortingRoute)
 app.route('/api/ai', aiRoute)
 app.route('/api/import-jobs', importJobsRoute)
 app.route('/api/returns', returnsRoute)

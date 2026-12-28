@@ -110,7 +110,7 @@ async function main() {
         if (!edit && statements.some((s) => JSON.stringify(s.params || []).includes(`revert:${bRow}`))) {
           f.env.DB.batch = original
           edit = await applyStockInLineEdit(getDb(f.env), user, bRow, {
-            client_request_id: 'edit-between-read-and-write', quantity: 6, expected_quantity: 10, expected_batch_id: lotId, expected_batch_revision: revision,
+            client_request_id: 'edit-between-read-and-write', reason: 'Four fewer in the box', quantity: 6, expected_quantity: 10, expected_batch_id: lotId, expected_batch_revision: revision,
           })
         }
         return original(statements)

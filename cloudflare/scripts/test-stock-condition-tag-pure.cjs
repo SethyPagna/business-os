@@ -253,6 +253,7 @@ const inventoryRoute = loadReal('routes/inventory.ts', { '../lib/schemaObjectPro
   '../lib/continuousReadWindow': loadReal('lib/continuousReadWindow.ts'),
   // p3/reasons: the one shared reason-length cap the route enforces.
   '../lib/stockReason': loadReal('lib/stockReason.ts'),
+  '../lib/stockKindRule': require('./harness/stock-kind-rule.cjs'),
   '../lib/stockCondition': stockCondition,
   '../lib/damagedLotActions': damagedLotActions,
   // inventory.ts imports this TypeScript-only helper; load it through the
@@ -604,7 +605,7 @@ const ADD = (extra) => ({
   // -------------------------------------------------------- remove entirely
   await check('remove entirely: the movement carries cost, so it can be counted as a loss', async () => {
     const before = sellable()
-    const res = await req('POST', '/adjust', { productId: 1, type: 'remove', quantity: 2, reason: 'thrown away', branchId: 1 })
+    const res = await req('POST', '/adjust', { productId: 1, type: 'remove', quantity: 2, reason: 'thrown away', removal_kind: 'broken', branchId: 1 })
     assert.equal(res.status, 200)
     assert.deepEqual(sellable(), { product: before.product - 2, branch: before.branch - 2 })
 
@@ -904,10 +905,10 @@ const ADD = (extra) => ({
   })
 
   await check('a held-row action still demands a reason, like every other stock change', async () => {
-    for (const url of ['/tagged-lots/dispose', '/tagged-lots/restore']) {
+    for (const [url, asks] of [['/tagged-lots/dispose', /^Write a note\./], ['/tagged-lots/restore', /reason/i]]) {
       const res = await req('POST', url, { productId: 1, branchId: 1, conditionTag: 'expired', quantity: 1 })
       assert.equal(res.status, 400)
-      assert.match(String(res.json?.error || ''), /reason/i)
+      assert.match(String(res.json?.error || ''), asks)
     }
   })
 

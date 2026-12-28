@@ -403,7 +403,7 @@ function ledgers(t, label, before, after, { lot = 'lotA' } = {}) {
 }
 
 function adjust(s, quantity, id, extra = {}) {
-  return { productId: s.p, branchId: LC, type: 'remove', quantity, batchId: s.lotA, reason: 'AL counted damage', client_request_id: 'al-a-' + s.p + '-' + id, ...extra }
+  return { productId: s.p, branchId: LC, type: 'remove', quantity, batchId: s.lotA, reason: 'AL counted damage', removal_kind: 'broken', client_request_id: 'al-a-' + s.p + '-' + id, ...extra }
 }
 
 async function main() {

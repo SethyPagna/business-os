@@ -7623,6 +7623,7 @@
   "products_removed_with_goods": "បានលុបចេញពីបញ្ជីទំនិញវិញ៖ {names}",
   "audit_product_back": "ទំនិញត្រឡប់មកក្នុងបញ្ជីវិញ",
   "audit_product_removed_again": "បានលុបទំនិញចេញពីបញ្ជីម្តងទៀត",
+  "audit_old_losses_sorted": "បានចាត់ក្រុមការខាតបង់ចាស់",
   "products_kept_with_goods": "នៅក្នុងបញ្ជីទំនិញដដែល ព្រោះត្រូវបានប្រើ ឬកែប្រែក្រោយមក៖ {names}",
   "selected_conflict_review_title": "ពិនិត្យការបញ្ចូលទំនិញដែលបានជ្រើស",
   "selected_conflict_review_intro": "ពិនិត្យទំនិញដែលរក្សាទុក និងទំនិញដែលត្រូវបញ្ចូល រួចជ្រើសរើសវិធីដោះស្រាយស្តុក មុនពេលបញ្ជាក់។",

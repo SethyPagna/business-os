@@ -89,10 +89,16 @@ CREATE TABLE inventory_movements (
   unit_cost_usd REAL DEFAULT 0, unit_cost_khr REAL DEFAULT 0,
   total_cost_usd REAL DEFAULT 0, total_cost_khr REAL DEFAULT 0,
   reason TEXT, reference_id TEXT, user_id INTEGER, user_name TEXT,
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP, batch_id INTEGER
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP, batch_id INTEGER, removal_kind TEXT
 );
 CREATE TABLE product_batches (id INTEGER PRIMARY KEY, variant_product_id INTEGER, unit_cost_usd REAL, is_active INTEGER DEFAULT 1, received_at TEXT);
 CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT, cost_price_usd REAL DEFAULT 0);
+-- Read to tell goods from a customer return, whose cost profit already carries. None here; test-returned-goods-counted-once-pure.cjs has them.
+CREATE TABLE returns (id INTEGER PRIMARY KEY, sale_id INTEGER, status TEXT, return_scope TEXT);
+CREATE TABLE sales (id INTEGER PRIMARY KEY, sale_status TEXT, subtotal_usd REAL, discount_usd REAL, membership_discount_usd REAL);
+CREATE TABLE return_items (id INTEGER PRIMARY KEY, return_id INTEGER, sale_item_id INTEGER, product_id INTEGER, cost_price_usd REAL, stock_action TEXT);
+CREATE TABLE sale_items (id INTEGER PRIMARY KEY, sale_id INTEGER, cost_price_usd REAL);
+CREATE TABLE damaged_stock_lots (id INTEGER PRIMARY KEY, return_id INTEGER, unit_cost_usd REAL);
 
 INSERT INTO products(id,name,cost_price_usd) VALUES (1,'Priced product',2.50),(2,'Lot-priced product',NULL),(3,'Costless product',NULL);
 -- products.cost_price_usd is REAL DEFAULT 0 (migration 0001): an uncosted
@@ -259,8 +265,10 @@ function readRows(params = { startDate: '2026-09-10', endDate: '2026-09-10', bra
 //     without this test noticing (the behavioural cases are 1b/1c and 9/10).
 // ---------------------------------------------------------------------------
 {
-  assert.doesNotMatch(lib.REMOVAL_LOSS_SELECT, /NULLIF/i, 'no NULLIF(...,0): a recorded $0 must stay $0')
-  assert.doesNotMatch(lib.REMOVAL_LOSS_SELECT, /cost_price_usd/, 'the catalog cost is never a source')
+  assert.doesNotMatch(lib.REMOVAL_LOSS_SELECT, /NULLIF\([^()]*,\s*0(\.0)?\s*\)/i, 'no NULLIF(...,0): a recorded $0 must stay $0')
+  assert.doesNotMatch(lib.REMOVAL_LOSS_SELECT, /\bproducts\b/i, 'the catalog is never a source')
+  assert.deepEqual([...new Set([...lib.REMOVAL_LOSS_SELECT.matchAll(/(\w+)\.cost_price_usd/g)].map((match) => match[1]))].sort(), ['ri', 'same', 'si'],
+    'only a sale line and its return lines are asked whether they have a cost, and only to see that profit carries it')
   assert.doesNotMatch(lib.REMOVAL_LOSS_SELECT, /product_batches pb[23]/, 'no other-lot or twin-lot lookup')
   assert.doesNotMatch(lib.REMOVAL_LOSS_FROM, /JOIN products/i, 'the catalog row is not even joined')
   assert.match(lib.REMOVAL_LOSS_SELECT, /pb\.unit_cost_usd AS own_lot_unit_cost_usd/, "the removed lot's own cost is selected as-is")
@@ -370,8 +378,11 @@ function readRows(params = { startDate: '2026-09-10', endDate: '2026-09-10', bra
   const none = lib.removalLossTotals(100, 30, lib.EMPTY_REMOVAL_LOSS)
   assert.equal(none.revenue_after_losses_usd, 100, 'no losses -> the two views agree exactly')
   assert.equal(none.profit_after_losses_usd, 30)
-  assert.deepEqual(Object.keys(out).sort(), ['profit_after_losses_usd', 'removal_loss_qty', 'removal_loss_unvalued_rows', 'removal_loss_usd', 'revenue_after_losses_usd'],
-    'the totals block keeps its five gated keys; completeness is read with isRemovalLossComplete so no ungated key leaks')
+  const gated = ['profit_after_losses_usd', 'removal_loss_broken_qty', 'removal_loss_broken_usd', 'removal_loss_lost_qty', 'removal_loss_lost_usd', 'removal_loss_qty',
+    'removal_loss_returned_qty', 'removal_loss_returned_unvalued_rows', 'removal_loss_returned_usd', 'removal_loss_unsorted_qty', 'removal_loss_unsorted_usd',
+    'removal_loss_unvalued_rows', 'removal_loss_usd', 'revenue_after_losses_usd']
+  assert.deepEqual(Object.keys(lib.removalLossTotals(100, 30, { ...loss, day: '2026-09-10', branch_id: 2 })).sort(), gated,
+    'the totals block keeps its gated keys; completeness is read with isRemovalLossComplete so no ungated key leaks')
   ok('profit_after_losses is unclamped and the no-loss case is an identity')
 }
 
@@ -531,6 +542,51 @@ function readRows(params = { startDate: '2026-09-10', endDate: '2026-09-10', bra
   })
   assert.notEqual(naive.reduce((a, b) => a + b, 0), summary.removal_loss_usd, 'the fixture separates "0 means missing" from "0 is a cost"')
   ok('the fixture distinguishes a recorded $0 from a missing cost (positive control)')
+}
+
+// ---------------------------------------------------------------------------
+// 11. What a person said it was (removal_kind): a count is no loss, broken and lost have their own figures, an old row nobody sorted stays a loss,
+//     and the groups always add up to the sum, per day and branch too.
+// ---------------------------------------------------------------------------
+{
+  const add = sql.prepare(`INSERT INTO inventory_movements(id,product_id,branch_id,movement_type,quantity,unit_cost_usd,total_cost_usd,reason,removal_kind,created_at) VALUES (?,1,?,'remove',?,?,?,'note',?,?)`)
+  const seeded = [
+    [101, 6, 2, 1, 2, 'broken', '2026-10-01 03:00:00'], [102, 6, 1, 5, 5, 'lost', '2026-10-01 04:00:00'], [103, 6, 4, 9, 36, 'count', '2026-10-01 05:00:00'],
+    [104, 6, 3, 1, 3, null, '2026-10-01 06:00:00'], [105, 7, 1, 7, 7, 'lost', '2026-10-01 07:00:00'],
+    [106, 6, 1, 11, 11, 'broken', '2026-10-01 18:30:00'], // 01:30 on 2 October in Cambodia
+    [107, 6, 1, null, null, 'lost', '2026-10-01 08:00:00'],
+  ]
+  for (const row of seeded) add.run(...row)
+  const read = (where = '1=1') => sql.prepare(`SELECT ${lib.REMOVAL_LOSS_SELECT} ${lib.REMOVAL_LOSS_FROM} WHERE m.id BETWEEN 101 AND 199 AND ${where} AND ${lib.removalLossMovementWhere('m')}`).all()
+  assert.deepEqual(read().map((row) => row.id), [101, 102, 104, 105, 106, 107], 'only the count is left out')
+  const all = lib.summarizeRemovalLosses(read())
+  assert.deepEqual(all, {
+    removal_loss_usd: 28, removal_loss_qty: 9, removal_loss_unvalued_rows: 1,
+    removal_loss_broken_usd: 13, removal_loss_broken_qty: 3, removal_loss_lost_usd: 12, removal_loss_lost_qty: 3, removal_loss_unsorted_usd: 3, removal_loss_unsorted_qty: 3,
+    removal_loss_returned_usd: 0, removal_loss_returned_qty: 0, removal_loss_returned_unvalued_rows: 0,
+  })
+  ok('a count is no loss; broken, lost and not sorted have their own units and value')
+
+  const dayOf = (createdAt) => new Date(Date.parse(`${createdAt.replace(' ', 'T')}Z`) + 7 * 3_600_000).toISOString().slice(0, 10)
+  const days = lib.removalLossesByDayAndBranch(read(), dayOf)
+  assert.deepEqual(days.map((day) => [day.day, day.branch_id, day.removal_loss_usd, day.removal_loss_broken_usd, day.removal_loss_lost_usd, day.removal_loss_unsorted_usd, day.removal_loss_unvalued_rows]), [
+    ['2026-10-01', 6, 10, 2, 5, 3, 1], ['2026-10-01', 7, 7, 0, 7, 0, 0], ['2026-10-02', 6, 11, 11, 0, 0, 0],
+  ])
+  for (const key of Object.keys(all)) assert.equal(days.reduce((sum, day) => sum + day[key], 0), all[key], `the days add up to the window: ${key}`)
+  assert.deepEqual(lib.removalLossesByDayAndBranch(null, dayOf), [])
+  ok('per day and branch: the same rows, the business day, and the days add up to the window')
+
+  for (const places of [2, 4]) for (const parts of [[0.004, 0.004, 0.004], [0.005, 0.005, 0.005], [10.333, 10.333, 10.334], [1.23456, 0, 7.00005], [0.00004, 0.00004, 0.00004]]) {
+    const summary = lib.summarizeRemovalLosses(['broken', 'lost', null].map((removal_kind, index) => ({ quantity: 1, total_cost_usd: parts[index], removal_kind })), places)
+    const sum = summary.removal_loss_broken_usd + summary.removal_loss_lost_usd + summary.removal_loss_unsorted_usd
+    assert.ok(Math.abs(sum - summary.removal_loss_usd) < 1e-9, `${JSON.stringify(parts)} at ${places} places: ${sum} is not ${summary.removal_loss_usd}`)
+    assert.ok(['broken', 'lost', 'unsorted'].every((group) => summary[`removal_loss_${group}_usd`] >= 0))
+  }
+  ok('the rounded groups add up to the rounded sum')
+
+  assert.equal(lib.lossGroupOf('used'), 'unsorted', 'a value this version does not know stays a loss that is not sorted')
+  assert.deepEqual([[...lib.REMOVAL_KINDS], [...lib.LOSS_GROUPS]], [['count', 'broken', 'lost'], ['broken', 'lost', 'unsorted']])
+  ok('the list of kinds is one constant, and an unknown value is never dropped from the loss')
 }
 
 console.log(`\nOK - ${checks} checks passed`)

@@ -314,6 +314,8 @@ const ENTITY_FIELD_LABEL_KEYS: Record<string, [string, string]> = {
   // The review of a customer's photo (cloudflare/src/routes/portal.ts).
   reward_points: ['points_reward', 'Reward points'],
   review_note: ['note', 'Note'],
+  // What a removal was: Count, Broken or Lost (cloudflare/src/lib/lossSorting.ts).
+  removal_kind: ['stock_kind', 'Operation'],
 }
 
 /**

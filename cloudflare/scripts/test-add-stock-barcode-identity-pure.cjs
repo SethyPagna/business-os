@@ -227,6 +227,7 @@ const inventoryRoute = loadReal('routes/inventory.ts', { '../lib/schemaObjectPro
   // The one shared reason-length cap (lib/stockReason.ts). REAL, not a
   // stub: the point of the module is that every wire measures the same way.
   '../lib/stockReason': loadReal('lib/stockReason.ts'),
+  '../lib/stockKindRule': require('./harness/stock-kind-rule.cjs'),
   '../lib/sqlBinding': sqlBinding,
   '../lib/productIdentity': productIdentity,
   // P10-4: the receipt wire re-derives products.cost_price_* from the

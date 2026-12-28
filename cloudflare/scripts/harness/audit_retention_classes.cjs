@@ -70,6 +70,9 @@ const ROWS = [
   ['stock_session', 'stock_session_create', KEPT],
   ['stock_session', 'stock_session_undo_closed', KEPT],
   ['stock_session_operations', 'stock_session_create', KEPT],
+  ['inventory', 'loss_sort', KEPT],
+  ['inventory', 'loss_sort_undo', KEPT],
+  ['inventory', 'loss_sort_redo', KEPT],
   ['inventory', 'dated_stock_count_import', KEPT],
   ['inventory', 'dated_stock_count_resolve_branch_create', KEPT],
   ['inventory', 'dated_stock_count_resolve_products_created', KEPT],
@@ -361,6 +364,8 @@ const DYNAMIC_WRITERS = [
     pairs: [['product', 'delete'], ['customer', 'delete'], ['supplier', 'delete'], ['delivery_contact', 'delete']] },
 
   { file: 'lib/productDelete.ts', entity: "'product'", action: '@action', cls: 'undo/redo of a product (kept: it may have undone stock or a price)', kept: true, pairs: [['product', 'action_undo'], ['product', 'action_redo']] },
+  { file: 'lib/lossSorting.ts', entity: "'inventory'", action: 'action', cls: 'stock changes', kept: true,
+    pairs: [['inventory', 'loss_sort'], ['inventory', 'loss_sort_undo'], ['inventory', 'loss_sort_redo']] },
   { file: 'lib/stockInLineEdit.ts', entity: "'product'", action: '@action', cls: 'undo/redo of a stock change', kept: true, pairs: [['product', 'action_undo'], ['product', 'action_redo']] },
   { file: 'lib/undoAppliers.ts', entity: "'product'", action: '@action', cls: 'undo/redo of a product', kept: true, pairs: [['product', 'action_undo'], ['product', 'action_redo']] },
   { file: 'lib/undoAppliers.ts', entity: "'sale'", action: '@action', cls: 'undo/redo of a sale', kept: true, pairs: [['sale', 'action_undo'], ['sale', 'action_redo']] },
