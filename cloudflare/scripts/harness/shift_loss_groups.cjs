@@ -21,8 +21,21 @@ function withoutLossGroups(value, seen = { count: 0 }) {
   return out
 }
 
-const ROWS = /^\W*(?:Broken|Lost|Loss, not sorted|Broken goods from returns[^/:]*|Revenue incl\. losses|Profit incl\. losses)\/[^:]*: /
-/** The message without the rows of the parts and of revenue and profit after the losses. */
-const withoutLossRows = (text) => String(text).split('\n').filter((row) => !ROWS.test(row)).join('\n')
+const ROW = /^\W*(Broken|Lost|Loss, not sorted|Broken goods from returns[^/:]*|Revenue incl\. losses|Profit incl\. losses|Loss)\/[^:]*: \$(-?[\d.]+)/
+/** The message without the rows of the parts and of revenue and profit after the losses. The parts must add up to the loss row, and no row may stand twice. */
+function withoutLossRows(text) {
+  const rows = String(text).split('\n'), found = new Map()
+  for (const row of rows) {
+    const match = ROW.exec(row)
+    if (!match) continue
+    assert.ok(!found.has(match[1]), `one row for "${match[1]}"`)
+    found.set(match[1], cents(match[2]))
+  }
+  const parts = ['Broken', 'Lost', 'Loss, not sorted'].filter((name) => found.has(name))
+  if (found.has('Loss')) assert.equal(parts.reduce((sum, name) => sum + found.get(name), 0), found.get('Loss'), 'the printed parts add up to the printed loss')
+  else assert.equal(parts.length, 0, 'no part without the loss row')
+  assert.equal(found.has('Revenue incl. losses'), found.has('Loss')); assert.equal(found.has('Profit incl. losses'), found.has('Loss'))
+  return rows.filter((row) => !ROW.test(row) || ROW.exec(row)[1] === 'Loss').join('\n')
+}
 
 module.exports = { withoutLossGroups, withoutLossRows }
