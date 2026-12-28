@@ -495,8 +495,8 @@ async function main() {
     assert.equal(JSON.stringify(config).includes('INTERNAL prompt'), false)
   })
 
-  // The editor builds its draft from the public config (CatalogPage.tsx buildDraft), so an
-  // unpublished editor key comes back as its default and is saved over the stored value.
+  // The editor builds its draft from the public config (CatalogPage.tsx buildDraft), so to someone
+  // who may not read the staff settings an unpublished editor key shows its default, not the stored value.
   const KNOWN_UNPUBLISHED = [
     'customer_portal_title_size',
     'customer_portal_stock_threshold_mode',
@@ -539,12 +539,15 @@ async function main() {
     JSON.stringify({ km: { about: 'x' } }),
     JSON.stringify({ km: { aboutTitle: 'x' } }),
     JSON.stringify([5, 6]),
+    JSON.stringify({ rev: 1, items: [{ id: 'a', use: 'page', app: 'tiktok', name: '', link: 'https://www.tiktok.com/@probe' }] }),
   ]
   function publishedFrom(key, fields) {
     if (!fields.length) return false
-    const base = publish({})
+    // Off unless the shop turns them on, and what is off is not published.
+    const switchedOn = { customer_portal_show_contact_whatsapp: 'true', customer_portal_show_contact_phone: 'true' }
+    const base = publish(switchedOn)
     return PROBES.some((value) => {
-      const next = publish({ [key]: value })
+      const next = publish({ ...switchedOn, [key]: value })
       return fields.some((field) => JSON.stringify(next[field]) !== JSON.stringify(base[field]))
     })
   }

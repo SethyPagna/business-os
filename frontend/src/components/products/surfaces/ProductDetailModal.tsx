@@ -8,6 +8,7 @@ import Plus from 'lucide-react/dist/esm/icons/plus.js'
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
 import Boxes from 'lucide-react/dist/esm/icons/boxes.js'
 import Layers from 'lucide-react/dist/esm/icons/layers.js'
+import History from 'lucide-react/dist/esm/icons/history.js'
 import { useId, useRef, useState, Suspense, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ProductImg, ProductImagePlaceholder } from '../shared/primitives'
@@ -31,18 +32,15 @@ import { branchStockLinesWorthShowing } from '../../../utils/branchScope.ts'
 import { computeExpiryStatus } from '../../pos/posCore.ts'
 import { fmtDateOnly } from '../../../utils/formatters.ts'
 import { VALUE_TONE } from './ProductRowParts.tsx'
-import History from 'lucide-react/dist/esm/icons/history.js'
+import { useProductBranchChoice } from '../../../utils/productBranchChoice.ts'
 
-// Loaded when the float is opened. The field history is a rare read behind a
-// permission tier; imported statically it joins this page's startup closure
-// (tests/performanceBudgets.test.ts measures exactly that closure), so every
-// operator would pay to download a float most of them never open.
-const EntityRecordsFloat = lazyRetry(() => import('../../shared/EntityRecordsFloat.tsx'), 'products-records-float')
 const ProductDescriptionDetailModal = lazyRetry(() => import('./ProductDescriptionDetailModal'), 'products-description-detail-modal')
 // D3 (Part 422): the detail page's report sections (batch summary,
 // movements with running balance, sales breakdown, suppliers) -- its own
 // chunk, loaded only when a detail pane opens.
 const ProductDetailReport = lazyRetry(() => import('./ProductDetailReport.tsx'), 'products-detail-report')
+// With the report off (Inventory) the same Stock records open from their own chip and read nothing until then.
+const StockRecordsFloat = lazyRetry(() => import('./ProductDetailStockRecords.tsx'), 'detail-stock-records-float')
 
 // The links row's chip shape; ProductDetailReport's own chips use the same
 // string (it is a lazy chunk, so importing a shared constant from it would pull
@@ -153,6 +151,27 @@ type PriceCellProps = {
   children: ReactNode
 }
 
+// Both live outside the window: a component declared inside it is a new one on every redraw, which rebuilds the links in
+// it and loses a tap that is under way.
+// The word stands right beside its value (owner, 27 Dec: no gap between Stock and 0).
+function Row({ label, children }: DetailRowProps) {
+  return (
+    <div className="flex min-w-0 items-baseline gap-1.5">
+      <span className="shrink-0 text-xs leading-relaxed text-gray-500 dark:text-gray-400">{label}</span>
+      <span className="min-w-0 flex-1 text-sm text-gray-800 dark:text-gray-200">{children}</span>
+    </div>
+  )
+}
+
+function PriceCell({ label, children }: PriceCellProps) {
+  return (
+    <div className="flex min-w-0 flex-wrap items-baseline gap-x-1">
+      <span className="shrink-0 text-xs leading-relaxed text-gray-500 dark:text-gray-400">{label}</span>
+      <span className="min-w-0 text-sm font-medium tabular-nums">{children}</span>
+    </div>
+  )
+}
+
 export default function ProductDetailModal({
   visible,
   children,
@@ -190,12 +209,11 @@ export default function ProductDetailModal({
   const foldId = useId()
   // P10-6: the calculated-cost float.
   const [costFloatOpen, setCostFloatOpen] = useState(false)
-  // The product's Records (field history). Its rows come from the audit
-  // trail, read through the audit_log permission, whose 'view' tier answers
-  // with the CALLER'S OWN entries only; a list scoped to one reader presented
-  // as "this product's history" is a wrong answer, so the link appears only
-  // at the tier that sees all of it.
-  const [fieldHistoryOpen, setFieldHistoryOpen] = useState(false)
+  // The product's edits in Stock records come from the audit trail, read
+  // through the audit_log permission, whose 'view' tier answers with the
+  // CALLER'S OWN entries only; a list scoped to one reader presented as "this
+  // product's history" is a wrong answer, so they appear only at the tier that
+  // sees all of it.
   const canReadFieldHistory = getPermissionTier('audit_log') === 'full'
   const T = (key: string, fallback: string) => {
     const translated = typeof t === 'function' ? t(key) : ''
@@ -209,7 +227,7 @@ export default function ProductDetailModal({
   const panelRef = useRef<HTMLDivElement | null>(null)
   // The window rises above a phone keyboard: Inventory counts in it.
   useVisualViewportInset()
-  useDialogKeyboard(panelRef, { enabled: folding, promptOpen: false, onPromptEscape: () => {}, onEscape: () => { if (costFloatOpen) return; if (fieldHistoryOpen) setFieldHistoryOpen(false); else if (descriptionDetailOpen) setDescriptionDetailOpen(false); else onClose() } })
+  useDialogKeyboard(panelRef, { enabled: folding, promptOpen: false, onPromptEscape: () => {}, onEscape: () => { if (costFloatOpen) return; if (descriptionDetailOpen) setDescriptionDetailOpen(false); else onClose() } })
   useInert(panelRef, covered, true)
   // One active branch: its chip would only repeat the quantity above.
   const branchStockLines = showStock ? branchStockLinesWorthShowing(p.branch_stock || []) : []
@@ -247,27 +265,23 @@ export default function ProductDetailModal({
   // The list read attaches a scalar `batch_count` instead of the full array
   // (see cloudflare/src/lib/productBatches.ts's attachBatchCounts), so a
   // detail opened straight from a list row has the number but not the rows.
-  const batchCount = visibleBatches.length || Number((p as { batch_count?: unknown }).batch_count || 0)
   const productId = Number(p.id)
-  // The word stands right beside its value (owner, 27 Dec: no gap between Stock and 0).
-  const Row = ({ label, children }: DetailRowProps) => (
-    <div className="flex min-w-0 items-baseline gap-1.5">
-      <span className="shrink-0 text-xs leading-relaxed text-gray-500 dark:text-gray-400">{label}</span>
-      <span className="min-w-0 flex-1 text-sm text-gray-800 dark:text-gray-200">{children}</span>
-    </div>
-  )
-  const PriceCell = ({ label, children }: PriceCellProps) => (
-    <div className="flex min-w-0 flex-wrap items-baseline gap-x-1">
-      <span className="shrink-0 text-xs leading-relaxed text-gray-500 dark:text-gray-400">{label}</span>
-      <span className="min-w-0 text-sm font-medium tabular-nums">{children}</span>
-    </div>
-  )
-
-  // Received dates and Records lead the links row; the report renders them
-  // first inside its own chip row (and so does its loading fallback).
+  // `batch_count` counts only the dates that hold stock; the report knows the dates with none, so its total wins.
+  const [batchTotal, setBatchTotal] = useState<{ productId: number; count: number } | null>(null)
+  const batchCount = batchTotal?.productId === productId ? batchTotal.count : visibleBatches.length || Number((p as { batch_count?: unknown }).batch_count || 0)
+  const showHistory = report && productId > 0 && canReadProductHistory
+  // A viewer shown no stock (a blind count) gets no list of stock figures either.
+  const ownRecords = !report && showStock && productId > 0 && (canReadProductHistory || canReadFieldHistory)
+  const [recordsOpen, setRecordsOpen] = useState(false)
+  // Without the report nothing says whether a date with no stock exists, so the chip stays while the window can open.
+  const showBatchChip = batchCount > 0 || (!showHistory && !!onManageBatches && productId > 0)
+  // The branch choice of this product lasts while its details are open.
+  useProductBranchChoice(productId)
+  // Received dates leads the links row; the report renders it first inside its
+  // own chip row (and so does its loading fallback).
   const leadingPills = (
     <>
-      {batchCount ? (
+      {showBatchChip ? (
         <button
           type="button"
           onClick={onManageBatches}
@@ -275,20 +289,8 @@ export default function ProductDetailModal({
           className={`${LINK_CHIP} bg-amber-50/70 text-amber-700 hover:bg-amber-50 disabled:cursor-default dark:bg-amber-950/20 dark:text-amber-200 dark:hover:bg-amber-950/30`}
         >
           <Layers className="h-3.5 w-3.5 shrink-0" />
-          <span className="detail-scroll-text min-w-0">{T('batches', 'Received dates')}</span>
-          <span className="text-amber-500/80 dark:text-amber-300/70">({batchCount})</span>
-        </button>
-      ) : null}
-      {canReadFieldHistory && productId > 0 ? (
-        <button
-          type="button"
-          data-product-field-history=""
-          onClick={() => setFieldHistoryOpen(true)}
-          className={`${LINK_CHIP} bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-700/60 dark:text-gray-300 dark:hover:bg-gray-700`}
-        >
-          <History className="h-3.5 w-3.5 shrink-0" />
-          {/* leading-relaxed: Khmer subscripts clip in a Latin line box. */}
-          <span className="detail-scroll-text min-w-0 leading-relaxed">{T('field_history', 'Records')}</span>
+          <span className="detail-scroll-text min-w-0 leading-relaxed">{T('batches', 'Received dates')}</span>
+          {batchCount > 0 ? <span className="text-amber-500/80 dark:text-amber-300/70">({batchCount})</span> : null}
         </button>
       ) : null}
     </>
@@ -515,14 +517,30 @@ export default function ProductDetailModal({
             {/* The links row, rendered ONCE at every width (it used to mount
                 the report twice, one copy hidden by CSS, so every open fetched
                 it twice). Content-sized chips wrap to a second line on phones. */}
-            {report && productId > 0 && canReadProductHistory ? (
+            {report && (showHistory || (canReadFieldHistory && productId > 0)) ? (
               <div className="border-t border-gray-100 pt-2.5 dark:border-gray-700" data-detail-links-row="">
                 <Suspense fallback={<div className="flex flex-wrap gap-1.5">{leadingPills}</div>}>
-                  <ProductDetailReport productId={productId} barcode={p.barcode} t={t || (() => undefined)} fmtUSD={fmtUSD} leadingPills={leadingPills} />
+                  <ProductDetailReport productId={productId} barcode={p.barcode} t={t || (() => undefined)} fmtUSD={fmtUSD} fmtKHR={fmtKHR} leadingPills={leadingPills}
+                    history={showHistory} audit={canReadFieldHistory} createdAt={p.created_at} canViewCosts={canViewCosts} onLeave={onClose} onBatchTotal={(count) => setBatchTotal({ productId, count })} />
                 </Suspense>
               </div>
-            ) : batchCount ? (
-              <div className="flex flex-wrap gap-1.5 border-t border-gray-100 pt-2.5 dark:border-gray-700" data-detail-links-row="">{leadingPills}</div>
+            ) : showBatchChip || ownRecords ? (
+              <div className="flex flex-wrap gap-1.5 border-t border-gray-100 pt-2.5 dark:border-gray-700" data-detail-links-row="">
+                {showBatchChip ? leadingPills : null}
+                {ownRecords ? (
+                  <button type="button" data-product-stock-records="" onClick={() => setRecordsOpen(true)} className={`${LINK_CHIP} bg-orange-50 text-orange-700 hover:bg-orange-100 dark:bg-orange-900/20 dark:text-orange-300`}>
+                    <History className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span className="detail-scroll-text min-w-0 leading-relaxed">{T('stock_records', 'Stock records')}</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+            {recordsOpen && ownRecords ? (
+              <Suspense fallback={null}>
+                <StockRecordsFloat productId={productId} subject={productName} createdAt={p.created_at} canViewCosts={canViewCosts}
+                  onClose={() => setRecordsOpen(false)} onLeave={() => { setRecordsOpen(false); onClose() }}
+                  t={(key) => t?.(key)} fmtUSD={(value) => fmtUSD(Number(value))} fmtKHR={(value) => String(fmtKHR ? fmtKHR(Number(value)) : value)} />
+              </Suspense>
             ) : null}
           </div>
 
@@ -587,21 +605,6 @@ export default function ProductDetailModal({
             brand={p.brand}
             onClose={() => setDescriptionDetailOpen(false)}
             t={t}
-          />
-        </Suspense>
-      ) : null}
-      {fieldHistoryOpen ? (
-        <Suspense fallback={null}>
-          <EntityRecordsFloat
-            entity="product"
-            entityId={productId || 0}
-            subject={productName}
-            createdAt={p.created_at}
-            canViewCosts={canViewCosts}
-            onClose={() => setFieldHistoryOpen(false)}
-            t={(key) => (typeof t === 'function' ? (t(key) ?? key) : key)}
-            fmtUSD={(value) => fmtUSD(Number(value))}
-            fmtKHR={(value) => fmtKHR(Number(value))}
           />
         </Suspense>
       ) : null}

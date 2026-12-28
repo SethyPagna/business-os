@@ -34,6 +34,7 @@ const portal = load('routes/portal.ts', {
   '../lib/anonymousCustomer': anonymousCustomer,
   '../lib/safeLinkUrl': load('lib/safeLinkUrl.ts'),
   '../lib/portalText': load('lib/portalText.ts'),
+  '../lib/portalSocialAccountsStore': load('lib/portalSocialAccountsStore.ts', { './portalSocialAccounts': load('lib/portalSocialAccounts.ts') }),
   '../lib/productPlan': { planHasFeature: () => true },
 })
 const permissionsModule = load('lib/permissions.ts')

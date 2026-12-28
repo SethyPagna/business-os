@@ -17,6 +17,7 @@
 
 import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { flushSync } from 'react-dom'
 import { useSavingGate } from '../../utils/useSavingGate.ts'
 import SavingBlockedNote from '../shared/SavingBlockedNote.tsx'
 import KeyboardRoom from '../shared/KeyboardRoom.tsx'
@@ -408,6 +409,8 @@ type PosOrder = Record<string, unknown> & {
   checkoutReviewRate?: number
   /** The receipt an earlier press of this order saved before the order was changed. */
   earlierReceipt?: string
+  /** The name of a customer who was taken off this order because they are no longer in Customers. */
+  goneCustomer?: string
   customPayment?: boolean
   customer: CustomerRecord & {
     _baseCustomer?: CustomerRecord
@@ -2019,7 +2022,7 @@ export default function POS() {
           const order = ordersRef.current.find((entry) => entry.id === resolvedActiveId)
           if (order && customerIsGone(answer, selected.id) && withoutGoneCustomer(order, selected.id)) {
             setOrders((previous) => previous.map((entry) => (entry.id === order.id && withoutGoneCustomer(entry, selected.id)) || entry))
-            notify(t('pos_customer_gone').replace('{name}', String(order.customer.name || '')), 'error')
+            sayCustomerGone(order.customer.name)
           }
         }
         const openSearch = posCustomerSearchRequest(customerSearchRef.current, customerPickerOpenRef.current)
@@ -2047,6 +2050,12 @@ export default function POS() {
     setCustomerSuggestions(authoritativePosCustomerSuggestions(customers, customerResultsQuery, active?.customerSearch || ''))
   }, [active?.customerSearch, customerResultsQuery, customers])
 
+  // Said until another customer is chosen or typed.
+  const customerGoneHere = Boolean(active.goneCustomer && active.customer.id == null && !active.customerSearch)
+  const customerSectionRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (customerGoneHere) customerSectionRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [customerGoneHere])
   const customerAsideRef = useRef<SetAsideCustomer | null>(null)
   const changeCustomerSearch = (value: string): void => {
     // Invalidate before the debounce starts the next request. Otherwise the
@@ -2890,7 +2899,7 @@ export default function POS() {
     }
     // Said only when the line went in and it really adds nothing.
     if (addsNothingForWantOfDollars(product, priceValues.applied_price_usd)) notify(t('pos_no_usd_price'), 'warning')
-    patchActive({ cart: newCart, money_precision_version: version, earlierReceipt: active.cart.length > 0 ? active.earlierReceipt : undefined, saleRequestId: (active.cart.length > 0 && active.saleRequestId) || newSaleRequestId() })
+    patchActive({ cart: newCart, money_precision_version: version, ...(active.cart.length > 0 ? {} : { earlierReceipt: undefined, goneCustomer: undefined }), saleRequestId: (active.cart.length > 0 && active.saleRequestId) || newSaleRequestId() })
     // Clear + refocus the search only on desktop -- both exist for the
     // barcode-scanner workflow (scan -> item added -> search cleared ->
     // ready for the next scan without touching the keyboard). On mobile
@@ -2922,6 +2931,40 @@ export default function POS() {
     if (qty > stockCeiling) { quantityRefusedRef.current = 'said'; notify(t('not_enough_stock'), 'error'); return }
     patchActive({ cart: active.cart.map((item) => getCartLineId(item) === cartLineId ? { ...item, quantity: qty } : item) })
   }
+
+  // On a tablet a touched button does not leave the box being typed in, and a line that goes away with its order or page takes the half-typed number along.
+  // So every press first takes what is typed in a line, drawn before the button does its work, as it goes with a mouse.
+  // A press that ended a refused number does nothing else in that line: it would count from the old number, and at 1 the minus takes the product off the order.
+  useEffect(() => {
+    if (!isActive) return
+    let line: Element | null = null
+    const startPress = () => {
+      line = document.activeElement?.closest('[data-pos-line]') ?? null
+      quantityRefusedRef.current = ''
+    }
+    const takeTypedLine = (event: MouseEvent) => {
+      const typing = document.activeElement, target = event.target as Node
+      // Complete takes it itself: it has to know whether the number was refused.
+      if (completeSaleRef.current?.contains(target)) return
+      if (typing instanceof HTMLInputElement && typing !== target && typing.closest('[data-pos-line]')) {
+        startPress()
+        flushSync(() => typing.blur())
+      } else if (!event.detail) return // Pressed without a pointer: the box was left before this press.
+      const refused = quantityRefusedRef.current
+      quantityRefusedRef.current = ''
+      if (!refused || !line?.contains(target)) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (refused !== 'said') notify(t(refused), 'error')
+    }
+    // A mouse leaves the box between these two.
+    document.addEventListener('pointerdown', startPress, true)
+    document.addEventListener('click', takeTypedLine, true)
+    return () => {
+      document.removeEventListener('pointerdown', startPress, true)
+      document.removeEventListener('click', takeTypedLine, true)
+    }
+  }, [isActive, notify, t])
 
   // G1: "buy >= X save Y" rules depend on the line's QUANTITY, so every
   // cart change re-evaluates 'promotion'-mode lines through the shared
@@ -3277,14 +3320,9 @@ export default function POS() {
   const basketRounding = moneyVersion === 1 ? v1Basket.totals?.rounding ?? null : null
   const totalUsd     = basketRounding?.payableTotal2 ?? calculatedTotalUsd
   const totalKhr     = moneyVersion === 1 ? v1Basket.totals?.totalKhr ?? 0 : Math.round(afterDiscKhr + taxKhr + customerFeeKhr)
-  // On a tablet a touched button does not leave the box being typed in: its number is taken first. The promotion and wholesale prices follow that number one
-  // drawing later, so Exact waits until neither changes a price any more, and pays the total of that drawing.
+  // The promotion and wholesale prices follow a typed quantity one drawing later, so Exact waits until neither changes a price any more, and pays the total
+  // of that drawing.
   const [exactDue, setExactDue] = useState<'usd' | 'khr' | null>(null)
-  const payExact = (currency: 'usd' | 'khr') => {
-    const typing = document.activeElement as HTMLElement | null
-    if (typing?.tagName === 'INPUT') typing.blur()
-    setExactDue(currency)
-  }
   useEffect(() => {
     if (!exactDue || repricePromotions() || repriceWholesale()) return
     setExactDue(null)
@@ -3465,11 +3503,12 @@ export default function POS() {
     return true
   }
 
-  /** The same sale, saved by an earlier press with another payment, status or change than this press sent: it is not sold again, and the page and its receipt say
-   *  how it was saved, or the drawer would be wrong and nobody would know. */
+  /** The same sale, saved by an earlier press with another total, payment, status, change or delivery than this press sent: it is not sold again, and the page and
+   *  its receipt say how it was saved, or the drawer would be wrong and nobody would know. */
   const notedReceipt = (result: unknown, saved: Record<string, unknown>, sent: Record<string, unknown> | undefined): Record<string, unknown> => {
     if (!sent || (result as { duplicate?: unknown } | null)?.duplicate !== true || !savedSaleIsSent(saved, sent)) return saved
-    const otherwise = savedSalePaidOtherwise(saved, sent, { status: sale => getStatusBadgeLabel(saleStatusDisplay(sale).status, t), change: t('change'), usd: fmtUSD, khr: fmtKHR })
+    const otherwise = savedSalePaidOtherwise(saved, sent, { status: sale => getStatusBadgeLabel(saleStatusDisplay(sale).status, t), change: t('change'),
+      delivery: t('delivery'), noDelivery: t('pos_no_delivery'), storePays: t('store_pays'), usd: fmtUSD, khr: fmtKHR })
     if (!otherwise) return saved
     const note = t('pos_saved_otherwise').replace('{saved}', () => otherwise.saved).replace('{sent}', () => otherwise.sent)
     notify(note, 'warning')
@@ -3530,7 +3569,7 @@ export default function POS() {
         if (isActorReadScopeCurrent(checkoutScope)) {
           if ((error as { code?: string })?.code === 'sale_pricing_quote_conflict') setOrders(previous => previous.map(order => order.id === resolvedActiveId && order.checkoutRequestId === pendingId ? { ...order, checkoutReviewRequestId: pendingId, checkoutReviewRate: Number((error as { params?: { exchange_rate?: unknown } }).params?.exchange_rate) || undefined } : order))
           const releaseKind = saleRefusalReleaseKind(error)
-          if (releaseKind !== 'none') { if (await releaseCashShiftRefusal(pendingId, checkoutScope, finishRecorded, releaseKind === 'shift')) return }
+          if (releaseKind !== 'none') { if (await releaseCashShiftRefusal(pendingId, checkoutScope, finishRecorded, releaseKind)) return }
           notify(saleSubmitRefusalText(error, t) ?? (getErrorMessage(error) === 'money_checkout_recovery_required' ? t('money_checkout_recovery_required') : getErrorMessage(error, t('error'))), 'error')
         }
       } finally { checkoutInFlightRef.current = false; setLoading(false) }
@@ -3751,7 +3790,7 @@ export default function POS() {
     } catch (e) {
       if (!isActorReadScopeCurrent(checkoutScope)) return
       const releaseKind = submittedRequestId ? saleRefusalReleaseKind(e) : 'none'
-      if (submittedRequestId && releaseKind !== 'none') { if (await releaseCashShiftRefusal(submittedRequestId, checkoutScope, finishRecorded, releaseKind === 'shift')) return }
+      if (submittedRequestId && releaseKind !== 'none') { if (await releaseCashShiftRefusal(submittedRequestId, checkoutScope, finishRecorded, releaseKind)) return }
       if (submittedRequestId && (e as { code?: string })?.code === 'sale_pricing_quote_conflict') setOrders(previous => previous.map(order => order.id === resolvedActiveId && order.checkoutRequestId === submittedRequestId ? { ...order, checkoutReviewRequestId: submittedRequestId!, checkoutReviewRate: Number((e as { params?: { exchange_rate?: unknown } }).params?.exchange_rate) || undefined } : order))
       // Y2: a timeout is NOT a confirmed failure -- the request keeps
       // running server-side and may commit. Say so, and say that retrying
@@ -3771,9 +3810,16 @@ export default function POS() {
     }
   }
 
+  /** The customer box opens, where the line about the customer stays until another one is chosen. */
+  const sayCustomerGone = (name: unknown): void => {
+    setShowCustomer(true)
+    if (cartViewMode === 'products') setPersistedCartViewMode('all')
+    notify(t('pos_customer_gone').replace('{name}', () => String(name || '')), 'error')
+  }
+
   // R40: the Worker refused cash for want of an open shift BEFORE writing anything (and after its duplicate lookup, so this request never committed): the
   // frozen checkout is released so the cart stays editable and the tender can change, and the shift gate re-reads the till's shift (opening prompt or closed state).
-  const releaseCashShiftRefusal = async (requestId: string, scope: ReturnType<typeof captureActorReadScope>, finishRecorded: (result: unknown) => void, rereadShift = true): Promise<boolean> => {
+  const releaseCashShiftRefusal = async (requestId: string, scope: ReturnType<typeof captureActorReadScope>, finishRecorded: (result: unknown) => void, releaseKind: ReturnType<typeof saleRefusalReleaseKind>): Promise<boolean> => {
     const orderId = resolvedActiveId
     const transport = await getSaleWriteTransport().catch(() => null)
     const outcome = transport ? await cashShiftRefusalOutcome((id) => transport.recoverSaleCreateReceipt(id), requestId) : { kind: 'keep' as const }
@@ -3782,9 +3828,16 @@ export default function POS() {
     if (outcome.kind !== 'release') return false
     const orderKey = String(orderId || 'pos-order')
     if (checkoutRequestIdsRef.current.get(orderKey) === requestId) checkoutRequestIdsRef.current.delete(orderKey)
-    setOrders(previous => previous.map(order => order.id === orderId && order.checkoutRequestId === requestId ? { ...order, checkoutRequestId: '', checkoutPayload: undefined, checkoutReviewRequestId: undefined } : order))
-    if (rereadShift) window.dispatchEvent(new Event(SHIFT_STATE_CHANGED_EVENT))
-    return false
+    const goneCustomer = releaseKind === 'customer' ? ordersRef.current.find(order => order.id === orderId)?.customer : null
+    setOrders(previous => previous.map(order => {
+      if (order.id !== orderId || order.checkoutRequestId !== requestId) return order
+      const freed = { ...order, checkoutRequestId: '', checkoutPayload: undefined, checkoutReviewRequestId: undefined }
+      return (goneCustomer && withoutGoneCustomer(freed, goneCustomer.id)) || freed
+    }))
+    if (releaseKind === 'shift') window.dispatchEvent(new Event(SHIFT_STATE_CHANGED_EVENT))
+    if (goneCustomer?.id == null) return false
+    sayCustomerGone(goneCustomer.name)
+    return true
   }
 
   const reviewCheckoutPrices = async () => {
@@ -4237,7 +4290,7 @@ export default function POS() {
           >
 
             {/* Customer section (collapsible) */}
-            <div className="border-t border-gray-200 dark:border-gray-700">
+            <div ref={customerSectionRef} className="border-t border-gray-200 dark:border-gray-700">
               <div className="flex items-center justify-between px-3 py-2">
                 <button className="flex-1 text-left flex items-center gap-2 text-xs font-medium text-gray-600 dark:text-gray-400" onClick={() => setShowCustomer(v => !v)}>
                   <span>{t('pos_customer')||t('customer')||'Customer'}</span>
@@ -4253,11 +4306,12 @@ export default function POS() {
                 ) : null}
                 {canAddCustomer ? <button onClick={() => { resetQuickCustomerAddressPreset(); setCustomerGenderRefused(false); setShowAddCustomer(true) }} className="ml-2 text-xs text-blue-500 hover:text-blue-700 font-medium whitespace-nowrap">{t('add_new')||'+ New'}</button> : null}
               </div>
+              {customerGoneHere ? <p role="status" className="px-3 pb-2 text-xs text-red-600 dark:text-red-400">{t('pos_customer_gone').replace('{name}', () => active.goneCustomer ?? '')}</p> : null}
               {showCustomer && (
                 <div className="px-3 pb-3 space-y-2">
                   <div className="relative">
                     <label htmlFor="pos-customer-search" className="sr-only">{t('search_customer')}</label>
-                    <input id="pos-customer-search" name="pos_customer_search" autoComplete="name" className="input text-xs py-1.5 pr-8" placeholder={t('search_customer')} value={active.customerSearch || ''}
+                    <input id="pos-customer-search" name="pos_customer_search" autoComplete="name" aria-invalid={customerGoneHere || undefined} className="input text-xs py-1.5 pr-8" placeholder={t('search_customer')} value={active.customerSearch || ''}
                       onChange={e => changeCustomerSearch(e.target.value)}
                       onFocus={() => setShowCustomerDrop(true)} />
                     {active.customerSearch && <button className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-red-500" onClick={clearCustomer}>{t('clear')||'Clear'}</button>}
@@ -4595,9 +4649,9 @@ export default function POS() {
                   ))}
                 </div>
                 <div className="flex gap-2 mt-1">
-                  <button className="text-xs text-blue-500 hover:underline" onClick={() => payExact('usd')}>{t('pos_exact_amount')} {usdSymbol}</button>
+                  <button className="text-xs text-blue-500 hover:underline" onClick={() => setExactDue('usd')}>{t('pos_exact_amount')} {usdSymbol}</button>
                   <span className="text-gray-300">|</span>
-                  <button className="text-xs text-blue-500 hover:underline" onClick={() => payExact('khr')}>{t('pos_exact_amount')} {khrSymbol}</button>
+                  <button className="text-xs text-blue-500 hover:underline" onClick={() => setExactDue('khr')}>{t('pos_exact_amount')} {khrSymbol}</button>
                 </div>
                 {(paidUsdNum > 0 || paidKhrNum > 0) && (
                   <div className={`mt-1.5 p-2 rounded-lg text-xs ${posTenderCovers ? 'bg-green-50 dark:bg-green-900/20' : 'bg-red-50 dark:bg-red-900/20'}`}>

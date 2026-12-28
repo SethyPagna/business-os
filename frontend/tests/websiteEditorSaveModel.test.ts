@@ -76,18 +76,17 @@ await runTest('T-S2: Discard puts back the loaded values and drops the private a
 
   const discarded = discardEditorDraft!(LOADED_DRAFT, STAFF, privateAi)
   privateAi = discarded.privateAi
-  const draft = { ...discarded.draft, customer_portal_business_tagline: 'New tagline' }
+  const draft: Record<string, unknown> = { ...discarded.draft, customer_portal_business_tagline: 'New tagline' }
   const edited = draftModule.markEdited(discarded.editedKeys, 'customer_portal_business_tagline')
 
   assert.deepEqual([...edited], ['customer_portal_business_tagline'], 'only the edit made after Discard counts')
   const payload = Object.fromEntries(
     Object.entries({ ...draft, ...privateAiSaveChanges(privateAi).updates })
-      .filter(([key]) => draftModule.isLoadedOrEditedKey(key, STAFF, edited)),
+      .filter(([key]) => draftModule.isEditedSetting(key, edited)),
   )
-  assert.equal(payload.customer_portal_business_tagline, 'New tagline')
-  assert.equal(payload.business_name, 'Leang Cosmetics', 'the discarded shop name is not saved')
-  assert.equal(Object.prototype.hasOwnProperty.call(payload, 'customer_portal_ai_prompt'), false, 'the discarded private prompt is not saved')
-  assert.equal(payload.customer_portal_low_stock_threshold, '4', 'the loaded value is the stored one, never the editor default')
+  assert.deepEqual(payload, { customer_portal_business_tagline: 'New tagline' }, 'neither the discarded shop name nor the discarded private prompt is saved')
+  assert.equal(draft.business_name, 'Leang Cosmetics')
+  assert.equal(draft.customer_portal_low_stock_threshold, '4', 'the loaded value is the stored one, never the editor default')
   assert.equal(privateAi.status, 'loaded', 'the stored private values stay loaded')
 })
 
@@ -116,8 +115,9 @@ await runTest('T-S3: savePortalDraft answers { ok: true } only after a landed wr
   assert.ok(successAt > save.indexOf('settleSavedEdits('), 'success is answered after the write settled')
   const refusals = returns.filter((value) => value !== '{ ok: true }')
   for (const value of refusals) {
-    assert.match(value, /^(?:refuseSave\(|\{ ok: false\b)/, `every early exit answers false: "return ${value}"`)
+    assert.match(value, /^(?:refuseSave\(|refuseReplacing\(|joinAccountsChangedElsewhere\(|\{ ok: false\b)/, `every early exit answers false: "return ${value}"`)
   }
+  assert.match(page, /function joinAccountsChangedElsewhere\([^\n]*\{\n(?: {4}(?!return)[^\n]*\n)+ {4}return refuseSave\(/, 'joining two lists saves nothing, so it answers false too')
   const catchBlock = save.slice(save.lastIndexOf('} catch (error) {'))
   assert.match(catchBlock, /return \{ ok: false \}/, 'a thrown save answers false')
   assert.match(page, /type PortalSaveResult = \{ ok: true \} \| \{ ok: false; field\?: string; messageKey\?: string \}/)
@@ -136,8 +136,8 @@ await runTest('R-AB-F 2: a Save before the first load settled writes nothing and
   const editorBranch = load.slice(load.indexOf('\n      return\n    }\n'))
   const landedAt = editorBranch.indexOf('editorBaselineLoadedRef.current = true')
   assert.ok(landedAt > editorBranch.indexOf("throw new Error('Failed to load the website')"), 'only a bootstrap that carried a config sets it')
-  assert.match(editorBranch, /else if \(!editorBaselineLoadedRef\.current\) setEditorDraft\(\(current\) => keepEditedValues\(overlayStaffSettings\(buildDraft\(nextConfig\), staffSettingsRef\.current\), current, editedKeysRef\.current\)\)/,
-    'a first load that lands after an early edit fills every key the owner did not touch')
+  assert.match(editorBranch, /\n {4}setEditorDraft\(\(current\) => keepEditedValues\(overlayStaffSettings\(buildDraft\(nextConfig\), staffSettingsRef\.current\), current, editedKeysRef\.current\)\)/,
+    'a load that lands after an edit fills every key the owner did not touch')
 })
 
 await runTest('R-AB-F 2: the first load keeps what was typed and takes the stored value for everything else', () => {
@@ -201,7 +201,7 @@ await runTest('T-S5: every buildDraft key and every save-payload key maps to exa
   const draftKeys = keysOf(between(page, 'function buildDraft(', '\n}\n'))
   assert.ok(draftKeys.length > 100, `parsed buildDraft (${draftKeys.length} keys)`)
   const payloadKeys = keysOf(between(savePortalDraftSource(), 'const fullSavePayload', 'const privateAiChanges'))
-  assert.ok(payloadKeys.length > 100, `parsed the save payload (${payloadKeys.length} keys)`)
+  assert.ok(payloadKeys.length > 80, `parsed the save payload (${payloadKeys.length} keys; the accounts join it as one unit)`)
   const hidden = new Set<string>(HIDDEN_DRAFT_KEYS)
   for (const key of new Set([...draftKeys, ...payloadKeys])) {
     const section = sectionIdForKey(key)
@@ -342,7 +342,9 @@ await runTest('T-S12: every field sits in a section whose gate is the grant that
     assert.equal(holder?.id, sectionIdForKey(key), `${key} is edited inside #portal-section-${holder?.id} but belongs to ${sectionIdForKey(key)}`)
     placed += 1
   }
-  assert.ok(placed > 80, `checked ${placed} field writes`)
+  assert.ok(placed > 70, `checked ${placed} field writes`)
+  const accountsAt = surfaceSource.indexOf('<SocialAccountsPanel ')
+  assert.equal([...markers].reverse().find((marker) => marker.at <= accountsAt)?.id, sectionIdForKey('customer_portal_social_accounts'), 'the accounts list is edited in the section its key belongs to')
 })
 
 await runTest('T-S12 wiring: CatalogPage\'s gate literal is the table in editorSections.ts, without importing it at run time (a catalog -> catalog-editor chunk cycle)', async () => {

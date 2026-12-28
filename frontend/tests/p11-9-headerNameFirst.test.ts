@@ -17,7 +17,7 @@ assert.ok(headerAt > 0 && navAt > headerAt, 'the header and the tab nav still ex
 const header = previewSurface.slice(headerAt, navAt)
 
 assert.ok(header.indexOf('<h1') > 0, 'the shop name is in the header')
-assert.match(header, /<div className="flex items-center gap-2 px-1 py-2 sm:py-3">/, 'the name sits in one flex row at every width')
+assert.match(header, /<div className="flex items-center gap-2 px-1 py-2 (?:max-\[359px\]:px-0 )?sm:py-3">/, 'the name sits in one flex row at every width')
 assert.match(header, /<div className="flex min-h-\[3\.25rem\] min-w-0 flex-1 flex-col justify-center sm:block sm:min-h-0">/, 'the name block takes the space, may shrink, and keeps room for two name lines on a phone so the tabs do not move when the name arrives')
 assert.doesNotMatch(header, /row-start-|grid-cols-|col-span-/, 'no grid rows: nothing is pushed to a second row on a phone')
 assert.doesNotMatch(header, /PortalSocialRow|data-portal-social-row/, 'the social chip row under the header is gone')

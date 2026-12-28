@@ -88,6 +88,13 @@ function matchesKind(value: unknown, kind: PaintValueKind): boolean {
   return isPlainRecord(value) && Object.values(value).every((entry) => typeof entry === 'string')
 }
 
+/** One unreadable entry leaves alone; it does not take the shop's other links with it. */
+function textEntries(value: unknown): unknown {
+  if (!isPlainRecord(value)) return value
+  const kept = Object.entries(value).filter(([, entry]) => typeof entry === 'string')
+  return kept.length ? Object.fromEntries(kept) : undefined
+}
+
 export function parsePaintEmbed(raw: string): PlainRecord | null {
   if (!raw || new TextEncoder().encode(raw).length > PAINT_EMBED_MAX_BYTES) return null
   let embed: unknown
@@ -100,7 +107,8 @@ export function parsePaintEmbed(raw: string): PlainRecord | null {
   const source = embed.config
   const config: PlainRecord = {}
   for (const [key, kind] of Object.entries(PAINT_CONFIG_SCHEMA)) {
-    if (matchesKind(source[key], kind)) config[key] = source[key]
+    const value = kind === 'textMap' ? textEntries(source[key]) : source[key]
+    if (matchesKind(value, kind)) config[key] = value
   }
   return config
 }
