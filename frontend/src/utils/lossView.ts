@@ -63,6 +63,8 @@ export interface LossFigures {
   /** Broken goods a customer brought back, thrown away: profit already carries their cost, so they are in no group and never in the sum. */
   returnedUsd: number
   returnedQty: number
+  /** Rows of returned goods nobody put a cost on. */
+  returnedUnvalued: number
 }
 
 const amount = (value: unknown): number => Number(value) || 0
@@ -78,7 +80,7 @@ export function lossFiguresOf(totals: unknown): LossFigures | null {
     brokenUsd: amount(row.removal_loss_broken_usd), lostUsd: amount(row.removal_loss_lost_usd), unsortedUsd: sorted ? amount(row.removal_loss_unsorted_usd) : usd,
     brokenQty: amount(row.removal_loss_broken_qty), lostQty: amount(row.removal_loss_lost_qty), unsortedQty: sorted ? amount(row.removal_loss_unsorted_qty) : qty,
     unvalued: amount(row.removal_loss_unvalued_rows),
-    returnedUsd: amount(row.removal_loss_returned_usd), returnedQty: amount(row.removal_loss_returned_qty),
+    returnedUsd: amount(row.removal_loss_returned_usd), returnedQty: amount(row.removal_loss_returned_qty), returnedUnvalued: amount(row.removal_loss_returned_unvalued_rows),
   }
 }
 
@@ -109,15 +111,15 @@ export function lossGroupRows(losses: LossFigures, tr: Translate): Array<{ key: 
 export function lossCard(losses: LossFigures, incl: { revenueUsd: number; profitUsd: number }, tr: Translate, fmtUsd: (value: number) => string) {
   const label = lossLabels(tr), groups = lossGroupRows(losses, tr)
   const units = (qty: number) => (qty === 1 ? tr('loss_units_one', '1 unit', '1 ឯកតា') : tr('loss_units', '{count} units', '{count} ឯកតា')).replace('{count}', String(qty))
-  const unvalued = losses.unvalued ? tr('rpt_note_removal_unvalued', '{count} removed row(s) had no recorded cost').replace('{count}', String(losses.unvalued)) : ''
+  const withoutCost = (rows: number) => (rows ? ` (${tr('rpt_note_removal_unvalued', '{count} removed row(s) had no recorded cost').replace('{count}', String(rows))})` : '')
   return {
     label: label.losses,
     value: fmtUsd(losses.usd),
     sub: groups.map((group) => `${group.label} ${fmtUsd(group.usd)}`).join(' | '),
     details: [
       ...groups.map((group) => ({ label: group.label, value: `${fmtUsd(group.usd)} · ${units(group.qty)}` })),
-      { label: label.losses, value: `${fmtUsd(losses.usd)} · ${units(losses.qty)}${unvalued ? ` (${unvalued})` : ''}` },
-      ...(losses.returnedUsd || losses.returnedQty ? [{ label: label.returned, value: `${fmtUsd(losses.returnedUsd)} · ${units(losses.returnedQty)}` }] : []),
+      { label: label.losses, value: `${fmtUsd(losses.usd)} · ${units(losses.qty)}${withoutCost(losses.unvalued)}` },
+      ...(losses.returnedUsd || losses.returnedQty ? [{ label: label.returned, value: `${fmtUsd(losses.returnedUsd)} · ${units(losses.returnedQty)}${withoutCost(losses.returnedUnvalued)}` }] : []),
       { label: label.revenue, value: fmtUsd(incl.revenueUsd) },
       { label: label.profit, value: fmtUsd(incl.profitUsd) },
     ],
@@ -131,6 +133,7 @@ export interface LossChartFields {
   removal_loss_broken_usd?: number
   removal_loss_lost_usd?: number
   removal_loss_unsorted_usd?: number
+  removal_loss_returned_usd?: number
 }
 
 const EMPTY_PERIOD = { count: 0, tx_count: 0, revenue_usd: 0, gross_sales_usd: 0, refund_usd: 0, cost_usd: 0, profit_usd: 0 }
@@ -155,6 +158,7 @@ export function chartRowsWithLosses<T extends { period?: string }>(rows: T[], pe
       removal_loss_broken_usd: loss?.brokenUsd ?? 0,
       removal_loss_lost_usd: loss?.lostUsd ?? 0,
       removal_loss_unsorted_usd: loss?.unsortedUsd ?? 0,
+      removal_loss_returned_usd: loss?.returnedUsd ?? 0,
       shown_revenue_usd: amount(revenue) - taken,
       ...(typeof profit === 'number' ? { shown_profit_usd: profit - taken } : {}),
     }

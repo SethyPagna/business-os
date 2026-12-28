@@ -127,7 +127,7 @@ export default function PeriodReport(p: ReportViewProps) {
         { key: 'removal_loss_lost_usd', label: tr('loss_lost', 'Lost'), kind: 'money' as const, value: (r: PeriodRow) => r.removal_loss_lost_usd ?? null, defaultVisible: anyLoss },
         rows.some((r) => r.removal_loss_unsorted_usd) ? { key: 'removal_loss_unsorted_usd', label: tr('loss_unsorted', 'Loss, not sorted'), kind: 'money' as const, value: (r: PeriodRow) => r.removal_loss_unsorted_usd ?? null } : null,
         // Without this column a period that only has such goods is a row of zeros nobody can explain.
-        rows.some((r) => r.removal_loss_returned_usd) ? { key: 'removal_loss_returned_usd', label: tr('loss_returned', 'Broken goods from returns, already counted in profit'), kind: 'money' as const, value: (r: PeriodRow) => r.removal_loss_returned_usd ?? null } : null,
+        rows.some((r) => r.removal_loss_returned_usd || r.removal_loss_returned_unvalued_rows) ? { key: 'removal_loss_returned_usd', label: tr('loss_returned', 'Broken goods from returns, already counted in profit'), kind: 'money' as const, value: (r: PeriodRow) => r.removal_loss_returned_usd ?? null } : null,
       ] : []),
       showLosses ? { key: 'removal_loss_usd', label: tr('rpt_removal_loss', 'Losses (stock removed)'), kind: 'money', value: (r) => r.removal_loss_usd ?? null, defaultVisible: anyLoss } : null,
       // With the switch on, the two columns above carry the figures incl. losses and these two the figures as sold, so a file always has all four, each name once.
