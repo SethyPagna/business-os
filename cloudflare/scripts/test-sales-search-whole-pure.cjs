@@ -86,23 +86,24 @@ function fill() {
 }
 
 const ORDERS = { date: 's.created_at', total: 'COALESCE(s.total_usd, 0)', customer: "COALESCE(s.customer_name, '') COLLATE NOCASE" }
-function wholeList({ search, page, limit, sortBy, sortDir }) {
-  const params = {}, where = plain.buildSalesSearchWhere({ search }, params, OPEN), dir = sortDir === 'asc' ? 'ASC' : 'DESC'
+function wholeList({ search, searchMode, page, limit, sortBy, sortDir }) {
+  const params = {}, where = plain.buildSalesSearchWhere({ search, searchMode }, params, OPEN), dir = sortDir === 'asc' ? 'ASC' : 'DESC'
   return db.prepare(`SELECT s.id FROM sales s LEFT JOIN customers c ON c.id = s.customer_id WHERE ${where} ORDER BY ${ORDERS[sortBy]} ${dir}, s.id ${dir} LIMIT ${limit} OFFSET ${(page - 1) * limit}`).all(params).map((row) => row.id)
 }
-const QUERIES = ['cream', 'serum', 'balm', 'ក្រែម', 'dara', 'T-7', '88500', 'laneige', 'cream night', 'cream night balm serum', 'zzz', 'old name', 'cream, dara']
-async function lists(get, shops) {
-  const found = { compared: 0, different: 0, rows: 0, near: 0, whole: 0 }
+const QUERIES = ['cream', 'serum', 'balm', 'ក្រែម', 'dara', 'T-7', '88500', 'laneige', 'cream night', 'cream night balm serum', 'zzz', 'old name', 'cream, dara', 'serum, sophea', 'balm, dara']
+async function lists(get, shops, queries = QUERIES) {
+  const found = { compared: 0, different: 0, rows: 0, near: 0, whole: 0, late: 0, either: 0 }
   for (let shop = 0; shop < shops; shop += 1) {
     fill()
     for (let n = 0; n < 60; n += 1) {
-      const query = { search: pick(QUERIES), page: pick([1, 1, 1, 2, 3]), limit: pick([1, 5, 10, 20, 50]), sortBy: pick(['date', 'date', 'date', 'total', 'customer']), sortDir: pick(['desc', 'desc', 'asc']) }
+      const query = { search: pick(queries), page: pick([1, 1, 1, 2, 3, 5]), limit: pick([1, 5, 10, 20, 50]), sortBy: pick(['date', 'date', 'date', 'total', 'customer']), sortDir: pick(['desc', 'desc', 'asc']) }
+      if (query.search.includes(',') && n % 2) query.searchMode = 'OR'
       const { status, json } = await get('/', query), right = wholeList(query)
       assert.equal(status, 200, JSON.stringify(json))
       const searches = statements.filter((sql) => SEARCHES.test(sql) && /LIMIT @limit/.test(sql)).length
       if (query.search.split(' ').length > 3) assert.equal(searches, 1, 'four words: the plain form, once')
-      else if (query.sortBy === 'date' && query.sortDir === 'desc') { if (searches === 1) { found.near += 1; assert.equal(right.length, query.limit) } else found.whole += 1 }
-      found.compared += 1; found.rows += right.length
+      else if (query.sortBy === 'date' && query.sortDir === 'desc') { if (query.page > 4) { assert.equal(searches, 1, 'a late page looks once'); found.late += 1 } else if (searches === 1) { found.near += 1; assert.equal(right.length, query.limit) } else found.whole += 1 }
+      found.compared += 1; found.rows += right.length; if (query.searchMode) found.either += 1
       if (JSON.stringify(json.map((sale) => sale.id)) !== JSON.stringify(right)) found.different += 1
     }
   }
@@ -149,8 +150,9 @@ async function headers(get, shops) {
 const SALES = 'routes/sales.ts', KERNEL = 'lib/salesAnalytics.ts'
 const LIST_CONTROLS = {
   'a page that is not full is taken for the page': [[SALES, 'if (near.length === limit) return near', 'if (near.length) return near']],
-  'the last weeks serve every order': [[SALES, 'if (sortExpression === sortExpressions.date) {', 'if (true) {']],
+  'the last weeks serve every order': [[SALES, 'if (sortExpression === sortExpressions.date && page', 'if (page']],
   'the last weeks serve the oldest first': [[SALES, "(sortExpression === sortExpressions.date && sortDirection === 'ASC') || ", '']],
+  'either word, without its brackets': [[SALES, "&& mode === 'OR' ? `(${joined})` : joined", '&& false ? joined : joined']],
   'the page number is lost': [[SALES, 'const values: Record<string, unknown> = { ...baseParams, limit, offset }', 'const values: Record<string, unknown> = { ...baseParams, limit, offset: 0 }']],
 }
 const HEADER_CONTROLS = {
@@ -163,7 +165,7 @@ async function main() {
   const get = server()
   const list = await lists(get, 8)
   assert.equal(list.different, 0, JSON.stringify(list))
-  assert.ok(list.near > 40 && list.whole > 40 && list.rows > 1000, JSON.stringify(list))
+  assert.ok(list.near > 40 && list.whole > 40 && list.rows > 1000 && list.late > 10 && list.either > 8, JSON.stringify(list))
   console.log(`ok  ${list.compared} pages are those of one plain statement (${list.near} from the last weeks alone, ${list.whole} looked at every sale)`)
   const header = await headers(get, 3)
   assert.equal(header.mixed + header.refused, 0, JSON.stringify(header))
@@ -174,7 +176,7 @@ async function main() {
   assert.equal(statements.filter((sql) => SEARCHES.test(sql)).length, 1, 'the text is matched once for the header')
   console.log('ok  the header matches the text once')
   for (const [label, edits] of Object.entries(LIST_CONTROLS)) {
-    const wrong = await lists(server(edits), 2).catch((error) => ({ different: 1, error: error.message }))
+    const wrong = await lists(server(edits), 4, /either word/.test(label) ? QUERIES.filter((search) => search.includes(',')) : QUERIES).catch((error) => ({ different: 1, error: error.message }))
     assert.ok(wrong.different > 0, `control not caught: ${label}`)
     console.log(`ok  control caught: ${label} (${wrong.different} pages)`)
   }

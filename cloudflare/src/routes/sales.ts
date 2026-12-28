@@ -6079,6 +6079,8 @@ function pushSaleIdFilter(where: string[], params: Record<string, unknown>, ids:
 const SEARCH_PRODUCTS_ONCE_WORDS = 3
 /** How far back the first try of a search over every sale looks, for each page of the list. */
 const SALES_SEARCH_NEAR_DAYS = 14
+/** Later pages do not try the last weeks: they would read months of sales for a page that is seldom among them. */
+const SALES_SEARCH_NEAR_PAGES = 4
 const searchReadsProductsOnce = (groups: readonly (readonly string[])[]): boolean => groups.reduce((sum, words) => sum + words.length, 0) <= SEARCH_PRODUCTS_ONCE_WORDS
 function buildSalesSearchWhere(query: Record<string, string>, params: Record<string, unknown>, access: PhoneSearchAccess, productsOnce = false): string | undefined {
   const raw = query.search || query.q || ''
@@ -6164,7 +6166,9 @@ function buildSalesSearchWhere(query: Record<string, string>, params: Record<str
     return wordClauses.length > 1 ? `(${wordClauses.join(' AND ')})` : wordClauses[0]
   })
   const joiner = mode === 'OR' ? ' OR ' : ' AND '
-  const combined = groupClauses.length > 1 ? groupClauses.map((c) => `(${c})`).join(joiner) : groupClauses[0]
+  const joined = groupClauses.length > 1 ? groupClauses.map((c) => `(${c})`).join(joiner) : groupClauses[0]
+  // The caller adds its own conditions with AND, which would hold for the last word alone.
+  const combined = groupClauses.length > 1 && mode === 'OR' ? `(${joined})` : joined
   const searched = usesRestrictedHaystack ? restrictedSearchScope(combined, flatHaystackWithoutPhones) : combined
   if (probe.kind !== 'full') return searched
   const [onSale, present] = ['s.customer_phone', 'c.phone'].map((column) => fullPhoneColumnClause(`COALESCE(${column}, '')`, probe, 'salesPhoneDigits'))
@@ -6299,9 +6303,11 @@ app.get('/', async (c) => {
     // A search over every sale, newest first: a page that the last weeks fill is the page, for nothing newer is left out of it. Any day would do as the edge; it only decides the cost.
     const readSearchOfEverySale = async (): Promise<SaleRow[]> => {
       if ((sortExpression === sortExpressions.date && sortDirection === 'ASC') || !searchReadsProductsOnce(tokenizeSearchTermGroups(query.search || query.q || ''))) return readPage(where, params)
-      if (sortExpression === sortExpressions.date) {
+      if (sortExpression === sortExpressions.date && page <= SALES_SEARCH_NEAR_PAGES) {
         const near = await readPage([...where, "s.created_at > datetime((SELECT MAX(created_at) FROM sales), @searchNear)"], { ...params, searchNear: `-${page * SALES_SEARCH_NEAR_DAYS} days` })
         if (near.length === limit) return near
+        // Common words fill the page after a few more weeks, and the plain form stops there; a pass over every product would cost more.
+        if (near.length >= (page === 1 ? limit / 4 : 1)) return readPage(where, params)
       }
       const values: Record<string, unknown> = { ...baseParams, limit, offset }
       return readPage(['1=1', String(buildSalesSearchWhere(query, values, phoneSearchAccessOf(user), true))], values)
