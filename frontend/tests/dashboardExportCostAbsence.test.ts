@@ -77,7 +77,7 @@ await test('the losses are in every file under their own names, with broken good
   for (const name of ['exportDashboardKpis', 'exportDashboardFull']) {
     const rows = Object.values((await run(name, reader)).xlsx!)[0], value = (metric: string) => rows.find((row) => row.Metric === metric)?.Value
     assert.deepEqual([value('Broken (USD)'), value('Lost (USD)'), value('Losses, stock removed (USD)'), value('Broken goods from returns, already in profit (USD)'), value('Revenue incl. losses (USD)'), value('Profit incl. losses (USD)')].map(Number), [3, 2, 5, 4, 37, 23], name)
-    assert.deepEqual([value('Losses without a recorded cost (rows)'), value('Broken goods from returns without a recorded cost (rows)')], [1, 2], name)
+    assert.deepEqual([value('Losses without a cost (pcs)'), value('Broken goods from returns without a recorded cost (rows)')], [1, 2], name)
   }
   // The rows as the page makes them: sales by day, joined with the losses by day; the 6th had nothing but goods brought back broken.
   const day = (period: string, returned: number, usd: number) => ({ period, removal_loss_usd: usd, removal_loss_broken_usd: usd, removal_loss_lost_usd: 0, removal_loss_unsorted_usd: 0, removal_loss_returned_usd: returned })

@@ -648,7 +648,8 @@ assert.equal(partsOf({ broken: 30, lost: 0, unsorted: 0, returned: 6 }).filter((
 
 // Stock that left without a recorded cost is no money, but it is said how many units it was.
 const uncosted = telegram.formatShiftReport('Shop', closedThenCancelled, { ...lossFigures, removalLossUsd: 0, removalLossUnvaluedUnits: 3, removalLossParts: { broken: 0, lost: 0, unsorted: 0, revenueInclUsd: 25, profitInclUsd: 15 } }, Date.parse('2026-09-05T12:00:00.000Z')).split('\n')
-assert.deepEqual(uncosted.filter((line) => /Loss|loss/.test(line)), ['· Loss/ខាតបង់: $0.00 (3?)'])
+assert.deepEqual(uncosted.filter((line) => /Loss|loss/.test(line)), ['· Loss/ខាតបង់: $0.00, 3 pcs without a cost/3 ឯកតាគ្មានថ្លៃដើម'])
+for (const [units, words] of [[1, '1 pc without a cost'], [2.5, '2.5 pcs without a cost']]) assert.match(telegram.formatShiftReport('Shop', closedThenCancelled, { ...lossFigures, removalLossUsd: 12, removalLossUnvaluedUnits: units }, Date.parse('2026-09-05T12:00:00.000Z')), new RegExp(`: \\$12\\.00, ${words.replace('.', '\\.')}/`))
 
 // Zero, and ABSENT, both print nothing: a $0.00 Loss row would assert that
 // nothing was destroyed, and the kernel omits the key entirely when it could

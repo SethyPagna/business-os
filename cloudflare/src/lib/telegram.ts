@@ -203,10 +203,8 @@ const usd = (value: unknown) => `$${round2(Number(value) || 0).toFixed(2)}`
 // exactly; the figure itself keeps cents (owner, 13 Oct 2026).
 const round4 = (value: number) => Math.round(value * 10_000) / 10_000
 const usd4 = (value: unknown) => `$${round4(Number(value) || 0).toFixed(4)}`
-// p5/losses (Sep 15 2026): a terse, numbers-only suffix for the "loss" line
-// when some of its units carried no cost anywhere -- the concise-report rule
-// (no explanatory prose) means this is a bare count, not a sentence.
-const unvaluedSuffix = (units: unknown) => (Number(units) > 0 ? ` (${round2(Number(units))}?)` : '')
+// Behind the loss figure when some of its units carried no cost anywhere, in the words the pages use (frontend utils/lossUnits.ts).
+const unvaluedSuffix = (units: unknown) => { const count = round2(Number(units) || 0); return count > 0 ? `, ${bi(count === 1 ? '1 pc without a cost' : `${count} pcs without a cost`, `${count} ឯកតាគ្មានថ្លៃដើម`)}` : '' }
 // Owner, 14 Oct 2026: a recorded $0 cost is a real $0, and a cost that was never
 // recorded (NULL) is unknown and never printed as 0. The kernel counts both
 // (getSalesTotals: cost_missing_snapshot_lines = lines with no cost,
@@ -227,7 +225,7 @@ const removalLossPartsOf = (totals: Pick<SalesTotals, 'removal_loss_broken_usd' 
   broken: totals.removal_loss_broken_usd, lost: totals.removal_loss_lost_usd, unsorted: totals.removal_loss_unsorted_usd, returned: totals.removal_loss_returned_usd,
   revenueInclUsd: totals.revenue_after_losses_usd, profitInclUsd: totals.profit_after_losses_usd,
 })
-/** Stock removed, at cost: the sum, its parts, and revenue and profit with it taken off (owner, 27 Dec 2026). A quiet day prints nothing; so does an unknown figure. Removals without a recorded cost are always counted: "$0.00 (3?)". */
+/** Stock removed, at cost: the sum, its parts, and revenue and profit with it taken off (owner, 27 Dec 2026). A quiet day prints nothing; so does an unknown figure. Units without a recorded cost are always named: "$0.00, 3 pcs without a cost". */
 const removalLossRows = (figures: { removalLossUsd?: number; removalLossUnvaluedUnits?: number; removalLossParts?: RemovalLossParts } | null | undefined): string[] => {
   const returned = figures?.removalLossParts?.returned ? [labeled('lossReturned', usd(figures.removalLossParts.returned))] : []
   if (!figures?.removalLossUsd && !(Number(figures?.removalLossUnvaluedUnits) > 0)) return returned

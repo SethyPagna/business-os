@@ -195,14 +195,14 @@ async function main() {
   console.log('ok  both gates drop every group without the cost right, and keep every group with it')
 
   const said = await telegramLosses(app)
-  assert.deepEqual(said.map((lines) => lines.length === 1 && /\$0\.00 \(3\?\)$/.test(lines[0])), [true, true], JSON.stringify(said))
+  assert.deepEqual(said.map((lines) => lines.length === 1 && /: \$0\.00, 3 pcs without a cost/.test(lines[0])), [true, true], JSON.stringify(said))
   for (const [name, from, to] of [
     ['the text reads another name than the figures carry', '!(Number(figures?.removalLossUnvaluedUnits) > 0)) return returned', '!(Number((figures as any)?.removalLossUnvaluedRows) > 0)) return returned'],
   ]) {
     const wrong = await telegramLosses(server(['lib/telegram.ts', from, to]))
     assert.deepEqual(wrong, [[], []], `control not caught: ${name}`)
   }
-  console.log('ok  the day report and the overview after a shift say "$0.00 (3?)" for three units without a recorded cost, and a lost name is caught')
+  console.log('ok  the day report and the overview after a shift say "$0.00, 3 pcs without a cost" for three units without a recorded cost, and a lost name is caught')
 
   const CONTROLS = {
     'the graph shows the day of the server clock': ['lib/salesAnalytics.ts', "(row) => periodKeyFor({ id: 0, created_at: row.created_at }, granularity), BUCKET_MONEY_PLACES)]", '(row) => String(row.created_at).slice(0, 10), BUCKET_MONEY_PLACES)]'],

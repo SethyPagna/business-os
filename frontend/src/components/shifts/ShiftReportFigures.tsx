@@ -2,6 +2,7 @@ import { useApp } from '../../AppContext.tsx'
 import InfoHint from '../shared/InfoHint.tsx'
 import { shiftFigureRows, shiftFiguresOf, shiftHasUsd, shiftMoneyText, shiftRegisteredRows, shiftRowNotCounted } from './shiftReportModel.ts'
 import type { Shift } from '../../api/shiftTransport.ts'
+import { withoutCostText } from '../../utils/lossUnits.ts'
 
 /**
  * The admin half of the shift report, in the order the owner reads it
@@ -89,7 +90,7 @@ export default function ShiftReportFigures({ shift, closedLate = false, classNam
                   {row.khr == null ? <span className="whitespace-nowrap">{fmtUSD(row.usd)}</span> : shiftMoneyText({ usd: row.usd, khr: row.khr }, showUsd, fmtUSD, fmtKHR)}
                   {row.unvaluedCount ? (
                     <span className="block text-[10px] font-normal text-amber-600 dark:text-amber-400">
-                      {tr('rpt_note_removal_unvalued', '{count} removed row(s) had no recorded cost').replace('{count}', String(row.unvaluedCount))}
+                      {withoutCostText(row.unvaluedCount, tr)}
                     </span>
                   ) : null}
                 </dd>

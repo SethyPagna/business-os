@@ -76,18 +76,19 @@ assert.deepEqual([revenueLine(sold, true), revenueLine(lib.chartRowsWithLosses(s
 // 3. The card: the parts, the units, what had no cost, and an older server that sends the sum alone.
 const usd = (value: number) => `$${value.toFixed(2)}`
 const card = (totals: unknown, language = 'en') => lib.lossCard(lib.lossFiguresOf(totals), { revenueUsd: 7, profitUsd: -1 }, tr(language), usd)
-const totals = { ...loss('x', 12, 3), removal_loss_unvalued_rows: 2 }
+const totals = { ...loss('x', 12, 3), removal_loss_unvalued_rows: 1, removal_loss_unvalued_qty: 2 }
 assert.equal(card(totals).sub, 'Broken $12.00 | Lost $3.00')
 assert.deepEqual(card(totals).details.map((row: { label: string; value: string }) => `${row.label}: ${row.value}`), [
-  'Broken: $12.00 · 1 unit', 'Lost: $3.00 · 1 unit', 'Losses (stock removed): $15.00 · 2 units (2 removed row(s) had no recorded cost)', 'Revenue incl. losses: $7.00', 'Profit incl. losses: $-1.00',
+  'Broken: $12.00 · 1 pc', 'Lost: $3.00 · 1 pc', 'Losses (stock removed): $15.00 · 2 pcs, 2 pcs without a cost', 'Revenue incl. losses: $7.00', 'Profit incl. losses: $-1.00',
 ])
 // Broken goods from returns stand on a line of their own under the sum: in no group, not in the sum, and only when there are any.
 for (const language of ['en', 'km']) assert.equal(card(totals, language).hint, packs[language].loss_card_hint, 'the explanation of the card is the one of the language file')
 const withReturned = card({ ...totals, removal_loss_returned_usd: 6, removal_loss_returned_qty: 1 })
 assert.deepEqual([withReturned.value, withReturned.sub], [card(totals).value, card(totals).sub])
-assert.deepEqual(withReturned.details.filter((row: { label: string }) => !card(totals).details.some((other: { label: string }) => other.label === row.label)), [{ label: 'Broken goods from returns, already counted in profit', value: '$6.00 · 1 unit' }])
-assert.equal(withReturned.details[3].value, '$6.00 · 1 unit', 'below the groups and their sum')
-assert.equal(card({ ...totals, removal_loss_returned_usd: 0, removal_loss_returned_qty: 1, removal_loss_returned_unvalued_rows: 1 }).details[3].value, '$0.00 · 1 unit (1 removed row(s) had no recorded cost)')
+assert.deepEqual(withReturned.details.filter((row: { label: string }) => !card(totals).details.some((other: { label: string }) => other.label === row.label)), [{ label: 'Broken goods from returns, already counted in profit', value: '$6.00 · 1 pc' }])
+assert.equal(withReturned.details[3].value, '$6.00 · 1 pc', 'below the groups and their sum')
+assert.equal(card({ ...totals, removal_loss_returned_usd: 0, removal_loss_returned_qty: 1, removal_loss_returned_unvalued_rows: 1 }).details[3].value, '$0.00 · 1 pc, 1 pc without a cost')
+assert.equal(card({ ...totals, removal_loss_returned_usd: 6, removal_loss_returned_qty: 3, removal_loss_returned_unvalued_rows: 1 }).details[3].value, '$6.00 · 3 pcs, part without a cost', 'some of them: the server knows rows, not units, so no number is made up')
 assert.ok(card(totals, 'km').sub.startsWith(`${packs.km.loss_broken} $12.00 | ${packs.km.loss_lost}`))
 assert.ok(card({ removal_loss_usd: 9, removal_loss_qty: 4 }).sub.endsWith('Loss, not sorted $9.00'), 'an older server: the sum is a loss that is not sorted')
 assert.deepEqual([lib.lossFiguresOf({ revenue_usd: 5 }), lib.lossFiguresOf(null)], [null, null], 'no figures, no card')

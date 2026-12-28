@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { unitsWithoutCost, withoutCostText } from './lossUnits.ts'
 
 // Stock that left without a sale, at cost: broken, lost, or an old removal nobody sorted (owner, 27 Dec 2026).
 // Dashboard, Reports and Sales share one choice, "Include losses": revenue and profit as sold, or with the losses taken off. It is kept on the device.
@@ -79,7 +80,7 @@ export function lossFiguresOf(totals: unknown): LossFigures | null {
     usd, qty,
     brokenUsd: amount(row.removal_loss_broken_usd), lostUsd: amount(row.removal_loss_lost_usd), unsortedUsd: sorted ? amount(row.removal_loss_unsorted_usd) : usd,
     brokenQty: amount(row.removal_loss_broken_qty), lostQty: amount(row.removal_loss_lost_qty), unsortedQty: sorted ? amount(row.removal_loss_unsorted_qty) : qty,
-    unvalued: amount(row.removal_loss_unvalued_rows),
+    unvalued: unitsWithoutCost(row),
     returnedUsd: amount(row.removal_loss_returned_usd), returnedQty: amount(row.removal_loss_returned_qty), returnedUnvalued: amount(row.removal_loss_returned_unvalued_rows),
   }
 }
@@ -110,8 +111,9 @@ export function lossGroupRows(losses: LossFigures, tr: Translate): Array<{ key: 
 /** The Losses card of Dashboard and Sales. */
 export function lossCard(losses: LossFigures, incl: { revenueUsd: number; profitUsd: number }, tr: Translate, fmtUsd: (value: number) => string) {
   const label = lossLabels(tr), groups = lossGroupRows(losses, tr)
-  const units = (qty: number) => (qty === 1 ? tr('loss_units_one', '1 unit', '1 ឯកតា') : tr('loss_units', '{count} units', '{count} ឯកតា')).replace('{count}', String(qty))
-  const withoutCost = (rows: number) => (rows ? ` (${tr('rpt_note_removal_unvalued', '{count} removed row(s) had no recorded cost').replace('{count}', String(rows))})` : '')
+  const units = (qty: number) => (qty === 1 ? tr('loss_units_one', '1 pc', '1 ឯកតា') : tr('loss_units', '{count} pcs', '{count} ឯកតា')).replace('{count}', String(qty))
+  // Goods from returns: the server counts their rows without a cost, not their units; with no money at all it is every unit.
+  const returnedNote = !losses.returnedUnvalued ? '' : `, ${losses.returnedUsd ? tr('loss_part_without_cost', 'part without a cost', 'ខ្លះគ្មានថ្លៃដើម') : withoutCostText(losses.returnedQty, tr)}`
   return {
     label: label.losses,
     value: fmtUsd(losses.usd),
@@ -119,8 +121,8 @@ export function lossCard(losses: LossFigures, incl: { revenueUsd: number; profit
     sub: groups.map((group) => `${group.label} ${fmtUsd(group.usd)}`).join(' | '),
     details: [
       ...groups.map((group) => ({ label: group.label, value: `${fmtUsd(group.usd)} · ${units(group.qty)}` })),
-      { label: label.losses, value: `${fmtUsd(losses.usd)} · ${units(losses.qty)}${withoutCost(losses.unvalued)}` },
-      ...(losses.returnedUsd || losses.returnedQty ? [{ label: label.returned, value: `${fmtUsd(losses.returnedUsd)} · ${units(losses.returnedQty)}${withoutCost(losses.returnedUnvalued)}` }] : []),
+      { label: label.losses, value: `${fmtUsd(losses.usd)} · ${units(losses.qty)}${losses.unvalued ? `, ${withoutCostText(losses.unvalued, tr)}` : ''}` },
+      ...(losses.returnedUsd || losses.returnedQty ? [{ label: label.returned, value: `${fmtUsd(losses.returnedUsd)} · ${units(losses.returnedQty)}${returnedNote}` }] : []),
       { label: label.revenue, value: fmtUsd(incl.revenueUsd) },
       { label: label.profit, value: fmtUsd(incl.profitUsd) },
     ],

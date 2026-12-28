@@ -1,5 +1,6 @@
 import type { Shift, ShiftAmendment } from '../../api/shiftTransport.ts'
 import { holdsCostViewGrant } from '../../utils/acquisitionCostAccess.ts'
+import { unitsWithoutCost } from '../../utils/lossUnits.ts'
 import { isAdminControlUser, type PermissionUser } from '../../utils/permissions.ts'
 
 function jsonRecord(raw: string): Record<string, unknown> {
@@ -182,6 +183,7 @@ export type ShiftFiguresShape = {
    *  understated by whatever they were worth (p5/losses, Sep 15 2026, owner:
    *  "i see the report says row removed has 1 no cost price. this is
    *  impossible find issue and fix"). Never dropped silently. */
+  removal_loss_unvalued_qty?: number
   removal_loss_unvalued_rows?: number
 }
 
@@ -390,7 +392,7 @@ export type ShiftFigureRow = {
   khr?: number
   hintKey?: string
   tone?: 'positive' | 'negative'
-  /** Set only on the removal-loss row when some of its rows had no
+  /** Set only on the removal-loss row: its units when some had no
    *  recorded cost -- rendered as a count, never silently dropped. */
   unvaluedCount?: number
 }
@@ -406,7 +408,7 @@ export function shiftFigureRows(figures: ShiftFiguresShape | null | undefined): 
   const losses: ShiftFigureRow[] = typeof figures.removal_loss_usd !== 'number' ? [] : [
     {
       key: 'rpt_removal_loss', usd: figures.removal_loss_usd, hintKey: 'rpt_hint_removal_loss',
-      ...(figures.removal_loss_unvalued_rows ? { unvaluedCount: figures.removal_loss_unvalued_rows } : {}),
+      ...(unitsWithoutCost(figures) ? { unvaluedCount: unitsWithoutCost(figures) } : {}),
     },
     ...(typeof figures.removal_loss_broken_usd === 'number' ? [{ key: 'loss_broken', usd: figures.removal_loss_broken_usd }, { key: 'loss_lost', usd: figures.removal_loss_lost_usd ?? 0 }] : []),
     ...(figures.removal_loss_unsorted_usd ? [{ key: 'loss_unsorted', usd: figures.removal_loss_unsorted_usd }] : []),

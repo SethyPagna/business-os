@@ -8,6 +8,7 @@
 
 import { actualUsdValue, financialCalculationValue } from '../../../utils/financialPrecision.ts'
 import { reportUtcBound } from '../../../utils/businessTimeBounds.ts'
+import { unitsWithoutCost } from '../../../utils/lossUnits.ts'
 
 export type ReportArea = 'sales' | 'returns' | 'fees'
 export type ReportViewId =
@@ -468,6 +469,7 @@ export interface ReportTotals {
   // print "nothing was lost" for a question that was never asked.
   removal_loss_usd?: number
   removal_loss_qty?: number
+  removal_loss_unvalued_qty?: number
   removal_loss_unvalued_rows?: number
   /** Its parts (owner, 27 Dec 2026); they add up to removal_loss_usd. Absent from an older server. */
   removal_loss_broken_usd?: number
@@ -545,6 +547,7 @@ export function normalizeTotals(raw: unknown): ReportTotals | null {
     out.removal_loss_usd = round4(num(r.removal_loss_usd))
     out.removal_loss_qty = num(r.removal_loss_qty)
     out.removal_loss_unvalued_rows = num(r.removal_loss_unvalued_rows)
+    out.removal_loss_unvalued_qty = unitsWithoutCost(r)
     for (const k of LOSS_GROUP_KEYS) if (typeof r[k] === 'number') out[k] = round4(num(r[k]))
     if (r.removal_loss_returned_unvalued_rows) out.removal_loss_returned_unvalued_rows = num(r.removal_loss_returned_unvalued_rows)
     out.revenue_after_losses_usd = round4(num(r.revenue_after_losses_usd))
@@ -610,6 +613,7 @@ export function sumTotals(rows: ReportTotals[]): ReportTotals {
   let removalLoss = 0
   let removalQty = 0
   let removalUnvalued = 0
+  let removalUnvaluedQty = 0
   for (const r of rows) {
     for (const k of TOTAL_KEYS) {
       if (k === 'avg_order_usd') continue
@@ -628,6 +632,7 @@ export function sumTotals(rows: ReportTotals[]): ReportTotals {
       removalLoss += num(r.removal_loss_usd)
       removalQty += num(r.removal_loss_qty)
       removalUnvalued += num(r.removal_loss_unvalued_rows)
+      removalUnvaluedQty += unitsWithoutCost(r)
     }
   }
   for (const k of TOTAL_KEYS) {
@@ -653,6 +658,7 @@ export function sumTotals(rows: ReportTotals[]): ReportTotals {
     out.removal_loss_usd = round4(removalLoss)
     out.removal_loss_qty = round2(removalQty)
     out.removal_loss_unvalued_rows = removalUnvalued
+    out.removal_loss_unvalued_qty = round2(removalUnvaluedQty)
     for (const k of LOSS_GROUP_KEYS) if (rows.every((r) => typeof r[k] === 'number')) out[k] = round4(rows.reduce((sum, r) => sum + num(r[k]), 0))
     // Re-derived from THIS object's revenue/profit, never summed from the
     // rows': the summed totals are rounded independently, and re-deriving is
@@ -1060,13 +1066,13 @@ function removalLossLines(t: ReportTotals, line: LineFactory, lead: boolean, hea
   return lines
 }
 
-/** Removal rows that carried no cost anywhere: the loss is understated by
+/** Removed units that carried no cost anywhere: the loss is understated by
  *  whatever they were worth, and the report says so rather than implying the
  *  figure is complete. */
 function removalLossNote(t: ReportTotals): StatementNote | undefined {
-  const unvalued = num(t.removal_loss_unvalued_rows)
+  const unvalued = unitsWithoutCost(t)
   if (unvalued <= 0) return undefined
-  return { key: 'rpt_note_removal_unvalued', fallback: '{count} removed row(s) had no recorded cost', count: unvalued }
+  return unvalued === 1 ? { key: 'rpt_note_removal_unvalued_one', fallback: '1 pc without a cost', count: 1 } : { key: 'rpt_note_removal_unvalued', fallback: '{count} pcs without a cost', count: unvalued }
 }
 
 /**

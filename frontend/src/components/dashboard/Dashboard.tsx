@@ -40,6 +40,7 @@ import { dashboardRangeQuery, dashboardRangeLabel, type DashboardRangeQuery } fr
 import { stockAsOfText } from './stockAsOf.ts'
 import { chartPeriods } from './chartPeriods.ts'
 import { chartRowsWithLosses, lossCard, lossFiguresOf, lossLabels, profitChartLines, revenueChartLine, useIncludeLosses } from '../../utils/lossView.ts'
+import { unitsWithoutCost, withoutCostText } from '../../utils/lossUnits.ts'
 import IncludeLossesSwitch from '../shared/IncludeLossesSwitch.tsx'
 import { showsBranchComparison } from '../../utils/branchScope.ts'
 import { useBranchRows } from '../../utils/useBranchRows.ts'
@@ -1423,9 +1424,9 @@ export default function Dashboard() {
   // price at all -- the owner's own example ("i see the report says row
   // removed has 1 no cost price") -- must say so beside the figure rather
   // than silently reading as "every removal was accounted for".
-  const aRemovalUnvalued = Number(analytics?.totals?.removal_loss_unvalued_rows) || 0
+  const aRemovalUnvalued = unitsWithoutCost(analytics?.totals)
   const aRemovalLossLabel = aRemovalUnvalued > 0
-    ? `${fmtUSD(aRemovalLoss)} (${translateOr('rpt_note_removal_unvalued', '{count} removed row(s) had no recorded cost').replace('{count}', String(aRemovalUnvalued))})`
+    ? `${fmtUSD(aRemovalLoss)}, ${withoutCostText(aRemovalUnvalued, translateOr)}`
     : fmtUSD(aRemovalLoss)
   const aRevenueInclLosses = analytics?.totals?.revenue_after_losses_usd ?? (aRevenue - aRemovalLoss)
   // Owner, 27 Dec 2026: one switch shows revenue and profit with the losses taken off, under their own names. The losses stand on their own either way.
