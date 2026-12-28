@@ -5,7 +5,7 @@ import { bumpVersion } from '../lib/cache'
 import { getDb } from '../lib/db'
 import { getActionTier } from '../lib/permissions'
 import { getPlanLimits } from '../lib/planTier'
-import { checkStockCorrection } from '../lib/stockKindRule'
+import { askStockCorrection } from '../lib/stockKindRule'
 import { stockMutationRequestIdMissing, STOCK_MUTATION_REQUEST_ID_REQUIRED, withStockMutationReceipt } from '../lib/stockMutationReceipt'
 import { stockTransactionRefusal } from '../lib/stockTransaction'
 import { announceStockClear, clearStock, StockClearError, type StockClearProduct } from '../lib/stockClear'
@@ -42,10 +42,10 @@ app.post('/', async (c) => {
     stored,
     (value, status) => c.json(value as never, status as never),
     async (_markWritten, atomicMark) => {
-      // One Operation and one Note for all the products of the request; it only ever lowers stock. Asked after the receipt: a request that was saved gets its saved answer again.
-      const rule = checkStockCorrection(user, { before: 1, after: 0, removal_kind: body.removal_kind, reason: body.reason })
+      // One reason and one Note for all the products of the request; it only ever lowers stock. Asked after the receipt: a request that was saved gets its saved answer again.
+      const rule = await askStockCorrection(getDb(c.env), user, { before: 1, after: 0, stock_reason: body.stock_reason, reason: body.reason })
       if (!rule.ok) return c.json(rule.body, rule.status)
-      const reason = rule.note
+      const reason = rule.text
       try {
         const { answer, names } = await clearStock(c.env, user, products, reason, rule.removalKind, atomicMark)
         if (answer.changed) {

@@ -86,7 +86,7 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
       world.exec(`INSERT INTO branch_stock(product_id,branch_id,quantity) VALUES(201,${SHOP},10)`)
     })
     const sale = shop.ok(await shop.sell({ items: [{ product: 201, quantity: 4 }], payment: [{ method: 'ABA', amount_usd: 50 }] }), 'sell').id
-    shop.ok(await shop.call('POST', '/api/products/possible-duplicates/merge', { keepId: SERUM, mergeId: 201, stock: 'write_off', removal_kind: 'lost', reason: 'Not on the shelf' }, { as: 'admin' }), 'merge')
+    shop.ok(await shop.call('POST', '/api/products/possible-duplicates/merge', { keepId: SERUM, mergeId: 201, stock: 'write_off', stock_reason: 'Missing', reason: 'Not on the shelf' }, { as: 'admin' }), 'merge')
     const before = shop.everything()
     const answer = await shop.cancel(sale)
     shop.refused(answer, 'removed_product_merged', 'merged')

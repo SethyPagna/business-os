@@ -32,8 +32,8 @@ export type ProductConflictApplyRequest = {
   manifest_version: 1
   manifest_digest: string
   cases: ProductConflictApplyCase[]
-  /** Operation and Note for the stock these merges write off (stockKindRule.ts checks them). A page from before the choice sends neither. */
-  removal_kind?: unknown
+  /** Reason and Note for the stock these merges write off (stockKindRule.ts checks them). A page from before the choice sends neither. */
+  stock_reason?: unknown
   reason?: unknown
 }
 
@@ -168,7 +168,7 @@ export function parseProductConflictPreviewRequest(value: unknown): ProductConfl
 
 export function parseProductConflictApplyRequest(value: unknown): ProductConflictApplyRequest {
   const root = record(value, 'request')
-  const words = ['removal_kind', 'reason'].filter((key) => Object.prototype.hasOwnProperty.call(root, key))
+  const words = ['stock_reason', 'reason'].filter((key) => Object.prototype.hasOwnProperty.call(root, key))
   exactKeys(root, ['client_request_id', 'manifest_version', 'manifest_digest', 'cases', ...words], 'request')
   if (typeof root.client_request_id !== 'string' || !/^[A-Za-z0-9_-]{8,120}$/.test(root.client_request_id)) {
     throw new ProductConflictMergeValidationError('A stable client_request_id is required.')

@@ -156,7 +156,7 @@ async function createExactShop(options = {}) {
     transfer_provenance_version: 1, productId: product, fromBranchId: from, toBranchId: to, quantity, reason: 'Exact walk', client_request_id: key, ...(batch ? { batchId: batch } : {}),
   })
   // The Operation is read only where the figure goes down (lib/stockKindRule.ts).
-  shop.adjust = (body, key = shop.key('adjust')) => shop.call('POST', '/api/inventory/adjust', { reason: 'Exact walk', removal_kind: 'lost', client_request_id: key, ...body })
+  shop.adjust = (body, key = shop.key('adjust')) => shop.call('POST', '/api/inventory/adjust', { reason: 'Exact walk', stock_reason: 'Missing', client_request_id: key, ...body })
   shop.setLot = (product, branch, batch, quantity, key) => shop.adjust({ productId: product, branchId: branch, type: 'set', setScope: 'lot', batchId: batch, quantity, expectedLotQuantity: shop.lot(batch, branch), expectedBranchQuantity: shop.stock(product, branch) }, key)
   shop.setBranch = (product, branch, quantity, key) => shop.adjust({ productId: product, branchId: branch, type: 'set', setScope: 'branch', quantity, expectedBranchQuantity: shop.stock(product, branch) }, key)
   shop.revertMovement = (id) => shop.call('POST', `/api/inventory/movements/${id}/revert`, { client_request_id: shop.key('rev'), reason: 'Exact walk' })

@@ -319,7 +319,7 @@ async function main() {
   await check('Undo of a lowering Set after a sale: the delta comes back, the sale stays (10 -> 6, sell 2, undo -> 8)', async () => {
     const f = fresh()
     const { batchId } = await receive(f, 'blocker-set-0003', 10)
-    const set = await send(f, 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId, quantity: 6, reason: 'Physical count', removal_kind: 'lost', client_request_id: 'blocker-set-req-3' })
+    const set = await send(f, 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId, quantity: 6, reason: 'Physical count', stock_reason: 'Missing', client_request_id: 'blocker-set-req-3' })
     assert.equal(set.status, 200, JSON.stringify(set.json))
     sell(f, batchId, 2, '20261004-151000')
     const undone = await send(f, 'POST', `/api/action-history/${set.json.action_history_id}/undo`, { expected_generation: 0, require_applied: true })
@@ -331,7 +331,7 @@ async function main() {
   await check('a refusal with no foreign movement names nothing -- never the action\'s own Revert row', async () => {
     const f = fresh()
     const { batchId } = await receive(f, 'blocker-set-0002', 10)
-    const set = await send(f, 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId, quantity: 6, reason: 'Physical count', removal_kind: 'lost', client_request_id: 'blocker-set-req-2' })
+    const set = await send(f, 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId, quantity: 6, reason: 'Physical count', stock_reason: 'Missing', client_request_id: 'blocker-set-req-2' })
     assert.equal(set.status, 200, JSON.stringify(set.json))
     const undone = await send(f, 'POST', `/api/action-history/${set.json.action_history_id}/undo`, { expected_generation: 0, require_applied: true })
     assert.equal(undone.status, 200, JSON.stringify(undone.json))

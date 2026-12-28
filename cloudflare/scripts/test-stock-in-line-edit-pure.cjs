@@ -377,10 +377,8 @@ async function main() {
     const f = fresh()
     const { movementId, batchId } = await receive(f, { requestId: 'session-dec-0001', quantity: 10 })
     const body = { quantity: 7, expected_quantity: 10, expected_batch_id: batchId }, untouched = writeSnapshot(f)
-    for (const [extra, code] of [[{}, 'stock_note_required'], [{ removal_kind: 'lost', reason: 'gone' }, 'stock_line_not_a_loss'], [{ removal_kind: 'broken', reason: 'cracked' }, 'stock_line_not_a_loss']]) {
-      const refused = await edit(f, movementId, { ...body, ...extra })
-      assert.deepEqual([refused.status, refused.json.code], [400, code])
-    }
+    const refused = await edit(f, movementId, body)
+    assert.deepEqual([refused.status, refused.json.code], [400, 'stock_note_required'])
     assert.equal(writeSnapshot(f), untouched, 'a refused edit writes nothing')
     const res = await edit(f, movementId, { ...body, reason: 'Three fewer in the box' })
     assert.equal(res.status, 200, JSON.stringify(res.json))
@@ -685,7 +683,7 @@ async function main() {
   await check('audit: one row with the before and after of the line, on the product (the Records float), and one per undo', async () => {
     const f = fresh()
     const { movementId } = await receive(f, { requestId: 'session-audit-01', quantity: 10 })
-    const res = await edit(f, movementId, { quantity: 8, removal_kind: 'count', reason: 'Typo on the invoice' })
+    const res = await edit(f, movementId, { quantity: 8, reason: 'Typo on the invoice' })
     assert.equal(res.status, 200)
     const row = f.sql.prepare("SELECT * FROM audit_logs WHERE action='stock_in_line_edit'").get()
     assert.equal(row.entity, 'product'); assert.equal(row.entity_id, '1')

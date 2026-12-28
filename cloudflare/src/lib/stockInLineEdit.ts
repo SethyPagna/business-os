@@ -119,8 +119,6 @@ export type StockInLineEditRequest = {
   supplierId: number | null
   supplierName: string | null
   reason: string | null
-  /** An Operation the page sent: a lowered line is always a count, so any other is refused. Absent when the page sent none, so an older request keeps its fingerprint. */
-  removalKind?: unknown
   /** The line is taken back whole (Revert of a line that was edited before): no correction, so it asks for nothing. */
   revert?: true
   expectedQuantity: number | null
@@ -269,7 +267,6 @@ export function parseStockInLineEditRequest(movementId: number, body: Row): Stoc
   return {
     kind: 'stock_in_line_edit', movementId, quantity, unitCostUsd, unitCostProvided, freeGoods: body.free_goods === true, receivedDate,
     supplierProvided, supplierId, supplierName, reason, expectedQuantity, expectedBatchId, expectedBatchRevision,
-    ...(body.removal_kind === undefined ? {} : { removalKind: body.removal_kind }),
     ...(body.revert === true ? { revert: true as const } : {}),
   }
 }
@@ -520,9 +517,6 @@ async function applyInner(db: D1Compat, user: SessionUser, movementId: number, b
   const d = q1 - q0
   // A lowered line corrects what was received: always a count, with a Note, and no loss, because the receipt's quantity and cost go down with it (removalLosses.ts guard 2).
   // Goods that arrived and are broken or lost leave through Remove, which books the loss.
-  if (d < 0 && request.removalKind !== undefined && request.removalKind !== 'count') {
-    refuse(400, 'This corrects what was received. For broken or lost goods, use Remove. នេះកែចំនួនដែលបានទទួល។ ទំនិញខូច ឬបាត់ សូមប្រើ "ដក"។', 'stock_line_not_a_loss')
-  }
   const rule = d < 0 && !request.revert ? checkStockCorrection(user, { before: q0, after: q1, fixedKind: 'count', reason: request.reason }) : null
   if (rule && !rule.ok) refuse(rule.status, rule.body.error, rule.body.code)
   const removalKind = rule?.ok ? rule.removalKind : null

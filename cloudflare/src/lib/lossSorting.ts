@@ -1,4 +1,5 @@
-// Old removals whose own words say no group (migration 0343 leaves them empty: "Loss, not sorted"). An administrator gives one text one group, once.
+// Losses "not sorted": old removals whose own words say no group (migration 0343 leaves them empty), and removals with a reason nobody has marked yet (lib/stockReason.ts).
+// An administrator gives one text one group, once.
 // Only inventory_movements.removal_kind is written; quantity, cost, date and reason stay as they are (A263). Undo empties exactly those rows again, Redo fills them again.
 import { actorSnapshot } from './actorSnapshot'
 import { buildAuditStatement, changedFields } from './audit'
@@ -7,6 +8,7 @@ import { isAdminControlUser } from './permissions'
 import {
   REMOVAL_LOSS_FROM, REMOVAL_LOSS_SELECT, removalLossMovementWhere, summarizeRemovalLosses, type RemovalKind, type RemovalLossRow,
 } from './removalLosses'
+import { readReasons, reasonOfText } from './stockReason'
 import { executeStockTransaction, StockTransactionOutcomeUnknownError, StockTransactionUnavailableError } from './stockTransaction'
 import type { SessionUser } from './auth'
 import type { StockWriteStatement } from './productBatches'
@@ -28,10 +30,10 @@ const keyOf = (text: string): string => shownText(text).toLowerCase()
 
 // `removal_kind IS NULL` with the first two conditions of the loss rule is the partial index of migration 0343, so only the unsorted rows are read.
 async function readUnsorted(db: D1Compat): Promise<UnsortedRow[]> {
-  const rows = await db.prepare(`SELECT ${REMOVAL_LOSS_SELECT}, m.reason AS reason ${REMOVAL_LOSS_FROM}
-    WHERE m.removal_kind IS NULL AND ${removalLossMovementWhere('m')} ORDER BY m.id`).all<UnsortedRow>()
-  // Broken goods from a return are in no loss group, so there is nothing to sort.
-  return rows.filter((row) => Number(row.cost_in_profit) !== 1)
+  const [rows, reasons] = [await db.prepare(`SELECT ${REMOVAL_LOSS_SELECT}, m.reason AS reason ${REMOVAL_LOSS_FROM}
+    WHERE m.removal_kind IS NULL AND ${removalLossMovementWhere('m')} ORDER BY m.id`).all<UnsortedRow>(), await readReasons(db)]
+  // Broken goods from a return are in no loss group, so there is nothing to sort. Rows with a saved reason and different Notes ("Expired: note") are one text: the reason.
+  return rows.filter((row) => Number(row.cost_in_profit) !== 1).map((row) => ({ ...row, reason: reasonOfText(reasons, row.reason)?.label ?? row.reason }))
 }
 
 export type UnsortedLossText = { text: string; rows: number; quantity: number; usd: number; unvalued_quantity: number; unvalued_rows: number; first_at: string | null; last_at: string | null }

@@ -44,7 +44,7 @@ const physical = () => JSON.stringify(['products','branch_stock','product_batche
 const total = () => Number(sql.prepare('SELECT quantity q FROM branch_stock WHERE product_id=1001 AND branch_id=1').get().q)
 const tagged = () => Number(sql.prepare('SELECT COALESCE(SUM(quantity_remaining),0) q FROM damaged_stock_lots WHERE product_id=1001').get().q)
 let sequence = 0, checks = 0
-const body = (extra = {}) => ({ productId: 1001, branchId: 1, type: 'remove', quantity: 1, reason: 'Fixture adjustment', removal_kind: 'lost', client_request_id: `bridge-route-${++sequence}`, ...extra })
+const body = (extra = {}) => ({ productId: 1001, branchId: 1, type: 'remove', quantity: 1, reason: 'Fixture adjustment', stock_reason: 'Missing', client_request_id: `bridge-route-${++sequence}`, ...extra })
 async function send(url, body, target = app, method = 'POST') {
   const pending = []
   const response = await target.request(url, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }, { DB: raw, PLAN_TIER: 'paid' }, { waitUntil(p) { pending.push(Promise.resolve(p)) } })

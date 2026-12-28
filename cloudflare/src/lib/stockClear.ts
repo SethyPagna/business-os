@@ -110,7 +110,7 @@ const totalsStatement = (params: Record<string, unknown>): StockWriteStatement =
 })
 
 /**
- * The removal movements of one generation, and for units on no date the record that they came from no date. The first generation stores the Operation the person chose; a Redo copies the one its
+ * The removal movements of one generation, and for units on no date the record that they came from no date. The first generation stores the group of the chosen reason; a Redo copies the one its
  * row of the generation before the Undo has now, so a removal somebody sorted later keeps that.
  */
 function removalMovements(snapshot: Snapshot, generation: number, stamp: string, actor: Actor, removalKind?: RemovalKind | null): StockWriteStatement[] {
@@ -132,7 +132,7 @@ function removalMovements(snapshot: Snapshot, generation: number, stamp: string,
   ]
 }
 
-/** Writes the whole removal, its Undo entry, its audit line and its receipt in one batch. `reason` and `removalKind` are the Note and the Operation the route checked (lib/stockKindRule.ts). */
+/** Writes the whole removal, its Undo entry, its audit line and its receipt in one batch. `reason` and `removalKind` are what the route's check answered (lib/stockKindRule.ts). */
 export async function clearStock(env: Env, user: SessionUser, wanted: StockClearProduct[], reason: string, removalKind: RemovalKind | null, atomicMark: StockMutationAtomicMark): Promise<{ answer: StockClearAnswer; names: string[] }> {
   const db = getDb(env)
   const actor = { userId: user.id ?? null, userName: actorSnapshot(user) }
