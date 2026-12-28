@@ -58,5 +58,35 @@ assert.equal(seller.control(), undefined)
 assert.ok(!/loss|Broken|Lost|Profit/i.test(Object.keys(seller.table()).join() + seller.line()), seller.line())
 assert.equal(seller.table().Revenue, '$150.00')
 await seller.close()
+// The file and the print, in both languages: whatever the switch says, the figures as sold and incl. losses are both there under their own names, each name once,
+// (the margin follows the switch, as on the page), and goods a customer brought back broken explain a day that has nothing else.
+type Files = { exportCsv: () => void; exportPrint: () => void }
+const files = globalThis as unknown as { __csv: (name: string, rows: Array<Record<string, unknown>>) => void; __print: (doc: { headers: string[] }) => void; __files: Files }
+for (const lang of ['en', 'km']) {
+  const pack = JSON.parse(readFileSync(new URL(`../src/lang/${lang}.json`, import.meta.url), 'utf8')) as Record<string, string>
+  const harness = await createHarness({ mutateSource: (key: string, code: string) => key !== 'components/sales/reports/PeriodReport.tsx' ? code
+    : code.replace('=> downloadCSV(', '=> (globalThis as any).__csv(').replace('=> openPrintExport(', '=> (globalThis as any).__print(').replace('const openStatement = openRow', ';(globalThis as any).__files = { exportCsv, exportPrint }\n  const openStatement = openRow') })
+  const tr = (key: string, fallback: string) => pack[key] ?? fallback
+  const props = {
+    view: { id: 'periods', area: 'sales', group: 'sales', labelKey: 'rpt_periods', fallback: 'By period', supportsTime: true }, filters: { startDate: '2026-12-01', endDate: '2026-12-04' }, search: '',
+    options: { granularity: 'day', basis: 'revenue', profitMode: 'gross', compare: false }, style: 'excel', fmtMoney: (value: number) => `$${Number(value).toFixed(2)}`, khrToUsd: () => 0, tr, t: (key: string) => pack[key] ?? key,
+    perms: {}, canExport: () => true, onOptionsChange: () => {},
+  }
+  const rows = [...ROWS, { ...day('2026-12-04', 0, 0, 0, 0), removal_loss_returned_usd: 7.5, removal_loss_returned_qty: 1 }]
+  const screen = await harness.mount({ component: 'components/sales/reports/PeriodReport.tsx', props, app: { t: (key: string) => pack[key] ?? key, settings: {}, user: {} }, doubles: { 'api/reportsTransport.ts': { getReportPeriods: async () => ({ rows }) } } })
+  let csv: Array<Record<string, unknown>> = [], headers: string[] = []
+  files.__csv = (_name, list) => { csv = list }; files.__print = (doc) => { headers = doc.headers }
+  const take = () => { files.__files.exportCsv(); files.__files.exportPrint(); return csv }
+  const plain = take()
+  await screen.click(screen.findAll((node) => propsOf(node).role === 'switch')[0])
+  const pressed = take()
+  assert.equal(new Set(headers).size, headers.length, `${lang}: a name twice in ${headers.join(' | ')}`)
+  assert.deepEqual(Object.keys(pressed[1]).sort(), Object.keys(plain[1]).sort(), `${lang}: the switch takes no column out of the file`)
+  for (const [index, row] of plain.entries()) for (const [name, value] of Object.entries(row)) if (name !== pack.rpt_margin) assert.equal(pressed[index][name], value, `${lang}: ${name} means the same with the switch on`)
+  for (const [name, want] of [[pack.revenue, 50], [pack.rpt_revenue_after_losses, 35], [pack.rpt_profit_after_losses, 5]] as const) assert.equal(Number(pressed[1][name]), want, `${lang}: ${name}`)
+  assert.equal(Number(pressed[3][pack.loss_returned]), 7.5, `${lang}: the day with only returned goods says so`)
+  await harness.close()
+}
+
 console.log('PASS includeLossesPeriods')
 process.exit(0)

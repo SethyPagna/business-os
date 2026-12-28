@@ -126,12 +126,15 @@ export default function PeriodReport(p: ReportViewProps) {
         { key: 'removal_loss_broken_usd', label: tr('loss_broken', 'Broken'), kind: 'money' as const, value: (r: PeriodRow) => r.removal_loss_broken_usd ?? null, defaultVisible: anyLoss },
         { key: 'removal_loss_lost_usd', label: tr('loss_lost', 'Lost'), kind: 'money' as const, value: (r: PeriodRow) => r.removal_loss_lost_usd ?? null, defaultVisible: anyLoss },
         rows.some((r) => r.removal_loss_unsorted_usd) ? { key: 'removal_loss_unsorted_usd', label: tr('loss_unsorted', 'Loss, not sorted'), kind: 'money' as const, value: (r: PeriodRow) => r.removal_loss_unsorted_usd ?? null } : null,
+        // Without this column a period that only has such goods is a row of zeros nobody can explain.
+        rows.some((r) => r.removal_loss_returned_usd) ? { key: 'removal_loss_returned_usd', label: tr('loss_returned', 'Broken goods from returns, already counted in profit'), kind: 'money' as const, value: (r: PeriodRow) => r.removal_loss_returned_usd ?? null } : null,
       ] : []),
       showLosses ? { key: 'removal_loss_usd', label: tr('rpt_removal_loss', 'Losses (stock removed)'), kind: 'money', value: (r) => r.removal_loss_usd ?? null, defaultVisible: anyLoss } : null,
-      showLosses ? { key: 'revenue_after_losses_usd', label: tr('rpt_revenue_after_losses', 'Revenue incl. losses'), kind: 'money', value: (r) => r.revenue_after_losses_usd ?? null, defaultVisible: false } : null,
+      // With the switch on, the two columns above carry the figures incl. losses and these two the figures as sold, so a file always has all four, each name once.
+      showLosses ? { key: 'revenue_after_losses_usd', label: includeLosses ? tr('revenue', 'Revenue') : incl.revenue, kind: 'money', value: (r) => (includeLosses ? r.revenue_usd : r.revenue_after_losses_usd ?? null), defaultVisible: false } : null,
       // Only when profit itself survived: a profit-including-losses built on an
       // absent profit would be the loss printed as a business result.
-      showLosses && showProfit ? { key: 'profit_after_losses_usd', label: tr('rpt_profit_after_losses', 'Profit incl. losses'), kind: 'money', value: (r) => r.profit_after_losses_usd ?? null, defaultVisible: false } : null,
+      showLosses && showProfit ? { key: 'profit_after_losses_usd', label: includeLosses ? profitLabel(totals, tr) : incl.profit, kind: 'money', value: (r) => (includeLosses ? r.profit_usd : r.profit_after_losses_usd) ?? null, defaultVisible: false } : null,
     ]
     return list.filter((c): c is ReportColumn<PeriodRow> => !!c)
   }, [tr, g, options.basis, showProfit, showLosses, includeLosses, anyLoss, rows, totals])

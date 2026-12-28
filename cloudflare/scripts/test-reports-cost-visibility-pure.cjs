@@ -38,7 +38,7 @@ Module._load = function(request, parent, isMain) {
     getProductSalesReport: async () => ({ rows: [{ product_id: 1, product_name: 'P', line_sales_usd: 20, ...productSensitive }], total_groups: 1,
       totals: { line_sales_usd: 20, ...productSensitive } }),
     getDeliveryContactTotals: async () => [{ ...courier }],
-    getBusinessSummaryPeriodRows: async () => [{ period: '2026-09-13', ...totals }],
+    getBusinessSummaryPeriodRows: async () => [{ period: '2026-09-13', tx_count: 1, ...totals }],
     getBusinessSummarySalesRows: async () => [{ id: 1, cursor_at: '2026-09-13 00:00:00', receipt_number: 'R1', revenue_usd: 20, net_revenue_usd: 21, delivery_usd: 2, ...saleSensitive }],
     readSalesReportSnapshot: async () => ({ sales: [{ id: 1 }], items: [], returns: [], returnItems: [] }),
     businessSummarySalesRowsFromSnapshot: () => [{ id: 1, cursor_at: '2026-09-13 00:00:00', receipt_number: 'R1', revenue_usd: 20, net_revenue_usd: 21, delivery_usd: 2, ...saleSensitive }],

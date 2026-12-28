@@ -152,7 +152,8 @@ function buildDashboardKpiRows(ctx: DashboardExportContext): Row[] {
     // L4: a cost viewer's profit arrives on goods alone (revenue - cost), and is named so.
     ...(typeof metricTotals.removal_loss_usd === 'number' ? ([
       ['Broken (USD)', metricTotals.removal_loss_broken_usd], ['Lost (USD)', metricTotals.removal_loss_lost_usd], ['Loss, not sorted (USD)', metricTotals.removal_loss_unsorted_usd],
-      ['Losses, stock removed (USD)', metricTotals.removal_loss_usd], ['Revenue incl. losses (USD)', metricTotals.revenue_after_losses_usd], ['Profit incl. losses (USD)', metricTotals.profit_after_losses_usd],
+      ['Losses, stock removed (USD)', metricTotals.removal_loss_usd], ['Broken goods from returns, already in profit (USD)', metricTotals.removal_loss_returned_usd],
+      ['Revenue incl. losses (USD)', metricTotals.revenue_after_losses_usd], ['Profit incl. losses (USD)', metricTotals.profit_after_losses_usd],
     ] as const).filter(([, value]) => typeof value === 'number').map(([Metric, value]) => ({ Section: 'KPI', Metric, Value: priceCsv(value), Period: ctx.rangeLabel })) : []),
     ...(hasProfit ? [{ Section: 'KPI', Metric: (metricTotals as Record<string, unknown>).profit_excludes_delivery === true ? 'Est. Profit excl. delivery (USD)' : 'Est. Profit (USD)', Value: priceCsv(metricTotals.profit_usd), Period: ctx.rangeLabel }] : []),
     ...(typeof metricTotals.profit_without_not_paid_usd === 'number' ? [{ Section: 'KPI', Metric: 'Est. Profit paid only (USD)', Value: priceCsv(metricTotals.profit_without_not_paid_usd), Period: ctx.rangeLabel }] : []),
@@ -227,6 +228,7 @@ function lossColumns(d: Row, money: (value: unknown) => unknown): Row {
   const after = (value: unknown) => money((Number(value) || 0) - Number(d.removal_loss_usd))
   return {
     Broken_USD: money(d.removal_loss_broken_usd), Lost_USD: money(d.removal_loss_lost_usd), Loss_Not_Sorted_USD: money(d.removal_loss_unsorted_usd), Losses_USD: money(d.removal_loss_usd),
+    ...(typeof d.removal_loss_returned_usd === 'number' ? { Broken_From_Returns_In_Profit_USD: money(d.removal_loss_returned_usd) } : {}),
     Revenue_Incl_Losses_USD: after(d.revenue_usd),
     ...(typeof d.profit_usd === 'number' ? { Profit_Incl_Losses_USD: after(d.profit_usd) } : {}),
   }
