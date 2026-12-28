@@ -16,6 +16,8 @@ export interface UniqueKey {
   exprs: string[]
   where: string | null
   columns: string[]
+  /** The columns of the key and of its condition: all a lookup of its holder needs. */
+  reads: string[]
   /** How an old holder gives its value up; null when no column of the key may take another value. */
   park: { column: string; value: string } | null
 }
@@ -48,18 +50,25 @@ function indexParts(sql: string): { exprs: string[]; where: string | null } {
   return { exprs, where: /^\s*WHERE\b([\s\S]*?);?\s*$/i.exec(sql.slice(end + 1))?.[1].trim() ?? null }
 }
 
-const checkTexts = (sql: string): string => unquoted([...sql.matchAll(/\bCHECK\s*\(/gi)].map((match) => {
+const checkTexts = (sql: string): string[] => [...sql.matchAll(/\bCHECK\s*\(/gi)].map((match) => {
   const open = (match.index ?? 0) + match[0].length
-  return sql.slice(open, closing(sql, open))
-}).join(' '))
+  return unquoted(sql.slice(open, closing(sql, open)))
+})
+
+/** Whether a CHECK lets the column be NULL: it says so first, or nothing in it asks for a value (a comparison with NULL passes). */
+const takesNull = (check: string, column: string): boolean => new RegExp(`^\\s*${column}\\s+IS\\s+NULL\\s+OR\\b`, 'i').test(check) || !/\b(?:IS|COALESCE|IFNULL|TYPEOF)\b/i.test(check)
 
 /** A value nobody holds, in the first column of the key that may take one: NULL, else a mark made of the row's own number. */
-function parkOf(exprs: string[], columns: string[], info: Row[], checks: string): UniqueKey['park'] {
+function parkOf(exprs: string[], columns: string[], info: Row[], checks: string[], conditions: string): UniqueKey['park'] {
   for (const column of columns) {
     const own = info.find((one) => one.name === column) as Row
-    // coalesce() turns NULL into a value that another row can hold.
-    if (!Number(own.notnull) && !new RegExp(`(?:coalesce|ifnull)\\s*\\([^)]*${column}`, 'i').test(exprs.join(' '))) return { column, value: 'NULL' }
-    if (word(column).test(checks)) continue
+    const mentioned = checks.filter((check) => word(column).test(check))
+    // NULL may move the row under a key that holds only without a value, and coalesce() turns it into one another row can hold.
+    // (A condition `IS NOT NULL` only lets the row out of its key.)
+    const holds = word(column).test(conditions.replace(new RegExp(`\\b${column}\\s+IS\\s+NOT\\s+NULL\\b`, 'gi'), ' ')) || new RegExp(`(?:coalesce|ifnull)\\s*\\([^)]*${column}`, 'i').test(exprs.join(' '))
+    if (!Number(own.notnull) && !holds && mentioned.every((check) => takesNull(check, column))) return { column, value: 'NULL' }
+    // A CHECK may refuse a mark.
+    if (mentioned.length) continue
     const type = String(own.type)
     if (/INT/i.test(type)) return { column, value: '-9000000000000000 - rowid' }
     if (type === '' || /CHAR|TEXT|CLOB/i.test(type)) return { column, value: "char(1) || 'parked ' || rowid" }
@@ -87,18 +96,24 @@ function tablesOf(master: MasterRow[], columnRows: Row[], linkRows: Row[], keyRo
   return [...groupBy(columnRows, 'tbl')].map(([name, info]) => {
     const columns = info.map((column) => String(column.name))
     const checks = checkTexts(master.find((row) => row.type === 'table' && row.name === name)?.sql ?? '')
+    const made = (index: string) => master.find((row) => row.type === 'index' && row.name === index)?.sql
+    const conditions = [...groupBy(keysByTable.get(name) ?? [], 'idx').keys()].map((index) => unquoted(indexParts(made(index) ?? 'ON x()').where ?? '')).join(' ')
     const keys = [...groupBy(keysByTable.get(name) ?? [], 'idx')].map(([index, own]): UniqueKey => {
-      const made = master.find((row) => row.type === 'index' && row.name === index)?.sql
+      const sql = made(index)
       // An index SQLite made for a constraint has no text of its own.
-      const parts = made ? indexParts(made) : { exprs: own.map((column) => `${quoteIdent(String(column.name))} COLLATE ${String(column.coll)}`), where: null }
+      const parts = sql ? indexParts(sql) : { exprs: own.map((column) => `${quoteIdent(String(column.name))} COLLATE ${String(column.coll)}`), where: null }
       const used = columns.filter((column) => parts.exprs.some((expr) => word(column).test(unquoted(expr))))
-      return { ...parts, columns: used, park: parkOf(parts.exprs, used, info, checks) }
+      const condition = unquoted(parts.where ?? '')
+      const reads = columns.filter((column) => used.includes(column) || word(column).test(condition))
+      return { ...parts, columns: used, reads, park: parkOf(parts.exprs, used, info, checks, conditions) }
     })
     const links = new Map<number, ForeignKey>()
     for (const row of linksByTable.get(name) ?? []) {
       const link = links.get(Number(row.id)) ?? { from: [], parent: String(row.table), to: [] }
+      // Without a named column the link means the parent's primary key, which need not be its row number.
+      if (row.to === null) throw new Stop('link_unnamed', name)
       link.from.push(String(row.from))
-      link.to.push(row.to === null ? 'rowid' : String(row.to))
+      link.to.push(String(row.to))
       links.set(Number(row.id), link)
     }
     return { name, rid: ridColumnFor(columns), columns, keys, links: [...links.values()] }

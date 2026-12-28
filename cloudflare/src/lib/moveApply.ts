@@ -12,7 +12,7 @@ import { CopyRefusal, fitPage, insertStmt, NOT_COPIED_ROWS, pageRows, pageSql, q
 import { CAPTURE_COUNT_SQL, captureComplete, MOVE_GAP_TABLE, MOVE_LOG_TABLE, MOVE_ROUTE_TABLE, NOT_CAPTURED } from './moveCapture'
 import { read, schemaOf, Stop, type Row, type Schema, type Table } from './moveSchema'
 import { MOVE_STATE_TABLE, MOVE_TAIL_TABLE } from './moveState'
-import { shopTriggers, textOnFollower } from './moveTriggers'
+import { shopTriggers, textOnFollower, type ShopTrigger } from './moveTriggers'
 import { stmt, type SqlDriver, type Stmt } from './sql/driver'
 import { SqlError } from './sql/errors'
 import { createLibsqlLoader, type LibsqlConfig } from './sql/libsqlDriver'
@@ -35,13 +35,12 @@ const CHECK_ROWS = 10_000
 export interface ApplyOptions {
   /** No new part is begun after this time (Date.now()); one part is always tried. */
   untilMs: number
-  /** The first filling: its tail is as long as the database, so it is not listed; the follower is not whole until it has it all. */
-  first?: boolean
   /**
-   * 'whole' runs the whole capture check on the source: when a mover starts. 'count' counts the capture triggers even
-   * when nothing is new: every few minutes. A call with rows to apply counts them always.
+   * 'count' also counts the capture triggers and
+   * compares the automatic numbers when nothing is new: every few minutes, before a comparison and before the switch. A
+   * call with rows to apply does both always.
    */
-  check?: 'whole' | 'count'
+  check?: 'count'
   /** For a Turso follower: the driver without foreign keys, used for tails in parts and the first filling only. */
   loader?: SqlDriver
 }
@@ -85,9 +84,10 @@ function rowsStmt(table: Table, rids: Iterable<string>): Stmt {
 const byNumber = (rows: Row[], table: Table): Map<string, PageRow> => new Map(pageRows(rows, table.columns.length, table.name).map((row) => [row.rid, row]))
 
 /** `WITH n(columns) AS (VALUES(...)) <sql>`: a statement about one row, its values as the copy tool would insert them. */
-function withRow(table: Table, row: PageRow, sql: string, args: Stmt['args'] = []): Stmt {
-  const insert = insertStmt(table.name, table.rid, table.columns, row)
-  const names = [table.rid, ...table.columns.map(quoteIdent)].join(',')
+function withRow(table: Table, row: PageRow, sql: string, args: Stmt['args'] = [], only: string[] = table.columns): Stmt {
+  const values = only === table.columns ? row.values : only.map((column) => row.values[table.columns.indexOf(column)])
+  const insert = insertStmt(table.name, table.rid, only, { ...row, values })
+  const names = [table.rid, ...only.map(quoteIdent)].join(',')
   return { sql: `WITH n(${names}) AS (${insert.sql.slice(insert.sql.indexOf(' VALUES(') + 1)}) ${sql}`, args: [...insert.args, ...args] }
 }
 
@@ -144,7 +144,7 @@ async function lookUp(source: SqlDriver, target: SqlDriver, schema: Schema, writ
   const holderStmts = takers.map(({ table, key, row }) => {
     const condition = key.where ? ` WHERE ${key.where}` : ''
     const also = key.where ? ` AND (${key.where})` : ''
-    return withRow(table, row, `SELECT CAST(${table.rid} AS TEXT) AS r FROM ${quoteIdent(table.name)} WHERE ${matching(key.exprs, key.exprs, condition)}${also} AND ${table.rid} <> ${row.rid}`)
+    return withRow(table, row, `SELECT CAST(${table.rid} AS TEXT) AS r FROM ${quoteIdent(table.name)} WHERE ${matching(key.exprs, key.exprs, condition)}${also} AND ${table.rid} <> ${row.rid}`, [], key.reads)
   })
 
   // Each written link of each row: is the parent on the follower, and which row is it on the source.
@@ -162,8 +162,8 @@ async function lookUp(source: SqlDriver, target: SqlDriver, schema: Schema, writ
       const set = link.from.map((column) => `${quoteIdent(column)} IS NOT NULL`).join(' AND ')
       for (const row of written) {
         links.push({ table, parent })
-        there.push(withRow(table, row, `SELECT (SELECT count(*) FROM n WHERE ${set}) AS asked, EXISTS(SELECT 1 FROM ${quoteIdent(parent.name)} WHERE ${match} AND ${parent.rid} NOT IN (SELECT CAST(value AS INTEGER) FROM json_each(?))) AS found`, [going]))
-        theirs.push(withRow(table, row, `SELECT CAST(${parent.rid} AS TEXT) AS r FROM ${quoteIdent(parent.name)} WHERE ${match}`))
+        there.push(withRow(table, row, `SELECT (SELECT count(*) FROM n WHERE ${set}) AS asked, EXISTS(SELECT 1 FROM ${quoteIdent(parent.name)} WHERE ${match} AND ${parent.rid} NOT IN (SELECT CAST(value AS INTEGER) FROM json_each(?))) AS found`, [going], link.from))
+        theirs.push(withRow(table, row, `SELECT CAST(${parent.rid} AS TEXT) AS r FROM ${quoteIdent(parent.name)} WHERE ${match}`, [], link.from))
       }
     }
   }
@@ -199,7 +199,7 @@ async function lookUp(source: SqlDriver, target: SqlDriver, schema: Schema, writ
     if (!deletes.length && !moved.length) continue
     for (const { child, link } of await schema.linksTo(table.name)) {
       const leaving = [...deletes, ...moved.filter((change) => differs(table, link.to, change)).map(({ old }) => old)]
-      const rows = await read(target, leaving.map((row) => withRow(table, row, `SELECT CAST(${child.rid} AS TEXT) AS r FROM ${quoteIdent(child.name)} WHERE ${matching(quoted(link.from), quoted(link.to))}`)))
+      const rows = await read(target, leaving.map((row) => withRow(table, row, `SELECT CAST(${child.rid} AS TEXT) AS r FROM ${quoteIdent(child.name)} WHERE ${matching(quoted(link.from), quoted(link.to))}`, [], link.to.filter((column) => table.columns.includes(column)))))
       take(child.name, rows.flat())
     }
   }
@@ -245,9 +245,9 @@ function dataStmts(writes: Writes[], parks: Park[], order: string[]): Stmt[] {
   return [...stmtsOf(true), ...permitIn, ...stmtsOf(false), ...permitOut]
 }
 
-/** The counters that differ. An insert raises the follower's to the row's number, which a renumbered row puts past the source's. */
-function counterStmts(order: string[], source: Row[], target: Row[], writes: Writes[]): Stmt[] {
-  const counters = (rows: Row[]) => new Map(rows.filter((row) => order.includes(String(row.name)) && copied(String(row.name))).map((row) => [String(row.name), String(row.seq)]))
+/** The counters of copied tables that differ. An insert raises the follower's to the row's number, which a renumbered row puts past the source's. */
+function counterStmts(source: Row[], target: Row[], writes: Writes[]): Stmt[] {
+  const counters = (rows: Row[]) => new Map(rows.filter((row) => copied(String(row.name))).map((row) => [String(row.name), String(row.seq)]))
   const theirs = counters(source)
   const mine = counters(target)
   const inserted = new Set(writes.filter((one) => one.inserts.length).map((one) => one.table.name))
@@ -347,7 +347,7 @@ function firstRows(log: Entry[], size: number, wanted: Wanted = new Map()): Want
 async function readFollowed(source: SqlDriver, follower: Follower, count: boolean, more: Stmt[]): Promise<{ newest: number; rows: Row[][] }> {
   const { gen, position } = follower
   const [[route], gaps, [top], [atPosition], triggers, ...rows] = await read(source, [
-    stmt(`SELECT gen, pruned_upto FROM ${MOVE_ROUTE_TABLE} WHERE id=1`),
+    stmt(`SELECT gen, pruned_upto, apply_pass FROM ${MOVE_ROUTE_TABLE} WHERE id=1`),
     stmt(`SELECT tbl FROM ${MOVE_GAP_TABLE} ORDER BY tbl LIMIT 1`),
     newestStmt,
     stmt(`SELECT tbl, CAST(rid AS TEXT) AS rid, CAST(at AS TEXT) AS at FROM ${MOVE_LOG_TABLE} WHERE seq = ${position}`),
@@ -356,6 +356,8 @@ async function readFollowed(source: SqlDriver, follower: Follower, count: boolea
   ])
   const newest = int(top.seq)
   if (!route) throw new Stop('source_no_capture')
+  // Left at 1 by hand, no save is logged.
+  if (int(route.apply_pass) !== 0) throw new Stop('source_apply_pass')
   if (int(triggers[0]?.present ?? -1) !== int(triggers[0]?.captured ?? -2)) throw new Stop('capture_incomplete')
   if (gaps[0]) throw new Stop('capture_gap', String(gaps[0].tbl))
   if (int(route.gen) !== gen) throw new Stop('gen_differs')
@@ -460,10 +462,16 @@ async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, 
   result.position = follower.position
   // The size of a part is kept on the follower: a size Turso refused must not be tried again by the next call.
   let size = int(follower.state.get('part') ?? PART_ROWS)
-  const asked = await readFollowed(source, follower, options.check === 'count', [aheadStmt(follower.position, size)])
+  const count = options.check === 'count'
+  const asked = await readFollowed(source, follower, count, [aheadStmt(follower.position, size), ...(count ? [stmt(COUNTERS)] : [])])
   result.newest = asked.newest
   // Nothing new and nothing unfinished: one question to each side, and no schema is read.
   if (result.newest === follower.position && !follower.listed && hasFilled(follower)) {
+    // An insert that was ignored raises the source's number and logs nothing.
+    if (count) {
+      const stmts = counterStmts(asked.rows[1], (await read(target, [stmt(COUNTERS)]))[0], [])
+      if (stmts.length) await target.atomic([stillFollower(follower.gen, follower.position), ...stmts])
+    }
     result.whole = true
     return
   }
@@ -545,7 +553,7 @@ async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, 
       const { parks, next: found } = await lookUp(source, target, schema, writes, wanted, moment.newest, enforced)
       if (found === 'read again') wanted = null
       // What is missing stands further on in the log when row numbers are used again: row by row would never get there.
-      if (found === 'grown' && ++grown > SINGLE_ROUNDS) firstRows(moment.log, reach *= 2, wanted)
+      if (found === 'grown' && ++grown > SINGLE_ROUNDS) firstRows(moment.log, reach *= 2, wanted as Wanted)
       if (found !== 'ready') continue
 
 
@@ -562,7 +570,7 @@ async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, 
             ...(enforced ? [stmt('PRAGMA defer_foreign_keys=ON')] : []),
             stmt('UPDATE _move_route SET apply_pass=1 WHERE id=1'),
             ...dataStmts(writes, parks, schema.order),
-            ...counterStmts(schema.order, moment.counters, counters, writes),
+            ...counterStmts(moment.counters, counters, writes),
             ...tail,
             stmt(`UPDATE _move_route SET position=${end}, apply_pass=0 WHERE id=1`),
             ...(lastEntry ? [setState('anchor', JSON.stringify({ gen, position: end, tbl: lastEntry.tbl, rid: lastEntry.rid, at: lastEntry.at }))] : []),
@@ -633,11 +641,16 @@ export async function unfinishedRows(target: SqlDriver): Promise<{ whole: boolea
   return { whole: !follower.listed && hasFilled(follower), rows: rows.map((row) => ({ tbl: String(row.tbl), rid: String(row.rid) })) }
 }
 
-/** Why this side may not be opened yet; empty when it may. `triggers` is how many shop triggers it must have. */
-export async function openingProblems(side: SqlDriver, triggers: number): Promise<string[]> {
-  const found = await shopTriggers(side)
-  const problems = found.length === triggers ? [] : [`trigger_count:${found.length}`]
-  problems.push(...found.filter((trigger) => trigger.sql !== textOnFollower(trigger)).map((trigger) => `trigger_text:${trigger.name}`))
+/**
+ * Why this side may not be opened yet; empty when it may. `live` is the shop triggers of the side that serves: this one must
+ * have each of them, by name, with the follower's text of it, and no other. Whether it is behind is not asked here.
+ */
+export async function openingProblems(side: SqlDriver, live: ShopTrigger[]): Promise<string[]> {
+  const found = new Map((await shopTriggers(side)).map((trigger) => [trigger.name, trigger.sql]))
+  const problems = live.filter((trigger) => found.get(trigger.name) !== textOnFollower(trigger))
+    .map((trigger) => `${found.has(trigger.name) ? 'trigger_text' : 'trigger_missing'}:${trigger.name}`)
+  const known = new Set(live.map((trigger) => trigger.name))
+  problems.push(...[...found.keys()].filter((name) => !known.has(name)).map((name) => `trigger_extra:${name}`))
   const [[route]] = await read(side, [stmt(`SELECT apply_pass FROM ${MOVE_ROUTE_TABLE} WHERE id=1`)])
   if (!route || Number(route.apply_pass) !== 0) problems.push('apply_pass')
   if (!(await unfinishedRows(side)).whole) problems.push('not_whole')

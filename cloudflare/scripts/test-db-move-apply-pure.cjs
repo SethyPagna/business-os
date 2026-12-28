@@ -33,17 +33,23 @@ function cutting(driver, at) {
 async function triggerClasses(core) {
   const db = migrated()
   const triggers = await core.shopTriggers(core.createD1Driver(d1Over(db)))
-  const count = (cls) => triggers.filter((one) => one.cls === cls).length
-  // A new trigger moves one of these: say which class it belongs to before the number is raised.
-  assert.deepEqual([count('search'), count('permit'), count('gated'), triggers.length], [30, 23, 197, 250])
-  assert.ok(triggers.filter((one) => one.cls === 'permit').every((one) => /_(0243|0258)$/.test(one.name)), 'the permit class is the stock permit of 0243 and 0258')
+  const virtual = core.planSchema(master(db)).tables.filter((table) => table.virtual).map((table) => table.name)
+  // The two rules, said here a second time: a trigger that names a search table, and one that only refuses without the
+  // stock permit. Every other trigger is gated. No count of the shop's triggers is held: migrations add some.
   for (const one of triggers) {
+    const text = one.sql.replace(/--[^\n]*/g, ' ')
+    const search = virtual.some((name) => new RegExp(`\\b${name}\\b`).test(text))
+    const permit = /\bBEGIN\s+SELECT\s+RAISE\s*\(\s*ABORT\s*,\s*'stock_transaction_required'\s*\)\s*;?\s*END\s*;?\s*$/i.test(text)
+    assert.ok(!(search && permit), `${one.name} fits two classes`)
+    assert.equal(one.cls, search ? 'search' : permit ? 'permit' : 'gated', one.name)
     assert.equal(core.ungate(core.gate(one.sql)), one.sql, `${one.name}: gate and back`)
     assert.equal(core.ungate(one.sql), one.sql, `${one.name}: ungate leaves an original alone`)
   }
+  const count = (cls) => triggers.filter((one) => one.cls === cls).length
+  assert.ok(count('search') && count('permit') && count('gated'), 'each class is there')
   db.exec("CREATE TRIGGER zz_mixed AFTER INSERT ON categories BEGIN INSERT INTO products_fts(products_fts) VALUES('optimize'); UPDATE categories SET name = name; END")
   await assert.rejects(core.shopTriggers(core.createD1Driver(d1Over(db))), /move_search_trigger_writes/, 'a search trigger that also writes another table stops')
-  console.log('PASS 250 triggers: 30 search, 23 permit, 197 gated; gate and back is exact')
+  console.log(`PASS ${triggers.length} triggers: ${count('search')} search, ${count('permit')} permit, ${count('gated')} gated; gate and back is exact`)
 }
 
 async function gatesThereAndBack(core) {
@@ -59,13 +65,14 @@ async function gatesThereAndBack(core) {
   // Cut in the middle: some tables gated, the flag says no, and a side opened like this still saves.
   await assert.rejects(core.setTriggerGates(cutting(driver, 22), 'gated'), /cut off/)
   const half = Object.values(shopTriggerText(db)).filter((sql) => sql.includes(core.NOT_APPLYING)).length
-  assert.ok(half > 0 && half < 197, `cut after ${half} triggers`)
+  const gatedOnes = (await core.shopTriggers(driver)).filter((one) => one.cls === 'gated').length
+  assert.ok(half > 0 && half < gatedOnes, `cut after ${half} of ${gatedOnes} triggers`)
   assert.equal(gated(), '0')
   setRoute(db, 'live')
   permitted(db, () => db.exec("INSERT INTO products(id, name, name_key, name_normalized, is_active) VALUES (970001, 'Half Gated', 'half gated', 'half gated', 1)"))
   setRoute(db, 'follower')
   const { changed } = await core.setTriggerGates(driver, 'gated')
-  assert.equal(changed, 197 - half, 'the second call finishes')
+  assert.equal(changed, gatedOnes - half, 'the second call finishes')
   assert.equal(gated(), '1')
   assert.deepEqual(await core.setTriggerGates(driver, 'gated'), { changed: 0 })
   assert.equal((await core.captureComplete(driver)).complete, true, 'gates do not disturb capture')
@@ -269,7 +276,7 @@ async function inPartsOfOne(core, from, to, label, each) {
     const unfinished = await core.unfinishedRows(to.driver)
     assert.equal(unfinished.whole, false, `${label}: not whole between parts`)
     assert.deepEqual(unfinished.rows, listed, `${label}: exactly the rows of the tail are listed`)
-    assert.ok((await core.openingProblems(to.driver, 250)).includes('not_whole'), `${label}: may not be opened`)
+    assert.ok((await core.openingProblems(to.driver, await core.shopTriggers(from.driver))).includes('not_whole'), `${label}: may not be opened`)
     each?.(calls)
     assert.ok(calls < 60, `${label}: ends`)
   }
@@ -441,6 +448,7 @@ async function stops(core) {
   await undo(exec(from.db, "INSERT INTO _move_gap VALUES('sales')"), exec(from.db, 'DELETE FROM _move_gap'), 'capture_gap', 'sales')
   const trigger = from.db.prepare("SELECT sql FROM sqlite_master WHERE name = '_move_u_sales'").get().sql
   await undo(exec(from.db, 'DROP TRIGGER _move_u_sales'), exec(from.db, trigger), 'capture_incomplete')
+  await undo(exec(from.db, 'UPDATE _move_route SET apply_pass = 1'), exec(from.db, 'UPDATE _move_route SET apply_pass = 0'), 'source_apply_pass')
   await undo(exec(from.db, 'UPDATE _move_route SET gen = 2'), exec(from.db, 'UPDATE _move_route SET gen = 1'), 'gen_differs')
   await undo(exec(to.db, `UPDATE _move_route SET position = ${position + 50}`), exec(to.db, `UPDATE _move_route SET position = ${position}`), 'source_went_back')
   await undo(exec(from.db, `UPDATE _move_route SET pruned_upto = ${position + 1}`), exec(from.db, 'UPDATE _move_route SET pruned_upto = 0'), 'source_pruned')
@@ -453,6 +461,10 @@ async function stops(core) {
   await undo(exec(to.db, "UPDATE _move_route SET phase = 'live'"), exec(to.db, `UPDATE _move_route SET phase = '${phase}'`), 'target_takes_saves')
   await undo(exec(to.db, "UPDATE _move_state SET value = '0' WHERE key = 'gated'"), exec(to.db, "UPDATE _move_state SET value = '1' WHERE key = 'gated'"), 'target_not_gated')
   await undo(exec(from.db, "CREATE TABLE zz_new(x); INSERT INTO _move_log(tbl,rid) VALUES('zz_new',1)"), exec(from.db, 'DROP TABLE zz_new; UPDATE _move_log SET tbl = \'categories\', rid = 1 WHERE tbl = \'zz_new\''), 'table_missing', 'zz_new')
+  // A link that names no column means the parent's primary key, which is not always its row number.
+  for (const db of [from.db, to.db]) db.exec('CREATE TABLE zz_link(x INTEGER REFERENCES categories)')
+  await undo(exec(from.db, "INSERT INTO _move_log(tbl,rid) VALUES('zz_link',1)"), exec(from.db, "UPDATE _move_log SET tbl = 'categories', rid = 1 WHERE tbl = 'zz_link'"), 'link_unnamed', 'zz_link')
+  for (const db of [from.db, to.db]) db.exec('DROP TABLE zz_link')
   // The whole check, asked for when a mover starts, sees a trigger whose text changed; the cheap one does not.
   from.db.exec('DROP TRIGGER _move_u_sales')
   from.db.exec('CREATE TRIGGER "_move_u_sales" AFTER UPDATE ON "sales" BEGIN SELECT 1; END')
@@ -710,7 +722,7 @@ async function dailyTotalsInParts(core) {
   permitted(from.db, () => from.db.exec('UPDATE sales SET total_usd = 77 WHERE id = 990002'))
   const first = await onePart(core, from, to, 1)
   assert.deepEqual([first.whole, to.db.prepare(`SELECT payload FROM sales_daily_totals WHERE business_date = '${DAY}'`).get().payload, to.db.prepare('SELECT total_usd FROM sales WHERE id = 990002').get().total_usd], [false, '{"stored":2}', 20], 'the day is here, its sale not yet: not whole')
-  assert.ok((await core.openingProblems(to.driver, 250)).includes('not_whole'))
+  assert.ok((await core.openingProblems(to.driver, await core.shopTriggers(from.driver))).includes('not_whole'))
   await applied(core, from, to, 'all parts')
   assert.deepEqual(storedDays(to.db), storedDays(from.db))
   console.log('PASS daily totals: the stored day and its sale in different parts, not whole in between')
@@ -823,6 +835,24 @@ async function writtenAgain(core) {
   }
 }
 
+/** An insert that is ignored raises the source's automatic number and logs nothing. */
+async function ignoredInsert(core) {
+  for (const [fromKind, toKind] of [['d1', 'turso'], ['turso', 'd1']]) {
+    const { from, to } = await pair(core, fromKind, toKind)
+    from.db.exec("INSERT INTO categories(name) VALUES ('once')")
+    await applied(core, from, to, 'base')
+    from.db.exec("INSERT INTO categories(name) VALUES ('once') ON CONFLICT DO NOTHING")
+    const numbers = () => [from, to].map((end) => Number(end.db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'categories'").get().seq))
+    const [theirs, mine] = numbers()
+    assert.ok(theirs > mine, 'the fixture raises the number')
+    assert.equal((await apply(core, from, to)).whole, true)
+    assert.deepEqual(numbers(), [theirs, mine], 'an ordinary empty beat does not ask')
+    assert.equal((await apply(core, from, to, { check: 'count' })).whole, true)
+    equalSides(core, from.db, to.db, 'ignored insert')
+  }
+  console.log('PASS an ignored insert: the counting beat writes the number that differs')
+}
+
 // ---- a side opened while a part is prepared; what is never taken along ----
 
 /** The follower is opened, or its gates come off, after it was read and before its transaction. */
@@ -866,34 +896,40 @@ async function leftOut(core) {
 
 async function opening(core) {
   const { from, to } = await pair(core, 'd1', 'turso')
-  const count = (await core.shopTriggers(to.driver)).length
+  const live = await core.shopTriggers(from.driver)
+  const count = live.length
+  const problems = async () => (await core.openingProblems(to.driver, live)).join()
   const guarded = async () => to.driver.atomic([await core.openingGuard(to.driver, count)])
-  assert.deepEqual(await core.openingProblems(to.driver, count), [])
+  assert.equal(await problems(), '')
   const guard = await core.openingGuard(to.driver, count)
   await to.driver.atomic([guard])
-  const one = (await core.shopTriggers(to.driver)).find((trigger) => trigger.cls === 'gated')
+  const [one] = (await core.shopTriggers(to.driver)).filter((trigger) => trigger.cls === 'gated')
+  const emptied = one.sql.replace(/\bBEGIN\b[\s\S]*\bEND\b/i, 'BEGIN SELECT 1; END')
+  const put = (sql) => `DROP TRIGGER "${one.name}"; ${sql}`
   const faults = [
-    ['a shop trigger missing', `DROP TRIGGER "${one.name}"`, one.sql, /trigger_count/],
-    ['a shop trigger too many', 'CREATE TRIGGER zz_extra AFTER INSERT ON categories BEGIN SELECT 1; END', 'DROP TRIGGER zz_extra', /trigger_count/],
-    ['the wrong text', `DROP TRIGGER "${one.name}"; ${core.ungate(one.sql)}`, `DROP TRIGGER "${one.name}"; ${one.sql}`, /trigger_text/],
-    ['apply_pass left at 1', 'UPDATE _move_route SET apply_pass = 1', 'UPDATE _move_route SET apply_pass = 0', /apply_pass/],
-    ['half a tail', "INSERT INTO _move_tail VALUES('sales', 1)", 'DELETE FROM _move_tail', /not_whole/],
+    ['a shop trigger missing', `DROP TRIGGER "${one.name}"`, one.sql, `trigger_missing:${one.name}`],
+    ['a shop trigger too many', 'CREATE TRIGGER zz_extra AFTER INSERT ON categories BEGIN SELECT 1; END', 'DROP TRIGGER zz_extra', 'trigger_extra:zz_extra'],
+    ['the gate off one', put(core.ungate(one.sql)), put(one.sql), `trigger_text:${one.name}`],
+    ['an emptied body behind the gate', put(emptied), put(one.sql), `trigger_text:${one.name}`],
+    ['apply_pass left at 1', 'UPDATE _move_route SET apply_pass = 1', 'UPDATE _move_route SET apply_pass = 0', 'apply_pass'],
+    ['half a tail', "INSERT INTO _move_tail VALUES('sales', 1)", 'DELETE FROM _move_tail', 'not_whole'],
   ]
   for (const [name, make, unmake, expected] of faults) {
     to.db.exec(make)
-    assert.match((await core.openingProblems(to.driver, count)).join(), expected, name)
-    await assert.rejects(to.driver.atomic([guard]), undefined, `${name}: the opening transaction fails`)
+    assert.ok((await problems()).includes(expected), `${name}: ${await problems()}`)
+    // The guard compares the side with itself: an emptied body is the list's business.
+    if (name !== 'an emptied body behind the gate') await assert.rejects(to.driver.atomic([guard]), undefined, `${name}: the opening transaction fails`)
     to.db.exec(unmake)
   }
   // A capture trigger is the list's business alone: the transaction that opens does not look for it.
   const capture = to.db.prepare("SELECT sql FROM sqlite_master WHERE name = '_move_u_sales'").get().sql
   to.db.exec('DROP TRIGGER _move_u_sales')
-  assert.match((await core.openingProblems(to.driver, count)).join(), /capture:/)
+  assert.match(await problems(), /capture:/)
   to.db.exec(capture)
-  assert.deepEqual(await core.openingProblems(to.driver, count), [])
+  assert.equal(await problems(), '')
   await guarded()
   equalSides(core, from.db, to.db, 'opening')
-  console.log('PASS opening: a missing trigger, a wrong text, apply_pass and half a tail are refused, by the list and by the transaction')
+  console.log('PASS opening: a missing, extra, ungated or emptied trigger, apply_pass and half a tail are refused')
 }
 
 /** The bodies of a table's CHECK( ... ) clauses, texts in quotes blanked. */
@@ -918,22 +954,41 @@ async function parkedValues(core) {
   const rows = master(db)
   const names = core.planSchema(rows).tables.filter((table) => !table.virtual).map((table) => table.name)
   const tables = await core.loadTables(driver, names)
-  const checked = []
   const never = []
-  db.exec('PRAGMA foreign_keys = OFF')
+  const refused = []
+  let written = 0
   for (const table of tables) {
-    const clauses = checkClauses(rows.find((row) => row.type === 'table' && row.name === table.name).sql)
+    const own = rows.filter((row) => row.tbl_name === table.name && row.sql && (row.type === 'table' || (row.type === 'index' && /^\s*CREATE\s+UNIQUE/i.test(row.sql))))
+    // A CHECK that ties the parked column to another one shows only with the other at the value it names.
+    const fillers = ['a', ...new Set([...own.map((row) => row.sql).join(' ').matchAll(/'((?:[^']|'')+)'/g)].map((match) => match[1]))]
     for (const key of table.keys) {
       if (!key.park) { never.push(`${table.name}(${key.exprs.join(',')})`); continue }
-      const own = key.columns.filter((column) => clauses.some((clause) => new RegExp(`\\b${column}\\b`, 'i').test(clause)))
-      if (own.length) checked.push(`${table.name}(${key.columns.join(',')}): CHECK on ${own.join(',')}, parked ${key.park.column}=${key.park.value}`)
-      assert.ok(key.park.value === 'NULL' || !own.includes(key.park.column), `${table.name}.${key.park.column} takes a made-up value past its CHECK`)
+      for (const filler of fillers) {
+        const fresh = new DatabaseSync(':memory:')
+        fresh.exec('PRAGMA foreign_keys = OFF; PRAGMA ignore_check_constraints = 1')
+        for (const row of own.sort((a, b) => (a.type === 'table' ? -1 : 1) - (b.type === 'table' ? -1 : 1))) fresh.exec(row.sql)
+        const columns = fresh.prepare(`PRAGMA table_info("${table.name}")`).all()
+        const primary = columns.filter((column) => column.pk)
+        const values = columns.filter((column) => !(primary.length === 1 && column === primary[0] && /^INTEGER$/i.test(column.type)))
+        const value = (column) => (/INT/i.test(column.type) ? '5' : /REAL|NUM|DEC|FLOA/i.test(column.type) ? '1.5' : /BLOB/i.test(column.type) ? "x'00'" : `'${filler}'`)
+        const put = (nulled) => fresh.exec(`INSERT INTO "${table.name}"(${values.map((column) => `"${column.name}"`)}) VALUES(${values.map((column) => (column.name === nulled ? 'NULL' : value(column)))})`)
+        put(null)
+        const rid = fresh.prepare(`SELECT ${table.rid} AS r FROM "${table.name}"`).get().r
+        // A row that differs only in having no value there, where the table takes one: the parked row must not collide.
+        try { put(key.park.column) } catch {}
+        fresh.exec('PRAGMA ignore_check_constraints = 0')
+        try {
+          fresh.exec(`UPDATE "${table.name}" SET "${key.park.column}" = ${key.park.value} WHERE ${table.rid} = ${rid}`)
+          written += 1
+        } catch (error) {
+          refused.push(`${table.name}.${key.park.column} = ${key.park.value}: ${error.message}`)
+        }
+        fresh.close()
+      }
     }
   }
-  // All keys of receipts and repairs, plus the one-active-cutover key. A new one in this list: can its value pass between rows?
-  assert.equal(never.length, 14, `cannot be parked: ${never.join(' ')}`)
-  console.log(`PASS unique keys: ${tables.reduce((n, table) => n + table.keys.length, 0)} of the schema; cannot be parked: ${never.join(' ')}`)
-  if (process.env.MOVE_APPLY_REPORT) console.log(`parked in a table that has a CHECK: ${checked.join(' ')}`)
+  assert.deepEqual([...new Set(refused)], [], 'every parked value can be written into a row')
+  console.log(`PASS unique keys: ${tables.reduce((n, table) => n + table.keys.length, 0)} of the schema, ${written} parked writes; cannot be parked (${never.length}): ${never.join(' ')}`)
 }
 
 /**
@@ -1180,11 +1235,17 @@ async function controls() {
   await mustFail('a read refused as too large stops the call', [['moveApply.ts', 'if (writing) throw error', 'throw error']], largeReads)
   await mustFail('a chain of reused row numbers is read row by row', [['moveApply.ts', "found === 'grown' && ++grown > 3", "found === 'grown' && ++grown < 0"]], writtenAgain)
   await mustFail('a source set back is told only by table and row', [['moveApply.ts', ' || String(atPosition?.at) !== anchor.at', '']], stops)
+  await mustFail('the live side\'s triggers are not all asked for', [['moveApply.ts', 'const problems = live.filter((trigger) => found.get(trigger.name) !== textOnFollower(trigger))', 'const problems = live.filter((trigger) => found.has(trigger.name) && found.get(trigger.name) !== textOnFollower(trigger))']], opening)
+  await mustFail('a trigger too many passes', [['moveApply.ts', '.filter((name) => !known.has(name))', '.filter(() => false)']], opening)
+  await mustFail('the live side\'s texts are not compared', [['moveApply.ts', 'found.get(trigger.name) !== textOnFollower(trigger))', '!found.has(trigger.name))']], opening)
+  await mustFail('a value is parked past a CHECK', [['moveSchema.ts', 'mentioned.every((check) => takesNull(check, column))', 'column']], parkedValues)
+  await mustFail('NULL moves a row under a partial key', [['moveSchema.ts', 'word(column).test(conditions.replace(', '!word(column).test(column.replace(']], parkedValues)
+  await mustFail('the numbers are not compared on a counting beat', [['moveApply.ts', 'if (stmts.length) await target.atomic', 'if (!stmts.length) await target.atomic']], ignoredInsert)
+  await mustFail('saves that are not logged pass unnoticed', [['moveApply.ts', "if (int(route.apply_pass) !== 0) throw new Stop('source_apply_pass')", 'void 0']], stops)
+  await mustFail('a link without a named column is taken for the row number', [['moveSchema.ts', "throw new Stop('link_unnamed', name)", 'void 0']], stops)
   await mustFail('the transaction does not check gen', [['moveApply.ts', 'AND gen=${gen} AND position', 'AND position']], openedBetween)
   await mustFail('the transaction does not check the phase', [['moveApply.ts', " AND phase IN ('follower','left')", '']], openedBetween)
   await mustFail('the transaction does not check the gates', [['moveApply.ts', " AND EXISTS(SELECT 1 FROM ${MOVE_STATE_TABLE} WHERE key='gated' AND value='1')", '']], openedBetween)
-  await mustFail('opening does not count the triggers', [['moveApply.ts', 'found.length === triggers ? [] :', 'true ? [] :']], opening)
-  await mustFail('opening does not compare the trigger texts', [['moveApply.ts', 'trigger.sql !== textOnFollower(trigger)', 'false']], opening)
   await mustFail('opening does not look at apply_pass', [['moveApply.ts', "Number(route.apply_pass) !== 0) problems.push", "Number(route.apply_pass) < 0) problems.push"]], opening)
   await mustFail('opening does not ask whether it is whole', [['moveApply.ts', "problems.push('not_whole')", 'void 0']], opening)
   await mustFail('opening does not check the capture', [['moveApply.ts', '(await captureComplete(side)).problems.map', '[].map']], opening)
@@ -1199,7 +1260,7 @@ async function controls() {
   await mustFail('the permit triggers are gated too', [['moveTriggers.ts', "return PERMIT_BODY.test(body) ? 'permit' : 'gated'", "return 'gated'"]], triggerClasses)
 }
 
-const CHECKS = [triggerClasses, gatesThereAndBack, removalWithOneGate, bothDirections, partsLinksAndHeldValues, brokenLink, ordinaryBeats, emptyBeat, stops, lostAnswers, twoRunners, opening, parkedValues, slowFollower, stalledWrites, refusedSizes, largeReads, privateValues, fillingUnderWrites, originalTriggers, dailyTotals, dailyTotalsInParts, limitsAndSizes, lookupsUseIndexes, partialAndComputedKeys, partSizes, writtenAgain, openedBetween, leftOut, listStamp, randomChanges]
+const CHECKS = [triggerClasses, gatesThereAndBack, removalWithOneGate, bothDirections, partsLinksAndHeldValues, brokenLink, ordinaryBeats, emptyBeat, stops, lostAnswers, twoRunners, opening, parkedValues, slowFollower, stalledWrites, refusedSizes, largeReads, privateValues, fillingUnderWrites, originalTriggers, dailyTotals, dailyTotalsInParts, limitsAndSizes, lookupsUseIndexes, partialAndComputedKeys, partSizes, writtenAgain, ignoredInsert, openedBetween, leftOut, listStamp, randomChanges]
 
 async function main() {
   const core = await loadMove()

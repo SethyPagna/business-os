@@ -187,7 +187,7 @@ async function main() {
       assert.deepEqual([source.meter.calls, target.meter.calls], [1, 1])
       assert.ok(source.meter.rowsRead + target.meter.rowsRead < 30, 'an empty beat reads a few rows')
 
-      assert.deepEqual(await core.openingProblems(target.driver, originals.length), [], 'the follower may be opened')
+      assert.deepEqual(await core.openingProblems(target.driver, await core.shopTriggers(source.driver)), [], 'the follower may be opened')
       await core.setTriggerGates(target.driver, 'original')
       const back = await all(B.db, "SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND name NOT LIKE '\\_move\\_%' ESCAPE '\\'")
       assert.deepEqual(back.map((one) => `${one.name} ${one.sql}`).sort(), originals.map((one) => `${one.name} ${one.sql}`).sort())
