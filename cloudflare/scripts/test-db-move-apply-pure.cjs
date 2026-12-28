@@ -35,7 +35,7 @@ async function triggerClasses(core) {
   const triggers = await core.shopTriggers(core.createD1Driver(d1Over(db)))
   const count = (cls) => triggers.filter((one) => one.cls === cls).length
   // A new trigger moves one of these: say which class it belongs to before the number is raised.
-  assert.deepEqual([count('search'), count('permit'), count('gated'), triggers.length], [30, 23, 194, 247])
+  assert.deepEqual([count('search'), count('permit'), count('gated'), triggers.length], [30, 23, 197, 250])
   assert.ok(triggers.filter((one) => one.cls === 'permit').every((one) => /_(0243|0258)$/.test(one.name)), 'the permit class is the stock permit of 0243 and 0258')
   for (const one of triggers) {
     assert.equal(core.ungate(core.gate(one.sql)), one.sql, `${one.name}: gate and back`)
@@ -43,7 +43,7 @@ async function triggerClasses(core) {
   }
   db.exec("CREATE TRIGGER zz_mixed AFTER INSERT ON categories BEGIN INSERT INTO products_fts(products_fts) VALUES('optimize'); UPDATE categories SET name = name; END")
   await assert.rejects(core.shopTriggers(core.createD1Driver(d1Over(db))), /move_search_trigger_writes/, 'a search trigger that also writes another table stops')
-  console.log('PASS 247 triggers: 30 search, 23 permit, 194 gated; gate and back is exact')
+  console.log('PASS 250 triggers: 30 search, 23 permit, 197 gated; gate and back is exact')
 }
 
 async function gatesThereAndBack(core) {
@@ -59,13 +59,13 @@ async function gatesThereAndBack(core) {
   // Cut in the middle: some tables gated, the flag says no, and a side opened like this still saves.
   await assert.rejects(core.setTriggerGates(cutting(driver, 22), 'gated'), /cut off/)
   const half = Object.values(shopTriggerText(db)).filter((sql) => sql.includes(core.NOT_APPLYING)).length
-  assert.ok(half > 0 && half < 194, `cut after ${half} triggers`)
+  assert.ok(half > 0 && half < 197, `cut after ${half} triggers`)
   assert.equal(gated(), '0')
   setRoute(db, 'live')
   permitted(db, () => db.exec("INSERT INTO products(id, name, name_key, name_normalized, is_active) VALUES (970001, 'Half Gated', 'half gated', 'half gated', 1)"))
   setRoute(db, 'follower')
   const { changed } = await core.setTriggerGates(driver, 'gated')
-  assert.equal(changed, 194 - half, 'the second call finishes')
+  assert.equal(changed, 197 - half, 'the second call finishes')
   assert.equal(gated(), '1')
   assert.deepEqual(await core.setTriggerGates(driver, 'gated'), { changed: 0 })
   assert.equal((await core.captureComplete(driver)).complete, true, 'gates do not disturb capture')
@@ -269,7 +269,7 @@ async function inPartsOfOne(core, from, to, label, each) {
     const unfinished = await core.unfinishedRows(to.driver)
     assert.equal(unfinished.whole, false, `${label}: not whole between parts`)
     assert.deepEqual(unfinished.rows, listed, `${label}: exactly the rows of the tail are listed`)
-    assert.ok((await core.openingProblems(to.driver, 247)).includes('not_whole'), `${label}: may not be opened`)
+    assert.ok((await core.openingProblems(to.driver, 250)).includes('not_whole'), `${label}: may not be opened`)
     each?.(calls)
     assert.ok(calls < 60, `${label}: ends`)
   }
@@ -708,7 +708,7 @@ async function dailyTotalsInParts(core) {
   permitted(from.db, () => from.db.exec('UPDATE sales SET total_usd = 77 WHERE id = 990002'))
   const first = await onePart(core, from, to, 1)
   assert.deepEqual([first.whole, to.db.prepare(`SELECT payload FROM sales_daily_totals WHERE business_date = '${DAY}'`).get().payload, to.db.prepare('SELECT total_usd FROM sales WHERE id = 990002').get().total_usd], [false, '{"stored":2}', 20], 'the day is here, its sale not yet: not whole')
-  assert.ok((await core.openingProblems(to.driver, 247)).includes('not_whole'))
+  assert.ok((await core.openingProblems(to.driver, 250)).includes('not_whole'))
   await applied(core, from, to, 'all parts')
   assert.deepEqual(storedDays(to.db), storedDays(from.db))
   console.log('PASS daily totals: the stored day and its sale in different parts, not whole in between')
@@ -739,6 +739,25 @@ async function limitsAndMarks(core) {
   assert.deepEqual(big.stopped, { code: 'capture_incomplete', table: 'sales' }, 'more than 10,000 rows: the whole check')
   assert.ok(big.rows > 10_000)
   console.log('PASS 256 KB counted in bytes, the mover\'s mark, a holding source, the whole check after 10,000 rows')
+}
+
+// ---- the product list's stamp ----
+
+/** The stamp the database raises when the list's order can have changed arrives as a row; the follower raises none of its own. */
+async function listStamp(core) {
+  for (const [fromKind, toKind] of [['d1', 'turso'], ['turso', 'd1']]) {
+    const { from, to } = await pair(core, fromKind, toKind)
+    const stamp = (db) => db.prepare("SELECT value FROM system_flags WHERE key = 'product_list_stamp'").get().value
+    const rename = (n) => permitted(from.db, () => from.db.exec(`UPDATE products SET name = 'Stamped ${n}', name_key = 'stamped ${n}' WHERE id = (SELECT min(id) FROM products)`))
+    for (const n of [1, 2]) {
+      const before = stamp(from.db)
+      rename(n)
+      assert.notEqual(stamp(from.db), before, 'the source raised it')
+      await applied(core, from, to, `stamp ${n}`)
+      assert.equal(stamp(to.db), stamp(from.db), `${fromKind} to ${toKind}: the source's stamp, not one raised here`)
+    }
+    console.log(`PASS ${fromKind} to ${toKind}: the product list stamp is the source's after renames`)
+  }
 }
 
 // ---- the size of a part follows its time ----
@@ -1042,10 +1061,11 @@ async function controls() {
   await mustFail('a side\'s own flags are taken along', [['moveApply.ts', 'NOT_COPIED_ROWS[table.name] ? ` AND', 'false ? ` AND']], leftOut)
   await mustFail('the quota counts are taken along', [['moveApply.ts', '!NOT_CAPTURED.includes(table) && ', '']], leftOut)
   await mustFail('what a database says is passed on', [['moveApply.ts', "return 'apply_failed'", 'return error.message']], privateValues)
+  await mustFail('the follower raises its own list stamp', [['moveTriggers.ts', 'export const textOnFollower = (trigger: ShopTrigger): string => (trigger.cls ===', "export const textOnFollower = (trigger: ShopTrigger): string => (!trigger.name.startsWith('product_list_stamp') && trigger.cls ==="]], listStamp)
   await mustFail('the permit triggers are gated too', [['moveTriggers.ts', "return PERMIT_BODY.test(body) ? 'permit' : 'gated'", "return 'gated'"]], triggerClasses)
 }
 
-const CHECKS = [triggerClasses, gatesThereAndBack, removalWithOneGate, bothDirections, partsLinksAndHeldValues, brokenLink, ordinaryBeats, emptyBeat, stops, lostAnswers, twoRunners, opening, parkedValues, slowFollower, privateValues, fillingUnderWrites, originalTriggers, dailyTotals, dailyTotalsInParts, limitsAndMarks, lookupsUseIndexes, partialAndComputedKeys, partSizes, openedBetween, leftOut, randomChanges]
+const CHECKS = [triggerClasses, gatesThereAndBack, removalWithOneGate, bothDirections, partsLinksAndHeldValues, brokenLink, ordinaryBeats, emptyBeat, stops, lostAnswers, twoRunners, opening, parkedValues, slowFollower, privateValues, fillingUnderWrites, originalTriggers, dailyTotals, dailyTotalsInParts, limitsAndMarks, lookupsUseIndexes, partialAndComputedKeys, partSizes, openedBetween, leftOut, listStamp, randomChanges]
 
 async function main() {
   const core = await loadMove()
