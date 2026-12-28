@@ -1268,7 +1268,7 @@ async function largeReads(core) {
   const put = from.db.prepare("INSERT INTO undo_snapshots(id, kind, payload_json) VALUES (?, 'x', ?)")
   const text = `{"a":"${'x'.repeat(40_000)}"}`
   for (let i = 0; i < 120; i += 1) put.run(70_000 + i, text)
-  let limit = 10
+  let limit = 1
   let largest = 0
   let refused = 0
   const limited = through(from, async (driver, stmts, options) => {
@@ -1279,7 +1279,7 @@ async function largeReads(core) {
     return answer
   })
   const first = await apply(core, limited, to, { untilMs: 0 })
-  assert.deepEqual([first.stopped, refused], [undefined, 0], 'nothing over 10 MB is asked')
+  assert.deepEqual([first.stopped, refused], [undefined, 0], 'nothing over 1 MB is asked')
   assert.ok(first.rows > 0 && first.rows <= 6, `${first.rows} rows in the first part: what is written stays under 256 KB`)
   limit = 0.1
   await applied(core, limited, to, 'under a limit of 100 KB')
@@ -1361,7 +1361,7 @@ async function controls() {
   await mustFail('only a lost answer makes a part smaller', [['moveApply.ts', "return !['outcome_unknown', 'network'].includes(error.code) || ms >= LATE_MS", "return ['outcome_unknown', 'network'].includes(error.code) && ms >= LATE_MS"]], refusedSizes, "refused with unknown")
   await mustFail('a busy database makes the part smaller', [['moveApply.ts', "'quota_blocked', 'busy', 'overloaded'", "'quota_blocked', 'overloaded'"]], refusedSizes, "busy:")
   await mustFail('a call with no time left goes on trying', [['moveApply.ts', 'if (Date.now() >= options.untilMs) throw stop', 'void stop']], stalledWrites, "answer_lost")
-  await mustFail('the sizes are not asked first', [['moveApply.ts', 'if (count <= SIZED_ABOVE) return wanted', 'return wanted']], largeReads, "nothing over 10 MB")
+  await mustFail('the sizes are not asked first', [['moveApply.ts', 'if (count <= SIZED_ABOVE) return wanted', 'return wanted']], largeReads, "nothing over 1 MB")
   await mustFail('a source set back is told only by table and row', [['moveApply.ts', ' || String(atPosition?.at) !== anchor.at', '']], stops, "source_log_changed")
   await mustFail('the live side\'s triggers are not all asked for', [['moveApply.ts', 'const problems = live.filter((trigger) => found.get(trigger.name) !== textOnFollower(trigger))', 'const problems = live.filter((trigger) => found.has(trigger.name) && found.get(trigger.name) !== textOnFollower(trigger))']], opening, "a shop trigger missing")
   await mustFail('a trigger too many passes', [['moveApply.ts', '.filter((name) => !known.has(name))', '.filter(() => false)']], opening, "a shop trigger too many")
@@ -1379,7 +1379,7 @@ async function controls() {
   await mustFail('a long tail is listed with its part only', [['moveApply.ts', 'if (!last && moment.later.length > LIST_ROWS) {', 'if (!last && moment.later.length < 0) {']], longTailListed, "every row of a tail over 2,000 lines")
   await mustFail('an own flag stays on the wanted number', [['moveApply.ts', '...(flags ? [stmt(`UPDATE system_flags SET rowid', '...(!flags && flags ? [stmt(`UPDATE system_flags SET rowid']], ownFlagInTheWay, "own flag makes room")
   await mustFail('a counter past the source is left', [['moveApply.ts', 'if (mine.get(name) === seq && !inserted.has(name)) continue', 'if (mine.get(name) === seq) continue']], renumberedRow, "changed row number: sqlite_sequence")
-  await mustFail('no holder is parked and left', [['moveApply.ts', 'grown >= TAKEN_ROUNDS ? position : null', 'null']], writtenAgain, 'part_never_ready')
+  await mustFail('no holder is parked and left', [['moveApply.ts', 'grown >= TAKEN_ROUNDS ? position : null', 'null']], writtenAgain, 'calls to the')
   await mustFail('a holder is parked that no later line names', [['moveApply.ts', 'return new Set(found.flatMap((rows, i) => rows.map((row) => keyOf(names[i], String(row.rid)))))', 'return new Set(holders.map(({ table, rid }) => keyOf(table.name, rid)))']], holderNotNamedAgain, 'a holder healed')
   await mustFail('the rows a part grew to are halved, not those asked for', [['moveApply.ts', 'const asked = Math.min(size, rows)', 'const asked = rows']], grownPartRefused, 'writes tried')
   await mustFail('the rounds of a part have no end', [['moveApply.ts', 'if (++rounds >= MOST_ROUNDS)', 'if (++rounds < 0)']], neverReady, 'calls to the')
