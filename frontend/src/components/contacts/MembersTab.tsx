@@ -95,12 +95,13 @@ export default function MembersTab({ t, notify }: { t: TranslateFn; notify: (mes
   const run = async (member: PortalMember, action: PortalMemberAction, customer?: MemberCustomer, note = ''): Promise<void> => {
     const { label, confirm, danger } = ACTIONS[action]
     const linked = customer ?? (action === 'unlink' ? member.customer : null)
+    const phone = (action === 'new_telegram' && member.customer?.phone) || member.phone
     const agreed = await askToConfirm({
       title: t(label),
       message: <Sentences text={t(confirm) || ''} />,
       items: [
         { label: t('membership_short'), value: member.name },
-        ...(member.phone ? [{ label: t('phone'), value: member.phone }] : []),
+        ...(phone ? [{ label: t('phone'), value: phone }] : []),
         ...(linked ? [{ label: t('customer'), value: customerLabel(linked) }] : []),
       ],
       confirmLabel: t(label),
@@ -112,7 +113,8 @@ export default function MembersTab({ t, notify }: { t: TranslateFn; notify: (mes
       const { member: after } = await changePortalMember(member, action, { customerId: customer?.id, note })
       setList((before) => before && { ...before, items: before.items.map((each) => (each.id === after.id ? after : each)) })
     } catch (error) {
-      notify(t((error as { status?: unknown } | null)?.status === 409 ? 'members_changed' : 'members_failed') || '', 'error')
+      const { status, code } = (error ?? {}) as { status?: unknown; code?: unknown }
+      notify(t(code === 'member_phone_taken' ? 'members_phone_taken' : status === 409 ? 'members_changed' : 'members_failed') || '', 'error')
       await load(1) // a lost answer can hide a change that was made
     } finally {
       setBusy(false)
@@ -203,7 +205,7 @@ function MemberDetail({ member, t, busy, mayAct, customerLink, linkButton, onAct
         <dl className="divide-y divide-gray-200 dark:divide-zinc-700">
           <Row label={t('members_code')}>{member.memberCode}</Row>
           {member.phone ? <Row label={t('phone')}>{member.phone}</Row> : null}
-          {member.phoneProvedAt ? <Row label={t('members_phone_proved')}>{fmtDate(member.phoneProvedAt)}</Row> : null}
+          {member.telegram && member.phoneProvedAt ? <Row label={t('members_phone_proved')}>{fmtDate(member.phoneProvedAt)}</Row> : null}
           <Row label={t('members_joined')}>{fmtDate(member.createdAt)}</Row>
           {member.lastSeenAt ? <Row label={t('last_seen')}>{fmtDate(member.lastSeenAt)}</Row> : null}
           {member.status === 'closed' ? null : <Row label={t('members_signs_in_with')}>{t(member.telegram ? 'telegram' : member.phoneProvedAt ? 'members_new_telegram' : 'password')}</Row>}

@@ -96,7 +96,7 @@ async function createSigninWorld(edits = {}, sourceRoot = undefined) {
       const request = (method, path, body) => world.send(`${STAFF_URL}${path}`, {
         method, body, headers: { origin: STAFF_URL, 'sec-fetch-site': 'same-origin', 'cf-connecting-ip': '203.0.113.20', cookie: `bos_session=${token}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
       })
-      return { id, get: (path) => request('GET', path), post: (path, body) => request('POST', path, body) }
+      return { id, get: (path) => request('GET', path), post: (path, body) => request('POST', path, body), put: (path, body) => request('PUT', path, body) }
     }
     world.rows = (sql, ...bind) => raw.prepare(sql).all(...bind).map((row) => ({ ...row }))
     /** What `fn` asked the database: its calls with their statements, and the rows it changed in any table. */

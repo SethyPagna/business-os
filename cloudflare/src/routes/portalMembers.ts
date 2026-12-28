@@ -42,26 +42,27 @@ const STATES: Record<string, string> = {
 type MemberRow = {
   id: number; member_code: string | null; name: string; phone: string | null; status: string; link_version: number; contact_id: number | null
   created_at: string | null; last_seen_at: string | null; has_telegram: number; phone_proved_at: string | null; customer_name: string | null; customer_number: string | null
+  customer_phone: string | null
 }
-type Suggestion = { id: number; name: string | null; number: string | null }
+type Suggestion = { id: number; name: string | null; number: string | null; phone?: string | null }
 
 // Last seen is the hourly stamp of the member's sessions; portal_accounts.last_seen_at is only written by a sign-in.
 const MEMBER_SQL = `SELECT a.id, a.member_code, a.name, a.phone, a.status, a.link_version, a.contact_id, a.created_at,
     (SELECT MAX(strftime('%Y-%m-%dT%H:%M:%fZ', s.last_seen_at)) FROM portal_sessions s WHERE s.account_id = a.id) AS last_seen_at,
     a.telegram_user_id IS NOT NULL AS has_telegram, a.telegram_verified_at AS phone_proved_at,
-    c.name AS customer_name, c.membership_number AS customer_number
+    c.name AS customer_name, c.membership_number AS customer_number, NULLIF(c.phone_normalized, '') AS customer_phone
   FROM portal_accounts a LEFT JOIN customers c ON c.id = a.contact_id`
 
 function memberView(row: MemberRow, suggestions: Suggestion[] = []) {
   return {
     id: row.id, memberCode: row.member_code, name: row.name, phone: row.phone, status: row.status, version: row.link_version,
     createdAt: row.created_at, lastSeenAt: row.last_seen_at, phoneProvedAt: row.phone_proved_at, telegram: row.has_telegram === 1,
-    customer: row.contact_id === null ? null : { id: row.contact_id, name: row.customer_name, number: row.customer_number },
+    customer: row.contact_id === null ? null : { id: row.contact_id, name: row.customer_name, number: row.customer_number, phone: row.customer_phone },
     suggestions,
   }
 }
 
-const canBeLinked = (row: MemberRow) => row.contact_id === null && row.status !== 'closed' && row.phone !== null && row.phone_proved_at !== null
+const canBeLinked = (row: MemberRow) => row.contact_id === null && row.status !== 'closed' && row.phone !== null && row.has_telegram === 1
 
 // The customers who carry a member's proved phone and belong to no member yet.
 // sql-bound-params: bounded by construction, at most one phone for each of the PAGE_SIZE members shown.
@@ -104,14 +105,18 @@ app.get('/:id/history', async (c) => {
 const ACTIONS: Record<string, { set: string; from: string; signsOut?: boolean; refused: string }> = {
   link: {
     set: 'contact_id = @customer',
-    from: `status <> 'closed' AND contact_id IS NULL AND telegram_verified_at IS NOT NULL AND EXISTS (
+    from: `status <> 'closed' AND contact_id IS NULL AND telegram_user_id IS NOT NULL AND EXISTS (
       SELECT 1 FROM customers c WHERE c.id = @customer AND c.phone_normalized = portal_accounts.phone AND ${customerIsProfileSql('c')})`,
     refused: 'The customer must have the same phone number as the member.',
   },
   unlink: { set: 'contact_id = NULL', from: 'contact_id IS NOT NULL', refused: 'This member is not linked.' },
   pause: { set: "status = 'suspended'", from: "status = 'active'", refused: 'This member is not active.' },
   resume: { set: "status = 'active'", from: "status = 'suspended'", refused: 'This member is not paused.' },
-  new_telegram: { set: 'telegram_user_id = NULL', from: "status <> 'closed' AND telegram_verified_at IS NOT NULL", signsOut: true, refused: 'This member has no Telegram.' },
+  // The next Telegram has to prove the number in Contacts, so a customer who changed that too opens the same account.
+  new_telegram: {
+    set: `telegram_user_id = NULL, phone = COALESCE((SELECT NULLIF(c.phone_normalized, '') FROM customers c WHERE c.id = portal_accounts.contact_id), phone)`,
+    from: "status <> 'closed' AND telegram_verified_at IS NOT NULL", signsOut: true, refused: 'This member has no Telegram.',
+  },
   close: {
     set: "status = 'closed', closed_at = @now, contact_id = NULL, password_hash = NULL, email = NULL, cart_json = NULL, wishlist_json = NULL",
     from: "status <> 'closed'", signsOut: true, refused: 'This member is already closed.',
@@ -153,9 +158,11 @@ app.post('/:id/actions', async (c) => {
     const [changed] = await db.batch([{ sql: change, params }, { sql: EVENT_SQL, params }, ...(action.signsOut ? [{ sql: SIGN_OUT_SQL, params }] : [])])
     if (!(Number(changed?.meta?.changes ?? 0) > 0)) return c.json({ error: action.refused, code: `member_${name}_refused` }, 409)
   } catch (error) {
+    const unique = /UNIQUE constraint failed: (\S+)/i.exec(error instanceof Error ? error.message : String(error))
+    if (!unique) throw error
+    if (unique[1].startsWith('portal_accounts.phone')) return c.json({ error: 'Another member already has the phone number in Contacts.', code: 'member_phone_taken' }, 409)
     // Two people at once: the counter's unique line in the history, or the customer who went to another member a moment before.
-    if (/UNIQUE constraint failed/i.test(error instanceof Error ? error.message : String(error))) return changedMeanwhile(c)
-    throw error
+    return changedMeanwhile(c)
   }
   await bumpVersions(c.env, ['customers']).catch(() => {})
   await audit(c.env, user.id, actorSnapshot(user), `member_${name}`, 'portal_account', id, { customerBefore: member.contact_id, customerAfter: customer, note: params.note })

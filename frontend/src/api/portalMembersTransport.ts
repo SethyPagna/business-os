@@ -2,7 +2,8 @@ import { apiFetch } from './http.ts'
 
 // Contacts > Members: the people who signed in on the website (cloudflare/src/routes/portalMembers.ts).
 
-export type MemberCustomer = { id: number; name: string | null; number: string | null }
+/** `phone` is the number in Contacts, sent with the customer a member is linked to. */
+export type MemberCustomer = { id: number; name: string | null; number: string | null; phone?: string | null }
 export type PortalMember = {
   id: number
   memberCode: string | null

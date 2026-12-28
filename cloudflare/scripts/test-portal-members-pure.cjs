@@ -72,7 +72,7 @@ checks['link and unlink: one tap, the customer record is not touched, the histor
   const { browser } = await join(w, 5550001, 'Sokha', '+855 12 345 678')
   const [member] = await list(staff)
   const linked = done(await act(staff, member, 'link', { customerId: 701, note: 'at the till' }))
-  assert.deepEqual(linked.customer, { id: 701, name: 'Sokha Chan', number: 'LC-9701' })
+  assert.deepEqual(linked.customer, { id: 701, name: 'Sokha Chan', number: 'LC-9701', phone: '012345678' })
   assert.deepEqual(linked.suggestions, [])
   assert.ok((await browser.me()).account, 'the member stays signed in')
   const free = done(await act(staff, linked, 'unlink'))
@@ -171,6 +171,54 @@ checks['a lost Telegram: after staff checked the person, the same phone opens th
   assert.match((await join(w, 5550005, 'Tomorrow', '+855 12 345 678')).reply, /already has an account/, 'not after a day: a number can have a new owner')
 }
 
+checks['a new Telegram and a new number: staff change the number in Contacts, New Telegram takes it, the same account opens'] = async (w) => {
+  const staff = w.staff('sok', EDITOR)
+  customer(w, 701, 'Sokha Chan', '012345678')
+  const { browser } = await join(w, 5550001, 'Sokha', '+855 12 345 678')
+  await browser.request('/api/portal/account/wishlist', { method: 'PUT', body: { items: [{ id: 7 }] } })
+  const [member] = await list(staff)
+  const linked = done(await act(staff, member, 'link', { customerId: 701 }))
+  const saved = await staff.put('/api/customers/701', { name: 'Sokha Chan', phone: '012 777 666' })
+  assert.equal(saved.status, 200, saved.text)
+  const [shown] = await list(staff)
+  assert.deepEqual([shown.phone, shown.customer.phone], ['012345678', '012777666'], 'the window can say which number will count')
+  assert.notEqual((await browser.me()).account, null, 'a changed number in Contacts signs nobody out')
+
+  // He tried by himself first: his second account holds the new number, so staff are told, and nothing has happened yet.
+  await join(w, 5550002, 'Sokha', '+855 12 777 666')
+  refused(await act(staff, linked, 'new_telegram'), 'member_phone_taken')
+  assert.notEqual((await browser.me()).account, null)
+  assert.deepEqual((await history(staff, linked)).map((each) => each.action), ['link'])
+  const second = (await list(staff)).find((each) => each.id !== member.id)
+  done(await act(staff, second, 'close'))
+
+  const freed = done(await act(staff, linked, 'new_telegram', { note: 'showed the identity card' }))
+  assert.deepEqual([freed.phone, freed.telegram, freed.suggestions], ['012777666', false, []])
+  assert.match((await join(w, 5550003, 'New owner of the old number', '+855 12 345 678')).reply, /Done/, 'the old number is free')
+  const back = await join(w, 5550002, 'Sokha', '+855 12 777 666')
+  assert.equal(back.status, 'signed_in')
+  assert.match((await back.browser.get('/api/portal/account/wishlist')).text, /7/, 'the saved list is there')
+  assert.deepEqual(w.rows('SELECT telegram_user_id, contact_id, phone FROM portal_accounts WHERE id = ?', member.id), [{ telegram_user_id: 5550002, contact_id: 701, phone: '012777666' }])
+}
+
+checks['New Telegram keeps the number when Contacts has none, or the member is not linked; an unproved number links to nobody'] = async (w) => {
+  const staff = w.staff('sok', EDITOR)
+  customer(w, 701, 'Sokha Chan', '012345678')
+  await join(w, 5550001, 'Sokha', '+855 12 345 678')
+  const [member] = await list(staff)
+  assert.equal(done(await act(staff, member, 'new_telegram')).phone, '012345678')
+  assert.equal((await join(w, 5550002, 'Sokha', '+855 12 345 678')).status, 'signed_in')
+  const linked = done(await act(staff, (await list(staff))[0], 'link', { customerId: 701 }))
+  w.raw.prepare("UPDATE customers SET phone = '', phone_normalized = '' WHERE id = 701").run()
+  assert.equal(done(await act(staff, linked, 'new_telegram')).phone, '012345678')
+
+  w.raw.prepare("UPDATE customers SET phone = '012777666', phone_normalized = '012777666' WHERE id = 701").run()
+  const waiting = done(await act(staff, (await list(staff))[0], 'new_telegram'))
+  const free = done(await act(staff, waiting, 'unlink'))
+  assert.deepEqual([free.phone, free.suggestions], ['012777666', []])
+  refused(await act(staff, free, 'link', { customerId: 701 }), 'member_link_refused')
+}
+
 checks['no other step of staff opens an account to a new Telegram'] = async (w) => {
   const staff = w.staff('sok', EDITOR)
   w.raw.prepare("INSERT INTO portal_accounts (id, name, phone, member_code, status) VALUES (90, 'Password Member', '012000999', 'W-7KQ4-M9XD', 'active')").run()
@@ -220,9 +268,12 @@ checks['who may do what'] = async (w) => {
 const faults = [
   ['last seen is the last visit, not the sign-in; empty when no device is signed in', 'routes/portalMembers.ts', "(SELECT MAX(strftime('%Y-%m-%dT%H:%M:%fZ', s.last_seen_at)) FROM portal_sessions s WHERE s.account_id = a.id) AS last_seen_at", 'a.last_seen_at'],
   ['a member is linked only to a customer with the phone Telegram proved', 'routes/portalMembers.ts', ' AND c.phone_normalized = portal_accounts.phone', ''],
-  ['a member is linked only to a customer with the phone Telegram proved', 'routes/portalMembers.ts', 'AND contact_id IS NULL AND telegram_verified_at IS NOT NULL AND EXISTS', 'AND contact_id IS NULL AND EXISTS'],
+  ['a member is linked only to a customer with the phone Telegram proved', 'routes/portalMembers.ts', 'AND contact_id IS NULL AND telegram_user_id IS NOT NULL AND EXISTS', 'AND contact_id IS NULL AND EXISTS'],
+  ['New Telegram keeps the number when Contacts has none, or the member is not linked; an unproved number links to nobody', 'routes/portalMembers.ts', 'AND contact_id IS NULL AND telegram_user_id IS NOT NULL AND EXISTS', 'AND contact_id IS NULL AND telegram_verified_at IS NOT NULL AND EXISTS'],
+  ['New Telegram keeps the number when Contacts has none, or the member is not linked; an unproved number links to nobody', 'routes/portalMembers.ts', "COALESCE((SELECT NULLIF(c.phone_normalized, '') FROM", 'COALESCE((SELECT c.phone_normalized FROM'],
+  ['a new Telegram and a new number: staff change the number in Contacts, New Telegram takes it, the same account opens', 'routes/portalMembers.ts', "if (unique[1].startsWith('portal_accounts.phone'))", 'if (false)'],
   ['two people at once: the first counts, the second is told', 'routes/portalMembers.ts', 'AND link_version = @version AND contact_id IS @before', 'AND contact_id IS @before'],
-  ['two members, one customer: the customer belongs to the first', 'routes/portalMembers.ts', 'if (/UNIQUE constraint failed/i.test(', 'if (/never/.test('],
+  ['two members, one customer: the customer belongs to the first', 'routes/portalMembers.ts', 'if (!unique) throw error', 'throw error'],
   ['a lost Telegram: after staff checked the person, the same phone opens the same account, once and within a day', 'lib/portalTelegramJoin.ts', "AND e.action = 'new_telegram' AND datetime(e.created_at) > datetime(@now, @reopen_window)", "AND e.action = 'new_telegram'"],
   ['no other step of staff opens an account to a new Telegram', 'lib/portalTelegramJoin.ts', "AND e.action = 'new_telegram' AND", 'AND'],
   ['a lost Telegram: after staff checked the person, the same phone opens the same account, once and within a day', 'routes/portalMembers.ts', "AND telegram_verified_at IS NOT NULL\", signsOut: true", 'AND telegram_verified_at IS NOT NULL"'],

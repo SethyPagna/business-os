@@ -121,6 +121,26 @@ await check('no is no, and a change made by somebody else is said and read again
   await lost.unmount()
 })
 
+await check('New Telegram names the number that will count: the one in Contacts, else the own one', async () => {
+  const tab = await openTab([member({ customer: { ...CUSTOMER, phone: '012777666' } })], {
+    change: ({ member: sent }) => ({ member: { ...sent, version: 2, telegram: false, phone: '012777666' } }),
+  })
+  await tab.click(tab.button('Sokha'))
+  await tab.click(tab.button('New Telegram'))
+  assert.match(words(tab), /First check who the person is\..*012777666/)
+  await agree(tab, 'New Telegram')
+  assert.doesNotMatch(words(tab), /Phone proved by Telegram/, 'the new number is not proved yet')
+  assert.match(words(tab), /Signs in withNew Telegram/)
+  await tab.unmount()
+
+  const taken = await openTab([member()], { change: () => { throw Object.assign(new Error('server words'), { status: 409, code: 'member_phone_taken' }) } })
+  await taken.click(taken.button('Sokha'))
+  await taken.click(taken.button('New Telegram'))
+  await agree(taken, 'New Telegram')
+  assert.deepEqual(taken.notices, ['Another member has this phone number. Check the number in Contacts, or close that account first.'])
+  await taken.unmount()
+})
+
 await check('who may only look sees no action; a closed member has none', async () => {
   const viewer = await openTab([member({ suggestions: [CUSTOMER] })], { tier: 'view' })
   assert.equal(has(viewer, 'Link'), false)
