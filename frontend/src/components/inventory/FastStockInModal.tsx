@@ -1504,6 +1504,7 @@ export default function FastStockInModal({
                 onExpiryDate={setExpiryDate}
                 lotOptions={lotOptions}
                 lotValue={String(batchChoice)}
+                lotNeeded={mode === 'add' || (mode === 'set' && quantity.trim() !== '' && (setPreview ? setPreview.delta : Number(quantity) - branchQuantity) > 0)}
                 onLot={onLot}
                 conditionTag={conditionTag}
                 onConditionTag={setConditionTag}

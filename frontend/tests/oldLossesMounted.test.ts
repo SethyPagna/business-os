@@ -11,18 +11,17 @@ const LIST = [
 ]
 type Call = [string, string, unknown?]
 const harness = await createHarness({ observe: ['api/http.ts'] })
-async function open(answers: { list?: () => Promise<unknown>; sort?: (body: { text: string; removal_kind: string }) => Promise<unknown>; undo?: () => Promise<unknown> } = {}) {
+async function open(answers: { list?: () => Promise<unknown>; sort?: (body: { text: string; removal_kind: string }) => Promise<unknown> } = {}) {
   const calls: Call[] = []
   const surface = await harness.mount({
     component: 'components/inventory/OldLossesModal.tsx',
-    props: { tr: (key: string, fallback?: string) => en[key] ?? fallback ?? key, usdSymbol: '$', onClose() {} },
+    props: { tr: (key: string, fallback?: string) => en[key] ?? fallback ?? key, onClose() {} },
     app: { user: { id: 1, role_code: 'admin' }, t: (key: string) => en[key] ?? key, notify() {} },
     doubles: { 'api/http.ts': {
       route: (async (_name: string, run: () => Promise<unknown>) => run()) as never,
       apiFetch: (async (method: string, url: string, body?: unknown) => {
         calls.push(body === undefined ? [method, url] : [method, url, structuredClone(body)])
         if (method === 'GET') return answers.list ? answers.list() : { success: true, items: structuredClone(LIST) }
-        if (url.includes('/undo')) return answers.undo ? answers.undo() : { success: true }
         return answers.sort ? answers.sort(body as never) : { success: true, done_already: false, text: (body as { text: string }).text, removal_kind: (body as { removal_kind: string }).removal_kind, rows: 3, action_history_id: 77 }
       }) as never,
     } },
@@ -38,30 +37,24 @@ try {
     const { surface, calls } = await open()
     assert.deepEqual(rows(surface).length, 2)
     const text = rows(surface).map((row) => row.textContent)
-    for (const part of ['broken box', '3 records', '5 units', '$40.00', '02/09/2026 – 09/11/2026']) assert.ok(text[0].includes(part), `${part} in ${text[0]}`)
-    for (const part of [en.old_losses_no_text, '2 records', '2 without cost', '01/10/2026']) assert.ok(text[1].includes(part), `${part} in ${text[1]}`)
-    assert.ok(!text[1].includes(' – '), 'one day is written once')
+    for (const part of ['broken box', '3 records · 5 units']) assert.ok(text[0].includes(part), `${part} in ${text[0]}`)
+    for (const part of [en.old_losses_no_text, '2 records · 2 units']) assert.ok(text[1].includes(part), `${part} in ${text[1]}`)
     await tap(surface, 0, en.stock_kind_broken)
     assert.deepEqual(calls.at(-1), ['POST', '/api/inventory/unsorted-losses', { text: 'broken box', removal_kind: 'broken' }], 'the text and the group, nothing else')
     assert.deepEqual(rows(surface).map((row) => row.getAttribute('data-old-loss')), ['broken', ''], 'the row stays in its place, the next one does not slide under the finger')
-    assert.ok(rows(surface)[0].textContent.includes(en.old_losses_sorted.replace('{kind}', en.stock_kind_broken)))
+    assert.equal(surface.button(en.stock_kind_broken, rows(surface)[0]).getAttribute('aria-pressed'), 'true', 'what was chosen stays marked')
     await assert.rejects(tap(surface, 0, en.stock_kind_lost), /disabled/, 'a second tap changes nothing')
-    await tap(surface, 0, en.undo)
-    const [method, url, body] = calls.at(-1)!
-    assert.deepEqual([method, url, (body as Record<string, unknown>).require_applied, (body as Record<string, unknown>).expected_generation], ['POST', '/api/action-history/77/undo', true, 0])
-    assert.equal(rows(surface)[0].getAttribute('data-old-loss'), '', 'after Undo it waits again')
     await tap(surface, 1, en.stock_kind_count)
     assert.deepEqual(calls.at(-1)?.[2], { text: '', removal_kind: 'count' }, 'the records without a text are sorted together')
     await surface.unmount()
-    console.log('PASS one tap sorts one text, keeps its place, and can be undone at once')
+    console.log('PASS one tap sorts one text and keeps its place')
   }
   {
-    // Somebody else was faster: the row shows what he chose, and there is no Undo of his work here.
+    // Somebody else was faster: the row shows what he chose.
     const { surface } = await open({ sort: async () => ({ success: true, done_already: true, text: 'broken box', removal_kind: 'lost', rows: 3, action_history_id: 12 }) })
     await tap(surface, 0, en.stock_kind_broken)
     assert.equal(rows(surface)[0].getAttribute('data-old-loss'), 'lost')
     assert.ok(rows(surface)[0].textContent.includes(en.old_losses_already.replace('{kind}', en.stock_kind_lost)))
-    assert.ok(!rows(surface)[0].textContent.includes(en.undo))
     await surface.unmount()
     // Refused or not reached: the reason stands in the row and the row can be pressed again.
     let fail = true

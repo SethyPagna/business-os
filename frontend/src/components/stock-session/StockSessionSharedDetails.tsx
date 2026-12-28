@@ -6,6 +6,7 @@ import CalendarDays from 'lucide-react/dist/esm/icons/calendar-days.js'
 import AppSelect from '../shared/AppSelect.tsx'
 import DateEntryInput from '../shared/DateEntryInput.tsx'
 import SuggestionTextInput from '../shared/SuggestionTextInput.tsx'
+import { RequiredMark } from '../shared/fieldMarks.tsx'
 import { useSupplierSuggestions, type SupplierChoice } from '../shared/SupplierPickerField.tsx'
 import { branchChoiceSettled } from '../../utils/branchScope.ts'
 import { isImeComposingKey } from '../../utils/imeComposition.ts'
@@ -14,6 +15,8 @@ type Translate = (key: string, fallbackEn?: string, fallbackKm?: string) => stri
 type IconType = ComponentType<{ className?: string; 'aria-hidden'?: boolean | 'true' }>
 
 export const INVALID_RING = 'ring-2 ring-red-400 dark:ring-red-500'
+/** The small name inside a box, at its top edge; the box keeps room for it with pt-3. */
+export const INSET_LABEL = 'pointer-events-none absolute top-0 z-10 truncate text-[9px] font-medium leading-[1.6] text-gray-500 dark:text-gray-400'
 
 /** A control whose name is its 16px leading icon (labels live inside the control, S9). */
 export function IconField({ icon: Icon, title, children, className = '' }: { icon: IconType; title: string; children: ReactNode; className?: string }) {
@@ -29,8 +32,10 @@ export function IconField({ icon: Icon, title, children, className = '' }: { ico
  * A number box with its name inset at the top-left, so the name stays readable
  * once the box holds a value (a placeholder would vanish).
  */
-export function InsetNumberField({ label, value, onChange, disabled = false, invalid = false, step = '1', min = '0', onEnter, onBlur, id, placeholder, title }: {
+export function InsetNumberField({ label, required = false, value, onChange, disabled = false, invalid = false, step = '1', min = '0', onEnter, onBlur, id, placeholder, title }: {
   label: string
+  /** Marked with the red asterisk. */
+  required?: boolean
   value: string
   onChange: (next: string) => void
   disabled?: boolean
@@ -45,8 +50,9 @@ export function InsetNumberField({ label, value, onChange, disabled = false, inv
 }) {
   return (
     <label className="relative block min-w-0" title={title || label}>
-      <span className="pointer-events-none absolute left-2 top-0 z-10 max-w-[calc(100%-0.75rem)] truncate text-[9px] font-medium leading-[1.6] text-gray-400 dark:text-gray-500">{label}</span>
+      <span className={`left-2 max-w-[calc(100%-0.75rem)] ${INSET_LABEL}`}>{label}<RequiredMark show={required} /></span>
       <input
+        aria-required={required || undefined}
         id={id}
         type="number"
         inputMode={step === '1' ? 'numeric' : 'decimal'}

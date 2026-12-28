@@ -2631,7 +2631,7 @@ ${inventoryFeesFormulaText}`,
 
       {oldLossesOpen && isAdmin ? (
         <Suspense fallback={null}>
-          <OldLossesModal tr={tr} usdSymbol={usdSymbol} onClose={() => setOldLossesOpen(false)} />
+          <OldLossesModal tr={tr} onClose={() => setOldLossesOpen(false)} />
         </Suspense>
       ) : null}
 

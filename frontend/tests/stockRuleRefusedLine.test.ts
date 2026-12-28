@@ -59,9 +59,11 @@ const choose = async (surface: Surface, kind: string) => { await surface.call(ra
 const noKind: Answer = { ok: false, error: 'Choose Count, Broken or Lost. If this page has no such choice, reload it.', code: 'stock_kind_required' }
 
 try {
-  // 1. Sent by an older page without an Operation.
-  {
-    const { surface, sent, draft } = await open([line(1, { reason: 'Two bottles cracked' })], [[noKind], [{ ok: true }]], true)
+  // 1. Sent by an older page without an Operation: closed before the answer, or refused there and then loaded again as the new page. That page knew no `kind`.
+  for (const left of [{}, { status: 'error' as const, detail: String(noKind.error) }]) {
+    const old: Partial<StockSessionLine> = line(1, { reason: 'Two bottles cracked', ...left })
+    delete old.kind
+    const { surface, sent, draft } = await open([old as StockSessionLine], [[noKind], [{ ok: true }]], true)
     await press(surface, words.complete_session)
     assert.equal(sent.length, 1)
     assert.equal(sent[0][0].body.removal_kind, undefined, 'the saved request goes out as it was')
