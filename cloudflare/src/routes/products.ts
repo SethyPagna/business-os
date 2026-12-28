@@ -2333,10 +2333,14 @@ app.post('/:id/suppliers/backfill', async (c) => {
     return c.json({ error: `Some of these received dates already count for ${others.slice(0, 3).join(', ')}. Untick them, or choose that supplier.`, code: 'supplier_already_set' }, 409)
   }
   const ids = targets.map((t) => Number(t.id))
-  await db.prepare(
+  // All of them or none: a date that got a supplier, or was put out of use, since the read above stops the write.
+  const written = await db.prepare(
     `UPDATE product_batches SET supplier_id = @supplierId, supplier_name = @name, updated_at = CURRENT_TIMESTAMP
-     WHERE id IN (${ids.join(',')})`,
+     WHERE id IN (${ids.join(',')}) AND (SELECT COUNT(*) FROM product_batches b
+       WHERE b.id IN (${ids.join(',')}) AND b.is_active = 1 AND b.supplier_id IS NULL AND ${COUNTS_FOR_NO_OTHER_SQL}) = ${ids.length}
+       AND EXISTS (SELECT 1 FROM suppliers WHERE id = @supplierId)`,
   ).run({ supplierId, name: supplier.name })
+  if (!written.changes) return c.json({ error: 'Some of these received dates were changed meanwhile. Nothing was saved. Reload the list.', code: 'supplier_already_set' }, 409)
 
   const undoRecord = await recordSupplierBackfillSnapshot(c.env, user, {
     productId,

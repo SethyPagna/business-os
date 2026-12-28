@@ -309,7 +309,7 @@ async function run() {
     const nextRoute = rest.search(/\napp\.(get|post|put|patch|delete)\(/)
     const handler = nextRoute > 0 ? rest.slice(0, nextRoute) : rest
     assert.match(handler, /getActionTier\(user, 'products', 'edit'\) !== 'full'/)
-    assert.match(handler, /is_active = 1 AND supplier_id IS NULL/)
+    assert.match(handler, /b\.is_active = 1 AND b\.supplier_id IS NULL AND \$\{COUNTS_FOR_NO_OTHER_SQL\}/, 'only dates in use that count for no other supplier')
     assert.match(handler, /recordSupplierBackfillSnapshot\(c\.env, user,/)
   })
 

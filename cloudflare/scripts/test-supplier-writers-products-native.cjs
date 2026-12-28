@@ -16,6 +16,7 @@ const path = require('node:path')
 const Module = require('node:module')
 const harnessBase = fs.readFileSync(path.join(__dirname, 'test-product-resolve-choices-native.cjs'), 'utf8').split('async function main() {')[0]
 const checks = `
+const { seedStockFixture } = require("./harness/seed-stock-fixture.cjs")
 async function main() {
   const asUser = (id, own) => ({ id, username: 'u' + id, name: 'u' + id, role_code: 'manager', permissions: JSON.stringify(own) })
   // Every role here sees suppliers: what is measured is the right to change one.
@@ -91,8 +92,8 @@ async function main() {
   await check('a received date that counts for another supplier by its name is not given away, ticked one by one or all together', async () => {
     fresh()
     state.native.db.exec("INSERT INTO suppliers (id, name) VALUES (5, 'Acme Trading'), (6, 'Beta')")
-    state.native.db.exec("INSERT INTO product_batches (id, variant_product_id, batch_key, received_at, supplier_name, is_active) VALUES "
-      + "(9101, " + KEEP + ", 'n-1', '2026-10-01', ' bETA ', 1), (9102, " + KEEP + ", 'n-2', '2026-10-02', 'Unknown Co', 1)")
+    seedStockFixture(state.native.db, () => { state.native.db.exec("INSERT INTO product_batches (id, variant_product_id, batch_key, received_at, supplier_name, is_active) VALUES "
+      + "(9101, " + KEEP + ", 'n-1', '2026-10-01', ' bETA ', 1), (9102, " + KEEP + ", 'n-2', '2026-10-02', 'Unknown Co', 1)") })
     state.user = WITH_SUPPLIER
     const before = dump()
     for (const body of [{ supplierId: 5, batchIds: [9101] }, { supplierId: 5, batchIds: [9101, 9102] }, { supplierId: 5 }]) {
@@ -107,6 +108,25 @@ async function main() {
     const own = await request('POST', '/api/products/' + KEEP + '/suppliers/backfill', { supplierId: 6, batchIds: [9101] })
     assert.deepEqual([own.status, own.body.updated], [200, 1], JSON.stringify(own.body))
     assert.deepEqual(state.native.db.prepare('SELECT id, supplier_id FROM product_batches WHERE id IN (9101, 9102) ORDER BY id').all().map((row) => [row.id, row.supplier_id]), [[9101, 6], [9102, 5]])
+  })
+
+  await check('a date that gets a supplier between the read and the write stops the whole write', async () => {
+    fresh()
+    state.native.db.exec("INSERT INTO suppliers (id, name) VALUES (5, 'Acme Trading'), (6, 'Beta')")
+    seedStockFixture(state.native.db, () => { state.native.db.exec("INSERT INTO product_batches (id, variant_product_id, batch_key, received_at, is_active) VALUES (9101, " + KEEP + ", 'n-1', '2026-10-01', 1), (9102, " + KEEP + ", 'n-2', '2026-10-02', 1)") })
+    state.user = WITH_SUPPLIER
+    const prepare = state.native.prepare
+    let raced = 0
+    state.native.prepare = function (sql) {
+      if (!raced && /^\s*UPDATE product_batches SET supplier_id/.test(sql)) { raced += 1; state.native.db.exec("UPDATE product_batches SET supplier_id = 6, supplier_name = 'Beta' WHERE id = 9102") }
+      return prepare.call(this, sql)
+    }
+    const refused = await request('POST', '/api/products/' + KEEP + '/suppliers/backfill', { supplierId: 5, batchIds: [9101, 9102] })
+    state.native.prepare = prepare
+    assert.equal(raced, 1)
+    assert.deepEqual([refused.status, refused.body.code], [409, 'supplier_already_set'], JSON.stringify(refused.body))
+    assert.deepEqual(state.native.db.prepare('SELECT id, supplier_id FROM product_batches WHERE id IN (9101, 9102) ORDER BY id').all().map((row) => [row.id, row.supplier_id]), [[9101, null], [9102, 6]])
+    assert.equal(one("SELECT COUNT(*) AS n FROM undo_snapshots WHERE kind = 'supplier.backfill'").n, 0, 'no Undo line for a write that did not happen')
   })
 
   await check('a generic product edit is replayed by the client as PUT /products/:id, so its Undo/Redo meets the same supplier gate', async () => {
