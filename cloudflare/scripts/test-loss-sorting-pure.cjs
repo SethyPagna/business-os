@@ -43,7 +43,7 @@ new Function('exports', ts.transpileModule(fs.readFileSync(path.join(__dirname, 
   await world.run(async () => {
     seed()
     const items = await list()
-    assert.deepEqual(items.map((item) => [item.text, item.rows, item.quantity, item.usd, item.unvalued_rows]), [['Gone', 2, 3, 10, 1], ['Shelf 3', 1, 4, 6, 0], ['', 1, 1, 2, 0]], 'each text once, the most expensive first')
+    assert.deepEqual(items.map((item) => [item.text, item.rows, item.quantity, item.usd, item.unvalued_rows, item.unvalued_quantity]), [['Gone', 2, 3, 10, 1, 1], ['Shelf 3', 1, 4, 6, 0, 0], ['', 1, 1, 2, 0, 0]], 'each text once, the most expensive first')
     const before = await losses()
     assert.deepEqual([before.unsorted_qty, before.unsorted_usd], [8, 18], 'the list and the report name the same units and value')
     for (const [as, code] of [['clerk', 'forbidden'], ['nobody', undefined]]) {

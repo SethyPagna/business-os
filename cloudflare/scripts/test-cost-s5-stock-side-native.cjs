@@ -164,11 +164,11 @@ async function main() {
     assert.deepEqual([zero.unitCostUsd, zero.unitCostKhr, zero.totalCostUsd, zero.totalCostKhr], [0, null, 0, null], 'a recorded $0 is data, not absence')
   })
 
-  await check('dispose spanning held lots {4, none} is one UNKNOWN movement, not a blend with the catalog price', async () => {
-    const mixed = movementParams(damaged.planDisposeTagged(change([
+  await check('dispose spanning held lots {4, none} is one movement per lot: the known cost is kept, the other is UNKNOWN, neither takes the catalog price', async () => {
+    const rows = damaged.planDisposeTagged(change([
       { lotId: 1, batchId: 5, quantity: 2, unitCostUsd: 4 }, { lotId: 2, batchId: 6, quantity: 1, unitCostUsd: null },
-    ])))
-    assert.deepEqual([mixed.unitCostUsd, mixed.totalCostUsd], [null, null])
+    ])).map((statement) => statement.params).filter((params) => params && 'totalCostUsd' in params)
+    assert.deepEqual(rows.map((row) => [row.quantity, row.unitCostUsd, row.totalCostUsd]), [[2, 4, 8], [1, null, null]])
     const restore = movementParams(damaged.planRestoreTagged(change([{ lotId: 2, batchId: 6, quantity: 1, unitCostUsd: null }])))
     assert.deepEqual([restore.unitCostUsd, restore.totalCostUsd], [null, null], 'restore of an unknown-cost held lot is unknown too')
   })

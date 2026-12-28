@@ -63,7 +63,7 @@ const sensitiveTotals = [
   // five leave by the cost/profit door -- including revenue_after_losses_usd,
   // because revenue_usd itself stays visible and the pair would hand a
   // non-admin the loss (and therefore the cost) by subtraction.
-  'removal_loss_usd','removal_loss_qty','removal_loss_unvalued_rows',
+  'removal_loss_usd','removal_loss_qty','removal_loss_unvalued_qty','removal_loss_unvalued_rows',
   'removal_loss_broken_usd','removal_loss_lost_qty','removal_loss_unsorted_usd','removal_loss_returned_usd','removal_loss_returned_qty',
   'revenue_after_losses_usd','profit_after_losses_usd',
   'money_precision_mode','money_complete','money_unknown_cost_lines','money_contributing_rows',

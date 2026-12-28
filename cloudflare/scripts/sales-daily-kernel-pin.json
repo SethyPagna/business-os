@@ -1,6 +1,6 @@
 {
  "version": 16,
- "aggregate": "f0c8fd13396ecb3360e4",
+ "aggregate": "e98e9d131d0eb5d56b3e",
  "history": [
   {
    "version": 1,
@@ -64,7 +64,7 @@
   },
   {
    "version": 16,
-   "aggregate": "f0c8fd13396ecb3360e4"
+   "aggregate": "e98e9d131d0eb5d56b3e"
   }
  ],
  "files": {
@@ -326,18 +326,21 @@
     "function quoted": "2e2ae4dc7d4512be2068",
     "const bareNumber": "02f50c321fd3740e0ec9",
     "function removalLossMovementWhere": "b26e598888d85a3608e5",
-    "const SALE_IN_PROFIT": "36b2833fb2ee445d5451",
-    "const COST_ALREADY_IN_PROFIT": "21644921d7f70f031db3",
-    "const REMOVAL_LOSS_SELECT": "067ea2cc244322931095",
+    "const cameBackBroken": "6baf7b02532ce00d0c02",
+    "const SALE_IN_PROFIT": "73154f4d63c3836102d6",
+    "const COST_ALREADY_IN_PROFIT": "5fa30912f94017d989f7",
+    "const fromDatesWithCost": "51aad94d03072a8b3897",
+    "const REMOVAL_LOSS_SELECT": "73566a6b6040653f6146",
     "const REMOVAL_LOSS_FROM": "39427e13a8dad930d44c",
     "function groupFigures": "c0ceb30b4ade0b0bdb08",
-    "const EMPTY_REMOVAL_LOSS": "8b5dbb66476b82be35a9",
+    "const EMPTY_REMOVAL_LOSS": "3f4606f077c0b4e2612a",
     "function round2": "e3a543a32822bd26beb4",
     "function roundTo": "291850d443e8cf1f032c",
     "function finite": "90fe2e326a3320c0edd1",
     "function removalRowLossUsd": "76c7d12a6767e8d23839",
+    "function pricedRemoval": "59a4637bd9f0cb47bc08",
     "function roundParts": "bfee818ca41f306a73dc",
-    "function summarizeRemovalLosses": "22bbb96b18ad2e7d1a8f",
+    "function summarizeRemovalLosses": "049c22c9a1a902dddc11",
     "function isRemovalLossComplete": "68058149c58ffd9f861a",
     "function removalLossesByBucket": "fb4721a4b43d9857f0cf",
     "function removalLossesByDayAndBranch": "deeb5eec9a127619cc41",
@@ -505,7 +508,7 @@
     "function collectedSaleExpr": "61910fee7bb0399e9015",
     "function rawNetSaleExpr": "a02d78a15db55005e77a",
     "function netSaleExpr": "03f527fbd29084f35d18",
-    "function valuedSaleExpr": "a5830e3a904616dba5b9",
+    "function valuedSaleExpr": "eb9e6231c12b58816da3",
     "function recognizedValuedExpr": "af557817331aba546147",
     "function collectedExpr": "99fc57f5552f76da0893",
     "function customerDeliveryFeeExpr": "99af81e68e3e77c4fc60",

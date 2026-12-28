@@ -93,11 +93,13 @@ CREATE TABLE inventory_movements (
 );
 CREATE TABLE product_batches (id INTEGER PRIMARY KEY, variant_product_id INTEGER, unit_cost_usd REAL, is_active INTEGER DEFAULT 1, received_at TEXT);
 CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT, cost_price_usd REAL DEFAULT 0);
+-- What a removal without a date and a cost took from each received date. None here; the same test has them.
+CREATE TABLE dated_stock_count_batch_actions (id INTEGER PRIMARY KEY, movement_id INTEGER, batch_id INTEGER, quantity REAL);
 -- Read to tell goods from a customer return, whose cost profit already carries. None here; test-returned-goods-counted-once-pure.cjs has them.
 CREATE TABLE returns (id INTEGER PRIMARY KEY, sale_id INTEGER, status TEXT, return_scope TEXT);
 CREATE TABLE sales (id INTEGER PRIMARY KEY, sale_status TEXT, subtotal_usd REAL, discount_usd REAL, membership_discount_usd REAL);
 CREATE TABLE return_items (id INTEGER PRIMARY KEY, return_id INTEGER, sale_item_id INTEGER, product_id INTEGER, cost_price_usd REAL, stock_action TEXT);
-CREATE TABLE sale_items (id INTEGER PRIMARY KEY, sale_id INTEGER, cost_price_usd REAL);
+CREATE TABLE sale_items (id INTEGER PRIMARY KEY, sale_id INTEGER, product_id INTEGER, cost_price_usd REAL);
 CREATE TABLE damaged_stock_lots (id INTEGER PRIMARY KEY, return_id INTEGER, unit_cost_usd REAL);
 
 INSERT INTO products(id,name,cost_price_usd) VALUES (1,'Priced product',2.50),(2,'Lot-priced product',NULL),(3,'Costless product',NULL);
@@ -267,8 +269,8 @@ function readRows(params = { startDate: '2026-09-10', endDate: '2026-09-10', bra
 {
   assert.doesNotMatch(lib.REMOVAL_LOSS_SELECT, /NULLIF\([^()]*,\s*0(\.0)?\s*\)/i, 'no NULLIF(...,0): a recorded $0 must stay $0')
   assert.doesNotMatch(lib.REMOVAL_LOSS_SELECT, /\bproducts\b/i, 'the catalog is never a source')
-  assert.deepEqual([...new Set([...lib.REMOVAL_LOSS_SELECT.matchAll(/(\w+)\.cost_price_usd/g)].map((match) => match[1]))].sort(), ['ri', 'same', 'si'],
-    'only a sale line and its return lines are asked whether they have a cost, and only to see that profit carries it')
+  assert.deepEqual([...new Set([...lib.REMOVAL_LOSS_SELECT.matchAll(/(\w+)\.cost_price_usd/g)].map((match) => match[1]))].sort(), ['ri', 'same', 'si', 'sold'],
+    'only a sale line and its return lines are asked whether they have a cost, and only to see which line it is and that profit carries it')
   assert.doesNotMatch(lib.REMOVAL_LOSS_SELECT, /product_batches pb[23]/, 'no other-lot or twin-lot lookup')
   assert.doesNotMatch(lib.REMOVAL_LOSS_FROM, /JOIN products/i, 'the catalog row is not even joined')
   assert.match(lib.REMOVAL_LOSS_SELECT, /pb\.unit_cost_usd AS own_lot_unit_cost_usd/, "the removed lot's own cost is selected as-is")
@@ -380,7 +382,7 @@ function readRows(params = { startDate: '2026-09-10', endDate: '2026-09-10', bra
   assert.equal(none.profit_after_losses_usd, 30)
   const gated = ['profit_after_losses_usd', 'removal_loss_broken_qty', 'removal_loss_broken_usd', 'removal_loss_lost_qty', 'removal_loss_lost_usd', 'removal_loss_qty',
     'removal_loss_returned_qty', 'removal_loss_returned_unvalued_rows', 'removal_loss_returned_usd', 'removal_loss_unsorted_qty', 'removal_loss_unsorted_usd',
-    'removal_loss_unvalued_rows', 'removal_loss_usd', 'revenue_after_losses_usd']
+    'removal_loss_unvalued_qty', 'removal_loss_unvalued_rows', 'removal_loss_usd', 'revenue_after_losses_usd']
   assert.deepEqual(Object.keys(lib.removalLossTotals(100, 30, { ...loss, day: '2026-09-10', branch_id: 2 })).sort(), gated,
     'the totals block keeps its gated keys; completeness is read with isRemovalLossComplete so no ungated key leaks')
   ok('profit_after_losses is unclamped and the no-loss case is an identity')
@@ -561,7 +563,7 @@ function readRows(params = { startDate: '2026-09-10', endDate: '2026-09-10', bra
   assert.deepEqual(read().map((row) => row.id), [101, 102, 104, 105, 106, 107], 'only the count is left out')
   const all = lib.summarizeRemovalLosses(read())
   assert.deepEqual(all, {
-    removal_loss_usd: 28, removal_loss_qty: 9, removal_loss_unvalued_rows: 1,
+    removal_loss_usd: 28, removal_loss_qty: 9, removal_loss_unvalued_qty: 1, removal_loss_unvalued_rows: 1,
     removal_loss_broken_usd: 13, removal_loss_broken_qty: 3, removal_loss_lost_usd: 12, removal_loss_lost_qty: 3, removal_loss_unsorted_usd: 3, removal_loss_unsorted_qty: 3,
     removal_loss_returned_usd: 0, removal_loss_returned_qty: 0, removal_loss_returned_unvalued_rows: 0,
   })

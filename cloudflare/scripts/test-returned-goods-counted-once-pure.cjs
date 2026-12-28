@@ -45,7 +45,7 @@ async function figures(f) {
   w.seed(f, "UPDATE inventory_movements SET created_at='2026-10-06 03:00:00'")
   const t = await getSalesTotals({ ...f.env }, OCTOBER)
   return { revenue: t.revenue_usd, cost: t.cost_usd, profit: t.profit_usd, loss: t.removal_loss_usd, lossUnits: t.removal_loss_qty, after: t.profit_after_losses_usd,
-    returned: [t.removal_loss_returned_qty, t.removal_loss_returned_usd], unvalued: [t.removal_loss_unvalued_rows, t.removal_loss_returned_unvalued_rows] }
+    unvaluedUnits: t.removal_loss_unvalued_qty, returned: [t.removal_loss_returned_qty, t.removal_loss_returned_usd], unvalued: [t.removal_loss_unvalued_rows, t.removal_loss_returned_unvalued_rows] }
 }
 const writeOffs = (f) => f.raw.prepare("SELECT quantity, total_cost_usd, removal_kind, reference_id FROM inventory_movements WHERE movement_type='write_off' ORDER BY id").all().map((row) => ({ ...row }))
 
@@ -64,7 +64,8 @@ const CASES = {
 /*
  * One removed unit, one place. With a known cost it stands either in profit (as the cost of its sale) or in the losses; without one it is a unit "without a cost" in the note.
  *   cost   'line' the sale line has one (4), 'date' only the received date has one (5), 'none' nobody recorded one
- *   sale   a price, $0 beside a paid line, or a sale of $0 (profit leaves such a sale out, with its cost)
+ *   sale   a price, $0 beside a paid line, or a sale of $0 (profit leaves such a sale out, with its cost); two discounts that make up the whole price (8.10 - 2.70 - 5.40:
+ *          profit keeps that sale, with its cost); or a price, and the return names the product but not its sale line
  *   back   'broken' and thrown away (in the return or later), or 'whole': back on the shelf, which takes the cost out of profit again, and removed from there
  */
 const PLACES = [
@@ -86,7 +87,16 @@ const PLACES = [
   ['none', 'a price', 'whole', 'without a cost'],
   ['none', '$0 beside a paid line', 'whole', 'without a cost'],
   ['none', 'a sale of $0', 'whole', 'without a cost'],
+  ['line', 'free by two discounts', 'broken', 'profit'],
+  ['date', 'free by two discounts', 'broken', 'losses'],
+  ['none', 'free by two discounts', 'broken', 'without a cost'],
+  ['line', 'free by two discounts', 'whole', 'losses'],
+  ['line', 'no sale line named', 'broken', 'profit'],
+  ['date', 'no sale line named', 'broken', 'losses'],
+  ['none', 'no sale line named', 'broken', 'without a cost'],
+  ['line', 'no sale line named', 'whole', 'losses'],
 ]
+const PRICED = ['a price', 'free by two discounts', 'no sale line named']
 
 ;(async () => {
   for (const [paid, status] of [['a paid sale', 'completed'], ['a Not Paid sale', 'awaiting_payment']]) {
@@ -97,7 +107,7 @@ const PLACES = [
           returned(f, { action, refund })
           await run?.(f)
           const profit = PRICE - refund - cost
-          assert.deepEqual(await figures(f), { revenue: PRICE - refund, cost, profit, loss: 0, lossUnits: 0, after: profit, returned: units, unvalued: [0, 0] }, name)
+          assert.deepEqual(await figures(f), { revenue: PRICE - refund, cost, profit, loss: 0, lossUnits: 0, after: profit, unvaluedUnits: 0, returned: units, unvalued: [0, 0] }, name)
         }
       })
     }
@@ -137,12 +147,14 @@ const PLACES = [
         const f = sold({ value: sale === 'a sale of $0' ? 0 : PRICE })
         // The unit's received date, its sale line, and beside it an unrelated sale (price 20, cost 3): a cost that is wrongly taken off cannot hide in a figure that stops at zero.
         w.seed(f, `UPDATE product_batches SET unit_cost_usd=${unit ?? 'NULL'} WHERE id=10;
-          UPDATE sale_items SET cost_price_usd=${cost === 'line' ? COST : 'NULL'}${sale === 'a price' ? '' : ',applied_price_usd=0,total_usd=0'} WHERE id=600;
+          UPDATE sale_items SET cost_price_usd=${cost === 'line' ? COST : 'NULL'}${PRICED.includes(sale) ? '' : ',applied_price_usd=0,total_usd=0'} WHERE id=600;
+          ${sale === 'free by two discounts' ? 'UPDATE sales SET subtotal_usd=8.1,discount_usd=2.7,membership_discount_usd=5.4,total_usd=0,amount_paid_usd=0 WHERE id=500; UPDATE sale_items SET applied_price_usd=8.1,total_usd=8.1 WHERE id=600;' : ''}
           ${sale === '$0 beside a paid line' ? `INSERT INTO sale_items(id,sale_id,product_id,product_name,quantity,applied_price_usd,total_usd,cost_price_usd,branch_id,batch_id) VALUES(601,500,1,'Serum',1,${PRICE},${PRICE},0,1,11);` : ''}
           INSERT INTO sales(id,receipt_number,sale_status,branch_id,total_usd,subtotal_usd,amount_paid_usd,exchange_rate,created_at) VALUES(501,'R501','completed',1,20,20,20,4100,'2026-10-05 04:00:00');
           INSERT INTO sale_items(id,sale_id,product_id,product_name,quantity,applied_price_usd,total_usd,cost_price_usd,branch_id,batch_id) VALUES(602,501,1,'Serum',1,20,20,3,1,11);`)
         const lineCost = cost === 'line' ? COST : null
         returned(f, { action: back === 'broken' ? 'damaged' : 'restock', refund: 0, cost: lineCost })
+        if (sale === 'no sale line named') w.seed(f, 'UPDATE return_items SET sale_item_id=NULL WHERE id=800')
         if (throwAway === 'from the shelf') {
           const answer = await w.call(f, 'POST', '/api/inventory/adjust', { productId: 1, branchId: 1, type: 'remove', quantity: 1, batchId: 10, removal_kind: 'broken', reason: 'fell', client_request_id: 'shelf-0001' })
           assert.equal(answer.status, 200, JSON.stringify(answer.body))
@@ -151,14 +163,35 @@ const PLACES = [
           if (throwAway === 'later') await dispose(f, 1)
         }
         const now = await figures(f)
-        const counted = { profit: now.cost - 3, losses: now.loss, lossUnits: now.lossUnits, withoutCost: now.unvalued, beside: now.returned }
-        const right = { profit: place === 'profit' ? unit : 0, losses: place === 'losses' ? unit : 0, lossUnits: place === 'profit' ? 0 : 1,
+        const counted = { profit: now.cost - 3, losses: now.loss, lossUnits: now.lossUnits, unitsWithoutCost: now.unvaluedUnits, withoutCost: now.unvalued, beside: now.returned }
+        const right = { profit: place === 'profit' ? unit : 0, losses: place === 'losses' ? unit : 0, lossUnits: place === 'profit' ? 0 : 1, unitsWithoutCost: place === 'without a cost' ? 1 : 0,
           withoutCost: [place === 'without a cost' ? 1 : 0, 0], beside: place === 'profit' ? [1, unit] : [0, 0] }
         if (!isDeepStrictEqual(counted, right)) wrong.push(`${cost}, ${sale}, ${back}, thrown away ${throwAway}: ${place}, but ${JSON.stringify(counted)}`)
       }
     }
     assert.deepEqual(wrong, [])
   })
+
+  // 3 units of the first received date have no cost, 7 of the second cost 5 each.
+  const removeAll = { productId: 1, branchId: 1, quantity: 10, reason: 'gone', client_request_id: 'all-dates-0001' }
+  for (const [name, run] of Object.entries({
+    'removed without naming a date': (f) => w.call(f, 'POST', '/api/inventory/adjust', { ...removeAll, type: 'remove', removal_kind: 'lost' }),
+    'set to 0': (f) => w.call(f, 'POST', '/api/inventory/adjust', { ...removeAll, type: 'set', quantity: 0, removal_kind: 'broken' }),
+    'set aside and thrown away later': async (f) => {
+      const aside = await w.call(f, 'POST', '/api/inventory/adjust', { ...removeAll, type: 'remove', conditionTag: 'broken' })
+      assert.equal(aside.status, 200, JSON.stringify(aside.body))
+      return w.call(f, 'POST', '/api/inventory/tagged-lots/dispose', { productId: 1, branchId: 1, quantity: 10, conditionTag: 'broken', reason: 'thrown away', client_request_id: 'all-dates-0002' })
+    },
+  })) {
+    await check(`units of several received dates, ${name}: the known cost is a loss, the other units are without a cost`, async () => {
+      const f = w.world()
+      w.seed(f, 'UPDATE product_batches SET unit_cost_usd=NULL WHERE id=10')
+      const answer = await run(f)
+      assert.equal(answer.status, 200, JSON.stringify(answer.body))
+      const now = await figures(f)
+      assert.deepEqual([now.loss, now.lossUnits, now.unvaluedUnits], [35, 10, 3])
+    })
+  }
 
   await check('two lines of one product in one return, one with a cost and one without: each unit goes to its own place', async () => {
     const f = sold()
@@ -169,6 +202,34 @@ const PLACES = [
     await write(f, [...line('remove'), ...line('remove', { unitCostUsd: null })])
     const now = await figures(f)
     assert.deepEqual([now.cost, now.loss, now.returned], [COST, 5, [1, COST]])
+  })
+
+  await check('no sale line named and the product stands on two lines of the sale: one line decides, the one with the same cost, and the unit counts once', async () => {
+    // second line's cost, the return line's cost -> cost in profit, losses, beside
+    for (const [second, came, right] of [
+      [0, COST, [COST, 0, [1, COST]]], // one paid, one given away: both costs are in profit
+      [6, 6, [COST + 6, 0, [1, 6]]],
+      [6, COST, [COST + 6, 0, [1, COST]]],
+      ['NULL', COST, [COST, 0, [1, COST]]],
+      ['NULL', null, [COST, 5, [0, 0]]], // the unit without a cost on its line: a loss at the cost of its received date
+    ]) {
+      const f = sold()
+      w.seed(f, `UPDATE product_batches SET unit_cost_usd=5 WHERE id=10;
+        INSERT INTO sale_items(id,sale_id,product_id,product_name,quantity,applied_price_usd,total_usd,cost_price_usd,branch_id,batch_id) VALUES(601,500,1,'Serum',1,0,0,${second},1,10);`)
+      returned(f, { action: 'damaged', refund: 0, cost: came })
+      w.seed(f, 'UPDATE return_items SET sale_item_id=NULL WHERE id=800')
+      await write(f, line('remove', { unitCostUsd: came }))
+      const now = await figures(f)
+      assert.deepEqual([now.cost, now.loss, now.returned], right, `second line ${second}, came back with ${came}`)
+    }
+  })
+
+  await check('an old return line that spells its action in another way is read as profit reads it', async () => {
+    const f = sold()
+    returned(f, { action: 'Damaged ', refund: 0 })
+    await write(f, line('remove'))
+    const now = await figures(f)
+    assert.deepEqual([now.cost, now.loss, now.returned], [COST, 0, [1, COST]])
   })
 
   await check('a cost typed in at the return is not in profit: the sale line has none', async () => {

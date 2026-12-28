@@ -118,7 +118,6 @@ export const AUDIT_ENTITY_LABELS: Record<string, [string, string]> = {
   brand: ['brand', 'Brand'],
   inventory: ['inventory', 'Inventory'],
   inventory_reason: ['reason', 'Reason'],
-  loss_sorting: ['audit_old_losses', 'Old losses'],
   backup: ['backup', 'Backup'],
   read_switch: ['read_switches_title', 'Read switches'],
   note: ['note', 'Note'],

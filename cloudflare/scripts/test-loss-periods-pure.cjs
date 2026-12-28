@@ -48,6 +48,7 @@ function server(edit) {
   app.route('/', load(path.join(root, 'routes/compat.ts')).default)
   const reports = load(path.join(root, 'routes/reports.ts'))
   app.route('/reports', reports.default)
+  if (edit?.[0] === 'lib/telegram.ts') load(path.join(root, 'lib/telegram.ts'))
   assert.ok(edited, `the edit reached ${edit?.[0]}`)
   const env = { DB: {}, CACHE: { get: async () => null, put: async () => {} } }
   const get = async (endpoint, query, as) => {
@@ -57,7 +58,7 @@ function server(edit) {
     assert.equal(response.status, 200, `${endpoint} ${JSON.stringify(query)}`)
     return response.json()
   }
-  return { get, gateTotals: reports.gateTotals, gateSales: () => load(path.join(root, 'routes/sales.ts')).gateSalesReportMoney }
+  return { get, env, telegram: () => load(path.join(root, 'lib/telegram.ts')), gateTotals: reports.gateTotals, gateSales: () => load(path.join(root, 'routes/sales.ts')).gateSalesReportMoney }
 }
 
 let state = 11
@@ -164,6 +165,20 @@ async function rounds(app, count, seed) {
   return found
 }
 
+// Telegram, from the stored rows to the text: a day whose only loss has no recorded cost still says so, in units. Three units left in one row.
+async function telegramLosses(app) {
+  seedStockFixture(db, () => {
+    db.exec('DELETE FROM return_items; DELETE FROM returns; DELETE FROM sale_items; DELETE FROM sales; DELETE FROM inventory_movements')
+    db.exec("INSERT INTO inventory_movements (id, product_id, branch_id, movement_type, quantity, unit_cost_usd, total_cost_usd, removal_kind, created_at) VALUES (1, 1, 1, 'remove', 3, NULL, NULL, 'broken', '2026-09-05 03:00:00')")
+  })
+  const telegram = app.telegram(), lossLines = (text) => text.split('\n').filter((line) => /loss/i.test(line))
+  const shift = { id: 1, revision: 1, shift_code: 'S-1', scope_mode: 'shop_wide', user_id: 7, user_name: 'Cashier', branch_id: 1, branch_name: 'Main', business_date: '2026-09-05', opened_at: '2026-09-05 01:00:00', closed_at: '2026-09-05 13:00:00',
+    opening_float_usd: 0, opening_float_khr: 0, additional_cash_usd: 0, additional_cash_khr: 0, closing_counted_usd: 0, closing_counted_khr: 0, status: 'closed' }
+  const day = await telegram.telegramCommandReply(app.env, '/report 2026-09-05', Date.parse('2026-09-06T03:00:00Z'))
+  const overview = telegram.formatShiftOverview('Shop', shift, await telegram.shiftOverviewFigures(app.env, shift))
+  return [lossLines(day), lossLines(overview)]
+}
+
 async function main() {
   const app = server()
   const found = await rounds(app, 40, 11)
@@ -178,6 +193,16 @@ async function main() {
   assert.deepEqual([app.gateTotals(row, false, false, 2, false), app.gateSales()(row, false, false, false)], [{ revenue_usd: 10 }, { revenue_usd: 10 }])
   for (const [key, value] of Object.entries(groups)) assert.equal(app.gateTotals(row, false, true, 2, true)[key], value, key)
   console.log('ok  both gates drop every group without the cost right, and keep every group with it')
+
+  const said = await telegramLosses(app)
+  assert.deepEqual(said.map((lines) => lines.length === 1 && /\$0\.00 \(3\?\)$/.test(lines[0])), [true, true], JSON.stringify(said))
+  for (const [name, from, to] of [
+    ['the text reads another name than the figures carry', '!(Number(figures?.removalLossUnvaluedUnits) > 0)) return returned', '!(Number((figures as any)?.removalLossUnvaluedRows) > 0)) return returned'],
+  ]) {
+    const wrong = await telegramLosses(server(['lib/telegram.ts', from, to]))
+    assert.deepEqual(wrong, [[], []], `control not caught: ${name}`)
+  }
+  console.log('ok  the day report and the overview after a shift say "$0.00 (3?)" for three units without a recorded cost, and a lost name is caught')
 
   const CONTROLS = {
     'the graph shows the day of the server clock': ['lib/salesAnalytics.ts', "(row) => periodKeyFor({ id: 0, created_at: row.created_at }, granularity), BUCKET_MONEY_PLACES)]", '(row) => String(row.created_at).slice(0, 10), BUCKET_MONEY_PLACES)]'],

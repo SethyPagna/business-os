@@ -263,6 +263,8 @@ function ledgerSnapshot(db, schemaDb = db) {
       const saleTags = ['return_state', 'return_review_state', 'return_reviewed_at', 'return_reviewed_by_id', 'return_reviewed_by_name', 'delivery_pending']
       assert.deepEqual(extras, table === 'products' ? ['cost_review_key'] : table === 'sales' ? [...saleTags, 'payments_version'] : table === 'sale_items' ? ['added_operation_id'] : table === 'inventory_movements' ? ['removal_kind'] : [], `${table}: only declared current metadata is outside the historical projection`)
       if (table === 'products') assert.equal(db.prepare('SELECT COUNT(*) AS n FROM products WHERE cost_review_key IS NOT NULL').get().n, 0)
+      // 0343: only a removal a person makes has an Operation; a sale and its cancellation have none.
+      if (table === 'inventory_movements') assert.equal(db.prepare('SELECT COUNT(*) AS n FROM inventory_movements WHERE removal_kind IS NOT NULL').get().n, 0)
       if (table === 'sales') assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sales WHERE return_state IS NOT NULL OR return_review_state IS NOT NULL OR return_reviewed_at IS NOT NULL OR return_reviewed_by_id IS NOT NULL OR return_reviewed_by_name IS NOT NULL OR delivery_pending <> 0').get().n, 0)
     }
     return [table, db.prepare(`SELECT ${columns.map(column => '"' + column + '"').join(',')} FROM ${table} ORDER BY rowid`).all()]

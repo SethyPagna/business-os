@@ -456,6 +456,7 @@ export interface SalesTotals extends Partial<RemovalLossGroupFigures> {
   // touched by any of this; these are the "including the losses" companions.
   removal_loss_usd?: number
   removal_loss_qty?: number
+  removal_loss_unvalued_qty?: number
   removal_loss_unvalued_rows?: number
   /** Broken goods from returns: profit already carries their cost. Beside the sum, never in it. */
   removal_loss_returned_usd?: number
@@ -592,8 +593,11 @@ export function netSaleExpr(p: string): string {
 // apportionment already drops zero-subtotal sales (it cannot divide by 0), so
 // before this the by-product view and the by-sale view were measuring
 // different populations of the same window.
+//
+// Rounded to money's 4 places, as the exact decimals of the report fold see it:
+// 8.10 - 2.70 - 5.40 is 0, and in binary numbers a hair below it.
 export function valuedSaleExpr(p: string): string {
-  return `(COALESCE(${p}subtotal_usd, 0) > 0 AND ${rawNetSaleExpr(p)} >= 0)`
+  return `(COALESCE(${p}subtotal_usd, 0) > 0 AND ROUND(${rawNetSaleExpr(p)}, 4) >= 0)`
 }
 /** Recognized AND valued -- the population COGS is measured over. */
 export function recognizedValuedExpr(p: string): string {

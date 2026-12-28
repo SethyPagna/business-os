@@ -136,6 +136,7 @@ const schema = [
   'CREATE TABLE inventory_movements(id INTEGER PRIMARY KEY,created_at TEXT,branch_id INTEGER,user_id INTEGER,movement_type TEXT,quantity REAL,reference_id TEXT,reason TEXT,unit_cost_usd REAL,total_cost_usd REAL,batch_id INTEGER,removal_kind TEXT,product_id INTEGER)',
   'CREATE TABLE product_batches(id INTEGER PRIMARY KEY,unit_cost_usd REAL)',
   'CREATE TABLE damaged_stock_lots(id INTEGER PRIMARY KEY,return_id INTEGER,unit_cost_usd REAL)',
+  'CREATE TABLE dated_stock_count_batch_actions(id INTEGER PRIMARY KEY,movement_id INTEGER,batch_id INTEGER,quantity REAL)',
   'CREATE INDEX idx_sales_created_pg ON sales(created_at,id)',
   'CREATE INDEX idx_sale_items_sale_id_pg ON sale_items(sale_id)',
 ]

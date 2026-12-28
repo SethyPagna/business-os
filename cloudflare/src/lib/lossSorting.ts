@@ -34,7 +34,7 @@ async function readUnsorted(db: D1Compat): Promise<UnsortedRow[]> {
   return rows.filter((row) => Number(row.cost_in_profit) !== 1)
 }
 
-export type UnsortedLossText = { text: string; rows: number; quantity: number; usd: number; unvalued_rows: number; first_at: string | null; last_at: string | null }
+export type UnsortedLossText = { text: string; rows: number; quantity: number; usd: number; unvalued_quantity: number; unvalued_rows: number; first_at: string | null; last_at: string | null }
 
 /** Every text that still waits, the most expensive first. */
 export async function listUnsortedLosses(env: Env): Promise<{ success: true; items: UnsortedLossText[] }> {
@@ -45,7 +45,7 @@ export async function listUnsortedLosses(env: Env): Promise<{ success: true; ite
   }
   const items = [...texts.values()].map((rows) => {
     const loss = summarizeRemovalLosses(rows), days = rows.map((row) => row.created_at ?? null).filter(Boolean).sort()
-    return { text: shownText(rows[0].reason), rows: rows.length, quantity: loss.removal_loss_qty, usd: loss.removal_loss_usd, unvalued_rows: loss.removal_loss_unvalued_rows,
+    return { text: shownText(rows[0].reason), rows: rows.length, quantity: loss.removal_loss_qty, usd: loss.removal_loss_usd, unvalued_quantity: loss.removal_loss_unvalued_qty, unvalued_rows: loss.removal_loss_unvalued_rows,
       first_at: days[0] ?? null, last_at: days.at(-1) ?? null }
   })
   return { success: true, items: items.sort((a, b) => b.usd - a.usd || b.rows - a.rows || a.text.localeCompare(b.text)) }
@@ -60,7 +60,7 @@ const IDS = '(SELECT value FROM json_each(@ids))'
 const ALL_HOLD = `NOT EXISTS(SELECT 1 FROM inventory_movements WHERE id IN ${IDS} AND removal_kind IS NOT @from)`
 const setKind = (params: Record<string, unknown>): StockWriteStatement => ({ sql: `UPDATE inventory_movements SET removal_kind=@to WHERE id IN ${IDS}`, params })
 const auditLine = (user: SessionUser, action: string, snapshot: Pick<Snapshot, 'text' | 'ids'>, from: RemovalKind | null, to: RemovalKind | null) => buildAuditStatement(
-  user.id ?? null, actorSnapshot(user), action, HISTORY_ENTITY, keyOf(snapshot.text), { reason: snapshot.text, removal_kind: to, rows: snapshot.ids.length },
+  user.id ?? null, actorSnapshot(user), action, 'inventory', keyOf(snapshot.text), { reason: snapshot.text, removal_kind: to, rows: snapshot.ids.length },
   changedFields({ removal_kind: from }, { removal_kind: to }))
 
 export type LossSortingAnswer = { success: true; done_already: boolean; text: string; removal_kind: string | null; rows: number; action_history_id: number | null }
