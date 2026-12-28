@@ -149,7 +149,7 @@ async function findUserIdentityConflict(
   const excludeId = Number(excludeUserId || 0) || 0
 
   const usernameLookup = normalizeLookup(input.username)
-  if (usernameLookup) {
+  if (usernameLookup && usernameLookup !== normalizeLookup(before.username)) {
     const row = await db.prepare(
       `SELECT id FROM users WHERE lower(trim(username)) = @username AND (@exclude = 0 OR id != @exclude) LIMIT 1`,
     ).get<IdentityRow>({ username: usernameLookup, exclude: excludeId })
@@ -157,7 +157,7 @@ async function findUserIdentityConflict(
   }
 
   const nameLookup = normalizeLookup(input.name)
-  if (nameLookup) {
+  if (nameLookup && nameLookup !== normalizeLookup(before.name)) {
     const row = await db.prepare(
       `SELECT id FROM users WHERE lower(trim(name)) = @name AND (@exclude = 0 OR id != @exclude) LIMIT 1`,
     ).get<IdentityRow>({ name: nameLookup, exclude: excludeId })
@@ -165,14 +165,14 @@ async function findUserIdentityConflict(
   }
 
   const emailLookup = normalizeLookup(input.email)
-  if (emailLookup) {
+  if (emailLookup && emailLookup !== normalizeLookup(before.email)) {
     const row = await db.prepare(
       `SELECT id FROM users WHERE lower(trim(email)) = @email AND (@exclude = 0 OR id != @exclude) LIMIT 1`,
     ).get<IdentityRow>({ email: emailLookup, exclude: excludeId })
     if (row) return identityTaken('email', 'Email already exists')
   }
 
-  if (input.phoneLookup) {
+  if (input.phoneLookup && input.phoneLookup !== before.phoneLookup) {
     const row = await db.prepare(
       `SELECT id FROM users WHERE phone_lookup = @phone AND (@exclude = 0 OR id != @exclude) LIMIT 1`,
     ).get<IdentityRow>({ phone: input.phoneLookup, exclude: excludeId })
@@ -341,6 +341,21 @@ async function resolveDefaultOrg(c: Ctx, actor: SessionUser) {
     groupId = defaultGroup?.id || null
   }
   return { orgId, groupId }
+}
+
+// The first statement of every save of an account: it is as it was read, or already as this request saves it (a batch whose answer was lost is sent again,
+// lib/db.ts). `saved`: column and value.
+function accountAsReadStatement(id: unknown, seen: unknown, saved: Record<string, unknown>) {
+  return {
+    sql: `SELECT CASE WHEN EXISTS (SELECT 1 FROM users WHERE id = @id AND (updated_at IS @seen OR (${Object.keys(saved).map((column) => `${column} IS @${column}`).join(' AND ')})))
+      THEN 1 ELSE json_extract('{}', '${ACCOUNT_CHANGED}') END`,
+    params: { ...saved, id, seen: seen ?? null } as Record<string, string | number | null>,
+  }
+}
+
+async function accountChangedAnswer(c: Ctx, id: string | number, body: Record<string, unknown>) {
+  const conflict = writeConflictResponse(new WriteConflictError('user', sanitizeUserRow(await getUserWithRole(c, id)), getExpectedUpdatedAt(body), 'updated'))
+  return c.json(conflict.body, conflict.status)
 }
 
 function signInNamesOf(row: Record<string, unknown>): SignInNames {
@@ -724,13 +739,10 @@ app.put('/users/:id', async (c) => {
       },
     }
     const statements = [
-      {
-        // As it was read, or already as this request saves it: a batch whose answer was lost is sent again (lib/db.ts).
-        sql: `SELECT CASE WHEN EXISTS (SELECT 1 FROM users WHERE id = @id AND (updated_at IS @seen OR (username IS @username AND name IS @name AND phone IS @phone
-          AND email IS @email AND avatar_path IS @avatar AND permissions IS @permissions AND role_id IS @role_id AND is_active IS @is_active AND deleted_at IS @deleted_at)))
-          THEN 1 ELSE json_extract('{}', '${ACCOUNT_CHANGED}') END`,
-        params: (({ phone_lookup: _derived, ...saved }) => ({ ...saved, seen: existing.updated_at ?? null }))(updateUserStatement.params),
-      },
+      accountAsReadStatement(id, existing.updated_at, {
+        username, name, phone, email, avatar_path: avatar.value, permissions: updateUserStatement.params.permissions, role_id: nextRoleId, is_active: nextIsActive,
+        deleted_at: updateUserStatement.params.deleted_at,
+      }),
       updateUserStatement,
       ...adminGuard.guards,
       ...(usernameChanged && renameScope === 'carry' ? buildUserRenameStatements(Number(id), username) : []),
@@ -773,8 +785,7 @@ app.put('/users/:id', async (c) => {
     return c.json({ success: true, ...sanitizeUserRow(await getUserWithRole(c, id)) })
   } catch (error) {
     if (String((error as Error)?.message || error).includes(ACCOUNT_CHANGED)) {
-      const conflict = writeConflictResponse(new WriteConflictError('user', sanitizeUserRow(await getUserWithRole(c, id)), getExpectedUpdatedAt(body), 'updated'))
-      return c.json(conflict.body, conflict.status)
+      return accountChangedAnswer(c, id, body)
     }
     if (isAdminControlChanged(error)) return c.json(adminControlChangedBody(), 409)
     if (isAdminControlGuardAbort(error)) return c.json(lastAdminRequiredBody(), 409)
@@ -856,6 +867,7 @@ app.put('/users/:id/profile', async (c) => {
       params: { username, name, phone, phone_lookup: phoneLookup, email, avatar: avatar.value, id: targetId },
     }
     await db.batch([
+      accountAsReadStatement(targetId, user.updated_at, { username, name, phone, email, avatar_path: avatar.value }),
       updateProfileStatement,
       ...(usernameChanged && renameScope === 'carry' ? buildUserRenameStatements(Number(targetId), username) : []),
     ])
@@ -891,6 +903,7 @@ app.put('/users/:id/profile', async (c) => {
     return c.json({ success: true, ...sanitizeUserRow(await getUserWithRole(c, targetId)) })
   } catch (error) {
     const message = String((error as Error)?.message || '')
+    if (message.includes(ACCOUNT_CHANGED)) return accountChangedAnswer(c, targetId, body)
     const mapped = mapIdentityErrorMessage(message)
     if (!mapped) console.error('[users] failed to update profile', error)
     return c.json({ success: false, error: mapped || 'Failed to update profile' }, 500)
@@ -1225,9 +1238,12 @@ app.put('/roles/:id', async (c) => {
       const currentRole = await db.prepare(
         'SELECT id, name, code, is_system, permissions, created_at, updated_at FROM roles WHERE id = @id',
       ).get<Record<string, unknown>>({ id })
-      const conflict = new WriteConflictError('role', currentRole || null, expectedUpdatedAt, currentRole ? 'updated' : 'deleted')
-      const result = writeConflictResponse(conflict)
-      return c.json(result.body, result.status)
+      // The time is this request's own: it was saved, only the answer was lost and the batch sent again.
+      if (currentRole?.updated_at !== updatedAt) {
+        const conflict = new WriteConflictError('role', currentRole || null, expectedUpdatedAt, currentRole ? 'updated' : 'deleted')
+        const result = writeConflictResponse(conflict)
+        return c.json(result.body, result.status)
+      }
     }
     for (const holder of noLongerAdmin) await closeLiveConnections(c.env, holder)
     c.executionCtx.waitUntil(broadcast(c.env, 'roles', { action: 'update', id }))
@@ -1247,8 +1263,8 @@ app.delete('/roles/:id', async (c) => {
   if (!isAdminControlUser(actor)) return c.json({ success: false, error: 'No permission' }, 403)
   const id = c.req.param('id')
   const db = getDb(c.env)
-  const existingRole = await db.prepare('SELECT id, code, is_system, updated_at FROM roles WHERE id = @id').get<{
-    id: number; code: string | null; is_system: number; updated_at: string | null
+  const existingRole = await db.prepare('SELECT id, name, code, is_system, permissions, updated_at FROM roles WHERE id = @id').get<{
+    id: number; name: string; code: string | null; is_system: number; permissions: string | null; updated_at: string | null
   }>({ id })
   if (!existingRole) return c.json({ success: false, error: 'Role not found' }, 404)
   // The client sends the version it holds in the JSON body (apiFetch sends a
@@ -1269,7 +1285,7 @@ app.delete('/roles/:id', async (c) => {
   const assignedUsers = await db.prepare('SELECT COUNT(*) AS n FROM users WHERE role_id = @id AND deleted_at IS NULL').get<{ n: number }>({ id })
   if (Number(assignedUsers?.n || 0) > 0) return c.json({ success: false, error: 'Role still has assigned users' }, 400)
   await db.prepare('DELETE FROM roles WHERE id = @id').run({ id })
-  await audit(c.env, actor?.id ?? null, actor?.name ?? null, 'delete', 'role', id)
+  await audit(c.env, actor?.id ?? null, actor?.name ?? null, 'delete', 'role', id, { name: existingRole.name, permissions: parseJsonSafe(existingRole.permissions) })
   c.executionCtx.waitUntil(broadcast(c.env, 'roles', { action: 'delete', id }))
   return c.json({ success: true })
 })

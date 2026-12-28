@@ -74,6 +74,27 @@ const has = (id, password) => bcrypt.compareSync(password, row(id).password) || 
     assert.deepEqual([row(CASHIER).name, row(CASHIER).is_active, row(CASHIER).permissions, signedIn(CASHIER)], ['cashier', 1, '{"sales":false}', 1])
   })
 
+  await check('a stale save that changes nothing itself does not bring an account back that was switched off meanwhile', async () => {
+    world.meanwhile = `UPDATE users SET is_active = 0, updated_at = '2026-12-02 08:00:00' WHERE id = ${CASHIER}`
+    assert.equal((await edit(CASHIER, {})).status, 409)
+    assert.equal(row(CASHIER).is_active, 0)
+  })
+  await check('the own profile is saved while an administrator changes the e-mail: told, and the new e-mail stays', async () => {
+    world.meanwhile = `UPDATE users SET email = 'new@shop.test', updated_at = '2026-12-02 08:00:00' WHERE id = ${CASHIER}`
+    const answer = await send(users, 'PUT', `/users/${CASHIER}/profile`, { username: 'cashier', name: 'Cashier two', currentPassword: PASSWORD }, CASHIER)
+    assert.deepEqual([answer.status, answer.body.code], [409, 'write_conflict'])
+    assert.deepEqual([row(CASHIER).email, row(CASHIER).name], ['new@shop.test', 'cashier'])
+  })
+  await check('a role whose answer is lost is saved and said so; a deleted role says its name and rights in the history', async () => {
+    const made = await send(users, 'POST', '/roles', { name: 'Keeper', permissions: { inventory: true } })
+    world.answerLost = true
+    const answer = await send(users, 'PUT', `/roles/${made.body.id}`, { name: 'Keeper two', permissions: { inventory: true } })
+    assert.equal(answer.status, 200, JSON.stringify(answer.body))
+    assert.equal(answer.body.name, 'Keeper two')
+    assert.equal((await send(users, 'DELETE', `/roles/${made.body.id}`)).status, 200)
+    const said = JSON.parse(get("SELECT details FROM audit_logs WHERE action = 'delete' AND entity = 'role' ORDER BY id DESC LIMIT 1").details)
+    assert.deepEqual([said.name, said.permissions.inventory], ['Keeper two', true])
+  })
   await check('the answer of a save is lost and it is sent again: saved, said so, and in the history', async () => {
     for (const changes of [{ name: 'Cashier two' }, { is_active: 0 }]) {
       const rows = () => get('SELECT COUNT(*) AS n FROM audit_logs').n, before = rows()

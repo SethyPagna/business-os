@@ -50,6 +50,13 @@ const taken = (answer, code) => assert.deepEqual([answer.status, answer.body?.co
     exec(`UPDATE users SET deleted_at = '2026-12-01', is_active = 0 WHERE id = ${SECOND}`)
     saved(await profile(CASHIER, { username: 'second@shop.test', __rename_cascade: 'record_only' }))
   })
+  await check('two people with the same name or phone from an older day too: a new phone, the own profile, switched off', async () => {
+    exec(`UPDATE users SET name = 'Sokha Chan', phone = '012 345 678', phone_lookup = '012345678' WHERE id = ${CASHIER}`)
+    saved(await edit(CASHIER, { email: 'c@shop.test' }))
+    saved(await profile(CASHIER, { username: 'cashier' }))
+    saved(await edit(CASHIER, { is_active: 0 }))
+    taken(await edit(CASHIER, { name: 'second' }), 'name_taken')
+  })
   await check('two people who share a word from an older day can still save everything else', async () => {
     exec(`UPDATE users SET username = 'second@shop.test' WHERE id = ${CASHIER}`)
     saved(await profile(CASHIER, { phone: '098 111 222' }))
