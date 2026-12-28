@@ -79,6 +79,23 @@ runImportCases({
     await s.imports.run(file([['Rose Mist,8850000901', '30/11/2027'], ['Rose Oil,8850000904', '']]))
     assert.deepEqual(w.rows("SELECT b.expiry_date AS day FROM product_batches b JOIN products p ON p.id=b.variant_product_id WHERE p.barcode IN ('8850000901','8850000904') ORDER BY p.name").map((row) => row.day), ['2027-11-30', null])
   },
+  async 'a time behind the date: refused when no clock shows it, read otherwise, in every file that takes one'(s, w) {
+    const impossible = ['2026-11-05 25:00', '2026-11-05 12:75']
+    const unread = impossible.map((value, index) => [index + 4, 'import_date_unreadable', { value }])
+    const cells = ['2026-11-05 24:00', '2026-11-05 2:30 PM', ...impossible]
+    const day = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)
+    const discounts = await s.imports.run(products(cells.map((cell, index) => made(`Rose ${index}|885000099${index}`, `,1,percent,10,,${cell.replace('2026-11-05', day)}`))))
+    assert.deepEqual(refused(discounts.rows), unread.map(([line, code, { value }]) => [line, code, { value: value.replace('2026-11-05', day) }]))
+    assert.deepEqual(['Rose 0', 'Rose 1'].map((name) => dates(w, name)[2]), [`${day} 24:00`, `${day} 2:30 PM`])
+    for (const type of ['customers', 'suppliers', 'delivery_contacts']) {
+      const done = await s.imports.run(guests(type, 'created_date', cells))
+      assert.deepEqual(refused(done.rows), unread, type)
+      assert.deepEqual(w.rows(`SELECT created_at AS at FROM ${type} WHERE name LIKE 'Guest %' ORDER BY name`).map((row) => row.at), ['2026-11-06T00:00:00.000Z', '2026-11-05T14:30:00.000Z'], type)
+    }
+    const stock = await s.imports.run({ type: 'inventory', policy: { inventory_action: 'add' }, csv: `sku,branch,quantity,unit_cost_usd,supplier,date\n${cells.map((cell, index) => `SKU-10${index + 2},Shop,1,2,Supplier One,${cell}`).join('\n')}\n` })
+    assert.deepEqual(refused(stock.rows), unread)
+    assert.deepEqual([102, 103].map((id) => w.row('SELECT datetime(created_at) AS at FROM inventory_movements WHERE product_id=? ORDER BY id DESC LIMIT 1', id).at), ['2026-11-05 17:00:00', '2026-11-05 07:30:00'], 'the clock of the shop')
+  },
   async 'inventory file: the day and the clock of the shop; a date nobody can read is refused, never today'(s, w) {
     const head = 'sku,branch,quantity,unit_cost_usd,supplier,date'
     const done = await s.imports.run({ type: 'inventory', policy: { inventory_action: 'add' }, csv: `${head}\n${[
