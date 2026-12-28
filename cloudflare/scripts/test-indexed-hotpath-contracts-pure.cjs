@@ -37,8 +37,13 @@ assert.match(
 )
 assert.equal(
   (stockActionCommit.match(/client_request_id = @clientRequestId AND client_request_id <> ''/g) || []).length,
-  5,
-  'stock-action product/sale request-id lookups must all use their partial indexes',
+  2,
+  'stock-action product request-id lookups must all use their partial index',
+)
+assert.deepEqual(
+  (stockActionCommit.match(/JOIN sales s ON .*/g) || []).map((join) => / s\.client_request_id = .* AND s\.client_request_id <> ''/.test(` ${join.slice(16)}`)),
+  [true, true],
+  'stock-action sale request-id lookups must all use their partial index',
 )
 
 assert.doesNotMatch(

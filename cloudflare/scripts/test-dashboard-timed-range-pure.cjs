@@ -70,7 +70,7 @@ const selected = [2, 3, 4, 5, 6, 7]
 const sortedIds = rows => rows.map(row => row.id).sort((a, b) => a - b)
 async function main() {
   seedStockFixture(db,()=>db.exec(`INSERT INTO products (id, name, unit, is_active, stock_quantity, cost_price_usd, expiry_date)
-    VALUES (1, 'Timed item', 'pcs', 1, 0, 2, date('now', '+1 day'))`))
+    VALUES (1, 'Timed item', 'pcs', 1, 0, 2, date('now', '+1 day')), (900, 'Dated item with stock', 'pcs', 1, 50, 2, date('now', '+1 day'))`))
   const times = [
     '2026-09-10 14:59:59',       // before start
     '2026-09-10 15:00:00',       // inclusive start, space
@@ -123,7 +123,7 @@ async function main() {
   equal(summary.today_return_usd, 6, 'summary refund amount')
   equal(sortedIds(summary.recent_sales), [...selected, 21], 'recent sales preserves cancelled visibility and branch filter')
   equal(summary.out_of_stock_count, 1, 'stock alert remains catalog-wide')
-  equal(summary.expiring_count, 1, 'expiry alert remains catalog-wide')
+  equal(summary.expiring_count, 1, 'expiry alert remains catalog-wide, for goods that are there')
 
   filtersSeen.length = 0
   const analytics = await request('/analytics', timed)
@@ -146,7 +146,7 @@ async function main() {
   equal(startup.analytics, analytics, 'startup analytics matches standalone')
 
   equal(tagsOf((await request('/dashboard/insight-list', { ...timed, insight: 'recent_sales' })).items), expectedTags, 'the recent-sales drilldown carries the same tags')
-  for (const [insight, key, expected] of [['recent_sales', 'id', [...selected, 21]], ['top_products', 'qty_sold', [6]], ['top_products_qty', 'qty_sold', [6]], ['top_customers', 'sale_count', [6]], ['expiring_products', 'id', [1]]]) {
+  for (const [insight, key, expected] of [['recent_sales', 'id', [...selected, 21]], ['top_products', 'qty_sold', [6]], ['top_products_qty', 'qty_sold', [6]], ['top_customers', 'sale_count', [6]], ['expiring_products', 'id', [900]]]) {
     const list = await request('/dashboard/insight-list', { ...timed, insight })
     equal(list.items.map(row => row[key]).sort((a, b) => a - b), expected, `${insight} drilldown parity`)
   }

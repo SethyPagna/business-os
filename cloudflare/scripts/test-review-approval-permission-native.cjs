@@ -704,8 +704,9 @@ async function main() {
     // The price grant may fold and reprice.
     const a2 = await makeProduct(w, 'Fold source grant', { barcode: '8880000000001' })
     const b2 = twin('8880000000002')
-    const ok = await request(w, 'products', 'PUT', `/${a2}`, { name: 'Fold twin', barcode: '8880000000002', selling_price_usd: 5, discount_enabled: 0 }, 4)
-    t.check('price editor fold reprices the survivor -> 200', ok.status === 200 && ok.body?.merged_into === b2 && pick(b2).s === 5 && pick(b2).e === 0, { status: ok.status, b: pick(b2) })
+    const ok = await request(w, 'products', 'PUT', `/${a2}`, { name: 'Fold twin', barcode: '8880000000002', selling_price_usd: 6 }, 4)
+    // A figure equal to the source row's own is the form repeating it and keeps the merge rule; a typed one lands.
+    t.check('price editor fold reprices the survivor -> 200', ok.status === 200 && ok.body?.merged_into === b2 && pick(b2).s === 6, { status: ok.status, b: pick(b2) })
     t.done(6)
   })
 

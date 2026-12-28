@@ -636,7 +636,15 @@ async function amend(world, w, body, redirect = null) {
       let at = 0
       while (at < ledgerA.length && ledgerA[at] === ledgerB[at]) at++
       assert.equal(ledgerA === ledgerB, true, `${name}: identical historical resulting ledgers; first difference near: ${ledgerA.slice(Math.max(0, at - 100), at + 100)} <> ${ledgerB.slice(Math.max(0, at - 100), at + 100)}`)
-      assert.equal(legacyCostLedger(scrub(ledgerSnapshot(a.db, historical.db))), ledgerA, `${name}: current route preserves the historical business ledger`)
+      let expectedLedger = ledgerA
+      if (name === 'bulk cancel with expense') {
+        // Declared difference (6.0.3953): the group cancel books its lost fee on the Cambodia day and names the reason in words, as the single cancel always did.
+        const day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10)
+        const fees = historical.db.prepare("UPDATE fees SET fee_date=?,notes='Fee lost to cancellation (Mistake)' WHERE notes='Fee lost to cancellation (mistake)'").run(day)
+        assert.ok(fees.changes > 0, `${name}: the historical fee is the one that differs`)
+        expectedLedger = legacyCostLedger(scrub(ledgerSnapshot(historical.db)))
+      }
+      assert.equal(legacyCostLedger(scrub(ledgerSnapshot(a.db, historical.db))), expectedLedger, `${name}: current route preserves the historical business ledger`)
       assert.equal(a.db.prepare("SELECT COUNT(*) n FROM inventory_movements WHERE addressed_branch_name IS NOT NULL").get().n, 0, `${name}: no provenance column is written`)
     }
   }

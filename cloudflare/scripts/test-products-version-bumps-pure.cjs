@@ -43,7 +43,7 @@ for (const [file, writes] of IMAGE_WRITERS) {
 assert.ok(PRODUCTS_BUMP.test(read('lib/reviewApply.ts')), 'reviewApply (the other caller of the product writer) bumps')
 
 // 2. the in-file paths that wrote without announcing
-assert.ok(/if \(renamedProductIds\.length\) await bumpVersion\(c\.env, 'products'\)\n\s+return c\.json\(\{ success: true, pending: true, pendingActionId: pendingId \}, 202\)/.test(products), 'a group rename carried before the review queue is announced')
+assert.ok(/if \(renamedProductIds\.length\) await bumpVersion\(c\.env, 'products'\)\n\s+return c\.json\(\{ success: true, pending: true, pendingActionId: pendingId, \.\.\.\(restoring \? \{ kept \} : \{\}\) \}, 202\)/.test(products), 'a group rename carried before the review queue is announced')
 // W3 round 2: ONE bump for the whole rename-and-fold request, in a finally, so every way out after the identity write advances the version.
 const identity = between(products, 'const identityRefusal = await identityFoldRefusal', 'if (mergedAndFolded) c.executionCtx.waitUntil')
 assert.ok(/finally \{\s*await bumpVersion\(c\.env, 'products'\)/.test(identity), 'the identity write kept before the fold is announced, once, in a finally')

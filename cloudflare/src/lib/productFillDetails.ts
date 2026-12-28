@@ -8,7 +8,7 @@ import { ordinaryBusinessMaintenanceGuard } from './businessMaintenanceGuard'
 import { ProductConflictReplayError, type ConflictActor } from './productDataGaps'
 import { normalizeMultiValue } from './productWrites'
 import { compactSearchText } from './searchMatch'
-import { buildBrandLibraryMutationPlan } from './renameCascade'
+import { buildBrandLibraryMutationPlan, replaceMultiMembers } from './renameCascade'
 
 type Db = ReturnType<typeof getDb>
 
@@ -385,12 +385,22 @@ export function parseBrandMergeBody(body: unknown): { from: string[]; to: string
 type Library = Record<string, string | null>
 type LibraryChange = { before: Library; after: Library }
 
-/** Writes a saved brand list back only while it still holds what the other side of the action wrote. */
-const librarySwap = (from: Library, to: Library) => Object.keys(to).map((key) => {
-  if (to[key] === null) return { sql: 'DELETE FROM settings WHERE key = @key AND value IS @from', params: { key, from: from[key] } }
-  if (from[key] === null) return { sql: 'INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (@key, @to, CURRENT_TIMESTAMP)', params: { key, to: to[key] } }
-  return { sql: 'UPDATE settings SET value = @to, updated_at = CURRENT_TIMESTAMP WHERE key = @key AND value IS @from', params: { key, to: to[key], from: from[key] } }
-})
+const unreadable = (): ProductConflictReplayError =>
+  new ProductConflictReplayError('The saved details for this action are unreadable, so it cannot be replayed.', 'undo_history_unusable')
+
+/** Writes the saved brand list and its colours back, only while they still hold what the other side of the action wrote. */
+const librarySwap = (from: Library | undefined, to: Library | undefined) => {
+  const sides = [{ ...from }, { ...to }]
+  const keys = Object.keys({ ...from, ...to })
+  if (!keys.length || keys.some((key) => !BRAND_LIBRARY_CHANGED.keys.includes(key)
+    || sides.some((side) => side[key] !== null && typeof side[key] !== 'string'))) throw unreadable()
+  const [old, next] = sides
+  return keys.map((key) => {
+    if (next[key] === null) return { sql: 'DELETE FROM settings WHERE key = @key AND value IS @from', params: { key, from: old[key] } }
+    if (old[key] === null) return { sql: 'INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (@key, @to, CURRENT_TIMESTAMP)', params: { key, to: next[key] } }
+    return { sql: 'UPDATE settings SET value = @to, updated_at = CURRENT_TIMESTAMP WHERE key = @key AND value IS @from', params: { key, to: next[key], from: old[key] } }
+  })
+}
 
 export async function mergeBrandSpellings(db: Db, actor: ConflictActor, from: string[], to: string, retried = false): Promise<{ products: number; action_history_id: number }> {
   // Exact members, matched here: SQLite's lower() leaves accented capitals alone.
@@ -443,12 +453,57 @@ export async function mergeBrandSpellings(db: Db, actor: ConflictActor, from: st
   return { products: changes.length, action_history_id: Number(results[2 + plan.statements.length]?.meta?.last_row_id ?? 0) }
 }
 
+// Manage brands: rename, merge (`to` is another brand) or delete (`to` null), recorded with both brand columns of every
+// product so that Undo gives back second brands too. Null when there is nothing to record or too much for one record: the
+// caller then writes without one.
+export async function replaceBrandRecorded(db: Db, actor: ConflictActor, from: string[], to: string | null, retried = false): Promise<{ products: number; action_history_id: number } | null> {
+  const key = (value: unknown) => String(value ?? '').trim().toLowerCase()
+  const keys = new Set(from.map(key).filter(Boolean))
+  const all = await db.prepare(`SELECT id, brand, brands, brand_compact FROM products WHERE trim(COALESCE(brand, '')) <> '' OR trim(COALESCE(brands, '')) <> ''`)
+    .all<{ id: number; brand: string | null; brands: string | null; brand_compact: string | null }>()
+  const rows = all.filter((row) => keys.has(key(row.brand)) || String(row.brands ?? '').split('||').some((member) => keys.has(key(member))))
+  if (!rows.length || rows.length > PRODUCT_MERGE_MAX_PRODUCTS) return null
+  const changes: Change[] = rows.map((row) => {
+    const brand = keys.has(key(row.brand)) ? to : row.brand
+    const brands = String(row.brands ?? '').split('||').some((member) => keys.has(key(member))) ? replaceMultiMembers(row.brands, keys, to) : row.brands
+    return {
+      id: Number(row.id),
+      before: { brand: row.brand, brands: row.brands, brand_compact: row.brand_compact },
+      after: { brand, brands, brand_compact: brand === row.brand ? row.brand_compact : compactSearchText(brand) },
+    }
+  })
+  const saved = await db.prepare(`SELECT key, value FROM settings WHERE key IN ('product_brand_options', 'product_brand_color_map')`)
+    .all<{ key: string; value: string | null }>({})
+  const plan = await buildBrandLibraryMutationPlan(db, from, to)
+  const library: LibraryChange = { before: {}, after: {} }
+  for (const [setting, value] of [['product_brand_options', plan.brands], ['product_brand_color_map', plan.colorMap]] as const) {
+    library.before[setting] = saved.find((row) => row.key === setting)?.value ?? null
+    library.after[setting] = JSON.stringify(value)
+  }
+  const payload = JSON.stringify({ applier: PRODUCT_FILL_APPLIER, field: 'brand', rows: changes, library })
+  const what = to ? `brand change to ${to}` : `removal of the brand ${from.join(', ')}`
+  let results
+  try {
+    results = await db.batch([
+      ...writeStatements('brand', changes.map((change) => ({ id: change.id, from: change.before, to: change.after }))),
+      ...plan.statements,
+      { sql: `INSERT INTO action_history (scope, entity, entity_id, label, undo_label, redo_label, reversible, status, undo_payload, redo_payload, created_by_id, created_by_name)
+          VALUES ('products', 'product', NULL, @label, @undoLabel, @redoLabel, 1, 'undoable', @payload, @payload, @uid, @uname)`,
+      params: { label: `Saved the ${what}`, undoLabel: `Undo the ${what}`, redoLabel: `Redo the ${what}`, payload, uid: actor.id, uname: actor.name } },
+      ordinaryBusinessMaintenanceGuard,
+    ])
+  } catch (error) {
+    if (!isChangedError(error)) throw error
+    if (!retried) return replaceBrandRecorded(db, actor, from, to, true)
+    throw new ProductFillError(409, 'product_changed', 'These products changed while saving. Refresh and try again.')
+  }
+  return { products: changes.length, action_history_id: Number(results[2 + plan.statements.length]?.meta?.last_row_id ?? 0) }
+}
+
 export async function replayProductFill(db: Db, actor: ConflictActor, direction: 'undo' | 'redo', payload: Record<string, unknown>): Promise<number[]> {
   const field = payload.field === 'brand' || payload.field === 'category' ? payload.field : null
   const rows = Array.isArray(payload.rows) ? payload.rows as Change[] : []
-  if (!field || !rows.length || rows.some((row) => !Number.isInteger(row?.id) || !row.before || !row.after)) {
-    throw new ProductConflictReplayError('The saved details for this action are unreadable, so it cannot be replayed.', 'undo_history_unusable')
-  }
+  if (!field || !rows.length || rows.some((row) => !Number.isInteger(row?.id) || !row.before || !row.after)) throw unreadable()
   const back = direction === 'undo'
   const library = payload.library as LibraryChange | undefined
   try {

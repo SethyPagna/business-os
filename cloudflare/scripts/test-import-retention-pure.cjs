@@ -50,6 +50,12 @@ const planTier = loadModule('lib/planTier.ts', (id) => {
   throw new Error(`unexpected import in planTier.ts: ${id}`)
 })
 
+// What an import did with its file is kept when it is cleaned up: the real modules, on the real schema.
+const sameFile = loadModule('lib/importSameFile.ts', () => ({ BUSINESS_UTC_OFFSET_MINUTES: 420 }))
+const rowsWritten = loadModule('lib/importRowsWritten.ts', () => sameFile)
+const resolver = loadModule('lib/stockActionResolver.ts', (id) => { throw new Error(`unexpected import in stockActionResolver.ts: ${id}`) })
+const written = loadModule('lib/stockSheetWritten.ts', (id) => ({ './importSameFile': sameFile, './importRowsWritten': rowsWritten, './stockActionResolver': resolver })[id])
+
 const auditEvents = []
 let currentDb = null
 const retention = loadModule('lib/importRetention.ts', (id) => {
@@ -57,6 +63,8 @@ const retention = loadModule('lib/importRetention.ts', (id) => {
   if (id === './audit') return { audit: async (_env, _uid, _uname, action, _entity, _entityId, details) => { auditEvents.push({ action, details }) } }
   if (id === './r2') return r2
   if (id === './planTier') return planTier
+  if (id === './stockSheetWritten') return written
+  if (id === './importRowsWritten') return rowsWritten
   return require(id)
 })
 
@@ -207,6 +215,52 @@ async function main() {
     assert.ok(!bucket.deletedKeys.some((k) => k.startsWith('uploads/library-copy-')), 'Library-linked files must never be deleted')
   })
 
+  await check('a cleaned-up import leaves its file in the history, once, and the rows it wrote stay known; one that wrote nothing leaves no line', async () => {
+    const db = openDb(migrationSqls)
+    currentDb = db
+    const plan = (kind, direction) => JSON.stringify({ existingId: 7, data: { date: '2026-12-20', action: '', branchRefs: [{ branchId: 1, value: 12 }], plan: { rowNumber: 0, kind, saleGroupKey: null, branchActions: [{ branchId: 1, direction, quantity: direction === 'none' ? 0 : 2 }], conflicts: [] } } })
+    for (const [id, ago] of [['sheet', 2 * DAY], ['empty', 10 * DAY]]) {
+      seedJob(db, id, 'completed_with_errors', ago)
+      db.prepare(`UPDATE import_jobs SET type='stock_actions', processed_rows=@n, policy_json='{"stock_action_mode":"reconcile","file_hash":"abc","apply_authorized_at":"2026-12-01T02:00:00.000Z"}' WHERE id=@id`).run({ id, n: id === 'sheet' ? 3 : 0 })
+    }
+    for (const [row, action, kind, direction] of [[2, 'update', 'add', 'add'], [3, 'update', 'noop', 'none'], [4, 'error', 'lower', 'lower'], [5, 'update', 'lower', 'lower']]) {
+      db.prepare(`INSERT INTO import_job_rows (job_id, phase, row_number, action, identifier, result_json) VALUES ('sheet', 'apply', @row, @action, 'x', @json)`).run({ row, action, json: plan(kind, direction) })
+    }
+    db.prepare(`INSERT INTO import_stock_action_commits (job_id, action_key, action_kind, status) VALUES ('sheet', 'row:2:add:branch:1', 'add', 'applied')`).run({})
+    db.prepare(`INSERT INTO import_stock_action_guards (job_id, action_key, guard_key, guard_value) VALUES ('sheet', 'stock_sheet_lower', 'row:5:0', 1)`).run({})
+    const lines = () => db.prepare(`SELECT action, entity, entity_id, details FROM audit_logs WHERE action='import_file_kept'`).all({})
+    const sweep = async () => { db.prepare(`DELETE FROM settings WHERE key='import_retention_last_run'`).run({}); const result = await retention.maybeRunScheduledImportRetention({ ASSETS: makeBucket() }); assert.strictEqual(result.skipped, false) }
+    await sweep()
+    assert.strictEqual(count(db, 'import_job_rows', 'sheet'), 0, 'the rows are cleaned up after a day')
+    assert.deepStrictEqual(lines(), [], 'an import that wrote nothing leaves no line; the other one is still there')
+    db.prepare(`UPDATE import_jobs SET finished_at=@t WHERE id='sheet'`).run({ t: agoTs(9 * DAY) })
+    await sweep(); await sweep()
+    assert.deepStrictEqual(lines().map((line) => [line.entity, line.entity_id, JSON.parse(line.details)]), [
+      ['import_job', 'file:stock_actions::reconcile::abc', { jobId: 'sheet', at: '2026-12-01T02:00:00.000Z', by: '' }],
+    ])
+    assert.deepStrictEqual(db.prepare(`SELECT job_id, action_key, guard_key FROM import_stock_action_guards ORDER BY guard_key`).all({}).map((mark) => [mark.job_id, mark.action_key, mark.guard_key.split('|').slice(2).join('|')]),
+      [2, 3, 5].map((row) => ['written_rows', '7:1:count:12:2026-12-20', `sheet|${row}`]), 'the rows that were written, and not the refused one')
+    assert.strictEqual(db.prepare(`SELECT COUNT(*) AS n FROM import_jobs`).get({}).n, 0)
+  })
+
+  await check('marks of rows without a date go after seven days, a limited number in a run; all others stay', async () => {
+    const atMost = planTier.getPlanLimits({}).importRetentionMaxJobsPerTier * 100
+    const db = openDb(migrationSqls)
+    currentDb = db
+    const mark = db.prepare(`INSERT INTO import_stock_action_guards (job_id, action_key, guard_key, guard_value) VALUES (@job, @content, @mark, 1)`)
+    const at = (ago) => new Date(Date.now() - ago * DAY).toISOString().slice(0, 19)
+    for (let row = 1; row <= atMost + 200; row += 1) mark.run({ job: 'written_rows_undated', content: `${row}:1:set:5:`, mark: `${at(8)}|1|old|${row}` })
+    mark.run({ job: 'written_rows_undated', content: '7:1:add:5:', mark: `${at(6)}|1|new|2` })
+    mark.run({ job: 'written_rows', content: '7:1:add:5:2026-01-20', mark: `${at(300)}|1|dated|2` })
+    const left = []
+    for (let run = 0; run < 3; run += 1) {
+      db.prepare(`DELETE FROM settings WHERE key='import_retention_last_run'`).run({})
+      assert.strictEqual((await retention.maybeRunScheduledImportRetention({ ASSETS: makeBucket() })).skipped, false)
+      left.push([count(db, 'import_stock_action_guards', 'written_rows_undated'), count(db, 'import_stock_action_guards', 'written_rows')])
+    }
+    assert.deepStrictEqual(left, [[201, 1], [1, 1], [1, 1]])
+  })
+
   await check('settings override: import_detail_retention_hours=1 prunes a 2h-old job', async () => {
     const db = openDb(migrationSqls)
     currentDb = db
@@ -229,9 +283,13 @@ async function main() {
     seedDetail(db, 'live')
     // Orphans: job-scoped rows whose import_jobs row is gone.
     seedDetail(db, 'ghost')
+    // What an import wrote stays known when the import is gone: these marks belong to no import, and are no orphans.
+    db.prepare(`INSERT INTO import_stock_action_guards (job_id, action_key, guard_key, guard_value) VALUES ('written_rows', '7:1:add:5:2026-12-20', '2026-12-20T03:00:00|1|gone|2', 1), ('written_rows_undated', '7:1:add:5:', '2026-12-20T03:00:00|1|gone|3', 1)`).run({})
+    const ghostGuards = count(db, 'import_stock_action_guards', 'ghost')
 
     const dry = await retention.cleanOrphanImportStaging({ ASSETS: bucket }, { apply: false })
     assert.strictEqual(dry.applied, false)
+    assert.strictEqual(dry.tables.import_stock_action_guards, ghostGuards)
     assert.strictEqual(dry.tables.import_job_source_rows, 1)
     assert.strictEqual(dry.tables.import_job_files, 2)
     assert.strictEqual(dry.r2Keys, 1, 'only the unlinked ghost file is an orphan R2 key')
@@ -245,6 +303,7 @@ async function main() {
       assert.ok(count(db, table, 'live') > 0, `${table} live rows wrongly deleted`)
     }
     assert.deepStrictEqual(bucket.deletedKeys, ['imports/ghost/raw.csv'])
+    assert.deepStrictEqual(['written_rows', 'written_rows_undated'].map((marks) => count(db, 'import_stock_action_guards', marks)), [1, 1])
   })
 
   await check('deleteObjectsBulk: 1000-key chunks, a failing chunk is reported while the rest proceed', async () => {

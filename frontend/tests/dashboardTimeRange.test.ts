@@ -73,6 +73,7 @@ function harness() {
   const writes: Array<{ kind: string; value: any }> = []
   let response: Promise<any> = Promise.resolve({ summary: { marker: 'summary' }, analytics: { marker: 'analytics' }, items: [{ id: 1 }], truncated: false })
   const env: any = {
+    refreshedRef: { current: { summary: 0, analytics: 0 } },
     dashboardScope: 'actor-A:range-A', dashboardScopeRef: { current: 'actor-A:range-A' },
     startupRequestRef: { current: 0 }, summaryRequestRef: { current: 0 }, analyticsRequestRef: { current: 0 }, refreshRequestRef: { current: 0 },
     insightRequestRef: { current: {} }, startupLoadingRef: { current: false }, startupAttemptedRef: { current: false }, analyticsLoadingRef: { current: false },
@@ -90,6 +91,21 @@ function harness() {
   }
   return { env, calls, writes, setResponse: (value: Promise<any>) => { response = value }, loader: (name: string) => evaluate(findVariable(name), env) }
 }
+// The first reading began before a sale and ends after the refresh for that sale: it must not put the older figures back. A half that was not refreshed is still filled by it.
+for (const refreshed of [[], ['summary'], ['analytics'], ['summary', 'analytics']]) {
+  const h = harness()
+  const late = deferred(); h.setResponse(late.promise)
+  const first = h.loader('loadDashboardStartup')()
+  h.setResponse(Promise.resolve({ summary: { marker: 'after' }, analytics: { marker: 'after' } }))
+  for (const half of refreshed) await h.loader(half === 'summary' ? 'loadSummary' : 'loadAnalytics')()
+  late.resolve({ summary: { marker: 'before' }, analytics: { marker: 'before' } })
+  await first
+  for (const half of ['summary', 'analytics']) {
+    const shown = h.writes.filter((write) => write.kind === half).at(-1)?.value?.data?.marker
+    assert.equal(shown, refreshed.includes(half) ? 'after' : 'before', `${half} after a refresh of ${refreshed.join(' and ') || 'nothing'}`)
+  }
+}
+
 for (const name of ['loadDashboardStartup', 'loadSummary', 'loadAnalytics', 'loadInsightList']) {
   const h = harness()
   await h.loader(name)(name === 'loadInsightList' ? 'recent_sales' : undefined)

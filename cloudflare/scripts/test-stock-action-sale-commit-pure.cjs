@@ -57,15 +57,17 @@ function setup() {
     CREATE TABLE branch_stock (product_id INTEGER, branch_id INTEGER, quantity REAL DEFAULT 0,
       UNIQUE(product_id, branch_id));
     CREATE TABLE product_batches (id INTEGER PRIMARY KEY, variant_product_id INTEGER,
-      batch_key TEXT, lot_code TEXT, expiry_date TEXT, received_at TEXT, is_active INTEGER DEFAULT 1);
+      batch_key TEXT, lot_code TEXT, expiry_date TEXT, received_at TEXT, unit_cost_usd REAL, is_active INTEGER DEFAULT 1);
     CREATE TABLE branch_batch_stock (batch_id INTEGER, branch_id INTEGER, quantity REAL DEFAULT 0,
       updated_at TEXT, UNIQUE(batch_id, branch_id));
     CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
     CREATE TABLE sales (loyalty_accrual INTEGER DEFAULT 1,id INTEGER PRIMARY KEY AUTOINCREMENT, receipt_number TEXT, client_request_id TEXT UNIQUE,
       cashier_name TEXT, branch_id INTEGER, branch_name TEXT, payment_method TEXT, payment_currency TEXT,
+      exchange_rate REAL DEFAULT 4100, subtotal_khr REAL DEFAULT 0, total_khr REAL DEFAULT 0,
       subtotal_usd REAL, total_usd REAL, amount_paid_usd REAL, sale_status TEXT, notes TEXT,
       items TEXT, creation_snapshot_json TEXT, created_at TEXT, updated_at TEXT);
     CREATE TABLE sale_items (id INTEGER PRIMARY KEY AUTOINCREMENT, sale_id INTEGER, product_id INTEGER,
+      applied_price_khr REAL DEFAULT 0, base_price_khr REAL DEFAULT 0, total_khr REAL DEFAULT 0,
       product_name TEXT, quantity REAL, unit TEXT, applied_price_usd REAL, cost_price_usd REAL,
       total_usd REAL, branch_id INTEGER, price_mode TEXT, base_price_usd REAL, batch_id INTEGER,
       batch_label TEXT, batch_expiry_date TEXT);
@@ -198,16 +200,24 @@ const base = {
   assert.strictEqual(oversold.sqlite.prepare(`SELECT COUNT(*) AS n FROM import_stock_action_commits`).get().n, 0)
   assert.strictEqual(oversold.sqlite.prepare(`SELECT quantity FROM branch_stock`).get().quantity, 1)
 
-  const batchRace = setup()
-  const normalBatch = batchRace.db.batch
-  batchRace.db.batch = (statements) => {
-    batchRace.sqlite.prepare(`UPDATE branch_batch_stock SET quantity = 0 WHERE batch_id = 102`).run()
-    return normalBatch(statements)
+  // Received dates sold between the look and the write: the write is refused whole and looks once more. What is left is
+  // sold from the other dates, or the row is refused in words when it is not enough.
+  const raced = async (lots) => {
+    const w = setup()
+    const normalBatch = w.db.batch
+    let attempts = 0
+    w.db.batch = (statements) => {
+      attempts += 1
+      w.sqlite.prepare(`UPDATE branch_batch_stock SET quantity = 0 WHERE batch_id IN (${lots})`).run()
+      return normalBatch(statements)
+    }
+    const outcome = await subject.applyUnifiedStockSale(w.db, base).then(() => 'sold', (error) => error.message)
+    const count = (table) => w.sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n
+    return [outcome, attempts, count('sales'), count('sale_items'), count('import_stock_action_guards'), w.sqlite.prepare('SELECT quantity FROM branch_stock').get().quantity,
+      w.sqlite.prepare('SELECT quantity FROM branch_batch_stock ORDER BY batch_id').all().map((row) => row.quantity)]
   }
-  await assert.rejects(() => subject.applyUnifiedStockSale(batchRace.db, base), /guard_value|CHECK constraint/)
-  assert.strictEqual(batchRace.sqlite.prepare(`SELECT COUNT(*) AS n FROM sales`).get().n, 0,
-    'a live batch-stock race fails the entire sale')
-  assert.strictEqual(batchRace.sqlite.prepare(`SELECT quantity FROM branch_stock`).get().quantity, 10)
+  assert.deepStrictEqual(await raced('102'), ['sold', 2, 1, 2, 0, 4, [0, 0, 1]])
+  assert.deepStrictEqual(await raced('102, 103'), ['Row 3 takes out more than is in stock. This action was not written.', 1, 0, 0, 0, 10, [4, 0, 0]])
 
   const failed = setup()
   failed.sqlite.exec(`CREATE TRIGGER reject_sale_movement BEFORE INSERT ON inventory_movements BEGIN SELECT RAISE(ABORT, 'forced sale movement failure'); END;`)
@@ -218,10 +228,17 @@ const base = {
   assert.strictEqual(failed.sqlite.prepare(`SELECT COUNT(*) AS n FROM import_stock_action_commits`).get().n, 0)
 
   const bounded = setup()
-  await assert.rejects(() => subject.applyUnifiedStockSale(bounded.db, {
-    ...base,
-    lines: Array.from({ length: 9 }, (_, index) => ({ ...base.lines[0], rowNumber: index + 2, quantity: 0.1 })),
-  }), /8-line safety limit/)
+  const nine = Array.from({ length: 9 }, (_, index) => ({ ...base.lines[0], rowNumber: index + 2, quantity: 0.5 }))
+  await assert.rejects(() => subject.applyUnifiedStockSale(bounded.db, { ...base, oneReceipt: true, lines: nine }), /one receipt and holds at most 8 products/)
+  await assert.rejects(() => subject.applyUnifiedStockSale(bounded.db, { ...base, maxLines: 8, lines: nine }), /This day has 9 sold rows\. One file holds at most 8/)
+  assert.strictEqual(bounded.sqlite.prepare('SELECT COUNT(*) AS n FROM import_stock_action_commits').get().n, 0)
+  // A day of sales: receipts of at most 8 lines, each with its own number, written once.
+  assert.deepStrictEqual([(await subject.applyUnifiedStockSale(bounded.db, { ...base, lines: nine })).alreadyApplied, (await subject.applyUnifiedStockSale(bounded.db, { ...base, lines: nine })).alreadyApplied], [false, true])
+  const day = bounded.sqlite.prepare('SELECT s.receipt_number AS number, s.total_usd AS usd, COUNT(*) AS lines, json_array_length(s.items) AS items FROM sales s JOIN sale_items si ON si.sale_id = s.id GROUP BY s.id ORDER BY s.id').all()
+  assert.deepStrictEqual(day.map(({ number, ...row }) => ({ ...row, part: number.slice('IMP-20260827-00000000'.length) })), [{ usd: 40, lines: 8, items: 8, part: '' }, { usd: 5, lines: 1, items: 1, part: '-2' }])
+  assert.strictEqual(bounded.sqlite.prepare('SELECT SUM(quantity) AS n FROM sale_item_batch_allocations').get().n, 4.5)
+  assert.strictEqual(bounded.sqlite.prepare('SELECT COUNT(*) AS n FROM sale_items si WHERE si.quantity <> (SELECT SUM(a.quantity) FROM sale_item_batch_allocations a WHERE a.sale_item_id = si.id)').get().n, 0, 'every line keeps its own received dates')
+  assert.strictEqual(bounded.sqlite.prepare('SELECT quantity FROM branch_stock').get().quantity, 5.5)
   await assert.rejects(() => subject.applyUnifiedStockSale(bounded.db, { ...base, saleGroupKey: '', lines: base.lines }), /Sale group is required/)
   await assert.rejects(() => subject.applyUnifiedStockSale(bounded.db, { ...base, date: '13\/40\/2026' }), /Sale date is invalid/)
 
@@ -267,7 +284,7 @@ const base = {
   const raceBatch = receiptRace.db.batch
   receiptRace.db.batch = (statements) => {
     const insert = statements.find(({ sql }) => /INSERT INTO sales \(/.test(sql))
-    receiptRace.sqlite.prepare(`INSERT INTO sales (receipt_number, client_request_id) VALUES (@r, 'peer')`).run({ r: insert.params.receiptNumber })
+    receiptRace.sqlite.prepare(`INSERT INTO sales (receipt_number, client_request_id) VALUES (@r, 'peer')`).run({ r: JSON.parse(insert.params.receipts).at(-1).receiptNumber })
     return raceBatch(statements)
   }
   await assert.rejects(() => subject.applyUnifiedStockSale(receiptRace.db, base), /receipt number/i)

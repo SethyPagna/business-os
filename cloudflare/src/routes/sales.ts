@@ -1,14 +1,15 @@
 import { executeStockTransaction, stockTransactionStatementCount } from '../lib/stockTransaction'
 import { loyaltyAccrualSql, loyaltyPointsEnabled as isLoyaltyEnabled } from '../lib/loyaltyEligibility'
 import { checkPointsDiscount } from '../lib/pointsRedemptionRule'
-import { productStockGuardError, productStockGuardStatement } from '../lib/productStockGuard'
-import { Hono, type Context } from 'hono'
+import { productStockGuardAnswer, productStockGuardError } from '../lib/productStockGuard'
+import { executeGoodsMove, goodsOrigins, movementsIn, productListVersions, strandedDateRefusal, type ProductNotes } from '../lib/removedProducts'
+import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import { acquisitionCostResponses, canViewAcquisitionCosts } from '../lib/acquisitionCostAccess'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { getDb } from '../lib/db'
 import { ordinaryBusinessMaintenanceGuard, runOrdinaryBusinessWrite } from '../lib/businessMaintenanceGuard'
 import { hasColumn, tableColumnSet } from '../lib/schemaProbe'
-import { capturedPricingMetadata, capturePricingProduct, capturePricingRule, evaluateCapturedPricingPool, materializeCapturedPricingRow, parseSaleItemPricing, pricingRowsStatements, pricingSourceGuard, classifyPricingSourceConflict, SALE_STOCK_CHANGED_CODE, SALE_STOCK_CHANGED_ERROR, serializeSaleItemPricing, validateCapturedSaleBasket, SaleDiscountRefusedError, SaleItemPricingError, type CapturedPricingPool, type PricingSource } from '../lib/saleItemPricing'
+import { capturedPricingMetadata, capturePricingProduct, capturePricingRule, evaluateCapturedPricingPool, LIVE_RULES_SQL, liveRulesSince, MAX_PRICING_RULES, materializeCapturedPricingRow, parseSaleItemPricing, pricingRowsStatements, pricingSourceGuard, classifyPricingSourceConflict, SALE_STOCK_CHANGED_CODE, SALE_STOCK_CHANGED_ERROR, serializeSaleItemPricing, validateCapturedSaleBasket, SaleDiscountRefusedError, SaleItemPricingError, type CapturedPricingPool, type PricingSource } from '../lib/saleItemPricing'
 import { planHistoricalSaleLine, recordedHistoricalLineTotal, HistoricalSalePricingError } from '../lib/historicalSalePricing'
 import { normalizePromotionRule } from '../lib/promotionRules'
 import { resolveProductMergeLineage, ProductMergeLineageError, findSaleItemsRequiringIdentityReview } from '../lib/productMergeLineage'
@@ -64,7 +65,7 @@ import {
   type SaleSettlementSnapshot,
 } from '../lib/saleSettlementAction'
 import { assertSaleRecordBatchBounds, buildSaleRecordEventsInsert, SALE_STATUS_BATCH_MAX_STATEMENTS } from '../lib/saleRecordEvents'
-import { getCustomerSalesTotals, getDeliveryContactTotals, getSalesDayReport, getSalesPeriodSeries, saleStatusExpr, whereActiveSales } from '../lib/salesAnalytics'
+import { getCustomerSalesTotals, getDeliveryContactTotals, getSalesDayReport, getSalesPeriodSeries, returnSaleCancelledSql, saleStatusExpr, whereActiveSales } from '../lib/salesAnalytics'
 import { exportProductSplitFromSnapshot, exportStatusSplitFromSnapshot, readSalesReportSnapshot, readSalesHeaderTotals, salesListFilterReportScope, salesTotalsFromSnapshot, paymentMethodBreakdownFromSnapshot, removalLossesFor, withRemovalLosses, type SalesHeaderTotals } from '../lib/salesAnalytics'
 import { readStoredSalesHeaderTotals } from '../lib/salesDailyHeaderReader'
 import { ReportExactDecimal, ReportMoneyPrecisionError, REPORT_MONEY_MAX_ROWS, REPORT_MONEY_PAGE_SIZE } from '../lib/reportMoneyPrecision'
@@ -147,7 +148,7 @@ import {
 import { CREATABLE_SALE_STATUSES, VALID_SALE_STATUSES, STOCK_DEDUCTED_STATUSES, RETURN_STATUSES, SALE_RETURN_EVIDENCE_SQL, SALE_STATE_SET_SQL, requestedSaleState, sameSaleState, saleStateParams, saleStatusFilterSql, saleStatusWord } from '../lib/salesStatus'
 import { returnDebtLoweredSql } from '../lib/returnRefundSplit'
 import { paymentCoversSaleTotal, recordedSaleOutstandingUsd, resolvePaidSaleStatus, RIEL_CASH_NOT_HUNDREDS, rielCashAmountValid, rielCashRowRefused, saleReadsNotPaid, saleStoredState, statusChangeNeedsPayment, sumRefundsUsd, type RecordedSaleMoney } from '../lib/saleStatusResolution'
-import { DAMAGE_OUT_MOVEMENT, DAMAGE_IN_MOVEMENT } from '../lib/returnsStock'
+import { DAMAGE_OUT_MOVEMENT } from '../lib/returnsStock'
 import {
   CANCEL_REASONS,
   allocateReturnedQuantities,
@@ -156,10 +157,19 @@ import {
   guardSaleStatusTransition,
   normalizeCancelReason,
   planSaleStockTransition,
+  DAMAGED_STOCK_NO_ROOM,
   SKIP_STOCK_RETIRED,
   skipStockRefused,
+  soldDamagedLotRefusal,
+  soldDamagedLotStatements,
+  isStatusUndo,
+  returnedToDateSql,
+  noteReplacedByLastStatusChange,
+  statusNoteState,
+  typedStatusNote,
   type CancelReason,
   type SaleItemAllocation,
+  type SoldDamagedLotMove,
   addImportedReturnedQuantities,
   importedReturnedQuantitySql,
 } from '../lib/saleTransitions'
@@ -813,7 +823,8 @@ app.post('/', async (c) => {
   const loyaltyEnabledRowRead = readStarted(db.prepare(
     `SELECT value FROM settings WHERE key = 'loyalty_points_enabled'`,
   ).get<{ value: string }>())
-  const pricingRuleRowsRead = readStarted(db.prepare('SELECT * FROM promotion_rules WHERE is_active=1 ORDER BY id LIMIT 101').all<Record<string,unknown>>())
+  const pricingRulesSince = liveRulesSince()
+  const pricingRuleRowsRead = readStarted(db.prepare(LIVE_RULES_SQL).all<Record<string,unknown>>({rules_since:pricingRulesSince}))
   const deliveryContactRead = Boolean(body.is_delivery) && body.delivery_contact_id
     ? readStarted(db.prepare('SELECT id, name, phone, area, address FROM delivery_contacts WHERE id = ?').get<{ id: number; name: string | null; phone: string | null; area: string | null; address: string | null }>([body.delivery_contact_id]))
     : null
@@ -900,11 +911,17 @@ app.post('/', async (c) => {
     `).all<{ product_id: number; branch_id: number; quantity: number }>([branchId, ...chunk]))
     for (const row of rows) knownLotQuantityByKey.set(`${row.product_id}:${row.branch_id}`, Number(row.quantity) || 0)
   }
+  // The stock a line was picked from (a received date, pieces without one, a damaged lot) is short although the branch total is not. Same code as the
+  // branch shortage above, so every till frees the order; the source says which pieces. The label is the till's own words for the date, only sent back.
+  const pickedStockShort = (error: string, productId: number, requested: number, available: number, source: { received_date: string | null } | { stock: 'no_received_date' | 'damaged' }) => {
+    const product = productMap.get(productId)?.name || `product #${productId}`
+    return c.json({ error, code: 'insufficient_stock_for_item', params: { product, requested, available, ...source } }, 409)
+  }
   for (const [key, request] of requestedUnlottedByKey.entries()) {
     const aggregate = stockByBranch.get(request.branchId)?.get(request.productId) || 0
     const knownLots = knownLotQuantityByKey.get(key) || 0
     const available = Math.max(0, aggregate - knownLots)
-    if (request.quantity > available) return c.json({ error: `Insufficient unrecorded stock: requested ${request.quantity}, available ${available}` }, 409)
+    if (request.quantity > available) return pickedStockShort(`Insufficient unrecorded stock: requested ${request.quantity}, available ${available}`, request.productId, request.quantity, available, { stock: 'no_received_date' })
   }
 
   const explicitBatchResolution = resolveExplicitSaleLineBatches(
@@ -926,7 +943,10 @@ app.post('/', async (c) => {
     lotsByProductBranch,
   )
   if (!explicitBatchResolution.ok) {
-    return c.json({ error: explicitBatchResolution.error }, 409)
+    const { error, short } = explicitBatchResolution
+    if (!short) return c.json({ error }, 409)
+    const item = normalized[short.lineIndex]
+    return pickedStockShort(error, item.product_id, short.requested, short.available, { received_date: String(item.batch_label ?? '').trim().slice(0, 120) || null })
   }
   for (const [itemIndex, resolved] of explicitBatchResolution.lines.entries()) {
     const item = normalized[itemIndex]
@@ -961,11 +981,14 @@ app.post('/', async (c) => {
       const lot = damagedLotMap.get(Number(item.damaged_lot_id))
       const name = productMap.get(item.product_id)?.name || `product #${item.product_id}`
       if (!lot || Number(lot.product_id) !== Number(item.product_id)) {
-        return c.json({ error: `The damaged lot picked for ${name} no longer exists for that product. Refresh and pick again.` }, 409)
+        return pickedStockShort(`The damaged lot picked for ${name} no longer exists for that product. Refresh and pick again.`, item.product_id, item.quantity, 0, { stock: 'damaged' })
       }
-      if (item.quantity > (Number(lot.quantity_remaining) || 0)) {
-        return c.json({ error: `Insufficient damaged stock for ${name}: requested ${item.quantity}, available ${Number(lot.quantity_remaining) || 0}` }, 409)
+      const available = Number(lot.quantity_remaining) || 0
+      if (item.quantity > available) {
+        return pickedStockShort(`Insufficient damaged stock for ${name}: requested ${item.quantity}, available ${available}`, item.product_id, item.quantity, available, { stock: 'damaged' })
       }
+      // The next line of the same damaged lot has what this one leaves.
+      lot.quantity_remaining = available - item.quantity
     }
   }
 
@@ -1108,7 +1131,7 @@ app.post('/', async (c) => {
   // Capture complete active-rule membership, not only the displayed winner.
   // Source CAS below rejects concurrent product/rule changes before any write.
   const pricingRuleRows = await pricingRuleRowsRead
-  if (pricingRuleRows.length > 100) return c.json({error:'Too many active promotion rules to capture safely.',code:'sale_item_pricing_limit'},409)
+  if (pricingRuleRows.length > MAX_PRICING_RULES) return c.json({error:'Too many active promotion rules to capture safely.',code:'sale_item_pricing_limit'},409)
   const capturedRules = pricingRuleRows.map(row => normalizePromotionRule(row,1))
   if (capturedRules.some(rule => !rule)) return c.json({error:'Promotion configuration needs review.',code:'sale_item_pricing_invalid'},409)
   const pricingPool: CapturedPricingPool = {
@@ -1136,7 +1159,7 @@ app.post('/', async (c) => {
   const pricingQuantities=Object.fromEntries(normalized.map(item=>[item.client_line_key!,item.quantity]))
   // Every line of a new sale is new: a fixed discount over the price is refused (sale_discount_exceeds_price).
   const exactPricing=evaluateCapturedPricingPool(pricingPool,pricingQuantities,{refuseOversizedFixed:true})
-  const capturedSourceGuard=pricingSourceGuard(products,pricingRuleRows)
+  const capturedSourceGuard=pricingSourceGuard(products,pricingRuleRows,pricingRulesSince)
   for (const item of normalized) {
     const exact=exactPricing.get(item.client_line_key!)!
     const quote=item.pricing_quote
@@ -1958,8 +1981,7 @@ app.post('/', async (c) => {
         createStatements = statements
         break
       } catch (batchError) {
-        const stockGuard = productStockGuardError(batchError)
-        if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
+        if (productStockGuardError(batchError)) throw batchError
         const ownSale = await db.prepare(`SELECT 1 AS hit FROM sales
           WHERE client_request_id=@sale_write_key AND client_request_id<>'' LIMIT 1`)
           .get({ sale_write_key: saleWriteKey })
@@ -1977,12 +1999,11 @@ app.post('/', async (c) => {
     if (!createdSale?.id) throw new Error('sale_create_identity_missing')
     saleId = Number(createdSale.id)
   } catch (error) {
-    const stockGuard = productStockGuardError(error)
-    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
     const message = (error as Error).message || ''
     // If D1 committed the batch but its response was lost, its retry can hit
     // the unique write key. Reconcile only a sale with durable lines; an old
-    // header-only row is never promoted to a successful replay.
+    // header-only row is never promoted to a successful replay. Every refusal
+    // below comes after this look: a sale that is saved is never refused.
     const committedSale = await db.prepare(`SELECT id,receipt_number,cashier_id,
       (SELECT COUNT(*) FROM sale_items WHERE sale_id=sales.id) AS item_count
       FROM sales WHERE client_request_id=@sale_write_key AND client_request_id<>'' LIMIT 1`)
@@ -1999,6 +2020,8 @@ app.post('/', async (c) => {
           code: 'sale_incomplete',
         }, 409)
       }
+      const stockGuard = productStockGuardError(error)
+      if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
       // Checked BEFORE the generic guesses below: the receipt guard fails
       // with the same "malformed JSON" text as the pricing/loyalty guards, and
       // a UNIQUE failure on the column (should an index ever exist) matches
@@ -2012,7 +2035,7 @@ app.post('/', async (c) => {
       }
       if (/malformed JSON/i.test(message)) {
         // The guard compares every column of the product rows, so stock that moved in the window trips it too: say which.
-        const sourceConflict = await classifyPricingSourceConflict(db, products, pricingRuleRows)
+        const sourceConflict = await classifyPricingSourceConflict(db, products, pricingRuleRows, pricingRulesSince)
         if (sourceConflict === 'pricing') return c.json({error:'Pricing changed before the sale was saved. Review the current quote.',code:'sale_pricing_quote_conflict'},409)
         if (sourceConflict === 'stock') return c.json({error:SALE_STOCK_CHANGED_ERROR,code:SALE_STOCK_CHANGED_CODE},409)
       }
@@ -2188,12 +2211,12 @@ app.post('/bulk-status', async (c) => {
     const result = await applySaleBulkStatus(c.env, c.get('user'), await c.req.json(), branchRedirectTarget(c),
       // Restoring sales in bulk takes their stock back out: one alert message per branch and tier for the whole batch.
       (lines) => c.executionCtx.waitUntil(recordStockCrossings(c.env, { saleId: null, lines })))
-    await bumpBulkStatus(c.env)
+    await bumpBulkStatus(c.env, result)
     c.executionCtx.waitUntil(announceBulkStatus(c.env))
     return c.json(result)
   } catch (error) {
     const stockGuard = productStockGuardError(error)
-    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
+    if (stockGuard) return c.json(productStockGuardAnswer(stockGuard), 409)
     return saleBulkFailure(c, error, 'Failed to change the sale status.', 'sale_bulk_status_failed')
   }
 })
@@ -2288,7 +2311,9 @@ app.post('/:id/line-receipt/:kind', async (c) => {
   const kind = c.req.param('kind')
   if (kind !== 'add_items' && kind !== 'amendment') return c.json({ error: 'Invalid receipt kind.' }, 400)
   const user = c.get('user')
-  if (getActionTier(user, 'sales', kind === 'add_items' ? 'add_items' : 'amend') !== 'full') return c.json({ error: 'You do not have permission to perform this action' }, 403)
+  // Whether the caller's OWN earlier change was saved, for whoever may still see sales: one who lost the right to change them, or whose edit window
+  // closed, cannot send it again, and only this answer ends the wait on his screen. The row is looked up by his id, so nobody else's is ever told.
+  if (getActionTier(user, 'sales', 'view') === 'none') return c.json({ error: 'You do not have permission to perform this action' }, 403)
   const body = await c.req.json<Record<string, unknown>>()
   const id = Number(c.req.param('id'))
   const requestId = normalizeClientRequestId(body.client_request_id)
@@ -2301,6 +2326,26 @@ app.post('/:id/line-receipt/:kind', async (c) => {
   if (receipt.request_digest !== digest) return c.json({ error: 'Request identity was used for different sale data.', code: 'idempotency_conflict' }, 409)
   return c.json({ committed: true, response: storedMutationResponse(receipt.response_json || '{}') })
 })
+
+// The same change, sent twice at once (a Retry while the first is still being saved). Once the first is saved the second looks refused: the sale is newer, the
+// line is gone, the stock it took itself is missing. So the receipt is read once more before a refusal leaves. One indexed row, on refusals only.
+const savedMeanwhile = (kind: 'add_items' | 'amendment'): MiddlewareHandler<{ Bindings: Env; Variables: { user: SessionUser } }> => async (c, next) => {
+  await next()
+  if (c.req.method !== 'POST' || ![400, 404, 409].includes(c.res.status)) return
+  try {
+    const body = await c.req.json<Record<string, unknown>>()
+    const requestId = normalizeClientRequestId(body?.client_request_id)
+    if (!requestId) return
+    const saved = await getDb(c.env).prepare('SELECT request_digest,response_json FROM sale_mutation_receipts WHERE actor_id=@actor AND mutation_kind=@kind AND request_id=@request')
+      .get<{ request_digest: string; response_json: string }>({ actor: c.get('user').id, kind, request: requestId })
+    if (!saved || saved.request_digest !== await saleMutationDigest(saleLineReceiptCanonical(Number(c.req.param('id')), kind, body))) return
+    const answer = c.json(storedMutationResponse(saved.response_json))
+    c.res = undefined // or the refusal's headers would be merged in
+    c.res = answer
+  } catch { /* the refusal stands: a failed look never turns it into another error */ }
+}
+app.use('/:id/items', savedMeanwhile('add_items'))
+app.use('/:id/amendments', savedMeanwhile('amendment'))
 
 // The list's status filter, on the two-status model: Not Paid and Completed
 // read the payment state, and the retired values select their tag, so a
@@ -2565,12 +2610,13 @@ app.patch('/:id/status', async (c) => {
   const regularItemIds = regularItems.map((item) => Number(item.id)).filter((value) => value > 0)
   if (regularItemIds.length) {
     const allocRows = await selectInChunks(regularItemIds, 0, (chunk) => db
-      .prepare(`SELECT id, sale_item_id, batch_id, quantity, released_quantity FROM sale_item_batch_allocations WHERE sale_item_id IN (${chunk.map(() => '?').join(',')}) ORDER BY id ASC`)
-      .all<{ id: number; sale_item_id: number; batch_id: number; quantity: number; released_quantity: number }>(chunk))
+      .prepare(`SELECT a.id, a.sale_item_id, a.batch_id, a.quantity, a.released_quantity, ${returnedToDateSql('a')} AS returned_quantity
+        FROM sale_item_batch_allocations a WHERE a.sale_item_id IN (${chunk.map(() => '?').join(',')}) ORDER BY a.id ASC`)
+      .all<{ id: number; sale_item_id: number; batch_id: number; quantity: number; released_quantity: number; returned_quantity: number }>(chunk))
     const allocByItem = new Map<number, SaleItemAllocation[]>()
     for (const row of allocRows) {
       const list = allocByItem.get(Number(row.sale_item_id)) || []
-      list.push({ id: Number(row.id), batch_id: Number(row.batch_id), quantity: Number(row.quantity) || 0, released_quantity: Number(row.released_quantity) || 0 })
+      list.push({ id: Number(row.id), batch_id: Number(row.batch_id), quantity: Number(row.quantity) || 0, released_quantity: Number(row.released_quantity) || 0, returned_quantity: Number(row.returned_quantity) || 0 })
       allocByItem.set(Number(row.sale_item_id), list)
     }
     for (const item of regularItems) {
@@ -2599,7 +2645,7 @@ app.patch('/:id/status', async (c) => {
     if (refusal) return c.json(refusal, 409)
     throw error
   }
-  const damagedTransitionOps: Array<{ lotId: number; productId: number; productName: string | null; branchId: number | null; delta: number }> = []
+  const damagedTransitionOps: Array<Pick<SoldDamagedLotMove, 'lotId' | 'productId' | 'productName' | 'branchId' | 'effect'> & { delta: number }> = []
   let skippedDamagedUnits = 0
   for (const item of items) {
     if (!item.damaged_lot_id || !item.product_id) continue
@@ -2613,7 +2659,7 @@ app.patch('/:id/status', async (c) => {
       skippedDamagedUnits += Math.abs(delta)
       continue
     }
-    damagedTransitionOps.push({ lotId: Number(item.damaged_lot_id), productId: item.product_id, productName: item.product_name, branchId: item.branch_id, delta })
+    damagedTransitionOps.push({ lotId: Number(item.damaged_lot_id), productId: item.product_id, productName: item.product_name, branchId: item.branch_id, delta, effect: (item as SaleItemRow & Pick<SoldDamagedLotMove, 'effect'>).effect })
   }
 
   const plan = planSaleStockTransition({
@@ -2661,10 +2707,15 @@ app.patch('/:id/status', async (c) => {
   const statements: Array<{ sql: string; params: Record<string, unknown> }> = [saleRevisionGuard(Number(id), Number(sale.write_revision))]
   const updates = [SALE_STATE_SET_SQL, 'updated_at = @updated_at']
   const updateParams: Record<string, unknown> = { ...saleStateParams(target), id, updated_at: mutationStamp }
-  const emptySettlementNote = paymentFieldsSent && body.notes !== undefined && !String(body.notes ?? '').trim()
-  if (body.notes !== undefined && !emptySettlementNote) {
+  // The sale's note changes only when a person typed one; the page's Undo puts back the note this change replaced.
+  const typedNote = typedStatusNote(body.notes)
+  const nextNote = !paymentFieldsSent && isStatusUndo(body.notes)
+    ? noteReplacedByLastStatusChange((await db.prepare(`SELECT changes_json FROM sale_record_events WHERE sale_id=@sale AND source_kind='sale_status' ORDER BY occurred_at DESC,id DESC LIMIT 1`)
+      .get<{ changes_json: string }>({ sale: Number(id) }))?.changes_json, sale.notes)
+    : typedNote
+  if (nextNote !== undefined) {
     updates.push('notes = @notes')
-    updateParams.notes = body.notes
+    updateParams.notes = nextNote
   }
 
   // Y10: the payment for an awaiting-payment sale is decided when it is
@@ -2693,7 +2744,7 @@ app.patch('/:id/status', async (c) => {
         return c.json({ error: 'Recorded payment can only be replaced after a completed sale is moved back to Not Paid.', code: 'payment_correction_not_allowed' }, 409)
       }
     }
-    if ((body.notes !== undefined && !emptySettlementNote) || skipStockRequested) {
+    if (typedNote !== undefined || skipStockRequested) {
       return c.json({ error: 'Save the payment on its own.', code: 'sale_payment_separately' }, 400)
     }
     const settingRows = await db.prepare(`
@@ -2899,9 +2950,9 @@ app.patch('/:id/status', async (c) => {
       ...(skipStock ? { stock_skipped: 1 } : {}),
     }
     const statusChanges: Array<{
-      field: 'sale_status' | 'cancel_reason' | 'cancel_note'
-      before: { state: 'known_value'; value: string } | { state: 'known_none' }
-      after: { state: 'known_value'; value: string } | { state: 'known_none' }
+      field: 'sale_status' | 'cancel_reason' | 'cancel_note' | 'notes'
+      before: ReturnType<typeof statusNoteState>
+      after: ReturnType<typeof statusNoteState>
     }> = [{
       field: 'sale_status',
       before: { state: 'known_value', value: saleStatusWord(current) },
@@ -2923,6 +2974,11 @@ app.patch('/:id/status', async (c) => {
       if (JSON.stringify(noteBefore) !== JSON.stringify(noteAfter)) {
         statusChanges.push({ field: 'cancel_note', before: noteBefore, after: noteAfter })
       }
+    }
+    if (nextNote !== undefined) {
+      const noteBefore = statusNoteState(sale.notes)
+      const noteAfter = statusNoteState(nextNote)
+      if (JSON.stringify(noteBefore) !== JSON.stringify(noteAfter)) statusChanges.push({ field: 'notes', before: noteBefore, after: noteAfter })
     }
     const statusEvent = buildSaleRecordEventsInsert([{
       saleId: Number(id), sourceKind: 'sale_status', sourceId: statusSourceId,
@@ -2958,41 +3014,11 @@ app.patch('/:id/status', async (c) => {
 
   // A provisional restore can be spent by another request before a status
   // conflict is discovered. Keep damaged stock and its ledger in the SAME
-  // revision-guarded batch as regular stock, with the bulk path's identity
-  // and quantity bounds. Any failure rolls back the entire transition.
-  for (const op of damagedTransitionOps) {
-    const lotParams = { lot: op.lotId, product: op.productId, branch: op.branchId, q: -op.delta }
-    if (lotParams.q > 0) statements.unshift(productStockGuardStatement([op.productId], 'active'))
-    statements.push(bulkAssertion(
-      'EXISTS(SELECT 1 FROM damaged_stock_lots WHERE id=@lot AND product_id=@product AND branch_id IS @branch AND quantity_remaining+@q BETWEEN 0 AND quantity)',
-      lotParams,
-    ))
-    statements.push({
-      sql: `UPDATE damaged_stock_lots SET quantity_remaining=quantity_remaining+@q, updated_at=datetime('now') WHERE id=@lot`,
-      params: lotParams,
-    })
-    statements.push({
-      // Held units move at the HELD lot's own cost (NULL = unknown); a literal 0
-      // here would record "free" for stock that was paid for.
-      sql: `INSERT INTO inventory_movements (product_id, product_name, branch_id, movement_type, quantity, unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, reference_id, user_id, user_name)
-            VALUES (@product_id, @product_name, @branch_id, '${op.delta > 0 ? DAMAGE_OUT_MOVEMENT : DAMAGE_IN_MOVEMENT}', @quantity,
-              (SELECT unit_cost_usd FROM damaged_stock_lots WHERE id = @lot), NULL,
-              (SELECT unit_cost_usd * @cost_quantity FROM damaged_stock_lots WHERE id = @lot), NULL,
-              @reason, @reference_id, @user_id, @user_name)`,
-      params: {
-        product_id: op.productId,
-        product_name: op.productName,
-        branch_id: op.branchId,
-        quantity: -op.delta,
-        cost_quantity: Math.abs(op.delta),
-        lot: op.lotId,
-        reason: movementReason,
-        reference_id: id,
-        user_id: user?.id ?? null,
-        user_name: actorSnapshot(user),
-      },
-    })
-  }
+  // revision-guarded batch as regular stock. Any failure rolls back the entire transition.
+  for (const op of damagedTransitionOps) statements.push(...soldDamagedLotStatements({
+    lotId: op.lotId, productId: op.productId, productName: op.productName, branchId: op.branchId, quantity: -op.delta,
+    reason: movementReason, reference: id, userId: user?.id ?? null, userName: actorSnapshot(user), effect: op.effect,
+  }))
 
   if (settlementSnapshot && settlementResponse && settlementOperationId && settlementRequestId && settlementDigest && settlementCanonical) {
     const historyPayload = JSON.stringify({
@@ -3086,22 +3112,28 @@ app.patch('/:id/status', async (c) => {
       saleId: Number(id), before: oldStatus, after: writtenStatus, response: directStatusResponse,
     }, settlementEventBytes + statusEventBytes, SALE_STATUS_BATCH_MAX_STATEMENTS)
   }
+  const goods = goodsOrigins(`sale:${Number(id)}`, sale.receipt_number || null, movementsIn(statements))
+  let productNotes: ProductNotes = {}
   try {
-    const results = await (writesStock ? executeStockTransaction(db, statements, 'retry') : db.batch(statements))
+    const { results, notes } = writesStock ? await executeGoodsMove(db, statements, { user, policy: 'retry', ...goods }) : { results: await db.batch(statements), notes: {} }
+    productNotes = notes
     if (settlementResponse && settlementHistoryIndex >= 0) {
       settlementResponse.actionHistoryId = Number(results[settlementHistoryIndex]?.meta?.last_row_id || 0)
     }
   } catch (error) {
-    const stockGuard = productStockGuardError(error)
-    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
     const message = (error as Error).message || ''
+    // Saved, and only the database's answer was lost: the kept lists move all the same, the product lists too, because what came back is not known here.
+    const savedAnswer = async (json: string) => {
+      await bumpVersions(c.env, ['stock', 'sales', 'products'])
+      return c.json(JSON.parse(json) as Record<string, unknown>)
+    }
     if (settlementRequestId && settlementDigest) {
       const retry = await db.prepare(`
         SELECT request_digest,response_json FROM sale_mutation_receipts
         WHERE actor_id=@actor AND mutation_kind='settlement' AND request_id=@request
       `).get<{ request_digest: string; response_json: string }>({ actor: user.id, request: settlementRequestId })
       if (retry) {
-        if (retry.request_digest === settlementDigest) return c.json(JSON.parse(retry.response_json) as Record<string, unknown>)
+        if (retry.request_digest === settlementDigest) return savedAnswer(retry.response_json)
         return c.json({ error: 'client_request_id was already used with different settlement data.', code: 'idempotency_conflict' }, 409)
       }
     }
@@ -3111,10 +3143,17 @@ app.patch('/:id/status', async (c) => {
         WHERE source_kind='sale_status' AND source_id=@source AND generation=0
       `).get<{ request_digest: string | null; response_json: string | null }>({ source: statusSourceId })
       if (retry) {
-        if (retry.request_digest === statusDigest) return c.json(JSON.parse(retry.response_json || '{}') as Record<string, unknown>)
+        if (retry.request_digest === statusDigest) return savedAnswer(retry.response_json || '{}')
         return c.json({ error: 'client_request_id was already used with different sale status data.', code: 'idempotency_conflict' }, 409)
       }
     }
+    const stockGuard = productStockGuardError(error)
+    if (stockGuard) return c.json(productStockGuardAnswer(stockGuard), 409)
+    const damagedRefusal = soldDamagedLotRefusal(error)
+    if (damagedRefusal) return c.json(damagedRefusal, 409)
+    const soldDates = (regularItems as Array<SaleItemRow & { allocations?: SaleItemAllocation[] }>).flatMap((item) => [Number(item.batch_id), ...(item.allocations ?? []).map((row) => row.batch_id)])
+    const stranded = /constraint/i.test(message) ? await strandedDateRefusal(db, goods.back.map((origin) => ({ ...origin, dates: soldDates }))) : null
+    if (stranded) return c.json(productStockGuardAnswer(stranded), 409)
     if (/guard_value/i.test(message)) {
       return c.json({ error: 'This sale changed while the status update was being prepared. Refresh and try again.', code: 'write_conflict' }, 409)
     }
@@ -3132,8 +3171,8 @@ app.patch('/:id/status', async (c) => {
   // P4-4a: the response below (built from settlementResponse/directStatusResponse/
   // the re-read `updated` row) does not read anything audit() writes, so the
   // audit insert can run after the response is sent. The cache bump does not: it is awaited first (W3 Slice A).
-  // I2-1: a sale moves stock only -- 'stock', not the catalog version.
-  await bumpVersions(c.env, ['stock', 'sales'])
+  // I2-1: a sale moves stock only -- 'stock', not the catalog version, unless a removed product came back with it or went again.
+  await bumpVersions(c.env, ['stock', 'sales', ...productListVersions(productNotes)])
   c.executionCtx.waitUntil(Promise.all([
     audit(c.env, user?.id ?? null, actorSnapshot(user), 'update', 'sale', id, {
       operationId: settlementOperationId || statusOperationId,
@@ -3198,7 +3237,7 @@ app.patch('/:id/status', async (c) => {
   // S4-2: echo the skip back so the client can badge the sale immediately
   // (and so a scripted caller can assert the flag actually took effect).
   const statusPayload = skipStock ? { ...payload, stock_skipped: 1 } : payload
-  return c.json(statusPayload)
+  return c.json({ ...statusPayload, ...productNotes })
 })
 
 // PATCH /api/sales/:id/customer -- attach/detach a customer or membership on
@@ -3730,8 +3769,9 @@ app.post('/:id/items', async (c) => {
       .filter((item) => item.branchId)
       .map((item) => ({ productId: item.productId, branchId: item.branchId as number })),
   )
-  const addRuleRows=await db.prepare('SELECT * FROM promotion_rules WHERE is_active=1 ORDER BY id LIMIT 101').all<Record<string,unknown>>()
-  const addSourceGuard=pricingSourceGuard(products,addRuleRows)
+  const pricingRulesSince=liveRulesSince()
+  const addRuleRows=await db.prepare(LIVE_RULES_SQL).all<Record<string,unknown>>({rules_since:pricingRulesSince})
+  const addSourceGuard=pricingSourceGuard(products,addRuleRows,pricingRulesSince)
   const addedPool:CapturedPricingPool={version:1,pool_key:crypto.randomUUID(),evaluation_time:new Date().toISOString(),exchange_rate:exchangeRate,rules:[],
     lines:requested.map((item,index)=>{
       const raw=rawItems[index] as SaleItemInput, product=productMap.get(item.productId)!
@@ -3937,8 +3977,8 @@ app.post('/:id/items', async (c) => {
     receiptNumber: sale.receipt_number || null,
     saleStatus,
     exchangeRate,
-    moneyBefore,
-    moneyAfter,
+    moneyBefore: { ...moneyBefore, tax_usd: nullableNumber((sale as Record<string, unknown>).tax_usd) },
+    moneyAfter: { ...moneyAfter, tax_usd: taxPlan.outcome.taxUsd },
     lineMoneyBefore,
     lineMoneyAfter,
     operationId: addItemsOperationId,
@@ -4065,8 +4105,6 @@ app.post('/:id/items', async (c) => {
     )
     batchResults = await executeStockTransaction(db, atomicStatements, 'retry') as typeof batchResults
   } catch (error) {
-    const stockGuard = productStockGuardError(error)
-    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
     const retry = await db.prepare(`SELECT request_digest,response_json FROM sale_mutation_receipts
       WHERE actor_id=@actor AND mutation_kind='add_items' AND request_id=@request`)
       .get<{ request_digest: string; response_json: string }>({ actor: user.id, request: addItemsRequestId })
@@ -4076,9 +4114,11 @@ app.post('/:id/items', async (c) => {
       return c.json(storedMutationResponse(retry.response_json))
     }
     if (retry) return c.json({ error: 'client_request_id was already used with different added items.', code: 'idempotency_conflict' }, 409)
+    const stockGuard = productStockGuardError(error)
+    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
     const message = (error as Error).message || ''
     if (/malformed JSON/i.test(message)) {
-      const sourceConflict = await classifyPricingSourceConflict(db, products, addRuleRows)
+      const sourceConflict = await classifyPricingSourceConflict(db, products, addRuleRows, pricingRulesSince)
       if (sourceConflict === 'pricing') return c.json({error:'Pricing changed before the added items were saved.',code:'sale_pricing_quote_conflict'},409)
       if (sourceConflict === 'stock') return c.json({error:SALE_STOCK_CHANGED_ERROR,code:SALE_STOCK_CHANGED_CODE},409)
     }
@@ -4694,13 +4734,13 @@ app.post('/:id/amendments', async (c) => {
         ordinaryBusinessMaintenanceGuard,
       ])
     } catch (error) {
-      const stockGuard = productStockGuardError(error)
-      if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
       const retry = await db.prepare(`SELECT request_digest,response_json FROM sale_mutation_receipts
         WHERE actor_id=@actor AND mutation_kind='amendment' AND request_id=@request`)
         .get<{ request_digest: string; response_json: string }>({ actor: user.id, request: amendmentRequestId })
       if (retry?.request_digest === amendmentDigest) return c.json(storedMutationResponse(retry.response_json))
       if (retry) return c.json({ error: 'client_request_id was already used with different amendment data.', code: 'idempotency_conflict' }, 409)
+      const stockGuard = productStockGuardError(error)
+      if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
       if (/constraint/i.test(String(error))) {
         return c.json({ error: 'The sale, driver, or monetary settings changed. Refresh and review this amendment again.', code: 'write_conflict' }, 409)
       }
@@ -4803,13 +4843,13 @@ app.post('/:id/amendments', async (c) => {
         ordinaryBusinessMaintenanceGuard,
       ])
     } catch (error) {
-      const stockGuard = productStockGuardError(error)
-      if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
       const retry = await db.prepare(`SELECT request_digest,response_json FROM sale_mutation_receipts
         WHERE actor_id=@actor AND mutation_kind='amendment' AND request_id=@request`)
         .get<{ request_digest: string; response_json: string }>({ actor: user.id, request: amendmentRequestId })
       if (retry?.request_digest === amendmentDigest) return c.json(storedMutationResponse(retry.response_json))
       if (retry) return c.json({ error: 'client_request_id was already used with different amendment data.', code: 'idempotency_conflict' }, 409)
+      const stockGuard = productStockGuardError(error)
+      if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
       if (/constraint/i.test(String(error))) return c.json({ error: 'The sale or monetary settings changed. Refresh and review this amendment again.', code: 'write_conflict' }, 409)
       return c.json(unexpectedFailureBody('sales', error, 'Failed to amend the actual delivery cost.', 'sale_delivery_cost_failed'), 500)
     }
@@ -4940,13 +4980,13 @@ app.post('/:id/amendments', async (c) => {
         ordinaryBusinessMaintenanceGuard,
       ])
     } catch (error) {
-      const stockGuard = productStockGuardError(error)
-      if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
       const retry = await db.prepare(`SELECT request_digest,response_json FROM sale_mutation_receipts
         WHERE actor_id=@actor AND mutation_kind='amendment' AND request_id=@request`)
         .get<{ request_digest: string; response_json: string }>({ actor: user.id, request: amendmentRequestId })
       if (retry?.request_digest === amendmentDigest) return c.json(storedMutationResponse(retry.response_json))
       if (retry) return c.json({ error: 'client_request_id was already used with different amendment data.', code: 'idempotency_conflict' }, 409)
+      const stockGuard = productStockGuardError(error)
+      if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
       if (/constraint/i.test(String(error))) return c.json({ error: 'The sale or monetary settings changed. Refresh and review this amendment again.', code: 'write_conflict' }, 409)
       return c.json(unexpectedFailureBody('sales', error, 'Failed to amend the delivery fee.', 'sale_delivery_fee_failed'), 500)
     }
@@ -4968,9 +5008,9 @@ app.post('/:id/amendments', async (c) => {
       cost_price_usd, cost_price_khr, branch_id, base_price_usd, base_price_khr,
       product_discount_usd, product_discount_khr, manual_discount_type,
       manual_discount_value, manual_discount_usd, manual_discount_khr, price_mode,
-      total_usd, total_khr
+      total_usd, total_khr, damaged_lot_id
     FROM sale_items WHERE id = ? AND sale_id = ?
-  `).get<{ id: number; product_id: number | null; product_name: string | null; quantity: number; applied_price_usd: number; applied_price_khr: number; cost_price_usd: number; cost_price_khr: number; branch_id: number | null; base_price_usd?: number; base_price_khr?: number; product_discount_usd?: number; product_discount_khr?: number; manual_discount_type?: string | null; manual_discount_value?: number; manual_discount_usd?: number; manual_discount_khr?: number; price_mode?: string | null; total_usd?: number; total_khr?: number }>([lineId, saleId])
+  `).get<{ id: number; product_id: number | null; product_name: string | null; quantity: number; applied_price_usd: number; applied_price_khr: number; cost_price_usd: number; cost_price_khr: number; branch_id: number | null; damaged_lot_id: number | null; base_price_usd?: number; base_price_khr?: number; product_discount_usd?: number; product_discount_khr?: number; manual_discount_type?: string | null; manual_discount_value?: number; manual_discount_usd?: number; manual_discount_khr?: number; price_mode?: string | null; total_usd?: number; total_khr?: number }>([lineId, saleId])
   if (!line) return c.json({ error: 'That line is not on this sale.', code: 'sale_line_not_found' }, 404)
   if (Number(line.branch_id) !== saleHeaderBranchId) {
     return c.json(SALE_BRANCH_MISMATCH_BODY, 400)
@@ -4986,14 +5026,18 @@ app.post('/:id/amendments', async (c) => {
   // at the active selling branch the operator confirmed, in the lots that exist there now; the stored line keeps the
   // sale's branch. A change that moves no units (a price-only edit) needs no redirect.
   const storedAllocationBranches = allocations.map((allocation) => allocation.branch_id)
+  const changesUnits = kind !== 'line_updated' || (body.quantity !== undefined && Number(body.quantity) !== Number(line.quantity))
+  // A line sold from damaged stock has no received dates. One that does was raised from the shelf by an older version:
+  // its units came from two places and cannot be told apart here.
+  if (changesUnits && line.damaged_lot_id && allocations.length) return c.json(DAMAGED_STOCK_NO_ROOM, 409)
   if (headerRetired) {
-    const changesUnits = kind !== 'line_updated' || (body.quantity !== undefined && Number(body.quantity) !== Number(line.quantity))
     if (changesUnits) {
       const saleBranchLabel = (sale as Record<string, unknown>).branch_name
+      const saleBranch = { saleBranchId: saleHeaderBranchId, saleLabel: typeof saleBranchLabel === 'string' ? saleBranchLabel : null }
       try {
-        await redirectSaleLine(db, branchResolver, line as Parameters<typeof redirectSaleLine>[2], allocations, {
-          saleBranchId: saleHeaderBranchId, saleLabel: typeof saleBranchLabel === 'string' ? saleBranchLabel : null,
-        })
+        // Held units follow their lot to the successor branch, or refuse when the lot is still at the retired one.
+        if (line.damaged_lot_id) await redirectStockItems(db, branchResolver, [line], { moves: () => true, ...saleBranch })
+        else await redirectSaleLine(db, branchResolver, line as Parameters<typeof redirectSaleLine>[2], allocations, saleBranch)
       } catch (error) {
         const stockGuard = productStockGuardError(error)
         if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
@@ -5020,7 +5064,7 @@ app.post('/:id/amendments', async (c) => {
   // Units this amendment TAKES from the shelf, per product and branch, for the low / out-of-stock alert after the commit.
   const amendCrossingLines: StockSaleLine[] = []
   const noteLineTaken = (moved: number) => {
-    if (moved < 0 && line.branch_id) amendCrossingLines.push({ productId: Number(line.product_id), branchId: Number(line.branch_id), quantity: -moved })
+    if (moved < 0 && line.branch_id && !line.damaged_lot_id) amendCrossingLines.push({ productId: Number(line.product_id), branchId: Number(line.branch_id), quantity: -moved })
   }
   let pricingRowsAfter=precisionBasket!.lines.map(row=>({...row}))
   const repricedPools=new Map<string,{pool:CapturedPricingPool;quantities:Record<string,number>}>()
@@ -5047,7 +5091,7 @@ app.post('/:id/amendments', async (c) => {
     if(delta!==0){
       const workingLine={...line,applied_price_usd:Number(historical.row.applied_price_usd)}
       const quantityPlan=delta>0?planLineQuantityIncrease({moneyPrecisionVersion:1,saleId,sale,line:workingLine,addedQuantity:delta,
-        lots:line.branch_id?(await readFifoLotAvailabilityForCart(db,[{productId:Number(line.product_id),branchId:line.branch_id}])).get(`${line.product_id}:${line.branch_id}`)||[]:[],
+        lots:line.branch_id&&!line.damaged_lot_id?(await readFifoLotAvailabilityForCart(db,[{productId:Number(line.product_id),branchId:line.branch_id}])).get(`${line.product_id}:${line.branch_id}`)||[]:[],
         exchangeRate,userId:user?.id??null,userName:actorSnapshot(user),existingAllocations:increaseAllocations})
         :planLineQuantityDecrease({moneyPrecisionVersion:1,saleId,sale,line:workingLine,removedQuantity:-delta,allocations,exchangeRate,
           reason:`Quantity changed on sale #${saleId}`,userId:user?.id??null,userName:actorSnapshot(user)})
@@ -5113,10 +5157,11 @@ app.post('/:id/amendments', async (c) => {
       const quantityDelta = Number(exactDelta)
       if (subtractDecimalSum(quantityDelta,[exactDelta])!=='0') throw new SaleItemPricingError()
       if (quantityDelta > 0) {
-        const lots = line.branch_id
-          ? (await readFifoLotAvailabilityForCart(db, [{ productId: Number(line.product_id), branchId: line.branch_id }])).get(`${line.product_id}:${line.branch_id}`) || []
+        const fromShelf = line.branch_id && !line.damaged_lot_id
+        const lots = fromShelf
+          ? (await readFifoLotAvailabilityForCart(db, [{ productId: Number(line.product_id), branchId: Number(line.branch_id) }])).get(`${line.product_id}:${line.branch_id}`) || []
           : []
-        if (movesStock && line.branch_id) {
+        if (movesStock && fromShelf) {
           const have = await db.prepare('SELECT quantity FROM branch_stock WHERE branch_id = ? AND product_id = ?')
             .get<{ quantity: number }>([line.branch_id, line.product_id])
           if (quantityDelta > (Number(have?.quantity) || 0)) {
@@ -5257,8 +5302,9 @@ app.post('/:id/amendments', async (c) => {
       throw new SaleMoneyContractError('money_precision_pricing_intent_required')
     if (precisionBasket!.lines.some(row=>parseSaleItemPricing(row.pricing_snapshot_json as string)?.line_key===replacement.client_line_key))
       throw new SaleItemPricingError()
-    const replacementRules=await db.prepare('SELECT * FROM promotion_rules WHERE is_active=1 ORDER BY id LIMIT 101').all<Record<string,unknown>>()
-    statements.unshift(pricingSourceGuard([product],replacementRules))
+    const pricingRulesSince=liveRulesSince()
+    const replacementRules=await db.prepare(LIVE_RULES_SQL).all<Record<string,unknown>>({rules_since:pricingRulesSince})
+    statements.unshift(pricingSourceGuard([product],replacementRules,pricingRulesSince))
     const replacementPool:CapturedPricingPool={version:1,pool_key:crypto.randomUUID(),evaluation_time:new Date().toISOString(),exchange_rate:exchangeRate,rules:[],lines:[{
       line_key:replacement.client_line_key,source:replacement.pricing_source!,product:{...capturePricingProduct(product),selling_price_usd:sellingPriceCeilCent(product.selling_price_usd),
         wholesale_price_usd:product.wholesale_price_usd==null?null:sellingPriceCeilCent(Number(product.wholesale_price_usd))},
@@ -5475,8 +5521,6 @@ app.post('/:id/amendments', async (c) => {
     if (!writesStock) amendmentStatements.push(ordinaryBusinessMaintenanceGuard)
     await (writesStock ? executeStockTransaction(db, amendmentStatements, 'retry') : db.batch(amendmentStatements))
   } catch (error) {
-    const stockGuard = productStockGuardError(error)
-    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
     const retry = await db.prepare(`SELECT request_digest,response_json FROM sale_mutation_receipts
       WHERE actor_id=@actor AND mutation_kind='amendment' AND request_id=@request`)
       .get<{ request_digest: string; response_json: string }>({ actor: user.id, request: amendmentRequestId })
@@ -5485,6 +5529,10 @@ app.post('/:id/amendments', async (c) => {
       return c.json(storedMutationResponse(retry.response_json))
     }
     if (retry) return c.json({ error: 'client_request_id was already used with different amendment data.', code: 'idempotency_conflict' }, 409)
+    const stockGuard = productStockGuardError(error)
+    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
+    const damagedRefusal = soldDamagedLotRefusal(error)
+    if (damagedRefusal) return c.json(damagedRefusal, 409)
     const message = (error as Error).message || ''
     if (/CHECK constraint|constraint failed|malformed JSON/i.test(message)) {
       return c.json({ error: 'The sale, stock, or monetary settings changed. Refresh and review this amendment again.', code: 'write_conflict' }, 409)
@@ -6051,6 +6099,8 @@ function buildSalesSearchWhere(query: Record<string, string>, params: Record<str
     "COALESCE(s.cashier_name, '')", "COALESCE(s.customer_name, '')", "COALESCE(s.customer_phone, '')",
     "COALESCE(s.branch_name, '')", "COALESCE(s.payment_method, '')", "COALESCE(s.notes, '')",
     "COALESCE(c.membership_number, '')",
+    // A sale keeps the customer's name and phone it was made with; the present ones find it through the link.
+    "COALESCE(c.name, '')", "COALESCE(c.phone, '')",
   ])
   // A digit word of an account without the grant reads the customer's name and phone as stored (a customer is found by part of their number)
   // and every other column through the projection's own rule (restrictedColumnSql): a note, cashier or branch that is itself a number
@@ -6058,6 +6108,7 @@ function buildSalesSearchWhere(query: Record<string, string>, params: Record<str
   const flatHaystackWithoutPhones = concatBalanced([
     ...restrictedHaystackParts(['s.receipt_number', 's.legacy_receipt_number', 's.cashier_name', 's.branch_name', 's.payment_method', 's.notes', 'c.membership_number']),
     customerNameLookupSql('s.customer_name'), customerPhoneLookupSql('s.customer_phone'),
+    customerNameLookupSql('c.name'), customerPhoneLookupSql('c.phone'),
   ])
   let usesRestrictedHaystack = false
   const itemHaystack = concatBalanced([
@@ -6104,9 +6155,9 @@ function buildSalesSearchWhere(query: Record<string, string>, params: Record<str
   const combined = groupClauses.length > 1 ? groupClauses.map((c) => `(${c})`).join(joiner) : groupClauses[0]
   const searched = usesRestrictedHaystack ? restrictedSearchScope(combined, flatHaystackWithoutPhones) : combined
   if (probe.kind !== 'full') return searched
-  const whole = fullPhoneColumnClause("COALESCE(s.customer_phone, '')", probe, 'salesPhoneDigits')
-  Object.assign(params, whole.params)
-  return `(${searched} OR ${whole.sql})`
+  const [onSale, present] = ['s.customer_phone', 'c.phone'].map((column) => fullPhoneColumnClause(`COALESCE(${column}, '')`, probe, 'salesPhoneDigits'))
+  Object.assign(params, onSale.params)
+  return `(${searched} OR ${onSale.sql} OR ${present.sql})`
 }
 
 // GET /api/sales -- the real list/history/receipt-lookup endpoint (there is
@@ -6203,6 +6254,8 @@ app.get('/', async (c) => {
       SELECT s.*,
         CASE WHEN COALESCE(c.is_anonymous,0)=1 THEN NULL ELSE c.membership_number END AS customer_membership_number,
         COALESCE(c.is_anonymous,0) AS customer_is_anonymous,
+        CASE WHEN c.id IS NULL OR COALESCE(c.is_anonymous,0)=1 THEN NULL ELSE COALESCE(c.phone,'') END AS customer_present_phone,
+        CASE WHEN c.id IS NULL OR COALESCE(c.is_anonymous,0)=1 THEN NULL ELSE COALESCE(c.address,'') END AS customer_present_address,
         dc.name AS linked_driver_name, dc.phone AS linked_driver_phone,
         CASE WHEN COALESCE(s.sale_status,'completed')='awaiting_payment'
           AND COALESCE((
@@ -6303,10 +6356,11 @@ app.get('/', async (c) => {
           ? 'money_precision_version' : '0 AS money_precision_version'
         // Read recorded operands, never SQLite binary-money SUM. A bounded page
         // must refuse excessive linked history rather than silently omit refunds.
+        // The + keeps the scope out of the index choice: its index is every customer return of the shop.
         const refundRows = await selectInChunks(saleIds, 0, (chunk) => db.prepare(`
       SELECT id,sale_id,total_refund_usd,total_refund_khr,${returnDebtLoweredSql('returns')} AS debt_lowered_usd,${returnVersion}
       FROM returns
-      WHERE sale_id IN (${chunk.map(() => '?').join(',')}) AND COALESCE(status, 'completed') != 'cancelled' AND COALESCE(return_scope, 'customer') = 'customer'
+      WHERE sale_id IN (${chunk.map(() => '?').join(',')}) AND COALESCE(status, 'completed') != 'cancelled' AND +COALESCE(return_scope, 'customer') = 'customer'
       ORDER BY id LIMIT ${REPORT_MONEY_MAX_ROWS+1}
     `).all<Record<string,unknown>>(chunk))
         if(refundRows.length>REPORT_MONEY_MAX_ROWS)throw new ReportMoneyPrecisionError('too_many_rows')
@@ -6337,7 +6391,9 @@ app.get('/', async (c) => {
     ])
 
     return Promise.all(sales.map(async(sale) => {
-      const { linked_driver_name, linked_driver_phone, ...snapshot } = sale
+      const { linked_driver_name, linked_driver_phone, customer_present_address, ...snapshot } = sale
+      const state = saleStoredState(sale)
+      const waits = state.saleStatus === 'awaiting_payment' || (state.deliveryPending && state.saleStatus !== 'cancelled')
       const refund = refundsBySale.get(sale.id)
       const refundUsd = refund?.usd??ReportExactDecimal.zero()
       const refundKhr = refund?.khr??ReportExactDecimal.zero()
@@ -6370,6 +6426,8 @@ app.get('/', async (c) => {
         ...pricingIdentity,
         delivery_contact_name: String(sale.delivery_contact_name ?? '').trim() ? sale.delivery_contact_name : linked_driver_name ?? null,
         delivery_contact_phone: String(sale.delivery_contact_phone ?? '').trim() ? sale.delivery_contact_phone : linked_driver_phone ?? null,
+        // The sale keeps the address it was made with; while it still waits for payment or delivery, the page shows today's beside it.
+        customer_present_address: waits && customer_present_address != null ? contactDisplayAddress(customer_present_address) || '' : null,
         items: itemsForResponse,
         refund_usd: refundUsd.toNumber(4),
         refund_khr: refundKhr.toNumber(4),
@@ -6650,6 +6708,7 @@ app.get('/stats-strip', async (c) => {
           ${hasTimeRange ? `AND ${localTimeRangeClause('created_at')}` : ''}
           AND COALESCE(return_scope, 'customer') = 'customer'
           AND COALESCE(status, 'completed') <> 'cancelled'
+          AND NOT ${returnSaleCancelledSql('returns')}
           ${query.branchId ? 'AND branch_id = @branchId' : ''}`
     // a continuous (hours) window or a long dated one pages on the rowid; a short dated one seeks its date index (STRIP_PLUS_ID_MAX_DAYS)
     const rowidWalk=Boolean(continuousWindow)||!(stripWindowDays(startDate,endDate)<=STRIP_PLUS_ID_MAX_DAYS)

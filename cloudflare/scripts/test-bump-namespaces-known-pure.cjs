@@ -33,6 +33,9 @@ const COMPUTED = {
   namespace: 'lib/cache.ts bumpVersion(env, namespace) wrapper; routes/contacts.ts loops its updateVersions list (members are table names, checked in 4)',
   MAINTENANCE_CACHE_NAMESPACES: 'lib/cache.ts list; every member is KNOWN (checked below)',
   RETURN_WRITE_CACHE_NAMESPACES: 'lib/returnCacheVersions.ts list; every member is KNOWN (checked below)',
+  'productListVersions(moved)': 'lib/removedProducts.ts: products when a removed product came back or went again, else nothing (checked below)',
+  'productListVersions(productNotes)': 'routes/sales.ts, the cancel of one sale: the same',
+  'productListVersions()': 'the same for a stored answer, which cannot say it: products',
   namespaces: 'routes/actionHistory.ts and lib/undoAppliers.ts: lists built from KNOWN literals (test-undo-redo-one-bump-native.cjs)',
   bumpNamespaces: 'routes/batches.ts: list built from KNOWN literals',
   'new Set(mergeVersions)': 'routes/contacts.ts: merge namespaces, literals and config.table',
@@ -117,6 +120,7 @@ check('the lists that name namespaces only name known ones', () => {
   assert.deepEqual(names(maintenance[1]).filter((name) => !KNOWN.includes(name)), [])
   const returnsList = /RETURN_WRITE_CACHE_NAMESPACES = \[([^\]]*)\]/.exec(read('lib/returnCacheVersions.ts'))
   assert.deepEqual(names(returnsList[1]).filter((name) => !KNOWN.includes(name)), [])
+  assert.deepEqual(names(/export const productListVersions = .*/.exec(read('lib/removedProducts.ts'))[0]), ['products'])
 })
 
 check('the contact tables readers key on are the names the section reset and the bulk delete bump', () => {

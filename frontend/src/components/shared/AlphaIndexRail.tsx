@@ -306,7 +306,7 @@ export default function AlphaIndexRail({
     ? 'relative max-h-[calc(60*var(--app-vh))]'
     : edge === 'screen'
       ? 'fixed top-1/2 z-30 -translate-y-1/2 right-[calc(0.5rem+env(safe-area-inset-right))] max-h-[calc(60*var(--app-vh))]'
-      : 'fixed top-1/2 z-30 -translate-y-1/2 right-2 max-h-[calc(70*var(--app-vh))] md:left-[228px] md:right-auto'
+      : 'fixed top-1/2 z-30 -translate-y-1/2 right-2 max-h-[calc(70*var(--app-vh))] md:left-[calc(228px+env(safe-area-inset-left))] md:right-auto'
 
   // The STOREFRONT rail is rendered through a portal, like every other float
   // in the app: it is viewport-`fixed` inside a shell that carries

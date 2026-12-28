@@ -33,7 +33,7 @@ export type LegalPageKey = 'privacy' | 'terms' | 'cookies'
 // (lib/portalAccounts.ts) moves with it and accepts only this version: since
 // 20 Oct 2026 (age-16 wording) every earlier account agrees again through the
 // re-consent prompt (ConsentRenewalPrompt).
-export const PORTAL_LEGAL_LAST_UPDATED_ISO = '2026-11-25'
+export const PORTAL_LEGAL_LAST_UPDATED_ISO = '2026-12-28'
 export const PORTAL_LEGAL_CONSENT_VERSION = 'portal-legal-2026-10-20'
 
 export function formatLegalLastUpdated(iso: string = PORTAL_LEGAL_LAST_UPDATED_ISO): string {
@@ -181,7 +181,7 @@ const EN: Record<string, string> = {
   portal_legal_privacy_basis_h: 'Your consent',
   portal_legal_privacy_basis_b: 'Creating an account is your choice. Before you create one, we ask you to agree to this policy and the Terms & Conditions. To change your mind, ask us to close your account.',
   portal_legal_privacy_retention_h: 'How long we keep it',
-  portal_legal_privacy_retention_b: 'We delete security records after 1 day. You stay signed in for up to 399 days. If you use the site while signed in after the first 200 days, your sign-in starts again with a full 399 days. Signing out ends your sign-in at once. We delete the questions you ask the AI assistant after 30 days. We delete pictures sent for review 90 days after the review. If no one reviews them, we delete them 180 days after you send them. We keep a short record of each picture review. We keep your account until you ask us to close it. Sentry keeps error reports for a period that Sentry sets.',
+  portal_legal_privacy_retention_b: 'We delete security records after 1 day. You stay signed in for up to 399 days. If you use the site while signed in after the first 200 days, your sign-in starts again with a full 399 days. Signing out ends your sign-in at once. We delete the questions you ask the AI assistant after 30 days. We delete pictures sent for review 90 days after the review. If no one reviews them, we delete them 180 days after you send them. We keep a short record of each picture review. We keep your account until you ask us to close it. We also keep your earlier name, phone number or address in our record of changes and on your past purchases. Sentry keeps error reports for a period that Sentry sets.',
   portal_legal_privacy_sharing_h: 'Who else receives your data',
   portal_legal_privacy_sharing_b: 'This site has no advertising trackers, and we use your details only for what this policy describes.',
   portal_legal_privacy_sharing_list: 'Cloudflare hosts the site, its data, images and security records. Error reports go to Sentry, and Cloudinary resizes some product photos. Google receives a request when you open the About page, because the store map loads there. Social media links open those apps, which follow their own policies.',
@@ -290,7 +290,7 @@ const KM: Record<string, string> = {
   portal_legal_policies: 'គោលការណ៍',
   portal_legal_privacy_title: 'គោលការណ៍ឯកជនភាព',
   portal_legal_terms_title: 'លក្ខខណ្ឌប្រើប្រាស់',
-  portal_legal_cookies_title: 'គោលការណ៍ខូឃី',
+  portal_legal_cookies_title: 'គោលការណ៍ Cookie',
   portal_legal_last_updated: 'ធ្វើបច្ចុប្បន្នភាពចុងក្រោយ {date}',
   portal_legal_updated_notice: 'យើងបានធ្វើបច្ចុប្បន្នភាពគោលការណ៍ឯកជនភាព និងលក្ខខណ្ឌប្រើប្រាស់ នៅ {date}។',
   portal_legal_official_notice: 'អត្ថបទជាភាសាអង់គ្លេស និងភាសាខ្មែរជាអត្ថបទផ្លូវការ។ កំណែភាសាចិនសាមញ្ញ ចិនប្រពៃណី បារាំង និងអេស្ប៉ាញ ជាការបកប្រែដោយម៉ាស៊ីនរបស់ Google។ បើការបកប្រែខុសគ្នា អត្ថបទជាភាសាអង់គ្លេស ឬភាសាខ្មែរត្រូវអនុវត្ត។',
@@ -321,7 +321,7 @@ const KM: Record<string, string> = {
   portal_legal_privacy_basis_h: 'ការយល់ព្រមរបស់អ្នក',
   portal_legal_privacy_basis_b: 'ការបង្កើតគណនីជាជម្រើសរបស់អ្នក។ មុនពេលអ្នកបង្កើតគណនី យើងសុំឱ្យអ្នកយល់ព្រមនឹងគោលការណ៍នេះ និងលក្ខខណ្ឌប្រើប្រាស់។ បើអ្នកប្តូរចិត្ត សូមស្នើឱ្យយើងបិទគណនីរបស់អ្នក។',
   portal_legal_privacy_retention_h: 'យើងរក្សាទុករយៈពេលប៉ុន្មាន',
-  portal_legal_privacy_retention_b: 'យើងលុបកំណត់ត្រាសុវត្ថិភាពបន្ទាប់ពី ១ ថ្ងៃ។ អ្នកនៅតែចូលគណនីបានរហូតដល់ ៣៩៩ ថ្ងៃ។ បើអ្នកប្រើគេហទំព័រពេលចូលគណនី បន្ទាប់ពី ២០០ ថ្ងៃដំបូង ការចូលគណនីរបស់អ្នកចាប់ផ្តើមឡើងវិញជាមួយ ៣៩៩ ថ្ងៃពេញ។ ការចាកចេញបញ្ចប់ការចូលគណនីរបស់អ្នកភ្លាមៗ។ យើងលុបសំណួរដែលអ្នកសួរជំនួយការ AI បន្ទាប់ពី ៣០ ថ្ងៃ។ យើងលុបរូបភាពដែលផ្ញើមកពិនិត្យ ៩០ ថ្ងៃបន្ទាប់ពីការពិនិត្យ។ បើគ្មានអ្នកពិនិត្យទេ យើងលុបវា ១៨០ ថ្ងៃបន្ទាប់ពីអ្នកផ្ញើ។ យើងរក្សាកំណត់ត្រាខ្លីនៃការពិនិត្យរូបភាពនីមួយៗ។ យើងរក្សាគណនីរបស់អ្នករហូតដល់អ្នកស្នើឱ្យយើងបិទ។ Sentry រក្សារបាយការណ៍កំហុសក្នុងរយៈពេលដែល Sentry កំណត់។',
+  portal_legal_privacy_retention_b: 'យើងលុបកំណត់ត្រាសុវត្ថិភាពបន្ទាប់ពី ១ ថ្ងៃ។ អ្នកនៅតែចូលគណនីបានរហូតដល់ ៣៩៩ ថ្ងៃ។ បើអ្នកប្រើគេហទំព័រពេលចូលគណនី បន្ទាប់ពី ២០០ ថ្ងៃដំបូង ការចូលគណនីរបស់អ្នកចាប់ផ្តើមឡើងវិញជាមួយ ៣៩៩ ថ្ងៃពេញ។ ការចាកចេញបញ្ចប់ការចូលគណនីរបស់អ្នកភ្លាមៗ។ យើងលុបសំណួរដែលអ្នកសួរជំនួយការ AI បន្ទាប់ពី ៣០ ថ្ងៃ។ យើងលុបរូបភាពដែលផ្ញើមកពិនិត្យ ៩០ ថ្ងៃបន្ទាប់ពីការពិនិត្យ។ បើគ្មានអ្នកពិនិត្យទេ យើងលុបវា ១៨០ ថ្ងៃបន្ទាប់ពីអ្នកផ្ញើ។ យើងរក្សាកំណត់ត្រាខ្លីនៃការពិនិត្យរូបភាពនីមួយៗ។ យើងរក្សាគណនីរបស់អ្នករហូតដល់អ្នកស្នើឱ្យយើងបិទ។ យើងក៏រក្សាឈ្មោះ លេខទូរស័ព្ទ ឬអាសយដ្ឋានចាស់របស់អ្នកនៅក្នុងកំណត់ត្រានៃការផ្លាស់ប្តូររបស់យើង និងនៅលើការទិញមុនៗរបស់អ្នក។ Sentry រក្សារបាយការណ៍កំហុសក្នុងរយៈពេលដែល Sentry កំណត់។',
   portal_legal_privacy_sharing_h: 'អ្នកផ្សេងទៀតដែលទទួលទិន្នន័យរបស់អ្នក',
   portal_legal_privacy_sharing_b: 'គេហទំព័រនេះគ្មានឧបករណ៍តាមដានសម្រាប់ការផ្សាយពាណិជ្ជកម្មទេ ហើយយើងប្រើព័ត៌មានរបស់អ្នកសម្រាប់តែអ្វីដែលគោលការណ៍នេះពណ៌នាប៉ុណ្ណោះ។',
   portal_legal_privacy_sharing_list: 'Cloudflare បង្ហោះគេហទំព័រ ទិន្នន័យ រូបភាព និងកំណត់ត្រាសុវត្ថិភាព។ របាយការណ៍កំហុសផ្ញើទៅ Sentry ហើយ Cloudinary កែទំហំរូបភាពផលិតផលខ្លះ។ Google ទទួលសំណើ នៅពេលអ្នកបើកទំព័រអំពីយើង ព្រោះផែនទីហាងផ្ទុកនៅទីនោះ។ តំណបណ្តាញសង្គមបើកកម្មវិធីទាំងនោះ ដែលអនុវត្តគោលការណ៍ផ្ទាល់ខ្លួន។',
@@ -333,7 +333,7 @@ const KM: Record<string, string> = {
   portal_legal_privacy_ai_named: 'សំណួរដែលអ្នកសួរជំនួយការ AI ត្រូវផ្ញើទៅ {providers} ហើយដំណើរការក្រៅប្រទេសកម្ពុជា។ យើងលុបច្បាប់ចម្លងរបស់យើងផ្ទាល់បន្ទាប់ពី ៣០ ថ្ងៃ។',
   portal_legal_ai_provider_terms: 'លក្ខខណ្ឌរបស់ {provider}',
   portal_legal_privacy_security_h: 'យើងការពារវាយ៉ាងណា',
-  portal_legal_privacy_security_b: 'យើងមិនរក្សាទុកពាក្យសម្ងាត់ផ្ទាល់របស់អ្នកទេ គឺរក្សាតែកូដមួយទិសដែលបង្កើតពីវា ដែលមិនអាចបំប្លែងត្រឡប់ជាពាក្យសម្ងាត់វិញបានឡើយ។ ពាក្យសម្ងាត់របស់អ្នកត្រូវមានយ៉ាងតិច ១០ តួអក្សរ។ ខូឃីចូលគណនីមិនអាចអានដោយស្គ្រីប នៅតែលើគេហទំព័រនេះ និងផ្ញើតាម HTTPS។ បន្ទាប់ពីការសាកល្បងខុសច្រើនដង អ្នកត្រូវរង់ចាំយូរជាងមុន មុនពេលសាកល្បងចូលគណនីម្តងទៀត។ សូមប្រើពាក្យសម្ងាត់ដែលអ្នកមិនប្រើនៅកន្លែងផ្សេង។',
+  portal_legal_privacy_security_b: 'យើងមិនរក្សាទុកពាក្យសម្ងាត់ផ្ទាល់របស់អ្នកទេ គឺរក្សាតែកូដមួយទិសដែលបង្កើតពីវា ដែលមិនអាចបំប្លែងត្រឡប់ជាពាក្យសម្ងាត់វិញបានឡើយ។ ពាក្យសម្ងាត់របស់អ្នកត្រូវមានយ៉ាងតិច ១០ តួអក្សរ។ Cookie ចូលគណនីមិនអាចអានដោយស្គ្រីប នៅតែលើគេហទំព័រនេះ និងផ្ញើតាម HTTPS។ បន្ទាប់ពីការសាកល្បងខុសច្រើនដង អ្នកត្រូវរង់ចាំយូរជាងមុន មុនពេលសាកល្បងចូលគណនីម្តងទៀត។ សូមប្រើពាក្យសម្ងាត់ដែលអ្នកមិនប្រើនៅកន្លែងផ្សេង។',
   portal_legal_privacy_scam_h: 'ប្រយ័ត្នការបោកប្រាស់',
   portal_legal_privacy_scam_b: 'យើងមិនដែលប្រមូលព័ត៌មានទូទាត់ប្រាក់តាមគេហទំព័រនេះទេ ហើយនឹងមិនសុំវាឡើយ។ សូមកុំផ្តល់ព័ត៌មានគណនីធនាគារ លេខកាត ឬពាក្យសម្ងាត់របស់អ្នក ទៅនរណាម្នាក់ដែលសុំ ទោះបីគេអះអាងថាមកពីហាងយើងក៏ដោយ។ អ្នកណាដែលសុំព័ត៌មានទាំងនោះ គឺជាអ្នកបោកប្រាស់។ សូមកុំឆ្លើយតប ហើយប្រាប់យើងតាមព័ត៌មានអាជីវកម្មខាងលើ។',
   portal_legal_privacy_rights_h: 'សិទ្ធិរបស់អ្នក',
@@ -365,27 +365,27 @@ const KM: Record<string, string> = {
   portal_legal_terms_law_b: 'លក្ខខណ្ឌទាំងនេះស្ថិតក្រោមច្បាប់នៃព្រះរាជាណាចក្រកម្ពុជា ហើយតុលាការកម្ពុជាមានយុត្តាធិការ។ សូមទាក់ទងយើងជាមុនសិន បើមានបញ្ហា។',
 
   portal_legal_cookies_what_h: 'អ្វីដែលគេហទំព័រនេះរក្សាទុក',
-  portal_legal_cookies_what_b: 'ខូឃីជាឯកសារតូចមួយដែលគេហទំព័ររក្សាទុកក្នុងកម្មវិធីរុករករបស់អ្នក។ ការផ្ទុកមូលដ្ឋានដំណើរការស្រដៀងគ្នា។ គេហទំព័រនេះរក្សាទុកតែអ្វីដែលវាត្រូវការដើម្បីដំណើរការ។ គ្មានខូឃីផ្សាយពាណិជ្ជកម្ម ឬវិភាគទេ។',
+  portal_legal_cookies_what_b: 'Cookie ជាឯកសារតូចមួយដែលគេហទំព័ររក្សាទុកក្នុងកម្មវិធីរុករករបស់អ្នក។ ការផ្ទុកមូលដ្ឋានដំណើរការស្រដៀងគ្នា។ គេហទំព័រនេះរក្សាទុកតែអ្វីដែលវាត្រូវការដើម្បីដំណើរការ។ គ្មាន Cookie ផ្សាយពាណិជ្ជកម្ម ឬវិភាគទេ។',
   portal_legal_cookies_consent_h: 'ការផ្ទុកចាំបាច់ និងការផ្ទុកភាគីទីបី',
-  portal_legal_cookies_consent_b: 'ផែនទីហាងនៅទំព័រអំពីយើងមកពី Google Maps។ វាផ្ទុកពេលអ្នកបើកទំព័រអំពីយើង ហើយ Google កំណត់ខូឃីផ្ទាល់ខ្លួនរបស់ខ្លួននៅពេលនោះ។ ក្រៅពីផែនទី ការផ្ទុកភាគីទីបីត្រូវបានបង្កើតតែបន្ទាប់ពីអ្នកបើកមុខងារដែលប្រើវាប៉ុណ្ណោះ។',
+  portal_legal_cookies_consent_b: 'ផែនទីហាងនៅទំព័រអំពីយើងមកពី Google Maps។ វាផ្ទុកពេលអ្នកបើកទំព័រអំពីយើង ហើយ Google កំណត់ Cookie ផ្ទាល់ខ្លួនរបស់ខ្លួននៅពេលនោះ។ ក្រៅពីផែនទី ការផ្ទុកភាគីទីបីត្រូវបានបង្កើតតែបន្ទាប់ពីអ្នកបើកមុខងារដែលប្រើវាប៉ុណ្ណោះ។',
   portal_legal_cookies_table_h: 'បញ្ជីពេញលេញនៃអ្វីដែលគេហទំព័រនេះរក្សាទុក',
   portal_legal_cookies_table_b: 'តារាងនេះរាយការផ្ទុកក្នុងកម្មវិធីរុករក ដែលកូដទំព័រហាងនេះគ្រប់គ្រង។ សេវាភាគីទីបីបន្ថែមការផ្ទុកផ្ទាល់ខ្លួនរបស់ខ្លួន។ សូមមើល «សេវាភាគីទីបី»។',
   portal_legal_cookies_third_h: 'សេវាភាគីទីបី',
-  portal_legal_cookies_third_b: 'ការបើកទំព័រអំពីយើងផ្ទុក Google Maps ដែលជាសេវារបស់ Google ហើយកំណត់ខូឃីផ្ទាល់ខ្លួនរបស់ខ្លួន។ ការជ្រើសរើសភាសាចិនសាមញ្ញ ចិនប្រពៃណី បារាំង ឬអេស្ប៉ាញ ផ្ទុក Google Translate។ គេហទំព័រនេះ និងស្គ្រីបបកប្រែរបស់ Google កំណត់ខូឃី googtrans ដើម្បីចងចាំជម្រើសនោះ។ គេហទំព័រនេះលុបខូឃីនោះ ពេលអ្នកត្រឡប់ទៅភាសាខ្មែរ ឬអង់គ្លេស ឬពេលការបកប្រែត្រូវបានផ្អាក។ ការបើកតំណ Facebook, Instagram, Telegram, WhatsApp ឬ Messenger នាំអ្នកទៅកម្មវិធីនោះ ក្រោមគោលការណ៍ផ្ទាល់របស់វា។ ជំនួយការផ្ញើសំណួររបស់អ្នកទៅអ្នកផ្តល់សេវា AI ភាគីទីបី។ ក្រៅពីផែនទី គ្មានសេវាទាំងនេះដំណើរការមុនអ្នកជ្រើសរើសវាទេ។',
+  portal_legal_cookies_third_b: 'ការបើកទំព័រអំពីយើងផ្ទុក Google Maps ដែលជាសេវារបស់ Google ហើយកំណត់ Cookie ផ្ទាល់ខ្លួនរបស់ខ្លួន។ ការជ្រើសរើសភាសាចិនសាមញ្ញ ចិនប្រពៃណី បារាំង ឬអេស្ប៉ាញ ផ្ទុក Google Translate។ គេហទំព័រនេះ និងស្គ្រីបបកប្រែរបស់ Google កំណត់ Cookie googtrans ដើម្បីចងចាំជម្រើសនោះ។ គេហទំព័រនេះលុប Cookie នោះ ពេលអ្នកត្រឡប់ទៅភាសាខ្មែរ ឬអង់គ្លេស ឬពេលការបកប្រែត្រូវបានផ្អាក។ ការបើកតំណ Facebook, Instagram, Telegram, WhatsApp ឬ Messenger នាំអ្នកទៅកម្មវិធីនោះ ក្រោមគោលការណ៍ផ្ទាល់របស់វា។ ជំនួយការផ្ញើសំណួររបស់អ្នកទៅអ្នកផ្តល់សេវា AI ភាគីទីបី។ ក្រៅពីផែនទី គ្មានសេវាទាំងនេះដំណើរការមុនអ្នកជ្រើសរើសវាទេ។',
   portal_legal_cookies_clear_h: 'របៀបលុបវា',
-  portal_legal_cookies_clear_b: 'ចាកចេញពីគណនីដើម្បីបញ្ចប់ខូឃីវគ្គ។ ដើម្បីលុបអ្វីៗផ្សេងទៀតដែលគេហទំព័រនេះរក្សាទុក សូមសម្អាតទិន្នន័យគេហទំព័រនេះក្នុងការកំណត់កម្មវិធីរុករក។ វាលុបបញ្ជី បញ្ជីចង់បាន ភាសា និងរូបរាងរបស់អ្នកលើឧបករណ៍នេះ។',
+  portal_legal_cookies_clear_b: 'ចាកចេញពីគណនីដើម្បីបញ្ចប់ Cookie វគ្គ។ ដើម្បីលុបអ្វីៗផ្សេងទៀតដែលគេហទំព័រនេះរក្សាទុក សូមសម្អាតទិន្នន័យគេហទំព័រនេះក្នុងការកំណត់កម្មវិធីរុករក។ វាលុបបញ្ជី បញ្ជីចង់បាន ភាសា និងរូបរាងរបស់អ្នកលើឧបករណ៍នេះ។',
 
   portal_legal_col_name: 'ឈ្មោះការផ្ទុក',
   portal_legal_col_kind: 'ប្រភេទការផ្ទុក',
   portal_legal_col_purpose: 'គោលបំណង',
   portal_legal_col_lifetime: 'រយៈពេលដែលវាត្រូវបានរក្សាទុក',
-  portal_legal_kind_cookie: 'ខូឃី',
+  portal_legal_kind_cookie: 'Cookie',
   portal_legal_kind_local: 'ការផ្ទុកមូលដ្ឋាន',
   portal_legal_kind_both: 'ការផ្ទុកមូលដ្ឋាននិងវគ្គ',
   portal_legal_kind_cache: 'ឃ្លាំងសម្ងាត់ Cache Storage',
   portal_legal_kind_session: 'ការផ្ទុកវគ្គ',
   portal_legal_store_session_p: 'រក្សាឱ្យអ្នកនៅក្នុងគណនី។ កំណត់តែពេលអ្នកចូល មិនអាចអានដោយស្គ្រីប និងកំណត់តែលើគេហទំព័រនេះ។',
-  portal_legal_store_session_l: 'រហូតដល់ ៣៩៩ ថ្ងៃ។ បើអ្នកប្រើគណនីក្រោយ ២០០ ថ្ងៃដំបូង ខូឃីនេះត្រូវបន្តរយៈពេល ៣៩៩ ថ្ងៃ គិតពីថ្ងៃនោះ។ ការចាកចេញលុបខូឃីនេះ មិនមែនលុបគណនីរបស់អ្នកទេ។',
+  portal_legal_store_session_l: 'រហូតដល់ ៣៩៩ ថ្ងៃ។ បើអ្នកប្រើគណនីក្រោយ ២០០ ថ្ងៃដំបូង Cookie នេះត្រូវបន្តរយៈពេល ៣៩៩ ថ្ងៃ គិតពីថ្ងៃនោះ។ ការចាកចេញលុប Cookie នេះ មិនមែនលុបគណនីរបស់អ្នកទេ។',
   portal_legal_store_bucket_p: 'បញ្ជីផលិតផលរបស់អ្នក ដើម្បីកុំបាត់ពេលផ្ទុកទំព័រឡើងវិញ។',
   portal_legal_store_wishlist_p: 'ផលិតផលដែលអ្នករក្សាទុក។',
   portal_legal_store_translate_p: 'ភាសាដែលអ្នកជ្រើសសម្រាប់គេហទំព័រនេះ។',
@@ -414,7 +414,7 @@ const KM: Record<string, string> = {
   portal_legal_renew_required: 'សូមធីកប្រអប់ដើម្បីបន្ត។',
 
   portal_legal_editor_block: 'ព័ត៌មានច្បាប់និងអាជីវកម្ម',
-  portal_legal_editor_hint: 'បង្ហាញក្នុងជើងទំព័រហាង និងបំពេញក្នុងទំព័រឯកជនភាព លក្ខខណ្ឌ និងខូឃី។ ទុកទទេដើម្បីលាក់បន្ទាត់នោះ។',
+  portal_legal_editor_hint: 'បង្ហាញក្នុងជើងទំព័រហាង និងបំពេញក្នុងទំព័រឯកជនភាព លក្ខខណ្ឌ និង Cookie។ ទុកទទេដើម្បីលាក់បន្ទាត់នោះ។',
   portal_legal_editor_legal_name: 'ឈ្មោះអាជីវកម្មចុះបញ្ជី',
   portal_legal_editor_legal_name_hint: 'ឈ្មោះដែលអាជីវកម្មចុះបញ្ជី បើខុសពីឈ្មោះបង្ហាញ។',
   portal_legal_editor_registration: 'លេខចុះបញ្ជីអាជីវកម្ម',

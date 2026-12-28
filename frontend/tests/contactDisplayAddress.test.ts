@@ -167,13 +167,10 @@ assert.match(
   'the customer merge route must delegate the current contact rows to the atomic planner',
 )
 assert.match(contactMerge, /const finalKeeper = \{ \.\.\.keeper, \.\.\.backfill \}/, 'the merge planner must compute the post-backfill keeper')
-assert.match(
-  contactMerge,
-  /keeperAddress: contactDisplayAddress\(finalKeeper\.address\) \|\| null/,
-  'the customer merge plan must repoint the post-backfill display address',
-)
-// Rename/edit cascade.
-assert.match(contactsRoutes, /const customerAddress = contactDisplayAddress\(/, 'the customer edit cascade must write the display address')
+// A sale keeps the address it was made with (owner, 27 Dec 2026): neither a merge nor an edit of the customer writes one to a sale.
+for (const [name, source] of [['merge', contactMerge], ['edit', contactsRoutes]]) {
+  assert.doesNotMatch(source, /UPDATE sales SET[^`]*customer_address/, `a customer ${name} must leave the address of a sale alone`)
+}
 // Bulk "set customer on N sales".
 assert.match(bulkUpdate, /address: contactDisplayAddress\(/, 'the bulk customer update must snapshot the display address')
 // POS checkout.
@@ -190,7 +187,7 @@ assert.match(
 const returnsRoutes = worker('src/routes/returns.ts')
 assert.match(
   returnsRoutes,
-  /replacementCustomerAddress = candidateIsAnonymous \? null : contactDisplayAddress\(saleMeta\?\.customer_address\) \|\| null[\s\S]*?customer_address: replacementCustomerAddress/,
+  /replacementCustomerAddress = candidateIsAnonymous \? null : contactDisplayAddress\(candidateCustomer \? candidateCustomer\.address : saleMeta\?\.customer_address\) \|\| null[\s\S]*?customer_address: replacementCustomerAddress/,
   'the replacement sale must carry the display address for a real customer and no address for the reserved anonymous identity',
 )
 // The sales importer is a writer too: a CSV exported by a build older than
@@ -203,7 +200,7 @@ assert.match(
   'the sales importer must normalize ordinary addresses while keeping anonymous imports unlinked',
 )
 
-for (const [label, source] of [['routes/sales.ts', salesRoutes], ['routes/contacts.ts', contactsRoutes], ['lib/contactMerge.ts', contactMerge], ['lib/saleBulkUpdate.ts', bulkUpdate], ['routes/returns.ts', returnsRoutes], ['lib/importEngine.ts', importEngine]] as const) {
+for (const [label, source] of [['routes/sales.ts', salesRoutes],['lib/saleBulkUpdate.ts', bulkUpdate], ['routes/returns.ts', returnsRoutes], ['lib/importEngine.ts', importEngine]] as const) {
   assert.match(source, /contactDisplayAddress/, `${label} must import the kernel`)
 }
 

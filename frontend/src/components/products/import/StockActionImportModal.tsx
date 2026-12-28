@@ -213,7 +213,7 @@ export default function StockActionImportModal({ onClose, onDone, t, notify, top
   if (reviewJob && !canViewCosts) return <Modal title={tr('stock_import_title', 'Import Stock Actions')} onClose={onClose} unsavedChanges="read-only"><p role="status">{tr('product_cost_import_view_required', 'Reviewing financial import data needs View product costs.')}</p></Modal>
 
   return (
-    <Modal title={tr('stock_import_title', 'Import Stock Actions', 'នាំចូលសកម្មភាពស្តុក')} onClose={onClose} draggable unsavedChanges={{ dirty: Boolean(csvText) }}>
+    <Modal title={tr('stock_import_title', 'Import Stock Actions', 'នាំចូលសកម្មភាពស្តុក')} onClose={onClose} draggable closeDisabled={busy} unsavedChanges={{ dirty: Boolean(csvText) }}>
       {reviewJob ? (
         <ServerImportReviewScreen
           jobId={reviewJob.id}
@@ -251,7 +251,7 @@ export default function StockActionImportModal({ onClose, onDone, t, notify, top
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {([
                 ['direct', tr('stock_import_mode_direct', 'Direct — the number IS the change', 'ផ្ទាល់ — លេខគឺជាការផ្លាស់ប្តូរ'), tr('stock_import_mode_direct_help', 'shop/warehouse/store are how much to add or sell; the action column says which.', 'shop/warehouse/store គឺជាចំនួនត្រូវបន្ថែម ឬលក់។')],
-                ['reconcile', tr('stock_import_mode_reconcile', 'Reconcile — the number is the total count', 'ផ្ទៀងផ្ទាត់ — លេខគឺជាចំនួនសរុប'), tr('stock_import_mode_reconcile_help', 'shop/warehouse/store are the counted total on that date; the system computes the delta.', 'shop/warehouse/store គឺជាចំនួនសរុបនៅថ្ងៃនោះ។')],
+                ['reconcile', tr('stock_import_mode_reconcile', 'Reconcile — the number is the total count', 'ផ្ទៀងផ្ទាត់ — លេខគឺជាចំនួនសរុប'), tr('stock_import_mode_reconcile_help', 'shop/warehouse/store are the counted total on that date. A lower count corrects the stock. It is a sale only when the action column says sale.', 'shop/warehouse/store គឺជាចំនួនសរុបនៅថ្ងៃនោះ។')],
               ] as const).map(([value, label, help]) => (
                 <ProductImportOptionCard
                   key={value}
@@ -339,7 +339,6 @@ export default function StockActionImportModal({ onClose, onDone, t, notify, top
           {!canEditCosts ? <p role="status" className="text-xs text-amber-700 dark:text-amber-300">{tr('product_cost_import_required', 'This import format needs View and Edit product costs.')}</p> : null}
 
           <div className="flex gap-2">
-            <button type="button" className="btn-secondary flex-1" onClick={onClose} disabled={busy}>{tr('cancel', 'Cancel', 'បោះបង់')}</button>
             <button type="button" className="btn-primary inline-flex flex-1 items-center justify-center gap-1.5" disabled={!canEditCosts || busy || !csvText.trim() || rowCount === 0} onClick={handleImport}>
               <UploadIcon className="h-4 w-4" />
               {busy ? tr('stock_import_starting', 'Starting…', 'កំពុងចាប់ផ្តើម…') : tr('stock_import_start', 'Import', 'នាំចូល')}

@@ -616,6 +616,11 @@ check('request shape: products/search splits into default, filter, text, barcode
     [{ ...POS, rankIds: ids(1500) }, 'rank_le1500'],
     [{ ...POS, rankIds: ids(1501) }, 'rank_gt1500'],
     [{ ...POS, query: 'cream', rankIds: ids(40) }, 'rank_lt300'],
+    [{ ...POS, query: 'cream', searchFallback: 'empty' }, 'text_empty'],
+    [{ ...POS, query: 'cream', searchFallback: 'unready' }, 'text_unready'],
+    [{ ...POS, query: 'cream', searchFallback: 'constructor' }, 'text'],
+    [{ ...POS, query: '8851234567890', searchFallback: 'empty' }, 'barcode'],
+    [{ ...POS, searchFallback: 'empty' }, 'default'],
     [{}, 'default'],
   ]
   for (const [query, expected] of cases) assert.equal(metrics.productsSearchShape(query), expected, JSON.stringify(query).slice(0, 120))

@@ -1,5 +1,5 @@
 import type { RequestMetrics } from '../lib/requestMetrics'
-import { productStockGuardError } from '../lib/productStockGuard'
+import { productStockGuardAnswer, productStockGuardError } from '../lib/productStockGuard'
 import type { UndoApplierEffects } from '../lib/undoAppliers'
 import { stockTransactionRefusal } from '../lib/stockTransaction'
 import { Hono, type Context } from 'hono'
@@ -151,6 +151,11 @@ function isServerManagedPayload(value: unknown): boolean {
 function canRecordHistory(user: SessionUser, body: Record<string, unknown>): boolean {
   if (hasAcquisitionCostInput({ undo_payload: historyPayloadObject(body.undo_payload), redo_payload: historyPayloadObject(body.redo_payload) }, user)) return false
   if ([body.undo_payload, body.redo_payload].some(isServerManagedPayload)) return false
+  // The server records its own actions, in the same batch as the action. A page records only the one kind it performs itself: a branch edit.
+  if ([body.undo_payload, body.redo_payload].some((value) => {
+    const applier = resolveUndoApplier(historyPayloadObject(value) as Record<string, unknown>)
+    return applier !== null && applier.name !== 'branch.update'
+  })) return false
   if (isAdminControlUser(user)) return true
   if (!canUseNamedAppliers(user, [body.undo_payload, body.redo_payload])) return false
   const permission = permissionForActionHistory({ entity: body.entity, scope: body.scope })
@@ -638,7 +643,7 @@ async function completeServerHistoryTransition(c: Context<{ Bindings: Env; Varia
         const transactionRefusal = stockTransactionRefusal(error)
         if (transactionRefusal) return c.json({ success: false, ...transactionRefusal }, 503)
         const stockGuard = productStockGuardError(error)
-        if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
+        if (stockGuard) return c.json(productStockGuardAnswer(stockGuard), 409)
         // The operator's sentence, or fixed text with the detail in the log: last_error is read back by the history list.
         const authored = authoredFailureMessage(error)
         if (authored === null) console.error(`[action-history] ${direction} failed (action ${existing.id})`, error)
@@ -697,7 +702,7 @@ async function completeServerHistoryTransition(c: Context<{ Bindings: Env; Varia
           .catch((error) => console.error('[telegram] return status notification failed', error)))
       }
       const row = await db.prepare('SELECT * FROM action_history WHERE id = @id').get<ActionHistoryRow>({ id: existing.id })
-      return c.json(visibleHistoryReplayResponse({
+      return c.json({ ...visibleHistoryReplayResponse({
         success: true,
         applied: true,
         item: row ? await mapRow(row, user, c.env) : null,
@@ -705,7 +710,7 @@ async function completeServerHistoryTransition(c: Context<{ Bindings: Env; Varia
         ...(applier.name === PRODUCT_MERGE_GROUP_ACTION_KIND || genderReplay || legacyConvertReplay || mergeCostReplay
           ? (outcome || { complete: true, continuation_required: false, processed_children: 0, pending_children: 0, generation: Number(body.expected_generation || 0) })
           : {}),
-      }, user))
+      }, user), ...effects.products })
     }
 
     const transitionDetails = { actionHistoryId: existing.id, scope: existing.scope, label: existing.label, status: nextStatus, serverApplied: applied, appliedBy: applier?.name || null }

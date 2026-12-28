@@ -13,7 +13,7 @@ const { Miniflare, Log, LogLevel } = require('miniflare')
 const { unstable_splitSqlQuery: split } = require('wrangler')
 const root = path.resolve(__dirname, '..')
 
-const COVERED = ['stock_mutation_receipts', 'imported_sale_stock_skip_0235', 'imported_sale_stock_skip_guard_0235', 'sale_status_normalization_ledger']
+const COVERED = ['import_stock_action_guards', 'stock_mutation_receipts', 'imported_sale_stock_skip_0235', 'imported_sale_stock_skip_guard_0235', 'sale_status_normalization_ledger']
 const HISTORY = ['inventory_check_sessions', 'inventory_check_items', 'inventory_check_events', 'branch_cutovers']
 const CUTOVER_ID = '00000000-0000-4000-8000-000000000001'
 const HEX = 'a'.repeat(64)
@@ -34,6 +34,9 @@ const HISTORY_SEED = [
   cutoverStep('completed', `, terminal_json='{"version":1,"operationId":"${CUTOVER_ID}","kind":"completed"}'`),
 ]
 const SEED = [
+  // The marks of written import rows (lib/importRowsWritten.ts) belong to no import, and one import may be gone.
+  `INSERT INTO import_stock_action_guards(job_id,action_key,guard_key,guard_value)
+     VALUES('written_rows','11:1:add:5:2026-10-01','2026-10-01T03:00:00|7|gone|2',1),('written_rows_undated','11:1:set:2.5:','2026-10-01T03:00:00||gone|3',1)`,
   `INSERT INTO stock_mutation_receipts(id,actor_id,request_id,kind,request_json,written,response_status,response_json,created_at,completed_at)
      VALUES(41,7,'req-ខ្មែរ-1','adjust','{"lines":[{"p":1,"d":2.5}]}',1,200,'{"ok":true}','2026-10-01 01:02:03','2026-10-01 01:02:04'),
            (57,7,'req-2','receive','{"lines":[]}',0,NULL,NULL,'2026-10-02 00:00:00',NULL)`,
@@ -92,7 +95,7 @@ async function main() {
     assert.ok(!('password_reset_requests' in doc.tables), 'password_reset_requests is not a backup table')
     assert.ok(!text.includes('secret-device-must-not-leave'), 'reset-request data never reaches the backup bytes')
     assert.equal(doc.tables.branch_cutovers.rows[0].phase, 'completed')
-    console.log('PASS backup carries the four ledgers, the four history tables and none of password_reset_requests')
+    console.log('PASS backup carries the four ledgers, the marks of imported rows, the four history tables and none of password_reset_requests')
 
     for (const t of COVERED) await db.prepare(`DELETE FROM ${t}`).run()
     await db.prepare("INSERT INTO stock_mutation_receipts(actor_id,request_id,kind,request_json) VALUES(9,'live-only','adjust','{}')").run()

@@ -187,7 +187,7 @@ async function races() {
   await withFixture({}, async f => {
     let afterCompetitor = null
     const revision = f.sql.prepare('SELECT revision FROM sale_write_revisions WHERE sale_id=901').get().revision
-    f.afterRead(text => /SELECT id,product_id,applied_price_usd,applied_price_khr FROM sale_items WHERE sale_id=/.test(text), () => {
+    f.afterRead(text => /applied_price_usd,applied_price_khr FROM sale_items WHERE sale_id=/.test(text), () => {
       f.sql.exec('UPDATE sale_items SET applied_price_usd=7,applied_price_khr=28000 WHERE id=901')
       assert.ok(f.sql.prepare('SELECT revision FROM sale_write_revisions WHERE sale_id=901').get().revision > revision)
       afterCompetitor = f.snapshot()

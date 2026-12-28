@@ -381,7 +381,7 @@ const schemaProbeReal = loadReal('lib/schemaProbe.ts')
     // The drawer arithmetic the report prints is the SAME module the close
     // route reconciles with (lib/shiftReconciliation.ts), bound to the same
     // handle -- a stub here would let the message and the close disagree.
-    './shiftReconciliation': loadReal('lib/shiftReconciliation.ts', {
+    './shiftReconciliation': loadReal('lib/shiftReconciliation.ts', { './saleStatusResolution': require('./harness/sale_status_resolution.cjs'),
       './db': { getDb: () => settingsOnly },
       './nativeSaleChange': nativeSaleChange,
       './salesAnalytics': closeAnalytics,

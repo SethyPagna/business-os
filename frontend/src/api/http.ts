@@ -22,6 +22,7 @@ import {
   getSyncToken,
 } from './httpState.ts'
 import { recordServerSignals } from './serverSignals.ts'
+import { announceProductNotes } from './productNotes.ts'
 import { invalidationsForChannelFamily, invalidationsForWritePath } from './writeInvalidation.ts'
 import { noteOwnWriteForBell } from './bellFreshness.ts'
 import { epochEchoCount } from './dataEpoch.ts'
@@ -613,6 +614,8 @@ function createApiError(status: number, parsed: LooseRecord | null, text: string
   // A Library delete refused as still in use (409 forceable) names what uses
   // the file, so the dialog can switch to its locked / unlock-anyway form.
   error.usage = parsed?.usage || null
+  // A product edit refused because somebody else changed these fields (PUT /api/products/:id), so the form can show both values.
+  error.changed = Array.isArray(parsed?.changed) ? parsed.changed : null
   error.forceable = parsed?.forceable === true
   error.operationId = parsed?.operationId || null
   // A refusal that names products (an Inventory count whose stock moved since it was counted, an approval line that cannot be applied) keeps the list and, for an approval, the reason of each line.
@@ -1285,7 +1288,7 @@ async function apiFetchOnce(method: unknown, path: string, body?: unknown, timeo
     // Any API answer proves D1 is serving again.
     if (_d1LimitActive && path.startsWith('/api/')) setD1DailyLimit(false)
     const result = await res.json()
-    if (isMutation) invalidateAfterMutation(path)
+    if (isMutation) { invalidateAfterMutation(path); announceProductNotes(result) }
     if (establishesActor) {
       cookieUser = result?.user && typeof result.user === 'object' ? result.user : undefined
       ownerReconciliation = !!cookieUser

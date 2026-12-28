@@ -1,7 +1,7 @@
 import { assertSaleRecordBatchBounds } from './saleRecordEvents'
 import { subtractDecimalSum } from './moneyPrecision'
 import { canonicalCustomerReturnExpectedQuote, type CustomerReturnExpectedQuoteV1 } from './customerReturnEntitlement'
-import { canonicalExchangeExpected, canonicalExchangePayment, ReturnExchangeError, type ExchangeLineIntent } from './returnExchangeIntent'
+import { canonicalExchangeExpected, canonicalExchangePayment, refundPaymentsKey, ReturnExchangeError, type ExchangeLineIntent } from './returnExchangeIntent'
 import type { SaleReturnState } from './saleStatusResolution'
 
 // A riel refund is part of the request; a dollar refund (the default) leaves
@@ -244,12 +244,16 @@ function canonicalReturnCreateIntentV1(body: Record<string, unknown>): Record<st
     // The exchange keys exist only when there are replacement lines: a plain v1 return keeps the exact digest bytes it always had.
     ...(replacements.length ? exchangeIntentKeys(body) : {}),
     ...refundCurrencyKey(body),
+    ...refundPaymentsKey(body),
   }
 }
 
 function exchangeIntentKeys(body: Record<string, unknown>): Record<string, unknown> {
   if (Object.keys(refundCurrencyKey(body)).length) {
     throw new ReturnExchangeError('return_exchange_refund_currency', 'An exchange is refunded in dollars; the difference is handed back as change.')
+  }
+  if (body.refund_payments !== undefined) {
+    throw new ReturnExchangeError('return_refund_parts_exchange', 'An exchange names no refund methods; the difference is handed back as change.')
   }
   return { expected_exchange: canonicalExchangeExpected(body.expected_exchange), exchange_payment: canonicalExchangePayment(body.exchange_payment) }
 }
@@ -287,6 +291,7 @@ export function canonicalReturnCreateIntent(body: Record<string, unknown>): Reco
     replacement_items: replacements.map(canonicalReplacementItem),
     replacement_payment_method: boundedText(body.replacement_payment_method, 120) || 'Cash',
     ...refundCurrencyKey(body),
+    ...refundPaymentsKey(body),
   }
 }
 

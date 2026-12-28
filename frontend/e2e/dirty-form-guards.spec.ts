@@ -394,7 +394,6 @@ const FORMS: ModalForm[] = [
     root: byId('product-name'),
     field: (root) => root.locator('#product-name').first(),
     escapeField: (root) => root.locator('#product-barcode'),
-    cancel: true,
     known: { back: K.zUnder('products/forms/ProductForm.tsx:1553') },
   },
   {
@@ -498,7 +497,6 @@ const FORMS: ModalForm[] = [
     root: (page) => page.locator('div.fixed.inset-0[class*="z-[1050]"]').filter({ has: page.locator('input[maxlength="120"]') }),
     field: (root) => root.locator('input[maxlength="120"]').first(),
     closeRoute: 'backdrop',
-    cancel: true,
     known: {
       escape: 'Escape does nothing: the overlay is hand-rolled and never calls useDialogKeyboard (promotions/PromotionsPage.tsx:786)',
       back: K.noRegistry('promotions/PromotionsPage.tsx:222'),
