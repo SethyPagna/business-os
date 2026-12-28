@@ -154,6 +154,8 @@ try {
     assert.ok(surface.text().includes('Set supplier to Kim Heng? Lines: 1'))
     await surface.click(buttons(surface, pack.save).at(-1)!)
     assert.deepEqual(log.sent, [[5, [12]]])
+    assert.deepEqual(checked(surface), [false, true], 'the line that was taken out stays out after the save')
+    assert.ok(disabled(save(surface)), 'the next supplier is picked anew')
   })
 
   for (const [outcome, said] of [['taken', 'supplier_already_set'], ['gone', 'supplier_line_gone'], ['lost', null]] as const) {

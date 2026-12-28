@@ -35,6 +35,7 @@ interface ContactTabProps {
   notify: NotifyFn
   active?: boolean
   initialSearch?: string
+  onLinkTaken?: () => void
   actionHost?: HTMLElement | null
 }
 
@@ -229,17 +230,17 @@ export default function Contacts() {
       <div className="page-scroll min-h-0 flex-1 p-3 sm:p-6">
         {tab === 'customers' ? (
           <Suspense fallback={<ContactTabFallback t={t} label={t('customers') || 'customers'} />}>
-            <CustomersTab t={t} notify={notify} active={isActive} initialSearch={resolveSearch.customers} actionHost={actionHost} />
+            <CustomersTab t={t} notify={notify} active={isActive} initialSearch={resolveSearch.customers} onLinkTaken={() => setResolveSearch({})} actionHost={actionHost} />
           </Suspense>
         ) : null}
         {tab === 'suppliers' && canSeeSuppliers ? (
           <Suspense fallback={<ContactTabFallback t={t} label={t('suppliers') || 'suppliers'} />}>
-            <SuppliersTab t={t} notify={notify} active={isActive} initialSearch={resolveSearch.suppliers} actionHost={actionHost} />
+            <SuppliersTab t={t} notify={notify} active={isActive} initialSearch={resolveSearch.suppliers} onLinkTaken={() => setResolveSearch({})} actionHost={actionHost} />
           </Suspense>
         ) : null}
         {tab === 'delivery' ? (
           <Suspense fallback={<ContactTabFallback t={t} label={t('pos_delivery') || 'delivery'} />}>
-            <DeliveryTab t={t} notify={notify} active={isActive} initialSearch={resolveSearch.delivery} actionHost={actionHost} />
+            <DeliveryTab t={t} notify={notify} active={isActive} initialSearch={resolveSearch.delivery} onLinkTaken={() => setResolveSearch({})} actionHost={actionHost} />
           </Suspense>
         ) : null}
         {tab === 'duplicates' ? (

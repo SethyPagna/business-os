@@ -65,7 +65,8 @@ export function useLotSupplier({ t, notify, onRead, askToConfirm }: { t: Transla
       const result = await attributeSupplierLots(supplierId, batchIds) as { updated?: number; already?: boolean } | null
       const set = result?.already ? batchIds.length : result?.updated ?? batchIds.length
       notify(tr('set_supplier_done', 'Supplier set to {name}. Lines: {n}').replace('{n}', String(set)).replace('{name}', () => supplierName), 'success')
-      reset()
+      // What was taken out stays out: the next supplier must not get those lines unseen.
+      setChoice(NOT_PICKED)
     } catch (error) {
       const code = (error as { code?: string }).code
       notify(code === 'supplier_already_set' ? tr('supplier_already_set', 'Some already have a supplier. Nothing was saved.')

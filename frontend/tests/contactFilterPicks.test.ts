@@ -4,6 +4,8 @@
 // Run: node tests/contactFilterPicks.test.ts
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { act } from 'react'
+import { queueEntitySearch } from '../src/components/shared/entityLinkFocus.ts'
 import { createHarness, type MemoryNode, type MountedSurface } from './mountedComponentHarness.ts'
 
 const pack = JSON.parse(readFileSync(new URL('../src/lang/en.json', import.meta.url), 'utf8')) as Record<string, string>
@@ -76,6 +78,32 @@ try {
       assert.deepEqual(chosen(surface, 'gender'), ['gender-all'])
     })
   }
+
+  await check('a link to a customer shows that customer whatever was filtered before, and the same link works a second time', async () => {
+    const asked: Query[] = []
+    // The window of the test hands no events on: the page's own listener is called instead.
+    const listeners = new Set<() => void>()
+    const target = window as unknown as Record<'addEventListener' | 'removeEventListener', (type: string, listener: () => void) => void>
+    const { addEventListener, removeEventListener } = target
+    target.addEventListener = (type, listener) => { if (type === 'bos:entity-focus') listeners.add(listener) }
+    target.removeEventListener = (type, listener) => { if (type === 'bos:entity-focus') listeners.delete(listener) }
+    try {
+    const surface = await mount('components/contacts/Contacts.tsx', undefined, {}, {
+      'api/contactReadTransport.ts': { getCustomers: async (query: Query) => { asked.push(query); return { items: people(['Dara', 'Sokha']), total: 2, page: 1, pageSize: 20, availableYears: ['2026'] } } },
+    })
+    await surface.waitFor(() => asked.length > 0, 'the customers')
+    const arrive = async () => { queueEntitySearch('contacts', 'Dara', 'hub:contacts:customers'); await act(async () => { for (const listener of [...listeners]) listener() }); await surface.waitFor(() => asked.at(-1)!.q === 'Dara' || asked.at(-1)!.search === 'Dara', 'the search of the link') }
+    const box = () => surface.find((n) => n.tagName === 'INPUT' && (n as unknown as { value: string }).value === 'Dara', 'the search box')
+    await pick(surface, 'gender', 'gender-female')
+    assert.equal(asked.at(-1)!.gender, 'female')
+    await arrive()
+    assert.equal(asked.at(-1)!.gender, undefined, 'the old filter does not hide the customer')
+    await surface.type(box(), '')
+    await surface.waitFor(() => !asked.at(-1)!.q && !asked.at(-1)!.search, 'the whole list')
+    await arrive()
+    assert.equal(Boolean(box()), true)
+    } finally { Object.assign(target, { addEventListener, removeEventListener }) }
+  })
 
   await check('DeliveryTab: the gender filter is the server\'s; the rows it sends are all drawn and the count is its total', async () => {
     const asked: Query[] = []

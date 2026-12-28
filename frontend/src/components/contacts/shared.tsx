@@ -167,6 +167,19 @@ export function useContactSelection<T extends ContactRow>(rows: T[] = []): Conta
   }
 }
 
+/**
+ * The search a link brings is taken once: the same link pressed again brings it again, and a tab opened later by hand starts without it.
+ * `show` drops the filters too, or the record could be hidden by one.
+ */
+export function useLinkedSearch(search: string | undefined, onTaken: (() => void) | undefined, show: (search: string) => void): void {
+  useEffect(() => {
+    if (!search) return
+    show(search)
+    onTaken?.()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search])
+}
+
 export function countActiveFlags(flags: readonly unknown[] = []): number {
   let count = 0
   for (const flag of flags) {

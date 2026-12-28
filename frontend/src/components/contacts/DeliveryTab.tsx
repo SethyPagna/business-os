@@ -31,7 +31,7 @@ import AppSelect from '../shared/AppSelect.tsx'
 import FilterMenu from '../shared/FilterMenu'
 import SearchInput from '../shared/SearchInput'
 import ActionHistoryBar from '../shared/ActionHistoryBar'
-import { ThreeDotMenu, DetailModal, ContactTable, buildSelectedSnapshots, countActiveFlags, useContactSelection } from './shared'
+import { ThreeDotMenu, DetailModal, ContactTable, buildSelectedSnapshots, countActiveFlags, useContactSelection, useLinkedSearch } from './shared'
 import { DEFAULT_PAGE_SIZE } from '../shared/PaginationControls'
 import { useContactDuplicateFlag } from './useContactDuplicateFlag'
 import DuplicateFlagBanner from './DuplicateFlagBanner'
@@ -112,6 +112,7 @@ interface DeliveryTabProps {
   active?: boolean
   // See CustomersTab.tsx's identical prop for why this exists.
   initialSearch?: string
+  onLinkTaken?: () => void
   /** The place in the page's tab row for Manage and Add, when it has one. */
   actionHost?: HTMLElement | null
 }
@@ -517,7 +518,7 @@ function DeliveryForm({ contact, onSave, onUseExisting, onClose, t }: DeliveryFo
 }
 
 // ?€?€ DeliveryTab ?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€
-function DeliveryTab({ t, notify, active = true, initialSearch, actionHost }: DeliveryTabProps) {
+function DeliveryTab({ t, notify, active = true, initialSearch, onLinkTaken, actionHost }: DeliveryTabProps) {
   const [pagerHost, setPagerHost] = useState<HTMLDivElement | null>(null)
   const { can, user, getPermissionTier, fmtUSD, fmtKHR, language } = useApp()
   // routes/contacts.ts 403s DELETE and POST /bulk-delete-jobs outright for
@@ -580,12 +581,8 @@ function DeliveryTab({ t, notify, active = true, initialSearch, actionHost }: De
   }
   const [contacts, setContacts] = useState<DeliveryContact[]>([])
   const [search,   setSearch]   = useState('')
-  const appliedInitialSearchRef = useRef<string | undefined>(undefined)
-  useEffect(() => {
-    if (!initialSearch || initialSearch === appliedInitialSearchRef.current) return
-    appliedInitialSearchRef.current = initialSearch
-    setSearch(initialSearch)
-  }, [initialSearch])
+  const showOnly = (name: string) => { setSearch(name); setYearFilter('all'); setMonthFilter('all'); setGenderPicks([]) }
+  useLinkedSearch(initialSearch, onLinkTaken, showOnly)
   const [modal,    setModal]    = useState<DeliveryModal>(null)
   useEffect(() => {
     if (!canViewFinancialHistory) setModal((current) => current === 'report' ? 'detail' : current)

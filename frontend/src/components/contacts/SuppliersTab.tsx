@@ -36,7 +36,7 @@ import SearchInput from '../shared/SearchInput'
 import ActionHistoryBar from '../shared/ActionHistoryBar'
 import ContactToolbar, { contactPageActions } from './ContactToolbar.tsx'
 import type { PortalMenuItem } from '../shared/PortalMenu'
-import { ThreeDotMenu, DetailModal, ContactTable, buildSelectedSnapshots, countActiveFlags, useContactSelection } from './shared'
+import { ThreeDotMenu, DetailModal, ContactTable, buildSelectedSnapshots, countActiveFlags, useContactSelection, useLinkedSearch } from './shared'
 import { DEFAULT_PAGE_SIZE } from '../shared/PaginationControls'
 import { useContactDuplicateFlag } from './useContactDuplicateFlag'
 import DuplicateFlagBanner from './DuplicateFlagBanner'
@@ -126,6 +126,7 @@ interface SuppliersTabProps {
   active?: boolean
   // See CustomersTab.tsx's identical prop for why this exists.
   initialSearch?: string
+  onLinkTaken?: () => void
   /** The place in the page's tab row for Manage and Add, when it has one. */
   actionHost?: HTMLElement | null
 }
@@ -521,7 +522,7 @@ function SupplierForm({ supplier, onSave, onUseExisting, onClose, t }: SupplierF
   )
 }
 
-function SuppliersTab({ t, notify, active = true, initialSearch, actionHost }: SuppliersTabProps) {
+function SuppliersTab({ t, notify, active = true, initialSearch, onLinkTaken, actionHost }: SuppliersTabProps) {
   const [pagerHost, setPagerHost] = useState<HTMLDivElement | null>(null)
   const { can, user, getPermissionTier, fmtUSD, fmtKHR, language, navigateTo } = useApp()
   // routes/contacts.ts 403s DELETE and POST /bulk-delete-jobs outright for
@@ -585,13 +586,8 @@ function SuppliersTab({ t, notify, active = true, initialSearch, actionHost }: S
   const { askToConfirm, confirmDialog } = useConfirmDialog(t)
   const [suppliers, setSuppliers] = useState<SupplierRow[]>([])
   const [search, setSearch] = useState('')
-  const appliedInitialSearchRef = useRef<string | undefined>(undefined)
-  useEffect(() => {
-    if (!initialSearch || initialSearch === appliedInitialSearchRef.current) return
-    appliedInitialSearchRef.current = initialSearch
-    setSearch(initialSearch)
-    setSection('directory')
-  }, [initialSearch])
+  const showOnly = (name: string) => { setSection('directory'); setSearch(name); setYearFilter('all'); setMonthFilter('all'); setGenderPicks([]) }
+  useLinkedSearch(initialSearch, onLinkTaken, showOnly)
   const [modal, setModal] = useState<ContactModal>(null)
   const [section, setSection] = useState<SupplierSection>('directory')
   const [selected, setSelected] = useState<SupplierRow | null>(null)
@@ -1291,7 +1287,7 @@ function SuppliersTab({ t, notify, active = true, initialSearch, actionHost }: S
     <div className="flex flex-col gap-3">
       {section !== 'directory' ? (
         <Suspense fallback={<>{sectionTabs}<div className="py-6 text-center text-sm text-gray-400">{tr('loading', 'Loading...', 'កំពុងផ្ទុក...')}</div></>}>
-          <SupplierInvoicesSection t={t} view={section} leading={sectionTabs} onSupplier={(name) => { setSection('directory'); setSearch(name); setYearFilter('all'); setMonthFilter('all'); setGenderPicks([]) }} />
+          <SupplierInvoicesSection t={t} view={section} leading={sectionTabs} onSupplier={showOnly} />
         </Suspense>
       ) : (
       <>

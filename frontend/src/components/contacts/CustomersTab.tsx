@@ -26,7 +26,7 @@ import SearchInput from '../shared/SearchInput'
 import { loadSortSpec, saveSortSpec, type SortField, type SortSpec } from '../../utils/listSort'
 import ActionHistoryBar from '../shared/ActionHistoryBar'
 import RenameCascadeModal, { type RenameCascadeChoice, type RenameCascadeRequest } from '../shared/RenameCascadeModal.tsx'
-import { ThreeDotMenu, DetailModal, ContactTable, buildSelectedSnapshots, countActiveFlags, useContactSelection } from './shared'
+import { ThreeDotMenu, DetailModal, ContactTable, buildSelectedSnapshots, countActiveFlags, useContactSelection, useLinkedSearch } from './shared'
 import { withLoaderTimeout } from '../../utils/loaders.ts'
 import { beginTrackedRequest, invalidateTrackedRequest, isTrackedRequestCurrent } from '../../utils/loaders.ts'
 import { beginSingleAction, finishSingleAction } from '../../utils/actionGuards.ts'
@@ -130,6 +130,7 @@ interface CustomersTabProps {
   // below), so typing something else afterwards isn't repeatedly
   // stomped on.
   initialSearch?: string
+  onLinkTaken?: () => void
 }
 
 interface CustomerRow extends Record<string, unknown> {
@@ -319,7 +320,7 @@ const CUSTOMER_MUTATION_TIMEOUT_MS = 12000
 // matching the Suppliers tab's Directory / Invoices chips.
 type CustomerSection = 'directory' | 'invoices'
 
-function CustomersTab({ t, notify, active = true, initialSearch, actionHost }: CustomersTabProps) {
+function CustomersTab({ t, notify, active = true, initialSearch, onLinkTaken, actionHost }: CustomersTabProps) {
   const [pagerHost, setPagerHost] = useState<HTMLDivElement | null>(null)
   const { can, user, getPermissionTier, fmtUSD, fmtKHR, language, settings, navigateTo } = useApp()
   // Off: the membership id stays, balances are not shown (the Worker answers zeros without reading the ledgers).
@@ -378,13 +379,8 @@ function CustomersTab({ t, notify, active = true, initialSearch, actionHost }: C
   const [section, setSection] = useState<CustomerSection>('directory')
   const [customers, setCustomers] = useState<CustomerRow[]>([])
   const [search, setSearch] = useState('')
-  const appliedInitialSearchRef = useRef<string | undefined>(undefined)
-  useEffect(() => {
-    if (!initialSearch || initialSearch === appliedInitialSearchRef.current) return
-    appliedInitialSearchRef.current = initialSearch
-    setSearch(initialSearch)
-    setSection('directory')
-  }, [initialSearch])
+  const showOnly = (name: string) => { setSection('directory'); setSearch(name); setYearFilter('all'); setMonthFilter('all'); setGenderPicks([]) }
+  useLinkedSearch(initialSearch, onLinkTaken, showOnly)
   const [modal, setModal] = useState<ContactModal>(null)
   useEffect(() => {
     if (canViewFinancialHistory) return
@@ -1173,7 +1169,7 @@ function CustomersTab({ t, notify, active = true, initialSearch, actionHost }: C
     <div className="flex flex-col gap-3">
       {showInvoices ? (
         <Suspense fallback={<>{sectionTabs}<div className="py-6 text-center text-sm text-gray-400">{tr(t, 'loading', 'Loading...')}</div></>}>
-          <ArInvoicesSection t={t} leading={sectionTabs} onCustomer={(name) => { setSection('directory'); setSearch(name); setYearFilter('all'); setMonthFilter('all'); setGenderPicks([]) }} />
+          <ArInvoicesSection t={t} leading={sectionTabs} onCustomer={showOnly} />
         </Suspense>
       ) : (
       <>
