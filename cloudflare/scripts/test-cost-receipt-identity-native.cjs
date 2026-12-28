@@ -55,7 +55,8 @@ async function main() {
   assert.equal(productCost(f), 4)
   assert.equal(f.sql.prepare('SELECT purchase_price_usd c FROM products WHERE id=1').get().c,4)
   assert.equal(lotRows(f)[1].id, second.items[0].batchId)
-  const third = await api.commitStockSession(f.env, user, request('receipt-three-again', 3))
+  // Another session is another delivery (owner, 27 Dec 2026): it reaches an earlier received date by picking it.
+  const third = await api.commitStockSession(f.env, user, request('receipt-three-again', 3, { batch_id: first.items[0].batchId }))
   assert.equal(third.items[0].batchId, first.items[0].batchId)
   assert.equal(productCost(f), 3.6667, '(2 x 3 + 1 x 5) / 3 -- the distinct mean would say 4')
   const zero = await api.commitStockSession(f.env, user, request('receipt-zero-free', 0))
@@ -79,7 +80,7 @@ async function main() {
   assert.ok(afterOverride.items[0].batchId > Math.max(...oldLots.map(row => row.id)))
   assert.equal(productCost(f), 8.6, 'the override re-prices the 4 units it covered: (4 x 10 + 1 x 3) / 5')
   assert.deepEqual(lotRows(f).slice(0,oldLots.length), oldLots)
-  const sameAfter = await api.commitStockSession(f.env, user, request('receipt-after-repeat', 3))
+  const sameAfter = await api.commitStockSession(f.env, user, request('receipt-after-repeat', 3, { batch_id: afterOverride.items[0].batchId }))
   assert.equal(sameAfter.items[0].batchId, afterOverride.items[0].batchId)
   assert.equal(productCost(f), 7.6667, '(4 x 10 + 2 x 3) / 6: the reused lot carries one more unit')
   console.log('PASS override baseline forces fresh same-day lot; subsequent same-price receipt reuses only post-override lot')
@@ -95,7 +96,7 @@ async function main() {
 
   const distinct = fixture()
   for (const [index, cost] of [3, 5, 7, 3].entries()) {
-    await api.commitStockSession(distinct.env, user, request(`distinct-mean-${index}`, cost))
+    await api.commitStockSession(distinct.env, user, request(`distinct-mean-${index}`, cost, index === 3 ? { batch_id: lotRows(distinct)[0].id } : {}))
   }
   assert.equal(productCost(distinct), 4.5, '(2 x 3 + 5 + 7) / 4 from the lots, never the previous mean')
   assert.equal((await costs.getCatalogCostBreakdown(getDb(distinct.env), 1)).result_usd, 4.5)
@@ -174,7 +175,7 @@ async function main() {
     assert.equal(productCost(dateFixture),4)
     assert.equal(snapshots(dateFixture),originalDateHistory)
   }
-  const movedReceipt = request('moved-date-same-price',3,{received_date:'2026-09-08'})
+  const movedReceipt = request('moved-date-same-price',3,{received_date:'2026-09-08',batch_id:originalDateLots[0].id})
   const movedResult = await api.commitStockSession(dateFixture.env,user,movedReceipt)
   assert.equal(movedResult.items[0].batchId,originalDateLots[0].id,'corrected display date still resolves same-priced lot by date and price')
   console.log('PASS both same-date priced lots accept unchanged/changed date PATCH without changing durable keys or history')
@@ -226,7 +227,7 @@ async function nativeD1() {
     assert.equal(await readCost(),3)
     await api.replayStockSession(env,user,'redo',b.actionHistoryId,1,JSON.parse(row.undo_payload))
     assert.equal(await readCost(),4)
-    assert.equal((await api.commitStockSession(env,user,request('native-cost-repeat',3))).items[0].batchId,a.items[0].batchId)
+    assert.equal((await api.commitStockSession(env,user,request('native-cost-repeat',3,{batch_id:a.items[0].batchId}))).items[0].batchId,a.items[0].batchId)
     assert.equal(await readCost(),3.6667,'(2 x 3 + 1 x 5) / 3')
     await manualCost(getDb(env), {cost_price_usd:4,cost_price_khr:0}, {cost_price_usd:10})
     const c = await api.commitStockSession(env,user,request('native-override-new',2))
