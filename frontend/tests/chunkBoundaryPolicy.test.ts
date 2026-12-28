@@ -89,6 +89,12 @@ const boundaries: Array<[string, string]> = [
   ['components/shared/notificationAlerts.ts', 'notification-center'],
   ['components/shared/notificationCopy.ts', 'notification-center'],
   ['components/shared/toastChannel.ts', 'app-shared'],
+  // The reason and note of a stock change, and the window that manages the reasons, use app-shared: whatever app-shared needs as well must not join them.
+  ['components/inventory/StockKindNote.tsx', 'stock-kind-note'],
+  ['components/shared/StockReasonsManagerModal.tsx', 'stock-reasons-manager'],
+  ['utils/imeComposition.ts', 'shared-ui'],
+  ['utils/scannerWedge.ts', 'shared-ui'],
+  ['utils/pendingReviewTargets.ts', 'app-shared'],
   ['components/navigation/Sidebar.tsx', 'Sidebar'],
   ['utils/useDebouncedValue.ts', 'shared-ui'],
   ['utils/visibilityPolling.ts', 'admin-shared-utils'],

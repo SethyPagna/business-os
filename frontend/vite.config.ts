@@ -1078,6 +1078,10 @@ function manualChunks(id: string): string | undefined {
     // Kind and Note, asked by the stock window and by the short confirms of several staff pages: out of app-shared for the same reason.
     if (normalized.endsWith('/src/components/inventory/StockKindNote.tsx') || normalized.endsWith('/src/components/inventory/useStockKindNoteDialog.tsx')
       || normalized.endsWith('/src/utils/stockKindNote.ts')) return 'stock-kind-note'
+    // Without a place of their own these three join stock-kind-note or the window below, and app-shared, which needs them too, closes a cycle.
+    // The first two are leaves that the storefront's phone field uses as well, and app-shared loads that chunk: so shared-ui, which loads neither.
+    if (normalized.endsWith('/src/utils/imeComposition.ts') || normalized.endsWith('/src/utils/scannerWedge.ts')) return 'shared-ui'
+    if (normalized.endsWith('/src/utils/pendingReviewTargets.ts')) return 'app-shared'
     // Manage reasons, loaded on open: it uses stock-kind-note, which uses app-shared, so in the catch-all below it would close a cycle.
     if (normalized.endsWith('/src/components/shared/StockReasonsManagerModal.tsx')) return 'stock-reasons-manager'
     if (
