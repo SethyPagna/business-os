@@ -49,6 +49,7 @@ WITH looked AS (
       SELECT 1 FROM loss_reverts chain WHERE chain.depth % 2 = 1
         AND NOT EXISTS (SELECT 1 FROM inventory_movements next_revert WHERE next_revert.reference_id = 'revert:' || CAST(chain.id AS TEXT) AND next_revert.id > chain.id)
     ) AND (movement_type NOT IN ('write_off', 'delete') OR reference_id IS NULL
+      OR CAST(s.reference_id AS TEXT) NOT GLOB '*[^0-9]*'
       OR NOT EXISTS (SELECT 1 FROM inventory_movements rv2 WHERE rv2.reference_id = 'revert:' || s.reference_id)) AS in_figures
   FROM said s
 )

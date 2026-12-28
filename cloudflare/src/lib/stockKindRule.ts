@@ -1,6 +1,6 @@
 import { canEditAcquisitionCosts } from './acquisitionCostAccess'
 import { getActionTier, type PermissionUser } from './permissions'
-import { REMOVAL_KINDS, type RemovalKind } from './removalLosses'
+import { LOSS_KINDS, REMOVAL_KINDS, type LossKind, type RemovalKind } from './removalLosses'
 import { STOCK_REASON_MAX_LENGTH, stockReasonTooLong } from './stockReason'
 
 /**
@@ -41,6 +41,13 @@ const eitherOf = (words: string[], or: string): string =>
 
 const refuse = (status: 400 | 403, code: string, error: string): StockCorrectionRefusal => ({ ok: false, status, body: { error, code } })
 
+/** The Operation a person chose, or the refusal that names the choices. */
+export function chosenKind(value: unknown, offers: readonly RemovalKind[] = REMOVAL_KINDS): RemovalKind | StockCorrectionRefusal {
+  return offers.find((offered) => offered === value)
+    ?? refuse(400, 'stock_kind_required', `Choose ${eitherOf(offers.map((offered) => KIND_WORDS[offered].en), 'or')}. If this page has no such choice, reload it. `
+      + `ជ្រើសរើស ${eitherOf(offers.map((offered) => KIND_WORDS[offered].km), 'ឬ')}។ បើទំព័រនេះគ្មានជម្រើសនេះទេ សូមបើកទំព័រឡើងវិញ។`)
+}
+
 /** Invisible characters (Khmer typing leaves zero-width spaces) are not a note. */
 const isBlank = (text: string): boolean => text.replace(/[\s\u200B-\u200D\u2060\uFEFF]/g, '') === ''
 
@@ -57,21 +64,27 @@ export function checkStockCorrection(user: PermissionUser, correction: StockCorr
 
   let removalKind: RemovalKind | null = correction.movesBetweenDates ? 'count' : null
   if (lowers) {
-    const offers = correction.offers ?? REMOVAL_KINDS
-    const kind = correction.fixedKind === undefined ? offers.find((offered) => offered === correction.removal_kind) : correction.fixedKind
-    if (kind === undefined) {
-      return refuse(400, 'stock_kind_required', `Choose ${eitherOf(offers.map((offered) => KIND_WORDS[offered].en), 'or')}. If this page has no such choice, reload it. `
-        + `ជ្រើសរើស ${eitherOf(offers.map((offered) => KIND_WORDS[offered].km), 'ឬ')}។ បើទំព័រនេះគ្មានជម្រើសនេះទេ សូមបើកទំព័រឡើងវិញ។`)
-    }
+    const kind = correction.fixedKind === undefined ? chosenKind(correction.removal_kind, correction.offers) : correction.fixedKind
+    if (kind && typeof kind === 'object') return kind
     removalKind = kind
   }
-  if (isBlank(note)) return refuse(400, 'stock_note_required', 'Write a note. សរសេរកំណត់ចំណាំ។')
+  if (isBlank(note)) return refuse(400, 'stock_note_required', 'Write a note. If this page has no place for it, reload it. សរសេរកំណត់ចំណាំ។ បើទំព័រនេះគ្មានកន្លែងសរសេរទេ សូមបើកទំព័រឡើងវិញ។')
   if (stockReasonTooLong(note)) return refuse(400, 'reason_too_long', `Reason is too long (max ${STOCK_REASON_MAX_LENGTH} characters)`)
   if (raises) {
-    if (correction.receivedDate !== 'existing' && correction.receivedDate !== 'new') return refuse(400, 'stock_date_required', 'Choose the received date. ជ្រើសរើសថ្ងៃចូល។')
+    if (correction.receivedDate !== 'existing' && correction.receivedDate !== 'new') {
+      return refuse(400, 'stock_date_required', 'Choose the received date. If this page has no such choice, reload it. ជ្រើសរើសថ្ងៃចូល។ បើទំព័រនេះគ្មានជម្រើសនេះទេ សូមបើកទំព័រឡើងវិញ។')
+    }
     if (correction.receivedDate === 'new' && !mayAddReceivedDate(user)) {
       return refuse(403, 'stock_new_date_not_allowed', 'Only a person who may add stock with cost can add a new received date. មានតែអ្នកដែលអាចបញ្ចូលស្តុកជាមួយថ្លៃដើមប៉ុណ្ណោះ ទើបអាចបន្ថែមថ្ងៃចូលថ្មីបាន។')
     }
   }
   return { ok: true, removalKind, note }
+}
+
+/** Stock a merge writes off is a loss the person names: Broken or Lost, and a Note. `held` is what the merged product still holds; nothing held asks nothing. */
+export function checkMergeWriteOff(user: PermissionUser, held: number, body: { removal_kind?: unknown; reason?: unknown }):
+  { refusal: StockCorrectionRefusal; removal?: undefined } | { refusal?: undefined; removal?: { kind: LossKind; note: string } } {
+  const rule = checkStockCorrection(user, { before: held, after: 0, offers: LOSS_KINDS, removal_kind: body.removal_kind, reason: body.reason })
+  if (!rule.ok) return { refusal: rule }
+  return rule.removalKind ? { removal: { kind: rule.removalKind as LossKind, note: rule.note } } : {}
 }

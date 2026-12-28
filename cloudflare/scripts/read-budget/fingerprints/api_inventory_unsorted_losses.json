@@ -1,0 +1,78 @@
+{
+ "inventory-unsorted-losses": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "ac47191dc14c",
+   "SELECT m.id AS id, m.created_at AS created_at, m.quantity AS quantity, m.unit_cost_usd AS unit_cost_usd, m.tot"
+  ]
+ ],
+ "w-unsorted-losses-40-rows": [
+  [
+   "6fc52fae201c",
+   "WITH org AS ( SELECT id FROM organizations WHERE (public_id = ?1 OR slug = ?2) AND name = ?3 AND is_active = 1"
+  ],
+  [
+   "f575f147f46b",
+   "SELECT value AS flag, CASE WHEN json_valid(value) THEN CASE WHEN json_extract(value, '$.status') = 'verified' "
+  ],
+  [
+   "ed5837fc77e4",
+   "SELECT value FROM system_flags WHERE key = ?"
+  ],
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "ac47191dc14c",
+   "SELECT m.id AS id, m.created_at AS created_at, m.quantity AS quantity, m.unit_cost_usd AS unit_cost_usd, m.tot"
+  ],
+  [
+   "b45db7d003a6",
+   "B| INSERT INTO system_flags (key,value,updated_at) VALUES ('stock_transaction_permit', CASE WHEN (SELECT value"
+  ],
+  [
+   "34a768b17b94",
+   "B| INSERT INTO stock_session_guards(guard_value) SELECT 0 WHERE COALESCE((NOT EXISTS(SELECT 1 FROM inventory_m"
+  ],
+  [
+   "2403ecc17f28",
+   "B| UPDATE inventory_movements SET removal_kind=?1 WHERE id IN (SELECT value FROM json_each(?2))"
+  ],
+  [
+   "52b34ff9babd",
+   "B| INSERT INTO undo_snapshots(kind,status,payload_json,created_by_id,created_by_name) VALUES(?1,'applied',?2,?"
+  ],
+  [
+   "dd59d08f365c",
+   "B| INSERT INTO action_history(scope,entity,entity_id,label,reversible,status,undo_payload,redo_payload,created"
+  ],
+  [
+   "869753ce097d",
+   "B| UPDATE undo_snapshots SET payload_json=json_set(payload_json,'$.history_id',last_insert_rowid()) WHERE id=("
+  ],
+  [
+   "2cf03cf82637",
+   "B| INSERT INTO audit_logs (user_id, user_name, action, entity, entity_id, details, table_name, record_id, old_"
+  ],
+  [
+   "c1308231e30a",
+   "B| DELETE FROM system_flags WHERE key='stock_transaction_permit' AND value='legacy-separate-pool-v1'"
+  ],
+  [
+   "196dff2b8679",
+   "SELECT h.id AS id, s.payload_json AS payload FROM action_history h JOIN undo_snapshots s ON s.id=json_extract("
+  ],
+  [
+   "a49c8702fc68",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?)"
+  ],
+  [
+   "14f7288fdd70",
+   "INSERT INTO quota_usage (resource, window_key, used, updated_at) VALUES (?1, ?2, ?3, CURRENT_TIMESTAMP) ON CON"
+  ]
+ ]
+}

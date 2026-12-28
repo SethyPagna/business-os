@@ -57,7 +57,7 @@ for (const file of files) {
 // POS has the same stronger same-batch contract for its sole mutation and is
 // likewise checked by an exact route-specific contract below.
 for (const { file, src } of withMutations) {
-  if (file === 'shifts.ts' || file === 'pos.ts' || file === 'promotions.ts' || file === 'productCost.ts' || file === 'inventoryChecks.ts' || file === 'runtime.ts' || file === 'stockClear.ts') continue
+  if (file === 'shifts.ts' || file === 'pos.ts' || file === 'promotions.ts' || file === 'productCost.ts' || file === 'inventoryChecks.ts' || file === 'runtime.ts' || file === 'stockClear.ts' || file === 'lossSorting.ts') continue
   // The expense routes commit every audit row INSIDE the mutation's own batch (a stronger contract than audit()); checked below.
   if (file === 'fees.ts' || file === 'feesCatalog.ts') continue
   ok(src.includes('audit('), `${file} registers mutations and calls audit(`)
@@ -74,6 +74,14 @@ assert.deepEqual([...stockClearRoute.matchAll(/\bapp\.(post|patch|put|delete)\('
 const stockClearLib = fs.readFileSync(path.join(routesDir, '../lib/stockClear.ts'), 'utf8')
 ok(stockClearRoute.includes('await clearStock(') && (stockClearLib.match(/^ +buildAuditStatement\(actor\.userId, actor\.userName, /gm) || []).length === 2
   && /await executeStockMutationBatch\(/.test(stockClearLib) && /await executeStockTransaction\(db, statements, 'retry'\)/.test(stockClearLib), 'stockClear.ts writes its audit row in the same batch as the stock, on the removal and on Undo and Redo')
+
+// lossSorting.ts: the sorting of old losses, its Undo and its Redo each write their audit row in the same batch as the group (lib/lossSorting.ts).
+const lossRoute = fs.readFileSync(path.join(routesDir, 'lossSorting.ts'), 'utf8')
+assert.deepEqual([...lossRoute.matchAll(/\bapp\.(post|patch|put|delete)\('([^']+)'/g)].map(match => [match[1], match[2]]), [['post', '/']])
+const lossLib = fs.readFileSync(path.join(routesDir, '../lib/lossSorting.ts'), 'utf8')
+const lossBatches = lossLib.split('await executeStockTransaction(db, [').slice(1).map((rest) => rest.split(/\n +\], '(?:once|retry)'\)/)[0])
+ok(lossRoute.includes('await sortLosses(') && lossBatches.length === 2 && lossBatches.every((batch) => batch.includes('setKind(params),') && batch.includes('auditLine(user, '))
+  && lossLib.includes('=> buildAuditStatement('), 'lossSorting.ts writes its audit row in the same batch as the group, on the sorting and on Undo and Redo')
 
 // runtime.ts: its one mutation, PUT /read-switches (a kill-switch flip), writes its audit row in the same D1 batch as the swap and
 // the batch aborts unless the swap happened (lib/readSwitches.ts buildFlipStatements), so it is checked as a contract rather than as an

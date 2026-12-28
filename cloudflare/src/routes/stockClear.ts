@@ -23,10 +23,6 @@ app.post('/', async (c) => {
   }
   const body = await c.req.json<Record<string, unknown>>().catch(() => ({})) as Record<string, unknown>
   if (stockMutationRequestIdMissing(body)) return c.json(STOCK_MUTATION_REQUEST_ID_REQUIRED, 400)
-  // One Operation and one Note for all the products of the request; it only ever lowers stock.
-  const rule = checkStockCorrection(user, { before: 1, after: 0, removal_kind: body.removal_kind, reason: body.reason })
-  if (!rule.ok) return c.json(rule.body, rule.status)
-  const reason = rule.note
   const listed = Array.isArray(body.products) ? body.products as Array<Record<string, unknown>> : []
   const products: StockClearProduct[] = listed.map(entry => ({ productId: Number(entry?.productId), shown: typeof entry?.shown === 'number' ? entry.shown : Number.NaN }))
   if (!products.length || products.some(entry => !Number.isSafeInteger(entry.productId) || entry.productId <= 0 || !Number.isFinite(entry.shown))
@@ -46,6 +42,10 @@ app.post('/', async (c) => {
     stored,
     (value, status) => c.json(value as never, status as never),
     async (_markWritten, atomicMark) => {
+      // One Operation and one Note for all the products of the request; it only ever lowers stock. Asked after the receipt: a request that was saved gets its saved answer again.
+      const rule = checkStockCorrection(user, { before: 1, after: 0, removal_kind: body.removal_kind, reason: body.reason })
+      if (!rule.ok) return c.json(rule.body, rule.status)
+      const reason = rule.note
       try {
         const { answer, names } = await clearStock(c.env, user, products, reason, rule.removalKind, atomicMark)
         if (answer.changed) {

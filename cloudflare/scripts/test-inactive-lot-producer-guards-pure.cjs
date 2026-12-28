@@ -229,7 +229,7 @@ async function main() {
     routeFixture = setup()
     seedLot(routeFixture, { active: 1, quantity: 4 })
 
-    const zeroed = await request('PATCH', '/100/branches/1', { quantity: 0 })
+    const zeroed = await request('PATCH', '/100/branches/1', { quantity: 0, removal_kind: 'count', reason: 'Physical count' })
     assert.strictEqual(zeroed.status, 200, JSON.stringify(zeroed.json))
     assert.strictEqual(routeFixture.rawDb.prepare('SELECT quantity FROM branch_stock WHERE product_id = 1 AND branch_id = 1').get().quantity, 0)
     assert.strictEqual(routeFixture.rawDb.prepare('SELECT stock_quantity FROM products WHERE id = 1').get().stock_quantity, 0)
@@ -238,7 +238,7 @@ async function main() {
     assert.strictEqual(deactivated.status, 200, JSON.stringify(deactivated.json))
     assert.strictEqual(routeFixture.rawDb.prepare('SELECT is_active FROM product_batches WHERE id = 100').get().is_active, 0)
 
-    const corrected = await request('PATCH', '/100/branches/1', { quantity: 3 })
+    const corrected = await request('PATCH', '/100/branches/1', { quantity: 3, reason: 'Physical count' })
     assert.strictEqual(corrected.status, 200, JSON.stringify(corrected.json))
     assert.deepStrictEqual(
       { ...routeFixture.rawDb.prepare('SELECT is_active FROM product_batches WHERE id = 100').get() },

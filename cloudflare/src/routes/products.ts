@@ -48,7 +48,8 @@ import { barcodeIdentityMatches, canonicalProductBarcode, findDuplicateProductGr
 import { lotRemainingSql } from '../lib/lotRemaining'
 import { compareCosts, normalizeProductGroupName } from '../lib/productDetailRule'
 import type { CostVerdict, MergedCostOutlier } from '../lib/productDetailRule'
-import { captureProductMergeGroupGraph, productMergeGroupGraphGuard, type AtomicMergeGraphReceipt, prepareAtomicMergeGraphReceipt, buildAtomicMergeHistoryStatements, closeStockSessionsStatements, readOpenStockSessions, finalizeAtomicMergeHistory, mergeStateFingerprint, PRODUCT_MERGE_GROUP_ACTION_KIND, PRODUCT_MERGE_GROUP_CHILD_KIND, productMergeGroupPrefixFingerprint, registerMergeFold, registerProductMergeGroupRedo, recordSupplierBackfillSnapshot, MERGE_REPARENT_TABLES, type AtomicMergeKnownIds, type AtomicMergeStatement, type MergeReversal, type MergeStockDisposition, type ProductMergeKeeperChoice } from '../lib/undoAppliers'
+import { captureProductMergeGroupGraph, productMergeGroupGraphGuard, type AtomicMergeGraphReceipt, prepareAtomicMergeGraphReceipt, buildAtomicMergeHistoryStatements, closeStockSessionsStatements, readOpenStockSessions, finalizeAtomicMergeHistory, mergeStateFingerprint, PRODUCT_MERGE_GROUP_ACTION_KIND, PRODUCT_MERGE_GROUP_CHILD_KIND, productMergeGroupPrefixFingerprint, registerMergeFold, registerProductMergeGroupRedo, recordSupplierBackfillSnapshot, MERGE_REPARENT_TABLES, type AtomicMergeKnownIds, type AtomicMergeStatement, type MergeRemoval, type MergeReversal, type MergeStockDisposition, type ProductMergeKeeperChoice } from '../lib/undoAppliers'
+import { checkMergeWriteOff } from '../lib/stockKindRule'
 import { INVALID_RESOLVE_CHOICES_CODE, KEEPER_CHOICE_BEFORE_SQL, MERGE_APPLIED_PROBE_SQL, ProductResolveChoiceError, RESOLVE_EDIT_PERMISSION_CODE, keeperChoiceBefore, keeperChoiceStatements, mergeFailedBody, parseProductResolveChoices, resolveChoicesTypeValues, resolveChoiceValues, type ProductResolveChoices, type ResolveChoiceValues } from '../lib/productResolveChoices'
 import { createProductMergeClusterPlan, isMergePriceEditError, MERGE_COST_FIELDS, MERGE_PRICE_EDIT_CODE, MERGE_PRICE_EDIT_MESSAGE, MERGE_PRICE_FIELDS, mergePriceEditError, mergePriceOverrides, parseProductMergeClusterPlan, productMergeCaseKey, productMergeCasAssertion, productMergeNumericError, productMergeSourceUnmovedAssertion, MERGE_CONFLICT_RETRY, productMergePlanKeeperMatches, productMergePlanSourceMemberMatches, resolveProductMergeClusterPlanEconomics, resolveProductMergeEconomics, type ProductMergeClusterPlan, type ProductMergeEconomics, type ProductMergeNumericIssue } from '../lib/productMerge'
 import { sendTelegramEvent } from '../lib/telegram'
@@ -4714,10 +4715,10 @@ function sameBarcodeText(a: unknown, b: unknown): boolean {
 //                  keeper for the same branch has its quantities added into
 //                  that one row rather than being duplicated.
 //   'write_off' -- the lots are deactivated in place with their per-branch
-//                  stock cleared, and one balancing NEGATIVE inventory_movement
-//                  per branch is written on the discarded row (naming the
-//                  reason, the user and the time) so the ledger still adds up
-//                  after the row is gone. Nothing lands on the keeper's shelf.
+//                  stock cleared, and the units leave the keeper's ledger as the
+//                  loss the person named (`removal`: Broken or Lost, and a note),
+//                  one row per received date at its own cost, so the ledger still
+//                  adds up after the row is gone. Nothing lands on the keeper's shelf.
 //
 // There is no third, silent path: the review endpoint refuses to guess when a
 // stocked row arrives without a choice (400 stock_choice_required).
@@ -4758,6 +4759,8 @@ export async function foldDuplicateProductInto(
   // system-detected cluster), and a permitted reviewer's chosen cost replaces
   // the averaged one. Stored in the reversal so a redo repeats it exactly.
   keeperChoice?: ProductMergeKeeperChoice,
+  // What the person said about stock a 'write_off' removes. The routes ask for it; only a redo of a merge from before the choice existed comes without.
+  removal?: MergeRemoval,
 ): Promise<{
   batchesMoved: number
   batchesFolded: number
@@ -5014,27 +5017,46 @@ export async function foldDuplicateProductInto(
   }
   let quantityMoved = 0
   let quantityWrittenOff = 0
+  const writeOffText = `${removal ? `${removal.note} -- ` : ''}${writeOffReason(dup, `${mergeContext}${adjustmentMovementMarker ? ` ${adjustmentMovementMarker}` : ''}`)}`
+  // The loss a person named, one row per received date at that date's own cost; units on no date have no known cost. Read from the stock itself, before it is cleared below.
+  if (writeOffStock && removal) {
+    statements.push({
+      sql: `INSERT INTO inventory_movements (product_id, product_name, branch_id, branch_name, movement_type, quantity, unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, user_id, user_name, created_at, batch_id, removal_kind)
+            SELECT @keeperId, @productName, gone.branch_id, (SELECT name FROM branches WHERE id = gone.branch_id), 'write_off', gone.quantity, gone.cost, NULL, ROUND(gone.cost * gone.quantity, 4), NULL,
+              @reason, @userId, @userName, CURRENT_TIMESTAMP, gone.batch_id, @removalKind
+            FROM (
+              SELECT bbs.branch_id AS branch_id, pb.id AS batch_id, bbs.quantity AS quantity, pb.unit_cost_usd AS cost
+              FROM product_batches pb JOIN branch_batch_stock bbs ON bbs.batch_id = pb.id WHERE pb.variant_product_id = @dupId
+              UNION ALL
+              SELECT bs.branch_id, NULL, ROUND(bs.quantity - COALESCE((SELECT SUM(dated.quantity) FROM product_batches own JOIN branch_batch_stock dated ON dated.batch_id = own.id
+                WHERE own.variant_product_id = @dupId AND dated.branch_id = bs.branch_id), 0), 9), NULL
+              FROM branch_stock bs WHERE bs.product_id = @dupId AND bs.quantity > 0
+            ) gone WHERE gone.quantity > 0`,
+      params: { keeperId: canonicalId, dupId: dup.id, productName: canonicalName, reason: writeOffText, userId: user?.id ?? null, userName: actorSnapshot(user), removalKind: removal.kind },
+    })
+  }
   for (const row of stockRows) {
     const qty = Number(row.quantity) || 0
     if (!qty) continue
     if (writeOffStock) {
       // REMOVE: nothing lands on the keeper. One negative movement per branch,
-      // equal to exactly what the discarded row held there, written against the
-      // DISCARDED product so it sits in that row's own history -- the reparent
-      // pass further down then carries it onto the keeper with the rest of that
-      // history, which is what keeps the keeper's ledger balanced (the stock
-      // came in on the discarded row and went out again on the same row).
+      // equal to exactly what the discarded row held there. The discarded row's
+      // history moves onto the keeper further down, so this goes there at once:
+      // the stock came in and went out again in one ledger, and undo finds the
+      // row even when the discarded product had no history of its own to move.
+      // Where a person named the loss, the rows above already say it.
       quantityWrittenOff += qty
+      if (removal && qty > 0) continue
       statements.push({
         sql: `INSERT INTO inventory_movements (product_id, product_name, branch_id, branch_name, movement_type, quantity, unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, user_id, user_name, created_at)
               VALUES (@productId, @productName, @branchId, @branchName, 'adjustment', @quantity, NULL, NULL, NULL, NULL, @reason, @userId, @userName, CURRENT_TIMESTAMP)`,
         params: {
-          productId: dup.id,
-          productName: dup.name,
+          productId: canonicalId,
+          productName: canonicalName,
           branchId: row.branch_id,
           branchName: branchNameById.get(row.branch_id) || null,
           quantity: -qty,
-          reason: writeOffReason(dup, `${mergeContext}${adjustmentMovementMarker ? ` ${adjustmentMovementMarker}` : ''}`),
+          reason: writeOffText,
           userId: user?.id ?? null,
           userName: actorSnapshot(user),
         },
@@ -5458,6 +5480,7 @@ BEGIN SELECT RAISE(ABORT,'lot has immutable transfer provenance'); END`,
     mergedIntoProductName: canonicalName,
     canonicalBarcode: keeperBarcodeAfter,
     stockDisposition,
+    ...(removal ? { removal_kind: removal.kind, reason: removal.note } : {}),
     priceChanges: priceChangesForAudit,
     batchesMoved: batchesMovedThisDup,
     batchesFoldedIntoExistingLot: batchesFoldedThisDup,
@@ -5540,6 +5563,7 @@ BEGIN SELECT RAISE(ABORT,'lot has immutable transfer provenance'); END`,
     adjustmentMovementIds: [],
     ...(adjustmentMovementMarker ? { adjustmentMovementMarker } : {}),
     stockDisposition,
+    ...(writeOffStock && removal ? { removal } : {}),
     mergeContext,
     ...(atomicHistory?.bulkClusterPlan ? { bulkClusterPlan: atomicHistory.bulkClusterPlan } : {}),
     ...(atomicHistory ? { operationId: atomicHistory.operationId } : {}),
@@ -5632,13 +5656,12 @@ BEGIN SELECT RAISE(ABORT,'lot has immutable transfer provenance'); END`,
   // fold's rows carry the dup-specific reason fragment -- the dup is now
   // inactive and cannot be re-merged, so no other rows can match) so undo
   // deletes those exact rows by id rather than by a fragile reason match.
-  // A WRITE-OFF's balancing rows were written on the DUP and then carried onto
-  // the keeper by the reparent pass, so they answer to the keeper id here just
-  // like the merge path's adjustments. Both fragments are matched so undo
+  // A WRITE-OFF's rows are written on the keeper too, like the merge path's
+  // adjustments. Both fragments are matched so undo
   // deletes exactly this fold's own rows whichever disposition ran.
   const adjustmentMovementIds = atomicHistory ? [] : (await db
     .prepare(`SELECT id FROM inventory_movements
-              WHERE product_id = @keeperId AND movement_type = 'adjustment'
+              WHERE product_id = @keeperId AND movement_type IN ('adjustment', 'write_off')
                 AND (reason LIKE @frag OR reason LIKE @writeOffFrag)`)
     .all<{ id: number }>({
       keeperId: canonicalId,
@@ -5690,11 +5713,11 @@ BEGIN SELECT RAISE(ABORT,'lot has immutable transfer provenance'); END`,
 // since this file imports MergeReversal from there). See lib/undoAppliers.ts.
 // Redo repeats the original decisions: stock disposition, economics and the
 // Resolve grid's keeper choice (N1/N4), passed through to the fold's own slot.
-registerMergeFold((env, db, user, canonical, dup, branchNameById, mergeContext, stockDisposition, economicsOverride, keeperChoice, reviewReplay) => (
+registerMergeFold((env, db, user, canonical, dup, branchNameById, mergeContext, stockDisposition, economicsOverride, keeperChoice, reviewReplay, removal) => (
   foldDuplicateProductInto(env, db, user, canonical, dup, branchNameById, mergeContext, stockDisposition, economicsOverride,
     reviewReplay ? { operationId: reviewReplay.operationId, costAuthorityVersion: 3, costFallback: reviewReplay.outcome.original,
       costReviewRoot: reviewReplay.outcome.rootKey, costReviewGeneration: reviewReplay.generation,
-      preStatements: reviewReplay.guards, groupCompletionStatements: reviewReplay.complete } : undefined, keeperChoice)
+      preStatements: reviewReplay.guards, groupCompletionStatements: reviewReplay.complete } : undefined, keeperChoice, removal)
 ))
 
 type DuplicatePreviewStockRow = { branch_id: number; quantity: number }
@@ -10245,6 +10268,9 @@ app.post('/possible-duplicates/merge-batch', async (c) => {
     const validation = error instanceof ProductConflictMergeValidationError ? error : new ProductConflictMergeValidationError('The selected merge request is invalid.')
     return c.json({ success: false, code: validation.code, error: validation.message }, 400)
   }
+  // One answer for every pair whose stock is written off; which of them hold stock is checked below.
+  const writeOff = request.cases.some((item) => item.stock === 'write_off') ? checkMergeWriteOff(user, 1, request) : null
+  if (writeOff?.refusal) return c.json({ success: false, ...writeOff.refusal.body }, writeOff.refusal.status)
 
   const counted = createCountedProductMergeDb(getDb(c.env))
   const db = counted.db
@@ -10456,6 +10482,8 @@ app.post('/possible-duplicates/merge-batch', async (c) => {
             preparedSnapshot: prepared.snapshot,
             preparedDependentLotSnapshots: prepared.dependentLots,
           },
+          undefined,
+          selectedChoice === 'write_off' ? writeOff?.removal : undefined,
         )
         madeProgress = true
         await db.prepare(`UPDATE product_conflict_merge_run_cases SET status=@status,action_history_id=@historyId,updated_at=CURRENT_TIMESTAMP
@@ -10732,7 +10760,7 @@ app.post('/possible-duplicates/merge', async (c) => {
   if (getActionTier(user, 'products', 'merge_duplicates') !== 'full') {
     return c.json({ error: 'You do not have permission to perform this action' }, 403)
   }
-  const body = await c.req.json().catch(() => ({})) as { keepId?: unknown; mergeId?: unknown; stock?: unknown; keep?: unknown; cost_price_usd?: unknown; cost_price_khr?: unknown; resolve?: ResolveProductRequest; choices?: unknown; cost_review?: unknown }
+  const body = await c.req.json().catch(() => ({})) as { keepId?: unknown; mergeId?: unknown; stock?: unknown; keep?: unknown; cost_price_usd?: unknown; cost_price_khr?: unknown; resolve?: ResolveProductRequest; choices?: unknown; cost_review?: unknown; removal_kind?: unknown; reason?: unknown }
   const keepId = Number(body.keepId)
   const mergeId = Number(body.mergeId)
   // The operator's answer for the discarded row's stock. Anything other than
@@ -10941,6 +10969,8 @@ app.post('/possible-duplicates/merge', async (c) => {
       identity,
     }, 400)
   }
+  const writeOff = stockChoice === 'write_off' ? checkMergeWriteOff(user, stockImpact.branches.reduce((sum, branch) => sum + Math.max(0, branch.quantity), 0), body) : null
+  if (writeOff?.refusal) return c.json({ success: false, ...writeOff.refusal.body }, writeOff.refusal.status)
   if (getActionTier(user, 'products', 'image') !== 'full' && (await productMergeChangesImages(
     db,
     [{ keeper, discarded: dup }],
@@ -10965,6 +10995,7 @@ app.post('/possible-duplicates/merge', async (c) => {
           khr: costOrNull(resolvePlan.rows.find(row => Number(row.id) === keepId)?.cost_price_khr),
         }, auditContext: { resolvePlan, operationId, resolvedMergeId: mergeId } } : {}) },
       keepMode ? { follows: true, requiresProductEdit: resolveChoicesTypeValues({ choices }), ...(chosenCost ? { cost: chosenCost } : {}), ...(resolvePlan ? { economics: resolveProductMergeEconomics(resolvePlan.rows) } : {}), ...(choiceFields ? { fields: choiceFields } : {}) } : undefined,
+      writeOff?.removal,
     )
   } catch (error) {
     if (stockTransactionRefusal(error)) throw error

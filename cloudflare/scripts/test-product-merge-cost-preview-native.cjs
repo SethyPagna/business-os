@@ -56,7 +56,7 @@ async function main(){
   const before=rows('SELECT * FROM products ORDER BY id'),{result}=await quote([{mergeId:21,stock}])
   assert.deepEqual(rows('SELECT * FROM products ORDER BY id'),before)
   assert.equal(result.body.costAuthority.cost_price_usd,expected);assert.equal(result.body.costAuthority.source,source);assert.equal(result.body.costAuthority.needsReview,review)
-  const done=await merge({keepId:20,mergeId:21,keep:true,stock});assert.equal(done.status,200,JSON.stringify(done.body));assert.equal(one('SELECT cost_price_usd value FROM products WHERE id=20').value,expected)
+  const done=await merge({keepId:20,mergeId:21,keep:true,stock,...(stock==='write_off'?{removal_kind:'lost',reason:'Not on the shelf'}:{})});assert.equal(done.status,200,JSON.stringify(done.body));assert.equal(one('SELECT cost_price_usd value FROM products WHERE id=20').value,expected)
  })
  await check('new manual dependency invalidates preview and versioned pair admission without product revision',async()=>{
   const {seen}=await quote()
@@ -117,7 +117,7 @@ async function main(){
   const {seen,result}=await quote(),before=rows('SELECT * FROM products ORDER BY id')
   assert.equal(result.body.costReview.version,1);assert.match(result.body.costReview.reviewed_digest,/^[a-f0-9]{64}$/)
   for(const body of [
-   {keepId:20,mergeId:21,stock:'write_off',cost_review:result.body.costReview},
+   {keepId:20,mergeId:21,stock:'write_off',removal_kind:'lost',reason:'Not on the shelf',cost_review:result.body.costReview},
    {keepId:21,mergeId:20,stock:'merge',cost_review:result.body.costReview},
    {keepId:20,mergeId:21,stock:'merge',cost_review:{version:1,reviewed_digest:seen.body.reviewedDigest}},
   ]){const refused=await merge({...body,keep:true});assert.equal(refused.status,409,JSON.stringify(refused.body));assert.deepEqual(rows('SELECT * FROM products ORDER BY id'),before)}

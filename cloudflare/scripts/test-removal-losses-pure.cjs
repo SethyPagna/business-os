@@ -95,8 +95,10 @@ CREATE TABLE product_batches (id INTEGER PRIMARY KEY, variant_product_id INTEGER
 CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT, cost_price_usd REAL DEFAULT 0);
 -- Read to tell goods from a customer return, whose cost profit already carries. None here; test-returned-goods-counted-once-pure.cjs has them.
 CREATE TABLE returns (id INTEGER PRIMARY KEY, sale_id INTEGER, status TEXT, return_scope TEXT);
-CREATE TABLE sales (id INTEGER PRIMARY KEY, sale_status TEXT);
-CREATE TABLE damaged_stock_lots (id INTEGER PRIMARY KEY, return_id INTEGER);
+CREATE TABLE sales (id INTEGER PRIMARY KEY, sale_status TEXT, subtotal_usd REAL, discount_usd REAL, membership_discount_usd REAL);
+CREATE TABLE return_items (id INTEGER PRIMARY KEY, return_id INTEGER, sale_item_id INTEGER, product_id INTEGER, cost_price_usd REAL, stock_action TEXT);
+CREATE TABLE sale_items (id INTEGER PRIMARY KEY, sale_id INTEGER, cost_price_usd REAL);
+CREATE TABLE damaged_stock_lots (id INTEGER PRIMARY KEY, return_id INTEGER, unit_cost_usd REAL);
 
 INSERT INTO products(id,name,cost_price_usd) VALUES (1,'Priced product',2.50),(2,'Lot-priced product',NULL),(3,'Costless product',NULL);
 -- products.cost_price_usd is REAL DEFAULT 0 (migration 0001): an uncosted
@@ -263,8 +265,10 @@ function readRows(params = { startDate: '2026-09-10', endDate: '2026-09-10', bra
 //     without this test noticing (the behavioural cases are 1b/1c and 9/10).
 // ---------------------------------------------------------------------------
 {
-  assert.doesNotMatch(lib.REMOVAL_LOSS_SELECT, /NULLIF/i, 'no NULLIF(...,0): a recorded $0 must stay $0')
-  assert.doesNotMatch(lib.REMOVAL_LOSS_SELECT, /cost_price_usd/, 'the catalog cost is never a source')
+  assert.doesNotMatch(lib.REMOVAL_LOSS_SELECT, /NULLIF\([^()]*,\s*0(\.0)?\s*\)/i, 'no NULLIF(...,0): a recorded $0 must stay $0')
+  assert.doesNotMatch(lib.REMOVAL_LOSS_SELECT, /\bproducts\b/i, 'the catalog is never a source')
+  assert.deepEqual([...new Set([...lib.REMOVAL_LOSS_SELECT.matchAll(/(\w+)\.cost_price_usd/g)].map((match) => match[1]))].sort(), ['ri', 'same', 'si'],
+    'only a sale line and its return lines are asked whether they have a cost, and only to see that profit carries it')
   assert.doesNotMatch(lib.REMOVAL_LOSS_SELECT, /product_batches pb[23]/, 'no other-lot or twin-lot lookup')
   assert.doesNotMatch(lib.REMOVAL_LOSS_FROM, /JOIN products/i, 'the catalog row is not even joined')
   assert.match(lib.REMOVAL_LOSS_SELECT, /pb\.unit_cost_usd AS own_lot_unit_cost_usd/, "the removed lot's own cost is selected as-is")

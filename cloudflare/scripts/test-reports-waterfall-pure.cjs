@@ -253,7 +253,7 @@ test('gateTotals keeps pending COGS and pending profit admin-only', () => {
   for (const key of ['cost_usd', 'profit_usd', 'cost_missing_snapshot_lines', 'pending_cost_usd', 'pending_profit_usd', 'unvalued_cost_usd', 'returned_cost_shortfall_usd']) {
     assert.ok(new RegExp(`[{,]\\s*${key}\\s*[,}]`).test(prologue), `${key} is destructured out before the non-admin return`)
   }
-  assert.ok(/\.\.\.named\s*\}/.test(prologue) && /const rest: Record<string, unknown> = Object\.fromEntries\(Object\.entries\(named\)\.filter\(\(entry\) => !isLoss\(entry\)\)\)/.test(prologue), 'and what is left leaves as rest, without any removal_loss_ figure')
+  assert.ok(/\.\.\.named\s*\}/.test(prologue) && /const rest\b[^\n]*Object\.entries\(named\)\.filter\(\(entry\) => !isLoss\(entry\)\)/.test(prologue), 'and what is left, without any loss figure, leaves as rest')
   assert.ok(gate.indexOf('if (!isAdmin) return rest') < gate.indexOf('pending_cost_usd: money('), 'they are re-added only after the non-admin early return')
   assert.ok(gate.includes('pending_profit_usd: money(num(pending_profit_usd))'), 'the admin branch re-adds pending profit')
   // The rest of the pending block is sale-header money and stays readable.

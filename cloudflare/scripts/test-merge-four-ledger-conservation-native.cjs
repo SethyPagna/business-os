@@ -39,7 +39,7 @@ function seed(h, ledger, id = 2, branch = 1, qty = 3) {
 function digest(h) {
   return JSON.stringify(['products','branch_stock','product_batches','branch_batch_stock','damaged_stock_lots','inventory_movements','action_history','audit_logs','undo_snapshots'].map(table => [table,h.raw.prepare(`SELECT * FROM ${table} ORDER BY 1`).all()]))
 }
-const pair = (h, stock) => h.request('POST','/possible-duplicates/merge',{keepId:1,mergeId:2,...(stock ? {stock} : {})})
+const pair = (h, stock) => h.request('POST','/possible-duplicates/merge',{keepId:1,mergeId:2,...(stock ? {stock} : {}),...(stock === 'write_off' ? {removal_kind:'lost',reason:'Not on the shelf'} : {})})
 async function refused(h, send = () => pair(h)) {
   const before = digest(h)
   const result = await send()
@@ -82,7 +82,7 @@ async function main() {
   await check('legitimate branch/lot/cache write_off records all removed quantities',async () => {
     const h=fixture();seed(h,'branch');seed(h,'lot');seed(h,'cache')
     const result=await pair(h,'write_off');assert.equal(result.status,200,JSON.stringify(result));assert.equal(result.json.quantityWrittenOff,3)
-    assert.equal(h.raw.prepare('SELECT SUM(quantity) n FROM inventory_movements').get().n,-3)
+    assert.deepEqual({...h.raw.prepare('SELECT SUM(quantity) n,MIN(movement_type) low,MAX(movement_type) high,MIN(removal_kind) kind FROM inventory_movements').get()},{n:3,low:'write_off',high:'write_off',kind:'lost'})
     assert.equal(h.raw.prepare('SELECT COUNT(*) n FROM branch_batch_stock').get().n,0)
   })
   await check('healthy branch stock includes an untracked gap and a separate damaged pool',async () => {
