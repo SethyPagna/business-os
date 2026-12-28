@@ -27,7 +27,7 @@ assert.equal(asked(), '1,2', 'All branches until one is chosen')
 assert.deepEqual(listed(surface), ['a', 'b'])
 assert.ok(taskRowOf(surface, 'b').textContent.includes('Second'), 'a row says its branch when several are shown')
 assert.equal(issue(surface).getAttribute('aria-disabled'), 'true', 'nothing is issued across branches')
-assert.equal(String(world.ofRoute('outside').at(-1)?.params.branchId), '1,2', 'the counts of the same branches')
+assert.equal(String(world.ofRoute('outside').at(-1)?.params.branchId), '', 'All branches names none for the counts: a branch disabled since is listed too')
 
 const reads = world.ofRoute('tasks').length
 await surface.click(surface.find(node => node.getAttribute('data-branch-pick') === 'chip', 'branch chip').querySelectorAll('button')[0])
@@ -109,6 +109,26 @@ await surface.unmount()
   await surface.unmount()
   world.closedPages = 1
 }
+
+// ---- a count made at a branch disabled since is still listed, named as such, under All and in a shop with one active branch (M3) ----
+const gone = { id: 'old-1', branch_id: 3, branch_name: 'Old Shop', created_by: 7, creator_name: 'sok', title: '', status: 'closed', revision: 1, started_at: '2026-11-19T01:00:00.000Z', updated_at: '2026-11-19T01:00:00.000Z', closed_at: '2026-11-19T01:00:00.000Z',
+  scope: { membership: 'submission' }, review: { state: 'waiting', waiting_at: '2026-11-19T01:00:00.000Z', can_approve: true }, progress: { total: 1, done: 0, issue: 1, unstarted: 0 } }
+for (const others of [[{ id: 1, name: 'Main' }, { id: 2, name: 'Second' }], [{ id: 1, name: 'Main' }]]) {
+  forgetDeviceDrafts(); world.calls.length = 0; world.user = { ...viewerUser('admin'), id: 70 + others.length }
+  world.branches.splice(0, world.branches.length, ...others, { id: 3, name: 'Old Shop', is_active: 0 } as { id: number; name: string })
+  world.board = [task('a', { task_no: 2, total: 4, done: 1 })]
+  world.outside.active = [gone]
+  open('tasks')
+  const surface = await world.mount()
+  await new Promise(resolve => setTimeout(resolve, 60))
+  await surface.settle()
+  assert.equal(String(world.ofRoute('outside').at(-1)?.params.branchId), '', `${others.length} active: the counts of every branch are asked`)
+  const row = surface.find(node => node.getAttribute('data-inventory-check-count') === 'old-1', 'the count of the disabled branch')
+  assert.ok(row.textContent.includes(`Old Shop (${words.inactive})`), 'and its row says which branch, and that it is inactive: ' + row.textContent)
+  await surface.unmount()
+}
+world.outside.active = []
+world.branches.splice(0, world.branches.length, { id: 1, name: 'Main' }, { id: 2, name: 'Second' })
 
 forgetDeviceDrafts()
 await world.harness.close()

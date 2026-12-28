@@ -7,7 +7,7 @@ import type { StockConflictAnswer } from './stockAnswerPatch.ts'
 /** What is typed on one received date of a row, with the figure the row showed when it was typed. Keyed by batch id. */
 export type LotDraft = Readonly<Record<string, { count: string; seen: number }>>
 
-export type SubmissionLotLine = { productId: number; countedQuantity: number; seenQuantity: number | null; lots: Array<{ batchId: number; scope: 'lot'; counted: number; seen: number }>; checked: boolean; note?: string }
+export type SubmissionLotLine = { productId: number; countedQuantity: number; seenQuantity: number | null; lots: Array<{ batchId: number; scope: 'lot'; counted: number; seen: number }>; checked: boolean; note?: string; removal_kind?: string; found_batch_id?: number }
 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 
@@ -126,6 +126,13 @@ export function lotLines(lots: LotDraft | undefined): SubmissionLotLine['lots'] 
     entries.push({ batchId: Number(batch), scope: 'lot', counted: count.value, seen: entry.seen })
   }
   return entries.sort((a, b) => a.batchId - b.batchId)
+}
+
+/** A typed total below the stock it was typed against asks the Operation; one above it may name the received date of the extra units. */
+export function totalMoved(draft: { count: string; seen: number | null }): 'lower' | 'higher' | null {
+  const total = lotCountOf(draft.count)
+  if (total.kind !== 'valid' || draft.seen === null || Math.abs(total.value - draft.seen) <= EPSILON) return null
+  return total.value < draft.seen ? 'lower' : 'higher'
 }
 
 /** A typed total or a typed date that is not the figure shown when it was typed: the count needs a reason. */

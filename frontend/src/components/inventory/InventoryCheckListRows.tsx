@@ -16,8 +16,7 @@ import { computeExpiryStatus } from '../pos/posCore.ts'
 import { fmtDateOnly, fmtDateTime24 } from '../../utils/formatters.ts'
 import type { InventoryCheckId, InventoryCheckListMoment, InventoryCheckLotsAnswer, InventoryCheckProduct, InventoryCheckTranslator } from '../../types/inventoryChecks.ts'
 import type { PromotionRule } from '../../utils/promotionRules.ts'
-import { INVALID_INPUT_CLASS } from '../shared/fieldMarks.tsx'
-import { SCAN_GUARD_PROPS } from '../../utils/scannerWedge.ts'
+import InventoryCheckCause, { type CountCause } from './InventoryCheckCause.tsx'
 import InventoryCheckStockMoved, { stockMovedSinceTyped } from './InventoryCheckStockMoved.tsx'
 import { countCheck, countCheckText, draftAsCounted, lotTotals, type LotDraft, type StockedDate } from './inventoryCheckLots.ts'
 import { DEFAULT_COUNT_NOTE, isDraftKind, momentOf, rowStatusKind, ROW_STATUS_WORDS } from './inventoryCheckStatus.ts'
@@ -34,7 +33,7 @@ import { SALES_COLUMNS, type SalesColumnKey, type SalesDays } from './config/inv
 import { useMeasureSalesFold, useSalesFolded } from './useInventoryCheckSalesFold.ts'
 
 /** What a person has entered on one row of the list but not yet submitted. `checked`: the count was filled from Now (kept for drafts a device saved while the page had a mark button). */
-export type ListDraft = { selected: boolean; count: string; checked: boolean; note: string; /** Counts typed per received date (ic_lot_counts); the row's count is their sum. */ lots?: LotDraft; /** The stocked received dates the row listed when a date was last typed on it (so Submit can check, on any page, that none was left out). */ stocked?: readonly StockedDate[]; /** The server refused this count because the stock moved after it was typed: the figure stays and the counter confirms it against the stock now. */ stockMoved?: boolean; /** The server refused this count by date: the product is counted as one total. */ totalOnly?: boolean }
+export type ListDraft = { selected: boolean; count: string; checked: boolean; note: string; /** The Operation of a count below stock, and the received date extra units belong to (empty: not sure). */ kind?: CountCause['kind']; found?: CountCause['found']; /** Counts typed per received date (ic_lot_counts); the row's count is their sum. */ lots?: LotDraft; /** The stocked received dates the row listed when a date was last typed on it (so Submit can check, on any page, that none was left out). */ stocked?: readonly StockedDate[]; /** The server refused this count because the stock moved after it was typed: the figure stays and the counter confirms it against the stock now. */ stockMoved?: boolean; /** The server refused this count by date: the product is counted as one total. */ totalOnly?: boolean }
 export type ListDrafts = Readonly<Record<string, ListDraft | undefined>>
 
 const makeTr = (t: InventoryCheckTranslator) => (key: string, fallback: string) => {
@@ -159,7 +158,8 @@ export type InventoryCheckListRowsProps = {
   t: InventoryCheckTranslator
   onOpenProduct: (product: InventoryCheckProduct) => void
   onCount: (product: InventoryCheckProduct, value: string) => void
-  onNote: (product: InventoryCheckProduct, value: string) => void
+  /** The Operation, the Note or the received date of a count that differs. */
+  onCause: (product: InventoryCheckProduct, change: Partial<CountCause>) => void
   /** The counter confirms a figure the server refused because the stock moved: it is now measured against the stock the row shows. */
   onConfirmMoved?: (product: InventoryCheckProduct) => void
   /** ic_lot_counts: the count can be typed per received date (batch) in the product's window. Absent: one total per row. */
@@ -193,7 +193,7 @@ type RowProps = Omit<InventoryCheckListRowsProps, 'products' | 'sections' | 'dra
   onAdvance: (id: InventoryCheckId) => void
 }
 
-function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sales, countable, copy, scanHit, onAdvance, selecting, locked = false, canViewStock, canViewCounts, priceText, promotionRules, exchangeRate = 4100, costText, onOpenCost, t, onOpenProduct, picks, onPick, changedHere, onCount, onNote, onConfirmMoved, onCountEntered, lotCounts = false, loadLots, needReason, onOpenCount, columnsSlot }: RowProps) {
+function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sales, countable, copy, scanHit, onAdvance, selecting, locked = false, canViewStock, canViewCounts, priceText, promotionRules, exchangeRate = 4100, costText, onOpenCost, t, onOpenProduct, picks, onPick, changedHere, onCount, onCause, onConfirmMoved, onCountEntered, lotCounts = false, loadLots, needReason, onOpenCount, columnsSlot }: RowProps) {
   const tr = makeTr(t)
   const id = String(product.id)
   const counting = selecting && countable
@@ -212,10 +212,8 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
   const datesDiffer = check?.kind === 'done' && check.datesDiffer
   const differs = difference !== null && (difference !== 0 || datesDiffer)
   const needTotal = check?.kind === 'no_total'
-  // A count that differs needs a reason. Without the stock field nothing differs for the page, so it shows no field and asks nothing.
+  // A count that differs says why: a Note, and below stock also the Operation. Without the stock field nothing differs for the page, so it shows no field and asks nothing.
   const reasonShown = counting && selected && differs
-  const [reasonLeft, setReasonLeft] = useState(false)
-  const reasonMissing = reasonShown && !draft?.note.trim() && (reasonLeft || !!needReason?.has(id))
   const datesWords = countCheckText(tr, check)
   const moment = momentOf(product.check_status, product.check_approval)
   const waiting = moment === 'waiting'
@@ -376,13 +374,13 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
       </div>
     </div>
     {note ? <p className="mt-1 break-words text-xs leading-relaxed text-gray-600 lg:pl-12 dark:text-gray-300" data-check-note>{note}</p> : null}
-    {reasonShown ? <label className="mt-1 flex min-w-0 items-center gap-2 text-xs text-amber-800 lg:pl-12 dark:text-amber-200" data-check-draft-note>
+    {reasonShown ? <div className="mt-1 flex min-w-0 items-start gap-2 text-xs text-amber-800 lg:pl-12 dark:text-amber-200" data-check-draft-note>
       {difference !== 0 ? <span data-check-difference className="shrink-0 font-semibold tabular-nums">{signedDelta(difference!)}</span> : null}
       {datesDiffer ? <span data-check-dates-differ className="shrink-0 font-semibold">{tr('inventory_check_dates_differ', 'Dates differ')}</span> : null}
-      <input data-check-reason {...SCAN_GUARD_PROPS} type="text" value={draft?.note ?? ''} maxLength={500} readOnly={locked} placeholder={`${tr('inventory_check_reason', 'Reason')} *`} aria-label={`${tr('inventory_check_reason', 'Reason')}: ${product.name}`}
-        aria-required="true" aria-invalid={reasonMissing ? true : undefined} onBlur={() => setReasonLeft(true)}
-        className={`lg:max-w-md ${reasonMissing ? INVALID_INPUT_CLASS : ''} h-11 min-w-0 flex-1 rounded-lg border border-gray-300 px-2 text-xs lg:h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-gray-600 dark:bg-gray-900`} onChange={event => onNote(product, event.target.value)} />
-    </label> : null}
+      <div className="min-w-0 flex-1">
+        <InventoryCheckCause value={{ note: draft?.note ?? '', kind: draft?.kind, found: draft?.found }} onChange={change => onCause(product, change)} lower={difference! < 0} dates={difference! > 0 && !lotTotals(draft?.lots).dates ? product.lot_rows : null} refusals={needReason?.has(id) ? 1 : 0} locked={locked} tr={tr} />
+      </div>
+    </div> : null}
     {counting && selected && needTotal ? <p data-check-need-total className="mt-1 text-xs font-semibold leading-relaxed text-red-700 lg:pl-12 dark:text-red-300">{tr('inventory_check_count', 'Count')} *</p> : null}
     {counting && selected && datesWords ? <p data-check-dates-left className="mt-1 text-xs font-semibold leading-relaxed text-red-700 lg:pl-12 dark:text-red-300">{datesWords}</p> : null}
     {counting && stockKnown && stockMovedSinceTyped(product, draft, check?.kind) ? <InventoryCheckStockMoved product={product} onConfirm={onConfirmMoved} t={t} className="mt-1 lg:pl-12" /> : null}

@@ -101,6 +101,9 @@ export type InventoryCheckObservation = {
   state: 'unstarted' | 'done' | 'issue'
   counted_quantity: number | null
   reason: string | null
+  /** A count that differs: the counter's Operation, and the received date named for extra units. */
+  removal_kind?: string | null
+  found_batch_id?: number | null
   revision: number
   baseline_quantity?: number | null
   current_quantity?: number | null

@@ -109,7 +109,7 @@ function reset() {
   db?.close(); db = new DatabaseSync(':memory:')
   for (const sql of loadAll({ through: 242 })) db.exec(sql)
   // 0294 (the lot-lines table) always precedes 0316 in the real chain, and every reader of a waiting line (waitingLineSql: the fallback for an approval with no recorded set) names that table, so it stays.
-  for (const file of ['0259_inventory_check_sessions.sql', '0285_inventory_check_items_latest.sql', '0286_inventory_check_approvals.sql', '0294_inventory_check_lot_lines.sql', '0316_inventory_check_line_decisions.sql', '0318_inventory_check_task_index.sql', '0319_inventory_check_open_task_index.sql', '0332_inventory_check_items_done_indexes.sql', '0335_count_task_number_and_approval.sql']) db.exec(fs.readFileSync(path.join(__dirname, '../migrations', file), 'utf8'))
+  for (const file of ['0259_inventory_check_sessions.sql', '0285_inventory_check_items_latest.sql', '0286_inventory_check_approvals.sql', '0294_inventory_check_lot_lines.sql', '0316_inventory_check_line_decisions.sql', '0318_inventory_check_task_index.sql', '0319_inventory_check_open_task_index.sql', '0332_inventory_check_items_done_indexes.sql', '0335_count_task_number_and_approval.sql', '0343_removal_kind.sql']) db.exec(fs.readFileSync(path.join(__dirname, '../migrations', file), 'utf8'))
   const full = { inventory_checks: true, inventory_check_show_stock: true, inventory_check_show_barcode: true, inventory_check_show_brand: true, inventory_check_show_category: true, inventory_check_show_received: true }
   db.prepare('INSERT INTO roles(id,name,code,permissions) VALUES(900001,?,?,?),(900002,?,?,?),(900006,?,?,?),(900007,?,?,?),(900008,?,?,?)').run('Counter', 'employee', JSON.stringify(full),
     'Blind', 'blind', JSON.stringify({ inventory_checks: true, inventory_check_show_brand: true }),
@@ -151,7 +151,9 @@ async function send(route, method, url, body, actor = ADMIN) {
 }
 const products = (query = '', actor = ADMIN) => send(productsRoute, 'GET', `/${query ? `?${query}` : ''}`, undefined, actor)
 const sessions = (method, url, body, actor = ADMIN) => send(sessionsRoute, method, url, body, actor)
-const submit = (lines, over = {}, actor = COUNTER) => sessions('POST', '/submissions', explained({ branchId: 1, requestId: 'submit-request-01', lines, ...over }), actor)
+// Since A258 a total counted above stock names the received date it belongs to: here each product's one date (its batch id is the product id).
+const dated = body => ({ ...body, lines: body.lines.map(one => one.lots || (one.seenQuantity != null && one.countedQuantity <= one.seenQuantity) ? one : { found_batch_id: one.productId, ...one }) })
+const submit = (lines, over = {}, actor = COUNTER) => sessions('POST', '/submissions', dated(explained({ branchId: 1, requestId: 'submit-request-01', lines, ...over })), actor)
 const decide = (id, body, actor = ADMIN) => sessions('POST', `/sessions/${id}/approval`, { requestId: 'approve-request-01', decision: 'approve', ...body }, actor)
 const stockRows = () => ['products', 'product_batches', 'branch_stock', 'branch_batch_stock', 'damaged_stock_lots', 'inventory_movements', 'audit_logs'].map(table => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all().map(row => ({ ...row })))
 const approvalRow = () => ({ ...db.prepare('SELECT * FROM inventory_check_approvals').get() })
@@ -171,7 +173,7 @@ const check = async (name, run) => { if (process.env.ONLY && !name.includes(proc
 /** A pending approval for one product created behind the API's back, as data from before a rule existed (or a racing submission) would be. */
 const injectPending = (sessionId, productId, { submittedAt = new Date().toISOString(), counted = 3, seen = 5, branchId = 1, organizationId = 1 } = {}) => {
   db.prepare("INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,revision,scope_json,started_at,updated_at,closed_at) VALUES(?,?,?,?,'','closed',0,'{\"membership\":\"submission\"}',?,?,?)").run(sessionId, organizationId, branchId, COUNTER, submittedAt, submittedAt, submittedAt)
-  db.prepare("INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,reason,revision,updated_by,updated_at) VALUES(?,?,?,'{}',?,'{}','issue',?,'Count differs from stock',1,?,?)").run(sessionId, productId, branchId, seen, counted, COUNTER, submittedAt)
+  db.prepare("INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,reason,revision,updated_by,updated_at,removal_kind) VALUES(?,?,?,'{}',?,'{}','issue',?,'Count differs from stock',1,?,?,'count')").run(sessionId, productId, branchId, seen, counted, COUNTER, submittedAt)
   db.prepare("INSERT INTO inventory_check_approvals(session_id,organization_id,branch_id,status,lines,submitted_by,submitted_at,baselines_json) VALUES(?,?,?,'pending',1,?,?,?)").run(sessionId, organizationId, branchId, COUNTER, submittedAt, JSON.stringify({ [productId]: seen }))
 }
 /** A stock movement of the products ledger (the real writers record one for every change); the double writer records none, so a test adds the ones it needs. */
@@ -197,7 +199,7 @@ const receipt = (actor, requestId, { written = 1, ageSeconds = 0, answer = { bef
 const deactivate = id => db.prepare('UPDATE users SET is_active=0 WHERE id=?').run(id)
 const eventOf = requestId => { const event = db.prepare('SELECT before_json,after_json FROM inventory_check_events WHERE request_id=?').get(requestId); return event && { before: JSON.parse(event.before_json), after: JSON.parse(event.after_json) } }
 // What a line is sent with: the received date (here the product's own, whose id is the product's), what was counted and what the counter saw.
-const planOf = (productId, seen, counted) => ({ lot: productId, scope: 'branch', counted, seen })
+const planOf = (productId, seen, counted) => ({ lot: productId, scope: 'branch', counted, seen, ...(counted < seen ? { kind: 'count' } : {}) })
 
 /** A product merged into another the way a merge leaves it: its stock moved to the survivor, the product and its received dates retired. */
 const mergeInto = (from, into) => {
@@ -498,7 +500,7 @@ async function main() {
     reset(); setSwitches('on', 'on')
     // A product with no stock and no live received date (its only lot was emptied and closed) cannot be raised by a lot-level Set.
     for (const sql of ['UPDATE branch_stock SET quantity=0 WHERE product_id=910004', 'UPDATE branch_batch_stock SET quantity=0 WHERE batch_id=910004', 'UPDATE products SET stock_quantity=0 WHERE id=910004', 'UPDATE product_batches SET is_active=0 WHERE variant_product_id=910004']) db.exec(sql)
-    made = await submit([line(910004, 9)]); id = made.body.item.id
+    made = await submit([line(910004, 9, { found_batch_id: undefined })]); id = made.body.item.id
     refused = await decide(id, {})
     assert.equal(refused.status, 409); assert.equal(refused.body.code, 'inventory_check_no_lot'); assert.deepEqual(refused.body.productIds, [910004])
     assert.equal(writer.calls.length, 0); assert.equal(approvalRow().status, 'pending')

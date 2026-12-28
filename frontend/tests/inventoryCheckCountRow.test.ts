@@ -10,7 +10,7 @@ import type { InventoryCheckProduct } from '../src/types/inventoryChecks.ts'
 const pack = (name: string) => JSON.parse(readFileSync(new URL(`../src/lang/${name}.json`, import.meta.url), 'utf8')) as Record<string, string>
 const en = pack('en'), km = pack('km')
 const noop = () => {}
-const base = { drafts: {}, selecting: true, canViewStock: true, canViewCounts: true, lotCounts: false, t: (key: string) => key, onOpenProduct: noop, onCount: noop, onNote: noop }
+const base = { drafts: {}, selecting: true, canViewStock: true, canViewCounts: true, lotCounts: false, t: (key: string) => key, onOpenProduct: noop, onCount: noop, onCause: noop }
 const harness = await createHarness({})
 const live: MountedSurface[] = []
 const mount = async (products: InventoryCheckProduct[], props: Record<string, unknown> = {}) => { const mounted = await harness.mount({ component: 'components/inventory/InventoryCheckListRows.tsx', props: { ...base, products, ...props }, app: {}, doubles: {} }); live.push(mounted); return mounted }

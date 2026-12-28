@@ -13,6 +13,7 @@ import { actorSnapshot } from './actorSnapshot'
 import { productsInFlight } from './inventoryCheckPlan'
 import { localDateExpr } from './businessDateWindow'
 import { schemaObjectsPresent, type SchemaObject } from './schemaObjectProbe'
+import { REMOVAL_KINDS, type RemovalKind } from './removalLosses'
 
 export type InventoryCheckPrincipal = { id: number; tokenHash: string }
 export type InventoryCheckReceipt = { requestId: string; eventId: number; action: string; sessionId: string; sessionRevision: number; itemRevision?: number; replayed: boolean }
@@ -22,13 +23,13 @@ export type InventoryCheckPickupTask = { id: string; title: string; status: 'ope
 /** The task a row names (a pickup or a submission of it): always its id, number and title; a pickup also carries the board's figures when the task is on the board. */
 export type InventoryCheckSessionTask = { id: string; task_no: number | null; title: string } & Partial<Omit<InventoryCheckPickupTask, 'id' | 'title'>>
 export type InventoryCheckSessionListItem = InventoryCheckSession & { branch_name: string | null; creator_name?: string | null; approval?: InventoryCheckApproval; task?: InventoryCheckSessionTask; review?: InventoryCheckCountReview }
-export type InventoryCheckObservation = { superseded?: boolean; product_id: number; branch_id: number; product_snapshot: Record<string, unknown>; current_product_available: boolean; current_product_name: string | null; state: 'unstarted' | 'done' | 'issue'; reason: string | null; revision: number; counted_quantity?: number | null; baseline_quantity?: number | null; current_quantity?: number | null; stock_changed?: boolean | null; baseline?: Record<string, unknown>; current_stock?: Record<string, unknown> }
+export type InventoryCheckObservation = { superseded?: boolean; product_id: number; branch_id: number; product_snapshot: Record<string, unknown>; current_product_available: boolean; current_product_name: string | null; state: 'unstarted' | 'done' | 'issue'; reason: string | null; /** A count that differs: the counter's Operation and the received date named for extra units. */ removal_kind?: string; found_batch_id?: number; revision: number; counted_quantity?: number | null; baseline_quantity?: number | null; current_quantity?: number | null; stock_changed?: boolean | null; baseline?: Record<string, unknown>; current_stock?: Record<string, unknown> }
 export type Actor = SessionUser & { tokenHash: string; product_cost_review_key_available?: number }
 export type SessionRow = Omit<InventoryCheckSession, 'scope' | 'can_edit' | 'progress' | 'task_no'> & { organization_id: number | null; scope_json: string; task_no?: number | null; approval_state?: 'waiting' | 'approved' | null
   waiting_at?: string | null; approved_by?: number | null; approved_by_name?: string | null; approved_at?: string | null }
 /** The approval of a submitted count (owner, 10 Dec 2026), on the count's own row: absent for a count stored before the rule. `task_open`: the count belongs to an open task, whose approval is the one to give. */
 export type InventoryCheckCountReview = { state: 'waiting' | 'approved'; waiting_at: string | null; approved_at: string | null; approved_by_name?: string | null; can_approve: boolean; task_open?: true }
-type ItemRow = { newer_count?: number | null; session_id: string; product_id: number; branch_id: number; product_snapshot_json: string; current_product_available?: number; current_product_name?: string | null; baseline_quantity: number | null; baseline_json: string; state: InventoryCheckObservation['state']; counted_quantity: number | null; reason: string | null; revision: number; updated_by: number | null; updated_at: string | null }
+type ItemRow = { newer_count?: number | null; session_id: string; product_id: number; branch_id: number; product_snapshot_json: string; current_product_available?: number; current_product_name?: string | null; baseline_quantity: number | null; baseline_json: string; state: InventoryCheckObservation['state']; counted_quantity: number | null; reason: string | null; removal_kind?: string | null; found_batch_id?: number | null; revision: number; updated_by: number | null; updated_at: string | null }
 type EventRow = { id: number; session_id: string; product_id: number | null; actor_id: number; actor_name: string | null; action: string; request_id: string; request_hash: string; before_json: string; after_json: string; result_json: string; created_at: string }
 export type Statement = { sql: string; params?: Record<string, unknown> }
 
@@ -157,6 +158,8 @@ function projectObservation(actor: Actor, row: ItemRow, ownSession: boolean, cur
   return { product_id: row.product_id, branch_id: row.branch_id, product_snapshot: projectInventoryCheckProduct(parse(row.product_snapshot_json), access),
     current_product_available: row.current_product_available === 1, current_product_name: row.current_product_name ?? null,
     state: row.state, reason: row.reason, revision: row.revision,
+    // The Operation says the count is below stock, so it goes only to a viewer who sees stock.
+    ...(access.fields.stock && row.removal_kind ? { removal_kind: row.removal_kind } : {}), ...(access.fields.stock && row.found_batch_id ? { found_batch_id: Number(row.found_batch_id) } : {}),
     ...(row.newer_count != null ? { superseded: row.newer_count === 1 } : {}),
     ...(mayReadCountedFigure(actor, access.fields.stock, ownSession) ? { counted_quantity:row.counted_quantity } : {}),
     ...(access.fields.stock ? { baseline_quantity: row.baseline_quantity,
@@ -484,11 +487,13 @@ function outsideCountStatements(showsApprovals: boolean, severalBranches: boolea
     ? `s.id IN (SELECT o.id FROM inventory_check_sessions o INDEXED BY inventory_check_sessions_open_task WHERE o.organization_id IS @organization AND o.status='open'
       UNION SELECT a.session_id FROM inventory_check_approvals a WHERE a.organization_id IS @organization AND a.status='pending') AND ${outside}`
     : `${outside} AND (s.status='open' OR ${waiting})`
+  // The history is read in steps, newest first: as far as the page shown and one row more, which is all the pager asks (is there another page?). `total` stops there.
+  const history = 'inventory_check_sessions s INDEXED BY inventory_check_sessions_recent'
   return [
-    `SELECT COUNT(*) AS total FROM inventory_check_sessions s WHERE ${done}`,
+    `SELECT COUNT(*) AS total FROM (SELECT 1 FROM ${history} WHERE ${done} LIMIT @offset+@limit+1)`,
     sessionRowsSql(`SELECT s.*,CASE WHEN ${waiting} THEN 0 ELSE 1 END AS outside_rank FROM inventory_check_sessions s WHERE ${active} ORDER BY outside_rank,s.updated_at DESC,s.id DESC LIMIT @activeLimit`,
       'page.outside_rank,page.updated_at DESC,page.id DESC'),
-    sessionRowsSql(`SELECT s.* FROM inventory_check_sessions s WHERE ${done} ORDER BY s.updated_at DESC,s.id DESC LIMIT @limit OFFSET @offset`),
+    sessionRowsSql(`SELECT s.* FROM ${history} WHERE ${done} ORDER BY s.updated_at DESC,s.id DESC LIMIT @limit OFFSET @offset`),
   ]
 }
 /** What a list row says, the same in every view: the session as this viewer may see it, its task, its count check and its approval. Reads are by the whole set of rows, never one per row. */
@@ -817,7 +822,28 @@ async function announceReplaced(announce: ((replaced: ReplacedApprovals) => Prom
 /** The decision note of an approval every line of which a newer count replaced: no person decided it (decided_by is NULL), and this says why. The page and the alert show their own words. */
 export const REPLACED_NOTE = 'Replaced by a newer count'
 const COUNT_EPSILON = 0.000000001
-const SUBMISSION_LINE_KEYS = new Set(['productId', 'countedQuantity', 'seenQuantity', 'checked', 'note'])
+/** What a counter says of a count that differs: the Operation of a count below stock, and the received date extra units belong to (absent: not sure). */
+type LineCause = { removalKind?: RemovalKind; foundBatchId?: number }
+const CAUSE_KEYS = ['removal_kind', 'found_batch_id']
+/** Only what was sent becomes a key, so a request without them hashes as it did before. */
+function lineCause(line: Record<string, unknown>): LineCause {
+  const removalKind = line.removal_kind == null ? undefined : REMOVAL_KINDS.find(kind => kind === line.removal_kind) ?? fail(400, 'inventory_check_invalid_request')
+  const foundBatchId = line.found_batch_id == null ? undefined : positive(line.found_batch_id)
+  return { ...(removalKind ? { removalKind } : {}), ...(foundBatchId ? { foundBatchId } : {}) }
+}
+/** What the item row keeps of it: the Operation unless the count is known not to be below stock, the date unless it is known not to be one total above it. */
+const keptCause = (cause: LineCause, mayBeLower: boolean, mayBeHigherTotal: boolean): { removal_kind?: RemovalKind; found_batch_id?: number } => ({
+  ...(mayBeLower && cause.removalKind ? { removal_kind: cause.removalKind } : {}), ...(mayBeHigherTotal && cause.foundBatchId ? { found_batch_id: cause.foundBatchId } : {}),
+})
+/** The columns are written only when a line has something to keep in them. */
+const causeColumns = (members: ReadonlyArray<{ removal_kind?: string; found_batch_id?: number }>, value: (name: string) => string): { names: string; values: string } =>
+  members.some(member => member.removal_kind || member.found_batch_id) ? { names: `,${CAUSE_KEYS.join(',')}`, values: `,${CAUSE_KEYS.map(value).join(',')}` } : { names: '', values: '' }
+/** A named received date is one of that product's, in use. */
+const foundDateGuard = (members: ReadonlyArray<{ found_batch_id?: number }>, params: Record<string, unknown>): Statement[] => members.some(member => member.found_batch_id)
+  ? [guard(`NOT EXISTS(SELECT 1 FROM json_each(@members) e WHERE json_extract(e.value,'$.found_batch_id') IS NOT NULL AND NOT EXISTS(SELECT 1 FROM product_batches pb
+      WHERE pb.id=json_extract(e.value,'$.found_batch_id') AND pb.variant_product_id=json_extract(e.value,'$.product_id') AND pb.is_active=1))`, 'inventory_check_baseline_changed', params)]
+  : []
+const SUBMISSION_LINE_KEYS = new Set(['productId', 'countedQuantity', 'seenQuantity', 'checked', 'note', ...CAUSE_KEYS])
 /** The task a submission counts (count tasks): its id, or null. Naming one needs the action inventory_checks:tasks (and the count grant every submission needs). */
 function submissionTask(body: Record<string, unknown>, actor: Actor): string | null {
   if (body.taskId === undefined || body.taskId === null) return null
@@ -879,7 +905,7 @@ export function movementMarkOf(baselinesJson: string | undefined): number | null
   } catch { return null }
 }
 
-type SubmissionLine = { productId: number; counted: number; seen: number | null; checked: boolean; note: string | null }
+type SubmissionLine = { productId: number; counted: number; seen: number | null; checked: boolean; note: string | null } & LineCause
 export function submissionQuantity(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1_000_000_000 ? value : fail(400, 'inventory_check_invalid_quantity')
 }
@@ -889,7 +915,7 @@ function submissionLine(value: unknown): SubmissionLine {
   if (line.checked !== undefined && typeof line.checked !== 'boolean') fail(400, 'inventory_check_invalid_request')
   const note = line.note == null ? null : typeof line.note === 'string' ? line.note.trim() || null : fail(400, 'inventory_check_invalid_note')
   if (note !== null && note.length > 500) fail(400, 'inventory_check_invalid_note')
-  return { productId: positive(line.productId), counted: submissionQuantity(line.countedQuantity), seen: line.seenQuantity == null ? null : submissionQuantity(line.seenQuantity), checked: line.checked === true, note }
+  return { productId: positive(line.productId), counted: submissionQuantity(line.countedQuantity), seen: line.seenQuantity == null ? null : submissionQuantity(line.seenQuantity), checked: line.checked === true, note, ...lineCause(line) }
 }
 /**
  * The owner's way to count (ic_simple): products picked on the list, a count typed in each row, one Submit. The whole submission is recorded
@@ -945,9 +971,16 @@ export async function createInventoryCheckSubmission(db: D1Compat, principal: In
   const movedSince = unexplained.filter(item => item.line.seen !== null && Math.abs(item.line.seen - item.line.counted) <= COUNT_EPSILON)
   if (movedSince.length) fail(409, 'inventory_check_stock_changed', { productIds: movedSince.map(item => item.line.productId) })
   if (unexplained.length) fail(400, 'inventory_check_reason_required', { productIds: unexplained.map(item => item.line.productId) })
+  // A count below stock says what happened to the units. A counter who cannot see stock is not asked: that would tell them it differs.
+  const below = (item: typeof resolved[number]): boolean => access.fields.stock && item.baseline?.quantity != null && item.line.counted < item.baseline.quantity - COUNT_EPSILON
+  const unsaid = resolved.filter(item => below(item) && !item.line.removalKind)
+  // As with the reason above: a line the person saw as a match is a stale screen, not a missing Operation.
+  const staleBelow = unsaid.filter(item => item.line.seen !== null && Math.abs(item.line.seen - item.line.counted) <= COUNT_EPSILON)
+  if (staleBelow.length) fail(409, 'inventory_check_stock_changed', { productIds: staleBelow.map(item => item.line.productId) })
+  if (unsaid.length) fail(400, 'stock_kind_required', { productIds: unsaid.map(item => item.line.productId) })
   const now = new Date().toISOString(), id = crypto.randomUUID()
   const members = await Promise.all(resolved.map(async item => ({ product_id: item.line.productId, product: productById.get(item.line.productId), baseline: item.baseline,
-    state: item.state, counted: item.line.counted, reason: item.reason,
+    state: item.state, counted: item.line.counted, reason: item.reason, ...keptCause(item.line, item.baseline?.quantity != null && item.line.counted < item.baseline.quantity - COUNT_EPSILON, item.baseline?.quantity != null && item.line.counted > item.baseline.quantity + COUNT_EPSILON),
     event_request_id: `${key}-${item.line.productId}`, event_hash: await inventoryCheckDigest(JSON.stringify({ action: 'submit-line', hash, productId: item.line.productId })) })))
   if (members.some(member => !member.product || !member.baseline)) fail(409, 'inventory_check_baseline_changed')
   // A count differs when stock was readable and not equal to it; this is judged here for every viewer, so a count typed without seeing stock is still reviewed.
@@ -963,9 +996,11 @@ export async function createInventoryCheckSubmission(db: D1Compat, principal: In
   const stock = buildInventoryCheckStockQuery({ branchId, productIds })
   const comparisons = [...STOCK_COLUMNS, 'consistent'].map(column => `a.${column} IS json_extract(e.value,'$.${column}')`).join(' AND ')
   const supersede = options.approvals ? supersedeStatements({ ...params, submitted: JSON.stringify(productIds), key, hash }) : []
+  const kept = causeColumns(members, name => `json_extract(value,'$.${name}')`)
   const statements: Statement[] = [
     guard(`EXISTS(SELECT 1 FROM branches WHERE id=@branchId AND is_active=1)
       AND (${PHYSICAL_SCHEMA_SQL}) IS @signature AND (${LOW_STOCK_SIGNATURE_SQL}) IS @settingsSignature`, 'inventory_check_baseline_changed', { ...params, settingsSignature }),
+    ...foundDateGuard(members, params),
     guard(`(SELECT COUNT(*) FROM (${membership.rowsSql}))=@count`, 'inventory_check_baseline_changed', { ...membership.params, count: productIds.length }),
     { sql: `WITH actual AS (${stock.rowsSql}) SELECT CASE WHEN (SELECT COUNT(*) FROM actual)=@count AND NOT EXISTS(
       SELECT 1 FROM json_each(@baseline) e LEFT JOIN actual a ON a.product_id=json_extract(e.value,'$.product_id')
@@ -978,9 +1013,9 @@ export async function createInventoryCheckSubmission(db: D1Compat, principal: In
     ...supersede,
     { sql: `INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,revision,scope_json,started_at,updated_at,closed_at,approval_state,waiting_at)
       VALUES(@id,@organization,@branchId,@actorId,@title,'closed',0,@scopeJson,@now,@now,@now,'waiting',@now)`, params },
-    { sql: `INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,reason,revision,updated_by,updated_at)
+    { sql: `INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,reason,revision,updated_by,updated_at${kept.names})
       SELECT @id,json_extract(value,'$.product_id'),@branchId,json_extract(value,'$.product'),json_extract(value,'$.baseline.quantity'),json_extract(value,'$.baseline'),
-        json_extract(value,'$.state'),json_extract(value,'$.counted'),json_extract(value,'$.reason'),1,@actorId,@now FROM json_each(@members)`, params },
+        json_extract(value,'$.state'),json_extract(value,'$.counted'),json_extract(value,'$.reason'),1,@actorId,@now${kept.values} FROM json_each(@members)`, params },
     eventStatement(actor, { sessionId: id, action: 'create', key, hash, before: null, after: { status: 'closed', revision: 0, members: productIds.length }, result: { sessionRevision: 0 }, now }),
     { sql: `INSERT INTO inventory_check_events(session_id,product_id,actor_id,actor_name,action,request_id,request_hash,before_json,after_json,result_json,created_at)
       SELECT @id,json_extract(value,'$.product_id'),@actorId,@actorName,'observe',json_extract(value,'$.event_request_id'),json_extract(value,'$.event_hash'),
@@ -1019,9 +1054,9 @@ export async function createInventoryCheckSubmission(db: D1Compat, principal: In
 type LotLine = { batchId: number; scope: 'lot' | 'branch'; counted: number; seen: number | null }
 // A plain line (countedQuantity / seenQuantity, as the older writer takes it) counts the product's branch total with no received-date lines: a submission may mix both kinds.
 // A count is one total per product (owner A203): a line may carry that total AND its received dates (`plain` beside `lots`), and the dates must then add up to it.
-type LotSubmissionLine = { productId: number; checked: boolean; note: string | null; lots: LotLine[]; plain?: { counted: number; seen: number | null } }
-const LOT_SUBMISSION_LINE_KEYS = new Set(['productId', 'lots', 'checked', 'note'])
-const PLAIN_SUBMISSION_LINE_KEYS = new Set(['productId', 'countedQuantity', 'seenQuantity', 'checked', 'note'])
+type LotSubmissionLine = { productId: number; checked: boolean; note: string | null; lots: LotLine[]; plain?: { counted: number; seen: number | null } } & LineCause
+const LOT_SUBMISSION_LINE_KEYS = new Set(['productId', 'lots', 'checked', 'note', ...CAUSE_KEYS])
+const PLAIN_SUBMISSION_LINE_KEYS = new Set(['productId', 'countedQuantity', 'seenQuantity', 'checked', 'note', ...CAUSE_KEYS])
 const LOT_LINE_KEYS = new Set(['batchId', 'scope', 'counted', 'seen'])
 /** The lines one product may carry (getPlanLimits.inventoryCheckLotLinesPerProduct): more received dates than that on one product is not a count of it. */
 function lotSubmissionLine(value: unknown, sighted: boolean, perProduct: number): LotSubmissionLine {
@@ -1033,7 +1068,7 @@ function lotSubmissionLine(value: unknown, sighted: boolean, perProduct: number)
     if (plainNote !== null && plainNote.length > 500) fail(400, 'inventory_check_invalid_note')
     const plainSeen = line.seenQuantity == null ? null : submissionQuantity(line.seenQuantity)
     if (sighted && plainSeen === null) fail(400, 'inventory_check_invalid_request')
-    return { productId: positive(line.productId), checked: line.checked === true, note: plainNote, lots: [], plain: { counted: submissionQuantity(line.countedQuantity), seen: sighted ? plainSeen : null } }
+    return { productId: positive(line.productId), checked: line.checked === true, note: plainNote, lots: [], plain: { counted: submissionQuantity(line.countedQuantity), seen: sighted ? plainSeen : null }, ...lineCause(line) }
   }
   const totalled = line.countedQuantity !== undefined
   if (Object.keys(line).some(key => !(totalled ? PLAIN_SUBMISSION_LINE_KEYS.has(key) || key === 'lots' : LOT_SUBMISSION_LINE_KEYS.has(key)))) fail(400, 'inventory_check_invalid_request')
@@ -1053,11 +1088,11 @@ function lotSubmissionLine(value: unknown, sighted: boolean, perProduct: number)
   // A product is counted by received date or by its branch total, not both; a received date is counted once.
   if (lots.some(lot => lot.scope === 'branch') && lots.length !== 1) fail(400, 'inventory_check_invalid_request')
   if (new Set(lots.map(lot => lot.batchId)).size !== lots.length) fail(400, 'inventory_check_invalid_id')
-  if (!totalled) return { productId: positive(line.productId), checked: line.checked === true, note, lots }
+  if (!totalled) return { productId: positive(line.productId), checked: line.checked === true, note, lots, ...lineCause(line) }
   if (lots.some(lot => lot.scope !== 'lot')) fail(400, 'inventory_check_invalid_request')
   const seen = line.seenQuantity == null ? null : submissionQuantity(line.seenQuantity)
   if (sighted && seen === null) fail(400, 'inventory_check_invalid_request')
-  return { productId: positive(line.productId), checked: line.checked === true, note, lots, plain: { counted: submissionQuantity(line.countedQuantity), seen: sighted ? seen : null } }
+  return { productId: positive(line.productId), checked: line.checked === true, note, lots, plain: { counted: submissionQuantity(line.countedQuantity), seen: sighted ? seen : null }, ...lineCause(line) }
 }
 /** The quantity a line stands for right now: the received date's quantity at the branch, or the branch quantity for a branch-total line. */
 const LIVE_LINE_SQL = (line: string) => `CASE json_extract(${line},'$.scope')
@@ -1120,9 +1155,14 @@ export async function createInventoryCheckLotSubmission(db: D1Compat, principal:
   if (stale.length) fail(409, 'inventory_check_stock_changed', { productIds: stale })
   const unexplained = resolved.filter(item => item.state === 'issue' && !item.reason).map(item => item.line.productId)
   if (unexplained.length) fail(400, 'inventory_check_reason_required', { productIds: unexplained })
+  // As in the older writer: below stock needs the Operation, asked only of a counter who sees stock.
+  const below = (item: typeof resolved[number]): boolean => item.seen !== null && item.counted < item.seen - COUNT_EPSILON
+  const unsaid = resolved.filter(item => below(item) && !item.line.removalKind).map(item => item.line.productId)
+  if (unsaid.length) fail(400, 'stock_kind_required', { productIds: unsaid })
   const now = new Date().toISOString(), id = crypto.randomUUID()
   const members = await Promise.all(resolved.map(async item => ({ product_id: item.line.productId, product: productById.get(item.line.productId), baseline: item.seen,
-    state: item.state, counted: item.counted, reason: item.reason,
+    // A blind count's seen figure is read inside the write, so here it is not known: what was sent is kept and the approval uses what fits.
+    state: item.state, counted: item.counted, reason: item.reason, ...keptCause(item.line, item.seen === null || below(item), !item.line.lots.some(lot => lot.scope === 'lot') && (item.seen === null || item.counted > item.seen + COUNT_EPSILON)),
     event_request_id: `${key}-${item.line.productId}`, event_hash: await inventoryCheckDigest(JSON.stringify({ action: 'submit-line', hash, productId: item.line.productId })) })))
   const lotLines = resolved.flatMap(item => item.line.lots.map(lot => ({ product_id: item.line.productId, batch_id: lot.batchId, scope: lot.scope, seen: lot.seen, counted: lot.counted })))
   const params = { id, organization: actor.organization_id, branchId, actorId: actor.id, actorName: actorSnapshot(actor), title, scopeJson: JSON.stringify({ membership: 'submission', ...(task ? { task } : {}) }), now,
@@ -1133,8 +1173,10 @@ export async function createInventoryCheckLotSubmission(db: D1Compat, principal:
   const incompleteParams = { lotProducts: totalOnlyParams.lotProducts, lines: params.lines, branchId }
   const supersede = options.approvals ? supersedeStatements({ ...params, submitted: JSON.stringify(productIds), key, hash }) : []
   const lineAlias = 'e.value'
+  const kept = causeColumns(members, name => `json_extract(m.value,'$.${name}')`)
   const statements: Statement[] = [
     guard('EXISTS(SELECT 1 FROM branches WHERE id=@branchId AND is_active=1)', 'inventory_check_baseline_changed', params),
+    ...foundDateGuard(members, params),
     guard(`NOT EXISTS(SELECT 1 FROM json_each(@members) e LEFT JOIN products p ON p.id=json_extract(e.value,'$.product_id')
       WHERE p.id IS NULL OR p.name IS NOT json_extract(e.value,'$.product.name') OR p.image_path IS NOT json_extract(e.value,'$.product.image_path')
       OR p.unit IS NOT json_extract(e.value,'$.product.unit') OR p.parent_id IS NOT json_extract(e.value,'$.product.parent_id')
@@ -1153,12 +1195,12 @@ export async function createInventoryCheckLotSubmission(db: D1Compat, principal:
     { sql: `INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,revision,scope_json,started_at,updated_at,closed_at,approval_state,waiting_at)
       VALUES(@id,@organization,@branchId,@actorId,@title,'closed',0,@scopeJson,@now,@now,@now,'waiting',@now)`, params },
     // A blind count's baseline is the live sum of its lines, read by this very statement.
-    { sql: `INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,reason,revision,updated_by,updated_at)
+    { sql: `INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,reason,revision,updated_by,updated_at${kept.names})
       SELECT @id,json_extract(m.value,'$.product_id'),@branchId,json_extract(m.value,'$.product'),
         CASE WHEN @sighted=1 THEN json_extract(m.value,'$.baseline')
           ELSE COALESCE((SELECT SUM(${LIVE_LINE_SQL('e.value')}) FROM json_each(@lines) e WHERE json_extract(e.value,'$.product_id')=json_extract(m.value,'$.product_id')),
             (SELECT COALESCE((SELECT bs.quantity FROM branch_stock bs WHERE bs.product_id=json_extract(m.value,'$.product_id') AND bs.branch_id=@branchId),0))) END,
-        '{}',json_extract(m.value,'$.state'),json_extract(m.value,'$.counted'),json_extract(m.value,'$.reason'),1,@actorId,@now FROM json_each(@members) m`, params },
+        '{}',json_extract(m.value,'$.state'),json_extract(m.value,'$.counted'),json_extract(m.value,'$.reason'),1,@actorId,@now${kept.values} FROM json_each(@members) m`, params },
     { sql: `INSERT INTO inventory_check_lot_lines(session_id,product_id,branch_id,batch_id,scope,seen_quantity,counted_quantity,seen_source,created_at)
       SELECT @id,json_extract(e.value,'$.product_id'),@branchId,json_extract(e.value,'$.batch_id'),json_extract(e.value,'$.scope'),
         CASE WHEN @sighted=1 THEN json_extract(e.value,'$.seen') ELSE ${LIVE_LINE_SQL('e.value')} END,json_extract(e.value,'$.counted'),

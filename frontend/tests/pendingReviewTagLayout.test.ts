@@ -119,7 +119,7 @@ function CheckList({ selecting }) {
   return (
     <div className="w-full" data-fixture={selecting ? 'ic-list' : 'ic-list-readonly'}>
       <InventoryCheckListRows products={checkProducts} drafts={{}} selecting={selecting} canViewStock canViewCounts t={t}
-        onOpenProduct={noop} onToggle={noop} onCount={noop} onChecked={noop} onNote={noop} />
+        onOpenProduct={noop} onToggle={noop} onCount={noop} onChecked={noop} onCause={noop} />
     </div>
   )
 }

@@ -1,5 +1,8 @@
-/** What one planned line is sent with, stored before the write so a repeat is identical: the received date it lands on and the two figures the writer computes its target from. */
-export type Plan = { lot: number; scope: 'lot' | 'branch'; counted: number; seen: number; was?: number }
+/**
+ * What one planned line is sent with, stored before the write so a repeat is identical: the received date it lands on and the two figures the writer computes its target from;
+ * for a line below them its Operation; the Note that goes into its reason; and `said`, the figure a person gave, where `counted` is one part of it.
+ */
+export type Plan = { lot: number; scope: 'lot' | 'branch'; counted: number; seen: number; was?: number; kind?: string; note?: string; said?: number }
 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 

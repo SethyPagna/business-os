@@ -13,6 +13,9 @@ import { approvalLines, approvalResult, approvalShortfall, baselineOf, decisionO
 import { DEFAULT_COUNT_NOTE } from './inventoryCheckStatus.ts'
 import { INVALID_INPUT_CLASS } from '../shared/fieldMarks.tsx'
 import { REFUSAL_MESSAGES } from './inventoryCheckRefusals.ts'
+import InventoryCheckApprovalCause from './InventoryCheckApprovalCause.tsx'
+import { lineChoices, lineGaps, lossTotals, type ApprovalChoice } from './inventoryCheckApprovalChoices.ts'
+import type { InventoryCheckLineChoice } from '../../api/inventoryChecksTransport.ts'
 
 type Translator = (key: string) => string | null | undefined
 const label = (t: Translator, key: string, fallback: string) => { const value = t(key); return value && value !== key ? value : fallback }
@@ -27,6 +30,9 @@ const REASONS: Record<string, { key: string; fallback: string }> = {
   inventory_check_count_superseded: { key: 'inventory_check_reason_count_superseded', fallback: 'Another count covered it' },
   inventory_check_stock_adjusted: { key: 'inventory_check_reason_stock_adjusted', fallback: 'Stock changed by hand after the count' },
   inventory_check_no_lot: { key: 'inventory_check_reason_no_lot', fallback: 'No received date' },
+  stock_kind_required: { key: 'stock_kind_required', fallback: 'Choose Count, Broken or Lost.' },
+  stock_note_required: { key: 'stock_note_required', fallback: 'Write a note.' },
+  stock_date_required: { key: 'stock_date_required', fallback: 'Choose the received date.' },
 }
 /** Why a line is not applied, in a few words: its refusal code, or the plain fact that nobody applied it. */
 export function reasonLabel(t: Translator, code: string): string {
@@ -46,10 +52,13 @@ export type InventoryCheckApprovalPanelProps = {
   refused?: Readonly<Record<string, string>>
   /** What the last decision on a line was refused for, by product id, already in words. */
   lineErrors?: Readonly<Record<string, string>>
-  onApprove: () => void
+  /** The count's branch. */
+  branchId: number
+  /** `choices`: what the approver set on the lines (Operation, Note, received date). */
+  onApprove: (choices: InventoryCheckLineChoice[]) => void
   onReject: () => void
   onClose?: () => void
-  onAccept?: (productId: number) => void
+  onAccept?: (productId: number, choices: InventoryCheckLineChoice[]) => void
   /** Resolves true when the figures were saved (the editor then closes). */
   onModify?: (productId: number, figures: ModifyFigures) => Promise<boolean>
   onRejectLine?: (productId: number) => void
@@ -73,10 +82,21 @@ type Editor = { id: string; values: Record<string, string>; reason?: string; ask
  * modified line while the count is pending. Once stock may have moved for it there is no Reject and no per-line decision: it is finished by approving again (another approver takes it over
  * when the one who started it is gone) or ended by Close, which moves no stock, keeps the lines already applied and records the rest as not applied with the reason.
  */
-export default function InventoryCheckApprovalPanel({ approval, items, canDecide, canClose = false, busy, refused, lineErrors, onApprove, onReject, onClose, onAccept, onModify, onRejectLine, onReopen, t }: InventoryCheckApprovalPanelProps) {
+export default function InventoryCheckApprovalPanel({ approval, items, branchId, canDecide, canClose = false, busy, refused, lineErrors, onApprove, onReject, onClose, onAccept, onModify, onRejectLine, onReopen, t }: InventoryCheckApprovalPanelProps) {
   const [editor, setEditor] = useState<Editor | null>(null)
+  const [choices, setChoices] = useState<Record<string, ApprovalChoice>>({})
+  const [refusals, setRefusals] = useState(0)
   const lines = approvalLines(items, approval)
   const pending = approval.status === 'pending'
+  // The lines an approval would write now: open, modified, or left to finish. Only these say an Operation or a date.
+  const toWrite = pending && canDecide ? lines.filter(item => ['open', 'modified', 'applying'].includes(lineStateOf(item, approval))) : []
+  const losses = lossTotals(toWrite, approval, choices)
+  // Nothing is sent while a line lacks what it needs: it turns red where it is.
+  const approveLines = (named: readonly InventoryCheckSessionItem[], send: (sent: InventoryCheckLineChoice[]) => void) => {
+    if (named.some(item => { const gaps = lineGaps(item, approval, choices[String(item.product_id)]); return gaps.kind || gaps.note || gaps.date })) setRefusals(count => count + 1)
+    else send(lineChoices(named, approval, choices))
+  }
+  const trDefault = (key: string, fallback: string) => label(t, key, fallback)
   const who = approval.decided_by_name ? `@${approval.decided_by_name}` : ''
   const when = approval.decided_at ? fmtDateTime24(approval.decided_at) : ''
   const approve = label(t, 'inventory_check_approve', 'Approve'), approveAll = label(t, 'inventory_check_approve_all', 'Approve all'), reject = label(t, 'inventory_check_reject', 'Reject'), close = label(t, 'inventory_check_close', 'Close')
@@ -114,13 +134,14 @@ export default function InventoryCheckApprovalPanel({ approval, items, canDecide
       <div className="flex min-w-0 flex-1 basis-24 flex-wrap items-center gap-x-2 gap-y-1">
         <ApprovalChip status={approvalChipStatus(approval)} t={t} />
         <span className="tabular-nums">{label(t, 'inventory_check_differences', 'Differences')} {approval.lines}</span>
+        {losses.map(loss => <span key={loss.kind} data-approval-loss={loss.kind} className="rounded bg-red-50 px-1.5 font-semibold tabular-nums text-red-800 dark:bg-red-950/40 dark:text-red-200">{label(t, `stock_kind_${loss.kind}`, loss.kind)} {loss.units}</span>)}
         {pending && approval.applied > 0 ? <span data-approval-progress className="tabular-nums text-gray-600 dark:text-gray-300">{approval.applied}/{toApply}</span> : null}
         {approval.replaced ? <span data-approval-replaced-note className="text-gray-600 dark:text-gray-300">{label(t, 'inventory_check_approval_superseded', 'Replaced by a newer count')}</span> : null}
         {who || when ? <span data-approval-decided className="text-gray-600 dark:text-gray-300">{[who, when].filter(Boolean).join(' · ')}</span> : null}
         {claimedByAnother ? <span data-approval-in-progress className="text-amber-700 dark:text-amber-300">{label(t, 'inventory_check_approval_in_progress', 'Being applied by another approver')}</span> : null}
       </div>
       <span data-approval-header-actions className="inline-flex shrink-0 items-center gap-1">
-        {canDecide && pending ? <button type="button" data-approval-action="approve" className="btn-primary inline-flex min-h-10 shrink-0 items-center gap-1 px-3 text-xs disabled:opacity-60" aria-label={approveAll} title={approveAll} disabled={busy} onClick={onApprove}>
+        {canDecide && pending ? <button type="button" data-approval-action="approve" className="btn-primary inline-flex min-h-10 shrink-0 items-center gap-1 px-3 text-xs disabled:opacity-60" aria-label={approveAll} title={approveAll} disabled={busy} onClick={() => approveLines(toWrite, onApprove)}>
           <Check className="h-4 w-4" aria-hidden="true" />{approve}
         </button> : null}
         {/* Rejecting moves no stock and the Worker asks only for the right to approve, as for a line. */}
@@ -161,7 +182,7 @@ export default function InventoryCheckApprovalPanel({ approval, items, canDecide
         const resumable = state === 'applying'
         const rights = pending && !editing
         const actions: ReactNode[] = rights ? [
-          (decidable || resumable) && canDecide && onAccept ? <LineButton key="accept" name="accept" text={label(t, 'inventory_check_line_accept', 'Accept line')} disabled={busy} onClick={() => onAccept(productId)}><Check className="h-4 w-4" aria-hidden="true" /></LineButton> : null,
+          (decidable || resumable) && canDecide && onAccept ? <LineButton key="accept" name="accept" text={label(t, 'inventory_check_line_accept', 'Accept line')} disabled={busy} onClick={() => approveLines([item], sent => onAccept(productId, sent))}><Check className="h-4 w-4" aria-hidden="true" /></LineButton> : null,
           decidable && canDecide && onModify ? <LineButton key="modify" name="modify" text={label(t, 'inventory_check_line_modify', 'Modify')} disabled={busy} onClick={() => startEdit(item)}><Pencil className="h-4 w-4" aria-hidden="true" /></LineButton> : null,
           decidable && canClose && onRejectLine ? <LineButton key="reject" name="reject" text={label(t, 'inventory_check_line_reject', 'Reject line')} disabled={busy} onClick={() => onRejectLine(productId)}><X className="h-4 w-4" aria-hidden="true" /></LineButton> : null,
           (state === 'rejected' || state === 'modified') && canClose && onReopen ? <LineButton key="reopen" name="reopen" text={label(t, 'inventory_check_line_reopen', 'Reopen line')} disabled={busy} onClick={() => onReopen(productId)}><RotateCcw className="h-4 w-4" aria-hidden="true" /></LineButton> : null,
@@ -182,6 +203,7 @@ export default function InventoryCheckApprovalPanel({ approval, items, canDecide
             })}
           </ul> : null}
           {replacedBy || target === null ? null : <span data-approval-target={id} className={`tabular-nums font-semibold ${done ? 'text-emerald-700 dark:text-emerald-300' : ''}`}>{label(t, 'inventory_check_approval_set_to', 'Set to')} {target}</span>}
+          {toWrite.includes(item) && !editing ? <InventoryCheckApprovalCause item={item} branchId={branchId} approval={approval} choice={choices[id]} onChange={change => setChoices(previous => ({ ...previous, [id]: { ...previous[id], ...change } }))} refusals={refusals} busy={busy} tr={trDefault} /> : null}
           {decidedChip}
           {state === 'applied' ? <span data-approval-line-note="applied" className="text-emerald-700 dark:text-emerald-300">{label(t, 'inventory_check_line_state_applied', 'Applied')}</span> : null}
           {state === 'applying' ? <span data-approval-line-note="applying" className="text-amber-700 dark:text-amber-300">{label(t, 'inventory_check_line_state_applying', 'Being applied')}</span> : null}

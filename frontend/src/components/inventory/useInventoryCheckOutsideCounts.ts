@@ -33,7 +33,8 @@ export function useInventoryCheckOutsideCounts(boundary: string, branchId: strin
   useEffect(() => {
     if (!key || !ready) return
     const controller = new AbortController()
-    readInventoryCheckOutsideCounts({ branchId, page, pageSize: OUTSIDE_PAGE_SIZE, ...scope }, controller.signal).then(data => {
+    // 'all' names no branch, which is every branch, the ones disabled since included.
+    readInventoryCheckOutsideCounts({ branchId: branchId === 'all' ? '' : branchId, page, pageSize: OUTSIDE_PAGE_SIZE, ...scope }, controller.signal).then(data => {
       if (controller.signal.aborted) return
       // An older Worker ignores `view` and answers the whole list: that is not this list.
       const usable = data?.view === 'outside' && Array.isArray(data.active) && Array.isArray(data.items)
