@@ -34,5 +34,15 @@ for (const as of ['admin', 'manager']) {
     assert.deepEqual(photos(w), [FIVE[0], FIVE.slice(0, 3)])
   }
 }
-runImportCases(cases, { accounts: { manager: { permissions: { products: true, 'products:image': true } } } })
+cases['manager, in the product window: the five that are there stay, a new fourth photo is refused'] = async (s, w) => {
+  give(w)
+  for (const path of [...FIVE, ...NEW]) w.exec(`INSERT INTO file_assets(original_name, stored_name, public_path) VALUES('photo', 'photo', '${path}')`)
+  const save = (image_gallery) => s.call('PUT', `/api/products/${CREAM}`, { name: 'Night Cream', image_gallery }, { as: 'manager' })
+  const refused = await save([...FIVE.slice(0, 3), NEW[3]])
+  assert.deepEqual([refused.status, refused.json.code, photos(w)], [409, 'product_image_limit_exceeded', [FIVE[0], FIVE]], JSON.stringify(refused.json))
+  const turned = [FIVE[0], FIVE[4], FIVE[3], FIVE[2], FIVE[1]]
+  const kept = await save(turned)
+  assert.deepEqual([kept.status, photos(w)], [200, [FIVE[0], turned]], JSON.stringify(kept.json))
+}
+runImportCases(cases, { accounts: { manager: { permissions: { products: true, 'products:image': true, 'products:edit': true } } } })
   .then(() => console.log('PASS exact photos, Undo of a run'), (error) => { console.error(error); process.exitCode = 1 })
