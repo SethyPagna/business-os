@@ -5,6 +5,7 @@
 //   - telegram_chat_id            -> which chat receives every business report
 //   - audit_log_retention_days    -> how soon the audit trail deletes itself
 //   - loyalty_points_enabled      -> whether customers earn and spend points
+//   - customer_portal_signup_enabled -> whether strangers may open website accounts
 //   - customer_portal_telegram_*  -> whether customers sign in with Telegram, and which
 //                                    bot the website sends them to
 //                                    (lib/portalTelegramGate, routes/portalTelegramSetup)
@@ -20,7 +21,7 @@
 // ('Telegram_Chat_ID ') is caught too. Suffix and prefix matched so the next
 // integration's credential row is covered the day it lands.
 
-const ADMIN_ONLY_SETTING_KEYS = new Set(['telegram_chat_id', 'audit_log_retention_days', 'loyalty_points_enabled'])
+const ADMIN_ONLY_SETTING_KEYS = new Set(['telegram_chat_id', 'audit_log_retention_days', 'loyalty_points_enabled', 'customer_portal_signup_enabled'])
 const ADMIN_ONLY_SETTING_PREFIXES = ['drive_sync_', 'customer_portal_telegram_']
 const ADMIN_ONLY_SETTING_SUFFIXES = ['_refresh_token', '_token', '_secret', '_api_key', '_password']
 
