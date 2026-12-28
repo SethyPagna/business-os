@@ -87,7 +87,7 @@ import {
   type ParsedCsvRow,
 } from './importCsv'
 import { exportedStockCell, isStoredAmountAsShown, parseImportCost, importCostSource, parseImportNumericValue, normalizeImportMoney, normalizeImportSellingPrice } from './importNumbers'
-import { addRowDateEvidence, CONTACT_DATE_NOT_USED, dateCellAsTyped, importDateColumns, readContactDate, readImportDate, rowHasShortDate, settleDateRow, unreadableDate, type DateOrderEvidence, type DateRefusal } from './importDates'
+import { addRowDateEvidence, CONTACT_DATE_NOT_USED, dateCellAsTyped, importDateColumns, momentOf, readContactDate, readImportDate, rowHasShortDate, settleDateRow, unreadableDate, type DateOrderEvidence, type DateRefusal } from './importDates'
 import { addRowQuantityEvidence, importQuantityRefusal, quantityCellText, readImportQuantity, rowHasGroupedQuantity, settleQuantityRow, type QuantityEvidenceByColumn } from './importQuantities'
 import { createMembershipNumberAllocator, membershipGlob } from './membershipNumber'
 import {
@@ -4196,15 +4196,10 @@ export async function classifyInventory(db: D1Compat, rows: ParsedCsvRow[], inve
     // Tuesday") instead of every imported movement silently landing at
     // today/now regardless of what the file says.
     // A date that cannot be read is refused, never replaced by today; a time in it is the shop's clock.
-    const typedDate = row.date || row.received_date
-    const dateCell = readImportDate(typedDate)
-    let movementDate: string | null = null
-    try {
-      if (dateCell.kind === 'date') movementDate = dateCell.time ? parseSalesImportDateTime(`${dateCell.date}${dateCell.time}`) : `${dateCell.date}T00:00:00.000Z`
-    } catch { /* refused below: a day with an impossible time */ }
-    if (dateCell.kind !== 'blank' && !movementDate) {
-      const refusal = dateCell.kind === 'refused' ? dateCell : unreadableDate(typedDate)
-      results.push({ rowNumber: row._rowNumber, action: 'error', code: refusal.code, params: refusal.params, identifier: str(row.sku) || str(row.barcode) || str(row.name) || null, existingId: Number(product.id) || null, message: refusal.message, changes: {}, data: row })
+    const dateCell = readImportDate(row.date || row.received_date)
+    const movementDate = dateCell.kind !== 'date' ? null : dateCell.time ? momentOf(dateCell, 'GMT+0700') : `${dateCell.date}T00:00:00.000Z`
+    if (dateCell.kind === 'refused') {
+      results.push({ rowNumber: row._rowNumber, action: 'error', code: dateCell.code, params: dateCell.params, identifier: str(row.sku) || str(row.barcode) || str(row.name) || null, existingId: Number(product.id) || null, message: dateCell.message, changes: {}, data: row })
       continue
     }
     const data: Record<string, unknown> = {

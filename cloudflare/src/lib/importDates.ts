@@ -67,7 +67,20 @@ export function readImportDate(value: unknown, evidence: DateOrderEvidence = {})
     }
   }
   const date = iso ? normalizeToIsoDate(iso[1], 'day-first') : dayFirst && monthFirst ? (evidence.monthFirst ? monthFirst : dayFirst) : dayFirst || monthFirst
-  return date ? { kind: 'date', date, time: iso ? iso[2] : short!.time } : unreadableDate(value)
+  const time = date && readClock(date, iso ? iso[2] : short!.time)
+  return date && time != null ? { kind: 'date', date, time } : unreadableDate(value)
+}
+
+/** The time as typed when it can be read later ("9:05", "2:30 PM", "24:00" for the end of the day); null for one no clock shows ("25:00"). */
+function readClock(date: string, time: string): string | null {
+  const spaced = ` ${time.slice(1).replace(/(\d)([ap]m)$/i, '$1 $2')}`
+  return [time, spaced].find((clock) => !Number.isNaN(Date.parse(`${date}${clock}`))) ?? null
+}
+
+/** The moment of a cell that was read. A time without a zone is on the clock of `zone`. */
+export function momentOf({ date, time }: { date: string; time: string }, zone: 'UTC' | 'GMT+0700'): string {
+  const clock = time.replace(/^[ T]/, '').trim() || '00:00'
+  return new Date(`${date} ${clock}${/(?:Z|UTC|[+-]\d{1,2}:?\d{2})$/i.test(clock) ? '' : ` ${zone}`}`).toISOString()
 }
 
 /** The warning on the row of a saved contact: it keeps the day it was added, whatever the file says. */
@@ -79,10 +92,7 @@ export function readContactDate(row: Record<string, unknown>): { at: string | nu
     const cell = readImportDate(row[column])
     if (cell.kind === 'blank') continue
     if (cell.kind === 'refused') return { at: null, refused: cell }
-    const clock = cell.time.replace(/^[ T]/, '').replace(/^(\d):/, '0$1:').trim()
-    const moment = new Date(`${cell.date}T${clock || '00:00'}${/(?:Z|[+-]\d{2}:\d{2})$/i.test(clock) ? '' : 'Z'}`)
-    if (Number.isNaN(moment.getTime())) return { at: null, refused: unreadableDate(row[column]) }
-    at ??= moment.toISOString()
+    at ??= momentOf(cell, 'UTC')
   }
   return { at, refused: null }
 }
