@@ -270,6 +270,6 @@
     {"name":"0339_product_list_order_indexes.sql","sha256":"e41c394d1bde31043052c7877268a724e9bf7412e8bee3dd0e531bdb45604a25","class":"SCHEMA","reason":"Four partial indexes on products and product_batches; no table, trigger or row changes, the same on every client."},
     {"name":"0340_product_list_stamp.sql","sha256":"693ece840688c08c6c1a1da222a91446a94496724455891c1dbd5fc874e0a62d","class":"GENERIC-DATA","reason":"One random stamp row in system_flags, inserted only if absent, and three triggers on products that renew it; no product row is read or changed, the same on every client."},
     {"name":"0345_return_refund_payments.sql","sha256":"8ab547afad1dff8d5d863147ea7849ffacca5848ca7a43cdaf1c06cf863db0d9","class":"SCHEMA","reason":"DDL only: four nullable columns on returns for how a refund was paid back; stored rows stay NULL."},
-    {"name":"0347_moved_product_can_be_removed.sql","sha256":"c077f37e053f4f965e7d8942946ec1f7212c2f052b1d0f320f55a089d6f4a2ef","class":"SCHEMA","reason":"DDL only: the transfer-record guard on products covers the id alone, so a moved product can be removed; no row changes, the same on every client."}
+    {"name":"0347_moved_product_can_be_removed.sql","sha256":"1d8e4fd7b65d7e9a9a163e8f26d5085c1020ddd605f2a5c20821a28460abfcf6","class":"SCHEMA","reason":"DDL only: the transfer-record guard on products covers the id alone, so a moved product can be removed; no row changes, the same on every client."}
   ]
 }

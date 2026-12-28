@@ -11,7 +11,7 @@ import { hasAcquisitionCostInput } from './acquisitionCostAccess'
 import { businessToday } from './businessDateWindow'
 import { dateToBatchCode, normalizeTypedDate } from './batchCode'
 import { identityBarcodeKey, barcodeIdentityMatches, isRealBarcode, normalizeLeadingZeroBarcodeForCleanup, normalizeProductGroupName } from './productDetailRule'
-import { identityBarcodeMatchSql } from './productIdentity'
+import { comparableName, identityBarcodeMatchSql, nameSpellings } from './productIdentity'
 
 // The name as SQLite's LOWER sees it in the statements below (A to Z only), runs of spaces as one.
 const asStoredName = (value: unknown) => String(value ?? '').trim().replace(/\s+/g, ' ').replace(/[A-Z]/g, (letter) => letter.toLowerCase())
@@ -802,12 +802,12 @@ export async function commitStockSession(env: Env, user: SessionUser, raw: unkno
   {
     const createLinesForFold = request.items.filter((line) => line.kind === 'create_receive' && line.product)
     if (createLinesForFold.length) {
-      const nameClause = buildInClause('name', [...new Set(createLinesForFold.map((line) => asStoredName(line.product?.name)))])
-      const candidates = await db.prepare(`SELECT id,name,barcode FROM products WHERE is_active=1 AND LOWER(TRIM(REPLACE(REPLACE(REPLACE(name,'  ',' '),'  ',' '),'  ',' '))) IN (${nameClause.sql})`).all<Row>(nameClause.params)
+      const candidates = await db.prepare(`SELECT id,name,barcode FROM products WHERE is_active=1 AND LOWER(TRIM(REPLACE(REPLACE(REPLACE(name,'  ',' '),'  ',' '),'  ',' '))) IN (SELECT value FROM json_each(@names))`)
+        .all<Row>({ names: JSON.stringify(createLinesForFold.flatMap((line) => nameSpellings(line.product?.name))) })
       for (const line of createLinesForFold) {
         const product = line.product as CanonicalProduct
         const duplicate = candidates.find((row) =>
-          normalizeProductGroupName(String(row.name)) === normalizeProductGroupName(String(product.name))
+          comparableName(row.name) === comparableName(product.name)
           && barcodeIdentityMatches(row.barcode, product.barcode))
         if (duplicate) createFolds.set(line.line_id, {
           id: Number(duplicate.id), name: String(duplicate.name), barcode: String(duplicate.barcode ?? ''),
@@ -909,8 +909,8 @@ export async function commitStockSession(env: Env, user: SessionUser, raw: unkno
   const dateBatchLines = request.items.filter((line) => line.kind === 'receive' && line.batch_id == null)
   const createLines = request.items.filter((line) => line.kind === 'create_receive')
   const stockCreateLines = createLines.filter((line) => line.quantity > 0)
-  const duplicateNameClause = createLines.length
-    ? buildInClause('name', [...new Set(createLines.map((line) => asStoredName(line.product?.name)))])
+  const duplicateNames = createLines.length
+    ? JSON.stringify([...new Set(createLines.flatMap((line) => nameSpellings(line.product?.name)))])
     : null
   const imagePaths = [...new Set(createLines.flatMap((line) => {
     const gallery = (line.product?.image_gallery as string[] | undefined) || []
@@ -928,8 +928,8 @@ export async function commitStockSession(env: Env, user: SessionUser, raw: unkno
     Promise.resolve(facts.batches.filter(row => dateBatchLines.some(line => line.product_id === Number(row.variant_product_id)))),
     createLines.length ? sessionColumns(env, db).then(columns => columns.get('products') as Set<string>) : Promise.resolve(new Set<string>()),
     stockCreateLines.length ? db.prepare('SELECT id FROM branches WHERE is_active=1 ORDER BY id').all<Row>() : Promise.resolve([] as Row[]),
-    duplicateNameClause
-      ? db.prepare(`SELECT id,name,barcode,cost_price_usd,cost_price_khr FROM products WHERE is_active=1 AND LOWER(TRIM(REPLACE(REPLACE(REPLACE(name,'  ',' '),'  ',' '),'  ',' '))) IN (${duplicateNameClause.sql})`).all<Row>(duplicateNameClause.params)
+    duplicateNames
+      ? db.prepare(`SELECT id,name,barcode,cost_price_usd,cost_price_khr FROM products WHERE is_active=1 AND LOWER(TRIM(REPLACE(REPLACE(REPLACE(name,'  ',' '),'  ',' '),'  ',' '))) IN (SELECT value FROM json_each(@names))`).all<Row>({ names: duplicateNames })
       : Promise.resolve([] as Row[]),
     rowsIn<Row>(db, imagePaths, 'public_path', 'SELECT id,public_path FROM file_assets'),
     Promise.resolve(facts.baselines),
@@ -973,7 +973,7 @@ export async function commitStockSession(env: Env, user: SessionUser, raw: unkno
   for (const line of createLines) {
     if (createFolds.has(line.line_id)) continue
     const product = line.product as CanonicalProduct
-    const key = `${normalizeProductGroupName(product.name)}${identityBarcodeKey(product.barcode)}`
+    const key = `${comparableName(product.name)}${identityBarcodeKey(product.barcode)}`
     if (identityKeys.has(key)) fail('Two create_receive lines describe the same product identity.', 409, 'duplicate_product')
     identityKeys.add(key)
   }
@@ -991,7 +991,7 @@ export async function commitStockSession(env: Env, user: SessionUser, raw: unkno
       // row), mirroring pickSameIdentityRow. Same rule, same answer as the
       // manual product form and the CSV import.
       const duplicate = duplicateCandidates.find((row) =>
-        normalizeProductGroupName(row.name) === normalizeProductGroupName(product.name)
+        comparableName(row.name) === comparableName(product.name)
         && barcodeIdentityMatches(row.barcode, product.barcode))
       if (duplicate) fail(`"${duplicate.name}" already exists with this barcode.`, 409, 'duplicate_product', { duplicate })
     }

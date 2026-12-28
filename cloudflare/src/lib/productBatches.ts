@@ -162,13 +162,15 @@ export function purchaseTag(purchase: PurchaseIdentity): string {
 }
 
 /** Prospective receipt identity. Dates remain display labels, not price identity. */
+// THE answer to "which received date do incoming goods join": every road asks it, and must say which purchase they are
+// (null only for goods that are no purchase: a correction or a count).
 export function resolveReceiptLotTarget(
   lots: ReceiptLotCandidate[],
   receivedAt: string,
   unitCostUsd: number | null,
   baselineBatchId: number,
-  explicitBatchId?: number | null,
-  purchase?: PurchaseIdentity | string | null,
+  explicitBatchId: number | null | undefined,
+  purchase: PurchaseIdentity | string | null,
 ): ReceiptLotTarget {
   // Null for a receipt that is no purchase (a correction, a count): it joins by date and cost as before. A string is the
   // tag of a purchase already recorded (a stock-in line moved to another date stays that purchase).
@@ -201,8 +203,8 @@ export function resolveReceiptLotTarget(
 export async function prepareReceiptLotTarget(db: D1Compat, input: {
   productId: number; receivedDate?: string | null; unitCostUsd?: number | null;
   batchId?: number | null; preserveHistoricalUnitCost?: boolean;
-  /** Set by a receipt that is a purchase: its stock-in session, the same on a retry. */
-  purchaseTime?: string | null; supplierId?: number | null; supplierName?: string | null;
+  /** A purchase's stock-in session or request, the same on a retry; null for a correction or a count. */
+  purchaseTime: string | null; supplierId?: number | null; supplierName?: string | null;
   paymentStatus?: string | null; creditDueDate?: string | null;
 }): Promise<ReceiptLotTarget & { maximumBatchId: number; existingReceivedCostUsd: number | null }> {
   const rows = await db.prepare(`SELECT pb.id,pb.batch_key,pb.received_at,pb.unit_cost_usd,pb.received_cost_usd,
@@ -777,7 +779,7 @@ export async function receiveBatchStock(db: D1Compat, input: {
   provenanceKey?: string
   preserveHistoricalUnitCost?: boolean
   /** A purchase's stock-in session: it then joins only a lot of the same supplier, payment, due date and session. */
-  purchaseTime?: string | null
+  purchaseTime: string | null
   ordinaryReceiving?: true
   /** Internal stock-revert only: replay the recorded lot, not a new purchase. */
   historicalReceiptReplay?: boolean

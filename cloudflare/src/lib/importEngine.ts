@@ -2573,6 +2573,8 @@ export async function classifyProducts(
         message: `This file was exported from the app, so ${value} is a count, not a delivery. Use Inventory, Import, Set exact count, or leave this cell empty.`, changes: {}, data: row })
       continue
     }
+    // A delivery's expiry is what its own row says: an empty cell never gives new goods the product's old date.
+    data.lot_expiry_date = data.expiry_date
     keepStoredFieldsOnBlankCells(data, known, row)
 
     // Blank money cells on a matched row keep the existing values -- see
@@ -8255,7 +8257,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
                     productId: r.existingId,
                     batchKey: target.batchKey,
                     lotCode: d.lot_code,
-                    expiryDate: d.expiry_date ?? null,
+                    expiryDate: d.lot_expiry_date ?? null,
                     receivedAt: d.received_date,
                     unitCostUsd: receiptUnitCostUsd,
                     receiptTotalCostUsd,

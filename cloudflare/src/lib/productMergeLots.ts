@@ -142,6 +142,19 @@ export function lotJoinKey(lot: MergeLotRow): string | null {
     lot.payment_status || '', lot.credit_due_date || '', lotPurchaseTag(lot.batch_key)]) : null
 }
 
+/**
+ * Whether moved units may go onto a received date the other product already has: the same day, cost, supplier and purchase.
+ * The lot a move makes carries the supplier and the key's tag, not the payment, so a tagged purchase is compared by its tag.
+ */
+export function movedLotJoins(from: MergeLotRow, to: MergeLotRow): boolean {
+  const facts = (lot: MergeLotRow) => {
+    const tag = lotPurchaseTag(lot.batch_key)
+    return JSON.stringify([mergeLotReceivedDate(lot.received_at), lot.unit_cost_usd == null ? null : Number(lot.unit_cost_usd),
+      lot.supplier_id || String(lot.supplier_name ?? '').trim().toLowerCase() || '', tag || [lot.payment_status || '', lot.credit_due_date || '']])
+  }
+  return facts(from) === facts(to)
+}
+
 function positiveCost(value: unknown): number | null {
   if (value == null || value === '') return null
   const cost = Number(value)

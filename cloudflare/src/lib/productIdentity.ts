@@ -302,29 +302,47 @@ export function pickSameIdentityRow<T extends { id?: number; barcode?: string | 
  * rankBarcodeIdentityWinner) for the case this name group already holds two
  * or more DIFFERENT real barcodes and a broken/empty incoming value has to
  * pick one to wildcard against.
+ *
+ * With findIdentityMatch(es) below this is THE answer to "which other product is the same item": a product a person marked
+ * "Keep both" with `self` (the edited product; null for one not yet made) is never it.
  */
 export async function findSameIdentityProduct(
   db: D1Compat,
   name: string,
   barcode: unknown,
   excludeId: number | null,
+  self: KeptApartRow | null,
 ): Promise<{ id: number; name: string; barcode: string; cost_price_usd: number; cost_price_khr: number } | null> {
-  // Compared with SQLite's LOWER below, so folded as it folds (A to Z only).
-  const nameKey = sqliteNameKey(String(name ?? '').trim().replace(/\s+/g, ' '))
-  if (!nameKey) return null
+  const wanted = comparableName(name)
+  if (!wanted) return null
   const rows = await db.prepare(`
     SELECT p.id, p.name, p.barcode, p.cost_price_usd, p.cost_price_khr,
            COALESCE((SELECT SUM(bs.quantity) FROM branch_stock bs WHERE bs.product_id = p.id), 0) AS live_stock_quantity
     FROM products p
     WHERE p.is_active = 1
-      AND LOWER(TRIM(REPLACE(REPLACE(REPLACE(p.name, '  ', ' '), '  ', ' '), '  ', ' '))) = @nameKey
+      AND (LOWER(TRIM(REPLACE(REPLACE(REPLACE(p.name, '  ', ' '), '  ', ' '), '  ', ' '))) IN (SELECT value FROM json_each(@nameKeys))
+        OR (@barcode <> '' AND TRIM(p.barcode) = @barcode))
       AND (@excludeId IS NULL OR p.id != @excludeId)
     ORDER BY p.id ASC
     LIMIT 200
   `).all<{ id: number; name: string; barcode: string; cost_price_usd: number; cost_price_khr: number; live_stock_quantity: number }>({
-    nameKey, excludeId,
+    nameKeys: JSON.stringify(nameSpellings(name)), barcode: String(barcode ?? '').trim(), excludeId,
   })
-  return pickSameIdentityRow(rows, barcode)
+  const named = rows.filter((row) => comparableName(row.name) === wanted)
+  if (!self || !named.length) return pickSameIdentityRow(named, barcode)
+  const keptApart = await readKeptApart(db)
+  return pickSameIdentityRow(named.filter((row) => !keptApart(self, row)), barcode)
+}
+
+/** A name as people read it: spacing, small or capital letters (accented ones too) and composed or decomposed letters aside. */
+export const comparableName = (name: unknown): string => String(name ?? '').normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase()
+
+// The stored name keys a typed name may stand under: SQLite folds A to Z only, so each spelling of the accented letters is asked.
+export function nameSpellings(name: unknown): string[] {
+  const typed = String(name ?? '').trim().replace(/\s+/g, ' ')
+  const lower = typed.toLowerCase()
+  const forms = [typed, lower, typed.toUpperCase(), lower.replace(/(^|\s)(\S)/g, (_all, gap: string, first: string) => gap + first.toUpperCase())]
+  return [...new Set(forms.flatMap((form) => [sqliteNameKey(form.normalize('NFC')), sqliteNameKey(form.normalize('NFD'))]))]
 }
 
 // Finds another ACTIVE product row that is genuinely the same item as
@@ -359,7 +377,11 @@ export async function findIdentityMatch(
   // candidate is broken/empty and the group holds several real codes),
   // rankBarcodeIdentityWinner picks the same row canonicalProductBarcode
   // would choose as the merge survivor -- most stock, then lowest id.
-  const matches = candidates.filter((candidate) => barcodeIdentityMatches(candidate.barcode, source.barcode))
+  let matches = candidates.filter((candidate) => barcodeIdentityMatches(candidate.barcode, source.barcode))
+  if (matches.length) {
+    const keptApart = await readKeptApart(db)
+    matches = matches.filter((candidate) => !keptApart(source, candidate))
+  }
   return matches.length ? rankBarcodeIdentityWinner(matches) : null
 }
 
@@ -395,11 +417,12 @@ export async function findIdentityMatches(
     if (!candidatesByNameKey.has(candidate.name_key)) candidatesByNameKey.set(candidate.name_key, [])
     candidatesByNameKey.get(candidate.name_key)!.push(candidate)
   }
+  const keptApart = await readKeptApart(db)
   for (const source of sources) {
     const nameKey = nameKeyOf(source.name)
     if (!nameKey) continue
     const pool = candidatesByNameKey.get(nameKey) || []
-    const matches = pool.filter((candidate) => candidate.id !== source.id && barcodeIdentityMatches(candidate.barcode, source.barcode))
+    const matches = pool.filter((candidate) => candidate.id !== source.id && barcodeIdentityMatches(candidate.barcode, source.barcode) && !keptApart(source, candidate))
     if (matches.length) result.set(source.id, rankBarcodeIdentityWinner(matches))
   }
   return result

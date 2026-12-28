@@ -6,6 +6,7 @@ import type { SessionUser } from './auth'
 import { getActionTier } from './permissions'
 import { actorSnapshot } from './actorSnapshot'
 import { allocateAcrossLots, readFifoLotAvailabilityForCart, type FifoLotAvailability } from './productBatches'
+import { lotPurchaseTag, movedLotJoins, type MergeLotRow } from './productMergeLots'
 import { canonicalTransferAuthorityGuardStatement } from './canonicalBranchIdentity'
 import { transferIntentAuditStatement } from './transferOperationReceipt'
 import { broadcast } from '../durable-objects/broadcastHub'
@@ -54,6 +55,8 @@ const lotSnapshotSql = `json_object('id',id,'variant_product_id',variant_product
 // for the destination-lot batch lookups added by P4-4a.
 const qualifyLotSnapshot = (alias: string) =>
   lotSnapshotSql.replaceAll(/\b(id|variant_product_id|batch_key|lot_code|received_at|expiry_date|notes)\b(?=[,)])/g, `${alias}.$1`)
+// What says which delivery a lot is; kept out of the recorded snapshots, which a replay compares as they were.
+const lotPurchaseColumns = 'batch_key,received_at,unit_cost_usd,supplier_id,supplier_name,payment_status,credit_due_date'
 const receiptSql = `(SELECT id FROM transfer_operation_receipts WHERE operation_id=@operation)`
 const assert = (condition: string, params: Record<string, unknown>): Statement => ({ sql: `INSERT INTO branches(name) SELECT NULL WHERE COALESCE((${condition}),0)=0`, params })
 
@@ -117,63 +120,20 @@ export async function planTransferOperation(db: D1Compat, args: {
   // 4. Every source lot (product_batches row) any line's takes reference.
   const takenBatchIds = [...new Set(linePlans.flatMap(plan => plan.takes.map(take => take.batchId)))]
   const lotRows = takenBatchIds.length
-    ? await db.prepare(`SELECT id,${lotSnapshotSql} AS snapshot,unit_cost_usd FROM product_batches WHERE id IN (SELECT value FROM json_each(@ids)) AND is_active=1`)
-      .all<{ id: number; snapshot: string; unit_cost_usd: number | null }>({ ids: JSON.stringify(takenBatchIds) })
+    ? await db.prepare(`SELECT id,${lotSnapshotSql} AS snapshot,${lotPurchaseColumns} FROM product_batches WHERE id IN (SELECT value FROM json_each(@ids)) AND is_active=1`)
+      .all<MergeLotRow & { snapshot: string; unit_cost_usd: number | null }>({ ids: JSON.stringify(takenBatchIds) })
     : []
   const lotById = new Map(lotRows.map(row => [Number(row.id), row]))
 
-  // 5. Destination-lot matches for cross-product lines, by lot code or (when
-  // a take's source lot has none) by expiry date. Reading isn't possible
-  // before the source lots above are known (the match key comes from the
-  // source lot's own lot_code/expiry_date), so this is a second wave, still
-  // fixed at 2 round trips regardless of how many lines/takes there are.
-  const lotCodePairs = new Map<string, { destProductId: number; lotCode: string }>()
-  const expiryPairs = new Map<string, { destProductId: number; expiryDate: string }>()
-  for (const [i, line] of args.lines.entries()) {
-    if (line.destProductId === line.productId) continue
-    for (const take of linePlans[i].takes) {
-      const lot = lotById.get(take.batchId)
-      if (!lot) continue // reported as a conflict below, once per take
-      const sourceLot = JSON.parse(lot.snapshot) as Lot
-      const lotCode = String(sourceLot.lot_code || '').trim() || null
-      if (lotCode) lotCodePairs.set(`${line.destProductId}:${lotCode}`, { destProductId: line.destProductId, lotCode })
-      else if (sourceLot.expiry_date) expiryPairs.set(`${line.destProductId}:${sourceLot.expiry_date}`, { destProductId: line.destProductId, expiryDate: sourceLot.expiry_date })
-    }
-  }
-  // json_each(@pairs) joins, same unbounded-list idiom this file already
-  // uses for @allocations below -- a composite (product, key) match has no
-  // natural IN-clause form, and a transfer's line count is bounded by the
-  // request body size long before this JSON payload could be.
-  const lotCodeMatchByKey = new Map<string, Lot>()
-  if (lotCodePairs.size) {
-    const rows = await db.prepare(`
-      SELECT ${qualifyLotSnapshot('pb')} AS snapshot
-      FROM json_each(@pairs) j
-      JOIN product_batches pb ON pb.variant_product_id=json_extract(j.value,'$.destProductId')
-        AND pb.batch_key=json_extract(j.value,'$.lotCode') AND pb.is_active=1
-    `).all<{ snapshot: string }>({ pairs: JSON.stringify([...lotCodePairs.values()]) })
-    for (const row of rows) {
-      const lot = JSON.parse(row.snapshot) as Lot
-      lotCodeMatchByKey.set(`${lot.variant_product_id}:${lot.batch_key}`, lot)
-    }
-  }
-  const expiryMatchByKey = new Map<string, Lot>()
-  if (expiryPairs.size) {
-    const rows = await db.prepare(`
-      SELECT ${qualifyLotSnapshot('pb')} AS snapshot
-      FROM json_each(@pairs) j
-      JOIN product_batches pb ON pb.variant_product_id=json_extract(j.value,'$.destProductId')
-        AND pb.expiry_date=json_extract(j.value,'$.expiryDate') AND pb.is_active=1
-    `).all<{ snapshot: string }>({ pairs: JSON.stringify([...expiryPairs.values()]) })
-    // ORDER BY id LIMIT 1 in the old per-line query -- keep only the
-    // lowest-id row per (product, expiry_date) group.
-    for (const row of rows) {
-      const lot = JSON.parse(row.snapshot) as Lot
-      const key = `${lot.variant_product_id}:${lot.expiry_date}`
-      const existing = expiryMatchByKey.get(key)
-      if (!existing || lot.id < existing.id) expiryMatchByKey.set(key, lot)
-    }
-  }
+  // 5. The destination products' received dates, for cross-product lines: which one may take the units (movedLotJoins), and
+  // which lot keys are taken. One read, however many lines there are.
+  const otherProducts = [...new Set(args.lines.filter(line => line.destProductId !== line.productId).map(line => line.destProductId))]
+  const destinationLots = otherProducts.length
+    ? await db.prepare(`SELECT id,${lotSnapshotSql} AS snapshot,variant_product_id,lot_code,expiry_date,is_active,${lotPurchaseColumns}
+        FROM product_batches WHERE variant_product_id IN (SELECT value FROM json_each(@ids)) ORDER BY id`)
+      .all<MergeLotRow & { snapshot: string; variant_product_id: number; lot_code: string | null; expiry_date: string | null }>({ ids: JSON.stringify(otherProducts) })
+    : []
+  const takenKeys = new Set(destinationLots.map(lot => `${lot.variant_product_id}:${lot.batch_key}`))
 
   // ---- The loop itself: pure, no awaits, identical statement output. ----
   for (const [ordinal, line] of args.lines.entries()) {
@@ -198,19 +158,23 @@ export async function planTransferOperation(db: D1Compat, args: {
       let key = sourceLot.batch_key
       if (line.destProductId !== line.productId) {
         const lotCode = String(sourceLot.lot_code || '').trim() || null
-        const match = lotCode
-          ? lotCodeMatchByKey.get(`${line.destProductId}:${lotCode}`)
-          : sourceLot.expiry_date ? expiryMatchByKey.get(`${line.destProductId}:${sourceLot.expiry_date}`) : undefined
-        destination = match ?? null
-        const pendingKey = `${line.destProductId}:${lotCode || sourceLot.expiry_date || sourceLot.id}`
-        key = destination?.batch_key || pendingLots.get(pendingKey) || lotCode || `transfer-${crypto.randomUUID()}`
+        const match = lotCode || sourceLot.expiry_date ? destinationLots.find(lot => lot.variant_product_id === line.destProductId
+          && Number(lot.is_active) === 1 && (lotCode ? lot.lot_code === lotCode || lot.batch_key === lotCode : lot.expiry_date === sourceLot.expiry_date)
+          && movedLotJoins(source, lot)) : undefined
+        destination = match ? JSON.parse(match.snapshot) as Lot : null
+        const pendingKey = JSON.stringify([line.destProductId, lotCode || sourceLot.expiry_date || sourceLot.id, source.supplier_id,
+          source.supplier_name, source.unit_cost_usd, lotPurchaseTag(source.batch_key), source.payment_status, source.credit_due_date])
+        const wanted = lotCode ? lotCode + lotPurchaseTag(source.batch_key) : ''
+        key = destination?.batch_key || pendingLots.get(pendingKey)
+          || (wanted && !takenKeys.has(`${line.destProductId}:${wanted}`) ? wanted : `transfer-${crypto.randomUUID()}${lotPurchaseTag(source.batch_key)}`)
         if (!destination && !pendingLots.has(pendingKey)) {
           pendingLots.set(pendingKey, key)
-          statements.push({ sql: `INSERT INTO product_batches(variant_product_id,batch_key,lot_code,received_at,expiry_date,notes,is_active,batch_number,unit_cost_usd)
-            SELECT @product,@key,@lot,@received,@expiry,@notes,1,COALESCE(MAX(batch_number),0)+1,@usd FROM product_batches WHERE variant_product_id=@product`,
+          takenKeys.add(`${line.destProductId}:${key}`)
+          statements.push({ sql: `INSERT INTO product_batches(variant_product_id,batch_key,lot_code,received_at,expiry_date,notes,is_active,batch_number,unit_cost_usd,supplier_id,supplier_name)
+            SELECT @product,@key,@lot,@received,@expiry,@notes,1,COALESCE(MAX(batch_number),0)+1,@usd,@supplierId,@supplierName FROM product_batches WHERE variant_product_id=@product`,
           params: { product: line.destProductId, key, lot: lotCode, received: sourceLot.received_at, expiry: sourceLot.expiry_date, notes: sourceLot.notes,
             // The movement snapshot keeps the source lot's cost as it was; the NEW lot is stored to 4 places (cost-4dp).
-            usd: storedLotCost(costSnapshot.unitCostUsd) } })
+            usd: storedLotCost(costSnapshot.unitCostUsd), supplierId: source.supplier_id ?? null, supplierName: source.supplier_name ?? null } })
         }
       }
       allocations.push({ source_batch_id: take.batchId, destination_batch_id: destination?.id ?? null, destination_batch_key: key, quantity: take.quantity, source_snapshot: sourceLot, destination_snapshot: destination, cost_snapshot: costSnapshot })

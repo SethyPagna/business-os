@@ -352,7 +352,7 @@ registerApplier('products', 'create', 'product', async (env, row, reviewer, wait
   if (!name) throw new Error('Pending product create is missing a name')
   // Owner rulings 9 and 16 (13 Oct 2026): a create the direct route would fold into an existing product is folded
   // here too, with its starting quantity recorded as a normal stock-in.
-  const createTwin = await findSameIdentityProduct(getDb(env), name, body.barcode, null)
+  const createTwin = await findSameIdentityProduct(getDb(env), name, body.barcode, null, null)
   if (createTwin) return applyApprovedCreateFold(env, row, reviewer, createTwin, name, body, waitUntil)
   const changesImages = productImageFieldsChanged(body)
   if (changesImages) await assertPendingProductImagePermission(env, row)
@@ -549,7 +549,7 @@ registerApplier('products', 'update', 'product', async (env, row, reviewer, wait
     const current = await getDb(env).prepare('SELECT name, barcode FROM products WHERE id = @id')
       .get<{ name: string | null; barcode: string | null }>({ id })
     const { nextName, nextBarcode, changesIdentity } = resolveProductIdentityEdit(current, body)
-    const identityTwin = changesIdentity ? await findSameIdentityProduct(getDb(env), nextName, nextBarcode, Number(id)) : null
+    const identityTwin = changesIdentity ? await findSameIdentityProduct(getDb(env), nextName, nextBarcode, Number(id), current ?? null) : null
     if (identityTwin) return applyApprovedIdentityMerge(env, row, reviewer, reviewerUser, identityTwin, nextName, nextBarcode == null ? null : String(nextBarcode), body, waitUntil)
   }
   const submittedImageFields = Object.prototype.hasOwnProperty.call(body, 'image_path')

@@ -3,7 +3,7 @@
 import type { D1Compat } from './db'
 import { buildAuditStatement } from './audit'
 import { productStockGuardStatement, openSaleProductIds } from './productStockGuard'
-import { identityBarcodeIsRealSql, identityBarcodeKeySql } from './productIdentity'
+import { twinSql } from './removedProducts'
 import { executeStockTransaction } from './stockTransaction'
 
 export const CLEANUP_REMOVAL_APPLIER = 'product.cleanup_removal'
@@ -34,10 +34,7 @@ export async function replayBulkRemoval(db: D1Compat, actor: Actor, direction: '
   const listed = 'id IN (SELECT value FROM json_each(@ids))'
   if (direction === 'undo') {
     // A product whose name and barcode another one took meanwhile would come back as its double: nothing comes back then.
-    const twin = `SELECT 1 FROM products p JOIN products t ON t.name_key=p.name_key AND +t.is_active=1 AND t.id<>p.id
-      WHERE p.${listed} AND p.is_active IS NOT 1
-        AND (NOT ${identityBarcodeIsRealSql('t.barcode')} OR NOT ${identityBarcodeIsRealSql('p.barcode')} OR ${identityBarcodeKeySql('t.barcode')}=${identityBarcodeKeySql('p.barcode')})
-        AND t.id NOT IN (SELECT value FROM json_each(@ids))`
+    const twin = `SELECT 1 FROM products p WHERE p.${listed} AND p.is_active IS NOT 1 AND ${twinSql('p')}`
     const refuse = () => new BulkRemovalReplayError('Another product now has the name and barcode of one of these, so they cannot be brought back together. Nothing was changed.', 'removal_undo_twin')
     if (await db.prepare(`${twin} LIMIT 1`).get(params)) throw refuse()
     await executeStockTransaction(db, [

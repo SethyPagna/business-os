@@ -2812,11 +2812,12 @@ async function findSameProductIdentityProduct(
   name: string,
   barcode: unknown,
   excludeId: number | null,
+  self: { name: string | null; barcode: string | null } | null,
 ): Promise<{ id: number; name: string; barcode: string; cost_price_usd: number | null; cost_price_khr: number | null } | null> {
   // The lookup itself (the name-group SQL narrow + pickSameIdentityRow) lives
   // in lib/productIdentity.ts so the review applier judges a queued create or
   // edit at approval by this very rule.
-  return findSameIdentityProduct(getDb(env), name, barcode, excludeId)
+  return findSameIdentityProduct(getDb(env), name, barcode, excludeId, self)
 }
 
 // The Sep 16 2026 create-fold (a create that identifies as the SAME product as an existing active row folds into
@@ -2892,7 +2893,7 @@ app.post('/', async (c) => {
   // reviewer approves. The tier test is maybeQueueForReview's own.
   const duplicate = getPermissionTier(user, 'products') === 'review'
     ? null
-    : await findSameProductIdentityProduct(c.env, name, body.barcode, null)
+    : await findSameProductIdentityProduct(c.env, name, body.barcode, null, null)
   if (duplicate) {
     // Owner ruling 16 (13 Oct 2026): a starting quantity typed on a fold is recorded as a normal stock-in in the
     // same D1 batch as the fold; refused, never silently dropped (lib/createFold.ts).
@@ -3438,7 +3439,7 @@ app.put('/:id', async (c) => {
     // key and no longer reaches this block at all.
     const { nextName, nextBarcode, changesIdentity } = resolveProductIdentityEdit(current, body)
     if (changesIdentity) {
-      const duplicate = await findSameProductIdentityProduct(c.env, nextName, nextBarcode, Number(id))
+      const duplicate = await findSameProductIdentityProduct(c.env, nextName, nextBarcode, Number(id), current as { name: string | null; barcode: string | null })
       // An Undo / Redo never merges: another product holds the old name now, so the name and barcode stay as they are.
       if (duplicate && restoring) {
         for (const field of ['name', 'barcode'] as const) {
@@ -3447,7 +3448,7 @@ app.put('/:id', async (c) => {
           delete body[field]
           if (stillHeld) delete stillHeld[field]
         }
-      } else if (duplicate && !(await readKeptApart(getDb(c.env)))(current as { name: string | null; barcode: string | null }, duplicate)) {
+      } else if (duplicate) {
         // Sep 16 2026 ruling: this row's edit now identifies it as the SAME
         // product as `duplicate` -- fold this row INTO it (foldDuplicateProductInto,
         // the one merge path, transfer-aware and undo-evidenced) rather than
@@ -5100,10 +5101,8 @@ export async function foldDuplicateProductInto(
     })
   }
 
-  // Rewrite the duplicate's transfer provenance onto the keeper BEFORE
-  // deactivating it -- 0151's transfer_product_identity_update trigger
-  // refuses to flip is_active on a product still referenced by ANY member
-  // row, so this must land first, in the same batch. transfer_members_
+  // Rewrite the duplicate's transfer provenance onto the keeper in this same batch, or its transfers would name a removed
+  // product (0347 lets the flip through). transfer_members_
   // immutable_update refuses any UPDATE unconditionally, so it is dropped
   // immediately before and recreated byte-identically immediately after
   // (same construction as 0165's/0168's statement-scoped trigger drops).
