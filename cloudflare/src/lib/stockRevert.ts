@@ -139,12 +139,13 @@ async function isLotStampedRow(db: D1Compat, id: number): Promise<boolean> {
 }
 
 // Duplicate-merge rows ('adjustment', written by routes/products.ts) are owned
-// by the merge and reversed by its History Undo. The write-off is stored as a
-// NEGATIVE adjustment, which no standalone stock change ever writes, so a
-// Revert would move stock the wrong way; the carry-in is found by its text.
+// by the merge and reversed by its History Undo. A removed row's stock is a
+// 'write_off' (before 27 Dec 2026 a NEGATIVE adjustment, which no standalone
+// stock change ever writes); it and the carry-in are found by their text.
 const MERGE_ROW_REASON = /\) removed -- stock written off|\) into this product --|\[merge:[^\]]+\]/
 
 function isMergeOwnedRow(m: Pick<RevertMovementRow, 'movement_type' | 'quantity' | 'reason'>): boolean {
+  if (m.movement_type === 'write_off') return MERGE_ROW_REASON.test(String(m.reason ?? ''))
   if (m.movement_type !== 'adjustment') return false
   return Number(m.quantity) < 0 || MERGE_ROW_REASON.test(String(m.reason ?? ''))
 }

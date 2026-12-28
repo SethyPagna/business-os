@@ -1,6 +1,7 @@
 import type { RequestMetrics } from '../lib/requestMetrics'
 import { productStockGuardAnswer, productStockGuardError } from '../lib/productStockGuard'
 import type { UndoApplierEffects } from '../lib/undoAppliers'
+import { MERGE_REMOVE_STOCK_CODE, MERGE_REMOVE_STOCK_MESSAGE } from '../lib/productMerge'
 import { stockTransactionRefusal } from '../lib/stockTransaction'
 import { Hono, type Context } from 'hono'
 import { SUPPLIER_VIEW_REFUSAL, acquisitionCostResponses, canViewSupplier, hasAcquisitionCostInput, projectAcquisitionCosts } from '../lib/acquisitionCostAccess'
@@ -568,7 +569,7 @@ async function completeServerHistoryTransition(c: Context<{ Bindings: Env; Varia
       ? await mergeReplayPermissionEffects(c.env, payload, user, direction)
       : { changesProductImages: false, choicePermissionError: null }
     const { changesProductImages: replayChangesProductImages, choicePermissionError } = replayPermissionEffects
-    if (choicePermissionError) return c.json({ success: false, code: choicePermissionError, error: 'Current permission is required to replay the saved Resolve choices.' }, 403)
+    if (choicePermissionError) return c.json({ success: false, code: choicePermissionError, error: choicePermissionError === MERGE_REMOVE_STOCK_CODE ? MERGE_REMOVE_STOCK_MESSAGE : 'Current permission is required to replay the saved Resolve choices.' }, 403)
     // The applier's own declared permission gates its replay -- full tier,
     // checked HERE at operate time too (recording is gated the same way, but
     // rows written before this gate existed, or by a user since demoted,

@@ -371,11 +371,11 @@ async function main() {
       assert.equal(stats.batchesFolded, 0)
     })
 
-    await check('a balancing NEGATIVE movement is written per branch, naming the reason and the user', () => {
-      const rows = q(d1, `SELECT branch_id, quantity, reason, user_id, user_name FROM inventory_movements
-                          WHERE movement_type = 'adjustment' ORDER BY branch_id`)
-      assert.equal(rows.length, 2, 'one write-off movement per branch that held stock')
-      assert.deepEqual(rows.map((r) => [r.branch_id, r.quantity]), [[SHOP, -7], [WAREHOUSE, -3]])
+    await check('a write-off movement is written per branch, at the lots\' cost, naming the reason and the user', () => {
+      // One line per branch and received date (29 Dec 2026); together each branch loses exactly what it held.
+      const rows = q(d1, `SELECT branch_id, quantity, total_cost_usd, reason, user_id, user_name FROM inventory_movements
+                          WHERE movement_type = 'write_off' ORDER BY branch_id`)
+      assert.deepEqual(rows.map((r) => [r.branch_id, r.quantity, r.total_cost_usd]).sort((a, b) => a[0] - b[0] || b[2] - a[2]), [[SHOP, 4, 36], [SHOP, 3, 24], [WAREHOUSE, 3, 27]])
       for (const r of rows) {
         assert.match(String(r.reason), /removed -- stock written off/, 'the ledger line must say WHY the stock left')
         assert.match(String(r.reason), new RegExp(`\\(#${DUP}\\)`), 'the ledger line must name the removed record')
@@ -383,12 +383,12 @@ async function main() {
         assert.equal(r.user_name, 'reviewer', 'the ledger line stores the account USERNAME')
         assert.notEqual(r.user_name, 'Reviewer', 'never the display name -- the two differ in this fixture on purpose')
       }
-      const stamped = q(d1, `SELECT created_at FROM inventory_movements WHERE movement_type = 'adjustment'`)
+      const stamped = q(d1, `SELECT created_at FROM inventory_movements WHERE movement_type = 'write_off'`)
       for (const r of stamped) assert.ok(String(r.created_at || '').length > 0, 'the ledger line must be stamped WHEN')
     })
 
     await check('the survivor\'s ledger nets to zero for the written-off stock -- it stays balanced', () => {
-      const perBranch = q(d1, `SELECT branch_id, SUM(quantity) AS net FROM inventory_movements
+      const perBranch = q(d1, `SELECT branch_id, SUM(CASE WHEN movement_type = 'write_off' THEN -quantity ELSE quantity END) AS net FROM inventory_movements
                                WHERE product_id = ${KEEPER} GROUP BY branch_id ORDER BY branch_id`)
       assert.deepEqual(perBranch, [{ branch_id: SHOP, net: 0 }, { branch_id: WAREHOUSE, net: 0 }],
         'the discarded row\'s +7/+3 receipts and the -7/-3 write-off must cancel on the row that inherited both')

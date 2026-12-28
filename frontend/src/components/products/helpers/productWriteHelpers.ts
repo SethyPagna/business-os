@@ -689,7 +689,7 @@ export function resolveRestoredProductParentId(
 const FORM_EMPTY: Record<string, unknown> = { discount_enabled: 0, discount_type: 'percent', discount_percent: 0, discount_amount_usd: 0,
   discount_amount_khr: 0, discount_badge_color: '#e11d48', low_stock_threshold: 10, out_of_stock_threshold: 0, expiry_alert_days: 30 }
 // Each is one thing: one part changed by the person keeps all of theirs, so a clash is asked and never mixed.
-const ONE_THING = [['discount_enabled', 'discount_type', 'discount_percent', 'discount_amount_usd', 'discount_amount_khr', 'discount_label', 'discount_badge_color', 'discount_starts_at', 'discount_ends_at'], ['image_path', 'image_gallery']]
+const ONE_THING = [['discount_enabled', 'discount_type', 'discount_percent', 'discount_amount_usd', 'discount_amount_khr', 'discount_label', 'discount_badge_color', 'discount_starts_at', 'discount_ends_at'], ['image_path', 'image_gallery'], ['selling_price_usd', 'selling_price_khr'], ['wholesale_price_usd', 'wholesale_price_khr']]
 // Not the row's figures: stock has its own writers, the rest only steers the save.
 const NEVER_TAKEN = new Set(['id', 'stock_quantity', 'updated_at', 'expectedUpdatedAt', 'client_request_id', 'userId', 'userName'])
 

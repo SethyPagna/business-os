@@ -49,6 +49,9 @@ export const CUTOVER_HISTORY_RULES: Readonly<Record<string, CutoverHistoryRule>>
   'supplier.backfill': 'leave',
   'product.conflict_mark': 'leave',
   'product.fill_details': 'leave',
+  // Catalog membership only: no stock, no branch.
+  'product.cleanup_removal': 'leave',
+  'product.replace_removal': 'leave',
   // Writes only the group of old losses: no stock, no branch.
   'loss.sort': 'leave',
   'branch.update': 'close_if_either',

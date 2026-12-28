@@ -178,7 +178,7 @@ check('the merge carries the links that are NOT integer product FKs', () => {
 
 check('a WRITE-OFF zeroes the lots in place and leaves a balancing ledger line', () => {
   assert.ok(/const writeOffStock = stockDisposition === 'write_off'/.test(mergeBlock))
-  assert.ok(/quantity: -qty,/.test(mergeBlock), 'the write-off must post a NEGATIVE movement, not just delete stock')
+  assert.ok(/'write_off', q, NULL, NULL, c/.test(mergeBlock), 'the write-off must post a removal movement, not just delete stock')
   assert.ok(/const writeOffText = `\$\{removal \? `\$\{removal\.note\} -- ` : ''\}\$\{writeOffReason\(dup, `\$\{mergeContext\}/.test(mergeBlock), 'the ledger line must say why the stock left, in the words of the person first')
   assert.equal(mergeBlock.match(/reason: writeOffText/g)?.length, 2, 'every write-off row carries that text')
   assert.ok(/DELETE FROM branch_batch_stock WHERE batch_id = @id/.test(mergeBlock), 'the written-off lots must be emptied')

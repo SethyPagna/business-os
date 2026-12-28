@@ -31,6 +31,8 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
   product_has_stock: 'product_has_stock',
   product_in_stock_in: 'product_in_stock_in',
   product_in_open_sale: 'product_in_open_sale',
+  transfer_product_removed: 'transfer_product_removed',
+  product_removed_or_merged: 'product_removed_or_merged',
   // A write that came without a usable request id (lib/stockMutationReceipt.ts): the pack says to reload and try again.
   client_request_id_required: 'client_request_id_required',
   invalid_client_request_id: 'invalid_client_request_id',

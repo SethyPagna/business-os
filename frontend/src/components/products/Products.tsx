@@ -2693,6 +2693,7 @@ function ProductsFullEditor() {
       }
       if (pendingReview) {
         notify(tr('reason_submitted_for_review', 'Submitted for review -- changes will appear once approved.'))
+        if (renamedAlone) notify(tr('product_renamed_alone', 'Saved for this product only. The other products were not renamed.', 'បានរក្សាទុកសម្រាប់ផលិតផលនេះប៉ុណ្ណោះ។ ផលិតផលផ្សេងទៀតមិនបានប្ដូរឈ្មោះទេ។'), 'warning')
         return
       }
 

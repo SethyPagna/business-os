@@ -78,6 +78,14 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
     assert.deepEqual(answer.json.params, { names: NAME })
     shop.assertUntouched(before, 'twin')
   })
+  // A pair marked "Keep both" is two products: the other one does not replace it, so the goods come back.
+  await world.run(async () => {
+    const sale = await sell(40)
+    await remove['clean-up']()
+    world.stockWrite(() => world.exec(`INSERT INTO products(id,name,sku,barcode,category,unit,stock_quantity,selling_price_usd,selling_price_khr,is_active) VALUES(203,'${NAME}','SKU-203','8850000103','Skin','pcs',0,3.68,15088,1)`))
+    world.exec(`INSERT INTO product_duplicate_dismissals(cluster_type,cluster_value) VALUES('name',lower('${NAME}'))`)
+    shop.ok(await shop.cancel(sale), 'kept apart')
+  })
   await world.run(async () => {
     world.stockWrite(() => {
       world.exec(`INSERT INTO products(id,name,sku,barcode,category,unit,stock_quantity,selling_price_usd,selling_price_khr,cost_price_usd,cost_price_khr,is_active) VALUES(201,'Rose Serum','SKU-201','8850000101','Skin','pcs',10,12.5,51250,5,20500,1)`)
