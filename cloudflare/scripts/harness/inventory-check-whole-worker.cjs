@@ -214,7 +214,7 @@ async function createCountShop(edits) {
   /** A count of product 105 at Shop on its received date: `counted` against the `seen` figure of now. It waits for approval. */
   shop.count = async (counted, { as = 'counter', taskId } = {}) => {
     const seen = shop.lot()
-    const answer = ok(await send('POST', '/api/inventory-checks/submissions', { branchId: SHOP, requestId: key('count'), ...(taskId ? { taskId } : {}), lines: [{ productId: PRODUCT, countedQuantity: counted, seenQuantity: seen, note: 'counted on the shelf', lots: [{ batchId: LOT, scope: 'lot', counted, seen }] }] }, { as }), 'count')
+    const answer = ok(await send('POST', '/api/inventory-checks/submissions', { branchId: SHOP, requestId: key('count'), ...(taskId ? { taskId } : {}), lines: [{ productId: PRODUCT, countedQuantity: counted, seenQuantity: seen, note: 'counted on the shelf', ...(counted < seen ? { stock_reason: 'Correction' } : {}), lots: [{ batchId: LOT, scope: 'lot', counted, seen }] }] }, { as }), 'count')
     return answer.json.item.id
   }
   /** A count task of both products; product 106 counted as it stands (5: nothing differs, so no stock approval); the task's own approval. */
@@ -223,7 +223,7 @@ async function createCountShop(edits) {
   shop.approveTask = async (taskId) => ok(await send('POST', `/api/inventory-checks/tasks/${taskId}/approve`, { requestId: key('task-approval') }), 'approve task')
   /** One count of both products at Shop: 105 (12 on its received date) and 106 (5). */
   shop.countBoth = async (night, day, { as = 'counter' } = {}) => {
-    const line = (productId, batchId, counted) => { const seen = shop.lot(batchId); return { productId, countedQuantity: counted, seenQuantity: seen, note: 'counted on the shelf', lots: [{ batchId, scope: 'lot', counted, seen }] } }
+    const line = (productId, batchId, counted) => { const seen = shop.lot(batchId); return { productId, countedQuantity: counted, seenQuantity: seen, note: 'counted on the shelf', ...(counted < seen ? { stock_reason: 'Correction' } : {}), lots: [{ batchId, scope: 'lot', counted, seen }] } }
     return ok(await send('POST', '/api/inventory-checks/submissions', { branchId: SHOP, requestId: key('count'), lines: [line(PRODUCT, LOT, night), line(106, 1061, day)] }, { as }), 'count both').json.item.id
   }
   const decide = (sessionId, body, { as = 'admin', requestId = key('approve') } = {}) => send('POST', `/api/inventory-checks/sessions/${sessionId}/approval`, { ...body, requestId }, { as })

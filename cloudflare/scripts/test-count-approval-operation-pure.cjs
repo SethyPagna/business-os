@@ -6,7 +6,8 @@
 const { createDamagedLineShop, SERUM, SHOP, assert } = require('./harness/damaged-line-shop.cjs')
 
 ;(async () => {
-  const shop = await createDamagedLineShop()
+  // The counter sees stock, so the form asks and sends the reason; a blind count's reason is the approver's to choose.
+  const shop = await createDamagedLineShop({ accounts: { clerk: { permissions: { inventory: true, inventory_checks: true, inventory_check_show_stock: true } } } })
   const { world } = shop
   world.raw.prepare("INSERT OR REPLACE INTO system_flags(key,value) VALUES('read_switches',?)")
     .run(JSON.stringify({ epoch: 1, set_at: '2026-11-03T00:00:00.000Z', set_by: 1, switches: { ic_simple: 'on', ic_fix_stock: 'on' } }))
@@ -14,9 +15,7 @@ const { createDamagedLineShop, SERUM, SHOP, assert } = require('./harness/damage
     const seen = shop.stock(SERUM, SHOP), counted = seen - 2
     const line = { productId: SERUM, countedQuantity: counted, seenQuantity: seen, checked: false, note: 'Not on the shelf' }
     const submit = (more) => shop.call('POST', '/api/inventory-checks/submissions', { branchId: SHOP, requestId: shop.key('count'), lines: [{ ...line, ...more }] }, { as: 'clerk' })
-    // A count form from before the reasons knows no such key and is refused for it; the approval must answer for that count as well.
-    let made = await submit({ stock_reason: 'Missing' })
-    if (made.status === 400) made = await submit({})
+    const made = await submit({ stock_reason: 'Missing' })
     assert.equal(made.status, 201, JSON.stringify(made.json))
     const mark = shop.movementMark()
     const approved = await shop.call('POST', `/api/inventory-checks/sessions/${made.json.item.id}/approval`, { decision: 'approve', requestId: shop.key('approve') })

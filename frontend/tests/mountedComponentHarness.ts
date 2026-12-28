@@ -73,6 +73,8 @@ export class MemoryNode {
     if (value !== '' && value != null) this.appendChild(this.ownerDocument.createTextNode(String(value)))
     domVersion += 1
   }
+  /** A dropdown's choices: react-dom walks them when it renders a <select>. */
+  get options(): MemoryNode[] | undefined { return this.tagName === 'SELECT' ? descendantsOf(this).filter((node) => node.tagName === 'OPTION') : undefined }
   get firstChild(): MemoryNode | null { return this.childNodes[0] ?? null }
   get lastChild(): MemoryNode | null { return this.childNodes[this.childNodes.length - 1] ?? null }
   get parentElement(): MemoryNode | null { return this.parentNode?.nodeType === 1 ? this.parentNode : null }

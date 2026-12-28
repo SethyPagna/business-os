@@ -10,9 +10,10 @@ const pending: InventoryCheckApproval = { status: 'pending', lines: 2, applied: 
 const item = (id: number, name: string, counted: number, baseline: number, extra: Partial<InventoryCheckSessionItem> = {}): InventoryCheckSessionItem => ({
   product_id: id, state: counted === baseline ? 'done' : 'issue', counted_quantity: counted, reason: counted === baseline ? null : 'Broken box', revision: 1,
   baseline_quantity: baseline, current_quantity: baseline, product_snapshot: { id, name }, ...extra })
+// Both lines are fully explained by the counter (a received date for the extra units, an Operation for the missing ones): what a line still lacks is pinned by inventoryCheckApprovalCause.test.ts.
 const items = [
-  item(1, 'Serum A', 12, 7, { current_stock: { recorded_damaged_quantity: 2 }, current_quantity: 7 }),
-  item(2, 'Cream B', 3, 5, { current_quantity: 4 }),
+  item(1, 'Serum A', 12, 7, { current_stock: { recorded_damaged_quantity: 2 }, current_quantity: 7, found_batch_id: 11 }),
+  item(2, 'Cream B', 3, 5, { current_quantity: 4, removal_kind: 'broken' }),
   item(3, 'Soap C', 5, 5),
 ]
 
@@ -21,7 +22,8 @@ const calls: Call[] = []
 const base = { approval: pending, items, canDecide: true, busy: false, t: (key: string) => key, onApprove: () => { calls.push('approve') }, onReject: () => { calls.push('reject') } }
 const harness = await createHarness({})
 const live: MountedSurface[] = []
-const mount = async (props: Record<string, unknown> = {}) => { const surface = await harness.mount({ component: 'components/inventory/InventoryCheckApprovalPanel.tsx', props: { ...base, ...props }, app: {}, doubles: {} }); live.push(surface); return surface }
+const doubles = { 'api/inventoryChecksTransport.ts': { readInventoryCheckLots: async () => ({ productId: 1, branchId: 1, lots: [{ batchId: 11, receivedAt: '2026-10-01', expiry: null, quantity: 7 }] }) } }
+const mount = async (props: Record<string, unknown> = {}) => { const surface = await harness.mount({ component: 'components/inventory/InventoryCheckApprovalPanel.tsx', props: { ...base, ...props }, app: {}, doubles }); live.push(surface); return surface }
 const action = (surface: MountedSurface, name: string) => surface.findAll(node => node.getAttribute('data-approval-action') === name)[0]
 const lineOf = (surface: MountedSurface, id: number) => surface.find(node => node.getAttribute('data-approval-line') === String(id), `line ${id}`)
 const disabled = (node: MemoryNode) => node.getAttribute('disabled') !== null || (node as unknown as { disabled?: boolean }).disabled === true

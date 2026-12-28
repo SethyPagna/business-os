@@ -1,3 +1,4 @@
+import { getInventoryCheckAccess } from '../lib/inventoryCheckAccess'
 import type { RequestMetrics } from '../lib/requestMetrics'
 import { getPlanLimits } from '../lib/planTier'
 import { productStockGuardError, productHasStockSql, productStockGuardStatement, assertProductsActive } from '../lib/productStockGuard'
@@ -153,10 +154,10 @@ app.use('*', async (c, next) => {
     && getActionTier(user, 'products', 'add') === 'full'
   if (productOnlySessionEntry) return next()
   // Whoever may lower stock has to choose a reason, so the list alone (labels, no figure) also opens without the right to view Inventory: for any Inventory writer, and for
-  // a person whose merge may write stock off.
+  // a person whose merge may write stock off, or who counts stock.
   const reasonsForAWriter = c.req.method === 'GET'
     && ['/reasons', '/api/inventory/reasons'].includes(c.req.path)
-    && (getPermissionTier(user, 'inventory') !== 'none' || getActionTier(user, 'products', 'merge_duplicates') === 'full')
+    && (getPermissionTier(user, 'inventory') !== 'none' || getActionTier(user, 'products', 'merge_duplicates') === 'full' || getInventoryCheckAccess(user).canCheck)
   if (reasonsForAWriter) return next()
   // View revocation narrows reads only; writes keep their own action gates.
   const tier = c.req.method === 'GET' || c.req.method === 'HEAD'
@@ -1656,15 +1657,15 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
   let quantity = Number(body.quantity)
   // A count variance (INV S6) is an approved count line: the lot writer computes the target (max(0, live + counted - seen)) from what it reads inside its own pinned write, so the line carries no
   // quantity of its own, no expected figure and no tag. It is accepted only as a scoped Set written under an approval claim, which the receipt wrapper checks inside the stock batch.
-  let variance: { counted: number; seen: number } | undefined
+  let variance: { counted: number; seen: number; moved?: true } | undefined
   if (body.variance !== undefined) {
     const sent = body.variance && typeof body.variance === 'object' && !Array.isArray(body.variance) ? body.variance as Record<string, unknown> : null
     const figure = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0
     if (type !== 'set' || (body.setScope !== 'lot' && body.setScope !== 'branch') || !approvalClaimOf(body) || !sent || !figure(sent.counted) || !figure(sent.seen)
-      || Object.keys(sent).length !== 2 || body.quantity !== undefined || body.expectedLotQuantity != null || body.expectedBranchQuantity != null || (body.conditionTag ?? body.condition_tag) != null) {
+      || Object.keys(sent).length !== (sent.moved === true ? 3 : 2) || body.quantity !== undefined || body.expectedLotQuantity != null || body.expectedBranchQuantity != null || (body.conditionTag ?? body.condition_tag) != null) {
       return c.json({ error: 'A count variance is a scoped Set under an approval claim, with the counted and seen figures and no quantity.', code: 'invalid_variance' }, 400)
     }
-    variance = { counted: sent.counted, seen: sent.seen }
+    variance = { counted: sent.counted, seen: sent.seen, ...(sent.moved === true ? { moved: true as const } : {}) }
     quantity = 0
   }
   let reason = body.reason != null ? String(body.reason).trim() || null : null

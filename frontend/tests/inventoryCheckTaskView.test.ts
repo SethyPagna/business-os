@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { act } from 'react'
-import { actionIn, countInput, createTasksWorld, open, openTask, pack, sheetOf, task, taskRowOf, viewerUser, type Surface } from './inventoryCheckTasksWorld.ts'
+import { actionIn, countInput, createTasksWorld, open, openTask, pack, sayCauses, sheetOf, task, taskRowOf, viewerUser, type Surface } from './inventoryCheckTasksWorld.ts'
 
 // The task view: the wired list restricted to a task, its bar from the board, Submit with the task, and the three states the board can announce meanwhile.
 const words = pack('en')
@@ -29,7 +29,7 @@ assert.deepEqual(surface.findAll(node => node.getAttribute('data-inventory-check
 assert.equal(surface.findAll(node => node.getAttribute('data-day-chip') !== null).length, 0, 'no date chips in a task')
 await surface.type(countInput(surface, 2), '8'); await surface.type(countInput(surface, 4), '8')
 world.reset()
-for (const field of surface.findAll(node => node.getAttribute('data-check-reason') !== null)) if (!(field as unknown as { value: string }).value) await surface.type(field, 'Counted again')
+await sayCauses(surface)
 await surface.click(submitButton(surface)); await confirm(surface, words.inventory_check_submit)
 const sent = world.ofRoute('submissions')[0]?.params as { taskId?: string; lines: Array<{ productId: number }> }
 assert.equal(sent.taskId, 't1', 'the submission names the task'); assert.deepEqual(sent.lines.map(line => line.productId), [2, 4], 'part-way is allowed')
@@ -37,7 +37,7 @@ assert.equal(world.count('tasks'), 1, 'one board read after the submission')
 assert.ok(bar(surface).textContent.includes('3/4 counted'), 'the bar reads the new progress')
 // the last count: the answer says the task closed, no drafts are left: back to the board
 await surface.type(countInput(surface, 6), '8')
-for (const field of surface.findAll(node => node.getAttribute('data-check-reason') !== null)) if (!(field as unknown as { value: string }).value) await surface.type(field, 'Counted again')
+await sayCauses(surface)
 await surface.click(submitButton(surface)); await confirm(surface, words.inventory_check_submit)
 assert.ok(world.notices.some(notice => notice.text === words.inventory_check_task_done_waiting), 'All counted. Waiting for approval.')
 assert.equal(surface.findAll(node => node.getAttribute('data-inventory-check-task-bar') !== null).length, 0, 'and the view returns to the board')
@@ -49,7 +49,7 @@ await surface.unmount()
 reset(); world.forceClosed = true; world.productsPerSubmission = 1
 surface = await openView()
 for (const id of [2, 4]) await surface.type(countInput(surface, id), '5')
-for (const field of surface.findAll(node => node.getAttribute('data-check-reason') !== null)) if (!(field as unknown as { value: string }).value) await surface.type(field, 'Counted again')
+await sayCauses(surface)
 await surface.click(submitButton(surface)); await confirm(surface, words.inventory_check_submit)
 assert.equal(surface.findAll(node => node.getAttribute('data-inventory-check-task-bar') !== null).length, 1, 'with a count left over the view stays')
 assert.ok(bar(surface).textContent.includes(words.inventory_check_task_waiting), 'and shows Attention!')

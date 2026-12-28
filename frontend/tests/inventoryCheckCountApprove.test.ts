@@ -74,6 +74,8 @@ function run(differences: Differences | null, over: { canSet?: boolean; confirms
     branchName: 'Main', t, tr, canSet: over.canSet ?? true, current: () => true,
     askToConfirm: async request => { log.asks.push(request); return confirms[Math.min(log.asks.length - 1, confirms.length - 1)] },
     setStock: async body => { log.sets.push(body); return {} },
+    // These units carry no counter's Operation, so it is asked.
+    askCause: async () => ({ kind: 'count', note: '' }),
     notify: message => { log.notes.push(message) },
   })
   return { log, result }
@@ -127,6 +129,7 @@ function run(differences: Differences | null, over: { canSet?: boolean; confirms
     branchName: 'Main', t, tr, canSet: true, current: () => true,
     askToConfirm: async request => { asks.push(request); return asks.length === 1 },
     setStock: async body => { sets.push(body); return {} },
+    askCause: async () => null,
     notify: () => undefined,
   })
   assert.equal(outcome.kind, 'done')

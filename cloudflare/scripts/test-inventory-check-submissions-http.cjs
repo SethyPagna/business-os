@@ -44,7 +44,7 @@ const ADMIN = 900003, COUNTER = 900001, BLIND = 900002, VIEWER = 900005, FOREIGN
 function reset() {
   db?.close(); db = new DatabaseSync(':memory:')
   for (const sql of loadAll({ through: 242 })) db.exec(sql)
-  for (const file of ['0259_inventory_check_sessions.sql', '0285_inventory_check_items_latest.sql', '0318_inventory_check_task_index.sql', '0319_inventory_check_open_task_index.sql', '0332_inventory_check_items_done_indexes.sql', '0335_count_task_number_and_approval.sql']) db.exec(fs.readFileSync(path.join(__dirname, '../migrations', file), 'utf8'))
+  for (const file of ['0259_inventory_check_sessions.sql', '0285_inventory_check_items_latest.sql', '0318_inventory_check_task_index.sql', '0319_inventory_check_open_task_index.sql', '0332_inventory_check_items_done_indexes.sql', '0335_count_task_number_and_approval.sql', '0343_removal_kind.sql']) db.exec(fs.readFileSync(path.join(__dirname, '../migrations', file), 'utf8'))
   const full = { inventory_checks: true, inventory_check_show_stock: true, inventory_check_show_barcode: true, inventory_check_show_brand: true, inventory_check_show_category: true, inventory_check_show_received: true }
   db.prepare('INSERT INTO roles(id,name,code,permissions) VALUES(900001,?,?,?),(900002,?,?,?),(900005,?,?,?)').run('Counter', 'employee', JSON.stringify(full),
     'Blind', 'blind', JSON.stringify({ inventory_checks: true, inventory_check_show_brand: true }),
@@ -115,7 +115,7 @@ async function main() {
     const items = db.prepare('SELECT product_id,state,counted_quantity,reason,revision,updated_by,baseline_quantity FROM inventory_check_items ORDER BY product_id').all().map(row => ({ ...row }))
     assert.deepEqual(items, [
       { product_id: 910001, state: 'done', counted_quantity: 5, reason: null, revision: 1, updated_by: COUNTER, baseline_quantity: 5 },
-      { product_id: 910002, state: 'issue', counted_quantity: 3, reason: 'Two boxes missing', revision: 1, updated_by: COUNTER, baseline_quantity: 5 },
+      { product_id: 910002, state: 'issue', counted_quantity: 3, reason: 'Correction: Two boxes missing', revision: 1, updated_by: COUNTER, baseline_quantity: 5 },
       { product_id: 910003, state: 'done', counted_quantity: 7, reason: null, revision: 1, updated_by: COUNTER, baseline_quantity: 7 },
       { product_id: 910004, state: 'issue', counted_quantity: 9, reason: 'Count differs from stock', revision: 1, updated_by: COUNTER, baseline_quantity: 5 },
     ])
@@ -138,7 +138,7 @@ async function main() {
     const rows = (await products('branchId=1&pageSize=12', ADMIN)).body.items
     const byId = id => rows.find(row => row.id === id)
     assert.equal(byId(910001).check_status, 'ok'); assert.equal(byId(910001).check_counted_quantity, 5)
-    assert.equal(byId(910002).check_status, 'issue'); assert.equal(byId(910002).check_note, 'Short'); assert.equal(byId(910002).check_by, 'counter-one')
+    assert.equal(byId(910002).check_status, 'issue'); assert.equal(byId(910002).check_note, 'Correction: Short'); assert.equal(byId(910002).check_by, 'counter-one')
     assert.match(byId(910002).check_at, /^\d{4}-\d{2}-\d{2}T/)
     assert.equal(byId(910003).check_status, 'not_checked')
     const summary = (await products('branchId=1&pageSize=12', ADMIN)).body.summary

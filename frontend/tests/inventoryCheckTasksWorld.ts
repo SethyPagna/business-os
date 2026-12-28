@@ -121,7 +121,7 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
     'utils/dirtyWork.ts': dirtyWork,
     'api/actorReadScope.ts': { captureActorReadScope: () => ({ authority: 'test', channel: 'inventoryChecks', revision: '1' }), captureActorWriteIdentity: () => ({ owner: 'test', epoch: world.identityEpoch }), isActorReadScopeCurrent: () => true, isActorWriteIdentityCurrent: (identity?: { owner?: string; epoch?: number }) => identity?.owner !== 'test' || identity.epoch === world.identityEpoch },
     'api/productReadTransport.ts': { peekProductSearch: () => null, primeProductSearch: () => {}, getProductFilters: async () => ({ brands: ['Dior', 'Lancome'], categories: [] }) },
-    'api/branchTransport.ts': { getBranches: async () => { record('branches'); fail('branches'); return world.branches.map(branch => ({ ...branch, is_active: 1 })) } },
+    'api/branchTransport.ts': { getBranches: async () => { record('branches'); fail('branches'); return world.branches.map(branch => ({ is_active: 1, ...branch })) } },
     'api/inventoryChecksTransport.ts': {
       captureInventoryCheckWriteScope: (context: unknown, isCurrent: unknown) => ({ context, readScope: {}, writeIdentity: {}, isCurrent }),
       readInventoryCheckProducts: async (params: Record<string, unknown>) => { record('products-old', params); throw Object.assign(new Error('the older list must not be read'), { status: 500 }) },
@@ -220,6 +220,7 @@ export type World = Awaited<ReturnType<typeof createTasksWorld>>
 export type Surface = Awaited<ReturnType<World['mount']>>
 export const rowOf = (surface: Surface, id: number) => surface.find(node => node.getAttribute('data-inventory-check-row') === String(id), `row ${id}`)
 export const countInput = (surface: Surface, id: number) => surface.find(node => node.getAttribute('data-check-count') !== null && rowOf(surface, id).contains(node), `count of ${id}`)
+export { chooseOperation, isCauseNote, operationRadios, sayCauses } from './inventoryCheckCauseSteps.ts'
 export const taskRowOf = (surface: Surface, id: string) => surface.find(node => node.getAttribute('data-inventory-check-task') === id, `task ${id}`)
 export const actionIn = (_surface: Surface, scope: ReturnType<typeof taskRowOf>, action: string) => scope.querySelectorAll('[data-task-action]').filter(node => node.getAttribute('data-task-action') === action)[0] ?? null
 /** The sheet of one task (a bottom sheet on a phone, the shared dialog on a PC). */

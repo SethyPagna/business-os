@@ -17,7 +17,7 @@ const grouping: Grouping = { by: 'checked', unit: 'family', groups: [summary('d:
 const harness = await createHarness({})
 const live: MountedSurface[] = []
 const track = async (surface: Promise<MountedSurface>) => { const mounted = await surface; live.push(mounted); return mounted }
-const base = { drafts: {}, selecting: true, canViewStock: true, canViewCounts: true, t, onOpenProduct() {}, onCount() {}, onNote() {} }
+const base = { drafts: {}, selecting: true, canViewStock: true, canViewCounts: true, t, onOpenProduct() {}, onCount() {}, onCause() {} }
 const mountGrouped = (props: Record<string, unknown> = {}) => track(harness.mount({ component: 'components/inventory/InventoryCheckGroupedList.tsx', props: { ...base, products: items, grouping, collapsed: new Set<string>(), onToggle() {}, ...props }, app: {}, doubles: {} }))
 const mountRows = (props: Record<string, unknown> = {}) => track(harness.mount({ component: 'components/inventory/InventoryCheckListRows.tsx', props: { ...base, products: items, ...props }, app: {}, doubles: {} }))
 const headers = (s: MountedSurface) => s.findAll(node => node.getAttribute('data-inventory-check-group') !== null)

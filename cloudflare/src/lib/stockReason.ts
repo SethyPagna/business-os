@@ -83,6 +83,25 @@ export function reasonOfText(reasons: readonly InventoryReason[], text: unknown)
     .sort((a, b) => b.label.length - a.label.length)[0] ?? null
 }
 
+/** A count keeps the counter's reason in one text, "Expired: note". Split for the page: the saved reason it starts with, and the note
+ * alone. An old free text, or a reason renamed or deleted since, has no saved reason and is all note. */
+export function splitCountReason(reasons: readonly InventoryReason[], text: unknown): { stock_reason: string | null; note: string | null } {
+  const whole = typeof text === 'string' ? text.trim() : ''
+  const found = reasonOfText(reasons, whole), label = found ? found.label.trim() : ''
+  if (found && whole.toLowerCase() === label.toLowerCase()) return { stock_reason: found.label, note: null }
+  if (found && whole.toLowerCase().startsWith(`${label.toLowerCase()}:`)) return { stock_reason: found.label, note: whole.slice(label.length + 1).trim() || null }
+  return { stock_reason: null, note: whole || null }
+}
+
+/** The shop's list as one statement, for a reader that adds it to a batch it already sends. */
+export const SAVED_REASONS_SQL = "SELECT value FROM settings WHERE key = 'inventory_saved_reasons' LIMIT 1"
+
+/** A count's text for a person who does not see stock. A saved reason is asked only of a lower figure, so its label would tell which way the count differs: the words alone. */
+export function unlabelledCountText(reasons: readonly InventoryReason[], text: string | null): string | null {
+  const said = splitCountReason(reasons, text)
+  return said.stock_reason ? said.note : text
+}
+
 /** The list a save writes. A mark is taken only from an administrator who sent one; everybody else, and a page that does not know the field, keeps the mark in force. */
 export function reasonsToSave(raw: unknown, inForce: readonly InventoryReason[], mayMark: boolean): InventoryReason[] {
   return normalizeReasons(raw).map((item) => (item.type !== 'adjust' ? item

@@ -106,7 +106,7 @@ const fixture = String.raw`
         priceText={usd => '$' + Number(usd).toFixed(2)} promotionRules={[]} exchangeRate={4100}
         onCount={(product, value) => patch(product, current => ({ count: value, checked: false, selected: value.trim() !== '' ? true : current.selected }))}
         onClear={product => patch(product, () => ({ count: '', checked: false, selected: false, note: '' }))}
-        onNote={(product, value) => patch(product, () => ({ note: value }))} />
+        onCause={(product, change) => patch(product, () => change)} />
     </>
   }
   createRoot(document.getElementById('root')).render(<AppContext.Provider value={{ ...FALLBACK_APP_CONTEXT, t, user: { id: 1, role_code: 'admin', permissions: {} }, getPermissionTier: () => 'full', can: () => true }}><div style={{ display: 'flex', height: '100vh' }}>
@@ -344,13 +344,14 @@ await browser.run('PASS Inventory count sheet and list: aligned columns, count e
   await waitFor('row 3 counted again', 'window.__drafts[3] && window.__drafts[3].count === "10"')
   await browser.press('Enter')
   const next = "document.activeElement && document.activeElement.hasAttribute('data-check-count') && document.activeElement.closest('[data-inventory-check-row]').getAttribute('data-inventory-check-row') === '4'"
-  if (await browser.evaluate("document.querySelector('[data-check-reason]') !== null && document.activeElement === document.querySelector('[data-inventory-check-popover] [data-check-reason]')")) { await type('Counted twice'); await browser.press('Enter') }
+  // A count below stock stops at its Operation first; above stock at the Note.
+  if (await browser.evaluate("!!document.activeElement && !!document.activeElement.closest('[data-inventory-check-popover] [data-check-cause]') && document.activeElement.type === 'text'")) { await type('Counted twice'); await browser.press('Enter') }
   await shut('Enter in the last field')
   await waitFor('Enter moved on to the next row', next)
   await openPopover(2)
   await type('7')
   await waitFor('difference note', "document.querySelector('" + row(2) + " [data-check-draft-note]') !== null")
-  assert.equal(await browser.evaluate("document.querySelectorAll('[data-inventory-check-popover] [data-check-reason]').length"), 1, 'its reason is asked for in the window')
+  assert.equal(await browser.evaluate("document.querySelectorAll('[data-inventory-check-popover] [data-check-cause]').length"), 1, 'its Operation and Note are asked for in the window')
   await browser.press('Escape')
   await shut('Escape again')
   assert.equal(await browser.evaluate("document.querySelector('" + row(2) + " [data-check-difference]').textContent"), '−5', 'the difference is shown with its sign')
