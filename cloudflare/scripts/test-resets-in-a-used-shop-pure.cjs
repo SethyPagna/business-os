@@ -269,6 +269,25 @@ const GONE_TOO = { full: ['delivery_contacts: 0 of 1', 'file_assets: 0 of 1', 'p
     assert.equal(lost, 1)
     assert.equal(w.row("SELECT COUNT(*) AS n FROM system_flags WHERE key='reset_done'").n, 0)
   })
+  // Two products are merged while the backup is made: it was good when it began, and its restore is blocked when it is done.
+  for (const name of [...Object.keys(RESETS), 'suppliers']) await w.run(async () => {
+    await sale()
+    const written = whenWritten(async () => w.exec("INSERT INTO audit_logs(action,entity,details) VALUES('cost_override','product','{\"cost_review\":{\"version\":1,\"kind\":\"merge\"}}')"))
+    const answer = name === 'suppliers' ? await suppliers() : await ask(name)
+    written()
+    assert.deepEqual([answer.status, answer.json?.code, count('sales')], [409, 'reset_blocked_by_merge', 1], `${name}: ${answer.text}`)
+  })
+  // The store of the attempts takes one write a second for a key (KV): the reason is said all the same.
+  await w.run(async () => {
+    await sale()
+    w.exec(OPEN)
+    const env = w.live().env, put = env.CACHE.put, seen = new Set()
+    env.ASSETS = makeFakeR2()
+    env.CACHE.put = async function (key, ...rest) { if (seen.has(key)) throw new Error('KV PUT failed: 429 Too Many Requests'); seen.add(key); return put.call(this, key, ...rest) }
+    let answer
+    try { answer = await ask('sales only') } finally { env.CACHE.put = put }
+    assert.deepEqual([answer.status, answer.json?.code], [409, 'reset_shift_open'], answer.text)
+  })
   // Neither the answer nor the mark can be read: it says that it does not know.
   await w.run(async () => {
     await sale()

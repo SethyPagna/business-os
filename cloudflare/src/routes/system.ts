@@ -72,7 +72,10 @@ async function rotateEpochAfterReset(env: Env, source: string): Promise<void> {
 /** A reset that deleted nothing asks the person to try again, so it gives back the attempt it counted. */
 async function refuseReset(c: any, code: string, error: string, more: Record<string, unknown> = {}) {
   const attempt = c.get('countedAttempt') as { key: string; windowSeconds: number } | undefined
-  if (attempt) await c.env.CACHE.put(attempt.key, String(Math.max(0, Number(await c.env.CACHE.get(attempt.key)) - 1)), { expirationTtl: attempt.windowSeconds })
+  // KV takes one write a second for a key, and the attempt may have been counted just now: then it stays counted.
+  try {
+    if (attempt) await c.env.CACHE.put(attempt.key, String(Math.max(0, Number(await c.env.CACHE.get(attempt.key)) - 1)), { expirationTtl: attempt.windowSeconds })
+  } catch { /* the reason below matters more */ }
   return c.json({ success: false, code, error, ...more }, 409)
 }
 
@@ -237,6 +240,11 @@ function resetDeleteStatements(tables: readonly string[]): ResetStatement[] {
   ]
 }
 
+async function denyIfMerged(c: any, inBackup: readonly string[]) {
+  if (!await restoreBlockedByMerge(c.env, inBackup)) return null
+  return refuseReset(c, 'reset_blocked_by_merge', 'Products were merged in this shop, and such a backup cannot be restored yet. Nothing was deleted. Trying again does not help.')
+}
+
 // The app writes these by itself, also while nobody works: a change in them says nothing about the shop.
 const WRITTEN_BY_THE_APP = ['settings', 'audit_logs', 'google_drive_sync_entries']
 
@@ -247,9 +255,8 @@ const WRITTEN_BY_THE_APP = ['settings', 'audit_logs', 'google_drive_sync_entries
  * sales: its drawer would be counted wrong.
  */
 async function seenBeforeBackup(c: any, db: ReturnType<typeof getDb>, tables: readonly string[], inBackup: readonly string[]): Promise<ResetStatement[] | Response> {
-  if (await restoreBlockedByMerge(c.env, inBackup)) {
-    return refuseReset(c, 'reset_blocked_by_merge', 'Products were merged in this shop, and such a backup cannot be restored yet. Nothing was deleted. Trying again does not help.')
-  }
+  const blocked = await denyIfMerged(c, inBackup)
+  if (blocked) return blocked
   const kept = tables.filter((table) => (BACKUP_TABLES as readonly string[]).includes(table) && !WRITTEN_BY_THE_APP.includes(table))
   const found = await db.prepare(`SELECT m.name AS name, EXISTS(SELECT 1 FROM pragma_table_info(m.name) WHERE name = 'updated_at') AS dated,
       EXISTS(SELECT 1 FROM pragma_table_info(m.name) WHERE name = 'quantity') AS counted
@@ -343,14 +350,14 @@ async function denyUnlessBackupReady(c: any, action: string) {
   } catch (error) {
     return c.json({ success: false, error: `${action} aborted: could not create a backup first (${(error as Error).message || 'unknown error'}). No data was changed.` }, 500)
   }
-  if (backup.ready) return denyUnlessRestorable(c, String(backup.key || ''))
+  if (backup.ready) return denyUnlessRestorable(c, String(backup.key || ''), BACKUP_TABLES)
   return refuseReset(c, 'reset_backup_not_ready', 'The pictures of the backup are still being copied. Nothing was deleted. Try again in a few minutes.', { copied: backup.copied, total: backup.total })
 }
 
 /** A backup that cannot be brought back is none: the reset deletes nothing. */
-async function denyUnlessRestorable(c: any, key: string) {
+async function denyUnlessRestorable(c: any, key: string, inBackup: readonly string[]) {
   const reason = await whyNotRestorable(c.env, key)
-  if (!reason) return null
+  if (!reason) return denyIfMerged(c, inBackup) // somebody may have merged two products meanwhile
   console.error('[reset] the backup could not be restored', reason)
   return refuseReset(c, 'reset_backup_not_restorable', 'This backup could not be restored. Nothing was deleted.', { reason })
 }
@@ -512,7 +519,7 @@ app.post('/reset-data', async (c) => {
     if (seen instanceof Response) return seen
     try {
       const backup = await createSectionBackup(c.env, tablesToClear, 'manual')
-      const refused = await denyUnlessRestorable(c, backup.key)
+      const refused = await denyUnlessRestorable(c, backup.key, tablesToClear)
       if (refused) return refused
     } catch (error) {
       return c.json({
@@ -879,7 +886,7 @@ app.post('/reset-section', async (c) => {
   if (seen instanceof Response) return seen
   try {
     const backup = await createSectionBackup(c.env, config.tables, 'manual')
-    const refused = await denyUnlessRestorable(c, backup.key)
+    const refused = await denyUnlessRestorable(c, backup.key, config.tables)
     if (refused) return refused
   } catch (error) {
     return c.json({
