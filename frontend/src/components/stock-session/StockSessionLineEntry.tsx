@@ -18,7 +18,8 @@ import StockQty from '../inventory/StockQty.tsx'
 import StockKindNote, { type StockKindNoteProps } from '../inventory/StockKindNote.tsx'
 import type { SavedStockReason } from '../../utils/useSavedStockReasons.ts'
 import type { LineEntryField, StockMode, StockSessionProduct } from '../../utils/stockSessionDraft.ts'
-import { IconField, InsetNumberField, INVALID_RING } from './StockSessionSharedDetails.tsx'
+import { IconField, INSET_LABEL, InsetNumberField, INVALID_RING } from './StockSessionSharedDetails.tsx'
+import { RequiredMark } from '../shared/fieldMarks.tsx'
 import { isImeComposingKey } from '../../utils/imeComposition.ts'
 
 type Translate = (key: string, fallbackEn?: string, fallbackKm?: string) => string
@@ -74,11 +75,13 @@ type LineEntryProps = {
   onExpiryDate: (iso: string) => void
   lotOptions: AppSelectOption[]
   lotValue: string
+  /** Units come in, so they need their received date. */
+  lotNeeded: boolean
   onLot: (value: string) => void
   conditionTag: string
   onConditionTag: (next: string) => void
   tagDisabled: boolean
-  // E4: Remove and Set ask Operation and Note once a product is picked; Add has its own reason, which may stay blank.
+  // E4: Remove and Set ask Reason and Note once a product is picked; Add has its own reason, which may stay blank.
   kindNote: Pick<StockKindNoteProps, 'value' | 'onChange' | 'asks' | 'refusals' | 'above'> | null
   reason: string
   onReason: (next: string) => void
@@ -98,7 +101,7 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
     tr, packLookup, mode, busy, searchInputRef, query, onQuery, groups, total = 0, onMore = null, moreBusy = false, onOpenGroup, createText, onCreate, onScan, onScanMoved, hasTypedValues, onScanKept,
     picked, pickedStock, pickedIsNew, onClearPick, quantity, onQuantity,
     unitCost, onUnitCost, canViewCosts, canEditCosts, canReceive, sellingPrice, onSellingPrice, canEditPrice,
-    expiryDate, onExpiryDate, lotOptions, lotValue, onLot, conditionTag, onConditionTag, tagDisabled,
+    expiryDate, onExpiryDate, lotOptions, lotValue, lotNeeded, onLot, conditionTag, onConditionTag, tagDisabled,
     kindNote, reason, onReason, savedReasons, onManageReasons, onAdd, editing, refusal, invalidField,
   } = props
   const ring = (field: LineEntryField): boolean => invalidField === field
@@ -134,6 +137,7 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
   const showList = !picked && (groups.length > 0 || createText != null)
   const lotSelect = (
     <IconField icon={CalendarDays} title={lotLabel}>
+      <span className={`left-8 ${INSET_LABEL}`}>{lotLabel}<RequiredMark show={lotNeeded} /></span>
       <AppSelect
         value={lotValue}
         options={lotOptions}
@@ -141,7 +145,7 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
         ariaLabel={lotLabel}
         disabled={busy || !picked || lotOptions.every((option) => option.disabled)}
         className="w-full"
-        buttonClassName={`h-10 w-full pl-8 pr-1.5 text-xs sm:text-sm ${ring('lot') ? INVALID_RING : ''}`}
+        buttonClassName={`h-10 w-full pb-0.5 pl-8 pr-1.5 pt-3 text-xs sm:text-sm ${ring('lot') ? INVALID_RING : ''}`}
         optionClassName="text-sm"
       />
     </IconField>
@@ -240,15 +244,12 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
       {/* E2 (+ E3 for Add) */}
       {mode === 'add' ? (
         <>
-          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1.2fr)] gap-1.5">
-            <InsetNumberField label={tr('stock_line_qty', 'Qty')} value={quantity} onChange={onQuantity} disabled={busy || !canReceive} invalid={ring('qty')} onEnter={onAdd} />
+          {/* Without the right to a cost there is no cost here, not even an empty box (owner, A263). */}
+          <div className={`grid gap-1.5 ${canViewCosts || canEditCosts ? 'grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1.2fr)]' : 'grid-cols-2'}`}>
+            <InsetNumberField required label={tr('stock_line_qty', 'Qty')} value={quantity} onChange={onQuantity} disabled={busy || !canReceive} invalid={ring('qty')} onEnter={onAdd} />
             {canViewCosts || canEditCosts ? (
-              <InsetNumberField label={tr('cost', 'Cost')} value={unitCost} onChange={onUnitCost} step="0.0001" disabled={busy || !canEditCosts || !canReceive} invalid={ring('cost')} onEnter={onAdd} />
-            ) : (
-              <div className="relative flex h-10 min-w-0 items-end justify-end rounded-lg border border-gray-200 bg-gray-50 px-2 pb-1.5 text-sm text-gray-400 dark:border-gray-700 dark:bg-gray-900/40" aria-disabled="true" title={tr('cost', 'Cost')}>
-                <span className="absolute left-2 top-0 text-[9px] leading-[1.6]">{tr('cost', 'Cost')}</span>—
-              </div>
-            )}
+              <InsetNumberField required label={tr('cost', 'Cost')} value={unitCost} onChange={onUnitCost} step="0.0001" disabled={busy || !canEditCosts || !canReceive} invalid={ring('cost')} onEnter={onAdd} />
+            ) : null}
             <InsetNumberField label={tr('price', 'Price')} value={sellingPrice} onChange={onSellingPrice} step="0.01" disabled={busy || !picked || !canEditPrice} invalid={ring('price')} onEnter={onAdd} />
           </div>
           {/* Phones split the row: at 360 px the selects clipped their text. */}
@@ -273,6 +274,7 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
         <div className="grid grid-cols-[minmax(0,0.7fr)_minmax(0,1.3fr)] gap-1.5 sm:grid-cols-[minmax(0,1.5fr)_minmax(0,0.8fr)_minmax(0,1.2fr)]">
           <div className="col-span-2 sm:col-span-1">{lotSelect}</div>
           <InsetNumberField
+            required
             label={mode === 'set' ? tr('set_to', 'Set to') : tr('stock_line_qty', 'Qty')}
             value={quantity}
             onChange={onQuantity}
@@ -280,11 +282,14 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
             invalid={ring('qty')}
             onEnter={onAdd}
           />
-          {tagSelect}
+          {/* A new date: its cost, as on Add, in the place of the condition, which only units that go can have. */}
+          {mode === 'set' && lotValue === 'new' ? (
+            <InsetNumberField required label={tr('cost', 'Cost')} value={unitCost} onChange={onUnitCost} step="0.0001" disabled={busy || !canEditCosts} invalid={ring('cost')} onEnter={onAdd} />
+          ) : tagSelect}
         </div>
       )}
 
-      {/* E4: Remove and Set: Operation and Note, then Add across the row on a phone. */}
+      {/* E4: Remove and Set: Reason and Note, then Add across the row on a phone. */}
       {mode !== 'add' ? (
         <>
           {kindNote ? <StockKindNote {...kindNote} tr={tr} disabled={busy} onEnter={onAdd} /> : null}

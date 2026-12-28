@@ -7,7 +7,6 @@
 // Run: node tests/manageBatchesPermission.test.ts
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { act } from 'react'
 import { accessibleText, createHarness, type MountedSurface } from './mountedComponentHarness.ts'
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
@@ -31,7 +30,7 @@ async function test(name: string, run: () => Promise<void>): Promise<void> {
   try { await run(); console.log(`PASS ${name}`) } catch (error) { failed += 1; console.error(`FAIL ${name}`, error) }
 }
 
-const harness = await createHarness({ observe: ['components/inventory/FastStockInModal.tsx'] })
+const harness = await createHarness()
 const mount = (extra: Record<string, unknown>): Promise<MountedSurface> => harness.mount({
   component: 'components/inventory/ManageBatchesModal.tsx',
   props: { ...baseProps, ...extra },
@@ -49,52 +48,23 @@ try {
         assert.ok(surface.text().includes('Stored Supplier'), 'the supplier is shown as text')
         assert.equal(buttons(surface, 'edit').length, 0, `no Edit for ${JSON.stringify(extra)}`)
         assert.equal(buttons(surface, 'Deactivate').length, 0, `no Deactivate for ${JSON.stringify(extra)}`)
-        assert.equal(surface.findAll((node) => node.tagName === 'BUTTON' && accessibleText(node).startsWith('Received')).length >= 1, true, 'the read-only drill into the day stays')
+        assert.equal(surface.findAll((node) => node.tagName === 'BUTTON' && node.getAttribute('data-received-day') !== null && node.getAttribute('aria-label') === 'Received 01/07/2026').length, 1,'the read-only drill into the day stays')
       } finally {
         await surface.unmount()
       }
     }
   })
 
-  await test('a quantity is set in the stock window, on that received date, with the branch\'s own figures (owner, A258)', async () => {
-    let reads = 0, changed = 0
-    const SET = 'Set Set stock' // what is written on it, and its longer name
-    const opened: Array<Record<string, any>> = []
-    const now = { quantity: 5 }
-    const surface = await harness.mount({
-      component: 'components/inventory/ManageBatchesModal.tsx',
-      props: { ...baseProps, product: { ...baseProps.product, stock_quantity: 40, branch_stock: [{ branch_id: 1, quantity: 9 }, { branch_id: 2, quantity: 31 }] }, canEditBatches: true, onChanged: () => { changed += 1 } }, app,
-      doubles: {
-        'api/batchesTransport.ts': { getProductBatches: async () => { reads += 1; return { batches: lots.map((lot, index) => index === 0 ? { ...lot, quantity: now.quantity } : lot) } } },
-        'components/inventory/FastStockInModal.tsx': { default: (props: Record<string, any>) => { opened.push(props); return null } },
-      },
-    })
-    try {
-      assert.equal(buttons(surface, SET).length, 1, 'only on a date that is in use')
-      await surface.click(buttons(surface, SET)[0], { until: () => opened.length > 0 })
-      const first = opened.at(-1)!
-      assert.deepEqual([first.lockMode, first.initialMode, first.initialBatchId, first.defaultBranchId, first.branchOptions, first.initialProduct.id, first.initialProduct.branch_stock],
-        ['set', 'set', lots[0].id, '1', [{ value: '1', label: 'LC Store' }], 7, [{ branch_id: 1, quantity: 9 }]])
-      now.quantity = 3
-      const before = reads
-      await act(async () => { first.onDone(); first.onClose() })
-      await surface.waitFor(() => reads > before && buttons(surface, SET).length === 1, 'the dates again')
-      assert.equal(changed, 1, 'the page behind reads again')
-      await surface.click(buttons(surface, SET)[0])
-      assert.deepEqual(opened.at(-1)!.initialProduct.branch_stock, [{ branch_id: 1, quantity: 7 }], 'a second Set starts from the figure of now')
-    } finally {
-      await surface.unmount()
-    }
-  })
-
-  await test('a role that can adjust stock gets Edit on every lot and Deactivate on the active one; Edit opens the date\'s own fields', async () => {
+  await test('a role that can adjust stock gets Edit on every lot and Deactivate on the active one; Edit opens the quantity correction', async () => {
     const surface = await mount({ canEditBatches: true })
     try {
+      // A date with no stock sits behind its own row.
+      const emptyRow = surface.findAll((node) => node.getAttribute('data-received-empty') !== null)[0]
+      if (emptyRow) await surface.click(emptyRow)
       assert.equal(buttons(surface, 'edit').length, lots.length, 'Edit on both lots')
       assert.equal(buttons(surface, 'Deactivate').length, 1, 'Deactivate only on the active lot')
       await surface.click(buttons(surface, 'edit')[0])
-      assert.ok(surface.text().includes('Expiry date'), 'the editor opens')
-      assert.equal(surface.findAll((node) => node.tagName === 'INPUT' && node.getAttribute('type') === 'number').length, 0, 'and holds no quantity')
+      assert.ok(surface.text().includes('Quantity at this branch'), 'the editor opens with the quantity correction')
     } finally {
       await surface.unmount()
     }
@@ -104,7 +74,7 @@ try {
     const without = await mount({ canEditBatches: true, canChangeSupplier: false })
     try {
       await without.click(buttons(without, 'edit')[0])
-      assert.ok(without.text().includes('Expiry date'), 'the editor is open')
+      assert.ok(without.text().includes('Quantity at this branch'), 'the editor is open')
       assert.equal(without.findAll((node) => String(node.getAttribute('id') ?? '').startsWith('manage-batch-11')).length, 0, 'no supplier picker without Change supplier')
     } finally {
       await without.unmount()

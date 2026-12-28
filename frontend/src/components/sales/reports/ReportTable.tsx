@@ -148,7 +148,15 @@ export function csvColumnsFor<Row>(columns: Array<ReportColumn<Row>>, fmtMoney: 
   }))
 }
 
-export default function ReportTable<Row>({
+/**
+ * Which columns show is decided once, when the table is first drawn (useColumnPreferences). A report knows its columns only when its figures are there, so
+ * a table whose columns or defaults changed is a new table: it reads the person's saved choice, or the defaults, for the columns it now has.
+ */
+export default function ReportTable<Row>(props: ReportTableProps<Row>) {
+  return <ReportTableOfColumns key={props.columns.map((column) => `${column.key}${column.defaultVisible === false ? '-' : ''}`).join(' ')} {...props} />
+}
+
+function ReportTableOfColumns<Row>({
   surfaceKey,
   columns,
   rows,

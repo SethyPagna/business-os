@@ -68,7 +68,7 @@ try {
   let closed = 0
   const requests: unknown[][] = []
   let failCommit: ((error: Error) => void) | undefined
-  const pending = await mount('remove', () => { closed += 1 }, { initialProduct: null, initialLines: [{ product, quantity: 2, kind: 'lost', reason: 'Not on the shelf' }] }, (...args: unknown[]) => {
+  const pending = await mount('remove', () => { closed += 1 }, { initialProduct: null, initialLines: [{ product, quantity: 2, savedReason: 'Missing', reason: 'Not on the shelf' }] }, (...args: unknown[]) => {
     requests.push(args)
     return new Promise<never>((_resolve, reject) => { failCommit = reject })
   })

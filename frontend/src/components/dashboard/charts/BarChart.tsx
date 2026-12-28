@@ -153,7 +153,7 @@ export default function BarChart({ data, valueKey, labelKey, color = '#9c7a3c', 
                 const rect = svgEl.getBoundingClientRect()
                 const vbW = svgEl.viewBox.baseVal.width || W
                 const scale = rect.width / vbW
-                setTooltip({ x: cx * scale, y: y * scale, label: raw, val })
+                setTooltip({ x: cx * scale, y: y * scale, label: String(d.period_label || raw), val })
               }}
             >
               <rect

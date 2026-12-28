@@ -185,7 +185,7 @@ export function TaggedStockActionModal({ action, tr, notify, onClose, onDone }: 
       notify(tr('fast_stockin_qty', 'Quantity must be at least 1'), 'error'); return
     }
     if (qty > held) { notify(tr('stock_tagged_quantity_over', 'More than the held quantity', 'លើសពីបរិមាណដែលរក្សាទុក'), 'error'); return }
-    if (stockKindNoteRefusal({ kind: '', note: reason }, 'note')) { setNoteRefusals((count) => count + 1); return }
+    if (stockKindNoteRefusal({ reason: '', note: reason }, 'note')) { setNoteRefusals((count) => count + 1); return }
     setSaving(true)
     try {
       const payload = {
@@ -246,7 +246,7 @@ export function TaggedStockActionModal({ action, tr, notify, onClose, onDone }: 
           />
         </label>
         {/* Damaged stock that goes is always Broken, so only the Note is asked. */}
-        <StockKindNote asks="note" value={{ kind: '', note: reason }} onChange={(next) => setReason(next.note)} tr={tr} refusals={noteRefusals} disabled={saving} onEnter={() => { void submit() }} />
+        <StockKindNote asks="note" value={{ reason: '', note: reason }} onChange={(next) => setReason(next.note)} tr={tr} refusals={noteRefusals} disabled={saving} onEnter={() => { void submit() }} />
         <p className="text-[11px] text-gray-500 dark:text-gray-400">
           {tr('stock_tagged_excluded_hint', 'Held stock: counted here but never in the group stock total, and never offered to a sale.', 'ស្តុករក្សាទុក៖ រាប់នៅទីនេះ ប៉ុន្តែមិនរាប់ក្នុងស្តុកសរុបរបស់ក្រុម និងមិនអាចលក់បានទេ។')}
         </p>

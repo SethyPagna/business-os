@@ -2,7 +2,7 @@ import { EMPTY_CUSTOMER } from '../../constants.ts'
 import { resolveSelectableCustomerById, type CustomerIdentityFields } from '../../utils/customerIdentity.ts'
 
 type OrderCustomer = Record<string, unknown> & { id?: unknown; name?: string }
-type OrderWithCustomer = { id?: unknown; customer?: OrderCustomer | null; customerSearch?: string; checkoutRequestId?: string; membershipDiscountUsd?: string; membershipDiscountKhr?: string; membershipRedeemUnits?: string }
+type OrderWithCustomer = { id?: unknown; customer?: OrderCustomer | null; customerSearch?: string; goneCustomer?: string; checkoutRequestId?: string; membershipDiscountUsd?: string; membershipDiscountKhr?: string; membershipRedeemUnits?: string }
 
 const NO_MEMBER_DISCOUNT = { membershipDiscountUsd: '', membershipDiscountKhr: '', membershipRedeemUnits: '' }
 
@@ -33,8 +33,9 @@ export function customerIsGone(answer: unknown, id: unknown): boolean {
   return Array.isArray(rows) && resolveSelectableCustomerById(rows as Array<CustomerIdentityFields & { id?: unknown }>, id) === null
 }
 
-/** The order without a customer that is gone; null when this order does not hold that customer, or is waiting for the answer to its sale. */
+/** The order without a customer that is gone, which keeps the name to say so until another is chosen; null when this order does not hold that customer, or is
+ *  waiting for the answer to its sale. */
 export function withoutGoneCustomer<T extends OrderWithCustomer>(order: T, id: unknown): T | null {
   if (order.checkoutRequestId || id == null || String(order.customer?.id ?? '') !== String(id)) return null
-  return { ...order, customer: { ...EMPTY_CUSTOMER }, customerSearch: '', ...NO_MEMBER_DISCOUNT }
+  return { ...order, customer: { ...EMPTY_CUSTOMER }, customerSearch: '', goneCustomer: String(order.customer?.name || ''), ...NO_MEMBER_DISCOUNT }
 }

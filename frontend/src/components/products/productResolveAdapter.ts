@@ -9,7 +9,7 @@ import { identityBarcodeKey, isRealBarcode } from '../../utils/productDetailRule
 import type { ProductConflictCluster, ProductConflictProduct } from '../../utils/selectedConflictMerge.ts'
 import type { ResolveCell, ResolveChoice, ResolveColumn, ResolveOption, ResolveRow } from '../shared/ResolveGrid.tsx'
 import type { ResolveAdapter, ResolveAfterItem, ResolveChange, ResolveDraft, ResolveQuestion } from '../shared/ResolveModal.tsx'
-import { EMPTY_STOCK_KIND_NOTE, LOSS_STOCK_KINDS, stockKindNoteRefusal, stockKindNoteWire, type StockKindNoteValue } from '../../utils/stockKindNote.ts'
+import { EMPTY_STOCK_KIND_NOTE, stockKindNoteRefusal, stockKindNoteWire, type StockKindNoteValue } from '../../utils/stockKindNote.ts'
 
 export type { ProductResolveChoices } from '../../api/productWriteTransport.ts'
 
@@ -69,7 +69,7 @@ export type ProductResolveToken = {
   steps: Array<{ mergeId: number; name: string; stock?: 'merge' | 'write_off' }>
   /** The Final column, sent on every step and every retry of the request. */
   choices: ProductResolveChoices | null
-  /** Operation and Note for the stock that is written off, one answer for all of it. */
+  /** Reason and Note for the stock that is written off, one answer for all of it. */
   removal?: MergeRemovalWords
 }
 
@@ -103,7 +103,7 @@ export type ProductResolveOptions = {
   onWritten?: () => void
   /** The picture for an image cell (the host renders the thumbnail). */
   imageDisplay?: (path: string) => ReactNode
-  /** Operation and Note beside the review of a merge that writes stock off (the host renders the shared fields, with LOSS_STOCK_KINDS). */
+  /** Reason and Note beside the review of a merge that writes stock off (the host renders the shared fields, with lossOnly). */
   removalFields?: (props: { value: StockKindNoteValue; onChange: (next: StockKindNoteValue) => void; refusals: number }) => ReactNode
   api?: ProductResolveApi
 }
@@ -753,8 +753,8 @@ export function createProductResolveAdapter(options: ProductResolveOptions): Res
         warnings,
         ...(steps.some((step) => step.stock === 'write_off') ? { question: {
           initial: EMPTY_STOCK_KIND_NOTE,
-          missing: (value) => stockKindNoteRefusal(value as StockKindNoteValue, 'kind-note', LOSS_STOCK_KINDS) !== null,
-          answered: (token, value) => ({ ...token, removal: stockKindNoteWire(value as StockKindNoteValue, 'kind-note', LOSS_STOCK_KINDS) }),
+          missing: (value) => stockKindNoteRefusal(value as StockKindNoteValue, 'reason-note') !== null,
+          answered: (token, value) => ({ ...token, removal: stockKindNoteWire(value as StockKindNoteValue, 'reason-note') }),
           render: (props) => options.removalFields?.({ ...props, value: props.value as StockKindNoteValue }),
         } satisfies ResolveQuestion<ProductResolveToken> } : {}),
         token: { keepId, steps, ...(options.canViewCosts ? {costReview:data.costReview ? {...data.costReview} : undefined} : {}), choices, requestId: createClientRequestId('resolve'), reviewedDigest: data.reviewedDigest },

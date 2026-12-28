@@ -12,6 +12,7 @@ import { TopPager, type PaginationControlsProps } from '../shared/PaginationCont
 import type { PortalMenuItem } from '../shared/PortalMenu'
 import { fmtClock24 } from '../../utils/formatters'
 import { translateMovementRowType } from './movementGroups'
+import { movementReasonWords } from '../../utils/movementWords.ts'
 // N13: branch / actor / reason are rendered through the one shared history
 // row model, so this drill and the Stock Change ledger cannot disagree about
 // the same movement row (an absent value said nothing here and '—' there).
@@ -287,9 +288,9 @@ export default function InventoryMovementsSurface({
               screen, the more certain the operator was that the group had
               one reason. The label and the count are shrink-0 beside it. */}
           {group.reasonPrimary ? (
-            <span className="flex min-w-0 max-w-full items-baseline gap-1" title={group.reasonSummary}>
+            <span className="flex min-w-0 max-w-full items-baseline gap-1" title={movementReasonWords(group.reasonSummary, t)}>
               <span className="shrink-0">{t('reason') || 'Reason'}:</span>
-              <span className="min-w-0 detail-scroll-text leading-normal text-gray-700 dark:text-gray-200">{group.reasonPrimary}</span>
+              <span className="min-w-0 detail-scroll-text leading-normal text-gray-700 dark:text-gray-200">{movementReasonWords(group.reasonPrimary, t)}</span>
               {group.reasonExtraCount ? <span className="shrink-0 text-gray-700 dark:text-gray-200">+{group.reasonExtraCount}</span> : null}
             </span>
           ) : null}
@@ -329,7 +330,7 @@ export default function InventoryMovementsSurface({
                   <td className={`${cellClass} text-gray-600 dark:text-gray-300`}>{historyActor(movement.user_name)}</td>
                   <td className={`${cellClass} whitespace-nowrap tabular-nums text-gray-600 dark:text-gray-300`}>{fmtTime(movement.created_at)}</td>
                   <td className={`${cellClass} max-w-[14rem] text-gray-500 dark:text-gray-400`}>
-                    <TruncatedText text={historyField(movement.reason)} className="block max-w-full" />
+                    <TruncatedText text={movementReasonWords(historyField(movement.reason), t)} className="block max-w-full" />
                   </td>
                 </tr>
               ))}

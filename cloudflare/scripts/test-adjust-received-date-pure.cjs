@@ -946,7 +946,7 @@ async function main() {
       })
       assert.strictEqual(added.status, 200, JSON.stringify(added.json))
     }
-    const removed = await req('POST', '/adjust', { productId: 1, type: 'remove', quantity: 3, reason: 'damaged', removal_kind: 'broken', branchId: 1 })
+    const removed = await req('POST', '/adjust', { productId: 1, type: 'remove', quantity: 3, reason: 'damaged', stock_reason: 'Broken', branchId: 1 })
     assert.strictEqual(removed.status, 200, JSON.stringify(removed.json))
     const movement = rawDb.prepare("SELECT unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr FROM inventory_movements WHERE movement_type='remove' ORDER BY id DESC LIMIT 1").get()
     assert.deepStrictEqual({ ...movement }, { unit_cost_usd: 6, unit_cost_khr: null, total_cost_usd: 18, total_cost_khr: null })
@@ -965,7 +965,7 @@ async function main() {
       afterDbBatchHook = null
       seedStockFixture(rawDb,()=>rawDb.prepare('UPDATE product_batches SET unit_cost_usd=99 WHERE id=?').run([batchId]))
     }
-    const removed = await req('POST', '/adjust', { productId: 1, type: 'remove', quantity: 2, reason: 'race fixture', removal_kind: 'lost', branchId: 1, batchId })
+    const removed = await req('POST', '/adjust', { productId: 1, type: 'remove', quantity: 2, reason: 'race fixture', stock_reason: 'Missing', branchId: 1, batchId })
     afterDbBatchHook = null
     assert.strictEqual(removed.status, 200, JSON.stringify(removed.json))
     assert.strictEqual(rawDb.prepare('SELECT unit_cost_usd FROM product_batches WHERE id=?').get([batchId]).unit_cost_usd, 99, 'fixture changed lot cost after decrement')
@@ -991,7 +991,7 @@ async function main() {
       seedStockFixture(rawDb,()=>rawDb.prepare('UPDATE branch_stock SET quantity=quantity+1 WHERE product_id=1 AND branch_id=1').run())
       seedStockFixture(rawDb,()=>rawDb.prepare('UPDATE products SET stock_quantity=stock_quantity+1 WHERE id=1').run())
     }
-    const removed = await req('POST', '/adjust', { productId: 1, type: 'remove', quantity: 2, reason: 'new lot race', removal_kind: 'lost', branchId: 1 })
+    const removed = await req('POST', '/adjust', { productId: 1, type: 'remove', quantity: 2, reason: 'new lot race', stock_reason: 'Missing', branchId: 1 })
     beforeDbBatchHook = null
     assert.strictEqual(removed.status, 200, JSON.stringify(removed.json))
     assert.strictEqual(rawDb.prepare('SELECT quantity FROM branch_batch_stock WHERE batch_id=? AND branch_id=1').get([originalBatchId]).quantity, 1)
@@ -1016,7 +1016,7 @@ async function main() {
       seedStockFixture(rawDb,()=>rawDb.prepare('UPDATE products SET stock_quantity=1 WHERE id=1').run())
     }
     const beforeMovements = rawDb.prepare("SELECT COUNT(*) AS n FROM inventory_movements WHERE movement_type='remove'").get().n
-    const removed = await req('POST', '/adjust', { productId: 1, type: 'remove', quantity: 2, reason: 'availability race', removal_kind: 'lost', branchId: 1 })
+    const removed = await req('POST', '/adjust', { productId: 1, type: 'remove', quantity: 2, reason: 'availability race', stock_reason: 'Missing', branchId: 1 })
     beforeDbBatchHook = null
     // SCAN1 STK-C: a refused in-batch guard is a CONFLICT (nothing was
     // written; refresh and retry), answered 409 with a code the frontend
@@ -1034,7 +1034,7 @@ async function main() {
     const seeded = await req('POST', '/adjust', { productId: 1, type: 'add', quantity: 5, supplierName: 'Fixture Supplier', unitCostUsd: 10, reason: 'seed count', branchId: 1 })
     assert.strictEqual(seeded.status, 200, JSON.stringify(seeded.json))
     seedStockFixture(rawDb,()=>rawDb.prepare('DELETE FROM inventory_movements').run())
-    const down = await req('POST', '/adjust', { productId: 1, type: 'set', quantity: 2, reason: 'counted', removal_kind: 'count', branchId: 1 })
+    const down = await req('POST', '/adjust', { productId: 1, type: 'set', quantity: 2, reason: 'counted', stock_reason: 'Correction', branchId: 1 })
     assert.strictEqual(down.status, 200, JSON.stringify(down.json))
     const undated = await req('POST', '/adjust', { productId: 1, type: 'set', quantity: 7, attribution: 'correction', reason: 'recounted', branchId: 1 })
     assert.deepStrictEqual([undated.status, undated.json.code], [400, 'stock_date_required'])
@@ -1114,7 +1114,7 @@ async function main() {
 
   await check('S5: removing from a lot with no cost records an UNKNOWN cost, not the catalog price of 9', async () => {
     seedNullLotWithCatalog()
-    const removed = await req('POST', '/adjust', { productId: 1, type: 'remove', quantity: 3, reason: 'thrown away', removal_kind: 'broken', branchId: 1, batchId: 501 })
+    const removed = await req('POST', '/adjust', { productId: 1, type: 'remove', quantity: 3, reason: 'thrown away', stock_reason: 'Broken', branchId: 1, batchId: 501 })
     assert.strictEqual(removed.status, 200, JSON.stringify(removed.json))
     const movement = rawDb.prepare("SELECT * FROM inventory_movements WHERE movement_type='remove'").get()
     assert.deepStrictEqual(costCols(movement), UNKNOWN)
@@ -1123,7 +1123,7 @@ async function main() {
   await check('S5: removing from a recorded $0 lot stays $0 beside a catalog price of 9 (control: the recorded zero is data)', async () => {
     seedNullLotWithCatalog()
     seedStockFixture(rawDb,()=>rawDb.prepare('UPDATE product_batches SET unit_cost_usd=0 WHERE id=501').run())
-    const removed = await req('POST', '/adjust', { productId: 1, type: 'remove', quantity: 3, reason: 'thrown away', removal_kind: 'broken', branchId: 1, batchId: 501 })
+    const removed = await req('POST', '/adjust', { productId: 1, type: 'remove', quantity: 3, reason: 'thrown away', stock_reason: 'Broken', branchId: 1, batchId: 501 })
     assert.strictEqual(removed.status, 200, JSON.stringify(removed.json))
     const movement = rawDb.prepare("SELECT * FROM inventory_movements WHERE movement_type='remove'").get()
     assert.deepStrictEqual({ u: movement.unit_cost_usd, t: movement.total_cost_usd }, { u: 0, t: 0 })
@@ -1133,7 +1133,7 @@ async function main() {
     seed()
     seedStockFixture(rawDb,()=>rawDb.prepare('INSERT INTO branch_stock(product_id,branch_id,quantity) VALUES(1,1,5)').run())
     seedStockFixture(rawDb,()=>rawDb.prepare('UPDATE products SET stock_quantity=5 WHERE id=1').run())
-    const removed = await req('POST', '/adjust', { productId: 1, type: 'remove', quantity: 2, reason: 'legacy stock', removal_kind: 'lost', branchId: 1 })
+    const removed = await req('POST', '/adjust', { productId: 1, type: 'remove', quantity: 2, reason: 'legacy stock', stock_reason: 'Missing', branchId: 1 })
     assert.strictEqual(removed.status, 200, JSON.stringify(removed.json))
     assert.deepStrictEqual(costCols(rawDb.prepare("SELECT * FROM inventory_movements WHERE movement_type='remove'").get()), UNKNOWN)
   })

@@ -35,7 +35,7 @@ async function mountFloat(extra: Record<string, unknown>, keepStorage = false): 
 
 const modeRadios = (float: MountedSurface): MemoryNode[] => float.findAll((node) => node.tagName === 'BUTTON' && node.getAttribute('role') === 'radio')
 const radioNamed = (float: MountedSurface, label: string): MemoryNode | undefined => modeRadios(float).find((node) => node.textContent.trim() === label)
-const costFields = (float: MountedSurface): MemoryNode[] => float.findAll((node) => node.textContent.trim() === 'Cost' && (node.tagName === 'LABEL' || node.tagName === 'SPAN'))
+const costFields = (float: MountedSurface): MemoryNode[] => float.findAll((node) => /^Cost\*?$/.test(node.textContent.trim()) && (node.tagName === 'LABEL' || node.tagName === 'SPAN'))
 const trash = (float: MountedSurface): MemoryNode => float.find((node) => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === 'Remove', 'the line trash button')
 
 let failed = 0

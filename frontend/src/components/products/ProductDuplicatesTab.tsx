@@ -18,7 +18,6 @@ import { toolbarIconButtonClassName } from '../shared/toolbarButtonStyles.ts'
 import { ProductImg } from './shared/primitives.tsx'
 import ProductDataGapsSection from './ProductDataGapsSection.tsx'
 import StockKindNote from '../inventory/StockKindNote.tsx'
-import { LOSS_STOCK_KINDS } from '../../utils/stockKindNote.ts'
 import {
   getPossiblySameProducts,
   createSelectedConflictGroupReview,
@@ -421,7 +420,7 @@ export default function ProductDuplicatesTab({ t, notify, canRemoveProduct, onMe
     canMerge: () => canMergeRef.current,
     onWritten: () => setMergingId(clusterKey(resolving.cluster)),
     imageDisplay: (path) => <ProductImg src={path} alt="" className="h-10 w-10 rounded-lg object-cover" />,
-    removalFields: (fields) => <StockKindNote {...fields} asks="kind-note" offers={LOSS_STOCK_KINDS} tr={(key, fallback) => t(key) || fallback} />,
+    removalFields: (fields) => <StockKindNote {...fields} asks="reason-note" lossOnly tr={(key, fallback) => t(key) || fallback} />,
   }) : null), [resolving, t, canViewCosts, canEditCosts, canEditProducts, canOverridePrices])
   const resolveName = useMemo(() => {
     const first = resolving ? [...resolving.cluster.products].sort((a, b) => Number(a.id) - Number(b.id))[0] : null

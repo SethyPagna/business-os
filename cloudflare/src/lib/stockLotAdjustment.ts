@@ -24,8 +24,9 @@ import { productStockGuardStatement, productStockGuardError } from './productSto
 //   d > 0         movement 'adjustment' |d| at the lot's unit_cost_usd
 //                 (an upward count correction is not a purchase and not a loss)
 //   d < 0         movement 'remove' |d| at the lot's unit_cost_usd with the
-//                 person's Operation (removal_kind: count, broken or lost);
-//                 removalLosses.ts counts every one that is not a count
+//                 group of the chosen reason (removal_kind: count, broken,
+//                 lost, or none yet); removalLosses.ts counts every one that
+//                 is not a count
 //   d < 0 tagged  the existing tagged Remove path (damagedLotActions.ts
 //                 planHoldAsTagged): H += |d|, movement 'damage_out', not a
 //                 loss until the held row is disposed of
@@ -88,8 +89,8 @@ import { resolveMovementCostSnapshot, type MovementCostPair } from './movementCo
 import { planHoldAsTagged } from './damagedLotActions'
 import type { StockWriteStatement } from './productBatches'
 import type { StockConditionTag } from './stockCondition'
-import { checkStockCorrection } from './stockKindRule'
-import { LOSS_KINDS, type RemovalKind } from './removalLosses'
+import { askStockCorrection } from './stockKindRule'
+import type { RemovalKind } from './removalLosses'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { bumpVersions } from './cache'
 import { readSwitch } from './readSwitches'
@@ -113,8 +114,8 @@ export type StockLotSetRequest = {
   setScope: StockLotSetScope
   /** The person's Note. */
   reason: string
-  /** The person's Operation as the page sent it; asked when the Set lowers stock (lib/stockKindRule.ts). */
-  removal_kind?: unknown
+  /** The saved reason the person chose, as the page sent it; asked when the Set lowers stock (lib/stockKindRule.ts). */
+  stock_reason?: unknown
   conditionTag: StockConditionTag | null
   expectedLotQuantity?: number
   expectedBranchQuantity?: number
@@ -122,7 +123,8 @@ export type StockLotSetRequest = {
   variance?: { counted: number; seen: number }
 }
 
-export type StockLotSetResult = { status: number; body: Record<string, unknown> }
+/** `recorded`: the reason text and the group the Set stored, for the audit line. Not part of the answer. */
+export type StockLotSetResult = { status: number; body: Record<string, unknown>; recorded?: { reason: string; removal_kind: RemovalKind | null } }
 
 type Statement = StockWriteStatement
 
@@ -299,14 +301,14 @@ function movementStatement(input: {
   }
 }
 
-/** The Operation of the last movement written under a Set's reference. */
+/** The group of the last movement written under a Set's reference. */
 const storedKindSql = (reference: string) => `(SELECT removal_kind FROM inventory_movements WHERE reference_id=${reference} ORDER BY id DESC LIMIT 1)`
 
 // The forward half: the movement(s) of one applied generation. Untagged
 // downward is a plain 'remove' (a loss); tagged downward is EXACTLY the
 // tagged Remove path's HOLD plan; upward is an 'adjustment'. `redoOf` is the
-// reference of the generation a Redo repeats: its row says the Operation, as
-// it was chosen or as somebody sorted it since.
+// reference of the generation a Redo repeats: its row says the group, as it
+// was stored or as an administrator sorted it since.
 function forwardMovementStatements(before: Snapshot, effect: Effect, user: SessionUser, reference: string, operationId: string | null, redoOf?: string): Statement[] {
   const quantity = Math.abs(effect.lotDelta)
   if (effect.lotDelta < 0 && effect.tag) {
@@ -402,7 +404,7 @@ async function closeUnchanged(
 //   guards   every date's shown quantity (and that it is a date of this product with a row at this branch), and the shown branch quantity
 //   writes   each date to its counted figure; the branch by the sum of the date changes (refused if that would leave the branch below 0)
 export type StockLotSetDate = { batchId: number; quantity: number; expectedLotQuantity: number }
-export type StockLotSetDatesRequest = { productId: number; branchId: number; setScope: 'lot'; lots: StockLotSetDate[]; expectedBranchQuantity: number; reason: string; /** Asked only when the branch total goes down. */ removal_kind?: unknown; conditionTag: null; /** `lots` are the app's own spread of this typed total (lib/countSpread.ts); the server works it out itself and writes only if it is the same. */ total?: number }
+export type StockLotSetDatesRequest = { productId: number; branchId: number; setScope: 'lot'; lots: StockLotSetDate[]; expectedBranchQuantity: number; reason: string; /** Asked only when the branch total goes down. */ stock_reason?: unknown; conditionTag: null; /** `lots` are the app's own spread of this typed total (lib/countSpread.ts); the server works it out itself and writes only if it is the same. */ total?: number }
 
 export const STOCK_SET_TOO_MANY_DATES = 'stock_set_too_many_dates'
 // Binary dust (0.1 + 0.2 - 0.6) must neither refuse a write nor be stored.
@@ -411,8 +413,8 @@ const validFigure = (value: unknown) => typeof value === 'number' && Number.isFi
 const invalidDates = (): StockLotSetResult => ({ status: 400, body: { error: 'A Set of several received dates needs each date once, with its quantity and the quantity shown, and the branch quantity shown.', code: 'invalid_stock_set' } })
 
 const EACH_DATE = "SELECT json_extract(value,'$.b') FROM json_each(@lines)"
-// The movements of several dates in one statement: the figures, the reference and the Operation come from each line of @moves. A line with `redoOf` repeats an undone one and
-// takes the Operation that row has now.
+// The movements of several dates in one statement: the figures, the reference and the group come from each line of @moves. A line with `redoOf` repeats an undone one and
+// takes the group that row has now.
 function datesMovementStatement(lines: unknown[], params: Record<string, unknown>): Statement {
   const line = (key: string) => `json_extract(j.value,'$.${key}')`
   return {
@@ -437,7 +439,7 @@ function datesCounterStatement(lines: unknown[], params: Record<string, unknown>
   }
 }
 /**
- * The rows of one changed date, in the order they are written. Units that only moved to another received date are a count; the units that left the branch have the Operation the person chose, in
+ * The rows of one changed date, in the order they are written. Units that only moved to another received date are a count; the units that left the branch have the group of the chosen reason, in
  * the LAST row of the date (that is the row storedKindSql reads). One row when nothing moved, or when all of it is a count.
  */
 function dateRows(delta: number, moved: number, removalKind: RemovalKind | null): Array<{ quantity: number; kind: RemovalKind | null }> {
@@ -446,9 +448,9 @@ function dateRows(delta: number, moved: number, removalKind: RemovalKind | null)
   if (!(moved > 0) || !(gone > 0)) return [{ quantity: -delta, kind: gone > 0 ? removalKind : 'count' }]
   return [{ quantity: moved, kind: 'count' }, { quantity: gone, kind: removalKind }]
 }
-/** Per change, how many of its lowered units the raised dates took up: from the first lowered date on. Only a loss is split this way; a count is a count for all its units. */
-function movedUnits(deltas: number[], removalKind: unknown): number[] {
-  let raised = LOSS_KINDS.some(kind => kind === removalKind) ? deltas.reduce((sum, delta) => sum + Math.max(0, delta), 0) : 0
+/** Per change, how many of its lowered units the raised dates took up: from the first lowered date on. Only a loss is split this way, one nobody sorted yet (null) too; a count is a count for all its units. */
+function movedUnits(deltas: number[], removalKind: RemovalKind | null): number[] {
+  let raised = removalKind === 'count' ? 0 : deltas.reduce((sum, delta) => sum + Math.max(0, delta), 0)
   return deltas.map(delta => {
     const moved = exactFigure(Math.min(raised, Math.max(0, -delta)))
     raised = exactFigure(raised - moved)
@@ -544,7 +546,7 @@ export async function applyStockLotSetDates(
     if (!closeIssue) return unchanged
     return closeUnchanged(db, user, unchanged, { productId: request.productId, branchId: request.branchId, operation: requestId }, addressedStatements(landing, guards), async () => {}, atomicMark)
   }
-  const rule = checkStockCorrection(user, { before: branchQuantity, after: branchAfter, removal_kind: request.removal_kind, reason: request.reason,
+  const rule = await askStockCorrection(db, user, { before: branchQuantity, after: branchAfter, stock_reason: request.stock_reason, reason: request.reason,
     movesBetweenDates: moving.some(change => change.delta < 0), receivedDate: 'existing' })
   if (!rule.ok) return rule
   if (moving[0].delta > 0) {
@@ -566,12 +568,12 @@ export async function applyStockLotSetDates(
       running = exactFigure(running + change.delta)
       runningExists = runningExists || (running > 0 ? 1 : 0)
       const to: Snapshot = { ...from, lotQuantity: change.line.quantity, branchQuantity: running, branchExists: runningExists }
-      const effect: Effect = { productName, branchName: facts.branch_name, unitCostUsd: change.date.cost ?? null, lotDelta: change.delta, tag: null, reason: rule.note, removalKind: rule.removalKind }
+      const effect: Effect = { productName, branchName: facts.branch_name, unitCostUsd: change.date.cost ?? null, lotDelta: change.delta, tag: null, reason: rule.text, removalKind: rule.removalKind }
       const note = setNote({ setScope: 'lot', batchId: change.line.batchId } as StockLotSetRequest, from, to, change.date.received)
       return {
         op, rid: index === 0 ? requestId : `${requestId}~${index}`, before: from, after: to, change,
         movements: dateRows(change.delta, movedOnly[index], rule.removalKind).map(row => ({ b: change.line.batchId, type: change.delta > 0 ? 'adjustment' : 'remove', quantity: row.quantity,
-          ...movementCost({ ...effect, lotDelta: row.quantity }), reason: `${rule.note} (${note})`, reference: stockSetReference(op, 0), kind: row.kind })),
+          ...movementCost({ ...effect, lotDelta: row.quantity }), reason: `${rule.text} (${note})`, reference: stockSetReference(op, 0), kind: row.kind })),
       }
     })
   } catch { return { status: 400, body: { error: 'Movement cost is out of range' } } }
@@ -581,8 +583,10 @@ export async function applyStockLotSetDates(
     operation_id: group, generation: 0, server_recorded: true, issue_closed: false,
   }
   const requestDigest = await digest(requestJson)
+  // What was stored, beside the request as it was sent: an administrator may change the list of reasons, and an Undo or Redo repeats this.
+  const recorded = { reason: rule.text, removal_kind: rule.removalKind }
   const operations = prepared.map((part, index) => ({
-    op: part.op, rid: part.rid, before: part.before, after: part.after, revision: { generation: 0, unitCostUsd: part.change.date.cost ?? null, group },
+    op: part.op, rid: part.rid, before: part.before, after: part.after, revision: { generation: 0, unitCostUsd: part.change.date.cost ?? null, group, ...recorded },
     // The first row holds the whole request and the whole answer (a repeat is answered from it); each other row reads as the single Set of its own date.
     request: index === 0 ? request : { productId: request.productId, branchId: request.branchId, batchId: part.change.line.batchId, quantity: part.change.line.quantity, setScope: 'lot', reason: request.reason, conditionTag: null },
     response: index === 0 ? response : {},
@@ -636,7 +640,7 @@ export async function applyStockLotSetDates(
     return changedSince()
   }
   const stored = await previous()
-  return { status: 200, body: stored ? JSON.parse(stored.response_json) : response }
+  return { status: 200, body: stored ? JSON.parse(stored.response_json) : response, recorded }
 }
 
 /**
@@ -734,9 +738,9 @@ export async function applyStockLotSet(
   if (request.conditionTag && lotDelta >= 0) {
     return { status: 400, body: { error: 'A condition tag can only be recorded when Set lowers stock.', code: 'set_tag_requires_decrease' } }
   }
-  // The figure the person set: the received date or the branch total. Units set aside as damaged are not lost yet, so they have a Note and no Operation.
-  const rule = checkStockCorrection(user, { before: request.setScope === 'lot' ? before.lotQuantity : before.branchQuantity, after: request.quantity,
-    removal_kind: request.removal_kind, reason: request.reason, receivedDate: 'existing', ...(request.conditionTag ? { fixedKind: null } : {}) })
+  // The figure the person set: the received date or the branch total. Units set aside as damaged are not lost yet, so they have a Note alone.
+  const rule = await askStockCorrection(db, user, { before: request.setScope === 'lot' ? before.lotQuantity : before.branchQuantity, after: request.quantity,
+    stock_reason: request.stock_reason, reason: request.reason, receivedDate: 'existing', textAsSent: !!request.variance, ...(request.conditionTag ? { fixedKind: null } : {}) })
   if (!rule.ok) return rule
   const base = {
     success: true, branchId: request.branchId, productId: request.productId, productName: facts.product_name,
@@ -759,9 +763,10 @@ export async function applyStockLotSet(
 
   const effect: Effect = {
     productName: facts.product_name, branchName: facts.branch_name, unitCostUsd: facts.unit_cost_usd ?? null,
-    lotDelta, tag: request.conditionTag, reason: `${rule.note} (${setNote(request, before, after, facts.received_at)})`, removalKind: rule.removalKind,
+    lotDelta, tag: request.conditionTag, reason: `${rule.text} (${setNote(request, before, after, facts.received_at)})`, removalKind: rule.removalKind,
   }
   try { movementCost(effect) } catch { return { status: 400, body: { error: 'Movement cost is out of range' } } }
+  const recorded = { reason: rule.text, removal_kind: rule.removalKind }
   const operationId = crypto.randomUUID()
   const movementType = lotDelta > 0 ? 'adjustment' : request.conditionTag ? 'damage_out' : 'remove'
   const payload = JSON.stringify({ applier: STOCK_LOT_SET_KIND, operation_id: operationId, generation: 0 })
@@ -774,7 +779,7 @@ export async function applyStockLotSet(
     digest: await digest(requestJson), response: JSON.stringify(response), before: JSON.stringify(before), after: JSON.stringify(after),
     // The lot cost captured at apply time: every later generation (undo and
     // redo) posts its movement at this same cost, not at an edited one.
-    revision: JSON.stringify({ generation: 0, unitCostUsd: facts.unit_cost_usd ?? null }), payload, label: describe(request, facts.product_name, facts.received_at), product: request.productId,
+    revision: JSON.stringify({ generation: 0, unitCostUsd: facts.unit_cost_usd ?? null, reason: rule.text }), payload, label: describe(request, facts.product_name, facts.received_at), product: request.productId,
   }
   const statements: Statement[] = [
     stateGuard(before),
@@ -814,9 +819,9 @@ export async function applyStockLotSet(
     if (isBranchRedirectGuardError(error)) return { status: 409, body: await branchRedirectGuardRefusal(db, landing.addressedBranchId, redirectTarget) }
     return conflict('Stock changed while saving. No correction was applied; refresh and try again.')
   }
-  if (!recordOperation) return { status: 200, body: response }
+  if (!recordOperation) return { status: 200, body: response, recorded }
   const stored = await previous()
-  return { status: 200, body: stored ? JSON.parse(stored.response_json) : response }
+  return { status: 200, body: stored ? JSON.parse(stored.response_json) : response, recorded }
 }
 
 /**
@@ -879,7 +884,9 @@ async function replayStockLotSetDates(db: D1Compat, user: SessionUser, direction
   if (rows.some(part => part.generation !== expected || part.state !== oldState)) throw new StockLotSetReplayError('This stock correction generation is stale. Refresh its history.')
   const target = direction === 'undo' ? 'reversed' : 'applied'
   const sign = direction === 'undo' ? -1 : 1
-  const { reason, removal_kind: chosenKind } = JSON.parse(row.request_json) as StockLotSetDatesRequest
+  // A Set from before the reasons has only its request: no units of it were booked as moved, as in a count.
+  const { reason, removal_kind: storedKind }: { reason: string; removal_kind: RemovalKind | null } = {
+    reason: (JSON.parse(row.request_json) as StockLotSetDatesRequest).reason, removal_kind: 'count', ...(JSON.parse(row.revision_json) as { reason?: string; removal_kind?: RemovalKind | null }) }
   const parts = rows.map(part => {
     const before = JSON.parse(part.before_json) as Snapshot, after = JSON.parse(part.after_json) as Snapshot
     const delta = exactFigure(after.lotQuantity - before.lotQuantity)
@@ -952,7 +959,7 @@ async function replayStockLotSetDates(db: D1Compat, user: SessionUser, direction
     ...(net !== 0 ? [{ sql: 'UPDATE products SET stock_quantity=COALESCE(stock_quantity,0)+@net, updated_at=CURRENT_TIMESTAMP WHERE id=@product', params }] : []),
   ]
   // A Redo writes the same rows as the first time: `parts` are in that order again, the raised dates first.
-  const movedOnly = movedUnits(parts.map(part => part.change), chosenKind)
+  const movedOnly = movedUnits(parts.map(part => part.change), storedKind)
   const moves = parts.flatMap((part, at): Array<Record<string, unknown>> => {
     const effect: Effect = { productName: facts?.product_name || `#${productId}`, branchName: facts?.branch_name ?? null, unitCostUsd: part.cost, lotDelta: part.delta, tag: null, reason, removalKind: null }
     const note = setNote({ setScope: 'lot', batchId: part.before.batchId } as StockLotSetRequest, part.before, part.after, now.get(part.before.batchId)?.received ?? null)
@@ -961,7 +968,7 @@ async function replayStockLotSetDates(db: D1Compat, user: SessionUser, direction
     if (direction === 'undo') return [{ ...move, f: part.forward }]
     const rows = dateRows(part.delta, movedOnly[at], null)
     return rows.map((repeated, index) => ({ ...move, quantity: repeated.quantity, ...movementCost({ ...effect, lotDelta: repeated.quantity }), reference: stockSetReference(part.id, next),
-      // Only the row of the units that left takes the stored Operation; a moved one is a count.
+      // Only the row of the units that left takes the stored group; a moved one is a count.
       ...(index === rows.length - 1 ? { redoOf: stockSetReference(part.id, expected - 1) } : { kind: repeated.kind }) }))
   })
   statements.push((direction === 'undo' ? datesCounterStatement : datesMovementStatement)(moves,
@@ -1026,7 +1033,7 @@ export async function replayStockLotSet(
   const request = JSON.parse(row.request_json) as StockLotSetRequest
   const before = JSON.parse(row.before_json) as Snapshot
   const after = JSON.parse(row.after_json) as Snapshot
-  const revision = JSON.parse(row.revision_json || '{}') as { heldLotId?: number; unitCostUsd?: number | null; group?: string }
+  const revision = JSON.parse(row.revision_json || '{}') as { heldLotId?: number; unitCostUsd?: number | null; group?: string; reason?: string }
   if (revision.group) return replayStockLotSetDates(db, user, direction, historyId, expected, row)
   const facts = await db.prepare(`SELECT (SELECT name FROM products WHERE id=@product) AS product_name,
       (SELECT name FROM branches WHERE id=@branch) AS branch_name, (SELECT is_active FROM branches WHERE id=@branch) AS branch_active,
@@ -1051,7 +1058,7 @@ export async function replayStockLotSet(
   const effect: Effect = {
     productName: facts?.product_name || `#${before.productId}`, branchName: facts?.branch_name ?? null,
     unitCostUsd: revision.unitCostUsd ?? null, lotDelta, tag: request.conditionTag, removalKind: null,
-    reason: `${direction === 'undo' ? 'Undo' : 'Redo'}: ${request.reason} (${setNote(request, before, after, facts?.received_at ?? null)})`,
+    reason: `${direction === 'undo' ? 'Undo' : 'Redo'}: ${revision.reason ?? request.reason} (${setNote(request, before, after, facts?.received_at ?? null)})`,
   }
   if (direction === 'undo' && tagged && !(Number(revision.heldLotId) > 0)) {
     throw new StockLotSetReplayError('The held row of this correction is unknown, so it cannot be reversed exactly.')

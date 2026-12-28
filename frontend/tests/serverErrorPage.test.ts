@@ -14,6 +14,7 @@ import {
   FOREIGN_BODY_ERRORS,
   SERVER_ERROR_PAGE_MESSAGE,
   setSyncServerUrl,
+  UNKNOWN_OUTCOME_MESSAGE,
 } from '../src/api/http.ts'
 
 const FRONTEND = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -25,13 +26,13 @@ async function runTest(name: string, fn: () => void | Promise<void>): Promise<vo
   try { await fn(); console.log(`PASS ${name}`) } catch (error) { failed += 1; console.error(`FAIL ${name}`); console.error(error) }
 }
 
-async function failWith(status: number, body: string, contentType = 'text/html'): Promise<any> {
+async function failWith(status: number, body: string, contentType = 'text/html', method = 'GET'): Promise<any> {
   __resetApiWriteDedupeForTests(); __resetApiHealthForTests(); cacheClearAll()
   setSyncServerUrl('https://sync.example.test')
   const original = globalThis.fetch
   globalThis.fetch = (async () => new Response(body, { status, headers: { 'Content-Type': contentType } })) as typeof fetch
   try {
-    return await apiFetch('GET', '/api/sales', undefined, 2000).then(() => assert.fail('expected a failure'), (error) => error)
+    return await apiFetch(method, '/api/sales', method === 'GET' ? undefined : { note: 'x' }, 2000).then(() => assert.fail('expected a failure'), (error) => error)
   } finally { globalThis.fetch = original; setSyncServerUrl('') }
 }
 
@@ -69,6 +70,18 @@ await runTest('the sentence depends on the status: only a 5xx says the server is
     assert.equal(error.status, status)
   }
   assert.match(FOREIGN_BODY_ERRORS.rateLimited.message, /wait/i)
+})
+
+// 28 Dec 2026: a 200 that is a page (a sign-in page of a network) put "Unexpected token '<'" into the sentence for staff.
+await runTest('a 200 that is a page is said in words: a write may have been done, a read was not answered', async () => {
+  const write = await failWith(200, HTML_503, 'text/html', 'POST')
+  assert.equal(write.message, UNKNOWN_OUTCOME_MESSAGE.message)
+  assert.deepEqual([write.outcome, write.code], ['unknown', 'write_outcome_unknown'], 'and it still counts as unclear')
+  assert.ok(write instanceof SyntaxError, 'the callers that hold a request know it by this')
+  const read = await failWith(200, HTML_503)
+  assert.equal(read.message, FOREIGN_BODY_ERRORS.failed.message)
+  assert.equal(read.outcome, undefined)
+  for (const { key, message } of [UNKNOWN_OUTCOME_MESSAGE]) assert.ok(EN[key] === message && KM[key] && KM[key] !== message, key)
 })
 
 await runTest('own JSON refusals of the app keep their message and code', async () => {

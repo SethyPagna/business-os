@@ -54,7 +54,7 @@ function line(overrides: Partial<StockSessionLine> = {}): StockSessionLine {
     expiryDate: '',
     batchChoice: 'new',
     batchLabel: 'New',
-    kind: '',
+    savedReason: '',
     reason: '',
     conditionTag: '',
     createdProduct: false,
@@ -219,7 +219,7 @@ runTest('the entry row is [Qty][Cost][Price]; the free row lives in Items; Price
   assert.match(entry, /grid-cols-\[minmax\(0,1fr\)_minmax\(0,1\.2fr\)_minmax\(0,1\.2fr\)\]/, 'three cells: Qty, Cost, Price')
   assert.match(entry, /disabled=\{[^}]*!canEditPrice/, 'Price is inert without products edit')
   assert.match(entry, /canViewCosts \|\| canEditCosts \? \(/, 'the Cost input renders only for users who may see or enter costs')
-  assert.match(entry, /<\/span>—/, 'everyone else sees an inert "—" cell in its place')
+  assert.doesNotMatch(entry, /<\/span>—/, 'everyone else sees no cost at all, not even an empty cell (owner, A263)')
   const items = src('components/stock-session/StockSessionItems.tsx')
   assert.match(items, /Gift/, 'the Free action on the item is an icon')
   assert.match(items, /aria-label=\{tr\('stock_receipt_free_goods', 'Free'\)\}/, 'named Free for screen readers and the tooltip')

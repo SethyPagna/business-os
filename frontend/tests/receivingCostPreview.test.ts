@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { reviewStockLine, buildStockLineRequest, emptyStockSessionDraft, type StockSessionLine } from '../src/utils/stockSessionDraft.ts'
 
 function line(product: StockSessionLine['product'], changes: Partial<StockSessionLine> = {}): StockSessionLine {
-  return { key: 'preview-a', requestId: 'synthetic-preview-a', product, productName: 'Synthetic receiving', mode: 'add', quantity: 5, freeQuantity: 0, unitCost: '8', sellingPrice: '', freeGoods: false, expiryDate: '', kind: '', batchChoice: 'new', batchLabel: '', reason: '', conditionTag: '', createdProduct: false, status: 'queued', detail: '', ...changes }
+  return { key: 'preview-a', requestId: 'synthetic-preview-a', product, productName: 'Synthetic receiving', mode: 'add', quantity: 5, freeQuantity: 0, unitCost: '8', sellingPrice: '', freeGoods: false, expiryDate: '', savedReason: '', batchChoice: 'new', batchLabel: '', reason: '', conditionTag: '', createdProduct: false, status: 'queued', detail: '', ...changes }
 }
 
 const excludedFree = line({ id: 1, stock_quantity: 10, cost_price_usd: 4 })
@@ -120,7 +120,7 @@ try {
     window.localStorage.clear()
     window.localStorage.setItem('businessos_user', JSON.stringify(actor))
     window.localStorage.setItem('businessos_read_session', 'synthetic-preview-session')
-    const mixedProps = { ...props, initialLines: [{ ...props.initialLines[0], mode, quantity: 2, kind: 'count', reason: 'Counted' },...props.initialLines, { ...props.initialLines[0], product: { ...props.initialLines[0].product, id: 2, name: 'Synthetic peer' } }] }
+    const mixedProps = { ...props, initialLines: [{ ...props.initialLines[0], mode, quantity: 2, savedReason: 'Correction', reason: 'Counted' },...props.initialLines, { ...props.initialLines[0], product: { ...props.initialLines[0].product, id: 2, name: 'Synthetic peer' } }] }
     const mixed = await harness.mount({ component: 'components/inventory/FastStockInModal.tsx', props: mixedProps, app, doubles: { 'api/batchesTransport.ts': { getReceivingCostPreview: ((lines: any[], signal: AbortSignal) => new Promise(resolve => calls.push({ lines, signal, resolve }))) as any, getProductBatches: (async () => ({ batches: [] })) as any } } })
     const before: number = calls.length
     await mixed.click(mixed.button(/^Next$/))

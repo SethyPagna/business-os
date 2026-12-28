@@ -355,6 +355,13 @@ const LABELS = {
   // Owner, 20 Oct 2026: revenue and profit also WITHOUT Not Paid sales.
   revenuePaidOnly: { en: 'Revenue (paid only)', km: 'ចំណូល (បានបង់)' },   // km.json revenue_paid_only
   profitPaidOnly: { en: 'Profit (paid only)', km: 'ចំណេញ (បានបង់)' },     // km.json profit_paid_only
+  // Stock removed, at cost (label `loss`), in its parts, and the two figures with it taken off (owner, 27 Dec 2026).
+  lossBroken: { en: 'Broken', km: 'ខូច' },                               // km.json loss_broken
+  lossLost: { en: 'Lost', km: 'បាត់' },                                   // km.json loss_lost
+  lossUnsorted: { en: 'Loss, not sorted', km: 'ខាតបង់ មិនទាន់ចាត់ប្រភេទ' }, // km.json loss_unsorted
+  lossReturned: { en: 'Broken goods from returns, already counted in profit', km: 'ទំនិញខូចពីការប្រគល់មកវិញ គិតក្នុងចំណេញរួចហើយ' }, // km.json loss_returned
+  revenueInclLosses: { en: 'Revenue incl. losses', km: 'ចំណូលរួមខាតបង់' },  // km.json rpt_revenue_after_losses
+  profitInclLosses: { en: 'Profit incl. losses', km: 'ចំណេញរួមខាតបង់' },    // km.json rpt_profit_after_losses
   // The owner's reference splits the cut two ways -- "Discount on Items" and
   // "Discount on Invoices" -- so the two figures keep their own names instead
   // of collapsing into the receipt summary's single `discount` label.

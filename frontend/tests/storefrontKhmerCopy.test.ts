@@ -49,7 +49,7 @@ assert.deepEqual(report, [], `${report.length} storefront string(s) render Engli
     aiTitle: workerDefault(/aiTitle: settings\.customer_portal_ai_title \|\| '([^']+)'/),
     aiDisclaimer: workerDefault(/aiDisclaimer: settings\.customer_portal_ai_disclaimer\s*\|\| '([^']+)'/),
   }
-  const website = workerDefault(/website: settings\.customer_portal_website_label \|\| '([^']+)'/)
+  const website = workerDefault(/website: own\.customer_portal_website_label \|\| '([^']+)'/)
   const config = { ...workerDefaults, linkLabels: { website, facebook: 'Facebook' } }
 
   const khmer = localizeDefaultConfigCopy(config, 'km')

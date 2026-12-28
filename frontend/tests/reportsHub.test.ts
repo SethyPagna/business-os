@@ -485,7 +485,7 @@ test('buildIncomeStatement: Not Paid is one positive memo below business totals'
 
 test('removal losses render as their own memo block below unpaid, and only when the server sent them', () => {
   const withLosses = buildIncomeStatement({
-    sales: normalizeTotals({ ...adminTotals, removal_loss_usd: 12.5, removal_loss_qty: 3, removal_loss_unvalued_rows: 1, revenue_after_losses_usd: 87.5, profit_after_losses_usd: -2.5 }),
+    sales: normalizeTotals({ ...adminTotals, removal_loss_usd: 12.5, removal_loss_qty: 3, removal_loss_unvalued_qty: 1, revenue_after_losses_usd: 87.5, profit_after_losses_usd: -2.5 }),
     profitMode: 'gross',
     khrToUsd,
   })
@@ -512,7 +512,7 @@ test('removal losses render as their own memo block below unpaid, and only when 
   // real negative revenue-incl.-losses figure, styled red like profit's own
   // negative case -- never left unstyled at the same sign.
   const deepLoss = buildIncomeStatement({
-    sales: normalizeTotals({ ...adminTotals, removal_loss_usd: 300, removal_loss_qty: 40, removal_loss_unvalued_rows: 0, revenue_after_losses_usd: -45, profit_after_losses_usd: -270 }),
+    sales: normalizeTotals({ ...adminTotals, removal_loss_usd: 300, removal_loss_qty: 40, removal_loss_unvalued_qty: 0, revenue_after_losses_usd: -45, profit_after_losses_usd: -270 }),
     profitMode: 'gross',
     khrToUsd,
   })

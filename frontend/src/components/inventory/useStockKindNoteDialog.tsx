@@ -17,7 +17,7 @@ function StockKindNoteDialog({ question, tr, onAnswer }: { question: Question; t
   const [value, setValue] = useState(question.initial ?? EMPTY_STOCK_KIND_NOTE)
   const [refusals, setRefusals] = useState(0)
   const confirm = () => {
-    if (stockKindNoteRefusal(value, 'kind-note')) setRefusals((count) => count + 1)
+    if (stockKindNoteRefusal(value, 'reason-note')) setRefusals((count) => count + 1)
     else onAnswer(value)
   }
   return (
@@ -31,13 +31,13 @@ function StockKindNoteDialog({ question, tr, onAnswer }: { question: Question; t
       onConfirm={confirm}
       onClose={() => onAnswer(null)}
     >
-      <StockKindNote value={value} onChange={setValue} asks="kind-note" tr={tr} refusals={refusals} onEnter={confirm} />
+      <StockKindNote value={value} onChange={setValue} asks="reason-note" tr={tr} refusals={refusals} onEnter={confirm} />
     </ConfirmDialog>
   )
 }
 
 /**
- * The short confirm of an action that takes stock away: what leaves, Operation and Note.
+ * The short confirm of an action that takes stock away: what leaves, Reason and Note.
  *   const { askStockKindNote, stockKindNoteDialog } = useStockKindNoteDialog(tr)
  * askStockKindNote answers the two values, or null when the person goes back.
  */

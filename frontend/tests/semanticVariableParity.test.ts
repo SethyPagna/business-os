@@ -49,7 +49,7 @@ const canonical: Record<string, [string, string]> = {
   reason_defective_batch: ['Defective received stock', 'ស្តុកចូលមានបញ្ហា'],
   confirm_deactivate_batch_details: ['Deactivate received date {batch} for {product}? It will no longer be available for new stock operations.', 'បិទដំណើរការថ្ងៃចូល {batch} សម្រាប់ {product} មែនទេ? វានឹងលែងអាចប្រើសម្រាប់ប្រតិបត្តិការស្តុកថ្មីទៀតហើយ។'],
   confirm_receive_batch_details: ['Receive {quantity} {unit} of {product} into {branch}, using received date {lot}? This posts stock movement(s).', 'ទទួល {quantity} {unit} នៃ {product} ចូល {branch} ដោយប្រើថ្ងៃចូល {lot} មែនទេ? វានឹងកត់ត្រាចលនាស្តុក។'],
-  confirm_update_batch_details: ['Update received date {batch} for {product}?', 'ធ្វើបច្ចុប្បន្នភាពថ្ងៃចូល {batch} សម្រាប់ {product} មែនទេ?'],
+  confirm_update_batch_details: ['Update received date {batch} for {product}?{note}', 'ធ្វើបច្ចុប្បន្នភាពថ្ងៃចូល {batch} សម្រាប់ {product} មែនទេ?{note}'],
   credit_awaiting_payment: ['Not Paid', 'ប្រាក់ជំពាក់'],
   pos_status_awaiting_payment_desc: ['Not Paid — stock deducted', 'ប្រាក់ជំពាក់ — ស្តុកត្រូវបានកាត់'],
   delivery_fee_position_after: ['After items', 'ក្រោយបញ្ជីទំនិញ'],

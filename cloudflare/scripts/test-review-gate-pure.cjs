@@ -230,6 +230,7 @@ const productWrites = loadReal('lib/productWrites.ts', { './schemaProbe': schema
   '../index': {},
 })
 const reviewApply = loadReal('lib/reviewApply.ts', {
+  './stockReason': loadReal('lib/stockReason.ts'),
   // Real module: an approved plan-less cost edit records its typed-cost entry (U-cost).
   './catalogCostRecompute': loadReal('lib/catalogCostRecompute.ts', { './moneyPrecision': loadReal('lib/moneyPrecision.ts') }),
   ...dbStub,

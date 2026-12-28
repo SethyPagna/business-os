@@ -34,7 +34,7 @@ export const AUDIT_SECTION_ENTITIES: Record<AuditSectionId, readonly string[]> =
   products: [
     'product', 'products', 'product_group', 'product_batch', 'product_image', 'brand', 'category', 'unit',
     'stock', 'stock_transfer', 'stock_transfers', 'stock_session', 'stock_session_operations',
-    'inventory', 'inventory_movements', 'inventory_reason', 'loss_sorting', 'import_job', 'branch_stock_integrity',
+    'inventory', 'inventory_movements', 'inventory_reason', 'import_job', 'branch_stock_integrity',
   ],
   contacts: [
     'customer', 'customers', 'supplier', 'suppliers', 'delivery_contact', 'delivery_contacts', 'supplier_cascade',

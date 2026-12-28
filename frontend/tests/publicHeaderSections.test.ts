@@ -190,7 +190,7 @@ runTest('M2: a hash that names no section or list page is ignored while the page
 runTest('C: the panel draws only safe links and has one entry point', () => {
   const dock = read('../src/components/catalog/PortalDock.tsx')
   assert.match(read('../src/components/catalog/portalSocialLinks.ts'), /export const safeContactHref = \(href: string\): string => \(\/\^\(\?:https:\\\/\\\/\|tel:\)\/i\.test\(href\) \? href : ''\)/)
-  assert.match(dock, /import \{ safeContactHref \} from '\.\/portalSocialLinks\.ts'/, 'one allow-list, not a second copy')
+  assert.match(dock, /import \{ groupByPlatform, safeContactHref \} from '\.\/portalSocialLinks\.ts'/, 'one allow-list, not a second copy')
   assert.match(dock, /rel=\{external \? 'noopener noreferrer' : undefined\}/)
   assert.equal((dock.match(/data-portal-header-button="contact"/g) || []).length, 1, 'one Contact button')
   assert.match(dock, /data-portal-contact-action=\{?kind\}?|data-portal-contact-action=/)

@@ -1,4 +1,5 @@
-// Old removals whose own words say no group (migration 0343 leaves them empty: "Loss, not sorted"). An administrator gives one text one group, once.
+// Losses "not sorted": old removals whose own words say no group (migration 0343 leaves them empty), and removals with a reason nobody has marked yet (lib/stockReason.ts).
+// An administrator gives one text one group, once.
 // Only inventory_movements.removal_kind is written; quantity, cost, date and reason stay as they are (A263). Undo empties exactly those rows again, Redo fills them again.
 import { actorSnapshot } from './actorSnapshot'
 import { buildAuditStatement, changedFields } from './audit'
@@ -7,6 +8,7 @@ import { isAdminControlUser } from './permissions'
 import {
   REMOVAL_LOSS_FROM, REMOVAL_LOSS_SELECT, removalLossMovementWhere, summarizeRemovalLosses, type RemovalKind, type RemovalLossRow,
 } from './removalLosses'
+import { readReasons, reasonOfText } from './stockReason'
 import { executeStockTransaction, StockTransactionOutcomeUnknownError, StockTransactionUnavailableError } from './stockTransaction'
 import type { SessionUser } from './auth'
 import type { StockWriteStatement } from './productBatches'
@@ -28,13 +30,13 @@ const keyOf = (text: string): string => shownText(text).toLowerCase()
 
 // `removal_kind IS NULL` with the first two conditions of the loss rule is the partial index of migration 0343, so only the unsorted rows are read.
 async function readUnsorted(db: D1Compat): Promise<UnsortedRow[]> {
-  const rows = await db.prepare(`SELECT ${REMOVAL_LOSS_SELECT}, m.reason AS reason ${REMOVAL_LOSS_FROM}
-    WHERE m.removal_kind IS NULL AND ${removalLossMovementWhere('m')} ORDER BY m.id`).all<UnsortedRow>()
-  // Broken goods from a return are in no loss group, so there is nothing to sort.
-  return rows.filter((row) => Number(row.cost_in_profit) !== 1)
+  const [rows, reasons] = [await db.prepare(`SELECT ${REMOVAL_LOSS_SELECT}, m.reason AS reason ${REMOVAL_LOSS_FROM}
+    WHERE m.removal_kind IS NULL AND ${removalLossMovementWhere('m')} ORDER BY m.id`).all<UnsortedRow>(), await readReasons(db)]
+  // Broken goods from a return are in no loss group, so there is nothing to sort. Rows with a saved reason and different Notes ("Expired: note") are one text: the reason.
+  return rows.filter((row) => Number(row.cost_in_profit) !== 1).map((row) => ({ ...row, reason: reasonOfText(reasons, row.reason)?.label ?? row.reason }))
 }
 
-export type UnsortedLossText = { text: string; rows: number; quantity: number; usd: number; unvalued_rows: number; first_at: string | null; last_at: string | null }
+export type UnsortedLossText = { text: string; rows: number; quantity: number; usd: number; unvalued_quantity: number; unvalued_rows: number; first_at: string | null; last_at: string | null }
 
 /** Every text that still waits, the most expensive first. */
 export async function listUnsortedLosses(env: Env): Promise<{ success: true; items: UnsortedLossText[] }> {
@@ -45,7 +47,7 @@ export async function listUnsortedLosses(env: Env): Promise<{ success: true; ite
   }
   const items = [...texts.values()].map((rows) => {
     const loss = summarizeRemovalLosses(rows), days = rows.map((row) => row.created_at ?? null).filter(Boolean).sort()
-    return { text: shownText(rows[0].reason), rows: rows.length, quantity: loss.removal_loss_qty, usd: loss.removal_loss_usd, unvalued_rows: loss.removal_loss_unvalued_rows,
+    return { text: shownText(rows[0].reason), rows: rows.length, quantity: loss.removal_loss_qty, usd: loss.removal_loss_usd, unvalued_quantity: loss.removal_loss_unvalued_qty, unvalued_rows: loss.removal_loss_unvalued_rows,
       first_at: days[0] ?? null, last_at: days.at(-1) ?? null }
   })
   return { success: true, items: items.sort((a, b) => b.usd - a.usd || b.rows - a.rows || a.text.localeCompare(b.text)) }
@@ -60,7 +62,7 @@ const IDS = '(SELECT value FROM json_each(@ids))'
 const ALL_HOLD = `NOT EXISTS(SELECT 1 FROM inventory_movements WHERE id IN ${IDS} AND removal_kind IS NOT @from)`
 const setKind = (params: Record<string, unknown>): StockWriteStatement => ({ sql: `UPDATE inventory_movements SET removal_kind=@to WHERE id IN ${IDS}`, params })
 const auditLine = (user: SessionUser, action: string, snapshot: Pick<Snapshot, 'text' | 'ids'>, from: RemovalKind | null, to: RemovalKind | null) => buildAuditStatement(
-  user.id ?? null, actorSnapshot(user), action, HISTORY_ENTITY, keyOf(snapshot.text), { reason: snapshot.text, removal_kind: to, rows: snapshot.ids.length },
+  user.id ?? null, actorSnapshot(user), action, 'inventory', keyOf(snapshot.text), { reason: snapshot.text, removal_kind: to, rows: snapshot.ids.length },
   changedFields({ removal_kind: from }, { removal_kind: to }))
 
 export type LossSortingAnswer = { success: true; done_already: boolean; text: string; removal_kind: string | null; rows: number; action_history_id: number | null }

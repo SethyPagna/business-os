@@ -2,13 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { getInventoryReasons, saveInventoryReasons } from '../api/methods.ts'
 import type { ConfirmRequest } from '../components/shared/useConfirmDialog.tsx'
 import { noteQueuedForReview } from './pendingReviewTargets.ts'
+import { readStockReasonMark, type StockReasonMark } from './stockKindNote.ts'
 
 // The saved stock-reason catalog (settings.inventory_saved_reasons) behind
 // StockReasonsManagerModal: load, add, rename with a linked-record preview, delete.
 
 export type StockReasonType = 'adjust' | 'transfer' | 'move' | 'delete'
 export const STOCK_REASON_TYPES: StockReasonType[] = ['adjust', 'transfer', 'move', 'delete']
-export type StockReasonEntry = { id: string; type: StockReasonType; label: string }
+/** `counts_as`: what an administrator marked a stock reason as; null when nobody has yet. */
+export type StockReasonEntry = { id: string; type: StockReasonType; label: string; counts_as?: StockReasonMark | null }
 
 const isStockReasonType = (value: unknown): value is StockReasonType => STOCK_REASON_TYPES.includes(value as StockReasonType)
 const sameLabel = (a: string, b: string) => a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase()
@@ -16,9 +18,9 @@ const sameLabel = (a: string, b: string) => a.trim().toLocaleLowerCase() === b.t
 export function normalizeStockReasonCatalog(result: unknown): StockReasonEntry[] {
   const items = Array.isArray((result as { items?: unknown })?.items) ? (result as { items: unknown[] }).items : []
   return items.flatMap((raw) => {
-    const item = raw as { id?: unknown; type?: unknown; label?: unknown }
+    const item = raw as { id?: unknown; type?: unknown; label?: unknown; counts_as?: unknown }
     if (!isStockReasonType(item?.type) || typeof item.label !== 'string' || !item.label.trim()) return []
-    return [{ id: String(item.id ?? `${item.type}:${item.label}`), type: item.type, label: item.label.trim() }]
+    return [{ id: String(item.id ?? `${item.type}:${item.label}`), type: item.type, label: item.label.trim(), ...(item.counts_as === undefined ? {} : { counts_as: readStockReasonMark(item.counts_as) }) }]
   })
 }
 
@@ -67,10 +69,21 @@ export function useStockReasonCatalog({ notify, tr, askToConfirm, onChanged }: {
   // Once per mount: a host that re-creates notify or tr must not re-read the catalog on every render.
   useEffect(() => { void loadRef.current() }, [])
 
-  const save = useCallback(async (next: StockReasonEntry[]): Promise<boolean> => {
+  const saveFailed = useCallback((error: unknown) => {
+    // An administrator marked a reason after this list was read: read it again, so it shows what this person may still change.
+    if ((error as { code?: unknown } | null)?.code === 'stock_reason_admin_only') {
+      notify(tr('stock_reason_admin_only', 'Only an administrator can change this reason.'), 'error')
+      void loadRef.current()
+      return
+    }
+    notify(error instanceof Error ? error.message : tr('save_failed', 'Save failed'), 'error')
+  }, [notify, tr])
+
+  // Only the reason marked now carries its mark: the server keeps the others, so a mark somebody else has just given is not undone.
+  const save = useCallback(async (next: StockReasonEntry[], markedId?: string): Promise<boolean> => {
     setSaving(true)
     try {
-      const result = await saveInventoryReasons(next) as { pending?: boolean; items?: unknown } | null
+      const result = await saveInventoryReasons(next.map(({ counts_as, ...item }) => (item.id === markedId ? { ...item, counts_as } : item))) as { pending?: boolean; items?: unknown } | null
       // Review Required queues the write: nothing changed yet, so the list stays as it was.
       if (result?.pending) {
         noteQueuedForReview(result)
@@ -81,12 +94,12 @@ export function useStockReasonCatalog({ notify, tr, askToConfirm, onChanged }: {
       onChanged?.()
       return true
     } catch (error) {
-      notify(error instanceof Error ? error.message : tr('save_failed', 'Save failed'), 'error')
+      saveFailed(error)
       return false
     } finally {
       setSaving(false)
     }
-  }, [notify, onChanged, tr])
+  }, [notify, onChanged, saveFailed, tr])
 
   const add = useCallback(async (type: StockReasonType, label: string): Promise<boolean> => {
     const next = withStockReason(itemsRef.current, type, label)
@@ -96,6 +109,10 @@ export function useStockReasonCatalog({ notify, tr, askToConfirm, onChanged }: {
     }
     return save(next)
   }, [notify, save, tr])
+
+  const mark = useCallback(async (entry: StockReasonEntry, countsAs: StockReasonMark) => (
+    save(itemsRef.current.map((item) => (item.id === entry.id ? { ...item, counts_as: countsAs } : item)), entry.id)
+  ), [save])
 
   const remove = useCallback(async (entry: StockReasonEntry) => save(withoutStockReason(itemsRef.current, entry.id)), [save])
 
@@ -131,12 +148,12 @@ export function useStockReasonCatalog({ notify, tr, askToConfirm, onChanged }: {
       onChanged?.()
       return true
     } catch (error) {
-      notify(error instanceof Error ? error.message : tr('save_failed', 'Save failed'), 'error')
+      saveFailed(error)
       return false
     } finally {
       setSaving(false)
     }
-  }, [askToConfirm, notify, onChanged, tr])
+  }, [askToConfirm, notify, onChanged, saveFailed, tr])
 
-  return { items, loading, saving, load, add, remove, rename }
+  return { items, loading, saving, load, add, remove, rename, mark }
 }

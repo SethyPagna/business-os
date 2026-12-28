@@ -456,7 +456,12 @@ export interface SalesTotals extends Partial<RemovalLossGroupFigures> {
   // touched by any of this; these are the "including the losses" companions.
   removal_loss_usd?: number
   removal_loss_qty?: number
+  removal_loss_unvalued_qty?: number
   removal_loss_unvalued_rows?: number
+  /** Broken goods from returns: profit already carries their cost. Beside the sum, never in it. */
+  removal_loss_returned_usd?: number
+  removal_loss_returned_qty?: number
+  removal_loss_returned_unvalued_rows?: number
   revenue_after_losses_usd?: number
   profit_after_losses_usd?: number
 }
@@ -588,8 +593,11 @@ export function netSaleExpr(p: string): string {
 // apportionment already drops zero-subtotal sales (it cannot divide by 0), so
 // before this the by-product view and the by-sale view were measuring
 // different populations of the same window.
+//
+// Rounded to money's 4 places, as the exact decimals of the report fold see it:
+// 8.10 - 2.70 - 5.40 is 0, and in binary numbers a hair below it.
 export function valuedSaleExpr(p: string): string {
-  return `(COALESCE(${p}subtotal_usd, 0) > 0 AND ${rawNetSaleExpr(p)} >= 0)`
+  return `(COALESCE(${p}subtotal_usd, 0) > 0 AND ROUND(${rawNetSaleExpr(p)}, 4) >= 0)`
 }
 /** Recognized AND valued -- the population COGS is measured over. */
 export function recognizedValuedExpr(p: string): string {
@@ -905,13 +913,19 @@ export function reportBusinessDay(createdAt: unknown): string {
 
 /**
  * The one loss read for Reports, Dashboard and daily totals (owner, A258 and A263): the window's sum with its groups (broken, lost, not sorted), and the same
- * rows per day and branch. One query, the rows removalLossesFor reads. null when the figure is unavailable, as there.
+ * rows per day and branch, and per period of the graph (the keys and the 4 places of the period reports). One query, the rows removalLossesFor reads. null when
+ * the figure is unavailable, as there.
  */
-export async function removalLossReportFor(env: Env, f: SalesFilters): Promise<{ total: RemovalLossSummary; days: RemovalLossDay[] } | null> {
+export type RemovalLossPeriod = RemovalLossSummary & { period: string }
+export async function removalLossReportFor(
+  env: Env, f: SalesFilters, granularity: 'day' | 'week' | 'month' = 'day',
+): Promise<{ total: RemovalLossSummary; days: RemovalLossDay[]; periods: RemovalLossPeriod[] } | null> {
   if (!removalLossWindowApplies(f)) return null
   try {
     const rows = await readRemovalLossRows(env, f)
-    return { total: summarizeRemovalLosses(rows), days: removalLossesByDayAndBranch(rows, reportBusinessDay) }
+    const periods = [...removalLossesByBucket(rows, (row) => periodKeyFor({ id: 0, created_at: row.created_at }, granularity), BUCKET_MONEY_PLACES)]
+      .map(([period, summary]) => ({ period, ...summary })).sort((a, b) => a.period.localeCompare(b.period))
+    return { total: summarizeRemovalLosses(rows), days: removalLossesByDayAndBranch(rows, reportBusinessDay), periods }
   } catch {
     return null
   }
@@ -1203,37 +1217,51 @@ function salesIdsScope(ids: readonly number[], json = JSON.stringify(ids)): Sale
  * subquery with its own where text and params, reads the matching ids (sorted), and the passes test `id IN json_each(ids)` instead. The cohort is the same set (a sale is still
  * counted only if the reader's own window and status predicates also pass it).
  * A match of more than REPORT_SCOPE_IDS_MAX sales, or more JSON text than REPORT_SCOPE_IDS_MAX_BYTES, is never cut: the scope is returned unchanged and keeps the subquery.
- * Any scope that is not a list scope (none, or already an id list) is returned as it came. `ids` is the resolved set as JSON text (null when nothing was resolved):
- * readSalesReportTotalsPinned resolves it again after the read and refuses a cohort that moved while the money was being read.
+ * Any scope that is not a list scope (none, or already an id list) is returned as it came. `ids` is the resolved set as JSON text (null when nothing was resolved) and `mark`
+ * what readSalesReportTotalsPinned compares after the read: the write revisions of these sales, read in the statement that found them, and the restore state.
  */
 // Only a typed search is worth resolving. A status, cashier, branch or user filter is served by an index inside every statement, so the subquery costs about what one resolve does and
 // the two resolves (before and after the read) were a pure loss: `status=cancelled` over all time read 16,629 rows on the pre-lane route and 18,541 with them. The search text is the one
 // predicate that scans every sale and every line per statement; its clause is the only one that names search_normalized.
 const LIST_SCOPE_TEXT_SEARCH = /matched_sale\.search_normalized/
 const LIST_SCOPE_SUBQUERY = /^s\.id IN \((SELECT matched_sale\.id FROM sales matched_sale LEFT JOIN customers c ON c\.id=matched_sale\.customer_id WHERE [\s\S]+)\)$/
-async function resolveReportScopeIds(env: Env, scope: SalesReportScalarScope | undefined): Promise<{ scope: SalesReportScalarScope | undefined; ids: string | null }> {
-  const unresolved = { scope, ids: null }
+/** Restores run without triggers, so no revision moves in one: the epoch they change and the mode they set stand in for it. */
+const REPORT_SCOPE_STATE_SQL = "COALESCE((SELECT value FROM system_flags WHERE key='data_epoch'),'') || '|' || COALESCE((SELECT value FROM system_flags WHERE key='maintenance'),'')"
+type ResolvedReportScope = { scope: SalesReportScalarScope | undefined; ids: string | null; mark: string }
+async function resolveReportScopeIds(env: Env, scope: SalesReportScalarScope | undefined): Promise<ResolvedReportScope> {
+  const unresolved = { scope, ids: null, mark: '' }
   if (!scope) return unresolved
   const captured = captureSalesReportScalarScope(scope)
   const subquery = captured ? LIST_SCOPE_SUBQUERY.exec(captured.sql) : null
   if (!captured || !subquery) return unresolved
   if (!LIST_SCOPE_TEXT_SEARCH.test(subquery[1])) return unresolved
-  const rows = await getDb(env).prepare(`${subquery[1]} LIMIT @reportScopeLimit`)
-    .all<{ id: unknown }>({ ...captured.params, reportScopeLimit: REPORT_SCOPE_IDS_MAX + 1 })
+  const [found, state] = await getDb(env).batch([
+    { sql: `SELECT matched.id, COALESCE((SELECT v.revision FROM sale_write_revisions v WHERE v.sale_id = matched.id), 0) AS revision FROM (${subquery[1]} LIMIT @reportScopeLimit) matched`,
+      params: { ...captured.params, reportScopeLimit: REPORT_SCOPE_IDS_MAX + 1 } },
+    { sql: `SELECT ${REPORT_SCOPE_STATE_SQL} AS state`, params: {} },
+  ])
+  const rows = (found.results ?? []) as Array<{ id: unknown; revision: unknown }>
   if (rows.length > REPORT_SCOPE_IDS_MAX) return unresolved
   const ids = rows.map((row) => Number(row.id))
   if (ids.some((id) => !Number.isSafeInteger(id))) return unresolved
   ids.sort((a, b) => a - b)
   const json = JSON.stringify(ids)
   if (json.length > REPORT_SCOPE_IDS_MAX_BYTES) return unresolved
-  return { scope: salesIdsScope(ids, json), ids: json }
+  const revisions = rows.reduce((sum, row) => sum + Number(row.revision), 0)
+  return { scope: salesIdsScope(ids, json), ids: json, mark: `${revisions}|${(state.results as Array<{ state: string }>)[0].state}` }
+}
+async function reportScopeMark(env: Env, ids: string): Promise<string> {
+  const row = await getDb(env).prepare(`SELECT COALESCE(SUM(v.revision), 0) AS revisions, ${REPORT_SCOPE_STATE_SQL} AS state FROM sale_write_revisions v WHERE v.sale_id IN (SELECT value FROM json_each(@ids))`)
+    .get<{ revisions: number; state: string }>({ ids })
+  return `${row?.revisions}|${row?.state}`
 }
 
 /**
- * The header totals through a resolved id list, kept coherent. The ids are read at one moment and the money at a later one, so a sale edited in between (a rename that
- * moves it in or out of the search) could be counted by a cohort that no longer exists. The ids are therefore resolved again after the read: the same set means the cohort
- * held for the whole read; a different set means it moved, and the read is repeated once, then refused as snapshot_changed (the refusal the two-pass reader already
- * gives when its own passes disagree). A scope that resolved to nothing (none, or kept as a subquery) evaluates its filter inside every statement, as before, and needs no check.
+ * The header totals through a resolved id list, kept coherent. The ids are read at one moment and the money at a later one. Every write to a sale, its lines, its returns, their
+ * lines and its fees raises the sale's revision (migration 0120) and none ever lowers it: the same sum after the read means that no found sale changed in between, so the money
+ * is that of the moment the sales were found, and the answer is the exact one of that moment, whatever happened to other sales. Another sum: the read is repeated once, then
+ * refused as snapshot_changed (the refusal the two-pass reader already gives when its own passes disagree). This costs two rows a found sale, not the search a second time.
+ * A scope that resolved to nothing (none, or kept as a subquery) evaluates its filter inside every statement, as before, and needs no check.
  */
 async function readSalesReportTotalsPinned(
   env: Env,
@@ -1243,7 +1271,7 @@ async function readSalesReportTotalsPinned(
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const pinned = await resolveReportScopeIds(env, scalarScope)
     const report = await readSalesReportTotalsRouted(env, f, false, pinned.scope, { headerOnly: true })
-    if (pinned.ids === null || (await resolveReportScopeIds(env, scalarScope)).ids === pinned.ids) return report
+    if (pinned.ids === null || await reportScopeMark(env, pinned.ids) === pinned.mark) return report
   }
   throw new ReportMoneyPrecisionError('snapshot_changed')
 }
@@ -1649,12 +1677,14 @@ async function buildSalesReportReadPlan(
     idExpr: 'si.id', params: primary.params, columns: itemSelect.columns })
   // The debt half of a refund (0260); absent columns read as a pre-0260 row.
   const returnDebt = returnColumns.has('owed_reduction_usd') && returnColumns.has('refund_currency') ? ',r.owed_reduction_usd,r.refund_currency' : ''
-  groups.push({ kind: 'returns', sql: `SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope${returnDebt}${returnPrecision}
+  const returnMethods = returnColumns.has('refund_payments') ? ',r.refund_payments,r.refund_rate' : ''
+  groups.push({ kind: 'returns', sql: `SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope${returnDebt}${returnMethods}${returnPrecision}
     FROM returns r CROSS JOIN sales s ON s.id=r.sale_id WHERE r.sale_id IS NOT NULL
       AND COALESCE(r.status,'completed')<>'cancelled' AND COALESCE(r.return_scope,'customer')='customer'
       AND (${primary.sql})`, idExpr: 'r.id', params: primary.params,
     columns: ['id', 'sale_id', 'total_refund_usd', 'status', 'return_scope',
       ...(returnDebt ? ['owed_reduction_usd', 'refund_currency'] : []),
+      ...(returnMethods ? ['refund_payments', 'refund_rate'] : []),
       ...(preciseReturns ? ['money_precision_version', 'calculated_refund_usd', 'rounding_adjustment_usd'] : [])] })
   const returnItemPrecision = returnItemColumns.has('refund_snapshot_json')
     ? ',ri.sale_item_id,ri.total_usd,ri.refund_snapshot_json'
@@ -2161,7 +2191,8 @@ async function readSalesReportPassLegacy(
     FROM sale_items si NOT INDEXED CROSS JOIN sales s ON s.id=si.sale_id WHERE ${primary.sql}`)
   // The debt half of a refund (0260); absent columns read as a pre-0260 row.
   const returnDebt = returnColumns.has('owed_reduction_usd') && returnColumns.has('refund_currency') ? ',r.owed_reduction_usd,r.refund_currency' : ''
-  const returns = await reportKeysetRows(db, `SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope${returnDebt}${returnPrecision}
+  const returnMethods = returnColumns.has('refund_payments') ? ',r.refund_payments,r.refund_rate' : ''
+  const returns = await reportKeysetRows(db, `SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope${returnDebt}${returnMethods}${returnPrecision}
     FROM returns r CROSS JOIN sales s ON s.id=r.sale_id WHERE r.sale_id IS NOT NULL
       AND COALESCE(r.status,'completed')<>'cancelled' AND COALESCE(r.return_scope,'customer')='customer'
       AND (${primary.sql})`, 'r.id', primary.params, rowBudget)
@@ -2464,6 +2495,8 @@ type ReportSaleFacts = {
   itemDiscount: ReportExactDecimal; unvaluedCost: ReportExactDecimal; missingCostLines: number; knownCostLines: number
   /** What a recognized Not Paid sale still owes; 0 on every other sale. */
   owed: ReportExactDecimal
+  /** What each payment method gives or keeps because a refund named its own methods; adds up to 0. */
+  refundMoves: Array<{ method: string; usd: ReportExactDecimal }>
 }
 
 type V1RefundLine = { row: ReportScalarRow; snapshot: CustomerReturnRefundSnapshotV1 }
@@ -2536,6 +2569,25 @@ function reportV1RefundReversal(
 // Money that cannot be read refuses the report, like every other unreadable amount here.
 const reportQ4 = (value: unknown): ReportExactDecimal =>
   ReportExactDecimal.recorded(ReportExactDecimal.recorded(value == null || value === '' ? 0 : value as string | number).toText(4))
+const reportMethodLabel = (sale: ReportScalarRow): string => String(sale.payment_method || '').trim() || 'Unknown'
+/**
+ * A refund that names its methods (returns.refund_payments, 0345) leaves those methods and not the one the sale was paid with. Riel counts at the refund's own rate;
+ * the few riel that rounding leaves go to its largest part, so that the methods still add up to what was collected. No list: an older return, read as before.
+ */
+function reportRefundMoves(sale: ReportScalarRow, returned: ReportScalarRow[]): ReportSaleFacts['refundMoves'] {
+  return returned.flatMap((row) => {
+    if (row.refund_payments == null) return []
+    const list = JSON.parse(String(row.refund_payments)) as unknown
+    if (!Array.isArray(list) || list.some((part) => !part || typeof part !== 'object')) throw new ReportMoneyPrecisionError('unsupported_row')
+    const parts = (list as Array<{ method?: unknown; amount_usd?: unknown; amount_khr?: unknown }>)
+      .map((part) => ({ method: String(part.method || '').trim() || 'Unknown', usd: reportQ4(num(part.amount_usd) + num(part.amount_khr) / (num(row.refund_rate) || 1)) }))
+    if (!parts.length) return []
+    const paid = reportQ4(row.total_refund_usd).subtract(reportQ4(row.owed_reduction_usd))
+    const largest = parts.reduce((best, part) => (part.usd.compare(best.usd) > 0 ? part : best))
+    largest.usd = largest.usd.add(paid.subtract(parts.reduce((sum, part) => sum.add(part.usd), ReportExactDecimal.zero())))
+    return [{ method: reportMethodLabel(sale), usd: paid }, ...parts.map((part) => ({ method: part.method, usd: ReportExactDecimal.zero().subtract(part.usd) }))]
+  })
+}
 function reportStillOwed(sale: ReportScalarRow, returned: ReportScalarRow[]): ReportExactDecimal {
   // A pre-0260 return (no currency) lowered its whole refund on a sale that reads Not Paid.
   const lowered = returned.reduce((sum, row) => sum.add(reportQ4(row.refund_currency == null ? row.total_refund_usd : row.owed_reduction_usd)),
@@ -2657,7 +2709,8 @@ function deriveReportSaleFacts(snapshot: SalesReportSnapshot): ReportSaleFacts[]
     const owed = recognized && awaiting ? reportStillOwed(sale, returns.get(Number(sale.id)) || []) : ReportExactDecimal.zero()
     return { sale, version, recognized, awaiting, valued, subtotal, storeDiscount, membershipDiscount,
       net, adjustment, refund, refundPaid, refundExcess, delivery, deliveryActual,
-      cost, returnedCost, itemDiscount, unvaluedCost, missingCostLines, knownCostLines, owed }
+      cost, returnedCost, itemDiscount, unvaluedCost, missingCostLines, knownCostLines, owed,
+      refundMoves: recognized ? reportRefundMoves(sale, returns.get(Number(sale.id)) || []) : [] }
   })
 }
 
@@ -3229,16 +3282,18 @@ export async function getSalesTotalsAndPeriodSeries(
   f: SalesFilters,
   granularity: 'day' | 'week' | 'month',
   rankingLimit = DASHBOARD_TOP_ROWS,
-): Promise<{ totals: SalesTotals; periodSeries: SalesPeriodRow[]; byPayment: DashboardPaymentRow[]; byBranch: DashboardBranchRow[] } & DashboardRankings> {
-  const fromSnapshot = (snapshot: SalesReportSnapshot, loss: RemovalLossSummary | null) => ({
-    totals: withRemovalLosses(salesTotalsFromSnapshot(snapshot), loss),
+): Promise<{ totals: SalesTotals; periodSeries: SalesPeriodRow[]; lossPeriods?: RemovalLossPeriod[]; byPayment: DashboardPaymentRow[]; byBranch: DashboardBranchRow[] } & DashboardRankings> {
+  const fromSnapshot = (snapshot: SalesReportSnapshot, loss: Awaited<ReturnType<typeof removalLossReportFor>>) => ({
+    totals: withRemovalLosses(salesTotalsFromSnapshot(snapshot), loss?.total ?? null),
     periodSeries: salesPeriodRowsFromSnapshot(snapshot, granularity),
+    // On their own, not in periodSeries: a day with a removal and no sale is a row only for who may see losses.
+    ...(loss ? { lossPeriods: loss.periods } : {}),
     ...dashboardSplitsFromSnapshot(snapshot),
     ...dashboardRankingsFromSnapshot(snapshot, rankingLimit),
   })
   return routeReportRead(env, 'totals_and_series',
     async () => {
-      const [snapshot, loss] = await Promise.all([readSalesReportSnapshotLegacy(env, f), removalLossesFor(env, f)])
+      const [snapshot, loss] = await Promise.all([readSalesReportSnapshotLegacy(env, f), removalLossReportFor(env, f, granularity)])
       return fromSnapshot(snapshot, loss)
     },
     async () => {
@@ -3248,7 +3303,7 @@ export async function getSalesTotalsAndPeriodSeries(
           : reportDashboardDateFiltersEligible(f)
             ? readSalesReportAtomicTotalsSnapshot(env, f, false, null, {}, 'dashboard', true)
             : readSalesReportSnapshotForPurpose(env, f, false, undefined, {}, 'full'),
-        removalLossesFor(env, f),
+        removalLossReportFor(env, f, granularity),
       ])
       return fromSnapshot(snapshot, loss)
     })
@@ -3539,14 +3594,22 @@ export interface SalesDayReport {
 
 export function paymentMethodBreakdownFromSnapshot(snapshot: SalesReportSnapshot): PaymentMethodBreakdownRow[] {
   const methods = new Map<string, { tx_count: number; collected: ReportExactDecimal; total: ReportExactDecimal }>()
+  const none = () => ({ tx_count: 0, collected: ReportExactDecimal.zero(), total: ReportExactDecimal.zero() })
   for (const fact of reportSaleFacts(snapshot)) {
     const sale = fact.sale
-    const method = String(sale.payment_method || '').trim() || 'Unknown'
-    const found = methods.get(method) || { tx_count: 0, collected: ReportExactDecimal.zero(), total: ReportExactDecimal.zero() }
+    const method = reportMethodLabel(sale)
+    const found = methods.get(method) || none()
     found.tx_count += 1
     found.total = found.total.add(reportMoney(sale, 'total_usd', fact.version))
     if (fact.recognized) found.collected = found.collected.add(reportCollected(fact))
     methods.set(method, found)
+  }
+  // A method that only paid refunds gets a row of its own: 0 sales, and less than nothing collected.
+  for (const move of reportSaleFacts(snapshot).flatMap((fact) => fact.refundMoves)) {
+    const label = methods.has(move.method) ? move.method : [...methods.keys()].find((known) => known.toLowerCase() === move.method.toLowerCase()) ?? move.method
+    const found = methods.get(label) || none()
+    found.collected = found.collected.add(move.usd)
+    methods.set(label, found)
   }
   return [...methods.entries()].map(([payment_method, value]) => ({
     payment_method, tx_count: value.tx_count, collected_usd: value.collected.toNumber(BUCKET_MONEY_PLACES), total_usd: value.total.toNumber(BUCKET_MONEY_PLACES),
@@ -4206,7 +4269,14 @@ export interface SalesGroupedReport {
 function groupedRowsFromSnapshot(snapshot: SalesReportSnapshot, groupBy: SalesGroupKey): SalesGroupedRow[] {
   const identity = (row: ReportScalarRow) => reportGroupIdentity(row, groupBy)
   const metadata = new Map([...snapshot.sales, ...snapshot.voidSales].map((row) => [identity(row).key, identity(row)]))
-  return [...aggregateReportSnapshot(snapshot, (sale) => identity(sale).key).entries()].map(([key, bucket]) => {
+  const buckets = aggregateReportSnapshot(snapshot, (sale) => identity(sale).key)
+  if (groupBy === 'payment_method') for (const { method, usd } of reportSaleFacts(snapshot).flatMap((fact) => fact.refundMoves)) {
+    const group = reportGroupIdentity({ id: 0, payment_method: method }, groupBy), bucket = buckets.get(group.key) || reportBucket()
+    if (!metadata.has(group.key)) metadata.set(group.key, group)
+    reportAdd(bucket, 'collected', usd)
+    buckets.set(group.key, bucket)
+  }
+  return [...buckets.entries()].map(([key, bucket]) => {
     const totals = exactReportTotals(bucket, snapshot, BUCKET_MONEY_PLACES)
     const meta = metadata.get(key) || { key, label: '', entity_id: null }
     const row = { key, label: meta.label, entity_id: meta.entity_id, ...totals } as SalesGroupedRow

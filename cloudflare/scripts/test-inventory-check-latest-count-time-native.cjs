@@ -189,7 +189,7 @@ async function sequence(k, seed, steps, stats) {
       const issue = latest && f.raw.prepare('SELECT state,counted_quantity FROM inventory_check_items WHERE session_id=? AND product_id=2').get(latest.session)
       const quantity = issue && issue.state === 'issue' && Number(issue.counted_quantity) !== current ? Number(issue.counted_quantity) : current + 2
       reset(k)
-      const done = await k.w.call(f, 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'branch', productId: 2, branchId: 1, batchId: 20, quantity, expectedBranchQuantity: current, reason: 'Physical count', removal_kind: 'count', client_request_id: `inventory_set_${seed}_${step}` })
+      const done = await k.w.call(f, 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'branch', productId: 2, branchId: 1, batchId: 20, quantity, expectedBranchQuantity: current, reason: 'Physical count', stock_reason: 'Correction', client_request_id: `inventory_set_${seed}_${step}` })
       log.push(`T${done.status === 200 ? (done.body.issue_closed ? '+' : '') : '!' + done.status}`)
       if (done.status === 200) { adopt(at, 7); if (done.body.issue_closed) stats.setClosed++ }
     }

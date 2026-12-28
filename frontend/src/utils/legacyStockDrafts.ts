@@ -107,7 +107,7 @@ function fromCreateProductsSession(data: unknown, mintRequestId: () => string): 
       expiryDate: text(row.expiryDate),
       batchChoice: lotChoice(row.batchId, 'add'),
       batchLabel: text(row.batchLabel),
-      kind: '',
+      savedReason: '',
       reason: text(row.reason),
       conditionTag: '',
       createdProduct: isCreate,

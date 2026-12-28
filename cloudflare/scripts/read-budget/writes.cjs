@@ -234,7 +234,7 @@ async function closingSet(world, offset) {
   if (rejected.status !== 200) throw new Error('set fixture: the rejection answered ' + rejected.status + ' ' + rejected.text.slice(0, 200))
   const task = await world.send('POST', '/api/inventory-checks/tasks', { branchId: 1, requestId: key('task'), title: 'Budget task', productIds: [row.pid] })
   if (task.status !== 201) throw new Error('set fixture: the issue answered ' + task.status + ' ' + task.text.slice(0, 200))
-  const set = await world.send('POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: row.pid, branchId: 1, batchId: row.batch, quantity: seen - 1, expectedLotQuantity: seen, reason: 'Physical count', removal_kind: 'count', client_request_id: key('set') })
+  const set = await world.send('POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: row.pid, branchId: 1, batchId: row.batch, quantity: seen - 1, expectedLotQuantity: seen, reason: 'Physical count', stock_reason: 'Correction', client_request_id: key('set') })
   if (set.status !== 200 || set.json.issue_closed !== true || !(set.json.closed_tasks || []).includes(task.json.item.id)) throw new Error('set fixture: the Set did not close the difference and the task: ' + set.status + ' ' + set.text.slice(0, 300))
   return { history: set.json.action_history_id, task: task.json.item.id }
 }
@@ -311,19 +311,19 @@ function writeShapes() {
     shiftClose(),
     { id: 'w-adjust', label: 'POST /api/inventory/adjust (remove 1)', method: 'POST', url: '/api/inventory/adjust',
       prepare: async (world) => (await lots(world, 1, 900))[0],
-      run: async (world, send, r) => send('POST', '/api/inventory/adjust', { productId: r.pid, branchId: 1, quantity: 1, type: 'remove', reason: 'damaged', removal_kind: 'broken', client_request_id: key('adjust') }) },
+      run: async (world, send, r) => send('POST', '/api/inventory/adjust', { productId: r.pid, branchId: 1, quantity: 1, type: 'remove', reason: 'damaged', stock_reason: 'Broken', client_request_id: key('adjust') }) },
     { id: 'w-stock-clear-3-products', label: 'POST /api/inventory/clear (Set Out of Stock, 3 products)', method: 'POST', url: '/api/inventory/clear',
       prepare: async (world) => { const rows = await lots(world, 3, 1200); return Promise.all(rows.map(async (r) => ({ productId: r.pid, shown: Number((await world.all('SELECT stock_quantity AS q FROM products WHERE id = ?', r.pid))[0].q) }))) },
-      run: async (world, send, products) => send('POST', '/api/inventory/clear', { client_request_id: key('clear'), reason: 'Bulk set out of stock', removal_kind: 'lost', products }) },
+      run: async (world, send, products) => send('POST', '/api/inventory/clear', { client_request_id: key('clear'), reason: 'Bulk set out of stock', stock_reason: 'Missing', products }) },
     { id: 'w-unsorted-losses-40-rows', label: 'POST /api/inventory/unsorted-losses one text with 40 rows, 80 rows wait', method: 'POST', url: '/api/inventory/unsorted-losses',
       prepare: oldRemovals, run: async (world, send) => send('POST', '/api/inventory/unsorted-losses', { text: 'Budget shelf', removal_kind: 'lost' }) },
     // ---- INV-A S2: the surgical Set(Inventory count / Products received-date edit). Self-contained block: the lead unions it with builder B's shapes. ----
     { id: 'w-adjust-set-lot', label: 'POST /api/inventory/adjust Set one received date (expectedLotQuantity)', method: 'POST', url: '/api/inventory/adjust',
       prepare: async (world) => { const r = (await lots(world, 1, 1100))[0]; const q = await world.all('SELECT quantity FROM branch_batch_stock WHERE batch_id = ? AND branch_id = 1', r.batch); return { ...r, was: Number(q[0].quantity) } },
-      run: async (world, send, r) => send('POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: r.pid, branchId: 1, batchId: r.batch, quantity: r.was - 1, expectedLotQuantity: r.was, reason: 'Physical count', removal_kind: 'count', client_request_id: key('set-lot') }) },
+      run: async (world, send, r) => send('POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: r.pid, branchId: 1, batchId: r.batch, quantity: r.was - 1, expectedLotQuantity: r.was, reason: 'Physical count', stock_reason: 'Correction', client_request_id: key('set-lot') }) },
     { id: 'w-batch-branch-set', label: 'PATCH /api/batches/:id/branches/:branchId Set one received date at a branch', method: 'PATCH', url: '/api/batches/:id/branches/1',
       prepare: async (world) => { const r = (await lots(world, 1, 1110))[0]; const q = await world.all('SELECT quantity FROM branch_batch_stock WHERE batch_id = ? AND branch_id = 1', r.batch); return { ...r, was: Number(q[0].quantity) } },
-      run: async (world, send, r) => send('PATCH', `/api/batches/${r.batch}/branches/1`, { quantity: r.was - 1, expectedLotQuantity: r.was, reason: 'Physical count', removal_kind: 'count', client_request_id: key('batch-set') }) },
+      run: async (world, send, r) => send('PATCH', `/api/batches/${r.batch}/branches/1`, { quantity: r.was - 1, expectedLotQuantity: r.was, reason: 'Physical count', stock_reason: 'Correction', client_request_id: key('batch-set') }) },
     // ---- end INV-A S2 ----
     { id: 'w-fast-stock-in-1-line', label: 'POST /api/inventory/fast-stock-in/commit 1 line', method: 'POST', url: '/api/inventory/fast-stock-in/commit',
       prepare: async (world) => lots(world, 1, 910), run: async (world, send, rows) => send('POST', '/api/inventory/fast-stock-in/commit', fastStockIn(rows)) },
@@ -366,7 +366,7 @@ function writeShapes() {
         return { ...r, was: Number(q[0].quantity) }
       },
       run: async (world, send, r) => {
-        try { return await send('POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: r.pid, branchId: 1, batchId: r.batch, quantity: r.was - 1, expectedLotQuantity: r.was, reason: 'Inventory check', removal_kind: 'count', client_request_id: `icfix_rbsession_${r.pid}_${key('rowset').replace(/[^A-Za-z0-9]/g, '')}` }) }
+        try { return await send('POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: r.pid, branchId: 1, batchId: r.batch, quantity: r.was - 1, expectedLotQuantity: r.was, reason: 'Inventory check', stock_reason: 'Correction', client_request_id: `icfix_rbsession_${r.pid}_${key('rowset').replace(/[^A-Za-z0-9]/g, '')}` }) }
         finally { await world.restoreSwitches() }
       } },
     // ---- end INV-B S5 ----

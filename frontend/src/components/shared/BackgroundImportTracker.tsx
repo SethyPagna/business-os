@@ -80,6 +80,8 @@ type ImportJobSummary = {
   skippedKept?: unknown
   // Rows another import wrote after the step was shown; `skipped` of them are among the skipped ones.
   leftOutSince?: { count?: number; skipped?: number } | null
+  // Contacts: saved values that empty cells of the file would empty (importJobApproveGate.ts).
+  emptied_values?: unknown
   errored?: unknown
   warned?: unknown
   imported?: unknown
@@ -1246,11 +1248,13 @@ export default function BackgroundImportTracker() {
     const jobId = String(job.id || '')
     if (shouldPromptConflictReviewBeforeApprove(job, reviewedConflictJobIds, jobId)) {
       openConflictsModal(jobId, CONTACT_JOB_TYPE_LABELS[String(job.type || '')] || 'Contacts')
-      notify(
-        t('import_review_conflicts_first')
-          || 'Possible duplicate names — review them, then approve.',
-        'info',
-      )
+      if (Number(job.summary?.warned || 0) > 0) {
+        notify(
+          t('import_review_conflicts_first')
+            || 'Possible duplicate names — review them, then approve.',
+          'info',
+        )
+      }
       return
     }
     const action = beginTrackerAction(job, 'approve')
@@ -1298,6 +1302,8 @@ export default function BackgroundImportTracker() {
         notify(t('import_read_again') || getErrorMessage(error), 'info')
         autoApprovedJobIdsRef.current.delete(jobId) // a file that applies by itself does so after the new reading
         await loadJobs()
+      } else if ((error as { code?: string } | null)?.code === 'import_contacts_emptied') {
+        openConflictsModal(jobId, CONTACT_JOB_TYPE_LABELS[String(job.type || '')] || 'Contacts')
       } else if ((error as { code?: string } | null)?.code === 'import_sheet_running') {
         // One stock sheet at a time: this one waits in the list until the person confirms it.
         const { params = {} } = error as { params?: Record<string, unknown> }

@@ -119,7 +119,7 @@ function outOfStockPage(api: typeof productApi = productApi, ids: number[] = [1,
     productsById: new Map(rows.map((row) => [row.id, row])),
     tr: (_key: string, fallback: string) => fallback,
     // The person: the words the question already holds, else these.
-    askStockKindNote: async (question: { initial?: unknown }) => answers.length ? answers.shift() : question.initial ?? { kind: 'lost', note: 'Not on the shelf' },
+    askStockKindNote: async (question: { initial?: unknown }) => answers.length ? answers.shift() : question.initial ?? { reason: 'Missing', note: 'Not on the shelf' },
     stockKindNoteWire,
     snapshotProductsByIds: () => JSON.parse(JSON.stringify(rows)),
     setBulkActionBusy: () => {},
@@ -152,7 +152,7 @@ try {
     await press()
     assert.deepEqual(sent.map((request) => request.url), ['https://sync.example.test/api/inventory/clear'])
     assert.deepEqual(sent[0].body.products, [1, 2, 3].map((productId) => ({ productId, shown: 10 })))
-    assert.deepEqual([sent[0].body.reason, sent[0].body.removal_kind], ['Not on the shelf', 'lost'], 'the person\'s own words, none of the page')
+    assert.deepEqual([sent[0].body.reason, sent[0].body.stock_reason], ['Not on the shelf', 'Missing'], 'the person\'s own words, none of the page')
     assert.deepEqual(seen.selections, [[]])
     assert.equal(seen.refreshed, 1, 'Undo comes from the server History')
     assert.equal(seen.pinned.get(1).stock_quantity, 0)
@@ -172,7 +172,7 @@ try {
   })
 
   await runTest('going back sends nothing; other words after a lost answer are a new request', async () => {
-    const lost = { kind: 'lost', note: 'Not on the shelf' }, broken = { kind: 'broken', note: 'All cracked' }
+    const lost = { reason: 'Missing', note: 'Not on the shelf' }, broken = { reason: 'Broken', note: 'All cracked' }
     const { press } = outOfStockPage(productApi, [1], { current: new Map() }, [null, lost, broken])
     await press()
     assert.equal(sent.length, 0)
@@ -181,7 +181,7 @@ try {
     await press()
     assert.equal(sent.length, 2)
     assert.notEqual(sent[1].body.client_request_id, sent[0].body.client_request_id, 'one id never carries two texts')
-    assert.deepEqual([sent[1].body.reason, sent[1].body.removal_kind], ['All cracked', 'broken'])
+    assert.deepEqual([sent[1].body.reason, sent[1].body.stock_reason], ['All cracked', 'Broken'])
   })
 
   await runTest('a delivery since the question is said by name and nothing is shown as empty', async () => {

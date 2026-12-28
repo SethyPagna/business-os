@@ -108,7 +108,7 @@ async function send(f, method, url, body, headers) {
   return { status: res.status, json: await res.json().catch(() => ({})) }
 }
 // The Operation is read only where the figure goes down (lib/stockKindRule.ts); 'lost' keeps a lowered figure the loss these tests count.
-const LOST = { reason: 'Physical count', removal_kind: 'lost' }
+const LOST = { reason: 'Physical count', stock_reason: 'Missing' }
 const setLot = (id, quantity, extra = {}) => ({ type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId: 10, quantity, ...LOST, client_request_id: id, ...extra })
 
 function stock(f) {
@@ -370,7 +370,7 @@ async function main() {
     assert.deepEqual(dated, { supplier_name: 'Dane japan', payment_status: 'paid' }, 'supplier attribution kept through both')
     assert.deepEqual(loss(f), losses.EMPTY_REMOVAL_LOSS, 'no Revert and no Undo is a loss')
     // Step 3: Remove Stock -> received date 02/09 -> 3, with a reason.
-    const removed = await send(f, 'POST', '/api/inventory/adjust', { type: 'remove', productId: 1, branchId: 1, batchId: 20, quantity: 3, reason: 'Not on the shelf (stock count)', removal_kind: 'lost', client_request_id: 'ss-remove-000003' })
+    const removed = await send(f, 'POST', '/api/inventory/adjust', { type: 'remove', productId: 1, branchId: 1, batchId: 20, quantity: 3, reason: 'Not on the shelf (stock count)', stock_reason: 'Missing', client_request_id: 'ss-remove-000003' })
     assert.equal(removed.status, 200, JSON.stringify(removed.json))
     assert.deepEqual(lots(f), { old: 0, delivery: 30, branch: 30, product: 30, cost: 7 }, 'only the delivery is on hand, at its own cost')
     assert.deepEqual(delivery(f), { received_quantity: 30, received_cost_usd: 210, is_active: 1 })

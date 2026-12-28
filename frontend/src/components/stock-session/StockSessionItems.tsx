@@ -1,5 +1,6 @@
 import Gift from 'lucide-react/dist/esm/icons/gift.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
+import { stockReasonWords } from '../../utils/stockKindNote.ts'
 import { freeRowText, linePaidTotal, type StockSessionLine } from '../../utils/stockSessionDraft.ts'
 
 type Translate = (key: string, fallbackEn?: string, fallbackKm?: string) => string
@@ -74,12 +75,12 @@ export default function StockSessionItems({
                       <span className="ml-auto whitespace-nowrap text-xs tabular-nums text-gray-500 dark:text-gray-400">
                         <span className={`font-semibold ${tone}`}>{amount}</span>
                         {line.batchLabel ? ` · ${line.batchLabel}` : ''}
-                        {line.kind ? ` · ${tr(`stock_kind_${line.kind}`, line.kind)}` : ''}
+                        {line.savedReason ? ` · ${stockReasonWords(line.savedReason, tr)}` : ''}
                         {cost ? ` · ${cost}` : ''}
                       </span>
                     </span>
                     {line.product.barcode ? <span className="block break-all dense-id text-[10px] text-gray-400">{line.product.barcode}</span> : null}
-                    {line.status === 'error' && line.detail ? <span className="ui-error-field block break-words">{line.detail}</span> : null}
+                    {(line.status === 'error' || line.asked?.length) && line.detail ? <span className="ui-error-field block break-words">{line.detail}</span> : null}
                     {line.reason ? <span className="block break-words text-[11px] text-gray-400">{line.reason}</span> : null}
                   </span>
                 </button>

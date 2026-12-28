@@ -605,7 +605,7 @@ const ADD = (extra) => ({
   // -------------------------------------------------------- remove entirely
   await check('remove entirely: the movement carries cost, so it can be counted as a loss', async () => {
     const before = sellable()
-    const res = await req('POST', '/adjust', { productId: 1, type: 'remove', quantity: 2, reason: 'thrown away', removal_kind: 'broken', branchId: 1 })
+    const res = await req('POST', '/adjust', { productId: 1, type: 'remove', quantity: 2, reason: 'thrown away', stock_reason: 'Broken', branchId: 1 })
     assert.equal(res.status, 200)
     assert.deepEqual(sellable(), { product: before.product - 2, branch: before.branch - 2 })
 

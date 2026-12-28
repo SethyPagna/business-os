@@ -22,6 +22,7 @@ const load = async (path: string, answer?: string): Promise<any> => {
   return module.exports
 }
 const { default: ImportStockPlan, ImportLeftOut } = await load('../src/components/imports/ImportStockPlan.tsx')
+const { default: ImportEmptyCells, emptyCellsSentence } = await load('../src/components/imports/ImportEmptyCells.tsx')
 const { projectSupplier } = await load('../../cloudflare/src/lib/acquisitionCostAccess.ts')
 
 const plan: ImportPlan = {
@@ -70,6 +71,20 @@ for (const language of ['en', 'km'] as const) {
   // "Set exact count": what the earlier import set and what is there now.
   const set = draw({ ...plan, known: { count: 1, imports: [{ id: 'a', at: '2026-12-27T03:00:00.000Z', by: 'Dara', count: 1 }], rows: [{ rowNumber: 2, name: 'Night Cream', id: 'a', set: 50, now: 47 }] } }, language).replace(/<!-- -->/g, '')
   assert.ok(set.includes(`2 · Night Cream · ${packs[language].import_plan_known_set.replace('{set}', '50').replace('{now}', '47')}`) && !known.includes('undefined'), set.slice(0, 900))
+  // A contact file: saved values its empty cells would empty, by row and field, and the two answers.
+  const words = (key: string, values: Record<string, string>) => packs[language][key].replace(/\{(\w+)\}/g, (_token: string, name: string) => values[name])
+  const drawEmpty = (answer: string) => renderToStaticMarkup(React.createElement(ImportEmptyCells, {
+    emptied: { values: 75, contacts: 60, list: 'a', rows: [{ row: 3, name: 'Mina', fields: ['email', 'address', 'contact_options', 'contact_options'] }] }, answer, onAnswer: () => {}, t: (key: string) => packs[language][key],
+  })).replace(/<!-- -->/g, '')
+  const empties = drawEmpty('keep')
+  assert.ok(empties.includes(words('import_empty_cells_title', { values: '75', contacts: '60' })) && empties.includes(`3 · Mina · ${['email', 'address', 'resolve_contact_options'].map((key) => packs[language][key]).join(', ')}`), empties)
+  assert.ok(empties.includes(words('import_plan_more', { count: '59' })))
+  const sentence = (values: number, contacts: number) => emptyCellsSentence({ values, contacts }, (key: string) => packs[language][key])
+  assert.deepEqual([sentence(1, 1), sentence(3, 1), sentence(1200, 12)], [packs[language].import_empty_cells_title_one, words('import_empty_cells_title_one_contact', { values: '3' }), words('import_empty_cells_title', { values: '1,200', contacts: '12' })])
+  for (const [answer, on, off] of [['keep', 'import_empty_cells_keep', 'import_empty_cells_empty'], ['empty', 'import_empty_cells_empty', 'import_empty_cells_keep']]) {
+    const buttons = drawEmpty(answer).split('<button').slice(1)
+    assert.ok(buttons.find((button) => button.includes(packs[language][on]))?.includes('aria-pressed="true"') && buttons.find((button) => button.includes(packs[language][off]))?.includes('aria-pressed="false"'), answer)
+  }
   // The result of an import: rows another import wrote after the step was shown.
   const drawLeftOut = (leftOut: unknown) => renderToStaticMarkup(React.createElement(ImportLeftOut, { leftOut, t: (key: string) => packs[language][key] })).replace(/<!-- -->/g, '')
   const leftOut = drawLeftOut({ count: 60, skipped: 60, rows: [{ row: 2, name: 'Night Cream', at: '2026-12-27T17:30:00.000Z', by: 'Dara' }] })

@@ -14,21 +14,24 @@ WITH looked AS (
     AND (m.reference_id IS NULL OR CAST(m.reference_id AS TEXT) NOT LIKE 'revert:%')
 ), said AS (
   SELECT *,
-    words GLOB '*[^a-z]not[^a-z]*' AS denied,
+    words GLOB '*[^a-z]not[^a-z]*' OR words GLOB '*[^a-z]no[^a-z]*' OR words GLOB '*[^a-z]non[^a-z]*' OR words GLOB '*[^a-z]none[^a-z]*' OR words GLOB '*[^a-z]nothing[^a-z]*' OR words GLOB '*[^a-z]never[^a-z]*'
+      OR words GLOB '*[^a-z]without[^a-z]*' OR words GLOB '*[^a-z]cannot[^a-z]*' OR words GLOB '*n[''’]t[^a-z]*' OR words GLOB '*មិន*' OR words GLOB '*អត់*' OR words GLOB '*គ្មាន*' OR words GLOB '*ពុំ*'
+      OR words GLOB '*[^a-z]soon[^a-z]*' OR words GLOB '*[^a-z]nearly[^a-z]*' OR words GLOB '*[^a-z]almost[^a-z]*' OR words GLOB '*ជិត*'
+      OR words GLOB '*[^a-z]expiry*' OR words GLOB '*[^a-z]expiring*' OR words GLOB '*[^a-z]expira*' OR words GLOB '*[^a-z]expire* date*' OR words GLOB '*ថ្ងៃផុត*' OR words GLOB '*ថ្ងៃហួស*' OR words GLOB '*បាត់ដំបង*' AS denied,
     words GLOB '*[^a-z]broke[^r]*' OR words GLOB '*[^a-z]break[^a-z]*' OR words GLOB '*[^a-z]breakage*' OR words GLOB '*[^a-z]damag*' OR words GLOB '*[^a-z]expir*' OR words GLOB '*[^a-z]cracked*'
-      OR words GLOB '*[^a-z]leak*' OR words GLOB '*[^a-z]spoil*' OR words GLOB '*[^្]ខូច*' OR words GLOB '*[^្]បែក*' OR words GLOB '*[^្]ផុតកំណត់*' OR words GLOB '*[^្]ហួសកំណត់*' AS broken,
+      OR words GLOB '*[^a-z]leak*' OR words GLOB '*[^a-z]spoil*' OR words GLOB '*[^្]ខូច*' OR words GLOB '*[^្ំ]បែក*' OR words GLOB '*[^្]ផុតកំណត់*' OR words GLOB '*[^្]ហួសកំណត់*' AS broken,
     words GLOB '*[^a-z]lost[^a-z]*' OR words GLOB '*[^a-z]loss[^a-z]*' OR words GLOB '*[^a-z]losses[^a-z]*' OR words GLOB '*[^a-z]missing[^a-z]*' OR words GLOB '*[^a-z]stolen[^a-z]*'
       OR words GLOB '*[^្]បាត់*' AS lost,
     words GLOB '*[^a-z]tester*' OR words GLOB '*[^a-z]sample*' OR words GLOB '*[^a-z]gift*'
       OR words GLOB '*[^្]សាកល្បង*' OR words GLOB '*[^្]គំរូ*' OR words GLOB '*[^្]កាដូ*' AS used,
     words GLOB '*[^a-z]count[^a-z]*' OR words GLOB '*[^a-z]counted[^a-z]*' OR words GLOB '*[^a-z]counting[^a-z]*' OR words GLOB '*[^a-z]recount*' OR words GLOB '*[^a-z]correct*'
-      OR words GLOB '*[^្]រាប់*' OR words GLOB '*[^្]កែតម្រូវ*' AS counted,
+      OR words GLOB '*[^្ំ]រាប់*' OR words GLOB '*[^្]កែតម្រូវ*' AS counted,
     words GLOB '*[^a-z]mistake*' OR words GLOB '*[^a-z]wrong[^a-z]*' OR words GLOB '*[^្]ច្រឡំ*' AS mistaken
   FROM looked
 ), grouped AS (
   SELECT s.*,
     CASE
-      WHEN denied THEN '6 not sorted: says "not"'
+      WHEN denied THEN '6 not sorted: a word that turns the meaning (not, no, soon, expiry date)'
       WHEN broken AND lost THEN '7 not sorted: broken and lost at once'
       WHEN broken THEN '1 broken'
       WHEN lost THEN '2 lost'

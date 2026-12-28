@@ -1,5 +1,5 @@
 'use strict'
-// Pins migration 0343 on the REAL migration chain: three nullable columns, and the old removals sorted by the words in their own reason.
+// Pins migration 0343 on the REAL migration chain: two nullable columns, and the old removals sorted by the words in their own reason.
 // Nothing but the new column changes, an unclear reason stays empty, and the census that is read before the release counts exactly what the file writes.
 // Run (from cloudflare/): node scripts/test-migration-0343-removal-kind-pure.cjs
 const assert = require('node:assert/strict')
@@ -25,7 +25,7 @@ const check = (name, run) => { run(); passed++; console.log(`PASS ${name}`) }
 // reason -> what the row gets. The second block holds the words that only look like a match.
 const REASONS = [
   ['Broken bottle', 'broken'], ['damaged in the box (Set to 4)', 'broken'], ['EXPIRED', 'broken'], ['Expired: 2 pcs', 'broken'], ['Inventory check: broken', 'broken'],
-  ['ខូច', 'broken'], ['ផលិតផលផុតកំណត់', 'broken'], ['ការរាប់ស្តុក: បែក', 'broken'], ['sample was broken', 'broken'],
+  ['Expired stock', 'broken'], ['Defective / Damaged', 'broken'], ['ខូច', 'broken'], ['ផុតកំណត់', 'broken'], ['ផលិតផលផុតកំណត់', 'broken'], ['ការរាប់ស្តុក: បែក', 'broken'], ['sample was broken', 'broken'],
   ['Lost', 'lost'], ['loss of stock', 'lost'], ['2 missing', 'lost'], ['បាត់ ២', 'lost'], ['missing after the count', 'lost'],
   ['Mistake', 'lost'], ['wrong product scanned', 'lost'], ['ច្រឡំ', 'lost'],
   ['Stock count', 'count'], ['Inventory check approved: counted 4', 'count'], ['Quantity correction (received date #12)', 'count'], ['counted wrong', 'count'], ['mistake, corrected', 'count'], ['រាប់ឡើងវិញ', 'count'],
@@ -33,6 +33,12 @@ const REASONS = [
   ['lip gloss', null], ['discount item', null], ['for the account', null], ['Miss Dior', null], ['incorrect', null], ['breakfast', null], ['សម្រាប់អតិថិជន', null],
   ['tester', null], ['Sample for a customer', null], ['gift, corrected', null], ['កាដូ', null], ['not broken, moved', null], ['broken or lost', null],
   ['counter display', null], ['other country', null], ['to the broker', null],
+  // Khmer "for" in its second spelling, "split" and a town hold the letters of count, broken and lost.
+  ['សំរាប់អតិថិជន', null], ['យកសំរាប់ថតរូប', null], ['បំបែកឈុត', null], ['ផ្ញើទៅបាត់ដំបង', null],
+  // A word that turns the meaning: nobody can tell from the text alone, so an administrator sorts it.
+  ['no loss, count only', null], ['No loss - recount', null], ['without loss', null], ['never lost, count wrong', null], ['No damage, only recount', null], ["isn't broken", null], ['isn’t broken', null],
+  ['មិនខូច', null], ['មិនមែនខូចទេ', null], ['មិនបាត់ទេ រាប់ខុស', null], ['អត់បាត់', null], ['គ្មានខូច', null],
+  ['Correct expiry date', null], ['expiring soon, moved to promo', null], ['expired date corrected', null], ['កែថ្ងៃផុតកំណត់', null], ['ជិតផុតកំណត់', null],
   ['Inventory check: see the shelf', null], ['ការរាប់ស្តុក: មើលធ្នើ', null], ['sold online', null], ['', null], [null, null],
 ]
 const insert = (db, row) => db.prepare(`INSERT INTO inventory_movements (id, product_id, product_name, branch_id, branch_name, movement_type, quantity, unit_cost_usd, total_cost_usd, reason, reference_id, created_at)
@@ -89,7 +95,7 @@ check('only the new column is written: every other value of every row is what it
   assert.deepEqual(rows(db).map(({ removal_kind: _kind, ...row }) => ({ ...row })), before.map((row) => ({ ...row })))
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM inventory_check_items').get().n, counted)
   const items = db.prepare('SELECT name, "notnull" AS required, dflt_value FROM pragma_table_info(\'inventory_check_items\') WHERE name IN (\'removal_kind\',\'found_batch_id\')').all()
-  assert.deepEqual(items.map((row) => ({ ...row })), [{ name: 'removal_kind', required: 0, dflt_value: null }, { name: 'found_batch_id', required: 0, dflt_value: null }])
+  assert.deepEqual(items.map((row) => ({ ...row })), [{ name: 'found_batch_id', required: 0, dflt_value: null }], 'a count line stores its reason in words, not a group')
 })
 
 check('the old loss figure is the sum of all groups: broken, lost, not sorted, and what turned out to be a count', () => {
@@ -104,6 +110,20 @@ check('the old loss figure is the sum of all groups: broken, lost, not sorted, a
   assert.deepEqual([after.removal_loss_broken_usd, after.removal_loss_lost_usd, after.removal_loss_unsorted_usd], [expected('broken'), expected('lost'), expected(null)])
   assert.equal(after.removal_loss_usd + counted.removal_loss_usd, today.removal_loss_usd)
   assert.equal(after.removal_loss_qty + counted.removal_loss_qty, today.removal_loss_qty)
+})
+
+check('the recovery line takes back what the file sorted, and leaves what an administrator sorted afterwards and what is chosen on new removals', () => {
+  const line = sql.split('\n').find((text) => text.startsWith('-- UPDATE inventory_movements SET removal_kind = NULL')).slice(3).replace('<the time 0343 ran>', '2026-12-29 12:00:00')
+  const db = filled()
+  db.exec(sql)
+  const before = rows(db)
+  const byHand = REASONS.findIndex(([reason]) => reason === 'lip gloss') + 1, takenBack = REASONS.findIndex(([reason]) => reason === 'discount item') + 1
+  db.exec(`UPDATE inventory_movements SET removal_kind='broken' WHERE id=${byHand};
+    INSERT INTO undo_snapshots(kind,status,payload_json) VALUES('loss.sort','applied','{"text":"lip gloss","kind":"broken","ids":[${byHand}],"generation":0}'),('loss.sort','reversed','{"text":"discount item","kind":"lost","ids":[${takenBack}],"generation":1}');
+    INSERT INTO inventory_movements(id,product_id,branch_id,movement_type,quantity,reason,removal_kind,created_at) VALUES(990,1,1,'remove',1,'fell','broken','2026-12-30 03:00:00')`)
+  db.exec(line)
+  assert.deepEqual(db.prepare('SELECT id, removal_kind FROM inventory_movements WHERE removal_kind IS NOT NULL ORDER BY id').all().map((row) => ({ ...row })), [{ id: byHand, removal_kind: 'broken' }, { id: 990, removal_kind: 'broken' }])
+  assert.deepEqual(rows(db).filter((row) => row.id !== 990).map(({ removal_kind: _kind, ...row }) => row), before.map(({ removal_kind: _kind, ...row }) => row))
 })
 
 check('the census counts, before the file runs, exactly what the file writes', () => {

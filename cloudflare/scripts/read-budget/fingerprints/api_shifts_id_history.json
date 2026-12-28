@@ -29,7 +29,7 @@
    "SELECT figures_json FROM shift_close_figures WHERE shift_session_id = ?1"
   ],
   [
-   "4f9b95dae864",
+   "ec87989d1097",
    "SELECT m.id AS id, m.created_at AS created_at, m.quantity AS quantity, m.unit_cost_usd AS unit_cost_usd, m.tot"
   ],
   [
@@ -49,12 +49,12 @@
    "SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
   ],
   [
-   "2c2dcb47a598",
+   "f53c59fc030b",
    "SELECT payment_method, payment_details, amount_paid_usd, amount_paid_khr, change_usd, change_khr, change_is_ac"
   ],
   [
-   "c1e655d64902",
-   "SELECT COALESCE(SUM((CASE WHEN returns.refund_currency = 'KHR' THEN 0 ELSE (COALESCE(returns.total_refund_usd,"
+   "9fc4d00b6a67",
+   "SELECT COALESCE(SUM((CASE WHEN returns.refund_payments IS NOT NULL THEN returns.refund_cash_usd WHEN returns.r"
   ],
   [
    "bff0d24ecb60",
@@ -65,7 +65,7 @@
    "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name,s.cashier_id,s.cashier"
   ],
   [
-   "0e326a1225fb",
+   "ace4f6c40d00",
    "SELECT e.id, e.sale_id, e.direction, e.drawer_effect, e.payment_method, e.payment_details, e.amount_paid_usd, "
   ],
   [
@@ -81,8 +81,8 @@
    "SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,si.product_di"
   ],
   [
-   "7ac512116327",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "c5d77f580b53",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "a221013759ff",
@@ -109,8 +109,8 @@
    "SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,si.product_di"
   ],
   [
-   "7ac512116327",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "c5d77f580b53",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "a221013759ff",

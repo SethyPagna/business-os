@@ -9,7 +9,7 @@ import { useApp } from '../../AppContext'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
 import type { PermissionUser } from '../../utils/permissions.ts'
 import StockKindNote from '../inventory/StockKindNote.tsx'
-import { EMPTY_STOCK_KIND_NOTE, LOSS_STOCK_KINDS, stockKindNoteRefusal, stockKindNoteWire } from '../../utils/stockKindNote.ts'
+import { EMPTY_STOCK_KIND_NOTE, stockKindNoteRefusal, stockKindNoteWire } from '../../utils/stockKindNote.ts'
 
 // "What happens when I save one and the other row also has stock?"
 //
@@ -102,8 +102,14 @@ function formatPrice(field: string, value: number): string {
 }
 
 export default function MergeStockChoiceDialog({
-  t, keeperName, discardedName, impact, pricing, identity, needsChoice, working, onConfirm, onClose, loadCost,
+  t, keeperName, discardedName, impact, pricing, identity, needsChoice, working, onConfirm, onClose, loadCost, keptBoth = false, mayRemoveStock = true, closesMergeUndo = 0,
 }: {
+  /** The two share a value the person marked Keep both; the merge stays allowed. */
+  keptBoth?: boolean
+  /** False when the server says removing the stock needs a right this person lacks. */
+  mayRemoveStock?: boolean
+  /** Earlier merges into the kept product that lose their Undo with this one. */
+  closesMergeUndo?: number
   t: TranslateFn
   keeperName: string
   discardedName: string
@@ -119,7 +125,7 @@ export default function MergeStockChoiceDialog({
    */
   needsChoice: boolean
   working: boolean
-  /** `removal`: Operation and Note, given when the stock is removed. */
+  /** `removal`: Reason and Note, given when the stock is removed. */
   onConfirm: (choice: MergeStockChoice, costReview?: MergeCostReview, removal?: MergeRemovalWords) => void
   onClose: () => void
   loadCost?: (choice: MergeStockChoice, signal: AbortSignal) => Promise<MergeCostQuotation>
@@ -192,9 +198,9 @@ export default function MergeStockChoiceDialog({
 
   const confirm = () => {
     if (!pageActive || (canViewCosts && !quotation)) return
-    if (removes && stockKindNoteRefusal(removal, 'kind-note', LOSS_STOCK_KINDS)) { setRemovalRefusals((count) => count + 1); return }
+    if (removes && stockKindNoteRefusal(removal, 'reason-note')) { setRemovalRefusals((count) => count + 1); return }
     onConfirm(needsChoice ? (choice as MergeStockChoice) : 'merge', canViewCosts ? quotation?.costReview : undefined,
-      removes ? stockKindNoteWire(removal, 'kind-note', LOSS_STOCK_KINDS) : undefined)
+      removes ? stockKindNoteWire(removal, 'reason-note') : undefined)
   }
 
   return (
@@ -228,6 +234,9 @@ export default function MergeStockChoiceDialog({
       onConfirm={confirm}
       onClose={onClose}
     >
+      {keptBoth ? <p data-merge-kept-both="" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs leading-relaxed text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">{T('merge_kept_both', 'These two are marked Keep both; merging still joins them.')}</p> : null}
+      {closesMergeUndo > 0 ? <p data-merge-closes-undo="" className="text-xs leading-relaxed text-amber-800 dark:text-amber-300">{T('merge_closes_earlier_undo', 'An earlier merge into this product can then no longer be undone.')}</p> : null}
+
       {identityDiffers ? (
         <div className="rounded-lg border border-orange-300 bg-orange-50 px-3 py-2 dark:border-orange-900/50 dark:bg-orange-950/30">
           <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-orange-800 dark:text-orange-300">
@@ -264,7 +273,7 @@ export default function MergeStockChoiceDialog({
       </div> : null}
 
       <div className={needsChoice ? 'space-y-1.5' : 'hidden'}>
-        {options.map((option) => (
+        {options.filter((option) => mayRemoveStock || option.value !== 'write_off').map((option) => (
           <label key={option.value} className="block cursor-pointer">
             <input
               type="radio"
@@ -280,9 +289,11 @@ export default function MergeStockChoiceDialog({
             </span>
           </label>
         ))}
+        {!mayRemoveStock ? <p data-merge-remove-refused="" className="text-xs leading-relaxed text-gray-500 dark:text-gray-400">{T('merge_remove_needs_inventory', 'Removing the stock needs the Inventory right.')}</p> : null}
+        {choice === 'write_off' ? <p data-merge-old-sales="" className="text-xs leading-relaxed text-gray-500 dark:text-gray-400">{T('merge_remove_old_sales_note', 'So old sales can take goods back: set the product out of stock first, then use Merge the stock.')}</p> : null}
       </div>
       {/* Removed stock is a loss, so a count is not offered. */}
-      {removes ? <StockKindNote asks="kind-note" offers={LOSS_STOCK_KINDS} value={removal} onChange={setRemoval} tr={T} refusals={removalRefusals} disabled={working} /> : null}
+      {removes ? <StockKindNote asks="reason-note" lossOnly value={removal} onChange={setRemoval} tr={T} refusals={removalRefusals} disabled={working} /> : null}
 
       {priceChanges.length ? (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 dark:border-amber-900/40 dark:bg-amber-950/30">

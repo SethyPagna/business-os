@@ -630,6 +630,27 @@ assert.equal(zeroShift.find((line) => line.startsWith('· Revenue')), '· Revenu
 assert.equal(zeroShift.find((line) => line.startsWith('· Profit')), '· Profit/ចំណេញ: $0.00')
 assert.ok(!zeroShift.some((line) => /^· (Revenue|Profit)/.test(line) && line.includes('៛')), 'no empty riel figure rides along on a zero row')
 
+// Owner, 27 Dec 2026: the parts of the loss under it, then revenue and profit with it taken off. A part without a loss prints nothing; without the kernel's parts the row stands alone.
+const partsOf = (parts, language) => telegram.formatShiftReport('Shop', closedThenCancelled, { ...lossFigures, removalLossParts: parts }, Date.parse('2026-09-05T12:00:00.000Z'), language).split('\n').slice(lossAt, lossAt + 6)
+assert.deepEqual(partsOf({ broken: 18, lost: 12, unsorted: 0, revenueInclUsd: -5, profitInclUsd: -15 }).slice(0, 5), [
+  '· Loss/ខាតបង់: $30.00', '· Broken/ខូច: $18.00', '· Lost/បាត់: $12.00', '· Revenue incl. losses/ចំណូលរួមខាតបង់: $-5.00', '· Profit incl. losses/ចំណេញរួមខាតបង់: $-15.00',
+])
+assert.ok(partsOf({ broken: 0, lost: 0, unsorted: 30 })[1].startsWith('· Loss, not sorted/'), partsOf({ broken: 0, lost: 0, unsorted: 30 }).join('\n'))
+assert.ok(!/Broken|Lost|incl\. losses/.test(partsOf(undefined).join('\n')))
+assert.equal((telegramSource.match(/removalLossParts: removalLossPartsOf\(totals\)/g) || []).length, 3, 'the day report, the shift report and the overview after it')
+assert.equal((telegramSource.match(/sales\.push\(\.\.\.removalLossRows\(/g) || []).length, 3)
+assert.equal((telegramSource.match(/removalLossUnvaluedUnits: totals\.removal_loss_unvalued_qty/g) || []).length, 3, 'all three carry the units without a cost under the name the text reads')
+
+// Broken goods from returns: a row of their own, also on a day without any other loss. Profit already carries them, so the sum and the two figures stay.
+const returnedOnly = telegram.formatShiftReport('Shop', closedThenCancelled, { ...lossFigures, removalLossUsd: 0, removalLossParts: { broken: 0, lost: 0, unsorted: 0, returned: 6, revenueInclUsd: 25, profitInclUsd: 15 } }, Date.parse('2026-09-05T12:00:00.000Z')).split('\n')
+assert.deepEqual(returnedOnly.filter((line) => /Loss|loss|Broken/.test(line)), ['· Broken goods from returns, already counted in profit/ទំនិញខូចពីការប្រគល់មកវិញ គិតក្នុងចំណេញរួចហើយ: $6.00'])
+assert.equal(partsOf({ broken: 30, lost: 0, unsorted: 0, returned: 6 }).filter((line) => /^· (Loss|Broken)/.test(line)).length, 3)
+
+// Stock that left without a recorded cost is no money, but it is said how many units it was.
+const uncosted = telegram.formatShiftReport('Shop', closedThenCancelled, { ...lossFigures, removalLossUsd: 0, removalLossUnvaluedUnits: 3, removalLossParts: { broken: 0, lost: 0, unsorted: 0, revenueInclUsd: 25, profitInclUsd: 15 } }, Date.parse('2026-09-05T12:00:00.000Z')).split('\n')
+assert.deepEqual(uncosted.filter((line) => /Loss|loss/.test(line)), ['· Loss/ខាតបង់: $0.00, 3 pcs without a cost/3 ឯកតាគ្មានថ្លៃដើម'])
+for (const [units, words] of [[1, '1 pc without a cost'], [2.5, '2.5 pcs without a cost']]) assert.match(telegram.formatShiftReport('Shop', closedThenCancelled, { ...lossFigures, removalLossUsd: 12, removalLossUnvaluedUnits: units }, Date.parse('2026-09-05T12:00:00.000Z')), new RegExp(`: \\$12\\.00, ${words.replace('.', '\\.')}/`))
+
 // Zero, and ABSENT, both print nothing: a $0.00 Loss row would assert that
 // nothing was destroyed, and the kernel omits the key entirely when it could
 // not scope the window (older Worker, or a filtered/non-admin totals reply).

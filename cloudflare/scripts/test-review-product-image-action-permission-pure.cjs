@@ -179,6 +179,7 @@ function loadReviewApply(state, updateChanges = 1) {
     foldBarcodeInput: () => {}, // the barcode fold is proved by test-barcode-write-fold-pure.cjs; no case here carries a barcode
   }
   return loadTs('lib/reviewApply.ts', {
+    './stockReason': loadTs('lib/stockReason.ts'),
     // Real module: an approved plan-less cost edit records its typed-cost entry (U-cost).
     './catalogCostRecompute': loadTs('lib/catalogCostRecompute.ts', { './moneyPrecision': loadTs('lib/moneyPrecision.ts') }),
     './db': { ...dbLib, getDb: () => db },

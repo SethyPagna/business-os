@@ -72,6 +72,7 @@ check('sale_payment_events: the insert is revisioned and update and delete abort
 const LIVE = {
   customers: 'is_anonymous is read at read time: stored customer totals are per raw customer_id and folded to "general" by a live anonymous-id set (idx_customers_anonymous)',
   system_flags: 'the maintenance check and the switches, never stored',
+  sale_write_revisions: 'whether a sale that a typed search found changed during the read (reportScopeMark), never stored',
   delivery_contacts: 'courier names for the per-courier cost reports, a later slice, read live',
   products: 'live product names are applied at read time (applyLiveProductNames); stored products carry the name history',
   categories: 'category groupings are not part of the slice-1 stored views',

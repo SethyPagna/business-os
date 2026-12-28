@@ -10,7 +10,7 @@ const active = [{ value: '1', label: 'LC Store' }, { value: '3', label: 'Other' 
 const line = (patch: Partial<StockSessionLine> = {}): StockSessionLine => ({
   key: 'line-1', requestId: 'request-original-1', product: { id: 10, name: 'Rice', stock_quantity: 5, branch_stock: [{ branch_id: 2, quantity: 5 }] },
   productName: 'Rice', mode: 'add', quantity: 2, freeQuantity: 1, unitCost: '3.25', sellingPrice: '5', freeGoods: false,
-  expiryDate: '2027-01-01', batchChoice: 'new', batchLabel: '', kind: '', reason: 'Delivery', conditionTag: '', createdProduct: false,
+  expiryDate: '2027-01-01', batchChoice: 'new', batchLabel: '', savedReason: '', reason: 'Delivery', conditionTag: '', createdProduct: false,
   status: 'queued', detail: '', ...patch,
 })
 const empty = () => restoreReceivingSubmissions(null, [])

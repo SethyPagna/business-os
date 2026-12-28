@@ -296,7 +296,7 @@ async function run() {
         supplierName: 'Acme', unitCostUsd: 3, paymentStatus: 'paid',
       } },
       { key: 'c', wire: 'adjust', body: {
-        client_request_id: 'fastline_c_00000001', productId: 1, type: 'remove', quantity: 2, branchId: 1, reason: 'damaged', removal_kind: 'broken',
+        client_request_id: 'fastline_c_00000001', productId: 1, type: 'remove', quantity: 2, branchId: 1, reason: 'damaged', stock_reason: 'Broken',
       } },
       { key: 'd', wire: 'adjust', body: {
         client_request_id: 'fastline_d_00000001', productId: 2, type: 'set', quantity: 10, branchId: 1, reason: 'recount', receivedDate: '2026-09-05',
@@ -345,7 +345,7 @@ async function run() {
   {
     const dbSingle = freshDb()
     const dbBatched = freshDb()
-    const body = { client_request_id: 'fastline_parity_0001', productId: 1, type: 'remove', quantity: 1, branchId: 1, reason: 'parity check', removal_kind: 'lost' }
+    const body = { client_request_id: 'fastline_parity_0001', productId: 1, type: 'remove', quantity: 1, branchId: 1, reason: 'parity check', stock_reason: 'Missing' }
     await runAdjustAction(makeContext(dbSingle, ADMIN_USER), body)
     await runStockInCommit(makeContext(dbBatched, ADMIN_USER), [{ key: 'x', wire: 'adjust', body }])
     assert.equal(branchStock(dbSingle, 1), branchStock(dbBatched, 1), 'branch_stock matches between the two call paths')

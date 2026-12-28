@@ -183,7 +183,7 @@ async function main() {
   await check('the stock a merge writes off has the cost of its received date, and an unknown cost stays unknown', async () => {
     fresh()
     const cost = new Map(rows('SELECT id, unit_cost_usd FROM product_batches WHERE variant_product_id = 11').map((lot) => [lot.id, lot.unit_cost_usd]))
-    const done = await merge({ keepId: 10, mergeId: 11, keep: true, stock: 'write_off', removal_kind: 'lost', reason: 'Not on the shelf' })
+    const done = await merge({ keepId: 10, mergeId: 11, keep: true, stock: 'write_off', stock_reason: 'Missing', reason: 'Not on the shelf' })
     assert.equal(done.status, 200, JSON.stringify(done.body))
     assert.deepEqual(adjustmentCosts(), [], 'the units are written once, as the loss the person named')
     const written = rows("SELECT quantity, batch_id, unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr FROM inventory_movements WHERE movement_type = 'write_off' ORDER BY id")

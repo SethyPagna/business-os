@@ -591,8 +591,8 @@ export type ProductResolveChoices = Partial<Record<
   ProductResolveChoice
 >>
 
-/** What a person says about the stock a merge removes: Operation (broken or lost) and Note (utils/stockKindNote.ts). */
-export type MergeRemovalWords = { reason?: string; removal_kind?: string }
+/** What a person says about the stock a merge removes: Reason and Note (utils/stockKindNote.ts stockKindNoteWire). */
+export type MergeRemovalWords = { reason?: string; stock_reason?: string }
 
 export function mergePossiblySameProducts(
   keepId: number | string,
