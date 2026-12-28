@@ -1634,7 +1634,7 @@ assert.strictEqual(isD1CpuLimitError(new Error('Network request failed')), false
   )
 
   const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'importEngine.ts'), 'utf8')
-  assert.match(source, /INSERT INTO inventory_movements \(product_id, product_name, branch_id, branch_name, movement_type, quantity, unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, created_at, batch_id\)/, 'the movement insert carries the frozen plan costs and its lot in its own atomic row')
+  assert.match(source, /INSERT INTO inventory_movements \(product_id, product_name, branch_id, branch_name, movement_type, quantity, unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, created_at, batch_id, removal_kind\)/, 'the movement insert carries the frozen plan costs and its lot in its own atomic row')
   const resolverBody = source.slice(source.indexOf('async function validateResolvedImportBranches'), source.indexOf('// Same-batch duplicate merge'))
   assert.ok(!/INSERT INTO branches|Main Branch|backfillBranchStockForNewBranch/.test(resolverBody), 'apply-time branch resolver must remain validation-only')
   console.log('PASS classifyInventory and apply branch validation never create unknown or synthetic branches')

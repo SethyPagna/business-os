@@ -14,7 +14,7 @@ const MOVED = {
   'a sale cancelled': async (s) => ok(await s.cancel((await sell(s)).id), 'cancel'),
   'five received': async (s) => ok(await s.adjust({ productId: CREAM, branchId: SHOP, type: 'add', quantity: 5, unitCostUsd: 9, supplierName: 'Supplier One' }), 'receive'),
   'three moved to the Warehouse': async (s) => ok(await s.transfer({ product: CREAM, from: SHOP, to: STORE, quantity: 3, batch: 1051 }), 'transfer'),
-  'three removed by hand': async (s) => ok(await s.adjust({ productId: CREAM, branchId: SHOP, type: 'remove', quantity: 3, batchId: 1051, removal_kind: 'broken' }), 'remove'),
+  'three removed by hand': async (s) => ok(await s.adjust({ productId: CREAM, branchId: SHOP, type: 'remove', quantity: 3, batchId: 1051, stock_reason: 'Broken' }), 'remove'),
   'set to seven by hand': async (s) => ok(await s.setLot(CREAM, SHOP, 1051, 7), 'set'),
 }
 const ROADS = {

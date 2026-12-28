@@ -3966,7 +3966,7 @@ function inventoryStockGroupStatements(entries: StockGroupEntry[], rowGuardState
     const singleLot = singleLotOf(entry)
     const batchSql = entry.increase ? entry.increase.batchIdSql : '@movement_batch_id'
     statements.push(...labelAddressedMovements([{
-      sql: `INSERT INTO inventory_movements (product_id, product_name, branch_id, branch_name, movement_type, quantity, unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, created_at, batch_id) VALUES (@product_id, @product_name, @branch_id, @branch_name, @movement_type, @quantity, @unit_cost_usd, @unit_cost_khr, @total_cost_usd, @total_cost_khr, @reason, @created_at, ${batchSql})`,
+      sql: `INSERT INTO inventory_movements (product_id, product_name, branch_id, branch_name, movement_type, quantity, unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, created_at, batch_id, removal_kind) VALUES (@product_id, @product_name, @branch_id, @branch_name, @movement_type, @quantity, @unit_cost_usd, @unit_cost_khr, @total_cost_usd, @total_cost_khr, @reason, @created_at, ${batchSql}, @removal_kind)`,
       // Honor an imported date (classifyInventory's `movementDate`, spread in via `d.created_at`) when the row
       // supplied one; `nowIso` is only the fallback for a blank/unparseable cell.
       params: {
@@ -3975,6 +3975,8 @@ function inventoryStockGroupStatements(entries: StockGroupEntry[], rowGuardState
         // never at today's catalog cost.
         ...(entry.cost ? { unit_cost_usd: entry.cost.unitCostUsd, unit_cost_khr: entry.cost.unitCostKhr, total_cost_usd: entry.cost.totalCostUsd, total_cost_khr: entry.cost.totalCostKhr } : {}),
         created_at: (d.created_at as string | null | undefined) || nowIso, movement_batch_id: singleLot, ...(entry.increase ? entry.increase.batchIdParams : {}),
+        // A file is a count: what it lowers is no loss. No cell of the file sets this.
+        removal_kind: entry.delta < 0 ? 'count' : null,
       },
     }], d))
     // A removal that names no single lot records what it took from each (or that it took none), directly after its
