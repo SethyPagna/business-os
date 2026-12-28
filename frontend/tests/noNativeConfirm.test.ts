@@ -227,7 +227,7 @@ runTest('the hook keeps native confirm() semantics: Enter confirms, Escape and e
   // The hook answers Escape first: Modal listens on document, where the sale window, opened earlier, would hear it before the question.
   // The key itself is pressed in confirmDialogPasswordRetry.test.ts (order of the listeners) and windowKeyboardBrowser.test.ts.
   assert.match(hook, /const open = pending !== null\s+useEffect\(\(\) => \{\s*if \(!open\) return undefined\s+(?:\/\/[^\n]*\s+)?const answerNo = \(\) => \{ if \(!workingRef\.current\) settle\(false\) \}\s*openQuestions\.push\(answerNo\)\s*return \(\) => \{ openQuestions\.splice\(openQuestions\.indexOf\(answerNo\), 1\) \}\s*\}, \[open, settle\]\)/, 'Escape answers no, and only while a question is open')
-  assert.match(hook, /\n  window\.addEventListener\('keydown', \(event\) => \{\s*const answerNo = openQuestions\.at\(-1\)[\s\S]*?event\.stopImmediatePropagation\(\)\s*answerNo\(\)\s*\}, true\)/, 'on window, on the way down, since the file was loaded')
+  assert.match(hook, /\n  window\.addEventListener\('keydown', \(event\) => \{\s*(?:\/\/[^\n]*\s+)?if \(event\.key === 'Escape' && event\.repeat\) \{ event\.stopImmediatePropagation\(\); return \}\s*const answerNo = openQuestions\.at\(-1\)[\s\S]*?event\.stopImmediatePropagation\(\)\s*answerNo\(\)\s*\}, true\)/, 'on window, on the way down, since the file was loaded')
   assert.doesNotMatch(dialog, /addEventListener|useEffect|'Escape'/, 'the dialog, in the storefront-loaded app-shared chunk, carries no keyboard listener')
   assert.match(viteConfig, /normalized\.includes\('\/src\/components\/shared\/useConfirmDialog\.tsx'\)\) return 'confirm-dialog-hook'/, 'the hook, and so its Escape listener, stays in its own admin-only chunk')
 })

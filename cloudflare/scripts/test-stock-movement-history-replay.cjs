@@ -136,7 +136,7 @@ async function main() {
     const received = await loadStockSession().commitStockSession(s.env, user, receiveRequest('set-seed', 5))
     const batchId = received.items[0].batchId
     const db = loadStockSession('lib/db.ts').getDb(s.env)
-    const set = await loadStockSession('lib/stockLotAdjustment.ts').applyStockLotSet(db, user, 'preview-set', { productId: 1, branchId: 1, batchId, quantity: 2, setScope: 'lot', reason: 'Fixture count', conditionTag: null })
+    const set = await loadStockSession('lib/stockLotAdjustment.ts').applyStockLotSet(db, user, 'preview-set', { productId: 1, branchId: 1, batchId, quantity: 2, setScope: 'lot', reason: 'Fixture count', stock_reason: 'Correction', conditionTag: null })
     assert.equal(set.status, 200)
     const movement = s.sql.prepare('SELECT id FROM inventory_movements ORDER BY id DESC LIMIT 1').get().id
     const p = (await preview(s, movement)).body.revert

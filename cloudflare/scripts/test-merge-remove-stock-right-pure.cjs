@@ -23,7 +23,7 @@ run(`INSERT INTO product_batches(id,variant_product_id,batch_key,unit_cost_usd,i
 run('INSERT INTO branch_batch_stock(batch_id,branch_id,quantity) VALUES(11,91,4)')
 
 ;(async () => {
-  const removed = await send('/possible-duplicates/merge', { keepId: 1, mergeId: 2, stock: 'write_off' })
+  const removed = await send('/possible-duplicates/merge', { keepId: 1, mergeId: 2, stock: 'write_off', stock_reason: 'Missing', reason: 'Not on the shelf' })
   assert.equal(removed.status, 403, JSON.stringify(removed.json))
   assert.equal(removed.json.code, 'stock_remove_not_allowed')
   assert.equal(stockOf(2), 4)
@@ -40,7 +40,7 @@ run('INSERT INTO branch_batch_stock(batch_id,branch_id,quantity) VALUES(11,91,4)
   // A merge into a product that already took one in closes that earlier merge's Undo; the preview counts them.
   const preview = await h.app.request('http://local/possible-duplicates/merge-preview?keepId=1&mergeId=3', {}, { DB }, { waitUntil: () => {}, passThroughOnException: () => {} })
   assert.equal((await preview.json()).closesMergeUndo, 1)
-  const again =await send('/possible-duplicates/merge', { keepId: 1, mergeId: 3, stock: 'write_off' })
+  const again =await send('/possible-duplicates/merge', { keepId: 1, mergeId: 3, stock: 'write_off', stock_reason: 'Missing', reason: 'Not on the shelf' })
   assert.equal(again.status, 200, JSON.stringify(again.json))
   const actions = h.load('routes/actionHistory.ts').default
   const history = raw.prepare('SELECT id FROM action_history ORDER BY id DESC LIMIT 1').get({})

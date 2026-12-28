@@ -354,7 +354,7 @@ async function runSequence(seed, ops, { mutant = null, trace = false } = {}) {
       const batch = batchesOf(p)[d.batchIdx], before = m.lotQty(batch, b)
       const L = m.latest.get(`A:${b}:${p}`)
       let q = d.q === 'counted' ? (L && L.lines.has(batch) ? L.lines.get(batch) : before) : d.q === 'same' ? before : Math.max(0, before + d.q)
-      const body = { quantity: q, expectedLotQuantity: before, reason: 'Physical count' }
+      const body = { quantity: q, expectedLotQuantity: before, reason: 'Physical count', stock_reason: 'Correction' }
       const r = d.route === 'batches'
         ? await send(d.who, 'PATCH', `/api/batches/${batch}/branches/${b}`, { ...body, client_request_id: 'batches_set_' + w.rid('b') })
         : await send(d.who, 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: p, branchId: b, batchId: batch, ...body, client_request_id: 'inventory_set_' + w.rid('a') })
@@ -378,7 +378,7 @@ async function runSequence(seed, ops, { mutant = null, trace = false } = {}) {
       const p = d.p, b = d.branch; if (!m.countable(p) || m.prod.get(p).lotted) return
       const before = m.qty(p, b), L = m.latest.get(`A:${b}:${p}`)
       const q = d.q === 'counted' ? (L && L.lines.has(0) ? L.lines.get(0) : before) : d.q === 'same' ? before : Math.max(0, before + d.q)
-      const r = await send(d.who, 'POST', '/api/inventory/adjust', { type: 'set', productId: p, branchId: b, quantity: q, reason: 'Physical count', client_request_id: 'inventory_set_' + w.rid('a') })
+      const r = await send(d.who, 'POST', '/api/inventory/adjust', { type: 'set', productId: p, branchId: b, quantity: q, reason: 'Physical count', stock_reason: 'Correction', client_request_id: 'inventory_set_' + w.rid('a') })
       if (m.pending(b, p)) { expect(r.status === 409, 'Set: a plain Set allowed while a count waits for approval', r.json); return }
       if (r.status !== 200) { m.uncertain.push(['plainSet', r.status, r.json?.code]); return }
       m.stock.set(`${p}:${b}`, q)

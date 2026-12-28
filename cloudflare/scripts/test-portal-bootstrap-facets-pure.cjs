@@ -49,7 +49,7 @@ const ACTIVE = raw.prepare('SELECT COUNT(*) AS n FROM products WHERE is_active =
 assert.ok(ACTIVE > 150, `fixture has ${ACTIVE} active products`)
 
 const OLD = [
-  { file: 'routes/portal.ts', from: '    seekPage: true,\n    parentSeek: true,\n  })\n  const items = snapshot.items', to: '  })\n  const items = snapshot.items' },
+  { file: 'routes/portal.ts', from: '    seekPage: true,\n    parentSeek: true,\n  }\n  const ordered = ', to: '  }\n  const ordered = ' },
   { file: 'routes/portal.ts', from: ' INDEXED BY idx_products_portal_categories', to: '' },
   { file: 'routes/portal.ts', from: ' INDEXED BY idx_products_portal_brands', to: '' },
   { file: 'routes/portal.ts', from: ' INDEXED BY idx_products_portal_letters', to: '' },

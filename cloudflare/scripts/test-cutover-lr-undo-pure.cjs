@@ -32,7 +32,7 @@ function cutOver(db) {
 
 async function setAtShopThenCutOver(world) {
   const db = world.build('before')
-  const set = await W.call(inventory(world), db, 'POST', '/adjust', { productId: 10, branchId: 2, type: 'set', setScope: 'lot', batchId: 500, quantity: 0, reason: 'count' })
+  const set = await W.call(inventory(world), db, 'POST', '/adjust', { productId: 10, branchId: 2, type: 'set', setScope: 'lot', batchId: 500, quantity: 0, reason: 'count', stock_reason: 'Correction' })
   assert.equal(set.status, 200, JSON.stringify(set.body))
   return { db: cutOver(db), historyId: set.body.action_history_id }
 }
@@ -58,7 +58,7 @@ async function main() {
     W.seed(db, () => db.prepare(`INSERT INTO inventory_movements(id,product_id,product_name,branch_id,branch_name,movement_type,quantity,unit_cost_usd,total_cost_usd,reason,user_id,user_name,batch_id)
       VALUES(4000,10,'Powder',2,'Shop','add',10,4,40,'delivery',71,'Owner',500)`).run())
     const rev = Number(db.prepare("SELECT COALESCE(MAX(revision),0) r FROM stock_session_revisions WHERE entity_type='batch' AND entity_key='500'").get()?.r ?? 0)
-    const edited = await W.call(inventory(fresh), db, 'POST', '/stock-in-lines/4000/edit', { client_request_id: 'edit-undo-0001', quantity: 0, expected_quantity: 10, expected_batch_id: 500, expected_batch_revision: rev })
+    const edited = await W.call(inventory(fresh), db, 'POST', '/stock-in-lines/4000/edit', { client_request_id: 'edit-undo-0001', reason: 'Not received', quantity: 0, expected_quantity: 10, expected_batch_id: 500, expected_batch_revision: rev })
     assert.equal(edited.status, 200, JSON.stringify(edited.body))
     cutOver(db)
     const before = stockOnly(db)
@@ -88,7 +88,7 @@ async function main() {
 
   await W.check('a redirected Set made after the cutover undoes and redoes at LC Store; Old Shop stays 0', async () => {
     const db = W.build('after')
-    const set = await W.call(inventory(fresh), db, 'POST', '/adjust', { productId: 10, branchId: 2, type: 'set', setScope: 'lot', batchId: 500, quantity: 12, reason: 'count' }, { redirect: 1 })
+    const set = await W.call(inventory(fresh), db, 'POST', '/adjust', { productId: 10, branchId: 2, type: 'set', setScope: 'lot', batchId: 500, quantity: 12, reason: 'count', stock_reason: 'Correction' }, { redirect: 1 })
     assert.equal(set.status, 200, JSON.stringify(set.body))
     assert.equal(W.qty(db, 'branch_batch_stock', 'batch_id', 600, 1), 12)
     const undo = await W.call(history(fresh), db, 'POST', `/${set.body.action_history_id}/undo`, { require_applied: true, expected_generation: 0 })

@@ -1087,6 +1087,37 @@ check('held: outside deploy chain, after dependencies including0195; independent
     assert.equal(oldSalesMarkFile(text, migrationText + '\nUPDATE inventory_movements SET quantity = 0;'), false, 'control: a repair that writes movements is a dependency')
     assert.equal(oldSalesMarkFile(text, migrationText + '\nUPDATE sale_items SET product_id = 1;'), false, 'control: a repair that moves a product is a dependency')
   }
+  // 0343: two new nullable columns, one UPDATE that fills only the new inventory_movements.removal_kind from the row's own reason, one index of the rows it
+  // leaves empty, and two read-only assertions. The repair never names the new columns and never writes a movement, so neither order changes what the other sees.
+  const removalKindFile = (text, repairText) => {
+    const statements = splitStatements(sqlCode(text)).map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean)
+    const assertion = /^SELECT CASE WHEN .+ THEN 1 ELSE json_extract\('\[\]','\$\[\w+\]'\) END$/
+    const added = statements.slice(1, 3).map((s) => /^ALTER TABLE (inventory_movements|inventory_check_items) ADD COLUMN (\w+) (TEXT|INTEGER)$/.exec(s)?.[2])
+    const [index] = statements.splice(4, 1)
+    return statements.length === 5 && assertion.test(statements[0]) && assertion.test(statements[4])
+      && index === "CREATE INDEX IF NOT EXISTS idx_inventory_movements_unsorted_loss ON inventory_movements (id) WHERE removal_kind IS NULL AND movement_type IN ('remove', 'write_off', 'delete') AND quantity > 0"
+      && added.every((column) => column && !namedIn(repairText)(column))
+      && /^UPDATE inventory_movements SET removal_kind = sorted\.kind FROM \(.+\) AS sorted WHERE sorted\.id = inventory_movements\.id AND sorted\.kind IS NOT NULL$/.test(statements[3])
+      && !/\b(INSERT|DELETE FROM|REPLACE INTO|DROP|CREATE|PRAGMA)\b/i.test(statements.join(' ')) && (statements.join(' ').match(/\bUPDATE\b/gi) || []).length === 1
+      && !/\b(sales|sale_items|return_items|branches|products|product_batches|audit_logs|sale_cost_repair\w*)\b/i.test(statements.join(' '))
+      && !repairWrites(repairText).includes('inventory_movements')
+  }
+  const removalKind = chain.filter((file) => file === '0343_removal_kind.sql' && removalKindFile(chainText(file), migrationText))
+  if (chain.includes('0343_removal_kind.sql')) {
+    assert.deepEqual(removalKind, ['0343_removal_kind.sql'])
+    const text = chainText(removalKind[0])
+    for (const [label, wrong] of [
+      ['a business write after it', text + '\nUPDATE sale_items SET cost_price_usd = 1;'],
+      ['a second column is written', text.replace('SET removal_kind = sorted.kind', 'SET removal_kind = sorted.kind, unit_cost_usd = 0')],
+      ['a table the repair writes is read', text.replace('SELECT id, CASE', 'SELECT id, (SELECT MAX(cost_price_usd) FROM sale_items) AS c, CASE')],
+      ['a new column with a name the repair reads', text.replace('ADD COLUMN found_batch_id INTEGER', 'ADD COLUMN cost_price_usd INTEGER')],
+      ['another index', text.replace('ON inventory_movements (id) WHERE', 'ON inventory_movements (id, unit_cost_usd) WHERE')],
+    ]) {
+      assert.notEqual(wrong, text, label)
+      assert.equal(removalKindFile(wrong, migrationText), false, 'control: still a dependency: ' + label)
+    }
+    assert.equal(removalKindFile(text, migrationText + '\nUPDATE inventory_movements SET quantity = 0;'), false, 'control: a repair that writes movements is a dependency')
+  }
   // 0340: one flag of its own, three triggers on products that write only that flag, and two indexes. The repair writes neither products nor received dates nor flags and never names
   // the flag, so no trigger fires in it, nothing it reads is changed, and neither order changes what the other sees.
   const listStampFile = (text, repairText) => {
@@ -1115,7 +1146,7 @@ check('held: outside deploy chain, after dependencies including0195; independent
     }
     for (const write of ['UPDATE products SET name = name', "UPDATE system_flags SET value = 'x'", 'DELETE FROM product_batches']) assert.equal(listStampFile(text, migrationText + '\n' + write + ';'), false, 'control: a repair that writes what it touches is a dependency: ' + write)
   }
-  const dependencies = chain.filter((f) => !listStamp.includes(f) && !oldSalesMark.includes(f) && !costReviewDdl.includes(f)&& !(f === '0273_conflict_marks_and_indexes.sql' && conflictMarksFile(chainText(f))) && !admissionGuards.includes(f) && !indexOnly(chainText(f)) && !indexWithAssertionsOnly(chainText(f)) && !indexChangesOnly(chainText(f), migrationText, chain.filter((g) => g < f).map(chainText).join('\n')) && !additiveUnread(chainText(f), migrationText) && !schemaOnlyUnread(chainText(f), migrationText) && !mixed.includes(f) && !flagOnly.includes(f) && !backfills.includes(f) && !revisionTriggers.includes(f) && !systemMark.includes(f) && !loyaltyResets.includes(f) && !derivedDaily.includes(f) && touched.some(namedIn(chainText(f))))
+  const dependencies = chain.filter((f) => !removalKind.includes(f) && !listStamp.includes(f) &&!oldSalesMark.includes(f) && !costReviewDdl.includes(f)&& !(f === '0273_conflict_marks_and_indexes.sql' && conflictMarksFile(chainText(f))) && !admissionGuards.includes(f) && !indexOnly(chainText(f)) && !indexWithAssertionsOnly(chainText(f)) && !indexChangesOnly(chainText(f), migrationText, chain.filter((g) => g < f).map(chainText).join('\n')) && !additiveUnread(chainText(f), migrationText) && !schemaOnlyUnread(chainText(f), migrationText) && !mixed.includes(f) && !flagOnly.includes(f) && !backfills.includes(f) && !revisionTriggers.includes(f) && !systemMark.includes(f) && !loyaltyResets.includes(f) && !derivedDaily.includes(f) && touched.some(namedIn(chainText(f))))
   assert.ok(['sale_items', 'return_items', 'catalog_cost_repair_0195_backup'].every((t) => touched.includes(t)), 'control: the scan sees the two tables it writes and the 0195 backup it reads')
   assert.ok(dependencies.includes('0195_catalog_cost_on_hand.sql'), 'control: the scan finds 0195')
   assert.ok(indexOnly('-- x\nCREATE INDEX IF NOT EXISTS i ON sale_items(id);\nCREATE UNIQUE INDEX j ON sale_items(id);'), 'control: an index-only file is skipped')

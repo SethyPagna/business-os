@@ -37,8 +37,10 @@ import { getFamilyStockStats } from '../lib/familyStockStats'
 import { loadLowStockConfig, lowStockThresholdSql, type LowStockConfig } from '../lib/lowStockSettings'
 import { requireAuth, type SessionUser } from '../lib/auth'
 import { audit, changedFields } from '../lib/audit'
-import { getPermissionTier, getActionTier } from '../lib/permissions'
-import { STOCK_REASON_MAX_LENGTH, stockReasonTooLong } from '../lib/stockReason'
+import { getPermissionTier, getActionTier, isAdminControlUser } from '../lib/permissions'
+import { REASON_ADMIN_ONLY, STOCK_REASON_MAX_LENGTH, keepsMarkedReasons, markHistory, normalizeReasons, readReasons, reasonsToSave, savedReasons, stockReasonTooLong, type InventoryReason } from '../lib/stockReason'
+import { askStockCorrection } from '../lib/stockKindRule'
+import type { RemovalKind } from '../lib/removalLosses'
 import { stockMutationRequestIdMissing, STOCK_MUTATION_REQUEST_ID_REQUIRED, StockMutationBudgetError, withStockMutationReceipt, executeStockMutationBatch, approvalClaimOf, type StockMutationAtomicMark } from '../lib/stockMutationReceipt'
 import { maybeQueueForReview } from '../lib/reviewGate'
 import { broadcast } from '../durable-objects/broadcastHub'
@@ -150,6 +152,12 @@ app.use('*', async (c, next) => {
     && ['/sessions', '/api/inventory/sessions'].includes(c.req.path)
     && getActionTier(user, 'products', 'add') === 'full'
   if (productOnlySessionEntry) return next()
+  // Whoever may lower stock has to choose a reason, so the list alone (labels, no figure) also opens without the right to view Inventory: for any Inventory writer, and for
+  // a person whose merge may write stock off.
+  const reasonsForAWriter = c.req.method === 'GET'
+    && ['/reasons', '/api/inventory/reasons'].includes(c.req.path)
+    && (getPermissionTier(user, 'inventory') !== 'none' || getActionTier(user, 'products', 'merge_duplicates') === 'full')
+  if (reasonsForAWriter) return next()
   // View revocation narrows reads only; writes keep their own action gates.
   const tier = c.req.method === 'GET' || c.req.method === 'HEAD'
     ? getActionTier(user, 'inventory', 'view')
@@ -1161,34 +1169,11 @@ app.get('/movements/:id/balance', async (c) => {
 
 // ---- Reasons (saved as JSON in settings, matching the Docker backend) ----
 
-type InventoryReason = { type: string; label: string }
+// The list and what each reason counts as: lib/stockReason.ts.
+app.get('/reasons', async (c) => c.json({ items: await readReasons(getDb(c.env)) }))
 
-function normalizeReasons(raw: unknown): InventoryReason[] {
-  const list = Array.isArray(raw) ? raw : []
-  const seen = new Set<string>()
-  const normalized: InventoryReason[] = []
-  for (const entry of list) {
-    const type = String((entry as Record<string, unknown>)?.type || 'adjust').trim().toLowerCase()
-    const label = String((entry as Record<string, unknown>)?.label || '').trim()
-    if (!label) continue
-    const key = `${type}:${label.toLowerCase()}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    normalized.push({ type, label })
-  }
-  normalized.sort((a, b) => (a.type === b.type ? a.label.localeCompare(b.label) : a.type.localeCompare(b.type)))
-  return normalized
-}
-
-app.get('/reasons', async (c) => {
-  const db = getDb(c.env)
-  const row = await db.prepare("SELECT value FROM settings WHERE key = 'inventory_saved_reasons' LIMIT 1").get<{ value: string }>({})
-  let items: InventoryReason[] = []
-  if (row?.value) {
-    try { items = normalizeReasons(JSON.parse(row.value)) } catch (_) { items = [] }
-  }
-  return c.json({ items })
-})
+// The movements a rename also changes: "Old", and "Old: note", of which only the first word is the reason.
+const LINKED_REASON = `lower(trim(COALESCE(reason,''))) = @from OR substr(lower(trim(COALESCE(reason,''))),1,length(@from)+1) = @from || ':'`
 
 app.get('/reasons/impact', async (c) => {
   const type = String(c.req.query('type') || 'adjust').trim().toLowerCase()
@@ -1201,11 +1186,9 @@ app.get('/reasons/impact', async (c) => {
   // instead of two sequential get() calls.
   const [settingsResult, countResult] = await db.batch([
     { sql: "SELECT value FROM settings WHERE key = 'inventory_saved_reasons'" },
-    { sql: "SELECT COUNT(*) AS n FROM inventory_movements WHERE lower(trim(COALESCE(reason,''))) = @from", params: { from: from.toLowerCase() } },
+    { sql: `SELECT COUNT(*) AS n FROM inventory_movements WHERE ${LINKED_REASON}`, params: { from: from.toLowerCase() } },
   ])
-  const row = settingsResult?.results?.[0] as { value?: string } | undefined
-  let saved: InventoryReason[] = []
-  try { saved = normalizeReasons(JSON.parse(row?.value || '[]')) } catch { saved = [] }
+  const saved = savedReasons((settingsResult?.results?.[0] as { value?: string } | undefined)?.value)
   const movements = Number((countResult?.results?.[0] as { n?: number } | undefined)?.n || 0)
   return c.json({
     type, from, to,
@@ -1230,23 +1213,25 @@ app.post('/reasons/replace', async (c) => {
   const scope = body.scope === 'linked' ? 'linked' : 'saved_only'
   if (!from || !to) return c.json({ error: 'Source and target reasons are required' }, 400)
   const db = getDb(c.env)
-  const row = await db.prepare("SELECT value FROM settings WHERE key = 'inventory_saved_reasons'").get<{ value: string }>()
-  let saved: InventoryReason[] = []
-  try { saved = normalizeReasons(JSON.parse(row?.value || '[]')) } catch { saved = [] }
-  const next = normalizeReasons(saved.map((item) => item.type === type && item.label.toLowerCase() === from.toLowerCase() ? { ...item, label: to } : item))
+  const saved = await readReasons(db)
+  const isReason = (item: InventoryReason, label: string) => item.type === type && item.label.toLowerCase() === label.toLowerCase()
+  // The mark goes with the name. A reason that exists under the new name stays as it is, with its own mark.
+  const taken = from.toLowerCase() !== to.toLowerCase() && saved.some((item) => isReason(item, to))
+  const next = normalizeReasons(saved.flatMap((item) => (!isReason(item, from) ? [item] : taken ? [] : [{ ...item, label: to }])))
+  if (!isAdminControlUser(user) && !keepsMarkedReasons(saved, next)) return c.json(REASON_ADMIN_ONLY, 403)
   const statements: Array<{ sql: string; params: Record<string, unknown> }> = [{
     sql: `INSERT INTO settings (key, value, updated_at) VALUES ('inventory_saved_reasons', @value, CURRENT_TIMESTAMP)
           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP`,
     params: { value: JSON.stringify(next) },
   }]
   if (scope === 'linked') statements.push({
-    sql: `UPDATE inventory_movements SET reason = @to WHERE lower(trim(COALESCE(reason,''))) = @from`,
+    sql: `UPDATE inventory_movements SET reason = @to || substr(trim(reason),length(@from)+1) WHERE ${LINKED_REASON}`,
     params: { from: from.toLowerCase(), to },
   })
   const results = await ordinaryBusinessBatch(db, statements)
   const linkedResult = results[1] as unknown as { changes?: number; meta?: { changes?: number } } | undefined
   const changed = scope === 'linked' ? Number(linkedResult?.meta?.changes ?? linkedResult?.changes ?? 0) : 0
-  await audit(c.env, user?.id ?? null, actorSnapshot(user), 'replace', 'inventory_reason', null, { type, from, to, scope, changed })
+  await audit(c.env, user?.id ?? null, actorSnapshot(user), 'replace', 'inventory_reason', null, { type, from, to, scope, changed, ...markHistory(saved, next) })
   c.executionCtx.waitUntil(broadcast(c.env, 'inventory', { action: 'reasons_replace', type, from, to, scope }))
   return c.json({ success: true, items: next, scope, changed })
 })
@@ -1259,7 +1244,7 @@ app.put('/reasons', async (c) => {
     return c.json({ error: 'You do not have permission to perform this action' }, 403)
   }
   const body = (await c.req.json<Record<string, unknown>>().catch(() => ({}))) as Record<string, unknown>
-  const items = normalizeReasons(body.items || body.reasons || [])
+  const asked = normalizeReasons(body.items || body.reasons || [])
 
   // Part 152: the first inventory write wired into the Review Required
   // queue -- picked first because, unlike adjust/transfer/move-row below,
@@ -1269,23 +1254,27 @@ app.put('/reasons', async (c) => {
   // CONFLICT is exactly as safe as applying it now. See reviewApply.ts's
   // matching applier and the comment on adjust/transfer/move-row below
   // for why those three are NOT wired yet.
+  // A queued list carries no marks: whoever has to ask is no administrator. The approval keeps the marks in force, and only an administrator approves one without a marked reason.
   const pendingId = await maybeQueueForReview(c.env, user, 'inventory', {
     actionType: 'update',
     entityType: 'inventory_reason',
     entityId: null,
-    payload: { items },
-    summary: `Update inventory reasons list (${items.length} item${items.length === 1 ? '' : 's'})`,
+    payload: { items: asked.map(({ type, label }) => ({ type, label })) },
+    summary: `Update inventory reasons list (${asked.length} item${asked.length === 1 ? '' : 's'})`,
   })
   if (pendingId != null) {
     return c.json({ success: true, pending: true, pendingActionId: pendingId }, 202)
   }
 
   const db = getDb(c.env)
+  const saved = await readReasons(db)
+  const items = reasonsToSave(asked, saved, isAdminControlUser(user))
+  if (!isAdminControlUser(user) && !keepsMarkedReasons(saved, items)) return c.json(REASON_ADMIN_ONLY, 403)
   await runOrdinaryBusinessWrite(db, `
     INSERT INTO settings (key, value, updated_at) VALUES ('inventory_saved_reasons', @value, CURRENT_TIMESTAMP)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
   `, { value: JSON.stringify(items) })
-  await audit(c.env, user?.id ?? null, actorSnapshot(user), 'update', 'inventory_reason', null, { count: items.length })
+  await audit(c.env, user?.id ?? null, actorSnapshot(user), 'update', 'inventory_reason', null, { count: items.length, ...markHistory(saved, items) })
   c.executionCtx.waitUntil(broadcast(c.env, 'inventory', { action: 'reasons_update' }))
   return c.json({ items })
 })
@@ -1678,7 +1667,7 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
     variance = { counted: sent.counted, seen: sent.seen }
     quantity = 0
   }
-  const reason = body.reason != null ? String(body.reason).trim() || null : null
+  let reason = body.reason != null ? String(body.reason).trim() || null : null
   const requestedBranchId = body.branchId != null ? Number(body.branchId) : null
   // D4 (11.28): stock recorded late may carry the REAL received date. It
   // only feeds receiveBatchStock below, whose date->code matching
@@ -1790,12 +1779,15 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
     // ic_lot_counts: a Set that leaves every line of the product's latest Issue matching stock closes it in the same batch (answered as issue_closed).
     const closeIssue = !variance && await (await import('../lib/readSwitches')).readSwitch(c.env, 'ic_lot_counts')
     const dates = body.lots === undefined ? null : Array.isArray(body.lots) ? body.lots as Array<Record<string, unknown> | null> : []
+    // The writer asks for the reason and the Note (lib/stockKindRule.ts): only it knows which way the figure goes.
+    const chosenReason = body.stock_reason === undefined ? {} : { stock_reason: body.stock_reason }
     const result = dates
       // runAdjustAction is the only caller and always requires a receipt, so the request id and the atomic mark are present.
       ? await applyStockLotSetDates(getDb(c.env), user, requestIdText, {
         productId, branchId, setScope: 'lot', expectedBranchQuantity: expectedBranchQuantity as number, reason: reason || '', conditionTag: null,
         lots: dates.map(line => ({ batchId: Number(line?.batchId), quantity: line?.quantity as number, expectedLotQuantity: line?.expectedLotQuantity as number })),
         ...(body.total === undefined ? {} : { total: body.total as number }),
+        ...chosenReason,
       }, getPlanLimits(c.env).stockSetDatesPerWrite, atomicMark as StockMutationAtomicMark, closeIssue)
       : await applyStockLotSet(getDb(c.env), user, /^[A-Za-z0-9_-]{8,120}$/.test(requestIdText) ? requestIdText : null, {
         productId, branchId, batchId: Number(body.batchId), quantity,
@@ -1803,6 +1795,7 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
         ...(expectedLotQuantity === undefined ? {} : { expectedLotQuantity }),
         ...(expectedBranchQuantity === undefined ? {} : { expectedBranchQuantity }),
         ...(variance ? { variance } : {}),
+        ...chosenReason,
       }, markWritten, () => branchRedirectTarget(c), atomicMark, closeIssue)
     // One awaited bump call for the whole Set (W3 Slice A): one quota upsert on Free, and the next read already keys on the new versions.
     const setBumps: string[] = []
@@ -1816,7 +1809,8 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
         audit(c.env, user?.id ?? null, actorSnapshot(user), 'stock_set', 'product', productId, {
           // A variance line names no figure of its own: the figure written is the writer's, from its answer.
           type: 'set', setScope: body.setScope, quantity: variance ? (body.setScope === 'lot' ? (result.body.after as { lotQuantity?: number } | undefined)?.lotQuantity : (result.body.after as { branchQuantity?: number } | undefined)?.branchQuantity) ?? null : dates ? (result.body.after as { branchQuantity?: number } | undefined)?.branchQuantity ?? null : quantity,
-          reason, branchId, ...(dates ? { lots: result.body.lines } : { batchId: Number(body.batchId) }), conditionTag, ...(result.body.variance ? { variance: result.body.variance } : {}),
+          reason: result.recorded?.reason ?? reason, branchId, ...(dates ? { lots: result.body.lines } : { batchId: Number(body.batchId) }), conditionTag,
+          ...(result.recorded?.removal_kind ? { removal_kind: result.recorded.removal_kind } : {}), ...(result.body.variance ? { variance: result.body.variance } : {}),
           operationId: result.body.operation_id ?? null, before: result.body.before, after: result.body.after,
         }),
         broadcast(c.env, 'products', { action: 'update', id: productId }),
@@ -1844,19 +1838,22 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
   if (type === 'set' || (type === 'add' && freeQuantity > 0) ? !(quantity >= 0) : !(quantity > 0)) {
     return c.json({ error: type === 'set' ? 'Quantity cannot be negative' : 'Quantity must be a positive number' }, 400)
   }
-  // Every stock change needs a documented cause -- no add/remove/set can go
-  // through undocumented. Checked here, once, ahead of any DB work, so
-  // there's no path (direct API call included) that can move stock without
-  // one. Undo/redo and the bulk helpers already send a non-empty default
-  // (see Products.tsx/Inventory.tsx), so this doesn't newly block any
-  // existing caller -- it only closes the gap where a hand-typed request
-  // omitted `reason` entirely.
-  if (!reason) return c.json({ error: 'A reason is required for stock adjustments' }, 400)
-  // ... and no longer than the shared cap in lib/stockReason.ts, which the
-  // editor and the session parser measure the same way. Two of the writers
-  // once accepted an unbounded string, so a reason could be written that the
-  // editor could then never save back.
-  if (stockReasonTooLong(reason)) return c.json({ error: `Reason is too long (max ${STOCK_REASON_MAX_LENGTH} characters)`, code: 'reason_too_long' }, 400)
+  // Every stock change needs a documented cause, checked ahead of any write. A correction answers the one rule (lib/stockKindRule.ts): a removal has a saved reason
+  // and a Note, units set aside as damaged a Note (they are lost when they are disposed of), and an Add marked as a correction names an existing received date.
+  // A Set is asked below, where the figure it starts from is known. A receipt has a reason, no longer than the shared cap.
+  const namesDate = Number.isSafeInteger(Number(body.batchId)) && Number(body.batchId) > 0
+  let removalKind: RemovalKind | null = null
+  if (type === 'remove' || (type === 'add' && attribution === 'correction')) {
+    const rule = await askStockCorrection(getDb(c.env), user, type === 'remove'
+      ? { before: quantity, after: 0, stock_reason: body.stock_reason, reason, ...(conditionTag ? { fixedKind: null } : {}) }
+      : { before: 0, after: quantity, reason, receivedDate: namesDate ? 'existing' : null })
+    if (!rule.ok) return c.json(rule.body, rule.status)
+    removalKind = rule.removalKind
+    reason = rule.text
+  } else if (type === 'add') {
+    if (!reason) return c.json({ error: 'A reason is required for stock adjustments' }, 400)
+    if (stockReasonTooLong(reason)) return c.json({ error: `Reason is too long (max ${STOCK_REASON_MAX_LENGTH} characters)`, code: 'reason_too_long' }, 400)
+  }
 
   const db = getDb(c.env)
   // Perf-2: product and the default-branch lookup read different tables and
@@ -1919,6 +1916,12 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
       if (answer.issue_closed === true) await bumpVersions(c.env, ['inventory_checks', icTasksNamespace(branchId)])
       return c.json({ ...unchanged, ...answer })
     }
+    // Raised with a new date it is a receipt (the gate below asks supplier and cost); a correction only goes to a date that exists.
+    const rule = await askStockCorrection(db, user, { before: current, after: quantity, stock_reason: body.stock_reason, reason,
+      receivedDate: namesDate ? 'existing' : receivedDate && attribution === 'receipt' ? 'new' : null })
+    if (!rule.ok) return c.json(rule.body, rule.status)
+    removalKind = rule.removalKind
+    reason = rule.text
     if (plainCount) setCount = await plainCountOf(true)
     setToNote = `Set to ${quantity}`
     setFrom = current
@@ -2347,10 +2350,10 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
     return {
       sql: `
       INSERT INTO inventory_movements (product_id, product_name, branch_id, branch_name, movement_type, quantity,
-        unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, reference_id, user_id, user_name, created_at, batch_id${movementFreeColumn ? ', free_quantity' : ''})
+        unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, reference_id, user_id, user_name, created_at, batch_id${movementFreeColumn ? ', free_quantity' : ''}${removalKind ? ', removal_kind' : ''})
       VALUES (@productId, @productName, @branchId, @branchName, @movementType, @quantity,
         @unitCostUsd, @unitCostKhr, @totalCostUsd, @totalCostKhr,
-        @reason, @referenceId, @userId, @userName, CURRENT_TIMESTAMP, @batchId${movementFreeColumn ? ', @freeQuantity' : ''})
+        @reason, @referenceId, @userId, @userName, CURRENT_TIMESTAMP, @batchId${movementFreeColumn ? ', @freeQuantity' : ''}${removalKind ? ', @removalKind' : ''})
     `,
       params: {
         productId: targetProductId,
@@ -2371,6 +2374,7 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
         // on remove; NULL when no single lot owns the whole movement.
         batchId: useBatchLedger ? resolvedBatchId : null,
         ...(movementFreeColumn ? { freeQuantity } : {}),
+        ...(removalKind ? { removalKind } : {}),
       },
     }
   }
@@ -2741,7 +2745,7 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
   const setAnswer = setCount ? setCount.answer(setCountResults as never) : {}
   await (setAnswer.issue_closed === true ? bumpVersions(c.env, ['products', 'inventory_checks', icTasksNamespace(branchId)]) : bumpVersion(c.env, 'products'))
   c.executionCtx.waitUntil(Promise.all([
-    audit(c.env, user?.id ?? null, actorSnapshot(user), originalType === 'set' ? 'stock_set' : type === 'remove' ? 'stock_remove' : 'stock_add', 'product', targetProductId, { type: originalType, quantity, reason, branchId, sourceProductId: productId, createdSibling, batchId: batchIdRequested, autoBatchDrainIds, unlockPricing, receivedDate, ...(freeQuantity > 0 ? { freeQuantity, paidQuantity } : {}) }),
+    audit(c.env, user?.id ?? null, actorSnapshot(user), originalType === 'set' ? 'stock_set' : type === 'remove' ? 'stock_remove' : 'stock_add', 'product', targetProductId, { type: originalType, quantity, reason, branchId, sourceProductId: productId, createdSibling, batchId: batchIdRequested, autoBatchDrainIds, unlockPricing, receivedDate, ...(freeQuantity > 0 ? { freeQuantity, paidQuantity } : {}), ...(removalKind ? { removal_kind: removalKind } : {}) }),
     ...(sellingPricePlan ? [audit(c.env, user?.id ?? null, actorSnapshot(user), 'update', 'product', targetProductId, { source: 'stock_receipt', batchId: resolvedBatchId }, changedFields(sellingPricePlan.before, sellingPricePlan.after))] : []),
     broadcast(c.env, 'products', { action: 'update', id: targetProductId }),
     broadcast(c.env, 'inventory', { action: 'adjust', id: targetProductId }),
@@ -3467,8 +3471,9 @@ async function runTaggedLotActionKernel(c: InventoryContext, action: 'dispose' |
   if (!Number.isSafeInteger(productId) || productId <= 0) return c.json({ error: 'Missing required fields' }, 400)
   if (!Number.isSafeInteger(branchId) || branchId <= 0) return c.json({ error: 'A branch is required' }, 400)
   if (!Number.isFinite(quantity) || quantity <= 0) return c.json({ error: 'Quantity must be a positive number' }, 400)
-  // Same mandatory-cause rule POST /adjust enforces -- a tagged disposal is a
-  // loss and a restore puts sellable stock back; neither goes undocumented.
+  // Same mandatory-cause rule POST /adjust enforces. Disposed goods are always broken, so a disposal asks only the Note; a restore puts sellable stock back.
+  const rule = action === 'dispose' ? await askStockCorrection(getDb(c.env), user, { before: quantity, after: 0, reason, fixedKind: 'broken' }) : null
+  if (rule && !rule.ok) return c.json(rule.body, rule.status)
   if (!reason) return c.json({ error: 'A reason is required for stock adjustments' }, 400)
 
   const db = getDb(c.env)

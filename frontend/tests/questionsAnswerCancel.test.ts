@@ -70,6 +70,40 @@ assert.deepEqual(answers, ['page listener under it', 'window under it'], 'with n
 closeWindow()
 console.log('PASS Escape answers the newest question, ahead of the window under it')
 
+// Tab stays in the question, and the focus goes back to what asked it. React gives Cancel or Confirm the focus before the effects run, so the opener is read in the render.
+{
+  const asked = element('the button that asked'), confirm = element('Confirm'), cancel = element('Cancel')
+  const panel = { ...element('panel'), querySelector: () => confirm, querySelectorAll: (selector: string) => (selector.includes('aria-controls') ? [] : [confirm, cancel]), contains: (node: unknown) => node === confirm || node === cancel }
+  const press = (key: string, shiftKey = false) => {
+    const event = { key, shiftKey, defaultPrevented: false, preventDefault() { this.defaultPrevented = true }, stopPropagation() {} }
+    for (const listener of [...listeners]) listener.fn(event)
+    return event.defaultPrevented
+  }
+  const open = (opener: unknown) => {
+    doc.activeElement = opener
+    useDialogKeyboard({ current: panel }, { enabled: true, question: true, trap: false, promptOpen: false, onEscape() {}, onPromptEscape() {} })
+    doc.activeElement = cancel // autoFocus
+    return effects.pop()!() as () => void
+  }
+  let close = open(asked)
+  assert.equal(press('Tab'), true)
+  assert.equal(doc.activeElement, confirm, 'Tab on the last button goes to the first')
+  press('Tab', true)
+  assert.equal(doc.activeElement, cancel, 'and Shift+Tab back to the last')
+  doc.activeElement = asked
+  press('Tab')
+  assert.equal(doc.activeElement, confirm, 'from the window behind it goes into the question')
+  close()
+  assert.equal(doc.activeElement, asked, 'closing gives the focus back to what asked')
+  // On a phone nothing had it: the focus is left alone, a box under the question must not open the keyboard.
+  close = open(doc.body); focusLog.length = 0; close()
+  assert.deepEqual(focusLog, [], 'nobody had the focus: nobody gets it')
+  // Confirm removed the row that asked.
+  const gone = element('a row that is gone'); close = open(gone); gone.isConnected = false; focusLog.length = 0; close()
+  assert.deepEqual(focusLog, [], 'what is gone gets nothing')
+  console.log('PASS Tab stays in a question, and closing it gives the focus back')
+}
+
 // Modal as a question.
 const jsx = (type: unknown, props: Record<string, any>) => ({ type, props })
 const keyboardCalls: any[] = []

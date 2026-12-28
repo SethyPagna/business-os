@@ -169,9 +169,9 @@ async function main() {
     // A sale after the count: the stock leaves through the real stock writer (so every ledger moves exactly as a sale moves them) and its movement is then labelled as a movement that is not a correction (a sale or goods out).
     // A manual Remove would not do: a person's correction after the count is refused, a sale keeps the variance.
     const sell = async pid => {
-      const sold = await as('admin', 'POST', '/api/inventory/adjust', { productId: pid, branchId: 1, quantity: 1, type: 'remove', reason: 'sold after the count', client_request_id: key('sale') })
+      const sold = await as('admin', 'POST', '/api/inventory/adjust', { productId: pid, branchId: 1, quantity: 1, type: 'remove', reason: 'sold after the count', stock_reason: 'Missing', client_request_id: key('sale') })
       assert.equal(sold.status, 200)
-      await executeRawStockTransaction(world.db, [world.db.prepare("UPDATE inventory_movements SET movement_type='sale' WHERE product_id=? AND reason='sold after the count'").bind(pid)])
+      await executeRawStockTransaction(world.db, [world.db.prepare("UPDATE inventory_movements SET movement_type='sale' WHERE product_id=? AND reason='Missing: sold after the count'").bind(pid)])
     }
     const breakTwo = async pid => assert.equal((await as('admin', 'POST', '/api/inventory/adjust', { productId: pid, branchId: 1, quantity: 2, type: 'remove', reason: 'broken in store', conditionTag: 'damaged', client_request_id: key('damage') })).status, 200)
 
@@ -215,7 +215,7 @@ async function main() {
       const batched = await world.db.batch([world.db.prepare('UPDATE inventory_check_approvals SET decision_note=decision_note WHERE session_id=? RETURNING session_id').bind(second.json.item.id)])
       assert.deepEqual(batched[0].results.map(row => row.session_id), [second.json.item.id], 'a batch hands back the rows of an UPDATE ... RETURNING')
       // A person lowers the same stock by hand after the count: applying the count on top of that would take the shortage twice.
-      const counted = await as('admin', 'POST', '/api/inventory/adjust', { productId: pid, branchId: 1, quantity: 2, type: 'remove', reason: 'recounted by hand', client_request_id: key('hand') })
+      const counted = await as('admin', 'POST', '/api/inventory/adjust', { productId: pid, branchId: 1, quantity: 2, type: 'remove', reason: 'recounted by hand', stock_reason: 'Correction', client_request_id: key('hand') })
       assert.equal(counted.status, 200, counted.text.slice(0, 300))
       const after = await stock(pid)
       const stacked = await as('admin', 'POST', `/api/inventory-checks/sessions/${second.json.item.id}/approval`, { decision: 'approve', requestId: key('stack') })
@@ -304,7 +304,7 @@ async function main() {
       assert.equal(made.status, 201, made.text.slice(0, 300))
       const id = made.json.item.id, claimKey = key('claim')
       const batchOf = pid => world.all('SELECT b.id FROM product_batches b JOIN branch_batch_stock s ON s.batch_id=b.id AND s.branch_id=1 WHERE b.variant_product_id=? ORDER BY b.id LIMIT 1', pid).then(found => found[0].id)
-      const lowering = (request, over = {}) => ({ productId: LOWER, branchId: 1, quantity: 1, type: 'remove', reason: 'Inventory check approved: counted test', client_request_id: request, approvalClaim: { sessionId: id, key: claimKey }, ...over })
+      const lowering = (request, over = {}) => ({ productId: LOWER, branchId: 1, quantity: 1, type: 'remove', reason: 'Inventory check approved: counted test', stock_reason: 'Correction', client_request_id: request, approvalClaim: { sessionId: id, key: claimKey }, ...over })
       const raising = async (request, over = {}) => ({ productId: RAISER, branchId: 1, quantity: start[RAISER].ordinary + 1, type: 'set', setScope: 'branch', batchId: await batchOf(RAISER), expectedBranchQuantity: start[RAISER].ordinary,
         reason: 'Inventory check approved: counted test', client_request_id: request, approvalClaim: { sessionId: id, key: claimKey }, ...over })
       const receiptsFor = request => world.all('SELECT written FROM stock_mutation_receipts WHERE request_id=?', request)
@@ -346,7 +346,7 @@ async function main() {
       const afterDecided = await as('lead', 'POST', '/api/inventory/adjust', lowering(decidedKey, { approvalClaim: { sessionId: id, key: key('taken') } }))
       assert.equal(afterDecided.status, 409); assert.equal(afterDecided.json.code, 'inventory_check_claim_lost'); assert.deepEqual(await snapshot([LOWER, RAISER]), afterFirst)
       // A request that names no approval is untouched by any of this.
-      const plain = await as('lead', 'POST', '/api/inventory/adjust', { productId: LOWER, branchId: 1, quantity: 1, type: 'remove', reason: 'ordinary removal', client_request_id: key('plain') })
+      const plain = await as('lead', 'POST', '/api/inventory/adjust', { productId: LOWER, branchId: 1, quantity: 1, type: 'remove', reason: 'ordinary removal', stock_reason: 'Missing', client_request_id: key('plain') })
       assert.equal(plain.status, 200, plain.text.slice(0, 300))
     })
 
@@ -354,7 +354,7 @@ async function main() {
       const pid = rows[6].pid, start = await stock(pid), total = start.ordinary + start.damaged
       const made = await as('counter', 'POST', '/api/inventory-checks/submissions', explained({ branchId: 1, requestId: key('submit'), lines: [{ productId: pid, countedQuantity: total - 1, seenQuantity: total, checked: false }] }))
       assert.equal(made.status, 201, made.text.slice(0, 300))
-      const id = made.json.item.id, set = { productId: pid, type: 'set', quantity: start.ordinary - 1, reason: 'Inventory check: fix', branchId: 1 }
+      const id = made.json.item.id, set = { productId: pid, type: 'set', quantity: start.ordinary - 1, reason: 'Inventory check: fix', stock_reason: 'Correction', branchId: 1 }
       const single = await as('admin', 'POST', '/api/inventory/adjust', { ...set, client_request_id: `icfix_${id}_${pid}_a1b2c3d4e5f60001` })
       assert.equal(single.status, 409, single.text.slice(0, 300)); assert.equal(single.json.code, 'inventory_check_count_pending')
       const commit = await as('admin', 'POST', '/api/inventory/fast-stock-in/commit', { lines: [{ key: 'fix', wire: 'adjust', body: { ...set, client_request_id: `icfix_${id}_${pid}_a1b2c3d4e5f60002` } }] })

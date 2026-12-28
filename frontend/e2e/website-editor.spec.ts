@@ -5,6 +5,7 @@ import { expect, test, type BrowserContext, type Locator, type Page } from '@pla
 import { ADMIN_ORIGIN, DEVICE_SETTINGS_KEY, collectPageHealth, expectNoRuntimeErrors, seedDeviceSettings } from './support/harness'
 import { E2E_ACCOUNTS, gotoAdminPage, signIn } from './support/session'
 import { shown } from './support/shown'
+import { oldFieldsOf, type SocialAccount } from '../src/components/catalog/portalSocialAccounts.ts'
 
 /**
  * website-editor.spec.ts -- the Website Editor round trip (AB-F; EDITOR-REDESIGN-FINAL E2E-4, E2E-5, AF-3, AF-9),
@@ -941,6 +942,119 @@ test.describe('Website Editor bar (ED-1a)', () => {
     await expect(page).toHaveURL(/\/pos(?:[/?#]|$)/)
     expectNoRuntimeErrors(health)
   })
+})
+
+test.describe('Website Editor accounts: any number per app', () => {
+  const LIST = 'customer_portal_social_accounts'
+  const OLD_SHOP = {
+    customer_portal_facebook: 'https://www.facebook.com/share/1ABCsample', customer_portal_show_facebook: 'true',
+    customer_portal_telegram: 'https://t.me/sample_tg', customer_portal_show_telegram: 'true',
+    customer_portal_contact_messenger: 'https://m.me/sample.page', customer_portal_show_contact_messenger: 'true',
+  }
+  const pages = (page: Page) => page.getByTestId('portal-accounts-page')
+  const accountRows = (page: Page) => pages(page).locator('[data-portal-account]')
+  const facebookRows = (page: Page) => pages(page).locator('[data-portal-account="facebook"]')
+  const addFacebook = async (page: Page, link: string, name: string) => {
+    const choice = page.getByRole('button', { name: 'Facebook', exact: true }).or(page.getByRole('menuitem', { name: 'Facebook', exact: true })).first()
+    // The test tool scrolls the page itself before it presses; on a slow WebKit that press can land beside the button.
+    await expect(async () => {
+      await pages(page).getByRole('button', { name: 'Add', exact: true }).click({ timeout: 5_000 })
+      await expect(choice).toBeVisible({ timeout: 2_000 })
+    }).toPass({ timeout: 30_000 })
+    await choice.click()
+    const row = facebookRows(page).last()
+    await expect(row.getByLabel('Link or name: Facebook'), 'the new row waits for its link').toBeFocused()
+    await row.getByLabel('Link or name: Facebook').fill(link)
+    await row.getByLabel('Name: Facebook', { exact: true }).fill(name)
+  }
+  type Stored = { rev: number; items: Array<{ app: string; name: string; link: string; hidden?: boolean }> }
+  const listOf = (write: SettingsWrite) => JSON.parse(String(write[LIST])) as Stored
+
+  test('older settings open as a list; a second Facebook is added, saved with the older fields, and a later save sends no account', async ({ page, context }) => {
+    // CATCHES: an older account that is not in the list, a pasted link stored as typed, the older fields left behind, or the accounts riding along with
+    // every other save (which would put an older list back over another device's change).
+    await openEditor(page, context, { seed: OLD_SHOP })
+    await openSection(page, 'contact')
+    await expect(accountRows(page).locator('input[id^="portal-account-link-"]').first()).toHaveValue('https://www.facebook.com/share/1ABCsample')
+    await addFacebook(page, 'm.facebook.com/sample.two?mibextid=x', 'Wholesale')
+    await expect(facebookRows(page).last().getByLabel('Link or name: Facebook'), 'the pasted link is cleaned when the field is left').toHaveValue('https://www.facebook.com/sample.two')
+
+    const first = await saveAndCapture(page)
+    expect(listOf(first).items.filter((item) => item.app === 'facebook').map((item) => [item.name, item.link])).toEqual([['', 'https://www.facebook.com/share/1ABCsample'], ['Wholesale', 'https://www.facebook.com/sample.two']])
+    expect(listOf(first).items.some((item) => item.app === 'messenger'), 'the chat is in the same list').toBe(true)
+
+    await openSection(page, 'shop')
+    await page.locator('#portal-business-tagline').fill('Second save')
+    const second = await saveAndCapture(page)
+    expect(Object.keys(second).filter((key) => key === LIST || /customer_portal_(?:show_)?(?:contact_|facebook|telegram|instagram|website)/.test(key))).toEqual([])
+  })
+
+  test('a wrong link says why at its own field and Save opens it; hide, move and remove work with one press', async ({ page, context }) => {
+    // CATCHES: a refusal with no place, a sentence before the person has finished typing, or a hidden account that is really gone.
+    await openEditor(page, context, { seed: OLD_SHOP })
+    await openSection(page, 'contact')
+    await addFacebook(page, 'https://t.me/other', 'Wrong')
+    const row = facebookRows(page).last()
+    await expect(row.getByRole('alert')).toHaveText('This link or name does not belong to this app.')
+    await openSection(page, 'shop')
+    await clickSave(page)
+    await expect(page.locator('#portal-section-contact')).toBeVisible()
+    await expect(row.getByLabel('Link or name: Facebook')).toBeFocused()
+    await row.getByLabel('Link or name: Facebook').fill('sample.two')
+    await expect(row.getByRole('alert')).toHaveCount(0)
+    await facebookRows(page).first().getByRole('button', { name: 'Hide: Facebook' }).click()
+    const saved = listOf(await saveAndCapture(page))
+    expect(saved.items.filter((item) => item.app === 'facebook').map((item) => item.hidden ?? false)).toEqual([true, false])
+  })
+
+  test('another device changed the accounts: both changes are shown, nothing is saved before the person looks', async ({ page, context }) => {
+    // CATCHES: one of the two changes lost, or a second save that happens by itself.
+    const items: SocialAccount[] = [{ id: 'page-facebook', use: 'page', app: 'facebook', name: '', link: 'https://www.facebook.com/share/1ABCsample' }, { id: 'x1', use: 'page', app: 'tiktok', name: 'Theirs', link: 'https://www.tiktok.com/@sample' }]
+    const theirs = { ...oldFieldsOf(items), [LIST]: JSON.stringify({ rev: 1, items }) }
+    await openEditor(page, context, { seed: OLD_SHOP })
+    await openSection(page, 'contact')
+    await addFacebook(page, 'sample.two', 'Mine')
+    let writes = 0
+    await page.route('**/api/settings', async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback()
+      writes += 1
+      if (writes > 1) return route.fallback()
+      return route.fulfill({ status: 409, json: { error: 'The accounts were changed on another device.', code: 'social_accounts_changed', conflict: true, entity: 'settings', currentSettings: theirs } })
+    })
+    await clickSave(page)
+    await expect(page.getByText('Another device changed the accounts too. Both changes are in the list. Check it, then save again.').first()).toBeVisible()
+    await expect(page.getByRole('dialog'), 'no window over the list, least of all one that reloads the page and drops the edits').toHaveCount(0)
+    await expect(pages(page).locator('[data-portal-account="tiktok"]')).toHaveCount(1)
+    await expect(facebookRows(page)).toHaveCount(2)
+    await page.waitForTimeout(BROADCAST_RELOAD_SETTLE_MS)
+    expect(writes, 'no second save by itself').toBe(1)
+    const saved = listOf(await saveAndCapture(page))
+    expect(saved.rev, 'the number after the one the other device stored').toBe(2)
+    expect(saved.items.map((item) => item.name)).toEqual(expect.arrayContaining(['Theirs', 'Mine']))
+    expect(saved.items.map((item) => item.app), 'what they removed and I left alone stays removed').not.toContain('telegram')
+  })
+
+  for (const language of ['en', 'km'] as const) {
+    test(`${language}: one account is one line on a wide screen and two on a phone or beside the menu of a small tablet, with room for a finger and no sideways scroll`, async ({ page, context }, testInfo) => {
+      // CATCHES: rows that wrap into three or more lines, a control off the screen, or a Khmer word that pushes the row wider.
+      await openEditor(page, context, { seed: { ...OLD_SHOP, customer_portal_instagram: 'https://www.instagram.com/sample_ig', customer_portal_show_instagram: 'true' }, language })
+      await openSection(page, 'contact')
+      for (const [width, height, tallest] of [[320, 720, 112], [390, 844, 112], [768, 1024, 112], [1024, 768, 64], [1440, 900, 56]]) {
+        await page.setViewportSize({ width, height })
+        const row = accountRows(page).first()
+        await row.scrollIntoViewIfNeeded()
+        const box = (await row.boundingBox())!
+        expect(box.height, `${width}px: the height of one account`).toBeLessThanOrEqual(tallest)
+        for (const button of await row.getByRole('button').all()) {
+          if (!await button.isVisible()) continue
+          const at = (await button.boundingBox())!
+          expect(at.x + at.width, `${width}px: every control is on the screen`).toBeLessThanOrEqual(width)
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${width}px: no sideways scroll`).toBeLessThanOrEqual(0)
+        if (process.env.E2E_SHOTS_DIR) await page.screenshot({ path: `${process.env.E2E_SHOTS_DIR}/editor-accounts-${testInfo.project.name}-${language}-${width}.png` })
+      }
+    })
+  }
 })
 
 test.describe('Website Editor preview uses the storefront header', () => {

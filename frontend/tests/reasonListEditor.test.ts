@@ -115,7 +115,7 @@ const fixtureSource = String.raw`
 
 const browser = await launchResolveFixture('reason-list-editor', fixtureSource)
 const { evaluate, pause, open, press, khmerRoom } = browser
-const labels = () => evaluate<string[]>(`[...document.querySelectorAll('[data-reason-row] .detail-scroll-text')].map((node) => node.textContent)`)
+const labels = () => evaluate<string[]>(`[...document.querySelectorAll('[data-reason-row] [data-reason-label]')].map((node) => node.textContent)`)
 const typeInto = async (selector: string, text: string) => {
   await evaluate(`(() => { const input = document.querySelector(${JSON.stringify(selector)}); input.focus(); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(input, ${JSON.stringify(text)}); input.dispatchEvent(new Event('input', { bubbles: true })); return true })()`)
   await pause(40)

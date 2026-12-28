@@ -5,6 +5,7 @@
 // Run: node tests/portalEditorDraft.test.ts
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { sendChangedSettings } from '../src/utils/settingsSave.ts'
 
 let failed = 0
 const runTest = async (name: string, fn: () => void | Promise<void>): Promise<void> => {
@@ -93,58 +94,58 @@ await runTest('T-D1: a stored blank or "0" switch is read the way the Worker rea
   assert.equal(draft.customer_portal_about_title, '', 'a stored blank title stays blank instead of saving the storefront default')
 })
 
-const UNPUBLISHED = [
-  'customer_portal_title_size',
-  'customer_portal_stock_threshold_mode',
-  'customer_portal_low_stock_threshold',
-  'customer_portal_out_of_stock_threshold',
-  'customer_portal_show_point_value',
-  'customer_portal_show_membership',
-  // Withheld from the public config while the points programme is off (routes/portal.ts buildPublicPortalConfig).
-  'customer_portal_points_basis',
-  'customer_portal_points_per_usd',
-  'customer_portal_points_per_khr',
-  'customer_portal_redeem_points',
-  'customer_portal_redeem_value_usd',
-  'customer_portal_redeem_value_khr',
-  'customer_portal_submission_reward_points',
-]
-const sendable = (payload: Record<string, string>, staff: Record<string, unknown> | null, edited: ReadonlySet<string>) => (
-  Object.fromEntries(Object.entries(payload).filter(([key]) => need().isLoadedOrEditedKey(key, staff, edited)))
+const sendable = (payload: Record<string, unknown>, edited: ReadonlySet<string>) => (
+  Object.fromEntries(Object.entries(payload).filter(([key]) => need().isEditedSetting(key, edited)))
 )
-const FULL_PAYLOAD: Record<string, string> = {
-  business_name: 'Leang Cosmetics',
-  customer_portal_about_title: 'Our story',
-  customer_portal_logo_size: '80',
-  ...Object.fromEntries(UNPUBLISHED.map((key) => [key, 'editor default'])),
-}
 
-await runTest('T-D2: when the staff read failed, a Save leaves out every key the public config does not carry', () => {
-  const sent = sendable(FULL_PAYLOAD, null, new Set(['customer_portal_about_title']))
-  for (const key of UNPUBLISHED) assert.equal(Object.prototype.hasOwnProperty.call(sent, key), false, `${key} is never written as a default`)
-  assert.equal(sent.customer_portal_about_title, 'Our story', 'the edit is sent')
-  assert.equal(sent.business_name, 'Leang Cosmetics', 'a key the public config carries is loaded, so it is sent')
-  assert.equal(sent.customer_portal_logo_size, '80')
+await runTest('T-D2: a Save sends what the person edited, and nothing the editor only loaded or filled in with a default', () => {
+  const loaded = { business_name: 'Leang Cosmetics', customer_portal_title: 'Leang Cosmetics', customer_portal_about_title: 'Our story', customer_portal_logo_size: '80', customer_portal_title_size: 'editor default', customer_portal_low_stock_threshold: 'editor default' }
+  assert.deepEqual(sendable(loaded, new Set(['customer_portal_about_title'])), { customer_portal_about_title: 'Our story' })
+  assert.deepEqual(sendable(loaded, new Set()), {})
+  assert.deepEqual(Object.keys(sendable(loaded, new Set(['business_name']))), ['business_name', 'customer_portal_title'], 'the website title is the shop name')
+  const accounts = { customer_portal_social_accounts: '{}', customer_portal_facebook: 'x', customer_portal_show_contact_phone: 'true', customer_portal_logo_size: '80' }
+  assert.deepEqual(Object.keys(sendable(accounts, new Set(['customer_portal_social_accounts']))), ['customer_portal_social_accounts', 'customer_portal_facebook', 'customer_portal_show_contact_phone'],
+    'the older one-account fields travel with the list')
 })
 
-await runTest('T-D2: an unpublished key is sent once it was read from the staff settings or edited', () => {
-  const sent = sendable(
-    FULL_PAYLOAD,
-    { customer_portal_show_point_value: 'false' },
-    new Set(['customer_portal_title_size']),
-  )
-  assert.equal(sent.customer_portal_show_point_value, 'editor default', 'loaded from the staff read')
-  assert.equal(sent.customer_portal_title_size, 'editor default', 'edited in this session')
-  assert.equal(Object.prototype.hasOwnProperty.call(sent, 'customer_portal_low_stock_threshold'), false, 'neither loaded nor edited')
-})
-
-await runTest('T-D2: the unpublished list is exactly the Worker ratchet KNOWN_UNPUBLISHED', () => {
+await runTest('another device saved while an edit was open here: a Save writes only the edit, for someone with one right too (no staff read)', async () => {
   const m = need()
-  const ratchet = read('../../cloudflare/scripts/test-portal-about-publish-pure.cjs')
-  const list = between(ratchet, 'const KNOWN_UNPUBLISHED = [', ']')
-  const workerKeys = [...list.matchAll(/'([a-z_]+)'/g)].map((match) => match[1]).sort()
-  assert.ok(workerKeys.length >= 1, 'parsed the Worker list')
-  assert.deepEqual([...m.DRAFT_KEYS_NOT_IN_PUBLIC_CONFIG].sort(), workerKeys)
+  const opened = { customer_portal_show_faq: 'true', customer_portal_faq_title: 'Questions', customer_portal_faq_items: '[{"id":"1"}]' }
+  const edited = m.markEdited(new Set(), 'customer_portal_faq_title')
+  const mine = { ...opened, customer_portal_faq_title: 'Common questions' }
+  const theirs = { ...opened, customer_portal_faq_items: '[{"id":"1"},{"id":"theirs"}]' }
+  const save = (requested: Record<string, unknown>) => sendChangedSettings({ requested, snapshot: theirs, inFlight: new Map(), send: async () => ({ success: true }) })
+  assert.deepEqual((await save(sendable(mine, edited))).sent, { customer_portal_faq_title: 'Common questions' })
+  assert.equal('customer_portal_faq_items' in (await save(mine)).sent, true, 'control: sending the whole form removes their question again')
+  assert.deepEqual(m.keepEditedValues(theirs, mine, edited), { ...theirs, customer_portal_faq_title: 'Common questions' }, 'and the form shows their question')
+})
+
+await runTest('T-S13: a value typed back to the loaded one is no change; the accounts are compared as the editor lists them', () => {
+  const m = need()
+  const loaded = { business_name: 'Leang', customer_portal_show_faq: true, customer_portal_facebook: 'https://www.facebook.com/leang', customer_portal_show_facebook: true, customer_portal_social_accounts: '' }
+  assert.equal(m.isLoadedValue('business_name', 'Leang', loaded), true)
+  assert.equal(m.isLoadedValue('business_name', 'Leang ', loaded), false)
+  assert.equal(m.isLoadedValue('customer_portal_show_faq', false, loaded), false)
+  const list = (name: string) => JSON.stringify({ rev: 0, items: [{ id: 'page-facebook', use: 'page', app: 'facebook', name, link: 'https://www.facebook.com/leang' }, { id: 'chat-messenger', use: 'chat', app: 'messenger', name: '', link: 'https://m.me/leang' }] })
+  assert.equal(m.isLoadedValue('customer_portal_social_accounts', list(''), loaded), true, 'a shop with the older fields only: the same accounts as a list')
+  assert.equal(m.isLoadedValue('customer_portal_social_accounts', list('Main'), loaded), false)
+  assert.deepEqual([...m.unmarkEdited(new Set(['a', 'b']), 'a')], ['b'])
+  const page = code(read('../src/components/catalog/CatalogPage.tsx'))
+  assert.match(page, /if \(!editorSaving && isLoadedValue\(key, value, loaded\)\) \{\s*openedValuesRef\.current\.delete\(key\)\s*replaceEditedKeys\(unmarkEdited\(editedKeysRef\.current, key\)\)/)
+})
+
+await runTest('another device changed the very setting edited here: the first Save says so, the next one keeps mine', () => {
+  const m = need()
+  const edited = new Set(['customer_portal_faq_items', 'business_name'])
+  const opened = new Map<string, unknown>([['customer_portal_faq_items', '[1]'], ['business_name', 'Leang']])
+  const mine = { customer_portal_faq_items: '[1,"mine"]', business_name: 'Leang Cosmetics' }
+  const loaded = { customer_portal_faq_items: '[1,"theirs"]', business_name: 'Leang' }
+  assert.deepEqual(m.changedElsewhere(edited, opened, loaded, mine), ['customer_portal_faq_items'])
+  assert.deepEqual(m.changedElsewhere(edited, new Map([...opened, ['customer_portal_faq_items', '[1,"theirs"]']]), loaded, mine), [], 'said once')
+  assert.deepEqual(m.changedElsewhere(edited, opened, { ...loaded, customer_portal_faq_items: '[1,"mine"]' }, mine), [], 'the same change on both sides replaces nothing')
+  const save = between(code(read('../src/components/catalog/CatalogPage.tsx')), 'async function savePortalDraft(', '\n  async function ')
+  const guard = save.indexOf('changedElsewhere(editedKeysRef.current, openedValuesRef.current, loaded,')
+  assert.ok(guard > 0 && guard < save.indexOf('setEditorSaving(true)'), 'asked before anything is sent')
 })
 
 await runTest('T-D3: a change typed while the Save was in flight stays an unsaved edit', () => {
@@ -205,7 +206,8 @@ await runTest('AF-A1: edited keys are React state read through a ref; the reload
   const load = between(page, 'async function loadPortal() {', '\n  }\n')
   const editorBranch = load.slice(load.indexOf('\n      return\n    }\n'))
   assert.doesNotMatch(editorBranch, /if \(!editorDirty\)/, 'the rebuild never reads a dirty flag captured by an older render')
-  assert.match(editorBranch, /if \(editedKeysRef\.current\.size === 0\) setEditorDraft\(overlayStaffSettings\(buildDraft\(nextConfig\), staffSettingsRef\.current\)\)/)
+  assert.match(editorBranch, /\n {4}setEditorDraft\(\(current\) => keepEditedValues\(overlayStaffSettings\(buildDraft\(nextConfig\), staffSettingsRef\.current\), current, editedKeysRef\.current\)\)/,
+    'every load reaches the fields that are not edited, also while another one is')
   const setDraft = between(page, 'function setDraft(key: string, value: unknown) {', '\n  }\n')
   assert.match(setDraft, /markDraftEdited\(key\)/, 'every write path marks its key')
 })
@@ -218,10 +220,10 @@ await runTest('AF-10: edited keys are in the editor context value', () => {
   assert.match(page, /const editorDirty = editedKeys\.size > 0/)
 })
 
-await runTest('D7 wiring: the save sends only loaded or edited keys, and the staff read feeds the overlay', () => {
+await runTest('D7 wiring: the save sends only edited keys, and the staff read feeds the overlay', () => {
   const page = code(read('../src/components/catalog/CatalogPage.tsx'))
   const save = between(page, 'async function savePortalDraft(', '\n  async function ')
-  assert.match(save, /\.filter\(\(\[key\]\) => canWriteSettingKey\(key, hasPermission\)\)\s*\.filter\(\(\[key\]\) => isLoadedOrEditedKey\(key, staffSettingsRef\.current, editedKeysRef\.current\)\),/)
+  assert.match(save, /\.filter\(\(\[key\]\) => canWriteSettingKey\(key, hasPermission\)\)\s*\.filter\(\(\[key\]\) => isEditedSetting\(key, editedKeysRef\.current\)\),/)
   const reader = between(page, 'async function loadPrivateAiSettings(', '\n  }\n')
   assert.match(reader, /staffSettingsRef\.current = /)
   assert.match(reader, /overlayStaffSettings\(current, staffSettings, editedKeysRef\.current\)/)

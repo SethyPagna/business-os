@@ -17,7 +17,7 @@ function load(file) {
     if (name === '../lib/auth') return { requireAuth: async (c, next) => { c.set('user', user); return next() } }
     if (name === '../lib/db') return { getDb: () => { dbReads++; return { prepare: () => ({ get: async () => ({}), all: async () => [] }) } } }
     if (name === '../lib/salesAnalytics') return { ...load(path.join(root, 'lib/salesAnalytics.ts')),
-      getSalesTotals: async () => ({ ...data }), getSalesTotalsWithoutLosses: async () => ({ ...data }), getBusinessSummaryPeriodRows: async () => [{ ...data }],
+      getSalesTotals: async () => ({ ...data }), getSalesTotalsWithoutLosses: async () => ({ ...data }), getBusinessSummaryPeriodRows: async () => [{ tx_count: 1, ...data }],
       getSalesTotalsAndPeriodSeries: async () => ({ totals: { ...data }, periodSeries: [] }),
       getProductSalesRanking: async () => [{ ...data }], getSalesGroupedTotals: async () => [{ ...data }],
       getProductSalesReport: async () => ({ rows: [{ ...data }], total_groups: 1, totals: { ...data } }),
@@ -31,6 +31,11 @@ function load(file) {
   }, mod, mod.exports)
   return mod.exports
 }
+// Every loss figure the kernel sends, the groups and the returned goods included: all of them are stock priced at cost.
+const LOSS_KEYS = Object.keys(load(path.join(root, 'lib/removalLosses.ts')).EMPTY_REMOVAL_LOSS).sort()
+assert.ok(LOSS_KEYS.length > 3 && LOSS_KEYS.every((key) => key.startsWith('removal_loss_')))
+for (const key of LOSS_KEYS) data[key] = 2
+const lossKeysOf = (row) => Object.keys(row).filter((key) => key.startsWith('removal_loss_')).sort()
 const reports = load(path.join(root, 'routes/reports.ts'))
 const sales = load(path.join(root, 'routes/sales.ts'))
 const { canViewAcquisitionCosts } = load(path.join(root, 'lib/acquisitionCostAccess.ts'))
@@ -68,6 +73,7 @@ async function main() {
       assert.equal('cost_usd' in row, expectedCost)
       assert.equal('profit_usd' in row, expectedCost)
       assert.equal('revenue_after_losses_usd' in row, expectedCost)
+      assert.deepEqual(lossKeysOf(row), expectedCost ? LOSS_KEYS : [])
       assert.equal('delivery_actual_cost_usd' in row, seesCourier)
       assert.equal('delivery_margin_usd' in row, seesCourier)
     }
@@ -79,7 +85,10 @@ async function main() {
       const row = body.sales?.totals || body.rows?.[0] || body.totals
       assert.ok(row, url)
       assert.equal('cost_usd' in row, expectedCost, url)
-      if (url !== '/reports/grouped?by=product' && url !== '/reports/business-summary/sales') assert.equal('delivery_actual_cost_usd' in row, seesCourier, url)
+      if (url !== '/reports/grouped?by=product' && url !== '/reports/business-summary/sales') {
+        assert.equal('delivery_actual_cost_usd' in row, seesCourier, url)
+        assert.deepEqual(lossKeysOf(row), expectedCost ? LOSS_KEYS : [], url)
+      }
     }
     const courier = await (await app.request('/reports/grouped?by=courier')).json()
     assert.equal('actual_cost_usd' in courier.rows[0], seesCourier)

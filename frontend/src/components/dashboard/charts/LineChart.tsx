@@ -9,6 +9,8 @@ interface LineDefinition {
   key: string
   label?: string
   color?: string
+  /** SVG dash pattern: a sum is drawn dashed over the lines it is made of. */
+  dash?: string
 }
 
 interface LineChartProps {
@@ -160,7 +162,7 @@ export default function LineChart({ data, lines }: LineChartProps) {
           className="pointer-events-none absolute z-20 whitespace-nowrap rounded-xl bg-gray-900 px-3 py-2 text-sm text-white shadow-xl"
           style={{ left: tooltip.x, top: tooltip.y, transform: 'translate(-50%, -110%)' }}
         >
-          <div className="mb-1 font-bold">{String(tooltip.data.period || '')}</div>
+          <div className="mb-1 font-bold">{String(tooltip.data.period_label || tooltip.data.period || '')}</div>
           {safeLines.map((line, index) => (
             <div key={line.key} className="flex items-center gap-1.5">
               <div className="h-2.5 w-2.5 flex-shrink-0 rounded-full" style={{ background: line.color || CHART_COLORS[index] }} />
@@ -207,7 +209,7 @@ export default function LineChart({ data, lines }: LineChartProps) {
                   <polygon points={areaPoints} fill={`url(#line-area-${line.key})`} />
                 </>
               ) : null}
-              <polyline points={pts} fill="none" stroke={color} strokeWidth={isCompact ? 2.8 : 3} strokeLinejoin="round" strokeLinecap="round" />
+              <polyline points={pts} fill="none" stroke={color} strokeDasharray={line.dash} strokeWidth={isCompact ? 2.8 : 3} strokeLinejoin="round" strokeLinecap="round" />
               {chartData.length <= 31 && chartData.map((datum, index) => {
                 const value = Number(datum[line.key]) || 0
                 const isHovered = tooltip?.idx === index

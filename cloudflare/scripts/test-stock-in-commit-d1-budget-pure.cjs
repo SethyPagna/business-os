@@ -200,7 +200,7 @@ const LINE_KINDS = {
   } }),
   setRaising: (n, branchId) => ({ key: `s${n}`, wire: 'adjust', body: {
     productId: 1000 + n, type: 'set', quantity: 5, reason: 'recount', branchId,
-    supplierName: 'Acme', unitCostUsd: 1, paymentStatus: 'paid', client_request_id: id(n, 'set'),
+    receivedDate: '2026-12-01', supplierName: 'Acme', unitCostUsd: 1, paymentStatus: 'paid', client_request_id: id(n, 'set'),
   } }),
   taggedRemove: (n, branchId) => ({ key: `m${n}`, wire: 'adjust', body: {
     productId: 1000 + n, type: 'remove', quantity: 1, reason: 'broken', branchId, conditionTag: 'damaged',

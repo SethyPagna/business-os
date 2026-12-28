@@ -314,6 +314,9 @@ const ENTITY_FIELD_LABEL_KEYS: Record<string, [string, string]> = {
   // The review of a customer's photo (cloudflare/src/routes/portal.ts).
   reward_points: ['points_reward', 'Reward points'],
   review_note: ['note', 'Note'],
+  // What a removal was: Count, Broken or Lost (cloudflare/src/lib/lossSorting.ts).
+  removal_kind: ['stock_reason_counts_as', 'Counts as'],
+  marks: ['stock_reason_counts_as', 'Counts as'],
 }
 
 /**
@@ -403,6 +406,26 @@ export function entityFieldLabel(field: string, label: LabelFn): string {
   return entry ? label(entry[0], entry[1]) : formatAuditFieldLabel(field)
 }
 
+/** Columns that store a word of a fixed list, with the pack's word for it. */
+const ENTITY_VALUE_LABEL_KEYS: Record<string, Record<string, [string, string]>> = {
+  removal_kind: { count: ['stock_reason_no_loss', 'No loss'], broken: ['stock_kind_broken', 'Broken'], lost: ['stock_kind_lost', 'Lost'] },
+}
+
+/** What a saved reason counted as and counts as now, in the line the server writes: "Water damage: not set -> broken; Expired: broken -> removed" (markHistory in cloudflare/src/lib/stockReason.ts). */
+const REASON_MARK_LABEL_KEYS: Record<string, [string, string]> = {
+  none: ['stock_reason_no_loss', 'No loss'], broken: ['stock_kind_broken', 'Broken'], lost: ['stock_kind_lost', 'Lost'],
+  'not set': ['stock_reason_not_set', 'Not set'], new: ['stock_reason_not_set', 'Not set'], removed: ['deleted', 'Deleted'],
+}
+
+/** A stored value as the reader's language writes it; everything that is not such a word stays exactly as recorded. */
+export function entityFieldValue(field: string, value: string, label: LabelFn): string {
+  if (field === 'marks') {
+    return value.replace(/: (none|broken|lost|not set|new) -> (none|broken|lost|not set|removed)(?=; |$)/g, (_, was: string, is: string) => `: ${label(...REASON_MARK_LABEL_KEYS[was])} → ${label(...REASON_MARK_LABEL_KEYS[is])}`)
+  }
+  const word = ENTITY_VALUE_LABEL_KEYS[field.split('.').pop() || '']?.[value]
+  return word ? label(word[0], word[1]) : value
+}
+
 function renderEntityValue(value: RecordValue, ctx: RecordRenderContext, field = ''): string {
   if (value.state === 'unknown') return ctx.label('historical_details_unavailable', 'Historical details unavailable')
   if (value.state === 'known_none') return ctx.label('none', 'None')
@@ -417,5 +440,5 @@ function renderEntityValue(value: RecordValue, ctx: RecordRenderContext, field =
   if ((column.endsWith('_usd') || column.endsWith('_khr')) && raw !== '' && Number.isFinite(Number(raw))) {
     return column.endsWith('_khr') ? ctx.fmtKHR(Number(raw)) : ctx.fmtUSD(Number(raw))
   }
-  return String(raw)
+  return entityFieldValue(field, String(raw), ctx.label)
 }

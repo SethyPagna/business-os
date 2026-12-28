@@ -71,6 +71,32 @@ export const AUDIT_ACTION_LABELS: Record<string, [string, string]> = {
   // A return or a cancelled sale brought a removed product back; taking its units away again removed it again.
   product_removal_undo: ['audit_product_back', 'Product back on the list'],
   product_removal_redo: ['audit_product_removed_again', 'Product removed again'],
+  // The rest of what the server writes on a product (tests/stockRecordWords.test.ts reads the server for the list).
+  fold: ['audit_fold', 'Merged into this product'],
+  conflict_mark: ['audit_conflict_mark', 'Marked for review'],
+  conflict_unmark: ['audit_conflict_unmark', 'Review mark removed'],
+  fill_details: ['audit_fill_details', 'Details filled in'],
+  merge_brand_spellings: ['audit_merge_brand_spellings', 'Brand spelling merged'],
+  undo: ['undo', 'Undo'],
+  stock_revert: ['audit_stock_revert', 'Stock change undone'],
+  stock_movement_reason_edit: ['audit_reason_edit', 'Reason changed'],
+  stock_tagged_dispose: ['audit_tagged_dispose', 'Tagged stock discarded'],
+  stock_tagged_restore: ['audit_tagged_restore', 'Tagged stock restored'],
+  supplier_backfill: ['audit_supplier_backfill', 'Supplier added'],
+  wire_images: ['audit_wire_images', 'Pictures added'],
+  unwire_images: ['audit_unwire_images', 'Pictures removed'],
+  merge_duplicate: ['audit_merge_duplicate', 'Duplicate merged'],
+  zero_quantity_delete: ['audit_zero_delete', 'Empty product removed'],
+  lookup_replace: ['audit_lookup_replace', 'Name replaced'],
+  cost_override: ['audit_cost_override', 'Cost changed by hand'],
+  stock_revert_repair_before: ['audit_stock_repair_before', 'Before stock repair'],
+  stock_revert_repair: ['audit_stock_repair', 'Stock repaired'],
+  branch_cutover_approved_fold: ['audit_branch_fold', 'Merged in the branch change'],
+  branch_cutover_inactive_fold: ['audit_branch_fold', 'Merged in the branch change'],
+  // An administrator said what an old removal counts as (cloudflare/src/lib/lossSorting.ts), took it back, or gave it again.
+  loss_sort: ['audit_old_losses_sorted', 'Old losses sorted'],
+  loss_sort_undo: ['undo', 'Undo'],
+  loss_sort_redo: ['redo', 'Redo'],
 }
 
 /**

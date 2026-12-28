@@ -32,8 +32,9 @@ export function listOwnsEscape(): boolean {
  * every dialog that needed it.
  *
  * A `question` takes Escape on the way down and stops it there, so the window
- * under it never answers first. Without `trap` it does nothing else: no focus
- * moves, so Cancel or Confirm keeps the focus its dialog gave it.
+ * under it never answers first. It holds Tab too. Without `trap` it moves no
+ * focus on open, so Cancel or Confirm keeps the focus its dialog gave it, and
+ * on close it gives the focus back only to what had it when it was asked.
  */
 export function useDialogKeyboard(
   panelRef: RefObject<HTMLElement | null>,
@@ -41,10 +42,12 @@ export function useDialogKeyboard(
 ): void {
   const latest = useRef({ promptOpen, onEscape, onPromptEscape })
   latest.current = { promptOpen, onEscape, onPromptEscape }
+  // React's autoFocus moves the focus before the effect below runs, so what asked a question is read in its first render.
+  const askedFrom = useRef(question && typeof document !== 'undefined' ? document.activeElement as HTMLElement | null : null)
 
   useLayoutEffect(() => {
     if (!enabled) return undefined
-    const entry: DialogEntry = { panel: panelRef.current, previousFocus: document.activeElement as HTMLElement | null, parent: openDialogs[openDialogs.length - 1] ?? null }
+    const entry: DialogEntry = { panel: panelRef.current, previousFocus: question ? askedFrom.current : document.activeElement as HTMLElement | null, parent: openDialogs[openDialogs.length - 1] ?? null }
     openDialogs.push(entry)
     if (trap && !(question && panelRef.current?.contains(document.activeElement))) preferredFocus(panelRef.current)?.focus()
     const onKeyDown = (event: KeyboardEvent) => {
@@ -54,8 +57,8 @@ export function useDialogKeyboard(
       // the form underneath it and lose the work the confirm was about to save.
       if (panelRef.current?.closest('[inert]')) return
       if (!['Escape', 'Tab', 'PageUp', 'PageDown'].includes(event.key)) return
-      if (question && event.defaultPrevented) return
-      if (!trap && event.key !== 'Escape') return
+      if (question && event.defaultPrevented && event.key !== 'Tab') return
+      if (!trap && event.key !== 'Escape' && event.key !== 'Tab') return
       const { promptOpen: promptShowing, onEscape: close, onPromptEscape: dismissPrompt } = latest.current
       const hints = Array.from(panelRef.current?.querySelectorAll<HTMLElement>('[aria-expanded="true"][aria-controls]') || []).flatMap(trigger => {
         const popup = document.getElementById(trigger.getAttribute('aria-controls') || '')
@@ -89,7 +92,7 @@ export function useDialogKeyboard(
       if (!focusable.length) { event.preventDefault(); panelRef.current?.focus(); return }
       const first = focusable[0]
       const last = focusable[focusable.length - 1]
-      if (document.activeElement === panelRef.current) { event.preventDefault(); (event.shiftKey ? last : first).focus() }
+      if (document.activeElement === panelRef.current || (question && !panelRef.current?.contains(document.activeElement))) { event.preventDefault(); (event.shiftKey ? last : first).focus() }
       else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
     }
@@ -100,10 +103,11 @@ export function useDialogKeyboard(
       const at = openDialogs.indexOf(entry)
       if (at >= 0) openDialogs.splice(at, 1)
       const active = document.activeElement
-      if (!trap || !wasTopmost || (active && active !== document.body && active.isConnected && !entry.panel?.contains(active))) return
+      if (!wasTopmost || (active && active !== document.body && active.isConnected && !entry.panel?.contains(active))) return
       let origin: DialogEntry | null = entry
       while (origin) {
         if (origin.previousFocus !== document.body && origin.previousFocus !== document.documentElement && available(origin.previousFocus)) { origin.previousFocus.focus(); return }
+        if (!trap) return
         const parent = origin.parent?.panel
         if (parent?.isConnected) {
           if (!available(parent)) return

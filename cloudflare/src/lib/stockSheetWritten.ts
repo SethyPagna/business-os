@@ -11,7 +11,7 @@ const WRITTEN = 'stock_sheet_written'
 /** The guards of the rows a stock sheet lowers (importEngine.ts planStockSheetLowering). */
 export const STOCK_SHEET_LOWER_ACTION = 'stock_sheet_lower'
 
-const sha256Hex = async (text: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+export const sha256Hex = async (text: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map((byte) => byte.toString(16).padStart(2, '0')).join('')
 /** Rows sort as text, so a window of rows is one range of the key. */
 const rowKey = (rowNumber: number) => String(rowNumber).padStart(9, '0')
 

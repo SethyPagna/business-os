@@ -19,7 +19,7 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const read = (rel: string) => readFileSync(path.join(here, '..', rel), 'utf8').replace(/\r\n/g, '\n')
 /** Every code the till's own texts name, and of those the ones that free the order: what the toast already says needs no red bar. */
 const textCodes = [...new Set([...read('src/api/saleSubmitErrors.ts').matchAll(/'([a-z]+(?:_[a-z]+)+)'/g)].map((match) => match[1]))]
-const RESTATED_AT_THE_TILL = textCodes.filter((code) => saleSubmitRefusalText({ code }, (key) => key) !== null && saleRefusalReleaseKind({ code, status: 409 }) === 'definitive')
+const RESTATED_AT_THE_TILL = textCodes.filter((code) => saleSubmitRefusalText({ code }, (key) => key) !== null && ['definitive', 'customer'].includes(saleRefusalReleaseKind({ code, status: 409 })))
 let failed = 0
 function runTest(name: string, fn: () => void) {
   try { fn(); console.log(`PASS ${name}`) } catch (error) { failed += 1; console.error(`FAIL ${name}`); console.error(error) }

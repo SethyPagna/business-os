@@ -941,8 +941,8 @@ function manualChunks(id: string): string | undefined {
       // add a catalog <-> catalog-legal cycle.
       || normalized.includes('/src/components/catalog/legal/aiProviderDisclosure.ts')
       // BrandIcons.tsx lives under components/shared/ but is only ever imported by
-      // catalog surfaces (CatalogEditorSurface -> catalog-editor, PortalSocialRow
-      // -> catalog-public-core). Left to the generic
+      // PortalSocialRow (catalog-public-core), whose one icon map the footer, the
+      // Contact menu, About and the Website Editor all use. Left to the generic
       // '/src/components/shared/' catch-all further down, it lands in 'app-shared' --
       // and since PublicCatalogPage (catalog-public) statically imports it, that
       // creates a catalog-public -> app-shared back-edge with no corresponding
@@ -1074,12 +1074,22 @@ function manualChunks(id: string): string | undefined {
     // product-detail (which would load up front for them) and out of app-shared (the storefront closure).
     if (normalized.includes('/src/components/inventory/StockQty.tsx')) return 'stock-qty'
     // Kind and Note, asked by the stock window and by the short confirms of several staff pages: out of app-shared for the same reason.
-    if (normalized.endsWith('/src/components/inventory/StockKindNote.tsx') || normalized.endsWith('/src/utils/stockKindNote.ts')) return 'stock-kind-note'
+    if (normalized.endsWith('/src/components/inventory/StockKindNote.tsx') || normalized.endsWith('/src/components/inventory/useStockKindNoteDialog.tsx')
+      || normalized.endsWith('/src/utils/stockKindNote.ts')) return 'stock-kind-note'
     if (
       normalized.includes('/src/components/products/surfaces/ProductDetailModal.tsx')
       || normalized.includes('/src/components/inventory/ProductDetailModal.tsx')
     ) {
       return 'product-detail'
+    }
+    // The branch choice and the pure helpers of the product windows: admin only, so never in app-shared (the storefront closure).
+    if (
+      normalized.endsWith('/src/components/shared/BranchPick.tsx')
+      || normalized.endsWith('/src/utils/productBranchChoice.ts')
+      || normalized.endsWith('/src/utils/stockRecords.ts')
+      || normalized.endsWith('/src/utils/receivedDatesView.ts')
+    ) {
+      return 'product-windows'
     }
     if (normalized.includes('/src/components/shared/NotificationCenter.tsx')) return 'notification-center'
     // Only the bell imports the announcer (which items pop up, and the memory of what did). Under the catch-all it rode app-shared, which the storefront loads.

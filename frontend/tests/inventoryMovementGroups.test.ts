@@ -206,7 +206,7 @@ await runTest('the individual movement row reason renders through the shared Tru
   const cellIndex = surface.indexOf('max-w-[14rem] text-gray-500 dark:text-gray-400')
   assert.ok(cellIndex >= 0, 'the reason cell for the individual movement row must still exist')
   const cellBody = surface.slice(cellIndex, cellIndex + 300)
-  assert.match(cellBody, /<TruncatedText\s+text=\{historyField\(movement\.reason\)\}/, 'the reason cell must render through TruncatedText, not a bare truncate span')
+  assert.match(cellBody, /<TruncatedText\s+text=\{movementReasonWords\(historyField\(movement\.reason\), t\)\}/,'the reason cell must render through TruncatedText, not a bare truncate span')
   assert.doesNotMatch(cellBody, /className="block max-w-full truncate"/, 'a bare truncate + title span is a dead end on touch -- click/long-press must reveal the full reason too')
 })
 

@@ -168,12 +168,12 @@ async function main() {
     const f = fresh()
     const { movementId, batchId } = await receive(f, 'blocker-dec-001', 10)
     sell(f, batchId, 4, '20261004-091200')
-    const body = { client_request_id: 'blocker-dec-edit-1', quantity: 6, expected_quantity: 10, expected_batch_id: batchId, expected_batch_revision: lineRevision(f, movementId) }
+    const body = { client_request_id: 'blocker-dec-edit-1', reason: 'Four fewer in the box', quantity: 6, expected_quantity: 10, expected_batch_id: batchId, expected_batch_revision: lineRevision(f, movementId) }
     const res = await edit(f, movementId, body)
     assert.equal(res.status, 200, JSON.stringify(res.json))
     // 10 received, 4 sold, corrected to 6: 2 left, all on the same lot.
     assert.deepEqual(ledgers(f, batchId), { branch: 2, product: 2, lotsAtBranch: 2, lotEverywhere: 2, received: 6, receivedCost: 12, lots: 1 })
-    assert.deepEqual(loss(f), { removal_loss_usd: 0, removal_loss_qty: 0, removal_loss_unvalued_rows: 0 }, 'a receipt correction is never a loss')
+    assert.deepEqual(loss(f), losses.EMPTY_REMOVAL_LOSS, 'a receipt correction is never a loss')
     // Conservation on the lot: received - standing outflows = what the lot holds.
     assert.equal(ledgers(f, batchId).received - 4, ledgers(f, batchId).lotEverywhere)
     const again = await edit(f, movementId, body)
@@ -197,7 +197,7 @@ async function main() {
     sell(f, batchId, 2, '20261003-080000')
     const latest = sell(f, batchId, 4, '20261004-091200')
     const before = snapshot(f)
-    const refused = await edit(f, movementId, { quantity: 3, expected_quantity: 10, expected_batch_id: batchId })
+    const refused = await edit(f, movementId, { reason: 'Counted again', quantity: 3, expected_quantity: 10, expected_batch_id: batchId })
     assert.equal(refused.status, 409, JSON.stringify(refused.json))
     assert.equal(refused.json.code, 'below_consumed'); assert.equal(refused.json.minimum, 6)
     assert.equal(refused.json.reason, 'consumed')
@@ -224,7 +224,7 @@ async function main() {
     f.sql.prepare('UPDATE products SET stock_quantity=stock_quantity+3 WHERE id=1').run()
     })
     const out = transfer(f, batchId, 7)
-    const refused = await edit(f, movementId, { quantity: 1, expected_quantity: 10, expected_batch_id: batchId })
+    const refused = await edit(f, movementId, { reason: 'Counted again', quantity: 1, expected_quantity: 10, expected_batch_id: batchId })
     assert.equal(refused.status, 409); assert.equal(refused.json.code, 'below_consumed'); assert.equal(refused.json.minimum, 7)
     assert.equal(refused.json.blocker.kind, 'transfer')
     assert.equal(refused.json.blocker.movement_id, out)
@@ -319,7 +319,7 @@ async function main() {
   await check('Undo of a lowering Set after a sale: the delta comes back, the sale stays (10 -> 6, sell 2, undo -> 8)', async () => {
     const f = fresh()
     const { batchId } = await receive(f, 'blocker-set-0003', 10)
-    const set = await send(f, 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId, quantity: 6, reason: 'Physical count', client_request_id: 'blocker-set-req-3' })
+    const set = await send(f, 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId, quantity: 6, reason: 'Physical count', stock_reason: 'Missing', client_request_id: 'blocker-set-req-3' })
     assert.equal(set.status, 200, JSON.stringify(set.json))
     sell(f, batchId, 2, '20261004-151000')
     const undone = await send(f, 'POST', `/api/action-history/${set.json.action_history_id}/undo`, { expected_generation: 0, require_applied: true })
@@ -331,7 +331,7 @@ async function main() {
   await check('a refusal with no foreign movement names nothing -- never the action\'s own Revert row', async () => {
     const f = fresh()
     const { batchId } = await receive(f, 'blocker-set-0002', 10)
-    const set = await send(f, 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId, quantity: 6, reason: 'Physical count', client_request_id: 'blocker-set-req-2' })
+    const set = await send(f, 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId, quantity: 6, reason: 'Physical count', stock_reason: 'Missing', client_request_id: 'blocker-set-req-2' })
     assert.equal(set.status, 200, JSON.stringify(set.json))
     const undone = await send(f, 'POST', `/api/action-history/${set.json.action_history_id}/undo`, { expected_generation: 0, require_applied: true })
     assert.equal(undone.status, 200, JSON.stringify(undone.json))

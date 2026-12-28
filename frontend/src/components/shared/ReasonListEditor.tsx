@@ -41,10 +41,16 @@ export type ReasonListEditorProps<T extends ReasonListItem> = {
   /** Hides the rename control on rows that cannot be renamed (a built-in expense type). Every row by default. */
   canRename?: (item: T) => boolean
   onDelete?: (item: T) => void | Promise<void>
+  /** Hides the delete control on rows this person may not delete. Every row by default. */
+  canDelete?: (item: T) => boolean
   /** The confirm shown before onDelete; defaults to a Delete review of the label. */
   deleteConfirm?: (item: T) => ConfirmRequest
   /** Extra per-row control placed before the icons (the expense type select). */
   renderExtra?: (item: T) => ReactNode
+  /** One small heading over that control, as wide as the control itself. */
+  extraHeading?: ReactNode
+  /** What the row shows for its label, when that is not the stored word itself. */
+  labelText?: (item: T) => string
   emptyText?: ReactNode
   /** Reports typed-but-unsaved text (the add row or an open rename) to the host's close guard. */
   onDirtyChange?: (dirty: boolean) => void
@@ -92,7 +98,7 @@ export function useAskConfirm(tr: Translate) {
 }
 export default function ReasonListEditor<T extends ReasonListItem>({
   items, tr, loading = false, busy = false, draft = '', onDraftChange, onAdd, addPlaceholder,
-  onRename, canRename, onDelete, deleteConfirm, renderExtra, emptyText, onDirtyChange,
+  onRename, canRename, onDelete, canDelete, deleteConfirm, renderExtra, extraHeading, labelText = (item) => item.label, emptyText, onDirtyChange,
 }: ReasonListEditorProps<T>) {
   const { askToConfirm, confirmDialog } = useAskConfirm(tr)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -155,6 +161,14 @@ export default function ReasonListEditor<T extends ReasonListItem>({
         </div>
       ) : null}
       <div className="max-h-[min(22rem,calc(55*var(--app-vh)))] space-y-1 overflow-y-auto">
+        {extraHeading && !loading && items.length ? (
+          // The rows' own spacing, with empty places for their icons, so the words stand over the control.
+          <div className="flex justify-end gap-1 pr-[5px]">
+            {extraHeading}
+            {onRename ? <span className="w-8 shrink-0" /> : null}
+            {onDelete ? <span className="w-8 shrink-0" /> : null}
+          </div>
+        ) : null}
         {loading ? (
           <div className="py-6 text-center text-sm text-slate-400">{tr('loading', 'Loading…')}</div>
         ) : items.length ? items.map((item) => (
@@ -183,7 +197,7 @@ export default function ReasonListEditor<T extends ReasonListItem>({
             ) : (
               <>
                 <div className="min-w-0 flex-1">
-                  <div className="detail-scroll-text text-sm leading-relaxed text-slate-700 dark:text-slate-200">{item.label}</div>
+                  <div data-reason-label="" className="whitespace-normal text-sm leading-relaxed text-slate-700 [overflow-wrap:anywhere] dark:text-slate-200">{labelText(item)}</div>
                   {item.meta ? <div className="detail-scroll-text text-[11px] leading-relaxed text-slate-400">{item.meta}</div> : null}
                 </div>
                 {renderExtra?.(item)}
@@ -191,12 +205,12 @@ export default function ReasonListEditor<T extends ReasonListItem>({
                   <button type="button" className={`${iconButton} text-blue-600 hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-blue-950`} onClick={() => startRename(item)} disabled={busy || editingId !== null} aria-label={`${renameLabel} ${item.label}`} title={renameLabel}>
                     <Pencil className="h-3.5 w-3.5" />
                   </button>
-                ) : null}
-                {onDelete ? (
+                ) : onRename && extraHeading ? <span className="w-8 shrink-0" /> : null}
+                {onDelete && (canDelete ? canDelete(item) : true) ? (
                   <button type="button" className={`${iconButton} text-red-500 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950`} onClick={() => void remove(item)} disabled={busy || editingId !== null} aria-label={`${deleteLabel} ${item.label}`} title={deleteLabel}>
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
-                ) : null}
+                ) : onDelete && extraHeading ? <span className="w-8 shrink-0" /> : null}
               </>
             )}
           </div>

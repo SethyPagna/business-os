@@ -387,6 +387,11 @@ const baseFormulaNumber = (json) => {
   assert.ok(json.startsWith('{"v":1,"formula":2,'), 'the base stores formula 2')
   return json.replace('"formula":2,', '"formula":3,')
 }
+// 6.0.4789: the figures also say how many removed UNITS have no known cost, beside the number of rows. Every removal here has a cost, so the base's side gets a 0; nothing else is mapped.
+const withUnvaluedUnits = (value) => (value ? JSON.parse(JSON.stringify(value).replace(/"removal_loss_unvalued_rows":(\d+)/g, (rows, count) => {
+  assert.equal(count, '0', 'every removal of these days has a cost')
+  return `"removal_loss_unvalued_qty":0,${rows}`
+})) : value)
 // 6.0.2993 (owner A70) renamed the cash-used row's label, words only. The base commit still prints the old pair, so the BASE side's text maps exactly that
 // one en/km pair to the new one before it is compared; the lane's own text is never mapped (it is pinned to the new pair by its own check below).
 const OLD_CASH_USED_LABEL = 'Additional change used/ប្រាក់អាប់បន្ថែមដែលបានប្រើ'
@@ -419,6 +424,8 @@ async function main() {
     const oldRun = await runClose(base, { ...options, requestId })
     oldRun.telegram = oldRun.telegram.map(baseLabelRenamed).map(baseMoneyRielFirst)
     oldRun.figures = baseFormulaNumber(oldRun.figures)
+    if (oldRun.figures) oldRun.figures = JSON.stringify(withUnvaluedUnits(JSON.parse(oldRun.figures)))
+    oldRun.close.body = withUnvaluedUnits(oldRun.close.body)
     const newRun = await runClose(head, { ...options, requestId, refuse: 50 })
     runs.push({ scenario, oldRun, newRun })
   }
@@ -611,7 +618,7 @@ async function main() {
     if (process.env.TRACE_HISTORY) console.log(newHistory.log.map((entry, index) => `${index} [${entry.kind}] ${entry.sql.replace(/\s+/g, ' ').slice(0, 150)}`).join('\n'))
     assert.equal(oldHistory.answer.status, 200, JSON.stringify(oldHistory.answer.body))
     assert.equal(newHistory.answer.status, 200)
-    assert.equal(normalizeBody(newHistory.answer.body), normalizeBody(oldHistory.answer.body), 'the history body')
+    assert.equal(normalizeBody(newHistory.answer.body), normalizeBody(withUnvaluedUnits(oldHistory.answer.body)), 'the history body')
     assert.ok(newHistory.answer.body.shift.reconciliation && newHistory.answer.body.amendments.length >= 2, 'CONTROL: a real record with figures and its amendments')
     assert.ok(newHistory.calls <= CEILING, `the history made ${newHistory.calls} calls`)
   })

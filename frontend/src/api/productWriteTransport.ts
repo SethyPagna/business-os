@@ -591,6 +591,9 @@ export type ProductResolveChoices = Partial<Record<
   ProductResolveChoice
 >>
 
+/** What a person says about the stock a merge removes: Reason and Note (utils/stockKindNote.ts stockKindNoteWire). */
+export type MergeRemovalWords = { reason?: string; stock_reason?: string }
+
 export function mergePossiblySameProducts(
   keepId: number | string,
   mergeId: number | string,
@@ -600,9 +603,11 @@ export function mergePossiblySameProducts(
     choices?: ProductResolveChoices
   },
   costReview?: { version: 1; reviewed_digest: string },
+  removal?: MergeRemovalWords,
 ): Promise<unknown> {
   const body: Record<string, unknown> = stock ? { keepId, mergeId, stock } : { keepId, mergeId }
   if (costReview) body.cost_review = costReview
+  if (removal) Object.assign(body, removal)
   if (keep) {
     body.keep = true
     if (keep.resolve) body.resolve = keep.resolve

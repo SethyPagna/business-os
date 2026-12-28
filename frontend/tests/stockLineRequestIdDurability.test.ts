@@ -66,7 +66,7 @@ runTest('the id reaches the Worker on both stock wires', () => {
   // /api/inventory/adjust, a plain add to /api/batches; every body carries the id.
   const base = {
     key: 'k', requestId: 'stockline_abc12345', product: { id: 7, name: 'Soap' }, productName: 'Soap', quantity: 2, freeQuantity: 0,
-    unitCost: '1', sellingPrice: '', freeGoods: false, expiryDate: '', batchChoice: 4, batchLabel: '', reason: '',
+    unitCost: '1', sellingPrice: '', freeGoods: false, expiryDate: '', batchChoice: 4, batchLabel: '', savedReason: '', reason: '',
     conditionTag: '', createdProduct: false, status: 'queued', detail: '',
   }
   const ctx = {
@@ -326,8 +326,8 @@ runTest('the guard codes are translated, not shown in the server English', () =>
 
 runTest('every stock surface routes its failure text through the shared helper', () => {
   assert.match(fastStockIn, /const failureText = \(error: unknown, fallback: string\): string => \{[^]*?stockFailureText\(error, tr, fallback\)/, 'one helper wraps the shared one')
-  assert.match(fastStockIn, /detail: failureText\(error, tr\('error', 'Error'\)\),\s*needsRemoval: stockLineNeedsRemoval\(error\)/, 'sequential commit marks the signpost')
-  assert.match(fastStockIn, /detail: failureText\(result, tr\('error', 'Error'\)\),\s*status: 'error',\s*needsRemoval: stockLineNeedsRemoval\(result\)/, 'batched commit marks the signpost')
+  assert.match(fastStockIn, /const detail = failureText\(failure, tr\('error', 'Error'\)\), ask = stockRuleAsk\(failure\)\r?\n\s*if \(!ask\) return applyLineOutcome\(lines, key, \{ status: 'error', detail, needsRemoval: stockLineNeedsRemoval\(failure\) \}\)/, 'a failed line marks the signpost')
+  for (const failure of ['error', 'result']) assert.ok(fastStockIn.includes(`lines = refusedLine(lines, line.key, ${failure})`), `${failure === 'error' ? 'sequential' : 'batched'} commit goes through it`)
   // A line that can only be removed must not offer Edit -- editing keeps the id and earns another 409.
   assert.match(sessionItems, /const editable = !busy && line\.status !== 'saved' && !line\.needsRemoval/)
   assert.match(fastStockIn, /if \(saving \|\| line\.status === 'saved' \|\| line\.needsRemoval\) return/)

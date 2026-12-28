@@ -30,7 +30,7 @@ import type { RedirectTarget } from './branchRedirectWrite'
 import { branchEditHistory, branchUpdateStatements, assertBranchExpectedState, BranchEditConflictError, isBranchEditGuardError, BranchApprovalReceiptError } from './branchWrites'
 import { assertCanonicalBranchSetMutationAllowed, type BranchIdentitySnapshot } from './canonicalBranchIdentity'
 import { assertUpdatedAtMatch, getExpectedUpdatedAt } from './conflictControl'
-import { getActionTier, hasPermission } from './permissions'
+import { getActionTier, hasPermission, isAdminControlUser } from './permissions'
 import { omitUnchangedProductImageFields, productImageFieldsChanged, productImageFieldsChangedResolved, resolveProductImageFields, productPicturesSinceSeen } from './productImagePermission'
 import { parseProductRemovePendingPointer, parseProductRemovePlan, productRemoveApprovalStatements, productRemovePlanDigest,
   ProductRemoveError, type ProductRemoveOperationRow } from './productDelete'
@@ -38,6 +38,7 @@ import { findSameIdentityProduct, resolveProductIdentityEdit } from './productId
 import { productDiscountWindowNeedsStored, productDiscountWindowRefusal } from './productDiscountGate'
 import type { SessionUser } from './auth'
 import { pendingActionApprovalStatements, type PendingActionRow } from './pendingActions'
+import { REASON_ADMIN_ONLY, keepsMarkedReasons, markHistory, readReasons, reasonsToSave } from './stockReason'
 import type { Env } from '../index'
 
 export class NoReviewApplierError extends Error {
@@ -680,14 +681,17 @@ registerApplier('products', 'delete', 'product', async (env, row, reviewer, wait
 // see that route's own comment for why adjust/transfer/move-row are
 // deliberately NOT wired yet (live-state dependencies at apply time
 // that this simple settings-row overwrite doesn't have).
-registerApplier('inventory', 'update', 'inventory_reason', async (env, row, reviewer, waitUntil) => {
+registerApplier('inventory', 'update', 'inventory_reason', async (env, row, reviewer, waitUntil, reviewerUser) => {
   const payload = JSON.parse(row.payload_json || '{}') as { items?: unknown }
-  const items = Array.isArray(payload.items) ? payload.items : []
+  // The person who asked is no administrator: the marks in force stay (lib/stockReason.ts), and a list without a marked reason is approved by an administrator only.
+  const saved = await readReasons(getDb(env))
+  const items = reasonsToSave(payload.items, saved, false)
+  if (!(reviewerUser && isAdminControlUser(reviewerUser)) && !keepsMarkedReasons(saved, items)) throw new ReviewCodedRefusal(REASON_ADMIN_ONLY.code, 403, REASON_ADMIN_ONLY.error)
   await getDb(env).prepare(`
     INSERT INTO settings (key, value, updated_at) VALUES ('inventory_saved_reasons', @value, CURRENT_TIMESTAMP)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
   `).run({ value: JSON.stringify(items) })
-  await audit(env, reviewer.id, reviewer.name, 'update', 'inventory_reason', null, { count: items.length })
+  await audit(env, reviewer.id, reviewer.name, 'update', 'inventory_reason', null, { count: items.length, ...markHistory(saved, items) })
   await notify(env, waitUntil, 'inventory', { action: 'reasons_update' })
 })
 

@@ -205,8 +205,9 @@ async function removalRevertRemovesTheLoss() {
   try {
     const { receipt, removal } = seedPurchases(f)
     const db = getDb(f.env)
-    const loss = { removal_loss_usd: 9, removal_loss_qty: 3, removal_loss_unvalued_rows: 0 }
-    const none = { removal_loss_usd: 0, removal_loss_qty: 0, removal_loss_unvalued_rows: 0 }
+    const none = losses.EMPTY_REMOVAL_LOSS
+    // The seeded removal has no Operation, like every record from before it: a loss, not sorted.
+    const loss = { ...none, removal_loss_usd: 9, removal_loss_qty: 3, removal_loss_unsorted_usd: 9, removal_loss_unsorted_qty: 3 }
     assert.deepEqual(lossOn(f, '2026-09-20'), loss)
     // A receipt's Revert takes stock out, but nothing was lost.
     assert.equal((await applyMovementRevert(db, movement(f, receipt), actor)).ok, true)

@@ -170,6 +170,7 @@ const inventoryRequire = (id) => {
   if (id === '../lib/movementCostSnapshot') return movementCostSnapshot
   if (id === '../lib/batchCode') return { ...batchCode, normalizeTypedDate: noop }
   if (id === '../lib/stockReason') return stockReason
+  if (id === '../lib/stockKindRule') return require('./harness/stock-kind-rule.cjs')
   if (id === '../lib/stockReceiptGate') return { appendReceiptNotes: noop, FREE_GOODS_REASON_NOTE: '', stockReceiptGateCode: noop, stockReceiptGateMessage: noop }
   // UI-STOCK 5.3: only a receipt with free units reaches these.
   if (id === '../lib/stockSessionMath') return { effectiveUnitCost: noop }
