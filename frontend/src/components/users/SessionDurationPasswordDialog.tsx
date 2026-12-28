@@ -1,5 +1,6 @@
 import ConfirmDialog from '../shared/ConfirmDialog.tsx'
 import Sentences from '../shared/Sentences.tsx'
+import { RequiredMark } from '../shared/fieldMarks.tsx'
 
 type Translate = (key: string, fallback: string) => string
 
@@ -44,6 +45,9 @@ export default function SessionDurationPasswordDialog({
       t={t}
     >
       <div className="space-y-1">
+        <label htmlFor="session-duration-current-password" className="block text-xs text-gray-500 dark:text-gray-400">
+          {passwordLabel}<RequiredMark />
+        </label>
         <input
           id="session-duration-current-password"
           name="session_duration_current_password"
@@ -51,8 +55,7 @@ export default function SessionDurationPasswordDialog({
           autoComplete="current-password"
           autoFocus
           className="input h-9 w-full text-sm"
-          placeholder={passwordLabel}
-          aria-label={passwordLabel}
+          aria-required="true"
           aria-invalid={error ? true : undefined}
           value={password}
           disabled={working}

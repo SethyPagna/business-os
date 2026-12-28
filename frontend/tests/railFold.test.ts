@@ -295,7 +295,7 @@ assert.deepEqual(fitRailItems(widths, 4, 240, [1, 4], 40), [false, true, false, 
   assert.match(src('utils-settings/Backup.tsx'), /<SectionSwitcher[\s\S]{0,120}name=\{copy\('backup'/)
   assert.match(src('inventory/Inventory.tsx'), /<SectionSwitcher[\s\S]{0,120}name=\{t\('inventory'\)/)
   assert.match(src('files/FilesPage.tsx'), /<RailMore [^>]*rowLabel=\{tr\('library', 'Library'\)\}/)
-  assert.match(src('server/ServerPage.tsx'), /<RailMore [^>]*rowLabel=\{copy\('server'/)
+  assert.match(src('server/ServerPage.tsx'), /<RailMore [^>]*rowLabel=\{t\('server'\)/)
   for (const pack of ['en', 'km']) {
     const words = JSON.parse(fs.readFileSync(new URL(`../src/lang/${pack}.json`, import.meta.url), 'utf8'))
     for (const key of ['settings', 'backup', 'inventory', 'library', 'server']) assert.ok(words[key], `${pack} ${key}`)

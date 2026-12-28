@@ -1,7 +1,8 @@
 import { Hono } from 'hono'
 import { getDb } from '../lib/db'
-import { requireAuth, revokeSessionsForDevice, revokeUserSessions, type SessionUser } from '../lib/auth'
-import { audit } from '../lib/audit'
+import { closeLiveConnections, requireAuth, revokeSessionsForDevice, revokeUserSessions, type SessionUser } from '../lib/auth'
+import { audit, changedFields } from '../lib/audit'
+import { parseSessionIdleDays, readSessionIdleDays, SESSION_IDLE_CHOICES, SESSION_IDLE_SETTING_KEY, sessionEndsAt, sessionIdleCutoff } from '../lib/sessionIdle'
 import { isAdminControlUser } from '../lib/permissions'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { buildInClause, chunkForBinding } from '../lib/sqlBinding'
@@ -56,20 +57,47 @@ const LIVE_SESSION_SELECT = `
          u.username, u.name AS user_name
   FROM user_sessions s
   JOIN users u ON u.id = s.user_id
-  WHERE s.revoked_at IS NULL AND s.expires_at > @now`
+  WHERE s.revoked_at IS NULL AND s.expires_at > @now
+    AND COALESCE(datetime(COALESCE(s.last_seen_at, s.created_at)) > @idle_cutoff, 1)`
 
 // GET /api/auth/devices/sessions -- live sessions across all accounts,
 // optionally scoped to one user via ?userId=. Most recently active first.
+// A session past the idle limit is not live: its next request is refused.
 app.get('/sessions', async (c) => {
   const userId = c.req.query('userId')
   const db = getDb(c.env)
   const now = new Date().toISOString()
+  const idleDays = await readSessionIdleDays(db)
+  const idle_cutoff = sessionIdleCutoff(idleDays)
   const rows = userId
     ? await db.prepare(`${LIVE_SESSION_SELECT} AND s.user_id = @user_id ORDER BY s.last_seen_at DESC LIMIT 200`)
-        .all<LiveSessionRow>({ now, user_id: userId })
+        .all<LiveSessionRow>({ now, idle_cutoff, user_id: userId })
     : await db.prepare(`${LIVE_SESSION_SELECT} ORDER BY s.last_seen_at DESC LIMIT 200`)
-        .all<LiveSessionRow>({ now })
-  return c.json({ sessions: rows || [] })
+        .all<LiveSessionRow>({ now, idle_cutoff })
+  const sessions = (rows || []).map((row) => ({ ...row, expires_at: sessionEndsAt(row, idleDays) }))
+  return c.json({ sessions, idleDays, idleChoices: SESSION_IDLE_CHOICES })
+})
+
+// PUT /api/auth/devices/session-idle -- { days }: how long a sign-in may go
+// unused before it ends (lib/sessionIdle.ts). The generic settings route
+// refuses this key, so the administrator gate above is the only way in.
+app.put('/session-idle', async (c) => {
+  const admin = c.get('user')
+  const body = await c.req.json<{ days?: unknown }>().catch(() => ({} as { days?: unknown }))
+  const days = parseSessionIdleDays(body?.days)
+  if (days === null) {
+    return c.json({ error: `Choose ${SESSION_IDLE_CHOICES.join(', ')} days.`, code: 'invalid_session_idle_days' }, 400)
+  }
+  const db = getDb(c.env)
+  const before = await readSessionIdleDays(db)
+  if (before === days) return c.json({ idleDays: days })
+  await db.prepare(`
+    INSERT INTO settings (key, value, updated_at) VALUES (@key, @value, CURRENT_TIMESTAMP)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
+  `).run({ key: SESSION_IDLE_SETTING_KEY, value: String(days) })
+  await audit(c.env, admin.id, admin.username, 'update', 'settings', null, { keys: [SESSION_IDLE_SETTING_KEY] },
+    changedFields({ [SESSION_IDLE_SETTING_KEY]: before }, { [SESSION_IDLE_SETTING_KEY]: days }))
+  return c.json({ idleDays: days })
 })
 
 // POST /api/auth/devices/sessions/:id/revoke -- end ONE live session.
@@ -88,6 +116,7 @@ app.post('/sessions/:id/revoke', async (c) => {
   if (!session) return c.json({ error: 'Live session not found' }, 404)
 
   await db.prepare('UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP WHERE id = @id').run({ id })
+  await closeLiveConnections(c.env, session.user_id)
 
   await audit(c.env, admin.id, admin.username, 'session_revoked', 'user', session.user_id, {
     sessionId: session.id, deviceId: session.device_id, deviceName: session.device_name,
@@ -370,6 +399,7 @@ app.post('/:id/approve-replacing', async (c) => {
     throw error
   }
   const revokedSessions = Number(results[2]?.meta?.changes || 0)
+  if (revokedSessions) await closeLiveConnections(c.env, device.user_id)
 
   await audit(c.env, admin.id, admin.username, 'device_revoked', 'user', old.user_id, {
     deviceId: old.device_id, deviceName: old.device_name, userAgent: old.user_agent,
@@ -434,6 +464,7 @@ app.post('/:id/reset', async (c) => {
     throw error
   }
   const revokedSessions = Number(resetResults[1]?.meta?.changes || 0)
+  if (revokedSessions) await closeLiveConnections(c.env, device.user_id)
 
   await audit(c.env, admin.id, admin.username, 'device_reapproval_reset', 'user', device.user_id, {
     targetTrustedDeviceRowId: device.id,
@@ -460,15 +491,17 @@ app.post('/:id/reject', async (c) => {
   const device = await db.prepare('SELECT * FROM trusted_devices WHERE id = @id LIMIT 1').get<TrustedDeviceRow>({ id })
   if (!device) return c.json({ error: 'Device request not found' }, 404)
 
-  await db.prepare(`
+  const statusStatement = {
+    sql: `
     UPDATE trusted_devices
     SET status = 'rejected', decided_at = CURRENT_TIMESTAMP, decided_by_user_id = @admin_id, decided_by_name = @admin_name
     WHERE id = @id
-  `).run({ id, admin_id: admin.id, admin_name: admin.name })
+  `,
+    params: { id, admin_id: admin.id, admin_name: admin.name },
+  }
 
-  // Reject also revokes any live session for this device, so a decision is
-  // effective immediately rather than only at the next login.
-  const revokedSessions = await revokeSessionsForDevice(c.env, device.user_id, device.device_id)
+  // The device's sign-ins end with the decision, in one save, not only at the next login.
+  const revokedSessions = await revokeSessionsForDevice(c.env, device.user_id, device.device_id, [statusStatement])
 
   await audit(c.env, admin.id, admin.username, 'device_rejected', 'user', device.user_id, {
     deviceId: device.device_id, deviceName: device.device_name, userAgent: device.user_agent,
@@ -495,18 +528,21 @@ app.post('/:id/revoke', async (c) => {
   if (!device) return c.json({ error: 'Device request not found' }, 404)
   if (device.status !== 'approved') return c.json({ error: 'Only approved devices can be revoked.' }, 400)
 
-  await db.prepare(`
+  const statusStatement = {
+    sql: `
     UPDATE trusted_devices
     SET status = 'rejected', revoked_at = CURRENT_TIMESTAMP, decided_at = CURRENT_TIMESTAMP, decided_by_user_id = @admin_id, decided_by_name = @admin_name
     WHERE id = @id
-  `).run({ id, admin_id: admin.id, admin_name: admin.name })
+  `,
+    params: { id, admin_id: admin.id, admin_name: admin.name },
+  }
 
   // This is the actual point of "revoke a stolen/lost device": previously
   // this only stopped a *future* login from that device id -- a session
   // it already held (the whole reason you're revoking it) stayed valid
   // until it expired on its own, sometimes days later. Now the live
   // session dies in the same request as the revoke.
-  const revokedSessions = await revokeSessionsForDevice(c.env, device.user_id, device.device_id)
+  const revokedSessions = await revokeSessionsForDevice(c.env, device.user_id, device.device_id, [statusStatement])
 
   await audit(c.env, admin.id, admin.username, 'device_revoked', 'user', device.user_id, {
     deviceId: device.device_id, deviceName: device.device_name, userAgent: device.user_agent,
@@ -679,6 +715,8 @@ app.post('/shop/:shopId/unmark', async (c) => {
     },
   ])
   const revokedSessions = Number(results[1]?.meta?.changes || 0)
+  // Several people may have signed in here: every page asks again once.
+  if (revokedSessions) await closeLiveConnections(c.env, null)
   await audit(c.env, admin.id, admin.username, 'shop_device_unmarked', 'user', admin.id, {
     deviceId: shop.device_id, label: shop.label, shopDeviceRowId: shop.id, revokedSessions,
   })

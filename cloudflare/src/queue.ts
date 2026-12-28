@@ -47,6 +47,12 @@ registerInlineImportRunner(async (env, message) => {
   else await runBulkDeleteJob(env, message.jobId)
 })
 
+/** Says in Telegram that a queued job ended failed (lib/systemAlarm.ts: at most one message per job per hour, never throws). Loaded only then. */
+async function alarmJobFailed(env: Env, job: 'backup' | 'import' | 'bulk-delete'): Promise<void> {
+  const { raiseSystemAlarm } = await import('./lib/systemAlarm')
+  await raiseSystemAlarm(env, { kind: 'job', job })
+}
+
 export async function handleImportQueue(batch: MessageBatch<ImportJobMessage>, env: Env): Promise<void> {
   for (const [index, message] of batch.messages.entries()) {
     if (index > 0) {
@@ -177,6 +183,7 @@ export async function handleImportDeadLetterQueue(batch: MessageBatch<ImportJobM
         // the maintenance fence, which retries this message).
         await purgeImportIncomingFiles(env, db, jobId)
       }
+      await alarmJobFailed(env, kind === 'bulk-delete' ? 'bulk-delete' : 'import')
     } catch (error) {
       if (isImportMaintenanceFenceError(error)) {
         message.retry()
@@ -229,6 +236,9 @@ export async function handleMediaQueue(batch: MessageBatch<MediaJobMessage>, env
   }
 }
 
+/** 1 + max_retries of 'business-os-backup-assets' in wrangler.toml and wrangler.free.toml. */
+const BACKUP_QUEUE_DELIVERIES = 4
+
 // Consumer for 'business-os-backup-assets' (Part 122). Each message is one
 // continuation step of a single backup's full-asset-coverage copy --
 // continueCloudflareBackupAssetCopy does the actual work (read the small
@@ -261,12 +271,14 @@ export async function handleBackupQueue(batch: MessageBatch<BackupQueueMessage |
     }
     try {
       if (message.body.kind === 'drive-sync') {
-        await runQueuedDriveSync(env, message.body.jobId)
+        await runQueuedDriveSync(env, message.body.jobId, message.attempts >= BACKUP_QUEUE_DELIVERIES)
       } else if (message.body.kind === 'drive-restore-stage') {
         await runQueuedDriveRestoreStage(env, message.body.jobId)
       } else {
         const { backupName, nextIndex } = message.body
-        await continueCloudflareBackupAssetCopy(env, backupName, nextIndex)
+        const outcome = await continueCloudflareBackupAssetCopy(env, backupName, nextIndex)
+        // The slice that ends the set as failed is the one that says so; a set already closed is skipped above and says nothing again.
+        if (!outcome.skipped && outcome.status === 'failed') await alarmJobFailed(env, 'backup')
       }
       message.ack()
     } catch (error) {

@@ -5,6 +5,7 @@
 // @param -> $param, which node:sqlite's DatabaseSync also accepts via bind object keys
 // prefixed with $). We normalize by stripping the sigil and passing a plain object
 // with matching keys using node:sqlite's named-parameter support ($ prefix).
+const { createHash } = require('node:crypto')
 const { DatabaseSync } = require('node:sqlite')
 
 function rewriteSql(sql) {
@@ -177,12 +178,33 @@ class D1Compat {
   }
 }
 
-function openDb(migrationSqls) {
+function build(migrationSqls) {
   const raw = new DatabaseSync(':memory:')
   raw.exec('PRAGMA foreign_keys = OFF;')
   for (const sql of migrationSqls) {
     raw.exec(sql)
   }
+  return raw
+}
+
+// Applying every migration takes about two seconds, and some tests open a database for each of a hundred checks. From the second call with the same
+// files on, a call gets SQLite's own exact copy (VACUUM INTO) of a database nobody else uses. What a
+// migration drew at random or took from the clock is the same in all copies. test-harness-database-copy-pure.cjs compares the two.
+const seen = new Map()
+let copies = 0
+function openRaw(migrationSqls) {
+  const key = migrationSqls.reduce((hash, sql) => hash.update(sql).update('\0'), createHash('sha1')).digest('hex')
+  if (!seen.has(key)) { seen.set(key, null); return build(migrationSqls) }
+  if (!seen.get(key)) seen.set(key, build(migrationSqls))
+  const place = `file:/database-copy-${++copies}?vfs=memdb`
+  const raw = new DatabaseSync(place)
+  seen.get(key).exec(`VACUUM INTO '${place}'`)
+  raw.exec('PRAGMA foreign_keys = OFF;')
+  return raw
+}
+
+function openDb(migrationSqls) {
+  const raw = openRaw(migrationSqls)
   // D1 parses with expression depth 100; node:sqlite defaults to 1000, which hid a Resolve 500.
   raw.limits.exprDepth = 100
   return new D1Compat(raw)

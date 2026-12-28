@@ -39,6 +39,7 @@ function loadTs(relPath, stubs = {}) {
 const login = loadTs('googleOauth.ts', { '../index': {} })
 const drive = loadTs('googleDrive.ts', {
   '../index': {},
+  './fetchWithin': {},
   './db': { getDb: () => ({}) },
   './secretCrypto': { encryptSecret: async () => '', decryptSecret: async () => '', upgradeLegacySecret: async () => null },
   './planTier': { getPlanLimits: () => ({ driveStaleMirrorHours: 24 }) },

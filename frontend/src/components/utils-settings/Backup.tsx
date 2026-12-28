@@ -23,7 +23,7 @@ import Layers from 'lucide-react/dist/esm/icons/layers.js'
 import { isBrokenLocalizedString as isBrokenLocalizedStringHook, useApp as useAppHook } from '../../AppContext.tsx'
 import { useActionHistory } from '../../utils/actionHistory.ts'
 import { isStandaloneDisplayMode } from '../../utils/standaloneDisplay.ts'
-import { isBuiltInAdmin } from '../../utils/builtInAdmin.ts'
+import { isAdminControlUser } from '../../utils/permissions.ts'
 import { useIsPageActive } from '../shared/pageActivity'
 import {
   beginTrackedRequest,
@@ -37,6 +37,7 @@ import ActionHistoryBar from '../shared/ActionHistoryBar'
 import SectionSwitcher from '../shared/SectionSwitcher'
 import { resolveBackupSection } from '../../utils/productPlan.ts'
 import LoadingWatchdog from '../shared/LoadingWatchdog'
+import DriveCopyChoice, { driveCopiesToChoose, driveCopyReadyText, type DriveCopy } from './DriveCopyChoice.tsx'
 import { BACKUP_RESTORE_UI_TIMEOUT_MS, clearBackupMaintenance, getBackupMaintenance, isRestoreAuditNotRecordedError, isRestoreAuditNotRecordedState, type RestoreMaintenanceState } from '../../api/systemJobs.ts'
 
 type TranslateFn = (key: string) => string
@@ -108,6 +109,7 @@ interface BackupJobMetrics {
 
 interface BackupJobResult {
   packageId?: string
+  shop?: string
   localPath?: string
   objectPrefix?: string
   manifest?: unknown
@@ -133,6 +135,8 @@ interface BackupJob {
   metrics?: BackupJobMetrics
   result?: BackupJobResult
   cancellable?: boolean
+  code?: string
+  files?: DriveCopy[]
 }
 
 interface QueuedJobResponse {
@@ -202,7 +206,7 @@ interface BackupApi {
   saveGoogleDriveSyncPreferences?(payload: Record<string, unknown>): Promise<{ item?: DriveSyncStatus }>
   startGoogleDriveSyncOauth?(payload: Record<string, unknown>): Promise<{ url?: string }>
   queueGoogleDriveSyncNow?(): Promise<QueuedJobResponse>
-  queueGoogleDriveRestoreStage?(): Promise<QueuedJobResponse>
+  queueGoogleDriveRestoreStage?(fileId?: string): Promise<QueuedJobResponse>
   disconnectGoogleDriveSync?(): Promise<unknown>
   forgetGoogleDriveSyncCredentials?(payload: { confirm: boolean }): Promise<unknown>
   queueBackupFolderExport?(destinationDir: string): Promise<QueuedJobResponse>
@@ -508,7 +512,7 @@ function getErrorMessage(error: unknown, fallback: string): string {
 // A refusal the Worker has coded has a key of the same name in both language packs (the pattern ResetData and
 // AuditRetentionSetting use). The thrown error keeps its code and gets the translated sentence instead of the
 // Worker's English.
-const STEP_UP_REFUSAL_CODES = ['restore_builtin_admin_only', 'current_password_required', 'incorrect_password', 'current_password_rate_limited']
+const STEP_UP_REFUSAL_CODES = ['current_password_required', 'incorrect_password', 'current_password_rate_limited']
 // The backup itself cannot be restored here: said until the next try (refusedSet).
 type RefusedSetCode = 'restore_too_large' | 'restore_newer_version' | 'restore_unreadable'
 const isRefusedSetCode = (code: unknown): code is RefusedSetCode => code === 'restore_too_large' || code === 'restore_newer_version' || code === 'restore_unreadable'
@@ -567,14 +571,14 @@ const MAINTENANCE_TIERS: Array<{ id: 'section' | 'data' | 'migration' | 'factory
   // Products moved from the Data Reset tier into this one: it clears one
   // page's data, which is what this tier is for, and sitting next to two
   // whole-database operations is what made it hard to find.
-  { id: 'section', icon: RotateCcw, labelKey: 'maintenance_tier_section', label: 'Page Reset', hintKey: 'maintenance_tier_section_hint', hint: 'Clear one page on its own -- products, customers, suppliers, delivery contacts, or the audit log. Everything else is kept.' },
-  { id: 'data', icon: Trash2, labelKey: 'maintenance_tier_data', label: 'Data Reset', hintKey: 'maintenance_tier_data_hint', hint: 'Sales-only or a full data reset -- these span the whole database. Users, roles, branches, and settings are kept.' },
+  { id: 'section', icon: RotateCcw, labelKey: 'maintenance_tier_section', label: 'Page Reset', hintKey: 'maintenance_tier_section_hint', hint: 'Clears one page: products, customers, suppliers or delivery contacts. Everything else is kept.' },
+  { id: 'data', icon: Trash2, labelKey: 'maintenance_tier_data', label: 'Data Reset', hintKey: 'maintenance_tier_data_hint', hint: 'Clears the sales, or all data. Users, roles, branches and settings are kept.' },
   // The old-system import finalize steps (IMPORT-MANIFEST.md 4d/4e) that used
   // to be hand-typed wrangler SQL. Sits between Data Reset and Factory Reset
   // because it mutates live stock wholesale but never deletes rows, so it is
   // less destructive than either full reset.
-  { id: 'migration', icon: Layers, labelKey: 'maintenance_tier_migration', label: 'Finalize Migration', hintKey: 'maintenance_tier_migration_hint', hint: 'Run the last old-system import steps in order: zero live stock, re-import the product files, then park the historical received dates. Only right after a fresh history import.' },
-  { id: 'factory', icon: ShieldAlert, labelKey: 'maintenance_tier_factory', label: 'Factory Reset', hintKey: 'maintenance_tier_factory_hint', hint: 'Deletes everything and returns the app to factory defaults. The most dangerous option here, and unrecoverable.' },
+  { id: 'migration', icon: Layers, labelKey: 'maintenance_tier_migration', label: 'Finalize Migration', hintKey: 'maintenance_tier_migration_hint', hint: 'The last steps of the import from the old system. Only right after a fresh history import.' },
+  { id: 'factory', icon: ShieldAlert, labelKey: 'maintenance_tier_factory', label: 'Factory Reset', hintKey: 'maintenance_tier_factory_hint', hint: 'Deletes everything. Only a backup can bring it back.' },
 ]
 
 const BACKUP_SECTION_OPTIONS: Array<{ value: BackupSectionId; labelKey: string; label: string; hintKey: string; hint: string }> = [
@@ -1496,13 +1500,13 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
     }
   }
 
-  const stageLatestForRestore = async () => {
+  const stageForRestore = async (fileId = '') => {
     if (!canRestore) return notify(copy('no_permission', 'No permission'), 'error')
     if (!beginAction('stage-restore')) return
     try {
       await yieldToBrowser()
       const queued = await withLoaderTimeout(
-        () => getBackupApi().queueGoogleDriveRestoreStage?.(),
+        () => getBackupApi().queueGoogleDriveRestoreStage?.(fileId),
         'Queue Google Drive restore staging',
         DRIVE_SYNC_QUEUE_TIMEOUT_MS,
       )
@@ -1526,15 +1530,17 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
               label: copy('drive_restore_stage_complete', 'Drive backup staged and validated'),
               undo_payload: { backupKey },
             })
-            notify(copy('drive_restore_stage_complete', 'Drive backup staged and validated'), 'success')
+            notify(driveCopyReadyText(job?.result?.shop, copy), 'success')
             onRestoreStaged?.(backupKey)
           },
-          onError: (error) => {
+          onError: (error, job) => {
+            if (driveCopiesToChoose(job || null)) return notify(copy('drive_copy_choose', 'Choose a copy to prepare'), 'info')
             notify(`${copy('drive_restore_stage_failed', 'Drive restore staging failed')}: ${getErrorMessage(error, copy('unknown_error', 'Unknown error'))}`, 'error')
           },
         })
       }, 0)
     } catch (error) {
+      if ((error as { code?: unknown } | null)?.code === 'drive_copy_busy') return notify(copy('drive_copy_busy', 'Another copy is being prepared. Try again when it is done.'), 'warning')
       notify(`${copy('drive_restore_stage_failed', 'Drive restore staging failed')}: ${getErrorMessage(error, copy('unknown_error', 'Unknown error'))}`, 'error')
     } finally {
       finishAction('stage-restore')
@@ -1607,6 +1613,7 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
     }
   }
 
+  const copiesToChoose = driveCopiesToChoose(activeJob)
   const activeDriveJobRunning = ['queued', 'running', 'cancelling'].includes(String(activeJob?.status || '').toLowerCase())
 
   if (status?.configured === false) {
@@ -1807,7 +1814,11 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
         details={busy ? `Google Drive action: ${busy}` : ''}
       />
 
-      <JobProgressCard job={activeJob} copy={copy} onClear={() => setActiveJob(null)} onCancel={cancelActiveJob} />
+      {canRestore && copiesToChoose ? (
+        <DriveCopyChoice copies={copiesToChoose} copy={copy} disabled={!!busy} onChoose={(fileId) => { void stageForRestore(fileId) }} onClose={() => setActiveJob(null)} />
+      ) : (
+        <JobProgressCard job={activeJob} copy={copy} onClear={() => setActiveJob(null)} onCancel={cancelActiveJob} />
+      )}
 
       <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
         {canControl ? (
@@ -1826,7 +1837,7 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
           {busy === 'sync' ? copy('syncing', 'Syncing...') : copy('drive_sync_sync_now', 'Sync now')}
         </PathActionButton>
         {canRestore ? (
-          <PathActionButton data-testid="backup-drive-stage-restore" onClick={stageLatestForRestore} disabled={!!busy || activeDriveJobRunning || !status?.connected}>
+          <PathActionButton data-testid="backup-drive-stage-restore" onClick={() => { void stageForRestore() }} disabled={!!busy || activeDriveJobRunning || !status?.connected}>
             <ArchiveRestore className="h-4 w-4" />
             {busy === 'stage-restore' ? copy('working', 'Working...') : copy('drive_restore_stage', 'Stage latest for restore')}
           </PathActionButton>
@@ -2132,7 +2143,7 @@ export default function Backup() {
     // granting someone "Backup export" also silently gave them full
     // database restore power; fixed both sides together this session.
     if (!hasPermission('backup_restore')) return notify(copy('no_permission', 'No permission'), 'error')
-    if (!isBuiltInAdmin(user)) return notify(copy('restore_builtin_admin_only', 'Only the built-in admin account can restore a backup.'), 'error')
+    if (!isAdminControlUser(user)) return notify(copy('restore_builtin_admin_only', 'Only an administrator can restore a backup. No data was changed.'), 'error')
     if (!folderImportPath) return notify(copy('choose_folder_first', 'Choose a folder first'), 'error')
     setRestoreRefused(!restorePassword)
     if (!restorePassword) return notify(copy('current_password_required', 'Enter your current password to confirm. No data was changed.'), 'error')
@@ -2269,7 +2280,7 @@ export default function Backup() {
           subtitle={copy('backup_page_subtitle', 'Create, restore, and verify full backups.', 'បង្កើត ស្ដារ និងពិនិត្យ backup ពេញលេញ។')}
           historySlot={<ActionHistoryBar history={actionHistory} className="flex-shrink-0" t={t} showLabel />}
         />
-        <RestoreMaintenanceBanner copy={copy} notify={notify} refreshSignal={maintenanceSignal} onRunAgain={hasPermission('backup_restore') && isBuiltInAdmin(user) ? restoreFrom : undefined} />
+        <RestoreMaintenanceBanner copy={copy} notify={notify} refreshSignal={maintenanceSignal} onRunAgain={hasPermission('backup_restore') && isAdminControlUser(user) ? restoreFrom : undefined} />
         {refusedSet ? (
           <div role="alert" data-testid="backup-restore-refused" className="flex items-start gap-2 rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200">
             <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
@@ -2378,9 +2389,9 @@ export default function Backup() {
             <Sentences text={copy('import_backup_desc', 'Restores a full backup from Cloudflare R2 storage. Current products, sales, returns, contacts, stock, settings, users, website files, uploads, and custom tables will be replaced.')} />
           </p>
 
-          {!isBuiltInAdmin(user) ? (
+          {!isAdminControlUser(user) ? (
             <p className="rounded-2xl border border-amber-100 bg-amber-50/70 p-4 text-sm text-amber-800 dark:border-amber-900/40 dark:bg-amber-900/10 dark:text-amber-200" data-testid="backup-restore-builtin-admin-only">
-              <Sentences text={copy('restore_builtin_admin_only', 'Only the built-in admin account can restore a backup.')} />
+              <Sentences text={copy('restore_builtin_admin_only', 'Only an administrator can restore a backup. No data was changed.')} />
             </p>
           ) : (
           <div className="grid gap-3 rounded-2xl border border-amber-100 bg-amber-50/70 p-4 dark:border-amber-900/40 dark:bg-amber-900/10">

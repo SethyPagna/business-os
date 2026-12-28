@@ -207,6 +207,7 @@ async function main() {
     // Real module too: the poisoned proxy would throw as middleware on every
     // /api request (F4 origin guard, mounted ahead of body admission).
     './lib/originGuard': load('lib/originGuard.ts'),
+    './lib/plainQueryNames': load('lib/plainQueryNames.ts'),
     // Real module too: G38 P0's storefront-host gate runs ahead of everything.
     './lib/publicHostGate': load('lib/publicHostGate.ts'),
     // Real module too, for the same reason: A0's per-request metrics

@@ -163,7 +163,7 @@ Object.assign(window, { __businessOsAuthBootstrapPromise: earlyReply })
 const pendingEarly = bootstrapModule.exports.getAppBootstrap!()
 const otpBlock = context.slice(context.indexOf('    const handleOtpLogin ='), context.indexOf("    window.addEventListener('otp:login'"))
 let shownUser: unknown = null
-const otpEnv = { ...scope, eventDetail: () => ({ id: 71 }), computeSessionExpiryMs: () => null, persistAuthState() {}, setAuthReady() {}, authEstablishedAtRef: { current: 0 }, readAppBootstrap: () => otpReply, handleUnauthorizedSession() {}, applyBootstrapPayload() { throw Error('stale apply') }, setUser(value: unknown) { shownUser = value }, loadSettings() {}, setPage() {}, setSignInEpoch() {}, settingsRef: { current: {} }, resolveAdminLandingPage: () => 'dashboard' }
+const otpEnv = { ...scope, eventDetail: () => ({ id: 71 }), computeSessionExpiryMs: () => null, persistAuthState() {}, setAuthReady() {}, authEstablishedAtRef: { current: 0 }, readAppBootstrap: () => otpReply, handleUnauthorizedSession() {}, applyBootstrapPayload() { throw Error('stale apply') }, setUser(value: unknown) { shownUser = value }, loadSettings() {}, startWithoutSettings() {}, setPage() {}, setSignInEpoch() {}, settingsRef: { current: {} }, resolveAdminLandingPage: () => 'dashboard' }
 const otpCode = ts.transpileModule(otpBlock + '\nreturn handleOtpLogin;', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
 const otpHandler = new Function('env', `with(env){${otpCode}}`)(otpEnv)
 const pendingOtp = otpHandler(new Event('otp:login'))
@@ -255,7 +255,7 @@ const happyEnv: any = { ...scope, ...signout, useCallback: (fn: unknown) => fn, 
   setAuthReady: (value: boolean) => readyWrites.push(value), authEstablishedAtRef: { current: 0 },
   readAppBootstrap: async () => ({ user: bootstrapped }),
   applyBootstrapPayload: async ({ user }: any) => { local.set('businessos_user', JSON.stringify(user)) },
-  handleUnauthorizedSession() { throw Error('unexpected unauthorized') }, setUser() {}, loadSettings() {},
+  handleUnauthorizedSession() { throw Error('unexpected unauthorized') }, setUser() {}, loadSettings() {}, startWithoutSettings() {},
   setPage: (value: unknown) => { landing = value }, setSignInEpoch() {}, settingsRef: { current: { default_landing_page: 'products' } }, resolveAdminLandingPage: (value: unknown) => value,
   cacheClearAll() {}, getAppApi: () => ({}), resumeWS() {}, startHealthCheck() {}, safeStorageGet: () => null, getAuthStorage: () => ({}), STORAGE_KEYS: {},
 }

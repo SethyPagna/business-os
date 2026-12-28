@@ -265,7 +265,7 @@ await test('AppContext.saveSettings sends through the diffing pipeline, adopts t
 
 await test('AppContext: the saver\'s own settings echo and own dispatch do not re-read the settings table', () => {
   const echo = appContext.indexOf("if (channel === 'settings' && isOwnSettingsWrite(detail.payload)) return")
-  const reload = appContext.indexOf("if (channel === 'settings' && detail.reason !== FOREGROUND_RESUME_REASON && !detail.ownSettingsWrite && !isOwnSettingsWrite(detail.payload)) loadSettings()")
+  const reload = appContext.indexOf("if (channel === 'settings' && detail.reason !== FOREGROUND_RESUME_REASON && !detail.ownSettingsWrite) {\n        window.setTimeout(() => { if (!isOwnSettingsWrite(detail.payload)) askForSettings() }, SYNC.EVENT_DEBOUNCE_MS)")
   assert.ok(echo > 0 && reload > echo)
   assert.match(appContext, /\.\.\.\(detail\.ownSettingsWrite \? \{ ownSettingsWrite: true \} : \{\}\),/, 'pages are told which dispatch was their own')
 })

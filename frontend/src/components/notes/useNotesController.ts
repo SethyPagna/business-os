@@ -41,7 +41,8 @@ export function noteDisplayTitle(note: NoteRecord, t: TranslateFn): string {
 
 export function useNotesController() {
   const { notify, t } = useApp()
-  const [loaded, setLoaded] = useState(false)
+  // A ref: when a try fails, the next opening of the notes tries again, and nothing tries again by itself.
+  const loadedRef = useRef(false)
   const [loading, setLoading] = useState(true)
   const [notes, setNotes] = useState<NoteRecord[]>([])
   const [activeId, setActiveId] = useState<number | null>(null)
@@ -60,20 +61,21 @@ export function useNotesController() {
   // actually opened, not on every authenticated page load just because the
   // edge tab is mounted.
   const ensureLoaded = useCallback(() => {
-    if (loaded) return
-    setLoaded(true)
+    if (loadedRef.current) return
+    loadedRef.current = true
     setLoading(true)
     getNotesRequest()
       .then((result) => {
         setNotes(Array.isArray(result?.notes) ? result.notes : [])
       })
       .catch(() => {
+        loadedRef.current = false
         notify(t('notes_load_failed') || 'Could not load notes right now.', 'error')
       })
       .finally(() => {
         setLoading(false)
       })
-  }, [loaded, notify, t])
+  }, [notify, t])
 
   useEffect(() => () => {
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current)

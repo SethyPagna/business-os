@@ -194,6 +194,7 @@ interface AuthApi {
     mode: 'login'
     organization: string
     redirectTo: string
+    sessionDuration: string
   }) => Promise<StartOauthResult>
 }
 
@@ -947,6 +948,7 @@ export default function Login() {
         mode: 'login',
         organization: resolvedOrganization,
         redirectTo,
+        sessionDuration,
       }), 'Start OAuth sign-in')
       if (result?.success === false || !result?.url) {
         clearPendingOauthLogin()

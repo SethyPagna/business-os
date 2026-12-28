@@ -161,8 +161,8 @@ async function fixture(tier, productCount) {
   const tokenHash = await sha256Hex(TOKEN)
   raw.prepare(`INSERT INTO user_sessions(user_id, token_hash, created_at, expires_at) VALUES(?, ?, ?, ?)`)
     .run(core.adminUserId, tokenHash, new Date(Date.now() - 29 * 86400000).toISOString(), new Date(Date.now() + 86400000).toISOString())
-  // Worst case for the session: the touch AND the slide are both due, as they
-  // are on the first request after a long idle.
+  // Worst case for the session: the touch AND the slide are both due, and after
+  // a week without use the shop's idle limit is read too.
   const armSession = () => raw.prepare(`UPDATE user_sessions SET last_seen_at = NULL, created_at = ?, expires_at = ? WHERE token_hash = ?`)
     .run(new Date(Date.now() - 29 * 86400000).toISOString(), new Date(Date.now() + 86400000).toISOString(), tokenHash)
   return { raw, env, branchId, armSession }
@@ -232,8 +232,8 @@ check('the invocation overhead stays below the conservative planTier.ts allowanc
   const fx = await fixture('free', 0)
   const empty = await commit(fx, [])
   assert.equal(empty.status, 400)
-  // session read + touch + slide, all due on a long-idle session.
-  assert.equal(empty.calls, 3, 'auth costs one read and, at worst, two session writes')
+  // session read + idle limit + touch + slide, all due on a long-idle session.
+  assert.equal(empty.calls, 4, 'auth costs at worst two reads and two session writes')
 })
 
 check('every line shape the modal sends stays inside the per-line budget planTier.ts uses', async () => {
@@ -262,7 +262,8 @@ for (const tier of ['free', 'paid']) {
     const cap = limits.stockInLinesPerRequest
     assert.ok(Number.isInteger(cap) && cap >= 1, `stockInLinesPerRequest must be a positive integer on ${tier}, got ${cap}`)
     const overhead = await measureOutsideRoute()
-    assert.ok(overhead.calls + 3 + 1 + 4 <= INVOCATION_BUDGET)
+    // Outside the route, the sign-in at its worst, the receipt-table probe, and three spare.
+    assert.ok(overhead.calls + 4 + 1 + 3 <= INVOCATION_BUDGET)
     assert.equal(cap, Math.floor((limits.d1QueriesPerInvocation - INVOCATION_BUDGET) / LINE_BUDGET))
     const fx = await fixture(tier, cap + 3)
     const lines = Array.from({ length: cap + 3 }, (_, i) => worstLine(i + 1, fx.branchId))

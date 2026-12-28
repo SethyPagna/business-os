@@ -110,9 +110,16 @@ export type LiveSessionRecord = {
   user_name: string
 }
 
-export function getLiveSessions(userId?: string | number): Promise<{ sessions: LiveSessionRecord[] }> {
+// idleDays: a sign-in not used for this many days has ended; absent on an older Worker, which has no such rule.
+export type LiveSessionsResponse = { sessions: LiveSessionRecord[]; idleDays?: number; idleChoices?: number[] }
+
+export function getLiveSessions(userId?: string | number): Promise<LiveSessionsResponse> {
   const query = userId != null ? `?userId=${encodeURIComponent(String(userId))}` : ''
-  return apiFetch('GET', `/api/auth/devices/sessions${query}`) as Promise<{ sessions: LiveSessionRecord[] }>
+  return apiFetch('GET', `/api/auth/devices/sessions${query}`) as Promise<LiveSessionsResponse>
+}
+
+export function saveSessionIdleDays(days: number): Promise<{ idleDays: number }> {
+  return apiFetch('PUT', '/api/auth/devices/session-idle', { days }) as Promise<{ idleDays: number }>
 }
 
 export function revokeLiveSession(id: number | string): Promise<unknown> {

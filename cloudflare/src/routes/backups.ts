@@ -4,7 +4,7 @@ import { requireAuth, type SessionUser } from '../lib/auth'
 import { audit, auditOrThrow, auditRefusalOnce } from '../lib/audit'
 import { hasPermission, isAdminControlUser } from '../lib/permissions'
 import { getPlanLimits } from '../lib/planTier'
-import { denyUnlessCurrentPassword, denyUnlessDefaultAdmin } from '../lib/destructiveStepUp'
+import { denyUnlessCurrentPassword } from '../lib/destructiveStepUp'
 import {
   CLOUDFLARE_BACKUP_KEEP,
   createCloudflareBackup,
@@ -73,6 +73,9 @@ app.use('*', async (c, next) => {
   if (!hasPermission(c.get('user'), 'backup')) return c.json(NO_BACKUP_PERMISSION_ANSWER, 403)
   return next()
 })
+
+const withRemovedRows = (message: string, result: { removedRowsMessage?: string }) =>
+  result.removedRowsMessage ? `${message}. ${result.removedRowsMessage}` : message
 
 function completedJob(message: string, result: Record<string, unknown>) {
   const id = crypto.randomUUID()
@@ -248,17 +251,15 @@ app.post('/', finishWithoutCaller(async (c) => {
         // deciding whether a backup file is valid isn't yet doing anything
         // destructive.
         const validation = await validateCloudflareBackup(c.env, sourceDir)
-        const job = await storeSystemJob(c.env, completedJob('Cloudflare backup validated', {
+        const job = await storeSystemJob(c.env, completedJob(withRemovedRows('Cloudflare backup validated', validation), {
           success: true,
           packageId: validation.key.replace(/^backups\/cloudflare\//, ''),
           validation,
         }))
         return c.json({ job_id: job.id, item: job })
       }
-      // A restore rolls the whole database back, users included, so it is
-      // held to what a reset is: the built-in admin and that account's password.
-      const adminDenied = await denyUnlessDefaultAdmin(c, 'restore')
-      if (adminDenied) return adminDenied
+      // A restore rolls the whole database back, users included, so an
+      // administrator with the Restore permission also gives their own password.
       const passwordDenied = await denyUnlessCurrentPassword(c, body, 403)
       if (passwordDenied) return passwordDenied
       // A stopped restore is run again (or replaced by another backup) by a new restore; a running one is left alone.
@@ -396,7 +397,7 @@ app.post('/', finishWithoutCaller(async (c) => {
           created_at: new Date().toISOString(), updated_at: new Date().toISOString() })
         return c.json({ job_id: job.id, item: job, error: message, code: 'maintenance_not_released', data_restored: true }, 409)
       }
-      const job = await storeSystemJob(c.env, completedJob('Cloudflare backup restored', {
+      const job = await storeSystemJob(c.env, completedJob(withRemovedRows('Cloudflare backup restored', restore), {
         success: true,
         packageId: restore.key.replace(/^backups\/cloudflare\//, ''),
         restore,

@@ -1,9 +1,9 @@
 import { executeStockTransaction } from '../lib/stockTransaction'
 import { Hono } from 'hono'
 import type { Env } from '../index'
-import { requireAuth } from '../lib/auth'
+import { closeLiveConnections, getSessionUser, requireAuth } from '../lib/auth'
 import { RESET_UNUSED_DELIVERY_CONTACTS_SQL } from '../lib/contactDeleteGuard'
-import { hasPermission } from '../lib/permissions'
+import { hasPermission, isAdminControlUser } from '../lib/permissions'
 import { getDb } from '../lib/db'
 import { audit, auditRefusalOnce } from '../lib/audit'
 import { parseIntegrityCursor, runDataIntegrityCheck, runIntegrityPart } from '../lib/dataIntegrity'
@@ -12,14 +12,15 @@ import { listObjects, deleteObject, deleteObjectsBulk } from '../lib/r2'
 import { variantKeysForUploadKeys } from '../lib/imageVariantStore'
 import { cleanOrphanImportStaging } from '../lib/importRetention'
 import { sanitizeMediaList } from '../lib/media'
-import { ensureCoreDataInvariants, dropAllCustomTables, FACTORY_RESET_TABLES, PRODUCTS_RESET_TABLES, presentResetTables, resolveSeedAdminPassword } from '../lib/coreDataInvariants'
-import { createCloudflareBackup, createSectionBackup } from '../lib/backup'
+import { ensureCoreDataInvariants, dropAllCustomTables, FACTORY_RESET_TABLES, FULL_RESET_EXTRA_TABLES, PRODUCTS_RESET_TABLES, RESET_LOCKED_SALE_TABLES, RESET_LOCKED_TABLES, SALES_RESET_TABLES, presentResetTables, resolveSeedAdminPassword } from '../lib/coreDataInvariants'
+import { createBackupForReset, createSectionBackup } from '../lib/backup'
+import { uploadAssetNames, uploadNamesShown, uploadTextsInUse } from '../lib/uploadReferences'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { bumpVersion, bumpVersions, getVersionsWithFallback, isUnsafeVersion } from '../lib/cache'
 import { reportError } from '../lib/errorReporting'
-import { checkRateLimit, getClientIp } from '../lib/rateLimit'
+import { checkRateLimit, clientNetworkKey, getClientIp, peekRateLimit } from '../lib/rateLimit'
 import { actorSnapshot } from '../lib/actorSnapshot'
-import { denyUnlessCurrentPassword, denyUnlessDefaultAdmin, denyUnlessRepairPermission } from '../lib/destructiveStepUp'
+import { denyUnlessAdministrator, denyUnlessCurrentPassword, denyUnlessRepairPermission } from '../lib/destructiveStepUp'
 import { getPlanLimits, resolvePlanTier } from '../lib/planTier'
 import { resetCanBeRestored, RESET_TOO_LARGE_CODE, RESET_TOO_LARGE_TEXT } from '../lib/backup'
 
@@ -75,16 +76,25 @@ async function rotateEpochAfterReset(env: Env, source: string): Promise<void> {
   }
 }
 
+function resetFailed(c: any, error: unknown, fallback: string) {
+  const message = (error as Error).message || fallback
+  if (!message.includes('reset_actor_changed')) return c.json({ success: false, error: message }, 500)
+  return c.json({ success: false, code: 'reset_actor_changed', error: 'Your account or its rights changed, so the reset stopped.' }, 409)
+}
+
 // sale_record_events is immutable outside restore/reset. Keep its short-lived
 // reset authority inside the same D1 transaction as every destructive delete:
 // no request can observe the flag and a failure rolls the flag and deletes back.
-function guardSaleRecordReset(statements: ResetStatement[], actorId: number): ResetStatement[] {
+function guardSaleRecordReset(statements: ResetStatement[], actor: any): ResetStatement[] {
   const token = crypto.randomUUID()
   return [
-    { sql: `SELECT CASE WHEN EXISTS(SELECT 1 FROM users u JOIN roles r ON r.id=u.role_id
-      WHERE u.id=@actorId AND lower(trim(u.username))='admin' AND u.is_active=1
-      AND u.deleted_at IS NULL AND r.code='admin' AND r.is_system=1) THEN 1
-      ELSE json_extract('[1]','$[reset_builtin_admin_only]') END`, params: { actorId } },
+    // The backup before this can take minutes: stop if the account or its rights changed since the request was let in. No account at all: this very
+    // factory reset is done, only its answer was lost and the batch sent again.
+    { sql: `SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM users) OR EXISTS(SELECT 1 FROM users u LEFT JOIN roles r ON r.id=u.role_id
+      WHERE u.id=@actorId AND u.is_active=1 AND u.deleted_at IS NULL
+      AND u.permissions IS @own AND r.code IS @roleCode AND r.permissions IS @rolePermissions) THEN 1
+      ELSE json_extract('[1]','$[reset_actor_changed]') END`,
+      params: { actorId: Number(actor.id), own: actor.permissions ?? null, roleCode: actor.role_code ?? null, rolePermissions: actor.role_permissions ?? null } },
     {
       sql: `INSERT INTO system_flags(key,value,updated_at)
             VALUES(@key,json_object('mode','reset','token',@token),CURRENT_TIMESTAMP)
@@ -127,21 +137,32 @@ function guardSaleRecordReset(statements: ResetStatement[], actorId: number): Re
 
 const app = new Hono<{ Bindings: Env; Variables: { user: any } }>()
 
-app.use('*', requireAuth)
+// The website and the sign-in page have nobody signed in: a few reports per
+// network, and one ceiling a day for all of them together, because anybody on
+// the internet can call this and the error service takes 5,000 a month.
+const SIGNED_OUT_REPORTS_A_DAY = 50
+async function admitSignedOutReport(env: Env, ip: string) {
+  // Read first: when the day is used up, one more stranger writes nothing.
+  const day = await peekRateLimit(env, 'client_error_signed_out_day', 'all', SIGNED_OUT_REPORTS_A_DAY, 24 * 60 * 60_000)
+  if (!day.allowed) return day
+  const own = await checkRateLimit(env, 'client_error_signed_out', clientNetworkKey(ip), 5, 10 * 60_000)
+  return own.allowed ? checkRateLimit(env, 'client_error_signed_out_day', 'all', SIGNED_OUT_REPORTS_A_DAY, 24 * 60 * 60_000) : own
+}
 
 // Browser-side crash reporting. The frontend does NOT hold the Sentry DSN
 // and does not talk to Sentry directly: the DSN stays out of the browser
 // bundle, and PII scrubbing happens in exactly one place (lib/errorReporting)
 // rather than being implemented twice and drifting apart.
 //
-// Behind requireAuth like the rest of this router, which also means it is
-// not an open relay for anyone to push events into the project's quota.
-// Rate-limited per user on top of that, because a crash loop in one browser
-// tab could otherwise burn the whole Sentry allowance in a minute.
+// Ahead of requireAuth, the only route of this file that is: the public
+// website crashes on visitors' phones too. Rate-limited, because a crash loop
+// in one browser tab could otherwise burn the whole Sentry allowance.
 app.post('/client-error', async (c) => {
-  const user = c.get('user')
-  const clientKey = String(user?.id || getClientIp(c.req.raw))
-  const limit = await checkRateLimit(c.env, 'client_error', clientKey, 20, 60_000)
+  if (!c.env.SENTRY_DSN) return c.json({ success: true, reported: false, reason: 'off' })
+  const user = await getSessionUser(c).catch(() => null)
+  const limit = await (user
+    ? checkRateLimit(c.env, 'client_error', String(user.id), 20, 60_000)
+    : admitSignedOutReport(c.env, getClientIp(c.req.raw))).catch(() => ({ allowed: false }))
   // Deliberately 200, not 429: this endpoint reports a crash that ALREADY
   // happened. Handing the browser an error here would mean the error
   // handler itself now has an error to handle.
@@ -157,12 +178,14 @@ app.post('/client-error', async (c) => {
     source: 'browser',
     // A page id, never a URL -- a URL carries the query string, which is
     // where search terms and membership lookups live.
-    location: String(body?.page || '').slice(0, 120) || null,
-    release: null,
-    role: user?.role_code || null,
+    location: /^[A-Za-z][\w-]{0,59}$/.test(String(body?.page || '')) ? String(body.page) : null,
+    release: /^[0-9a-f]{7,40}$/.test(String(body?.release || '')) ? String(body.release) : null,
+    role: user ? user.role_code || null : 'visitor',
   })
   return c.json({ success: true, reported })
 })
+
+app.use('*', requireAuth)
 
 // Every route behind this helper DESTROYS data (reset-data, reset-section,
 // finalize-migration, factory-reset, forced orphan cleanup), so it demands
@@ -190,10 +213,25 @@ function denyUnlessResetConfirmed(c: any, body: { confirm?: unknown; acknowledge
   return null
 }
 
-function resetDeleteStatements(tables: readonly string[]) {
-  return tables.flatMap(table => table === 'products'
-    ? [{ sql: 'UPDATE products SET stock_quantity = 0' }, { sql: `DELETE FROM "${table}"` }]
-    : [{ sql: `DELETE FROM "${table}"` }])
+/** Of these `uploads/...` keys the ones that the texts show. */
+function shownUploadKeys(texts: readonly string[], keys: readonly string[]): Set<string> {
+  return new Set([...uploadNamesShown(texts, keys.map((key) => key.replace(/^uploads\//, '')))].map((name) => `uploads/${name}`))
+}
+
+function resetDeleteStatements(tables: readonly string[]): ResetStatement[] {
+  // Counts, shifts, payments and changes of a sale may only be added to, except during a restore. For their deletes alone the reset says it is one, inside
+  // this transaction, so nobody else sees it; a real restore under way makes the INSERT fail and the reset with it.
+  const locked = RESET_LOCKED_TABLES.filter((table) => tables.includes(table))
+  return [
+    ...(locked.length ? [
+      { sql: "INSERT INTO system_flags(key,value,updated_at) VALUES('maintenance',json_object('mode','restore','by','reset'),CURRENT_TIMESTAMP)" },
+      ...locked.map((table) => ({ sql: `DELETE FROM "${table}"` })),
+      { sql: "DELETE FROM system_flags WHERE key='maintenance' AND json_extract(value,'$.by')='reset'" },
+    ] : []),
+    ...tables.filter((table) => !locked.includes(table)).flatMap((table) => table === 'products'
+      ? [{ sql: 'UPDATE products SET stock_quantity = 0' }, { sql: `DELETE FROM "${table}"` }]
+      : [{ sql: `DELETE FROM "${table}"` }]),
+  ]
 }
 
 // This one-time identity repair is driven only from the signed-in Admin UI.
@@ -224,6 +262,29 @@ async function rateLimited(c: any, name: string, max: number, windowSeconds: num
   if (count >= max) return true
   await c.env.CACHE.put(key, String(count + 1), { expirationTtl: windowSeconds })
   return false
+}
+
+/**
+ * Refuses a reset whose full backup is not complete yet. Such a refusal asks the person to try again, so it gives back
+ * the attempt it counted.
+ */
+async function denyUnlessBackupReady(c: any, action: string, limit: { name: string; windowSeconds: number }) {
+  let backup
+  try {
+    backup = await createBackupForReset(c.env)
+  } catch (error) {
+    return c.json({ success: false, error: `${action} aborted: could not create a backup first (${(error as Error).message || 'unknown error'}). No data was changed.` }, 500)
+  }
+  if (backup.ready) return null
+  const key = `ratelimit:${limit.name}:${c.get('user')?.id ?? 'anon'}`
+  await c.env.CACHE.put(key, String(Math.max(0, Number(await c.env.CACHE.get(key)) - 1)), { expirationTtl: limit.windowSeconds })
+  return c.json({
+    success: false,
+    code: 'reset_backup_not_ready',
+    error: `The backup is not finished: ${backup.copied} of ${backup.total} pictures are copied. Nothing was changed. Try again in a few minutes.`,
+    copied: backup.copied,
+    total: backup.total,
+  }, 409)
 }
 
 // ---------------------------------------------------------------------------
@@ -292,8 +353,6 @@ type ResetDataBody = {
 app.post('/reset-data', async (c) => {
   const denied = await denyUnlessRestorePermission(c)
   if (denied) return denied
-  const defaultAdminDenied = await denyUnlessDefaultAdmin(c)
-  if (defaultAdminDenied) return defaultAdminDenied
   if (await rateLimited(c, 'reset_data', 5, 600)) {
     return c.json({ error: 'Too many reset attempts. Wait a few minutes and try again.' }, 429)
   }
@@ -349,10 +408,9 @@ app.post('/reset-data', async (c) => {
     // whether or not this toggle is used. Allocation tables are listed
     // first since they reference sale_items/return_items.
     if (includeSales) {
-      tablesToClear.unshift('sale_record_events')
-      tablesToClear.splice(1, 0, 'return_mutation_receipts')
-      tablesToClear.splice(2, 0, 'return_create_receipts', 'return_create_guards')
+      tablesToClear.unshift(...RESET_LOCKED_SALE_TABLES, 'sale_record_events', 'return_mutation_receipts', 'return_create_receipts', 'return_create_guards')
       tablesToClear.push(
+        'return_replacement_items',
         'return_item_batch_allocations',
         'sale_item_batch_allocations',
         'return_items',
@@ -416,7 +474,7 @@ app.post('/reset-data', async (c) => {
       }
 
       const deletes = resetDeleteStatements(await presentResetTables(db, tablesToClear))
-      await executeStockTransaction(db, guardSaleRecordReset(deletes, Number(user.id)), 'retry')
+      await executeStockTransaction(db, guardSaleRecordReset(deletes, user), 'retry')
       // Deliberately NOT touched by either toggle: customers, suppliers,
       // delivery_contacts, custom_fields, import job history, and every
       // settings/user/branch/category/unit table.
@@ -436,6 +494,16 @@ app.post('/reset-data', async (c) => {
       // a partial R2 failure here never rolls back or fails the D1 delete
       // that already succeeded, it's just reported back to the caller.
       const imageDeleteErrors: string[] = []
+      if (imageKeysToDelete.length) {
+        // A promotion or a setting may show the same picture.
+        try {
+          const shown = shownUploadKeys(await uploadTextsInUse(db), imageKeysToDelete)
+          imageKeysToDelete = imageKeysToDelete.filter((key) => !shown.has(key))
+        } catch (error) {
+          imageKeysToDelete = []
+          imageDeleteErrors.push(`pictures kept: ${(error as Error).message}`)
+        }
+      }
       let imagesDeleted = 0
       // Tier-aware shadow: the module-level constant keeps its Paid 500,
       // while a Free deployment gets the number that actually fits Free's
@@ -444,13 +512,20 @@ app.post('/reset-data', async (c) => {
       const imageDeleteCap = getPlanLimits(c.env).maxImageDeletesPerReset
       const imagesOverCap = Math.max(0, imageKeysToDelete.length - imageDeleteCap)
       if (includeImages && imageKeysToDelete.length) {
+        const goneNames: string[] = []
         for (const key of imageKeysToDelete.slice(0, imageDeleteCap)) {
           try {
             await deleteObject(c.env.ASSETS, key)
             imagesDeleted += 1
+            goneNames.push(key.replace(/^uploads\//, ''))
           } catch (error) {
             imageDeleteErrors.push(`${key}: ${(error as Error).message || 'unknown error'}`)
           }
+        }
+        try {
+          await db.prepare('DELETE FROM file_assets WHERE stored_name IN (SELECT value FROM json_each(@gone))').run({ gone: JSON.stringify(goneNames) })
+        } catch (error) {
+          imageDeleteErrors.push(`Library rows: ${(error as Error).message}`)
         }
       }
 
@@ -497,7 +572,7 @@ app.post('/reset-data', async (c) => {
         message: `Products reset complete - products, their received dates, and their branch stock deleted${includeMovements ? ', movement/audit history deleted' : ''}${includeSales ? ', sales and returns deleted' : ''}${includeImages ? `, ${imagesDeleted} image file(s) deleted` : ''}. ${keptSuffix} A fresh backup was taken first.${imagesOverCap ? ` Note: ${imagesOverCap} more image file(s) were left in storage -- a single request cannot delete more than ${imageDeleteCap}. They are no longer referenced by any product and can be removed from the Library.` : ''}${imageDeleteErrors.length ? ` Note: ${imageDeleteErrors.length} image file(s) failed to delete from storage (the database was still updated correctly).` : ''}`,
       })
     } catch (error) {
-      return c.json({ success: false, error: (error as Error).message || 'Reset failed' }, 500)
+      return resetFailed(c, error, 'Reset failed')
     }
   }
 
@@ -511,118 +586,54 @@ app.post('/reset-data', async (c) => {
   // delete strictly more data than 'products' does. Previously only
   // 'products' had this gate, a real gap: a failed/missing backup let
   // 'sales' and 'all' proceed with no safety net at all. Same pattern --
-  // if this throws, the request aborts here, nothing below has touched
-  // the database yet.
-  try {
-    await createCloudflareBackup(c.env, 'manual')
-  } catch (error) {
-    return c.json({
-      success: false,
-      error: `Reset aborted: could not create a backup first (${(error as Error).message || 'unknown error'}). No data was changed.`,
-    }, 500)
-  }
+  // unless the backup is complete, nothing below has touched the database
+  // yet.
+  const backupDenied = await denyUnlessBackupReady(c, 'Reset', { name: 'reset_data', windowSeconds: 600 })
+  if (backupDenied) return backupDenied
 
   try {
-    const statements: Array<{ sql: string }> = [
-      { sql: 'DELETE FROM transfer_operation_members' },
-      { sql: 'DELETE FROM transfer_operation_receipts' },
-      { sql: 'DELETE FROM sale_record_events' },
-      { sql: 'DELETE FROM sale_not_paid_stock_recovery_members' },
-      { sql: 'DELETE FROM sale_not_paid_stock_recovery_receipts' },
-      { sql: 'DELETE FROM sale_incident_recovery_members' },
-      { sql: 'DELETE FROM sale_incident_recovery_receipts' },
-      { sql: 'DELETE FROM return_mutation_receipts' },
-      { sql: 'DELETE FROM return_create_receipts' },
-      { sql: 'DELETE FROM return_create_guards' },
-      { sql: 'DELETE FROM return_item_batch_allocations' },
-      { sql: 'DELETE FROM sale_item_batch_allocations' },
-      { sql: 'DELETE FROM return_items' },
-      { sql: 'DELETE FROM returns' },
-      { sql: 'DELETE FROM sale_items' },
-      { sql: 'DELETE FROM sales' },
-      { sql: 'DELETE FROM inventory_movements' },
-      { sql: 'DELETE FROM stock_transfers' },
-      { sql: 'DELETE FROM stock_row_moves' },
-      { sql: 'UPDATE branch_stock SET quantity = 0, rfid_confirmed_qty = 0' },
-      { sql: 'UPDATE branch_batch_stock SET quantity = 0' },
-      { sql: 'DELETE FROM damaged_stock_lots' },
-      { sql: 'UPDATE products SET stock_quantity = 0' },
+    const tables = await presentResetTables(db, mode === 'all' ? [...SALES_RESET_TABLES, ...FULL_RESET_EXTRA_TABLES] : SALES_RESET_TABLES)
+    let keptFiles: number[] = []
+    if (mode === 'all') {
+      const files = await db.prepare('SELECT id, stored_name, public_path FROM file_assets').all<{ id: number; stored_name: string; public_path: string }>()
+      const shown = uploadNamesShown(await uploadTextsInUse(db, tables), files.flatMap(uploadAssetNames))
+      keptFiles = files.filter((file) => uploadAssetNames(file).some((name) => shown.has(name))).map((file) => file.id)
+    }
+    const statements: ResetStatement[] = [
+      ...resetDeleteStatements(tables),
+      // The Library keeps the pictures that settings, accounts and promotions show; their files stay too (below).
+      ...(mode === 'all' ? [{
+        sql: 'DELETE FROM file_assets WHERE id NOT IN (SELECT value FROM json_each(@kept))',
+        params: { kept: JSON.stringify(keptFiles) },
+      }, { sql: "DELETE FROM pending_actions WHERE section NOT IN ('fees', 'branches')" }] : []),
+      // Expenses survive both modes, so a driver one of them names stays (same rule as the Delivery contacts section reset).
+      ...(mode === 'all' ? [{ sql: RESET_UNUSED_DELIVERY_CONTACTS_SQL }] : [
+        { sql: 'UPDATE branch_stock SET quantity = 0, rfid_confirmed_qty = 0' },
+        { sql: 'UPDATE branch_batch_stock SET quantity = 0' },
+        { sql: 'UPDATE products SET stock_quantity = 0' },
+      ]),
+      { sql: 'DELETE FROM action_history' },
     ]
 
-    if (mode === 'all') {
-      statements.push(
-        // Reviewed group/removal actions bind product identity, graph
-        // snapshots and action-history rows. Clear all receipt children
-        // before their parents and before products/history.
-        { sql: 'DELETE FROM product_conflict_action_group_members' },
-        { sql: 'DELETE FROM product_remove_operations' },
-        { sql: 'DELETE FROM product_conflict_action_groups' },
-        { sql: 'DELETE FROM product_conflict_action_reviews' },
-        // Durable selected-conflict receipts refer to products and history.
-        // Clear case children before parent runs and before either target.
-        { sql: 'DELETE FROM product_conflict_merge_run_cases' },
-        { sql: 'DELETE FROM product_conflict_merge_runs' },
-        // Conflicts decisions (0273) name products by id; leave none for an id a new product could reuse.
-        { sql: 'DELETE FROM product_conflict_marks' },
-        { sql: 'DELETE FROM product_batches' },
-        { sql: 'DELETE FROM products' },
-        { sql: 'DELETE FROM branch_stock' },
-        { sql: 'DELETE FROM customers' },
-        { sql: 'DELETE FROM suppliers' },
-        // Fees survive both modes, so a driver an expense still names stays (same rule as the Delivery contacts section reset).
-        { sql: RESET_UNUSED_DELIVERY_CONTACTS_SQL },
-        { sql: 'DELETE FROM custom_fields' },
-        // Import bookkeeping added after the original reset route. Clear
-        // every job-scoped ledger before deleting import_jobs so a genuine
-        // "start over" does not leave materialized CSV rows, idempotency
-        // commits, guards, grouping state, image plans, or merge evidence
-        // from the previous run behind.
-        { sql: 'DELETE FROM import_auto_merges' },
-        { sql: 'DELETE FROM import_sales_commits' },
-        { sql: 'DELETE FROM import_stock_action_guards' },
-        { sql: 'DELETE FROM import_stock_action_commits' },
-        { sql: 'DELETE FROM import_stock_action_groups' },
-        { sql: 'DELETE FROM import_job_image_renames' },
-        { sql: 'DELETE FROM import_job_image_matches' },
-        { sql: 'DELETE FROM import_job_row_signatures' },
-        { sql: 'DELETE FROM import_job_source_rows' },
-        { sql: 'DELETE FROM import_job_errors' },
-        { sql: 'DELETE FROM import_job_batches' },
-        { sql: 'DELETE FROM import_job_rows' },
-        { sql: 'DELETE FROM import_job_files' },
-        { sql: 'DELETE FROM import_jobs' },
-        // Real bug fixed here (flagged but not fixed in Part 237): mode='all'
-        // blanket-wipes every R2 object under 'uploads/' below, which
-        // includes file-library assets, but never deleted their `file_assets`
-        // D1 rows -- Library would show broken images pointing at objects
-        // that no longer exist. `import_job_files.file_asset_id` is nullable
-        // and already deleted above, so this has no dependency ordering
-        // issue.
-        { sql: 'DELETE FROM file_assets' },
-        { sql: 'DELETE FROM action_history' },
-        // Keep: branches, categories, units, settings, users, roles.
-      )
-    } else {
-      statements.push(
-        { sql: 'DELETE FROM action_history' },
-      )
-    }
-
-    await executeStockTransaction(db, guardSaleRecordReset(statements, Number(user.id)), 'retry')
+    await executeStockTransaction(db, guardSaleRecordReset(statements, user), 'retry')
 
     // mode 'all' wipes the import tables in `statements` above; the two BULK
     // members (import_job_rows, import_job_source_rows) live on the separate
     // import-staging DB (see lib/db.ts), so the DELETEs above hit only the
     // main DB's now-empty shells -- clear the real staging on its own DB.
     // No-op in single-DB environments where db.staging === db.
+    const resetSweepErrors: string[] = []
     if (mode === 'all') {
-      await db.staging.batch([
-        { sql: `DELETE FROM import_job_rows` },
-        { sql: `DELETE FROM import_job_source_rows` },
-      ])
+      try {
+        await db.staging.batch([
+          { sql: `DELETE FROM import_job_rows` },
+          { sql: `DELETE FROM import_job_source_rows` },
+        ])
+      } catch (error) {
+        resetSweepErrors.push(`import staging: ${(error as Error).message}`)
+      }
     }
 
-    const resetSweepErrors: string[] = []
     if (mode === 'all') {
       // Best-effort R2 cleanup -- not part of the atomic D1 batch (R2 has no
       // transactional link to D1), so failures here are logged but never
@@ -660,12 +671,25 @@ app.post('/reset-data', async (c) => {
       // failures are now counted in the audit record instead of vanishing.
       // variants/ = thumbnails derived from uploads/ (lib/imageVariantStore.ts); leaving them
       // behind would keep the wiped photos reachable at /uploads/_v/...
+      const kept = new Set<string>()
+      let texts: string[] | null = null
+      try {
+        texts = await uploadTextsInUse(db)
+      } catch (error) {
+        resetSweepErrors.push(`pictures kept: ${(error as Error).message}`)
+      }
       for (const prefix of ['uploads/', 'variants/', 'imports/']) {
+        if (!texts && prefix !== 'imports/') continue
         try {
-          const objects = await listObjects(c.env.ASSETS, prefix)
-          const result = await deleteObjectsBulk(c.env.ASSETS, objects.map((o) => o.key))
+          const keys = (await listObjects(c.env.ASSETS, prefix)).map((o) => o.key)
+          if (texts && prefix === 'uploads/') {
+            const shown = [...shownUploadKeys(texts, keys)]
+            for (const key of [...shown, ...variantKeysForUploadKeys(shown)]) kept.add(key)
+          }
+          const result = await deleteObjectsBulk(c.env.ASSETS, keys.filter((key) => !kept.has(key)))
           resetSweepErrors.push(...result.errors.map((e) => `${prefix}: ${e}`))
         } catch (error) {
+          if (prefix === 'uploads/' && !kept.size) texts = null // which small copies belong to a picture that is shown is not known either
           resetSweepErrors.push(`${prefix}: ${(error as Error).message || 'unknown error'}`)
         }
       }
@@ -705,7 +729,7 @@ app.post('/reset-data', async (c) => {
       keptCount: keptDrivers,
     })
   } catch (error) {
-    return c.json({ success: false, error: (error as Error).message || 'Reset failed' }, 500)
+    return resetFailed(c, error, 'Reset failed')
   }
 })
 
@@ -1322,8 +1346,8 @@ app.post('/finalize-migration', async (c) => {
 //      failure-only allowance as the profile save and Google unlink);
 //   4. a seed admin password configured (BUSINESS_OS_ADMIN_PASSWORD) --
 //      the wipe deletes every user, so without one nobody could sign in;
-//   5. a full backup completed first, the same forced-backup rule every
-//      /reset-data mode follows (Part 248).
+//   5. a full backup completed first, pictures included (createBackupForReset),
+//      the same forced-backup rule /reset-data's sales and all modes follow.
 // Each refusal happens before anything is touched.
 // ---------------------------------------------------------------------------
 export const FACTORY_RESET_CONFIRM_PHRASE = 'FACTORY RESET'
@@ -1332,8 +1356,8 @@ app.post('/factory-reset', async (c) => {
   const user = c.get('user')
   const denied = await denyUnlessRestorePermission(c)
   if (denied) return denied
-  const defaultAdminDenied = await denyUnlessDefaultAdmin(c)
-  if (defaultAdminDenied) return defaultAdminDenied
+  const adminDenied = await denyUnlessAdministrator(c, isAdminControlUser(user))
+  if (adminDenied) return adminDenied
   // Matches backend's factory-reset rate limit (2 attempts / 30 minutes) --
   // deliberately tighter than reset-data's 5/10min since this is the more
   // destructive of the two.
@@ -1361,27 +1385,26 @@ app.post('/factory-reset', async (c) => {
   const tooLarge = await denyUnlessResetFits(c)
   if (tooLarge) return tooLarge
 
-  try {
-    await createCloudflareBackup(c.env, 'manual')
-  } catch (error) {
-    return c.json({
-      success: false,
-      error: `Factory reset aborted: could not create a backup first (${(error as Error).message || 'unknown error'}). No data was changed.`,
-    }, 500)
-  }
+  const backupDenied = await denyUnlessBackupReady(c, 'Factory reset', { name: 'factory_reset', windowSeconds: 30 * 60 })
+  if (backupDenied) return backupDenied
 
   try {
-    const droppedCustomTables = await dropAllCustomTables(c.env)
-
-    await executeStockTransaction(db, guardSaleRecordReset(resetDeleteStatements(await presentResetTables(db, FACTORY_RESET_TABLES)), Number(user.id)), 'retry')
+    await executeStockTransaction(db, guardSaleRecordReset(resetDeleteStatements(await presentResetTables(db, FACTORY_RESET_TABLES)), user), 'retry')
+    // From here on everything is gone: what still fails is reported, and never keeps the first account from being made anew.
+    const r2Errors: string[] = []
+    const stillToClear = async (what: string, clear: () => Promise<unknown>) => {
+      try { await clear() } catch (error) { r2Errors.push(`${what}: ${(error as Error).message || 'unknown error'}`) }
+    }
+    let droppedCustomTables: string[] = []
+    await stillToClear('custom tables', async () => { droppedCustomTables = await dropAllCustomTables(c.env) })
     // The two bulk import-staging tables live on the separate import-staging DB
     // (see lib/db.ts); FACTORY_RESET_TABLES' DELETE of import_job_rows hits only
     // the main DB's empty shell, so clear the real staging on its own DB. No-op
     // in single-DB environments.
-    await db.staging.batch([
+    await stillToClear('import staging', () => db.staging.batch([
       { sql: `DELETE FROM import_job_rows` },
       { sql: `DELETE FROM import_job_source_rows` },
-    ])
+    ]))
 
     const invariants = await ensureCoreDataInvariants(c.env)
 
@@ -1390,7 +1413,6 @@ app.post('/factory-reset', async (c) => {
     // logged in the response but never blocks the reset from reporting
     // success (the D1 wipe + reseed is the part that must not half-finish).
     let deletedObjectCount = 0
-    const r2Errors: string[] = []
     // K4: chunked BULK deletes, same reasoning as reset-data's sweep above
     // (one subrequest per 1,000 keys; the old per-object Promise.all was
     // unbounded). deletedObjectCount now counts actual successes, not the
@@ -1417,6 +1439,7 @@ app.post('/factory-reset', async (c) => {
     })
 
     await rotateEpochAfterReset(c.env, 'factory-reset')
+    await closeLiveConnections(c.env, null)
 
     return c.json({
       success: true,
@@ -1429,7 +1452,7 @@ app.post('/factory-reset', async (c) => {
       r2CleanupErrors: r2Errors.length ? r2Errors : undefined,
     })
   } catch (error) {
-    return c.json({ success: false, error: (error as Error).message || 'Factory reset failed' }, 500)
+    return resetFailed(c, error, 'Factory reset failed')
   }
 })
 

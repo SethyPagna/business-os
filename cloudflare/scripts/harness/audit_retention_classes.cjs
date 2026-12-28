@@ -128,6 +128,7 @@ const ROWS = [
 
   // ---- everything else follows the retention setting
   ['user', 'login', PURGED],
+  ['user', 'login_failed', PURGED],
   ['user', 'login_device_pending', PURGED],
   ['user', 'login_device_rejected', PURGED],
   ['user', 'login_known_leaked_password', PURGED],
@@ -150,7 +151,7 @@ const ROWS = [
   ['user', 'shop_device_marked', PURGED],
   ['user', 'shop_device_unmarked', PURGED],
   ['user', 'shop_device_rows_removed', PURGED],
-  ['system', 'step_up_refused', PURGED],
+  ['system', 'step_up_refused', KEPT],
   ['system', 'factory_reset', KEPT],
   ['system', 'reset_data', KEPT],
   ['system', 'finalize_migration', KEPT],
@@ -268,7 +269,7 @@ const ROWS = [
   ['file', 'delete', PURGED],
   ['note', 'create', PURGED],
   ['note', 'delete', PURGED],
-  ['backup', 'create', PURGED],
+  ['backup', 'create', KEPT],
   ['backup', 'restore', KEPT],
   ['backup', 'update', PURGED],
   ['backup', 'maintenance_release_failed', PURGED],
@@ -314,13 +315,15 @@ const OWNER_KEPT = [
   ['delivery_contact', 'update'], ['delivery_contact', 'action_redo'], ['supplier_cascade', 'rename'], ['branch', 'update'],
   ['pending_action', 'approve', '{"section":"branches"}'], ['pending_action', 'reject', '{"section":"products"}'],
   ['pending_action', 'resubmit', '{"section":"products"}'], ['portal_submission', 'review'], ['product', 'delete'],
+  // Owner, 27 Oct 2026: every backup made and every refused restore or reset.
+  ['backup', 'create'], ['system', 'step_up_refused'],
 ]
 const OWNER_PRUNED = [
   ['user', 'login'], ['user', 'device_approved'], ['user', 'device_rejected'], ['user', 'session_revoked'],
-  ['system', 'step_up_refused'], ['system', 'import_orphan_staging_clean'], ['settings', 'update'],
+  ['system', 'import_orphan_staging_clean'], ['settings', 'update'],
   ['import_job', 'import_job_create'], ['import_job', 'import_job_start'], ['import_job', 'import_job_upload'],
   ['customer', 'create'], ['customer', 'award_points'], ['customer', 'portal_reset'], ['supplier', 'create'],
-  ['brand', 'rename'], ['branch', 'create'], ['promotion', 'update'], ['backup', 'create'], ['file', 'upload'],
+  ['brand', 'rename'], ['branch', 'create'], ['promotion', 'update'], ['backup', 'update'], ['file', 'upload'],
   ['backup', 'drive_connect'], ['backup', 'drive_disconnect'],
   ['product', 'wire_images'], ['note', 'delete'],
 ]

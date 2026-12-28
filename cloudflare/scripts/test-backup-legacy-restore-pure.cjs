@@ -212,7 +212,8 @@ async function main() {
     const operations = f.sql.prepare('SELECT * FROM sale_bulk_operations ORDER BY request_id').all()
     assert.equal((await bulk.replay(f, operations[0].history_id, 'undo', 0)).status, 200)
     assert.equal((await bulk.replay(f, operations[1].history_id, 'redo', 1)).status, 200)
-    const replayBundleTables = backup.BACKUP_TABLES.filter(table => backup.SALE_REPLAY_RESTORE_BUNDLE.includes(table) || backup.SALE_REPLAY_OPTIONAL_TABLES.includes(table))
+    // A set that holds products holds their typed costs too.
+    const replayBundleTables = backup.BACKUP_TABLES.filter(table => backup.SALE_REPLAY_RESTORE_BUNDLE.includes(table) || backup.SALE_REPLAY_OPTIONAL_TABLES.includes(table) || table === 'product_cost_entries')
     const replayBundleBefore = snap(replayBundleTables)
     const scopedCreated = await backup.createSectionBackup(f.env, ['products', 'sales', 'return_mutation_receipts', 'sale_record_events'], 'manual')
     const scopedDocument = JSON.parse(f.env.ASSETS._store.get(scopedCreated.key).body)

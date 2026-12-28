@@ -68,6 +68,13 @@ check('define values are JSON-quoted so esbuild sees a string literal', () => {
   ])
 })
 
+check('the version carries its commit as a tag, a build without one does not', () => {
+  assert.deepStrictEqual(deploy.buildTagArgs({ revision: 'aaaaaaaaaaaa' }), ['--tag', 'aaaaaaaaaaaa'])
+  assert.deepStrictEqual(deploy.buildTagArgs({ revision: 'dev' }), [])
+  assert.deepStrictEqual(deploy.buildTagArgs({ revision: 'aaaaaaaaaaaa' }, ['--tag', 'mine']), [], 'an own tag wins')
+  assert.match(read('scripts/deploy.cjs'), /\.\.\.buildDefineArgs\(stamp\), \.\.\.buildTagArgs\(stamp, passthrough\)/)
+})
+
 // --- the wiring that made the incident invisible ----------------------------
 
 const runtime = read('src/routes/runtime.ts')

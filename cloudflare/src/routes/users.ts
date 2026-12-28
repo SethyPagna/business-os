@@ -3,11 +3,11 @@ import { enqueueImageNormalization } from '../lib/imageAudit'
 import { currentPasswordHashPrefix, describePasswordHash, hashPassword, isCurrentPasswordHash, passwordPepperStatus, PASSWORD_HASH_ALGORITHM, PASSWORD_HASH_ITERATIONS } from '../lib/passwordHash'
 import { getDb } from '../lib/db'
 import { buildUserRenameStatements } from '../lib/userIdentity'
-import { requireAuth, revokeUserSessions, type SessionUser } from '../lib/auth'
+import { closeLiveConnections, requireAuth, revokeUserSessions, type SessionUser } from '../lib/auth'
 import { audit, changedFields, auditChangeColumns, requestDeviceColumnSql, requestDeviceParams } from '../lib/audit'
 import { isAdminControlUser, normalizePermissionMap } from '../lib/permissions'
 import { DEFAULT_ROLE_PERMISSIONS } from '../lib/roleDefaults'
-import { isAdminControlGuardAbort, lastAdminRequiredBody, planAdminControlWrite } from '../lib/adminControlGuard'
+import { adminControlChangedBody, isAdminControlChanged, isAdminControlGuardAbort, lastAdminRequiredBody, planAdminControlWrite } from '../lib/adminControlGuard'
 import { assertUpdatedAtMatch, getExpectedUpdatedAt, writeConflictResponse, WriteConflictError } from '../lib/conflictControl'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { bumpVersions } from '../lib/cache'
@@ -102,53 +102,96 @@ async function refuseWrongCurrentPassword(c: Ctx, userId: number | string, curre
   return c.json({ success: false, error: 'Current password is incorrect', code: 'incorrect_password' }, 400)
 }
 
+// Writes that hand over an administrator account need the password of the administrator who makes them, so a session left
+// open is not enough to take the shop over:
+//   - making somebody an administrator (a new account, a raise, a role that gains full control, one let back in);
+//   - another e-mail address on an administrator's account, the own one included: the reset link goes there;
+//   - a new password for another administrator.
+// Asked after every other check, so the password is typed once, for a change that would save. Whoever has lost the password
+// uses the e-mailed link, another administrator, or the one-time link of ops/scripts/admin-way-back.mjs.
+async function refuseWithoutOwnPassword(c: Ctx, body: Record<string, unknown>): Promise<Response | null> {
+  const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : ''
+  if (!currentPassword) {
+    return c.json({ success: false, error: 'Enter your current password to confirm. No data was changed.', code: 'current_password_required' }, 400)
+  }
+  const actorId = Number(c.get('user')?.id || 0)
+  const account = await getDb(c.env).prepare('SELECT password FROM users WHERE id = @id AND is_active = 1 AND deleted_at IS NULL')
+    .get<{ password: string | null }>({ id: actorId })
+  return refuseWrongCurrentPassword(c, actorId, currentPassword, String(account?.password || ''))
+}
+
+function movesAdminEmail(target: SessionUser | SecurityContextRow, before: unknown, after: string | null): boolean {
+  return isAdminControlUser(target) && normalizeLookup(before) !== normalizeLookup(after)
+}
+
 function conflictResult(error: unknown) {
   if (error instanceof WriteConflictError) return writeConflictResponse(error)
   return null
 }
 
+// In the error of the first statement of an account's save when somebody else saved it after it was read here.
+const ACCOUNT_CHANGED = 'account_changed'
+
 type IdentityRow = { id: number }
 
+type SignInNames = { username?: string; name?: string; email?: string | null; phoneLookup?: string | null }
+type IdentityConflict = { error: string; code: string }
+const identityTaken = (field: 'username' | 'name' | 'email' | 'phone', error: string): IdentityConflict => ({ error, code: `${field}_taken` })
+
+// `before`: the names the account has now. Somebody else may hold one of them from an older day; that never stops a save that leaves it alone.
 async function findUserIdentityConflict(
   c: Ctx,
-  input: { username?: string; name?: string; email?: string | null; phoneLookup?: string | null },
+  input: SignInNames,
   excludeUserId: number | string | null = null,
-): Promise<{ field: string; message: string } | null> {
+  before: SignInNames = {},
+): Promise<IdentityConflict | null> {
   const db = getDb(c.env)
   const excludeId = Number(excludeUserId || 0) || 0
 
   const usernameLookup = normalizeLookup(input.username)
-  if (usernameLookup) {
+  if (usernameLookup && usernameLookup !== normalizeLookup(before.username)) {
     const row = await db.prepare(
       `SELECT id FROM users WHERE lower(trim(username)) = @username AND (@exclude = 0 OR id != @exclude) LIMIT 1`,
     ).get<IdentityRow>({ username: usernameLookup, exclude: excludeId })
-    if (row) return { field: 'username', message: 'Username already exists' }
+    if (row) return identityTaken('username', 'Username already exists')
   }
 
   const nameLookup = normalizeLookup(input.name)
-  if (nameLookup) {
+  if (nameLookup && nameLookup !== normalizeLookup(before.name)) {
     const row = await db.prepare(
       `SELECT id FROM users WHERE lower(trim(name)) = @name AND (@exclude = 0 OR id != @exclude) LIMIT 1`,
     ).get<IdentityRow>({ name: nameLookup, exclude: excludeId })
-    if (row) return { field: 'name', message: 'Name already exists' }
+    if (row) return identityTaken('name', 'Name already exists')
   }
 
   const emailLookup = normalizeLookup(input.email)
-  if (emailLookup) {
+  if (emailLookup && emailLookup !== normalizeLookup(before.email)) {
     const row = await db.prepare(
       `SELECT id FROM users WHERE lower(trim(email)) = @email AND (@exclude = 0 OR id != @exclude) LIMIT 1`,
     ).get<IdentityRow>({ email: emailLookup, exclude: excludeId })
-    if (row) return { field: 'email', message: 'Email already exists' }
+    if (row) return identityTaken('email', 'Email already exists')
   }
 
-  if (input.phoneLookup) {
+  if (input.phoneLookup && input.phoneLookup !== before.phoneLookup) {
     const row = await db.prepare(
       `SELECT id FROM users WHERE phone_lookup = @phone AND (@exclude = 0 OR id != @exclude) LIMIT 1`,
     ).get<IdentityRow>({ phone: input.phoneLookup, exclude: excludeId })
-    if (row) return { field: 'phone', message: 'Phone number already exists' }
+    if (row) return identityTaken('phone', 'Phone number already exists')
   }
 
-  return null
+  // Everybody signs in with their username, name, e-mail or phone (routes/auth.ts, /login). So a new one of these may not be any of the four of somebody
+  // else: with that person's e-mail as a username, the e-mail would open the new owner's sign-in and never again the right one.
+  const digits = (value: unknown) => (/^[\d\s+().-]+$/.test(String(value || '').trim()) ? normalizePhoneLookup(value) : '')
+  const taken: Array<[IdentityConflict, string[]]> = []
+  if (usernameLookup && usernameLookup !== normalizeLookup(before.username)) taken.push([identityTaken('username', 'Username already exists'), [usernameLookup, digits(usernameLookup)]])
+  if (nameLookup && nameLookup !== normalizeLookup(before.name)) taken.push([identityTaken('name', 'Name already exists'), [nameLookup, digits(nameLookup)]])
+  if (emailLookup && emailLookup !== normalizeLookup(before.email)) taken.push([identityTaken('email', 'Email already exists'), [emailLookup]])
+  if (input.phoneLookup && input.phoneLookup !== before.phoneLookup) taken.push([identityTaken('phone', 'Phone number already exists'), [input.phoneLookup]])
+  if (!taken.length) return null
+  const row = await db.prepare(`SELECT k.key AS nth FROM json_each(@wanted) k, json_each(k.value) w JOIN users u
+      ON w.value <> '' AND (lower(trim(u.username)) = w.value OR lower(trim(COALESCE(u.name, ''))) = w.value OR lower(trim(COALESCE(u.email, ''))) = w.value OR u.phone_lookup = w.value)
+    WHERE u.deleted_at IS NULL AND u.id != @exclude LIMIT 1`).get<{ nth: number }>({ wanted: JSON.stringify(taken.map(([, values]) => values)), exclude: excludeId })
+  return row ? taken[Number(row.nth)][0] : null
 }
 
 type SecurityContextRow = {
@@ -298,6 +341,25 @@ async function resolveDefaultOrg(c: Ctx, actor: SessionUser) {
     groupId = defaultGroup?.id || null
   }
   return { orgId, groupId }
+}
+
+// The first statement of every save of an account: it is as it was read, or already as this request saves it (a batch whose answer was lost is sent again,
+// lib/db.ts). `saved`: column and value.
+function accountAsReadStatement(id: unknown, seen: unknown, saved: Record<string, unknown>) {
+  return {
+    sql: `SELECT CASE WHEN EXISTS (SELECT 1 FROM users WHERE id = @id AND (updated_at IS @seen OR (${Object.keys(saved).map((column) => `${column} IS @${column}`).join(' AND ')})))
+      THEN 1 ELSE json_extract('{}', '${ACCOUNT_CHANGED}') END`,
+    params: { ...saved, id, seen: seen ?? null } as Record<string, string | number | null>,
+  }
+}
+
+async function accountChangedAnswer(c: Ctx, id: string | number, body: Record<string, unknown>) {
+  const conflict = writeConflictResponse(new WriteConflictError('user', sanitizeUserRow(await getUserWithRole(c, id)), getExpectedUpdatedAt(body), 'updated'))
+  return c.json(conflict.body, conflict.status)
+}
+
+function signInNamesOf(row: Record<string, unknown>): SignInNames {
+  return { username: String(row.username ?? ''), name: String(row.name ?? ''), email: String(row.email ?? ''), phoneLookup: normalizePhoneLookup(row.phone) }
 }
 
 function mapIdentityErrorMessage(message: string): string | null {
@@ -537,6 +599,9 @@ app.delete('/users/:id/avatar', async (c) => {
 
 // -- User CRUD (admin control) --------------------------------------------
 
+// One value for the check and for the write: JavaScript and the database do not round every number text alike.
+const activeFlag = (value: unknown) => (Number(value) === 1 ? 1 : 0)
+
 app.post('/users', async (c) => {
   const actor = c.get('user')
   if (!isAdminControlUser(actor)) return c.json({ success: false, error: 'No permission' }, 403)
@@ -560,29 +625,37 @@ app.post('/users', async (c) => {
   const phone = String(body.phone || '').trim() || null
   const phoneLookup = phone ? normalizePhoneLookup(phone) : null
   const conflict = await findUserIdentityConflict(c, { username, name, email, phoneLookup })
-  if (conflict) return c.json({ success: false, error: conflict.message }, 409)
+  if (conflict) return c.json({ success: false, ...conflict }, 409)
   const avatar = await resolveAvatarWrite(c, body.avatar_path, null)
   if (!avatar.ok) return avatar.response
 
   try {
+    const db = getDb(c.env)
+    const role = await db.prepare('SELECT id, code, permissions FROM roles WHERE id = @id LIMIT 1').get<{ id: number; code: string | null; permissions: string | null }>({ id: roleId })
+    if (!role) return c.json({ success: false, error: 'Selected role no longer exists' }, 400)
+    const permissions = JSON.stringify(normalizePermissionMap(body.permissions))
+    if (isAdminControlUser({ permissions, role_code: role.code, role_permissions: role.permissions })) {
+      const refused = await refuseWithoutOwnPassword(c, body)
+      if (refused) return refused
+    }
     const { orgId, groupId } = await resolveDefaultOrg(c, actor)
     const hash = await hashPassword(password, c.env)
-    const db = getDb(c.env)
-    const role = await db.prepare('SELECT id FROM roles WHERE id = @id LIMIT 1').get<{ id: number }>({ id: roleId })
-    if (!role) return c.json({ success: false, error: 'Selected role no longer exists' }, 400)
+    // The role must still be what was just checked: it can gain full control while the password is hashed.
     const result = await db.prepare(`
       INSERT INTO users (
         username, name, organization_id, organization_group_id, phone, phone_lookup, phone_verified,
         email, email_verified, avatar_path, password, permissions, role_id, is_active
-      ) VALUES (@username, @name, @org, @group, @phone, @phone_lookup, 0, @email, 0, @avatar, @password, @permissions, @role_id, @is_active)
+      ) SELECT @username, @name, @org, @group, @phone, @phone_lookup, 0, @email, 0, @avatar, @password, @permissions, @role_id, @is_active
+      WHERE EXISTS (SELECT 1 FROM roles WHERE id = @role_id AND code IS @role_code AND permissions IS @role_permissions)
     `).run({
       username, name, org: orgId, group: groupId, phone, phone_lookup: phoneLookup,
       email, avatar: avatar.value, password: hash,
-      permissions: JSON.stringify(normalizePermissionMap(body.permissions)), role_id: roleId,
-      is_active: body.is_active == null ? 1 : body.is_active,
+      permissions, role_id: roleId, role_code: role.code ?? null, role_permissions: role.permissions ?? null,
+      is_active: body.is_active == null ? 1 : activeFlag(body.is_active),
     })
+    if (result.changes === 0) return c.json(adminControlChangedBody(), 409)
     const createdId = result.lastInsertRowid
-    await audit(c.env, actor?.id ?? null, actor?.name ?? null, 'create', 'user', createdId, { username, name, roleId })
+    await audit(c.env, actor?.id ?? null, actor?.name ?? null, 'create', 'user', createdId, { username, name, roleId, ...(permissions === '{}' ? {} : { permissions: JSON.parse(permissions) }) })
     c.executionCtx.waitUntil(broadcast(c.env, 'users', { action: 'create', id: createdId }))
     return c.json({ success: true, id: createdId })
   } catch (error) {
@@ -624,17 +697,30 @@ app.put('/users/:id', async (c) => {
   const name = String(body.name || username).trim()
   const phone = String(body.phone || '').trim() || null
   const phoneLookup = phone ? normalizePhoneLookup(phone) : null
-  const conflict = await findUserIdentityConflict(c, { username, name, email, phoneLookup }, id)
-  if (conflict) return c.json({ success: false, error: conflict.message }, 409)
+  const conflict = await findUserIdentityConflict(c, { username, name, email, phoneLookup }, id, signInNamesOf(existing))
+  if (conflict) return c.json({ success: false, ...conflict }, 409)
   const avatar = await resolveAvatarWrite(c, body.avatar_path, (existing.avatar_path as string | null) ?? null)
   if (!avatar.ok) return avatar.response
 
   const markDeleted = !!body.delete_user
-  const nextIsActive = markDeleted ? 0 : (body.is_active ?? Number(existing.is_active || 0))
+  const nextIsActive = markDeleted ? 0 : activeFlag(body.is_active ?? existing.is_active)
+  const nextRoleId = body.role_id ? Number(body.role_id) : null
   const nextPermissions = body.permissions === undefined ? parseJsonSafe(existing.permissions) : normalizePermissionMap(body.permissions)
   // Never leave zero active administrators (FX-sec2, lib/adminControlGuard.ts).
-  const adminGuard = await planAdminControlWrite(db, { user: { id, roleId: body.role_id || null, permissions: JSON.stringify(nextPermissions), active: Number(nextIsActive) === 1 } })
+  const adminGuard = await planAdminControlWrite(db, { user: { id, roleId: nextRoleId, roleWas: existing.role_id, permissions: JSON.stringify(nextPermissions), active: nextIsActive === 1 } })
   if ('refusal' in adminGuard) return c.json(adminGuard.refusal, 409)
+  // The account id is the source of truth: when the username changes, propagate
+  // it to every denormalized snapshot (cashier_name, movement user_name, etc.)
+  // so the whole system reflects the new name rather than keeping stale copies.
+  const usernameChanged = String(existing.username ?? '').trim() !== username
+  const renameScope = String(body.__rename_cascade || '').trim().toLowerCase()
+  if (usernameChanged && renameScope !== 'carry' && renameScope !== 'record_only') {
+    return c.json({ success: false, error: 'Choose whether to update linked live records or rename only this user.', code: 'rename_choice_required' }, 409)
+  }
+  if (adminGuard.newAdmin || movesAdminEmail(existingSecurity, existing.email, email)) {
+    const refused = await refuseWithoutOwnPassword(c, body)
+    if (refused) return refused
+  }
 
   try {
     const updateUserStatement = {
@@ -648,31 +734,23 @@ app.put('/users/:id', async (c) => {
       params: {
       username, name, phone, phone_lookup: phoneLookup, email,
       avatar: avatar.value,
-      permissions: JSON.stringify(nextPermissions), role_id: body.role_id || null,
+      permissions: JSON.stringify(nextPermissions), role_id: nextRoleId,
       is_active: nextIsActive, deleted_at: markDeleted ? new Date().toISOString() : null, id,
       },
     }
-    // The account id is the source of truth: when the username changes, propagate
-    // it to every denormalized snapshot (cashier_name, movement user_name, etc.)
-    // so the whole system reflects the new name rather than keeping stale copies.
-    const usernameChanged = String(existing.username ?? '').trim() !== username
-    const renameScope = String(body.__rename_cascade || '').trim().toLowerCase()
-    if (usernameChanged && renameScope !== 'carry' && renameScope !== 'record_only') {
-      return c.json({ success: false, error: 'Choose whether to update linked live records or rename only this user.', code: 'rename_choice_required' }, 409)
-    }
-    await db.batch([
+    const statements = [
+      accountAsReadStatement(id, existing.updated_at, {
+        username, name, phone, email, avatar_path: avatar.value, permissions: updateUserStatement.params.permissions, role_id: nextRoleId, is_active: nextIsActive,
+        deleted_at: updateUserStatement.params.deleted_at,
+      }),
       updateUserStatement,
-      adminGuard.guard,
+      ...adminGuard.guards,
       ...(usernameChanged && renameScope === 'carry' ? buildUserRenameStatements(Number(id), username) : []),
-    ])
-    // Deactivation must kill the currently-issued sessions as well. Otherwise
-    // an old cookie becomes valid again if the account is re-enabled before
-    // that session expires, which defeats the meaning of an admin disable.
-    if (Number(nextIsActive) === 0) {
-      // Revoke ALL (no keep): a disabled account keeps no session, even if
-      // an admin somehow deactivates themself.
-      await revokeUserSessions(c.env, Number(id))
-    }
+    ]
+    // Switched off: an old cookie would work again once the account is back on. No longer an administrator: that device was
+    // never approved. All sign-ins end, also the actor's own.
+    if (nextIsActive === 0 || adminGuard.noLongerAdmin.includes(Number(id))) await revokeUserSessions(c.env, Number(id), { change: statements })
+    else await db.batch(statements)
     // An account edit changes who can do what; recording only "user #4 was
     // updated" makes the Audit Log unable to answer the one question it is
     // there for. Record the account fields that actually moved -- never the
@@ -694,8 +772,8 @@ app.put('/users/:id', async (c) => {
         name,
         phone,
         email,
-        role_id: body.role_id || null,
-        is_active: Number(nextIsActive || 0),
+        role_id: nextRoleId,
+        is_active: nextIsActive,
         deleted: markDeleted ? 1 : 0,
         permissions: nextPermissions,
       },
@@ -706,6 +784,10 @@ app.put('/users/:id', async (c) => {
     c.executionCtx.waitUntil(broadcast(c.env, 'users', { action: 'update', id }))
     return c.json({ success: true, ...sanitizeUserRow(await getUserWithRole(c, id)) })
   } catch (error) {
+    if (String((error as Error)?.message || error).includes(ACCOUNT_CHANGED)) {
+      return accountChangedAnswer(c, id, body)
+    }
+    if (isAdminControlChanged(error)) return c.json(adminControlChangedBody(), 409)
     if (isAdminControlGuardAbort(error)) return c.json(lastAdminRequiredBody(), 409)
     const message = String((error as Error)?.message || '')
     const mapped = mapIdentityErrorMessage(message)
@@ -758,10 +840,21 @@ app.put('/users/:id/profile', async (c) => {
   const name = String(body.name || username).trim()
   const phone = String(body.phone || '').trim() || null
   const phoneLookup = phone ? normalizePhoneLookup(phone) : null
-  const conflict = await findUserIdentityConflict(c, { username, name, email, phoneLookup }, targetId)
-  if (conflict) return c.json({ success: false, error: conflict.message }, 409)
+  const conflict = await findUserIdentityConflict(c, { username, name, email, phoneLookup }, targetId, signInNamesOf(user))
+  if (conflict) return c.json({ success: false, ...conflict }, 409)
   const avatar = await resolveAvatarWrite(c, body.avatar_path, (user.avatar_path as string | null) ?? null)
   if (!avatar.ok) return avatar.response
+  // Propagate a username change to every denormalized snapshot (see the admin
+  // PUT above) -- same id-is-source-of-truth rule on the self-service path.
+  const usernameChanged = String(user.username ?? '').trim() !== username
+  const renameScope = String(body.__rename_cascade || '').trim().toLowerCase()
+  if (usernameChanged && renameScope !== 'carry' && renameScope !== 'record_only') {
+    return c.json({ success: false, error: 'Choose whether to update linked live records or rename only this user.', code: 'rename_choice_required' }, 409)
+  }
+  if (adminOverride && movesAdminEmail(targetSecurity, user.email, email)) {
+    const refused = await refuseWithoutOwnPassword(c, body)
+    if (refused) return refused
+  }
 
   try {
     const updateProfileStatement = {
@@ -773,14 +866,8 @@ app.put('/users/:id/profile', async (c) => {
     `,
       params: { username, name, phone, phone_lookup: phoneLookup, email, avatar: avatar.value, id: targetId },
     }
-    // Propagate a username change to every denormalized snapshot (see the admin
-    // PUT above) -- same id-is-source-of-truth rule on the self-service path.
-    const usernameChanged = String(user.username ?? '').trim() !== username
-    const renameScope = String(body.__rename_cascade || '').trim().toLowerCase()
-    if (usernameChanged && renameScope !== 'carry' && renameScope !== 'record_only') {
-      return c.json({ success: false, error: 'Choose whether to update linked live records or rename only this user.', code: 'rename_choice_required' }, 409)
-    }
     await db.batch([
+      accountAsReadStatement(targetId, user.updated_at, { username, name, phone, email, avatar_path: avatar.value }),
       updateProfileStatement,
       ...(usernameChanged && renameScope === 'carry' ? buildUserRenameStatements(Number(targetId), username) : []),
     ])
@@ -816,6 +903,7 @@ app.put('/users/:id/profile', async (c) => {
     return c.json({ success: true, ...sanitizeUserRow(await getUserWithRole(c, targetId)) })
   } catch (error) {
     const message = String((error as Error)?.message || '')
+    if (message.includes(ACCOUNT_CHANGED)) return accountChangedAnswer(c, targetId, body)
     const mapped = mapIdentityErrorMessage(message)
     if (!mapped) console.error('[users] failed to update profile', error)
     return c.json({ success: false, error: mapped || 'Failed to update profile' }, 500)
@@ -862,20 +950,26 @@ async function handlePasswordChange(c: Ctx, options: { requireCurrent: boolean; 
     const refused = await refuseWrongCurrentPassword(c, user.id, currentPassword, String(user.password || ''))
     if (refused) return refused
   }
+  if (adminReset && isAdminControlUser(targetSecurity)) {
+    const refused = await refuseWithoutOwnPassword(c, body)
+    if (refused) return refused
+  }
 
   const hash = await hashPassword(newPassword, c.env)
-  await db.prepare('UPDATE users SET password = @password, updated_at = CURRENT_TIMESTAMP WHERE id = @id').run({ password: hash, id: targetId })
-  // A new password that is not publicly known ends a forced change.
-  await setPasswordMustChange(db, targetId, false)
-  // An administrator's reset answers any pending "ask an administrator"
-  // recovery request for this account (S-auth4c, migration 0203).
-  if (adminReset) await resolvePasswordResetRequests(db, targetId, Number(actor?.id || 0) || null, 'resolved')
   // Changing YOUR OWN password keeps the session that made the change and
   // signs out every other device. Resetting SOMEONE ELSE's password signs out
   // all of theirs -- the actor's own sessions are a different user_id and are
   // never touched either way.
   const changingOwnPassword = Number(actor?.id || 0) === Number(targetId || 0)
-  await revokeUserSessions(c.env, targetId, { keepCurrentSessionOf: changingOwnPassword ? c : null })
+  await revokeUserSessions(c.env, targetId, {
+    keepCurrentSessionOf: changingOwnPassword ? c : null,
+    change: [{ sql: 'UPDATE users SET password = @password, updated_at = CURRENT_TIMESTAMP WHERE id = @id', params: { password: hash, id: targetId } }],
+  })
+  // A new password that is not publicly known ends a forced change.
+  await setPasswordMustChange(db, targetId, false)
+  // An administrator's reset answers any pending "ask an administrator"
+  // recovery request for this account (S-auth4c, migration 0203).
+  if (adminReset) await resolvePasswordResetRequests(db, targetId, Number(actor?.id || 0) || null, 'resolved')
   await audit(c.env, actor?.id ?? null, actor?.name ?? null, 'reset_password', 'user', targetId, {
     mode: adminReset ? 'admin' : 'self_service',
   })
@@ -1030,12 +1124,16 @@ app.post('/roles', async (c) => {
   const name = String(body.name || '').trim()
   if (!name) return c.json({ success: false, error: 'Name required' }, 400)
   if (normalizeLookup(name) === 'admin') return c.json({ success: false, error: 'Admin role is reserved' }, 400)
+  const permissions = JSON.stringify(normalizePermissionMap(body.permissions))
+  // Nobody holds a new role yet, except an account whose old role is gone and had this number.
+  if (isAdminControlUser({ role_permissions: permissions })) {
+    const refused = await refuseWithoutOwnPassword(c, body)
+    if (refused) return refused
+  }
   try {
     const db = getDb(c.env)
-    const result = await db.prepare('INSERT INTO roles (name, code, is_system, permissions) VALUES (@name, NULL, 0, @permissions)').run({
-      name, permissions: JSON.stringify(normalizePermissionMap(body.permissions)),
-    })
-    await audit(c.env, actor?.id ?? null, actor?.name ?? null, 'create', 'role', result.lastInsertRowid, { name })
+    const result = await db.prepare('INSERT INTO roles (name, code, is_system, permissions) VALUES (@name, NULL, 0, @permissions)').run({ name, permissions })
+    await audit(c.env, actor?.id ?? null, actor?.name ?? null, 'create', 'role', result.lastInsertRowid, { name, permissions: JSON.parse(permissions) })
     c.executionCtx.waitUntil(broadcast(c.env, 'roles', { action: 'create', id: result.lastInsertRowid }))
     return c.json({ success: true, id: result.lastInsertRowid })
   } catch (_error) {
@@ -1081,6 +1179,11 @@ app.put('/roles/:id', async (c) => {
     // A custom role with `all` makes its holders administrators (FX-sec2).
     const adminGuard = await planAdminControlWrite(db, { role: { id, permissions } })
     if ('refusal' in adminGuard) return c.json(adminGuard.refusal, 409)
+    if (adminGuard.newAdmin) {
+      const refused = await refuseWithoutOwnPassword(c, body)
+      if (refused) return refused
+    }
+    const { noLongerAdmin } = adminGuard
     const updatedAt = new Date().toISOString()
     const details = JSON.stringify({ name })
     // A role IS its permission set, so the row has to carry the permissions
@@ -1122,22 +1225,33 @@ app.put('/roles/:id', async (c) => {
               ${requestDeviceColumnSql('@user_id', 'device_tz', '(SELECT device_tz FROM user_sessions WHERE user_id = @user_id AND revoked_at IS NULL ORDER BY last_seen_at DESC, id DESC LIMIT 1)')}
             WHERE changes() = 1`,
       params: { user_id: actor?.id ?? null, user_name: actorSnapshot(actor), id, details, ...roleChangeColumns, ...requestDeviceParams() },
-    }, adminGuard.guard])
+    }, ...(noLongerAdmin.length ? [{
+      // Whoever stops being an administrator signs in again: that device was never approved.
+      sql: `UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP
+            WHERE revoked_at IS NULL AND user_id IN (SELECT value FROM json_each(@ids))
+              AND EXISTS (SELECT 1 FROM roles WHERE id = @id AND updated_at = @updated_at)`,
+      params: { ids: JSON.stringify(noLongerAdmin), id, updated_at: updatedAt },
+    }] : []), ...adminGuard.guards])
     const firstResult = results[0] as { changes?: number; meta?: { changes?: number } } | undefined
     const updatedRows = Number(firstResult?.meta?.changes ?? firstResult?.changes ?? 0)
     if (!(updatedRows > 0)) {
       const currentRole = await db.prepare(
         'SELECT id, name, code, is_system, permissions, created_at, updated_at FROM roles WHERE id = @id',
       ).get<Record<string, unknown>>({ id })
-      const conflict = new WriteConflictError('role', currentRole || null, expectedUpdatedAt, currentRole ? 'updated' : 'deleted')
-      const result = writeConflictResponse(conflict)
-      return c.json(result.body, result.status)
+      // The time is this request's own: it was saved, only the answer was lost and the batch sent again.
+      if (currentRole?.updated_at !== updatedAt) {
+        const conflict = new WriteConflictError('role', currentRole || null, expectedUpdatedAt, currentRole ? 'updated' : 'deleted')
+        const result = writeConflictResponse(conflict)
+        return c.json(result.body, result.status)
+      }
     }
+    for (const holder of noLongerAdmin) await closeLiveConnections(c.env, holder)
     c.executionCtx.waitUntil(broadcast(c.env, 'roles', { action: 'update', id }))
     return c.json({ success: true, ...(await db.prepare(
       'SELECT id, name, code, is_system, permissions, created_at, updated_at FROM roles WHERE id = @id',
     ).get({ id })) })
   } catch (error) {
+    if (isAdminControlChanged(error)) return c.json(adminControlChangedBody(), 409)
     if (isAdminControlGuardAbort(error)) return c.json(lastAdminRequiredBody(), 409)
     const message = String((error as Error)?.message || '')
     return c.json({ success: false, error: message.includes('UNIQUE') ? 'Role already exists' : (message || 'Failed to update role') }, 500)
@@ -1149,8 +1263,8 @@ app.delete('/roles/:id', async (c) => {
   if (!isAdminControlUser(actor)) return c.json({ success: false, error: 'No permission' }, 403)
   const id = c.req.param('id')
   const db = getDb(c.env)
-  const existingRole = await db.prepare('SELECT id, code, is_system, updated_at FROM roles WHERE id = @id').get<{
-    id: number; code: string | null; is_system: number; updated_at: string | null
+  const existingRole = await db.prepare('SELECT id, name, code, is_system, permissions, updated_at FROM roles WHERE id = @id').get<{
+    id: number; name: string; code: string | null; is_system: number; permissions: string | null; updated_at: string | null
   }>({ id })
   if (!existingRole) return c.json({ success: false, error: 'Role not found' }, 404)
   // The client sends the version it holds in the JSON body (apiFetch sends a
@@ -1171,7 +1285,7 @@ app.delete('/roles/:id', async (c) => {
   const assignedUsers = await db.prepare('SELECT COUNT(*) AS n FROM users WHERE role_id = @id AND deleted_at IS NULL').get<{ n: number }>({ id })
   if (Number(assignedUsers?.n || 0) > 0) return c.json({ success: false, error: 'Role still has assigned users' }, 400)
   await db.prepare('DELETE FROM roles WHERE id = @id').run({ id })
-  await audit(c.env, actor?.id ?? null, actor?.name ?? null, 'delete', 'role', id)
+  await audit(c.env, actor?.id ?? null, actor?.name ?? null, 'delete', 'role', id, { name: existingRole.name, permissions: parseJsonSafe(existingRole.permissions) })
   c.executionCtx.waitUntil(broadcast(c.env, 'roles', { action: 'delete', id }))
   return c.json({ success: true })
 })

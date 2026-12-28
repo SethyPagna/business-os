@@ -1,6 +1,6 @@
 'use strict'
 // A backup restore rolls the whole database back (sales, users, settings), so POST /api/backups {type:'import-folder'}
-// is held to what a reset is: only the built-in default admin, and only with that account's current password. A
+// needs an administrator with `backup_restore` and that account's current password, whatever its username. A
 // dry-run validation stays under the plain `backup` gate. A refused attempt changes nothing and leaves an audit row
 // that names the actor, the route and the reason, never the password.
 //
@@ -18,7 +18,7 @@ async function main() {
   try {
     await world.account('nobody', { roleCode: 'restore_nobody', permissions: {} })
     // 17 Nov 2026: backups and restore stay administrator only whatever the cost grants say. `operator` is a second administrator (admin role,
-    // not the built-in default admin); `restorer` is a non-admin that holds backup_restore AND both cost grants.
+    // named `operator`); `restorer` is a non-admin that holds backup_restore AND both cost grants.
     await world.account('operator', {
       roleCode: 'admin',
       permissions: { backup: true, backup_restore: true },
@@ -57,8 +57,8 @@ async function main() {
       await refused(t, 'no permission', () => restore('nobody', { currentPassword: adminPassword }), 403, undefined)
     })
 
-    await check('a backup_restore holder who is not the built-in admin is refused even with the right password', async (t) => {
-      await refused(t, 'operator', () => restore('operator', { currentPassword: adminPassword }), 403, 'restore_builtin_admin_only')
+    await check('an administrator under another name is asked for the password like any other', async (t) => {
+      await refused(t, 'operator', () => restore('operator'), 403, 'current_password_required')
     })
 
     await check('a non-admin backup_restore holder with both cost grants is refused as not an administrator (the cost grants do not open a restore), even for a dry run, and nothing changes', async (t) => {
@@ -66,11 +66,11 @@ async function main() {
       await refused(t, 'restorer dry run', () => restore('restorer', { dryRun: true }), 403, 'admin_required')
     })
 
-    await check('the built-in admin without a password is refused and nothing is rolled back', async (t) => {
+    await check('an administrator without a password is refused and nothing is rolled back', async (t) => {
       await refused(t, 'no password', () => restore('admin'), 403, 'current_password_required')
     })
 
-    await check('the built-in admin with a wrong password is refused and nothing is rolled back', async (t) => {
+    await check('an administrator with a wrong password is refused and nothing is rolled back', async (t) => {
       await refused(t, 'wrong password', () => restore('admin', { currentPassword: 'not-the-password' }), 403, 'incorrect_password')
     })
 
@@ -91,7 +91,7 @@ async function main() {
       // the step-up rows of `operator` and `admin` (the admin's missing-password and not-text refusals share one reason, so one row).
       t.eq('five refusals were recorded, the repeats of an account + reason added none', rows.length, 5)
       t.eq('the route', rows.map((row) => row.entity_id), ['/api/backups', '/api/backups', '/api/backups', '/api/backups', '/api/backups'])
-      t.eq('the reasons', rows.map((row) => JSON.parse(row.details).reason), ['restore_permission_required', 'restore_builtin_admin_only', 'restore_admin_required', 'current_password_required', 'incorrect_password'])
+      t.eq('the reasons', rows.map((row) => JSON.parse(row.details).reason), ['restore_permission_required', 'current_password_required', 'restore_admin_required','current_password_required', 'incorrect_password'])
       t.eq('the actor', rows.map((row) => row.user_name), ['nobody', 'operator', 'restorer', 'admin', 'admin'])
       t.ok('no password anywhere in the rows', !rows.some((row) => /not-the-password/.test(JSON.stringify(row)) || row.details.includes(adminPassword)), rows)
     })
@@ -137,7 +137,7 @@ async function main() {
       t.eq('the hold is off', await maintenanceHeld(), false)
     })
 
-    await check('a backup_restore holder who is not the built-in admin may clear the hold with their own password', async (t) => {
+    await check('a backup_restore holder who is not an administrator may clear the hold with their own password', async (t) => {
       await seedHold()
       const refused = await clearHold({ force: true }, 'restorer')
       t.eq('no password: code', refused.json && refused.json.code, 'current_password_required')
@@ -167,7 +167,17 @@ async function main() {
       t.eq('maintenance was released', await maintenanceHeld(), false)
     })
 
-    await check('the built-in admin with the right password restores: the later sale goes, the earlier one stays', async (t) => {
+    await check('an account switched off after sign-in cannot restore', async (t) => {
+      await world.run("UPDATE users SET is_active = 0 WHERE username = 'operator'")
+      await refused(t, 'switched off', () => restore('operator', { currentPassword: adminPassword }), 401, 'invalid_session')
+      await world.run("UPDATE users SET is_active = 1 WHERE username = 'operator'")
+    })
+
+    await check('after PUT /api/users/:id renames the first administrator, the same account still restores', async (t) => {
+      const before = await world.first("SELECT id, role_id FROM users WHERE username = 'admin'")
+      const renamed = await world.api('PUT', `/api/users/${before.id}`, { username: 'chief', name: 'Chief', role_id: before.role_id, __rename_cascade: 'record_only' })
+      t.eq('rename status', renamed.status, 200)
+      t.eq('the account has the new name', (await world.first('SELECT username FROM users WHERE id = ?', before.id)).username, 'chief')
       const response = await restore('admin', { currentPassword: adminPassword })
       t.eq('status', response.status, 200)
       t.eq('receipts', await receipts(), ['RESTORE-BEFORE'])

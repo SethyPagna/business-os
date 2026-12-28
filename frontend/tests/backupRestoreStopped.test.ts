@@ -157,9 +157,12 @@ try {
     })
   }
 
-  await check('only the built-in admin account is offered Run again (the server refuses the others)', async () => {
-    const { surface } = await mount('en', { mode: 'restore', phase: 'inserting', backupKey: BACKUP, stopped: true }, done, { ...user, username: 'manager' })
-    try { assert.equal(buttons(surface, packs.en.restore_run_again).length, 0) } finally { await surface.unmount() }
+  await check('every administrator is offered Run again, whatever the username, and nobody else (the server refuses the others)', async () => {
+    const manager = { id: 2, username: 'admin', role_code: 'manager', permissions: { backup: true, backup_restore: true } }
+    for (const [who, offered] of [[{ ...user, username: 'front-desk' }, 1], [manager, 0]] as const) {
+      const { surface } = await mount('en', { mode: 'restore', phase: 'inserting', backupKey: BACKUP, stopped: true }, done, who)
+      try { assert.equal(buttons(surface, packs.en.restore_run_again).length, offered, who.role_code) } finally { await surface.unmount() }
+    }
   })
 
   await check('the Worker sends the codes this page translates, with the English of the pack', async () => {
@@ -184,7 +187,7 @@ try {
 
   await check('a Google Drive copy that cannot be restored here is not offered for a restore', async () => {
     const page = readFileSync(new URL('../src/components/utils-settings/Backup.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
-    const stage = page.slice(page.indexOf('const stageLatestForRestore'), page.indexOf('const disconnect = async'))
+    const stage = page.slice(page.indexOf('const stageForRestore'), page.indexOf('const disconnect = async'))
     assert.match(stage, /if \(isRefusedSetCode\(refusal\)\) \{\n\s+onRestoreRefused\?\.\(refusal\)\n\s+return\n\s+\}/)
     assert.ok(stage.indexOf('isRefusedSetCode(refusal)') < stage.indexOf('onRestoreStaged?.(backupKey)'), 'asked before the copy is put in the restore box')
   })

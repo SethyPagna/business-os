@@ -70,7 +70,7 @@ const app = load('routes/users.ts', {
   '../lib/imageAudit': { enqueueImageNormalization: noop },
   '../lib/db': { getDb: (env) => env.DB },
   '../lib/userIdentity': { buildUserRenameStatements: () => [] },
-  '../lib/auth': { requireAuth: async (c, next) => { c.set('user', sessionUser(Number(c.req.header('x-actor')))); return next() }, revokeUserSessions: noop },
+  '../lib/auth': { requireAuth: async (c, next) => { c.set('user', sessionUser(Number(c.req.header('x-actor')))); return next() }, revokeUserSessions: (env, _id, options) => env.DB.batch(options?.change || []), closeLiveConnections: noop },
   '../lib/audit': { requestDeviceColumnSql: (actor, column, fallback) => `CASE WHEN @req_dev_user_id IS NOT NULL AND @req_dev_user_id = ${actor} THEN @req_dev_${column === 'device_name' ? 'name' : 'tz'} ELSE ${fallback} END`, requestDeviceParams: () => ({ req_dev_user_id: null, req_dev_name: null, req_dev_tz: null }), changedFields: () => null, auditChangeColumns: () => ({ old_value: null, new_value: null }), audit: noop },
   '../lib/permissions': permissions,
   '../lib/adminControlGuard': load('lib/adminControlGuard.ts', { './permissions': permissions }),
@@ -261,7 +261,8 @@ async function check(name, fn) {
 
   await check('promoting a cashier is allowed', async () => {
     reset()
-    const res = await call('PUT', '/users/2', { username: 'cashier', name: 'Cashier', role_id: ADMIN_ROLE })
+    // A raise needs the own password (test-admin-handover-password-pure.cjs); the check of it is a stub here.
+    const res = await call('PUT', '/users/2', { username: 'cashier', name: 'Cashier', role_id: ADMIN_ROLE, currentPassword: 'x' })
     assert.equal(res.status, 200, JSON.stringify(res.body))
     assert.deepEqual(activeAdminIds(), [OWNER, CASHIER])
   })

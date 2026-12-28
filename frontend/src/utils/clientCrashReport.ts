@@ -7,6 +7,8 @@
 //
 // This lives outside App.tsx so both the ROOT boundary (mounted above every
 // provider) and the per-page boundary in App.tsx report through one function.
+declare const __FRONTEND_BUILD_REVISION__: string | undefined
+
 export async function reportClientCrash(error: Error, page: string): Promise<void> {
   try {
     await fetch('/api/system/client-error', {
@@ -19,6 +21,8 @@ export async function reportClientCrash(error: Error, page: string): Promise<voi
         // The page id, never location.href -- a URL carries the query
         // string, which is where search terms and membership lookups live.
         page,
+        // The version this tab runs, which can be older than the live one.
+        release: typeof __FRONTEND_BUILD_REVISION__ === 'undefined' ? '' : __FRONTEND_BUILD_REVISION__,
       }),
     })
   } catch {

@@ -311,6 +311,7 @@ const ENTITY_FIELD_LABEL_KEYS: Record<string, [string, string]> = {
   // A read-switch flip (cloudflare/src/routes/runtime.ts) audits the switch state and the switch version it moved to.
   state: ['status', 'Status'],
   epoch: ['read_switch_epoch_label', 'Switch version'],
+  session_idle_days: ['session_idle_label', 'End sign-ins not used for'],
   // The review of a customer's photo (cloudflare/src/routes/portal.ts).
   reward_points: ['points_reward', 'Reward points'],
   review_note: ['note', 'Note'],
@@ -334,6 +335,7 @@ const TELEGRAM_TOPIC_FIELD_LABEL_KEYS: Record<string, [string, string]> = {
   telegram_topic_stock: ['telegram_topic_stock_label', 'Stock in/out'],
   telegram_topic_reports: ['telegram_topic_reports_label', "Day's summary"],
   telegram_topic_alerts: ['telegram_topic_alerts_label', 'Test & alerts'],
+  telegram_topic_system: ['telegram_topic_system_label', 'System alarms'],
 }
 
 /**

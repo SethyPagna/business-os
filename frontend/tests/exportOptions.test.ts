@@ -4,11 +4,11 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
-import { runInNewContext } from 'node:vm'
 import {
   buildPrintDocument,
   exportColumnLabel,
   loadRememberedColumns,
+  printWindowWhenReady,
   projectExportRows,
   type ExportColumn,
 } from '../src/utils/exportOptions.ts'
@@ -62,10 +62,9 @@ const rows = [
   assert.ok(html.includes('Sales &lt;export&gt;'), 'title is HTML-escaped')
   assert.ok(html.includes('a &amp; b'), 'cell values are HTML-escaped')
   assert.ok(html.includes('<th>Receipt Number</th>') && html.includes('<th>Notes</th>'), 'headers render')
-  assert.ok(html.includes('window.print()'), 'the document prints itself (save-as-PDF path)')
   assert.ok(html.includes('display: table-header-group'), 'table headers repeat across printed pages')
   assert.ok(/Noto Sans Khmer|Khmer OS/.test(html), 'Khmer system fonts are in the stack')
-  ok('print document: escaping, headers, auto-print, Khmer fonts')
+  ok('print document: escaping, headers, Khmer fonts')
 }
 
 {
@@ -88,23 +87,25 @@ const rows = [
     language: 'km', metadata: ['Shop', 'UTC+7'], numericHeaders: ['Money'], totals: { Money: '0.01' }, landscape: true })
   assert.ok(html.includes('lang="km"') && html.includes('size: A4 landscape'))
   assert.ok(html.includes('class="numeric"') && html.includes('class="totals"'))
-  const script = html.match(/<script>([\s\S]*?)<\/script>/)![1]
-  for (const scenario of ['allow', 'revoke', 'throw']) {
+  assert.doesNotMatch(html, /<script|\son\w+=/i, 'the page policy runs no script written into a document, so there is none')
+  for (const scenario of ['allow', 'revoke', 'throw', 'closed by the person']) {
     let loaded!: () => void, release!: () => void, print = 0, closed = 0, allowed = true
     const timers: Array<() => void> = []
-    const document = { fonts: { ready: new Promise<void>(resolve => { release = resolve }) }, body: { textContent: 'private report' } }
-    const window = { addEventListener: (_event: string, fn: () => void) => { loaded = fn }, print: () => { print++ }, close: () => { closed++ },
-      __bosCanPrint: () => { if (scenario === 'throw') throw new Error('revoked'); return allowed } }
-    runInNewContext(script, { window, document, Promise, setTimeout: (fn: () => void, ms: number) => { if (ms === 150) timers.push(fn) } })
+    const document = { readyState: 'loading', fonts: { ready: new Promise<void>(resolve => { release = resolve }) }, body: { textContent: 'private report' } }
+    const window = { closed: false, document, addEventListener: (_event: string, fn: () => void) => { loaded = fn }, print: () => { print++ }, close: () => { closed++ },
+      setTimeout: (fn: () => void, ms: number) => { if (ms === 150) timers.push(fn) } } // its own timers: the page behind it may be paused
+    printWindowWhenReady(window as unknown as Window, () => { if (scenario === 'throw') throw new Error('revoked'); return allowed })
     loaded(); assert.equal(print, 0)
     release(); await new Promise<void>(resolve => setImmediate(resolve))
     allowed = scenario !== 'revoke'
+    window.closed = scenario === 'closed by the person'
     timers.forEach(fn => fn())
-    assert.equal(print, scenario === 'allow' ? 1 : 0)
-    assert.equal(closed, scenario === 'allow' ? 0 : 1)
-    if (scenario !== 'allow') assert.equal(document.body.textContent, '', 'revoked popup content is cleared')
+    assert.equal(print, scenario === 'allow' ? 1 : 0, scenario)
+    const refused = scenario === 'revoke' || scenario === 'throw'
+    assert.equal(closed, refused ? 1 : 0, scenario)
+    if (refused) assert.equal(document.body.textContent, '', 'revoked popup content is cleared')
   }
-  ok('report print metadata and actual popup script recheck authority after font wait')
+  ok('report print metadata; the popup is printed by its opener, which rechecks authority after the font wait')
 }
 
 console.log(`\nexportOptions tests passed (${passed})`)

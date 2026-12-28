@@ -1057,15 +1057,20 @@ app.post('/system/drive-sync/restore-stage/jobs', requireAuth, async (c) => {
   }
   const notInPlan = driveNotInPlan(c)
   if (notInPlan) return notInPlan
+  const body = await c.req.json<{ fileId?: unknown }>().catch(() => ({} as { fileId?: unknown }))
+  const fileId = String(body?.fileId ?? '').trim()
+  if (fileId && !/^[A-Za-z0-9_-]{1,200}$/.test(fileId)) return c.json({ error: 'Choose a copy from the list.', code: 'drive_copy_invalid' }, 400)
   try {
-    const job = await enqueueDriveRestoreStageJob(c.env)
+    const job = await enqueueDriveRestoreStageJob(c.env, fileId)
     await audit(c.env, Number(user?.id || 0), user?.username || null, 'create', 'backup', 'google-drive-restore-stage', {
       job_id: job.id,
+      ...(fileId ? { drive_file_id: fileId } : {}),
       destructive_restore: false,
     })
     return c.json({ job_id: job.id, item: job }, 202)
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Could not queue Google Drive restore staging.'
+    if ((error as { code?: string })?.code === 'drive_copy_busy') return c.json({ error: message, code: 'drive_copy_busy' }, 409)
     return c.json({ error: message }, 503)
   }
 })

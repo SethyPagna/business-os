@@ -61,6 +61,20 @@ export class BroadcastHub {
       return new Response(JSON.stringify({ ok: true, recipients: this.state.getWebSockets().length }), { headers: { 'Content-Type': 'application/json' } })
     }
 
+    // Server-to-DO: a sign-in has ended. Closed the normal way, a page asks again, and GET /ws lets it in or says "sign in again".
+    if (request.method === 'POST' && url.pathname === '/end') {
+      const tag = url.searchParams.get('tag')
+      // One without a tag was opened by an older version (a release does not close them): it is closed too and comes back with one.
+      const ended = this.state.getWebSockets().filter((ws) => {
+        const tags = this.state.getTags(ws)
+        return !tag || !tags.length || tags.includes(tag)
+      })
+      for (const ws of ended) {
+        try { ws.close(1000, 'sign_in_changed') } catch (_) { /* dead socket, ignore */ }
+      }
+      return Response.json({ ok: true, ended: ended.length })
+    }
+
     // Client-to-DO: the browser's own /ws connection, proxied here from
     // index.ts's GET /ws route so every isolate's WebSocket clients share
     // one fan-out point regardless of which edge location/isolate accepted
@@ -68,7 +82,8 @@ export class BroadcastHub {
     if (request.headers.get('Upgrade') === 'websocket') {
       const pair = new WebSocketPair()
       const [client, server] = [pair[0], pair[1]]
-      this.state.acceptWebSocket(server)
+      // Whose connection it is comes from index.ts, never from the browser.
+      this.state.acceptWebSocket(server, url.searchParams.getAll('tag'))
       server.send(JSON.stringify({ type: 'connected', runtime: 'cloudflare-workers' }))
       return new Response(null, { status: 101, webSocket: client })
     }
@@ -102,6 +117,16 @@ const HUB_NAME = 'global-apac'
 
 export function broadcastHubStub(env: Env): DurableObjectStub {
   return env.BROADCAST_HUB.get(env.BROADCAST_HUB.idFromName(HUB_NAME), { locationHint: 'apac' })
+}
+
+/** Closes the live connections that carry this tag (lib/auth.ts liveTags), or with null every one. Never fails the action that ended the sign-in. */
+export async function endLiveConnections(env: Env, tag: string | null): Promise<void> {
+  try {
+    const whose = tag == null ? '' : `?tag=${encodeURIComponent(tag)}`
+    await broadcastHubStub(env).fetch(`https://broadcast-hub.internal/end${whose}`, { method: 'POST', signal: AbortSignal.timeout(1000) })
+  } catch (error) {
+    console.error('[broadcastHub] failed to end live connections', error)
+  }
 }
 
 // Fire-and-forget broadcast helper for route handlers. Safe to call even

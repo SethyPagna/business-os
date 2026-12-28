@@ -2755,7 +2755,7 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
     party: body.customer_name || saleMeta?.customer_name || null, branch: branchName, reason,
     returnType: String(canonicalIntent.return_type), by: actorSnapshot(user),
     // What left the till, in the currency it left in, beside the debt the return lowered.
-    ...(refund ? { refundUsd: refund.paid.usd, refundKhr: refund.paid.khr, debtLoweredUsd: owedReductionUsd } : owedReductionUsd === 0 && refundCurrency === 'USD' ? { refundUsd: totalRefundUsd, refundKhr: totalRefundKhr } : {
+    ...(refund ? { refundUsd: refund.paid.usd, refundKhr: refund.paid.khr, refundParts: JSON.parse(refund.columns.refund_payments), debtLoweredUsd: owedReductionUsd } : owedReductionUsd === 0 && refundCurrency === 'USD' ? { refundUsd: totalRefundUsd, refundKhr: totalRefundKhr } : {
       refundUsd: refundCurrency === 'USD' ? cashRefundUsd : 0,
       refundKhr: refundCurrency === 'KHR' ? refundCashOut({ total_refund_usd: totalRefundUsd, total_refund_khr: totalRefundKhr, owed_reduction_usd: owedReductionUsd, refund_currency: 'KHR' }).khr : 0,
       debtLoweredUsd: owedReductionUsd,

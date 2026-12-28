@@ -93,6 +93,14 @@ try {
   const { connectWS, disconnectWS, isWSConnected, resumeWS } = await import('../src/api/websocket.ts')
   setSyncServerUrl('https://admin.example.test')
 
+  // A page that starts in the background does not connect, and a change made meanwhile is told to nobody. "Not connected" is said once, so the
+  // connection that opens when the page is shown counts as a return and the settings are asked again (onStatus in AppContext.tsx).
+  const page = document as unknown as { visibilityState: string }
+  page.visibilityState = 'hidden'
+  connectWS(); connectWS()
+  assert.deepEqual([statuses, AsyncCloseWebSocket.instances.length], [[false], 0])
+  page.visibilityState = 'visible'
+
   connectWS()
   const first = AsyncCloseWebSocket.instances[0]
   first.open()

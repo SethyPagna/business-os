@@ -197,6 +197,38 @@ export function uploadReferenceSearchTokens(asset: UploadReferenceAsset): string
   return [...tokens]
 }
 
+// For a reset: everything that names an upload in the rows that stay (`cleared`: the tables whose rows go).
+export async function uploadTextsInUse(db: D1Compat, cleared: readonly string[] = []): Promise<string[]> {
+  const texts: string[] = []
+  for (const source of UPLOAD_REFERENCE_SOURCES) {
+    if (cleared.includes(source.table)) continue
+    const rows = await db.prepare(`SELECT ${source.columns.join(', ')} FROM ${source.table}
+      WHERE (${source.columns.map((column) => `instr(lower(${column}), 'uploads') > 0`).join(' OR ')})${source.where ? ` AND ${source.where}` : ''}`).all<Record<string, unknown>>()
+    for (const row of rows) for (const column of source.columns) if (row[column]) texts.push(String(row[column]))
+  }
+  return texts
+}
+
+// R2 takes no longer key than 1,024 bytes.
+const LONGEST_NAME = 1000
+const decodeEach = (text: string) => text.replace(/(?:%[0-9a-f]{2})+/gi, safeDecode)
+
+// Which of these stored names the texts show. A name may hold spaces, brackets and quotes, so nothing in a text tells where it ends: whatever follows
+// `uploads/` is compared with the names there are.
+export function uploadNamesShown(texts: readonly string[], names: Iterable<string>): Set<string> {
+  const known = new Set(names), shown = new Set<string>()
+  for (const text of texts) {
+    const unescaped = text.replace(/\\\//g, '/')
+    for (const haystack of new Set([unescaped, decodeEach(unescaped), decodeEach(unescaped.replace(/\+/g, ' '))])) {
+      for (const match of haystack.matchAll(/uploads\/+(?:_v\/w\d+\/)?/gi)) {
+        const start = match.index + match[0].length, rest = haystack.slice(start, start + LONGEST_NAME)
+        for (let end = 1; end <= rest.length; end += 1) if (known.has(rest.slice(0, end))) shown.add(rest.slice(0, end))
+      }
+    }
+  }
+  return shown
+}
+
 function emptyUsage(): UploadUsage {
   return { products: 0, gallery: 0, avatars: 0, promotions: 0, settings: 0, descriptions: 0, submissions: 0, imports: 0, pending: 0, total: 0 }
 }

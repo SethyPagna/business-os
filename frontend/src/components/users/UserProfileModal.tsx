@@ -25,6 +25,8 @@ import ShiftHistoryPanel from '../shifts/ShiftHistoryPanel.tsx'
 import { UserAvatarImage } from './UserAvatar.tsx'
 import { createAvatarRemoveFlow, profileAvatarEventDetail, uploadAndAttachAvatar } from './avatarFlow.ts'
 import { currentPasswordRateLimitMessage } from './currentPasswordErrors.ts'
+import { lastAdminRequiredMessage } from './lastAdminErrors.ts'
+import { useOwnPassword } from './useOwnPassword.ts'
 import { settingsSaveSucceeded } from '../../utils/settingsSave.ts'
 import { sessionDurationRefusalMessage, SESSION_DURATION_PASSWORD_REQUIRED, type SessionDurationOutcome, type SessionDurationRefusal } from '../../utils/sessionDurationChange.ts'
 import SessionDurationPasswordDialog from './SessionDurationPasswordDialog.tsx'
@@ -277,7 +279,7 @@ const PROFILE_KM_FALLBACKS: Record<string, string> = {
   name_username_required: 'ត្រូវការឈ្មោះ និងឈ្មោះអ្នកប្រើ',
   current_password_required_save: 'ត្រូវការពាក្យសម្ងាត់បច្ចុប្បន្ន ដើម្បីរក្សាទុកការផ្លាស់ប្ដូរគណនី',
   profile_partial_load: 'ព័ត៌មានចូលប្រើខ្លះកំពុងធ្វើសមកាលកម្ម។ ប្រវត្តិរូបសំខាន់រួចរាល់ហើយ។',
-  admin_profile_override_hint: 'អ្នកគ្រប់គ្រងអាចកែប្រែព័ត៌មានគណនីដោយផ្ទាល់ ខណៈដែលវិធីចូលប្រើនៅតែភ្ជាប់នឹងគណនីដដែល។',
+  admin_profile_override_hint: 'អ្នកអាចកែទាំងនេះដោយផ្ទាល់។ ការប្ដូរអ៊ីមែលត្រូវការពាក្យសម្ងាត់របស់អ្នក។',
   self_service_profile_hint: 'ការកែប្រែដោយខ្លួនឯងត្រូវការពាក្យសម្ងាត់បច្ចុប្បន្ន។ OTP និងអ្នកផ្តល់សេវាដែលបានភ្ជាប់នៅតែជាវិធីស្ដារគណនីសំខាន់។',
   phone_contact_only_hint: 'លេខទូរស័ព្ទត្រូវបានរក្សាទុកជាព័ត៌មានទំនាក់ទំនងប៉ុណ្ណោះ។ ការផ្ទៀងផ្ទាត់តាមទូរស័ព្ទត្រូវបានផ្អាកសិន។',
   profile_email_note: 'ប្រើសម្រាប់ការចូលប្រើតាមអ៊ីមែល ការប្ដូរពាក្យសម្ងាត់ សេចក្តីជូនដំណឹងគណនី និងការភ្ជាប់ជាមួយអ្នកផ្តល់សេវាដែលមានអ៊ីមែលដូចគ្នា។ Google នៅតែអាចភ្ជាប់ដោយឡែកបាន។',
@@ -443,10 +445,7 @@ function AvatarEditorModal({
             <input type="range" min="0" max="100" step="1" value={positionY} onChange={(event) => onPositionYChange(Number(event.target.value))} className="w-full accent-blue-600" />
           </label>
         </div>
-        <div className="flex justify-end gap-2">
-          <button type="button" className="btn-secondary" onClick={onClose} disabled={saving}>
-            {tr('cancel', 'Cancel', 'បោះបង់')}
-          </button>
+        <div className="flex justify-end">
           <button type="button" className="btn-primary" onClick={onSave} disabled={saving}>
             {saving ? tr('saving', 'Saving...') : tr('save_avatar', 'Save avatar')}
           </button>
@@ -515,6 +514,7 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
     if (isKhmer && !isBrokenLocalizedString(khmerFallback)) return khmerFallback
     return fallbackEn
   }
+  const { withOwnPassword, ownPasswordDialog } = useOwnPassword(t, tr)
   const currentUserId = user?.id ?? null
   const requireCurrentUserId = (): EntityId => {
     if (currentUserId == null) throw new Error('Profile user is not available.')
@@ -690,7 +690,7 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
 
   const verificationHelp = useMemo(() => {
     return canAdminOverride
-      ? tr('admin_profile_override_hint', 'Admins can overwrite account fields directly while still keeping sign-in methods attached to the same account.')
+      ? tr('admin_profile_override_hint', 'You can change these directly. Another email address asks for your password.')
       : tr('self_service_profile_hint', 'Self-service changes require your current password. OTP and linked providers remain the main recovery paths here.')
   }, [canAdminOverride, t])
 
@@ -739,7 +739,7 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
     try {
       const previousEmail = String(profile.email || '').trim().toLowerCase()
       const userId = requireCurrentUserId()
-      const result = await withLoaderTimeout(() => getProfileApi().updateUserProfile(userId, {
+      const result = await withOwnPassword((own) => withLoaderTimeout(() => getProfileApi().updateUserProfile(userId, {
         name: profile.name,
         username: profile.username,
         phone: profile.phone,
@@ -751,8 +751,10 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
         userId,
         userName: user?.name,
         ...(usernameChanged && renameScope ? { __rename_cascade: renameScope } : {}),
-      }), 'Save profile', PROFILE_SAVE_TIMEOUT_MS)
-      if (result?.success === false) {
+        ...own,
+      }), 'Save profile', PROFILE_SAVE_TIMEOUT_MS))
+      if (!result) return
+      if (result.success === false) {
         notify(currentPasswordRateLimitMessage(result, tr) || result.error || 'Failed to save profile', 'error')
         return
       }
@@ -782,7 +784,7 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
         label: tr('profile_updated', 'Profile updated'),
       })
     } catch (error) {
-      notify(currentPasswordRateLimitMessage(error, tr) || getErrorMessage(error, 'Failed to save profile'), 'error')
+      notify(currentPasswordRateLimitMessage(error, tr) || lastAdminRequiredMessage(error, tr) || getErrorMessage(error, 'Failed to save profile'), 'error')
     } finally {
       saveProfileInFlightRef.current = false
       setSavingProfile(false)
@@ -834,7 +836,7 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
   }
 
   const sessionDurationOptions = [
-    { value: 'always', label: tr('always_stay_signed_in', 'Always stay signed in') },
+    { value: 'always', label: tr('always_stay_signed_in', 'Stay signed in while in use') },
     { value: 'session', label: tr('until_browser_closes', 'Until browser closes') },
     { value: '1d', label: tr('for_1_day', 'For 1 day') },
     { value: '3d', label: tr('for_3_days', 'For 3 days') },
@@ -1659,6 +1661,7 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
           />
         </Suspense>
       ) : null}
+      {ownPasswordDialog}
     </>
   )
 }

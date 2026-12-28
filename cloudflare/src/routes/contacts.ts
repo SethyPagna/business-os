@@ -1914,13 +1914,14 @@ function registerContactRoutes(config: ContactConfig) {
       const bytes = new Uint8Array(10)
       crypto.getRandomValues(bytes)
       const tempPassword = [...bytes].map((b) => alphabet[b % alphabet.length]).join('')
-      const update = await db.prepare(`UPDATE portal_accounts
+      const saved = await revokePortalSessionsForAccount(c.env, account.id, {
+        sql: `UPDATE portal_accounts
         SET password_hash = @h, updated_at = CURRENT_TIMESTAMP
         WHERE id = @aid AND contact_id = @customerId
-          AND EXISTS (SELECT 1 FROM customers WHERE id = @customerId AND ${customerIsProfileSql()})`)
-        .run({ h: await hashPassword(tempPassword, c.env), aid: account.id, customerId: id })
-      if (!(Number(update.changes || 0) > 0)) return anonymousCustomerMutationResponse(c)
-      await revokePortalSessionsForAccount(c.env, account.id)
+          AND EXISTS (SELECT 1 FROM customers WHERE id = @customerId AND ${customerIsProfileSql()})`,
+        params: { h: await hashPassword(tempPassword, c.env), aid: account.id, customerId: id },
+      })
+      if (!saved) return anonymousCustomerMutationResponse(c)
       await audit(c.env, user?.id ?? null, actorSnapshot(user), 'portal_reset', config.entity, id, {})
       return c.json({ ok: true, temporaryPassword: tempPassword })
     })

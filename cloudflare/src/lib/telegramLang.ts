@@ -921,7 +921,7 @@ export const TELEGRAM_COMMANDS: readonly CommandDoc[] = [
 ]
 
 /**
- * The eight message families a forum topic can receive, in the order
+ * The nine message families a forum topic can receive, in the order
  * Settings → Telegram → Forum topics lists them. `en`/`km` are the Settings
  * screen's own labels (frontend lang packs, telegram_topic_<family>_label --
  * scripts/test-telegram-settopic-pure.cjs fails if either drifts), so the bot
@@ -932,7 +932,7 @@ export const TELEGRAM_COMMANDS: readonly CommandDoc[] = [
 export type TelegramTopicFamily = {
   family: string
   key: 'telegram_topic_shift' | 'telegram_topic_sales' | 'telegram_topic_status' | 'telegram_topic_returns'
-    | 'telegram_topic_expenses' | 'telegram_topic_stock' | 'telegram_topic_reports' | 'telegram_topic_alerts'
+    | 'telegram_topic_expenses' | 'telegram_topic_stock' | 'telegram_topic_reports' | 'telegram_topic_alerts' | 'telegram_topic_system'
   en: string
   km: string
   aliases: readonly string[]
@@ -946,6 +946,7 @@ export const TELEGRAM_TOPIC_FAMILIES: readonly TelegramTopicFamily[] = [
   { family: 'stock', key: 'telegram_topic_stock', en: 'Stock in/out', km: 'ស្តុកចូល/ចេញ', aliases: ['stockin', 'stockout', 'ស្តុក'] },
   { family: 'reports', key: 'telegram_topic_reports', en: "Day's summary", km: 'សេចក្តីសង្ខេបប្រចាំថ្ងៃ', aliases: ['report', 'summary', 'daily', 'សង្ខេប', 'របាយការណ៍'] },
   { family: 'alerts', key: 'telegram_topic_alerts', en: 'Test & alerts', km: 'សាកល្បង និងការជូនដំណឹង', aliases: ['alert', 'test', 'ជូនដំណឹង', 'ការជូនដំណឹង'] },
+  { family: 'system', key: 'telegram_topic_system', en: 'System alarms', km: 'ការព្រមានពីប្រព័ន្ធ', aliases: ['alarm', 'alarms', 'ប្រព័ន្ធ', 'ព្រមាន'] },
 ]
 
 // Khmer keyboards put zero-width spaces between words; a typed `លក់` often

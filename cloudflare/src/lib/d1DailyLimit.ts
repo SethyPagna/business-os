@@ -39,6 +39,30 @@ export function databaseBlockedBody(error: unknown): DatabaseBlockedBody | null 
   return null
 }
 
+export type DatabaseUnreachableBody = { success: false; code: 'database_unreachable'; error: string }
+
+// D1's own words for "I could not be reached or was restarted". The D1_ERROR prefix is required: a picture store or a chat
+// service that drops a connection says "Network connection lost" too.
+const D1_UNREACHABLE = /^D1_ERROR:\s*(?:Network connection lost|Cannot resolve D1 due to transient issue|Internal error while starting up D1|Internal error in D1 DB storage|D1 DB storage operation exceeded timeout)/i
+
+/**
+ * The database did not answer. Only for a request that reads: after a write nothing is known, so the caller keeps its own
+ * answer. An SqlError speaks by its code alone ('network' is a read without an answer, 'outcome_unknown' a write).
+ */
+export function databaseUnreachableBody(error: unknown, method: string): DatabaseUnreachableBody | null {
+  if (method !== 'GET' && method !== 'HEAD') return null
+  for (let depth = 0, current: unknown = error; current != null && depth < 4; depth += 1) {
+    const { name, code, message, cause } = current as { name?: unknown; code?: unknown; message?: unknown; cause?: unknown }
+    const sql = name === 'SqlError'
+    if (sql ? code === 'network' : D1_UNREACHABLE.test(String(message ?? ''))) {
+      return { success: false, code: 'database_unreachable', error: "The shop's database does not answer, so nothing can be saved." }
+    }
+    if (sql) return null
+    current = cause
+  }
+  return null
+}
+
 export function d1DailyLimitBody(error: unknown, now: Date = new Date()): D1DailyLimitBody | null {
   const limit = d1DailyLimitOf(error)
   return limit ? { success: false, code: 'd1_daily_limit', limit, resetsAt: nextUtcMidnight(now) } : null
