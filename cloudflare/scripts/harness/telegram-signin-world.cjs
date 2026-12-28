@@ -197,4 +197,4 @@ function person(id, { first_name = 'Test', last_name, language_code = 'en' } = {
   }
 }
 
-module.exports = { createSigninWorld, person, SETUP, SWITCH, SHOP_URL, STAFF_URL, WEBHOOK, TELEGRAM_IP }
+module.exports = { createSigninWorld, browser, person, SETUP, SWITCH, SHOP_URL, STAFF_URL, WEBHOOK, TELEGRAM_IP }
