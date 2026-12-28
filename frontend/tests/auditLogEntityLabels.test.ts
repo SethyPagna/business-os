@@ -123,7 +123,7 @@ const BEFORE_AFTER: Array<{
   { entity: 'read_switch', writtenBy: 'runtime.ts', before: { state: 'off', epoch: 3 }, after: { state: 'on', epoch: 4 }, expects: en.status },
   { entity: 'return', writtenBy: 'returns.ts', before: { reason: 'Damaged box' }, after: { reason: 'Wrong item' }, expects: en.reason },
   // An administrator sorts old losses text by text; the row was empty before.
-  { entity: 'loss_sorting', writtenBy: 'lossSorting.ts', dir: 'lib', before: { removal_kind: null }, after: { removal_kind: 'lost' }, expects: en.stock_kind },
+  { entity: 'inventory', writtenBy: 'lossSorting.ts', dir: 'lib', before: { removal_kind: null }, after: { removal_kind: 'lost' }, expects: en.stock_kind },
   // A second review of a customer's photo replaces the points and the note of the first.
   { entity: 'portal_submission', writtenBy: 'portal.ts', before: { reward_points: 5 }, after: { reward_points: 10 }, expects: en.points_reward },
   { entity: 'portal_submission', writtenBy: 'portal.ts', before: { review_note: 'Blurry' }, after: { review_note: 'Clear' }, expects: en.note },

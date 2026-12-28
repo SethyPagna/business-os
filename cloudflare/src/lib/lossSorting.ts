@@ -60,7 +60,7 @@ const IDS = '(SELECT value FROM json_each(@ids))'
 const ALL_HOLD = `NOT EXISTS(SELECT 1 FROM inventory_movements WHERE id IN ${IDS} AND removal_kind IS NOT @from)`
 const setKind = (params: Record<string, unknown>): StockWriteStatement => ({ sql: `UPDATE inventory_movements SET removal_kind=@to WHERE id IN ${IDS}`, params })
 const auditLine = (user: SessionUser, action: string, snapshot: Pick<Snapshot, 'text' | 'ids'>, from: RemovalKind | null, to: RemovalKind | null) => buildAuditStatement(
-  user.id ?? null, actorSnapshot(user), action, HISTORY_ENTITY, keyOf(snapshot.text), { reason: snapshot.text, removal_kind: to, rows: snapshot.ids.length },
+  user.id ?? null, actorSnapshot(user), action, 'inventory', keyOf(snapshot.text), { reason: snapshot.text, removal_kind: to, rows: snapshot.ids.length },
   changedFields({ removal_kind: from }, { removal_kind: to }))
 
 export type LossSortingAnswer = { success: true; done_already: boolean; text: string; removal_kind: string | null; rows: number; action_history_id: number | null }
