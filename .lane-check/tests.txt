@@ -1,0 +1,17 @@
+cloudflare test-db-copy-core-pure.cjs
+cloudflare test-db-move-apply-beats-native.cjs
+cloudflare test-db-move-apply-fuzz-pure.cjs
+cloudflare test-db-move-apply-native.cjs
+cloudflare test-db-move-apply-pure.cjs
+cloudflare test-db-move-apply-worker-native.cjs
+cloudflare test-db-move-capture-cost-native.cjs
+cloudflare test-db-move-capture-native.cjs
+cloudflare test-db-move-capture-pure.cjs
+cloudflare test-db-move-capture-routes-a-native.cjs
+cloudflare test-db-move-capture-routes-b-native.cjs
+cloudflare test-db-move-capture-routes-c-native.cjs
+cloudflare test-db-move-capture-routes-d-native.cjs
+cloudflare test-db-move-capture-routes-e-native.cjs
+cloudflare test-db-move-capture-routes-f-native.cjs
+cloudflare test-db-move-hold-pure.cjs
+cloudflare test-db-move-tools-pure.cjs
