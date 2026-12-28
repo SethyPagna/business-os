@@ -68,10 +68,11 @@ const employee = { id: 4, username: 'fixture', role_code: 'staff', role_permissi
 try {
   {
     const { float, commits } = await open(admin, DATES)
-    assert.deepEqual(labelled(float, en.cost), [], 'an existing date asks no cost')
+    const supplierMark = () => float.findAll((node) => node.getAttribute('data-required-mark') !== null && node.parentElement!.textContent === `${en.supplier}*`).length
+    assert.deepEqual([labelled(float, en.cost), supplierMark()], [[], 0], 'an existing date asks no cost and no supplier')
     assert.deepEqual((await openDates(float)).length, 2, 'the existing date, and a new one')
     await float.click(float.findAll((node) => node.getAttribute('role') === 'option').at(-1)!); await float.settle()
-    assert.equal(labelled(float, en.cost).length, 1, 'a new date asks its cost')
+    assert.deepEqual([labelled(float, en.cost).length, supplierMark()], [1, 1], 'a new date asks its cost and its supplier, both with the asterisk')
     const red = () => float.findAll((node) => node.tagName === 'INPUT' && /ring-red|border-red/.test(String(propsOf(node).className))).map((node) => node.getAttribute('aria-label'))
     await float.type(labelled(float, en.set_to)[0], '8')
     assert.deepEqual(red(), [], 'nothing is red before Add is pressed')

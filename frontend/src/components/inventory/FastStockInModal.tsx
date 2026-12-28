@@ -1448,6 +1448,7 @@ export default function FastStockInModal({
                   if (supplierRefused && next.supplierName.trim()) { setSupplierRefused(false); setLinesInvalidKey('') }
                 }}
                 showSupplier={mode === 'add' || batchChoice === 'new' || canViewSupplier(user)}
+                supplierRequired={mode === 'add' || batchChoice === 'new'}
                 supplierInvalid={invalidField === 'supplier' || (supplierRefused && !supplier.supplierName.trim())}
                 branchId={branchId}
                 onBranch={changeBranch}

@@ -76,10 +76,12 @@ export function InsetNumberField({ label, required = false, value, onChange, dis
  * read and the exact-name resolver are SupplierPickerField's own hook; the
  * box lives here so components/shared (the catalog's app-shared) stays as it was.
  */
-function CompactSupplierField({ value, onChange, tr, disabled, invalid }: {
+function CompactSupplierField({ value, onChange, tr, required, disabled, invalid }: {
   value: SupplierChoice
   onChange: (next: SupplierChoice) => void
   tr: Translate
+  /** Marked with the red asterisk, after the name in the empty box. */
+  required?: boolean
   disabled?: boolean
   invalid?: boolean
 }) {
@@ -102,6 +104,9 @@ function CompactSupplierField({ value, onChange, tr, disabled, invalid }: {
         inputClassName={`input h-10 w-full min-w-0 pl-8 text-sm ${invalid ? INVALID_RING : ''}`}
         onChange={handleChange}
       />
+      {required && !value.supplierName ? (
+        <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-8 flex items-center text-sm"><span className="invisible">{label}</span><RequiredMark /></span>
+      ) : null}
     </IconField>
   )
 }
@@ -116,6 +121,7 @@ type SharedDetailsProps = {
   supplier: SupplierChoice
   onSupplier: (next: SupplierChoice) => void
   supplierInvalid?: boolean
+  supplierRequired?: boolean
   /** Off in Remove and Set for a person who cannot see which supplier a received date came from: it could narrow nothing. */
   showSupplier?: boolean
   branchId: string
@@ -134,7 +140,7 @@ type SharedDetailsProps = {
  * Brand | Supplier, Branch | Received date -- so the float never changes shape.
  */
 export default function StockSessionSharedDetails({
-  tr, packLookup, brand, onBrand, brandOptions, onRequestBrands, supplier, onSupplier, supplierInvalid = false, showSupplier = true,
+  tr, packLookup, brand, onBrand, brandOptions, onRequestBrands, supplier, onSupplier, supplierInvalid = false, supplierRequired = false, showSupplier = true,
   branchId, onBranch, branchOptions, branchInvalid = false, submissionLocked = false, submissionMessage, receivedDate, onReceivedDate, disabled = false,
 }: SharedDetailsProps) {
   const brandLabel = tr('brand', 'Brand')
@@ -165,7 +171,7 @@ export default function StockSessionSharedDetails({
             onChange={(next) => onBrand(next)}
           />
         </IconField>
-        {showSupplier ? <CompactSupplierField value={supplier} onChange={onSupplier} tr={tr} disabled={disabled} invalid={supplierInvalid} /> : null}
+        {showSupplier ? <CompactSupplierField value={supplier} onChange={onSupplier} tr={tr} required={supplierRequired} disabled={disabled} invalid={supplierInvalid} /> : null}
         {soleBranch ? (
           <IconField icon={Store} title={`${branchLabel}: ${soleBranch.label}`}>
             <div role="group" aria-label={`${branchLabel}: ${soleBranch.label}`} data-stock-session-sole-branch className="input flex h-10 w-full min-w-0 cursor-default items-center pl-8 pr-2 text-sm">
