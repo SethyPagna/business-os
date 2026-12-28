@@ -10,7 +10,7 @@ import { loyaltyAffectingSaleSql, LOYALTY_REASSIGNMENT_CODE, LOYALTY_REASSIGNMEN
 import { netSaleExpr, recognizedExpr } from '../lib/salesAnalytics'
 import { chunkForBinding } from '../lib/sqlBinding'
 import { requireAuth, type SessionUser } from '../lib/auth'
-import { PRODUCT_SUPPLIER_REFUSAL, supplierContactChangeReachesProducts } from '../lib/productSupplierGate'
+import { COUNTS_FOR_NO_OTHER_SQL, PRODUCT_SUPPLIER_REFUSAL, supplierContactChangeReachesProducts } from '../lib/productSupplierGate'
 import { audit, buildAuditStatement, changedFields, currentRequestDevice, requestDeviceColumnSql, requestDeviceParams } from '../lib/audit'
 import { getPermissionTier, getActionTier, hasPermission, isAdminControlUser } from '../lib/permissions'
 import { broadcast, type BroadcastChannel } from '../durable-objects/broadcastHub'
@@ -2559,10 +2559,6 @@ registerContactRoutes(DELIVERY_CONTACTS)
 const ATTRIBUTE_LOTS_MAX = 200
 const SUPPLIER_ALREADY_SET = { error: 'Some received dates already have a supplier. Reload the list.', code: 'supplier_already_set' } as const
 const RECEIVED_DATE_GONE = { error: 'Some received dates are no longer in use. Nothing was saved.', code: 'received_date_gone' } as const
-// Several suppliers of one name count as the first of them, as in STOCK_IN_REPORT_SOURCE. The names are read once, not once per date.
-const COUNTS_FOR_NO_OTHER_SQL = `CASE WHEN b.supplier_id IS NOT NULL THEN NOT EXISTS (SELECT 1 FROM suppliers s WHERE s.id = b.supplier_id)
-  ELSE lower(trim(COALESCE(b.supplier_name, ''))) NOT IN (SELECT lower(trim(s.name)) FROM suppliers s WHERE trim(COALESCE(s.name, '')) <> ''
-    GROUP BY 1 HAVING MIN(s.id) <> @supplierId) END`
 const positiveWhole = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 
 app.post('/suppliers/attribute-lots', async (c) => {

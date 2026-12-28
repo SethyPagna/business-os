@@ -88,6 +88,27 @@ async function main() {
     assert.equal(allowed.status, 200, JSON.stringify(allowed.body))
   })
 
+  await check('a received date that counts for another supplier by its name is not given away, ticked one by one or all together', async () => {
+    fresh()
+    state.native.db.exec("INSERT INTO suppliers (id, name) VALUES (5, 'Acme Trading'), (6, 'Beta')")
+    state.native.db.exec("INSERT INTO product_batches (id, variant_product_id, batch_key, received_at, supplier_name, is_active) VALUES "
+      + "(9101, " + KEEP + ", 'n-1', '2026-10-01', ' bETA ', 1), (9102, " + KEEP + ", 'n-2', '2026-10-02', 'Unknown Co', 1)")
+    state.user = WITH_SUPPLIER
+    const before = dump()
+    for (const body of [{ supplierId: 5, batchIds: [9101] }, { supplierId: 5, batchIds: [9101, 9102] }, { supplierId: 5 }]) {
+      const refused = await request('POST', '/api/products/' + KEEP + '/suppliers/backfill', body)
+      assert.equal(refused.status, 409, JSON.stringify([body, refused.body]))
+      assert.equal(refused.body.code, 'supplier_already_set')
+      assert.match(refused.body.error, /bETA/)
+      assert.equal(dump(), before, 'nothing was written')
+    }
+    const free = await request('POST', '/api/products/' + KEEP + '/suppliers/backfill', { supplierId: 5, batchIds: [9102] })
+    assert.deepEqual([free.status, free.body.updated], [200, 1], JSON.stringify(free.body))
+    const own = await request('POST', '/api/products/' + KEEP + '/suppliers/backfill', { supplierId: 6, batchIds: [9101] })
+    assert.deepEqual([own.status, own.body.updated], [200, 1], JSON.stringify(own.body))
+    assert.deepEqual(state.native.db.prepare('SELECT id, supplier_id FROM product_batches WHERE id IN (9101, 9102) ORDER BY id').all().map((row) => [row.id, row.supplier_id]), [[9101, 6], [9102, 5]])
+  })
+
   await check('a generic product edit is replayed by the client as PUT /products/:id, so its Undo/Redo meets the same supplier gate', async () => {
     fresh()
     seedSuppliers()

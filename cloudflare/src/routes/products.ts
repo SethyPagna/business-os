@@ -5,7 +5,7 @@ import { Hono, type Context } from 'hono'
 import { executeStockTransaction, stockTransactionRefusal, stockTransactionStatementCount } from '../lib/stockTransaction'
 import { acquisitionCostResponses, canEditAcquisitionCosts, canViewAcquisitionCosts, hasCatalogCostWrite, SUPPLIER_VIEW_REFUSAL, canViewSupplier, copyUnseenSupplier, dropUnseenBlankSupplier } from '../lib/acquisitionCostAccess'
 import { roundMoney4 } from '../lib/moneyPrecision'
-import { PRODUCT_SUPPLIER_REFUSAL, productSupplierChanged } from '../lib/productSupplierGate'
+import { COUNTS_FOR_NO_OTHER_SQL, PRODUCT_SUPPLIER_REFUSAL, productSupplierChanged } from '../lib/productSupplierGate'
 import { PRODUCT_DISCOUNT_PRICE_FIELDS, PRODUCT_DISCOUNT_PRICE_REFUSAL, PRODUCT_DISCOUNT_SELECT, keepStoredDiscountRendering, normalizeProductDiscountBody, productDiscountChanged, productDiscountWindowNeedsStored, productDiscountWindowRefusal } from '../lib/productDiscountGate'
 import { enqueueImageNormalization } from '../lib/imageAudit'
 import { getDb } from '../lib/db'
@@ -2318,17 +2318,21 @@ app.post('/:id/suppliers/backfill', async (c) => {
   if (wantIds != null && wantIds.length === 0) {
     return c.json({ success: true, updated: 0, actionHistoryId: null })
   }
-  const narrow = wantIds != null ? ` AND id IN (${wantIds.join(',')})` : ''
+  const narrow = wantIds != null ? ` AND b.id IN (${wantIds.join(',')})` : ''
 
   // The lots this backfill will touch: this product's active, still-
   // unattributed lots (optionally narrowed to the chosen ids). Capture each
   // lot's prior attribution for the reversal.
   const targets = await db.prepare(
-    `SELECT id, supplier_id, supplier_name FROM product_batches
-     WHERE variant_product_id = @productId AND is_active = 1 AND supplier_id IS NULL${narrow}`,
-  ).all<{ id: number; supplier_id: number | null; supplier_name: string | null }>({ productId })
+    `SELECT b.id, b.supplier_id, b.supplier_name, ${COUNTS_FOR_NO_OTHER_SQL} AS free FROM product_batches b
+     WHERE b.variant_product_id = @productId AND b.is_active = 1 AND b.supplier_id IS NULL${narrow}`,
+  ).all<{ id: number; supplier_id: number | null; supplier_name: string | null; free: number }>({ productId, supplierId })
   if (!targets.length) {
     return c.json({ success: true, updated: 0, actionHistoryId: null })
+  }
+  const others = [...new Set(targets.filter((t) => !t.free).map((t) => String(t.supplier_name).trim()))]
+  if (others.length) {
+    return c.json({ error: `Some of these received dates already count for ${others.slice(0, 3).join(', ')}. Untick them, or choose that supplier.`, code: 'supplier_already_set' }, 409)
   }
   const ids = targets.map((t) => Number(t.id))
   await db.prepare(

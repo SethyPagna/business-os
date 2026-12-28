@@ -57,3 +57,9 @@ export function lotSupplierChanged(stored: { supplier_id: number | null; supplie
   }
   return false
 }
+
+// A received date (alias b) that @supplierId may take: its id is no supplier's any more, or it has no id and its name is not another supplier's, whose
+// purchases the reports already count it in. Several suppliers of one name count as the first of them, as in STOCK_IN_REPORT_SOURCE. The names are read once, not once per date.
+export const COUNTS_FOR_NO_OTHER_SQL = `CASE WHEN b.supplier_id IS NOT NULL THEN NOT EXISTS (SELECT 1 FROM suppliers s WHERE s.id = b.supplier_id)
+  ELSE lower(trim(COALESCE(b.supplier_name, ''))) NOT IN (SELECT lower(trim(s.name)) FROM suppliers s WHERE trim(COALESCE(s.name, '')) <> ''
+    GROUP BY 1 HAVING MIN(s.id) <> @supplierId) END`

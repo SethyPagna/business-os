@@ -33,7 +33,10 @@ test('ids and fixed words are read from one value, a comma list or a JSON array'
   assert.deepEqual(filterWords('3'), ['3'])
   assert.deepEqual(filterWords('1, 3,1'), ['1', '3'])
   assert.deepEqual(filterWords(picksParam(['1', '3'])), ['1', '3'])
-  for (const raw of [undefined, '', 'all', 'all,', '[]']) assert.deepEqual(filterWords(raw), [])
+  for (const raw of [undefined, '', 'all', 'all,']) assert.deepEqual(filterWords(raw), [])
+  // An empty list was sent: it finds nothing. It must not read as "no filter".
+  for (const raw of ['[]', '[""]', ',']) assert.deepEqual([filterWords(raw), filterIds(raw)], [[''], []], raw)
+  assert.deepEqual(filterNames('[]'), [''])
   assert.deepEqual(filterWords('[broken'), ['[broken'], 'a value that is not JSON stays text and matches nothing')
   assert.deepEqual(filterWords('[1,3]'), ['1', '3'])
 })
@@ -56,7 +59,7 @@ test('too many choices is refused, never cut', () => {
 })
 
 test('ids: nothing sent is no filter, something unreadable is no row', () => {
-  for (const raw of [undefined, '', 'all', '[]']) assert.equal(filterIds(raw), null)
+  for (const raw of [undefined, '', 'all']) assert.equal(filterIds(raw), null)
   assert.deepEqual(filterIds('1,3'), [1, 3])
   assert.deepEqual(filterIds('["2","x"]'), [2])
   for (const raw of ['abc', '1.5', '0x1', '-1', '99999999999999999999', '["x"]']) assert.deepEqual(filterIds(raw), [], raw)
