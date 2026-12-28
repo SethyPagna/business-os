@@ -640,7 +640,7 @@ app.post('/users', async (c) => {
     })
     if (result.changes === 0) return c.json(adminControlChangedBody(), 409)
     const createdId = result.lastInsertRowid
-    await audit(c.env, actor?.id ?? null, actor?.name ?? null, 'create', 'user', createdId, { username, name, roleId })
+    await audit(c.env, actor?.id ?? null, actor?.name ?? null, 'create', 'user', createdId, { username, name, roleId, ...(permissions === '{}' ? {} : { permissions: JSON.parse(permissions) }) })
     c.executionCtx.waitUntil(broadcast(c.env, 'users', { action: 'create', id: createdId }))
     return c.json({ success: true, id: createdId })
   } catch (error) {
@@ -1117,7 +1117,7 @@ app.post('/roles', async (c) => {
   try {
     const db = getDb(c.env)
     const result = await db.prepare('INSERT INTO roles (name, code, is_system, permissions) VALUES (@name, NULL, 0, @permissions)').run({ name, permissions })
-    await audit(c.env, actor?.id ?? null, actor?.name ?? null, 'create', 'role', result.lastInsertRowid, { name })
+    await audit(c.env, actor?.id ?? null, actor?.name ?? null, 'create', 'role', result.lastInsertRowid, { name, permissions: JSON.parse(permissions) })
     c.executionCtx.waitUntil(broadcast(c.env, 'roles', { action: 'create', id: result.lastInsertRowid }))
     return c.json({ success: true, id: result.lastInsertRowid })
   } catch (_error) {
