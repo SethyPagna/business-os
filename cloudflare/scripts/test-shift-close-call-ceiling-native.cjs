@@ -407,6 +407,12 @@ const { baseMoneyRielFirst } = require('./harness/shift_base_text_map.cjs')
 // The parts of the loss are new in release 46: checked against the sum, then set aside on the lane's side; every other character still has to match.
 const { withoutLossGroups, withoutLossRows } = require('./harness/shift_loss_groups.cjs')
 const lossBlocks = { count: 0 }
+/** The first row that differs, so a red names it instead of two whole messages. */
+const rowDifference = (now, was) => {
+  const [a, b] = [String(now).split('\n'), String(was).split('\n')]
+  const at = a.findIndex((row, index) => row !== b[index])
+  return at < 0 && a.length === b.length ? '' : ` -- row ${at < 0 ? a.length : at}: now ${JSON.stringify(a.slice(at < 0 ? a.length : at).slice(0, 2))}, base ${JSON.stringify(b.slice(at < 0 ? a.length : at).slice(0, 2))}`
+}
 const NL = String.fromCharCode(10)
 const CLOSED_LATE_ROW = new RegExp('Closed late|បិទយឺត')
 // Rows start with the bullet "· ". The close-time row is "· Close/បិទ: <date time>".
@@ -460,8 +466,8 @@ async function main() {
       assert.equal(newRun.figures, oldRun.figures, `${scenario.name}: shift_close_figures.figures_json`)
       if (scenario.drawerOnly) continue // the sales-side lines of a write that lands after the close are checked below
       // The base sent the close message AND (where the scenario amends) the amend message inline; the queued path sends the close message, the amend is retired by the harness.
-      if (scenario.afterClose) assert.equal(scrub(newRun.telegram[0]), scrub(oldRun.telegram[0]), `${scenario.name}: the CLOSE message`)
-      else assert.equal(texts(newRun), texts(oldRun), `${scenario.name}: the Telegram report text`)
+      if (scenario.afterClose) assert.equal(scrub(newRun.telegram[0]), scrub(oldRun.telegram[0]), `${scenario.name}: the CLOSE message${rowDifference(scrub(newRun.telegram[0]), scrub(oldRun.telegram[0]))}`)
+      else assert.equal(texts(newRun), texts(oldRun), `${scenario.name}: the Telegram report text${rowDifference(scrub(newRun.telegram.join(NL)), scrub(oldRun.telegram.join(NL)))}`)
       assert.equal(newRun.telegram.length > 0, scenario.telegramOn !== false, `${scenario.name}: the report was sent exactly when Telegram is on`)
     }
   })
@@ -581,7 +587,8 @@ async function main() {
       assert.equal(newLife[name].result.status, oldLife[name].result.status, `${name}: the answer`)
       assert.equal(oldLife[name].sent.length, 1, `${name}: the base sends one message`)
       assert.equal(newLife[name].sent.length, 1, `${name}: the queued report is sent once (it was delivered twice)`)
-      assert.equal(scrub(newLife[name].sent[0]), scrub(baseMoneyRielFirst(baseLabelRenamed(oldLife[name].sent[0]))), `${name}: the report text`)
+      const [now, was] = [scrub(withoutLossRows(newLife[name].sent[0])), scrub(baseMoneyRielFirst(baseLabelRenamed(oldLife[name].sent[0])))]
+      assert.equal(now, was, `${name}: the report text${rowDifference(now, was)}`)
       assert.equal(newLife[name].keys.length, 1, `${name}: one recorded report`)
       assert.match(newLife[name].keys[0], new RegExp(`^shift-report:\\d+:r\\d+:${name}$`), `${name}: the key names the shift, the revision and the action`)
     }

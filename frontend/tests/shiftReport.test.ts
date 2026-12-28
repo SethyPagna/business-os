@@ -215,13 +215,13 @@ test('the removal-loss row carries unvaluedCount only when the Worker reports un
   // would not, so this pins the actual reported number end to end.
   const withUnvalued = shiftFigureRows({
     ...figures, removal_loss_usd: 30, revenue_after_losses_usd: 70,
-    profit_after_losses_usd: -2, removal_loss_unvalued_qty: 1,
+    profit_after_losses_usd: -2, removal_loss_unvalued_qty: 3, removal_loss_unvalued_rows: 1,
   })
-  assert.equal(withUnvalued.find((row) => row.key === 'rpt_removal_loss')?.unvaluedCount, 1)
+  assert.equal(withUnvalued.find((row) => row.key === 'rpt_removal_loss')?.unvaluedCount, 3, 'pieces, not rows')
 
   const zeroUnvalued = shiftFigureRows({
     ...figures, removal_loss_usd: 30, revenue_after_losses_usd: 70,
-    profit_after_losses_usd: -2, removal_loss_unvalued_qty: 0,
+    profit_after_losses_usd: -2, removal_loss_unvalued_qty: 0, removal_loss_unvalued_rows: 0,
   })
   assert.equal(zeroUnvalued.find((row) => row.key === 'rpt_removal_loss')?.unvaluedCount, undefined)
 

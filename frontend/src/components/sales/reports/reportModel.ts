@@ -1128,7 +1128,7 @@ export function statementOperator(kind: StatementKind): string {
 /** Substitute a note's {count} / {total} -- tr() itself never interpolates. */
 export function statementNoteText(note: StatementNote, tr: (key: string, fallback: string) => string): string {
   return tr(note.key, note.fallback)
-    .replace('{count}', fmtInt(num(note.count)))
+    .replace('{count}', fmtQty(num(note.count)))
     .replace('{total}', fmtInt(num(note.total)))
 }
 
