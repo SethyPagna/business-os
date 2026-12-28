@@ -223,7 +223,8 @@ export function StockRecordsList({ data, t, fmtUSD, fmtKHR, canViewCosts }: {
 
   const movements = data.movements || []
   const signed = (row: LedgerRow): string => `${row.signed_quantity > 0 ? '+' : row.signed_quantity < 0 ? '−' : ''}${Math.abs(row.signed_quantity)}`
-  const rowClass = 'flex w-full items-center gap-2 rounded-lg bg-gray-50 px-2 text-[11px] transition-colors hover:bg-gray-100 dark:bg-gray-800/60 dark:hover:bg-gray-800'
+  // A narrow phone or longer Khmer words scroll the row sideways; nothing in it is squeezed or written over.
+  const rowClass = 'flex w-full items-center gap-2 overflow-x-auto rounded-lg bg-gray-50 px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden text-[11px] transition-colors hover:bg-gray-100 dark:bg-gray-800/60 dark:hover:bg-gray-800'
 
   const recordLink = (row: LedgerRow, text: string): ReactNode => {
     const id = Number(row.reference_id)
@@ -263,16 +264,16 @@ export function StockRecordsList({ data, t, fmtUSD, fmtKHR, canViewCosts }: {
       <div key={key} data-stock-record="movement">
         <div className={rowClass}>
           <button type="button" aria-expanded={expanded} onClick={toggle} className="flex shrink-0 items-center gap-2 py-1 text-left">
-            <span className="w-[84px] shrink-0 whitespace-nowrap text-gray-400">{fmtDateTime24(row.created_at)}</span>
+            <span className="min-w-[84px] shrink-0 whitespace-nowrap text-gray-400">{fmtDateTime24(row.created_at)}</span>
             <span className={`shrink-0 rounded px-1 py-0.5 font-semibold ${movementColorClass(row.movement_type, row.signed_quantity)}`}>
               {signed(row)} {typeLabel}{revertsId != null ? <span className="font-normal opacity-80"> #{revertsId}</span> : null}
             </span>
             {Number(row.reverted_now) ? <span data-revert-tag="reverted" className="shrink-0 rounded bg-gray-200 px-1 text-[10px] font-semibold text-gray-600 dark:bg-gray-700 dark:text-gray-300">{tr('movement_reverted_chip', 'Reverted')}</span> : null}
             <span className="shrink-0 tabular-nums text-gray-500">{row.before_qty}→{row.after_qty}</span>
           </button>
-          {receipt ? <span className="detail-scroll-text min-w-0 max-w-[55%] text-gray-400">{recordLink(row, receipt)}</span> : null}
-          <button type="button" aria-label={tr('details', 'Details')} onClick={toggle} className="flex min-w-[2rem] flex-1 items-center gap-2 self-stretch text-left">
-            <span className="detail-scroll-text min-w-0 flex-1 leading-relaxed text-gray-400">{movementReasonWords(row.reason, t)}</span>
+          {receipt ? <span className="detail-scroll-text shrink-0 text-gray-400">{recordLink(row, receipt)}</span> : null}
+          <button type="button" aria-label={tr('details', 'Details')} onClick={toggle} className="flex min-w-[2rem] shrink-0 grow items-center gap-2 self-stretch text-left">
+            <span className="detail-scroll-text grow leading-relaxed text-gray-400">{movementReasonWords(row.reason, t)}</span>
             <ChevronDown className={`h-3 w-3 shrink-0 text-gray-300 transition-transform ${expanded ? 'rotate-180' : ''}`} aria-hidden="true" />
           </button>
         </div>
@@ -313,11 +314,11 @@ export function StockRecordsList({ data, t, fmtUSD, fmtKHR, canViewCosts }: {
     return (
       <div key={key} data-stock-record="edit">
         <button type="button" aria-expanded={expanded} onClick={() => setOpenKey(expanded ? null : key)} className={`${rowClass} py-1 text-left`}>
-          <span className="w-[84px] shrink-0 whitespace-nowrap text-gray-400">{fmtDateTime24(record.at)}</span>
+          <span className="min-w-[84px] shrink-0 whitespace-nowrap text-gray-400">{fmtDateTime24(record.at)}</span>
           {/* py-0.5 matches the movement chip, so both rows are one height; leading-relaxed for Khmer. */}
-          <span className="detail-scroll-text min-w-0 flex-1 py-0.5 leading-relaxed text-gray-700 dark:text-gray-200">{what}</span>
+          <span className="detail-scroll-text shrink-0 grow py-0.5 leading-relaxed text-gray-700 dark:text-gray-200">{what}</span>
           {fields.length > 1 ? <span className="shrink-0 tabular-nums text-gray-500">+{fields.length - 1}</span> : null}
-          <span className="detail-scroll-text min-w-0 max-w-[5rem] text-gray-400">{who}</span>
+          <span className="detail-scroll-text shrink-0 text-gray-400">{who}</span>
           <ChevronDown className={`h-3 w-3 shrink-0 text-gray-300 transition-transform ${expanded ? 'rotate-180' : ''}`} aria-hidden="true" />
         </button>
         {expanded ? (
