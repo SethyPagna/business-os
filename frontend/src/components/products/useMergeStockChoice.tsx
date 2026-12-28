@@ -4,7 +4,7 @@ import MergeStockChoiceDialog, {
   type MergeIdentityDiff, type MergePricingChange, type MergeStockChoice, type MergeStockImpact,
 } from './MergeStockChoiceDialog'
 import { getTwinDismissals, mergeCrossesKeepBoth } from '../../utils/productTwinDismissals.ts'
-import { getMergePreview, getMergeCostPreview, type MergeCostQuotation, type MergeCostReview, mergePossiblySameProducts } from '../../api/productWriteTransport.ts'
+import { getMergePreview, getMergeCostPreview, type MergeCostQuotation, type MergeCostReview, type MergeRemovalWords, mergePossiblySameProducts } from '../../api/productWriteTransport.ts'
 
 type TranslateFn = (key: string) => string | undefined
 type Product = { id: number; name?: string | null; barcode?: unknown }
@@ -19,9 +19,10 @@ type PendingAsk = {
   keptBoth: boolean
   mayRemoveStock: boolean
   closesMergeUndo: number
-  loadCost?:(choice: MergeStockChoice, signal: AbortSignal) => Promise<MergeCostQuotation>
-  resolve: (choice: {choice:MergeStockChoice;costReview?:MergeCostReview} | null) => void
+  loadCost?: (choice: MergeStockChoice, signal: AbortSignal) => Promise<MergeCostQuotation>
+  resolve: (choice: MergeAnswer | null) => void
 }
+type MergeAnswer = { choice: MergeStockChoice; costReview?: MergeCostReview; removal?: MergeRemovalWords }
 
 const EMPTY_IMPACT = (productId: number): MergeStockImpact => ({
   productId, totalQuantity: 0, lotCount: 0, branches: [],
@@ -72,7 +73,7 @@ export function useMergeStockChoice(t: TranslateFn) {
   const [pending, setPending] = useState<PendingAsk | null>(null)
   const [working, setWorking] = useState(false)
 
-  const ask = useCallback((request: Omit<PendingAsk, 'resolve'>) => new Promise<{choice:MergeStockChoice;costReview?:MergeCostReview} | null>((resolve) => {
+  const ask = useCallback((request: Omit<PendingAsk, 'resolve'>) => new Promise<MergeAnswer | null>((resolve) => {
     setPending({ ...request, resolve })
   }), [])
 
@@ -121,7 +122,7 @@ export function useMergeStockChoice(t: TranslateFn) {
       setWorking(true)
       try {
         assertActorReadScope(actorScope)
-        await mergePossiblySameProducts(keeper.id, other.id, answer.choice, undefined, answer.costReview)
+        await mergePossiblySameProducts(keeper.id, other.id, answer.choice, undefined, answer.costReview, answer.removal)
         return 'merged'
       } catch (error) {
         throw localizeRefusal(t, error)
@@ -148,7 +149,7 @@ export function useMergeStockChoice(t: TranslateFn) {
       closesMergeUndo={pending.closesMergeUndo}
       loadCost={pending.loadCost}
       working={working}
-      onConfirm={(choice,costReview) => pending.resolve({choice,costReview})}
+      onConfirm={(choice, costReview, removal) => pending.resolve({ choice, costReview, removal })}
       onClose={() => { if (!working) { setPending(null); pending.resolve(null) } }}
     />
   ) : null

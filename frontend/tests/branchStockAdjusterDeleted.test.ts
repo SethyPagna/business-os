@@ -134,8 +134,8 @@ runTest('a Set is scoped and never a receipt; raising without a received date is
   const draft = fs.readFileSync(path.join(SRC, 'utils', 'stockSessionDraft.ts'), 'utf8')
   // A Set writes a lot-scoped count correction and carries no receipt facts.
   assert.match(draft, /\.\.\.\(batchId != null \? \{ setScope: line\.setScope \|\| 'lot', batchId, expectedLotQuantity: line\.expectedLotQuantity \} : \{\}\)/)
-  // Without a dated lot a Set can only lower the branch; raising is an Add.
-  assert.match(session, /mode === 'set' && batchChoice === 'none' && Number\(quantity\) > branchQuantity\) \{[^]*?refusal = \{ key: 'no_batches_for_branch'/)
+  // Without a dated lot a Set can only lower the branch; raising asks for the received date (stockSetNewDate.test.ts), or is refused where no new one may be given.
+  assert.match(session, /mode === 'set' && batchChoice === 'none' && Number\(quantity\) > branchQuantity\) \{[^]*?refusal = newDateOffered \? \{ key: 'stock_date_required'[^\n]*\n\s*: \{ key: 'no_batches_for_branch'/)
 })
 
 if (failed > 0) {

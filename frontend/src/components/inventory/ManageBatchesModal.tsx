@@ -13,6 +13,8 @@ import SectionCard from '../shared/SectionCard'
 import { deactivateBatch, getProductBatches, getProductBatchesForBranches, updateBatch, updateBatchBranchQuantity, type ProductBatch } from '../../api/batchesTransport.ts'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import BranchPick from '../shared/BranchPick.tsx'
+import StockKindNote from './StockKindNote.tsx'
+import { EMPTY_STOCK_KIND_NOTE, stockKindNoteAsks, stockKindNoteRefusal, stockKindNoteWire, stockRuleAsk, withServerAsk, type StockKindNoteValue, type StockRuleAsk } from '../../utils/stockKindNote.ts'
 import { branchPickIds, useProductBranchChoice } from '../../utils/productBranchChoice.ts'
 import { splitReceivedDates } from '../../utils/receivedDatesView.ts'
 import SupplierPickerField from '../shared/SupplierPickerField.tsx'
@@ -125,6 +127,10 @@ export default function ManageBatchesModal({
   const [loadError, setLoadError] = useState('')
   const [editingId, setEditingId] = useState<InventoryId | null>(null)
   const [draft, setDraft] = useState<{ expiryDate: string; receivedAt: string; notes: string; quantity: string; branchId: string; supplierId: number | null; supplierName: string }>({ expiryDate: '', receivedAt: '', notes: '', quantity: '', branchId: '', supplierId: null, supplierName: '' })
+  // Reason and Note of a changed quantity: what was given, how often Save found a gap, and what the server asked beyond this page.
+  const [change, setChange] = useState<StockKindNoteValue>(EMPTY_STOCK_KIND_NOTE)
+  const [refusals, setRefusals] = useState(0)
+  const [asked, setAsked] = useState<StockRuleAsk[]>([])
   const [savingId, setSavingId] = useState<InventoryId | null>(null)
   // Synchronous double-submit guard for the batch edit save. State (savingId)
   // updates asynchronously, so two fast clicks can both pass a state check
@@ -240,16 +246,26 @@ export default function ManageBatchesModal({
 
   const startEdit = (batch: ProductBatch) => {
     setEditingId(batch.id)
+    setChange(EMPTY_STOCK_KIND_NOTE)
+    setRefusals(0)
+    setAsked([])
     const branchId = editBranch(batch)
     setDraft({ expiryDate: batch.expiry_date || '', receivedAt: batchReceivedIsoDay(batch.received_at), notes: batch.notes || '', quantity: branchId ? String(heldAt(batch, branchId)) : '', branchId, supplierId: batch.supplier_id ?? null, supplierName: String(batch.supplier_name || '') })
+  }
+
+  /** The quantity typed for this date at its branch, and what that change asks: lower, Reason and Note; higher, the Note (owner, A263 and A274). */
+  const quantityEdit = (batch: ProductBatch) => {
+    const held = heldAt(batch, draft.branchId)
+    const next = Number(draft.quantity)
+    const changed = !!draft.branchId && draft.quantity !== '' && Number.isFinite(next) && next >= 0 && next !== held
+    return { held, next, changed, asks: changed ? withServerAsk(stockKindNoteAsks({ mode: 'set', from: held, to: next }), asked) : null }
   }
 
   const cancelEdit = () => setEditingId(null)
 
   const saveEdit = async (batch: ProductBatch) => {
-    const nextQuantity = Number(draft.quantity)
-    const held = heldAt(batch, draft.branchId)
-    const quantityChange = !!draft.branchId && draft.quantity !== '' && Number.isFinite(nextQuantity) && nextQuantity >= 0 && nextQuantity !== held
+    const { held, next: nextQuantity, changed: quantityChange, asks } = quantityEdit(batch)
+    if (stockKindNoteRefusal(change, asks)) { setRefusals((count) => count + 1); return }
     const quantityBranch = branches.length > 1 ? branches.find((branch) => String(branch.id) === draft.branchId)?.name : ''
     const batchLabel = batchDisplayLabel({ id: batch.id, lot_code: batch.lot_code ?? null, received_at: batch.received_at ?? null, batch_number: batch.batch_number ?? null }, t('batch') || 'Received date')
     const quantityNote = quantityChange
@@ -299,9 +315,16 @@ export default function ManageBatchesModal({
       // the field actually changed. This is what lets a stock change be
       // applied to one specific batch instead of the product overall.
       if (quantityChange) {
-        const qtyRes = await updateBatchBranchQuantity(batch.id, draft.branchId, nextQuantity, held)
-        if ((qtyRes as any)?.success === false) {
-          notify((qtyRes as any)?.error || tr('update_failed', 'Changes not saved'), 'error')
+        try {
+          const qtyRes = await updateBatchBranchQuantity(batch.id, draft.branchId, nextQuantity, held, stockKindNoteWire(change, asks))
+          if ((qtyRes as any)?.success === false) throw new Error((qtyRes as any)?.error || tr('update_failed', 'Changes not saved'))
+        } catch (error) {
+          // The date's own fields are saved, so the row is read again before the next Save; what was typed stays.
+          await load()
+          const ask = stockRuleAsk(error)
+          if (!ask) throw error
+          setAsked([ask])
+          setRefusals((count) => count + 1)
           return
         }
       }
@@ -463,6 +486,7 @@ export default function ManageBatchesModal({
             }
             const isEditing = editingId === batch.id
             const isSaving = savingId === batch.id
+            const quantityAsks = isEditing ? quantityEdit(batch).asks : null
             // Dates that hold no stock are greyed but still viewable and
             // editable (owner, 2026-09-25). The editor itself is never dimmed.
             const soldOut = batch.is_active && isDepletedLot(batch.quantity) && !isEditing
@@ -519,23 +543,23 @@ export default function ManageBatchesModal({
                         {tr('batch_quantity_at_branch', 'Quantity at this branch')}
                       </span>
                       {/* One quantity per save, for one branch: named beside the box, picked only when more than one is possible. */}
-                      <span className="flex min-w-0 items-center gap-2">
+                      <span className="flex min-w-0 flex-wrap items-center gap-2">
                         <input
-                          className="input min-w-0 flex-1 text-sm"
+                          className="input min-w-[5rem] flex-1 text-sm"
                           type="number"
                           min={0}
                           step="any"
                           inputMode="decimal"
                           value={draft.quantity}
                           disabled={!draft.branchId}
-                          onChange={(event) => setDraft((prev) => ({ ...prev, quantity: event.target.value }))}
+                          onChange={(event) => { setAsked([]); setDraft((prev) => ({ ...prev, quantity: event.target.value })) }}
                         />
                         {shownIds.length > 1 ? (
                           <AppSelect
                             value={draft.branchId}
-                            onChange={(branchId) => setDraft((prev) => ({ ...prev, branchId, quantity: String(heldAt(batch, branchId)) }))}
+                            onChange={(branchId) => { setAsked([]); setDraft((prev) => ({ ...prev, branchId, quantity: String(heldAt(batch, branchId)) })) }}
                             ariaLabel={t('branch') || 'Branch'}
-                            className="w-36 shrink-0"
+                            className="w-36 max-w-full"
                             buttonClassName="h-10 w-full text-sm"
                             menuClassName="min-w-[13rem]"
                             optionClassName="text-sm"
@@ -553,6 +577,11 @@ export default function ManageBatchesModal({
                         {tr('batch_quantity_scoped_hint', 'A stock-take correction for this received date only -- other received dates of this product are not affected.')}
                       </span>
                     </label>
+                    {quantityAsks ? (
+                      <div className="rounded-lg border border-gray-200 bg-white p-2 dark:border-gray-700 dark:bg-gray-800">
+                        <StockKindNote value={change} onChange={setChange} asks={quantityAsks} refusals={refusals} tr={tr} disabled={isSaving} onEnter={() => { void saveEdit(batch) }} />
+                      </div>
+                    ) : null}
                     {/* The stored supplier is posted back unchanged on save; only a role holding Change supplier may pick another. */}
                     {canChangeSupplier ? (
                       <SupplierPickerField

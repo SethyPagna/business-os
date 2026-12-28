@@ -15,8 +15,9 @@ import { laterSetsWarning } from '../../utils/stockRevertPreview.ts'
 import type { LaterOpenSet } from '../../api/actionHistoryTransport.ts'
 import { STOCK_IN_LINE_FOCUS_EVENT, stockInSessionKeyForReceipt, stockRefusalInfo, takeStockInLineFocus, type StockRefusalInfo } from '../../utils/stockRefusal.ts'
 import StockRefusalLine from '../shared/StockRefusalLine.tsx'
+import StockKindNote from '../inventory/StockKindNote.tsx'
 import {
-  buildStockInLineEditBody, isStockInLineEditable, newStockInLineEditRequestId, stockInLineDraft, stockInLineEditErrorText,
+  buildStockInLineEditBody, buildStockInLineRevertBody, isStockInLineEditable, newStockInLineEditRequestId, stockInLineAsks, stockInLineDraft, stockInLineEditErrorText,
   freezeStockInLineEditAttempt, isKnownStockInLineEditRefusal, isStockInLineEditAcknowledged,
   type StockInLineEditDraft, type StockInLineEditAttempt,
 } from '../../utils/stockInLineEdit.ts'
@@ -233,7 +234,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
   const canEditCosts = canViewCosts && canEditAcquisitionCosts(user)
   // N6: capture the complete attempt before dispatch. A retry after a lost
   // response sends that same body to reconcile the stored operation.
-  const [lineEdit, setLineEdit] = useState<{ row: Row; draft: StockInLineEditDraft; requestId: string } | null>(null)
+  const [lineEdit, setLineEdit] = useState<{ row: Row; draft: StockInLineEditDraft; requestId: string; noteRefusals?: number } | null>(null)
   const [pendingAttempt, setPendingAttempt] = useState<StockInLineEditAttempt | null>(null)
   const pendingAttemptRef = useRef<StockInLineEditAttempt | null>(null)
   const unknownAttemptRef = useRef<StockInLineEditAttempt | null>(null)
@@ -483,7 +484,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
     if (pending || row.id == null || actorRef.current == null) throw new Error(tr('access_denied', 'Access Denied'))
     const requestId = newStockInLineEditRequestId()
     const draft = { ...stockInLineDraft(row), quantity: '0' }
-    const built = buildStockInLineEditBody(row, draft, requestId, false)
+    const built = buildStockInLineRevertBody(row, requestId)
     if (!built.ok) throw new Error(tr(built.errorKey, built.fallback))
     const attempt = freezeStockInLineEditAttempt(actorRef.current, row.id, built.body)
     setLineEdit({ row, draft, requestId }); setEditing(false)
@@ -521,6 +522,8 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
     let attempt = pendingAttemptRef.current
     if (!attempt) {
       const built = buildStockInLineEditBody(lineEdit.row, lineEdit.draft, lineEdit.requestId, canEditCosts)
+      // A missing Note is marked in its own field.
+      if (!built.ok && built.field === 'note') { setLineEdit({ ...lineEdit, noteRefusals: (lineEdit.noteRefusals ?? 0) + 1 }); return }
       if (!built.ok) { notify(tr(built.errorKey, built.fallback), 'error'); return }
       if (!built.changed) { setLineEdit(null); return }
       attempt = freezeStockInLineEditAttempt(actorRef.current, lineEdit.row.id, built.body)
@@ -705,11 +708,14 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
               <DateEntryInput when="past" className="h-10 w-full pl-8 text-sm" t={t} ariaLabel={receivedDateLabel} placeholder={receivedDateLabel} value={lineEdit.draft.receivedDate} onChange={(iso) => patchLineDraft({ receivedDate: iso })} />
             </IconField>
             {seesSupplier ? <CompactSupplierBox idPrefix="stock-in-line-edit" value={{ supplierId: lineEdit.draft.supplierId, supplierName: lineEdit.draft.supplierName }} onChange={(choice) => patchLineDraft({ supplierId: choice.supplierId ?? null, supplierName: choice.supplierName || '' })} tr={tr} /> : null}
-            <IconField icon={MessageSquare} title={tr('reason', 'Reason')} className="col-span-2 sm:col-span-4">
+            {stockInLineAsks(lineEdit.row, lineEdit.draft.quantity) && pendingAttempt?.body.revert !== true ? <div className="col-span-2 sm:col-span-4">
+              <StockKindNote asks="note" tr={tr} value={{ reason: '', note: lineEdit.draft.reason }} refusals={lineEdit.noteRefusals} onChange={(next) => patchLineDraft({ reason: next.note })} onEnter={() => void saveLineEdit()} />
+              <p className="mt-1 text-[11px] text-gray-600 dark:text-gray-300">{tr('stock_in_line_not_a_loss', 'For broken or lost goods, use Remove Stock.')}</p>
+            </div> : <IconField icon={MessageSquare} title={tr('reason', 'Reason')} className="col-span-2 sm:col-span-4">
               <input className="input h-10 w-full pl-8 text-sm" maxLength={512} aria-label={tr('reason', 'Reason')} value={lineEdit.draft.reason} placeholder={tr('stock_in_line_edit_reason_placeholder', 'e.g. typo on the invoice')} onChange={(event) => patchLineDraft({ reason: event.target.value })} />
-            </IconField>
+            </IconField>}
           </fieldset>
-          <div className="text-[11px] text-gray-500 dark:text-gray-400"><Sentences text={tr('stock_in_line_edit_hint', 'Lowering the quantity is recorded as a correction, not a loss. Units already sold cannot be taken back.')} /></div>
+          <div className="text-[11px] text-gray-500 dark:text-gray-400"><Sentences text={tr('stock_in_line_edit_hint', 'Units already sold cannot be taken back.')} /></div>
           {pendingAttempt ? <p role="status" className="text-[11px] text-amber-700 dark:text-amber-300"><Sentences text={tr('stock_in_line_pending', 'This edit is not confirmed yet. Retry to check it before making another change.')} /></p> : null}
           <div className="compact-action-row"><button type="button" disabled={busy || (pendingAttempt != null && pendingAttempt.actorId !== actorRef.current)} className="btn-primary h-8 px-2.5 text-xs" onClick={() => void saveLineEdit()}>{pendingAttempt ? tr('retry', 'Retry') : tr('save', 'Save')}</button><button type="button" disabled={busy || Boolean(pendingAttempt)} className="btn-secondary h-8 px-2.5 text-xs" onClick={cancelLineEdit}>{tr('cancel', 'Cancel')}</button></div>
         </div> : null}

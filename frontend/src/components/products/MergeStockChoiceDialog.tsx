@@ -1,4 +1,4 @@
-import type { MergeCostQuotation, MergeCostReview } from '../../api/productWriteTransport.ts'
+import type { MergeCostQuotation, MergeCostReview, MergeRemovalWords } from '../../api/productWriteTransport.ts'
 import { useEffect, useState } from 'react'
 import ConfirmDialog from '../shared/ConfirmDialog'
 import Sentences from '../shared/Sentences.tsx'
@@ -8,6 +8,8 @@ import { normalizePriceValue } from '../../utils/pricing.ts'
 import { useApp } from '../../AppContext'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
 import type { PermissionUser } from '../../utils/permissions.ts'
+import StockKindNote from '../inventory/StockKindNote.tsx'
+import { EMPTY_STOCK_KIND_NOTE, stockKindNoteRefusal, stockKindNoteWire } from '../../utils/stockKindNote.ts'
 
 // "What happens when I save one and the other row also has stock?"
 //
@@ -123,7 +125,8 @@ export default function MergeStockChoiceDialog({
    */
   needsChoice: boolean
   working: boolean
-  onConfirm: (choice: MergeStockChoice, costReview?: MergeCostReview) => void
+  /** `removal`: Reason and Note, given when the stock is removed. */
+  onConfirm: (choice: MergeStockChoice, costReview?: MergeCostReview, removal?: MergeRemovalWords) => void
   onClose: () => void
   loadCost?: (choice: MergeStockChoice, signal: AbortSignal) => Promise<MergeCostQuotation>
 }) {
@@ -131,6 +134,9 @@ export default function MergeStockChoiceDialog({
   // dangerous case (a distracted Enter) pick a disposition nobody chose, which
   // is the exact failure this dialog exists to remove.
   const [choice, setChoice] = useState<MergeStockChoice | null>(null)
+  const removes = needsChoice && choice === 'write_off'
+  const [removal, setRemoval] = useState(EMPTY_STOCK_KIND_NOTE)
+  const [removalRefusals, setRemovalRefusals] = useState(0)
   const user = (useApp() as { user: PermissionUser }).user
   const canViewCosts = canViewAcquisitionCosts(user)
   const T = (key: string, fallback: string): string => {
@@ -190,6 +196,13 @@ export default function MergeStockChoiceDialog({
     },
   ]
 
+  const confirm = () => {
+    if (!pageActive || (canViewCosts && !quotation)) return
+    if (removes && stockKindNoteRefusal(removal, 'reason-note')) { setRemovalRefusals((count) => count + 1); return }
+    onConfirm(needsChoice ? (choice as MergeStockChoice) : 'merge', canViewCosts ? quotation?.costReview : undefined,
+      removes ? stockKindNoteWire(removal, 'reason-note') : undefined)
+  }
+
   return (
     <ConfirmDialog
       t={(key, fallback) => t(key) || fallback}
@@ -218,7 +231,7 @@ export default function MergeStockChoiceDialog({
       danger={choice === 'write_off' || identityDiffers}
       working={working}
       confirmDisabled={!pageActive || (needsChoice && !choice) || (canViewCosts && !authority)}
-      onConfirm={() => { if(pageActive && (!canViewCosts || quotation)) onConfirm(needsChoice ? (choice as MergeStockChoice) : 'merge', canViewCosts ? quotation?.costReview : undefined) }}
+      onConfirm={confirm}
       onClose={onClose}
     >
       {keptBoth ? <p data-merge-kept-both="" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs leading-relaxed text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">{T('merge_kept_both', 'These two are marked Keep both; merging still joins them.')}</p> : null}
@@ -279,6 +292,8 @@ export default function MergeStockChoiceDialog({
         {!mayRemoveStock ? <p data-merge-remove-refused="" className="text-xs leading-relaxed text-gray-500 dark:text-gray-400">{T('merge_remove_needs_inventory', 'Removing the stock needs the Inventory right.')}</p> : null}
         {choice === 'write_off' ? <p data-merge-old-sales="" className="text-xs leading-relaxed text-gray-500 dark:text-gray-400">{T('merge_remove_old_sales_note', 'So old sales can take goods back: set the product out of stock first, then use Merge the stock.')}</p> : null}
       </div>
+      {/* Removed stock is a loss, so a count is not offered. */}
+      {removes ? <StockKindNote asks="reason-note" lossOnly value={removal} onChange={setRemoval} tr={T} refusals={removalRefusals} disabled={working} /> : null}
 
       {priceChanges.length ? (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 dark:border-amber-900/40 dark:bg-amber-950/30">

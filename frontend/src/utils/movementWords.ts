@@ -1,6 +1,8 @@
 // The one place that turns a stored movement reason into words a person can use (owner, 27 Dec 2026). The stored record
 // stays as it is; only what is shown and exported changes, old lines included.
 
+import { stockReasonWords } from './stockKindNote.ts'
+
 type Translate = ((key: string) => string | undefined) | undefined
 
 const FILE_IMPORT = /^Unified stock import ([^\s,]+), (?:group .*?(?:, |$))?(?:row \d+)?/
@@ -54,7 +56,7 @@ export function movementReasonWords(reason: unknown, t: Translate, undone = ''):
   const matched = OLD_LIST_MATCH.exec(stored)
   // " +2" is a group's count of further reasons, not part of the stored text.
   if (matched) return word(t, 'reason_old_list_match', "Matched with the old system's list") + (matched[1] || '')
-  return stored
+  return stockReasonWords(stored, (key, fallback) => word(t, key, fallback))
 }
 
 /** The import's own number, for the opened line only; '' for every other reason. */

@@ -119,7 +119,7 @@ ok('picker: free text stays name-only, picks are mousedown-safe on mouse and tou
 {
   const line = {
     key: '1', requestId: 'req-1', product: { id: 7, name: 'Serum' }, productName: 'Serum', quantity: 2, freeQuantity: 0,
-    unitCost: '3', sellingPrice: '', freeGoods: false, expiryDate: '', batchChoice: 4, batchLabel: '', reason: '',
+    unitCost: '3', sellingPrice: '', freeGoods: false, expiryDate: '', batchChoice: 4, batchLabel: '', savedReason: '', reason: '',
     conditionTag: '', createdProduct: false, status: 'queued', detail: '',
   } as unknown as StockSessionLine
   const context = {
