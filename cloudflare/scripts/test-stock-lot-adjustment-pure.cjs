@@ -108,7 +108,8 @@ async function send(f, method, url, body, headers) {
   return { status: res.status, json: await res.json().catch(() => ({})) }
 }
 // The Operation is read only where the figure goes down (lib/stockKindRule.ts); 'lost' keeps a lowered figure the loss these tests count.
-const setLot = (id, quantity, extra = {}) => ({ type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId: 10, quantity, reason: 'Physical count', removal_kind: 'lost', client_request_id: id, ...extra })
+const LOST = { reason: 'Physical count', removal_kind: 'lost' }
+const setLot = (id, quantity, extra = {}) => ({ type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId: 10, quantity, ...LOST, client_request_id: id, ...extra })
 
 function stock(f) {
   const q = (sql, ...a) => Number(f.sql.prepare(sql).get(...a)?.q ?? 0)
@@ -487,7 +488,7 @@ async function main() {
     assert.equal(reads(/sqlite_master/).filter((text) => /COUNT\(\*\)/.test(text)).length, 0, 'the schema probe does not count every object of the schema')
     const staleBranch = await send(f, 'POST', '/api/inventory/adjust', setLot('s2-stale-branch-1', 4, { setScope: 'branch', expectedBranchQuantity: 99 }))
     assert.equal(staleBranch.status, 409); assert.deepEqual(staleBranch.json.current, { lotQuantity: 3, branchQuantity: 10 })
-    const patched = await send(f, 'PATCH', '/api/batches/10/branches/1', { quantity: 1, expectedLotQuantity: 9 })
+    const patched = await send(f, 'PATCH', '/api/batches/10/branches/1', { quantity: 1, expectedLotQuantity: 9, ...LOST })
     assert.equal(patched.status, 409); assert.equal(patched.json.code, 'stock_conflict'); assert.deepEqual(patched.json.current, { lotQuantity: 3, branchQuantity: 10 }, 'the Products received-date edit gets the same figures')
     assert.deepEqual(stock(f), { lot10: 3, lot11: 7, branch: 10, product: 10, held: 0 }, 'a refusal writes nothing')
     // The other 409s and a matching expectation keep their old bodies.
@@ -499,7 +500,7 @@ async function main() {
 
   await check('PATCH /batches/:id/branches/:branchId is the same writer (lot scope, loss rule, undo)', async () => {
     const f = seeded()
-    const res = await send(f, 'PATCH', '/api/batches/10/branches/1', { quantity: 0 })
+    const res = await send(f, 'PATCH', '/api/batches/10/branches/1', { quantity: 0, ...LOST })
     assert.equal(res.status, 200, JSON.stringify(res.json))
     assert.deepEqual(stock(f), { lot10: 0, lot11: 7, branch: 7, product: 7, held: 0 })
     assert.equal(movements(f)[0].movement_type, 'remove')
@@ -508,17 +509,17 @@ async function main() {
     assert.deepEqual(stock(f), { lot10: 3, lot11: 7, branch: 10, product: 10, held: 0 })
     // Part-77 floor kept: a drifted aggregate floors at zero, undo restores it exactly.
     seedFixture(f.sql, () => f.sql.exec('UPDATE branch_stock SET quantity=2 WHERE product_id=1 AND branch_id=1'))
-    const floored = await send(f, 'PATCH', '/api/batches/11/branches/1', { quantity: 0 })
+    const floored = await send(f, 'PATCH', '/api/batches/11/branches/1', { quantity: 0, ...LOST })
     assert.equal(floored.status, 200)
     assert.equal(stock(f).branch, 0)
     assert.equal((await undo(f, floored.json.action_history_id, 0)).status, 200)
     assert.equal(stock(f).branch, 2)
     assert.equal(stock(f).lot11, 7)
     // The editor's figure is a guard, and its request id makes a retry replay.
-    assert.equal((await send(f, 'PATCH', '/api/batches/10/branches/1', { quantity: 1, expectedLotQuantity: 9 })).status, 409)
+    assert.equal((await send(f, 'PATCH', '/api/batches/10/branches/1', { quantity: 1, expectedLotQuantity: 9, ...LOST })).status, 409)
     const before = movements(f).length
-    const once = await send(f, 'PATCH', '/api/batches/10/branches/1', { quantity: 1, expectedLotQuantity: 3, client_request_id: 'patch-lot-once-01' })
-    const again = await send(f, 'PATCH', '/api/batches/10/branches/1', { quantity: 1, expectedLotQuantity: 3, client_request_id: 'patch-lot-once-01' })
+    const once = await send(f, 'PATCH', '/api/batches/10/branches/1', { quantity: 1, expectedLotQuantity: 3, client_request_id: 'patch-lot-once-01', ...LOST })
+    const again = await send(f, 'PATCH', '/api/batches/10/branches/1', { quantity: 1, expectedLotQuantity: 3, client_request_id: 'patch-lot-once-01', ...LOST })
     assert.equal(once.status, 200); assert.equal(again.json.replayed, true)
     assert.equal(stock(f).lot10, 1)
     assert.equal(movements(f).length, before + 1, 'the retried PATCH is applied once')

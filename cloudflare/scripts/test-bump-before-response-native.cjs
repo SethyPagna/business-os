@@ -95,7 +95,7 @@ async function main() {
 
   await scenario('POST /api/inventory/adjust (remove the last units)', () => send(inventory, 'POST', '/adjust', { type: 'remove', productId: 2, branchId: 1, quantity: 4, reason: 'Damaged', removal_kind: 'broken', client_request_id: 'bump-order-remove-1' }), ['products'])
   await scenario('POST /api/inventory/adjust (a scoped Set)', () => send(inventory, 'POST', '/adjust', { type: 'set', setScope: 'lot', productId: 3, branchId: 1, batchId: 30, quantity: 1, expectedLotQuantity: 6, reason: 'Physical count', removal_kind: 'count', client_request_id: 'bump-order-set-0001' }), ['products', 'stock'])
-  await scenario('PATCH /api/batches/:id/branches/:branchId (set one lot)', () => send(batches, 'PATCH', '/10/branches/1', { quantity: 2, expectedLotQuantity: 10, reason: 'Physical count', client_request_id: 'bump-order-patch-1' }), ['products', 'stock'])
+  await scenario('PATCH /api/batches/:id/branches/:branchId (set one lot)', () => send(batches, 'PATCH', '/10/branches/1', { quantity: 2, expectedLotQuantity: 10, reason: 'Physical count', removal_kind: 'count', client_request_id: 'bump-order-patch-1' }), ['products', 'stock'])
   await scenario('POST /api/products (create)', () => send(h.app, 'POST', '/', { name: 'Mask', brand: 'Gamma', barcode: '8851000000042', selling_price_usd: 7, cost_price_usd: 3 }), ['products'])
 
   // Every bump of a request is ONE call into the cache module (on Free that is one quota upsert, not one per namespace).

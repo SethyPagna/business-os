@@ -641,8 +641,8 @@ app.patch('/:id/branches/:branchId', async (c) => {
   // branch aggregate floors at zero; positive stock reactivates the lot) and
   // adds what this route never had: one atomic batch under the maintenance
   // guard, the owner's loss rule (a downward correction is a 'remove' at the
-  // lot's cost), a per-request idempotency id and exact undo/redo.
-  const reasonText = typeof body.reason === 'string' && body.reason.trim() ? body.reason.trim() : `Quantity correction (received date #${batchId})`
+  // lot's cost), a per-request idempotency id and exact undo/redo. It also asks
+  // the Operation and the Note (lib/stockKindRule.ts): nothing is written for the person.
   const requestIdText = typeof body.client_request_id === 'string' ? body.client_request_id.trim() : ''
   // A direct Set is held while any count of this product at this branch waits for approval (owner rule), whatever the request id is; the hold is the same one POST /api/inventory/adjust
   // applies to a scoped Set (lib/inventoryCheckFixStock.ts), so Products can never settle stock around a queued count either.
@@ -651,7 +651,7 @@ app.patch('/:id/branches/:branchId', async (c) => {
   const { applyStockLotSet, scopedSetBump } = await import('../lib/stockLotAdjustment')
   const closeIssue = await (await import('../lib/readSwitches')).readSwitch(c.env, 'ic_lot_counts')
   const result = await applyStockLotSet(db, user, /^[A-Za-z0-9_-]{8,120}$/.test(requestIdText) ? requestIdText : null, {
-    productId: batch.productId, branchId, batchId, quantity, setScope: 'lot', reason: reasonText, conditionTag: null,
+    productId: batch.productId, branchId, batchId, quantity, setScope: 'lot', removal_kind: body.removal_kind, reason: typeof body.reason === 'string' ? body.reason : '', conditionTag: null,
     // The lot figure the editor showed: a count that moved since refuses 409.
     ...(typeof body.expectedLotQuantity === 'number' && Number.isFinite(body.expectedLotQuantity) && body.expectedLotQuantity >= 0
       ? { expectedLotQuantity: body.expectedLotQuantity } : {}),
