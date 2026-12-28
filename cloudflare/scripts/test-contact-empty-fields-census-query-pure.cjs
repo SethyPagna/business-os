@@ -77,6 +77,12 @@ async function main() {
     'import_stamp_2 | 2026-10 | customer | email | 1 | 1 | 5', 'import_stamp_2 | 2026-10 | customer | gender | 1 | 1 | 5',
     'sale_address | 2026-10 | customer | address | 1 | 1 | 5', 'sale_address | 2026-10 | delivery_contact | address | 1 | 0 | 1',
   ])
+  // Where the creation date of the second group comes from: typed in the file, or the moment of an earlier import.
+  customer(18, '2026-09-01T08:09:10.011Z', FILE, null)
+  const dates = guard.loadQuery('contact-import-dates-20261228')
+  assert.deepEqual((await db.prepare(dates.sql).all({})).map((row) => ({ ...row })), [
+    { kind: 'customer', written_at: FILE, contacts: 2, created_from_file: 1, created_by_import: 1, creation_moments: 2, first_created: '2020-02-03T00:00:00.000Z', last_created: '2026-09-01T08:09:10.011Z', notes_kept: 0 },
+  ])
   console.log('PASS contact empty fields census query')
 }
 
