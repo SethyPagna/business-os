@@ -17,6 +17,7 @@
 
 import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { flushSync } from 'react-dom'
 import { useSavingGate } from '../../utils/useSavingGate.ts'
 import SavingBlockedNote from '../shared/SavingBlockedNote.tsx'
 import KeyboardRoom from '../shared/KeyboardRoom.tsx'
@@ -2923,6 +2924,21 @@ export default function POS() {
     patchActive({ cart: active.cart.map((item) => getCartLineId(item) === cartLineId ? { ...item, quantity: qty } : item) })
   }
 
+  // On a tablet a touched button does not leave the box being typed in, and a line that goes away with its order or page takes the half-typed number along.
+  // So every press first takes what is typed in a line, drawn before the button does its work, as it goes with a mouse.
+  useEffect(() => {
+    if (!isActive) return
+    const takeTypedLine = (event: MouseEvent) => {
+      const typing = document.activeElement
+      if (!(typing instanceof HTMLInputElement) || typing === event.target || !typing.closest('[data-pos-line]')) return
+      // Complete takes it itself: it has to know whether the number was refused.
+      if (completeSaleRef.current?.contains(event.target as Node)) return
+      flushSync(() => typing.blur())
+    }
+    document.addEventListener('click', takeTypedLine, true)
+    return () => document.removeEventListener('click', takeTypedLine, true)
+  }, [isActive])
+
   // G1: "buy >= X save Y" rules depend on the line's QUANTITY, so every
   // cart change re-evaluates 'promotion'-mode lines through the shared
   // kernel (repricePromotionCartLines is pure and returns changed=false
@@ -3277,14 +3293,9 @@ export default function POS() {
   const basketRounding = moneyVersion === 1 ? v1Basket.totals?.rounding ?? null : null
   const totalUsd     = basketRounding?.payableTotal2 ?? calculatedTotalUsd
   const totalKhr     = moneyVersion === 1 ? v1Basket.totals?.totalKhr ?? 0 : Math.round(afterDiscKhr + taxKhr + customerFeeKhr)
-  // On a tablet a touched button does not leave the box being typed in: its number is taken first. The promotion and wholesale prices follow that number one
-  // drawing later, so Exact waits until neither changes a price any more, and pays the total of that drawing.
+  // The promotion and wholesale prices follow a typed quantity one drawing later, so Exact waits until neither changes a price any more, and pays the total
+  // of that drawing.
   const [exactDue, setExactDue] = useState<'usd' | 'khr' | null>(null)
-  const payExact = (currency: 'usd' | 'khr') => {
-    const typing = document.activeElement as HTMLElement | null
-    if (typing?.tagName === 'INPUT') typing.blur()
-    setExactDue(currency)
-  }
   useEffect(() => {
     if (!exactDue || repricePromotions() || repriceWholesale()) return
     setExactDue(null)
@@ -4595,9 +4606,9 @@ export default function POS() {
                   ))}
                 </div>
                 <div className="flex gap-2 mt-1">
-                  <button className="text-xs text-blue-500 hover:underline" onClick={() => payExact('usd')}>{t('pos_exact_amount')} {usdSymbol}</button>
+                  <button className="text-xs text-blue-500 hover:underline" onClick={() => setExactDue('usd')}>{t('pos_exact_amount')} {usdSymbol}</button>
                   <span className="text-gray-300">|</span>
-                  <button className="text-xs text-blue-500 hover:underline" onClick={() => payExact('khr')}>{t('pos_exact_amount')} {khrSymbol}</button>
+                  <button className="text-xs text-blue-500 hover:underline" onClick={() => setExactDue('khr')}>{t('pos_exact_amount')} {khrSymbol}</button>
                 </div>
                 {(paidUsdNum > 0 || paidKhrNum > 0) && (
                   <div className={`mt-1.5 p-2 rounded-lg text-xs ${posTenderCovers ? 'bg-green-50 dark:bg-green-900/20' : 'bg-red-50 dark:bg-red-900/20'}`}>
