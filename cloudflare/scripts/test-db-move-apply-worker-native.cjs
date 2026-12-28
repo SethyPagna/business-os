@@ -253,6 +253,7 @@ async function main() {
   lines.push(`PASS both sides equal over ${tables.length} tables`)
   assert.ok(middle < SALE_BOUND_MS, `a sale takes ${middle} ms inside the Worker`)
   assert.ok(Math.max(...waits) <= SALE_WAITS, `waits in a row for a sale: ${waits.join(', ')}`)
+  assert.fail('a run for the figures')
 }
 
 main().then(() => end(0), (error) => { lines.push(String(error && error.message).split('\n')[0]); return end(1) })
