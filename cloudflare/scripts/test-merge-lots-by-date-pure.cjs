@@ -143,7 +143,7 @@ const supplied = { supplier_id: 5, supplier_name: 'Sup', payment_status: 'credit
 const noSupplier = { supplier_id: null, supplier_name: null, payment_status: 'paid', credit_due_date: null }
 check('plan: same date with different cost and expiry (the owner example), weighted by the stock combined', () => {
   const keeper = [lot(1, '2026-11-03', { unit_cost_usd: 2, expiry_date: '2027-01-31', lot_quantity: 5, ...supplied })]
-  const dup = [lot(10, '2026-11-03', { unit_cost_usd: 2.4, expiry_date: '2027-03-31', lot_quantity: 5 })]
+  const dup = [lot(10, '2026-11-03', { unit_cost_usd: 2.4, expiry_date: '2027-03-31', lot_quantity: 5, ...supplied })]
   const [plan] = lots.planFoldedLotMetadata(keeper, dup)
   assert.deepEqual({ ...plan }, {
     keeperLotId: 1, duplicateLotIds: [10], receivedDate: '2026-11-03',
@@ -175,8 +175,9 @@ check('plan: two discarded lots into one kept lot are one group (one write, clus
 })
 
 check('supplier: the plan never carries a supplier, whatever the kept lot has or the added lots owe', () => {
-  const dup = lot(10, '2026-11-03', { unit_cost_usd: 2, lot_quantity: 1, ...supplied })
-  for (const keeper of [noSupplier, { supplier_id: 9, supplier_name: 'Own', payment_status: 'paid', credit_due_date: null }, { supplier_id: null, supplier_name: 'Only name' }]) {
+  // Lots of one purchase only join (owner, 27 Dec 2026), so the added lot carries the kept lot's supplier and terms.
+  for (const keeper of [noSupplier, { supplier_id: 9, supplier_name: 'Own', payment_status: 'paid', credit_due_date: null }, { supplier_id: null, supplier_name: 'Only name' }, supplied]) {
+    const dup = lot(10, '2026-11-03', { unit_cost_usd: 2, lot_quantity: 1, ...keeper })
     const [plan] = lots.planFoldedLotMetadata([lot(1, '2026-11-03', { unit_cost_usd: 2, lot_quantity: 1, ...keeper })], [dup])
     assert.equal('supplier' in plan, false, 'the plan has no supplier to write')
     assert.equal(Object.keys(plan).some((key) => /supplier|payment|credit/i.test(key)), false)

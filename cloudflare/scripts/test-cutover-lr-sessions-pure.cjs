@@ -83,7 +83,8 @@ async function main() {
     assert.equal(fresh2.status, 200, JSON.stringify(fresh2.body))
     const [newLot] = W.movements(db).slice(-1)
     assert.deepEqual([newLot.branch_id, newLot.addressed_branch_name, newLot.quantity], [1, 'Old Shop', 4])
-    assert.equal(W.qty(db, 'branch_batch_stock', 'batch_id', newLot.batch_id, 1), 6, 'the Old Shop line joins the same-day lot the LC Store line opened at LC Store')
+    // A later stock-in is another purchase (owner, 27 Dec 2026): it opens its own lot, at LC Store.
+    assert.equal(W.qty(db, 'branch_batch_stock', 'batch_id', newLot.batch_id, 1), 4, 'the Old Shop line lands at LC Store')
     assert.deepEqual(W.plain(db.prepare('SELECT DISTINCT branch_id FROM stock_session_members').all()), [{ branch_id: 1 }], 'the members (and the session undo) are at LC Store')
     assert.deepEqual(W.oldShop(db), [{ t: 'branch_batch_stock', k: 500, quantity: 0 }, { t: 'branch_stock', k: 10, quantity: 0 }])
     const replay = await W.call(inventory(fresh), db, 'POST', '/sessions', body)

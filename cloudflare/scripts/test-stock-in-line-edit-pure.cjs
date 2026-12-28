@@ -79,11 +79,11 @@ async function send(f, method, url, body, headers) {
 }
 
 // One stock-in session line through the REAL session writer.
-async function receive(f, { requestId, quantity, cost = 2, date = '2026-09-05', supplier = 'Fixture Supplier' }) {
+async function receive(f, { requestId, quantity, cost = 2, date = '2026-09-05', supplier = 'Fixture Supplier', into }) {
   const res = await send(f, 'POST', '/api/inventory/sessions', {
     client_request_id: requestId, mode: 'stock_in',
     defaults: { supplier_name: supplier, branch_id: 1, received_date: date },
-    items: [{ line_id: 'line-001', kind: 'receive', product_id: 1, quantity, unit_cost_usd: cost }],
+    items: [{ line_id: 'line-001', kind: 'receive', product_id: 1, quantity, unit_cost_usd: cost, ...(into ? { batch_id: into } : {}) }],
   })
   assert.equal(res.status, 200, JSON.stringify(res.json))
   const movementId = f.sql.prepare("SELECT movement_id id FROM stock_session_members WHERE operation_id=?").get(res.json.operationId).id
@@ -430,8 +430,8 @@ async function main() {
   await check('a cost or supplier change on a received date shared with another receipt is refused', async () => {
     const f = fresh()
     const first = await receive(f, { requestId: 'session-share-01', quantity: 10 })
-    const second = await receive(f, { requestId: 'session-share-02', quantity: 5 })
-    assert.equal(first.batchId, second.batchId, 'same date and cost share one lot')
+    const second = await receive(f, { requestId: 'session-share-02', quantity: 5, into: first.batchId })
+    assert.equal(first.batchId, second.batchId, 'the chosen date takes the second receipt')
     const cost = await edit(f, first.movementId, { quantity: 10, unit_cost_usd: 3 })
     assert.equal(cost.status, 409); assert.equal(cost.json.code, 'shared_lot')
     const supplier = await edit(f, first.movementId, { quantity: 10, supplier_name: 'Someone else' })
@@ -470,7 +470,7 @@ async function main() {
   await check('received date, lot shared with another receipt: the line MOVES to the lot of the new date; undo/redo move it back and forth exactly', async () => {
     const f = fresh()
     const first = await receive(f, { requestId: 'session-move-01', quantity: 10 })
-    const second = await receive(f, { requestId: 'session-move-02', quantity: 5 })
+    const second = await receive(f, { requestId: 'session-move-02', quantity: 5, into: first.batchId })
     const A = first.batchId
     const res = await edit(f, first.movementId, { quantity: 10, received_date: '2026-09-07', expected_quantity: 10, expected_batch_id: A })
     assert.equal(res.status, 200, JSON.stringify(res.json))
@@ -638,7 +638,7 @@ async function main() {
   await check('a move is refused when some of the line was already sold out of the shared lot', async () => {
     const f = fresh()
     const first = await receive(f, { requestId: 'session-mvsold-1', quantity: 10 })
-    await receive(f, { requestId: 'session-mvsold-2', quantity: 5 })
+    await receive(f, { requestId: 'session-mvsold-2', quantity: 5, into: first.batchId })
     sell(f, first.batchId, 6)
     const res = await edit(f, first.movementId, { quantity: 10, received_date: '2026-09-07' })
     assert.equal(res.status, 409); assert.equal(res.json.code, 'move_consumed')

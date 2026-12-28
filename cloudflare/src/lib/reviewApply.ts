@@ -24,7 +24,7 @@ import { ordinaryBusinessMaintenanceGuard } from './businessMaintenanceGuard'
 import { audit, buildAuditStatement, changedFields } from './audit'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { bumpVersion, bumpVersions } from './cache'
-import { createProductWithInitialStock, productCreateDestination, updateRow, syncProductImageGallery, readProductMoneyPlan, foldBarcodeInput, PRODUCT_MONEY_VERSION, PRODUCT_SKIP_KEYS, IMAGE_ONLY_METADATA_KEYS, ProductMoneyWriteError, queuedProductEditClashes, productClashSentence } from './productWrites'
+import { createProductWithInitialStock, productCreateDestination, updateRow, syncProductImageGallery, readProductMoneyPlan, foldBarcodeInput, PRODUCT_MONEY_VERSION, PRODUCT_SKIP_KEYS, IMAGE_ONLY_METADATA_KEYS, ProductMoneyWriteError, queuedProductEditClashes, productClashSentence, replaceFirstMultiValue } from './productWrites'
 import { foldCreateIntoExisting, foldCreateWithStockInWrite, type FoldDuplicate } from './createFold'
 import type { RedirectTarget } from './branchRedirectWrite'
 import { branchEditHistory, branchUpdateStatements, assertBranchExpectedState, BranchEditConflictError, isBranchEditGuardError, BranchApprovalReceiptError } from './branchWrites'
@@ -352,7 +352,7 @@ registerApplier('products', 'create', 'product', async (env, row, reviewer, wait
   if (!name) throw new Error('Pending product create is missing a name')
   // Owner rulings 9 and 16 (13 Oct 2026): a create the direct route would fold into an existing product is folded
   // here too, with its starting quantity recorded as a normal stock-in.
-  const createTwin = await findSameIdentityProduct(getDb(env), name, body.barcode, null)
+  const createTwin = await findSameIdentityProduct(getDb(env), name, body.barcode, null, null)
   if (createTwin) return applyApprovedCreateFold(env, row, reviewer, createTwin, name, body, waitUntil)
   const changesImages = productImageFieldsChanged(body)
   if (changesImages) await assertPendingProductImagePermission(env, row)
@@ -549,7 +549,7 @@ registerApplier('products', 'update', 'product', async (env, row, reviewer, wait
     const current = await getDb(env).prepare('SELECT name, barcode FROM products WHERE id = @id')
       .get<{ name: string | null; barcode: string | null }>({ id })
     const { nextName, nextBarcode, changesIdentity } = resolveProductIdentityEdit(current, body)
-    const identityTwin = changesIdentity ? await findSameIdentityProduct(getDb(env), nextName, nextBarcode, Number(id)) : null
+    const identityTwin = changesIdentity ? await findSameIdentityProduct(getDb(env), nextName, nextBarcode, Number(id), current ?? null) : null
     if (identityTwin) return applyApprovedIdentityMerge(env, row, reviewer, reviewerUser, identityTwin, nextName, nextBarcode == null ? null : String(nextBarcode), body, waitUntil)
   }
   const submittedImageFields = Object.prototype.hasOwnProperty.call(body, 'image_path')
@@ -569,6 +569,14 @@ registerApplier('products', 'update', 'product', async (env, row, reviewer, wait
     } else {
       omitUnchangedProductImageFields(body)
     }
+  }
+  // The queued body carries the first category or brand only: the stored list follows it, as on a direct save.
+  for (const [one, many] of [['category', 'categories'], ['brand', 'brands']] as const) {
+    if (!(one in body) || many in body) continue
+    const stored = await getDb(env).prepare('SELECT category, categories, brand, brands FROM products WHERE id = @id')
+      .get<Record<'category' | 'categories' | 'brand' | 'brands', string | null>>({ id })
+    const list = stored ? replaceFirstMultiValue(body[one], stored[one], stored[many]) : undefined
+    if (list !== undefined) body[many] = list
   }
   // Legacy queued values keep their original interpretation; cost evidence commits with the edit.
   const costActor = row.requested_by != null || row.requested_by_name != null

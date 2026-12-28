@@ -97,11 +97,22 @@ const CONTACT_HISTORY_PROBES: Record<HistoryContactTable, { indexed: Array<[stri
 
 const CHECKED_IDS_SQL = `SELECT CAST(value AS INTEGER) FROM json_each(@ids)`
 
+// Goods and old invoices saved under a supplier's typed name only (no id) are that supplier's history too, unless a
+// supplier that stays carries the same name. The lot probe is the expression of idx_product_batches_supplier_name_key.
+function namedOnlySql(one: string, kept: string): string {
+  const sameName = (column: string) => `lower(trim(${column})) = lower(trim(s.name))`
+  return `SELECT 1 FROM suppliers s WHERE ${one} AND trim(COALESCE(s.name, '')) <> ''
+    AND NOT EXISTS (SELECT 1 FROM suppliers other WHERE ${sameName('other.name')} AND other.id NOT IN (${kept}))
+    AND (EXISTS (SELECT 1 FROM product_batches pb WHERE pb.supplier_id IS NULL AND pb.supplier_name IS NOT NULL AND ${sameName('pb.supplier_name')})
+      OR EXISTS (SELECT 1 FROM supplier_invoices i WHERE i.supplier_id IS NULL AND ${sameName('i.supplier_name')}))`
+}
+
 // Aborts the batch it sits in when any of the ids has history.
 export function buildContactHistoryGuard(table: HistoryContactTable, ids: number[]): Statement {
   const probes = CONTACT_HISTORY_PROBES[table]
   const named = [...probes.indexed, ...probes.scanned]
     .map(([from, column, narrow = '']) => `EXISTS (SELECT 1 FROM ${from} WHERE ${narrow}${column} IN (${CHECKED_IDS_SQL}))`)
+    .concat(table === 'suppliers' ? [`EXISTS (${namedOnlySql(`s.id IN (${CHECKED_IDS_SQL})`, CHECKED_IDS_SQL)})`] : [])
     .join(' OR ')
   return {
     sql: `SELECT CASE WHEN ${named}
@@ -121,6 +132,7 @@ export async function loadContactsWithHistory(db: D1Compat, table: HistoryContac
   const named = [
     ...probes.indexed.map(([from, column, narrow = '']) => `EXISTS (SELECT 1 FROM ${from} WHERE ${narrow}${column} = c.id)`),
     ...probes.scanned.map(([from, column]) => `c.id IN (SELECT ${column} FROM ${from} WHERE ${column} IS NOT NULL)`),
+    ...(table === 'suppliers' ? [`EXISTS (${namedOnlySql('s.id = c.id', CHECKED_IDS_SQL)})`] : []),
   ].join(' OR ')
   const rows = await db.prepare(`WITH c(id) AS (${CHECKED_IDS_SQL}) SELECT id FROM c WHERE ${named}`)
     .all<{ id: number }>({ ids: JSON.stringify(ids) })

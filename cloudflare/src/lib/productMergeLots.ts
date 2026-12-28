@@ -112,17 +112,47 @@ export function matchDuplicateLots(
   keeperLots: readonly MergeLotRow[],
   duplicateLots: readonly MergeLotRow[],
 ): Map<number, number> {
-  const byDate = keeperLotByDate(keeperLots)
-  const createdByDate = new Map<string, MergeLotRow>()
+  const kept = new Map<string, MergeLotRow>()
+  for (const lot of [...keeperLots].filter(isMergeableLot).sort(lotOrder)) {
+    const key = lotJoinKey(lot)
+    if (key && !kept.has(key)) kept.set(key, lot)
+  }
   const matches = new Map<number, number>()
   for (const lot of [...duplicateLots].filter(isMergeableLot).sort(lotOrder)) {
-    const date = mergeLotReceivedDate(lot.received_at)
-    if (!date) continue
-    const target = byDate.get(date) ?? createdByDate.get(date)
+    const key = lotJoinKey(lot)
+    if (!key) continue
+    const target = kept.get(key)
     if (target) matches.set(Number(lot.id), Number(target.id))
-    else createdByDate.set(date, lot)
+    else kept.set(key, lot)
   }
   return matches
+}
+
+/** What a lot's key says about its purchase, kept when a merge has to rename the key. Empty on lots received before 27 Dec 2026. */
+export function lotPurchaseTag(batchKey: unknown): string {
+  const key = String(batchKey ?? '')
+  const at = key.indexOf(':buy:')
+  return at < 0 ? '' : key.slice(at)
+}
+
+/** Lots join only on one received date AND one supplier, payment, due date and time (owner, 27 Dec 2026). Null: never. */
+export function lotJoinKey(lot: MergeLotRow): string | null {
+  const date = mergeLotReceivedDate(lot.received_at)
+  return date ? JSON.stringify([date, lot.supplier_id || String(lot.supplier_name ?? '').trim().toLowerCase() || '',
+    lot.payment_status || '', lot.credit_due_date || '', lotPurchaseTag(lot.batch_key)]) : null
+}
+
+/**
+ * Whether moved units may go onto a received date the other product already has: the same day, cost, supplier and purchase.
+ * The lot a move makes carries the supplier and the key's tag, not the payment, so a tagged purchase is compared by its tag.
+ */
+export function movedLotJoins(from: MergeLotRow, to: MergeLotRow): boolean {
+  const facts = (lot: MergeLotRow) => {
+    const tag = lotPurchaseTag(lot.batch_key)
+    return JSON.stringify([mergeLotReceivedDate(lot.received_at), lot.unit_cost_usd == null ? null : Number(lot.unit_cost_usd),
+      lot.supplier_id || String(lot.supplier_name ?? '').trim().toLowerCase() || '', tag || [lot.payment_status || '', lot.credit_due_date || '']])
+  }
+  return facts(from) === facts(to)
 }
 
 function positiveCost(value: unknown): number | null {

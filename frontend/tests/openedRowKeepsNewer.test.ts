@@ -26,3 +26,5 @@ assert.equal(keepNewerUntouched({ cost_price_usd: null }, { ...row, cost_price_u
 assert.deepEqual(keepNewerUntouched(draft, row, row), { ...draft, discount_enabled: null, discount_type: null, discount_percent: null, low_stock_threshold: null, image_path: null })
 assert.match(readFileSync(new URL('../src/components/products/Products.tsx', import.meta.url), 'utf8'), /form = keepNewerUntouched\(form, opened, selected\)/)
 console.log('PASS an untouched field keeps the newer value')
+// Dollars and riel of one price are one thing: a colleague's riel is never mixed with typed dollars.
+assert.equal(keepNewerUntouched({ id: 1, selling_price_usd: 13, selling_price_khr: 40000 }, { id: 1, selling_price_usd: 10, selling_price_khr: 40000 }, { id: 1, selling_price_usd: 10, selling_price_khr: 60000 }).selling_price_khr, 40000)

@@ -102,6 +102,8 @@ export function updateActionHistory(id: string | number, payload: ActionHistoryP
 // the pack cannot be loaded. tests/undoConflictMessages.test.ts pins these
 // codes to the Worker's.
 const REPLAY_REFUSAL_KEYS: Readonly<Record<string, { undo: string; redo: string }>> = {
+  removal_undo_twin: { undo: 'undo_refused_removal_twin', redo: 'undo_refused_removal_twin' },
+  product_in_open_sale: { undo: 'product_in_open_sale', redo: 'product_in_open_sale' },
   merge_group_redo_committed: { undo: 'merge_group_redo_committed', redo: 'merge_group_redo_committed' },
   undo_record_changed: { undo: 'undo_refused_record_changed', redo: 'redo_refused_record_changed' },
   undo_no_default_branch: { undo: 'undo_refused_no_default_branch', redo: 'redo_refused_no_default_branch' },

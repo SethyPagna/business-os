@@ -70,6 +70,7 @@ import { productDiscountChanged } from './productDiscountGate'
 import { DATE_WINDOW_REVERSED_CODE, DATE_WINDOW_REVERSED_MESSAGE, dateWindowReversed } from './productDiscountGate'
 import { getDb, getImportFencedDb, isImportMaintenanceFenceError, isRetryableD1Error, type D1Compat } from './db'
 import { buildAuditStatement, changedFields } from './audit'
+import { REPLACE_REMOVAL_APPLIER, removalHistoryStatement } from './productBulkRemoval'
 import { purgeImportIncomingFiles } from './importIncomingFiles'
 import { freePlanRefusalSuffix, getPlanLimits } from './planTier'
 import { chunkRowsForAttempt, dispatchImportWork } from './queueDispatch'
@@ -2801,6 +2802,8 @@ export async function classifyProducts(
         message: `This file was exported from the app, so ${value} is a count, not a delivery. Use Inventory, Import, Set exact count, or leave this cell empty.`, changes: {}, data: row })
       continue
     }
+    // A delivery's expiry is what its own row says: an empty cell never gives new goods the product's old date.
+    data.lot_expiry_date = data.expiry_date
     keepStoredFieldsOnBlankCells(data, known, row)
 
     // Blank money cells on a matched row keep the existing values -- see
@@ -3697,6 +3700,7 @@ export async function planInventoryImportReceiptGroups(
   results: ImportRowResult[],
   rowGuardStatement: (rowNumber: number) => { sql: string; params: Record<string, unknown> },
   noteActor?: { id: number | null; name: string | null },
+  jobId?: string,
 ): Promise<Array<Array<{ sql: string; params: Record<string, unknown> }>>> {
   if (!results.length) return []
   type Lot = ReceiptLotCandidate & { received_cost_usd: number | null }
@@ -3731,7 +3735,9 @@ export async function planInventoryImportReceiptGroups(
     const cost = data.unit_cost_usd == null ? null : Number(data.unit_cost_usd)
     const refusal = inventoryReceiptCostRefusal(cost, data.free_goods === true)
     if (refusal) throw new Error(refusal)
-    const target = resolveReceiptLotTarget(lots, receivedDate, cost, baselines.get(productId) || 0)
+    // One file is one purchase of a day: it joins no other delivery's received date (owner, 27 Dec 2026).
+    const target = resolveReceiptLotTarget(lots, receivedDate, cost, baselines.get(productId) || 0, null,
+      jobId ? { time: `import:${jobId}:${receivedDate}`, supplierName: String(data.supplier_name || data.supplier || '') } : null)
     const existing = lots.find(lot => lot.id === target.existingBatchId)
     const reservedBatchId = existing ? undefined : ++nextId
     const plan = planReceiveBatchStock({
@@ -6768,7 +6774,8 @@ function makeSupplierIdResolver(db: D1Compat): ResolveSupplierId {
   // import never auto-creates supplier contacts.
   const cache = new Map<string, number | null>()
   return async (name: string) => {
-    const normalized = name.toLowerCase()
+    // Compared with SQLite's lower(), which folds A to Z only.
+    const normalized = name.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
     if (cache.has(normalized)) return cache.get(normalized) ?? null
     const row = await db.prepare(`SELECT id FROM suppliers WHERE lower(trim(name)) = @name LIMIT 1`)
       .get<{ id: number }>({ name: normalized })
@@ -7714,6 +7721,19 @@ export async function readNamedProductIds(db: D1Compat, jobId: string): Promise<
   return { named: [...new Set(valid.map((row) => row.id))], updated: [...new Set(valid.filter((row) => row.action === 'update').map((row) => row.id))], skipped: valid.filter((row) => row.action === 'skip').map((row) => row.id) }
 }
 
+/** What "replace all" would remove, from the read of the file: every product on sale that no row matched, and how many of them
+ * hold stock (one of those refuses the whole removal). Null for any other import. */
+export async function previewProductReplacement(db: D1Compat, job: Record<string, unknown>): Promise<{ remove: number; with_stock: number } | null> {
+  if (job.type !== 'products' || getProductImportMode(job.policy_json as string) !== 'replace_all') return null
+  const matched = await db.staging.prepare(`SELECT DISTINCT CAST(json_extract(result_json, '$.existingId') AS INTEGER) AS id FROM import_job_rows
+      WHERE job_id = @id AND phase = 'analyze' AND action IN ('update', 'skip') AND json_extract(result_json, '$.existingId') IS NOT NULL`)
+    .all<{ id: number }>({ id: String(job.id) })
+  const row = await db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(${productHasStockSql()}), 0) AS stocked FROM products p
+      WHERE p.is_active=1 AND p.id NOT IN (SELECT value FROM json_each(@keepIds))`)
+    .get<{ n: number; stocked: number }>({ keepIds: JSON.stringify(matched.map((found) => Number(found.id))) })
+  return { remove: Number(row?.n || 0), with_stock: Number(row?.stocked || 0) }
+}
+
 export async function finalizeProductReplacement(db: D1Compat, cutoff: string,
   context: { jobId?: string; actor?: { id: number | null; name: string | null }; keepProductIds?: number[] } = {},
 ): Promise<number> {
@@ -7731,10 +7751,12 @@ export async function finalizeProductReplacement(db: D1Compat, cutoff: string,
             json_object('source','replace_all','importJobId',@jobId,'cutoff',@cutoff,'productName',p.name,
               'membership','removed','priorMembership','present'), 'product',p.id,NULL
           FROM products p WHERE ${candidates}`, params },
+      removalHistoryStatement(REPLACE_REMOVAL_APPLIER, 'Removed by a replace-all import', { sql: `SELECT p.id FROM products p WHERE ${candidates}`, params: { cutoff, keepIds } },
+        { id: context.actor?.id ?? null, name: context.actor?.name ?? null }),
       { sql: `UPDATE products SET is_active=0,updated_at=CURRENT_TIMESTAMP
           WHERE is_active=1 AND (updated_at IS NULL OR updated_at < @cutoff) AND id NOT IN (SELECT value FROM json_each(@keepIds))`, params: { cutoff, keepIds } },
     ], 'retry')
-    return Number(result[2]?.meta?.changes || 0)
+    return Number(result[3]?.meta?.changes || 0)
   } catch (error) { throw productStockGuardError(error) || error }
 }
 
@@ -8489,7 +8511,8 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
               const receiptTotalCostUsd = receiptUnitCostUsd == null ? null : multiplyMoney4(receiptUnitCostUsd, Number(d.stock_quantity))
               const productId = Number(r.existingId)
               const plannedLots = receiptLots.get(productId) || []
-              const target = resolveReceiptLotTarget(plannedLots, String(d.received_date), receiptUnitCostUsd, receiptBaselines.get(productId) || 0)
+              const target = resolveReceiptLotTarget(plannedLots, String(d.received_date), receiptUnitCostUsd, receiptBaselines.get(productId) || 0, null,
+                { time: `import:${jobId}:${d.received_date}`, supplierName: str(d.supplier) })
               const matchedBatch = plannedLots.find(lot => lot.id === target.existingBatchId)
               group.push({
                 sql: `SELECT CASE WHEN
@@ -8534,12 +8557,13 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
                 // price/baseline identity for receipt matching.
                 group.push({
                   sql: `INSERT INTO product_batches (id, variant_product_id, batch_key, lot_code, expiry_date, received_at, is_active, notes, batch_number, unit_cost_usd, received_quantity, received_cost_usd, received_branch_id, received_branch_name, created_at, updated_at)
-                        VALUES (@batchId, @productId, @batchKey, @lotCode, NULL, @receivedAt, 1, @notes, (SELECT COALESCE(MAX(batch_number), 0) + 1 FROM product_batches WHERE variant_product_id = @productId), @unitCostUsd, @qty, @receiptTotalCostUsd, @branchId, (SELECT name FROM branches WHERE id = @branchId), @createdAt, @createdAt)`,
+                        VALUES (@batchId, @productId, @batchKey, @lotCode, date(@expiryDate), @receivedAt, 1, @notes, (SELECT COALESCE(MAX(batch_number), 0) + 1 FROM product_batches WHERE variant_product_id = @productId), @unitCostUsd, @qty, @receiptTotalCostUsd, @branchId, (SELECT name FROM branches WHERE id = @branchId), @createdAt, @createdAt)`,
                   params: {
                     batchId,
                     productId: r.existingId,
                     batchKey: target.batchKey,
                     lotCode: d.lot_code,
+                    expiryDate: d.lot_expiry_date ?? null,
                     receivedAt: d.received_date,
                     unitCostUsd: receiptUnitCostUsd,
                     receiptTotalCostUsd,
@@ -8699,12 +8723,13 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
             const batchId = nextBatchId
             rowWriteGroup.push({
                 sql: `INSERT INTO product_batches (id, variant_product_id, batch_key, lot_code, expiry_date, received_at, is_active, notes, batch_number, unit_cost_usd, received_quantity, received_cost_usd, received_branch_id, received_branch_name, created_at, updated_at)
-                      VALUES (@batchId, @productId, @batchKey, @lotCode, NULL, @receivedAt, 1, @notes, 1, @unitCostUsd, @qty, @receiptTotalCostUsd, @branchId, (SELECT name FROM branches WHERE id = @branchId), @createdAt, @createdAt)`,
+                      VALUES (@batchId, @productId, @batchKey, @lotCode, date(@expiryDate), @receivedAt, 1, @notes, 1, @unitCostUsd, @qty, @receiptTotalCostUsd, @branchId, (SELECT name FROM branches WHERE id = @branchId), @createdAt, @createdAt)`,
                 params: {
                   batchId,
                   productId: newId,
                   batchKey: str(d.lot_code) || `import:${newId}:${nowIso}`,
                   lotCode: d.lot_code,
+                  expiryDate: d.expiry_date ?? null,
                   receivedAt: d.received_date,
                   notes: 'Received via product import',
                   unitCostUsd: receiptUnitCostUsd,
@@ -8827,7 +8852,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
     } else if (job.type === 'inventory') {
       const receiptRows = actionable.filter(row => (row.data as Record<string, unknown>).inventory_receipt_plan_version === INVENTORY_RECEIPT_PLAN_VERSION
         && !appliedRowGuards.has(`row:${row.rowNumber}`))
-      guardedGroups.push(...await planInventoryImportReceiptGroups(db, receiptRows, rowGuardStatement, importCostActor))
+      guardedGroups.push(...await planInventoryImportReceiptGroups(db, receiptRows, rowGuardStatement, importCostActor, jobId))
       // Remove / Set / legacy rows: each row's redelivery guard and movement in
       // the same atomic group as the lot, branch and product writes, planned
       // above (planInventoryImportStockGroups). A guarded row composes nothing.

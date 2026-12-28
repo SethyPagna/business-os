@@ -456,7 +456,9 @@ export async function mergeBrandSpellings(db: Db, actor: ConflictActor, from: st
 // Manage brands: rename, merge (`to` is another brand) or delete (`to` null), recorded with both brand columns of every
 // product so that Undo gives back second brands too. Null when there is nothing to record or too much for one record: the
 // caller then writes without one.
-export async function replaceBrandRecorded(db: Db, actor: ConflictActor, from: string[], to: string | null, retried = false): Promise<{ products: number; action_history_id: number } | null> {
+export async function replaceBrandRecorded(db: Db, actor: ConflictActor, from: string[], to: string | null,
+  // The product whose own save already carries the new brand, with what it had before: the record's Undo puts it back too.
+  edited?: { id: number; brand: string | null; brands: string | null; brand_compact: string | null }, retried = false): Promise<{ products: number; action_history_id: number } | null> {
   const key = (value: unknown) => String(value ?? '').trim().toLowerCase()
   const keys = new Set(from.map(key).filter(Boolean))
   const all = await db.prepare(`SELECT id, brand, brands, brand_compact FROM products WHERE trim(COALESCE(brand, '')) <> '' OR trim(COALESCE(brands, '')) <> ''`)
@@ -480,12 +482,18 @@ export async function replaceBrandRecorded(db: Db, actor: ConflictActor, from: s
     library.before[setting] = saved.find((row) => row.key === setting)?.value ?? null
     library.after[setting] = JSON.stringify(value)
   }
+  // A save sent again finds every product as it asked: nothing to record.
+  const moves = changes.some((change) => JSON.stringify(change.before) !== JSON.stringify(change.after))
+  if (!moves && Object.keys(library.after).every((setting) => library.after[setting] === library.before[setting])) return { products: 0, action_history_id: 0 }
+  const own = edited && changes.find((change) => change.id === edited.id)
+  if (own) own.before = { brand: edited.brand, brands: edited.brands, brand_compact: edited.brand_compact }
   const payload = JSON.stringify({ applier: PRODUCT_FILL_APPLIER, field: 'brand', rows: changes, library })
   const what = to ? `brand change to ${to}` : `removal of the brand ${from.join(', ')}`
   let results
   try {
     results = await db.batch([
-      ...writeStatements('brand', changes.map((change) => ({ id: change.id, from: change.before, to: change.after }))),
+      // The edited product holds the new brand already: its row is guarded as it stands, not as it was.
+      ...writeStatements('brand', changes.map((change) => ({ id: change.id, from: change === own ? change.after : change.before, to: change.after }))),
       ...plan.statements,
       { sql: `INSERT INTO action_history (scope, entity, entity_id, label, undo_label, redo_label, reversible, status, undo_payload, redo_payload, created_by_id, created_by_name)
           VALUES ('products', 'product', NULL, @label, @undoLabel, @redoLabel, 1, 'undoable', @payload, @payload, @uid, @uname)`,
@@ -494,7 +502,7 @@ export async function replaceBrandRecorded(db: Db, actor: ConflictActor, from: s
     ])
   } catch (error) {
     if (!isChangedError(error)) throw error
-    if (!retried) return replaceBrandRecorded(db, actor, from, to, true)
+    if (!retried) return replaceBrandRecorded(db, actor, from, to, edited, true)
     throw new ProductFillError(409, 'product_changed', 'These products changed while saving. Refresh and try again.')
   }
   return { products: changes.length, action_history_id: Number(results[2 + plan.statements.length]?.meta?.last_row_id ?? 0) }
