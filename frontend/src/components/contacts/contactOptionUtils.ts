@@ -178,7 +178,8 @@ export function deliveryDisplayAddress(raw: unknown): string {
   } catch (_) {
     named = []
   }
-  return contactDisplayAddress(JSON.stringify(named), 'area') || contactDisplayAddress(raw, 'area')
+  // Read once more on its own, so that a list cut in the middle is not printed.
+  return contactDisplayAddress(contactDisplayAddress(JSON.stringify(named), 'area')) || contactDisplayAddress(raw, 'area')
 }
 
 export function deliveryOptionHint(option: { phone?: unknown; address?: unknown; area?: unknown }): string {
