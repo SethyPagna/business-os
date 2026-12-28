@@ -66,6 +66,13 @@ test('a file made by hand is not touched, also when one of its headings is a wor
   ]) assert.deepEqual(readableContactFile(text), { text, optionsLeftOut: false }, text)
 })
 
+test('a blank first line, or one of commas only, does not hide the headings', () => {
+  for (const top of ['\n', ',,,\n', '\r\n\r\n', ' \n,,\n']) {
+    assert.deepEqual(replaceRules(`${top}name,membership_number,phone,email,address\nDara,M-1,012,d@x.kh,St 1\n`), Object.fromEntries(['gender', 'company', 'contact_person', 'area', 'notes'].map((column) => [column, 'keep_existing'])), JSON.stringify(top))
+    assert.match(readableContactFile(`${top}Name,Phone,Gender,Contact options\nDara,012,ស្រី,[Home] St 2\n`).text, /^"Name","Phone","Gender","options_shown"\r\n"Dara","012",/, JSON.stringify(top))
+  }
+})
+
 test('replacing keeps what the file does not have', () => {
   assert.deepEqual(replaceRules('Name,Phone,Address\nDara,012,St 1\n'), Object.fromEntries(['email', 'gender', 'company', 'contact_person', 'area', 'notes'].map((column) => [column, 'keep_existing'])))
   assert.deepEqual(replaceRules('name;contact_options;gender\n'), Object.fromEntries(['company', 'notes'].map((column) => [column, 'keep_existing'])))

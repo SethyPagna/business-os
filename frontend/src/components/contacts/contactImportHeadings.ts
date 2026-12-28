@@ -23,7 +23,8 @@ const exportedTime = (cell: string): string => {
   return utc ? `${utc.replace(' ', 'T')}Z` : ''
 }
 const quoted = (cell: string) => `"${cell.replaceAll('"', '""')}"`
-const headingsOf = (text: string): string[] => parseDelimitedRows(text.split(/\r?\n/, 1)[0] ?? '')[0] ?? []
+// The first line that holds anything: the server skips blank lines too.
+const headingsOf = (text: string): string[] => parseDelimitedRows(text)[0] ?? []
 
 /**
  * A file written by our own contact export, with the headings, times and genders the import reads. Any other file comes back untouched.
