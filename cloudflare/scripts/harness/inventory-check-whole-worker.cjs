@@ -231,7 +231,7 @@ async function createCountShop(edits) {
   shop.reject = async (sessionId, options) => ok(await decide(sessionId, { decision: 'reject', note: 'Count again' }, options), 'reject')
   shop.close = async (sessionId, options) => ok(await decide(sessionId, { decision: 'close', note: 'Enough' }, options), 'close')
   shop.rejectLine = async (sessionId, productId) => ok(await send('POST', `/api/inventory-checks/sessions/${sessionId}/approval/lines`, { productId, action: 'reject', note: 'Count again', requestId: key('line') }), 'reject line')
-  shop.adjust = async (body) => ok(await send('POST', '/api/inventory/adjust', { productId: PRODUCT, branchId: SHOP, reason: 'walk', removal_kind: 'count', client_request_id: key('adjust'), ...body }), 'adjust')
+  shop.adjust = async (body) => ok(await send('POST', '/api/inventory/adjust', { productId: PRODUCT, branchId: SHOP, reason: 'walk', stock_reason: 'Correction', client_request_id: key('adjust'), ...body }), 'adjust')
   shop.revert = async (movementId) => ok(await send('POST', `/api/inventory/movements/${movementId}/revert`, { client_request_id: key('revert'), reason: 'walk' }), 'revert')
   shop.restore = async (quantity) => ok(await send('POST', '/api/inventory/tagged-lots/restore', { productId: PRODUCT, branchId: SHOP, quantity, conditionTag: 'broken', reason: 'fine after all', client_request_id: key('restore') }), 'restore')
   shop.datedCount = async (count, daysAgo = 0) => {

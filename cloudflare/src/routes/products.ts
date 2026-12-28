@@ -10269,7 +10269,7 @@ app.post('/possible-duplicates/merge-batch', async (c) => {
     return c.json({ success: false, code: validation.code, error: validation.message }, 400)
   }
   // One answer for every pair whose stock is written off; which of them hold stock is checked below.
-  const writeOff = request.cases.some((item) => item.stock === 'write_off') ? checkMergeWriteOff(user, 1, request) : null
+  const writeOff = request.cases.some((item) => item.stock === 'write_off') ? await checkMergeWriteOff(getDb(c.env), user, 1, request) : null
   if (writeOff?.refusal) return c.json({ success: false, ...writeOff.refusal.body }, writeOff.refusal.status)
 
   const counted = createCountedProductMergeDb(getDb(c.env))
@@ -10969,7 +10969,7 @@ app.post('/possible-duplicates/merge', async (c) => {
       identity,
     }, 400)
   }
-  const writeOff = stockChoice === 'write_off' ? checkMergeWriteOff(user, stockImpact.branches.reduce((sum, branch) => sum + Math.max(0, branch.quantity), 0), body) : null
+  const writeOff = stockChoice === 'write_off' ? await checkMergeWriteOff(db, user, stockImpact.branches.reduce((sum, branch) => sum + Math.max(0, branch.quantity), 0), body) : null
   if (writeOff?.refusal) return c.json({ success: false, ...writeOff.refusal.body }, writeOff.refusal.status)
   if (getActionTier(user, 'products', 'image') !== 'full' && (await productMergeChangesImages(
     db,

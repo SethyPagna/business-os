@@ -16,7 +16,7 @@ const ic = (w, who, method, url, body) => w.call(who, method, `/api/inventory-ch
 const BRANCH = 1
 /** The request body the screen builds from one unit (section 11): the rule, written once. */
 const bodyOf = (w, unit, branchId) => ({ type: 'set', setScope: unit.scope, productId: unit.product_id, branchId, batchId: unit.batch_id, quantity: unit.counted,
-  ...(unit.scope === 'lot' ? { expectedLotQuantity: unit.stock_now } : { expectedBranchQuantity: unit.stock_now }), reason: 'Count approved', removal_kind: 'count', client_request_id: w.rid('inventory_set') })
+  ...(unit.scope === 'lot' ? { expectedLotQuantity: unit.stock_now } : { expectedBranchQuantity: unit.stock_now }), reason: 'Count approved', stock_reason: 'Correction', client_request_id: w.rid('inventory_set') })
 const stockOf = (w) => ({ branch: w.rows('SELECT product_id,branch_id,quantity FROM branch_stock ORDER BY product_id,branch_id'), lots: w.rows('SELECT batch_id,branch_id,quantity FROM branch_batch_stock ORDER BY batch_id,branch_id') })
 const lotQty = (w, batch) => w.row('SELECT quantity FROM branch_batch_stock WHERE batch_id=? AND branch_id=?', batch, BRANCH).quantity
 const branchQty = (w, product) => w.row('SELECT quantity FROM branch_stock WHERE product_id=? AND branch_id=?', product, BRANCH).quantity
@@ -239,7 +239,7 @@ async function countedTwoDates(w, { a = 15, b = 0, branch = 16 } = {}) {
   await sleep(4)
   const units = (await ic(w, 'admin', 'GET', `/tasks/${task}`)).json.stock_differences
   return { task, units, body: { type: 'set', setScope: 'lot', productId: 130, branchId: BRANCH, lots: units.map((u) => ({ batchId: u.batch_id, quantity: u.counted, expectedLotQuantity: u.stock_now })),
-    expectedBranchQuantity: units[0].branch_now, reason: 'Count approved', removal_kind: 'count', client_request_id: w.rid('inventory_set') } }
+    expectedBranchQuantity: units[0].branch_now, reason: 'Count approved', stock_reason: 'Correction', client_request_id: w.rid('inventory_set') } }
 }
 const written = (w) => ({ ...stockOf(w), product: w.row('SELECT stock_quantity FROM products WHERE id=130').stock_quantity, movements: w.row('SELECT COUNT(*) AS n FROM inventory_movements WHERE product_id=130').n,
   operations: w.row('SELECT COUNT(*) AS n FROM stock_lot_adjustment_operations').n, history: w.row("SELECT COUNT(*) AS n FROM action_history WHERE entity='stock_quantity_set'").n })
@@ -330,7 +330,7 @@ async function undoRefusedWhole(w) {
 async function datesKeepTheRest(w) {
   holdsOnDates(w, 6, 10, 21); addDate(w, 1303, 130, BRANCH, 5)
   const answered = await post(w, { type: 'set', setScope: 'lot', productId: 130, branchId: BRANCH, lots: [{ batchId: 1301, quantity: 15, expectedLotQuantity: 6 }, { batchId: 1302, quantity: 0, expectedLotQuantity: 10 }],
-    expectedBranchQuantity: 21, reason: 'Count approved', removal_kind: 'count', client_request_id: w.rid('inventory_set') })
+    expectedBranchQuantity: 21, reason: 'Count approved', stock_reason: 'Correction', client_request_id: w.rid('inventory_set') })
   assert.equal(answered.status, 200, JSON.stringify(answered.json))
   assert.deepEqual(held(w), [15, 0, 20]); assert.equal(branchQty(w, 130), 15 + 0 + lotQty(w, 1303))
 }
@@ -338,7 +338,7 @@ async function datesKeepTheRest(w) {
 async function datesDecimals(w) {
   holdsOnDates(w, 0.3, 0.3, 0.6)
   const answered = await post(w, { type: 'set', setScope: 'lot', productId: 130, branchId: BRANCH, lots: [{ batchId: 1301, quantity: 0.1, expectedLotQuantity: 0.3 }, { batchId: 1302, quantity: 0.2, expectedLotQuantity: 0.3 }],
-    expectedBranchQuantity: 0.6, reason: 'Count approved', removal_kind: 'count', client_request_id: w.rid('inventory_set') })
+    expectedBranchQuantity: 0.6, reason: 'Count approved', stock_reason: 'Correction', client_request_id: w.rid('inventory_set') })
   assert.equal(answered.status, 200, JSON.stringify(answered.json))
   assert.deepEqual(held(w), [0.1, 0.2, 0.3])
 }
@@ -382,7 +382,7 @@ async function datesStatements(w) {
     for (let i = 0; i < extra; i++) { addDate(fresh, 2000 + i, 130, BRANCH, 1); lots.push({ batchId: 2000 + i, quantity: 2, expectedLotQuantity: 1 }) }
     const db = fresh.app.env.DB, original = db.batchOnce
     db.batchOnce = async function (list) { sizes.push(list.length); return original.apply(db, [list]) }
-    const answered = await post(fresh, { type: 'set', setScope: 'lot', productId: 130, branchId: BRANCH, lots, expectedBranchQuantity: 16 + extra, reason: 'Count approved', removal_kind: 'count', client_request_id: fresh.rid('inventory_set') })
+    const answered = await post(fresh, { type: 'set', setScope: 'lot', productId: 130, branchId: BRANCH, lots, expectedBranchQuantity: 16 + extra, reason: 'Count approved', stock_reason: 'Correction', client_request_id: fresh.rid('inventory_set') })
     assert.equal(answered.status, 200, JSON.stringify(answered.json)); assert.equal(branchQty(fresh, 130), 15 + extra * 2)
   }
   console.log(`     statements in the one batch: ${sizes[0]} for 2 dates, ${sizes[1]} for 50 dates`)
@@ -430,7 +430,7 @@ async function datesDust(w) {
   const dust = 0.1 + 0.2
   holdsOnDates(w, dust, 1, dust + 1)
   const answered = await post(w, { type: 'set', setScope: 'lot', productId: 130, branchId: BRANCH, lots: [{ batchId: 1301, quantity: 0, expectedLotQuantity: lotQty(w, 1301) }, { batchId: 1302, quantity: 2, expectedLotQuantity: 1 }],
-    expectedBranchQuantity: branchQty(w, 130), reason: 'Count approved', removal_kind: 'count', client_request_id: w.rid('inventory_set') })
+    expectedBranchQuantity: branchQty(w, 130), reason: 'Count approved', stock_reason: 'Correction', client_request_id: w.rid('inventory_set') })
   assert.equal(answered.status, 200, JSON.stringify(answered.json)); assert.deepEqual(held(w), [0, 2, 2])
 }
 /** A date that no longer belongs to the product: the Undo says the stock changed, not that a negative number is needed. */

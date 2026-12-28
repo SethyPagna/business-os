@@ -1,5 +1,6 @@
 'use strict'
-// A person who lowers a stock figure says why (Operation: count, broken or lost) and writes a Note; every writer stores both, and Undo and Redo keep them (A258).
+// A person who lowers a stock figure chooses a saved reason and writes a Note; the server stores "Reason: note" and what the reason counts as (count, broken, lost, or nothing yet),
+// and Undo and Redo keep them (A258, A274). These shops have no list of their own, so they have the first one (lib/stockReason.ts): Broken, Expired, Missing, Correction, ...
 // The real routes and writers over every migration: POST /api/inventory/adjust (Remove, Set of the total, Set of one received date, Set of several), units set aside as damaged and
 // their disposal, and POST /api/inventory/clear. The rule itself is tested in test-stock-kind-rule-pure.cjs, the loss figures in test-removal-losses-pure.cjs.
 // Run (from cloudflare/): node scripts/test-stock-kind-writers-pure.cjs
@@ -37,33 +38,62 @@ async function refused(f, answer, status, code) {
 }
 
 async function main() {
-  await check('Remove: asks the Operation, then the Note, and stores both', async () => {
+  await check('Remove: asks the reason, then the Note, and stores both with what the reason counts as', async () => {
     const f = w.world()
-    await refused(f, () => adjust(f, { type: 'remove', quantity: 1, batchId: 10, reason: 'dropped' }), 400, 'stock_kind_required')
-    await refused(f, () => adjust(f, { type: 'remove', quantity: 1, batchId: 10, reason: 'dropped', removal_kind: 'loss' }), 400, 'stock_kind_required')
-    await refused(f, () => adjust(f, { type: 'remove', quantity: 1, batchId: 10, removal_kind: 'broken' }), 400, 'stock_note_required')
-    for (const kind of ['count', 'broken', 'lost']) {
+    await refused(f, () => adjust(f, { type: 'remove', quantity: 1, batchId: 10, reason: 'dropped' }), 400, 'stock_reason_required')
+    await refused(f, () => adjust(f, { type: 'remove', quantity: 1, batchId: 10, reason: 'dropped', stock_reason: 'Gone' }), 400, 'stock_reason_required')
+    await refused(f, () => adjust(f, { type: 'remove', quantity: 1, batchId: 10, reason: 'dropped', removal_kind: 'lost' }), 400, 'stock_reason_required')
+    await refused(f, () => adjust(f, { type: 'remove', quantity: 1, batchId: 10, stock_reason: 'Broken' }), 400, 'stock_note_required')
+    for (const [label, kind] of [['Correction', 'count'], ['Broken', 'broken'], ['Missing', 'lost']]) {
       const from = last(f)
-      assert.equal((await adjust(f, { type: 'remove', quantity: 1, batchId: 10, reason: 'Dropped', removal_kind: kind })).status, 200)
-      assert.deepEqual(rows(f, from), [{ t: 'remove', q: 1, kind, lot: 10, reason: 'Dropped' }])
+      // The group the page sends is not read.
+      assert.equal((await adjust(f, { type: 'remove', quantity: 1, batchId: 10, reason: 'Dropped', stock_reason: label, removal_kind: 'count' })).status, 200)
+      assert.deepEqual(rows(f, from), [{ t: 'remove', q: 1, kind, lot: 10, reason: `${label}: Dropped` }])
     }
-    assert.equal(losses(f), 2, 'a count is no loss')
+    assert.equal(losses(f), 2, 'a correction is no loss')
     const audit = JSON.parse(f.raw.prepare("SELECT details FROM audit_logs WHERE action='stock_remove' ORDER BY id DESC LIMIT 1").get().details)
-    assert.equal(audit.removal_kind, 'lost')
+    assert.deepEqual([audit.removal_kind, audit.reason], ['lost', 'Missing: Dropped'])
   })
 
-  await check('Remove without a received date: every unit has the Operation', async () => {
+  await check('An older page sends its one text: a saved reason is taken, anything else is refused', async () => {
     const f = w.world()
-    assert.equal((await adjust(f, { type: 'remove', quantity: 5, reason: 'Water damage', removal_kind: 'broken' })).status, 200)
+    await refused(f, () => adjust(f, { type: 'remove', quantity: 1, batchId: 10, reason: 'broken cap' }), 400, 'stock_reason_required')
+    assert.equal((await adjust(f, { type: 'remove', quantity: 1, batchId: 10, reason: 'Broken' })).status, 200)
+    assert.deepEqual(rows(f).map((row) => [row.kind, row.reason]), [['broken', 'Broken']])
+  })
+
+  await check('A reason nobody has marked yet: the units are a loss, not sorted, also when some only moved to another date', async () => {
+    const f = w.world()
+    f.raw.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('inventory_saved_reasons',?)")
+      .run(JSON.stringify([{ type: 'adjust', label: 'Expired', counts_as: 'broken' }, { type: 'adjust', label: 'Shelf 3' }]))
+    await refused(f, () => adjust(f, { type: 'remove', quantity: 1, reason: 'x', stock_reason: 'Missing' }), 400, 'stock_reason_required')
+    assert.equal((await adjust(f, { type: 'remove', quantity: 1, batchId: 10, reason: 'x', stock_reason: 'Shelf 3' })).status, 200)
+    assert.deepEqual([short(rows(f)), losses(f)], [['remove 1 null'], 1])
+    const from = last(f)
+    // Date 10 goes 2 to 4, date 11 goes 7 to 3: 2 units moved, 2 are gone.
+    const set = { type: 'set', setScope: 'lot', expectedBranchQuantity: 9, reason: 'By date', stock_reason: 'Shelf 3',
+      lots: [{ batchId: 10, quantity: 4, expectedLotQuantity: 2 }, { batchId: 11, quantity: 3, expectedLotQuantity: 7 }] }
+    assert.equal((await adjust(f, set)).status, 200)
+    const wrote = ['adjustment 2 null', 'remove 2 count', 'remove 2 null']
+    assert.deepEqual([short(rows(f, from)), losses(f)], [wrote, 3])
+    await press(f, 'undo')
+    const undone = last(f)
+    await press(f, 'redo')
+    assert.deepEqual([short(rows(f, undone)), losses(f)], [wrote, 3])
+  })
+
+  await check('Remove without a received date: every unit has the group', async () => {
+    const f = w.world()
+    assert.equal((await adjust(f, { type: 'remove', quantity: 5, reason: 'Water damage', stock_reason: 'Broken' })).status, 200)
     assert.deepEqual(short(rows(f)), ['remove 5 broken'])
   })
 
   await check('Set of the total: lower asks both, higher asks the Note and an existing date, the same figure asks nothing', async () => {
     const f = w.world()
-    await refused(f, () => adjust(f, { type: 'set', quantity: 8, reason: 'counted' }), 400, 'stock_kind_required')
-    await refused(f, () => adjust(f, { type: 'set', quantity: 8, removal_kind: 'count' }), 400, 'stock_note_required')
-    assert.equal((await adjust(f, { type: 'set', quantity: 8, reason: 'Counted twice', removal_kind: 'count' })).status, 200)
-    assert.deepEqual(rows(f).map(({ t, q, kind, reason }) => [t, q, kind, reason]), [['remove', 2, 'count', 'Counted twice (Set to 8)']])
+    await refused(f, () => adjust(f, { type: 'set', quantity: 8, reason: 'counted' }), 400, 'stock_reason_required')
+    await refused(f, () => adjust(f, { type: 'set', quantity: 8, stock_reason: 'Correction' }), 400, 'stock_note_required')
+    assert.equal((await adjust(f, { type: 'set', quantity: 8, reason: 'Counted twice', stock_reason: 'Correction' })).status, 200)
+    assert.deepEqual(rows(f).map(({ t, q, kind, reason }) => [t, q, kind, reason]), [['remove', 2, 'count', 'Correction: Counted twice (Set to 8)']])
     assert.equal((await adjust(f, { type: 'set', quantity: 8 })).status, 200)
     await refused(f, () => adjust(f, { type: 'set', quantity: 9, attribution: 'correction', reason: 'found one' }), 400, 'stock_date_required')
     await refused(f, () => adjust(f, { type: 'set', quantity: 9, attribution: 'correction', batchId: 11 }), 400, 'stock_note_required')
@@ -91,41 +121,43 @@ async function main() {
   await check('Set of one received date: both asked, Undo and Redo keep them, and somebody\'s later sorting is what a Redo repeats', async () => {
     const f = w.world()
     const body = { type: 'set', setScope: 'lot', batchId: 11, quantity: 4 }
-    await refused(f, () => adjust(f, { ...body, reason: 'counted' }), 400, 'stock_kind_required')
-    await refused(f, () => adjust(f, { ...body, removal_kind: 'lost' }), 400, 'stock_note_required')
-    assert.equal((await adjust(f, { ...body, reason: 'Not on the shelf', removal_kind: 'lost' })).status, 200)
+    await refused(f, () => adjust(f, { ...body, reason: 'counted' }), 400, 'stock_reason_required')
+    await refused(f, () => adjust(f, { ...body, stock_reason: 'Missing' }), 400, 'stock_note_required')
+    assert.equal((await adjust(f, { ...body, reason: 'Not on the shelf', stock_reason: 'Missing' })).status, 200)
     assert.deepEqual([short(rows(f)), losses(f), stock(f)], [['remove 3 lost'], 3, [7, 3, 4]])
     await press(f, 'undo')
     assert.deepEqual([short(rows(f)).at(-1), losses(f), stock(f)], ['adjustment 3 null', 0, [10, 3, 7]])
     await press(f, 'redo')
     assert.deepEqual([short(rows(f)).at(-1), losses(f), stock(f)], ['remove 3 lost', 3, [7, 3, 4]])
-    assert.match(rows(f).at(-1).reason, /^Redo: Not on the shelf \(/)
+    assert.match(rows(f).at(-1).reason, /^Redo: Missing: Not on the shelf \(/)
+    assert.deepEqual(JSON.parse(f.raw.prepare("SELECT details FROM audit_logs WHERE action='stock_set' ORDER BY id DESC LIMIT 1").get().details).reason, 'Missing: Not on the shelf')
     await press(f, 'undo')
     f.raw.exec("UPDATE inventory_movements SET removal_kind='broken' WHERE removal_kind='lost'")
     await press(f, 'redo')
     assert.equal(short(rows(f)).at(-1), 'remove 3 broken')
     const from = last(f)
     assert.equal((await adjust(f, { ...body, quantity: 6, reason: 'Two found' })).status, 200)
-    assert.deepEqual(short(rows(f, from)), ['adjustment 2 null'], 'a raised date has a Note and no Operation')
+    assert.deepEqual(short(rows(f, from)), ['adjustment 2 null'], 'a raised date has a Note and no reason')
   })
 
-  await check('A Set recorded before the Operation: its Redo keeps what the old row was sorted into', async () => {
+  await check('A Set recorded before the reasons: its Redo keeps what the old row was sorted into, and its own text', async () => {
     const f = w.world()
-    assert.equal((await adjust(f, { type: 'set', setScope: 'lot', batchId: 11, quantity: 4, reason: 'old', removal_kind: 'lost' })).status, 200)
-    f.raw.exec("UPDATE stock_lot_adjustment_operations SET request_json=json_remove(request_json,'$.removal_kind'); UPDATE inventory_movements SET removal_kind=NULL")
+    assert.equal((await adjust(f, { type: 'set', setScope: 'lot', batchId: 11, quantity: 4, reason: 'old', stock_reason: 'Missing' })).status, 200)
+    f.raw.exec("UPDATE stock_lot_adjustment_operations SET request_json=json_remove(request_json,'$.stock_reason'),revision_json=json_remove(revision_json,'$.reason','$.removal_kind'); UPDATE inventory_movements SET removal_kind=NULL")
     await press(f, 'undo')
     await press(f, 'redo')
     assert.equal(short(rows(f)).at(-1), 'remove 3 null', 'not sorted stays not sorted: nothing is chosen for a person')
+    assert.match(rows(f).at(-1).reason, /^Redo: old \(/)
   })
 
   const dates = (first, second) => ({ type: 'set', setScope: 'lot', expectedBranchQuantity: 10,
     lots: [{ batchId: 10, quantity: first, expectedLotQuantity: 3 }, { batchId: 11, quantity: second, expectedLotQuantity: 7 }] })
   await check('Set of several dates, total down: both asked; units that only moved to another date are a count, not a loss', async () => {
     const f = w.world()
-    await refused(f, () => adjust(f, { ...dates(5, 3), reason: 'counted by date' }), 400, 'stock_kind_required')
-    await refused(f, () => adjust(f, { ...dates(5, 3), removal_kind: 'lost' }), 400, 'stock_note_required')
+    await refused(f, () => adjust(f, { ...dates(5, 3), reason: 'counted by date' }), 400, 'stock_reason_required')
+    await refused(f, () => adjust(f, { ...dates(5, 3), stock_reason: 'Missing' }), 400, 'stock_note_required')
     // Date 10 goes 3 to 5, date 11 goes 7 to 3: 2 units moved, 2 units are gone.
-    assert.equal((await adjust(f, { ...dates(5, 3), reason: 'By date', removal_kind: 'lost' })).status, 200)
+    assert.equal((await adjust(f, { ...dates(5, 3), reason: 'By date', stock_reason: 'Missing' })).status, 200)
     const wrote = ['adjustment 2 null', 'remove 2 count', 'remove 2 lost']
     assert.deepEqual([short(rows(f)), losses(f), stock(f)], [wrote, 2, [8, 5, 3]])
     let from = last(f)
@@ -142,11 +174,11 @@ async function main() {
 
   await check('Set of several dates as a count: one row per date', async () => {
     const f = w.world()
-    assert.equal((await adjust(f, { ...dates(5, 3), reason: 'By date', removal_kind: 'count' })).status, 200)
+    assert.equal((await adjust(f, { ...dates(5, 3), reason: 'By date', stock_reason: 'Correction' })).status, 200)
     assert.deepEqual([short(rows(f)), losses(f)], [['adjustment 2 null', 'remove 4 count'], 0])
   })
 
-  await check('Set of several dates, the same total: a Note, no Operation, saved as a count', async () => {
+  await check('Set of several dates, the same total: a Note, no reason, saved as a count', async () => {
     const f = w.world()
     await refused(f, () => adjust(f, dates(4, 6)), 400, 'stock_note_required')
     assert.equal((await adjust(f, { ...dates(4, 6), reason: 'One was on the wrong date' })).status, 200)
@@ -169,7 +201,7 @@ async function main() {
     assert.deepEqual([short(rows(f)).at(-1), losses(f)], ['write_off 2 broken', 2])
   })
 
-  await check('Set No Stock: one Operation and one Note for all; Undo and Redo keep them', async () => {
+  await check('Set No Stock: one reason and one Note for all; Undo and Redo keep them', async () => {
     const { Hono } = require('hono')
     const { replayStockClear } = w.load('lib/stockClear.ts')
     const app = new Hono()
@@ -182,9 +214,9 @@ async function main() {
       await Promise.allSettled(pending)
       return { status: answer.status, body: await answer.json() }
     }
-    await refused(f, () => clear({ reason: 'gone' }), 400, 'stock_kind_required')
-    await refused(f, () => clear({ removal_kind: 'lost' }), 400, 'stock_note_required')
-    const done = await clear({ reason: 'Stolen', removal_kind: 'lost' })
+    await refused(f, () => clear({ reason: 'gone' }), 400, 'stock_reason_required')
+    await refused(f, () => clear({ stock_reason: 'Missing' }), 400, 'stock_note_required')
+    const done = await clear({ reason: 'Stolen', stock_reason: 'Missing' })
     assert.deepEqual([done.status, done.body.units], [200, 10], JSON.stringify(done.body))
     assert.deepEqual([short(rows(f)), losses(f), stock(f)], [['remove 3 lost', 'remove 7 lost'], 10, [0, 0, 0]])
     const again = async (direction) => { const row = history(f), payload = JSON.parse(row.undo_payload); await replayStockClear(f.env, w.actor, direction, row.id, payload.generation, payload) }

@@ -14,8 +14,8 @@ const { bundle } = require('./harness/ic-grouped-world.cjs')
 const overlayRead = bundle('inventoryCheckOverlay.ts')
 const w = createLotSetWorld()
 const ON = { ic_lot_counts: 'on' }
-const adjust = (f, body = {}) => w.call(f, 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId: 11, quantity: 5, expectedLotQuantity: 7, reason: 'Physical count', removal_kind: 'count', client_request_id: 'inventory_set_x1234567', ...body })
-const patch = (f, body = {}) => w.call(f, 'PATCH', '/api/batches/11/branches/1', { quantity: 5, expectedLotQuantity: 7, reason: 'Physical count', removal_kind: 'count', client_request_id: 'batches_set_x1234567', ...body })
+const adjust = (f, body = {}) => w.call(f, 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId: 11, quantity: 5, expectedLotQuantity: 7, reason: 'Physical count', stock_reason: 'Correction', client_request_id: 'inventory_set_x1234567', ...body })
+const patch = (f, body = {}) => w.call(f, 'PATCH', '/api/batches/11/branches/1', { quantity: 5, expectedLotQuantity: 7, reason: 'Physical count', stock_reason: 'Correction', client_request_id: 'batches_set_x1234567', ...body })
 const failures = []
 async function check(name, run) { try { await run(); console.log('PASS ' + name) } catch (error) { failures.push(name); console.error('FAIL ' + name, error) } }
 const T0 = '2026-11-09T01:00:00.000Z'
@@ -199,7 +199,7 @@ async function main() {
     return f
   }
   async function setClosesTasks(world) {
-    const set = (f, body = {}) => world.call(f, 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId: 11, quantity: 5, expectedLotQuantity: 7, reason: 'Physical count', removal_kind: 'count', client_request_id: 'inventory_set_x1234567', ...body })
+    const set = (f, body = {}) => world.call(f, 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId: 11, quantity: 5, expectedLotQuantity: 7, reason: 'Physical count', stock_reason: 'Correction', client_request_id: 'inventory_set_x1234567', ...body })
     const f = taskWorld(world)
     const done = await set(f)
     assert.equal(done.status, 200, JSON.stringify(done.body)); assert.equal(done.body.issue_closed, true)
