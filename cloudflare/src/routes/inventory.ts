@@ -49,7 +49,7 @@ import { findIdentityMatch, identityBarcodeKey, type ProductIdentityRow } from '
 import { buildIssueStateClauses, buildLikeAliasClause, foldNativeDigits, tokenizeSearchWords } from '../lib/searchMatch'
 import { buildFamilyRelevanceOrderSql, buildProductSearchQuery, parseRankedIds } from '../lib/productSearchQuery'
 import { fifoRemovalAllocations, isStockRemovalConflict, listBatchesForProduct, parseReceiptSellingPrice, planBranchStockRemoval, planMovementLotShares, planReceiptSellingPrice, planRemovalLotRecord, planReceiveBatchStock, planRemoveStockAcrossBatches, prepareReceiptLotTarget, receiveBatchStock, restoreBatchStockStatements, InsufficientBatchStockError, type ReceiptCostPreimage, type ReceiptSellingPriceRow, type StockWriteStatement } from '../lib/productBatches'
-import { applyMovementRevert, DATED_STOCK_COUNT_REASON, movementReasonLocked, type RevertMovementRow } from '../lib/stockRevert'
+import { applyMovementRevert, movementReasonLocked, movementReasonLockedSql, type RevertMovementRow } from '../lib/stockRevert'
 import { isStorableDate, normalizeTypedDate } from '../lib/batchCode'
 import { appendReceiptNotes, FREE_GOODS_REASON_NOTE, FREE_QUANTITY_NOT_RECEIPT, parseFreeQuantity, stockReceiptGateCode, stockReceiptGateMessage } from '../lib/stockReceiptGate'
 import { effectiveUnitCost } from '../lib/stockSessionMath'
@@ -1172,8 +1172,8 @@ app.get('/movements/:id/balance', async (c) => {
 // The list and what each reason counts as: lib/stockReason.ts.
 app.get('/reasons', async (c) => c.json({ items: await readReasons(getDb(c.env)) }))
 
-// The movements a rename also changes: "Old", and "Old: note", of which only the first word is the reason.
-const LINKED_REASON = `(lower(trim(COALESCE(reason,''))) = @from OR substr(lower(trim(COALESCE(reason,''))),1,length(@from)+1) = @from || ':')`
+// The movements a rename also changes: "Old", and "Old: note", of which only the first word is the reason. Lines the app finds again by their reason keep it.
+const LINKED_REASON = `(lower(trim(COALESCE(reason,''))) = @from OR substr(lower(trim(COALESCE(reason,''))),1,length(@from)+1) = @from || ':') AND NOT ${movementReasonLockedSql()}`
 
 app.get('/reasons/impact', async (c) => {
   const type = String(c.req.query('type') || 'adjust').trim().toLowerCase()
@@ -1225,9 +1225,8 @@ app.post('/reasons/replace', async (c) => {
     params: { value: JSON.stringify(next) },
   }]
   if (scope === 'linked') statements.push({
-    // A dated count is found again by its reason: those lines keep it.
-    sql: `UPDATE inventory_movements SET reason = @to || substr(trim(reason),length(@from)+1) WHERE ${LINKED_REASON} AND reason IS NOT @kept`,
-    params: { from: from.toLowerCase(), to, kept: DATED_STOCK_COUNT_REASON },
+    sql: `UPDATE inventory_movements SET reason = @to || substr(trim(reason),length(@from)+1) WHERE ${LINKED_REASON}`,
+    params: { from: from.toLowerCase(), to },
   })
   const results = await ordinaryBusinessBatch(db, statements)
   const linkedResult = results[1] as unknown as { changes?: number; meta?: { changes?: number } } | undefined

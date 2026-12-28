@@ -122,6 +122,18 @@ async function main() {
     }
   })
 
+  await check('a merge whose saved rows know removal_kind: an old loss sorted later is no later activity, undo, redo and undo again complete', async () => {
+    const world = await merged('a loss sorted after the merge')
+    const kind = () => all(world.d1.db, 'SELECT removal_kind FROM inventory_movements WHERE id = 700')[0].removal_kind
+    assert.equal(kind(), null)
+    world.d1.db.exec("UPDATE inventory_movements SET removal_kind = 'lost' WHERE id = 700")
+    for (const [direction, expected] of [['undo', world.before], ['redo', world.after], ['undo', world.before]]) {
+      const steps = await w.groupAll(world.f, world.d1, direction)
+      assert.ok(complete(steps), `${direction}: ${show(steps)}`)
+      assert.deepEqual([world.state(), kind()], [expected, 'lost'], direction)
+    }
+  })
+
   await check('a merge: a change in a column the saved rows know is still refused, in the product, the lot and the linked rows', async () => {
     await refusedMerge('a lot note changed', "UPDATE product_batches SET notes = 'edited after the merge' WHERE id = 99001")
     await refusedMerge('a linked movement changed', "UPDATE inventory_movements SET quantity = 5 WHERE id = 700")

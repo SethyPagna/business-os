@@ -142,12 +142,13 @@ async function isLotStampedRow(db: D1Compat, id: number): Promise<boolean> {
 // by the merge and reversed by its History Undo. A removed row's stock is a
 // 'write_off' (before 27 Dec 2026 a NEGATIVE adjustment, which no standalone
 // stock change ever writes); it and the carry-in are found by their text.
-const MERGE_ROW_REASON = /\) removed -- stock written off|\) into this product --|\[merge:[^\]]+\]/
+const MERGE_ROW_TEXTS = [') removed -- stock written off', ') into this product --', '[merge:'] as const
+const hasMergeRowText = (reason: string | null): boolean => MERGE_ROW_TEXTS.some((text) => String(reason ?? '').includes(text))
 
 function isMergeOwnedRow(m: Pick<RevertMovementRow, 'movement_type' | 'quantity' | 'reason'>): boolean {
-  if (m.movement_type === 'write_off') return MERGE_ROW_REASON.test(String(m.reason ?? ''))
+  if (m.movement_type === 'write_off') return hasMergeRowText(m.reason)
   if (m.movement_type !== 'adjustment') return false
-  return Number(m.quantity) < 0 || MERGE_ROW_REASON.test(String(m.reason ?? ''))
+  return Number(m.quantity) < 0 || hasMergeRowText(m.reason)
 }
 
 // A receipt recorded with a condition tag is written as a normal 'add' and then
@@ -176,8 +177,11 @@ async function isHeldAsTaggedReceipt(db: D1Compat, m: Pick<RevertMovementRow, 'i
 // Rows found again by their reason: a merge row (above, and by the merge's own
 // Undo) and a dated count, which a later count of that day replaces.
 export function movementReasonLocked(m: { movement_type: string; reason: string | null }): boolean {
-  return m.reason === DATED_STOCK_COUNT_REASON || (['adjustment', 'write_off'].includes(m.movement_type) && MERGE_ROW_REASON.test(String(m.reason ?? '')))
+  return m.reason === DATED_STOCK_COUNT_REASON || (['adjustment', 'write_off'].includes(m.movement_type) && hasMergeRowText(m.reason))
 }
+/** movementReasonLocked for a statement over inventory_movements. */
+export const movementReasonLockedSql = (): string => `(COALESCE(reason,'') = '${DATED_STOCK_COUNT_REASON}' OR (movement_type IN ('adjustment','write_off')
+  AND (${MERGE_ROW_TEXTS.map((text) => `instr(COALESCE(reason,''),'${text}') > 0`).join(' OR ')})))`
 
 // 0153 (and any repair like it) wrote an 'adjustment' that carries the SALE's id
 // as its reference: the correction belongs to that sale. Membership, not mere

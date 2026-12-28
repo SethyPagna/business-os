@@ -1040,7 +1040,7 @@ export async function mergeStateFingerprint(
     else if (key.startsWith('movementHeads:')) movementHeads.push(...rows)
     else if (key.startsWith('productImages:')) productImages.push(...rows)
     else if (key.startsWith('stockSessions:')) stockSessions.push(...rows)
-    else if (key.startsWith('adjustments:')) adjustmentRows.push(...rows)
+    else if (key.startsWith('adjustments:')) adjustmentRows.push(...rows.map(withoutFreeColumns))
     else if (key.startsWith('promotionRules:')) promotionRules.push(...rows)
     else if (key.startsWith('childProducts:')) childProducts.push(...rows)
     else if (key.startsWith('saleAllocations:')) saleAllocations.push(...rows)
@@ -1048,7 +1048,7 @@ export async function mergeStateFingerprint(
     else if (key.startsWith('linked:')) {
       const [, tableIndexText] = key.split(':')
       const entry = MERGE_REPARENT_TABLES[Number(tableIndexText)]
-      if (entry) (linkedRows[`${entry.table}.${entry.column}`] ??= []).push(...rows)
+      if (entry) (linkedRows[`${entry.table}.${entry.column}`] ??= []).push(...rows.map(withoutFreeColumns))
     }
   }
   const batchStockByKey = new Map<string, Record<string, unknown>>()
@@ -1133,6 +1133,9 @@ const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.str
 // still compared exactly. The exception is a column that carries a state a later action sets (a lot a later merge folded): it must be empty in every live row.
 // A new column on one of these tables is a decision between the two: scripts/test-saved-rows-and-new-columns-pure.cjs names the tables and fails until it is made.
 const RECEIPT_STATE_COLUMNS: readonly string[] = ['merge_deactivated_at']
+// Never compared, also when the receipt could know it: people sort a loss into its group later (lib/lossSorting.ts), and neither undo nor redo depends on the group.
+const RECEIPT_FREE_COLUMNS: readonly string[] = ['removal_kind']
+const withoutFreeColumns = (row: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(row).filter(([field]) => !RECEIPT_FREE_COLUMNS.includes(field)))
 
 /**
  * One graph read ([column names, rows]) as the live schema serialises it, projected onto the saved column list; null when a saved column is missing live or a
@@ -3764,7 +3767,7 @@ export function mergeReplayGraphSql(reversal: MergeReversal | MergeReversal[], s
   for (const [index, read] of reads.entries()) {
     const wildcard = read.sql.match(/^SELECT \* FROM (\w+)/)
     const projection = read.sql.match(/^SELECT ([\s\S]+?) FROM /)?.[1]
-    const columns = wildcard ? schema.get(wildcard[1]) : projection?.split(',').map(value => value.trim().match(/(?: AS )?(\w+)$/i)?.[1])
+    const columns = wildcard ? schema.get(wildcard[1])?.filter(name => !RECEIPT_FREE_COLUMNS.includes(name)) : projection?.split(',').map(value => value.trim().match(/(?: AS )?(\w+)$/i)?.[1])
     if (!columns?.length || columns.some(name => !name || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))) {
       throw new UndoConflictError('Missing merge graph schema.')
     }
