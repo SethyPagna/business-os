@@ -1918,7 +1918,8 @@ export function restoreRunNeed(env: Env, tableRows: ReadonlyMap<string, number>,
   // Never fewer than the set holds: when a restore stops, its own rows are the ones that are here, and running it again must not be too large then.
   const presentRows = Math.max(present ?? rows, rows)
   const serviceCalls = databaseCalls + 2 * pictures + presentBackupCalls(tableRows.size, presentRows)
-  const writtenRows = ROWS_WRITTEN_PER_ROW * (rows + presentRows)
+  // Deleted and put back, by the larger of the two: the backup of what is here now must fit into one run as well, or nothing could bring it back.
+  const writtenRows = 2 * ROWS_WRITTEN_PER_ROW * presentRows
   const fits = Math.max(rows, presentRows) <= RESTORE_RUN_MAX_ROWS && writtenRows <= allowedWrittenRows && databaseCalls <= allowedDatabaseCalls
     && pictures <= RESTORE_RUN_MAX_PICTURES && serviceCalls <= allowedServiceCalls
   return { tables: tableRows.size, rows, pictures, presentRows, databaseCalls, allowedDatabaseCalls, writtenRows, allowedWrittenRows, serviceCalls, allowedServiceCalls, fits }
