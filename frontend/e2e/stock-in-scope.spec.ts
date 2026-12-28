@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from '@playwright/test'
 import { ADMIN_ORIGIN, collectPageHealth } from './support/harness'
-import { appSelect } from './support/selects'
+import { chooseInRow } from './support/rows'
 import { APP_ROOT, E2E_ACCOUNTS, signIn } from './support/session'
 
 // Built UI and request ownership only. Synthetic authenticated GET responses
@@ -22,8 +22,8 @@ const lines = (name: string) => ({ lines: [{ id: 101, product_name: name, receiv
 async function enter(page: Page) {
   await signIn(page, E2E_ACCOUNTS.cashierA)
   await page.goto(`${ADMIN_ORIGIN}/contacts#hub:contacts:suppliers`)
-  await page.getByRole('button', { name: 'Invoices', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Stock-In Invoices', exact: true })).toBeVisible()
+  const views = page.getByRole('group').filter({ has: page.getByRole('button', { name: 'Directory', exact: true }) })
+  await chooseInRow(page, views, 'Stock-In Invoices')
 }
 async function open(page: Page, name: string) {
   await page.locator('[aria-haspopup="dialog"]:visible').filter({ hasText: name }).click()
@@ -62,8 +62,12 @@ for (const boundary of ['filter', 'permission'] as const) {
     current = true
     if (boundary === 'filter') {
       await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click()
-      await appSelect(page, 'Branch').click()
-      await page.getByRole('option', { name: 'Synthetic Two', exact: true }).click()
+      await page.getByRole('button', { name: 'Filters', exact: true }).click()
+      const options = page.getByRole('option', { name: 'Synthetic Two', exact: true })
+      if (!(await options.isVisible())) await page.locator('[data-filter-value="branch"]').click()
+      await options.click()
+      await page.keyboard.press('Escape')
+      await expect(options).toBeHidden()
     } else {
       // Exercise the existing same-actor profile/permission event while the
       // component remains mounted. This is not a real server permission edit.

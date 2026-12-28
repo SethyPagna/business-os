@@ -177,7 +177,7 @@ for (const language of ['en', 'km'] as const) for (const recoveryFailure of [fal
   }
 
   await page.getByText('Synthetic Library Photo', { exact: true }).waitFor()
-  await page.getByRole('dialog').last().getByRole('button', { name: labels.select, exact: true }).click()
+  await page.getByRole('dialog').last().getByRole('button', { name: `${labels.select} Synthetic Library Photo`, exact: true }).click()
   await decodedGallery(3)
   await page.screenshot({ path: testInfo.outputPath(`create-image-${language}.png`), fullPage: true })
   // Deliberately undecodable HEIC container: frontend decoder fallback may send

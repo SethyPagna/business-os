@@ -297,7 +297,8 @@ const FORMS: ModalForm[] = [
     second: {
       name: 'the phone number',
       field: (root) => root.locator('#supplier-form-phone'),
-      value: '012345678',
+      // The field shows a number in groups.
+      value: '012 345 678',
     },
     known: {
       escape: K.noKeyboard('contacts/SuppliersTab.tsx:352'),
@@ -313,7 +314,7 @@ const FORMS: ModalForm[] = [
     second: {
       name: 'a Contact Option phone',
       field: (root) => root.locator('#delivery-option-0-phone'),
-      value: '012345678',
+      value: '012 345 678',
     },
     known: {
       escape: K.noKeyboard('contacts/DeliveryTab.tsx:392'),
@@ -326,7 +327,6 @@ const FORMS: ModalForm[] = [
     open: addButton('add_fee', 'Add Expense'),
     root: byId('fee-label'),
     field: (root) => root.locator('#fee-label'),
-    cancel: true,
     // The second currency field: dirty must not depend on which of the two amounts was typed.
     second: { name: 'the riel amount', field: (root) => root.locator('#fee-amount-khr'), value: '4100' },
     known: {
@@ -446,7 +446,6 @@ const FORMS: ModalForm[] = [
     root: byId('branch-name'),
     // The branch name is read-only on an existing branch (BranchForm.tsx:191 readOnly), so the typed field is the location.
     field: (root) => root.locator('#branch-location'),
-    cancel: true,
     second: { name: 'the phone number', field: (root) => root.locator('#branch-phone'), value: '012345678' },
     known: {
       escape: K.noKeyboard('branches/Branches.tsx:1837'),
