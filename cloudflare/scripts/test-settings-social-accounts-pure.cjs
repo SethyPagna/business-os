@@ -139,6 +139,23 @@ async function main() {
     assert.equal(stored('customer_portal_telegram'), '@leang')
   })
 
+  await check('a page from before that fell back on the public answer: the hidden values it sends back empty stay stored; a named clear clears', async () => {
+    reset()
+    const map = '<iframe src="https://www.google.com/maps/embed?pb=1"></iframe>'
+    const hidden = { customer_portal_facebook: 'https://www.facebook.com/leang', customer_portal_facebook_label: 'Main shop', customer_portal_show_facebook: 'false', customer_portal_google_maps_embed: map, customer_portal_show_google_map: 'false', customer_portal_address_link: 'https://maps.example/x' }
+    for (const [key, value] of Object.entries(hidden)) seed(key, value)
+    const blanks = { customer_portal_facebook: '', customer_portal_facebook_label: 'Facebook', customer_portal_google_maps_embed: '', customer_portal_intro: 'Hello' }
+    const res = await save(blanks)
+    assert.equal(res.status, 200, JSON.stringify(res.body))
+    for (const [key, value] of Object.entries(hidden)) assert.equal(stored(key), value, key)
+    assert.deepEqual(writes, ['customer_portal_intro'])
+    assert.deepEqual(res.body.keys, ['customer_portal_intro'])
+    await save({ customer_portal_address_link: '' })
+    assert.equal(stored('customer_portal_address_link'), '', 'control: a value that is shown is cleared as before')
+    await save({ customer_portal_google_maps_embed: '', clearKeys: ['customer_portal_google_maps_embed'] })
+    assert.equal(stored('customer_portal_google_maps_embed'), '')
+  })
+
   await check('a bad value stored long ago does not stop another change', async () => {
     reset()
     seed('customer_portal_facebook', 'javascript:alert(1)')

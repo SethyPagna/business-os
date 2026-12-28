@@ -41,7 +41,7 @@ import { POS_ADDRESS_PRESETS_KEY } from '../lib/addressPresets'
 import { planGate } from '../lib/planGuard'
 import { normalizePortalUploadPath } from '../lib/safeLinkUrl'
 import { parseSocialAccounts, SOCIAL_ACCOUNTS_KEY } from '../lib/portalSocialAccounts'
-import { accountsChangedRefusal, isOldAccountKey, oldAccountFieldsRefusal, planSocialAccountsWrite } from '../lib/portalSocialAccountsStore'
+import { accountsChangedRefusal, isOldAccountKey, keepHiddenContactValues, oldAccountFieldsRefusal, planSocialAccountsWrite } from '../lib/portalSocialAccountsStore'
 import { AUTOMATIC_PORTAL_LANGUAGE, invalidPortalStockLevelKey, normalizePortalImageAlt, PORTAL_ANNOUNCEMENT_KEYS, portalLanguageSetting, privateTranslationKey, validatePortalAnnouncementWrite, withoutOtherLanguageTranslations } from '../lib/portalText'
 
 const app = new Hono<{ Bindings: Env; Variables: { user: SessionUser } }>()
@@ -1125,6 +1125,10 @@ app.post('/', async (c) => {
   }
   // The one read every check below shares (see loadStoredSettingRows).
   const stored = await loadStoredSettingRows(c.env, attemptedKeys)
+  await keepHiddenContactValues(body, (key) => stored.get(key)?.value, async (keys) => {
+    const switches = await loadStoredSettingRows(c.env, keys)
+    return (key) => switches.get(key)?.value
+  })
 
   // The website assistant's settings are not part of every plan. A form sends everything it loaded, so only a
   // CHANGED value is refused.
@@ -1175,7 +1179,7 @@ app.post('/', async (c) => {
     if (accountRows) Object.assign(body, accountRows)
     else body[SOCIAL_ACCOUNTS_KEY] = accountsBefore
   }
-  const changedOldAccountKeys = accountRows ? [] : attemptedKeys.filter((key) => isOldAccountKey(key) && stored.get(key)?.value !== sentAsText[key])
+  const changedOldAccountKeys = accountRows ? [] : attemptedKeys.filter((key) => isOldAccountKey(key) && stored.get(key)?.value !== sentAsText[key] && stored.get(key)?.value !== body[key])
   if (changedOldAccountKeys.length) {
     const listIsStored = parseSocialAccounts((await loadStoredSettingRows(c.env, [SOCIAL_ACCOUNTS_KEY])).get(SOCIAL_ACCOUNTS_KEY)?.value) !== null
     const refusal = oldAccountFieldsRefusal(Object.fromEntries(changedOldAccountKeys.map((key) => [key, body[key]])), listIsStored)

@@ -280,9 +280,30 @@ check('a shop that never saved a list receives exactly what it did before', () =
   assert.equal('socialAccounts' in config, false)
   assert.deepEqual(config.links, { website: '', facebook: 'https://www.facebook.com/share/1EuXg47WiG', instagram: '', telegram: '@leang' })
   assert.equal(config.showInstagram, false)
-  assert.equal(config.contactLinks.phone, '012 345 678')
+  assert.equal(publish({ ...settings, customer_portal_show_contact_phone: 'true' }).contactLinks.phone, '012 345 678')
   assert.equal(config.contactLinkLabels.messenger, 'Messenger')
   for (const broken of ['', '{not json', '[]', '{"items":5}', 'null']) assert.equal('socialAccounts' in publish({ ...settings, [SOCIAL_ACCOUNTS_KEY]: broken }), false, `an unreadable list falls back to the older fields: ${broken}`)
+})
+
+check('a contact value switched off in the editor never leaves the server, with a list and without one', () => {
+  const secret = {}
+  for (const field of accounts.OLD_ACCOUNT_FIELDS) {
+    secret[field.link] = field.app === 'phone' ? '0988776655' : `https://hidden.example/secret-${field.use}-${field.app}`
+    secret[field.label] = `secret name ${field.use} ${field.app}`
+  }
+  const map = 'https://www.google.com/maps/embed?pb=secret-map'
+  const settings = { ...secret, customer_portal_address_link: 'https://maps.example/secret-address', customer_portal_google_maps_embed: map }
+  const switches = [...accounts.OLD_ACCOUNT_FIELDS.map((field) => field.show), 'customer_portal_show_address', 'customer_portal_show_google_map']
+  const all = (value) => Object.fromEntries(switches.map((key) => [key, value]))
+  for (const off of ['false', '0', 'off', '']) assert.doesNotMatch(JSON.stringify(publish({ ...settings, ...all(off) })), /secret|0988776655/, `switched off as ${JSON.stringify(off)}`)
+  const shown = JSON.stringify(publish({ ...settings, ...all('true') }))
+  assert.equal(shown.match(/secret-(?:page|chat)-/g).length, 8, 'control: switched on they are all there')
+  for (const word of ['secret name chat phone', '0988776655', 'secret-address', 'secret-map']) assert.ok(shown.includes(word), word)
+  const listed = publish({ ...settings, ...all('false'), [SOCIAL_ACCOUNTS_KEY]: list([item('x', 'page', 'facebook', 'https://www.facebook.com/secretpage', { name: 'secret name', hidden: true })]) })
+  assert.doesNotMatch(JSON.stringify(listed), /secret|0988776655/)
+  // The shop's own phone is the seller's identity in the footer and the legal pages, whatever the chat switch says; as a chat it is left out.
+  const chatOff = publish({ business_phone: '012 345 678', customer_portal_show_contact_phone: 'false' })
+  assert.deepEqual([chatOff.contactLinks.phone, chatOff.businessPhone], ['', '012 345 678'])
 })
 
 check('a script link stored before the server checked is not sent to visitors', () => {

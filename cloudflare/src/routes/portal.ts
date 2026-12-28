@@ -14,7 +14,7 @@ import { getPlanLimits } from '../lib/planTier'
 import { BUSINESS_UTC_OFFSET_MINUTES, businessToday, dayBoundSql, explicitWindowBound } from '../lib/businessDateWindow'
 import { portalAbuseKey } from '../lib/portalAbuseKey'
 import { normalizePortalUploadPath, normalizeSafeLinkUrl } from '../lib/safeLinkUrl'
-import { publishedOldLink, publishSocialAccounts } from '../lib/portalSocialAccountsStore'
+import { publishedOldLink, publishSocialAccounts, withoutHiddenContactValues } from '../lib/portalSocialAccountsStore'
 import { AUTOMATIC_PORTAL_LANGUAGE, capPortalText, isPrivateStorefrontFieldName, normalizePortalImageAlt, plainText, portalAnnouncementConfig, portalLanguageCode, PORTAL_TRANSLATED_COLLECTION_NAMES, type PortalTranslatedCollectionName } from '../lib/portalText'
 import { buildUniqueStoredName } from '../lib/fileAssets'
 import { sanitizeMediaList } from '../lib/media'
@@ -452,7 +452,8 @@ function portalPublicUrl(settings: SettingsMap, env: Env): string {
  */
 function portalAccountFields(settings: SettingsMap) {
   const list = publishSocialAccounts(settings)
-  const own: SettingsMap = list ? { ...settings, ...list.oldFields } : settings
+  const own: SettingsMap = list ? { ...settings, ...list.oldFields } : withoutHiddenContactValues(settings)
+  const showContactPhone = normalizeBoolean(own.customer_portal_show_contact_phone, false)
   return {
     ...(list ? { socialAccounts: list.accounts } : {}),
     links: {
@@ -475,7 +476,7 @@ function portalAccountFields(settings: SettingsMap) {
       messenger: publishedOldLink(own.customer_portal_contact_messenger),
       telegram: publishedOldLink(own.customer_portal_contact_telegram),
       whatsapp: publishedOldLink(own.customer_portal_contact_whatsapp),
-      phone: publishedOldLink(own.customer_portal_contact_phone) || own.business_phone || '',
+      phone: publishedOldLink(own.customer_portal_contact_phone) || (showContactPhone && own.business_phone) || '',
       instagram: publishedOldLink(own.customer_portal_contact_instagram),
     },
     contactLinkLabels: {
@@ -488,7 +489,7 @@ function portalAccountFields(settings: SettingsMap) {
     showContactMessenger: normalizeBoolean(own.customer_portal_show_contact_messenger, true),
     showContactTelegram: normalizeBoolean(own.customer_portal_show_contact_telegram, true),
     showContactWhatsapp: normalizeBoolean(own.customer_portal_show_contact_whatsapp, false),
-    showContactPhone: normalizeBoolean(own.customer_portal_show_contact_phone, false),
+    showContactPhone,
     showContactInstagram: normalizeBoolean(own.customer_portal_show_contact_instagram, true),
   }
 }
@@ -501,6 +502,7 @@ export function buildPortalConfig(settings: SettingsMap, env: Env) {
   const pointsPerUsd = toNumber(settings.customer_portal_points_per_usd, 1)
   const derivedPointsPerKhr = pointsPerUsd > 0 && exchangeRate > 0 ? pointsPerUsd / exchangeRate : 0
   const languageSetting = portalLanguageCode(settings.customer_portal_language) || AUTOMATIC_PORTAL_LANGUAGE
+  const shown = withoutHiddenContactValues(settings)
 
   return {
     // Empty when the shop has not typed its name: each reader shows its own neutral wording.
@@ -508,7 +510,7 @@ export function buildPortalConfig(settings: SettingsMap, env: Env) {
     businessPhone: settings.business_phone || '',
     businessEmail: settings.business_email || '',
     businessAddress: settings.business_address || '',
-    addressLink: normalizePortalAddressLink(settings.customer_portal_address_link),
+    addressLink: normalizePortalAddressLink(shown.customer_portal_address_link),
     // N45: the registered identity an online seller has to display (Cambodia's
     // 2019 e-commerce law) and that the privacy/terms/cookie templates fill in.
     // Separate from businessName, which is the display/brand name. WHICH of
@@ -640,7 +642,7 @@ export function buildPortalConfig(settings: SettingsMap, env: Env) {
     }),
     gridColumnsMobile: Math.min(3, Math.max(1, Math.round(toNumber(settings.customer_portal_grid_columns_mobile, 1)))),
     gridColumnsDesktop: Math.min(8, Math.max(2, Math.round(toNumber(settings.customer_portal_grid_columns_desktop, 4)))),
-    googleMapsEmbed: normalizeGoogleMapsEmbed(settings.customer_portal_google_maps_embed),
+    googleMapsEmbed: normalizeGoogleMapsEmbed(shown.customer_portal_google_maps_embed),
     showGoogleMap: normalizeBoolean(settings.customer_portal_show_google_map, true),
     // The owner's master switch for the whole membership-points programme
     // (user, Sep 4 2026: "make the membership points on off in settings").

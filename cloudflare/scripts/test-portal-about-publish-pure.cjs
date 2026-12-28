@@ -543,9 +543,11 @@ async function main() {
   ]
   function publishedFrom(key, fields) {
     if (!fields.length) return false
-    const base = publish({})
+    // Off unless the shop turns them on, and what is off is not published.
+    const switchedOn = { customer_portal_show_contact_whatsapp: 'true', customer_portal_show_contact_phone: 'true' }
+    const base = publish(switchedOn)
     return PROBES.some((value) => {
-      const next = publish({ [key]: value })
+      const next = publish({ ...switchedOn, [key]: value })
       return fields.some((field) => JSON.stringify(next[field]) !== JSON.stringify(base[field]))
     })
   }

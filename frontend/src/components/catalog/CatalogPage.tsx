@@ -2795,7 +2795,8 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
         Object.entries({ ...fullSavePayload, ...privateAiChanges.updates }).filter(([key]) => canWriteSettingKey(key, hasPermission))
           .filter(([key]) => isEditedSetting(key, editedKeysRef.current)),
       ), assistantAllowed)
-      const clearKeys = privateAiChanges.clearKeys.filter((key) => Object.prototype.hasOwnProperty.call(savePayload, key))
+      // A blank the person typed is named as one: the Worker keeps a stored value it hides from the website when a page only shows it as empty.
+      const clearKeys = [...privateAiChanges.clearKeys, 'customer_portal_address_link', 'customer_portal_google_maps_embed'].filter((key) => savePayload[key] === '')
       const result = await saveSettings(savePayload, { baselineSettings, clearKeys }) as LegacyCatalogRecord
       if (result?.code === SOCIAL_ACCOUNTS_CHANGED) return joinAccountsChangedElsewhere(result.currentSettings?.[SOCIAL_ACCOUNTS_KEY])
       if (result?.conflict) {

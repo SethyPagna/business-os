@@ -281,7 +281,8 @@ await runTest('the editor saves only after the read settles, sends only changed 
   const payload = between(save, 'const fullSavePayload', 'const privateAiChanges = privateAiSaveChanges(privateAi)')
   assert.doesNotMatch(payload, /customer_portal_ai_(?:prompt|provider_id)\s*:/, 'the whole-website payload leaves them out')
   assert.match(save, /Object\.entries\(\{ \.\.\.fullSavePayload, \.\.\.privateAiChanges\.updates \}\)\.filter\(\(\[key\]\) => canWriteSettingKey\(key, hasPermission\)\)/)
-  assert.match(save, /const clearKeys = privateAiChanges\.clearKeys\.filter\(\(key\) => Object\.prototype\.hasOwnProperty\.call\(savePayload, key\)\)/)
+  assert.match(save, /const clearKeys = \[\.\.\.privateAiChanges\.clearKeys, 'customer_portal_address_link', 'customer_portal_google_maps_embed'\]\.filter\(\(key\) => savePayload\[key\] === ''\)/,
+    'a clear is named only when it is sent')
   const call = save.indexOf('const result = await saveSettings(savePayload, { baselineSettings, clearKeys })')
   assert.ok(call > 0, 'the clear list rides with the save')
   const settle = save.indexOf('setPrivateAi((current) => settlePrivateAiSave(current, savePayload))')

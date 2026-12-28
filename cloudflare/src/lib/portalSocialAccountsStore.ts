@@ -113,7 +113,43 @@ export function publishSocialAccounts(settings: Record<string, string>): { accou
   return { accounts: shown.map(({ id, use, app, name, link }) => ({ id, use, app, name, link })), oldFields: oldFieldsOf(shown) }
 }
 
-const RUNS_CODE = /^(?:javascript|data|vbscript|file|blob|filesystem|about):/i
+/** Every contact value the editor can switch off, beside its switch. The accounts list has its own (`hidden`). */
+const SWITCHED_CONTACT_VALUES: ReadonlyArray<{ link: string; label?: string; show: string; shownByDefault: boolean }> = [
+  ...OLD_ACCOUNT_FIELDS,
+  { link: 'customer_portal_address_link', show: 'customer_portal_show_address', shownByDefault: true },
+  { link: 'customer_portal_google_maps_embed', show: 'customer_portal_show_google_map', shownByDefault: true },
+]
+// As the public config reads its switches (routes/portal.ts normalizeBoolean): a stored blank is off.
+const isOn = (stored: string | undefined, shownByDefault: boolean): boolean => (stored == null ? shownByDefault : ['1', 'true', 'yes', 'on'].includes(stored.trim().toLowerCase()))
+
+/** The settings the public answer is built from: a contact value that is switched off never leaves the server, nor does its name. */
+export function withoutHiddenContactValues(settings: Record<string, string>): Record<string, string> {
+  const shown = { ...settings }
+  for (const { link, label, show, shownByDefault } of SWITCHED_CONTACT_VALUES) {
+    if (isOn(settings[show], shownByDefault)) continue
+    delete shown[link]
+    if (label) delete shown[label]
+  }
+  return shown
+}
+
+/**
+ * The other side of it: a page from before that which could not read the staff settings shows a hidden value as empty and sends it back so. Such
+ * a blank is no clear unless the save names it as one (`clearKeys`): the stored value and its name are put back into `body`.
+ */
+export async function keepHiddenContactValues(body: Record<string, unknown>, stored: (key: string) => string | undefined, readSwitches: (keys: string[]) => Promise<(key: string) => string | undefined>): Promise<void> {
+  const cleared = new Set(Array.isArray(body.clearKeys) ? body.clearKeys : [])
+  const blanked = SWITCHED_CONTACT_VALUES.filter(({ link }) => link in body && !String(body[link] ?? '').trim() && !cleared.has(link) && stored(link))
+  if (!blanked.length) return
+  const switches = await readSwitches(blanked.map(({ show }) => show))
+  for (const { link, label, show, shownByDefault } of blanked) {
+    if (isOn(switches(show), shownByDefault)) continue
+    body[link] = stored(link)
+    if (label && label in body) body[label] = stored(label) ?? ''
+  }
+}
+
+const RUNS_CODE =/^(?:javascript|data|vbscript|file|blob|filesystem|about):/i
 
 /** An older field may have been stored before its link was checked: a script link is never published. */
 export function publishedOldLink(value: string | undefined): string {
