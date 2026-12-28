@@ -79,20 +79,28 @@ runImportCases({
     await s.imports.run(file([['Rose Mist,8850000901', '30/11/2027'], ['Rose Oil,8850000904', '']]))
     assert.deepEqual(w.rows("SELECT b.expiry_date AS day FROM product_batches b JOIN products p ON p.id=b.variant_product_id WHERE p.barcode IN ('8850000901','8850000904') ORDER BY p.name").map((row) => row.day), ['2027-11-30', null])
   },
-  async 'products: a second delivery of the day at the same cost joins the first, and its expiry counts, by file as by hand'(s, w) {
-    const lots = (id) => w.rows('SELECT expiry_date AS day, received_quantity AS units FROM product_batches WHERE variant_product_id=? AND id>? ORDER BY id', id, newest)
+  async 'products: goods of the same day and cost lie under one received date, and its earlier expiry stays'(s, w) {
+    const file = (rows) => ({ type: 'products', policy: { import_mode: 'merge' }, csv: `name,barcode,stock_quantity,expiry_date,cost_price_usd,supplier,branch\n${rows.map(([product, units, cell]) => `${product},${units},${cell},3.5,Supplier One,Shop`).join('\n')}\n` })
     const newest = w.row('SELECT MAX(id) AS id FROM product_batches').id
-    const ends = []
-    for (const [units, cell] of [[5, '30/11/2027'], [6, ''], [7, '31/12/2027']]) {
-      const done = await s.imports.run({ type: 'products', policy: { import_mode: 'merge' }, csv: `name,barcode,stock_quantity,expiry_date,cost_price_usd,supplier,branch\nNight Cream,8850000105,${units},${cell},3.5,Supplier One,Shop\n` })
-      assert.deepEqual(refused(done.rows), [])
-      const hand = await s.call('POST', '/api/batches', { product_id: 104, branch_id: 1, quantity: units, unit_cost_usd: 3.5, supplier_name: 'Supplier One', ...(cell ? { expiry_date: cell } : {}), client_request_id: `by-hand-expiry-${ends.length}` }, { as: 'admin' })
-      assert.ok(hand.status < 300, JSON.stringify(hand.json))
-      assert.deepEqual(lots(105), lots(104), cell)
-      ends.push(...lots(105).map((lot) => [lot.day, lot.units]))
+    const lots = (barcode) => w.rows('SELECT b.expiry_date AS day, b.received_quantity AS units FROM product_batches b JOIN products p ON p.id=b.variant_product_id WHERE p.barcode=? AND b.id>? ORDER BY b.id', barcode, newest).map((lot) => [lot.day, lot.units])
+    for (const product of ['Night Cream,8850000105', 'Rose Mist,8850000901']) {
+      for (const [first, second, day] of [
+        ['31/05/2027', '31/08/2027', '2027-05-31'], ['31/08/2027', '31/05/2027', '2027-05-31'],
+        ['', '31/08/2027', '2027-08-31'], ['31/08/2027', '', '2027-08-31'], ['31/08/2027', '31/02/2027', '2027-08-31'],
+      ]) {
+        for (const road of ['two files', 'two rows of one file']) {
+          const label = `${product}, ${road}: "${first}", then "${second}"`
+          const rows = [[product, 5, first], [product, 7, second]]
+          const unreadable = second === '31/02/2027'
+          w.exec('SAVEPOINT one')
+          const done = []
+          for (const part of road === 'two files' ? rows.map((row) => [row]) : [rows]) done.push(...refused((await s.imports.run(file(part))).rows).map((row) => row[1]))
+          assert.deepEqual([done, lots(product.split(',')[1])], [unreadable ? ['import_date_unreadable'] : [], [[day, unreadable ? 5 : 12]]], label)
+          s.assertLedgers(label)
+          w.exec('ROLLBACK TO one'); w.exec('RELEASE one')
+        }
+      }
     }
-    assert.deepEqual(ends, [['2027-11-30', 5], ['2027-11-30', 11], ['2027-12-31', 18]])
-    s.assertLedgers('two deliveries, one date')
   },
   async 'a time behind the date: refused when no clock shows it, read otherwise, in every file that takes one'(s, w) {
     const impossible = ['2026-11-05 25:00', '2026-11-05 12:75']
