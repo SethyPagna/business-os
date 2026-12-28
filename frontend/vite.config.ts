@@ -1076,6 +1076,8 @@ function manualChunks(id: string): string | undefined {
     // Kind and Note, asked by the stock window and by the short confirms of several staff pages: out of app-shared for the same reason.
     if (normalized.endsWith('/src/components/inventory/StockKindNote.tsx') || normalized.endsWith('/src/components/inventory/useStockKindNoteDialog.tsx')
       || normalized.endsWith('/src/utils/stockKindNote.ts')) return 'stock-kind-note'
+    // Manage reasons, loaded on open: it uses stock-kind-note, which uses app-shared, so in the catch-all below it would close a cycle.
+    if (normalized.endsWith('/src/components/shared/StockReasonsManagerModal.tsx')) return 'stock-reasons-manager'
     if (
       normalized.includes('/src/components/products/surfaces/ProductDetailModal.tsx')
       || normalized.includes('/src/components/inventory/ProductDetailModal.tsx')
