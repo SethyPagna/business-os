@@ -204,6 +204,20 @@ export function jobOfStep(stepId: string): SystemJob {
   return 'cleanup'
 }
 
+/**
+ * The daily allowance of cache writes past 70% and past 90%: one message each a day. Looked at by the visit of every 15 minutes
+ * and not where a write is counted: a request may ask the database 50 times on the free plan, and saving stock can need all 50.
+ */
+export async function alarmForDailyLimit(env: Env): Promise<void> {
+  const { readQuota, windowKeyFor } = await import('./quotaGuard')
+  const day = windowKeyFor('day')
+  const status = await readQuota(env, 'kv_write')
+  if (status.zone === 'ok') return
+  await raiseSystemAlarm(env, {
+    kind: 'limit', what: 'cache', zone: status.zone === 'warn' ? 'warn' : 'critical', percent: (status.used / status.limit) * 100, day,
+  })
+}
+
 export type CronVisit = { lane: string; tick?: { stepId: string | null; ok: boolean; skipped?: string; killedBefore?: boolean } }
 
 /** After a cron visit: a step that failed, or whose previous visit was killed before it finished. */
