@@ -11,7 +11,7 @@ import { E2E_ACCOUNTS, gotoAdminPage, signIn } from './support/session'
  * Stock records, newest first.
  *
  * WHAT THIS PROVES, in the built app at 360x800 and 1280x800, in English and Khmer:
- *  - Stock records holds the product's edit and its own created date, newest first;
+ *  - Stock records holds the product's edit and its own created date, newest first, under the "tap a record" hint;
  *  - pressing a record shows before and after in place, changed fields only;
  *  - the icon on the open row opens a second float with the whole record, and that float holds no input, no select, no
  *    textarea and no button but the header close;
@@ -86,8 +86,7 @@ async function openProductRecords(page: Page, language: 'en' | 'km'): Promise<vo
 async function expectNoSidewaysOverflow(page: Page): Promise<void> {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
   expect(overflow, 'the page must not scroll sideways').toBeLessThanOrEqual(1)
-  // The Stock records window is a panel without a dialog role, so panels are measured too.
-  for (const dialog of [...await page.getByRole('dialog').all(), ...await page.locator('.modal-panel-safe').all()]) {
+  for (const dialog of await page.getByRole('dialog').all()) {
     const box = await dialog.boundingBox()
     const size = page.viewportSize()!
     expect(box!.x).toBeGreaterThanOrEqual(-1)
@@ -108,9 +107,11 @@ for (const size of [{ width: 360, height: 800, name: '360' }, { width: 1280, hei
         const health = collectPageHealth(page)
         await openProductRecords(page, language)
 
-        const records = page.locator('.modal-panel-safe').filter({ has: page.locator('[data-stock-record]') }).last()
+        const records = page.getByRole('dialog').last()
         const rows = records.locator('[data-stock-record]')
         await expect(rows.first()).toBeVisible()
+        await expect(records.locator('[data-records-hint]')).toBeVisible()
+        await expect(records.locator('[data-records-hint]')).toHaveText(language === 'en' ? /Tap a record to view details\./ : /ចុចលើកំណត់ត្រា/)
         await shot(page, `records-list-${language}-${size.name}`)
 
         // Two lines, newest first: the edit, then the product's own created date (the audit trail has no create row here).
