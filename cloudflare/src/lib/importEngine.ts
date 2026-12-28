@@ -8536,9 +8536,14 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
       for (const r of actionable) {
         const d = r.data as Record<string, unknown>
         const group: Array<{ sql: string; params: Record<string, unknown> }> = []
+        // Only a number this row brings in can collide: one the contact had already, and shares with another saved contact, is not
+        // the file's doing and must not stop it. The stale guard below holds the saved numbers to what was read.
+        const mode = table === 'delivery_contacts' ? 'area' : 'address'
+        const was = (key: string) => (r.changes?.[key] ? r.changes[key].from : d[key])
+        const held = new Set(r.action === 'update' ? collectAllContactPhones({ phone: was('phone'), address: was('address') }, mode) : [])
         const duplicateGuard = contactDuplicateWriteGuardStatement(table, {
           id: r.action === 'update' ? r.existingId : null,
-          phones: collectContactPhones(d, table === 'delivery_contacts' ? 'area' : 'address'),
+          phones: collectContactPhones(d, mode).filter((phone) => !held.has(phone)),
         })
         if (duplicateGuard) group.push(duplicateGuard)
         if (r.action === 'update' && r.existingId) {

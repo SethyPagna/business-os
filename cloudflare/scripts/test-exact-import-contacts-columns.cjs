@@ -107,6 +107,26 @@ for (const type of Object.keys(SAVED)) {
     for (const column of ['email', 'company', 'contact_person']) assert.equal(after.fields[column], before.fields[column], column)
   }
 }
+for (const type of Object.keys(SAVED)) {
+  // Two people of one office, both saved with its number long ago: `save` gives every contact the same extra options.
+  cases[`${type}: a number two saved contacts share already does not stop the file; one the file brings in and another contact has does`] = async (s, w) => {
+    save(w, type)
+    save(w, type, FIRST + 1, { name: 'Vanna Extra', phone: '012 700 011' })
+    const [first, second] = [seen(w, type), seen(w, type, FIRST + 1)]
+    for (const [road, policy] of [['Overwrite', ROADS.Overwrite()], ['Merge', { conflictMode: 'merge', fieldRules: { gender: 'use_imported' } }]]) {
+      w.exec(`UPDATE ${type} SET gender='female'`)
+      const id = await run(s, file(type, [{ name: 'Mina Kept', phone: '012 700 001', gender: 'male' }, { name: 'Vanna Extra', phone: '012 700 011', gender: 'male' }], policy))
+      assert.equal(s.imports.jobRow(id).status, 'completed', `${road}: ${s.imports.jobRow(id).last_error}`)
+      assert.deepEqual([seen(w, type), seen(w, type, FIRST + 1)], [first, second].map((contact) => ({ ...contact, fields: { ...contact.fields, gender: 'male' } })), road)
+    }
+    // Between the step and the yes somebody saves a new contact with the number that this file brings in.
+    const id = await s.imports.prepare(file(type, [{ name: 'Mina Kept', phone: '012 700 099' }], ROADS.Overwrite()))
+    const before = seen(w, type)
+    save(w, type, FIRST + 2, { name: 'Third Person', phone: '012 700 099' })
+    await s.imports.approve(id).catch(() => {})
+    assert.deepEqual(seen(w, type), before, 'a number of somebody else is not taken over')
+  }
+}
 cases['a customer whose address is one plain line keeps it, and the columns of extra options replace only the extra ones'] = async (s, w) => {
   save(w, 'customers')
   w.exec(`UPDATE customers SET address='Old street 1' WHERE id=${FIRST}`)
