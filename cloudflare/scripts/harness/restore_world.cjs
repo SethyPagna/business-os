@@ -18,7 +18,9 @@ const PASSWORD = 'pw'
 const ADMIN_ID = 9001
 
 const STUBS = {
-  auth: `export const requireAuth = async (c, next) => { c.set('user', c.env.USER); return next() }`,
+  auth: `export const requireAuth = async (c, next) => { c.set('user', c.env.USER); return next() }
+    export const getSessionUser = async (c) => c.env.USER
+    export const closeLiveConnections = async () => {}`,
   currentPasswordGuard: `export const CURRENT_PASSWORD_RATE_LIMITED_ERROR = 'limited'
     export const verifyCurrentPassword = async (_c, _who, typed) => ({ ok: typed === '${PASSWORD}', rateLimited: false })`,
 }

@@ -132,7 +132,7 @@ await runTest('a backup restore asks for the built-in admin and the password aft
   assert.ok(restoreBranch.indexOf('body.dryRun === true') < restoreBranch.indexOf("denyUnlessDefaultAdmin(c, 'restore')"), 'a dry-run validation stays under the plain backup gate')
   assert.ok(restoreBranch.indexOf("denyUnlessDefaultAdmin(c, 'restore')") < restoreBranch.indexOf('denyUnlessCurrentPassword(c, body, 403)'))
   assert.match(backupPanel, /await restoreFrom\(folderImportPath, restorePassword\)/)
-  assert.match(backupPanel, /queueBackupFolderRestore\?\.\(sourceDir, \{ currentPassword \}\)/)
+  assert.match(backupPanel, /queueBackupFolderRestore\?\.\(sourceDir, \{ currentPassword, \.\.\.\(withoutBackup \? \{ withoutBackup \} : \{\}\) \}\)/)
 })
 
 await runTest('reset-data and reset-section share one phrase-and-acknowledgement check, phrase first', () => {
