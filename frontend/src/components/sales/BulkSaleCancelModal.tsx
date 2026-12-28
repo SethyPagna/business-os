@@ -5,7 +5,7 @@ import Loader2 from 'lucide-react/dist/esm/icons/loader-2.js'
 import InfoHint from '../shared/InfoHint.tsx'
 import Sentences from '../shared/Sentences.tsx'
 import Modal from '../shared/Modal.tsx'
-import CancelSaleFields, { EMPTY_CANCEL_FIELDS, cancelFieldsComplete, cancelFieldsDirty, type CancelFieldsValue } from './CancelSaleFields.tsx'
+import CancelSaleFields, { EMPTY_CANCEL_FIELDS, cancelFieldsComplete, cancelFieldsDirty, cancelFieldsPressable, type CancelFieldsValue } from './CancelSaleFields.tsx'
 
 export type BulkSaleCancelDraft = { id: number; receipt: string } & CancelFieldsValue
 type Translate = (key: string, english: string, khmer?: string) => string
@@ -13,7 +13,13 @@ type Translate = (key: string, english: string, khmer?: string) => string
 export default function BulkSaleCancelModal({ sales, saving = false, translate, onClose, onConfirm }: { sales: Array<{ id: number; receipt: string; stockSkipped?: boolean }>; saving?: boolean; translate: Translate; onClose: () => void; onConfirm: (drafts: BulkSaleCancelDraft[]) => void }) {
   const [drafts, setDrafts] = useState<BulkSaleCancelDraft[]>(() => sales.map((sale) => ({ ...sale, ...EMPTY_CANCEL_FIELDS })))
   const [openId, setOpenId] = useState<number | null>(sales[0]?.id || null)
-  const valid = useMemo(() => drafts.every(cancelFieldsComplete), [drafts])
+  const [tried, setTried] = useState(false)
+  const pressable = useMemo(() => drafts.every(cancelFieldsPressable), [drafts])
+  const confirm = () => {
+    const short = drafts.find((draft) => !cancelFieldsComplete(draft))
+    if (short) { setTried(true); setOpenId(short.id); return }
+    onConfirm(drafts)
+  }
   const dirty = drafts.some(cancelFieldsDirty)
   const update = (id: number, patch: Partial<CancelFieldsValue>) => setDrafts((current) => current.map((draft) => draft.id === id ? { ...draft, ...patch } : draft))
   const tr = (key: string, fallback: string) => translate(key, fallback)
@@ -49,7 +55,7 @@ export default function BulkSaleCancelModal({ sales, saving = false, translate, 
                 {sales[index]?.stockSkipped ? <p className="px-3 pb-2 text-xs leading-relaxed text-gray-500 dark:text-gray-400"><Sentences text={translate('sale_cancel_no_stock', 'This sale does not move stock. If goods came back, use Return instead of Cancel.', 'ការលក់នេះមិនផ្លាស់ប្ដូរស្តុកទេ។ បើទំនិញត្រឡប់មកវិញហើយ សូមប្រើ «ការប្រគល់មកវិញ» ជំនួស «បោះបង់»។')} /></p> : null}
                 {open ? (
                   <div className="border-t p-3 dark:border-gray-700">
-                    <CancelSaleFields value={draft} onChange={(patch) => update(draft.id, patch)} disabled={saving} withFee tr={tr} />
+                    <CancelSaleFields value={draft} onChange={(patch) => update(draft.id, patch)} disabled={saving} withFee tried={tried} tr={tr} />
                   </div>
                 ) : null}
               </section>
@@ -57,7 +63,7 @@ export default function BulkSaleCancelModal({ sales, saving = false, translate, 
           })}
         </div>
         <div className="flex justify-end border-t border-gray-200 pt-3 dark:border-gray-700">
-          <button type="button" className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg bg-red-600 px-4 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50" disabled={!valid || saving} onClick={() => onConfirm(drafts)}>
+          <button type="button" className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg bg-red-600 px-4 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50" disabled={!pressable || saving} onClick={confirm}>
             {saving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Ban className="h-4 w-4" aria-hidden="true" />}
             {translate('confirm', 'Confirm', 'បញ្ជាក់')}
           </button>

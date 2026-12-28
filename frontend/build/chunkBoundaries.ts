@@ -53,6 +53,11 @@ const neutralChunks: ReadonlyArray<readonly [string, string]> = [
   ['/src/components/shared/StatsRangeRow.tsx', 'staff-rows'],
   ['/src/components/shared/StatsStrip.tsx', 'staff-rows'],
   ['/src/components/shared/ExportRangeDialog.tsx', 'staff-rows'],
+  // The export window draws the date rows too. It loads when somebody exports; only the text of a range is read by the pages themselves.
+  ['/src/components/shared/ExportStepsDialog.tsx', 'export-steps'],
+  ['/src/utils/exportSteps.ts', 'staff-rows'],
+  // The storefront reads the shop's day too. Unpinned it could follow exportSteps.ts, and the public site would load the staff chunk.
+  ['/src/utils/dateHelpers.ts', 'catalog-account-core'],
   ['/src/components/shared/HubSectionNav.tsx', 'staff-rows'],
   ['/src/components/shared/SectionSwitcher.tsx', 'staff-rows'],
   ['/src/components/receipt/ActionListMenu.tsx', 'staff-rows'],
@@ -73,6 +78,9 @@ const neutralChunks: ReadonlyArray<readonly [string, string]> = [
   // Read by the till's shift gate and by every page with a date range.
   ['/src/components/pos/businessDayWatch.ts', 'admin-shared-utils'],
   ['/src/utils/filePicker.ts', 'admin-shared-utils'],
+  // The choices of a filter that allows several. Unpinned, Rollup filed them (and the icons lock, square and check-square) in the file picker's
+  // window, and some 45 screens then loaded that window with the page.
+  ['/src/utils/filterPicks.ts', 'admin-shared-utils'],
   // The product card and the promo strip read the one name rule at render, so it travels with the storefront utilities the Products page already loads;
   // in 'admin-shared-utils' it cost that page one more chunk (performanceBudgets).
   ['/src/components/catalog/productDetailSections.ts', 'catalog-public-utils'],
@@ -114,8 +122,8 @@ const neutralChunks: ReadonlyArray<readonly [string, string]> = [
 // These icons have consumers on both sides of a route boundary. Pinning them
 // to Login, the storefront or the import tracker creates reverse route imports.
 const crossRouteIcons = new Set([
-  'arrow-left', 'copy', 'download', 'grip-vertical', 'heart',
-  'loader-2', 'minus', 'shield-check', 'user',
+  'arrow-left', 'arrow-right-left', 'check-square', 'copy', 'download', 'grip-vertical', 'heart',
+  'loader-2', 'lock', 'minus', 'play', 'repeat', 'shield-check', 'square', 'user',
 ])
 
 export function neutralPrimitiveChunk(id: string): string | undefined {

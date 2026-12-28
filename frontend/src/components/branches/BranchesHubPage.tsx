@@ -1,7 +1,7 @@
 import { getHubDestinations, getHubPageFromLocation, hubAnchor, useHubSection } from '../shared/hubNavigation.ts'
-import { Suspense, lazy, useEffect } from 'react'
+import { APP_NAVIGATION_EVENT } from '../../app/pathRouting.ts'
+import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import Store from 'lucide-react/dist/esm/icons/store.js'
-import ArrowRightLeft from 'lucide-react/dist/esm/icons/arrow-right-left.js'
 import Radio from 'lucide-react/dist/esm/icons/radio.js'
 import { useApp as useAppHook } from '../../AppContext.tsx'
 import { useIsPageActive } from '../shared/pageActivity'
@@ -20,7 +20,7 @@ type BranchesHubAppContext = {
 }
 const useApp = useAppHook as unknown as () => BranchesHubAppContext
 
-type BranchesHubSection = 'overview' | 'transfers' | 'rfid'
+type BranchesHubSection = 'overview' | 'rfid'
 type DashboardFocusSection = 'products' | 'movements' | 'rfid' | ''
 
 const DASHBOARD_INVENTORY_FOCUS_KEY = 'bos:dashboard:inventory-focus'
@@ -46,6 +46,26 @@ function clearDashboardInventoryFocus(): void {
   }
 }
 
+// Transfer records are a view of the overview with an address of their own, the one they had as a section. The address
+// says which view is open, so a reload and Back keep it; the old stored section name opens them when none is named.
+const RECORDS_ANCHOR = 'hub:branches:transfers'
+const OVERVIEW_ANCHOR = 'hub:branches:overview'
+const STORED_SECTION_KEY = 'bos:hub:branches:active'
+
+function opensRecords(): boolean {
+  if (typeof window === 'undefined') return false
+  const hash = window.location.hash
+  if (hash.startsWith('#hub:branches:')) return hash === `#${RECORDS_ANCHOR}`
+  try { return window.localStorage.getItem(STORED_SECTION_KEY) === 'transfers' } catch { return false }
+}
+
+/** Writes the records address over an address of Branches that names no view. */
+function keepRecordsAddress(): void {
+  const { pathname, search, hash } = window.location
+  if (getHubPageFromLocation(pathname, hash) !== 'branches' || (hash && !hash.startsWith('#hub:'))) return
+  if (hash !== `#${RECORDS_ANCHOR}`) window.history.replaceState(window.history.state, '', `${pathname}${search}#${RECORDS_ANCHOR}`)
+}
+
 function initialSection(canBranchList: boolean, canInventory: boolean): BranchesHubSection {
   if (typeof window !== 'undefined') {
     const focus = peekDashboardFocusSection()
@@ -66,6 +86,22 @@ export default function BranchesHubPage() {
   useEffect(() => {
     if (canInventory && isActive && legacyProductsEntry) navigateTo('inventory', hubAnchor('inventory', 'products'))
   }, [canInventory, isActive, legacyProductsEntry, navigateTo])
+  const [records, setRecords] = useState(opensRecords)
+  const recordsRef = useRef(records)
+  recordsRef.current = records
+  // Both effects stand before useHubSection, so they run before it names the section in the address.
+  useEffect(() => {
+    if (recordsRef.current) keepRecordsAddress()
+    const onNavigate = (event: Event) => {
+      const detail = (event as CustomEvent<{ page?: string; anchor?: string | null }>).detail
+      if (detail?.page !== 'branches') return
+      // No anchor is the Branches entry of the menu: the view stays, as a tab did.
+      if (detail.anchor) setRecords(detail.anchor === RECORDS_ANCHOR)
+      else if (recordsRef.current) keepRecordsAddress()
+    }
+    window.addEventListener(APP_NAVIGATION_EVENT, onNavigate)
+    return () => window.removeEventListener(APP_NAVIGATION_EVENT, onNavigate)
+  }, [])
   const [section, setSection] = useHubSection<BranchesHubSection>('branches', () => initialSection(canBranchList, canInventory), getHubDestinations('branches', { getPermissionTier, hasPermission, can }).map((item) => item.id), navigateTo)
   const [sharedDateRange, setSharedDateRange] = useTodayRange()
 
@@ -97,7 +133,6 @@ export default function BranchesHubPage() {
 
   const tabs: HubSectionDef[] = [
     { id: 'overview', label: trh('overview', 'Overview'), icon: Store, hidden: !canBranchList, description: trh('hub_desc_branches_overview', 'Stock summary and every branch') },
-    { id: 'transfers', label: trh('transfer', 'Transfer'), icon: ArrowRightLeft, hidden: !canBranchList, description: trh('hub_desc_branches_transfers', 'Move stock between branches') },
     { id: 'rfid', label: 'RFID', icon: Radio, hidden: !canInventory, description: trh('hub_desc_branches_rfid', 'RFID tag scans') },
   ]
   const visibleTabs = tabs.filter((tab) => !tab.hidden)
@@ -109,7 +144,7 @@ export default function BranchesHubPage() {
         sections={tabs}
         active={active}
         onChange={(id) => setSection(id as BranchesHubSection)}
-        storageKey="bos:hub:branches:active"
+        storageKey={STORED_SECTION_KEY}
         pageId="branches"
       >
       <Suspense fallback={<p className="p-4 text-sm text-gray-500">{trh('loading', 'Loading')}...</p>}>
@@ -118,24 +153,14 @@ export default function BranchesHubPage() {
             {canBranchList ? (
               <BranchesSection
                 embedded
-                view="branches"
+                view={records ? 'transfers' : 'branches'}
+                onViewChange={(next) => navigateTo('branches', next === 'transfers' ? RECORDS_ANCHOR : OVERVIEW_ANCHOR)}
                 showSectionNavigation={false}
                 dateRange={sharedDateRange}
                 onDateRangeChange={setSharedDateRange}
                 showDateRange
               />
             ) : null}
-          </div>
-        ) : active === 'transfers' && canBranchList ? (
-          <div className="page-scroll flex min-h-0 flex-1 flex-col">
-            <BranchesSection
-              embedded
-              view="transfers"
-              showSectionNavigation={false}
-              dateRange={sharedDateRange}
-              onDateRangeChange={setSharedDateRange}
-              showDateRange
-            />
           </div>
         ) : active === 'rfid' && canInventory ? (
           <div className="flex min-h-0 flex-1 flex-col">

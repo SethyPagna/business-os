@@ -38,6 +38,8 @@ export function validateRecordExportRow(kind: RecordExportKind, raw: unknown): R
     if (Math.abs(output[key] as number) > MAX_MONEY_ABS) invalid()
   }
   if (kind === 'returns') output.sale_cancelled = Number(input.sale_cancelled) === 1
+  const saleKey = kind === 'returns' ? 'sale_id' : 'linked_sale_id'
+  output[saleKey] = Number(input[saleKey]) || null
   return output as unknown as RecordExportRow & { cursor_at: string }
 }
 export function validateRecordExportTotals(kind: RecordExportKind, raw: unknown): RecordExportTotals {

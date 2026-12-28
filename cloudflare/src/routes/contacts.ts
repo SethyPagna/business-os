@@ -1,6 +1,6 @@
 import { LOYALTY_DISABLED_CODE, LOYALTY_DISABLED_MESSAGE } from '../lib/loyaltyEligibility'
 import { Hono, type Context, type Next } from 'hono'
-import { acquisitionCostResponses } from '../lib/acquisitionCostAccess'
+import { acquisitionCostResponses, canViewSupplier, SUPPLIER_VIEW_REFUSAL } from '../lib/acquisitionCostAccess'
 import { getDb } from '../lib/db'
 import { schemaObjectPresent } from '../lib/schemaObjectProbe'
 import { customerPointsReturnSql, loyaltySaleAccrualSql, loyaltySaleSinceSql, loyaltySubmissionSinceSql, loyaltyAdjustmentSinceSql } from '../lib/customerPointsReturn'
@@ -10,7 +10,7 @@ import { loyaltyAffectingSaleSql, LOYALTY_REASSIGNMENT_CODE, LOYALTY_REASSIGNMEN
 import { netSaleExpr, recognizedExpr } from '../lib/salesAnalytics'
 import { chunkForBinding } from '../lib/sqlBinding'
 import { requireAuth, type SessionUser } from '../lib/auth'
-import { PRODUCT_SUPPLIER_REFUSAL, supplierContactChangeReachesProducts } from '../lib/productSupplierGate'
+import { COUNTS_FOR_NO_OTHER_SQL, PRODUCT_SUPPLIER_REFUSAL, SUPPLIER_DATES_REFUSALS, supplierContactChangeReachesProducts, writeSupplierOnDates, type SupplierDate } from '../lib/productSupplierGate'
 import { audit, buildAuditStatement, changedFields, currentRequestDevice, requestDeviceColumnSql, requestDeviceParams } from '../lib/audit'
 import { getPermissionTier, getActionTier, hasPermission, isAdminControlUser } from '../lib/permissions'
 import { broadcast, type BroadcastChannel } from '../durable-objects/broadcastHub'
@@ -54,10 +54,12 @@ import { createBulkDeleteJob, getBulkDeleteJob, reapStalledBulkDeleteJobs, type 
 import { bumpVersion, bumpVersions, getVersionWithFallback, getVersionsWithFallback } from '../lib/cache'
 import { cacheIdentity } from '../lib/cache'
 import { cachedPhoneJson } from '../lib/phoneCache'
+import { projectPhones } from '../lib/phoneAccess'
 import { bodyHasMaskedPhone, isMaskedPhoneInputError, MASKED_PHONE_CODE, MASKED_PHONE_MESSAGE, resolveAddressInput, resolvePhoneInput, storedPhonesOf } from '../lib/phoneWriteGuard'
 import { isMaskedPhone } from '../lib/phoneMask'
 import { localDateAtOrAfter, localDateAtOrBefore, localDateExpr, localDateOf } from '../lib/businessDateWindow'
 import { invoiceReadWindow } from '../lib/invoiceReadWindow'
+import { anyCaseSql, anyOfSql, filterIds, filterNames, filterWords } from '../lib/filterPicks'
 import type { Env } from '../index'
 import { actorSnapshot } from '../lib/actorSnapshot'
 import { SALES_CUSTOMER_COLUMNS, buildCustomerDetailsSaleEvent, checkContactSaleSource, contactSourceAuditDetails, customerCreateColumns, readContactSalesSource } from '../lib/contactSalesSource'
@@ -1120,6 +1122,90 @@ app.get('/customers/gender-restoration/status', async (c) => {
   }
 })
 
+// The closed word lists of the filters that take several choices: one known word keeps its condition as written, several are joined,
+// every word of a list is no filter (rows with an empty or odd value included), and an unknown word matches no row.
+const GENDER_CONDITIONS = {
+  male: `lower(trim(COALESCE(gender, ''))) = 'male'`,
+  female: `lower(trim(COALESCE(gender, ''))) = 'female'`,
+  other: `lower(trim(COALESCE(gender, ''))) = 'other'`,
+  unspecified: `trim(COALESCE(gender, '')) = ''`,
+}
+const AP_BRANCH_CONDITIONS = { warehouse: `si.source_branch = 'warehouse'`, shop: `si.source_branch = 'shop'` }
+const AP_STATUS_CONDITIONS = { outstanding: 'si.outstanding_balance_usd > 0', paid: 'si.outstanding_balance_usd <= 0' }
+const AR_STATUS_CONDITIONS = { outstanding: 'cr.outstanding_balance_usd > 0', overpaid: 'cr.outstanding_balance_usd < 0', settled: 'cr.outstanding_balance_usd = 0' }
+
+function closedChoiceSql(picks: string[], conditions: Readonly<Record<string, string>>): string | null {
+  if (!picks.length || Object.keys(conditions).every((word) => picks.includes(word))) return null
+  if (picks.length === 1 && Object.hasOwn(conditions, picks[0])) return conditions[picks[0]]
+  return anyCaseSql(picks, conditions)
+}
+
+// One male / female / other choice stays a bound equality.
+function contactGenderSql(raw: unknown, params: Record<string, unknown>): string | null {
+  const picks = [...new Set(filterWords(raw).map((word) => word.toLowerCase()))]
+  if (picks.length === 1 && (picks[0] === 'male' || picks[0] === 'female' || picks[0] === 'other')) {
+    params.gender = picks[0]
+    return `lower(trim(COALESCE(gender, ''))) = @gender`
+  }
+  return closedChoiceSql(picks, GENDER_CONDITIONS)
+}
+
+/** Branch choices of the stock-in reports; null = no branch filter. */
+function stockInBranchSql(column: string, raw: unknown, params: Record<string, unknown>): string | null {
+  const ids = filterIds(raw)
+  return ids === null ? null : anyOfSql(column, 'branchId', [...new Set(ids)], params)
+}
+
+const CONTACT_EXPORT_PAGE_MAX = 500
+const CONTACT_EXPORT_COLUMNS: Record<ContactConfig['table'], string> = {
+  customers: 'id, name, membership_number, phone, email, gender, address, notes, created_at',
+  suppliers: 'id, name, phone, email, company, contact_person, address, gender, notes, created_at',
+  delivery_contacts: 'id, name, phone, area, address, gender, notes, created_at',
+}
+
+// The WHERE of a contact list and of its export. `baseWhere` also constrains the year facet; `where` adds the chosen year or month.
+function contactListFilter(table: ContactConfig['table'], query: Record<string, string>, idClause: string | null) {
+  const baseWhere: string[] = []
+  const params: Record<string, unknown> = {}
+  if (table === 'customers') baseWhere.push(customerIsProfileSql())
+  // Was a `lower(COALESCE(col, '')) LIKE '%term%'` OR-chain across every
+  // searchable column (same full-scan cost migrations/0018_products_fts.sql
+  // documented for the pre-FTS5 products search, run twice per keystroke
+  // here since COUNT(*) and the page itself both build off whereSql) --
+  // now FTS5-backed via migrations/0020_contacts_fts.sql, see
+  // lib/contactSearch.ts for why this is a plain MATCH combine rather
+  // than the products-side per-group hybrid (contacts search has never
+  // had a comma-groups AND/OR UI, just one free-text phrase).
+  const search = String(query.search || query.q || '').trim().toLowerCase()
+  const contactMatch = buildContactMatchClause(table, search, 'search')
+  if (contactMatch) {
+    baseWhere.push(contactMatch.sql)
+    Object.assign(params, contactMatch.params)
+  }
+  if (idClause) baseWhere.push(idClause)
+  const gender = contactGenderSql(query.gender, params)
+  if (gender) baseWhere.push(gender)
+
+  const facetParams = { ...params }
+  const where = [...baseWhere]
+  const year = String(query.year || '').trim()
+  const monthRaw = String(query.month || '').trim()
+  const yearValid = /^\d{4}$/.test(year)
+  const monthNumber = Number(monthRaw)
+  const monthValid = yearValid && Number.isInteger(monthNumber) && monthNumber >= 1 && monthNumber <= 12
+  if (yearValid) {
+    const month = monthValid ? monthNumber : null
+    const startMonth = month ?? 1
+    const endMonth = month ?? 12
+    const lastDay = new Date(Date.UTC(Number(year), endMonth, 0)).getUTCDate()
+    params.filterStartDate = `${year}-${String(startMonth).padStart(2, '0')}-01`
+    params.filterEndDate = `${year}-${String(endMonth).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`
+    where.push(localDateAtOrAfter('created_at', '@filterStartDate'))
+    where.push(localDateAtOrBefore('created_at', '@filterEndDate'))
+  }
+  return { baseWhere, where, params, facetParams, contactMatch }
+}
+
 function registerContactRoutes(config: ContactConfig) {
   app.get(config.path, async (c) => {
     const db = getDb(c.env)
@@ -1186,29 +1272,6 @@ function registerContactRoutes(config: ContactConfig) {
       return c.json({ items, limit })
     }
     const hasPaging = Object.prototype.hasOwnProperty.call(query, 'page') || Object.prototype.hasOwnProperty.call(query, 'pageSize')
-    const search = String(query.search || query.q || '').trim().toLowerCase()
-    // `baseWhere` contains filters that should also constrain the year facet.
-    // Date filters are added only to `where` so the year picker can still show
-    // every year available for the current search/gender scope instead of
-    // collapsing to the year that is already selected. This is important on a
-    // server-paged list: deriving filter choices from one 20-row page hides
-    // valid years and makes records on other pages unreachable.
-    const baseWhere: string[] = []
-    const params: Record<string, unknown> = {}
-    if (config.table === 'customers') baseWhere.push(customerIsProfileSql())
-    // Was a `lower(COALESCE(col, '')) LIKE '%term%'` OR-chain across every
-    // searchable column (same full-scan cost migrations/0018_products_fts.sql
-    // documented for the pre-FTS5 products search, run twice per keystroke
-    // here since COUNT(*) and the page itself both build off whereSql) --
-    // now FTS5-backed via migrations/0020_contacts_fts.sql, see
-    // lib/contactSearch.ts for why this is a plain MATCH combine rather
-    // than the products-side per-group hybrid (contacts search has never
-    // had a comma-groups AND/OR UI, just one free-text phrase).
-    const contactMatch = buildContactMatchClause(config.table, search, 'search')
-    if (contactMatch) {
-      baseWhere.push(contactMatch.sql)
-      Object.assign(params, contactMatch.params)
-    }
 
     // ids=1,2,3 (or a repeated ids= param): batched read of specific
     // contacts. Without it the only way to fetch known rows was to
@@ -1221,34 +1284,20 @@ function registerContactRoutes(config: ContactConfig) {
     if (idFilter.tooMany) {
       return c.json({ error: `ids: at most ${CONTACT_ID_FILTER_MAX} ids per request` }, 400)
     }
-    const idClause = buildContactIdClause(idFilter)
-    if (idClause) baseWhere.push(idClause)
-
-    const gender = String(query.gender || '').trim().toLowerCase()
-    if (gender === 'unspecified') {
-      baseWhere.push(`trim(COALESCE(gender, '')) = ''`)
-    } else if (gender === 'male' || gender === 'female' || gender === 'other') {
-      baseWhere.push(`lower(trim(COALESCE(gender, ''))) = @gender`)
-      params.gender = gender
+    let filter: ReturnType<typeof contactListFilter>
+    try {
+      filter = contactListFilter(config.table, query, buildContactIdClause(idFilter))
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error
+      return c.json({ error: error.message }, 400)
     }
-
-    const facetParams = { ...params }
-    const where = [...baseWhere]
-    const year = String(query.year || '').trim()
-    const monthRaw = String(query.month || '').trim()
-    const yearValid = /^\d{4}$/.test(year)
-    const monthNumber = Number(monthRaw)
-    const monthValid = yearValid && Number.isInteger(monthNumber) && monthNumber >= 1 && monthNumber <= 12
-    if (yearValid) {
-      const month = monthValid ? monthNumber : null
-      const startMonth = month ?? 1
-      const endMonth = month ?? 12
-      const lastDay = new Date(Date.UTC(Number(year), endMonth, 0)).getUTCDate()
-      params.filterStartDate = `${year}-${String(startMonth).padStart(2, '0')}-01`
-      params.filterEndDate = `${year}-${String(endMonth).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`
-      where.push(localDateAtOrAfter('created_at', '@filterStartDate'))
-      where.push(localDateAtOrBefore('created_at', '@filterEndDate'))
-    }
+    // `baseWhere` contains filters that should also constrain the year facet.
+    // Date filters are added only to `where` so the year picker can still show
+    // every year available for the current search/gender scope instead of
+    // collapsing to the year that is already selected. This is important on a
+    // server-paged list: deriving filter choices from one 20-row page hides
+    // valid years and makes records on other pages unreachable.
+    const { baseWhere, where, params, facetParams, contactMatch } = filter
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : ''
     const facetWhereSql = baseWhere.length ? `WHERE ${baseWhere.join(' AND ')}` : ''
 
@@ -1335,6 +1384,44 @@ function registerContactRoutes(config: ContactConfig) {
       return { items: (await withPoints(items || [])), total, page, pageSize, totalPages: Math.max(1, Math.ceil(total / pageSize)), availableYears }
     }, cacheIdentity(c))
     return c.json(payload)
+  })
+
+  // The export of the page: every row the list's filters match, walked by id so it can never stop at the page on screen. No points, portal
+  // account or year list, and not cached. `total` comes with the first answer only.
+  app.get(`${config.path}/export`, async (c) => {
+    const user = c.get('user')
+    if (getActionTier(user, 'contacts', 'export') !== 'full') return c.json({ error: 'You do not have permission to perform this action' }, 403)
+    const query = c.req.query()
+    const whole = /^\d+$/
+    const after = query.after === undefined ? null : whole.test(query.after) ? Number(query.after) : NaN
+    const limit = query.limit === undefined ? CONTACT_EXPORT_PAGE_MAX : whole.test(query.limit) ? Number(query.limit) : NaN
+    if (Number.isNaN(after) || !(limit >= 1 && limit <= CONTACT_EXPORT_PAGE_MAX)) {
+      return c.json({ error: `after must be a whole number and limit 1 to ${CONTACT_EXPORT_PAGE_MAX}.` }, 400)
+    }
+    // The list knows `ids`, this walk does not: say so instead of answering with everybody.
+    if (c.req.query('ids') !== undefined) return c.json({ error: 'The export takes filters, not ids.' }, 400)
+    let filter: ReturnType<typeof contactListFilter>
+    try {
+      filter = contactListFilter(config.table, query, null)
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error
+      return c.json({ error: error.message }, 400)
+    }
+    const { where, params } = filter
+    const db = getDb(c.env)
+    const [rows, count] = await Promise.all([
+      db.prepare(`SELECT ${CONTACT_EXPORT_COLUMNS[config.table]} FROM ${config.table} WHERE ${[...where, 'id > @after'].join(' AND ')} ORDER BY id LIMIT @limit`)
+        .all<Record<string, unknown>>({ ...params, after: after ?? 0, limit: limit + 1 }),
+      after == null
+        ? db.prepare(`SELECT COUNT(*) AS count FROM ${config.table} ${where.length ? `WHERE ${where.join(' AND ')}` : ''}`).get<{ count: number }>(params)
+        : null,
+    ])
+    const items = (rows || []).slice(0, limit)
+    return c.json({
+      items: projectPhones(items, user),
+      next_after: (rows || []).length > limit ? Number(items[items.length - 1].id) : null,
+      total: count ? Number(count.count) || 0 : null,
+    })
   })
 
   // Exact, read-only rename preview. Stable ids define the live links; audit
@@ -2464,6 +2551,56 @@ registerContactRoutes(DELIVERY_CONTACTS)
 // it -- purchase costs are exactly the data the suppliers grant protects.
 // Matches by supplier_id, plus name-only batches (supplier typed free-text
 // before the id existed, or the import's resolver found no contact row).
+// Set a missing supplier on received dates of any number of products in one place (owner's list G19). Stock-in invoices and supplier
+// totals are read from the received dates, so this mends all three. Only an active date that counts for no supplier is touched: an id no
+// supplier row has, or no id and a name that is not another supplier's (the reports count such a date for that supplier). If any of the ids
+// is not in that state nothing is written; the same save again after a lost answer is a success. Same rights, same Undo snapshot and
+// same cache and live-update effects as the one-product backfill in routes/products.ts, whose applier replays it.
+const ATTRIBUTE_LOTS_MAX = 200
+const positiveWhole = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+
+app.post('/suppliers/attribute-lots', async (c) => {
+  const user = c.get('user')
+  if (getActionTier(user, 'products', 'edit') !== 'full') return c.json({ error: 'You do not have permission to perform this action' }, 403)
+  if (!canViewSupplier(user)) return c.json(SUPPLIER_VIEW_REFUSAL, 403)
+  if (getActionTier(user, 'products', 'supplier') === 'none') return c.json(PRODUCT_SUPPLIER_REFUSAL, 403)
+  const body = await c.req.json<{ supplier_id?: unknown; batch_ids?: unknown } | null>().catch(() => null)
+  const supplierId = body?.supplier_id
+  const sent = body?.batch_ids
+  if (!positiveWhole(supplierId) || !Array.isArray(sent) || !sent.length || sent.length > ATTRIBUTE_LOTS_MAX || !sent.every(positiveWhole)) {
+    return c.json({ error: `Choose a supplier and 1 to ${ATTRIBUTE_LOTS_MAX} received dates.` }, 400)
+  }
+  const refuse = (reason: keyof typeof SUPPLIER_DATES_REFUSALS) => {
+    const [refusal, status] = SUPPLIER_DATES_REFUSALS[reason]
+    return c.json(refusal, status)
+  }
+  const batchIds = [...new Set(sent)]
+  const db = getDb(c.env)
+  const supplier = await db.prepare('SELECT id, name FROM suppliers WHERE id = @id').get<{ id: number; name: string }>({ id: supplierId })
+  if (!supplier) return c.json({ error: 'Supplier not found' }, 404)
+  const targets = await db.prepare(`
+    SELECT b.id, b.variant_product_id, b.supplier_id, b.supplier_name, b.is_active, ${COUNTS_FOR_NO_OTHER_SQL} AS free FROM product_batches b
+    WHERE b.id IN (SELECT value FROM json_each(@ids))
+  `).all<SupplierDate & { is_active: number; free: number }>({ ids: JSON.stringify(batchIds), supplierId })
+  if (targets.length !== batchIds.length || targets.some((row) => Number(row.is_active) !== 1)) return refuse('date_gone')
+  if (targets.every((row) => Number(row.supplier_id) === supplierId)) return c.json({ success: true, updated: 0, already: true, action_history_id: null, supplier_name: supplier.name })
+  if (targets.some((row) => !row.free)) return refuse('date_taken')
+
+  const productIds = [...new Set(targets.map((row) => Number(row.variant_product_id)))]
+  // The audit row is about the product when there is only one, else about the supplier.
+  const [subject, subjectId] = productIds.length === 1 ? ['product', productIds[0]] : ['supplier', supplierId]
+  const written = await writeSupplierOnDates(db, {
+    supplier, dates: targets, scope: 'global', by: { id: user.id, name: actorSnapshot(user) },
+    audit: buildAuditStatement(user.id, user.username || null, 'supplier_backfill', String(subject), String(subjectId),
+      { supplierId, lots: targets.length, productIds, batchIds }),
+  })
+  if (!written.saved) return refuse(written.reason)
+  await bumpVersion(c.env, 'products')
+  c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'update' }))
+  c.executionCtx.waitUntil(broadcast(c.env, 'inventory', { action: 'update' }))
+  return c.json({ success: true, updated: targets.length, action_history_id: written.historyId, supplier_name: supplier.name })
+})
+
 app.get('/suppliers/:id/purchases', async (c) => {
   const db = getDb(c.env)
   const id = Number(c.req.param('id'))
@@ -2668,20 +2805,23 @@ const STOCK_IN_SUPPLIER_OPTIONS_SQL = `
   SELECT key, MAX(name) AS name FROM pairs GROUP BY key ORDER BY name COLLATE NOCASE ASC, key ASC
 `
 
-function stockInGroupCtes(query: Record<string, string | undefined>, opts: { withoutBranchOnly?: boolean } = {}): { ctes: string; where: string; params: Record<string, unknown> } {
+function stockInGroupCtes(query: Record<string, string | undefined>, opts: { withoutBranchOnly?: boolean } = {}): { ctes: string; where: string; params: Record<string, unknown>; branchFiltered: boolean } {
   const lotConditions = [STOCK_IN_LOT_FILTER]
   const params: Record<string, unknown> = {}
-  const branchId = Number(query.branch_id)
+  let branchFiltered = false
   if (opts.withoutBranchOnly) lotConditions.push('pb.received_branch_id IS NULL')
-  else if (Number.isFinite(branchId) && branchId > 0) { lotConditions.push('pb.received_branch_id = @branchId'); params.branchId = branchId }
+  else {
+    const branch = stockInBranchSql('pb.received_branch_id', query.branch_id, params)
+    if (branch) { lotConditions.push(branch); branchFiltered = true }
+  }
   const from = String(query.from || '').slice(0, 10)
   const to = String(query.to || '').slice(0, 10)
   // Raw bounds on received_at let the index narrow the window. A start day is exact on the raw value; the end day keeps the derived day test as its recheck, and a lot with no day ('') stays out of any dated window.
   if (from) { lotConditions.push("pb.received_at >= @from"); params.from = from }
   if (to) { lotConditions.push("pb.received_at <> '' AND pb.received_at <= @to || char(1114111) AND substr(pb.received_at, 1, 10) <= @to"); params.to = to }
   const conditions: string[] = []
-  const supplierKey = String(query.supplier || '').trim()
-  if (supplierKey && supplierKey !== 'all') { conditions.push('k.supplier_key = @supplierKey'); params.supplierKey = supplierKey }
+  const supplierKeys = filterNames(query.supplier)
+  if (supplierKeys.length) conditions.push(anyOfSql('k.supplier_key', 'supplierKey', supplierKeys, params))
   const ctes = `
     g AS MATERIALIZED (
       SELECT pb.received_at AS received_at, pb.supplier_id AS supplier_id, pb.supplier_name AS supplier_name,
@@ -2711,7 +2851,7 @@ function stockInGroupCtes(query: Record<string, string | undefined>, opts: { wit
       LEFT JOIN nm ON nm.name_key = lower(trim(g.supplier_name))
       LEFT JOIN suppliers s ON s.id = COALESCE(g.supplier_id, nm.supplier_id)
     )`
-  return { ctes, where: conditions.length ? `WHERE ${conditions.join(' AND ')}` : '', params }
+  return { ctes, where: conditions.length ? `WHERE ${conditions.join(' AND ')}` : '', params, branchFiltered }
 }
 
 app.get('/suppliers/reports/stock-in-invoices', async (c) => {
@@ -2722,7 +2862,14 @@ app.get('/suppliers/reports/stock-in-invoices', async (c) => {
   // client could request 50, calculate two pages, but receive only 25 rows
   // while the API still reported the same filtered total.
   const pageSize = clampInt(query.page_size, 20, 1, 100)
-  const { ctes, where, params } = stockInGroupCtes(query)
+  let groups: ReturnType<typeof stockInGroupCtes>
+  try {
+    groups = stockInGroupCtes(query)
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error
+    return c.json({ error: error.message }, 400)
+  }
+  const { ctes, where, params, branchFiltered } = groups
 
   type GroupRow = {
     kind: string; supplier_key: string; supplier_name: string | null; received_day: string
@@ -2763,7 +2910,7 @@ app.get('/suppliers/reports/stock-in-invoices', async (c) => {
   // because their lots never had a branch recorded (pre-0070 rows, and
   // catalog-import batches) -- hidden-and-counted, never silently dropped.
   let invoicesWithoutBranch = 0
-  if (params.branchId != null) {
+  if (branchFiltered) {
     const { ctes: baseCtes, where: baseWhere, params: baseParams } = stockInGroupCtes(query, { withoutBranchOnly: true })
     const row = await db.prepare(`
       WITH ${baseCtes}
@@ -2818,10 +2965,12 @@ app.get('/suppliers/reports/stock-in-invoice-lines', async (c) => {
 
   const conditions = ['t.supplier_key = @supplierKey', 't.received_day = @day']
   const params: Record<string, unknown> = { supplierKey, day }
-  const branchId = Number(query.branch_id)
-  if (Number.isFinite(branchId) && branchId > 0) {
-    conditions.push('t.received_branch_id = @branchId')
-    params.branchId = branchId
+  try {
+    const branch = stockInBranchSql('t.received_branch_id', query.branch_id, params)
+    if (branch) conditions.push(branch)
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error
+    return c.json({ error: error.message }, 400)
   }
   const where = `WHERE ${conditions.join(' AND ')}`
 
@@ -2829,7 +2978,7 @@ app.get('/suppliers/reports/stock-in-invoice-lines', async (c) => {
     id: number; batch_number: number | null; lot_code: string | null; received_at: string | null
     received_quantity: number | null; unit_cost_usd: number | null; received_cost_usd: number | null; payment_status: string | null
     credit_due_date: string | null; received_branch_id: number | null; received_branch_name: string | null
-    product_id: number; product_name: string | null; barcode: string | null; unit: string | null; remaining_quantity: number
+    product_id: number; product_name: string | null; barcode: string | null; unit: string | null; remaining_quantity: number; is_active: number
   }
   const [lines, countRow] = await Promise.all([
     db.prepare(`
@@ -2837,7 +2986,8 @@ app.get('/suppliers/reports/stock-in-invoice-lines', async (c) => {
              t.unit_cost_usd, t.received_cost_usd, t.payment_status, t.credit_due_date, t.received_branch_id,
              ${branchHistoryNameSql('t.received_branch_name', 'b.name')} AS received_branch_name,
              p.id AS product_id, p.name AS product_name, p.barcode, p.unit,
-             COALESCE((SELECT SUM(bbs.quantity) FROM branch_batch_stock bbs WHERE bbs.batch_id = t.id), 0) AS remaining_quantity
+             COALESCE((SELECT SUM(bbs.quantity) FROM branch_batch_stock bbs WHERE bbs.batch_id = t.id), 0) AS remaining_quantity,
+             (SELECT own.is_active FROM product_batches own WHERE own.id = t.id) AS is_active
       FROM (${STOCK_IN_REPORT_SOURCE}) t
       JOIN products p ON p.id = t.variant_product_id
       LEFT JOIN branches b ON b.id = t.received_branch_id
@@ -2878,20 +3028,25 @@ app.get('/suppliers/reports/ap-invoices', async (c) => {
 
   const conditions: string[] = []
   const params: Record<string, unknown> = {}
-  const branch = String(query.branch || '').trim()
-  if (branch === 'warehouse' || branch === 'shop') {
-    conditions.push('si.source_branch = @branch')
-    params.branch = branch
-  }
-  const supplier = String(query.supplier || '').trim()
-  if (supplier && supplier !== 'all') {
-    conditions.push('lower(trim(si.supplier_name)) = lower(trim(@supplier))')
-    params.supplier = supplier
-  }
-  const status = String(query.status || '').trim()
-  if (status === 'outstanding') conditions.push('si.outstanding_balance_usd > 0')
-  else if (status === 'paid') conditions.push('si.outstanding_balance_usd <= 0')
   try {
+    const branches = filterWords(query.branch)
+    if (branches.length === 1 && Object.hasOwn(AP_BRANCH_CONDITIONS, branches[0])) {
+      conditions.push('si.source_branch = @branch')
+      params.branch = branches[0]
+    } else {
+      const branch = closedChoiceSql(branches, AP_BRANCH_CONDITIONS)
+      if (branch) conditions.push(branch)
+    }
+    const suppliers = filterNames(query.supplier)
+    if (suppliers.length === 1) {
+      conditions.push('lower(trim(si.supplier_name)) = lower(trim(@supplier))')
+      params.supplier = suppliers[0]
+    } else if (suppliers.length) {
+      conditions.push('lower(trim(si.supplier_name)) IN (SELECT lower(trim(value)) FROM json_each(@supplier))')
+      params.supplier = JSON.stringify(suppliers)
+    }
+    const status = closedChoiceSql(filterWords(query.status), AP_STATUS_CONDITIONS)
+    if (status) conditions.push(status)
     const range = invoiceReadWindow('si.invoice_date', query)
     if (range.sql) conditions.push(range.sql)
     Object.assign(params, range.params)
@@ -2986,16 +3141,17 @@ app.get('/customers/reports/ar-invoices', async (c) => {
 
   const conditions: string[] = []
   const params: Record<string, unknown> = {}
-  const customer = String(query.customer || '').trim()
-  if (customer && customer !== 'all') {
-    conditions.push('lower(trim(cr.customer_name)) = lower(trim(@customer))')
-    params.customer = customer
-  }
-  const status = String(query.status || '').trim()
-  if (status === 'outstanding') conditions.push('cr.outstanding_balance_usd > 0')
-  else if (status === 'overpaid') conditions.push('cr.outstanding_balance_usd < 0')
-  else if (status === 'settled') conditions.push('cr.outstanding_balance_usd = 0')
   try {
+    const names = filterNames(query.customer)
+    if (names.length === 1) {
+      conditions.push('lower(trim(cr.customer_name)) = lower(trim(@customer))')
+      params.customer = names[0]
+    } else if (names.length) {
+      conditions.push('lower(trim(cr.customer_name)) IN (SELECT lower(trim(value)) FROM json_each(@customer))')
+      params.customer = JSON.stringify(names)
+    }
+    const status = closedChoiceSql(filterWords(query.status), AR_STATUS_CONDITIONS)
+    if (status) conditions.push(status)
     const range = invoiceReadWindow('cr.invoice_date', query)
     if (range.sql) conditions.push(range.sql)
     Object.assign(params, range.params)

@@ -66,6 +66,14 @@ const written: string[] = []
 const nodeValue = Object.getOwnPropertyDescriptor(MemoryNode.prototype, 'nodeValue') as PropertyDescriptor
 Object.defineProperty(MemoryNode.prototype, 'nodeValue', { ...nodeValue, set(this: MemoryNode, value: string) { written.push(String(value)); nodeValue.set?.call(this, value) } })
 
+// The test window hands no events on: the page's listener for a link is kept here and called by the test.
+const focusListeners = new Set<() => void>()
+const watchLinks = (): void => {
+  const target = browser.window as unknown as Record<'addEventListener' | 'removeEventListener', (type: string, listener: () => void) => void>
+  target.addEventListener = (type, listener) => { if (type === 'bos:entity-focus') focusListeners.add(listener) }
+  target.removeEventListener = (type, listener) => { if (type === 'bos:entity-focus') focusListeners.delete(listener) }
+}
+
 let failed = 0
 const mounted: MountedSurface[] = []
 async function check(name: string, run: () => Promise<void>): Promise<void> {
@@ -154,6 +162,7 @@ const marked = (page: MountedSurface): MemoryNode[] => page.findAll((node) => no
 const TILL_GENERIC = 'No products match your filters'
 let currentHarness: Harness = await createHarness({ localStorage: { businessos_user: JSON.stringify(USER) } })
 installFetch()
+watchLinks()
 
 try {
   // ---------------------------------------------------------------- POS
@@ -284,6 +293,17 @@ try {
     assert.ok(written.length > 0, 'the probe saw the page write')
     assert.equal(written.filter((text) => text.includes(DIOR) && text.includes('No product has barcode')).length, 0, 'the page never claimed the barcode it was about to show')
     assert.equal(written.filter((text) => text.includes(EN.scan_hidden_by_filters)).length, 0)
+  })
+
+  await check('Products: a link to a product shows it although a category filter from before would hide it', async () => {
+    browser.window.sessionStorage.setItem('bos:dashboard:products-focus', JSON.stringify({ category: 'Perfume' }))
+    const list = await mountProducts()
+    await waitText(list, 'Chanel Coco')
+    assert.equal(list.text().includes('Hidden Serum'), false, 'the filter hides it')
+    browser.window.sessionStorage.setItem('bos:dashboard:products-focus', JSON.stringify({ search: 'Hidden Serum' }))
+    for (const listener of focusListeners) await act(async () => { listener() })
+    await waitText(list, 'Hidden Serum')
+    assert.equal(list.text().includes('Chanel Coco'), false, 'only what the link names')
   })
 
   await check('Products: a barcode the filters hide says so, Clear filters keeps the scanned code, and the product then shows', async () => {

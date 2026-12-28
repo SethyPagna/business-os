@@ -131,6 +131,16 @@ export function awardCustomerPoints(id: number | string, payload: { points: numb
   )
 }
 
+// Gives received dates that have no linked supplier one. The Worker writes all of them or none, with one Undo line.
+export function attributeSupplierLots(supplierId: number, batchIds: number[]): Promise<unknown> {
+  return route(
+    'products:attributeSupplierLots',
+    () => apiFetch('POST', '/api/suppliers/attribute-lots', { supplier_id: supplierId, batch_ids: batchIds }),
+    null,
+    true,
+  )
+}
+
 export function createSupplier(payload: ContactWritePayload = {}): Promise<unknown> {
   return createContact('suppliers', '/api/suppliers', 'supplier', payload)
 }

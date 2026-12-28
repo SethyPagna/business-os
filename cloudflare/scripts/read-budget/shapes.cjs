@@ -148,6 +148,8 @@ function getEntries(ctx) {
     ['suppliers/reports/stock-in-invoices', `/api/suppliers/reports/stock-in-invoices?from=${Y}&to=${T}`], ['suppliers/reports/stock-in-invoices all-time', '/api/suppliers/reports/stock-in-invoices'],['suppliers/reports/stock-in-invoice-lines', `/api/suppliers/reports/stock-in-invoice-lines?${R(Y, T)}`],
     ['suppliers/reports/ap-invoices', `/api/suppliers/reports/ap-invoices?${R(Y, T)}`],
     ['delivery-contacts list', '/api/delivery-contacts?page=1&pageSize=50'], ['delivery-contacts/duplicates', '/api/delivery-contacts/duplicates'],
+    // The export walks the list 500 at a time; only its first part counts them all.
+    ['customers/export', '/api/customers/export'], ['customers/export next part', '/api/customers/export?after=1000'], ['suppliers/export', '/api/suppliers/export'], ['delivery-contacts/export', '/api/delivery-contacts/export'],
     // dashboard / reports / notifications
     ['dashboard/startup today', `/api/dashboard/startup?${R(T, T)}&granularity=day`], ['dashboard/startup 7d', `/api/dashboard/startup?${R(W, T)}&granularity=day`],
     ['dashboard/startup 30d', `/api/dashboard/startup?${R(M, T)}&granularity=day`], ['dashboard/startup 365d', `/api/dashboard/startup?${R(Y, T)}&granularity=month`],

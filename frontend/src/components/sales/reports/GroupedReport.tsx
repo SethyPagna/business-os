@@ -15,6 +15,7 @@ import { openPrintExport } from '../../../utils/exportOptions.ts'
 import { Fold, IconButton } from '../../shared/kit'
 import ReportExportMenu from './ReportExportMenu.tsx'
 import ReceiptSheet, { type ReceiptLine } from './ReceiptSheet.tsx'
+import { ProductLink } from './reportLinks.tsx'
 import ReportFrame, { useReportData } from './ReportFrame.tsx'
 import ReportTable, { csvColumnsFor, type ReportColumn } from './ReportTable.tsx'
 import { courierMoneyColumns, optionalMoney } from '../../contacts/deliveryReportCourierMoney.ts'
@@ -283,7 +284,7 @@ export default function GroupedReport(p: ReportViewProps) {
     // lifetime of this mounted instance (ReportsHub keys GroupedReport by
     // view.id), so this conditional branch always runs the same hooks.
     const columns = useMemo<Array<ReportColumn<ProductRow>>>(() => [
-      { key: 'product_name', label: tr('rpt_product', 'Product'), primary: true, value: (r) => r.product_name || '—' },
+      { key: 'product_name', label: tr('rpt_product', 'Product'), primary: true, value: (r) => r.product_name || '—', linked: true, render: (r) => <ProductLink name={r.product_name} /> },
       { key: 'sale_count', label: tr('sales', 'Sales'), kind: 'int', value: (r) => r.sale_count },
       { key: 'qty', label: tr('quantity', 'Quantity'), kind: 'qty', value: (r) => r.qty },
       { key: 'line_sales_usd', label: tr('rpt_line_sales', 'Line sales'), kind: 'money', value: (r) => r.line_sales_usd, emphasis: true },
@@ -336,6 +337,7 @@ export default function GroupedReport(p: ReportViewProps) {
               <ReceiptSheet
                 blocks={[{
                   key: 'p',
+                  title: <ProductLink name={open.product_name} />,
                   // A row detail is a STATEMENT, not one card in a list: it keeps
                   // the weights every statement had before the Sep 22 pass.
                   summary: true,

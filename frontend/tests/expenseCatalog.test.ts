@@ -194,7 +194,7 @@ check('the strip names its three figures: Recorded expenses, Courier cost (dolla
   assert.match(pack.expense_recorded_hint, /Reports overview/, 'Recorded expenses says whose figure it equals')
 })
 check('the page asks for sale rows and totals, tags them, and gives them a read-only surface', () => {
-  assert.match(page, /source: 'all',\s*fee_type: typeFilter/, 'the list asks for stored expenses plus sale courier rows')
+  assert.match(page, /source: 'all',\s*fee_type: typeParam/, 'the list asks for stored expenses plus sale courier rows')
   assert.match(page, /include: 'sales',/, 'the totals strip asks for the sale courier block')
   assert.match(page, /key=\{feeRowKey\(fee\)\}/, 'rows are keyed by kind and id')
   assert.match(page, /row\.kind === 'sale_delivery' \? \{ \.\.\.row, id: -Math\.abs\(row\.id\)/, 'a sale row never carries an expense id, so no expense pending-review tag can match it')

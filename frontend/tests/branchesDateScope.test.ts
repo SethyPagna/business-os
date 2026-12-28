@@ -10,7 +10,7 @@ const inventorySource = fs.readFileSync(new URL('../src/components/inventory/Inv
 test('Branches exposes one compact standalone date range and one Export action', () => {
   assert.equal((source.match(/<StatsRangeRow/g) || []).length, 1)
   assert.doesNotMatch(source, /<DateTimeRangePicker/)
-  assert.equal((source.match(/onClick=\{\(\) => \{ void openBranchExport\(\) \}\}/g) || []).length, 1)
+  assert.equal((source.match(/onClick=\{openBranchExport\}/g) || []).length, 1)
   assert.match(source, /showDateRange \? \([\s\S]*?<StatsRangeRow/)
   assert.match(source, /actions=\{branchExportButton\}/)
 })
@@ -18,9 +18,8 @@ test('Branches exposes one compact standalone date range and one Export action',
 test('the hub owns one range for Overview and Transfers after Inventory moves out', () => {
   assert.match(hubSource, /const \[sharedDateRange, setSharedDateRange\] = useTodayRange\(\)/)
   assert.doesNotMatch(hubSource, /hostSection="products"/)
-  assert.equal((hubSource.match(/dateRange=\{sharedDateRange\}/g) || []).length, 2)
-  assert.match(hubSource, /<BranchesSection[\s\S]{0,300}dateRange=\{sharedDateRange\}[\s\S]{0,160}onDateRangeChange=\{setSharedDateRange\}[\s\S]{0,160}showDateRange/)
-  assert.match(hubSource, /view="transfers"[\s\S]{0,180}dateRange=\{sharedDateRange\}[\s\S]{0,160}onDateRangeChange=\{setSharedDateRange\}/)
+  assert.equal((hubSource.match(/dateRange=\{sharedDateRange\}/g) || []).length, 1)
+  assert.match(hubSource, /<BranchesSection[\s\S]{0,300}view=\{records \? 'transfers' : 'branches'\}[\s\S]{0,300}dateRange=\{sharedDateRange\}[\s\S]{0,160}onDateRangeChange=\{setSharedDateRange\}[\s\S]{0,160}showDateRange/)
   assert.match(inventorySource, /const stripRange = dateRange \?\? localStripRange/)
   assert.match(inventorySource, /const handleStripRangeChange = onDateRangeChange \?\? setLocalStripRange/)
   assert.match(inventorySource, /range=\{stripRange\} onRangeChange=\{handleStripRangeChange\}/)
@@ -51,21 +50,19 @@ test('Branches overview stock cards no longer print a SKU line', () => {
   assert.match(source, /SKU: product\.sku \|\| ''/)
 })
 
-test('Branches retains Overview, Transfer history and RFID without duplicate Inventory products', () => {
-  assert.match(hubSource, /type BranchesHubSection = 'overview' \| 'transfers' \| 'rfid'/)
+test('Branches retains Overview with its Transfer records, and RFID, without duplicate Inventory products', () => {
+  assert.match(hubSource, /type BranchesHubSection = 'overview' \| 'rfid'/)
   assert.match(hubSource, /id: 'overview'.*'Overview'/)
   assert.doesNotMatch(hubSource, /id: 'products'/)
-  assert.match(hubSource, /id: 'transfers'.*trh\('transfer', 'Transfer'\)/)
+  assert.doesNotMatch(hubSource, /id: 'transfers'/, 'Transfer records are a section of the overview, not a tab')
   assert.doesNotMatch(hubSource, /hostSection="products"/)
   assert.match(hubSource, /navigateTo\('inventory', hubAnchor\('inventory', 'products'\)\)/)
   assert.doesNotMatch(hubSource, /hostSection="movements"/)
   assert.match(hubSource, /focus === 'movements'\) navigateTo\('products'\)/)
-  assert.ok((hubSource.match(/showSectionNavigation=\{false\}/g) || []).length >= 2)
-  assert.match(hubSource, /view="branches"/)
-  assert.match(hubSource, /view="transfers"/)
-  assert.doesNotMatch(hubSource, /active === 'transfers'[\s\S]{0,240}hostSection="movements"/)
+  assert.ok((hubSource.match(/showSectionNavigation=\{false\}/g) || []).length >= 1)
+  assert.match(hubSource, /onViewChange=\{\(next\) => navigateTo\('branches', next === 'transfers' \? RECORDS_ANCHOR : OVERVIEW_ANCHOR\)\}/, 'the switch is a navigation, so the address carries the view')
   assert.match(source, /const tab = view \?\? internalTab/)
-  assert.match(source, /\{showSectionNavigation \? <div/)
+  assert.match(source, /data-branch-view=\{id\}/)
   assert.match(inventorySource, /export type InventoryHostSection = 'all' \| 'stats' \| 'products' \| 'movements' \| 'rfid'/)
 })
 
@@ -77,17 +74,17 @@ test('the shared branch range scopes both transfer history and its export', () =
 })
 
 test('embedded Branches removes its duplicate picker and keeps actions on one row', () => {
-  assert.match(source, /\{!showDateRange \? <div className="flex min-w-0 items-stretch gap-1 overflow-x-auto pt-1">[\s\S]*?\{branchExportButton\}/)
+  assert.match(source, /\{!showDateRange \? <div className="flex min-w-0 items-stretch justify-end gap-1 overflow-x-auto pt-1">[\s\S]*?\{branchExportButton\}/)
   assert.equal((source.match(/const branchExportButton = canExportBranch \? \(/g) || []).length, 1)
-  assert.ok((hubSource.match(/showDateRange/g) || []).length >= 2)
-  assert.match(source, /\{showDateRange \? <ActionHistoryBar/)
+  assert.ok((hubSource.match(/showDateRange/g) || []).length >= 1)
+  assert.match(source, /data-branch-tool="history"[\s\S]{0,80}<ActionHistoryBar/)
   assert.match(source, /leading=\{tab === 'branches'[\s\S]*?aria-expanded=\{statsOpen\}/)
   assert.match(source, /actions=\{branchExportButton\}/)
 })
 
 test('Export follows the visible branch section and transfer remains icon plus label', () => {
-  assert.match(source, /if \(tab === 'transfers'\) \{[\s\S]*?baseName: 'branch-transfers'/)
-  assert.match(source, /baseName: 'branch-stock'/)
+  assert.match(source, /load: exportOpen\.tab === 'transfers' \? readTransferExport\(exportOpen\) : readStockExport\(exportOpen\)/)
+  assert.match(source, /fileBaseName=\{exportOpen\.tab === 'transfers' \? 'branch-transfers' : 'branch-stock'\}/)
   assert.match(source, /runConcurrentTasks<BranchRecord, Array<Record<string, unknown>> \| null>[\s\S]*?\{ concurrency: 4 \}/)
   assert.doesNotMatch(source, /Promise\.all\(branches\.map/)
   assert.match(source, /<ArrowRightLeft className="h-4 w-4 shrink-0" \/>[\s\S]{0,180}<span>\{tr\('transfer', 'Transfer'\)\}<\/span>/)
@@ -97,14 +94,14 @@ test('Transfer is permission gated and available from both hub-controlled branch
   assert.match(source, /const canTransferStock = can\('branches', 'transfer'\)/)
   assert.match(source, /\{canTransferStock \? \([\s\S]{0,900}onClick=\{\(\) => setModal\('transfer'\)\}/)
   assert.doesNotMatch(source, /tab === 'branches'[\s\S]{0,160}canTransferStock/)
-  assert.ok((hubSource.match(/<BranchesSection/g) || []).length >= 2)
+  assert.ok((hubSource.match(/<BranchesSection/g) || []).length >= 1)
 })
 
 test('transfer rows use compact traceable references and restrained semantic columns', () => {
   assert.match(source, /function formatTransferReference/)
   assert.match(source, /return value \? `TRF-\$\{value\}` : 'TRF—'/)
   assert.equal((source.match(/\{formatTransferReference\(transfer\.id\)\}/g) || []).length, 2, 'mobile and desktop rows keep the TRF reference')
-  assert.equal((source.match(/title=\{`Transfer #\$\{transfer\.id\}`\}/g) || []).length, 2, 'both TRF references keep their full-id tooltip')
+  assert.equal((source.match(/title=\{`\$\{tr\('transfer', 'Transfer'\)\} #\$\{transfer\.id\}`\}/g) || []).length, 2, 'both TRF references keep their full-id tooltip')
   assert.doesNotMatch(source, /formatTransferReference\(transfer\.id\)[\s\S]{0,180}tr\('transfer', 'Transfer'\)/, 'TRF already conveys the record type, so rows do not repeat a Transfer badge or suffix')
   assert.equal((source.match(/\{formatTransferDate\(transfer\.created_at\)\}/g) || []).length, 2, 'mobile and desktop rows keep the transfer date')
   assert.match(source, /tr\('reference', 'Reference'\)/)

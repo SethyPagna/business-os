@@ -5,16 +5,15 @@ import { deliveryBulkDeleteMessage, isDeliveryHasSalesRefusal, localizeDeliveryH
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { contactWriteAccess, isContactFormAllowed } from './contactWriteAccess.ts'
 import { consumeLongPressClick, createLongPressHandlers } from '../../utils/longPress.ts'
-import { columnsFromRows } from '../../utils/exportOptions.ts'
+import type { ExportSource } from '../shared/ExportStepsDialog.tsx'
+import type { ExportRequest } from '../../utils/exportSteps.ts'
 import type { ComponentProps } from 'react'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js'
 import Upload from 'lucide-react/dist/esm/icons/upload.js'
-import Plus from 'lucide-react/dist/esm/icons/plus.js'
 import Download from 'lucide-react/dist/esm/icons/download.js'
-import Settings2 from 'lucide-react/dist/esm/icons/settings-2.js'
 import Phone from 'lucide-react/dist/esm/icons/phone.js'
-import LazyPortalMenu from '../shared/LazyPortalMenu'
+import ContactToolbar, { contactPageActions } from './ContactToolbar.tsx'
 import type { PortalMenuItem } from '../shared/PortalMenu'
 import { useApp as useAppHook, useSync as useSyncHook } from '../../AppContext.tsx'
 import type { QueryParams } from '../../api/query.ts'
@@ -31,7 +30,7 @@ import AppSelect from '../shared/AppSelect.tsx'
 import FilterMenu from '../shared/FilterMenu'
 import SearchInput from '../shared/SearchInput'
 import ActionHistoryBar from '../shared/ActionHistoryBar'
-import { ThreeDotMenu, DetailModal, ContactTable, buildSelectedSnapshots, countActiveFlags, useContactSelection } from './shared'
+import { ThreeDotMenu, DetailModal, ContactTable, buildSelectedSnapshots, countActiveFlags, useContactSelection, useLinkedSearch } from './shared'
 import { DEFAULT_PAGE_SIZE } from '../shared/PaginationControls'
 import { useContactDuplicateFlag } from './useContactDuplicateFlag'
 import DuplicateFlagBanner from './DuplicateFlagBanner'
@@ -44,7 +43,7 @@ import { buildPeriodFilterOptions } from '../../utils/periodFilterOptions.ts'
 import { useActionHistory } from '../../utils/actionHistory.ts'
 import { cloneHistorySnapshot, extractHistoryResultId } from '../../utils/historyHelpers.ts'
 import { runConcurrentTasks } from '../../utils/bulkOps.ts'
-import { fuzzyTextMatches } from '../../utils/searchMatch.ts'
+import { picksParam, togglePick } from '../../utils/filterPicks.ts'
 import { useDebouncedValue } from '../../utils/useDebouncedValue.ts'
 import {
   CONTACT_OPTION_LIMIT,
@@ -60,7 +59,13 @@ import { undoNeedsHiddenValue } from '../../utils/hiddenValueUndo.ts'
 
 const ContactImportModal = lazyRetry(() => import('./ContactImportModal'), 'delivery-contact-import')
 const DeliveryContactReportModal = lazyRetry(() => import('./DeliveryContactReportModal'), 'delivery-contact-report')
-const ExportOptionsDialog = lazyRetry(() => import('../shared/ExportOptionsDialog'), 'delivery-export-options')
+const ExportStepsDialog = lazyRetry(() => import('../shared/ExportStepsDialog.tsx'), 'delivery-export-steps')
+
+// The columns of the file, in order: the row's key, then the pack's word for it.
+const DELIVERY_EXPORT_COLUMNS = [
+  ['Name', 'name', 'Name'], ['Phone', 'phone', 'Phone'], ['Area', 'area_zone', 'Area / Zone'], ['ContactOptions', 'contact_options_title', 'Contact options'],
+  ['Gender', 'gender', 'Gender'], ['Notes', 'notes', 'Notes'], ['Created', 'col_added', 'Added'],
+] as const
 // Loaded on open like every other modal here: the field history is a rare
 // read, and its float pulls the shared change table with it.
 const EntityRecordsFloat = lazyRetry(() => import('../shared/EntityRecordsFloat.tsx'), 'delivery-records-float')
@@ -106,6 +111,9 @@ interface DeliveryTabProps {
   active?: boolean
   // See CustomersTab.tsx's identical prop for why this exists.
   initialSearch?: string
+  onLinkTaken?: () => void
+  /** The place in the page's tab row for Manage and Add, when it has one. */
+  actionHost?: HTMLElement | null
 }
 
 interface DeliveryContact extends Record<string, unknown> {
@@ -305,8 +313,6 @@ interface DeliveryFormProps {
 function DeliveryForm({ contact, onSave, onUseExisting, onClose, t }: DeliveryFormProps) {
   const init: DeliveryPayload = contact ? { ...contact } : { name: '', phone: '', area: '', address: '', notes: '', gender: '' }
   const [form, setForm] = useState<DeliveryPayload>(init)
-  // S4-21: dismissing this modal with edits raises the discard prompt.
-  const { dirty: formDirty } = useFormDirty(form, String(contact?.id ?? 'new'))
   // The Contact Options as the form first showed them: a save that leaves them alone does not send them (contactPhoneFields.ts).
   const [initialOptions] = useState(() => {
     const parsed = parseDeliveryOptions(init.address)
@@ -314,6 +320,8 @@ function DeliveryForm({ contact, onSave, onUseExisting, onClose, t }: DeliveryFo
     return [BLANK_OPTION()]
   })
   const [options, setOptions] = useState(initialOptions)
+  // S4-21: dismissing this modal with edits raises the discard prompt. The Contact Options count as they would be saved: a blank one is nothing.
+  const { dirty: formDirty } = useFormDirty([form, serializeDeliveryOptions(options)], String(contact?.id ?? 'new'))
   const [saving, setSaving] = useState(false)
   const [localError, setLocalError] = useState('')
   const [confirmOpen, setConfirmOpen] = useState(false)
@@ -428,11 +436,11 @@ function DeliveryForm({ contact, onSave, onUseExisting, onClose, t }: DeliveryFo
         <div>
           <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <label className="text-sm font-medium text-gray-700 dark:text-gray-300">
-              Contact Options
-              <span className="ml-1.5 text-xs font-normal text-gray-400">Up to {CONTACT_OPTION_LIMIT} riders or zones</span>
+              {t('contact_options_title') || 'Contact options'}
+              <span className="ml-1.5 text-xs font-normal text-gray-400">{(t('contact_options_limit') || 'Up to {limit}.').replace('{limit}', String(CONTACT_OPTION_LIMIT))}</span>
             </label>
             <button type="button" onClick={addOption} disabled={options.length >= CONTACT_OPTION_LIMIT} className="rounded-lg px-2 py-1 text-xs font-medium text-blue-500 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-blue-900/20">
-              + Add Option
+              + {t('add_address_option') || 'Add option'}
             </button>
           </div>
           <div className="max-h-64 space-y-2 overflow-y-auto pr-0.5">
@@ -486,7 +494,6 @@ function DeliveryForm({ contact, onSave, onUseExisting, onClose, t }: DeliveryFo
             CustomerFormModal.tsx's own fix. */}
         <div className="sticky bottom-0 -mx-5 -mb-5 flex gap-3 border-t border-gray-200 bg-white px-5 pb-5 pt-4 dark:border-gray-700 dark:bg-gray-800">
           <button type="button" className="btn-primary flex-1" onClick={handleSave} disabled={saving}>{saving ? (t('saving') || 'Saving...') : t('save')}</button>
-          <button type="button" className="btn-secondary" onClick={onClose} disabled={saving}>{t('cancel')}</button>
         </div>
       </div>
       {confirmOpen ? (
@@ -510,7 +517,8 @@ function DeliveryForm({ contact, onSave, onUseExisting, onClose, t }: DeliveryFo
 }
 
 // ?€?€ DeliveryTab ?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€
-function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabProps) {
+function DeliveryTab({ t, notify, active = true, initialSearch, onLinkTaken, actionHost }: DeliveryTabProps) {
+  const [pagerHost, setPagerHost] = useState<HTMLDivElement | null>(null)
   const { can, user, getPermissionTier, fmtUSD, fmtKHR, language } = useApp()
   // routes/contacts.ts 403s DELETE and POST /bulk-delete-jobs outright for
   // the Review Required tier rather than queueing them, so those controls
@@ -536,6 +544,9 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
   // Client-side export gated by the modeled 'contacts:export' action, matching
   // the Customers/Suppliers tabs and the Products precedent.
   const canExportContacts = can('contacts', 'export')
+  const canRef = useRef(can)
+  canRef.current = can
+  const mayExport = () => canRef.current('contacts', 'export')
   const canViewFinancialHistory = can('contacts', 'financial_history')
 
   const { syncChannel } = useSync()
@@ -569,12 +580,8 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
   }
   const [contacts, setContacts] = useState<DeliveryContact[]>([])
   const [search,   setSearch]   = useState('')
-  const appliedInitialSearchRef = useRef<string | undefined>(undefined)
-  useEffect(() => {
-    if (!initialSearch || initialSearch === appliedInitialSearchRef.current) return
-    appliedInitialSearchRef.current = initialSearch
-    setSearch(initialSearch)
-  }, [initialSearch])
+  const showOnly = (name: string) => { setSearch(name); setYearFilter('all'); setMonthFilter('all'); setGenderPicks([]) }
+  useLinkedSearch(initialSearch, onLinkTaken, showOnly)
   const [modal,    setModal]    = useState<DeliveryModal>(null)
   useEffect(() => {
     if (!canViewFinancialHistory) setModal((current) => current === 'report' ? 'detail' : current)
@@ -597,13 +604,14 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
   const [bulkActionBusy, setBulkActionBusy] = useState(false)
   const [yearFilter, setYearFilter] = useState('all')
   const [monthFilter, setMonthFilter] = useState('all')
-  const [genderFilter, setGenderFilter] = useState('all')
+  const [genderPicks, setGenderPicks] = useState<string[]>([])
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc')
   const [groupMode, setGroupMode] = useState<DeliveryGroupMode>('time')
   // Server paging state -- see deliveryQuery below (Part-77 parity finding).
   const [deliveryPage, setDeliveryPage] = useState(1)
   const [deliveryPageSize, setDeliveryPageSize] = useState(DEFAULT_PAGE_SIZE)
   const [deliveryTotal, setDeliveryTotal] = useState(0)
+  const [availableYears, setAvailableYears] = useState<string[]>([])
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(() => new Set())
   const [historyReady, setHistoryReady] = useState(false)
   // Y1: same shared 180ms debounce as the other list pages (was only
@@ -616,63 +624,41 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
     search: deferredSearch.trim() || undefined,
     year: yearFilter !== 'all' ? yearFilter : undefined,
     month: yearFilter !== 'all' && monthFilter !== 'all' ? monthFilter : undefined,
+    gender: picksParam(genderPicks),
     // Server-side ORDER BY + paging -- same wiring and reasoning as
     // SuppliersTab.tsx's supplierQuery (Part-77 parity finding).
     sort: groupMode === 'alphabet' ? 'name' : 'created',
     dir: groupMode === 'alphabet' ? 'asc' : sortDirection,
     page: deliveryPage,
     pageSize: deliveryPageSize,
-  }), [deferredSearch, deliveryPage, deliveryPageSize, groupMode, monthFilter, sortDirection, yearFilter])
+  }), [deferredSearch, deliveryPage, deliveryPageSize, genderPicks, groupMode, monthFilter, sortDirection, yearFilter])
   // Reset to page 1 whenever the result set is re-scoped; self-heal a page
   // stranded past the last one -- see SuppliersTab.tsx's twin comments.
-  useEffect(() => { setDeliveryPage(1) }, [deferredSearch, groupMode, monthFilter, sortDirection, yearFilter])
+  useEffect(() => { setDeliveryPage(1) }, [deferredSearch, genderPicks, groupMode, monthFilter, sortDirection, yearFilter])
   const deliveryTotalPages = Math.max(1, Math.ceil(Math.max(0, Number(deliveryTotal || 0)) / Math.max(1, Number(deliveryPageSize || 1))))
   useEffect(() => {
     if (deliveryPage > deliveryTotalPages) setDeliveryPage(deliveryTotalPages)
   }, [deliveryPage, deliveryTotalPages])
 
-  // Same fix as CustomersTab.tsx's own filteredBySearch (see its comment):
-  // the server's delivery_contacts_fts search (part 108) is typo/joiner/
-  // order-tolerant, this literal `.includes()` chain was not, so it could
-  // hide a delivery contact the server correctly matched. Switched to the
-  // shared `fuzzyTextMatches` over a joined haystack matching
-  // delivery_contacts_fts's own column set (name, phone, area, address).
-  const filteredBySearch = useMemo(() => contacts.filter((contact) => (
-    fuzzyTextMatches(
-      [contact.name, contact.phone, contact.area, contact.address].join(' '),
-      deferredSearch,
-    )
-  )), [contacts, deferredSearch])
-
-  // Same same-page gender narrowing as CustomersTab.tsx/SuppliersTab.tsx
-  // (see their comments -- no server-side gender query param on GET
-  // /delivery-contacts).
-  const filteredByGender = useMemo(
-    () => (genderFilter === 'all' ? filteredBySearch : filteredBySearch.filter((contact) => (
-      genderFilter === 'unspecified' ? !contact.gender : contact.gender === genderFilter
-    ))),
-    [filteredBySearch, genderFilter],
-  )
-
+  // Search, date and gender are the server's, before paging: narrowing the page again here would hide rows the count includes.
   const timeMode = useMemo(() => getTimeGroupingMode(yearFilter, monthFilter), [monthFilter, yearFilter])
-  const availableYears = useMemo(() => getAvailableYears(filteredByGender, (contact) => contact?.created_at), [filteredByGender])
   const filteredSections = useMemo(() => (
     groupMode === 'alphabet'
-      ? buildAlphabetActionSections(filteredByGender, {
+      ? buildAlphabetActionSections(contacts, {
         getName: (contact) => contact?.name,
         getItemId: (contact) => Number(contact?.id),
         sortDirection: 'asc',
       })
-      : buildTimeActionSections(filteredByGender, {
+      : buildTimeActionSections(contacts, {
         getDate: (contact) => contact?.created_at,
         getItemId: (contact) => Number(contact?.id),
-        year: yearFilter,
-        month: monthFilter,
+        year: 'all',
+        month: 'all',
         timeMode,
         groupMode: 'time',
         sortDirection,
       })
-  ), [filteredByGender, groupMode, monthFilter, sortDirection, timeMode, yearFilter])
+  ), [contacts, groupMode, sortDirection, timeMode])
   useEffect(() => {
     setCollapsedSections((current) => new Set([...current].filter((id) => filteredSections.some((section) => section.id === id))))
   }, [filteredSections])
@@ -711,8 +697,8 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
     setSelectedIds((current) => current.size ? new Set<number>() : current)
     setModal((current) => current === 'import' ? null : current)
   }, [canImportContacts, setSelectedIds])
-  // H1+X5 (Part 402): exports go through the shared options dialog.
-  const [exportDialog, setExportDialog] = useState<{ rows: Array<Record<string, unknown>>; baseName: string } | null>(null)
+  const [exportOpen, setExportOpen] = useState(false)
+  useEffect(() => { setExportOpen(false) }, [canExportContacts, user?.id])
   // 11.1/11.2 (B6): in select mode a cell click toggles the row; out of it
   // the cell keeps opening the detail panel (long-press enters the mode).
   const handleContactCellClick = (contact: DeliveryContact) => {
@@ -749,17 +735,17 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
     {
       id: 'gender',
       label: tr('gender', 'Gender'),
+      multiple: true,
       options: [
-        { id: 'gender-all', label: tr('all', 'All'), active: genderFilter === 'all', onClick: () => setGenderFilter('all') },
-        { id: 'gender-male', label: tr('male', 'Male'), active: genderFilter === 'male', onClick: () => setGenderFilter('male') },
-        { id: 'gender-female', label: tr('female', 'Female'), active: genderFilter === 'female', onClick: () => setGenderFilter('female') },
-        { id: 'gender-other', label: tr('other', 'Other'), active: genderFilter === 'other', onClick: () => setGenderFilter('other') },
-        { id: 'gender-unspecified', label: tr('unspecified', 'Unspecified'), active: genderFilter === 'unspecified', onClick: () => setGenderFilter('unspecified') },
+        { id: 'gender-all', label: tr('all', 'All'), active: !genderPicks.length, onClick: () => setGenderPicks([]) },
+        ...([['male', 'Male'], ['female', 'Female'], ['other', 'Other'], ['unspecified', 'Unspecified']] as const).map(([value, fallback]) => (
+          { id: `gender-${value}`, label: tr(value, fallback), active: genderPicks.includes(value), onClick: () => setGenderPicks((current) => togglePick(current, value)) }
+        )),
       ],
     },
 
-  ]), [availableYears, genderFilter, groupMode, language, monthFilter, sortDirection, tr, yearFilter])
-  const activeFilterCount = countActiveFlags([yearFilter !== 'all', monthFilter !== 'all', sortDirection !== 'desc', groupMode !== 'time', genderFilter !== 'all'])
+  ]), [availableYears, genderPicks, groupMode, language, monthFilter, sortDirection, tr, yearFilter])
+  const activeFilterCount = countActiveFlags([yearFilter !== 'all', monthFilter !== 'all', sortDirection !== 'desc', groupMode !== 'time', genderPicks.length > 0])
   const toggleSectionCollapsed = (sectionId: string) => setCollapsedSections((current) => {
     const next = new Set(current)
     if (next.has(sectionId)) next.delete(sectionId)
@@ -833,13 +819,16 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
         setContacts(rows)
         // Paged response envelope -- same extraction as SuppliersTab.tsx.
         const payload = data && typeof data === 'object' && !Array.isArray(data)
-          ? data as { total?: unknown; page?: unknown; pageSize?: unknown }
+          ? data as { total?: unknown; page?: unknown; pageSize?: unknown; availableYears?: unknown }
           : null
         setDeliveryTotal(Number(payload?.total || rows.length || 0))
         if (payload) {
           setDeliveryPage(Number(payload.page || deliveryPage) || 1)
           setDeliveryPageSize(Number(payload.pageSize || deliveryPageSize) || deliveryPageSize)
         }
+        setAvailableYears(Array.isArray(payload?.availableYears)
+          ? payload.availableYears.map((value) => String(value)).filter((value) => /^\d{4}$/.test(value))
+          : getAvailableYears(rows, (contact) => contact?.created_at))
         loadedOnceRef.current = true
         setLoadError('')
       } catch (error: unknown) {
@@ -912,7 +901,7 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
       if (selected && oldName && oldName.toLowerCase() !== newName.toLowerCase()) {
         const impact = await getDeliveryApi().getDeliveryContactRenameImpact(selected.id, newName)
         if (impact.target_exists) {
-          notify(`"${newName}" already exists. Use Conflicts to choose which delivery contact to keep.`, 'warning')
+          notify(tr('contact_name_exists', '"{name}" already exists. Choose in Conflicts which to keep.', '«{name}» មានរួចហើយ។ ជ្រើសក្នុងទំនាស់ទិន្នន័យ ថាត្រូវទុកមួយណា។').replace('{name}', () => newName), 'warning')
           return
         }
         const choice = await askRenameChoice({ kind: 'delivery_contact', from: oldName, to: newName, impact, choices: ['carry', 'only'] })
@@ -1139,94 +1128,101 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
     }
   }
 
-  return (
-    <div className="flex flex-col gap-3">
-      {/* Manage (Import + Export folded into one dropdown, same pattern
-          Products.tsx uses) / History / Add Delivery -- History before
-          Manage per the ordering used on Products. */}
-      <div className="flex min-w-0 items-stretch gap-1.5 overflow-x-auto pb-1">
-        <ActionHistoryBar history={actionHistory as unknown as ActionHistoryBarHistory} t={t} className="shrink-0 sm:min-w-0 sm:flex-1" showLabel dense />
-        {(canImportContacts || canExportContacts) ? (
-        <LazyPortalMenu
-          align="auto"
-          triggerWrapperClassName="min-w-0 flex-1"
-          trigger={(
-            <button
-              type="button"
-              className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 shadow-sm transition-colors hover:border-blue-400 hover:bg-blue-50/60 hover:text-blue-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-blue-500 dark:hover:bg-slate-700/80 dark:hover:text-blue-300 sm:text-sm"
-              aria-haspopup="true"
-              aria-label={tr('manage', 'Manage', 'គ្រប់គ្រង')}
-              title={tr('manage', 'Manage', 'គ្រប់គ្រង')}
-            >
-              <Settings2 className="h-4 w-4 shrink-0" />
-              <span className="truncate">{tr('manage', 'Manage', 'គ្រប់គ្រង')}</span>
-            </button>
-          )}
-          items={([
+  const contactExportRows = (rows: DeliveryContact[]) => rows.map((contact) => {
+    const gender = String(contact.gender || '').toLowerCase()
+    const options = parseDeliveryOptions(contact.address)
+    const primaryOption = getPrimaryContactOption(options, { fallback: { name: contact.name || '', phone: contact.phone || '', area: contact.area || '' } })
+    return {
+      Name: contact.name || '',
+      Phone: primaryOption.phone || contact.phone || '',
+      Area: primaryOption.area || contact.area || '',
+      ContactOptions: buildContactOptionSummary(options, { mode: 'area' }),
+      Gender: ['male', 'female', 'other'].includes(gender) ? tr(gender, gender) : contact.gender || '',
+      Notes: contact.notes || '',
+      Created: contact.created_at ? fmtDateTime24(contact.created_at) : '',
+    }
+  })
+
+  const readDeliveryExport = async ({ signal, onProgress }: ExportRequest) => {
+    try {
+      const { sort, dir, page, pageSize, ...filters } = deliveryQuery
+      const answer = await (await loadContactReadTransportModule()).getContactExport('delivery-contacts', filters, { sort, dir }, { signal, onProgress })
+      return {
+        ...answer,
+        rows: contactExportRows(answer.rows as DeliveryContact[]),
+        stillCurrent: () => {
+          if (answer.stillCurrent()) return true
+          notify(tr('export_stopped', 'Export stopped. No file was saved.'), 'error')
+          return false
+        },
+      }
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code === 'export_unavailable') throw new Error(tr('export_not_available', 'Export is not available yet.'))
+      if ((error as { name?: unknown } | null)?.name === 'AbortError') throw new Error('')
+      throw error
+    }
+  }
+
+  const exportSources = (): ExportSource[] => {
+    const searched = deferredSearch.trim()
+    const picked = [
+      searched ? `"${searched}"` : '',
+      genderPicks.map((value) => (value === 'unspecified' ? tr('no_gender', 'No gender') : tr(value, value))).join(', '),
+      yearFilter === 'all' ? '' : monthFilter === 'all' ? yearFilter : `${monthFilter.padStart(2, '0')}/${yearFilter}`,
+    ].filter(Boolean)
+    const ticked = contacts.filter((contact) => selectedIds.has(Number(contact.id)))
+    return [
+      {
+        id: 'matching',
+        label: tr('export_all_matching', 'All matching'),
+        detail: picked.join(' · '),
+        count: refreshing || loadError || search !== deferredSearch ? null : deliveryTotal,
+        fileName: picked.length ? 'delivery-contacts-filtered' : 'delivery-contacts',
+        load: readDeliveryExport,
+      },
+      // A ticked row this page does not hold cannot be written, so the file is refused rather than cut.
+      ...(selectedIds.size ? [{
+        id: 'selected',
+        label: tr('selected', 'Selected'),
+        count: ticked.length,
+        fileName: 'delivery-contacts-selected',
+        load: async () => ({ rows: contactExportRows(ticked), total: selectedIds.size, stopped: ticked.length < selectedIds.size }),
+      }] : []),
+    ]
+  }
+
+  const pageActions = contactPageActions({
+    manageLabel: tr('manage', 'Manage', 'គ្រប់គ្រង'),
+    add: canAddContact ? { label: tr('add_delivery_contact', 'Add Delivery', 'បន្ថែមអ្នកដឹកជញ្ជូន'), short: tr('add', 'Add', 'បន្ថែម'), onClick: () => { setSelected(null); setModal('form') } } : null,
+    manageItems: ([
             ...(canImportContacts ? [{ label: tr('import_contacts', 'Import', 'នាំចូល'), onClick: () => { if (!canImportContactsRef.current) return; setModal('import') }, color: 'blue' as const, icon: <Download className="h-4 w-4 shrink-0" /> }] : []),
             ...(canExportContacts ? [{
               label: tr('export', 'Export', 'នាំចេញ'),
               color: 'green',
               icon: <Upload className="h-4 w-4 shrink-0" />,
-              onClick: async () => {
-                const rows = visibleContacts.map(c => {
-                  const options = parseDeliveryOptions(c.address)
-                  const primaryOption = getPrimaryContactOption(options, {
-                    fallback: { name: c.name || '', phone: c.phone || '', area: c.area || '' },
-                  })
-                  return {
-                    Name: c.name || '',
-                    Phone: primaryOption.phone || c.phone || '',
-                    Area: primaryOption.area || c.area || '',
-                    ContactOptions: buildContactOptionSummary(options, { mode: 'area' }),
-                    Gender: c.gender || '',
-                    Notes: c.notes || '',
-                    Created: c.created_at || '',
-                  }
-                })
-                // H1+X5 (Part 402): shared options dialog instead of a
-                // fixed xlsx download.
-                setExportDialog({ rows, baseName: 'delivery-contacts' })
-              },
+              onClick: () => { if (mayExport()) setExportOpen(true) },
             }] : []),
-          ] as PortalMenuItem[])}
-        />
-        ) : null}
-        {canAddContact ? (
-        <button
-          className="inline-flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl border border-blue-700 bg-blue-600 px-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 hover:border-blue-800 sm:text-sm"
-          onClick={() => { setSelected(null); setModal('form') }}
-          title={tr('add_delivery_contact', 'Add Delivery', 'បន្ថែមអ្នកដឹកជញ្ជូន')}
-          aria-label={tr('add_delivery_contact', 'Add Delivery', 'បន្ថែមអ្នកដឹកជញ្ជូន')}
-        >
-          <Plus className="h-4 w-4 shrink-0" />
-          <span className="sm:hidden">{tr('add', 'Add', 'បន្ថែម')}</span>
-          <span className="hidden truncate sm:inline">{tr('add_delivery_contact', 'Add Delivery', 'បន្ថែមអ្នកដឹកជញ្ជូន')}</span>
-        </button>
-        ) : null}
-      </div>
+          ] as PortalMenuItem[]),
+  })
 
-      {/* Search + filter pin to the top of the page's scroll container while
-          scrolling -- same `sticky top-2` treatment as Products/Inventory/
-          Sales/Returns/Branches/CustomersTab/SuppliersTab (Aug 11 2026
-          UI-polish request). This tab renders under Contacts.tsx's own
-          Customers/Suppliers/Delivery tab bar, which is NOT sticky and
-          scrolls away like the rest of that page's chrome -- only this row
-          pins. No separate select-all row here: ContactTable renders its
-          own selectAll control inside the table header via the `selectAll`
-          prop below. */}
-      <div className="sticky top-2 z-30 -mx-1 flex min-w-0 items-center gap-2 bg-gray-50 pb-2 pt-1 dark:bg-gray-900 sm:mx-0">
-        <div className="flex gap-2 items-center flex-1 min-w-0">
+  return (
+    <div className="flex flex-col gap-3">
+      <ContactToolbar
+        history={<ActionHistoryBar history={actionHistory as unknown as ActionHistoryBarHistory} t={t} className="shrink-0" showLabel />}
+        actions={pageActions}
+        actionHost={actionHost}
+        pagerRef={setPagerHost}
+        search={(
           <SearchInput
             id="delivery-search"
             name="delivery_search"
             value={search}
             onChange={setSearch}
             placeholder={t('search_delivery_placeholder')||'Search...'}
-            className="min-w-0 max-w-xs flex-1"
+            className="block w-full"
           />
-        </div>
-        <div className="flex gap-1.5 items-center overflow-x-auto flex-nowrap flex-shrink-0">
+        )}
+      >
           {loadError ? (
             <button
               type="button"
@@ -1254,13 +1250,12 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
               setMonthFilter('all')
               setSortDirection('desc')
               setGroupMode('time')
-              setGenderFilter('all')
+              setGenderPicks([])
             }}
             compact
             mobileIconOnly
           />
-        </div>
-      </div>
+      </ContactToolbar>
 
       {loadError ? (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900/60 dark:bg-amber-900/20 dark:text-amber-200">
@@ -1273,6 +1268,8 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
         rows={displayRows}
         emptyLabel={refreshing ? (t('searching') || 'Searching...') : (t('no_delivery_contacts')||'No delivery contacts')}
         columns={deliveryColumns}
+        widthTable="contacts_delivery"
+        columnKeys={['name', 'phone', 'area', 'gender', 'added']}
         selectAll={selectAllProp}
         selectionModeActive={selectionModeActive}
         totalCount={deliveryTotal || visibleContacts.length}
@@ -1416,7 +1413,7 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
           return (
           <div
             key={contact.id}
-            className={`card p-3 flex cursor-pointer select-none items-center gap-3 ${selectedIds.has(Number(contact.id)) ? 'ring-2 ring-blue-400 bg-blue-50 dark:bg-blue-900/20' : ''}`}
+            className={`card flex min-h-11 cursor-pointer select-none items-center gap-2 px-3 py-2 ${selectedIds.has(Number(contact.id)) ? 'ring-2 ring-blue-400 bg-blue-50 dark:bg-blue-900/20' : ''}`}
             onClick={() => handleContactCellClick(contact)}
             {...(canBulkContacts && !selectionModeActive ? cardLongPress : {})}
             onClickCapture={(event) => {
@@ -1432,23 +1429,21 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
               <input id={`delivery-card-select-${contact.id}`} name={`delivery_card_select_${contact.id}`} type="checkbox" className="w-5 h-5 cursor-pointer rounded" checked={selectedIds.has(Number(contact.id))} onChange={() => toggleOne(contact.id)} />
             </div>
             ) : null}
-            <div className="w-9 h-9 bg-green-100 dark:bg-green-900/40 rounded-full flex items-center justify-center text-green-600 font-bold text-sm flex-shrink-0">
-              {contact.name?.[0]?.toUpperCase()}
-            </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-1.5">
                 <span className="detail-scroll-text text-sm font-semibold text-gray-900 dark:text-white">{contact.name}</span>
                 {contactCount > 0 ? (
-                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-green-100 px-1.5 py-0.5 text-[10px] font-semibold text-green-600 dark:bg-green-900/40 dark:text-green-300" title={`${contactCount} ${tr('contact_options', 'contact options')}`}>
+                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-green-100 px-1.5 py-0.5 text-[10px] font-semibold text-green-600 dark:bg-green-900/40 dark:text-green-300" title={`${contactCount} ${tr('contact_options', 'contact options')}`}>
                     <Phone className="h-2.5 w-2.5" />{contactCount}
                   </span>
                 ) : null}
               </div>
-              {cardMeta ? <div className="mt-0.5 detail-scroll-text text-[11px] text-gray-500">{cardMeta}</div> : null}
+              {cardMeta ? <div className="detail-scroll-text text-[11px] text-gray-500">{cardMeta}</div> : null}
             </div>
           </div>
           )
         }}
+        pagerHost={pagerHost}
       />
 
       {modal === 'form' && isContactFormAllowed(contactWrite, selected) && <DeliveryForm contact={selected} onSave={handleSave} onUseExisting={handleUseExisting} onClose={() => { setModal(null); setSelected(null) }} t={t} />}
@@ -1469,7 +1464,7 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
               [t('phone'), primaryOption.phone || selected.phone],
               [t('area_zone')||'Area / Zone', primaryOption.area || selected.area],
               [t('gender') || 'Gender', selected.gender ? (tr(selected.gender, selected.gender)) : (tr('unspecified', 'Unspecified'))],
-              ['Contact Options', buildContactOptionSummary(options, { mode: 'area' })],
+              [t('contact_options_title') || 'Contact options', buildContactOptionSummary(options, { mode: 'area' })],
               [t('notes'), selected.notes],
               [t('col_added')||'Added', fmtDateTime24(selected.created_at)],
             ]
@@ -1501,17 +1496,18 @@ function DeliveryTab({ t, notify, active = true, initialSearch }: DeliveryTabPro
           />
         </Suspense>
       ) : null}
-      {exportDialog ? (
+      {exportOpen && canExportContacts ? (
         <Suspense fallback={null}>
-          <ExportOptionsDialog
+          <ExportStepsDialog
             title={t('export_options_title') || 'Export options'}
-            fileBaseName={exportDialog.baseName}
-            columns={columnsFromRows(exportDialog.rows)}
-            rows={exportDialog.rows}
+            fileBaseName="delivery-contacts"
+            sources={exportSources()}
+            columns={DELIVERY_EXPORT_COLUMNS.map(([key, word, fallback]) => ({ key, label: tr(word, fallback) }))}
             rememberKey="contacts-delivery"
+            canExport={mayExport}
             t={t}
             notify={notify}
-            onClose={() => setExportDialog(null)}
+            onClose={() => setExportOpen(false)}
           />
         </Suspense>
       ) : null}

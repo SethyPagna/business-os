@@ -69,7 +69,7 @@ for (const file of tabs) {
   const source = read(`../src/components/contacts/${file}`)
   assert.match(source, /^ {2}const contactWrite = contactWriteAccess\(can\)$/m, `${file} derives access from can() only`)
   assert.match(source, /^ {2}const \{ canAdd: canAddContact, canEdit: canEditContact \} = contactWrite$/m, `${file} takes add and edit unmodified`)
-  assert.match(source, /\{canAddContact \? \(\s*<button[^]*?<Plus className="h-4 w-4 shrink-0" \/>[^]*?<\/button>\s*\) : null\}/, `${file} renders the Add button only with contacts.add`)
+  assert.match(source, /^ {4}add: canAddContact \? \{ label: [^\n]*\} : null,$/m, `${file} hands the page buttons an Add only with contacts.add`)
   assert.equal((source.match(/setSelected\(null\); setModal\('form'\)/g) || []).length, 1, `${file} has exactly one Add entry point, and it is the gated button`)
   assert.match(source, /<ThreeDotMenu[^\n]*onEdit=\{canEditContact \? \(\) => \{[^\n]*\} : undefined\}/, `${file} row menu omits Edit without contacts.edit`)
   assert.match(source, /onEdit=\{canEditContact \? \(\) => setModal\('form'\) : undefined\}/, `${file} detail float omits Edit without contacts.edit`)
@@ -133,13 +133,13 @@ function loadModule(file: string, store: Store, overrides: Record<string, unknow
   const labels: Record<string, string> = { edit: 'EDIT-LABEL', delete: 'DELETE-LABEL', close: 'CLOSE-LABEL' }
   const render = (props: Record<string, unknown>) => renderToStaticMarkup(React.createElement(DetailModal, { item: { id: 1, name: 'A' }, fields: [], onClose() {}, t: (key: string) => labels[key], ...props }))
   const full = render({ onEdit() {}, onDelete() {} })
-  assert.ok(full.includes('EDIT-LABEL') && full.includes('DELETE-LABEL') && full.includes('CLOSE-LABEL'), 'with handlers the float draws Edit, Delete and Close')
+  assert.ok(full.includes('EDIT-LABEL') && full.includes('DELETE-LABEL') && !full.includes('CLOSE-LABEL'), 'with handlers the float draws Edit and Delete, and no second Close beside the window X')
   const noEdit = render({ onDelete() {} })
   assert.ok(!noEdit.includes('EDIT-LABEL') && noEdit.includes('DELETE-LABEL'), 'no edit handler: no Edit button, Delete stays')
   const noDelete = render({ onEdit() {} })
   assert.ok(noDelete.includes('EDIT-LABEL') && !noDelete.includes('DELETE-LABEL'), 'no delete handler: no Delete button, Edit stays')
   const neither = render({})
-  assert.ok(!neither.includes('EDIT-LABEL') && !neither.includes('DELETE-LABEL') && neither.includes('CLOSE-LABEL'), 'a read-only role still gets Close')
+  assert.ok(!neither.includes('EDIT-LABEL') && !neither.includes('DELETE-LABEL') && !neither.includes('CLOSE-LABEL'), 'a read-only role gets no buttons at all: the window X closes it')
 }
 assert.match(read('../src/components/contacts/shared.tsx').split('export function ThreeDotMenu')[1], /onEdit && \{ label:/, 'ThreeDotMenu drops Edit when no handler is passed')
 console.log('PASS Customers, Suppliers and Delivery withhold Add and Edit without the action; the real DetailModal renders accordingly')
@@ -180,6 +180,7 @@ assert.deepEqual(writeRoutes, [
   'POST \'/customers/link-conflicts/relink\'',
   'POST \'/customers/link-conflicts/resolve-missing\'',
   'POST \'/customers/link-conflicts/undismiss\'',
+  'POST \'/suppliers/attribute-lots\'',
   'POST `${config.path}/:id/portal-reset`',
   'POST `${config.path}/bulk-delete-jobs/:id/cancel`',
   'POST `${config.path}/bulk-delete-jobs`',
@@ -190,6 +191,11 @@ assert.deepEqual(writeRoutes, [
   'POST config.path',
   'PUT `${config.path}/:id`',
 ].sort(), 'the set of contact write routes changed -- decide its gate, then update this list')
+// Setting a supplier on received dates is a product edit, not a contact one: full edit, the supplier action and sight of suppliers.
+const attribute = routeHead('app.post(\'/suppliers/attribute-lots\'')
+assert.match(attribute, /getActionTier\(user, 'products', 'edit'\) !== 'full'[^\n]*403/)
+assert.match(attribute, /!canViewSupplier\(user\)[^\n]*403/)
+assert.match(attribute, /getActionTier\(user, 'products', 'supplier'\) === 'none'[^\n]*403/)
 // Import: the route needs Add or Edit, and the apply refuses each row it may not write (cloudflare test-contact-import-add-edit-pure.cjs drives the engine).
 const importJobs = read('../../cloudflare/src/routes/importJobs.ts')
 assert.match(importJobs, /overrideSection === 'contacts' && isActionBlocked\(user, 'contacts', 'add'\) && isActionBlocked\(user, 'contacts', 'edit'\)/, 'the import route refuses a role with neither Add nor Edit')

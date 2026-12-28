@@ -1,15 +1,16 @@
 import Sentences from '../shared/Sentences.tsx'
 import ProductNameRail from '../shared/ProductNameRail'
+import EntityLink from '../shared/EntityLink.tsx'
 import type { ComponentProps, ReactNode } from 'react'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { columnsFromRows } from '../../utils/exportOptions.ts'
+import { exportRangeText, type ExportRequest } from '../../utils/exportSteps.ts'
+import { picksParam, togglePick } from '../../utils/filterPicks.ts'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
 import type { PermissionUser } from '../../utils/permissions.ts'
 import ArrowRightLeft from 'lucide-react/dist/esm/icons/arrow-right-left.js'
 import ArrowRight from 'lucide-react/dist/esm/icons/arrow-right.js'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js'
-import GitMerge from 'lucide-react/dist/esm/icons/git-merge.js'
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
 // N13: Transfer History is a history surface, so its branch pair, actor and
 // note go through the one shared row model -- the card said "N/A", the table
@@ -25,9 +26,9 @@ import { effectiveLowStockThreshold } from '../../utils/lowStockSettings.ts'
 import type { QueryParams } from '../../api/query.ts'
 import Modal from '../shared/Modal'
 import InfoHint from '../shared/InfoHint.tsx'
-import ActionHistoryBar from '../shared/ActionHistoryBar'
-import FilterMenu from '../shared/FilterMenu'
 import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
+import ActionHistoryBar from '../shared/ActionHistoryBar'
+import FilterMenu, { SectionOptionList, type FilterSection } from '../shared/FilterMenu'
 import { useTodayRange } from '../shared/useTodayRange.ts'
 import { type DateTimeRange } from '../shared/DateTimeRangePicker'
 import PaginationControls, { clampPage, DEFAULT_PAGE_SIZE, TopPager } from '../shared/PaginationControls'
@@ -119,6 +120,7 @@ interface AppContextValue {
   user?: AppUser | null
   notify: NotifyFunction
   fmtUSD: (value: number) => string
+  navigateTo: (pageId: string, anchor?: string) => void
 }
 
 interface SyncContextValue {
@@ -273,7 +275,7 @@ const LazyTransferModal = lazyRetry(async () => ({ default: (await import('./Tra
 // A product card's Receive opens the one Stock Session with that product
 // picked and this branch preset, like every other stock entry point.
 const LazyFastStockInModal = lazyRetry(async () => ({ default: (await import('../inventory/FastStockInModal')).default }), 'branches-stock-session')
-const ExportOptionsDialog = lazyRetry(() => import('../shared/ExportOptionsDialog'), 'branches-export-options')
+const ExportStepsDialog = lazyRetry(() => import('../shared/ExportStepsDialog.tsx'), 'branches-export-steps')
 
 function getBranchApi(): BranchApi {
   return {
@@ -377,15 +379,34 @@ function formatTransferDate(rawValue: string | null | undefined): string {
  * a compact transfer reference so the UI stays traceable without inventing a
  * receipt identifier that cannot be reconciled with the API.
  */
+// The name of each export column, for the Columns step and the file: the pack's words, with the currency after an amount.
+const BRANCH_EXPORT_NAMES: Record<string, [string, string, string?]> = {
+  Date: ['date', 'Date'],
+  Product: ['product', 'Product'],
+  From: ['from_branch', 'From Branch'],
+  To: ['to_branch', 'To Branch'],
+  Quantity: ['quantity', 'Quantity'],
+  Note: ['note', 'Note'],
+  User: ['user', 'User'],
+  Branch: ['branch', 'Branch'],
+  SKU: ['sku', 'SKU'],
+  Unit: ['unit', 'Unit'],
+  Selling_USD: ['selling_price', 'Selling price', 'USD'],
+  Cost_USD: ['cost_price', 'Cost price', 'USD'],
+  Stock_Value_USD: ['stock_value', 'Stock Value', 'USD'],
+}
+
 function formatTransferReference(id: string | number | null | undefined): string {
   const value = String(id ?? '').trim()
   return value ? `TRF-${value}` : 'TRF—'
 }
 
-export default function Branches({ embedded = false, view, showSectionNavigation = true, dateRange, onDateRangeChange, showDateRange = true }: {
+export default function Branches({ embedded = false, view, onViewChange, showSectionNavigation = true, dateRange, onDateRangeChange, showDateRange = true }: {
   embedded?: boolean
   /** Hub-controlled focused surface. Standalone use keeps internal state. */
   view?: BranchTab
+  /** Given with `view`, the Branches | Transfer records switch is drawn and reports here. */
+  onViewChange?: (view: BranchTab) => void
   /** The hub owns section navigation; do not render a second nested tab row. */
   showSectionNavigation?: boolean
   /** Controlled by BranchesHubPage in the merged view. */
@@ -395,7 +416,7 @@ export default function Branches({ embedded = false, view, showSectionNavigation
    * branch-only viewer keeps this local presentation enabled. */
   showDateRange?: boolean
 } = {}) {
-  const { can, t, user, notify, fmtUSD } = useApp()
+  const { can, t, user, notify, fmtUSD, navigateTo } = useApp()
   // Settings > Stock Alerts -- the per-branch product cards use the same
   // number the Branches stats above them are counted by.
   const lowStockConfig = useLowStockConfig()
@@ -454,7 +475,8 @@ export default function Branches({ embedded = false, view, showSectionNavigation
   const tab = view ?? internalTab
   const setTab = useCallback((nextTab: BranchTab) => {
     if (view == null) setInternalTab(nextTab)
-  }, [view])
+    else onViewChange?.(nextTab)
+  }, [view, onViewChange])
   const [modal, setModal] = useState<BranchModal>(null)
   const [selected, setSelected] = useState<BranchRecord | null>(null)
   const [transfers, setTransfers] = useState<StockTransfer[]>([])
@@ -610,8 +632,9 @@ export default function Branches({ embedded = false, view, showSectionNavigation
     })
   }, [])
   const [branchStatusFilter, setBranchStatusFilter] = useState<'all' | 'active' | 'inactive'>('all')
-  const [transferFromFilter, setTransferFromFilter] = useState<string>('all')
-  const [transferToFilter, setTransferToFilter] = useState<string>('all')
+  // Several sending and receiving branches; an empty list is All.
+  const [transferFromFilter, setTransferFromFilter] = useState<string[]>([])
+  const [transferToFilter, setTransferToFilter] = useState<string[]>([])
   // The ~3,400 closed consolidation moves (Shop -> LC Store at cutover) are hidden from the default list so a day's real
   // transfers are not buried; this toggle brings them back.
   const [showConsolidationTransfers, setShowConsolidationTransfers] = useState(false)
@@ -624,6 +647,9 @@ export default function Branches({ embedded = false, view, showSectionNavigation
   const [statDetail, setStatDetail] = useState<StatDetail | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
+  // The records request alone can fail while the branch list arrives; the rows kept are those of the filters they answered.
+  const [transfersError, setTransfersError] = useState<string | null>(null)
+  const shownTransfersKeyRef = useRef('')
   const [historyReady, setHistoryReady] = useState(false)
   const loadedOnceRef = useRef(false)
   const loadRequestRef = useRef(0)
@@ -683,8 +709,8 @@ export default function Branches({ embedded = false, view, showSectionNavigation
           tasks.transfers = () => withLoaderTimeout(
             () => branchApi.getTransfers({
               ...continuousRangeParams(branchDateRange),
-              fromBranchId: transferFromFilter !== 'all' ? transferFromFilter : undefined,
-              toBranchId: transferToFilter !== 'all' ? transferToFilter : undefined,
+              fromBranchId: picksParam(transferFromFilter),
+              toBranchId: picksParam(transferToFilter),
               ...(showConsolidationTransfers ? { includeCutover: '1' } : {}),
               page: transferPage,
               pageSize: transferPageSize,
@@ -706,6 +732,20 @@ export default function Branches({ embedded = false, view, showSectionNavigation
           const rows = Array.isArray(pageResult.items) ? pageResult.items.filter(isTransferRecord) : []
           setTransfers(rows)
           setTransferTotal(Math.max(0, Number(pageResult.total) || 0))
+        }
+
+        if (requestedMode === 'transfers') {
+          if (result.values.transfers && typeof result.values.transfers === 'object') {
+            shownTransfersKeyRef.current = requestedKey
+            setTransfersError(null)
+          } else {
+            // Rows of other dates or filters are no answer to this request.
+            if (shownTransfersKeyRef.current !== requestedKey) {
+              setTransfers([])
+              setTransferTotal(0)
+            }
+            setTransfersError(getFirstLoaderError({ transfers: result.errors.transfers }, tr('failed_to_load_data', 'Not loaded')))
+          }
         }
 
         if (!result.hasAnySuccess) {
@@ -755,7 +795,8 @@ export default function Branches({ embedded = false, view, showSectionNavigation
     }
     const shouldSilentLoad = loadedOnceRef.current && !(tab === 'transfers' && !transfers.length)
     void load(shouldSilentLoad)
-  }, [isActive, load, tab, transfers.length])
+  // Not on the count of rows: the first answer of the records would ask for the same page again.
+  }, [isActive, load, tab])
 
   useEffect(() => {
     if (!isActive) {
@@ -834,58 +875,70 @@ export default function Branches({ embedded = false, view, showSectionNavigation
 
   const branchFilterActiveCount = tab === 'branches'
     ? (branchStatusFilter !== 'all' ? 1 : 0)
-    : (transferFromFilter !== 'all' ? 1 : 0) + (transferToFilter !== 'all' ? 1 : 0) + (showConsolidationTransfers ? 1 : 0)
-  const branchFilterSections = useMemo(() => (
-    !hasBranchFilters
-      ? []
-      : tab === 'branches'
-      ? [{
-          id: 'status',
-          label: tr('status', 'Status'),
-          options: [
-            { id: 'all', label: tr('all', 'All'), active: branchStatusFilter === 'all', onClick: () => setBranchStatusFilter('all') },
-            { id: 'active', label: tr('active', 'Active'), active: branchStatusFilter === 'active', onClick: () => setBranchStatusFilter('active') },
-            { id: 'inactive', label: tr('inactive', 'Inactive'), active: branchStatusFilter === 'inactive', onClick: () => setBranchStatusFilter('inactive') },
-          ],
-        }]
-      : [
-          {
-            id: 'from',
-            label: tr('from_branch', 'From'),
-            searchable: true,
-            options: [
-              { id: 'all', label: tr('all', 'All'), active: transferFromFilter === 'all', onClick: () => { setTransferFromFilter('all'); setTransferPage(1) } },
-              ...transferHistoryBranchOptions.map((branch) => ({
-                id: branch.id,
-                label: branch.name,
-                active: transferFromFilter === String(branch.id),
-                onClick: () => { setTransferFromFilter(String(branch.id)); setTransferPage(1) },
-              })),
-            ],
-          },
-          {
-            id: 'to',
-            label: tr('to_branch', 'To'),
-            searchable: true,
-            options: [
-              { id: 'all', label: tr('all', 'All'), active: transferToFilter === 'all', onClick: () => { setTransferToFilter('all'); setTransferPage(1) } },
-              ...transferHistoryBranchOptions.map((branch) => ({
-                id: branch.id,
-                label: branch.name,
-                active: transferToFilter === String(branch.id),
-                onClick: () => { setTransferToFilter(String(branch.id)); setTransferPage(1) },
-              })),
-            ],
-          },
-        ]
-  ), [hasBranchFilters, tab, branchStatusFilter, transferFromFilter, transferToFilter, transferHistoryBranchOptions, tr])
+    : (transferFromFilter.length ? 1 : 0) + (transferToFilter.length ? 1 : 0) + (showConsolidationTransfers ? 1 : 0)
+  const branchFilterSections = useMemo((): FilterSection[] => {
+    if (tab === 'branches') {
+      if (!hasBranchFilters) return []
+      return [{
+        id: 'status',
+        label: tr('status', 'Status'),
+        options: [
+          { id: 'all', label: tr('all', 'All'), active: branchStatusFilter === 'all', onClick: () => setBranchStatusFilter('all') },
+          { id: 'active', label: tr('active', 'Active'), active: branchStatusFilter === 'active', onClick: () => setBranchStatusFilter('active') },
+          { id: 'inactive', label: tr('inactive', 'Inactive'), active: branchStatusFilter === 'inactive', onClick: () => setBranchStatusFilter('inactive') },
+        ],
+      }]
+    }
+    const branchPicks = (id: string, label: string, picks: string[], setPicks: (next: (current: string[]) => string[]) => void): FilterSection => ({
+      id,
+      label,
+      searchable: true,
+      multiple: true,
+      options: [
+        { id: 'all', label: tr('all', 'All'), active: !picks.length, onClick: () => { setPicks(() => []); setTransferPage(1) } },
+        ...transferHistoryBranchOptions.map((branch) => ({
+          id: branch.id,
+          label: branch.name,
+          active: picks.includes(String(branch.id)),
+          onClick: () => { setPicks((current) => togglePick(current, String(branch.id))); setTransferPage(1) },
+        })),
+      ],
+    })
+    return [
+      ...(hasBranchFilters ? [
+        branchPicks('from', tr('from_branch', 'From'), transferFromFilter, setTransferFromFilter),
+        branchPicks('to', tr('to_branch', 'To'), transferToFilter, setTransferToFilter),
+      ] : []),
+      {
+        id: 'merge_moves',
+        label: tr('branch_merge_moves', 'Branch-merge moves'),
+        summary: showConsolidationTransfers ? tr('show', 'Show') : tr('hide', 'Hide'),
+        active: showConsolidationTransfers,
+        render: () => (
+          <SectionOptionList
+            several
+            options={[{
+              id: 'show',
+              label: tr('show_branch_merge_moves', 'Show old branch-merge moves'),
+              active: showConsolidationTransfers,
+              onClick: () => { setShowConsolidationTransfers((value) => !value); setTransferPage(1) },
+            }]}
+          />
+        ),
+      },
+    ]
+  }, [hasBranchFilters, tab, branchStatusFilter, transferFromFilter, transferToFilter, showConsolidationTransfers, transferHistoryBranchOptions, tr])
+  // Clear empties the open section's filters only.
   const clearBranchFilters = useCallback(() => {
-    setBranchStatusFilter('all')
-    setTransferFromFilter('all')
-    setTransferToFilter('all')
+    if (tab === 'branches') {
+      setBranchStatusFilter('all')
+      return
+    }
+    setTransferFromFilter([])
+    setTransferToFilter([])
     setShowConsolidationTransfers(false)
     setTransferPage(1)
-  }, [])
+  }, [tab])
   const openStatDetail = useCallback((title: ReactNode, value: ReactNode, detail: ReactNode) => {
     setStatDetail({ title, value, detail })
   }, [])
@@ -1152,124 +1205,136 @@ export default function Branches({ embedded = false, view, showSectionNavigation
   // its quantity for that branch in one response, so no page loop; one
   // fetch per active branch, flattened into Branch-per-row records for the
   // shared options dialog.
-  const [exportDialog, setExportDialog] = useState<{ rows: Array<Record<string, unknown>>; baseName: string; actorId: string; canViewCosts: boolean } | null>(null)
-  const [branchExportLoading, setBranchExportLoading] = useState(false)
-  const branchExportInFlightRef = useRef(false)
-  useEffect(() => { setExportDialog(null) }, [canExportBranch, canViewCosts, user?.id])
-  const openBranchExport = useCallback(async () => {
-    if (!branchExportAuthorityRef.current.allowed || branchExportInFlightRef.current) return
-    const actorId = branchExportAuthorityRef.current.actorId
-    const exportCosts = branchExportAuthorityRef.current.canViewCosts === true
-    const isExportCurrent = () => branchExportAuthorityRef.current.allowed
-      && branchExportAuthorityRef.current.actorId === actorId
-      && (branchExportAuthorityRef.current.canViewCosts === true) === exportCosts
-    branchExportInFlightRef.current = true
-    setBranchExportLoading(true)
-    try {
-      if (tab === 'transfers') {
-        const exportRows: Array<Record<string, unknown>> = []
-        const exportPageSize = 200
-        let exportPage = 1
-        let totalPages = 1
+  // The export window holds the rights it opened with; its readers stop as soon as one of them changes.
+  const [exportOpen, setExportOpen] = useState<{ tab: BranchTab; actorId: string; canViewCosts: boolean } | null>(null)
+  useEffect(() => { setExportOpen(null) }, [canExportBranch, canViewCosts, user?.id, tab])
+  const exportStillAllowed = (opened: { actorId: string; canViewCosts: boolean }): boolean => (
+    branchExportAuthorityRef.current.allowed
+    && branchExportAuthorityRef.current.actorId === opened.actorId
+    && (branchExportAuthorityRef.current.canViewCosts === true) === opened.canViewCosts
+  )
+  const exportStopped = () => new Error(tr('permission_denied', 'You no longer have permission for this action.'))
 
-        do {
-          if (!isExportCurrent()) return
-          const response = await branchApi.getTransfers({
-            ...continuousRangeParams(branchDateRange),
-            fromBranchId: transferFromFilter !== 'all' ? transferFromFilter : undefined,
-            toBranchId: transferToFilter !== 'all' ? transferToFilter : undefined,
-            ...(showConsolidationTransfers ? { includeCutover: '1' } : {}),
-            page: exportPage,
-            pageSize: exportPageSize,
-          })
-          const pageResult = response as BranchTransferPage
-          const pageRows = Array.isArray(response)
-            ? response.filter(isTransferRecord)
-            : Array.isArray(pageResult?.items) ? pageResult.items.filter(isTransferRecord) : []
-
-          exportRows.push(...pageRows.map((transfer) => ({
-            Date: formatTransferDate(transfer.created_at),
-            Product: transfer.product_name || '',
-            From: historyExportField(transfer.from_name),
-            To: historyExportField(transfer.to_name),
-            Quantity: Number(transfer.quantity || 0),
-            Note: historyExportField(transfer.note),
-            User: historyExportField(transfer.user_name),
-          })))
-          totalPages = Array.isArray(response)
-            ? 1
-            : Math.max(1, Number(pageResult.totalPages) || Math.ceil(Math.max(0, Number(pageResult.total) || 0) / exportPageSize))
-          exportPage += 1
-        } while (exportPage <= totalPages)
-
-        if (!exportRows.length) {
-          notify(tr('no_data_to_export', 'No data to export'), 'error')
-          return
-        }
-        if (!isExportCurrent()) return
-        setExportDialog({ rows: exportRows, baseName: 'branch-transfers', actorId, canViewCosts: exportCosts })
-        return
+  // Every record of the dates and filters. The window saves nothing when fewer rows arrive than the server counted.
+  const readTransferExport = (opened: { actorId: string; canViewCosts: boolean }) => async ({ signal, onProgress }: ExportRequest) => {
+    const found = new Map<string, Record<string, unknown>>()
+    let total = 0
+    for (let page = 1; ; page += 1) {
+      if (signal.aborted || !exportStillAllowed(opened)) throw exportStopped()
+      const response = await branchApi.getTransfers({
+        ...continuousRangeParams(branchDateRange),
+        fromBranchId: picksParam(transferFromFilter),
+        toBranchId: picksParam(transferToFilter),
+        ...(showConsolidationTransfers ? { includeCutover: '1' } : {}),
+        page,
+        pageSize: 200,
+      }) as BranchTransferPage
+      if (!Array.isArray(response?.items)) throw new Error(tr('failed_to_load_data', 'Not loaded'))
+      const rows = response.items.filter(isTransferRecord)
+      // Kept by id: a record added while the pages are read moves the others and must not count twice.
+      for (const transfer of rows) {
+        found.set(String(transfer.id), {
+          Date: formatTransferDate(transfer.created_at),
+          Product: transfer.product_name || '',
+          From: historyExportField(transfer.from_name),
+          To: historyExportField(transfer.to_name),
+          Quantity: Number(transfer.quantity || 0),
+          Note: historyExportField(transfer.note),
+          User: historyExportField(transfer.user_name),
+        })
       }
-
-      const rows: Array<Record<string, unknown>> = []
-      // A small bounded pool is faster than serial reads without creating an
-      // unbounded burst when an account has many branches.
-      const stockLoad = await runConcurrentTasks<BranchRecord, Array<Record<string, unknown>> | null>(
-        branches,
-        async (branch: BranchRecord) => {
-          if (!isExportCurrent()) return null
-          return getBranchStockRequest(branch.id, {}) as Promise<Array<Record<string, unknown>> | null>
-        },
-        { concurrency: 4 },
-      )
-      if (!isExportCurrent()) return
-      if (stockLoad.failures.length) throw stockLoad.failures[0]?.error
-      for (const { item: branch, value: stock } of stockLoad.successes) {
-        for (const product of Array.isArray(stock) ? stock : []) {
-          const quantity = Number(product.branch_quantity || 0)
-          const rawCost = product.purchase_price_usd
-          const costUsd = rawCost === null || rawCost === undefined || rawCost === '' ? null : Number(rawCost)
-          const knownCost = costUsd !== null && Number.isFinite(costUsd)
-          rows.push({
-            Branch: branch.name || `Branch ${branch.id}`,
-            Product: product.name || '',
-            SKU: product.sku || '',
-            Unit: product.unit || '',
-            Quantity: quantity,
-            Selling_USD: Number(product.selling_price_usd || 0),
-            ...(exportCosts ? {
-              Cost_USD: knownCost ? costUsd : '',
-              Stock_Value_USD: knownCost ? Math.round(quantity * costUsd * 100) / 100 : '',
-            } : {}),
-          })
-        }
-      }
-      if (!rows.length) {
-        notify(tr('no_data_to_export', 'No data to export'), 'error')
-        return
-      }
-      if (isExportCurrent()) setExportDialog({ rows, baseName: 'branch-stock', actorId, canViewCosts: exportCosts })
-    } catch (error) {
-      if (isExportCurrent()) notify(error instanceof Error && error.message ? error.message : tr('export_failed', 'Export failed.'), 'error')
-    } finally {
-      branchExportInFlightRef.current = false
-      setBranchExportLoading(false)
+      total = Math.max(0, Number(response.total) || 0)
+      onProgress?.(found.size, total)
+      if (!rows.length || page * 200 >= total) break
     }
-  }, [branchApi, branchDateRange.endDate, branchDateRange.startDate, branchDateRange.endTime, branchDateRange.startTime, branchExportLoading, branches, notify, showConsolidationTransfers, tab, transferFromFilter, transferToFilter, tr])
+    if (!exportStillAllowed(opened)) throw exportStopped()
+    return { rows: [...found.values()], total, stopped: false }
+  }
+
+  const readStockExport = (opened: { actorId: string; canViewCosts: boolean }) => async ({ signal }: ExportRequest) => {
+    const isExportCurrent = () => !signal.aborted && exportStillAllowed(opened)
+    const rows: Array<Record<string, unknown>> = []
+    // A small bounded pool is faster than serial reads without creating an
+    // unbounded burst when an account has many branches.
+    const stockLoad = await runConcurrentTasks<BranchRecord, Array<Record<string, unknown>> | null>(
+      branches,
+      async (branch: BranchRecord) => {
+        if (!isExportCurrent()) return null
+        return getBranchStockRequest(branch.id, {}) as Promise<Array<Record<string, unknown>> | null>
+      },
+      { concurrency: 4 },
+    )
+    if (!isExportCurrent()) throw exportStopped()
+    if (stockLoad.failures.length) throw stockLoad.failures[0]?.error
+    for (const { item: branch, value: stock } of stockLoad.successes) {
+      for (const product of Array.isArray(stock) ? stock : []) {
+        const quantity = Number(product.branch_quantity || 0)
+        const rawCost = product.purchase_price_usd
+        const costUsd = rawCost === null || rawCost === undefined || rawCost === '' ? null : Number(rawCost)
+        const knownCost = costUsd !== null && Number.isFinite(costUsd)
+        rows.push({
+          Branch: branch.name || `Branch ${branch.id}`,
+          Product: product.name || '',
+          SKU: product.sku || '',
+          Unit: product.unit || '',
+          Quantity: quantity,
+          Selling_USD: Number(product.selling_price_usd || 0),
+          ...(opened.canViewCosts ? {
+            Cost_USD: knownCost ? costUsd : '',
+            Stock_Value_USD: knownCost ? Math.round(quantity * costUsd * 100) / 100 : '',
+          } : {}),
+        })
+      }
+    }
+    return { rows, total: rows.length, stopped: false }
+  }
+
+  const openBranchExport = () => {
+    if (!branchExportAuthorityRef.current.allowed) return
+    setExportOpen({ tab, actorId: branchExportAuthorityRef.current.actorId, canViewCosts: branchExportAuthorityRef.current.canViewCosts === true })
+  }
+  const exportKeys = (tabId: BranchTab, costs: boolean): string[] => (tabId === 'transfers'
+    ? ['Date', 'Product', 'From', 'To', 'Quantity', 'Note', 'User']
+    : ['Branch', 'Product', 'SKU', 'Unit', 'Quantity', 'Selling_USD', ...(costs ? ['Cost_USD', 'Stock_Value_USD'] : [])])
+  // The old moves are left out unless asked for, so an empty list and a file say so.
+  const withoutMergeMoves = tr('transfers_without_merge_moves', 'Without the old branch-merge moves')
+  // What the records export follows, in the page's words.
+  const transferFilterText = (): string => {
+    const names = (picks: string[]) => picks.map((id) => transferHistoryBranchOptions.find((branch) => String(branch.id) === id)?.name || id).join(', ')
+    return [
+      exportRangeText(branchDateRange) || tr('rpt_all_dates', 'All dates'),
+      transferFromFilter.length ? `${tr('from_branch', 'From')}: ${names(transferFromFilter)}` : '',
+      transferToFilter.length ? `${tr('to_branch', 'To')}: ${names(transferToFilter)}` : '',
+      showConsolidationTransfers ? tr('show_branch_merge_moves', 'Show old branch-merge moves') : withoutMergeMoves,
+    ].filter(Boolean).join(' · ')
+  }
+  const noRecords = (
+    <>
+      {tr('no_data', 'No data')}
+      {showConsolidationTransfers ? null : <div className="mt-1 text-xs">{withoutMergeMoves}</div>}
+    </>
+  )
 
   const branchExportButton = canExportBranch ? (
     <button
       type="button"
-      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-700 transition-colors hover:bg-emerald-50 disabled:cursor-wait disabled:opacity-60 dark:text-slate-200 dark:hover:bg-slate-700"
-      onClick={() => { void openBranchExport() }}
-      disabled={branchExportLoading || !canExportBranch}
+      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-700 transition-colors hover:bg-emerald-50 dark:text-slate-200 dark:hover:bg-slate-700"
+      onClick={openBranchExport}
+      aria-haspopup="dialog"
       title={tab === 'transfers' ? tr('export_transfer_history', 'Export transfer history') : tr('export_branch_stock', 'Export per-branch stock')}
       aria-label={tab === 'transfers' ? tr('export_transfer_history', 'Export transfer history') : tr('export_branch_stock', 'Export per-branch stock')}
     >
       <Download className="h-4 w-4 shrink-0" />
-      <span className="sr-only">{branchExportLoading ? tr('exporting', 'Exporting…') : tr('export', 'Export')}</span>
+      <span className="sr-only">{tr('export', 'Export')}</span>
     </button>
   ) : null
+
+  // A moved product's name opens it in Products; without that right it is plain text.
+  const productLink = (name: string | null | undefined, leave?: () => void): ReactNode => {
+    const text = String(name || '').trim()
+    if (!text || !can('products', 'view')) return text || '—'
+    return <EntityLink page="products" anchor="hub:products:products" search={text} navigate={(page, anchor) => { leave?.(); navigateTo(page, anchor) }}>{text}</EntityLink>
+  }
 
   const pager = (
     <PaginationControls
@@ -1322,18 +1387,7 @@ export default function Branches({ embedded = false, view, showSectionNavigation
           and pulling a tab-conditional row up into this always-rendered
           wrapper would change its behavior, not just its position. */}
       <div className="sticky top-2 z-30 -mx-1 mb-3 space-y-2 bg-gray-50 pb-1.5 dark:bg-gray-900 sm:mx-0">
-        {/* Merged toolbar row. On phones (user-reported "buttons on each
-            other"): four equal flex-1 buttons gave History only ~1/4 of a
-            narrow row, and its nowrap "History" label overflowed its box into
-            Transfer -- so History and Add Branch (the two labelled controls)
-            stay flex-1 while Transfer and Export collapse to compact icon-only
-            buttons (flex-none, label hidden below sm), freeing the width
-            History needs. From sm up all four go back to equal-share flex-1
-            with labels. Bulk-delete stays a fixed-width contextual button
-            (only shown once something's selected), a rare high-stakes action
-            rather than a fixed toolbar control. */}
-        {!showDateRange ? <div className="flex min-w-0 items-stretch gap-1 overflow-x-auto pt-1">
-          <ActionHistoryBar history={actionHistory as unknown as ActionHistoryProp} t={t} className="w-auto shrink-0" showLabel dense />
+        {!showDateRange ? <div className="flex min-w-0 items-stretch justify-end gap-1 overflow-x-auto pt-1">
           {branchExportButton}
         </div> : null}
         {showDateRange ? (
@@ -1356,20 +1410,31 @@ export default function Branches({ embedded = false, view, showSectionNavigation
             className="min-w-0"
           />
         ) : null}
-        <ChipRail label={tr('branches', 'Branches')} className="border-b border-gray-200 pb-1 pt-0.5 dark:border-gray-700">
-          {showDateRange ? <ActionHistoryBar history={actionHistory as unknown as ActionHistoryProp} t={t} className="w-auto shrink-0" showLabel dense /> : null}
-          {showSectionNavigation ? <div className="flex shrink-0 gap-1" role="group" aria-label={tr('sections', 'Sections')}>
-            {[
-              { id: 'branches' as BranchTab, label: tr('branches', 'Branches') },
-              { id: 'transfers' as BranchTab, label: tr('transfer_history', 'Transfer History') },
-            ].map(({ id, label }) => (
-              <RailChip key={id} selected={tab === id} onClick={() => setTab(id)}>{label}</RailChip>
+        {onViewChange || showSectionNavigation ? (
+          <ChipRail label={tr('sections', 'Sections')} stretch className="sm:max-w-md">
+            {([['branches', tr('branches', 'Branches')], ['transfers', tr('transfer_records', 'Transfer records')]] as Array<[BranchTab, string]>).map(([id, label]) => (
+              <RailChip key={id} data-branch-view={id} selected={tab === id} onClick={() => setTab(id)} className="min-h-10">{label}</RailChip>
             ))}
-          </div> : null}
+          </ChipRail>
+        ) : null}
+        {/* Both sections keep this order: Filters, Transfer, History at the end. */}
+        <div data-branch-tools="" className="flex min-w-0 items-center gap-1.5 border-b border-gray-200 pb-1 dark:border-gray-700">
+          {branchFilterSections.length > 0 ? (
+            <div data-branch-tool="filters" className="shrink-0">
+              <FilterMenu
+                label={tr('filters', 'Filters')}
+                activeCount={branchFilterActiveCount}
+                sections={branchFilterSections}
+                onClear={branchFilterActiveCount > 0 ? clearBranchFilters : null}
+                compact
+              />
+            </div>
+          ) : null}
           {canTransferStock ? (
             // A disabled button swallows hover, so the reason sits on the wrapper.
-            <span className="inline-flex shrink-0" title={transferBlocked ? transferBlockedReason : undefined}>
+            <span data-branch-tool="transfer" className="inline-flex shrink-0" title={transferBlocked ? transferBlockedReason : undefined}>
               <button
+                type="button"
                 className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 shadow-sm transition-colors hover:border-blue-400 hover:bg-blue-50/60 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-slate-300 disabled:hover:bg-white disabled:hover:text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-blue-500 dark:hover:bg-slate-700/80 dark:hover:text-blue-300"
                 onClick={() => setModal('transfer')}
                 disabled={transferBlocked}
@@ -1381,32 +1446,10 @@ export default function Branches({ embedded = false, view, showSectionNavigation
               </button>
             </span>
           ) : null}
-          {tab === 'transfers' || branchFilterSections.length > 0 ? (
-            <div className="mb-1 ml-auto flex shrink-0 items-center gap-1">
-              {tab === 'transfers' ? (
-                <button
-                  type="button"
-                  aria-pressed={showConsolidationTransfers}
-                  title={showConsolidationTransfers ? tr('transfers_hide_consolidation', 'Hide branch consolidation transfers') : tr('transfers_show_consolidation', 'Show branch consolidation transfers')}
-                  aria-label={showConsolidationTransfers ? tr('transfers_hide_consolidation', 'Hide branch consolidation transfers') : tr('transfers_show_consolidation', 'Show branch consolidation transfers')}
-                  onClick={() => { setShowConsolidationTransfers((value) => !value); setTransferPage(1) }}
-                  className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${showConsolidationTransfers ? 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900' : 'bg-gray-100 text-gray-600 dark:bg-zinc-800 dark:text-gray-300'}`}
-                >
-                  <GitMerge className="h-4 w-4" aria-hidden="true" />
-                </button>
-              ) : null}
-              {branchFilterSections.length > 0 ? (
-                <FilterMenu
-                  label={tr('filters', 'Filters')}
-                  activeCount={branchFilterActiveCount}
-                  sections={branchFilterSections}
-                  onClear={branchFilterActiveCount > 0 ? clearBranchFilters : null}
-                  compact
-                />
-              ) : null}
-            </div>
-          ) : null}
-        </ChipRail>
+          <div data-branch-tool="history" className="ml-auto shrink-0">
+            <ActionHistoryBar history={actionHistory as unknown as ActionHistoryProp} t={t} className="w-auto shrink-0" showLabel dense />
+          </div>
+        </div>
       </div>
 
       {tab === 'branches' && statsOpen ? (
@@ -1719,7 +1762,7 @@ export default function Branches({ embedded = false, view, showSectionNavigation
                               {!Array.isArray(stockState) && Number(stockState.page || 1) < Number(stockState.totalPages || 1) ? (
                                 <div className="mt-3 flex justify-center">
                                   <button type="button" onClick={() => loadMoreBranchStock(branch.id)} className="btn-secondary px-3 py-1.5 text-xs">
-                                    Show more stock
+                                    {tr('show_more', 'Show more')}
                                   </button>
                                 </div>
                               ) : null}
@@ -1738,22 +1781,35 @@ export default function Branches({ embedded = false, view, showSectionNavigation
 
       {tab === 'transfers' ? (
         <>
+          {transfersError && !(loadError && !branches.length && !transfers.length) ? (
+            <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+              <span className="min-w-0 break-words">{transfersError}</span>
+              <button type="button" className="btn-secondary min-h-10 shrink-0 px-3 py-1.5 text-sm" onClick={() => load(false)}>{tr('retry', 'Retry')}</button>
+            </div>
+          ) : null}
           <div className="mb-3 flex justify-center"><TopPager>{pager}</TopPager></div>
           <div className="space-y-2 sm:hidden">
             {loading && !transfers.length ? (
               <div className="card py-10 text-center text-gray-400">{tr('loading', 'Loading...')}</div>
             ) : transfers.length === 0 ? (
-              <div className="card py-10 text-center text-gray-400">{tr('no_data', 'No data')}</div>
+              transfersError ? null : <div className="card py-10 text-center text-gray-400">{noRecords}</div>
             ) : visibleTransfers.length === 0 ? (
               <div className="card py-10 text-center text-gray-400">{tr('no_filter_matches', 'No transfers match the current filter')}</div>
             ) : visibleTransfers.map((transfer) => (
-              <button type="button" key={transfer.id} onClick={() => setTransferDetail(transfer)} className="card w-full p-2.5 text-left transition hover:border-violet-300 hover:bg-violet-50/30 dark:hover:border-violet-800 dark:hover:bg-violet-950/10">
+              // Not a <button>: the product name inside is a link of its own.
+              <div role="button" tabIndex={0} key={transfer.id} onClick={() => setTransferDetail(transfer)}
+                onKeyDown={(event) => {
+                  if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
+                  event.preventDefault()
+                  setTransferDetail(transfer)
+                }}
+                className="card w-full cursor-pointer p-2.5 text-left transition hover:border-violet-300 hover:bg-violet-50/30 dark:hover:border-violet-800 dark:hover:bg-violet-950/10">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
-                    <div className="mb-0.5 detail-scroll-text font-mono text-[10px] font-semibold text-violet-600 dark:text-violet-300" title={`Transfer #${transfer.id}`}>
+                    <div className="mb-0.5 detail-scroll-text font-mono text-[10px] font-semibold text-violet-600 dark:text-violet-300" title={`${tr('transfer', 'Transfer')} #${transfer.id}`}>
                       {formatTransferReference(transfer.id)}
                     </div>
-                    <div className="whitespace-normal break-words text-sm font-semibold text-gray-900 dark:text-white">{transfer.product_name}</div>
+                    <div className="whitespace-normal break-words text-sm font-semibold text-gray-900 dark:text-white">{productLink(transfer.product_name)}</div>
                     <div className="mt-0.5 text-[11px] text-gray-400">{formatTransferDate(transfer.created_at)}</div>
                   </div>
                   <div className="text-right">
@@ -1770,7 +1826,7 @@ export default function Branches({ embedded = false, view, showSectionNavigation
                   <div className="min-w-0 detail-scroll-text" title={transfer.note || undefined}>{historyField(transfer.note)}</div>
                   <div className="shrink-0 detail-scroll-text">{historyActor(transfer.user_name)}</div>
                 </div>
-              </button>
+              </div>
             ))}
           </div>
 
@@ -1792,16 +1848,16 @@ export default function Branches({ embedded = false, view, showSectionNavigation
                 {loading && !transfers.length ? (
                   <tr><td colSpan={7} className="py-10 text-center text-gray-400">{tr('loading', 'Loading...')}</td></tr>
                 ) : transfers.length === 0 ? (
-                  <tr><td colSpan={7} className="py-10 text-center text-gray-400">{tr('no_data', 'No data')}</td></tr>
+                  transfersError ? null : <tr><td colSpan={7} className="py-10 text-center text-gray-400">{noRecords}</td></tr>
                 ) : visibleTransfers.length === 0 ? (
                   <tr><td colSpan={7} className="py-10 text-center text-gray-400">{tr('no_filter_matches', 'No transfers match the current filter')}</td></tr>
                 ) : visibleTransfers.map((transfer) => (
                   <tr key={transfer.id} className="table-row cursor-pointer hover:bg-violet-50/50 dark:hover:bg-violet-950/10" onClick={() => setTransferDetail(transfer)}>
                     <td className="whitespace-nowrap px-2.5 py-1.5">
-                      <div className="font-mono text-[11px] font-semibold text-violet-700 dark:text-violet-300" title={`Transfer #${transfer.id}`}>{formatTransferReference(transfer.id)}</div>
+                      <div className="font-mono text-[11px] font-semibold text-violet-700 dark:text-violet-300" title={`${tr('transfer', 'Transfer')} #${transfer.id}`}>{formatTransferReference(transfer.id)}</div>
                     </td>
                     <td className="whitespace-nowrap px-2.5 py-1.5 text-[11px] text-gray-400">{formatTransferDate(transfer.created_at)}</td>
-                    <td className="max-w-[16rem] whitespace-normal break-words px-2.5 py-1.5 font-medium text-gray-800 dark:text-gray-200">{transfer.product_name}</td>
+                    <td className="max-w-[16rem] whitespace-normal break-words px-2.5 py-1.5 font-medium text-gray-800 dark:text-gray-200">{productLink(transfer.product_name)}</td>
                     <td className="px-2.5 py-1.5">
                       <div className="flex min-w-0 items-center gap-1">
                         <span className="max-w-[8rem] detail-scroll-text rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-medium text-rose-700 dark:bg-rose-950/30 dark:text-rose-300" title={transfer.from_name || undefined}>{historyField(transfer.from_name)}</span>
@@ -1817,11 +1873,11 @@ export default function Branches({ embedded = false, view, showSectionNavigation
               </tbody>
             </table>
           </div>
-          <div className="border-t border-gray-100 px-4 py-2 text-xs text-gray-400 dark:border-gray-700">
+          {transfersError && !transfers.length ? null : <div className="border-t border-gray-100 px-4 py-2 text-xs text-gray-400 dark:border-gray-700">
             {transferTotalCount > visibleTransfers.length
               ? `${visibleTransfers.length} / ${transferTotalCount} ${tr('transfers', 'transfers')}`
               : tr('transfers_count', '{n} transfers').replace('{n}', String(visibleTransfers.length))}
-          </div>
+          </div>}
         </div>
         <div className="mt-3 flex justify-center">
           {pager}
@@ -1841,18 +1897,27 @@ export default function Branches({ embedded = false, view, showSectionNavigation
         </Modal>
       ) : null}
 
-      {exportDialog && canExportBranch && exportDialog.actorId === String(user?.id ?? '') && exportDialog.canViewCosts === canViewCosts ? (
+      {exportOpen && exportOpen.tab === tab && canExportBranch && exportOpen.actorId === String(user?.id ?? '') && exportOpen.canViewCosts === canViewCosts ? (
         <Suspense fallback={null}>
-          <ExportOptionsDialog
+          <ExportStepsDialog
             title={t('export_options_title') || 'Export options'}
-            fileBaseName={exportDialog.baseName}
-            columns={columnsFromRows(exportDialog.rows)}
-            rows={exportDialog.rows}
-            rememberKey="branches"
-            canExport={() => branchExportAuthorityRef.current.allowed && branchExportAuthorityRef.current.actorId === exportDialog.actorId && branchExportAuthorityRef.current.canViewCosts === exportDialog.canViewCosts}
+            fileBaseName={exportOpen.tab === 'transfers' ? 'branch-transfers' : 'branch-stock'}
+            sources={[{
+              id: 'all',
+              label: tr('export_all_matching', 'All matching'),
+              detail: exportOpen.tab === 'transfers' ? transferFilterText() : branches.map((branch) => branch.name || `Branch ${branch.id}`).join(' · '),
+              fileRange: exportOpen.tab === 'transfers' ? branchDateRange : undefined,
+              load: exportOpen.tab === 'transfers' ? readTransferExport(exportOpen) : readStockExport(exportOpen),
+            }]}
+            columns={exportKeys(exportOpen.tab, exportOpen.canViewCosts).map((key) => {
+              const [name, fallback, currency] = BRANCH_EXPORT_NAMES[key]
+              return { key, label: currency ? `${tr(name, fallback)} (${currency})` : tr(name, fallback) }
+            })}
+            rememberKey={exportOpen.tab === 'transfers' ? 'branch-transfers' : 'branches'}
+            canExport={() => exportStillAllowed(exportOpen)}
             t={t}
             notify={notify}
-            onClose={() => setExportDialog(null)}
+            onClose={() => setExportOpen(null)}
           />
         </Suspense>
       ) : null}
@@ -1878,14 +1943,14 @@ export default function Branches({ embedded = false, view, showSectionNavigation
         <Modal title={`${tr('transfer_history', 'Transfer History')} · ${formatTransferReference(transferDetail.id)}`} onClose={() => setTransferDetail(null)} unsavedChanges="read-only">
           <div className="space-y-3 text-sm">
             <dl className="divide-y divide-slate-100 rounded-lg border border-slate-200 dark:divide-slate-700 dark:border-slate-700">
-              {[
-                [tr('product_name', 'Product'), transferDetail.product_name || '—'],
+              {([
+                [tr('product_name', 'Product'), productLink(transferDetail.product_name, () => setTransferDetail(null))],
                 [tr('route', 'Route'), `${historyField(transferDetail.from_name)} → ${historyField(transferDetail.to_name)}`],
                 [tr('quantity', 'Quantity'), String(transferDetail.quantity ?? '—')],
                 [tr('date', 'Date'), formatTransferDate(transferDetail.created_at)],
                 [tr('user', 'User'), historyActor(transferDetail.user_name)],
                 [tr('transfer_note', 'Note'), historyField(transferDetail.note)],
-              ].map(([label, value]) => (
+              ] as Array<[string, ReactNode]>).map(([label, value]) => (
                 <div key={label} className="flex items-start justify-between gap-3 px-3 py-2">
                   <dt className="text-xs text-slate-500 dark:text-slate-400">{label}</dt>
                   <dd className="text-right font-medium text-slate-900 dark:text-white">{value}</dd>
@@ -1893,10 +1958,7 @@ export default function Branches({ embedded = false, view, showSectionNavigation
               ))}
             </dl>
             <p className="text-xs text-slate-500 dark:text-slate-400"><Sentences text={tr('transfer_immutable_hint', 'Posted transfers stay unchanged for stock and audit accuracy. Use a new transfer to correct the movement.')} /></p>
-            <div className="flex justify-end gap-2">
-              <button type="button" className="btn-secondary px-3 py-1.5 text-sm" onClick={() => setTransferDetail(null)}>{tr('close', 'Close')}</button>
-              {canTransferStock ? <span title={transferBlocked ? transferBlockedReason : undefined}><button type="button" className="btn-primary px-3 py-1.5 text-sm disabled:cursor-not-allowed disabled:opacity-50" disabled={transferBlocked} onClick={() => { setTransferDetail(null); setModal('transfer') }}><ArrowRightLeft className="mr-1 inline h-4 w-4" />{tr('new_transfer', 'New transfer')}</button></span> : null}
-            </div>
+            {canTransferStock ? <div className="flex justify-end" title={transferBlocked ? transferBlockedReason : undefined}><button type="button" className="btn-primary px-3 py-1.5 text-sm disabled:cursor-not-allowed disabled:opacity-50" disabled={transferBlocked} onClick={() => { setTransferDetail(null); setModal('transfer') }}><ArrowRightLeft className="mr-1 inline h-4 w-4" />{tr('new_transfer', 'New transfer')}</button></div> : null}
           </div>
         </Modal>
       ) : null}
@@ -1942,11 +2004,6 @@ export default function Branches({ embedded = false, view, showSectionNavigation
               <div className="mt-1 text-2xl font-bold text-slate-900 dark:text-white">{statDetail.value}</div>
             </div>
             <p className="text-sm leading-6 text-slate-600 dark:text-slate-300"><Sentences text={statDetail.detail} /></p>
-            <div className="flex justify-end">
-              <button type="button" className="btn-secondary px-3 py-1.5 text-sm" onClick={() => setStatDetail(null)}>
-                {tr('close', 'Close')}
-              </button>
-            </div>
           </div>
         </Modal>
       ) : null}

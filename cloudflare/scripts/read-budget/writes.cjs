@@ -397,6 +397,14 @@ function writeShapes() {
       run: async (world, send, epoch) => send('PUT', '/api/runtime/read-switches', { name: 'probe', state: 'on', expectedEpoch: epoch }) },
     // the take-back shapes run last: their fixtures turn read switches on and leave history rows that would move the shapes before them
     taskResume(), setUndo(), setRedo(),
+    // The most received dates one request takes (Contacts, stock-in lines without a supplier).
+    { id: 'w-supplier-many-dates-200', label: 'POST /api/suppliers/attribute-lots 200 received dates', method: 'POST', url: '/api/suppliers/attribute-lots',
+      prepare: async (world) => {
+        const ids = (await world.all('SELECT id FROM product_batches WHERE is_active = 1 ORDER BY id LIMIT 200 OFFSET 20000')).map((r) => r.id)
+        await world.db.prepare('UPDATE product_batches SET supplier_id = NULL, supplier_name = NULL WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(ids)).run()
+        return ids
+      },
+      run: async (world, send, ids) => send('POST', '/api/suppliers/attribute-lots', { supplier_id: 3, batch_ids: ids }) },
     { id: 'w-logout', label: 'POST /api/auth/logout', method: 'POST', url: '/api/auth/logout', body: {} },
   ]
   return shapes.map((s) => ({ kind: 'write', variant: 'base', ...s }))

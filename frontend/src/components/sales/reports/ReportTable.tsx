@@ -40,6 +40,8 @@ export interface ReportColumn<Row> {
   khr?: (row: Row) => number
   /** Display override (badges, links). CSV still uses `value`. */
   render?: (row: Row) => ReactNode
+  /** `render` draws a link: a receipt-style card that holds one cannot be a button around it. */
+  linked?: boolean
   /** Bold the cell (the basis column). */
   emphasis?: boolean
   /** Default sort direction when the header is first clicked. */
@@ -207,6 +209,7 @@ export default function ReportTable<Row>({
         lines,
         body: cardBody ? cardBody(row) : undefined,
         onClick: onRowClick ? (el) => onRowClick(row, el) : undefined,
+        linked: primary.linked || lineColumns.some((c) => c.linked),
         selected: selectedKey != null && selectedKey === key,
       }
     })

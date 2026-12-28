@@ -1,10 +1,13 @@
 import { useApp } from '../../AppContext'
 import type { AppContextCoreValue } from '../../app/AppContextCore.tsx'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import InfoHint from '../shared/InfoHint'
+import { useContactColumns } from './useContactColumns.tsx'
 import { supplierDisplay } from '../../utils/supplierDisplay.ts'
-import AppSelect from '../shared/AppSelect.tsx'
-import SuggestionTextInput, { type SuggestionOption } from '../shared/SuggestionTextInput.tsx'
+import FilterMenu from '../shared/FilterMenu'
+import { nameFilterSection, useNameLabels } from './NamePickList.tsx'
+import { picksParam, togglePick } from '../../utils/filterPicks.ts'
 import StatsRangeRow from '../shared/StatsRangeRow.tsx'
 import { invoiceRangeParams } from '../../utils/invoiceRangeParams.ts'
 import type { ContinuousRange } from '../../utils/continuousRangeParams.ts'
@@ -20,6 +23,7 @@ import PaginationControls, { clampPage, DEFAULT_PAGE_SIZE, TopPager } from '../s
 import InvoiceLedgerSummary from './InvoiceLedgerSummary.tsx'
 import InvoiceDetailFloat from './InvoiceDetailFloat.tsx'
 import CopyableId from '../shared/CopyableId.tsx'
+import EntityLink from '../shared/EntityLink.tsx'
 
 type TranslateFn = (key: string) => string | undefined
 
@@ -66,19 +70,26 @@ type ApPayload = {
 
 type ApInvoicesSectionProps = {
   t: TranslateFn
+  leading?: ReactNode
+  /** What this ledger is, shown behind the (i) mark. */
+  note?: string
+  /** Shows a supplier's own row in the directory. */
+  onSupplier?: (name: string) => void
 }
 
-export default function ApInvoicesSection({ t }: ApInvoicesSectionProps) {
-  const { user, notify } = useApp() as Pick<AppContextCoreValue, 'user' | 'notify'>
+export default function ApInvoicesSection({ t, leading, note, onSupplier }: ApInvoicesSectionProps) {
+  const { user, notify, fmtUSD } = useApp() as Pick<AppContextCoreValue, 'user' | 'notify' | 'fmtUSD'>
   const canViewCosts = canViewAcquisitionCosts(user)
   const tr = (key: string, fallback: string): string => t(key) || fallback
-  const [branch, setBranch] = useState('all')
-  const [supplier, setSupplier] = useState('all')
-  // P11-13: same searchable-picker treatment as the AR ledger's customer
-  // filter -- a search box that lists its options rather than a click-to-
-  // open menu with nothing typeable.
-  const [supplierQuery, setSupplierQuery] = useState('')
-  const [status, setStatus] = useState('all')
+  const sizing = useContactColumns('contacts_supplier_bills')
+  const head = (key: string, label: string, align = '') => (
+    <th data-column={key} style={sizing.style(key)} className={`relative px-3 py-2 ${align}`}>{label}{sizing.grip(key, label)}</th>
+  )
+  // Several of each; an empty list is All.
+  const [branchPicks, setBranchPicks] = useState<string[]>([])
+  const [supplierPicks, setSupplierPicks] = useState<string[]>([])
+  const supplierNames = useNameLabels()
+  const [statusPicks, setStatusPicks] = useState<string[]>([])
   // P3-10: ALL TIME on first open, not Today. `supplier_invoices` holds only
   // the legacy account-payable documents imported on Aug 30 -- nothing writes
   // a row with today's date, so a Today default made the ledger open empty
@@ -114,9 +125,9 @@ export default function ApInvoicesSection({ t }: ApInvoicesSectionProps) {
     setLoading(true)
     setError('')
     getSupplierApInvoices({
-      branch: branch === 'all' ? '' : branch,
-      supplier: supplier === 'all' ? '' : supplier,
-      status: status === 'all' ? '' : status,
+      branch: picksParam(branchPicks) ?? '',
+      supplier: picksParam(supplierPicks) ?? '',
+      status: picksParam(statusPicks) ?? '',
       ...invoiceRangeParams({ startDate: fromDate, endDate: toDate, startTime, endTime }),
       page,
       page_size: pageSize,
@@ -139,32 +150,20 @@ export default function ApInvoicesSection({ t }: ApInvoicesSectionProps) {
         if (aliveRef.current && requestRef.current === requestId) setLoading(false)
       })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [branch, supplier, status, fromDate, toDate, startTime, endTime, page, pageSize, refreshToken])
+  }, [branchPicks, supplierPicks, statusPicks, fromDate, toDate, startTime, endTime, page, pageSize, refreshToken])
 
   const totals = data?.totals || {}
   const invoices = Array.isArray(data?.invoices) ? data!.invoices! : []
   const supplierOptions = Array.isArray(data?.meta?.suppliers) ? data!.meta!.suppliers! : []
   const totalInvoices = Number(data?.total_invoices) || 0
 
-  useEffect(() => {
-    if (supplier === 'all') { setSupplierQuery(''); return }
-    const match = supplierOptions.find((option) => option.key === supplier)
-    if (match) setSupplierQuery(String(match.name || match.key))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [supplier, supplierOptions.length])
-
-  const supplierSuggestionOptions = useMemo<SuggestionOption[]>(
-    () => supplierOptions.map((option) => ({
-      value: String(option.name || option.key),
-      key: option.key,
-      payload: option.key,
-      selected: supplier === option.key,
-    })),
-    [supplierOptions, supplier],
-  )
-
-  const money = (value: unknown): string => `$${(Number(value) || 0).toFixed(2)}`
-  const anyFilter = branch !== 'all' || supplier !== 'all' || status !== 'all' || fromDate !== '' || toDate !== '' || startTime !== '' || endTime !== ''
+  const money = (value: unknown): string => fmtUSD(Number(value) || 0)
+  const supplierName = (row: ApInvoice) => {
+    const name = String(row.supplier_name || '').trim()
+    const shown = supplierDisplay(row.supplier_name, tr)
+    if (!name || !onSupplier) return shown
+    return <EntityLink page="contacts" anchor="hub:contacts:suppliers" search={name} navigate={() => { setDetail(null); onSupplier(name) }} className="-my-2 inline-block py-2">{shown}</EntityLink>
+  }
 
   const changeFilter = (apply: () => void) => {
     apply()
@@ -198,15 +197,17 @@ export default function ApInvoicesSection({ t }: ApInvoicesSectionProps) {
   const invoiceLabel = (row: ApInvoice): string => String(row.invoice_no || '').trim() || `#${row.legacy_id}`
 
   const statusChip = (row: ApInvoice) => {
-    if (!canViewCosts) return <span className="text-xs text-gray-500">{row.status || tr('not_recorded', 'Not recorded')}</span>
-    if (Number(row.outstanding_balance_usd) > 0) {
+    // Without cost view there is no balance, so the old system's status word decides the mark.
+    const word = String(row.status || '').trim().toLowerCase()
+    if (!canViewCosts && word !== 'paid' && word !== 'outstanding') return <span className="text-xs text-gray-500">{row.status || tr('not_recorded', 'Not recorded')}</span>
+    if (canViewCosts ? Number(row.outstanding_balance_usd) > 0 : word === 'outstanding') {
       return (
-        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
+        <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
           {tr('ap_outstanding', 'Outstanding')}
         </span>
       )
     }
-    return <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">{tr('paid', 'Paid')}</span>
+    return <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">{tr('paid', 'Paid')}</span>
   }
 
   const pager = (
@@ -233,61 +234,44 @@ export default function ApInvoicesSection({ t }: ApInvoicesSectionProps) {
         onRangeChange={changeRange}
         showTime continuous
         t={t}
+        leading={leading}
+        actions={(
+        <>
+        <FilterMenu
+          label={tr('filters', 'Filters')}
+          activeCount={Number(branchPicks.length > 0) + Number(supplierPicks.length > 0) + Number(statusPicks.length > 0)}
+          sections={[
+            branchFilterOptions.length > 1 && {
+              id: 'branch', label: tr('branch', 'Branch'), multiple: true,
+              options: [
+                { id: 'branch-all', label: tr('all', 'All'), active: !branchPicks.length, onClick: () => changeFilter(() => setBranchPicks([])) },
+                ...branchFilterOptions.map(({ value, label }) => (
+                  { id: value, label, active: branchPicks.includes(value), onClick: () => changeFilter(() => setBranchPicks((current) => togglePick(current, value))) }
+                )),
+              ],
+            },
+            nameFilterSection({
+              id: 'supplier', label: tr('supplier', 'Supplier'), t,
+              choices: supplierOptions.map((option) => ({ value: option.key, label: String(option.name || option.key) })),
+              picks: supplierPicks, onChange: (next) => changeFilter(() => setSupplierPicks(next)), labels: supplierNames,
+            }),
+            {
+              id: 'status', label: tr('status', 'Status'), multiple: true,
+              options: [
+                { id: 'status-all', label: tr('all', 'All'), active: !statusPicks.length, onClick: () => changeFilter(() => setStatusPicks([])) },
+                ...([['outstanding', tr('ap_outstanding', 'Outstanding')], ['paid', tr('paid', 'Paid')]] as const).map(([value, label]) => (
+                  { id: value, label, active: statusPicks.includes(value), onClick: () => changeFilter(() => setStatusPicks((current) => togglePick(current, value))) }
+                )),
+              ],
+            },
+          ]}
+          onClear={() => changeFilter(() => { setBranchPicks([]); setSupplierPicks([]); setStatusPicks([]) })}
+          compact
+        />
+        <InfoHint label={tr('supplier_invoices', 'Supplier invoices')} text={[note, tr('invoice_unknown_time_included', 'Invoices without a recorded time remain included for the selected dates.')].filter(Boolean).join(' ')} />
+        </>
+        )}
       />
-      <p className="text-xs text-gray-500 dark:text-gray-400">{tr('invoice_unknown_time_included', 'Invoices without a recorded time remain included for the selected dates.')}</p>
-      {/* Part 567: filters kept to a single scrollable line (user: "the
-          filters options one row") rather than wrapping. */}
-      <div className="flex flex-nowrap items-center gap-2 overflow-x-auto">
-        <AppSelect
-          ariaLabel={tr('branch', 'Branch')}
-          value={branch}
-          onChange={(value) => changeFilter(() => setBranch(value))}
-          className="min-w-[9rem]"
-          options={[
-            { value: 'all', label: tr('all_branches', 'All Branches') },
-            ...branchFilterOptions,
-          ]}
-        />
-        {/* P11-13: a search box that also lists its options -- typing
-            filters the supplier list, focus with nothing typed lists every
-            supplier, matching the standing picker rule. */}
-        <SuggestionTextInput
-          id="ap-supplier-filter"
-          ariaLabel={tr('supplier', 'Supplier')}
-          value={supplierQuery}
-          options={supplierSuggestionOptions}
-          className="min-w-[11rem]"
-          inputClassName="input h-9 w-full text-xs"
-          placeholder={tr('all_suppliers', 'All Suppliers')}
-          onChange={(next, option) => {
-            setSupplierQuery(next)
-            if (option) { changeFilter(() => setSupplier(String(option.payload))); return }
-            if (!next.trim()) { changeFilter(() => setSupplier('all')); return }
-            const exact = supplierOptions.find((row) => String(row.name || row.key).trim().toLowerCase() === next.trim().toLowerCase())
-            if (exact) changeFilter(() => setSupplier(exact.key))
-          }}
-        />
-        <AppSelect
-          ariaLabel={tr('status', 'Status')}
-          value={status}
-          onChange={(value) => changeFilter(() => setStatus(value))}
-          className="min-w-[9rem]"
-          options={[
-            { value: 'all', label: tr('all', 'All') },
-            { value: 'outstanding', label: tr('ap_outstanding', 'Outstanding') },
-            { value: 'paid', label: tr('paid', 'Paid') },
-          ]}
-        />
-        {anyFilter ? (
-          <button
-            type="button"
-            className="btn-secondary py-1 text-xs"
-            onClick={() => changeFilter(() => { setBranch('all'); setSupplier('all'); setStatus('all'); setFromDate(''); setToDate(''); setStartTime(''); setEndTime('') })}
-          >
-            {tr('clear', 'Clear')}
-          </button>
-        ) : null}
-      </div>
       </div>
 
       {error ? (
@@ -304,7 +288,7 @@ export default function ApInvoicesSection({ t }: ApInvoicesSectionProps) {
       ) : (
         <>
           <InvoiceLedgerSummary
-            ariaLabel={tr('ap_invoices', 'Supplier AP Invoices')}
+            ariaLabel={tr('ap_invoices', 'Supplier bills')}
             items={[
               { key: 'invoices', label: tr('stock_in_invoices_count', 'Invoices'), value: String(totals.invoices ?? 0) },
               ...(canViewCosts ? [{ key: 'paid', label: tr('paid', 'Paid'), value: money(totals.paid_usd) }] : []),
@@ -323,20 +307,20 @@ export default function ApInvoicesSection({ t }: ApInvoicesSectionProps) {
                 drag sideways. Same split, and the same "click the row to open
                 the detail", as the Sales list. */}
             <div data-invoice-ledger-scroll className="list-frame hidden max-w-full overflow-x-auto overscroll-x-contain md:block">
-              <table className="list-table w-full min-w-[980px] text-left text-xs tabular-nums">
+              <table className={`list-table w-full min-w-[980px] text-left text-xs tabular-nums ${sizing.tableClass}`}>
                 <thead>
-                  <tr>
-                    <th className="px-3 py-2">{tr('invoice_date', 'Invoice date')}</th>
-                    <th className="px-3 py-2">{tr('branch', 'Branch')}</th>
-                    <th className="px-3 py-2">{tr('supplier', 'Supplier')}</th>
-                    <th className="px-3 py-2">{tr('invoice_no', 'Invoice #')}</th>
-                    <th className="px-3 py-2">{tr('due_date', 'Due date')}</th>
-                    {canViewCosts ? <th className="px-3 py-2 text-right">{tr('ap_taxable', 'Taxable')}</th> : null}
-                    {canViewCosts ? <th className="px-3 py-2 text-right">{tr('ap_vat', 'VAT')}</th> : null}
-                    {canViewCosts ? <th className="px-3 py-2 text-right">{tr('total', 'Total')}</th> : null}
-                    {canViewCosts ? <th className="px-3 py-2 text-right">{tr('paid', 'Paid')}</th> : null}
-                    {canViewCosts ? <th className="px-3 py-2 text-right">{tr('ap_outstanding', 'Outstanding')}</th> : null}
-                    <th className="px-3 py-2">{tr('status', 'Status')}</th>
+                  <tr ref={sizing.rowRef}>
+                    {head('date', tr('invoice_date', 'Invoice date'))}
+                    {head('branch', tr('branch', 'Branch'))}
+                    {head('supplier', tr('supplier', 'Supplier'))}
+                    {head('invoice_no', tr('invoice_no', 'Invoice #'))}
+                    {head('due', tr('due_date', 'Due date'))}
+                    {canViewCosts ? head('taxable', tr('ap_taxable', 'Taxable'), 'text-right') : null}
+                    {canViewCosts ? head('vat', tr('ap_vat', 'VAT'), 'text-right') : null}
+                    {canViewCosts ? head('total', tr('total', 'Total'), 'text-right') : null}
+                    {canViewCosts ? head('paid', tr('paid', 'Paid'), 'text-right') : null}
+                    {canViewCosts ? head('outstanding', tr('ap_outstanding', 'Outstanding'), 'text-right') : null}
+                    <th data-column="status" className="px-3 py-2">{tr('status', 'Status')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -348,7 +332,7 @@ export default function ApInvoicesSection({ t }: ApInvoicesSectionProps) {
                     >
                       <td className="whitespace-nowrap px-3 py-2 text-gray-800 dark:text-gray-100"><time dateTime={row.invoice_date}>{fmtDate(row.invoice_date)}</time></td>
                       <td className="px-3 py-2 text-gray-500">{branchLabel(row.source_branch)}</td>
-                      <td className="px-3 py-2 text-gray-800 dark:text-gray-100">{supplierDisplay(row.supplier_name, tr)}</td>
+                      <td className="px-3 py-2 text-gray-800 dark:text-gray-100">{supplierName(row)}</td>
                       <td className="whitespace-nowrap px-3 py-2 text-gray-500">
                         {row.invoice_no || '--'}
                         <span className="ml-1 text-[10px] text-gray-400">#{row.legacy_id}</span>
@@ -373,11 +357,11 @@ export default function ApInvoicesSection({ t }: ApInvoicesSectionProps) {
                   tabIndex={0}
                   className="cursor-pointer rounded-xl border border-gray-200 px-3 py-2 active:bg-gray-50 dark:border-gray-700 dark:active:bg-gray-700/40"
                   onClick={() => setDetail(row)}
-                  onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setDetail(row) } }}
+                  onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); setDetail(row) } }}
                 >
                   <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                     <time dateTime={row.invoice_date} className="whitespace-nowrap text-xs leading-5 tabular-nums text-gray-500">{fmtDate(row.invoice_date)}</time>
-                    <span className="min-w-0 flex-1 detail-scroll-text text-sm leading-6 text-gray-900 dark:text-white">{supplierDisplay(row.supplier_name, tr)}</span>
+                    <span className="min-w-0 flex-1 detail-scroll-text text-sm leading-6 text-gray-900 dark:text-white">{supplierName(row)}</span>
                     {canViewCosts ? <span className="text-sm font-semibold leading-6 tabular-nums text-gray-900 dark:text-white">{money(row.total_amount_usd)}</span> : null}
                   </div>
                   <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -424,7 +408,7 @@ export default function ApInvoicesSection({ t }: ApInvoicesSectionProps) {
                 { key: 'due_date', label: tr('due_date', 'Due date'), value: detail.due_date ? <time dateTime={detail.due_date}>{fmtDate(detail.due_date)}</time> : '--' },
                 { key: 'term_days', label: tr('term_days', 'Payment terms (days)'), value: detail.term_days == null ? '--' : String(detail.term_days) },
                 { key: 'branch', label: tr('branch', 'Branch'), value: branchLabel(detail.source_branch) },
-                { key: 'supplier', label: tr('supplier', 'Supplier'), value: supplierDisplay(detail.supplier_name, tr) },
+                { key: 'supplier', label: tr('supplier', 'Supplier'), value: supplierName(detail) },
                 { key: 'legacy_id', label: tr('legacy_record_id', 'Legacy record id'), value: `#${detail.legacy_id}` },
               ],
             },
@@ -447,7 +431,7 @@ export default function ApInvoicesSection({ t }: ApInvoicesSectionProps) {
               // ("AP rows must not manufacture stock receipts"), so there is
               // nothing to fetch. The received product lines for the same
               // supplier live in the Stock-In Invoices ledger beside this one.
-              note: tr('ap_invoice_no_lines_note', 'Supplier AP invoices are billing documents from the old system and carry no product lines. What physically arrived is in the Stock-In Invoices ledger.'),
+              note: tr('ap_invoice_no_lines_note', 'Supplier bills are billing documents from the old system and carry no product lines. What physically arrived is in the Stock-In Invoices ledger.'),
             },
           ]}
         />

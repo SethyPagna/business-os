@@ -41,6 +41,8 @@ type HubSectionNavProps = {
      a per-hue active ink on every large screen, i.e. exactly the reported
      picture, on the one hub that opted out. A hub gets the shared row or it
      gets nothing; a row-wide modifier belongs on the shared row. */
+  /** The page's own buttons at the right end of the row of tabs. The tabs scroll in the room that is left. Not drawn where the row is not drawn. */
+  actions?: ReactNode
   children?: ReactNode
 }
 
@@ -76,6 +78,7 @@ export default function HubSectionNav({
   onChange,
   storageKey,
   pageId,
+  actions,
   children,
 }: HubSectionNavProps) {
   const { settings, page, t } = useAppCore() as { settings?: Record<string, unknown>; page: string; t?: (key: string) => string }
@@ -90,6 +93,28 @@ export default function HubSectionNav({
   // 0 to 1 and remount it. Keep its React identity without a new DOM wrapper.
   const content = <Fragment key="hub-content">{children}</Fragment>
   if (layered || visible.length <= 1) return <>{content}</>
+
+  const rail = (
+    <ChipRail label={(typeof t === 'function' && t('sections')) || 'Sections'} className="hub-section-pills chip-rail-tall">
+      {visible.map((section) => {
+        const Icon = section.icon
+        const isActive = active === section.id
+        return (
+          <div key={section.id} className="flex shrink-0 items-center gap-1">
+          <RailChip
+            selected={isActive}
+            onClick={() => onChange(section.id)}
+            icon={Icon ? <Icon className="h-3.5 w-3.5" /> : null}
+            badge={section.badge}
+          >
+            {section.label}
+          </RailChip>
+          {isActive && pageId === 'contacts' && section.id === 'duplicates' ? <span data-section-title-action-host="contacts:duplicates" data-section-title-action-location="sections" className="flex shrink-0 items-center" /> : null}
+          </div>
+        )
+      })}
+    </ChipRail>
+  )
 
   // Everything below is the only remaining path: the return above already
   // answered every truthy `layered`, so the `if (!layered)` that used to
@@ -106,25 +131,12 @@ export default function HubSectionNav({
           `sections` lang key is still live as the Settings toggle's option
           label. */}
       <div className="min-w-0 shrink-0 px-3 pt-3 sm:px-4 sm:pt-4">
-        <ChipRail label={(typeof t === 'function' && t('sections')) || 'Sections'} className="hub-section-pills chip-rail-tall">
-          {visible.map((section) => {
-            const Icon = section.icon
-            const isActive = active === section.id
-            return (
-              <div key={section.id} className="flex shrink-0 items-center gap-1">
-              <RailChip
-                selected={isActive}
-                onClick={() => onChange(section.id)}
-                icon={Icon ? <Icon className="h-3.5 w-3.5" /> : null}
-                badge={section.badge}
-              >
-                {section.label}
-              </RailChip>
-              {isActive && pageId === 'contacts' && section.id === 'duplicates' ? <span data-section-title-action-host="contacts:duplicates" data-section-title-action-location="sections" className="flex shrink-0 items-center" /> : null}
-              </div>
-            )
-          })}
-        </ChipRail>
+        {actions ? (
+          <div className="flex min-w-0 items-center gap-2" data-hub-row="">
+            <div className="min-w-0 flex-1">{rail}</div>
+            <div className="flex shrink-0 items-center gap-1.5" data-hub-actions="">{actions}</div>
+          </div>
+        ) : rail}
         <div className="bos-nav-chrome hub-section-rule mt-2 hidden md:block" aria-hidden="true" />
       </div>
       {content}

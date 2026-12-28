@@ -62,6 +62,7 @@ const WRITES = {
     ['POST', '/customers/gender-restoration/${operation}', '/api/customers/gender-restoration/preview', {}, 'admin'],
     ['POST', '/customers/gender-restoration/${operation}', '/api/customers/gender-restoration/apply', {}, 'admin'],
     ['POST', '/customers/:id/points', '/api/customers/:id/points', { points: 5 }, 'admin'],
+    ['POST', '/suppliers/attribute-lots', '/api/suppliers/attribute-lots', {}, ['products:edit', 'products:supplier', 'product_supplier_view']],
   ],
   'files.ts': [
     ['POST', '/upload', '/api/files/upload', 'form', ['products:image']],
@@ -87,7 +88,7 @@ const WRITES = {
   ].map((row) => [...row, ['fees:edit']]),
 }
 const ROWS = Object.values(WRITES).flat()
-const EVERYTHING = { contacts: true, contacts_suppliers: true, products: true, fees: true, sales: true }
+const EVERYTHING = { contacts: true, contacts_suppliers: true, products: true, product_supplier_view: true, fees: true, sales: true }
 const ACTIONS = [...new Set(ROWS.flatMap((row) => (Array.isArray(row[4]) ? row[4] : [])))]
 const without = (action) => `no_${action.replace(':', '_')}`
 
