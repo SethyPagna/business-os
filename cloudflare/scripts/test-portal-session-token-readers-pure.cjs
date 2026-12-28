@@ -113,7 +113,7 @@ const DAY = 86400000
 const hex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('')
 const unhex = (text) => Uint8Array.from(text.match(/../g).map((h) => parseInt(h, 16)))
 
-const SECRET = 'portal-test-secret-that-is-at-least-32-chars'
+const SECRET = 'NOT-A-REAL-portal-value-of-32-chars-or-more'
 const env = { PORTAL_ABUSE_HMAC_SECRET: SECRET, PORTAL_TELEGRAM_BOT_TOKEN: '123456:TEST' }
 
 async function derived() {

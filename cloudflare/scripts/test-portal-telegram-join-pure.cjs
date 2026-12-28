@@ -1,4 +1,4 @@
-// G38 S3d: the new shopper's join (lib/portalTelegramJoin.ts) on the real migration chain through 0324, in node:sqlite.
+// G38 S3d: the new shopper's join (lib/portalTelegramJoin.ts) on the real migration chain, in node:sqlite.
 // Tests T-D1 to T-D13 of AMEND-g38-lean-writes-1.2 section 11.4. No network, nothing mounted.
 // Rows written are counted by the one counting rule of section 1.2: table rows written (total_changes) plus one entry per index
 // entry inserted or deleted. Rows read are not measured here (T-B7 measured them on workerd).
@@ -68,9 +68,9 @@ const TABLES = ['portal_accounts', 'portal_sessions', 'portal_telegram_pending']
 // and triggers as the chain left them). T-D12 needs customers and uses the whole chain.
 let schemaDdl = null
 function openWorld(full) {
-  if (full) return openDb(loadAll({ through: 324 }))
+  if (full) return openDb(loadAll())
   if (!schemaDdl) {
-    const raw = openDb(loadAll({ through: 324 })).db
+    const raw = openDb(loadAll()).db
     schemaDdl = raw.prepare("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL AND tbl_name IN ('portal_accounts', 'portal_sessions', 'portal_telegram_pending') AND name NOT LIKE 'sqlite_%' ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 ELSE 2 END, rowid").all().map((row) => row.sql)
   }
   const raw = new DatabaseSync(':memory:')

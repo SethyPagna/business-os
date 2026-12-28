@@ -163,6 +163,118 @@ const asUtc = (value) => {
   return Date.parse(normalized)
 }
 
+// ---- T-F7 helpers: the real sweep (lib/ephemeralRetention.ts) on its own database -------------------------
+// A recursive loader of the real files under src/, with the database module replaced, so the sweep runs unchanged.
+const SRC_ROOT = path.join(__dirname, '..', 'src')
+function loadSweep(sweepDb, sweepSourceText, target = 'lib/ephemeralRetention.ts', overrides = {}) {
+  const cache = new Map()
+  const overrideKeys = new Map(Object.entries(overrides).map(([rel, exports]) => [path.normalize(path.join(SRC_ROOT, rel)), exports]))
+  const dbKey = path.normalize(path.join(SRC_ROOT, 'lib/db.ts'))
+  const sweepKey = path.normalize(path.join(SRC_ROOT, 'lib/ephemeralRetention.ts'))
+  const targetKey = path.normalize(path.join(SRC_ROOT, target))
+  const resolveTs = (base) => {
+    for (const c of [base, `${base}.ts`, path.join(base, 'index.ts')]) if (fs.existsSync(c) && fs.statSync(c).isFile()) return c
+    return base
+  }
+  function load(file) {
+    const key = path.normalize(file)
+    if (key === dbKey) return { getDb: () => sweepDb }
+    if (overrideKeys.has(key)) return overrideKeys.get(key)
+    if (cache.has(key)) return cache.get(key)
+    const text = key === sweepKey && sweepSourceText ? sweepSourceText : fs.readFileSync(key, 'utf8')
+    const { outputText } = ts.transpileModule(text, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true }, fileName: key,
+    })
+    const mod = { exports: {} }
+    cache.set(key, mod.exports)
+    const req = Module.createRequire(key)
+    new Function('exports', 'require', 'module', outputText)(mod.exports,
+      (r) => (r.startsWith('.') ? load(resolveTs(path.resolve(path.dirname(key), r))) : req(r)), mod)
+    cache.set(key, mod.exports)
+    return mod.exports
+  }
+  return load(targetKey)
+}
+const dflt = (ms) => new Date(ms).toISOString().slice(0, 19).replace('T', ' ')
+const iso = (ms) => new Date(ms).toISOString()
+
+// B2: the per-member sign-in cap must survive the sweep. Real confirmKnownMember and the real sweep on one database:
+// ten confirms, the expired unclaimed tickets swept, then an eleventh and twelfth confirm inside the cap window.
+// revokedTickets (R2-3): the tickets are not expired but revoked (sign out other devices, password reset: the S-D2 / S-S5 shape).
+async function capSurvivesSweepScenario(sweepSourceText, { revokedTickets = false } = {}) {
+  const raw = openDb(allMigrationSql())
+  const sweepDb = wrap(raw)
+  const retention = loadSweep(sweepDb, sweepSourceText)
+  const signIn = loadSweep(sweepDb, undefined, 'lib/portalTelegramSignIn.ts')
+  const tokens = loadSweep(sweepDb, undefined, 'lib/portalTelegramToken.ts')
+  const plan = loadSweep(sweepDb, undefined, 'lib/planTier.ts')
+  const env = {
+    PORTAL_ABUSE_HMAC_SECRET: 'NOT-A-REAL-portal-value-of-32-chars-or-more',
+    PORTAL_TELEGRAM_BOT_TOKEN: '123456:TEST',
+    PORTAL_TELEGRAM_WEBHOOK_SECRET: 'NOT-A-REAL-webhook-value-of-32-chars-or-more',
+  }
+  const limits = plan.getPlanLimits(env)
+  const capMax = limits.portalTelegramSessionsPerMemberMax
+  const tg = 900010
+  raw.prepare(
+    `INSERT INTO portal_accounts (membership_id, name, phone, password_hash, consent_version, consent_at, consent_locale, age_confirmed_at, telegram_user_id)
+     VALUES ('LC-95002', 'Cap Test', '070999502', 'x', 'portal-legal-2026-10-20', CURRENT_TIMESTAMP, 'en', CURRENT_TIMESTAMP, @tg)`,
+  ).run({ tg })
+  const MIN = 60_000
+  // The first confirm is 12 minutes ago; every ticket (ten minutes of life) has expired by now and was never claimed.
+  const t0 = Date.now() - (revokedTickets ? 2 : 12) * MIN
+  let n = 0
+  const confirm = async (nowMs) => {
+    n += 1
+    const binding = new Uint8Array(16).map((_, i) => (i * 5 + n) & 255)
+    const text = await tokens.mintStartToken(env, { locale: 1, termsAccepted: true, ageConfirmed: true, code: 10 + ((n * 7) % 90), binding }, nowMs)
+    const verified = await tokens.verifyStartToken(env, text, nowMs)
+    const choice = tokens.matchOptions(verified.code, verified.firstMacByte).indexOf(verified.code)
+    return (await signIn.confirmKnownMember(env, sweepDb, { token: text, choice, fromId: tg, languageCode: null }, nowMs)).id
+  }
+  const first = []
+  for (let i = 0; i < capMax; i += 1) first.push(await confirm(t0 + i * 1000))
+  assert.deepEqual(first, Array(capMax).fill('R-SIGNED-IN'), `${capMax} confirms are signed in`)
+  assert.equal(await confirm(t0 + 20_000), 'R-CAP', 'the next one in the same minute is refused')
+  if (revokedTickets) raw.prepare('UPDATE portal_sessions SET revoked_at = @now WHERE revoked_at IS NULL').run({ now: new Date().toISOString() })
+  const result = await retention.maybeRunScheduledEphemeralRetention(env, 'auth')
+  assert.equal(result.skipped, false)
+  return { later: await confirm(Date.now()), rows: Number(raw.prepare('SELECT COUNT(*) AS n FROM portal_sessions').get().n), capMax }
+}
+
+const SHOP_WITH_BOT = { PORTAL_TELEGRAM_BOT_TOKEN: '123456:TEST' }
+async function sweepScenario(sweepSourceText, env = SHOP_WITH_BOT) {
+  const raw = openDb(allMigrationSql())
+  const statements = []
+  const wrapped = wrap(raw)
+  const sweepDb = { ...wrapped, prepare: (sql) => { statements.push(sql); return wrapped.prepare(sql) } }
+  const retention = loadSweep(sweepDb, sweepSourceText)
+  const accountId = Number(raw.prepare(
+    `INSERT INTO portal_accounts (membership_id, name, phone, password_hash, consent_version, consent_at, consent_locale, age_confirmed_at)
+     VALUES ('LC-95001', 'Sweep Test', '070999501', 'x', 'portal-legal-2026-10-20', CURRENT_TIMESTAMP, 'en', CURRENT_TIMESTAMP)`,
+  ).run({}).meta?.last_row_id ?? 0)
+  const now = Date.now()
+  // earlier the same UTC day: five seconds ago (a run within five seconds of midnight is the one flake, by design)
+  const gone = now - 5000
+  const ticket = (n) => `tg1:${String(n).repeat(64).slice(0, 64)}`
+  const ins = (hash, expires, revoked = null) => raw.prepare(
+    'INSERT INTO portal_sessions (account_id, token_hash, expires_at, created_at, last_seen_at, revoked_at) VALUES (@a, @h, @e, @c, @c, @r)',
+  ).run({ a: accountId, h: hash, e: expires, c: iso(now - 86400000), r: revoked })
+  ins(ticket(1), iso(gone)); ins(ticket(2), dflt(gone))              // expired tickets, ISO and DEFAULT
+  ins('s-iso-expired', iso(gone)); ins('s-default-expired', dflt(gone)) // expired sessions, ISO and DEFAULT
+  ins('s-iso-fresh', iso(now + 3600000)); ins('s-default-fresh', dflt(now + 3600000))
+  ins(ticket(3), iso(now + 600000))                                   // an open ticket
+  ins('s-revoked', iso(now + 3600000), iso(now))                      // revoked rows go whatever their expiry
+  const pend = (id, expires) => raw.prepare(
+    'INSERT INTO portal_telegram_pending (id, ticket_hash, flags, attempts, window_started_at, created_at, expires_at) VALUES (@id, @t, 0, 1, @w, @w, @e)',
+  ).run({ id, t: ticket(id), w: iso(now - 600000), e: expires })
+  pend(11, iso(gone)); pend(12, iso(now + 600000)); pend(13, iso(now - 3 * 86400000))
+  const result = await retention.maybeRunScheduledEphemeralRetention(env, 'auth')
+  assert.equal(result.skipped, false)
+  const left = (table, column) => raw.prepare(`SELECT ${column} AS v FROM ${table} ORDER BY id`).all([]).map((r) => r.v)
+  return { sessions: left('portal_sessions', 'token_hash'), pending: left('portal_telegram_pending', 'id'), ticket, statements }
+}
+
 let passed = 0
 async function check(name, fn) { await fn(); passed += 1; console.log(`PASS ${name}`) }
 
@@ -234,8 +346,8 @@ async function run() {
     // The sweep's predicate, verbatim from lib/ephemeralRetention.ts.
     rawDb.prepare("UPDATE portal_sessions SET expires_at = datetime('now', '-1 day') WHERE token_hash = ?").run([tokenHash])
     const collectable = rawDb.prepare(
-      "SELECT COUNT(*) AS n FROM portal_sessions WHERE revoked_at IS NOT NULL OR (expires_at IS NOT NULL AND expires_at < CURRENT_TIMESTAMP)",
-    ).get({}).n
+      "SELECT COUNT(*) AS n FROM portal_sessions WHERE revoked_at IS NOT NULL OR (expires_at IS NOT NULL AND datetime(expires_at) < datetime(@now))",
+    ).get({ now: new Date().toISOString() }).n
     assert.ok(collectable >= 1, 'an expired session must be visible to the sweep that deletes it')
   })
 
@@ -312,10 +424,97 @@ async function run() {
     assert.equal(sessionRow(tokenHash).expires_at, before, 'a brand-new session has nothing to slide')
   })
 
+  await check('T-F7 the sweep deletes an expired ticket and an expired session, in DEFAULT and ISO format, from earlier the same day, and an expired pending row; a fresh one stays', async () => {
+    const out = await sweepScenario()
+    assert.deepEqual(out.sessions.sort(), ['s-default-fresh', 's-iso-fresh', out.ticket(3)].sort(), 'only the unexpired, unrevoked rows are left')
+    assert.deepEqual(out.pending, [12], 'the expired pending rows (this hour and 3 days old) go, the open one stays')
+  })
+
+  await check('a shop without a sign-in bot: the sweep never names the waiting table, and its sessions are swept all the same', async () => {
+    const withBot = await sweepScenario()
+    const without = await sweepScenario(undefined, {})
+    const naming = (out) => out.statements.filter((sql) => sql.includes('portal_telegram_pending')).length
+    assert.ok(naming(withBot) > 0, 'control: with a bot the table is swept')
+    assert.equal(naming(without), 0)
+    assert.equal(without.statements.length, withBot.statements.length - naming(withBot), 'nothing else differs')
+    assert.deepEqual(without.sessions.sort(), withBot.sessions.sort())
+  })
+
+  await check('T-F7 mutant: the raw expires_at < CURRENT_TIMESTAMP predicate leaves the same-day ISO rows', async () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'ephemeralRetention.ts'), 'utf8')
+    const mutated = source.replace(/datetime\(expires_at\) < datetime\(@now\)\)\) AND \(created_at IS NULL OR datetime\(created_at\) <= datetime\(@now, @cap_window\)\)'/, "expires_at < CURRENT_TIMESTAMP))'")
+    assert.notEqual(mutated, source, 'mutant applied')
+    const out = await sweepScenario(mutated)
+    assert.ok(out.sessions.includes('s-iso-expired') && out.sessions.includes(out.ticket(1)), 'the raw comparison keeps an ISO row of the same day, so the real test above would be red')
+  })
+
+  await check('T-F7 mutant: no pending-row step leaves the expired pending rows', async () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'ephemeralRetention.ts'), 'utf8')
+    const mutated = source.replace("'portal_telegram_pending', 'datetime(expires_at) < datetime(@now)'", "'portal_telegram_pending', '0'")
+    assert.notEqual(mutated, source, 'mutant applied')
+    const out = await sweepScenario(mutated)
+    assert.deepEqual(out.pending, [11, 12, 13], 'without S-R2 nothing is swept')
+  })
+
+  await check('B2 the sign-in cap survives the sweep: a 12th confirm 12 minutes after the first, with the expired tickets swept between, is R-CAP', async () => {
+    const out = await capSurvivesSweepScenario()
+    assert.equal(out.later, 'R-CAP')
+    assert.equal(out.rows, out.capMax, 'the expired tickets are still there: they leave only when created more than one cap window ago')
+  })
+
+  await check('R2-7 a failure computing the portal_sessions cap window fails that one step only: the rest of the auth slice still sweeps', async () => {
+    const raw = openDb(allMigrationSql())
+    const realPlan = loadReal('lib/planTier.ts')
+    const brokenPlan = {
+      ...realPlan,
+      getPlanLimits: (env) => {
+        const limits = { ...realPlan.getPlanLimits(env) }
+        Object.defineProperty(limits, 'portalTelegramSessionsPerMemberWindowSeconds', { get() { throw new Error('plan limit unreadable') } })
+        return limits
+      },
+    }
+    const retention = loadSweep(wrap(raw), undefined, 'lib/ephemeralRetention.ts', { 'lib/planTier.ts': brokenPlan })
+    const now = Date.now()
+    const ticket = 'tg1:' + '7'.repeat(64)
+    raw.prepare('INSERT INTO portal_telegram_pending (id, ticket_hash, flags, attempts, window_started_at, created_at, expires_at) VALUES (21, @t, 0, 1, @w, @w, @e)')
+      .run({ t: ticket, w: iso(now - 3 * 86400000), e: iso(now - 2 * 86400000) })
+    const seen = []
+    const realError = console.error
+    console.error = (...args) => { seen.push(args.join(' ')) }
+    let result
+    try { result = await retention.maybeRunScheduledEphemeralRetention(SHOP_WITH_BOT, 'auth') } finally { console.error = realError }
+    assert.equal(result.skipped, false)
+    assert.equal(Number(raw.prepare('SELECT COUNT(*) AS n FROM portal_telegram_pending').get({}).n), 0, 'the expired pending row after the failed step is still swept')
+    assert.ok(seen.some((line) => /portal_sessions failed/.test(line)), 'the failed step is logged under its own name')
+  })
+
+  await check('R2-3 B2 revoked tickets count too: ten confirms, every ticket revoked, the sweep, then a confirm inside the window is R-CAP', async () => {
+    const out = await capSurvivesSweepScenario(undefined, { revokedTickets: true })
+    assert.equal(out.later, 'R-CAP')
+    assert.equal(out.rows, out.capMax, 'revoked rows leave only when created more than one cap window ago')
+  })
+
+  await check('R2-3 B2 mutant: the created_at rule applied to expired rows only (revoked rows swept at once) -> the revoked case signs in', async () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'ephemeralRetention.ts'), 'utf8').split('\r\n').join('\n')
+    const from = "'(revoked_at IS NOT NULL OR (expires_at IS NOT NULL AND datetime(expires_at) < datetime(@now))) AND (created_at IS NULL OR datetime(created_at) <= datetime(@now, @cap_window))'"
+    const to = "'revoked_at IS NOT NULL OR (expires_at IS NOT NULL AND datetime(expires_at) < datetime(@now) AND (created_at IS NULL OR datetime(created_at) <= datetime(@now, @cap_window)))'"
+    assert.ok(source.includes(from), 'mutant applies')
+    const out = await capSurvivesSweepScenario(source.split(from).join(to), { revokedTickets: true })
+    assert.equal(out.later, 'R-SIGNED-IN', 'with revoked rows swept at once the cap resets, so the real revoked test above would be red')
+  })
+
+  await check('B2 mutant: the sweep ignores created_at -> the cap resets and the confirm signs in', async () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'ephemeralRetention.ts'), 'utf8')
+    const mutated = source.replace(/ AND \(created_at IS NULL OR datetime\(created_at\) <= datetime\(@now, @cap_window\)\)'/, "'")
+    assert.notEqual(mutated, source, 'mutant applied')
+    const out = await capSurvivesSweepScenario(mutated)
+    assert.equal(out.later, 'R-SIGNED-IN', 'without the created_at rule the sweep empties the cap and the real test above would be red')
+  })
+
   await check('the sweep predicate and the session TTL are read from the shipped sources', () => {
     const retention = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'ephemeralRetention.ts'), 'utf8')
     assert.match(retention, /portal_sessions/, 'portal sessions must still be swept')
-    assert.match(retention, /expires_at < CURRENT_TIMESTAMP/, 'the sweep predicate this test relies on must still exist')
+    assert.match(retention, /datetime\(expires_at\) < datetime\(@now\)/, 'the datetime() sweep predicate this test relies on must still exist')
     const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'portalSession.ts'), 'utf8')
     assert.match(source, /const PORTAL_SESSION_MS = MAX_COOKIE_AGE_MS/, 'the row TTL and the cookie ceiling must stay the same number')
     assert.doesNotMatch(source, /10 \* 365 \* 24/, 'the ten-year TTL must not come back')

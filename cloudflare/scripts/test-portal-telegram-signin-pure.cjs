@@ -33,8 +33,7 @@ const signIn = loadLib('portalTelegramSignIn')
 const texts = loadLib('portalTelegramText')
 const { getPlanLimits } = loadLib('planTier')
 
-const SECRET = 'portal-test-secret-that-is-at-least-32-chars'
-const ENV = { PORTAL_ABUSE_HMAC_SECRET: SECRET, PORTAL_TELEGRAM_BOT_TOKEN: '123456:TEST', PORTAL_TELEGRAM_WEBHOOK_SECRET: 'webhook-test-secret-with-at-least-32-chars-ok' }
+const ENV = { PORTAL_ABUSE_HMAC_SECRET: 'NOT-A-REAL-portal-value-of-32-chars-or-more', PORTAL_TELEGRAM_BOT_TOKEN: '123456:TEST', PORTAL_TELEGRAM_WEBHOOK_SECRET: 'NOT-A-REAL-webhook-value-of-32-chars-or-more' }
 const LIMITS = getPlanLimits(ENV)
 const CAP_MAX = LIMITS.portalTelegramSessionsPerMemberMax
 const T0 = Date.UTC(2026, 10, 24, 8, 0, 0)
@@ -145,7 +144,7 @@ check('T-C3 a bad MAC, an expired token, a token of another secret and a malform
   db.member(MEMBER_TG)
   const good = await freshToken()
   const { right } = await choiceFor(good)
-  const other = await freshToken({}, T0, { ...ENV, PORTAL_ABUSE_HMAC_SECRET: 'another-secret-that-is-at-least-32-chars-long' })
+  const other = await freshToken({}, T0, { ...ENV, PORTAL_ABUSE_HMAC_SECRET: 'NOT-A-REAL-other-value-of-32-chars-or-more' })
   const expiredAt = T0 + (LIMITS.portalTelegramTokenTtlSeconds + 1) * 1000
   for (const [label, text, nowMs] of [['bad mac', breakMac(good), T0], ['expired', good, expiredAt], ['other secret', other, T0], ['short', 'abc', T0], ['not a string', null, T0]]) {
     db.resetCounters()

@@ -1,11 +1,10 @@
-// G38 S3b, T-B7: migration 0324 and the Telegram sign-in statements on workerd's own D1 binding (Miniflare), not node:sqlite.
+// G38 S3b, T-B7: migration 0342 and the Telegram sign-in statements on workerd's own D1 binding (Miniflare), not node:sqlite.
 //
-// What it pins: the chain through 0323 applies through the binding; 0324 applies on an empty database and on a database
+// What it pins: the chain before 0342 applies through the binding; 0342 applies on an empty database and on a database
 // holding accounts (one closed with a phone) in one batch; D1 applies INTEGER affinity before the typeof CHECKs when a JS
-// number is bound; the close trigger clears phone and Telegram id.
-// What it records (no assertion on the numbers): meta.rows_written and meta.rows_read for the migration and for the member INSERT
-// (S-J2), the ticket INSERT (S-C3), the pending insert and update (S-P1), the claim (S-C1), the hourly stamp (S-S2) and a close
-// with the trigger, written to scripts/harness/portal_telegram_rows_measured.json. The lead corrects section 9 from them.
+// number is bound; the close trigger clears phone and Telegram id; and the rows D1 bills for writing (index entries
+// included), as a ceiling per statement: the member INSERT (S-J2), the ticket INSERT (S-C3), the pending insert and update
+// (S-P1), the claim (S-C1), the hourly stamp (S-S2) and a close with the trigger.
 //
 // Run (under the native-tests lock): node scripts/test-portal-telegram-schema-native.cjs
 'use strict'
@@ -16,8 +15,7 @@ const { Miniflare } = require('miniflare')
 const { unstable_splitSqlQuery: split } = require('wrangler')
 
 const migrations = path.join(__dirname, '../migrations')
-const TARGET = '0324_portal_telegram_lean.sql'
-const OUT = path.join(__dirname, 'harness', 'portal_telegram_rows_measured.json')
+const TARGET = '0342_portal_telegram_signin.sql'
 const NOW = '2026-11-21T01:02:03.456Z'
 const LATER = '2026-11-21T02:03:04.567Z'
 const TICKET = `tg1:${'a'.repeat(64)}`
@@ -78,7 +76,7 @@ async function main() {
   assert.ok(names.includes(TARGET))
   const before = names.filter((f) => f < TARGET)
   const target = statementsOf(TARGET)
-  assert.equal(target.length, 5, 'N3 is five statements')
+  assert.equal(target.length, 7, '0342 is seven statements')
 
   const mf = new Miniflare({ modules: true, script: '', d1Databases: ['EMPTY', 'FIXTURE'] })
   const measured = { migration: {}, statements: [], notes: {} }
@@ -102,7 +100,7 @@ async function main() {
         rows_written_total: results.reduce((a, r) => a + (r.meta.rows_written || 0), 0),
         rows_read_total: results.reduce((a, r) => a + (r.meta.rows_read || 0), 0),
       }
-      assert.equal((await db.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE name IN ('portal_telegram_pending', 'idx_portal_accounts_telegram', 'portal_accounts_close_clears_identity')").first()).n, 3)
+      assert.equal((await db.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE name IN ('portal_telegram_pending', 'portal_member_events', 'idx_portal_member_events_version', 'idx_portal_accounts_telegram', 'portal_accounts_close_clears_identity')").first()).n, 5)
       assert.equal((await db.prepare("SELECT COUNT(*) n FROM pragma_table_info('portal_accounts')").first()).n, 23)
     }
     assert.equal((await fixture.prepare('SELECT COUNT(*) n FROM portal_accounts').first()).n, 3)
@@ -151,10 +149,13 @@ async function main() {
     await db.prepare("INSERT INTO portal_accounts (id, name, phone, status, telegram_user_id, telegram_verified_at, created_at, updated_at) VALUES (902, 'Close B', '012900902', 'active', 902, ?1, ?1, ?1)").bind(NOW).run()
     S.push(await run(db, 'close, outer UPDATE also clears phone and Telegram id (trigger WHEN false)', "UPDATE portal_accounts SET status = 'closed', closed_at = ?1, phone = NULL, telegram_user_id = NULL WHERE id = 902", NOW))
 
-    for (const row of S) for (const key of ['rows_written', 'rows_read']) assert.equal(typeof row[key], 'number', `${row.label}: ${key} recorded`)
+    // Rows D1 bills for writing, measured 21 Nov 2026, in the order above. A lower figure is fine, a higher one is a decision.
+    assert.deepEqual(S.map((row) => typeof row.rows_written), S.map(() => 'number'), 'every statement reports its written rows')
+    const ceilings = [7, 4, 1, 1, 2, 1, 3, 2]
+    assert.equal(S.length, ceilings.length)
+    S.forEach((row, i) => assert.ok(row.rows_written <= ceilings[i], `${row.label}: ${row.rows_written} rows written, at most ${ceilings[i]}`))
   } finally { await mf.dispose() }
-  fs.writeFileSync(OUT, `${JSON.stringify(measured, null, 2)}\n`)
-  console.log('PASS 0324 applies on workerd D1 (empty and with accounts); bound integers pass the typeof CHECK; the trigger clears on close')
+  console.log('PASS 0342 applies on workerd D1 (empty and with accounts); bound integers pass the typeof CHECK; the trigger clears on close; written rows stay under their ceilings')
   console.log(JSON.stringify(measured, null, 2))
 }
 
