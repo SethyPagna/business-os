@@ -91,7 +91,7 @@ import { addRowQuantityEvidence, importQuantityRefusal, quantityCellText, readIm
 import { createMembershipNumberAllocator, membershipGlob } from './membershipNumber'
 import {
   buildImportedContactState, CONTACT_OPTION_LIMIT, contactDisplayAddress, deliveryDisplayAddress, hasContactOptionData, normalizeContactOption, parseAllStoredContactOptions,
-  parseImportContactOptions, type ContactOptionMode, type ImportedContactState, type NormalizedContactOption,
+  DELIVERY_ADDRESS_LABEL, importedDeliveryAddress, isDeliveryAddressOption, parseImportContactOptions, type ContactOptionMode, type ImportedContactState, type NormalizedContactOption,
 } from './contactOptions'
 import { collectAllContactPhones, collectContactPhones, contactDuplicateWriteGuardStatement, formatContactOptionPhones, formatPhoneP8, normalizeContactName } from './contactDuplicates'
 import { canonicalizePhone } from './phone'
@@ -1747,11 +1747,12 @@ const CONTACT_EXTRA_OPTION_COLUMN = /^contact_(label|name|phone|email|address|ar
  * A saved contact (`base`) after one row of a file, value by value. The address cell holds a whole set of options, of which the first
  * is the contact's own: only the values the file brings change in it, and the extra options only when the file has their columns.
  * `laterRow`: another row of this file was put into `base` before; an empty cell does not undo what that row said.
+ * `tooMany`: the options the contact would have when it has no room for them; the row is refused, nothing is cut.
  */
 function mergeContactRow(
   base: Record<string, unknown>, data: Record<string, unknown>, row: ParsedCsvRow, state: ImportedContactState, mode: ContactOptionMode,
   policy: { conflictMode: ContactConflictMode; fieldRules: Record<string, unknown> }, mayEmpty: (field: string) => boolean, laterRow = false,
-): Record<string, unknown> {
+): { merged: Record<string, unknown>; tooMany: number } {
   // Emptying a saved value takes the person's word for exactly that field (contactValuesToEmpty).
   const settle = (key: string, saved: unknown, value: unknown) => (!str(value) && str(saved) && !mayEmpty(key) ? saved : value)
   const defaultRule: ContactFieldRule = policy.conflictMode === 'overwrite' ? 'use_imported' : 'merge_blank_only'
@@ -1769,7 +1770,7 @@ function mergeContactRow(
   if (state.wholeSet) {
     merged.address = resolveContactFieldValue('address', base.address, data.address, 'filled', policy.fieldRules[setColumn], defaultRule)
     if (emptiedContactFields(base, { ...base, address: merged.address }, mode).some((field) => !mayEmpty(field))) merged.address = base.address
-    return merged
+    return { merged, tooMany: merged.address === data.address && state.options.length > CONTACT_OPTION_LIMIT ? state.options.length : 0 }
   }
   const [stored, ...rest] = parseAllStoredContactOptions(base.address, mode)
   const first = stored ?? normalizeContactOption({}, mode)
@@ -1783,12 +1784,20 @@ function mergeContactRow(
   }
   const given = parseImportContactOptions(row, mode).map((option) => ({ ...option, phone: option.phone == null ? null : formatPhoneP8(option.phone) }))
   const extraCell: ContactCell = given.length ? 'filled' : Object.keys(row).some((key) => CONTACT_EXTRA_OPTION_COLUMN.test(key)) && !laterRow ? 'empty' : 'missing'
-  const extraValue = resolveContactFieldValue('contact_options', rest.length ? rest : null, given.length ? given : null, extraCell, policy.fieldRules.contact_options, defaultRule)
-  const extra = (extraValue ?? (rest.length && !mayEmpty('contact_options') ? rest : [])) as NormalizedContactOption[]
+  // The address of a delivery contact is a column of its own, kept as one of the extra options.
+  const placeAt = mode === 'area' ? rest.map(isDeliveryAddressOption).lastIndexOf(true) : -1
+  const others = rest.filter((_, index) => index !== placeAt)
+  const address = importedDeliveryAddress(row, mode)
+  const place = mode === 'area' ? str(take('address', rest[placeAt]?.area ?? null, placeAt < 0 && address === str(saved('area')) ? null : address).value) : ''
+  const extraValue = resolveContactFieldValue('contact_options', others.length ? others : null, given.length ? given : null, extraCell, policy.fieldRules.contact_options, defaultRule)
+  const taken = (extraValue ?? (others.length && !mayEmpty('contact_options') ? others : [])) as NormalizedContactOption[]
+  const placeOption = place ? [{ ...(rest[placeAt] ?? normalizeContactOption({ label: DELIVERY_ADDRESS_LABEL }, mode)), area: place }] : []
+  const extra = placeAt >= 0 && JSON.stringify(taken) === JSON.stringify(others)
+    ? rest.flatMap((option, index) => (index === placeAt ? placeOption : [option])) : [...taken, ...placeOption]
   const changed = Object.entries(own).filter(([key, { value, cell }]) => cell !== 'missing' && str(value) !== str(saved(key)))
   if (!changed.length && JSON.stringify(extra) === JSON.stringify(rest)) {
     merged.address = base.address ?? null
-    return merged
+    return { merged, tooMany: 0 }
   }
   // A contact without a saved option gets its first one from its columns, as the contact window does.
   const kept = stored ?? Object.fromEntries(Object.keys(own).map((key) => [key, saved(key)]))
@@ -1799,8 +1808,17 @@ function mergeContactRow(
     && !(given.length && CONTACT_OPTION_VALUES.every((key) => option[key] === null || option[key] === given[0][key]))
     ? [{ ...option, label: first.label ?? 'Default' }] : []
   const options = [...ownOption, ...extra]
-  merged.address = options.length ? JSON.stringify(extraCell === 'filled' ? options.slice(0, CONTACT_OPTION_LIMIT) : options) : null
-  return merged
+  merged.address = options.length ? JSON.stringify(options) : null
+  // An older contact can hold more than the window has room for: it keeps them, a file only never adds to them.
+  return { merged, tooMany: options.length > Math.max(CONTACT_OPTION_LIMIT, rest.length + 1) ? options.length : 0 }
+}
+
+/** The refusal of a row whose contact options do not fit; when only the address of a delivery contact is too much, it says so. */
+function contactOptionsRefusal(count: number, row: ParsedCsvRow, mode: ContactOptionMode): Pick<ImportRowResult, 'action' | 'code' | 'message' | 'params'> {
+  const limit = CONTACT_OPTION_LIMIT
+  return importedDeliveryAddress(row, mode) && count === limit + 1
+    ? { action: 'error', code: 'contact_address_no_place', message: 'This contact already has three options. Remove one, or leave the address out.', params: {} }
+    : { action: 'error', code: 'contact_options_too_many', message: `With this row the contact would have ${count} options. There is room for ${limit}. Remove some from the row.`, params: { count, limit } }
 }
 
 const CONTACT_OPTION_VALUES = ['name', 'phone', 'email', 'address', 'area'] as const
@@ -1809,9 +1827,11 @@ const CONTACT_OPTION_VALUES = ['name', 'phone', 'email', 'address', 'area'] as c
 function emptiedContactFields(before: Record<string, unknown>, after: Record<string, unknown>, mode: ContactOptionMode): string[] {
   const values = (record: Record<string, unknown>): Record<string, unknown> => {
     const [first, ...rest] = parseAllStoredContactOptions(record.address, mode)
+    const place = mode === 'area' ? rest.filter(isDeliveryAddressOption).pop() : undefined
     return {
       phone: str(record.phone) || first?.phone, email: str(record.email) || first?.email, gender: record.gender, company: record.company,
-      contact_person: str(record.contact_person) || first?.name, area: str(record.area) || first?.area, address: first?.address, contact_options: rest.length || null, notes: record.notes,
+      contact_person: str(record.contact_person) || first?.name, area: str(record.area) || first?.area, address: mode === 'area' ? place?.area : first?.address,
+      contact_options: rest.length - (place ? 1 : 0) || null, notes: record.notes,
     }
   }
   const [was, is] = [values(before), values(after)]
@@ -1825,7 +1845,7 @@ const EMPTIED_ROWS_SHOWN = 50
  * a contact of its own empties nothing.
  */
 export async function contactValuesToEmpty(db: D1Compat, jobId: string, decisions: unknown): Promise<{ values: number; contacts: number; rows: Array<{ row: number; name: string; fields: string[] }> } | null> {
-  const rows = await db.staging.prepare(`SELECT row_number AS row, COALESCE(json_extract(result_json,'$.data.name'), identifier, '') AS name, json_extract(result_json,'$.emptied') AS fields,
+  const rows = await db.staging.prepare(`SELECT row_number AS row, COALESCE(json_extract(result_json,'$.data.name'), '') AS name, json_extract(result_json,'$.emptied') AS fields,
       COUNT(*) OVER () AS contacts, SUM(json_array_length(result_json,'$.emptied')) OVER () AS value_count
     FROM import_job_rows WHERE ${CONTACT_ROWS_THAT_EMPTY} AND action='update' ORDER BY row_number LIMIT ${EMPTIED_ROWS_SHOWN}`)
     .all<{ row: number; name: string; fields: string; contacts: number; value_count: number }>({ id: jobId, decisions: JSON.stringify(decisions ?? {}) })
@@ -3186,7 +3206,11 @@ export async function classifyContacts(
         })
         continue
       }
-      const merged = mergeContactRow(match, data, row, contactState, contactMode, policy, mayEmpty(row._rowNumber, match))
+      const { merged, tooMany } = mergeContactRow(match, data, row, contactState, contactMode, policy, mayEmpty(row._rowNumber, match))
+      if (tooMany) {
+        results.push({ rowNumber: row._rowNumber, identifier: phone || name, existingId: match.id, changes: {}, data, ...contactOptionsRefusal(tooMany, row, contactMode) })
+        continue
+      }
       // name is required regardless of rule -- fall back to whichever side has it.
       if (!str(merged.name)) merged.name = data.name || match.name
       if (table === 'customers') {
@@ -3215,7 +3239,12 @@ export async function classifyContacts(
       if (pendingUpdateIndex != null) {
         const pending = results[pendingUpdateIndex]
         const pendingData = pending.data as Record<string, unknown>
-        Object.assign(pendingData, mergeContactRow(pendingData, data, row, contactState, contactMode, policy, mayEmpty(pending.rowNumber, match), true))
+        const later = mergeContactRow(pendingData, data, row, contactState, contactMode, policy, mayEmpty(pending.rowNumber, match), true)
+        if (later.tooMany) {
+          results.push({ rowNumber: row._rowNumber, identifier: phone || name, existingId: match.id, changes: {}, data, ...contactOptionsRefusal(later.tooMany, row, contactMode) })
+          continue
+        }
+        Object.assign(pendingData, later.merged)
         if (!str(pendingData.name)) pendingData.name = data.name || match.name
         if (table === 'customers') pendingData.phone_normalized = canonicalizePhone(pendingData.phone)
         pending.changes = diffFields(match as unknown as Record<string, unknown>, pendingData)
@@ -3296,10 +3325,17 @@ export async function classifyContacts(
       const pendingData = pending.data as Record<string, unknown>
       // merge_blank_only-style fold: only fills fields the pending row
       // doesn't already have a value for, same rule as a real DB merge --
-      // the earlier row in the file wins on anything both rows set.
-      for (const key of Object.keys(data)) {
-        if (!str(pendingData[key]) && str((data as Record<string, unknown>)[key])) pendingData[key] = (data as Record<string, unknown>)[key]
+      // the earlier row in the file wins on anything both rows set. The
+      // address cell holds several values, so it is filled part by part.
+      const later = mergeContactRow(pendingData, data, row, contactState, contactMode, { conflictMode: 'merge', fieldRules: {} }, () => false, true)
+      if (later.tooMany) {
+        results.push({ rowNumber: row._rowNumber, identifier: phone || name, existingId: null, changes: {}, data, ...contactOptionsRefusal(later.tooMany, row, contactMode) })
+        continue
       }
+      for (const key of Object.keys(data)) {
+        if (key !== 'address' && !str(pendingData[key]) && str((data as Record<string, unknown>)[key])) pendingData[key] = (data as Record<string, unknown>)[key]
+      }
+      pendingData.address = later.merged.address
       if (table === 'customers') pendingData.phone_normalized = canonicalizePhone(pendingData.phone)
       rememberPendingPhones(pendingIndex, pending.rowNumber, pendingData)
       if (table === 'customers' && str(pendingData.membership_number)) {
@@ -3315,6 +3351,10 @@ export async function classifyContacts(
         changes: {},
         data,
       })
+      continue
+    }
+    if (contactState.options.length > CONTACT_OPTION_LIMIT) {
+      results.push({ rowNumber: row._rowNumber, identifier: phone || name, existingId: null, changes: {}, data, ...contactOptionsRefusal(contactState.options.length, row, contactMode) })
       continue
     }
     // Note when 'force_create' actually changed the outcome (there really

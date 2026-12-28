@@ -49,6 +49,7 @@ export type ContactOptionSource = {
 export type ImportedContactState = {
   /** The row carries a whole stored set in one cell (contact_options, or an exported address cell), not single columns. */
   wholeSet: boolean
+  /** Everything the row brings, not cut: more than a contact has room for is the reader's to refuse. */
   options: NormalizedContactOption[]
   serialized: string | null
   primary: NormalizedContactOption
@@ -249,16 +250,27 @@ export function getPrimaryContactOption(options: ContactOptionSource[] = [], mod
 // classifyContacts (importEngine.ts), making an unrelated backup contact's
 // phone number appear as if it were this contact's own. Fixed: the plain
 // columns and the indexed columns are now combined, default first.
+/** A delivery contact has an area; the address of its file is kept beside it as the contact option of this name. */
+export const DELIVERY_ADDRESS_LABEL = 'Address'
+export const isDeliveryAddressOption = (option: NormalizedContactOption): boolean => String(option.label ?? '').trim().toLowerCase() === 'address'
+/** The address of a delivery file's row, null when the row has none or when its area says the same. */
+export function importedDeliveryAddress(row: Record<string, unknown>, mode: ContactOptionMode): string | null {
+  const address = mode === 'area' ? deliveryDisplayAddress(row.address) : ''
+  return address && address !== cleanText(row.area) ? address : null
+}
+
 export function buildImportedContactState(source: Record<string, unknown> = {}, mode: ContactOptionMode = 'address'): ImportedContactState {
   const valueField = mode === 'area' ? 'area' : 'address'
   const rawPrimaryValue = source.contact_options ?? source[valueField]
   const jsonOptions = typeof rawPrimaryValue === 'string' && rawPrimaryValue.trim().startsWith('[')
-    ? parseStoredContactOptions(rawPrimaryValue, mode)
+    ? parseAllStoredContactOptions(rawPrimaryValue, mode)
     : []
+  const deliveryAddress = importedDeliveryAddress(source, mode)
+  const addressOption = deliveryAddress ? [normalizeContactOption({ label: DELIVERY_ADDRESS_LABEL, area: deliveryAddress }, mode)] : []
 
   let storedOptions: NormalizedContactOption[]
   if (jsonOptions.length) {
-    storedOptions = jsonOptions
+    storedOptions = [...jsonOptions, ...addressOption]
   } else {
     // Deliberately NOT `source.contact_person ?? source.name`: falling back
     // to the row's own top-level `name` here would echo this contact's own
@@ -289,11 +301,11 @@ export function buildImportedContactState(source: Record<string, unknown> = {}, 
       ? { ...defaultOptionData, label: 'Default' }
       : defaultOptionData
     const additionalOptions = parseImportContactOptions(source, mode)
-    storedOptions = hasContactOptionData(defaultOption, mode)
-      ? [defaultOption, ...additionalOptions]
-      : additionalOptions
+    // The address is never the first option: that one is the contact's own, and its area would become the contact's area.
+    storedOptions = hasContactOptionData(defaultOption, mode) || (addressOption.length && !additionalOptions.length)
+      ? [{ ...defaultOption, label: 'Default' }, ...additionalOptions, ...addressOption]
+      : [...additionalOptions, ...addressOption]
   }
-  storedOptions = storedOptions.slice(0, CONTACT_OPTION_LIMIT)
   const primary = getPrimaryContactOption(storedOptions, mode)
   return {
     wholeSet: jsonOptions.length > 0,
