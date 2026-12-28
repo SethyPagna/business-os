@@ -23,7 +23,8 @@ import { getGoogleLoginPublicConfig } from '../lib/googleOauth'
 import { BUCKET_MONEY_PLACES, DASHBOARD_TOP_ROWS, applyLiveProductNames, dashboardRankingRows, getSalesTotalsAndPeriodSeries, getSalesTotalsWithoutLosses, reportCustomerNameExpr, returnSaleCancelledSql, previousPeriodFilters, shiftWindowBound, shiftWindowWhere, type DashboardProductRow } from '../lib/salesAnalytics'
 import { DASHBOARD_RANKING_ROWS, openDashboardRankingsCache, type DashboardRankingsCacheContext } from '../lib/dashboardRankingsCache'
 import { getFamilyStockAlertPage, type FamilyStockAlertState } from '../lib/familyStockStats'
-import { dashboardExpiringProductsSql, loadDashboardStockOverview, type DashboardStockOverviewContext } from '../lib/dashboardStockOverview'
+import { loadDashboardStockOverview, type DashboardStockOverviewContext } from '../lib/dashboardStockOverview'
+import { readExpiringProducts } from '../lib/expiryAlerts'
 import { loadLowStockConfig } from '../lib/lowStockSettings'
 import { localRangeClockError, isLocalRangeClock, businessToday, localDateAtOrAfter, localDateAtOrBefore, localDateRangeClause, localTimeRangeClause } from '../lib/businessDateWindow'
 import { continuousReadWindowSql, parseContinuousReadWindow } from '../lib/continuousReadWindow'
@@ -443,8 +444,8 @@ async function dashboardInsightList(env: Env, query: Record<string, string>, kin
     // Same catalog-wide scope as the card -- not range/branch scoped, see
     // dashboardSummary's own comment on why the expiry alert is deliberately
     // the exception to the one-range-scopes-everything convention.
-    const rows = await db.prepare(dashboardExpiringProductsSql(DASHBOARD_INSIGHT_LIST_LIMIT)).all()
-    return { items: rows || [], truncated: (rows || []).length >= DASHBOARD_INSIGHT_LIST_LIMIT }
+    const { rows, total } = await readExpiringProducts(db, 'product', DASHBOARD_INSIGHT_LIST_LIMIT)
+    return { items: rows, truncated: total > rows.length }
   }
 
   // top_products / top_products_qty / top_customers: the same verified snapshot

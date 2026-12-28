@@ -19,6 +19,7 @@ import { captureActorReadScope, isActorReadScopeCurrent, subscribeCatalogueChang
 import {
   SEARCH_CORE_VERSION,
   SEARCH_TIER_EXACT_CODE,
+  SEARCH_TIER_FUZZY,
   createSearchIndexBuilder,
   searchTermIndex,
   type SearchOptions,
@@ -374,7 +375,9 @@ export function canSearchProductText(query: string): boolean {
  * What a picker sends for typed text: the ranked ids when the index is ready
  * and found something, otherwise the text itself for the server search (an
  * index that is still loading, or a product created elsewhere seconds ago
- * that no revalidation has brought in yet).
+ * that no revalidation has brought in yet). When it fits more products than
+ * one request can name, whichever way loses fewer goes: the text finds every
+ * product by its name or code, but not by its brand or a near spelling.
  *
  * `params` decides what is asked, so a list reloads when it changes. `label`
  * only tells the server's metrics why (no index here yet, or it found
@@ -386,6 +389,11 @@ export function productSearchRequest(query: string, options: SearchOptions = {})
   if (!text) return { params: {}, label: {}, result: null }
   const result = searchProductIndex(text, options)
   if (!result || !result.total) return { params: { query: text }, label: { searchFallback: result ? 'empty' : 'unready' }, result }
+  if (result.total > RANKED_ID_LIMIT && state.index) {
+    // A part of digits alone is a piece of a barcode, which the text finds and a count of names does not. "3CE" is a name.
+    const byName = /(^|[^\p{L}\p{M}\p{N}])\p{Nd}+(?=$|[^\p{L}\p{M}\p{N}])/u.test(text) ? result.total : searchTermIndex(state.index, text, { ...options, titleOnly: true }).hits.filter((hit) => hit.tier < SEARCH_TIER_FUZZY).length
+    if (byName >= RANKED_ID_LIMIT) return { params: { query: text }, label: {}, result }
+  }
   return { params: rankedIdParams(result), label: {}, result }
 }
 

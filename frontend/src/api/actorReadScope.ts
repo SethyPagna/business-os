@@ -565,6 +565,10 @@ export function actorReadStorageKey(key: string, scope: ActorReadScope): string 
   return `read_cache:v2:${scope.authority}:${scope.revision}:${key.trim()}`
 }
 
+export function isOwnPageLoadStorageKey(storageKey: string): boolean {
+  return storageKey.startsWith(`read_cache:v2:${runtimeId}:`)
+}
+
 /** Preserve provenance through existing delayed mirror imports without adding
  * any fields to server payloads or persisting credentials. */
 export function markActorReadResult<T>(result: T, scope: ActorReadScope): T {

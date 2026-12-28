@@ -6,6 +6,8 @@ import CheckCircle2 from 'lucide-react/dist/esm/icons/check-circle-2.js'
 import FileWarning from 'lucide-react/dist/esm/icons/file-warning.js'
 import Loader2 from 'lucide-react/dist/esm/icons/loader-2.js'
 import Modal from './Modal'
+import { ImportLeftOut } from '../imports/ImportStockPlan'
+import type { ImportLeftOutSince } from '../imports/importPlan.ts'
 import { getImportJobReport } from '../../api/importJobsTransport.ts'
 import { useApp as useAppHook } from '../../app/AppContextCore.tsx'
 
@@ -76,7 +78,7 @@ type ImportJobFileRow = {
 }
 
 type ImportReport = {
-  job?: { id?: string; type?: string; status?: string; created_at?: string; created_by_name?: string | null; summary?: { skippedKept?: number } | null }
+  job?: { id?: string; type?: string; status?: string; created_at?: string; created_by_name?: string | null; summary?: { skippedKept?: number; leftOutSince?: ImportLeftOutSince } | null }
   files?: ImportJobFileRow[]
   counts?: { create?: number; update?: number; skip?: number; error?: number }
   totalRows?: number
@@ -206,6 +208,8 @@ export default function ImportReportModal({ jobId, onClose, title }: ImportRepor
           {Number(report?.job?.summary?.skippedKept) > 0 && (
             <p className="text-xs text-gray-500 dark:text-gray-400">{t('import_report_skipped_kept').replace('{n}', String(Number(report?.job?.summary?.skippedKept)))}</p>
           )}
+
+          <ImportLeftOut leftOut={report?.job?.summary?.leftOutSince} t={t} />
 
           {/* Serious warnings, grouped as "kind: rows r, r, r" */}
           {seriousGroups.length > 0 && (

@@ -298,12 +298,12 @@ async function assertRefused(promise, describeApplied) {
   assert.equal(error.code, RECORD_CHANGED, `the refusal carries the record-changed code, got: ${error.code} (${error.message})`)
 }
 
-// A write that lands after the undo's own check and before one of its batches.
+// A write that lands after the undo's own check and before one of its writing batches (reads of the check come first and are not counted).
 function raceBatch(world, write, skip = 0) {
   const batch = world.d1.batch.bind(world.d1)
   let calls = 0
   world.d1.batch = async (statements) => {
-    if (calls++ === skip) {
+    if (statements.some(({ sql }) => /UPDATE products SET is_active = 1/.test(sql)) && calls++ === skip) {
       world.d1.batch = batch
       world.d1.db.exec('BEGIN IMMEDIATE')
       try {
@@ -506,6 +506,75 @@ async function check(name, body) {
     assert.equal(row(100, 2).quantity, 6, 'the sale is kept: 3 + 4 merged, less 1 sold')
     assert.deepEqual([row(300, 3).quantity, row(301, 3).quantity, row(301, 1).quantity], [1, 2, 6], 'the first fold undone was the Cleanser group')
     assert.equal(after.products.find((p) => p.id === 202).is_active, 0, 'the Lip Tint folds were not undone')
+  })
+
+  // Merges recorded from 5 Sep to 15 Oct 2026 carry a fingerprint and no receipt. Their undo is one batch: the comparison is made again in front of the writes.
+  // The app wrote both cost columns alike; where they differ, migration 0269 changes one after the merge and the undo stays refused.
+  const sameCosts = (world) => world.run('UPDATE products SET purchase_price_usd = cost_price_usd, purchase_price_khr = cost_price_khr')
+  const recorded = {
+    async 'product.merge'(world) {
+      seedPair(world)
+      sameCosts(world)
+      const original = state(world)
+      const { reversal, snapshotId: unused } = legacyPairMerge(world, 100, 200)
+      world.run('DELETE FROM undo_snapshots WHERE id = @id', { id: unused })
+      const { snapshotId } = await world.undoAppliers.recordMergeUndoSnapshot({}, USER, reversal)
+      return { snapshotId, original }
+    },
+    async 'product.merge.bulk'(world) {
+      seedCatalog(world)
+      sameCosts(world)
+      const original = state(world)
+      const unused = legacyCatalogMerge(world)
+      const { reversals } = JSON.parse(world.get('SELECT payload_json FROM undo_snapshots WHERE id = @id', { id: unused }).payload_json)
+      world.run('DELETE FROM undo_snapshots WHERE id = @id', { id: unused })
+      const { snapshotId } = await world.undoAppliers.recordBulkMergeUndoSnapshot({}, USER, reversals)
+      return { snapshotId, original }
+    },
+  }
+  const LATER = { 'product.merge': [100, 1, 5000, 2], 'product.merge.bulk': [100, 2, 6001, 1] }
+  const business = (world) => ({ ...state(world), snapshots: [] })
+  for (const kind of Object.keys(recorded)) {
+    await check(`CONTROL: a clean undo of a merge with a fingerprint restores everything exactly (${kind})`, async () => {
+      const world = freshWorld()
+      const { snapshotId, original } = await recorded[kind](world)
+      await replay(world, kind, snapshotId)
+      assert.equal(snapshotStatus(world, snapshotId), 'reversed')
+      assert.deepEqual(business(world), { ...original, snapshots: [] })
+    })
+
+    await check(`RACE: a sale landing between the check and the write stops the whole undo and stays sold (${kind})`, async () => {
+      const world = freshWorld()
+      const { snapshotId } = await recorded[kind](world)
+      const sold = freshWorld()
+      await recorded[kind](sold)
+      laterSale(sold, ...LATER[kind])
+      raceBatch(world, () => laterSale(world, ...LATER[kind]))
+      await assertRefused(replay(world, kind, snapshotId))
+      assert.deepEqual(state(world), state(sold), 'only the sale was written')
+    })
+
+    await check(`RACE: two people undo the same merge at once: one is done, the other is told so, nothing is written twice (${kind})`, async () => {
+      const world = freshWorld()
+      const { snapshotId, original } = await recorded[kind](world)
+      await assert.rejects(replay(world, kind, snapshotId + 1), /no longer available/, 'installs the current guards before the two start')
+      const results = await Promise.allSettled([replay(world, kind, snapshotId), replay(world, kind, snapshotId, { id: 43, name: 'Second' })])
+      assert.deepEqual(business(world), { ...original, snapshots: [] })
+      assert.deepEqual(results.map((result) => result.status).sort(), ['fulfilled', 'rejected'])
+      const { reason } = results.find((result) => result.status === 'rejected')
+      assert.deepEqual([reason.statusCode, reason.code], [409, 'undo_already_done'], String(reason))
+    })
+  }
+
+  await check('a bulk undo with a fingerprint writes every pair and the record itself in one batch, so nothing can land between two pairs', async () => {
+    const world = freshWorld()
+    const { snapshotId } = await recorded['product.merge.bulk'](world)
+    const batch = world.d1.batch.bind(world.d1), writing = []
+    world.d1.batch = (statements) => { if (statements.some(({ sql }) => /^\s*(UPDATE|INSERT|DELETE)/i.test(sql))) writing.push(statements.map(({ sql }) => sql)); return batch(statements) }
+    await replay(world, 'product.merge.bulk', snapshotId)
+    assert.equal(writing.length, 1, `${writing.length} writing batches`)
+    assert.equal(writing[0].filter((sql) => /UPDATE products SET is_active = 1/.test(sql)).length, 3, 'all three pairs')
+    assert.equal(writing[0].filter((sql) => /UPDATE undo_snapshots SET status = 'reversed'/.test(sql)).length, 1, 'and the record')
   })
 
   console.log(`\n${passed} passed, ${failures.length} failed`)

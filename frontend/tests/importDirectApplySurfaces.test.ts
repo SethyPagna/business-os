@@ -28,7 +28,7 @@ const contactModal = read('src/components/contacts/ContactImportModal.tsx')
 runTest('the shared review screen (inventory/sales) has an autoApprove mode that fires once', () => {
   assert.match(genericScreen, /autoApprove\?: boolean/, 'autoApprove must be a prop')
   assert.match(genericScreen, /if \(!autoApprove \|\| autoFellBack\) return/, 'the auto effect must bail when off / fallen back')
-  assert.match(genericScreen, /status !== 'awaiting_review'\) return/, 'it must wait for analysis to finish')
+  assert.match(genericScreen, /status !== 'awaiting_review' \|\| !planReady \|\| needsALook\) return/, 'it must wait for analysis to finish, for the plan to be read, and for a person when there is something to look at')
   assert.match(genericScreen, /autoAttemptedRef\.current = true/, 'it must fire only once')
   assert.match(genericScreen, /confirm\(\{ auto: true \}\)/, 'it must approve in auto mode')
   assert.match(genericScreen, /if \(autoApprove && !autoFellBack\) \{/, 'auto mode must short-circuit the review table')

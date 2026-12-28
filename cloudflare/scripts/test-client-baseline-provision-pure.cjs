@@ -214,7 +214,7 @@ check('baseline + stamp + the real migrations from 0270 on + the dummy ends with
     const census = base.rowCensus(viaBaseline)
     for (const table of BUSINESS_ZERO) assert.equal(census[table] || 0, 0, `${table} must hold zero rows`)
     for (const table of ['fees', 'organizations', 'user_aliases', 'customers', 'products', 'sales']) assert.equal(viaBaseline.prepare(`SELECT COUNT(*) n FROM ${table}`).get().n, 0)
-    assert.deepEqual(census, { d1_migrations: files.length, inventory_population_token: 1, system_flags: 9 }, '3 seed constants + the 6 generic flags 0270+ writes (cost_zero_watermark, data_epoch, sales_daily_coverage, 0310 x2, 0323) and the count-population stamp')
+    assert.deepEqual(census, { d1_migrations: files.length, inventory_population_token: 1, system_flags: 10 }, '3 seed constants + the 7 generic flags 0270+ writes (product_list_stamp, cost_zero_watermark, data_epoch, sales_daily_coverage, 0310 x2, 0323) and the count-population stamp')
 
     // The chain route, for contrast, is not empty (see test-migration-fresh-chain-rows-pure.cjs).
     assert.equal(viaChain.prepare('SELECT COUNT(*) n FROM organizations').get().n, 1)

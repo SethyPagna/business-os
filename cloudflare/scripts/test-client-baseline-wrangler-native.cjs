@@ -97,7 +97,7 @@ async function main() {
       assert(got.size > 360, `only ${got.size} schema objects compared`)
       const census = base.rowCensus(after)
       for (const table of ['fees', 'organizations', 'user_aliases', 'customers', 'products', 'sales']) assert.equal(census[table] || 0, 0, `${table} must be empty`)
-      assert.deepEqual(census, { d1_migrations: base.chainFiles().length + 1, inventory_population_token: 1, system_flags: 9 })
+      assert.deepEqual(census, { d1_migrations: base.chainFiles().length + 1, inventory_population_token: 1, system_flags: 10 })
     } finally { after.close(); chain.close() }
     console.log('PASS the ledger lists every file and the dummy, the schema equals the full chain + the dummy, and no client rows exist')
 

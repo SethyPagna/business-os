@@ -54,11 +54,11 @@ export function TasksHeader({ t, branches, branchId, onBranch, issue, issueBlock
   ] })
   return <div className="flex min-w-0 items-center gap-1" data-inventory-check-tasks-header>
     {/* All, one or several branches for looking (A240); one branch is a label. */}
-    <BranchPick applyOnClose branches={[...branches]} value={chosenBranchIds(branchId)} onChange={ids => onBranch([...ids].sort((a, b) => a - b).join(','))} t={key => t(key) ?? undefined} className="max-w-[9rem] sm:max-w-none" />
+    <BranchPick applyOnClose tall branches={[...branches]} value={chosenBranchIds(branchId)} onChange={ids => onBranch([...ids].sort((a, b) => a - b).join(','))} t={key => t(key) ?? undefined} className="max-w-[9rem] sm:max-w-none" />
     <span className="min-w-0 flex-1" />
-    {onStates ? <FilterMenu label={label(t, 'filters', 'Filters')} activeCount={(states ? 1 : 0) + (mine ? 1 : 0)} sections={stateSections} onClear={() => { onStates(''); onMine?.(false) }} iconOnly large /> : null}
+    {onStates ? <FilterMenu label={label(t, 'filters', 'Filters')} activeCount={(states ? 1 : 0) + (mine ? 1 : 0)} sections={stateSections} onClear={() => { onStates(''); onMine?.(false) }} iconOnly large triggerClassName="min-h-11 min-w-11 lg:min-h-10 lg:min-w-10" /> : null}
     {issue ? <>
-      {issueBlocked ?<InfoHint text={issueBlocked} label={issueBlocked} /> : null}
+      {issueBlocked ?<InfoHint text={issueBlocked} label={issueBlocked} triggerClassName="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-600 lg:h-10 lg:w-10 dark:hover:bg-slate-700 dark:hover:text-slate-200" /> : null}
       <button type="button" data-task-issue className="btn-primary inline-flex min-h-11 shrink-0 items-center gap-1 px-3 text-xs aria-disabled:cursor-not-allowed aria-disabled:opacity-60 lg:min-h-10" aria-disabled={issueBlocked || busy ? true : undefined} title={issueBlocked || issueText}
         onClick={() => { if (!issueBlocked && !busy) onIssue() }}><ClipboardPlus className="h-4 w-4" aria-hidden="true" />{issueText}</button>
     </> : null}

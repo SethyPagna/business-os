@@ -34,6 +34,7 @@ const tapTargets = async (label: string, scope: string, min: number) => {
     }
     return out
   })()`)
+  if (small.length) console.log('SMALL', label, JSON.stringify(small.slice(0, 6)))
   assert.deepEqual(small, [], `${label}: every tap target is at least ${min}px`)
 }
 /** The visual lines of one element's cells: the leaf boxes grouped by vertical overlap, and any text cell that wraps inside itself. */

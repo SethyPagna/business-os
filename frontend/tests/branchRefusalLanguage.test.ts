@@ -69,6 +69,10 @@ const WORKER_SENTENCE_CODES: Record<string, [string, string] | [string, string, 
   product_already_saved: ['lib/stockMutationReceipt.ts', 'product_already_saved'],
   return_reopens_paid_sale_debt: ['lib/returnRefundSplit.ts', 'return_reopens_paid_sale_debt'],
   product_supplier_edit_required: ['lib/productSupplierGate.ts', 'product_supplier_edit_required'],
+  // Undo and Redo name the right that is missing.
+  product_supplier_view_required: ['lib/acquisitionCostAccess.ts', 'product_supplier_view_required', 403],
+  product_conflicts_access_required: ['lib/undoAppliers.ts', 'product_conflicts_access_required', 403],
+  zero_cost_rights_required: ['lib/productDataGaps.ts', 'zero_cost_rights_required', 409],
   // 6.0.926: a replacement line priced under the floor (403), and the two fixed texts that replaced the database's own message on a failed save (500).
   return_replacement_price_forbidden: ['lib/returnReplacementPrice.ts', 'return_replacement_price_forbidden', 403],
   // 6.0.958: PATCH /returns/:id that would leave a recorded replacement under its floor; the pack says to record the extra unit as a separate return.
@@ -92,6 +96,9 @@ const WORKER_SENTENCE_CODES: Record<string, [string, string] | [string, string, 
   product_price_edit_required: ['lib/productDiscountGate.ts', 'product_price_edit_required', 403],
   // 6.0.3704: a discount or promotion that ends before it starts (product form, stock session, review queue, website editor).
   date_window_reversed: ['lib/productDiscountGate.ts', 'date_window_reversed', 400],
+  promotion_rule_limit: ['routes/promotions.ts', 'promotion_rule_limit', 409],
+  promotion_rule_products: ['routes/promotions.ts', 'promotion_rule_products', 409],
+  request_rate_limited: ['lib/edgeLimit.ts', 'request_rate_limited', 429],
   // 6.0.1046: a phone that came back masked (the Worker's MASKED_PHONE_MESSAGE, word for word).
   masked_phone_input: ['lib/phoneWriteGuard.ts', 'masked_phone_input', 400],
   // 6.0.3602: the one refusal every plan-gated feature answers (planRefusalBody, always 403), word for word.

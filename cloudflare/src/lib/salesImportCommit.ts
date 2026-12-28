@@ -10,6 +10,7 @@ import { actorSnapshot, type ActorLike } from './actorSnapshot'
 import { WAREHOUSE_NOT_SELLABLE_ERROR, sellingBranchConditionSql } from './branchRoleGuards'
 import { buildSaleCreationSnapshot } from './saleCreationSnapshot'
 import { isAnonymousCustomer } from './anonymousCustomer'
+import { salesReceiptArrived } from './salesImportPresent'
 import { BRANCH_REDIRECT_REQUIRED_CODE, BRANCH_REDIRECT_REQUIRED_ERROR, branchEffectGuardPredicate } from './branchEffect'
 
 // 100, not 50, since Part 388: the real Aug-28 sales history holds three
@@ -275,10 +276,8 @@ export async function applyHistoricalSaleImport(
   // receipt_number carries no UNIQUE index, so the probe only picks a
   // CANDIDATE: the write batch re-asserts uniqueness in-transaction
   // (receiptFreeGuard below) and a lost race re-mints, bounded by
-  // RECEIPT_NUMBER_RETRY_LIMIT. A supplied business-format number already
-  // held by another sale (an export re-imported under a new job, or a POS
-  // sale in the same second) is displaced the same way: the sale gets a
-  // fresh id and the supplied one survives as legacy_receipt_number.
+  // RECEIPT_NUMBER_RETRY_LIMIT. Only a number minted here is minted again: a
+  // receipt whose own number the shop has by now is refused, for it may be the same sale.
   const receiptNumberTaken = async (candidate: string) =>
     !!(await db.prepare('SELECT 1 AS hit FROM sales WHERE receipt_number = ? LIMIT 1').get([candidate]))
   // J7: a re-mint reads its ten candidates in ONE statement (one bound JSON param).
@@ -294,8 +293,8 @@ export async function applyHistoricalSaleImport(
     }
     return uniqueBusinessDateTimeNumber('', receiptNumbersTaken, historicalSaleMintMoment(createdAt, input.nowIso))
   }
-  let receiptNumber = ownReceipt && !(await receiptNumberTaken(ownReceipt)) ? ownReceipt : await mintReceiptNumber()
-  let legacyReceiptNumber = receiptNumber === ownReceipt ? null : suppliedReceipt || null
+  let receiptNumber = ownReceipt || await mintReceiptNumber()
+  const legacyReceiptNumber = ownReceipt ? null : suppliedReceipt || null
   const importedCustomerId = Number(d.customer_id)
   const hasImportedCustomer = Number.isSafeInteger(importedCustomerId) && importedCustomerId > 0
   const importedCustomerReference = hasImportedCustomer
@@ -421,11 +420,13 @@ export async function applyHistoricalSaleImport(
   // below attributes the abort by re-probing the number, never by message.
   // The row's OWN sale is excluded: lib/db.ts re-sends a committed batch
   // whose acknowledgement was lost, and that re-send must stay a no-op.
+  const suppliedElsewhere = `EXISTS (SELECT 1 FROM sales WHERE receipt_number = @supplied_receipt AND client_request_id IS NOT @client_request_id)
+      OR EXISTS (SELECT 1 FROM sales WHERE legacy_receipt_number = @supplied_receipt AND client_request_id IS NOT @client_request_id)`
   const receiptFreeGuard = `CASE WHEN NOT EXISTS (
       SELECT 1 FROM sales WHERE receipt_number = @receipt_number
         AND client_request_id IS NOT @client_request_id
-    ) THEN 1 ELSE json_extract('receipt_number_conflict', '$') END`
-  const pendingRowParams: Record<string, unknown> = { ...common, receipt_number: receiptNumber }
+    ) AND NOT (${suppliedElsewhere}) THEN 1 ELSE json_extract('receipt_number_conflict', '$') END`
+  const pendingRowParams: Record<string, unknown> = { ...common, receipt_number: receiptNumber, supplied_receipt: suppliedReceipt || null }
   const statements: Array<{ sql: string; params: Record<string, unknown> }> = [{
     sql: `INSERT OR IGNORE INTO import_sales_commits (job_id, group_key, row_number, status)
           SELECT @job_id, @group_key, @row_number, 'pending'
@@ -597,15 +598,14 @@ export async function applyHistoricalSaleImport(
       const ownSale = await db.prepare(`SELECT 1 AS hit FROM sales
         WHERE client_request_id = @client_request_id AND client_request_id <> '' LIMIT 1`)
         .get({ client_request_id: clientRequestId })
+      if (!ownSale && suppliedReceipt && (await db.prepare(`SELECT (${suppliedElsewhere}) AS hit`).get<{ hit: number }>({ supplied_receipt: suppliedReceipt, client_request_id: clientRequestId }))?.hit) {
+        throw new Error(salesReceiptArrived(suppliedReceipt))
+      }
       if (ownSale || !(await receiptNumberTaken(receiptNumber))) throw batchError
       if (attempt >= RECEIPT_NUMBER_RETRY_LIMIT) {
         throw new Error(`Sale on row ${rowNumber} lost its receipt number ${receiptNumber} to another sale saved at the same moment; nothing was written for this row. Apply the import again.`)
       }
       receiptNumber = await mintReceiptNumber()
-      // A supplied number that lost the race is displaced like one that was
-      // already taken at the probe: it survives as the source key.
-      legacyReceiptNumber = receiptNumber === ownReceipt ? null : suppliedReceipt || null
-      saleInsertParams.legacy_receipt_number = legacyReceiptNumber
       pendingRowParams.receipt_number = receiptNumber
       saleInsertParams.receipt_number = receiptNumber
       saleInsertParams.creation_snapshot_json = buildCreationSnapshotFor(receiptNumber)
