@@ -46,8 +46,17 @@ const fixture = String.raw`
   }
   const user = { id: 1, username: 'owner', name: 'Owner', role_code: sees ? 'admin' : 'staff', permissions: sees ? { all: true } : { dashboard: true } }
   const value = { ...FALLBACK_APP_CONTEXT, t, language, user, settings: {}, hasPermission: () => sees, can: () => sees, fmtUSD: (amount) => '$' + (Number(amount) || 0).toFixed(2), fmtKHR: String }
+  if (query.get('page') === 'shift') {
+    const { default: ShiftReportFigures } = await import('/src/components/shifts/ShiftReportFigures.tsx')
+    const drawer = { usd: 0, khr: 0 }
+    const figures = { opening: { usd: 50, khr: 0 }, closing: { usd: 1150, khr: 0 }, sales_usd: 1100, delivery_fee_usd: 0, credit_usd: 0, refunds_usd: 0, delivery_cost: drawer, other_expenses: drawer, cogs_usd: 700, profit_usd: 400, removal_loss_usd: 85.25, removal_loss_qty: 4, removal_loss_unvalued_rows: 3,
+      removal_loss_broken_usd: 12, removal_loss_lost_usd: 73.25, removal_loss_unsorted_usd: 0, removal_loss_returned_usd: 1234.5, revenue_after_losses_usd: 1014.75, profit_after_losses_usd: 314.75 }
+    // The width the shift window leaves on a phone: 360 less its own padding and border.
+    createRoot(document.getElementById('root')).render(React.createElement(AppContext.Provider, { value }, React.createElement('div', { style: { padding: 34 } }, React.createElement(ShiftReportFigures, { shift: { id: 1, figures } }))))
+  } else {
   const { default: Dashboard } = await import('/src/components/dashboard/Dashboard.tsx')
   createRoot(document.getElementById('root')).render(React.createElement(AppContext.Provider, { value }, React.createElement('div', { style: { height: '100vh', overflow: 'auto' } }, React.createElement(Dashboard))))
+  }
 `
 const browser = await launchResolveFixture('include-losses', fixture)
 const directory = process.env.LOSSES_SCREENSHOT_DIR
@@ -92,4 +101,17 @@ await browser.run('PASS Dashboard losses at 360/1280 EN/KM', async () => {
   const plain = await text()
   assert.equal(await browser.evaluate(`document.querySelectorAll('${SWITCH}').length`), 0)
   for (const word of [packs.en.include_losses, packs.en.rpt_removal_loss, packs.en.loss_broken]) assert.ok(!plain.includes(word), word)
+  // The shift report on a phone: every amount stands whole on one line beside its name, also beside the long one of returned goods.
+  for (const width of [360, 412]) for (const language of ['en', 'km']) {
+    await browser.open(width, `lang=${language}&page=shift`, `document.querySelector('dl dd')`, 780)
+    await browser.pause(400)
+    await picture(`shift-${width}-${language}`)
+    const lines = await browser.evaluate<Array<{ name: string; amount: string; high: number; over: boolean; beside: boolean }>>(`[...document.querySelectorAll('dl > div')].map((line) => {
+      const dt = line.querySelector('dt'), dd = line.querySelector('dd'), figure = dd.querySelector('span') || dd, box = figure.getBoundingClientRect()
+      return { name: dt.textContent, amount: figure.textContent, high: Math.round(box.height / parseFloat(getComputedStyle(figure).fontSize) * 10) / 10, over: line.scrollWidth > line.clientWidth + 1, beside: dt.getBoundingClientRect().right <= box.left + 1 }
+    })`)
+    const returned = lines.find((line) => line.name.includes(packs[language].loss_returned))
+    assert.equal(returned?.amount, '$1234.50', `${width} ${language}: ${JSON.stringify(lines)}`)
+    for (const line of lines) assert.ok(!line.over && line.beside && line.high < 2, `${width} ${language}: ${JSON.stringify(line)}`)
+  }
 })
