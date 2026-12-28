@@ -29,7 +29,7 @@ import {
   getAuditLogs as getAuditLogsRequest,
 } from '../../api/auditLogTransport.ts'
 import { buildAuditFieldDiff } from '../../utils/auditLogFieldDiff.ts'
-import { entityFieldLabel } from '../../utils/entityRecords.ts'
+import { entityFieldLabel, entityFieldValue } from '../../utils/entityRecords.ts'
 import {
   AUDIT_SCOPES,
   AUDIT_SECTION_FALLBACKS,
@@ -668,12 +668,13 @@ export default function AuditLog() {
     // history uses (entityRecords.ts), not Title-Cased English --
     // the Khmer pack read "Telegram Topic Shift" for a /settopic row.
     const fieldLabelFor = (key: string) => entityFieldLabel(key, vocab)
-    const fieldDiffRows = buildAuditFieldDiff(detailLog.old_value, detailLog.new_value, fieldLabelFor)
+    const fieldValueFor = (key: string, value: string) => entityFieldValue(key, value, vocab)
+    const fieldDiffRows = buildAuditFieldDiff(detailLog.old_value, detailLog.new_value, fieldLabelFor, fieldValueFor)
     // The recorded context: the payload the route wrote alongside the pair (a
     // rename's linked-sale counts, a profile save's mode, the operator's
     // reason). Same builder as the pair -- a details payload has no old side,
     // so its rows come back as context rows.
-    const contextRows = buildAuditFieldDiff(null, detailLog.details, fieldLabelFor)
+    const contextRows = buildAuditFieldDiff(null, detailLog.details, fieldLabelFor, fieldValueFor)
     const hasRawData = Boolean(detailLog.old_value || detailLog.new_value)
     return (
       <div className="space-y-3 border-t border-gray-100 bg-gray-50/70 px-3 py-3 dark:border-gray-700/60 dark:bg-gray-900/30">

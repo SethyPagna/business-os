@@ -26,7 +26,7 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { AUDIT_ENTITY_LABELS, auditActionLabel, auditEntityLabel, titleCaseIdentifier } from '../src/utils/auditVocabulary.ts'
-import { ENTITY_RECORDS_ADAPTER, auditRowsToRecords, entityFieldLabel } from '../src/utils/entityRecords.ts'
+import { ENTITY_RECORDS_ADAPTER, auditRowsToRecords, entityFieldLabel, entityFieldValue } from '../src/utils/entityRecords.ts'
 import { buildAuditFieldDiff } from '../src/utils/auditLogFieldDiff.ts'
 
 const read = (relative: string): string => readFileSync(new URL(relative, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
@@ -277,11 +277,20 @@ test('the Audit Log page labels its own Field | Before | After rows with the sam
   // cases above prove the vocabulary is what named them.
   assert.equal(buildAuditFieldDiff(JSON.stringify({ exchange_rate: 1 }), JSON.stringify({ exchange_rate: 2 }))[0].label, 'Exchange Rate')
 
+  // A column that stores a word of a fixed list is read in the pack's words too: the Operation of a removal is stored as count, broken or lost.
+  const [sorted] = buildAuditFieldDiff(JSON.stringify({ removal_kind: null }), JSON.stringify({ removal_kind: 'lost' }), kmField, (key, value) => entityFieldValue(key, value, labelKm))
+  assert.deepEqual([sorted.label, sorted.before, sorted.after], [km.stock_kind, null, km.stock_kind_lost])
+  const [record] = auditRowsToRecords([{ id: 9, action: 'loss_sort', entity: 'inventory', created_at: '2026-12-28 03:00:00', old_value: JSON.stringify({ removal_kind: 'count' }), new_value: JSON.stringify({ removal_kind: 'broken' }) }] as never)
+  const [operation] = ENTITY_RECORDS_ADAPTER.fieldRows(record, { ...ctx, label: labelKm })
+  assert.deepEqual([operation.before, operation.after], [km.stock_kind_count, km.stock_kind_broken])
+  assert.equal(entityFieldValue('reason', 'lost', labelKm), 'lost', 'control: the same word in a text a person wrote stays as written')
+
   // And the page hands its pack to both blocks: the pair and the context.
   const page = read('../src/components/utils-settings/AuditLog.tsx')
   assert.match(page, /const fieldLabelFor = \(key: string\) => entityFieldLabel\(key, vocab\)/)
-  assert.match(page, /const fieldDiffRows = buildAuditFieldDiff\(detailLog\.old_value, detailLog\.new_value, fieldLabelFor\)/)
-  assert.match(page, /const contextRows = buildAuditFieldDiff\(null, detailLog\.details, fieldLabelFor\)/)
+  assert.match(page, /const fieldValueFor = \(key: string, value: string\) => entityFieldValue\(key, value, vocab\)/)
+  assert.match(page, /const fieldDiffRows = buildAuditFieldDiff\(detailLog\.old_value, detailLog\.new_value, fieldLabelFor, fieldValueFor\)/)
+  assert.match(page, /const contextRows = buildAuditFieldDiff\(null, detailLog\.details, fieldLabelFor, fieldValueFor\)/)
 })
 
 test('a record type with no pair still renders: the row, and no change table', () => {

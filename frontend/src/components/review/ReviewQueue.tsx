@@ -6,7 +6,7 @@ import ConfirmDialog from '../shared/ConfirmDialog'
 import ReviewMergeDialog from './ReviewMergeDialog.tsx'
 import { getHubDestinations, hubAnchor } from '../shared/hubNavigation.ts'
 import { REVIEW_TIER_KEYS } from '../../utils/permissions.ts'
-import { entityFieldLabel } from '../../utils/entityRecords.ts'
+import { entityFieldLabel, entityFieldValue } from '../../utils/entityRecords.ts'
 import { buildAuditFieldDiff } from '../../utils/auditLogFieldDiff.ts'
 import AuditFieldDiffLine from '../utils-settings/AuditFieldDiffLine.tsx'
 import { fmtDateTime24, parseServerTimestampMs } from '../../utils/formatters.ts'
@@ -414,7 +414,7 @@ export default function ReviewQueue() {
             const expanded = expandedId === row.id
             const isBusy = busyId === row.id
             const payload = reviewPayload(row)
-            const content = buildAuditFieldDiff(null, JSON.stringify(payload), key => entityFieldLabel(key, tr))
+            const content = buildAuditFieldDiff(null, JSON.stringify(payload), key => entityFieldLabel(key, tr), (key, value) => entityFieldValue(key, value, tr))
             const destination = reviewDestination(row)
             const canNavigate = destination && can(row.section, 'view') && getHubDestinations(destination.page, { getPermissionTier, hasPermission, can }).some(item => item.id === destination.section)
             const search = row.section === 'products' ? String(payload.barcode || payload.name || '') : row.section === 'contacts' ? String(payload.phone || payload.name || '') : undefined

@@ -177,12 +177,14 @@ function collectRows(
  * passes the reader's pack through the records floats' field vocabulary
  * (entityRecords.ts entityFieldLabel), so the page and a record's own history
  * name a column with the same words; without it a label is the Title-Cased
- * column, which is English in every pack.
+ * column, which is English in every pack. `valueFor` does the same for a value
+ * that is a word of a fixed list (entityRecords.ts entityFieldValue).
  */
 export function buildAuditFieldDiff(
   oldValue: string | null | undefined,
   newValue: string | null | undefined,
   labelFor: (key: string) => string = formatAuditFieldLabel,
+  valueFor?: (key: string, value: string) => string,
 ): AuditFieldDiffRow[] {
   const before = safeParseRecord(oldValue)
   const after = safeParseRecord(newValue)
@@ -191,5 +193,9 @@ export function buildAuditFieldDiff(
   const rows: AuditFieldDiffRow[] = []
   // No old side at all: there is nothing these values changed FROM.
   collectRows(before, after, !before, 0, '', '', rows, labelFor)
+  if (valueFor) for (const row of rows) {
+    if (row.before !== null) row.before = valueFor(row.key, row.before)
+    if (row.after !== null) row.after = valueFor(row.key, row.after)
+  }
   return rows.sort((a, b) => a.label.localeCompare(b.label))
 }
