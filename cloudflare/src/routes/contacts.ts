@@ -2557,8 +2557,6 @@ registerContactRoutes(DELIVERY_CONTACTS)
 // is not in that state nothing is written; the same save again after a lost answer is a success. Same rights, same Undo snapshot and
 // same cache and live-update effects as the one-product backfill in routes/products.ts, whose applier replays it.
 const ATTRIBUTE_LOTS_MAX = 200
-const [RECEIVED_DATE_GONE] = SUPPLIER_DATES_REFUSALS.date_gone
-const [SUPPLIER_ALREADY_SET] = SUPPLIER_DATES_REFUSALS.date_taken
 const positiveWhole = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 
 app.post('/suppliers/attribute-lots', async (c) => {
@@ -2572,6 +2570,10 @@ app.post('/suppliers/attribute-lots', async (c) => {
   if (!positiveWhole(supplierId) || !Array.isArray(sent) || !sent.length || sent.length > ATTRIBUTE_LOTS_MAX || !sent.every(positiveWhole)) {
     return c.json({ error: `Choose a supplier and 1 to ${ATTRIBUTE_LOTS_MAX} received dates.` }, 400)
   }
+  const refuse = (reason: keyof typeof SUPPLIER_DATES_REFUSALS) => {
+    const [refusal, status] = SUPPLIER_DATES_REFUSALS[reason]
+    return c.json(refusal, status)
+  }
   const batchIds = [...new Set(sent)]
   const db = getDb(c.env)
   const supplier = await db.prepare('SELECT id, name FROM suppliers WHERE id = @id').get<{ id: number; name: string }>({ id: supplierId })
@@ -2580,9 +2582,9 @@ app.post('/suppliers/attribute-lots', async (c) => {
     SELECT b.id, b.variant_product_id, b.supplier_id, b.supplier_name, b.is_active, ${COUNTS_FOR_NO_OTHER_SQL} AS free FROM product_batches b
     WHERE b.id IN (SELECT value FROM json_each(@ids))
   `).all<SupplierDate & { is_active: number; free: number }>({ ids: JSON.stringify(batchIds), supplierId })
-  if (targets.length !== batchIds.length || targets.some((row) => Number(row.is_active) !== 1)) return c.json(RECEIVED_DATE_GONE, 409)
+  if (targets.length !== batchIds.length || targets.some((row) => Number(row.is_active) !== 1)) return refuse('date_gone')
   if (targets.every((row) => Number(row.supplier_id) === supplierId)) return c.json({ success: true, updated: 0, already: true, action_history_id: null, supplier_name: supplier.name })
-  if (targets.some((row) => !row.free)) return c.json(SUPPLIER_ALREADY_SET, 409)
+  if (targets.some((row) => !row.free)) return refuse('date_taken')
 
   const productIds = [...new Set(targets.map((row) => Number(row.variant_product_id)))]
   const oneProduct = productIds.length === 1 ? productIds[0] : null
@@ -2591,10 +2593,7 @@ app.post('/suppliers/attribute-lots', async (c) => {
     audit: buildAuditStatement(user.id, user.username || null, 'supplier_backfill', oneProduct == null ? 'supplier' : 'product', String(oneProduct ?? supplierId),
       { supplierId, lots: targets.length, productIds, batchIds }),
   })
-  if (!written.saved) {
-    const [refusal, status] = SUPPLIER_DATES_REFUSALS[written.reason]
-    return c.json(refusal, status)
-  }
+  if (!written.saved) return refuse(written.reason)
   await bumpVersion(c.env, 'products')
   c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'update' }))
   c.executionCtx.waitUntil(broadcast(c.env, 'inventory', { action: 'update' }))
