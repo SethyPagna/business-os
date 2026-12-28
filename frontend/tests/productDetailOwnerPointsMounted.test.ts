@@ -45,6 +45,32 @@ try {
   await float.unmount()
   console.log('PASS Inventory\'s Stock records offers the branch choice')
 
+  // A redraw between the finger going down and the click must leave the same link under it, or the tap is lost.
+  const windowProps = {
+    p: { id: 41, name: 'Synthetic serum', supplier: 'Synthetic supplier', description: 'Synthetic words', unit: 'pcs', stock_quantity: 3, batch_count: 1, branch_stock: [{ branch_id: 1, branch_name: 'LC Store', quantity: 1 }, { branch_id: 2, branch_name: 'Warehouse', quantity: 2 }] },
+    fmtUSD: (value: unknown) => `$${value}`, fmtKHR: (value: unknown) => `${value}`, onClose: () => {}, onManageBatches: () => {}, navigateTo: () => {},
+  }
+  const open = await harness.mount({ component: 'components/products/surfaces/ProductDetailModal.tsx', props: windowProps, app, doubles })
+  await open.settle()
+  const links = () => ({
+    records: open.find((node) => node.getAttribute('data-product-report-chip') === 'movements', 'Stock records'),
+    sales: open.find((node) => node.getAttribute('data-product-report-chip') === 'sales', 'Sales'),
+    suppliers: open.find((node) => node.getAttribute('data-product-report-chip') === 'suppliers', 'Suppliers'),
+    received: open.button(/Received dates|batches|received_dates/i),
+    supplier: open.find((node) => node.tagName === 'A' && node.textContent === 'Synthetic supplier', 'the supplier link'),
+    branch: open.find((node) => node.tagName === 'A' && node.textContent === 'Warehouse', 'the branch link'),
+    unit: open.find((node) => node.tagName === 'A' && node.textContent === 'pcs', 'the unit link'),
+    description: open.button(/Synthetic words/),
+  })
+  const pressed = links()
+  await open.render({ ...windowProps, p: { ...windowProps.p } })
+  await open.settle()
+  const released = links()
+  const rebuilt = (Object.keys(pressed) as (keyof typeof pressed)[]).filter((name) => pressed[name] !== released[name])
+  assert.deepEqual(rebuilt, [], `rebuilt by the redraw: ${rebuilt.join(', ')}`)
+  await open.unmount()
+  console.log('PASS a redraw of the details window keeps every link the same button')
+
   // The card says the received day once: the heading is the link. Every row's arrow stands outside the scrolling part.
   const lots = await harness.mount({
     component: 'components/inventory/ManageBatchesModal.tsx',

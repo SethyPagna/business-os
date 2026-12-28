@@ -249,8 +249,9 @@ export default function ProductDetailReport({ productId, barcode, t, fmtUSD, fmt
 
   // One chip. `count` is shown in parens when > 0 (matching Received dates);
   // `loading` swaps it for a subtle "..." so an unfetched section doesn't read
-  // as an empty one.
-  const Pill = ({ section, label, count, loading }: {
+  // as an empty one. Called, never mounted as <Pill>: declared in here it would be a new component on every redraw, which
+  // rebuilds the buttons and loses a tap that is under way.
+  const pill = ({ section, label, count, loading }: {
     section: Exclude<OpenSection, null>
     label: string
     count: number
@@ -426,9 +427,9 @@ export default function ProductDetailReport({ productId, barcode, t, fmtUSD, fmt
   return (
     <div className="flex flex-wrap gap-1.5">
       {leadingPills}
-      {history || audit ? <Pill section="movements" label={stockRecordsLabel} count={history ? records.total : 0} loading={history && records.movements === null} /> : null}
-      {history ? <Pill section="sales" label={tr('sales', 'Sales')} count={salesTxCount} loading={reportLoading} /> : null}
-      {history && canViewSupplier(user) ? <Pill section="suppliers" label={tr('suppliers', 'Suppliers')} count={suppliersCount} loading={reportLoading} /> : null}
+      {history || audit ? pill({ section: 'movements', label: stockRecordsLabel, count: history ? records.total : 0, loading: history && records.movements === null }) : null}
+      {history ? pill({ section: 'sales', label: tr('sales', 'Sales'), count: salesTxCount, loading: reportLoading }) : null}
+      {history && canViewSupplier(user) ? pill({ section: 'suppliers', label: tr('suppliers', 'Suppliers'), count: suppliersCount, loading: reportLoading }) : null}
       {error ? <p role="alert" className="ui-error basis-full"><Sentences text={error} /></p> : null}
 
       {active && typeof document !== 'undefined' ? createPortal((
