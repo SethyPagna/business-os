@@ -252,7 +252,8 @@ const FEE_EXPORT_COLUMNS = [
 export const feeRowKey = (fee: Pick<FeeRecord, 'id' | 'kind'>): string => `${fee.kind === 'sale_delivery' ? 's' : 'e'}${fee.id}`
 
 // Details takes the spare width. Category is the shorter one below 1280px.
-const FEE_COLUMN_CLASS = { time: 'w-[5.5rem]', type: 'w-[8rem]', category: 'w-[11rem] xl:w-[12rem]', amount: 'w-[9rem]' } as const
+// On a small tablet beside the menu (about 498 px) the amount must still be in view.
+const FEE_COLUMN_CLASS = { time: 'w-[4.5rem] lg:w-[5.5rem]', type: 'w-[8rem]', category: 'w-[9rem] lg:w-[11rem] xl:w-[12rem]', amount: 'w-[9rem]' } as const
 type FeeColumn = keyof typeof FEE_COLUMN_CLASS
 const FEE_COLUMNS = Object.keys(FEE_COLUMN_CLASS) as FeeColumn[]
 
