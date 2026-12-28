@@ -1,5 +1,5 @@
 'use strict'
-// Pins migration 0343 on the REAL migration chain: three nullable columns, and the old removals sorted by the words in their own reason.
+// Pins migration 0343 on the REAL migration chain: two nullable columns, and the old removals sorted by the words in their own reason.
 // Nothing but the new column changes, an unclear reason stays empty, and the census that is read before the release counts exactly what the file writes.
 // Run (from cloudflare/): node scripts/test-migration-0343-removal-kind-pure.cjs
 const assert = require('node:assert/strict')
@@ -95,7 +95,7 @@ check('only the new column is written: every other value of every row is what it
   assert.deepEqual(rows(db).map(({ removal_kind: _kind, ...row }) => ({ ...row })), before.map((row) => ({ ...row })))
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM inventory_check_items').get().n, counted)
   const items = db.prepare('SELECT name, "notnull" AS required, dflt_value FROM pragma_table_info(\'inventory_check_items\') WHERE name IN (\'removal_kind\',\'found_batch_id\')').all()
-  assert.deepEqual(items.map((row) => ({ ...row })), [{ name: 'removal_kind', required: 0, dflt_value: null }, { name: 'found_batch_id', required: 0, dflt_value: null }])
+  assert.deepEqual(items.map((row) => ({ ...row })), [{ name: 'found_batch_id', required: 0, dflt_value: null }], 'a count line stores its reason in words, not a group')
 })
 
 check('the old loss figure is the sum of all groups: broken, lost, not sorted, and what turned out to be a count', () => {

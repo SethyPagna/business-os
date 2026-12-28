@@ -1,6 +1,6 @@
--- 0343: a lowered stock figure says what happened: count, broken or lost (owner, A258 and A263, 27 Dec 2026).
--- Adds three nullable columns: inventory_movements.removal_kind, inventory_check_items.removal_kind (the same values) and inventory_check_items.found_batch_id (the received date a counter names for extra units, empty = not sure).
--- No CHECK on the values: SQLite would read every existing row to test it, and a later value (used) then needs no rebuild. lib/stockKindRule.ts checks the values of every writer.
+-- 0343: a lowered stock figure says what happened: count, broken or lost (owner, A258, A263 and A274, 27 and 28 Dec 2026).
+-- Adds two nullable columns: inventory_movements.removal_kind (what the chosen reason counts as) and inventory_check_items.found_batch_id (the received date a counter names for extra units, empty = not sure).
+-- No CHECK on the values: SQLite would read every existing row to test it, and a later value (used) then needs no rebuild. Every writer gets its value from lib/stockKindRule.ts.
 -- Then sorts the old removals by the words in their own reason. Quantity, cost, date, person and reason stay as they are, and only the new column is written. A row that is not clear stays empty and still counts as a loss, "not sorted".
 -- The order of the words: broken (broken, damaged, expired), lost (lost, loss, missing), count (counted, corrected), then mistake and wrong as lost when nothing was counted or corrected.
 -- Left empty on purpose: words of two groups at once (broken and lost), a word that turns the meaning (not, no, without, never, soon, nearly), an expiry date or a town that only looks like a loss,
@@ -14,11 +14,10 @@
 -- UPDATE inventory_movements SET removal_kind = NULL WHERE created_at < '<the time 0343 ran>' AND removal_kind IS NOT NULL AND id NOT IN (SELECT ids.value FROM undo_snapshots s, json_each(s.payload_json, '$.ids') ids WHERE s.kind = 'loss.sort' AND s.status = 'applied')
 
 SELECT CASE WHEN (SELECT COUNT(*) FROM pragma_table_info('inventory_movements') WHERE name = 'removal_kind') = 0
-  AND (SELECT COUNT(*) FROM pragma_table_info('inventory_check_items') WHERE name IN ('removal_kind','found_batch_id')) = 0
+  AND (SELECT COUNT(*) FROM pragma_table_info('inventory_check_items') WHERE name = 'found_batch_id') = 0
 THEN 1 ELSE json_extract('[]','$[removal_kind_0343_pre]') END;
 
 ALTER TABLE inventory_movements ADD COLUMN removal_kind TEXT;
-ALTER TABLE inventory_check_items ADD COLUMN removal_kind TEXT;
 ALTER TABLE inventory_check_items ADD COLUMN found_batch_id INTEGER;
 
 UPDATE inventory_movements SET removal_kind = sorted.kind
@@ -62,7 +61,7 @@ WHERE sorted.id = inventory_movements.id AND sorted.kind IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_inventory_movements_unsorted_loss ON inventory_movements (id) WHERE removal_kind IS NULL AND movement_type IN ('remove', 'write_off', 'delete') AND quantity > 0;
 
 SELECT CASE WHEN (SELECT COUNT(*) FROM pragma_table_info('inventory_movements') WHERE name = 'removal_kind') = 1
-  AND (SELECT COUNT(*) FROM pragma_table_info('inventory_check_items') WHERE name IN ('removal_kind','found_batch_id')) = 2
+  AND (SELECT COUNT(*) FROM pragma_table_info('inventory_check_items') WHERE name = 'found_batch_id') = 1
   AND NOT EXISTS (SELECT 1 FROM inventory_movements WHERE removal_kind IS NOT NULL
     AND (removal_kind NOT IN ('count','broken','lost') OR movement_type NOT IN ('remove','write_off','delete') OR quantity <= 0))
 THEN 1 ELSE json_extract('[]','$[removal_kind_0343_post]') END;

@@ -19,7 +19,7 @@ function load(name) {
 }
 const { askStockCorrection, checkStockCorrection, chosenKind, mayAddReceivedDate } = load('stockKindRule')
 const { REMOVAL_KINDS } = load('removalLosses')
-const { STOCK_REASON_MAX_LENGTH, savedReasons } = load('stockReason')
+const { STOCK_REASON_MAX_LENGTH, reasonOfText, savedReasons } = load('stockReason')
 
 let passed = 0
 const waiting = []
@@ -62,11 +62,16 @@ check('an older page sends one text: it is taken when it is a saved reason or st
   for (const reason of ['Expired bottle', 'It is missing', 'Miss', 'Restock: 2']) refused(lower({ reason }), 400, 'stock_reason_required')
 })
 
-check('spaces and invisible characters are no Note, and reason and Note together keep the shared length limit', () => {
+check('spaces and invisible characters are no Note, and the length limit counts the Note alone', () => {
   for (const reason of [undefined, null, '', '   ', '\n\t', '\u200b', ' \u200b\ufeff ', 7, {}]) refused(lower({ stock_reason: 'Missing', reason }), 400, 'stock_note_required')
-  const room = STOCK_REASON_MAX_LENGTH - 'Missing: '.length
-  assert.equal(lower({ stock_reason: 'Missing', reason: 'ក'.repeat(room) }).ok, true)
-  refused(lower({ stock_reason: 'Missing', reason: 'x'.repeat(room + 1) }), 400, 'reason_too_long')
+  assert.equal(lower({ stock_reason: 'Missing', reason: 'ក'.repeat(STOCK_REASON_MAX_LENGTH) }).text.length, 'Missing: '.length + STOCK_REASON_MAX_LENGTH)
+  refused(lower({ stock_reason: 'Missing', reason: 'x'.repeat(STOCK_REASON_MAX_LENGTH + 1) }), 400, 'reason_too_long')
+})
+
+check('a stored text names its reason in every form the writers give it', () => {
+  for (const text of ['Shelf 3', 'shelf 3: old box', 'Shelf 3 (Set to 3)', 'Redo: Shelf 3: old box (Set to 3)', 'Redo: Redo: Shelf 3',
+    'Inventory check approved: counted 4. Shelf 3: two fell. Both gone', 'Inventory check approved: modified to 4.5 (counted 5). Shelf 3']) assert.equal(reasonOfText(reasons, text)?.label, 'Shelf 3', text)
+  for (const text of ['Shelf 30', 'Undo: Shelf 3', 'On shelf 3', 'Inventory check approved: counted 4', 'Inventory check approved: counted 4. Gone', '', null]) assert.equal(reasonOfText(reasons, text), null, String(text))
 })
 
 check('a higher figure asks the Note and the received date, never a reason', () => {
@@ -100,7 +105,8 @@ check('a screen with its own group asks the Note alone', () => {
 check('an approved count keeps its own text, the reason only gives the group', () => {
   const text = 'Inventory check approved: counted 4. Expired: two bottles'
   assert.deepEqual(lower({ textAsSent: true, stock_reason: 'Expired', reason: text }), { ok: true, removalKind: 'broken', text })
-  refused(lower({ textAsSent: true, reason: text }), 400, 'stock_reason_required')
+  assert.deepEqual(lower({ textAsSent: true, reason: text }), { ok: true, removalKind: 'broken', text }, 'the counter\'s words name the reason')
+  for (const other of ['Inventory check approved: counted 4', 'Inventory check approved: counted 4. two bottles']) refused(lower({ textAsSent: true, reason: other }), 400, 'stock_reason_required')
 })
 
 check('units moved between received dates are a count with a Note, a lower total asks the reason', () => {
