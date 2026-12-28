@@ -93,6 +93,15 @@ export function splitCountReason(reasons: readonly InventoryReason[], text: unkn
   return { stock_reason: null, note: whole || null }
 }
 
+/** The shop's list as one statement, for a reader that adds it to a batch it already sends. */
+export const SAVED_REASONS_SQL = "SELECT value FROM settings WHERE key = 'inventory_saved_reasons' LIMIT 1"
+
+/** A count's text for a person who does not see stock. A saved reason is asked only of a lower figure, so its label would tell which way the count differs: the words alone. */
+export function unlabelledCountText(reasons: readonly InventoryReason[], text: string | null): string | null {
+  const said = splitCountReason(reasons, text)
+  return said.stock_reason ? said.note : text
+}
+
 /** The list a save writes. A mark is taken only from an administrator who sent one; everybody else, and a page that does not know the field, keeps the mark in force. */
 export function reasonsToSave(raw: unknown, inForce: readonly InventoryReason[], mayMark: boolean): InventoryReason[] {
   return normalizeReasons(raw).map((item) => (item.type !== 'adjust' ? item

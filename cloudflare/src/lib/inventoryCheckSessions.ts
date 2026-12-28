@@ -1,5 +1,5 @@
 import { checkStockCorrection } from './stockKindRule'
-import { readReasons, splitCountReason, type InventoryReason } from './stockReason'
+import { readReasons, splitCountReason, unlabelledCountText, type InventoryReason } from './stockReason'
 import type { D1Compat } from './db'
 import type { SessionUser } from './auth'
 import { resolveLowStockConfig, type LowStockConfig } from './lowStockSettings'
@@ -158,9 +158,10 @@ export const mayReadCountedFigure = (actor: Actor, stockField: boolean, ownSessi
 const saidOf = (reasons: readonly InventoryReason[], reason: string | null) => splitCountReason(reasons, reason === DEFAULT_COUNT_NOTE ? null : reason)
 function projectObservation(actor: Actor, row: ItemRow, ownSession: boolean, reasons: readonly InventoryReason[], current?: InventoryCheckStockRow): InventoryCheckObservation {
   const access = getInventoryCheckAccess(actor)
+  const reason = access.fields.stock ? row.reason : unlabelledCountText(reasons, row.reason)
   return { product_id: row.product_id, branch_id: row.branch_id, product_snapshot: projectInventoryCheckProduct(parse(row.product_snapshot_json), access),
     current_product_available: row.current_product_available === 1, current_product_name: row.current_product_name ?? null,
-    state: row.state, reason: row.reason, ...saidOf(reasons, row.reason), revision: row.revision,
+    state: row.state, reason, ...(access.fields.stock ? saidOf(reasons, reason) : { stock_reason: null, note: reason === DEFAULT_COUNT_NOTE ? null : reason }), revision: row.revision,
     ...(access.fields.stock && row.found_batch_id ? { found_batch_id: Number(row.found_batch_id) } : {}),
     ...(row.newer_count != null ? { superseded: row.newer_count === 1 } : {}),
     ...(mayReadCountedFigure(actor, access.fields.stock, ownSession) ? { counted_quantity:row.counted_quantity } : {}),
@@ -1390,11 +1391,16 @@ export async function inventoryCheckSessionHistory(db: D1Compat, principal: Inve
   if (actor.organization_id !== session.organization_id) fail(404, 'inventory_check_session_not_found')
   const access = getInventoryCheckAccess(actor), showCount = access.fields.stock || session.created_by === actor.id
   const approvalKeys = access.fields.stock ? ['approval', 'stock_before', 'stock_after', 'lines', 'superseded_by'] : []
+  const reasons = access.fields.stock ? [] : await readReasons(db)
+  const said = (value: unknown): unknown => Array.isArray(value) ? value.map(said)
+    : !value || typeof value !== 'object' ? value
+      : Object.fromEntries(Object.entries(value).map(([key, part]) => [key, key === 'reason' && typeof part === 'string' ? unlabelledCountText(reasons, part) : said(part)]))
   return { items: rows.map(row => {
     const project = (json: string) => {
       const parsed = JSON.parse(json) as Record<string, unknown> | null
       if (!parsed) return null
-      return Object.fromEntries(['state','reason','revision','status','members','reopened','cause', ...approvalKeys, ...(showCount ? ['counted_quantity'] : [])].filter(key => Object.hasOwn(parsed,key)).map(key => [key, parsed[key]]))
+      const kept = Object.fromEntries(['state','reason','revision','status','members','reopened','cause', ...approvalKeys, ...(showCount ? ['counted_quantity'] : [])].filter(key => Object.hasOwn(parsed,key)).map(key => [key, parsed[key]]))
+      return access.fields.stock ? kept : said(kept)
     }
     const productName = projectInventoryCheckProduct({ name: row.product_name }, access).name
     return { id: row.id, session_id: row.session_id, product_id: row.product_id, product_name: typeof productName === 'string' ? productName : null, actor_id: row.actor_id,
