@@ -433,7 +433,8 @@ export default function StockRecordsFloat({ productId, subject, createdAt, onClo
   const value = t('stock_records')
   const heading = value && value !== 'stock_records' ? value : 'Stock records'
   return (
-    <Modal title={`${subject ? `${heading} · ${subject}` : heading}${data.loading || !data.count ? '' : ` (${data.countLabel})`}`} onClose={onClose} size="lg" layer="nested" keyboard unsavedChanges="read-only" headerExtra={<BranchPick branches={branches} value={branchChoice} onChange={setBranchChoice} t={t} />}>
+    // The count stands before the name, so a long name cannot push it out of sight.
+    <Modal title={`${heading}${data.loading || !data.count ? '' : ` (${data.countLabel})`}${subject ? ` · ${subject}` : ''}`} onClose={onClose} size="lg" layer="nested" keyboard unsavedChanges="read-only" headerExtra={<BranchPick branches={branches} value={branchChoice} onChange={setBranchChoice} t={t} />}>
       <StockRecordsList data={data} onLeave={onLeave} t={t} fmtUSD={fmtUSD} fmtKHR={fmtKHR} canViewCosts={canViewCosts} />
     </Modal>
   )
