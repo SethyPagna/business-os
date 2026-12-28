@@ -7,7 +7,7 @@ import { matchCostsToPaid, paidItemsTotal, supplierTotalMatches } from './stockS
 import { formatBatchReceivedDate, lotCodeAsDate } from './batchLabel.ts'
 import { batchReceivedInstant, sortLotsForDisplay } from './lotDisplayOrder.ts'
 import type { ProductRecord } from './productGrouping.ts'
-import { readStockKind, stockKindNoteAsks, stockKindNoteRefusal, stockKindNoteWire, type StockKind, type StockKindNoteAsks } from './stockKindNote.ts'
+import { readStockKind, stockKindNoteAsks, stockKindNoteRefusal, stockKindNoteWire, withServerAsk, type StockKind, type StockKindNoteAsks, type StockRuleAsk } from './stockKindNote.ts'
 import type { FastStockInCommitLine } from '../api/inventoryWriteTransport.ts'
 
 export type StockMode = 'add' | 'remove' | 'set'
@@ -72,6 +72,8 @@ export type StockSessionLine = {
   /** Add of a product created in this session: the held ProductForm payload. */
   createPayload?: Record<string, unknown> | null
   createRequestId?: string
+  /** What the server asked for when it refused this line by the stock rule. It is asked here from then on, whatever this page's own figures say. */
+  asked?: StockRuleAsk[]
   status: StockLineStatus
   detail: string
 }
@@ -150,6 +152,7 @@ function normalizeLine(raw: unknown, mintRequestId: () => string): StockSessionL
     createdProduct: Boolean(line.createdProduct),
     ...(line.createPayload && typeof line.createPayload === 'object' ? { createPayload: line.createPayload } : {}),
     ...(typeof line.createRequestId === 'string' && line.createRequestId ? { createRequestId: line.createRequestId } : {}),
+    ...(Array.isArray(line.asked) && line.asked.length ? { asked: line.asked.filter((ask) => ask === 'kind' || ask === 'note' || ask === 'date') } : {}),
     // A line caught mid-save by a reload was never answered; it is queued again.
     status: line.status === 'saving' ? 'queued' : status,
     detail: asString(line.detail),
@@ -340,7 +343,7 @@ export type LineRequestContext = {
 /** What this line has to say about itself: Operation and Note, only the Note, or neither. Read from the same before and after as its review. */
 export function stockLineAsks(line: StockSessionLine, branchId: string): StockKindNoteAsks | null {
   const { stockBefore, stockAfter } = reviewStockLine(line, branchId)
-  return stockKindNoteAsks({ mode: line.mode, from: stockBefore, to: stockAfter, conditionTag: line.conditionTag })
+  return withServerAsk(stockKindNoteAsks({ mode: line.mode, from: stockBefore, to: stockAfter, conditionTag: line.conditionTag }), line.asked)
 }
 
 /**
@@ -687,7 +690,12 @@ export function lineEntryHasTypedValues(entry: LineEntryValues & { holdsNewProdu
   return (['quantity', 'unitCost', 'sellingPrice', 'expiryDate', 'kind', 'note'] as const).some((field) => !sameEntryValue(entry[field] ?? '', loaded[field] ?? ''))
 }
 
-export type SessionLinesRefusal = { key: string; messageKey: string; fallback: string; field: 'qty' | 'supplier' | 'cost' | 'kind' }
+export type SessionLinesRefusal = { key: string; messageKey: string; fallback: string; field: 'qty' | 'supplier' | 'cost' | 'kind' | 'date' }
+
+/** A line the server refused by the stock rule waits again, with everything in it, and says what is missing. */
+export function askedLine(line: StockSessionLine, ask: StockRuleAsk, detail: string): StockSessionLine {
+  return { ...line, asked: [...new Set([...(line.asked ?? []), ask])], status: 'queued', detail }
+}
 
 /**
  * Next, and Complete: a Remove or Set item says its Operation and Note, also when it was queued before they were
@@ -699,6 +707,7 @@ export function kindNoteLinesRefusal(lines: readonly StockSessionLine[], branchI
     if (line.status === 'saved' || line.mode === 'add' || wasSent(line.key)) continue
     const code = stockKindNoteRefusal({ kind: line.kind, note: line.reason }, stockLineAsks(line, branchId))
     if (code) return { key: line.key, messageKey: code, fallback: code === 'stock_kind_required' ? 'Choose Count, Broken or Lost.' : 'Write a note.', field: 'kind' }
+    if (line.asked?.includes('date') && line.batchChoice === 'none') return { key: line.key, messageKey: 'stock_date_required', fallback: 'Choose the received date.', field: 'date' }
   }
   return null
 }

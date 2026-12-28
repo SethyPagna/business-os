@@ -31,6 +31,24 @@ export function stockKindNoteAsks(change: { mode: 'add' | 'remove' | 'set'; from
   return Number(change.to) > Number(change.from) ? 'note' : null
 }
 
+/** What the server said is missing in a line it refused by the rule. */
+export type StockRuleAsk = 'kind' | 'note' | 'date'
+const STOCK_RULE_REFUSALS: Record<string, StockRuleAsk> = { stock_kind_required: 'kind', stock_note_required: 'note', stock_date_required: 'date', stock_new_date_not_allowed: 'date' }
+
+/**
+ * A refusal by the rule, or null. It comes before the first write, and an answer the server has saved is given again before the rule is asked: nothing was
+ * written under this request's id. Every other failure may have moved stock.
+ */
+export function stockRuleAsk(error: unknown): StockRuleAsk | null {
+  return STOCK_RULE_REFUSALS[String((error as { code?: unknown } | null)?.code ?? '')] ?? null
+}
+
+/** The page's own answer, or more where the server asked for more: this page can hold an older stock figure and take a lowered Set for a raise. */
+export function withServerAsk(asks: StockKindNoteAsks | null, asked: readonly StockRuleAsk[] | undefined): StockKindNoteAsks | null {
+  if (asked?.includes('kind')) return 'kind-note'
+  return asks ?? (asked?.includes('note') ? 'note' : null)
+}
+
 export function stockKindNoteGaps(value: StockKindNoteValue, asks: StockKindNoteAsks | null, offers: readonly StockKind[] = STOCK_KINDS): { kind: boolean; note: boolean } {
   return { kind: asks === 'kind-note' && !readStockKind(value.kind, offers), note: asks !== null && isBlank(value.note) }
 }
