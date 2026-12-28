@@ -26,7 +26,7 @@ const AUDIT_LOG_RETENTION_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000
 // edit, of shift open/close and cash records, and the review decisions that apply stock or money changes.
 // An undo or redo is kept only when what it undid is kept; any other undo or redo is history that follows the
 // retention setting (13 Oct: the Undo/Redo history may be pruned). Logins, device approvals, settings changes,
-// refused step-ups and every row not named here follow the retention setting. Owner, 27 Dec 2026: replaced and removed
+// and every row not named here follow the retention setting. Backups made, refused resets and restores, and replaced or removed
 // notes and reasons stay as well (AUDIT_RETENTION_KEPT_WORDS_ENTITY_ACTIONS below).
 //
 // The classes are the entity and action values the writers use, not a guess:

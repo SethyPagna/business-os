@@ -81,8 +81,9 @@ function resetFailed(c: any, error: unknown, fallback: string) {
 function guardSaleRecordReset(statements: ResetStatement[], actor: any): ResetStatement[] {
   const token = crypto.randomUUID()
   return [
-    // The backup before this can take minutes: stop if the account or its rights changed since the request was let in.
-    { sql: `SELECT CASE WHEN EXISTS(SELECT 1 FROM users u LEFT JOIN roles r ON r.id=u.role_id
+    // The backup before this can take minutes: stop if the account or its rights changed since the request was let in. No account at all: this very
+    // factory reset is done, only its answer was lost and the batch sent again.
+    { sql: `SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM users) OR EXISTS(SELECT 1 FROM users u LEFT JOIN roles r ON r.id=u.role_id
       WHERE u.id=@actorId AND u.is_active=1 AND u.deleted_at IS NULL
       AND u.permissions IS @own AND r.code IS @roleCode AND r.permissions IS @rolePermissions) THEN 1
       ELSE json_extract('[1]','$[reset_actor_changed]') END`,
@@ -501,13 +502,20 @@ app.post('/reset-data', async (c) => {
       const imageDeleteCap = getPlanLimits(c.env).maxImageDeletesPerReset
       const imagesOverCap = Math.max(0, imageKeysToDelete.length - imageDeleteCap)
       if (includeImages && imageKeysToDelete.length) {
+        const goneNames: string[] = []
         for (const key of imageKeysToDelete.slice(0, imageDeleteCap)) {
           try {
             await deleteObject(c.env.ASSETS, key)
             imagesDeleted += 1
+            goneNames.push(key.replace(/^uploads\//, ''))
           } catch (error) {
             imageDeleteErrors.push(`${key}: ${(error as Error).message || 'unknown error'}`)
           }
+        }
+        try {
+          await db.prepare('DELETE FROM file_assets WHERE stored_name IN (SELECT value FROM json_each(@gone))').run({ gone: JSON.stringify(goneNames) })
+        } catch (error) {
+          imageDeleteErrors.push(`Library rows: ${(error as Error).message}`)
         }
       }
 
@@ -584,7 +592,7 @@ app.post('/reset-data', async (c) => {
       ...(mode === 'all' ? [{
         sql: 'DELETE FROM file_assets WHERE id NOT IN (SELECT value FROM json_each(@kept))',
         params: { kept: JSON.stringify(keptFiles) },
-      }] : []),
+      }, { sql: "DELETE FROM pending_actions WHERE section NOT IN ('fees', 'branches')" }] : []),
       // Expenses survive both modes, so a driver one of them names stays (same rule as the Delivery contacts section reset).
       ...(mode === 'all' ? [{ sql: RESET_UNUSED_DELIVERY_CONTACTS_SQL }] : [
         { sql: 'UPDATE branch_stock SET quantity = 0, rfid_confirmed_qty = 0' },
@@ -601,14 +609,18 @@ app.post('/reset-data', async (c) => {
     // import-staging DB (see lib/db.ts), so the DELETEs above hit only the
     // main DB's now-empty shells -- clear the real staging on its own DB.
     // No-op in single-DB environments where db.staging === db.
+    const resetSweepErrors: string[] = []
     if (mode === 'all') {
-      await db.staging.batch([
-        { sql: `DELETE FROM import_job_rows` },
-        { sql: `DELETE FROM import_job_source_rows` },
-      ])
+      try {
+        await db.staging.batch([
+          { sql: `DELETE FROM import_job_rows` },
+          { sql: `DELETE FROM import_job_source_rows` },
+        ])
+      } catch (error) {
+        resetSweepErrors.push(`import staging: ${(error as Error).message}`)
+      }
     }
 
-    const resetSweepErrors: string[] = []
     if (mode === 'all') {
       // Best-effort R2 cleanup -- not part of the atomic D1 batch (R2 has no
       // transactional link to D1), so failures here are logged but never
@@ -653,7 +665,8 @@ app.post('/reset-data', async (c) => {
       } catch (error) {
         resetSweepErrors.push(`pictures kept: ${(error as Error).message}`)
       }
-      for (const prefix of texts ? ['uploads/', 'variants/', 'imports/'] : ['imports/']) {
+      for (const prefix of ['uploads/', 'variants/', 'imports/']) {
+        if (!texts && prefix !== 'imports/') continue
         try {
           const keys = (await listObjects(c.env.ASSETS, prefix)).map((o) => o.key)
           if (texts && prefix === 'uploads/') {
@@ -663,6 +676,7 @@ app.post('/reset-data', async (c) => {
           const result = await deleteObjectsBulk(c.env.ASSETS, keys.filter((key) => !kept.has(key)))
           resetSweepErrors.push(...result.errors.map((e) => `${prefix}: ${e}`))
         } catch (error) {
+          if (prefix === 'uploads/' && !kept.size) texts = null // which small copies belong to a picture that is shown is not known either
           resetSweepErrors.push(`${prefix}: ${(error as Error).message || 'unknown error'}`)
         }
       }

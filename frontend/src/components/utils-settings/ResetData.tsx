@@ -761,7 +761,7 @@ function FactoryReset({ actionHistory = null }: ResetPanelProps) {
         </div>
         <div>
           <h2 className="mb-1 text-base font-semibold text-red-800 dark:text-red-300">{T('factory_reset_label', 'Factory Reset')}</h2>
-          <p className="text-sm text-red-700 dark:text-red-400"><Sentences text={T('factory_reset_desc', 'Deletes everything: all data including returns, all uploaded images, all users except the primary admin, all roles, all settings. Returns the app to factory defaults.')} /></p>
+          <p className="text-sm text-red-700 dark:text-red-400"><Sentences text={T('factory_reset_desc', 'Wipes everything including users, roles, settings, and branches. The database is fully reset to its initial empty state.')} /></p>
           <p className="mt-1 text-xs font-bold text-red-600 dark:text-red-400">{T('cannot_be_undone', 'This cannot be undone.')}</p>
         </div>
       </div>

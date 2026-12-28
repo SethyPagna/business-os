@@ -770,7 +770,6 @@ export const SALES_RESET_TABLES = [
 export const FULL_RESET_EXTRA_TABLES = [
   ...RESET_LOCKED_COUNT_TABLES,
   'dated_stock_count_batch_actions',
-  'pending_actions',
   // Reviewed group/removal actions and selected-conflict receipts bind products and history rows.
   'product_conflict_action_group_members',
   'product_remove_operations',
@@ -834,6 +833,9 @@ export const FACTORY_RESET_TABLES = [
   'stock_mutation_receipts',
   'stock_crossing_alerts',
   'dated_stock_count_batch_actions',
+  'imported_sale_stock_skip_0235',
+  'imported_sale_stock_skip_guard_0235',
+  'sale_status_normalization_ledger',
   'product_cost_entries',
   'product_duplicate_dismissals',
   'contact_duplicate_dismissals',

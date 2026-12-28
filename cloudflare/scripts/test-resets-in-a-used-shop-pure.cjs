@@ -20,7 +20,7 @@ const KEPT = {
   business_os_migration_status: 'which updates this database has', cache_versions: 'counters of the running app', quota_usage: 'what was used of the day', rate_limit_events: 'tries, gone by themselves',
   system_flags: 'switches of the updates', inventory_population_token: 'one stamp, renewed by every change', custom_tables: 'emptied with the tables it names (dropAllCustomTables)',
   sale_write_revisions: 'only counts upwards, so an old page can never match a new record', stock_session_revisions: 'only counts upwards', return_write_revisions: 'only counts upwards',
-  loyalty_points_reset_log: REPAIR, imported_sale_stock_skip_0235: REPAIR, imported_sale_stock_skip_guard_0235: REPAIR, sale_status_normalization_ledger: REPAIR,
+  loyalty_points_reset_log: REPAIR,
   legacy_deleted_sale_items: REPAIR, legacy_inventory_effects: REPAIR, legacy_sale_date_corrections: REPAIR, legacy_sale_item_corrections: REPAIR, sale_not_paid_repair_0173: REPAIR,
   customer_membership_number_repair: REPAIR, customer_receivables_paid_multiple_repair: REPAIR, customer_merge_map_0166: REPAIR, catalog_cost_recompute_0175: REPAIR, catalog_cost_repair_0195_backup: REPAIR,
   cost_4dp_repair_0313: REPAIR, product_cost_mirror_0269: REPAIR, product_merge_map_0165: REPAIR, product_merge_map_0168: REPAIR, product_merge_map_0174: REPAIR, product_merge_pairs_0168: REPAIR,
@@ -44,7 +44,8 @@ const RESETS = {
 }
 // What goes besides the lists.
 // Delivery contacts: one that an expense names stays. Library rows: those of a picture that is still shown stay.
-const GONE_TOO = { full: ['delivery_contacts: 0 of 1', 'file_assets: 0 of 1'] }
+// Requests: those about expenses and branches stay.
+const GONE_TOO = { full: ['delivery_contacts: 0 of 1', 'file_assets: 0 of 1', 'pending_actions: 0 of 1'] }
 
 ;(async () => {
   const shop = await createExactShop(), w = shop.world
@@ -125,7 +126,8 @@ const GONE_TOO = { full: ['delivery_contacts: 0 of 1', 'file_assets: 0 of 1'] }
   }
   const kept = ['uploads/My promo.png', "uploads/Sokha's face (1).png", 'uploads/both.webp', 'uploads/face.webp', 'uploads/logo.png', 'uploads/ហាង 100%.png', 'variants/w320/logo.png.webp']
   await w.run(async () => assert.deepEqual(await pictures('full'), { files: kept, library: ["Sokha's face (1).png", 'logo.png'] }, 'a full reset keeps settings, accounts and promotions, so also their pictures'))
-  await w.run(async () => assert.deepEqual((await pictures('products', { includeImages: true })).files, [...kept, 'imports/old.csv', 'uploads/nobody.webp'].sort(), 'products with their pictures, but not the one a promotion shows'))
+  await w.run(async () => assert.deepEqual(await pictures('products', { includeImages: true }), { files: [...kept, 'imports/old.csv', 'uploads/nobody.webp'].sort(), library: ["Sokha's face (1).png", 'logo.png'] },
+    'products with their pictures, but not the one a promotion shows; the Library lists no file that is gone'))
   await w.run(async () => assert.deepEqual(await pictures('factory'), { files: [], library: [] }))
   await w.run(async () => {
     const env = w.live().env, prepare = env.DB.prepare
@@ -141,7 +143,34 @@ const GONE_TOO = { full: ['delivery_contacts: 0 of 1', 'file_assets: 0 of 1'] }
     assert.ok(left.files.includes('uploads/palette.webp'), 'not known what is shown: no picture goes')
     assert.equal(said(), before + 1, 'the reset is done and says so')
   })
+  // the list of the pictures cannot be read: the small copies stay too
+  await w.run(async () => {
+    const make = require('./harness/fake_r2.cjs').makeFakeR2
+    w.live().env.ASSETS = make()
+    w.live().env.ASSETS._set('variants/w320/logo.png.webp', 'x')
+    const list = w.live().env.ASSETS.list
+    w.live().env.ASSETS.list = function (options) { if (options?.prefix === 'uploads/' && !count('products')) throw new Error('R2 is busy'); return list.call(this, options) }
+    await reset('full')
+    assert.ok(w.live().env.ASSETS._store.has('variants/w320/logo.png.webp'))
+  })
   console.log('ok - a picture that something kept still shows stays')
+
+  // The answer of a factory reset is lost and it is sent again: by then the person who started it is gone, like everybody.
+  await w.run(async () => {
+    const env = w.live().env, batch = env.DB.batch
+    let lost = 0
+    env.DB.batch = async function (list) { const done = await batch.call(this, list); if (!lost && !count('users')) { lost = 1; throw new Error('D1_ERROR: Network connection lost') } return done }
+    try { await reset('factory') } finally { env.DB.batch = batch }
+    assert.equal(lost, 1)
+    assert.equal(count('users'), 1, 'and the first account is made anew')
+  })
+  // A full reset keeps expenses and branches, so also what waits for a yes about them.
+  await w.run(async () => {
+    w.exec("INSERT INTO pending_actions(section,action_type,entity_type) VALUES('fees','delete','fee'),('branches','update','branch'),('products','update','product')")
+    await reset('full')
+    assert.deepEqual(w.rows('SELECT section FROM pending_actions ORDER BY section').map((r) => r.section), ['branches', 'fees'])
+  })
+  console.log('ok - a lost answer of a factory reset; requests about what stays')
 
   // 3. a row in every table
   const fill = async () => {
