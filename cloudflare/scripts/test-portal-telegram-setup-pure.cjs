@@ -125,6 +125,9 @@ async function main() {
       const refused = await sok.post('/api/settings', change)
       assert.deepEqual([refused.status, refused.json.code], [403, 'admin_control_setting_required'])
     }
+    assert.equal((await sok.post('/api/settings', { customer_portal_telegram_connected_at: '2026-12-28T00:00:00.000Z' })).status, 403)
+    const ownLink = await sok.post('/api/settings', { customer_portal_telegram: 'https://t.me/the_shop_itself', customer_portal_telegram_label: 'Our channel' })
+    assert.equal(ownLink.status, 200, `the shop's own Telegram link belongs to whoever edits the website: ${ownLink.text}`)
     assert.equal((await admin.post('/api/settings', turnOn)).status, 200)
     assert.deepEqual(w.rows('SELECT value FROM settings WHERE key = ?', SWITCH), [{ value: 'true' }])
   })
