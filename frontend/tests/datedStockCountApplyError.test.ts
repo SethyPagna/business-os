@@ -52,6 +52,8 @@ runTest('a price or a new product without the right: the rows are named in both 
       assert.ok(said.includes('2, 7') && !said.includes('{') && said !== 'server words', said)
     }
   }
+  // The step that sends the choices is the one these two refusals come from.
+  assert.match(read('src/components/products/import/DatedStockReconciliationModal.tsx'), /setStep\('plan'\)\s+\} catch \(e\) \{\s+setError\(datedStockCountApplyErrorText\(e, T\)\)\s+setStep\('review'\)/)
 })
 
 runTest('both language packs carry every key, non-empty', () => {
