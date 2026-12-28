@@ -640,7 +640,7 @@ export async function applyStockLotSetDates(
     return changedSince()
   }
   const stored = await previous()
-  return { status: 200, body: stored ? JSON.parse(stored.response_json) : response }
+  return { status: 200, body: stored ? JSON.parse(stored.response_json) : response, recorded }
 }
 
 /**

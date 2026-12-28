@@ -38,7 +38,7 @@ import { loadLowStockConfig, lowStockThresholdSql, type LowStockConfig } from '.
 import { requireAuth, type SessionUser } from '../lib/auth'
 import { audit, changedFields } from '../lib/audit'
 import { getPermissionTier, getActionTier, isAdminControlUser } from '../lib/permissions'
-import { STOCK_REASON_MAX_LENGTH, markHistory, normalizeReasons, readReasons, reasonsToSave, savedReasons, stockReasonTooLong, type InventoryReason } from '../lib/stockReason'
+import { REASON_ADMIN_ONLY, STOCK_REASON_MAX_LENGTH, keepsMarkedReasons, markHistory, normalizeReasons, readReasons, reasonsToSave, savedReasons, stockReasonTooLong, type InventoryReason } from '../lib/stockReason'
 import { askStockCorrection } from '../lib/stockKindRule'
 import type { RemovalKind } from '../lib/removalLosses'
 import { stockMutationRequestIdMissing, STOCK_MUTATION_REQUEST_ID_REQUIRED, StockMutationBudgetError, withStockMutationReceipt, executeStockMutationBatch, approvalClaimOf, type StockMutationAtomicMark } from '../lib/stockMutationReceipt'
@@ -1218,6 +1218,7 @@ app.post('/reasons/replace', async (c) => {
   // The mark goes with the name. A reason that exists under the new name stays as it is, with its own mark.
   const taken = from.toLowerCase() !== to.toLowerCase() && saved.some((item) => isReason(item, to))
   const next = normalizeReasons(saved.flatMap((item) => (!isReason(item, from) ? [item] : taken ? [] : [{ ...item, label: to }])))
+  if (!isAdminControlUser(user) && !keepsMarkedReasons(saved, next)) return c.json(REASON_ADMIN_ONLY, 403)
   const statements: Array<{ sql: string; params: Record<string, unknown> }> = [{
     sql: `INSERT INTO settings (key, value, updated_at) VALUES ('inventory_saved_reasons', @value, CURRENT_TIMESTAMP)
           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP`,
@@ -1253,7 +1254,7 @@ app.put('/reasons', async (c) => {
   // CONFLICT is exactly as safe as applying it now. See reviewApply.ts's
   // matching applier and the comment on adjust/transfer/move-row below
   // for why those three are NOT wired yet.
-  // A queued list carries no marks: whoever has to ask is no administrator, and the approval keeps the marks in force.
+  // A queued list carries no marks: whoever has to ask is no administrator. The approval keeps the marks in force, and only an administrator approves one without a marked reason.
   const pendingId = await maybeQueueForReview(c.env, user, 'inventory', {
     actionType: 'update',
     entityType: 'inventory_reason',
@@ -1268,6 +1269,7 @@ app.put('/reasons', async (c) => {
   const db = getDb(c.env)
   const saved = await readReasons(db)
   const items = reasonsToSave(asked, saved, isAdminControlUser(user))
+  if (!isAdminControlUser(user) && !keepsMarkedReasons(saved, items)) return c.json(REASON_ADMIN_ONLY, 403)
   await runOrdinaryBusinessWrite(db, `
     INSERT INTO settings (key, value, updated_at) VALUES ('inventory_saved_reasons', @value, CURRENT_TIMESTAMP)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP

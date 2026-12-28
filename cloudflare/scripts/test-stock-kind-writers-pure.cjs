@@ -160,6 +160,8 @@ async function main() {
     assert.equal((await adjust(f, { ...dates(5, 3), reason: 'By date', stock_reason: 'Missing' })).status, 200)
     const wrote = ['adjustment 2 null', 'remove 2 count', 'remove 2 lost']
     assert.deepEqual([short(rows(f)), losses(f), stock(f)], [wrote, 2, [8, 5, 3]])
+    const line = JSON.parse(f.raw.prepare("SELECT details FROM audit_logs WHERE action='stock_set' ORDER BY id DESC LIMIT 1").get().details)
+    assert.deepEqual([line.reason, line.removal_kind], ['Missing: By date', 'lost'], 'the History line names the reason too')
     let from = last(f)
     await press(f, 'undo')
     assert.deepEqual([short(rows(f, from)).sort(), losses(f), stock(f)], [['adjustment 2 null', 'adjustment 2 null', 'remove 2 null'], 0, [10, 3, 7]])
