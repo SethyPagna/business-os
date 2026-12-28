@@ -14,7 +14,11 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const Module = require('node:module')
-const harnessBase = fs.readFileSync(path.join(__dirname, 'test-product-resolve-choices-native.cjs'), 'utf8').split('async function main() {')[0]
+// That harness drops the audit rows; here they are part of the write, so the real module is put in its place.
+const AUDIT_STANDIN = "'../lib/audit': noAudit,"
+const shared = fs.readFileSync(path.join(__dirname, 'test-product-resolve-choices-native.cjs'), 'utf8').split('async function main() {')[0]
+if (shared.split(AUDIT_STANDIN).length !== 2) throw new Error('the products route of the shared harness no longer takes its audit module as expected')
+const harnessBase = shared.replace(AUDIT_STANDIN, () => "'../lib/audit': load('lib/audit.ts', { './db': { getDb: () => adapter } }),")
 const checks = `
 const { seedStockFixture } = require("./harness/seed-stock-fixture.cjs")
 async function main() {
