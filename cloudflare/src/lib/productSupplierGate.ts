@@ -125,9 +125,9 @@ export async function writeSupplierOnDates(db: D1Compat, input: {
   } catch (error) {
     if (!/JSON path error|supplier_attribute_lot_changed/i.test(String((error as Error)?.message ?? error))) throw error
   }
-  const now = await db.prepare(`SELECT (SELECT COUNT(*) FROM suppliers WHERE id = @supplierId) AS supplier, COUNT(*) AS in_use, COALESCE(SUM(b.supplier_id = @supplierId), 0) AS own
-    FROM product_batches b WHERE b.is_active = 1 AND b.id IN (SELECT value FROM json_each(@ids))`).get<{ supplier: number; in_use: number; own: number }>({ supplierId: supplier.id, ids })
+  const now = await db.prepare(`SELECT (SELECT COUNT(*) FROM suppliers WHERE id = @supplierId) AS supplier, COALESCE(SUM(b.is_active = 1), 0) AS in_use, COALESCE(SUM(b.supplier_id = @supplierId), 0) AS own
+    FROM product_batches b WHERE b.id IN (SELECT value FROM json_each(@ids))`).get<{ supplier: number; in_use: number; own: number }>({ supplierId: supplier.id, ids })
+  if (Number(now?.own) === dates.length) return { saved: true, historyId: null }
   if (!Number(now?.supplier)) return { saved: false, reason: 'supplier_gone' }
-  if (Number(now?.in_use) !== dates.length) return { saved: false, reason: 'date_gone' }
-  return Number(now?.own) === dates.length ? { saved: true, historyId: null } : { saved: false, reason: 'date_taken' }
+  return { saved: false, reason: Number(now?.in_use) === dates.length ? 'date_taken' : 'date_gone' }
 }

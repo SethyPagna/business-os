@@ -131,6 +131,24 @@ async function main() {
     assert.deepEqual([kept.productId, kept.supplierId, kept.lots], [KEEP, 5, [{ id: 9101, prevSupplierId: null, prevSupplierName: null }, { id: 9102, prevSupplierId: null, prevSupplierName: null }]])
   })
 
+  await check('no audit row, no supplier: when one part of the write fails, nothing of it stays', async () => {
+    twoDates()
+    state.native.db.exec("CREATE TRIGGER no_audit BEFORE INSERT ON audit_logs WHEN NEW.action = 'supplier_backfill' BEGIN SELECT RAISE(ABORT, 'no audit'); END")
+    const failedSave = await save().catch((error) => ({ status: 500, body: String(error) }))
+    state.native.db.exec('DROP TRIGGER no_audit')
+    assert.equal(failedSave.status, 500, JSON.stringify(failedSave.body))
+    assert.deepEqual([suppliersNow(), written()], [[[9101, null], [9102, null]], [0, 0, 0]])
+    assert.equal((await save()).status, 200, 'the same save goes through afterwards')
+  })
+
+  await check('a list with something that is no id is refused, not shortened', async () => {
+    twoDates()
+    for (const batchIds of [[9101, 'x'], ['x'], [9101, 0], [9101, 1.5], [9101, null]]) {
+      assert.equal((await save({ batchIds })).status, 400, JSON.stringify(batchIds))
+    }
+    assert.deepEqual([suppliersNow(), written()], [[[9101, null], [9102, null]], [0, 0, 0]])
+  })
+
   await check('a date that gets a supplier between the read and the write stops the whole write', async () => {
     twoDates()
     const batch = state.native.batch
@@ -163,6 +181,11 @@ async function main() {
     assert.deepEqual([suppliersNow(), written()], [[[9101, 5], [9102, 5]], [1, 1, 1]])
     const again = await save()
     assert.deepEqual([again.status, again.body.already, written()], [200, true, [1, 1, 1]], 'the page sends it again: nothing more is written')
+    twoDates()
+    state.native.batch = async function (statements) { await batch.call(this, statements); state.native.db.exec('UPDATE product_batches SET is_active = 0 WHERE id = 9102'); return batch.call(this, statements) }
+    const thenPutAway = await save()
+    state.native.batch = batch
+    assert.deepEqual([thenPutAway.status, suppliersNow(), written()], [200, [[9101, 5], [9102, 5]], [1, 1, 1]], 'saved is saved, also when a date is put out of use right after')
   })
 
   await check('ticked dates are written together or not at all: one is taken or gone before the save', async () => {

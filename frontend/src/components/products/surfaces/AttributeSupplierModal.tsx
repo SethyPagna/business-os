@@ -91,8 +91,8 @@ export default function AttributeSupplierModal({
       }
     } catch (error) {
       const code = (error as { code?: string } | null)?.code
-      // Read again after a refusal or a lost answer too: the write may have arrived.
-      onDone()
+      // A refusal means the list is old. After a lost answer it stays: the next press sends the same dates, and the server knows a repeat.
+      if (code === 'supplier_already_set' || code === 'received_date_gone') onDone()
       notify(code === 'supplier_already_set' ? tr('supplier_already_set', 'Some already have a supplier. Nothing was saved.')
         : code === 'received_date_gone' ? tr('supplier_line_gone', 'Some lines are no longer in use. Nothing was saved.')
         : error instanceof Error ? error.message : tr('supplier_attribute_failed', 'Could not attribute the supplier.'), 'error')

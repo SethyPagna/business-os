@@ -2308,10 +2308,11 @@ app.post('/:id/suppliers/backfill', async (c) => {
   const supplier = await db.prepare('SELECT id, name FROM suppliers WHERE id = ?').get<{ id: number; name: string }>([supplierId])
   if (!supplier) return c.json({ error: 'Supplier not found' }, 404)
 
-  // The ticked dates: all of them are written or none. Non-integer entries are dropped; an explicitly empty list means "nothing selected".
+  // The ticked dates: all of them are written or none. An explicitly empty list means "nothing selected".
   // Without a list (a page opened before the last update) every date in use without a supplier is meant.
   const rawIds = Array.isArray(body.batchIds) ? body.batchIds : null
-  const wantIds = rawIds == null ? null : [...new Set(rawIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))]
+  const wantIds = rawIds == null ? null : [...new Set(rawIds.map(Number))]
+  if (wantIds?.some((id) => !Number.isSafeInteger(id) || id <= 0)) return c.json({ error: 'Choose the received dates again.' }, 400)
   if (wantIds != null && wantIds.length === 0) {
     return c.json({ success: true, updated: 0, actionHistoryId: null })
   }

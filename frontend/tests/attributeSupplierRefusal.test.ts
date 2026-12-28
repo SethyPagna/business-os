@@ -35,10 +35,21 @@ test('the ticked dates are always sent; after a refusal the list is read again a
   assert.deepEqual([sent, notices, closed, read], [[[11, 12, 13]], [km.supplier_line_gone], 0, 1], 'all ticked: the dates of this list by their ids, never "all of the product"')
   const boxes = () => surface.findAll((n) => n.tagName === 'INPUT' && n.getAttribute('type') === 'checkbox')
   await surface.call(boxes()[0], 'onChange', [{ target: boxes()[0], currentTarget: boxes()[0] }])
+  // The report is read again: its list is empty for a moment, then 12 is gone and 14, received meanwhile, is new.
+  const sentBefore = sent.length
+  await surface.render({ ...props, lots: [] })
+  await surface.render({ ...props, lots: [lot(11), lot(13), lot(14)] })
+  assert.equal(boxes().length, 3)
+  answer = () => { throw new Error('Network connection lost') }
+  await save()
+  assert.equal(sent.length, sentBefore + 1)
+  const again = sent.at(-1) as number[]
+  assert.ok(again.length > 0 && again.every((id) => id === 11 || id === 13), `only dates of the list that the person left ticked: ${again}`)
+  assert.deepEqual([closed, read], [0, 1], 'after a lost answer the list stays, so the same save can be sent again')
   answer = () => ({ success: true, updated: 0, already: true })
   await save()
-  assert.equal((sent[1] as number[]).length, 2, 'the date taken out is not sent')
-  assert.equal(notices[1], km.supplier_attributed_n.replace('{n}', '2').replace('{name}', 'Kim Heng'), 'a repeat of a saved save says how many dates have it')
+  assert.deepEqual(sent.at(-1), again)
+  assert.equal(notices.at(-1), km.supplier_attributed_n.replace('{n}', String(again.length)).replace('{name}', 'Kim Heng'), 'a repeat of a saved save says how many dates have it')
   assert.deepEqual([closed, read], [1, 2])
   await surface.unmount()
 })
