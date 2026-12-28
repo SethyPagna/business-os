@@ -195,6 +195,17 @@ console.log('--- the same order, paid another way the second time')
     ['other change', saved({ payment_details: JSON.stringify(paid('Cash', 15)), change_is_actual: 1, change_usd: 5 }), sent({ payment_details: paid('Cash', 15), change_is_actual: true, change_usd: 4, change_khr: 4100 }), 'Already saved as Change $5.00. Should it be Change $4.00 + 4100r? Change it on this sale.'],
     ['to be delivered, then not', saved({ delivery_pending: 1 }), sent(), 'Already saved as Awaiting Delivery. Should it be Completed? Change it on this sale.'],
     ['cancelled since', saved({ sale_status: 'cancelled' }), sent(), 'Already saved as Cancelled. Should it be Completed? Change it on this sale.'],
+    // Another total is the same sale at another price: left open, it could be sold twice.
+    ['another total', saved({ total_usd: 9.33, payment_details: JSON.stringify(paid('Cash', 9.33)) }), sent({ total_usd: 10.05, payment_details: paid('Cash', 10.05) }), 'Already saved as $9.33. Should it be $10.05? Change it on this sale.'],
+    ['another total, not paid', saved({ total_usd: 9.33, sale_status: 'awaiting_payment', payment_details: '[]' }), sent({ total_usd: 10.05, sale_status: 'awaiting_payment', payment_details: [] }), 'Already saved as $9.33. Should it be $10.05? Change it on this sale.'],
+    ['another total and method', saved({ total_usd: 9.33, payment_details: JSON.stringify(paid('Cash', 9.33)) }), sent({ total_usd: 10.05, payment_details: paid('ABA Bank', 10.05) }), 'Already saved as $9.33, Cash. Should it be $10.05, ABA Bank? Change it on this sale.'],
+    ['another total, in other shares', saved({ total_usd: 9, payment_details: JSON.stringify([...paid('Cash', 4), ...paid('ABA Bank', 5)]) }), sent({ payment_details: [...paid('Cash', 6), ...paid('ABA Bank', 4)] }), 'Already saved as $9.00, Cash $4.00 + ABA Bank $5.00. Should it be $10.00, Cash $6.00 + ABA Bank $4.00? Change it on this sale.'],
+    // A delivery the shop pays leaves the total as it was.
+    ['a delivery the shop pays, added', saved({ is_delivery: 0 }), sent({ is_delivery: 1, delivery_fee_usd: 1.5, delivery_fee_paid_by: 'store' }), 'Already saved as No delivery. Should it be Delivery $1.50 (Store pays)? Change it on this sale.'],
+    ['a delivery, taken off', saved({ is_delivery: 1, delivery_fee_usd: 0 }), sent({ is_delivery: 0 }), 'Already saved as Delivery. Should it be No delivery? Change it on this sale.'],
+    ['another fee', saved({ is_delivery: 1, delivery_fee_usd: 1, delivery_fee_paid_by: 'store' }), sent({ is_delivery: 1, delivery_fee_usd: 1.5, delivery_fee_paid_by: 'store' }), 'Already saved as Delivery $1.00 (Store pays). Should it be Delivery $1.50 (Store pays)? Change it on this sale.'],
+    ['another payer of the fee', saved({ is_delivery: 1, delivery_fee_usd: 1.5, delivery_fee_paid_by: 'customer', total_usd: 11.5, payment_details: JSON.stringify(paid('Cash', 11.5)) }), sent({ is_delivery: 1, delivery_fee_usd: 1.5, delivery_fee_paid_by: 'store' }), 'Already saved as $11.50, Delivery $1.50. Should it be $10.00, Delivery $1.50 (Store pays)? Change it on this sale.'],
+    ['another driver', saved({ is_delivery: 1, delivery_contact_id: 4, delivery_contact_name: 'Dara' }), sent({ is_delivery: 1, delivery_contact_id: 5, delivery_contact_name: 'Vuthy' }), 'Already saved as Delivery Dara. Should it be Delivery Vuthy? Change it on this sale.'],
   ]
   for (const [name, sale, payload, text] of cases) for (const savedFrom of [1, 2]) {
     const run = await scenario(refusal(409, 'insufficient_stock_for_item'), { stored: JSON.stringify([{ id: 'order-1', saleRequestId: 'frozen-1', checkoutRequestId: 'frozen-1', checkoutPayload: payload }]), savedSale: sale as Record<string, unknown>, savedFrom, pack })
@@ -207,6 +218,10 @@ console.log('--- the same order, paid another way the second time')
     ['rows in another order, and an empty one', saved({ payment_details: JSON.stringify([...paid('Cash', 4), ...paid('ABA Bank', 6)]) }), sent({ payment_details: [...paid('ABA Bank', 6), ...paid('Cash', 0), ...paid('Cash', 4)] })],
     ['change the page worked out itself', saved({ payment_details: JSON.stringify(paid('Cash', 15)), change_usd: 5, change_khr: 20500 }), sent({ payment_details: paid('Cash', 15), change_usd: 5, change_khr: 20000 })],
     ['paid and to be delivered', saved({ delivery_pending: 1 }), sent({ sale_status: 'awaiting_delivery' })],
+    ['a total less than half a cent away', saved({ total_usd: 10.0049 }), sent()],
+    ['a request of an older page, without a total', saved(), sent({ total_usd: undefined })],
+    ['the same delivery, by a driver with a new name', saved({ is_delivery: 1, delivery_fee_usd: 1.5, delivery_fee_paid_by: 'store', delivery_contact_id: 4, delivery_contact_name: 'Dara' }), sent({ is_delivery: true, delivery_fee_usd: '1.5', delivery_fee_paid_by: 'store', delivery_contact_id: '4', delivery_contact_name: 'Dara 2' })],
+    ['a fee left over from a delivery that was switched off', saved({ is_delivery: 0, delivery_fee_usd: 0 }), sent({ is_delivery: 0, delivery_fee_usd: 1.5, delivery_fee_paid_by: 'store' })],
   ] as [string, object, object][]) {
     const run = await scenario(refusal(409, 'insufficient_stock_for_item'), { stored: JSON.stringify([{ id: 'order-1', checkoutRequestId: 'frozen-1', checkoutPayload: payload }]), savedSale: sale as Record<string, unknown>, pack })
     await run.handleCheckout()
