@@ -17,7 +17,7 @@ function load(file) {
     if (name === '../lib/auth') return { requireAuth: async (c, next) => { c.set('user', user); return next() } }
     if (name === '../lib/db') return { getDb: () => { dbReads++; return { prepare: () => ({ get: async () => ({}), all: async () => [] }) } } }
     if (name === '../lib/salesAnalytics') return { ...load(path.join(root, 'lib/salesAnalytics.ts')),
-      getSalesTotals: async () => ({ ...data }), getSalesTotalsWithoutLosses: async () => ({ ...data }), getBusinessSummaryPeriodRows: async () => [{ ...data }],
+      getSalesTotals: async () => ({ ...data }), getSalesTotalsWithoutLosses: async () => ({ ...data }), getBusinessSummaryPeriodRows: async () => [{ tx_count: 1, ...data }],
       getSalesTotalsAndPeriodSeries: async () => ({ totals: { ...data }, periodSeries: [] }),
       getProductSalesRanking: async () => [{ ...data }], getSalesGroupedTotals: async () => [{ ...data }],
       getProductSalesReport: async () => ({ rows: [{ ...data }], total_groups: 1, totals: { ...data } }),
