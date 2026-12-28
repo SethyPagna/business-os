@@ -4207,6 +4207,17 @@ async function loadWireImagePreviousState(db: ReturnType<typeof getDb>, productI
   return { covers, galleries }
 }
 
+/** `product:photo` for every photo these products had before a run of the last day, from the runs' own history lines. */
+async function photosBeforeRecentRuns(db: ReturnType<typeof getDb>, productIds: number[]): Promise<Set<string>> {
+  if (!productIds.length) return new Set()
+  const rows = await db.prepare(`SELECT DISTINCT json_extract(product.value, '$.id') AS id, photo.value AS path
+      FROM audit_logs line, json_each(line.details, '$.products') product, json_each(product.value, '$.previousGallery') photo
+      WHERE line.action = 'wire_images' AND line.created_at >= datetime('now', '-1 day')
+        AND json_extract(product.value, '$.id') IN (SELECT value FROM json_each(@ids))`)
+    .all<{ id: number; path: string }>({ ids: JSON.stringify(productIds) })
+  return new Set(rows.map((row) => `${row.id}:${row.path}`))
+}
+
 // One row per WIRE_IMAGES_AUDIT_CHUNK products, sharing an operation id: a
 // whole-catalog wire in one row can pass D1's row-size limit, and audit()
 // swallows that failure, so an unbounded row would leave no trail at all.
@@ -4262,13 +4273,20 @@ app.post('/wire-images', async (c) => {
       const rawPaths = Array.isArray(pair?.imagePaths)
         ? pair.imagePaths
         : pair?.imagePath != null ? [pair.imagePath] : []
-      const imagePaths = sanitizeMediaList(rawPaths).slice(0, MAX_IMAGES_PER_PRODUCT)
+      const imagePaths = sanitizeMediaList(rawPaths).slice(0, ADMIN_MAX_IMAGES_PER_PRODUCT)
       if (!imagePaths.length) return null
       return { productId, imagePaths }
     })
     .filter((entry): entry is { productId: number; imagePaths: string[] } => entry !== null)
 
   if (!applied.length) return c.json({ success: true, updated: 0 })
+
+  // A run gives a product at most three. Its Undo gives back what was there, and an administrator may have put five.
+  const more = applied.filter((entry) => entry.imagePaths.length > MAX_IMAGES_PER_PRODUCT)
+  const had = await photosBeforeRecentRuns(db, more.map((entry) => entry.productId))
+  for (const entry of more) {
+    if (!entry.imagePaths.slice(MAX_IMAGES_PER_PRODUCT).every((path) => had.has(`${entry.productId}:${path}`))) entry.imagePaths = entry.imagePaths.slice(0, MAX_IMAGES_PER_PRODUCT)
+  }
 
   const previous = await loadWireImagePreviousState(db, applied.map((entry) => entry.productId))
 
@@ -4282,7 +4300,7 @@ app.post('/wire-images', async (c) => {
       sql: `UPDATE products SET image_path = @imagePath, updated_at = CURRENT_TIMESTAMP WHERE id = @id AND is_active = 1`,
       params: { id: entry.productId, imagePath: entry.imagePaths[0] },
     }])
-    await syncProductImageGallery(c.env, entry.productId, entry.imagePaths)
+    await syncProductImageGallery(c.env, entry.productId, entry.imagePaths, ADMIN_MAX_IMAGES_PER_PRODUCT)
   }
   await auditWireImages(c.env, user, applied, previous)
   await bumpVersion(c.env, 'products')

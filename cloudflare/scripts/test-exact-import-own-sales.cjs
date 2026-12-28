@@ -143,11 +143,12 @@ runImportCases({
     assert.equal(w.row('SELECT COUNT(*) n FROM sales').n, 3, 'two sales of one minute with the same lines are two sales')
     w.exec("UPDATE sales SET sale_status='awaiting_payment', amount_paid_usd=0 WHERE id=1")
     const before = books(w)
-    const id = (await s.imports.run(sales(`${head}\n11/5/2026 10:00,Oat Soap,2.00,0.35,0.7\n11/5/2026 10:00,Oat Soap,2.00,0.35,0.7\n11/5/2026,Night Cream,1.00,21.99,21.99\n11/5/2026 10:00,Oat Soap,3.00,0.35,1.05\n11/5/2026 10:01,Oat Soap,2.00,0.35,0.7\n`, 'saved.csv'))).id
+    // The last date says that the month comes first; without it "11/5/2026" is refused as unclear (test-exact-import-dates.cjs).
+    const id = (await s.imports.run(sales(`${head}\n11/5/2026 10:00,Oat Soap,2.00,0.35,0.7\n11/5/2026 10:00,Oat Soap,2.00,0.35,0.7\n11/5/2026,Night Cream,1.00,21.99,21.99\n11/5/2026 10:00,Oat Soap,3.00,0.35,1.05\n11/5/2026 10:01,Oat Soap,2.00,0.35,0.7\n11/25/2026 09:00,Oat Soap,1.00,0.35,0.35\n`, 'saved.csv'))).id
     const judged = s.imports.rowsOf(id, 'apply')
-    assert.deepEqual(judged.map((row) => row.action), ['error', 'error', 'error', 'create', 'create'], JSON.stringify(judged.map((row) => row.message)))
+    assert.deepEqual(judged.map((row) => row.action), ['error', 'error', 'error', 'create', 'create', 'create'], JSON.stringify(judged.map((row) => row.message)))
     assert.ok(judged.slice(0, 3).every((row) => row.code === 'sales_import_sale_present' && /^\d{8}-\d{6}/.test(row.params.receipt)))
-    assert.equal(w.row('SELECT COUNT(*) n FROM sales').n, 5)
+    assert.equal(w.row('SELECT COUNT(*) n FROM sales').n, 6)
     assert.equal(JSON.parse(books(w))[0].slice(0, 3).length, JSON.parse(before)[0].length)
   },
   async 'an old system\'s file, sent twice under two names: the second time every numbered receipt is already there'(s, w) {

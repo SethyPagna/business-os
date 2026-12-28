@@ -40,6 +40,7 @@ type Translate = (key: string, fallback: string) => string
 // Worker code -> [pack key, the params that sentence needs]. The key is named after the code.
 export const IMPORT_WARNING_CODES: Readonly<Record<string, { key: string; params: readonly string[] }>> = {
   stock_import_branch_routing: { key: 'stock_import_branch_routing', params: ['branch', 'columns', 'total'] },
+  contact_date_not_used: { key: 'contact_date_not_used', params: ['value'] },
 }
 
 // Worker row code -> the pack sentence(s) that restate it, tried in order: the first whose params are all present wins, so
@@ -59,6 +60,11 @@ export const IMPORT_ROW_CODES: Readonly<Record<string, readonly RowCodeSpec[]>> 
   inventory_import_quantity_invalid: [{ key: 'inventory_import_quantity_invalid', params: [] }],
   inventory_import_quantity_negative: [{ key: 'inventory_import_quantity_negative', params: [] }],
   // The shared quantity reader (utils/importQuantities.ts on both sides).
+  import_date_unreadable: [{ key: 'import_date_unreadable', params: ['value'] }],
+  import_date_unclear: [{ key: 'import_date_unclear', params: ['value', 'first', 'second'] }],
+  contact_date_not_used: [{ key: 'contact_date_not_used', params: ['value'] }],
+  import_name_missing: [{ key: 'name_required', params: [] }],
+  masked_phone_input: [{ key: 'masked_phone_input', params: [] }],
   sales_import_receipt_present: [{ key: 'sales_import_receipt_present', params: ['receipt'] }],
   sales_import_receipt_differs: [{ key: 'sales_import_receipt_differs', params: ['receipt'] }],
   import_row_written_before: [{ key: 'import_row_written_before', params: ['date', 'person'] }],

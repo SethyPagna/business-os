@@ -54,6 +54,12 @@ await runTest('saved values the file would empty are asked before anything is ap
   )
 })
 
+await runTest('rows that are left out, and dates that are not used, are shown before anything is applied', () => {
+  for (const summary of [{ warned: 0, errored: 1 }, { warned: 0, unused_dates: 1 }]) {
+    assert.deepEqual(decideContactImportPostStartAction({ status: 'awaiting_review', summary }), { kind: 'show_conflicts' }, JSON.stringify(summary))
+  }
+})
+
 await runTest('awaiting_review with zero (or missing) warned rows goes straight to ready_to_approve', () => {
   assert.deepEqual(
     decideContactImportPostStartAction({ status: 'awaiting_review', summary: { warned: 0 } }),

@@ -97,6 +97,12 @@ for (const type of Object.keys(SAVED)) {
     const after = seen(w, type)
     assert.deepEqual([after.fields.phone, after.option.phone, after.fields.notes, after.street, after.extra], ['012 700 099', '012 700 099', 'Second', before.street, before.extra])
   }
+  cases[`${type}: a gender nobody can read does not erase the saved one`] = async (s, w) => {
+    save(w, type)
+    const before = seen(w, type)
+    await run(s, file(type, [{ name: 'Mina Kept', phone: '012 700 001', gender: 'changed note', notes: 'New note' }], ROADS.Overwrite()))
+    assert.deepEqual(seen(w, type).fields, { ...before.fields, notes: 'New note' })
+  }
   cases[`${type}: "Merge into empty fields" fills what is empty and leaves the rest, the address too`] = async (s, w) => {
     save(w, type, FIRST, { gender: '', notes: '' })
     const before = seen(w, type)

@@ -4,7 +4,7 @@ import { fmtDateTime24 } from '../../utils/formatters'
 import { importRowMessageText } from './importRowText.ts'
 import {
   fillCount, importFieldLabel, importFieldValue, importQuantityText, importUnusedCount, readImportPlan,
-  type ImportFieldChange, type ImportLeftOutSince, type ImportPlan, type StockChange,
+  type ImportFieldChange, type ImportLeftOutSince, type ImportPlan, type RefusedRows, type StockChange,
 } from './importPlan.ts'
 
 type TranslateFn = (key: string) => string | undefined
@@ -28,6 +28,26 @@ export function useImportPlan(jobId: string | number, waiting: boolean, revision
   }, [jobId, key, waiting])
   const current = waiting && state.key === key
   return { plan: current ? state.plan : null, ready: current && !state.error, error: current ? state.error : '' }
+}
+
+/** Rows that are left out, or (`unused`) rows that are written without the value they name: which ones, and why. */
+export function ImportRefusedRows({ refused, unused = false, t }: { refused?: RefusedRows | null; unused?: boolean; t?: TranslateFn }) {
+  if (!refused?.count) return null
+  const tr = (key: string, fallback: string): string => {
+    const value = t?.(key)
+    return value && value !== key ? value : fallback
+  }
+  const title = unused ? tr('import_plan_unused', '{count} value(s) in the file are not used') : tr('import_plan_refused', '{count} row(s) will be left out')
+  const rest = refused.count - refused.rows.length
+  return (
+    <section className={unused ? 'rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs dark:border-amber-900/60 dark:bg-amber-950/30' : 'ui-error'} role="alert">
+      <h4 className="font-semibold">{fillCount(title, { count: importQuantityText(refused.count) })}</h4>
+      <ul className="mt-1 max-h-40 space-y-1 overflow-y-auto">
+        {refused.rows.map((row) => <li key={row.rowNumber} className="break-words">{tr('row', 'Row')} {row.rowNumber}{row.identifier ? ` · ${row.identifier}` : ''}: {importRowMessageText(row.message, tr, row.code, row.params)}</li>)}
+      </ul>
+      {rest > 0 ? <p className="mt-1 text-slate-500 dark:text-slate-400">{fillCount(tr('import_plan_more', 'and {count} more'), { count: importQuantityText(rest) })}</p> : null}
+    </section>
+  )
 }
 
 /** In the result of an import: the rows another import wrote after the step was shown, and which import that was. */
@@ -80,7 +100,6 @@ export default function ImportStockPlan({ plan, t, zeroConfirmed, onZeroConfirme
       </details>
     )
   }
-  const refused = plan.refused
   const fields = plan.fields || []
   const unused = plan.unused || []
   return (
@@ -111,15 +130,7 @@ export default function ImportStockPlan({ plan, t, zeroConfirmed, onZeroConfirme
           ) : null}
         </section>
       ) : null}
-      {refused?.count ? (
-        <section className="ui-error" role="alert">
-          <h4 className="font-semibold">{fillCount(tr('import_plan_refused', '{count} row(s) will be left out'), { count: importQuantityText(refused.count) })}</h4>
-          <ul className="mt-1 max-h-40 space-y-1 overflow-y-auto">
-            {refused.rows.map((row) => <li key={row.rowNumber} className="break-words">{tr('row', 'Row')} {row.rowNumber}{row.identifier ? ` · ${row.identifier}` : ''}: {importRowMessageText(row.message, tr, row.code, row.params)}</li>)}
-          </ul>
-          {more(refused.rows.length, refused.count)}
-        </section>
-      ) : null}
+      <ImportRefusedRows refused={plan.refused} t={t} />
       {plan.present?.count ? (
         <section className="rounded-xl border border-slate-200 p-3 dark:border-slate-700">
           <h4 className="font-semibold">{fillCount(tr('import_plan_present', '{count} receipt(s) are already in the shop and are left out'), { count: importQuantityText(plan.present.count) })}</h4>
@@ -155,6 +166,9 @@ export default function ImportStockPlan({ plan, t, zeroConfirmed, onZeroConfirme
           <ul className="mt-1 max-h-40 overflow-y-auto">{plan.fraction.lines.map(change)}</ul>
           {more(plan.fraction.lines.length, plan.fraction.count)}
         </section>
+      ) : null}
+      {plan.receivedToday?.count ? (
+        <p className="rounded-xl border border-slate-200 p-3 dark:border-slate-700">{fillCount(tr('import_plan_received_today', '{count} row(s) without a received date: the stock is received today'), { count: importQuantityText(plan.receivedToday.count) })}</p>
       ) : null}
       {plan.lineCount ? (
         <section className="rounded-xl border border-slate-200 p-3 dark:border-slate-700">

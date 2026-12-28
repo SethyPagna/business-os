@@ -110,6 +110,11 @@ export function normalizeImportSellingPrice(value: unknown, fallbackValue = 0): 
   return sellingPriceCeilCent(parseImportNumericValue(value, fallbackValue))
 }
 
+/** The lines a refusal names, for its sentence. Not under "rows" or "lines": an answer blanks text there for people who may not see costs. */
+export function refusedRowNumbers(rows: readonly number[]): { row_numbers: string } {
+  return { row_numbers: rows.slice(0, 20).join(', ') + (rows.length > 20 ? ', ...' : '') }
+}
+
 export function parseImportCost(value: unknown): number | null | 'invalid' {
   // Characters nobody sees leave a cell empty (importEngine.ts isBlankCell).
   if (/^(?:null)?$/i.test(String(value ?? '').replace(/[\u00A0\u200B-\u200D\u2060\uFEFF]/g, ' ').trim())) return null

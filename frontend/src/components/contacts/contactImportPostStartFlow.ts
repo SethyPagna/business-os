@@ -22,9 +22,10 @@
 // picks the same job up exactly as it already did before this change --
 // nothing about that path is removed or altered.
 
+export type ContactImportSummary = { warned?: unknown; emptied_values?: unknown; errored?: unknown; unused_dates?: unknown } | null | undefined
 export type ContactImportPostStartJob = {
   status?: unknown
-  summary?: { warned?: unknown; emptied_values?: unknown } | null
+  summary?: ContactImportSummary
 }
 
 export type ContactImportPostStartAction =
@@ -48,6 +49,10 @@ export function decideContactImportPostStartAction(
   if (!status || STILL_ANALYZING_STATUSES.has(status)) return { kind: 'keep_polling' }
   if (TERMINAL_STATUSES.has(status)) return { kind: 'terminal' }
   if (status !== 'awaiting_review') return { kind: 'keep_polling' }
-  // Saved values that the file's empty cells would empty are asked in the same window.
-  return Number(job?.summary?.warned || 0) > 0 || Number(job?.summary?.emptied_values || 0) > 0 ? { kind: 'show_conflicts' } : { kind: 'ready_to_approve' }
+  return contactImportHasToShow(job?.summary) ? { kind: 'show_conflicts' } : { kind: 'ready_to_approve' }
+}
+
+/** What the window before writing shows: conflicts, saved values the file would empty, rows that are left out, dates that are not used. */
+export function contactImportHasToShow(summary: ContactImportSummary): boolean {
+  return [summary?.warned, summary?.emptied_values, summary?.errored, summary?.unused_dates].some((count) => Number(count || 0) > 0)
 }
