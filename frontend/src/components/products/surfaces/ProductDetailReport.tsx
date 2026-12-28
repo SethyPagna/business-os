@@ -437,6 +437,8 @@ export default function ProductDetailReport({ productId, barcode, t, fmtUSD, fmt
           onClick={() => setOpenSection(null)}
         >
           <div
+            role="dialog"
+            aria-label={active.title}
             className="modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:max-w-lg sm:rounded-2xl dark:bg-gray-800 pb-[env(safe-area-inset-bottom)] sm:pb-0"
             onClick={(event) => event.stopPropagation()}
           >
