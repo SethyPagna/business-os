@@ -3,6 +3,7 @@ import settingsRoute from './routes/settings'
 import productsRoute from './routes/products'
 import productCostRoute from './routes/productCost'
 import portalRoute from './routes/portal'
+import portalTelegramRoute, { PORTAL_TELEGRAM_WEBHOOK_PATH, portalTelegramWebhookGate } from './routes/portalTelegram'
 import salesRoute from './routes/sales'
 import authRoute from './routes/auth'
 import filesRoute from './routes/files'
@@ -389,6 +390,7 @@ app.use('*', async (c, next) => {
   return next()
 })
 app.use('/api/*', originGuard) // F4: refuse cross-site writes before any body, seeding or DB work
+app.use(PORTAL_TELEGRAM_WEBHOOK_PATH, portalTelegramWebhookGate) // only Telegram itself gets past, before any DB work
 
 // G4: the app document itself, for the SPA routes wrangler.toml's
 // run_worker_first sends here.
@@ -681,6 +683,7 @@ app.route('/api/settings', settingsRoute)
 app.route('/api/products', productsRoute)
 app.route('/api/products', productCostRoute)
 app.route('/api/portal', portalRoute)
+app.route('/api/portal', portalTelegramRoute) // after portalRoute: its credential guard and no-store rule run first
 app.route('/api/sales', salesRoute)
 app.route('/api/auth', authRoute)
 app.route('/api/auth/devices', devicesRoute)

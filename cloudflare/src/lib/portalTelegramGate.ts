@@ -5,17 +5,18 @@ import type { D1Compat } from './db'
 import type { Env } from '../index'
 
 // G38 S3c: "is Telegram sign-in available", and the per-isolate memo of its switch.
-// Design: AMEND-g38-lean-writes-1.2 sections 2.9, 8.1 and 8.3. Nothing imports this file until S3e mounts the routes.
+// Design: AMEND-g38-lean-writes-1.2 sections 2.9, 8.1 and 8.3.
 // Only the exact text 'true' turns the switch on (ruling, wave 2).
 
 export const TELEGRAM_SIGNIN_SWITCH_KEY = 'customer_portal_telegram_signin_enabled'
 
-// S-G1 (section 7): the one read the gate does.
-const GATE_SQL = "SELECT value FROM settings WHERE key = 'customer_portal_telegram_signin_enabled'"
+// S-G1 (section 7): the one read the gate does. The shop's name comes with it, for the bot's question.
+const GATE_SQL = "SELECT key, value FROM settings WHERE key IN ('customer_portal_telegram_signin_enabled', 'business_name')"
 
-export type PortalTelegramGate = { enabled: boolean }
+// everSet: the owner has used the switch at least once, on or off, so there can be members to look after.
+export type PortalTelegramGate = { enabled: boolean; everSet: boolean; shopName: string }
 
-const GATE_OFF: PortalTelegramGate = { enabled: false }
+const GATE_OFF: PortalTelegramGate = { enabled: false, everSet: false, shopName: '' }
 
 type GateDb = Pick<D1Compat, 'prepare'>
 
@@ -38,8 +39,9 @@ export async function readPortalTelegramGate(env: PortalTelegramEnv, db: GateDb,
   // one this request found; if another outcome landed first (a success, or a failure that already took the grace), this one changes nothing.
   const seen = memo
   try {
-    const row = await db.prepare(GATE_SQL).get<{ value: unknown }>()
-    const value = { enabled: row?.value === 'true' }
+    const rows = await db.prepare(GATE_SQL).all<{ key: string; value: unknown }>()
+    const stored = new Map(rows.map((row) => [row.key, row.value]))
+    const value = { enabled: stored.get(TELEGRAM_SIGNIN_SWITCH_KEY) === 'true', everSet: stored.has(TELEGRAM_SIGNIN_SWITCH_KEY), shopName: String(stored.get('business_name') ?? '') }
     memo = { value, at: nowMs, graceUsed: false }
     return value
   } catch {

@@ -123,7 +123,7 @@ check('the pause: only on the last stage, only while the governor enforces, only
 function fakeDb(plan) {
   const state = { calls: 0, sql: [] }
   state.prepare = (sql) => ({
-    async get() {
+    async all() {
       state.calls += 1
       state.sql.push(sql)
       return plan(state.calls)
@@ -133,28 +133,33 @@ function fakeDb(plan) {
 }
 const PERIOD = getPlanLimits({}).portalTelegramGateMemoSeconds * 1000
 const T0 = Date.UTC(2026, 10, 24, 8, 0, 0)
-const rowOn = () => ({ value: 'true' })
+const SHOP = 'Example Shop'
+const rows = (value) => [{ key: 'business_name', value: SHOP }, { key: gateLib.TELEGRAM_SIGNIN_SWITCH_KEY, value }]
+const rowOn = () => rows('true')
+const IS_ON = { enabled: true, everSet: true, shopName: SHOP }
 
 check('T-C2 the switch is on only for the text true; no row is off', async () => {
   for (const [value, enabled] of [['true', true], ['TRUE', false], ['True', false], [' true ', false], ['false', false], ['1', false], ['yes', false], ['', false], [null, false], [true, false]]) {
     gateLib.resetPortalTelegramGateMemo()
-    assert.deepEqual(await gateLib.readPortalTelegramGate({}, fakeDb(() => ({ value })), T0), { enabled }, String(value))
+    assert.deepEqual(await gateLib.readPortalTelegramGate({}, fakeDb(() => rows(value)), T0), { enabled, everSet: true, shopName: SHOP }, String(value))
   }
   gateLib.resetPortalTelegramGateMemo()
-  assert.deepEqual(await gateLib.readPortalTelegramGate({}, fakeDb(() => undefined), T0), { enabled: false })
+  assert.deepEqual(await gateLib.readPortalTelegramGate({}, fakeDb(() => []), T0), { enabled: false, everSet: false, shopName: '' })
+  gateLib.resetPortalTelegramGateMemo()
+  assert.deepEqual(await gateLib.readPortalTelegramGate({}, fakeDb(() => [{ key: 'business_name', value: 'true' }]), T0), { enabled: false, everSet: false, shopName: 'true' }, 'a shop called "true" does not switch it on')
 })
 
-check('T-C2 the memo: one S-G1 per period, a second one after it; it reads one key', async () => {
+check('T-C2 the memo: one S-G1 per period, a second one after it; it reads the switch and the shop name', async () => {
   gateLib.resetPortalTelegramGateMemo()
   const db = fakeDb(rowOn)
   const first = await gateLib.readPortalTelegramGate({}, db, T0)
   const again = await gateLib.readPortalTelegramGate({}, db, T0 + PERIOD - 1)
-  assert.deepEqual(first, { enabled: true })
+  assert.deepEqual(first, IS_ON)
   assert.deepEqual(again, first)
   assert.equal(db.calls, 1)
   await gateLib.readPortalTelegramGate({}, db, T0 + PERIOD)
   assert.equal(db.calls, 2)
-  assert.equal(db.sql[0], `SELECT value FROM settings WHERE key = '${gateLib.TELEGRAM_SIGNIN_SWITCH_KEY}'`)
+  assert.equal(db.sql[0], `SELECT key, value FROM settings WHERE key IN ('${gateLib.TELEGRAM_SIGNIN_SWITCH_KEY}', 'business_name')`)
 })
 
 check('A3 concurrent requests with an empty memo each run their own S-G1 (no read is shared while in flight)', async () => {
@@ -162,7 +167,7 @@ check('A3 concurrent requests with an empty memo each run their own S-G1 (no rea
   const db = fakeDb(rowOn)
   const answers = await Promise.all([1, 2, 3].map(() => gateLib.readPortalTelegramGate({}, db, T0)))
   assert.equal(db.calls, 3)
-  for (const answer of answers) assert.deepEqual(answer, { enabled: true })
+  for (const answer of answers) assert.deepEqual(answer, IS_ON)
   await gateLib.readPortalTelegramGate({}, db, T0 + 1000)
   assert.equal(db.calls, 3, 'the resolved value is still shared through the memo')
 })
@@ -175,7 +180,7 @@ check('A3 a first read that never settles does not leave the second request wait
   void gateLib.readPortalTelegramGate({}, db, T0)
   const second = gateLib.readPortalTelegramGate({}, db, T0)
   assert.equal(await settlesWithin(second, 500), true, 'the second request answered')
-  assert.deepEqual(await second, { enabled: true })
+  assert.deepEqual(await second, IS_ON)
   assert.equal(db.calls, 2)
 })
 
@@ -185,7 +190,7 @@ check('A3 a rejected first read does not change the second request answer', asyn
   const first = gateLib.readPortalTelegramGate({}, db, T0)
   const second = gateLib.readPortalTelegramGate({}, db, T0)
   assert.equal(await settlesWithin(second, 500), true)
-  assert.deepEqual(await second, { enabled: true })
+  assert.deepEqual(await second, IS_ON)
   assert.equal(await settlesWithin(first, 500), true, 'the failed request also answers (off, or the value the second read just stored)')
 })
 

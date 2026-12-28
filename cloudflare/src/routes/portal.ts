@@ -29,6 +29,7 @@ import { paginateProductFamilies } from '../lib/familyPagination'
 import { PORTAL_CONSENT_VERSION, signupPortalAccount, signinPortalAccount, renewPortalConsent, loadPortalMemberView } from '../lib/portalAccounts'
 import { createPortalSessionReplacingPresented, setPortalCookie, clearPortalCookie, revokePortalSession, getPortalAccountState, portalActorLabel } from '../lib/portalSession'
 import { getPortalLockoutState, recordPortalFailure, clearPortalLockout } from '../lib/portalAuthLockout'
+import { telegramSigninConfigured } from '../lib/portalTelegramGate'
 import { canonicalizePhone } from '../lib/phone'
 import type { Env } from '../index'
 import { actorSnapshot } from '../lib/actorSnapshot'
@@ -1717,7 +1718,13 @@ async function keepActiveProductIds(env: Env, ids: readonly number[]): Promise<n
   return ids.filter((id) => active.has(id))
 }
 
-type PublicPortalConfig = ReturnType<typeof buildPublicPortalConfig>
+type PublicPortalConfig = ReturnType<typeof buildPublicPortalConfig> & { telegramSignin?: true }
+
+// The website shows "Continue with Telegram" only when this is sent. Without it the answer is the one every shop always got.
+async function withTelegramSignin(env: Env, settings: SettingsMap, publicConfig: PublicPortalConfig): Promise<PublicPortalConfig> {
+  if (settings.customer_portal_telegram_signin_enabled === 'true' && (await telegramSigninConfigured(env))) publicConfig.telegramSignin = true
+  return publicConfig
+}
 
 async function withActiveRecommendedProducts(env: Env, publicConfig: PublicPortalConfig): Promise<PublicPortalConfig> {
   publicConfig.recommendedProductIds = await keepActiveProductIds(env, publicConfig.recommendedProductIds)
@@ -1739,7 +1746,8 @@ function portalCatalogTtl(showOutOfStockProducts: boolean): number {
 
 app.get('/config', (c) => servePortalPublic(c, 'config', false, async () => {
   const settings = await loadSettingsMap(c.env)
-  return { value: await withActiveRecommendedProducts(c.env, buildPublicPortalConfig(settings, c.env)), ttl: PORTAL_BODY_TTL_SECONDS }
+  const config = await withTelegramSignin(c.env, settings, buildPublicPortalConfig(settings, c.env))
+  return { value: await withActiveRecommendedProducts(c.env, config), ttl: PORTAL_BODY_TTL_SECONDS }
 }, null))
 
 app.get('/bootstrap', (c) => servePortalPublic(c, 'bootstrap', true, async () => {
@@ -1747,7 +1755,7 @@ app.get('/bootstrap', (c) => servePortalPublic(c, 'bootstrap', true, async () =>
   const showOutOfStockProducts = portalShowsOutOfStock(settings)
   const stockRule = resolvePortalStockRule(settings)
   const [config, meta, catalog, promotionEdgeSeconds] = await Promise.all([
-    withActiveRecommendedProducts(c.env, buildPublicPortalConfig(settings, c.env)),
+    withTelegramSignin(c.env, settings, buildPublicPortalConfig(settings, c.env)).then((base) => withActiveRecommendedProducts(c.env, base)),
     buildPortalMeta(c.env, showOutOfStockProducts, stockRule),
     buildPortalCatalog(c.env, showOutOfStockProducts, portalShowsPrices(settings), stockRule),
     portalPromotionEdgeSeconds(c.env),

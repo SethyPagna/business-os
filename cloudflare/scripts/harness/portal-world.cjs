@@ -104,6 +104,7 @@ function openPortalWorld() {
       '../lib/portalImagePrivacy': loadReal('lib/portalImagePrivacy.ts'),
       '../lib/portalAccounts': { signupPortalAccount: async () => ({ ok: false }), signinPortalAccount: async () => ({ ok: false }) },
       '../lib/portalSession': { createPortalSessionReplacingPresented: async () => ({ token: '', expiresAt: '' }), createPortalSession: async () => ({ token: '', expiresAt: '' }), setPortalCookie: () => {}, clearPortalCookie: () => {}, revokePortalSession: async () => {}, getPortalAccount: async () => null },
+      '../lib/portalTelegramGate': { telegramSigninConfigured: async () => false },
       '../lib/portalAuthLockout': { getPortalLockoutState: async () => ({ locked: false, failedCount: 0, retryAfterSeconds: 0 }), recordPortalFailure: async () => ({ locked: false, failedCount: 0, retryAfterSeconds: 0 }), clearPortalLockout: async () => {} },
       '../lib/phone': { canonicalizePhone: (v) => String(v || '').replace(/[^0-9]/g, '') || null },
       '../lib/fileAssets': { buildUniqueStoredName: (name) => name },
