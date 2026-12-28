@@ -98,17 +98,19 @@ async function planIgnoresTheMove(core) {
 async function everyTable(core) {
   const db = bare()
   const tables = captured(db)
-  assert.equal(tables.length, 174, 'tables captured (174 with d1_migrations, without quota_usage)')
+  // No count of the shop's tables is held: migrations add some.
+  assert.ok(tables.includes('d1_migrations') && !tables.includes('quota_usage'), 'd1_migrations is captured, quota_usage is not')
+  const n = tables.length
   const driver = await installed(core, db)
   const triggers = master(db).filter((row) => row.type === 'trigger' && !row.tbl_name.startsWith('_move_'))
-  assert.equal(triggers.length, 174 * 3, 'three per table')
+  assert.equal(triggers.length, n * 3, 'three per table')
   assert.deepEqual(triggers.filter((row) => row.name.startsWith('_move_i_') && row.sql.includes('_move_key')).map((row) => row.tbl_name).sort(), REPLACE_EXPECTED, 'the replaced tables keep their keys')
   assert.ok(triggers.every((row) => !row.sql.includes('\r')), 'trigger text is LF only')
   assert.equal(await complete(core, driver), true)
   const counts = () => ({ ...db.prepare(core.CAPTURE_COUNT_SQL).get() })
-  assert.deepEqual(counts(), { captured: 174 * 3 + 2, present: 174 * 3 + 2 }, 'the number of capture triggers is stored')
+  assert.deepEqual(counts(), { captured: n * 3 + 2, present: n * 3 + 2 }, 'the number of capture triggers is stored')
   db.exec('SAVEPOINT gone; DROP TRIGGER _move_u_sales')
-  assert.equal(counts().present, 174 * 3 + 1, 'and a dropped one is counted short')
+  assert.equal(counts().present, n * 3 + 1, 'and a dropped one is counted short')
   db.exec('ROLLBACK TO gone; RELEASE gone')
   assert.equal(master(db).some((row) => row.tbl_name === 'quota_usage' && row.type === 'trigger'), false, 'quota_usage is not captured')
   for (const table of tables) {
@@ -364,8 +366,10 @@ async function cutOff(core) {
   const all = await cutRuns(core, small, { tablesPerGroup: 1 })
   assert.equal(all.install, 2 * (tables + 3), 'install: the gen mark read, the column read, the tables transaction and every group was cut, both ways')
   assert.equal(all.remove, 2 * tables, 'remove: every group was cut, both ways')
-  // The real schema, 174 tables in 58 groups of three: the first, a middle and the last groups.
-  const sampled = await cutRuns(core, migrated(), { tablesPerGroup: 3, installAt: [1, 2, 3, 4, 32, 61], removeAt: [1, 30, 58] })
+  // The real schema in groups of three: the first, a middle and the last groups.
+  const real = migrated()
+  const groups = Math.ceil(captured(real).length / 3)
+  const sampled = await cutRuns(core, real, { tablesPerGroup: 3, installAt: [1, 2, 3, 4, Math.ceil(groups / 2) + 3, groups + 3], removeAt: [1, Math.ceil(groups / 2) + 1, groups] })
   assert.deepEqual(sampled, { install: 12, remove: 6 })
   console.log(`PASS cut off: every group of ${tables} made-up tables (${all.install} + ${all.remove} cuts) and sampled groups of the real schema (${sampled.install} + ${sampled.remove}); schema byte-equal`)
 }
@@ -391,12 +395,13 @@ async function smallGroups(core) {
     await core.installCapture(seen, { phase: 'live', gen: 1, pauseMs: 7 })
     await core.removeCapture(seen, { pauseMs: 9 })
   } finally { globalThis.setTimeout = real }
-  assert.deepEqual([sizes.length, Math.max(...sizes)], [174 * 2, 1], 'one table per group, install and remove')
-  assert.deepEqual([waits.filter((ms) => ms === 7).length, waits.filter((ms) => ms === 9).length, waits.length], [173, 173, 346], 'a pause between groups')
+  const each = captured(db).length
+  assert.deepEqual([sizes.length, Math.max(...sizes)], [each * 2, 1], 'one table per group, install and remove')
+  assert.deepEqual([waits.filter((ms) => ms === 7).length, waits.filter((ms) => ms === 9).length, waits.length], [each - 1, each - 1, (each - 1) * 2], 'a pause between groups')
   sizes = []
   await core.installCapture(seen, { phase: 'live', gen: 2, tablesPerGroup: 3 })
   await core.removeCapture(seen, { tablesPerGroup: 3 })
-  assert.deepEqual([sizes.length, Math.max(...sizes)], [58 * 2, 3])
+  assert.deepEqual([sizes.length, Math.max(...sizes)], [Math.ceil(each / 3) * 2, 3])
   for (const bad of [4, 0, 1.5, '2']) {
     await assert.rejects(core.installCapture(seen, { phase: 'live', gen: 3, tablesPerGroup: bad }), /move_group_size/, `install with groups of ${bad}`)
     await assert.rejects(core.removeCapture(seen, { tablesPerGroup: bad }), /move_group_size/, `remove with groups of ${bad}`)
