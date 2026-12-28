@@ -177,6 +177,10 @@ export function isImportApplyAuthorizationError(error: unknown): error is Import
     || (!!error && typeof error === 'object' && (error as { code?: unknown }).code === 'import_apply_permission_revoked')
 }
 
+/** The app's own answer about a whole file. The same file gets it again, so the queue does not try it again and the reason stays. */
+const fileRefusal = (error: Error): Error => Object.assign(error, { importRefused: true })
+export const isImportFileRefusal = (error: unknown): boolean => (error as { importRefused?: unknown } | null)?.importRefused === true
+
 function parsePolicyObject(text: string | null | undefined): Record<string, any> {
   if (!text) return {}
   try {
@@ -6043,10 +6047,10 @@ export async function runImportAnalyze(env: Env, jobId: string, queueLatencyMs?:
       // so the UI translates it. The direct-mode cap is data-bound, not a
       // tier limit, and keeps a plain message.
       const tierCap = stockActionRowCap === limits.stockActionMaxRows
-      throw Object.assign(
+      throw fileRefusal(Object.assign(
         new Error(`This stock import has ${meta.totalRows} rows; split it into files of at most ${stockActionRowCap} rows before importing.${tierCap ? freePlanRefusalSuffix(env) : ''}`),
         tierCap ? { code: 'stock_import_over_tier_cap' } : {},
-      )
+      ))
     }
     const { cursor, state } = await getChunkState(db, jobId)
     const decisions = getDecisionMap(meta.policyJson)
@@ -7218,15 +7222,15 @@ export async function applyStockActionsJob(
       // sheet is not a partial import, it is a wrong one. The code is what
       // the UI translates (lang/*.json has a key of the same name); the
       // message stays English because a queue invocation has no locale.
-      throw Object.assign(
+      throw fileRefusal(Object.assign(
         new Error(`This stock import has ${totalRows} rows; reconcile mode checks every row against one live-stock snapshot, so split it into files of at most ${limits.stockActionMaxRows} rows before importing.${freePlanRefusalSuffix(env)}`),
         { code: 'stock_import_over_tier_cap' },
-      )
+      ))
     }
     return await applyStockActionsContinuation(env, db, jobId, policyJson, sw, queueLatencyMs, startedAtMs, totalRows, actor, stockWritesDenied, priceWritesDenied)
   }
   if (totalRows > STOCK_ACTION_DIRECT_MAX_ROWS) {
-    throw new Error(`This stock import has ${totalRows} rows; the ceiling is ${STOCK_ACTION_DIRECT_MAX_ROWS} rows per file — split it before importing.`)
+    throw fileRefusal(new Error(`This stock import has ${totalRows} rows; the ceiling is ${STOCK_ACTION_DIRECT_MAX_ROWS} rows per file — split it before importing.`))
   }
   return await applyStockActionsContinuation(env, db, jobId, policyJson, sw, queueLatencyMs, startedAtMs, totalRows, actor, stockWritesDenied, priceWritesDenied)
 }
@@ -7319,7 +7323,7 @@ async function applyStockActionsContinuation(
       // The falls of one day are cheap corrections and count as one action, as they did when a day's falls were one receipt.
       const lowered = planned.filter((row) => row.plan!.kind === 'lower')
       const units = rowsByGroupKey.size + planned.length - lowered.length + new Set(lowered.map((row) => row.date)).size
-      if (units > limits.stockActionMaxUnits) throw Object.assign(new Error(`This stock import resolves to ${units} actions; split it into files of at most ${limits.stockActionMaxUnits} actions before importing.${freePlanRefusalSuffix(env)}`), { code: 'stock_import_over_tier_cap' })
+      if (units > limits.stockActionMaxUnits) throw fileRefusal(Object.assign(new Error(`This stock import resolves to ${units} actions; split it into files of at most ${limits.stockActionMaxUnits} actions before importing.${freePlanRefusalSuffix(env)}`), { code: 'stock_import_over_tier_cap' }))
     }
     const windowKeys = [...new Set([...rowsByGroupKey.keys(), ...windowPoisoned])]
     const groupIndexByKey = new Map<string, number>()
@@ -7353,10 +7357,10 @@ async function applyStockActionsContinuation(
     const groupCounts = await db.prepare(`SELECT COUNT(*) AS total, COALESCE(SUM(poisoned), 0) AS poisoned FROM import_stock_action_groups WHERE job_id = @id`)
       .get<{ total: number; poisoned: number }>({ id: jobId })
     if (Number(groupCounts?.total || 0) > STOCK_ACTION_MAX_SALE_GROUPS) {
-      throw new Error(`This stock import resolves to more than ${STOCK_ACTION_MAX_SALE_GROUPS} distinct sale receipts; that is beyond operator scale — check the action column, or split the file.`)
+      throw fileRefusal(new Error(`This stock import resolves to more than ${STOCK_ACTION_MAX_SALE_GROUPS} distinct sale receipts; that is beyond operator scale — check the action column, or split the file.`))
     }
     if (Number(groupCounts?.poisoned || 0) > STOCK_ACTION_MAX_POISONED_GROUPS) {
-      throw new Error(`More than ${STOCK_ACTION_MAX_POISONED_GROUPS} sale groups in this sheet have unresolvable lines; fix the file rather than importing it.`)
+      throw fileRefusal(new Error(`More than ${STOCK_ACTION_MAX_POISONED_GROUPS} sale groups in this sheet have unresolvable lines; fix the file rather than importing it.`))
     }
 
     const groupIndexByRowNumber = new Map<number, number>()
@@ -7378,8 +7382,8 @@ async function applyStockActionsContinuation(
     return { applied: 0, failed: 0 }
     } catch (error) {
       if (!(error instanceof StockQueryBudgetDeferred)) throw error
-      if (reconcile) throw Object.assign(new Error('This stock file is too large to check against one stock snapshot on the current plan. Split it into smaller files, then try again.'), { code: 'stock_import_reconcile_over_tier_budget' })
-      if (windowSize === 1) throw new Error('One stock import row exceeds the deployment query budget during classification; simplify its branch details.')
+      if (reconcile) throw fileRefusal(Object.assign(new Error('This stock file is too large to check against one stock snapshot on the current plan. Split it into smaller files, then try again.'), { code: 'stock_import_reconcile_over_tier_budget' }))
+      if (windowSize === 1) throw fileRefusal(new Error('One stock import row exceeds the deployment query budget during classification; simplify its branch details.'))
       stock.classifyWindow = Math.max(1, Math.floor(windowSize / 2))
       budget.reserve = 2
       await saveChunkState(db, jobId, cursor, state)
@@ -7977,7 +7981,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
     if (['customers', 'suppliers', 'delivery_contacts'].includes(job.type)) {
       const unresolvedTarget =results.find((result) => result.action === 'error' && result.contactMatchTargetInvalid)
       if (unresolvedTarget) {
-        throw new Error(`Contact import row ${unresolvedTarget.rowNumber} has an ambiguous or changed merge target. Review the row again before applying.`)
+        throw fileRefusal(new Error(`Contact import row ${unresolvedTarget.rowNumber} has an ambiguous or changed merge target. Review the row again before applying.`))
       }
     }
     if (['customers', 'suppliers', 'delivery_contacts'].includes(job.type)) {
@@ -9013,6 +9017,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
     await showWrittenRows(env, db, runningType)
     const replacementError = stockError || (error instanceof ProductReplacementIncompleteError ? error : null)
     if (replacementError && replacementFinalizing) {
+      fileRefusal(replacementError)
       const counts = await db.staging.prepare(`SELECT
         SUM(CASE WHEN action IN ('create','update') THEN 1 ELSE 0 END) AS applied,
         SUM(CASE WHEN action='error' THEN 1 ELSE 0 END) AS failed

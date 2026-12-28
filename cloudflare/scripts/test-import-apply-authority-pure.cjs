@@ -290,6 +290,7 @@ async function main() {
       runImportApply: async () => { throw new Error('D1 unavailable') },
       markJobFailed: async () => {},
       isImportApplyAuthorizationError: () => false,
+      isImportFileRefusal: () => false,
     },
     './lib/bulkDeleteEngine': fallback,
     './lib/backup': fallback,

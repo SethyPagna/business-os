@@ -18,7 +18,7 @@
 
 import type { Env } from './index'
 import { getImportFencedDb, isImportMaintenanceFenceError } from './lib/importMaintenanceFence'
-import { runImportAnalyze, runImportApply, markJobFailed, isImportApplyAuthorizationError } from './lib/importEngine'
+import { runImportAnalyze, runImportApply, markJobFailed, isImportApplyAuthorizationError, isImportFileRefusal } from './lib/importEngine'
 import { runBulkDeleteJob } from './lib/bulkDeleteEngine'
 import { continueCloudflareBackupAssetCopy, type BackupQueueMessage } from './lib/backup'
 import { runQueuedDriveRestoreStage, runQueuedDriveSync, type DriveSyncQueueMessage } from './lib/driveSyncQueue'
@@ -91,6 +91,14 @@ export async function handleImportQueue(batch: MessageBatch<ImportJobMessage>, e
         // retrying the same approving actor would only repeat the denial
         // until DLQ. A user-triggered Retry stamps a currently authorized
         // actor and is the explicit recovery path.
+        message.ack()
+        continue
+      }
+      if (isImportFileRefusal(error)) {
+        // The reason stands on the job. The same file would get it at every try, and then the dead-letter consumer would write
+        // over it that the file is not the problem. (Without finished_at the sweeps go by updated_at.)
+        const db = await getImportFencedDb(env)
+        await db.prepare('UPDATE import_jobs SET finished_at = CURRENT_TIMESTAMP WHERE id = @id AND finished_at IS NULL').run({ id: message.body.jobId }).catch(() => {})
         message.ack()
         continue
       }
