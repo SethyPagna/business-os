@@ -195,6 +195,40 @@ async function runTest(name, fn) {
     assert.equal(driverOf(f, 2).id, 2)
   })
 
+  await runTest('undo and redo of a driver change ask the sale edit window too, for one sale and for a group; an admin is exempt', async () => {
+    const bulk = { ...amendOnly, permissions: JSON.stringify({ sales: true, 'sales:amend': true, 'sales:bulk': true }) }
+    for (const ids of [[2], [2, 3]]) {
+      const f = fixture()
+      // A sale's own clock: moving it is not an edit, so the write counter and the saved group keep matching.
+      const age = (minutes) => {
+        f.sql.prepare(`UPDATE sales SET created_at=datetime('now','-${minutes} minutes') WHERE id=2`).run()
+        f.sql.prepare('UPDATE sale_bulk_members SET revision=COALESCE((SELECT revision FROM sale_write_revisions WHERE sale_id=2),0) WHERE sale_id=2').run()
+      }
+      const drivers = () => ids.map((id) => driverOf(f, id).id)
+      setWindow(f, 60)
+      user = ids.length > 1 ? bulk : amendOnly
+      const made = await f.call(sales, '/bulk-update', { ...single(`replay-window-${ids.length}`, 2, 1, 2), items: ids.map((id) => ({ id, expected_updated_at: 'v1' })) })
+      assert.equal(made.status, 200, JSON.stringify(made))
+      const replay = (direction, generation) => f.call(history, `/${made.body.actionHistoryId}/${direction}`, { require_applied: true, expected_generation: generation })
+      for (const [direction, generation, before, after] of [['undo', 0, 2, 1], ['redo', 1, 1, 2]]) {
+        age(120)
+        const refused = await replay(direction, generation)
+        assert.deepEqual([refused.status, refused.body.code], [409, 'undo_sale_window_closed'], `${direction} of ${ids}: ${JSON.stringify(refused)}`)
+        assert.deepEqual(drivers(), ids.map(() => before))
+        age(5)
+        const done = await replay(direction, generation)
+        assert.equal(done.status, 200, JSON.stringify(done))
+        assert.deepEqual(drivers(), ids.map(() => after))
+      }
+      age(120)
+      user = ADMIN
+      assert.equal((await replay('undo', 2)).status, 200, 'an admin is not bound by the window')
+      user = ids.length > 1 ? bulk : amendOnly
+      setWindow(f, 0)
+      assert.equal((await replay('redo', 3)).status, 200, 'no window set: nothing closes')
+    }
+  })
+
   await runTest('G1: a returned sale is never refused by the returns rule (23 Sep: editable in every status except cancelled)', async () => {
     const f = fixture()
     setWindow(f, 0)
