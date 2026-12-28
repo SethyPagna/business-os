@@ -1,6 +1,6 @@
 {
  "version": 16,
- "aggregate": "c830b25f236252025a55",
+ "aggregate": "214667524a2dccd2b04c",
  "history": [
   {
    "version": 1,
@@ -64,7 +64,7 @@
   },
   {
    "version": 16,
-   "aggregate": "c830b25f236252025a55"
+   "aggregate": "214667524a2dccd2b04c"
   }
  ],
  "files": {
@@ -548,8 +548,10 @@
     "function salesIdsScope": "39fea76a585d951f2d34",
     "const LIST_SCOPE_TEXT_SEARCH": "fc485b999c8de083e20d",
     "const LIST_SCOPE_SUBQUERY": "42374370bfb2f144eadd",
-    "function resolveReportScopeIds": "5eb16b0a580ff1293a49",
-    "function readSalesReportTotalsPinned": "64e173ae17e9d2b0c02b",
+    "const REPORT_SCOPE_STATE_SQL": "a1deebd197224701686b",
+    "function resolveReportScopeIds": "a3723639a0b987c4da75",
+    "function reportScopeMark": "63d6ddf0babeea93dd1c",
+    "function readSalesReportTotalsPinned": "17a78cd0ede39508287c",
     "function captureSalesReportScalarScope": "392b16c8c28660de922e",
     "function applySalesReportScalarScope": "253f743f33382a0d3e63",
     "const REPORT_COLUMN_TABLES": "c43a12767c8b7edef732",
@@ -709,8 +711,8 @@
     "function getProductSalesRanking": "79c11db645263e7ee17f",
     "function getBusinessSummaryPeriodRows": "69b2996d2562a784817d",
     "function getBusinessSummaryDayRows": "5b8c3e6ab5eb3342a197",
-    "ExportDeclaration #288": "4d271846e8df55814b4d",
-    "ExportDeclaration #289": "19aef09b15b02b2ac6ec"
+    "ExportDeclaration #291": "4d271846e8df55814b4d",
+    "ExportDeclaration #292": "19aef09b15b02b2ac6ec"
    }
   },
   "src/lib/salesDailyKernel.ts": {
