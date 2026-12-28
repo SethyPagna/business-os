@@ -12,10 +12,10 @@
 'use strict'
 const fs = require('node:fs')
 const path = require('node:path')
-const ts = require('typescript')
 const bcrypt = require('bcryptjs')
 const { openDb } = require('./d1compat.cjs')
 const { loadAll } = require('./load_migrations.cjs')
+const { transpileOnce } = require('./transpile_once.cjs')
 
 function fakeKv() {
   const store = new Map()
@@ -97,10 +97,7 @@ function createAuthHarness(options = {}) {
     const sourcePath = path.join(__dirname, '..', '..', 'src', rel)
     // options.mutate(text, rel) lets a test break one line of any module the harness loads (a mutant), as the tests' own loadTs helpers do.
     const sourceText = fs.readFileSync(sourcePath, 'utf8')
-    const output = ts.transpileModule(options.mutate ? options.mutate(sourceText, rel) : sourceText, {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
-      fileName: sourcePath,
-    }).outputText
+    const output = transpileOnce(options.mutate ? options.mutate(sourceText, rel) : sourceText, sourcePath)
     const mod = { exports: {} }
     cache.set(rel, mod)
     const localRequire = (request) => {

@@ -8,8 +8,8 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
-const ts = require('typescript')
 const { createAuthHarness } = require('./harness/load_auth_route.cjs')
+const { transpileOnce } = require('./harness/transpile_once.cjs')
 
 const SRC = path.join(__dirname, '..', 'src')
 
@@ -17,10 +17,7 @@ function loadTs(rel, overrides, mutate = (text) => text, cache = new Map()) {
   if (cache.has(rel)) return cache.get(rel).exports
   const sourcePath = path.join(SRC, rel)
   const text = mutate(fs.readFileSync(sourcePath, 'utf8').replace(/\r\n/g, '\n'), rel)
-  const output = ts.transpileModule(text, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
-    fileName: sourcePath,
-  }).outputText
+  const output = transpileOnce(text, sourcePath)
   const mod = { exports: {} }
   cache.set(rel, mod)
   const localRequire = (request) => {
