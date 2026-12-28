@@ -818,11 +818,10 @@ app.post('/password-reset/complete', async (c) => {
   if (!user) return c.json({ success: false, error: 'Account no longer available' }, 400)
 
   const passwordHash = await hashPassword(newPassword, c.env)
-  await db.prepare('UPDATE users SET password = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run([passwordHash, user.id])
-  await setPasswordMustChange(db, user.id, false)
   // Reset means "I may have lost control of this account" -- every
   // existing session (including any an attacker holds) should stop working.
-  await revokeUserSessions(c.env, user.id)
+  await revokeUserSessions(c.env, user.id, { change: [{ sql: 'UPDATE users SET password = @password, updated_at = CURRENT_TIMESTAMP WHERE id = @id', params: { password: passwordHash, id: user.id } }] })
+  await setPasswordMustChange(db, user.id, false)
   await audit(c.env, user.id, user.name, 'password_reset', 'user', user.id, { via: 'email_link' })
 
   return c.json({ success: true, username: user.username, name: user.name })
@@ -1234,15 +1233,14 @@ app.post('/otp/recover', requireAuth, async (c) => {
   const target = await getOtpTargetUser(c.env, targetId)
   if (!target) return c.json({ error: 'User not found' }, 404)
 
-  const db = getDb(c.env)
-  await db.prepare(`
-    UPDATE users
-    SET otp_enabled = 0, otp_secret = NULL, otp_pending_secret = NULL, otp_pending_created_at = NULL, updated_at = CURRENT_TIMESTAMP
-    WHERE id = ?
-  `).run([target.id])
   // Revoke ALL, no keep: the target is always another user (self is refused
   // above), and a lost second factor makes every open session suspect.
-  await revokeUserSessions(c.env, target.id)
+  await revokeUserSessions(c.env, target.id, { change: [{
+    sql: `UPDATE users
+    SET otp_enabled = 0, otp_secret = NULL, otp_pending_secret = NULL, otp_pending_created_at = NULL, updated_at = CURRENT_TIMESTAMP
+    WHERE id = @id`,
+    params: { id: target.id },
+  }] })
   await audit(c.env, actor.id, actor.username, 'otp_recovery_reset', 'user', target.id, {
     target_user: target.username,
     target_was_otp_enabled: !!target.otp_enabled,

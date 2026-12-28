@@ -71,7 +71,9 @@ export type AdminControlPlan =
   | { refusal: ReturnType<typeof lastAdminRequiredBody> | ReturnType<typeof roleMissingBody> }
   // newAdmin: somebody who is no active administrator now would be one after the write (a raise, a role that gains `all`, an
   // administrator let back in). routes/users.ts asks for the actor's own password before such a write.
-  | { guards: Array<{ sql: string; params: Record<string, unknown> }>; newAdmin: boolean }
+  // noLongerAdmin: the active administrators who would be none after it. Their sign-ins end with the write, for an administrator's
+  // device was never asked for approval.
+  | { guards: Array<{ sql: string; params: Record<string, unknown> }>; newAdmin: boolean; noLongerAdmin: number[] }
 
 const WITNESS_SQL = `SELECT CASE WHEN EXISTS (
   SELECT 1 FROM users w LEFT JOIN roles wr ON wr.id = w.role_id
@@ -127,8 +129,10 @@ export async function planAdminControlWrite(db: D1Compat, change: AdminControlCh
   // Prefer an administrator this write does not touch.
   const witness = admins.find((row) => !affected(row)) ?? admins[0]
   const adminsNow = new Set(rows.filter((row) => isAdminControlUser(row)).map((row) => Number(row.id)))
+  const adminsAfter = new Set(admins.map((row) => Number(row.id)))
   return {
     newAdmin: admins.some((row) => !adminsNow.has(Number(row.id))),
+    noLongerAdmin: [...adminsNow].filter((id) => !adminsAfter.has(id)),
     guards: [{
       sql: WITNESS_SQL,
       params: {

@@ -3,7 +3,7 @@ import { enqueueImageNormalization } from '../lib/imageAudit'
 import { currentPasswordHashPrefix, describePasswordHash, hashPassword, isCurrentPasswordHash, passwordPepperStatus, PASSWORD_HASH_ALGORITHM, PASSWORD_HASH_ITERATIONS } from '../lib/passwordHash'
 import { getDb } from '../lib/db'
 import { buildUserRenameStatements } from '../lib/userIdentity'
-import { requireAuth, revokeUserSessions, type SessionUser } from '../lib/auth'
+import { closeLiveConnections, requireAuth, revokeUserSessions, type SessionUser } from '../lib/auth'
 import { audit, changedFields, auditChangeColumns, requestDeviceColumnSql, requestDeviceParams } from '../lib/audit'
 import { isAdminControlUser, normalizePermissionMap } from '../lib/permissions'
 import { DEFAULT_ROLE_PERMISSIONS } from '../lib/roleDefaults'
@@ -128,6 +128,9 @@ function conflictResult(error: unknown) {
   if (error instanceof WriteConflictError) return writeConflictResponse(error)
   return null
 }
+
+// In the error of the first statement of an account's save when somebody else saved it after it was read here.
+const ACCOUNT_CHANGED = 'account_changed'
 
 type IdentityRow = { id: number }
 
@@ -698,19 +701,19 @@ app.put('/users/:id', async (c) => {
       is_active: nextIsActive, deleted_at: markDeleted ? new Date().toISOString() : null, id,
       },
     }
-    await db.batch([
+    const statements = [
+      {
+        sql: `SELECT CASE WHEN EXISTS (SELECT 1 FROM users WHERE id = @id AND updated_at IS @seen) THEN 1 ELSE json_extract('{}', '${ACCOUNT_CHANGED}') END`,
+        params: { id, seen: existing.updated_at ?? null },
+      },
       updateUserStatement,
       ...adminGuard.guards,
       ...(usernameChanged && renameScope === 'carry' ? buildUserRenameStatements(Number(id), username) : []),
-    ])
-    // Deactivation must kill the currently-issued sessions as well. Otherwise
-    // an old cookie becomes valid again if the account is re-enabled before
-    // that session expires, which defeats the meaning of an admin disable.
-    if (nextIsActive === 0) {
-      // Revoke ALL (no keep): a disabled account keeps no session, even if
-      // an admin somehow deactivates themself.
-      await revokeUserSessions(c.env, Number(id))
-    }
+    ]
+    // Switched off: an old cookie would work again once the account is back on. No longer an administrator: that device was
+    // never approved. All sign-ins end, also the actor's own.
+    if (nextIsActive === 0 || adminGuard.noLongerAdmin.includes(Number(id))) await revokeUserSessions(c.env, Number(id), { change: statements })
+    else await db.batch(statements)
     // An account edit changes who can do what; recording only "user #4 was
     // updated" makes the Audit Log unable to answer the one question it is
     // there for. Record the account fields that actually moved -- never the
@@ -744,6 +747,10 @@ app.put('/users/:id', async (c) => {
     c.executionCtx.waitUntil(broadcast(c.env, 'users', { action: 'update', id }))
     return c.json({ success: true, ...sanitizeUserRow(await getUserWithRole(c, id)) })
   } catch (error) {
+    if (String((error as Error)?.message || error).includes(ACCOUNT_CHANGED)) {
+      const conflict = writeConflictResponse(new WriteConflictError('user', sanitizeUserRow(await getUserWithRole(c, id)), getExpectedUpdatedAt(body), 'updated'))
+      return c.json(conflict.body, conflict.status)
+    }
     if (isAdminControlChanged(error)) return c.json(adminControlChangedBody(), 409)
     if (isAdminControlGuardAbort(error)) return c.json(lastAdminRequiredBody(), 409)
     const message = String((error as Error)?.message || '')
@@ -911,18 +918,20 @@ async function handlePasswordChange(c: Ctx, options: { requireCurrent: boolean; 
   }
 
   const hash = await hashPassword(newPassword, c.env)
-  await db.prepare('UPDATE users SET password = @password, updated_at = CURRENT_TIMESTAMP WHERE id = @id').run({ password: hash, id: targetId })
-  // A new password that is not publicly known ends a forced change.
-  await setPasswordMustChange(db, targetId, false)
-  // An administrator's reset answers any pending "ask an administrator"
-  // recovery request for this account (S-auth4c, migration 0203).
-  if (adminReset) await resolvePasswordResetRequests(db, targetId, Number(actor?.id || 0) || null, 'resolved')
   // Changing YOUR OWN password keeps the session that made the change and
   // signs out every other device. Resetting SOMEONE ELSE's password signs out
   // all of theirs -- the actor's own sessions are a different user_id and are
   // never touched either way.
   const changingOwnPassword = Number(actor?.id || 0) === Number(targetId || 0)
-  await revokeUserSessions(c.env, targetId, { keepCurrentSessionOf: changingOwnPassword ? c : null })
+  await revokeUserSessions(c.env, targetId, {
+    keepCurrentSessionOf: changingOwnPassword ? c : null,
+    change: [{ sql: 'UPDATE users SET password = @password, updated_at = CURRENT_TIMESTAMP WHERE id = @id', params: { password: hash, id: targetId } }],
+  })
+  // A new password that is not publicly known ends a forced change.
+  await setPasswordMustChange(db, targetId, false)
+  // An administrator's reset answers any pending "ask an administrator"
+  // recovery request for this account (S-auth4c, migration 0203).
+  if (adminReset) await resolvePasswordResetRequests(db, targetId, Number(actor?.id || 0) || null, 'resolved')
   await audit(c.env, actor?.id ?? null, actor?.name ?? null, 'reset_password', 'user', targetId, {
     mode: adminReset ? 'admin' : 'self_service',
   })
@@ -1136,6 +1145,7 @@ app.put('/roles/:id', async (c) => {
       const refused = await refuseWithoutOwnPassword(c, body)
       if (refused) return refused
     }
+    const { noLongerAdmin } = adminGuard
     const updatedAt = new Date().toISOString()
     const details = JSON.stringify({ name })
     // A role IS its permission set, so the row has to carry the permissions
@@ -1177,7 +1187,13 @@ app.put('/roles/:id', async (c) => {
               ${requestDeviceColumnSql('@user_id', 'device_tz', '(SELECT device_tz FROM user_sessions WHERE user_id = @user_id AND revoked_at IS NULL ORDER BY last_seen_at DESC, id DESC LIMIT 1)')}
             WHERE changes() = 1`,
       params: { user_id: actor?.id ?? null, user_name: actorSnapshot(actor), id, details, ...roleChangeColumns, ...requestDeviceParams() },
-    }, ...adminGuard.guards])
+    }, ...(noLongerAdmin.length ? [{
+      // Whoever stops being an administrator signs in again: that device was never approved.
+      sql: `UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP
+            WHERE revoked_at IS NULL AND user_id IN (SELECT value FROM json_each(@ids))
+              AND EXISTS (SELECT 1 FROM roles WHERE id = @id AND updated_at = @updated_at)`,
+      params: { ids: JSON.stringify(noLongerAdmin), id, updated_at: updatedAt },
+    }] : []), ...adminGuard.guards])
     const firstResult = results[0] as { changes?: number; meta?: { changes?: number } } | undefined
     const updatedRows = Number(firstResult?.meta?.changes ?? firstResult?.changes ?? 0)
     if (!(updatedRows > 0)) {
@@ -1188,6 +1204,7 @@ app.put('/roles/:id', async (c) => {
       const result = writeConflictResponse(conflict)
       return c.json(result.body, result.status)
     }
+    for (const holder of noLongerAdmin) await closeLiveConnections(c.env, holder)
     c.executionCtx.waitUntil(broadcast(c.env, 'roles', { action: 'update', id }))
     return c.json({ success: true, ...(await db.prepare(
       'SELECT id, name, code, is_system, permissions, created_at, updated_at FROM roles WHERE id = @id',

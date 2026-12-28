@@ -47,7 +47,7 @@ const sessionUser = (id) => {
 }
 const authLib = {
   requireAuth: async (c, next) => { const user = sessionUser(actorId); if (!user) return c.json({ error: 'Not authenticated' }, 401); c.set('user', user); return next() },
-  currentSessionLimitFamily: async () => family, getSessionUser: async () => sessionUser(actorId), revokeUserSessions: async () => {}, revokeSession: async () => {},
+  currentSessionLimitFamily: async () => family, getSessionUser: async () => sessionUser(actorId), revokeUserSessions: (_env, _id, options) => db.batch(options?.change || []), closeLiveConnections: async () => {}, revokeSession: async () => {},
   createSession: async () => ({ token: 't', expiresAt: '2099-01-01T00:00:00.000Z' }), setSessionCookie() {}, clearSessionCookie() {}, getSessionToken: () => 't',
 }
 const auditLib = { audit: async (_env, ...args) => { audits.push(args) }, changedFields: () => null, auditChangeColumns: () => ({ old_value: null, new_value: null }),

@@ -97,7 +97,7 @@ check('reference-data cascades never alter product or batch cost', () => {
 check('user account row and linked snapshots share one fail-loud D1 batch', () => {
   const users = read('src/routes/users.ts')
   const identity = read('src/lib/userIdentity.ts')
-  assert.match(users, /await db\.batch\(\[\s*updateUserStatement,[\s\S]*buildUserRenameStatements/)
+  assert.match(users, /const statements = \[[\s\S]*?updateUserStatement,[\s\S]*?buildUserRenameStatements[\s\S]*?change: statements \}\)\s*else await db\.batch\(statements\)/)
   assert.match(users, /await db\.batch\(\[\s*updateProfileStatement,[\s\S]*buildUserRenameStatements/)
   assert.doesNotMatch(identity, /catch\s*\{/)
 })

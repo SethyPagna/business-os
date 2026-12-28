@@ -1,7 +1,7 @@
 import type { Context } from 'hono'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { getDb } from './db'
+import { getDb, type BindParams } from './db'
 import type { Env } from '../index'
 import { getPlanLimits } from './planTier'
 
@@ -326,6 +326,8 @@ export async function reissueSession<E extends { Bindings: Env } = { Bindings: E
   return written ? session : null
 }
 
+type SaveStatement = { sql: string; params?: BindParams }
+
 // The live connection of a page (GET /ws) was checked once, when it opened. Whoever ends a sign-in calls this, or the page
 // would go on hearing what changes in the shop.
 // `whose`: an account's id, a sign-in (sessionTag), or null for everybody.
@@ -358,19 +360,24 @@ export async function liveTags<E extends { Bindings: Env } = { Bindings: Env }>(
 // minted before the route copied the device id (NULL there) is reached only
 // while its sign-in row survives ephemeral retention; once that row is purged,
 // ops/queries/session-device-unlinked.sql lists it as a_family_orphan.
-export async function revokeSessionsForDevice(env: Env, userId: number, deviceId: string | null | undefined): Promise<number> {
-  if (!deviceId || !deviceId.trim()) return 0
+// `change`: see revokeUserSessions.
+export async function revokeSessionsForDevice(env: Env, userId: number, deviceId: string | null | undefined, change: SaveStatement[] = []): Promise<number> {
   const db = getDb(env)
-  const result = await db.prepare(`
+  if (!deviceId || !deviceId.trim()) {
+    if (change.length) await db.batch(change)
+    return 0
+  }
+  const results = await db.batch([...change, { sql: `
     UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP
     WHERE user_id = @user_id AND revoked_at IS NULL
       AND (
         device_id = @device_id
         OR limit_family_id IN (SELECT id FROM user_sessions WHERE user_id = @user_id AND device_id = @device_id)
       )
-  `).run({ user_id: userId, device_id: deviceId })
-  if (result?.changes) await closeLiveConnections(env, userId)
-  return result?.changes || 0
+  `, params: { user_id: userId, device_id: deviceId } }])
+  const ended = Number(results.at(-1)?.meta?.changes || 0)
+  if (ended) await closeLiveConnections(env, userId)
+  return ended
 }
 
 // Cookies MUST NOT have an Expires more than 400 days out (RFC 6265bis;
@@ -721,19 +728,23 @@ export async function revokeSession<E extends { Bindings: Env } = { Bindings: En
 // cookie's session belongs to `userId`, so passing it on an admin action
 // against somebody else can never spare that person's sessions. With no
 // cookie at all it falls back to revoking everything.
+//
+// `change`: what the sign-ins end for (a new password, an account switched off), saved in the same batch. As two saves, a
+// lost second one left a stolen phone signed in behind the new password.
 export async function revokeUserSessions<E extends { Bindings: Env } = { Bindings: Env }>(
   env: Env,
   userId: number | string,
-  options: { keepCurrentSessionOf?: Context<E> | null } = {},
+  options: { keepCurrentSessionOf?: Context<E> | null; change?: SaveStatement[] } = {},
 ): Promise<void> {
   const db = getDb(env)
   const token = options.keepCurrentSessionOf ? getCookie(options.keepCurrentSessionOf, SESSION_COOKIE_NAME) : undefined
   const keepTokenHash = token ? await hashToken(token) : null
-  await db.prepare(
-    `UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP
+  await db.batch([...(options.change || []), {
+    sql: `UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP
      WHERE user_id = @user_id AND revoked_at IS NULL
        AND (@keep_token_hash IS NULL OR token_hash != @keep_token_hash)`,
-  ).run({ user_id: userId, keep_token_hash: keepTokenHash })
+    params: { user_id: userId, keep_token_hash: keepTokenHash },
+  }])
   await closeLiveConnections(env, userId)
 }
 

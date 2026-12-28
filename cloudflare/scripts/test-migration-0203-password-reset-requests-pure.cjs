@@ -91,6 +91,7 @@ const adapt = (raw) => ({
       },
     }
   },
+  batch: async (items) => raw.batch(items),
 })
 const libDb = { getDb: (env) => adapt(env.DB) }
 const cookie = require('hono/cookie')

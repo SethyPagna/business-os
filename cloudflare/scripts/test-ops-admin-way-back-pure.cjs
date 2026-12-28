@@ -353,11 +353,11 @@ async function main() {
   await check('turn-off writes what POST /otp/recover and revokeUserSessions write', () => {
     const route = read('cloudflare', 'src', 'routes', 'auth.ts')
     const recover = route.slice(route.indexOf("app.post('/otp/recover'"))
-    const update = squeeze(/UPDATE users\s+SET otp_enabled = 0[\s\S]*?WHERE id = \?/.exec(recover)[0])
+    const update = squeeze(/UPDATE users\s+SET otp_enabled = 0[\s\S]*?WHERE id = @id/.exec(recover)[0])
     const sessions = squeeze(/UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP\s+WHERE user_id = @user_id AND revoked_at IS NULL/.exec(read('cloudflare', 'src', 'lib', 'auth.ts'))[0])
-    assert.ok(/await revokeUserSessions\(c\.env, target\.id\)/.test(recover.slice(0, recover.indexOf('return c.json({ success: true, otpEnabled: false })'))))
+    assert.ok(/await revokeUserSessions\(c\.env, target\.id, \{ change: \[/.test(recover.slice(0, recover.indexOf('return c.json({ success: true, otpEnabled: false })'))))
     const { statements } = mod.buildBatch({ account: { id: 7, role_id: 1, permissions: '{}', role_code: 'admin', role_permissions: null }, fingerprint: 'a'.repeat(64), turnOffTwoStep: true, context: CONTEXT, now: 0 })
-    assert.deepEqual(statements.slice(-2), [update.replace('?', '7'), sessions.replace('@user_id', '7')])
+    assert.deepEqual(statements.slice(-2), [update.replace('@id', '7'), sessions.replace('@user_id', '7')])
   })
 
   // ------------------------------------------------------ parity with the Worker

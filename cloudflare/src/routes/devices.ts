@@ -491,15 +491,17 @@ app.post('/:id/reject', async (c) => {
   const device = await db.prepare('SELECT * FROM trusted_devices WHERE id = @id LIMIT 1').get<TrustedDeviceRow>({ id })
   if (!device) return c.json({ error: 'Device request not found' }, 404)
 
-  await db.prepare(`
+  const statusStatement = {
+    sql: `
     UPDATE trusted_devices
     SET status = 'rejected', decided_at = CURRENT_TIMESTAMP, decided_by_user_id = @admin_id, decided_by_name = @admin_name
     WHERE id = @id
-  `).run({ id, admin_id: admin.id, admin_name: admin.name })
+  `,
+    params: { id, admin_id: admin.id, admin_name: admin.name },
+  }
 
-  // Reject also revokes any live session for this device, so a decision is
-  // effective immediately rather than only at the next login.
-  const revokedSessions = await revokeSessionsForDevice(c.env, device.user_id, device.device_id)
+  // The device's sign-ins end with the decision, in one save, not only at the next login.
+  const revokedSessions = await revokeSessionsForDevice(c.env, device.user_id, device.device_id, [statusStatement])
 
   await audit(c.env, admin.id, admin.username, 'device_rejected', 'user', device.user_id, {
     deviceId: device.device_id, deviceName: device.device_name, userAgent: device.user_agent,
@@ -526,18 +528,21 @@ app.post('/:id/revoke', async (c) => {
   if (!device) return c.json({ error: 'Device request not found' }, 404)
   if (device.status !== 'approved') return c.json({ error: 'Only approved devices can be revoked.' }, 400)
 
-  await db.prepare(`
+  const statusStatement = {
+    sql: `
     UPDATE trusted_devices
     SET status = 'rejected', revoked_at = CURRENT_TIMESTAMP, decided_at = CURRENT_TIMESTAMP, decided_by_user_id = @admin_id, decided_by_name = @admin_name
     WHERE id = @id
-  `).run({ id, admin_id: admin.id, admin_name: admin.name })
+  `,
+    params: { id, admin_id: admin.id, admin_name: admin.name },
+  }
 
   // This is the actual point of "revoke a stolen/lost device": previously
   // this only stopped a *future* login from that device id -- a session
   // it already held (the whole reason you're revoking it) stayed valid
   // until it expired on its own, sometimes days later. Now the live
   // session dies in the same request as the revoke.
-  const revokedSessions = await revokeSessionsForDevice(c.env, device.user_id, device.device_id)
+  const revokedSessions = await revokeSessionsForDevice(c.env, device.user_id, device.device_id, [statusStatement])
 
   await audit(c.env, admin.id, admin.username, 'device_revoked', 'user', device.user_id, {
     deviceId: device.device_id, deviceName: device.device_name, userAgent: device.user_agent,

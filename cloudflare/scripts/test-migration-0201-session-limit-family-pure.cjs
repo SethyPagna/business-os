@@ -139,7 +139,7 @@ const usersRoute = load('routes/users.ts', {
   '../lib/imageAudit': { enqueueImageNormalization: noop },
   '../lib/db': { getDb: (env) => env.DB },
   '../lib/userIdentity': { buildUserRenameStatements: () => [] },
-  '../lib/auth': { ...authLib, revokeUserSessions: noop },
+  '../lib/auth': { ...authLib, revokeUserSessions: (env, _id, options) => env.DB.batch(options?.change || []) },
   '../lib/audit': { changedFields: () => null, auditChangeColumns: () => ({}), audit: noop },
   ...withAdminControlGuard({ isAdminControlUser: (u) => Number(u?.id) === 1 }),
   '../lib/conflictControl': { assertUpdatedAtMatch: () => {}, getExpectedUpdatedAt: () => null, writeConflictResponse: () => ({}), WriteConflictError: class {} },
