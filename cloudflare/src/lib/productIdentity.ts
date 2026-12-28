@@ -325,8 +325,8 @@ export async function findSameIdentityProduct(
       AND (@excludeId IS NULL OR p.id != @excludeId)
     ORDER BY p.id ASC
   `).all<{ id: number; name: string; barcode: string; cost_price_usd: number; cost_price_khr: number; live_stock_quantity: number }>({
-    // The barcode is asked only to reach a stored spelling of accented letters that nameSpellings does not list.
-    nameKeys: JSON.stringify(nameSpellings(name)), barcode: /[^ -~]/.test(wanted) ? String(barcode ?? '').trim() : '', excludeId,
+    // The barcode reaches a stored spelling nameSpellings does not list: mixed accented capitals, a hard space.
+    nameKeys: JSON.stringify(nameSpellings(name)), barcode: String(barcode ?? '').trim(), excludeId,
   })
   const named = rows.filter((row) => comparableName(row.name) === wanted)
   if (!self || !named.length) return pickSameIdentityRow(named, barcode)
