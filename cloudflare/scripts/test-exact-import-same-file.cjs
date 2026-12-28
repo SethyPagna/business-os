@@ -121,7 +121,9 @@ again['after the shop was reset the file is new again, a reset of contacts chang
     w.exec(`INSERT INTO audit_logs(action, entity, details, created_at) VALUES('reset_data', 'system', '{"section":"loyalty"}', datetime('now', '+2 seconds'))`)
     assert.deepEqual((await planOf(s, await s.imports.prepare(file))).known.imports.map((entry) => entry.id), [first])
     reset('sales')
+    // Of a day before the count, so the count did not hold those units.
     await s.sell({ items: [{ product: 105, quantity: 4 }], payment: [{ method: 'Cash', amount_usd: 87.96 }] })
+    w.exec("UPDATE inventory_movements SET created_at='2026-12-19 03:00:00' WHERE id=(SELECT MAX(id) FROM inventory_movements)")
     const plan = await planOf(s, await s.imports.prepare(file))
     assert.deepEqual([plan.sameFile, plan.known.count, plan.lines.map((line) => [line.from, line.to])], [undefined, 0, [[11, 15]]])
     w.exec('ROLLBACK TO one'); w.exec('RELEASE one')
