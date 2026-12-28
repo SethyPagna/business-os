@@ -58,6 +58,7 @@ const boundaries: Array<[string, string]> = [
   ['api/productSearchIndex.ts', 'product-search-index'],
   ['utils/searchCore.ts', 'product-search-index'],
   ['utils/rowSearch.ts', 'product-search-index'],
+  ['utils/filterPicks.ts', 'admin-shared-utils'],
   // The phone Draft chip body stays off app-shared so the public catalog budget holds (DRAFT-CHIP).
   ['components/shared/DraftChipFloat.tsx', 'draft-chip-float'],
   // The Resolve grid and modal open only from the two Duplicates tabs (lazy
@@ -111,7 +112,7 @@ for (const [relative, expected] of boundaries) {
   assert.equal(chunkFor(id), expected, relative)
   assert.equal(chunkFor(id.replace(/\//g, '\\')), expected, `Windows: ${relative}`)
 }
-for (const icon of ['loader-2', 'arrow-left', 'shield-check', 'download', 'copy', 'minus', 'grip-vertical', 'heart', 'user', 'sliders-horizontal', 'rotate-cw', 'tags', 'layers', 'list', 'arrow-down-wide-narrow']) {
+for (const icon of ['loader-2', 'arrow-left', 'shield-check', 'download', 'copy', 'minus', 'grip-vertical', 'heart', 'user', 'lock', 'square', 'check-square', 'arrow-right-left', 'play', 'repeat', 'sliders-horizontal', 'rotate-cw', 'tags', 'layers', 'list', 'arrow-down-wide-narrow']) {
   assert.equal(chunkFor(`/fixture/node_modules/lucide-react/dist/esm/icons/${icon}.js`), 'shared-ui', icon)
 }
 // The pop-up stack hook is drawn by App.tsx alone: natural placement (App.tsx's chunk), never the storefront-preloaded app-shell catch-all.
@@ -354,6 +355,19 @@ if (process.argv.includes('--bundle')) {
     assert.equal([...closureOf([entry])].some(file => checksApi.includes(file)), false, `${name} must not statically load inventory-checks-api`)
   }
   console.log('PASS inventory-checks-api is loaded by no storefront, till, dashboard, Sales or Returns closure')
+  // The file picker is a window: a page loads it when somebody opens it, so a picker that cannot be loaded never keeps a page closed
+  // (e2e/product-image-upload.spec.ts). Only the two import windows draw it themselves.
+  const picker = files.filter(file => /^file-picker-modal-[\w-]{8}\.js$/.test(file))
+  assert.equal(picker.length, 1, 'exactly one file-picker-modal chunk')
+  assert.deepEqual(files.filter(file => graph.get(file)?.includes(picker[0]) && !/^(ContactImportModal|BulkImportModal)-[\w-]{8}\.js$/.test(file)), [], 'only the import windows may load the file picker up front')
+  console.log('PASS the file picker window is loaded by no page up front')
+  // The profile window brings the shift screens with it (some 150 KB); one unpinned icon was enough to load it with these pages.
+  for (const name of ['Products', 'Inventory', 'Branches', 'Contacts']) {
+    const entry = files.find(file => new RegExp(`^${name}-[\\w-]{8}\\.js$`).test(file))
+    assert.ok(entry, `missing exact ${name} chunk`)
+    assert.equal([...closureOf([entry])].some(file => /^user-profile-modal-[\w-]{8}\.js$/.test(file)), false, `${name} must not load the profile window up front`)
+  }
+  console.log('PASS Products, Inventory, Branches and Contacts load no profile window up front')
   const css = fs.readdirSync(assets).filter(file => file.endsWith('.css'))
     .map(file => fs.readFileSync(path.join(assets, file), 'utf8')).join('\n')
   const khmerFaces = (css.match(/@font-face\s*\{[^}]*\}/g) || [])
