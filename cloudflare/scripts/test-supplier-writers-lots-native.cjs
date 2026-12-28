@@ -41,7 +41,6 @@ const state = { user: null }
 const overrides = {
   '../lib/db': { getDb: () => db },
   '../lib/auth': { requireAuth: async (c, next) => { c.set('user', state.user); await next() } },
-  '../lib/audit': { audit: async () => {} },
   '../durable-objects/broadcastHub': { broadcast: async () => {} },
   '../lib/cache': { bumpVersion: async () => {} },
   '../lib/productBatches': { receiveBatchStock: async () => { throw new Error('unexpected stock mutation') } },
@@ -59,6 +58,8 @@ function load(file) {
   cache.set(file, mod.exports)
   return mod.exports
 }
+// The history row of an edit rides in the edit's own batch: its builders are the real ones.
+overrides['../lib/audit'] = { ...load(path.resolve(__dirname, '../src/lib/audit.ts')), audit: async () => {} }
 const app = load(path.resolve(__dirname, '../src/routes/batches.ts')).default
 const asUser = (id, own) => ({ id, username: 'u' + id, name: 'u' + id, role_code: 'manager', permissions: JSON.stringify({ inventory: true, products: true, product_supplier_view: true, ...own }) })
 const NO_SUPPLIER = asUser(51, { 'products:supplier': false })

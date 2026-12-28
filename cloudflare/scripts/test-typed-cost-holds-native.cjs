@@ -201,6 +201,9 @@ new Function('require', 'module', 'exports', transpile(`
   function str(value: unknown): string { return value == null ? '' : String(value).trim() }
   // CUTOVER-LR: the addressed-branch label is a no-op for rows that were not redirected (these rows never are).
   const labelAddressedMovements = (group: any[]) => group
+  // The product's Records and the mark of a file without a stated choice are not part of this test: rows carry no changes.
+  const changedFields = () => null, buildAuditStatement = () => null
+  const ownStockStatements = () => []
   export function composeProducts(ctx: any) {
     let { actionable, receiptCosts, autoMergeRecords, jobId, nowIso, productImportMode, productReplaceColumns,
       appliedRowGuards, rowGuardStatement, receiptLots, receiptBaselines, nextBatchId, productSeedBranchIds, importCostActor } = ctx
@@ -226,7 +229,7 @@ const importCtx = (rows, extra = {}) => ({
 // normalizer's "the sheet stated this cost cell" flags (a blank cell is 0).
 function importRow(productId, overrides, rowNumber = 2, plannedMode = undefined) {
   const current = raw.prepare('SELECT * FROM products WHERE id = ?').get(productId)
-  return { rowNumber, action: 'update', existingId: productId, plannedMode,
+  return { rowNumber, action: 'update', existingId: productId, plannedMode, changes: {},
     data: { ...current, branch_id: 1, branch_id_explicit: 0, stock_quantity: 0, received_date: '2026-09-26',
       __costPriceUsdProvided: 1, __costPriceKhrProvided: 1, ...overrides } }
 }

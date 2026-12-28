@@ -124,6 +124,8 @@ async function oldAudit(db, userId, userName, action, entity, entityId, details 
     const detailsStr = details != null
       ? (typeof details === 'object' ? JSON.stringify(details) : String(details))
       : null
+    // Since 6.0.4165 a whole number is stored as its digits, never as "42.0" (test-history-found-by-record-pure.cjs).
+    if (Number.isSafeInteger(entityId)) entityId = String(entityId)
     const { device_name: deviceName, device_tz: deviceTz } = await oldLookupAuditDeviceInfo(db, userId)
     const actorName = await oldResolveAuditActorName(db, userId, userName)
     await db.prepare(`

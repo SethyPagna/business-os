@@ -18,7 +18,8 @@ export type SalesFigure = {
   profit_usd?: number
 }
 
-export type SalesFiguresAnswer = { branchId: number; days: number; from: string; to: string; items: SalesFigure[] }
+/** `branchId` for one chosen branch, `branchIds` (ascending) for several: the figures are then their sums. */
+export type SalesFiguresAnswer = { branchId?: number; branchIds?: number[]; days: number; from: string; to: string; items: SalesFigure[] }
 
 export type SalesFiguresAsk = { branchId: string; days: SalesDays; ids: number[]; key: string }
 

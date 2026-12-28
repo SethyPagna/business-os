@@ -49,6 +49,7 @@ const acquisitionCostAccess = loadTs('lib/acquisitionCostAccess.ts', { './permis
 const moneyPrecision = loadTs('lib/moneyPrecision.ts')
 const productMerge = loadTs('lib/productMerge.ts', { './moneyPrecision': moneyPrecision })
 const loadProductWrites = db => loadTs('lib/productWrites.ts', {
+  './conflictControl': loadTs('lib/conflictControl.ts'),
   './receivingBranch': loadTs('lib/receivingBranch.ts'),
   './branchRedirectWrite': require('./harness/branch_redirect_write.cjs'), // CUTOVER-LR
   './businessMaintenanceGuard': loadTs('lib/businessMaintenanceGuard.ts'),

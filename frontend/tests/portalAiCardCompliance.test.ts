@@ -115,8 +115,10 @@ runTest('prices hidden: no price anywhere in the card, in USD or KHR mode', () =
 })
 
 runTest('prices shown: the card prices follow the display currency', () => {
-  assert.match(renderCard({ showPrices: true, priceDisplay: 'USD' }, recommendation), /\$1234\.56/)
-  assert.match(renderCard({ showPrices: true, priceDisplay: 'KHR' }, recommendation), /5,061,696៛/)
+  assert.match(renderCard({ showPrices: true, priceDisplay: 'USD' }, recommendation), /\$1,234\.56/)
+  // Riel is the dollar price at today's rate in cash notes, never the saved riel figure (5061696).
+  assert.match(renderCard({ showPrices: true, priceDisplay: 'KHR' }, recommendation), /5,061,600៛/)
+  assert.match(renderCard({ showPrices: true, priceDisplay: 'KHR', exchangeRate: 4000 }, recommendation), /4,938,200៛/)
 })
 
 runTest('prices on but the payload carries none (flag flipped mid-visit, or an old bundle against the new Worker): no price, never $0.00 or 0៛', () => {
@@ -127,8 +129,8 @@ runTest('prices on but the payload carries none (flag flipped mid-visit, or an o
     assert.ok(!html.includes('$0') && !html.includes('0៛') && !html.includes('NaN'), `no invented price (priceDisplay=${priceDisplay})`)
     assert.ok(!html.includes(' | '), 'no empty price separator')
   }
-  const wrongCurrency = renderCard({ showPrices: true, priceDisplay: 'KHR' }, { reason: 'x', selling_price_usd: 12.5 })
-  assert.ok(!wrongCurrency.includes('0៛') && !wrongCurrency.includes('12.50'), 'KHR mode with only a USD figure shows nothing')
+  const usdOnly = renderCard({ showPrices: true, priceDisplay: 'KHR' }, { reason: 'x', selling_price_usd: 12.5 })
+  assert.ok(usdOnly.includes('51,200៛') && !usdOnly.includes('12.50'), 'KHR mode is computed from the dollar price')
   const garbage = renderCard({ showPrices: true, priceDisplay: 'USD' }, { reason: 'x', selling_price_usd: 'abc' })
   assert.ok(!garbage.includes('NaN') && !garbage.includes('$0'), 'a non-numeric price shows nothing')
 })

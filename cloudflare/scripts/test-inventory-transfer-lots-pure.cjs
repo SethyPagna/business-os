@@ -177,6 +177,7 @@ const inventoryRequire = (id) => {
   if (id === '../lib/datedStockCountApply') return { applyDatedStockCountPlan: asyncNoop }
   if (id === '../lib/datedStockCountResolve') return { parseRawDatedCountRows: noop, resolveDatedStockCountRows: asyncNoop }
   if (id === '../lib/datedStockCountDecisions') return { applyDatedStockCountDecisions: asyncNoop }
+  if (id === '../lib/importStockPlan') return { planDatedCountStock: asyncNoop, stockToZeroRefusal: noop }
   if (id === '../lib/movementBranchName') return { RESOLVED_BRANCH_NAME_COLUMN: '', movementBranchNameSql: noop, withResolvedBranchName: noop }
   if (id === '../lib/movementActorName') return { RESOLVED_ACTOR_NAME_COLUMN: '', movementActorNameSql: noop, withResolvedActorName: noop }
   if (id === '../lib/movementReference') return { movementReferenceSelectSql: noop }

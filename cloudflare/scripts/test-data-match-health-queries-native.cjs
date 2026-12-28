@@ -150,7 +150,7 @@ async function main() {
 
   await check('the constants the health queries copy still match the Worker source', () => {
     const { LEDGER_OUT_TYPES } = loadRealLib('stockLedgerQuery.ts')
-    const signed = `CASE WHEN movement_type IN (${LEDGER_OUT_TYPES.map((t) => `'${t}'`).join(', ')}) THEN -ABS(COALESCE(quantity, 0)) ELSE ABS(COALESCE(quantity, 0)) END`
+    const signed = `CASE WHEN movement_type IN (${LEDGER_OUT_TYPES.map((t) => `'${t}'`).join(', ')}) OR (movement_type IN ('adjustment', 'damage_reversal') AND COALESCE(quantity, 0) < 0) THEN -ABS(COALESCE(quantity, 0)) ELSE ABS(COALESCE(quantity, 0)) END`
     for (const name of ['health-movement-balance', 'health-movement-balance-rows']) assert.ok(guard.loadQuery(name).sql.includes(signed), `${name} lost the ledger's signed quantity`)
     assert.match(fs.readFileSync(path.join(LIB, 'importEngine.ts'), 'utf8'), /notes: 'Received via product import',/)
     assert.match(fs.readFileSync(path.join(LIB, 'productBatches.ts'), 'utf8'), /@receivedAt,1,'Stock reconciled from product import snapshot',/)

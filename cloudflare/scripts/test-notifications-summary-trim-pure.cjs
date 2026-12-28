@@ -585,6 +585,37 @@ async function main() {
     assert.equal(cached.json.items.length, 331)
   })
 
+  await check('GET /summary/items returns the whole expiry list too: 5,000 at most, not the preview, for the right to see products', async () => {
+    const day = (offset) => new Date(Date.now() + 7 * 3600000 + offset * 86400000).toISOString().slice(0, 10)
+    const PRODUCTS_ONLY = { id: 4, username: 'shelf', name: 'Shelf', role_code: 'staff', permissions: JSON.stringify({ products: true }) }
+    seedStockFixture(raw.db, () => { for (let index = 0; index < 60; index += 1) raw.db.prepare('INSERT INTO products (name, stock_quantity, out_of_stock_threshold, low_stock_threshold, is_active, expiry_date) VALUES (?, 500, 0, 10, 1, ?)').run(`Dated ${index}`, day(index - 55)) ; raw.db.prepare('INSERT INTO products (name, stock_quantity, out_of_stock_threshold, low_stock_threshold, is_active, expiry_date) VALUES (?, 500, 0, 10, 1, ?)').run('Dated by hand', '31/12/2026') })
+    const preview = section(await ownWriteFresh(), 'expiry')
+    assert.deepEqual([preview.count, preview.items.length, preview.truncated], [61, 50, true])
+    assert.equal(preview.summary, '55 expired - 5 expiring within 30 days - 1 date to check')
+    assert.deepEqual(preview.summaryParams, { expiredCount: 55, expiringCount: 5, unreadableCount: 1, days: 30 })
+    const all = await call('GET', '/summary/items?section=expiry', ADMIN)
+    assert.deepEqual([all.status, all.json.id, all.json.count, all.json.items.length], [200, 'expiry', 61, 61])
+    assert.deepEqual(all.json.items.slice(0, 50), preview.items, 'the preview is its beginning')
+    assert.deepEqual([...new Set(all.json.items.map((item) => item.kind))], ['product_expired', 'product_expiring', 'product_expiry_check'])
+    const check = all.json.items.find((item) => item.kind === 'product_expiry_check')
+    assert.deepEqual([check.label, check.meta, check.metaKey, check.metaParams, check.tone], ['Dated by hand', 'Check this date: 31/12/2026', 'notification_product_expiry_check', { text: '31/12/2026' }, 'warning'])
+    assert.equal((await call('GET', '/summary/items?section=expiry', PRODUCTS_ONLY)).status, 200)
+    for (const user of [CASHIER, STOCK_ONLY]) assert.equal((await call('GET', '/summary/items?section=expiry', user)).status, 403)
+    seedStockFixture(raw.db, () => raw.db.exec("UPDATE products SET expiry_date = NULL WHERE name LIKE 'Dated %'"))
+
+    // The product says in 5 days, its only received date says in 400: to be checked, and the date reads as everywhere else in the app.
+    seedStockFixture(raw.db, () => {
+      const { id } = raw.db.prepare("SELECT id FROM products WHERE name = 'Dated by hand'").get()
+      raw.db.prepare("UPDATE products SET expiry_date = NULL WHERE name LIKE 'Dated %'").run()
+      raw.db.prepare('UPDATE products SET expiry_date = ? WHERE id = ?').run(day(5), id)
+      const lot = raw.db.prepare("INSERT INTO product_batches (variant_product_id, batch_key, received_at, expiry_date, is_active) VALUES (?, 'far', '2026-10-01', ?, 1)").run(id, day(400)).lastInsertRowid
+      raw.db.prepare('INSERT INTO branch_batch_stock (batch_id, branch_id, quantity) VALUES (?, 1, 500)').run(lot)
+    })
+    const corrected = section(await ownWriteFresh(), 'expiry').items.find((item) => item.label === 'Dated by hand')
+    assert.deepEqual([corrected.kind, corrected.metaParams.text], ['product_expiry_check', day(5).split('-').reverse().join('/')])
+    seedStockFixture(raw.db, () => raw.db.exec("UPDATE products SET expiry_date = NULL WHERE name LIKE 'Dated %'; DELETE FROM branch_batch_stock WHERE batch_id IN (SELECT id FROM product_batches WHERE batch_key = 'far'); DELETE FROM product_batches WHERE batch_key = 'far'"))
+  })
+
   await check('a small shop is unchanged: under 50 flagged products there is no preview marker and every item is present', async () => {
     seedStockFixture(raw.db, () => raw.db.prepare("UPDATE products SET stock_quantity = 500 WHERE is_active=1 AND name NOT IN ('Out 000', 'Low 000', 'Low 001')").run())
     const small = await ownWriteFresh()
@@ -606,10 +637,10 @@ async function main() {
     }
   })
 
-  // ---- the expiry statement uses migration 0228's index and must list exactly what the removed full scan listed ------
-  await check('expiry: the index-assisted statement lists exactly what the removed full scan listed, boundaries and a legacy inactive-with-stock row included', async () => {
+  // ---- the expiry statement uses migration 0228's index and must list exactly what a full scan lists ------
+  await check('expiry: the index-assisted statement lists exactly what a full scan over the shop days lists, boundaries and a legacy inactive-with-stock row included', async () => {
     const visible = load('lib/productStockGuard.ts').stockVisibleProductSql()
-    const day = (offset) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10)
+    const day = (offset) => new Date(Date.now() + 7 * 3600000 + offset * 86400000).toISOString().slice(0, 10)
     // A product that is inactive but still holds stock cannot be written any more (migration 0242), but production
     // holds such legacy rows and the old rule listed them. Seed one by lifting the guard for this one statement.
     seedStockFixture(raw.db, () => {
@@ -639,14 +670,16 @@ async function main() {
       }
       for (const trigger of triggers) raw.db.exec(trigger.sql)
     })
-    const removedFullScan = (days) => raw.db.prepare(`SELECT id FROM products p
-      WHERE ${visible} AND expiry_date IS NOT NULL AND trim(expiry_date) != '' AND julianday(expiry_date) - julianday('now') <= @days
-      ORDER BY expiry_date ASC LIMIT 50`).all({ days }).map((row) => row.id)
+    const fullScan = (days) => raw.db.prepare(`SELECT id FROM products p
+      WHERE ${visible} AND date(expiry_date) <= date('now', '+7 hours', '+' || @days || ' day')
+      ORDER BY date(expiry_date) ASC, name ASC, id ASC LIMIT 50`).all({ days }).map((row) => row.id)
     for (const days of [0, 7, 30, 90]) {
       seedStockFixture(raw.db, () => raw.db.prepare("INSERT INTO settings (key, value) VALUES ('notifications_expiry_days', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(days)))
       await cacheModule.bumpVersion(env, 'settings')
-      const listed = (section(await ownWriteFresh(), 'expiry')?.items || []).map((item) => Number(item.id.replace('expiry-', '')))
-      assert.deepEqual(listed, removedFullScan(days), `days=${days}: same rows in the same order`)
+      const items = section(await ownWriteFresh(), 'expiry')?.items || []
+      const listed = items.filter((item) => item.kind !== 'product_expiry_check').map((item) => Number(item.id.replace('expiry-', '')))
+      assert.deepEqual(items.filter((item) => item.kind === 'product_expiry_check').map((item) => [item.label, item.meta]), [['Exp junk', 'Check this date: not a date']], 'a text that is no date is shown to be checked, an empty one is not')
+      assert.deepEqual(listed, fullScan(days), `days=${days}: same rows in the same order`)
     }
     const names = (section(await ownWriteFresh(), 'expiry')?.items || []).map((item) => item.label)
     assert.ok(names.includes('Exp past') && names.includes('Exp legacy stocked') && names.includes('Exp legacy null stocked'), 'the legacy inactive rows with stock are listed: ' + names.join(','))

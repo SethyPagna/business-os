@@ -871,6 +871,25 @@ try {
     assert.deepEqual(lotReads, [], 'and the batches were never asked for')
     await surface.unmount()
   }
+  // ---- a Set that fails after its window was closed says which product (the window named it; the page message does not) ----
+  {
+    adjusts.length = 0; submissions.length = 0
+    listAnswer = () => listBody([withLots(productRow(12, 'Dated product', 8))], { capabilities, summary: { ok: 0, issue: 0, not_checked: 1, total: 1 } })
+    const surface = await mount()
+    await openCount(surface, '12')
+    await surface.type(totalInput(surface), '7'); await surface.type(dateInput(surface, 7), '4'); await surface.type(dateInput(surface, 9), '3')
+    const alerts = () => surface.findAll(node => node.getAttribute('role') === 'alert').map(node => node.textContent).join(' | ')
+    let refuse: (error: unknown) => void = () => {}
+    adjustAnswer = () => new Promise((_resolve, reject) => { refuse = reject })
+    await pressSet(surface)
+    assert.equal(adjusts.length, 1, 'the Set was sent')
+    await closeCount(surface)
+    await act(async () => { refuse(Object.assign(new Error('held'), { status: 409, code: 'inventory_check_count_pending' })) })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.ok(alerts().includes('Dated product'), `the message names the product (${alerts()})`)
+    assert.ok(alerts().includes('waiting for approval'), 'and still says why')
+    await surface.unmount()
+  }
   console.log('inventoryChecksLotsPage passed: status rail, on-demand batches in the count popover, per-batch counts and sum, Set with review and no page read, stale figure, switch off')
 } finally {
   await harness.close()

@@ -32,7 +32,7 @@ runTest('autoApprove auto-fires the approve once analysis reaches awaiting_revie
   // An effect gated on status awaiting_review + autoApprove that calls the
   // approve with the auto flag, guarded so it fires exactly once.
   assert.match(screen, /if \(!autoApprove \|\| autoFellBack\) return/, 'the auto effect must bail when off / fallen back')
-  assert.match(screen, /status !== 'awaiting_review'\) return/, 'auto-approve must wait for analysis to finish')
+  assert.match(screen, /status !== 'awaiting_review' \|\| !planReady \|\| needsALook\) return/, 'auto-approve must wait for analysis to finish, for the plan to be read, and for a person when there is something to look at')
   assert.match(screen, /autoAttemptedRef\.current = true/, 'auto-approve must fire only once')
   assert.match(screen, /confirm\(\{ auto: true \}\)/, 'it must approve in auto mode')
 })

@@ -7,6 +7,9 @@ const FIX_STOCK_COUNT_PENDING = { error: 'This count is waiting for approval. Ap
 const libs = {
   '../lib/inventoryCheckFixStock': { fixStockHeldByApproval: async () => false, scopedSetHeld: async () => false, approvalClaimSession: () => undefined, FIX_STOCK_COUNT_PENDING },
   '../lib/readSwitches': { readSwitch: async () => false },
+  // The dated count's question before products go to 0 (routes/inventory.ts): these fixtures send no dated count. The real
+  // module runs in test-exact-import-stock-plan.cjs.
+  '../lib/importStockPlan': { planDatedCountStock: async () => { throw new Error('a dated count is not part of this fixture') }, stockToZeroRefusal: () => null },
 }
 function withFixStockHoldStub(nextRequire) {
   return request => Object.hasOwn(libs, request) ? libs[request] : nextRequire(request)

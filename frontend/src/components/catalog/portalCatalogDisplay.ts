@@ -1,10 +1,13 @@
-import { calculateProductDiscount, isProductDiscountActive } from '../../utils/pricing.ts'
+import { calculateProductDiscount, isProductDiscountActive, normalizePriceValue } from '../../utils/pricing.ts'
+import { rielForUsd } from '../../utils/rielCash.ts'
+import { tillPieceUsd } from './portalTillPrice.ts'
 import { promotionBadgeForProduct, evaluatePromotionPricing, isProductPromoted, type PromotionRule } from '../../utils/promotionRules.ts'
 
 type PortalProduct = Record<string, unknown>
 
 interface PortalDisplayConfig {
   priceDisplay?: string
+  exchangeRate?: unknown
   highlightRankLimit?: unknown
   showRecommendedBadge?: boolean
   showPromotionBadge?: boolean
@@ -28,6 +31,39 @@ interface PortalPromotionDetails {
 
 type PortalCopy = (key: string, fallback: string) => string
 type PortalPriceFormatter = (usd: unknown, khr: unknown, config: PortalDisplayConfig) => string
+
+/**
+ * Every price the public shop shows. The dollar price rounds up to the cent, as the till charges it; the riel is that
+ * price at today's rate in cash notes (utils/rielCash.ts). The saved riel price is not read, the till ignores it, unless
+ * there is no dollar price at all: that product is priced in riel, shown as it is (as shownPrice does, utils/pricing.ts).
+ */
+export function formatPortalPrice(usd: unknown, savedKhr: unknown, config: PortalDisplayConfig): string {
+  const usdValue = normalizePriceValue(usd || 0)
+  if (!(usdValue > 0) && Number(savedKhr) > 0) return `${normalizePriceValue(savedKhr).toLocaleString('en-US')}៛`
+  const usdText = `$${usdValue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  const display = String(config.priceDisplay || '').toUpperCase()
+  if (display !== 'KHR' && display !== 'BOTH') return usdText
+  const khrText = `${rielForUsd(usdValue, Number(config.exchangeRate) || 4100).toLocaleString('en-US')}៛`
+  return display === 'KHR' ? khrText : `${usdText} / ${khrText}`
+}
+
+/**
+ * The price on a My List or Saved row, and in its share text. The stored text is as old as the day it was saved, so it
+ * is written again: from the loaded product, else from the stored dollar price (or the dollars in an older text).
+ */
+export function portalListPriceText(
+  row: { priceText?: string; priceUsd?: number },
+  loadedText: string | undefined,
+  config: PortalDisplayConfig & { showPrices?: boolean },
+): string {
+  if (!config.showPrices) return ''
+  if (loadedText !== undefined) return loadedText
+  // A product priced in riel only has no dollar price to work from: its stored riel stands.
+  if (row.priceUsd === 0 && !String(row.priceText).includes('$')) return String(row.priceText || '')
+  const written = /\$([\d,]+(?:\.\d+)?)/.exec(row.priceText || '')
+  const usd = row.priceUsd ?? (written ? Number(written[1].replace(/,/g, '')) : undefined)
+  return usd === undefined ? '' : formatPortalPrice(usd, undefined, config)
+}
 
 // This used to be a second, independent copy of the same discount math
 // as utils/pricing.ts (the one POS.tsx and ProductForm.tsx use) -- same
@@ -199,10 +235,10 @@ export function productMatchesPortalBranches(product: PortalProduct = {}, branch
 // storefront can never advertise a price POS wouldn't charge. With no
 // rules (older callers, admin preview) it stays the plain per-product
 // discount read it always was.
-export function getPortalPromotionDetails(product: PortalProduct = {}, promotionRules: readonly PromotionRule[] = []): PortalPromotionDetails {
+export function getPortalPromotionDetails(product: PortalProduct = {}, promotionRules: readonly PromotionRule[] = [], exchangeRate: unknown = 0): PortalPromotionDetails {
   if (promotionRules.length) {
     const badge = promotionBadgeForProduct(product, promotionRules)
-    const evaluation = evaluatePromotionPricing(product, 1, promotionRules)
+    const evaluation = evaluatePromotionPricing(product, 1, promotionRules, Number(exchangeRate) || 4100)
     return {
       active: badge.active,
       percentOff: Math.max(0, badge.percent_off || 0),
@@ -234,22 +270,28 @@ export function buildPortalPricePresentation(
   formatPortalPrice: PortalPriceFormatter,
   promotionRules: readonly PromotionRule[] = [],
 ) {
-  const promotion = getPortalPromotionDetails(product, promotionRules)
-  const evaluation = promotionRules.length ? evaluatePromotionPricing(product, 1, promotionRules) : null
+  const promotion = getPortalPromotionDetails(product, promotionRules, config.exchangeRate)
+  const evaluation = promotionRules.length ? evaluatePromotionPricing(product, 1, promotionRules, Number(config.exchangeRate) || 4100) : null
   const discounted = evaluation
     ? { applied_price_usd: evaluation.unit_price_usd, applied_price_khr: evaluation.unit_price_khr }
     : calculatePortalDiscount(product)
   // A quantity hint doesn't cut the qty-1 price -- show the normal price
   // (no strikethrough) and let the badge carry the deal.
   const priceCut = promotion.active && !promotion.isQuantityHint
-  const activeUsd = priceCut ? discounted.applied_price_usd : Number(product?.selling_price_usd || 0)
-  const activeKhr = priceCut ? discounted.applied_price_khr : Number(product?.selling_price_khr || 0)
+  // The dollar price is the till's for one piece; the riel beside it is worked out from it.
+  const activeUsd = tillPieceUsd(product, promotionRules, config.exchangeRate)
+  const normalUsd = normalizePriceValue(product?.selling_price_usd || 0)
+  // With a dollar price only a lower price is crossed out; the rule reading above may see a riel saving that moved nothing.
+  const cut = normalUsd > 0 ? activeUsd < normalUsd : priceCut
+  const activeKhr = Math.round(priceCut ? discounted.applied_price_khr : Number(product?.selling_price_khr || 0))
   // A product the server sent without any price (the store hides prices; an editor draft can still switch them
   // on) has nothing to show: blank, not "$0.00".
   const priced = product?.selling_price_usd !== undefined || product?.selling_price_khr !== undefined
   return {
-    primaryText: priced ? formatPortalPrice(activeUsd, activeKhr, config) : '',
-    originalText: priceCut && priced
+    // The saved riel travels only for a product with no dollar price: a saving that takes the whole price shows zero.
+    primaryText: priced ? formatPortalPrice(activeUsd, Number(product?.selling_price_usd) > 0 ? undefined : activeKhr, config) : '',
+    priceUsd: priced ? Number(activeUsd) || 0 : undefined,
+    originalText: cut && priced
       ? formatPortalPrice(product?.selling_price_usd, product?.selling_price_khr, config)
       : '',
     promotion,

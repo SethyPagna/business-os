@@ -5,22 +5,31 @@ import MoreVertical from 'lucide-react/dist/esm/icons/more-vertical.js'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import Smartphone from 'lucide-react/dist/esm/icons/smartphone.js'
 import User from 'lucide-react/dist/esm/icons/user.js'
-import type { InventoryCheckTask, InventoryCheckTasksAnswer } from '../../api/inventoryChecksTransport.ts'
+import type { InventoryCheckSession, InventoryCheckTask, InventoryCheckTasksAnswer } from '../../api/inventoryChecksTransport.ts'
+import { countWaiting, type OutsideCounts } from './useInventoryCheckOutsideCounts.ts'
 import { fmtDate, fmtDateTime24 } from '../../utils/formatters.ts'
 import FilterMenu, { type FilterSection } from '../shared/FilterMenu.tsx'
 import InfoHint from '../shared/InfoHint.tsx'
 import Sentences from '../shared/Sentences.tsx'
-import SoleBranchLabel from '../shared/SoleBranchLabel.tsx'
-import { ProgressRing } from './InventoryCheckSessionsList.tsx'
+import BranchPick from '../shared/BranchPick.tsx'
+import { chosenBranchIds } from './inventoryWired.ts'
+import { ApprovalChip, approvalChipStatus, ProgressRing, SessionCounts } from './InventoryCheckSessionsList.tsx'
 import { isWaitingForApproval, taskStateChip, waitingText } from './inventoryCheckTaskApproval.ts'
 import { deviceCountsText, pickerText, progressOrAllText, removedText, reopenedText, taskName, taskNumberText, wideDateTime } from './inventoryCheckTaskText.ts'
+import { isMultiActive, parseMultiValues, toggleMultiValue } from '../../utils/multiSelect.ts'
 
 type Translator = (key: string) => string | null | undefined
 const label = (t: Translator, key: string, fallback: string) => { const value = t(key); return value && value !== key ? value : fallback }
 
 /** The board's header line: the branch (a label, or the Branch menu when there are several) and the labelled Issue button for someone who may issue. */
-export function TasksHeader({ t, branches, branchId, onBranch, issue, issueBlocked, onIssue, busy }: {
+export function TasksHeader({ t, branches, branchId, onBranch, issue, issueBlocked, onIssue, busy, states = '', onStates, mine = false, onMine }: {
   t: Translator
+  /** The chosen list states, a comma list ('' is All). */
+  states?: string
+  onStates?: (states: string) => void
+  /** Only the viewer's own tasks and counts. */
+  mine?: boolean
+  onMine?: (mine: boolean) => void
   branches: ReadonlyArray<{ id: number; name: string }>
   branchId: string
   onBranch: (id: string) => void
@@ -31,16 +40,25 @@ export function TasksHeader({ t, branches, branchId, onBranch, issue, issueBlock
   onIssue: () => void
   busy: boolean
 }) {
-  const sole = branches.length === 1 ? branches[0] : null
-  const sections: FilterSection[] = [{ id: 'branch', label: label(t, 'branch', 'Branch'), searchable: true, options: branches.map(branch => ({ id: branch.id, label: branch.name, active: branchId === String(branch.id), onClick: () => onBranch(String(branch.id)) })) }]
   const issueText = label(t, 'inventory_check_task_issue', 'Issue')
+  // Several states at once, All alone (owner, 27 Dec 2026).
+  const stateSections: FilterSection[] = [{ id: 'state', label: label(t, 'inventory_check_state', 'Check status'), multiple: true, options: [
+    { id: 'all', label: label(t, 'all', 'All'), active: !states, onClick: () => onStates?.('') },
+    ...([['waiting', waitingText(t)], ['open', label(t, 'open', 'Open')], ['closed', label(t, 'shift_status_closed', 'Closed')]] as const).map(([value, text]) => ({
+      id: value, label: text, active: isMultiActive(states, value), onClick: () => { const next = toggleMultiValue(states, value); onStates?.(next === 'all' ? '' : next) },
+    })),
+  ] }]
+  if (onMine) stateSections.push({ id: 'creator', label: label(t, 'inventory_check_created_by', 'Created by'), options: [
+    { id: 'all', label: label(t, 'all', 'All'), active: !mine, onClick: () => onMine(false) },
+    { id: 'mine', label: label(t, 'inventory_check_filter_creator_mine', 'Mine'), active: mine, onClick: () => onMine(true) },
+  ] })
   return <div className="flex min-w-0 items-center gap-1" data-inventory-check-tasks-header>
-    {sole ? <SoleBranchLabel name={sole.name} label={label(t, 'branch', 'Branch')} className="min-w-0 flex-1 text-xs" /> : <>
-      {branches.length > 1 ? <FilterMenu label={label(t, 'branch', 'Branch')} activeCount={branchId ? 1 : 0} sections={sections} onClear={() => onBranch('')} iconOnly large /> : null}
-      <span className="min-w-0 flex-1 truncate text-xs leading-relaxed" data-tasks-branch>{branches.find(branch => String(branch.id) === branchId)?.name ?? ''}</span>
-    </>}
+    {/* All, one or several branches for looking (A240); one branch is a label. */}
+    <BranchPick applyOnClose branches={[...branches]} value={chosenBranchIds(branchId)} onChange={ids => onBranch([...ids].sort((a, b) => a - b).join(','))} t={key => t(key) ?? undefined} className="max-w-[9rem] sm:max-w-none" />
+    <span className="min-w-0 flex-1" />
+    {onStates ? <FilterMenu label={label(t, 'filters', 'Filters')} activeCount={(states ? 1 : 0) + (mine ? 1 : 0)} sections={stateSections} onClear={() => { onStates(''); onMine?.(false) }} iconOnly large /> : null}
     {issue ? <>
-      {issueBlocked ? <InfoHint text={issueBlocked} label={issueBlocked} /> : null}
+      {issueBlocked ?<InfoHint text={issueBlocked} label={issueBlocked} /> : null}
       <button type="button" data-task-issue className="btn-primary inline-flex min-h-11 shrink-0 items-center gap-1 px-3 text-xs aria-disabled:cursor-not-allowed aria-disabled:opacity-60 lg:min-h-10" aria-disabled={issueBlocked || busy ? true : undefined} title={issueBlocked || issueText}
         onClick={() => { if (!issueBlocked && !busy) onIssue() }}><ClipboardPlus className="h-4 w-4" aria-hidden="true" />{issueText}</button>
     </> : null}
@@ -106,7 +124,80 @@ function TaskRowActions({ task, t, busy, canWork, onApprove, onPickup, onMore }:
   </span>
 }
 
-export default function InventoryCheckTasksList({ board, t, canWork, busy, onPickup, onApprove, onDetails, deviceCounts }: {
+/** Whether this viewer may approve the waiting count now. */
+// A count with a stock approval is approved inside the count, where its lines are: the plain approve would leave that approval pending.
+export const countApprovable = (count: InventoryCheckSession) => countWaiting(count) && !count.approval && count.review?.can_approve === true
+
+type Entry = { kind: 'task'; task: InventoryCheckTask } | { kind: 'count'; count: InventoryCheckSession } | { kind: 'failed' }
+const closedAt = (entry: Entry) => entry.kind === 'task' ? entry.task.closed_at ?? entry.task.issued_at : entry.kind === 'count' ? entry.count.closed_at ?? entry.count.updated_at : ''
+
+/**
+ * One list of tasks and counts: the open tasks, then the counts that wait or are open, then the closed tasks and the closed counts; each group newest first.
+ * Nothing under the open tasks is drawn until the counts have answered, so a row already on screen never moves.
+ */
+export function listEntries(tasks: readonly InventoryCheckTask[], counts?: OutsideCounts | null, states = ''): Entry[] {
+  const entries = mergedEntries(tasks, counts), chosen = parseMultiValues(states)
+  // Page-side: everything waiting or open is in the list, and only closed ones are paged, so a choice never hides a match on another page.
+  return chosen.length ? entries.filter(entry => entry.kind === 'failed' || chosen.includes(entryState(entry))) : entries
+}
+const entryState = (entry: Exclude<Entry, { kind: 'failed' }>): 'waiting' | 'open' | 'closed' =>
+  entry.kind === 'task' ? taskStateChip(entry.task) : countWaiting(entry.count) ? 'waiting' : entry.count.status === 'closed' ? 'closed' : 'open'
+
+function mergedEntries(tasks: readonly InventoryCheckTask[], counts?: OutsideCounts | null): Entry[] {
+  const task = (one: InventoryCheckTask): Entry => ({ kind: 'task', task: one })
+  const count = (one: InventoryCheckSession): Entry => ({ kind: 'count', count: one })
+  if (!counts) return tasks.map(task)
+  // Newest first, also when the tasks of several branches arrive one branch after another.
+  const open = tasks.filter(one => one.status !== 'closed').sort((a, b) => b.issued_at.localeCompare(a.issued_at)).map(task)
+  if (!counts.settled) return open
+  // Closed rows read like the open ones: tasks, then counts, each newest first. Each pages on its own, so one date order could not hold from page to page.
+  const newest = (rows: Entry[]) => rows.sort((a, b) => closedAt(b).localeCompare(closedAt(a)))
+  const closed = [...newest(tasks.filter(one => one.status === 'closed').map(task)), ...newest((counts.data?.items ?? []).map(count))]
+  return [...open, ...(counts.data?.active ?? []).map(count), ...(counts.failed ? [{ kind: 'failed' } as Entry] : []), ...closed]
+}
+
+/** The branch of a row, named only when the list shows several. It sits in the free space, so no column moves. */
+const RowBranch = ({ name }: { name?: string }) => name ? <span data-row-branch className="ml-auto min-w-0 max-w-[7rem] truncate pl-1 text-[11px] font-normal leading-relaxed text-gray-500 dark:text-gray-400">{name}</span> : null
+
+/** A count made outside a task: the task row's design, with "Count" in the number's place. */
+function CountRow({ count, t, busy, branch, onOpen, onApprove }: { count: InventoryCheckSession; t: Translator; busy: boolean; branch?: string; onOpen: () => void; onApprove: () => void }) {
+  const waiting = countWaiting(count)
+  const word = label(t, 'inventory_check_count', 'Count')
+  const name = [word, fmtDate(count.started_at)].join(' · ')
+  const more = `${label(t, 'more_actions', 'More actions')}: ${name}`
+  const progress = count.progress
+  const checked = progress ? Math.min(progress.total, progress.done + progress.issue) : 0
+  return <li data-inventory-check-count={count.id} data-task-status={count.status} data-task-attention={waiting ? '' : undefined}
+    className={`min-w-0 border-l-4 pl-2 ${waiting ? 'border-amber-400 bg-amber-50 dark:border-amber-500 dark:bg-amber-950/30' : 'border-transparent'}`}>
+    <div data-task-open className="flex w-full min-w-0 cursor-pointer flex-wrap items-center gap-x-2 gap-y-0.5 py-1 text-left text-xs" onClick={onOpen}>
+      <span className="shrink-0 xl:w-14"><span data-count-word className="inline-flex shrink-0 items-center rounded bg-gray-100 px-1.5 py-0.5 text-[11px] font-semibold leading-relaxed text-gray-700 dark:bg-zinc-800 dark:text-gray-200">{word}</span></span>
+      <span className="shrink-0 xl:w-28"><TaskStateChip task={waiting ? { status: 'open', approval_state: 'waiting' } : { status: count.status, approval_state: null }} t={t} /></span>
+      <button type="button" data-task-name title={name} aria-label={name} className="flex min-h-11 min-w-0 flex-1 items-center border-0 bg-transparent p-0 text-left text-xs lg:min-h-10">
+        {/* Rejected, approved or replaced: "Closed" alone does not say which. */}
+        {!waiting && count.approval ? <ApprovalChip status={approvalChipStatus(count.approval)} t={t} /> : null}
+        {progress ? <span className="hidden min-w-0 md:block"><SessionCounts progress={progress} t={t} /></span> : null}
+        <RowBranch name={branch} />
+      </button>
+      <span className="shrink-0 xl:order-last xl:flex xl:w-40 xl:justify-end"><span className="inline-flex shrink-0 items-center gap-0.5" data-task-actions>
+        {countApprovable(count) ? <button type="button" data-task-action="approve" className={MAIN_CLASS} disabled={busy} onClick={event => { event.stopPropagation(); onApprove() }}><Check className="h-4 w-4" aria-hidden="true" />{label(t, 'inventory_check_task_approve', 'Approve')}</button> : null}
+        <button type="button" data-task-action="more" className={MORE_CLASS} aria-label={more} title={more} onClick={event => { event.stopPropagation(); onOpen() }}><MoreVertical className="h-5 w-5" aria-hidden="true" /></button>
+      </span></span>
+      <div className="flex min-w-0 basis-full flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] leading-relaxed text-gray-600 xl:contents xl:text-xs dark:text-gray-300">
+        <span className="inline-flex shrink-0 items-center gap-1 xl:w-24" data-task-progress>
+          {progress ? <><ProgressRing figure={false} progress={progress} t={t} /><span className="tabular-nums">{checked}/{progress.total}</span></> : null}
+        </span>
+        <span className="shrink-0 xl:w-24" data-task-issued title={fmtDateTime24(count.started_at)}><span className="xl:hidden">{fmtDate(count.started_at)}</span><span className="hidden xl:inline">{wideDateTime(count.started_at)}</span></span>
+        {count.creator_name ? <TaskPicker name={count.creator_name} mine={false} t={t} className="xl:w-40 xl:shrink-0" /> : <span aria-hidden="true" className="hidden xl:block xl:w-40 xl:shrink-0" />}
+      </div>
+    </div>
+  </li>
+}
+
+export default function InventoryCheckTasksList({ board, t, canWork, busy, onPickup, onApprove, onDetails, deviceCounts, counts, onCountOpen, onCountApprove, states = '', branchName }: {
+  /** The chosen list states, a comma list ('' is All). */
+  states?: string
+  /** Given when several branches are shown: the name of each row's branch. */
+  branchName?: (branchId: number) => string | undefined
   board: InventoryCheckTasksAnswer
   /** How many typed, unsubmitted counts this device holds for a task. */
   deviceCounts?: (task: InventoryCheckTask) => number
@@ -117,14 +208,24 @@ export default function InventoryCheckTasksList({ board, t, canWork, busy, onPic
   onApprove: (task: InventoryCheckTask) => void
   /** A press anywhere on the row, or on "...": the task's sheet. */
   onDetails: (task: InventoryCheckTask) => void
+  /** The counts made outside a task, listed with the tasks. */
+  counts?: OutsideCounts | null
+  onCountOpen?: (count: InventoryCheckSession) => void
+  onCountApprove?: (count: InventoryCheckSession) => void
 }) {
-  if (!board.items.length) {
+  const entries = listEntries(board.items, counts, states)
+  if (!entries.length) {
+    if (counts && !counts.settled) return <p role="status" className="py-6 text-center text-xs text-gray-500">{label(t, 'loading', 'Loading...')}</p>
+    if (states) return <p role="status" className="py-6 text-center text-xs text-gray-500">{label(t, 'no_results', 'No results found')}</p>
     return <div className="flex min-w-0 flex-col items-center gap-2 py-6 text-center text-xs text-gray-500" data-inventory-check-empty="tasks">
       <p className="break-words leading-relaxed">{label(t, 'inventory_check_tasks_empty', 'No count tasks.')}</p>
     </div>
   }
   return <ul className="min-w-0 divide-y" aria-label={label(t, 'inventory_check_tasks', 'Tasks')} data-inventory-check-tasks>
-    {board.items.map(task => {
+    {entries.map(entry => {
+      if (entry.kind === 'failed') return <li key="counts-failed" data-counts-failed className="min-w-0 py-1"><TasksReadError text={label(t, 'inventory_check_counts_load_failed', 'Counts not loaded. Try again.')} retry={label(t, 'retry', 'Retry')} onRetry={() => counts?.retry()} /></li>
+      if (entry.kind === 'count') return <CountRow key={`count-${entry.count.id}`} count={entry.count} t={t} busy={busy} branch={branchName?.(Number(entry.count.branch_id))}onOpen={() => onCountOpen?.(entry.count)} onApprove={() => onCountApprove?.(entry.count)} />
+      const task = entry.task
       const name = taskName(t, task)
       const number = taskNumberText(task)
       const progress = progressOrAllText(t, task)
@@ -141,6 +242,7 @@ export default function InventoryCheckTasksList({ board, t, canWork, busy, onPic
           <span className="shrink-0 xl:w-28"><TaskStateChip task={task} t={t} /></span>
           <button type="button" data-task-name title={name} aria-label={[number, name].filter(Boolean).join(' · ')} className="flex min-h-11 min-w-0 flex-1 items-center border-0 bg-transparent p-0 text-left text-inherit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 xl:basis-20">
             <span className="hidden min-w-0 flex-1 truncate font-semibold leading-relaxed md:block">{name}</span>
+            <RowBranch name={branchName?.(task.branch_id)} />
           </button>
           <span className="shrink-0 xl:order-last xl:flex xl:w-40 xl:justify-end"><TaskRowActions task={task} t={t} busy={busy} canWork={canWork} onApprove={() => onApprove(task)} onPickup={() => onPickup(task)} onMore={() => onDetails(task)} /></span>
           <div className="flex min-w-0 basis-full flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] leading-relaxed text-gray-600 xl:contents xl:text-xs dark:text-gray-300">
@@ -162,6 +264,7 @@ export default function InventoryCheckTasksList({ board, t, canWork, busy, onPic
         {reopened ? <p data-task-reopened className="cursor-pointer pb-2 text-[11px] leading-relaxed text-amber-700 dark:text-amber-300" onClick={() => onDetails(task)}>{reopenedText(t, reopened)}</p> : null}
       </li>
     })}
+    {counts?.data?.activeMore ? <li data-counts-more className="py-1 text-[11px] leading-relaxed text-gray-500 dark:text-gray-400"><Sentences text={label(t, 'inventory_check_counts_more', 'More counts are open than are listed. Choose one branch or a date.')} /></li> : null}
   </ul>
 }
 

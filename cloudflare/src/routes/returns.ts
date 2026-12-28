@@ -1,7 +1,8 @@
 import { phoneSearchAccessOf } from '../lib/phoneAccess'
 import { customerNameLookupSql, hasDigit, RESTRICTED_HAYSTACK, restrictedHaystackParts, restrictedSearchScope, restrictedWordHaystacks, type PhoneSearchAccess } from '../lib/phoneSearchGuard'
 import { loyaltyAccrualSql } from '../lib/loyaltyEligibility'
-import { productStockGuardError } from '../lib/productStockGuard'
+import { productStockGuardAnswer, productStockGuardError } from '../lib/productStockGuard'
+import { executeGoodsMove, strandedDateRefusal, type ProductNotes } from '../lib/removedProducts'
 import { Hono, type Context } from 'hono'
 import { getPlanLimits } from '../lib/planTier'
 import type { RequestMetrics } from '../lib/requestMetrics'
@@ -27,8 +28,9 @@ import {
   normalizeStockAction, resolveRefundUnitPrice, matchRefundSaleLine, recordedSoldLinesForReplacement, RefundSaleLineError, type RefundSaleLine, damagedReturnParts, planReturnedDates, ReturnLotRequiredError,
   reverseDamagedLots, planReplacementStock, listOpenDamagedLots,
   ConsumedDamagedStockError, DAMAGE_IN_MOVEMENT, DAMAGE_REVERSAL_MOVEMENT,
-  REPLACEMENT_OUT_MOVEMENT, resolveDamagedReturnChoice, planDamagedReturnLine, wentBackToDamagedStock,
+  REPLACEMENT_OUT_MOVEMENT, backToReceivedDateStatements, productsGivenBack, resolveDamagedReturnChoice, planDamagedReturnLine, raisesReturnWithoutSale, wentBackToDamagedStock,
 } from '../lib/returnsStock'
+import { planSupplierReturnLines } from '../lib/supplierReturnDates'
 import { uniqueBusinessDateTimeNumber } from '../lib/receiptNumber'
 import { computeSaleTotals } from '../lib/saleTotals'
 import { announceReturnBulkAction, applyReturnBulkActionOutcome, bumpReturnBulkAction, readReplacementOutstanding, ReturnBulkError } from '../lib/returnBulkAction'
@@ -46,8 +48,10 @@ import {
   planReturnMoney, readSalesReturnMoney, refundCashOut, refundCashUsd, RETURN_REOPENS_PAID_SALE_DEBT, RETURN_REOPENS_PAID_SALE_DEBT_ERROR,
   ReturnMoneyError, saleReturnMoney, saleReturnMoneySql, saleReturnTagWrite,
 } from '../lib/returnRefundSplit'
+import { type CheckedRefund, REFUND_COLUMNS, refundColumnList, refundHeldSql, RefundPartsError, refundValueList, requestedRefund, storedRefund } from '../lib/refundParts'
 import type { SaleReturnState } from '../lib/saleStatusResolution'
 import { refundDrawerKhrSql, refundDrawerUsdSql } from '../lib/shiftReconciliation'
+import { returnSaleCancelledSql } from '../lib/salesAnalytics'
 // A replacement line is an ordinary sale line, so the warehouse may not
 // carry one -- the same rule, and the same message, POST /sales enforces.
 import { WAREHOUSE_NOT_SELLABLE_ERROR } from '../lib/branchRoleGuards'
@@ -80,7 +84,7 @@ import { SaleMoneyContractError } from '../lib/saleMoneyPrecision'
 import { createExchangeReturnV1 } from '../lib/returnExchangeCreate'
 import { branchCashShiftColumnsSql, cashShiftRefusal, pickCashShiftProbe, replacementCashTaken } from '../lib/shiftCurrentProbe'
 import { recordStockCrossings } from '../lib/stockCrossingAlert'
-import { RETURN_EXCHANGE_MAX_LINES, ReturnExchangeError, type ExchangeLineIntent } from '../lib/returnExchangeIntent'
+import { refundPaymentsKey, RETURN_EXCHANGE_MAX_LINES, ReturnExchangeError, type ExchangeLineIntent } from '../lib/returnExchangeIntent'
 import { priceAndQuoteExchange } from '../lib/returnExchangeQuote'
 import type { ExchangeCatalogProduct } from '../lib/returnExchangeContext'
 import {
@@ -283,6 +287,7 @@ function canonicalReturnEditIntent(returnId: number, expectedUpdatedAt: string, 
     total_refund_usd: returnEditIntentField(body, 'total_refund_usd'),
     total_refund_khr: returnEditIntentField(body, 'total_refund_khr'),
     branch_id: returnEditIntentField(body, 'branch_id'),
+    ...refundPaymentsKey(body),
   }
 }
 
@@ -502,6 +507,9 @@ const MONEY_PRECISION_REVIEW_NEEDED = {
   code: 'money_precision_review_needed',
 } as const
 
+const RETURN_SALE_REQUIRED = { error: 'Choose the sale this return belongs to.', code: 'return_sale_required' } as const
+const RETURN_WITHOUT_SALE_LOWER_ONLY = { error: 'This return has no sale, so it can only be lowered.', code: 'return_without_sale_lower_only' } as const
+
 /** The sale's recorded money precision version, or null when there is no such
  * sale (a manual return with no sale_id has no version to inherit). */
 /** The sale row this request already read: the status rides along on the precision read so assertReturnableItems does not read it again (one D1 statement saved on every return; the exchange return sits at the Free 50-statement budget). */
@@ -711,13 +719,15 @@ function returnsFilter(query: Record<string, string>, range: { sql: string; para
     // concatenation exactly as buildSalesSearchWhere does -- additive, so a
     // folded query matches folded storage while a row without a blob still
     // searches through the raw columns as before. See the migration comment.
+    // A return keeps the customer name it was made with and is found by the present one too.
+    const presentCustomerName = `COALESCE((SELECT pc.name FROM customers pc WHERE pc.id = r.customer_id), '')`
     const flatHaystack = `(
       COALESCE(r.search_normalized, '') || ' ' ||
       COALESCE(r.return_number, '') || ' ' || CAST(r.id AS TEXT) || ' ' ||
       COALESCE(r.receipt_number, '') || ' ' || COALESCE(r.cashier_name, '') || ' ' ||
       COALESCE(r.customer_name, '') || ' ' || COALESCE(r.supplier_name, '') || ' ' ||
       COALESCE(r.reason, '') || ' ' || COALESCE(r.notes, '') || ' ' ||
-      COALESCE(r.return_type, '') || ' ' || COALESCE(r.supplier_settlement, '')
+      COALESCE(r.return_type, '') || ' ' || COALESCE(r.supplier_settlement, '') || ' ' || ${presentCustomerName}
     )`
     const itemHaystack = `(
       COALESCE(rii.product_name, '') || ' ' || COALESCE(rip.sku, '') || ' ' ||
@@ -732,7 +742,7 @@ function returnsFilter(query: Record<string, string>, range: { sql: string; para
     const digitWordHaystack = `(${restrictedHaystackParts([
       'r.return_number', { sql: 'CAST(r.id AS TEXT)', key: 'id' }, 'r.receipt_number', 'r.cashier_name',
       'r.supplier_name', 'r.reason', 'r.notes', 'r.return_type', 'r.supplier_settlement',
-    ]).concat(customerNameLookupSql('r.customer_name')).join(" || ' ' || ")})`
+    ]).concat(customerNameLookupSql('r.customer_name'), presentCustomerName).join(" || ' ' || ")})`
     let usesRestrictedHaystack = false
     let groupIndex = 0
     const groupClauses = searchGroups.map((words) => {
@@ -777,7 +787,7 @@ app.get('/', async (c) => {
   const returns = await db.prepare(`
     SELECT r.*, EXISTS (SELECT 1 FROM customers ic WHERE ic.id=r.customer_id AND ic.is_anonymous=1) AS customer_is_anonymous, replacement_sale.receipt_number AS replacement_receipt_number,
       replacement_sale.total_usd AS replacement_total_usd,
-      list_origin_sale.money_precision_version AS sale_money_precision_version,
+      list_origin_sale.money_precision_version AS sale_money_precision_version, COALESCE(list_origin_sale.sale_status = 'cancelled', 0) AS sale_cancelled,
       ${DAMAGED_ITEM_COUNT_SQL}
     FROM returns r
     LEFT JOIN sales replacement_sale ON replacement_sale.id = r.replacement_sale_id
@@ -911,7 +921,8 @@ app.get('/export', async (c) => {
       SELECT COUNT(*) AS total, COALESCE(SUM(r.id), 0) AS id_sum, COALESCE(SUM(COALESCE(v.revision, 0)), 0) AS revision_sum,
         COALESCE(MAX(r.updated_at), '') AS updated_max,
         COALESCE(SUM(CASE WHEN EXISTS (SELECT 1 FROM customers ic WHERE ic.id = r.customer_id AND ic.is_anonymous = 1) THEN 1 ELSE 0 END), 0) AS anonymous_count,
-        COALESCE(SUM(COALESCE(sv.revision, 0)), 0) AS replacement_revision_sum
+        COALESCE(SUM(COALESCE(sv.revision, 0)), 0) AS replacement_revision_sum,
+        COALESCE(SUM(CASE WHEN ${returnSaleCancelledSql('r')} THEN r.id ELSE 0 END), 0) AS sale_cancelled_id_sum
       FROM returns r
       LEFT JOIN return_write_revisions v ON v.return_id = r.id
       LEFT JOIN sale_write_revisions sv ON sv.sale_id = r.replacement_sale_id
@@ -922,7 +933,7 @@ app.get('/export', async (c) => {
       return c.json({ error: 'This period has too many returns to export at once. Choose a shorter period and export again.', code: 'return_export_too_large', total }, 400)
     }
     const sortedParams = Object.keys(filter.params).sort().map((key) => [key, filter.params[key]])
-    snapshotToken = await sha256Hex(JSON.stringify([whereSql, sortedParams, total, stamp?.id_sum, stamp?.revision_sum, stamp?.updated_max, stamp?.anonymous_count, stamp?.replacement_revision_sum]))
+    snapshotToken = await sha256Hex(JSON.stringify([whereSql, sortedParams, total, stamp?.id_sum, stamp?.revision_sum, stamp?.updated_max, stamp?.anonymous_count, stamp?.replacement_revision_sum, stamp?.sale_cancelled_id_sum]))
     if (presented && presented !== snapshotToken) {
       return c.json({ error: 'The returns changed while the statement was being read. Restart the download.', code: 'return_statement_changed' }, 409)
     }
@@ -940,7 +951,7 @@ app.get('/export', async (c) => {
   const fetched = await db.prepare(`
     SELECT r.*, r.created_at AS export_sort_at,
       EXISTS (SELECT 1 FROM customers ic WHERE ic.id=r.customer_id AND ic.is_anonymous=1) AS customer_is_anonymous, replacement_sale.receipt_number AS replacement_receipt_number,
-      replacement_sale.total_usd AS replacement_total_usd,
+      replacement_sale.total_usd AS replacement_total_usd, ${returnSaleCancelledSql('r')} AS sale_cancelled,
       ${DAMAGED_ITEM_COUNT_SQL}
     FROM returns r
     LEFT JOIN sales replacement_sale ON replacement_sale.id = r.replacement_sale_id
@@ -1090,6 +1101,7 @@ app.get('/report', async (c) => {
     range.sql,
     `COALESCE(return_scope, 'customer') = @scope`,
     `COALESCE(status, 'completed') <> 'cancelled'`,
+    `NOT ${returnSaleCancelledSql('returns')}`,
   ]
   const params: Record<string, unknown> = { scope, ...range.params }
   if (query.branchId) { clauses.push('branch_id = @branchId'); params.branchId = query.branchId }
@@ -1282,7 +1294,7 @@ app.post('/bulk', async (c) => {
     return c.json(result)
   } catch (error) {
     const stockGuard = productStockGuardError(error)
-    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
+    if (stockGuard) return c.json(productStockGuardAnswer(stockGuard), 409)
     // A coded refusal's params (return_restore_over_capacity's product and
     // counts) go with it, so the till's restated sentence keeps them.
     if (error instanceof ReturnBulkError) return c.json({ error: error.message, code: error.code || (error.statusCode === 409 ? 'write_conflict' : 'invalid_bulk_action'), ...(error.params ? { params: error.params } : {}), ...(error.extra || {}) }, error.statusCode)
@@ -1611,6 +1623,8 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
   if (occupiedRequestId != null) {
     return c.json({ error: 'client_request_id is already owned by another return.', code: 'idempotency_conflict' }, 409)
   }
+  // Every return belongs to a sale (owner, 5 Oct 2026): the sale alone says what was bought and paid. A return recorded without one is still read and cancelled.
+  if (!requestedSaleId) return c.json(RETURN_SALE_REQUIRED, 400)
   // A request id 'rtb-<exchange return id>_...' marks a TAKE-BACK of that exchange (6.0.966): the cancel of the exchange finds its take-backs by this mark
   // (lib/returnBulkAction.ts withFoundTakeBacks). The server only sets it for what it is: a return of the replacement sale of that completed exchange, with
   // no replacement lines of its own. Anything else with the mark is refused, so an ordinary return can never be mistaken for a take-back.
@@ -1620,6 +1634,8 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
       ? await db.prepare("SELECT id FROM returns WHERE id=? AND replacement_sale_id=? AND COALESCE(status,'completed')='completed' AND COALESCE(return_scope,'customer')='customer'").get<{ id: number }>([exchangeId, requestedSaleId])
       : undefined
     if (!owner) return c.json({ error: 'This take-back does not belong to that exchange.', code: 'take_back_marker_invalid' }, 400)
+    // Cancelling the exchange splits this refund again (planCreditReversals): what it pays back is not known yet.
+    if (canonicalIntent.refund_payments !== undefined) return c.json({ error: 'Taking an exchange back names no refund methods.', code: 'return_refund_parts_exchange' }, 400)
   }
 
   // A money-v1 return with replacement lines is the one-step exchange (owner, 22 Oct 2026). It reads once and writes set-based so a Free
@@ -1789,7 +1805,8 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
   // then) and every new row says so; while every branch is active this is the
   // identity (nothing below changes).
   const recordedBranchId = Number(body.branch_id || saleMeta?.branch_id || replacementInputsRaw[0]?.branch_id) || null
-  const branchDirectory = await db.prepare(`SELECT ${BRANCH_EFFECT_COLUMNS_SQL}, ${branchCashShiftColumnsSql()}, (SELECT value FROM settings WHERE key = 'pos_payment_method_kinds') AS method_kinds FROM branches`).all<BranchEffectRow & { cash_shift?: string | null; cash_shift_all?: string | null; method_kinds?: string | null }>({ shiftUserId: user.id })
+  const namesRefundMethods = canonicalIntent.refund_payments !== undefined
+  const branchDirectory = await db.prepare(`SELECT ${BRANCH_EFFECT_COLUMNS_SQL}, ${branchCashShiftColumnsSql()}, (SELECT value FROM settings WHERE key = 'pos_payment_method_kinds') AS method_kinds${namesRefundMethods ? ", (SELECT value FROM settings WHERE key = 'pos_payment_methods') AS methods" : ''} FROM branches`).all<BranchEffectRow & { cash_shift?: string | null; cash_shift_all?: string | null; method_kinds?: string | null; methods?: string | null }>({ shiftUserId: user.id })
   const cashShiftOf = (branch: number | null) => pickCashShiftProbe(branchDirectory, branch)
   const redirectTarget = branchRedirectTarget(c)
   let headerEffect: BranchEffect | null = null
@@ -1911,18 +1928,11 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
   const v1QuoteBySaleItem = new Map(customerReturnV1Plan?.quote.items.map(item => [item.sale_item_id, item]) || [])
   // A return against a sale is priced from that sale's own lines, matched the
   // same way the quantity cap matched them: by sale_item_id, else by product_id.
-  // Only a return with no sale at all falls back to the posted price.
   let refundPrices: Array<{ unitUsd: number; unitKhr: number; fromSaleLine: boolean }>
   try {
     refundPrices = returnItems.map((item) => {
       const exact = v1QuoteBySaleItem.get(Number(item.sale_item_id))
       if (exact) return { unitUsd: exact.applied_price_usd, unitKhr: exact.applied_price_khr, fromSaleLine: true }
-      if (!saleMeta) {
-        return resolveRefundUnitPrice({
-          saleLine: item.sale_item_id ? saleItemBatchInfo.get(Number(item.sale_item_id)) || null : null,
-          postedUsd: toNumber(item.applied_price_usd), postedKhr: toNumber(item.applied_price_khr),
-        })
-      }
       const match = matchRefundSaleLine(soldLines, item)
       return resolveRefundUnitPrice({
         saleLine: match?.line ?? null, matchedBy: match?.matchedBy,
@@ -1962,7 +1972,7 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
 
   // The refund first lowers what the customer still owes (owner, 29 Sep 2026);
   // only the rest is cash, paid in the currency the till chose.
-  const refundCurrency = canonicalIntent.refund_currency === 'KHR' ? 'KHR' : 'USD'
+  let refundCurrency: 'USD' | 'KHR' = canonicalIntent.refund_currency === 'KHR' ? 'KHR' : 'USD'
   let owedReductionUsd = 0
   // Finding E (owner, 20 Oct 2026): a replacement on a sale that reads Not Paid
   // is itself Not Paid -- no tender is invented. The return lowers the debt
@@ -1984,12 +1994,23 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
     }
   }
   const cashRefundUsd = refundCashUsd(totalRefundUsd, owedReductionUsd)
+  // The methods the refund was paid back by (owner, 27 Dec 2026). A page from before names none: all cash in one currency, as it always was.
+  const refundRate = customerReturnV1Plan ? Number(customerReturnV1Plan.authority.sale.exchange_rate) : returnExchangeRate
+  let refund: CheckedRefund | null = null
+  try {
+    refund = requestedRefund(canonicalIntent, { dueUsd: cashRefundUsd, rate: refundRate, methods: branchDirectory[0]?.methods, kinds: branchDirectory[0]?.method_kinds })
+  } catch (error) {
+    if (error instanceof RefundPartsError) return c.json({ error: error.message, code: error.code, params: error.params }, 400)
+    throw error
+  }
+  if (refund) refundCurrency = refund.currency
   // R40 (owner, 27 Nov 2026): cash handed back needs an open shift at the branch the refund leaves from. A return that only lowers a Not Paid debt has no cash share.
-  const refundShiftRefused = cashRefundUsd > 0
-    ? cashShiftRefusal({ probe: cashShiftOf(branchId), user, cash: { usd: cashRefundUsd, khr: 0 }, branchId: branchId ?? null, direction: 'out' })
+  const cashOut = refund ? refund.cash : { usd: cashRefundUsd, khr: 0 }
+  const refundShiftRefused = cashOut.usd > 0 || cashOut.khr > 0
+    ? cashShiftRefusal({ probe: cashShiftOf(branchId), user, cash: cashOut, branchId: branchId ?? null, direction: 'out' })
     : null
   if (refundShiftRefused) return c.json(refundShiftRefused, 409)
-  if (refundCurrency === 'KHR' && cashRefundUsd > 0 && !(Number(totalRefundKhr) > 0)) {
+  if (!refund && refundCurrency === 'KHR' && cashRefundUsd > 0 && !(Number(totalRefundKhr) > 0)) {
     return c.json({ error: 'This return has no riel price to refund in riel. Refund it in dollars.', code: 'return_refund_khr_unavailable' }, 400)
   }
 
@@ -2121,8 +2142,8 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
     })
     const candidateCustomerId = Number(body.customer_id || saleMeta?.customer_id) || null
     const candidateCustomer = candidateCustomerId
-      ? await db.prepare('SELECT id,membership_number,is_anonymous FROM customers WHERE id=?')
-        .get<{ id: number; membership_number: string | null; is_anonymous: number | null }>([candidateCustomerId])
+      ? await db.prepare('SELECT id,membership_number,is_anonymous,name,phone,address FROM customers WHERE id=?')
+        .get<{ id: number; membership_number: string | null; is_anonymous: number | null; name: string | null; phone: string | null; address: string | null }>([candidateCustomerId])
       : null
     if (candidateCustomerId) {
       replacementCustomerGuard = {
@@ -2133,9 +2154,10 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
     }
     const candidateIsAnonymous = isAnonymousCustomer(candidateCustomer)
     replacementCustomerId = candidateCustomer && !candidateIsAnonymous ? candidateCustomerId : null
-    replacementCustomerName = candidateIsAnonymous ? null : body.customer_name || saleMeta?.customer_name || null
-    replacementCustomerPhone = candidateIsAnonymous ? null : saleMeta?.customer_phone || null
-    replacementCustomerAddress = candidateIsAnonymous ? null : contactDisplayAddress(saleMeta?.customer_address) || null
+    // The replacement sale is made today: it takes the customer's present details, and the old sale's own only when that sale has no customer.
+    replacementCustomerName = candidateIsAnonymous ? null : candidateCustomer?.name || body.customer_name || saleMeta?.customer_name || null
+    replacementCustomerPhone = candidateIsAnonymous ? null : (candidateCustomer ? candidateCustomer.phone : saleMeta?.customer_phone) || null
+    replacementCustomerAddress = candidateIsAnonymous ? null : contactDisplayAddress(candidateCustomer ? candidateCustomer.address : saleMeta?.customer_address) || null
     replacementMembershipNumber = candidateCustomer && !candidateIsAnonymous ? candidateCustomer.membership_number || null : null
     const paymentDetails = replacementPaymentMethod && subtotalUsd > 0 ? [{ method: replacementPaymentMethod, amount_usd: subtotalUsd, amount_khr: 0 }] : []
     const replacementShiftRefused = cashShiftRefusal({
@@ -2218,6 +2240,8 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
     const value = batchDeltaEntries[index]
     const row = batchRows.get(index)
     if (!row || Number(row.product_id) !== value.product_id || (value.requires_active === 1 && Number(row.is_active) !== 1)) {
+      const stranded = value.requires_active === 1 ? null : await strandedDateRefusal(db, [{ source: null, receipt: null, products: [value.product_id], dates: [value.batch_id] }])
+      if (stranded) return c.json(productStockGuardAnswer(stranded), 409)
       return c.json({ error: 'A selected received date is no longer active for this product', code: 'write_conflict' }, 409)
     }
     const before = Number(row.quantity) || 0
@@ -2275,12 +2299,12 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
       return_number,client_request_id,sale_id,receipt_number,cashier_id,cashier_name,
       customer_id,customer_name,branch_id,branch_name,return_scope,reason,return_type,
       notes,total_refund_usd,total_refund_khr,exchange_rate,status,search_normalized,
-      money_precision_version,calculated_refund_usd,rounding_adjustment_usd,refund_currency,owed_reduction_usd${addressedBranchName ? ',addressed_branch_name' : ''}
+      money_precision_version,calculated_refund_usd,rounding_adjustment_usd,refund_currency,owed_reduction_usd${addressedBranchName ? ',addressed_branch_name' : ''}${refundColumnList(refund)}
     ) VALUES(
       @return_number,@returnClientRequestId,@sale_id,@receipt_number,@cashier_id,@cashier_name,
       @customer_id,@customer_name,@branch_id,@branch_name,'customer',@reason,@return_type,
       @notes,@total_refund_usd,@total_refund_khr,@exchange_rate,'completed',@search_normalized,
-      @money_precision_version,@calculated_refund_usd,@rounding_adjustment_usd,@refund_currency,@owed_reduction_usd${addressedBranchName ? ',@addressed_branch_name' : ''}
+      @money_precision_version,@calculated_refund_usd,@rounding_adjustment_usd,@refund_currency,@owed_reduction_usd${addressedBranchName ? ',@addressed_branch_name' : ''}${refundValueList(refund)}
     )`,
     params: {
       return_number: returnNumber, returnClientRequestId: clientRequestId, sale_id: requestedSaleId,
@@ -2294,10 +2318,8 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
       ...(addressedBranchName ? { addressed_branch_name: addressedBranchName } : {}),
       return_type: String(canonicalIntent.return_type), notes: canonicalIntent.notes,
       total_refund_usd: totalRefundUsd, total_refund_khr: totalRefundKhr,
-      refund_currency: refundCurrency, owed_reduction_usd: owedReductionUsd,
-      exchange_rate: customerReturnV1Plan
-        ? Number(customerReturnV1Plan.authority.sale.exchange_rate)
-        : returnExchangeRate,
+      refund_currency: refundCurrency, owed_reduction_usd: owedReductionUsd, ...refund?.columns,
+      exchange_rate: refundRate,
       money_precision_version: isMoneyV1 ? 1 : 0,
       calculated_refund_usd: customerReturnV1Plan?.quote.calculated_refund_usd ?? null,
       rounding_adjustment_usd: customerReturnV1Plan?.quote.rounding_adjustment_usd ?? 0,
@@ -2394,8 +2416,7 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
     }
     if (toShelf && productId && itemBranchId) {
       for (const split of plan.splits) {
-        const receive = planReceiveBatchStock({ productId, branchId: itemBranchId, quantity: split.quantity, batchId: split.batchId })
-        statements.push(...receive.statements.map((statement) => ({ sql: statement.sql, params: statement.params as Record<string, unknown> })))
+        statements.push(...backToReceivedDateStatements({ productId, branchId: itemBranchId, batchId: split.batchId, quantity: split.quantity }) as typeof statements)
       }
       if (fallbackReceive) statements.push(...fallbackReceive.statements.map((statement) => ({ sql: statement.sql, params: statement.params as Record<string, unknown> })))
       touchedProducts.add(productId)
@@ -2591,6 +2612,7 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
     movements: movementCount, event: eventBytes > 0 ? 1 : 0,
     sale_status: saleStatusAfter, tag: tagWrite ? { value: projectedTag } : null, branch_stock: branchSnapshots, batch_stock: batchSnapshots,
     money: { refund_currency: refundCurrency, owed_reduction_usd: owedReductionUsd },
+    ...(refund ? { refund: refund.columns } : {}),
     v1_header: customerReturnV1Plan ? {
       money_precision_version: 1,
       calculated_refund_usd: customerReturnV1Plan.quote.calculated_refund_usd,
@@ -2633,7 +2655,7 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
     AND (json_type(@expectedJson,'$.sale_status')='null' OR COALESCE((SELECT sale_status FROM sales WHERE id=@saleId),'completed')=json_extract(@expectedJson,'$.sale_status'))
     AND (json_type(@expectedJson,'$.tag')='null' OR (SELECT return_state FROM sales WHERE id=@saleId) IS json_extract(@expectedJson,'$.tag.value'))
     AND EXISTS(SELECT 1 FROM returns r WHERE r.id=${returnIdExpression} AND r.refund_currency=json_extract(@expectedJson,'$.money.refund_currency')
-      AND r.owed_reduction_usd=json_extract(@expectedJson,'$.money.owed_reduction_usd'))
+      AND r.owed_reduction_usd=json_extract(@expectedJson,'$.money.owed_reduction_usd')${refund ? ` AND ${refundHeldSql('r', '@expectedJson', '$.refund')}` : ''})
     AND NOT EXISTS(SELECT 1 FROM json_each(@expectedJson,'$.branch_stock') j
       WHERE COALESCE((SELECT quantity FROM branch_stock WHERE product_id=json_extract(j.value,'$.product_id')
         AND branch_id=json_extract(j.value,'$.branch_id')),0)!=json_extract(j.value,'$.after'))
@@ -2665,17 +2687,32 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
   }
   let committed: Pick<NonNullable<Awaited<ReturnType<typeof readReceipt>>>,
     'return_id' | 'sale_id' | 'request_digest' | 'response_json'> | undefined
+  let productNotes: ProductNotes = {}
   try {
     routeStatements += transactionStatementCount
     if (!db.batchOnce) throw new Error('Customer returns require single-attempt atomic writes')
-    const results = hasStockWrite ? await executeStockTransaction(db, statements, 'once')
-      : (await db.batchOnce([...statements, ordinaryBusinessMaintenanceGuard])).slice(0, -1)
+    const moved = hasStockWrite ? await executeGoodsMove(db, statements, {
+      user: { ...user, id: authenticatedActorId }, policy: 'once', away: [],
+      back: [{
+        source: null, receipt: [saleMeta?.receipt_number, returnNumber].filter(Boolean).join(' / '),
+        products: productsGivenBack(returnItems), dates: returnLotPlans.flatMap((plan) => plan.splits.map((split) => split.batchId)),
+      }],
+      newReturnIdSql: { sql: returnIdExpression, params: { returnClientRequestId: clientRequestId } },
+      again: (count) => {
+        const more = callCounting ? 1 : stockTransactionStatementCount(count)
+        assertReturnCreateQueryBudget(queryLimit, statementsUsed(), more, 12 + (replacementNotice ? 2 : 0))
+        routeStatements += more
+      },
+    }) : null
+    if (moved) productNotes = moved.notes
+    const results = moved?.results ?? (await db.batchOnce([...statements, ordinaryBusinessMaintenanceGuard])).slice(0, -1)
     if (results.length === statements.length) {
       committed = results[receiptResultIndex]?.results?.[0] as typeof committed
     }
   } catch (error) {
+    if (error instanceof ReturnCreateBudgetError) throw error
     const stockGuard = productStockGuardError(error)
-    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
+    if (stockGuard) return c.json(productStockGuardAnswer(stockGuard), 409)
     try {
       const receipt = await readReceipt()
       if (receipt) {
@@ -2718,7 +2755,7 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
     party: body.customer_name || saleMeta?.customer_name || null, branch: branchName, reason,
     returnType: String(canonicalIntent.return_type), by: actorSnapshot(user),
     // What left the till, in the currency it left in, beside the debt the return lowered.
-    ...(owedReductionUsd === 0 && refundCurrency === 'USD' ? { refundUsd: totalRefundUsd, refundKhr: totalRefundKhr } : {
+    ...(refund ? { refundUsd: refund.paid.usd, refundKhr: refund.paid.khr, debtLoweredUsd: owedReductionUsd } : owedReductionUsd === 0 && refundCurrency === 'USD' ? { refundUsd: totalRefundUsd, refundKhr: totalRefundKhr } : {
       refundUsd: refundCurrency === 'USD' ? cashRefundUsd : 0,
       refundKhr: refundCurrency === 'KHR' ? refundCashOut({ total_refund_usd: totalRefundUsd, total_refund_khr: totalRefundKhr, owed_reduction_usd: owedReductionUsd, refund_currency: 'KHR' }).khr : 0,
       debtLoweredUsd: owedReductionUsd,
@@ -2726,7 +2763,7 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
   }, replacementNotice ? [{ type: 'sales', lines: formatSaleTelegramLines(replacementNotice) }] : [])
     .catch((error) => console.error('[telegram] return notification failed', error)))
   c.executionCtx.waitUntil(broadcast(c.env, 'sales', { action: 'update', id: requestedSaleId }))
-  return c.json(response)
+  return c.json({ ...response, ...productNotes })
 }
 
 // POST /api/returns/supplier -- "process" a supplier return: pull stock out
@@ -2761,6 +2798,9 @@ app.post('/supplier', async (c) => {
   const clientRequestId = normalizeClientRequestId(body.client_request_id)
   if (!Array.isArray(body.items) || body.items.length === 0) return c.json({ error: 'Return items required' }, 400)
   if (!body.reason) return c.json({ error: 'Reason is required' }, 400)
+  if ((body as Record<string, unknown>).refund_payments !== undefined) {
+    return c.json({ error: 'A return to a supplier names no refund methods.', code: 'return_refund_parts_invalid' }, 400)
+  }
 
   // A request with an id is recorded under the actor's immutable receipt, exactly like a customer return: the same
   // request replays, a changed one or another account's id is refused (lib/supplierReturnReceipt.ts). A request
@@ -2827,12 +2867,19 @@ app.post('/supplier', async (c) => {
 
   // A line with no recorded cost makes the return's cost, the default compensation and the loss unknown (null),
   // never a loss of 0. A recorded cost of 0 is a real cost.
+  const linePlans = await planSupplierReturnLines(db, { id: body.supplier_id, name: body.supplier_name }, body.items.map((item) => ({
+    productId: Number(item.product_id), branchId: Number(item.branch_id || body.branch_id), quantity: toNumber(item.quantity, 0),
+    unitCostUsd: firstRecordedCost(item.cost_price_usd, item.unit_cost_usd),
+  })))
   let totalCostUsd: number | null = 0
   let totalCostKhr: number | null = 0
-  for (const item of body.items) {
+  let sentCostUsd: number | null = 0
+  for (const [itemIndex, item] of body.items.entries()) {
     const qty = toNumber(item.quantity, 0)
-    const costUsd = firstRecordedCost(item.cost_price_usd, item.unit_cost_usd)
+    const costUsd = linePlans[itemIndex].unitCostUsd
     const costKhr = firstRecordedCost(item.cost_price_khr, item.unit_cost_khr)
+    const sentUsd = firstRecordedCost(item.cost_price_usd, item.unit_cost_usd)
+    sentCostUsd = sentCostUsd === null || sentUsd === null ? null : sentCostUsd + qty * sentUsd
     totalCostUsd = totalCostUsd === null || costUsd === null ? null : totalCostUsd + qty * costUsd
     totalCostKhr = totalCostKhr === null || costKhr === null ? null : totalCostKhr + qty * costKhr
   }
@@ -2848,7 +2895,9 @@ app.post('/supplier', async (c) => {
   const supplierCompensationUsd = compensation(body.supplier_compensation_usd, defaultCompensationUsd)
   const supplierCompensationKhr = compensation(body.supplier_compensation_khr, defaultCompensationKhr)
   if (supplierCompensationUsd === 'invalid' || supplierCompensationKhr === 'invalid') return c.json({ error: 'Invalid supplier compensation', code: 'invalid_supplier_compensation' }, 400)
-  const supplierLossUsd = totalCostUsd === null || supplierCompensationUsd === null ? null : Math.max(0, Number((totalCostUsd - supplierCompensationUsd).toFixed(2)))
+  // The refund is the supplier's money: saved as sent. The window knows the product's own cost, not what these dates cost: a loss it showed as 0.00 stays 0.00.
+  const showedNoLoss = supplierCompensationUsd !== null && sentCostUsd !== null && supplierCompensationUsd > sentCostUsd - 0.005
+  const supplierLossUsd = totalCostUsd === null || supplierCompensationUsd === null ? null : showedNoLoss ? 0 : Math.max(0, Number((totalCostUsd - supplierCompensationUsd).toFixed(2)))
   const supplierLossKhr = totalCostKhr === null || supplierCompensationKhr === null ? null : Math.max(0, Math.round(totalCostKhr - supplierCompensationKhr))
 
   // SRET-YYYYMMDD-HHMMSS, same convention as the customer-return path above.
@@ -2918,14 +2967,6 @@ app.post('/supplier', async (c) => {
       ...(supplierEffectGuard ? [supplierEffectGuard, { sql: 'DELETE FROM sale_bulk_guards', params: {} }] : []), returnHeaderStatement]
     const touchedProductIds = new Set<number>()
     const supplierPerItemBatchSplits: ReturnBatchSplit[][] = []
-    // Draw the deducted units out of the product's active lots FIFO, same as a
-    // sale of a no-lot line, so a supplier return of a batch-tracked product
-    // keeps branch_batch_stock in step with branch_stock instead of leaving the
-    // lot ledger high (a product×branch lot drift). Fetched once for the return.
-    const supplierFifoLots = await readFifoLotAvailabilityForCart(
-      db,
-      body.items.map((i) => ({ productId: Number(i.product_id), branchId: Number(i.branch_id || body.branch_id || 0) })),
-    )
     // Part-77 (oversell-clamp audit): validate availability BEFORE composing
     // the deduction — a supplier return can never send back more units than
     // the branch holds, and the old MAX(0, ...) clamp silently floored the
@@ -2954,9 +2995,9 @@ app.post('/supplier', async (c) => {
       }
       supplierAvailability.set(availabilityKey, remaining - qty)
     }
-    for (const item of body.items) {
+    for (const [itemIndex, item] of body.items.entries()) {
       const qty = toNumber(item.quantity, 0)
-      const unitCostUsd = firstRecordedCost(item.cost_price_usd, item.unit_cost_usd)
+      const unitCostUsd = linePlans[itemIndex].unitCostUsd
       const unitCostKhr = firstRecordedCost(item.cost_price_khr, item.unit_cost_khr)
       const totalUsd = unitCostUsd === null ? null : Number((qty * unitCostUsd).toFixed(2))
       const totalKhr = unitCostKhr === null ? null : Math.round(qty * unitCostKhr)
@@ -2988,24 +3029,11 @@ app.post('/supplier', async (c) => {
               ON CONFLICT(product_id, branch_id) DO UPDATE SET quantity = branch_stock.quantity - @quantity`,
         params: { product_id: item.product_id, branch_id: itemBranchId, quantity: qty },
       })
-      // Lot-ledger parity: pull the same units out of the product's active lots
-      // FIFO, strict for the same reason as the aggregate above (takes are
-      // bounded by the just-read availability, so only a race can overdraw --
-      // abort, don't clamp). The shared
-      // availability is consumed so a second line of the same product at this
-      // branch can't double-take a lot; any uncovered remainder is legacy
-      // unlotted stock that rides branch_stock alone, matching the bump above.
-      let supplierReturnTakes: Array<{ batchId: number; quantity: number }> = []
-      if (itemBranchId) {
-        const lots = supplierFifoLots.get(`${item.product_id}:${itemBranchId}`) || []
-        const { takes } = allocateAcrossLots(lots, qty)
-        supplierReturnTakes = takes
-        for (const take of takes) {
-          const lot = lots.find((entry) => entry.batchId === take.batchId)
-          if (lot) lot.available -= take.quantity
-          statements.push(decrementBatchStockStrictStatement(take.batchId, itemBranchId, take.quantity))
-        }
-      }
+      // The received dates give up the same units, strictly for the same reason:
+      // only a race can overdraw, and that aborts. Units under no date are
+      // legacy stock that rides branch_stock alone.
+      const supplierReturnTakes = linePlans[itemIndex].takes
+      if (itemBranchId) for (const take of supplierReturnTakes) statements.push(decrementBatchStockStrictStatement(take.batchId, itemBranchId, take.quantity))
       supplierPerItemBatchSplits.push(supplierReturnTakes.map((take) => ({
         batchId: take.batchId,
         branchId: itemBranchId,
@@ -3205,6 +3233,7 @@ app.patch('/:id', async (c) => {
   } catch (error) {
     const stockGuard = productStockGuardError(error)
     if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
+    if (error instanceof ReturnExchangeError) return c.json({ error: error.message, code: error.code }, error.statusCode)
     return c.json({ error: (error as Error).message }, 400)
   }
   const requestJson = JSON.stringify(canonicalIntent)
@@ -3282,12 +3311,17 @@ app.patch('/:id', async (c) => {
   const existingItems = await db.prepare('SELECT * FROM return_items WHERE return_id = ? ORDER BY id').all<{
     id: number; sale_item_id: number | null; product_id: number | null; product_name: string | null; quantity: number
     return_to_stock: number; stock_action: string | null; branch_id: number | null; cost_price_usd: number | null; cost_price_khr: number | null
-    batch_id: number | null
+    batch_id: number | null; applied_price_usd: number | null; applied_price_khr: number | null
   }>([id])
   let newItems: ReturnItemInput[] = Array.isArray(body.items) ? body.items : existingItems
+  // Every line of the sale, read once: its costs, its prices, and how many units were sold and came back with an import.
+  const editSaleLines = existing.sale_id
+    ? await db.prepare('SELECT id,product_id,branch_id,quantity,returned_quantity,cost_price_usd,cost_price_khr,applied_price_usd,applied_price_khr FROM sale_items WHERE sale_id=? ORDER BY id')
+      .all<{ id: number; product_id: number | null; branch_id: number | null; quantity: number; returned_quantity: number | null; cost_price_usd: number | null; cost_price_khr: number | null; applied_price_usd: number | null; applied_price_khr: number | null }>([existing.sale_id])
+    : []
   if (Array.isArray(body.items)) {
-    const sourceRows = existing.sale_id
-      ? await db.prepare('SELECT id,product_id,branch_id,cost_price_usd,cost_price_khr FROM sale_items WHERE sale_id=?').all<Record<string, unknown>>([existing.sale_id])
+    const sourceRows: Record<string, unknown>[] = existing.sale_id
+      ? editSaleLines
       : await selectInChunks([...new Set(newItems.map(item => Number(item.product_id)).filter(id => id > 0))], 0, chunk => db.prepare(`SELECT id,cost_price_usd,cost_price_khr FROM products WHERE id IN (${chunk.map(() => '?').join(',')})`).all<Record<string, unknown>>(chunk))
     try {
       newItems = newItems.map(item => {
@@ -3400,19 +3434,14 @@ app.patch('/:id', async (c) => {
   // line) has only the posted price to go on. A return against a sale is
   // priced from that sale's lines, matched exactly as POST / matches them:
   // by sale_item_id, else by product_id (capped at the recorded price).
-  const editSalePriceLines = existing.sale_id
-    ? await db.prepare('SELECT id,product_id,applied_price_usd,applied_price_khr FROM sale_items WHERE sale_id=? ORDER BY id')
-      .all<{ id: number; product_id: number | null; applied_price_usd: number | null; applied_price_khr: number | null }>([existing.sale_id])
-    : []
+  const editSalePriceLines = editSaleLines
+  // A return recorded without a sale has only its own lines to go by: an edit may lower it, never raise it.
+  if (!existing.sale_id && raisesReturnWithoutSale(existingItems, newItems)) return c.json(RETURN_WITHOUT_SALE_LOWER_ONLY, 400)
   let editRefundPrices: Array<{ unitUsd: number; unitKhr: number; fromSaleLine: boolean }>
   try {
     editRefundPrices = newItems.map((item) => {
       if (!existing.sale_id) {
-        return resolveRefundUnitPrice({
-          saleLine: item.sale_item_id ? saleItemBatchInfoForEdit.get(Number(item.sale_item_id)) ?? null : null,
-          postedUsd: toNumber(item.applied_price_usd, 0),
-          postedKhr: toNumber(item.applied_price_khr, 0),
-        })
+        return resolveRefundUnitPrice({ saleLine: null, postedUsd: toNumber(item.applied_price_usd, 0), postedKhr: toNumber(item.applied_price_khr, 0) })
       }
       // Same rule POST / enforces through its quantity cap: a posted line on
       // a sale must name a sale item or a product, or there is no recorded
@@ -3496,8 +3525,7 @@ app.patch('/:id', async (c) => {
 
   let projectedTag: SaleReturnState | null = null
   if (linkedSale) {
-    const soldLines = await db.prepare('SELECT id,product_id,quantity,returned_quantity FROM sale_items WHERE sale_id=? ORDER BY id')
-      .all<{ id: number; product_id: number | null; quantity: number; returned_quantity: number | null }>([existing.sale_id])
+    const soldLines = editSaleLines
     // The sibling returns plus the units the import recorded as already
     // returned (RET-B F4), exactly as POST / counts them.
     const siblingLines = [...await db.prepare(`SELECT ri.sale_item_id,ri.product_id,ri.quantity
@@ -3532,6 +3560,7 @@ app.patch('/:id', async (c) => {
   // Declared out here (assigned inside the batch-building try) so the audit
   // row after the commit records the values the UPDATE actually wrote.
   let returnUpdateValues: Record<string, unknown> = {}
+  let productNotes: ProductNotes = {}
 
   // Damaged stock reversals are planned with every sellable-stock change.
   let editReversedDamaged: Awaited<ReturnType<typeof reverseDamagedLots>> = []
@@ -3731,8 +3760,7 @@ app.patch('/:id', async (c) => {
       for (const split of plan.splits) {
         statements.push(bulkAssertion('EXISTS(SELECT 1 FROM product_batches WHERE id=@batchId AND variant_product_id=@productId)',
           { batchId: split.batchId, productId: item.product_id }))
-        const received = planReceiveBatchStock({ productId: item.product_id, branchId: itemBranchId, quantity: split.quantity, batchId: split.batchId })
-        statements.push(...received.statements.map((statement) => ({ sql: statement.sql, params: statement.params as Record<string, unknown> })))
+        statements.push(...backToReceivedDateStatements({ productId: item.product_id, branchId: itemBranchId, batchId: split.batchId, quantity: split.quantity }) as typeof statements)
         if (plan.splits.length === 1 && split.quantity === quantity) resolvedBatchId = split.batchId
         itemSplits.push({ batchId: split.batchId, branchId: itemBranchId, quantity: split.quantity, saleItemId: item.sale_item_id ?? null })
       }
@@ -3843,9 +3871,11 @@ app.patch('/:id', async (c) => {
   // 2026): the debt it lowers first, the rest cash in its recorded currency.
   const editRefundCurrency = existing.refund_currency === 'KHR' ? 'KHR' : 'USD'
   let editOwedReductionUsd = 0
+  let editRefundRate = positiveRate(existing.exchange_rate) ?? SCHEMA_DEFAULT_EXCHANGE_RATE
   if (linkedSale) {
     const money = (await readSalesReturnMoney(db, [linkedSale.id])).get(linkedSale.id)
     if (!money) return c.json({ error: 'Original sale not found' }, 400)
+    editRefundRate = positiveRate(money.sale.exchange_rate) ?? editRefundRate
     try {
       const plan = planReturnMoney({ sale: money.sale, recompute: [returnId], returns: money.returns.map(row => ({
         id: Number(row.id), active: row.status !== 'cancelled', owedReductionUsd: row.owed_reduction_usd,
@@ -3858,7 +3888,23 @@ app.patch('/:id', async (c) => {
       throw error
     }
   }
-  if (editRefundCurrency === 'KHR' && refundCashUsd(Number(totalRefundUsd.toFixed(2)), editOwedReductionUsd) > 0 && !(Math.round(totalRefundKhr) > 0)) {
+  // How the edited refund is paid back. A return that names its methods and would now pay back another amount names them again; one that names none stays as it was.
+  const editDue = { due_usd: refundCashUsd(Number(totalRefundUsd.toFixed(2)), editOwedReductionUsd), was_usd: refundCashUsd(existing.total_refund_usd, Number(existing.owed_reduction_usd) || 0) }
+  let editRefund: CheckedRefund | null = null
+  if (canonicalIntent.refund_payments !== undefined) {
+    const methods = await db.prepare("SELECT (SELECT value FROM settings WHERE key='pos_payment_methods') AS methods,(SELECT value FROM settings WHERE key='pos_payment_method_kinds') AS kinds").get<{ methods: string | null; kinds: string | null }>()
+    try {
+      editRefund = requestedRefund(canonicalIntent, { dueUsd: editDue.due_usd, rate: editRefundRate, methods: methods?.methods, kinds: methods?.kinds })
+    } catch (error) {
+      if (error instanceof RefundPartsError) return c.json({ error: error.message, code: error.code, params: error.params }, 400)
+      throw error
+    }
+  } else if (storedRefund(existing) && editDue.due_usd !== editDue.was_usd) {
+    const name = `${String(existing.return_number || `#${returnId}`)}: $${editDue.due_usd.toFixed(2)} (before: $${editDue.was_usd.toFixed(2)})`
+    return c.json({ error: `This edit changes what is paid back. ${name}. Say how it is paid.`, code: 'return_refund_amount_changed', params: { returns: name },
+      refunds: [{ id: returnId, return_number: existing.return_number ?? null, ...editDue, exchange_rate: editRefundRate }] }, 409)
+  }
+  if (!editRefund && editRefundCurrency === 'KHR' && editDue.due_usd > 0 && !(Math.round(totalRefundKhr) > 0)) {
     return c.json({ error: 'This return has no riel price to refund in riel. Refund it in dollars.', code: 'return_refund_khr_unavailable' }, 400)
   }
 
@@ -3875,14 +3921,15 @@ app.patch('/:id', async (c) => {
     total_refund_usd: Number(totalRefundUsd.toFixed(2)),
     total_refund_khr: Math.round(totalRefundKhr),
     owed_reduction_usd: editOwedReductionUsd,
-    refund_currency: editRefundCurrency,
+    refund_currency: editRefund?.currency ?? editRefundCurrency,
+    ...editRefund?.columns,
     branch_id: body.branch_id || existing.branch_id,
     branch_name: branchName,
   }
   statements.push({
     sql: `UPDATE returns SET reason=@reason, return_type=@return_type, notes=@notes,
           total_refund_usd=@total_refund_usd, total_refund_khr=@total_refund_khr,
-          owed_reduction_usd=@owed_reduction_usd, refund_currency=@refund_currency,
+          owed_reduction_usd=@owed_reduction_usd, refund_currency=@refund_currency,${editRefund ? REFUND_COLUMNS.map((column) => ` ${column}=@${column},`).join('') : ''}
           branch_id=@branch_id, branch_name=@branch_name, updated_at=@updated_at WHERE id=@id`,
     params: {
       ...returnUpdateValues,
@@ -3957,14 +4004,21 @@ app.patch('/:id', async (c) => {
   const hasStockWrite = touchedProductIds.size > 0 || movedDamagedLot || editReversedDamaged.length > 0 || newItems.some(item => normalizeStockAction(item) === 'damaged')
   assertSaleRecordBatchBounds(hasStockWrite ? stockTransactionStatementCount(statements.length) : statements.length, canonicalIntent, eventBytes)
 
-  if (hasStockWrite) await executeStockTransaction(db, statements, 'retry')
-  else await db.batch(statements)
+  if (hasStockWrite) {
+    const own = { source: `return:${id}`, receipt: [linkedSale?.receipt_number, existing.return_number].filter(Boolean).join(' / ') }
+    const { notes } = await executeGoodsMove(db, statements, {
+      user: { ...user, id: authenticatedActorId }, policy: 'retry', away: [{ ...own, products: [] }],
+      back: [{ ...own, products: productsGivenBack(newItems), dates: editLotPlans.flatMap((plan) => plan.splits.map((split) => split.batchId)) }],
+    })
+    // An edit that leaves units standing is no news about the product.
+    productNotes = { ...notes, products_kept: undefined }
+  } else await db.batch(statements)
 
   } catch (error) {
 
     const stockGuard = productStockGuardError(error)
 
-    if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
+    if (stockGuard) return c.json(productStockGuardAnswer(stockGuard), 409)
     // All lot, branch, return-item and receipt writes share db.batch; a
     // conflict/storage failure rolls them all back before retry inspection.
     const retry = await db.prepare(`SELECT return_id,request_digest,response_json FROM return_mutation_receipts
@@ -4008,7 +4062,7 @@ app.patch('/:id', async (c) => {
     c.executionCtx.waitUntil(broadcast(c.env, 'sales', { action: 'update', id: existing.sale_id }))
   }
 
-  return c.json(fixedResponse)
+  return c.json({ ...fixedResponse, ...productNotes })
 })
 
 export default app

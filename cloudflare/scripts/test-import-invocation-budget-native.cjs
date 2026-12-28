@@ -289,7 +289,8 @@ async function receiptsScenario(H, n) {
   return {
     type: 'sales', policy: { source: 'budget' }, products: ps,
     csv: csvOf(['receipt_number', 'sale_date', 'branch', 'barcode', 'name', 'quantity', 'unit_price_usd', 'payment_method', 'sale_status'],
-      ps.map((p, i) => [`BUD-${i}`, clock(i, day), 'Shop', p.barcode, p.name, '1', '10', 'cash', i % 5 === 4 ? 'returned' : 'completed'])),
+      // A number the shop has already, on a sale of another day, is refused: every file brings its own.
+      ps.map((p, i) => [`BUD-${day}-${i}`, clock(i, day), 'Shop', p.barcode, p.name, '1', '10', 'cash', i % 5 === 4 ? 'returned' : 'completed'])),
   }
 }
 

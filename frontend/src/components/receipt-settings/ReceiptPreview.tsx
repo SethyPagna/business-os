@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useApp } from '../../app/AppContextCore.tsx'
 import type { ComponentType } from 'react'
 import {
   beginTrackedRequest,
@@ -38,6 +39,7 @@ function formatLoadError(error: unknown): string {
 }
 
 export default function ReceiptPreview({ tpl, settings }: ReceiptPreviewProps) {
+  const { t } = useApp() as { t?: (key: string) => string }
   const [ReceiptComp, setReceiptComp] = useState<ComponentType<ReceiptComponentProps> | null>(null)
   const [loadError, setLoadError] = useState<unknown>(null)
   const previewRequestRef = useRef(0)
@@ -120,7 +122,7 @@ export default function ReceiptPreview({ tpl, settings }: ReceiptPreviewProps) {
   if (loadError) {
     return (
       <div style={{ fontSize: 12, color: '#c00' }}>
-        <div style={{ padding: 8, fontWeight: 700 }}>Preview failed to load</div>
+        <div style={{ padding: 8, fontWeight: 700 }}>{t?.('receipt_preview_failed') || 'Preview failed to load'}</div>
         <pre style={{ fontSize: 11, whiteSpace: 'pre-wrap' }}>{formatLoadError(loadError)}</pre>
       </div>
     )

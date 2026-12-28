@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import react from '@vitejs/plugin-react'
-import { createServer } from 'vite'
+import { createServer } from './viteTestServer.ts'
 
 const group = { group_key: 'group-1', member_ids: [1, 2], blocked: null }
 const choice = { 'group-1': { keeper_id: 1 } }
@@ -69,7 +69,7 @@ assert.match(source, /applyError\?\.code !== 'review_reversed'/, 'a reversed rev
 assert.match(source, /unknownOutcome[\s\S]*same review receipt and request ID/, 'unknown outcomes explicitly resume the immutable request')
 assert.match(source, /choicesFrozen=\{Boolean\(finalized\)\}/, 'choices freeze after finalization')
 assert.match(source, /onPreviousPage[\s\S]*onNextPage/, 'one modal pages through the durable global review')
-assert.match(source.slice(source.indexOf('export function SelectedConflictGroupReviewModal')), /ModalCloseContext\.Consumer[\s\S]*requestClose \|\| onClose/, 'the footer Close preserves locally selected sources through the same unsaved guard as the header X')
+assert.doesNotMatch(source, /ModalCloseContext/, 'the window X is the one Close, with its unsaved guard: no second button in the footer')
 
 console.log('PASS selected conflict reviews show exact before/after, global choices, independent removal, one confirmation, and resumable receipts')
 

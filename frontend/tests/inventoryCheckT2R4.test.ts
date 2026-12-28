@@ -16,7 +16,8 @@ const KHMER = /[ក-៿]/
 assert.ok(list.includes('xl:order-last xl:flex xl:w-40 xl:justify-end'), 'the action area (the one main action and "...") has a fixed width from xl')
 
 // 2. Who created a task is in its sheet, labelled, not on the row (owner, 25 Dec 2026).
-assert.ok(!list.includes('data-task-issuer') && !list.includes('inventory_check_created_by'), 'no creator column on the row')
+// The header's "Created by" filter names the key; the rows (from the count row on) do not.
+assert.ok(!list.includes('data-task-issuer') && !list.slice(list.indexOf('function CountRow')).includes('inventory_check_created_by'), 'no creator column on the row')
 assert.ok(read('../src/components/inventory/inventoryCheckTaskDetailsText.ts').includes("label(t, 'inventory_check_created_by', 'Created by')"), 'the sheet names the creator')
 assert.ok(en.inventory_check_created_by && KHMER.test(km.inventory_check_created_by), 'both packs have the label')
 
