@@ -5021,8 +5021,8 @@ export async function foldDuplicateProductInto(
   // The loss a person named, one row per received date at that date's own cost; units on no date have no known cost. Read from the stock itself, before it is cleared below.
   if (writeOffStock && removal) {
     statements.push({
-      sql: `INSERT INTO inventory_movements (product_id, product_name, branch_id, branch_name, movement_type, quantity, unit_cost_usd, total_cost_usd, reason, user_id, user_name, created_at, batch_id, removal_kind)
-            SELECT @keeperId, @productName, gone.branch_id, (SELECT name FROM branches WHERE id = gone.branch_id), 'write_off', gone.quantity, gone.cost, ROUND(gone.cost * gone.quantity, 4),
+      sql: `INSERT INTO inventory_movements (product_id, product_name, branch_id, branch_name, movement_type, quantity, unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, user_id, user_name, created_at, batch_id, removal_kind)
+            SELECT @keeperId, @productName, gone.branch_id, (SELECT name FROM branches WHERE id = gone.branch_id), 'write_off', gone.quantity, gone.cost, NULL, ROUND(gone.cost * gone.quantity, 4), NULL,
               @reason, @userId, @userName, CURRENT_TIMESTAMP, gone.batch_id, @removalKind
             FROM (
               SELECT bbs.branch_id AS branch_id, pb.id AS batch_id, bbs.quantity AS quantity, pb.unit_cost_usd AS cost

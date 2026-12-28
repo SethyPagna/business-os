@@ -172,6 +172,7 @@ async function main() {
   const stockOnly = staticCallSiteScan()
   assert.deepEqual(stockOnly, [
     "lib/saleBulkStatus.ts: ['sales', 'stock', ...productListVersions(moved)]", // stock-only unless a removed product came back or went again
+    "routes/lossSorting.ts: 'stock'", // writes only the group of an old loss: no quantity, no received date, so no answer of this route changes
     "routes/sales.ts: ['stock', 'sales', ...productListVersions(productNotes)]", // the cancel of one sale: the same
     "routes/sales.ts: ['stock', 'sales']",
     "routes/sales.ts: ['stock', 'sales']",
@@ -180,7 +181,7 @@ async function main() {
   // `inventory` is only ever bumped together with `products` (system reset), so a key that dropped it would be observationally equal today: the one equivalent mutant, shown by this scan, not by a row.
   const inventorySites = bumpCallSites((list) => /'inventory'/.test(list))
   assert.ok(inventorySites.length >= 1 && inventorySites.every((site) => /'products'/.test(site)), `every bump of 'inventory' also bumps 'products': ${inventorySites}`)
-  console.log(`PASS call-site scan: ${stockOnly.length} literal stock-only bump sites, all sale writes; ${inventorySites.length} 'inventory' bump sites, every one with 'products'`)
+  console.log(`PASS call-site scan: ${stockOnly.length} literal stock-only bump sites, all sale writes but the sorting of old losses; ${inventorySites.length} 'inventory' bump sites, every one with 'products'`)
 
   // 3. mutants: a key that drops a component that matters must be caught
   const mutants = [

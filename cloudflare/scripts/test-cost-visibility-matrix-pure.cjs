@@ -127,6 +127,8 @@ const PROJECTED = {
   'productCost.ts': [/canViewAcquisitionCosts/],
   'backups.ts': [/isAdminControlUser\(user\)/],
   'inventoryCheckProducts.ts': [/getInventoryCheckAccess\(actor\)/, /readInventoryCheckProducts\(db, actor, query,/, /currentInventoryCheckActor\(db, principal\)/],
+  // The old losses with their value: administrators only, asked before every answer of the file.
+  'lossSorting.ts': [/app\.use\('\*', async \(c, next\) => \{\s*if \(!isAdminControlUser\(c\.get\('user'\)\)\) return c\.json\(\{[^}]*code: 'forbidden' \}, 403\)/],
 }
 // route files that never put a cost-bearing field in a response (checked below)
 // salesDaily.ts (POST /api/system/sales-daily/rebuild) is admin-only and answers day COUNTS only (seeded, marked, backlog); it never reads or returns a stored payload. The stored
