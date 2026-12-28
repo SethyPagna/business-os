@@ -87,10 +87,10 @@ async function main() {
   await run('blind, lot writer', () => blind(world()))
   const file = 'lib/inventoryCheckSessions.ts'
   for (const [label, from, target] of [
-    ['plain writer rule', "if (unexplained.length) fail(400, 'inventory_check_reason_required', { productIds: unexplained.map(item => item.line.productId) })\n  const now", () => rule(world(planted, 'off'))],
+    ['plain writer rule', "if (missing.length) fail(400, 'inventory_check_reason_required', { productIds: missing.map(item => item.line.productId) })", () => rule(world(planted, 'off'))],
     ['lot writer rule', "  if (unexplained.length) fail(400, 'inventory_check_reason_required', { productIds: unexplained })\n", () => rule(world(planted))],
   ]) {
-    var planted = { [file]: [[from, label === 'plain writer rule' ? 'const now' : '']] }
+    var planted = { [file]: [[from, '']] }
     let killed = false
     try { await target() } catch { killed = true }
     console.log(`${killed ? 'KILLED' : 'SURVIVED'} ${label}`); if (!killed) failures.push(`mutant: ${label}`)
