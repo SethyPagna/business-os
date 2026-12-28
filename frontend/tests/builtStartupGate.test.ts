@@ -51,6 +51,10 @@ try {
     fs.writeFileSync(path.join(assets, `${entry}-12345678.js`), 'export const value = 1;')
   }
   fs.writeFileSync(path.join(assets, 'FeesPage-12345678.js'), 'import "./fees-api-12345678.js"; export const value = 1;')
+  // Two windows that a page loads only when somebody opens them, and the pages checked for that.
+  for (const entry of ['file-picker-modal', 'user-profile-modal', 'Products', 'Inventory', 'Branches', 'Contacts']) {
+    fs.writeFileSync(path.join(assets, `${entry}-12345678.js`), 'export const value = 1;')
+  }
   // The validator also checks the language packs (I6-1): JSON text behind a
   // default export, and the early Khmer preload naming an emitted chunk.
   for (const language of ['en', 'km']) {
@@ -64,7 +68,7 @@ try {
   fs.writeFileSync(path.join(assets, 'fixture.css'), [400, 500, 600].map(weight => `@font-face{font-family:Noto Sans Khmer;font-weight:${weight};src:url(/assets/fixture.woff2)}`).join('\n'))
   const valid = verify()
   assert.equal(valid.status, 0, valid.stdout + valid.stderr)
-  assert.match(valid.stdout, /emitted static chunk graph: 28 chunks, zero cycles/)
+  assert.match(valid.stdout, /emitted static chunk graph: 34 chunks, zero cycles/)
   // A till page that statically imports SheetJS must fail the gate.
   fs.writeFileSync(path.join(assets, 'vendor-xlsx-12345678.js'), 'export const xlsx = 1;')
   fs.writeFileSync(path.join(assets, 'POS-12345678.js'), 'import { xlsx } from "./vendor-xlsx-12345678.js"; export const value = xlsx;')
@@ -86,6 +90,18 @@ try {
     assert.notEqual(result.status, 0)
     assert.match(result.stdout + result.stderr, pattern)
   }
+  // The file picker comes with nobody but the import windows; the profile window not with these pages, not even through another file.
+  write('Contacts', 'import { value } from "./file-picker-modal-12345678.js"; export const contacts = value;')
+  failure(verify(), /only the import windows may load the file picker up front/)
+  write('Contacts', 'export const value = 1;')
+  write('ContactImportModal', 'import { value } from "./file-picker-modal-12345678.js"; export const picker = value;')
+  assert.equal(verify().status, 0, 'the import window draws the picker itself')
+  write('app-api-methods', 'import { value } from "./user-profile-modal-12345678.js"; export const methods = value;')
+  write('Branches', 'import { methods } from "./app-api-methods-12345678.js"; export const branches = methods;')
+  failure(verify(), /Branches must not load the profile window up front/)
+  write('app-api-methods', 'export const value = 1;')
+  write('Branches', 'export const value = 1;')
+  fs.rmSync(path.join(assets, 'ContactImportModal-12345678.js'))
   write('ReceiptSettings', 'import { value } from "./catalog-editor-12345678.js"; export const settings = value;')
   failure(verify(), /only the catalog route may statically import catalog-editor/)
   write('ReceiptSettings', 'export const value = 1;')

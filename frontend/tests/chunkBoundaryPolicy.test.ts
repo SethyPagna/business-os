@@ -362,10 +362,12 @@ if (process.argv.includes('--bundle')) {
   assert.deepEqual(files.filter(file => graph.get(file)?.includes(picker[0]) && !/^(ContactImportModal|BulkImportModal)-[\w-]{8}\.js$/.test(file)), [], 'only the import windows may load the file picker up front')
   console.log('PASS the file picker window is loaded by no page up front')
   // The profile window brings the shift screens with it (some 150 KB); one unpinned icon was enough to load it with these pages.
+  const profile = files.filter(file => /^user-profile-modal-[\w-]{8}\.js$/.test(file))
+  assert.equal(profile.length, 1, 'exactly one user-profile-modal chunk')
   for (const name of ['Products', 'Inventory', 'Branches', 'Contacts']) {
     const entry = files.find(file => new RegExp(`^${name}-[\\w-]{8}\\.js$`).test(file))
     assert.ok(entry, `missing exact ${name} chunk`)
-    assert.equal([...closureOf([entry])].some(file => /^user-profile-modal-[\w-]{8}\.js$/.test(file)), false, `${name} must not load the profile window up front`)
+    assert.equal([...closureOf([entry])].some(file => profile.includes(file)), false, `${name} must not load the profile window up front`)
   }
   console.log('PASS Products, Inventory, Branches and Contacts load no profile window up front')
   const css = fs.readdirSync(assets).filter(file => file.endsWith('.css'))
