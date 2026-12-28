@@ -33,6 +33,18 @@ const serialized = (value: unknown) => JSON.stringify(value)
 const userOf = (row: any) => ({ role_code: row.role_code, role_permissions: row.role_permissions, permissions: row.permissions })
 
 assert.ok(cases.users.length >= 8)
+// The page's list and the server's list hold the same names: a figure added to one alone would stay in what the screen keeps.
+{
+  const listOf = (file: string, name: string): string[] => {
+    const body = fs.readFileSync(path.join(import.meta.dirname, '..', '..', file), 'utf8').match(new RegExp(`const ${name} = \\[([^\\]]*)\\]`))
+    assert.ok(body, `${name} in ${file}`)
+    return [...body[1].matchAll(/'(\w+)'/g)].map((match) => match[1])
+  }
+  const server = 'cloudflare/src/lib/shiftReconciliation.ts'
+  const expected = [...listOf(server, 'SHIFT_FIGURE_COST_KEYS'), ...listOf(server, 'LOSS_GROUP_KEYS')].sort()
+  assert.ok(expected.length >= 13 && COST_KEYS.every((key) => expected.includes(key)), 'the server list was read')
+  assert.deepEqual(listOf('frontend/src/components/shifts/shiftReportModel.ts', 'SHIFT_FIGURE_COST_KEYS').sort(), expected, 'page and server drop the same cost figures')
+}
 for (const row of cases.users) {
   const seen = shiftFiguresForViewer(full, userOf(row)) as any
   // Business results block.
