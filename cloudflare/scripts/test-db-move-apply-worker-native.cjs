@@ -77,7 +77,7 @@ export default {
       await setTriggerGates(target, 'gated')
       return Response.json({ ms: Date.now() - at })
     }
-    const result = await applyChanges(source, target, { untilMs: Date.now() + 120000, first: true })
+    const result = await applyChanges(source, target, { untilMs: Date.now() + 120000 })
     return Response.json({ ms: Date.now() - at, result, calls: trip.calls, waits: trip.waits })
   },
 }
@@ -221,7 +221,7 @@ async function main() {
   await sell()
   const meter = { calls: 0, statements: 0, batch: 0, making: 0 }
   const started = performance.now()
-  const through = await core.applyChanges(bridged(core, db, meter), bridged(core, dst, meter), { untilMs: Date.now() + 120_000, first: true })
+  const through = await core.applyChanges(bridged(core, db, meter), bridged(core, dst, meter), { untilMs: Date.now() + 120_000 })
   const total = performance.now() - started
   assert.equal(through.stopped, undefined, JSON.stringify(through.stopped))
   lines.push(`the same sale through the bridge | rows ${through.rows} | calls ${meter.calls} | statements ${meter.statements} | ${total.toFixed(0)} ms = batch() ${meter.batch.toFixed(0)} + prepare and bind ${meter.making.toFixed(0)} + rest ${(total - meter.batch - meter.making).toFixed(0)}`)

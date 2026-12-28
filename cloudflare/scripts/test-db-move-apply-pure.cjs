@@ -195,7 +195,7 @@ async function pair(core, fromKind, toKind) {
   await core.installCapture(from.driver, { phase: 'live', gen: 1 })
   const to = await follow(core, from.db, toKind)
   nameRows(core, from.db)
-  await applied(core, from, to, 'first filling', { first: true })
+  await applied(core, from, to, 'first filling')
   return { from, to }
 }
 
@@ -248,7 +248,7 @@ async function bothDirections(core) {
 
 /** One part per call: the follower's stored size, and a time limit that has passed. */
 async function onePart(core, from, to, rows, options) {
-  to.db.prepare("INSERT INTO _move_state(key,value) VALUES('part',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ rows, ceiling: 500 }))
+  to.db.prepare("INSERT INTO _move_state(key,value) VALUES('part',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(rows))
   const result = await apply(core, from, to, { untilMs: 0, ...options })
   assert.equal(result.stopped, undefined, JSON.stringify(result.stopped))
   return result
@@ -454,7 +454,7 @@ async function stops(core) {
   // The whole check, asked for when a mover starts, sees a trigger whose text changed; the cheap one does not.
   from.db.exec('DROP TRIGGER _move_u_sales')
   from.db.exec('CREATE TRIGGER "_move_u_sales" AFTER UPDATE ON "sales" BEGIN SELECT 1; END')
-  assert.deepEqual((await apply(core, from, to, { check: 'whole' })).stopped, { code: 'capture_incomplete', table: 'sales' })
+  assert.equal((await core.captureComplete(from.driver)).complete, false, 'the whole check, which the mover asks for when it starts, sees it')
   assert.equal((await apply(core, from, to)).stopped, undefined, 'the cheap check counts triggers only')
   from.db.exec('DROP TRIGGER _move_u_sales')
   from.db.exec(trigger)
@@ -503,7 +503,7 @@ async function lostAnswers(core) {
         from.db.exec(`INSERT INTO categories(name) VALUES ('lost ${which} ${at}'); UPDATE categories SET name = name || '!' WHERE name LIKE 'lost ${which} %' AND name NOT LIKE '%!'; INSERT INTO categories(name) VALUES ('more ${which} ${at}')`)
         const counter = { calls: 0 }
         // Parts of one row, so that a tail in parts meets the loss too.
-        to.db.prepare("INSERT INTO _move_state(key,value) VALUES('part',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run('{"rows":2,"ceiling":2}')
+        to.db.prepare("INSERT INTO _move_state(key,value) VALUES('part',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run('2')
         const first = which === 'source'
           ? await apply(core, losing(core, from, at, counter), to)
           : await apply(core, from, losing(core, to, at, counter))
@@ -522,7 +522,7 @@ async function twoRunners(core) {
   const { from, to } = await pair(core, 'd1', 'turso')
   for (let round = 0; round < 5; round += 1) {
     for (let i = 0; i < 12; i += 1) from.db.exec(`INSERT INTO categories(name) VALUES ('two ${round} ${i}')`)
-    to.db.prepare("INSERT INTO _move_state(key,value) VALUES('part',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run('{"rows":3,"ceiling":3}')
+    to.db.prepare("INSERT INTO _move_state(key,value) VALUES('part',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run('3')
     const results = await Promise.all([apply(core, from, to), apply(core, from, to)])
     for (const result of results) assert.ok(!result.stopped || result.stopped.code === 'follower_changed', JSON.stringify(result.stopped))
     assert.equal(results[0].rows + results[1].rows, 12, `round ${round}: each row written once`)
@@ -596,7 +596,7 @@ async function randomChanges(core) {
       const batch = 20 + random(400)
       for (let i = 0; i < batch; i += 1) state.done += randomWrite(from.db, random, state) ? 1 : 0
       // Some rounds in small parts, some at once; the shop writes on while the follower reads and writes.
-      if (random(3) === 0) to.db.prepare("INSERT INTO _move_state(key,value) VALUES('part',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ rows: 1 + random(40), ceiling: 500 }))
+      if (random(3) === 0) to.db.prepare("INSERT INTO _move_state(key,value) VALUES('part',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(1 + random(40)))
       state.open = true
       for (let i = 0; i < 1 + random(3); i += 1) {
         const result = await apply(core, busyFrom, busyTo, { untilMs: 0 })
@@ -624,8 +624,8 @@ async function fillingUnderWrites(core) {
     let result
     let calls = 0
     do {
-      to.db.prepare("INSERT OR IGNORE INTO _move_state(key,value) VALUES('part','{\"rows\":25,\"ceiling\":25}')").run()
-      result = await apply(core, withShop(from, from.db, random, state, 40), withShop(to, from.db, random, state, 40), { first: true, untilMs: 0 })
+      to.db.prepare("INSERT OR IGNORE INTO _move_state(key,value) VALUES('part','25')").run()
+      result = await apply(core, withShop(from, from.db, random, state, 40), withShop(to, from.db, random, state, 40), { untilMs: 0 })
       assert.equal(result.stopped, undefined, JSON.stringify(result.stopped))
       calls += 1
       if (!result.whole) assert.equal((await core.unfinishedRows(to.driver)).whole, false)
@@ -633,7 +633,7 @@ async function fillingUnderWrites(core) {
       assert.ok(calls < 300, 'the filling ends')
     } while (!result.whole)
     state.open = false
-    await applied(core, from, to, 'filling under writes', { first: true })
+    await applied(core, from, to, 'filling under writes')
     equalSides(core, from.db, to.db, `${fromKind} to ${toKind}, filled under writes`)
     console.log(`PASS ${fromKind} to ${toKind}: first filling in ${calls} calls with ${state.done} shop writes between its statements`)
   }
@@ -760,10 +760,10 @@ async function listStamp(core) {
 // ---- the size of a part follows its time ----
 
 /** One part a call, under a clock of the test's own: `cost(rows)` is what the writing transaction of a part takes. */
-async function sizesUnder(core, costs) {
+async function sizesUnder(core, size, costs) {
   const { from, to } = await pair(core, 'd1', 'turso')
-  for (let i = 0; i < 300; i += 1) from.db.exec(`INSERT INTO categories(name) VALUES ('sized ${i}')`)
-  to.db.prepare("INSERT INTO _move_state(key,value) VALUES('part',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run('{"rows":32,"ceiling":500}')
+  for (let i = 0; i < 600; i += 1) from.db.exec(`INSERT INTO categories(name) VALUES ('sized ${i}')`)
+  to.db.prepare("INSERT INTO _move_state(key,value) VALUES('part',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(size))
   const real = Date.now
   let clock = real()
   let cost = null
@@ -785,11 +785,13 @@ async function sizesUnder(core, costs) {
 async function partSizes(core) {
   const perRow = (ms) => (rows) => ms * rows
   const times = (n, cost) => Array(n).fill(cost)
-  const slow = await sizesUnder(core, [...times(7, perRow(2000)), ...times(4, perRow(10))])
-  assert.deepEqual(slow, [32, 16, 8, 4, 2, 1, 1, 1, 2, 4, 8], 'a time that comes from the rows halves down to one row, and quick ones grow it')
-  const fixed = await sizesUnder(core, times(5, () => 2000))
-  assert.deepEqual(fixed, [32, 16, 32, 32, 32], 'a time that does not come from the rows leaves the size')
-  console.log(`PASS parts by time: cost per row ${slow.join(' ')}; fixed cost ${fixed.join(' ')}`)
+  const slow = await sizesUnder(core, 32, [...times(5, perRow(200)), ...times(4, perRow(1))])
+  assert.deepEqual(slow, [32, 16, 12, 13, 12, 13, 26, 52, 104], 'a time that comes from the rows settles under the aim, and quick ones grow the part')
+  const fixed = await sizesUnder(core, 1, times(6, () => 1600))
+  assert.deepEqual(fixed, [1, 2, 4, 7, 11, 18], 'a fixed time under the aim never drives the size down')
+  const held = await sizesUnder(core, 32, times(4, () => 2000))
+  assert.deepEqual(held, [32, 40, 50, 63], 'nor does one of 2 seconds')
+  console.log(`PASS parts by time: cost per row ${slow.join(' ')}; fixed 1.6 s ${fixed.join(' ')}; fixed 2 s ${held.join(' ')}`)
 }
 
 // ---- a list written again, one row short ----
@@ -974,43 +976,131 @@ async function lookupsUseIndexes(core) {
 }
 
 /** Each statement of the follower takes `perStatement` ms of a false clock; past 5 s the transaction is refused whole. */
-async function slowFollower(core) {
-  const { from, to } = await pair(core, 'd1', 'turso')
-  for (let i = 0; i < 300; i += 1) from.db.exec(`INSERT INTO categories(name) VALUES ('slow ${i}')`)
+/** The test's clock, and a follower driver and loader through `each`. */
+async function onClock(run) {
   const real = Date.now
   let clock = real()
   Date.now = () => clock
-  const sizes = []
-  const refused = []
-  const slow = (perStatement) => (driver) => ({
-    kind: driver.kind,
-    independent: (stmts) => driver.independent(stmts),
-    atomic: async (stmts, options) => {
-      const rows = stmts.filter((one) => /^INSERT INTO "categories"/.test(one.sql)).length
-      if (!rows) return driver.atomic(stmts, options)
-      clock += stmts.length * perStatement
-      if (stmts.length * perStatement > 5000) {
-        refused.push(rows)
-        throw new core.SqlError({ code: 'outcome_unknown', retryable: false, raw: 'interrupted' })
+  try { return await run((ms) => { clock += ms }, () => clock) } finally { Date.now = real }
+}
+const through = (end, each) => {
+  const wrap = (driver) => driver && { ...driver, kind: driver.kind, independent: (stmts) => driver.independent(stmts), atomic: (stmts, options) => each(driver, stmts, options) }
+  return { ...end, driver: wrap(end.driver), loader: wrap(end.loader) }
+}
+const writes = (stmts) => stmts.some((one) => one.sql.includes('apply_pass=1'))
+const inserted = (stmts) => stmts.filter((one) => /^INSERT INTO "categories"/.test(one.sql)).length
+const many = (db, n, tag) => { db.exec('BEGIN'); for (let i = 0; i < n; i += 1) db.exec(`INSERT INTO categories(name) VALUES ('${tag} ${i}')`); db.exec('COMMIT') }
+const storedSize = (to) => to.db.prepare("SELECT value FROM _move_state WHERE key='part'").get()?.value
+const refusal = (core, code) => new core.SqlError({ code, retryable: false, raw: `refused: ${code}` })
+
+async function slowFollower(core) {
+  const { from, to } = await pair(core, 'd1', 'turso')
+  many(from.db, 300, 'slow')
+  await onClock(async (pass, now) => {
+    const sizes = []
+    const refused = []
+    const slow = (perStatement) => through(to, async (driver, stmts, options) => {
+      if (writes(stmts)) {
+        pass(stmts.length * perStatement)
+        if (stmts.length * perStatement > 5000) { refused.push(inserted(stmts)); throw refusal(core, 'outcome_unknown') }
+        sizes.push(inserted(stmts))
       }
-      sizes.push(rows)
       return driver.atomic(stmts, options)
-    },
-  })
-  const slowed = (perStatement) => ({ ...to, driver: slow(perStatement)(to.driver), loader: slow(perStatement)(to.loader) })
-  try {
-    const result = await apply(core, from, slowed(60), { untilMs: clock + 3_600_000 })
+    })
+    const result = await apply(core, from, slow(60), { untilMs: now() + 3_600_000 })
     assert.equal(result.stopped, undefined, JSON.stringify(result.stopped))
     assert.equal(result.whole, true)
     assert.ok(refused.length > 0 && new Set(refused).size === refused.length, `never twice over the limit at one size (${refused})`)
-    assert.ok(Math.max(...sizes) < Math.min(...refused), `parts stay under a size that was refused (${Math.max(...sizes)} < ${Math.min(...refused)})`)
     assert.equal(sizes.reduce((a, b) => a + b, 0), 300, 'nothing lost or doubled')
     equalSides(core, from.db, to.db, 'slow follower')
     from.db.exec("INSERT INTO categories(name) VALUES ('one too slow')")
-    const stuck = await apply(core, from, slowed(2000), { untilMs: clock + 3_600_000 })
-    assert.deepEqual(stuck.stopped, { code: 'row_too_slow', table: 'categories' })
-  } finally { Date.now = real }
-  console.log(`PASS slow follower: refused at ${refused.slice(0, -1).join(', ')} rows, then ${sizes.length} parts of at most ${Math.max(...sizes)}; one row too slow stops by name`)
+    const once = await apply(core, from, slow(2000), { untilMs: now() + 3_600_000 })
+    assert.deepEqual(once.stopped, { code: 'answer_lost', table: 'categories' }, 'one row refused once')
+    const twice = await apply(core, from, slow(2000), { untilMs: now() + 3_600_000 })
+    assert.deepEqual(twice.stopped, { code: 'row_too_slow', table: 'categories' }, 'and in a second call')
+    console.log(`PASS slow follower: refused at ${refused.slice(0, -2).join(', ')} rows, then ${sizes.length} parts of at most ${Math.max(...sizes)}; one row refused in two calls stops as too slow`)
+  })
+}
+
+/** Writes that hang: the size comes down, the call keeps its time, and it goes up again afterwards. */
+async function stalledWrites(core) {
+  const { from, to } = await pair(core, 'd1', 'turso')
+  many(from.db, 2_000, 'stall')
+  await onClock(async (pass, now) => {
+    let stalled = true
+    const sizes = []
+    const slow = through(to, async (driver, stmts, options) => {
+      if (writes(stmts)) {
+        pass(stalled ? 10_000 : 30)
+        if (stalled) throw refusal(core, 'outcome_unknown')
+        sizes.push(inserted(stmts))
+      }
+      return driver.atomic(stmts, options)
+    })
+    const began = now()
+    const result = await apply(core, from, slow, { untilMs: began + 60_000 })
+    assert.deepEqual(result.stopped, { code: 'answer_lost', table: null })
+    assert.ok(now() - began <= 70_000, `the call ends with its time (${now() - began} ms)`)
+    const down = Number(storedSize(to))
+    assert.ok(down > 1 && down < 20, `a size that came down (${down})`)
+    stalled = false
+    await applied(core, from, slow, 'after the stall')
+    assert.ok(Math.max(...sizes) === 500, `and up again (${sizes.join(' ')})`)
+    equalSides(core, from.db, to.db, 'stalled writes')
+    console.log(`PASS writes hang: down to ${down} rows within the call's time, afterwards ${sizes.join(' ')}`)
+  })
+}
+
+/** Every refusal that size can cause makes the part smaller, whatever its words; a guard or a busy database does not. */
+async function refusedSizes(core) {
+  for (const [fromKind, toKind, code] of [['d1', 'turso', 'unknown'], ['d1', 'turso', 'too_large'], ['turso', 'd1', 'cpu']]) {
+    const { from, to } = await pair(core, fromKind, toKind)
+    many(from.db, 300, code)
+    const tried = []
+    const refusing = through(to, async (driver, stmts, options) => {
+      const rows = inserted(stmts)
+      if (rows) tried.push(rows)
+      if (rows > 100) throw refusal(core, code)
+      return driver.atomic(stmts, options)
+    })
+    await applied(core, from, refusing, `refused with ${code}`)
+    equalSides(core, from.db, to.db, code)
+    assert.deepEqual(tried.slice(0, 3), [300, 150, 75], tried.join(' '))
+  }
+  for (const code of ['guard', 'constraint', 'quota_blocked', 'busy']) {
+    const { from, to } = await pair(core, 'd1', 'turso')
+    many(from.db, 60, code)
+    const refusing = through(to, async (driver, stmts, options) => { if (writes(stmts)) throw refusal(core, code); return driver.atomic(stmts, options) })
+    const result = await apply(core, from, refusing)
+    assert.ok(result.stopped && storedSize(to) === undefined, `${code}: ${JSON.stringify(result.stopped)}, size ${storedSize(to)}`)
+  }
+  console.log('PASS refusals: unknown, too large and CPU make the part smaller; guard, constraint, quota and busy do not')
+}
+
+/** Rows are asked for their sizes first; an answer that is still refused as too large brings the part down. */
+async function largeReads(core) {
+  const { from, to } = await pair(core, 'turso', 'd1')
+  const put = from.db.prepare("INSERT INTO undo_snapshots(id, kind, payload_json) VALUES (?, 'x', ?)")
+  const text = `{"a":"${'x'.repeat(40_000)}"}`
+  for (let i = 0; i < 300; i += 1) put.run(70_000 + i, text)
+  let limit = 10
+  let largest = 0
+  let refused = 0
+  const limited = through(from, async (driver, stmts, options) => {
+    const answer = await driver.atomic(stmts, options)
+    const size = JSON.stringify(answer.map((one) => one.rows)).length / 1048576
+    if (size > limit) { refused += 1; throw refusal(core, 'too_large') }
+    largest = Math.max(largest, size)
+    return answer
+  })
+  const first = await apply(core, limited, to, { untilMs: 0 })
+  assert.deepEqual([first.stopped, refused], [undefined, 0], 'nothing over 10 MB is asked')
+  assert.ok(first.rows > 0 && first.rows <= 6, `${first.rows} rows in the first part: what is written stays under 256 KB`)
+  limit = 0.5
+  await applied(core, limited, to, 'under a limit of half a MB')
+  assert.ok(refused > 0)
+  equalSides(core, from.db, to.db, 'large reads')
+  console.log(`PASS large rows: the first part ${first.rows} rows without a refusal; under a smaller limit ${refused} refusals, all rows through`)
 }
 
 async function privateValues(core) {
@@ -1029,7 +1119,7 @@ async function privateValues(core) {
     results.push(await apply(core, from, { ...to, driver: failing, loader: failing }))
     results.push(await apply(core, from, { ...to, driver: { ...failing, atomic: async () => { throw new core.SqlError({ code: 'unknown', retryable: false, raw: planted.join(' ') }) } } }))
   } finally { Object.assign(console, quiet) }
-  assert.deepEqual(results.map((result) => result.stopped), [{ code: 'apply_failed', table: null }, { code: 'apply_failed', table: null }])
+  assert.deepEqual(results.map((result) => result.stopped), [{ code: 'refused_constraint', table: null }, { code: 'refused_unknown', table: null }])
   for (const value of planted) assert.ok(!`${JSON.stringify(results)} ${said.join(' ')}`.includes(value), 'no value of a row in an answer or a log line')
   console.log('PASS a planted name and amount appear in no answer and no log line')
 }
@@ -1078,9 +1168,14 @@ async function controls() {
   await mustFail('the holders are looked up with IN', [['moveApply.ts', "ours.map((own, i) => `(\${own}) = (SELECT \${theirs[i]} FROM n\${condition})`).join(' AND ')", "`(\${ours}) IN (SELECT \${theirs} FROM n\${condition})`"]], lookupsUseIndexes)
   await mustFail('the condition of a partial key is forgotten', [['moveApply.ts', 'const also = key.where ? ` AND (${key.where})` : \'\'', "const also = ''"]], partialAndComputedKeys)
   await mustFail('an empty beat reads the schema', [['moveApply.ts', 'if (result.newest === follower.position && !follower.listed', 'if (result.newest < 0 && !follower.listed']], emptyBeat)
-  await mustFail('a slow part does not halve the next', [['moveApply.ts', 'ms <= SLOW_MS) return', 'ms <= LIMIT_MS) return']], partSizes)
-  await mustFail('a quick part does not grow the next', [['moveApply.ts', 'Math.min(PART_ROWS, ceiling, part.rows * 2)', 'Math.min(PART_ROWS, ceiling, part.rows)']], partSizes)
-  await mustFail('a halving that did not help is kept', [['moveApply.ts', 'if (before && rows <= before.rows >> 1', 'if (!before && rows <= 0']], partSizes)
+  await mustFail('the size does not follow the time', [['moveApply.ts', 'aim / Math.max(1, ms)', 'aim / aim']], partSizes)
+  await mustFail('the size is halved for any slow part', [['moveApply.ts', 'Math.max(0.5, aim / Math.max(1, ms))', '(ms > 1500 ? 0.5 : 2)']], partSizes)
+  await mustFail('only a lost answer makes a part smaller', [['moveApply.ts', "return !['outcome_unknown', 'network'].includes(error.code) || ms >= LATE_MS", "return ['outcome_unknown', 'network'].includes(error.code) && ms >= LATE_MS"]], refusedSizes)
+  await mustFail('a busy database makes the part smaller', [['moveApply.ts', "'quota_blocked', 'busy', 'overloaded'", "'quota_blocked', 'overloaded'"]], refusedSizes)
+  await mustFail('a call with no time left goes on trying', [['moveApply.ts', 'if (Date.now() >= options.untilMs) throw stop', 'void stop']], stalledWrites)
+  await mustFail('one refusal of one row is enough', [['moveApply.ts', "follower.state.get('oneRow') === String(follower.position) && ", '']], slowFollower)
+  await mustFail('the sizes are not asked first', [['moveApply.ts', 'if (count <= SIZED_ABOVE) return wanted', 'return wanted']], largeReads)
+  await mustFail('a read refused as too large stops the call', [['moveApply.ts', 'if (writing) throw error', 'throw error']], largeReads)
   await mustFail('a chain of reused row numbers is read row by row', [['moveApply.ts', "found === 'grown' && ++grown > 3", "found === 'grown' && ++grown < 0"]], writtenAgain)
   await mustFail('the transaction does not check gen', [['moveApply.ts', 'AND gen=${gen} AND position', 'AND position']], openedBetween)
   await mustFail('the transaction does not check the phase', [['moveApply.ts', " AND phase IN ('follower','left')", '']], openedBetween)
@@ -1096,12 +1191,12 @@ async function controls() {
   await mustFail('the guard does not look at the tail', [['moveApply.ts', ' AND NOT EXISTS(SELECT 1 FROM ${MOVE_TAIL_TABLE})', '']], opening)
   await mustFail('a side\'s own flags are taken along', [['moveApply.ts', 'NOT_COPIED_ROWS[table.name] ? ` AND', 'false ? ` AND']], leftOut)
   await mustFail('the quota counts are taken along', [['moveApply.ts', '!NOT_CAPTURED.includes(table) && ', '']], leftOut)
-  await mustFail('what a database says is passed on', [['moveApply.ts', "return 'apply_failed'", 'return error.message']], privateValues)
+  await mustFail('what a database says is passed on', [['moveApply.ts', 'return `refused_${error.code}`', 'return error.message']], privateValues)
   await mustFail('the follower raises its own list stamp', [['moveTriggers.ts', 'export const textOnFollower = (trigger: ShopTrigger): string => (trigger.cls ===', "export const textOnFollower = (trigger: ShopTrigger): string => (!trigger.name.startsWith('product_list_stamp') && trigger.cls ==="]], listStamp)
   await mustFail('the permit triggers are gated too', [['moveTriggers.ts', "return PERMIT_BODY.test(body) ? 'permit' : 'gated'", "return 'gated'"]], triggerClasses)
 }
 
-const CHECKS = [triggerClasses, gatesThereAndBack, removalWithOneGate, bothDirections, partsLinksAndHeldValues, brokenLink, ordinaryBeats, emptyBeat, stops, lostAnswers, twoRunners, opening, parkedValues, slowFollower, privateValues, fillingUnderWrites, originalTriggers, dailyTotals, dailyTotalsInParts, limitsAndSizes, lookupsUseIndexes, partialAndComputedKeys, partSizes, writtenAgain, openedBetween, leftOut, listStamp, randomChanges]
+const CHECKS = [triggerClasses, gatesThereAndBack, removalWithOneGate, bothDirections, partsLinksAndHeldValues, brokenLink, ordinaryBeats, emptyBeat, stops, lostAnswers, twoRunners, opening, parkedValues, slowFollower, stalledWrites, refusedSizes, largeReads, privateValues, fillingUnderWrites, originalTriggers, dailyTotals, dailyTotalsInParts, limitsAndSizes, lookupsUseIndexes, partialAndComputedKeys, partSizes, writtenAgain, openedBetween, leftOut, listStamp, randomChanges]
 
 async function main() {
   const core = await loadMove()

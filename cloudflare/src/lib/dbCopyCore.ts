@@ -205,15 +205,17 @@ export function pageSql(table: string, columns: readonly string[], rid: string, 
 /** The sizes of the rows the next page would hold, read first so that the page itself is bounded in bytes. */
 export function sizeSql(table: string, columns: readonly string[], rid: string, after: string | null, limit: number): string {
   if (after !== null && !RID.test(after)) throw new CopyRefusal('keyset_invalid', table)
-  const size = balancedSum(columns.map((column) => `coalesce(length(CAST(${quoteIdent(column)} AS BLOB)),0)`))
-  return `SELECT CAST(${rid} AS TEXT) AS k, ${size} AS b FROM ${quoteIdent(table)}${rowFilter(table, rid, after)} ORDER BY ${rid} LIMIT ${limit}`
+  return `SELECT CAST(${rid} AS TEXT) AS k, ${rowBytes(columns)} AS b FROM ${quoteIdent(table)}${rowFilter(table, rid, after)} ORDER BY ${rid} LIMIT ${limit}`
 }
 
+/** The bytes of one row's values, as an SQL expression. */
+export const rowBytes = (columns: readonly string[]): string => balancedSum(columns.map((column) => `coalesce(length(CAST(${quoteIdent(column)} AS BLOB)),0)`))
+
 /** How many of the sized rows one page takes (a row over the limit goes alone), and whether that reaches the table's end. */
-export function fitPage(sizes: ReadonlyArray<{ b?: unknown }>, asked: number): { rows: number; ended: boolean } {
+export function fitPage(sizes: ReadonlyArray<{ b?: unknown }>, asked: number, most = COPY_PAGE_BYTES): { rows: number; ended: boolean } {
   let bytes = 0
   let rows = 0
-  while (rows < sizes.length && (!rows || bytes + Number(sizes[rows].b) <= COPY_PAGE_BYTES)) bytes += Number(sizes[rows++].b)
+  while (rows < sizes.length && (!rows || bytes + Number(sizes[rows].b) <= most)) bytes += Number(sizes[rows++].b)
   return { rows, ended: sizes.length < asked && rows === sizes.length }
 }
 

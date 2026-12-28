@@ -8,7 +8,7 @@
 // never in which order to write them. While a tail is applied in parts the follower equals no moment of the source, and
 // _move_tail lists its rows until the last part is in.
 
-import { CopyRefusal, insertStmt, NOT_COPIED_ROWS, pageRows, pageSql, quoteIdent, type PageRow } from './dbCopyCore'
+import { CopyRefusal, fitPage, insertStmt, NOT_COPIED_ROWS, pageRows, pageSql, quoteIdent, rowBytes, type PageRow } from './dbCopyCore'
 import { CAPTURE_COUNT_SQL, captureComplete, MOVE_GAP_TABLE, MOVE_LOG_TABLE, MOVE_ROUTE_TABLE, NOT_CAPTURED } from './moveCapture'
 import { read, schemaOf, Stop, type Row, type Schema, type Table } from './moveSchema'
 import { MOVE_STATE_TABLE, MOVE_TAIL_TABLE } from './moveState'
@@ -21,9 +21,13 @@ import { STOCK_SCHEMA_EPOCH } from './stockTransaction'
 /** A part is at most this many rows and about this many bytes of values. */
 const PART_ROWS = 500
 const PART_BYTES = 256 * 1024
-/** A part that took longer halves the next one. Turso refuses a transaction at LIMIT_MS. */
-const SLOW_MS = 1500
-const LIMIT_MS = 5000
+/** The time the writing of a part should take; Turso refuses a transaction at 5 s, D1 a batch at 30 s. */
+const AIM_MS = { libsql: 2_500, d1: 15_000 }
+/** A lost answer after this long counts as a refusal for time. */
+const LATE_MS = 4_500
+/** A part of more rows than this asks for their sizes first, and takes what fits into PART_READ. */
+const SIZED_ABOVE = 50
+const PART_READ = 2 * 1024 * 1024
 const LIST_ROWS = 2000
 /** After this many written rows the whole capture check runs again. */
 const CHECK_ROWS = 10_000
@@ -398,24 +402,37 @@ function cutPart(log: Entry[], rows: Map<string, Map<string, PageRow>>, wanted: 
 
 // ---- the size of a part ----
 
-interface PartSize {
-  rows: number
-  ceiling: number
-  /** The slow part this size is half of: the next one shows whether halving helps. */
-  before?: { rows: number; ms: number }
-  /** Halving did not help, so slowness no longer halves. */
-  held?: boolean
+/** The next size after a part of `size` rows took `ms`: in proportion, at most doubled and at least halved. */
+function nextSize(size: number, ms: number, aim: number): number {
+  const ratio = Math.min(2, Math.max(0.5, aim / Math.max(1, ms)))
+  return Math.min(PART_ROWS, Math.max(1, ratio > 1 ? Math.ceil(size * ratio) : Math.floor(size * ratio)))
+}
+
+/** Whether a smaller part could pass. A guard, a constraint, a quota and a busy database say nothing about size. */
+function sizeMayHelp(error: SqlError, ms: number): boolean {
+  if (['guard', 'constraint', 'quota_blocked', 'busy', 'overloaded'].includes(error.code)) return false
+  return !['outcome_unknown', 'network'].includes(error.code) || ms >= LATE_MS
 }
 
 /**
- * The size after a part of `rows` rows took `ms`. Where the time does not come from the rows, halving would end at one
- * row for good: half the rows in more than two thirds of the time gives the size before back.
+ * The part `wanted` cut to what may be read in one answer: their sizes are asked first, with the copy tool's own measure.
  */
-function nextSize(part: PartSize, rows: number, ms: number): PartSize {
-  const { ceiling, before, held } = part
-  if (before && rows <= before.rows >> 1 && ms > (before.ms * 2) / 3) return { rows: before.rows, ceiling, held: true }
-  if (ms <= SLOW_MS) return { rows: Math.min(PART_ROWS, ceiling, part.rows * 2), ceiling }
-  return held ? part : { rows: Math.max(1, rows >> 1), ceiling, before: { rows, ms } }
+async function sized(source: SqlDriver, schema: Schema, log: Entry[], wanted: Wanted): Promise<Wanted> {
+  const count = [...wanted.values()].reduce((n, rids) => n + rids.size, 0)
+  if (count <= SIZED_ABOVE) return wanted
+  const tables = await schema.load([...wanted.keys()].filter(copied))
+  const found = await read(source, tables.map((table) => stmt(`SELECT CAST(${table.rid} AS TEXT) AS k, ${rowBytes(table.columns)} AS b FROM ${quoteIdent(table.name)} WHERE ${table.rid} IN (SELECT CAST(value AS INTEGER) FROM json_each(?))`, [JSON.stringify([...(wanted.get(table.name) as Set<string>)])])))
+  const bytes = new Map(found.flatMap((rows, i) => rows.map((row) => [keyOf(tables[i].name, String(row.k)), Number(row.b)] as const)))
+  const inOrder: Array<{ b: number }> = []
+  const seen = new Set<string>()
+  for (const { tbl, rid } of log) {
+    const key = keyOf(tbl, rid)
+    if (seen.has(key) || !wanted.get(tbl)?.has(rid)) continue
+    seen.add(key)
+    inOrder.push({ b: bytes.get(key) ?? 0 })
+  }
+  const { rows } = fitPage(inOrder, inOrder.length, PART_READ)
+  return rows < count ? firstRows(log, rows) : wanted
 }
 
 // ---- applying ----
@@ -425,137 +442,169 @@ async function wholeCheck(source: SqlDriver): Promise<void> {
   if (!complete) throw new Stop('capture_incomplete', problems[0].split(':')[1] ?? null)
 }
 
-/** Fixed codes only: what a database says can hold a value of a row. */
+/** Fixed words only: what a database says can hold a value of a row. */
 function codeOf(error: SqlError): string {
   if (error.guardCode === 'move_follower_changed') return 'follower_changed'
   if (error.code === 'outcome_unknown' || error.code === 'network') return 'answer_lost'
   if (error.code === 'busy' || error.code === 'overloaded') return 'follower_busy'
   if (error.code === 'quota_blocked') return 'quota_blocked'
-  return 'apply_failed'
+  return `refused_${error.code}`
 }
 
+/** The table of the statement that failed, where the driver knows the step. */
+const tableAt = (stmts: Stmt[], step: number | undefined): string | null => /\b(?:UPDATE|INSERT INTO|DELETE FROM) "([^"]+)"/.exec(stmts[step ?? -1]?.sql ?? '')?.[1] ?? null
+
 async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, result: Applied): Promise<void> {
-  if (options.check === 'whole') await wholeCheck(source)
   let follower = await followerOf(target)
   mustFollow(follower)
   result.position = follower.position
   // The size of a part is kept on the follower: a size Turso refused must not be tried again by the next call.
-  let part: PartSize = JSON.parse(follower.state.get('part') ?? 'null') ?? { rows: PART_ROWS, ceiling: PART_ROWS }
-  const asked = await readFollowed(source, follower, options.check === 'count', [aheadStmt(follower.position, part.rows)])
+  let size = int(follower.state.get('part') ?? PART_ROWS)
+  const asked = await readFollowed(source, follower, options.check === 'count', [aheadStmt(follower.position, size)])
   result.newest = asked.newest
   // Nothing new and nothing unfinished: one question to each side, and no schema is read.
-  if (result.newest === follower.position && !follower.listed && hasFilled(follower) && (!options.first || follower.state.has('filledAt'))) {
+  if (result.newest === follower.position && !follower.listed && hasFilled(follower)) {
     result.whole = true
     return
   }
   const schema = schemaOf(source, target)
   let unchecked = 0
-  let wanted: Wanted | null = firstRows(entriesOf(asked.rows[0]), part.rows)
+  let wanted: Wanted | null = null
+  let ahead: Entry[] | null = entriesOf(asked.rows[0])
+  let take = size
   // How far into the log this part reads, and how many rounds found a row missing.
   let reach = 0
   let grown = 0
+
+  /**
+   * After a failed call for a part of `rows` rows: a smaller part is stored and tried while there is time, or the call
+   * stops by name. One row refused for its time or size stops by the refusal's name, and as too slow the second time.
+   */
+  const smaller = async (error: unknown, ms: number, rows: number, table: string | null): Promise<void> => {
+    if (!(error instanceof SqlError)) throw error
+    const stop = new Stop(codeOf(error), table)
+    if (!sizeMayHelp(error, ms)) throw stop
+    if (rows <= 1) {
+      if (follower.state.get('oneRow') === String(follower.position) && ['outcome_unknown', 'unknown', 'cpu'].includes(error.code)) throw new Stop('row_too_slow', table)
+      await target.atomic([setState('oneRow', String(follower.position))])
+      throw stop
+    }
+    size = rows >> 1
+    await target.atomic([setState('part', String(size))])
+    if (Date.now() >= options.untilMs) throw stop
+    follower = await followerOf(target)
+    wanted = null
+  }
 
   for (let parts = 0; !parts || Date.now() < options.untilMs;) {
     const { gen, position } = follower
     result.position = position
     mustFollow(follower)
-    const firstFill = options.first === true && !follower.state.has('filledAt')
+    const firstFill = !hasFilled(follower)
     const unlisted = firstFill && !follower.listed
     const listFrom = unlisted ? null : Math.max(position, int(follower.state.get('listed') ?? 0))
 
-    // Read one moment. `wanted` grows until the part holds everything its writes depend on.
-    if (!wanted) reach = grown = 0
-    wanted ??= firstRows(entriesOf((await read(source, [aheadStmt(position, part.rows)]))[0]), part.rows)
-    reach ||= part.rows
-    const tables = await schema.load([...wanted.keys()].filter(copied))
-    // The follower's own rows can be read at the same time: the transaction refuses if anyone else wrote them.
-    const [moment, [counters, ...mine]] = await Promise.all([
-      readMoment(source, follower, tables, wanted, reach, listFrom),
-      read(target, [stmt(COUNTERS), ...tables.map((table) => rowsStmt(table, (wanted as Wanted).get(table.name) as Set<string>))]),
-    ])
-    result.newest = moment.newest
-    const cut = cutPart(moment.log, moment.rows, wanted)
-    if (cut.tooBig && cut.rows < part.rows) {
-      part = { ...part, rows: cut.rows }
-      wanted = null
-      continue
-    }
-    const end = cut.part.length ? cut.part[cut.part.length - 1].seq : position
-    const last = end === moment.newest
-    // A tail too long to list together with its part is listed first, on its own.
-    if (!last && moment.later.length > LIST_ROWS) {
-      await target.atomic([stillFollower(gen, position), ...listTail(moment.later.slice(0, LIST_ROWS), position)])
+    // Set once the part is being written: what fails before that is a read.
+    let writing = false
+    try {
+      // Read one moment. `wanted` grows until the part holds everything its writes depend on.
+      if (!wanted) {
+        ahead ??= entriesOf((await read(source, [aheadStmt(position, size)]))[0])
+        wanted = await sized(source, schema, ahead, firstRows(ahead, size))
+        ahead = null
+        grown = 0
+        take = reach = size
+      }
+      const tables = await schema.load([...wanted.keys()].filter(copied))
+      // The follower's own rows can be read at the same time: the transaction refuses if anyone else wrote them.
+      const [moment, [counters, ...mine]] = await Promise.all([
+        readMoment(source, follower, tables, wanted, reach, listFrom),
+        read(target, [stmt(COUNTERS), ...tables.map((table) => rowsStmt(table, (wanted as Wanted).get(table.name) as Set<string>))]),
+      ])
+      result.newest = moment.newest
+      const cut = cutPart(moment.log, moment.rows, wanted)
+      if (cut.tooBig && cut.rows < take) {
+        take = cut.rows
+        wanted = firstRows(moment.log, take)
+        continue
+      }
+      const end = cut.part.length ? cut.part[cut.part.length - 1].seq : position
+      const last = end === moment.newest
+      // A tail too long to list together with its part is listed first, on its own.
+      if (!last && moment.later.length > LIST_ROWS) {
+        await target.atomic([stillFollower(gen, position), ...listTail(moment.later.slice(0, LIST_ROWS), position)])
+        follower = await followerOf(target)
+        wanted = null
+        continue
+      }
+
+      // A Turso follower keeps its own link check while the tail fits in one part.
+      const writer = options.loader && (!last || follower.listed || firstFill) ? options.loader : target
+      const enforced = writer !== options.loader
+      const writes = tables.map((table, i) => writesOf(table, (wanted as Wanted).get(table.name) as Set<string>, moment.rows.get(table.name) as Map<string, PageRow>, byNumber(mine[i], table)))
+      const { parks, next: found } = await lookUp(source, target, schema, writes, wanted, moment.newest, enforced)
+      if (found === 'read again') wanted = null
+      // What is missing stands further on in the log when row numbers are used again: row by row would never get there.
+      if (found === 'grown' && ++grown > SINGLE_ROUNDS) firstRows(moment.log, reach *= 2, wanted)
+      if (found !== 'ready') continue
+
+
+      // Write it in one transaction. A follower written without its link check is whole only after a check over all of it.
+      const checkLinks = last && !enforced && (follower.listed || firstFill)
+      const tail = !last ? (unlisted ? [] : listTail(moment.later, listFrom as number))
+        : checkLinks ? (unlisted ? [setState('listed', String(end))] : [])
+          : [...closeTail(), ...(firstFill ? [filled()] : [])]
+      const lastEntry = cut.part[cut.part.length - 1]
+      writing = true
+      if (end !== position || (last && (follower.listed || firstFill))) {
+        const stmts = [
+            stillFollower(gen, position),
+            ...(enforced ? [stmt('PRAGMA defer_foreign_keys=ON')] : []),
+            stmt('UPDATE _move_route SET apply_pass=1 WHERE id=1'),
+            ...dataStmts(writes, parks, schema.order),
+            ...counterStmts(schema.order, moment.counters, counters, writes),
+            ...tail,
+            stmt(`UPDATE _move_route SET position=${end}, apply_pass=0 WHERE id=1`),
+            ...(lastEntry ? [setState('anchor', JSON.stringify({ gen, position: end, tbl: lastEntry.tbl, rid: lastEntry.rid }))] : []),
+        ]
+        const started = Date.now()
+        try {
+          await writer.atomic(stmts)
+        } catch (error) {
+          if (!(error instanceof SqlError)) throw error
+          // The answer may be all that was lost: the follower's position decides.
+          const lost = codeOf(error) === 'answer_lost'
+          if (!(lost && end !== position && (await followerOf(target)).position === end)) {
+            await smaller(error, Date.now() - started, cut.rows, tableAt(stmts, error.stepIndex) ?? (cut.rows <= 1 ? lastEntry?.tbl ?? null : null))
+            continue
+          }
+        }
+        const next = nextSize(size, Date.now() - started, AIM_MS[writer.kind])
+        if (!last && next !== size) await target.atomic([setState('part', String(next))])
+        size = next
+        const changed = writes.reduce((n, one) => n + one.inserts.length + one.updates.length + one.deletes.length, 0)
+        result.rows += changed
+        unchecked += changed
+        parts += 1
+      }
+      result.position = end
+
+      if (checkLinks) {
+        const [[broken]] = await read(writer, [stmt('SELECT "table" AS name FROM pragma_foreign_key_check LIMIT 1')])
+        if (broken) throw new Stop('link_broken', String(broken.name))
+        await target.atomic([stillFollower(gen, end), ...closeTail(), ...(firstFill ? [filled()] : [])])
+      }
+      if (unchecked > CHECK_ROWS) { await wholeCheck(source); unchecked = 0 }
+      if (last) {
+        result.whole = true
+        return
+      }
       follower = await followerOf(target)
       wanted = null
-      continue
+    } catch (error) {
+      if (writing) throw error
+      await smaller(error, 0, wanted ? [...wanted.values()].reduce((n, rids) => n + rids.size, 0) : size, null)
     }
-
-    // A Turso follower keeps its own link check while the tail fits in one part.
-    const writer = options.loader && (!last || follower.listed || firstFill) ? options.loader : target
-    const enforced = writer !== options.loader
-    const writes = tables.map((table, i) => writesOf(table, (wanted as Wanted).get(table.name) as Set<string>, moment.rows.get(table.name) as Map<string, PageRow>, byNumber(mine[i], table)))
-    const { parks, next: found } = await lookUp(source, target, schema, writes, wanted, moment.newest, enforced)
-    if (found === 'read again') wanted = null
-    // What is missing stands further on in the log when row numbers are used again: row by row would never get there.
-    if (found === 'grown' && ++grown > SINGLE_ROUNDS) firstRows(moment.log, reach *= 2, wanted)
-    if (found !== 'ready') continue
-
-    // Write it in one transaction. A follower written without its link check is whole only after a check over all of it.
-    const checkLinks = last && !enforced && (follower.listed || firstFill)
-    const tail = !last ? (unlisted ? [] : listTail(moment.later, listFrom as number))
-      : checkLinks ? (unlisted ? [setState('listed', String(end))] : [])
-        : [...closeTail(), ...(firstFill ? [filled()] : [])]
-    const lastEntry = cut.part[cut.part.length - 1]
-    if (end !== position || (last && (follower.listed || firstFill))) {
-      const started = Date.now()
-      try {
-        await writer.atomic([
-          stillFollower(gen, position),
-          ...(enforced ? [stmt('PRAGMA defer_foreign_keys=ON')] : []),
-          stmt('UPDATE _move_route SET apply_pass=1 WHERE id=1'),
-          ...dataStmts(writes, parks, schema.order),
-          ...counterStmts(schema.order, moment.counters, counters, writes),
-          ...tail,
-          stmt(`UPDATE _move_route SET position=${end}, apply_pass=0 WHERE id=1`),
-          ...(lastEntry ? [setState('anchor', JSON.stringify({ gen, position: end, tbl: lastEntry.tbl, rid: lastEntry.rid }))] : []),
-        ])
-      } catch (error) {
-        if (!(error instanceof SqlError)) throw error
-        // The answer may be all that was lost: the follower's position decides.
-        const lost = codeOf(error) === 'answer_lost'
-        if (!(lost && end !== position && (await followerOf(target)).position === end)) {
-          if (!(lost && Date.now() - started >= LIMIT_MS * 0.9)) throw new Stop(codeOf(error))
-          // Refused for its time: the same rows again, in half.
-          if (cut.rows <= 1) throw new Stop('row_too_slow', lastEntry?.tbl ?? null)
-          part = { rows: cut.rows >> 1, ceiling: cut.rows - 1 }
-          await target.atomic([setState('part', JSON.stringify(part))])
-          follower = await followerOf(target)
-          wanted = null
-          continue
-        }
-      }
-      const next = nextSize(part, cut.rows, Date.now() - started)
-      if (!last && JSON.stringify(next) !== JSON.stringify(part)) await target.atomic([setState('part', JSON.stringify(next))])
-      part = next
-      const changed = writes.reduce((n, one) => n + one.inserts.length + one.updates.length + one.deletes.length, 0)
-      result.rows += changed
-      unchecked += changed
-      parts += 1
-    }
-    result.position = end
-
-    if (checkLinks) {
-      const [[broken]] = await read(writer, [stmt('SELECT "table" AS name FROM pragma_foreign_key_check LIMIT 1')])
-      if (broken) throw new Stop('link_broken', String(broken.name))
-      await target.atomic([stillFollower(gen, end), ...closeTail(), ...(firstFill ? [filled()] : [])])
-    }
-    if (unchecked > CHECK_ROWS) { await wholeCheck(source); unchecked = 0 }
-    if (last) {
-      result.whole = firstFill || hasFilled(follower)
-      return
-    }
-    follower = await followerOf(target)
-    wanted = null
   }
 }
 

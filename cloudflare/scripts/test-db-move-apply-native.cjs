@@ -130,7 +130,7 @@ async function main() {
       console.log(`PASS control: with the original triggers D1 refuses the apply (${refused.stopped.code})`)
 
       await core.setTriggerGates(target.driver, 'gated')
-      const first = await apply('routes', { first: true })
+      const first = await apply('routes')
       await equal('routes')
       console.log(`PASS sale, cancel, return and stock session through the Worker: ${first.rows} rows applied, equal, search equal`)
 
@@ -164,7 +164,7 @@ async function main() {
         console.log(`| ${size} | ${source.meter.calls} | ${source.meter.rowsRead} | ${target.meter.calls} | ${target.meter.rowsRead} | ${target.meter.rowsWritten} | ${(performance.now() - started).toFixed(0)} |`)
       }
     } else {
-      await apply('start', { first: true })
+      await apply('start')
       const product = (await all(A.db, 'SELECT id FROM products WHERE is_active = 1 ORDER BY id LIMIT 1'))[0].id
       source.reset(); target.reset()
       let ms = 0
