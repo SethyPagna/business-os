@@ -484,7 +484,16 @@ async function main() {
         // A file without a choice also marks, in the batch that brings it, the stock it brought itself (its table is no business table).
         const isOwnMark = (text) => /^{"sql":"INSERT OR IGNORE INTO import_stock_action_guards /.test(text) && /"own:\d+:\d+"/.test(text)
         assert.ok(fresh.writes.some((batch) => batch.some(isOwnMark)), 'the mark is written with the stock')
-        const now = withoutProductAdmission(fresh.writes).map((batch) => batch.filter((text) => !isOwnMark(text)))
+        // 28 Dec 2026: an opening received date takes the expiry the file brought (none here), where the oracle wrote NULL.
+        const withoutExpiry = (text) => {
+          const statement = JSON.parse(text)
+          if (!statement.sql.includes('date(?5)')) return text
+          assert.equal(statement.params[4], null)
+          statement.params.splice(4, 1)
+          statement.sql = statement.sql.replace('date(?5)', 'NULL').replace(/\?(\d+)/g, (mark, n) => (Number(n) > 5 ? `?${Number(n) - 1}` : mark))
+          return JSON.stringify(statement)
+        }
+        const now = withoutProductAdmission(fresh.writes).map((batch) => batch.filter((text) => !isOwnMark(text)).map(withoutExpiry))
         const then = withoutProductAdmission(old.writes).map((batch) => batch.map((text) => oldLotMoney(asOracleWrote(text))))
         assert.deepEqual(now, then, `${type}: byte-identical business statements apart from the S8 unknown-cost rewrites`)
       } else if (type === 'sales') {

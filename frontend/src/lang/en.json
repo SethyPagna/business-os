@@ -27,6 +27,7 @@
   "product_in_stock_in": "A stock-in in History can still be undone for this product. Undo it there first.",
   "product_in_open_sale": "This product is on a sale that is not finished. Finish or cancel the sale first.",
   "product_was_transferred": "This product was moved between branches before, so it cannot be removed.",
+  "product_removed_or_merged": "This product was removed or merged into another one. Refresh the list.",
   "loyalty_points_disabled": "Points were not added. Loyalty must be on, and the activity must be eligible. Activity from before the reset or while loyalty was off cannot earn points.",
   "masked_phone_input": "A phone number in this request is incomplete (it shows ***). Type the full number, or leave the phone unchanged.",
   "perm_product_supplier_view": "View supplier",

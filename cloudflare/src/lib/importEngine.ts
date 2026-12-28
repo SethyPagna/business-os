@@ -8229,12 +8229,13 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
                 // price/baseline identity for receipt matching.
                 group.push({
                   sql: `INSERT INTO product_batches (id, variant_product_id, batch_key, lot_code, expiry_date, received_at, is_active, notes, batch_number, unit_cost_usd, received_quantity, received_cost_usd, received_branch_id, received_branch_name, created_at, updated_at)
-                        VALUES (@batchId, @productId, @batchKey, @lotCode, NULL, @receivedAt, 1, @notes, (SELECT COALESCE(MAX(batch_number), 0) + 1 FROM product_batches WHERE variant_product_id = @productId), @unitCostUsd, @qty, @receiptTotalCostUsd, @branchId, (SELECT name FROM branches WHERE id = @branchId), @createdAt, @createdAt)`,
+                        VALUES (@batchId, @productId, @batchKey, @lotCode, date(@expiryDate), @receivedAt, 1, @notes, (SELECT COALESCE(MAX(batch_number), 0) + 1 FROM product_batches WHERE variant_product_id = @productId), @unitCostUsd, @qty, @receiptTotalCostUsd, @branchId, (SELECT name FROM branches WHERE id = @branchId), @createdAt, @createdAt)`,
                   params: {
                     batchId,
                     productId: r.existingId,
                     batchKey: target.batchKey,
                     lotCode: d.lot_code,
+                    expiryDate: d.expiry_date ?? null,
                     receivedAt: d.received_date,
                     unitCostUsd: receiptUnitCostUsd,
                     receiptTotalCostUsd,
@@ -8394,12 +8395,13 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
             const batchId = nextBatchId
             rowWriteGroup.push({
                 sql: `INSERT INTO product_batches (id, variant_product_id, batch_key, lot_code, expiry_date, received_at, is_active, notes, batch_number, unit_cost_usd, received_quantity, received_cost_usd, received_branch_id, received_branch_name, created_at, updated_at)
-                      VALUES (@batchId, @productId, @batchKey, @lotCode, NULL, @receivedAt, 1, @notes, 1, @unitCostUsd, @qty, @receiptTotalCostUsd, @branchId, (SELECT name FROM branches WHERE id = @branchId), @createdAt, @createdAt)`,
+                      VALUES (@batchId, @productId, @batchKey, @lotCode, date(@expiryDate), @receivedAt, 1, @notes, 1, @unitCostUsd, @qty, @receiptTotalCostUsd, @branchId, (SELECT name FROM branches WHERE id = @branchId), @createdAt, @createdAt)`,
                 params: {
                   batchId,
                   productId: newId,
                   batchKey: str(d.lot_code) || `import:${newId}:${nowIso}`,
                   lotCode: d.lot_code,
+                  expiryDate: d.expiry_date ?? null,
                   receivedAt: d.received_date,
                   notes: 'Received via product import',
                   unitCostUsd: receiptUnitCostUsd,

@@ -34,6 +34,7 @@ import { attachBeforeQty, buildStockLedgerQuery, decodeStockLedgerCursor, ledger
 import { laterOpenSets, type LaterOpenSet } from '../lib/stockRevertEffect'
 import { buildStockInSessionListQuery, parseStockInSessionKey, readStockInSessionsPage, stockInSessionKeyCountSql, stockInSessionLineParams, stockInSessionLinesSql, STOCK_RECEIPT_TYPE_SQL } from '../lib/stockInSessionsQuery'
 import { getProductSalesBreakdown, productLedgerGroups } from '../lib/productSalesLedger'
+import { typedDateForStorage } from '../lib/batchCode'
 import { businessToday, localRangeClockError, localDateExpr, localMonthExpr } from '../lib/businessDateWindow'
 import { isPublicImageFormat, UNSUPPORTED_IMAGE_MESSAGE, validateUploadedBuffer, type DetectedUploadFormat } from '../lib/uploadSecurity'
 import { checkRateLimit, getClientIp } from '../lib/rateLimit'
@@ -3178,6 +3179,7 @@ const PRODUCT_UPDATE_FIELDS = new Set([
 app.put('/:id', async (c) => {
   const user = c.get('user')
   const body = (await c.req.json<Record<string, unknown>>().catch(() => ({}))) as Record<string, unknown>
+  if (body.expiry_date !== undefined) body.expiry_date = typedDateForStorage(body.expiry_date)
   const statusRefusal = productStatusInputRefusal(c, body)
   if (statusRefusal) return statusRefusal
   if (hasCatalogCostWrite(body, user)) {
@@ -3236,9 +3238,8 @@ app.put('/:id', async (c) => {
   // No-op when the client sends no token, so token-less/bulk writes are
   // unaffected; a missing row surfaces as a 'deleted' conflict.
   try { await assertProductsActive(getDb(c.env), [Number(id)]) } catch (error) {
-    const refusal = productStockGuardError(error)
-    if (refusal) return c.json({ success: false, code: refusal.code, error: refusal.message }, 409)
-    throw error
+    if (!productStockGuardError(error)) throw error
+    return c.json({ success: false, code: 'product_removed_or_merged', error: 'This product was removed or merged into another one. Refresh the list.' }, 409)
   }
   // With `seen` the edit is judged field by field and the row's time stamp is not asked: every sale moves it.
   // Hidden figures are named, never sent back.
@@ -3385,18 +3386,18 @@ app.put('/:id', async (c) => {
   // neither does a full-form save that re-sends the name and barcode the row
   // already has.
   // "Rename the brand everywhere" travels with the save: nothing is written until it is confirmed, and the right is checked first.
-  let brandRename: { from: string; to: string } | null = null
+  let brandRename: { from: string; to: string; edited: { id: number; brand: string | null; brands: string | null; brand_compact: string | null } } | null = null
   if (body.__brand_scope === 'all' && body.brand !== undefined) {
     // The brand the person was asked about, never one read from a row somebody else may have changed since. A page that
     // names none gets the row's brand only while it is still the one the page opened with.
-    const held = await getDb(c.env).prepare('SELECT brand FROM products WHERE id = @id').get<{ brand: string | null }>({ id })
+    const held = await getDb(c.env).prepare('SELECT brand, brands, brand_compact FROM products WHERE id = @id').get<{ brand: string | null; brands: string | null; brand_compact: string | null }>({ id })
     const current = String(held?.brand || '').trim()
     const from = String(body.__brand_from ?? '').trim() || (!seen || sameWords(seen.brand, current) ? current : '')
     const to = String(body.brand || '').trim()
     if (!from) renamedAlone.push('brand')
     else if (to && !sameWords(from, to)) {
       if (getActionTier(user, 'products', 'manage_lookups') !== 'full') return c.json({ error: 'You do not have permission to perform this action' }, 403)
-      brandRename = { from, to }
+      brandRename = { from, to, edited: { id: Number(id), brand: held?.brand ?? null, brands: held?.brands ?? null, brand_compact: held?.brand_compact ?? null } }
     }
   }
   delete body.__brand_scope
@@ -3721,7 +3722,7 @@ app.put('/:id', async (c) => {
   // when they kept the old brand (a fault, or more products than one change may rewrite).
   if (brandRename) {
     try {
-      if (await replaceBrandRecorded(getDb(c.env), { id: actorId(user), name: actorSnapshot(user) }, [brandRename.from, brandRename.to], brandRename.to)) {
+      if (await replaceBrandRecorded(getDb(c.env), { id: actorId(user), name: actorSnapshot(user) }, [brandRename.from, brandRename.to], brandRename.to, brandRename.edited)) {
         await bumpVersions(c.env, ['products', 'settings'])
         c.executionCtx.waitUntil(broadcast(c.env, 'settings', BRAND_LIBRARY_CHANGED))
       } else renamedAlone.push('brand')

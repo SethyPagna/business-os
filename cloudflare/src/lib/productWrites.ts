@@ -14,7 +14,7 @@ import { getDb } from './db'
 import { getExpectedUpdatedAt } from './conflictControl'
 import { tableColumnSet } from './schemaProbe'
 import { sanitizeMediaList } from './media'
-import { dateToBatchCode } from './batchCode'
+import { dateToBatchCode, typedDateForStorage } from './batchCode'
 import { businessToday } from './businessDateWindow'
 import { normalizeSearchText, compactSearchText, foldNativeDigits } from './searchMatch'
 import { MAX_IMAGES_PER_PRODUCT } from './importImageMatch'
@@ -653,6 +653,7 @@ export async function createProductWithInitialStock(
   actor?: { id: number | null; name: string | null },
 ): Promise<{ item: Record<string, unknown>; id: number; replayed?: Record<string, unknown> }> {
   const db = getDb(env)
+  if (body.expiry_date) body = { ...body, expiry_date: typedDateForStorage(body.expiry_date) }
   const { branchId, quantity, landing } = await productCreateDestination(env, body, redirectTarget)
   const gallery = 'image_gallery' in body ? validateProductImageGallery(body.image_gallery, maxImages) : null
   // With the caller's request id the key repeats, and products.client_request_id is unique: a second attempt of the same
@@ -670,8 +671,8 @@ export async function createProductWithInitialStock(
     { sql: `INSERT INTO branch_stock(product_id,branch_id,quantity)
       SELECT p.id,b.id,CASE WHEN b.id=@branchId THEN @quantity ELSE 0 END
       FROM products p CROSS JOIN branches b WHERE p.client_request_id=@key AND p.client_request_id<>'' AND b.is_active=1`, params },
-    { sql: `INSERT INTO product_batches(variant_product_id,batch_key,lot_code,received_at,is_active,notes,batch_number)
-      SELECT id,'initial:'||id,@lotCode,datetime('now'),1,'Default received date created with product',1
+    { sql: `INSERT INTO product_batches(variant_product_id,batch_key,lot_code,expiry_date,received_at,is_active,notes,batch_number)
+      SELECT id,'initial:'||id,@lotCode,date(expiry_date),datetime('now'),1,'Default received date created with product',1
       FROM products WHERE client_request_id=@key AND client_request_id<>''`, params },
   ]
   if (branchId != null) statements.push({ sql: `INSERT INTO branch_batch_stock(batch_id,branch_id,quantity)
@@ -1076,8 +1077,8 @@ export async function seedInitialBatchForNewProduct(
     quantity: Math.max(0, Number(chosenBranchQty) || 0),
   }
   const statements = [{
-    sql: `INSERT INTO product_batches (variant_product_id, batch_key, lot_code, received_at, is_active, notes, batch_number)
-      VALUES (@productId, @batchKey, @lotCode, datetime('now'), 1, @notes, 1)
+    sql: `INSERT INTO product_batches (variant_product_id, batch_key, lot_code, expiry_date, received_at, is_active, notes, batch_number)
+      VALUES (@productId, @batchKey, @lotCode, (SELECT date(expiry_date) FROM products WHERE id = @productId), datetime('now'), 1, @notes, 1)
       ON CONFLICT(variant_product_id, batch_key) DO UPDATE SET is_active = 1`,
     params,
   }]

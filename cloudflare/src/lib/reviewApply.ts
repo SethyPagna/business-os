@@ -24,7 +24,7 @@ import { ordinaryBusinessMaintenanceGuard } from './businessMaintenanceGuard'
 import { audit, buildAuditStatement, changedFields } from './audit'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { bumpVersion, bumpVersions } from './cache'
-import { createProductWithInitialStock, productCreateDestination, updateRow, syncProductImageGallery, readProductMoneyPlan, foldBarcodeInput, PRODUCT_MONEY_VERSION, PRODUCT_SKIP_KEYS, IMAGE_ONLY_METADATA_KEYS, ProductMoneyWriteError, queuedProductEditClashes, productClashSentence } from './productWrites'
+import { createProductWithInitialStock, productCreateDestination, updateRow, syncProductImageGallery, readProductMoneyPlan, foldBarcodeInput, PRODUCT_MONEY_VERSION, PRODUCT_SKIP_KEYS, IMAGE_ONLY_METADATA_KEYS, ProductMoneyWriteError, queuedProductEditClashes, productClashSentence, replaceFirstMultiValue } from './productWrites'
 import { foldCreateIntoExisting, foldCreateWithStockInWrite, type FoldDuplicate } from './createFold'
 import type { RedirectTarget } from './branchRedirectWrite'
 import { branchEditHistory, branchUpdateStatements, assertBranchExpectedState, BranchEditConflictError, isBranchEditGuardError, BranchApprovalReceiptError } from './branchWrites'
@@ -569,6 +569,14 @@ registerApplier('products', 'update', 'product', async (env, row, reviewer, wait
     } else {
       omitUnchangedProductImageFields(body)
     }
+  }
+  // The queued body carries the first category or brand only: the stored list follows it, as on a direct save.
+  for (const [one, many] of [['category', 'categories'], ['brand', 'brands']] as const) {
+    if (!(one in body) || many in body) continue
+    const stored = await getDb(env).prepare('SELECT category, categories, brand, brands FROM products WHERE id = @id')
+      .get<Record<'category' | 'categories' | 'brand' | 'brands', string | null>>({ id })
+    const list = stored ? replaceFirstMultiValue(body[one], stored[one], stored[many]) : undefined
+    if (list !== undefined) body[many] = list
   }
   // Legacy queued values keep their original interpretation; cost evidence commits with the edit.
   const costActor = row.requested_by != null || row.requested_by_name != null

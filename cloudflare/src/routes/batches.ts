@@ -13,7 +13,7 @@ import { cacheIdentity } from '../lib/cache'
 import { BRANCH_IDS_REFUSAL, getTrackedProductIds, listBatchesAcrossBranches, listBatchesForProduct, parseBranchIds, parseReceiptSellingPrice, planReceiptSellingPrice, receiveBatchStock, type ReceiptSellingPriceRow } from '../lib/productBatches'
 import { executeStockTransaction } from '../lib/stockTransaction'
 import { listOpenDamagedLots } from '../lib/returnsStock'
-import { dateToBatchCode, isStorableDate, normalizeTypedDate } from '../lib/batchCode'
+import { dateToBatchCode, isStorableDate, normalizeTypedDate, typedDateForStorage } from '../lib/batchCode'
 import { businessToday } from '../lib/businessDateWindow'
 import { assertUpdatedAtMatch, getExpectedUpdatedAt, writeConflictResponse, WriteConflictError } from '../lib/conflictControl'
 import { appendReceiptNotes, FREE_GOODS_REASON_NOTE, parseFreeQuantity, stockReceiptGateCode, stockReceiptGateMessage } from '../lib/stockReceiptGate'
@@ -371,7 +371,7 @@ async function runReceiveBatchActionKernel(c: BatchesContext, body: ReceiveBody,
       productId,
       branchId,
       quantity,
-      expiryDate: body.expiry_date || null,
+      expiryDate: typedDateForStorage(body.expiry_date) || null,
       receivedDate: body.received_date || null,
       batchId: explicitBatchId,
       // One stock-in session is one purchase; a receipt on its own is its own, and its retry is the same one.
@@ -464,7 +464,7 @@ async function runReceiveBatchActionKernel(c: BatchesContext, body: ReceiveBody,
       product_name: product.name,
       branch_id: branchId,
       quantity,
-      expiry_date: body.expiry_date || null,
+      expiry_date: typedDateForStorage(body.expiry_date) || null,
       lot_code: lotCode,
       reason,
       ...(freeQuantity > 0 ? { free_quantity: freeQuantity, paid_quantity: paidQuantity } : {}),
@@ -526,6 +526,7 @@ app.patch('/:id', async (c) => {
   const updates: string[] = []
   const params: Record<string, unknown> = { id }
   // A date saved before these rules is kept as it is: only a changed one is asked.
+  if (body.expiry_date !== undefined) body.expiry_date = typedDateForStorage(body.expiry_date)
   if (body.expiry_date !== undefined && body.expiry_date !== existing.expiry_date && !isStorableDate(body.expiry_date)) return c.json({ error: 'The expiry date cannot be read. មិនអាចអានកាលបរិច្ឆេទផុតកំណត់បានទេ។', code: 'invalid_expiry_date' }, 400)
   if (body.expiry_date !== undefined) { updates.push('expiry_date = @expiry_date'); params.expiry_date = body.expiry_date || null }
   if (body.notes !== undefined) { updates.push('notes = @notes'); params.notes = body.notes || null }
