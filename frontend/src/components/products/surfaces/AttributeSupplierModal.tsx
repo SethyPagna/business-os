@@ -87,7 +87,8 @@ export default function AttributeSupplierModal({
         notify(result?.error || tr('supplier_attribute_failed', 'Could not attribute the supplier.'), 'error')
       }
     } catch (error) {
-      notify(error instanceof Error ? error.message : tr('supplier_attribute_failed', 'Could not attribute the supplier.'), 'error')
+      const taken = (error as { code?: string } | null)?.code === 'supplier_already_set'
+      notify(taken ? tr('supplier_already_set', 'Some already have a supplier. Nothing was saved.') : error instanceof Error ? error.message : tr('supplier_attribute_failed', 'Could not attribute the supplier.'), 'error')
     } finally {
       setBusy(false)
     }
