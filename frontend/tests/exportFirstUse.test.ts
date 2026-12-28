@@ -186,7 +186,7 @@ for (const { tab, path, file } of TABS) {
   test(`${tab}: a right taken away while the window is open makes no file`, async () => {
     let allowed = true
     const server: Server = { contacts: many(3, person), fees: [], requests: [] }
-    const { surface, saved, pack } = await open(component, tab, server, { can: (permission, action) => action !== 'export' || allowed })
+    const { surface, saved, pack } = await open(component, tab, server, { can: (_permission, action) => action !== 'export' || allowed })
     await openContactExport(surface, pack)
     await checkAsCsv(surface)
     await surface.waitFor(() => /3 records/.test(panel(surface).textContent), 'the rows')

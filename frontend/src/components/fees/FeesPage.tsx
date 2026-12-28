@@ -53,7 +53,6 @@ import {
   type FeeListResult,
   type FeePayload,
   type FeeRecord,
-  type FeeType,
   type FeeTypeEntry,
 } from '../../api/feesTransport.ts'
 import FeeForm, { feeFormDraftBaseKey, feeFormWorkKey, feeTypeDisplayName } from './FeeForm.tsx'
