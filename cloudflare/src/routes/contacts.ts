@@ -2475,7 +2475,7 @@ app.get('/suppliers/:id/purchases', async (c) => {
   const page = clampInt(query.page, 1, 1, 100000)
   const pageSize = clampInt(query.page_size ?? query.pageSize, 50, 1, 200)
   const offset = (page - 1) * pageSize
-  const params: Record<string, unknown> = { id, name: String(supplier.name || '').trim().toLowerCase() }
+  const params: Record<string, unknown> = { id, name: String(supplier.name || '').trim().replace(/[A-Z]/g, (letter) => letter.toLowerCase()) }
   // A lot whose tracked receipts were all reverted or undone (received
   // quantity 0 and no money; lib/productBatches.ts planUnreceiveBatchStock)
   // keeps its supplier so the revert can itself be reverted, but is not a

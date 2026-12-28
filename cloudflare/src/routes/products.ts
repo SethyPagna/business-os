@@ -877,7 +877,7 @@ async function expandSearchResultsToNameSiblings(env: Env, items: Array<Record<s
   for (const item of items) {
     const rawName = String(item.name || '').trim().replace(/\s+/g, ' ')
     if (!rawName) continue
-    const key = rawName.toLowerCase()
+    const key = sqliteNameKey(rawName)
     if (!namesByKey.has(key)) namesByKey.set(key, rawName)
   }
   if (!namesByKey.size) return items
@@ -3576,7 +3576,7 @@ app.put('/:id', async (c) => {
       if (body.__rename_scope === 'group') {
         const groupRows = await getDb(c.env)
           .prepare('SELECT id, name FROM products WHERE name_key = @nameKey AND is_active = 1')
-          .all<{ id: number; name: string }>({ nameKey: String(current?.name || '').trim().toLowerCase() })
+          .all<{ id: number; name: string }>({ nameKey: sqliteNameKey(current?.name) })
         // The names as they were: the page's Undo gives each product its own back.
         renamedRows = groupRows.map((row) => ({ id: Number(row.id), name: row.name }))
         renamedProductIds = groupRows.map((row) => Number(row.id)).filter(Number.isFinite)
@@ -3586,7 +3586,7 @@ app.put('/:id', async (c) => {
     }
     if (!readProductMoneyPlan(body) && body.__rename_scope === 'group' && body.name !== undefined && current?.name) {
       const fromName = String(current.name || '').trim()
-      if (fromName && fromName.toLowerCase() !== nextName.toLowerCase()) {
+      if (fromName && sqliteNameKey(fromName) !== sqliteNameKey(nextName)) {
         const carried = await applyRenameCarry(getDb(c.env), 'product_name', fromName, nextName, new Date().toISOString())
         await audit(c.env, user?.id ?? null, actorSnapshot(user), 'rename', 'product_group', id, { from: fromName, to: nextName, rows: carried.products })
         wroteProductRenameAudit = true
@@ -6180,7 +6180,7 @@ function leadingZeroScopeAtomicAssertions(
       THEN 1 ELSE json_extract('', '$') END AS leading_zero_identity_guard`,
     params: {
       folded: identityBarcodeKey(group.canonical.barcode),
-      nameKey: normalizeProductGroupName(group.canonical.name),
+      nameKey: sqliteNameKey(group.canonical.name),
       memberIds: JSON.stringify([group.canonical.id, duplicate.id].sort((a, b) => a - b)),
     },
   }, {

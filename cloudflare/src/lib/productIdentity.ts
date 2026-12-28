@@ -309,7 +309,8 @@ export async function findSameIdentityProduct(
   barcode: unknown,
   excludeId: number | null,
 ): Promise<{ id: number; name: string; barcode: string; cost_price_usd: number; cost_price_khr: number } | null> {
-  const nameKey = normalizeProductGroupName(name)
+  // Compared with SQLite's LOWER below, so folded as it folds (A to Z only).
+  const nameKey = sqliteNameKey(String(name ?? '').trim().replace(/\s+/g, ' '))
   if (!nameKey) return null
   const rows = await db.prepare(`
     SELECT p.id, p.name, p.barcode, p.cost_price_usd, p.cost_price_khr,

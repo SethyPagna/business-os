@@ -6467,7 +6467,8 @@ function makeSupplierIdResolver(db: D1Compat): ResolveSupplierId {
   // import never auto-creates supplier contacts.
   const cache = new Map<string, number | null>()
   return async (name: string) => {
-    const normalized = name.toLowerCase()
+    // Compared with SQLite's lower(), which folds A to Z only.
+    const normalized = name.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
     if (cache.has(normalized)) return cache.get(normalized) ?? null
     const row = await db.prepare(`SELECT id FROM suppliers WHERE lower(trim(name)) = @name LIMIT 1`)
       .get<{ id: number }>({ name: normalized })

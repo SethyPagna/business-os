@@ -12,6 +12,9 @@ import { businessToday } from './businessDateWindow'
 import { dateToBatchCode, normalizeTypedDate } from './batchCode'
 import { identityBarcodeKey, barcodeIdentityMatches, isRealBarcode, normalizeLeadingZeroBarcodeForCleanup, normalizeProductGroupName } from './productDetailRule'
 import { identityBarcodeMatchSql } from './productIdentity'
+
+// The name as SQLite's LOWER sees it in the statements below (A to Z only), runs of spaces as one.
+const asStoredName = (value: unknown) => String(value ?? '').trim().replace(/\s+/g, ' ').replace(/[A-Z]/g, (letter) => letter.toLowerCase())
 import { barcodeKeysMatch } from './searchMatch'
 import { planReceiveBatchStock, resolveReceiptLotTarget, type ReceiptLotCandidate, type ReceiptLotTarget, type StockWriteStatement } from './productBatches'
 import { appendReceiptNotes, FREE_GOODS_REASON_NOTE, stockReceiptGateCode, stockReceiptGateMessage } from './stockReceiptGate'
@@ -795,7 +798,7 @@ export async function commitStockSession(env: Env, user: SessionUser, raw: unkno
   {
     const createLinesForFold = request.items.filter((line) => line.kind === 'create_receive' && line.product)
     if (createLinesForFold.length) {
-      const nameClause = buildInClause('name', [...new Set(createLinesForFold.map((line) => normalizeProductGroupName(line.product?.name)))])
+      const nameClause = buildInClause('name', [...new Set(createLinesForFold.map((line) => asStoredName(line.product?.name)))])
       const candidates = await db.prepare(`SELECT id,name,barcode FROM products WHERE is_active=1 AND LOWER(TRIM(REPLACE(REPLACE(REPLACE(name,'  ',' '),'  ',' '),'  ',' '))) IN (${nameClause.sql})`).all<Row>(nameClause.params)
       for (const line of createLinesForFold) {
         const product = line.product as CanonicalProduct
@@ -903,7 +906,7 @@ export async function commitStockSession(env: Env, user: SessionUser, raw: unkno
   const createLines = request.items.filter((line) => line.kind === 'create_receive')
   const stockCreateLines = createLines.filter((line) => line.quantity > 0)
   const duplicateNameClause = createLines.length
-    ? buildInClause('name', [...new Set(createLines.map((line) => normalizeProductGroupName(line.product?.name)))])
+    ? buildInClause('name', [...new Set(createLines.map((line) => asStoredName(line.product?.name)))])
     : null
   const imagePaths = [...new Set(createLines.flatMap((line) => {
     const gallery = (line.product?.image_gallery as string[] | undefined) || []
@@ -1112,7 +1115,7 @@ export async function commitStockSession(env: Env, user: SessionUser, raw: unkno
       statements.push(assertion(`NOT EXISTS(SELECT 1 FROM products WHERE is_active=1
         ${barcodeMatch ? `AND ${barcodeMatch.sql}` : ''}
         AND LOWER(TRIM(REPLACE(REPLACE(REPLACE(name,'  ',' '),'  ',' '),'  ',' ')))=@nameKey)`, {
-        ...(barcodeMatch?.params || {}), nameKey: normalizeProductGroupName(product.name),
+        ...(barcodeMatch?.params || {}), nameKey: asStoredName(product.name),
       }))
     }
   }
@@ -1639,7 +1642,7 @@ export async function replayStockSession(env: Env, user: SessionUser, direction:
           statements.push(assertion(`NOT EXISTS(SELECT 1 FROM products WHERE id<>@product AND is_active=1
             ${barcodeMatch ? `AND ${barcodeMatch.sql}` : ''}
             AND LOWER(TRIM(REPLACE(REPLACE(REPLACE(name,'  ',' '),'  ',' '),'  ',' ')))=@nameKey)`, {
-            ...(barcodeMatch?.params || {}), product: row.id, nameKey: normalizeProductGroupName(row.name),
+            ...(barcodeMatch?.params || {}), product: row.id, nameKey: asStoredName(row.name),
           }))
         }
         const written = sessionWrittenColumns(key, row, original)
