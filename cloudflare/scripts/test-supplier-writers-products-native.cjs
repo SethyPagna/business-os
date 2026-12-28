@@ -110,23 +110,74 @@ async function main() {
     assert.deepEqual(state.native.db.prepare('SELECT id, supplier_id FROM product_batches WHERE id IN (9101, 9102) ORDER BY id').all().map((row) => [row.id, row.supplier_id]), [[9101, 6], [9102, 5]])
   })
 
-  await check('a date that gets a supplier between the read and the write stops the whole write', async () => {
+  const twoDates = () => {
     fresh()
     state.native.db.exec("INSERT INTO suppliers (id, name) VALUES (5, 'Acme Trading'), (6, 'Beta')")
     seedStockFixture(state.native.db, () => { state.native.db.exec("INSERT INTO product_batches (id, variant_product_id, batch_key, received_at, is_active) VALUES (9101, " + KEEP + ", 'n-1', '2026-10-01', 1), (9102, " + KEEP + ", 'n-2', '2026-10-02', 1)") })
     state.user = WITH_SUPPLIER
-    const prepare = state.native.prepare
+  }
+  const save = (body) => request('POST', '/api/products/' + KEEP + '/suppliers/backfill', { supplierId: 5, batchIds: [9101, 9102], ...body })
+  const suppliersNow = () => state.native.db.prepare('SELECT id, supplier_id FROM product_batches WHERE id IN (9101, 9102) ORDER BY id').all().map((row) => [row.id, row.supplier_id])
+  const written = () => ["undo_snapshots WHERE kind = 'supplier.backfill'", "action_history WHERE label LIKE 'Attributed%'", "audit_logs WHERE action = 'supplier_backfill'"].map((from) => one('SELECT COUNT(*) AS n FROM ' + from).n)
+
+  await check('the write, its Undo and the audit row are there together, in the history of the Products page', async () => {
+    twoDates()
+    const done = await save()
+    assert.deepEqual([done.status, done.body.updated], [200, 2], JSON.stringify(done.body))
+    assert.deepEqual([suppliersNow(), written()], [[[9101, 5], [9102, 5]], [1, 1, 1]])
+    const line = one("SELECT * FROM action_history WHERE id = " + Number(done.body.actionHistoryId))
+    assert.deepEqual([line.scope, line.entity, line.entity_id, line.status], ['products', 'product', String(KEEP), 'undoable'])
+    const kept = JSON.parse(one('SELECT payload_json AS p FROM undo_snapshots WHERE id = ' + JSON.parse(line.undo_payload).snapshot_id).p)
+    assert.deepEqual([kept.productId, kept.supplierId, kept.lots], [KEEP, 5, [{ id: 9101, prevSupplierId: null, prevSupplierName: null }, { id: 9102, prevSupplierId: null, prevSupplierName: null }]])
+  })
+
+  await check('a date that gets a supplier between the read and the write stops the whole write', async () => {
+    twoDates()
+    const batch = state.native.batch
     let raced = 0
-    state.native.prepare = function (sql) {
-      if (!raced && /^\s*UPDATE product_batches SET supplier_id/.test(sql)) { raced += 1; state.native.db.exec("UPDATE product_batches SET supplier_id = 6, supplier_name = 'Beta' WHERE id = 9102") }
-      return prepare.call(this, sql)
-    }
-    const refused = await request('POST', '/api/products/' + KEEP + '/suppliers/backfill', { supplierId: 5, batchIds: [9101, 9102] })
-    state.native.prepare = prepare
+    state.native.batch = function (statements) { raced += 1; state.native.db.exec("UPDATE product_batches SET supplier_id = 6, supplier_name = 'Beta' WHERE id = 9102"); return batch.call(this, statements) }
+    const refused = await save()
+    state.native.batch = batch
     assert.equal(raced, 1)
     assert.deepEqual([refused.status, refused.body.code], [409, 'supplier_already_set'], JSON.stringify(refused.body))
-    assert.deepEqual(state.native.db.prepare('SELECT id, supplier_id FROM product_batches WHERE id IN (9101, 9102) ORDER BY id').all().map((row) => [row.id, row.supplier_id]), [[9101, null], [9102, 6]])
-    assert.equal(one("SELECT COUNT(*) AS n FROM undo_snapshots WHERE kind = 'supplier.backfill'").n, 0, 'no Undo line for a write that did not happen')
+    assert.deepEqual([suppliersNow(), written()], [[[9101, null], [9102, 6]], [0, 0, 0]], 'no Undo line for a write that did not happen')
+  })
+
+  await check('a date that a product merge moves between the read and the write stops the whole write', async () => {
+    twoDates()
+    const batch = state.native.batch
+    state.native.batch = function (statements) { state.native.db.exec('UPDATE product_batches SET variant_product_id = ' + M1 + ' WHERE id = 9102'); return batch.call(this, statements) }
+    const refused = await save()
+    state.native.batch = batch
+    assert.equal(refused.status, 409, JSON.stringify(refused.body))
+    assert.deepEqual([suppliersNow(), written()], [[[9101, null], [9102, null]], [0, 0, 0]])
+  })
+
+  await check('the answer of the write is lost and the database helper repeats it: saved once, and the answer says saved', async () => {
+    twoDates()
+    const batch = state.native.batch
+    state.native.batch = async function (statements) { await batch.call(this, statements); return batch.call(this, statements) }
+    const done = await save()
+    state.native.batch = batch
+    assert.deepEqual([done.status, done.body.success, done.body.updated], [200, true, 2], JSON.stringify(done.body))
+    assert.deepEqual([suppliersNow(), written()], [[[9101, 5], [9102, 5]], [1, 1, 1]])
+    const again = await save()
+    assert.deepEqual([again.status, again.body.already, written()], [200, true, [1, 1, 1]], 'the page sends it again: nothing more is written')
+  })
+
+  await check('ticked dates are written together or not at all: one is taken or gone before the save', async () => {
+    twoDates()
+    state.native.db.exec("UPDATE product_batches SET supplier_id = 6, supplier_name = 'Beta' WHERE id = 9102")
+    const taken = await save()
+    assert.deepEqual([taken.status, taken.body.code, suppliersNow(), written()], [409, 'supplier_already_set', [[9101, null], [9102, 6]], [0, 0, 0]], JSON.stringify(taken.body))
+    twoDates()
+    state.native.db.exec('UPDATE product_batches SET is_active = 0 WHERE id = 9102')
+    for (const batchIds of [[9101, 9102], [9101, 999999]]) {
+      const gone = await save({ batchIds })
+      assert.deepEqual([gone.status, gone.body.code, suppliersNow(), written()], [409, 'received_date_gone', [[9101, null], [9102, null]], [0, 0, 0]], JSON.stringify(gone.body))
+    }
+    const all = await save({ batchIds: undefined })
+    assert.deepEqual([all.status, all.body.updated, suppliersNow()], [200, 1, [[9101, 5], [9102, null]]], 'a page opened before the update sends no list: every date in use without a supplier')
   })
 
   await check('a generic product edit is replayed by the client as PUT /products/:id, so its Undo/Redo meets the same supplier gate', async () => {

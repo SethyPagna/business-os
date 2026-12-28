@@ -10,7 +10,7 @@ import { loyaltyAffectingSaleSql, LOYALTY_REASSIGNMENT_CODE, LOYALTY_REASSIGNMEN
 import { netSaleExpr, recognizedExpr } from '../lib/salesAnalytics'
 import { chunkForBinding } from '../lib/sqlBinding'
 import { requireAuth, type SessionUser } from '../lib/auth'
-import { COUNTS_FOR_NO_OTHER_SQL, PRODUCT_SUPPLIER_REFUSAL, supplierContactChangeReachesProducts } from '../lib/productSupplierGate'
+import { COUNTS_FOR_NO_OTHER_SQL, PRODUCT_SUPPLIER_REFUSAL, SUPPLIER_DATES_REFUSALS, supplierContactChangeReachesProducts, writeSupplierOnDates, type SupplierDate } from '../lib/productSupplierGate'
 import { audit, buildAuditStatement, changedFields, currentRequestDevice, requestDeviceColumnSql, requestDeviceParams } from '../lib/audit'
 import { getPermissionTier, getActionTier, hasPermission, isAdminControlUser } from '../lib/permissions'
 import { broadcast, type BroadcastChannel } from '../durable-objects/broadcastHub'
@@ -2557,8 +2557,8 @@ registerContactRoutes(DELIVERY_CONTACTS)
 // is not in that state nothing is written; the same save again after a lost answer is a success. Same rights, same Undo snapshot and
 // same cache and live-update effects as the one-product backfill in routes/products.ts, whose applier replays it.
 const ATTRIBUTE_LOTS_MAX = 200
-const SUPPLIER_ALREADY_SET = { error: 'Some received dates already have a supplier. Reload the list.', code: 'supplier_already_set' } as const
-const RECEIVED_DATE_GONE = { error: 'Some received dates are no longer in use. Nothing was saved.', code: 'received_date_gone' } as const
+const [RECEIVED_DATE_GONE] = SUPPLIER_DATES_REFUSALS.date_gone
+const [SUPPLIER_ALREADY_SET] = SUPPLIER_DATES_REFUSALS.date_taken
 const positiveWhole = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 
 app.post('/suppliers/attribute-lots', async (c) => {
@@ -2579,63 +2579,26 @@ app.post('/suppliers/attribute-lots', async (c) => {
   const targets = await db.prepare(`
     SELECT b.id, b.variant_product_id, b.supplier_id, b.supplier_name, b.is_active, ${COUNTS_FOR_NO_OTHER_SQL} AS free FROM product_batches b
     WHERE b.id IN (SELECT value FROM json_each(@ids))
-  `).all<{ id: number; variant_product_id: number; supplier_id: number | null; supplier_name: string | null; is_active: number; free: number }>({ ids: JSON.stringify(batchIds), supplierId })
+  `).all<SupplierDate & { is_active: number; free: number }>({ ids: JSON.stringify(batchIds), supplierId })
   if (targets.length !== batchIds.length || targets.some((row) => Number(row.is_active) !== 1)) return c.json(RECEIVED_DATE_GONE, 409)
   if (targets.every((row) => Number(row.supplier_id) === supplierId)) return c.json({ success: true, updated: 0, already: true, action_history_id: null, supplier_name: supplier.name })
   if (targets.some((row) => !row.free)) return c.json(SUPPLIER_ALREADY_SET, 409)
 
-  const lots = targets.map((row) => ({ id: Number(row.id), prevSupplierId: row.supplier_id == null ? null : Number(row.supplier_id), prevSupplierName: row.supplier_name ?? null }))
   const productIds = [...new Set(targets.map((row) => Number(row.variant_product_id)))]
   const oneProduct = productIds.length === 1 ? productIds[0] : null
-  // The applier restores by received date and only writes productId into its audit row, so it is null when there are several.
-  const reversal = JSON.stringify({ productId: oneProduct, productIds, supplierId, supplierName: supplier.name, lots })
-  const noun = lots.length === 1 ? 'lot' : 'lots'
-  const actorName = actorSnapshot(user)
-  let results: Array<{ meta?: { last_row_id?: number }; lastInsertRowid?: number }>
-  try {
-    results = await db.batch([
-      // Aborts the whole batch when a date changed, or the supplier went, between the read above and this write.
-      {
-        sql: `SELECT CASE WHEN (SELECT COUNT(*) FROM json_each(@lots) l JOIN product_batches b ON b.id = json_extract(l.value, '$.id')
-            WHERE b.is_active = 1 AND b.supplier_id IS json_extract(l.value, '$.prevSupplierId')
-              AND b.supplier_name IS json_extract(l.value, '$.prevSupplierName') AND ${COUNTS_FOR_NO_OTHER_SQL}) = json_array_length(@lots)
-          AND EXISTS (SELECT 1 FROM suppliers WHERE id = @supplierId)
-          THEN 1 ELSE json_extract('[1]', '$[supplier_attribute_lot_changed]') END AS supplier_attribute_guard`,
-        params: { lots: JSON.stringify(lots), supplierId },
-      },
-      {
-        sql: `UPDATE product_batches SET supplier_id = @supplierId, supplier_name = @name, updated_at = CURRENT_TIMESTAMP
-          WHERE id IN (SELECT value FROM json_each(@ids))`,
-        params: { supplierId, name: supplier.name, ids: JSON.stringify(batchIds) },
-      },
-      {
-        sql: `INSERT INTO undo_snapshots (kind, status, payload_json, created_by_id, created_by_name)
-          VALUES ('supplier.backfill', 'applied', @payload, @byId, @byName)`,
-        params: { payload: reversal, byId: user.id, byName: actorName },
-      },
-      // Scope 'global' is the history bar of the Suppliers page, where this is done; entity 'product' keeps the products gate.
-      {
-        sql: `INSERT INTO action_history (scope, entity, entity_id, label, undo_label, redo_label, reversible, status, undo_payload, redo_payload, created_by_id, created_by_name)
-          VALUES ('global', 'product', @entityId, @label, @undoLabel, @redoLabel, 1, 'undoable',
-            json_object('applier', 'supplier.backfill', 'snapshot_id', last_insert_rowid()), json_object('applier', 'supplier.backfill', 'snapshot_id', last_insert_rowid()), @byId, @byName)`,
-        params: {
-          entityId: oneProduct == null ? null : String(oneProduct), label: `Attributed ${lots.length} ${noun} to "${supplier.name}"`,
-          undoLabel: `Undo supplier attribution of ${lots.length} ${noun}`, redoLabel: `Redo supplier attribution of ${lots.length} ${noun}`,
-          byId: user.id, byName: actorName,
-        },
-      },
-      buildAuditStatement(user.id, user.username || null, 'supplier_backfill', oneProduct == null ? 'supplier' : 'product', String(oneProduct ?? supplierId),
-        { supplierId, lots: lots.length, productIds, batchIds }),
-    ]) as typeof results
-  } catch (error) {
-    if (/JSON path error|supplier_attribute_lot_changed/i.test(String((error as Error)?.message ?? error))) return c.json(SUPPLIER_ALREADY_SET, 409)
-    throw error
+  const written = await writeSupplierOnDates(db, {
+    supplier, dates: targets, scope: 'global', by: { id: user.id, name: actorSnapshot(user) },
+    audit: buildAuditStatement(user.id, user.username || null, 'supplier_backfill', oneProduct == null ? 'supplier' : 'product', String(oneProduct ?? supplierId),
+      { supplierId, lots: targets.length, productIds, batchIds }),
+  })
+  if (!written.saved) {
+    const [refusal, status] = SUPPLIER_DATES_REFUSALS[written.reason]
+    return c.json(refusal, status)
   }
-  const actionHistoryId = Number(results[3]?.meta?.last_row_id ?? results[3]?.lastInsertRowid ?? 0) || null
   await bumpVersion(c.env, 'products')
   c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'update' }))
   c.executionCtx.waitUntil(broadcast(c.env, 'inventory', { action: 'update' }))
-  return c.json({ success: true, updated: lots.length, action_history_id: actionHistoryId, supplier_name: supplier.name })
+  return c.json({ success: true, updated: targets.length, action_history_id: written.historyId, supplier_name: supplier.name })
 })
 
 app.get('/suppliers/:id/purchases', async (c) => {

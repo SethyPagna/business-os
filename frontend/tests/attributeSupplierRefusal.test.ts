@@ -9,6 +9,40 @@ const km = JSON.parse(readFileSync(new URL('../src/lang/km.json', import.meta.ur
 const harness = await createHarness()
 after(() => harness.close())
 
+test('the ticked dates are always sent; after a refusal the list is read again and what was taken out stays out', async () => {
+  const notices: string[] = [], sent: unknown[] = []
+  let closed = 0, read = 0, answer: () => unknown = () => { throw Object.assign(new Error('gone'), { status: 409, code: 'received_date_gone' }) }
+  const lot = (id: number) => ({ id, lot_code: null, batch_number: id, received_at: `2026-10-${id}`, supplier_name: null })
+  const props = {
+    productId: 50, lots: [lot(11), lot(12), lot(13)], tr: (key: string, fallback?: string) => km[key] ?? fallback ?? key,
+    notify: (message: unknown) => { notices.push(String(message)) }, onClose: () => { closed += 1 }, onDone: () => { read += 1 },
+  }
+  const surface = await harness.mount({
+    component: 'components/products/surfaces/AttributeSupplierModal.tsx',
+    app: { t: (key: string) => km[key] ?? key, language: 'km', user: { id: 1 }, settings: {}, can: () => true, hasPermission: () => true, notify() {} },
+    props,
+    doubles: {
+      'api/contactsTransport.ts': { getSuppliers: async () => [{ id: 5, name: 'Kim Heng' }] },
+      'api/productWriteTransport.ts': { backfillProductSupplier: async (_product: number, _supplier: number, ids: unknown) => { sent.push(ids); return answer() } },
+    },
+  })
+  const field = surface.find((n) => n.tagName === 'INPUT' && n.getAttribute('type') !== 'checkbox', 'the supplier field')
+  await surface.call(field, 'onFocus', [{ target: field, currentTarget: field }])
+  await surface.settle()
+  await surface.type(field, 'Kim Heng')
+  const save = async () => { await surface.click(surface.findAll((n) => n.tagName === 'BUTTON').at(-1)!); await surface.settle() }
+  await save()
+  assert.deepEqual([sent, notices, closed, read], [[[11, 12, 13]], [km.supplier_line_gone], 0, 1], 'all ticked: the dates of this list by their ids, never "all of the product"')
+  const boxes = () => surface.findAll((n) => n.tagName === 'INPUT' && n.getAttribute('type') === 'checkbox')
+  await surface.call(boxes()[0], 'onChange', [{ target: boxes()[0], currentTarget: boxes()[0] }])
+  answer = () => ({ success: true, updated: 0, already: true })
+  await save()
+  assert.equal((sent[1] as number[]).length, 2, 'the date taken out is not sent')
+  assert.equal(notices[1], km.supplier_attributed_n.replace('{n}', '2').replace('{name}', 'Kim Heng'), 'a repeat of a saved save says how many dates have it')
+  assert.deepEqual([closed, read], [1, 2])
+  await surface.unmount()
+})
+
 test('the refusal is read in Khmer, and nothing closes', async () => {
   const notices: string[] = []
   let closed = 0

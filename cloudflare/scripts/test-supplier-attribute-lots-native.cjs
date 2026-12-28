@@ -197,9 +197,20 @@ const report = async (t) => (await t.call('GET', '/api/suppliers/reports/stock-i
     const original = lots(t.sql)
     const batch = t.w.raw.batch.bind(t.w.raw)
     t.w.raw.batch = async (items) => { t.sql.exec('DELETE FROM suppliers WHERE id = 1'); return batch(items) }
-    assert.equal((await attribute(t, [11])).status, 409)
+    assert.equal((await attribute(t, [11])).status, 404)
     assert.deepEqual(lots(t.sql), original)
     assert.deepEqual(records(t.sql), [0, 0, 0])
+  })
+
+  await check('the answer of the write is lost and the database helper repeats it: saved once, and the answer says saved', async () => {
+    const t = world()
+    const batch = t.w.raw.batch.bind(t.w.raw)
+    t.w.raw.batch = async (items) => { await batch(items); return batch(items) }
+    const r = await attribute(t, [11, 12])
+    assert.deepEqual([r.status, r.json.success, r.json.updated], [200, true, 2], JSON.stringify(r.json))
+    assert.deepEqual(lots(t.sql).slice(0, 2), [[11, 1, 'Acme'], [12, 1, 'Acme']])
+    assert.deepEqual(records(t.sql), [1, 1, 1], 'one Undo, one history line, one audit row')
+    assert.deepEqual([t.sent.bumps.includes('products'), t.sent.broadcasts.length], [true, 2], 'the other screens hear of it')
   })
 
   await check('a change between the read and the write aborts the whole batch', async () => {
