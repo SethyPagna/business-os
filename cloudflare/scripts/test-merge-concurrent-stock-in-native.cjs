@@ -317,7 +317,7 @@ async function main() {
       INSERT INTO branch_stock(product_id, branch_id, quantity) VALUES(1, 1, 30), (2, 1, 30);
       UPDATE products SET stock_quantity = 30;`))
     const before = digest(f)
-    const res = await f.h.request('POST', '/possible-duplicates/merge', { keepId: 1, mergeId: 2, stock: 'write_off', removal_kind: 'lost', reason: 'Not on the shelf' })
+    const res = await f.h.request('POST', '/possible-duplicates/merge', { keepId: 1, mergeId: 2, stock: 'write_off', stock_reason: 'Missing', reason: 'Not on the shelf' })
     assert.equal(res.status, 409, JSON.stringify(res.json))
     assert.equal(res.json.code, 'merge_case_exceeds_safe_limit')
     assert.equal(digest(f), before, 'a refusal changes nothing')

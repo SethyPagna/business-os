@@ -156,7 +156,7 @@ const PRICED = ['a price', 'free by two discounts', 'no sale line named']
         returned(f, { action: back === 'broken' ? 'damaged' : 'restock', refund: 0, cost: lineCost })
         if (sale === 'no sale line named') w.seed(f, 'UPDATE return_items SET sale_item_id=NULL WHERE id=800')
         if (throwAway === 'from the shelf') {
-          const answer = await w.call(f, 'POST', '/api/inventory/adjust', { productId: 1, branchId: 1, type: 'remove', quantity: 1, batchId: 10, removal_kind: 'broken', reason: 'fell', client_request_id: 'shelf-0001' })
+          const answer = await w.call(f, 'POST', '/api/inventory/adjust', { productId: 1, branchId: 1, type: 'remove', quantity: 1, batchId: 10, stock_reason: 'Broken', reason: 'fell', client_request_id: 'shelf-0001' })
           assert.equal(answer.status, 200, JSON.stringify(answer.body))
         } else {
           await write(f, line(throwAway === 'later' ? 'keep' : 'remove', { unitCostUsd: lineCost }))
@@ -175,8 +175,8 @@ const PRICED = ['a price', 'free by two discounts', 'no sale line named']
   // 3 units of the first received date have no cost, 7 of the second cost 5 each.
   const removeAll = { productId: 1, branchId: 1, quantity: 10, reason: 'gone', client_request_id: 'all-dates-0001' }
   for (const [name, run] of Object.entries({
-    'removed without naming a date': (f) => w.call(f, 'POST', '/api/inventory/adjust', { ...removeAll, type: 'remove', removal_kind: 'lost' }),
-    'set to 0': (f) => w.call(f, 'POST', '/api/inventory/adjust', { ...removeAll, type: 'set', quantity: 0, removal_kind: 'broken' }),
+    'removed without naming a date': (f) => w.call(f, 'POST', '/api/inventory/adjust', { ...removeAll, type: 'remove', stock_reason: 'Missing' }),
+    'set to 0': (f) => w.call(f, 'POST', '/api/inventory/adjust', { ...removeAll, type: 'set', quantity: 0, stock_reason: 'Broken' }),
     'set aside and thrown away later': async (f) => {
       const aside = await w.call(f, 'POST', '/api/inventory/adjust', { ...removeAll, type: 'remove', conditionTag: 'broken' })
       assert.equal(aside.status, 200, JSON.stringify(aside.body))

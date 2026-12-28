@@ -93,14 +93,14 @@ async function main() {
     INSERT INTO product_batches(id,variant_product_id,batch_key,lot_code,received_at,batch_number,unit_cost_usd,is_active) VALUES(10,1,'OLD','OLD','2026-09-02',1,3,1),(20,2,'T','T','2026-09-02',1,3,1),(30,3,'C','C','2026-09-02',1,3,1);
     INSERT INTO branch_batch_stock(batch_id,branch_id,quantity) VALUES(10,1,10),(20,1,4),(30,1,6)`)
 
-  await scenario('POST /api/inventory/adjust (remove the last units)', () => send(inventory, 'POST', '/adjust', { type: 'remove', productId: 2, branchId: 1, quantity: 4, reason: 'Damaged', removal_kind: 'broken', client_request_id: 'bump-order-remove-1' }), ['products'])
-  await scenario('POST /api/inventory/adjust (a scoped Set)', () => send(inventory, 'POST', '/adjust', { type: 'set', setScope: 'lot', productId: 3, branchId: 1, batchId: 30, quantity: 1, expectedLotQuantity: 6, reason: 'Physical count', removal_kind: 'count', client_request_id: 'bump-order-set-0001' }), ['products', 'stock'])
-  await scenario('PATCH /api/batches/:id/branches/:branchId (set one lot)', () => send(batches, 'PATCH', '/10/branches/1', { quantity: 2, expectedLotQuantity: 10, reason: 'Physical count', removal_kind: 'count', client_request_id: 'bump-order-patch-1' }), ['products', 'stock'])
+  await scenario('POST /api/inventory/adjust (remove the last units)', () => send(inventory, 'POST', '/adjust', { type: 'remove', productId: 2, branchId: 1, quantity: 4, reason: 'Damaged', stock_reason: 'Broken', client_request_id: 'bump-order-remove-1' }), ['products'])
+  await scenario('POST /api/inventory/adjust (a scoped Set)', () => send(inventory, 'POST', '/adjust', { type: 'set', setScope: 'lot', productId: 3, branchId: 1, batchId: 30, quantity: 1, expectedLotQuantity: 6, reason: 'Physical count', stock_reason: 'Correction', client_request_id: 'bump-order-set-0001' }), ['products', 'stock'])
+  await scenario('PATCH /api/batches/:id/branches/:branchId (set one lot)', () => send(batches, 'PATCH', '/10/branches/1', { quantity: 2, expectedLotQuantity: 10, reason: 'Physical count', stock_reason: 'Correction', client_request_id: 'bump-order-patch-1' }), ['products', 'stock'])
   await scenario('POST /api/products (create)', () => send(h.app, 'POST', '/', { name: 'Mask', brand: 'Gamma', barcode: '8851000000042', selling_price_usd: 7, cost_price_usd: 3 }), ['products'])
 
   // Every bump of a request is ONE call into the cache module (on Free that is one quota upsert, not one per namespace).
   events.length = 0
-  const added = await send(inventory, 'POST', '/adjust', { type: 'remove', productId: 1, branchId: 1, quantity: 1, reason: 'Damaged', removal_kind: 'broken', client_request_id: 'bump-order-rem-002' })
+  const added = await send(inventory, 'POST', '/adjust', { type: 'remove', productId: 1, branchId: 1, quantity: 1, reason: 'Damaged', stock_reason: 'Broken', client_request_id: 'bump-order-rem-002' })
   assert.equal(added.status, 200, JSON.stringify(added.json))
   assert.equal(events.filter((event) => event.startsWith('bump-start:')).length, 1, `one bump call per write (${events.join(' > ')})`)
   await Promise.allSettled(pending)

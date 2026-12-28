@@ -39,7 +39,7 @@ function seed(h, ledger, id = 2, branch = 1, qty = 3) {
 function digest(h) {
   return JSON.stringify(['products','branch_stock','product_batches','branch_batch_stock','damaged_stock_lots','inventory_movements','action_history','audit_logs','undo_snapshots'].map(table => [table,h.raw.prepare(`SELECT * FROM ${table} ORDER BY 1`).all()]))
 }
-const pair = (h, stock) => h.request('POST','/possible-duplicates/merge',{keepId:1,mergeId:2,...(stock ? {stock} : {}),...(stock === 'write_off' ? {removal_kind:'lost',reason:'Not on the shelf'} : {})})
+const pair = (h, stock) => h.request('POST','/possible-duplicates/merge',{keepId:1,mergeId:2,...(stock ? {stock} : {}),...(stock === 'write_off' ? {stock_reason:'Missing',reason:'Not on the shelf'} : {})})
 async function refused(h, send = () => pair(h)) {
   const before = digest(h)
   const result = await send()

@@ -32,7 +32,7 @@ function cutOver(db) {
 
 async function setAtShopThenCutOver(world) {
   const db = world.build('before')
-  const set = await W.call(inventory(world), db, 'POST', '/adjust', { productId: 10, branchId: 2, type: 'set', setScope: 'lot', batchId: 500, quantity: 0, reason: 'count', removal_kind: 'count' })
+  const set = await W.call(inventory(world), db, 'POST', '/adjust', { productId: 10, branchId: 2, type: 'set', setScope: 'lot', batchId: 500, quantity: 0, reason: 'count', stock_reason: 'Correction' })
   assert.equal(set.status, 200, JSON.stringify(set.body))
   return { db: cutOver(db), historyId: set.body.action_history_id }
 }
@@ -88,7 +88,7 @@ async function main() {
 
   await W.check('a redirected Set made after the cutover undoes and redoes at LC Store; Old Shop stays 0', async () => {
     const db = W.build('after')
-    const set = await W.call(inventory(fresh), db, 'POST', '/adjust', { productId: 10, branchId: 2, type: 'set', setScope: 'lot', batchId: 500, quantity: 12, reason: 'count', removal_kind: 'count' }, { redirect: 1 })
+    const set = await W.call(inventory(fresh), db, 'POST', '/adjust', { productId: 10, branchId: 2, type: 'set', setScope: 'lot', batchId: 500, quantity: 12, reason: 'count', stock_reason: 'Correction' }, { redirect: 1 })
     assert.equal(set.status, 200, JSON.stringify(set.body))
     assert.equal(W.qty(db, 'branch_batch_stock', 'batch_id', 600, 1), 12)
     const undo = await W.call(history(fresh), db, 'POST', `/${set.body.action_history_id}/undo`, { require_applied: true, expected_generation: 0 })

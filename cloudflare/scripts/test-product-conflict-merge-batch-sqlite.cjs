@@ -588,12 +588,12 @@ async function main() {
   assert.equal(exactRetry.body.complete, true)
   assert.deepEqual(tableCounts(d1), countsAfter, 'exact retry adds no graph, stock, history, audit, or receipt row')
   const writeOffBody = { ...applyBody, cases: applyBody.cases.map((item, index) => index ? item : { ...item, stock: 'write_off' }) }
-  const lost = { removal_kind: 'lost', reason: 'Not on the shelf' }
+  const lost = { stock_reason: 'Missing', reason: 'Not on the shelf' }
   const conflict = await call(app, '/possible-duplicates/merge-batch', { ...writeOffBody, ...lost })
   assert.equal(conflict.status, 409)
   assert.equal(conflict.body.code, 'idempotency_conflict')
 
-  // Stock written off in a batch says Broken or Lost and has a Note, once for the whole request; the same request goes through once it does.
+  // Stock written off in a batch has a reason that is a loss and a Note, once for the whole request; the same request goes through once it does.
   {
     const lostDb = seed()
     const { app: lostApp } = loadRoute(lostDb)
@@ -601,7 +601,7 @@ async function main() {
     const body = { ...writeOffBody, manifest_digest: lostPreview.body.manifest_digest,
       cases: writeOffBody.cases.map((item, index) => ({ ...item, state_digest: lostPreview.body.cases[index].state_digest })) }
     const counts = tableCounts(lostDb)
-    for (const [words, code] of [[{}, 'stock_kind_required'], [{ removal_kind: 'count', reason: 'counted' }, 'stock_kind_required'], [{ removal_kind: 'lost' }, 'stock_note_required']]) {
+    for (const [words, code] of [[{}, 'stock_reason_required'], [{ stock_reason: 'Correction', reason: 'counted' }, 'stock_line_not_a_loss'], [{ stock_reason: 'Missing' }, 'stock_note_required']]) {
       const refused = await call(lostApp, '/possible-duplicates/merge-batch', { ...body, ...words })
       assert.equal(refused.status, 400)
       assert.equal(refused.body.code, code)
@@ -612,7 +612,7 @@ async function main() {
     assert.equal(done.body.complete, true)
     const written = lostDb.db.prepare("SELECT SUM(quantity) n, MIN(removal_kind) kind, MIN(reason) reason FROM inventory_movements WHERE movement_type='write_off'").get()
     assert.deepEqual([written.n, written.kind], [2, 'lost'])
-    assert.ok(written.reason.startsWith('Not on the shelf -- '))
+    assert.ok(written.reason.startsWith('Missing: Not on the shelf -- '))
     assert.equal(lostDb.db.prepare("SELECT COUNT(*) n FROM inventory_movements WHERE movement_type='adjustment'").get().n, 0, 'and no second row for the same units')
   }
 

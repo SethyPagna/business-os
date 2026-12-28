@@ -433,7 +433,7 @@ async function main() {
     await req('POST', '/adjust', { productId: 1, type: 'add', supplierName: 'Fixture Supplier', unitCostUsd: 2, quantity: 5, reason: 'r', branchId: 1, batchId: 'new' })
     const lotId = batchRows()[0].id
     const { status, json } = await req('POST', '/adjust', {
-      productId: 1, type: 'remove', quantity: 2, reason: 'damage', removal_kind: 'broken', branchId: 1,
+      productId: 1, type: 'remove', quantity: 2, reason: 'damage', stock_reason: 'Broken', branchId: 1,
       batchId: lotId, supplierId: 7, supplierName: 'Acme Beauty Co',
     })
     assert.strictEqual(status, 200, JSON.stringify(json))

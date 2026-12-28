@@ -554,8 +554,8 @@ async function mergeReplayImagesFromSnapshot(
 // for a stocked row is rejected (see routes/products.ts's merge endpoint).
 export type MergeStockDisposition = 'merge' | 'write_off'
 
-/** The Operation and the Note a person gave for stock a merge writes off (stockKindRule.ts). It is a loss; a redo books the same one. */
-export type MergeRemoval = { kind: LossKind; note: string }
+/** What stock a merge writes off is, from the reason a person chose (stockKindRule.ts): a loss, null when nobody has said which one. A redo books the same one. */
+export type MergeRemoval = { kind: LossKind | null; note: string }
 
 // The Resolve grid's Keep merge (owner N1/N4, 23 Sep 2026): the kept product
 // keeps its name and barcode, and a permitted reviewer's chosen cost replaces

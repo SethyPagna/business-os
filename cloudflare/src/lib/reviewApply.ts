@@ -38,6 +38,7 @@ import { findSameIdentityProduct, resolveProductIdentityEdit } from './productId
 import { productDiscountWindowNeedsStored, productDiscountWindowRefusal } from './productDiscountGate'
 import type { SessionUser } from './auth'
 import { pendingActionApprovalStatements, type PendingActionRow } from './pendingActions'
+import { readReasons, reasonsToSave } from './stockReason'
 import type { Env } from '../index'
 
 export class NoReviewApplierError extends Error {
@@ -674,7 +675,8 @@ registerApplier('products', 'delete', 'product', async (env, row, reviewer, wait
 // that this simple settings-row overwrite doesn't have).
 registerApplier('inventory', 'update', 'inventory_reason', async (env, row, reviewer, waitUntil) => {
   const payload = JSON.parse(row.payload_json || '{}') as { items?: unknown }
-  const items = Array.isArray(payload.items) ? payload.items : []
+  // The person who asked is no administrator: the marks in force stay (lib/stockReason.ts).
+  const items = reasonsToSave(payload.items, await readReasons(getDb(env)), false)
   await getDb(env).prepare(`
     INSERT INTO settings (key, value, updated_at) VALUES ('inventory_saved_reasons', @value, CURRENT_TIMESTAMP)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP

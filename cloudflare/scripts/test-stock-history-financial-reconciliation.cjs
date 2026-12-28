@@ -79,7 +79,7 @@ async function main() {
       const receipt = await receive27(f, `financial-set-${target}-${tag || 'plain'}`)
       const baseline = { quantity: 27, purchase: 67.5, loss: 0 }
       const result = await sets.applyStockLotSet(getDb(f.env), user, `financial-set-${target}-${tag || 'plain'}`, {
-        productId: 1, branchId: 1, batchId: receipt.items[0].batchId, quantity: target, setScope: 'lot', reason: 'Fixture correction', removal_kind: 'lost', conditionTag: tag,
+        productId: 1, branchId: 1, batchId: receipt.items[0].batchId, quantity: target, setScope: 'lot', reason: 'Fixture correction', stock_reason: 'Missing', conditionTag: tag,
       })
       assert.equal(result.status, 200, JSON.stringify(result.body))
       const history = f.sql.prepare('SELECT history_id FROM stock_lot_adjustment_operations WHERE id=?').get(result.body.operation_id).history_id

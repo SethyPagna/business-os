@@ -529,7 +529,7 @@ const taggedAction = (H, s, action, quantity, id) => H.api('POST', '/api/invento
   { productId: s.p, branchId: LC, conditionTag: 'damaged', quantity, reason: 'ML ' + action, client_request_id: 'ml-' + s.p + '-' + id })
 const revert = (H, id) => H.api('POST', '/api/inventory/movements/' + id + '/revert', {})
 const adjustRemove = (H, s, quantity, id, extra = {}) => H.api('POST', '/api/inventory/adjust',
-  { productId: s.p, branchId: LC, type: 'remove', quantity, reason: 'ML remove', removal_kind: 'lost', client_request_id: 'ml-' + s.p + '-' + id, ...extra })
+  { productId: s.p, branchId: LC, type: 'remove', quantity, reason: 'ML remove', stock_reason: 'Missing', client_request_id: 'ml-' + s.p + '-' + id, ...extra })
 
 async function importCsv(H, action, rows) {
   const created = await H.api('POST', '/api/import-jobs', { type: 'inventory', policy: { source: 'ml-repro', inventory_action: action } })
