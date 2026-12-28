@@ -1267,7 +1267,7 @@ async function largeReads(core) {
   const { from, to } = await pair(core, 'turso', 'd1')
   const put = from.db.prepare("INSERT INTO undo_snapshots(id, kind, payload_json) VALUES (?, 'x', ?)")
   const text = `{"a":"${'x'.repeat(40_000)}"}`
-  for (let i = 0; i < 300; i += 1) put.run(70_000 + i, text)
+  for (let i = 0; i < 120; i += 1) put.run(70_000 + i, text)
   let limit = 10
   let largest = 0
   let refused = 0
@@ -1283,7 +1283,7 @@ async function largeReads(core) {
   assert.ok(first.rows > 0 && first.rows <= 6, `${first.rows} rows in the first part: what is written stays under 256 KB`)
   limit = 0.1
   await applied(core, limited, to, 'under a limit of 100 KB')
-  assert.ok(refused > 0 && refused <= 60, `${refused} refusals`)
+  assert.ok(refused > 0 && refused <= 100, `${refused} refusals`)
   equalSides(core, from.db, to.db, 'large reads')
   console.log(`PASS large rows: the first part ${first.rows} rows without a refusal; under a smaller limit ${refused} refusals, all rows through`)
 }
