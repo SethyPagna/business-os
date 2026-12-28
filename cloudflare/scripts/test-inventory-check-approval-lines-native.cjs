@@ -113,7 +113,7 @@ async function main() {
   await check('the writer takes a variance only under an approval claim: no claim, a claim nobody holds, a figure beside it, a tag, or a plain Set that sneaks one in all write nothing', async () => {
     const f = w.world({ switches: ON }); dates(f)
     const before = w.snapshot(f)
-    const body = { type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId: 11, variance: { counted: 0, seen: 4 }, reason: 'Inventory check approved: counted 0', client_request_id: 'variance-request-01' }
+    const body = { type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId: 11, variance: { counted: 0, seen: 4 }, reason: 'Inventory check approved: counted 0', stock_reason: 'Correction', client_request_id: 'variance-request-01' }
     const without = await w.call(f, 'POST', '/api/inventory/adjust', body)
     assert.equal(without.status, 400); assert.equal(without.body.code, 'invalid_variance')
     const unheld = await w.call(f, 'POST', '/api/inventory/adjust', { ...body, approvalClaim: { sessionId: SESSION, key: 'approval-key-0001' } })
@@ -139,7 +139,7 @@ async function main() {
     // one approval that holds three products: build it by hand (a submission of three products)
     f.raw.exec('PRAGMA foreign_keys=OFF')
     for (const [productId, batch] of [[2, 20], [3, 30]]) {
-      f.raw.prepare("INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,reason,revision,updated_by,updated_at) VALUES(?,?,1,'{}',5,'{}','issue',3,'x',1,8,'2026-11-09T01:00:00.000Z')").run(SESSION, productId)
+      f.raw.prepare("INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,reason,revision,updated_by,updated_at) VALUES(?,?,1,'{}',5,'{}','issue',3,'Correction: x',1,8,'2026-11-09T01:00:00.000Z')").run(SESSION, productId)
       f.raw.prepare("INSERT INTO inventory_check_lot_lines(session_id,product_id,branch_id,batch_id,scope,seen_quantity,counted_quantity,seen_source,created_at) VALUES(?,?,1,?,'lot',5,3,'screen','2026-11-09T01:00:00.000Z')").run(SESSION, productId, batch)
     }
     f.raw.exec('DROP TRIGGER inventory_check_approvals_identity')

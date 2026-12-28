@@ -62,7 +62,7 @@ async function halfApplied(k, f, tag) {
   const row = k.approvals(f)[0]
   assert.ok(row.applying_request_id, `the approval is still claimed (approve answered ${first.status} ${first.body.code || ''})`)
   assert.deepEqual(Object.keys(JSON.parse(row.plan_json)), ['1:10'], 'the plan holds the date that did not land, under its dated key')
-  assert.deepEqual(Object.keys(JSON.parse(row.applied_json).units ?? {}), ['1:11'], 'the date that landed is held, not yet a line')
+  assert.deepEqual(Object.keys(JSON.parse(row.applied_json).units ?? {}), ['1:11-m', '1:11'], 'the date that landed is held, not yet a line: the unit that moved to A and the unit that is gone')
   assert.deepEqual(k.lots(f), [[10, 5], [11, 2]], 'date B landed, date A did not')
   return { id, row }
 }

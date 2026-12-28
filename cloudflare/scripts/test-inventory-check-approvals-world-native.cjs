@@ -51,7 +51,10 @@ async function main() {
       assert.ok(login.setCookie, `${username} gets a session: ${login.text.slice(0, 200)}`)
       cookies[name] = login.setCookie.split(';')[0]
     }
-    const as = (who, method, url, body) => world.send(method, url, body, { cookie: cookies[who] })
+    // A total counted above stock names its received date (the newest, where the release before put it).
+    const dated = async body => ({ ...body, lines: await Promise.all(body.lines.map(async line => line.seenQuantity != null && line.countedQuantity > line.seenQuantity
+      ? { found_batch_id: (await world.all('SELECT MAX(id) AS id FROM product_batches WHERE variant_product_id=? AND is_active=1', line.productId))[0].id, ...line } : line)) })
+    const as = async (who, method, url, body) => world.send(method, url, url === '/api/inventory-checks/submissions' ? await dated(body) : body, { cookie: cookies[who] })
 
     // Stocked products with a received date at branch 1 (the seed keeps every ledger consistent), away from the shapes other tests use.
     const rows = await world.all(`SELECT b.variant_product_id AS pid, b.id AS batch FROM branch_batch_stock s JOIN product_batches b ON b.id = s.batch_id
