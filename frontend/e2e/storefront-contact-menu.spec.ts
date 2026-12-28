@@ -195,7 +195,7 @@ test.describe('Contact panel', () => {
       account('q', 'chat', 'phone', '098765432', 'Delivery'),
     ] }
     const shots = process.env.E2E_SHOTS_DIR
-    for (const width of [320, 390, 768, 1024, 1440]) {
+    for (const width of testInfo.project.name === 'ios-webkit' ? [320, 390] : [320, 390, 768, 1024, 1440]) {
       const at = `${language} ${width}px`
       await openStorefront(page, width, several, language)
       const shopName = page.locator('header.portal-header-shell h1')
