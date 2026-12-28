@@ -110,6 +110,7 @@ import { classifyScanMiss } from '../../utils/scanMiss.ts'
 import { posCustomerSearchRequest } from './posCustomerSearch.ts'
 import { catalogHasBarcode, isProductSearchTooShort, productSearchRequest, useProductSearchIndex } from '../../api/productSearchIndex.ts'
 import { cartTotalQuantity } from '../../utils/addressPresets.ts'
+import { isAdminControlUser } from '../../utils/permissions.ts'
 import { toggleMultiValue, toggleMultiValues, matchesMulti, parseMultiValues } from '../../utils/multiSelect.ts'
 import { buildProductBrandOptions } from '../products/helpers/productDisplayHelpers.ts'
 import { buildProductSupplierOptions } from '../products/helpers/productSupplierOptions.ts'
@@ -122,6 +123,7 @@ import { cashShiftRefusalOutcome, saleRefusalReleaseKind } from './cashShiftRefu
 import { changeWasTyped, typedChangeAmounts, typedChangeProblem } from './posActualChange.ts'
 import { customerIsGone, customerSetAside, typedCustomerPatch, withoutGoneCustomer, type SetAsideCustomer } from './posOrderCustomer.ts'
 import { newSaleRequestId, ordersFromOtherTab, savedSaleIsSent, savedSalePaidOtherwise, type OtherTabNews } from './posOrderTabs.ts'
+import { cartDiscountOverLimit, discountQuestion, discountTicketRefusalText, requestDiscountTicket } from './posDiscountConfirm.ts'
 import { contactDisplayAddress, deliveryDisplayAddress } from '../contacts/contactOptionUtils.ts'
 import { filterSelectableCustomerRows, isAnonymousCustomerIdentity, isSelectableCustomerIdentity } from '../../utils/customerIdentity.ts'
 import type { BatchSelection } from '../../api/batchesTransport.ts'
@@ -791,7 +793,9 @@ const POS_CHECKOUT_SYNC_SOURCE = 'pos-checkout'
 export default function POS() {
   const { t, user, authReady, notify, settings, fmtUSD, fmtKHR, usdSymbol, khrSymbol, exchangeRate: currentExchangeRate, can, loadSettings } = useApp() as AppContextValue
   const { blocked: savingBlocked, reason: savingBlockedText } = useSavingGate()
-  const { askToConfirm, confirmDialog } = useConfirmDialog(t)
+  const { askToConfirm, askForPassword, confirmDialog } = useConfirmDialog(t)
+  // The limit was lowered while this till was open: read it again, so that the next press asks the administrator.
+  const rereadDiscountLimit = (error: unknown) => { if ((error as { code?: unknown } | null)?.code === 'discount_admin_required') void loadSettings({ force: true }).catch(() => {}) }
   const canAddCustomer = can('contacts', 'add')
   const canEditCustomer = can('contacts', 'edit')
   // Delivery contacts live in the same contacts section, so the same Add switch governs the rider quick-add.
@@ -3544,6 +3548,7 @@ export default function POS() {
       } catch (error) {
         if (isActorReadScopeCurrent(checkoutScope)) {
           if ((error as { code?: string })?.code === 'sale_pricing_quote_conflict') setOrders(previous => previous.map(order => order.id === resolvedActiveId && order.checkoutRequestId === pendingId ? { ...order, checkoutReviewRequestId: pendingId, checkoutReviewRate: Number((error as { params?: { exchange_rate?: unknown } }).params?.exchange_rate) || undefined } : order))
+          rereadDiscountLimit(error)
           const releaseKind = saleRefusalReleaseKind(error)
           if (releaseKind !== 'none') { if (await releaseCashShiftRefusal(pendingId, checkoutScope, finishRecorded, releaseKind)) return }
           notify(saleSubmitRefusalText(error, t) ?? (getErrorMessage(error) === 'money_checkout_recovery_required' ? t('money_checkout_recovery_required') : getErrorMessage(error, t('error'))), 'error')
@@ -3603,6 +3608,21 @@ export default function POS() {
       }
     }
 
+    // A discount above the shop's limit: an administrator says yes to this sale number here, before anything is stored or sent.
+    const saleNumber = String(active.saleRequestId || '').trim() || newSaleRequestId()
+    const overLimit = pricedCart.quotes ? cartDiscountOverLimit(pricedCart.quotes, v1Basket.totals.discUsd, settings.pos_discount_admin_percent) : null
+    let discountTicket: string | undefined
+    if (overLimit) {
+      const nameOf = (key: string) => String(active.cart.find((item) => getCartLineId(item) === key)?.name || '')
+      const confirmed = await askForPassword({ ...discountQuestion(overLimit, nameOf, t), otherAccount: !isAdminControlUser(user) }, async (password, username) => {
+        try { discountTicket = await requestDiscountTicket({ requestId: saleNumber, percent: overLimit.highest, username, password }); return null }
+        catch (error) { return discountTicketRefusalText(error, t) }
+      })
+      if (!confirmed || checkoutInFlightRef.current || !isActorReadScopeCurrent(checkoutScope)) return
+      // The yes was given to the order as it was shown.
+      if (ordersRef.current.find((order) => order.id === active.id) !== active) return notify(t('pos_order_changed_elsewhere'), 'error')
+    }
+
     checkoutInFlightRef.current = true
     setLoading(true)
 
@@ -3620,7 +3640,7 @@ export default function POS() {
     // potential duplicate sale.
     let clientRequestId = String(active.checkoutRequestId || '').trim() || checkoutRequestIdsRef.current.get(orderKey)
     if (!clientRequestId) {
-      clientRequestId = String(active.saleRequestId || '').trim() || newSaleRequestId()
+      clientRequestId = saleNumber
       // Persist before the network request starts. If iOS kills the process
       // after the server commits but before the response arrives, relaunching
       // and retrying the restored order reuses this exact idempotency key.
@@ -3723,6 +3743,7 @@ export default function POS() {
       // the sale so stats can tell "not recorded" from "cost 0".
       delivery_actual_cost_usd:  active.isDelivery && String(active.deliveryActualCostUsd || '').trim() !== '' ? (parseFloat(active.deliveryActualCostUsd) || 0) : undefined,
       sale_status: recordedSaleStatus,
+      discount_ticket: discountTicket,
       client_time: device.clientTime,
       device_tz: device.deviceTz || '',
       device_name: device.deviceName || null,
@@ -3765,6 +3786,7 @@ export default function POS() {
       }
     } catch (e) {
       if (!isActorReadScopeCurrent(checkoutScope)) return
+      rereadDiscountLimit(e)
       const releaseKind = submittedRequestId ? saleRefusalReleaseKind(e) : 'none'
       if (submittedRequestId && releaseKind !== 'none') { if (await releaseCashShiftRefusal(submittedRequestId, checkoutScope, finishRecorded, releaseKind)) return }
       if (submittedRequestId && (e as { code?: string })?.code === 'sale_pricing_quote_conflict') setOrders(previous => previous.map(order => order.id === resolvedActiveId && order.checkoutRequestId === submittedRequestId ? { ...order, checkoutReviewRequestId: submittedRequestId!, checkoutReviewRate: Number((e as { params?: { exchange_rate?: unknown } }).params?.exchange_rate) || undefined } : order))

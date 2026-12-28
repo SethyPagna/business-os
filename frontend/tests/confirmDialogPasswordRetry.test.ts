@@ -136,6 +136,30 @@ await runTest('a thrown attempt shows inline too, and Enter in the field submits
   assert.equal(await done, false)
 })
 
+await runTest('somebody else confirms: the window asks for a user name too, waits for both and keeps the name after a wrong password', async () => {
+  render()
+  const answers = ['Not an admin.', null], tried: string[][] = []
+  const done = api.askForPassword({ title: 'Discount', otherAccount: true }, async (pw: string, name: string) => { tried.push([name, pw]); return answers.shift() ?? null })
+  const field = (type: string) => find(dialog(), (n) => n.type === 'input' && n.props.type === type)!
+  field('password').props.onChange({ target: { value: 'pw-1' } })
+  assert.equal(dialog()!.props.confirmDisabled, true, 'Confirm waits for the name')
+  field('password').props.onKeyDown({ key: 'Enter', preventDefault() {} })
+  assert.deepEqual(tried, [], 'Enter does too')
+  field('text').props.onChange({ target: { value: ' dara ' } })
+  assert.equal(dialog()!.props.confirmDisabled, false)
+  dialog()!.props.onConfirm()
+  await new Promise((r) => setTimeout(r, 10))
+  assert.equal(alertText(), 'Not an admin.')
+  assert.deepEqual([field('text').props.value, field('password').props.value], [' dara ', ''])
+  field('password').props.onChange({ target: { value: 'pw-2' } })
+  dialog()!.props.onConfirm()
+  assert.equal(await done, true)
+  assert.deepEqual(tried, [['dara', 'pw-1'], ['dara', 'pw-2']])
+  void api.askForPassword({ title: 'Rename' }, async () => null)
+  assert.equal(find(dialog(), (n) => n.type === 'input' && n.props.type === 'text'), null, 'the own-password window has no name')
+  dialog()!.props.onClose()
+})
+
 await runTest('Escape closes an idle password dialog with false (a way out)', async () => {
   render()
   const done = api.askForPassword({ title: 'Rename' }, async () => null)

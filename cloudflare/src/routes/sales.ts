@@ -1,6 +1,8 @@
 import { executeStockTransaction, stockTransactionStatementCount } from '../lib/stockTransaction'
 import { loyaltyAccrualSql, loyaltyPointsEnabled as isLoyaltyEnabled } from '../lib/loyaltyEligibility'
 import { checkPointsDiscount } from '../lib/pointsRedemptionRule'
+import { checkSaleDiscount, issueDiscountTicket } from '../lib/discountConfirmation'
+import { confirmByAdmin } from '../lib/destructiveStepUp'
 import { productStockGuardAnswer, productStockGuardError } from '../lib/productStockGuard'
 import { executeGoodsMove, goodsOrigins, movementsIn, productListVersions, strandedDateRefusal, type ProductNotes } from '../lib/removedProducts'
 import { Hono, type Context, type MiddlewareHandler } from 'hono'
@@ -578,6 +580,22 @@ app.get('/create-receipt', async (c) => {
   return c.json({ committed: true, response: { id:receipt.id, receiptNumber:sale.receipt_number, duplicate:true, sale } })
 })
 
+// An administrator confirms a discount above the limit at the till. Answers the ticket the sale carries; nothing is written here.
+app.post('/discount-confirmation', async (c) => {
+  c.header('Cache-Control','private, no-store')
+  const user = c.get('user')
+  if (!hasAnyPermission(user, ['pos', 'sales'])) return c.json({ error: 'You do not have permission to perform this action' }, 403)
+  type Asked = { client_request_id?: unknown; percent?: unknown; admin_username?: unknown; currentPassword?: unknown }
+  const body = await c.req.json<Asked>().catch(() => ({}) as Asked)
+  const requestId = normalizeClientRequestId(body.client_request_id), percent = Number(body.percent), cashierId = Number(user?.id)
+  if (!requestId || !(percent > 0 && percent <= 100)) return c.json({ error: 'The sale number and the discount are required.', code: 'invalid_discount_confirmation' }, 400)
+  const answer = await confirmByAdmin(c, body)
+  if ('refusal' in answer) return answer.refusal
+  const ticket = await issueDiscountTicket(c.env, { adminId: answer.admin.id, percent, cashierId, requestId })
+  if (!ticket) return c.json({ error: 'This shop is not set up to confirm discounts yet.', code: 'discount_confirmation_unavailable' }, 503)
+  return c.json({ ticket, percent, confirmed_by: answer.admin.name })
+})
+
 /** The one sentence of the riel cash rule (owner, 27 Oct 2026); the till restates it from the language pack by its code. */
 const RIEL_CASH_REFUSAL = 'Riel paid in cash must be whole 100 riel notes.'
 
@@ -643,6 +661,8 @@ app.post('/', async (c) => {
     // false = this sale does not earn loyalty points (POS toggle); anything
     // else keeps the default auto-accrual. See migration 0061.
     loyalty_accrual?: boolean
+    // An administrator's yes to a discount above the limit (POST /discount-confirmation).
+    discount_ticket?: unknown
     // Delivery -- same gap: is_delivery/delivery_contact_id/delivery_fee_*
     // are real columns on `sales` (0001_init.sql) and real POS UI state,
     // just never wired into this insert.
@@ -1197,6 +1217,11 @@ app.post('/', async (c) => {
   })
   subtotalUsd = sumMoney4(priced.map(line => line.lineTotalUsd))
   const discountUsd = newSaleMoney4(body.discount_usd)
+  const discountCheck = await checkSaleDiscount(c.env, db, {
+    lines: normalized.map((item) => { const exact = exactPricing.get(item.client_line_key!)!; return { key: item.client_line_key!, total_usd: exact.total_usd, manual_discount_usd: exact.manual_discount_usd } }),
+    saleDiscountUsd: discountUsd, ticket: body.discount_ticket, cashierId: offlineOwner.actor_id, requestId: clientRequestId,
+  })
+  if ('refusal' in discountCheck) return c.json(discountCheck.refusal, 409)
   const discountKhr = body.discount_khr === undefined ? multiplyMoney4(discountUsd,exchangeRate) : newSaleMoney4(body.discount_khr)
   const taxUsd = newSaleMoney4(body.tax_usd)
   const allocationContext={version:1 as const,lines:priced.map(line=>({line_key:line.client_line_key!,amount:line.lineTotalUsd})),
@@ -2094,6 +2119,9 @@ app.post('/', async (c) => {
       return { productId: item.product_id, branchId: item.branch_id as number, quantity: item.quantity, ...(Number.isFinite(after) ? { after } : {}) }
     }),
   }))
+  if (discountCheck.confirmed) {
+    c.executionCtx.waitUntil(audit(c.env, offlineOwner.actor_id, actorSnapshot(user), 'discount_confirmed', 'sale', saleId, { receipt_number: resolvedReceiptNumber, ...discountCheck.confirmed }))
+  }
   if (recoveredCommittedCreate) {
     return c.json({ id: saleId, receiptNumber: resolvedReceiptNumber, duplicate: true, offline_owner: offlineOwner, client_request_id: clientRequestId, sale: await authoritativeSaleSnapshot(db,saleId) })
   }
