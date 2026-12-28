@@ -1210,7 +1210,7 @@ export default function FilesPage() {
       notify(tr('file_renamed', 'File renamed'), 'success')
       setRenamingAssetId(null)
       setRenameDraft('')
-      if (openRowRef.current?.id === asset.id) openRowRef.current = { ...openRowRef.current, original_name: nextName }
+      if (openRowRef.current?.id === asset.id) openRowRef.current = { ...openRowRef.current, original_name: nextName, logical_name: nextName }
       await loadFiles({ refreshMeta: true })
     } catch (error) {
       notify(getErrorMessage(error, tr('files_rename_failed', 'Rename failed', 'ប្តូរឈ្មោះមិនបានសម្រេច')), 'error')

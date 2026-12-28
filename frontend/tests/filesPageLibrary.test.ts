@@ -16,14 +16,14 @@ let failed = 0
 const mounted: MountedSurface[] = []
 
 const asset = (id: number, over: Record<string, unknown> = {}) => ({
-  id, logical_id: `${id}:asset`, original_name: `photo-${id}.webp`, public_path: `/uploads/photo-${id}.webp`, media_type: 'image', mime_type: 'image/webp',
+  id, logical_id: `${id}:asset`, logical_name: `photo-${id}.webp`, original_name: `photo-${id}.webp`, public_path: `/uploads/photo-${id}.webp`, media_type: 'image', mime_type: 'image/webp',
   byte_size: 204800, created_at: '2026-12-20 03:00:00', usageCount: 0, canDelete: true, ...over,
 })
 const ROWS = [
   asset(1),
   asset(2, { usageCount: 2, canDelete: false, usage: { products: 2 } }),
-  asset(3, { original_name: 'moving.gif', public_path: '/uploads/moving.gif', mime_type: 'image/gif' }),
-  asset(4, { original_name: 'clip.mp4', public_path: '/uploads/clip.mp4', media_type: 'video', mime_type: 'video/mp4' }),
+  asset(3, { logical_name: 'moving.gif', original_name: 'moving.gif', public_path: '/uploads/moving.gif', mime_type: 'image/gif' }),
+  asset(4, { logical_name: 'clip.mp4', original_name: 'clip.mp4', public_path: '/uploads/clip.mp4', media_type: 'video', mime_type: 'video/mp4' }),
 ]
 
 async function mountPage(options: { manage?: boolean; ai?: boolean; total?: number } = {}) {
