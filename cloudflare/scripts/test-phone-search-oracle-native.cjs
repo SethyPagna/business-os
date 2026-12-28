@@ -79,8 +79,8 @@ async function main() {
     world.ids.customerPhoneName, PHONES.phoneAsName, world.ids.sale2,
   )
 
-  // The sale of the customer saved under a number carries that number only as the customer's name (no phone column), so the name is what a search must read.
-  await world.run("UPDATE sales SET customer_phone = '' WHERE receipt_number = 'P28-0003'")
+  // The sale of the customer saved under a number carries that number only as the customer's name (no phone, no link to a customer), so the name is what a search must read.
+  await world.run("UPDATE sales SET customer_phone = '', customer_id = NULL WHERE receipt_number = 'P28-0003'")
 
   // A customer whose phone was saved glued to letters (a legacy import): the digits are still a phone.
   await world.run("INSERT INTO customers (id, name, phone, phone_normalized, membership_number) VALUES (9301, 'Fixture Legacy', 'Tel099456789', '099456789', 'LC-P28-9301')")

@@ -69,10 +69,11 @@ function main() {
   const readerHandler = readerBodyOf(src, readerStart)
 
   check('GET /search uses cachedJsonResponse with a products-namespace version (reference behaviour)', () => {
-    // I2-1: the version comes from productSearchCacheVersion ('products', plus
+    // I2-1: the version comes from productSearchCacheVersions ('products', plus
     // 'stock' only for stock-filtered membership); a hit is refreshed live.
     assert.match(searchHandler, /readProductSearchList\(c, query\)/, 'GET /search must serve through the shared reader')
-    assert.match(readerHandler, /productSearchCacheVersion\(c\.env, query\)/)
+    assert.match(readerHandler, /const \{ version: baseVersion, line: lowStock \} = await productSearchCacheVersions\(c\.env, query\)\s+const version = /)
+    assert.match(readerHandler, /produced = true\s+return searchRestrictedProductsWithIndexFallback\(c\.env, query, \{[^}]*, lowStock \}\)/, 'the list is filtered with the low-stock line its key carries')
     assert.match(readerHandler, /refreshCachedProductRows\(c\.env,/)
     const versionFn = src.slice(src.indexOf('async function productSearchCacheVersion'), src.indexOf('async function refreshCachedProductRows'))
     // Read together with any further namespace the caller keys on (one D1 read for the namespaces KV does not hold); the 'products' token is the one getVersionWithFallback gave.

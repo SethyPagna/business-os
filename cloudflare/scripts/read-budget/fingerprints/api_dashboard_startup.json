@@ -9,7 +9,7 @@
    "SELECT COUNT(*) AS count, COALESCE(SUM(total_usd), 0) AS total_usd, COALESCE(SUM(total_khr), 0) AS total_khr F"
   ],
   [
-   "eb57865c4531",
+   "cbc31898f3f1",
    "SELECT COUNT(*) AS count, COALESCE(SUM(total_refund_usd), 0) AS total_usd FROM returns WHERE date(returns.crea"
   ],
   [
@@ -29,7 +29,7 @@
    "SELECT key, value FROM settings WHERE key IN (?,?,?)"
   ],
   [
-   "30a136f2a95e",
+   "780cce7dd60a",
    "WITH matching_returns AS ( SELECT r.id, r.total_refund_usd FROM returns r WHERE date(r.created_at, '+7 hours')"
   ],
   [
@@ -175,7 +175,7 @@
    "SELECT COUNT(*) AS count, COALESCE(SUM(total_usd), 0) AS total_usd, COALESCE(SUM(total_khr), 0) AS total_khr F"
   ],
   [
-   "eb57865c4531",
+   "cbc31898f3f1",
    "SELECT COUNT(*) AS count, COALESCE(SUM(total_refund_usd), 0) AS total_usd FROM returns WHERE date(returns.crea"
   ],
   [
@@ -195,7 +195,7 @@
    "SELECT key, value FROM settings WHERE key IN (?,?,?)"
   ],
   [
-   "30a136f2a95e",
+   "780cce7dd60a",
    "WITH matching_returns AS ( SELECT r.id, r.total_refund_usd FROM returns r WHERE date(r.created_at, '+7 hours')"
   ],
   [
@@ -341,7 +341,7 @@
    "SELECT COUNT(*) AS count, COALESCE(SUM(total_usd), 0) AS total_usd, COALESCE(SUM(total_khr), 0) AS total_khr F"
   ],
   [
-   "eb57865c4531",
+   "cbc31898f3f1",
    "SELECT COUNT(*) AS count, COALESCE(SUM(total_refund_usd), 0) AS total_usd FROM returns WHERE date(returns.crea"
   ],
   [
@@ -361,7 +361,7 @@
    "SELECT key, value FROM settings WHERE key IN (?,?,?)"
   ],
   [
-   "30a136f2a95e",
+   "780cce7dd60a",
    "WITH matching_returns AS ( SELECT r.id, r.total_refund_usd FROM returns r WHERE date(r.created_at, '+7 hours')"
   ],
   [
@@ -523,7 +523,7 @@
    "SELECT COUNT(*) AS count, COALESCE(SUM(total_usd), 0) AS total_usd, COALESCE(SUM(total_khr), 0) AS total_khr F"
   ],
   [
-   "eb57865c4531",
+   "cbc31898f3f1",
    "SELECT COUNT(*) AS count, COALESCE(SUM(total_refund_usd), 0) AS total_usd FROM returns WHERE date(returns.crea"
   ],
   [
@@ -543,7 +543,7 @@
    "SELECT key, value FROM settings WHERE key IN (?,?,?)"
   ],
   [
-   "30a136f2a95e",
+   "780cce7dd60a",
    "WITH matching_returns AS ( SELECT r.id, r.total_refund_usd FROM returns r WHERE date(r.created_at, '+7 hours')"
   ],
   [
@@ -881,7 +881,7 @@
    "SELECT COUNT(*) AS count, COALESCE(SUM(total_usd), 0) AS total_usd, COALESCE(SUM(total_khr), 0) AS total_khr F"
   ],
   [
-   "eb57865c4531",
+   "cbc31898f3f1",
    "SELECT COUNT(*) AS count, COALESCE(SUM(total_refund_usd), 0) AS total_usd FROM returns WHERE date(returns.crea"
   ],
   [
@@ -901,7 +901,7 @@
    "SELECT key, value FROM settings WHERE key IN (?,?,?)"
   ],
   [
-   "30a136f2a95e",
+   "780cce7dd60a",
    "WITH matching_returns AS ( SELECT r.id, r.total_refund_usd FROM returns r WHERE date(r.created_at, '+7 hours')"
   ],
   [
