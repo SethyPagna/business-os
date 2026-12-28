@@ -47,6 +47,8 @@ export type ContactOptionSource = {
 }
 
 export type ImportedContactState = {
+  /** The row carries a whole stored set in one cell (contact_options, or an exported address cell), not single columns. */
+  wholeSet: boolean
   options: NormalizedContactOption[]
   serialized: string | null
   primary: NormalizedContactOption
@@ -294,6 +296,7 @@ export function buildImportedContactState(source: Record<string, unknown> = {}, 
   storedOptions = storedOptions.slice(0, CONTACT_OPTION_LIMIT)
   const primary = getPrimaryContactOption(storedOptions, mode)
   return {
+    wholeSet: jsonOptions.length > 0,
     options: storedOptions,
     serialized: serializeContactOptions(storedOptions, mode),
     primary,

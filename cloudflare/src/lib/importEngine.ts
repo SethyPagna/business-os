@@ -89,7 +89,10 @@ import {
 import { exportedStockCell, isStoredAmountAsShown, parseImportCost, importCostSource, parseImportNumericValue, normalizeImportMoney, normalizeImportSellingPrice } from './importNumbers'
 import { addRowQuantityEvidence, importQuantityRefusal, quantityCellText, readImportQuantity, rowHasGroupedQuantity, settleQuantityRow, type QuantityEvidenceByColumn } from './importQuantities'
 import { createMembershipNumberAllocator, membershipGlob } from './membershipNumber'
-import { buildImportedContactState, contactDisplayAddress, deliveryDisplayAddress } from './contactOptions'
+import {
+  buildImportedContactState, CONTACT_OPTION_LIMIT, contactDisplayAddress, deliveryDisplayAddress, hasContactOptionData, normalizeContactOption, parseAllStoredContactOptions,
+  parseImportContactOptions, type ContactOptionMode, type ImportedContactState, type NormalizedContactOption,
+} from './contactOptions'
 import { collectAllContactPhones, collectContactPhones, contactDuplicateWriteGuardStatement, formatContactOptionPhones, formatPhoneP8, normalizeContactName } from './contactDuplicates'
 import { canonicalizePhone } from './phone'
 import { MASKED_PHONE_MESSAGE, rowHasMaskedPhone } from './phoneWriteGuard'
@@ -1717,10 +1720,11 @@ function normalizeContactFieldRule(value: unknown, fallback: ContactFieldRule): 
 // Mirrors resolveFieldValue exactly: merge_blank_only keeps the existing
 // value unless it's falsy (null/''/0), in which case the imported value
 // fills the gap -- it does NOT mean "never touch existing data".
-function resolveContactFieldValue(key: string, existingValue: unknown, incomingValue: unknown, rule: unknown, defaultRule: ContactFieldRule): unknown {
+function resolveContactFieldValue(key: string, existingValue: unknown, incomingValue: unknown, cell: ContactCell, rule: unknown, defaultRule: ContactFieldRule): unknown {
   const effectiveRule = normalizeContactFieldRule(rule, defaultRule)
   const existing = existingValue ?? null
   const incoming = incomingValue ?? null
+  if (cell === 'missing') return existing
   if (effectiveRule === 'clear_value') return null
   // A new note replaces the old one, an empty cell is not a new note. Emptying notes on purpose is the 'clear_value' rule.
   if (key === 'notes' && !str(incoming)) return existing
@@ -1728,6 +1732,67 @@ function resolveContactFieldValue(key: string, existingValue: unknown, incomingV
   if (effectiveRule === 'keep_existing') return existing
   return existing || incoming
 }
+
+/**
+ * What a file says about one value. 'missing': it has no such column (also: the cell was hidden, or holds something that cannot be
+ * read), so the saved value stays, whatever the rule.
+ */
+type ContactCell = 'missing' | 'empty' | 'filled'
+
+const CONTACT_EXTRA_OPTION_COLUMN = /^contact_(label|name|phone|email|address|area)_\d$/
+
+/**
+ * A saved contact (`base`) after one row of a file, value by value. The address cell holds a whole set of options, of which the first
+ * is the contact's own: only the values the file brings change in it, and the extra options only when the file has their columns.
+ * `laterRow`: another row of this file was put into `base` before; an empty cell does not undo what that row said.
+ */
+function mergeContactRow(
+  base: Record<string, unknown>, data: Record<string, unknown>, row: ParsedCsvRow, state: ImportedContactState, mode: ContactOptionMode,
+  policy: { conflictMode: ContactConflictMode; fieldRules: Record<string, unknown> }, laterRow = false,
+): Record<string, unknown> {
+  const defaultRule: ContactFieldRule = policy.conflictMode === 'overwrite' ? 'use_imported' : 'merge_blank_only'
+  const street = mode === 'area' ? 'area' : 'address'
+  const setColumn = str(row.contact_options) ? 'contact_options' : street
+  const take = (key: string, saved: unknown, value: unknown): { value: unknown; cell: ContactCell } => {
+    const own = key in row
+    const cell: ContactCell = value != null && value !== '' && (own || state.wholeSet) ? 'filled' : own && !str(row[key]) && !laterRow ? 'empty' : 'missing'
+    return { value: resolveContactFieldValue(key, saved, value, cell, policy.fieldRules[own ? key : setColumn], defaultRule), cell }
+  }
+  const merged: Record<string, unknown> = {}
+  const cells: Record<string, ContactCell> = {}
+  for (const key of Object.keys(data)) {
+    if (key !== 'address') ({ value: merged[key], cell: cells[key] } = take(key, base[key], data[key]))
+  }
+  if (state.wholeSet) {
+    merged.address = resolveContactFieldValue('address', base.address, data.address, 'filled', policy.fieldRules[setColumn], defaultRule)
+    return merged
+  }
+  const [first = normalizeContactOption({}, mode), ...rest] = parseAllStoredContactOptions(base.address, mode)
+  const person = 'contact_person' in data
+    ? { value: merged.contact_person, cell: cells.contact_person } : take('contact_person', first.name, str(row.contact_person) || null)
+  const place = mode === 'area' ? { value: merged.area, cell: cells.area } : take('address', first.address, str(row.address) || null)
+  const own = { name: person, phone: { value: merged.phone, cell: cells.phone }, ...(mode === 'area' ? {} : { email: { value: merged.email, cell: cells.email } }), [street]: place }
+  const columnOf: Record<string, unknown> = { name: base.contact_person, phone: base.phone, email: base.email, area: base.area }
+  const saved = (key: string) => first[key as keyof NormalizedContactOption] ?? columnOf[key] ?? null
+  const given = parseImportContactOptions(row, mode).map((option) => ({ ...option, phone: option.phone == null ? null : formatPhoneP8(option.phone) }))
+  const extraCell: ContactCell = given.length ? 'filled' : Object.keys(row).some((key) => CONTACT_EXTRA_OPTION_COLUMN.test(key)) && !laterRow ? 'empty' : 'missing'
+  const extra = (resolveContactFieldValue('contact_options', rest.length ? rest : null, given.length ? given : null, extraCell, policy.fieldRules.contact_options, defaultRule) ?? []) as NormalizedContactOption[]
+  const ownChanged = Object.entries(own).some(([key, { value, cell }]) => cell !== 'missing' && str(value) !== str(saved(key)))
+  if (!ownChanged && JSON.stringify(extra) === JSON.stringify(rest)) {
+    merged.address = base.address ?? null
+    return merged
+  }
+  const values = Object.fromEntries(Object.entries(own).map(([key, { value, cell }]) => [key, cell === 'missing' ? saved(key) : value]))
+  const option = normalizeContactOption({ ...first, ...values, label: null }, mode)
+  // A row that brings only extra options has its phone from the first of them: that is no option of its own.
+  const ownOption = hasContactOptionData(option, mode) && !(given.length && CONTACT_OPTION_VALUES.every((key) => option[key] === null || option[key] === given[0][key]))
+    ? [{ ...option, label: first.label ?? 'Default' }] : []
+  const options = [...ownOption, ...extra]
+  merged.address = options.length ? JSON.stringify(extraCell === 'filled' ? options.slice(0, CONTACT_OPTION_LIMIT) : options) : null
+  return merged
+}
+
+const CONTACT_OPTION_VALUES = ['name', 'phone', 'email', 'address', 'area'] as const
 
 function getContactMergePolicy(policyJson: string | null | undefined): { conflictMode: ContactConflictMode; fieldRules: Record<string, unknown> } {
   try {
@@ -3059,11 +3124,7 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
         })
         continue
       }
-      const defaultRule: ContactFieldRule = policy.conflictMode === 'overwrite' ? 'use_imported' : 'merge_blank_only'
-      const merged: Record<string, unknown> = {}
-      for (const key of Object.keys(data)) {
-        merged[key] = resolveContactFieldValue(key, match[key],data[key], policy.fieldRules[key], defaultRule)
-      }
+      const merged = mergeContactRow(match, data, row, contactState, contactMode, policy)
       // name is required regardless of rule -- fall back to whichever side has it.
       if (!str(merged.name)) merged.name = data.name || match.name
       if (table === 'customers') {
@@ -3092,9 +3153,7 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
       if (pendingUpdateIndex != null) {
         const pending = results[pendingUpdateIndex]
         const pendingData = pending.data as Record<string, unknown>
-        for (const key of Object.keys(data)) {
-          pendingData[key] = resolveContactFieldValue(key, pendingData[key],data[key], policy.fieldRules[key], defaultRule)
-        }
+        Object.assign(pendingData, mergeContactRow(pendingData, data, row, contactState, contactMode, policy, true))
         if (!str(pendingData.name)) pendingData.name = data.name || match.name
         if (table === 'customers') pendingData.phone_normalized = canonicalizePhone(pendingData.phone)
         pending.changes = diffFields(match as unknown as Record<string, unknown>, pendingData)

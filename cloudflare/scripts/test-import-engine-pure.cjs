@@ -2000,9 +2000,11 @@ assert.strictEqual(isD1CpuLimitError(new Error('Network request failed')), false
   // name updates, different name refuses rather than silently auto-merging.
   {
     const existing = [{ id: 21, name: 'Acme Supply', phone: '+855 70 111 222' }]
-    const same = await classifyContacts(makeFakeDb(existing), 'suppliers', [row({ name: ' acme  supply ', phone: '070111222' }, 1)], null)
+    const same = await classifyContacts(makeFakeDb(existing), 'suppliers', [row({ name: ' acme  supply ', phone: '070111222', email: 'acme@example.test' }, 1)], null)
     assert.strictEqual(same[0].action, 'update')
     assert.strictEqual(same[0].existingId, 21)
+    const nothingNew = await classifyContacts(makeFakeDb(existing), 'suppliers', [row({ name: ' acme  supply ', phone: '070111222' }, 1)], null)
+    assert.deepStrictEqual([nothingNew[0].action, nothingNew[0].code, nothingNew[0].existingId], ['skip', 'contact_import_unchanged', 21], 'the same supplier, and nothing to write')
     const different = await classifyContacts(makeFakeDb(existing), 'suppliers', [row({ name: 'Other Supply', phone: '070 111 222' }, 1)], null)
     assert.strictEqual(different[0].action, 'error')
     assert.strictEqual(different[0].existingId, 21)
