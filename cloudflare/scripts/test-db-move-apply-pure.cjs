@@ -1041,7 +1041,7 @@ async function controls() {
   await mustFail('the list is never stored', [['moveApply.ts', '(unlisted ? [] : listTail(moment.later, listFrom as number))', '([])']], partsLinksAndHeldValues)
   await mustFail('the position is not checked in the transaction', [['moveApply.ts', 'AND gen=${gen} AND position=${position})', 'AND gen=${gen})']], twoRunners)
   await mustFail('a new log number counts as read', [['moveApply.ts', 'if (!wanted.get(entry.tbl)?.has(entry.rid)) break', 'if (!wanted.has(entry.tbl)) break']], fillingUnderWrites)
-  await mustFail('a parent that just went counts as a broken link', [['moveApply.ts', 'if (int(top.seq) === moment) throw', 'if (moment) throw']], partsLinksAndHeldValues)
+  await mustFail('a parent that just went counts as a broken link', [['moveApply.ts', 'if (int(parents[0][0].seq) === moment) throw', 'if (moment) throw']], partsLinksAndHeldValues)
   await mustFail('a rewritten log is not noticed', [['moveApply.ts', "throw new Stop('source_log_changed')", 'void 0']], stops)
   await mustFail('no link check after parts', [['moveApply.ts', "if (broken) throw new Stop('link_broken', String(broken.name))", 'void broken']], brokenLink)
   await mustFail('the gate is off the revision and daily-total mark triggers', [['moveTriggers.ts', 'export const textOnFollower = (trigger: ShopTrigger): string => (trigger.cls ===', 'export const textOnFollower = (trigger: ShopTrigger): string => (!/^(sales_daily_mark|sale_revision)/.test(trigger.name) && trigger.cls ===']], dailyTotals)

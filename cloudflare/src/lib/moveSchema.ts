@@ -1,7 +1,7 @@
 // What the follower of the database move reads of a schema: its tables' columns, the unique keys with what each old
 // holder of a value can be given instead, and the links between tables. Nothing here writes.
 
-import { loadOrder, planSchema, quoteIdent, ridColumnFor, type MasterRow } from './dbCopyCore'
+import { loadOrder, planSchema, quoteIdent, ridColumnFor, type MasterRow, type SchemaTable } from './dbCopyCore'
 import { stmt, type SqlDriver, type Stmt } from './sql/driver'
 
 /** A named reason to write nothing further; it carries a table at most, never a value. */
@@ -114,7 +114,7 @@ export async function loadTables(driver: SqlDriver, names: string[]): Promise<Ta
 /** The follower's tables, loaded when first needed, both sides at once; the source must have the same columns. */
 export function schemaOf(source: SqlDriver, target: SqlDriver) {
   let master: MasterRow[] | null = null
-  let tables: MasterRow[] = []
+  let tables: SchemaTable[] = []
   let order: string[] = []
   const known = new Map<string, Table>()
   /** Asked for by name: their parents are loaded too. */
