@@ -8,6 +8,7 @@ import Plus from 'lucide-react/dist/esm/icons/plus.js'
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
 import Boxes from 'lucide-react/dist/esm/icons/boxes.js'
 import Layers from 'lucide-react/dist/esm/icons/layers.js'
+import History from 'lucide-react/dist/esm/icons/history.js'
 import { useId, useRef, useState, Suspense, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ProductImg, ProductImagePlaceholder } from '../shared/primitives'
@@ -38,6 +39,8 @@ const ProductDescriptionDetailModal = lazyRetry(() => import('./ProductDescripti
 // movements with running balance, sales breakdown, suppliers) -- its own
 // chunk, loaded only when a detail pane opens.
 const ProductDetailReport = lazyRetry(() => import('./ProductDetailReport.tsx'), 'products-detail-report')
+// With the report off (Inventory) the same Stock records open from their own chip and read nothing until then.
+const StockRecordsFloat = lazyRetry(() => import('./ProductDetailStockRecords.tsx'), 'detail-stock-records-float')
 
 // The links row's chip shape; ProductDetailReport's own chips use the same
 // string (it is a lazy chunk, so importing a shared constant from it would pull
@@ -246,6 +249,8 @@ export default function ProductDetailModal({
   const [batchTotal, setBatchTotal] = useState<{ productId: number; count: number } | null>(null)
   const batchCount = batchTotal?.productId === productId ? batchTotal.count : visibleBatches.length || Number((p as { batch_count?: unknown }).batch_count || 0)
   const showHistory = report && productId > 0 && canReadProductHistory
+  const ownRecords = !report && productId > 0 && (canReadProductHistory || canReadFieldHistory)
+  const [recordsOpen, setRecordsOpen] = useState(false)
   // Without the report nothing says whether a date with no stock exists, so the chip stays while the window can open.
   const showBatchChip = batchCount > 0 || (!showHistory && !!onManageBatches && productId > 0)
   // The branch choice of this product lasts while its details are open.
@@ -504,15 +509,30 @@ export default function ProductDetailModal({
             {/* The links row, rendered ONCE at every width (it used to mount
                 the report twice, one copy hidden by CSS, so every open fetched
                 it twice). Content-sized chips wrap to a second line on phones. */}
-            {showHistory || (canReadFieldHistory && productId > 0) ? (
+            {report && (showHistory || (canReadFieldHistory && productId > 0)) ? (
               <div className="border-t border-gray-100 pt-2.5 dark:border-gray-700" data-detail-links-row="">
                 <Suspense fallback={<div className="flex flex-wrap gap-1.5">{leadingPills}</div>}>
                   <ProductDetailReport productId={productId} barcode={p.barcode} t={t || (() => undefined)} fmtUSD={fmtUSD} fmtKHR={fmtKHR} leadingPills={leadingPills}
-                    history={showHistory} audit={canReadFieldHistory} createdAt={p.created_at} canViewCosts={canViewCosts} onBatchTotal={(count) => setBatchTotal({ productId, count })} />
+                    history={showHistory} audit={canReadFieldHistory} createdAt={p.created_at} canViewCosts={canViewCosts} onLeave={onClose} onBatchTotal={(count) => setBatchTotal({ productId, count })} />
                 </Suspense>
               </div>
-            ) : showBatchChip ? (
-              <div className="flex flex-wrap gap-1.5 border-t border-gray-100 pt-2.5 dark:border-gray-700" data-detail-links-row="">{leadingPills}</div>
+            ) : showBatchChip || ownRecords ? (
+              <div className="flex flex-wrap gap-1.5 border-t border-gray-100 pt-2.5 dark:border-gray-700" data-detail-links-row="">
+                {showBatchChip ? leadingPills : null}
+                {ownRecords ? (
+                  <button type="button" data-product-stock-records="" onClick={() => setRecordsOpen(true)} className={`${LINK_CHIP} bg-orange-50 text-orange-700 hover:bg-orange-100 dark:bg-orange-900/20 dark:text-orange-300`}>
+                    <History className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span className="detail-scroll-text min-w-0 leading-relaxed">{T('stock_records', 'Stock records')}</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+            {recordsOpen && ownRecords ? (
+              <Suspense fallback={null}>
+                <StockRecordsFloat productId={productId} subject={productName} createdAt={p.created_at} canViewCosts={canViewCosts}
+                  onClose={() => setRecordsOpen(false)} onLeave={() => { setRecordsOpen(false); onClose() }}
+                  t={(key) => t?.(key)} fmtUSD={(value) => fmtUSD(Number(value))} fmtKHR={(value) => String(fmtKHR ? fmtKHR(Number(value)) : value)} />
+              </Suspense>
             ) : null}
           </div>
 

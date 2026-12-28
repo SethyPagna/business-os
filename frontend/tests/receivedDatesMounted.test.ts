@@ -44,6 +44,13 @@ const mount = (): Promise<MountedSurface> => {
     doubles,
   })
 }
+const valueOf = (node: unknown) => String((node as { value: unknown }).value)
+const setCalls = () => calls.filter((entry) => entry[0] === 'set')
+const save = async (surface: MountedSurface, input: Parameters<MountedSurface['type']>[0], value: string) => {
+  await surface.type(input, value)
+  await surface.click(surface.button(/^save$|^Save$/))
+  await surface.click(surface.button(/^Save$/))
+}
 const shown = (surface: MountedSurface) => surface.findAll((node) => node.getAttribute('data-received-date') !== null).map((node) => Number(node.getAttribute('data-received-date')))
 const fold = (surface: MountedSurface, name: string) => surface.find((node) => node.getAttribute(name) !== null, name)
 
@@ -70,13 +77,35 @@ try {
   const card = fold(surface, 'data-received-date')
   await surface.click(surface.button(/^edit$/, card))
   const input = surface.find((node) => node.tagName === 'INPUT' && node.getAttribute('type') === 'number', 'quantity')
-  assert.equal(String((input as unknown as { value: unknown }).value), '0', 'date 5 holds none at the default branch, which is the one offered')
-  await surface.type(input, '2')
-  await surface.click(surface.button(/^save$|^Save$/))
-  await surface.click(surface.button(/^Save$/))
-  assert.deepEqual(calls.filter((entry) => entry[0] === 'set'), [['set', 5, '1', 2, 0]], 'one quantity, one branch, checked against what that branch holds')
+  // Review of 28 Dec: the default branch was offered although date 5 is held only in Warehouse, so a counted figure added new stock there.
+  assert.equal(valueOf(input), '4', 'date 5 is held only in Warehouse, so the box opens for Warehouse with its 4')
+  await save(surface, input, '3')
+  assert.deepEqual(setCalls(), [['set', 5, '2', 3, 4]], 'one quantity, for the branch that holds the date')
   await surface.unmount()
-  console.log('PASS a save sets one branch')
+  console.log('PASS a save sets the branch holding the date')
+
+  // Held in several branches: nothing is preselected, the box stays shut, and saving sends no quantity.
+  const several = await mount()
+  const third = () => several.find((node) => node.getAttribute('data-received-date') === '3', 'date 3')
+  await several.click(several.button(/^edit$/, third()))
+  const shut = several.find((node) => node.tagName === 'INPUT' && node.getAttribute('type') === 'number', 'quantity')
+  assert.equal(shut.getAttribute('disabled') !== null || (shut as unknown as { disabled?: boolean }).disabled === true, true, 'the box waits for a branch')
+  assert.equal(valueOf(shut), '')
+  await several.click(several.button(/^save$|^Save$/))
+  await several.click(several.button(/^Save$/))
+  assert.deepEqual(setCalls(), [], 'no branch chosen, no quantity sent')
+  await several.unmount()
+  console.log('PASS a date held in several branches asks which')
+
+  // Held nowhere: the default branch.
+  const none = await mount()
+  await none.click(fold(none, 'data-received-empty'))
+  await none.click(none.button(/^edit$/, none.find((node) => node.getAttribute('data-received-date') === '2', 'date 2')))
+  const empty = none.find((node) => node.tagName === 'INPUT' && node.getAttribute('type') === 'number', 'quantity')
+  await save(none, empty, '1')
+  assert.deepEqual(setCalls(), [['set', 2, '1', 1, 0]])
+  await none.unmount()
+  console.log('PASS a date held nowhere starts at the default branch')
 
   const chosen = await mount()
   await chosen.click(chosen.button(/Branch: /))
@@ -87,6 +116,9 @@ try {
   assert.ok(!chosen.text().includes('LC Store 3'), 'one branch needs no split')
   await chosen.click(chosen.button(/^edit$/, fold(chosen, 'data-received-date')))
   assert.equal(chosen.findAll((node) => node.getAttribute('data-quantity-branch') !== null).map((node) => node.textContent).join(), 'Warehouse', 'the quantity names its branch')
+  calls.length = 0
+  await save(chosen, chosen.find((node) => node.tagName === 'INPUT' && node.getAttribute('type') === 'number', 'quantity'), '1')
+  assert.deepEqual(setCalls(), [['set', 5, '2', 1, 4]], 'the branch chosen in the filter')
   await chosen.unmount()
   console.log('PASS one chosen branch')
 } finally {

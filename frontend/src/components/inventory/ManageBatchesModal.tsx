@@ -227,17 +227,21 @@ export default function ManageBatchesModal({
       ? Number(batch.branches.find((entry) => String(entry.branch_id) === branchId)?.quantity) || 0
       : Number(batch.quantity) || 0
   )
+  // A correction changes real stock, so the branch is the one the card shows: the only one holding this date, else the
+  // person chooses ('' while several hold it). A date held nowhere starts at the default branch.
   const editBranch = (batch: ProductBatch): string => {
+    if (shownIds.length === 1) return String(shownIds[0])
+    const holding = shownIds.filter((id) => heldAt(batch, String(id)) !== 0)
+    if (holding.length > 1) return ''
+    if (holding.length === 1) return String(holding[0])
     const preferred = String(defaultBranchId || '')
-    if (preferred && shownIds.map(String).includes(preferred)) return preferred
-    const holding = shownIds.find((id) => heldAt(batch, String(id)) > 0)
-    return String(holding ?? shownIds[0] ?? '')
+    return shownIds.map(String).includes(preferred) ? preferred : String(shownIds[0] ?? '')
   }
 
   const startEdit = (batch: ProductBatch) => {
     setEditingId(batch.id)
     const branchId = editBranch(batch)
-    setDraft({ expiryDate: batch.expiry_date || '', receivedAt: batchReceivedIsoDay(batch.received_at), notes: batch.notes || '', quantity: String(heldAt(batch, branchId)), branchId, supplierId: batch.supplier_id ?? null, supplierName: String(batch.supplier_name || '') })
+    setDraft({ expiryDate: batch.expiry_date || '', receivedAt: batchReceivedIsoDay(batch.received_at), notes: batch.notes || '', quantity: branchId ? String(heldAt(batch, branchId)) : '', branchId, supplierId: batch.supplier_id ?? null, supplierName: String(batch.supplier_name || '') })
   }
 
   const cancelEdit = () => setEditingId(null)
@@ -245,7 +249,7 @@ export default function ManageBatchesModal({
   const saveEdit = async (batch: ProductBatch) => {
     const nextQuantity = Number(draft.quantity)
     const held = heldAt(batch, draft.branchId)
-    const quantityChange = Number.isFinite(nextQuantity) && nextQuantity >= 0 && nextQuantity !== held
+    const quantityChange = !!draft.branchId && draft.quantity !== '' && Number.isFinite(nextQuantity) && nextQuantity >= 0 && nextQuantity !== held
     const quantityBranch = branches.length > 1 ? branches.find((branch) => String(branch.id) === draft.branchId)?.name : ''
     const batchLabel = batchDisplayLabel({ id: batch.id, lot_code: batch.lot_code ?? null, received_at: batch.received_at ?? null, batch_number: batch.batch_number ?? null }, t('batch') || 'Received date')
     const quantityNote = quantityChange
@@ -523,6 +527,7 @@ export default function ManageBatchesModal({
                           step="any"
                           inputMode="decimal"
                           value={draft.quantity}
+                          disabled={!draft.branchId}
                           onChange={(event) => setDraft((prev) => ({ ...prev, quantity: event.target.value }))}
                         />
                         {shownIds.length > 1 ? (
@@ -534,7 +539,11 @@ export default function ManageBatchesModal({
                             buttonClassName="h-10 w-full text-sm"
                             menuClassName="min-w-[13rem]"
                             optionClassName="text-sm"
-                            options={branchSelectOptions.filter((option) => shownIds.map(String).includes(String(option.value)))}
+                            options={[
+                              // Without this the select would show the first branch as if it were chosen.
+                              ...(draft.branchId ? [] : [{ value: '', label: tr('select_branch', 'Select Branch') }]),
+                              ...branchSelectOptions.filter((option) => shownIds.map(String).includes(String(option.value))),
+                            ]}
                           />
                         ) : branches.length > 1 ? (
                           <span data-quantity-branch="" className="detail-scroll-text max-w-[9rem] shrink-0 text-xs leading-relaxed text-gray-500 dark:text-gray-400">{branches.find((branch) => String(branch.id) === draft.branchId)?.name}</span>

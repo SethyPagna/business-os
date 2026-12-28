@@ -74,6 +74,8 @@ try {
   await surface.click(surface.find((node) => node.getAttribute('data-open-return') !== null, 'return link'))
   assert.ok(calls.includes('return:102'))
   assert.deepEqual(went, ['sales hub:sales:sales'], 'a return opens the sale it was made from')
+  assert.equal(records(surface).length, 0, 'following a link closes the list, so it does not cover the page it opened')
+  await open(surface)
   assert.equal(surface.findAll((node) => node.getAttribute('aria-expanded') === 'true').length, 0, 'pressing a link does not fold a row open')
   await surface.click(surface.find((node) => node.tagName === 'BUTTON' && rowText(node).includes('$5 → $6'), 'edit row'))
   assert.ok(surface.text().includes('Old') && surface.text().includes('New'), 'every field on press')

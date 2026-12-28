@@ -40,6 +40,11 @@ export type LedgerRow = {
   created_at: string
   before_qty: number
   after_qty: number
+  branch_name?: string | null
+  user_name?: string | null
+  /** Under a branch choice: what the row did at its OWN branch; null when the server cannot walk it back. */
+  branch_before_qty?: number | null
+  branch_after_qty?: number | null
   reference_id?: number | string | null
   // REVERT-SET: the ledger's own links (Worker stockLedgerQuery.ts) -- the row a Revert reverts, the Revert that
   // reverted this row, and whether it is reverted now -- so this list shows both ends like Stock Changes does.
@@ -97,10 +102,12 @@ export function useStockRecords({ productId, history, audit, open, branchIds = '
   const [editError, setEditError] = useState('')
   // Pages asked for under an earlier product or branch choice are dropped.
   const generation = useRef(0)
+  const nextPage = useRef(2)
   const scope = { productId, pageSize: PAGE, ...(branchIds ? { branchIds } : {}) }
 
   useEffect(() => {
     generation.current += 1
+    nextPage.current = 2
     setMovements(null)
     setTotal(0)
     setLedgerError('')
@@ -148,12 +155,23 @@ export function useStockRecords({ productId, history, audit, open, branchIds = '
     const asked = generation.current
     setLoadingMore(true)
     try {
-      const response = await getStockLedger({ ...scope, page: Math.floor(movements.length / PAGE) + 1 }) as { items?: LedgerRow[]; total?: number }
+      // Pages are counted, not worked out from the rows held: a sale made meanwhile pushes rows down and a row-count page repeats.
+      const wanted = nextPage.current
+      const readPage = async (page: number) => await getStockLedger({ ...scope, page }) as { items?: LedgerRow[]; total?: number }
+      let response = await readPage(wanted)
+      const answers = [response]
+      // The list grew since it was read: read the pages above again, or the new rows would never come.
+      if (response?.total != null && Number(response.total) !== total) {
+        for (let page = wanted - 1; page >= 1; page -= 1) answers.unshift(await readPage(page))
+        response = answers[0]
+      }
       if (asked !== generation.current) return
-      const rows = Array.isArray(response?.items) ? response.items : []
+      nextPage.current = wanted + 1
+      const read = answers.flatMap((answer) => Array.isArray(answer?.items) ? answer.items : [])
       setMovements((current) => {
-        const seen = new Set((current || []).map((row) => row.id))
-        return [...(current || []), ...rows.filter((row) => !seen.has(row.id))]
+        const all = answers.length > 1 ? [...read, ...(current || [])] : [...(current || []), ...read]
+        const seen = new Set<number>()
+        return all.filter((row) => !seen.has(row.id) && !!seen.add(row.id))
       })
       if (response?.total != null) setTotal(Number(response.total) || 0)
     } catch {
@@ -168,11 +186,13 @@ export function useStockRecords({ productId, history, audit, open, branchIds = '
   const entries = loading ? [] : mergeStockRecords({ movements: history ? movements : null, complete, edits: edits?.records || [] })
   const times = history ? (movements || []).map((row) => recordTime(row.created_at)) : []
   const count = (history ? total : 0) + (edits?.records || []).filter((record) => !describesListedMovement(record, times)).length
+  // Until every page is here the edits cannot be told apart from the movements: the title says at least this many.
+  const countLabel = !loading && ((history && !complete) || edits?.more) ? `${history ? total : count}+` : String(count)
   // The list begins in the middle when its oldest movement did not start from no stock. A branch's own rows cannot say
   // this: the running figures are the product's over every branch.
   const startsMidway = history && !branchIds && complete && Number(movements?.[movements.length - 1]?.before_qty || 0) !== 0
   return {
-    movements, total, count, entries, loading, complete, loadingMore, loadMore, history, startsMidway,
+    branchIds, movements, total, count, countLabel, entries, loading, complete, loadingMore, loadMore, history, startsMidway,
     moreEdits: !!edits?.more,
     error: ledgerError || editError,
   }
@@ -180,19 +200,22 @@ export function useStockRecords({ productId, history, audit, open, branchIds = '
 
 export type StockRecords = ReturnType<typeof useStockRecords>
 
-export function StockRecordsList({ data, t, fmtUSD, fmtKHR, canViewCosts }: {
+export function StockRecordsList({ data, t, fmtUSD, fmtKHR, canViewCosts, onLeave }: {
   data: StockRecords
+  /** Called before a link leaves for another page, so the windows above close. */
+  onLeave?: () => void
   t: Translate
   fmtUSD: (value: unknown) => string
   fmtKHR?: (value: unknown) => string
   canViewCosts: boolean
 }) {
-  const { can, canAccessPage, navigateTo, notify } = useApp() as {
+  const { can, canAccessPage, navigateTo: goToPage, notify } = useApp() as {
     can?: (section: string, action: string) => boolean
     canAccessPage?: (page: string) => boolean
     navigateTo?: (page: string, anchor?: string) => void
     notify: (message: unknown, type?: string) => void
   }
+  const navigateTo = goToPage ? (page: string, anchor?: string) => { onLeave?.(); goToPage(page, anchor) } : undefined
   const [openKey, setOpenKey] = useState<string | null>(null)
   const [detail, setDetail] = useState<RecordItem | null>(null)
   const tr = (key: string, fallback = ''): string => {
@@ -264,6 +287,11 @@ export function StockRecordsList({ data, t, fmtUSD, fmtKHR, canViewCosts }: {
       // a Khmer user would read the English default.
       ? batchDisplayLabel({ id: row.batch_id, lot_code: row.batch_lot_code, received_at: row.batch_received_at }, tr('batch', 'Received date'))
       : null
+    // Over all branches the figures are the product's total. Under a branch choice they are the row's own branch, or none.
+    const figures: [number, number] | null = !data.branchIds
+      ? [row.before_qty, row.after_qty]
+      : row.branch_before_qty != null && row.branch_after_qty != null ? [row.branch_before_qty, row.branch_after_qty] : null
+    const branchTag = data.branchIds.includes(',') ? row.branch_name : null
     return (
       <div key={key} data-stock-record="movement">
         <div className={rowClass}>
@@ -274,7 +302,8 @@ export function StockRecordsList({ data, t, fmtUSD, fmtKHR, canViewCosts }: {
               {signed(row)} {typeLabel}{revertsId != null ? <span className="font-normal opacity-80"> #{revertsId}</span> : null}
             </span>
             {Number(row.reverted_now) ? <span data-revert-tag="reverted" className="shrink-0 rounded bg-gray-200 px-1 text-[10px] font-semibold text-gray-600 dark:bg-gray-700 dark:text-gray-300">{tr('movement_reverted_chip', 'Reverted')}</span> : null}
-            <span className="shrink-0 tabular-nums text-gray-500">{row.before_qty}→{row.after_qty}</span>
+            {branchTag ? <span data-record-branch="" className="shrink-0 whitespace-nowrap leading-relaxed text-gray-500">{branchTag}</span> : null}
+            {figures ? <span data-record-figures="" className="shrink-0 tabular-nums text-gray-500">{figures[0]}→{figures[1]}</span> : null}
           </button>
           {receipt ? <span className="detail-scroll-text shrink-0 text-gray-400">{recordLink(row, receipt)}</span> : null}
           <button type="button" aria-label={tr('details', 'Details')} onClick={toggle} className="flex min-w-[2rem] shrink-0 grow items-center gap-2 self-stretch text-left">
@@ -290,8 +319,9 @@ export function StockRecordsList({ data, t, fmtUSD, fmtKHR, canViewCosts }: {
               <dd className="text-gray-700 dark:text-gray-200">{fmtDateTime24(row.created_at)}</dd>
               <dt className="text-gray-400">{tr('label_change', 'Change')}</dt>
               <dd className={`font-semibold ${row.signed_quantity > 0 ? 'text-green-600 dark:text-green-300' : row.signed_quantity < 0 ? 'text-red-600 dark:text-red-300' : 'text-gray-600'}`}>{signed(row)} {typeLabel}</dd>
-              <dt className="text-gray-400">{tr('before_after', 'Before → After')}</dt>
-              <dd className="tabular-nums text-gray-700 dark:text-gray-200">{row.before_qty} → {row.after_qty}</dd>
+              {figures ? (<><dt className="text-gray-400">{tr('before_after', 'Before → After')}</dt><dd className="tabular-nums text-gray-700 dark:text-gray-200">{figures[0]} → {figures[1]}</dd></>) : null}
+              {row.branch_name ? (<><dt className="text-gray-400">{tr('branch', 'Branch')}</dt><dd className="leading-relaxed text-gray-700 dark:text-gray-200">{row.branch_name}</dd></>) : null}
+              {row.user_name ? (<><dt className="text-gray-400">{tr('user', 'User')}</dt><dd className="text-gray-700 dark:text-gray-200">{row.user_name}</dd></>) : null}
               {batchLabel ? (<><dt className="text-gray-400">{tr('batch', 'Received date')}</dt><dd className="text-amber-700 dark:text-amber-300">{batchLabel}</dd></>) : null}
               {source ? (<><dt className="text-gray-400">{tr('source', 'Source')}</dt><dd className="text-gray-700 dark:text-gray-200">{recordLink(row, source)}</dd></>) : null}
               {revertsId != null ? (<><dt className="text-gray-400">{tr('revert', 'Revert')}</dt><dd data-revert-links="true">{linkTo(revertsId, tr('movement_reverts_link', 'Reverts #{id}').replace('{id}', String(revertsId)))}</dd></>) : null}
@@ -375,8 +405,9 @@ export function StockRecordsList({ data, t, fmtUSD, fmtKHR, canViewCosts }: {
   )
 }
 
-/** The same list in its own window, for Inventory's product window. It offers no branch choice. */
-export default function StockRecordsFloat({ productId, subject, createdAt, onClose, t, fmtUSD, fmtKHR, canViewCosts }: {
+/** The same list in its own window, for Inventory's product window. */
+export default function StockRecordsFloat({ productId, subject, createdAt, onClose, onLeave, t, fmtUSD, fmtKHR, canViewCosts }: {
+  onLeave?: () => void
   productId: number
   subject?: string | null
   createdAt?: string | null
@@ -402,8 +433,8 @@ export default function StockRecordsFloat({ productId, subject, createdAt, onClo
   const value = t('stock_records')
   const heading = value && value !== 'stock_records' ? value : 'Stock records'
   return (
-    <Modal title={subject ? `${heading} · ${subject}` : heading} onClose={onClose} size="lg" unsavedChanges="read-only" headerExtra={<BranchPick branches={branches} value={branchChoice} onChange={setBranchChoice} t={t} />}>
-      <StockRecordsList data={data} t={t} fmtUSD={fmtUSD} fmtKHR={fmtKHR} canViewCosts={canViewCosts} />
+    <Modal title={`${subject ? `${heading} · ${subject}` : heading}${data.loading || !data.count ? '' : ` (${data.countLabel})`}`} onClose={onClose} size="lg" layer="nested" keyboard unsavedChanges="read-only" headerExtra={<BranchPick branches={branches} value={branchChoice} onChange={setBranchChoice} t={t} />}>
+      <StockRecordsList data={data} onLeave={onLeave} t={t} fmtUSD={fmtUSD} fmtKHR={fmtKHR} canViewCosts={canViewCosts} />
     </Modal>
   )
 }

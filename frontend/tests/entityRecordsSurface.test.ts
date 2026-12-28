@@ -51,20 +51,18 @@ test('the float is the shared one, keyed on the record it shows', () => {
   assert.doesNotMatch(float, /<Modal |<FilterMenu |<thead/)
 })
 
-test('BOTH product detail panes carry Field history, on the same terms', () => {
-  // Since 27 Dec 2026 a product's edits are part of its Stock records, on both
-  // panes, read from the same audit trail under the same full tier.
+test('BOTH product detail panes carry the product\'s edits, on the same terms', () => {
+  // Since 27 Dec 2026 the Products pane holds them in Stock records (also on Inventory's live window); the older
+  // Inventory pane, which no route mounts, keeps its Records button.
   const inventory = read('../src/components/inventory/ProductDetailModal.tsx')
   const products = read('../src/components/products/surfaces/ProductDetailModal.tsx')
-  for (const pane of [inventory, products]) {
-    assert.match(pane, /getPermissionTier\('audit_log'\) === 'full'/)
-    assert.doesNotMatch(pane, /data-product-field-history/, 'the separate Records button is gone')
-  }
-  assert.match(inventory, /data-product-stock-records=""/)
-  // Khmer subscripts clip in a Latin line box.
-  assert.match(inventory, /leading-relaxed[^]{0,80}'stock_records'/)
-  assert.match(inventory, /<StockRecordsFloat/)
+  for (const pane of [inventory, products]) assert.match(pane, /getPermissionTier\('audit_log'\) === 'full'/)
+  assert.match(inventory, /data-product-field-history=""/)
+  assert.match(inventory, /entity="product"/)
+  assert.match(inventory, /leading-relaxed[^]{0,80}field_history/)
+  assert.doesNotMatch(products, /data-product-field-history/, 'no separate Records button')
   assert.match(products, /audit=\{canReadFieldHistory\}/)
+  assert.match(products, /data-product-stock-records=""/)
   const records = read('../src/components/products/surfaces/ProductDetailStockRecords.tsx')
   assert.match(records, /getEntityAuditRecords\('product', productId/)
   assert.match(records, /getPermissionTier\('audit_log'\) === 'full'/)
@@ -73,10 +71,9 @@ test('BOTH product detail panes carry Field history, on the same terms', () => {
 test('the phone gets it too: the product pane renders it in the one links row at every width', () => {
   // UI-DETAIL 2.3: the pane used to place its links in a desktop column and a
   // phone block (one hidden by CSS). Now there is ONE links row, shown at every
-  // width; Received dates leads it, and the report draws Stock records in it
-  // for a reader with either right.
+  // width; Received dates leads it, and Stock records follows for a reader with either right.
   const pane = read('../src/components/products/surfaces/ProductDetailModal.tsx').replace(/\r\n/g, '\n')
-  assert.match(pane, /showHistory \|\| \(canReadFieldHistory && productId > 0\) \?/)
+  assert.match(pane, /report && \(showHistory \|\| \(canReadFieldHistory && productId > 0\)\) \?/)
   const row = pane.slice(pane.lastIndexOf('<div', pane.indexOf('data-detail-links-row')), pane.indexOf('data-detail-links-row'))
   assert.doesNotMatch(row, /\bhidden\b|sm:hidden/, 'the links row is not hidden at any width')
   assert.match(pane, /<Suspense fallback=\{<div className="flex flex-wrap gap-1\.5">\{leadingPills\}<\/div>\}>/, 'the chip shows while the report chunk loads')
@@ -92,10 +89,11 @@ test('the phone gets it too: the product pane renders it in the one links row at
 // every page (measured on a real build: catalog-products 31 -> 32 chunks, past
 // the tests/performanceBudgets.test.ts budget).
 test('the float is never on a page\'s startup path: lazy at the consumer AND its own chunk', () => {
-  const inventory = read('../src/components/inventory/ProductDetailModal.tsx')
-  assert.match(inventory, /const StockRecordsFloat = lazyRetry\(\(\) => import\('[^']*ProductDetailStockRecords\.tsx'\)/)
-  assert.doesNotMatch(inventory, /^import StockRecordsFloat from/m)
+  const products = read('../src/components/products/surfaces/ProductDetailModal.tsx')
+  assert.match(products, /const StockRecordsFloat = lazyRetry\(\(\) => import\('[^']*ProductDetailStockRecords\.tsx'\)/)
+  assert.doesNotMatch(products, /^import StockRecordsFloat from/m)
   const consumers = [
+    '../src/components/inventory/ProductDetailModal.tsx',
     '../src/components/contacts/CustomersTab.tsx',
     '../src/components/contacts/SuppliersTab.tsx',
     '../src/components/contacts/DeliveryTab.tsx',

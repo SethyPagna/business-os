@@ -112,7 +112,9 @@ const SECTION_PILL: Record<Exclude<OpenSection, null>, { icon: LucideIcon; pill:
   },
 }
 
-export default function ProductDetailReport({ productId, barcode, t, fmtUSD, fmtKHR, leadingPills, history = true, audit = false, createdAt = null, onBatchTotal, canViewCosts: costsAllowed }: {
+export default function ProductDetailReport({ productId, barcode, t, fmtUSD, fmtKHR, leadingPills, history = true, audit = false, createdAt = null, onBatchTotal, onLeave, canViewCosts: costsAllowed }: {
+  /** Called before a link leaves for another page: the details window closes. */
+  onLeave?: () => void
   productId: number
   // The sheet's own links (Received dates), rendered first in this
   // component's chip row so the whole links row is one wrapping line.
@@ -134,8 +136,10 @@ export default function ProductDetailReport({ productId, barcode, t, fmtUSD, fmt
   canViewCosts?: boolean
 }) {
   // Supplier attribution (item 3) is a product edit; notify surfaces the result.
-  const { can, notify, navigateTo, user } = useApp() as { user: PermissionUser; can: (section: string, action: string) => boolean; notify: (message: unknown, type?: string) => void; navigateTo?: (page: string, anchor?: string) => void }
+  const { can, notify, navigateTo: goToPage, user } = useApp() as { user: PermissionUser; can: (section: string, action: string) => boolean; notify: (message: unknown, type?: string) => void; navigateTo?: (page: string, anchor?: string) => void }
   const canViewCosts = canViewAcquisitionCosts(user) && costsAllowed !== false
+  // A link must not leave this window or the details over the page it opens.
+  const navigateTo = goToPage ? (page: string, anchor?: string) => { setOpenSection(null); onLeave?.(); goToPage(page, anchor) } : undefined
   const canAttributeSupplier = history && can('products', 'edit')
   const [attributeOpen, setAttributeOpen] = useState(false)
   // Bumped after a backfill to re-pull the detail report so the Suppliers/
@@ -411,8 +415,8 @@ export default function ProductDetailReport({ productId, barcode, t, fmtUSD, fmt
   )
 
   const stockRecordsLabel = tr('stock_records', 'Stock records')
-  const floats: Record<Exclude<OpenSection, null>, { title: string; count: number; body: ReactNode; pick: ReactNode }> = {
-    movements: { title: stockRecordsLabel, count: records.count, pick: branchPick, body: <StockRecordsList data={records} t={t} fmtUSD={fmtUSD} fmtKHR={fmtKHR} canViewCosts={canViewCosts} /> },
+  const floats: Record<Exclude<OpenSection, null>, { title: string; count: number; countText?: string; body: ReactNode; pick: ReactNode }> = {
+    movements: { title: stockRecordsLabel, count: records.count, countText: records.countLabel, pick: branchPick, body: <StockRecordsList data={records} onLeave={() => { setOpenSection(null); onLeave?.() }} t={t} fmtUSD={fmtUSD} fmtKHR={fmtKHR} canViewCosts={canViewCosts} /> },
     sales: { title: tr('sales', 'Sales'), count: salesTxCount, pick: null, body: salesBody },
     suppliers: { title: tr('suppliers', 'Suppliers'), count: suppliersCount, pick: branchPick, body: suppliersBody },
   }
@@ -443,7 +447,7 @@ export default function ProductDetailReport({ productId, barcode, t, fmtUSD, fmt
               <div className="min-w-0 flex-1">
                 <p className="detail-scroll-text text-xs font-semibold leading-relaxed text-gray-900 dark:text-white">
                   {active.title}
-                  {active.count > 0 ? <span className="ml-1 font-normal text-gray-400">({active.count})</span> : null}
+                  {active.count > 0 ? <span className="ml-1 font-normal text-gray-400">({active.countText ?? active.count})</span> : null}
                 </p>
                 {barcode ? <p className="detail-scroll-text font-mono text-[10px] leading-tight text-gray-400">{barcode}</p> : null}
               </div>
