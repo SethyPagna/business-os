@@ -11,6 +11,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const { createPortalHarness } = require('./harness/load_portal_auth_route.cjs')
+const { CONSENT_VERSION } = require('./harness/consent_version.cjs')
 
 const PASSWORD = 'sup3rsecret-pass'
 const OLD_CONSENT = 'portal-legal-2026-09-30'
@@ -110,7 +111,7 @@ async function scenarios(label, sources) {
     assert.equal(res.body.ok, true)
     assert.equal(res.body.renewed, true)
     assert.equal(res.body.account.memberCode, null)
-    assert.equal(h.raw.prepare('SELECT consent_version FROM portal_accounts LIMIT 1').get({}).consent_version, 'portal-legal-2026-12-31')
+    assert.equal(h.raw.prepare('SELECT consent_version FROM portal_accounts LIMIT 1').get({}).consent_version, CONSENT_VERSION)
   })
 }
 

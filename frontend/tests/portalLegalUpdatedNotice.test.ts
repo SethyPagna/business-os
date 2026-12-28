@@ -11,13 +11,14 @@ import { buildSync } from 'esbuild'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { resolveStorefrontCopy } from '../src/components/catalog/portalLanguagePacks.ts'
-import { LEGAL_PAGE_ORDER, PORTAL_LEGAL_EN, PORTAL_LEGAL_KM } from '../src/components/catalog/legal/legalContent.ts'
+import { LEGAL_PAGE_ORDER, PORTAL_LEGAL_EN, PORTAL_LEGAL_KM, PORTAL_LEGAL_LAST_UPDATED_ISO } from '../src/components/catalog/legal/legalContent.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const SRC = path.join(here, '..', 'src')
+const DAY = PORTAL_LEGAL_LAST_UPDATED_ISO.split('-').reverse().join('/')
 const EXPECTED = {
-  en: 'We updated our privacy policy and terms on 31/12/2026.',
-  km: 'យើងបានធ្វើបច្ចុប្បន្នភាពគោលការណ៍ឯកជនភាព និងលក្ខខណ្ឌប្រើប្រាស់ នៅ 31/12/2026។',
+  en: `We updated our privacy policy and terms on ${DAY}.`,
+  km: `យើងបានធ្វើបច្ចុប្បន្នភាពគោលការណ៍ឯកជនភាព និងលក្ខខណ្ឌប្រើប្រាស់ នៅ ${DAY}។`,
 }
 const KEY = 'portal_legal_updated_notice'
 
@@ -53,7 +54,7 @@ for (const language of ['en', 'km'] as const) {
       assert.match(notices[0][0], /leading-6/, `the ${language} ${page} update line has room for Khmer glyphs`)
       assert.match(html, /<p\b[^>]*data-portal-legal-last-updated="true"[^>]*leading-6/, `the ${language} ${page} "Last updated" line has room for Khmer glyphs`)
       const text = visible(html)
-      const lastUpdated = text.indexOf(language === 'en' ? 'Last updated 31/12/2026' : 'ធ្វើបច្ចុប្បន្នភាពចុងក្រោយ 31/12/2026')
+      const lastUpdated = text.indexOf(language === 'en' ? `Last updated ${DAY}` : `ធ្វើបច្ចុប្បន្នភាពចុងក្រោយ ${DAY}`)
       assert.ok(lastUpdated >= 0 && text.indexOf(EXPECTED[language]) > lastUpdated, `the ${language} ${page} update line sits under "Last updated"`)
     } finally {
       delete globals.window

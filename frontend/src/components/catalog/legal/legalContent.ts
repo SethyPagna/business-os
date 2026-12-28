@@ -31,8 +31,9 @@ export type LegalPageKey = 'privacy' | 'terms' | 'cookies'
 // changes materially. It is also the value stored on a portal account as
 // `consent_version`, so a later policy change is auditable. The Worker
 // (lib/portalAccounts.ts) moves with it and accepts only this version: every
-// account that agreed to an earlier one (the last step: 31 Dec 2026, sign-in
-// with Telegram) agrees again through the re-consent prompt (ConsentRenewalPrompt).
+// account that agreed to an earlier one (the last step: signing in with
+// Telegram) agrees again through the re-consent prompt (ConsentRenewalPrompt).
+// If the release moves to a later day, only the next line changes: the version is a name and stays.
 export const PORTAL_LEGAL_LAST_UPDATED_ISO = '2026-12-31'
 export const PORTAL_LEGAL_CONSENT_VERSION = 'portal-legal-2026-12-31'
 
