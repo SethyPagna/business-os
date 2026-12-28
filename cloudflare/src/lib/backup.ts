@@ -1832,8 +1832,8 @@ const RESTORE_RUN_MAX_CALLS = 1_000
 /** Nor more rows, in the set or here now: one transaction deletes those that are here, and more has not been tried on a real database. */
 const RESTORE_RUN_MAX_ROWS = 20_000
 const RESTORE_RUN_MAX_PICTURES = 2_000
-/** What the database counts as written for one row put in or taken out: the row and its index entries. A shop with many products, whose tables have the most indexes, came to 21.3 for a row deleted and put back. */
-const ROWS_WRITTEN_PER_ROW = 12
+/** What the database counts as written for one row put in or taken out: the row and its index entries. A shop with many products, whose tables have the most indexes, came to 21.3 for a row deleted and put back on the local engine; the rest is room for a platform that also counts every index entry of a delete. */
+const ROWS_WRITTEN_PER_ROW = 16
 /** The part of a limit a run may plan with; the rest is for what cannot be counted ahead (signs of life, retries, middleware, the day's other work). */
 const RUN_SHARE_PERCENT = 80
 

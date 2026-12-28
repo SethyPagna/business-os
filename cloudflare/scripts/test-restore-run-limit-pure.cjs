@@ -111,8 +111,8 @@ async function main() {
   })
 
   // The largest set the guard lets through must finish inside the platform's limit, and give back exactly what was backed up.
-  // Paid: 20,000 rows, the most that is deleted in one transaction. Free: the rows its database may write in a day, 24 for each row deleted and put back.
-  for (const [planTier, limit] of [['paid', 20_000], ['free', 3_333]]) await check(`${planTier}: the largest set the guard lets through is restored completely, inside the limit and inside what was counted`, async () => {
+  // Paid: 20,000 rows, the most that is deleted in one transaction. Free: the rows its database may write in a day, 32 for each row deleted and put back.
+  for (const [planTier, limit] of [['paid', 20_000], ['free', 2_500]]) await check(`${planTier}: the largest set the guard lets through is restored completely, inside the limit and inside what was counted`, async () => {
     routes.planTier.__resetPlanTierCacheForTests()
     const small = openWorld({ planTier })
     small.exec(...shop)
@@ -142,7 +142,7 @@ async function main() {
   })
 
   // In an empty shop nothing has to be deleted. When the restore stops, its own rows are here: the same set must not be too large then.
-  for (const [planTier, setRows] of [['paid', 9_028], ['free', 3_333]]) await check(`${planTier}: ${setRows} rows into an empty shop, stopped near the end: running it again finishes it`, async () => {
+  for (const [planTier, setRows] of [['paid', 9_028], ['free', 2_500]]) await check(`${planTier}: ${setRows} rows into an empty shop, stopped near the end: running it again finishes it`, async () => {
     routes.planTier.__resetPlanTierCacheForTests()
     const source = openWorld({ planTier })
     source.exec(...shop)
@@ -190,20 +190,20 @@ async function main() {
     const small = await lib.createCloudflareBackup(free.env, 'manual')
     const asSmall = contents()
     await nextSecond()
-    holds(5_000)
-    const five = contents()
+    holds(3_500) // with the set together less than two sets of 2,500, so only the larger of the two can refuse it
+    const larger = contents()
     const refused = await restore(free, small.key, PAID_LIMIT)
     assert.deepEqual([refused.status, refused.body.code, free.hold()], [409, 'restore_too_large', null], refused.text)
-    assert.deepEqual(contents(), five)
-    holds(3_000)
-    const three = contents()
+    assert.deepEqual(contents(), larger)
+    holds(2_400)
+    const fitting = contents()
     const done = await restore(free, small.key, PAID_LIMIT)
     assert.equal(done.status, 200, done.text)
     assert.deepEqual(contents(), asSmall)
     await nextSecond()
     const back = await restore(free, done.body.item.result.restore.presentBackup, PAID_LIMIT)
     assert.equal(back.status, 200, back.text)
-    assert.deepEqual(contents(), three)
+    assert.deepEqual(contents(), fitting)
     routes.planTier.__resetPlanTierCacheForTests()
   })
 
