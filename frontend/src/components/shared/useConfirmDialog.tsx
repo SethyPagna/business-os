@@ -186,7 +186,7 @@ export function useConfirmDialog(t?: Translate) {
           {pending.otherAccount ? (
             <>
               <label htmlFor="confirm-dialog-username" className="mb-1 block text-xs text-gray-500 dark:text-gray-400">
-                {translate?.('admin_username') || 'Administrator user name'}<RequiredMark />
+                {translate?.('admin_username') || 'Admin username'}<RequiredMark />
               </label>
               <input
                 id="confirm-dialog-username"

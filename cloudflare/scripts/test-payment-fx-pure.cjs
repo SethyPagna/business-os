@@ -39,6 +39,8 @@ const actual = new Set(['schemaObjectProbe','loyaltyEligibility','businessMainte
   'schemaProbe',
   // The points-discount rule POST /sales applies, and the money kernel it reads.
   'pointsRedemptionRule','moneyPrecision',
+  // The discount an administrator must confirm: POST /sales asks it for every sale.
+  'discountConfirmation','discountLimit',
 ])
 function load(rel) {
   if (cache.has(rel)) return cache.get(rel).exports
