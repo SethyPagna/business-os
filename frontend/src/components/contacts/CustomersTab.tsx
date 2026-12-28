@@ -1328,11 +1328,11 @@ function CustomersTab({ t, notify, active = true, initialSearch, onLinkTaken, ac
                 </>
                 ) : null}
               </td>
-              <td className="max-w-[13rem] cursor-pointer px-3 py-1.5 font-medium text-gray-900 dark:text-white" onClick={() => handleContactCellClick(customerRow)}>
-                <span className="inline-flex items-center gap-1.5">
-                  {customerRow.name}
+              <td className="max-w-[10rem] cursor-pointer px-3 py-1.5 font-medium text-gray-900 xl:max-w-[13rem] dark:text-white" onClick={() => handleContactCellClick(customerRow)}>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="detail-scroll-text">{customerRow.name}</span>
                   {customerRow.portal_account ? (
-                    <span className="inline-flex items-center rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300" title={tr(t, 'portal_account_flag_title', 'Has a storefront account')}>
+                    <span className="inline-flex shrink-0 items-center rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300" title={tr(t, 'portal_account_flag_title', 'Has a storefront account')}>
                       {tr(t, 'portal_account_flag', 'Account')}
                     </span>
                   ) : null}

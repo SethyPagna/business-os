@@ -194,6 +194,11 @@ try {
     await surface.click(surface.button(/Use another image/))
     await surface.waitFor(() => /First 11/.test(surface.text()), 'the count of offered images')
   })
+
+  await check('at 320 px the tabs keep room for the open one and "..."; the buttons go under them', async () => {
+    const page = readFileSync(new URL('../src/components/files/FilesPage.tsx', import.meta.url), 'utf8')
+    assert.match(page, /flex w-full min-w-0 flex-wrap items-center[\s\S]{0,260}className="min-w-\[7\.5rem\] flex-1"/)
+  })
 } finally {
   await harness.close()
 }

@@ -63,6 +63,10 @@ runTest('every contact directory renders through that one table, suppliers inclu
   )
 })
 
+runTest('a long customer name stays on one line of the table', () => {
+  assert.match(read('CustomersTab.tsx'), /<span className="detail-scroll-text">\{customerRow\.name\}<\/span>/)
+})
+
 if (failed > 0) {
   console.error(`${failed} test(s) failed`)
   process.exit(1)

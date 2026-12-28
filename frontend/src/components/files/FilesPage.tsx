@@ -1579,9 +1579,10 @@ export default function FilesPage() {
         tone="blue"
         title={tr('files', 'Files', 'ឯកសារ')}
         actions={(
-          <div className="flex w-full min-w-0 items-center gap-1.5">
+          <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5">
             {canUseAiProviders ? (
-              <ChipRail label={tr('files', 'Files', 'ឯកសារ')} className="min-w-0 flex-1">
+              // Room for the open tab and "...": on the narrowest phones the buttons go under the tabs instead of over them.
+              <ChipRail label={tr('files', 'Files', 'ឯកសារ')} className="min-w-[7.5rem] flex-1">
                 {tabButton('assets', tr('files', 'Files', 'ឯកសារ'), FolderOpen)}
                 {tabButton('providers', tr('files_ai_keys', 'AI keys', 'កូនសោ AI'), KeyRound)}
                 {tabButton('responses', tr('files_ai_answers', 'AI answers', 'ចម្លើយ AI'), History)}
