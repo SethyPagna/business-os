@@ -221,7 +221,7 @@ export default function MergeStockChoiceDialog({
       onConfirm={() => { if(pageActive && (!canViewCosts || quotation)) onConfirm(needsChoice ? (choice as MergeStockChoice) : 'merge', canViewCosts ? quotation?.costReview : undefined) }}
       onClose={onClose}
     >
-      {keptBoth ? <p data-merge-kept-both="" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs leading-relaxed text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">{T('merge_kept_both', 'These two are marked Keep both. Merging still joins them.')}</p> : null}
+      {keptBoth ? <p data-merge-kept-both="" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs leading-relaxed text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">{T('merge_kept_both', 'These two are marked Keep both; merging still joins them.')}</p> : null}
       {closesMergeUndo > 0 ? <p data-merge-closes-undo="" className="text-xs leading-relaxed text-amber-800 dark:text-amber-300">{T('merge_closes_earlier_undo', 'An earlier merge into this product can then no longer be undone.')}</p> : null}
 
       {identityDiffers ? (

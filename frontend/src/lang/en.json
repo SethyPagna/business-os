@@ -4352,7 +4352,7 @@
   "merge_identity_differs_title": "These are not the same product",
   "merge_identity_differs_hint": "Name, barcode and cost together decide whether two rows are one product. These rows differ, so this is not a duplicate clean-up -- the stock and history would move onto a DIFFERENT product. Merge only if you are sure they really are one item.",
   "merge_stock_choice_write_off": "Remove the stock",
-  "merge_kept_both": "These two are marked Keep both. Merging still joins them.",
+  "merge_kept_both": "These two are marked Keep both; merging still joins them.",
   "merge_closes_earlier_undo": "An earlier merge into this product can then no longer be undone.",
   "merge_remove_needs_inventory": "Removing the stock needs the Inventory right.",
   "merge_remove_old_sales_note": "So old sales can take goods back: set the product out of stock first, then use Merge the stock.",
