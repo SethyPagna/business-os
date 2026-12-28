@@ -150,10 +150,7 @@ function ContactTabFallback({ t, label }: ContactTabFallbackProps) {
 
 async function presentCustomerName(id: number): Promise<string> {
   try {
-    const { getCustomerIdentityById } = await import('../../api/contactReadTransport.ts')
-    const answer = await getCustomerIdentityById(id)
-    const rows = (Array.isArray(answer) ? answer : (answer as { items?: unknown } | null)?.items ?? []) as Array<{ id?: unknown; name?: unknown }>
-    return String(rows.find((row) => Number(row.id) === id)?.name || '').trim()
+    return await (await import('../../api/contactReadTransport.ts')).getCustomerPresentName(id)
   } catch {
     return ''
   }
@@ -179,6 +176,9 @@ export default function Contacts() {
   // string) so switching tabs manually doesn't leave a stale search behind
   // on a tab the operator didn't ask to jump to.
   const pressRef = useRef(0)
+  // Somebody who went to another tab meanwhile does not find a search there later.
+  const tabRef = useRef(tab)
+  useEffect(() => { tabRef.current = tab }, [tab])
   const [resolveSearch, setResolveSearch] = useState<Partial<Record<ContactTabId, string>>>({})
   // EntityLink queues the exact name/phone before guarded navigation. Consume
   // it once the Contacts hub is active so customer, supplier, and delivery
@@ -202,10 +202,11 @@ export default function Contacts() {
         const search = String(payload?.search || '').trim()
         const customerId = Number(payload?.customerId)
         const press = (pressRef.current += 1)
-        const show = (text: string) => { if (text && press === pressRef.current) setResolveSearch((current) => ({ ...current, [targetTab]: text })) }
+        const show = (text: string) => { if (text && press === pressRef.current && tabRef.current === targetTab) setResolveSearch((current) => ({ ...current, [targetTab]: text })) }
         // A sale keeps the name it was made with. The list is searched by the name the record has now.
         if (targetTab === 'customers' && Number.isSafeInteger(customerId) && customerId > 0) void presentCustomerName(customerId).then((name) => show(name || search))
         else show(search)
+        tabRef.current = targetTab
         setTab(targetTab)
       } catch {
         // A malformed handoff must not block the Contacts page.

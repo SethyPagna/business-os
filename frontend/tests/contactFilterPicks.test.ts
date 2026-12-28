@@ -89,7 +89,7 @@ try {
     target.removeEventListener = (type, listener) => { if (type === 'bos:entity-focus') listeners.delete(listener) }
     try {
     const surface = await mount('components/contacts/Contacts.tsx', undefined, {}, {
-      'api/contactReadTransport.ts': { getCustomers: async (query: Query) => { asked.push(query); return { items: people(['Dara', 'Sokha']), total: 2, page: 1, pageSize: 20, availableYears: ['2026'] } }, getCustomerIdentityById: async (id: number) => ({ items: [{ id, name: 'Dara New' }] }) },
+      'api/contactReadTransport.ts': { getCustomers: async (query: Query) => { asked.push(query); return { items: people(['Dara', 'Sokha']), total: 2, page: 1, pageSize: 20, availableYears: ['2026'] } }, getCustomerPresentName: async (id: number) => (id === 9 ? 'Dara New' : '') },
     })
     await surface.waitFor(() => asked.length > 0, 'the customers')
     const arrive = async () => { queueEntitySearch('contacts', 'Dara', 'hub:contacts:customers'); await act(async () => { for (const listener of [...listeners]) listener() }); await surface.waitFor(() => asked.at(-1)!.q === 'Dara' || asked.at(-1)!.search === 'Dara', 'the search of the link') }

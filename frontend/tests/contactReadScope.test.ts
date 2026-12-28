@@ -11,7 +11,7 @@ Object.assign(globalThis, { window: { location: { origin: 'http://local' }, loca
 function switchActor(id: number) { storage.set('businessos_user', JSON.stringify({ id })); scopes.resetActorReadSession() }
 function deferred() { let resolve!: (v: unknown) => void; let reject!: (e: unknown) => void; const promise = new Promise((yes, no) => { resolve = yes; reject = no }); return { promise, resolve, reject } }
 const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve() }
-const requests: ReturnType<typeof deferred>[] = []
+const requests: Array<ReturnType<typeof deferred> & { signal?: AbortSignal }> = []
 let localReads = 0, mirrors = 0
 let localRows: unknown[] = [{ id: 99, name: 'Prior administrator private row' }]
 let localDeferred: ReturnType<typeof deferred> | null = null
@@ -25,12 +25,12 @@ const code = transformSync(source, { loader: 'ts', format: 'cjs' }).code
 new Function('module', 'exports', 'require', 'localDbModule', 'mirrorModule', code)(mod, mod.exports, (name: string) => {
   if (name.endsWith('/actorReadScope.ts')) return scopes
   if (name.endsWith('/httpState.ts')) return { getSyncServerUrl: () => '' }
-  if (name.endsWith('/http.ts')) return { apiFetch: () => { const read = deferred(); requests.push(read); return read.promise }, isInvalidSessionError: () => false }
+  if (name.endsWith('/http.ts')) return { apiFetch: (...args: any[]) => { const read = Object.assign(deferred(), { signal: args[4]?.signal as AbortSignal | undefined }); requests.push(read); return read.promise }, isInvalidSessionError: () => false }
   if (name.endsWith('/customerIdentity.ts')) return { filterSelectableCustomerRows: (rows: unknown[]) => rows }
   if (name.endsWith('/customerPickerMatch.ts')) return { salesCustomerPickerFallbackMatches }
   throw new Error(name)
 }, localDbModule, mirrorModule)
-const { getCustomers, getSuppliers, getSalesCustomerPicker, invalidateCustomerReadCache } = mod.exports
+const { getCustomers, getCustomerPresentName, getSuppliers, getSalesCustomerPicker, invalidateCustomerReadCache } = mod.exports
 const stale = (error: any) => error?.code === 'stale_read_scope'
 switchActor(1)
 const admin = getCustomers(); requests.at(-1)!.resolve([{ id: 1, name: 'Admin-only' }]); await admin
@@ -50,6 +50,16 @@ assert.deepEqual(await getSuppliers(), [{ id: 4 }], 'old finally cannot remove/p
 for (const status of [401, 403]) {
   const request = getCustomers({ search: String(status) }); requests.at(-1)!.reject({ status })
   await assert.rejects(request, (e: any) => e.status === status)
+}
+{ // The name behind a link and the list on the page are read at the same time: neither cancels the other.
+  const list = getCustomers({ page: 1 }); const listRequest = requests.at(-1)!
+  const name = getCustomerPresentName(9); const nameRequest = requests.at(-1)!
+  assert.equal(listRequest.signal?.aborted, false, 'the list goes on')
+  const next = getCustomers({ page: 2 }); const nextRequest = requests.at(-1)!
+  assert.equal(listRequest.signal?.aborted, true, 'control: a newer list read ends the older one')
+  assert.notEqual(nameRequest.signal?.aborted, true, 'the name goes on')
+  nameRequest.resolve([{ id: 9, name: ' Dara New ' }]); assert.equal(await name, 'Dara New')
+  nextRequest.resolve([]); await next; listRequest.resolve([]); await list
 }
 const offlineUnknown = getCustomers({ search: 'legacy' }); requests.at(-1)!.reject(new Error('offline'))
 await assert.rejects(offlineUnknown, /offline/); assert.equal(localReads, 0, 'unowned local rows never substitute')

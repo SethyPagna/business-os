@@ -206,6 +206,13 @@ export function getCustomerIdentityById(id: number | string): Promise<unknown> {
   return readContacts(CUSTOMER_READ, { ids: [String(id)] })
 }
 
+/** The name a customer's record has now. A read of its own: the customer list keeps one read at a time, and each would cancel the other. */
+export async function getCustomerPresentName(id: number): Promise<string> {
+  const answer = await apiFetch('GET', appendQuery(CUSTOMER_READ.endpoint, buildQueryString({ ids: [String(id)] })))
+  const rows = (Array.isArray(answer) ? answer : (answer as { items?: unknown } | null)?.items ?? []) as Array<{ id?: unknown; name?: unknown }>
+  return String(rows.find((row) => Number(row.id) === id)?.name || '').trim()
+}
+
 export function invalidateCustomerReadCache(): void {
   invalidateActorReadChannel(CUSTOMER_READ.routeKey)
   for (const key of readCache.keys()) {
