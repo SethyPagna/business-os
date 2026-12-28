@@ -11,8 +11,10 @@ export interface ImportEmptied {
 }
 export type EmptyCellsAnswer = 'keep' | 'empty'
 
-const FIELD_NAMES: Record<string, string> = {
-  phone: 'Phone', email: 'Email', gender: 'Gender', company: 'Company', contact_person: 'Contact Person', area: 'Area', address: 'Address', contact_options: 'contact options', notes: 'Notes',
+// The server's name of a field, the pack key of its word, and the word itself.
+const FIELDS: Record<string, [string, string]> = {
+  phone: ['phone', 'Phone'], email: ['email', 'Email'], gender: ['gender', 'Gender'], company: ['company', 'Company'], contact_person: ['contact_person', 'Contact Person'], area: ['area', 'Area'],
+  address: ['address', 'Address'], contact_options: ['resolve_contact_options', 'Contact options'], notes: ['notes', 'Notes'],
 }
 
 /** "This file would empty 37 saved values of 12 contacts." */
@@ -44,7 +46,7 @@ export default function ImportEmptyCells({ emptied, answer, onAnswer, t, disable
       </h4>
       <ul className="ml-4 mt-0.5 max-h-40 overflow-y-auto">
         {emptied.rows.map((row) => (
-          <li key={row.row} className="break-words">{tr('row', 'Row')} {row.row} · {row.name} · {row.fields.map((field) => tr(field, FIELD_NAMES[field] ?? field)).join(', ')}</li>
+          <li key={row.row} className="break-words">{tr('row', 'Row')} {row.row} · {row.name} · {row.fields.map((field) => tr(...(FIELDS[field] ?? [field, field]))).join(', ')}</li>
         ))}
       </ul>
       {rest > 0 ? <p className="ml-4 mt-1">{fillCount(tr('import_plan_more', 'and {count} more'), { count: importQuantityText(rest) })}</p> : null}

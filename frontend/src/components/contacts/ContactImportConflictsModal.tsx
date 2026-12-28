@@ -739,7 +739,7 @@ export default function ContactImportConflictsModal({ jobId, entityLabel, t, not
 
         <div className="flex items-center justify-between gap-2 border-t border-gray-100 pt-3 dark:border-zinc-800">
           <span className="text-xs text-gray-500 dark:text-gray-400">
-            {onConfirm
+            {noConflicts ? '' : onConfirm
               ? tr('contacts_import_conflicts_remaining_all', '{count} unresolved in this import').replace('{count}', String(unresolvedTotal))
               : rows.length > 0
                 ? tr('contacts_import_conflicts_remaining_page', '{count} unresolved on this page').replace('{count}', String(unresolvedCount))

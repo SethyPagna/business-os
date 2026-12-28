@@ -77,7 +77,7 @@ for (const language of ['en', 'km'] as const) {
     emptied: { values: 75, contacts: 60, rows: [{ row: 3, name: 'Mina', fields: ['email', 'address', 'contact_options'] }] }, answer, onAnswer: () => {}, t: (key: string) => packs[language][key],
   })).replace(/<!-- -->/g, '')
   const empties = drawEmpty('keep')
-  assert.ok(empties.includes(words('import_empty_cells_title', { values: '75', contacts: '60' })) && empties.includes(`3 · Mina · ${['email', 'address', 'contact_options'].map((key) => packs[language][key]).join(', ')}`), empties)
+  assert.ok(empties.includes(words('import_empty_cells_title', { values: '75', contacts: '60' })) && empties.includes(`3 · Mina · ${['email', 'address', 'resolve_contact_options'].map((key) => packs[language][key]).join(', ')}`), empties)
   assert.ok(empties.includes(words('import_plan_more', { count: '59' })))
   const sentence = (values: number, contacts: number) => emptyCellsSentence({ values, contacts }, (key: string) => packs[language][key])
   assert.deepEqual([sentence(1, 1), sentence(3, 1), sentence(1200, 12)], [packs[language].import_empty_cells_title_one, words('import_empty_cells_title_one_contact', { values: '3' }), words('import_empty_cells_title', { values: '1,200', contacts: '12' })])

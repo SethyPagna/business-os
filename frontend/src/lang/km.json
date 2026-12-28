@@ -900,7 +900,7 @@
   "import_empty_cells_title": "ឯកសារនេះនឹងលុបតម្លៃដែលបានរក្សាទុក {values} របស់ទំនាក់ទំនង {contacts}។",
   "import_empty_cells_title_one_contact": "ឯកសារនេះនឹងលុបតម្លៃដែលបានរក្សាទុក {values} របស់ទំនាក់ទំនង 1។",
   "import_empty_cells_title_one": "ឯកសារនេះនឹងលុបតម្លៃដែលបានរក្សាទុក 1 របស់ទំនាក់ទំនង 1។",
-  "import_empty_cells_keep": "រក្សាទុក",
+  "import_empty_cells_keep": "រក្សាតម្លៃចាស់",
   "import_empty_cells_empty": "លុបឱ្យទទេ",
   "import_rows_again": "ឯកសារកំពុងត្រូវបានអានម្តងទៀត ជាមួយជួរទាំងនេះ។ សូមមើលវាបន្តិចទៀត ហើយបញ្ជាក់។",
   "import_row_written_before": "បានកត់រួចហើយដោយការនាំចូលនៅ {date} ({person})។ វាមិនត្រូវកត់ម្តងទៀតទេ។",
