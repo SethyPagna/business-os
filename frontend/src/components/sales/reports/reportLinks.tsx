@@ -57,13 +57,13 @@ export function ReceiptLink({ saleId, receipt }: { saleId?: unknown; receipt: st
   )
 }
 
-/** A General customer has no record: the reports send it without a name. */
-export function CustomerLink({ name, general }: { name: string; general: string }) {
+/** A General customer has no record: the reports send it without a name. `id` null: the name on the sale belongs to no record, so there is nothing to open. */
+export function CustomerLink({ id, name, general }: { id?: number | null; name: string; general: string }) {
   const { canAccessPage } = useApp()
   const go = useGo()
   const text = name.trim()
-  if (!text || !go || !canAccessPage?.('contacts')) return <>{text || general}</>
-  return alone(<EntityLink page="contacts" anchor="hub:contacts:customers" search={text} navigate={go} className={LINK}>{text}</EntityLink>)
+  if (!text || id === null || !go || !canAccessPage?.('contacts')) return <>{text || general}</>
+  return alone(<EntityLink page="contacts" anchor="hub:contacts:customers" search={text} focus={id ? { customerId: id } : undefined} navigate={go} className={LINK}>{text}</EntityLink>)
 }
 
 export function ProductLink({ name, onLeave }: { name: string; onLeave?: () => void }) {

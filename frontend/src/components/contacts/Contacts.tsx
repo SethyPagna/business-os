@@ -1,7 +1,7 @@
 import { getHubDestinations, useHubSection } from '../shared/hubNavigation.ts'
 import type { ComponentType, SVGProps } from 'react'
 import { lazyRetry } from '../../utils/lazyImport.ts'
-import { Suspense, useEffect, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import Truck from 'lucide-react/dist/esm/icons/truck.js'
 import Users from 'lucide-react/dist/esm/icons/users.js'
 import Factory from 'lucide-react/dist/esm/icons/factory.js'
@@ -148,6 +148,17 @@ function ContactTabFallback({ t, label }: ContactTabFallbackProps) {
   )
 }
 
+async function presentCustomerName(id: number): Promise<string> {
+  try {
+    const { getCustomerIdentityById } = await import('../../api/contactReadTransport.ts')
+    const answer = await getCustomerIdentityById(id)
+    const rows = (Array.isArray(answer) ? answer : (answer as { items?: unknown } | null)?.items ?? []) as Array<{ id?: unknown; name?: unknown }>
+    return String(rows.find((row) => Number(row.id) === id)?.name || '').trim()
+  } catch {
+    return ''
+  }
+}
+
 export default function Contacts() {
   const { t, notify, hasPermission, getPermissionTier, can, navigateTo } = useApp()
   const isActive = useIsPageActive('contacts')
@@ -167,6 +178,7 @@ export default function Contacts() {
   // opens a contact by name or phone. Keyed per-tab (not a single shared
   // string) so switching tabs manually doesn't leave a stale search behind
   // on a tab the operator didn't ask to jump to.
+  const pressRef = useRef(0)
   const [resolveSearch, setResolveSearch] = useState<Partial<Record<ContactTabId, string>>>({})
   // EntityLink queues the exact name/phone before guarded navigation. Consume
   // it once the Contacts hub is active so customer, supplier, and delivery
@@ -183,12 +195,17 @@ export default function Contacts() {
       try { raw = window.sessionStorage.getItem('bos:contacts:focus') } catch { return }
       if (!raw) return
       try {
-        const payload = JSON.parse(raw) as { tab?: unknown; search?: unknown }
+        const payload = JSON.parse(raw) as { tab?: unknown; search?: unknown; customerId?: unknown }
         const requestedTab = String(payload?.tab || '') as ContactTabId
         const validTabs: ContactTabId[] = canSeeSuppliers ? ['customers', 'suppliers', 'delivery'] : ['customers', 'delivery']
         const targetTab = validTabs.includes(requestedTab) ? requestedTab : 'customers'
         const search = String(payload?.search || '').trim()
-        if (search) setResolveSearch((current) => ({ ...current, [targetTab]: search }))
+        const customerId = Number(payload?.customerId)
+        const press = (pressRef.current += 1)
+        const show = (text: string) => { if (text && press === pressRef.current) setResolveSearch((current) => ({ ...current, [targetTab]: text })) }
+        // A sale keeps the name it was made with. The list is searched by the name the record has now.
+        if (targetTab === 'customers' && Number.isSafeInteger(customerId) && customerId > 0) void presentCustomerName(customerId).then((name) => show(name || search))
+        else show(search)
         setTab(targetTab)
       } catch {
         // A malformed handoff must not block the Contacts page.

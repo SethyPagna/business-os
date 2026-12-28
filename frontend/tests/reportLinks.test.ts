@@ -28,13 +28,15 @@ let menuItems: Array<{ label: string; onSelect: () => void }> = []
 const sales = [
   { id: 42, receipt_number: 'R-100', customer: 'Dara', date: '2026-12-01T02:00:00Z', status: 'completed' },
   { id: 43, receipt_number: 'R-101', customer: '', date: '2026-12-01T01:00:00Z', status: 'completed' },
+  { id: 44, receipt_number: 'R-102', customer: 'Old Name', customer_id: 9, date: '2026-12-01T00:30:00Z', status: 'completed' },
+  { id: 45, receipt_number: 'R-103', customer: 'Only A Name', customer_id: null, date: '2026-12-01T00:20:00Z', status: 'completed' },
 ]
 const page = (rows: unknown[]) => async () => ({ rows, has_more: false, snapshot_max_id: 1 })
 const doubles = {
   'api/reportsTransport.ts': {
     getBusinessSummarySalesPage: page(sales),
-    getBusinessSummaryReturnsPage: page([{ id: 7, return_number: 'RT-1', sale_receipt_number: 'R-100', party: 'Dara', date: '2026-12-01T02:00:00Z' }]),
-    getBusinessSummaryExpensesPage: page([{ id: 8, date: '2026-12-01', label: 'Courier', type: 'delivery', linked_sale_receipt_number: 'R-100' }]),
+    getBusinessSummaryReturnsPage: page([{ id: 7, return_number: 'RT-1', sale_receipt_number: 'R-100', sale_id: 42, party: 'Dara', date: '2026-12-01T02:00:00Z' }]),
+    getBusinessSummaryExpensesPage: page([{ id: 8, date: '2026-12-01', label: 'Courier', type: 'delivery', linked_sale_receipt_number: 'R-100', linked_sale_id: 42 }]),
     getReportGrouped: async () => ({ rows: [{ product_id: 1, product_name: 'Soap', sale_count: 1, qty: 1, line_sales_usd: 2 }] }),
   },
   'api/returnsReadTransport.ts': { getReturnsReport: async () => ({ days: [] }) },
@@ -120,12 +122,23 @@ await runTest('a link while a panel is open leaves no history step for the panel
   } finally { target.history = history; target.dispatchEvent = dispatch }
 })
 
+await runTest('a customer link carries the record; a name of no record is plain text; an older server without the id still links by name', async () => {
+  const surface = await open('SalesListReport', SALES)
+  await surface.click(links(surface, 'Old Name')[0])
+  assert.deepEqual(focusOf('bos:contacts:focus'), { tab: 'customers', search: 'Old Name', customerId: 9 })
+  assert.equal(links(surface, 'Only A Name').length, 0)
+  assert.equal(rowSaying(surface, 'R-103').textContent.includes('Only A Name'), true)
+  await surface.click(links(surface, 'Dara')[0])
+  assert.deepEqual(focusOf('bos:contacts:focus'), { tab: 'customers', search: 'Dara' })
+  await surface.unmount()
+})
+
 await runTest('returns: the sale receipt of each return is a link, in the row and in its panel', async () => {
   const surface = await open('ReturnsReport', { id: 'returns', labelKey: 'returns', fallback: 'Returns' })
   await surface.click(surface.button('Each return'))
   await surface.click(links(surface, 'R-100')[0])
   assert.deepEqual(moves, ['sales hub:sales:sales'])
-  assert.deepEqual(focusOf('bos:sales:focus'), { search: 'R-100' })
+  assert.deepEqual(focusOf('bos:sales:focus'), { search: 'R-100', saleId: 42 })
   assert.equal(folds(surface), 0)
   await surface.click(rowSaying(surface, 'RT-1'))
   assert.equal(links(surface, 'R-100').length, 2)
