@@ -35,6 +35,7 @@ import { laterOpenSets, type LaterOpenSet } from '../lib/stockRevertEffect'
 import { buildStockInSessionListQuery, parseStockInSessionKey, readStockInSessionsPage, stockInSessionKeyCountSql, stockInSessionLineParams, stockInSessionLinesSql, STOCK_RECEIPT_TYPE_SQL } from '../lib/stockInSessionsQuery'
 import { getProductSalesBreakdown, productLedgerGroups } from '../lib/productSalesLedger'
 import { typedDateForStorage } from '../lib/batchCode'
+import { CLEANUP_REMOVAL_APPLIER, removalHistoryStatement } from '../lib/productBulkRemoval'
 import { businessToday, localRangeClockError, localDateExpr, localMonthExpr } from '../lib/businessDateWindow'
 import { isPublicImageFormat, UNSUPPORTED_IMAGE_MESSAGE, validateUploadedBuffer, type DetectedUploadFormat } from '../lib/uploadSecurity'
 import { checkRateLimit, getClientIp } from '../lib/rateLimit'
@@ -11227,7 +11228,9 @@ app.post('/zero-quantity-delete', async (c) => {
   }
 
   if (statements.length) {
-    try { await executeStockTransaction(db, [productStockGuardStatement(deletedIds), ...statements], 'retry') } catch (error) {
+    const record = removalHistoryStatement(CLEANUP_REMOVAL_APPLIER, 'Removed products with no stock', { sql: 'SELECT value AS id FROM json_each(@removalIds)', params: { removalIds: JSON.stringify(deletedIds) } },
+      { id: user?.id ?? null, name: actorSnapshot(user) })
+    try { await executeStockTransaction(db, [productStockGuardStatement(deletedIds), record, ...statements], 'retry') } catch (error) {
       const stockError = productStockGuardError(error)
       if (stockError) return c.json({ success: false, code: stockError.code, error: stockError.message }, 409)
       throw error

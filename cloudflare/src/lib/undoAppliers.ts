@@ -4593,6 +4593,29 @@ const APPLIERS: Record<string, UndoApplierDef> = {
   },
   // Filled brands or categories (lib/productFillDetails.ts). The payload holds each product's fields before and after; a later change to
   // any of them refuses the whole replay. Same right as the fill itself.
+  // A clean-up's or a replace-all import's removals (lib/productBulkRemoval.ts): each under the right of the act itself.
+  'product.cleanup_removal': {
+    permission: 'products', action: 'zero_qty_cleanup',
+    run: async (payload, ctx) => {
+      if (!ctx.user) throw new UndoConflictError('The signed-in user is required to replay this action.')
+      const { replayBulkRemoval } = await import('./productBulkRemoval')
+      const { actorId } = await import('./actorSnapshot')
+      const ids = await replayBulkRemoval(getDb(ctx.env), { id: actorId(ctx.user), name: actorSnapshot(ctx.user) }, ctx.direction, payload)
+      await bumpChange(ctx, ['products'])
+      await announceChange(ctx, 'products', { action: ctx.direction === 'undo' ? 'update' : 'delete', id: ids[0] })
+    },
+  },
+  'product.replace_removal': {
+    permission: 'products', action: 'import_replace_all',
+    run: async (payload, ctx) => {
+      if (!ctx.user) throw new UndoConflictError('The signed-in user is required to replay this action.')
+      const { replayBulkRemoval } = await import('./productBulkRemoval')
+      const { actorId } = await import('./actorSnapshot')
+      const ids = await replayBulkRemoval(getDb(ctx.env), { id: actorId(ctx.user), name: actorSnapshot(ctx.user) }, ctx.direction, payload)
+      await bumpChange(ctx, ['products'])
+      await announceChange(ctx, 'products', { action: ctx.direction === 'undo' ? 'update' : 'delete', id: ids[0] })
+    },
+  },
   'product.fill_details': {
     permission: 'products',
     action: 'manage_lookups',

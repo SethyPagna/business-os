@@ -98,12 +98,14 @@ await runTest('serious product warnings require a visible durable choice and app
   // Cost-edit authority is additive: all three existing fail-closed blockers
   // still apply, and a denied edit grant must block even a fully loaded review.
   // So does a list of products that go to 0 and has no yes yet.
-  const disabledExpression = screen.match(/disabled=\{(!canEditCosts \|\| approving \|\| loadingRows \|\| unresolved > 0 \|\| zeroOpen)\}/)?.[1]
+  const disabledExpression = screen.match(/disabled=\{(!canEditCosts \|\| approving \|\| loadingRows \|\| unresolved > 0 \|\| zeroOpen \|\| \(replaceAll && !replacement\))\}/)?.[1]
   assert.ok(disabledExpression, 'approval retains permission, in-flight, loading, unresolved-row and products-to-0 guards')
-  const disabled = new Function('canEditCosts', 'approving', 'loadingRows', 'unresolved', 'zeroOpen', `return ${disabledExpression}`)
+  const disabled = new Function('canEditCosts', 'approving', 'loadingRows', 'unresolved', 'zeroOpen', 'replaceAll', 'replacement', `return ${disabledExpression}`)
   for (const canEditCosts of [false, true]) for (const approving of [false, true]) {
     for (const loadingRows of [false, true]) for (const unresolved of [0, 1]) for (const zeroOpen of [false, true]) {
-      assert.equal(disabled(canEditCosts, approving, loadingRows, unresolved, zeroOpen), !canEditCosts || approving || loadingRows || unresolved > 0 || zeroOpen)
+      assert.equal(disabled(canEditCosts, approving, loadingRows, unresolved, zeroOpen, false, null), !canEditCosts || approving || loadingRows || unresolved > 0 || zeroOpen)
+      // A replace-all import waits for the count of what it would remove.
+      assert.equal(disabled(canEditCosts, approving, loadingRows, unresolved, zeroOpen, true, null), true)
     }
   }
   assert.match(screen, /const confirm = async[^]*?if \(!canEditCosts\) return/,

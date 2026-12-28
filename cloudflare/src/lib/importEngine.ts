@@ -70,6 +70,7 @@ import { productDiscountChanged } from './productDiscountGate'
 import { DATE_WINDOW_REVERSED_CODE, DATE_WINDOW_REVERSED_MESSAGE, dateWindowReversed } from './productDiscountGate'
 import { getDb, getImportFencedDb, isImportMaintenanceFenceError, isRetryableD1Error, type D1Compat } from './db'
 import { buildAuditStatement, changedFields } from './audit'
+import { REPLACE_REMOVAL_APPLIER, removalHistoryStatement } from './productBulkRemoval'
 import { purgeImportIncomingFiles } from './importIncomingFiles'
 import { freePlanRefusalSuffix, getPlanLimits } from './planTier'
 import { chunkRowsForAttempt, dispatchImportWork } from './queueDispatch'
@@ -7409,6 +7410,19 @@ export async function readNamedProductIds(db: D1Compat, jobId: string): Promise<
   return { named: [...new Set(valid.map((row) => row.id))], updated: [...new Set(valid.filter((row) => row.action === 'update').map((row) => row.id))], skipped: valid.filter((row) => row.action === 'skip').map((row) => row.id) }
 }
 
+/** What "replace all" would remove, from the read of the file: every product on sale that no row matched, and how many of them
+ * hold stock (one of those refuses the whole removal). Null for any other import. */
+export async function previewProductReplacement(db: D1Compat, job: Record<string, unknown>): Promise<{ remove: number; with_stock: number } | null> {
+  if (job.type !== 'products' || getProductImportMode(job.policy_json as string) !== 'replace_all') return null
+  const matched = await db.staging.prepare(`SELECT DISTINCT CAST(json_extract(result_json, '$.existingId') AS INTEGER) AS id FROM import_job_rows
+      WHERE job_id = @id AND phase = 'analyze' AND action IN ('update', 'skip') AND json_extract(result_json, '$.existingId') IS NOT NULL`)
+    .all<{ id: number }>({ id: String(job.id) })
+  const row = await db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(${productHasStockSql()}), 0) AS stocked FROM products p
+      WHERE p.is_active=1 AND p.id NOT IN (SELECT value FROM json_each(@keepIds))`)
+    .get<{ n: number; stocked: number }>({ keepIds: JSON.stringify(matched.map((found) => Number(found.id))) })
+  return { remove: Number(row?.n || 0), with_stock: Number(row?.stocked || 0) }
+}
+
 export async function finalizeProductReplacement(db: D1Compat, cutoff: string,
   context: { jobId?: string; actor?: { id: number | null; name: string | null }; keepProductIds?: number[] } = {},
 ): Promise<number> {
@@ -7426,10 +7440,12 @@ export async function finalizeProductReplacement(db: D1Compat, cutoff: string,
             json_object('source','replace_all','importJobId',@jobId,'cutoff',@cutoff,'productName',p.name,
               'membership','removed','priorMembership','present'), 'product',p.id,NULL
           FROM products p WHERE ${candidates}`, params },
+      removalHistoryStatement(REPLACE_REMOVAL_APPLIER, 'Removed by a replace-all import', { sql: `SELECT p.id FROM products p WHERE ${candidates}`, params: { cutoff, keepIds } },
+        { id: context.actor?.id ?? null, name: context.actor?.name ?? null }),
       { sql: `UPDATE products SET is_active=0,updated_at=CURRENT_TIMESTAMP
           WHERE is_active=1 AND (updated_at IS NULL OR updated_at < @cutoff) AND id NOT IN (SELECT value FROM json_each(@keepIds))`, params: { cutoff, keepIds } },
     ], 'retry')
-    return Number(result[2]?.meta?.changes || 0)
+    return Number(result[3]?.meta?.changes || 0)
   } catch (error) { throw productStockGuardError(error) || error }
 }
 

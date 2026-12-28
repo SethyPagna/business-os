@@ -1,0 +1,83 @@
+'use strict'
+// The clean-up and a replace-all import over products that carry a transfer record: nothing removed while one of them holds
+// stock, a preview that counts, one History record whose Undo brings every one back, and the clean-up's request count.
+const assert = require('node:assert/strict')
+const W = require('./harness/cutover_lr_world.cjs')
+
+const world = W.makeWorld(null)
+const products = world.load('routes/products.ts').default
+const history = world.load('routes/actionHistory.ts').default
+const engine = world.load('lib/importEngine.ts')
+const { getDb } = world.load('lib/db.ts')
+
+const IDS = Array.from({ length: 215 }, (_, i) => 5000 + i)
+function shop() {
+  const db = W.build('after')
+  W.seed(db, () => {
+    db.exec('PRAGMA foreign_keys=OFF')
+    for (const id of IDS) {
+      db.prepare("INSERT INTO products(id,name,is_active,stock_quantity,updated_at) VALUES(?,?,1,0,'2026-01-01 00:00:00')").run([id, `Moved ${id}`])
+      db.prepare("INSERT INTO transfer_operation_members(receipt_id,ordinal,source_product_id,destination_product_id,source_branch_id,destination_branch_id,quantity,untracked_quantity,source_snapshot,destination_snapshot,allocations_json) VALUES(1,?,?,?,1,2,1,1,'{}','{}','[]')").run([id, id, id])
+    }
+    db.exec('PRAGMA foreign_keys=ON')
+  })
+  return db
+}
+const onSale = (db) => db.prepare('SELECT COUNT(*) AS n FROM products WHERE is_active=1').get().n
+const records = (db) => db.prepare("SELECT id,label FROM action_history WHERE undo_label='Bring the removed products back'").all()
+const step = (db, id, direction) => W.call(history, db, 'POST', `/${id}/${direction}`, {})
+
+/** The same binding the routes get, counting the requests a Worker makes to D1: a batch is one. */
+function counted(db) {
+  const seen = { requests: 0 }
+  const real = W.binding(db)
+  const binding = { batch: (list) => { seen.requests += 1; return real.batch(list) },
+    prepare: (text) => { const statement = real.prepare(text); return { ...statement, bind: (...params) => { const bound = statement.bind(...params)
+      return { ...bound, first: () => { seen.requests += 1; return bound.first() }, all: () => { seen.requests += 1; return bound.all() }, run: () => { seen.requests += 1; return bound.run() } } } } } }
+  return { binding, seen }
+}
+
+;(async () => {
+  {
+    const db = shop()
+    const total = onSale(db)
+    const { seen, binding } = counted(db)
+    const swept = await W.callWith(products, binding, 'POST', '/zero-quantity-delete', { ids: IDS })
+    assert.equal(swept.body.deletedCount, 215, JSON.stringify(swept.body).slice(0, 300))
+    console.log(`clean-up of 215: ${seen.requests} D1 requests`)
+    assert.ok(seen.requests > 0 && seen.requests <= 50, `within the free plan: ${seen.requests}`)
+    const [record] = records(db)
+    assert.equal(record.label, 'Removed products with no stock (215)')
+    const back = await step(db, record.id, 'undo')
+    assert.equal(back.status, 200, JSON.stringify(back.body))
+    assert.equal(onSale(db), total, 'every one is back')
+    const again = await step(db, record.id, 'redo')
+    assert.equal(again.status, 200, JSON.stringify(again.body))
+    assert.equal(onSale(db), total - 215)
+    console.log('PASS clean-up: one record, Undo and Redo')
+  }
+  {
+    const db = shop()
+    const total = onSale(db)
+    const d1 = getDb({ DB: W.binding(db) })
+    const keep = db.prepare('SELECT id FROM products WHERE is_active=1 AND id<5000').all().map((row) => row.id)
+    const cutoff = '2026-06-01 00:00:00'
+    db.exec('PRAGMA foreign_keys=OFF')
+    W.seed(db, () => keep.forEach((id, row) => db.prepare("INSERT INTO import_job_rows(job_id,phase,row_number,action,result_json) VALUES('j','analyze',?,'update',?)").run([row + 1, JSON.stringify({ existingId: id })])))
+    const job = { id: 'j', type: 'products', policy_json: JSON.stringify({ import_mode: 'replace_all' }) }
+    assert.deepEqual(await engine.previewProductReplacement(d1, job), { remove: 215, with_stock: 0 })
+    assert.equal(await engine.previewProductReplacement(d1, { ...job, policy_json: '{}' }), null)
+    W.seed(db, () => db.exec('UPDATE products SET stock_quantity=1 WHERE id=5000'))
+    assert.deepEqual(await engine.previewProductReplacement(d1, job), { remove: 215, with_stock: 1 })
+    await assert.rejects(engine.finalizeProductReplacement(d1, cutoff, { keepProductIds: keep }), (error) => error.code === 'product_has_stock')
+    assert.equal(onSale(db), total, 'one with stock: nothing removed')
+    assert.equal(records(db).length, 0)
+    W.seed(db, () => db.exec('UPDATE products SET stock_quantity=0 WHERE id=5000'))
+    assert.equal(await engine.finalizeProductReplacement(d1, cutoff, { keepProductIds: keep, actor: { id: 1, name: 'A' } }), 215)
+    const [record] = records(db)
+    assert.equal(record.label, 'Removed by a replace-all import (215)')
+    assert.equal((await step(db, record.id, 'undo')).status, 200)
+    assert.equal(onSale(db), total, 'Undo brings every one back')
+    console.log('PASS replace all: refused whole, then recorded and undone')
+  }
+})().catch((error) => { console.error(error); process.exit(1) })
