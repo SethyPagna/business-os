@@ -206,6 +206,7 @@ const branchWrites = loadReal('lib/branchWrites.ts', {
 const branchRoleGuards = loadReal('lib/branchRoleGuards.ts', { './branchRoles': branchRoles })
 const schemaProbeReal = loadReal('lib/schemaProbe.ts')
 const productWrites = loadReal('lib/productWrites.ts', { './schemaProbe': schemaProbeReal,
+  './conflictControl': loadReal('lib/conflictControl.ts'),
   './stockMutationReceipt': loadReal('lib/stockMutationReceipt.ts', { './schemaObjectProbe': require('./harness/schema_object_probe.cjs') }),
   './receivingBranch': loadReal('lib/receivingBranch.ts'),
   './branchRedirectWrite': require('./harness/branch_redirect_write.cjs'), // CUTOVER-LR

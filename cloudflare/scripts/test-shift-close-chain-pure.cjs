@@ -103,9 +103,9 @@ CREATE TABLE sale_payment_events(id INTEGER PRIMARY KEY AUTOINCREMENT, sale_id I
 CREATE TABLE sale_write_revisions(sale_id INTEGER PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE fees(id INTEGER PRIMARY KEY, created_at TEXT, branch_id INTEGER, sale_id INTEGER, fee_type TEXT,
   label TEXT, amount_usd REAL DEFAULT 0, amount_khr REAL DEFAULT 0, created_by INTEGER);
-CREATE TABLE returns(id INTEGER PRIMARY KEY, created_at TEXT, branch_id INTEGER, cashier_id INTEGER,
+CREATE TABLE returns(id INTEGER PRIMARY KEY, created_at TEXT, branch_id INTEGER, cashier_id INTEGER, sale_id INTEGER,
   status TEXT DEFAULT 'completed', return_scope TEXT DEFAULT 'customer',
-  total_refund_usd REAL DEFAULT 0, total_refund_khr REAL DEFAULT 0, owed_reduction_usd REAL NOT NULL DEFAULT 0, refund_currency TEXT)`)
+  total_refund_usd REAL DEFAULT 0, total_refund_khr REAL DEFAULT 0, owed_reduction_usd REAL NOT NULL DEFAULT 0, refund_currency TEXT, refund_payments TEXT, refund_rate REAL, refund_cash_usd REAL, refund_cash_khr REAL)`)
 sqlite.prepare('INSERT INTO branches(id,name,is_active) VALUES (1,?,1)').run('Canonical Shop')
 sqlite.prepare("INSERT INTO settings(key,value) VALUES ('pos_payment_methods',?)").run('["Cash USD","ABA"]')
 
@@ -126,7 +126,7 @@ const financialPrecision = loadReal('lib/financialPrecision.ts')
 const nativeSaleChange = loadReal('lib/nativeSaleChange.ts', { './financialPrecision': financialPrecision, './saleTotals': saleTotals })
 const schemaProbeReal = loadReal('lib/schemaProbe.ts')
 const salesAnalytics = loadReal('lib/salesAnalytics.ts', { './saleStatusResolution': require('./harness/sale_status_resolution.cjs'), './schemaProbe': schemaProbeReal, './db': { getDb: () => db }, './removalLosses': loadReal('lib/removalLosses.ts'), './businessDateWindow': businessDateWindow, ...analyticsPrecision })
-const reconciliation = loadReal('lib/shiftReconciliation.ts', {
+const reconciliation = loadReal('lib/shiftReconciliation.ts', { './saleStatusResolution': require('./harness/sale_status_resolution.cjs'),
   './db': { getDb: () => db },
   './nativeSaleChange': nativeSaleChange,
   './salesAnalytics': salesAnalytics,

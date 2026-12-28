@@ -140,7 +140,7 @@ function ProductImportConflictsBody({ jobId, t, notify, onClose, onAllResolved }
           <div className="flex items-start gap-2"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /><p>
             {tr('products_import_conflicts_intro', 'Choose what happens for every barcode, SKU, or negative-stock warning.')}{' '}
             <strong>{applyLabel}</strong>{' '}
-            {tr('products_import_conflicts_intro_apply', 'keeps the server preview (a colliding identifier stays a separate product; negative stock becomes 0).')}{' '}
+            {tr('products_import_conflicts_intro_apply', 'keeps the server preview (a colliding identifier stays a separate product).')}{' '}
             <strong>{skipLabel}</strong>{' '}
             {tr('products_import_conflicts_intro_skip', 'makes no change for that row.')}
           </p></div>
@@ -175,7 +175,6 @@ function ProductImportConflictsBody({ jobId, t, notify, onClose, onAllResolved }
           }) : <p className="p-8 text-center text-sm text-slate-500">{tr('products_import_conflicts_no_matches', 'No matching unresolved or reviewed product conflicts.')}</p>}
         </div>
         <div className="flex justify-center">{pager}</div>
-        <div className="flex justify-end border-t border-slate-100 pt-3 dark:border-slate-800"><button type="button" className="btn-secondary" onClick={onClose}>{tr('products_import_conflicts_done', 'Done reviewing')}</button></div>
       </div>
     </Modal>
   )

@@ -141,6 +141,14 @@ await check('putting it back never loses or doubles it, and waits for a locked s
   const signedInAgain = () => { signIn(A); assert.equal(actor.completeActorSessionReconciliation(actor.actorSessionReconciliationMarker()), true) }
   const signedOutWithSentOrder = async () => { local.clear(); session.clear(); signIn(A); seedTill(); await resets.signOut(); signedInAgain() }
 
+  // The till can open before the first server answer: the sign-in answer spells the organisation organizationId.
+  await signedOutWithSentOrder()
+  local.setItem('businessos_user', JSON.stringify({ id: 7, organizationId: 3 }))
+  restoreUnresolvedPosCheckouts({ id: 7, organizationId: 4 }, '7')
+  assert.equal(local.getItem('businessos_pos_orders_7'), null, 'another organisation in that spelling restores nothing')
+  restoreUnresolvedPosCheckouts({ id: 7, organizationId: 3 }, '7')
+  assert.deepEqual(pending(tillOf(local)).map((order) => order.id), ['ord-sent'], 'a sale waiting for its answer is back right after signing in')
+
   await signedOutWithSentOrder()
   restoreUnresolvedPosCheckouts(otherOrgA, '7')
   assert.equal(local.getItem('businessos_pos_orders_7'), null, 'a till open for another organization than the stored account restores nothing')

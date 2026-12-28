@@ -108,7 +108,7 @@ await runTest('destinations retain section permission gates and never expose uns
   // action; a caller that cannot answer for actions is not offered it (asserted with real actions below).
   assert.deepEqual(ids('promotions', { products: 'review' }), [])
   assert.deepEqual(ids('inventory', { inventory: 'full' }), [], 'Inventory Full no longer opens the count pages')
-  assert.deepEqual(ids('inventory', { inventory_checks: 'full' }), ['products', 'sessions', 'tasks'], 'Tasks follows the right to view the page (owner, 4 Dec 2026), not an action')
+  assert.deepEqual(ids('inventory', { inventory_checks: 'full' }), ['products', 'tasks'], 'Tasks follows the right to view the page (owner, 4 Dec 2026), not an action')
 
   // Products' four sections are the compact navigation's only route into
   // them (N7). Three are gated on a per-ACTION grant inside the page (Stock
@@ -134,10 +134,10 @@ await runTest('destinations retain section permission gates and never expose uns
   assert.deepEqual(actionIds({ products: 'full' }, ['products:history', 'products:merge_duplicates']), ['products', 'stock_changes', 'duplicates'])
   // Inventory's Tasks: picking up and counting (the Tasks action with the count grant) or issuing (the Issue extra with the count grant).
   const inventoryIds = (actions: string[], grants: string[] = []) => getHubDestinations('inventory', { ...withActions({ inventory_checks: 'full' }, actions), hasPermission: (key: string) => grants.includes(key) }).map((item) => item.id)
-  assert.deepEqual(inventoryIds(['inventory_checks:check', 'inventory_checks:tasks']), ['products', 'sessions', 'tasks'])
-  assert.deepEqual(inventoryIds(['inventory_checks:check']), ['products', 'sessions', 'tasks'], 'counting without the Tasks action and without the Issue extra still sees the board (owner, 4 Dec 2026)')
-  assert.deepEqual(inventoryIds(['inventory_checks:check'], ['inventory_check_issue']), ['products', 'sessions', 'tasks'], 'an issuer without the Tasks action still sees the board')
-  assert.deepEqual(inventoryIds(['inventory_checks:tasks'], ['inventory_check_issue']), ['products', 'sessions', 'tasks'], 'the Tasks tab follows the right to view the page, not the action buttons')
+  assert.deepEqual(inventoryIds(['inventory_checks:check', 'inventory_checks:tasks']), ['products', 'tasks'])
+  assert.deepEqual(inventoryIds(['inventory_checks:check']), ['products', 'tasks'], 'counting without the Tasks action and without the Issue extra still sees the board (owner, 4 Dec 2026)')
+  assert.deepEqual(inventoryIds(['inventory_checks:check'], ['inventory_check_issue']), ['products', 'tasks'], 'an issuer without the Tasks action still sees the board')
+  assert.deepEqual(inventoryIds(['inventory_checks:tasks'], ['inventory_check_issue']), ['products', 'tasks'], 'the Tasks tab follows the right to view the page, not the action buttons')
   assert.deepEqual(actionIds({ products: 'full', inventory: 'full' }, ['inventory:adjust']), ['products'], 'without products:history neither ledger section is offered')
   assert.deepEqual(actionIds({ inventory: 'full' }, ['inventory:adjust']), [])
   assert.deepEqual(actionIds({}, []), [])

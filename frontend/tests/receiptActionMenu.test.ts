@@ -163,6 +163,6 @@ test('a control is in the row or in the list, never both, and every action stays
 test('the settings preview header keeps the language behind More', () => {
   const settings = read('../src/components/receipt-settings/ReceiptSettings.tsx')
   const sheet = settings.slice(settings.indexOf('{previewOpen && ('), settings.indexOf('<ReceiptPreview', settings.indexOf('{previewOpen && (')))
-  assert.match(sheet, /<ActionListMenu\b[\s\S]*setT\('receipt_language', option\.value\)/)
-  assert.doesNotMatch(sheet, /<button[^>]*setT\('receipt_language'/)
+  assert.match(sheet, /<ActionListMenu\b[\s\S]*setPreviewLanguage\(option\.value\)/)
+  assert.doesNotMatch(sheet, /<button[^>]*setPreviewLanguage/)
 })

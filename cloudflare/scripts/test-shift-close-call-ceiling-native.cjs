@@ -380,6 +380,13 @@ const figuresWithoutLateFacts = (json) => {
   if (figures && figures.window) delete figures.window.closed_at
   return JSON.stringify(figures, (key, val) => key === 'needs_review' ? undefined : key === 'review_codes' && Array.isArray(val) ? val.filter((code) => code !== LATE_REVIEW_CODE) : val)
 }
+// 6.0.4040: the stored figures carry formula 3 (a cancelled sale keeps the cash its refunds had paid back); the base wrote 2. No scenario here refunds a sale it cancels,
+// so only that number differs: it is mapped on the BASE side alone, every other character still has to match.
+const baseFormulaNumber = (json) => {
+  if (!json) return json
+  assert.ok(json.startsWith('{"v":1,"formula":2,'), 'the base stores formula 2')
+  return json.replace('"formula":2,', '"formula":3,')
+}
 // 6.0.2993 (owner A70) renamed the cash-used row's label, words only. The base commit still prints the old pair, so the BASE side's text maps exactly that
 // one en/km pair to the new one before it is compared; the lane's own text is never mapped (it is pinned to the new pair by its own check below).
 const OLD_CASH_USED_LABEL = 'Additional change used/ប្រាក់អាប់បន្ថែមដែលបានប្រើ'
@@ -411,6 +418,7 @@ async function main() {
     const requestId = 'req-close-0000000001'
     const oldRun = await runClose(base, { ...options, requestId })
     oldRun.telegram = oldRun.telegram.map(baseLabelRenamed).map(baseMoneyRielFirst)
+    oldRun.figures = baseFormulaNumber(oldRun.figures)
     const newRun = await runClose(head, { ...options, requestId, refuse: 50 })
     runs.push({ scenario, oldRun, newRun })
   }

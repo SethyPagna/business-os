@@ -5,7 +5,7 @@ import './returnMoneyV1Transport.test.ts'
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 import {
-  STOCK_ACTION_OPTIONS, normalizeStockAction, stockActionOption,
+  STOCK_ACTION_OPTIONS, normalizeStockAction, stockActionOption, stockActionOptions, wentBackToDamagedStock,
   returnLineNeedsLotPick, formatBatchDate, describeBatchOption,
 } from '../src/components/returns/helpers/returnOptions.ts'
 import {
@@ -14,6 +14,10 @@ import {
   resolveReturnReasonPresets,
   type ReturnReasonPresets,
 } from '../src/components/returns/helpers/returnReasonPresets.ts'
+
+// The Worker's own rule, compiled from its source: the page must read a recorded line the way the Worker reverses it.
+const workerRule = /export function wentBackToDamagedStock[\s\S]*?\n\}/.exec(readFileSync(new URL('../../cloudflare/src/lib/returnsStock.ts', import.meta.url), 'utf8'))?.[0] ?? ''
+const workerWentBackToDamagedStock = new Function(`${ts.transpileModule(workerRule.replace('export ', ''), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText}; return wentBackToDamagedStock`)() as (row: unknown) => boolean
 
 let failed = 0
 
@@ -44,6 +48,28 @@ runTest('K2: the chooser offers exactly the three stock actions', () => {
   assert.equal(stockActionOption('damaged').value, 'damaged')
   // unknown input falls back to the no-stock-change option, never a crash
   assert.equal(stockActionOption('mystery' as never).value, 'none')
+})
+
+runTest('a line sold from damaged stock says where Restock puts it, on every return window', () => {
+  assert.deepEqual(stockActionOptions(true).map((option) => [option.value, option.labelKey]),
+    [['restock', 'stock_action_back_to_damaged'], ['damaged', 'stock_action_damaged'], ['none', 'stock_action_none']])
+  assert.deepEqual(stockActionOptions(false), STOCK_ACTION_OPTIONS)
+  assert.equal(stockActionOption('restock', true).labelEn, 'Back to damaged stock')
+  assert.equal(stockActionOption('damaged', true).labelKey, 'stock_action_damaged')
+  // A recorded line: the page reads the same mark the Worker writes and reverses by.
+  for (const row of [{ stock_action: 'restock', return_to_stock: 0 }, { stock_action: 'Restock', return_to_stock: false }, { stock_action: 'restock', return_to_stock: 1 }, { stock_action: 'restock' },
+    { stock_action: 'restock', return_to_stock: null }, { stock_action: 'none', return_to_stock: 0 }, { stock_action: 'damaged', return_to_stock: 0 }, {}]) {
+    assert.equal(wentBackToDamagedStock(row), workerWentBackToDamagedStock(row), JSON.stringify(row))
+  }
+  assert.equal(wentBackToDamagedStock({ stock_action: 'restock', return_to_stock: 0 }), true)
+  assert.equal(wentBackToDamagedStock({ stock_action: 'restock', return_to_stock: 1 }), false)
+  const source = (name: string) => readFileSync(new URL(`../src/components/returns/${name}`, import.meta.url), 'utf8')
+  const create = source('NewReturnModal.tsx')
+  // It asks for no received date, and shows none, on such a line.
+  assert.match(create, /const lotKnown = [^\n]*\|\| soldFromDamaged\(item\)/)
+  assert.match(create, /item\.stock_action === 'restock' && !soldFromDamaged\(item\) && \(/)
+  assert.match(source('ReturnDetailModal.tsx'), /stockActionOption\([^\n]*wentBackToDamagedStock\(item\)\)/)
+  assert.match(source('EditReturnModal.tsx'), /stockActionOptions\(wentBackToDamagedStock\(existingItems\[idx\]/)
 })
 
 runTest('a returned line needs a lot pick exactly when nothing else can name one', () => {
@@ -234,10 +260,6 @@ runTest('the refund is the ORIGINAL sale line price, resolved on the server', ()
   const v1 = pricing.post({ v1QuoteBySaleItem: new Map([[1, { applied_price_usd: 9.5, applied_price_khr: 38000 }]]),
     saleMeta: { id: 1 }, saleItemBatchInfo, soldLines })
   assert.deepEqual(price(v1({ sale_item_id: 1, product_id: 1, ...posted })), [9.5, 38000], 'the v1 quote line prices a v1 return')
-  // A return with no sale: a named sale line's price, else the posted price.
-  const unlinked = pricing.post({ v1QuoteBySaleItem: new Map(), saleMeta: null, saleItemBatchInfo, soldLines: [] })
-  assert.deepEqual(price(unlinked({ sale_item_id: 1, product_id: 1, ...posted })), [10.01, 40040])
-  assert.deepEqual(price(unlinked({ product_id: 9, applied_price_usd: 7, applied_price_khr: 28000 })), [7, 28000])
 
   // PATCH /api/returns/:id re-prices the edited lines by the same rule.
   const edit = pricing.patch({ existing: { sale_id: 1 }, body: { items: [] }, saleItemBatchInfoForEdit: saleItemBatchInfo, editSalePriceLines: soldLines })
@@ -247,8 +269,10 @@ runTest('the refund is the ORIGINAL sale line price, resolved on the server', ()
   refused(() => edit({ product_id: 2, ...posted }), 'return_refund_price_ambiguous')
   refused(() => edit({ ...posted }), 'return_refund_sale_line_required')
   const editUnlinked = pricing.patch({ existing: { sale_id: null }, body: { items: [] }, saleItemBatchInfoForEdit: saleItemBatchInfo, editSalePriceLines: [] })
-  assert.deepEqual(price(editUnlinked({ sale_item_id: 1, ...posted })), [10.01, 40040])
   assert.deepEqual(price(editUnlinked({ applied_price_usd: 7, applied_price_khr: 28000 })), [7, 28000])
+  // Without a sale there is no recorded sale price: a higher price than the return itself recorded is refused before any line is priced.
+  assert.match(readFileSync(new URL('../../cloudflare/src/routes/returns.ts', import.meta.url), 'utf8'),
+    /if \(!existing\.sale_id && raisesReturnWithoutSale\(existingItems, newItems\)\) return c\.json\(RETURN_WITHOUT_SALE_LOWER_ONLY, 400\)\s*let editRefundPrices/)
 
   const routeSource = readFileSync(new URL('../../cloudflare/src/routes/returns.ts', import.meta.url), 'utf8')
   assert.match(routeSource, /const totalRefundUsd = customerReturnV1Plan\?\.quote\.total_refund_usd\s*\?\?/, 'v1 refunds use the authoritative net entitlement, not a rounded unit projection')
@@ -281,7 +305,7 @@ runTest('a replacement is recorded as an ordinary sale, not a settlement', () =>
 
 runTest('K2: NewReturnModal wires the chooser and Replace', () => {
   // the ONE chooser renders per item and writes stock_action (boolean kept in step)
-  assert.match(newReturnSource, /STOCK_ACTION_OPTIONS\.map\(\(option\)/)
+  assert.match(newReturnSource, /stockActionOptions\(soldFromDamaged\(item\)\)\.map\(\(option\)/)
   assert.match(newReturnSource, /const updateItemAction = \(idx: number, action: ReturnStockAction\)/)
   assert.match(newReturnSource, /stock_action: action, return_to_stock: action === 'restock'/)
   // Replace: full catalog name/SKU/barcode search, NEVER a scan auto-pick,
@@ -301,7 +325,7 @@ runTest('K2: NewReturnModal wires the chooser and Replace', () => {
 
 runTest('K2: EditReturnModal edits with the same chooser and sends stock_action', () => {
   assert.match(editReturnSource, /normalizeStockAction\(item as/)
-  assert.match(editReturnSource, /STOCK_ACTION_OPTIONS\.map\(\(option\)/)
+  assert.match(editReturnSource, /stockActionOptions\(wentBackToDamagedStock\(existingItems\[idx\] \?\? \{\}\)\)\.map\(\(option\)/)
   assert.match(editReturnSource, /stock_action:\s+it\.stock_action \|\| 'restock'/)
 })
 

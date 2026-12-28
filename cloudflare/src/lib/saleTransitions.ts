@@ -79,6 +79,61 @@ export type SaleItemAllocation = {
   batch_id: number
   quantity: number
   released_quantity: number
+  /** Units standing returns brought back to this date (returnedToDateSql). */
+  returned_quantity?: number
+}
+
+/** Units standing returns brought back to the received date of sale_item_batch_allocations `alias`. A return from before dates were recorded per unit names its one date on the line. */
+export function returnedToDateSql(alias: string, except = ''): string {
+  return `COALESCE((SELECT SUM(COALESCE(rd.quantity,ri.quantity)) FROM return_items ri JOIN returns r ON r.id=ri.return_id AND COALESCE(r.status,'completed')<>'cancelled'
+      LEFT JOIN return_item_batch_allocations rd ON rd.return_item_id=ri.id
+      WHERE ri.sale_item_id=${alias}.sale_item_id AND COALESCE(rd.batch_id,ri.batch_id)=${alias}.batch_id${except}),0)`
+}
+
+/**
+ * What each received date of one sold line still has out, in the order drawn. Every reader that puts units back asks this, so
+ * the dates get back what they gave whatever the number of returns. Units that came back without a date (not restocked, or
+ * returned before dates were recorded) come off the last-drawn dates: together the dates never have more out than `unitsOut`.
+ */
+export function stillOutPerDate(dates: ReadonlyArray<Pick<SaleItemAllocation, 'batch_id' | 'quantity' | 'released_quantity' | 'returned_quantity'>>, unitsOut: number): number[] {
+  const round = (value: number) => Math.round(value * 1e9) / 1e9
+  const out = dates.map((date) => Math.max(0, round((Number(date.quantity) || 0) - (Number(date.released_quantity) || 0))))
+  const takeOff = (units: number, batchId?: number): void => {
+    for (let index = dates.length - 1; index >= 0 && units > 0; index -= 1) {
+      if (batchId !== undefined && Number(dates[index].batch_id) !== batchId) continue
+      const taken = Math.min(out[index], units)
+      out[index] = round(out[index] - taken)
+      units = round(units - taken)
+    }
+  }
+  const returned = new Map(dates.map((date) => [Number(date.batch_id), Number(date.returned_quantity) || 0]))
+  for (const [batchId, units] of returned) takeOff(units, batchId)
+  takeOff(round(out.reduce((sum, units) => sum + units, 0) - Math.max(0, Number(unitsOut) || 0)))
+  return out
+}
+
+/** One received date of a sold line as a return reads it (soldDateColumnsSql). */
+export type SoldDateRow = { sale_item_id: number; batch_id: number; quantity: number; released_quantity: number; returned_quantity: number; units_out: number }
+
+/** The columns of a SoldDateRow over sale_item_batch_allocations `alias`. `except` leaves returns out, over return_items `ri`. */
+export function soldDateColumnsSql(alias: string, except = ''): string {
+  return `${alias}.sale_item_id,${alias}.batch_id,${alias}.quantity,${alias}.released_quantity,${returnedToDateSql(alias, except)} AS returned_quantity,
+    COALESCE((SELECT si.quantity-${importedReturnedQuantitySql('si')} FROM sale_items si WHERE si.id=${alias}.sale_item_id),0)
+      -COALESCE((SELECT SUM(ri.quantity) FROM return_items ri JOIN returns r ON r.id=ri.return_id AND COALESCE(r.status,'completed')<>'cancelled'
+        WHERE ri.sale_item_id=${alias}.sale_item_id${except}),0) AS units_out`
+}
+
+/** Per sale line, in the order drawn, what each date still has out. A date a cancel already emptied is left out. */
+export function datesStillOut(rows: readonly SoldDateRow[]): Map<number, Array<{ batch_id: number; outstanding: number }>> {
+  const lines = new Map<number, SoldDateRow[]>()
+  for (const row of rows) {
+    if (!((Number(row.quantity) || 0) - (Number(row.released_quantity) || 0) > 0)) continue
+    lines.set(Number(row.sale_item_id), [...(lines.get(Number(row.sale_item_id)) ?? []), row])
+  }
+  return new Map([...lines].map(([lineId, dates]) => {
+    const out = stillOutPerDate(dates, dates[0].units_out)
+    return [lineId, dates.map((date, index) => ({ batch_id: Number(date.batch_id), outstanding: out[index] }))]
+  }))
 }
 
 export type TransitionItem = {
@@ -246,6 +301,109 @@ export type SaleStockTransitionPlan = {
   skippedUnits: number
 }
 
+// The sale's own note while its status changes. Only words a person typed may replace it: an empty box is not an
+// instruction, and the page's Undo and Redo send a fixed text that was never a note.
+const STATUS_UNDO_TEXT = 'Undo sale status update'
+const STATUS_REDO_TEXT = 'Redo sale status update'
+export const STATUS_NOTE_BYTES = 8000
+
+export function typedStatusNote(notes: unknown): string | undefined {
+  const text = String(notes ?? '')
+  return !text.trim() || text === STATUS_UNDO_TEXT || text === STATUS_REDO_TEXT ? undefined : text
+}
+
+export function isStatusUndo(notes: unknown): boolean {
+  return notes === STATUS_UNDO_TEXT
+}
+
+type NoteState = { state: 'known_none' } | { state: 'known_value'; value: string } | { state: 'unknown' }
+
+/** The note as the sale's history keeps it. One too long to keep is said to be unknown, never cut short. */
+export function statusNoteState(note: unknown, limit = STATUS_NOTE_BYTES): NoteState {
+  const text = String(note ?? '')
+  if (!text.trim()) return { state: 'known_none' }
+  return new TextEncoder().encode(text).byteLength > limit ? { state: 'unknown' } : { state: 'known_value', value: text }
+}
+
+/** What an Undo puts back: the note the last status change replaced, while the note is still the one it wrote. undefined: leave the note alone. */
+export function noteReplacedByLastStatusChange(changesJson: string | null | undefined, currentNote: unknown): string | null | undefined {
+  const fields = JSON.parse(changesJson || '[]') as Array<{ field: string; before: NoteState; after: NoteState }>
+  const note = fields.find((entry) => entry.field === 'notes')
+  if (!note || note.before.state === 'unknown' || JSON.stringify(note.after) !== JSON.stringify(statusNoteState(currentNote))) return undefined
+  return note.before.state === 'known_value' ? note.before.value : null
+}
+
+// A line sold from damaged stock (sale_items.damaged_lot_id) took its units from that held lot, never from the
+// shelf, so whatever gives them back or takes more -- a status change, an edit, a return -- moves the SAME lot and
+// leaves branch stock and received dates alone. Every such writer uses these statements.
+export type SoldDamagedLotMove = {
+  lotId: number
+  productId: number
+  productName: string | null
+  branchId: number | null
+  /** Above zero: back into the lot. Below zero: out of it. */
+  quantity: number
+  reason: string
+  /** The sale's id, or the SQL that finds the return this batch is writing (its parameters in `referenceParams`). */
+  reference: number | string | { sql: string; params: Record<string, unknown> }
+  userId: number | string | null
+  userName: string | null
+  /** Out of the lot because a return is taken back, not because units were sold. */
+  reversesReturn?: boolean
+  effect?: { branchName: string | null; addressedName: string | null }
+}
+
+export const DAMAGED_STOCK_SHORT = { error: 'Not enough units are left in this damaged stock. Nothing was changed.', code: 'damaged_stock_short' } as const
+export const DAMAGED_STOCK_NO_ROOM = { error: 'These units can no longer go back into their damaged stock. Record a return and choose Damaged.', code: 'damaged_stock_no_room' } as const
+
+/** Refuses the whole batch when the lot cannot give, or can no longer take, the units. */
+export function soldDamagedLotGuard(move: Pick<SoldDamagedLotMove, 'lotId' | 'productId' | 'branchId' | 'quantity'>): StockStatement {
+  const refusal = move.quantity < 0 ? DAMAGED_STOCK_SHORT : DAMAGED_STOCK_NO_ROOM
+  return {
+    sql: `SELECT CASE WHEN EXISTS(SELECT 1 FROM damaged_stock_lots WHERE id=@lot AND product_id=@product AND branch_id IS @branch
+      AND quantity_remaining+@q BETWEEN 0 AND quantity) THEN 1 ELSE json_extract('[]','$[${refusal.code}]') END`,
+    params: { lot: move.lotId, product: move.productId, branch: move.branchId, q: move.quantity },
+  }
+}
+
+export function soldDamagedLotRefusal(error: unknown): typeof DAMAGED_STOCK_SHORT | typeof DAMAGED_STOCK_NO_ROOM | null {
+  const message = error instanceof Error ? `${error.message} ${error.cause instanceof Error ? error.cause.message : ''}` : String(error)
+  return [DAMAGED_STOCK_SHORT, DAMAGED_STOCK_NO_ROOM].find((refusal) => message.includes(refusal.code)) ?? null
+}
+
+export function soldDamagedLotStatements(move: SoldDamagedLotMove): StockStatement[] {
+  const back = move.quantity > 0
+  const reference = typeof move.reference === 'object' ? move.reference : { sql: '@reference_id', params: { reference_id: move.reference } }
+  return [
+    ...(back ? [productStockGuardStatement([Number(move.productId)], 'active')] : []),
+    soldDamagedLotGuard(move),
+    {
+      sql: `UPDATE damaged_stock_lots SET quantity_remaining=quantity_remaining+@q, updated_at=datetime('now') WHERE id=@lot`,
+      params: { lot: move.lotId, q: move.quantity },
+    },
+    {
+      // The units move at the held lot's own cost (NULL = unknown); a literal 0 would record "free".
+      sql: `INSERT INTO inventory_movements (product_id, product_name, branch_id${move.effect ? ', branch_name, addressed_branch_name' : ''}, movement_type, quantity, unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, reference_id, user_id, user_name)
+            VALUES (@product_id, @product_name, @branch_id${move.effect ? ', @branch_name, @addressed_branch_name' : ''}, '${back ? 'damage_in' : move.reversesReturn ? 'damage_reversal' : 'damage_out'}', @quantity,
+              (SELECT unit_cost_usd FROM damaged_stock_lots WHERE id = @lot), NULL,
+              (SELECT ROUND(unit_cost_usd * ABS(@quantity), 4) FROM damaged_stock_lots WHERE id = @lot), NULL,
+              @reason, ${reference.sql}, @user_id, @user_name)`,
+      params: {
+        ...reference.params,
+        product_id: move.productId,
+        product_name: move.productName,
+        branch_id: move.branchId,
+        ...(move.effect ? { branch_name: move.effect.branchName, addressed_branch_name: move.effect.addressedName } : {}),
+        quantity: move.quantity,
+        lot: move.lotId,
+        reason: move.reason,
+        user_id: move.userId,
+        user_name: move.userName,
+      },
+    },
+  ]
+}
+
 // The mark sales.stock_skipped: this sale's units were never taken by the app
 // (sales from the old system, whose stock was already counted). A marked sale
 // must never move stock in either direction.
@@ -409,14 +567,14 @@ export function planSaleStockTransition(input: {
       const restoreAllocations = item.allocations || []
       if (restoreAllocations.length) {
         // Z0: put the units back into the SAME lots the sale drew from --
-        // reverse order (last-drawn units return first), each capped at the
-        // allocation's outstanding (quantity - released_quantity), so units
-        // a recorded return already restocked are never re-added.
+        // reverse order (last-drawn units return first), each capped at what
+        // that date still has out, so units a recorded return already
+        // brought back are never re-added.
+        const stillOut = stillOutPerDate(restoreAllocations, restore)
         let remaining = restore
         for (let index = restoreAllocations.length - 1; index >= 0 && remaining > 0; index -= 1) {
           const alloc = restoreAllocations[index]
-          const outstanding = Math.max(0, (Number(alloc.quantity) || 0) - (Number(alloc.released_quantity) || 0))
-          const give = Math.min(outstanding, remaining)
+          const give = Math.min(stillOut[index], remaining)
           if (give <= 0) continue
           statements.push(...restoreBatchStockStatements(alloc.batch_id, item.branch_id, give))
           restoredLots.push({ batchId: alloc.batch_id, quantity: give })

@@ -162,7 +162,8 @@ async function seededDay(shifts, { shopWide = false } = {}) {
   await Promise.all(f.background); f.background.length = 0; openTelegram.restore()
   assert.equal(opened.status, 201, JSON.stringify(opened.body))
   const id = opened.body.shift.id
-  f.sql.prepare("UPDATE shift_sessions SET opened_at = ?, business_date = '2026-10-20' WHERE id=?").run(OPENED.toISOString(), id)
+  // The code carries the minute of the real clock, and the reports of two such days are compared.
+  f.sql.prepare("UPDATE shift_sessions SET shift_code = 'S-20261020-0900-cashier', opened_at = ?, business_date = '2026-10-20' WHERE id=?").run(OPENED.toISOString(), id)
   const sale = f.sql.prepare(`INSERT INTO sales(id,receipt_number,sale_status,branch_id,branch_name,cashier_id,cashier_name,payment_method,payment_details,
       payment_currency,exchange_rate,amount_paid_usd,amount_paid_khr,change_usd,change_khr,total_usd,total_khr,delivery_actual_cost_usd,created_at,updated_at,payments_version)
     VALUES (?,?,'completed',1,'Shop',?,?,?,?,?,4100,?,?,0,0,?,?,?,?,'v1',?)`)

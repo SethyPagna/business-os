@@ -43,7 +43,10 @@ function differing(a, b) {
 // whichever request lands after the window opens, so a measure without it is taken: the drain cannot fire again for 20 s.
 const DRAIN = 'telegram_scheduled_sends'
 const hasDrain = (m) => (m.fingerprints || []).some((f) => String(f.head).includes(DRAIN))
-const withoutDrain = (m) => ({ ...m, fingerprints: (m.fingerprints || []).filter((f) => !String(f.head).includes(DRAIN)) })
+// lib/removedStock.ts: which removed products still hold stock is looked up once an hour and kept in KV. The first bell of a new world pays it, the recorded one does not.
+const HOURLY = "SELECT p.id FROM products p WHERE (p.is_active <"
+const hasHourly = (m) => (m.fingerprints || []).some((f) => String(f.head).startsWith(HOURLY))
+const withoutDrain = (m) => ({ ...m, fingerprints: (m.fingerprints || []).filter((f) => !String(f.head).includes(DRAIN) && !String(f.head).startsWith(HOURLY)) })
 // 6.0.1048: the flags read (switches + data epoch, memoised 15 s per isolate) is a refresh, not part of a shape: a request that lands just after the
 // window closes pays it. The measure the comparison keeps is one taken inside a window, so a refresh in it is measured again.
 const FLAGS_REFRESH = 'FROM system_flags WHERE key IN (?1, ?2)'
@@ -51,11 +54,13 @@ const hasRefresh = (m) => (m.fingerprints || []).some((f) => String(f.head).incl
 
 async function measure(world, shape, url) {
   const probe = { method: 'GET', url, anon: shape.anon }
-  const first = withoutDrain(await runShape(world, probe, { cold: false, cacheMiss: true, fingerprints: true }))
+  const whole = await runShape(world, probe, { cold: false, cacheMiss: true, fingerprints: true })
+  const first = withoutDrain(whole)
   let second = await runShape(world, probe, { cold: false, cacheMiss: true, fingerprints: true })
   for (let attempt = 0; (hasDrain(second) || hasRefresh(second)) && attempt < 3; attempt += 1) second = await runShape(world, probe, { cold: false, cacheMiss: true, fingerprints: true })
   if (hasDrain(second)) throw new Error(`${shape.id}: the drain was in four measures in a row`)
-  return { first, second }
+  if (hasHourly(second)) throw new Error(`${shape.id}: the hourly look for removed products with stock was not kept`)
+  return { first, second, hourly: hasHourly(whole) }
 }
 
 async function main() {
@@ -77,6 +82,8 @@ async function main() {
 
     const off = new Map()
     for (const shape of shapes) off.set(shape.id, await measure(world, shape, urls.get(shape.id)))
+    const payers = [...off].filter(([, m]) => m.hourly).map(([id]) => id)
+    if (JSON.stringify(payers) !== '["notifications-summary-bell"]') reds.push(`the hourly look for removed products with stock is paid once, by the bell; here by: ${payers.join(', ') || 'nobody'}`)
 
     await world.db.prepare('INSERT INTO system_flags (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)')
       .bind('read_switches', JSON.stringify({ epoch: 1, set_at: '2026-11-02T00:00:00.000Z', set_by: 1, switches: { probe: 'on' } })).run()

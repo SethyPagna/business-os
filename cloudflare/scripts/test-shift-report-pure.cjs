@@ -135,7 +135,7 @@ const lowStockStub = { ...lowStockRule, loadLowStockConfig: async () => lowStock
 // the message's numbers are the same numbers, so a stub would test the stub.
 // scripts/test-shift-reconciliation-pure.cjs drives it against SQLite.
 const paymentMethodRegistry = loadReal('lib/paymentMethodRegistry.ts')
-const reconciliationFor = (getDb, salesAnalytics) => loadReal('lib/shiftReconciliation.ts', {
+const reconciliationFor = (getDb, salesAnalytics) => loadReal('lib/shiftReconciliation.ts', { './saleStatusResolution': require('./harness/sale_status_resolution.cjs'),
   './db': { getDb },
   './nativeSaleChange': nativeSaleChange,
   './salesAnalytics': salesAnalytics,

@@ -65,7 +65,7 @@ import type { ExportSource } from '../shared/ExportStepsDialog.tsx'
 import type { ExportRequest } from '../../utils/exportSteps.ts'
 import SectionExportAction from '../shared/SectionExportAction.tsx'
 import { makeReportMoneyFormatter } from '../../utils/reportMoney.ts'
-import { todayDateTimeRange, type DateTimeRange } from '../shared/DateTimeRangePicker'
+import { useTodayRange } from '../shared/useTodayRange.ts'
 import { fmtClock24, fmtDateOnly, fmtDateTime24 } from '../../utils/formatters.ts'
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { toolbarIconButtonClassName } from '../shared/toolbarButtonStyles.ts'
@@ -310,7 +310,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
   // stats strip AND the expenses list — there is no separate Filters-menu date
   // range that could disagree with it. Presets live in the shared external
   // scroll row; times remain inside the picker. Strip data is declared below.
-  const [stripRange, setStripRange] = useState<DateTimeRange>(() => todayDateTimeRange())
+  const [stripRange, setStripRange] = useTodayRange()
   const [branchFilter, setBranchFilter] = useState<string[]>([])
   const typeParam = picksParam(typeFilter)
   const branchParam = picksParam(branchFilter)

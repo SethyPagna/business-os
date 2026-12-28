@@ -129,15 +129,15 @@ async function main() {
   console.log('  PASS')
 
   // Row 6: Orange Widget, negative stock.
-  console.log('[check] negative stock -> clamped to 0 with a visible warning:')
-  assert.strictEqual(byRow[6].data.stock_quantity, 0, 'negative stock should be clamped to 0 in the row data')
-  assert.ok(byRow[6].message && byRow[6].message.includes('is negative; imported as 0'), 'negative stock should carry a visible warning')
+  console.log('[check] negative stock -> the row is refused, never read as 0:')
+  assert.strictEqual(byRow[6].action, 'error', 'a negative quantity refuses the row')
+  assert.strictEqual(byRow[6].code, 'import_quantity_negative')
   console.log('  PASS')
 
   await applyResults(db, variationResults)
   const afterVariationCount = db.db.prepare('SELECT COUNT(*) AS n FROM products').get().n
-  console.log(`\nproducts after variations: ${afterVariationCount} (baseline 4 + 4 new creates [Green/Pink-$6/Renamed-sku-collision/Orange] + 1 update [Teal-warehouse merge] = 8 expected)`)
-  assert.strictEqual(afterVariationCount, 8, 'expected 8 products total after variations pass')
+  console.log(`\nproducts after variations: ${afterVariationCount} (baseline 4 + 3 new creates [Green/Pink-$6/Renamed-sku-collision] + 1 update [Teal-warehouse merge] = 7 expected; Orange is refused)`)
+  assert.strictEqual(afterVariationCount, 7, 'expected 7 products total after variations pass')
 
   const negRows = db.db.prepare('SELECT COUNT(*) AS n FROM products WHERE stock_quantity < 0').get().n
   assert.strictEqual(negRows, 0, 'no product should have negative stock_quantity in the DB')

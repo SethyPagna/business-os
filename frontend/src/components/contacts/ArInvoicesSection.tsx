@@ -206,7 +206,7 @@ export default function ArInvoicesSection({ t, leading, onCustomer }: ArInvoices
     <PaginationControls compact rangeAsPageSize page={page} pageSize={pageSize} totalItems={totalInvoices} label={tr('stock_in_invoices_count', 'Invoices').toLowerCase()} t={t} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1) }} />
   )
   return (
-    <div className="space-y-3 py-3 pl-[calc(0.75rem+env(safe-area-inset-left))] pr-[calc(0.75rem+env(safe-area-inset-right))]">
+    <div className="space-y-3 px-3 py-3">
       {/* Same pinned filter + date row as the AP ledger it mirrors: the
           app-wide "search bar row and the date both can be pinned and stick
           ... for all sections and pages" convention, at the `sticky top-2`

@@ -1,4 +1,5 @@
 import Sentences from '../shared/Sentences.tsx'
+import { RequiredMark } from '../shared/fieldMarks.tsx'
 import { useEffect, useRef, useState } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle.js'
@@ -226,14 +227,14 @@ function ConfirmReset({
           <p className="text-sm text-gray-700 dark:text-gray-300">
             {T('reset_type_to_confirm', 'Type {word} to confirm').split('{word}')[0]}
             <code className="mx-1 rounded bg-red-100 px-1 py-0.5 font-mono font-bold text-red-700 dark:bg-red-900/30 dark:text-red-400">{confirmWord}</code>
-            {T('reset_type_to_confirm', 'Type {word} to confirm').split('{word}')[1]}
+            {T('reset_type_to_confirm', 'Type {word} to confirm').split('{word}')[1]}<RequiredMark />
           </p>
           <input autoFocus disabled={working} className="input font-mono text-sm disabled:opacity-60" placeholder={confirmWord} value={typed} onChange={(event) => setTyped(event.target.value)} />
           {requirePassword ? (
             <>
               <input type="text" name="username" autoComplete="username" value={username} readOnly className="sr-only" tabIndex={-1} aria-hidden="true" />
               <label className="block text-sm text-gray-700 dark:text-gray-300">
-                {T('current_password', 'Current password')}
+                <span>{T('current_password', 'Current password')}<RequiredMark /></span>
                 <input
                   type="password"
                   name="current_password"
@@ -805,12 +806,12 @@ function FactoryReset({ actionHistory = null }: ResetPanelProps) {
           <p className="text-sm font-medium text-red-700 dark:text-red-300">
             {T('reset_type_to_confirm', 'Type {word} to confirm').split('{word}')[0]}
             <code className="mx-1 rounded bg-red-200 px-1 py-0.5 font-mono font-bold text-red-800 dark:bg-red-900/40 dark:text-red-300">{CONFIRM_WORD}</code>
-            {T('reset_type_to_confirm', 'Type {word} to confirm').split('{word}')[1]}
+            {T('reset_type_to_confirm', 'Type {word} to confirm').split('{word}')[1]}<RequiredMark />
           </p>
           <input autoFocus name="reset_confirm_word" autoComplete="off" disabled={working} className="input border-red-400 font-mono text-sm focus:ring-red-500 disabled:opacity-60 dark:border-red-700" placeholder={CONFIRM_WORD} value={typed} onChange={(event) => setTyped(event.target.value)} />
           <input type="text" name="username" autoComplete="username" value={String(user?.username || '')} readOnly className="sr-only" tabIndex={-1} aria-hidden="true" />
           <label className="block text-sm font-medium text-red-700 dark:text-red-300">
-            {T('current_password', 'Current password')}
+            <span>{T('current_password', 'Current password')}<RequiredMark /></span>
             <input
               type="password"
               name="current_password"

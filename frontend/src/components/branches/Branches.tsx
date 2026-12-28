@@ -29,7 +29,8 @@ import InfoHint from '../shared/InfoHint.tsx'
 import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
 import ActionHistoryBar from '../shared/ActionHistoryBar'
 import FilterMenu, { SectionOptionList, type FilterSection } from '../shared/FilterMenu'
-import { todayDateTimeRange, type DateTimeRange } from '../shared/DateTimeRangePicker'
+import { useTodayRange } from '../shared/useTodayRange.ts'
+import { type DateTimeRange } from '../shared/DateTimeRangePicker'
 import PaginationControls, { clampPage, DEFAULT_PAGE_SIZE, TopPager } from '../shared/PaginationControls'
 import ScanSearchButton from '../shared/ScanSearchButton.tsx'
 import { useScannerWedge, type ScanOrigin } from '../shared/useScannerWedge.ts'
@@ -640,7 +641,7 @@ export default function Branches({ embedded = false, view, onViewChange, showSec
   // One page-level date scope. Current-stock branch cards are intentionally
   // snapshots, while every dated branch surface (transfer history and its
   // export) reads this same range.
-  const [localBranchDateRange, setLocalBranchDateRange] = useState<DateTimeRange>(() => todayDateTimeRange())
+  const [localBranchDateRange, setLocalBranchDateRange] = useTodayRange()
   const branchDateRange = dateRange ?? localBranchDateRange
   const handleBranchDateRangeChange = onDateRangeChange ?? setLocalBranchDateRange
   const [statDetail, setStatDetail] = useState<StatDetail | null>(null)

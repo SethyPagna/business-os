@@ -4,16 +4,16 @@ import { Hono, type Context } from 'hono'
 import { acquisitionCostResponses, canEditAcquisitionCosts, dropUnseenBlankSupplier, hasAcquisitionCostInput } from '../lib/acquisitionCostAccess'
 import { getDb } from '../lib/db'
 import { requireAuth, type SessionUser } from '../lib/auth'
-import { audit, changedFields } from '../lib/audit'
+import { audit, buildAuditStatement, changedFields } from '../lib/audit'
 import { PRODUCT_SUPPLIER_REFUSAL, lotSupplierChanged } from '../lib/productSupplierGate'
 import { hasPermission, getActionTier, getPermissionTier, isActionBlocked } from '../lib/permissions'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { bumpVersion, bumpVersions, cachedJsonResponse, getVersionsWithFallback } from '../lib/cache'
 import { cacheIdentity } from '../lib/cache'
-import { getTrackedProductIds, listBatchesForProduct, parseReceiptSellingPrice, planReceiptSellingPrice, receiveBatchStock, type ReceiptSellingPriceRow } from '../lib/productBatches'
+import { BRANCH_IDS_REFUSAL, getTrackedProductIds, listBatchesAcrossBranches, listBatchesForProduct, parseBranchIds, parseReceiptSellingPrice, planReceiptSellingPrice, receiveBatchStock, type ReceiptSellingPriceRow } from '../lib/productBatches'
 import { executeStockTransaction } from '../lib/stockTransaction'
 import { listOpenDamagedLots } from '../lib/returnsStock'
-import { dateToBatchCode, normalizeTypedDate } from '../lib/batchCode'
+import { dateToBatchCode, isStorableDate, normalizeTypedDate } from '../lib/batchCode'
 import { businessToday } from '../lib/businessDateWindow'
 import { assertUpdatedAtMatch, getExpectedUpdatedAt, writeConflictResponse, WriteConflictError } from '../lib/conflictControl'
 import { appendReceiptNotes, FREE_GOODS_REASON_NOTE, parseFreeQuantity, stockReceiptGateCode, stockReceiptGateMessage } from '../lib/stockReceiptGate'
@@ -152,14 +152,33 @@ app.get('/damaged-lots', async (c) => {
   return c.json({ lots })
 })
 
-// GET /api/batches?productId=&branchId=&onlyAvailable=1
+// A reader admitted ONLY via the image-only lot-view grant (K6) sees the
+// lots -- code, expiry, quantity, supplier NAME -- but never the money
+// terms: unit cost and paid/credit state stay with the roles that manage
+// purchasing. Same name-only supplier rule batches follow everywhere.
+function withoutMoneyForImageOnly(user: SessionUser, batches: unknown[]): unknown[] {
+  const moneyBlind = getActionTier(user, 'inventory', 'view') !== 'full' && !hasPermission(user, 'pos') && getActionTier(user, 'sales', 'view') !== 'full'
+  return moneyBlind
+    ? (batches as Array<Record<string, unknown>>).map(({ unit_cost_usd: _c, payment_status: _p, credit_due_date: _d, ...rest }) => rest)
+    : batches
+}
+
+// GET /api/batches?productId=&branchId=&onlyAvailable=1 -- one branch.
+// GET /api/batches?productId=&branchIds=1,4 (or neither) -- several or all, see listBatchesAcrossBranches.
 app.get('/', async (c) => {
   const db = getDb(c.env)
   const user = c.get('user')
   const productId = Number(c.req.query('productId'))
+  const branchIds = parseBranchIds(c.req.query('branchIds'))
+  if (branchIds === false) return c.json(BRANCH_IDS_REFUSAL, 400)
+  const onlyAvailable = c.req.query('onlyAvailable') === '1' || c.req.query('onlyAvailable') === 'true'
+  if (branchIds || c.req.query('branchId') === undefined) {
+    if (!productId) return c.json({ error: 'productId is required' }, 400)
+    const across = await listBatchesAcrossBranches(db, productId, branchIds, { onlyAvailable })
+    return c.json({ batches: withoutMoneyForImageOnly(user, across.batches), known_positive_quantity: across.knownPositiveQuantity })
+  }
   const branchId = Number(c.req.query('branchId'))
   if (!productId || !branchId) return c.json({ error: 'productId and branchId are required' }, 400)
-  const onlyAvailable = c.req.query('onlyAvailable') === '1' || c.req.query('onlyAvailable') === 'true'
   const batches = await listBatchesForProduct(db, productId, branchId, { onlyAvailable })
   // The picker keeps its active-lot array unchanged, but POS also needs the
   // authoritative total of EVERY positive known lot to decide whether the
@@ -176,15 +195,9 @@ app.get('/', async (c) => {
       AND bbs.quantity > 0
   `).get<{ quantity: number }>([productId, branchId])
   const knownPositiveQuantity = Math.max(0, Number(knownPositive?.quantity) || 0)
-  // A reader admitted ONLY via the image-only lot-view grant (K6) sees the
-  // lots -- code, expiry, quantity, supplier NAME -- but never the money
-  // terms: unit cost and paid/credit state stay with the roles that manage
-  // purchasing. Same name-only supplier rule batches follow everywhere.
-  const moneyBlind = getActionTier(user, 'inventory', 'view') !== 'full' && !hasPermission(user, 'pos') && getActionTier(user, 'sales', 'view') !== 'full'
-  const payload = moneyBlind
-    ? (batches as Array<Record<string, unknown>>).map(({ unit_cost_usd: _c, payment_status: _p, credit_due_date: _d, ...rest }) => rest)
-    : batches
-  return c.json({ batches: payload, known_positive_quantity: knownPositiveQuantity })
+  // Whether the date names a supplier at all, for a till or stock page that is not sent the name (utils/stockSessionDraft.ts).
+  const listed = (batches as Array<Record<string, unknown>>).map((batch) => ({ ...batch, source_known: Boolean(String(batch.supplier_name ?? '').trim()) }))
+  return c.json({ batches: withoutMoneyForImageOnly(user, listed), known_positive_quantity: knownPositiveQuantity })
 })
 
 // POST /api/batches -- receive stock into a batch (creates a new batch, or
@@ -362,6 +375,7 @@ async function runReceiveBatchActionKernel(c: BatchesContext, body: ReceiveBody,
       receivedDate: body.received_date || null,
       batchId: explicitBatchId,
       notes: body.notes || null,
+      noteActor: { id: user?.id ?? null, name: actorSnapshot(user) },
       supplierId: Number.isFinite(Number(body.supplier_id)) && Number(body.supplier_id) > 0 ? Number(body.supplier_id) : null,
       supplierName: body.supplier_name || null,
       unitCostUsd,
@@ -480,7 +494,8 @@ app.patch('/:id', async (c) => {
   if (!canEditAcquisitionCosts(user) && Object.prototype.hasOwnProperty.call(body, 'unit_cost_usd')) {
     return c.json({ error: 'Changing stored receipt costs needs Edit product costs.', code: 'product_cost_edit_required' }, 403)
   }
-  const existing = await db.prepare('SELECT id, variant_product_id, updated_at, supplier_id, supplier_name FROM product_batches WHERE id = ?').get<{ id: number; variant_product_id: number; updated_at: string | null; supplier_id: number | null; supplier_name: string | null }>([id])
+  const existing = await db.prepare(`SELECT id, variant_product_id, updated_at, supplier_id, supplier_name, expiry_date, notes, is_active, received_at, lot_code,
+    payment_status, credit_due_date, unit_cost_usd FROM product_batches WHERE id = ?`).get<{ id: number; variant_product_id: number; updated_at: string | null; supplier_id: number | null; supplier_name: string | null; expiry_date: string | null; received_at: string | null }>([id])
   if (!existing) return c.json({ error: 'Received date not found' }, 404)
   // Owner, 19 Oct 2026: re-attributing a received lot to another supplier is a supplier change (as the backfill route is).
   // The editor posts the stored supplier back on every save; only a different one is refused.
@@ -508,6 +523,8 @@ app.patch('/:id', async (c) => {
 
   const updates: string[] = []
   const params: Record<string, unknown> = { id }
+  // A date saved before these rules is kept as it is: only a changed one is asked.
+  if (body.expiry_date !== undefined && body.expiry_date !== existing.expiry_date && !isStorableDate(body.expiry_date)) return c.json({ error: 'The expiry date cannot be read. មិនអាចអានកាលបរិច្ឆេទផុតកំណត់បានទេ។', code: 'invalid_expiry_date' }, 400)
   if (body.expiry_date !== undefined) { updates.push('expiry_date = @expiry_date'); params.expiry_date = body.expiry_date || null }
   if (body.notes !== undefined) { updates.push('notes = @notes'); params.notes = body.notes || null }
   const deactivating = body.is_active !== undefined && !body.is_active
@@ -522,6 +539,7 @@ app.patch('/:id', async (c) => {
     const iso = normalizeTypedDate(body.received_at) || (body.received_at ? null : businessToday())
     if (body.received_at && !iso) return c.json({ error: 'received_at is not a valid date (use dd/mm/yyyy)' }, 400)
     const resolvedIso = iso || businessToday()
+    if (resolvedIso !== String(existing.received_at || '').slice(0, 10) && Date.parse(resolvedIso) - Date.parse(businessToday()) > 86_400_000) return c.json({ error: 'The date cannot be after today. កាលបរិច្ឆេទមិនអាចនៅក្រោយថ្ងៃនេះទេ។', code: 'date_in_future' }, 400)
     const code = dateToBatchCode(resolvedIso) as string
     updates.push('received_at = @received_at', 'lot_code = @lot_code')
     params.received_at = resolvedIso
@@ -575,8 +593,14 @@ app.patch('/:id', async (c) => {
   // movements, sale/return snapshots and allocation prices are never edited.
   const recompute = catalogCostRecomputeStatement(existing.variant_product_id)
   const affectsCatalogCost = bodyExtra.unit_cost_usd !== undefined || body.is_active !== undefined
+  // The replaced note, date and price stay in this received date's history, in the same save. It is written only after a real change (a refused
+  // switch-off changes nothing), so changes() is 1 after it exactly when it was 1 before it, and the recompute below still sees the same answer.
+  const { id: _id, ...written } = params
+  const history = buildAuditStatement(user?.id ?? null, actorSnapshot(user), 'batch_update', 'product_batch', id, body,
+    changedFields(existing, written, { keys: Object.keys(written) }), { onlyAfterChange: true })
   const updateStatements = [
     { sql: updateSql, params },
+    history,
     ...(affectsCatalogCost ? [{ ...recompute, sql: `${recompute.sql} AND changes() > 0` }] : []),
   ]
   const results = affectsCatalogCost || body.received_at !== undefined
@@ -585,11 +609,9 @@ app.patch('/:id', async (c) => {
   if (deactivating && Number(results[0]?.meta?.changes ?? 0) === 0) {
     return c.json({ error: activeBatchStockError(await positiveBatchStock(db, id)) }, 400)
   }
-  // Perf-2: `{ success: true }` reads nothing audit() writes -- defer it
-  // into the same waitUntil the broadcast already used. The bump is awaited first (W3 Slice A).
+  // The bump is awaited before the broadcast (W3 Slice A).
   await bumpVersion(c.env, 'products')
   c.executionCtx.waitUntil(Promise.all([
-    audit(c.env, user?.id ?? null, actorSnapshot(user), 'batch_update', 'product_batch', id, body),
     broadcast(c.env, 'products', { action: 'update', id: existing.variant_product_id }),
     broadcast(c.env, 'inventory', { type: 'batch_updated', batchId: id }),
   ]))

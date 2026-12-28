@@ -16,7 +16,7 @@ test('Branches exposes one compact standalone date range and one Export action',
 })
 
 test('the hub owns one range for Overview and Transfers after Inventory moves out', () => {
-  assert.match(hubSource, /const \[sharedDateRange, setSharedDateRange\] = useState<DateTimeRange>/)
+  assert.match(hubSource, /const \[sharedDateRange, setSharedDateRange\] = useTodayRange\(\)/)
   assert.doesNotMatch(hubSource, /hostSection="products"/)
   assert.equal((hubSource.match(/dateRange=\{sharedDateRange\}/g) || []).length, 1)
   assert.match(hubSource, /<BranchesSection[\s\S]{0,300}view=\{records \? 'transfers' : 'branches'\}[\s\S]{0,300}dateRange=\{sharedDateRange\}[\s\S]{0,160}onDateRangeChange=\{setSharedDateRange\}[\s\S]{0,160}showDateRange/)

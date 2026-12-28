@@ -398,7 +398,7 @@ runTest('compact density and touch targets survive the restyle', () => {
 })
 
 runTest('large screens keep the merged single row -- the earlier rule is not regressed', () => {
-  assert.match(sidebar, /<aside className={`sticky top-0 hidden h-full w-\[220px\]/, 'the desktop rail is unchanged')
+  assert.match(sidebar, /<aside className={`sticky top-0 hidden h-full w-\[calc\(220px\+env\(safe-area-inset-left\)\)\]/, 'the desktop rail is unchanged')
   assert.match(sidebar, /md:hidden/, 'the mobile chrome stays mobile-only')
   const header = sidebar.slice(sidebar.indexOf('data-bos-mobile-header'), sidebar.indexOf('{!inline ? ('))
   assert.ok(header.includes('md:hidden'), 'the top bar never appears at md+')

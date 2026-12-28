@@ -44,7 +44,7 @@ const customerCard = detail.slice(detail.indexOf("<SectionCard title={t('custome
 assert.match(customerCard, /<DetailRow label=\{t\('customer_name'\)/, 'Customer name remains in the Customer section at every width')
 assert.match(customerCard, /<DetailRow label=\{t\('phone'\)/, 'Customer phone remains in the Customer section at every width')
 assert.doesNotMatch(customerCard, /hidden sm:block/, 'mobile must receive the same compact Customer rows as desktop')
-assert.match(reports, /useState<DateTimeRange>\(\(\) => todayDateTimeRange\(\)\)/)
+assert.match(reports, /const \[range, setRange\] = useTodayRange\(\)/)
 assert.match(salesSurface, /list-table w-full text-xs/)
 assert.match(salesSurface, /setDetailSale\(sale\)/)
 assert.match(salesSurface, /flex flex-nowrap items-center justify-end/)

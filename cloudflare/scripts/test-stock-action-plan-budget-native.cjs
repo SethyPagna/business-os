@@ -39,10 +39,12 @@ async function measure(tier, units, shape = {}) {
   if (shape.callCounting) globalThis[CALL_COUNTING_HOOK] = { on: async (env) => env.PLAN_TIER === 'free' }
   else delete globalThis[CALL_COUNTING_HOOK]
   const {sqlite, db} = native.makeDb()
-  sqlite.exec(`CREATE TABLE import_job_row_signatures(job_id TEXT); CREATE TABLE quota_usage(resource TEXT,window_key TEXT,used INTEGER,updated_at TEXT,UNIQUE(resource,window_key)); CREATE TABLE cache_versions(namespace TEXT PRIMARY KEY,version INTEGER,updated_at TEXT); CREATE TABLE roles(id INTEGER PRIMARY KEY,code TEXT,name TEXT,permissions TEXT); CREATE TABLE users(id INTEGER PRIMARY KEY,username TEXT,name TEXT,organization_id INTEGER,role_id INTEGER,permissions TEXT,is_active INTEGER,deleted_at TEXT); INSERT INTO roles VALUES(1,'admin','Admin','{}'); INSERT INTO users VALUES(61,'admin','Administrator',1,1,'{}',1,NULL);`)
+  sqlite.exec(`CREATE TABLE import_job_row_signatures(job_id TEXT); CREATE TABLE quota_usage(resource TEXT,window_key TEXT,used INTEGER,updated_at TEXT,UNIQUE(resource,window_key)); CREATE TABLE cache_versions(namespace TEXT PRIMARY KEY,version INTEGER,updated_at TEXT); CREATE TABLE roles(id INTEGER PRIMARY KEY,code TEXT,name TEXT,permissions TEXT); DROP TABLE users; CREATE TABLE users(id INTEGER PRIMARY KEY,username TEXT,name TEXT,organization_id INTEGER,role_id INTEGER,permissions TEXT,is_active INTEGER,deleted_at TEXT); INSERT INTO roles VALUES(1,'admin','Admin','{}'); INSERT INTO users VALUES(61,'admin','Administrator',1,1,'{}',1,NULL);`)
   if (!shape.create) native.seedProduct(sqlite,{id:50,name:'Budget',barcode:'B50',shop:shape.sale?units:0})
   if(shape.sale) native.seedBatch(sqlite,{id:1,productId:50,key:'source',lot:'source',received:'2026-01-01',qty:units})
-  const rows = Array.from({length:units},(_,i)=>({_rowNumber:i+2,name:'Budget',barcode:'B50',shop:'1',warehouse:shape.twoBranches?'1':'',date:'2026-01-01',action:shape.sale?(shape.reconcileRefusal?'sale'+(i+1):'sale1'):shape.reconcile?'':'add',selling_price:shape.sale?'5':'',cost_price:'4',supplier:'Bong Long',batch:shape.sale?'':`B${i}`}))
+  // A counted sheet names the count: one more on every next day, so each row adds one; or one less after each numbered sale.
+  const counted=shape.reconcile&&!shape.sale
+  const rows = Array.from({length:units},(_,i)=>({_rowNumber:i+2,name:'Budget',barcode:'B50',shop:counted?String(i+1):shape.reconcileRefusal?String(units-1-i):'1',warehouse:shape.twoBranches?'1':'',date:counted?new Date(Date.UTC(2026,0,1+i)).toISOString().slice(0,10):'2026-01-01',action:shape.sale?(shape.reconcileRefusal?'sale'+(i+1):'sale1'):shape.reconcile?'':'add',selling_price:shape.sale?'5':'',cost_price:'4',supplier:'Bong Long',batch:shape.sale?'':`B${i}`}))
   if(shape.mixed){rows.forEach(r=>r._rowNumber++);rows.unshift({_rowNumber:2,name:'Budget',barcode:'B50',shop:'1',date:'2026-01-01',action:'add',cost_price:'4',supplier:'Bong Long',batch:'added'})}
   native.seedJob(sqlite,'budget',rows,{stock_action_mode:shape.reconcile?'reconcile':'direct',apply_authorized_by_id:61})
   let statements=0, calls=0, injected=false
@@ -125,8 +127,7 @@ async function measure(tier, units, shape = {}) {
   }
   assert.strictEqual(sqlite.prepare('SELECT COUNT(*) n FROM inventory_movements').get().n,shape.mixed?1:shape.oversized?0:units*(shape.twoBranches?2:1))
   if(shape.sale) assert.strictEqual(sqlite.prepare('SELECT COUNT(*) n FROM sales').get().n,shape.oversized?0:1)
-  // Counting calls, a group above 8 actions is refused whole by the atomic batch's own statement bound (no code), not by the call budget.
-  if(shape.oversized) assert.strictEqual(resultsDb.prepare(`SELECT COUNT(*) n FROM import_job_rows WHERE action='error'${shape.callCounting?'':` AND json_extract(result_json,'$.code')='stock_import_unit_over_tier_budget'`}`).get().n,units,'entire oversize atomicgroup fails before any effects')
+  if(shape.oversized) assert.strictEqual(resultsDb.prepare("SELECT COUNT(*) n FROM import_job_rows WHERE action='error' AND json_extract(result_json,'$.message') LIKE '%holds at most 8 products%'").get().n,units,'entire oversize atomicgroup fails before any effects')
   assert.strictEqual(sqlite.prepare('SELECT SUM(quantity) quantity FROM branch_stock').get().quantity,shape.mixed?units+1:shape.sale?(shape.oversized?units:0):units*(shape.twoBranches?2:1))
   console.log(JSON.stringify({tier,units,shape,invocations:stats.length,maxStatements:Math.max(...stats.map(s=>s.statements)),maxCalls:Math.max(...stats.map(s=>s.calls))}))
   if(shape.replay) assert.strictEqual(physicalSnapshot(),firstSnapshot,'full queue replay changes no physical business rows')
@@ -185,9 +186,11 @@ async function groupFinalizerOracle() {
   await measure('free',1,{lostAck:true,replay:true})
   await measure('free',1,{replay:true})
   await measure('free',1,{missingQueue:true})
-  await measure('free',8,{sale:true,oversized:true})
+  // A sale writes each table with one statement, so a full receipt fits the Free plan; one above 8 products is refused whole.
+  await measure('free',8,{sale:true,replay:true})
   await measure('paid',8,{sale:true,replay:true})
-  await measure('free',8,{sale:true,oversized:true,mixed:true})
+  await measure('free',12,{sale:true,oversized:true})
+  await measure('free',12,{sale:true,oversized:true,mixed:true})
   const free=await measure('free',60)
   const paid=await measure('paid',480)
   const freeMax=Math.max(...free.map(s=>s.statements)),paidMax=Math.max(...paid.map(s=>s.statements))
@@ -195,9 +198,7 @@ async function groupFinalizerOracle() {
   await measure('free',60,{reconcile:true})
   await measure('free',60,{reconcile:true,sale:true,reconcileRefusal:true})
   assert.ok(freeMax<=50,`Free whole invocation ${freeMax}>50`)
-  // call_counting ON: the same 60 actions leave the same rows in FEWER queue invocations, each inside 50 CALLS (a batch is one call). A sale group of
-  // 8 actions, which statement counting refuses, now fits one invocation and is applied; 12 still cannot and is refused before any effect (the
-  // 'oversized' shape asserts that inside measure).
+  // call_counting ON: the same 60 actions leave the same rows in FEWER queue invocations, each inside 50 CALLS (a batch is one call).
   const counted=await measure('free',60,{callCounting:true})
   const countedMax=Math.max(...counted.map(s=>s.calls))
   assert.ok(countedMax<=50,`Free call-counted invocation ${countedMax}>50 calls`)

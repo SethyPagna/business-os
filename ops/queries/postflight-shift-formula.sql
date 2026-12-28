@@ -2,9 +2,10 @@
 -- shift closes stored by the live Worker carry? READ-ONLY: one SELECT, ids,
 -- timestamps, the formula number and counts; no names, cash figures or notes.
 --
--- Formula 2 (SHIFT_FIGURES_FORMULA, lib/shiftReconciliation.ts) is what the
--- 2e Worker writes into shift_close_figures.figures_json at $.formula; a row
--- with no $.formula was closed under formula 1 and is never rewritten.
+-- SHIFT_FIGURES_FORMULA (lib/shiftReconciliation.ts) is what the Worker writes
+-- into shift_close_figures.figures_json at $.formula: 2 from release 2e, 3 from
+-- 6.0.4274 (the refunds of a cancelled sale). A row with no $.formula was closed
+-- under formula 1. No row is ever rewritten.
 -- Rows (kind column):
 --   recent    the 5 newest shift_close_figures rows (by shift_session_id):
 --             shift_session_id, closed_at, formula (raw; NULL = formula 1),
@@ -13,7 +14,8 @@
 --             2026-10-14T15:33:00Z (closed_at read as UTC; both the
 --             'YYYY-MM-DD HH:MM:SS' and the ISO forms are normalised),
 --             with the count of closes in closes_n
--- After release 2e, every since_2e row must be formula 2.
+-- After release 2e, every since_2e row must be formula 2 or higher; a close made
+-- by a Worker from 6.0.4274 on must be 3.
 -- ops:min-rows 1
 -- ops:max-rows-read 11
 SELECT

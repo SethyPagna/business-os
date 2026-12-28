@@ -30,10 +30,14 @@ export function listOwnsEscape(): boolean {
  *
  * Opt-in through <Modal keyboard>; one implementation instead of a copy inside
  * every dialog that needed it.
+ *
+ * A `question` takes Escape on the way down and stops it there, so the window
+ * under it never answers first. Without `trap` it does nothing else: no focus
+ * moves, so Cancel or Confirm keeps the focus its dialog gave it.
  */
 export function useDialogKeyboard(
   panelRef: RefObject<HTMLElement | null>,
-  { enabled, promptOpen, onEscape, onPromptEscape }: { enabled: boolean; promptOpen: boolean; onEscape: () => void; onPromptEscape: () => void },
+  { enabled, question = false, trap = true, promptOpen, onEscape, onPromptEscape }: { enabled: boolean; question?: boolean; trap?: boolean; promptOpen: boolean; onEscape: () => void; onPromptEscape: () => void },
 ): void {
   const latest = useRef({ promptOpen, onEscape, onPromptEscape })
   latest.current = { promptOpen, onEscape, onPromptEscape }
@@ -42,7 +46,7 @@ export function useDialogKeyboard(
     if (!enabled) return undefined
     const entry: DialogEntry = { panel: panelRef.current, previousFocus: document.activeElement as HTMLElement | null, parent: openDialogs[openDialogs.length - 1] ?? null }
     openDialogs.push(entry)
-    preferredFocus(panelRef.current)?.focus()
+    if (trap && !(question && panelRef.current?.contains(document.activeElement))) preferredFocus(panelRef.current)?.focus()
     const onKeyDown = (event: KeyboardEvent) => {
       if (openDialogs[openDialogs.length - 1] !== entry) return
       // A dialog that opened a confirm or picker of its own (ProductForm's save review, file picker, scanner) is made
@@ -50,6 +54,8 @@ export function useDialogKeyboard(
       // the form underneath it and lose the work the confirm was about to save.
       if (panelRef.current?.closest('[inert]')) return
       if (!['Escape', 'Tab', 'PageUp', 'PageDown'].includes(event.key)) return
+      if (question && event.defaultPrevented) return
+      if (!trap && event.key !== 'Escape') return
       const { promptOpen: promptShowing, onEscape: close, onPromptEscape: dismissPrompt } = latest.current
       const hints = Array.from(panelRef.current?.querySelectorAll<HTMLElement>('[aria-expanded="true"][aria-controls]') || []).flatMap(trigger => {
         const popup = document.getElementById(trigger.getAttribute('aria-controls') || '')
@@ -71,6 +77,7 @@ export function useDialogKeyboard(
       if (event.key === 'Escape') {
         if (listOwnsEscape() || (!promptShowing && hints.length)) return
         event.preventDefault()
+        if (question) event.stopPropagation()
         if (promptShowing) dismissPrompt()
         else close()
         return
@@ -86,14 +93,14 @@ export function useDialogKeyboard(
       else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
     }
-    document.addEventListener('keydown', onKeyDown)
+    document.addEventListener('keydown', onKeyDown, question)
     return () => {
-      document.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('keydown', onKeyDown, question)
       const wasTopmost = openDialogs[openDialogs.length - 1] === entry
       const at = openDialogs.indexOf(entry)
       if (at >= 0) openDialogs.splice(at, 1)
       const active = document.activeElement
-      if (!wasTopmost || (active && active !== document.body && active.isConnected && !entry.panel?.contains(active))) return
+      if (!trap || !wasTopmost || (active && active !== document.body && active.isConnected && !entry.panel?.contains(active))) return
       let origin: DialogEntry | null = entry
       while (origin) {
         if (origin.previousFocus !== document.body && origin.previousFocus !== document.documentElement && available(origin.previousFocus)) { origin.previousFocus.focus(); return }
@@ -107,5 +114,5 @@ export function useDialogKeyboard(
         origin = origin.parent
       }
     }
-  }, [enabled, panelRef])
+  }, [enabled, question, trap, panelRef])
 }

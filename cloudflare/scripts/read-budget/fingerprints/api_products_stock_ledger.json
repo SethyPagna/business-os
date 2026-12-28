@@ -5,12 +5,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "e6cfcc9713e5",
+   "a5303121cac6",
    "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE date(m.created_at, '+7 hours') >"
   ],
   [
-   "eb362bf44afb",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "03242c59d6c3",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ]
  ],
  "products-stock-ledger-all-time-page-1-ledger-keyset-off": [
@@ -19,12 +19,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "2ad6eb521552",
+   "17cb64b23454",
    "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m ORDER BY m.created_at DESC, m.id DESC "
   ],
   [
-   "f61fba33d6bd",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "5ed1a88807d4",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ]
  ],
  "products-stock-ledger-all-time-page-1-ledger-keyset-on": [
@@ -33,12 +33,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "193515a8e895",
+   "b035991927b6",
    "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m ORDER BY m.created_at DESC, m.id DESC "
   ],
   [
-   "f61fba33d6bd",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "5ed1a88807d4",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ]
  ],
  "products-stock-ledger-all-time-deep-page-400-ledger-keyset-off": [
@@ -47,12 +47,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "2ad6eb521552",
+   "17cb64b23454",
    "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m ORDER BY m.created_at DESC, m.id DESC "
   ],
   [
-   "f61fba33d6bd",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "5ed1a88807d4",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ]
  ],
  "products-stock-ledger-all-time-deep-page-400-ledger-keyset-on": [
@@ -61,7 +61,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "693edbe8cc9e",
+   "68c60b276335",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ]
  ],
@@ -71,12 +71,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "f6f8305567e4",
-   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE m.movement_type NOT IN ('remove'"
+   "545b3e520e43",
+   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE NOT (m.movement_type IN ('remove"
   ],
   [
-   "f61fba33d6bd",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "5ed1a88807d4",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ]
  ],
  "products-stock-ledger-all-time-deepest-page-1341-ledger-keyset-off": [
@@ -85,12 +85,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "2ad6eb521552",
+   "17cb64b23454",
    "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m ORDER BY m.created_at DESC, m.id DESC "
   ],
   [
-   "f61fba33d6bd",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "5ed1a88807d4",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ]
  ],
  "products-stock-ledger-all-time-in-view-last-page-336-ledger-keyset-off": [
@@ -99,12 +99,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "f61fba33d6bd",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "5ed1a88807d4",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ],
   [
-   "9a0fe27a9d8b",
-   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE m.movement_type NOT IN ('remove'"
+   "beb949cb1517",
+   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE NOT (m.movement_type IN ('remove"
   ]
  ],
  "products-stock-ledger-all-time-in-view-mid-page-168-ledger-keyset-off": [
@@ -113,12 +113,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "f61fba33d6bd",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "5ed1a88807d4",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ],
   [
-   "a8ab9b68556a",
-   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE m.movement_type NOT IN ('remove'"
+   "0b6202e93d04",
+   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE NOT (m.movement_type IN ('remove"
   ]
  ],
  "products-stock-ledger-all-time-out-view-last-page-1006-ledger-keyset-off": [
@@ -127,12 +127,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "f61fba33d6bd",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "5ed1a88807d4",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ],
   [
-   "3b33ab5b5c8b",
-   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE m.movement_type IN ('remove', 's"
+   "eaff3994ea76",
+   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE (m.movement_type IN ('remove', '"
   ]
  ],
  "products-stock-ledger-all-time-branch-1-last-page-1341-ledger-keyset-off": [
@@ -141,12 +141,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "a6a25c992d6f",
+   "66de6f5346ca",
    "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE m.branch_id = ?1 ORDER BY m.crea"
   ],
   [
-   "d7d09564d78f",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "4412abb0bb88",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ]
  ],
  "products-stock-ledger-all-time-branch-1-in-view-last-page-336-ledger-keyset-off": [
@@ -155,12 +155,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "d7d09564d78f",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "4412abb0bb88",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ],
   [
-   "2f46f550042a",
-   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE m.branch_id = ?1 AND m.movement_"
+   "b7d4b5ea39e4",
+   "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE m.branch_id = ?1 AND NOT (m.move"
   ]
  ],
  "products-stock-ledger-all-time-middle-page-670-ledger-keyset-off": [
@@ -169,12 +169,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "2ad6eb521552",
+   "17cb64b23454",
    "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m ORDER BY m.created_at DESC, m.id DESC "
   ],
   [
-   "f61fba33d6bd",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "5ed1a88807d4",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ]
  ],
  "products-stock-ledger-supplier-45-all-page-1-ledger-filter-sets-off": [
@@ -183,12 +183,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "674daeac3c3a",
+   "fefce751df85",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
-   "6ded4e7bc314",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "d0a569d5a6d7",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ]
  ],
  "products-stock-ledger-supplier-45-all-page-1-ledger-filter-sets-on": [
@@ -197,11 +197,11 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "a20ffbbf3f45",
+   "689296372249",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ],
   [
-   "3f87cad427db",
+   "cfb472390706",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ]
  ],
@@ -211,12 +211,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "674daeac3c3a",
+   "fefce751df85",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
-   "6ded4e7bc314",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "d0a569d5a6d7",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ]
  ],
  "products-stock-ledger-supplier-45-all-page-6-ledger-filter-sets-on": [
@@ -225,11 +225,11 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "a20ffbbf3f45",
+   "689296372249",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ],
   [
-   "3f87cad427db",
+   "cfb472390706",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ]
  ],
@@ -239,12 +239,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "674daeac3c3a",
+   "fefce751df85",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
-   "6ded4e7bc314",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "d0a569d5a6d7",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ]
  ],
  "products-stock-ledger-supplier-45-all-last-page-11-ledger-filter-sets-on": [
@@ -253,11 +253,11 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "a20ffbbf3f45",
+   "689296372249",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ],
   [
-   "3f87cad427db",
+   "cfb472390706",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ]
  ],
@@ -267,12 +267,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "944659a96ad4",
+   "fc322e699173",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
-   "6ded4e7bc314",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "d0a569d5a6d7",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ]
  ],
  "products-stock-ledger-supplier-45-out-page-1-ledger-filter-sets-on": [
@@ -281,11 +281,11 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "3f87cad427db",
+   "cfb472390706",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ],
   [
-   "f638c1809dfd",
+   "66c224541f08",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ]
  ],
@@ -295,12 +295,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "944659a96ad4",
+   "fc322e699173",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
-   "6ded4e7bc314",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "d0a569d5a6d7",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ]
  ],
  "products-stock-ledger-supplier-45-out-page-6-ledger-filter-sets-on": [
@@ -309,11 +309,11 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "3f87cad427db",
+   "cfb472390706",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ],
   [
-   "f52c3fa075aa",
+   "613db31fcf2e",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ]
  ],
@@ -323,12 +323,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "944659a96ad4",
+   "fc322e699173",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
-   "6ded4e7bc314",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "d0a569d5a6d7",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ]
  ],
  "products-stock-ledger-supplier-45-out-last-page-11-ledger-filter-sets-on": [
@@ -337,11 +337,11 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "3f87cad427db",
+   "cfb472390706",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ],
   [
-   "f52c3fa075aa",
+   "613db31fcf2e",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ]
  ],
@@ -351,12 +351,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "33c45e0af1e4",
+   "f1c2987d0f2d",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
-   "6ded4e7bc314",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "d0a569d5a6d7",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ]
  ],
  "products-stock-ledger-supplier-45-in-page-1-no-rows-ledger-filter-sets-on": [
@@ -365,11 +365,11 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "3f87cad427db",
+   "cfb472390706",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ],
   [
-   "5954cc8e2e46",
+   "e8d87ff55654",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ]
  ],
@@ -379,12 +379,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "33c45e0af1e4",
+   "f1c2987d0f2d",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
-   "6ded4e7bc314",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "d0a569d5a6d7",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ]
  ],
  "products-stock-ledger-supplier-44-in-page-1-ledger-filter-sets-on": [
@@ -393,11 +393,11 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "3f87cad427db",
+   "cfb472390706",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ],
   [
-   "5954cc8e2e46",
+   "e8d87ff55654",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ]
  ],
@@ -407,12 +407,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "33c45e0af1e4",
+   "f1c2987d0f2d",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
-   "6ded4e7bc314",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "d0a569d5a6d7",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ]
  ],
  "products-stock-ledger-supplier-44-in-page-6-ledger-filter-sets-on": [
@@ -421,11 +421,11 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "3f87cad427db",
+   "cfb472390706",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ],
   [
-   "5954cc8e2e46",
+   "e8d87ff55654",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ]
  ],
@@ -435,12 +435,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "33c45e0af1e4",
+   "f1c2987d0f2d",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
-   "6ded4e7bc314",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "d0a569d5a6d7",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ]
  ],
  "products-stock-ledger-supplier-44-in-last-page-12-ledger-filter-sets-on": [
@@ -449,11 +449,11 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "3f87cad427db",
+   "cfb472390706",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ],
   [
-   "d4d65c608164",
+   "4130a36023fb",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ]
  ],
@@ -463,12 +463,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "b8a3dc6e5a73",
+   "dc56dde410a4",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
-   "18f1a93cea04",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "09e695867aec",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ]
  ],
  "products-stock-ledger-search-a-matches-nothing-page-1-ledger-filter-sets-on": [
@@ -477,11 +477,11 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "ff5777b6b354",
+   "d6e7cddac00e",
    "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\'), raw_page AS ( SE"
   ],
   [
-   "452d02b2d745",
+   "a9464b8b0281",
    "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\') SELECT SUM(CASE W"
   ]
  ],
@@ -491,12 +491,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "82694b3b7727",
+   "9a8b3b2e0c10",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
-   "18f1a93cea04",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "09e695867aec",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ]
  ],
  "products-stock-ledger-search-a-in-page-1-ledger-filter-sets-on": [
@@ -505,11 +505,11 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "452d02b2d745",
+   "a9464b8b0281",
    "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\') SELECT SUM(CASE W"
   ],
   [
-   "2724ba2c7a4a",
+   "0970be4e2e93",
    "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\'), raw_page AS ( SE"
   ]
  ],
@@ -519,12 +519,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "7adeed723c8a",
+   "ed116de08b1b",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
-   "18f1a93cea04",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "09e695867aec",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ]
  ],
  "products-stock-ledger-search-a-out-page-1-ledger-filter-sets-on": [
@@ -533,11 +533,11 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "452d02b2d745",
+   "a9464b8b0281",
    "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\') SELECT SUM(CASE W"
   ],
   [
-   "e77cfac125d8",
+   "fad1e23fc66e",
    "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\'), raw_page AS ( SE"
   ]
  ],
@@ -547,12 +547,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "b8a3dc6e5a73",
+   "dc56dde410a4",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
-   "18f1a93cea04",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "09e695867aec",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ]
  ],
  "products-stock-ledger-search-885-matches-every-movement-page-1-ledger-filter-sets-on": [
@@ -561,11 +561,11 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "ff5777b6b354",
+   "d6e7cddac00e",
    "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\'), raw_page AS ( SE"
   ],
   [
-   "452d02b2d745",
+   "a9464b8b0281",
    "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\') SELECT SUM(CASE W"
   ]
  ],
@@ -575,12 +575,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "b8a3dc6e5a73",
+   "dc56dde410a4",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
-   "18f1a93cea04",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "09e695867aec",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ]
  ],
  "products-stock-ledger-search-885-last-page-1341-ledger-filter-sets-on": [
@@ -589,11 +589,11 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "ff5777b6b354",
+   "d6e7cddac00e",
    "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\'), raw_page AS ( SE"
   ],
   [
-   "452d02b2d745",
+   "a9464b8b0281",
    "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\') SELECT SUM(CASE W"
   ]
  ],
@@ -603,12 +603,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "b8a3dc6e5a73",
+   "dc56dde410a4",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
-   "18f1a93cea04",
-   "SELECT SUM(CASE WHEN m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out"
+   "09e695867aec",
+   "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ]
  ],
  "products-stock-ledger-search-0000001000-one-product-page-1-ledger-filter-sets-on": [
@@ -617,11 +617,11 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "ff5777b6b354",
+   "d6e7cddac00e",
    "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\'), raw_page AS ( SE"
   ],
   [
-   "452d02b2d745",
+   "a9464b8b0281",
    "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\') SELECT SUM(CASE W"
   ]
  ],
@@ -631,11 +631,11 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "604c2859acb1",
+   "9c6beec4cc71",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ],
   [
-   "3f87cad427db",
+   "cfb472390706",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ]
  ],
@@ -645,11 +645,11 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "fe290a9db541",
+   "ecd53692eae6",
    "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\'), raw_page AS ( SE"
   ],
   [
-   "452d02b2d745",
+   "a9464b8b0281",
    "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\') SELECT SUM(CASE W"
   ]
  ],
@@ -659,7 +659,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "ff64a78edf73",
+   "b53124c9b597",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ]
  ]

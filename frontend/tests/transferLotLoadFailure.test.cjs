@@ -185,7 +185,7 @@ async function main() {
       branches: [{ id: 1, name: 'Warehouse' }, { id: 2, name: 'Shop' }],
       branchCanTransferBetween: () => true, branchCanBeTransferSource: () => true,
       // FX-ui: the review is the shared dialog (askToConfirm), not window.confirm.
-      askToConfirm: async () => { asked += 1; return true }, user: { id: 5, name: 'Dara' },
+      askToConfirm: async () => { asked += 1; return true }, user: { id: 5, name: 'Dara' }, setTransferRefused: () => {},
       runInventoryTransferIntent: async (kind, original) => { body = original },
     }
     await new Function(...Object.keys(context), compile(handlerSource))(...Object.values(context))()

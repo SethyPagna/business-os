@@ -141,13 +141,22 @@ export interface UnifiedStockSaleInput {
   saleGroupKey: string
   date: string
   lines: UnifiedStockSaleLine[]
+  /** A numbered sale (sale2) is one receipt of that day and is never split. */
+  oneReceipt?: boolean
+  /** The most lines one day of one file may hold: they are written together or not at all. */
+  maxLines?: number
   actor: ActorLike
   recordedAt: string
 }
 
-const MAX_SALE_LINES = 8
-const MAX_SALE_ALLOCATIONS = 12
-const MAX_ALLOCATIONS_PER_LINE = 8
+const MAX_RECEIPT_LINES = 8
+export const sheetRowShort = (rowNumber: number) => `Row ${rowNumber} takes out more than is in stock. This action was not written.`
+export const sheetRowAfterRefused = (rowNumber: number) => `Row ${rowNumber} counts the same product earlier and was not written, so this count was not written either.`
+export const sheetRowDateUnknown = (rowNumber: number) => `Row ${rowNumber}: this received date was not found.`
+/** Why a sale of a stock sheet does not fit: a numbered one is one receipt, a day is written as a whole. Asked while the file is read and again before it is written. */
+export const sheetSaleTooLong = (count: number, oneReceipt: boolean, maxLines?: number): string | null =>
+  oneReceipt && count > MAX_RECEIPT_LINES ? `A numbered sale is one receipt and holds at most ${MAX_RECEIPT_LINES} products. Use one more number for the rest.`
+    : maxLines && count > maxLines ? `This day has ${count} sold rows. One file holds at most ${maxLines} for one day. Put the rest in another file.` : null
 
 export interface UnifiedStockCreateProductInput {
   jobId: string
@@ -187,7 +196,7 @@ function requiredMoney(value: unknown, field: string): number {
   return Math.round(parsed * 100) / 100
 }
 
-function normalizedBatchLabel(value: unknown): string {
+export function normalizedBatchLabel(value: unknown): string {
   return String(value || '').trim().replace(/[\u0000-\u001f]/g, '').slice(0, 120).toLowerCase().replace(/\s+/g, ' ')
 }
 
@@ -280,7 +289,8 @@ export async function ensureUnifiedStockProduct(db: D1Compat, input: UnifiedStoc
   return { productId, created, clientRequestId }
 }
 
-export async function applyUnifiedStockAdd(db: D1Compat, input: UnifiedStockAddInput): Promise<UnifiedStockCommitResult> {
+/** `together`: statements of the same sheet row (a branch that goes down) that must be written with this delivery or not at all. */
+export async function applyUnifiedStockAdd(db: D1Compat, input: UnifiedStockAddInput, together: ReadonlyArray<{ sql: string; params: Record<string, unknown> }> = []): Promise<UnifiedStockCommitResult> {
   const jobId = String(input.jobId || '').trim()
   if (!jobId) throw new Error('Import job id is required')
   const rowNumber = positiveInteger(input.rowNumber, 'Row number')
@@ -505,6 +515,7 @@ export async function applyUnifiedStockAdd(db: D1Compat, input: UnifiedStockAddI
             WHERE job_id = @jobId AND action_key = @actionKey AND status = 'pending'`,
       params,
     },
+    ...together,
   ], 'retry').catch(rethrowBranchGuardFailure)
 
   // No post-commit verify read: db.batch is atomic and its final statement
@@ -517,13 +528,28 @@ export async function applyUnifiedStockAdd(db: D1Compat, input: UnifiedStockAddI
   return { actionKey, applied: true, alreadyApplied: false }
 }
 
-interface AvailableBatch {
+export interface StockedLot {
+  product_id: number
+  branch_id: number
   id: number
-  batch_key: string
+  quantity: number
+  unit_cost_usd: number | null
+  batch_key: string | null
   lot_code: string | null
   expiry_date: string | null
-  received_at: string | null
-  quantity: number
+}
+
+/**
+ * Every received date of the products that still holds stock at the branches, in the order the till sells them. One read.
+ * CROSS JOIN keeps the order products, their dates, their stock: left to itself SQLite reads every stocked date of the branch.
+ */
+export function readStockedLots(db: D1Compat, productIds: number[], branchIds: number[]): Promise<StockedLot[]> {
+  return db.prepare(`SELECT pb.variant_product_id AS product_id, bbs.branch_id, pb.id, bbs.quantity, pb.unit_cost_usd, pb.batch_key, pb.lot_code, pb.expiry_date
+    FROM json_each(@products) wanted
+    CROSS JOIN product_batches pb ON pb.variant_product_id = wanted.value AND pb.is_active = 1
+    CROSS JOIN branch_batch_stock bbs ON bbs.batch_id = pb.id AND bbs.branch_id IN (SELECT value FROM json_each(@branches)) AND bbs.quantity > 0
+    ORDER BY (pb.expiry_date IS NULL), pb.expiry_date, pb.received_at, pb.id`)
+    .all<StockedLot>({ products: JSON.stringify([...new Set(productIds)]), branches: JSON.stringify([...new Set(branchIds)]) })
 }
 
 interface SaleAllocation {
@@ -546,21 +572,35 @@ interface NormalizedSaleLine extends UnifiedStockSaleLine {
   allocations: SaleAllocation[]
 }
 
+/** The lines in receipts of at most 8, in the order of the sheet. A row that sells at several branches stays on one receipt. */
+function receiptsOf(lines: NormalizedSaleLine[]): NormalizedSaleLine[][] {
+  const receipts: NormalizedSaleLine[][] = []
+  for (let at = 0; at < lines.length;) {
+    let end = at + 1
+    while (end < lines.length && lines[end].rowNumber === lines[at].rowNumber) end += 1
+    const row = lines.slice(at, end)
+    const open = receipts[receipts.length - 1]
+    if (open && open.length + row.length <= MAX_RECEIPT_LINES) open.push(...row)
+    else receipts.push(row)
+    at = end
+  }
+  return receipts
+}
+
 /**
- * Atomically commits one `sale`/`saleN` import group.
+ * Atomically commits one `sale`/`saleN` import group: every receipt of it in one transaction, or nothing.
  *
- * The strict bounds are intentional Free-plan safeguards: parsing may accept
- * a large file, but one D1 transaction never grows without limit. Callers can
- * report the rejected group and ask the operator to split it rather than
- * risking Worker CPU exhaustion or a partially recorded sale.
+ * Each table is written by one statement however many lines there are, so a day of sales costs the same number of
+ * statements as a single line and fits every plan. The journal key names the group, so a group is written once.
  */
-export async function applyUnifiedStockSale(db: D1Compat, input: UnifiedStockSaleInput): Promise<UnifiedStockCommitResult> {
+export async function applyUnifiedStockSale(db: D1Compat, input: UnifiedStockSaleInput, lookAgain = true): Promise<UnifiedStockCommitResult> {
   const jobId = String(input.jobId || '').trim()
   const saleGroupKey = String(input.saleGroupKey || '').trim().slice(0, 120)
   if (!jobId) throw new Error('Import job id is required')
   if (!saleGroupKey) throw new Error('Sale group is required')
   if (!Array.isArray(input.lines) || input.lines.length === 0) throw new Error('Sale group has no lines')
-  if (input.lines.length > MAX_SALE_LINES) throw new Error(`Sale group exceeds the ${MAX_SALE_LINES}-line safety limit`)
+  const tooLong = sheetSaleTooLong(input.lines.length, Boolean(input.oneReceipt), input.maxLines)
+  if (tooLong) throw new Error(tooLong)
   // Same: an already-ISO date carried through from the import rows.
   const soldAt = normalizeToIsoDate(input.date, 'month-first')
   if (!soldAt) throw new Error('Sale date is invalid')
@@ -573,11 +613,13 @@ export async function applyUnifiedStockSale(db: D1Compat, input: UnifiedStockSal
   `).get<{ status: string }>({ jobId, actionKey })
   if (existing?.status === 'applied') return { actionKey, applied: true, alreadyApplied: true }
 
-  const seenRows = new Set<number>()
+  // One row may sell at several branches, each once.
+  const seenRows = new Set<string>()
   const lines: NormalizedSaleLine[] = input.lines.map((line) => {
     const rowNumber = positiveInteger(line.rowNumber, 'Row number')
-    if (seenRows.has(rowNumber)) throw new Error(`Sale group repeats row ${rowNumber}`)
-    seenRows.add(rowNumber)
+    const rowAtBranch = `${rowNumber}:${line.branchId}`
+    if (seenRows.has(rowAtBranch)) throw new Error(`Sale group repeats row ${rowNumber}`)
+    seenRows.add(rowAtBranch)
     const productName = String(line.productName || '').trim().slice(0, 240)
     const branchName = String(line.branchName || '').trim().slice(0, 160)
     if (!productName) throw new Error(`Product name is required on row ${rowNumber}`)
@@ -602,45 +644,36 @@ export async function applyUnifiedStockSale(db: D1Compat, input: UnifiedStockSal
   // reject a missing id, and run the same branchCanSell-backed guard as POS
   // before constructing any write statement. An already-applied replay has
   // returned above, so this only gates a new generated sale.
-  // sql-bound-params: bounded by construction — input.lines is capped by
-  // MAX_SALE_LINES (8), so this branch lookup can never approach D1's 100
-  // parameter ceiling.
   const branchIds = [...new Set(lines.map((line) => line.branchId))]
-  const branchParams = Object.fromEntries(branchIds.map((branchId, index) => [`branchId${index}`, branchId]))
   // role: a sale line is allowed by the branch ROLE (LC Store sells); the name is only a label.
   const branchRows = await db.prepare(`
-    SELECT id, name, role, is_active FROM branches
-    WHERE id IN (${branchIds.map((_, index) => `@branchId${index}`).join(', ')})
-  `).all<{ id: number; name: string | null; role: string | null; is_active: number | null }>(branchParams)
+    SELECT id, name, role, is_active, (SELECT value FROM settings WHERE key = 'exchange_rate') AS shop_rate FROM branches
+    WHERE id IN (SELECT value FROM json_each(@branches))
+  `).all<{ id: number; name: string | null; role: string | null; is_active: number | null; shop_rate: string | null }>({ branches: JSON.stringify(branchIds) })
   if (branchRows.length !== branchIds.length) throw new Error('Sale branch does not exist')
+  // The shop's own rate and the riel of every amount, as the till books them.
+  const exchangeRate = Number(branchRows[0].shop_rate) > 0 ? Number(branchRows[0].shop_rate) : 4100
   const unsellableBranch = firstUnsellableBranch(branchRows)
   if (unsellableBranch || branchRows.some((branch) => Number(branch.is_active ?? 1) !== 1)) throw new Error(WAREHOUSE_NOT_SELLABLE_ERROR)
   const branchNameById = new Map(branchRows.map((branch) => [Number(branch.id), String(branch.name || '').trim()]))
   for (const line of lines) line.branchName = branchNameById.get(line.branchId) || line.branchName
 
-  // Read each product/branch once, then reserve its available lots in memory
-  // in row order. The live quantities are asserted again *inside* db.batch;
-  // these reads decide allocation shape, not transaction safety.
-  const pools = new Map<string, AvailableBatch[]>()
-  const poolKeys = [...new Set(lines.map((line) => `${line.productId}:${line.branchId}`))]
-  for (const poolKey of poolKeys) {
-    const [productId, branchId] = poolKey.split(':').map(Number)
-    const rows = await db.prepare(`
-      SELECT pb.id, pb.batch_key, pb.lot_code, pb.expiry_date, pb.received_at,
-             COALESCE(bbs.quantity, 0) AS quantity
-      FROM products p
-      LEFT JOIN product_batches pb ON pb.variant_product_id = p.id AND pb.is_active = 1
-      LEFT JOIN branch_batch_stock bbs ON bbs.batch_id = pb.id AND bbs.branch_id = @branchId
-      WHERE p.id = @productId
-      ORDER BY (COALESCE(bbs.quantity, 0) > 0) DESC,
-               (pb.expiry_date IS NULL), pb.expiry_date, pb.received_at, pb.id
-      LIMIT 25
-    `).all<AvailableBatch>({ productId, branchId })
-    if (rows.length === 0) throw new Error(`Product ${productId} does not exist`)
-    pools.set(poolKey, rows.filter((row) => Number(row.id) > 0).map((row) => ({ ...row, quantity: Math.max(0, Number(row.quantity || 0)) })))
+  // Read the received dates once, then reserve them in memory in row order.
+  // The live quantities are asserted again *inside* db.batch; these reads
+  // decide allocation shape, not transaction safety.
+  const productIds = [...new Set(lines.map((line) => line.productId))]
+  const dated = new Map((await db.prepare(`
+    SELECT p.id, EXISTS (SELECT 1 FROM product_batches pb WHERE pb.variant_product_id = p.id AND pb.is_active = 1) AS dated
+    FROM products p WHERE p.id IN (SELECT value FROM json_each(@products))
+  `).all<{ id: number; dated: number }>({ products: JSON.stringify(productIds) })).map((row) => [Number(row.id), Boolean(row.dated)]))
+  const missing = productIds.find((productId) => !dated.has(productId))
+  if (missing) throw new Error(`Product ${missing} does not exist`)
+  const pools = new Map<string, StockedLot[]>()
+  for (const lot of await readStockedLots(db, productIds, branchIds)) {
+    const poolKey = `${lot.product_id}:${lot.branch_id}`
+    pools.set(poolKey, [...(pools.get(poolKey) || []), { ...lot, quantity: Number(lot.quantity) || 0 }])
   }
 
-  let allocationCount = 0
   // Explicit operator choices reserve their named batch before automatic
   // FIFO lines draw from the same pool. Otherwise an earlier unlabelled row
   // could consume that stock and make a valid explicit choice fail.
@@ -649,13 +682,13 @@ export async function applyUnifiedStockSale(db: D1Compat, input: UnifiedStockSal
     ...lines.filter((line) => !line.batchLabel),
   ]
   for (const line of allocationOrder) {
+    if (!dated.get(line.productId)) continue // Legacy product without batch history: aggregate stock is authoritative.
     const pool = pools.get(`${line.productId}:${line.branchId}`) || []
-    if (pool.length === 0) continue // Legacy product without batch history: aggregate stock is authoritative.
     let remaining = line.quantity
     const candidates = line.batchLabel
       ? pool.filter((batch) => normalizedBatchLabel(batch.batch_key || batch.lot_code) === line.batchLabel)
       : pool
-    if (line.batchLabel && candidates.length === 0) throw new Error(`Row ${line.rowNumber} received date was not found`)
+    if (line.batchLabel && candidates.length === 0) throw new Error(sheetRowDateUnknown(line.rowNumber))
     for (const batch of candidates) {
       if (remaining <= 0) break
       if (batch.quantity <= 0) continue
@@ -664,45 +697,43 @@ export async function applyUnifiedStockSale(db: D1Compat, input: UnifiedStockSal
       batch.quantity -= take
       remaining -= take
     }
-    if (remaining > 0.0000001) throw new Error(`Row ${line.rowNumber} has insufficient stock`)
-    if (line.allocations.length > MAX_ALLOCATIONS_PER_LINE) throw new Error(`Row ${line.rowNumber} exceeds the ${MAX_ALLOCATIONS_PER_LINE}-received-date safety limit`)
-    allocationCount += line.allocations.length
-    if (allocationCount > MAX_SALE_ALLOCATIONS) throw new Error(`Sale group exceeds the ${MAX_SALE_ALLOCATIONS}-allocation safety limit`)
+    if (remaining > 0.0000001) throw new Error(sheetRowShort(line.rowNumber))
   }
 
-  type Aggregate = { productId: number; productName: string; branchId: number; branchName: string; quantity: number }
-  const branchAggregates = new Map<string, Aggregate>()
-  const productTotals = new Map<number, number>()
+  const sold = new Map<string, { productId: number; branchId: number; quantity: number }>()
+  const taken = new Map<string, { batchId: number; branchId: number; quantity: number }>()
   for (const line of lines) {
     const key = `${line.productId}:${line.branchId}`
-    const aggregate = branchAggregates.get(key) || { productId: line.productId, productName: line.productName, branchId: line.branchId, branchName: line.branchName, quantity: 0 }
-    aggregate.quantity += line.quantity
-    branchAggregates.set(key, aggregate)
-    productTotals.set(line.productId, (productTotals.get(line.productId) || 0) + line.quantity)
+    const total = sold.get(key) || { productId: line.productId, branchId: line.branchId, quantity: 0 }
+    total.quantity += line.quantity
+    sold.set(key, total)
+    for (const allocation of line.allocations) {
+      const lotKey = `${allocation.batchId}:${line.branchId}`
+      const lotTotal = taken.get(lotKey) || { batchId: allocation.batchId, branchId: line.branchId, quantity: 0 }
+      lotTotal.quantity += allocation.quantity
+      taken.set(lotKey, lotTotal)
+    }
   }
-  const subtotalUsd = Math.round(lines.reduce((sum, line) => sum + line.quantity * line.sellingPriceUsd, 0) * 100) / 100
-  const uniqueBranches = [...new Set(lines.map((line) => line.branchId))]
+  const soldJson = JSON.stringify([...sold.values()])
+  const takenJson = JSON.stringify([...taken.values()])
   const firstRow = Math.min(...lines.map((line) => line.rowNumber))
   const guard = pendingGuard()
-  const common = { jobId, actionKey, clientRequestId }
+  const common = { jobId, actionKey }
   const statements: Array<{ sql: string; params: Record<string, unknown> }> = [{
     sql: `INSERT OR IGNORE INTO import_stock_action_commits
             (job_id, action_key, row_number, action_kind, status)
           VALUES (@jobId, @actionKey, @rowNumber, 'sale', 'pending')`,
     params: { ...common, rowNumber: firstRow },
+  }, {
+    sql: `INSERT INTO import_stock_action_guards (job_id, action_key, guard_key, guard_value)
+          SELECT @jobId, @actionKey, 'stock', CASE WHEN EXISTS (
+            SELECT 1 FROM json_each(@sold) x
+            LEFT JOIN branch_stock bs ON bs.product_id = json_extract(x.value,'$.productId') AND bs.branch_id = json_extract(x.value,'$.branchId')
+            WHERE COALESCE(bs.quantity, 0) < json_extract(x.value,'$.quantity')
+          ) THEN 0 ELSE 1 END
+          WHERE ${guard}`,
+    params: { ...common, sold: soldJson },
   }]
-
-  for (const aggregate of branchAggregates.values()) {
-    const guardKey = `stock:${aggregate.productId}:${aggregate.branchId}`
-    statements.push({
-      sql: `INSERT INTO import_stock_action_guards (job_id, action_key, guard_key, guard_value)
-            SELECT @jobId, @actionKey, @guardKey,
-              CASE WHEN COALESCE((SELECT quantity FROM branch_stock
-                WHERE product_id = @productId AND branch_id = @branchId), 0) >= @quantity THEN 1 ELSE 0 END
-            WHERE ${guard}`,
-      params: { ...common, guardKey, ...aggregate },
-    })
-  }
   // CUTOVER-LR: every line addressed to a retired branch whose landing the operator confirmed re-proves that pair in
   // this batch (addressed still retired, landing still active and selling). Absent while every branch is active.
   const redirectGuards = new Map<string, { addressed: number; effect: number; sells: 1 }>()
@@ -719,184 +750,180 @@ export async function applyUnifiedStockSale(db: D1Compat, input: UnifiedStockSal
       params: { ...common, branchRedirectGuardsJson: JSON.stringify([...redirectGuards.values()]) },
     })
   }
-  const batchGuardTotals = new Map<string, { batchId: number; branchId: number; quantity: number }>()
-  for (const line of lines) {
-    for (const allocation of line.allocations) {
-      const key = `${allocation.batchId}:${line.branchId}`
-      const total = batchGuardTotals.get(key) || { batchId: allocation.batchId, branchId: line.branchId, quantity: 0 }
-      total.quantity += allocation.quantity
-      batchGuardTotals.set(key, total)
-    }
-  }
-  for (const total of batchGuardTotals.values()) {
-    const guardKey = `batch:${total.batchId}:${total.branchId}`
+  if (taken.size) {
     statements.push({
       sql: `INSERT INTO import_stock_action_guards (job_id, action_key, guard_key, guard_value)
-            SELECT @jobId, @actionKey, @guardKey,
-              CASE WHEN COALESCE((SELECT quantity FROM branch_batch_stock
-                WHERE batch_id = @batchId AND branch_id = @branchId), 0) >= @quantity THEN 1 ELSE 0 END
+            SELECT @jobId, @actionKey, 'batch', CASE WHEN EXISTS (
+              SELECT 1 FROM json_each(@taken) x
+              LEFT JOIN branch_batch_stock bbs ON bbs.batch_id = json_extract(x.value,'$.batchId') AND bbs.branch_id = json_extract(x.value,'$.branchId')
+              WHERE COALESCE(bbs.quantity, 0) < json_extract(x.value,'$.quantity')
+            ) THEN 0 ELSE 1 END
             WHERE ${guard}`,
-      params: { ...common, guardKey, ...total },
+      params: { ...common, taken: takenJson },
     })
   }
 
-  const itemSnapshot = JSON.stringify(lines.map((line) => ({
-    row: line.rowNumber, product_id: line.productId, product_name: line.productName,
-    branch_id: line.branchId, quantity: line.quantity, price_usd: line.sellingPriceUsd,
-  })))
   // Job-scoped: the sale group key is only date + ordinal ("sale", "sale2"),
   // so hashing it alone gave every import job's same-date group the SAME
   // number for a different sale (client_request_id is job-scoped, so nothing
   // deduped it). Still deterministic per job, so a same-job retry is stable.
   const receiptHash = await sha256Hex(`${jobId}:${saleGroupKey}`)
-  const receiptNumber = `IMP-${soldAt.replace(/-/g, '')}-${receiptHash.slice(0, 8).toUpperCase()}`
-  const branchId = uniqueBranches.length === 1 ? uniqueBranches[0] : null
-  const branchName = uniqueBranches.length === 1 ? lines[0].branchName : 'Multiple branches'
-  const creationSnapshotJson = buildSaleCreationSnapshot({
-    origin: 'stock_action_import',
-    recordedAt: input.recordedAt,
-    saleAt: soldAt,
-    receiptNumber,
-    actor: input.actor,
-    cashierName: 'Unified stock import',
-    saleStatus: 'completed',
-    items: lines.map((line) => ({
-      product_id: line.productId,
-      product_name: line.productName,
-      quantity: line.quantity,
-      applied_price_usd: line.sellingPriceUsd,
-      total_usd: Math.round(line.quantity * line.sellingPriceUsd * 100) / 100,
-    })),
-    totalUsd: subtotalUsd,
-    paymentMethod: 'Cash',
-    paymentDetails: [{ method: 'Cash', amount_usd: subtotalUsd, amount_khr: 0 }],
-    amountPaidUsd: subtotalUsd,
-    amountPaidKhr: 0,
-    changeUsd: 0,
-    changeKhr: 0,
-    isDelivery: false,
-    deliveryFeeUsd: 0,
-    customerSnapshot: null,
-    membershipSnapshot: null,
+  const receiptBase = `IMP-${soldAt.replace(/-/g, '')}-${receiptHash.slice(0, 8).toUpperCase()}`
+  const receipts = receiptsOf(lines).map((receiptLines, index) => {
+    const part = index ? `-${index + 1}` : ''
+    const receiptNumber = `${receiptBase}${part}`
+    const branches = new Set(receiptLines.map((line) => line.branchId))
+    const subtotalUsd = Math.round(receiptLines.reduce((sum, line) => sum + line.quantity * line.sellingPriceUsd, 0) * 100) / 100
+    return {
+      lines: receiptLines,
+      row: {
+        receiptNumber,
+        clientRequestId: `${clientRequestId}${part}`,
+        branchId: branches.size === 1 ? receiptLines[0].branchId : null,
+        branchName: branches.size === 1 ? receiptLines[0].branchName : 'Multiple branches',
+        subtotalUsd,
+        subtotalKhr: multiplyMoney4(subtotalUsd, exchangeRate),
+        items: JSON.stringify(receiptLines.map((line) => ({
+          row: line.rowNumber, product_id: line.productId, product_name: line.productName,
+          branch_id: line.branchId, quantity: line.quantity, price_usd: line.sellingPriceUsd,
+        }))),
+        creationSnapshotJson: buildSaleCreationSnapshot({
+          origin: 'stock_action_import',
+          recordedAt: input.recordedAt,
+          saleAt: soldAt,
+          receiptNumber,
+          actor: input.actor,
+          cashierName: 'Unified stock import',
+          saleStatus: 'completed',
+          items: receiptLines.map((line) => ({
+            product_id: line.productId,
+            product_name: line.productName,
+            quantity: line.quantity,
+            applied_price_usd: line.sellingPriceUsd,
+            total_usd: Math.round(line.quantity * line.sellingPriceUsd * 100) / 100,
+          })),
+          totalUsd: subtotalUsd,
+          paymentMethod: 'Cash',
+          paymentDetails: [{ method: 'Cash', amount_usd: subtotalUsd, amount_khr: 0 }],
+          amountPaidUsd: subtotalUsd,
+          amountPaidKhr: 0,
+          changeUsd: 0,
+          changeKhr: 0,
+          isDelivery: false,
+          deliveryFeeUsd: 0,
+          customerSnapshot: null,
+          membershipSnapshot: null,
+        }),
+      },
+    }
   })
+  const receiptsJson = JSON.stringify(receipts.map((receipt) => receipt.row))
+  const receiptNumbers = JSON.stringify(receipts.map((receipt) => receipt.row.receiptNumber))
   // In-transaction receipt uniqueness (receipt_number has no UNIQUE index):
-  // another sale holding this number fails the guard CHECK and rolls the
-  // whole group back; reported below as a receipt collision.
+  // another sale holding one of these numbers fails the guard CHECK and rolls
+  // the whole group back; reported below as a receipt collision.
   statements.push({
     sql: `INSERT INTO import_stock_action_guards (job_id, action_key, guard_key, guard_value)
           SELECT @jobId, @actionKey, 'receipt',
-            CASE WHEN NOT EXISTS (SELECT 1 FROM sales WHERE receipt_number = @receiptNumber) THEN 1 ELSE 0 END
+            CASE WHEN EXISTS (SELECT 1 FROM sales WHERE receipt_number IN (SELECT value FROM json_each(@receiptNumbers))) THEN 0 ELSE 1 END
           WHERE ${guard}`,
-    params: { ...common, receiptNumber },
-  })
-  statements.push({
+    params: { ...common, receiptNumbers },
+  }, {
     sql: `INSERT INTO sales (
             receipt_number, client_request_id, cashier_name, branch_id, branch_name,
-            payment_method, payment_currency, subtotal_usd, total_usd, amount_paid_usd,
+            payment_method, payment_currency, exchange_rate, subtotal_usd, subtotal_khr, total_usd, total_khr, amount_paid_usd,
             loyalty_accrual, sale_status, notes, items, creation_snapshot_json, created_at, updated_at
           )
-          SELECT @receiptNumber, @clientRequestId, 'Unified stock import', @branchId, @branchName,
-            'Cash', 'USD', @subtotalUsd, @subtotalUsd, @subtotalUsd,
-            ${loyaltyAccrualSql()}, 'completed', @notes, @items, @creationSnapshotJson, @soldAt, CURRENT_TIMESTAMP
-          WHERE ${guard}`,
-    params: {
-      ...common,
-      receiptNumber,
-      branchId,
-      branchName,
-      subtotalUsd,
-      notes: `Unified stock import ${jobId}, group ${saleGroupKey}`,
-      items: itemSnapshot,
-      creationSnapshotJson,
-      soldAt,
-    },
+          SELECT json_extract(r.value,'$.receiptNumber'), json_extract(r.value,'$.clientRequestId'), 'Unified stock import',
+            json_extract(r.value,'$.branchId'), json_extract(r.value,'$.branchName'), 'Cash', 'USD', @exchangeRate,
+            json_extract(r.value,'$.subtotalUsd'), json_extract(r.value,'$.subtotalKhr'), json_extract(r.value,'$.subtotalUsd'),
+            json_extract(r.value,'$.subtotalKhr'), json_extract(r.value,'$.subtotalUsd'),
+            ${loyaltyAccrualSql()}, 'completed', @notes, json_extract(r.value,'$.items'), json_extract(r.value,'$.creationSnapshotJson'), @soldAt, CURRENT_TIMESTAMP
+          FROM json_each(@receipts) r WHERE ${guard} ORDER BY r.key`,
+    params: { ...common, receipts: receiptsJson, exchangeRate, notes: `Unified stock import ${jobId}, group ${saleGroupKey}`, soldAt },
   })
 
-  for (const line of lines) {
+  // The lines of all receipts, counted through: a line's sale item is found again by its place in this list.
+  const written = receipts.flatMap((receipt) => receipt.lines.map((line) => ({ line, clientRequestId: receipt.row.clientRequestId })))
+  const linesJson = JSON.stringify(written.map(({ line, clientRequestId: receipt }) => {
+    const totalUsd = Math.round(line.quantity * line.sellingPriceUsd * 100) / 100
     // The sheet's own cost cell, $0 included. A blank cell is an unknown cost (NULL): the catalog cost of the day
     // this file is imported is not what a past sale's goods cost.
     const costPriceUsd = line.costPriceUsd ?? null
-    const totalUsd = Math.round(line.quantity * line.sellingPriceUsd * 100) / 100
     const primaryAllocation = line.allocations[0]
-    statements.push({
-      sql: `INSERT INTO sale_items (
-              sale_id, product_id, product_name, quantity, unit, applied_price_usd,
-              cost_price_usd, total_usd, branch_id, price_mode, base_price_usd,
-              batch_id, batch_label, batch_expiry_date
-            )
-            SELECT (SELECT id FROM sales WHERE client_request_id = @clientRequestId AND client_request_id <> ''),
-              @productId, @productName, @quantity, 'pcs', @sellingPriceUsd,
-              @costPriceUsd, @totalUsd, @branchId, 'selling', @sellingPriceUsd,
-              @batchId, @batchLabel, @batchExpiryDate
-            WHERE ${guard}`,
-      params: {
-        ...common, ...line, costPriceUsd, totalUsd,
-        batchId: primaryAllocation?.batchId ?? null,
-        batchLabel: primaryAllocation?.lotCode ?? null,
-        batchExpiryDate: primaryAllocation?.expiryDate ?? null,
-      },
-    })
-    for (const allocation of line.allocations) {
-      statements.push({
-        sql: `INSERT INTO sale_item_batch_allocations
-                (sale_item_id, batch_id, branch_id, quantity, lot_code, expiry_date)
-              SELECT (
-                  SELECT si.id FROM sale_items si
-                  WHERE si.sale_id = (SELECT id FROM sales WHERE client_request_id = @clientRequestId AND client_request_id <> '')
-                  ORDER BY si.id DESC LIMIT 1
-                ), @batchId, @branchId, @quantity, @lotCode, @expiryDate
-              WHERE ${guard}`,
-        params: { ...common, ...allocation, branchId: line.branchId },
-      })
-      statements.push({
-        sql: `UPDATE branch_batch_stock SET quantity = quantity - @quantity, updated_at = CURRENT_TIMESTAMP
-              WHERE batch_id = @batchId AND branch_id = @branchId AND ${guard}`,
-        params: { ...common, ...allocation, branchId: line.branchId },
-      })
+    return {
+      receipt, productId: line.productId, productName: line.productName, quantity: line.quantity, branchId: line.branchId, branchName: line.branchName,
+      sellingPriceUsd: line.sellingPriceUsd, sellingPriceKhr: multiplyMoney4(line.sellingPriceUsd, exchangeRate),
+      costPriceUsd, totalUsd, totalKhr: multiplyMoney4(totalUsd, exchangeRate),
+      batchId: primaryAllocation?.batchId ?? null, batchLabel: primaryAllocation?.lotCode ?? null, batchExpiryDate: primaryAllocation?.expiryDate ?? null,
+      addressedBranchName: positiveId(line.addressedBranchId) ? line.addressedBranchName ?? null : null,
+      totalCostUsd: costPriceUsd == null ? null : multiplyMoney4(costPriceUsd, line.quantity),
+      reason: `Unified stock import ${jobId}, group ${saleGroupKey}, row ${line.rowNumber}${addressedSuffix(line.addressedBranchName, line.branchName)}`,
+      // Full coverage required: a single allocation that covers only part
+      // of the line (rest drawn from legacy unlotted stock) must not
+      // claim the whole movement for that lot.
+      movementBatchId: line.allocations.length === 1 && line.allocations[0].quantity === line.quantity ? line.allocations[0].batchId : null,
     }
-    const lineRedirected = positiveId(line.addressedBranchId) != null
+  }))
+  const field = (name: string) => `json_extract(x.value,'$.${name}')`
+  const lineOfItsSale = `FROM json_each(@lines) x CROSS JOIN sales s ON s.client_request_id = ${field('receipt')} AND s.client_request_id <> '' WHERE ${guard} ORDER BY x.key`
+  statements.push({
+    sql: `INSERT INTO sale_items (
+            sale_id, product_id, product_name, quantity, unit, applied_price_usd, applied_price_khr,
+            cost_price_usd, total_usd, total_khr, branch_id, price_mode, base_price_usd, base_price_khr,
+            batch_id, batch_label, batch_expiry_date
+          )
+          SELECT s.id, ${field('productId')}, ${field('productName')}, ${field('quantity')}, 'pcs', ${field('sellingPriceUsd')}, ${field('sellingPriceKhr')},
+            ${field('costPriceUsd')}, ${field('totalUsd')}, ${field('totalKhr')}, ${field('branchId')}, 'selling', ${field('sellingPriceUsd')}, ${field('sellingPriceKhr')},
+            ${field('batchId')}, ${field('batchLabel')}, ${field('batchExpiryDate')}
+          ${lineOfItsSale}`,
+    params: { ...common, lines: linesJson },
+  })
+  if (taken.size) {
+    const allocations = JSON.stringify(written.flatMap(({ line }, index) => line.allocations.map((allocation) => ({ ...allocation, at: index + 1, branchId: line.branchId }))))
     statements.push({
-      // 0084: single-lot lines stamp their lot; a line allocated across
-      // several lots stays NULL (the per-lot detail is in
-      // sale_item_batch_allocations), blank-honest.
-      sql: `INSERT INTO inventory_movements (
-              product_id, product_name, branch_id, branch_name${lineRedirected ? ', addressed_branch_name' : ''}, movement_type,
-              quantity, unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, reference_id, created_at, batch_id
-            )
-            SELECT @productId, @productName, @branchId, @branchName${lineRedirected ? ', @addressedBranchName' : ''}, 'sale',
-              -@quantity, @costPriceUsd, NULL, @totalCostUsd, NULL, @reason,
-              (SELECT id FROM sales WHERE client_request_id = @clientRequestId AND client_request_id <> ''), @soldAt, @movementBatchId
-            WHERE ${guard}`,
-      params: {
-        ...common, ...line, costPriceUsd,
-        totalCostUsd: costPriceUsd == null ? null : multiplyMoney4(costPriceUsd, line.quantity),
-        reason: `Unified stock import ${jobId}, group ${saleGroupKey}, row ${line.rowNumber}${addressedSuffix(line.addressedBranchName, line.branchName)}`,
-        soldAt,
-        // Full coverage required: a single allocation that covers only part
-        // of the line (rest drawn from legacy unlotted stock) must not
-        // claim the whole movement for that lot.
-        movementBatchId: line.allocations.length === 1 && line.allocations[0].quantity === line.quantity
-          ? line.allocations[0].batchId : null,
-      },
+      sql: `INSERT INTO sale_item_batch_allocations (sale_item_id, batch_id, branch_id, quantity, lot_code, expiry_date)
+            SELECT item.id, ${field('batchId')}, ${field('branchId')}, ${field('quantity')}, ${field('lotCode')}, ${field('expiryDate')}
+            FROM json_each(@allocations) x JOIN (
+              SELECT si.id, ROW_NUMBER() OVER (ORDER BY si.id) AS at
+              FROM json_each(@receipts) r
+              CROSS JOIN sales s ON s.client_request_id = json_extract(r.value,'$.clientRequestId') AND s.client_request_id <> ''
+              CROSS JOIN sale_items si ON si.sale_id = s.id
+            ) item ON item.at = ${field('at')}
+            WHERE ${guard} ORDER BY x.key`,
+      params: { ...common, allocations, receipts: receiptsJson },
+    }, {
+      sql: `UPDATE branch_batch_stock SET quantity = branch_batch_stock.quantity - json_extract(x.value,'$.quantity'), updated_at = CURRENT_TIMESTAMP
+            FROM json_each(@taken) x
+            WHERE branch_batch_stock.batch_id = json_extract(x.value,'$.batchId') AND branch_batch_stock.branch_id = json_extract(x.value,'$.branchId') AND ${guard}`,
+      params: { ...common, taken: takenJson },
     })
   }
-
-  for (const aggregate of branchAggregates.values()) {
-    statements.push({
-      sql: `UPDATE branch_stock SET quantity = quantity - @quantity
-            WHERE product_id = @productId AND branch_id = @branchId AND ${guard}`,
-      params: { ...common, ...aggregate },
-    })
-  }
-  for (const productId of productTotals.keys()) {
-    statements.push({
-      sql: `UPDATE products SET
-              stock_quantity = COALESCE((SELECT SUM(quantity) FROM branch_stock WHERE product_id = @productId), 0),
-              updated_at = CURRENT_TIMESTAMP
-            WHERE id = @productId AND ${guard}`,
-      params: { ...common, productId },
-    })
-  }
+  const redirected = redirectGuards.size > 0
+  statements.push({
+    // 0084: single-lot lines stamp their lot; a line allocated across
+    // several lots stays NULL (the per-lot detail is in
+    // sale_item_batch_allocations), blank-honest.
+    sql: `INSERT INTO inventory_movements (
+            product_id, product_name, branch_id, branch_name${redirected ? ', addressed_branch_name' : ''}, movement_type,
+            quantity, unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, reference_id, created_at, batch_id
+          )
+          SELECT ${field('productId')}, ${field('productName')}, ${field('branchId')}, ${field('branchName')}${redirected ? `, ${field('addressedBranchName')}` : ''}, 'sale',
+            -${field('quantity')}, ${field('costPriceUsd')}, NULL, ${field('totalCostUsd')}, NULL, ${field('reason')}, s.id, @soldAt, ${field('movementBatchId')}
+          ${lineOfItsSale}`,
+    params: { ...common, lines: linesJson, soldAt },
+  }, {
+    sql: `UPDATE branch_stock SET quantity = branch_stock.quantity - json_extract(x.value,'$.quantity')
+          FROM json_each(@sold) x
+          WHERE branch_stock.product_id = json_extract(x.value,'$.productId') AND branch_stock.branch_id = json_extract(x.value,'$.branchId') AND ${guard}`,
+    params: { ...common, sold: soldJson },
+  }, {
+    sql: `UPDATE products SET
+            stock_quantity = COALESCE((SELECT SUM(quantity) FROM branch_stock WHERE product_id = products.id), 0),
+            updated_at = CURRENT_TIMESTAMP
+          WHERE id IN (SELECT json_extract(value,'$.productId') FROM json_each(@sold)) AND ${guard}`,
+    params: { ...common, sold: soldJson },
+  })
   statements.push(
     {
       sql: `DELETE FROM import_stock_action_guards WHERE job_id = @jobId AND action_key = @actionKey AND ${guard}`,
@@ -912,11 +939,14 @@ export async function applyUnifiedStockSale(db: D1Compat, input: UnifiedStockSal
   try {
     await executeStockTransaction(db, statements, 'retry')
   } catch (error) {
-    const holder = await db.prepare(`SELECT client_request_id FROM sales WHERE receipt_number = @receiptNumber LIMIT 1`)
-      .get<{ client_request_id: string | null }>({ receiptNumber })
-    if (holder && holder.client_request_id !== clientRequestId) {
-      throw new Error(`Sale group ${saleGroupKey} could not be recorded: receipt number ${receiptNumber} is already held by another sale. Nothing was written for this group.`)
+    const own = new Set(receipts.map((receipt) => receipt.row.clientRequestId))
+    const holder = (await db.prepare(`SELECT receipt_number, client_request_id FROM sales WHERE receipt_number IN (SELECT value FROM json_each(@receiptNumbers))`)
+      .all<{ receipt_number: string; client_request_id: string | null }>({ receiptNumbers })).find((sale) => !own.has(String(sale.client_request_id)))
+    if (holder) {
+      throw new Error(`Sale group ${saleGroupKey} could not be recorded: receipt number ${holder.receipt_number} is already held by another sale. Nothing was written for this group.`)
     }
+    // Sold in the moment between looking and writing: nothing was written, so look once more.
+    if (lookAgain && /CHECK constraint failed/i.test(error instanceof Error ? error.message : '')) return applyUnifiedStockSale(db, input, false)
     throw error
   }
   const committed = await db.prepare(`

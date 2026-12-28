@@ -869,7 +869,8 @@ function manualChunks(id: string): string | undefined {
     // cycle noted elsewhere in this file). Same fix as every other case here:
     // give the widely-shared module its own chunk so no single consumer's
     // chunk absorbs it.
-    if (normalized.endsWith('/src/utils/lazyImport.ts')) {
+    // The keyboard's height for a window: it already rode here, and the shopper's account sheet (catalog-public, which loads this chunk) asks for it too.
+    if (normalized.endsWith('/src/utils/lazyImport.ts') || normalized.endsWith('/src/utils/useVisualViewportInset.ts')) {
       return 'lazy-import-utils'
     }
     if (normalized.includes('/src/components/auth/Login.tsx')) return 'auth-login'
@@ -898,6 +899,8 @@ function manualChunks(id: string): string | undefined {
       || normalized.includes('/src/components/catalog/catalogUi.tsx')
       || normalized.includes('/src/components/catalog/catalogAssetUrls.ts')
       || normalized.includes('/src/components/catalog/portalCatalogDisplay.ts')
+      // portalTillPrice.ts (the till's price of one piece) is imported by portalCatalogDisplay above and PortalPromoStrip (catalog-public-controls).
+      || normalized.includes('/src/components/catalog/portalTillPrice.ts')
       || normalized.includes('/src/components/catalog/portalEditorUtils.ts')
       // portalNavSearchSlot.ts (the tab bar's search slot context) is lent by CatalogPreviewSurface and
       // consumed by CatalogProductsSection (catalog-products), so it lives in the shared core chunk.
@@ -1072,6 +1075,8 @@ function manualChunks(id: string): string | undefined {
     // StockQty is used by three staff screens that load without the detail modals: its own tiny chunk keeps it out of
     // product-detail (which would load up front for them) and out of app-shared (the storefront closure).
     if (normalized.includes('/src/components/inventory/StockQty.tsx')) return 'stock-qty'
+    // Kind and Note, asked by the stock window and by the short confirms of several staff pages: out of app-shared for the same reason.
+    if (normalized.endsWith('/src/components/inventory/StockKindNote.tsx') || normalized.endsWith('/src/utils/stockKindNote.ts')) return 'stock-kind-note'
     if (
       normalized.includes('/src/components/products/surfaces/ProductDetailModal.tsx')
       || normalized.includes('/src/components/inventory/ProductDetailModal.tsx')
