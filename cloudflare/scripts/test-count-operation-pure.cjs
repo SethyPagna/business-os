@@ -108,6 +108,17 @@ const COUNTER = { inventory: true, products: true, branches: true, inventory_che
     assert.equal((await approve(id, [{ productId: SERUM, stock_reason: 'Correction' }])).status, 200)
     assert.equal(stock(), held - 1)
     assert.equal(units(rows(mark), 'count'), 1)
+    assert.ok(rows(mark).every((row) => row.reason.includes('Correction: Old count')), `the counter's note stays: ${JSON.stringify(rows(mark))}`)
+
+    // One with no note of its own (the sentence the server writes by itself): the approver gives both.
+    id = await made(total(-1, { stock_reason: 'Correction' }), 'no note')
+    world.raw.prepare("UPDATE inventory_check_items SET reason='Count differs from stock' WHERE session_id=?").run(id)
+    held = stock()
+    assert.equal((await approve(id)).json.code, 'stock_reason_required')
+    assert.equal((await approve(id, [{ productId: SERUM, stock_reason: 'Missing' }])).json.code, 'stock_note_required')
+    assert.equal(stock(), held)
+    assert.equal((await approve(id, [{ productId: SERUM, stock_reason: 'Missing', note: 'Checked twice' }])).status, 200)
+    assert.equal(stock(), held - 1)
 
     // A counter who cannot see stock is asked nothing (the question would say it differs): the approver says both the reason and the note.
     const blind = await submit({ productId: SERUM, countedQuantity: stock() - 1, seenQuantity: stock(), checked: false }, 'clerk')
