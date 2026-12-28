@@ -138,6 +138,25 @@ const COUNTER = { inventory: true, products: true, branches: true, inventory_che
     assert.deepEqual(read.json.units.map((unit) => [unit.stock_reason, unit.note]), [['Broken', 'Seal broken']])
     shop.checkFigures('end')
 
+    // A person who does not see stock reads a colleague's words without the saved reason, which would tell the count was lower: the list, the overlay, the count and its history.
+    id = await made(total(-1, { stock_reason: 'Missing', note: 'two gone' }), 'blind readers')
+    const read4 = async (as) => {
+      const get = async (path) => { const answer = await shop.call('GET', path, undefined, { as }); assert.equal(answer.status, 200, `${path}: ${JSON.stringify(answer.json)}`); return answer.json }
+      return {
+        list: (await get(`/api/inventory-checks/products?branchId=${SHOP}`)).items.find((row) => row.id === SERUM).check_note,
+        overlay: (await get(`/api/inventory-checks/overlay?branchId=${SHOP}&ids=${SERUM}`)).items[0].check.note,
+        count: (await get(`/api/inventory-checks/sessions/${id}`)).items[0],
+        history: JSON.stringify(await get(`/api/inventory-checks/sessions/${id}/history`)),
+      }
+    }
+    const blindly = await read4('clerk')
+    assert.deepEqual([blindly.list, blindly.overlay, blindly.count.reason, blindly.count.stock_reason, blindly.count.note], ['two gone', 'two gone', 'two gone', null, 'two gone'])
+    assert.ok(blindly.history.includes('two gone') && !blindly.history.includes('Missing'), blindly.history)
+    const sighted = await read4('counter')
+    assert.deepEqual([sighted.list, sighted.overlay, sighted.count.reason, sighted.count.stock_reason, sighted.count.note], ['Missing: two gone', 'Missing: two gone', 'Missing: two gone', 'Missing', 'two gone'])
+    assert.ok(sighted.history.includes('Missing: two gone'), sighted.history)
+    assert.equal((await approve(id)).status, 200)
+
     // Moved units are given by the date with the smallest shortage, as one Set of the dates gives them: the loss stays on the date really counted lower.
     const receive = (batch, quantity) => world.stockWrite(() => {
       world.raw.prepare('INSERT OR IGNORE INTO branch_batch_stock(batch_id,branch_id,quantity) VALUES(?,?,0)').run(batch, SHOP)
