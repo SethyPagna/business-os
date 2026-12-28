@@ -49,22 +49,37 @@ async function main() {
       assert.equal(db().prepare('SELECT allocations_json FROM transfer_operation_members').get().allocations_json,member.allocations_json)
     })
   }
-  for (const existing of [false,true]) await check(`merge destination lot existing=${existing}: clone cost or preserve existing; movement always values source`, async () => {
+  // Units moved into another product join a received date there only with the same day, cost and supplier. Any other date keeps
+  // its cost and its units, and the moved ones get a date of their own. The movements always carry the source's cost.
+  for (const [there, twin, joins] of [
+    ['no received date with this code', '', false],
+    ['one with the same code at $99', "batch_key='lot-1',lot_code='lot-1',unit_cost_usd=99", false],
+    ['one with the same code, day, cost and supplier', "batch_key='lot-1',lot_code='lot-1',unit_cost_usd=0", true],
+  ]) await check(`moved into a product that has ${there}: ${joins ? 'joins it' : 'a date of its own at the source cost'}; movements keep the source cost through undo and redo`, async () => {
     seed(1)
     h.setMerge({id:2,name:'Product 2'})
-    // Lots have no KHR column; use captured source product, not target.
-    if (existing) seedFixture(db(), () => db().exec("UPDATE product_batches SET batch_key='lot-1',lot_code='lot-1',unit_cost_usd=99 WHERE id=2"))
+    seedFixture(db(), () => db().exec(`UPDATE product_batches SET supplier_name='Supplier One'; ${twin && `UPDATE product_batches SET ${twin} WHERE id=2`}`))
+    const lot = id => db().prepare(`SELECT unit_cost_usd AS cost,supplier_name AS supplier,
+      (SELECT COALESCE(SUM(quantity),0) FROM branch_batch_stock WHERE batch_id=product_batches.id) AS units FROM product_batches WHERE id=?`).get(id)
+    const before = lot(2)
     const result = await h.request('branches','/transfer',{...h.intent(1,1,'merge_cost_snapshot',false),batchId:1})
     assert.equal(result.status,200,JSON.stringify(result))
-    const allocation = JSON.parse(db().prepare('SELECT allocations_json FROM transfer_operation_members').get().allocations_json)[0]
-    const lot = db().prepare('SELECT unit_cost_usd FROM product_batches WHERE id=?').get(allocation.destination_batch_id)
-    assert.deepEqual(lot,existing ? {unit_cost_usd:99} : {unit_cost_usd:0})
+    const destination = JSON.parse(db().prepare('SELECT allocations_json FROM transfer_operation_members').get().allocations_json)[0].destination_batch_id
+    assert.equal(destination === 2,joins)
+    assert.deepEqual(lot(destination),{cost:0,supplier:'Supplier One',units:joins ? 12.5 : 2.5})
+    if (!joins) assert.deepEqual(lot(2),before,'the date that was there keeps its cost and its units')
+    const units = () => [lot(1).units,lot(destination).units]
+    const steps = [[units(),costs().length]]
     for (const row of costs()) assert.deepEqual(fields(row),[0,null,0,null])
+    // Lots have no KHR column; use captured source product, not target.
     seedFixture(db(), () => db().exec('UPDATE products SET cost_price_usd=4,cost_price_khr=5; UPDATE product_batches SET unit_cost_usd=6'))
     for (const [direction,generation] of [['undo',0],['redo',1]]) {
       assert.equal((await reverse(result.body.action_history_id,direction,generation)).status,200)
       for (const row of costs()) assert.deepEqual(fields(row),[0,null,0,null])
+      steps.push([units(),costs().length])
     }
+    const [moved,back] = joins ? [[7.5,12.5],[10,10]] : [[7.5,2.5],[10,0]]
+    assert.deepEqual(steps,[[moved,2],[back,4],[moved,6]])
   })
   await check('merge from a lot with NO recorded cost: destination lot is NULL, never the catalog cost',async()=>{
     seed(1,{unknown:true})

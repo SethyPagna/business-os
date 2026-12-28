@@ -23,8 +23,10 @@ async function setup(single = false) {
     VALUES(10004,'Unmerged child',1,10001,'2026-09-01 00:00:00')`).run())
   d1.db.prepare(`INSERT INTO promotion_rules(title,product_ids,updated_at)
     VALUES('Shared member offer','[10001,10002,10003]','2026-09-01 00:00:00')`).run()
-  // Lots meet by RECEIVED DATE (16 Nov 2026): 99002 arrived the same day as the keeper's lot 99001 (the key is kept too, as before).
-  d1.db.exec(`UPDATE product_batches SET batch_key='receipt-a', received_at='2026-09-01' WHERE id=99002;
+  // Lots join when they are one purchase: the same received date, supplier, payment and due date (27 Dec 2026). So 99002 joins the
+  // keeper's lot 99001 (the key is kept too, as before) and its sale and return allocations move with it: the races below need that.
+  d1.db.exec(`UPDATE product_batches SET batch_key='receipt-a', received_at='2026-09-01', supplier_id=41, supplier_name='Supplier A',
+      payment_status='paid', credit_due_date=NULL WHERE id=99002;
     INSERT INTO sales(id,branch_id) VALUES(17000,1);
     INSERT INTO sale_items(id,sale_id,product_id,quantity,branch_id) VALUES(17001,17000,10001,1,1);
     INSERT INTO sale_item_batch_allocations(id,sale_item_id,batch_id,branch_id,quantity) VALUES(17002,17001,99002,1,1);
