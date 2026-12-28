@@ -15,6 +15,8 @@ assert.deepEqual(restore.map((entry) => [entry.productId, entry.imagePaths]), [
 ], 'the photos of before, cover first')
 assert.deepEqual(detach, [2], 'a product that had no photo has none again')
 assert.deepEqual(photosBeforeRun([]), { restore: [], detach: [] })
+const five = ['/a.jpg', '/b.jpg', '/c.jpg', '/d.jpg', '/e.jpg']
+assert.deepEqual(photosBeforeRun([change(5, '/a.jpg', five)]).restore[0].imagePaths, five, 'all five photos an administrator gave it')
 
 const modal = fs.readFileSync(new URL('../src/components/products/WireImagesReviewModal.tsx', import.meta.url), 'utf8')
 assert.equal((modal.match(/onUnwire\(/g) ?? []).length, 1, 'photos are detached in one place')
