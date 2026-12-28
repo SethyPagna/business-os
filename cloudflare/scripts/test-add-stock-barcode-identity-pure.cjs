@@ -185,6 +185,7 @@ const damagedLotActions = loadReal('lib/damagedLotActions.ts', {
 const inventoryRoute = loadReal('routes/inventory.ts', { '../lib/schemaObjectProbe': require('./harness/schema_object_probe.cjs'),
   '../lib/continuousReadWindow': loadReal('lib/continuousReadWindow.ts'),
   '../lib/acquisitionCostAccess': acquisitionCostAccess,
+  '../lib/inventoryCheckAccess': loadReal('lib/inventoryCheckAccess.ts', { './permissions': permissions, './acquisitionCostAccess': acquisitionCostAccess }),
   '../lib/stockCondition': stockCondition,
   '../lib/damagedLotActions': damagedLotActions,
   '../lib/moneyPrecision': moneyPrecision,
