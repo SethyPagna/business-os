@@ -920,6 +920,7 @@
   "contact_import_edit_not_allowed": "Skipped: your role cannot edit contacts.",
   "contact_import_unchanged": "No changes: this row already matches the record on file.",
   "contact_address_no_place": "This contact already has three options. Remove one, or leave the address out.",
+  "contact_phone_in_row": "Row {row} ({name}) of this file already has this phone number. This row was not written.",
   "contact_options_too_many": "With this row the contact would have {count} options. There is room for {limit}. Remove some from the row.",
   "inventory_import_branch_unmatched": "Branch \"{branch}\" must uniquely match an existing active Shop or Warehouse.",
   "inventory_import_branch_required": "A blank branch requires exactly one active canonical default Shop or Warehouse.",

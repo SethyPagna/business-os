@@ -50,6 +50,7 @@ assert.equal(importRowDetailText({ code: 'contact_import_unchanged', params: {},
 assert.equal(importRowDetailText({ code: 'contact_import_unchanged', params: {}, message: 'No changes: this row already matches the record on file.' }, (key: string, fallback: string) => en[key] || fallback), en.contact_import_unchanged)
 // A contact has room for three options: the row that does not fit is refused, with what to do.
 assert.equal(importRowDetailText({ code: 'contact_address_no_place', params: {}, message: 'x' }, translate), km.contact_address_no_place)
+assert.equal(importRowDetailText({ code: 'contact_phone_in_row', params: { row: 3, name: 'Dara' }, message: 'x' }, translate), km.contact_phone_in_row.replace('{row}', '3').replace('{name}', 'Dara'))
 assert.equal(importRowDetailText({ code: 'contact_options_too_many', params: { count: 4, limit: 3 }, message: 'x' }, translate), km.contact_options_too_many.replace('{count}', '4').replace('{limit}', '3'))
 assert.equal(importRowDetailText({ code: 'inventory_import_vendor_unknown', params: { a: 1 }, message: 'Unexpected vendor failure' }, translate), 'Unexpected vendor failure', 'an unknown code keeps its message')
 // The English UI shows the pack text, which is the Worker's sentence word for word.

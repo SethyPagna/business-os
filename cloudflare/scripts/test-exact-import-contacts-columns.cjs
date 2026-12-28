@@ -123,7 +123,9 @@ for (const type of Object.keys(SAVED)) {
       const after = w.row(`SELECT * FROM ${type} WHERE id=${FIRST}`)
       if (!takes) return assert.deepEqual({ ...after, updated_at: 0 }, { ...before, updated_at: 0 })
       const [first, ...rest] = JSON.parse(after.address)
-      assert.deepEqual([first, rest], [option({ label: 'Home', name: FILE[type].contact_person ?? 'Bopha', phone: '012 700 001', email: FILE[type].email ?? null, [HOME[type]]: FILE[type][HOME[type]] }), EXTRA(type)])
+      // The number, the email and the name in it are somebody else's. The street of a customer or supplier stands nowhere but here.
+      assert.deepEqual([first, rest], [{ ...OLDER(type), ...(FILE[type].address ? { address: FILE[type].address } : {}) }, EXTRA(type)])
+      for (const column of Object.keys(FILE[type]).filter((name) => name !== 'address')) assert.equal(after[column], FILE[type][column], column)
     }
   }
   cases[`${type}: a file without phone, email and address leaves such a first option as it is, whatever is done with the others`] = async (s, w) => {
@@ -133,8 +135,7 @@ for (const type of Object.keys(SAVED)) {
     for (const [index, policy] of [ROADS.Overwrite(), { conflictMode: 'merge', fieldRules: { notes: 'use_imported' } }].entries()) {
       await run(s, file(type, [{ name: 'Mina Kept', phone: '012 700 001', notes: `Note ${index}` }], policy))
       const after = seen(w, type)
-      // The phone is a column of the file: with "Overwrite" it is the number of the first option too.
-      assert.deepEqual([after.fields.notes, after.street, after.extra, after.option.name, after.option.email], [`Note ${index}`, before.street, before.extra, before.option.name, before.option.email])
+      assert.deepEqual([after.fields.notes, after.street, after.extra, after.option], [`Note ${index}`, before.street, before.extra, before.option])
     }
   }
 }
@@ -158,7 +159,7 @@ for (const type of Object.keys(SAVED)) {
     assert.deepEqual(seen(w, type), before, 'a number of somebody else is not taken over')
   }
 }
-cases['a customer whose address is one plain line keeps it, and the columns of extra options replace only the extra ones'] = async (s, w) => {
+cases['a customer whose address is one plain line keeps it, and the columns of extra options change only what they name'] = async (s, w) => {
   save(w, 'customers')
   w.exec(`UPDATE customers SET address='Old street 1' WHERE id=${FIRST}`)
   await run(s, file('customers', [{ name: 'Mina Kept', phone: '012 700 001', email: 'new@example.test' }], ROADS.Overwrite()))
@@ -167,7 +168,7 @@ cases['a customer whose address is one plain line keeps it, and the columns of e
   save(w, 'customers', FIRST + 1, { name: 'Vanna Extra', phone: '012 700 011' })
   await run(s, file('customers', [{ name: 'Vanna Extra', phone: '012 700 011', contact_label_1: 'Shop', contact_phone_1: '012 700 055', contact_address_1: 'Shop street 5' }], ROADS.Overwrite()))
   const after = seen(w, 'customers', FIRST + 1)
-  assert.deepEqual([after.street, after.fields.phone, after.extra], ['Old street 1', '012 700 011', [option({ label: 'Shop', phone: '012 700 055', address: 'Shop street 5' })]])
+  assert.deepEqual([after.street, after.fields.phone, after.extra], ['Old street 1', '012 700 011', [option({ label: 'Shop', name: 'Rith', phone: '012 700 055', address: 'Shop street 5' }), ...EXTRA('customers').slice(1)]])
 }
 cases['a whole set of options in one cell still replaces the set, and a hidden or unreadable value changes nothing'] = async (s, w) => {
   save(w, 'customers')

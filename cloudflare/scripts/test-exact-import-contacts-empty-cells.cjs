@@ -149,7 +149,9 @@ cases['empty columns of extra options, and Retry: the question comes again'] = a
     asks(await s.imports.approve(id), 1, 1, 'after Retry')
     assert.equal((await s.imports.approve(id, { empty_cells: 'empty', empty_values: 1 })).status, 200)
   }
-  assert.equal(JSON.parse(contact(w, 'customers').address).length, 1)
+  // Its name and its street have no column in the file: they stay.
+  const [, office] = JSON.parse(contact(w, 'customers').address)
+  assert.deepEqual([office.label, office.phone, office.name, office.address], [null, null, 'Rith', 'Office street 2'])
 }
 
 runImportCases(cases).then(() => console.log('PASS exact import, empty cells of a contact file'), (error) => { console.error(error); process.exitCode = 1 })
