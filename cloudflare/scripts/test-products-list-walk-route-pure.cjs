@@ -260,7 +260,7 @@ async function main() {
   console.log('ok  a price, a cost, a photo and a barcode keep the order')
 
   // The low-stock line is a setting: raising it is in the next Low list of the till's opening and of the grid.
-  const lowLine = async (application, freshly) => {
+  const lowLine = async (application, freshly, versionsRead = /promotions/) => {
     const LOW = ['bootstrap?page=1&pageSize=24&sort=name_asc&surface=pos&branchId=1&stockState=low&metadata=0', 'search?page=1&pageSize=24&sort=name_asc&surface=pos&branchId=1&stockState=low']
     const line = async (value) => {
       for (const [key, text] of [['low_stock_threshold_mode', 'global'], ['low_stock_threshold_default', value]]) application.raw.db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, String(text))
@@ -281,7 +281,7 @@ async function main() {
       let saved = false
       application.env.CACHE.get = async (key) => {
         const value = await kv(key)
-        if (/promotions/.test(key) && !saved) { saved = true; await new Promise((resolve) => setTimeout(resolve, 5)); await line(to) }
+        if (versionsRead.test(key) && !saved) { saved = true; await new Promise((resolve) => setTimeout(resolve, 5)); await line(to) }
         return value
       }
       await application.get(url(list))
@@ -295,6 +295,14 @@ async function main() {
   }
   assert.ok(await lowLine(app, fresh), 'the new line is in the next Low list')
   console.log('ok  a new low-stock line is in the next Low list of the grid and of the opening')
+  // The kept page of the older path (no ranked scope) has the same rule, and reads the line once.
+  const paged = world()
+  assert.ok(await lowLine(paged, freshOf(paged), /stock/), 'the new line is in the next Low list of the older path')
+  paged.clearCaches(); paged.load('lib/lowStockSettings.ts').invalidateLowStockConfigMemo()
+  const from = paged.mark()
+  await paged.get(url('search?page=1&pageSize=24&sort=name_asc&surface=pos&branchId=1&stockState=low'))
+  assert.equal(paged.since(from).filter((sql) => /FROM settings WHERE key IN/.test(sql)).length, 1, 'the older path reads the low-stock line once')
+  console.log('ok  the older path keeps a Low list for the line it was filtered with')
 
   // 5. no index
   app.raw.db.exec('DROP INDEX idx_products_list_order')

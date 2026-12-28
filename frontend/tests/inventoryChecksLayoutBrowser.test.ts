@@ -36,6 +36,8 @@ const fixture = String.raw`
     const url = new URL(String(input && input.url || input), location.href)
     if (url.pathname === '/api/inventory/reasons') return respond({ items: [{ id: 1, type: 'adjust', label: 'Shelf mismatch' }] })
     // An older server (list switch off) has no Tasks; "Count sessions" is then still the list of counts.
+    // The page learns that by asking for the board of a branch, so the branch list is answered as every server answers it.
+    if (url.pathname === '/api/branches') return respond([{ id: 1, name: 'Main', is_active: 1 }])
     if (url.pathname === '/api/inventory-checks/tasks') return new Response(JSON.stringify({ error: 'not_found', code: 'not_found' }), { status: 404, headers: { 'content-type': 'application/json' } })
     if (!url.pathname.startsWith('/api/inventory-checks/')) return nativeFetch(input, init)
     if (url.pathname.endsWith('/products') && simple) return respond({ items: products.map((item, index) => ({ ...item, check_status: ['ok', 'issue', 'not_checked'][index], check_counted_quantity: index < 2 ? 9 : undefined, check_note: index === 1 ? 'Fell off the shelf' : undefined, check_by: index < 2 ? 'amy' : undefined, check_at: index < 2 ? '2026-10-30 08:15:00' : undefined })), total: 3, page: 1, pageSize: 20, simple: true, branches: [{ id: 1, name: branchName }], summary: { not_checked: 1, in_check: 0, ok: 1, issue: 1, total: 3 }, facets: { brands: ['Synthetic brand'], categories: [] }, facetsLimited: { brands: false, categories: false } })
