@@ -725,8 +725,11 @@ app.put('/users/:id', async (c) => {
     }
     const statements = [
       {
-        sql: `SELECT CASE WHEN EXISTS (SELECT 1 FROM users WHERE id = @id AND updated_at IS @seen) THEN 1 ELSE json_extract('{}', '${ACCOUNT_CHANGED}') END`,
-        params: { id, seen: existing.updated_at ?? null },
+        // As it was read, or already as this request saves it: a batch whose answer was lost is sent again (lib/db.ts).
+        sql: `SELECT CASE WHEN EXISTS (SELECT 1 FROM users WHERE id = @id AND (updated_at IS @seen OR (username IS @username AND name IS @name AND phone IS @phone
+          AND email IS @email AND avatar_path IS @avatar AND permissions IS @permissions AND role_id IS @role_id AND is_active IS @is_active AND deleted_at IS @deleted_at)))
+          THEN 1 ELSE json_extract('{}', '${ACCOUNT_CHANGED}') END`,
+        params: (({ phone_lookup: _derived, ...saved }) => ({ ...saved, seen: existing.updated_at ?? null }))(updateUserStatement.params),
       },
       updateUserStatement,
       ...adminGuard.guards,

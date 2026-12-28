@@ -127,6 +127,20 @@ const GONE_TOO = { full: ['delivery_contacts: 0 of 1', 'file_assets: 0 of 1'] }
   await w.run(async () => assert.deepEqual(await pictures('full'), { files: kept, library: ["Sokha's face (1).png", 'logo.png'] }, 'a full reset keeps settings, accounts and promotions, so also their pictures'))
   await w.run(async () => assert.deepEqual((await pictures('products', { includeImages: true })).files, [...kept, 'imports/old.csv', 'uploads/nobody.webp'].sort(), 'products with their pictures, but not the one a promotion shows'))
   await w.run(async () => assert.deepEqual(await pictures('factory'), { files: [], library: [] }))
+  await w.run(async () => {
+    const env = w.live().env, prepare = env.DB.prepare
+    const said = () => w.row("SELECT COUNT(*) AS n FROM audit_logs WHERE action='reset_data'").n, before = said()
+    let failed = 0
+    env.DB.prepare = function (sql) {
+      if (/FROM promotions\s+WHERE \(instr/.test(sql) && !count('products')) { failed += 1; throw new Error('D1_ERROR: D1 DB is overloaded') }
+      return prepare.call(this, sql)
+    }
+    let left
+    try { left = await pictures('full') } finally { env.DB.prepare = prepare }
+    assert.ok(failed)
+    assert.ok(left.files.includes('uploads/palette.webp'), 'not known what is shown: no picture goes')
+    assert.equal(said(), before + 1, 'the reset is done and says so')
+  })
   console.log('ok - a picture that something kept still shows stays')
 
   // 3. a row in every table

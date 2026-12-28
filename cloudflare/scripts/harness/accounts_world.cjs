@@ -34,7 +34,8 @@ const loadRoutes = () => {
 }
 
 let raw
-// `world.meanwhile`: what somebody else saves in the moment before the next write.
+// `world.meanwhile`: what somebody else saves in the moment before the next write. `world.answerLost`: the next batch is saved, its answer is lost and
+// lib/db.ts sends it again.
 const world = { meanwhile: null, get raw() { return raw } }
 const between = () => { const sql = world.meanwhile; world.meanwhile = null; if (sql) raw.exec(sql) }
 const db = {
@@ -42,7 +43,7 @@ const db = {
     const s = raw.prepare(sql)
     return { get: async (p) => s.get(p), all: async (p) => s.all(p), run: async (p) => { between(); const r = s.run(p); return { changes: r.meta?.changes ?? 0, lastInsertRowid: Number(r.meta?.last_row_id ?? 0) } } }
   },
-  batch: async (items) => { between(); return raw.batch(items) }, exec: async (sql) => raw.exec(sql),
+  batch: async (items) => { between(); const again = world.answerLost; world.answerLost = false; if (again) await raw.batch(items); return raw.batch(items) }, exec: async (sql) => raw.exec(sql),
 }
 const { users, auth, devices } = loadRoutes()
 const token = (id) => `always.${id}`

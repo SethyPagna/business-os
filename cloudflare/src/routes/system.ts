@@ -482,12 +482,17 @@ app.post('/reset-data', async (c) => {
       // load-bearing, R2 cleanup is best-effort" split factory-reset uses:
       // a partial R2 failure here never rolls back or fails the D1 delete
       // that already succeeded, it's just reported back to the caller.
+      const imageDeleteErrors: string[] = []
       if (imageKeysToDelete.length) {
         // A promotion or a setting may show the same picture.
-        const shown = shownUploadKeys(await uploadTextsInUse(db), imageKeysToDelete)
-        imageKeysToDelete = imageKeysToDelete.filter((key) => !shown.has(key))
+        try {
+          const shown = shownUploadKeys(await uploadTextsInUse(db), imageKeysToDelete)
+          imageKeysToDelete = imageKeysToDelete.filter((key) => !shown.has(key))
+        } catch (error) {
+          imageKeysToDelete = []
+          imageDeleteErrors.push(`pictures kept: ${(error as Error).message}`)
+        }
       }
-      const imageDeleteErrors: string[] = []
       let imagesDeleted = 0
       // Tier-aware shadow: the module-level constant keeps its Paid 500,
       // while a Free deployment gets the number that actually fits Free's
@@ -641,12 +646,17 @@ app.post('/reset-data', async (c) => {
       // failures are now counted in the audit record instead of vanishing.
       // variants/ = thumbnails derived from uploads/ (lib/imageVariantStore.ts); leaving them
       // behind would keep the wiped photos reachable at /uploads/_v/...
-      const texts = await uploadTextsInUse(db)
       const kept = new Set<string>()
-      for (const prefix of ['uploads/', 'variants/', 'imports/']) {
+      let texts: string[] | null = null
+      try {
+        texts = await uploadTextsInUse(db)
+      } catch (error) {
+        resetSweepErrors.push(`pictures kept: ${(error as Error).message}`)
+      }
+      for (const prefix of texts ? ['uploads/', 'variants/', 'imports/'] : ['imports/']) {
         try {
           const keys = (await listObjects(c.env.ASSETS, prefix)).map((o) => o.key)
-          if (prefix === 'uploads/') {
+          if (texts && prefix === 'uploads/') {
             const shown = [...shownUploadKeys(texts, keys)]
             for (const key of [...shown, ...variantKeysForUploadKeys(shown)]) kept.add(key)
           }

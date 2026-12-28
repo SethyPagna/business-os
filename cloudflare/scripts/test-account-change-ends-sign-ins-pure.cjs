@@ -74,5 +74,15 @@ const has = (id, password) => bcrypt.compareSync(password, row(id).password) || 
     assert.deepEqual([row(CASHIER).name, row(CASHIER).is_active, row(CASHIER).permissions, signedIn(CASHIER)], ['cashier', 1, '{"sales":false}', 1])
   })
 
+  await check('the answer of a save is lost and it is sent again: saved, said so, and in the history', async () => {
+    for (const changes of [{ name: 'Cashier two' }, { is_active: 0 }]) {
+      const rows = () => get('SELECT COUNT(*) AS n FROM audit_logs').n, before = rows()
+      world.answerLost = true
+      const answer = await edit(CASHIER, changes)
+      assert.equal(answer.status, 200, JSON.stringify(answer.body))
+      assert.equal(rows(), before + 1)
+    }
+    assert.equal(signedIn(CASHIER), 0)
+  })
   console.log(`\n${passed} checks passed.`)
 })().catch((error) => { console.error(error); process.exit(1) })
