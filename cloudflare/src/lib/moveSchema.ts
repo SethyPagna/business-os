@@ -161,6 +161,6 @@ export function schemaOf(source: SqlDriver, target: SqlDriver) {
     const names = tables.filter((table) => new RegExp(`\\bREFERENCES\\s+["\`\\[]?${parent}\\b`, 'i').test(table.sql ?? '')).map((table) => table.name)
     return (await load(names, false)).flatMap((child) => child.links.filter((link) => link.parent === parent).map((link) => ({ child, link })))
   }
-  return { get order() { return order }, load, linksTo }
+  return { load, linksTo }
 }
 export type Schema = ReturnType<typeof schemaOf>

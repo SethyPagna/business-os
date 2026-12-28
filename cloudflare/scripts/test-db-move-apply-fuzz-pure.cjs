@@ -2,7 +2,8 @@
 // Random writes over the whole real schema: rows inserted, changed, deleted, replaced, new ones under old numbers, unique
 // values passed round, row numbers changed, parents renumbered with their children; parts of 1 to 500 rows with the source
 // written on between them. The shop's gated and permit triggers are off the SOURCE only. Every run repeats from its seed.
-// Run: node scripts/test-db-move-apply-fuzz-pure.cjs   (MOVE_FUZZ_SEED=<n> runs one)
+// Run: node scripts/test-db-move-apply-fuzz-pure.cjs
+// MOVE_FUZZ_SEED=<n> runs one seed (odd D1 to Turso, even back); with MOVE_FUZZ_REFUSE=1 both sides refuse by chance.
 const assert = require('node:assert/strict')
 const { loadMove } = require('./harness/move_capture_load.cjs')
 const { master, newestOf, equalSides, apply, pair } = require('./harness/move_apply_world.cjs')
@@ -12,7 +13,18 @@ const RUNS = [[1, 'd1', 'turso'], [2, 'turso', 'd1'], [3, 'd1', 'turso'], [4, 't
 
 const randomFrom = (seed) => { let state = seed >>> 0 || 1; return (n) => { state ^= state << 13; state >>>= 0; state ^= state >>> 17; state ^= state << 5; state >>>= 0; return state % n } }
 
-async function run(core, seed, fromKind, toKind) {
+/** A side that refuses one write in four and one read in twelve, for a reason a smaller part may help with. */
+function byChance(end, chance) {
+  const wrap = (driver) => driver && { ...driver, kind: driver.kind, atomic: (stmts, options) => {
+    const write = stmts.some((one) => one.sql.includes('apply_pass=1'))
+    if (chance(write ? 4 : 12) === 0) return Promise.reject(new SqlError({ code: write ? 'unknown' : 'too_large', retryable: false, raw: 'refused by chance' }))
+    return driver.atomic(stmts, options)
+  } }
+  return { ...end, driver: wrap(end.driver), loader: wrap(end.loader) }
+}
+let SqlError
+
+async function run(core, seed, fromKind, toKind, refuses) {
   const { from, to } = await pair(core, fromKind, toKind)
   const db = from.db
   for (const t of await core.shopTriggers(from.driver)) if (t.cls !== 'search') db.exec(`DROP TRIGGER "${t.name}"`)
@@ -114,6 +126,7 @@ async function run(core, seed, fromKind, toKind) {
   }
   const linked = new Map(names.map((n) => [n, [...new Set([n, n, n, ...fks.get(n).map((f) => f.table), ...names.filter((c) => fks.get(c).some((f) => f.table === n))])].filter((x) => tables.has(x))]))
   const withLinks = names.filter((n) => fks.get(n).length || tables.get(n).keys.length)
+  const chance = refuses ? randomFrom(seed * 7919) : null
   for (let round = 1; round <= ROUNDS; round += 1) {
     const root = pick(rnd(5) ? withLinks : names)
     for (let i = 0, n = 4 + rnd(24); i < n; i += 1) ops(pick(linked.get(root)))
@@ -122,7 +135,9 @@ async function run(core, seed, fromKind, toKind) {
     let result
     for (let call = 0; call < 400; call += 1) {
       to.db.prepare("INSERT INTO _move_state(key,value) VALUES('part',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(size))
-      result = await apply(core, from, to, { untilMs: 0 })
+      result = await apply(core, ...(chance ? [byChance(from, chance), byChance(to, chance)] : [from, to]), { untilMs: 0 })
+      // A refusal the module could not get under is the next call's work.
+      if (chance && ['refused_unknown', 'refused_too_large'].includes(result.stopped?.code)) continue
       if (result.whole || result.stopped) break
       if (!rnd(4)) ops(pick(linked.get(root)))
     }
@@ -135,9 +150,11 @@ async function run(core, seed, fromKind, toKind) {
 
 async function main() {
   const core = await loadMove()
+  SqlError = core.SqlError
   const only = Number(process.env.MOVE_FUZZ_SEED)
-  for (const [seed, fromKind, toKind] of RUNS.filter((one) => !only || one[0] === only)) {
-    try { await run(core, seed, fromKind, toKind) } catch (error) { console.error(`RED at seed ${seed}`); throw error }
+  const runs = only ? [[only, ...(only % 2 ? ['d1', 'turso'] : ['turso', 'd1'])]] : RUNS
+  for (const [seed, fromKind, toKind] of runs) {
+    try { await run(core, seed, fromKind, toKind, Boolean(process.env.MOVE_FUZZ_REFUSE)) } catch (error) { console.error(`RED at seed ${seed}`); throw error }
   }
 }
 

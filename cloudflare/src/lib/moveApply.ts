@@ -25,9 +25,12 @@ const PART_BYTES = 256 * 1024
 const AIM_MS = { libsql: 2_500, d1: 15_000 }
 /** A lost answer after this long counts as a refusal for time. */
 const LATE_MS = 4_500
-/** A part of more rows than this asks for their sizes first, and takes what fits into PART_READ. */
+/** A part of more rows than this asks for their sizes first, and takes what fits into PART_BYTES. */
 const SIZED_ABOVE = 50
-const PART_READ = 2 * 1024 * 1024
+/** The time of a part alone never brings its size below this; only a refusal does. */
+const SLOW_FLOOR = 50
+/** How long after its first refusal the same row has to be refused again before it is called too slow. */
+const AGAIN_AFTER_MS = 10 * 60_000
 const LIST_ROWS = 2000
 /** After this many written rows the whole capture check runs again. */
 const CHECK_ROWS = 10_000
@@ -132,11 +135,16 @@ interface Park { table: string; rid: string; column: string; statement: Stmt }
  * take another value are the keys of receipts, which never pass from row to row: if one ever did, the transaction is
  * refused.
  *
+ * With `after`, a holder that the log names again in this moment is parked and left to the part that reaches it: a chain
+ * of reused row numbers would otherwise grow to one transaction of any length. Never one that no later line names, or the
+ * mark would stay; never a flag, whose own filter does not see a key without a value; never a column that a link points
+ * at, where links are checked.
+ *
  * For a follower that checks links itself (`enforced`): the parents of what is written come along, and so do the children
  * of what goes, or its cascades would remove rows the source still has. `moment` is the newest log number the part was
  * read at. 'grown' and 'read again' say the part is not ready.
  */
-async function lookUp(source: SqlDriver, target: SqlDriver, schema: Schema, writes: Writes[], wanted: Wanted, moment: number, enforced: boolean): Promise<{ parks: Park[]; next: 'ready' | 'grown' | 'read again' }> {
+async function lookUp(source: SqlDriver, target: SqlDriver, schema: Schema, writes: Writes[], wanted: Wanted, moment: number, enforced: boolean, after: number | null): Promise<{ parks: Park[]; next: 'ready' | 'grown' | 'read again'; table: string | null }> {
   const takers = writes.flatMap((one) => one.table.keys.flatMap((key) => [
     ...one.inserts.map((row) => ({ table: one.table, key, row })),
     ...one.updates.filter((change) => key.where || differs(one.table, key.columns, change)).map(({ row }) => ({ table: one.table, key, row })),
@@ -169,17 +177,16 @@ async function lookUp(source: SqlDriver, target: SqlDriver, schema: Schema, writ
   }
   const [mine, parents] = await Promise.all([read(target, [...holderStmts, ...there]), read(source, theirs.length ? [newestStmt, ...theirs] : [])])
 
+  const holders = takers.flatMap(({ table, key }, i) => mine[i].map((holder) => ({ table, key, rid: String(holder.r) })))
+  const later = after === null ? new Set<string>() : await writtenLater(source, schema, holders.filter(({ table, rid }) => !wanted.get(table.name)?.has(rid)), after, moment, enforced)
   const parks: Park[] = []
-  let added = false
-  const take = (tbl: string, rows: Row[]) => { for (const row of rows) added = want(wanted, tbl, String(row.r)) || added }
-  takers.forEach(({ table, key }, i) => {
-    for (const holder of mine[i]) {
-      const rid = String(holder.r)
-      if (want(wanted, table.name, rid)) added = true
-      else if (key.park) parks.push({ table: table.name, rid, column: key.park.column, statement: stmt(`UPDATE ${quoteIdent(table.name)} SET ${quoteIdent(key.park.column)} = ${key.park.value} WHERE ${table.rid} = ${rid}`) })
-    }
-  })
-  if (added) return { parks, next: 'grown' }
+  let added: string | null = null
+  const take = (tbl: string, rows: Row[]) => { for (const row of rows) if (want(wanted, tbl, String(row.r))) added = tbl }
+  for (const { table, key, rid } of holders) {
+    if (!later.has(keyOf(table.name, rid)) && want(wanted, table.name, rid)) added = table.name
+    else if (key.park) parks.push({ table: table.name, rid, column: key.park.column, statement: stmt(`UPDATE ${quoteIdent(table.name)} SET ${quoteIdent(key.park.column)} = ${key.park.value} WHERE ${table.rid} = ${rid}`) })
+  }
+  if (added) return { parks, next: 'grown', table: added }
   for (const [i, { table, parent }] of links.entries()) {
     const [found] = mine[takers.length + i]
     if (!Number(found.asked) || Number(found.found)) continue
@@ -188,7 +195,7 @@ async function lookUp(source: SqlDriver, target: SqlDriver, schema: Schema, writ
     // never end. Otherwise the parent has just gone, its row with it, and the part is read again.
     if (!rows.length) {
       if (int(parents[0][0].seq) === moment) throw new Stop('link_broken', table.name)
-      return { parks, next: 'read again' }
+      return { parks, next: 'read again', table: table.name }
     }
     take(parent.name, rows)
   }
@@ -203,7 +210,21 @@ async function lookUp(source: SqlDriver, target: SqlDriver, schema: Schema, writ
       take(child.name, rows.flat())
     }
   }
-  return { parks, next: added ? 'grown' : 'ready' }
+  return { parks, next: added ? 'grown' : 'ready', table: added }
+}
+
+/** Of these holders, those that may be parked and left: the log names them after `after`, up to the moment read. */
+async function writtenLater(source: SqlDriver, schema: Schema, holders: Array<{ table: Table; key: Table['keys'][number]; rid: string }>, after: number, moment: number, enforced: boolean): Promise<Set<string>> {
+  const asked = new Map<string, Set<string>>()
+  for (const { table, key, rid } of holders) {
+    const { park } = key
+    if (!park || table.name === 'system_flags') continue
+    if (enforced && (await schema.linksTo(table.name)).some(({ link }) => link.to.includes(park.column))) continue
+    want(asked, table.name, rid)
+  }
+  const found = await read(source, [...asked].map(([tbl, rids]) => stmt(`SELECT CAST(rid AS TEXT) AS rid FROM ${MOVE_LOG_TABLE} WHERE seq > ${after} AND seq <= ${moment} AND tbl = ? AND rid IN (SELECT CAST(value AS INTEGER) FROM json_each(?))`, [tbl, JSON.stringify([...rids])])))
+  const names = [...asked.keys()]
+  return new Set(found.flatMap((rows, i) => rows.map((row) => keyOf(names[i], String(row.rid)))))
 }
 
 // ---- the statements of one part ----
@@ -224,16 +245,15 @@ const PERMIT_ROWS = [['-9007199254740001', 'stock_transaction_permit'], ['-90071
 const permitIn = PERMIT_ROWS.map(([rowid, key]) => stmt(`INSERT INTO system_flags(rowid, key, value) SELECT ${rowid}, '${key}', '${STOCK_SCHEMA_EPOCH}' WHERE NOT EXISTS (SELECT 1 FROM system_flags WHERE key='${key}')`))
 const permitOut = PERMIT_ROWS.map(([rowid]) => stmt(`DELETE FROM system_flags WHERE rowid = ${rowid}`))
 
-/** Park, update, delete what is gone (children first), insert what is missing (parents first). Never OR REPLACE. */
-function dataStmts(writes: Writes[], parks: Park[], order: string[]): Stmt[] {
+/** Park, update, delete what is gone, insert what is missing: links are checked at the end. Never OR REPLACE. */
+function dataStmts(writes: Writes[], parks: Park[]): Stmt[] {
   if (!writes.some(({ inserts, updates, deletes }) => inserts.length + updates.length + deletes.length)) return []
-  const parentsFirst = [...writes].sort((a, b) => order.indexOf(a.table.name) - order.indexOf(b.table.name))
   const stmtsOf = (flags: boolean): Stmt[] => {
-    const own = parentsFirst.filter(({ table }) => (table.name === 'system_flags') === flags)
+    const own = writes.filter(({ table }) => (table.name === 'system_flags') === flags)
     return [
       ...parks.filter((park) => (park.table === 'system_flags') === flags).map((park) => park.statement),
       ...own.flatMap(({ table, updates }) => updates.map((change) => updateStmt(table, change, parks))),
-      ...[...own].reverse().flatMap(({ table, deletes }) => deletes.map((row) => stmt(`DELETE FROM ${quoteIdent(table.name)} WHERE ${table.rid} = ${row.rid}`))),
+      ...own.flatMap(({ table, deletes }) => deletes.map((row) => stmt(`DELETE FROM ${quoteIdent(table.name)} WHERE ${table.rid} = ${row.rid}`))),
       ...own.flatMap(({ table, inserts }) => inserts.flatMap((row) => [
         // One of the follower's own rows that are not copied may sit on the number.
         ...(flags ? [stmt(`UPDATE system_flags SET rowid = (SELECT min(rowid) - 1 FROM system_flags) WHERE rowid = ${row.rid} AND NOT (${NOT_COPIED_ROWS.system_flags})`)] : []),
@@ -330,8 +350,10 @@ const entriesOf = (rows: Row[]): Entry[] => rows.map((row) => ({ seq: int(row.se
 
 /** The log after the position, as far as a part of `size` rows may need it. */
 const aheadStmt = (position: number, size: number): Stmt => logStmt(position, Math.min(size * 4, LIST_ROWS))
-/** After this many rounds that found a row missing, the log is read on twice as far each round. */
-const SINGLE_ROUNDS = 3
+/** After this many rounds that found a row missing, a holder that is written later is parked and not taken along. */
+const TAKEN_ROUNDS = 3
+/** Rounds one part may take before it is given up by name. */
+const MOST_ROUNDS = 50
 
 /** The rows the next part is to hold: those of the first `size` different entries. */
 function firstRows(log: Entry[], size: number, wanted: Wanted = new Map()): Wanted {
@@ -374,7 +396,7 @@ async function readFollowed(source: SqlDriver, follower: Follower, count: boolea
 /** Everything a part is made of, in one moment of the source. */
 async function readMoment(source: SqlDriver, follower: Follower, tables: Table[], wanted: Wanted, size: number, listFrom: number | null) {
   const { newest, rows: [log, later, counters, ...rows] } = await readFollowed(source, follower, true, [
-    logStmt(follower.position, size * 4),
+    aheadStmt(follower.position, size),
     logStmt(listFrom ?? 0, listFrom === null ? 0 : LIST_ROWS + 1),
     stmt(COUNTERS),
     ...tables.map((table) => rowsStmt(table, wanted.get(table.name) as Set<string>)),
@@ -407,7 +429,7 @@ function cutPart(log: Entry[], rows: Map<string, Map<string, PageRow>>, wanted: 
 /** The next size after a part of `size` rows took `ms`: in proportion, at most doubled and at least halved. */
 function nextSize(size: number, ms: number, aim: number): number {
   const ratio = Math.min(2, Math.max(0.5, aim / Math.max(1, ms)))
-  return Math.min(PART_ROWS, Math.max(1, ratio > 1 ? Math.ceil(size * ratio) : Math.floor(size * ratio)))
+  return Math.min(PART_ROWS, Math.max(Math.min(size, SLOW_FLOOR), ratio > 1 ? Math.ceil(size * ratio) : Math.floor(size * ratio)))
 }
 
 /** Whether a smaller part could pass. A guard, a constraint, a quota and a busy database say nothing about size. */
@@ -433,7 +455,7 @@ async function sized(source: SqlDriver, schema: Schema, log: Entry[], wanted: Wa
     seen.add(key)
     inOrder.push({ b: bytes.get(key) ?? 0 })
   }
-  const { rows } = fitPage(inOrder, inOrder.length, PART_READ)
+  const { rows } = fitPage(inOrder, inOrder.length, PART_BYTES)
   return rows < count ? firstRows(log, rows) : wanted
 }
 
@@ -480,9 +502,10 @@ async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, 
   let wanted: Wanted | null = null
   let ahead: Entry[] | null = entriesOf(asked.rows[0])
   let take = size
-  // How far into the log this part reads, and how many rounds found a row missing.
-  let reach = 0
+  // Rounds of the part in hand, and those that found a row missing.
+  let rounds = 0
   let grown = 0
+  const again = (table: string | null): void => { if (++rounds >= MOST_ROUNDS) throw new Stop('part_never_ready', table) }
 
   /**
    * After a failed call for a part of `rows` rows: a smaller part is stored and tried while there is time, or the call
@@ -492,16 +515,20 @@ async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, 
     if (!(error instanceof SqlError)) throw error
     const stop = new Stop(codeOf(error), table)
     if (!sizeMayHelp(error, ms)) throw stop
-    if (rows <= 1) {
-      if (follower.state.get('oneRow') === String(follower.position) && ['outcome_unknown', 'unknown', 'cpu'].includes(error.code)) throw new Stop('row_too_slow', table)
-      await target.atomic([setState('oneRow', String(follower.position))])
+    // Halve what was asked for, not what the part grew to.
+    const asked = Math.min(size, rows)
+    if (asked <= 1) {
+      const [position, at] = (follower.state.get('oneRow') ?? '').split(' ').map(Number)
+      if (position !== follower.position) await target.atomic([setState('oneRow', `${follower.position} ${Date.now()}`)])
+      else if (Date.now() - at >= AGAIN_AFTER_MS && ['outcome_unknown', 'unknown', 'cpu'].includes(error.code)) throw new Stop('row_too_slow', table)
       throw stop
     }
-    size = rows >> 1
+    size = asked >> 1
     await target.atomic([setState('part', String(size))])
     if (Date.now() >= options.untilMs) throw stop
     follower = await followerOf(target)
     wanted = null
+    rounds = 0
   }
 
   for (let parts = 0; !parts || Date.now() < options.untilMs;) {
@@ -514,6 +541,7 @@ async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, 
 
     // Set once the part is being written: what fails before that is a read.
     let writing = false
+    const began = Date.now()
     try {
       // Read one moment. `wanted` grows until the part holds everything its writes depend on.
       if (!wanted) {
@@ -521,17 +549,18 @@ async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, 
         wanted = await sized(source, schema, ahead, firstRows(ahead, size))
         ahead = null
         grown = 0
-        take = reach = size
+        take = size
       }
       const tables = await schema.load([...wanted.keys()].filter(copied))
       // The follower's own rows can be read at the same time: the transaction refuses if anyone else wrote them.
       const [moment, [counters, ...mine]] = await Promise.all([
-        readMoment(source, follower, tables, wanted, reach, listFrom),
+        readMoment(source, follower, tables, wanted, size, listFrom),
         read(target, [stmt(COUNTERS), ...tables.map((table) => rowsStmt(table, (wanted as Wanted).get(table.name) as Set<string>))]),
       ])
       result.newest = moment.newest
       const cut = cutPart(moment.log, moment.rows, wanted)
       if (cut.tooBig && cut.rows < take) {
+        again(null)
         take = cut.rows
         wanted = firstRows(moment.log, take)
         continue
@@ -543,6 +572,7 @@ async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, 
         await target.atomic([stillFollower(gen, position), ...listTail(moment.later.slice(0, LIST_ROWS), position)])
         follower = await followerOf(target)
         wanted = null
+        rounds = 0
         continue
       }
 
@@ -550,12 +580,13 @@ async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, 
       const writer = options.loader && (!last || follower.listed || firstFill) ? options.loader : target
       const enforced = writer !== options.loader
       const writes = tables.map((table, i) => writesOf(table, (wanted as Wanted).get(table.name) as Set<string>, moment.rows.get(table.name) as Map<string, PageRow>, byNumber(mine[i], table)))
-      const { parks, next: found } = await lookUp(source, target, schema, writes, wanted, moment.newest, enforced)
-      if (found === 'read again') wanted = null
-      // What is missing stands further on in the log when row numbers are used again: row by row would never get there.
-      if (found === 'grown' && ++grown > SINGLE_ROUNDS) firstRows(moment.log, reach *= 2, wanted as Wanted)
-      if (found !== 'ready') continue
-
+      const { parks, next: found, table } = await lookUp(source, target, schema, writes, wanted, moment.newest, enforced, grown >= TAKEN_ROUNDS ? position : null)
+      if (found !== 'ready') {
+        again(table)
+        if (found === 'read again') wanted = null
+        else grown += 1
+        continue
+      }
 
       // Write it in one transaction. A follower written without its link check is whole only after a check over all of it.
       const checkLinks = last && !enforced && (follower.listed || firstFill)
@@ -569,7 +600,7 @@ async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, 
             stillFollower(gen, position),
             ...(enforced ? [stmt('PRAGMA defer_foreign_keys=ON')] : []),
             stmt('UPDATE _move_route SET apply_pass=1 WHERE id=1'),
-            ...dataStmts(writes, parks, schema.order),
+            ...dataStmts(writes, parks),
             ...counterStmts(moment.counters, counters, writes),
             ...tail,
             stmt(`UPDATE _move_route SET position=${end}, apply_pass=0 WHERE id=1`),
@@ -590,6 +621,7 @@ async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, 
         const next = nextSize(size, Date.now() - started, AIM_MS[writer.kind])
         if (!last && next !== size) await target.atomic([setState('part', String(next))])
         size = next
+        rounds = 0
         const changed = writes.reduce((n, one) => n + one.inserts.length + one.updates.length + one.deletes.length, 0)
         result.rows += changed
         unchecked += changed
@@ -611,7 +643,7 @@ async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, 
       wanted = null
     } catch (error) {
       if (writing) throw error
-      await smaller(error, 0, wanted ? [...wanted.values()].reduce((n, rids) => n + rids.size, 0) : size, null)
+      await smaller(error, Date.now() - began, wanted ? [...wanted.values()].reduce((n, rids) => n + rids.size, 0) : size, null)
     }
   }
 }
