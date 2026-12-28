@@ -53,7 +53,7 @@ export const createFollowerDriver = (config: LibsqlConfig): SqlDriver => createL
 
 /** Table name to row numbers. */
 type Wanted = Map<string, Set<string>>
-interface Entry { seq: number; tbl: string; rid: string }
+interface Entry { seq: number; tbl: string; rid: string; at: string }
 
 const int = (value: unknown): number => {
   const number = Number(value)
@@ -325,8 +325,8 @@ const listTail = (entries: Entry[], upTo: number): Stmt[] => [
 // ---- reading the source ----
 
 const newestStmt = stmt(`SELECT coalesce(max(seq),0) AS seq FROM ${MOVE_LOG_TABLE}`)
-const logStmt = (after: number, limit: number): Stmt => stmt(`SELECT seq, tbl, CAST(rid AS TEXT) AS rid FROM ${MOVE_LOG_TABLE} WHERE seq > ${after} ORDER BY seq LIMIT ${limit}`)
-const entriesOf = (rows: Row[]): Entry[] => rows.map((row) => ({ seq: int(row.seq), tbl: String(row.tbl), rid: String(row.rid) }))
+const logStmt = (after: number, limit: number): Stmt => stmt(`SELECT seq, tbl, CAST(rid AS TEXT) AS rid, CAST(at AS TEXT) AS at FROM ${MOVE_LOG_TABLE} WHERE seq > ${after} ORDER BY seq LIMIT ${limit}`)
+const entriesOf = (rows: Row[]): Entry[] => rows.map((row) => ({ seq: int(row.seq), tbl: String(row.tbl), rid: String(row.rid), at: String(row.at) }))
 
 /** The log after the position, as far as a part of `size` rows may need it. */
 const aheadStmt = (position: number, size: number): Stmt => logStmt(position, Math.min(size * 4, LIST_ROWS))
@@ -350,7 +350,7 @@ async function readFollowed(source: SqlDriver, follower: Follower, count: boolea
     stmt(`SELECT gen, pruned_upto FROM ${MOVE_ROUTE_TABLE} WHERE id=1`),
     stmt(`SELECT tbl FROM ${MOVE_GAP_TABLE} ORDER BY tbl LIMIT 1`),
     newestStmt,
-    stmt(`SELECT tbl, CAST(rid AS TEXT) AS rid FROM ${MOVE_LOG_TABLE} WHERE seq = ${position}`),
+    stmt(`SELECT tbl, CAST(rid AS TEXT) AS rid, CAST(at AS TEXT) AS at FROM ${MOVE_LOG_TABLE} WHERE seq = ${position}`),
     stmt(count ? CAPTURE_COUNT_SQL : 'SELECT 0 AS captured, 0 AS present'),
     ...more,
   ])
@@ -365,7 +365,7 @@ async function readFollowed(source: SqlDriver, follower: Follower, count: boolea
   // The entry at the follower's position never changes, unless the log was started or set back and has grown past it.
   const anchor = JSON.parse(follower.state.get('anchor') ?? 'null')
   if (anchor?.gen === gen && anchor.position === position && (atPosition || pruned < position)
-    && (atPosition?.tbl !== anchor.tbl || String(atPosition?.rid) !== anchor.rid)) throw new Stop('source_log_changed')
+    && (atPosition?.tbl !== anchor.tbl || String(atPosition?.rid) !== anchor.rid || String(atPosition?.at) !== anchor.at)) throw new Stop('source_log_changed')
   return { newest, rows }
 }
 
@@ -565,7 +565,7 @@ async function run(source: SqlDriver, target: SqlDriver, options: ApplyOptions, 
             ...counterStmts(schema.order, moment.counters, counters, writes),
             ...tail,
             stmt(`UPDATE _move_route SET position=${end}, apply_pass=0 WHERE id=1`),
-            ...(lastEntry ? [setState('anchor', JSON.stringify({ gen, position: end, tbl: lastEntry.tbl, rid: lastEntry.rid }))] : []),
+            ...(lastEntry ? [setState('anchor', JSON.stringify({ gen, position: end, tbl: lastEntry.tbl, rid: lastEntry.rid, at: lastEntry.at }))] : []),
         ]
         const started = Date.now()
         try {

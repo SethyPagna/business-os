@@ -447,6 +447,8 @@ async function stops(core) {
   // A log that was started again, or set back, and has grown past the old position: the entry at the position is another.
   const entry = from.db.prepare('SELECT tbl FROM _move_log WHERE seq = ?').get(position).tbl
   await undo(exec(from.db, `UPDATE _move_log SET tbl = 'settings' WHERE seq = ${position}`), exec(from.db, `UPDATE _move_log SET tbl = '${entry}' WHERE seq = ${position}`), 'source_log_changed')
+  // The same row under the same number, but logged at another time: a source set back and grown past the position again.
+  await undo(exec(from.db, `UPDATE _move_log SET at = at + 1 WHERE seq = ${position}`), exec(from.db, `UPDATE _move_log SET at = at - 1 WHERE seq = ${position}`), 'source_log_changed')
   const phase = route().phase
   await undo(exec(to.db, "UPDATE _move_route SET phase = 'live'"), exec(to.db, `UPDATE _move_route SET phase = '${phase}'`), 'target_takes_saves')
   await undo(exec(to.db, "UPDATE _move_state SET value = '0' WHERE key = 'gated'"), exec(to.db, "UPDATE _move_state SET value = '1' WHERE key = 'gated'"), 'target_not_gated')
@@ -1177,6 +1179,7 @@ async function controls() {
   await mustFail('the sizes are not asked first', [['moveApply.ts', 'if (count <= SIZED_ABOVE) return wanted', 'return wanted']], largeReads)
   await mustFail('a read refused as too large stops the call', [['moveApply.ts', 'if (writing) throw error', 'throw error']], largeReads)
   await mustFail('a chain of reused row numbers is read row by row', [['moveApply.ts', "found === 'grown' && ++grown > 3", "found === 'grown' && ++grown < 0"]], writtenAgain)
+  await mustFail('a source set back is told only by table and row', [['moveApply.ts', ' || String(atPosition?.at) !== anchor.at', '']], stops)
   await mustFail('the transaction does not check gen', [['moveApply.ts', 'AND gen=${gen} AND position', 'AND position']], openedBetween)
   await mustFail('the transaction does not check the phase', [['moveApply.ts', " AND phase IN ('follower','left')", '']], openedBetween)
   await mustFail('the transaction does not check the gates', [['moveApply.ts', " AND EXISTS(SELECT 1 FROM ${MOVE_STATE_TABLE} WHERE key='gated' AND value='1')", '']], openedBetween)

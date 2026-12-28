@@ -75,7 +75,8 @@ const CREATE_TABLES = [
   CHECK(phase<>'holding' OR hold_until IS NOT NULL))`,
   // No AUTOINCREMENT: it made every writing statement scan sqlite_sequence. A plain key is "newest + 1", so numbers stay
   // strictly rising as long as the newest entry is never deleted, which _move_keep_log refuses.
-  `CREATE TABLE IF NOT EXISTS ${MOVE_LOG_TABLE}(seq INTEGER PRIMARY KEY, tbl TEXT NOT NULL, rid INTEGER NOT NULL)`,
+  // `at` tells two histories apart: a database set back writes the same numbers, tables and rows again.
+  `CREATE TABLE IF NOT EXISTS ${MOVE_LOG_TABLE}(seq INTEGER PRIMARY KEY, tbl TEXT NOT NULL, rid INTEGER NOT NULL, at REAL NOT NULL DEFAULT (unixepoch('now','subsec')))`,
   `CREATE TABLE IF NOT EXISTS ${MOVE_KEY_TABLE}(tbl TEXT NOT NULL, keyno INTEGER NOT NULL, rid INTEGER NOT NULL, k TEXT, PRIMARY KEY(tbl,keyno,rid))`,
   `CREATE INDEX IF NOT EXISTS ${MOVE_KEY_INDEX} ON ${MOVE_KEY_TABLE}(tbl,keyno,k)`,
   `CREATE TABLE IF NOT EXISTS ${MOVE_GAP_TABLE}(tbl TEXT PRIMARY KEY)`,
