@@ -22,7 +22,7 @@ const load = async (path: string, answer?: string): Promise<any> => {
   return module.exports
 }
 const { default: ImportStockPlan, ImportLeftOut } = await load('../src/components/imports/ImportStockPlan.tsx')
-const { default: ImportEmptyCells } = await load('../src/components/imports/ImportEmptyCells.tsx')
+const { default: ImportEmptyCells, emptyCellsSentence } = await load('../src/components/imports/ImportEmptyCells.tsx')
 const { projectSupplier } = await load('../../cloudflare/src/lib/acquisitionCostAccess.ts')
 
 const plan: ImportPlan = {
@@ -79,6 +79,8 @@ for (const language of ['en', 'km'] as const) {
   const empties = drawEmpty('keep')
   assert.ok(empties.includes(words('import_empty_cells_title', { values: '75', contacts: '60' })) && empties.includes(`3 · Mina · ${['email', 'address', 'contact_options'].map((key) => packs[language][key]).join(', ')}`), empties)
   assert.ok(empties.includes(words('import_plan_more', { count: '59' })))
+  const sentence = (values: number, contacts: number) => emptyCellsSentence({ values, contacts }, (key: string) => packs[language][key])
+  assert.deepEqual([sentence(1, 1), sentence(3, 1), sentence(1200, 12)], [packs[language].import_empty_cells_title_one, words('import_empty_cells_title_one_contact', { values: '3' }), words('import_empty_cells_title', { values: '1,200', contacts: '12' })])
   for (const [answer, on, off] of [['keep', 'import_empty_cells_keep', 'import_empty_cells_empty'], ['empty', 'import_empty_cells_empty', 'import_empty_cells_keep']]) {
     const buttons = drawEmpty(answer).split('<button').slice(1)
     assert.ok(buttons.find((button) => button.includes(packs[language][on]))?.includes('aria-pressed="true"') && buttons.find((button) => button.includes(packs[language][off]))?.includes('aria-pressed="false"'), answer)

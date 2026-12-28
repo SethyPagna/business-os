@@ -1610,9 +1610,10 @@ app.post('/:id/approve', async (c) => {
     const { answer, values = 0 } = (policy.empty_cells ?? {}) as { answer?: string; values?: number }
     if (emptied && answer !== 'keep' && !(answer === 'empty' && values >= emptied.values)) {
       const params = { values: emptied.values, contacts: emptied.contacts }
+      const figure = `${params.values} saved ${params.values === 1 ? 'value' : 'values'} of ${params.contacts} ${params.contacts === 1 ? 'contact' : 'contacts'}`
       return c.json({
         success: false, code: 'import_contacts_emptied', params,
-        error: `This file would empty ${params.values} saved value(s) of ${params.contacts} contact(s). Nothing was changed. Reload the page, open the import again and choose whether they stay.`,
+        error: `This file would empty ${figure}. Nothing was changed. Reload the page, open the import again and choose whether they stay.`,
         confirm: { empty_cells: 'empty', empty_values: params.values },
       }, 409)
     }

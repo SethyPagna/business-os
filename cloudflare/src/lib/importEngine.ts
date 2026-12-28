@@ -1841,7 +1841,8 @@ function takeExtraOptions(
 /** The refusal of a row whose contact options do not fit; when only the address of a delivery contact is too much, it says so. */
 function contactOptionsRefusal(count: number, row: ParsedCsvRow, mode: ContactOptionMode): Pick<ImportRowResult, 'action' | 'code' | 'message' | 'params'> {
   const limit = CONTACT_OPTION_LIMIT
-  return importedDeliveryAddress(row, mode) && count === limit + 1
+  const bringsOptions = Object.keys(row).some((key) => /^contact_\w+_\d$/.test(key) && str(row[key]))
+  return importedDeliveryAddress(row, mode) && !bringsOptions
     ? { action: 'error', code: 'contact_address_no_place', message: 'This contact already has three options. Remove one, or leave the address out.', params: {} }
     : { action: 'error', code: 'contact_options_too_many', message: `With this row the contact would have ${count} options. There is room for ${limit}. Remove some from the row.`, params: { count, limit } }
 }

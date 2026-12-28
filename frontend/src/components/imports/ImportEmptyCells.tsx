@@ -15,6 +15,14 @@ const FIELD_NAMES: Record<string, string> = {
   phone: 'Phone', email: 'Email', gender: 'Gender', company: 'Company', contact_person: 'Contact Person', area: 'Area', address: 'Address', contact_options: 'contact options', notes: 'Notes',
 }
 
+/** "This file would empty 37 saved values of 12 contacts." */
+export function emptyCellsSentence(emptied: Pick<ImportEmptied, 'values' | 'contacts'>, tr: (key: string, fallback: string) => string): string {
+  const sentence = emptied.values === 1 ? tr('import_empty_cells_title_one', 'This file would empty 1 saved value of 1 contact.')
+    : emptied.contacts === 1 ? tr('import_empty_cells_title_one_contact', 'This file would empty {values} saved values of 1 contact.')
+      : tr('import_empty_cells_title', 'This file would empty {values} saved values of {contacts} contacts.')
+  return fillCount(sentence, { values: importQuantityText(emptied.values), contacts: importQuantityText(emptied.contacts) })
+}
+
 /** Before a contact file is applied: the saved values its empty cells would empty, and whether they stay. */
 export default function ImportEmptyCells({ emptied, answer, onAnswer, t, disabled = false }: {
   emptied: ImportEmptied
@@ -32,7 +40,7 @@ export default function ImportEmptyCells({ emptied, answer, onAnswer, t, disable
   return (
     <section className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs dark:border-amber-900/60 dark:bg-amber-950/30">
       <h4 className="font-semibold">
-        {fillCount(tr('import_empty_cells_title', 'This file would empty {values} saved value(s) of {contacts} contact(s).'), { values: importQuantityText(emptied.values), contacts: importQuantityText(emptied.contacts) })}
+        {emptyCellsSentence(emptied, tr)}
       </h4>
       <ul className="ml-4 mt-0.5 max-h-40 overflow-y-auto">
         {emptied.rows.map((row) => (

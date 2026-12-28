@@ -26,7 +26,11 @@ const file = (type, rows, policy = OVERWRITE) => ({ type, policy, csv: `${Object
 const row = (type) => ({ name: 'Mina Kept', phone: '012 700 001', gender: 'male', notes: '', ...(type === 'delivery_contacts' ? { area: '' } : { email: '', address: '' }), ...(type === 'suppliers' ? { company: '', contact_person: '' } : {}) })
 const EMPTIES = { customers: ['email', 'address'], suppliers: ['email', 'company', 'contact_person', 'address'], delivery_contacts: ['area'] }
 const reviewOf = async (s, id) => (await s.call('GET', `/api/import-jobs/${id}/review?warningKind=name_match&page=1`)).json
-const asks = (answer, values, contacts, label) => assert.deepEqual([answer.status, answer.json.code, answer.json.params], [409, 'import_contacts_emptied', { values, contacts }], `${label}: ${JSON.stringify(answer.json)}`)
+const figure = (values, contacts) => `This file would empty ${values} saved ${values === 1 ? 'value' : 'values'} of ${contacts} ${contacts === 1 ? 'contact' : 'contacts'}. Nothing was changed.`
+const asks = (answer, values, contacts, label) => {
+  assert.deepEqual([answer.status, answer.json.code, answer.json.params], [409, 'import_contacts_emptied', { values, contacts }], `${label}: ${JSON.stringify(answer.json)}`)
+  assert.ok(answer.json.error.startsWith(figure(values, contacts)), answer.json.error)
+}
 
 const cases = {}
 for (const type of Object.keys(SAVED)) {

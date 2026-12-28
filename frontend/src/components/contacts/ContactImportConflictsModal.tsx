@@ -22,8 +22,7 @@ import {
   type ContactRowChoice as RowChoice,
 } from './contactImportReviewModel'
 import { normalizeContactName } from '../../utils/contactName'
-import ImportEmptyCells, { type EmptyCellsAnswer, type ImportEmptied } from '../imports/ImportEmptyCells'
-import { fillCount, importQuantityText } from '../imports/importPlan'
+import ImportEmptyCells, { emptyCellsSentence, type EmptyCellsAnswer, type ImportEmptied } from '../imports/ImportEmptyCells'
 
 type TranslateFn = (key: string) => string | undefined
 type NotifyFn = (message: string, tone?: string) => void
@@ -419,7 +418,7 @@ export default function ContactImportConflictsModal({ jobId, entityLabel, t, not
         const { emptied: now } = (await getImportJobReview(jobId, { page: 1, pageSize: 1 }) || {}) as { emptied?: ImportEmptied | null }
         setEmptied(now?.values ? now : null)
         if (now && now.values > (emptied?.values ?? 0)) {
-          notify(fillCount(tr('import_empty_cells_title', 'This file would empty {values} saved value(s) of {contacts} contact(s).'), { values: importQuantityText(now.values), contacts: importQuantityText(now.contacts) }), 'info')
+          notify(emptyCellsSentence(now, tr), 'info')
           return
         }
         if (now) await updateImportJobDecisions(jobId, {}, { answer: emptyAnswer, values: now.values })
