@@ -47,6 +47,13 @@ await runTest('awaiting_review with warned rows shows the conflicts step', () =>
   )
 })
 
+await runTest('saved values the file would empty are asked before anything is applied', () => {
+  assert.deepEqual(
+    decideContactImportPostStartAction({ status: 'awaiting_review', summary: { warned: 0, emptied_values: 2 } }),
+    { kind: 'show_conflicts' },
+  )
+})
+
 await runTest('awaiting_review with zero (or missing) warned rows goes straight to ready_to_approve', () => {
   assert.deepEqual(
     decideContactImportPostStartAction({ status: 'awaiting_review', summary: { warned: 0 } }),

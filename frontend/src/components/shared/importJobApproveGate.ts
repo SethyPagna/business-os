@@ -21,7 +21,7 @@
 
 export interface ApproveGateJob {
   type?: unknown
-  summary?: { warned?: unknown } | null
+  summary?: { warned?: unknown; emptied_values?: unknown } | null
 }
 
 export const CONTACT_IMPORT_JOB_TYPES = new Set(['customers', 'suppliers', 'delivery_contacts'])
@@ -43,7 +43,7 @@ export function shouldPromptConflictReviewBeforeApprove(
   jobId: string,
 ): boolean {
   if (!CONTACT_IMPORT_JOB_TYPES.has(String(job.type || ''))) return false
-  const warned = Number(job.summary?.warned || 0)
-  if (!(warned > 0)) return false
+  // Saved values that the file's empty cells would empty are a question of the same window.
+  if (!(Number(job.summary?.warned || 0) > 0 || Number(job.summary?.emptied_values || 0) > 0)) return false
   return !reviewedJobIds.has(jobId)
 }

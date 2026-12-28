@@ -174,10 +174,11 @@ export function getImportJobStockPlan(id: string | number): Promise<unknown> {
   )
 }
 
-export function updateImportJobDecisions(id: string | number, decisions: ImportJobPayload = {}): Promise<unknown> {
+/** `emptyCells`: whether the file's empty cells empty the saved values the window counted (contacts only). */
+export function updateImportJobDecisions(id: string | number, decisions: ImportJobPayload = {}, emptyCells?: { answer: 'keep' | 'empty'; values: number }): Promise<unknown> {
   return route(
     `importJobs:decisions:${id}`,
-    () => apiFetch('PATCH', `/api/import-jobs/${encodeId(id)}/decisions`, withImportDeviceInfo({ decisions })),
+    () => apiFetch('PATCH', `/api/import-jobs/${encodeId(id)}/decisions`, withImportDeviceInfo({ decisions, ...(emptyCells ? { empty_cells: emptyCells.answer, empty_values: emptyCells.values } : {}) })),
     null,
     true,
   )

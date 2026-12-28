@@ -14,7 +14,7 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
   const ok = (answer, at) => { assert.ok(answer.status >= 200 && answer.status < 300, `${at}: ${answer.status} ${answer.text.slice(0, 400)}`); return answer.json }
   const call = async (method, url, body, options) => ok(await shop.call(method, url, body, options), `${method} ${url}`)
   const records = async (entity, id) => (await call('GET', `/api/system/audit-logs?entity=${entity}&entityId=${id}&page=1&pageSize=100`)).items
-  const importFile = async (type, policy, csv, as = 'keeper') => {
+  const importFile = async (type, policy, csv, as = 'keeper', yes = {}) => {
     const { job } = await call('POST', '/api/import-jobs', { type, policy }, { as })
     const form = new FormData()
     form.append('file', new File([csv], `${type}.csv`, { type: 'text/csv' }))
@@ -22,7 +22,7 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
     await call('POST', `/api/import-jobs/${job.id}/start`, {}, { as })
     const checked = (await call('GET', `/api/import-jobs/${job.id}`, undefined, { as })).job
     assert.equal(checked.status, 'awaiting_review', JSON.stringify(checked).slice(0, 400))
-    await call('POST', `/api/import-jobs/${job.id}/approve`, {}, { as })
+    await call('POST', `/api/import-jobs/${job.id}/approve`, yes, { as })
     const done = (await call('GET', `/api/import-jobs/${job.id}`, undefined, { as })).job
     assert.match(String(done.status), /^completed/, JSON.stringify(done).slice(0, 600))
     return job.id
@@ -63,7 +63,7 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
   await world.run(async () => {
     const dara = await call('POST', '/api/customers', { name: 'Dara', phone: '012 555 777', address: 'Street 5', notes: 'Pays on Friday' })
     const number = world.row('SELECT membership_number AS n FROM customers WHERE id=?', dara.id).n
-    await importFile('customers', { conflictMode: 'overwrite', fieldRules: { notes: 'clear_value' } }, `name,phone,address,notes,membership_number\nDara,012 999 888,Street 9,,${number}\n`)
+    await importFile('customers', { conflictMode: 'overwrite', fieldRules: { notes: 'clear_value' } }, `name,phone,address,notes,membership_number\nDara,012 999 888,Street 9,,${number}\n`, 'keeper', { empty_cells: 'empty', empty_values: 1 })
     const row = world.row('SELECT phone,address,notes FROM customers WHERE id=?', dara.id)
     assert.match(row.phone, /999 ?888/); assert.match(row.address, /Street 9/); assert.equal(row.notes, null)
     const old = JSON.parse((await records('customer', dara.id)).find((entry) => JSON.parse(entry.details || '{}').source === 'import').old_value)

@@ -11,7 +11,7 @@ import { sanitizeOriginalFileName, buildUniqueStoredName, getMediaType } from '.
 import { classifyImportUpload, validateUploadedBuffer, EMBEDDED_MARKUP_MESSAGE, MISMATCHED_UPLOAD_MESSAGE, UNSUPPORTED_IMAGE_MESSAGE, UNSUPPORTED_UPLOAD_MESSAGE } from '../lib/uploadSecurity'
 import { keepImportInHistory, noOtherSheetWriting, otherSheetWriting } from '../lib/stockSheetWritten'
 import { IMPORT_SAME_FILE_POLICY_KEYS, lastUseOfFile, importFileHash, noNewerImportOfFile, sameFileRefusal, type EarlierImport } from '../lib/importSameFile'
-import { runImportAnalyze, runImportApply, buildErrorsCsv, loadAndClassify, judgeChosenRows, resetMaterializeState, productImportChangesImages, productImportChangesSupplier, productImportChangesPrice, productImportChangesStock, isStockAdjustImportType, PRODUCT_IMPORT_STOCK_REFUSAL, summarizeImportWarnings, countRowsWithWarningKinds, runD1BatchInChunks, importBranchRedirectGate, missingDestructiveImportPermission, isImportApplyAuthorizationError, IMPORT_FILE_SKIPPED_ERROR_CODE, SERIOUS_IMPORT_WARNING_KINDS, IMPORT_WARNING_LABELS, type ImportBranchRedirectGate, type ImportRowResult, type RowAction } from '../lib/importEngine'
+import { runImportAnalyze, runImportApply, buildErrorsCsv, contactValuesToEmpty, loadAndClassify, judgeChosenRows, resetMaterializeState, productImportChangesImages, productImportChangesSupplier, productImportChangesPrice, productImportChangesStock, isStockAdjustImportType, PRODUCT_IMPORT_STOCK_REFUSAL, summarizeImportWarnings, countRowsWithWarningKinds, runD1BatchInChunks, importBranchRedirectGate, missingDestructiveImportPermission, isImportApplyAuthorizationError, IMPORT_FILE_SKIPPED_ERROR_CODE, SERIOUS_IMPORT_WARNING_KINDS, IMPORT_WARNING_LABELS, type ImportBranchRedirectGate, type ImportRowResult, type RowAction } from '../lib/importEngine'
 import { IMPORT_BRANCH_REDIRECT_POLICY_KEY } from '../lib/importBranchAuthority'
 import { writeAgainOf } from '../lib/importRowsWritten'
 import { IMPORT_READ_AGAIN, IMPORT_ROWS_AGAIN, importAnalysisIsOld, importsOfKnownRows, planImport, planImportStock, stockToZeroRefusal } from '../lib/importStockPlan'
@@ -555,7 +555,7 @@ app.post('/', async (c) => {
   // The confirmed redirect landing is recorded only by /approve and /retry, from the operator's own confirmation.
   const requestedPolicy = body?.policy || {}
   if (requestedPolicy && typeof requestedPolicy === 'object') {
-    for (const key of [...BRANCH_REDIRECT_POLICY_KEYS, ...IMPORT_SAME_FILE_POLICY_KEYS, 'zero_stock_confirmed']) if (key in requestedPolicy) delete (requestedPolicy as Record<string, unknown>)[key]
+    for (const key of [...BRANCH_REDIRECT_POLICY_KEYS, ...IMPORT_SAME_FILE_POLICY_KEYS, 'zero_stock_confirmed', 'empty_cells']) if (key in requestedPolicy) delete (requestedPolicy as Record<string, unknown>)[key]
   }
   await db.prepare(`
     INSERT INTO import_jobs (id, type, status, phase, queue_driver, policy_json, created_by_id, created_by_name)
@@ -661,7 +661,10 @@ app.get('/:id/review', async (c) => {
 
   const contactJob = ['customers', 'suppliers', 'delivery_contacts'].includes(String(job.type || ''))
   let unresolvedContactConflicts = 0
+  let emptied: (Awaited<ReturnType<typeof contactValuesToEmpty>> & { answer?: string | null }) | null = null
   if (contactJob) {
+    emptied = await contactValuesToEmpty(db, id, decisionsByRowNumber)
+    if (emptied) emptied.answer = policyForDecisions.empty_cells?.answer ?? null
     const unresolvedWhere = buildUnresolvedContactReviewWhere(id, JSON.stringify(decisionsByRowNumber))
     const unresolvedRow = await db.staging.prepare(`SELECT COUNT(*) AS n FROM import_job_rows WHERE ${unresolvedWhere.sql}`)
       .get<{ n: number }>(unresolvedWhere.params)
@@ -691,7 +694,7 @@ app.get('/:id/review', async (c) => {
   // doesn't have to re-derive this client-side from raw per-row messages.
   const warningSummary = summarizeImportWarnings(pageResults)
 
-  return c.json({ success: true, rows: pageResultsWithDecisions, page, pageSize, total, counts, warned: warnedRow?.n || 0, warningSummary, unresolvedContactConflicts, unresolvedProductConflicts })
+  return c.json({ success: true, rows: pageResultsWithDecisions, page, pageSize, total, counts, warned: warnedRow?.n || 0, warningSummary, unresolvedContactConflicts, unresolvedProductConflicts, ...(emptied ? { emptied } : {}) })
 })
 
 // GET /:id/stock-plan -- the step before applying: stock from and to, the products a count sets to 0, each product field from
@@ -819,6 +822,10 @@ app.patch('/:id/decisions', async (c) => {
   const policy = safeJsonParse<Record<string, any>>(job.policy_json as string, {})
   const current = policy.decisionsByRowNumber && typeof policy.decisionsByRowNumber === 'object' ? policy.decisionsByRowNumber : {}
   policy.decisionsByRowNumber = { ...current, ...incoming }
+  // Whether empty cells of a contact file empty the saved values the person was shown (contactValuesToEmpty); /approve compares the number.
+  if (['keep', 'empty'].includes(body?.empty_cells)) {
+    policy.empty_cells = { answer: body.empty_cells, values: Number(body.empty_values) || 0, by: c.get('user')?.id ?? null, at: new Date().toISOString() }
+  }
   await db.prepare(`UPDATE import_jobs SET policy_json = @policy_json, updated_at = CURRENT_TIMESTAMP WHERE id = @id`).run({ id, policy_json: JSON.stringify(policy) })
   const updated = await getJob(c.env, id)
   await auditImportEvent(c, 'import_job_decisions', id, job, updated || null, { source: body?.source || 'api', mode: 'review' })
@@ -1596,6 +1603,19 @@ app.post('/:id/approve', async (c) => {
         unresolvedRows: Number(unresolved?.n || 0),
       }, 409)
     }
+    const emptied = await contactValuesToEmpty(getDb(c.env), id, decisions)
+    if (['keep', 'empty'].includes(body?.empty_cells)) {
+      policy.empty_cells = { answer: body.empty_cells, values: Number(body.empty_values) || 0, by: c.get('user')?.id ?? null, at: new Date().toISOString() }
+    }
+    const { answer, values = 0 } = (policy.empty_cells ?? {}) as { answer?: string; values?: number }
+    if (emptied && answer !== 'keep' && !(answer === 'empty' && values >= emptied.values)) {
+      const params = { values: emptied.values, contacts: emptied.contacts }
+      return c.json({
+        success: false, code: 'import_contacts_emptied', params,
+        error: `This file would empty ${params.values} saved value(s) of ${params.contacts} contact(s). Nothing was changed. Reload the page, open the import again and choose whether they stay.`,
+        confirm: { empty_cells: 'empty', empty_values: params.values },
+      }, 409)
+    }
   }
   if (String(job.type || '') === 'products') {
     const decisions = policy.decisionsByRowNumber && typeof policy.decisionsByRowNumber === 'object'
@@ -1824,13 +1844,16 @@ app.post('/:id/retry', async (c) => {
     policy.apply_authorized_at = new Date().toISOString()
     applyBranchRedirectToPolicy(c, policy, branchRedirect)
   }
+  // The file is read again: what its empty cells would empty is a new list, and a new question.
+  const newQuestion = mode !== 'apply' && 'empty_cells' in policy
+  if (newQuestion) delete policy.empty_cells
   await db.prepare(`
     UPDATE import_jobs SET status = 'queued', phase = 'queued', cancel_requested = 0,
       processed_rows = 0, failed_rows = 0, last_error = NULL,
       policy_json = CASE WHEN processed_rows > 0 AND json_extract(policy_json, '$.apply_authorized_at') IS NOT NULL
         THEN json_set(COALESCE(@policy, policy_json), '$.wrote_before', 1) ELSE COALESCE(@policy, policy_json) END, updated_at = CURRENT_TIMESTAMP
     WHERE id = @id
-  `).run({ id, policy: mode === 'apply' ? JSON.stringify(policy) : null })
+  `).run({ id, policy: mode === 'apply' || newQuestion ? JSON.stringify(policy) : null })
   await dispatchImportWork(c.env, { jobId: id, kind: mode })
   const queued = await getJob(c.env, id)
   await auditImportEvent(c, 'import_job_retry', id, job, queued || null, { source: 'api', mode })

@@ -279,6 +279,8 @@ export type ImportRowResult = {
   stockTarget?: { branchId: number; quantity: number }
   // The import that already wrote what this row adds or takes away (importRowsWritten.ts); that part is left out.
   known?: WrittenBy
+  // Contacts only: saved values that this row's empty cells would empty (contactValuesToEmpty).
+  emptied?: string[]
   // Contacts-only write snapshot. Apply reclassifies each chunk immediately
   // before writing, then verifies this exact value in the same D1 batch as
   // the UPDATE so a concurrent manual edit cannot be overwritten.
@@ -1748,15 +1750,17 @@ const CONTACT_EXTRA_OPTION_COLUMN = /^contact_(label|name|phone|email|address|ar
  */
 function mergeContactRow(
   base: Record<string, unknown>, data: Record<string, unknown>, row: ParsedCsvRow, state: ImportedContactState, mode: ContactOptionMode,
-  policy: { conflictMode: ContactConflictMode; fieldRules: Record<string, unknown> }, laterRow = false,
+  policy: { conflictMode: ContactConflictMode; fieldRules: Record<string, unknown> }, mayEmpty: (field: string) => boolean, laterRow = false,
 ): Record<string, unknown> {
+  // Emptying a saved value takes the person's word for exactly that field (contactValuesToEmpty).
+  const settle = (key: string, saved: unknown, value: unknown) => (!str(value) && str(saved) && !mayEmpty(key) ? saved : value)
   const defaultRule: ContactFieldRule = policy.conflictMode === 'overwrite' ? 'use_imported' : 'merge_blank_only'
   const street = mode === 'area' ? 'area' : 'address'
   const setColumn = str(row.contact_options) ? 'contact_options' : street
   const take = (key: string, saved: unknown, value: unknown): { value: unknown; cell: ContactCell } => {
     const own = key in row
     const cell: ContactCell = value != null && value !== '' && (own || state.wholeSet) ? 'filled' : own && !str(row[key]) && !laterRow ? 'empty' : 'missing'
-    return { value: resolveContactFieldValue(key, saved, value, cell, policy.fieldRules[own ? key : setColumn], defaultRule), cell }
+    return { value: settle(key, saved, resolveContactFieldValue(key, saved, value, cell, policy.fieldRules[own ? key : setColumn], defaultRule)), cell }
   }
   const merged: Record<string, unknown> = {}
   for (const key of Object.keys(data)) {
@@ -1764,6 +1768,7 @@ function mergeContactRow(
   }
   if (state.wholeSet) {
     merged.address = resolveContactFieldValue('address', base.address, data.address, 'filled', policy.fieldRules[setColumn], defaultRule)
+    if (emptiedContactFields(base, { ...base, address: merged.address }, mode).some((field) => !mayEmpty(field))) merged.address = base.address
     return merged
   }
   const [stored, ...rest] = parseAllStoredContactOptions(base.address, mode)
@@ -1778,7 +1783,8 @@ function mergeContactRow(
   }
   const given = parseImportContactOptions(row, mode).map((option) => ({ ...option, phone: option.phone == null ? null : formatPhoneP8(option.phone) }))
   const extraCell: ContactCell = given.length ? 'filled' : Object.keys(row).some((key) => CONTACT_EXTRA_OPTION_COLUMN.test(key)) && !laterRow ? 'empty' : 'missing'
-  const extra = (resolveContactFieldValue('contact_options', rest.length ? rest : null, given.length ? given : null, extraCell, policy.fieldRules.contact_options, defaultRule) ?? []) as NormalizedContactOption[]
+  const extraValue = resolveContactFieldValue('contact_options', rest.length ? rest : null, given.length ? given : null, extraCell, policy.fieldRules.contact_options, defaultRule)
+  const extra = (extraValue ?? (rest.length && !mayEmpty('contact_options') ? rest : [])) as NormalizedContactOption[]
   const changed = Object.entries(own).filter(([key, { value, cell }]) => cell !== 'missing' && str(value) !== str(saved(key)))
   if (!changed.length && JSON.stringify(extra) === JSON.stringify(rest)) {
     merged.address = base.address ?? null
@@ -1787,8 +1793,10 @@ function mergeContactRow(
   // A contact without a saved option gets its first one from its columns, as the contact window does.
   const kept = stored ?? Object.fromEntries(Object.keys(own).map((key) => [key, saved(key)]))
   const option = normalizeContactOption({ ...kept, ...Object.fromEntries(changed.map(([key, { value }]) => [key, value])), label: null }, mode)
-  // A row that brings only extra options has its phone from the first of them: that is no option of its own.
-  const ownOption = hasContactOptionData(option, mode) && !(given.length && CONTACT_OPTION_VALUES.every((key) => option[key] === null || option[key] === given[0][key]))
+  // A row that brings only extra options has its phone from the first of them: that is no option of its own. An own option without
+  // a value keeps its place before the saved extra ones, or the first of those would count as the contact's own.
+  const ownOption = (hasContactOptionData(option, mode) || (extra.length > 0 && !given.length))
+    && !(given.length && CONTACT_OPTION_VALUES.every((key) => option[key] === null || option[key] === given[0][key]))
     ? [{ ...option, label: first.label ?? 'Default' }] : []
   const options = [...ownOption, ...extra]
   merged.address = options.length ? JSON.stringify(extraCell === 'filled' ? options.slice(0, CONTACT_OPTION_LIMIT) : options) : null
@@ -1796,6 +1804,48 @@ function mergeContactRow(
 }
 
 const CONTACT_OPTION_VALUES = ['name', 'phone', 'email', 'address', 'area'] as const
+
+/** The values of a contact that are there in `before` and gone in `after`, named as a person knows them. */
+function emptiedContactFields(before: Record<string, unknown>, after: Record<string, unknown>, mode: ContactOptionMode): string[] {
+  const values = (record: Record<string, unknown>): Record<string, unknown> => {
+    const [first, ...rest] = parseAllStoredContactOptions(record.address, mode)
+    return {
+      phone: str(record.phone) || first?.phone, email: str(record.email) || first?.email, gender: record.gender, company: record.company,
+      contact_person: str(record.contact_person) || first?.name, area: str(record.area) || first?.area, address: first?.address, contact_options: rest.length || null, notes: record.notes,
+    }
+  }
+  const [was, is] = [values(before), values(after)]
+  return Object.keys(was).filter((field) => str(was[field]) && !str(is[field]))
+}
+
+const EMPTIED_ROWS_SHOWN = 50
+/**
+ * The saved values that the empty cells of a contact file would empty. "Overwrite" takes the file as it stands, so an empty cell
+ * empties the value (a note never); it does so only after the person read this list and said so. A row that is left out or becomes
+ * a contact of its own empties nothing.
+ */
+export async function contactValuesToEmpty(db: D1Compat, jobId: string, decisions: unknown): Promise<{ values: number; contacts: number; rows: Array<{ row: number; name: string; fields: string[] }> } | null> {
+  const rows = await db.staging.prepare(`SELECT row_number AS row, COALESCE(json_extract(result_json,'$.data.name'), identifier, '') AS name, json_extract(result_json,'$.emptied') AS fields,
+      COUNT(*) OVER () AS contacts, SUM(json_array_length(result_json,'$.emptied')) OVER () AS value_count
+    FROM import_job_rows WHERE ${CONTACT_ROWS_THAT_EMPTY} AND action='update' ORDER BY row_number LIMIT ${EMPTIED_ROWS_SHOWN}`)
+    .all<{ row: number; name: string; fields: string; contacts: number; value_count: number }>({ id: jobId, decisions: JSON.stringify(decisions ?? {}) })
+  if (!rows.length) return null
+  return { values: Number(rows[0].value_count), contacts: Number(rows[0].contacts), rows: rows.map(({ row, name, fields }) => ({ row, name: String(name), fields: JSON.parse(fields) as string[] })) }
+}
+const CONTACT_ROWS_THAT_EMPTY = `job_id=@id AND phase='analyze' AND json_type(result_json,'$.emptied')='array'
+      AND COALESCE(json_extract(@decisions, '$."' || row_number || '".action'), '') NOT IN ('skip','force_create')`
+
+/** What the person let a row empty: these fields of this contact, as it was when the list was made. */
+interface ConfirmedEmpty { contact: number; savedAt: string | null; fields: string[] }
+/** Nothing without an answer, and never a value that was not in the list. */
+async function confirmedEmptyFields(db: D1Compat, jobId: string, policy: Record<string, unknown>, rowNumbers: readonly number[]): Promise<Map<number, ConfirmedEmpty>> {
+  if ((policy.empty_cells as { answer?: unknown } | undefined)?.answer !== 'empty') return new Map()
+  const rows = await db.staging.prepare(`SELECT row_number, json_extract(result_json,'$.existingId') AS contact, json_extract(result_json,'$.expectedUpdatedAt') AS saved_at,
+        json_extract(result_json,'$.emptied') AS fields FROM import_job_rows
+      WHERE ${CONTACT_ROWS_THAT_EMPTY} AND row_number IN (SELECT value FROM json_each(@rows))`)
+    .all<{ row_number: number; contact: number; saved_at: string | null; fields: string }>({ id: jobId, decisions: JSON.stringify(policy.decisionsByRowNumber ?? {}), rows: JSON.stringify(rowNumbers) })
+  return new Map(rows.map((row) => [Number(row.row_number), { contact: Number(row.contact), savedAt: row.saved_at, fields: JSON.parse(row.fields) as string[] }]))
+}
 
 function getContactMergePolicy(policyJson: string | null | undefined): { conflictMode: ContactConflictMode; fieldRules: Record<string, unknown> } {
   try {
@@ -2806,8 +2856,17 @@ export function contactImportUpdateIsNoop(table: 'customers' | 'suppliers' | 'de
   return Object.keys(diffFields(existing, incoming)).length === 0
 }
 
-export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppliers' | 'delivery_contacts', rows: ParsedCsvRow[], policyJson?: string | null): Promise<ImportRowResult[]> {
+/** `confirmed`: when the rows are written, the values each may empty. Without it the rows are only looked at, and name what they would empty. */
+export async function classifyContacts(
+  db: D1Compat, table: 'customers' | 'suppliers' | 'delivery_contacts', rows: ParsedCsvRow[], policyJson?: string | null, confirmed?: ReadonlyMap<number, ConfirmedEmpty>,
+): Promise<ImportRowResult[]> {
   const contactMode = table === 'delivery_contacts' ? 'area' : 'address'
+  // A contact that was changed after the list was made keeps its values: nobody was asked about the new ones.
+  const mayEmpty = (rowNumber: number, record: { id: number; updated_at?: unknown }) => (field: string) => {
+    if (!confirmed) return true
+    const yes = confirmed.get(rowNumber)
+    return yes?.contact === Number(record.id) && yes.savedAt === (str(record.updated_at) || null) && yes.fields.includes(field)
+  }
   // Full rows (not just id/name/phone) so a matched row can be merged
   // field-by-field against what's actually stored, per getContactMergePolicy.
   const existing = await db.prepare(`SELECT * FROM "${table}" ORDER BY id ASC`).all<Record<string, unknown> & { id: number; name: string | null; phone: string | null }>()
@@ -3127,7 +3186,7 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
         })
         continue
       }
-      const merged = mergeContactRow(match, data, row, contactState, contactMode, policy)
+      const merged = mergeContactRow(match, data, row, contactState, contactMode, policy, mayEmpty(row._rowNumber, match))
       // name is required regardless of rule -- fall back to whichever side has it.
       if (!str(merged.name)) merged.name = data.name || match.name
       if (table === 'customers') {
@@ -3156,7 +3215,7 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
       if (pendingUpdateIndex != null) {
         const pending = results[pendingUpdateIndex]
         const pendingData = pending.data as Record<string, unknown>
-        Object.assign(pendingData, mergeContactRow(pendingData, data, row, contactState, contactMode, policy, true))
+        Object.assign(pendingData, mergeContactRow(pendingData, data, row, contactState, contactMode, policy, mayEmpty(pending.rowNumber, match), true))
         if (!str(pendingData.name)) pendingData.name = data.name || match.name
         if (table === 'customers') pendingData.phone_normalized = canonicalizePhone(pendingData.phone)
         pending.changes = diffFields(match as unknown as Record<string, unknown>, pendingData)
@@ -3289,7 +3348,10 @@ export async function classifyContacts(db: D1Compat, table: 'customers' | 'suppl
   for (const result of results) {
     if (result.action !== 'update' || result.existingId == null) continue
     const record = existingById.get(Number(result.existingId))
-    if (!record || !contactImportUpdateIsNoop(table, record, result.data as Record<string, unknown>)) continue
+    if (!record) continue
+    const emptied = emptiedContactFields(record, result.data as Record<string, unknown>, contactMode)
+    if (emptied.length) result.emptied = emptied
+    if (!contactImportUpdateIsNoop(table, record, result.data as Record<string, unknown>)) continue
     // A membership number that belongs to a differently named record asks the reviewer to confirm it is the same person: that stays visible as an update.
     if (result.warnings?.some((warning) => warning.kind === 'membership_mismatch')) continue
     result.action = 'skip'
@@ -5162,11 +5224,11 @@ function importCellRefusal(cell: { column: string; value: string; flag?: true })
   return { code: 'import_yes_no_unreadable', message: `${column}: "${value}" is not Yes or No. Correct it or leave the cell empty.`, params: { column, value } }
 }
 
-async function classifyRows(db: D1Compat, type: ImportType, rows: ParsedCsvRow[], jobId: string, policyJson?: string | null): Promise<ImportRowResult[]> {
+async function classifyRows(db: D1Compat, type: ImportType, rows: ParsedCsvRow[], jobId: string, policyJson?: string | null, writing = false): Promise<ImportRowResult[]> {
   if (type === 'products') return classifyProducts(db, rows, jobId, policyJson)
-  if (type === 'customers') return classifyContacts(db, 'customers', rows, policyJson)
-  if (type === 'suppliers') return classifyContacts(db, 'suppliers', rows, policyJson)
-  if (type === 'delivery_contacts') return classifyContacts(db, 'delivery_contacts', rows, policyJson)
+  if (type === 'customers' || type === 'suppliers' || type === 'delivery_contacts') {
+    return classifyContacts(db, type, rows, policyJson, writing ? await confirmedEmptyFields(db, jobId, parsePolicyObject(policyJson), rows.map((row) => row._rowNumber)) : undefined)
+  }
   if (type === 'inventory') return classifyInventory(db, rows, getInventoryImportAction(policyJson), { redirectTarget: importBranchRedirectTarget(policyJson) })
   if (type === 'stock_actions') {
     return classifyUnifiedStockActions(db, rows, policyJson, await readWrittenSheetRows(db, jobId, rows.map((row) => row._rowNumber)),
@@ -5942,8 +6004,11 @@ export async function runImportAnalyze(env: Env, jobId: string, queueLatencyMs?:
       duplicateHeaderKeys: materializeState.duplicateHeaderKeys || [],
     }
 
+    const emptied = ['customers', 'suppliers', 'delivery_contacts'].includes(meta.type) ? await contactValuesToEmpty(db, jobId, {}) : null
+
     const summary = {
       created: byAction.create, updated: byAction.update, skipped: byAction.skip, errored: byAction.error, warned, total,
+      ...(emptied ? { emptied_values: emptied.values } : {}),
       analyzed_rows: total,
       // Which reading of a file these rows come from (lib/importStockPlan.ts importAnalysisIsOld).
       analysis_rules: 2,
@@ -7672,7 +7737,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
       : deniedImagePaths
     let results = job.type === 'products'
       ? await classifyProducts(db, windowRows, jobId, job.policy_json, rowImagePaths, await readJudgedModes(db, jobId, windowRows))
-      : await classifyRows(db, job.type, windowRows, jobId, job.policy_json)
+      : await classifyRows(db, job.type, windowRows, jobId, job.policy_json, true)
     for (const result of results) {
       const decision = decisions[String(result.rowNumber)]
       if (decision?.action === 'skip') result.action = 'skip'

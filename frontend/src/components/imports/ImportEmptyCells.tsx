@@ -1,0 +1,55 @@
+import { fillCount, importQuantityText } from './importPlan.ts'
+
+type TranslateFn = (key: string) => string | undefined
+
+/** What the server found: saved values of known contacts whose cell in the file is empty. */
+export interface ImportEmptied {
+  values: number
+  contacts: number
+  rows: Array<{ row: number; name: string; fields: string[] }>
+  answer?: EmptyCellsAnswer | null
+}
+export type EmptyCellsAnswer = 'keep' | 'empty'
+
+const FIELD_NAMES: Record<string, string> = {
+  phone: 'Phone', email: 'Email', gender: 'Gender', company: 'Company', contact_person: 'Contact Person', area: 'Area', address: 'Address', contact_options: 'contact options', notes: 'Notes',
+}
+
+/** Before a contact file is applied: the saved values its empty cells would empty, and whether they stay. */
+export default function ImportEmptyCells({ emptied, answer, onAnswer, t, disabled = false }: {
+  emptied: ImportEmptied
+  answer: EmptyCellsAnswer
+  onAnswer: (answer: EmptyCellsAnswer) => void
+  t?: TranslateFn
+  disabled?: boolean
+}) {
+  const tr = (key: string, fallback: string): string => {
+    const value = t?.(key)
+    return value && value !== key ? value : fallback
+  }
+  const rest = emptied.contacts - emptied.rows.length
+  const choices: Array<[EmptyCellsAnswer, string]> = [['keep', tr('import_empty_cells_keep', 'Keep them')], ['empty', tr('import_empty_cells_empty', 'Empty them')]]
+  return (
+    <section className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs dark:border-amber-900/60 dark:bg-amber-950/30">
+      <h4 className="font-semibold">
+        {fillCount(tr('import_empty_cells_title', 'This file would empty {values} saved value(s) of {contacts} contact(s).'), { values: importQuantityText(emptied.values), contacts: importQuantityText(emptied.contacts) })}
+      </h4>
+      <ul className="ml-4 mt-0.5 max-h-40 overflow-y-auto">
+        {emptied.rows.map((row) => (
+          <li key={row.row} className="break-words">{tr('row', 'Row')} {row.row} · {row.name} · {row.fields.map((field) => tr(field, FIELD_NAMES[field] ?? field)).join(', ')}</li>
+        ))}
+      </ul>
+      {rest > 0 ? <p className="ml-4 mt-1">{fillCount(tr('import_plan_more', 'and {count} more'), { count: importQuantityText(rest) })}</p> : null}
+      <div className="mt-2 flex flex-wrap gap-2">
+        {choices.map(([value, label]) => (
+          <button key={value} type="button" aria-pressed={answer === value} disabled={disabled} onClick={() => onAnswer(value)}
+            className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium ${answer === value
+              ? 'border-blue-400 bg-blue-50 text-blue-700 dark:border-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
+              : 'border-gray-300 bg-white text-gray-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-gray-200'}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+    </section>
+  )
+}
