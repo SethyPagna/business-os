@@ -72,6 +72,7 @@ async function merged(label) {
   await w.applyGroup(d1, f, ids, label)
   const after = w.businessState(d1.db) + linkedRows(d1.db)
   assert.notEqual(after, before)
+  assert.equal(all(d1.db, 'SELECT COUNT(*) AS n FROM product_batches WHERE merge_deactivated_at IS NOT NULL')[0].n, 1, 'the two lots of one day joined')
   assert.equal(all(d1.db, 'SELECT product_id FROM inventory_movements WHERE id=700')[0].product_id, 10000, 'the merge moved the linked movement')
   return { d1, f, before, after, state: () => w.businessState(d1.db) + linkedRows(d1.db) }
 }
