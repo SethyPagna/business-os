@@ -13,8 +13,8 @@ import { hubAnchor } from '../../shared/hubNavigation.ts'
 import { saleLinkTarget } from '../../sales/salesFocus.ts'
 import { getStockLedger } from '../../../api/productReadTransport.ts'
 import { getEntityAuditRecords } from '../../../api/auditLogTransport.ts'
-import { movementColorClass, translateMovementRowType } from '../../inventory/movementGroups.ts'
-import { movementImportId, movementReasonWords } from '../../../utils/movementWords.ts'
+import { movementColorClass, translateMovementRowType, translateMovementType } from '../../inventory/movementGroups.ts'
+import { movementImportId, movementReasonWords, revertedReason } from '../../../utils/movementWords.ts'
 import { fmtDateTime24 } from '../../../utils/formatters'
 import { batchDisplayLabel } from '../../../utils/batchLabel.ts'
 // N13: these rows come from the same /stock-ledger kernel the Stock Change page reads, so the record is named the same way.
@@ -150,6 +150,27 @@ export function useStockRecords({ productId, history, audit, open, branchIds = '
     return () => { cancelled = true }
   }, [productId, wantsEdits, createdAt, reloadKey])
 
+  // A change made since the list was read (a quantity set in Manage received dates) shows when it is opened again;
+  // the rows already here stay until the answer arrives.
+  const wasOpen = useRef(open)
+  useEffect(() => {
+    const opening = open && !wasOpen.current
+    wasOpen.current = open
+    if (!opening || !history || movements === null) return
+    const asked = generation.current
+    getStockLedger({ ...scope, page: 1 })
+      .then((response) => {
+        const payload = response as { items?: LedgerRow[]; total?: number }
+        if (asked !== generation.current || !Array.isArray(payload?.items)) return
+        nextPage.current = 2
+        setMovements(payload.items)
+        setTotal(Number(payload.total || payload.items.length))
+        setLedgerError('')
+      })
+      .catch(() => {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
+
   const loadMore = async () => {
     if (loadingMore || movements === null) return
     const asked = generation.current
@@ -270,15 +291,22 @@ export function StockRecordsList({ data, t, fmtUSD, fmtKHR, canViewCosts, onLeav
     const expanded = openKey === key
     const toggle = () => setOpenKey(expanded ? null : key)
     // RET-D: the row's own label (a stock-in correction or a Revert), as the Stock Changes ledger words it.
-    const typeLabel = translateMovementRowType(row, t as (key: string) => string)
+    const word = t as (key: string) => string
     // The record this movement belongs to, worded exactly as the Stock Change ledger words it. Falls back to the raw
     // id only for the rows that name no record (stock-in session tokens, reverts).
     const receipt = formatHistoryReference(historyReference(row), { sale: tr('sale', 'Sale'), return: tr('return', 'Return') })
     const revertsId = revertsMovementId(row)
+    // A revert says what it takes back: the undone record's own word, or the opposite direction when that record is not loaded.
+    const undoneRow = revertsId != null ? movements.find((other) => other.id === revertsId) : undefined
+    const opposite = row.movement_type === 'add' ? 'remove' : row.movement_type === 'remove' ? 'add' : row.movement_type
+    const undone = revertsId == null ? '' : undoneRow ? translateMovementRowType(undoneRow, word) : translateMovementType(opposite, word)
+    const typeLabel = revertsId != null ? tr('reason_undo_of', 'Undo of: {what}').replace('{what}', undone) : translateMovementRowType(row, word)
+    const reasonText = revertsId != null ? movementReasonWords(revertedReason(row.reason), t) : movementReasonWords(row.reason, t)
     const revertedById = Number(row.reverted_by_movement_id) > 0 ? Number(row.reverted_by_movement_id) : null
     // A Revert and a Set name no record a person recognises: their link (or nothing) replaces the raw token.
     const namesNoRecord = revertsId != null || isStockSetMovement(row.reference_id) || row.reference_id == null
-    const source = namesNoRecord ? receipt : receipt || `${typeLabel} #${row.reference_id}`
+    // Only a sale or a return is a record a person can name; other references are internal numbers.
+    const source = namesNoRecord || !row.reference_kind ? null : receipt
     const linkTo = (id: number, text: string) => (movements.some((other) => other.id === id)
       ? <button type="button" className="font-semibold text-blue-700 underline-offset-2 hover:underline dark:text-blue-300" onClick={() => setOpenKey(`m${id}`)}>{text}</button>
       : <span className="font-semibold">{text}</span>)
@@ -299,7 +327,7 @@ export function StockRecordsList({ data, t, fmtUSD, fmtKHR, canViewCosts, onLeav
           <button type="button" aria-expanded={expanded} onClick={toggle} className="flex shrink-0 items-center gap-2 py-1 text-left">
             <span className="min-w-[84px] shrink-0 whitespace-nowrap text-gray-400">{fmtDateTime24(row.created_at)}</span>
             <span className={`shrink-0 rounded px-1 py-0.5 font-semibold ${movementColorClass(row.movement_type, row.signed_quantity)}`}>
-              {signed(row)} {typeLabel}{revertsId != null ? <span className="font-normal opacity-80"> #{revertsId}</span> : null}
+              {signed(row)} {typeLabel}
             </span>
             {Number(row.reverted_now) ? <span data-revert-tag="reverted" className="shrink-0 rounded bg-gray-200 px-1 text-[10px] font-semibold text-gray-600 dark:bg-gray-700 dark:text-gray-300">{tr('movement_reverted_chip', 'Reverted')}</span> : null}
             {branchTag ? <span data-record-branch="" className="shrink-0 whitespace-nowrap leading-relaxed text-gray-500">{branchTag}</span> : null}
@@ -307,7 +335,7 @@ export function StockRecordsList({ data, t, fmtUSD, fmtKHR, canViewCosts, onLeav
           </button>
           {receipt ? <span className="detail-scroll-text shrink-0 text-gray-400">{recordLink(row, receipt)}</span> : null}
           <button type="button" aria-label={tr('details', 'Details')} onClick={toggle} className="flex min-w-[2rem] shrink-0 grow items-center gap-2 self-stretch text-left">
-            <span className="detail-scroll-text grow leading-relaxed text-gray-400">{movementReasonWords(row.reason, t)}</span>
+            <span className="detail-scroll-text grow leading-relaxed text-gray-400">{reasonText}</span>
           </button>
           </div>
           <button type="button" data-record-arrow="" tabIndex={-1} aria-hidden="true" onClick={toggle} className={arrowClass}>{arrow(expanded)}</button>
@@ -324,9 +352,9 @@ export function StockRecordsList({ data, t, fmtUSD, fmtKHR, canViewCosts, onLeav
               {row.user_name ? (<><dt className="text-gray-400">{tr('user', 'User')}</dt><dd className="text-gray-700 dark:text-gray-200">{row.user_name}</dd></>) : null}
               {batchLabel ? (<><dt className="text-gray-400">{tr('batch', 'Received date')}</dt><dd className="text-amber-700 dark:text-amber-300">{batchLabel}</dd></>) : null}
               {source ? (<><dt className="text-gray-400">{tr('source', 'Source')}</dt><dd className="text-gray-700 dark:text-gray-200">{recordLink(row, source)}</dd></>) : null}
-              {revertsId != null ? (<><dt className="text-gray-400">{tr('revert', 'Revert')}</dt><dd data-revert-links="true">{linkTo(revertsId, tr('movement_reverts_link', 'Reverts #{id}').replace('{id}', String(revertsId)))}</dd></>) : null}
-              {revertedById != null ? (<><dt className="text-gray-400">{tr('movement_reverted_chip', 'Reverted')}</dt><dd data-revert-links="true">{linkTo(revertedById, tr('movement_reverted_by_link', 'Reverted by #{id}').replace('{id}', String(revertedById)))}</dd></>) : null}
-              {row.reason ? (<><dt className="text-gray-400">{tr('reason', 'Reason')}</dt><dd className="leading-relaxed text-gray-700 dark:text-gray-200">{movementReasonWords(row.reason, t)}{movementImportId(row.reason) ? <span data-import-id="" className="block break-all text-[10px] text-gray-400">{movementImportId(row.reason)}</span> : null}</dd></>) : null}
+              {revertsId != null ? (<><dt className="text-gray-400">{tr('revert', 'Revert')}</dt><dd data-revert-links="true">{linkTo(revertsId, tr('record_open_undone', 'Undone record'))}</dd></>) : null}
+              {revertedById != null ? (<><dt className="text-gray-400">{tr('movement_reverted_chip', 'Reverted')}</dt><dd data-revert-links="true">{linkTo(revertedById, tr('record_open_undo', 'Its undo'))}</dd></>) : null}
+              {reasonText ? (<><dt className="text-gray-400">{tr('reason', 'Reason')}</dt><dd className="leading-relaxed text-gray-700 dark:text-gray-200">{reasonText}{movementImportId(row.reason) ? <span data-import-id="" className="block break-all text-[10px] text-gray-400">{movementImportId(row.reason)}</span> : null}</dd></>) : null}
             </dl>
           </div>
         ) : null}

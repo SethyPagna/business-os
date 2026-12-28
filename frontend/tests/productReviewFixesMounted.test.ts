@@ -135,6 +135,25 @@ try {
   assert.ok(!report.text().includes('R-9'), 'and its own window')
   await report.unmount()
   })
+  await check('the list shows a change made since it was read, and an undo row says what it undid without a number', async () => {
+  ledger = [row(5, { movement_type: 'remove', reference_id: null, reference_kind: null, reason: 'Damaged' })]
+  const details = await harness.mount({
+    component: 'components/products/surfaces/ProductDetailReport.tsx',
+    props: { productId: 41, t: (key: string) => key, fmtUSD: (value: unknown) => `$${value}`, history: true },
+    app,
+    doubles: { ...doubles, 'api/productReadTransport.ts': { ...doubles['api/productReadTransport.ts'], getProductDetailReport: async () => ({ batch_total: 0, batches: [], suppliers: [], sales: { by_day: [] } }) } },
+  })
+  await details.settle()
+  // The change: the removal is undone while the details stand open.
+  ledger = [row(6, { movement_type: 'add', signed_quantity: 1, reference_id: 'revert:5', reference_kind: null, reverts_movement_id: 5, reason: 'Revert of #5: Damaged' }), ...ledger]
+  await details.click(details.find((node) => node.getAttribute('data-product-report-chip') === 'movements', 'Stock records'))
+  await details.settle()
+  assert.equal(rows(details).length, 2, `the new record is there: ${details.text()}`)
+  const undo = rows(details)[0].textContent
+  // The test's translator answers with the key, so the type word reads as its pack key.
+  assert.ok(undo.includes('Undo of: remove_stock') &&undo.includes('Damaged') && !undo.includes('#'), undo)
+  await details.unmount()
+  })
   assert.deepEqual(failed, [])
 } finally {
   await harness.close()

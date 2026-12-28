@@ -23,8 +23,22 @@ const statusWord = (t: Translate, status: string): string => (
   STATUS_ENGLISH[status] ? word(t, `status_${status}`, STATUS_ENGLISH[status]).replace(DECORATION, '') : status
 )
 
-export function movementReasonWords(reason: unknown, t: Translate): string {
+// The server's own two sentences that carry an internal number (lib/stockRevert.ts, routes/batches.ts).
+const REVERT = /^Revert of #\d+(?: \([a-z_]+\)|: ([\s\S]*))?$/
+const BY_DATE_NUMBER = /^Quantity correction \(received date #\d+\)/
+
+/** What a person typed behind a revert's own sentence; '' when there is nothing. */
+export const revertedReason = (reason: unknown): string => REVERT.exec(String(reason ?? ''))?.[1] || ''
+
+/** `undone` is the word for the type of the record taken back, where the caller knows it. */
+export function movementReasonWords(reason: unknown, t: Translate, undone = ''): string {
   const stored = String(reason ?? '')
+  const revert = REVERT.exec(stored)
+  if (revert) {
+    const what = undone || (revert[1] ? movementReasonWords(revert[1], t) : '')
+    return what ? word(t, 'reason_undo_of', 'Undo of: {what}').replace('{what}', what) : word(t, 'undo', 'Undo')
+  }
+  if (BY_DATE_NUMBER.test(stored)) return word(t, 'reason_quantity_correction', 'Quantity correction') + stored.replace(BY_DATE_NUMBER, '')
   const changed = STATUS_CHANGE.exec(stored)
   if (changed) {
     return word(t, 'reason_sale_status', 'Status {from} → {to}')
