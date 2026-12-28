@@ -60,4 +60,23 @@ runImportCases({
     assert.equal(w.row('SELECT reason FROM inventory_movements WHERE id=?', count).reason, 'Dated stock count import')
     assert.equal((await edit(s, await receive(s, w), 'something else')).status, 200)
   },
+  async 'stock removed in a merge keeps its reason, so its Revert stays refused'(s, w) {
+    const DOUBLE = 205 // a second row of Night Cream, 5 at the Shop
+    w.stockWrite(() => {
+      w.exec(`INSERT INTO products(id,name,sku,barcode,category,unit,stock_quantity,selling_price_usd,selling_price_khr,cost_price_usd,cost_price_khr,is_active)
+        SELECT ${DOUBLE},name,'SKU-205',barcode,category,unit,5,selling_price_usd,selling_price_khr,cost_price_usd,cost_price_khr,1 FROM products WHERE id=${CREAM}`)
+      w.exec(`INSERT INTO product_batches(id,variant_product_id,batch_key,lot_code,received_at,received_quantity,received_cost_usd,received_branch_id,unit_cost_usd,is_active,batch_number)
+        VALUES(2051,${DOUBLE},'lot-2051','LOT2051','2026-08-20',5,49,${SHOP},9.8,1,1)`)
+      w.exec(`INSERT INTO branch_batch_stock(batch_id,branch_id,quantity) VALUES(2051,${SHOP},5)`)
+      w.exec(`INSERT INTO branch_stock(product_id,branch_id,quantity) VALUES(${DOUBLE},${SHOP},5)`)
+    })
+    const merged = await s.call('POST', '/api/products/possible-duplicates/merge', { keepId: CREAM, mergeId: DOUBLE, stock: 'write_off' })
+    assert.equal(merged.status, 200, JSON.stringify(merged.json))
+    const line = w.row('SELECT id, movement_type AS type, reason FROM inventory_movements ORDER BY id DESC LIMIT 1')
+    assert.equal(line.type, 'write_off', JSON.stringify(line))
+    const edited = await edit(s, line.id, 'something else')
+    assert.deepEqual([edited.status, edited.json.code], [409, 'movement_reason_locked'], JSON.stringify(edited.json))
+    const reverted = await revert(s, line.id)
+    assert.deepEqual([reverted.status, s.stock(CREAM, SHOP)], [400, 12], JSON.stringify(reverted.json))
+  },
 }).then(() => console.log('PASS exact stock, editing a reason'), (error) => { console.error(error); process.exitCode = 1 })

@@ -176,7 +176,7 @@ async function isHeldAsTaggedReceipt(db: D1Compat, m: Pick<RevertMovementRow, 'i
 // Rows found again by their reason: a merge row (above, and by the merge's own
 // Undo) and a dated count, which a later count of that day replaces.
 export function movementReasonLocked(m: { movement_type: string; reason: string | null }): boolean {
-  return m.reason === DATED_STOCK_COUNT_REASON || (m.movement_type === 'adjustment' && MERGE_ROW_REASON.test(String(m.reason ?? '')))
+  return m.reason === DATED_STOCK_COUNT_REASON || (['adjustment', 'write_off'].includes(m.movement_type) && MERGE_ROW_REASON.test(String(m.reason ?? '')))
 }
 
 // 0153 (and any repair like it) wrote an 'adjustment' that carries the SALE's id

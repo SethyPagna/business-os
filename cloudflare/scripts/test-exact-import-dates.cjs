@@ -59,6 +59,26 @@ runImportCases({
     const unclear = await s.imports.run(products([made('Rose Mist|8850000901', '05/01/2027,,,,,')]))
     assert.deepEqual(refused(unclear.rows), [[2, 'import_date_unclear', { value: '05/01/2027', first: '2027-01-05', second: '2027-05-01' }]])
   },
+  async 'products: new goods take their expiry from their own row, and only from a cell that is a date'(s, w) {
+    const file = (rows) => ({ type: 'products', policy: { import_mode: 'merge' }, csv: `name,barcode,stock_quantity,expiry_date,selling_price_usd,cost_price_usd,supplier,branch,_field_rules\n${rows.map(([product, cell, rules = '']) => `${product},5,${cell},9,2,Supplier One,Shop,${rules}`).join('\n')}\n` })
+    const CREAM = 'Night Cream,8850000105', keep = '"{""expiry_date"":""keep_existing""}"'
+    for (const [stored, cell, lot, kept, rules] of [
+      ['2029', '2029', null, '2029'], ['31/02/2029', '31/02/2029', null, '31/02/2029'], ['2029', '', null, '2029'],
+      ['2027-01-31', '', null, '2027-01-31'], ['2029', '2028-06-30', '2028-06-30', '2028-06-30'], ['2029', '25/06/2028', '2028-06-25', '2029', keep],
+    ]) {
+      const label = `${stored} is stored, the file says "${cell}"${rules ? ', the stored value is kept' : ''}`
+      w.exec('SAVEPOINT one')
+      w.exec(`UPDATE products SET expiry_date='${stored}' WHERE id=105`)
+      const before = s.stock(105, 1)
+      const done = await s.imports.run(file([[CREAM, cell, rules]]))
+      assert.deepEqual([refused(done.rows), s.stock(105, 1)], [[], before + 5], label)
+      assert.deepEqual([w.row('SELECT expiry_date AS day FROM product_batches WHERE variant_product_id=105 ORDER BY id DESC LIMIT 1').day, w.row('SELECT expiry_date AS day FROM products WHERE id=105').day], [lot, kept], label)
+      s.assertLedgers(label)
+      w.exec('ROLLBACK TO one'); w.exec('RELEASE one')
+    }
+    await s.imports.run(file([['Rose Mist,8850000901', '30/11/2027'], ['Rose Oil,8850000904', '']]))
+    assert.deepEqual(w.rows("SELECT b.expiry_date AS day FROM product_batches b JOIN products p ON p.id=b.variant_product_id WHERE p.barcode IN ('8850000901','8850000904') ORDER BY p.name").map((row) => row.day), ['2027-11-30', null])
+  },
   async 'inventory file: the day and the clock of the shop; a date nobody can read is refused, never today'(s, w) {
     const head = 'sku,branch,quantity,unit_cost_usd,supplier,date'
     const done = await s.imports.run({ type: 'inventory', policy: { inventory_action: 'add' }, csv: `${head}\n${[
