@@ -104,7 +104,9 @@ async function attach(page: Page, world: World, viewer: Viewer): Promise<void> {
     world.calls.push(`${method} ${path}`)
     const session = (id: string, membership: string, extra: object = {}) => ({ id, branch_id: 1, created_by: 7, title: '', status: 'open', revision: 0, started_at: NOW, updated_at: NOW, scope: { membership, task: 't-7' }, branch_name: 'Main shop', ...extra })
     if (method === 'GET' && path === '/tasks') {
-      return route.fulfill({ json: { branchId: 1, version: `v${world.version}`, items: [world.task(viewer), ...(viewer === 'admin' ? [world.closedTask()] : [])], closed: { page: 1, pageSize: 5, more: false },
+      // As the Worker does: several branches asked for (the page opens on All) are all named in the answer.
+      const asked = (url.searchParams.get('branchId') ?? '1').split(',').map(Number).sort((a, b) => a - b)
+      return route.fulfill({ json: { branchId: asked[0], ...(asked.length > 1 ? { branchIds: asked } : {}), version: `v${world.version}`, items: [world.task(viewer), ...(viewer === 'admin' ? [world.closedTask()] : [])], closed: { page: 1, pageSize: 5, more: false },
         capabilities: { issue: viewer === 'admin', work: viewer !== 'viewonly', approve: viewer === 'admin', maxProducts: 500, maxOpenTasks: 30 } } })
     }
     if (method === 'GET' && path === '/tasks/t-7') {
@@ -187,9 +189,6 @@ async function openSection(page: Page): Promise<void> {
     await page.getByRole('main').getByRole('button', { name: new RegExp(`^(${EN.inventory_check_tasks}|${KM.inventory_check_tasks})$`) }).first().click()
   }
   await expect(page).toHaveURL(/\/inventory/)
-  // A phone starts at the branch chooser when the account has several branches: take the first.
-  const branchChip = page.getByRole('button', { name: 'Shop', exact: true })
-  if (await branchChip.first().waitFor({ state: 'visible', timeout: 3000 }).then(() => true, () => false)) await branchChip.first().click()
 }
 
 const taskRow = (page: Page, id = 't-7'): Locator => page.locator(`[data-inventory-check-task="${id}"]`)
@@ -470,7 +469,8 @@ test.describe('Count tasks', () => {
       await expect(row).toBeVisible({ timeout: 30_000 })
       expect(await row.locator('[data-task-waiting], [data-session-status]').count(), 'one state chip').toBe(1)
       await expect(row.locator('[data-task-waiting]')).toBeVisible()
-      const name = row.locator('[data-task-name] span')
+      // The row may also name its branch (several branches shown); the task's name is the other span.
+      const name = row.locator('[data-task-name] span:not([data-row-branch])')
       // A phone row has no name: number, state, the action and "..." on line 1.
       if (width < 768) await expect(name).toBeHidden()
       else expect(await name.evaluate(node => { const text = node.firstChild as Text; const range = document.createRange(); range.setStart(text, 0); range.setEnd(text, Math.min(12, text.length)); return range.getBoundingClientRect().right <= node.getBoundingClientRect().right + 1 }), 'the first 12 characters of the title show').toBe(true)
@@ -560,7 +560,7 @@ test.describe('Count tasks', () => {
       const [a, b] = await Promise.all([closed.locator(selector).boundingBox(), waiting.locator(selector).boundingBox()])
       expect(Math.abs(a!.x - b!.x), `${selector} lines up across rows`).toBeLessThanOrEqual(1)
     }
-    const name = waiting.locator('[data-task-name] span')
+    const name = waiting.locator('[data-task-name] span:not([data-row-branch])')
     expect(await name.evaluate(node => { const text = node.firstChild as Text; const range = document.createRange(); range.setStart(text, 0); range.setEnd(text, Math.min(12, text.length)); return range.getBoundingClientRect().right <= node.getBoundingClientRect().right + 1 }), 'the first 12 characters of the widest title show').toBe(true)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
     await shot(page, 'p2-closed-and-removed-1280', testInfo)

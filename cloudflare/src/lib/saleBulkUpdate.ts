@@ -188,6 +188,29 @@ async function rowsIn<T>(db: D1Compat, ids: number[], sql: (marks: string) => st
   return db.prepare(sql(ids.map(() => '?').join(','))).all<T>(ids)
 }
 
+/** An undo or redo refused because the sale edit window has closed (the page words it by this code). */
+export const UNDO_SALE_WINDOW_CLOSED_CODE = 'undo_sale_window_closed'
+
+/**
+ * The refusal when the edit window of any of these sales has closed for this person, else null.
+ * Parity with the delivery-cost edit (owner ruling, 9 Nov 2026): outside the window only an admin may change a sale,
+ * by hand or through undo and redo. Only the window is asked here: returned sales stay editable (23 Sep rule).
+ */
+export async function closedSaleEditWindow(db: D1Compat, user: SessionUser | null, sales: Row[]): Promise<{ message: string; saleIds: number[] } | null> {
+  if (!sales.length || isAdminControlUser(user)) return null
+  const windowRow = await db.prepare('SELECT value FROM settings WHERE key = ?').get<{ value: string }>([AMENDMENT_WINDOW_SETTING_KEY])
+  const windowMinutes = resolveAmendmentWindowMinutes(windowRow?.value)
+  const windowGuard = (sale: Row) => guardSaleAmendment({ saleStatus: 'completed', hasRecordedReturns: false, saleCreatedAt: sale.created_at, windowMinutes, isAdmin: false })
+  const closed = sales.filter((sale) => !windowGuard(sale).ok)
+  if (!closed.length) return null
+  const refusal = windowGuard(closed[0])
+  const message = refusal.ok ? 'The edit window for this sale has closed.' : refusal.error
+  return {
+    message: closed.length > 1 ? `${message} Sales: ${closed.map((sale) => String(sale.receipt_number || sale.id)).join(', ')}. Nothing in the group was changed.` : message,
+    saleIds: closed.map((sale) => Number(sale.id)),
+  }
+}
+
 function bounded(statements: StockStatement[], snapshot: BulkUpdateSnapshot, eventsBytes = 0): void {
   try {
     assertSaleRecordBatchBounds(statements.length, snapshot, eventsBytes)
@@ -553,19 +576,9 @@ export async function applySaleBulkUpdate(env: Env, user: SessionUser, rawInput:
     if (sale.movement_fingerprint === null) fail(`A selected sale exceeds ${BULK_STATUS_MOVEMENT_LIMIT} stock movements and cannot join a bulk action.`, 400)
   }
   const sourceMatchedIds = request.items.filter((item) => sourceMatches.get(item.id)).map((item) => item.id)
-  // Parity with the delivery-cost edit (owner ruling, 9 Nov 2026): outside the
-  // sale edit window only an admin may change a driver. Only the window applies:
-  // returned sales stay editable (23 Sep rule) and cancelled ones were refused above.
-  if (request.action.kind === 'delivery_contact' && sourceMatchedIds.length && !isAdminControlUser(user)) {
-    const windowRow = await db.prepare('SELECT value FROM settings WHERE key = ?').get<{ value: string }>([AMENDMENT_WINDOW_SETTING_KEY])
-    const windowMinutes = resolveAmendmentWindowMinutes(windowRow?.value)
-    const windowGuard = (sale: Row) => guardSaleAmendment({ saleStatus: 'completed', hasRecordedReturns: false, saleCreatedAt: sale.created_at, windowMinutes, isAdmin: false })
-    const closed = sales.filter((sale) => sourceMatches.get(Number(sale.id)) && !windowGuard(sale).ok)
-    if (closed.length) {
-      const refusal = windowGuard(closed[0])
-      const message = refusal.ok ? 'The edit window for this sale has closed.' : refusal.error
-      throw new SaleBulkError(closed.length > 1 ? `${message} Sales: ${closed.map((sale) => String(sale.receipt_number || sale.id)).join(', ')}. Nothing in the group was changed.` : message, 400, { code: 'window', sale_ids: closed.map((sale) => Number(sale.id)) })
-    }
+  if (request.action.kind === 'delivery_contact') {
+    const closed = await closedSaleEditWindow(db, user, sales.filter((sale) => sourceMatches.get(Number(sale.id))))
+    if (closed) throw new SaleBulkError(closed.message, 400, { code: 'window', sale_ids: closed.saleIds })
   }
   const returnRows = request.action.kind === 'customer'
     ? await rowsIn<ReturnCustomerSnapshot & Row & { sale_id: number }>(db, sourceMatchedIds, (marks) => `SELECT id,sale_id,customer_id,customer_name,search_normalized,return_number,receipt_number,cashier_name,branch_name,reason,return_type,notes FROM returns WHERE sale_id IN (${marks}) ORDER BY id LIMIT 301`)
@@ -836,6 +849,11 @@ export async function replaySaleBulkUpdate(env: Env, user: SessionUser, directio
   const legacyDriverApplier = snapshot.action.kind === 'delivery_contact' && payload.applier === BULK_UPDATE_KIND
   if (payload.applier !== expectedApplier && !legacyCustomerApplier && !legacyDriverApplier) fail('This group does not match its saved permission scope.')
   permission(user, snapshot.action, snapshot.members.length)
+  if (snapshot.action.kind === 'delivery_contact') {
+    const changed = snapshot.members.filter((member) => member.changed).map((member) => member.id)
+    const closed = await closedSaleEditWindow(db, user, await rowsIn<Row>(db, changed, (marks) => `SELECT id,receipt_number,created_at FROM sales WHERE id IN (${marks})`))
+    if (closed) throw Object.assign(new SaleBulkError(closed.message, 409), { code: UNDO_SALE_WINDOW_CLOSED_CODE })
+  }
   // A relabel saved before the exchange refund credit was protected holds a damaged after-state: its redo would relabel the credit again.
   if (snapshot.action.kind === 'payment_method') {
     for (const member of snapshot.members.filter((candidate) => candidate.changed)) {
