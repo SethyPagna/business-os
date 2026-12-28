@@ -2587,10 +2587,11 @@ app.post('/suppliers/attribute-lots', async (c) => {
   if (targets.some((row) => !row.free)) return refuse('date_taken')
 
   const productIds = [...new Set(targets.map((row) => Number(row.variant_product_id)))]
-  const oneProduct = productIds.length === 1 ? productIds[0] : null
+  // The audit row is about the product when there is only one, else about the supplier.
+  const [subject, subjectId] = productIds.length === 1 ? ['product', productIds[0]] : ['supplier', supplierId]
   const written = await writeSupplierOnDates(db, {
     supplier, dates: targets, scope: 'global', by: { id: user.id, name: actorSnapshot(user) },
-    audit: buildAuditStatement(user.id, user.username || null, 'supplier_backfill', oneProduct == null ? 'supplier' : 'product', String(oneProduct ?? supplierId),
+    audit: buildAuditStatement(user.id, user.username || null, 'supplier_backfill', String(subject), String(subjectId),
       { supplierId, lots: targets.length, productIds, batchIds }),
   })
   if (!written.saved) return refuse(written.reason)
