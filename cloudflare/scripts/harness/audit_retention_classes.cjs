@@ -361,6 +361,8 @@ const DYNAMIC_WRITERS = [
   { file: 'lib/generalCustomerMembershipRepair.ts', entity: "'customer'", action: '@audit_action', cls: 'sales ownership and receivables', kept: true, pairs: [['customer', 'clear_shared_general_membership']] },
   { file: 'lib/customerGenderRestoration.ts', entity: "'customer'", action: '@action', cls: 'contact edits', kept: false,
     pairs: [['customer', 'customer_gender_restore'], ['customer', 'customer_gender_restore_undo'], ['customer', 'customer_gender_restore_redo']] },
+  { file: 'routes/contacts.ts', entity: 'String(subject)', action: "'supplier_backfill'", cls: 'contact edits (the supplier of received dates: of one product, or of several)', kept: false,
+    pairs: [['product', 'supplier_backfill'], ['supplier', 'supplier_backfill']] },
   { file: 'lib/bulkDeleteEngine.ts', entity: '@entity', action: "'delete'", cls: 'catalog and contact deletes (they carry the reason)', kept: true,
     pairs: [['product', 'delete'], ['customer', 'delete'], ['supplier', 'delete'], ['delivery_contact', 'delete']] },
 
