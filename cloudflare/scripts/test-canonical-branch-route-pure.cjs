@@ -131,6 +131,7 @@ const branchRoute = loadModule('routes/branches.ts', (id) => {
   if (id === '../lib/audit') return { ...realAudit, audit: async (...args) => { audits.push(args) } }
   if (id === '../lib/transferOperation') return loadModule('lib/transferOperation.ts', dep => {
     if (dep === './movementCostSnapshot') return loadModule('lib/movementCostSnapshot.ts', require)
+    if (dep === './productMergeLots') return require('./harness/load-pure.cjs')('lib/productMergeLots.ts')
     if (dep === './db') return {getDb:dbCompat}
     if (dep === './permissions') return {getActionTier:user=>user?.tier || 'none'}
     if (dep === './actorSnapshot') return {actorSnapshot:user=>user?.name || null}

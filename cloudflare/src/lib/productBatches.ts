@@ -146,35 +146,14 @@ export type ReceiptLotTarget = {
   existingBatchId: number | null
 }
 
-/** Who sold, how it is paid, and when (the stock-in session or import job; its retry is the same purchase). */
-export type PurchaseIdentity = {
-  time: string
-  supplierId?: number | null
-  supplierName?: string | null
-  paymentStatus?: string | null
-  creditDueDate?: string | null
-}
-
-/** The end of a purchase's lot key. Two deliveries of one day are one lot only when all of it is the same (owner, 27 Dec 2026). */
-export function purchaseTag(purchase: PurchaseIdentity): string {
-  const supplier = purchase.supplierId || String(purchase.supplierName ?? '').trim().toLowerCase() || ''
-  return `:buy:${encodeURIComponent(JSON.stringify([purchase.time, supplier, purchase.paymentStatus || '', purchase.creditDueDate || '']))}`
-}
-
 /** Prospective receipt identity. Dates remain display labels, not price identity. */
-// THE answer to "which received date do incoming goods join": every road asks it, and must say which purchase they are
-// (null only for goods that are no purchase: a correction or a count).
 export function resolveReceiptLotTarget(
   lots: ReceiptLotCandidate[],
   receivedAt: string,
   unitCostUsd: number | null,
   baselineBatchId: number,
-  explicitBatchId: number | null | undefined,
-  purchase: PurchaseIdentity | string | null,
+  explicitBatchId?: number | null,
 ): ReceiptLotTarget {
-  // Null for a receipt that is no purchase (a correction, a count): it joins by date and cost as before. A string is the
-  // tag of a purchase already recorded (a stock-in line moved to another date stays that purchase).
-  const tag = !purchase ? '' : typeof purchase === 'string' ? purchase : purchaseTag(purchase)
   // Do not normalize an old recorded cost: a legacy five-place price is
   // distinct from a newly entered four-place price, never silently rewritten.
   const sameCost = (lot: ReceiptLotCandidate) => lot.unit_cost_usd === unitCostUsd
@@ -186,7 +165,7 @@ export function resolveReceiptLotTarget(
     return { batchKey: lot.batch_key, baselineBatchId, existingBatchId: lot.id }
   }
   const eligible = lots.filter(lot => lot.id > baselineBatchId
-    && String(lot.received_at || '').slice(0, 10) === receivedAt && sameCost(lot) && lot.batch_key.endsWith(tag))
+    && String(lot.received_at || '').slice(0, 10) === receivedAt && sameCost(lot))
     .sort((a, b) => a.id - b.id)[0]
   if (eligible) return { batchKey: eligible.batch_key, baselineBatchId, existingBatchId: eligible.id }
   // Deterministic identity makes competing equal-price receipts collide at
@@ -194,8 +173,8 @@ export function resolveReceiptLotTarget(
   const key = ` receipt:${receivedAt}:cost:${unitCostUsd === null ? 'unknown' : unitCostUsd}:after:${baselineBatchId}`
   // A later authorized lot correction may have changed the price on a row
   // originally created under this key. Its durable identity must not move.
-  const batchKey = lots.some(lot => lot.batch_key === key + tag)
-    ? `${key}:next:${Math.max(...lots.map(lot => Number(lot.id)))}${tag}` : key + tag
+  const batchKey = lots.some(lot => lot.batch_key === key)
+    ? `${key}:next:${Math.max(...lots.map(lot => Number(lot.id)))}` : key
   return { batchKey,
     baselineBatchId, existingBatchId: null }
 }
@@ -203,9 +182,6 @@ export function resolveReceiptLotTarget(
 export async function prepareReceiptLotTarget(db: D1Compat, input: {
   productId: number; receivedDate?: string | null; unitCostUsd?: number | null;
   batchId?: number | null; preserveHistoricalUnitCost?: boolean;
-  /** A purchase's stock-in session or request, the same on a retry; null for a correction or a count. */
-  purchaseTime: string | null; supplierId?: number | null; supplierName?: string | null;
-  paymentStatus?: string | null; creditDueDate?: string | null;
 }): Promise<ReceiptLotTarget & { maximumBatchId: number; existingReceivedCostUsd: number | null }> {
   const rows = await db.prepare(`SELECT pb.id,pb.batch_key,pb.received_at,pb.unit_cost_usd,pb.received_cost_usd,
     COALESCE((SELECT baseline_batch_id FROM product_cost_entries WHERE product_id=@productId ORDER BY id DESC LIMIT 1),0) AS baseline_batch_id,
@@ -214,9 +190,7 @@ export async function prepareReceiptLotTarget(db: D1Compat, input: {
     .all<ReceiptLotCandidate & { received_cost_usd: number | null; baseline_batch_id: number; maximum_batch_id: number }>({ productId: input.productId })
   const lots = rows.filter(row => row.id != null)
   const target = resolveReceiptLotTarget(lots, normalizeTypedDate(input.receivedDate) || businessToday(),
-    unitCostForReceipt(input.unitCostUsd, input.preserveHistoricalUnitCost === true), Number(rows[0]?.baseline_batch_id) || 0, input.batchId,
-    input.purchaseTime ? { time: input.purchaseTime, supplierId: input.supplierId, supplierName: input.supplierName,
-      paymentStatus: input.paymentStatus, creditDueDate: input.creditDueDate } : null)
+    unitCostForReceipt(input.unitCostUsd, input.preserveHistoricalUnitCost === true), Number(rows[0]?.baseline_batch_id) || 0, input.batchId)
   return { ...target, maximumBatchId: Number(rows[0]?.maximum_batch_id) || 0,
     existingReceivedCostUsd: lots.find(lot => lot.id === target.existingBatchId)?.received_cost_usd ?? null }
 }
@@ -778,8 +752,6 @@ export async function receiveBatchStock(db: D1Compat, input: {
   creditDueDate?: string | null
   provenanceKey?: string
   preserveHistoricalUnitCost?: boolean
-  /** A purchase's stock-in session: it then joins only a lot of the same supplier, payment, due date and session. */
-  purchaseTime: string | null
   ordinaryReceiving?: true
   /** Internal stock-revert only: replay the recorded lot, not a new purchase. */
   historicalReceiptReplay?: boolean

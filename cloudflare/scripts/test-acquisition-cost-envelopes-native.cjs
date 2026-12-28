@@ -66,6 +66,7 @@ async function checkEnvelopeRoutes(api) {
     '../lib/acquisitionCostAccess': api, '../lib/permissions': pure('permissions'), '../lib/db': pure('db'),
     '../lib/actorSnapshot': pure('actorSnapshot'), '../lib/pendingActions': pure('pendingActions'),
     '../lib/branchWrites': pure('branchWrites'),
+    '../lib/productMerge': { MERGE_REMOVE_STOCK_CODE: 'merge_remove_stock_right', MERGE_REMOVE_STOCK_MESSAGE: 'unused' },
     '../lib/auth': { requireAuth: async (c, next) => { if (!user) return c.json({ error: 'Unauthorized' }, 401); c.set('user', user); return next() } },
     // K9a: a legacy Undo/Redo writes its audit row inside the status-flip batch (buildAuditStatement), counted like audit().
     '../lib/audit': { audit: async () => { auditWrites++ }, buildAuditStatement: () => { auditWrites++; return { sql: 'SELECT 1 AS audit_row_stub', params: {} } } }, '../durable-objects/broadcastHub': { broadcast: async () => { broadcasts++ } },

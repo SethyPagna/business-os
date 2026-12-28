@@ -59,6 +59,8 @@ async function receive(h, productId, receivedDate, batchLabel) {
   assert.equal(r.status, 200, JSON.stringify(r))
   const movement = h.raw.db.prepare("SELECT id, batch_id FROM inventory_movements WHERE product_id=? AND movement_type = 'add' ORDER BY id DESC LIMIT 1").get(productId)
   assert.ok(movement && movement.batch_id, 'the real receive stamped its lot on the movement: ' + JSON.stringify(movement))
+  // Owner, 27 Dec 2026: a merge joins only one supplier's lots: the keeper's lot of that day is made Acme's too.
+  fixtureWrite(h, () => h.raw.db.prepare("UPDATE product_batches SET supplier_name='Acme' WHERE id=101 AND received_at=(SELECT received_at FROM product_batches WHERE id=?)").run(movement.batch_id))
   return movement
 }
 const snapshot = (h) => JSON.stringify({

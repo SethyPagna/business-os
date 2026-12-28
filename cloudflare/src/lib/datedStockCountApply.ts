@@ -238,7 +238,7 @@ export async function applyDatedStockCountPlan(
       if (action.batchId == null && quantity > 0) {
         const lotKey = `${movement.productId}:${action.date}`
         if (!newLotKeys.has(lotKey)) {
-          const target = await prepareReceiptLotTarget(db, { productId: movement.productId, receivedDate: action.date, purchaseTime: null })
+          const target = await prepareReceiptLotTarget(db, { productId: movement.productId, receivedDate: action.date })
           newLotKeys.set(lotKey, target.batchKey)
           usesSessionGuards = true
           receipts.push(...planReceiveBatchStock({

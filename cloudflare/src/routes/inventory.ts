@@ -1715,10 +1715,6 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
   const paymentStatus = body.paymentStatus === 'paid' || body.paymentStatus === 'credit' ? body.paymentStatus : null
   const creditDueDate = body.creditDueDate != null ? String(body.creditDueDate).trim() || null : null
   const sessionId = Number.isSafeInteger(Number(body.sessionId)) && Number(body.sessionId) > 0 ? Number(body.sessionId) : null
-  // An Add is a delivery: it joins a received date only of the same purchase (owner, 27 Dec 2026), its session or this request.
-  // A counted correction is none, and joins by date and cost as before.
-  const purchase: Pick<Parameters<typeof receiveBatchStock>[1], 'purchaseTime' | 'supplierId' | 'supplierName' | 'paymentStatus' | 'creditDueDate'> = String(body.client_request_id ?? '').startsWith('icfix_') ? { purchaseTime: null }
-    : { purchaseTime: String(sessionId ?? (String(body.client_request_id ?? '').trim() || crypto.randomUUID())), supplierId, supplierName, paymentStatus, creditDueDate }
   // N14-D. `freeGoods` is the operator's explicit declaration that a $0.00
   // receipt really was free; without it a zero cost is refused, because a
   // defaulted zero and a declared zero used to look identical in the ledger.
@@ -2066,7 +2062,7 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
         })
         if (target.id > 0) {
           unlockedReceiptLotTarget = await prepareReceiptLotTarget(db, { productId: target.id, receivedDate,
-            unitCostUsd: unitCostUsd ?? null, preserveHistoricalUnitCost: unitCostUsd == null, ...purchase })
+            unitCostUsd: unitCostUsd ?? null, preserveHistoricalUnitCost: unitCostUsd == null })
           const batchExists = unlockedReceiptLotTarget.existingBatchId != null
           const receivedCostUsd = unlockedReceiptLotTarget.existingReceivedCostUsd
           unlockedReceiptCostPreimage = { batchExists, receivedCostUsd }
@@ -2426,7 +2422,7 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
       if (conditionTag) {
         const target = unlockedReceiptLotTarget ?? await prepareReceiptLotTarget(db, {
           productId: targetProductId, receivedDate, unitCostUsd: receiptUnitCostUsd,
-          batchId: unlockPricing ? null : batchIdRequested, preserveHistoricalUnitCost: unitCostUsd == null, ...purchase,
+          batchId: unlockPricing ? null : batchIdRequested, preserveHistoricalUnitCost: unitCostUsd == null,
         })
         const receiptBatchId = target.existingBatchId ?? target.maximumBatchId + 1
         const plan = planReceiveBatchStock({
@@ -2557,7 +2553,6 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
         preserveHistoricalUnitCost: unitCostUsd == null,
         paymentStatus,
         creditDueDate,
-        ...purchase,
         wantResults: !!setCount,
         buildBatchStatements: ({ batchKey, resolvedBatchIdSql }) => {
           const movement = movementRowStatement()
@@ -3247,8 +3242,7 @@ app.post('/move-row', async (c) => {
       productId: destinationProductId,
       branchId,
       quantity,
-      // Moved units are no delivery, and join no supplier's received date of today.
-      receiptLotTarget: await prepareReceiptLotTarget(db, { productId: destinationProductId, purchaseTime: `move:${crypto.randomUUID()}` }),
+      receiptLotTarget: await prepareReceiptLotTarget(db, { productId: destinationProductId }),
     })
     // Both movements carry what the moved units cost: each source lot's OWN cost, unknown (NULL) when any lot
     // taken from, or any unit no lot held, has none. Never the catalog cost, and never the DEFAULT 0 the columns

@@ -6,7 +6,7 @@ import type { SessionUser } from './auth'
 import { getActionTier } from './permissions'
 import { actorSnapshot } from './actorSnapshot'
 import { allocateAcrossLots, readFifoLotAvailabilityForCart, type FifoLotAvailability } from './productBatches'
-import { lotPurchaseTag, movedLotJoins, type MergeLotRow } from './productMergeLots'
+import { movedLotJoins, type MergeLotRow } from './productMergeLots'
 import { canonicalTransferAuthorityGuardStatement } from './canonicalBranchIdentity'
 import { transferIntentAuditStatement } from './transferOperationReceipt'
 import { broadcast } from '../durable-objects/broadcastHub'
@@ -48,13 +48,6 @@ const refuse = (code: Exclude<TransferRefusalCode, 'transfer_maintenance_active'
 const QUANTITY_EPSILON = 0.000000001
 const productSnapshotSql = `json_object('id',id,'name',name,'barcode',barcode,'created_at',created_at,'is_active',is_active)`
 const lotSnapshotSql = `json_object('id',id,'variant_product_id',variant_product_id,'batch_key',batch_key,'lot_code',lot_code,'received_at',received_at,'expiry_date',expiry_date,'notes',notes)`
-// lotSnapshotSql's column names are bare -- fine in a plain single-table
-// SELECT, but ambiguous the moment the query also joins json_each() (which
-// has its own `id`/`value`/etc. pseudo-columns), same problem the
-// transfer_operation_members INSERT below already solves inline. Shared here
-// for the destination-lot batch lookups added by P4-4a.
-const qualifyLotSnapshot = (alias: string) =>
-  lotSnapshotSql.replaceAll(/\b(id|variant_product_id|batch_key|lot_code|received_at|expiry_date|notes)\b(?=[,)])/g, `${alias}.$1`)
 // What says which delivery a lot is; kept out of the recorded snapshots, which a replay compares as they were.
 const lotPurchaseColumns = 'batch_key,received_at,unit_cost_usd,supplier_id,supplier_name,payment_status,credit_due_date'
 const receiptSql = `(SELECT id FROM transfer_operation_receipts WHERE operation_id=@operation)`
@@ -163,10 +156,9 @@ export async function planTransferOperation(db: D1Compat, args: {
           && movedLotJoins(source, lot)) : undefined
         destination = match ? JSON.parse(match.snapshot) as Lot : null
         const pendingKey = JSON.stringify([line.destProductId, lotCode || sourceLot.expiry_date || sourceLot.id, source.supplier_id,
-          source.supplier_name, source.unit_cost_usd, lotPurchaseTag(source.batch_key), source.payment_status, source.credit_due_date])
-        const wanted = lotCode ? lotCode + lotPurchaseTag(source.batch_key) : ''
+          source.supplier_name, source.unit_cost_usd])
         key = destination?.batch_key || pendingLots.get(pendingKey)
-          || (wanted && !takenKeys.has(`${line.destProductId}:${wanted}`) ? wanted : `transfer-${crypto.randomUUID()}${lotPurchaseTag(source.batch_key)}`)
+          || (lotCode && !takenKeys.has(`${line.destProductId}:${lotCode}`) ? lotCode : `transfer-${crypto.randomUUID()}`)
         if (!destination && !pendingLots.has(pendingKey)) {
           pendingLots.set(pendingKey, key)
           takenKeys.add(`${line.destProductId}:${key}`)

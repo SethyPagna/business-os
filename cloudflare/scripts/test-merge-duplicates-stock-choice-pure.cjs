@@ -372,10 +372,10 @@ async function main() {
     })
 
     await check('a write-off movement is written per branch, at the lots\' cost, naming the reason and the user', () => {
+      // One line per branch and received date (29 Dec 2026); together each branch loses exactly what it held.
       const rows = q(d1, `SELECT branch_id, quantity, total_cost_usd, reason, user_id, user_name FROM inventory_movements
                           WHERE movement_type = 'write_off' ORDER BY branch_id`)
-      assert.equal(rows.length, 2, 'one write-off movement per branch that held stock')
-      assert.deepEqual(rows.map((r) => [r.branch_id, r.quantity, r.total_cost_usd]), [[SHOP, 7, 60], [WAREHOUSE, 3, 27]])
+      assert.deepEqual(rows.map((r) => [r.branch_id, r.quantity, r.total_cost_usd]).sort((a, b) => a[0] - b[0] || b[2] - a[2]), [[SHOP, 4, 36], [SHOP, 3, 24], [WAREHOUSE, 3, 27]])
       for (const r of rows) {
         assert.match(String(r.reason), /removed -- stock written off/, 'the ledger line must say WHY the stock left')
         assert.match(String(r.reason), new RegExp(`\\(#${DUP}\\)`), 'the ledger line must name the removed record')

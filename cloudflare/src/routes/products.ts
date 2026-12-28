@@ -46,7 +46,7 @@ import { countProductDataGaps, findOpenConflictMarkRequest, listProductDataGaps,
 import { fillProductDetails, listMissingDetails, BRAND_LIBRARY_CHANGED, mergeBrandSpellings, parseBrandMergeBody, parseProductFillBody, ProductFillError, replaceBrandRecorded } from '../lib/productFillDetails'
 import type { PossiblySameProductCluster, PossiblySameProductEntry } from '../lib/productIdentity'
 import { absorbedBarcodes, keeperFollowsBarcode, listTwinDismissals, productIdsInOneCluster } from '../lib/productIdentity'
-import { barcodeIdentityMatches, canonicalProductBarcode, findDuplicateProductGroups, findPossiblySameProductClusters, findSameIdentityProduct, readKeptApart, identityBarcodeKey, identityBarcodeLeadingZeroFoldSql, isRealBarcode, normalizeProductClusterKey, sqliteNameKey, productsShareExactIdentity, resolveProductIdentityEdit } from '../lib/productIdentity'
+import { barcodeIdentityMatches, canonicalProductBarcode, findDuplicateProductGroups, findPossiblySameProductClusters, findSameIdentityProduct, identityBarcodeKey, identityBarcodeLeadingZeroFoldSql, isRealBarcode, normalizeProductClusterKey, sqliteNameKey, productsShareExactIdentity, resolveProductIdentityEdit } from '../lib/productIdentity'
 import { lotRemainingSql } from '../lib/lotRemaining'
 import { compareCosts, normalizeProductGroupName } from '../lib/productDetailRule'
 import type { CostVerdict, MergedCostOutlier } from '../lib/productDetailRule'
@@ -59,7 +59,7 @@ import { CATALOG_COST_DERIVE_SQL, COST_MIRROR_COLUMNS, HALF_UP_4DP, isCostRoundi
 import { explicitCostReviewWritePlan, mergeCostOutcome, mergeCostReviewStatements, mergeCostAuthorityUsdSql, type MergeCostFallback, type MergeCostOutcome } from '../lib/productCostReview'
 import { PRODUCT_MERGE_READ_BATCH_MAX_STATEMENTS, productMergeSourceExtent, readProductMergeCaseSnapshot, readProductMergeDependentLotSnapshots, planProductMergeCaseSnapshot, planProductMergeDependentLotSnapshots, runProductMergeReadBatch, type ProductMergeReadPlan } from '../lib/productMergeSnapshot'
 import type { ProductMergeCaseSnapshot, ProductMergeLotSnapshot } from '../lib/productMergeSnapshot'
-import { isMergeableLot, lotPurchaseTag, matchDuplicateLots,mergeLotReceivedDate, planFoldedLotMetadata, type MergeLotRow } from '../lib/productMergeLots'
+import { isMergeableLot, matchDuplicateLots,mergeLotReceivedDate, planFoldedLotMetadata, type MergeLotRow } from '../lib/productMergeLots'
 import {
   PRODUCT_CONFLICT_MERGE_MANIFEST_VERSION,
   ProductConflictMergeValidationError,
@@ -5338,7 +5338,7 @@ export async function foldDuplicateProductInto(
       const batchIsTransferEvidenced = transferEvidencedBatchIds.has(batchRow.id)
       // UNIQUE(variant_product_id, batch_key): a lot with no same-date kept lot is created, but the keeper may already
       // own that key on another date (or on no date). The created lot then takes a key of its own; its lot code stays.
-      const batchKeyOnKeeper = canonicalBatchKeys.has(String(batchRow.batch_key)) ? ` merged-from-lot:${batchRow.id}${lotPurchaseTag(batchRow.batch_key)}` : undefined
+      const batchKeyOnKeeper = canonicalBatchKeys.has(String(batchRow.batch_key)) ? ` merged-from-lot:${batchRow.id}` : undefined
       if (batchIsTransferEvidenced) {
         statements.push({ sql: 'DROP TRIGGER IF EXISTS transfer_batch_identity_update' })
         statements.push(repointLotsStatement(canonicalId, [{ id: batchRow.id, number: nextCanonicalBatchNumber, key: batchKeyOnKeeper }]))
@@ -7443,7 +7443,7 @@ function selectedConflictStateFingerprintSqlTerms(clusterType: ProductConflictPr
             json_object('id',id,'variant_product_id',variant_product_id,'batch_key',batch_key,
               'batch_number',batch_number,'is_active',is_active,'updated_at',updated_at,
               'supplier_id',supplier_id,'supplier_name',supplier_name,'payment_status',payment_status,'credit_due_date',credit_due_date,
-              'unit_cost_usd',${selectedConflictExactScalarSql('unit_cost_usd')},'received_at',received_at) AS value
+              'unit_cost_usd',${selectedConflictExactScalarSql('unit_cost_usd')},'received_at',received_at,'created_at',created_at) AS value
      FROM product_batches WHERE variant_product_id IN (@keeperId, @mergedId)`,
     `SELECT 'branch_batch_stock' AS kind, printf('%020d:%020d', bbs.batch_id, bbs.branch_id) AS row_key,
             json_object('batch_id',bbs.batch_id,'branch_id',bbs.branch_id,'quantity',bbs.quantity,
@@ -8432,7 +8432,7 @@ async function buildProductConflictActionFinalPlan(
   // Each fold reads the keeper as the earlier folds left it, so a lot an earlier member created is a target for the next.
   const distinctLots = (rows: readonly ProductConflictActionLotRow[]): MergeLotRow[] => [...new Map(rows.map((row) => [Number(row.batch_id),
     { id: Number(row.batch_id), received_at: row.received_at, batch_number: row.batch_number, batch_key: row.batch_key,
-      supplier_id: row.supplier_id, supplier_name: row.supplier_name, payment_status: row.payment_status, credit_due_date: row.credit_due_date }])).values()]
+      supplier_id: row.supplier_id, supplier_name: row.supplier_name, payment_status: row.payment_status, credit_due_date: row.credit_due_date, created_at: row.created_at }])).values()]
   const keeperLots = distinctLots(plan.lots.rows.filter((row) => Number(row.product_id) === resolution.keeper_id))
   const lotDispositions: ProductConflictActionFinalPlan['projected_result']['lot_dispositions'] = []
   for (const memberId of foldMembers) {
@@ -8763,7 +8763,7 @@ async function readBoundedProductConflictActionDetails(db: ReturnType<typeof get
     const { sql, params } = buildInClause('reviewLotProduct', chunk)
     lots.push(...await db.prepare(`SELECT pb.variant_product_id AS product_id,pb.id AS batch_id,pb.batch_key,pb.batch_number,pb.lot_code,pb.expiry_date,pb.received_at,
       pb.is_active,pb.notes,pb.unit_cost_usd,pb.received_quantity,pb.received_branch_id,pb.received_cost_usd,
-      pb.supplier_id,pb.supplier_name,pb.payment_status,pb.credit_due_date,bbs.branch_id,bbs.quantity
+      pb.supplier_id,pb.supplier_name,pb.payment_status,pb.credit_due_date,pb.created_at,bbs.branch_id,bbs.quantity
       FROM product_batches pb LEFT JOIN branch_batch_stock bbs ON bbs.batch_id=pb.id
       WHERE pb.variant_product_id IN (${sql}) ORDER BY pb.variant_product_id,pb.id,bbs.branch_id`).all<ProductConflictActionLotRow>(params))
   }
@@ -10624,7 +10624,8 @@ async function readResolveProductGroup(db: ReturnType<typeof getDb>, ids: number
     const remaining = merged.slice(index)
     fingerprints[remaining.join(',')] = await resolveProductDigest(JSON.stringify(subset(remaining)))
   }
-  return { rows, fingerprints, graph: graph as unknown as MergeCostPreviewGraph, reviewedDigest: await resolveProductDigest({ rows, fingerprints }) }
+  // lotRule: a review read before the rule about which received dates join is not applied under the new one; it asks for a new look.
+  return { rows, fingerprints, graph: graph as unknown as MergeCostPreviewGraph, reviewedDigest: await resolveProductDigest({ rows, fingerprints, lotRule: 2 }) }
 }
 
 app.post('/resolve/cost-preview', async (c) => {
@@ -10669,16 +10670,17 @@ app.get('/possible-duplicates/merge-preview', async (c) => {
     .filter((id) => Number.isSafeInteger(id) && id > 0)
   if (keepMode && groupIds.length > 12) return c.json({ code: 'resolve_group_too_large', error: 'Resolve at most 12 products at a time.' }, 400)
   const beforeReview = await readResolveProductGroup(db, keepMode ? groupIds : [keepId, mergeId], keepId)
-  const branchRows = await db.prepare('SELECT id, name FROM branches').all<{ id: number; name: string }>({})
+  // Only the newest merge into a product can be undone, so this one closes the Undo of earlierMerges. Read with the branches:
+  // the preview's number of queries stays what it was.
+  const branchRows = await db.prepare(`SELECT id, name, (SELECT COUNT(*) FROM undo_snapshots WHERE kind IN ('product.merge', @child)
+    AND status = 'applied' AND json_extract(payload_json, '$.keeperId') = @keepId) AS earlierMerges FROM branches`)
+    .all<{ id: number; name: string; earlierMerges: number }>({ child: PRODUCT_MERGE_GROUP_CHILD_KIND, keepId })
   const branchNameById = new Map<number, string>(branchRows.map((b) => [b.id, b.name]))
-  const [stockImpact, pricing, identity, closingSessions, earlierMerges] = await Promise.all([
+  const [stockImpact, pricing, identity, closingSessions] = await Promise.all([
     readMergeStockImpact(db, mergeId, branchNameById),
     readMergePricingChange(db, keepId, mergeId),
     readMergeIdentityDiff(db, keepId, mergeId),
     readOpenStockSessions(db, [keepId, mergeId]),
-    // Only the newest merge into a product can be undone, so this one closes the Undo of these.
-    db.prepare(`SELECT COUNT(*) AS n FROM undo_snapshots WHERE kind IN ('product.merge', @child) AND status = 'applied'
-      AND json_extract(payload_json, '$.keeperId') = @keepId`).get<{ n: number }>({ child: PRODUCT_MERGE_GROUP_CHILD_KIND, keepId }),
   ])
   const numericIssue = mergeNumericRefusal(identity)
   // keep=1: the Resolve grid's Keep merge (N1/N3). A name or barcode
@@ -10735,7 +10737,7 @@ app.get('/possible-duplicates/merge-preview', async (c) => {
     pricing,
     // Merging closes these stock-in sessions' Undo; said before the reviewer confirms.
     closesStockSessions: closingSessions.map((session) => session.operationId),
-    closesMergeUndo: Number(earlierMerges?.n || 0),
+    closesMergeUndo: Number(branchRows[0]?.earlierMerges || 0),
     // The gate the client has always read and the server has never sent.
     identity,
     ...(keepMode ? {

@@ -80,7 +80,6 @@ import { actorSnapshot } from './actorSnapshot'
 import { dateToBatchCode, normalizeTypedDate } from './batchCode'
 import { businessToday } from './businessDateWindow'
 import { resolveReceiptLotTarget, type ReceiptLotCandidate, type StockWriteStatement } from './productBatches'
-import { lotPurchaseTag } from './productMergeLots'
 import { catalogCostRecomputeIfChangedStatement, catalogCostRecomputeStatement } from './catalogCostRecompute'
 import { STOCK_REASON_MAX_LENGTH, stockReasonTooLong } from './stockReason'
 import { stockReceiptGateCode, stockReceiptGateMessage } from './stockReceiptGate'
@@ -582,8 +581,7 @@ async function applyInner(db: D1Compat, user: SessionUser, movementId: number, b
     // Resolve the receiving lot exactly as a fresh receipt would.
     const target = (() => {
       try {
-        return resolveReceiptLotTarget(lots.filter((lot) => Number(lot.id) !== A.id), request.receivedDate as string, u, Number(baseline?.baseline_batch_id) || 0,
-          null, lotPurchaseTag(sourceLot?.batch_key))
+        return resolveReceiptLotTarget(lots.filter((lot) => Number(lot.id) !== A.id), request.receivedDate as string, u, Number(baseline?.baseline_batch_id) || 0)
       } catch { return refuse(409, 'The receiving received date could not be resolved. Refresh and retry.', 'target_unresolved') }
     })()
     targetKey = target.batchKey

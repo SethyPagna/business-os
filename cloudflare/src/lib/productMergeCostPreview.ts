@@ -41,7 +41,7 @@ export function projectMergeCostGraph(graph: MergeCostPreviewGraph, plans: Merge
     ids.forEach(id => seen.add(id))
     const members = new Set(ids), keeper = graph.products.find(row => Number(row.id) === plan.keepId)
     if (!keeper || graph.products.filter(row => members.has(Number(row.id))).length !== ids.length) throw new MergeCostPreviewUnavailableError()
-    const batches = jsonRows(graph.batches.filter(row => members.has(Number(row.variant_product_id))), ['id', 'variant_product_id', 'batch_key', 'batch_number', 'is_active', 'unit_cost_usd', 'received_at', 'supplier_id', 'supplier_name', 'payment_status', 'credit_due_date'])
+    const batches = jsonRows(graph.batches.filter(row => members.has(Number(row.variant_product_id))), ['id', 'variant_product_id', 'batch_key', 'batch_number', 'is_active', 'unit_cost_usd', 'received_at', 'supplier_id', 'supplier_name', 'payment_status', 'credit_due_date', 'created_at'])
     if (batches.length > PRODUCT_CONFLICT_ACTION_MAX_LOT_ROWS_PER_GROUP) throw new MergeCostPreviewUnavailableError()
     const batchIds = new Set(batches.map(row => Number(row.id)))
     const stock = jsonRows(graph.batchStock.filter(row => batchIds.has(Number(row.batch_id))), ['batch_id', 'branch_id', 'quantity'])

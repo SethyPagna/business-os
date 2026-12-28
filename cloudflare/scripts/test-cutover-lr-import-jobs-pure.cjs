@@ -453,10 +453,6 @@ async function main() {
               inventory_movements: old.rows.inventory_movements.map((row) => ({ ...row, unit_cost_usd: null, unit_cost_khr: null, total_cost_usd: null, total_cost_khr: null })),
             }
             : old.rows
-      // 28 Dec 2026: a file's received date is keyed to the file, so it joins no other delivery; the oracle's key had no such tail.
-      const noPurchaseTag = (text) => JSON.stringify(JSON.parse(text, (_key, value) => (typeof value === 'string' ? value.replace(/:buy:%5B.*?%5D/g, '') : value)))
-      fresh.rows = JSON.parse(noPurchaseTag(JSON.stringify(fresh.rows)))
-      fresh.writes = fresh.writes.map((batch) => batch.map(noPurchaseTag))
       assert.deepEqual(fresh.rows, expectedRows, `${type}: identical business rows`)
       if (type === 'stock_actions') {
         // The one deliberate addition: the add batch's in-batch guard that its landing branch is still active (the

@@ -76,7 +76,7 @@ assert.equal(canonicalProductBarcode([
 // pickSameIdentityRow's wildcard-attachment ranking when this name group
 // already holds 2+ distinct real barcodes and the incoming one is broken),
 // so it is no longer the plain "SELECT id, name, barcode, ..." shape.
-const sqlMatch = identitySource.match(/`\s*\n\s*(SELECT p\.id, p\.name, p\.barcode, p\.cost_price_usd, p\.cost_price_khr,[\s\S]*?LIMIT 200)\s*\n\s*`/)
+const sqlMatch = identitySource.match(/`\s*\n\s*(SELECT p\.id, p\.name, p\.barcode, p\.cost_price_usd, p\.cost_price_khr,[\s\S]*?ORDER BY p\.id ASC)\s*\n\s*`/)
 assert.ok(sqlMatch, 'lib/productIdentity.ts contains the identity-guard query')
 assert.ok(!/ROUND\(COALESCE\(cost_price_usd/.test(sqlMatch[1]),
   'cost must NOT be part of the identity guard any more -- it stopped being identity on Sep 4 2026')
@@ -96,9 +96,10 @@ seedStockFixture(sqlite, () => sqlite.prepare(`INSERT INTO products (id, name, b
 // Exactly what the route does: narrow in SQL, compare with the shared fold.
 const run = (name, barcode, excludeId) => pickSameIdentityRow(
   sqlite.prepare(sqlMatch[1]).all({
-    nameKey: String(name).trim().replace(/\s+/g, ' ').toLowerCase(),
+    nameKeys: JSON.stringify([String(name).trim().replace(/\s+/g, ' ').toLowerCase()]),
+    barcode: String(barcode ?? '').trim(),
     excludeId,
-  }),
+  }).filter((row) => row.name.trim().replace(/\s+/g, ' ').toLowerCase() === String(name).trim().replace(/\s+/g, ' ').toLowerCase()),
   barcode,
 )
 
@@ -223,9 +224,9 @@ assert.ok(createAt > 0 && createGuardAt > createAt && createQueueAt > createGuar
 // mint a twin (lib/reviewApply.ts, review_identity_conflict).
 // Behaviour: test-al-stock-i-native.cjs I-T7-review-create-queued, I-T5-*.
 assert.match(source.slice(createAt, createGuardAt + 120),
-  /const duplicate = getPermissionTier\(user, 'products'\) === 'review'\s*\?\s*null\s*:\s*await findSameProductIdentityProduct\(c\.env, name, body\.barcode, null\)/,
+  /const duplicate = getPermissionTier\(user, 'products'\) === 'review'\s*\?\s*null\s*:\s*await findSameProductIdentityProduct\(c\.env, name, body\.barcode, null, null\)/,
   'create: a Review Required create never reaches the fold; it is queued like any other create')
-assert.match(source, /findSameProductIdentityProduct\(c\.env, nextName, nextBarcode, Number\(id\)\)/, 'edit: name/barcode changes are judged too')
+assert.match(source, /findSameProductIdentityProduct\(c\.env, nextName, nextBarcode, Number\(id\), current /, 'edit: name/barcode changes are judged too')
 // The edit guard's trigger, pinned at the source: it resolves the edit first and
 // only queries when the identity actually moved, and cost is nowhere in it.
 const editGuardAt = source.indexOf('const { nextName, nextBarcode, changesIdentity } = resolveProductIdentityEdit(current, body)')
@@ -234,11 +235,11 @@ const editTriggerAt = source.lastIndexOf('if (body.name !== undefined', editGuar
 const editTrigger = source.slice(editTriggerAt, editGuardAt)
 assert.ok(!/cost_price_(usd|khr)/.test(editTrigger),
   'edit: cost stopped being identity on Sep 4 2026, so a cost change must not trigger the duplicate lookup')
-const editLookupAt = source.indexOf('findSameProductIdentityProduct(c.env, nextName, nextBarcode, Number(id))', editGuardAt)
+const editLookupAt = source.indexOf('findSameProductIdentityProduct(c.env, nextName, nextBarcode, Number(id), current ', editGuardAt)
 assert.match(source.slice(editGuardAt, editLookupAt), /if \(changesIdentity\) \{/,
   'edit: the lookup runs ONLY when the edit moves the row onto a different identity')
-assert.match(identitySource, /return pickSameIdentityRow\(rows, barcode\)/, 'the guard compares through the shared fold, not a local one')
-assert.match(source, /return findSameIdentityProduct\(getDb\(env\), name, barcode, excludeId\)/,
+assert.match(identitySource, /return pickSameIdentityRow\(named\.filter\(\(row\) => !keptApart\(self, row\)\), barcode\)/, 'the guard compares through the shared fold, not a local one')
+assert.match(source, /return findSameIdentityProduct\(getDb\(env\), name, barcode, excludeId, self\)/,
   'the route delegates to the one lookup the review applier also uses (lib/reviewApply.ts)')
 // DISCRIMINATING (Sep 16 2026, N-P10-5): an identity match on create now
 // folds into the existing row (foldCreateIntoExisting) and returns 200 --
