@@ -59,6 +59,41 @@ runImportCases({
     const unclear = await s.imports.run(products([made('Rose Mist|8850000901', '05/01/2027,,,,,')]))
     assert.deepEqual(refused(unclear.rows), [[2, 'import_date_unclear', { value: '05/01/2027', first: '2027-01-05', second: '2027-05-01' }]])
   },
+  async 'products: new goods take their expiry from their own row, and only from a cell that is a date'(s, w) {
+    const file = (rows) => ({ type: 'products', policy: { import_mode: 'merge' }, csv: `name,barcode,stock_quantity,expiry_date,selling_price_usd,cost_price_usd,supplier,branch,_field_rules\n${rows.map(([product, cell, rules = '']) => `${product},5,${cell},9,2,Supplier One,Shop,${rules}`).join('\n')}\n` })
+    const CREAM = 'Night Cream,8850000105', keep = '"{""expiry_date"":""keep_existing""}"'
+    for (const [stored, cell, lot, kept, rules] of [
+      ['2029', '2029', null, '2029'], ['31/02/2029', '31/02/2029', null, '31/02/2029'], ['2029', '', null, '2029'],
+      ['2027-01-31', '', null, '2027-01-31'], ['2029', '2028-06-30', '2028-06-30', '2028-06-30'], ['2029', '25/06/2028', '2028-06-25', '2029', keep],
+    ]) {
+      const label = `${stored} is stored, the file says "${cell}"${rules ? ', the stored value is kept' : ''}`
+      w.exec('SAVEPOINT one')
+      w.exec(`UPDATE products SET expiry_date='${stored}' WHERE id=105`)
+      const before = s.stock(105, 1)
+      const done = await s.imports.run(file([[CREAM, cell, rules]]))
+      assert.deepEqual([refused(done.rows), s.stock(105, 1)], [[], before + 5], label)
+      assert.deepEqual([w.row('SELECT expiry_date AS day FROM product_batches WHERE variant_product_id=105 ORDER BY id DESC LIMIT 1').day, w.row('SELECT expiry_date AS day FROM products WHERE id=105').day], [lot, kept], label)
+      s.assertLedgers(label)
+      w.exec('ROLLBACK TO one'); w.exec('RELEASE one')
+    }
+    await s.imports.run(file([['Rose Mist,8850000901', '30/11/2027'], ['Rose Oil,8850000904', '']]))
+    assert.deepEqual(w.rows("SELECT b.expiry_date AS day FROM product_batches b JOIN products p ON p.id=b.variant_product_id WHERE p.barcode IN ('8850000901','8850000904') ORDER BY p.name").map((row) => row.day), ['2027-11-30', null])
+  },
+  async 'products: a second delivery of the day at the same cost joins the first, and its expiry counts, by file as by hand'(s, w) {
+    const lots = (id) => w.rows('SELECT expiry_date AS day, received_quantity AS units FROM product_batches WHERE variant_product_id=? AND id>? ORDER BY id', id, newest)
+    const newest = w.row('SELECT MAX(id) AS id FROM product_batches').id
+    const ends = []
+    for (const [units, cell] of [[5, '30/11/2027'], [6, ''], [7, '31/12/2027']]) {
+      const done = await s.imports.run({ type: 'products', policy: { import_mode: 'merge' }, csv: `name,barcode,stock_quantity,expiry_date,cost_price_usd,supplier,branch\nNight Cream,8850000105,${units},${cell},3.5,Supplier One,Shop\n` })
+      assert.deepEqual(refused(done.rows), [])
+      const hand = await s.call('POST', '/api/batches', { product_id: 104, branch_id: 1, quantity: units, unit_cost_usd: 3.5, supplier_name: 'Supplier One', ...(cell ? { expiry_date: cell } : {}), client_request_id: `by-hand-expiry-${ends.length}` }, { as: 'admin' })
+      assert.ok(hand.status < 300, JSON.stringify(hand.json))
+      assert.deepEqual(lots(105), lots(104), cell)
+      ends.push(...lots(105).map((lot) => [lot.day, lot.units]))
+    }
+    assert.deepEqual(ends, [['2027-11-30', 5], ['2027-11-30', 11], ['2027-12-31', 18]])
+    s.assertLedgers('two deliveries, one date')
+  },
   async 'a time behind the date: refused when no clock shows it, read otherwise, in every file that takes one'(s, w) {
     const impossible = ['2026-11-05 25:00', '2026-11-05 12:75']
     const unread = impossible.map((value, index) => [index + 4, 'import_date_unreadable', { value }])

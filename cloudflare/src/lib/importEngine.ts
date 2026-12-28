@@ -2430,6 +2430,8 @@ export async function classifyProducts(
       const cell = readImportDate(row[column])
       if (cell.kind === 'refused') unreadableDates.push({ column, refusal: cell })
       data[column] = cell.kind === 'date' ? `${cell.date}${column === 'expiry_date' ? '' : cell.time}` : str(row[column]) || null
+      // New goods expire on the day of their own row, whatever the product holds; a text that is no date is no expiry.
+      if (column === 'expiry_date') data.lot_expiry_date = cell.kind === 'date' ? cell.date : null
     }
     // The batch/"Created" date a newly-imported product's initial stock
     // arrived -- separate from expiry_date (when it goes bad). Always
@@ -2802,8 +2804,6 @@ export async function classifyProducts(
         message: `This file was exported from the app, so ${value} is a count, not a delivery. Use Inventory, Import, Set exact count, or leave this cell empty.`, changes: {}, data: row })
       continue
     }
-    // A delivery's expiry is what its own row says: an empty cell never gives new goods the product's old date.
-    data.lot_expiry_date = data.expiry_date
     keepStoredFieldsOnBlankCells(data, known, row)
 
     // Blank money cells on a matched row keep the existing values -- see
@@ -8525,6 +8525,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
                 // explicit receipt.
                 group.push({
                   sql: `UPDATE product_batches SET received_at = COALESCE(NULLIF(received_at,''), @receivedAt), is_active = 1,
+                          expiry_date = COALESCE(date(@expiryDate), expiry_date),
                           unit_cost_usd = COALESCE(unit_cost_usd, @unitCostUsd),
                           received_quantity = COALESCE(received_quantity, 0) + @qty,
                           received_cost_usd = CASE WHEN @receiptTotalCostUsd IS NULL THEN NULL
@@ -8534,7 +8535,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
                           received_branch_name = CASE WHEN received_branch_id IS NULL THEN (SELECT name FROM branches WHERE id = @branchId) ELSE received_branch_name END,
                           updated_at = @updatedAt WHERE id = @id`,
                   params: {
-                    id: matchedBatch.id, receivedAt: d.received_date, updatedAt: nowIso,
+                    id: matchedBatch.id, receivedAt: d.received_date, expiryDate: d.lot_expiry_date ?? null, updatedAt: nowIso,
                     unitCostUsd: receiptUnitCostUsd, receiptTotalCostUsd, qty: d.stock_quantity, branchId: d.branch_id,
                   },
                 })
@@ -8722,7 +8723,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
                   productId: newId,
                   batchKey: str(d.lot_code) || `import:${newId}:${nowIso}`,
                   lotCode: d.lot_code,
-                  expiryDate: d.expiry_date ?? null,
+                  expiryDate: d.lot_expiry_date ?? null,
                   receivedAt: d.received_date,
                   notes: 'Received via product import',
                   unitCostUsd: receiptUnitCostUsd,
