@@ -1759,31 +1759,34 @@ function mergeContactRow(
     return { value: resolveContactFieldValue(key, saved, value, cell, policy.fieldRules[own ? key : setColumn], defaultRule), cell }
   }
   const merged: Record<string, unknown> = {}
-  const cells: Record<string, ContactCell> = {}
   for (const key of Object.keys(data)) {
-    if (key !== 'address') ({ value: merged[key], cell: cells[key] } = take(key, base[key], data[key]))
+    if (key !== 'address') merged[key] = take(key, base[key], data[key]).value
   }
   if (state.wholeSet) {
     merged.address = resolveContactFieldValue('address', base.address, data.address, 'filled', policy.fieldRules[setColumn], defaultRule)
     return merged
   }
-  const [first = normalizeContactOption({}, mode), ...rest] = parseAllStoredContactOptions(base.address, mode)
-  const person = 'contact_person' in data
-    ? { value: merged.contact_person, cell: cells.contact_person } : take('contact_person', first.name, str(row.contact_person) || null)
-  const place = mode === 'area' ? { value: merged.area, cell: cells.area } : take('address', first.address, str(row.address) || null)
-  const own = { name: person, phone: { value: merged.phone, cell: cells.phone }, ...(mode === 'area' ? {} : { email: { value: merged.email, cell: cells.email } }), [street]: place }
+  const [stored, ...rest] = parseAllStoredContactOptions(base.address, mode)
+  const first = stored ?? normalizeContactOption({}, mode)
   const columnOf: Record<string, unknown> = { name: base.contact_person, phone: base.phone, email: base.email, area: base.area }
   const saved = (key: string) => first[key as keyof NormalizedContactOption] ?? columnOf[key] ?? null
+  // The first option of an older contact can hold other values than the contact's own columns: each is judged by its own saved value.
+  const own: Record<string, { value: unknown; cell: ContactCell }> = {
+    name: take('contact_person', saved('name'), str(row.contact_person) || null), phone: take('phone', saved('phone'), data.phone),
+    ...(mode === 'area' ? { area: take('area', saved('area'), data.area) }
+      : { email: take('email', saved('email'), data.email), address: take('address', saved('address'), str(row.address) || null) }),
+  }
   const given = parseImportContactOptions(row, mode).map((option) => ({ ...option, phone: option.phone == null ? null : formatPhoneP8(option.phone) }))
   const extraCell: ContactCell = given.length ? 'filled' : Object.keys(row).some((key) => CONTACT_EXTRA_OPTION_COLUMN.test(key)) && !laterRow ? 'empty' : 'missing'
   const extra = (resolveContactFieldValue('contact_options', rest.length ? rest : null, given.length ? given : null, extraCell, policy.fieldRules.contact_options, defaultRule) ?? []) as NormalizedContactOption[]
-  const ownChanged = Object.entries(own).some(([key, { value, cell }]) => cell !== 'missing' && str(value) !== str(saved(key)))
-  if (!ownChanged && JSON.stringify(extra) === JSON.stringify(rest)) {
+  const changed = Object.entries(own).filter(([key, { value, cell }]) => cell !== 'missing' && str(value) !== str(saved(key)))
+  if (!changed.length && JSON.stringify(extra) === JSON.stringify(rest)) {
     merged.address = base.address ?? null
     return merged
   }
-  const values = Object.fromEntries(Object.entries(own).map(([key, { value, cell }]) => [key, cell === 'missing' ? saved(key) : value]))
-  const option = normalizeContactOption({ ...first, ...values, label: null }, mode)
+  // A contact without a saved option gets its first one from its columns, as the contact window does.
+  const kept = stored ?? Object.fromEntries(Object.keys(own).map((key) => [key, saved(key)]))
+  const option = normalizeContactOption({ ...kept, ...Object.fromEntries(changed.map(([key, { value }]) => [key, value])), label: null }, mode)
   // A row that brings only extra options has its phone from the first of them: that is no option of its own.
   const ownOption = hasContactOptionData(option, mode) && !(given.length && CONTACT_OPTION_VALUES.every((key) => option[key] === null || option[key] === given[0][key]))
     ? [{ ...option, label: first.label ?? 'Default' }] : []

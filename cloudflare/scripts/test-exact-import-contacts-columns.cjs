@@ -107,6 +107,37 @@ for (const type of Object.keys(SAVED)) {
     for (const column of ['email', 'company', 'contact_person']) assert.equal(after.fields[column], before.fields[column], column)
   }
 }
+// An older contact: its first option holds other values than its own fields. Each of the two is a saved value of its own.
+const OLDER = (type) => option({ label: 'Home', name: 'Bopha', phone: '012 700 009', email: type === 'delivery_contacts' ? null : 'home@example.test', [HOME[type]]: 'Home street 7' })
+for (const type of Object.keys(SAVED)) {
+  for (const [road, policy, takes] of [
+    ['"Merge into empty fields"', { conflictMode: 'merge', fieldRules: {} }, false],
+    ['"Keep the existing value on every field"', { conflictMode: 'overwrite', fieldRules: Object.fromEntries([...Object.keys(FILE[type]), 'contact_options'].map((key) => [key, 'keep_existing'])) }, false],
+    ['"Overwrite"', ROADS.Overwrite(), true],
+  ]) {
+    cases[`${type}, ${road}: a first option with other values than the contact's own fields is judged by its own values`] = async (s, w) => {
+      save(w, type)
+      w.exec(`UPDATE ${type} SET address='${JSON.stringify([OLDER(type), ...EXTRA(type)])}' WHERE id=${FIRST}`)
+      const before = w.row(`SELECT * FROM ${type} WHERE id=${FIRST}`)
+      await run(s, file(type, [{ name: 'Mina Kept', ...FILE[type] }], policy))
+      const after = w.row(`SELECT * FROM ${type} WHERE id=${FIRST}`)
+      if (!takes) return assert.deepEqual({ ...after, updated_at: 0 }, { ...before, updated_at: 0 })
+      const [first, ...rest] = JSON.parse(after.address)
+      assert.deepEqual([first, rest], [option({ label: 'Home', name: FILE[type].contact_person ?? 'Bopha', phone: '012 700 001', email: FILE[type].email ?? null, [HOME[type]]: FILE[type][HOME[type]] }), EXTRA(type)])
+    }
+  }
+  cases[`${type}: a file without phone, email and address leaves such a first option as it is, whatever is done with the others`] = async (s, w) => {
+    save(w, type)
+    w.exec(`UPDATE ${type} SET address='${JSON.stringify([OLDER(type), ...EXTRA(type)])}' WHERE id=${FIRST}`)
+    const before = seen(w, type)
+    for (const [index, policy] of [ROADS.Overwrite(), { conflictMode: 'merge', fieldRules: { notes: 'use_imported' } }].entries()) {
+      await run(s, file(type, [{ name: 'Mina Kept', phone: '012 700 001', notes: `Note ${index}` }], policy))
+      const after = seen(w, type)
+      // The phone is a column of the file: with "Overwrite" it is the number of the first option too.
+      assert.deepEqual([after.fields.notes, after.street, after.extra, after.option.name, after.option.email], [`Note ${index}`, before.street, before.extra, before.option.name, before.option.email])
+    }
+  }
+}
 for (const type of Object.keys(SAVED)) {
   // Two people of one office, both saved with its number long ago: `save` gives every contact the same extra options.
   cases[`${type}: a number two saved contacts share already does not stop the file; one the file brings in and another contact has does`] = async (s, w) => {
