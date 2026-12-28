@@ -177,6 +177,26 @@ export function getPortalAccountMe(): Promise<unknown> {
   return portalAuthRequest('/api/portal/auth/me', 'GET')
 }
 
+// Continue with Telegram. Pressing the button is the consent, so the start carries it.
+export type PortalTelegramStart = { token: string; link: string; code: number; retryAfterMs: number; pollForMs: number }
+export type PortalTelegramPoll = { status: 'signed_in' | 'restart' } | { status: 'waiting'; retryAfterMs: number }
+
+export function startPortalTelegram(locale: 'en' | 'km'): Promise<PortalTelegramStart> {
+  return portalAuthRequest('/api/portal/auth/telegram/start', 'POST', { acceptTerms: true, ageConfirmed: true, locale }) as Promise<PortalTelegramStart>
+}
+
+export function pollPortalTelegram(token: string, attempt: number): Promise<PortalTelegramPoll> {
+  return portalAuthRequest('/api/portal/auth/telegram/poll', 'POST', { token, attempt }) as Promise<PortalTelegramPoll>
+}
+
+export function getPortalDevices(): Promise<{ count: number }> {
+  return portalAuthRequest('/api/portal/account/devices', 'GET') as Promise<{ count: number }>
+}
+
+export function signOutOtherPortalDevices(): Promise<unknown> {
+  return portalAuthRequest('/api/portal/account/devices/sign-out-others', 'POST', {})
+}
+
 export function getPortalCart(): Promise<unknown> {
   return portalAuthRequest('/api/portal/account/cart', 'GET')
 }

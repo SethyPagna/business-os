@@ -253,7 +253,7 @@ export function usePortalAccount(bucket: BucketLike, wishlist: WishlistLike, cop
   }, [wishlist.items, account])
 
   const authenticate = useCallback(async (
-    method: 'signinPortalAccount' | 'signupPortalAccount',
+    method: 'signinPortalAccount' | 'signupPortalAccount' | 'getPortalAccountMe',
     payload: Record<string, unknown>,
   ): Promise<boolean> => {
     const a = api()
@@ -277,6 +277,12 @@ export function usePortalAccount(bucket: BucketLike, wishlist: WishlistLike, cop
       return true
     } catch (err) {
       const code = readPortalErrorCode(err)
+      if (method === 'getPortalAccountMe' && code === CONSENT_RENEWAL_CODE) {
+        // Telegram signed this member in, but the policies changed since they agreed: the renewal prompt takes over.
+        setSessionKnown(true)
+        setConsentRenewal(true)
+        return true
+      }
       if (absentBefore && !accountRef.current && isDefiniteRefusal(err) && code !== CONSENT_RENEWAL_CODE) clearSignedIn(written)
       setError(code === 'database_move_in_progress'
         ? copyRef.current('portalDatabaseMoving', 'Database is moving. Try again in a few minutes.', 'កំពុងផ្លាស់ទីមូលដ្ឋានទិន្នន័យ។ សាកល្បងម្តងទៀតក្នុងពេលពីរបីនាទី។')
@@ -319,6 +325,8 @@ export function usePortalAccount(bucket: BucketLike, wishlist: WishlistLike, cop
 
   const signIn = useCallback((payload: Record<string, unknown>) => authenticate('signinPortalAccount', payload), [authenticate])
   const signUp = useCallback((payload: Record<string, unknown>) => authenticate('signupPortalAccount', payload), [authenticate])
+  // After Telegram: the Worker has set the session already, so this reads who it is and brings the lists together as a sign-in does.
+  const adoptSession = useCallback(() => authenticate('getPortalAccountMe', {}), [authenticate])
 
   const signOut = useCallback(async () => {
     const a = api()
@@ -333,5 +341,5 @@ export function usePortalAccount(bucket: BucketLike, wishlist: WishlistLike, cop
 
   const clearError = useCallback(() => { setError(''); setErrorCode('') }, [])
 
-  return { account, ready, sessionKnown, marker, busy, error, errorCode, consentRenewal, renewConsent, dismissConsentRenewal, signIn, signUp, signOut, clearError }
+  return { account, ready, sessionKnown, marker, busy, error, errorCode, consentRenewal, renewConsent, dismissConsentRenewal, signIn, signUp, adoptSession, signOut, clearError }
 }

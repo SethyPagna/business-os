@@ -181,6 +181,7 @@ type PortalConfig = LooseRecord & {
   stockThresholdMode?: string
   submissionEnabled?: boolean
   submissionRewardPoints?: string | number
+  telegramSignin?: boolean
   title?: string
   translateWidgetEnabled?: boolean
 }
@@ -1572,6 +1573,7 @@ export default function PublicCatalogPage() {
           wishlistCount={wishlist.count}
           signupEnabled={displayConfig.signupEnabled === true}
           contactEntries={contactEntries}
+          adoptTelegramSession={displayConfig.telegramSignin === true ? portalAccount.adoptSession : undefined}
         />
       </Suspense>
     </PortalSheet>

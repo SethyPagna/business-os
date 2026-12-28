@@ -1029,6 +1029,8 @@ function manualChunks(id: string): string | undefined {
     }
     // Google Translate loader: its own chunk, fetched only when a visitor picks Chinese, French or Spanish.
     if (normalized.includes('/src/components/catalog/portalTranslateController.ts')) return 'portal-translate'
+    // Continue with Telegram: its own chunk, fetched only from the account sheet of a shop that has it on.
+    if (normalized.includes('/src/components/catalog/telegram/')) return 'portal-telegram'
     if (
       normalized.includes('/src/components/catalog/portalSubmissionHelpers.ts')
       || normalized.includes('/src/components/catalog/portalAssistantHelpers.ts')
