@@ -404,6 +404,9 @@ const baseLabelRenamed = (text) => String(text).split(OLD_CASH_USED_LABEL).join(
 // order and the per-shift dollar half, nothing else) before they are compared: each "$A · B៛", "$A", "B៛" or "$0.00" becomes "B៛ · $A" when the message has any dollar, else "B៛".
 // The lane's own text is never mapped; it is pinned riel-first by its own check below. The mapping lives in harness/shift_base_text_map.cjs, proven by test-shift-close-base-text-map-pure.cjs.
 const { baseMoneyRielFirst } = require('./harness/shift_base_text_map.cjs')
+// The parts of the loss are new in release 46: checked against the sum, then set aside on the lane's side; every other character still has to match.
+const { withoutLossGroups, withoutLossRows } = require('./harness/shift_loss_groups.cjs')
+const lossBlocks = { count: 0 }
 const NL = String.fromCharCode(10)
 const CLOSED_LATE_ROW = new RegExp('Closed late|បិទយឺត')
 // Rows start with the bullet "· ". The close-time row is "· Close/បិទ: <date time>".
@@ -427,6 +430,9 @@ async function main() {
     if (oldRun.figures) oldRun.figures = JSON.stringify(withUnvaluedUnits(JSON.parse(oldRun.figures)))
     oldRun.close.body = withUnvaluedUnits(oldRun.close.body)
     const newRun = await runClose(head, { ...options, requestId, refuse: 50 })
+    newRun.telegram = newRun.telegram.map(withoutLossRows)
+    if (newRun.figures) newRun.figures = JSON.stringify(withoutLossGroups(JSON.parse(newRun.figures), lossBlocks))
+    newRun.close.body = withoutLossGroups(newRun.close.body, lossBlocks)
     runs.push({ scenario, oldRun, newRun })
   }
   const table = runs.map(({ scenario, oldRun, newRun }) => `${scenario.name}: base ${oldRun.calls} (close+waitUntil) -> close ${newRun.closeCalls} / queued report ${newRun.reportCalls}`)
@@ -439,6 +445,7 @@ async function main() {
   }
 
   await check('ORACLE (the base commit): the close response, the stored figures and the Telegram text are byte-identical in every scenario', () => {
+    assert.ok(lossBlocks.count >= runs.length, `CONTROL: every close carried the parts of the loss (${lossBlocks.count})`)
     for (const { scenario, oldRun, newRun } of runs) {
       assert.equal(oldRun.close.status, 200, `${scenario.name}: base ${JSON.stringify(oldRun.close.body)}`)
       assert.equal(newRun.close.status, 200, `${scenario.name}: ${JSON.stringify(newRun.close.body)}`)
@@ -618,7 +625,7 @@ async function main() {
     if (process.env.TRACE_HISTORY) console.log(newHistory.log.map((entry, index) => `${index} [${entry.kind}] ${entry.sql.replace(/\s+/g, ' ').slice(0, 150)}`).join('\n'))
     assert.equal(oldHistory.answer.status, 200, JSON.stringify(oldHistory.answer.body))
     assert.equal(newHistory.answer.status, 200)
-    assert.equal(normalizeBody(newHistory.answer.body), normalizeBody(withUnvaluedUnits(oldHistory.answer.body)), 'the history body')
+    assert.equal(normalizeBody(withoutLossGroups(newHistory.answer.body)), normalizeBody(withUnvaluedUnits(oldHistory.answer.body)), 'the history body')
     assert.ok(newHistory.answer.body.shift.reconciliation && newHistory.answer.body.amendments.length >= 2, 'CONTROL: a real record with figures and its amendments')
     assert.ok(newHistory.calls <= CEILING, `the history made ${newHistory.calls} calls`)
   })
