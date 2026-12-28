@@ -20,20 +20,20 @@ const LOT = 1051
 const SWITCHES = ['ic_simple', 'ic_fix_stock', 'ic_lot_counts', 'ic_wired']
 
 /** `edits` plants a wrong rule ({ 'lib/x.ts': [[from, to]] }) so a test can show it turns red; an anchor that is not there is an error. */
-async function workerScript(edits = {}) {
+async function workerScript(edits = {}, sourceRoot = root) {
   const planted = { name: 'planted', setup(build) {
     for (const [file, pairs] of Object.entries(edits)) {
       const target = path.join(root, 'src', file)
       build.onLoad({ filter: new RegExp(`${path.basename(file).replace(/\./g, '\\.')}$`) }, (args) => {
         if (path.resolve(args.path) !== target) return undefined
-        let contents = require('node:fs').readFileSync(target, 'utf8')
+        let contents = require('node:fs').readFileSync(target, 'utf8').replace(/\r\n/g, '\n')
         for (const [from, to] of pairs) { assert.ok(contents.includes(from), `the anchor is not in ${file}: ${from}`); contents = contents.replace(from, () => to) }
         return { contents, loader: 'ts' }
       })
     }
   } }
   const built = await require('esbuild').build({
-    entryPoints: [path.join(root, 'src', 'index.ts')], bundle: true, write: false, platform: 'node', format: 'cjs', target: 'es2022',
+    entryPoints: [path.join(sourceRoot, 'src', 'index.ts')], bundle: true, write: false, platform: 'node', format: 'cjs', target: 'es2022',
     conditions: ['workerd', 'worker', 'browser'], external: ['node:*'], logLevel: 'error', plugins: [planted],
   })
   return new vm.Script(`(function(exports,require,module,setTimeout,caches,fetch,console){${built.outputFiles[0].text}\n})`, { filename: 'worker-bundle.cjs' })
@@ -314,4 +314,4 @@ async function createCountShop(edits) {
   return shop
 }
 
-module.exports = { createCountShop, SHOP, STORE, PRODUCT, LOT }
+module.exports = { createCountShop, SHOP, STORE, PRODUCT, LOT, workerScript, d1, memoryKv, memoryR2, memoryCaches, durableObject }
