@@ -89,7 +89,7 @@ export default function ShiftReportFigures({ shift, closedLate = false, classNam
                   {row.khr == null ? fmtUSD(row.usd) : shiftMoneyText({ usd: row.usd, khr: row.khr }, showUsd, fmtUSD, fmtKHR)}
                   {row.unvaluedCount ? (
                     <span className="block text-[10px] font-normal text-amber-600 dark:text-amber-400">
-                      {tr('rpt_note_removal_unvalued', '{count} removed row(s) had no recorded cost').replace('{count}', String(row.unvaluedCount))}
+                      {tr('rpt_note_removal_unvalued', 'Removed units without a cost: {count}').replace('{count}', String(row.unvaluedCount))}
                     </span>
                   ) : null}
                 </dd>

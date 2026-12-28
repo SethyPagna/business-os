@@ -127,8 +127,8 @@ assert.match(dashboard, /\.\.\.\(aHasProfit \? \[\{\s*\n\s*id: 'profit'/,
 // count (which would read as "an unpriced row exists" when none does) and
 // never silently skipped when the count IS positive (which would hide the
 // exact defect the owner reported).
-assert.match(dashboard, /const aRemovalUnvalued = Number\(analytics\?\.totals\?\.removal_loss_unvalued_rows\) \|\| 0/,
-  'the unvalued-rows count must come from removal_loss_unvalued_rows, defaulted to 0 (never undefined) so the > 0 gate below is well-defined')
+assert.match(dashboard, /const aRemovalUnvalued = Number\(analytics\?\.totals\?\.removal_loss_unvalued_qty\) \|\| 0/,
+  'the unvalued units must come from removal_loss_unvalued_qty, defaulted to 0 (never undefined) so the > 0 gate below is well-defined')
 assert.match(dashboard, /const aRemovalLossLabel = aRemovalUnvalued > 0\s*\n\s*\? `\$\{fmtUSD\(aRemovalLoss\)\} \(\$\{translateOr\('rpt_note_removal_unvalued'/,
   'rpt_note_removal_unvalued must only be appended to the loss label when aRemovalUnvalued > 0')
 

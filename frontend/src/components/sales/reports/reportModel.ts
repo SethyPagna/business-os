@@ -468,7 +468,7 @@ export interface ReportTotals {
   // print "nothing was lost" for a question that was never asked.
   removal_loss_usd?: number
   removal_loss_qty?: number
-  removal_loss_unvalued_rows?: number
+  removal_loss_unvalued_qty?: number
   revenue_after_losses_usd?: number
   profit_after_losses_usd?: number
   // ---- AL finding L4 (13 Oct 2026) ----------------------------------------
@@ -537,7 +537,7 @@ export function normalizeTotals(raw: unknown): ReportTotals | null {
   if (typeof r.removal_loss_usd === 'number') {
     out.removal_loss_usd = round4(num(r.removal_loss_usd))
     out.removal_loss_qty = num(r.removal_loss_qty)
-    out.removal_loss_unvalued_rows = num(r.removal_loss_unvalued_rows)
+    out.removal_loss_unvalued_qty = num(r.removal_loss_unvalued_qty)
     out.revenue_after_losses_usd = round4(num(r.revenue_after_losses_usd))
     out.profit_after_losses_usd = round4(num(r.profit_after_losses_usd))
   }
@@ -616,7 +616,7 @@ export function sumTotals(rows: ReportTotals[]): ReportTotals {
     if (allLosses) {
       removalLoss += num(r.removal_loss_usd)
       removalQty += num(r.removal_loss_qty)
-      removalUnvalued += num(r.removal_loss_unvalued_rows)
+      removalUnvalued += num(r.removal_loss_unvalued_qty)
     }
   }
   for (const k of TOTAL_KEYS) {
@@ -641,7 +641,7 @@ export function sumTotals(rows: ReportTotals[]): ReportTotals {
   if (allLosses) {
     out.removal_loss_usd = round4(removalLoss)
     out.removal_loss_qty = round2(removalQty)
-    out.removal_loss_unvalued_rows = removalUnvalued
+    out.removal_loss_unvalued_qty = removalUnvalued
     // Re-derived from THIS object's revenue/profit, never summed from the
     // rows': the summed totals are rounded independently, and re-deriving is
     // what keeps `revenue - losses` on screen equal to the line above it.
@@ -1040,13 +1040,13 @@ function removalLossLines(t: ReportTotals, line: LineFactory): StatementLine[] {
   return lines
 }
 
-/** Removal rows that carried no cost anywhere: the loss is understated by
+/** Removed units that carried no cost anywhere: the loss is understated by
  *  whatever they were worth, and the report says so rather than implying the
  *  figure is complete. */
 function removalLossNote(t: ReportTotals): StatementNote | undefined {
-  const unvalued = num(t.removal_loss_unvalued_rows)
+  const unvalued = num(t.removal_loss_unvalued_qty)
   if (unvalued <= 0) return undefined
-  return { key: 'rpt_note_removal_unvalued', fallback: '{count} removed row(s) had no recorded cost', count: unvalued }
+  return { key: 'rpt_note_removal_unvalued', fallback: 'Removed units without a cost: {count}', count: unvalued }
 }
 
 /**

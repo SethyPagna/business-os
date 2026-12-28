@@ -1426,13 +1426,13 @@ export default function Dashboard() {
   const aSeesCost = canViewAcquisitionCosts(user)
   const aHasLosses = aSeesCost && typeof analytics?.totals?.removal_loss_usd === 'number'
   const aRemovalLoss = analytics?.totals?.removal_loss_usd || 0
-  // p5/losses (Sep 15 2026): removed rows the loss chain still could not
+  // p5/losses (Sep 15 2026): removed units the loss chain still could not
   // price at all -- the owner's own example ("i see the report says row
   // removed has 1 no cost price") -- must say so beside the figure rather
   // than silently reading as "every removal was accounted for".
-  const aRemovalUnvalued = Number(analytics?.totals?.removal_loss_unvalued_rows) || 0
+  const aRemovalUnvalued = Number(analytics?.totals?.removal_loss_unvalued_qty) || 0
   const aRemovalLossLabel = aRemovalUnvalued > 0
-    ? `${fmtUSD(aRemovalLoss)} (${translateOr('rpt_note_removal_unvalued', '{count} removed row(s) had no recorded cost').replace('{count}', String(aRemovalUnvalued))})`
+    ? `${fmtUSD(aRemovalLoss)} (${translateOr('rpt_note_removal_unvalued', 'Removed units without a cost: {count}').replace('{count}', String(aRemovalUnvalued))})`
     : fmtUSD(aRemovalLoss)
   const aRevenueInclLosses = analytics?.totals?.revenue_after_losses_usd ?? (aRevenue - aRemovalLoss)
   const aPrevRevenue = analytics?.prevTotals?.revenue_usd || 0

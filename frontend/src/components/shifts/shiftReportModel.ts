@@ -174,11 +174,11 @@ export type ShiftFiguresShape = {
   removal_loss_usd?: number
   revenue_after_losses_usd?: number
   profit_after_losses_usd?: number
-  /** Of the rows above, how many carried no cost anywhere -- the loss is
+  /** Of the removed units, how many carried no cost anywhere -- the loss is
    *  understated by whatever they were worth (p5/losses, Sep 15 2026, owner:
    *  "i see the report says row removed has 1 no cost price. this is
    *  impossible find issue and fix"). Never dropped silently. */
-  removal_loss_unvalued_rows?: number
+  removal_loss_unvalued_qty?: number
 }
 
 type ShiftWithFigures = Shift & { figures?: ShiftFiguresShape | null }
@@ -204,7 +204,7 @@ export function shiftFiguresOf(shift: Shift): ShiftFiguresShape | null {
 
 const SHIFT_FIGURE_COST_KEYS = [
   'cogs_usd', 'profit_usd', 'profit_without_not_paid_usd', 'cost_missing_snapshot_lines',
-  'removal_loss_usd', 'revenue_after_losses_usd', 'profit_after_losses_usd', 'removal_loss_unvalued_rows',
+  'removal_loss_usd', 'revenue_after_losses_usd', 'profit_after_losses_usd', 'removal_loss_unvalued_qty', 'removal_loss_unvalued_rows',
 ] as const
 
 /**
@@ -402,7 +402,7 @@ export function shiftFigureRows(figures: ShiftFiguresShape | null | undefined): 
   const losses: ShiftFigureRow[] = typeof figures.removal_loss_usd !== 'number' ? [] : [
     {
       key: 'rpt_removal_loss', usd: figures.removal_loss_usd, hintKey: 'rpt_hint_removal_loss',
-      ...(figures.removal_loss_unvalued_rows ? { unvaluedCount: figures.removal_loss_unvalued_rows } : {}),
+      ...(figures.removal_loss_unvalued_qty ? { unvaluedCount: figures.removal_loss_unvalued_qty } : {}),
     },
     { key: 'rpt_revenue_after_losses', usd: figures.revenue_after_losses_usd ?? 0 },
     ...(typeof figures.profit_after_losses_usd === 'number' ? [{
