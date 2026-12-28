@@ -34,7 +34,7 @@ async function main() {
     // The records: one Stock Changes movement for the date that moved, with the reason and the approver, and one undoable history row.
     const moved = movements(f)
     assert.equal(moved.length, 1); assert.deepEqual({ type: moved[0].movement_type, quantity: moved[0].quantity, user: moved[0].user_id, batch: moved[0].batch_id }, { type: 'remove', quantity: 2, user: 7, batch: 11 })
-    assert.match(moved[0].reason, /^Inventory check approved: counted 2 \(Set received 2026-09-09 from 4 to 2\)$/)
+    assert.match(moved[0].reason, /^Inventory check approved: counted 2\. Correction: Count differs from stock \(Set received 2026-09-09 from 4 to 2\)$/)
     const rows = history(f)
     assert.equal(rows.length, 1); assert.equal(rows[0].status, 'undoable'); assert.equal(rows[0].created_by_id, 7)
     const payload = JSON.parse(rows[0].undo_payload)
