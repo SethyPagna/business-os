@@ -8,7 +8,7 @@ const { createDamagedLineShop, SERUM, SHOP, assert } = require('./harness/damage
 const COUNTER = { inventory: true, products: true, branches: true, inventory_checks: true, inventory_check_show_stock: true }
 
 ;(async () => {
-  const shop = await createDamagedLineShop({ accounts: { counter: { permissions: COUNTER } } })
+  const shop = await createDamagedLineShop({ bindings: { PLAN_TIER: 'free' }, accounts: { counter: { permissions: COUNTER } } })
   const { world } = shop
   world.raw.prepare("INSERT OR REPLACE INTO system_flags(key,value) VALUES('read_switches',?)")
     .run(JSON.stringify({ epoch: 1, set_at: '2026-11-03T00:00:00.000Z', set_by: 1, switches: { ic_simple: 'on', ic_fix_stock: 'on', ic_wired: 'on', ic_lot_counts: 'on' } }))
@@ -20,7 +20,7 @@ const COUNTER = { inventory: true, products: true, branches: true, inventory_che
     const made = async (line, at) => { const answer = await submit(line); assert.equal(answer.status, 201, `${at}: ${JSON.stringify(answer.json)}`); return answer.json.item.id }
     const approve = async (id, choices) => {
       const requestId = shop.key('approve')
-      for (let turn = 0; turn < 8; turn += 1) {
+      for (let turn = 0; turn < 16; turn += 1) {
         const answer = await shop.call('POST', `/api/inventory-checks/sessions/${id}/approval`, { decision: 'approve', requestId, ...(choices ? { choices } : {}) })
         if (answer.status !== 200 || answer.json.done) return answer
       }
@@ -137,6 +137,39 @@ const COUNTER = { inventory: true, products: true, branches: true, inventory_che
     assert.equal(read.status, 200, JSON.stringify(read.json))
     assert.deepEqual(read.json.units.map((unit) => [unit.stock_reason, unit.note]), [['Broken', 'Seal broken']])
     shop.checkFigures('end')
+
+    // Moved units are given by the date with the smallest shortage, as one Set of the dates gives them: the loss stays on the date really counted lower.
+    const receive = (batch, quantity) => world.stockWrite(() => {
+      world.raw.prepare('INSERT OR IGNORE INTO branch_batch_stock(batch_id,branch_id,quantity) VALUES(?,?,0)').run(batch, SHOP)
+      world.raw.prepare('UPDATE branch_batch_stock SET quantity=quantity+? WHERE batch_id=? AND branch_id=?').run(quantity, batch, SHOP)
+      world.raw.prepare('UPDATE branch_stock SET quantity=quantity+? WHERE product_id=? AND branch_id=?').run(quantity, SERUM, SHOP)
+      world.raw.prepare('UPDATE products SET stock_quantity=stock_quantity+? WHERE id=?').run(quantity, SERUM)
+    })
+    world.stockWrite(() => world.raw.prepare("INSERT INTO product_batches(id,variant_product_id,batch_key,batch_number,lot_code,received_at,unit_cost_usd,is_active) VALUES(1013,?,'third',3,'L-3','2026-10-20',8,1)").run(SERUM))
+    receive(1013, 5); receive(1011, 10); receive(1012, 10)
+    const exact = (batch, change) => ({ batchId: batch, scope: 'lot', counted: lot(batch) + change, seen: lot(batch) })
+    id = await made({ productId: SERUM, lots: [exact(1011, -6), exact(1013, -2), exact(1012, +2)], checked: false, note: 'Counted', stock_reason: 'Missing' }, 'order')
+    mark = shop.movementMark()
+    answer = await approve(id)
+    assert.equal(answer.status, 200, JSON.stringify(answer.json))
+    const lostOn = (batch) => units(rows(mark).filter((row) => row.batch_id === batch), 'lost')
+    assert.deepEqual([lostOn(1011), lostOn(1013)], [6, 0], JSON.stringify(rows(mark)))
+
+    // An approval the earlier release half wrote (a whole lowered date, no moved part): it is finished without taking that date's units again. Built here as that release's
+    // first request left it: the date written whole while the other date was still planned, and the other date then a raise.
+    const low = lot(1011), high = lot(1012)
+    id = await made({ productId: SERUM, lots: [exact(1011, -6), exact(1012, -1), exact(1013, 0)], checked: false, note: 'Counted', stock_reason: 'Missing' }, 'half')
+    const requestId = shop.key('approve')
+    const step = () => shop.call('POST', `/api/inventory-checks/sessions/${id}/approval`, { decision: 'approve', requestId })
+    const opening = await step()
+    assert.equal(opening.status, 200, JSON.stringify(opening.json))
+    assert.equal(opening.json.done, false, 'one date a request')
+    assert.deepEqual([lot(1011), lot(1012)], [low - 6, high], 'the first date is written whole')
+    world.exec('DROP TRIGGER inventory_check_lot_lines_no_update')
+    world.raw.prepare('UPDATE inventory_check_lot_lines SET counted_quantity=seen_quantity+3 WHERE session_id=? AND batch_id=1012').run(id)
+    let last = opening
+    for (let turn = 0; turn < 6 && !last.json.done; turn += 1) { last = await step(); assert.equal(last.status, 200, JSON.stringify(last.json)) }
+    assert.deepEqual([lot(1011), lot(1012)], [low - 6, high + 3])
   })
   console.log('PASS a count below stock says why, and the approval writes it')
   world.dispose()

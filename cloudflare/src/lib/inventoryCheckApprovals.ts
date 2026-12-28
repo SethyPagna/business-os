@@ -80,7 +80,8 @@ type ItemRow = ItemFacts & { differs: number }
 /** One stock write of an approval: a received-date line of a count (scope 'lot'), or a branch-total line (scope 'branch', batchId 0; an older product-level count is one). `many`: the product has several. */
 type Unit = { key: string; productId: number; batchId: number; scope: 'lot' | 'branch'; counted: number; seen: number | null; many: boolean;
   /** The figure the COUNTER typed, only when the approver modified this line (then `counted` is the approver's). */ was?: number;
-  /** Units only found on another received date: a count, whatever the Operation of the rest. */ kind?: 'count'; /** The figure a person gave, when `counted` is one part of it. */ said?: number }
+  /** Units only found on another received date: a count, whatever the Operation of the rest. */ kind?: 'count'; /** The figure a person gave, when `counted` is one part of it. */ said?: number;
+  /** Already written whole by this approval: nothing about it is asked again. */ whole?: true }
 /** What a landed line did, read from the stock writer's own answer (before and after are the lot's, or the branch's for a branch-total line). */
 type UnitEntry = { batchId: number; scope: 'lot' | 'branch'; before: number | null; after: number | null; branchBefore: number | null; branchAfter: number | null; counted: number; seen: number; at: string;
   /** The counter's own figure, when the approver modified the line (counted is then the approver's). */ was?: number; clamped?: true; wanted?: number; kind?: string; operationId?: string; historyId?: number }
@@ -297,9 +298,10 @@ export async function decideInventoryCheckApproval(db: D1Compat, principal: Inve
   // in the same batch when it is already known to be needed.
   const planned = (unit: Unit): boolean => !!stored[unit.key] && sent.has(stockId(stockKey, unit.key))
   const storedProducts = new Set(Object.keys(stored).map(productOf))
-  let facts = await readFacts(db, session.branch_id, count, wanted, baselines, wanted.some(item => !storedProducts.has(item.product_id)) || Object.keys(stored).some(unitKey => !sent.has(stockId(stockKey, unitKey))), decisions)
+  const written: Written = { ...Object.fromEntries(Object.entries(stored).filter(([unitKey]) => sent.has(stockId(stockKey, unitKey)))), ...held }
+  let facts = await readFacts(db, session.branch_id, count, wanted, baselines, wanted.some(item => !storedProducts.has(item.product_id)) || Object.keys(stored).some(unitKey => !sent.has(stockId(stockKey, unitKey))), decisions, written)
   const freshProducts = wanted.filter(item => (facts.units.get(item.product_id) ?? []).some(unit => !held[unit.key] && !planned(unit)))
-  if (freshProducts.length && !facts.since) facts = await readFacts(db, session.branch_id, count, wanted, baselines, true, decisions)
+  if (freshProducts.length && !facts.since) facts = await readFacts(db, session.branch_id, count, wanted, baselines, true, decisions, written)
   const { plans, refused } = freshProducts.length ? planProducts(facts, freshProducts, choices, await readReasons(db)) : { plans: new Map<string, Plan>(), refused: [] as Refusal[] }
   const refusedIds = new Set(refused.map(refusal => refusal.productId))
   // A line that cannot be applied is refused on its own; the others go on. When nothing is left to apply, the request itself is refused with the first reason, naming every refused line.
@@ -401,7 +403,7 @@ const openUnits = (remaining: ItemFacts[], facts: Facts, held: Record<string, Un
 async function takeOver(db: D1Compat, actor: Actor, session: { branch_id: number; revision: number }, row: EngineRow, base: Record<string, unknown>,
   context: { why: string; remaining: ItemFacts[]; applied: Record<string, AppliedLine>; held: Record<string, UnitEntry>; stored: Record<string, Plan>; count: CountStamp; baselines: Record<string, number>; decisions: Record<string, ApprovalLineDecision> }) {
   const sessionId = base.id as string, key = base.key as string, now = base.now as string, oldKey = row.applying_request_id as string
-  const facts = await readFacts(db, session.branch_id, context.count, context.remaining, context.baselines, false, context.decisions)
+  const facts = await readFacts(db, session.branch_id, context.count, context.remaining, context.baselines, false, context.decisions, { ...context.stored, ...context.held })
   const { landed, unseen } = await reconcile(db, row, openUnits(context.remaining, facts, context.held), context.stored, now)
   const folded = fold({ remaining: context.remaining, units: facts.units, lines: context.applied, held: context.held, landed, at: now, partial: false })
   const params = { ...base, oldKey, oldBy: row.applying_by, oldPlan: row.plan_json, newApplied: appliedJson(folded.lines, folded.held), unseenIds: JSON.stringify(unseen) }
@@ -434,7 +436,8 @@ async function closeApproval(db: D1Compat, actor: Actor, session: { branch_id: n
   if (row.applying_request_id && row.applying_by !== actor.id && !await claimerGone(db, row, context.limits.takeoverSeconds)) fail(409, 'inventory_check_approval_in_progress')
   // The reason each line cannot be applied is what the planner would say now; a line it would still apply is recorded as simply not applied. Failing to read it never keeps the approval open.
   let facts: Facts
-  try { facts = await readFacts(db, session.branch_id, context.count, context.remaining, context.baselines, true, context.decisions) } catch { facts = await readFacts(db, session.branch_id, context.count, context.remaining, context.baselines, false, context.decisions) }
+  const written: Written = { ...context.stored, ...context.held }
+  try { facts = await readFacts(db, session.branch_id, context.count, context.remaining, context.baselines, true, context.decisions, written) } catch { facts = await readFacts(db, session.branch_id, context.count, context.remaining, context.baselines, false, context.decisions, written) }
   let landed = new Map<string, UnitEntry>(), unseen: string[] = []
   if (row.applying_request_id) ({ landed, unseen } = await reconcile(db, row, openUnits(context.remaining, facts, context.held), context.stored, now))
   const folded = fold({ remaining: context.remaining, units: facts.units, lines: context.applied, held: context.held, landed, at: now, partial: true })
@@ -483,7 +486,10 @@ const REFUSAL_ORDER = ['inventory_check_product_retired', 'inventory_check_basel
  * The received dates of the products still to apply, from the count's own lines (one statement), and, when `plan` is asked for, what happened to those products since the count and the newest
  * received date holding stock for a branch-total line, in the same call. Never the stock ledger: the figures a line is applied from are the count's own seen and counted figures.
  */
-async function readFacts(db: D1Compat, branchId: number, count: CountStamp, products: ItemFacts[], baselines: Record<string, number>, plan: boolean, decisions: Record<string, ApprovalLineDecision> = {}): Promise<Facts> {
+/** Unit key -> the figures a stock write of this approval used (a recorded line, or a sent plan). */
+type Written = Record<string, { seen: number; counted: number; kind?: string }>
+
+async function readFacts(db: D1Compat, branchId: number, count: CountStamp, products: ItemFacts[], baselines: Record<string, number>, plan: boolean, decisions: Record<string, ApprovalLineDecision> = {}, written: Written = {}): Promise<Facts> {
   const ids = products.map(item => item.product_id)
   // The lines table is asked for in the same call as everything else, with no probe of its own (a probe reads the whole schema on a cold isolate); a database without migration 0294 answers
   // "no such table" and the same read is made without it (every count there is an older, product-level one).
@@ -519,7 +525,7 @@ async function readFacts(db: D1Compat, branchId: number, count: CountStamp, prod
     const changed = decisions[String(item.product_id)]?.decision === 'modify' && lines.some(line => counterOf.get(line.batchId) !== line.counted)
     if (changed) modified.set(item.product_id, { counter: typed.reduce((sum, line) => sum + line.counted, 0), modified: lines.reduce((sum, line) => sum + line.counted, 0) })
     const differing = lines.filter(line => line.seen === null || Math.abs(line.counted - line.seen) > EPSILON)
-    const parts = splitMoved(differing.map(line => ({ ...line, ...(changed && counterOf.get(line.batchId) !== line.counted ? { was: counterOf.get(line.batchId) as number } : {}) })))
+    const parts = splitMoved(differing.map(line => ({ ...line, ...(changed && counterOf.get(line.batchId) !== line.counted ? { was: counterOf.get(line.batchId) as number } : {}) })), batchId => written[`${item.product_id}:${batchId}`])
     const many = parts.length > 1
     units.set(item.product_id, parts.map(({ moved, ...line }) => ({ ...line, productId: item.product_id, many, key: many ? `${item.product_id}:${line.batchId}${moved ? '-m' : ''}` : String(item.product_id) })))
   }
@@ -527,18 +533,30 @@ async function readFacts(db: D1Compat, branchId: number, count: CountStamp, prod
 }
 
 /**
- * Dates of one product where some were counted up and some down: the units that only moved between them are a count, not a loss (the stock writer's own rule for one Set of all
- * dates). The first lowered dates give up as many units as the raised ones took, under 'count', and only the rest carry the Operation. A date that gives both is two Sets; each is
- * relative to the stock of its moment, so together they move what the one would have.
+ * Dates of one product where some were counted up and some down: the units that only moved between them are a count, not a loss, shared out as one Set of all the dates shares
+ * them (stockLotAdjustment.ts): the date with the smallest shortage gives first, under 'count', and only the rest carry the reason. A date that gives both is two Sets; each is
+ * relative to the stock of its moment, so together they move what the one would have. A date already written whole (an approval begun before this release) is never split:
+ * a second part would take its units twice.
  */
-function splitMoved(lines: Array<TypedLine & { was?: number }>): Array<TypedLine & { was?: number; kind?: 'count'; said?: number; moved?: true }> {
-  let raised = lines.reduce((sum, line) => sum + (line.scope === 'lot' && line.seen !== null ? Math.max(0, line.counted - line.seen) : 0), 0)
-  return lines.flatMap(line => {
-    const down = line.scope === 'lot' && line.seen !== null ? line.seen - line.counted : 0
-    const moved = Math.min(raised, Math.max(0, down))
-    if (!(moved > EPSILON)) return [line]
+function splitMoved(lines: Array<TypedLine & { was?: number }>, writtenAt: (batchId: number) => Written[string] | undefined): Array<TypedLine & { was?: number; kind?: 'count'; said?: number; moved?: true; whole?: true }> {
+  const down = (line: TypedLine): number => line.scope === 'lot' && line.seen !== null ? line.seen - line.counted : 0
+  const whole = new Set(lines.filter(line => {
+    const done = writtenAt(line.batchId)
+    return !!done && done.kind !== 'count' && down(line) > EPSILON && done.seen - done.counted >= down(line) - EPSILON
+  }))
+  let raised = lines.reduce((sum, line) => sum + Math.max(0, -down(line)), 0)
+  const moves = new Map<TypedLine, number>()
+  for (const line of lines.filter(line => !whole.has(line)).sort((left, right) => down(left) - down(right))) {
+    const moved = Math.min(raised, Math.max(0, down(line)))
+    if (!(moved > EPSILON)) continue
     raised -= moved
-    if (down - moved <= EPSILON) return [{ ...line, kind: 'count' as const }]
+    moves.set(line, moved)
+  }
+  return lines.flatMap(line => {
+    if (whole.has(line)) return [{ ...line, whole: true as const }]
+    const moved = moves.get(line)
+    if (moved === undefined) return [line]
+    if (down(line) - moved <= EPSILON) return [{ ...line, kind: 'count' as const }]
     return [{ ...line, counted: (line.seen as number) - moved, kind: 'count' as const, said: line.counted, moved: true as const }, { ...line, counted: line.counted + moved, said: line.counted }]
   })
 }
@@ -589,7 +607,7 @@ function planProducts(facts: Facts, products: ItemFacts[], choices: ReadonlyMap<
     const note = choice?.note ?? counter.note ?? undefined
     const lowers = (unit: Unit): boolean => unit.counted < (unit.seen as number)
     const raisesTotal = (unit: Unit): boolean => unit.scope === 'branch' && unit.counted > (unit.seen as number)
-    const lost = units.some(unit => lowers(unit) && !unit.kind)
+    const lost = units.some(unit => lowers(unit) && !unit.kind && !unit.whole)
     if (lost && !chosen) { refuse('stock_reason_required'); continue }
     if (lost && !note) { refuse('stock_note_required'); continue }
     const newest = facts.newest.get(item.product_id)
