@@ -5,6 +5,7 @@ import { formatMoneyNumber } from '../../utils/displayMoney.ts'
 // which is the owner's "did not show details for sales" one surface along.
 import { formatHistoryReference, historyGroupReference } from '../../utils/historyRowModel.ts'
 import { revertsMovementId } from '../../utils/stockMovementDetail.ts'
+import { movementReasonWords } from '../../utils/movementWords.ts'
 
 type AnyRecord = Record<string, any>
 
@@ -53,7 +54,7 @@ function buildMovementRows(groups: AnyRecord[], showCost: boolean): AnyRecord[] 
     // groups that name no record (stock-in session tokens).
     Receipt: formatHistoryReference(historyGroupReference(group.items), MOVEMENT_EXPORT_REFERENCE_WORDS)
       || (revertsMovementId(group) != null ? `#${revertsMovementId(group)}` : String(group.reference_id || '')),
-    Reason: group.reasonSummary || '',
+    Reason: movementReasonWords(group.reasonSummary, undefined),
     User: group.userSummary || '',
   }))
 }

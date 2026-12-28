@@ -168,6 +168,9 @@ export function translateMovementType(type: unknown, t?: (key: string) => string
     return_reversal: ['return_type_writeoff', 'Write-off'],
     write_off: ['return_type_writeoff', 'Write-off'],
     csv_import: ['import', 'Import'],
+    // An old import's two types: the word follows which way they moved stock.
+    reconciliation_add: ['add_stock', 'Add Stock'],
+    reconciliation_remove: ['remove_stock', 'Remove Stock'],
     row_move_in: ['movement_type_row_move_in', 'Row move in'],
     row_move_out: ['movement_type_row_move_out', 'Row move out'],
     // Part 553: the strings the backend actually writes for these effects
@@ -176,6 +179,11 @@ export function translateMovementType(type: unknown, t?: (key: string) => string
     move_in: ['movement_type_move_in', 'Moved in'],
     move_out: ['movement_type_move_out', 'Moved out'],
     damage_out: ['movement_type_damage_out', 'Damaged'],
+    damage_in: ['movement_type_damage_in', 'Returned damaged'],
+    damage_reversal: ['movement_type_damage_reversal', 'Damage undone'],
+    supplier_return_reversal: ['movement_type_supplier_return_reversal', 'Supplier return undone'],
+    sale_from_damaged: ['movement_type_sale_from_damaged', 'Damaged item sold'],
+    delete: ['movement_type_delete', 'Product removed'],
     replacement_out: ['movement_type_replacement_out', 'Replacement'],
     'in': ['stock_in', 'Stock In'],
     out: ['stock_out', 'Stock Out'],

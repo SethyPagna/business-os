@@ -3,10 +3,11 @@ import { useCallback, useState } from 'react'
 import MergeStockChoiceDialog, {
   type MergeIdentityDiff, type MergePricingChange, type MergeStockChoice, type MergeStockImpact,
 } from './MergeStockChoiceDialog'
+import { getTwinDismissals, mergeCrossesKeepBoth } from '../../utils/productTwinDismissals.ts'
 import { getMergePreview, getMergeCostPreview, type MergeCostQuotation, type MergeCostReview, mergePossiblySameProducts } from '../../api/productWriteTransport.ts'
 
 type TranslateFn = (key: string) => string | undefined
-type Product = { id: number; name?: string | null }
+type Product = { id: number; name?: string | null; barcode?: unknown }
 
 type PendingAsk = {
   keeperName: string
@@ -15,7 +16,10 @@ type PendingAsk = {
   pricing: MergePricingChange | null
   identity: MergeIdentityDiff | null
   needsChoice: boolean
-  loadCost?: (choice: MergeStockChoice, signal: AbortSignal) => Promise<MergeCostQuotation>
+  keptBoth: boolean
+  mayRemoveStock: boolean
+  closesMergeUndo: number
+  loadCost?:(choice: MergeStockChoice, signal: AbortSignal) => Promise<MergeCostQuotation>
   resolve: (choice: {choice:MergeStockChoice;costReview?:MergeCostReview} | null) => void
 }
 
@@ -51,6 +55,9 @@ function localizeRefusal(t: TranslateFn, error: unknown): unknown {
       || 'These two costs are too far apart to be one product\u2019s cost ({min} and {max}). Averaging them would store a cost nobody paid, so nothing was merged \u2014 correct whichever figure is wrong, then merge.'
     return new Error(replaceVars(template, { min: outlier?.min ?? '', max: outlier?.max ?? '' }))
   }
+  if (code === 'stock_remove_not_allowed') {
+    return Object.assign(new Error(t('merge_remove_needs_inventory') || 'Removing the stock needs the Inventory right.'), { code })
+  }
   // Both leave every table untouched; the operator's next move is to try again.
   if (code === 'merge_conflict_retry') {
     return Object.assign(new Error(t('resolve_refusal_retry') || 'Stock changed while merging. Nothing was saved. Try again.'), { code })
@@ -82,6 +89,9 @@ export function useMergeStockChoice(t: TranslateFn) {
     let identity: MergeIdentityDiff | null = null
     let reviewedDigest = ''
     let needsChoice: boolean | null = null
+    // A server from before these two answers neither: removing stays offered and nothing is said.
+    let mayRemoveStock = true
+    let closesMergeUndo = 0
     try {
       const preview = await getMergePreview(keeper.id, other.id) as {
         reviewedDigest?: string
@@ -89,7 +99,11 @@ export function useMergeStockChoice(t: TranslateFn) {
         pricing?: MergePricingChange
         identity?: MergeIdentityDiff
         needsStockChoice?: boolean
+        mayRemoveStock?: boolean
+        closesMergeUndo?: number
       }
+      mayRemoveStock = preview?.mayRemoveStock !== false
+      closesMergeUndo = Number(preview?.closesMergeUndo || 0)
       reviewedDigest = String(preview?.reviewedDigest ?? '')
       impact = preview?.stockImpact ?? EMPTY_IMPACT(other.id)
       pricing = preview?.pricing ?? null
@@ -102,7 +116,7 @@ export function useMergeStockChoice(t: TranslateFn) {
     if (needsChoice !== null) {
       assertActorReadScope(actorScope)
       setWorking(false)
-      const answer = await ask({ keeperName, discardedName, impact: impact!, pricing, identity, needsChoice, loadCost: async (stock, signal) => { assertActorReadScope(actorScope); return getMergeCostPreview({ keepId: keeper.id, reviewedDigest, steps: [{ mergeId: other.id, stock }] }, signal) } })
+      const answer = await ask({ keeperName, discardedName, impact: impact!, pricing, identity, needsChoice, keptBoth: mergeCrossesKeepBoth(getTwinDismissals(), keeper, other), mayRemoveStock, closesMergeUndo, loadCost: async (stock, signal) => { assertActorReadScope(actorScope); return getMergeCostPreview({ keepId: keeper.id, reviewedDigest, steps: [{ mergeId: other.id, stock }] }, signal) } })
       if (!answer) return 'cancelled'
       setWorking(true)
       try {
@@ -129,6 +143,9 @@ export function useMergeStockChoice(t: TranslateFn) {
       pricing={pending.pricing}
       identity={pending.identity}
       needsChoice={pending.needsChoice}
+      keptBoth={pending.keptBoth}
+      mayRemoveStock={pending.mayRemoveStock}
+      closesMergeUndo={pending.closesMergeUndo}
       loadCost={pending.loadCost}
       working={working}
       onConfirm={(choice,costReview) => pending.resolve({choice,costReview})}
