@@ -189,6 +189,101 @@ const GONE_TOO = { full: ['delivery_contacts: 0 of 1', 'file_assets: 0 of 1', 'p
   })
   console.log('ok - a lost answer of a factory reset; requests about what stays')
 
+  // 5. What is saved while the backup is made is in no backup: then nothing is deleted. The same when the backup cannot be brought back.
+  const ask = (name) => shop.call('POST', RESETS[name][0], { ...RESETS[name][1], acknowledged: true, currentPassword: ADMIN_PASSWORD })
+  const section = () => shop.call('POST', '/api/system/reset-section', { section: 'customers', confirm: 'RESET CUSTOMERS', acknowledged: true, currentPassword: ADMIN_PASSWORD })
+  const whenWritten = (then) => {
+    const store = w.live().env.ASSETS = makeFakeR2(), make = store.createMultipartUpload.bind(store)
+    let once = 0
+    store.createMultipartUpload = async (key, options) => {
+      const upload = await make(key, options), complete = upload.complete.bind(upload)
+      upload.complete = async (parts) => { const done = await complete(parts); if (!once++) await then(store, key); return done }
+      return upload
+    }
+    return () => assert.ok(once, 'a backup was written')
+  }
+  const MEANWHILE = {
+    'a sale': [Object.keys(RESETS), async () => { await sale() }],
+    'a payment': [['sales only', 'full', 'factory'], async () => { did(await shop.settle(last(), cash(4.75))) }],
+    'a new price': [['products', 'full', 'factory'], async () => { w.exec("UPDATE products SET selling_price_usd = 9, updated_at = datetime('now', '+2 seconds') WHERE id = 103") }],
+    'a contact': [['full', 'factory', 'section'], async () => { w.exec("INSERT INTO customers(name) VALUES('Meanwhile')") }],
+    'a driver': [['full', 'factory'], async () => { w.exec("INSERT INTO delivery_contacts(name) VALUES('Meanwhile')") }],
+    'a request': [['full', 'factory'], async () => { w.exec("INSERT INTO pending_actions(section,action_type,entity_type) VALUES('products','update','product')") }],
+    'a picture': [['full', 'factory'], async () => { w.exec("INSERT INTO file_assets(original_name,stored_name,public_path) VALUES('new','new.png','/uploads/new.png')") }],
+  }
+  for (const [what, [names, work]] of Object.entries(MEANWHILE)) for (const name of names) await w.run(async () => {
+    await sale()
+    did(await shop.sell({ items: [{ product: 102, quantity: 1 }], status: 'awaiting_payment', customer: 702 }))
+    const written = whenWritten(work), before = ['products', 'users', 'returns'].map(count)
+    const answer = name === 'section' ? await section() : await ask(name)
+    written()
+    assert.deepEqual([answer.status, answer.json?.code], [409, 'reset_shop_changed'], `${name}, ${what}: ${answer.text}`)
+    assert.deepEqual([count('sales'), ...['products', 'users', 'returns'].map(count)], [what === 'a sale' ? 3 : 2, ...before], `${name}, ${what}: nothing went`)
+    if (what === 'a contact') assert.equal(w.row("SELECT COUNT(*) AS n FROM customers WHERE name = 'Meanwhile'").n, 1)
+    w.live().env.ASSETS = makeFakeR2()
+    if (name === 'section') assert.equal((await section()).status, 200); else await reset(name)
+  })
+  for (const name of [...Object.keys(RESETS), 'section']) for (const spoil of ['cut', 'gone']) await w.run(async () => {
+    await sale()
+    const written = whenWritten(async (store, key) => {
+      if (spoil === 'gone') return store.delete(key)
+      const bytes = new Uint8Array(await (await store.get(key)).arrayBuffer())
+      store._set(key, bytes.slice(0, Math.floor(bytes.length * 0.6)))
+    })
+    const customers = count('customers'), answer = name === 'section' ? await section() : await ask(name)
+    written()
+    assert.deepEqual([answer.status, answer.json?.code], [409, 'reset_backup_not_restorable'], `${name}, ${spoil}: ${answer.text}`)
+    assert.deepEqual([count('sales'), count('customers')], [1, customers])
+  })
+  // A shop with the cost review of a merge can be restored (test-restore-used-shop-pure.cjs), so its resets go on, and the backup they make first is a good one.
+  const suppliers = () => shop.call('POST', '/api/system/reset-section', { section: 'suppliers', confirm: 'RESET SUPPLIERS', acknowledged: true, currentPassword: ADMIN_PASSWORD })
+  for (const name of [...Object.keys(RESETS), 'suppliers']) await w.run(async () => {
+    await sale()
+    w.live().env.ASSETS = makeFakeR2()
+    w.exec("INSERT INTO audit_logs(action,entity,details) VALUES('cost_override','product','{\"cost_review\":{\"version\":1,\"kind\":\"merge\"}}')")
+    const answer = name === 'suppliers' ? await suppliers() : await ask(name)
+    assert.equal(answer.status, 200, `${name}: ${answer.text}`)
+    const [set] = [...w.live().env.ASSETS._store.keys()].filter((key) => /^backups\/cloudflare\/[^/]+\.json$/.test(key))
+    assert.ok(set, `${name}: a backup was made`)
+    if (name === 'factory') return // nobody is left to ask
+    const dry = await shop.call('POST', '/api/backups', { type: 'import-folder', sourceDir: set, dryRun: true })
+    assert.equal(dry.json?.item?.result?.validation?.restorable, true, `${name}: ${dry.text.slice(0, 400)}`)
+  })
+  // A shift that stays without its sales would count its drawer wrong: it is closed first, also one opened while the backup is made.
+  const OPEN = "INSERT INTO shift_sessions(shift_code,branch_id,user_id,user_name,business_date,opened_at) VALUES('S-1',1,1,'x','2026-12-01','2026-12-01 01:00:00')"
+  for (const name of Object.keys(RESETS)) for (const when of ['before', 'meanwhile']) await w.run(async () => {
+    await sale()
+    if (when === 'before') { w.exec(OPEN); w.live().env.ASSETS = makeFakeR2() } else whenWritten(async () => w.exec(OPEN))
+    const answer = await ask(name)
+    if (name === 'products' || (name === 'factory' && when === 'before')) return assert.equal(answer.status, 200, answer.text)
+    assert.deepEqual([answer.status, answer.json?.code, count('sales')], [409, name === 'factory' ? 'reset_shop_changed' : 'reset_shift_open', 1], `${name}, ${when}: ${answer.text}`)
+    if (when === 'before') assert.ok(![...w.live().env.ASSETS._store.keys()].some((key) => key.startsWith('backups/')), 'said before a backup is made')
+  })
+  // The answer of the delete is lost and it is sent again: done once, and said so.
+  for (const name of Object.keys(RESETS)) await w.run(async () => {
+    await sale()
+    const env = w.live().env, batch = env.DB.batch
+    env.ASSETS = makeFakeR2()
+    let lost = 0
+    env.DB.batch = async function (list) { const done = await batch.call(this, list); if (!lost && w.row("SELECT COUNT(*) AS n FROM system_flags WHERE key='reset_done'").n) { lost = 1; throw new Error('D1_ERROR: Network connection lost') } return done }
+    try { await reset(name) } finally { env.DB.batch = batch }
+    assert.equal(lost, 1)
+    assert.equal(w.row("SELECT COUNT(*) AS n FROM system_flags WHERE key='reset_done'").n, 0)
+  })
+  // Neither the answer nor the mark can be read: it says that it does not know.
+  await w.run(async () => {
+    await sale()
+    const env = w.live().env, batch = env.DB.batch, prepare = env.DB.prepare
+    env.ASSETS = makeFakeR2()
+    let gone = 0
+    env.DB.batch = async function (list) { if (gone) throw new Error('D1_ERROR: Network connection lost'); const done = await batch.call(this, list); if (!count('sales')) { gone = 1; throw new Error('D1_ERROR: Network connection lost') } return done }
+    env.DB.prepare = function (sql) { if (gone) throw new Error('D1_ERROR: Network connection lost'); return prepare.call(this, sql) }
+    let answer
+    try { answer = await ask('sales only') } finally { env.DB.batch = batch; env.DB.prepare = prepare }
+    assert.deepEqual([answer.status, answer.json?.code, count('sales')], [503, 'reset_outcome_unknown', 0], answer.text)
+  })
+  console.log('ok - nothing is deleted that no backup would bring back; a lost answer is no failure')
+
   // 3. a row in every table
   const fill = async () => {
     for (const work of Object.values(WORK)) await work()
@@ -207,7 +302,7 @@ const GONE_TOO = { full: ['delivery_contacts: 0 of 1', 'file_assets: 0 of 1', 'p
         try { w.raw.exec('SAVEPOINT one'); w.raw.prepare(sql).run(...columns.map(value)); w.raw.exec('RELEASE one') } catch (error) { w.raw.exec('ROLLBACK TO one; RELEASE one'); failed.push(`${name}: ${error.message}`) }
       }
     } })
-    w.exec('PRAGMA ignore_check_constraints = OFF')
+    w.exec('PRAGMA ignore_check_constraints = OFF; UPDATE shift_sessions SET closed_at = opened_at WHERE closed_at IS NULL') // an open one stops a reset
     assert.deepEqual(failed, [], 'a row in every table')
     return Object.fromEntries(tables.map(({ name }) => [name, count(name)]))
   }

@@ -13,7 +13,7 @@ import { variantKeysForUploadKeys } from '../lib/imageVariantStore'
 import { cleanOrphanImportStaging } from '../lib/importRetention'
 import { sanitizeMediaList } from '../lib/media'
 import { ensureCoreDataInvariants, dropAllCustomTables, FACTORY_RESET_TABLES, FULL_RESET_EXTRA_TABLES, PRODUCTS_RESET_TABLES, RESET_LOCKED_SALE_TABLES, RESET_LOCKED_TABLES, SALES_RESET_TABLES, presentResetTables, resolveSeedAdminPassword } from '../lib/coreDataInvariants'
-import { createBackupForReset, createSectionBackup } from '../lib/backup'
+import { BACKUP_TABLES, createBackupForReset, createSectionBackup, readBackBackup, RESTORE_DATA_CHANGED_CODE, RestoreRefusedError, WRITTEN_BY_THE_APP, type TableRows } from '../lib/backup'
 import { uploadAssetNames, uploadNamesShown, uploadTextsInUse } from '../lib/uploadReferences'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { bumpVersion, bumpVersions, getVersionsWithFallback, isUnsafeVersion } from '../lib/cache'
@@ -76,8 +76,18 @@ async function rotateEpochAfterReset(env: Env, source: string): Promise<void> {
   }
 }
 
-function resetFailed(c: any, error: unknown, fallback: string) {
+/** A reset that deleted nothing asks the person to try again, so it gives back the attempt it counted. */
+async function refuseReset(c: any, code: string, error: string, more: Record<string, unknown> = {}) {
+  const attempt = c.get('countedAttempt') as { key: string; windowSeconds: number } | undefined
+  if (attempt) await c.env.CACHE.put(attempt.key, String(Math.max(0, Number(await c.env.CACHE.get(attempt.key)) - 1)), { expirationTtl: attempt.windowSeconds })
+  return c.json({ success: false, code, error, ...more }, 409)
+}
+
+async function resetFailed(c: any, error: unknown, fallback: string) {
   const message = (error as Error).message || fallback
+  if (message.includes('reset_outcome_unknown')) return c.json({ success: false, code: 'reset_outcome_unknown', error: 'The database did not answer. Check whether the data is still there before trying again.' }, 503)
+  if (message.includes('reset_shop_changed')) return refuseReset(c, 'reset_shop_changed', 'Something was saved during the backup. Nothing was deleted. Try again when nobody uses the shop.')
+  if (message.includes('reset_shift_open')) return refuseReset(c, 'reset_shift_open', 'A shift is still open. Close it first. Nothing was deleted.')
   if (!message.includes('reset_actor_changed')) return c.json({ success: false, error: message }, 500)
   return c.json({ success: false, code: 'reset_actor_changed', error: 'Your account or its rights changed, so the reset stopped.' }, 409)
 }
@@ -85,16 +95,16 @@ function resetFailed(c: any, error: unknown, fallback: string) {
 // sale_record_events is immutable outside restore/reset. Keep its short-lived
 // reset authority inside the same D1 transaction as every destructive delete:
 // no request can observe the flag and a failure rolls the flag and deletes back.
-function guardSaleRecordReset(statements: ResetStatement[], actor: any): ResetStatement[] {
-  const token = crypto.randomUUID()
+function guardSaleRecordReset(statements: ResetStatement[], actor: any, seen: ResetStatement[], token: string): ResetStatement[] {
   return [
-    // The backup before this can take minutes: stop if the account or its rights changed since the request was let in. No account at all: this very
-    // factory reset is done, only its answer was lost and the batch sent again.
-    { sql: `SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM users) OR EXISTS(SELECT 1 FROM users u LEFT JOIN roles r ON r.id=u.role_id
+    // The backup before this can take minutes: stop if the account or its rights changed since the request was let in, or if anything the backup may
+    // not hold was saved.
+    { sql: `SELECT CASE WHEN EXISTS(SELECT 1 FROM users u LEFT JOIN roles r ON r.id=u.role_id
       WHERE u.id=@actorId AND u.is_active=1 AND u.deleted_at IS NULL
       AND u.permissions IS @own AND r.code IS @roleCode AND r.permissions IS @rolePermissions) THEN 1
       ELSE json_extract('[1]','$[reset_actor_changed]') END`,
       params: { actorId: Number(actor.id), own: actor.permissions ?? null, roleCode: actor.role_code ?? null, rolePermissions: actor.role_permissions ?? null } },
+    ...seen,
     {
       sql: `INSERT INTO system_flags(key,value,updated_at)
             VALUES(@key,json_object('mode','reset','token',@token),CURRENT_TIMESTAMP)
@@ -234,6 +244,72 @@ function resetDeleteStatements(tables: readonly string[]): ResetStatement[] {
   ]
 }
 
+/** What the shop held before the backup: `still` stops a delete when it is no longer so, `counted` is what the backup must hold. */
+type SeenShop = { still: ResetStatement[]; counted: TableRows }
+
+/**
+ * What the tables hold before the backup begins, as statements that stop the reset when it is no longer so: a sale made meanwhile would be deleted and be in
+ * no backup. Compared for each table: how many rows, the newest, and the sum of the times of change and of the quantities.
+ * Refuses before a backup is made (each one pushes an older one out) when a shift is open that would stay without its sales: its drawer would be counted
+ * wrong.
+ */
+async function seenBeforeBackup(c: any, db: ReturnType<typeof getDb>, tables: readonly string[]): Promise<SeenShop | Response> {
+  const kept = tables.filter((table) => (BACKUP_TABLES as readonly string[]).includes(table) && !WRITTEN_BY_THE_APP.includes(table))
+  const found = await db.prepare(`SELECT m.name AS name, EXISTS(SELECT 1 FROM pragma_table_info(m.name) WHERE name = 'updated_at') AS dated,
+      EXISTS(SELECT 1 FROM pragma_table_info(m.name) WHERE name = 'quantity') AS counted
+    FROM sqlite_master m WHERE m.type = 'table' AND m.name IN (SELECT value FROM json_each(@names)) ORDER BY m.name`).all<{ name: string; dated: number; counted: number }>({ names: JSON.stringify(kept) })
+  const one = (table: { name: string; dated: number; counted: number }) => `(SELECT COUNT(*) || '/' || COALESCE(MAX(rowid), 0)${
+    table.dated ? " || '/' || COALESCE(SUM(unixepoch(updated_at)), 0)" : ''}${table.counted ? " || '/' || COALESCE(SUM(quantity), 0)" : ''} FROM "${table.name}")`
+  const groups: string[] = []
+  for (let at = 0; at < found.length; at += 25) groups.push(`json_array(${found.slice(at, at + 25).map(one).join(',')})`) // D1 allows a function 32 arguments
+  const shifts: ResetStatement[] = !tables.includes('sales') || tables.includes('shift_sessions') ? [] : [{
+    sql: `SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM shift_sessions WHERE closed_at IS NULL AND cancelled_at IS NULL) THEN 1 ELSE json_extract('[1]','$[reset_shift_open]') END`,
+  }]
+  let answers: Array<{ results?: Array<{ seen: string }> }>
+  try {
+    answers = await db.batch([...groups.map((group) => ({ sql: `SELECT ${group} AS seen` })), ...shifts]) as typeof answers
+  } catch (error) {
+    return resetFailed(c, error, 'Reset failed')
+  }
+  const texts = groups.map((_, nth) => String(answers[nth]?.results?.[0]?.seen ?? '[]'))
+  const facts = texts.flatMap((text) => JSON.parse(text) as string[])
+  return {
+    still: [...shifts, ...groups.map((group, nth) => ({
+      sql: `SELECT CASE WHEN ${group} = @seen THEN 1 ELSE json_extract('[1]','$[reset_shop_changed]') END`,
+      params: { seen: texts[nth] },
+    }))],
+    counted: new Map(found.map(({ name }, nth) => [name, Number(facts[nth]?.split('/')[0])])),
+  }
+}
+
+const RESET_DONE_KEY = 'reset_done'
+
+/** Deletes in one transaction, or nothing at all. */
+async function runReset(db: ReturnType<typeof getDb>, statements: ResetStatement[], actor: any, seen: ResetStatement[]): Promise<void> {
+  const token = crypto.randomUUID()
+  const mark = {
+    sql: 'INSERT INTO system_flags(key,value,updated_at) VALUES(@key,@token,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP',
+    params: { key: RESET_DONE_KEY, token },
+  }
+  try {
+    await executeStockTransaction(db, guardSaleRecordReset([...statements, mark], actor, seen, token), 'retry')
+  } catch (error) {
+    // The answer can be lost after everything is deleted; sent again, the batch finds an empty shop and stops. Its mark says that it is done.
+    let done: { value: string } | undefined
+    for (let left = 3; ; left -= 1) {
+      try {
+        done = await db.prepare('SELECT value FROM system_flags WHERE key = @key').get<{ value: string }>({ key: RESET_DONE_KEY })
+        break
+      } catch {
+        if (left <= 1) throw new Error('reset_outcome_unknown')
+        await new Promise((resolve) => setTimeout(resolve, 1000))
+      }
+    }
+    if (done?.value !== token) throw error
+  }
+  await db.prepare('DELETE FROM system_flags WHERE key = @key').run({ key: RESET_DONE_KEY }).catch(() => undefined)
+}
+
 // This one-time identity repair is driven only from the signed-in Admin UI.
 // The session cookie is SameSite=Lax, but an explicit exact-origin check keeps
 // the unsafe request boundary self-contained if cookie or browser behaviour
@@ -261,6 +337,7 @@ async function rateLimited(c: any, name: string, max: number, windowSeconds: num
   const count = raw ? Number(raw) || 0 : 0
   if (count >= max) return true
   await c.env.CACHE.put(key, String(count + 1), { expirationTtl: windowSeconds })
+  c.set('countedAttempt', { key, windowSeconds })
   return false
 }
 
@@ -268,23 +345,24 @@ async function rateLimited(c: any, name: string, max: number, windowSeconds: num
  * Refuses a reset whose full backup is not complete yet. Such a refusal asks the person to try again, so it gives back
  * the attempt it counted.
  */
-async function denyUnlessBackupReady(c: any, action: string, limit: { name: string; windowSeconds: number }) {
+async function denyUnlessBackupReady(c: any, action: string, seen: SeenShop) {
   let backup
   try {
     backup = await createBackupForReset(c.env)
   } catch (error) {
     return c.json({ success: false, error: `${action} aborted: could not create a backup first (${(error as Error).message || 'unknown error'}). No data was changed.` }, 500)
   }
-  if (backup.ready) return null
-  const key = `ratelimit:${limit.name}:${c.get('user')?.id ?? 'anon'}`
-  await c.env.CACHE.put(key, String(Math.max(0, Number(await c.env.CACHE.get(key)) - 1)), { expirationTtl: limit.windowSeconds })
-  return c.json({
-    success: false,
-    code: 'reset_backup_not_ready',
-    error: `The backup is not finished: ${backup.copied} of ${backup.total} pictures are copied. Nothing was changed. Try again in a few minutes.`,
-    copied: backup.copied,
-    total: backup.total,
-  }, 409)
+  if (backup.ready) return denyUnlessRestorable(c, String(backup.key || ''), seen)
+  return refuseReset(c, 'reset_backup_not_ready', `The backup is not finished: ${backup.copied} of ${backup.total} pictures are copied. Nothing was changed. Try again in a few minutes.`, { copied: backup.copied, total: backup.total })
+}
+
+/** A backup that cannot be brought back is none: the reset deletes nothing. */
+async function denyUnlessRestorable(c: any, key: string, { counted }: SeenShop) {
+  const refusal = await readBackBackup(c.env, key, counted).catch((error: Error) => error)
+  if (!refusal) return null
+  if (refusal instanceof RestoreRefusedError && refusal.code === RESTORE_DATA_CHANGED_CODE) return resetFailed(c, new Error('reset_shop_changed'), '')
+  console.error('[reset] the backup could not be restored', refusal.message)
+  return refuseReset(c, 'reset_backup_not_restorable', 'This backup could not be restored. Nothing was deleted.', { reason: refusal.message })
 }
 
 // ---------------------------------------------------------------------------
@@ -443,8 +521,12 @@ app.post('/reset-data', async (c) => {
     // and restore already handles a partial table set (see
     // createSectionBackup's own comment). What it does NOT cover is the
     // rest of the database -- which this reset does not touch either.
+    const seen = await seenBeforeBackup(c, db, tablesToClear)
+    if (seen instanceof Response) return seen
     try {
-      await createSectionBackup(c.env, tablesToClear, 'manual')
+      const backup = await createSectionBackup(c.env, tablesToClear, 'manual')
+      const refused = await denyUnlessRestorable(c, backup.key, seen)
+      if (refused) return refused
     } catch (error) {
       return c.json({
         success: false,
@@ -474,7 +556,7 @@ app.post('/reset-data', async (c) => {
       }
 
       const deletes = resetDeleteStatements(await presentResetTables(db, tablesToClear))
-      await executeStockTransaction(db, guardSaleRecordReset(deletes, user), 'retry')
+      await runReset(db, deletes, user, seen.still)
       // Deliberately NOT touched by either toggle: customers, suppliers,
       // delivery_contacts, custom_fields, import job history, and every
       // settings/user/branch/category/unit table.
@@ -588,7 +670,11 @@ app.post('/reset-data', async (c) => {
   // 'sales' and 'all' proceed with no safety net at all. Same pattern --
   // unless the backup is complete, nothing below has touched the database
   // yet.
-  const backupDenied = await denyUnlessBackupReady(c, 'Reset', { name: 'reset_data', windowSeconds: 600 })
+  // The last three lose rows too, by statements of their own (below).
+  const toClear = [...SALES_RESET_TABLES, 'action_history', ...(mode === 'all' ? [...FULL_RESET_EXTRA_TABLES, 'delivery_contacts', 'file_assets', 'pending_actions'] : [])]
+  const seen = await seenBeforeBackup(c, db, toClear)
+  if (seen instanceof Response) return seen
+  const backupDenied = await denyUnlessBackupReady(c, 'Reset', seen)
   if (backupDenied) return backupDenied
 
   try {
@@ -615,7 +701,7 @@ app.post('/reset-data', async (c) => {
       { sql: 'DELETE FROM action_history' },
     ]
 
-    await executeStockTransaction(db, guardSaleRecordReset(statements, user), 'retry')
+    await runReset(db, statements, user, seen.still)
 
     // mode 'all' wipes the import tables in `statements` above; the two BULK
     // members (import_job_rows, import_job_source_rows) live on the separate
@@ -808,8 +894,12 @@ app.post('/reset-section', async (c) => {
   // in backup.ts. The full backup's whole-database dump + R2 asset listing
   // was measured to exceed the Worker's CPU limit on a store with real
   // sales history, for a reset that only ever deletes 1-2 small tables.
+  const seen = await seenBeforeBackup(c, db, config.tables)
+  if (seen instanceof Response) return seen
   try {
-    await createSectionBackup(c.env, config.tables, 'manual')
+    const backup = await createSectionBackup(c.env, config.tables, 'manual')
+    const refused = await denyUnlessRestorable(c, backup.key, seen)
+    if (refused) return refused
   } catch (error) {
     return c.json({
       success: false,
@@ -818,11 +908,9 @@ app.post('/reset-section', async (c) => {
   }
 
   try {
-    await db.batch([
-      ...config.tables.map((table) => (section === 'delivery_contacts'
-        ? { sql: RESET_UNUSED_DELIVERY_CONTACTS_SQL }
-        : { sql: `DELETE FROM "${table}"` })),
-    ])
+    await runReset(db, config.tables.map((table) => (section === 'delivery_contacts'
+      ? { sql: RESET_UNUSED_DELIVERY_CONTACTS_SQL }
+      : { sql: `DELETE FROM "${table}"` })), user, seen.still)
     // Whatever remains of the table is exactly the drivers a sale or fee still names.
     const keptCount = section === 'delivery_contacts'
       ? Number((await db.prepare('SELECT COUNT(*) AS n FROM delivery_contacts').get<{ n: number }>())?.n || 0)
@@ -849,7 +937,7 @@ app.post('/reset-section', async (c) => {
       keptCount,
     })
   } catch (error) {
-    return c.json({ success: false, error: (error as Error).message || 'Reset failed' }, 500)
+    return resetFailed(c, error, 'Reset failed')
   }
 })
 
@@ -1385,11 +1473,13 @@ app.post('/factory-reset', async (c) => {
   const tooLarge = await denyUnlessResetFits(c)
   if (tooLarge) return tooLarge
 
-  const backupDenied = await denyUnlessBackupReady(c, 'Factory reset', { name: 'factory_reset', windowSeconds: 30 * 60 })
+  const seen = await seenBeforeBackup(c, db, FACTORY_RESET_TABLES)
+  if (seen instanceof Response) return seen
+  const backupDenied = await denyUnlessBackupReady(c, 'Factory reset', seen)
   if (backupDenied) return backupDenied
 
   try {
-    await executeStockTransaction(db, guardSaleRecordReset(resetDeleteStatements(await presentResetTables(db, FACTORY_RESET_TABLES)), user), 'retry')
+    await runReset(db, resetDeleteStatements(await presentResetTables(db, FACTORY_RESET_TABLES)), user, seen.still)
     // From here on everything is gone: what still fails is reported, and never keeps the first account from being made anew.
     const r2Errors: string[] = []
     const stillToClear = async (what: string, clear: () => Promise<unknown>) => {

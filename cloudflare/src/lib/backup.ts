@@ -961,14 +961,14 @@ const BACKUP_COPY_QUIET_MS = 15 * 60 * 1000
  * The full backup a reset must have before it deletes anything, pictures included. `ready` false: change nothing and ask
  * again. A set still copying is waited for; a new one then finds its pictures already copied, and holds today's rows.
  */
-export async function createBackupForReset(env: Env): Promise<{ ready: boolean; copied: number; total: number }> {
+export async function createBackupForReset(env: Env): Promise<{ ready: boolean; copied: number; total: number; key?: string }> {
   const copying = (await listCloudflareBackups(env)).find((item) => item.status === 'copying' && item.scope !== 'section')
   const state = copying ? await getCloudflareBackupState(env, copying.name.replace(/\.json$/, '')) : null
   if (state && Date.now() - Date.parse(state.updatedAt) < BACKUP_COPY_QUIET_MS) {
     return { ready: false, copied: state.copiedKeys.length, total: state.assets.length }
   }
   const backup = await createCloudflareBackup(env, 'manual')
-  return { ready: backup.status === 'finalized', copied: backup.summary.assetsBackedUp, total: backup.summary.assetCount }
+  return { ready: backup.status === 'finalized', copied: backup.summary.assetsBackedUp, total: backup.summary.assetCount, key: backup.key }
 }
 
 /**
@@ -1929,17 +1929,22 @@ export async function countTableRows(env: Env, tables: readonly string[]): Promi
   return new Map([...await captureRowidUpperBounds(env, tables, 'COUNT(*)')].map(([table, count]) => [table, count ?? 0]))
 }
 
+/** The app adds rows to these by itself, also while nobody works: more of them than counted says nothing about the shop. */
+export const WRITTEN_BY_THE_APP: readonly string[] = ['settings', 'audit_logs', 'google_drive_sync_entries']
+
 /**
- * Reads a backup that was just written back from the store, to its end. Throws when it is not whole, or when a table has other than the rows counted
- * just before (the history may have more: a refused request writes a line at any time). Otherwise it answers what a restore of it would answer: null, or
- * the reason for which it would be refused.
+ * Reads a backup that was just written back from the store, to its end, before what it holds is deleted. Throws when it is not whole, or when a table
+ * has other than the rows counted just before: RESTORE_DATA_CHANGED_CODE when somebody saved in between. Otherwise it answers what a restore of it
+ * would answer: null, or the reason for which it would be refused.
  */
 export async function readBackBackup(env: Env, key: string, counted: TableRows): Promise<RestoreRefusedError | null> {
   const { reader, refusal } = await examineSet(env, key, await openBackupStream(env, key), { toTheEnd: true })
   if (refusal?.code === RESTORE_UNREADABLE_CODE) throw refusal
   for (const [table, rows] of counted) {
     const held = reader.tableRows.get(table)
-    if (held === undefined || (table === 'audit_logs' ? held < rows : held !== rows)) throw new Error(`${table}: ${rows} rows counted, ${held ?? 'none'} in the backup`)
+    if (held === rows || (held !== undefined && held > rows && WRITTEN_BY_THE_APP.includes(table))) continue
+    if ((await countTableRows(env, [table])).get(table) !== rows) throw new RestoreRefusedError(RESTORE_DATA_CHANGED_CODE, RESTORE_DATA_CHANGED_TEXT, { detail: table })
+    throw new Error(`${table}: ${rows} rows counted, ${held ?? 'none'} in the backup`)
   }
   return refusal
 }
@@ -1949,7 +1954,7 @@ const ROW_GUARD_TABLES = 20
 
 /** For the transaction that deletes: it fails, and so deletes nothing, when a table no longer has the rows counted before its backup. */
 export function sameRowsGuard(env: Env, counted: TableRows): D1PreparedStatement[] {
-  const tables = [...counted].filter(([table]) => table !== 'audit_logs'), guards: D1PreparedStatement[] = []
+  const tables = [...counted].filter(([table]) => !WRITTEN_BY_THE_APP.includes(table)), guards: D1PreparedStatement[] = []
   for (let at = 0; at < tables.length; at += ROW_GUARD_TABLES) {
     const same = tables.slice(at, at + ROW_GUARD_TABLES).map(([table, rows]) => `(SELECT COUNT(*) FROM ${qid(table)}) = ${Math.trunc(rows)}`).join(' AND ')
     guards.push(env.DB.prepare(`SELECT CASE WHEN ${same} THEN 1 ELSE json('rows changed since the backup') END`))
@@ -1959,7 +1964,7 @@ export function sameRowsGuard(env: Env, counted: TableRows): D1PreparedStatement
 
 /** After a delete that failed: whether a table has MORE rows than its backup holds, or fewer but not none. (None: an earlier part of the delete went through.) */
 async function rowsChangedSince(env: Env, counted: TableRows): Promise<boolean> {
-  const now = [...await countTableRows(env, [...counted.keys()])].filter(([table]) => table !== 'audit_logs')
+  const now = [...await countTableRows(env, [...counted.keys()].filter((table) => !WRITTEN_BY_THE_APP.includes(table)))]
   return now.some(([table, rows]) => rows !== counted.get(table)) && !now.some(([table, rows]) => rows === 0 && counted.get(table)! > 0)
 }
 
@@ -1981,6 +1986,7 @@ async function savePresentData(env: Env, tables: readonly string[], need: Restor
     if (refusal) console.warn(`[backup] ${key} is whole, but a restore of it would be refused: ${refusal.message}`)
     return { key, counted }
   } catch (error) {
+    if (error instanceof RestoreRefusedError && error.code === RESTORE_DATA_CHANGED_CODE) throw error
     throw new RestoreRefusedError(RESTORE_BACKUP_FAILED_CODE, RESTORE_BACKUP_FAILED_TEXT, { cause: error })
   }
 }
