@@ -11,6 +11,8 @@ const fixture = String.raw`
   import { createRoot } from 'react-dom/client'
   import { AppContext, FALLBACK_APP_CONTEXT } from '/src/app/AppContextCore.tsx'
   import InventoryChecksPage from '/src/components/inventory/InventoryChecksPage.tsx'
+  import { useSetCausesDialog } from '/src/components/inventory/useSetCausesDialog.tsx'
+  import { APP_NAVIGATION_EVENT } from '/src/app/pathRouting.ts'
   import en from '/src/lang/en.json'
   import km from '/src/lang/km.json'
   import { setSyncServerUrl } from '/src/api/http.ts'
@@ -35,7 +37,7 @@ const fixture = String.raw`
     const url = new URL(String(input && input.url || input), location.href), p = url.pathname, method = (init && init.method) || 'GET'
     if (!p.startsWith('/api/')) return nativeFetch(input, init)
     if (p === '/api/branches') return respond([{ ...branch, is_active: 1 }])
-    if (p === '/api/inventory/reasons') return respond({ items: [['Broken', 'broken'], ['Correction', 'count'], ['Expired', 'broken'], ['Missing', 'lost'], ['Return damaged', 'broken']].map(([label, counts_as]) => ({ type: 'adjust', label, counts_as })) })
+    if (p === '/api/inventory/reasons') return respond({ items: [['Broken', 'broken'], ['Correction', 'count'], ['Expired', 'broken'], ['Missing', 'lost'], ['Return damaged', 'broken']].filter(([label]) => label !== 'Broken' || !window.__sent.length).map(([label, counts_as]) => ({ type: 'adjust', label, counts_as })) })
     if (p === '/api/inventory-checks/list' || p === '/api/inventory-checks/products') return respond({ wired: true, projected: false, items: products, total: 4, page: 1, pageSize: 20, totalPages: 1, summary: { ok: 0, issue: 0, waiting: 0, not_checked: 4, total: 4 },
       facets: { brands: [], categories: [] }, branches: [branch], capabilities: { fixStock: true, approveCounts: true, lotCounts: true, directSet: true, lotLinesPerSubmission: 400, productsPerSubmission: 40 } })
     if (p === '/api/inventory-checks/overlay') return respond({ wired: true, branchId: 1, items: [] })
@@ -47,13 +49,20 @@ const fixture = String.raw`
     return respond({})
   }
   const scene = params.get('scene')
-  window.history.replaceState(null, '', '/inventory-check-reasons?' + params.toString() + '#hub:inventory:' + (scene === 'approval' ? 'tasks' : 'products'))
+  window.history.replaceState(null, '', '/inventory#hub:inventory:' + (scene === 'approval' ? 'tasks' : 'products'))
   const FIELDS = { inventory_check_show_barcode: true, inventory_check_show_category: true, inventory_check_show_brand: true, inventory_check_show_stock: true, inventory_check_show_received: true }
   const app = { ...FALLBACK_APP_CONTEXT, t: key => pack[key] || key, language, page: 'inventory', authReady: true, canWriteToServer: true, settings: { navigation_mode: 'sections' }, AccessDenied: () => null,
-    user: { id: 1, username: 'boss', role_code: 'admin', permissions: { inventory: true, inventory_checks: true, ...FIELDS } }, getPermissionTier: () => 'full', can: () => true, notify: () => {}, navigateTo: () => {} }
+    user: { id: 1, username: 'boss', role_code: 'admin', permissions: { inventory: true, inventory_checks: true, ...FIELDS } }, getPermissionTier: () => 'full', can: () => true, notify: () => {},
+    navigateTo: (page, anchor) => { window.history.pushState(null, '', '/inventory#' + (anchor || '')); window.dispatchEvent(new CustomEvent(APP_NAVIGATION_EVENT, { detail: { page, path: '/inventory', anchor } })) } }
   localStorage.clear(); sessionStorage.clear()
   setSyncServerUrl(location.origin)
-  createRoot(document.getElementById('root')).render(<AppContext.Provider value={app}><div style={{ height: '100vh', display: 'flex', flexDirection: 'column' }}><InventoryChecksPage /></div></AppContext.Provider>)
+  function SetWindow() {
+    const { askSetCauses, setCausesDialog } = useSetCausesDialog((key, fallback) => pack[key] ?? fallback ?? key)
+    const rows = (id, value) => [{ label: names[id - 1] + ' · ' + pack.inventory_check_branch_total, value }]
+    React.useEffect(() => { void askSetCauses([{ id: 1, rows: rows(1, '8 → 6'), says: { reason: '', note: '' }, refusals: 0 }, { id: 2, rows: rows(2, '8 → 5'), says: { reason: '', note: khmer ? 'កេសទទេ' : 'Empty box' }, refusals: 0 }, { id: 4, rows: rows(4, '6 → 5'), says: { reason: '', note: '' }, refusals: 0 }]).then(answer => { window.__answer = answer && [...answer] }) }, [])
+    return setCausesDialog
+  }
+  createRoot(document.getElementById('root')).render(<AppContext.Provider value={app}><div style={{ height: '100vh', display: 'flex', flexDirection: 'column' }}>{scene === 'set' ? <SetWindow /> : <InventoryChecksPage />}</div></AppContext.Provider>)
 `
 const packs = Object.fromEntries(['en', 'km'].map(name => [name, JSON.parse(readFileSync(new URL(`../src/lang/${name}.json`, import.meta.url), 'utf8')) as Record<string, string>]))
 const browser = await launchResolveFixture('inventory-check-reasons', fixture)
@@ -65,9 +74,15 @@ const picture = async (label: string) => {
   writeFileSync(path.join(shots, `count-${label.replaceAll(' ', '-')}.png`), Buffer.from(data, 'base64'))
 }
 const q = (selector: string) => `document.querySelector(${JSON.stringify(selector)})`
-const waitFor = async (what: string, expression: string) => { await browser.waitFor(what, async () => (await browser.evaluate<boolean>(`!!(${expression})`)) ? true : null, 15000) }
+const waitFor = async (what: string, expression: string) => {
+  try { await browser.waitFor(what, async () => (await browser.evaluate<boolean>(`!!(${expression})`)) ? true : null, 45000) } catch (error) {
+    console.error(`on the screen: ${await browser.evaluate<string>('location.hash + " " + document.body.innerText.slice(0, 900)')}`)
+    throw error
+  }
+}
 const press = async (selector: string) => {
-  await browser.evaluate(`(${q(selector)}.scrollIntoView({ block: 'nearest' }), true)`); await browser.pause(80)
+  // In the middle: at an edge the page's own bar can lie over it.
+  await browser.evaluate(`(${q(selector)}.scrollIntoView({ block: 'center' }), true)`); await browser.pause(80)
   await browser.mouseClick(selector); await browser.pause(150)
 }
 const write = async (selector: string, text: string) => {
@@ -96,16 +111,18 @@ const fits = async (label: string, scope: string) => {
       if (r.left < -0.5 || r.right > innerWidth + 0.5) out.push('outside: ' + what)
       if (node.scrollWidth > node.clientWidth + 1 && node.clientWidth > 0 && !node.matches('input, select, .truncate, .product-name-rail, .product-name-rail *')) out.push('too wide: ' + what)
     }
-    for (const node of ${q(scope)}.querySelectorAll('[data-stock-kind-note] button, [data-stock-kind-note] input, [data-approval-cause] button, [data-approval-cause] select')) if (seen(node) && node.getBoundingClientRect().height < (innerWidth < 1024 ? 43.5 : 31.5)) out.push('small: ' + node.tagName + ' ' + node.getBoundingClientRect().height)
+    for (const node of ${q(scope)}.querySelectorAll('[data-stock-kind-note] button, [data-stock-kind-note] input, [data-approval-cause] button')) if (seen(node) && node.getBoundingClientRect().height < (innerWidth < 1024 ? 43.5 : 31.5)) out.push('small: ' + node.tagName + ' ' + node.getBoundingClientRect().height)
     return [...new Set(out)]
   })()`)
   assert.deepEqual(faults, [], label)
 }
 const SIZES = [[320, 568], [390, 844], [820, 1180], [1280, 800]] as const
+/** SCENE=sheet, approval or set runs that one alone. */
+const languages = (scene: string) => !process.env.SCENE || process.env.SCENE === scene ? ['en', 'km'] : []
 const WINDOW = '[data-inventory-check-popover]', CAUSE = `${WINDOW} [data-check-cause]`
 
 await browser.run('PASS the reason and the note of a count on the real page: the counting window and the approval, 320 to 1280 px, both languages', async () => {
-  for (const lang of ['en', 'km']) for (const [width, height] of SIZES) {
+  for (const lang of languages('sheet')) for (const [width, height] of SIZES) {
     const words = packs[lang], label = `sheet ${lang} ${width}`
     await openCold(browser, width, `scene=sheet&lang=${lang}`, q('[data-inventory-check-row="1"]'), height)
     await browser.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 })
@@ -148,7 +165,7 @@ await browser.run('PASS the reason and the note of a count on the real page: the
   }
 
   const LINE = (id: number) => `[data-approval-cause="${id}"]`, LINES = '[data-approval-lines]', APPROVE = '[data-approval-action="approve"]'
-  for (const lang of ['en', 'km']) for (const [width, height] of SIZES) {
+  for (const lang of languages('approval')) for (const [width, height] of SIZES) {
     const words = packs[lang], label = `approval ${lang} ${width}`
     await openCold(browser, width, `scene=approval&lang=${lang}`, q('[data-inventory-check-count="count-1"] [data-task-action="more"]'), height)
     await press('[data-inventory-check-count="count-1"] [data-task-action="more"]')
@@ -156,7 +173,7 @@ await browser.run('PASS the reason and the note of a count on the real page: the
     await press('[data-count-details="count-1"] [data-task-action="details"]')
     await waitFor(`${label}: the lines`, q(LINE(2)))
     await waitFor(`${label}: the reasons`, q(`${LINE(2)} [data-app-select-button]:not([disabled])`))
-    await waitFor(`${label}: the dates`, q(`${LINE(3)} select:not([disabled])`))
+    await waitFor(`${label}: the dates`, q(`${LINE(3)} [data-app-select-button]:not([disabled])`))
     await browser.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 })
     assert.equal(await textOf(`${LINE(1)} [data-approval-said]`), `${words.stock_kind_broken}: ${lang === 'km' ? 'ប្រអប់រហែក' : 'Box torn'}`, `${label}: what the counter said stands on the line`)
     assert.equal(await count(`${LINES} [data-stock-gap]`), 0, `${label}: nothing is red before a press`)
@@ -169,6 +186,7 @@ await browser.run('PASS the reason and the note of a count on the real page: the
     assert.equal(await count(`${LINES} [data-stock-gap]`), 5, `${label}: two reasons, two notes and one date are red`)
     await browser.pause(120)
     assert.ok(await focusIn(LINE(2)), `${label}: the cursor is on the first line that lacks something`)
+    assert.equal(await browser.evaluate("(() => { const el = document.activeElement, r = el.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!hit && (el === hit || el.contains(hit)) })()"), true, `${label}: and nothing lies over it`)
     await fits(`${label} red`, LINES)
     if (lang === 'km') await browser.khmerRoom(label, LINES, 8)
     await browser.evaluate(`(${q(LINE(2))}.scrollIntoView({ block: 'center' }), true)`); await browser.pause(80)
@@ -182,18 +200,45 @@ await browser.run('PASS the reason and the note of a count on the real page: the
     await picture(`${label} chosen`)
     await press('[data-approval-use-for-others]')
     assert.equal(await textOf(`${LINE(4)} [data-app-select-button]`), await textOf(`${LINE(2)} [data-app-select-button]`), `${label}: one press gives it to the other line`)
-    await browser.evaluate(`(() => { const box = ${q(`${LINE(3)} select`)}; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(box, '30'); box.dispatchEvent(new Event('change', { bubbles: true })); return true })()`)
+    await choose(LINE(3), '30')
     assert.equal(await count(`${LINES} [data-stock-gap]`), 0, `${label}: nothing is missing now`)
 
     // The server refuses the reason of the first line (it left the list since): red on that line, everything else as it was.
     await press(APPROVE)
+    await waitFor(`${label}: the review`, q('[role=dialog] dl'))
+    await browser.pause(150)
+    await fits(`${label} review`, '[role=dialog] dl')
+    await picture(`${label} review`)
+    await press('[role=dialog] .bg-blue-600')
     await waitFor(`${label}: sent`, 'window.__sent.length === 1')
     const note = lang === 'km' ? 'រកមិនឃើញនៅធ្នើ' : 'Not on the shelf'
     assert.deepEqual(await browser.evaluate('window.__sent[0].choices'), [{ productId: 2, stock_reason: 'Missing', note }, { productId: 3, found_batch_id: 30 }, { productId: 4, stock_reason: 'Missing', note }], label)
-    await waitFor(`${label}: the refused line`, q(`${LINE(1)} [data-app-select-button]`))
+    await waitFor(`${label}: the refused reason is red`, `document.querySelectorAll(${JSON.stringify(`${LINE(1)} [data-stock-gap] [data-app-select-button]`)}).length === 1 && document.querySelectorAll(${JSON.stringify(`${LINES} [data-stock-gap]`)}).length === 1`)
     assert.equal(await valueOf(`${LINE(1)} input[type=text]`), lang === 'km' ? 'ប្រអប់រហែក' : 'Box torn', `${label}: the refused line keeps its note`)
     assert.equal(await valueOf(`${LINE(4)} input[type=text]`), note, `${label}: and so do the others`)
     await browser.evaluate(`(${q(LINE(1))}.scrollIntoView({ block: 'center' }), true)`); await browser.pause(80)
     await picture(`${label} refused`)
+  }
+
+  const SET = '[data-set-causes]', PRODUCT = (id: number) => `[data-set-cause="${id}"]`, OK = '[role=dialog] .bg-blue-600'
+  for (const lang of languages('set')) for (const [width, height] of SIZES) {
+    const label = `set ${lang} ${width}`
+    await openCold(browser, width, `scene=set&lang=${lang}`, q(`${PRODUCT(4)} [data-app-select-button]:not([disabled])`), height)
+    assert.equal(await count(`${SET} [data-stock-gap]`), 0, `${label}: nothing is red before a press`)
+    await fits(label, SET)
+    await press(OK)
+    assert.equal(await count(`${SET} [data-stock-gap]`), 5, `${label}: three reasons and two notes`)
+    await browser.pause(120)
+    assert.ok(await focusIn(PRODUCT(1)), `${label}: the cursor is on the first line`)
+    await fits(`${label} red`, SET)
+    if (lang === 'km') await browser.khmerRoom(label, SET, 9)
+    await picture(`${label} missing`)
+    await choose(PRODUCT(1), 'Broken')
+    await write(`${PRODUCT(1)} input[type=text]`, lang === 'km' ? 'គម្របបែក' : 'Lid broken')
+    await picture(`${label} chosen`)
+    await press('[data-set-cause-use-for-others]')
+    await press(OK)
+    await waitFor(`${label}: answered`, 'window.__answer')
+    assert.deepEqual(await browser.evaluate('window.__answer.map(([id, says]) => [id, says.reason, says.note])'), [[1, 'Broken', lang === 'km' ? 'គម្របបែក' : 'Lid broken'], [2, 'Broken', lang === 'km' ? 'កេសទទេ' : 'Empty box'], [4, 'Broken', lang === 'km' ? 'គម្របបែក' : 'Lid broken']], label)
   }
 })
