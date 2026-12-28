@@ -298,7 +298,7 @@ async function runReset(db: ReturnType<typeof getDb>, statements: ResetStatement
     }
     if (done?.value !== token) throw error
   }
-  await db.prepare('DELETE FROM system_flags WHERE key = @key').run({ key: RESET_DONE_KEY }).catch(() => undefined)
+  try { await db.prepare('DELETE FROM system_flags WHERE key = @key').run({ key: RESET_DONE_KEY }) } catch { /* the next reset writes over it */ }
 }
 
 // This one-time identity repair is driven only from the signed-in Admin UI.
@@ -344,7 +344,7 @@ async function denyUnlessBackupReady(c: any, action: string) {
     return c.json({ success: false, error: `${action} aborted: could not create a backup first (${(error as Error).message || 'unknown error'}). No data was changed.` }, 500)
   }
   if (backup.ready) return denyUnlessRestorable(c, String(backup.key || ''))
-  return refuseReset(c, 'reset_backup_not_ready', `The backup is not finished: ${backup.copied} of ${backup.total} pictures are copied. Nothing was changed. Try again in a few minutes.`, { copied: backup.copied, total: backup.total })
+  return refuseReset(c, 'reset_backup_not_ready', 'The pictures of the backup are still being copied. Nothing was deleted. Try again in a few minutes.', { copied: backup.copied, total: backup.total })
 }
 
 /** A backup that cannot be brought back is none: the reset deletes nothing. */

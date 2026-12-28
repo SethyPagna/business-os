@@ -2414,6 +2414,7 @@
   "reset_shift_open": "A shift is still open. Close it first. Nothing was deleted.",
   "reset_blocked_by_merge": "Products were merged in this shop, and such a backup cannot be restored yet. Nothing was deleted. Trying again does not help.",
   "reset_outcome_unknown": "The database did not answer. Check whether the data is still there before trying again.",
+  "reset_backup_not_ready": "The pictures of the backup are still being copied. Nothing was deleted. Try again in a few minutes.",
   "reset_actor_changed": "Your account or its rights changed, so the reset stopped.",
   "factory_reset_complete": "Factory reset complete. Please set up the app from scratch.",
   "factory_reset_confirm_word": "FACTORY RESET",
