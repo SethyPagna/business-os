@@ -1788,14 +1788,14 @@ export const RESTORE_BACKUP_FAILED_TEXT = 'A backup of the present data could no
 
 // The backup a restore makes of what it is about to replace: the rows of the same tables, by the same function the resets use, and like theirs
 // without pictures (a restore deletes none). It is whole when this returns.
-async function savePresentData(env: Env, tables: readonly string[], restoredKey: string, need: RestoreRunNeed): Promise<string> {
+async function savePresentData(env: Env, tables: readonly string[], need: RestoreRunNeed): Promise<string> {
   try {
     // The rows that are really here, before any is read: a run that ends halfway through its own backup would only leave the shop locked.
     const rows = [...(await captureRowidUpperBounds(env, tables, 'COUNT(*)')).values()].reduce<number>((sum, count) => sum + (count ?? 0), 0)
     const calls = need.serviceCalls - presentBackupCalls(need.tables, need.rows) + presentBackupCalls(tables.length, rows)
     if (calls > need.allowedServiceCalls) throw new Error(`Saving ${rows} rows and restoring needs ${calls} calls; one run may make ${need.allowedServiceCalls}`)
-    // Two sets made in one second share a name: never write over the one that is about to be restored.
-    while (restoredKey === `${CLOUDFLARE_BACKUP_PREFIX}business-os-cloudflare-${stamp()}.json`) await new Promise((resolve) => setTimeout(resolve, 200))
+    // Two sets made in one second share a name: never write over another one, least of all the one that is about to be restored.
+    while (await env.ASSETS.head(`${CLOUDFLARE_BACKUP_PREFIX}business-os-cloudflare-${stamp()}.json`)) await new Promise((resolve) => setTimeout(resolve, 200))
     return (await createSectionBackup(env, tables, 'manual')).key
   } catch (error) {
     throw new RestoreRefusedError(RESTORE_BACKUP_FAILED_CODE, RESTORE_BACKUP_FAILED_TEXT, { cause: error })
@@ -2275,7 +2275,7 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
   let presentBackup: string | null = null
   if (presentData !== 'leave') {
     await onProgress?.({ phase: 'saving' })
-    try { presentBackup = await savePresentData(env, [...orderedTables, ...clearedOptionalTables], key, need) } catch (error) {
+    try { presentBackup = await savePresentData(env, [...orderedTables, ...clearedOptionalTables], need) } catch (error) {
       const goOn = presentData === 'save-if-possible' && error instanceof RestoreRefusedError && error.code === RESTORE_BACKUP_FAILED_CODE
       if (!goOn) throw error
       console.error('[backup] the present data could not be backed up; restoring without it, as confirmed', (error.cause as Error)?.message || error)
@@ -2518,15 +2518,25 @@ export async function planCloudflareRestore(env: Env, source: string): Promise<R
   return restoreRunNeed(env, tableRows, pictures)
 }
 
-// Whether this set may finish a restore that stopped: the same set again, or a complete one (every table of the live database, and its own counts
-// add up). A smaller one would release the hold while the other tables are still empty.
+/** The tables of a set that can be read to its end and whose own counts add up; otherwise null. */
+async function tablesOfWholeSet(env: Env, key: string): Promise<Set<string> | null> {
+  try {
+    const body = await openBackupStream(env, key)
+    try { return new Set((await inspectCloudflareBackupStream(body)).tableNames) } finally { await body.cancel().catch(() => {}) }
+  } catch { return null }
+}
+
+// Whether this set may finish a restore that stopped: the same set again, or one that holds every table the stopped one had begun to replace (the
+// set saved before it does). A smaller one would release the hold while the other tables are still empty. If the stopped set cannot be read any
+// more, every table of the live database is asked for.
 export async function finishesStoppedRestore(env: Env, source: string, stoppedSource: string): Promise<boolean> {
-  const key = resolveBackupKey(source)
-  if (key === resolveBackupKey(stoppedSource)) return true
-  const body = await openBackupStream(env, key)
-  let held: Set<string>
-  try { held = new Set((await inspectCloudflareBackupStream(body)).tableNames) } catch { return false } finally { await body.cancel().catch(() => {}) }
-  return [...await presentTableNames(env, BACKUP_TABLES)].every((table) => held.has(table))
+  const key = resolveBackupKey(source), stoppedKey = resolveBackupKey(stoppedSource)
+  if (key === stoppedKey) return true
+  const held = await tablesOfWholeSet(env, key)
+  if (!held) return false
+  const live = await presentTableNames(env, BACKUP_TABLES)
+  const replaced = await tablesOfWholeSet(env, stoppedKey)
+  return [...live].every((table) => held.has(table) || (replaced !== null && !replaced.has(table)))
 }
 
 export async function validateCloudflareBackup(env: Env, source: string) {

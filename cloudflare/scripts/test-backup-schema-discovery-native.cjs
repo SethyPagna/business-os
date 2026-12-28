@@ -30,7 +30,7 @@ async function main() {
       const key='backups/cloudflare/probe.json';
       let document=JSON.stringify({format:'business-os-cloudflare-backup',formatVersion:1,
         createdAt:'2026-09-20T00:00:00Z',source:'manual',runtime:'cloudflare-workers',tables:input.tables,
-        r2:{assets:[],copiedKeys:[]},summary:{schemaMigration:input.migration||null}});
+        r2:{assets:[],copiedKeys:[]},summary:{tableCount:Object.keys(input.tables).length,rowCount:Object.values(input.tables).reduce((n,t)=>n+t.rows.length,0),schemaMigration:input.migration||null}});
       if(input.mode==='duplicate')document=document.replace('"tables":{','"tables":{"settings":{"columns":["key","value"],"rows":[]},');
       await bindings.ASSETS.put(key,document);
       let reads=0;
@@ -139,21 +139,22 @@ async function main() {
       }
       const output = await request({ mode, tables, migration: mode === 'migration' ? '9999_newer.sql' : null })
       const discoveries = output.calls.filter(sql => sql.includes('pragma_foreign_key_list(m.name)'))
-      assert.equal(discoveries.length, mode === 'custom-invalid' ? 0 : 1, mode)
+      const refusedWhileReading = ['custom-invalid', 'duplicate'].includes(mode)
+      assert.equal(discoveries.length, refusedWhileReading ? 0 : 1, mode)
       assert(!output.calls.some(sql => sql === 'SELECT name FROM sqlite_master WHERE type = ? AND name = ?'), 'no per-table existence queries')
       assert.equal(output.calls.filter(sql => sql.includes('FROM d1_migrations')).length, mode === 'migration' ? 1 : 0)
-      if (mode !== 'custom-invalid') assert(output.events.indexOf('pass-one-end') < output.events.indexOf(discoveries[0]), 'discover only after full pass one')
-      if (['settings', 'duplicate', 'unknown'].includes(mode)) {
+      if (!refusedWhileReading) assert(output.events.indexOf('pass-one-end') < output.events.indexOf(discoveries[0]), 'discover only after full pass one')
+      if (['settings', 'unknown'].includes(mode)) {
         assert.equal(output.error, null)
         assert.equal((await small.prepare("SELECT value FROM settings WHERE key='proof'").first()).value, 'RESTORED')
         assert(output.events.indexOf(discoveries[0]) < output.events.indexOf('progress-deleting'))
         assert(output.events.indexOf('source-read-2') < output.events.indexOf('progress-deleting'), 'source pin preserved')
-        assert.equal(output.result.tables, 1, 'unknown and duplicate headers must not expand restore targets')
+        assert.equal(output.result.tables, 1, 'unknown headers must not expand restore targets')
         assert.equal(output.calls.filter(sql => sql.startsWith('DELETE') && !sql.includes('system_flags')).length, 1)
         assert.equal((await small.prepare("SELECT COUNT(*) n FROM system_flags WHERE key='stock_transaction_permit'").first()).n, 0)
         if (mode === 'unknown') assert.equal((await small.prepare('SELECT id FROM ct_ignore').first()).id, 7)
       } else {
-        assert.match(output.error, mode === 'migration' ? /newer version of the system/ : mode === 'custom-invalid' ? /Invalid custom table metadata/ : /missing dependency/)
+        assert.match(output.error, mode === 'migration' ? /newer version of the system/ : mode === 'custom-invalid' ? /Invalid custom table metadata/ : mode === 'duplicate' ? /a table appears twice/ : /missing dependency/)
         assert(!output.calls.some(sql => /^(DELETE|INSERT)/.test(sql)), 'refusal before destructive writes')
         assert.equal((await small.prepare("SELECT value FROM settings WHERE key='proof'").first()).value, 'LIVE')
       }

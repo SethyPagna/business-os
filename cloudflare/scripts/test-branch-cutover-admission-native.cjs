@@ -168,7 +168,7 @@ async function main() {
     const w = world()
     try {
       const state = await maintenance.beginMaintenance(w.env, { backupKey: 'backup', startedBy: 'owner' })
-      await maintenance.updateMaintenance(w.env, 'wrong', { phase: 'assets' }); assert.equal((await maintenance.getMaintenance(w.env)).phase, 'deleting')
+      await maintenance.updateMaintenance(w.env, 'wrong', { phase: 'assets' }); assert.equal((await maintenance.getMaintenance(w.env)).phase, 'saving')
       await maintenance.updateMaintenance(w.env, state.token, { phase: 'assets' }); assert.equal((await maintenance.getMaintenance(w.env)).phase, 'assets')
       assert.equal(await maintenance.endMaintenance(w.env, 'wrong'), false)
       w.control.beforeWrite = () => w.set(wire)

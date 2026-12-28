@@ -126,6 +126,16 @@ async function main() {
     assert.equal(answer.status, 200, answer.text)
   })
 
+  await check('a set from before sets named their last update is an old one: restored, and the update to old sales repeated', async () => {
+    const unnamed = document(); delete unnamed.summary.schemaMigration
+    unnamed.tables.sales.rows.forEach((sale) => { sale.stock_skipped = 0 })
+    const key = 'backups/cloudflare/business-os-cloudflare-test-unnamed.json'
+    full.env.ASSETS._set(key, JSON.stringify(unnamed), META)
+    const answer = await restore(full, key)
+    assert.equal(answer.status, 200, answer.text)
+    assert.deepEqual(full.sqlite.prepare('SELECT id, stock_skipped AS s FROM sales ORDER BY id').all().map((row) => ({ ...row })), [{ id: 1, s: 1 }, { id: 2, s: 0 }])
+  })
+
   await check('a set from before a table joined the backups is restored; the rows of that table stay as they are, and the answer names it', async () => {
     const older = document()
     older.summary.tableCount -= 1

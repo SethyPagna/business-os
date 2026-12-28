@@ -472,7 +472,7 @@ async function run() {
         beginMaintenance: async () => ({ token: 'restore-token' }), updateMaintenance: async () => {},
         endMaintenance: async () => released, MaintenanceAdmissionConflictError: class extends Error {},
         getMaintenance: async () => ({ mode: 'restore', revision: 'r' }), maintenanceStatus: (state) => state,
-        restoreHoldStopped: () => true, // only a stopped restore is cleared or run again (test-restore-stopped-hold-pure owns that)
+        isHalfRestored: (stopped) => stopped !== undefined, restoreHoldStopped: () => true, // only a stopped restore is cleared or run again (test-restore-stopped-hold-pure owns that)
       },
       '../lib/cache': cache,
       '../lib/requestBodyGuard': loadReal('lib/requestBodyGuard.ts'),

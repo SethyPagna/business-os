@@ -70,7 +70,7 @@ function openWorld({ planTier = 'paid', leaveOut = () => false } = {}) {
   for (const name of migrationNames()) if (!leaveOut(name)) migrate(name)
 
   // One counter per invocation (request); `limit` is what the platform allows one invocation.
-  const meter = { calls: 0, limit: Infinity, log: null, beforeCall: null }
+  const meter = { calls: 0, limit: Infinity, log: null, batches: null, beforeCall: null } // batches: an array, and every transaction adds its statements
   const pretended = new Map() // table -> rows a backup is told it holds (see pretendRows)
   const cache = new Map()
   const prepare = (sql) => {
@@ -114,6 +114,7 @@ function openWorld({ planTier = 'paid', leaveOut = () => false } = {}) {
   const DB = {
     prepare: (sql) => statement(sql),
     batch: async (statements) => {
+      if (meter.batches) meter.batches.push(statements.map((item) => item.sql))
       await spend(`batch(${statements.length})`)
       sqlite.exec('BEGIN IMMEDIATE')
       try {

@@ -1,4 +1,5 @@
 const { seedStockFixture } = require('./harness/seed-stock-fixture.cjs')
+const { withCounts } = require('./harness/backup_set.cjs')
 function seedFixture(raw, seed) {
   const value = seedStockFixture(raw, seed)
   assert.throws(() => raw.exec("INSERT INTO products(name) VALUES('unadmitted fixture probe')"), /stock_transaction_required/)
@@ -49,7 +50,7 @@ function fixture() {
     },
   }
   const tables = backup.BACKUP_TABLES.filter(name => raw.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name))
-  const document = () => ({ format: 'business-os-cloudflare-backup', formatVersion: 1,
+  const document = () => withCounts({ format: 'business-os-cloudflare-backup', formatVersion: 1,
     tables: Object.fromEntries(tables.map(name => [name, { columns: raw.prepare(`PRAGMA table_info("${name}")`).all().map(c => c.name), rows: raw.prepare(`SELECT * FROM "${name}"`).all() }])),
     r2: { assets: [], copiedKeys: [] }, summary: {} })
   const snapshot = () => JSON.stringify(tables.map(name => [name, raw.prepare(`SELECT * FROM "${name}" ORDER BY rowid`).all()]))
@@ -112,7 +113,7 @@ async function main() {
     doc.tables[duplicate].rows = []
     const text = JSON.stringify(doc).replace('},"r2":', `,"${duplicate}":${laterRows}},"r2":`)
     const before = f.snapshot()
-    await assert.rejects(() => backup.restoreCloudflareBackup(f.env(text), 'fixture.json', undefined, 'fixture-restore'), /dependency order/)
+    await assert.rejects(() => backup.restoreCloudflareBackup(f.env(text), 'fixture.json', undefined, 'fixture-restore'), /a table appears twice/)
     assert.ok(f.snapshot() === before, 'reordered duplicate stock header must preserve complete live snapshot'); assert.equal(f.deletes(), 0); assert.equal(f.writes(), 0)
     console.log(`PASS duplicate late ${duplicate} block cannot bypass prewrite admission`)
   }
@@ -120,10 +121,11 @@ async function main() {
     const f = fixture(); const doc = f.document()
     const emptyProducts = JSON.stringify({ ...doc.tables.products, rows: [] })
     const text = JSON.stringify(doc).replace('"products":', `"products":${emptyProducts},"products":`)
-    await backup.restoreCloudflareBackup(f.env(text), 'fixture.json', undefined, 'fixture-restore')
-    assert.equal(f.raw.prepare('SELECT stock_quantity FROM products WHERE id=11').get().stock_quantity, 5)
-    assert.equal(f.raw.prepare('SELECT quantity FROM branch_stock WHERE product_id=11').get().quantity, 5)
-    console.log('PASS valid adjacent duplicate stock blocks preserve supported streaming restore')
+    // No backup names a table twice, and each time costs calls that the size check cannot see.
+    const before = f.snapshot()
+    await assert.rejects(() => backup.restoreCloudflareBackup(f.env(text), 'fixture.json', undefined, 'fixture-restore'), /a table appears twice/)
+    assert.equal(f.snapshot(), before); assert.equal(f.deletes(), 0); assert.equal(f.writes(), 0)
+    console.log('PASS adjacent duplicate stock blocks are refused before every write')
   }
   {
     const f = fixture(); const doc = f.document(); const before = f.snapshot()

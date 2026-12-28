@@ -1,13 +1,14 @@
 const assert = require('node:assert/strict')
+const { withCounts } = require('./harness/backup_set.cjs')
 const { fixture, loadStockSession, user, receiveRequest } = require('./test-stock-session-atomic.cjs')
 const { payload, state, createRequest } = require('./test-stock-session-undo.cjs')
 const backup = loadStockSession('lib/backup.ts')
 
 function document(f, tables = backup.BACKUP_TABLES) {
-  return JSON.stringify({ format: 'business-os-cloudflare-backup', formatVersion: 1, tables: Object.fromEntries(tables
+  return JSON.stringify(withCounts({ format: 'business-os-cloudflare-backup', formatVersion: 1, tables: Object.fromEntries(tables
     .filter(t => f.sql.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(t))
     .map(t => [t, { columns: f.sql.pragma(`table_info(${t})`).map(c => c.name), rows: f.sql.prepare(`SELECT * FROM ${t}`).all() }])),
-    r2: { assets: [], copiedKeys: [] }, summary: { schemaMigration: '0125_return_bulk_actions.sql' } })
+    r2: { assets: [], copiedKeys: [] }, summary: { schemaMigration: '0125_return_bulk_actions.sql' } }))
 }
 function restoreEnv(f, text) {
   const etag = require('node:crypto').createHash('sha256').update(text).digest('hex')

@@ -1,4 +1,5 @@
 const { seedStockFixture } = require('./harness/seed-stock-fixture.cjs')
+const { withCounts } = require('./harness/backup_set.cjs')
 function seedFixture(raw, seed) {
   const value = seedStockFixture(raw, seed)
   assert.throws(() => raw.exec("INSERT INTO products(name) VALUES('unadmitted fixture probe')"), /stock_transaction_required/)
@@ -241,7 +242,7 @@ async function backupCases(){
   const tables=backup.BACKUP_TABLES.filter(table=>one("SELECT name FROM sqlite_master WHERE type='table' AND name=?",table))
   const doc={format:'business-os-cloudflare-backup',formatVersion:1,tables:Object.fromEntries(tables.map(table=>[table,{columns:rows('PRAGMA table_info("'+table+'")').map(row=>row.name),rows:rows('SELECT * FROM "'+table+'"')}]))}
   const before=JSON.stringify(tables.map(table=>[table,rows('SELECT * FROM "'+table+'" ORDER BY rowid')]))
-  let text=JSON.stringify(doc)
+  let text=JSON.stringify(withCounts(doc))
   const env={DB:binding(),ASSETS:{async get(key){return {key,etag:'fixed-source',version:'fixture',size:Buffer.byteLength(text),body:new Blob([text]).stream()}}}}
   seedFixture(state.native.db, () => state.native.db.prepare("INSERT INTO system_flags(key,value) VALUES('maintenance',?)").run(JSON.stringify({mode:'restore',token:'review-fixture',backupKey:'fixture.json',startedAt:'2026-10-01T00:00:00Z',updatedAt:'2026-10-01T00:00:00Z',startedBy:'fixture',phase:'deleting'})))
   let error
@@ -264,7 +265,7 @@ async function backupCases(){
   assert.equal(rows('PRAGMA table_info(products)').some(row=>row.name==='cost_review_key'),false)
   const backup=real('backup'),tables=backup.BACKUP_TABLES.filter(table=>one("SELECT name FROM sqlite_master WHERE type='table' AND name=?",table))
   const doc={format:'business-os-cloudflare-backup',formatVersion:1,tables:Object.fromEntries(tables.map(table=>[table,{columns:rows('PRAGMA table_info("'+table+'")').map(row=>row.name),rows:rows('SELECT * FROM "'+table+'"')}]))}
-  const text=JSON.stringify(doc),env={DB:binding(),ASSETS:{async get(key){return key===backup.CLOUDFLARE_BACKUP_PREFIX+'legacy.json'?{key,etag:'legacy-source',version:'fixture',size:Buffer.byteLength(text),body:new Blob([text]).stream()}:null}}}
+  const text=JSON.stringify(withCounts(doc)),env={DB:binding(),ASSETS:{async get(key){return key===backup.CLOUDFLARE_BACKUP_PREFIX+'legacy.json'?{key,etag:'legacy-source',version:'fixture',size:Buffer.byteLength(text),body:new Blob([text]).stream()}:null}}}
   seedFixture(state.native.db, () => state.native.db.prepare("INSERT INTO system_flags(key,value) VALUES('maintenance',?)").run(JSON.stringify({mode:'restore',token:'review-fixture',backupKey:'legacy.json',startedAt:'2026-10-01T00:00:00Z',updatedAt:'2026-10-01T00:00:00Z',startedBy:'fixture',phase:'deleting'})))
   await backup.restoreCloudflareBackup(env,'legacy.json',undefined,'review-fixture')
   assert.equal(one('SELECT cost_price_usd value FROM products WHERE id=10').value,5.1234)

@@ -10,6 +10,7 @@
 // Drives the REAL routes/backups.ts over every migration (harness/restore_world.cjs).
 // Run: node scripts/test-restore-saves-present-data-pure.cjs
 const assert = require('node:assert/strict')
+const { gunzipSync } = require('node:zlib')
 const { bundleRoutes, openWorld, PASSWORD } = require('./harness/restore_world.cjs')
 
 let failed = 0
@@ -175,6 +176,30 @@ async function main() {
     assert.equal(answer.body.item.result.restore.presentBackup, null)
     assert.deepEqual(await sets(), before)
     untouched('whole again')
+  })
+
+  await check('a restore of a backup from before a table joined stops half-way: the set it saved first finishes it, a smaller one does not', async () => {
+    const { body } = world.env.ASSETS._store.get(wanted.key)
+    const older = JSON.parse((body[0] === 0x1f && body[1] === 0x8b ? gunzipSync(body) : body).toString('utf8'))
+    older.summary.tableCount -= 1
+    older.summary.rowCount -= older.tables.customer_merge_map_0166.rows.length
+    delete older.tables.customer_merge_map_0166
+    const olderKey = `${PREFIX}business-os-cloudflare-test-older.json`
+    world.env.ASSETS._set(olderKey, JSON.stringify(older), { customMetadata: { source: 'manual', scope: 'full', format: 'business-os-cloudflare-backup' } })
+    const before = await sets()
+    world.meter.beforeCall = async (n) => { if (world.meter.limit === Infinity && JSON.parse(world.hold() || '{}').phase === 'inserting') world.meter.limit = n + 20 }
+    const stopped = await restore(olderKey)
+    world.meter.beforeCall = null
+    assert.notEqual(stopped.status, 200, stopped.text)
+    assert.notDeepEqual(world.fingerprint(tables), today, 'rows are missing now')
+    const [first] = (await sets()).filter((key) => !before.includes(key))
+    world.setHold(silent({ ...JSON.parse(world.hold()), error: undefined }))
+    await new Promise((resolve) => setTimeout(resolve, 1000)) // sets are named by the second
+    const few = await backupLib.createSectionBackup(world.env, ['settings'], 'manual')
+    assert.equal((await restore(few.key)).body.code, 'restore_not_complete', 'the other tables would stay empty')
+    const answer = await restore(first)
+    assert.equal(answer.status, 200, answer.text)
+    untouched('today again')
   })
 
   await check('sets that were made by themselves never push out one that somebody made, and the newest three stay', async () => {
