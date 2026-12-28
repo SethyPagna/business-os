@@ -41,13 +41,15 @@ export const KEPT_SALE_REFUSALS: Readonly<Record<string, 'press_again' | 'price_
 }
 
 /**
- * What a failed POST /api/sales means for the frozen order: 'shift' for the cash-shift refusal (the shift gate must re-read), 'definitive' for an answered
- * refusal, 'none' for a kept one and for everything whose outcome is unknown (no answer, a timeout, 408, 429, 5xx). The receipt check still comes first.
+ * What a failed POST /api/sales means for the frozen order: 'shift' for the cash-shift refusal (the shift gate must re-read), 'customer' when the chosen
+ * customer was removed or changed (they must come off the order), 'definitive' for any other answered refusal, 'none' for a kept one and for everything
+ * whose outcome is unknown (no answer, a timeout, 408, 429, 5xx). The receipt check still comes first.
  */
-export function saleRefusalReleaseKind(error: unknown): 'shift' | 'definitive' | 'none' {
+export function saleRefusalReleaseKind(error: unknown): 'shift' | 'customer' | 'definitive' | 'none' {
   if (!error || typeof error !== 'object') return 'none'
   const { code, status } = error as { code?: unknown; status?: unknown }
   if (code === 'shift_required_for_cash') return 'shift'
+  if (code === 'customer_state_conflict' && status === 409) return 'customer'
   if (typeof status !== 'number' || status < 400 || status >= 500 || status === 408 || status === 429) return 'none'
   return typeof code === 'string' && Object.hasOwn(KEPT_SALE_REFUSALS, code) ? 'none' : 'definitive'
 }

@@ -44,7 +44,7 @@ const { saleRefusalReleaseKind } = loadPage('components/pos/cashShiftRefusalRele
 const { saleSubmitRefusalText } = loadPage('api/saleSubmitErrors.ts')
 const { savedSaleIsSent, savedSalePaidOtherwise } = loadPage('components/pos/posOrderTabs.ts')
 const { saleStatusDisplay } = loadPage('utils/saleStatusDisplay.ts')
-const paidOtherwise = (saved, sent) => savedSalePaidOtherwise(saved, sent, { status: (sale) => saleStatusDisplay(sale).status, change: 'Change', usd: (amount) => `$${amount}`, khr: (amount) => `${amount} riel` })
+const paidOtherwise = (saved, sent) => savedSalePaidOtherwise(saved, sent, { status: (sale) => saleStatusDisplay(sale).status, change: 'Change', delivery: 'Delivery', noDelivery: 'No delivery', storePays: 'Store pays', usd: (amount) => `$${amount}`, khr: (amount) => `${amount} riel` })
 const packs = Object.fromEntries(['en', 'km'].map((name) => [name, JSON.parse(fs.readFileSync(path.join(root, '..', 'frontend', 'src', 'lang', `${name}.json`), 'utf8'))]))
 const migrations = fs.readdirSync(path.join(root, 'migrations')).filter((name) => name.endsWith('.sql')).sort().map((name) => fs.readFileSync(path.join(root, 'migrations', name), 'utf8'))
 
@@ -217,8 +217,16 @@ async function refusedAndFreed(shopNow, body, expected) {
     const { sale } = answers[0].body
     for (const [what, other] of Object.entries({
       customer: { ...early, customer_name: 'Buyer B' }, 'a chosen customer': { ...early, customer_id: 9 }, 'no customer': { ...early, customer_name: null },
-      pieces: { ...early, items: [{ ...early.items[0], quantity: 1 }] }, 'one more product': { ...early, items: [...early.items, changed.items[0]] }, total: { ...early, total_usd: 9.5 },
+      pieces: { ...early, items: [{ ...early.items[0], quantity: 1 }] }, 'one more product': { ...early, items: [...early.items, changed.items[0]] },
     })) assert.equal(savedSaleIsSent(sale, other), false, what)
+    // The same goods for the same customer are one sale, also at another total or with a delivery added: never sold twice, and the till says what is saved.
+    for (const [what, fields, says] of [
+      ['another total', { total_usd: 9.5, payment_details: [{ method: 'ABA Bank', amount_usd: 9.5, amount_khr: 0 }], amount_paid_usd: 9.5 }, { saved: '$10', sent: '$9.5' }],
+      ['a delivery the shop pays', { is_delivery: 1, delivery_fee_usd: 1.5, delivery_fee_paid_by: 'store' }, { saved: 'No delivery', sent: 'Delivery $1.5 (Store pays)' }],
+    ]) {
+      const again = { ...early, ...fields }, answer = await now.ring(again)
+      assert.deepEqual([answer.body.duplicate, savedSaleIsSent(answer.body.sale, again), paidOtherwise(answer.body.sale, again), now.sql.prepare('SELECT COUNT(*) AS n FROM sales').get().n], [true, true, says, 1], what)
+    }
   })
   await check('a repeated order that was not changed is recognised, whatever it holds', async () => {
     user = till(1)

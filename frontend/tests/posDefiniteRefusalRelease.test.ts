@@ -19,6 +19,7 @@ import ts from 'typescript'
 import { saleSubmitRefusalText } from '../src/api/saleSubmitErrors.ts'
 import { cashShiftRefusalOutcome, KEPT_SALE_REFUSALS, saleRefusalReleaseKind } from '../src/components/pos/cashShiftRefusalRelease.ts'
 import { newSaleRequestId, savedSaleIsSent, savedSalePaidOtherwise } from '../src/components/pos/posOrderTabs.ts'
+import { withoutGoneCustomer } from '../src/components/pos/posOrderCustomer.ts'
 import { saleStatusDisplay } from '../src/utils/saleStatusDisplay.ts'
 import { OFFLINE_OWNER_REVIEW_MESSAGE } from '../src/api/offlineQueueOwnership.ts'
 
@@ -46,8 +47,8 @@ function firstPressCatchBlock(): string {
   assert.ok(block, 'the first-press catch is in handleCheckout')
   return block
 }
-const RETRY_CODE = compile(`${extract('releaseCashShiftRefusal')}\n${extract('keepChangedOrder')}\n${extract('notedReceipt')}\n${extract('handleCheckout')}`, 'handleCheckout')
-const FIRST_PRESS_CODE = compile(`${extract('releaseCashShiftRefusal')}\nasync function firstPress(e, submittedRequestId) ${firstPressCatchBlock()}`, 'firstPress')
+const RETRY_CODE = compile(`${extract('sayCustomerGone')}\n${extract('releaseCashShiftRefusal')}\n${extract('keepChangedOrder')}\n${extract('notedReceipt')}\n${extract('handleCheckout')}`, 'handleCheckout')
+const FIRST_PRESS_CODE = compile(`${extract('sayCustomerGone')}\n${extract('releaseCashShiftRefusal')}\nasync function firstPress(e, submittedRequestId) ${firstPressCatchBlock()}`, 'firstPress')
 
 type Order = { id: string; checkoutRequestId: string; checkoutPayload?: Record<string, unknown>; checkoutReviewRequestId?: string; saleRequestId?: string; earlierReceipt?: string }
 type Refusal = Error & { status?: number; code?: string }
@@ -78,6 +79,7 @@ async function scenario(refusal: Refusal, options: { receipt?: boolean; lookupFa
     } }),
     setOrders: (update: (previous: Order[]) => Order[]) => { orders = update(orders); for (const key of Object.keys(activeOrder)) delete (activeOrder as Record<string, unknown>)[key]; Object.assign(activeOrder, orders[0]) },
     setLoading: () => {}, notify: (message: string) => notes.push(message), t: (key: string) => options.pack?.[key] ?? key,
+    withoutGoneCustomer, setShowCustomer: () => {}, cartViewMode: 'all', setPersistedCartViewMode: () => {},
     saleStatusDisplay, getStatusBadgeLabel: (status: string, t: (key: string) => string) => t(`status_${status}`).replace(/^[⏳🚚\s]+/u, ''), fmtUSD: (value: number) => `$${value.toFixed(2)}`, fmtKHR: (value: number) => `${value}r`,
     getErrorMessage: (error: Error) => error.message, saleSubmitRefusalText: () => null, localizeBranchRuleError: (value: string) => value,
     withLoaderTimeout: (fn: () => unknown) => fn(), POS_CHECKOUT_TIMEOUT_MS: 45000,
@@ -145,6 +147,37 @@ console.log('--- an earlier press landed after the order was opened again and ch
   console.log('PASS a changed order is not closed by the sale of an earlier press')
 }
 
+console.log('--- the customer was removed or changed before the sale was saved')
+{
+  const customer = { id: 9, name: 'Sokha', phone: '012345678', address: 'Street 1', membership_number: 'M-9' }
+  const whole = {
+    id: 'order-1', saleRequestId: 'frozen-1', checkoutRequestId: 'frozen-1', checkoutPayload: { client_request_id: 'frozen-1', customer_id: 9 },
+    cart: [{ id: 1, quantity: 2, applied_price_usd: 7.5, batch_id: 12 }], discountUsd: '1', isDelivery: true, deliveryFeeUsd: '1.5', selectedDelivery: { id: 4 }, note: 'Call first',
+    paymentDetails: [{ id: 'p', method: 'ABA Bank', usd: '10', khr: '' }], customer, customerSearch: 'Sokha', membershipDiscountUsd: '2', membershipDiscountKhr: '', membershipRedeemUnits: '4',
+  }
+  const pack = JSON.parse(readFileSync(new URL('../src/lang/en.json', import.meta.url), 'utf8')) as Record<string, string>
+  for (const press of ['the first press', 'a press again']) {
+    // The answer of POST /api/sales, word for word.
+    const run = await scenario(refusal(409, 'customer_state_conflict', 'The selected customer changed before the sale was saved. Review the customer and try again.'), { stored: JSON.stringify([whole]), pack })
+    if (press === 'the first press') await run.firstPress(run.firstPressError, 'frozen-1')
+    else await run.handleCheckout()
+    const { customer: left, customerSearch, goneCustomer, membershipDiscountUsd, membershipDiscountKhr, membershipRedeemUnits, checkoutRequestId, checkoutPayload, checkoutReviewRequestId, ...rest } = run.orders[0] as unknown as Record<string, unknown>
+    const { customer: _c, customerSearch: _s, membershipDiscountUsd: _u, membershipDiscountKhr: _k, membershipRedeemUnits: _r, checkoutRequestId: _i, checkoutPayload: _p, ...kept } = whole
+    assert.deepEqual(rest, kept, `${press}: products, prices, payment, discount, delivery and note stay, under the same number`)
+    assert.deepEqual([checkoutRequestId, checkoutPayload, checkoutReviewRequestId], ['', undefined, undefined], `${press}: the order can be changed and sold again`)
+    assert.deepEqual([(left as { id?: unknown }).id ?? null, (left as { name: unknown }).name, customerSearch, goneCustomer], [null, '', '', 'Sokha'], `${press}: the customer who is gone is off it, or the next press would be refused the same way`)
+    assert.deepEqual([membershipDiscountUsd, membershipDiscountKhr, membershipRedeemUnits], ['', '', ''], `${press}: their member discount goes with them`)
+    assert.deepEqual([run.notes, run.closed], [['Sokha is no longer in Customers: choose the customer again or sell without one.'], []], `${press}: one sentence, and the order stays open`)
+  }
+  // An unreadable receipt check: the sale may be recorded, so nothing is taken off the frozen order.
+  const unknown = await scenario(refusal(409, 'customer_state_conflict'), { stored: JSON.stringify([whole]), lookupFails: true, pack })
+  await unknown.firstPress(unknown.firstPressError, 'frozen-1')
+  assert.deepEqual(unknown.orders[0], whole)
+  assert.match(posSource, /<div ref=\{customerSectionRef\}[\s\S]*?customerGoneHere \? <p role="status"[^\n]*pos_customer_gone[\s\S]*?id="pos-customer-search"/, 'the line stays at the customer box after the notice is gone')
+  assert.match(posSource, /useEffect\(\(\) => \{\n\s+if \(customerGoneHere\) customerSectionRef\.current\?\.scrollIntoView\(\{ block: 'nearest' \}\)\n\s+\}, \[customerGoneHere\]\)/, 'and the box is brought into view once the line is drawn: Complete is pressed with it scrolled away')
+  console.log('PASS a customer who is gone comes off the order, everything else stays, and one sentence says what to do')
+}
+
 console.log('--- the same order, paid another way the second time')
 {
   const pack = JSON.parse(readFileSync(new URL('../src/lang/en.json', import.meta.url), 'utf8')) as Record<string, string>
@@ -163,6 +196,17 @@ console.log('--- the same order, paid another way the second time')
     ['other change', saved({ payment_details: JSON.stringify(paid('Cash', 15)), change_is_actual: 1, change_usd: 5 }), sent({ payment_details: paid('Cash', 15), change_is_actual: true, change_usd: 4, change_khr: 4100 }), 'Already saved as Change $5.00. Should it be Change $4.00 + 4100r? Change it on this sale.'],
     ['to be delivered, then not', saved({ delivery_pending: 1 }), sent(), 'Already saved as Awaiting Delivery. Should it be Completed? Change it on this sale.'],
     ['cancelled since', saved({ sale_status: 'cancelled' }), sent(), 'Already saved as Cancelled. Should it be Completed? Change it on this sale.'],
+    // Another total is the same sale at another price: left open, it could be sold twice.
+    ['another total', saved({ total_usd: 9.33, payment_details: JSON.stringify(paid('Cash', 9.33)) }), sent({ total_usd: 10.05, payment_details: paid('Cash', 10.05) }), 'Already saved as $9.33. Should it be $10.05? Change it on this sale.'],
+    ['another total, not paid', saved({ total_usd: 9.33, sale_status: 'awaiting_payment', payment_details: '[]' }), sent({ total_usd: 10.05, sale_status: 'awaiting_payment', payment_details: [] }), 'Already saved as $9.33. Should it be $10.05? Change it on this sale.'],
+    ['another total and method', saved({ total_usd: 9.33, payment_details: JSON.stringify(paid('Cash', 9.33)) }), sent({ total_usd: 10.05, payment_details: paid('ABA Bank', 10.05) }), 'Already saved as $9.33, Cash. Should it be $10.05, ABA Bank? Change it on this sale.'],
+    ['another total, in other shares', saved({ total_usd: 9, payment_details: JSON.stringify([...paid('Cash', 4), ...paid('ABA Bank', 5)]) }), sent({ payment_details: [...paid('Cash', 6), ...paid('ABA Bank', 4)] }), 'Already saved as $9.00, Cash $4.00 + ABA Bank $5.00. Should it be $10.00, Cash $6.00 + ABA Bank $4.00? Change it on this sale.'],
+    // A delivery the shop pays leaves the total as it was.
+    ['a delivery the shop pays, added', saved({ is_delivery: 0 }), sent({ is_delivery: 1, delivery_fee_usd: 1.5, delivery_fee_paid_by: 'store' }), 'Already saved as No delivery. Should it be Delivery $1.50 (Store pays)? Change it on this sale.'],
+    ['a delivery, taken off', saved({ is_delivery: 1, delivery_fee_usd: 0 }), sent({ is_delivery: 0 }), 'Already saved as Delivery. Should it be No delivery? Change it on this sale.'],
+    ['another fee', saved({ is_delivery: 1, delivery_fee_usd: 1, delivery_fee_paid_by: 'store' }), sent({ is_delivery: 1, delivery_fee_usd: 1.5, delivery_fee_paid_by: 'store' }), 'Already saved as Delivery $1.00 (Store pays). Should it be Delivery $1.50 (Store pays)? Change it on this sale.'],
+    ['another payer of the fee', saved({ is_delivery: 1, delivery_fee_usd: 1.5, delivery_fee_paid_by: 'customer', total_usd: 11.5, payment_details: JSON.stringify(paid('Cash', 11.5)) }), sent({ is_delivery: 1, delivery_fee_usd: 1.5, delivery_fee_paid_by: 'store' }), 'Already saved as $11.50, Delivery $1.50. Should it be $10.00, Delivery $1.50 (Store pays)? Change it on this sale.'],
+    ['another driver', saved({ is_delivery: 1, delivery_contact_id: 4, delivery_contact_name: 'Dara' }), sent({ is_delivery: 1, delivery_contact_id: 5, delivery_contact_name: 'Vuthy' }), 'Already saved as Delivery Dara. Should it be Delivery Vuthy? Change it on this sale.'],
   ]
   for (const [name, sale, payload, text] of cases) for (const savedFrom of [1, 2]) {
     const run = await scenario(refusal(409, 'insufficient_stock_for_item'), { stored: JSON.stringify([{ id: 'order-1', saleRequestId: 'frozen-1', checkoutRequestId: 'frozen-1', checkoutPayload: payload }]), savedSale: sale as Record<string, unknown>, savedFrom, pack })
@@ -175,6 +219,10 @@ console.log('--- the same order, paid another way the second time')
     ['rows in another order, and an empty one', saved({ payment_details: JSON.stringify([...paid('Cash', 4), ...paid('ABA Bank', 6)]) }), sent({ payment_details: [...paid('ABA Bank', 6), ...paid('Cash', 0), ...paid('Cash', 4)] })],
     ['change the page worked out itself', saved({ payment_details: JSON.stringify(paid('Cash', 15)), change_usd: 5, change_khr: 20500 }), sent({ payment_details: paid('Cash', 15), change_usd: 5, change_khr: 20000 })],
     ['paid and to be delivered', saved({ delivery_pending: 1 }), sent({ sale_status: 'awaiting_delivery' })],
+    ['a total less than half a cent away', saved({ total_usd: 10.0049 }), sent()],
+    ['a request of an older page, without a total', saved(), sent({ total_usd: undefined })],
+    ['the same delivery, by a driver with a new name', saved({ is_delivery: 1, delivery_fee_usd: 1.5, delivery_fee_paid_by: 'store', delivery_contact_id: 4, delivery_contact_name: 'Dara' }), sent({ is_delivery: true, delivery_fee_usd: '1.5', delivery_fee_paid_by: 'store', delivery_contact_id: '4', delivery_contact_name: 'Dara 2' })],
+    ['a fee left over from a delivery that was switched off', saved({ is_delivery: 0, delivery_fee_usd: 0 }), sent({ is_delivery: 0, delivery_fee_usd: 1.5, delivery_fee_paid_by: 'store' })],
   ] as [string, object, object][]) {
     const run = await scenario(refusal(409, 'insufficient_stock_for_item'), { stored: JSON.stringify([{ id: 'order-1', checkoutRequestId: 'frozen-1', checkoutPayload: payload }]), savedSale: sale as Record<string, unknown>, pack })
     await run.handleCheckout()
@@ -290,8 +338,8 @@ console.log('--- the keep list: each code has something that ends the wait')
   assert.equal(saleRefusalReleaseKind('delivery_contact_missing'), 'none')
   const uses = posSource.match(/saleRefusalReleaseKind\(/g) ?? []
   assert.equal(uses.length, 2, 'both refusal catches release a definitive refusal')
-  assert.ok(posSource.includes("if (submittedRequestId && releaseKind !== 'none') { if (await releaseCashShiftRefusal(submittedRequestId, checkoutScope, finishRecorded, releaseKind === 'shift')) return }"), 'both refusal catches release a definitive refusal: the first press')
-  assert.ok(posSource.includes("if (releaseKind !== 'none') { if (await releaseCashShiftRefusal(pendingId, checkoutScope, finishRecorded, releaseKind === 'shift')) return }"), 'both refusal catches release a definitive refusal: the retry')
+  assert.ok(posSource.includes("if (submittedRequestId && releaseKind !== 'none') { if (await releaseCashShiftRefusal(submittedRequestId, checkoutScope, finishRecorded, releaseKind)) return }"), 'both refusal catches release a definitive refusal: the first press')
+  assert.ok(posSource.includes("if (releaseKind !== 'none') { if (await releaseCashShiftRefusal(pendingId, checkoutScope, finishRecorded, releaseKind)) return }"), 'both refusal catches release a definitive refusal: the retry')
   console.log('PASS the keep list is exact and every kept code has its way on')
 }
 
