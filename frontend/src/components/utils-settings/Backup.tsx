@@ -243,8 +243,8 @@ interface GoogleDriveSyncSectionProps {
   /** The Drive credentials grant: connect, disconnect, forget and the sync preferences need it (routes/compat.ts). */
   canControl?: boolean
   onRestoreStaged?: (backupKey: string) => void
-  /** The staged copy is too large for a restore here: say so instead of offering it. */
-  onRestoreRefused?: () => void
+  /** The staged copy cannot be restored here: say so instead of offering it. */
+  onRestoreRefused?: (code: RefusedSetCode) => void
 }
 
 interface BackupOverviewProps {
@@ -300,7 +300,7 @@ function getBackupApi(): BackupApi {
 // another device shows up here); the 15 s poll runs only while it is on, to
 // follow its phase and notice it being cleared elsewhere.
 //
-// A restore the platform cut off never says 'failed'; the server calls it `stopped` after two silent minutes. Both offer Run again and Clear, in
+// A restore the platform cut off never says 'failed'; the server calls it `stopped` after ten silent minutes. Both offer Run again and Clear, in
 // any phase; a running one offers nothing (and the server refuses it).
 function RestoreMaintenanceBanner({ copy, notify, refreshSignal, onRunAgain }: { copy: CopyFn; notify: NotifyFn; refreshSignal: number; onRunAgain?: (backupKey: string, password: string) => Promise<void> }) {
   const [state, setState] = useState<RestoreMaintenanceState>(null)
@@ -491,8 +491,10 @@ function getErrorMessage(error: unknown, fallback: string): string {
 // AuditRetentionSetting use). The thrown error keeps its code and gets the translated sentence instead of the
 // Worker's English.
 const STEP_UP_REFUSAL_CODES = ['restore_builtin_admin_only', 'current_password_required', 'incorrect_password', 'current_password_rate_limited']
-const RESTORE_TOO_LARGE_CODE = 'restore_too_large'
-const RESTORE_REFUSAL_CODES = [RESTORE_TOO_LARGE_CODE, 'restore_still_running', 'restore_not_complete']
+// The backup itself cannot be restored here: said until the next try (refusedSet).
+type RefusedSetCode = 'restore_too_large' | 'restore_newer_version' | 'restore_unreadable'
+const isRefusedSetCode = (code: unknown): code is RefusedSetCode => code === 'restore_too_large' || code === 'restore_newer_version' || code === 'restore_unreadable'
+const RESTORE_REFUSAL_CODES = ['restore_still_running', 'restore_not_complete']
 
 function translateStepUpRefusal(error: unknown, copy: CopyFn): unknown {
   const code = (error as { code?: unknown } | null)?.code
@@ -1496,8 +1498,8 @@ function GoogleDriveSyncSection({ t, notify, active = true, actionHistory = null
               return
             }
             const refusal = (job?.result as { validation?: { restoreErrorCode?: string } } | undefined)?.validation?.restoreErrorCode
-            if (refusal === RESTORE_TOO_LARGE_CODE) {
-              onRestoreRefused?.()
+            if (isRefusedSetCode(refusal)) {
+              onRestoreRefused?.(refusal)
               return
             }
             actionHistory?.pushAction?.({
@@ -1992,12 +1994,16 @@ export default function Backup() {
     setBackupSection('restore')
   }, [])
   // Stays on the page until the next try: a notice alone goes away before its last sentence is read.
-  const [restoreRefused, setRestoreRefused] = useState(false)
-  const tooLargeText = copy('restore_too_large', 'This backup is too large to restore here. Nothing was changed. To go back in time, ask your provider: the database keeps its own history (Cloudflare: 30 days, Free plan 7 days).')
-  const refuseTooLargeRestore = useCallback(() => {
-    setRestoreRefused(true)
-    notify(tooLargeText, 'error')
-  }, [notify, tooLargeText])
+  const [refusedSet, setRefusedSet] = useState<RefusedSetCode | null>(null)
+  const refusedSetText = useMemo<Record<RefusedSetCode, string>>(() => ({
+    restore_too_large: copy('restore_too_large', 'This backup is too large to restore here. Nothing was changed. To go back in time, ask your provider: the database keeps its own history (Cloudflare: 30 days, Free plan 7 days).'),
+    restore_newer_version: copy('restore_newer_version', 'This backup comes from a newer version of the system. Nothing was changed. Update the system first, then restore it.'),
+    restore_unreadable: copy('restore_unreadable', 'This backup file is incomplete or cannot be read. Nothing was changed. Choose another backup.'),
+  }), [copy])
+  const refuseSet = useCallback((code: RefusedSetCode) => {
+    setRefusedSet(code)
+    notify(refusedSetText[code], 'error')
+  }, [notify, refusedSetText])
 
   useEffect(() => {
     aliveRef.current = true
@@ -2127,7 +2133,7 @@ export default function Backup() {
   // The Restore button and the banner's Run again: the caller has checked the account, asked for the password and confirmed.
   const restoreFrom = async (sourceDir: string, currentPassword: string) => {
     if (!beginBackupAction('folder-import')) return
-    setRestoreRefused(false)
+    setRefusedSet(null)
     try {
       await yieldToBrowser()
       const queued = await withLoaderTimeout(
@@ -2192,8 +2198,8 @@ export default function Backup() {
         // The data IS restored; only its audit record is missing, and the Worker keeps writes paused until
         // maintenance is cleared. Not an "Import failed": say what to do (the banner offers the way out).
         notify(copy('restore_audit_not_recorded', 'The backup data was restored, but the restore could not be recorded in the audit log, so writes stay paused. Clear maintenance, then run the same restore again.'), 'error')
-      } else if ((error as { code?: unknown } | null)?.code === RESTORE_TOO_LARGE_CODE) {
-        refuseTooLargeRestore()
+      } else if (isRefusedSetCode((error as { code?: unknown } | null)?.code)) {
+        refuseSet((error as { code: RefusedSetCode }).code)
       } else {
         notify(`${copy('import_failed', 'Import failed')}: ${getErrorMessage(error, copy('unknown_error', 'Unknown error'))}`, 'error')
       }
@@ -2238,10 +2244,10 @@ export default function Backup() {
           historySlot={<ActionHistoryBar history={actionHistory} className="flex-shrink-0" t={t} showLabel />}
         />
         <RestoreMaintenanceBanner copy={copy} notify={notify} refreshSignal={maintenanceSignal} onRunAgain={hasPermission('backup_restore') && isBuiltInAdmin(user) ? restoreFrom : undefined} />
-        {restoreRefused ? (
+        {refusedSet ? (
           <div role="alert" data-testid="backup-restore-refused" className="flex items-start gap-2 rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200">
             <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="min-w-0 leading-relaxed"><Sentences text={tooLargeText} /></span>
+            <span className="min-w-0 leading-relaxed"><Sentences text={refusedSetText[refusedSet]} /></span>
           </div>
         ) : null}
         {/* Sections get their own full-width row now that History sits next
@@ -2409,7 +2415,7 @@ export default function Backup() {
             canRestore={hasPermission('backup_restore')}
             canControl={hasPermission('drive_credentials')}
             onRestoreStaged={handleDriveRestoreStaged}
-            onRestoreRefused={refuseTooLargeRestore}
+            onRestoreRefused={refuseSet}
           />
         ) : null}
         {showBackupSection('maintenance') ? (

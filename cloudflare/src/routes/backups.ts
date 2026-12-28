@@ -14,8 +14,8 @@ import {
   finishesStoppedRestore,
   planCloudflareRestore,
   pruneCloudflareBackups,
-  RESTORE_TOO_LARGE_CODE,
-  RESTORE_TOO_LARGE_TEXT,
+  RestoreRefusedError,
+  RestoreTooLargeError,
   restoreCloudflareBackup,
   storeSystemJob,
   validateCloudflareBackup,
@@ -265,8 +265,14 @@ app.post('/', finishWithoutCaller(async (c) => {
       const stoppedRestore = state?.mode === 'restore' && restoreHoldStopped(state) ? state : undefined
       if (state && !stoppedRestore) return c.json({ ...RESTORE_STILL_RUNNING, maintenance: maintenanceStatus(state) }, 409)
       // Before the hold: a restore that cannot finish in one run must not start, and must not leave the shop locked.
-      const need = await planCloudflareRestore(c.env, sourceDir)
-      if (!need.fits) return c.json({ code: RESTORE_TOO_LARGE_CODE, error: RESTORE_TOO_LARGE_TEXT, need }, 409)
+      const refused = (error: unknown) => {
+        if (!(error instanceof RestoreRefusedError)) throw error
+        return c.json({ code: error.code, error: error.message, ...(error instanceof RestoreTooLargeError ? { need: error.need } : {}) }, 409)
+      }
+      try {
+        const need = await planCloudflareRestore(c.env, sourceDir)
+        if (!need.fits) throw new RestoreTooLargeError(need)
+      } catch (error) { return refused(error) }
       if (stoppedRestore && !await finishesStoppedRestore(c.env, sourceDir, stoppedRestore.backupKey)) return c.json({ ...RESTORE_NOT_COMPLETE, maintenance: maintenanceStatus(stoppedRestore) }, 409)
       // Slice C (Part-77): the restore runs under a write-blocking
       // maintenance flag (lib/maintenance.ts + the index.ts gate) with its
@@ -327,7 +333,7 @@ app.post('/', finishWithoutCaller(async (c) => {
       } catch (error) {
         // A restore refused before it deleted anything changed nothing, so it must not leave the app write-blocked:
         // release the hold it took and report the refusal. If the release itself fails, the hold stays and says why.
-        if (!destructiveStarted && await endMaintenance(c.env, maintenance.token)) throw error
+        if (!destructiveStarted && await endMaintenance(c.env, maintenance.token)) return refused(error)
         // Otherwise leave maintenance SET -- the database is half-restored and must
         // not quietly serve writes. Record where it died; the admin either
         // restarts the restore (safe: full delete+reinsert) or force-clears.
@@ -403,7 +409,7 @@ app.post('/', finishWithoutCaller(async (c) => {
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     })
-    if ((error as { code?: unknown } | null)?.code === RESTORE_TOO_LARGE_CODE) return c.json({ job_id: job.id, item: job, error: message, code: RESTORE_TOO_LARGE_CODE }, 409)
+    if (error instanceof RestoreRefusedError) return c.json({ job_id: job.id, item: job, error: message, code: error.code }, 409)
     return c.json({ job_id: job.id, item: job, error: message }, 500)
   }
 }))

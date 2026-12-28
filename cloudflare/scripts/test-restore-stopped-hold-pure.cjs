@@ -1,6 +1,6 @@
 'use strict'
 // The hold of a restore that stopped without saying so. The platform ends a run at a limit, and nothing after that moment is written, so the
-// hold stays in whatever phase it was: nobody could clear it from the page or start again. Now its age decides: silent for two
+// hold stays in whatever phase it was: nobody could clear it from the page or start again. Now its age decides: silent for ten
 // minutes, in any phase, means stopped; a stopped one may be cleared or run again, a running one never.
 //
 // Drives the REAL routes/backups.ts over every migration (harness/restore_world.cjs).
@@ -19,6 +19,15 @@ const shop = [
   "INSERT INTO products(id,name,stock_quantity) VALUES(501,'Soap',0),(502,'Cream',0)",
 ]
 const PHASES = ['deleting', 'inserting', 'assets', 'failed']
+const STOPPED = 610 // seconds without a sign of life
+/** The set as if it had been made without this table: whole in itself, its counts add up. */
+const setWithout = (text, table) => {
+  const set = JSON.parse(text)
+  set.summary.tableCount -= 1
+  set.summary.rowCount -= set.tables[table].rows.length
+  delete set.tables[table]
+  return JSON.stringify(set)
+}
 
 async function main() {
   const routes = await bundleRoutes()
@@ -36,7 +45,7 @@ async function main() {
 
   await check('the page is told by the server whether a hold has stopped, in every phase', async () => {
     for (const phase of PHASES) {
-      for (const [seconds, stopped] of [[5, phase === 'failed'], [110, phase === 'failed'], [125, true]]) {
+      for (const [seconds, stopped] of [[5, phase === 'failed'], [130, phase === 'failed'], [590, phase === 'failed'], [STOPPED, true]]) {
         world.setHold(held(phase, seconds))
         const answer = await world.request(routes.backups, 'GET', '/maintenance')
         assert.equal(answer.body.maintenance.stopped, stopped, `${phase}, silent for ${seconds} s`)
@@ -71,7 +80,7 @@ async function main() {
 
   await check('a restore that is alive again between the look and the write keeps its hold (clear and run again)', async () => {
     for (const act of [() => clear(), () => restore()]) {
-      world.setHold(held('inserting', 300))
+      world.setHold(held('inserting', STOPPED))
       const alive = held('inserting', 0, { rowsDone: 800 })
       let fired = false
       world.meter.beforeCall = async (n, sql) => {
@@ -92,14 +101,14 @@ async function main() {
 
   await check('a stopped one is cleared in every phase', async () => {
     for (const phase of PHASES) {
-      world.setHold(held(phase, 130))
+      world.setHold(held(phase, STOPPED))
       const answer = await clear()
       assert.equal(answer.status, 200, answer.text)
       assert.equal(answer.body.cleared, true)
       assert.equal(world.hold(), null)
     }
     assert.equal((await clear({ currentPassword: 'wrong' })).body.wasSet, false)
-    world.setHold(held('inserting', 130))
+    world.setHold(held('inserting', STOPPED))
     assert.equal((await clear({ currentPassword: 'wrong' })).status, 403, 'and only with the password')
     assert.notEqual(world.hold(), null)
     world.setHold(null)
@@ -107,7 +116,7 @@ async function main() {
 
   await check('run again: the half-restored shop comes back whole, and no moment in between accepts a write', async () => {
     world.exec('DELETE FROM customers', 'DELETE FROM products', "UPDATE suppliers SET name='half restored'")
-    world.setHold(held('inserting', 130))
+    world.setHold(held('inserting', STOPPED))
     let unguarded = 0
     world.meter.beforeCall = async () => { if (world.hold() === null) unguarded += 1 }
     const answer = await restore()
@@ -122,7 +131,7 @@ async function main() {
   })
 
   await check('the restore that was replaced cannot write any more', async () => {
-    const old = held('inserting', 130)
+    const old = held('inserting', STOPPED)
     world.setHold(old)
     const stopped = await maintenanceLib.getMaintenance(world.env)
     const next = await maintenanceLib.beginMaintenance(world.env, { backupKey: set.key, startedBy: 'admin', replaceStopped: stopped })
@@ -132,7 +141,7 @@ async function main() {
   })
 
   await check('run again with a set that is too large, or one that is refused later, leaves the shop locked: it is still half restored', async () => {
-    const half = held('inserting', 130)
+    const half = held('inserting', STOPPED)
     world.setHold(half)
     const text = world.env.ASSETS._text(set.key)
     const large = 'backups/cloudflare/business-os-cloudflare-large.json'
@@ -141,7 +150,7 @@ async function main() {
     assert.equal(refused.body.code, 'restore_too_large', refused.text)
     assert.deepEqual(JSON.parse(world.hold()), half, 'the old hold is untouched')
     const broken = 'backups/cloudflare/business-os-cloudflare-broken.json'
-    world.env.ASSETS._set(broken, text.replace('"products":{', '"products_gone":{'), { customMetadata: { format: 'business-os-cloudflare-backup' } })
+    world.env.ASSETS._set(broken, setWithout(text, 'products'), { customMetadata: { format: 'business-os-cloudflare-backup' } })
     world.setHold({ ...half, backupKey: broken })
     const rows = world.fingerprint(tables)
     const later = await restore(broken)
@@ -162,17 +171,17 @@ async function main() {
     const section = await backupLib.createSectionBackup(world.env, ['customers'], 'manual')
     const complete = put('complete', text)
     world.exec('DELETE FROM products', "UPDATE suppliers SET name='half restored'")
-    const half = held('inserting', 130)
-    for (const [name, key] of [
-      ['only customers', section.key],
-      ['every table but one', put('one-less', text.replace('"suppliers":{', '"suppliers_gone":{'))],
-      ['every table, but its rows do not add up', put('miscounted', text.replace(/"rowCount":\d+/, '"rowCount":3'))],
+    const half = held('inserting', STOPPED)
+    for (const [name, key, code] of [
+      ['only customers', section.key, 'restore_not_complete'],
+      ['every table but one', put('one-less', setWithout(text, 'suppliers')), 'restore_not_complete'],
+      ['every table, but its rows do not add up', put('miscounted', text.replace(/"rowCount":\d+/, '"rowCount":3')), 'restore_unreadable'],
     ]) {
       world.setHold(half)
       const rows = world.fingerprint(tables)
       const answer = await restore(key)
       assert.equal(answer.status, 409, `${name}: ${answer.text}`)
-      assert.equal(answer.body.code, 'restore_not_complete', name)
+      assert.equal(answer.body.code, code, name)
       assert.deepEqual(JSON.parse(world.hold()), half, `${name}: the hold is untouched`)
       assert.deepEqual(world.fingerprint(tables), rows, name)
     }
@@ -191,7 +200,7 @@ async function main() {
     await new Promise((resolve) => setTimeout(resolve, 1100))
     const waiting = await backupLib.createCloudflareBackup(world.env, 'manual')
     assert.equal((await restore(waiting.key)).status, 409, 'control: a real waiting import still stops a restore from starting')
-    world.setHold({ ...held('inserting', 130), backupKey: waiting.key })
+    world.setHold({ ...held('inserting', STOPPED), backupKey: waiting.key })
     const again = await restore(waiting.key)
     assert.equal(again.status, 200, again.text)
     assert.equal(world.hold(), null)
@@ -216,12 +225,12 @@ async function main() {
   await check('a file without a single table is not a backup, with or without a stopped restore', async () => {
     const empty = 'backups/cloudflare/business-os-cloudflare-empty.json'
     world.env.ASSETS._set(empty, '{}', { customMetadata: { format: 'business-os-cloudflare-backup' } })
-    for (const before of [null, held('inserting', 130), { ...held('inserting', 130), backupKey: empty }]) {
+    for (const before of [null, held('inserting', STOPPED), { ...held('inserting', STOPPED), backupKey: empty }]) {
       world.setHold(before)
       const rows = world.fingerprint(['audit_logs', ...tables])
       const answer = await restore(empty)
-      assert.ok(answer.status >= 400, answer.text)
-      assert.match(answer.body.error, /holds no tables/)
+      assert.equal(answer.status, 409, answer.text)
+      assert.equal(answer.body.code, 'restore_unreadable')
       assert.deepEqual(world.hold() && JSON.parse(world.hold()), before, 'the hold is as it was')
       assert.deepEqual(world.fingerprint(['audit_logs', ...tables]), rows, 'and no restore is written into the history')
     }
@@ -229,7 +238,7 @@ async function main() {
   })
 
   await check('a half-restored shop is not backed up: that set would push out a good one', async () => {
-    world.setHold(held('failed', 130))
+    world.setHold(held('failed', STOPPED))
     const sets = () => [...world.env.ASSETS._store.keys()].filter((key) => key.startsWith('backups/cloudflare/')).sort()
     const before = sets()
     const answer = await world.request(routes.backups, 'POST', '/', { type: 'export-folder' })
@@ -287,7 +296,7 @@ async function main() {
       assert.equal(cut.status, 500, `cut at ${limit}: ${cut.text}`)
       assert.equal(world.count('users'), accounts, `cut at ${limit}`)
       const stopped = JSON.parse(world.hold())
-      world.setHold({ ...stopped, updatedAt: ago(130) })
+      world.setHold({ ...stopped, updatedAt: ago(STOPPED) })
       const again = await restore()
       assert.equal(again.status, 200, `run again after ${limit}: ${again.text}`)
       assert.deepEqual(world.fingerprint(tables), good)

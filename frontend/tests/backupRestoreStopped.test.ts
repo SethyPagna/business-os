@@ -1,6 +1,6 @@
 // A restore that stopped, and one that is too large, on the REAL Backup page in both language packs.
 //
-//   stopped    the server calls a hold `stopped` when it failed or was silent for two minutes. Whatever its phase, the banner says so and
+//   stopped    the server calls a hold `stopped` when it failed or was silent for ten minutes. Whatever its phase, the banner says so and
 //              offers Run again (the same backup, with the password and a confirmation) and Clear
 //   running    offers neither: nobody ends a running restore by mistake
 //   too large  the server refuses before anything changes; the page says so in the reader's language, what to do instead, and keeps saying it
@@ -39,7 +39,7 @@ const buttons = (surface: MountedSurface, name: string): MemoryNode[] => surface
 const sentences = (text: string) => text.split(/(?<=[.។])\s+/).filter(Boolean)
 const says = (surface: MountedSurface, text: string) => sentences(text).every((sentence) => surface.text().includes(sentence))
 const done = async () => ({ job_id: 'job', item: { id: 'job', status: 'completed', progress: 100, result: {} } })
-const tooLarge = async () => { throw Object.assign(new Error(packs.en.restore_too_large), { status: 409, code: 'restore_too_large' }) }
+const refusedWith = (code: string) => async () => { throw Object.assign(new Error(packs.en[code]), { status: 409, code }) }
 
 async function check(name: string, run: () => Promise<void>): Promise<void> {
   try { await run(); console.log(`PASS ${name}`) } catch (error) { failed += 1; console.error(`FAIL ${name}`); console.error(error) }
@@ -83,8 +83,8 @@ try {
       }
     })
 
-    await check(`${lang}: too large is refused in the reader's language and stays readable until the next try`, async () => {
-      let answer: () => Promise<unknown> = tooLarge
+    for (const code of ['restore_too_large', 'restore_newer_version', 'restore_unreadable']) await check(`${lang}: ${code} is said in the reader's language and stays readable until the next try`, async () => {
+      let answer: () => Promise<unknown> = refusedWith(code)
       const { surface, notices, state } = await mount(lang, { mode: 'restore', phase: 'inserting', backupKey: BACKUP, stopped: true }, () => answer())
       const again = async () => {
         await surface.type(surface.field('backup-maintenance-clear-password'), PASSWORD)
@@ -96,9 +96,9 @@ try {
       try {
         assert.equal(panel().length, 0)
         await again()
-        assert.equal(notices.at(-1), words.restore_too_large, 'the sentence alone, not "Import failed"')
+        assert.equal(notices.at(-1), words[code], 'the sentence alone, not "Import failed"')
         assert.equal(panel().length, 1)
-        assert.ok(says(surface, words.restore_too_large))
+        assert.ok(says(surface, words[code]))
         assert.equal(buttons(surface, words.restore_maintenance_clear).length, 1, 'the stopped restore is still there to clear')
         answer = async () => { state.held = null; return done() }
         await again()
@@ -115,7 +115,9 @@ try {
   await check('the Worker sends the codes this page translates, with the English of the pack', async () => {
     const lib = readFileSync(new URL('../../cloudflare/src/lib/backup.ts', import.meta.url), 'utf8')
     const route = readFileSync(new URL('../../cloudflare/src/routes/backups.ts', import.meta.url), 'utf8')
-    assert.ok(lib.includes(`RESTORE_TOO_LARGE_CODE = 'restore_too_large'`) && lib.includes(`'${packs.en.restore_too_large}'`))
+    for (const [name, code] of [['TOO_LARGE', 'restore_too_large'], ['NEWER', 'restore_newer_version'], ['UNREADABLE', 'restore_unreadable']]) {
+      assert.ok(lib.includes(`RESTORE_${name}_CODE = '${code}'`) && lib.includes(`RESTORE_${name}_TEXT = '${packs.en[code]}'`), code)
+    }
     assert.ok(lib.includes(`RESET_TOO_LARGE_CODE = 'reset_too_large'`) && lib.includes(`'${packs.en.reset_too_large}'`))
     for (const code of ['restore_still_running', 'restore_not_complete']) {
       assert.ok(route.includes(`{ code: '${code}', error: '${packs.en[code]}' }`), code)
@@ -130,11 +132,11 @@ try {
     }
   })
 
-  await check('a Google Drive copy that is too large is not offered for a restore', async () => {
+  await check('a Google Drive copy that cannot be restored here is not offered for a restore', async () => {
     const page = readFileSync(new URL('../src/components/utils-settings/Backup.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
     const stage = page.slice(page.indexOf('const stageLatestForRestore'), page.indexOf('const disconnect = async'))
-    assert.match(stage, /if \(refusal === RESTORE_TOO_LARGE_CODE\) \{\n\s+onRestoreRefused\?\.\(\)\n\s+return\n\s+\}/)
-    assert.ok(stage.indexOf('RESTORE_TOO_LARGE_CODE') < stage.indexOf('onRestoreStaged?.(backupKey)'), 'asked before the copy is put in the restore box')
+    assert.match(stage, /if \(isRefusedSetCode\(refusal\)\) \{\n\s+onRestoreRefused\?\.\(refusal\)\n\s+return\n\s+\}/)
+    assert.ok(stage.indexOf('isRefusedSetCode(refusal)') < stage.indexOf('onRestoreStaged?.(backupKey)'), 'asked before the copy is put in the restore box')
   })
 } finally {
   await harness.close()

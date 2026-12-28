@@ -465,7 +465,8 @@ async function run() {
       '../lib/destructiveStepUp': { denyUnlessCurrentPassword: async () => null, denyUnlessDefaultAdmin: async () => null },
       '../lib/backup': {
         CLOUDFLARE_BACKUP_KEEP: 2, restoreCloudflareBackup: async (_env, key) => ({ key }), storeSystemJob: async (_env, job) => job,
-        planCloudflareRestore: async () => ({ fits: true }),
+        planCloudflareRestore: async () => ({ fits: true }), finishesStoppedRestore: async () => true, // test-restore-stopped-hold-pure owns both questions
+        RestoreRefusedError: class extends Error {}, RestoreTooLargeError: class extends Error {},
       },
       '../lib/maintenance': {
         beginMaintenance: async () => ({ token: 'restore-token' }), updateMaintenance: async () => {},

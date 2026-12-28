@@ -19,7 +19,7 @@
 import type { Env } from '../index'
 import { getBuildStamp, isUnstampedBuild, type BuildStamp } from './buildStamp'
 import { getPlanLimits } from './planTier'
-import { ensureCoreDataInvariantsForBuildOnce, ensureCoreDataInvariantsOnce } from './coreDataInvariants'
+import { ensureCoreDataInvariantsForBuildOnce, ensureCoreDataInvariantsOnce, isCoreDataHeld } from './coreDataInvariants'
 
 /** `revision:sourceHash` of a stamped build, or null when unstamped. */
 export function coreInvariantsBuildKey(stamp: BuildStamp = getBuildStamp()): string | null {
@@ -27,17 +27,10 @@ export function coreInvariantsBuildKey(stamp: BuildStamp = getBuildStamp()): str
   return `${stamp.revision}:${stamp.sourceHash}`
 }
 
-/** Under a maintenance hold nothing is seeded (coreDataInvariants.ts): the request goes on, and the next one asks again. */
 export async function ensureCoreDataInvariantsForRequest(env: Env): Promise<void> {
-  try { await ensureForThisBuild(env) } catch (error) {
-    if ((error as { code?: unknown } | null)?.code !== 'core_invariants_held') throw error
-  }
-}
-
-async function ensureForThisBuild(env: Env): Promise<void> {
   const buildKey = coreInvariantsBuildKey()
   if (!buildKey) {
-    await ensureCoreDataInvariantsOnce(env)
+    try { await ensureCoreDataInvariantsOnce(env) } catch (error) { if (!isCoreDataHeld(error)) throw error }
     return
   }
   await ensureCoreDataInvariantsForBuildOnce(env, {

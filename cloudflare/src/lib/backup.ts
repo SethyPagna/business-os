@@ -5,7 +5,7 @@ import { getPlanLimits } from './planTier'
 import { planHasFeature, planWithoutGrant } from './productPlan'
 import { scheduledBackupCoverageMs, scheduledBackupGate, scheduledBackupNightOf } from './backupSchedule'
 import { copyObject, listObjects } from './r2'
-import { streamBackupEvents } from './backupRestoreStream'
+import { streamBackupEvents, type BackupStreamEvent } from './backupRestoreStream'
 import { assertCustomTableName } from './customTableName'
 import { containsEmbeddedMarkup, judgeStoredMedia, otherMediaContentType } from './uploadSecurity'
 
@@ -170,6 +170,8 @@ export const BACKUP_TABLES = [
   'units',
   'suppliers',
   'customers',
+  // 0166: the merged customers as they were (names, phones), the only way back from that merge. No foreign keys, so its position is free.
+  'customer_merge_map_0166',
   'customer_receivables',
   'supplier_invoices',
   'customer_share_submissions',
@@ -1712,11 +1714,11 @@ export const RESTORE_DELETE_STATEMENTS_PER_TRANSACTION = RESTORE_TRANSACTION_MAX
 /** Rows per insert transaction, and insert transactions per progress write. */
 const RESTORE_ROWS_PER_BATCH = 80
 const RESTORE_BATCHES_PER_PROGRESS = 10
-/** A running restore shows a sign of life at least this often; lib/maintenance.ts RESTORE_SILENT_MS is four times as long. */
+/** A running restore shows a sign of life at least this often; lib/maintenance.ts RESTORE_SILENT_MS is twenty times as long. */
 export const RESTORE_BEAT_MS = 30_000
-/** Calls of the whole request that do not depend on the set (27 measured, and a few of the middleware): sign-in, password, hold, checks, delete plan, audit, epoch, release. */
-export const RESTORE_FIXED_CALLS = 32
-const RESTORE_CALLS_PER_TABLE = 3 // its progress (read and write) and its columns
+/** Calls of the whole request that do not depend on the set: sign-in, password, hold, checks, delete plan, audit, epoch, release, and a few of the middleware. */
+export const RESTORE_FIXED_CALLS = 38
+const RESTORE_CALLS_PER_TABLE = 2 // its progress, read and write
 /** Put back in the same transaction that deletes them, so that a restore that stops never leaves a shop nobody can sign in to. */
 const RESTORE_ACCOUNT_TABLES: readonly string[] = ['roles', 'users']
 /** Never more than this, whatever the plan allows: more calls, or more pictures (two storage calls each), outlast the ten minutes the page waits. */
@@ -1750,11 +1752,78 @@ export function restoreRunNeed(env: Env, tableRows: ReadonlyMap<string, number>,
 export const RESTORE_TOO_LARGE_CODE = 'restore_too_large'
 export const RESTORE_TOO_LARGE_TEXT = 'This backup is too large to restore here. Nothing was changed. To go back in time, ask your provider: the database keeps its own history (Cloudflare: 30 days, Free plan 7 days).'
 
-export class RestoreTooLargeError extends Error {
-  readonly code = RESTORE_TOO_LARGE_CODE
+/** A restore refused before it touched anything; the page says it in the reader's language by its code. */
+export class RestoreRefusedError extends Error {
+  constructor(readonly code: string, text: string, options?: ErrorOptions) {
+    super(text, options)
+    this.name = 'RestoreRefusedError'
+  }
+}
 
+export const RESTORE_NEWER_CODE = 'restore_newer_version'
+export const RESTORE_NEWER_TEXT = 'This backup comes from a newer version of the system. Nothing was changed. Update the system first, then restore it.'
+export const RESTORE_UNREADABLE_CODE = 'restore_unreadable'
+export const RESTORE_UNREADABLE_TEXT = 'This backup file is incomplete or cannot be read. Nothing was changed. Choose another backup.'
+
+/** What a set says about itself and what it really holds, collected while its rows go by. */
+type SetContents = { format: string; formatVersion: number; summary: BackupPayload['summary'] | null; columns: Map<string, string[]>; rows: number }
+
+const emptySetContents = (): SetContents => ({ format: '', formatVersion: 0, summary: null, columns: new Map(), rows: 0 })
+
+function collectSetContents(set: SetContents, event: BackupStreamEvent): void {
+  if (event.type === 'table') set.columns.set(event.table, event.columns)
+  else if (event.type === 'row') set.rows += 1
+  else if (event.key === 'format') set.format = String(event.value ?? '')
+  else if (event.key === 'formatVersion') set.formatVersion = Number(event.value)
+  else if (event.key === 'summary') set.summary = event.value as BackupPayload['summary']
+}
+
+/** Complete means: the tables and rows it holds are the ones it was closed with. Asked before the first delete. */
+function refuseIncompleteSet(set: SetContents): void {
+  if (set.format === 'business-os-cloudflare-backup' && set.formatVersion > 1) throw new RestoreRefusedError(RESTORE_NEWER_CODE, RESTORE_NEWER_TEXT)
+  if (set.format !== 'business-os-cloudflare-backup' || set.formatVersion !== 1 || !set.columns.size
+    || Number(set.summary?.tableCount) !== set.columns.size || Number(set.summary?.rowCount) !== set.rows) {
+    throw new RestoreRefusedError(RESTORE_UNREADABLE_CODE, RESTORE_UNREADABLE_TEXT)
+  }
+}
+
+type LiveVersion = { columns: ReadonlyMap<string, ReadonlySet<string>>; newest: string | null; highest: number | null }
+
+/** The columns of every table a backup may hold, and which migrations this database has had. */
+async function readLiveVersion(env: Env, hasMigrationList?: boolean): Promise<LiveVersion> {
+  const listed = await env.DB.prepare(`SELECT m.name AS table_name, c.name AS column_name FROM sqlite_master AS m JOIN pragma_table_info(m.name) AS c
+    WHERE m.type = 'table' AND m.name IN (SELECT value FROM json_each(?))`).bind(JSON.stringify([...BACKUP_TABLES, 'd1_migrations'])).all<{ table_name: string; column_name: string }>()
+  countRawRows(listed)
+  const columns = new Map<string, Set<string>>()
+  for (const { table_name, column_name } of listed.results || []) columns.set(table_name, (columns.get(table_name) ?? new Set()).add(column_name))
+  if (!(hasMigrationList ?? columns.has('d1_migrations'))) return { columns, newest: null, highest: null }
+  const applied = await env.DB.prepare('SELECT name FROM d1_migrations ORDER BY id DESC').all<{ name: string }>()
+  countRawRows(applied)
+  const names = (applied.results || []).map((row) => row.name)
+  return { columns, newest: names[0] ?? null, highest: names.reduce<number | null>((most, name) => Math.max(most ?? 0, migrationNumber(name) ?? 0), null) }
+}
+
+/**
+ * A restore writes only the columns this database has, so a set from a newer version would lose what the newer ones hold. Migrations are not
+ * applied in the order of their numbers (0343 came after 0345): a number above every one applied here, or a table or column unknown here, is newer.
+ * No column or table a backup holds was ever removed (test-restore-across-migrations-pure.cjs), so an older set never looks newer.
+ * Tables of the custom namespace are no restore targets and are passed over.
+ */
+function isNewerSet(columnsOfSet: ReadonlyMap<string, readonly string[]>, migration: string | null | undefined, live: LiveVersion): boolean {
+  const number = migrationNumber(migration)
+  return (number != null && live.highest != null && number > live.highest) || [...columnsOfSet].some(([table, columns]) => {
+    const here = live.columns.get(table)
+    return here ? columns.some((column) => !here.has(column)) : !table.startsWith('ct_')
+  })
+}
+
+function refuseNewerSet(set: SetContents, live: LiveVersion): void {
+  if (isNewerSet(set.columns, set.summary?.schemaMigration, live)) throw new RestoreRefusedError(RESTORE_NEWER_CODE, RESTORE_NEWER_TEXT)
+}
+
+export class RestoreTooLargeError extends RestoreRefusedError {
   constructor(readonly need: RestoreRunNeed) {
-    super(RESTORE_TOO_LARGE_TEXT)
+    super(RESTORE_TOO_LARGE_CODE, RESTORE_TOO_LARGE_TEXT)
     this.name = 'RestoreTooLargeError'
   }
 }
@@ -2066,7 +2135,7 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
   const documentRows = new Map<string, number>()
   const accountRows = new Map<string, { columns: string[]; rows: Record<string, unknown>[] }>()
   let documentPictures = 0
-  let pass1Summary: BackupPayload['summary'] | null = null
+  const contents = emptySetContents()
   const admitStockRow = restoreStockAdmission()
   const stockTableOrder = ['products', 'product_batches', 'branch_stock', 'branch_batch_stock', 'damaged_stock_lots']
   let lastStockTableIndex = -1
@@ -2081,6 +2150,7 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
           lastStockTableIndex = index
         }
       }
+      collectSetContents(contents, ev)
       if (ev.type === 'table' && RESTORE_ACCOUNT_TABLES.includes(ev.table)) accountRows.set(ev.table, { columns: ev.columns, rows: [] })
       if (ev.type === 'row') accountRows.get(ev.table)?.rows.push(ev.row)
       if (ev.type === 'row') { admitStockRow(ev.table, ev.row); documentRows.set(ev.table, (documentRows.get(ev.table) ?? 0) + 1) }
@@ -2094,11 +2164,7 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
         throw new Error('Invalid custom table metadata: missing name column.')
       }
       if (ev.type === 'row' && ev.table === 'custom_tables') assertCustomTableName(ev.row?.name)
-      if (ev.type === 'table' && !documentTables.has(ev.table)) {
-        documentTables.add(ev.table)
-      } else if (ev.type === 'meta' && ev.key === 'summary') {
-        pass1Summary = ev.value as BackupPayload['summary']
-      }
+      if (ev.type === 'table') documentTables.add(ev.table)
       // Only inactive product/lot identities are retained, with a hard cap.
     }
   } finally {
@@ -2121,24 +2187,14 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
     }
   }
 
-  // Schema guard (Part-77): the insert below writes only the intersection of
-  // the backup's columns and the live table's columns, so restoring a backup
-  // taken on a NEWER schema would silently DROP whatever the newer columns
-  // held. Refuse that direction outright -- and refuse BEFORE any delete, so
-  // a refused restore changes nothing. The other direction (live newer than
-  // the backup) is legitimate -- new columns fill with their defaults -- and
-  // is reported, not blocked. Backups from before this stamp carry no
-  // schemaMigration and skip the comparison.
-  const backupMigration = pass1Summary?.schemaMigration ?? null
-  const liveMigration = await latestAppliedMigration(env, liveSchema.tables)
+  // The same two questions planCloudflareRestore asked, about the bytes that are really about to be restored. An older set is legitimate:
+  // its missing columns take their defaults, and what later migrations did to the rows is done again after the inserts.
+  refuseIncompleteSet(contents)
+  const live = await readLiveVersion(env, liveSchema.tables.has('d1_migrations'))
+  refuseNewerSet(contents, live)
+  const backupMigration = contents.summary?.schemaMigration ?? null
+  const liveMigration = live.newest
   const backupMigrationNumber = migrationNumber(backupMigration)
-  const liveMigrationNumber = migrationNumber(liveMigration)
-  if (backupMigrationNumber != null && liveMigrationNumber != null && backupMigrationNumber > liveMigrationNumber) {
-    throw new Error(
-      `This backup was taken on a newer database schema (${backupMigration}) than this deployment has applied (${liveMigration}). `
-      + 'Apply the pending migrations first, then restore -- restoring now would silently drop the newer columns??data.',
-    )
-  }
   const schemaMismatch = backupMigration && liveMigration && backupMigration !== liveMigration
     ? { backup: backupMigration, live: liveMigration }
     : null
@@ -2208,8 +2264,7 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
     // The accounts come back in the transaction that deletes them: if this run stops later, somebody can still sign in and run it again.
     for (const [table, held] of accountRows) {
       if (!orderedTables.includes(table)) continue
-      const live = new Set(await tableColumns(env, table))
-      const columns = held.columns.filter((column) => live.has(column))
+      const columns = held.columns
       if (!columns.length) continue
       const values = columns.map((_, index) => `json_extract(value, '$[${index}]')`).join(', ')
       const insert = `INSERT INTO ${qid(table)} (${columns.map(qid).join(', ')}) SELECT ${values} FROM json_each(?) ORDER BY key`
@@ -2221,7 +2276,6 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
     statementCount += await runRestoreDeletePlan(env.DB, deletes, () => restoreStockAuthority(env, restoreToken || '', source))
 
     // Pass 2: stream rows and insert in bounded batches, per table.
-    const liveColumnsCache = new Map<string, Set<string>>()
     let insertSql = ''
     let insertColumns: string[] = []
     let batch: D1PreparedStatement[] = []
@@ -2262,9 +2316,7 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
         }
         restoreTable = ''
         if (!orderedTables.includes(ev.table) || accountRows.has(ev.table)) { insertSql = ''; insertColumns = []; continue }
-        let liveColumns = liveColumnsCache.get(ev.table)
-        if (!liveColumns) { liveColumns = new Set(await tableColumns(env, ev.table)); liveColumnsCache.set(ev.table, liveColumns) }
-        insertColumns = ev.columns.filter((c) => liveColumns!.has(c))
+        insertColumns = ev.columns // every one is known here: refuseNewerSet
         if (!insertColumns.length) { insertSql = ''; continue }
         // sql-bound-params: bounded by construction -- one parameter per COLUMN,
         // one statement per row, and a table has far fewer than 100 columns, so
@@ -2292,6 +2344,10 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
     if (orderedTables.includes('users') && (backupMigrationNumber == null || backupMigrationNumber < ACCOUNT_ORGANIZATION_MIGRATION)) {
       await assignRestoredAccountsOrganization(env, restoreToken || '', source)
     }
+    // Loaded on demand: a set with the same last migration and every column of today has nothing to catch up on.
+    const older = backupMigration !== liveMigration || [...contents.columns].some(([table, columns]) => columns.length < (live.columns.get(table)?.size ?? 0))
+    const repeatedMigrations = older ? await (await import('./restoredRowChanges')).repeatRowChanges(contents.columns, backupMigrationNumber, live.columns,
+      async (statements) => { await executeRawRestoreStockTransaction(env.DB, statements.map((sql) => env.DB.prepare(sql)), await restoreStockAuthority(env, restoreToken || '', source)) }) : []
     await onProgress?.({ phase: 'assets' })
     lastSignMs = Date.now()
 
@@ -2352,6 +2408,7 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
       withheldAssets: withheldAssets.length ? withheldAssets : undefined,
       schemaMigration: backupMigration,
       permissionRowsMaterialized: permissionRowsMaterialized || undefined,
+      repeatedMigrations: repeatedMigrations.length ? repeatedMigrations : undefined,
       schemaMismatch: schemaMismatch || undefined,
       tablesNotInBackup: tablesNotInBackup.length ? tablesNotInBackup : undefined,
     }
@@ -2372,8 +2429,8 @@ async function readBackupSummaryTail(env: Env, key: string): Promise<BackupPaylo
   try { return JSON.parse(/"summary":(\{[^{}]*\})\}\s*$/.exec(text)?.[1] ?? 'null') } catch { return null }
 }
 
-// Whether one run can restore this set, asked BEFORE anything is held or deleted. The summary alone refuses the clear cases; otherwise the
-// rows of each table are counted from the document, only until they are too many. Reads storage only, never the database.
+// Whether one run can restore this set, asked BEFORE anything is held or deleted. The summary alone refuses the clear cases; otherwise the whole
+// document is read, its rows counted until they are too many, and an incomplete set or one from a newer version refused (RestoreRefusedError).
 export async function planCloudflareRestore(env: Env, source: string): Promise<RestoreRunNeed> {
   const key = resolveBackupKey(source)
   const summary = await readBackupSummaryTail(env, key)
@@ -2386,20 +2443,28 @@ export async function planCloudflareRestore(env: Env, source: string): Promise<R
   const lifecycle = await getCloudflareBackupState(env, key.slice(CLOUDFLARE_BACKUP_PREFIX.length).replace(/\.json$/, ''))
   let pictures = lifecycle?.copiedKeys.length ?? 0
   const tableRows = new Map<string, number>()
+  const contents = emptySetContents()
   const body = await openBackupStream(env, key)
   try {
     for await (const event of streamBackupEvents(body)) {
+      collectSetContents(contents, event)
       if (event.type === 'table' && (BACKUP_TABLES as readonly string[]).includes(event.table)) tableRows.set(event.table, tableRows.get(event.table) ?? 0)
       else if (event.type === 'row' && tableRows.has(event.table)) {
         const count = tableRows.get(event.table)! + 1
         tableRows.set(event.table, count)
-        if (count % (RESTORE_ROWS_PER_BATCH * RESTORE_BATCHES_PER_PROGRESS) === 0 && !restoreRunNeed(env, tableRows, pictures).fits) break
+        if (count % (RESTORE_ROWS_PER_BATCH * RESTORE_BATCHES_PER_PROGRESS) === 0) {
+          const need = restoreRunNeed(env, tableRows, pictures)
+          if (!need.fits) return need
+        }
       } else if (!lifecycle && event.type === 'meta' && event.key === 'r2') pictures = (event.value as BackupPayload['r2'] | null)?.copiedKeys?.length ?? 0
     }
+  } catch (error) {
+    throw new RestoreRefusedError(RESTORE_UNREADABLE_CODE, RESTORE_UNREADABLE_TEXT, { cause: error })
   } finally {
     await body.cancel().catch(() => {})
   }
-  if (!tableRows.size) throw new Error('This file is not a backup: it holds no tables. Nothing was changed.')
+  refuseIncompleteSet(contents)
+  refuseNewerSet(contents, await readLiveVersion(env))
   return restoreRunNeed(env, tableRows, pictures)
 }
 
@@ -2417,11 +2482,14 @@ export async function finishesStoppedRestore(env: Env, source: string, stoppedSo
 export async function validateCloudflareBackup(env: Env, source: string) {
   const key = resolveBackupKey(source)
   const streamed = await inspectCloudflareBackupStream(await openBackupStream(env, key))
-  const dependencyError = restoreDependencyError(await discoverRestoreSchema(env), new Set(streamed.tableNames))
+  const liveSchema = await discoverRestoreSchema(env)
+  const dependencyError = restoreDependencyError(liveSchema, new Set(streamed.tableNames))
+  const live = await readLiveVersion(env, liveSchema.tables.has('d1_migrations'))
   const backupName = key.slice(CLOUDFLARE_BACKUP_PREFIX.length).replace(/\.json$/, '')
   const lifecycle = await getCloudflareBackupState(env, backupName)
   const copiedCount = lifecycle?.copiedKeys.length ?? streamed.r2?.copiedKeys?.length ?? streamed.summary?.assetsBackedUp ?? 0
   const need = restoreRunNeed(env, streamed.tableRows, copiedCount)
+  const restoreErrorCode = isNewerSet(streamed.tableColumns, streamed.summary?.schemaMigration, live) ? RESTORE_NEWER_CODE : need.fits ? undefined : RESTORE_TOO_LARGE_CODE
   const assetCount = lifecycle?.assets.length ?? streamed.r2?.assets?.length ?? streamed.summary?.assetCount ?? 0
   return {
     key,
@@ -2435,8 +2503,8 @@ export async function validateCloudflareBackup(env: Env, source: string) {
     assetCount,
     status: lifecycle?.status || 'finalized',
     failedAssets: lifecycle?.failedKeys.length || 0,
-    restoreErrorCode: need.fits ? undefined : RESTORE_TOO_LARGE_CODE,
-    restorable: (!lifecycle || lifecycle.status === 'finalized') && !dependencyError && need.fits,
+    restoreErrorCode,
+    restorable: (!lifecycle || lifecycle.status === 'finalized') && !dependencyError && !restoreErrorCode,
     restoreError: dependencyError || undefined,
   }
 }
@@ -2451,6 +2519,7 @@ export type StreamedBackupInspection = {
   rowCount: number
   tableNames: string[]
   tableRows: Map<string, number>
+  tableColumns: Map<string, string[]>
 }
 
 /**
@@ -2473,13 +2542,14 @@ export async function inspectCloudflareBackupStream(
   let rowCount = 0
   const tableNames: string[] = []
   const tableRows = new Map<string, number>()
+  const tableColumns = new Map<string, string[]>()
   for await (const event of streamBackupEvents(body)) {
     if (event.type !== 'meta') tableRows.set(event.table, (tableRows.get(event.table) ?? 0) + (event.type === 'row' ? 1 : 0))
     if (event.type === 'table' && event.table === 'custom_tables' && !event.columns.includes('name')) {
       throw new Error('Invalid custom table metadata: missing name column.')
     }
     if (event.type === 'row' && event.table === 'custom_tables') assertCustomTableName(event.row?.name)
-    if (event.type === 'table') { tableCount += 1; tableNames.push(event.table) }
+    if (event.type === 'table') { tableCount += 1; tableNames.push(event.table); tableColumns.set(event.table, event.columns) }
     else if (event.type === 'row') rowCount += 1
     else if (event.key === 'format') format = String(event.value || '')
     else if (event.key === 'formatVersion') formatVersion = Number(event.value || 0)
@@ -2498,7 +2568,7 @@ export async function inspectCloudflareBackupStream(
   if (Number(summary.tableCount) !== tableCount || Number(summary.rowCount) !== rowCount) {
     throw new Error('Backup summary counts do not match its streamed table data')
   }
-  return { createdAt, source, runtime, summary, r2, tableCount, rowCount, tableNames, tableRows }
+  return { createdAt, source, runtime, summary, r2, tableCount, rowCount, tableNames, tableRows, tableColumns }
 }
 
 export async function storeSystemJob(env: Env, job: Record<string, unknown>) {

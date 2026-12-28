@@ -169,12 +169,12 @@ export async function getMaintenance(env: Env): Promise<MaintenanceState | null>
   }
 }
 
-/** A running restore records its progress at least every RESTORE_BEAT_MS (lib/backup.ts); one silent this long has stopped. */
-export const RESTORE_SILENT_MS = 2 * 60 * 1000
+/** A running restore records its progress at least every RESTORE_BEAT_MS (lib/backup.ts); one silent this long has stopped. As long as the page waits for its answer. */
+export const RESTORE_SILENT_MS = 10 * 60 * 1000
 
 /**
  * A restore the platform stopped (call limit, processor time, a caller that went away) never writes 'failed', so its age decides:
- * only a stopped hold may be cleared or replaced. A last sign two minutes in the FUTURE is a wrong clock, not a running restore.
+ * only a stopped hold may be cleared or replaced. A last sign that far in the FUTURE is a wrong clock, not a running restore.
  */
 export function restoreHoldStopped(state: MaintenanceState | null, nowMs: number = Date.now()): boolean {
   if (state?.mode !== 'restore') return false

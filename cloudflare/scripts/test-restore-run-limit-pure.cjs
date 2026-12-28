@@ -129,7 +129,7 @@ async function main() {
     delete good.audit_logs; delete after.audit_logs // the restore writes its own row there
     assert.deepEqual(after, good)
     await nextSecond()
-    free.exec(customers(1, 20_000))
+    free.exec(customers(1, 36_000))
     const large = await lib.createCloudflareBackup(free.env, 'manual')
     const before = free.fingerprint(tables)
     const gets = free.env.ASSETS._ops.gets.length

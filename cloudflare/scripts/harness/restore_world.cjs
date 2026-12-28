@@ -10,7 +10,6 @@ const Module = require('node:module')
 const { createHash } = require('node:crypto')
 const { DatabaseSync } = require('node:sqlite')
 const { build } = require('esbuild')
-const { loadAll } = require('./load_migrations.cjs')
 const { makeFakeR2 } = require('./fake_r2.cjs')
 
 // RESTORE_WORLD_ROOT: the `cloudflare` folder of another checkout, to run the same test on the code before a change.
@@ -34,6 +33,7 @@ async function bundleRoutes() {
       export * as planTier from './src/lib/planTier.ts'
       export * as invariants from './src/lib/coreDataInvariants.ts'
       export * as gate from './src/lib/coreInvariantsGate.ts'
+      ${fs.existsSync(path.join(root, 'src/lib/restoredRowChanges.ts')) ? "export * as rowChanges from './src/lib/restoredRowChanges.ts'" : ''}
     ` },
     bundle: true, write: false, format: 'cjs', platform: 'node', external: ['cloudflare:*'], logLevel: 'error',
     plugins: [{ name: 'stubs', setup(b) {
@@ -54,13 +54,20 @@ class CallLimitError extends Error {
   constructor() { super('Too many API requests by single Worker invocation.') }
 }
 
-function openWorld({ planTier = 'paid' } = {}) {
+const MIGRATIONS = path.join(root, 'migrations')
+const migrationNames = () => fs.readdirSync(MIGRATIONS).filter((name) => name.endsWith('.sql')).sort()
+
+/** `leaveOut(name)`: the migrations this database has not had yet; world.migrate(name) applies one later, as a release does. */
+function openWorld({ planTier = 'paid', leaveOut = () => false } = {}) {
   const sqlite = new DatabaseSync(':memory:')
-  sqlite.exec('PRAGMA foreign_keys = OFF')
-  for (const sql of loadAll()) sqlite.exec(sql)
   sqlite.exec('CREATE TABLE d1_migrations(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TEXT DEFAULT CURRENT_TIMESTAMP)')
-  sqlite.prepare('INSERT INTO d1_migrations(name) VALUES(?)').run(fs.readdirSync(path.join(root, 'migrations')).filter((name) => name.endsWith('.sql')).sort().at(-1))
-  sqlite.exec('PRAGMA foreign_keys = ON')
+  const migrate = (name) => {
+    sqlite.exec('PRAGMA foreign_keys = OFF')
+    sqlite.exec(fs.readFileSync(path.join(MIGRATIONS, name), 'utf8'))
+    sqlite.prepare('INSERT INTO d1_migrations(name) VALUES(?)').run(name)
+    sqlite.exec('PRAGMA foreign_keys = ON')
+  }
+  for (const name of migrationNames()) if (!leaveOut(name)) migrate(name)
 
   // One counter per invocation (request); `limit` is what the platform allows one invocation.
   const meter = { calls: 0, limit: Infinity, log: null, beforeCall: null }
@@ -134,6 +141,7 @@ function openWorld({ planTier = 'paid' } = {}) {
   }
 
   const world = { sqlite, env, meter, kv, queued }
+  world.migrate = (name) => { migrate(name); cache.clear() }
   // Stock tables accept writes only inside a permitted transaction (the triggers of the migrations).
   world.exec = (...statements) => {
     sqlite.exec('BEGIN')
@@ -182,4 +190,4 @@ function openWorld({ planTier = 'paid' } = {}) {
   return world
 }
 
-module.exports = { bundleRoutes, openWorld, PASSWORD, ADMIN_ID }
+module.exports = { bundleRoutes, openWorld, migrationNames, MIGRATIONS, PASSWORD, ADMIN_ID }

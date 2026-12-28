@@ -153,7 +153,7 @@ async function main() {
         assert.equal((await small.prepare("SELECT COUNT(*) n FROM system_flags WHERE key='stock_transaction_permit'").first()).n, 0)
         if (mode === 'unknown') assert.equal((await small.prepare('SELECT id FROM ct_ignore').first()).id, 7)
       } else {
-        assert.match(output.error, mode === 'migration' ? /newer database schema/ : mode === 'custom-invalid' ? /Invalid custom table metadata/ : /missing dependency/)
+        assert.match(output.error, mode === 'migration' ? /newer version of the system/ : mode === 'custom-invalid' ? /Invalid custom table metadata/ : /missing dependency/)
         assert(!output.calls.some(sql => /^(DELETE|INSERT)/.test(sql)), 'refusal before destructive writes')
         assert.equal((await small.prepare("SELECT value FROM settings WHERE key='proof'").first()).value, 'LIVE')
       }

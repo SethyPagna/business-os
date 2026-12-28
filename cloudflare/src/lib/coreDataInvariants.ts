@@ -207,6 +207,10 @@ export type CoreDataInvariantsRun = {
   certifiedHealthy: boolean
 }
 
+const CORE_DATA_HELD = 'core_data_held'
+/** Something is missing and maintenance is on: nothing was written, and the next request asks again. */
+export const isCoreDataHeld = (error: unknown): boolean => (error as { code?: unknown } | null)?.code === CORE_DATA_HELD
+
 export async function runCoreDataInvariants(env: Env): Promise<CoreDataInvariantsRun> {
   const db = getDb(env)
 
@@ -249,7 +253,7 @@ export async function runCoreDataInvariants(env: Env): Promise<CoreDataInvariant
   }
   // A restore or a database copy empties tables for a while. What is missing then comes back by itself; a row seeded now would stand in its way.
   if (await db.prepare("SELECT 1 AS held FROM system_flags WHERE key = 'maintenance'").get()) {
-    throw Object.assign(new Error('Core data is not checked while maintenance is on.'), { code: 'core_invariants_held' })
+    throw Object.assign(new Error('Core data is not repaired while maintenance is on.'), { code: CORE_DATA_HELD })
   }
 
   // Prefer the configured identity (public_id, then slug); with none, adopt a
@@ -536,7 +540,8 @@ export type CoreInvariantsGateOptions = {
 // 'repaired'  the write-capable path ran (identity unhealthy or coverage missing)
 // 'deferred'  identity healthy; another isolate holds the scan lease right now
 // 'fallback'  reading the flag or taking the lease failed; the legacy check ran
-export type CoreInvariantsGateOutcome = 'verified' | 'checked' | 'repaired' | 'deferred' | 'fallback'
+// 'held'      something is missing but maintenance is on: nothing was written, and this isolate asks again
+export type CoreInvariantsGateOutcome = 'verified' | 'checked' | 'repaired' | 'deferred' | 'fallback' | 'held'
 
 type GateFlagRow = { flag: string | null; newUncovered: number | null }
 type GateFlag =
@@ -689,7 +694,11 @@ export function ensureCoreDataInvariantsForBuildOnce(env: Env, options: CoreInva
     return entry && entry.buildKey === options.buildKey && clock() < entry.retryAt ? entry.outcome : undefined
   }
   return shareBuild(env, `core-invariants-build:${options.buildKey}`, async () => {
-    const outcome = await ensureCoreDataInvariantsForBuild(env, options)
+    let outcome: CoreInvariantsGateOutcome
+    try { outcome = await ensureCoreDataInvariantsForBuild(env, options) } catch (error) {
+      if (isCoreDataHeld(error)) return 'held'
+      throw error
+    }
     buildGateEntry = {
       buildKey: options.buildKey,
       retryAt: outcome === 'deferred' ? clock() + (options.leaseMs ?? CORE_INVARIANTS_LEASE_MS) : Number.POSITIVE_INFINITY,
