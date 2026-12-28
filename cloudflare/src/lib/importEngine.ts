@@ -8522,10 +8522,11 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
                 // the positive lot-stock write in this same atomic group,
                 // without replacing its first received date or established
                 // cost identity. A legacy blank may be filled from this
-                // explicit receipt.
+                // explicit receipt. The earlier expiry stays: no unit under
+                // this date is shown as good for longer than it is.
                 group.push({
                   sql: `UPDATE product_batches SET received_at = COALESCE(NULLIF(received_at,''), @receivedAt), is_active = 1,
-                          expiry_date = COALESCE(date(@expiryDate), expiry_date),
+                          expiry_date = COALESCE(MIN(date(@expiryDate), NULLIF(expiry_date,'')), date(@expiryDate), expiry_date),
                           unit_cost_usd = COALESCE(unit_cost_usd, @unitCostUsd),
                           received_quantity = COALESCE(received_quantity, 0) + @qty,
                           received_cost_usd = CASE WHEN @receiptTotalCostUsd IS NULL THEN NULL
