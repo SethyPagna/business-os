@@ -1315,7 +1315,7 @@ export default function FilesPage() {
           'selected_files_deleted',
           `${bulkDeletableAssets.length} file(s) deleted`,
           `បានលុបឯកសារ ${bulkDeletableAssets.length}`,
-        ),
+        ).replace('{count}', String(bulkDeletableAssets.length)),
         'success',
       )
       setSelectedAssetIds(new Set())
@@ -1724,7 +1724,7 @@ export default function FilesPage() {
                       'some_files_in_use',
                       `${selectedAssets.length - bulkDeletableAssets.length} in use`,
                       `${selectedAssets.length - bulkDeletableAssets.length} កំពុងប្រើ`,
-                    )}
+                    ).replace('{count}', String(selectedAssets.length - bulkDeletableAssets.length))}
                   </span>
                 ) : null}
               </div>
@@ -1988,12 +1988,12 @@ export default function FilesPage() {
                   'delete_selected_partial_confirm',
                   `Delete ${bulkDeletableAssets.length} selected files? ${selectedAssets.length - bulkDeletableAssets.length} file(s) are still in use and will be skipped.`,
                   `លុបឯកសារដែលបានជ្រើស ${bulkDeletableAssets.length} មែនទេ? មាន ${selectedAssets.length - bulkDeletableAssets.length} ឯកសារកំពុងត្រូវបានប្រើ ហើយនឹងត្រូវរំលង។`,
-                )
+                ).replace('{count}', String(bulkDeletableAssets.length)).replace('{blocked}', String(selectedAssets.length - bulkDeletableAssets.length))
                 : tr(
                   'delete_selected_confirm',
                   `Delete ${bulkDeletableAssets.length} selected file(s)?`,
                   `លុបឯកសារដែលបានជ្រើស ${bulkDeletableAssets.length} មែនទេ?`,
-                )} />
+                ).replace('{count}', String(bulkDeletableAssets.length))} />
             </p>
             <div>
               <label className="mb-1 block text-sm text-slate-600 dark:text-slate-300">

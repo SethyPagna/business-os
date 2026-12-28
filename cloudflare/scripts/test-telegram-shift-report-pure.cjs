@@ -104,7 +104,7 @@ const lowStockRule = loadReal('lib/lowStockSettings.ts', { './db': noDb })
 const lowStockStub = { ...lowStockRule, loadLowStockConfig: async () => lowStockRule.DEFAULT_LOW_STOCK_CONFIG }
 // The drawer arithmetic is the REAL shared one (lib/shiftReconciliation.ts):
 // the report must not grow a private second formula for the Difference line.
-const shiftReconciliation = loadReal('lib/shiftReconciliation.ts', {
+const shiftReconciliation = loadReal('lib/shiftReconciliation.ts', { './saleStatusResolution': require('./harness/sale_status_resolution.cjs'),
   './db': noDb, './salesAnalytics': salesAnalytics, './nativeSaleChange': nativeSaleChange,
   './paymentMethodRegistry': loadReal('lib/paymentMethodRegistry.ts'),
 })

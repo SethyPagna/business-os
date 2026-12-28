@@ -11,7 +11,7 @@ import { getDb, getImportFencedDb, isImportMaintenanceFenceError, isRetryableD1E
 import { getPlanLimits } from './planTier'
 import { dispatchImportWork } from './queueDispatch'
 import { chunkForBinding } from './sqlBinding'
-import { stockedProductIds, productStockGuardStatement, PRODUCT_HAS_STOCK_CODE } from './productStockGuard'
+import { stockedProductIds, openSaleProductIds, productStockGuardStatement, PRODUCT_HAS_STOCK_CODE, PRODUCT_IN_OPEN_SALE_CODE } from './productStockGuard'
 import { bumpVersion } from './cache'
 import { broadcast, type BroadcastChannel } from '../durable-objects/broadcastHub'
 import { actorSnapshot } from './actorSnapshot'
@@ -35,6 +35,8 @@ interface EntityConfig {
   // A contact with history is kept (lib/contactDeleteGuard.ts), exactly as
   // the single-row DELETE routes refuse it.
   deleteMode: 'soft' | 'hard'
+  // A hard delete keeps these values of the row in its history.
+  historyColumns?: readonly string[]
   // Entity-specific statements beyond the core delete, scoped to this chunk.
   buildExtraStatements: (db: D1Compat, ids: number[], reason: string, user: { id: number | null; name: string | null }, jobId: string) => Promise<D1Statement[]>
 }
@@ -95,14 +97,17 @@ export const ENTITY_CONFIGS: Record<BulkDeleteEntityType, EntityConfig> = {
   // statements beyond the core delete + audit row every entity gets.
   customers: {
     table: 'customers', idColumn: 'id', auditEntity: 'customer', cacheKey: 'customers',
+    historyColumns: ['id', 'name', 'phone', 'email', 'address', 'notes', 'membership_number', 'gender', 'created_at'],
     deleteMode: 'hard', buildExtraStatements: NO_EXTRA_STATEMENTS,
   },
   suppliers: {
     table: 'suppliers', idColumn: 'id', auditEntity: 'supplier', cacheKey: 'suppliers',
+    historyColumns: ['id', 'name', 'phone', 'email', 'address', 'company', 'contact_person', 'notes', 'gender', 'created_at'],
     deleteMode: 'hard', buildExtraStatements: NO_EXTRA_STATEMENTS,
   },
   delivery_contacts: {
     table: 'delivery_contacts', idColumn: 'id', auditEntity: 'delivery_contact', cacheKey: 'deliveryContacts',
+    historyColumns: ['id', 'name', 'phone', 'address', 'area', 'notes', 'gender', 'created_at'],
     deleteMode: 'hard', buildExtraStatements: NO_EXTRA_STATEMENTS,
   },
 }
@@ -174,7 +179,9 @@ async function runProductDeleteChunk(env: Env, db: D1Compat, job: JobRow, allIds
   const chunk = allIds.slice(cursor, cursor + getPlanLimits(env).bulkDeleteChunkSize)
   const present = (await db.prepare(`SELECT id FROM products WHERE is_active=1
     AND id IN (SELECT value FROM json_each(@ids))`).all<{ id: number }>({ ids: JSON.stringify(chunk) })).map(row => Number(row.id))
-  const blocked = await stockedProductIds(db, present)
+  const stocked = await stockedProductIds(db, present)
+  const onOpenSale = (await openSaleProductIds(db, present)).filter(id => !stocked.includes(id))
+  const blocked = [...stocked, ...onOpenSale]
   const blockedSet = new Set(blocked)
   const pending = present.filter(id => !blockedSet.has(id))
   const failed = [...new Set([...JSON.parse(job.failed_ids_json || '[]') as number[], ...blocked])]
@@ -196,7 +203,8 @@ async function runProductDeleteChunk(env: Env, db: D1Compat, job: JobRow, allIds
       status=@status,finished_at=CASE WHEN @status='completed' THEN CURRENT_TIMESTAMP ELSE NULL END,
       last_error=@error,updated_at=CURRENT_TIMESTAMP WHERE id=@id AND processed_count=@cursor AND status='processing'`,
     params: { id: job.id, cursor, next, failedCount: failed.length, failedIds: JSON.stringify(failed),
-      status: completed ? 'completed' : 'processing', error: blocked.length ? `${PRODUCT_HAS_STOCK_CODE}: ${JSON.stringify(blocked)}` : job.last_error },
+      status: completed ? 'completed' : 'processing', error: stocked.length ? `${PRODUCT_HAS_STOCK_CODE}: ${JSON.stringify(stocked)}`
+        : onOpenSale.length ? `${PRODUCT_IN_OPEN_SALE_CODE}: ${JSON.stringify(onOpenSale)}` : job.last_error },
   }]
   try {
     // One attempt: acknowledgement loss is recovered from the atomic cursor,
@@ -363,9 +371,12 @@ export async function runBulkDeleteJob(env: Env, jobId: string): Promise<void> {
       // a bulk-delete audit entry is identifiable as a batch via the shared
       // `reason` text and tight created_at clustering even without a device
       // column.
+      // Written before the delete: old_value holds the contact as it was (name, phone, address, note), like the one-contact delete in routes/contacts.ts.
+      const image = (config.historyColumns || []).map((column) => `'${column}', gone.${column}`).join(', ')
       const auditStatement: D1Statement = {
-        sql: `INSERT INTO audit_logs (user_id, user_name, action, entity, entity_id, details, table_name, record_id, new_value)
-              SELECT @userId, @userName, 'delete', @entity, j.value, @details, @entity, j.value, NULL FROM json_each(@ids) j ORDER BY j.key`,
+        sql: `INSERT INTO audit_logs (user_id, user_name, action, entity, entity_id, details, table_name, record_id, old_value, new_value)
+              SELECT @userId, @userName, 'delete', @entity, j.value, @details, @entity, j.value, ${image ? `CASE WHEN gone.id IS NULL THEN NULL ELSE json_object(${image}) END` : 'NULL'}, NULL
+              FROM json_each(@ids) j ${image ? `LEFT JOIN ${config.table} gone ON gone.id = j.value ` : ''}ORDER BY j.key`,
         params: { userId: user.id, userName: actorSnapshot(user), entity: config.auditEntity, ids: JSON.stringify(deleteChunk), details: JSON.stringify({ reason: job.reason, bulkJobId: jobId }) },
       }
       // ONE attempt, never db.batch(): its transparent retry turns a lost acknowledgement (the chunk committed, the
@@ -390,7 +401,7 @@ export async function runBulkDeleteJob(env: Env, jobId: string): Promise<void> {
         ...(job.entity_type === 'customers' && deleteChunk.length ? [buildAnonymousCustomerBulkDeleteGuard(deleteChunk)] : []),
         ...(job.entity_type === 'delivery_contacts' && deleteChunk.length ? [buildDeliveryContactUsageGuard(deleteChunk)] : []),
         ...(historyKind && deleteChunk.length ? [buildContactHistoryGuard(historyKind, deleteChunk)] : []),
-        ...deleteStatements, ...extraStatements, auditStatement, progress(failedIds, keptNote),
+        auditStatement, ...deleteStatements, ...extraStatements, progress(failedIds, keptNote),
       ])
       break
     } catch (error) {

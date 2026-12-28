@@ -732,7 +732,7 @@ async function main() {
       // data_epoch (0288): the row survives a reset, and a reset moves it (the check after the reset).
       // dashboard_staff_roles_0310_* (0310): informational census flags recorded by the Dashboard role migration.
       // sales_daily_coverage (0308): the stored daily totals' coverage row names the data epoch it covers; it survives a reset, and the new epoch makes the cron re-seed and re-cover.
-      'cost_zero_watermark', 'dashboard_staff_roles_0310_changed', 'dashboard_staff_roles_0310_users_with_own_keys', 'data_epoch', 'loyalty_points_reset', 'multilot_revert_watermark', 'sales_daily_coverage', 'shift_close_forgotten_0323_changed', 'stock_schema_epoch', 'stock_schema_receipt_boundary',
+      'cost_zero_watermark', 'dashboard_staff_roles_0310_changed', 'dashboard_staff_roles_0310_users_with_own_keys', 'data_epoch', 'loyalty_points_reset', 'multilot_revert_watermark', 'product_list_stamp', 'sales_daily_coverage', 'shift_close_forgotten_0323_changed', 'stock_schema_epoch', 'stock_schema_receipt_boundary',
     ])
     assert.strictEqual(durableFlagsBefore.find(flag => flag.key === 'stock_schema_epoch').value, 'legacy-separate-pool-v1')
 
@@ -775,9 +775,13 @@ async function main() {
       'sale_not_paid_stock_recovery_reset_guard','stock_transaction_permit'
     )`).n, 0, 'short-lived reset authority and stock permit cannot survive the atomic batch')
     const flagsAfter = rawDbHandle.prepare('SELECT key,value FROM system_flags ORDER BY key').all()
-    const withoutEpoch = flags => flags.filter(flag => flag.key !== 'data_epoch')
+    const withoutEpoch = flags => flags.filter(flag => flag.key !== 'data_epoch' && flag.key !== 'product_list_stamp')
     assert.deepStrictEqual(withoutEpoch(flagsAfter), withoutEpoch(durableFlagsBefore),
       'all five durable boundaries, including the exact stock epoch, survive factory reset unchanged')
+    // product_list_stamp (0340): the products are gone, so every kept product list is old.
+    const stampOf = flags => flags.find(flag => flag.key === 'product_list_stamp')?.value
+    assert.match(stampOf(flagsAfter), /^[0-9a-f]{16}$/)
+    assert.notStrictEqual(stampOf(flagsAfter), stampOf(durableFlagsBefore), 'a factory reset ends every kept product list')
     const epochOf = flags => flags.find(flag => flag.key === 'data_epoch')?.value
     assert.match(epochOf(flagsAfter), /^[0-9a-f]{32}$/, 'the data epoch row survives a factory reset')
     assert.notStrictEqual(epochOf(flagsAfter), epochOf(durableFlagsBefore), 'R2: a factory reset gives the database a new data epoch')

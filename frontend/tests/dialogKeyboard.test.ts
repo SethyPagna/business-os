@@ -161,8 +161,8 @@ console.log('PASS dialogKeyboard: focus, Escape, listbox precedence, Tab wrap, s
   const sale = readFileSync(new URL('../src/components/sales/SaleDetailModal.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
   assert.match(sale, /if \(event\.key === 'Escape'\) \{\s*(?:\/\/[^\n]*\n\s*)?if \(listOwnsEscape\(\)\) return\s*event\.preventDefault\(\)\s*event\.stopPropagation\(\)\s*if \(reviewOpen\) \{/)
   const reviewOpen = sale.match(/const reviewOpen = [^\n]*/)?.[0] || ''
-  for (const state of ['addConfirmOpen', 'driverConfirm', 'amendConfirm', 'lineReviewConfirm']) assert.ok(reviewOpen.includes(state), state)
-  assert.equal(sale.match(/<ConfirmDialog\b/g)?.length, 4, 'a new review dialog in the sale window needs its state in reviewOpen')
+  for (const state of ['addConfirmOpen', 'driverConfirm', 'amendConfirm', 'lineReviewConfirm', 'lineDiscardConfirm']) assert.ok(reviewOpen.includes(state), state)
+  assert.equal(sale.match(/<ConfirmDialog\b/g)?.length, 5, 'a new review dialog in the sale window needs its state in reviewOpen')
   assert.match(source, /if \(listOwnsEscape\(\) \|\| \(!promptShowing && hints\.length\)\) return/, 'one rule for both windows')
   console.log('PASS the sale window leaves Escape to an open list and counts every review dialog')
 
@@ -170,30 +170,33 @@ console.log('PASS dialogKeyboard: focus, Escape, listbox precedence, Tab wrap, s
   const at = sale.indexOf('const onKeyDown = (event: KeyboardEvent) => {', sale.indexOf('const reviewOpen = '))
   const effect = sale.slice(sale.lastIndexOf('useEffect(() => {', at), sale.indexOf('])', sale.indexOf('\n  }, [', at)) + 2)
   const code = ts.transpileModule(`${reviewOpen}\n${effect}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
-  const press = (state: Record<string, unknown>) => {
-    const open: Record<string, unknown> = { addConfirmOpen: false, driverConfirm: null, amendConfirm: null, lineReviewConfirm: null, ...state }
+  const press = (state: Record<string, unknown>, tab?: { panel: unknown; document: { activeElement: unknown } }) => {
+    const open: Record<string, unknown> = { addConfirmOpen: false, driverConfirm: null, amendConfirm: null, lineReviewConfirm: null, lineDiscardConfirm: null, ...state }
     const calls: string[] = []
     let handler: ((event: unknown) => void) | undefined
     const env: Record<string, unknown> = {
-      ...open, saleId: 1, addSheetGroup: null, replacePicking: false, saleWriteBusy: !!state.saleWriteBusy,
+      ...open, saleId: 1, covered: !!state.covered, addSheetGroup: null, replacePicking: false, saleWriteBusy: !!state.saleWriteBusy,
       lineMutationActor: 'me', detailScope: 'sale', isActorReadScopeCurrent: () => true, listOwnsEscape: () => !!state.list,
       closeGuard: { promptOpen: false, requestClose: () => calls.push('close sale') },
       setAddConfirmOpen: (value: boolean) => { if (open.addConfirmOpen !== value) calls.push('close add') },
       setDriverConfirm: (value: unknown) => { if (open.driverConfirm !== value) calls.push('close driver') },
       setAmendConfirm: (value: unknown) => { if (open.amendConfirm !== value) calls.push('close change') },
       setLineReviewConfirm: (value: unknown) => { if (open.lineReviewConfirm !== value) calls.push('close total') },
-      modalPanelRef: { current: null },
-      document: { addEventListener: (_type: string, fn: (event: unknown) => void) => { handler = fn }, removeEventListener() {} },
+      setLineDiscardConfirm: (value: unknown) => { if (open.lineDiscardConfirm !== value) calls.push('close discard') },
+      modalPanelRef: { current: tab?.panel ?? null },
+      document: Object.assign(tab?.document ?? {}, { addEventListener: (_type: string, fn: (event: unknown) => void) => { handler = fn }, removeEventListener() {} }),
       useEffect: (fn: () => void) => { fn() },
     }
     new Function('env', `with (env) { ${code} }`)(env)
-    const event = { key: 'Escape', taken: false, preventDefault() { this.taken = true }, stopPropagation() {} }
-    handler!(event)
+    const event = { key: tab ? 'Tab' : 'Escape', taken: false, preventDefault() { this.taken = true }, stopPropagation() {} }
+    if (state.covered) assert.equal(handler, undefined, 'under another window of the sale nothing listens')
+    else handler!(event)
     return { calls, taken: event.taken }
   }
+  press({ covered: true })
   const reviews: Array<[Record<string, unknown>, string]> = [
     [{ addConfirmOpen: true }, 'close add'], [{ driverConfirm: {} }, 'close driver'], [{ amendConfirm: {} }, 'close change'],
-    [{ lineReviewConfirm: { actor: 'me', detail: 'sale', scope: {} } }, 'close total'],
+    [{ lineReviewConfirm: { actor: 'me', detail: 'sale', scope: {} } }, 'close total'], [{ lineDiscardConfirm: 'unclear' }, 'close discard'],
   ]
   for (const [state, closed] of reviews) {
     assert.deepEqual(press(state), { calls: [closed], taken: true }, `${closed}: the review goes, the sale and its edits stay`)
@@ -202,6 +205,15 @@ console.log('PASS dialogKeyboard: focus, Escape, listbox precedence, Tab wrap, s
   }
   assert.deepEqual(press({}), { calls: ['close sale'], taken: true })
   console.log('PASS Escape cancels the open review in the sale window, or closes the sale when there is none')
+
+  // While a change waits for its answer the middle of the window is inert. Tab goes round what is left: a locked button at the end let it walk out of the window.
+  const doc: { activeElement: unknown } = { activeElement: null }
+  const button = (locked: boolean) => { const it = { offsetParent: {}, closest: (selector: string) => { assert.equal(selector, '[inert]'); return locked ? {} : null }, focus: () => { doc.activeElement = it } }; return it }
+  const [retry, close, locked] = [button(false), button(false), button(true)]
+  doc.activeElement = close
+  assert.equal(press({}, { panel: { querySelectorAll: () => [retry, close, locked] }, document: doc }).taken, true, 'the last button that can be reached is Close')
+  assert.equal(doc.activeElement, retry, 'and Tab goes on at the first')
+  console.log('PASS Tab in the sale window goes round the parts that are not locked')
 }
 
 

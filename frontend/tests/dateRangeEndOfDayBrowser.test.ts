@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from '@playwright/test'
-import { createServer, transformWithEsbuild } from 'vite'
+import { createServer, transformWithEsbuild } from './viteTestServer.ts'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const packs = Object.fromEntries(['en', 'km'].map(language => [language, JSON.parse(readFileSync(join(root, 'src/lang', language + '.json'), 'utf8'))]))

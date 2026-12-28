@@ -78,6 +78,7 @@ import { PRODUCT_SUPPLIER_REFUSAL } from './productSupplierGate'
 import { canEditAcquisitionCosts } from './acquisitionCostAccess'
 import { actorSnapshot } from './actorSnapshot'
 import { dateToBatchCode, normalizeTypedDate } from './batchCode'
+import { businessToday } from './businessDateWindow'
 import { resolveReceiptLotTarget, type ReceiptLotCandidate, type StockWriteStatement } from './productBatches'
 import { catalogCostRecomputeIfChangedStatement, catalogCostRecomputeStatement } from './catalogCostRecompute'
 import { STOCK_REASON_MAX_LENGTH, stockReasonTooLong } from './stockReason'
@@ -525,6 +526,8 @@ async function applyInner(db: D1Compat, user: SessionUser, movementId: number, b
   const costChanged = request.unitCostProvided && !sameMoney(request.unitCostUsd, A.unitCostUsd)
   const sourceDate = A.receivedAt ? String(A.receivedAt).slice(0, 10) : null
   const dateChanged = request.receivedDate != null && request.receivedDate !== sourceDate
+  // A date saved before the rule is kept as it is: only a changed one is asked.
+  if (dateChanged && Date.parse(request.receivedDate as string) - Date.parse(businessToday()) > 86_400_000) refuse(400, 'The date cannot be after today. កាលបរិច្ឆេទមិនអាចនៅក្រោយថ្ងៃនេះទេ។', 'date_in_future')
   // The receipt gate (lib/stockReceiptGate.ts, the kernel every stock-in wire
   // runs) on exactly the fields this edit changes: an edit can never clear a
   // receipt's supplier, nor turn it into a $0.00 receipt nobody declared free.

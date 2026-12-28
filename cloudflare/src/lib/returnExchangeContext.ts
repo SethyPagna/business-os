@@ -5,6 +5,7 @@ import {
 } from './customerReturnQuotePlan'
 import { CUSTOMER_RETURN_MAX_SALE_LINES } from './customerReturnEntitlement'
 import { saleReturnMoneySql } from './returnRefundSplit'
+import { datesStillOut, soldDateColumnsSql, type SoldDateRow } from './saleTransitions'
 import { branchCashShiftColumnsSql } from './shiftCurrentProbe'
 
 // One D1 query for everything a one-step exchange reads before it writes.
@@ -91,15 +92,16 @@ export function exchangeContextQuery(input: ExchangeContextInput): { sql: string
         'SELECT * FROM products WHERE id IN (SELECT id FROM wanted_products)')} AS products,
       ${list(pairs(['product_id', 'branch_id', 'quantity']),
         `SELECT product_id,branch_id,quantity FROM branch_stock WHERE product_id IN (SELECT id FROM wanted_products) LIMIT ${EXCHANGE_CONTEXT_LIMITS.branchStock + 1}`)} AS branch_stock,
-      ${list(pairs(['id', 'sale_item_id', 'batch_id', 'quantity', 'released_quantity']),
-        `SELECT id,sale_item_id,batch_id,quantity,released_quantity FROM sale_item_batch_allocations
-          WHERE sale_item_id IN (SELECT value FROM json_each(@saleItemIds)) ORDER BY id LIMIT ${EXCHANGE_CONTEXT_LIMITS.allocations + 1}`)} AS allocations,
+      ${list(pairs(['id', 'sale_item_id', 'batch_id', 'quantity', 'released_quantity', 'returned_quantity', 'units_out']),
+        `SELECT a.id,${soldDateColumnsSql('a')}
+          FROM sale_item_batch_allocations a
+          WHERE a.sale_item_id IN (SELECT value FROM json_each(@saleItemIds)) ORDER BY a.id LIMIT ${EXCHANGE_CONTEXT_LIMITS.allocations + 1}`)} AS allocations,
       ${list("'id',id,'product_id',variant_product_id,'is_active',is_active,'lot_code',lot_code,'expiry_date',expiry_date,'received_at',received_at,'batch_number',batch_number",
         `SELECT * FROM wanted LIMIT ${EXCHANGE_CONTEXT_LIMITS.lots + 1}`)} AS lots,
       ${list(pairs(['batch_id', 'branch_id', 'quantity']),
         `SELECT batch_id,branch_id,quantity FROM branch_batch_stock WHERE batch_id IN (SELECT id FROM wanted) LIMIT ${EXCHANGE_CONTEXT_LIMITS.lotStock + 1}`)} AS lot_stock,
-      ${list(pairs(['id', 'membership_number', 'is_anonymous']),
-        'SELECT id,membership_number,is_anonymous FROM customers WHERE id=COALESCE(@customerId,(SELECT customer_id FROM sales WHERE id=@saleId))')} AS customer,
+      ${list(pairs(['id', 'membership_number', 'is_anonymous', 'name', 'phone', 'address']),
+        'SELECT id,membership_number,is_anonymous,name,phone,address FROM customers WHERE id=COALESCE(@customerId,(SELECT customer_id FROM sales WHERE id=@saleId))')} AS customer,
       ${list(pairs(['key', 'value']), `SELECT key,value FROM settings WHERE key IN (${EXCHANGE_SETTING_KEYS.map((key) => `'${key}'`).join(',')})`)} AS settings,
       NULL AS snapshot_id, NULL AS snapshot_text
     UNION ALL
@@ -137,12 +139,12 @@ export type ExchangeContext = CustomerReturnQuoteRows & {
   products: Map<number, ExchangeCatalogProduct>
   /** `${product_id}:${branch_id}` -> quantity */
   branchStock: Map<string, number>
-  /** Per sale line, oldest first, with units still outstanding (quantity - released_quantity > 0). */
+  /** Per sale line, in the order drawn, what each received date still has out (datesStillOut). */
   allocations: Map<number, Array<{ batch_id: number; outstanding: number }>>
   lots: Map<number, ExchangeLot>
   /** `${batch_id}:${branch_id}` -> quantity */
   lotStock: Map<string, number>
-  customer: { id: number; membership_number: string | null; is_anonymous: number | null } | null
+  customer: { id: number; membership_number: string | null; is_anonymous: number | null; name: string | null; phone: string | null; address: string | null } | null
   settings: Record<string, string>
 }
 
@@ -180,15 +182,7 @@ export function parseExchangeContext(rows: ExchangeContextRow | readonly Exchang
     return list
   }
   const previousRows = array('prior').sort((a, b) => Number(a.return_id) - Number(b.return_id) || Number(a.return_item_id ?? 0) - Number(b.return_item_id ?? 0))
-  const allocations = new Map<number, Array<{ batch_id: number; outstanding: number }>>()
-  for (const entry of array('allocations', EXCHANGE_CONTEXT_LIMITS.allocations).sort((a, b) => Number(a.id) - Number(b.id))) {
-    const outstanding = Math.max(0, (Number(entry.quantity) || 0) - (Number(entry.released_quantity) || 0))
-    if (outstanding <= 0) continue
-    const key = Number(entry.sale_item_id)
-    const list = allocations.get(key) ?? []
-    list.push({ batch_id: Number(entry.batch_id), outstanding })
-    allocations.set(key, list)
-  }
+  const allocations = datesStillOut(array('allocations', EXCHANGE_CONTEXT_LIMITS.allocations).sort((a, b) => Number(a.id) - Number(b.id)) as unknown as SoldDateRow[])
   const lots = new Map<number, ExchangeLot>()
   for (const entry of array('lots', EXCHANGE_CONTEXT_LIMITS.lots)) {
     lots.set(Number(entry.id), {
@@ -216,6 +210,7 @@ export function parseExchangeContext(rows: ExchangeContextRow | readonly Exchang
     customer: customerRow ? {
       id: Number(customerRow.id), membership_number: (customerRow.membership_number as string | null) ?? null,
       is_anonymous: customerRow.is_anonymous == null ? null : Number(customerRow.is_anonymous),
+      name: (customerRow.name as string | null) ?? null, phone: (customerRow.phone as string | null) ?? null, address: (customerRow.address as string | null) ?? null,
     } : null,
     settings: Object.fromEntries(array('settings').map((entry) => [String(entry.key), String(entry.value ?? '')])),
   }

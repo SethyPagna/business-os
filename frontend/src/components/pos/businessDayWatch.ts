@@ -96,3 +96,14 @@ export function listenForBusinessDay(watch: { check(): Promise<boolean> | null }
     if (retryHandle !== undefined) env.clearTimer(retryHandle)
   }
 }
+
+type DayRange = { startDate: string; endDate: string; startTime: string; endTime: string }
+
+/** A page left open over midnight: an untouched range moves to the new day; a range the person picked stays, today's date too. The dates are not compared. */
+export function followToday<R extends DayRange>(setRange: (update: (current: R) => R) => void, today: () => R, env: BusinessDayEnvironment, chosen: () => boolean = () => false): () => void {
+  return listenForBusinessDay(createBusinessDayWatch(env.now, async () => {
+    const after = today()
+    setRange((current) => (chosen() ? current : after))
+    return true
+  }), env)
+}

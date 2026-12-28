@@ -236,7 +236,7 @@ function runClose(source: string, options: {
   const ordersRef = { current: options.orders }
   const env = {
     ordersRef,
-    resolvedActiveId: options.activeId ?? options.orderId,
+    openOrderIdRef: { current: options.activeId ?? options.orderId },
     notify: (message: string) => notices.push(message),
     t: (key: string) => key,
     // Mirrors the real normalizeOrder/createEmptyOrder result closely enough

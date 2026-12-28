@@ -53,12 +53,16 @@ function modules(cdb, { planTier = load('lib/planTier.ts'), failCompute = null, 
   const readSwitches = { readDataEpoch: async () => 'e'.repeat(32), readSwitch: async (_env, name) => name === 'dash_overview_5m' && (typeof switchOn === 'function' ? switchOn() : switchOn) }
   const cacheKey = load('lib/cacheKey.ts', { './readSwitches': readSwitches })
   const cache = load('lib/cache.ts', { './db': dbStub, './quotaGuard': { consumeQuota: async () => ({ zone: 'ok' }) }, './cacheKey': cacheKey })
+  const businessDateWindow = load('lib/businessDateWindow.ts')
   const overview = load('lib/dashboardStockOverview.ts', {
     './db': dbStub,
     './cache': cache,
     './cacheKey': cacheKey,
     './readSwitches': readSwitches,
-    './businessDateWindow': load('lib/businessDateWindow.ts'),
+    './businessDateWindow': businessDateWindow,
+    './expiryAlerts': load('lib/expiryAlerts.ts', { './businessDateWindow': businessDateWindow }),
+    // Read with list_walk only (test-removed-with-stock-pure.cjs has its cases).
+    './removedStock': { removedProductsWithStock: async () => null },
     './familyStockStats': failCompute ? { ...familyStockStats, getFamilyStockOverview: failCompute } : familyStockStats,
     './lowStockSettings': lowStockSettings,
     './planTier': planTier,
@@ -137,6 +141,6 @@ function cacheWorld(migrations, { tier = 'paid', switchOn = false } = {}) {
   const isolate = (opts) => modules(cdb, { planTier: load('lib/planTier.ts'), switchOn, ...opts })
   return { db, cdb, env, kv, store, maxAge, ctx, waits, isolate, tick: (ms) => { clock += ms }, setClock: (ms) => { clock = ms } }
 }
-const heavy = (cdb) => cdb.log.filter((sql) => /family_agg AS|COALESCE\(expiry_alert_days, 30\)/.test(sql)).length
+const heavy = (cdb) => cdb.log.filter((sql) => /family_agg AS|COALESCE\(p\.expiry_alert_days, 30\)/.test(sql)).length
 
 module.exports = { SRC, load, counting, modules, rng, fixtureWrite, seedCatalog, LOW_CONFIGS, cacheWorld, heavy }

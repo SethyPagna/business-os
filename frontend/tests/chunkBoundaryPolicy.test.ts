@@ -40,10 +40,12 @@ const boundaries: Array<[string, string]> = [
   ['api/serverSignals.ts', 'api-http-core'],
   ['api/dataEpoch.ts', 'api-http-core'],
   ['api/readBudgetShed.ts', 'api-http-core'],
+  ['api/productNotes.ts', 'api-http-core'],
   ['utils/uploadUrlKernel.ts', 'api-http-state'],
   ['components/catalog/catalogPagination.tsx', 'catalog-public-utils'],
   ['components/catalog/PortalFilterCombobox.tsx', 'catalog-public-controls'],
   ['components/catalog/PortalPromoStrip.tsx', 'catalog-public-controls'],
+  ['components/catalog/portalTillPrice.ts', 'catalog-public-core'],
   ['components/catalog/portalContrast.ts', 'catalog-public-utils'],
   ['components/catalog/portalAccount.ts', 'catalog-account-core'],
   ['components/catalog/portalSignedInMarker.ts', 'catalog-account-core'],
@@ -89,6 +91,8 @@ const boundaries: Array<[string, string]> = [
   ['components/navigation/Sidebar.tsx', 'Sidebar'],
   ['utils/useDebouncedValue.ts', 'shared-ui'],
   ['utils/visibilityPolling.ts', 'admin-shared-utils'],
+  ['components/pos/businessDayWatch.ts', 'admin-shared-utils'],
+  ['components/shared/useTodayRange.ts', 'staff-rows'],
   ['utils/filePicker.ts', 'admin-shared-utils'],
   ['components/catalog/productDetailSections.ts', 'catalog-public-utils'],
   ['components/shared/MinimizedWorkTray.tsx', 'Sidebar'],
@@ -116,6 +120,7 @@ assert.equal(neutralPrimitiveChunk('/fixture/node_modules/example/src/utils/work
 assert.equal(chunkFor('/fixture/src/components/catalog/CatalogProductsSection.tsx'), 'catalog-products')
 assert.equal(chunkFor('/fixture/src/components/auth/Login.tsx'), 'auth-login')
 assert.equal(chunkFor('/fixture/src/utils/lazyImport.ts'), 'lazy-import-utils')
+assert.equal(chunkFor('/fixture/src/utils/useVisualViewportInset.ts'), 'lazy-import-utils', 'the public account sheet asks for the keyboard height: a chunk the storefront already loads')
 assert.equal(chunkFor('\0vite/preload-helper.js'), 'app-routing')
 assert.equal(chunkFor('/fixture/node_modules/@fontsource/noto-sans-khmer/400.css'), undefined)
 assert.equal(chunkFor('/fixture/node_modules/qrcode/lib/browser.js'), 'vendor')
@@ -176,6 +181,22 @@ for (const relative of [
   const closure = sourceClosure(relative)
   assert.equal(closure.has(path.join(frontend, 'src/AppContext.tsx')), false, `${relative} must not import admin startup`)
   assert.equal([...closure].some(file => /(?:PublicCatalogPage|CatalogPage|BackgroundImportTracker)\.tsx$/.test(file)), false)
+}
+// The website reaches nothing filed in the admin 'catalog' chunk. A new file under components/catalog/ falls there by itself, and only the check of a
+// finished build noticed it: this reads the source, so it is red without a build.
+for (const relative of ['components/catalog/PublicCatalogPage.tsx', 'components/catalog/CatalogProductsSection.tsx']) {
+  assert.deepEqual([...sourceClosure(relative)].filter(file => chunkFor(file) === 'catalog').map(file => path.basename(file)), [],
+    `${relative} reaches a file of the admin 'catalog' chunk: give that file a chunk in vite.config.ts`)
+}
+// The chunk of rows and date ranges imports the shared chunk. A shared file that imports one of its files closes the circle (useTodayRange.ts did, 28 Dec 2026),
+// and only a finished build noticed it: this reads the source, so it is red without a build.
+{
+  const files = fs.readdirSync(path.join(frontend, 'src'), { recursive: true }).map(name => path.join(frontend, 'src', String(name))).filter(file => /\.tsx?$/.test(file) && !file.endsWith('.d.ts'))
+  const shared = files.filter(file => chunkFor(file) === 'app-shared')
+  assert.ok(shared.length > 20 && files.filter(file => chunkFor(file) === 'staff-rows').length > 8, `control: both chunks have their files (${shared.length})`)
+  const directly = (file: string) => staticImports(file).filter(value => value.startsWith('.')).map(value => path.resolve(path.dirname(file), value)).flatMap(base => [base, `${base}.ts`, `${base}.tsx`, path.join(base, 'index.ts')])
+  assert.deepEqual(shared.filter(file => directly(file).some(target => chunkFor(target) === 'staff-rows' && fs.existsSync(target))).map(file => path.basename(file)), [],
+    "these shared files import the chunk 'staff-rows', which imports them back: name them in build/chunkBoundaries.ts")
 }
 // API transports ride the boot path (returnsReadTransport and the other transports without a chunk of their own are bundled into app-api-methods;
 // feesTransport has its own 'fees-api' chunk and reaches the storefront through neither). Importing the Reports model from one of them hoists the

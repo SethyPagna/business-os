@@ -249,8 +249,10 @@ export function buildAuditLogFilters(input: AuditLogFilterInput, omit: AuditLogF
 
   const entityId = String(input.entityId ?? '').trim()
   if (entityId) {
+    // Rows written before 6.0.4165 can hold a whole number as "703.0" (lib/audit.ts buildAuditStatement).
     params.entityId = entityId
-    clauses.push('(CAST(entity_id AS TEXT) = @entityId OR CAST(record_id AS TEXT) = @entityId)')
+    params.entityIdStored = /^\d+$/.test(entityId) ? `${entityId}.0` : entityId
+    clauses.push('(CAST(entity_id AS TEXT) IN (@entityId, @entityIdStored) OR CAST(record_id AS TEXT) IN (@entityId, @entityIdStored))')
   }
 
   if (Number.isInteger(input.lockedUserId) && Number(input.lockedUserId) > 0) {

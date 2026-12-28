@@ -20,6 +20,7 @@ export const NOTIFICATION_KIND_CHIPS: NotificationKindChip[] = [
   { id: 'low_stock', section: 'inventory', kinds: ['inventory_low_stock'], labelKey: 'low_stock', fallbackEn: 'Low Stock', fallbackKm: 'ស្តុកទាប' },
   { id: 'expired', section: 'expiry', kinds: ['product_expired'], labelKey: 'expired', fallbackEn: 'Expired', fallbackKm: 'ផុតកំណត់' },
   { id: 'expiring', section: 'expiry', kinds: ['product_expiring'], labelKey: 'expiring_soon', fallbackEn: 'Expiring soon', fallbackKm: 'ជិតផុតកំណត់' },
+  { id: 'expiry_check', section: 'expiry', kinds: ['product_expiry_check'], labelKey: 'check_this_date', fallbackEn: 'Check this date', fallbackKm: 'សូមពិនិត្យកាលបរិច្ឆេទនេះ' },
   { id: 'not_paid', section: 'sales', kinds: ['sales_awaiting_payment'], saleStatus: 'awaiting_payment', fallbackEn: 'Not Paid', fallbackKm: 'ប្រាក់ជំពាក់' },
   { id: 'awaiting_delivery', section: 'sales', kinds: ['sales_awaiting_delivery'], saleStatus: 'awaiting_delivery', fallbackEn: 'Awaiting Delivery', fallbackKm: 'រង់ចាំការដឹកជញ្ជូន' },
   { id: 'loyalty', section: 'loyalty', kinds: ['loyalty_points_balance'], labelKey: 'loyalty_points', fallbackEn: 'Loyalty Points', fallbackKm: 'ពិន្ទុសមាជិក' },
@@ -45,19 +46,22 @@ export function sectionOfChip(chipId: string): string {
 type SectionLike = {
   id: string
   summary?: string
+  summaryParams?: Record<string, unknown>
   truncated?: boolean
   items?: { kind?: string }[]
 }
 
 /**
- * The chips with something to show, in the sections' order. Only the inventory list is ever cut short, and it
- * lists out-of-stock rows first, so its low-stock rows may all be unsent: the Worker's summary line says they exist.
+ * The chips with something to show, in the sections' order. A list that is cut short may hold back every row of its
+ * second kind (low stock after out of stock, expiring after expired): the Worker's summary says they exist.
  */
 export function chipsWithAlerts(sections: SectionLike[]): NotificationKindChip[] {
   const found: NotificationKindChip[] = []
   for (const section of sections) {
     const present = new Set((section.items || []).map((entry) => chipIdOfKind(entry.kind)))
     if (section.id === 'inventory' && section.truncated && /\blow stock\b/i.test(section.summary || '')) present.add('low_stock')
+    if (section.id === 'expiry' && section.truncated && Number(section.summaryParams?.expiringCount) > 0) present.add('expiring')
+    if (section.id === 'expiry' && section.truncated && Number(section.summaryParams?.unreadableCount) > 0) present.add('expiry_check')
     for (const chip of NOTIFICATION_KIND_CHIPS) {
       if (present.has(chip.id) && !found.includes(chip)) found.push(chip)
     }

@@ -133,7 +133,7 @@ async function main() {
 
     await check('a close made now is stamped with the current formula and balances to 0 / 0', async () => {
       const id = await closedShift('fresh')
-      assert.equal((await figuresRow(id)).formula, 2)
+      assert.equal((await figuresRow(id)).formula, 3)
       const shift = await historyOf(id)
       assert.deepEqual(shift.reconciliation.courier, { usd: 1.5, khr: 0 })
       assert.deepEqual(shift.reconciliation.difference, { usd: 0, khr: 0 })

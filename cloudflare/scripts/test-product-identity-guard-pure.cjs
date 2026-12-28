@@ -255,7 +255,7 @@ assert.ok(!/return c\.json\(\{[\s\S]{0,400}code: 'duplicate_product'/.test(sourc
 // DISCRIMINATING: the edit path folds THIS row into the other identity via
 // foldDuplicateProductInto (the one merge path, transfer-aware and
 // undo-evidenced) instead of refusing with 409 duplicate_product.
-assert.match(source.slice(editGuardAt, editGuardAt + 4000), /foldDuplicateProductInto\(/,
+assert.match(source.slice(editGuardAt, editGuardAt + 6000), /foldDuplicateProductInto\(/,
   'edit: an identity move folds this row into the target via the shared merge path')
 assert.ok(!/error: `"\$\{duplicate\.name\}" already exists with this barcode — same name \+ barcode is the same product \(a leading zero is not a different barcode\)\. Merge into it instead of creating a twin\.`/.test(source),
   'edit: the old 409 refusal text is gone')

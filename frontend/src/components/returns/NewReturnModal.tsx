@@ -43,7 +43,7 @@ import { getProductBatches, type ProductBatch } from '../../api/batchesTransport
 import { searchProducts } from '../../api/methods.ts'
 import { localizeBranchRuleError } from '../../api/branchRuleErrors.ts'
 import { PAYMENT_METHODS } from '../../constants.ts'
-import { STOCK_ACTION_OPTIONS, returnLineNeedsLotPick, describeBatchOption, stockActionOption, type ReturnStockAction } from './helpers/returnOptions.ts'
+import { returnLineNeedsLotPick, describeBatchOption, stockActionOption, stockActionOptions, type ReturnStockAction } from './helpers/returnOptions.ts'
 import { planReplacementParts, replacementPartsTotalUsd, replacementRowsTotalUsd, resolveSameItemCatalog } from './helpers/replacementPricing.ts'
 import StockConditionTagRow from '../inventory/StockConditionTagRow.tsx'
 import { DEFAULT_STOCK_CONDITION_TAG } from '../../utils/stockCondition.ts'
@@ -119,7 +119,10 @@ interface SaleItemRow {
   batch_id?: number | string | null
   batch_label?: string | null
   lot_allocation_count?: number | string | null
+  // Sold from damaged stock: Restock puts the units back there, so no received date is asked for.
+  damaged_lot_id?: number | string | null
 }
+const soldFromDamaged = (item: SaleItemRow): boolean => Number(item.damaged_lot_id) > 0
 
 interface SaleReturnItem extends SaleItemRow {
   alreadyQty: number
@@ -415,6 +418,8 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
   // dismissing the list (Escape, or a pick) does not also throw away rows the
   // operator may want back on the next keystroke.
   const [suggestions, setSuggestions] = useState<ReceiptSuggestion[]>([])
+  // The typed text the list on screen answers: Enter must not open a receipt found for what was typed before.
+  const suggestionsForRef = useRef('')
   const [suggestOpen, setSuggestOpen] = useState(false)
   const [suggestLoading, setSuggestLoading] = useState(false)
   const [suggestIndex, setSuggestIndex] = useState(-1)
@@ -485,6 +490,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
             RECEIPT_SUGGEST_TIMEOUT_MS,
           )
           if (!isTrackedRequestCurrent(suggestRequestRef, requestId)) return
+          suggestionsForRef.current = query
           setSuggestions(rows)
           setSuggestOpen(true)
           setSuggestIndex(rows.length > 0 ? 0 : -1)
@@ -717,7 +723,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
         // active lot is offered, not only the ones with stock left: an empty
         // lot is exactly where returned units of that lot belong.
         void Promise.all(items.map(async (item, index) => {
-          const lotKnown = toNumber(item.batch_id) > 0 || toNumber(item.lot_allocation_count) > 0
+          const lotKnown = toNumber(item.batch_id) > 0 || toNumber(item.lot_allocation_count) > 0 || soldFromDamaged(item)
           const branchId = item.branch_id || found.branch_id || null
           if (lotKnown || !item.product_id || !branchId) return
           try {
@@ -748,15 +754,16 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
   const handleSearch = async () => {
     const query = searchQuery.trim()
     if (!query) return
-    if (suggestIndex >= 0 && suggestions[suggestIndex]) {
-      await openSaleForReturn(suggestions[suggestIndex].id)
+    const listed = suggestionsForRef.current === query ? suggestions : []
+    if (suggestIndex >= 0 && listed[suggestIndex]) {
+      await openSaleForReturn(listed[suggestIndex].id)
       return
     }
-    if (suggestions.length === 1) {
-      await openSaleForReturn(suggestions[0].id)
+    if (listed.length === 1) {
+      await openSaleForReturn(listed[0].id)
       return
     }
-    if (suggestions.length > 1) {
+    if (listed.length > 1) {
       setSuggestOpen(true)
       notify(T('receipt_pick_one', 'Several receipts match. Pick the one you mean from the list.'), 'info')
       return
@@ -768,6 +775,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
         'Receipt lookup',
         RECEIPT_SUGGEST_TIMEOUT_MS,
       )
+      suggestionsForRef.current = query
       setSuggestions(rows)
       setSuggestIndex(rows.length > 0 ? 0 : -1)
       if (rows.length === 1) {
@@ -1394,7 +1402,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
                                   happens to this item's stock */}
                               <div className="flex items-center justify-between gap-2">
                                 <div className="flex flex-wrap gap-1">
-                                  {STOCK_ACTION_OPTIONS.map((option) => (
+                                  {stockActionOptions(soldFromDamaged(item)).map((option) => (
                                     <button key={option.value} type="button"
                                       onClick={() => updateItemAction(idx, option.value)}
                                       title={T(option.descKey, option.descEn)}
@@ -1435,7 +1443,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
                                   including a multi-lot split. When the sale
                                   cannot say, the operator names one; there is
                                   nothing unspecified to fall back on. */}
-                              {item.stock_action === 'restock' && (
+                              {item.stock_action === 'restock' && !soldFromDamaged(item) && (
                                 toNumber(item.batch_id) > 0 || toNumber(item.lot_allocation_count) > 0 ? (
                                   <div data-lot="known" className="flex items-center gap-1 text-xs leading-relaxed text-gray-400">
                                     <StockActionIcon action="restock" />
@@ -1726,7 +1734,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
                       ) : null}
                     </span>
                     <span className="block text-xs leading-relaxed text-gray-400">
-                      <StockActionIcon action={it.stock_action} className="mr-0.5 h-3 w-3 align-[-2px]" />{T(stockActionOption(it.stock_action).labelKey, stockActionOption(it.stock_action).labelEn)}
+                      <StockActionIcon action={it.stock_action} className="mr-0.5 h-3 w-3 align-[-2px]" />{T(stockActionOption(it.stock_action, soldFromDamaged(it)).labelKey, stockActionOption(it.stock_action, soldFromDamaged(it)).labelEn)}
                       {' · '}{T('quantity', 'qty')} {it.returnQty}
                     </span>
                   </div>

@@ -1,5 +1,6 @@
 import { memo, useState } from 'react'
 import Modal from '../shared/Modal'
+import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
 import { stockConditionLabel } from '../../utils/stockCondition.ts'
 import { disposeTaggedLot, restoreTaggedLot, type TaggedLotGroup } from '../../api/damagedLotsTransport.ts'
 import { createClientRequestId } from '../../api/requestIds.ts'
@@ -170,6 +171,7 @@ export function TaggedStockActionModal({ action, tr, notify, onClose, onDone }: 
   // releases the id server-side, so correcting the quantity and retrying is
   // fine; the next dialog gets a new one.
   const [requestId] = useState(() => createClientRequestId('tagged'))
+  const [reasonAsked, setReasonAsked] = useState(false)
   const tag = stockConditionLabel(row.condition_tag)
   const title = kind === 'dispose'
     ? tr('stock_remove_entirely', 'Remove entirely', 'ដកចេញទាំងស្រុង')
@@ -182,7 +184,7 @@ export function TaggedStockActionModal({ action, tr, notify, onClose, onDone }: 
       notify(tr('fast_stockin_qty', 'Quantity must be at least 1'), 'error'); return
     }
     if (qty > held) { notify(tr('stock_tagged_quantity_over', 'More than the held quantity', 'លើសពីបរិមាណដែលរក្សាទុក'), 'error'); return }
-    if (!reason.trim()) { notify(tr('reason_required', 'A reason is required'), 'error'); return }
+    if (!reason.trim()) { setReasonAsked(true); notify(tr('reason_required', 'A reason is required'), 'error'); return }
     setSaving(true)
     try {
       const payload = {
@@ -220,6 +222,7 @@ export function TaggedStockActionModal({ action, tr, notify, onClose, onDone }: 
       title={`${title} — ${tag}`}
       onClose={onClose}
       size="sm"
+      closeDisabled={saving}
       // Only the typed reason can be lost, and it cannot outlive this dialog.
       unsavedChanges={{ dirty: reason.trim().length > 0 }}
     >
@@ -242,10 +245,11 @@ export function TaggedStockActionModal({ action, tr, notify, onClose, onDone }: 
           />
         </label>
         <label className="block">
-          <span className="mb-1 block text-[11px] font-medium text-gray-600 dark:text-gray-400">{tr('reason', 'Reason')} *</span>
+          <span className="mb-1 block text-[11px] font-medium text-gray-600 dark:text-gray-400">{tr('reason', 'Reason')}<RequiredMark /></span>
           <input
             type="text"
-            className="input text-sm"
+            className={`input text-sm ${reasonAsked && !reason.trim() ? INVALID_INPUT_CLASS : ''}`}
+            aria-required="true"
             value={reason}
             onChange={(event) => setReason(event.target.value)}
           />
@@ -254,9 +258,6 @@ export function TaggedStockActionModal({ action, tr, notify, onClose, onDone }: 
           {tr('stock_tagged_excluded_hint', 'Held stock: counted here but never in the group stock total, and never offered to a sale.', 'ស្តុករក្សាទុក៖ រាប់នៅទីនេះ ប៉ុន្តែមិនរាប់ក្នុងស្តុកសរុបរបស់ក្រុម និងមិនអាចលក់បានទេ។')}
         </p>
         <div className="flex justify-end gap-2">
-          <button type="button" className="btn-secondary px-3 text-xs" disabled={saving} onClick={onClose}>
-            {tr('cancel', 'Cancel')}
-          </button>
           <button
             type="button"
             className={`${kind === 'dispose' ? 'btn-danger' : 'btn-primary'} px-3 text-xs`}

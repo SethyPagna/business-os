@@ -1,5 +1,6 @@
 import { productStockGuardError } from './productStockGuard'
 import { executeStockTransaction } from './stockTransaction'
+import type { ProductNotes } from './removedProducts'
 import type { Env } from '../index'
 import type { SessionUser } from './auth'
 // Type-only on purpose: dozens of test loaders stub this module's relative
@@ -102,12 +103,22 @@ export interface UndoApplierContext {
 export interface UndoApplierEffects {
   namespaces: string[]
   broadcasts: Array<{ channel: BroadcastChannel; payload: Record<string, unknown> }>
+  /** Removed products this step brought back, removed again or left on sale, by name (lib/removedProducts.ts): the route adds them to its answer. */
+  products?: ProductNotes
 }
 
 /** Send a peer broadcast now, or record it for the route to send after its bump. */
 async function announceChange(ctx: UndoApplierContext, channel: BroadcastChannel, payload: Record<string, unknown>): Promise<void> {
   if (ctx.effects) { ctx.effects.broadcasts.push({ channel, payload }); return }
   await broadcast(ctx.env, channel, payload)
+}
+
+/** Goods that brought a removed product back, or removed it again: named in the answer, and the kept product lists go. */
+async function noteProducts(ctx: UndoApplierContext, products: ProductNotes): Promise<void> {
+  if (ctx.effects) ctx.effects.products = products
+  const { productListVersions } = await import('./removedProducts')
+  const versions = productListVersions(products)
+  if (versions.length) await bumpChange(ctx, versions)
 }
 
 /** Advance cache versions now (swallowed, as the old inline bump was), or record the namespaces for the route's single bump. */
@@ -252,6 +263,10 @@ export interface MergeReversal {
    * product edit). Automatic merges never set it. Snapshots written before the rule lack it and replay as before.
    */
   priceOverridden?: boolean
+  /** Prices typed in the edit that merged; a redo lays them over its computed prices again. */
+  typedPrices?: ProductMergeEconomics['typed']
+  /** A merge made by an edit: the edited row's name and barcode before it. Undo gives them back; a redo records them again. */
+  editedFrom?: ProductMergeEconomics['editedFrom']
   /** Optional exact keeper catalog before-image for reviewed v2 merges. */
   keeperCatalogBefore?: {
     category: string | null
@@ -777,7 +792,11 @@ export function registerMergeFold(fn: MergeFoldFn): void {
 }
 
 function savedBulkClusterEconomics(reversal: MergeReversal): ProductMergeEconomics | undefined {
-  if (!Object.prototype.hasOwnProperty.call(reversal, 'bulkClusterPlan')) return undefined
+  if (!Object.prototype.hasOwnProperty.call(reversal, 'bulkClusterPlan')) {
+    return reversal.typedPrices || reversal.editedFrom
+      ? { merged: {}, distinctCosts: {}, issues: [], ...(reversal.typedPrices ? { typed: reversal.typedPrices } : {}), ...(reversal.editedFrom ? { editedFrom: reversal.editedFrom, redo: true as const } : {}) }
+      : undefined
+  }
   const plan = parseProductMergeClusterPlan(reversal.bulkClusterPlan)
   if (!plan || plan.keeperId !== Number(reversal.keeperId) || !plan.memberIds.includes(Number(reversal.dupId))) {
     throw new UndoConflictError('This merge has an invalid saved cluster plan, so it cannot be redone safely.')
@@ -1636,7 +1655,7 @@ export function sameSaleStateFingerprint(currentJson: string, expectedJson: stri
 const LEGACY_ADD_ITEMS_REQUIRED_MONEY = ['subtotal_usd', 'subtotal_khr', 'total_usd', 'total_khr', 'change_usd', 'change_khr']
 // Optional keys saleMoneyUpdateStatement also writes when a snapshot has them.
 const LEGACY_ADD_ITEMS_OPTIONAL_MONEY = ['exchange_rate', 'money_precision_version', 'calculated_total_usd', 'rounding_adjustment_usd',
-  'change_is_actual', 'change_exchange_rate', 'discount_khr', 'tax_khr', 'delivery_fee_khr', 'membership_discount_khr']
+  'change_is_actual', 'change_exchange_rate', 'discount_khr', 'tax_usd', 'tax_khr', 'delivery_fee_khr', 'membership_discount_khr']
 const LEGACY_ADD_ITEMS_EPSILON = 0.00005
 // The legacy subtotal was round2(existing lines + round2(added lines)).
 const LEGACY_ADD_ITEMS_SUM_TOLERANCE = 0.0101
@@ -2392,6 +2411,14 @@ async function buildMergeReversalStatements(env: Env, r: MergeReversal, canChang
     sql: `UPDATE products SET is_active = 1, ${restoresDupBarcode ? 'barcode = @dupBarcode, ' : ''}updated_at = CURRENT_TIMESTAMP WHERE id = @dupId`,
     params: { dupId, ...(restoresDupBarcode ? { dupBarcode: r.dupBarcodeBefore } : {}) },
   })
+  if (r.editedFrom) {
+    // Never two products with one barcode: if another took the old one since, say so and change nothing.
+    const oldBarcode = String(r.editedFrom.barcode ?? '').trim()
+    const taken = oldBarcode ? await db.prepare('SELECT name FROM products WHERE is_active = 1 AND TRIM(barcode) = ? AND id NOT IN (?, ?) LIMIT 1')
+      .get<{ name: string | null }>([oldBarcode, dupId, keeperId]) : null
+    if (taken) throw new UndoConflictError(`Product "${taken.name}" now has the barcode ${oldBarcode}. Change that barcode first, then Undo.`)
+    stmts.push({ sql: 'UPDATE products SET name = @name, barcode = @barcode WHERE id = @dupId', params: { dupId, name: r.editedFrom.name, barcode: r.editedFrom.barcode } })
+  }
   stmts.push(mergeKeeperRestoreStatement(r, canChangeProductImages))
   if (r.keeperPricingBefore) {
     // Cost is restored only when the snapshot recorded it. A pre-Sep-4-2026
@@ -4040,7 +4067,7 @@ const APPLIERS: Record<string, UndoApplierDef> = {
     permission: 'sales', action: 'bulk',
     run: async (payload, ctx) => {
       if (!ctx.user || !ctx.historyId) throw new UndoConflictError('Authoritative history identity required.')
-      await replaySaleBulkStatus(ctx.env, ctx.user, ctx.direction, ctx.historyId, ctx.generation, payload)
+      await noteProducts(ctx, await replaySaleBulkStatus(ctx.env, ctx.user, ctx.direction, ctx.historyId, ctx.generation, payload))
     },
   },
   [BULK_UPDATE_KIND]: {
@@ -4086,7 +4113,7 @@ const APPLIERS: Record<string, UndoApplierDef> = {
     permission: 'returns', action: 'bulk',
     run: async (payload, ctx) => {
       if (!ctx.user || !ctx.historyId) throw new UndoConflictError('Authoritative history identity required.')
-      await replayReturnBulkAction(ctx.env, ctx.user, ctx.direction, ctx.historyId, ctx.generation, payload, ctx.returnBulkQueryBudget)
+      await noteProducts(ctx, await replayReturnBulkAction(ctx.env, ctx.user, ctx.direction, ctx.historyId, ctx.generation, payload, ctx.returnBulkQueryBudget))
     },
   },
   [SALE_SETTLEMENT_ACTION_KIND]: {

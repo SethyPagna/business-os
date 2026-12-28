@@ -8,6 +8,7 @@ import { getActionTier, isAdminControlUser } from './permissions'
 import { productDiscountChanged } from './productDiscountGate'
 import { DATE_WINDOW_REVERSED_CODE, DATE_WINDOW_REVERSED_MESSAGE, dateWindowReversed } from './productDiscountGate'
 import { hasAcquisitionCostInput } from './acquisitionCostAccess'
+import { businessToday } from './businessDateWindow'
 import { dateToBatchCode, normalizeTypedDate } from './batchCode'
 import { identityBarcodeKey, barcodeIdentityMatches, isRealBarcode, normalizeLeadingZeroBarcodeForCleanup, normalizeProductGroupName } from './productDetailRule'
 import { identityBarcodeMatchSql } from './productIdentity'
@@ -305,6 +306,7 @@ function parseRequest(rawValue: unknown, maxImages: number): StockSessionRequest
     const branchId = integer(expanded('branch_id'), 'branch_id') as number
     const quantity = finite(line.quantity, 'quantity', false) as number
     const receivedDate = date(expanded('received_date'), 'received_date', false) as string
+    if (Date.parse(receivedDate) - Date.parse(businessToday()) > 86_400_000) fail('The date cannot be after today. កាលបរិច្ឆេទមិនអាចនៅក្រោយថ្ងៃនេះទេ។', 400, 'date_in_future')
     const payment = expanded('payment_status')
     if (payment != null && payment !== '' && payment !== 'paid' && payment !== 'credit') fail('payment_status must be paid or credit.', 400, 'invalid_request')
     const paymentStatus = payment === 'paid' || payment === 'credit' ? payment : null
@@ -870,6 +872,9 @@ export async function commitStockSession(env: Env, user: SessionUser, raw: unkno
     if (line.batch_id != null) {
       const batch = explicitBatchMap.get(line.batch_id)
       if (!batch || Number(batch.variant_product_id) !== line.product_id) fail(`Received stock ${line.batch_id} does not belong to product ${line.product_id}.`, 409, 'batch_mismatch')
+      // The parser could only defer the supplier: here the date is loaded. A date that names none asks for one, as /adjust and /api/batches do.
+      const gate = stockReceiptGateCode({ isStockIn: line.quantity > 0, supplierName: line.supplier_name, lotSupplierName: batch.supplier_name as string | null, unitCostUsd: line.unit_cost_usd, freeGoods: line.free_goods })
+      if (gate) fail(stockReceiptGateMessage(gate) as string, 400, gate)
     }
   }
 
@@ -1189,7 +1194,7 @@ export async function commitStockSession(env: Env, user: SessionUser, raw: unkno
     const plan = planReceiveBatchStock({
       productId: line.product_id, productClientRequestId: productRequestId, branchId: line.branch_id,
       quantity: line.quantity, expiryDate: line.expiry_date, receivedDate: line.received_date,
-      notes: line.notes, batchId: line.batch_id, supplierId: line.supplier_id,
+      notes: line.notes, noteActor: { id: user.id, name: actorSnapshot(user) }, batchId: line.batch_id, supplierId: line.supplier_id,
       supplierName: line.supplier_name, unitCostUsd: line.unit_cost_usd,
       paymentStatus: line.payment_status, creditDueDate: line.credit_due_date,
       receiptLotTarget: receiptTargets.get(line.line_id),
