@@ -12,7 +12,7 @@ import { listObjects, deleteObject, deleteObjectsBulk } from '../lib/r2'
 import { variantKeysForUploadKeys } from '../lib/imageVariantStore'
 import { cleanOrphanImportStaging } from '../lib/importRetention'
 import { sanitizeMediaList } from '../lib/media'
-import { ensureCoreDataInvariants, dropAllCustomTables, FACTORY_RESET_TABLES, PRODUCTS_RESET_TABLES, presentResetTables, resolveSeedAdminPassword } from '../lib/coreDataInvariants'
+import { ensureCoreDataInvariants, dropAllCustomTables, FACTORY_RESET_TABLES, FULL_RESET_EXTRA_TABLES, PRODUCTS_RESET_TABLES, RESET_LOCKED_SALE_TABLES, RESET_LOCKED_TABLES, SALES_RESET_TABLES, presentResetTables, resolveSeedAdminPassword } from '../lib/coreDataInvariants'
 import { createBackupForReset, createSectionBackup } from '../lib/backup'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { bumpVersion, bumpVersions, getVersionsWithFallback, isUnsafeVersion } from '../lib/cache'
@@ -204,10 +204,20 @@ function denyUnlessResetConfirmed(c: any, body: { confirm?: unknown; acknowledge
   return null
 }
 
-function resetDeleteStatements(tables: readonly string[]) {
-  return tables.flatMap(table => table === 'products'
-    ? [{ sql: 'UPDATE products SET stock_quantity = 0' }, { sql: `DELETE FROM "${table}"` }]
-    : [{ sql: `DELETE FROM "${table}"` }])
+function resetDeleteStatements(tables: readonly string[]): ResetStatement[] {
+  // Counts, shifts, payments and changes of a sale may only be added to, except during a restore. For their deletes alone the reset says it is one, inside
+  // this transaction, so nobody else sees it; a real restore under way makes the INSERT fail and the reset with it.
+  const locked = RESET_LOCKED_TABLES.filter((table) => tables.includes(table))
+  return [
+    ...(locked.length ? [
+      { sql: "INSERT INTO system_flags(key,value,updated_at) VALUES('maintenance',json_object('mode','restore','by','reset'),CURRENT_TIMESTAMP)" },
+      ...locked.map((table) => ({ sql: `DELETE FROM "${table}"` })),
+      { sql: "DELETE FROM system_flags WHERE key='maintenance' AND json_extract(value,'$.by')='reset'" },
+    ] : []),
+    ...tables.filter((table) => !locked.includes(table)).flatMap((table) => table === 'products'
+      ? [{ sql: 'UPDATE products SET stock_quantity = 0' }, { sql: `DELETE FROM "${table}"` }]
+      : [{ sql: `DELETE FROM "${table}"` }]),
+  ]
 }
 
 // This one-time identity repair is driven only from the signed-in Admin UI.
@@ -384,10 +394,9 @@ app.post('/reset-data', async (c) => {
     // whether or not this toggle is used. Allocation tables are listed
     // first since they reference sale_items/return_items.
     if (includeSales) {
-      tablesToClear.unshift('sale_record_events')
-      tablesToClear.splice(1, 0, 'return_mutation_receipts')
-      tablesToClear.splice(2, 0, 'return_create_receipts', 'return_create_guards')
+      tablesToClear.unshift(...RESET_LOCKED_SALE_TABLES, 'sale_record_events', 'return_mutation_receipts', 'return_create_receipts', 'return_create_guards')
       tablesToClear.push(
+        'return_replacement_items',
         'return_item_batch_allocations',
         'sale_item_batch_allocations',
         'return_items',
@@ -546,90 +555,16 @@ app.post('/reset-data', async (c) => {
   if (backupDenied) return backupDenied
 
   try {
-    const statements: Array<{ sql: string }> = [
-      { sql: 'DELETE FROM transfer_operation_members' },
-      { sql: 'DELETE FROM transfer_operation_receipts' },
-      { sql: 'DELETE FROM sale_record_events' },
-      { sql: 'DELETE FROM sale_not_paid_stock_recovery_members' },
-      { sql: 'DELETE FROM sale_not_paid_stock_recovery_receipts' },
-      { sql: 'DELETE FROM sale_incident_recovery_members' },
-      { sql: 'DELETE FROM sale_incident_recovery_receipts' },
-      { sql: 'DELETE FROM return_mutation_receipts' },
-      { sql: 'DELETE FROM return_create_receipts' },
-      { sql: 'DELETE FROM return_create_guards' },
-      { sql: 'DELETE FROM return_item_batch_allocations' },
-      { sql: 'DELETE FROM sale_item_batch_allocations' },
-      { sql: 'DELETE FROM return_items' },
-      { sql: 'DELETE FROM returns' },
-      { sql: 'DELETE FROM sale_items' },
-      { sql: 'DELETE FROM sales' },
-      { sql: 'DELETE FROM inventory_movements' },
-      { sql: 'DELETE FROM stock_transfers' },
-      { sql: 'DELETE FROM stock_row_moves' },
-      { sql: 'UPDATE branch_stock SET quantity = 0, rfid_confirmed_qty = 0' },
-      { sql: 'UPDATE branch_batch_stock SET quantity = 0' },
-      { sql: 'DELETE FROM damaged_stock_lots' },
-      { sql: 'UPDATE products SET stock_quantity = 0' },
+    const statements: ResetStatement[] = [
+      ...resetDeleteStatements(await presentResetTables(db, mode === 'all' ? [...SALES_RESET_TABLES, ...FULL_RESET_EXTRA_TABLES] : SALES_RESET_TABLES)),
+      // Expenses survive both modes, so a driver one of them names stays (same rule as the Delivery contacts section reset).
+      ...(mode === 'all' ? [{ sql: RESET_UNUSED_DELIVERY_CONTACTS_SQL }] : [
+        { sql: 'UPDATE branch_stock SET quantity = 0, rfid_confirmed_qty = 0' },
+        { sql: 'UPDATE branch_batch_stock SET quantity = 0' },
+        { sql: 'UPDATE products SET stock_quantity = 0' },
+      ]),
+      { sql: 'DELETE FROM action_history' },
     ]
-
-    if (mode === 'all') {
-      statements.push(
-        // Reviewed group/removal actions bind product identity, graph
-        // snapshots and action-history rows. Clear all receipt children
-        // before their parents and before products/history.
-        { sql: 'DELETE FROM product_conflict_action_group_members' },
-        { sql: 'DELETE FROM product_remove_operations' },
-        { sql: 'DELETE FROM product_conflict_action_groups' },
-        { sql: 'DELETE FROM product_conflict_action_reviews' },
-        // Durable selected-conflict receipts refer to products and history.
-        // Clear case children before parent runs and before either target.
-        { sql: 'DELETE FROM product_conflict_merge_run_cases' },
-        { sql: 'DELETE FROM product_conflict_merge_runs' },
-        // Conflicts decisions (0273) name products by id; leave none for an id a new product could reuse.
-        { sql: 'DELETE FROM product_conflict_marks' },
-        { sql: 'DELETE FROM product_batches' },
-        { sql: 'DELETE FROM products' },
-        { sql: 'DELETE FROM branch_stock' },
-        { sql: 'DELETE FROM customers' },
-        { sql: 'DELETE FROM suppliers' },
-        // Fees survive both modes, so a driver an expense still names stays (same rule as the Delivery contacts section reset).
-        { sql: RESET_UNUSED_DELIVERY_CONTACTS_SQL },
-        { sql: 'DELETE FROM custom_fields' },
-        // Import bookkeeping added after the original reset route. Clear
-        // every job-scoped ledger before deleting import_jobs so a genuine
-        // "start over" does not leave materialized CSV rows, idempotency
-        // commits, guards, grouping state, image plans, or merge evidence
-        // from the previous run behind.
-        { sql: 'DELETE FROM import_auto_merges' },
-        { sql: 'DELETE FROM import_sales_commits' },
-        { sql: 'DELETE FROM import_stock_action_guards' },
-        { sql: 'DELETE FROM import_stock_action_commits' },
-        { sql: 'DELETE FROM import_stock_action_groups' },
-        { sql: 'DELETE FROM import_job_image_renames' },
-        { sql: 'DELETE FROM import_job_image_matches' },
-        { sql: 'DELETE FROM import_job_row_signatures' },
-        { sql: 'DELETE FROM import_job_source_rows' },
-        { sql: 'DELETE FROM import_job_errors' },
-        { sql: 'DELETE FROM import_job_batches' },
-        { sql: 'DELETE FROM import_job_rows' },
-        { sql: 'DELETE FROM import_job_files' },
-        { sql: 'DELETE FROM import_jobs' },
-        // Real bug fixed here (flagged but not fixed in Part 237): mode='all'
-        // blanket-wipes every R2 object under 'uploads/' below, which
-        // includes file-library assets, but never deleted their `file_assets`
-        // D1 rows -- Library would show broken images pointing at objects
-        // that no longer exist. `import_job_files.file_asset_id` is nullable
-        // and already deleted above, so this has no dependency ordering
-        // issue.
-        { sql: 'DELETE FROM file_assets' },
-        { sql: 'DELETE FROM action_history' },
-        // Keep: branches, categories, units, settings, users, roles.
-      )
-    } else {
-      statements.push(
-        { sql: 'DELETE FROM action_history' },
-      )
-    }
 
     await executeStockTransaction(db, guardSaleRecordReset(statements, user), 'retry')
 

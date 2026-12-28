@@ -1,0 +1,150 @@
+'use strict'
+// Every reset, on the whole Worker with every update and the foreign keys on, as in production. Until 6.0.4704 a sale paid later, a line added to a sale or
+// a stock correction was enough for "Sales only", "Products" and "Full data reset" to stop with a foreign key error, and a factory reset ("the database is
+// fully reset to its initial empty state") left website members, debts, shifts, notes and counts behind.
+//   1. The lists against the schema: every table is cleared by a factory reset or kept with a reason; children go before their parents; no reset leaves a
+//      row that points at a cleared one; a factory reset clears nothing for good that is not in the backup it takes first.
+//   2. A used shop: each reset answers 200 after each kind of work, clears what it names and keeps the rest.
+//   3. A row in every table: after a factory reset the shop holds what a new shop holds.
+// Run (from cloudflare/): node scripts/test-resets-in-a-used-shop-pure.cjs
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const { createExactShop, SHOP, STORE } = require('./harness/exact-shop.cjs')
+const { ADMIN_PASSWORD } = require('./harness/exact-world.cjs')
+const { makeFakeR2 } = require('./harness/fake_r2.cjs')
+const { transpileOnce } = require('./harness/transpile_once.cjs')
+
+const REPAIR = 'what a past update changed, for a reversal by hand; it is in no backup, so a reset must not be its end'
+const KEPT = {
+  business_os_migration_status: 'which updates this database has', cache_versions: 'counters of the running app', quota_usage: 'what was used of the day', rate_limit_events: 'tries, gone by themselves',
+  system_flags: 'switches of the updates', inventory_population_token: 'one stamp, renewed by every change', custom_tables: 'emptied with the tables it names (dropAllCustomTables)',
+  sale_write_revisions: 'only counts upwards, so an old page can never match a new record', stock_session_revisions: 'only counts upwards', return_write_revisions: 'only counts upwards',
+  loyalty_points_reset_log: REPAIR, imported_sale_stock_skip_0235: REPAIR, imported_sale_stock_skip_guard_0235: REPAIR, sale_status_normalization_ledger: REPAIR,
+  legacy_deleted_sale_items: REPAIR, legacy_inventory_effects: REPAIR, legacy_sale_date_corrections: REPAIR, legacy_sale_item_corrections: REPAIR, sale_not_paid_repair_0173: REPAIR,
+  customer_membership_number_repair: REPAIR, customer_receivables_paid_multiple_repair: REPAIR, customer_merge_map_0166: REPAIR, catalog_cost_recompute_0175: REPAIR, catalog_cost_repair_0195_backup: REPAIR,
+  cost_4dp_repair_0313: REPAIR, product_cost_mirror_0269: REPAIR, product_merge_map_0165: REPAIR, product_merge_map_0168: REPAIR, product_merge_map_0174: REPAIR, product_merge_pairs_0168: REPAIR,
+  product_merge_pairs_0174: REPAIR, permission_extras_0270_fix: REPAIR, permission_extras_0270_state: REPAIR,
+}
+// In no backup, and nothing a shop would miss: sign-ins, queues, guards of one request, copies and logs.
+const NOT_IN_BACKUP = /_guards$|^rfid_|^import_job_|^portal_(sessions|password_resets|auth_lockouts)$|^sales_day|^sales_daily|^catalog_card|^telegram_|^image_audit|^(ai_response_logs|verification_codes|user_sessions|organizations|organization_groups|trusted_devices|shop_devices|login_lockouts|password_reset_requests|bulk_delete_jobs|stock_crossing_alerts)$/
+
+const file = path.join(__dirname, '..', 'src', 'lib', 'coreDataInvariants.ts')
+const mod = { exports: {} }
+new Function('require', 'module', 'exports', transpileOnce(fs.readFileSync(file, 'utf8'), file))((name) => (name.startsWith('.') ? new Proxy({}, { get: () => () => '' }) : require(name)), mod, mod.exports)
+const { FACTORY_RESET_TABLES, PRODUCTS_RESET_TABLES, SALES_RESET_TABLES, FULL_RESET_EXTRA_TABLES, RESET_LOCKED_TABLES } = mod.exports
+const LISTS = {
+  'sales only': [...SALES_RESET_TABLES, 'action_history'], products: [...PRODUCTS_RESET_TABLES, 'action_history'],
+  full: [...SALES_RESET_TABLES, ...FULL_RESET_EXTRA_TABLES, 'action_history'], factory: FACTORY_RESET_TABLES,
+}
+const RESETS = {
+  'sales only': ['/api/system/reset-data', { mode: 'sales', confirm: 'RESET SALES' }], products: ['/api/system/reset-data', { mode: 'products', confirm: 'RESET PRODUCTS' }],
+  'products with sales and movements': ['/api/system/reset-data', { mode: 'products', confirm: 'RESET PRODUCTS', includeSales: true, includeMovements: true }],
+  full: ['/api/system/reset-data', { mode: 'all', confirm: 'DELETE ALL DATA' }], factory: ['/api/system/factory-reset', { confirm: 'FACTORY RESET' }],
+}
+// What goes besides the lists.
+const GONE_TOO = { full: ['delivery_contacts: 0 of 1'] } // named on the page; one an expense names stays
+
+;(async () => {
+  const shop = await createExactShop(), w = shop.world
+  w.exec('PRAGMA foreign_keys = ON')
+  const tables = w.rows("SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%_fts%' ORDER BY name")
+  const count = (table) => Number(w.raw.prepare(`SELECT COUNT(*) AS n FROM "${table}"`).get().n)
+
+  // 1. the lists
+  const undecided = tables.map((t) => t.name).filter((t) => !FACTORY_RESET_TABLES.includes(t) && !(t in KEPT))
+  assert.deepEqual(undecided, [], 'cleared by a factory reset, or kept with a reason (KEPT)?')
+  assert.deepEqual(Object.keys(KEPT).filter((t) => FACTORY_RESET_TABLES.includes(t) || !tables.some((x) => x.name === t)), [], 'KEPT names tables that are cleared or gone')
+  const backup = [...fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'backup.ts'), 'utf8').match(/export const BACKUP_TABLES = \[([\s\S]*?)\] as const/)[1].replace(/\/\/.*$/gm, '').matchAll(/'([^']+)'/g)].map((m) => m[1])
+  assert.deepEqual(FACTORY_RESET_TABLES.filter((t) => !backup.includes(t) && !NOT_IN_BACKUP.test(t)), [], 'cleared for good: in no backup')
+  const links = tables.flatMap(({ name }) => w.raw.prepare('SELECT "table" AS parent, on_delete AS rule FROM pragma_foreign_key_list(?)').all(name).map((f) => ({ child: name, ...f })))
+  assert.ok(links.length > 40)
+  for (const [reset, list] of Object.entries(LISTS)) {
+    assert.equal(new Set(list).size, list.length, `${reset}: a table twice`)
+    // The locked ones are cleared first, whatever their place in the list.
+    const order = [...RESET_LOCKED_TABLES.filter((t) => list.includes(t)), ...list.filter((t) => !RESET_LOCKED_TABLES.includes(t))]
+    for (const { child, parent, rule } of links) {
+      if (child === parent || !order.includes(parent) || rule === 'CASCADE' || rule === 'SET NULL') continue
+      assert.ok(order.includes(child), `${reset}: ${child} would point at rows of ${parent} that are gone`)
+      assert.ok(order.indexOf(child) < order.indexOf(parent), `${reset}: ${child} goes before ${parent}`)
+    }
+  }
+  console.log(`ok - the lists: ${FACTORY_RESET_TABLES.length} of ${tables.length} tables cleared by a factory reset, ${Object.keys(KEPT).length} kept with a reason`)
+
+  // 2. a used shop
+  const cash = (usd) => [{ method: 'Cash', amount_usd: usd }], last = () => w.row('SELECT MAX(id) AS id FROM sales').id
+  const did = (answer) => { assert.ok(answer.status < 300, JSON.stringify(shop.last)); return answer }
+  const sale = async () => did(await shop.sell({ items: [{ product: 101, quantity: 2 }], payment: cash(25), customer: 701 }))
+  const WORK = {
+    'a sale paid later': async () => { did(await shop.sell({ items: [{ product: 102, quantity: 1 }], status: 'awaiting_payment', customer: 702 })); did(await shop.settle(last(), cash(4.75))) },
+    'a line added to a sale': async () => { await sale(); did(await shop.addItems(last(), [{ product: 104, quantity: 1 }])) },
+    'a sale line replaced': async () => { await sale(); did(await shop.replaceLine(last(), shop.saleItems(last())[0].id, { product: 102, quantity: 1 })) },
+    'a return': async () => { await sale(); did(await shop.returnItems(last(), [{ item: shop.saleItems(last())[0].id, quantity: 1 }])) },
+    'an exchange': async () => { await sale(); did(await shop.returnItems(last(), [{ item: shop.saleItems(last())[0].id, quantity: 1 }], { replacements: [{ product: 106, quantity: 1 }] })) },
+    'stock corrected': async () => did(await shop.setLot(103, SHOP, 1033, 29)),
+    'stock moved': async () => did(await shop.transfer({ product: 101, from: SHOP, to: STORE, quantity: 1 })),
+    'a note': async () => did(await shop.call('POST', '/api/notes', { body: 'call the supplier' })),
+  }
+  const reset = async (name) => {
+    w.live().env.ASSETS = makeFakeR2()
+    const [url, body] = RESETS[name], answer = await shop.call('POST', url, { ...body, acknowledged: true, currentPassword: ADMIN_PASSWORD })
+    assert.equal(answer.status, 200, `${name}: ${JSON.stringify(answer.json || answer.text).slice(0, 300)}`)
+    assert.equal(w.raw.prepare('PRAGMA foreign_key_check').all().length, 0, `${name}: a row points at one that is gone`)
+    assert.equal(w.row("SELECT COUNT(*) AS n FROM system_flags WHERE key IN ('maintenance','sale_record_events_reset_guard','stock_transaction_permit')").n, 0, `${name}: no door left open`)
+  }
+  const users = count('users'), settings = count('settings'), products = count('products')
+  for (const name of Object.keys(RESETS)) {
+    for (const [what, work] of Object.entries(WORK)) await w.run(async () => {
+      await work()
+      await reset(name)
+      const left = Object.fromEntries(['sales', 'returns', 'sale_amendments', 'inventory_movements', 'products', 'users'].map((t) => [t, count(t)]))
+      if (name !== 'products') assert.deepEqual([left.sales, left.returns, left.sale_amendments, left.inventory_movements], [0, 0, 0, 0], `${name} after ${what}`)
+      if (name === 'sales only') assert.deepEqual([left.products, Number(w.row('SELECT SUM(quantity) AS n FROM branch_stock').n)], [products, 0], 'the products stay, their stock is 0')
+      else assert.equal(left.products, 0, `${name} after ${what}`)
+      assert.equal(left.users, name === 'factory' ? 1 : users)
+      if (name !== 'factory') assert.ok(count('settings') >= settings, 'settings stay')
+    })
+    console.log(`ok - ${name}: after ${Object.keys(WORK).length} kinds of work`)
+  }
+
+  // 3. a row in every table
+  const fill = async () => {
+    for (const work of Object.values(WORK)) await work()
+    let failed = []
+    // Any value will do, so the CHECKs are off; again and again, for a row needs its parent first.
+    w.exec('PRAGMA ignore_check_constraints = ON')
+    w.stockWrite(() => { for (let before = -1; failed.length !== before;) {
+      before = failed.length; failed = []
+      for (const { name } of tables) {
+        if (name in KEPT || name === 'branch_cutovers' || count(name)) continue // a branch move starts only by its own road; while one is under way no reset runs
+        const columns = w.raw.prepare('SELECT name, type, "notnull" AS must, dflt_value AS preset, pk FROM pragma_table_info(?)').all(name)
+          .filter((c, _i, all) => (c.must || c.pk) && c.preset === null && !(c.pk && /INT/i.test(c.type) && all.filter((x) => x.pk).length === 1))
+        const parents = new Map(w.raw.prepare('SELECT "from" AS col, "table" AS parent, "to" AS key FROM pragma_foreign_key_list(?)').all(name).map((f) => [f.col, f]))
+        const value = (c) => (parents.has(c.name) ? w.raw.prepare(`SELECT "${parents.get(c.name).key || 'id'}" AS v FROM "${parents.get(c.name).parent}" LIMIT 1`).get()?.v ?? null : /INT|REAL|NUM/i.test(c.type) ? 1 : /json|payload/i.test(c.name) ? '{}' : '2026-12-01')
+        const sql = columns.length ? `INSERT INTO "${name}"(${columns.map((c) => `"${c.name}"`).join(',')}) VALUES(${columns.map(() => '?').join(',')})` : `INSERT INTO "${name}" DEFAULT VALUES`
+        try { w.raw.exec('SAVEPOINT one'); w.raw.prepare(sql).run(...columns.map(value)); w.raw.exec('RELEASE one') } catch (error) { w.raw.exec('ROLLBACK TO one; RELEASE one'); failed.push(`${name}: ${error.message}`) }
+      }
+    } })
+    w.exec('PRAGMA ignore_check_constraints = OFF')
+    assert.deepEqual(failed, [], 'a row in every table')
+    return Object.fromEntries(tables.map(({ name }) => [name, count(name)]))
+  }
+  const fresh = {}
+  await w.run(async () => { await reset('factory'); for (const { name } of tables) fresh[name] = count(name) })
+  // Written by the triggers of the cleared tables, or with the row they belong to.
+  const FOLLOWS = /^sales_day|^catalog_card|_revisions$|^(system_flags|cache_versions|quota_usage|rate_limit_events|inventory_population_token|audit_logs)$/
+  for (const name of Object.keys(RESETS)) await w.run(async () => {
+    const full = await fill()
+    await reset(name)
+    if (name === 'factory') {
+      const different = tables.map((t) => t.name).filter((t) => !(t in KEPT) && count(t) !== fresh[t]).map((t) => `${t}: ${count(t)} instead of ${fresh[t]}`)
+      return assert.deepEqual(different, [], 'a factory reset leaves what a new shop holds')
+    }
+    const list = name === 'products with sales and movements' ? [...new Set([...LISTS.products, ...LISTS['sales only']])] : LISTS[name]
+    assert.deepEqual(list.filter((t) => count(t)), [], `${name}: cleared`)
+    const gone = tables.map((t) => t.name).filter((t) => !list.includes(t) && !FOLLOWS.test(t) && count(t) < full[t]).map((t) => `${t}: ${count(t)} of ${full[t]}`)
+    assert.deepEqual(gone, GONE_TOO[name] || [], `${name}: whatever else went`)
+  })
+  console.log(`ok - with a row in ${tables.length - Object.keys(KEPT).length} tables each reset clears what it names and keeps the rest; after a factory reset the shop is like new`)
+  console.log('all resets work in a used shop')
+})().catch((error) => { console.error(error); process.exit(1) })

@@ -242,7 +242,9 @@ function exec(sql) { rawDbHandle.exec(sql) }
 function row(sql) { return rawDbHandle.prepare(sql).get() }
 function count(table) { return row(`SELECT COUNT(*) AS n FROM "${table}"`).n }
 function tableExists(table) { return Boolean(row(`SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='${table}'`)) }
-const presentProductsResetTables = () => PRODUCTS_RESET_TABLES.filter(tableExists)
+// What only points at action_history has its rows in test-resets-in-a-used-shop-pure.cjs, which fills every table before each reset.
+const FILLED_THERE = coreDataInvariants.RESET_ACTION_RECORDS.filter((table) => !table.startsWith('stock_')).concat('product_duplicate_dismissals', 'product_cost_entries', 'stock_crossing_alerts')
+const presentProductsResetTables = () => PRODUCTS_RESET_TABLES.filter((table) => tableExists(table) && !FILLED_THERE.includes(table))
 
 function seed() {
   return seedStockFixture(rawDbHandle, () => {
@@ -692,15 +694,13 @@ async function main() {
     assert.strictEqual(count('product_remove_operations'), 0)
     assert.strictEqual(count('product_conflict_action_groups'), 0)
     assert.strictEqual(count('product_conflict_action_reviews'), 0)
-    const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'system.ts'), 'utf8')
-    const casesAt = source.indexOf("DELETE FROM product_conflict_merge_run_cases")
-    const runsAt = source.indexOf("DELETE FROM product_conflict_merge_runs")
-    const productsAt = source.indexOf("DELETE FROM product_batches", casesAt)
+    const at = (table) => coreDataInvariants.FULL_RESET_EXTRA_TABLES.indexOf(table)
+    const [casesAt, runsAt, productsAt] = [at('product_conflict_merge_run_cases'), at('product_conflict_merge_runs'), at('product_batches')]
     assert.ok(casesAt > -1 && casesAt < runsAt && runsAt < productsAt, 'mode=all is ordered case children, parent run, then product data')
-    const actionMembersAt = source.indexOf("DELETE FROM product_conflict_action_group_members")
-    const removalsAt = source.indexOf("DELETE FROM product_remove_operations", actionMembersAt)
-    const actionGroupsAt = source.indexOf("DELETE FROM product_conflict_action_groups", actionMembersAt)
-    const actionReviewsAt = source.indexOf("DELETE FROM product_conflict_action_reviews", actionMembersAt)
+    const actionMembersAt = at('product_conflict_action_group_members')
+    const removalsAt = at('product_remove_operations')
+    const actionGroupsAt = at('product_conflict_action_groups')
+    const actionReviewsAt = at('product_conflict_action_reviews')
     assert.ok(
       actionMembersAt > -1
       && actionMembersAt < actionGroupsAt

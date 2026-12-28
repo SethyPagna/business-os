@@ -99,7 +99,7 @@ const app = withStepUp(loadReal, 'routes/system.ts', {
   '../lib/media': { sanitizeMediaList: (v) => v },
   '../lib/coreDataInvariants': {
     FACTORY_RESET_TABLES: ['sales'],
-    PRODUCTS_RESET_TABLES: [],
+    PRODUCTS_RESET_TABLES: [], SALES_RESET_TABLES: ['sales'], FULL_RESET_EXTRA_TABLES: [], RESET_LOCKED_SALE_TABLES: [], RESET_LOCKED_TABLES: [],
     presentResetTables: async (_db, tables) => tables,
     dropAllCustomTables: async () => { log.push('drop-custom'); return [] },
     ensureCoreDataInvariants: async () => { log.push('reseed'); return { adminUserCreated: true, adminPassword: seedPassword } },

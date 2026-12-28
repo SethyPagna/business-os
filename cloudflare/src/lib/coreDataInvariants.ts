@@ -701,6 +701,118 @@ export function ensureCoreDataInvariantsForBuildOnce(env: Env, options: CoreInva
 // order, but keeping it FK-shaped costs nothing and matches the intent of
 // backend/src/routes/system/index.ts's factory-reset deletion order).
 //
+// The lists of every reset, children before parents. test-resets-in-a-used-shop-pure.cjs holds them against the whole schema: a new table is cleared by a
+// factory reset or kept with a reason, no list leaves a row behind that points at a cleared one, and nothing is cleared that no backup would bring back.
+
+// What points at action_history, which every reset clears. Until 6.0.4704 three resets left these behind, so they stopped with a foreign key error in any
+// shop that had taken a later payment, added a line to a sale or received stock.
+export const RESET_ACTION_RECORDS = [
+  'sale_bulk_members',
+  'sale_bulk_operations',
+  'sale_mutation_members',
+  'sale_mutation_receipts',
+  'sale_incident_recovery_members',
+  'sale_incident_recovery_receipts',
+  'sale_not_paid_stock_recovery_members',
+  'sale_not_paid_stock_recovery_receipts',
+  'return_bulk_members',
+  'return_bulk_operations',
+  'stock_session_members',
+  'stock_session_operations',
+  'stock_lot_adjustment_operations',
+  'undo_snapshots',
+] as const
+
+// Records that may only be added to; their triggers let go during a restore. routes/system.ts clears them first, inside the same transaction.
+export const RESET_LOCKED_SALE_TABLES = ['sale_payment_events', 'sale_amendments'] as const
+export const RESET_LOCKED_COUNT_TABLES = [
+  'inventory_check_lot_lines',
+  'inventory_check_approvals',
+  'inventory_check_events',
+  'inventory_check_items',
+  'inventory_check_sessions',
+] as const
+export const RESET_LOCKED_TABLES: readonly string[] = [
+  ...RESET_LOCKED_SALE_TABLES,
+  ...RESET_LOCKED_COUNT_TABLES,
+  'shift_close_figures',
+  'shift_session_amendments',
+  'shift_sessions',
+  'branch_cutovers',
+]
+
+// Sales, returns and stock movements, with everything that belongs to them. The sales reset clears these; the full reset too.
+export const SALES_RESET_TABLES = [
+  ...RESET_LOCKED_SALE_TABLES,
+  'transfer_operation_members',
+  'transfer_operation_receipts',
+  'sale_record_events',
+  'return_mutation_receipts',
+  'return_create_receipts',
+  'return_create_guards',
+  ...RESET_ACTION_RECORDS,
+  'return_replacement_items',
+  'return_item_batch_allocations',
+  'sale_item_batch_allocations',
+  'return_items',
+  'returns',
+  'sale_items',
+  'sales',
+  'inventory_movements',
+  'stock_transfers',
+  'stock_row_moves',
+  'damaged_stock_lots',
+  'stock_crossing_alerts',
+] as const
+
+// What the full reset clears on top: products, stock, customers, suppliers and imports, with what was written about them. Kept: users, roles, branches,
+// categories, units, settings, expenses, shifts, notes, website members and promotions.
+export const FULL_RESET_EXTRA_TABLES = [
+  ...RESET_LOCKED_COUNT_TABLES,
+  'dated_stock_count_batch_actions',
+  'pending_actions',
+  // Reviewed group/removal actions and selected-conflict receipts bind products and history rows.
+  'product_conflict_action_group_members',
+  'product_remove_operations',
+  'product_conflict_action_groups',
+  'product_conflict_action_reviews',
+  'product_conflict_merge_run_cases',
+  'product_conflict_merge_runs',
+  // Decisions name products and contacts by id.
+  'product_conflict_marks',
+  'product_duplicate_dismissals',
+  'contact_duplicate_dismissals',
+  'product_cost_entries',
+  'product_images',
+  'rfid_tags',
+  'branch_batch_stock',
+  'branch_stock',
+  'product_batches',
+  'products',
+  'customer_receivables',
+  'loyalty_point_adjustments',
+  'customers',
+  'supplier_invoices',
+  'suppliers',
+  'custom_fields',
+  'import_auto_merges',
+  'import_sales_commits',
+  'import_stock_action_guards',
+  'import_stock_action_commits',
+  'import_stock_action_groups',
+  'import_job_image_renames',
+  'import_job_image_matches',
+  'import_job_row_signatures',
+  'import_job_source_rows',
+  'import_job_errors',
+  'import_job_batches',
+  'import_job_rows',
+  'import_job_files',
+  'import_jobs',
+  // The full reset empties uploads/ too: without this the Library would list files that are gone.
+  'file_assets',
+] as const
+
 // Unlike reset-data (which explicitly keeps branches/categories/units/
 // settings/users/roles), a *factory* reset wipes those too -- users, roles,
 // branches, organization_groups, and organizations are included here and
@@ -714,6 +826,50 @@ export function ensureCoreDataInvariantsForBuildOnce(env: Env, options: CoreInva
 // by it. Confirmed with an in-memory D1-equivalent test seeded with a
 // non-default org/branch/admin before wiping these tables too.
 export const FACTORY_RESET_TABLES = [
+  ...RESET_LOCKED_TABLES,
+  'sale_bulk_members',
+  'sale_bulk_operations',
+  'sale_bulk_guards',
+  'return_bulk_guards',
+  'return_replacement_items',
+  'pending_actions',
+  'stock_mutation_receipts',
+  'stock_crossing_alerts',
+  'dated_stock_count_batch_actions',
+  'product_cost_entries',
+  'product_duplicate_dismissals',
+  'contact_duplicate_dismissals',
+  'promotion_rules',
+  'customer_receivables',
+  'supplier_invoices',
+  'loyalty_point_adjustments',
+  'fee_labels',
+  'fee_types',
+  'import_auto_merges',
+  'import_sales_commits',
+  'import_stock_action_guards',
+  'import_stock_action_commits',
+  'import_stock_action_groups',
+  'import_job_image_renames',
+  'import_job_image_matches',
+  'import_job_row_signatures',
+  'import_job_source_rows',
+  'bulk_delete_jobs',
+  'image_audit',
+  'image_audit_state',
+  'telegram_scheduled_sends',
+  'telegram_shift_report_sends',
+  // Website members and what they left, and everything that belongs to an account.
+  'portal_sessions',
+  'portal_password_resets',
+  'portal_auth_lockouts',
+  'portal_accounts',
+  'user_notes',
+  'user_aliases',
+  'shop_devices',
+  'trusted_devices',
+  'password_reset_requests',
+  'login_lockouts',
   'transfer_operation_members',
   'transfer_operation_receipts',
   // Immutable Sales Records must be cleared before their sales/receipt
@@ -755,7 +911,7 @@ export const FACTORY_RESET_TABLES = [
   'stock_lot_adjustment_operations',
   'return_bulk_members',
   'return_bulk_operations',
-  'return_write_revisions',
+  'undo_snapshots',
   'return_item_batch_allocations',
   'sale_item_batch_allocations',
   'return_items',
@@ -808,6 +964,18 @@ export const FACTORY_RESET_TABLES = [
   'branches',
   'organization_groups',
   'organizations',
+  // Figures kept ready from the tables above; the triggers of those tables write here, so these go last.
+  'sales_day_row',
+  'sales_day_money',
+  'sales_day_group',
+  'sales_day_product',
+  'sales_day_remainder',
+  'sales_daily_totals',
+  'catalog_card_segments',
+  'catalog_card_families',
+  'catalog_card_groups',
+  'catalog_card_rail',
+  'catalog_card_dirty',
 ]
 
 // Tables cleared by reset-data's mode='products' (routes/system.ts) --
@@ -849,11 +1017,11 @@ export const PRODUCTS_RESET_TABLES = [
   'product_conflict_merge_runs',
   // Conflicts decisions (0273) name products by id; a reset must not leave marks for ids a new product could reuse.
   'product_conflict_marks',
-  'stock_session_members',
-  'stock_session_operations',
+  ...RESET_ACTION_RECORDS,
   'stock_session_guards',
-  // Scoped Set operations snapshot product/lot identities (0193).
-  'stock_lot_adjustment_operations',
+  'stock_crossing_alerts',
+  'product_duplicate_dismissals',
+  'product_cost_entries',
   'product_images',
   'rfid_tags',
   'damaged_stock_lots',
