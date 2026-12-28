@@ -173,7 +173,7 @@ const check = async (name, run) => { if (process.env.ONLY && !name.includes(proc
 /** A pending approval for one product created behind the API's back, as data from before a rule existed (or a racing submission) would be. */
 const injectPending = (sessionId, productId, { submittedAt = new Date().toISOString(), counted = 3, seen = 5, branchId = 1, organizationId = 1 } = {}) => {
   db.prepare("INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,revision,scope_json,started_at,updated_at,closed_at) VALUES(?,?,?,?,'','closed',0,'{\"membership\":\"submission\"}',?,?,?)").run(sessionId, organizationId, branchId, COUNTER, submittedAt, submittedAt, submittedAt)
-  db.prepare("INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,reason,revision,updated_by,updated_at,removal_kind) VALUES(?,?,?,'{}',?,'{}','issue',?,'Count differs from stock',1,?,?,'count')").run(sessionId, productId, branchId, seen, counted, COUNTER, submittedAt)
+  db.prepare("INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,reason,revision,updated_by,updated_at) VALUES(?,?,?,'{}',?,'{}','issue',?,'Count differs from stock',1,?,?)").run(sessionId, productId, branchId, seen, counted, COUNTER, submittedAt)
   db.prepare("INSERT INTO inventory_check_approvals(session_id,organization_id,branch_id,status,lines,submitted_by,submitted_at,baselines_json) VALUES(?,?,?,'pending',1,?,?,?)").run(sessionId, organizationId, branchId, COUNTER, submittedAt, JSON.stringify({ [productId]: seen }))
 }
 /** A stock movement of the products ledger (the real writers record one for every change); the double writer records none, so a test adds the ones it needs. */
@@ -199,7 +199,7 @@ const receipt = (actor, requestId, { written = 1, ageSeconds = 0, answer = { bef
 const deactivate = id => db.prepare('UPDATE users SET is_active=0 WHERE id=?').run(id)
 const eventOf = requestId => { const event = db.prepare('SELECT before_json,after_json FROM inventory_check_events WHERE request_id=?').get(requestId); return event && { before: JSON.parse(event.before_json), after: JSON.parse(event.after_json) } }
 // What a line is sent with: the received date (here the product's own, whose id is the product's), what was counted and what the counter saw.
-const planOf = (productId, seen, counted) => ({ lot: productId, scope: 'branch', counted, seen, ...(counted < seen ? { kind: 'count' } : {}) })
+const planOf = (productId, seen, counted) => ({ lot: productId, scope: 'branch', counted, seen, ...(counted < seen ? { stockReason: 'Correction', note: 'Correction: Count differs from stock' } : {}) })
 
 /** A product merged into another the way a merge leaves it: its stock moved to the survivor, the product and its received dates retired. */
 const mergeInto = (from, into) => {
@@ -482,7 +482,9 @@ async function main() {
     reset(); setSwitches('on', 'on')
     const blind = await submit([line(910002, 3)], { requestId: 'blind-request-02' }, BLIND); moveStock(910002, 4)
     assert.deepEqual(seenOf(approvalRow().baselines_json), { 910002: 5 })
-    assert.equal((await decide(blind.body.item.id, {})).status, 200); assert.equal(ordinary(910002), 2)
+    // The blind counter was asked nothing, so the approver says why the units are missing.
+    assert.equal((await decide(blind.body.item.id, {})).body.code, 'stock_reason_required')
+    assert.equal((await decide(blind.body.item.id, { choices: [{ productId: 910002, stock_reason: 'Correction', note: 'Recounted' }] })).status, 200); assert.equal(ordinary(910002), 2)
   })
 
   await check('what cannot be applied safely is refused before any write, line by line: a fractional target, a raise with no received date, no recorded baseline; the stock ledger is never read or verified', async () => {
