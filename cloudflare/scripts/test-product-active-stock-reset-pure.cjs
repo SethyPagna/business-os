@@ -40,7 +40,7 @@ const app = withStepUp(load, 'routes/system.ts', {
  '../lib/permissions':load('lib/permissions.ts'), '../lib/db':{getDb:()=>db}, '../lib/audit':{audit:noop,auditRefusalOnce:noop},
  '../lib/dataIntegrity':{}, '../lib/contactDeleteGuard':load('lib/contactDeleteGuard.ts'), '../lib/productStockGuard':guard,
  '../lib/r2':{listObjects:async()=>[],deleteObject:noop,deleteObjectsBulk:async()=>({deleted:0,errors:[]})},
- '../lib/imageVariantStore':{variantKeysForUploadKeys:()=>[]}, '../lib/importRetention':{}, '../lib/media':{sanitizeMediaList:x=>x},
+ '../lib/imageVariantStore':{variantKeysForUploadKeys:()=>[]}, '../lib/uploadReferences':load('lib/uploadReferences.ts'), '../lib/importRetention':{}, '../lib/media':{sanitizeMediaList:x=>x},
  '../lib/coreDataInvariants':{...core,dropAllCustomTables:async()=>[]},
  '../lib/backup':{createBackupForReset:async()=>{await backup();return{ready:true,copied:0,total:0}},createSectionBackup:async(env,tables)=>{assert.ok(tables.includes('damaged_stock_lots'));await backup()}},
  '../durable-objects/broadcastHub':{broadcast:noop}, '../lib/cache':{bumpVersion:noop,bumpVersions:noop}, '../lib/errorReporting':{},

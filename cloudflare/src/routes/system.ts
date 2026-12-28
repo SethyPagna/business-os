@@ -14,6 +14,7 @@ import { cleanOrphanImportStaging } from '../lib/importRetention'
 import { sanitizeMediaList } from '../lib/media'
 import { ensureCoreDataInvariants, dropAllCustomTables, FACTORY_RESET_TABLES, FULL_RESET_EXTRA_TABLES, PRODUCTS_RESET_TABLES, RESET_LOCKED_SALE_TABLES, RESET_LOCKED_TABLES, SALES_RESET_TABLES, presentResetTables, resolveSeedAdminPassword } from '../lib/coreDataInvariants'
 import { createBackupForReset, createSectionBackup } from '../lib/backup'
+import { uploadAssetNames, uploadNamesShown, uploadTextsInUse } from '../lib/uploadReferences'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { bumpVersion, bumpVersions, getVersionsWithFallback, isUnsafeVersion } from '../lib/cache'
 import { reportError } from '../lib/errorReporting'
@@ -202,6 +203,11 @@ function denyUnlessResetConfirmed(c: any, body: { confirm?: unknown; acknowledge
   if (body.confirm !== phrase) return c.json({ success: false, error: `Type ${phrase} to confirm. No data was changed.`, code: 'reset_confirm_required' }, 400)
   if (body.acknowledged !== true) return c.json({ success: false, error: 'Acknowledge the reset warning before confirming. No data was changed.', code: 'reset_acknowledgement_required' }, 400)
   return null
+}
+
+/** Of these `uploads/...` keys the ones that the texts show. */
+function shownUploadKeys(texts: readonly string[], keys: readonly string[]): Set<string> {
+  return new Set([...uploadNamesShown(texts, keys.map((key) => key.replace(/^uploads\//, '')))].map((name) => `uploads/${name}`))
 }
 
 function resetDeleteStatements(tables: readonly string[]): ResetStatement[] {
@@ -476,6 +482,11 @@ app.post('/reset-data', async (c) => {
       // load-bearing, R2 cleanup is best-effort" split factory-reset uses:
       // a partial R2 failure here never rolls back or fails the D1 delete
       // that already succeeded, it's just reported back to the caller.
+      if (imageKeysToDelete.length) {
+        // A promotion or a setting may show the same picture.
+        const shown = shownUploadKeys(await uploadTextsInUse(db), imageKeysToDelete)
+        imageKeysToDelete = imageKeysToDelete.filter((key) => !shown.has(key))
+      }
       const imageDeleteErrors: string[] = []
       let imagesDeleted = 0
       // Tier-aware shadow: the module-level constant keeps its Paid 500,
@@ -555,8 +566,20 @@ app.post('/reset-data', async (c) => {
   if (backupDenied) return backupDenied
 
   try {
+    const tables = await presentResetTables(db, mode === 'all' ? [...SALES_RESET_TABLES, ...FULL_RESET_EXTRA_TABLES] : SALES_RESET_TABLES)
+    let keptFiles: number[] = []
+    if (mode === 'all') {
+      const files = await db.prepare('SELECT id, stored_name, public_path FROM file_assets').all<{ id: number; stored_name: string; public_path: string }>()
+      const shown = uploadNamesShown(await uploadTextsInUse(db, tables), files.flatMap(uploadAssetNames))
+      keptFiles = files.filter((file) => uploadAssetNames(file).some((name) => shown.has(name))).map((file) => file.id)
+    }
     const statements: ResetStatement[] = [
-      ...resetDeleteStatements(await presentResetTables(db, mode === 'all' ? [...SALES_RESET_TABLES, ...FULL_RESET_EXTRA_TABLES] : SALES_RESET_TABLES)),
+      ...resetDeleteStatements(tables),
+      // The Library keeps the pictures that settings, accounts and promotions show; their files stay too (below).
+      ...(mode === 'all' ? [{
+        sql: 'DELETE FROM file_assets WHERE id NOT IN (SELECT value FROM json_each(@kept))',
+        params: { kept: JSON.stringify(keptFiles) },
+      }] : []),
       // Expenses survive both modes, so a driver one of them names stays (same rule as the Delivery contacts section reset).
       ...(mode === 'all' ? [{ sql: RESET_UNUSED_DELIVERY_CONTACTS_SQL }] : [
         { sql: 'UPDATE branch_stock SET quantity = 0, rfid_confirmed_qty = 0' },
@@ -618,10 +641,16 @@ app.post('/reset-data', async (c) => {
       // failures are now counted in the audit record instead of vanishing.
       // variants/ = thumbnails derived from uploads/ (lib/imageVariantStore.ts); leaving them
       // behind would keep the wiped photos reachable at /uploads/_v/...
+      const texts = await uploadTextsInUse(db)
+      const kept = new Set<string>()
       for (const prefix of ['uploads/', 'variants/', 'imports/']) {
         try {
-          const objects = await listObjects(c.env.ASSETS, prefix)
-          const result = await deleteObjectsBulk(c.env.ASSETS, objects.map((o) => o.key))
+          const keys = (await listObjects(c.env.ASSETS, prefix)).map((o) => o.key)
+          if (prefix === 'uploads/') {
+            const shown = [...shownUploadKeys(texts, keys)]
+            for (const key of [...shown, ...variantKeysForUploadKeys(shown)]) kept.add(key)
+          }
+          const result = await deleteObjectsBulk(c.env.ASSETS, keys.filter((key) => !kept.has(key)))
           resetSweepErrors.push(...result.errors.map((e) => `${prefix}: ${e}`))
         } catch (error) {
           resetSweepErrors.push(`${prefix}: ${(error as Error).message || 'unknown error'}`)

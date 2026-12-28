@@ -809,8 +809,6 @@ export const FULL_RESET_EXTRA_TABLES = [
   'import_job_rows',
   'import_job_files',
   'import_jobs',
-  // The full reset empties uploads/ too: without this the Library would list files that are gone.
-  'file_assets',
 ] as const
 
 // Unlike reset-data (which explicitly keeps branches/categories/units/

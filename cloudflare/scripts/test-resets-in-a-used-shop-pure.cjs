@@ -43,7 +43,8 @@ const RESETS = {
   full: ['/api/system/reset-data', { mode: 'all', confirm: 'DELETE ALL DATA' }], factory: ['/api/system/factory-reset', { confirm: 'FACTORY RESET' }],
 }
 // What goes besides the lists.
-const GONE_TOO = { full: ['delivery_contacts: 0 of 1'] } // named on the page; one an expense names stays
+// Delivery contacts: one that an expense names stays. Library rows: those of a picture that is still shown stay.
+const GONE_TOO = { full: ['delivery_contacts: 0 of 1', 'file_assets: 0 of 1'] }
 
 ;(async () => {
   const shop = await createExactShop(), w = shop.world
@@ -85,9 +86,9 @@ const GONE_TOO = { full: ['delivery_contacts: 0 of 1'] } // named on the page; o
     'stock moved': async () => did(await shop.transfer({ product: 101, from: SHOP, to: STORE, quantity: 1 })),
     'a note': async () => did(await shop.call('POST', '/api/notes', { body: 'call the supplier' })),
   }
-  const reset = async (name) => {
-    w.live().env.ASSETS = makeFakeR2()
-    const [url, body] = RESETS[name], answer = await shop.call('POST', url, { ...body, acknowledged: true, currentPassword: ADMIN_PASSWORD })
+  const reset = async (name, extra) => {
+    if (!extra && !w.live().env.ASSETS?._store) w.live().env.ASSETS = makeFakeR2()
+    const [url, body] = RESETS[name], answer = await shop.call('POST', url, { ...body, ...extra, acknowledged: true, currentPassword: ADMIN_PASSWORD })
     assert.equal(answer.status, 200, `${name}: ${JSON.stringify(answer.json || answer.text).slice(0, 300)}`)
     assert.equal(w.raw.prepare('PRAGMA foreign_key_check').all().length, 0, `${name}: a row points at one that is gone`)
     assert.equal(w.row("SELECT COUNT(*) AS n FROM system_flags WHERE key IN ('maintenance','sale_record_events_reset_guard','stock_transaction_permit')").n, 0, `${name}: no door left open`)
@@ -106,6 +107,27 @@ const GONE_TOO = { full: ['delivery_contacts: 0 of 1'] } // named on the page; o
     })
     console.log(`ok - ${name}: after ${Object.keys(WORK).length} kinds of work`)
   }
+
+  // 4. pictures: what stays keeps its pictures, what goes takes its own along
+  const pictures = async (name, extra) => {
+    w.live().env.ASSETS = makeFakeR2()
+    const all = ['uploads/logo.png', 'uploads/face.webp', 'uploads/My promo.png', "uploads/Sokha's face (1).png", 'uploads/ហាង 100%.png', 'uploads/both.webp', 'uploads/palette.webp', 'uploads/nobody.webp', 'variants/w320/logo.png.webp', 'variants/w320/palette.webp.webp', 'imports/old.csv']
+    for (const key of all) w.live().env.ASSETS._set(key, key)
+    w.stockWrite(() => {
+      w.exec(`INSERT INTO settings(key,value) VALUES('test_logo','{"logo":"\\/uploads\\/logo.png?v=3","cover":"/uploads/ហាង 100%.png","note":"100% new"}');
+        UPDATE users SET avatar_path='uploads/face.webp' WHERE id=(SELECT MIN(id) FROM users); UPDATE users SET avatar_path='/uploads/Sokha''s face (1).png' WHERE id=(SELECT MAX(id) FROM users);
+        INSERT INTO promotions(title,image_path) VALUES('December','https://shop.test/uploads/My%20promo.png?sale=100%'),('Both','/uploads/both.webp');
+        UPDATE products SET image_path='/uploads/palette.webp' WHERE id=101; UPDATE products SET image_path='/uploads/both.webp' WHERE id=102;
+        INSERT INTO file_assets(original_name,stored_name,public_path) VALUES('logo','logo.png','/uploads/logo.png'),('face','Sokha''s face (1).png','/uploads/Sokha''s face (1).png'),('palette','palette.webp','/uploads/palette.webp')`)
+    })
+    await reset(name, extra)
+    return { files: [...w.live().env.ASSETS._store.keys()].filter((k) => all.includes(k)).sort(), library: w.rows('SELECT stored_name FROM file_assets').map((r) => r.stored_name).sort() }
+  }
+  const kept = ['uploads/My promo.png', "uploads/Sokha's face (1).png", 'uploads/both.webp', 'uploads/face.webp', 'uploads/logo.png', 'uploads/ហាង 100%.png', 'variants/w320/logo.png.webp']
+  await w.run(async () => assert.deepEqual(await pictures('full'), { files: kept, library: ["Sokha's face (1).png", 'logo.png'] }, 'a full reset keeps settings, accounts and promotions, so also their pictures'))
+  await w.run(async () => assert.deepEqual((await pictures('products', { includeImages: true })).files, [...kept, 'imports/old.csv', 'uploads/nobody.webp'].sort(), 'products with their pictures, but not the one a promotion shows'))
+  await w.run(async () => assert.deepEqual(await pictures('factory'), { files: [], library: [] }))
+  console.log('ok - a picture that something kept still shows stays')
 
   // 3. a row in every table
   const fill = async () => {

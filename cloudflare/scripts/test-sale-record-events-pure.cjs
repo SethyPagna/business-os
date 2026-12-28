@@ -167,7 +167,7 @@ assert.match(backupSource, /createSectionBackup[\s\S]*?BACKUP_TABLES\.filter/)
 assert.match(coreSource, /FACTORY_RESET_TABLES = \[[\s\S]*?'sale_record_events'[\s\S]*?'return_mutation_receipts'[\s\S]*?'sales'/)
 assert.match(systemSource, /tablesToClear\.unshift\(\.\.\.RESET_LOCKED_SALE_TABLES, 'sale_record_events', 'return_mutation_receipts'/)
 assert.match(coreSource, /SALES_RESET_TABLES = \[[^\]]*?'sale_record_events',[^\]]*?'return_mutation_receipts',[^\]]*?'returns',[^\]]*?'sales',/)
-assert.match(systemSource, /resetDeleteStatements\(await presentResetTables\(db, mode === 'all' \? \[\.\.\.SALES_RESET_TABLES, \.\.\.FULL_RESET_EXTRA_TABLES\] : SALES_RESET_TABLES\)\)/)
+assert.match(systemSource, /const tables = await presentResetTables\(db, mode === 'all' \? \[\.\.\.SALES_RESET_TABLES, \.\.\.FULL_RESET_EXTRA_TABLES\] : SALES_RESET_TABLES\)[\s\S]*?resetDeleteStatements\(tables\)/)
 // The factory list passes through presentResetTables (a migration-gated table
 // such as 0193's is skipped only while absent) and stays inside the guard.
 assert.match(systemSource, /executeStockTransaction\(db, guardSaleRecordReset\(resetDeleteStatements\(await presentResetTables\(db, FACTORY_RESET_TABLES\)\), user\), 'retry'\)/)
