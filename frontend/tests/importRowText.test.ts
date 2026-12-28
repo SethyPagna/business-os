@@ -71,6 +71,11 @@ assert.equal(importRowMessageText(severalEnglish, english), severalEnglish)
 const barcodeEnglish = 'Barcode 8851234567890 matches 2 products; add the product name so the right row is chosen.'
 assert.equal(importRowMessageText(barcodeEnglish, translate), fill(km.stock_import_barcode_matches_several, { barcode: '8851234567890', count: 2 }))
 assert.equal(importRowMessageText(barcodeEnglish, english), barcodeEnglish)
+// A name with a full stop in it, and the kept product named twice.
+const mergedValues = { name: 'Dr. Balm (885001)', kept: 'St. Ives Cream (885002)' }
+assert.equal(importRowMessageText(fill(en.stock_import_count_of_merged, mergedValues), translate), fill(km.stock_import_count_of_merged, mergedValues))
+const sharedValues = { barcode: '885002', product: 'St. Ives Cream', name: 'Dr. Balm' }
+assert.equal(importRowMessageText(fill(en.stock_import_barcode_of_other, sharedValues), translate), fill(km.stock_import_barcode_of_other, sharedValues))
 // Beside another sentence in the joined message, and with a value that reads like a placeholder: restated in place, in one pass.
 assert.equal(importRowMessageText(`Name or barcode is required. Barcode {count} matches 2 products; add the product name so the right row is chosen.`, translate),
   `${km.stock_import_name_or_barcode_required} ${fill(km.stock_import_barcode_matches_several, { barcode: '{count}', count: 2 })}`)

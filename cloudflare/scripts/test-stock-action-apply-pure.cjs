@@ -36,7 +36,7 @@ const REAL = new Set(['schemaObjectProbe', 'loyaltyEligibility',
   'batchCode', 'importNumbers', 'importQuantities', 'importDates', 'datedStockCountImport', 'stockActionResolver', 'stockActionImport',
   // What moved after a counted day is read for real.
   'stockMovedLater', 'stockLedgerQuery', 'movementBranchName', 'movementActorName', 'movementReference', 'stockInSessionsQuery',
-  'stockActionCatalog', 'stockActionCommit', 'sqlBinding', 'productDetailRule', 'stockSheetWritten', 'importRowsWritten', 'importSameFile', 'businessDateWindow',
+  'stockActionCatalog', 'formerProducts', 'stockActionCommit', 'sqlBinding', 'productDetailRule', 'stockSheetWritten', 'importRowsWritten', 'importSameFile', 'businessDateWindow',
   // P10-4: applyUnifiedStockAdd calls recomputeCatalogCost after every add
   // receipt so products.cost_price_usd tracks the distinct-cost mean across
   // active lots (owner ruling 2026-09-16). Real here for the same reason
@@ -136,7 +136,7 @@ function makeDb() {
   sqlite.exec(`
     CREATE TABLE system_flags(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT);
     INSERT INTO system_flags(key,value) VALUES('stock_schema_epoch','legacy-separate-pool-v1');
-    CREATE TABLE products (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, name_normalized TEXT, barcode TEXT, unit TEXT, category TEXT, brand TEXT,
+    CREATE TABLE products (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, name_key TEXT DEFAULT '', name_normalized TEXT, barcode TEXT, unit TEXT, category TEXT, brand TEXT,
       selling_price_usd REAL DEFAULT 0, wholesale_price_usd REAL DEFAULT 0, cost_price_usd REAL DEFAULT 0,
       cost_price_khr REAL DEFAULT 0, purchase_price_usd REAL DEFAULT 0, purchase_price_khr REAL DEFAULT 0,
       stock_quantity REAL DEFAULT 0, is_active INTEGER DEFAULT 1, client_request_id TEXT,
@@ -183,7 +183,7 @@ function makeDb() {
       cost_usd REAL NOT NULL, cost_khr REAL, source TEXT NOT NULL, user_id INTEGER, user_name TEXT,
       baseline_batch_id INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, username TEXT);
-    CREATE TABLE audit_logs (id INTEGER PRIMARY KEY, action TEXT, details TEXT, created_at TEXT);
+    CREATE TABLE audit_logs (id INTEGER PRIMARY KEY, action TEXT, entity TEXT, entity_id TEXT, details TEXT, created_at TEXT);
   `)
   sqlite.exec(fs.readFileSync(path.join(migrationsDir, '0056_import_stock_action_commits.sql'), 'utf8'))
   sqlite.exec(fs.readFileSync(path.join(migrationsDir, '0057_import_stock_action_guards.sql'), 'utf8'))

@@ -847,6 +847,8 @@
   "stock_import_batch_ambiguous": "ថ្ងៃចូល \"{batch}\" ជារបស់ជួរផលិតផលដែលត្រូវគ្នា {count}; សូមជ្រើសជួរឱ្យច្បាស់លាស់។",
   "stock_import_match_several_rows": "ឈ្មោះ/បាកូដត្រូវនឹងផលិតផល {count} ជួរ; សូមបញ្ចូលផលិតផលស្ទួនឱ្យត្រូវគ្នាចូលគ្នា មុននាំចូល។",
   "stock_import_barcode_matches_several": "បាកូដ {barcode} ត្រូវនឹងផលិតផល {count}; សូមបន្ថែមឈ្មោះផលិតផល ដើម្បីជ្រើសជួរឱ្យត្រូវ។",
+  "stock_import_barcode_of_other": "បាកូដ {barcode} ជារបស់ {product}។ ជួរដេកនេះបង្កើតផលិតផលថ្មី {name}។",
+  "stock_import_count_of_merged": "{name} ត្រូវបានបញ្ចូលទៅក្នុង {kept} ហើយ។ សូមសរសេរ {kept} ក្នុងជួរដេកនេះ ជាមួយចំនួនរាប់នៃទាំងពីរ។",
   "import_insufficient_branch_stock": "នៅ {branch} មានតែ {onHand} ក្នុងស្តុក — មិនអាចដកចេញ {quantity} បានទេ។",
   "import_insufficient_branch_stock_after_rows": "នៅ {branch} មានតែ {onHand} ក្នុងស្តុក បន្ទាប់ពីជួរដេកមុននេះ — មិនអាចដកចេញ {quantity} បានទេ។",
   "import_duplicate_count_row": "ជួរដេក {row} បានរាប់ផលិតផលនេះនៅ {branch} រួចហើយ។ សូមរក្សាការរាប់តែមួយក្នុងមួយផលិតផល និងមួយសាខា។",

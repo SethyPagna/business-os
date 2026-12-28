@@ -127,6 +127,8 @@ export const IMPORT_ROW_PATTERNS: ReadonlyArray<{ pattern: RegExp; key: string; 
   { pattern: /Received date "([^"]*)" belongs to (\d+) matching product rows; choose the exact row\./g, key: 'stock_import_batch_ambiguous', names: ['batch', 'count'] },
   { pattern: /Name\/barcode match (\d+) product rows; merge the exact duplicates before importing\./g, key: 'stock_import_match_several_rows', names: ['count'] },
   { pattern: /Barcode (.+?) matches (\d+) products; add the product name so the right row is chosen\./g, key: 'stock_import_barcode_matches_several', names: ['barcode', 'count'] },
+  { pattern: /Barcode (\S+) belongs to (.+?)\. This row makes (.+?) as a new product\./g, key: 'stock_import_barcode_of_other', names: ['barcode', 'product', 'name'] },
+  { pattern: /(.+?) was merged into (.+?)\. Write \2 in this row, with the count of both\./g, key: 'stock_import_count_of_merged', names: ['name', 'kept'] },
 ]
 
 function paramValues(params: unknown, names: readonly string[]): Record<string, string> | null {

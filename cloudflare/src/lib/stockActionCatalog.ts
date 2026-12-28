@@ -9,6 +9,7 @@ import type { D1Compat } from './db'
 import { readMovedLater } from './stockMovedLater'
 import { buildInClause, chunkForBinding } from './sqlBinding'
 import { IMPORT_BRANCH_COLUMNS_SQL, importBranchRedirectTarget, indexCanonicalImportBranches, type CanonicalImportBranchRow } from './importBranchAuthority'
+import { isSameArticle, readFormerProducts, type FormerProduct } from './formerProducts'
 import { rowWrittenBefore, type WrittenBy, type WrittenRow } from './importRowsWritten'
 import { sheetRowContents } from './stockSheetWritten'
 import { normalizeSearchText } from './searchMatch'
@@ -42,6 +43,7 @@ function normalized(value: unknown): string {
 async function readCatalogProducts(
   db: D1Compat,
   rows: Array<Record<string, unknown>>,
+  former: readonly FormerProduct[],
 ): Promise<UnifiedStockCatalogProduct[]> {
   // CLASS-FOLDED (Sep 15 2026), not raw. A candidate the SQL never selects is
   // a candidate matchProduct can never fold in JS, so a barcode-only sheet
@@ -56,7 +58,7 @@ async function readCatalogProducts(
   const names = [...new Set(rows.map((row) => normalizeSearchText(row.name)).filter(Boolean))]
   const found = new Map<number, UnifiedStockCatalogProduct>()
 
-  const readMatches = async (columnSql: string, values: string[]) => {
+  const readMatches = async (columnSql: string, values: Array<string | number>) => {
     // @active is the one non-IN binding. chunkForBinding keeps every query
     // under D1's 100-variable limit even if this function is reused with a
     // larger-than-normal queue window.
@@ -82,6 +84,8 @@ async function readCatalogProducts(
   // folded-barcode equality in JS (never fuzzy identity, and never cost --
   // cost stopped being identity on Sep 4 2026).
   await readMatches(`name_normalized`, names)
+  await readMatches('id', [...new Set(former.map((product) => product.now))].filter((id) => !found.has(id)))
+  for (const product of found.values()) product.was = former.filter((merged) => merged.now === Number(product.id))
   const productIds = [...found.keys()]
   for (const slice of chunkForBinding(productIds, 0)) {
     const { sql, params } = buildInClause('p', slice)
@@ -132,7 +136,7 @@ export async function classifyUnifiedStockActions(
   written: ReadonlySet<string> = new Set(),
   findWritten: (rows: ReadonlyArray<WrittenRow | null>) => Promise<Map<number, WrittenBy>> = async () => new Map(),
 ): Promise<StockActionImportResult[]> {
-  const products = await readCatalogProducts(db, rows)
+  const products = await readCatalogProducts(db, rows, await readFormerProducts(db, rows))
   // Every branch row (retired ones too): a sheet column names an identity
   // (shop / warehouse / store) that may now live on a successor branch.
   const branches = await db.prepare(`
@@ -171,12 +175,28 @@ export async function classifyUnifiedStockActions(
   // approved (CUTOVER-LR); until then the successor is a preview and apply refuses the row.
   const resolve = (done: ReadonlySet<string>) => resolveUnifiedStockImportRows(rows, mode, products, branches, currentStock, { redirectTarget: importBranchRedirectTarget(policyJson) }, done, movedLater)
   const resolved = resolve(written)
-  const said = resolved.flatMap((row) => sheetRowContents(row, row.productId, mode === 'reconcile')
-    .map((content) => ({ content, place: `${row.rowNumber}:${content.branchId}` })).filter(({ place }) => !written.has(place)))
-  const known = await findWritten(said.map(({ content }) => content))
-  if (!known.size) return resolved.map(resultFromResolved)
-  const by = new Map([...known].map(([index, earlier]) => [said[index].place, earlier]))
-  const [anyOf] = known.values()
+  const by = new Map<string, WrittenBy>()
+  // `idOf`: the product whose marks are asked for. What another import wrote stands under the product of that time.
+  const lookFor = async (idOf: (row: UnifiedStockResolvedRow) => number | null | undefined) => {
+    const said = resolved.flatMap((row) => sheetRowContents(row, idOf(row) ?? null, mode === 'reconcile')
+      .map((content) => ({ content, place: `${row.rowNumber}:${content.branchId}` })).filter(({ place }) => !written.has(place) && !by.has(place)))
+    if (said.length) for (const [index, earlier] of await findWritten(said.map(({ content }) => content))) by.set(said[index].place, earlier)
+  }
+  await lookFor((row) => row.productId)
+  const byId = new Map(products.map((product) => [Number(product.id), product]))
+  const nameIn = (row: UnifiedStockResolvedRow) => row.sheetName ?? row.productName
+  const merged = new Map(resolved.map((row) => [row, byId.get(Number(row.productId))?.was?.filter((was) => isSameArticle({ name: nameIn(row), barcode: row.barcode }, was)) ?? []]))
+  for (let at = 0; at < Math.max(...[...merged.values()].map((was) => was.length)); at += 1) await lookFor((row) => merged.get(row)![at]?.id)
+  // No product has this name, one other has its barcode, and this very row was written to it: that product was renamed.
+  await lookFor((row) => row.barcodeOwner?.id)
+  let renamed = false
+  for (const row of resolved) {
+    const owner = row.barcodeOwner && row.branchRefs.some(({ branchId }) => [by, written].some((places) => places.has(`${row.rowNumber}:${branchId}`))) ? byId.get(row.barcodeOwner.id) : undefined
+    owner?.was?.push({ id: Number(owner.id), name: nameIn(row), barcode: row.barcode, now: Number(owner.id) })
+    renamed ||= Boolean(owner)
+  }
+  if (!by.size) return (renamed ? resolve(written) : resolved).map(resultFromResolved)
+  const [anyOf] = by.values()
   return resolve(new Set([...written, ...by.keys()])).map((row) => {
     // A count before one that is written says nothing about the stock of now, so it is left out with it.
     const knownBranches = (row.plan?.settled ?? []).filter((branchId) => !written.has(`${row.rowNumber}:${branchId}`))

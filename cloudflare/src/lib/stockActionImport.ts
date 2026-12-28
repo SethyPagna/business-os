@@ -11,6 +11,7 @@ import { indexCanonicalImportBranches, resolveImportBranchRequest, type Canonica
 // Conflicts sweep, the merge tool or the client's own sheet review.
 import { identityBarcodeKey, identityBarcodeClassKey, barcodeIdentityMatches } from './productDetailRule'
 import { DatedCountSoldSinceError, type StockMovedOnDay } from './datedStockCountImport'
+import { isSameArticle, type FormerProduct } from './formerProducts'
 import { foldNativeDigits } from './searchMatch'
 import {
   isKnownStockAction,
@@ -44,6 +45,8 @@ export interface UnifiedStockCatalogProduct {
   cost_price_usd?: number | null
   /** Active normalized lot/batch keys for the same-batch receipt exception. */
   batch_keys?: string[]
+  /** What this product was before: the ones merged into it, and its own former name (then with its own id). */
+  was?: FormerProduct[]
 }
 
 // The branch rows, active AND retired, with the identity columns (role,
@@ -62,6 +65,10 @@ export interface UnifiedStockResolvedRow {
   identifier: string
   productId: number | null
   productName: string
+  /** The name in the sheet, when the product is called something else. */
+  sheetName?: string
+  /** The one product that has this barcode under another name, for a row that would make a new product. */
+  barcodeOwner?: { id: number; name: string }
   barcode: string
   identityKey: string
   date: string
@@ -166,7 +173,7 @@ function matchProduct(
   barcode: string,
   batchLabel: string,
   products: UnifiedStockCatalogProduct[],
-): { product: UnifiedStockCatalogProduct | null; conflict: string | null } {
+): { product: UnifiedStockCatalogProduct | null; conflict: string | null; merged?: FormerProduct } {
   const nameKey = key(name)
   // Wildcard-aware (Sep 15 2026 ruling): a real-vs-broken barcode pair
   // within the same name is the SAME identity. When more than one candidate
@@ -204,8 +211,13 @@ function matchProduct(
         : `Barcode ${barcode} matches ${candidates.length} products; add the product name so the right row is chosen.`,
     }
   }
-  return { product: null, conflict: null }
+  // Nothing is called this today. The product that carries on what was called this takes the row; two of them are no answer.
+  const now = products.flatMap((product) => { const before = product.was?.find((entry) => isSameArticle({ name, barcode }, entry)); return before ? [{ product, before }] : [] })
+  if (now.length > 1) return { product: null, conflict: `Name/barcode match ${now.length} product rows; merge the exact duplicates before importing.` }
+  return now.length ? { product: now[0].product, conflict: null, ...(now[0].before.id === now[0].product.id ? {} : { merged: now[0].before }) } : { product: null, conflict: null }
 }
+
+const withBarcode = (product: { name: string; barcode?: string | null }) => (text(product.barcode) ? `${product.name} (${text(product.barcode)})` : product.name)
 
 export function resolveUnifiedStockImportRows(
   rawRows: Array<Record<string, unknown> & { _rowNumber?: number }>,
@@ -282,7 +294,9 @@ export function resolveUnifiedStockImportRows(
     // when one row IS real and the other is not); matchProduct's wildcard
     // already covers the common case of matching against the EXISTING
     // catalog, which is where the barcode-omitted sheet row usually lands.
-    let identityKey = matched.product
+    // A count of a merged product is a count of a part: it is no count of the product that was kept.
+    const countOfPart = mode === 'reconcile' ? matched.merged : undefined
+    let identityKey = countOfPart ? `merged:${countOfPart.id}` : matched.product
       ? `product:${matched.product.id}`
       : `new:${key(productName)}|${identityBarcodeClassKey(barcode)}`
     if (!matched.product && key(productName) && identityBarcodeKey(barcode) && key(effectiveBatchLabel)) {
@@ -320,6 +334,11 @@ export function resolveUnifiedStockImportRows(
       const entry = perBranch.get(ref.branchId)
       if (entry) { entry.value += ref.value; entry.refs.push(ref) } else perBranch.set(ref.branchId, { branchId: ref.branchId, value: ref.value, refs: [ref] })
     }
+    if (countOfPart && [...perBranch.keys()].some((branchId) => !written.has(`${rowNumber}:${branchId}`))) {
+      errors.push(`${withBarcode({ name, barcode })} was merged into ${withBarcode(matched.product!)}. Write ${withBarcode(matched.product!)} in this row, with the count of both.`)
+    }
+    const owners = !matched.product && !matched.conflict && name && identityBarcodeClassKey(barcode)
+      ? products.filter((product) => identityBarcodeClassKey(product.barcode) === identityBarcodeClassKey(barcode)) : []
     const combined = [...perBranch.values()].filter((entry) => entry.refs.length > 1 && !entry.refs[0].pending)
     const branchNotes = combined
       .map((entry) => `${entry.refs.map((ref) => `${slotLabel[ref.slot]} ${ref.value}`).join(' + ')} -> ${entry.refs[0].branchName} ${entry.value}`)
@@ -338,6 +357,8 @@ export function resolveUnifiedStockImportRows(
       identifier: barcode || name,
       productId: matched.product?.id ?? null,
       productName,
+      ...(key(name) !== key(productName) ? { sheetName: name } : {}),
+      ...(owners.length === 1 ? { barcodeOwner: { id: owners[0].id, name: owners[0].name } } : {}),
       barcode,
       identityKey,
       date,
@@ -406,7 +427,8 @@ export function resolveUnifiedStockImportRows(
     const plan = row.errors.length || unresolvedIdentity ? null : planByRow.get(row.rowNumber) || null
     const refusal = plan ? refusalOf(plan, row) : null
     if (refusal) return { ...row, plan: null, errors: [refusal], refusedAlone: true }
-    return { ...row, plan, conflicts: [...row.conflicts, ...(plan?.conflicts || [])] }
+    const sharesBarcode = plan && row.barcodeOwner ? [`Barcode ${row.barcode} belongs to ${row.barcodeOwner.name}. This row makes ${row.productName} as a new product.`] : []
+    return { ...row, plan, conflicts: [...row.conflicts, ...(plan?.conflicts || []), ...sharesBarcode] }
   })
 }
 

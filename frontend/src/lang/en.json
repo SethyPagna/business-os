@@ -847,6 +847,8 @@
   "stock_import_batch_ambiguous": "Received date \"{batch}\" belongs to {count} matching product rows; choose the exact row.",
   "stock_import_match_several_rows": "Name/barcode match {count} product rows; merge the exact duplicates before importing.",
   "stock_import_barcode_matches_several": "Barcode {barcode} matches {count} products; add the product name so the right row is chosen.",
+  "stock_import_barcode_of_other": "Barcode {barcode} belongs to {product}. This row makes {name} as a new product.",
+  "stock_import_count_of_merged": "{name} was merged into {kept}. Write {kept} in this row, with the count of both.",
   "import_insufficient_branch_stock": "Only {onHand} on hand at {branch} -- cannot remove {quantity}.",
   "import_insufficient_branch_stock_after_rows": "Only {onHand} on hand at {branch} after the rows before it -- cannot remove {quantity}.",
   "import_duplicate_count_row": "Row {row} already counts this product at {branch}. Keep one count per product and branch.",

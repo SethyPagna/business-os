@@ -40,6 +40,7 @@ const branchRoles = loadCompiled('branchRoles.ts', {})
 const branchEffect = loadCompiled('branchEffect.ts', { './branchRoles': branchRoles, './sqlBinding': loadCompiled('sqlBinding.ts', {}) })
 const importBranchAuthority = loadCompiled('importBranchAuthority.ts', { './branchRoles': branchRoles, './branchEffect': branchEffect })
 const subject = loadCompiled('stockActionImport.ts', {
+  './formerProducts': loadCompiled('formerProducts.ts', { './productDetailRule': productDetailRule, './searchMatch': loadCompiled('searchMatch.ts', {}) }),
   './importBranchAuthority': importBranchAuthority,
   './searchMatch': loadCompiled('searchMatch.ts', {}), // the barcode fold (lane 6.0.938)
   './batchCode': batchCode,
@@ -81,6 +82,15 @@ const sharedBarcode = resolve([{ name: '', barcode: 'DUP', shop: '1', date: '08/
   [serum, { id: 11, name: 'A', barcode: 'DUP' }, { id: 12, name: 'B', barcode: 'DUP' }])[0]
 assert.deepStrictEqual(sharedBarcode.conflicts, [fill(en.stock_import_barcode_matches_several, { barcode: 'DUP', count: 2 })], 'shared-barcode sentence is en.stock_import_barcode_matches_several')
 
+// 4b. The barcode of another product, and a count under the name of a product that was merged into this one.
+const cream = { ...serum, id: 30, name: 'Cream', barcode: '8850000105', was: [{ id: 9, name: 'Balm', barcode: '8850000999', now: 30 }] }
+const [newOne] = resolve([{ name: 'Travel Cream', barcode: '8850000105', shop: '1', date: '08/27/2026', action: 'add' }], [cream])
+assert.deepStrictEqual([newOne.productId, newOne.plan && newOne.plan.kind, newOne.conflicts], [null, 'create', [fill(en.stock_import_barcode_of_other, { barcode: '8850000105', product: 'Cream', name: 'Travel Cream' })]], 'en.stock_import_barcode_of_other')
+const balm = (mode) => subject.resolveUnifiedStockImportRows([{ name: 'Balm', barcode: '8850000999', shop: '4', date: '08/27/2026', action: mode === 'direct' ? 'add' : '' }], mode, [cream], branches, [{ productId: 30, branchId: 1, quantity: 8 }])[0]
+assert.deepStrictEqual([balm('reconcile').plan, balm('reconcile').errors], [null, [fill(en.stock_import_count_of_merged, { name: 'Balm (8850000999)', kept: 'Cream (8850000105)' })]], 'en.stock_import_count_of_merged')
+assert.deepStrictEqual([balm('direct').productId, balm('direct').errors, balm('direct').conflicts], [30, [], []], 'what is added goes to the product that was kept')
+assert.strictEqual(resolve([{ name: 'Balm', barcode: '8850000777', shop: '1', date: '08/27/2026', action: 'add' }], [cream])[0].productId, null, 'another real barcode is another article')
+
 // 5. A row with the word sale that is up at one branch and down at the other; two counts of one day; a word nobody knows.
 const counted = (rows, mode = 'reconcile') => subject.resolveUnifiedStockImportRows(rows.map((row) => ({ name: 'Serum', barcode: 'ABC', date: '08/27/2026', ...row })),
   mode, [serum], branches, [{ productId: 10, branchId: 1, quantity: 8 }, { productId: 10, branchId: 2, quantity: 4 }])
@@ -91,7 +101,7 @@ assert.deepStrictEqual([secondCount.plan, secondCount.errors], [null, [fill(en.i
 const [unknownWord] = counted([{ shop: '5', action: 'broken' }], 'direct')
 assert.deepStrictEqual([unknownWord.plan, unknownWord.errors], [null, [fill(en.stock_import_action_unknown, { action: 'broken' })]], 'en.stock_import_action_unknown')
 const [soldSince] = subject.resolveUnifiedStockImportRows([{ name: 'Serum', barcode: 'ABC', date: '08/27/2026', shop: '3' }], 'reconcile', [serum], branches,
-  [{ productId: 10, branchId: 1, quantity: 2 }], {}, { today: '2026-08-29', rows: [{ productId: 10, branchId: 1, day: '2026-08-28', quantity: -5 }] })
+  [{ productId: 10, branchId: 1, quantity: 2 }], {}, new Set(), { today: '2026-08-29', rows: [{ productId: 10, branchId: 1, day: '2026-08-28', quantity: -5 }] })
 assert.deepStrictEqual([soldSince.plan, soldSince.errors], [null, [fill(en.dated_count_sold_since, { product: 'Serum', branch: 'Shop', count: 3, date: '2026-08-27', out: 5 })]], 'en.dated_count_sold_since')
 
 // 6. A drop at a branch that does not sell, and a column that names no active branch.

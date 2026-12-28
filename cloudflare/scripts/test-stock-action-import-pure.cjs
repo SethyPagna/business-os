@@ -43,7 +43,9 @@ const branchRoles = loadCompiled('branchRoles.ts', {})
 // CUTOVER-LR: the authority answers a retired branch through the branch-effect kernel.
 const branchEffect = loadCompiled('branchEffect.ts', { './branchRoles': branchRoles, './sqlBinding': loadCompiled('sqlBinding.ts', {}) })
 const importBranchAuthority = loadCompiled('importBranchAuthority.ts', { './branchRoles': branchRoles, './branchEffect': branchEffect })
+const formerProducts = loadCompiled('formerProducts.ts', { './productDetailRule': productDetailRule, './searchMatch': loadCompiled('searchMatch.ts', {}) })
 const subject = loadCompiled('stockActionImport.ts', {
+  './formerProducts': formerProducts,
   './importBranchAuthority': importBranchAuthority,
   './searchMatch': loadCompiled('searchMatch.ts', {}), // the barcode fold (lane 6.0.938)
   './batchCode': batchCode,
@@ -245,6 +247,7 @@ const searchMatch = loadCompiled('searchMatch.ts', {})
 // spelling of the fold this bridge narrows the catalog with.
 const productIdentity = loadCompiled('productIdentity.ts', { './db': {}, './sqlBinding': sqlBinding, './productDetailRule': productDetailRule })
 const catalog = loadCompiled('stockActionCatalog.ts', {
+  './formerProducts': { ...formerProducts, readFormerProducts: async () => [] }, // no product of this test was merged (test-exact-import-product-renamed.cjs)
   './db': {},
   './sqlBinding': sqlBinding,
   './importBranchAuthority': importBranchAuthority,
