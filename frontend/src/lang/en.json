@@ -4921,7 +4921,7 @@
   "reset_include_movements_label": "Inventory movements & stock transfers",
   "reset_include_sales_hint": "Kept by default — check to also delete all sales and returns history",
   "reset_include_sales_label": "Sales & returns",
-  "reset_kept": "Kept:",
+  "reset_kept": "Kept",
   "reset_movements_word": "inventory movements",
   "reset_other_ways": "Other ways to get back in",
   "reset_password": "Reset Password",
