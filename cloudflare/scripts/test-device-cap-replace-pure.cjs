@@ -44,7 +44,7 @@ function setup(mutate) {
   const trust = loadTs('lib/deviceTrust.ts', stubs)
   const app = loadTs('routes/devices.ts', {
     '../lib/db': { getDb: () => db },
-    '../lib/auth': { requireAuth: async (c, next) => { c.set('user', ADMIN); return next() }, revokeSessionsForDevice: async () => 0, revokeUserSessions: async () => {}, closeLiveConnections: async () => {} },
+    '../lib/auth': { requireAuth: async (c, next) => { c.set('user', ADMIN); return next() }, revokeSessionsForDevice: async (_env, _user, _device, change = []) => { if (change.length) await db.batch(change); return 0 }, revokeUserSessions: async () => {}, closeLiveConnections: async () => {} },
     '../lib/audit': { audit: async (...args) => { audits.push(args) } },
     '../lib/permissions': { isAdminControlUser: () => true },
     '../durable-objects/broadcastHub': { broadcast: async () => {} },
