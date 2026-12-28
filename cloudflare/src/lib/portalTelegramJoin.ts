@@ -45,7 +45,7 @@ WHERE id = @tg AND datetime(expires_at) > datetime(@now)`
 const PENDING_DELETE_SQL = 'DELETE FROM portal_telegram_pending WHERE id = @tg'
 
 // S-J1
-const PHONE_HOLDER_SQL = 'SELECT id FROM portal_accounts WHERE phone = @phone LIMIT 1'
+const PHONE_HOLDER_SQL = 'SELECT id, telegram_user_id FROM portal_accounts WHERE phone = @phone LIMIT 1'
 
 // S-K1 (S3c owns its own copy; the race decision here reads the same fact)
 const TELEGRAM_MEMBER_SQL = 'SELECT id, status FROM portal_accounts WHERE telegram_user_id = @tg LIMIT 1'
@@ -82,6 +82,24 @@ WHERE a.telegram_user_id = @tg
 const PENDING_CLEAR_SQL = `DELETE FROM portal_telegram_pending
 WHERE id = @tg
   AND EXISTS (SELECT 1 FROM portal_accounts WHERE telegram_user_id = @tg AND member_code = @member_code)`
+
+// A member who lost their Telegram: staff checked the person and pressed New Telegram (routes/portalMembers.ts), which leaves the
+// account without one. The next Telegram that proves the same phone number takes the account over, once, within a day.
+const NEW_TELEGRAM_SECONDS = 86_400
+export const REOPEN_SQL = `UPDATE portal_accounts
+SET telegram_user_id = @tg, telegram_verified_at = @now, consent_version = @consent_version, consent_at = @now, consent_locale = @consent_locale,
+  age_confirmed_at = @now, updated_at = @now, last_seen_at = @now
+WHERE id = @id AND phone = @phone AND status = 'active' AND telegram_user_id IS NULL
+  AND EXISTS (SELECT 1 FROM portal_member_events e WHERE e.account_id = portal_accounts.id AND e.link_version = portal_accounts.link_version
+    AND e.action = 'new_telegram' AND datetime(e.created_at) > datetime(@now, @reopen_window))
+  AND NOT EXISTS (SELECT 1 FROM portal_accounts other WHERE other.telegram_user_id = @tg)
+  AND NOT EXISTS (SELECT 1 FROM portal_sessions WHERE token_hash = @ticket)`
+
+const REOPEN_TICKET_SQL = `INSERT INTO portal_sessions (account_id, token_hash, expires_at, created_at, last_seen_at)
+SELECT a.id, @ticket, @ticket_expires_at, @now, @now
+FROM portal_accounts a
+WHERE a.id = @id AND a.telegram_user_id = @tg AND a.status = 'active'
+  AND NOT EXISTS (SELECT 1 FROM portal_sessions WHERE token_hash = @ticket)`
 
 // Section 3.5 step 5: at most three batches (the first plus two retries), then R-LATER.
 const JOIN_BATCH_TRIES = 3
@@ -155,9 +173,17 @@ export async function joinFromContact(
   if (!flags) return { reply: 'R-STALE' }
   if (!flags.termsAccepted || !flags.ageConfirmed) return { reply: 'R-TERMS' }
 
-  const holder = await db.prepare(PHONE_HOLDER_SQL).get({ phone: verdict.phone })
+  const consent = { consent_version: PORTAL_CONSENT_VERSION, consent_locale: flags.locale ?? 'en' }
+  const ticket = { ticket: pending.ticket_hash, ticket_expires_at: pending.expires_at }
+  const holder = await db.prepare(PHONE_HOLDER_SQL).get<{ id: number; telegram_user_id: number | null }>({ phone: verdict.phone })
   if (holder) {
-    await db.prepare(PENDING_DELETE_SQL).run({ tg })
+    if (holder.telegram_user_id === null) {
+      const params = { id: holder.id, tg, phone: verdict.phone, now, ...consent, ...ticket, reopen_window: secondsAgoModifier(NEW_TELEGRAM_SECONDS) }
+      const [reopened] = await db.batch([{ sql: REOPEN_SQL, params }, { sql: REOPEN_TICKET_SQL, params }, { sql: PENDING_DELETE_SQL, params }])
+      if (Number(reopened?.meta?.changes ?? 0) > 0) return { reply: 'R-JOINED', removeKeyboard: true }
+    } else {
+      await db.prepare(PENDING_DELETE_SQL).run({ tg })
+    }
     return { reply: 'R-PHONE-HELD' }
   }
 
@@ -170,11 +196,9 @@ export async function joinFromContact(
       phone: verdict.phone,
       name: joinMemberName(verdict.firstName, verdict.lastName, memberCode),
       member_code: memberCode,
-      ticket: pending.ticket_hash,
-      ticket_expires_at: pending.expires_at,
       now,
-      consent_version: PORTAL_CONSENT_VERSION,
-      consent_locale: flags.locale ?? 'en',
+      ...ticket,
+      ...consent,
       joins_max: limits.portalTelegramJoinsPerWindowMax,
       joins_window: secondsAgoModifier(limits.portalTelegramJoinsWindowSeconds),
     }

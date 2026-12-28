@@ -1,6 +1,7 @@
 'use strict'
 // The whole Worker with Telegram sign-in set up, on in-memory SQLite with every migration. The test plays both people: browsers with
 // their own cookies on the shop's host, and Telegram calling the webhook on the staff host. Nothing leaves this process.
+const { createHash } = require('node:crypto')
 const { DatabaseSync } = require('node:sqlite')
 const { loadAll } = require('./load_migrations.cjs')
 const { workerScript, d1, memoryKv, memoryR2, memoryCaches, durableObject } = require('./inventory-check-whole-worker.cjs')
@@ -35,7 +36,8 @@ async function createSigninWorld(edits = {}, sourceRoot = undefined) {
   const script = await workerScript(edits, sourceRoot)
   const raw = openDatabase()
 
-  function start({ setup = SETUP, switchValue = 'true', settings = {} } = {}) {
+  // `telegramApi(url, body)` plays Telegram's own side for the Worker's calls; without it every call out fails.
+  function start({ setup = SETUP, switchValue = 'true', settings = {}, telegramApi = null } = {}) {
     const put = raw.prepare('INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
     put.run('business_name', 'Example Shop')
     if (switchValue !== null) put.run(SWITCH, switchValue)
@@ -45,10 +47,13 @@ async function createSigninWorld(edits = {}, sourceRoot = undefined) {
     const keep = (...parts) => logs.push(parts.map((part) => (part && part.stack) || String(part)).join(' '))
     const mod = { exports: {} }
     const noNetwork = async () => { throw new TypeError('fetch failed: this world has no network') }
-    script.runInThisContext()(mod.exports, require, mod, (fn, ms, ...args) => setTimeout(fn, ms > 1000 ? ms : 0, ...args), memoryCaches(), noNetwork,
+    const network = telegramApi ? async (url, init) => Response.json(await telegramApi(String(url), JSON.parse(init.body))) : noNetwork
+    script.runInThisContext()(mod.exports, require, mod, (fn, ms, ...args) => setTimeout(fn, ms > 1000 ? ms : 0, ...args), memoryCaches(), network,
       { log: keep, info: keep, debug: keep, warn: keep, error: keep })
     const calls = []
-    const world = { raw, calls, logs, failNext: null } // failNext: the next call holding this text fails, as if the database were gone
+    // failNext: the next call holding this text fails, as if the database were gone.
+    // beforeNext: [text, fn]: fn runs just before the next call holding the text, as another request would in between.
+    const world = { raw, calls, logs, failNext: null, beforeNext: null }
     const database = countCalls(d1(raw), calls, world)
     const env = {
       DB: database, CACHE: memoryKv(), ASSETS: memoryR2(), BROADCAST_HUB: durableObject(), SYNC_UPLOADS: durableObject(),
@@ -72,6 +77,18 @@ async function createSigninWorld(edits = {}, sourceRoot = undefined) {
       method, body: method === 'GET' ? undefined : update,
       headers: { 'content-type': 'application/json', ...(ip ? { 'cf-connecting-ip': ip } : {}), ...(secret === null ? {} : { 'x-telegram-bot-api-secret-token': secret }), ...headers },
     })
+    /** Someone of the staff, signed in on the staff host with these permissions. */
+    world.staff = (username, permissions) => {
+      const { organization_id: organization } = raw.prepare("SELECT organization_id FROM users WHERE username = 'admin'").get()
+      const id = Number(raw.prepare("INSERT INTO users(username, name, password, permissions, is_active, organization_id) VALUES(?, ?, 'x', ?, 1, ?)").run(username, `${username} name`, JSON.stringify(permissions), organization).lastInsertRowid)
+      const token = `NOT-A-REAL-${username}`
+      raw.prepare("INSERT INTO user_sessions(user_id, token_hash, device_name, device_tz, expires_at, last_seen_at) VALUES(?, ?, 'Test Device', 'Asia/Phnom_Penh', '2099-01-01T00:00:00.000Z', datetime('now'))")
+        .run(id, createHash('sha256').update(token).digest('hex'))
+      const request = (method, path, body) => world.send(`${STAFF_URL}${path}`, {
+        method, body, headers: { origin: STAFF_URL, 'sec-fetch-site': 'same-origin', 'cf-connecting-ip': '203.0.113.20', cookie: `bos_session=${token}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      })
+      return { id, get: (path) => request('GET', path), post: (path, body) => request('POST', path, body) }
+    }
     world.rows = (sql, ...bind) => raw.prepare(sql).all(...bind).map((row) => ({ ...row }))
     /** What `fn` asked the database: its calls with their statements, and the rows it changed in any table. */
     world.measure = async (fn) => {
@@ -106,13 +123,18 @@ async function createSigninWorld(edits = {}, sourceRoot = undefined) {
 // One entry per call to the database: the statements it carried.
 function countCalls(database, calls, world) {
   const own = new Map()
-  const fails = (statements) => {
+  const enter = async (statements) => {
+    if (world.beforeNext && statements.some((sql) => sql.includes(world.beforeNext[0]))) {
+      const [, fn] = world.beforeNext
+      world.beforeNext = null
+      await fn()
+    }
     if (!world.failNext || !statements.some((sql) => sql.includes(world.failNext))) return
     world.failNext = null
     throw new Error('D1_ERROR: D1 DB is overloaded. Requests queued for too long.') // lib/db.ts does not try this one again
   }
   const wrap = (statement, sql) => {
-    const once = (method) => async (...args) => { calls.push([sql]); fails([sql]); return statement[method](...args) }
+    const once = (method) => async (...args) => { calls.push([sql]); await enter([sql]); return statement[method](...args) }
     const wrapped = { bind: (...values) => wrap(statement.bind(...values), sql), all: once('all'), run: once('run'), first: once('first'), raw: once('raw') }
     own.set(wrapped, { statement, sql })
     return wrapped
@@ -122,7 +144,7 @@ function countCalls(database, calls, world) {
     async batch(statements) {
       const inner = statements.map((each) => own.get(each))
       calls.push(inner.map((each) => each.sql))
-      fails(inner.map((each) => each.sql))
+      await enter(inner.map((each) => each.sql))
       return database.batch(inner.map((each) => each.statement))
     },
     exec: (sql) => { calls.push([sql]); return database.exec(sql) },

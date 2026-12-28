@@ -60,8 +60,14 @@ for (const { file, src } of withMutations) {
   if (file === 'shifts.ts' || file === 'pos.ts' || file === 'promotions.ts' || file === 'productCost.ts' || file === 'inventoryChecks.ts' || file === 'runtime.ts' || file === 'stockClear.ts') continue
   // The expense routes commit every audit row INSIDE the mutation's own batch (a stronger contract than audit()); checked below.
   if (file === 'fees.ts' || file === 'feesCatalog.ts') continue
+  // A customer signing in on the website: no staff account acts, and it writes the customer's own sessions only; checked below.
+  if (file === 'portalTelegram.ts') continue
   ok(src.includes('audit('), `${file} registers mutations and calls audit(`)
 }
+
+const portalTelegramRoute = fs.readFileSync(path.join(routesDir, 'portalTelegram.ts'), 'utf8')
+ok(!portalTelegramRoute.includes('requireAuth') && [...portalTelegramRoute.matchAll(/\b(?:INSERT INTO|UPDATE|DELETE FROM) ([a-z_]+)/g)].every((match) => match[1] === 'portal_sessions'),
+  'portalTelegram.ts has no staff actor and writes portal_sessions only')
 
 for (const file of ['fees.ts', 'feesCatalog.ts']) {
   const src = fs.readFileSync(path.join(routesDir, file), 'utf8')
