@@ -2,7 +2,7 @@ import type { InventoryCheckStockDifference, InventoryCheckTask, InventoryCheckT
 import { createClientRequestId } from '../../api/requestIds.ts'
 import type { ConfirmRequest } from '../shared/useConfirmDialog.tsx'
 import { approveReview, isStockMovedRefusal, isUnknownResult, sendSetAgain, productCount,refusalCode, type FailedUnit, splitDifferences, stockSetBody, stockSetDatesBody, type StockSetRequestBody,stockSetResultReview, stockSetResultText, stockSetReview, unitKey, type SetTally, setReason, setSays } from './inventoryCheckTaskApproval.ts'
-import type { StockKind } from '../../utils/stockKindNote.ts'
+import { stockKindNoteRefusal, stockRuleAsk, type StockKindNoteValue } from '../../utils/stockKindNote.ts'
 import type { TaskOutcome } from './useInventoryCheckTasks.ts'
 import type { TaskReview } from './inventoryCheckTaskText.ts'
 
@@ -30,8 +30,8 @@ type CommonDeps = {
   setStock: (body: StockSetRequestBody) => Promise<unknown>
   /** This account may set stock (the Set permission); without it the second step does not exist. */
   canSet: boolean
-  /** Asks the Operation and the Note of a product whose stock goes down when the counter did not say; null when the person goes back. */
-  askCause: (question: { title: string; items: Array<{ label: string; value: string }>; confirmLabel: string; initial: { kind: ''; note: string } }) => Promise<{ kind: StockKind | ''; note: string } | null>
+  /** Asks the Reason and the Note of a product whose stock goes down when the counter did not say; null when the person goes back. */
+  askCause: (question: { title: string; items: Array<{ label: string; value: string }>; confirmLabel: string; initial: StockKindNoteValue; refusals: number }) => Promise<StockKindNoteValue | null>
   notify: (message: string, tone?: 'success' | 'warning' | 'error') => void
   current: () => boolean
 }
@@ -125,30 +125,33 @@ export async function approveThenOfferSubject(subject: ApproveSubject, deps: Com
   const moved = [...recount], failed: FailedUnit[] = [], unknown: InventoryCheckStockDifference[] = []
   const tally: SetTally = { done: 0, failed: 0, recount: productCount(recount), unknown: 0 }
   for (const rows of byProduct.values()) {
-    const says = setSays(rows)
-    let { kind, note } = says
-    // Stock is never taken away without saying what happened (A258): what the counter did not say is asked here, one product at a time.
-    if (says.lowers && !kind) {
-      const answered = await deps.askCause({ title: rows[0].name, items: rows.map(row => ({ label: tr('inventory_check_approval_now', 'Now'), value: `${row.stock_now} → ${row.counted}` })), confirmLabel: tr('inventory_check_set', 'Set'), initial: { kind: '', note } })
+    const { lowers, ...counter } = setSays(rows)
+    // Stock is never taken away without saying why: what the counter did not say is asked here, one product at a time. A reason that left the list since is refused, and asked again.
+    for (let says = counter, refusals = 0; ;) {
+      if (lowers && (refusals || stockKindNoteRefusal(says, 'reason-note'))) {
+        const answered = await deps.askCause({ title: rows[0].name, items: rows.map(row => ({ label: tr('inventory_check_approval_now', 'Now'), value: `${row.stock_now} → ${row.counted}` })), confirmLabel: tr('inventory_check_set', 'Set'), initial: says, refusals })
+        if (!deps.current()) return outcome
+        if (!answered) { tally.failed += 1; failed.push(...rows.map(row => ({ row, code: null }))); break }
+        says = { reason: answered.reason, note: answered.note.trim() }
+      }
+      const stockReason = lowers ? says.reason : '', written = setReason(reason, says.note)
+      // Other words are another request: the server would refuse them under the first id.
+      const key = `${setRequestKey(task.id, rows)}${stockReason || says.note ? `:${stockReason}:${says.note}` : ''}`
+      try {
+        const send = () => deps.setStock(rows.length === 1 ? stockSetBody(rows[0], branchId, written, setRequestId(key), stockReason) : stockSetDatesBody(rows, branchId, written, setRequestId(key), stockReason))
+        try { await send() } catch (cause) { if (!isUnknownResult(cause)) throw cause; await sendSetAgain(send) }
+        setRequestIds.delete(key)
+        tally.done += 1
+      } catch (cause) {
+        if (lowers && stockRuleAsk(cause)) { if (!deps.current()) return outcome; refusals += 1; continue }
+        if (isStockMovedRefusal(cause)) { setRequestIds.delete(key); tally.recount += 1; moved.push(...rows) }
+        // The request id stays, so trying again repeats the same request.
+        else if (isUnknownResult(cause)) { tally.unknown += 1; unknown.push(...rows) }
+        else { tally.failed += 1; failed.push(...rows.map(row => ({ row, code: refusalCode(cause) }))) }
+      }
       if (!deps.current()) return outcome
-      if (!answered) { tally.failed += 1; failed.push(...rows.map(row => ({ row, code: null }))); continue }
-      kind = answered.kind; note = answered.note.trim()
+      break
     }
-    const operation = says.lowers ? kind : '', written = setReason(reason, note)
-    // Other words are another request: the server would refuse them under the first id.
-    const key = `${setRequestKey(task.id, rows)}${operation || note ? `:${operation}:${note}` : ''}`
-    try {
-      const send = () => deps.setStock(rows.length === 1 ? stockSetBody(rows[0], branchId, written, setRequestId(key), operation) : stockSetDatesBody(rows, branchId, written, setRequestId(key), operation))
-      try { await send() } catch (cause) { if (!isUnknownResult(cause)) throw cause; await sendSetAgain(send) }
-      setRequestIds.delete(key)
-      tally.done += 1
-    } catch (cause) {
-      if (isStockMovedRefusal(cause)) { setRequestIds.delete(key); tally.recount += 1; moved.push(...rows) }
-      // The request id stays, so trying again repeats the same request.
-      else if (isUnknownResult(cause)) { tally.unknown += 1; unknown.push(...rows) }
-      else { tally.failed += 1; failed.push(...rows.map(row => ({ row, code: refusalCode(cause) }))) }
-    }
-    if (!deps.current()) return outcome
   }
   const clean = !tally.failed && !tally.recount && !tally.unknown
   deps.notify(stockSetResultText(t, tally.done, tally.failed, tally.recount, tally.unknown), clean ? 'success' : 'warning')

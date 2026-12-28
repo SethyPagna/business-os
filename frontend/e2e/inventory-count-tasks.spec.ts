@@ -5,6 +5,7 @@ import { ADMIN_ORIGIN, seedDeviceSettings } from './support/harness'
 import { ROLES, deriveRole, type RoleDef } from './support/roleMatrix'
 import { openAsRole, type RoleSession } from './support/roleSession'
 import { gotoAdminPage } from './support/session'
+import { answerReasons, sayCauses } from './support/countCauses'
 import { shown } from './support/shown'
 
 // Count tasks through the sidebar: pick up, count half, Back, reopen, submit, waiting for approval with its T-number, details, approve, the second
@@ -77,10 +78,11 @@ class World {
   diffsLater: Array<Record<string, any>> | null = null
   differences() {
     const unit = { scope: 'branch', received_at: '2026-11-01', counted_at: NOW }
-    // Each of these is below stock, so the counter named an Operation: the Set sends it on.
-    const rows = [{ ...unit, product_id: 11, name: 'Task product 11', batch_id: 911, counted: 5, stock_now: 8, seen: 8, moved_since_count: false, removal_kind: 'count' },
-      { ...unit, product_id: 12, name: 'Task product 12', batch_id: 912, counted: 3, stock_now: 6, seen: 8, moved_since_count: true, removal_kind: 'count' },
-      { ...unit, product_id: 14, name: 'Task product 14', batch_id: 914, counted: 2, stock_now: 8, seen: 8, moved_since_count: false, removal_kind: 'count' }]
+    // Each of these is below stock, so the counter gave a reason and a note: the Set sends them on.
+    const said = { stock_reason: 'Correction', note: 'Counted again' }
+    const rows = [{ ...unit, ...said, product_id: 11, name: 'Task product 11', batch_id: 911, counted: 5, stock_now: 8, seen: 8, moved_since_count: false },
+      { ...unit, ...said, product_id: 12, name: 'Task product 12', batch_id: 912, counted: 3, stock_now: 6, seen: 8, moved_since_count: true },
+      { ...unit, ...said, product_id: 14, name: 'Task product 14', batch_id: 914, counted: 2, stock_now: 8, seen: 8, moved_since_count: false }]
     this.stockReads += 1
     return this.stockReads > 1 && this.diffsLater ? this.diffsLater : this.diffs ?? rows
   }
@@ -90,6 +92,7 @@ type Opened = { session: RoleSession; page: Page }
 const phoneNow = (page: Page) => (page.viewportSize()?.width ?? 1440) < 768
 
 async function attach(page: Page, world: World, viewer: Viewer): Promise<void> {
+  await answerReasons(page)
   await page.route('**/api/branches**', route => route.request().method() === 'GET' ? route.fulfill({ json: [{ id: 1, name: 'Main shop', is_active: 1 }] }) : route.fallback())
   await page.route('**/api/inventory/adjust', async (route: Route) => {
     const body = route.request().postDataJSON() as Record<string, any>
@@ -204,11 +207,6 @@ async function openSheet(page: Page, id = 't-7'): Promise<Locator> {
 const openTask = async (page: Page, id = 't-7') => { await (await openSheet(page, id)).locator('[data-task-action="details"]').click() }
 const productRow = (page: Page, id: number): Locator => page.locator(`[data-inventory-check-row="${id}"]`)
 const countInput = (page: Page, id: number): Locator => productRow(page, id).locator('[data-check-count]')
-/** Says what every count that differs asks: the first Operation (Count) below stock, and a note. */
-async function sayCauses(page: Page): Promise<void> {
-  for (const choice of await page.locator('[data-check-cause] [role="radiogroup"]').all()) await choice.locator('label').first().click()
-  for (const note of await page.locator('[data-check-cause] input[type="text"]').all()) await note.fill('Counted again')
-}
 const dialog = (page: Page): Locator => page.getByRole('dialog')
 const textOf = async (locator: Locator) => (await locator.innerText()).replace(/\s+/g, ' ').trim()
 const noSideScroll = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true)
@@ -372,7 +370,7 @@ test.describe('Count tasks', () => {
   test('a Set refused as selected_lot_unavailable: a dated line says the date no longer has that stock, a one-total line says the newest date is too small, and the other is set', async ({ browser }, testInfo) => {
     const world = new World()
     // Product 13 is counted on two received dates (one request); 14 is counted as one total. Both are refused the same way.
-    const date = { scope: 'lot', counted_at: NOW, product_id: 13, name: 'Task product 13', seen: 0, branch_now: 10, moved_since_count: false, removal_kind: 'count' }
+    const date = { scope: 'lot', counted_at: NOW, product_id: 13, name: 'Task product 13', seen: 0, branch_now: 10, moved_since_count: false, stock_reason: 'Correction', note: 'Counted again' }
     world.diffs = [...new World().differences(), { ...date, batch_id: 131, received_at: '2026-10-01', counted: 4, stock_now: 6 }, { ...date, batch_id: 132, received_at: '2026-11-05', counted: 1, stock_now: 4 }]
     world.setPlan = body => body.productId === 13 || body.productId === 14 ? { status: 409, json: { success: false, error: 'selected lot unavailable', code: 'selected_lot_unavailable' } } : undefined
     await employeeCounts(browser, testInfo, world)
@@ -607,7 +605,7 @@ test.describe('Count tasks', () => {
     await again.session.close()
   })
 
-  const SENT = ['type', 'setScope', 'productId', 'branchId', 'batchId', 'quantity', 'expectedLotQuantity', 'expectedBranchQuantity', 'lots', 'removal_kind', 'reason']
+  const SENT = ['type', 'setScope', 'productId', 'branchId', 'batchId', 'quantity', 'expectedLotQuantity', 'expectedBranchQuantity', 'lots', 'stock_reason', 'reason']
   const sentFigures = (world: World) => world.sets.map(body => Object.fromEntries(Object.entries(body).filter(([key]) => SENT.includes(key))))
     .sort((a, b) => a.productId - b.productId || a.batchId - b.batchId)
   const approveAndAsk = async (browser: Browser, testInfo: TestInfo, world: World) => {
@@ -627,7 +625,7 @@ test.describe('Count tasks', () => {
       { ...unitRow, product_id: 11, name: 'Task product 11', scope: 'lot', batch_id: 32, received_at: '2026-11-05', counted: 9, stock_now: 3, branch_now: 9, moved_since_count: false },
       { ...unitRow, product_id: 12, name: 'Task product 12', scope: 'lot', batch_id: 41, received_at: '2026-09-09', counted: 1, stock_now: 5, moved_since_count: true },
       { ...unitRow, product_id: 13, name: 'Task product 13', scope: 'branch', batch_id: null, received_at: null, counted: 2, stock_now: 7, moved_since_count: false },
-      { ...unitRow, product_id: 14, name: 'Task product 14', scope: 'branch', batch_id: 914, received_at: '2026-11-01', counted: 2, stock_now: 8, moved_since_count: false, removal_kind: 'broken', note: 'Box crushed' }]
+      { ...unitRow, product_id: 14, name: 'Task product 14', scope: 'branch', batch_id: 914, received_at: '2026-11-01', counted: 2, stock_now: 8, moved_since_count: false, stock_reason: 'Broken', note: 'Box crushed' }]
     const { session, page } = await approveAndAsk(browser, testInfo, world)
     const review = dialog(page)
     await expect(review).toContainText(/2 products will be set\.\s*2\.\s*Cancel changes no stock\./)
@@ -639,7 +637,7 @@ test.describe('Count tasks', () => {
     await expect.poll(() => world.sets.length).toBe(2)
     expect(sentFigures(world)).toEqual([
       { type: 'set', setScope: 'lot', productId: 11, branchId: 1, lots: [{ batchId: 31, quantity: 4, expectedLotQuantity: 6 }, { batchId: 32, quantity: 9, expectedLotQuantity: 3 }], expectedBranchQuantity: 9, reason: EN.inventory_check_fix_stock_reason },
-      { type: 'set', setScope: 'branch', productId: 14, branchId: 1, batchId: 914, quantity: 2, expectedBranchQuantity: 8, removal_kind: 'broken', reason: `${EN.inventory_check_fix_stock_reason}: Box crushed` }])
+      { type: 'set', setScope: 'branch', productId: 14, branchId: 1, batchId: 914, quantity: 2, expectedBranchQuantity: 8, stock_reason: 'Broken', reason: `${EN.inventory_check_fix_stock_reason}: Box crushed` }])
     const ids = world.sets.map(body => body.client_request_id)
     expect(ids.every(id => typeof id === 'string' && id.length >= 8), 'each request has its id').toBe(true)
     expect(new Set(ids).size, 'a request id per product').toBe(2)

@@ -1,5 +1,5 @@
 import Sentences from '../shared/Sentences.tsx'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import Check from 'lucide-react/dist/esm/icons/check.js'
 import Lock from 'lucide-react/dist/esm/icons/lock.js'
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
@@ -10,11 +10,10 @@ import { fmtDateOnly, fmtDateTime24 } from '../../utils/formatters.ts'
 import { toolbarIconButtonClassName } from '../shared/toolbarButtonStyles.ts'
 import { ApprovalChip, approvalChipStatus } from './InventoryCheckSessionsList.tsx'
 import { approvalLines, approvalResult, approvalShortfall, baselineOf, decisionOf, effectiveLotCounted, figureOf, lineShapeOf, lineStateOf, modifyProblem, type ModifyFigures } from './inventoryCheckApprovalLines.ts'
-import { DEFAULT_COUNT_NOTE } from './inventoryCheckStatus.ts'
-import { INVALID_INPUT_CLASS } from '../shared/fieldMarks.tsx'
 import { REFUSAL_MESSAGES } from './inventoryCheckRefusals.ts'
 import InventoryCheckApprovalCause from './InventoryCheckApprovalCause.tsx'
-import { lineChoices, lineGaps, lossTotals, type ApprovalChoice } from './inventoryCheckApprovalChoices.ts'
+import { lineChoices, lineHasGap, wordsForTheOthers, type ApprovalChoice } from './inventoryCheckApprovalChoices.ts'
+import { stockRuleAsk } from '../../utils/stockKindNote.ts'
 import type { InventoryCheckLineChoice } from '../../api/inventoryChecksTransport.ts'
 
 type Translator = (key: string) => string | null | undefined
@@ -30,7 +29,7 @@ const REASONS: Record<string, { key: string; fallback: string }> = {
   inventory_check_count_superseded: { key: 'inventory_check_reason_count_superseded', fallback: 'Another count covered it' },
   inventory_check_stock_adjusted: { key: 'inventory_check_reason_stock_adjusted', fallback: 'Stock changed by hand after the count' },
   inventory_check_no_lot: { key: 'inventory_check_reason_no_lot', fallback: 'No received date' },
-  stock_kind_required: { key: 'stock_kind_required', fallback: 'Choose Count, Broken or Lost.' },
+  stock_reason_required: { key: 'stock_reason_required', fallback: 'Choose a reason.' },
   stock_note_required: { key: 'stock_note_required', fallback: 'Write a note.' },
   stock_date_required: { key: 'stock_date_required', fallback: 'Choose the received date.' },
 }
@@ -54,7 +53,7 @@ export type InventoryCheckApprovalPanelProps = {
   lineErrors?: Readonly<Record<string, string>>
   /** The count's branch. */
   branchId: number
-  /** `choices`: what the approver set on the lines (Operation, Note, received date). */
+  /** `choices`: what the approver set on the lines (Reason, Note, received date). */
   onApprove: (choices: InventoryCheckLineChoice[]) => void
   onReject: () => void
   onClose?: () => void
@@ -74,7 +73,7 @@ function LineButton({ name, text, disabled, onClick, children }: { name: string;
 }
 
 /** The figure boxes of one line being modified: one total, or one per received date the count holds. */
-type Editor = { id: string; values: Record<string, string>; reason?: string; asked?: boolean }
+type Editor = { id: string; values: Record<string, string> }
 
 /**
  * The decision on a submitted count, shown above the session's rows: where it stands, what approving will leave per product (the stock of now moved by what the count found) and, for someone
@@ -85,16 +84,29 @@ type Editor = { id: string; values: Record<string, string>; reason?: string; ask
 export default function InventoryCheckApprovalPanel({ approval, items, branchId, canDecide, canClose = false, busy, refused, lineErrors, onApprove, onReject, onClose, onAccept, onModify, onRejectLine, onReopen, t }: InventoryCheckApprovalPanelProps) {
   const [editor, setEditor] = useState<Editor | null>(null)
   const [choices, setChoices] = useState<Record<string, ApprovalChoice>>({})
-  const [refusals, setRefusals] = useState(0)
+  // The lines the last refused press was about, and how often one was refused.
+  const [asked, setAsked] = useState<{ times: number; ids: readonly string[] }>({ times: 0, ids: [] })
   const lines = approvalLines(items, approval)
   const pending = approval.status === 'pending'
-  // The lines an approval would write now: open, modified, or left to finish. Only these say an Operation or a date.
+  // The lines an approval would write now: open, modified, or left to finish. Only these say a reason or a date.
   const toWrite = pending && canDecide ? lines.filter(item => ['open', 'modified', 'applying'].includes(lineStateOf(item, approval))) : []
-  const losses = lossTotals(toWrite, approval, choices)
-  // Nothing is sent while a line lacks what it needs: it turns red where it is.
+  const others = wordsForTheOthers(toWrite, approval, choices)
+  const panel = useRef<HTMLElement | null>(null)
+  // Nothing is sent while a line lacks what it needs: it turns red where it is, and the first one takes the cursor.
   const approveLines = (named: readonly InventoryCheckSessionItem[], send: (sent: InventoryCheckLineChoice[]) => void) => {
-    if (named.some(item => { const gaps = lineGaps(item, approval, choices[String(item.product_id)]); return gaps.kind || gaps.note || gaps.date })) setRefusals(count => count + 1)
+    if (named.some(item => lineHasGap(item, approval, choices[String(item.product_id)]))) setAsked(previous => ({ times: previous.times + 1, ids: named.map(item => String(item.product_id)) }))
     else send(lineChoices(named, approval, choices))
+  }
+  useEffect(() => {
+    if (!asked.times) return
+    const gap = panel.current?.querySelector<HTMLElement>('[data-stock-gap]')
+    ;(gap?.querySelector('button') ?? gap)?.focus()
+  }, [asked])
+  /** Red are the gaps after a press, and a line the server refused by the rule: its reason left the list since. */
+  const refusalsOf = (item: InventoryCheckSessionItem): number => {
+    const id = String(item.product_id)
+    if (stockRuleAsk({ code: refused?.[id] })) return asked.times + 1
+    return asked.ids.includes(id) && lineHasGap(item, approval, choices[id]) ? asked.times : 0
   }
   const trDefault = (key: string, fallback: string) => label(t, key, fallback)
   const who = approval.decided_by_name ? `@${approval.decided_by_name}` : ''
@@ -112,29 +124,24 @@ export default function InventoryCheckApprovalPanel({ approval, items, branchId,
     setEditor({ id, values: Object.fromEntries((item.lot_lines ?? []).filter(line => line.scope === 'lot').map(line => [String(line.batch_id), String(effectiveLotCounted(item, approval, line))])) })
   }
   /** What the editor holds as figures for the validator; null while a box is empty. */
-  // The counter's reason stands; a line without one needs the person changing its figure to say why.
-  const needsReason = (item: InventoryCheckSessionItem) => !item.reason || item.reason === DEFAULT_COUNT_NOTE
   function figuresOf(item: InventoryCheckSessionItem, values: Record<string, string>): ModifyFigures | null {
     if (!lineShapeOf(item).dated) { const counted = figureOf(values['']); return counted === null ? null : { counted } }
     const lots = Object.entries(values).map(([batchId, text]) => ({ batchId: Number(batchId), counted: figureOf(text) }))
     return lots.some(lot => lot.counted === null) ? null : { lots: lots as Array<{ batchId: number; counted: number }> }
   }
   async function saveEdit(item: InventoryCheckSessionItem, figures: ModifyFigures) {
-    if (!onModify) return
-    const reason = editor?.reason?.trim() ?? ''
-    if (needsReason(item) && !reason) { setEditor(previous => previous && { ...previous, asked: true }); return }
-    if (await onModify(Number(item.product_id), { ...figures, ...(reason ? { note: reason } : {}) })) setEditor(null)
+    // Why is asked on the line, where every line is asked it: only of a figure below stock.
+    if (onModify && await onModify(Number(item.product_id), figures)) setEditor(null)
   }
   const problemText = (code: string | null) => { if (!code) return ''; const entry = Object.hasOwn(REFUSAL_MESSAGES, code) ? REFUSAL_MESSAGES[code] : undefined; return entry ? label(t, entry.key, entry.fallback) : '' }
 
-  return <section data-inventory-check-approval={approval.status} aria-label={label(t, 'inventory_check_approval', 'Count approval')}
+  return <section ref={panel} data-inventory-check-approval={approval.status} aria-label={label(t, 'inventory_check_approval', 'Count approval')}
     className="min-w-0 rounded-lg border border-gray-200 bg-white p-2 text-xs leading-relaxed dark:border-zinc-700 dark:bg-zinc-900">
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
       {/* The facts wrap inside their own group; the icons stay together on one row, to the right, at any width. */}
       <div className="flex min-w-0 flex-1 basis-24 flex-wrap items-center gap-x-2 gap-y-1">
         <ApprovalChip status={approvalChipStatus(approval)} t={t} />
         <span className="tabular-nums">{label(t, 'inventory_check_differences', 'Differences')} {approval.lines}</span>
-        {losses.map(loss => <span key={loss.kind} data-approval-loss={loss.kind} className="rounded bg-red-50 px-1.5 font-semibold tabular-nums text-red-800 dark:bg-red-950/40 dark:text-red-200">{label(t, `stock_kind_${loss.kind}`, loss.kind)} {loss.units}</span>)}
         {pending && approval.applied > 0 ? <span data-approval-progress className="tabular-nums text-gray-600 dark:text-gray-300">{approval.applied}/{toApply}</span> : null}
         {approval.replaced ? <span data-approval-replaced-note className="text-gray-600 dark:text-gray-300">{label(t, 'inventory_check_approval_superseded', 'Replaced by a newer count')}</span> : null}
         {who || when ? <span data-approval-decided className="text-gray-600 dark:text-gray-300">{[who, when].filter(Boolean).join(' · ')}</span> : null}
@@ -203,7 +210,8 @@ export default function InventoryCheckApprovalPanel({ approval, items, branchId,
             })}
           </ul> : null}
           {replacedBy || target === null ? null : <span data-approval-target={id} className={`tabular-nums font-semibold ${done ? 'text-emerald-700 dark:text-emerald-300' : ''}`}>{label(t, 'inventory_check_approval_set_to', 'Set to')} {target}</span>}
-          {toWrite.includes(item) && !editing ? <InventoryCheckApprovalCause item={item} branchId={branchId} approval={approval} choice={choices[id]} onChange={change => setChoices(previous => ({ ...previous, [id]: { ...previous[id], ...change } }))} refusals={refusals} busy={busy} tr={trDefault} /> : null}
+          {toWrite.includes(item) && !editing ? <InventoryCheckApprovalCause item={item} branchId={branchId} approval={approval} choice={choices[id]} onChange={change => setChoices(previous => ({ ...previous, [id]: { ...previous[id], ...change } }))}
+            onUseForOthers={others?.from === id ? () => setChoices(previous => ({ ...previous, ...others.choices })) : undefined} refusals={refusalsOf(item)} busy={busy} tr={trDefault} /> : null}
           {decidedChip}
           {state === 'applied' ? <span data-approval-line-note="applied" className="text-emerald-700 dark:text-emerald-300">{label(t, 'inventory_check_line_state_applied', 'Applied')}</span> : null}
           {state === 'applying' ? <span data-approval-line-note="applying" className="text-amber-700 dark:text-amber-300">{label(t, 'inventory_check_line_state_applying', 'Being applied')}</span> : null}
@@ -219,9 +227,6 @@ export default function InventoryCheckApprovalPanel({ approval, items, branchId,
               : <input data-approval-figure={id} inputMode="numeric" autoComplete="off" autoFocus value={editing.values[''] ?? ''} disabled={busy} aria-invalid={!!problem} aria-label={label(t, 'inventory_check_line_modify', 'Modify')}
                 className="input h-9 w-24 px-2 text-xs tabular-nums lg:h-8" onChange={event => setEditor({ ...editing, values: { '': event.target.value } })}
                 onKeyDown={event => { if (event.key === 'Escape') setEditor(null); else if (event.key === 'Enter' && figures && !problem) { event.preventDefault(); void saveEdit(item, figures) } }} />}
-            {needsReason(item) ? <input data-approval-reason={id} type="text" value={editing.reason ?? ''} maxLength={500} disabled={busy} placeholder={`${label(t, 'inventory_check_reason', 'Reason')} *`} aria-label={label(t, 'inventory_check_reason', 'Reason')}
-              aria-required="true" aria-invalid={editing.asked && !editing.reason?.trim() ? true : undefined} className={`input h-9 min-w-0 flex-1 basis-40 px-2 text-xs lg:h-8 ${editing.asked && !editing.reason?.trim() ? INVALID_INPUT_CLASS : ''}`}
-              onChange={event => setEditor({ ...editing, reason: event.target.value })} onKeyDown={event => { if (event.key === 'Escape') setEditor(null); else if (event.key === 'Enter' && figures && !problem) { event.preventDefault(); void saveEdit(item, figures) } }} /> : null}
             {preview !== null ? <span data-approval-preview={id} className="tabular-nums font-semibold">{label(t, 'inventory_check_approval_set_to', 'Set to')} {preview}</span> : null}
             {problem ? <span data-approval-problem={id} role="alert" className="ui-error-field"><Sentences text={problemText(problem)} /></span> : null}
             <LineButton name="confirm" text={label(t, 'inventory_check_line_modify_save', 'Save figure')} disabled={busy || !figures || !!problem} onClick={() => { if (figures) void saveEdit(item, figures) }}><Check className="h-4 w-4" aria-hidden="true" /></LineButton>

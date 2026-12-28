@@ -17,7 +17,7 @@ import type { PromotionRule } from '../../utils/promotionRules.ts'
 import { finiteQuantity, signedDelta } from './InventoryCheckCountEditor.tsx'
 import { COST_KEYS, costFact, PRICE_KEYS, priceFacts } from './inventoryPriceFacts.ts'
 import { STOCK_THRESHOLD_KEYS } from './inventoryStockFacts.ts'
-import { DEFAULT_COUNT_NOTE, momentOf } from './inventoryCheckStatus.ts'
+import { countReasonWords, momentOf } from './inventoryCheckStatus.ts'
 
 /** What counting needs: the panel's own props, except those this window gives it. */
 export type InventoryCheckDetailCount = Omit<InventoryCheckCountPanelProps, 'product' | 'stockLine' | 'byBatch' | 'canViewStock' | 't' | 'onClose'> & { lotCounts: boolean }
@@ -121,8 +121,8 @@ export default function InventoryCheckDetail({ product, observation, unavailable
     fields.stock && finiteQuantity(product.damaged_quantity) ? [tr('inventory_check_held', 'Held'), product.damaged_quantity] : null,
     counted !== null ? [tr('inventory_check_counted', 'Counted'), !observation && !partOfStock && before !== null && counted !== before ? <span key="counted">{counted} <span className={amber}>({signedDelta(counted - before)})</span></span> : observation && now !== null && counted !== now ? <span key="counted">{counted} <span className={amber}>({signedDelta(counted - now)})</span></span> : counted] : null,
     listStatus === 'checked' && before !== null ? [tr('before_qty', 'Before'), before] : null,
-    state ? [tr('inventory_check_state', 'Check status'), <span key="state">{tr(STATE_LABELS[state][0], STATE_LABELS[state][1])}{state === 'issue' && observation?.reason ? <> · <span className={amber}>{observation.reason}</span></> : null}</span>] : null,
-    listStatus && listStatus !== 'checked' ? [tr('inventory_check_state', 'Check status'), <span key="status">{tr(LIST_LABELS[listStatus][0], LIST_LABELS[listStatus][1])}{listStatus === 'waiting' && product.check_note && product.check_note !== DEFAULT_COUNT_NOTE ? <> · {product.check_note}</> : null}</span>] : null,
+    state ? [tr('inventory_check_state', 'Check status'), <span key="state">{tr(STATE_LABELS[state][0], STATE_LABELS[state][1])}{state === 'issue' && countReasonWords(observation?.reason, tr) ? <> · <span className={amber}>{countReasonWords(observation?.reason, tr)}</span></> : null}</span>] : null,
+    listStatus && listStatus !== 'checked' ? [tr('inventory_check_state', 'Check status'), <span key="status">{tr(LIST_LABELS[listStatus][0], LIST_LABELS[listStatus][1])}{listStatus === 'waiting' && countReasonWords(product.check_note, tr) ? <> · {countReasonWords(product.check_note, tr)}</> : null}</span>] : null,
     listStatus && product.check_at ? [tr('inventory_check_last_checked', 'Last checked'), <span key="last" className="scroll-x-clean block whitespace-nowrap">{[lastBy, fmtDateTime24(product.check_at)].filter(Boolean).join(' · ')}</span>] : null,
     // The overlay already computes the last recorded stock movement; until now nothing showed it. Only for a viewer who sees stock.
     fields.stock && product.last_change_at ? [tr('inventory_check_last_change', 'Last stock change'), fmtDateTime24(product.last_change_at)] : null,

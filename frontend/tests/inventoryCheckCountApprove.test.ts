@@ -74,8 +74,8 @@ function run(differences: Differences | null, over: { canSet?: boolean; confirms
     branchName: 'Main', t, tr, canSet: over.canSet ?? true, current: () => true,
     askToConfirm: async request => { log.asks.push(request); return confirms[Math.min(log.asks.length - 1, confirms.length - 1)] },
     setStock: async body => { log.sets.push(body); return {} },
-    // These units carry no counter's Operation, so it is asked.
-    askCause: async () => ({ kind: 'count', note: '' }),
+    // These units carry no counter's reason, so it is asked.
+    askCause: async () => ({ reason: 'Correction', note: 'Recount' }),
     notify: message => { log.notes.push(message) },
   })
   return { log, result }

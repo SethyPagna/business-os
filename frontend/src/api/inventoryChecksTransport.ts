@@ -5,7 +5,6 @@ import {
   type ActorReadScope, type ActorWriteIdentity,
 } from './actorReadScope.ts'
 import type { InventoryCheckLotsAnswer, InventoryCheckObservation, InventoryCheckPatch, InventoryCheckProduct } from '../types/inventoryChecks.ts'
-import type { StockKind } from '../utils/stockKindNote.ts'
 
 /** What approving a line wrote (or, for a line already at its figure, found): ordinary stock before and after, and the target. */
 export type InventoryCheckApprovalLine = { before: number; target: number; after: number; at: string; settled?: true
@@ -291,7 +290,7 @@ export type InventoryCheckSubmission = {
   /** Names the session in History (a count recorded after a Set from the row says so). */
   title?: string
   /** A line is a product's one total, with (ic_lot_counts) the counts typed per received date, each with the figure it showed; they add up to the total. */
-  lines: Array<{ productId: number; countedQuantity: number; seenQuantity: number | null; checked: boolean; note?: string; removal_kind?: string; found_batch_id?: number; lots?: Array<{ batchId: number; scope: 'lot' | 'branch'; counted: number; seen: number | null }> }>
+  lines: Array<{ productId: number; countedQuantity: number; seenQuantity: number | null; checked: boolean; /** Only on a total below the figure seen: the saved reason and the counter's own words. */ stock_reason?: string; note?: string; lots?: Array<{ batchId: number; scope: 'lot' | 'branch'; counted: number; seen: number | null }> }>
 }
 export function submitInventoryCheckCounts(scope: InventoryCheckWriteScope, input: InventoryCheckSubmission): Promise<{ item: InventoryCheckSession; receipt: InventoryCheckReceipt; created: boolean; /** Present when the submission named a task: `closed` is always false from a count; `waiting` is true only when this write completed the task and it now waits for approval. */ task?: { id: string; closed: boolean; waiting: boolean }; closedTasks?: string[] }> {
   if (scope.context.sessionId) throw new Error('Counts are submitted from the list, not from inside a session.')
@@ -301,7 +300,7 @@ export function submitInventoryCheckCounts(scope: InventoryCheckWriteScope, inpu
 
 /** Approve, reject or close the open session's submitted count. Approving is repeated with the SAME requestId until the answer says done; closing ends an approval that cannot be finished (no stock moves). */
 /** What the approver says of one line: it stands over the counter's own. */
-export type InventoryCheckLineChoice = { productId: number; removal_kind?: StockKind; found_batch_id?: number; note?: string }
+export type InventoryCheckLineChoice = { productId: number; stock_reason?: string; found_batch_id?: number; note?: string }
 export function decideInventoryCheckApproval(scope: InventoryCheckWriteScope, input: { decision: 'approve' | 'reject' | 'close'; requestId: string; /** Approve only: accept these lines and leave the rest open. */ productIds?: number[]; /** Approve only. */ choices?: InventoryCheckLineChoice[] }): Promise<InventoryCheckApprovalDecision> {
   if (!scope.context.sessionId) throw new Error('An Inventory session is required.')
   return write(scope, `${sessionPath(scope.context.sessionId)}/approval`, 'POST', input)
@@ -330,7 +329,7 @@ export type InventoryCheckTaskEvent = { at: string; code: 'issued' | 'picked_up'
  * counted by dates, a 'branch' unit a branch total landing on a lot the Worker chose; `batch_id: null` means no received date (cannot be set here).
  * An older Worker sends no `scope`: such an item is information only.
  */
-export type InventoryCheckStockDifference = { product_id: number; name: string; scope?: 'lot' | 'branch'; batch_id?: number | null; received_at?: string | null; counted: number; stock_now: number; /** A received-date unit: the branch quantity at the read; the one Set of all the product's dates is guarded by it. */ branch_now?: number; seen: number | null; counted_at: string | null; /** What the counter said of a count that differs. */ removal_kind?: string; note?: string; /** Stock moved after the count (or the figure seen is unknown): never set from this count. */ moved_since_count: boolean; /** A branch-total unit that differs: the date figures its Set writes, oldest first. Absent: the Set writes one line on `batch_id`. */ spread?: Array<{ batch_id: number; received_at: string | null; expiry_date: string | null; from: number; to: number }> }
+export type InventoryCheckStockDifference = { product_id: number; name: string; scope?: 'lot' | 'branch'; batch_id?: number | null; received_at?: string | null; counted: number; stock_now: number; /** A received-date unit: the branch quantity at the read; the one Set of all the product's dates is guarded by it. */ branch_now?: number; seen: number | null; counted_at: string | null; /** What the counter said of a lower count: the saved reason (null when the list no longer has it) and the note alone. */ stock_reason?: string | null; note?: string | null; /** Stock moved after the count (or the figure seen is unknown): never set from this count. */ moved_since_count: boolean; /** A branch-total unit that differs: the date figures its Set writes, oldest first. Absent: the Set writes one line on `batch_id`. */ spread?: Array<{ batch_id: number; received_at: string | null; expiry_date: string | null; from: number; to: number }> }
 export type InventoryCheckTaskDetails = {
   task: InventoryCheckTask
   issued: { by: string | null; at: string }

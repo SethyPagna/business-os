@@ -13,7 +13,7 @@ export default function CountWindowHost({ onSetCount, onLotCount, onClear, onCle
     <InventoryCheckListRows {...list} onOpenCount={(item: InventoryCheckProduct) => setOpened(item.id)} advanceRequest={advanceRequest} />
     {product ? <InventoryCheckDetail product={product} fields={{ stock: list.canViewStock, received: false, price: false, cost: false, barcode: true, brand: true, category: true } as Parameters<typeof InventoryCheckDetail>[0]['fields']}
       fmtUSD={value => String(value)} fmtKHR={value => String(value)} t={list.t} onClose={() => setOpened(null)}
-      count={{ draft: list.drafts[id], lotCounts: list.lotCounts === true, loadLots: list.loadLots, canViewCounts: list.canViewCounts, locked: list.locked === true, focus: true, refused: !!list.rowRefusals?.[id], needReason: list.needReason?.has(id),
+      count={{ draft: list.drafts[id], lotCounts: list.lotCounts === true, loadLots: list.loadLots, canViewCounts: list.canViewCounts, locked: list.locked === true, focus: true, refused: !!list.rowRefusals?.[id], needReason: list.needReason?.get(id),
         onCount: list.onCount, onCause: list.onCause, onConfirmMoved: list.onConfirmMoved, onLotCount, onClear, onClearLots, onSet: onSetCount, onAdvance: () => setAdvanceRequest(previous => ({ id: product.id, token: (previous?.token ?? 0) + 1 })) }} /> : null}
   </>
 }

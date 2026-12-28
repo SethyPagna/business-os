@@ -4,6 +4,7 @@
 // whether a count differed is shown by the figures (Before, Now, Counted), not by a status word. While a person has typed or ticked something that is not submitted yet the icon shows what that draft
 // will be (matches stock, differs from stock, still needs a count). Nothing is ticked by default.
 import type { InventoryCheckListMoment } from '../../types/inventoryChecks.ts'
+import { stockReasonWords } from '../../utils/stockKindNote.ts'
 import { lotTotals, type CountCheck, type LotDraft } from './inventoryCheckLots.ts'
 
 export type RowStatusKind = InventoryCheckListMoment | 'pending' | 'draft_ok' | 'draft_issue' | 'draft_empty' | 'draft_counted'
@@ -20,8 +21,11 @@ export const ROW_STATUS_WORDS: Record<Exclude<RowStatusKind, 'checked'>, { key: 
   draft_counted: { key: 'inventory_check_status_draft_counted', fallback: 'Counted · not submitted yet' },
 }
 
-/** The sentence the server records for a differing count that came with no note; the list never shows it. */
+/** The sentence the server records for a differing count that came with no note; no page shows it. */
 export const DEFAULT_COUNT_NOTE = 'Count differs from stock'
+/** What a count's record says of its difference, in the reader's language; nothing for the server's own sentence. */
+export const countReasonWords = (text: string | null | undefined, tr: (key: string, fallback: string) => string): string =>
+  !text || text === DEFAULT_COUNT_NOTE ? '' : stockReasonWords(text, tr)
 
 /** The moment a recorded status and its approval make: an ok or issue count is waiting while its approval waits, else checked (an old count has no approval and is checked). */
 export function momentOf(recorded: unknown, approval?: unknown): InventoryCheckListMoment | null {

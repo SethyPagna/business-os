@@ -10,12 +10,14 @@ type Question = {
   confirmLabel: ReactNode
   /** What was given to the same request before, when its answer never came: the same words send the same request again. */
   initial?: StockKindNoteValue
+  /** The server refused what was given before: the gap is red at once. */
+  refusals?: number
 }
 type OpenQuestion = Question & { resolve: (answer: StockKindNoteValue | null) => void }
 
 function StockKindNoteDialog({ question, tr, onAnswer }: { question: Question; tr: Translate; onAnswer: (answer: StockKindNoteValue | null) => void }) {
   const [value, setValue] = useState(question.initial ?? EMPTY_STOCK_KIND_NOTE)
-  const [refusals, setRefusals] = useState(0)
+  const [refusals, setRefusals] = useState(question.refusals ?? 0)
   const confirm = () => {
     if (stockKindNoteRefusal(value, 'reason-note')) setRefusals((count) => count + 1)
     else onAnswer(value)

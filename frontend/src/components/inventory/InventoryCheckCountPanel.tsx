@@ -7,6 +7,7 @@ import { countCheck, datesMissBranch, lotTotals, type LotDraft } from './invento
 import { rowSetReady } from './inventoryCheckRowSet.ts'
 import InventoryCheckStockMoved, { stockMovedSinceTyped } from './InventoryCheckStockMoved.tsx'
 import { lazyRetry } from '../../utils/lazyImport.ts'
+import { stockKindNoteGaps } from '../../utils/stockKindNote.ts'
 import { loadLotEntries } from './inventoryCheckLotChunk.ts'
 // The per-received-date entries are code only a viewer with ic_lot_counts on needs: they load as their own chunk, started when the list draws (preloadLotEntries), so they are there before any tap.
 // lazyRetry: a failed or slow chunk is retried quietly and recovered by the project's own rules (never a reload while counts are unsubmitted: the page registers them as dirty work). Anything it still throws
@@ -31,7 +32,7 @@ export type InventoryCheckCountPanelProps = {
   product: InventoryCheckProduct
   /** The stock line it stands on (nothing for a viewer who may not see stock). */
   stockLine: ReactNode
-  draft: { count: string; note?: string; kind?: CountCause['kind']; found?: CountCause['found']; lots?: LotDraft; selected: boolean; seen?: number | null; stockMoved?: unknown } | undefined
+  draft: { count: string; note?: string; reason?: string; lots?: LotDraft; selected: boolean; seen?: number | null; stockMoved?: unknown } | undefined
   /** Count per received date: the batches are read when this opens. False: one total (the switch is off, or the viewer cannot see stock). */
   byBatch: boolean
   loadLots?: (product: InventoryCheckProduct, signal: AbortSignal) => Promise<InventoryCheckLotsAnswer>
@@ -46,7 +47,7 @@ export type InventoryCheckCountPanelProps = {
   /** Enter in the total: the window closes and the list moves on to the next row. */
   onAdvance?: () => void
   onCount: (product: InventoryCheckProduct, value: string) => void
-  onCause: (product: InventoryCheckProduct, change: Partial<CountCause>) => void
+  onCause: (product: InventoryCheckProduct, change: CountCause) => void
   /** The stock changed after the count was typed, and the person says the count is still right. */
   onConfirmMoved?: (product: InventoryCheckProduct) => void
   onLotCount: (product: InventoryCheckProduct, row: InventoryCheckLotRow, value: string) => void
@@ -54,8 +55,8 @@ export type InventoryCheckCountPanelProps = {
   onClearLots: (product: InventoryCheckProduct) => void
   /** The last Submit refused this product. */
   refused?: boolean
-  /** Submit or Set found the reason missing. */
-  needReason?: boolean
+  /** How often Submit or Set found the reason or the note missing. */
+  needReason?: number
   /** What the last Set or Submit answered, while the window covers the page. */
   error?: string
   /** Full stock adjusters: Set the product to this complete count now. Resolves true once stock was written. */
@@ -64,7 +65,7 @@ export type InventoryCheckCountPanelProps = {
 
 const tool = 'inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-0 bg-transparent text-gray-600 hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 lg:h-9 lg:w-9 dark:text-gray-300 dark:hover:bg-zinc-800'
 
-export default function InventoryCheckCountPanel({ product, stockLine, draft, byBatch, loadLots, canViewStock, canViewCounts = false, locked, t, focus, onClose, onAdvance, onCount, onCause, onConfirmMoved, onLotCount, onClear, onClearLots, refused = false, needReason = false, error = '', onSet }: InventoryCheckCountPanelProps) {
+export default function InventoryCheckCountPanel({ product, stockLine, draft, byBatch, loadLots, canViewStock, canViewCounts = false, locked, t, focus, onClose, onAdvance, onCount, onCause, onConfirmMoved, onLotCount, onClear, onClearLots, refused = false, needReason = 0, error = '', onSet }: InventoryCheckCountPanelProps) {
   const tr = (key: string, fallback: string) => { const value = t(key); return value && value !== key ? value : fallback }
   // The row already carries its stocked batches (the list read them): the entries are drawn from them at the first paint, with no request. Only a row that says lots_more, or a list that did not carry
   // batches, reads them (one request, this product). A row that was changed on another device after the list was read (lots_stale) reads them too: a stock-in there adds a date this row does not carry.
@@ -99,8 +100,12 @@ export default function InventoryCheckCountPanel({ product, stockLine, draft, by
   const needTotal = check?.kind === 'no_total'
   const datesDiffer = check?.kind === 'done' && check.datesDiffer
   const reasonShown = draft?.selected === true && delta !== null && (delta !== 0 || datesDiffer)
-  // What still stops Submit: the Note, or below stock the Operation.
-  const unexplained = reasonShown && (!String(draft?.note ?? '').trim() || (delta! < 0 && !draft?.kind))
+  // What still stops Submit: the Note, and below stock the Reason. Enter goes there first.
+  const gaps = stockKindNoteGaps({ reason: draft?.reason ?? '', note: draft?.note ?? '' }, !reasonShown ? null : delta! < 0 ? 'reason-note' : 'note')
+  const done = () => {
+    if (gaps.reason || gaps.note) bodyRef.current?.querySelector('[data-check-cause]')?.querySelector<HTMLElement>(gaps.reason ? 'button' : 'input[type="text"]')?.focus()
+    else { onClose(); onAdvance?.() }
+  }
   const countWord = tr('inventory_check_count', 'Count')
   const settable = !!onSet && canViewStock && rowSetReady(carried || !batches ? product : { ...product, lot_rows: rows, lots_more: false, lots_stale: false }, draft)
 
@@ -112,9 +117,7 @@ export default function InventoryCheckCountPanel({ product, stockLine, draft, by
     // Enter in the total is done with the product; in a date it moves to the next date.
     const next = event.currentTarget.getAttribute('data-popover-total') === null ? inputs[at + 1] : undefined
     if (next) { next.focus(); next.select(); return }
-    // A difference needs its Note (and below stock its Operation): Enter goes there first.
-    if (unexplained) { bodyRef.current?.querySelector('[data-check-cause]')?.querySelector<HTMLInputElement>(delta! < 0 && !draft?.kind ? 'input[type="radio"]' : 'input[type="text"]')?.focus(); return }
-    onClose(); onAdvance?.()
+    done()
   }
   const input = 'h-10 w-14 lg:h-9 min-w-0 shrink-0 rounded-lg border px-2 text-right text-xs tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 read-only:opacity-60 dark:bg-gray-900'
 
@@ -133,9 +136,7 @@ export default function InventoryCheckCountPanel({ product, stockLine, draft, by
       </div>
     </div>
     {reasonShown ? <div className="mt-1.5">
-      {/* Above stock with one total only: the counter may name the received date the extra units belong to. */}
-      <InventoryCheckCause value={{ note: draft?.note ?? '', kind: draft?.kind, found: draft?.found }} onChange={change => onCause(product, change)} lower={delta! < 0} dates={delta! > 0 && !dated.dates ? (rows.length ? rows : product.lot_rows) : null}
-        refusals={needReason ? 1 : 0} locked={locked} tr={tr} onEnter={() => { onClose(); onAdvance?.() }} />
+      <InventoryCheckCause value={{ note: draft?.note ?? '', reason: draft?.reason }} onChange={change => onCause(product, change)} difference={delta!} refusals={needReason} locked={locked} tr={tr} onEnter={done} />
     </div> : null}
     {canViewStock && stock !== null && stockMovedSinceTyped(product, draft, check?.kind) ? <InventoryCheckStockMoved product={product} onConfirm={onConfirmMoved} t={t} className="mt-1.5" /> : null}
     {error ? <p role="alert" data-popover-error className="ui-error-field mt-1.5"><Sentences text={error} /></p> : null}

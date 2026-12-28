@@ -37,8 +37,8 @@ export function rowSetTotalUnit(product: SetProduct, draft: SetDraft, line: Inve
   return { ...unit(product, total.kind === 'valid' ? total.value : NaN, line.stock_now), scope: 'branch', batch_id: line.batch_id, received_at: line.received_at, ...(line.spread ? { spread: line.spread } : {}) }
 }
 
-export function rowSetBody(units: readonly InventoryCheckStockDifference[], branchId: number, reason: string, clientRequestId: string): StockSetRequestBody {
-  return units[0].scope === 'lot' ? stockSetDatesBody(units, branchId, reason, clientRequestId) : stockSetBody(units[0], branchId, reason, clientRequestId)
+export function rowSetBody(units: readonly InventoryCheckStockDifference[], branchId: number, reason: string, clientRequestId: string, stockReason?: string): StockSetRequestBody {
+  return units[0].scope === 'lot' ? stockSetDatesBody(units, branchId, reason, clientRequestId, stockReason) : stockSetBody(units[0], branchId, reason, clientRequestId, stockReason)
 }
 
 /** The draft after its Set: the same count, measured against the stock the Set left, so the next Submit is a match. */

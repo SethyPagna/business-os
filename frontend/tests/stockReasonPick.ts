@@ -14,12 +14,13 @@ const inFields = (node: MemoryNode): boolean => {
   for (let at: MemoryNode | null = node; at; at = at.parentElement) if (at.getAttribute('data-stock-kind-note') !== null) return true
   return false
 }
-/** The Reason's button, or undefined where only the Note is asked. */
-export const reasonButton = (surface: MountedSurface): MemoryNode | undefined => surface.findAll((node) => node.getAttribute('data-app-select-button') !== null && inFields(node))[0]
+/** The Reason's button, or undefined where only the Note is asked. `within`: of one line where several ask. */
+export const reasonButton = (surface: MountedSurface, within?: MemoryNode): MemoryNode | undefined =>
+  surface.findAll((node) => node.getAttribute('data-app-select-button') !== null && inFields(node) && (!within || within.contains(node)))[0]
 
-async function opened(surface: MountedSurface): Promise<{ button: MemoryNode; options: MemoryNode[] }> {
-  await surface.waitFor(() => { const button = reasonButton(surface); return Boolean(button) && !propsOf(button!).disabled }, 'the saved reasons')
-  const button = reasonButton(surface)!
+async function opened(surface: MountedSurface, within?: MemoryNode): Promise<{ button: MemoryNode; options: MemoryNode[] }> {
+  await surface.waitFor(() => { const button = reasonButton(surface, within); return Boolean(button) && !propsOf(button!).disabled }, 'the saved reasons')
+  const button = reasonButton(surface, within)!
   await surface.click(button)
   return { button, options: surface.findAll((node) => node.getAttribute('role') === 'option' && !propsOf(node).disabled) }
 }
@@ -29,8 +30,8 @@ export async function offeredReasons(surface: MountedSurface): Promise<string[]>
   await surface.click(button)
   return texts
 }
-export async function chooseReason(surface: MountedSurface, label: string): Promise<void> {
-  const { options } = await opened(surface)
+export async function chooseReason(surface: MountedSurface, label: string, within?: MemoryNode): Promise<void> {
+  const { options } = await opened(surface, within)
   const option = options.find((node) => node.getAttribute('data-app-select-option') === label)
   if (!option) throw new Error(`no reason ${label} among ${options.map((node) => node.textContent).join(', ')}`)
   await surface.click(option)
