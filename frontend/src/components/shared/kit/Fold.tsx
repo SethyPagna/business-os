@@ -294,7 +294,8 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
       window.removeEventListener('popstate', onPopState)
       if (pushedHistoryRef.current) {
         pushedHistoryRef.current = false
-        window.history.back()
+        // Only while our entry is the current one: after a button in the sheet has opened another page, stepping back would undo that.
+        if (window.history.state?.[FOLD_HISTORY_MARKER]) window.history.back()
       }
     }
     // `open` ONLY -- see the onCloseRef note above: a changing handler
