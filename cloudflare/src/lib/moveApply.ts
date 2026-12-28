@@ -151,7 +151,7 @@ async function lookUp(source: SqlDriver, target: SqlDriver, schema: Schema, writ
     for (const link of table.links) {
       const written = [...inserts, ...updates.filter((change) => differs(table, link.from, change)).map(({ row }) => row)]
       if (!written.length) continue
-      const [parent] = await schema.load([link.parent])
+      const [parent] = await schema.load([link.parent], false)
       const goingAway = writes.find((one) => one.table.name === parent.name)
       const going = JSON.stringify(goingAway ? [...goingAway.deletes, ...goingAway.updates.map(({ row }) => row)].map((row) => row.rid) : [])
       const match = matching(quoted(link.to), quoted(link.from))

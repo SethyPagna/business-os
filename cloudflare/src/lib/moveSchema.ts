@@ -119,8 +119,9 @@ export function schemaOf(source: SqlDriver, target: SqlDriver) {
   const known = new Map<string, Table>()
   /** Asked for by name: their parents are loaded too. */
   const complete = new Set<string>()
-  const load = async (names: string[]): Promise<Table[]> => {
-    const missing = names.filter((name) => !complete.has(name))
+  /** `parents`: load what these link to as well. Without it, a table already seen is not asked for again. */
+  const load = async (names: string[], parents = true): Promise<Table[]> => {
+    const missing = names.filter((name) => !(parents ? complete : known).has(name))
     if (missing.length || !master) {
       const [mine, [theirs]] = await Promise.all([
         read(target, [...(master ? [] : [masterStmt]), columnsStmt(missing), linksStmt(missing), keysStmt(missing)]),
@@ -143,7 +144,7 @@ export function schemaOf(source: SqlDriver, target: SqlDriver) {
   }
   const linksTo = async (parent: string) => {
     const names = tables.filter((table) => new RegExp(`\\bREFERENCES\\s+["\`\\[]?${parent}\\b`, 'i').test(table.sql ?? '')).map((table) => table.name)
-    return (await load(names)).flatMap((child) => child.links.filter((link) => link.parent === parent).map((link) => ({ child, link })))
+    return (await load(names, false)).flatMap((child) => child.links.filter((link) => link.parent === parent).map((link) => ({ child, link })))
   }
   return { get order() { return order }, load, linksTo }
 }
