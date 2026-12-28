@@ -13,6 +13,7 @@ import { countCsvDataRows } from '../../utils/csvRowCounter.ts'
 import { parseImportFile } from '../../utils/spreadsheetImport.ts'
 import { useImportFileRead } from '../shared/useImportFileRead.ts'
 import { parseCsvRows } from '../../utils/csvImport.ts'
+import { readableContactFile } from './contactImportHeadings.ts'
 import { getBlankCsvHeaderColumns } from '../../utils/csvImport.ts'
 import { getImportJob, approveImportJob } from '../../api/importJobsTransport.ts'
 import { decideContactImportPostStartAction, type ContactImportPostStartJob } from './contactImportPostStartFlow.ts'
@@ -356,7 +357,7 @@ export default function ContactImportModal({ type, onClose, onDone }: ContactImp
   }, [])
 
   const loadCsvText = async (text: unknown, name: unknown): Promise<void> => {
-    const nextText = String(text || '')
+    const nextText = readableContactFile(String(text || ''))
     const requestId = rowCountRequestRef.current + 1
     rowCountRequestRef.current = requestId
     setCsvText(nextText)
