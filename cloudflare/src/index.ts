@@ -81,13 +81,13 @@ import { readDataEpoch, readSwitchHeader } from './lib/readSwitches'
 import { loadPlanGrant, primePlan } from './lib/planPrime'
 import { callCountingMiddleware } from './lib/callCounting'
 import { phoneMaskResponses } from './lib/phoneMaskMiddleware'
-import { CRON_HEAVY, CRON_STATE_KEY, UNGATED_STEP_MIN_INTERVAL_MS } from './lib/cronRotation'
+import { CRON_HEAVY, CRON_ROTATION, CRON_STATE_KEY, UNGATED_STEP_MIN_INTERVAL_MS } from './lib/cronRotation'
 import type { RotationStep } from './lib/cronRotation'
 import { runScheduledDriveSyncStep } from './lib/driveSyncCron'
 import { dispatchCron } from './lib/cronDispatch'
 import { settingsRotationStore } from './lib/cronRotationStore'
 import { deferRequestWork, runWithRequestDefer } from './lib/requestDefer'
-import { alarmForBackupVisit, alarmForCronVisit, DAILY_JOB_QUIET_MINUTES, noteDatabaseUnreachable, noteServerError, raiseSystemAlarm, refreshAlarmTarget } from './lib/systemAlarm'
+import { alarmForBackupVisit, alarmForCronVisit, alarmForDailyLimit, DAILY_JOB_QUIET_MINUTES, noteDatabaseUnreachable, noteServerError, raiseSystemAlarm, refreshAlarmTarget } from './lib/systemAlarm'
 // Installs the hook the storefront, Dashboard, core-data and stock-session code reach through (lib/buildShare.ts); nothing is imported from it.
 import './lib/buildShare'
 import { installReviewAlerts } from './lib/reviewAlert'
@@ -966,6 +966,7 @@ export default {
       }
       // Where to send an alarm on the day the database does not answer. Before the heavy step, which may be cut off.
       if (controller?.cron === CRON_HEAVY) await refreshAlarmTarget(env)
+      if (controller?.cron === CRON_ROTATION) await alarmForDailyLimit(env)
       const visit = await dispatchCron(controller?.cron, controller?.scheduledTime ?? Date.now(), {
         // The backstop for a shift overview nothing else has sent (the request
         // path drains too, but only while someone is using the app).
