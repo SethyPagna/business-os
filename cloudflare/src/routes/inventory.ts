@@ -1715,8 +1715,8 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
   const creditDueDate = body.creditDueDate != null ? String(body.creditDueDate).trim() || null : null
   const sessionId = Number.isSafeInteger(Number(body.sessionId)) && Number(body.sessionId) > 0 ? Number(body.sessionId) : null
   // An Add is a delivery: it joins a received date only of the same purchase (owner, 27 Dec 2026), its session or this request.
-  // A counted correction is none, and joins by date and cost as before.
-  const purchase: Pick<Parameters<typeof receiveBatchStock>[1], 'purchaseTime' | 'supplierId' | 'supplierName' | 'paymentStatus' | 'creditDueDate'> = String(body.client_request_id ?? '').startsWith('icfix_') ? { purchaseTime: null }
+  // A counted correction is none, and one that names neither supplier nor payment says nothing to keep apart: both join by date and cost.
+  const purchase: Pick<Parameters<typeof receiveBatchStock>[1], 'purchaseTime' | 'supplierId' | 'supplierName' | 'paymentStatus' | 'creditDueDate'> = String(body.client_request_id ?? '').startsWith('icfix_') || !(supplierId || supplierName || paymentStatus) ? { purchaseTime: null, supplierId, supplierName, paymentStatus, creditDueDate }
     : { purchaseTime: String(sessionId ?? (String(body.client_request_id ?? '').trim() || crypto.randomUUID())), supplierId, supplierName, paymentStatus, creditDueDate }
   // N14-D. `freeGoods` is the operator's explicit declaration that a $0.00
   // receipt really was free; without it a zero cost is refused, because a

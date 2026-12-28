@@ -142,6 +142,7 @@ const inventoryRequire = (id) => {
   if (id === '../lib/movementCostSnapshot') return movementCostSnapshot
   if (id === '../lib/transferOperation') return loadModule('lib/transferOperation.ts', (dep) => {
     if (dep === './movementCostSnapshot') return movementCostSnapshot
+    if (dep === './productMergeLots') return require('./harness/load-pure.cjs')('lib/productMergeLots.ts')
     if (dep === './db') return { getDb: () => wrapDb(routeDb) }
     if (dep === './permissions') return { getActionTier: user => user?.tier || 'none' }
     if (dep === './actorSnapshot') return { actorSnapshot: user => user?.name || null }

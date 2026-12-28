@@ -3461,9 +3461,9 @@ export async function planInventoryImportReceiptGroups(
     const cost = data.unit_cost_usd == null ? null : Number(data.unit_cost_usd)
     const refusal = inventoryReceiptCostRefusal(cost, data.free_goods === true)
     if (refusal) throw new Error(refusal)
-    // One file is one purchase of a day: it joins no other delivery's received date (owner, 27 Dec 2026).
+    // A file that names a supplier is one purchase of a day and joins no other delivery's received date (owner, 27 Dec 2026).
     const target = resolveReceiptLotTarget(lots, receivedDate, cost, baselines.get(productId) || 0, null,
-      jobId ? { time: `import:${jobId}:${receivedDate}`, supplierName: String(data.supplier_name || data.supplier || '') } : null)
+      jobId && (data.supplier_name || data.supplier) ? { time: `import:${jobId}:${receivedDate}`, supplierName: String(data.supplier_name || data.supplier) } : null)
     const existing = lots.find(lot => lot.id === target.existingBatchId)
     const reservedBatchId = existing ? undefined : ++nextId
     const plan = planReceiveBatchStock({
@@ -8206,7 +8206,7 @@ export async function runImportApply(env: Env, jobId: string, queueLatencyMs?: n
               const productId = Number(r.existingId)
               const plannedLots = receiptLots.get(productId) || []
               const target = resolveReceiptLotTarget(plannedLots, String(d.received_date), receiptUnitCostUsd, receiptBaselines.get(productId) || 0, null,
-                { time: `import:${jobId}:${d.received_date}`, supplierName: str(d.supplier) })
+                d.supplier ? { time: `import:${jobId}:${d.received_date}`, supplierName: String(d.supplier) } : null)
               const matchedBatch = plannedLots.find(lot => lot.id === target.existingBatchId)
               group.push({
                 sql: `SELECT CASE WHEN

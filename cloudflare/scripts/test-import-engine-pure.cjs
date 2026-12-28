@@ -457,6 +457,7 @@ Module._load = function patchedLoad(request, parent, isMain) {
   if (request === './productDiscountGate') return productDiscountGateModule
   if (request === './media') return mediaModule
   if (request === './productImagePermission') return productImagePermissionModule
+  if (request === './productBulkRemoval') return require('./harness/load-pure.cjs')('lib/productBulkRemoval.ts')
   if (request === './salesImportCommit') {
     return { MAX_HISTORICAL_SALE_LINES: 100, applyHistoricalSaleImport: async () => ({ alreadyApplied: false }) }
   }
