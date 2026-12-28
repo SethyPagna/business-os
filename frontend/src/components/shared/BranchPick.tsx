@@ -90,12 +90,14 @@ function BranchPickList({ branches, value, onChange, onAll, onEscape, allLabel, 
   )
 }
 
-export default function BranchPick({ branches, value, onChange, t, className = '', applyOnClose = false }: {
+export default function BranchPick({ branches, value, onChange, t, className = '', applyOnClose = false, tall = false }: {
   branches: BranchOption[]
   value: number[]
   onChange: (ids: number[]) => void
   t: Translate
   className?: string
+  /** In a row of full-size buttons the chip is as tall as they are, not 32 px with a wider touch area. */
+  tall?: boolean
   /** For a page that reloads on a new choice: ticks stay in the open menu and are sent once when it closes; Escape drops them, "All branches" is sent at once. */
   applyOnClose?: boolean
 }) {
@@ -145,7 +147,7 @@ export default function BranchPick({ branches, value, onChange, t, className = '
           <button
             type="button"
             aria-label={`${word(t, 'branch', 'Branch')}: ${label}`}
-            className={`relative inline-flex h-8 max-w-[11rem] items-center gap-1 rounded-lg border px-2 text-xs font-semibold leading-relaxed before:absolute before:-inset-y-1.5 before:inset-x-0 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${ids.length ? 'border-primary-600 text-primary-700 dark:text-primary-300' : 'border-slate-300 text-slate-600 dark:border-slate-600 dark:text-slate-300'}`}
+            className={`relative inline-flex ${tall ? 'h-11 lg:h-10' : "h-8 before:absolute before:-inset-y-1.5 before:inset-x-0 before:content-['']"} max-w-[11rem] items-center gap-1 rounded-lg border px-2 text-xs font-semibold leading-relaxed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${ids.length ? 'border-primary-600 text-primary-700 dark:text-primary-300' : 'border-slate-300 text-slate-600 dark:border-slate-600 dark:text-slate-300'}`}
           >
             <span className="detail-scroll-text min-w-0">{label}</span>
             <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
