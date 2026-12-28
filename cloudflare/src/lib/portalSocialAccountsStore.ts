@@ -1,7 +1,7 @@
 // What the Worker does with the website's accounts: checks a save, and says what the public website may show.
 import {
   checkSocialAccounts, cleanAccountLink, cleanAccountName, MAX_ACCOUNT_LINK_LENGTH, MAX_ACCOUNT_NAME_LENGTH, MAX_SOCIAL_ACCOUNTS, OLD_ACCOUNT_FIELDS,
-  OLD_ACCOUNT_KEYS, oldFieldsOf, parseSocialAccounts, serializeSocialAccounts, SOCIAL_ACCOUNTS_KEY, withOldFieldAccounts,
+  OLD_ACCOUNT_KEYS, oldFieldsOf, oldFieldsText, parseSocialAccounts, serializeSocialAccounts, SOCIAL_ACCOUNTS_KEY, withOldFieldAccounts,
   type AccountApp, type AccountProblem, type SocialAccount,
 } from './portalSocialAccounts'
 
@@ -30,25 +30,31 @@ export type SocialAccountsRefusal = {
 /** `values` are the rows to write; null when the sent list is the stored one. */
 type SocialAccountsWrite = { values: Record<string, string> | null; refusal?: undefined } | { values?: undefined; refusal: SocialAccountsRefusal }
 
-/** Someone else saved the list after this copy was opened. The stored list goes back with the answer so the editor can put both together. */
-export function accountsChangedRefusal(stored: string | undefined): SocialAccountsRefusal {
+/** The rows a save of the list is checked against. */
+export const ACCOUNT_ROW_KEYS: readonly string[] = [SOCIAL_ACCOUNTS_KEY, ...OLD_ACCOUNT_KEYS]
+type ReadStored = (key: string) => string | undefined
+
+/** Someone else saved the accounts after this copy was opened. What is stored goes back with the answer so the editor can put both together. */
+export function accountsChangedRefusal(stored: ReadStored): SocialAccountsRefusal {
   return {
     status: 409,
     body: {
       error: 'The accounts were changed on another device.',
       code: 'social_accounts_changed',
       conflict: true,
-      currentSettings: { [SOCIAL_ACCOUNTS_KEY]: stored ?? '' },
+      currentSettings: Object.fromEntries(ACCOUNT_ROW_KEYS.map((key) => [key, stored(key) ?? ''])),
     },
   }
 }
 
 /**
  * The rows one save of the list writes: the list itself and the older one-account fields that follow it. The page sends the number after the one
- * it opened. A server from before the list stores what it is sent, so the number has to go up in what is sent, not here.
+ * it opened, and the older fields it opened (`from`): those change without the number when an older page or version saves. A server from before
+ * the list stores what it is sent, so the number has to go up in what is sent, not here.
  */
-export function planSocialAccountsWrite(sent: unknown, stored: string | undefined): SocialAccountsWrite {
-  if (stored !== undefined && sent === stored) return { values: null }
+export function planSocialAccountsWrite(sent: unknown, stored: ReadStored): SocialAccountsWrite {
+  const storedList = stored(SOCIAL_ACCOUNTS_KEY)
+  if (storedList !== undefined && sent === storedList) return { values: null }
   const list = readSentList(sent)
   const check = checkSocialAccounts(list?.items)
   if (!check.ok) {
@@ -56,17 +62,19 @@ export function planSocialAccountsWrite(sent: unknown, stored: string | undefine
     const place = check.position >= 0 ? `Account ${check.position + 1}${app ? ` (${app})` : ''}: ` : ''
     return { refusal: { status: 400, body: { error: `${place}${problemSentence(check.problem, app)}`, code: 'invalid_social_account', problem: check.problem, position: check.position } } }
   }
-  const current = parseSocialAccounts(stored)
-  if (current && JSON.stringify(current.items) === JSON.stringify(check.items)) return { values: null }
+  const current = parseSocialAccounts(storedList)
+  const oldFields = oldFieldsOf(check.items)
+  const isStored = current && JSON.stringify(current.items) === JSON.stringify(check.items) && Object.entries(oldFields).every(([key, value]) => stored(key) === value)
+  if (isStored) return { values: null }
   const rev = (current?.rev ?? 0) + 1
-  if (list?.rev !== rev) return { refusal: accountsChangedRefusal(stored) }
-  return { values: { ...oldFieldsOf(check.items), [SOCIAL_ACCOUNTS_KEY]: serializeSocialAccounts({ rev, items: check.items }) } }
+  if (list?.rev !== rev || list.from !== oldFieldsText(stored)) return { refusal: accountsChangedRefusal(stored) }
+  return { values: { ...oldFields, [SOCIAL_ACCOUNTS_KEY]: serializeSocialAccounts({ rev, items: check.items }) } }
 }
 
-function readSentList(sent: unknown): { rev: number; items: unknown[] } | null {
+function readSentList(sent: unknown): { rev: number; from: unknown; items: unknown[] } | null {
   try {
-    const parsed = typeof sent === 'string' ? JSON.parse(sent) as { rev?: unknown; items?: unknown } : null
-    return parsed && Array.isArray(parsed.items) ? { rev: Number(parsed.rev) || 0, items: parsed.items } : null
+    const parsed = typeof sent === 'string' ? JSON.parse(sent) as { rev?: unknown; from?: unknown; items?: unknown } : null
+    return parsed && Array.isArray(parsed.items) ? { rev: Number(parsed.rev) || 0, from: parsed.from, items: parsed.items } : null
   } catch {
     return null
   }

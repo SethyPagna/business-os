@@ -86,6 +86,8 @@ const UNDERSTOOD = [
   ['chat', 'whatsapp', 'https://chat.whatsapp.com/AbC123def', 'https://chat.whatsapp.com/AbC123def'],
   ['chat', 'whatsapp', 'https://www.whatsapp.com/channel/0029VaAbC123', 'https://whatsapp.com/channel/0029VaAbC123'],
   ['chat', 'whatsapp', 'https://wa.me/c/85512345678', 'https://wa.me/c/85512345678'],
+  ['chat', 'whatsapp', 'https://api.whatsapp.com/message/AbC123', 'https://wa.me/message/AbC123'],
+  ['chat', 'messenger', 'https://www.messenger.com/t/leang.official', 'https://m.me/leang.official'],
   ['chat', 'telegram', 'https://t.me/m/AbC_123', 'https://t.me/m/AbC_123'],
   ['page', 'instagram', 'https://www.instagram.com/_u/leang.official', 'https://www.instagram.com/leang.official'],
   ['chat', 'phone', '012 345 678', '012345678'],
@@ -142,6 +144,13 @@ const REFUSED = [
   ['chat', 'messenger', 'https://www.facebook.com/messages/e2ee/t/100063512345678', 'link_app'],
   ['chat', 'messenger', 'https://www.messenger.com/e2ee/t/100063512345678', 'link_app'],
   ['chat', 'messenger', 'https://www.facebook.com/home.php', 'link_app'],
+  ['chat', 'messenger', 'https://www.messenger.com/archived/t/100063512345678', 'link_app'],
+  ['chat', 'messenger', 'https://www.messenger.com/new', 'link_app'],
+  ['page', 'facebook', 'https://www.facebook.com/professional_dashboard/overview', 'link_app'],
+  ['page', 'facebook', 'https://www.facebook.com/media/set/?set=a.1', 'link_app'],
+  ['page', 'facebook', 'https://www.facebook.com/share', 'link_app'],
+  ['page', 'instagram', 'https://www.instagram.com/your_activity/interactions', 'link_app'],
+  ['page', 'telegram', 'https://t.me/call/AbCdEf', 'link_app'],
   ['page', 'facebook', 'https://www.facebook.com/photo/?fbid=100063512345678', 'link_app'],
   ['page', 'facebook', 'https://www.facebook.com/permalink.php?story_fbid=1&id=2', 'link_app'],
   ['page', 'facebook', 'https://m.facebook.com/story.php?story_fbid=1&id=2', 'link_app'],
@@ -260,13 +269,29 @@ check('what was edited while the older version ran again counts: typed, replaced
   assert.deepEqual(facebook(edited({ customer_portal_facebook: '' })), ['Wholesale (hidden)', 'Main shop (hidden)', 'New shop'])
   assert.deepEqual(facebook(edited({ customer_portal_facebook: 'https://facebook.com/leangnew', customer_portal_facebook_label: 'New shop' })), ['Wholesale (hidden)', 'Main shop (hidden)', 'New shop'], 'an account that is already in the list is not added again')
   assert.deepEqual(edited({ customer_portal_instagram: '@leang', customer_portal_show_instagram: 'true' }).at(-1), { id: 'page-instagram-old', use: 'page', app: 'instagram', name: '', link: 'https://www.instagram.com/leang' })
-  assert.deepEqual(edited({ customer_portal_facebook: 'not a link at all' }), LIST)
+  assert.deepEqual(facebook(edited({ customer_portal_facebook: 'http://not a link at all' })), ['Wholesale (hidden)', 'Main shop (hidden)', 'New shop'], 'a link that cannot be used: the old one was replaced all the same')
+  assert.deepEqual(facebook(edited({ customer_portal_facebook: 'https://facebook.com/leangnew' })), ['Wholesale (hidden)', 'Main shop (hidden)', 'New shop'], 'only the link was typed: the account keeps its own name')
   const config = publish({ [SOCIAL_ACCOUNTS_KEY]: list(LIST), ...oldFieldsOf(LIST), customer_portal_show_facebook: 'false' })
   assert.equal(JSON.stringify(config).includes('Main shop'), false, 'the website hides it too')
   for (const items of [LIST, [], [LIST[0]], LIST.map((account) => ({ ...account, hidden: true })), [item('g', 'chat', 'whatsapp', 'https://wa.me/message/ABC123')]]) {
     assert.deepEqual(withOldFieldAccounts(items, (key) => oldFieldsOf(items)[key]), items, 'control: the rows a list wrote itself change nothing')
     assert.deepEqual(withOldFieldAccounts(items, () => undefined), items, 'nor do missing rows')
   }
+})
+
+check('the older fields of a list are fixed: a stored shop would read any other answer as an edit made in the older version', () => {
+  const fields = oldFieldsOf([
+    ...LIST, item('b', 'chat', 'telegram', 'https://t.me/m/AbC_123'), item('l', 'page', 'telegram', 'https://t.me/addlist/AbC'), item('g', 'chat', 'whatsapp', 'https://chat.whatsapp.com/AbC'),
+    item('i', 'page', 'instagram', 'https://www.instagram.com/leang', { hidden: true }),
+  ])
+  assert.deepEqual(Object.fromEntries(Object.entries(fields).filter(([, value]) => value && value !== 'false')), {
+    customer_portal_facebook: 'https://www.facebook.com/leang', customer_portal_facebook_label: 'Main shop', customer_portal_show_facebook: 'true',
+    customer_portal_instagram: 'https://www.instagram.com/leang', customer_portal_instagram_label: 'Instagram',
+    customer_portal_telegram_label: 'Telegram', customer_portal_website_label: 'Website',
+    customer_portal_contact_phone: '+442079460958', customer_portal_contact_messenger_label: 'Messenger', customer_portal_contact_whatsapp_label: 'WhatsApp', customer_portal_contact_instagram_label: 'Instagram',
+    customer_portal_contact_telegram: 'https://t.me/Leangcosmetic', customer_portal_contact_telegram_label: 'Orders', customer_portal_show_contact_telegram: 'true',
+  }, 'no field holds a link an older page would cut or misread')
+  assert.equal(Object.keys(fields).length, 27)
 })
 
 check('a link stored before the rule changed is published as the rule writes it, not dropped', () => {

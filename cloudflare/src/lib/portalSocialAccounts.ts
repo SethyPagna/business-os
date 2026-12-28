@@ -45,19 +45,20 @@ const onHost = (host: string, domains: readonly string[]): boolean => domains.so
 // visitor's own page (me, latest, messages). On Facebook every ....php but profile.php is one of them too.
 const NOT_A_FACEBOOK_PAGE = new Set([
   'login', 'sharer', 'dialog', 'plugins', 'help', 'flx', 'home', 'me', 'latest', 'inbox', 'messages', 'e2ee', 'search', 'settings', 'bookmarks',
-  'notifications', 'friends', 'saved', 'memories', 'watch', 'photo', 'hashtag',
+  'notifications', 'friends', 'saved', 'memories', 'watch', 'photo', 'hashtag', 'media', 'adsmanager', 'professional_dashboard',
 ])
+// These name something only together with what follows: /share/<code>, /pages/<name>/<id>.
+const NOT_ALONE_ON_FACEBOOK = new Set(['share', 'pages', 'people', 'groups', 'events', 'reel', 'reels', 'stories', 'marketplace', 'gaming'])
 const NOT_A_MESSENGER_NAME = new Set([
-  ...NOT_A_FACEBOOK_PAGE, 'share', 'pages', 'people', 'groups', 'events', 'marketplace', 'reel', 'reels', 'stories', 'gaming', 'business', 'ads',
-  'privacy', 'policies', 'j', 'g', 'ch', 't',
+  ...NOT_A_FACEBOOK_PAGE, ...NOT_ALONE_ON_FACEBOOK, 'business', 'ads', 'privacy', 'policies', 'j', 'g', 'ch', 't',
 ])
 const NOT_AN_INSTAGRAM_NAME = new Set([
   'p', 'reel', 'reels', 'tv', 'stories', 'explore', 'accounts', 'direct', 'about', 'legal', 'developer', 'privacy', 'help', 'web', 'share',
-  'j', 's', 'n', 'channel', 'challenge', 'directory', 'invites', 'locations', 'qr',
+  'j', 's', 'n', 'channel', 'challenge', 'directory', 'invites', 'locations', 'qr', 'your_activity', 'professional_dashboard',
 ])
 const NOT_A_TELEGRAM_NAME = new Set([
   'c', 's', 'addstickers', 'addemoji', 'addtheme', 'share', 'proxy', 'socks', 'login', 'setlanguage', 'iv', 'bg', 'boost', 'invoice',
-  'confirmphone', 'contact', 'giftcode', 'nft',
+  'confirmphone', 'contact', 'giftcode', 'nft', 'call',
 ])
 
 const NAME: Readonly<Record<'facebook' | 'instagram' | 'tiktok' | 'telegram', RegExp>> = {
@@ -119,7 +120,7 @@ function facebookLink(url: URL): LinkResult {
     const id = url.searchParams.get('id') ?? ''
     return /^\d+$/.test(id) ? accepted(`https://www.facebook.com/profile.php?id=${id}`) : refused('link_app')
   }
-  if (NOT_A_FACEBOOK_PAGE.has(first) || first.endsWith('.php')) return refused('link_app')
+  if (NOT_A_FACEBOOK_PAGE.has(first) || first.endsWith('.php') || (parts.length === 1 && NOT_ALONE_ON_FACEBOOK.has(first))) return refused('link_app')
   return accepted(`https://${onHost(url.hostname, ['fb.me']) ? 'fb.me' : 'www.facebook.com'}/${parts.join('/')}`)
 }
 
@@ -130,9 +131,11 @@ function messengerLink(url: URL): LinkResult {
     const id = url.searchParams.get('id') ?? ''
     return /^\d+$/.test(id) ? accepted(`https://m.me/${id}`) : refused('link_app')
   }
-  // messenger.com/t/<name> and facebook.com/messages/t/<name>
+  // messenger.com/t/<name> and facebook.com/messages/t/<name>; everything else on messenger.com is the visitor's own inbox.
   const thread = parts.indexOf('t')
-  const name = known(thread === 0 || (thread === 1 && parts[0] === 'messages') ? parts[thread + 1] ?? '' : parts[0], NAME.facebook, NOT_A_MESSENGER_NAME)
+  const inThread = thread === 0 || (thread === 1 && parts[0] === 'messages')
+  if (!inThread && onHost(url.hostname, ['messenger.com'])) return refused('link_app')
+  const name = known(inThread ? parts[thread + 1] ?? '' : parts[0], NAME.facebook, NOT_A_MESSENGER_NAME)
   return name && !/\.php$/i.test(name) ? accepted(`https://m.me/${name}`) : refused('link_app')
 }
 
@@ -176,7 +179,7 @@ function whatsappLink(url: URL): LinkResult {
   // A group's invite and a channel have a code, not a number.
   const code = onHost(url.hostname, ['chat.whatsapp.com']) ? { at: 'chat.whatsapp.com', value: first === 'invite' ? second : first }
     : !short && first === 'channel' ? { at: 'whatsapp.com/channel', value: second }
-      : short && (first === 'message' || first === 'qr') ? { at: `wa.me/${first}`, value: second } : null
+      : first === 'message' || (short && first === 'qr') ? { at: `wa.me/${first}`, value: second } : null
   if (code) return CODE.test(code.value) ? accepted(`https://${code.at}/${code.value}`) : refused('link_app')
   const catalog = short && first === 'c'
   const typed = catalog ? second : short ? first : url.searchParams.get('phone') ?? ''
@@ -331,8 +334,10 @@ export function oldFieldIsShown(field: OldAccountField, read: ReadField): boolea
   return ON.has(word) || (field.shownByDefault && !OFF.has(word))
 }
 
-// A page from before the list would read any other WhatsApp link's digits as a phone number.
-const readableByOldPages = (item: SocialAccount): boolean => item.app !== 'whatsapp' || /^https:\/\/wa\.me\/\d+$/.test(item.link)
+// A page from before the list would read any other WhatsApp link's digits as a phone number, and cut t.me/m/<code> down to t.me/m.
+const readableByOldPages = ({ app, link }: SocialAccount): boolean => (
+  app === 'whatsapp' ? /^https:\/\/wa\.me\/\d+$/.test(link) : app !== 'telegram' || !/^https:\/\/t\.me\/(?:m|addlist)\//.test(link)
+)
 
 /** The one account of the list an older field stands for: the first shown one of its app, else the first hidden one. */
 function accountOfOldField(items: readonly SocialAccount[], field: OldAccountField): SocialAccount | undefined {
@@ -340,7 +345,10 @@ function accountOfOldField(items: readonly SocialAccount[], field: OldAccountFie
   return own.find((item) => !item.hidden) ?? own[0]
 }
 
-/** What the older fields hold for a list: per app that one account, switched off when it is hidden, else nothing. */
+/**
+ * What the older fields hold for a list: per app that one account, switched off when it is hidden, else nothing. The answer for a given list
+ * must never change: a shop's stored fields that differ from it read as an edit made in the older version (withOldFieldAccounts).
+ */
 export function oldFieldsOf(items: readonly SocialAccount[]): Record<string, string> {
   const values: Record<string, string> = {}
   for (const field of OLD_ACCOUNT_FIELDS) {
@@ -350,6 +358,11 @@ export function oldFieldsOf(items: readonly SocialAccount[]): Record<string, str
     values[field.show] = first && !first.hidden ? 'true' : 'false'
   }
   return values
+}
+
+/** The older fields as they are stored, in one text. A save names the ones it was made from, so a change made to them meanwhile is not lost. */
+export function oldFieldsText(read: ReadField): string {
+  return JSON.stringify([...OLD_ACCOUNT_KEYS].map((key) => String(read(key) ?? '')))
 }
 
 /**
@@ -371,12 +384,12 @@ export function withOldFieldAccounts(items: readonly SocialAccount[], read: Read
     const shown = oldFieldIsShown(field, now)
     if (typed === written[field.link] && label === written[field.label] && shown === (written[field.show] === 'true')) continue
     const account = accountOfOldField(all, field)
-    const link = typed ? cleanAccountLink(field.use, field.app, typed).link : ''
-    if (link === undefined) continue
+    // A link that cannot be used replaced the old one all the same: the older version stopped showing it.
+    const link = typed === written[field.link] ? account?.link : cleanAccountLink(field.use, field.app, typed).link
     const same = link ? all.find((item) => accountIdentity(item.use, item.app, item.link) === accountIdentity(field.use, field.app, link)) : undefined
     if (account && account !== same) put(account, account.name, false)
     const name = label === field.word ? '' : label
-    if (same) put(same, name, shown)
+    if (same) put(same, label === written[field.label] ? same.name : name, shown)
     else if (link && (shown || account)) {
       let id = `${field.use}-${field.app}-old`
       while (all.some((item) => item.id === id)) id += 'x'

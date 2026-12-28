@@ -3,7 +3,7 @@
 import { deriveInstagramLink, deriveMessengerLink, deriveTelegramLink } from '../../utils/socialLinks.ts'
 import { isDefaultSocialLabel } from '../../utils/socialHandles.ts'
 import {
-  checkSocialAccounts, cleanAccountLink, cleanAccountName, OLD_ACCOUNT_FIELDS, OLD_ACCOUNT_KEYS, oldFieldIsShown, oldFieldsOf, parseSocialAccounts,
+  checkSocialAccounts, cleanAccountLink, cleanAccountName, OLD_ACCOUNT_FIELDS, OLD_ACCOUNT_KEYS, oldFieldIsShown, oldFieldsOf, oldFieldsText, parseSocialAccounts,
   serializeSocialAccounts, SOCIAL_ACCOUNTS_KEY, withOldFieldAccounts,
   type AccountApp, type AccountProblem, type AccountUse, type OldAccountField, type SocialAccount, type SocialAccountList,
 } from './portalSocialAccounts.ts'
@@ -138,13 +138,20 @@ export function accountProblems(items: readonly SocialAccount[]): Map<string, Ac
 
 type AccountsSave = { ok: true; list: SocialAccountList; values: Record<string, string> } | { ok: false; problem: AccountProblem; id: string }
 
-/** What a save of the list sends: the list with the next number, and the older fields a server from before it reads. */
-export function accountsSave(draft: Draft): AccountsSave {
+/** The accounts as they were before the first unsaved edit, and the stored older fields beside them (oldFieldsText). */
+export type OpenedAccounts = { items: readonly SocialAccount[]; from: string }
+
+export function openedAccounts(draft: Draft, staff: Draft | null): OpenedAccounts {
+  return { items: editorAccounts(draft).items, from: oldFieldsText((key) => staff?.[key]) }
+}
+
+/** What a save of the list sends: the list with the next number and what it was made from, and the older fields a server from before it reads. */
+export function accountsSave(draft: Draft, { from }: Pick<OpenedAccounts, 'from'>): AccountsSave {
   const { rev, items } = editorAccounts(draft)
   const check = checkSocialAccounts(items)
   if (!check.ok) return { ok: false, problem: check.problem, id: items[check.position]?.id ?? '' }
   const list = { rev: rev + 1, items: check.items }
-  return { ok: true, list, values: { ...oldFieldsOf(list.items), [SOCIAL_ACCOUNTS_KEY]: serializeSocialAccounts(list) } }
+  return { ok: true, list, values: { ...oldFieldsOf(list.items), [SOCIAL_ACCOUNTS_KEY]: JSON.stringify({ ...list, from }) } }
 }
 
 /** The older fields as the draft holds them: their switches are true / false there. */
@@ -155,12 +162,13 @@ function draftValues(items: readonly SocialAccount[], list: string): Draft {
 }
 
 /**
- * What the editor holds after a save landed. A list with the stored accounts was not written and keeps the stored number. `sentText` is the
- * draft's list as it was sent: one edited since then keeps its edits.
+ * What the editor holds after a save landed. Accounts and older fields equal to the stored ones (`staff`) were not written and keep the stored
+ * number. `sentText` is the draft's list as it was sent: one edited since then keeps its edits.
  */
-export function accountsAfterSave(sent: SocialAccountList, storedBefore: unknown, sentText: unknown, draftNow: Draft): { staff: Draft; saved: Draft; draft: Draft } {
-  const before = parseSocialAccounts(storedBefore)
-  const rev = before && JSON.stringify(before.items) === JSON.stringify(sent.items) ? before.rev : sent.rev
+export function accountsAfterSave(sent: SocialAccountList, staff: Draft | null, sentText: unknown, draftNow: Draft): { staff: Draft; saved: Draft; draft: Draft } {
+  const before = parseSocialAccounts(staff?.[SOCIAL_ACCOUNTS_KEY])
+  const isStored = before && JSON.stringify(before.items) === JSON.stringify(sent.items) && Object.entries(oldFieldsOf(sent.items)).every(([key, value]) => staff?.[key] === value)
+  const rev = isStored ? before.rev : sent.rev
   const text = serializeSocialAccounts({ rev, items: sent.items })
   const saved = draftValues(sent.items, text)
   return {
@@ -200,25 +208,25 @@ export function mergeAccounts(base: readonly SocialAccount[], mine: readonly Soc
     const onlyOne = my ?? their
     const account = my && their ? (before ? mergeAccount(before, my, their) : their) : onlyOne && (!before || !same(before, onlyOne)) ? onlyOne : null
     if (!account) continue
-    // Both added the same account: once, with the name one of them gave it.
+    // Both have the same account: once, with the name one of them gave it, and hidden when one of them hid it.
     const link = cleanAccountLink(account.use, account.app, account.link).link?.toLowerCase()
     const key = link ? `${account.use}|${account.app}|${link}` : id
     const twin = merged.get(key)
-    merged.set(key, twin ? { ...twin, name: twin.name || account.name } : account)
+    merged.set(key, twin ? { ...twin, name: twin.name || account.name, ...(twin.hidden || account.hidden ? { hidden: true as const } : {}) } : account)
   }
   return grouped([...merged.values()])
 }
 
 /**
- * The draft and the staff copy after the server answered that the list changed meanwhile. `opened` is the list the first edit started from. No
- * list stored any more (an older backup was restored) means there is nothing to join: mine stays whole and is saved as a first list.
+ * The draft, and what it is made from now, after the server answered that the accounts changed meanwhile. `staff` are the stored settings with
+ * the server's answer in them; `sent` is the list of the last save, whose answer may never have come: is that what is stored, then it is what
+ * the draft was made from. A list that is stored no more (an older backup was restored) leaves nothing to join: mine stays whole.
  */
-export function joinStoredAccounts(opened: readonly SocialAccount[], draft: Draft, storedText: unknown): { staff: Draft; draft: Draft; stored: readonly SocialAccount[] } {
-  const stored = parseSocialAccounts(storedText)
-  const mine = editorAccounts(draft).items
-  return {
-    staff: { ...(stored ? oldFieldsOf(stored.items) : {}), [SOCIAL_ACCOUNTS_KEY]: stored ? String(storedText) : '' },
-    draft: { [SOCIAL_ACCOUNTS_KEY]: serializeSocialAccounts({ rev: stored?.rev ?? 0, items: stored ? mergeAccounts(opened, mine, stored.items) : mine }) },
-    stored: stored?.items ?? mine,
-  }
+export function joinStoredAccounts(opened: OpenedAccounts, draft: Draft, staff: Draft, sent: readonly SocialAccount[] | null = null): { draft: Draft; opened: OpenedAccounts } {
+  const mine = editorAccounts(draft)
+  const stored = parseSocialAccounts(staff[SOCIAL_ACCOUNTS_KEY])
+  const now = openedAccounts({ ...staff, [SOCIAL_ACCOUNTS_KEY]: loadedAccountsText(staff) }, staff)
+  const base = sent && JSON.stringify(sent) === JSON.stringify(now.items) ? sent : opened.items
+  const items = mine.rev > 0 && !stored ? mine.items : mergeAccounts(base, mine.items, now.items)
+  return { draft: { [SOCIAL_ACCOUNTS_KEY]: serializeSocialAccounts({ rev: stored?.rev ?? 0, items }) }, opened: now }
 }

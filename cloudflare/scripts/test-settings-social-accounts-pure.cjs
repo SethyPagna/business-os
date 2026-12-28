@@ -112,8 +112,8 @@ const reset = () => base.prepare("DELETE FROM settings WHERE key LIKE 'customer_
 const seed = (key, value, updatedAt = '2020-01-01 00:00:00') => base.prepare('INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (@key, @value, @updatedAt)').run({ key, value, updatedAt })
 const page = (id, link, extra = {}) => ({ id, use: 'page', app: 'facebook', name: '', link, ...extra })
 const list = (rev, items) => JSON.stringify({ rev, items })
-/** What the page sends for a list it opened at number `opened`. */
-const savedFrom = (opened, items) => list(opened + 1, items)
+/** What the page sends for a list it opened at number `opened`, beside the older fields as they are now. */
+const savedFrom = (opened, items) => JSON.stringify({ rev: opened + 1, items, from: load('lib/portalSocialAccounts.ts').oldFieldsText(stored) })
 const storedItems = () => JSON.parse(stored(KEY)).items
 
 async function main() {
@@ -293,41 +293,111 @@ async function main() {
     assert.deepEqual(shownOnWebsite(), [['facebook', 'Leang Cosmetics'], ['telegram', 'leangshop']])
     const opened = editor.editorAccounts(allRows())
     const added = editor.addAccount(opened.items, 'page', 'facebook', 'new1').map((item) => (item.id === 'new1' ? { ...item, name: 'Wholesale', link: 'm.facebook.com/leangwholesale?ref=x' } : item))
-    const sent = editor.accountsSave({ [KEY]: JSON.stringify({ rev: opened.rev, items: added }) })
+    const sent = editor.accountsSave({ [KEY]: JSON.stringify({ rev: opened.rev, items: added }) }, editor.openedAccounts(allRows(), allRows()))
     const res = await save(sent.values)
     assert.equal(res.status, 200, JSON.stringify(res.body))
     assert.deepEqual(shownOnWebsite(), [['facebook', 'Leang Cosmetics'], ['facebook', 'Wholesale'], ['telegram', 'leangshop']])
-    const next = editor.accountsAfterSave(sent.list, undefined, 'x', { [KEY]: 'x' })
+    const next = editor.accountsAfterSave(sent.list, {}, 'x', { [KEY]: 'x' })
     assert.equal(next.staff[KEY], stored(KEY), 'the editor holds what the server stored, without reading it again')
-    assert.deepEqual([(await save(editor.accountsSave(next.staff).values)).body.keys, writes], [[], []], 'saving it again writes nothing')
+    const again = editor.accountsSave(next.staff, editor.openedAccounts(next.staff, next.staff))
+    assert.deepEqual([(await save(again.values)).body.keys, writes], [[], []], 'saving it again writes nothing')
+    assert.equal(editor.accountsAfterSave(again.list, next.staff, 'x', { [KEY]: 'x' }).staff[KEY], stored(KEY), 'and the editor keeps the stored number')
   })
 
   await check('from the editor to the website: two devices add an account each; the second is asked to look, and both are shown', async () => {
-    const opened = allRows()
-    const adding = (rows, id, link) => {
-      const { rev, items } = editor.editorAccounts(rows)
+    const staff = allRows()
+    const opened = editor.openedAccounts(staff, staff)
+    const adding = (id, link) => {
+      const { rev, items } = editor.editorAccounts(staff)
       return { [KEY]: JSON.stringify({ rev, items: [...items, page(id, link)] }) }
     }
-    assert.equal((await save(editor.accountsSave(adding(opened, 'first', 'leangfirst')).values)).status, 200)
-    const mine = adding(opened, 'second', 'leangsecond')
-    const refusal = await save(editor.accountsSave(mine).values)
+    assert.equal((await save(editor.accountsSave(adding('first', 'leangfirst'), opened).values)).status, 200)
+    const mine = adding('second', 'leangsecond')
+    const refusal = await save(editor.accountsSave(mine, opened).values)
     assert.deepEqual([refusal.status, refusal.body.code], [409, editor.SOCIAL_ACCOUNTS_CHANGED])
-    const joined = editor.joinStoredAccounts(editor.editorAccounts(opened).items, mine, refusal.body.currentSettings[KEY])
-    assert.equal((await save(editor.accountsSave(joined.draft).values)).status, 200)
+    const joined = editor.joinStoredAccounts(opened, mine, { ...staff, ...refusal.body.currentSettings })
+    assert.equal((await save(editor.accountsSave(joined.draft, joined.opened).values)).status, 200)
     assert.deepEqual(shownOnWebsite().filter(([app]) => app === 'facebook').map(([, name]) => name), ['Leang Cosmetics', 'Wholesale', 'leangfirst', 'leangsecond'])
   })
 
   await check('a release taken back for a while: the older server stores what the page sends, and a tab from before still cannot overwrite it', async () => {
     const tab = allRows()
     const { rev, items } = editor.editorAccounts(tab)
-    const saved = editor.accountsSave({ [KEY]: JSON.stringify({ rev, items: [...items, page('meanwhile', 'leangmeanwhile')] }) })
+    const opened = editor.openedAccounts(tab, tab)
+    const saved = editor.accountsSave({ [KEY]: JSON.stringify({ rev, items: [...items, page('meanwhile', 'leangmeanwhile')] }) }, opened)
     // The older server has no rule for the list: every row it is sent is stored as it is.
     for (const [key, value] of Object.entries(saved.values)) seed(key, value)
-    const stale = editor.accountsSave({ [KEY]: JSON.stringify({ rev, items: items.slice(1) }) })
+    const stale = editor.accountsSave({ [KEY]: JSON.stringify({ rev, items: items.slice(1) }) }, opened)
     assert.deepEqual([(await save(stale.values)).status, storedItems().length], [409, items.length + 1])
     seed('customer_portal_show_telegram', 'false')
     assert.equal(shownOnWebsite().some(([app]) => app === 'telegram'), false, 'an app switched off in the older editor stays off')
     assert.equal(editor.editorAccounts({ ...allRows(), [KEY]: editor.loadedAccountsText(allRows()) }).items.find((item) => item.app === 'telegram').hidden, true, 'and the editor shows it as hidden')
+  })
+
+  /** The editor with the stored rows in it, as after a load; `edit` changes the accounts; the answer is what the route says to its save. */
+  const openEditor = () => {
+    const staff = allRows()
+    const draft = { ...staff, [KEY]: editor.loadedAccountsText(staff) }
+    return { staff, draft, opened: editor.openedAccounts(draft, staff) }
+  }
+  const saveEdited = ({ draft, opened }, edit) => {
+    const { rev, items } = editor.editorAccounts(draft)
+    const next = { ...draft, [KEY]: JSON.stringify({ rev, items: edit(items) }) }
+    return save(editor.accountsSave(next, opened).values).then((res) => ({ ...res, draft: next }))
+  }
+  const names = () => shownOnWebsite().filter(([app]) => app === 'facebook').map(([, name]) => name)
+  const show = (id) => (items) => items.map(({ hidden, ...item }) => (item.id === id ? item : { ...item, ...(hidden ? { hidden } : {}) }))
+
+  await check('an app switched off in the older version is shown again, and a link it put back is removed again, by one save', async () => {
+    reset()
+    assert.equal((await saveEdited(openEditor(), () => [page('main', 'leang', { name: 'Main' })])).status, 200)
+    seed('customer_portal_show_facebook', 'false')
+    assert.deepEqual(names(), [])
+    const shown = await saveEdited(openEditor(), show('main'))
+    assert.deepEqual([shown.status, names()], [200, ['Main']], JSON.stringify(shown.body))
+    assert.equal(stored('customer_portal_show_facebook'), 'true')
+
+    for (const [key, value] of [['customer_portal_telegram', 'https://t.me/leangold'], ['customer_portal_show_telegram', 'true']]) seed(key, value)
+    assert.equal(shownOnWebsite().some(([app]) => app === 'telegram'), true, 'fixture: the older version put it back')
+    const removed = await saveEdited(openEditor(), (items) => items.filter((item) => item.app !== 'telegram'))
+    assert.deepEqual([removed.status, shownOnWebsite().some(([app]) => app === 'telegram')], [200, false], JSON.stringify(removed.body))
+  })
+
+  await check('an account an older page saves while the first list is being made is not lost', async () => {
+    reset()
+    seed('customer_portal_facebook', 'https://www.facebook.com/leangold')
+    const mine = openEditor()
+    assert.equal((await save({ customer_portal_facebook: 'https://www.facebook.com/leangnew' })).status, 200, 'the older page: one account per app')
+    const refused = await saveEdited(mine, (items) => [...items, page('mine', 'leangmine')])
+    assert.deepEqual([refused.status, refused.body.code], [409, 'social_accounts_changed'])
+    const joined = editor.joinStoredAccounts(mine.opened, refused.draft, { ...mine.staff, ...refused.body.currentSettings })
+    assert.equal((await save(editor.accountsSave({ ...refused.draft, ...joined.draft }, joined.opened).values)).status, 200)
+    assert.deepEqual(names(), ['leangnew', 'leangmine'])
+  })
+
+  await check('an edit made in the older version is not written over by a tab opened before it', async () => {
+    reset()
+    await saveEdited(openEditor(), () => [page('main', 'leang', { name: 'Main' }), page('two', 'leangtwo', { name: 'Two' })])
+    const tab = openEditor()
+    seed('customer_portal_facebook_label', 'Renamed there')
+    const refused = await saveEdited(tab, (items) => [...items, page('mine', 'leangmine', { name: 'Mine' })])
+    assert.equal(refused.status, 409)
+    const joined = editor.joinStoredAccounts(tab.opened, refused.draft, { ...tab.staff, ...refused.body.currentSettings })
+    assert.equal((await save(editor.accountsSave({ ...refused.draft, ...joined.draft }, joined.opened).values)).status, 200)
+    assert.deepEqual(names(), ['Renamed there', 'Two', 'Mine'])
+  })
+
+  await check('the answer to a save was lost: what is undone after it stays undone', async () => {
+    reset()
+    const tab = openEditor()
+    const landed = await saveEdited(tab, () => [page('main', 'leang', { name: 'Typed' }), page('extra', 'leangextra')])
+    assert.equal(landed.status, 200)
+    const sent = editor.editorAccounts(landed.draft).items
+    const undone = { ...landed.draft, [KEY]: JSON.stringify({ rev: 0, items: [page('main', 'https://www.facebook.com/leang')] }) }
+    const refused = await save(editor.accountsSave(undone, tab.opened).values)
+    assert.equal(refused.status, 409)
+    const joined = editor.joinStoredAccounts(tab.opened, undone, { ...tab.staff, ...refused.body.currentSettings }, editor.accountsSave(landed.draft, tab.opened).list.items)
+    assert.deepEqual(editor.editorAccounts(joined.draft).items.map((item) => [item.id, item.name]), [['main', '']], JSON.stringify(sent))
   })
 
   await check('the payment method list keeps its own guard', async () => {

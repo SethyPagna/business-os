@@ -41,7 +41,7 @@ import { POS_ADDRESS_PRESETS_KEY } from '../lib/addressPresets'
 import { planGate } from '../lib/planGuard'
 import { normalizePortalUploadPath } from '../lib/safeLinkUrl'
 import { parseSocialAccounts, SOCIAL_ACCOUNTS_KEY } from '../lib/portalSocialAccounts'
-import { accountsChangedRefusal, isOldAccountKey, keepHiddenContactValues, oldAccountFieldsRefusal, planSocialAccountsWrite } from '../lib/portalSocialAccountsStore'
+import { ACCOUNT_ROW_KEYS, accountsChangedRefusal, isOldAccountKey, keepHiddenContactValues, oldAccountFieldsRefusal, planSocialAccountsWrite } from '../lib/portalSocialAccountsStore'
 import { AUTOMATIC_PORTAL_LANGUAGE, invalidPortalStockLevelKey, normalizePortalImageAlt, PORTAL_ANNOUNCEMENT_KEYS, portalLanguageSetting, privateTranslationKey, validatePortalAnnouncementWrite, withoutOtherLanguageTranslations } from '../lib/portalText'
 
 const app = new Hono<{ Bindings: Env; Variables: { user: SessionUser } }>()
@@ -1172,8 +1172,10 @@ app.post('/', async (c) => {
   // that changes one of those fields on its own is refused once a list exists (lib/portalSocialAccountsStore.ts).
   const accountsBefore = stored.get(SOCIAL_ACCOUNTS_KEY)?.value
   let accountRows: Record<string, string> | null = null
+  let accountRowsBefore: Map<string, StoredSettingRow> | null = null
   if (attemptedKeys.includes(SOCIAL_ACCOUNTS_KEY)) {
-    const plan = planSocialAccountsWrite(body[SOCIAL_ACCOUNTS_KEY], accountsBefore)
+    accountRowsBefore = new Map([...await loadStoredSettingRows(c.env, ACCOUNT_ROW_KEYS.filter((key) => !attemptedKeys.includes(key))), ...stored])
+    const plan = planSocialAccountsWrite(body[SOCIAL_ACCOUNTS_KEY], (key) => accountRowsBefore?.get(key)?.value)
     if (plan.refusal) return c.json(plan.refusal.body, plan.refusal.status)
     accountRows = plan.values
     if (accountRows) Object.assign(body, accountRows)
@@ -1379,9 +1381,12 @@ app.post('/', async (c) => {
   // would store, after the sanitising above.
   const settingsAfter: Record<string, unknown> = {}
   const changedKeys: string[] = []
-  // Read after the conflict check above, which compares only the keys this save named.
+  // Added after the conflict check above, which compares only the keys this save named.
   const unsentAccountKeys = Object.keys(accountRows ?? {}).filter((key) => !attemptedKeys.includes(key))
-  for (const [key, row] of await loadStoredSettingRows(c.env, unsentAccountKeys)) stored.set(key, row)
+  for (const key of unsentAccountKeys) {
+    const row = accountRowsBefore?.get(key)
+    if (row) stored.set(key, row)
+  }
   for (const key of [...attemptedKeys, ...unsentAccountKeys]) {
     const raw = body[key]
     const value = key === 'receipt_template' ? sanitizeReceiptTemplateValue(raw)
@@ -1426,9 +1431,9 @@ app.post('/', async (c) => {
     await db.batch(statements)
   } catch (error) {
     if (/guard_value/i.test(String(error))) {
-      const accountsNow = accountRows ? (await loadStoredSettingRows(c.env, [SOCIAL_ACCOUNTS_KEY])).get(SOCIAL_ACCOUNTS_KEY)?.value : undefined
-      if (accountRows && accountsNow !== accountsBefore) {
-        const refusal = accountsChangedRefusal(accountsNow)
+      const accountsNow = accountRows ? await loadStoredSettingRows(c.env, [...ACCOUNT_ROW_KEYS]) : null
+      if (accountsNow && accountsNow.get(SOCIAL_ACCOUNTS_KEY)?.value !== accountsBefore) {
+        const refusal = accountsChangedRefusal((key) => accountsNow.get(key)?.value)
         return c.json(refusal.body, refusal.status)
       }
       return c.json({ error: 'Payment methods changed while this save was being prepared. Refresh and try again.', code: 'write_conflict', conflict: true }, 409)

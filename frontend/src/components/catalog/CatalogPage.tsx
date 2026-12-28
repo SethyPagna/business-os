@@ -7,7 +7,7 @@ import { fmtTime } from '../../utils/formatters.ts'
 import { settingsSaveNormalisedKeys } from '../../utils/settingsSave.ts'
 import { buildPortalContactEntries, buildPortalSocialFromConfig, portalContactFooterLinks, portalFooterAccounts } from './portalSocialLinks.ts'
 import { SOCIAL_ACCOUNTS_KEY, type SocialAccount } from './portalSocialAccounts.ts'
-import { ACCOUNT_PROBLEM_TEXT, accountField, accountsAfterSave, accountsSave, editorAccounts, isAccountField, isSocialAccountSetting, joinStoredAccounts, previewAccounts, publishedAccountsText, SOCIAL_ACCOUNTS_CHANGED } from './portalSocialAccountsDraft.ts'
+import { ACCOUNT_PROBLEM_TEXT, accountField, accountsAfterSave, accountsSave, isAccountField, isSocialAccountSetting, joinStoredAccounts, openedAccounts, previewAccounts, publishedAccountsText, SOCIAL_ACCOUNTS_CHANGED, type OpenedAccounts } from './portalSocialAccountsDraft.ts'
 import { canWriteSettingKey } from '../../utils/portalPermissions.ts'
 import { registerDirtyWork } from '../../utils/dirtyWork.ts'
 import Bot from 'lucide-react/dist/esm/icons/bot.js'
@@ -1240,7 +1240,8 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
   const staffSettingsRef = useRef<StaffSettings | null>(null)
   // The accounts as they were before the first unsaved edit. Not staffSettingsRef: another device's save refreshes that one under an open draft,
   // and joining from it would take the other person's changes for my removals.
-  const accountsOpenedRef = useRef<readonly SocialAccount[]>([])
+  const accountsOpenedRef = useRef<OpenedAccounts>({ items: [], from: '' })
+  const accountsSentRef = useRef<readonly SocialAccount[] | null>(null)
   // The same for every other edited setting, by key.
   const openedValuesRef = useRef(new Map<string, unknown>())
   const editorBaselineLoadedRef = useRef(false)
@@ -2183,7 +2184,7 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
 
   function setDraft(key: string, value: unknown) {
     const loaded = loadedValues()
-    if (key === SOCIAL_ACCOUNTS_KEY && !editedKeysRef.current.has(key)) accountsOpenedRef.current = editorAccounts(editorDraft).items
+    if (key === SOCIAL_ACCOUNTS_KEY && !editedKeysRef.current.has(key)) accountsOpenedRef.current = openedAccounts(editorDraft, staffSettingsRef.current)
     if (key !== SOCIAL_ACCOUNTS_KEY && !openedValuesRef.current.has(key)) openedValuesRef.current.set(key, loaded[key])
     // Typed back to the loaded value: no change. Not during a Save, which is about to make another value the stored one.
     if (!editorSaving && isLoadedValue(key, value, loaded)) {
@@ -2549,10 +2550,11 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
   const refuseReplacing = (key?: string): PortalSaveResult => refuseSave('portalSettingsConflict', 'Another device changed the same setting. Save again to keep yours.', key)
 
   // Nothing was saved: the list keeps both people's changes, still unsaved, and the person looks before saving again.
-  function joinAccountsChangedElsewhere(storedList: unknown): PortalSaveResult {
-    const joined = joinStoredAccounts(accountsOpenedRef.current, editorFormRef.current, storedList)
-    accountsOpenedRef.current = joined.stored
-    staffSettingsRef.current = { ...staffSettingsRef.current, ...joined.staff }
+  function joinAccountsChangedElsewhere(storedNow: StaffSettings): PortalSaveResult {
+    const staff = { ...staffSettingsRef.current, ...storedNow }
+    const joined = joinStoredAccounts(accountsOpenedRef.current, editorFormRef.current, staff, accountsSentRef.current)
+    accountsOpenedRef.current = joined.opened
+    if (staffSettingsRef.current) staffSettingsRef.current = staff
     setEditorDraft((current) => replaceDraftValues(current, joined.draft))
     return refuseSave('web_editor_accounts_joined', 'Another device changed the accounts too. Both changes are in the list. Check it, then save again.')
   }
@@ -2637,7 +2639,7 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
       if (announcementIssues.range) {
         return refuseSave('announcementBarRangeInvalid', 'The end day is before the start day.', 'customer_portal_announcement_end')
       }
-      const accountsChange = editedKeysRef.current.has(SOCIAL_ACCOUNTS_KEY) ? accountsSave(editorDraft) : null
+      const accountsChange = editedKeysRef.current.has(SOCIAL_ACCOUNTS_KEY) ? accountsSave(editorDraft, accountsOpenedRef.current) : null
       if (accountsChange && !accountsChange.ok) {
         const [messageKey, sentence] = ACCOUNT_PROBLEM_TEXT[accountsChange.problem]
         return refuseSave(messageKey, sentence, accountField(accountsChange.id))
@@ -2798,7 +2800,8 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
       // A blank the person typed is named as one: the Worker keeps a stored value it hides from the website when a page only shows it as empty.
       const clearKeys = [...privateAiChanges.clearKeys, 'customer_portal_address_link', 'customer_portal_google_maps_embed'].filter((key) => savePayload[key] === '')
       const result = await saveSettings(savePayload, { baselineSettings, clearKeys }) as LegacyCatalogRecord
-      if (result?.code === SOCIAL_ACCOUNTS_CHANGED) return joinAccountsChangedElsewhere(result.currentSettings?.[SOCIAL_ACCOUNTS_KEY])
+      if (result?.code === SOCIAL_ACCOUNTS_CHANGED) return joinAccountsChangedElsewhere(readStaffSettings(result.currentSettings) ?? {})
+      if (accountsChange) accountsSentRef.current = accountsChange.list.items
       if (result?.conflict) {
         return refuseReplacing(Object.keys(savePayload).find((key) => String(result.currentSettings?.[key] ?? '') !== String(loaded[key] ?? '')))
       }
@@ -2813,10 +2816,10 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
       invalidateTrackedRequest(privateAiReadRef)
       setPrivateAi((current) => settlePrivateAiSave(current, savePayload))
       const savedAccounts = accountsChange
-        ? accountsAfterSave(accountsChange.list, staffSettingsRef.current?.[SOCIAL_ACCOUNTS_KEY], sentDraft[SOCIAL_ACCOUNTS_KEY], editorFormRef.current)
+        ? accountsAfterSave(accountsChange.list, staffSettingsRef.current, sentDraft[SOCIAL_ACCOUNTS_KEY], editorFormRef.current)
         : null
       openedValuesRef.current.clear()
-      if (accountsChange) accountsOpenedRef.current = accountsChange.list.items
+      if (savedAccounts) accountsOpenedRef.current = openedAccounts(savedAccounts.staff, savedAccounts.staff)
       staffSettingsRef.current = { ...staffSettingsRef.current, ...savePayload, ...savedAccounts?.staff }
       setRefusedAboutImage(null)
       setRefusedLink(null)

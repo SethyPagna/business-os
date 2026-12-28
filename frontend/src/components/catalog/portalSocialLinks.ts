@@ -272,6 +272,12 @@ const accountStem = (entry: Pick<PortalContactEntry, 'platform' | 'href' | 'labe
   const name = accountName(entry) || entry.label.toLowerCase()
   return entry.platform === 'telegram' ? name.replace(/_?bot$/, '') : name
 }
+/** In the owner's list a label counts as a name only when he typed it (two links without a name both read "Telegram"), and then before the link's. */
+const isSameAccount = (page: PortalContactEntry, message: PortalContactEntry, ownerList: boolean): boolean => {
+  if (!ownerList) return accountStem(message) === accountStem(page)
+  if (page.named && message.named && page.label.toLowerCase() === message.label.toLowerCase()) return true
+  return accountStem(message) === accountStem(page) && [page, message].every((entry) => entry.named || accountName(entry))
+}
 
 const uniqueOrder = <T,>(platforms: readonly T[]): T[] => [...new Set(platforms)]
 
@@ -360,7 +366,7 @@ export function buildPortalContactEntries(input: {
       .filter((entry) => safeContactHref(entry.href))
     const unmatched = pair.chat === 'instagram' ? [...instagramMessages] : chat.filter((entry) => entry.platform === pair.chat)
     const rows: Array<{ page?: PortalContactEntry; message?: PortalContactEntry }> = pages.map((page) => {
-      const at = unmatched.findIndex((candidate) => accountStem(candidate) === accountStem(page))
+      const at = unmatched.findIndex((candidate) => isSameAccount(page, candidate, ownerList))
       return { page, message: at >= 0 ? unmatched.splice(at, 1)[0] : undefined }
     })
     const loosePages = rows.filter((row) => !row.message)

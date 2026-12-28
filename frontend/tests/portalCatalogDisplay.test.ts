@@ -194,8 +194,8 @@ runTest('a changed accounts list sends every older contact field with it; an unc
   assert.notEqual(payloadEnd, -1)
   const savePayloadSource = catalogPageSource.slice(payloadStart, payloadEnd)
   assert.match(savePayloadSource, /\.\.\.accountsChange\?\.values,/)
-  assert.match(catalogPageSource, /const accountsChange = editedKeysRef\.current\.has\(SOCIAL_ACCOUNTS_KEY\) \? accountsSave\(editorDraft\) : null/)
-  const saved = accountsSave({ customer_portal_facebook: 'https://facebook.com/shop', customer_portal_show_facebook: true })
+  assert.match(catalogPageSource, /const accountsChange = editedKeysRef\.current\.has\(SOCIAL_ACCOUNTS_KEY\) \? accountsSave\(editorDraft, accountsOpenedRef\.current\) : null/)
+  const saved = accountsSave({ customer_portal_facebook: 'https://facebook.com/shop', customer_portal_show_facebook: true }, { from: '' })
   assert.ok(saved.ok)
   for (const key of [
     'customer_portal_contact_messenger',
