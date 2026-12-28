@@ -64,7 +64,10 @@ for (const boundary of ['filter', 'permission'] as const) {
       await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click()
       await page.getByRole('button', { name: 'Filters', exact: true }).click()
       const options = page.getByRole('option', { name: 'Synthetic Two', exact: true })
-      if (!(await options.isVisible())) await page.locator('[data-filter-value="branch"]').click()
+      // The window's code is loaded at its first opening, so wait for the window before asking whether Branch is open in it.
+      const branch = page.locator('[data-filter-value="branch"]')
+      await expect(branch).toBeVisible()
+      if ((await branch.getAttribute('aria-expanded')) !== 'true') await branch.click()
       await options.click()
       await page.keyboard.press('Escape')
       await expect(options).toBeHidden()

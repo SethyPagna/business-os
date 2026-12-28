@@ -73,7 +73,12 @@ for (const language of ['en', 'km'] as const) {
     await page.screenshot({ path: testInfo.outputPath('adjust-stock-keyboard.png'), fullPage: true })
     await page.keyboard.press('Escape')
     await dialog.getByRole('spinbutton', { name: labels.set_to, exact: true }).fill('7')
-    await dialog.getByRole('button', { name: labels.add, exact: true }).click()
+    // 7 where the date holds 6 is a raise, and a raise asks for a note: without one the line cannot be added, and the button says why.
+    const add = dialog.getByRole('button', { name: labels.add, exact: true })
+    await expect(add).toBeDisabled()
+    await expect(add).toHaveAttribute('title', labels.stock_note_required)
+    await dialog.locator('[data-stock-kind-note]').getByRole('textbox', { name: labels.stock_note }).fill('Counted again')
+    await add.click()
     const items = dialog.locator('section').filter({ has: page.locator('ul') })
     const itemDate = items.locator('span').filter({ hasText: /^= 7 . 07\/10\/2026$/ })
     await expect(itemDate).toBeVisible()
