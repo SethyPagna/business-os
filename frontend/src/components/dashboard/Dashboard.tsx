@@ -1731,7 +1731,7 @@ ${translateOr('profit_margin', 'Margin')} = ${translateOr('gross_profit', 'Profi
       label: includeLosses ? lossLabel.profit : aProfitExclDelivery ? translateOr('rpt_profit_excl_delivery', 'Profit (excl. delivery)') : translateOr('gross_profit', 'Gross Profit'),
       value: fmtUSD(includeLosses ? aProfitInclLosses : aProfit),
       color: (includeLosses ? aProfitInclLosses : aProfit) >= 0 ? 'text-blue-600' : 'text-red-600',
-      sub: includeLosses ? `${aProfitExclDelivery ? translateOr('rpt_profit_excl_delivery', 'Profit (excl. delivery)') : translateOr('gross_profit', 'Gross Profit')} ${fmtUSD(aProfit)}` : aRevenue > 0 ? `${((aProfit / aRevenue) * 100).toFixed(1)}% ${marginShortLabel}` : '',
+      sub: includeLosses ? `${aProfitExclDelivery ? translateOr('rpt_profit_excl_delivery', 'Profit (excl. delivery)') : translateOr('gross_profit', 'Gross profit')} ${fmtUSD(aProfit)}` : aRevenue > 0 ? `${((aProfit / aRevenue) * 100).toFixed(1)}% ${marginShortLabel}` : '',
       // Evened out (user, Aug 29): dropped the duplicate "Revenue" line (it
       // headlines its own card) -- the profit formula's own parts remain.
       details: [
@@ -1752,12 +1752,12 @@ ${translateOr('profit_margin', 'Margin')} = ${translateOr('gross_profit', 'Profi
         ] : []),
       ],
     }] : []),
-    ...(aLosses ? [{
+    ...(aLosses ? [lossCard(aLosses, { revenueUsd: aRevenueInclLosses, profitUsd: aProfitInclLosses }, translateOr, fmtUSD)].map(({ hint, ...card }) => ({
       id: 'losses',
-      info: translateOr('rpt_hint_removal_loss', 'Stock removed entirely from inventory, at cost.'),
+      info: hint,
       color: aLosses.usd > 0 ? 'text-amber-600' : 'text-gray-500',
-      ...lossCard(aLosses, { revenueUsd: aRevenueInclLosses, profitUsd: aProfitInclLosses }, translateOr, fmtUSD),
-    }] : []),
+      ...card,
+    })) : []),
     {
       id: 'transactions',
       info: translateOr('dash_info_transactions', "How many completed sales happened in this period."),

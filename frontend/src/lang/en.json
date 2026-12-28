@@ -6960,6 +6960,7 @@
   "loss_units": "{count} units",
   "loss_units_one": "1 unit",
   "loss_returned": "Broken goods from returns, already counted in profit",
+  "loss_card_hint": "Stock that was removed, at its cost. Broken goods from returns are not in this sum, because profit already counts them.",
   "loss_unsorted": "Loss, not sorted",
   "rpt_removal_loss": "Losses (stock removed)",
   "rpt_revenue_after_losses": "Revenue incl. losses",

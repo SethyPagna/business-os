@@ -115,6 +115,7 @@ export function lossCard(losses: LossFigures, incl: { revenueUsd: number; profit
   return {
     label: label.losses,
     value: fmtUsd(losses.usd),
+    hint: tr('loss_card_hint', 'Stock that was removed, at its cost. Broken goods from returns are not in this sum, because profit already counts them.', 'ស្តុកដែលដកចេញ គិតតាមថ្លៃដើម។ ទំនិញខូចពីការប្រគល់មកវិញមិនរាប់ក្នុងចំនួននេះទេ ព្រោះគិតក្នុងចំណេញរួចហើយ។'),
     sub: groups.map((group) => `${group.label} ${fmtUsd(group.usd)}`).join(' | '),
     details: [
       ...groups.map((group) => ({ label: group.label, value: `${fmtUsd(group.usd)} · ${units(group.qty)}` })),

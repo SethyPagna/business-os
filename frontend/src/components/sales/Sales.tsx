@@ -2110,7 +2110,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
         value: lossesCard.value,
         sub: lossesCard.sub,
         tone: removalLossUsd > 0 ? ('warn' as const) : undefined,
-        hint: translateOr('rpt_hint_removal_loss', 'Stock removed entirely from inventory, at cost.'),
+        hint: lossesCard.hint,
         details: lossesCard.details,
       }] : []),
       {

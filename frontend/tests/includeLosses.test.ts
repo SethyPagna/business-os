@@ -82,6 +82,7 @@ assert.deepEqual(card(totals).details.map((row: { label: string; value: string }
   'Broken: $12.00 · 1 unit', 'Lost: $3.00 · 1 unit', 'Losses (stock removed): $15.00 · 2 units (2 removed row(s) had no recorded cost)', 'Revenue incl. losses: $7.00', 'Profit incl. losses: $-1.00',
 ])
 // Broken goods from returns stand on a line of their own under the sum: in no group, not in the sum, and only when there are any.
+for (const language of ['en', 'km']) assert.equal(card(totals, language).hint, packs[language].loss_card_hint, 'the explanation of the card is the one of the language file')
 const withReturned = card({ ...totals, removal_loss_returned_usd: 6, removal_loss_returned_qty: 1 })
 assert.deepEqual([withReturned.value, withReturned.sub], [card(totals).value, card(totals).sub])
 assert.deepEqual(withReturned.details.filter((row: { label: string }) => !card(totals).details.some((other: { label: string }) => other.label === row.label)), [{ label: 'Broken goods from returns, already counted in profit', value: '$6.00 · 1 unit' }])
