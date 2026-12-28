@@ -5895,6 +5895,7 @@
   "read_switch_name_ledger_filter_sets": "Stock Changes: faster search and supplier filter",
   "read_switch_name_list_walk": "Product list: order from an index",
   "read_switch_name_text_order_js": "Typed text: order results in the app server",
+  "read_switch_name_web_list": "Website: lists in the order of an index",
   "read_switch_name_governor": "Daily database allowance guard",
   "read_switch_name_ranking_hour": "Products list: keep the order 1 hour",
   "read_switch_stale": "The switches changed elsewhere. Showing the current ones.",

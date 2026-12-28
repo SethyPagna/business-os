@@ -97,7 +97,8 @@ const portalRoute = loadReal('routes/portal.ts', {
   '../lib/audit': { audit: async () => {} },
   // K3 Part 417: portal.ts enqueues on-upload image normalization; this
   // test asserts catalog sort, so a no-op stub is honest.
-  '../lib/readSwitches': { readDataEpoch: async () => 'a'.repeat(32) },
+  '../lib/readSwitches': { readDataEpoch: async () => 'a'.repeat(32), readSwitch: async () => false },
+  '../lib/websiteList': {},
   '../lib/imageAudit': { enqueueImageNormalization: async () => {} },
   // G1: rules load stubbed empty + promoted-SQL collapsed to a constant --
   // this test asserts pre-existing behavior (sort/wiring), not promotion

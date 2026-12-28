@@ -67,6 +67,7 @@ const loadPortal = (portalTextModule) => load('routes/portal.ts', {
   '../lib/sqlBinding': load('lib/sqlBinding.ts'),
   '../lib/lowStockSettings': load('lib/lowStockSettings.ts', { './db': { getDb: () => db } }),
   '../lib/familyPagination': load('lib/familyPagination.ts'),
+  '../lib/readSwitches': { readSwitch: async () => false },
   '../lib/promotionRulesSql': { loadActivePromotionRules: async () => [], productPromotedSql: () => '0' },
 })
 const portal = loadPortal(portalText)
