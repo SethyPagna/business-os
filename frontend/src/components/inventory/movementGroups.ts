@@ -168,6 +168,9 @@ export function translateMovementType(type: unknown, t?: (key: string) => string
     return_reversal: ['return_type_writeoff', 'Write-off'],
     write_off: ['return_type_writeoff', 'Write-off'],
     csv_import: ['import', 'Import'],
+    // An old import's two types: the word follows which way they moved stock.
+    reconciliation_add: ['add_stock', 'Add Stock'],
+    reconciliation_remove: ['remove_stock', 'Remove Stock'],
     row_move_in: ['movement_type_row_move_in', 'Row move in'],
     row_move_out: ['movement_type_row_move_out', 'Row move out'],
     // Part 553: the strings the backend actually writes for these effects

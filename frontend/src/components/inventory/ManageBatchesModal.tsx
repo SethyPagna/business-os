@@ -8,23 +8,27 @@ import { useVisualViewportInset } from '../../utils/useVisualViewportInset.ts'
 import UnsavedChangesPrompt from '../shared/UnsavedChangesPrompt.tsx'
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
-import AppSelect, { type AppSelectOption } from '../shared/AppSelect'
+import type { AppSelectOption } from '../shared/AppSelect'
 import SectionCard from '../shared/SectionCard'
-import { deactivateBatch, getProductBatches, updateBatch, type ProductBatch } from '../../api/batchesTransport.ts'
+import { deactivateBatch, getProductBatches, getProductBatchesForBranches, updateBatch, type ProductBatch } from '../../api/batchesTransport.ts'
+import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
+import BranchPick from '../shared/BranchPick.tsx'
+import LazyPortalMenu from '../shared/LazyPortalMenu'
+import { branchPickIds, useProductBranchChoice } from '../../utils/productBranchChoice.ts'
+import { splitReceivedDates } from '../../utils/receivedDatesView.ts'
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { adjustBranchQuantity } from '../../utils/stockReceiptFields.ts'
 import SupplierPickerField from '../shared/SupplierPickerField.tsx'
 import { getInventoryMovements } from '../../api/inventoryTransport.ts'
 import { batchDisplayLabel, batchReceivedIsoDay } from '../../utils/batchLabel.ts'
 import { dateToBatchCode } from '../../utils/batchCode.ts'
-import { isDepletedLot, orderLotsOnHandFirst } from '../../utils/productBatches.ts'
+import { isDepletedLot, mergeBranchLots, orderLotsOnHandFirst } from '../../utils/productBatches.ts'
 import { sortLotsForDisplay } from '../../utils/lotDisplayOrder.ts'
 import { beginSingleAction, finishSingleAction } from '../../utils/actionGuards.ts'
 import DateEntryInput from '../shared/DateEntryInput.tsx'
 import TruncatedText from '../shared/TruncatedText.tsx'
-import SoleBranchLabel from '../shared/SoleBranchLabel.tsx'
-import { branchChoiceSettled } from '../../utils/branchScope.ts'
 import { buildHistoryRowModel, formatHistoryReference } from '../../utils/historyRowModel.ts'
+import { movementReasonWords } from '../../utils/movementWords.ts'
 
 type DayMovement = {
   id?: number | string
@@ -54,7 +58,13 @@ function movementTime(createdAt: string | null | undefined): string | null {
 }
 
 const FastStockInModal = lazyRetry(() => import('./FastStockInModal.tsx'), 'manage-batches-stock-session')
-const lotTotal = (lots: readonly ProductBatch[]): number => lots.reduce((sum, lot) => sum + (Number(lot.quantity) || 0), 0)
+/** What a received date holds at one branch. */
+const heldAt = (batch: ProductBatch, branchId: string): number => (
+  batch.branches
+    ? Number(batch.branches.find((entry) => String(entry.branch_id) === branchId)?.quantity) || 0
+    : Number(batch.quantity) || 0
+)
+const lotTotalAt = (lots: readonly ProductBatch[], branchId: string): number => lots.reduce((sum, lot) => sum + heldAt(lot, branchId), 0)
 
 type InventoryId = number | string
 type Translator = (key: string) => string | undefined
@@ -94,13 +104,9 @@ type ManageBatchesModalProps = {
 // existed for but had nothing calling them (flagged in progress.md).
 // Deliberately separate from ReceiveBatchModal (which only ever creates/
 // tops up a batch): this is a live-fetched list of a product's EXISTING
-// batches for one branch, edited in place. Scoped per branch the same way
-// ReceiveBatchModal is, since GET /api/batches requires a branchId (a
-// batch can have stock rows across several branches, but there's no
-// "all branches at once" listing endpoint) and correcting a branch's own
-// batch quantity is a distinct action (PATCH .../branches/:branchId,
-// not exposed here -- this modal only edits the batch's own fields and
-// deactivates, matching what was actually asked for).
+// received dates, edited in place, over the branches the person chose. A date
+// can hold stock at several branches, so a quantity correction is for ONE of
+// them (PATCH .../branches/:branchId).
 export default function ManageBatchesModal({
   product,
   branchSelectOptions,
@@ -114,15 +120,26 @@ export default function ManageBatchesModal({
   tr,
 }: ManageBatchesModalProps) {
   const { askToConfirm, confirmDialog } = useConfirmDialog()
-  const [branchId, setBranchId] = useState(defaultBranchId || String(branchSelectOptions[0]?.value ?? ''))
+  const branches = branchSelectOptions
+    .map((option) => ({ id: Number(option.value), name: typeof option.label === 'string' || typeof option.label === 'number' ? String(option.label) : String(option.value) }))
+    .filter((branch) => branch.id > 0)
+  const branchKey = branches.map((branch) => branch.id).join(',')
+  // One choice for the windows open on this product; none chosen means all branches.
+  const [branchChoice, setBranchChoice] = useProductBranchChoice(Number(product?.id) || 0)
+  const chosen = branchPickIds(branchChoice, branches.map((branch) => branch.id))
+  const shownIds = chosen.length ? chosen : branches.map((branch) => branch.id)
+  const shownKey = shownIds.join(',')
+  const [showMore, setShowMore] = useState(false)
+  const [showEmpty, setShowEmpty] = useState(false)
+  const loadSeqRef = useRef(0)
   const [batches, setBatches] = useState<ProductBatch[]>([])
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [editingId, setEditingId] = useState<InventoryId | null>(null)
   const [draft, setDraft] = useState<{ expiryDate: string; receivedAt: string; notes: string; supplierId: number | null; supplierName: string }>({ expiryDate: '', receivedAt: '', notes: '', supplierId: null, supplierName: '' })
-  // The received date whose quantity is being set, in the stock window. The totals of the lots when each branch was first read: what was set since is added to
-  // the product this window was opened with, so a second Set starts from the figure of now.
-  const [settingBatchId, setSettingBatchId] = useState<number | null>(null)
+  // The received date whose quantity is being set, at one branch, in the stock window. The totals of the lots when each branch was first read: what was set
+  // since is added to the product this window was opened with, so a second Set starts from the figure of now.
+  const [setting, setSetting] = useState<{ batchId: number; branchId: string } | null>(null)
   const firstLotTotals = useRef(new Map<string, number>())
   const [savingId, setSavingId] = useState<InventoryId | null>(null)
   // Synchronous double-submit guard for the batch edit save. State (savingId)
@@ -139,55 +156,81 @@ export default function ManageBatchesModal({
 
   const productId = product ? Number(product.id) : null
 
-  const load = async () => {
-    if (!productId || !branchId) return
-    setLoading(true)
-    setLoadError('')
+  // Each received date once, with what each branch shown holds. One branch is read the way every server answers it;
+  // several need GET /api/batches without branchId, which a server from before refuses, so it is read branch by branch.
+  const readDates = async (): Promise<ProductBatch[]> => {
+    const nameOf = (id: number) => branches.find((branch) => branch.id === id)?.name || String(id)
+    const readOne = async (id: number): Promise<ProductBatch[]> => {
+      const res = await getProductBatches(productId as number, String(id))
+      return (Array.isArray(res?.batches) ? res.batches : []).map((batch) => ({ ...batch, branches: [{ branch_id: id, branch_name: nameOf(id), quantity: Number(batch.quantity) || 0 }] }))
+    }
+    if (shownIds.length === 1) return readOne(shownIds[0])
     try {
-      const res = await getProductBatches(productId, branchId)
-      const lots = Array.isArray(res?.batches) ? res.batches : []
-      const branchKey = `${productId}:${branchId}`
-      if (!firstLotTotals.current.has(branchKey)) firstLotTotals.current.set(branchKey, lotTotal(lots))
-      setBatches(lots)
-    } catch (e: unknown) {
-      setLoadError(e instanceof Error ? e.message : tr('load_failed', 'Not loaded'))
-    } finally {
-      setLoading(false)
+      const res = await getProductBatchesForBranches(productId as number, chosen)
+      return Array.isArray(res?.batches) ? res.batches : []
+    } catch (error: unknown) {
+      if ((error as { status?: unknown } | null)?.status !== 400) throw error
+      const lists = await Promise.all(shownIds.map(readOne))
+      return mergeBranchLots(lists).map((batch) => ({ ...batch, branches: lists.flatMap((list) => list.filter((entry) => entry.id === batch.id).flatMap((entry) => entry.branches || [])) }))
     }
   }
 
-  // Reset scope + reload whenever a different product is opened, or the
-  // branch selection changes.
+  const load = async () => {
+    if (!productId || !shownKey) return
+    const asked = ++loadSeqRef.current
+    setLoading(true)
+    setLoadError('')
+    try {
+      const rows = await readDates()
+      if (asked !== loadSeqRef.current) return
+      for (const id of shownIds) {
+        const key = `${productId}:${id}`
+        if (!firstLotTotals.current.has(key)) firstLotTotals.current.set(key, lotTotalAt(rows, String(id)))
+      }
+      setBatches(rows)
+    } catch (e: unknown) {
+      if (asked === loadSeqRef.current) setLoadError(e instanceof Error ? e.message : tr('load_failed', 'Not loaded'))
+    } finally {
+      if (asked === loadSeqRef.current) setLoading(false)
+    }
+  }
+
+  // Start again whenever a different product is opened, or the branch choice changes.
   useEffect(() => {
-    setBranchId(defaultBranchId || String(branchSelectOptions[0]?.value ?? ''))
     setEditingId(null)
     setDayDetail(null)
-  }, [product?.id])
+    setShowMore(false)
+    setShowEmpty(false)
+  }, [product?.id, shownKey])
 
   useEffect(() => {
     if (!dayDetail || !productId) return
     let alive = true
     setDayLoading(true)
     setDayError('')
-    Promise.resolve(getInventoryMovements({ productId, branchId, startDate: dayDetail, endDate: dayDetail, page: 1, pageSize: 200 }))
+    const oneBranch = shownIds.length === 1 ? String(shownIds[0]) : ''
+    const names = new Set(branches.filter((branch) => chosen.includes(branch.id)).map((branch) => branch.name))
+    Promise.resolve(getInventoryMovements({ productId, ...(oneBranch ? { branchId: oneBranch } : {}), startDate: dayDetail, endDate: dayDetail, page: 1, pageSize: 200 }))
       .then((res: unknown) => {
         const items = (res as { items?: DayMovement[] } | null)?.items
-        if (alive) setDayMovements(Array.isArray(items) ? items : [])
+        const rows = Array.isArray(items) ? items : []
+        // Several chosen branches (not all, not one): the read has no list filter, so theirs are picked out here.
+        if (alive) setDayMovements(oneBranch || !chosen.length ? rows : rows.filter((row) => !row.branch_name || names.has(row.branch_name)))
       })
       .catch((e: unknown) => { if (alive) setDayError(e instanceof Error ? e.message : tr('load_failed', 'Not loaded')) })
       .finally(() => { if (alive) setDayLoading(false) })
     return () => { alive = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dayDetail, productId, branchId])
+  }, [dayDetail, productId, shownKey])
 
   useEffect(() => {
     load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [productId, branchId])
+  }, [productId, shownKey, branchKey])
 
   // S4-21: row edits here auto-save per row, so the ONLY unsaved thing is a
   // row currently open in edit mode with a draft in it. Nothing else in
-  // this modal is authored -- the branch picker and the day drill-down are
+  // this modal is authored -- the branch choice and the day drill-down are
   // navigation.
   useVisualViewportInset()
   const closeGuard = useCloseGuard({ dirty: editingId !== null }, onClose)
@@ -199,9 +242,38 @@ export default function ManageBatchesModal({
     if (!savingId) closeGuard.requestClose()
   }
 
+  // A quantity is one branch's figure and changes real stock, so Set opens at the branch the card shows: the only one holding
+  // this date, else the person chooses ('' while several hold it). A date held nowhere starts at the default branch.
+  const editBranch = (batch: ProductBatch): string => {
+    if (shownIds.length === 1) return String(shownIds[0])
+    const holding = shownIds.filter((id) => heldAt(batch, String(id)) !== 0)
+    if (holding.length > 1) return ''
+    if (holding.length === 1) return String(holding[0])
+    const preferred = String(defaultBranchId || '')
+    return shownIds.map(String).includes(preferred) ? preferred : String(shownIds[0] ?? '')
+  }
+
   const startEdit = (batch: ProductBatch) => {
     setEditingId(batch.id)
     setDraft({ expiryDate: batch.expiry_date || '', receivedAt: batchReceivedIsoDay(batch.received_at), notes: batch.notes || '', supplierId: batch.supplier_id ?? null, supplierName: String(batch.supplier_name || '') })
+  }
+
+  // The quantity is a stock change like any other: the stock window, on this received date. Held at several branches, a menu asks which one first.
+  const setButton = (batch: ProductBatch) => {
+    const open = (branchId: string) => setSetting({ batchId: Number(batch.id), branchId })
+    const only = editBranch(batch)
+    const label = tr('set_stock', 'Set stock', 'កំណត់ស្តុក')
+    const button = (
+      <button type="button" className="rounded-lg px-2 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-blue-950/30" title={label} aria-label={label} onClick={only ? () => open(only) : undefined} disabled={!!savingId}>
+        {tr('set', 'Set', 'កំណត់')}
+      </button>
+    )
+    return only ? button : (
+      <LazyPortalMenu
+        trigger={button}
+        items={branches.filter((branch) => shownIds.includes(branch.id)).map((branch) => ({ label: `${branch.name} ${heldAt(batch, String(branch.id))}`, onClick: () => open(String(branch.id)) }))}
+      />
+    )
   }
 
   const cancelEdit = () => setEditingId(null)
@@ -283,28 +355,37 @@ export default function ManageBatchesModal({
     }
   }
 
-  // One branch to look at and it is already chosen: no picker, but the name stays visible.
-  const soleBranch = branchChoiceSettled(branchSelectOptions.map((option) => option.value), branchId) ? branchSelectOptions[0] : null
-  const soleBranchName = soleBranch && (typeof soleBranch.label === 'string' || typeof soleBranch.label === 'number') ? String(soleBranch.label) : ''
+  const ordered = orderLotsOnHandFirst(sortLotsForDisplay(batches), (batch) => batch.quantity)
+  const view = splitReceivedDates(ordered, { quantityOf: (batch) => batch.quantity, isEditing: (batch) => editingId === batch.id, showMore, showEmpty })
+  const foldClass = 'flex min-h-9 w-full items-center justify-center gap-1 rounded-lg border border-dashed border-gray-200 px-2 text-xs leading-relaxed text-gray-500 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-400 dark:hover:bg-gray-700/50'
 
-  if (settingBatchId !== null) {
-    const lotsNow = lotTotal(batches)
+  // The list: dates with stock, "Show N more", the "No stock (N)" row, then the dates without stock that are in view.
+  const items: Array<ProductBatch | 'more' | 'none'> = [
+    ...view.stock,
+    ...(view.moreCount > 0 || view.canShowLess ? ['more' as const] : []),
+    ...(view.emptyCount > 0 ? ['none' as const] : []),
+    ...view.empty,
+  ]
+
+  if (setting) {
+    const { batchId, branchId } = setting
+    const lotsNow = lotTotalAt(batches, branchId)
     const onHand = Array.isArray(product.branch_stock)
       ? adjustBranchQuantity(product.branch_stock, branchId, 0) + lotsNow - (firstLotTotals.current.get(`${productId}:${branchId}`) ?? lotsNow)
       : lotsNow
     return (
       <Suspense fallback={null}>
         <FastStockInModal
-          branchOptions={branchSelectOptions.filter((option) => String(option.value) === String(branchId)).map((option) => ({ value: String(option.value), label: String(option.label) }))}
+          branchOptions={branchSelectOptions.filter((option) => String(option.value) === branchId).map((option) => ({ value: String(option.value), label: String(option.label) }))}
           defaultBranchId={branchId}
-          initialHeader={{ branchId: String(branchId) }}
+          initialHeader={{ branchId }}
           initialMode="set"
           lockMode="set"
           initialProduct={{ ...product, id: Number(product.id), branch_stock: [{ branch_id: Number(branchId), quantity: onHand }] }}
-          initialBatchId={settingBatchId}
+          initialBatchId={batchId}
           tr={(key: string, fallback?: string) => tr(key, fallback ?? key)}
           notify={notify}
-          onClose={() => setSettingBatchId(null)}
+          onClose={() => setSetting(null)}
           onDone={() => { void load(); onChanged() }}
         />
       </Suspense>
@@ -315,34 +396,17 @@ export default function ManageBatchesModal({
     <>
     <div className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center" onClick={closeIfIdle}>
       <div className="modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl dark:bg-gray-800 sm:max-w-lg sm:rounded-2xl" onClick={(event) => event.stopPropagation()}>
-        <div className="flex items-center justify-between gap-3 border-b border-gray-200 p-4 dark:border-gray-700">
-          <div className="min-w-0">
-            <h2 className="font-bold text-gray-900 dark:text-white">{tr('manage_batches', 'Manage Received Dates')}</h2>
-            <div className="mt-0.5 detail-scroll-text text-xs text-gray-400">{product.name}</div>
-            {soleBranchName ? <SoleBranchLabel name={soleBranchName} label={t('branch') || 'Branch'} className="mt-0.5 text-xs text-gray-500 dark:text-gray-400" /> : null}
+        {/* Title and branch on ONE row, the product under it (owner, 27 Dec). The choice waits while a date is being edited. */}
+        <div className="border-b border-gray-200 px-4 py-3 dark:border-gray-700">
+          <div className="flex items-center gap-2">
+            <h2 className="min-w-0 flex-1 text-sm font-bold leading-relaxed text-gray-900 dark:text-white sm:text-base">{tr('manage_batches', 'Manage Received Dates')}</h2>
+            <BranchPick branches={branches} value={branchChoice} onChange={setBranchChoice} t={t} className={editingId !== null ? 'invisible' : ''} />
+            <button type="button" onClick={closeIfIdle} className="window-close" disabled={!!savingId} title={t('close') || 'Close'} aria-label={t('close') || 'Close'}>
+              <X className="h-4 w-4" />
+            </button>
           </div>
-          <button type="button" onClick={closeIfIdle} className="window-close" disabled={!!savingId} title={t('close') || 'Close'} aria-label={t('close') || 'Close'}>
-            <X className="h-4 w-4" />
-          </button>
+          <div className="mt-0.5 detail-scroll-text text-xs text-gray-400">{product.name}</div>
         </div>
-
-        {soleBranch ? null : (
-          <div className="border-b border-gray-200 p-4 dark:border-gray-700">
-            <label className="block">
-              <span className="mb-1 block text-[11px] font-medium text-gray-600 dark:text-gray-400">{t('branch') || 'Branch'}</span>
-              <AppSelect
-                value={branchId}
-                onChange={setBranchId}
-                ariaLabel={t('branch') || 'Branch'}
-                className="w-full"
-                buttonClassName="h-10 w-full text-sm"
-                menuClassName="min-w-[13rem]"
-                optionClassName="text-sm"
-                options={branchSelectOptions}
-              />
-            </label>
-          </div>
-        )}
 
         <div className="modal-scroll space-y-2 p-4">
           {dayDetail ? (
@@ -378,7 +442,7 @@ export default function ManageBatchesModal({
                     sale: tr('sale', 'Sale', 'ការលក់'),
                     return: tr('return', 'Return', 'ការប្រគល់មកវិញ'),
                   })
-                  const factLine = [receipt, model.reason, model.branch, model.actor].filter(Boolean).join(' · ')
+                  const factLine = [receipt, movementReasonWords(model.reason, t), model.branch, model.actor].filter(Boolean).join(' · ')
                   return (
                     <div key={movement.id ?? index} className="flex items-center gap-2 rounded-lg border border-gray-100 px-2.5 py-1.5 text-xs dark:border-gray-700">
                       <span className="w-12 flex-shrink-0 font-mono text-gray-500 dark:text-gray-400">
@@ -409,16 +473,38 @@ export default function ManageBatchesModal({
           ) : loadError ? (
             <div className="ui-error">{loadError}</div>
           ) : batches.length === 0 ? (
-            <div className="py-8 text-center text-sm text-gray-400">{tr('no_batches_for_branch', 'No received dates for this branch')}</div>
-          ) : orderLotsOnHandFirst(sortLotsForDisplay(batches), (batch) => batch.quantity).map((batch) => {
+            <div className="py-8 text-center text-sm text-gray-400">{shownIds.length === 1 ? tr('no_batches_for_branch', 'No received dates for this branch') : tr('no_data_found', 'No data found')}</div>
+          ) : items.map((batch) => {
+            if (batch === 'more') {
+              return (
+                <button key="more" type="button" data-received-more="" aria-expanded={showMore} className={foldClass} onClick={() => setShowMore((value) => !value)}>
+                  {view.canShowLess ? tr('show_less', 'Show less') : tr('show_n_more', 'Show {n} more').replace('{n}', String(view.moreCount))}
+                </button>
+              )
+            }
+            if (batch === 'none') {
+              return (
+                <button key="none" type="button" data-received-empty="" aria-expanded={showEmpty} className={foldClass} onClick={() => setShowEmpty((value) => !value)}>
+                  <span>{tr('out_of_stock', 'No Stock')} ({view.emptyCount})</span>
+                  <ChevronDown className={`h-3.5 w-3.5 shrink-0 ${showEmpty ? 'rotate-180' : ''}`} aria-hidden="true" />
+                </button>
+              )
+            }
             const isEditing = editingId === batch.id
             const isSaving = savingId === batch.id
-            // Lots that still hold stock at this branch come first; sold-out
-            // ones follow, greyed but still viewable and editable (owner,
-            // 2026-09-25). The editor itself is never dimmed.
+            // Dates that hold no stock are greyed but still viewable and
+            // editable (owner, 2026-09-25). The editor itself is never dimmed.
             const soldOut = batch.is_active && isDepletedLot(batch.quantity) && !isEditing
+            // Over several branches: each branch's figure, small, beside the total.
+            const perBranch = shownIds.length > 1 && batch.branches?.length
+              ? batch.branches.map((entry) => `${entry.branch_name} ${entry.quantity}`).join(' · ')
+              : ''
+            // A heading that is the received day itself is the link to that day, so the card says the date once.
+            const heading = batchDisplayLabel(batch, tr('batch', 'Received date'))
+            const receivedDay = batch.received_at ? batchReceivedIsoDay(batch.received_at) : ''
+            const headingOpensDay = !!receivedDay && heading === fmtDateOnly(receivedDay)
             return (
-              <div key={batch.id} className={`rounded-xl border px-3 py-2.5 ${batch.is_active ? 'border-amber-100 bg-amber-50/70 dark:border-amber-900/50 dark:bg-amber-950/20' : 'border-gray-200 bg-gray-50 opacity-60 dark:border-gray-700 dark:bg-gray-900/40'} ${soldOut ? 'opacity-50' : ''}`}>
+              <div key={batch.id} data-received-date={batch.id} className={`rounded-xl border px-3 py-2.5 ${batch.is_active ? 'border-amber-100 bg-amber-50/70 dark:border-amber-900/50 dark:bg-amber-950/20' : 'border-gray-200 bg-gray-50 opacity-60 dark:border-gray-700 dark:bg-gray-900/40'} ${soldOut ? 'opacity-50' : ''}`}>
                 {isEditing ? (
                   <div className="space-y-2">
                     <div className="grid gap-2 sm:grid-cols-2">
@@ -486,7 +572,12 @@ export default function ManageBatchesModal({
                 ) : (
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
-                      <div className="font-semibold text-amber-700 dark:text-amber-200">{batchDisplayLabel(batch, tr('batch', 'Received date'))}</div>
+                      <div className="flex min-w-0 items-baseline gap-2">
+                        {headingOpensDay
+                          ? <button type="button" data-received-day="" aria-label={`${tr('received_on', 'Received', 'បានទទួល')} ${heading}`} className="shrink-0 font-semibold text-blue-600 hover:underline dark:text-blue-300" onClick={() => setDayDetail(receivedDay)}>{heading} ›</button>
+                          : <span className="shrink-0 font-semibold text-amber-700 dark:text-amber-200">{heading}</span>}
+                        {perBranch ? <span data-received-branches="" className="detail-scroll-text min-w-0 flex-1 text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">{perBranch}</span> : null}
+                      </div>
                       {/* Compact product-card-style meta: received date (drills
                           to the day view where the times live), expiry and
                           supplier collapse onto ONE wrapping line instead of a
@@ -494,11 +585,11 @@ export default function ManageBatchesModal({
                           cards ... compact, less rows"). */}
                       <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-gray-500 dark:text-gray-300">
                         {[
-                          batch.received_at ? (
+                          batch.received_at && !headingOpensDay ? (
                             <button
                               type="button"
                               className="text-blue-600 hover:underline dark:text-blue-300"
-                              onClick={() => setDayDetail(batchReceivedIsoDay(batch.received_at) || null)}
+                              onClick={() => setDayDetail(receivedDay || null)}
                             >
                               {tr('received_on', 'Received', 'បានទទួល')} {fmtDateOnly(batchReceivedIsoDay(batch.received_at))} ›
                             </button>
@@ -520,12 +611,7 @@ export default function ManageBatchesModal({
                       {/* Edit and Deactivate are Inventory writes (Adjust / receive at Full); a role without them sees the lots, not buttons the Worker refuses. */}
                       {canEditBatches ? (
                         <div className="flex items-center gap-0.5">
-                          {/* The quantity is a stock change like any other: the stock window, on this received date. */}
-                          {batch.is_active ? (
-                            <button type="button" className="rounded-lg px-2 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-blue-950/30" title={tr('set_stock', 'Set stock', 'កំណត់ស្តុក')} aria-label={tr('set_stock', 'Set stock', 'កំណត់ស្តុក')} onClick={() => setSettingBatchId(Number(batch.id))} disabled={isSaving}>
-                              {tr('set', 'Set', 'កំណត់')}
-                            </button>
-                          ) : null}
+                          {batch.is_active ? setButton(batch) : null}
                           <button type="button" className="rounded-lg px-2 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-blue-950/30" onClick={() => startEdit(batch)} disabled={isSaving}>
                             {t('edit') || 'Edit'}
                           </button>

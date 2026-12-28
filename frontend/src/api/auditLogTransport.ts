@@ -79,10 +79,10 @@ export function getAuditLogs(params: AuditLogParams = {}): Promise<unknown> {
  * record's name -- far worse than saying the read failed. Same rule as the
  * sale's and the return's records.
  */
-export function getEntityAuditRecords(entity: string, entityId: string | number, pageSize = 100): Promise<unknown> {
-  const query = buildQueryString({ entity, entityId: String(entityId), page: 1, pageSize })
+export function getEntityAuditRecords(entity: string, entityId: string | number, pageSize = 100, cursor = ''): Promise<unknown> {
+  const query = buildQueryString({ entity, entityId: String(entityId), page: 1, pageSize, cursor })
   return route(
-    `audit_log:entity:${entity}:${entityId}`,
+    cursor ? `audit_log:entity:${entity}:${entityId}:${cursor}` : `audit_log:entity:${entity}:${entityId}`,
     () => apiFetch('GET', appendQuery('/api/system/audit-logs', query)),
     null,
     { raceLocalFallback: false },

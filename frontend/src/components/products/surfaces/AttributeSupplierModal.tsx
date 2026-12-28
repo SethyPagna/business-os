@@ -104,7 +104,7 @@ export default function AttributeSupplierModal({
   const requestClose = () => { if (!busy) closeGuard.requestClose() }
 
   const modal = (
-    <div className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1060] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center" onClick={requestClose}>
+    <div className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1080] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center" onClick={requestClose}>
       <div
         className="modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:max-w-md sm:rounded-2xl dark:bg-gray-800"
         onClick={(event) => event.stopPropagation()}

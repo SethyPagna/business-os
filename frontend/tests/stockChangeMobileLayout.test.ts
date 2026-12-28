@@ -37,7 +37,7 @@ assert.doesNotMatch(reference, /\btruncate\b|line-clamp/, 'identity values are n
 const actor = metadata.indexOf('{model.actor}</span>')
 const receivedDate = metadata.indexOf('batchDisplayLabel(')
 const branch = metadata.indexOf('{model.branch}</span>')
-const reason = metadata.indexOf('{model.reason}</span>')
+const reason = metadata.indexOf('{movementReasonWords(model.reason, t)}</span>')
 assert.ok(actor > 0 && receivedDate > actor && branch > receivedDate && reason > branch, 'metadata order is user, received date, branch, reason')
 assert.match(metadata.slice(0, actor), /font-bold/, 'the acting user starts the metadata rail in bold')
 assert.match(metadata, /data-stock-mobile-reason="true"/, 'the complete reason has a stable mobile marker')

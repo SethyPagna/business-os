@@ -49,7 +49,7 @@ try {
         assert.ok(surface.text().includes('Stored Supplier'), 'the supplier is shown as text')
         assert.equal(buttons(surface, 'edit').length, 0, `no Edit for ${JSON.stringify(extra)}`)
         assert.equal(buttons(surface, 'Deactivate').length, 0, `no Deactivate for ${JSON.stringify(extra)}`)
-        assert.equal(surface.findAll((node) => node.tagName === 'BUTTON' && accessibleText(node).startsWith('Received')).length >= 1, true, 'the read-only drill into the day stays')
+        assert.equal(surface.findAll((node) => node.tagName === 'BUTTON' && node.getAttribute('data-received-day') !== null && node.getAttribute('aria-label') === 'Received 01/07/2026').length, 1,'the read-only drill into the day stays')
       } finally {
         await surface.unmount()
       }
@@ -90,6 +90,9 @@ try {
   await test('a role that can adjust stock gets Edit on every lot and Deactivate on the active one; Edit opens the date\'s own fields', async () => {
     const surface = await mount({ canEditBatches: true })
     try {
+      // A date with no stock sits behind its own row.
+      const emptyRow = surface.findAll((node) => node.getAttribute('data-received-empty') !== null)[0]
+      if (emptyRow) await surface.click(emptyRow)
       assert.equal(buttons(surface, 'edit').length, lots.length, 'Edit on both lots')
       assert.equal(buttons(surface, 'Deactivate').length, 1, 'Deactivate only on the active lot')
       await surface.click(buttons(surface, 'edit')[0])

@@ -62,7 +62,7 @@ assert.match(stockChanges, /effect: response\.effect \?\? null, laterSets: Array
 const sessions = readFileSync(new URL('../src/components/products/StockInSessionsSection.tsx', import.meta.url), 'utf8')
 assert.match(sessions, /laterSetsWarning\(laterSets, tr, fmtDate\)/)
 assert.match(sessions, /row\.later_open_sets \?\? \[\]/)
-const records = readFileSync(new URL('../src/components/products/surfaces/ProductDetailReport.tsx', import.meta.url), 'utf8')
+const records = readFileSync(new URL('../src/components/products/surfaces/ProductDetailStockRecords.tsx', import.meta.url), 'utf8')
 assert.match(records, /data-revert-tag="reverted"/)
 assert.match(records, /linkTo\(revertsId, tr\('movement_reverts_link'/)
 assert.match(records, /linkTo\(revertedById, tr\('movement_reverted_by_link'/)
