@@ -358,7 +358,7 @@ export default function ReturnsListSurface({
                                 />
                                 ) : null}
                               </td>
-                              <td className="dense-id whitespace-nowrap font-medium text-gray-900 dark:text-white">
+                              <td className="dense-id font-medium text-gray-900 dark:text-white">
                                 <CopyableId
                                   value={ret.return_number || ''}
                                   copyLabel={tr('copy_return_id', 'Copy return ID')}
