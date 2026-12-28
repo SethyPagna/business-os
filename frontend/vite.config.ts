@@ -1070,6 +1070,8 @@ function manualChunks(id: string): string | undefined {
     if (normalized.includes('/src/components/files/FilePickerModal')) {
       return 'file-picker-modal'
     }
+    // The tile the Files page and the picker share: its own chunk, so neither loads the other's.
+    if (normalized.includes('/src/components/files/FileTile')) return 'file-tile'
     // StockQty is used by three staff screens that load without the detail modals: its own tiny chunk keeps it out of
     // product-detail (which would load up front for them) and out of app-shared (the storefront closure).
     if (normalized.includes('/src/components/inventory/StockQty.tsx')) return 'stock-qty'

@@ -302,15 +302,17 @@ async function run() {
   const productsSrc = fs.readFileSync(path.join(cloudflareRoot, 'src', 'routes', 'products.ts'), 'utf8')
   const appliersSrc = fs.readFileSync(path.join(LIB_DIR, 'undoAppliers.ts'), 'utf8')
 
-  await check('products.ts backfill route: products-edit-gated, NULL-only, records the snapshot', async () => {
+  await check('products.ts backfill route: products-edit-gated, all or none, records the snapshot', async () => {
     const at = productsSrc.indexOf("app.post('/:id/suppliers/backfill'")
     assert.ok(at > 0, 'the backfill route must exist')
     const rest = productsSrc.slice(at + 1)
     const nextRoute = rest.search(/\napp\.(get|post|put|patch|delete)\(/)
     const handler = nextRoute > 0 ? rest.slice(0, nextRoute) : rest
     assert.match(handler, /getActionTier\(user, 'products', 'edit'\) !== 'full'/)
-    assert.match(handler, /is_active = 1 AND supplier_id IS NULL/)
-    assert.match(handler, /recordSupplierBackfillSnapshot\(c\.env, user,/)
+    assert.match(handler, /\$\{COUNTS_FOR_NO_OTHER_SQL\} AS free/, 'only dates that count for no other supplier')
+    assert.match(handler, /writeSupplierOnDates\(db, \{/, 'the write, its Undo and the audit row are one batch')
+    const writer = fs.readFileSync(path.join(LIB_DIR, 'productSupplierGate.ts'), 'utf8').split('export async function writeSupplierOnDates')[1]
+    assert.match(writer, /b\.is_active = 1 AND b\.variant_product_id = [\s\S]*VALUES \('supplier\.backfill', 'applied'/)
   })
 
   await check('undoAppliers.ts supplier.backfill: NULL-safe restore + gated on products edit', async () => {

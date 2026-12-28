@@ -95,20 +95,19 @@ for (const file of sections) {
     `${file}: the filter + date row must sit inside a sticky top-N wrapper, so it pins while the ledger scrolls`,
   )
 
-  // P3-10. Pinned is not the same as visible. The range control used to be the
-  // third or fourth item INSIDE the `flex flex-nowrap ... overflow-x-auto`
-  // select row, which on a phone put it past the right edge of a row nobody
-  // scrolls -- the owner's "invoice doesn't have start and end date ... i
-  // don't see it in small screens". It now leads the sticky block on its own
-  // full-width line, with the selects row underneath, exactly like Sales.
+  // P3-10. Pinned is not the same as visible: the range control must never sit in a
+  // sideways scrolling row, which put it past the right edge of a phone. The one
+  // controls row (sections, dates, Filters) is StatsRangeRow's, which wraps.
   const sticky = divSpan(source, (classes) => /\bsticky\b/.test(classes) && /\btop-\d/.test(classes))!
   const range = rangeControlIndex(source)
-  const scrollingRow = divSpan(source, (classes) => /\bflex-nowrap\b/.test(classes) && /\boverflow-x-auto\b/.test(classes))
-  assert.ok(scrollingRow, `${file}: the branch/supplier/status selects still live in one scrollable row`)
-  assert.ok(
-    range < scrollingRow!.start,
-    `${file}: the Start→End range must come BEFORE the horizontally scrolling selects row, not inside it`,
+  assert.equal(
+    divSpan(source.slice(sticky.start, sticky.end), (classes) => /\bflex-nowrap\b/.test(classes) && /\boverflow-x-auto\b/.test(classes)),
+    null,
+    `${file}: no sideways scrolling row of selects inside the pinned block`,
   )
+  const rowProps = source.slice(range, sticky.end)
+  assert.match(rowProps, /leading=\{leading\}/, `${file}: the section chips share the dates' row`)
+  assert.match(rowProps, /actions=\{[\s\S]*<FilterMenu/, `${file}: Filters shares the dates' row`)
   // "First child" is proven by what sits between the sticky wrapper's opening
   // tag and the range control: JSX comments and whitespace only, never another
   // element. Grepping for order alone would pass a layout that quietly grew a

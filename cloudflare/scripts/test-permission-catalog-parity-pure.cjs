@@ -398,10 +398,6 @@ const SECTION_LEVEL = {
 const BROWSER_ONLY = {
   dashboard_export: { gates: [['frontend/src/components/dashboard/Dashboard.tsx', /hasPermission\('dashboard_export'\)/]], why: 'The export file is built in the browser from data already loaded.' },
   'products:export': { gates: [['frontend/src/components/products/Products.tsx', /can\('products',\s*'export'\)/]], why: 'The export file is built from rows the page already loaded.' },
-  'contacts:export': {
-    gates: ['CustomersTab', 'SuppliersTab', 'DeliveryTab'].map((tab) => [`frontend/src/components/contacts/${tab}.tsx`, /can\('contacts',\s*'export'\)/]),
-    why: 'The export file is built from rows the page already loaded, on each of the three contact tabs.',
-  },
   'branches:export': { gates: [['frontend/src/components/branches/Branches.tsx', /can\('branches',\s*'export'\)/]], why: 'The export file is built from rows the page already loaded.' },
 }
 const PENDING_OWNER = {

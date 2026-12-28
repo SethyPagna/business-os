@@ -500,18 +500,6 @@ const DELIBERATELY_CLIPPED: Record<string, Array<[string, Mechanism, string]>> =
     ["editorDraft.business_name || previewConfig.businessName || ed('web_editor_shop_name', 'Shop name', 'ឈ្មោះហាង')", 'branding', "The same shop name on the preview's second breakpoint."],
     ["editorDraft.customer_portal_business_tagline || previewConfig.businessTagline", 'branding', "The merchant's own tagline, repeated in full in the About section."],
   ],
-  'components/contacts/CustomersTab.tsx': [
-    ["tr(t, 'add_customer', 'Add Customer')", 'language-pack', 'A toolbar button label from the language pack, not a contact.'],
-  ],
-  'components/contacts/DeliveryTab.tsx': [
-    ["tr('add_delivery_contact', 'Add Delivery', 'បន្ថែមអ្នកដឹកជញ្ជូន')", 'language-pack', 'A toolbar button label from the language pack, not a contact.'],
-  ],
-  'components/contacts/SuppliersTab.tsx': [
-    ["tr('add_supplier', 'Add Supplier', 'បន្ថែមអ្នកផ្គត់ផ្គង់')", 'language-pack', 'A toolbar button label from the language pack, not a supplier.'],
-  ],
-  'components/files/FilesPage.tsx': [
-    ['compactTabLabel(label)', 'static-label', 'A section tab caption, deliberately shortened for the phone; the files it lists scroll.'],
-  ],
   'components/navigation/Sidebar.tsx': [
     ['item.label', 'static-label', 'A navigation entry caption from the language pack; the same word labels the page it opens.'],
     ['label', 'static-label', 'A navigation entry caption from the language pack, mobile rail.'],
@@ -595,9 +583,8 @@ runTest('the allowlist mechanisms are the real ones', () => {
 // stops being rendered at all.
 const SCROLLED_VALUES: Array<[string, string]> = [
   // product names
-  ['components/contacts/SupplierPurchasesModal.tsx', "batch.product_name || '--'"],
+  ['components/contacts/SupplierPurchasesModal.tsx', 'productName(batch)'],
   ['components/catalog/CatalogEditorSurface.tsx', 'product.name'],
-  ['components/sales/ExportModal.tsx', 'row.product_name'],
   ['components/returns/EditReturnModal.tsx', 'item.product_name'],
   ['components/dashboard/Dashboard.tsx', 'p.product_name'],
   ['components/inventory/ManageBatchesModal.tsx', 'product.name'],
@@ -606,8 +593,8 @@ const SCROLLED_VALUES: Array<[string, string]> = [
   ['components/contacts/CustomersTab.tsx', 'customerRow.name'],
   ['components/contacts/SuppliersTab.tsx', 'supplier.name'],
   ['components/contacts/DeliveryTab.tsx', 'contact.name'],
-  ['components/contacts/ApInvoicesSection.tsx', 'supplierDisplay(row.supplier_name, tr)'],
-  ['components/contacts/ArInvoicesSection.tsx', "row.customer_name || '--'"],
+  ['components/contacts/ApInvoicesSection.tsx', 'supplierName(row)'],
+  ['components/contacts/ArInvoicesSection.tsx', 'customerName(row)'],
   ['components/contacts/StockInInvoicesSection.tsx', 'supplierLabel(group)'],
   ['components/pos/POS.tsx', 'active.customer.name'],
   ['components/pos/POS.tsx', 'active.selectedDelivery.name'],
@@ -629,7 +616,7 @@ const SCROLLED_VALUES: Array<[string, string]> = [
   ['components/branches/Branches.tsx', 'formatTransferReference(transfer.id)'],
   ['components/dashboard/Dashboard.tsx', 'sale.receipt_number'],
   ['components/products/import/ImportHub.tsx', 'entry.name'],
-  ['components/files/FilePickerModal.tsx', 'asset.original_name'],
+  ['components/files/FileTile.tsx', 'name'],
   ['components/files/FilesPage.tsx', 'assetUrl'],
   ['components/shared/AppSelect.tsx', 'option.label'],
   ['components/shared/CategoryFilterOptions.tsx', 'child.label'],

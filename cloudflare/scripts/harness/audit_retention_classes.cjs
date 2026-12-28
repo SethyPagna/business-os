@@ -225,6 +225,7 @@ const ROWS = [
   ['supplier', 'create', PURGED],
   ['supplier', 'update', KEPT],
   ['supplier', 'delete', KEPT],
+  ['supplier', 'supplier_backfill', PURGED],
   ['supplier', 'action_undo', KEPT],
   ['supplier', 'action_redo', KEPT],
   ['supplier', 'supplier_duplicate_cluster_merge', KEPT],

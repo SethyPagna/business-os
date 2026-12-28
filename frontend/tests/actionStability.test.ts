@@ -868,7 +868,7 @@ await runTest('files AI provider actions use shared guards and bounded mutations
   assert.match(page, /finally \{[\s\S]*finishSingleAction\(deleteProviderInFlightRef\)[\s\S]*setDeletingProviderId\(null\)/)
   assert.match(tab, /disabled=\{testingProviderId != null\}/)
   assert.match(tab, /disabled=\{deletingProviderId != null\}/)
-  assert.match(tab, /deletingProviderId === provider\.id \? 'Deleting\.\.\.' : 'Delete'/)
+  assert.match(tab, /deletingProviderId === provider\.id \? tr\('deleting', 'Deleting\.\.\.', '[^']+'\) : tr\('delete', 'Delete', '[^']+'\)/)
   assert.ok(mutationLines.length >= 8, 'files provider paths should include normal, test, delete, and undo/redo mutations')
   assert.ok(
     mutationLines.every((line) => line.includes('runProviderMutation') || line.includes('runProviderTest')),

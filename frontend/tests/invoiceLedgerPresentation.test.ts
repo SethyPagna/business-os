@@ -34,7 +34,9 @@ assert.equal((html.match(/<dt/g) || []).length, 4, 'all labels use description-l
 assert.equal((html.match(/<dd/g) || []).length, 4, 'all values use description-list descriptions')
 assert.ok(html.indexOf('Invoices') < html.indexOf('Paid') && html.indexOf('Paid') < html.indexOf('Owed (2)'))
 assert.ok(html.indexOf('Owed (2)') < html.indexOf('Total billed'), 'the ruled total follows the compact facts')
-assert.match(html, /border-t[^"<]*border-gray-200[^"<]*pt-2/, 'the final total has a visible report rule')
+assert.match(html, /border-l[^"<]*border-gray-300[^"<]*pl-3/, 'the final total has a visible report rule')
+assert.equal((html.match(/<dl/g) || []).length, 1, 'facts and total stand on one line')
+assert.match(html, /<dl[^>]*class="[^"]*\bflex\b[^"]*\bflex-wrap\b/, 'the line wraps on a narrow screen instead of stacking')
 assert.ok((html.match(/tabular-nums/g) || []).length >= 2, 'summary facts and total align numeric glyphs')
 for (const value of ['12', '$90.00', '$30.00', '$120.00']) {
   const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

@@ -749,7 +749,7 @@ for (const [name, source] of [['Customers', customers], ['Suppliers', suppliers]
   // helpers load inside the dialog on Export click (pinned in the Sales
   // block), so the tabs themselves must not import them at all.
   assert.doesNotMatch(source, /from '\.\.\/\.\.\/utils\/xlsxExport/, `${name} contacts tab should not load XLSX helpers before export intent`)
-  assert.match(source, /const ExportOptionsDialog = lazyRetry\(\(\) => import\('\.\.\/shared\/ExportOptionsDialog'\)/, `${name} contacts export goes through the lazy shared options dialog`)
+  assert.match(source, /const ExportStepsDialog = lazyRetry\(\(\) => import\('\.\.\/shared\/ExportStepsDialog\.tsx'\)/, `${name} contacts export goes through the lazy shared export window`)
 }
 assert.doesNotMatch(sales, /import \{ downloadCSV \} from '\.\.\/\.\.\/utils\/csv'/, 'Sales route should not load CSV export helpers before export intent')
 // H1+X5 (Part 401): Sales no longer downloads directly -- every export scope
@@ -768,7 +768,7 @@ assert.doesNotMatch(returns, /import \{ downloadCSV \} from '\.\.\/\.\.\/utils\/
 // Part 405: Returns routes through the lazy ExportOptionsDialog like Sales --
 // helpers load inside the dialog on Export click (pinned in the Sales block).
 assert.doesNotMatch(returns, /from '\.\.\/\.\.\/utils\/xlsxExport/, 'Returns route should not load XLSX helpers before export intent')
-assert.match(returns, /const ExportOptionsDialog = lazyRetry\(\(\) => import\('\.\.\/shared\/ExportOptionsDialog'\)/, 'Returns export goes through the lazy shared options dialog')
+assert.match(returns, /const ExportStepsDialog = lazyRetry\(\(\) => import\('\.\.\/shared\/ExportStepsDialog\.tsx'\)/, 'Returns export goes through the lazy shared stepped export window')
 assert.match(returns, /import ReturnsListSurface from '\.\/ReturnsListSurface'/, 'Returns list surface should render from the route chunk instead of adding a first-paint subchunk waterfall')
 assert.doesNotMatch(returns, /const ReturnsListSurface = lazy\(\(\) => import\('\.\/ReturnsListSurface'\)\)/, 'Returns list surface should not suspend behind a second component chunk after the route loads')
 assert.doesNotMatch(returns, /loading_returns_surface/, 'Returns route should not show a route-subchunk loading placeholder after data is available')
@@ -1125,7 +1125,7 @@ for (const [name, source] of [
   // Order/extra flags differ per tab (Customers moved sort onto SortChip;
   // Suppliers/Delivery still carry in-menu sort+group), so match year+month+
   // gender in the countActiveFlags call without pinning the exact tail.
-  assert.match(source, /countActiveFlags\(\[yearFilter !== 'all', monthFilter !== 'all'[^\]]*genderFilter !== 'all'[^\]]*\]\)/, `${name} contacts should count active filters without temporary filtered arrays`)
+  assert.match(source, /countActiveFlags\(\[yearFilter !== 'all', monthFilter !== 'all'[^\]]*genderPicks\.length > 0[^\]]*\]\)/, `${name} contacts should count active filters without temporary filtered arrays`)
   assert.match(source, /const failedIdSet = new Set\(failedIds\)/, `${name} contacts should reuse a failed-id Set when filtering deleted snapshots`)
   assert.doesNotMatch(source, /_HISTORY_READY_DELAY_MS|window\.setTimeout\(\(\) => \{\s*setHistoryReady\(true\)/, `${name} contacts should not add a fixed post-load history delay`)
   assert.match(source, /const \[historyReady, setHistoryReady\] = useState\(false\)/, `${name} contacts should have an explicit post-ready action-history gate`)
@@ -2088,7 +2088,7 @@ assert.match(
 // statement of that scope from the server (search kept, the client type chip not applied), so there is no per-render split left to keep single-pass.
 assert.match(
   returns,
-  /exportStatement\('returns-customer', \{ scope: 'customer', includeType: false \}\)[\s\S]{0,400}exportStatement\('returns-supplier', \{ scope: 'supplier', includeType: false \}\)|exportStatement\('returns-supplier', \{ scope: 'supplier', includeType: false \}\)[\s\S]{0,400}exportStatement\('returns-customer', \{ scope: 'customer', includeType: false \}\)/,
+  /\{ id: 'statement', label: scopeName,[^\n]*load: readStatement\(null\) \}/,
   'returns scope exports should read the complete server statement of the scope without narrowing by the client type selection',
 )
 assert.doesNotMatch(returns, /returnScopeSummary/, 'the loaded-rows scope split is gone; nothing re-filters the capped list for an export')
@@ -3072,12 +3072,12 @@ assert.match(
 )
 assert.match(
   filePickerModal,
-  /normalizedInitialSelectedKey = Array\.isArray\(initialSelected\) \? initialSelected\.filter\(Boolean\)\.join\('\\u0000'\) : ''[\s\S]*normalizedInitialSelectedKey \? normalizedInitialSelectedKey\.split\('\\u0000'\) : EMPTY_INITIAL_SELECTED[\s\S]*current\.length === next\.length && current\.every\(\(entry, index\) => entry === next\[index\]\)[\s\S]*\}, \[normalizedInitialSelectedKey, loadFiles, open\]\)/,
-  'file picker should not reset selected state or reload only because the normalized initial selection array identity changed',
+  /normalizedInitialSelectedKey = Array\.isArray\(initialSelected\) \? initialSelected\.filter\(Boolean\)\.join\('\\u0000'\) : ''[\s\S]*normalizedInitialSelectedKey \? normalizedInitialSelectedKey\.split\('\\u0000'\) : EMPTY_INITIAL_SELECTED[\s\S]*current\.length === next\.length && current\.every\(\(entry, index\) => entry === next\[index\]\)[\s\S]*\}, \[normalizedInitialSelectedKey, open\]\)[\s\S]{0,200}if \(open\) loadFiles\(\)\s*\}, \[loadFiles, open\]\)/,
+  'file picker should not reset selected state or reload only because the normalized initial selection array identity changed, and a page or search change keeps the ticks',
 )
 assert.match(
   filePickerModal,
-  /const notifyRef = useRef\(notify\)[\s\S]*notifyRef\.current = notify[\s\S]*notifyRef\.current\(getErrorMessage\(error, 'Failed to load files'\), 'error'\)[\s\S]*\}, \[mediaType, page, pageSize, search\]\)/,
+  /const notifyRef = useRef\(notify\)[\s\S]*notifyRef\.current = notify[\s\S]*notifyRef\.current\(getErrorMessage\(error, loadFailedText\.current\), 'error'\)[\s\S]*\}, \[mediaType, page, pageSize, search\]\)/,
   'file picker load effect should avoid unstable notify dependencies while retaining every request-scope dependency (page and pageSize each select a separate fetch)',
 )
 assert.match(
@@ -3258,7 +3258,7 @@ assert.match(
 )
 assert.match(
   filesPage,
-  /withLoaderTimeout\(\(\) => filesApi\.getAiResponses\(80\), label, AI_RESPONSES_LOAD_TIMEOUT_MS\)/,
+  /withLoaderTimeout\(\(\) => filesApi\.getAiResponses\(AI_RESPONSES_LIMIT\), label, AI_RESPONSES_LOAD_TIMEOUT_MS\)/,
   'AI response reads should timeout slow response requests',
 )
 assert.doesNotMatch(

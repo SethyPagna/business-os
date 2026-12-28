@@ -9,7 +9,6 @@ import {
   isTrackedRequestCurrent,
   withLoaderTimeout,
 } from '../../utils/loaders.ts'
-import { resolvePublicAssetUrl } from '../../utils/publicAssetUrls.ts'
 import { canonicalizePersistedMediaPath } from '../../utils/mediaUpload.ts'
 import {
   deleteFileAsset as deletePickerFileAsset,
@@ -18,6 +17,18 @@ import {
   uploadFileAsset as uploadPickerFileAsset,
 } from '../../api/fileTransport.ts'
 import PaginationControls, { clampPage, DEFAULT_PAGE_SIZE, TopPager } from '../shared/PaginationControls'
+import Copy from 'lucide-react/dist/esm/icons/copy.js'
+import Lock from 'lucide-react/dist/esm/icons/lock.js'
+import MoreHorizontal from 'lucide-react/dist/esm/icons/more-horizontal.js'
+import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
+import Upload from 'lucide-react/dist/esm/icons/upload.js'
+import CheckSquare from 'lucide-react/dist/esm/icons/check-square.js'
+import Square from 'lucide-react/dist/esm/icons/square.js'
+import FilterMenu from '../shared/FilterMenu'
+import LazyPortalMenu from '../shared/LazyPortalMenu'
+import FileTile, { FileTileSkeleton, TILE_CONTROL_CLASS, TILE_CORNER_CLASS, fileUrl } from './FileTile.tsx'
+import { picksParam, togglePick } from '../../utils/filterPicks.ts'
+import { useDebouncedValue } from '../../utils/useDebouncedValue.ts'
 
 const FILE_PICKER_LOAD_TIMEOUT_MS = 8000
 const FILE_PICKER_DELETE_TIMEOUT_MS = 12000
@@ -79,36 +90,15 @@ function deleteFileAssetRequest(id: string | number, options: { expectedUpdatedA
   return deletePickerFileAsset(id, options)
 }
 
-function AssetPreview({ asset }: { asset: FileAsset }) {
-  const previewUrl = resolvePublicAssetUrl(asset?.public_path) || asset?.browser_public_path || asset?.public_path
-  if (asset?.media_type === 'image') {
-    return (
-      <div className="aspect-[4/3] w-full overflow-hidden rounded-xl bg-slate-100">
-        <img src={previewUrl} alt={asset.original_name || ''} className="h-full w-full object-cover" loading="lazy" decoding="async" />
-      </div>
-    )
-  }
-  if (asset?.media_type === 'video') {
-    return (
-      <div className="aspect-[4/3] w-full overflow-hidden rounded-xl bg-slate-100">
-        <video src={previewUrl} className="h-full w-full object-cover" muted preload="metadata" />
-      </div>
-    )
-  }
-  return (
-    <div className="flex aspect-[4/3] w-full items-center justify-center rounded-xl bg-slate-100 px-3 text-center text-xs text-slate-500">
-      {asset?.mime_type || 'File'}
-    </div>
-  )
-}
+const PICKER_GRID_CLASS = 'grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5'
 
 export default function FilePickerModal({
   open,
   onClose,
   onSelect,
   onSelectMany,
-  mediaType = 'all',
-  title = 'Choose file',
+  mediaType: fixedType = 'all',
+  title: titleProp,
   multiple = false,
   initialSelected = EMPTY_INITIAL_SELECTED,
   layer = 'default',
@@ -124,7 +114,8 @@ export default function FilePickerModal({
   const [page, setPage] = useState(1)
   const [totalFiles, setTotalFiles] = useState(0)
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
-  const [search, setSearch] = useState('')
+  const [searchText, setSearchText] = useState('')
+  const search = useDebouncedValue(searchText, 250)
   const [uploading, setUploading] = useState(false)
   const [deletingAssetId, setDeletingAssetId] = useState<string | number | null>(null)
   const [selectedPaths, setSelectedPaths] = useState<string[]>([])
@@ -144,6 +135,15 @@ export default function FilePickerModal({
     const value = typeof t === 'function' ? t(key) : null
     return value && value !== key ? value : fallback
   }
+  const title = titleProp ?? tr('choose_file', 'Choose File')
+  // Several types at once; none ticked is All. A caller that wants one kind of file fixes it and shows no filter.
+  const [typePicks, setTypePicks] = useState<string[]>([])
+  const mediaType = fixedType !== 'all' ? fixedType : (picksParam(typePicks) ?? 'all')
+  const loadFailedText = useRef('')
+  loadFailedText.current = tr('files_load_failed', 'Failed to load files')
+  // Every file seen, so that one ticked on an earlier page is still handed over.
+  const knownAssets = useRef(new Map<string, FileAsset>())
+  files.forEach((asset) => { if (asset.public_path) knownAssets.current.set(asset.public_path, asset) })
 
   const loadFiles = useCallback(async () => {
     const requestId = beginTrackedRequest(loadRequestRef)
@@ -167,7 +167,7 @@ export default function FilePickerModal({
       setTotalFiles(nextTotal)
     } catch (error) {
       if (!isTrackedRequestCurrent(loadRequestRef, requestId)) return
-      notifyRef.current(getErrorMessage(error, 'Failed to load files'), 'error')
+      notifyRef.current(getErrorMessage(error, loadFailedText.current), 'error')
     } finally {
       if (isTrackedRequestCurrent(loadRequestRef, requestId)) setLoading(false)
     }
@@ -184,8 +184,12 @@ export default function FilePickerModal({
       if (current.length === next.length && current.every((entry, index) => entry === next[index])) return current
       return next
     })
-    loadFiles()
-  }, [normalizedInitialSelectedKey, loadFiles, open])
+  }, [normalizedInitialSelectedKey, open])
+
+  // Apart from the ticks: a new page or search must not clear what was ticked before it.
+  useEffect(() => {
+    if (open) loadFiles()
+  }, [loadFiles, open])
 
   useEffect(() => {
     if (!open) uploadAbortRef.current?.abort()
@@ -201,10 +205,10 @@ export default function FilePickerModal({
     // (the Worker refuses documents). 'document' still browses the CSV/PDF
     // assets uploaded before the ruling, so it keeps its filter but offers
     // no new upload type the server would refuse.
-    if (mediaType === 'image') return 'image/*'
-    if (mediaType === 'video') return 'video/mp4,video/quicktime,video/webm'
+    if (fixedType === 'image') return 'image/*'
+    if (fixedType === 'video') return 'video/mp4,video/quicktime,video/webm'
     return 'image/*,video/mp4,video/quicktime,video/webm'
-  }, [mediaType])
+  }, [fixedType])
 
   function toggleSelectedPath(asset: FileAsset): void {
     const publicPath = canonicalizePersistedMediaPath(asset?.public_path)
@@ -233,11 +237,11 @@ export default function FilePickerModal({
           asset = await uploadFileAssetRequest({ file, userId: user?.id, userName: user?.name, signal: controller.signal })
         } catch (error) {
           if (!isUploadTooLarge(error)) throw error
-          notify(`${file.name}: ${getErrorMessage(error, 'Upload failed')}`, 'error')
+          notify(`${file.name}: ${getErrorMessage(error, tr('files_upload_failed', 'Upload failed'))}`, 'error')
           continue
         }
         const publicPath = canonicalizePersistedMediaPath(asset?.public_path)
-        if (!publicPath) throw new Error('Upload completed without a stored file path.')
+        if (!publicPath) throw new Error(tr('files_upload_failed', 'Upload failed'))
         uploadedAssets.push({ ...asset, public_path: publicPath })
       }
       if (!uploadedAssets.length) return
@@ -259,7 +263,7 @@ export default function FilePickerModal({
         })
       }
     } catch (error) {
-      if (!controller.signal.aborted) notify(getErrorMessage(error, 'Upload failed'), 'error')
+      if (!controller.signal.aborted) notify(getErrorMessage(error, tr('files_upload_failed', 'Upload failed')), 'error')
     } finally {
       if (uploadAbortRef.current === controller) uploadAbortRef.current = null
       uploadInFlightRef.current = false
@@ -295,7 +299,7 @@ export default function FilePickerModal({
       await loadFiles()
       setSelectedPaths((current) => current.filter((entry) => entry !== asset.public_path))
     } catch (error) {
-      notify(getErrorMessage(error, 'Delete failed'), 'error')
+      notify(getErrorMessage(error, tr('files_delete_failed', 'Delete failed')), 'error')
     } finally {
       deleteInFlightRef.current = false
       setDeletingAssetId(null)
@@ -304,93 +308,112 @@ export default function FilePickerModal({
 
   if (!open) return null
 
-  // The picker IS paginated now (48 per page, Part 382 — it used to fetch
-  // the server's default 24-item first page with no way to reach the rest),
-  // but a multi-select session's selectedPaths can still run into the
-  // hundreds across pages, so checking membership with
-  // `selectedPaths.includes(...)` once per rendered file was an
-  // O(files x selectedPaths) scan on every render, same shape as the
-  // productGrouping.ts fix elsewhere in this project. A Set gives
-  // O(1) membership checks for both the per-file render loop below and
-  // the selectedAssets derivation.
+  // A Set: a long multi-page selection is looked up once per tile on every render.
   const selectedPathSet = new Set(selectedPaths)
-  const selectedAssets = files.filter((asset) => selectedPathSet.has(asset.public_path || ''))
+  const selectedAssets = selectedPaths.map((path) => knownAssets.current.get(path)).filter((asset): asset is FileAsset => !!asset)
 
   const pager = (
-    <PaginationControls compact rangeAsPageSize page={page} pageSize={pageSize} totalItems={totalFiles} label={tr('files', 'files')} t={(key) => tr(key, key)} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1) }} />
+    <PaginationControls compact rangeAsPageSize page={page} pageSize={pageSize} totalItems={totalFiles} label={tr('files', 'Files')} t={(key) => tr(key, key)} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1) }} />
   )
+
+  function renderTile(asset: FileAsset) {
+    const publicPath = asset.public_path || ''
+    const isSelected = selectedPathSet.has(publicPath)
+    const name = asset.original_name || ''
+    const choose = () => {
+      if (multiple) { toggleSelectedPath(asset); return }
+      if (publicPath) onSelect?.(publicPath, asset)
+      onClose()
+    }
+    return (
+      <FileTile
+        key={asset.id}
+        asset={asset}
+        name={name}
+        size={asset.byte_size}
+        selected={isSelected}
+        openLabel={`${tr('select', 'Select')} ${name}`}
+        onOpen={choose}
+        tick={multiple ? (
+          <button type="button" data-file-tick="" className={TILE_CORNER_CLASS} onClick={choose} aria-pressed={isSelected} aria-label={`${tr('select', 'Select')} ${name}`}>
+            <span className={TILE_CONTROL_CLASS}>{isSelected ? <CheckSquare className="h-4 w-4 text-blue-600" /> : <Square className="h-4 w-4" />}</span>
+          </button>
+        ) : null}
+        menu={(
+          <LazyPortalMenu
+            align="auto"
+            items={[
+              { label: tr('files_copy_link', 'Copy link'), icon: <Copy className="h-4 w-4" />, onClick: () => void navigator.clipboard?.writeText(fileUrl(asset) || publicPath).then(() => notify(tr('copied', 'Copied'), 'success'), () => notify(tr('copy_failed', 'Copy failed'), 'error')) },
+              {
+                label: tr('delete', 'Delete'),
+                icon: asset.canDelete ? <Trash2 className="h-4 w-4" /> : <Lock className="h-4 w-4" />,
+                color: 'red' as const,
+                disabled: deletingAssetId != null,
+                onClick: () => void handleDelete(asset),
+              },
+            ]}
+            trigger={(
+              <button type="button" data-file-menu="" className={TILE_CORNER_CLASS} aria-label={`${tr('more', 'More')} ${name}`}>
+                <span className={TILE_CONTROL_CLASS}><MoreHorizontal className="h-4 w-4" /></span>
+              </button>
+            )}
+          />
+        )}
+        badge={asset.usageCount ? null : tr('files_not_used', 'Not used')}
+      />
+    )
+  }
   return (
-    // Library uploads/deletes commit immediately; selectedPaths is only the
-    // picker choice that Cancel intentionally discards. Closing cannot lose
-    // an uncommitted library write, so this modal is explicitly read-only.
+    // Uploads and deletes save at once; the ticks are only a choice, so closing loses no write.
     <Modal title={title} onClose={onClose} wide layer={layer} unsavedChanges="read-only">
-      <div className="space-y-4">
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <input className="input flex-1" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={tr('search_files', 'Search files')} />
-          <button type="button" className="btn-primary" onClick={() => inputRef.current?.click()} disabled={uploading || deletingAssetId != null}>
-            {uploading ? tr('uploading', 'Uploading...') : tr('upload_file', 'Upload file')}
+      <div className="space-y-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <input className="input h-10 min-w-0 flex-1 text-sm" value={searchText} onChange={(event) => setSearchText(event.target.value)} placeholder={tr('search_files', 'Search files')} aria-label={tr('search_files', 'Search files')} />
+          {fixedType === 'all' ? (
+            <FilterMenu
+              label={tr('filters', 'Filters')}
+              activeCount={typePicks.length ? 1 : 0}
+              compact
+              onClear={() => setTypePicks([])}
+              sections={[{
+                id: 'type',
+                label: tr('type', 'Type'),
+                multiple: true,
+                options: [
+                  { id: 'all', label: tr('all', 'All'), active: !typePicks.length, onClick: () => setTypePicks([]) },
+                  ...([['image', tr('images', 'Images')], ['video', tr('videos', 'Videos')], ['document', tr('documents', 'Documents')]] as Array<[string, string]>)
+                    .map(([id, label]) => ({ id, label, active: typePicks.includes(id), onClick: () => setTypePicks((current) => togglePick(current, id)) })),
+                ],
+              }]}
+            />
+          ) : null}
+          <button type="button" className="btn-primary inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap px-3 text-sm" onClick={() => inputRef.current?.click()} disabled={uploading || deletingAssetId != null}>
+            <Upload className="h-4 w-4" />
+            {uploading ? tr('files_uploading', 'Uploading') : tr('files_upload', 'Upload')}
           </button>
           <input ref={inputRef} type="file" accept={accept} multiple={multiple} className="hidden" onChange={handleUpload} disabled={uploading || deletingAssetId != null} />
         </div>
 
-        {!loading ? <div className="mb-2 flex justify-center"><TopPager>{pager}</TopPager></div> : null}
-        {loading ? <div className="py-10 text-center text-sm text-slate-400">{tr('loading', 'Loading...')}</div> : null}
-        {!loading && !files.length ? <div className="rounded-2xl border border-dashed border-slate-200 px-4 py-10 text-center text-sm text-slate-500">{tr('no_files_yet', 'No files yet.')}</div> : null}
-
-        {files.length ? (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {files.map((asset) => {
-              const publicPath = asset.public_path || ''
-              const isSelected = selectedPathSet.has(publicPath)
-              return (
-                <div key={asset.id} className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
-                  <AssetPreview asset={asset} />
-                  <div className="mt-3 min-w-0">
-                    <div className="detail-scroll-text text-sm font-semibold text-slate-900" title={asset.original_name}>{asset.original_name}</div>
-                    <div className="mt-1 text-xs text-slate-500">{asset.media_type || 'file'}{asset.byte_size ? ` · ${(asset.byte_size / 1024).toFixed(0)} KB` : ''}</div>
-                    {asset.usageCount ? <div className="mt-1 text-[11px] text-amber-600">{asset.usageCount} use(s)</div> : <div className="mt-1 text-[11px] text-emerald-600">Unused</div>}
-                  </div>
-                  <div className="mt-3 grid grid-cols-2 gap-2">
-                    {multiple ? (
-                      <button type="button" className={`min-w-0 justify-center px-2.5 text-sm sm:px-3 ${isSelected ? 'btn-primary' : 'btn-secondary'}`} onClick={() => toggleSelectedPath(asset)}>
-                        {isSelected ? tr('selected', 'Selected') : tr('select', 'Select')}
-                      </button>
-                    ) : (
-                      <button type="button" className="btn-primary min-w-0 justify-center px-2.5 text-sm sm:px-3" onClick={() => { if (publicPath) onSelect?.(publicPath, asset); onClose() }}>
-                        {tr('select', 'Select')}
-                      </button>
-                    )}
-                    <button type="button" className="btn-secondary min-w-0 justify-center px-2.5 text-sm sm:px-3" onClick={() => navigator.clipboard?.writeText(resolvePublicAssetUrl(publicPath) || asset.browser_public_path || publicPath).catch(() => {})} title={tr('copy', 'Copy')}>
-                      <span className="hidden sm:inline">{tr('copy', 'Copy')}</span>
-                      <span className="sm:hidden">{tr('copy', 'Copy').slice(0, 4)}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-secondary col-span-2 min-w-0 justify-center px-2.5 text-sm sm:px-3"
-                      onClick={() => handleDelete(asset)}
-                      disabled={!asset.canDelete || deletingAssetId != null}
-                      title={tr('delete', 'Delete')}
-                    >
-                      {deletingAssetId === asset.id ? tr('deleting', 'Deleting...') : tr('delete', 'Delete')}
-                    </button>
-                  </div>
-                </div>
-              )
-            })}
+        <div className="flex min-h-10 flex-wrap items-center justify-between gap-2">
+          <span className="whitespace-nowrap text-xs text-slate-500">{loading && !files.length ? '' : tr('files_count', 'Files: {count}').replace('{count}', totalFiles.toLocaleString())}</span>
+          {!loading || files.length ? <TopPager>{pager}</TopPager> : null}
+        </div>
+        {loading && !files.length ? (
+          <div className={PICKER_GRID_CLASS} aria-hidden="true">
+            {Array.from({ length: 10 }).map((_, index) => <FileTileSkeleton key={`picker-skeleton-${index}`} />)}
           </div>
         ) : null}
-
-        {!loading ? <div className="mt-3 flex justify-center">{pager}</div> : null}
+        {!loading && !files.length ? <div className="rounded-2xl border border-dashed border-slate-200 px-4 py-10 text-center text-sm text-slate-500">{tr('no_files_yet', 'No files yet.')}</div> : null}
+        {files.length ? <div className={PICKER_GRID_CLASS}>{files.map(renderTile)}</div> : null}
+        {!loading || files.length ? <div className="mt-3 flex justify-center">{pager}</div> : null}
 
         {multiple ? (
           <div className="flex flex-col gap-3 border-t border-slate-200 pt-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="text-sm text-slate-500">
-              {selectedAssets.length ? `${selectedAssets.length} ${tr('files', 'Files').toLowerCase()} ${tr('selected', 'selected').toLowerCase()}` : tr('no_files_selected', 'No files selected')}
+            <div className="flex min-h-10 items-center gap-2 text-sm text-slate-500">
+              {selectedAssets.length ? tr('files_selected_count', 'Selected: {count}').replace('{count}', String(selectedAssets.length)) : tr('no_files_selected', 'No files selected')}
+              {selectedPaths.length ? <button type="button" className="btn-secondary h-10 text-sm" onClick={() => setSelectedPaths([])}>{tr('clear', 'Clear')}</button> : null}
             </div>
-            <div className="flex flex-wrap gap-2">
-              <button type="button" className="btn-secondary text-sm" onClick={onClose}>
-                {tr('cancel', 'Cancel')}
-              </button>
+            <div className="flex flex-wrap justify-end gap-2">
               <button
                 type="button"
                 className="btn-primary text-sm"

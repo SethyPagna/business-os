@@ -1,8 +1,9 @@
 // The cancellation answers for ONE sale -- reason, note and the optional lost
 // fee -- shared by the single-sale dialog and every row of the bulk review, so
 // the two can never ask different questions.
+import { useEffect, useId, useRef } from 'react'
 import { rielCashAmountValid } from '../../utils/saleStatusResolution.ts'
-import { RequiredMark } from '../shared/fieldMarks.tsx'
+import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
 
 export type CancelReason = 'mistake' | 'buyer_refused' | 'other'
 
@@ -31,9 +32,18 @@ export function cancelFeeRielInvalid(value: Pick<CancelFieldsValue, 'cancel_fee_
   return !rielCashAmountValid(value.cancel_fee_khr)
 }
 
+/** "Other" without a word of what happened. Confirm stays pressable then, so a press can show where. */
+export function cancelNoteMissing(value: CancelFieldsValue): boolean {
+  return value.cancel_reason === 'other' && !value.cancel_note.trim()
+}
+
 /** A sale cannot be cancelled without a reason, and "Other" must say what happened. */
 export function cancelFieldsComplete(value: CancelFieldsValue): boolean {
-  return !!value.cancel_reason && (value.cancel_reason !== 'other' || value.cancel_note.trim().length > 0) && !cancelFeeRielInvalid(value)
+  return cancelFieldsPressable(value) && !cancelNoteMissing(value)
+}
+
+export function cancelFieldsPressable(value: CancelFieldsValue): boolean {
+  return !!value.cancel_reason && !cancelFeeRielInvalid(value)
 }
 
 export function cancelFieldsDirty(value: CancelFieldsValue): boolean {
@@ -44,16 +54,22 @@ export function cancelFieldsDirty(value: CancelFieldsValue): boolean {
     || value.cancel_fee_note.trim().length > 0
 }
 
-export default function CancelSaleFields({ value, onChange, disabled = false, withFee, tr }: {
+export default function CancelSaleFields({ value, onChange, disabled = false, withFee, tried = false, tr }: {
   value: CancelFieldsValue
   onChange: (patch: Partial<CancelFieldsValue>) => void
   disabled?: boolean
+  /** A press on Confirm was refused: show what is missing. */
+  tried?: boolean
   /** A lost fee belongs to ONE sale, so the single dialog and each bulk row ask for it. */
   withFee: boolean
   tr: Translate
 }) {
   const noteRequired = value.cancel_reason === 'other'
-  const noteLabel = noteRequired ? `${tr('cancel_note_required', 'What happened?')} *` : tr('cancel_note_placeholder', 'Details')
+  const noteLabel = noteRequired ? tr('cancel_note_required', 'What happened?') : tr('cancel_note_placeholder', 'Details')
+  const noteId = useId()
+  const note = useRef<HTMLTextAreaElement>(null)
+  const noteWrong = tried && cancelNoteMissing(value)
+  useEffect(() => { if (tried && cancelNoteMissing(value)) note.current?.focus() }, [tried]) // eslint-disable-line react-hooks/exhaustive-deps
   const feeLabel = tr('cancel_lost_fee', 'Money lost on this sale')
   return (
     <div className="space-y-2">
@@ -73,14 +89,18 @@ export default function CancelSaleFields({ value, onChange, disabled = false, wi
           </button>
         ))}
       </div>
+      {noteRequired ? <label htmlFor={noteId} className="block text-xs font-medium leading-relaxed text-gray-600 dark:text-gray-300">{noteLabel}<RequiredMark /></label> : null}
       <textarea
-        className="input min-h-[56px] w-full resize-none text-sm"
+        ref={note}
+        id={noteId}
+        className={`input min-h-[56px] w-full resize-none text-sm ${noteWrong ? INVALID_INPUT_CLASS : ''}`}
         disabled={disabled}
         value={value.cancel_note}
         onChange={(event) => onChange({ cancel_note: event.target.value })}
-        placeholder={noteLabel}
+        placeholder={noteRequired ? undefined : noteLabel}
         aria-label={noteLabel}
         aria-required={noteRequired}
+        aria-invalid={noteWrong || undefined}
       />
       {withFee ? (
         <div role="group" aria-label={feeLabel} className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/60 p-2 dark:border-amber-700/50 dark:bg-amber-900/20">

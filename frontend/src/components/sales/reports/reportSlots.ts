@@ -8,6 +8,8 @@ export interface ReportSlots {
   exportSlot?: HTMLElement | null
   /** Inside the report window, whose own header already names the report. */
   windowed?: boolean
+  /** Closes the preview a link stands in, before the page changes. */
+  leave?: () => void
 }
 
 export const ReportSlotsContext = createContext<ReportSlots>({})

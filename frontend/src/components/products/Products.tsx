@@ -1602,6 +1602,7 @@ function ProductsFullEditor() {
   // row beside info/History/Manage (user, Aug 31). null when that section is
   // not mounted, so the header controls disappear with it.
   const [ledgerActions, setLedgerActions] = useState<StockChangeHeaderActions | null>(null)
+  const clearFiltersRef = useRef(() => {})
   const productWorkIntentRef = useRef({ revision: 0, modal: null as ProductModalMode, stockSession: false })
   const [stockSession, setStockSessionState] = useState<ProductsStockSession | null>(null)
   const setStockSession = useCallback((next: ProductsStockSession | null) => {
@@ -1625,6 +1626,8 @@ function ProductsFullEditor() {
       if (!raw) return
       try {
         const payload = JSON.parse(raw) as { stockFilter?: unknown; search?: unknown; unit?: unknown; brand?: unknown; category?: unknown }
+        // A link names one product: a filter left on from before would hide it, and the list would look empty.
+        if (String(payload?.search || '').trim()) clearFiltersRef.current()
         const stockState = String(payload?.stockFilter || '')
         if (stockState === 'low' || stockState === 'out' || stockState === 'in_stock') setStockFilter(stockState)
         const focusSearch = String(payload?.search || '').trim()
@@ -4195,7 +4198,8 @@ function ProductsFullEditor() {
     // the export walks) is untouched by it.
   }) + (searchMode === 'OR' ? 1 : 0) + (hideZeroStockRows ? 1 : 0)
 
-  const clearAllFilters = useCallback(() => {
+  // Everything that can hide a product; the order of the list stays.
+  const clearHidingFilters = useCallback(() => {
     setCatFilter(new Set())
     setBrandFilter(new Set())
     setBranchFilter('all')
@@ -4206,6 +4210,12 @@ function ProductsFullEditor() {
     setIssueFilter('all')
     setPromoFilter('all')
     setMergedFilter('all')
+    setHideZeroStockRows(false)
+  }, [])
+  clearFiltersRef.current = clearHidingFilters
+
+  const clearAllFilters = useCallback(() => {
+    clearHidingFilters()
     // setInitialFilter('all') removed -- no setter exists anymore, and
     // initialFilter is permanently 'all' already (see its declaration).
     // Name A-Z is the actual default sort for this page (see the initial
@@ -4214,8 +4224,7 @@ function ProductsFullEditor() {
     // than restoring the real default.
     setProductSortDirection('name_asc')
     setSearchMode('AND')
-    setHideZeroStockRows(false)
-  }, [])
+  }, [clearHidingFilters])
 
   const handleSearchInputChange = useCallback((value: string) => {
     // A fresh search is exactly the "search again" moment

@@ -758,14 +758,13 @@ export function unwireProductImages(productIds: Array<string | number>): Promise
 export function backfillProductSupplier(
   productId: string | number,
   supplierId: number,
-  batchIds?: Array<number>,
-): Promise<{ success?: boolean; updated?: number; actionHistoryId?: number | null; error?: string } | null> {
+  batchIds: Array<number>,
+): Promise<{ success?: boolean; updated?: number; already?: boolean; actionHistoryId?: number | null; error?: string } | null> {
   return route(
     'products:backfillSupplier',
     () => apiFetch('POST', `/api/products/${encodeId(productId)}/suppliers/backfill`, {
-      supplierId,
-      ...(Array.isArray(batchIds) ? { batchIds } : {}),
-    }) as Promise<{ success?: boolean; updated?: number; actionHistoryId?: number | null; error?: string }>,
+      supplierId, batchIds,
+    }) as Promise<{ success?: boolean; updated?: number; already?: boolean; actionHistoryId?: number | null; error?: string }>,
     null,
     true,
   )

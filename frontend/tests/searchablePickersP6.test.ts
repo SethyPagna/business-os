@@ -255,39 +255,8 @@ function pickerProp<T>(file: string, idPrefix: string, prop: string, bindings: R
 type Pick = (value: string, option?: SuggestionOption) => void
 const translate = (_key: string, fallback: string): string => fallback
 
-check('stock-in supplier filtering keeps duplicate-name keys distinct and supports none, all and clearing', () => {
-  const file = 'components/contacts/StockInInvoicesSection.tsx'
-  const id = 'stock-in-invoice-supplier'
-  let selected = 'all'
-  let query = ''
-  let page = 5
-  const options = pickerProp<SuggestionOption[]>(file, id, 'options', {
-    tr: translate, supplierKey: selected,
-    supplierOptions: [{ key: 'supplier:11', name: 'Same long supplier name' }, { key: 'supplier:22', name: 'Same long supplier name' }],
-  })
-  const matches = buildSuggestionMatches(options, 'long supplier')
-  assert.deepEqual(matches.map(option => option.payload), ['supplier:11', 'supplier:22'])
-  const pick = pickerProp<Pick>(file, id, 'onChange', {
-    changeFilter: (apply: () => void) => { apply(); page = 1 },
-    setSupplierQuery: (value: string) => { query = value },
-    setSupplierKey: (value: string) => { selected = value },
-  })
-  pick(matches[1].value, matches[1])
-  assert.equal(selected, 'supplier:22', 'the label must not replace the request key')
-  assert.equal(page, 1, 'choosing or clearing a supplier resets pagination')
-  pick('Same long supplier name')
-  assert.equal(selected, 'all', 'typing an exact duplicate label must not silently pick the first ID')
-  pick(options[1].value, options[1])
-  assert.equal(selected, 'none')
-  pick(options[0].value, options[0])
-  assert.equal(selected, 'all')
-  assert.equal(query, '')
-  pick(matches[0].value, matches[0])
-  pick('')
-  assert.equal(selected, 'all')
-  assert.equal(query, '')
-  assert.match(read(file), /setSupplierKey\('all'\); setSupplierQuery\(''\)/, 'the Clear button resets both key and visible query')
-})
+// The stock-in supplier choice is part of the Filters panel now; its keys (two suppliers of one name stay two choices) are
+// driven in contactFilterPicks.test.ts.
 
 check('bulk category/unit search never commits arbitrary typed text, and clearing still means keep current', () => {
   const file = 'components/products/Products.tsx'

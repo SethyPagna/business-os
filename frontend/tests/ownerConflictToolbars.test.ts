@@ -94,7 +94,9 @@ try {
     await check('scrolling toolbar '+label,async()=>{
       const row=page.locator('[data-conflict-toolbar]');assert.equal(await row.count(),1)
       const geometry=await row.evaluate(el=>{const children=Array.from(el.children).map(n=>n.getBoundingClientRect());return{wrap:getComputedStyle(el).flexWrap,overflow:getComputedStyle(el).overflowX,tops:children.map(b=>Math.round(b.top+b.height/2)),pageOverflow:document.documentElement.scrollWidth>innerWidth}})
-      assert.equal(geometry.wrap,'nowrap');assert.ok(['auto','scroll'].includes(geometry.overflow));assert.ok(Math.max(...geometry.tops)-Math.min(...geometry.tops)<8,JSON.stringify(geometry));assert.equal(geometry.pageOverflow,false)
+      // Contacts wraps on a phone so its pager stays on screen; everywhere else the row is one line that scrolls.
+      if(kind==='contacts'&&width<640){assert.equal(geometry.wrap,'wrap');assert.equal(geometry.pageOverflow,false)}
+      else{assert.equal(geometry.wrap,'nowrap');assert.ok(['auto','scroll'].includes(geometry.overflow));assert.ok(Math.max(...geometry.tops)-Math.min(...geometry.tops)<8,JSON.stringify(geometry));assert.equal(geometry.pageOverflow,false)}
       if(kind==='products'){const select=page.getByRole('button',{name:packs[lang].type,exact:true});await select.click();await page.locator('[data-app-select-option="leading_zero"]').click();const scroll=await row.evaluate(el=>({scroll:el.scrollWidth,width:el.clientWidth}));if(width===375)assert.ok(scroll.scroll>scroll.width,'long selected filter scrolls locally');await select.focus();await page.keyboard.press('Enter');await page.keyboard.press('Escape')}
       else{
         assert.equal(await page.getByText(splitSentences(packs[lang].duplicates_tab_hint.replace('{table}',packs[lang].customers.toLowerCase()))[0]).count(),0,'the retired hint, drawn plain or as numbered rows')

@@ -69,7 +69,7 @@ export default function RecordReportExport({ exporter, p, kind }: {
       </span>}>
       <div data-reports-fold className="min-w-0">
         <p className="mb-2 text-xs">{[completed.subtitle, ...completed.metadata].join(' · ')}</p>
-        <ReportSlotsContext.Provider value={{ columns: previewColumns }}>
+        <ReportSlotsContext.Provider value={{ columns: previewColumns, leave: exporter.close }}>
           <ReportTable surfaceKey={`reports-${kind}-export`} columns={completed.columns} rows={completed.rows.slice(0, limit)} rowKey={row => String(row.id)}
             style="excel" fmtMoney={completed.fmtMoney} labels={tableLabels(tr)} totalsRow={completed.totals} maxHeight="calc(50 * var(--app-vh))"
             footer={completed.rowCount > limit ? <Button size="sm" className="min-h-11 min-w-11" variant="secondary" onClick={() => setLimit(n => n + 250)}>{tr('load_more', 'Load more')} ({fmtInt(Math.min(limit, completed.rowCount))}/{fmtInt(completed.rowCount)})</Button> : null} />

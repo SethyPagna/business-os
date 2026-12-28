@@ -133,7 +133,7 @@ await runTest('contact/sales list exports use XLSX (barcode-as-text safe), not p
     // barcode-safety decision this test protects) with CSV behind an
     // explicit Excel-breaks-barcodes warning. The pin follows the intent:
     // the dialog is the only export path, the old direct CSV call is gone.
-    assert.match(source, /ExportOptionsDialog/, `${file} should export through the shared ExportOptionsDialog`)
+    assert.match(source, /ExportStepsDialog/, `${file} should export through the shared export window`)
     assert.doesNotMatch(source, /downloadCSV\(`[^`]+\.csv`/, `${file} should not still call the old downloadCSV export path`)
   }
   const salesSource = fs.readFileSync(new URL('../src/components/sales/Sales.tsx', import.meta.url), 'utf8')
