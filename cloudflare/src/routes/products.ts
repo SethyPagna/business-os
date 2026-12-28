@@ -10652,16 +10652,17 @@ app.get('/possible-duplicates/merge-preview', async (c) => {
     .filter((id) => Number.isSafeInteger(id) && id > 0)
   if (keepMode && groupIds.length > 12) return c.json({ code: 'resolve_group_too_large', error: 'Resolve at most 12 products at a time.' }, 400)
   const beforeReview = await readResolveProductGroup(db, keepMode ? groupIds : [keepId, mergeId], keepId)
-  const branchRows = await db.prepare('SELECT id, name FROM branches').all<{ id: number; name: string }>({})
+  // Only the newest merge into a product can be undone, so this one closes the Undo of earlierMerges. Read with the branches:
+  // the preview's number of queries stays what it was.
+  const branchRows = await db.prepare(`SELECT id, name, (SELECT COUNT(*) FROM undo_snapshots WHERE kind IN ('product.merge', @child)
+    AND status = 'applied' AND json_extract(payload_json, '$.keeperId') = @keepId) AS earlierMerges FROM branches`)
+    .all<{ id: number; name: string; earlierMerges: number }>({ child: PRODUCT_MERGE_GROUP_CHILD_KIND, keepId })
   const branchNameById = new Map<number, string>(branchRows.map((b) => [b.id, b.name]))
-  const [stockImpact, pricing, identity, closingSessions, earlierMerges] = await Promise.all([
+  const [stockImpact, pricing, identity, closingSessions] = await Promise.all([
     readMergeStockImpact(db, mergeId, branchNameById),
     readMergePricingChange(db, keepId, mergeId),
     readMergeIdentityDiff(db, keepId, mergeId),
     readOpenStockSessions(db, [keepId, mergeId]),
-    // Only the newest merge into a product can be undone, so this one closes the Undo of these.
-    db.prepare(`SELECT COUNT(*) AS n FROM undo_snapshots WHERE kind IN ('product.merge', @child) AND status = 'applied'
-      AND json_extract(payload_json, '$.keeperId') = @keepId`).get<{ n: number }>({ child: PRODUCT_MERGE_GROUP_CHILD_KIND, keepId }),
   ])
   const numericIssue = mergeNumericRefusal(identity)
   // keep=1: the Resolve grid's Keep merge (N1/N3). A name or barcode
@@ -10718,7 +10719,7 @@ app.get('/possible-duplicates/merge-preview', async (c) => {
     pricing,
     // Merging closes these stock-in sessions' Undo; said before the reviewer confirms.
     closesStockSessions: closingSessions.map((session) => session.operationId),
-    closesMergeUndo: Number(earlierMerges?.n || 0),
+    closesMergeUndo: Number(branchRows[0]?.earlierMerges || 0),
     // The gate the client has always read and the server has never sent.
     identity,
     ...(keepMode ? {
