@@ -170,7 +170,8 @@ assert.match(coreSource, /SALES_RESET_TABLES = \[[^\]]*?'sale_record_events',[^\
 assert.match(systemSource, /const tables = await presentResetTables\(db, mode === 'all' \? \[\.\.\.SALES_RESET_TABLES, \.\.\.FULL_RESET_EXTRA_TABLES\] : SALES_RESET_TABLES\)[\s\S]*?resetDeleteStatements\(tables\)/)
 // The factory list passes through presentResetTables (a migration-gated table
 // such as 0193's is skipped only while absent) and stays inside the guard.
-assert.match(systemSource, /executeStockTransaction\(db, guardSaleRecordReset\(resetDeleteStatements\(await presentResetTables\(db, FACTORY_RESET_TABLES\)\), user\), 'retry'\)/)
+assert.match(systemSource, /await runReset\(db, resetDeleteStatements\(await presentResetTables\(db, FACTORY_RESET_TABLES\)\), user, seen\.still\)/)
+assert.match(systemSource, /executeStockTransaction\(db, guardSaleRecordReset\(\[\.\.\.statements, mark\], actor, seen, token\), 'retry'\)/)
 
 db.close()
 console.log('PASS 0140 event/return receipt schema, byte bounds, identity, immutability, restore/reset guards, FK order, and lifecycle coverage')

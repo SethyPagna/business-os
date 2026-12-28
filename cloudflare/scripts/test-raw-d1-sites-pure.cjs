@@ -13,7 +13,7 @@ const SRC = path.join(ROOT, 'cloudflare', 'src')
 
 // file (under cloudflare/src) -> number of raw sites at 6.0.1039
 const ALLOWED = {
-  'lib/backup.ts': 36, // backup and restore run against the binding directly, outside any request budget (10 of these were hidden from this count until it read `/uploads/*` in a comment rightly); the newest read, once each, the columns and the update list a set is compared with, put accounts back inside the delete, count for the dry run and the report what a restore of an older set removes, and keep the old cashier names over it (all reads go to countRawRows)
+  'lib/backup.ts': 36, // backup and restore run against the binding directly, outside any request budget (10 of these were hidden from this count until it read `/uploads/*` in a comment rightly); the newest: readLiveVersion (the columns and the update list a set is compared with), readInsertGuards and askInsertGuards (the rules that would refuse a row), sameRowsGuard (nothing was saved meanwhile), insertStatements (the lists of rows), the foreign key checks put off for a table that points at itself, what a restore of an older set removes, and the old cashier names kept over it (all reads go to countRawRows)
   'lib/maintenance.ts': 9, // the maintenance fence is read before the metered wrapper exists; 8 and 9 lift the database-move hold the same way
   'lib/productWrites.ts': 7, // product write batches built on the binding
   'lib/readBudgetCount.ts': 2, // the governor's own flush and zone read: they report their meta rows to the counter themselves, so they must not count through the wrapper

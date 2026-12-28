@@ -121,10 +121,4 @@ module.exports = {
   'src/routes/sales.ts sales update': 'create and edit: POST /api/sales, status, cancel, cancel fee, historical line -- revision triggers on the sale, lines, allocations and fees',
   'src/routes/settings.ts sales update': 'edit: payment-method rename over history -- revision trigger on the sale (aliased UPDATE)',
   'src/routes/system.ts DYNAMIC delete': 'wholesale: reset-data, reset-section and factory reset delete each table of a configured list, the sale tables among them (DELETE FROM "table") -- delete triggers fire (not restore mode); the data epoch rotates afterwards',
-  'src/routes/system.ts return_item_batch_allocations delete': 'wholesale: reset-data and factory reset delete the sale tables -- delete triggers; the data epoch rotates afterwards',
-  'src/routes/system.ts return_items delete': 'wholesale: reset-data and factory reset delete the sale tables -- delete triggers; the data epoch rotates afterwards',
-  'src/routes/system.ts returns delete': 'wholesale: reset-data and factory reset delete the sale tables -- delete triggers; the data epoch rotates afterwards',
-  'src/routes/system.ts sale_item_batch_allocations delete': 'wholesale: reset-data and factory reset delete the sale tables -- delete triggers; the data epoch rotates afterwards',
-  'src/routes/system.ts sale_items delete': 'wholesale: reset-data and factory reset delete the sale tables -- delete triggers; the data epoch rotates afterwards',
-  'src/routes/system.ts sales delete': 'wholesale: reset-data and factory reset delete the sale tables -- delete triggers; the data epoch rotates afterwards',
 }
