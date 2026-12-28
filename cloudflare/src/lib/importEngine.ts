@@ -1916,14 +1916,15 @@ const EMPTIED_ROWS_SHOWN = 50
 /**
  * The saved values that the empty cells of a contact file would empty. "Overwrite" takes the file as it stands, so an empty cell
  * empties the value (a note never); it does so only after the person read this list and said so. A row that is left out or becomes
- * a contact of its own empties nothing. `list` stands for exactly these rows: the person's yes names it, and counts for no other list.
+ * a contact of its own empties nothing. `list` stands for exactly these rows and fields: the person's yes names it, and counts for
+ * no other list. It is put together by fields, so that it stays below the 2 MB of one value for the longest file.
  */
 export async function contactValuesToEmpty(db: D1Compat, jobId: string, decisions: unknown): Promise<{ values: number; contacts: number; list: string; rows: Array<{ row: number; name: string; fields: string[] }> } | null> {
   const rows = await db.staging.prepare(`WITH listed AS MATERIALIZED (
       SELECT row_number AS row, COALESCE(json_extract(result_json,'$.data.name'), '') AS name, json_extract(result_json,'$.existingId') AS contact, json_extract(result_json,'$.emptied') AS fields
       FROM import_job_rows WHERE ${CONTACT_ROWS_THAT_EMPTY} AND action='update' ORDER BY row_number)
     SELECT row, name, fields, COUNT(*) OVER () AS contacts, SUM(json_array_length(fields)) OVER () AS value_count,
-      CASE WHEN ROW_NUMBER() OVER (ORDER BY row) = 1 THEN (SELECT group_concat(row || ':' || contact || ':' || length(fields)) FROM listed) END AS list
+      CASE WHEN ROW_NUMBER() OVER (ORDER BY row) = 1 THEN (SELECT group_concat(fields || who) FROM (SELECT fields, group_concat(row || ':' || contact) AS who FROM listed GROUP BY fields)) END AS list
     FROM listed ORDER BY row LIMIT ${EMPTIED_ROWS_SHOWN}`)
     .all<{ row: number; name: string; fields: string; contacts: number; value_count: number; list: string | null }>({ id: jobId, decisions: JSON.stringify(decisions ?? {}) })
   if (!rows.length) return null

@@ -145,6 +145,22 @@ cases['two rows of one contact: an empty cell of the later row does not undo the
   assert.equal((await s.imports.approve(id, await say(s, id))).status, 200)
   assert.deepEqual([contact(w, 'customers').email, JSON.parse(contact(w, 'customers').address)[0].address], ['new@example.test', null])
 }
+cases['a yes about one value is no yes about another value of the same contact, also when their names are equally long'] = async (s, w) => {
+  save(w, 'suppliers')
+  const street = (text) => JSON.stringify([{ label: 'Default', name: null, phone: '012 700 001', email: null, address: text, area: null }])
+  w.exec(`UPDATE suppliers SET email=NULL, contact_person=NULL, address='${street(null)}' WHERE id=${ID}`)
+  const id = await s.imports.prepare(file('suppliers', [{ name: 'Mina Kept', phone: '012 700 001', company: '', address: '' }]))
+  assert.deepEqual((await reviewOf(s, id)).emptied.rows[0].fields, ['company'])
+  const shown = await say(s, id)
+  assert.equal((await s.imports.approve(id, { ...shown, empty_cells: 'keep' })).status, 200)
+  // By hand, the company goes and a street comes. Retry reads the file again; the old window still has its list of the company.
+  w.exec(`UPDATE suppliers SET company=NULL, address='${street('New street 5')}' WHERE id=${ID}`)
+  assert.equal((await s.call('POST', `/api/import-jobs/${id}/retry`, {})).status, 200)
+  await s.imports.drain()
+  assert.deepEqual((await reviewOf(s, id)).emptied.rows[0].fields, ['address'])
+  asks(await s.imports.approve(id, shown), 1, 1, 'the yes was about the company')
+  assert.match(contact(w, 'suppliers').address, /New street 5/)
+}
 cases['empty columns of extra options, and Retry: the question comes again'] = async (s, w) => {
   save(w, 'customers')
   const extra = { name: 'Mina Kept', phone: '012 700 001', contact_label_1: '', contact_phone_1: '' }
