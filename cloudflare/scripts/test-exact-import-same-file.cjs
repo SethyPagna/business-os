@@ -129,6 +129,41 @@ again['after the shop was reset the file is new again, a reset of contacts chang
     w.exec('ROLLBACK TO one'); w.exec('RELEASE one')
   }
 }
+for (const [what, { file, ends }] of Object.entries(FILES)) {
+  again[`${what}: sent before a reset of the shop and confirmed after it, its rows are known`] = async (s, w) => {
+    const first = await s.imports.prepare(file)
+    w.exec(`UPDATE import_jobs SET created_at=datetime('now', '-2 hours') WHERE id='${first}'`)
+    w.exec(`INSERT INTO audit_logs(action, entity, details, created_at) VALUES('reset_data', 'system', '{"mode":"sales"}', datetime('now', '-1 hour'))`)
+    assert.equal((await s.imports.approve(first, YES)).status, 200)
+    assert.deepEqual([cream(s), s.stock(104, SHOP)], ends[0])
+    const more = await s.imports.prepare({ ...file, csv: file.csv.replace('SKU-999,Shop,5,1,', 'SKU-103,Shop,5,1.4,').replace('many', s.stock(103, SHOP) + 5) })
+    assert.deepEqual((await planOf(s, more)).known.imports.map((entry) => entry.id), [first])
+    assert.equal((await s.imports.approve(more, YES)).status, 200)
+    assert.deepEqual([cream(s), s.stock(104, SHOP)], ends[0])
+    s.assertLedgers(what)
+  }
+  again[`${what}: written before a reset, it stays forgotten, also when that import is deleted after the reset`] = async (s, w) => {
+    const first = (await s.imports.run(file, YES)).id
+    w.exec(`INSERT INTO audit_logs(action, entity, details, created_at) VALUES('reset_data', 'system', '{"mode":"sales"}', datetime('now', '+2 seconds'))`)
+    await post(s, first, 'delete')
+    const plan = await planOf(s, await s.imports.prepare(file))
+    assert.deepEqual([plan.sameFile, plan.known.count], [undefined, 0])
+  }
+}
+again['a sheet that was confirmed twice has written each row once: one more equal row is one new row'] = async (s, w) => {
+  const file = FILES['a sheet of changes'].file
+  const first = (await s.imports.run(file, YES)).id
+  await post(s, first, 'retry')
+  await s.imports.drain()
+  w.exec(`UPDATE import_jobs SET policy_json=json_set(policy_json, '$.apply_authorized_at', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 hour')) WHERE id='${first}'`)
+  assert.equal((await s.imports.approve(first, YES)).status, 200)
+  await post(s, first, 'delete')
+  const line = file.csv.split('\n')[1]
+  const id = await s.imports.prepare({ ...file, csv: `${file.csv.split('\n').slice(0, 3).join('\n')}\n${line}\n` })
+  assert.equal((await planOf(s, id)).known.count, 2)
+  assert.equal((await s.imports.approve(id, YES)).status, 200)
+  assert.deepEqual([cream(s), s.stock(104, SHOP)], [22, 63])
+}
 again['an import that was approved and wrote nothing is no question, in any state'] = async (s, w) => {
   const nothing = inventory('add', ['SKU-999,Shop,5,1,Supplier One'])
   const first = (await s.imports.run(nothing)).id
