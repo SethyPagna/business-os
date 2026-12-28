@@ -18,6 +18,20 @@ export async function openSaleProductIds(db: Pick<D1Compat, 'prepare'>, ids: rea
   return [...new Set(rows.map(row => Number(row.product_id)))]
 }
 
+// Migration 0151 keeps a product that a transfer names: it is not removed, and saying so beats the trigger's abort.
+export const PRODUCT_WAS_TRANSFERRED_CODE = 'product_was_transferred'
+export const PRODUCT_WAS_TRANSFERRED_MESSAGE = 'This product was moved between branches before, so it cannot be removed.'
+
+export async function transferredProductIds(db: Pick<D1Compat, 'prepare'>, ids: readonly number[]): Promise<number[]> {
+  const unique = validIds(ids)
+  if (!unique.length) return []
+  const rows = await db.prepare(`SELECT CAST(j.value AS INTEGER) AS id FROM json_each(@productIds) j
+    WHERE EXISTS(SELECT 1 FROM transfer_operation_members m WHERE m.source_product_id=CAST(j.value AS INTEGER))
+      OR EXISTS(SELECT 1 FROM transfer_operation_members m WHERE m.destination_product_id=CAST(j.value AS INTEGER))`)
+    .all<{ id: number }>({ productIds: JSON.stringify(unique) })
+  return rows.map(row => Number(row.id))
+}
+
 export class ProductStatusUnsupportedError extends Error {
   readonly code = 'product_status_unsupported'
   readonly status = 409

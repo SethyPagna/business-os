@@ -270,7 +270,8 @@ export default function ZeroQuantityCleanupModal({
             <p>
               {[
                 ['zero_quantity_cleanup_open_sale', '{count} product(s) kept: they are on a sale that is not finished.', deleteResult.skipped.filter((row) => row.reason === 'product_in_open_sale').length] as const,
-                ['zero_quantity_cleanup_skipped', '{count} product(s) were skipped because they changed after this list was made.', deleteResult.skipped.filter((row) => row.reason !== 'product_in_open_sale').length] as const,
+                ['zero_quantity_cleanup_moved', '{count} product(s) kept: they were moved between branches before.', deleteResult.skipped.filter((row) => row.reason === 'product_was_transferred').length] as const,
+                ['zero_quantity_cleanup_skipped', '{count} product(s) were skipped because they changed after this list was made.', deleteResult.skipped.filter((row) => row.reason !== 'product_in_open_sale' && row.reason !== 'product_was_transferred').length] as const,
               ].filter(([, , count]) => count > 0).map(([key, fallback, count]) => T(key, fallback).replace('{count}', String(count))).join(' ')}
             </p>
           </div>

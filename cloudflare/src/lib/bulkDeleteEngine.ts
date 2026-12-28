@@ -11,7 +11,7 @@ import { getDb, getImportFencedDb, isImportMaintenanceFenceError, isRetryableD1E
 import { getPlanLimits } from './planTier'
 import { dispatchImportWork } from './queueDispatch'
 import { chunkForBinding } from './sqlBinding'
-import { stockedProductIds, openSaleProductIds, productStockGuardStatement, PRODUCT_HAS_STOCK_CODE, PRODUCT_IN_OPEN_SALE_CODE } from './productStockGuard'
+import { PRODUCT_WAS_TRANSFERRED_CODE, transferredProductIds, stockedProductIds, openSaleProductIds, productStockGuardStatement, PRODUCT_HAS_STOCK_CODE, PRODUCT_IN_OPEN_SALE_CODE } from './productStockGuard'
 import { bumpVersion } from './cache'
 import { broadcast, type BroadcastChannel } from '../durable-objects/broadcastHub'
 import { actorSnapshot } from './actorSnapshot'
@@ -181,7 +181,8 @@ async function runProductDeleteChunk(env: Env, db: D1Compat, job: JobRow, allIds
     AND id IN (SELECT value FROM json_each(@ids))`).all<{ id: number }>({ ids: JSON.stringify(chunk) })).map(row => Number(row.id))
   const stocked = await stockedProductIds(db, present)
   const onOpenSale = (await openSaleProductIds(db, present)).filter(id => !stocked.includes(id))
-  const blocked = [...stocked, ...onOpenSale]
+  const moved = (await transferredProductIds(db, present)).filter(id => !stocked.includes(id) && !onOpenSale.includes(id))
+  const blocked = [...stocked, ...onOpenSale, ...moved]
   const blockedSet = new Set(blocked)
   const pending = present.filter(id => !blockedSet.has(id))
   const failed = [...new Set([...JSON.parse(job.failed_ids_json || '[]') as number[], ...blocked])]
@@ -204,7 +205,8 @@ async function runProductDeleteChunk(env: Env, db: D1Compat, job: JobRow, allIds
       last_error=@error,updated_at=CURRENT_TIMESTAMP WHERE id=@id AND processed_count=@cursor AND status='processing'`,
     params: { id: job.id, cursor, next, failedCount: failed.length, failedIds: JSON.stringify(failed),
       status: completed ? 'completed' : 'processing', error: stocked.length ? `${PRODUCT_HAS_STOCK_CODE}: ${JSON.stringify(stocked)}`
-        : onOpenSale.length ? `${PRODUCT_IN_OPEN_SALE_CODE}: ${JSON.stringify(onOpenSale)}` : job.last_error },
+        : onOpenSale.length ? `${PRODUCT_IN_OPEN_SALE_CODE}: ${JSON.stringify(onOpenSale)}`
+        : moved.length ? `${PRODUCT_WAS_TRANSFERRED_CODE}: ${JSON.stringify(moved)}` : job.last_error },
   }]
   try {
     // One attempt: acknowledgement loss is recovered from the atomic cursor,
