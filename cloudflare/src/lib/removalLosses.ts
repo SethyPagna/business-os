@@ -206,7 +206,7 @@ export function removalLossMovementWhere(alias = 'm'): string {
 const cameBackBroken = (line: string): string => `LOWER(TRIM(COALESCE(${line}.stock_action, ''))) = 'damaged'`
 
 /** A sale whose cost profit counts: recognizedExpr and valuedSaleExpr of salesAnalytics.ts, word for word (the test compares them; this file imports nothing). */
-const SALE_IN_PROFIT = `COALESCE(NULLIF(sl.sale_status, ''), 'completed') <> 'cancelled' AND (COALESCE(sl.subtotal_usd, 0) > 0 AND (COALESCE(sl.subtotal_usd, 0) - COALESCE(sl.discount_usd, 0) - COALESCE(sl.membership_discount_usd, 0)) >= 0)`
+const SALE_IN_PROFIT = `COALESCE(NULLIF(sl.sale_status, ''), 'completed') <> 'cancelled' AND (COALESCE(sl.subtotal_usd, 0) > 0 AND ROUND((COALESCE(sl.subtotal_usd, 0) - COALESCE(sl.discount_usd, 0) - COALESCE(sl.membership_discount_usd, 0)), 4) >= 0)`
 
 /**
  * 1 when profit already carries the cost of the units this row throws away, so that no loss may count it again.
@@ -218,7 +218,8 @@ const SALE_IN_PROFIT = `COALESCE(NULLIF(sl.sale_status, ''), 'completed') <> 'ca
  * So every removed unit stands in exactly one place; the table of all cases is in scripts/test-returned-goods-counted-once-pure.cjs.
  *
  * The line is the one of this product in the return, with the cost this row was written with: two lines of one product can differ in it. The cost itself is asked
- * of the SALE line, because a person could type one into an old return whose sale line had none. (A row of a removed product, 'product_remove:...', is a loss.)
+ * of the SALE line, because a person could type one into an old return whose sale line had none. A return line that names no sale line takes the one of its product
+ * in that sale, the one with the same cost first. (A row of a removed product, 'product_remove:...', is a loss.)
  */
 const COST_ALREADY_IN_PROFIT = `CASE WHEN m.movement_type = 'write_off' AND EXISTS (
     WITH thrown(return_id, cost) AS (
@@ -229,12 +230,22 @@ const COST_ALREADY_IN_PROFIT = `CASE WHEN m.movement_type = 'write_off' AND EXIS
       CROSS JOIN returns rt ON rt.id = thrown.return_id
       CROSS JOIN sales sl ON sl.id = rt.sale_id
       CROSS JOIN return_items ri ON ri.return_id = rt.id AND ri.product_id = m.product_id AND ${cameBackBroken('ri')}
-      CROSS JOIN sale_items si ON si.id = ri.sale_item_id
+      CROSS JOIN sale_items si ON si.id = COALESCE(ri.sale_item_id,
+        (SELECT MIN(sold.id) FROM sale_items sold WHERE sold.sale_id = sl.id AND sold.product_id = ri.product_id AND sold.cost_price_usd IS ri.cost_price_usd),
+        (SELECT MIN(sold.id) FROM sale_items sold WHERE sold.sale_id = sl.id AND sold.product_id = ri.product_id))
     WHERE COALESCE(rt.status, '') <> 'cancelled' AND COALESCE(rt.return_scope, 'customer') = 'customer'
       AND ${SALE_IN_PROFIT} AND si.cost_price_usd IS NOT NULL
       AND (ri.cost_price_usd IS thrown.cost OR NOT EXISTS (SELECT 1 FROM return_items same
         WHERE same.return_id = rt.id AND same.product_id = m.product_id AND ${cameBackBroken('same')} AND same.cost_price_usd IS thrown.cost))
   ) THEN 1 ELSE 0 END`
+
+/**
+ * What a removal over several received dates took from the dates that have a cost. Such a row names no date and, when one date has no cost, no cost either; what it took
+ * from each date is recorded beside it (dated_stock_count_batch_actions, negative = taken). Read only for a row that has neither.
+ */
+const fromDatesWithCost = (value: string): string => `CASE WHEN m.batch_id IS NULL AND m.unit_cost_usd IS NULL AND m.total_cost_usd IS NULL THEN (
+    SELECT SUM(${value}) FROM dated_stock_count_batch_actions took CROSS JOIN product_batches dated ON dated.id = took.batch_id
+    WHERE took.movement_id = m.id AND took.quantity < 0 AND dated.unit_cost_usd IS NOT NULL) END`
 
 /**
  * The SELECT list this module's reducer expects. `own_lot_unit_cost_usd` is
@@ -253,6 +264,8 @@ export const REMOVAL_LOSS_SELECT = `
   m.removal_kind AS removal_kind,
   m.branch_id AS branch_id,
   pb.unit_cost_usd AS own_lot_unit_cost_usd,
+  ${fromDatesWithCost('ABS(took.quantity)')} AS dated_known_qty,
+  ${fromDatesWithCost('ABS(took.quantity * dated.unit_cost_usd)')} AS dated_known_usd,
   ${COST_ALREADY_IN_PROFIT} AS cost_in_profit
 `
 
@@ -269,6 +282,8 @@ export type RemovalLossRow = {
   unit_cost_usd?: number | string | null
   total_cost_usd?: number | string | null
   own_lot_unit_cost_usd?: number | string | null
+  dated_known_qty?: number | string | null
+  dated_known_usd?: number | string | null
   removal_kind?: string | null
   branch_id?: number | string | null
   cost_in_profit?: number | null
@@ -282,8 +297,10 @@ export type RemovalLossSummary = RemovalLossGroupFigures & {
   removal_loss_usd: number
   /** Units removed. */
   removal_loss_qty: number
-  /** Removal rows whose cost was never recorded (unknown, not $0) -- the loss is
+  /** Units whose cost was never recorded (unknown, not $0) -- the loss is
    *  understated by whatever they were worth, and this says so instead of hiding it. */
+  removal_loss_unvalued_qty: number
+  /** Removal rows that hold such units. */
   removal_loss_unvalued_rows: number
   /** Broken goods from returns, already counted in profit: units, value at cost, and rows without a recorded cost. Shown on their own, in no group and never in the sum. */
   removal_loss_returned_qty: number
@@ -300,6 +317,7 @@ function groupFigures(usd: readonly number[], qty: readonly number[]): RemovalLo
 export const EMPTY_REMOVAL_LOSS: RemovalLossSummary = {
   removal_loss_usd: 0,
   removal_loss_qty: 0,
+  removal_loss_unvalued_qty: 0,
   removal_loss_unvalued_rows: 0,
   removal_loss_returned_qty: 0,
   removal_loss_returned_usd: 0,
@@ -350,6 +368,14 @@ export function removalRowLossUsd(row: RemovalLossRow): number | null {
   return null
 }
 
+/** What is known of one removal: its value at cost (null when nothing is known) and the units nobody recorded a cost for. */
+function pricedRemoval(row: RemovalLossRow, quantity: number): { value: number | null; unknown: number } {
+  const value = removalRowLossUsd(row)
+  if (value != null) return { value, unknown: 0 }
+  const known = finite(row.dated_known_qty) ?? 0
+  return known > 0 ? { value: finite(row.dated_known_usd), unknown: Math.max(0, quantity - known) } : { value: null, unknown: quantity }
+}
+
 /** Round the parts so that they add up to the rounded total: the cent rounding leaves over goes to the largest part. */
 function roundParts(parts: readonly number[], total: number, places: 2 | 4): number[] {
   const rounded = parts.map((part) => roundTo(part, places))
@@ -366,13 +392,14 @@ export function summarizeRemovalLosses(rows: readonly RemovalLossRow[] | null | 
   let usd = 0
   let qty = 0
   let unvalued = 0
+  let unvaluedQty = 0
   const returned = { usd: 0, qty: 0, unvalued: 0 }
   const groupUsd = LOSS_GROUPS.map(() => 0)
   const groupQty = LOSS_GROUPS.map(() => 0)
   for (const row of rows || []) {
     const quantity = finite(row.quantity) ?? 0
     if (!(quantity > 0)) continue
-    const value = removalRowLossUsd(row)
+    const { value, unknown } = pricedRemoval(row, quantity)
     if (Number(row.cost_in_profit) === 1) {
       returned.qty += quantity
       if (value == null) returned.unvalued += 1
@@ -382,8 +409,11 @@ export function summarizeRemovalLosses(rows: readonly RemovalLossRow[] | null | 
     const group = LOSS_GROUPS.indexOf(lossGroupOf(row.removal_kind))
     qty += quantity
     groupQty[group] += quantity
-    if (value == null) unvalued += 1
-    else {
+    if (unknown > 0) {
+      unvalued += 1
+      unvaluedQty += unknown
+    }
+    if (value != null) {
       usd += value
       groupUsd[group] += value
     }
@@ -393,6 +423,7 @@ export function summarizeRemovalLosses(rows: readonly RemovalLossRow[] | null | 
   return {
     removal_loss_usd: totalUsd,
     removal_loss_qty: totalQty,
+    removal_loss_unvalued_qty: round2(unvaluedQty),
     removal_loss_unvalued_rows: unvalued,
     removal_loss_returned_qty: round2(returned.qty),
     removal_loss_returned_usd: roundTo(returned.usd, places),

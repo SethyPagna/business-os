@@ -608,7 +608,7 @@ check('a courier with no recorded payout shows no $0.00 cost tail',
 // unvalued-count suffix must survive into the KHMER rendering too, not just
 // the English one -- a regression that stripped it on one language path would
 // slip through a check that only ever read the English text.
-const lossFigures = { ...figures, removalLossUsd: 12.5, removalLossUnvaluedRows: 1 }
+const lossFigures = { ...figures, removalLossUsd: 12.5, removalLossUnvaluedUnits: 1 }
 const lossEn = render('en', () => telegram.formatShiftReport('Sunrise Mart', shift, lossFigures, NOW))
 const lossKm = render('km', () => telegram.formatShiftReport('Sunrise Mart', shift, lossFigures, NOW))
 check('the shift report Loss line carries the unvalued-count suffix in English',
