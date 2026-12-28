@@ -376,7 +376,7 @@ export default function DatedStockReconciliationModal({ onClose, onDone, t, prod
       setZeroConfirmed('')
       setStep('plan')
     } catch (e) {
-      setError(e instanceof Error ? e.message : T('dated_count_apply_decisions_failed', 'Could not apply those decisions.'))
+      setError(datedStockCountApplyErrorText(e, T))
       setStep('review')
     } finally {
       setWorking(false)
