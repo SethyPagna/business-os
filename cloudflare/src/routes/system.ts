@@ -1371,17 +1371,22 @@ app.post('/factory-reset', async (c) => {
   if (backupDenied) return backupDenied
 
   try {
-    const droppedCustomTables = await dropAllCustomTables(c.env)
-
     await executeStockTransaction(db, guardSaleRecordReset(resetDeleteStatements(await presentResetTables(db, FACTORY_RESET_TABLES)), user), 'retry')
+    // From here on everything is gone: what still fails is reported, and never keeps the first account from being made anew.
+    const r2Errors: string[] = []
+    const stillToClear = async (what: string, clear: () => Promise<unknown>) => {
+      try { await clear() } catch (error) { r2Errors.push(`${what}: ${(error as Error).message || 'unknown error'}`) }
+    }
+    let droppedCustomTables: string[] = []
+    await stillToClear('custom tables', async () => { droppedCustomTables = await dropAllCustomTables(c.env) })
     // The two bulk import-staging tables live on the separate import-staging DB
     // (see lib/db.ts); FACTORY_RESET_TABLES' DELETE of import_job_rows hits only
     // the main DB's empty shell, so clear the real staging on its own DB. No-op
     // in single-DB environments.
-    await db.staging.batch([
+    await stillToClear('import staging', () => db.staging.batch([
       { sql: `DELETE FROM import_job_rows` },
       { sql: `DELETE FROM import_job_source_rows` },
-    ])
+    ]))
 
     const invariants = await ensureCoreDataInvariants(c.env)
 
@@ -1390,7 +1395,6 @@ app.post('/factory-reset', async (c) => {
     // logged in the response but never blocks the reset from reporting
     // success (the D1 wipe + reseed is the part that must not half-finish).
     let deletedObjectCount = 0
-    const r2Errors: string[] = []
     // K4: chunked BULK deletes, same reasoning as reset-data's sweep above
     // (one subrequest per 1,000 keys; the old per-object Promise.all was
     // unbounded). deletedObjectCount now counts actual successes, not the

@@ -164,6 +164,23 @@ const GONE_TOO = { full: ['delivery_contacts: 0 of 1', 'file_assets: 0 of 1', 'p
     assert.equal(lost, 1)
     assert.equal(count('users'), 1, 'and the first account is made anew')
   })
+  // After the wipe the import tables cannot be cleared: the first account is there all the same. Before it, a refused reset drops nothing.
+  await w.run(async () => {
+    const env = w.live().env, batch = env.DB.batch
+    env.ASSETS = makeFakeR2()
+    w.exec("CREATE TABLE ct_keys(id INTEGER); INSERT INTO custom_tables(name) VALUES('ct_keys')")
+    const change = 'UPDATE users SET permissions = \'{"x":1}\' WHERE id = (SELECT MIN(id) FROM users)', was = w.row('SELECT permissions AS p FROM users ORDER BY id LIMIT 1').p
+    env.DB.batch = function (list) { if (list.length > 100 && w.row("SELECT COUNT(*) AS n FROM system_flags WHERE key='sale_record_events_reset_guard'").n === 0) w.exec(change); return batch.call(this, list) }
+    let refused
+    try { refused = await shop.call('POST', RESETS.factory[0], { ...RESETS.factory[1], acknowledged: true, currentPassword: ADMIN_PASSWORD }) } finally { env.DB.batch = batch }
+    assert.equal(refused.status, 409, refused.text)
+    assert.equal(count('ct_keys'), 0)
+    w.raw.prepare('UPDATE users SET permissions = ? WHERE id = (SELECT MIN(id) FROM users)').run(was)
+    env.DB.batch = function (list) { if (list.length === 2 && !count('users')) throw new Error('D1_ERROR: D1 DB is overloaded'); return batch.call(this, list) }
+    try { await reset('factory') } finally { env.DB.batch = batch }
+    assert.equal(count('users'), 1)
+    assert.throws(() => count('ct_keys'), /no such table/)
+  })
   // A full reset keeps expenses and branches, so also what waits for a yes about them.
   await w.run(async () => {
     w.exec("INSERT INTO pending_actions(section,action_type,entity_type) VALUES('fees','delete','fee'),('branches','update','branch'),('products','update','product')")
