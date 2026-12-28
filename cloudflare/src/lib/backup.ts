@@ -2196,6 +2196,9 @@ class SetReader {
   }
 }
 
+/** No foreign key says this order, but refuseSwitchedOffStock and the guards of 0154 and 0242 read these tables in it. */
+const STOCK_TABLES_IN_ORDER = ['products', 'product_batches', 'branch_stock', 'branch_batch_stock', 'damaged_stock_lots']
+
 type RestorePlan = {
   schema: RestoreSchema
   live: LiveVersion
@@ -2253,7 +2256,9 @@ async function examineSet(env: Env, key: string, body: ReadableStream<Uint8Array
   const tables = BACKUP_TABLES.filter((table) => held.has(table) && schema.tables.has(table))
   // The rows go in as they come: a child before its parent would stop the restore half-way.
   const place = new Map([...held].map((table, index) => [table, index]))
-  if (schema.references.some(({ table_name: child, parent_table: parent }) => parent !== null && (place.get(parent) ?? -1) > (place.get(child) ?? Infinity))) {
+  const stockPlaces = STOCK_TABLES_IN_ORDER.flatMap((table) => place.get(table) ?? [])
+  if (schema.references.some(({ table_name: child, parent_table: parent }) => parent !== null && (place.get(parent) ?? -1) > (place.get(child) ?? Infinity))
+    || stockPlaces.some((at, index) => index > 0 && at < stockPlaces[index - 1])) {
     return { reader, lifecycle, refusal: unreadableSet('tables are not in dependency order'), plan: null }
   }
   const emptied = tablesRestoreEmpties(schema, held, setMigration)

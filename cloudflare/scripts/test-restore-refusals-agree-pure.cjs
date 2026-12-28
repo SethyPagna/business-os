@@ -48,6 +48,12 @@ async function main() {
         const { [name]: child, ...rest } = set.tables
         set.tables = { [name]: child, ...rest }
       }),
+      'stock before the switched-off product it belongs to': () => changed((set) => {
+        Object.assign(set.tables.products.rows[0], { is_active: 0, stock_quantity: 0 })
+        const { branch_stock: stock, ...rest } = set.tables
+        stock.rows = [{ id: 1, product_id: set.tables.products.rows[0].id, branch_id: 1, quantity: 5 }]
+        set.tables = { branch_stock: stock, ...rest }
+      }),
       'a table twice': () => put(text.replace('"tables":{', '"tables":{"settings":{"columns":["key"],"rows":[]},')),
     },
     restore_newer_version: {

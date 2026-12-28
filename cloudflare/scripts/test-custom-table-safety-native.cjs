@@ -5,6 +5,7 @@ const path = require('node:path')
 const assert = require('node:assert/strict')
 const { DatabaseSync } = require('node:sqlite')
 const ts = require('typescript')
+const { withCounts } = require('./harness/backup_set.cjs')
 const cache = new Map()
 function load(file) {
   file = path.resolve(__dirname, '..', 'src', file)
@@ -41,10 +42,10 @@ function fixture(names, chunkSize = 100000, columns = ['id', 'name']) {
       run: async () => { writes.push(text); const result=sql.prepare(text).run(...values); return { success: true, meta: { changes: result.changes } } },
     }
   }
-  const document = JSON.stringify({ format: 'business-os-cloudflare-backup', formatVersion: 1,
+  const document = JSON.stringify(withCounts({ format: 'business-os-cloudflare-backup', formatVersion: 1,
     createdAt: '2026-09-20T00:00:00.000Z', source: 'manual', runtime: 'cloudflare-workers',
     tables: { custom_tables: { columns, rows: names.map((name, i) => ({ id: i + 1, name })) } },
-    r2: { assets: [] }, summary: { tableCount: 1, rowCount: names.length } })
+    r2: { assets: [] }, summary: {} }))
   const body = () => new ReadableStream({ start(controller) {
     const bytes = new TextEncoder().encode(document)
     for (let i = 0; i < bytes.length; i += chunkSize) controller.enqueue(bytes.slice(i, i + chunkSize))
@@ -61,7 +62,7 @@ function fixture(names, chunkSize = 100000, columns = ['id', 'name']) {
       if (key !== 'backups/cloudflare/probe.json') return null
       const metadata = { key, etag: require('node:crypto').createHash('sha256').update(document).digest('hex'), version: 'fixture-upload', size: Buffer.byteLength(document) }
       if (options?.onlyIf?.etagMatches && options.onlyIf.etagMatches !== metadata.etag) return metadata
-      return { ...metadata, body: body(), customMetadata: { format: 'business-os-cloudflare-backup' } }
+      return { ...metadata, body: body(), text: async () => document, customMetadata: { format: 'business-os-cloudflare-backup' } }
     } },
     legacyDb: { prepare: text => ({ all: async () => sql.prepare(text).all(), run: async () => { writes.push(text); sql.prepare(text).run() } }) },
   }

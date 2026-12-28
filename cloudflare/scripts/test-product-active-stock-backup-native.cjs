@@ -58,7 +58,7 @@ function fixture() {
     const text = typeof doc === 'string' ? doc : JSON.stringify(doc); const etag = createHash('sha256').update(text).digest('hex')
     return { DB, ASSETS: { async get(key) {
       if (!key.endsWith('/fixture.json')) return null
-      return { key, etag, version: 'fixture', size: Buffer.byteLength(text), body: new Blob([text]).stream() }
+      return { key, etag, version: 'fixture', size: Buffer.byteLength(text), body: new Blob([text]).stream(), text: async () => text }
     } } }
   }
   return { raw, document, snapshot, env, deletes: () => deletes, writes: () => writes }
