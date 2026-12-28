@@ -761,6 +761,112 @@ async function ignoredInsert(core) {
   console.log('PASS an ignored insert: the counting beat writes the number that differs')
 }
 
+// ---- rules that hold the follower honest, each with the case that needs it ----
+
+/** The shop's rules off the source, for writes the shop does not make today. */
+const noRules = async (core, from) => { for (const trigger of await core.shopTriggers(from.driver)) if (trigger.cls !== 'search') from.db.exec(`DROP TRIGGER "${trigger.name}"`) }
+/** The columns a row of the table cannot do without. */
+const needed = (db, table) => db.prepare(`PRAGMA table_info("${table}")`).all().filter((column) => column.notnull && column.dflt_value === null && !column.pk)
+
+/** One row a part, and as many calls as it takes; a chain that does not end is a failure. */
+async function inOnes(core, from, to, label) {
+  for (let call = 0; call < 30; call += 1) {
+    const result = await onePart(core, from, to, 1)
+    if (result.whole) return equalSides(core, from.db, to.db, label)
+  }
+  assert.fail(`${label}: not whole after 30 calls`)
+}
+
+/** The first filling says whole only when every link holds. */
+async function brokenFirstFilling(core) {
+  const { from } = await pair(core, 'd1', 'turso')
+  from.db.exec("PRAGMA foreign_keys = OFF; INSERT INTO user_notes(user_id, content) VALUES (123456, 'x'); PRAGMA foreign_keys = ON")
+  const to = await follow(core, from.db, 'turso')
+  nameRows(core, from.db)
+  const result = await apply(core, from, to)
+  assert.deepEqual([result.stopped, result.whole], [{ code: 'link_broken', table: 'user_notes' }, false], 'a broken link in the first filling')
+  console.log('PASS a first filling with a broken link stops by name and is not whole')
+}
+
+async function otherColumns(core) {
+  const { from, to } = await pair(core, 'd1', 'turso')
+  from.db.exec("ALTER TABLE categories ADD COLUMN zz_new TEXT; INSERT INTO categories(name, zz_new) VALUES ('with a new column', 'value')")
+  const result = await apply(core, from, to)
+  assert.deepEqual([result.stopped, result.whole], [{ code: 'schema_differs', table: 'categories' }, false], 'a column more on the source')
+  console.log('PASS columns that differ between the sides stop by name')
+}
+
+/** A device is taken off the list and an older entry of it put back: only the condition's column changes. */
+async function onlyTheCondition(core) {
+  const { from, to } = await pair(core, 'd1', 'turso')
+  const columns = needed(from.db, 'shop_devices').filter((column) => column.name !== 'device_id')
+  const put = (id, unmarked) => from.db.exec(`INSERT INTO shop_devices(id, device_id, unmarked_at${columns.map((column) => `, ${column.name}`).join('')}) VALUES (${id}, 'till', ${unmarked}${columns.map((column) => (/INT/i.test(column.type) ? ', 1' : ", 'x'")).join('')})`)
+  put(1, "'2026-01-01'")
+  put(2, 'NULL')
+  await applied(core, from, to, 'base')
+  const text = from.db.prepare('PRAGMA table_info(shop_devices)').all().find((column) => /TEXT/i.test(column.type) && !['device_id', 'unmarked_at'].includes(column.name)).name
+  from.db.exec(`UPDATE shop_devices SET ${text} = 'touched' WHERE id = 1; UPDATE shop_devices SET unmarked_at = '2026-01-02' WHERE id = 2; UPDATE shop_devices SET unmarked_at = NULL WHERE id = 1`)
+  await inOnes(core, from, to, 'the row that enters the partial key')
+  console.log('PASS a row that enters a partial key by the column of its condition alone')
+}
+
+/** Two day shifts of one branch trade days beside a shift that has no branch. */
+async function keyWithCoalesce(core) {
+  const { from, to } = await pair(core, 'd1', 'turso')
+  await noRules(core, from)
+  const put = (id, branch, day) => from.db.exec(`INSERT INTO shift_sessions(id, shift_code, user_id, branch_id, business_date, opened_at, scope_mode) VALUES (${id}, 'C-${id}', 1, ${branch}, '${day}', 'x', 'shop_wide')`)
+  put(1, 'NULL', '2031-03-01')
+  put(2, 7, '2031-03-01')
+  put(3, 7, '2031-03-02')
+  await applied(core, from, to, 'base')
+  from.db.exec("UPDATE shift_sessions SET business_date = 'tmp' WHERE id = 2; UPDATE shift_sessions SET business_date = '2031-03-01' WHERE id = 3; UPDATE shift_sessions SET business_date = '2031-03-02' WHERE id = 2")
+  await inOnes(core, from, to, 'shifts that trade days')
+  console.log('PASS rows pass a key with coalesce in it without parking by NULL')
+}
+
+/** A parent with a text key gets another one, its child goes along; the part ends between the two. */
+async function textKeyedParent(core) {
+  const { from, to } = await pair(core, 'turso', 'd1')
+  await noRules(core, from)
+  from.db.exec('PRAGMA foreign_keys = ON')
+  from.db.exec(`INSERT INTO product_conflict_merge_runs(id, actor_id, request_id, request_digest, manifest_version, manifest_digest, request_json) VALUES ('old', 901, 'r', 'd', 1, 'm', '{}')`)
+  from.db.exec(`INSERT INTO product_conflict_merge_run_cases(run_id, ordinal, case_key, keeper_product_id, merged_product_id, expected_state_digest, operation_id) VALUES ('old', 0, 'k', 2, 3, 'd', 'op')`)
+  await applied(core, from, to, 'base')
+  from.db.exec("BEGIN; PRAGMA defer_foreign_keys = ON; UPDATE product_conflict_merge_runs SET id = 'new'; UPDATE product_conflict_merge_run_cases SET run_id = 'new'; COMMIT")
+  await inOnes(core, from, to, 'a parent with another text key')
+  console.log('PASS the children of a parent whose text key changes come along')
+}
+
+/** More log lines than a part lists with itself: every unfinished row is named all the same. */
+async function longTailListed(core) {
+  const { from, to } = await pair(core, 'd1', 'turso')
+  many(from.db, 2_500, 'long')
+  await onePart(core, from, to, 5)
+  assert.equal((await core.unfinishedRows(to.driver)).rows.length, 2_500 - 5 + 5, 'every row of a tail over 2,000 lines is listed')
+  await applied(core, from, to, 'long tail')
+  equalSides(core, from.db, to.db, 'long tail')
+  console.log('PASS a tail of 2,500 lines is listed whole before its first part')
+}
+
+async function ownFlagInTheWay(core) {
+  const { from, to } = await pair(core, 'd1', 'turso')
+  const next = Number(from.db.prepare('SELECT max(rowid) + 1 AS n FROM system_flags').get().n)
+  to.db.exec(`UPDATE _move_route SET apply_pass = 1; INSERT INTO system_flags(rowid, key, value) VALUES (${next}, 'core_invariants_build', 'mine'); UPDATE _move_route SET apply_pass = 0`)
+  from.db.exec(`INSERT INTO system_flags(rowid, key, value) VALUES (${next}, 'flag_a', 1)`)
+  await applied(core, from, to, "the follower's own flag makes room")
+  equalSides(core, from.db, to.db, 'own flag')
+  console.log("PASS a flag of the follower's own on a wanted number makes room")
+}
+
+/** A row that gets a number past the counter raises the follower's counter, which the source's did not move. */
+async function renumberedRow(core) {
+  const { from, to } = await pair(core, 'd1', 'turso')
+  from.db.exec("UPDATE categories SET id = id + 5000 WHERE name = 'kept'")
+  await applied(core, from, to, 'a changed row number')
+  equalSides(core, from.db, to.db, 'changed row number')
+  console.log('PASS a changed row number leaves the automatic numbers equal')
+}
+
 // ---- a side opened while a part is prepared; what is never taken along ----
 
 /** The follower is opened, or its gates come off, after it was read and before its transaction. */
@@ -1151,6 +1257,14 @@ async function controls() {
   await mustFail('the numbers are not compared on a counting beat', [['moveApply.ts', 'if (stmts.length) await target.atomic', 'if (!stmts.length) await target.atomic']], ignoredInsert)
   await mustFail('saves that are not logged pass unnoticed', [['moveApply.ts', "if (int(route.apply_pass) !== 0) throw new Stop('source_apply_pass')", 'void 0']], stops)
   await mustFail('a link without a named column is taken for the row number', [['moveSchema.ts', "throw new Stop('link_unnamed', name)", 'void 0']], stops)
+  await mustFail('the first filling checks no link', [['moveApply.ts', 'const checkLinks = last && !enforced && (follower.listed || firstFill)', 'const checkLinks = last && !enforced && follower.listed']], brokenFirstFilling)
+  await mustFail('different columns are not noticed', [['moveSchema.ts', "throw new Stop('schema_differs', table.name)", 'void 0']], otherColumns)
+  await mustFail('only the key columns of a partial key are watched', [['moveApply.ts', 'change) => key.where || differs(one.table, key.columns, change)', 'change) => differs(one.table, key.columns, change)']], onlyTheCondition)
+  await mustFail('NULL is parked inside coalesce', [['moveSchema.ts', "test(exprs.join(' '))", "test('')"]], keyWithCoalesce)
+  await mustFail('the children of a changed key are not looked up', [['moveApply.ts', 'const leaving = [...deletes, ...moved.filter((change) => differs(table, link.to, change)).map(({ old }) => old)]', 'const leaving = [...deletes]']], textKeyedParent)
+  await mustFail('a long tail is listed with its part only', [['moveApply.ts', 'if (!last && moment.later.length > LIST_ROWS) {', 'if (!last && moment.later.length < 0) {']], longTailListed)
+  await mustFail('an own flag stays on the wanted number', [['moveApply.ts', '...(flags ? [stmt(`UPDATE system_flags SET rowid', '...(!flags && flags ? [stmt(`UPDATE system_flags SET rowid']], ownFlagInTheWay)
+  await mustFail('a counter past the source is left', [['moveApply.ts', 'if (mine.get(name) === seq && !inserted.has(name)) continue', 'if (mine.get(name) === seq) continue']], renumberedRow)
   await mustFail('the transaction does not check gen', [['moveApply.ts', 'AND gen=${gen} AND position', 'AND position']], openedBetween)
   await mustFail('the transaction does not check the phase', [['moveApply.ts', " AND phase IN ('follower','left')", '']], openedBetween)
   await mustFail('the transaction does not check the gates', [['moveApply.ts', " AND EXISTS(SELECT 1 FROM ${MOVE_STATE_TABLE} WHERE key='gated' AND value='1')", '']], openedBetween)
@@ -1168,7 +1282,7 @@ async function controls() {
   await mustFail('the permit triggers are gated too', [['moveTriggers.ts', "return PERMIT_BODY.test(body) ? 'permit' : 'gated'", "return 'gated'"]], triggerClasses)
 }
 
-const CHECKS = [triggerClasses, gatesThereAndBack, removalWithOneGate, bothDirections, partsLinksAndHeldValues, brokenLink, ordinaryBeats, emptyBeat, stops, lostAnswers, twoRunners, opening, parkedValues, slowFollower, stalledWrites, refusedSizes, largeReads, privateValues, fillingUnderWrites, originalTriggers, dailyTotals, dailyTotalsInParts, limitsAndSizes, lookupsUseIndexes, partialAndComputedKeys, partSizes, writtenAgain, ignoredInsert, openedBetween, leftOut, listStamp, randomChanges]
+const CHECKS = [triggerClasses, gatesThereAndBack, removalWithOneGate, bothDirections, partsLinksAndHeldValues, brokenLink, ordinaryBeats, emptyBeat, stops, lostAnswers, twoRunners, opening, parkedValues, slowFollower, stalledWrites, refusedSizes, largeReads, privateValues, fillingUnderWrites, originalTriggers, dailyTotals, dailyTotalsInParts, limitsAndSizes, lookupsUseIndexes, partialAndComputedKeys, partSizes, writtenAgain, ignoredInsert, brokenFirstFilling, otherColumns, onlyTheCondition, keyWithCoalesce, textKeyedParent, longTailListed, ownFlagInTheWay, renumberedRow, openedBetween, leftOut, listStamp, randomChanges]
 
 async function main() {
   const core = await loadMove()
