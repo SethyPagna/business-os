@@ -37,7 +37,7 @@ function till(boxes: Box, options: { paid?: number; language?: string; frozen?: 
   const active: Record<string, unknown> = { id: 'order-1', cart: [{}], ...boxes, ...(options.frozen ? { checkoutRequestId: 'sent-1' } : {}) }
   const paid = options.paid ?? 10
   const due = nativeChangeAmounts({ paidUsd: paid, paidKhr: 0, payableUsd: 7.5, exchangeRate: 4100, changeExchangeRate: 4100 })
-  const notes: string[] = [], focused: string[] = []
+  const notes: string[] = [], focused: string[] = [], checkouts: unknown[][] = []
   let checked = '', picker = false
   const env: Record<string, unknown> = {
     active, changeWasTyped, typedChangeAmounts, typedChangeProblem, cashierChangeKhr, loading: false, savingBlocked: false, checkoutInFlightRef: { current: false },
@@ -45,12 +45,12 @@ function till(boxes: Box, options: { paid?: number; language?: string; frozen?: 
     paidUsdNum: paid, paidKhrNum: 0, totalUsd: 7.5, exchangeRate: 4100, changeExchangeRate: 4100, changeUsd: due.changeUsd, changeKhr: due.changeKhr, cashChangeKhr: cashierChangeKhr(due.changeKhr),
     t: (key: string) => packs[options.language ?? 'en'][key], fmtUSD: (value: number) => `$${value.toFixed(2)}`, fmtKHR: (value: number) => `${value.toLocaleString('en-US')}\u17DB`,
     patchActive: (patch: object) => Object.assign(active, patch), notify: (text: string) => notes.push(text),
-    setChangeCheckedText: (text: string) => { checked = text }, setShowStatusPicker: (open: boolean) => { picker = open },
-    document: { getElementById: (id: string) => ({ focus: () => focused.push(id) }) },
+    setChangeCheckedText: (text: string) => { checked = text }, quantityRefusedRef: { current: '' }, resolvedActiveId: 'order-1', setStatusPickerFor: (id: string | null) => { picker = id === 'order-1' }, handleCheckout: (...args: unknown[]) => { checkouts.push(args) },
+    document: { getElementById: (id: string) => ({ focus: () => focused.push(id) }), querySelector: () => null },
   }
   const run = (body: string): any => { env.changeCheckedText = checked; return new Function('env', `with(env) { ${changeCode}\n${openCode}\n${body} }`)(env) }
   return {
-    active, notes, focused, get picker() { return picker },
+    active, notes, focused, checkouts, document: env.document as { activeElement?: { tagName: string; blur: () => void } }, get picker() { return picker },
     leave: () => run('leaveChangeBox()'), complete: () => run('openStatusPicker()'), marked: (): boolean => run('return changeProblemShown'),
     sent: () => run(`const actualChange = changeTyped ? typedChangeAmounts(active) : null; return ({${sentCode}})`),
   }
@@ -105,7 +105,16 @@ assert.deepEqual(till({ changeGivenUsd: '2.50', changeGivenKhr: '', changeIsActu
 // An order that was already sent is not judged here: its request goes out as it is.
 const sentBefore = till({ changeGivenUsd: '3', changeGivenKhr: '', changeIsActual: true }, { frozen: true })
 sentBefore.complete()
-assert.deepEqual([sentBefore.picker, sentBefore.notes], [true, []])
+assert.deepEqual([sentBefore.picker, sentBefore.notes, sentBefore.checkouts], [false, [], [[]]], 'and has no status to choose: Complete asks the server about it')
+
+// A number still being typed counts before the status is asked: its box is finished first, also on a device that does not leave the box when a button is touched.
+for (const [tag, finished] of [['INPUT', 1], ['BUTTON', 0]] as const) {
+  const typing = till({ changeGivenUsd: '', changeGivenKhr: '' })
+  let left = 0
+  typing.document.activeElement = { tagName: tag, blur: () => { left += 1; assert.equal(typing.picker, false, 'before the status window opens') } }
+  typing.complete()
+  assert.deepEqual([left, typing.picker], [finished, true], tag)
+}
 
 // The same check stands in front of the freeze itself, not only in front of the status window.
 const checkout = slice('  const handleCheckout = async', '\n  }\n')

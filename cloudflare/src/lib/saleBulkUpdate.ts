@@ -21,7 +21,7 @@ import {
 import type { StockStatement } from './saleTransitions'
 import { actorSnapshot } from './actorSnapshot'
 import { contactDisplayAddress, deliveryDisplayAddress } from './contactOptions'
-import { assertSaleRecordBatchBounds, buildSaleRecordEventsInsert } from './saleRecordEvents'
+import { assertSaleRecordBatchBounds, buildSaleRecordEventsInsert, CUSTOMER_DETAILS_AFTER_MARKER, CUSTOMER_DETAILS_BEFORE_MARKER } from './saleRecordEvents'
 import type { SaleRecordChange, SaleRecordKind, SaleRecordValueState } from './saleRecords'
 import { ANONYMOUS_CUSTOMER_MUTATION_ERROR, isAnonymousCustomer } from './anonymousCustomer'
 import { prepareCustomerAssignments, LOYALTY_REASSIGNMENT_MESSAGE } from './saleCustomerAssignmentGuard'
@@ -268,6 +268,15 @@ function paymentDetailsState(value: unknown): SaleRecordValueState {
   }
 }
 
+// The same customer chosen again brings today's phone and address into the sale. Its records are read by everybody who reads Sales, so they
+// name the two with a marker, as a contact edit from a sale does; the values stand in the audit log (auditStatement).
+function customerContactChange(before: Row, after: Row): SaleRecordChange[] {
+  const columns = Number(before.customer_id) !== Number(after.customer_id) ? []
+    : ['phone', 'address'].filter((column) => (before[`customer_${column}`] ?? null) !== (after[`customer_${column}`] ?? null))
+  const marked = (marker: string): SaleRecordValueState => ({ state: 'known_value', value: Object.fromEntries(columns.map((column) => [column, marker])) })
+  return columns.length ? [{ field: 'customer_details', before: marked(CUSTOMER_DETAILS_BEFORE_MARKER), after: marked(CUSTOMER_DETAILS_AFTER_MARKER) }] : []
+}
+
 function comparableState(action: SaleBulkUpdateAction, row: Row): Row {
   return action.kind === 'delivery_contact'
     ? { ...row, delivery_contact_address: deliveryDisplayAddress(row.delivery_contact_address) || null }
@@ -281,7 +290,7 @@ function updateChanges(action: SaleBulkUpdateAction, before: Row, after: Row): S
     : action.kind === 'delivery_contact'
       ? [{ field: 'driver', before: driverState(before), after: driverState(after) }]
       : [{ field: 'payment_method', before: recordState(before.payment_method), after: recordState(after.payment_method) }, { field: 'payment_details', before: paymentDetailsState(before.payment_details), after: paymentDetailsState(after.payment_details) }]
-  return pairs.filter(pair => JSON.stringify(pair.before) !== JSON.stringify(pair.after))
+  return [...pairs.filter(pair => JSON.stringify(pair.before) !== JSON.stringify(pair.after)), ...(action.kind === 'customer' ? customerContactChange(before, after) : [])]
 }
 
 function bulkUpdateRecordEvents(snapshot: BulkUpdateSnapshot, generation: number, via: 'apply' | 'undo' | 'redo', user: SessionUser, stamp: string) {
@@ -370,18 +379,24 @@ function driverBrief(row: Row): Row {
   }
 }
 
+function customerBrief(row: Row): Row {
+  const text = (value: unknown) => String(value || '').trim() || null
+  return { id: row.customer_id == null ? null : Number(row.customer_id), name: text(row.customer_name), phone: text(row.customer_phone), address: text(row.customer_address) }
+}
+
 // One sale's driver edit names the sale and the driver before and after
 // (entity_id = the sale id, kind 'sale.delivery.single'); a group keeps one row
-// for the operation but lists every sale it covers. Nothing here ever reads a
-// courier cost.
+// for the operation but lists every sale it covers, as a change of customer does
+// with the details it replaced. Nothing here ever reads a courier cost.
 function auditStatement(user: SessionUser, snapshot: BulkUpdateSnapshot, direction: string, count: number, via: 'apply' | 'undo' | 'redo' = 'apply'): StockStatement {
   const action = snapshot.action
   const driverEdit = action.kind === 'delivery_contact'
   const flip = via === 'undo'
-  const sales = driverEdit
+  const brief = driverEdit ? driverBrief : action.kind === 'payment_method' ? null : customerBrief
+  const sales = brief
     ? snapshot.members.filter((member) => member.changed).map((member) => ({
       id: member.id, receipt_number: member.receipt,
-      before: driverBrief(flip ? member.after : member.before), after: driverBrief(flip ? member.before : member.after),
+      before: brief(flip ? member.after : member.before), after: brief(flip ? member.before : member.after),
     }))
     : []
   const insert = "INSERT INTO audit_logs(user_id,user_name,action,entity,entity_id,details,table_name,record_id,new_value) VALUES(@uid,@name,@event,'sale',@id,@details,'sales',@id,@details)"
@@ -394,7 +409,7 @@ function auditStatement(user: SessionUser, snapshot: BulkUpdateSnapshot, directi
     })
     return { sql: insert, params: { uid: user.id, name: actorSnapshot(user), event: direction, id: String(sale.id), details } }
   }
-  const details = JSON.stringify({ kind: BULK_UPDATE_KIND, action: action.kind, count, ...(driverEdit ? { sales, expenses_moved: snapshot.feeMoves?.ids.length ?? 0 } : {}) })
+  const details = JSON.stringify({ kind: BULK_UPDATE_KIND, action: action.kind, count, ...(brief ? { sales } : {}), ...(driverEdit ? { expenses_moved: snapshot.feeMoves?.ids.length ?? 0 } : {}) })
   return { sql: insert, params: { uid: user.id, name: actorSnapshot(user), event: direction, id: snapshot.operationId, details } }
 }
 
@@ -695,7 +710,8 @@ export async function applySaleBulkUpdate(env: Env, user: SessionUser, rawInput:
       const anonymousSourceGuard = anonymousReferenceGuard(request.action, before)
       if (sourceMatched && anonymousSourceGuard) guards.push(anonymousSourceGuard)
     }
-    const changed = sourceMatched && JSON.stringify(comparableState(request.action, before)) !== JSON.stringify(comparableState(request.action, after))
+    const changed = sourceMatched && (request.action.kind === 'customer' ? updateChanges(request.action, before, after).length > 0
+      : JSON.stringify(comparableState(request.action, before)) !== JSON.stringify(comparableState(request.action, after)))
     members.push({
       id: expected.id,
       receipt: String(sale.receipt_number || expected.id),

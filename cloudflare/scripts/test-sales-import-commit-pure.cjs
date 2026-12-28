@@ -58,6 +58,7 @@ function compileSubject() {
       anonymousCustomer ||= compileLib('anonymousCustomer', localRequire)
       return anonymousCustomer
     }
+    if (request === './salesImportPresent' || request === './importNumbers') return compileLib(request.slice(2), localRequire)
     if (request === './stockTransaction') return require('../src/lib/stockTransaction.ts')
     return require(request)
   }

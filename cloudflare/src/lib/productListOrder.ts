@@ -14,7 +14,7 @@ import type { D1Compat } from './db'
 import { compareStored, LIST_ORDER_INDEX } from './familyPagination'
 import { promotedRankReadsDiscountOnly } from './promotionRulesSql'
 
-export const LIST_ORDER_SWITCH = 'products_list_walk'
+export const LIST_ORDER_SWITCH = 'list_walk'
 
 type ListOrder = 'name' | 'newest'
 const ORDERS: Record<string, ListOrder> = {

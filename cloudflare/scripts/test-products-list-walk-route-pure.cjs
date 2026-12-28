@@ -1,4 +1,4 @@
-// Read switch products_list_walk through the real routes: GET /api/products/search and GET /api/products/bootstrap answer the same bytes with it on and off.
+// Read switch list_walk through the real routes: GET /api/products/search and GET /api/products/bootstrap answer the same bytes with it on and off.
 //
 //   1. Every list a screen asks for (till grid with a branch, Products page, all sorts, page steps, filters, typed text, the till's opening with and without its lists), first answer and kept answer.
 //   2. One kept order serves every screen, branch, page size and the till's opening; a kept answer ranks nothing.
@@ -57,18 +57,18 @@ async function main() {
   // What a fresh read gives: the switch off, nothing kept, then everything kept is put back.
   const freshOf = (application) => async (list) => {
     const kept = new Map(application.cacheStore)
-    application.setSwitch('products_list_walk', 'off')
+    application.setSwitch('list_walk', 'off')
     application.clearCaches()
     const answer = await application.get(url(list))
     application.clearCaches()
     for (const [key, value] of kept) application.cacheStore.set(key, value)
-    application.setSwitch('products_list_walk', 'on')
+    application.setSwitch('list_walk', 'on')
     return answer
   }
   const fresh = freshOf(app)
 
   // 1. the same bytes
-  app.setSwitch('products_list_walk', 'on')
+  app.setSwitch('list_walk', 'on')
   for (const list of LISTS) {
     const off = await fresh(list)
     assert.equal(off.status, 200, `${list}: ${off.text.slice(0, 200)}`)
@@ -260,7 +260,7 @@ async function main() {
   console.log('ok  a price, a cost, a photo and a barcode keep the order')
 
   // The low-stock line is a setting: raising it is in the next Low list of the till's opening and of the grid.
-  const lowLine = async (application, freshly) => {
+  const lowLine = async (application, freshly, versionsRead = /promotions/) => {
     const LOW = ['bootstrap?page=1&pageSize=24&sort=name_asc&surface=pos&branchId=1&stockState=low&metadata=0', 'search?page=1&pageSize=24&sort=name_asc&surface=pos&branchId=1&stockState=low']
     const line = async (value) => {
       for (const [key, text] of [['low_stock_threshold_mode', 'global'], ['low_stock_threshold_default', value]]) application.raw.db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, String(text))
@@ -281,7 +281,7 @@ async function main() {
       let saved = false
       application.env.CACHE.get = async (key) => {
         const value = await kv(key)
-        if (/promotions/.test(key) && !saved) { saved = true; await new Promise((resolve) => setTimeout(resolve, 5)); await line(to) }
+        if (versionsRead.test(key) && !saved) { saved = true; await new Promise((resolve) => setTimeout(resolve, 5)); await line(to) }
         return value
       }
       await application.get(url(list))
@@ -295,6 +295,14 @@ async function main() {
   }
   assert.ok(await lowLine(app, fresh), 'the new line is in the next Low list')
   console.log('ok  a new low-stock line is in the next Low list of the grid and of the opening')
+  // The kept page of the older path (no ranked scope) has the same rule, and reads the line once.
+  const paged = world()
+  assert.ok(await lowLine(paged, freshOf(paged), /stock/), 'the new line is in the next Low list of the older path')
+  paged.clearCaches(); paged.load('lib/lowStockSettings.ts').invalidateLowStockConfigMemo()
+  const from = paged.mark()
+  await paged.get(url('search?page=1&pageSize=24&sort=name_asc&surface=pos&branchId=1&stockState=low'))
+  assert.equal(paged.since(from).filter((sql) => /FROM settings WHERE key IN/.test(sql)).length, 1, 'the older path reads the low-stock line once')
+  console.log('ok  the older path keeps a Low list for the line it was filtered with')
 
   // 5. no index
   app.raw.db.exec('DROP INDEX idx_products_list_order')
@@ -309,7 +317,7 @@ async function main() {
 
   // A database without the stamp's row (a world of its own: two worlds share one Cache API).
   const unstamped = world()
-  unstamped.setSwitch('catalog_ranked_scope', 'on'); unstamped.setSwitch('products_list_walk', 'on')
+  unstamped.setSwitch('catalog_ranked_scope', 'on'); unstamped.setSwitch('list_walk', 'on')
   unstamped.raw.db.exec("DELETE FROM system_flags WHERE key = 'product_list_stamp'")
   assert.equal(await nothingOld(unstamped, freshOf(unstamped)), kinds)
   assert.ok(await unannounced(unstamped, freshOf(unstamped), false), 'a new product and a family that is gone')
@@ -341,7 +349,7 @@ async function main() {
   }
   for (const stamped of [true, false]) {
     const restored = world()
-    restored.setSwitch('catalog_ranked_scope', 'on'); restored.setSwitch('products_list_walk', 'on')
+    restored.setSwitch('catalog_ranked_scope', 'on'); restored.setSwitch('list_walk', 'on')
     if (!stamped) restored.raw.db.exec("DELETE FROM system_flags WHERE key = 'product_list_stamp'")
     assert.ok(await restoring(restored, freshOf(restored)), `a list read during a restore ${stamped ? 'with' : 'without'} the stamp`)
   }
@@ -365,7 +373,7 @@ async function main() {
   }
   for (const [label, edits] of Object.entries(CONTROLS)) {
     const wrong = world(edits)
-    wrong.setSwitch('catalog_ranked_scope', 'on'); wrong.setSwitch('products_list_walk', 'on')
+    wrong.setSwitch('catalog_ranked_scope', 'on'); wrong.setSwitch('list_walk', 'on')
     let caught
     if (/products version|without the stamp/.test(label)) wrong.raw.db.exec("DELETE FROM system_flags WHERE key = 'product_list_stamp'")
     if (/promoted/.test(label)) caught = !(await fine(wrong, freshOf(wrong)))

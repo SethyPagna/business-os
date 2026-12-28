@@ -997,7 +997,7 @@ app.get('/summary/items', async (c) => {
   const user = c.get('user')
   const id = String(c.req.query('section') || '')
   if (id !== 'inventory' && id !== 'expiry') return c.json({ error: 'Unknown notification section' }, 404)
-  if (!hasPermission(user, id === 'inventory' ? 'inventory' : 'products')) return c.json({ error: 'Forbidden' }, 403)
+  if (!(id === 'inventory' ? hasPermission(user, 'inventory') : hasPermission(user, 'products'))) return c.json({ error: 'Forbidden' }, 403)
   const { inventoryEnabled, expiryEnabled, expiryDays } = await loadPreferences(c.env)
   if (!(id === 'inventory' ? inventoryEnabled : expiryEnabled)) return c.json({ id, count: 0, items: [] })
   const cachedSection = sectionCacheFor(c, user)

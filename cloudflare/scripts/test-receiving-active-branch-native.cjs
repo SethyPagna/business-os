@@ -121,6 +121,7 @@ const inventoryMod = loadReal('routes/inventory.ts', {
   // routes/inventory.ts folds Khmer-layout scanner digits in an edited barcode (lane 6.0.938): the REAL fold, every other export still unwired.
   '../lib/searchMatch': new Proxy(autoStub(), { get: (target, prop) => (prop === 'foldNativeDigits' ? loadReal('lib/searchMatch.ts').foldNativeDigits : target[prop]) }),
   '../lib/receivingBranch': receivingBranchMod,
+  '../lib/businessDateWindow': loadReal('lib/businessDateWindow.ts'),
   '../lib/branchRedirectWrite': require('./harness/branch_redirect_write.cjs'),
   '../lib/acquisitionCostAccess': acquisitionMod,
   '../lib/catalogCostRecompute': costMod,
@@ -148,6 +149,7 @@ const inventoryMod = loadReal('routes/inventory.ts', {
 
 const batchesMod = loadReal('routes/batches.ts', {
   '../lib/receivingBranch': receivingBranchMod,
+  '../lib/businessDateWindow': loadReal('lib/businessDateWindow.ts'),
   '../lib/branchRedirectWrite': require('./harness/branch_redirect_write.cjs'),
   '../lib/acquisitionCostAccess': acquisitionMod,
   '../lib/catalogCostRecompute': costMod,

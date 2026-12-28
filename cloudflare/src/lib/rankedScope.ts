@@ -28,7 +28,7 @@ export type RankedScope = {
   edgeVersions: string
   identity: CacheIdentity
   ttlSeconds: number
-  /** Read switch products_list_walk: an unfiltered list takes its order from idx_products_list_order (lib/productListOrder.ts). */
+  /** Read switch list_walk: an unfiltered list takes its order from idx_products_list_order (lib/productListOrder.ts). */
   listWalk?: boolean
   /** Keep only a list whose order comes from that index; any other is ranked for this request alone, as without a scope (the till's opening, which kept nothing before). */
   storedOnly?: boolean

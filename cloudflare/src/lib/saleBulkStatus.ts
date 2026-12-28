@@ -368,8 +368,6 @@ function auditStatement(user: SessionUser, operationId: string, direction: strin
 export async function bumpBulkStatus(env: Env, moved: ProductNotes = {}) {
     await bumpVersions(env, ['sales', 'stock', ...productListVersions(moved)]);
 }
-/** A stored answer does not say whether a removed product came back, so the kept product lists go to be sure. */
-const listsAfterLostAnswer = (env: Env) => bumpVersions(env, ['products']);
 export async function announceBulkStatus(env: Env) {
     await Promise.allSettled((['sales', 'products', 'inventory', 'returns', 'fees'] as const).map(channel => broadcast(env, channel, { action: 'update' })));
 }
@@ -389,7 +387,7 @@ export async function applySaleBulkStatus(env: Env, user: SessionUser, raw: Row,
     if (previous) {
         if (previous.request_json !== canonical)
             fail('Request id was already used with different data.');
-        await listsAfterLostAnswer(env);
+        await bumpVersions(env, productListVersions());
         return JSON.parse(String(previous.receipt_json));
     }
     // A lost fee is paid out of the drawer: its riel is whole 100-riel notes (owner, 27 Oct 2026). Asked after the receipt
@@ -655,7 +653,7 @@ export async function applySaleBulkStatus(env: Env, user: SessionUser, raw: Row,
         if (retry?.request_json === canonical) {
             // Committed, only the answer was lost: the alert may never have run, and its claim keys make a second run safe.
             announceStockTaken(members);
-            await listsAfterLostAnswer(env);
+            await bumpVersions(env, productListVersions());
             return JSON.parse(String(retry.receipt_json));
         }
         const activeGuard = productStockGuardError(error)

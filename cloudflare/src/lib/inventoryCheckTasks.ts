@@ -1,3 +1,4 @@
+import { localDateExpr } from './businessDateWindow'
 import type { D1Compat } from './db'
 import { catalogProductSql, stockVisibleProductSql } from './productStockGuard'
 import { spreadTotal } from './countSpread'
@@ -241,13 +242,24 @@ export type TaskRow = {
   reopened: { at: string; cause: 'resumed' | 'set_undone'; by: number | null; name: string | null } | null
 }
 
-const BOARD_HEADS = `open_t AS (SELECT s.* FROM ${S} s INDEXED BY inventory_check_sessions_open_task WHERE s.organization_id IS @org AND ${kindOf('s')}='${TASK_MEMBERSHIP}' AND s.branch_id=@branchId AND s.status='open'
+/** The Tasks page's filters: the task's issue day (a Cambodia business day) and "mine". */
+export type TaskBoardFilter = { mine: boolean; startDate: string | null; endDate: string | null }
+// The conditions the filters add on one task row `t`, none without a filter (the plain board's statement is then what it was). "Mine": issued by me, or picked up by me (an open task: the pickup that holds it;
+// a closed one: any pickup of it).
+const narrowSql = (t: string, filter: TaskBoardFilter | null): string => !filter ? '' : [
+  filter.startDate ? ` AND ${localDateExpr(`${t}.started_at`)}>=@startDate` : '',
+  filter.endDate ? ` AND ${localDateExpr(`${t}.started_at`)}<=@endDate` : '',
+  filter.mine ? ` AND (${t}.created_by=@actor OR EXISTS(SELECT 1 FROM ${S} mine INDEXED BY inventory_check_sessions_kind_task WHERE mine.organization_id IS @org AND ${kindOf('mine')}='${PICKUP_MEMBERSHIP}' AND ${taskOf('mine')}=${t}.id AND mine.created_by=@actor AND (mine.status='open' OR ${t}.status='closed')))` : '',
+].join('')
+// A closed task was closed after it was issued, so a start date also ends the walk of the closed index early.
+const closedNarrowSql = (t: string, filter: TaskBoardFilter | null): string => `${narrowSql(t, filter)}${filter?.startDate ? ` AND ${t}.closed_at>=date(@startDate,'-1 day')` : ''}`
+const boardHeads = (filter: TaskBoardFilter | null): string => `open_t AS (SELECT s.* FROM ${S} s INDEXED BY inventory_check_sessions_open_task WHERE s.organization_id IS @org AND ${kindOf('s')}='${TASK_MEMBERSHIP}' AND s.branch_id=@branchId AND s.status='open'${narrowSql('s', filter)}
       ORDER BY s.started_at DESC, s.id DESC),
-    closed_t AS (SELECT s.* FROM ${S} s INDEXED BY inventory_check_sessions_task_board WHERE s.organization_id IS @org AND ${kindOf('s')}='${TASK_MEMBERSHIP}' AND s.branch_id=@branchId AND s.status='closed'
+    closed_t AS (SELECT s.* FROM ${S} s INDEXED BY inventory_check_sessions_task_board WHERE s.organization_id IS @org AND ${kindOf('s')}='${TASK_MEMBERSHIP}' AND s.branch_id=@branchId AND s.status='closed'${closedNarrowSql('s', filter)}
       ORDER BY s.closed_at DESC, s.id DESC LIMIT @closedShown OFFSET @closedOffset),
     page_t AS (SELECT * FROM open_t UNION ALL SELECT * FROM closed_t),`
 /** Whether a closed task exists beyond the requested page (one seek past its end of the 0319 task index). */
-const BOARD_MORE = `EXISTS(SELECT 1 FROM ${S} m INDEXED BY inventory_check_sessions_task_board WHERE m.organization_id IS @org AND ${kindOf('m')}='${TASK_MEMBERSHIP}' AND m.branch_id=@branchId AND m.status='closed' ORDER BY m.closed_at DESC, m.id DESC LIMIT 1 OFFSET @closedEnd)`
+const boardMore = (filter: TaskBoardFilter | null): string => `EXISTS(SELECT 1 FROM ${S} m INDEXED BY inventory_check_sessions_task_board WHERE m.organization_id IS @org AND ${kindOf('m')}='${TASK_MEMBERSHIP}' AND m.branch_id=@branchId AND m.status='closed'${closedNarrowSql('m', filter)} ORDER BY m.closed_at DESC, m.id DESC LIMIT 1 OFFSET @closedEnd)`
 const taskRowsSql = (heads: string, more: string): string => `WITH ${heads}
     page AS MATERIALIZED (SELECT page.*, CASE WHEN page.status='closed' THEN ${frozenFiguresSql()} END AS frozen FROM page_t page)
     SELECT page.id AS id, page.branch_id AS branch_id, page.title AS title, page.status AS status, page.revision AS revision, page.started_at AS started_at, page.closed_at AS closed_at, page.created_by AS created_by,
@@ -273,9 +285,11 @@ type TaskSqlRow = Omit<TaskRow, 'selection' | 'reopened' | 'total' | 'done' | 'r
 const withWaiting = (row: TaskRow): TaskRow => row.status === 'open' && row.approval_state == null && row.total > 0 && row.done >= row.total ? { ...row, approval_state: 'waiting' } : row
 const shapeRows = (rows: TaskSqlRow[]): TaskRow[] => rows.map(({ figures, at_close, more: _more, ...row }) => withWaiting({ ...row, ...(Number(at_close) === 1 ? { atClose: true as const } : {}), revision: Number(row.revision), ...decodeTaskFigures(figures), selection: parseSelection(row.selection), reopened: parseReopened(row.reopened) }))
 export type TaskBoardRows = { rows: TaskRow[]; more: boolean }
-export async function readTaskRows(db: D1Compat, args: { organization: number | null; branchId: number; closedShown: number; closedPage?: number }): Promise<TaskBoardRows> {
-  const rows = await db.prepare(taskRowsSql(BOARD_HEADS, BOARD_MORE))
-    .all<TaskSqlRow>({ org: args.organization, branchId: args.branchId, closedShown: args.closedShown, closedOffset: ((args.closedPage ?? 1) - 1) * args.closedShown, closedEnd: (args.closedPage ?? 1) * args.closedShown })
+export async function readTaskRows(db: D1Compat, args: { organization: number | null; branchId: number; closedShown: number; closedPage?: number; filter?: TaskBoardFilter | null; actorId?: number }): Promise<TaskBoardRows> {
+  const filter = args.filter ?? null
+  const rows = await db.prepare(taskRowsSql(boardHeads(filter), boardMore(filter)))
+    .all<TaskSqlRow>({ org: args.organization, branchId: args.branchId, closedShown: args.closedShown, closedOffset: ((args.closedPage ?? 1) - 1) * args.closedShown, closedEnd: (args.closedPage ?? 1) * args.closedShown,
+      ...(filter?.startDate ? { startDate: filter.startDate } : {}), ...(filter?.endDate ? { endDate: filter.endDate } : {}), ...(filter?.mine ? { actor: args.actorId } : {}) })
   return { more: rows.some((row) => Number(row.more) === 1), rows: shapeRows(rows) }
 }
 /** One task as a board row, whatever its state (the details read and the approve answer): null when the id is not a task of the organization. */

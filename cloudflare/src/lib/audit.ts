@@ -131,6 +131,8 @@ export const AUDIT_RETENTION_KEPT_WORDS_ENTITY_ACTIONS: Readonly<Record<string, 
   branch: ['update', 'delete', 'action_undo', 'action_redo'],
   pending_action: ['approve', 'reject', 'resubmit'],
   portal_submission: ['review'],
+  // Which file a deleted import had applied: without it the same file would be new again (lib/importSameFile.ts).
+  import_job: ['import_file_kept'],
   product: ['delete', 'zero_quantity_delete'],
 }
 const AUDIT_RETENTION_KEPT_WORDS_SQL = Object.entries(AUDIT_RETENTION_KEPT_WORDS_ENTITY_ACTIONS)
@@ -200,8 +202,12 @@ export const AUDIT_REDACTED_AFTER = '(hidden, changed)'
 // several kilobytes on each side, which the Audit Log cannot render usefully
 // anyway. Past this many characters the value is replaced by its length plus a
 // cheap digest -- enough to prove it changed and to tell two same-length values
-// apart, without storing the blob twice on every edit.
+// apart, without storing the blob twice on every edit. A person's own words stay
+// whole: once replaced, the history is the only place left to read them. Their
+// limit is a length nobody types; past D1's 2 MB a row would refuse the edit itself.
 export const AUDIT_LARGE_VALUE_CHARS = 2048
+const AUDIT_OWN_WORDS_CHARS = 100_000
+const AUDIT_OWN_WORDS_KEY = /(^|_)(notes?|reason|remarks?|comment|description|address)$/i
 
 // FNV-1a 32-bit: synchronous (crypto.subtle is async, and audit() must stay a
 // single round trip), allocation-free, and only ever used to say "these two
@@ -274,12 +280,12 @@ export function changedFields(
       afterOut[key] = afterText === null ? null : AUDIT_REDACTED_AFTER
       continue
     }
-    beforeOut[key] = beforeText !== null && beforeText.length > AUDIT_LARGE_VALUE_CHARS
-      ? summarizeLargeAuditValue(beforeText)
-      : recordedAuditValue(beforeValue)
-    afterOut[key] = afterText !== null && afterText.length > AUDIT_LARGE_VALUE_CHARS
-      ? summarizeLargeAuditValue(afterText)
-      : recordedAuditValue(afterValue)
+    const longest = AUDIT_OWN_WORDS_KEY.test(key) ? AUDIT_OWN_WORDS_CHARS : AUDIT_LARGE_VALUE_CHARS
+    const recorded = (text: string | null, value: unknown) => text !== null && text.length > longest
+      ? summarizeLargeAuditValue(text)
+      : recordedAuditValue(value)
+    beforeOut[key] = recorded(beforeText, beforeValue)
+    afterOut[key] = recorded(afterText, afterValue)
   }
   if (!changed) return null
   // A delete (after === null) records the removed record as the before image
@@ -504,7 +510,8 @@ export function buildAuditStatement(
       user_name: userName,
       action,
       entity,
-      ...(options.entityIdFromLastInsert || options.entityIdSubquery ? {} : { entity_id: entityId }),
+      // A whole number goes in as its digits: bound as a number this TEXT column can store it as "703.0", and the record's own history does not find it.
+      ...(options.entityIdFromLastInsert || options.entityIdSubquery ? {} : { entity_id: Number.isSafeInteger(entityId) ? String(entityId) : entityId }),
       ...(options.entityIdSubquery ? options.entityIdSubquery.params : {}),
       details: detailsStr,
       table_name: entity,

@@ -44,6 +44,7 @@ const subject = loadCompiled('stockActionImport.ts', {
   './searchMatch': loadCompiled('searchMatch.ts', {}), // the barcode fold (lane 6.0.938)
   './batchCode': batchCode,
   './importNumbers': importNumbers,
+  './importQuantities': loadCompiled('importQuantities.ts', {}),
   './stockActionResolver': resolver,
   './productDetailRule': productDetailRule,
 })
@@ -79,9 +80,25 @@ const sharedBarcode = resolve([{ name: '', barcode: 'DUP', shop: '1', date: '08/
   [serum, { id: 11, name: 'A', barcode: 'DUP' }, { id: 12, name: 'B', barcode: 'DUP' }])[0]
 assert.deepStrictEqual(sharedBarcode.conflicts, [fill(en.stock_import_barcode_matches_several, { barcode: 'DUP', count: 2 })], 'shared-barcode sentence is en.stock_import_barcode_matches_several')
 
-// 5. The packs say the same thing in Khmer, with the same placeholders.
+// 5. A row with the word sale that is up at one branch and down at the other; two counts of one day; a word nobody knows.
+const counted = (rows, mode = 'reconcile') => subject.resolveUnifiedStockImportRows(rows.map((row) => ({ name: 'Serum', barcode: 'ABC', date: '08/27/2026', ...row })),
+  mode, [serum], branches, [{ productId: 10, branchId: 1, quantity: 8 }, { productId: 10, branchId: 2, quantity: 4 }])
+const [twoWays] = counted([{ shop: '10', warehouse: '1', action: 'sale' }])
+assert.deepStrictEqual([twoWays.plan, twoWays.errors], [null, [en.stock_import_up_and_down]], 'refused whole, in the words of en.stock_import_up_and_down')
+const [, secondCount] = counted([{ shop: '5' }, { shop: '6' }])
+assert.deepStrictEqual([secondCount.plan, secondCount.errors], [null, [fill(en.import_duplicate_count_row, { row: 2, branch: 'Shop' })]], 'en.import_duplicate_count_row')
+const [unknownWord] = counted([{ shop: '5', action: 'broken' }], 'direct')
+assert.deepStrictEqual([unknownWord.plan, unknownWord.errors], [null, [fill(en.stock_import_action_unknown, { action: 'broken' })]], 'en.stock_import_action_unknown')
+
+// 6. A drop at a branch that does not sell, and a column that names no active branch.
+const noSale = resolve([{ name: 'Serum', barcode: 'ABC', warehouse: '1', date: '08/27/2026', action: 'sale' }], [serum])[0]
+assert.deepStrictEqual([noSale.plan, noSale.errors], [null, [fill(en.stock_import_drop_not_selling, { branch: 'Warehouse' })]], 'en.stock_import_drop_not_selling')
+const unknownBranch = subject.resolveUnifiedStockImportRows([{ name: 'Serum', barcode: 'ABC', shop: '1', date: '08/27/2026', action: 'add' }], 'direct', [serum], [branches[1]], [])[0]
+assert.deepStrictEqual([unknownBranch.plan, unknownBranch.errors], [null, [fill(en.inventory_import_branch_unmatched, { branch: 'Shop' })]], 'en.inventory_import_branch_unmatched')
+
+// 7. The packs say the same thing in Khmer, with the same placeholders.
 const holders = (text) => [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort().join(',')
-for (const key of ['stock_import_name_or_barcode_required', 'stock_import_date_invalid', 'stock_import_batch_ambiguous', 'stock_import_match_several_rows', 'stock_import_barcode_matches_several']) {
+for (const key of ['stock_import_up_and_down', 'stock_import_drop_not_selling', 'stock_import_action_unknown', 'import_duplicate_count_row', 'inventory_import_branch_unmatched', 'stock_import_name_or_barcode_required', 'stock_import_date_invalid', 'stock_import_batch_ambiguous', 'stock_import_match_several_rows', 'stock_import_barcode_matches_several']) {
   assert.ok(/[ក-៿]/.test(km[key]) && km[key] !== en[key], `km.${key} is Khmer`)
   assert.strictEqual(holders(km[key]), holders(en[key]), `${key}: Khmer and English name the same placeholders`)
 }

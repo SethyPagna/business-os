@@ -27,9 +27,10 @@ async function main() {
   // A receipt into a chosen lot, and an expiry nothing could read back.
   const chosen = (extra) => receiveBatchStock(db, { productId: 1, branchId: 1, quantity: 1, batchId: 4, ...extra })
   reads = 0
-  await assert.rejects(chosen({ receivedDate: '29/12/2026' }), /cannot be after today/)
   await assert.rejects(chosen({ expiryDate: '05/01/2027' }), /expiry date cannot be read/)
   assert.equal(reads, 0)
+  // Stock into an existing received date is never stopped by that date's own fault.
+  await assert.rejects(chosen({ receivedDate: '29/12/2026' }), /database reached/)
   console.log('PASS a received date after tomorrow is refused; tomorrow, today and old dates pass')
 }
 

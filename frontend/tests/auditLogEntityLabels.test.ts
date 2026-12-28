@@ -98,6 +98,8 @@ const BEFORE_AFTER: Array<{
   // A stock receipt's selling price is audited as a product edit (source stock_receipt).
   { entity: 'product', writtenBy: 'batches.ts', before: { selling_price_usd: 3 }, after: { selling_price_usd: 4 }, expects: en.label_selling_price },
   { entity: 'product', writtenBy: 'inventory.ts', before: { selling_price_usd: 3 }, after: { selling_price_usd: 4 }, expects: en.label_selling_price },
+  // What a products file changed (source import), in the product's own Records.
+  { entity: 'product', writtenBy: 'importEngine.ts', dir: 'lib', before: { selling_price_usd: 3 }, after: { selling_price_usd: 4 }, expects: en.label_selling_price },
   { entity: 'customer', writtenBy: 'contacts.ts', before: { phone: '012' }, after: { phone: '011' }, expects: en.phone },
   { entity: 'supplier', writtenBy: 'contacts.ts', before: { address: 'Zone A' }, after: { address: 'Zone B' }, expects: en.address },
   { entity: 'delivery_contact', writtenBy: 'contacts.ts', before: { name: 'Dara' }, after: { name: 'Dara S' }, expects: en.name },
@@ -120,6 +122,11 @@ const BEFORE_AFTER: Array<{
   // A kill-switch flip (PUT /read-switches) audits the new state and the switch version in the same batch as the swap.
   { entity: 'read_switch', writtenBy: 'runtime.ts', before: { state: 'off', epoch: 3 }, after: { state: 'on', epoch: 4 }, expects: en.status },
   { entity: 'return', writtenBy: 'returns.ts', before: { reason: 'Damaged box' }, after: { reason: 'Wrong item' }, expects: en.reason },
+  // A second review of a customer's photo replaces the points and the note of the first.
+  { entity: 'portal_submission', writtenBy: 'portal.ts', before: { reward_points: 5 }, after: { reward_points: 10 }, expects: en.points_reward },
+  { entity: 'portal_submission', writtenBy: 'portal.ts', before: { review_note: 'Blurry' }, after: { review_note: 'Clear' }, expects: en.note },
+  // A contact file import records what it replaced, like an edit by hand.
+  { entity: 'customer', writtenBy: 'importEngine.ts', dir: 'lib', before: { notes: 'VIP' }, after: { notes: 'Pays late' }, expects: en.notes },
 ]
 
 /**
@@ -134,7 +141,7 @@ const NAMED_ONLY = ['sale', 'sale_item', 'stock', 'stock_transfer', 'stock_sessi
 test('every entity with a before/after pair is written by the Worker file it claims', () => {
   for (const item of BEFORE_AFTER) {
     const source = read(`../../cloudflare/src/${item.dir ?? 'routes'}/${item.writtenBy}`)
-    const writesEntity = item.entity === 'customer' || item.entity === 'supplier' || item.entity === 'delivery_contact'
+    const writesEntity = item.writtenBy === 'contacts.ts'
       // contacts.ts audits under config.entity; the three configs declare it.
       ? source.includes(`entity: '${item.entity}'`)
       : source.includes(`'${item.entity}'`)

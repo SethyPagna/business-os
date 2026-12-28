@@ -117,6 +117,7 @@ export const AUDIT_ENTITY_LABELS: Record<string, [string, string]> = {
   backup: ['backup', 'Backup'],
   read_switch: ['read_switches_title', 'Read switches'],
   note: ['note', 'Note'],
+  portal_submission: ['customer_photo', 'Customer photo'],
   file: ['files', 'Library'],
   audit_log: ['audit_log', 'Audit Log'],
   system: ['system', 'System'],

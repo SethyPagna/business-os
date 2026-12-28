@@ -579,7 +579,7 @@ export function basisValue(t: ReportTotals | null | undefined, basis: ReportBasi
 
 export const BASIS_LABELS: Record<ReportBasis, { key: string; fallback: string }> = {
   revenue: { key: 'revenue', fallback: 'Revenue' },
-  gross: { key: 'gross_sales', fallback: 'Gross sales' },
+  gross: { key: 'rpt_total_sales', fallback: 'Total sales' },
   collected: { key: 'collected_total', fallback: 'Collected total' },
 }
 

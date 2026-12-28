@@ -63,7 +63,7 @@ async function variantPageBody(fields) {
     runVariantMutation: (loader) => loader(), getProductVariantApi: () => ({ createProductVariant: async (body) => { sent = body; return { success: true, id: 1 } } }),
     omitUnauthorizedCatalogCosts: (value) => value, normalizePriceValue: (value) => value, parseNumericInput: Number,
     costInputToPayload: (value) => (value === '' ? null : Number(value)), notify: () => {}, onDone: () => {}, extractHistoryResultId: () => 1,
-    getErrorMessage: (error) => String(error),
+    getErrorMessage: (error) => String(error), rielFor: () => 0, wholesaleRiel: () => 0,
   }
   await new Function(...Object.keys(scope), js)(...Object.values(scope))()
   assert.ok(sent, 'the form sent a request')

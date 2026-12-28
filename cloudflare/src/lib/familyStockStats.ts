@@ -557,7 +557,7 @@ export async function getFamilyStockOverview(opts: {
   db: D1Compat
   lowStock: LowStockConfig
   previewSize: number
-  /** Read switch products_list_walk: total the families in index order (familyStockOverviewWalkSql). */
+  /** Read switch list_walk: total the families in index order (familyStockOverviewWalkSql). */
   listWalk?: boolean
   /** The removed products that may hold stock (lib/removedStock.ts), used by the walk only. */
   removed?: string | null

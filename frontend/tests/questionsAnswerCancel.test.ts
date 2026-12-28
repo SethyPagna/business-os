@@ -123,7 +123,8 @@ console.log('PASS Modal as a question: no X, a tap outside and Escape answer, no
 // The whole source: the shared dialog is a question, and nothing that draws one listens for Escape on its own.
 assert.match(read('components/shared/ConfirmDialog.tsx'), /<Modal\b[^>]*?\n\s+question\n/, 'every ConfirmDialog is a question')
 // The sale window answers for its own reviews in one listener (it must hold its focus trap too).
-const OWN_ESCAPE = new Set(['sales/SaleDetailModal.tsx'])
+// The awaited question answers on window, ahead of that listener: Modal's own, on document, would come after it (confirmDialogPasswordRetry.test.ts).
+const OWN_ESCAPE = new Set(['sales/SaleDetailModal.tsx', 'shared/useConfirmDialog.tsx'])
 const root = new URL('components/', src)
 const files = readdirSync(root, { recursive: true }).map((file) => String(file).replace(/\\/g, '/')).filter((file) => file.endsWith('.tsx'))
 assert.ok(files.length > 200, `the sweep must walk the app (found ${files.length})`)

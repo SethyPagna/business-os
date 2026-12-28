@@ -35,6 +35,7 @@ import { parseReportExport, readRecordExport, recordExportTotals, reportExportSt
 import { localRangeClockError, isLocalRangeClock, localDateAtOrAfter, localDateAtOrBefore, localDateExpr } from '../lib/businessDateWindow'
 import { costViewProfit } from '../lib/reportProfitView'
 import { phoneSearchAccessOf } from '../lib/phoneAccess'
+import { labelWithPresentCustomerNames, salesOfMatchingCustomers } from '../lib/salesCustomerSearch'
 import { customerLookupColumnSql, restrictedColumnSql, salesReportSearchMatcher, type PhoneSearchAccess } from '../lib/phoneSearchGuard'
 import { refundDrawerKhrSql, refundDrawerUsdSql } from '../lib/shiftReconciliation'
 import type { Env } from '../index'
@@ -343,8 +344,8 @@ export function gateBusinessSummarySaleRow(row: Record<string, unknown>, isAdmin
 
 /** The searched receipts define both detail and exact totals. Preserve the
  * snapshot rows themselves: spreading a shaped row loses its diagnostic. */
-export function salesExportCohort(snapshot: SalesReportSnapshot, search: string, access: PhoneSearchAccess): SalesReportSnapshot {
-  const selected = businessSummarySalesRowsFromSnapshot(snapshot).filter(salesReportSearchMatcher(search, access))
+export function salesExportCohort(snapshot: SalesReportSnapshot, search: string, access: PhoneSearchAccess, linkedSaleIds?: ReadonlySet<number>): SalesReportSnapshot {
+  const selected = businessSummarySalesRowsFromSnapshot(snapshot).filter(salesReportSearchMatcher(search, access, linkedSaleIds))
   const ids = new Set(selected.map((row) => Number(row.id)))
   const voidIds = new Set(selected.filter((row) => row.status === 'cancelled').map((row) => Number(row.id)))
   const sales = snapshot.sales.filter((row) => ids.has(Number(row.id)))
@@ -579,6 +580,7 @@ app.get('/grouped', async (c) => {
     totalGroups = rows.length
   } else if ((SALES_GROUP_KEYS as readonly string[]).includes(by)) {
     const report = await getSalesGroupedReport(c.env, f, by as SalesGroupKey, limit)
+    if (by === 'customer') await labelWithPresentCustomerNames(getDb(c.env), report.rows)
     rows = report.rows.map((r) => gateTotals(r as unknown as Record<string, unknown>, isAdmin, canViewAcquisitionCosts(user), BUCKET_MONEY_PLACES, canViewCourierCost(user)))
     totalGroups = report.total_groups
     totals = gateTotals(report.totals as unknown as Record<string, unknown>, isAdmin, canViewAcquisitionCosts(user), BUCKET_MONEY_PLACES, canViewCourierCost(user))
@@ -641,7 +643,7 @@ for (const kind of ['sales', 'returns', 'expenses'] as const) {
           throw error
         }
         const maximum = snapshotMaxId ?? snapshot.sales.reduce((max, row) => Math.max(max, Number(row.id)), 0)
-        const cohort = salesExportCohort(snapshot, search, phoneSearchAccessOf(user))
+        const cohort = salesExportCohort(snapshot, search, phoneSearchAccessOf(user), await salesOfMatchingCustomers(db, search))
         const canViewCosts = canViewAcquisitionCosts(user)
         const canViewCourier = canViewCourierCost(user)
         const rows = businessSummarySalesRowsFromSnapshot(cohort).map((row) => gateBusinessSummarySaleRow(row, isAdmin, canViewCosts, canViewCourier))
@@ -673,7 +675,7 @@ for (const kind of ['sales', 'returns', 'expenses'] as const) {
       if (!snapshot) return c.json({ rows: [], snapshot_max_id: 0, has_more: false, next_cursor: null })
       if (query.q?.trim()) {
         const search = query.q.trim().toLowerCase()
-        rows = rows.filter(salesReportSearchMatcher(search, phoneSearchAccessOf(user)))
+        rows = rows.filter(salesReportSearchMatcher(search, phoneSearchAccessOf(user), await salesOfMatchingCustomers(db, search)))
       }
       const stamp = (row: Record<string, unknown>) => {
         const raw = String(row.cursor_at || '')
@@ -710,7 +712,9 @@ for (const kind of ['sales', 'returns', 'expenses'] as const) {
       // searched as stored: a customer is found by part of their number.
       const unrestricted = phoneSearchAccessOf(user).fullPhone
       const fieldSql = (name: string) => (unrestricted || name === 'customer_name' ? customerLookupColumnSql(`${alias}.${name}`) : restrictedColumnSql(`${alias}.${name}`))
-      clauses.push(`instr(lower(${fields.map(fieldSql).join(" || ' ' || ")}), lower(@search)) > 0`)
+      // A return keeps the customer name it was made with and is found by the present one too.
+      const presentName = kind === 'returns' ? ["COALESCE((SELECT pc.name FROM customers pc WHERE pc.id = r.customer_id), '')"] : []
+      clauses.push(`instr(lower(${[...fields.map(fieldSql), ...presentName].join(" || ' ' || ")}), lower(@search)) > 0`)
       params.search = query.q.trim()
     }
     let select: string; let joins = ''

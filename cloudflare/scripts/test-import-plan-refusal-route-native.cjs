@@ -24,6 +24,7 @@ async function main() {
   const { sqlite, db } = native.makeDb()
   try {
     sqlite.exec(`CREATE TABLE roles(id INTEGER PRIMARY KEY,code TEXT,name TEXT,permissions TEXT);
+      DROP TABLE users;
       CREATE TABLE users(id INTEGER PRIMARY KEY,username TEXT,name TEXT,organization_id INTEGER,role_id INTEGER,permissions TEXT,is_active INTEGER,deleted_at TEXT);
       INSERT INTO roles VALUES(1,'admin','Admin','{}'); INSERT INTO users VALUES(61,'admin','Admin',1,1,'{}',1,NULL);
       CREATE TABLE product_damaged_stock(product_id INTEGER,batch_id INTEGER,branch_id INTEGER,remaining_quantity REAL);

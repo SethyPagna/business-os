@@ -1,4 +1,4 @@
-// Read switch products_list_walk on a real local Worker (Miniflare D1, KV and Cache API) with the read-budget catalogue: what it saves, and that a save made through the app's own routes is in the
+// Read switch list_walk on a real local Worker (Miniflare D1, KV and Cache API) with the read-budget catalogue: what it saves, and that a save made through the app's own routes is in the
 // till's next list.
 //
 //   1. The first list of a data version, and the kept one: rows read with the switch off and on, same bytes. Pinned: the first list reads less than 40% of what it did, the till's opening less than 10%.
@@ -17,7 +17,7 @@ const STATE = { report_atomic: 'on', report_atomic_long: 'on', ic_simple: 'on', 
 
 async function main() {
   // Two Workers on the same seed. `off` is today's production; it gets the same saves and is asked with nothing kept, so its answer is the fresh one.
-  const on = await bootWorld({ tier: 'paid', switches: { ...STATE, products_list_walk: 'on' } })
+  const on = await bootWorld({ tier: 'paid', switches: { ...STATE, list_walk: 'on' } })
   const off = await bootWorld({ tier: 'paid', switches: STATE })
   try {
     const ask = async (world, url) => { const r = await world.send('GET', url); assert.equal(r.status, 200, `${url} ${r.text.slice(0, 200)}`); return r }

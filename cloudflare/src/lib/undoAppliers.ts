@@ -283,6 +283,10 @@ export interface MergeReversal {
    * product edit). Automatic merges never set it. Snapshots written before the rule lack it and replay as before.
    */
   priceOverridden?: boolean
+  /** Prices typed in the edit that merged; a redo lays them over its computed prices again. */
+  typedPrices?: ProductMergeEconomics['typed']
+  /** A merge made by an edit: the edited row's name and barcode before it. Undo gives them back; a redo records them again. */
+  editedFrom?: ProductMergeEconomics['editedFrom']
   /** Optional exact keeper catalog before-image for reviewed v2 merges. */
   keeperCatalogBefore?: {
     category: string | null
@@ -808,7 +812,11 @@ export function registerMergeFold(fn: MergeFoldFn): void {
 }
 
 function savedBulkClusterEconomics(reversal: MergeReversal): ProductMergeEconomics | undefined {
-  if (!Object.prototype.hasOwnProperty.call(reversal, 'bulkClusterPlan')) return undefined
+  if (!Object.prototype.hasOwnProperty.call(reversal, 'bulkClusterPlan')) {
+    return reversal.typedPrices || reversal.editedFrom
+      ? { merged: {}, distinctCosts: {}, issues: [], ...(reversal.typedPrices ? { typed: reversal.typedPrices } : {}), ...(reversal.editedFrom ? { editedFrom: reversal.editedFrom, redo: true as const } : {}) }
+      : undefined
+  }
   const plan = parseProductMergeClusterPlan(reversal.bulkClusterPlan)
   if (!plan || plan.keeperId !== Number(reversal.keeperId) || !plan.memberIds.includes(Number(reversal.dupId))) {
     throw new UndoConflictError('This merge has an invalid saved cluster plan, so it cannot be redone safely.')
@@ -2420,6 +2428,14 @@ async function buildMergeReversalStatements(env: Env, r: MergeReversal, canChang
     sql: `UPDATE products SET is_active = 1, ${restoresDupBarcode ? 'barcode = @dupBarcode, ' : ''}updated_at = CURRENT_TIMESTAMP WHERE id = @dupId`,
     params: { dupId, ...(restoresDupBarcode ? { dupBarcode: r.dupBarcodeBefore } : {}) },
   })
+  if (r.editedFrom) {
+    // Never two products with one barcode: if another took the old one since, say so and change nothing.
+    const oldBarcode = String(r.editedFrom.barcode ?? '').trim()
+    const taken = oldBarcode ? await db.prepare('SELECT name FROM products WHERE is_active = 1 AND TRIM(barcode) = ? AND id NOT IN (?, ?) LIMIT 1')
+      .get<{ name: string | null }>([oldBarcode, dupId, keeperId]) : null
+    if (taken) throw new UndoConflictError(`Product "${taken.name}" now has the barcode ${oldBarcode}. Change that barcode first, then Undo.`)
+    stmts.push({ sql: 'UPDATE products SET name = @name, barcode = @barcode WHERE id = @dupId', params: { dupId, name: r.editedFrom.name, barcode: r.editedFrom.barcode } })
+  }
   stmts.push(mergeKeeperRestoreStatement(r, canChangeProductImages))
   if (r.keeperPricingBefore) {
     // Cost is restored only when the snapshot recorded it. A pre-Sep-4-2026

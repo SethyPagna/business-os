@@ -103,7 +103,7 @@ const batchRoute = loadReal('routes/batches.ts', {
   '../lib/acquisitionCostAccess': acquisitionCostAccess,
   '../lib/db': { getDb: () => routeFixture.db },
   '../lib/auth': { requireAuth: async (c, next) => { c.set('user', { id: 1, name: 'Tester', permissions: JSON.stringify({ inventory: true, product_cost_edit: true, product_cost_view: true }) }); return next() } },
-  '../lib/audit': { audit: async () => {} },
+  '../lib/audit': { audit: async () => {}, changedFields: () => null, buildAuditStatement: () => ({ sql: 'SELECT 1', params: {} }) },
   '../lib/permissions': { hasPermission: () => true, getActionTier: () => 'full', isActionBlocked: () => false },
   '../durable-objects/broadcastHub': { broadcast: async () => {} },
   '../lib/cache': { bumpVersion: async () => {}, bumpVersions: async () => {} },

@@ -38,7 +38,7 @@ interface ZeroQuantityCleanupModalProps {
   formatDate?: (value: string) => string
   onClose: () => void
   onLoadPreview: (thresholdDays?: number) => Promise<PreviewResult>
-  onConfirmDelete: (ids: number[]) => Promise<DeleteResult | undefined>
+  onConfirmDelete: (ids: number[], thresholdDays: number) => Promise<DeleteResult | undefined>
   working: boolean
 }
 
@@ -133,7 +133,7 @@ export default function ZeroQuantityCleanupModal({
 
   const handleConfirm = async () => {
     setDeleteResult(null)
-    const result = await onConfirmDelete(selectedIds)
+    const result = await onConfirmDelete(selectedIds, thresholdDays)
     if (!mountedRef.current) return
     setDeleteResult(result || null)
     // Re-scan after a real delete so the list reflects reality instead of
@@ -268,7 +268,10 @@ export default function ZeroQuantityCleanupModal({
           <div className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-800 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-300">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             <p>
-              {T('zero_quantity_cleanup_skipped', '{count} product(s) were skipped because they no longer had 0 stock at confirm time.').replace('{count}', String(deleteResult.skipped.length))}
+              {[
+                ['zero_quantity_cleanup_open_sale', '{count} product(s) kept: they are on a sale that is not finished.', deleteResult.skipped.filter((row) => row.reason === 'product_in_open_sale').length] as const,
+                ['zero_quantity_cleanup_skipped', '{count} product(s) were skipped because they changed after this list was made.', deleteResult.skipped.filter((row) => row.reason !== 'product_in_open_sale').length] as const,
+              ].filter(([, , count]) => count > 0).map(([key, fallback, count]) => T(key, fallback).replace('{count}', String(count))).join(' ')}
             </p>
           </div>
         )}

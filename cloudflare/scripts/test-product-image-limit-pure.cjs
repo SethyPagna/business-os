@@ -40,6 +40,7 @@ function load(relativePath, stubs = {}) {
 
 const media = load('lib/media.ts')
 const productWrites = load('lib/productWrites.ts', {
+  './conflictControl': load('lib/conflictControl.ts'),
   './receivingBranch': load('lib/receivingBranch.ts'),
   './branchRedirectWrite': require('./harness/branch_redirect_write.cjs'), // CUTOVER-LR
   './businessMaintenanceGuard': load('lib/businessMaintenanceGuard.ts'),

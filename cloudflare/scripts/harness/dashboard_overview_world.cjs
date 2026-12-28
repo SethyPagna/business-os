@@ -61,7 +61,7 @@ function modules(cdb, { planTier = load('lib/planTier.ts'), failCompute = null, 
     './readSwitches': readSwitches,
     './businessDateWindow': businessDateWindow,
     './expiryAlerts': load('lib/expiryAlerts.ts', { './businessDateWindow': businessDateWindow }),
-    // Read with products_list_walk only (test-removed-with-stock-pure.cjs has its cases).
+    // Read with list_walk only (test-removed-with-stock-pure.cjs has its cases).
     './removedStock': { removedProductsWithStock: async () => null },
     './familyStockStats': failCompute ? { ...familyStockStats, getFamilyStockOverview: failCompute } : familyStockStats,
     './lowStockSettings': lowStockSettings,

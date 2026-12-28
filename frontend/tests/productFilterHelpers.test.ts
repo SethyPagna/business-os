@@ -149,7 +149,9 @@ const multiBranchProduct = {
 }
 const [unscopedRow] = buildProductExportRows([multiBranchProduct])
 assert.equal(unscopedRow.Stock_Quantity, 13, 'no branchId -> Stock_Quantity is the full cross-branch aggregate, unchanged from before')
-assert.equal(unscopedRow.Branch, 'Main', 'no branchId -> Branch falls back to the first branch carrying any stock')
+assert.equal(unscopedRow.Branch, '', 'the total of several branches stands beside no single branch name: it would come back as that branch\'s count')
+assert.equal(buildProductExportRows([{ ...multiBranchProduct, stock_quantity: 8, branch_stock: [multiBranchProduct.branch_stock[0], multiBranchProduct.branch_stock[2]] }])[0].Branch, 'Main', 'one branch holds all of it: named')
+assert.deepEqual(buildProductExportRows([4.1667, 5, 41000.5, 0].map((cost) => ({ ...products[0], cost_price_usd: cost }))).map((entry) => entry.Cost_Price_USD), ['4.1667', '5.00', '41,000.50', '0.00'], 'a cost leaves the app as it is stored')
 
 const [warehouseRow] = buildProductExportRows([multiBranchProduct], { branchId: 5 })
 assert.equal(warehouseRow.Stock_Quantity, 5, 'branchId=5 -> Stock_Quantity is Warehouse\'s own 5, not the 13-unit aggregate')

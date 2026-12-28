@@ -52,8 +52,8 @@ for (const [file, minimumWidth] of sections) {
   const text = source(file)
   assert.match(text, /import InvoiceLedgerSummary from '\.\/InvoiceLedgerSummary\.tsx'/, `${file}: uses the shared hierarchy`)
   assert.equal((text.match(/<InvoiceLedgerSummary/g) || []).length, 1, `${file}: renders one summary below its filters`)
-  assert.match(text, /pl-\[calc\(0\.75rem\+env\(safe-area-inset-left\)\)\]/, `${file}: keeps a 12px plus safe-area left gutter`)
-  assert.match(text, /pr-\[calc\(0\.75rem\+env\(safe-area-inset-right\)\)\]/, `${file}: keeps a 12px plus safe-area right gutter`)
+  // The room for an iPhone's island is left by the page's shell (sideInsets.test.ts), so the section keeps its own 12px only.
+  assert.match(text, /<div className="space-y-3 px-3 py-3">/, `${file}: keeps a 12px gutter at both sides`)
   assert.match(text, /data-invoice-ledger-scroll className="[^"]*max-w-full[^"]*overflow-x-auto[^"]*overscroll-x-contain/, `${file}: wide rows scroll inside their section`)
   assert.match(text, new RegExp(`min-w-\\[${minimumWidth}px\\][^\"]*tabular-nums`), `${file}: retains its full table width and tabular values`)
   assert.doesNotMatch(text, /grid grid-cols-2 gap-2 sm:grid-cols-4/, `${file}: removes the four disconnected stat cards`)

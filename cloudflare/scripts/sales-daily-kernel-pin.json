@@ -1,6 +1,6 @@
 {
  "version": 16,
- "aggregate": "aa1e360f8c22244e16ee",
+ "aggregate": "c830b25f236252025a55",
  "history": [
   {
    "version": 1,
@@ -60,11 +60,11 @@
   },
   {
    "version": 15,
-   "aggregate": "7a4964b21633138bd4bd"
+   "aggregate": "2cac385371e8e86c564c"
   },
   {
    "version": 16,
-   "aggregate": "aa1e360f8c22244e16ee"
+   "aggregate": "c830b25f236252025a55"
   }
  ],
  "files": {
@@ -650,7 +650,7 @@
     "function salesTotalsFromSnapshot": "e7f9f711a5e56fad722b",
     "function snapshotBucket": "7eef361033e25925c617",
     "function getBusinessSummarySalesRows": "ff82847d93d22b99492b",
-    "function businessSummarySalesRowsFromSnapshot": "e05afb52a992750bbb63",
+    "function businessSummarySalesRowsFromSnapshot": "55806f8280e36becbeac",
     "const ITEM_COST_COLUMNS": "b33d1a44af128209b2e9",
     "const ITEM_COST_STATUS_CLAUSE": "948796d108404858506c",
     "function cancelledCountByBucket": "8a18184ff91b1746abe8",

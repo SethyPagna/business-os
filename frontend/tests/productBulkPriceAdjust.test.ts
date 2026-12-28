@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {
   buildProductBulkPriceAdjustments,
+  countPricesCutToZero,
   countProductBulkPriceAdjustments,
   type BulkPriceAdjustment,
 } from '../src/components/products/helpers/productWriteHelpers.ts'
@@ -218,6 +219,16 @@ const adjust = (over: Partial<BulkPriceAdjustment>): BulkPriceAdjustment => ({
   const bad = [{ id: 0, selling_price_usd: 5 }, { selling_price_usd: 5 }, { id: 'x', selling_price_usd: 5 }]
   assert.deepEqual(buildProductBulkPriceAdjustments(bad as never, adjust({})), [])
   console.log('PASS rows without a usable id are ignored')
+}
+
+{
+  const cut = (amount: number, over: Partial<BulkPriceAdjustment> = {}) => countPricesCutToZero(products, adjust({ direction: 'decrease', amount, ...over }))
+  // 2.50 less 2.50 is 0: refused. An unpriced product stays as it is, and a cost may reach 0.
+  assert.deepEqual([cut(2.49), cut(2.5), cut(10)], [0, 1, 2])
+  assert.equal(cut(10000, { fields: ['selling_price_khr'] }), 1)
+  assert.equal(cut(100, { fields: ['purchase_price_usd'] }), 0)
+  assert.equal(countPricesCutToZero(products, adjust({ amount: 100 })), 0)
+  console.log('PASS a cut that would leave a selected price at 0 is counted')
 }
 
 console.log('\nproductBulkPriceAdjust tests passed')

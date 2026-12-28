@@ -89,6 +89,26 @@ function attachViewportListeners(): void {
   }
 }
 
+/** The part of the screen a person can see now, in the coordinates of a fixed element: without the keyboard, and where an iPhone has pushed the page to. */
+export function visibleArea(): { left: number; top: number; right: number; bottom: number } {
+  const viewport = window.visualViewport
+  const left = viewport?.offsetLeft || 0, top = viewport?.offsetTop || 0
+  return { left, top, right: left + (viewport?.width || window.innerWidth), bottom: top + (viewport?.height || window.innerHeight) }
+}
+
+/** Calls `change` whenever that part changes: the window, the keyboard, a push. Returns the way to stop. */
+export function onVisibleAreaChange(change: () => void): () => void {
+  const viewport = window.visualViewport
+  window.addEventListener('resize', change)
+  viewport?.addEventListener('resize', change)
+  viewport?.addEventListener('scroll', change)
+  return () => {
+    window.removeEventListener('resize', change)
+    viewport?.removeEventListener('resize', change)
+    viewport?.removeEventListener('scroll', change)
+  }
+}
+
 /**
  * Keeps `--kb-inset` current for as long as at least one caller is mounted.
  *
