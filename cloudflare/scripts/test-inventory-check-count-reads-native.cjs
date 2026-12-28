@@ -2,7 +2,7 @@
 // Rows read and D1 calls of the counts reads on the read-budget seed (Free, its second branch switched on, 500 closed counts, 200 closed tasks, open counts and open tasks).
 // The history is dated back from the last midnight in Cambodia, not from "now": it lies the same way over the day boundaries whenever the test runs.
 // Ceilings were measured on 28 Dec 2026. Every request that asks for one value read the same before several choices existed (base 859a60e4e). Release 45 then added
-// 4 rows to every sessions, list and overlay request (its schema read now holds the four indexes of migration 0339), and to a list filtered by stock one settings read
+// 4 rows to every sessions, list and overlay request (its schema read now holds the four indexes of migration 0339; migration 0340 adds 5 to the overlay), and to a list filtered by stock one settings read
 // (1 call, 3 rows).
 //
 // Run: node scripts/test-inventory-check-count-reads-native.cjs
@@ -63,8 +63,8 @@ const CASES = [
   ['last1', '/list?branchId=1&groupBy=checked&page=1&pageSize=50', 94250, 22, 24],
   ['last2br', '/list?branchId=1,2&groupBy=checked&page=1&pageSize=50', 107680, 21, 26],
   ['all2', '/list?branchId=1,2&checkState=ok,issue&stockState=low_stock,out_of_stock&page=1&pageSize=50', 48210, 21, 26],
-  ['over1', '/overlay?branchId=1&ids=1001,1002,1003,1031,1032&lots=0', 20191, 11, 17],
-  ['over2', '/overlay?branchId=1,2&ids=1001,1002,1003,1031,1032&lots=0', 24041, 10, 19],
+  ['over1', '/overlay?branchId=1&ids=1001,1002,1003,1031,1032&lots=0', 20196, 11, 17],
+  ['over2', '/overlay?branchId=1,2&ids=1001,1002,1003,1031,1032&lots=0', 24046, 10, 19],
   ['sales1', '/sales-figures?branchId=1&days=30&ids=1001,1002,1003,1004,1005', 153, 7, 7],
   ['sales2', '/sales-figures?branchId=1,2&days=30&ids=1001,1002,1003,1004,1005', 184, 8, 8],
 ]
