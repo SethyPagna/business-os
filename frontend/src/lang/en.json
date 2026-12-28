@@ -8033,6 +8033,7 @@
   "stock_reason_not_set": "Not set",
   "stock_reason_admin_only": "Only an administrator can change this reason.",
   "stock_date_required": "Choose the received date.",
+  "stock_dates_load_failed": "Received dates not loaded",
   "stock_new_date_not_allowed": "Only a person who may add stock with cost can add a new received date.",
   "stock_note": "Note",
   "stock_note_placeholder": "What happened?",

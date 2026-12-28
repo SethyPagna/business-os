@@ -19,9 +19,10 @@ const items = [
   item(15, 4),
 ]
 const words = pack('en')
+let readDates: () => Promise<unknown> = async () => ({ productId: 13, branchId: 3, lots: [{ batchId: 91, receivedAt: '2026-10-01', expiry: null, quantity: 8 }] })
 const props = { approval, items, branchId: 3, canDecide: true, busy: false, t: (key: string) => words[key], onApprove: (choices: unknown) => { sent.push(choices) }, onReject: () => {}, onAccept: (id: number, choices: unknown) => { sent.push([id, choices]) } }
 const mount = (more: Record<string, unknown> = {}) => harness.mount({ component: 'components/inventory/InventoryCheckApprovalPanel.tsx', app: {},
-  doubles: { ...reasonsDouble, 'api/inventoryChecksTransport.ts': { readInventoryCheckLots: async () => ({ productId: 13, branchId: 3, lots: [{ batchId: 91, receivedAt: '2026-10-01', expiry: null, quantity: 8 }] }) } },
+  doubles: { ...reasonsDouble, 'api/inventoryChecksTransport.ts': { readInventoryCheckLots: () => readDates() } },
   props: { ...props, ...more } })
 
 const surface: MountedSurface = await mount()
@@ -63,7 +64,9 @@ assert.equal(reasonOf(14)!.textContent, 'Missing'); assert.equal(valueOf(noteOf(
 assert.equal(valueOf(noteOf(15)), 'Not on the shelf')
 await surface.click(approveAll())
 assert.equal(sent.length, 0, 'the date is still missing')
-await surface.type(surface.find(node => node.getAttribute('data-approval-date') === '13', 'received date'), '91')
+const dateOf = (id: number) => surface.find(node => node.getAttribute('data-approval-date') === String(id), 'received date')
+await surface.click(surface.button('Choose a received date', dateOf(13)))
+await surface.click(surface.find(node => node.getAttribute('data-app-select-option') === '91', '01/10/2026'))
 await surface.click(approveAll())
 const all = [{ productId: 12, stock_reason: 'Missing', note: 'Not on the shelf' }, { productId: 13, found_batch_id: 91 }, { productId: 14, stock_reason: 'Missing', note: 'Old words' }, { productId: 15, stock_reason: 'Missing', note: 'Not on the shelf' }]
 assert.deepEqual(sent, [all], 'only what was set goes; the counter\'s own stands for line 11')
@@ -85,8 +88,18 @@ assert.equal(valueOf(noteOf(11)), 'Box torn')
 assert.equal(valueOf(noteOf(15)), 'Not on the shelf', 'and so do the words of the other lines')
 SAVED_REASONS.items.push(...kept)
 
-// A count that needs nothing said is one press.
+// Dates that did not load are read again; "no received date" is said only when the product has none.
 await surface.unmount()
+readDates = async () => { throw new Error('offline') }
+const offline = await mount({ items: [items[2]] })
+await offline.waitFor(() => offline.text().includes('Received dates not loaded'), 'the failed read')
+assert.equal(offline.text().includes('No received date to choose'), false)
+readDates = async () => ({ productId: 13, branchId: 3, lots: [] })
+await offline.click(offline.button('Try again'))
+await offline.waitFor(() => offline.text().includes('No received date to choose'), 'the answer without a date')
+await offline.unmount()
+
+// A count that needs nothing said is one press.
 const plain = await mount({ items: [items[0]] })
 sent.length = 0
 await plain.click(plain.find(node => node.getAttribute('data-approval-action') === 'approve', 'Approve all'))

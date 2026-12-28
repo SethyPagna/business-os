@@ -4,6 +4,7 @@ import { readInventoryCheckLots, type InventoryCheckApproval, type InventoryChec
 import type { InventoryCheckLotRow } from '../../types/inventoryChecks.ts'
 import { fmtDateOnly } from '../../utils/formatters.ts'
 import { stockReasonWords } from '../../utils/stockKindNote.ts'
+import AppSelect from '../shared/AppSelect'
 import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
 import StockKindNote from './StockKindNote.tsx'
 import { lineGaps, lineMoves, lineSays, type ApprovalChoice } from './inventoryCheckApprovalChoices.ts'
@@ -54,19 +55,24 @@ export default function InventoryCheckApprovalCause({ item, branchId, approval, 
 /** The received date of units counted above stock: one of the product's dates at the branch, read when the line is first shown. */
 function ReceivedDate({ productId, branchId, value, missing, busy, onChange, tr }: { productId: number; branchId: number; value: number | ''; missing: boolean; busy: boolean; onChange: (found: number | '') => void; tr: Translate }) {
   const [rows, setRows] = useState<readonly InventoryCheckLotRow[] | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [reads, setReads] = useState(0)
   useEffect(() => {
     const controller = new AbortController()
-    readInventoryCheckLots({ productId, branchId }, controller.signal).then(answer => setRows(answer.lots), () => { if (!controller.signal.aborted) setRows([]) })
+    readInventoryCheckLots({ productId, branchId }, controller.signal).then(answer => setRows(answer.lots), () => { if (!controller.signal.aborted) setFailed(true) })
     return () => controller.abort()
-  }, [productId, branchId])
+  }, [productId, branchId, reads])
   if (rows && !rows.length) return <p data-approval-date-none className="text-amber-700 dark:text-amber-300">{tr('inventory_check_date_none_hint', 'No received date to choose. Reject this line and use Stock In.')}</p>
-  return <label className="block max-w-md font-semibold text-gray-600 dark:text-gray-300">
-    {tr('received_date', 'Received date')}<RequiredMark />
-    <select data-approval-date={productId} data-stock-gap={missing || undefined} className={`input mt-1 min-h-11 w-full min-w-0 text-sm ${missing ? INVALID_INPUT_CLASS : ''}`} value={value} disabled={busy || !rows} aria-required="true" aria-invalid={missing || undefined}
-      onChange={event => onChange(event.target.value === '' ? '' : Number(event.target.value))}>
-      <option value="">{rows ? '—' : tr('inventory_check_popover_loading', 'Loading received dates…')}</option>
-      {(rows ?? []).map(row => <option key={row.batchId} value={row.batchId}>{[row.receivedAt ? fmtDateOnly(row.receivedAt) : '—', row.batchNumber || row.lotCode || ''].filter(Boolean).join(' · ')}</option>)}
-    </select>
-    {missing ? <span role="alert" className="mt-1 block font-normal text-red-700 dark:text-red-300">{tr('stock_date_required', 'Choose the received date.')}</span> : null}
-  </label>
+  const name = tr('received_date', 'Received date')
+  const placeholder = rows || failed ? tr('choose_received_date', 'Choose a received date') : tr('inventory_check_popover_loading', 'Loading received dates…')
+  return <div data-approval-date={productId} data-stock-gap={missing || undefined} className="max-w-md">
+    <span className="font-semibold text-gray-600 dark:text-gray-300">{name}<RequiredMark /></span>
+    <AppSelect ariaLabel={name} className="mt-1 w-full" buttonClassName={`min-h-11 w-full !rounded-lg ${missing ? INVALID_INPUT_CLASS : value ? '' : '!font-normal !text-gray-500 dark:!text-gray-400'}`} value={value} disabled={busy || !rows}
+      options={[{ value: '', label: placeholder, disabled: true }, ...(rows ?? []).map(row => ({ value: row.batchId, label: [row.receivedAt ? fmtDateOnly(row.receivedAt) : '—', row.batchNumber || row.lotCode || ''].filter(Boolean).join(' · ') }))]}
+      onChange={next => onChange(next === '' ? '' : Number(next))} />
+    {failed ? <div role="alert" className="ui-error-field mt-1 flex items-center justify-between gap-2">
+      <span>{tr('stock_dates_load_failed', 'Received dates not loaded', 'មិនបានផ្ទុកថ្ងៃចូល')}</span>
+      <button type="button" className="min-h-8 shrink-0 font-semibold underline" onClick={() => { setFailed(false); setReads(count => count + 1) }}>{tr('try_again', 'Try again')}</button>
+    </div> : missing ? <p role="alert" className="mt-1 text-red-700 dark:text-red-300">{tr('stock_date_required', 'Choose the received date.')}</p> : null}
+  </div>
 }

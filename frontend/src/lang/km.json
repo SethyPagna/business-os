@@ -8033,6 +8033,7 @@
   "stock_reason_not_set": "មិនទាន់កំណត់",
   "stock_reason_admin_only": "មានតែអ្នកគ្រប់គ្រងប៉ុណ្ណោះដែលអាចប្តូរមូលហេតុនេះបាន។",
   "stock_date_required": "ជ្រើសរើសថ្ងៃចូល។",
+  "stock_dates_load_failed": "មិនបានផ្ទុកថ្ងៃចូល",
   "stock_new_date_not_allowed": "មានតែអ្នកដែលអាចបញ្ចូលស្តុកជាមួយថ្លៃដើមប៉ុណ្ណោះ ទើបអាចបន្ថែមថ្ងៃចូលថ្មីបាន។",
   "stock_note": "កំណត់ចំណាំ",
   "stock_note_placeholder": "មានរឿងអ្វីកើតឡើង?",
