@@ -51,6 +51,7 @@ const SCHEMA = `
   CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, password TEXT, deleted_at TEXT, role_id INTEGER, is_active INTEGER DEFAULT 1, permissions TEXT);
   CREATE TABLE roles(id INTEGER PRIMARY KEY,code TEXT,is_system INTEGER,permissions TEXT);
   CREATE TABLE sales (id INTEGER PRIMARY KEY, total REAL);
+  CREATE TABLE shift_sessions (id INTEGER PRIMARY KEY, closed_at TEXT, cancelled_at TEXT);
   CREATE TABLE system_flags (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
   INSERT INTO system_flags(key,value) VALUES('stock_schema_epoch','legacy-separate-pool-v1');
   CREATE TABLE import_job_rows (id INTEGER PRIMARY KEY);
@@ -107,6 +108,7 @@ const app = withStepUp(loadReal, 'routes/system.ts', {
     resolveSeedAdminPassword: () => seedPassword,
   },
   '../lib/backup': {
+    BACKUP_TABLES: ['sales', 'products', 'customers'], WRITTEN_BY_THE_APP: [], readBackBackup: async () => null,
     createBackupForReset: async () => { log.push('backup'); if (backupFails) throw new Error('simulated backup failure'); return backupState },
     createSectionBackup: async () => { log.push('section-backup'); return { name: 's' } },
   },
@@ -263,7 +265,7 @@ async function check(name, fn) {
       const res = await post(GOOD)
       assert.equal(res.status, 409, res.text)
       assert.equal(res.json?.code, 'reset_backup_not_ready')
-      assert.match(res.json.error, /20 of 25 pictures/)
+      assert.deepEqual([res.json.copied, res.json.total], [20, 25])
       assert.equal(wiped(), false)
       assert.equal(log.some((entry) => entry.startsWith('r2-list:')), false)
     }

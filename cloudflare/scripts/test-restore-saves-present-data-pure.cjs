@@ -92,17 +92,19 @@ async function main() {
     assert.deepEqual(await sets(), before)
   })
 
-  await check('more rows than one run can save as well is known before the first is read', async () => {
+  await check('more rows than one run can save as well is known before the first is read, and going on without a backup is no way round it', async () => {
     planTier.__resetPlanTierCacheForTests()
     const free = open({ planTier: 'free' })
     const set = await backupLib.createCloudflareBackup(free.env, 'manual')
     free.pretendRows('audit_logs', (id) => `INSERT INTO audit_logs(id,action) VALUES(${id},'made up')`, 400_000)
     const uploads = free.env.ASSETS._store.size
     const ask = (body) => free.request(backups, 'POST', '/', { type: 'import-folder', sourceDir: set.key, currentPassword: PASSWORD, ...body }, { limit: 1_000 })
-    const answer = await ask()
-    assert.equal(answer.status, 409, answer.text)
-    assert.equal(answer.body.code, 'restore_backup_failed')
-    assert.ok(answer.calls < 100, `${answer.calls} calls`)
+    for (const body of [{}, { withoutBackup: true }]) {
+      const answer = await ask(body)
+      assert.equal(answer.status, 409, answer.text)
+      assert.equal(answer.body.code, 'restore_too_large')
+      assert.ok(answer.calls < 100, `${answer.calls} calls`)
+    }
     assert.equal(free.env.ASSETS._store.size, uploads)
     assert.equal(free.hold(), null)
     free.stopPretending()
@@ -193,21 +195,41 @@ async function main() {
     assert.notEqual(stopped.status, 200, stopped.text)
     assert.notDeepEqual(world.fingerprint(tables), today, 'rows are missing now')
     const [first] = (await sets()).filter((key) => !before.includes(key))
+    const told = await world.request(backups, 'GET', '/maintenance')
+    assert.equal(told.body.maintenance.presentBackup, first, 'the page is told the name of the set with the last whole data')
     world.setHold(silent({ ...JSON.parse(world.hold()), error: undefined }))
     await new Promise((resolve) => setTimeout(resolve, 1000)) // sets are named by the second
     const few = await backupLib.createSectionBackup(world.env, ['settings'], 'manual')
     assert.equal((await restore(few.key)).body.code, 'restore_not_complete', 'the other tables would stay empty')
     const answer = await restore(first)
     assert.equal(answer.status, 200, answer.text)
+    assert.equal(answer.body.item.result.restore.presentBackup, first, 'and the run that finishes it still names it')
     untouched('today again')
   })
 
-  await check('sets that were made by themselves never push out one that somebody made, and the newest three stay', async () => {
+  await check('something saved between the backup and the delete: nothing is deleted, it is still there, and the next try goes through', async () => {
+    let slipped = 0
+    world.meter.beforeCall = async (_n, sql) => {
+      if (slipped || !sql.startsWith('batch(') || JSON.parse(world.hold() || '{}').phase !== 'deleting') return
+      slipped = 1
+      world.sqlite.exec("INSERT INTO customers(id,name) VALUES(99001,'Came in between')")
+    }
+    const refused = await restore(wanted.key)
+    world.meter.beforeCall = null
+    assert.deepEqual([slipped, refused.status, refused.body.code], [1, 409, 'restore_data_changed'], refused.text)
+    assert.equal(world.sqlite.prepare('SELECT COUNT(*) AS n FROM customers WHERE id=99001').get().n, 1)
+    world.sqlite.exec('DELETE FROM customers WHERE id=99001')
+    untouched('every row as it was')
+    const again = await restore(saved)
+    assert.equal(again.status, 200, again.text)
+  })
+
+  await check('sets that were made by themselves never push out one that somebody made, and of those older than 30 days the newest three stay', async () => {
     const shelf = open()
     const named = (day, scope) => `${PREFIX}business-os-cloudflare-202612${String(day).padStart(2, '0')}-${scope}.json`
     const text = JSON.stringify({ format: 'business-os-cloudflare-backup', formatVersion: 1, tables: {}, summary: { tableCount: 0, rowCount: 0 } })
     const put = (day, scope) => {
-      const made = new Date(Date.UTC(2026, 11, day))
+      const made = new Date(Date.now() - (60 - day) * 24 * 60 * 60 * 1000)
       shelf.env.ASSETS._set(named(day, scope), text, { customMetadata: { source: 'manual', scope, createdAt: made.toISOString(), format: 'business-os-cloudflare-backup' } })
       shelf.env.ASSETS._store.get(named(day, scope)).uploaded = made
     }

@@ -15,7 +15,7 @@ async function main() {
     permissions: `export const hasPermission=()=>true;export const isAdminControlUser=()=>true`,
     destructiveStepUp: `export const denyUnlessCurrentPassword=async()=>null`,
     acquisitionCostAccess: `export const canViewAcquisitionCosts=()=>true;export const canEditAcquisitionCosts=()=>true`,
-    backup: `export const CLOUDFLARE_BACKUP_KEEP=1;export const createCloudflareBackup=()=>{};export const getSystemJob=()=>{};export const linkCloudflareBackupJob=()=>{};export const listCloudflareBackups=()=>{};export const pruneCloudflareBackups=()=>{};export const validateCloudflareBackup=()=>{};
+    backup: `export const RESTORE_IMPORT_OPEN_CODE='restore_import_open';export const RESTORE_IMPORT_OPEN_TEXT='open';export const CLOUDFLARE_BACKUP_KEEP=1;export const createCloudflareBackup=()=>{};export const getSystemJob=()=>{};export const linkCloudflareBackupJob=()=>{};export const listCloudflareBackups=()=>{};export const pruneCloudflareBackups=()=>{};export const validateCloudflareBackup=()=>{};
       export class RestoreRefusedError extends Error {};export class RestoreTooLargeError extends RestoreRefusedError {};export const planCloudflareRestore=async()=>({fits:true});export const finishesStoppedRestore=async()=>true;
       export const storeSystemJob=async(env,job)=>{env.events.push({kind:'job',job});return job};
       export const restoreCloudflareBackup=async(env,key,progress,token)=>{env.restoreCalls++;const held=await env.DB.prepare("SELECT value FROM system_flags WHERE key='maintenance'").first();if(!held)throw new Error('missing fixture restore');const owner=JSON.parse(held.value);if(owner.mode!=='restore'||owner.token!==token||owner.backupKey!==key)throw new Error('unowned fixture restore');await progress({phase:'assets'});if(env.replaceAfterRestore)env.replace();return {key}};`,
@@ -71,7 +71,7 @@ async function main() {
     const result = await response.json()
     if (scenario.startsWith('restore-import-')) {
       assert.equal(response.status, scenario === 'restore-import-active' ? 409 : 503)
-      if (scenario !== 'restore-import-active') assert.equal(result.code, 'import_status_unavailable')
+      assert.equal(result.code, scenario === 'restore-import-active' ? 'restore_import_open' : 'import_status_unavailable')
       assert.equal(env.restoreCalls, 0, 'uncertain or active imports must never enter restore')
       assert.equal(env.events.length, 0, 'rejected admission must not create a success job/audit')
       assert.equal(db.prepare("SELECT * FROM system_flags WHERE key='maintenance'").get(), undefined, 'rejected admission must not acquire maintenance')

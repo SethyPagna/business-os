@@ -132,7 +132,9 @@ export type RestoreMaintenanceState = {
   startedAt?: string
   startedBy?: string
   updatedAt?: string
-  // The server's judgement: it failed, or gave no sign of life for two minutes. Only then can it be cleared or run again.
+  // The backup of the data this restore replaced: the way back when it stopped.
+  presentBackup?: string
+  // The server's judgement: it failed, or gave no sign of life for ten minutes. Only then can it be cleared or run again.
   stopped?: boolean
 } | null
 

@@ -451,6 +451,11 @@ function RestoreMaintenanceBanner({ copy, notify, refreshSignal, onRunAgain }: {
               : copy('restore_maintenance_running', 'Restore in progress -- the system is read-only')} />
       </span>
       {detail ? <span className="min-w-0 flex-1 truncate text-xs opacity-90" title={detail}>{detail}</span> : null}
+      {stopped && !untouched && state.presentBackup ? (
+        <span className="w-full text-xs">
+          {copy('restore_saved_before', 'The data from before this restore is saved as:')} <span className="select-all break-all font-mono">{state.presentBackup.split('/').pop()}</span>
+        </span>
+      ) : null}
       {stopped ? (
         <>
           <input
@@ -513,9 +518,10 @@ function getErrorMessage(error: unknown, fallback: string): string {
 // AuditRetentionSetting use). The thrown error keeps its code and gets the translated sentence instead of the
 // Worker's English.
 const STEP_UP_REFUSAL_CODES = ['current_password_required', 'incorrect_password', 'current_password_rate_limited']
-// The backup itself cannot be restored here: said until the next try (refusedSet).
-type RefusedSetCode = 'restore_too_large' | 'restore_newer_version' | 'restore_unreadable'
-const isRefusedSetCode = (code: unknown): code is RefusedSetCode => code === 'restore_too_large' || code === 'restore_newer_version' || code === 'restore_unreadable'
+// The backup cannot be restored here, or not now: said until the next try (refusedSet).
+const REFUSED_SET_CODES = ['restore_too_large', 'restore_newer_version', 'restore_unreadable', 'restore_not_found', 'restore_parts_missing', 'restore_rows_refused', 'restore_data_changed', 'restore_import_open'] as const
+type RefusedSetCode = typeof REFUSED_SET_CODES[number]
+const isRefusedSetCode = (code: unknown): code is RefusedSetCode => (REFUSED_SET_CODES as readonly unknown[]).includes(code)
 const RESTORE_REFUSAL_CODES = ['restore_still_running', 'restore_not_complete']
 
 function translateStepUpRefusal(error: unknown, copy: CopyFn): unknown {
@@ -620,7 +626,7 @@ const BACKUP_LOCAL_COPY: BackupLocalCopy = {
     exported: 'បាននាំចេញ',
     clear: 'សម្អាត',
     choose_folder_first: 'សូមជ្រើសថតជាមុន',
-    server_folder_note: 'បម្រុងទុកនៅក្នុងកន្លែងផ្ទុក Cloudflare R2 មិនមែននៅក្នុងថតលើកុំព្យូទ័រទេ។',
+    server_folder_note: 'បម្រុងទុកនៅក្នុងកន្លែងផ្ទុក Cloudflare R2 មិនមែននៅក្នុងថតលើកុំព្យូទ័រទេ។ បម្រុងទុកដែលធ្វើដោយស្វ័យប្រវត្តិមុនការស្ដារ ឬកំណត់ឡើងវិញ ត្រូវរក្សាទុក 30 ថ្ងៃ។',
     server_restore_note: 'សូមវាយឈ្មោះ backup R2 ដូចជា business-os-cloudflare-YYYYMMDD-HHmmssZ.json ឬ key ពេញ backups/cloudflare/...។ ការស្ដារនឹងសរសេរជំនួសទិន្នន័យ D1។',
     host_ui_local_only: 'សកម្មភាពនេះដំណើរការបានតែលើម៉ាស៊ីនមេប៉ុណ្ណោះ។ ពេលភ្ជាប់ពីចម្ងាយ សូមវាយ ឬបិទភ្ជាប់ path ម៉ាស៊ីនមេដោយដៃ។',
     restore: 'ស្ដារ',
@@ -2027,9 +2033,14 @@ export default function Backup() {
   // Stays on the page until the next try: a notice alone goes away before its last sentence is read.
   const [refusedSet, setRefusedSet] = useState<RefusedSetCode | null>(null)
   const refusedSetText = useMemo<Record<RefusedSetCode, string>>(() => ({
-    restore_too_large: copy('restore_too_large', 'This backup is too large to restore here. Nothing was changed. To go back in time, ask your provider: the database keeps its own history (Cloudflare: 30 days, Free plan 7 days).'),
+    restore_too_large: copy('restore_too_large', 'There is too much data to restore in one go. Nothing was changed. To go back in time, ask your provider: the database keeps its own history (Cloudflare: 30 days, Free plan 7 days).'),
     restore_newer_version: copy('restore_newer_version', 'This backup comes from a newer version of the system. Nothing was changed. Update the system first, then restore it.'),
     restore_unreadable: copy('restore_unreadable', 'This backup file is incomplete or cannot be read. Nothing was changed. Choose another backup.'),
+    restore_not_found: copy('restore_not_found', 'There is no backup with this name. Nothing was changed. Check the name.'),
+    restore_parts_missing: copy('restore_parts_missing', 'This backup lacks tables that belong with the others. Nothing was changed. Choose a complete backup.'),
+    restore_rows_refused: copy('restore_rows_refused', 'This backup holds rows that the system no longer accepts. Nothing was changed. Choose another backup.'),
+    restore_data_changed: copy('restore_data_changed', 'Something was saved during the backup. No data was changed. Try again.'),
+    restore_import_open: copy('restore_import_open', 'An import or a bulk delete is not finished. Nothing was changed. Finish or cancel it, then try again.'),
   }), [copy])
   const refuseSet = useCallback((code: RefusedSetCode) => {
     setRefusedSet(code)
@@ -2371,7 +2382,7 @@ export default function Backup() {
                   />
                 </div>
                 <p className="text-xs text-blue-700 dark:text-blue-300">
-                  <Sentences text={copy('server_folder_note', 'Backups are kept in Cloudflare R2 storage, not in a folder on a computer.')} />
+                  <Sentences text={copy('server_folder_note', 'Backups are kept in Cloudflare R2 storage, not in a folder on a computer. The one made by itself before a restore or a reset is kept for 30 days.')} />
                 </p>
               </div>
             </details>

@@ -234,6 +234,7 @@ const GONE_TOO = { full: ['delivery_contacts: 0 of 1', 'file_assets: 0 of 1', 'p
     written()
     assert.deepEqual([answer.status, answer.json?.code], [409, 'reset_backup_not_restorable'], `${name}, ${spoil}: ${answer.text}`)
     assert.deepEqual([count('sales'), count('customers')], [1, customers])
+    assert.ok(![...w.live().env.ASSETS._store.keys()].some((key) => key.startsWith('backups/cloudflare/')), 'and the spoiled one does not stay in the list as a good one')
   })
   // A shop with the cost review of a merge can be restored (test-restore-used-shop-pure.cjs), so its resets go on, and the backup they make first is a good one.
   const suppliers = () => shop.call('POST', '/api/system/reset-section', { section: 'suppliers', confirm: 'RESET SUPPLIERS', acknowledged: true, currentPassword: ADMIN_PASSWORD })
@@ -269,6 +270,27 @@ const GONE_TOO = { full: ['delivery_contacts: 0 of 1', 'file_assets: 0 of 1', 'p
     try { await reset(name) } finally { env.DB.batch = batch }
     assert.equal(lost, 1)
     assert.equal(w.row("SELECT COUNT(*) AS n FROM system_flags WHERE key='reset_done'").n, 0)
+  })
+  // The store of the attempts takes one write a second for a key (KV): an attempt is written once, a refused one never, and a store that does not
+  // answer hides neither the reason nor the success.
+  for (const store of ['one write a second', 'down']) await w.run(async () => {
+    await sale()
+    w.exec(OPEN)
+    const env = w.live().env, put = env.CACHE.put, written = []
+    env.ASSETS = makeFakeR2()
+    env.CACHE.put = async function (key, ...rest) {
+      const attempt = key.startsWith('ratelimit:reset_data')
+      if (attempt && (store === 'down' || written.includes(key))) throw new Error('KV PUT failed: 429 Too Many Requests')
+      if (attempt) written.push(key)
+      return put.call(this, key, ...rest)
+    }
+    try {
+      const refused = await ask('sales only')
+      assert.deepEqual([refused.status, refused.json?.code, written.length], [409, 'reset_shift_open', 0], refused.text)
+      w.exec("DELETE FROM shift_sessions WHERE shift_code='S-1'")
+      const done = await ask('sales only')
+      assert.deepEqual([done.status, count('sales'), written.length], [200, 0, store === 'down' ? 0 : 1], done.text)
+    } finally { env.CACHE.put = put }
   })
   // Neither the answer nor the mark can be read: it says that it does not know.
   await w.run(async () => {

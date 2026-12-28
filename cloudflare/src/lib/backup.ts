@@ -12,6 +12,8 @@ import { containsEmbeddedMarkup, judgeStoredMedia, otherMediaContentType } from 
 export const CLOUDFLARE_BACKUP_PREFIX = 'backups/cloudflare/'
 export const CLOUDFLARE_BACKUP_KEEP = 2
 export const CLOUDFLARE_BACKUP_SECTION_KEEP = 3
+/** A backup made by itself before a restore or a reset is the way back from it: kept this long whatever comes after it, and always the newest few. */
+export const CLOUDFLARE_BACKUP_BEFORE_DAYS = 30
 // Drive restores are first staged and structurally validated under this flat
 // prefix. They are intentionally excluded from normal R2 backup listing and
 // retention so a temporary recovery candidate can never evict either of the
@@ -629,6 +631,8 @@ export async function listCloudflareBackups(env: Env) {
     source: 'manual' | 'scheduled' | null
     // 'full' or 'section' (manifest customMetadata); null on backups from before the field was stamped.
     scope: 'full' | 'section' | null
+    // Made by itself before a restore, a reset or a repair: it does not count among the ones made by hand.
+    before: boolean
     // false when the manifest's asset list no longer matches what the set copied (see manifestAssetsStale).
     manifestAssetsCurrent: boolean
   }> = []
@@ -665,6 +669,7 @@ export async function listCloudflareBackups(env: Env) {
         finalized: status === 'finalized',
         source: object.customMetadata?.source === 'scheduled' || object.customMetadata?.source === 'manual' ? object.customMetadata.source : null,
         scope: object.customMetadata?.scope === 'full' || object.customMetadata?.scope === 'section' ? object.customMetadata.scope : null,
+        before: object.customMetadata?.scope === 'section' || object.customMetadata?.before === 'reset',
         manifestAssetsCurrent: !state?.manifestAssetsStale,
       })
     }
@@ -967,7 +972,7 @@ export async function createBackupForReset(env: Env): Promise<{ ready: boolean; 
   if (state && Date.now() - Date.parse(state.updatedAt) < BACKUP_COPY_QUIET_MS) {
     return { ready: false, copied: state.copiedKeys.length, total: state.assets.length }
   }
-  const backup = await createCloudflareBackup(env, 'manual')
+  const backup = await writeBackupDocument(env, { tables: BACKUP_TABLES, includeAssets: true, source: 'manual', before: 'reset' })
   return { ready: backup.status === 'finalized', copied: backup.summary.assetsBackedUp, total: backup.summary.assetCount, key: backup.key }
 }
 
@@ -989,9 +994,9 @@ export async function createBackupForReset(env: Env): Promise<{ ready: boolean; 
  */
 async function writeBackupDocument(
   env: Env,
-  options: { tables: readonly string[]; includeAssets: boolean; source: 'manual' | 'scheduled' },
+  options: { tables: readonly string[]; includeAssets: boolean; source: 'manual' | 'scheduled'; before?: 'reset' },
 ) {
-  const { tables, includeAssets, source } = options
+  const { tables, includeAssets, source, before } = options
   const createdAt = new Date().toISOString()
   let rowCount = 0
   let tableCount = 0
@@ -1083,7 +1088,7 @@ async function writeBackupDocument(
     httpMetadata: { contentType: 'application/json; charset=utf-8' },
     // scope tells a full backup (every table + assets) from a section backup (a reset's or repair's pre-backup: a few tables,
     // no assets). The daily schedule counts only full ones.
-    customMetadata: { source, scope: includeAssets ? 'full' : 'section', createdAt, format, lifecycle: MANAGED_BACKUP_MARKER, ...(gzip ? { encoding: 'gzip' } : {}) },
+    customMetadata: { source, scope: includeAssets ? 'full' : 'section', createdAt, format, lifecycle: MANAGED_BACKUP_MARKER, ...(before ? { before } : {}), ...(gzip ? { encoding: 'gzip' } : {}) },
   })
   const writer = gzip ? new GzipStreamWriter(new R2StreamWriter(upload)) : new R2StreamWriter(upload)
 
@@ -1335,55 +1340,61 @@ export async function continueCloudflareBackupAssetCopy(env: Env, backupName: st
   }
 }
 
+async function deleteBackupSet(env: Env, key: string): Promise<void> {
+  // Delete the FOLDER (assets/ + state.json) BEFORE the manifest. The old
+  // order deleted the manifest first and, if listObjects then failed, left
+  // the whole <name>/assets/ folder behind with no manifest -- and because
+  // listCloudflareBackups only enumerates top-level .json manifests, that
+  // folder became permanently invisible to every future prune. On production
+  // this stranded 21 backup folders (~220 MB). Folder-first means: if the
+  // folder listing/delete fails, the manifest survives so the set stays fully
+  // listable and is retried next prune; a manifest left without its folder is
+  // harmless and self-heals (next prune lists an empty folder and drops it).
+  // pruneOrphanedBackupFolders() below is the backstop for any that slipped
+  // through under the old code.
+  try {
+    const objects = await listObjects(env.ASSETS, `${key.replace(/\.json$/, '')}/`)
+    const folderKeys = objects.map((object) => object.key)
+    for (let offset = 0; offset < folderKeys.length; offset += 500) {
+      await env.ASSETS.delete(folderKeys.slice(offset, offset + 500))
+    }
+  } catch (_) {
+    // Listing the folder failed -- leave the manifest in place so the set
+    // stays reachable and is retried next prune. Do NOT orphan the folder.
+    return
+  }
+  await env.ASSETS.delete(key)
+}
+
+/** Takes away a backup made just now that turned out not to be one: nothing was deleted after it, and in the list it would look like a good one. */
+export async function discardBackup(env: Env, key: string): Promise<void> {
+  try { await deleteBackupSet(env, key) } catch (error) { console.error('[backup] a refused backup could not be taken away', key, (error as Error)?.message || error) }
+}
+
 // `keep` is the newest-N for MANUAL (and unstamped legacy) backups; scheduled backups have their own pool,
 // getPlanLimits(env).scheduledBackupKeep (7 daily, owner 13 Nov 2026), so a manual "Back up now" can never
-// evict the week of daily backups and a daily one can never evict the manual pair. The few-table sets a reset
-// or a repair takes are a third pool, being no substitute for a full one. The newest full set is never removed.
+// evict the week of daily backups and a daily one can never evict the manual pair. The sets made by themselves before
+// a restore, a reset or a repair are a third pool with an age: the last one before a mistake must not be pushed out by
+// trying again. The newest full set is never removed.
 export async function pruneCloudflareBackups(env: Env, keep = CLOUDFLARE_BACKUP_KEEP, keepScheduled = getPlanLimits(env).scheduledBackupKeep) {
   const backups = await listCloudflareBackups(env)
   const finalized = backups.filter((item) => item.finalized)
   const full = finalized.filter((item) => item.scope !== 'section')
+  const byHand = full.filter((item) => !item.before)
+  const youngest = Date.now() - CLOUDFLARE_BACKUP_BEFORE_DAYS * 24 * 60 * 60 * 1000
   const evicted = [
-    ...full.filter((item) => item.source !== 'scheduled').slice(Math.max(0, keep)),
-    ...full.filter((item) => item.source === 'scheduled').slice(Math.max(0, keepScheduled)),
-    ...finalized.filter((item) => item.scope === 'section').slice(CLOUDFLARE_BACKUP_SECTION_KEEP),
+    ...byHand.filter((item) => item.source !== 'scheduled').slice(Math.max(0, keep)),
+    ...byHand.filter((item) => item.source === 'scheduled').slice(Math.max(0, keepScheduled)),
+    ...finalized.filter((item) => item.before).slice(CLOUDFLARE_BACKUP_SECTION_KEEP).filter((item) => item.uploaded !== null && Date.parse(item.uploaded) < youngest),
   ].filter((item) => item !== full[0])
   const incomplete = backups.filter((item) => !item.finalized)
   const removed: string[] = []
   const staleRemoved: string[] = []
 
-  const deleteBackupSet = async (item: typeof backups[number]) => {
-    const backupName = item.name.replace(/\.json$/, '')
-    const backupPrefix = `${CLOUDFLARE_BACKUP_PREFIX}${backupName}/`
-    // Delete the FOLDER (assets/ + state.json) BEFORE the manifest. The old
-    // order deleted the manifest first and, if listObjects then failed, left
-    // the whole <name>/assets/ folder behind with no manifest -- and because
-    // listCloudflareBackups only enumerates top-level .json manifests, that
-    // folder became permanently invisible to every future prune. On production
-    // this stranded 21 backup folders (~220 MB). Folder-first means: if the
-    // folder listing/delete fails, the manifest survives so the set stays fully
-    // listable and is retried next prune; a manifest left without its folder is
-    // harmless and self-heals (next prune lists an empty folder and drops it).
-    // pruneOrphanedBackupFolders() below is the backstop for any that slipped
-    // through under the old code.
-    try {
-      const objects = await listObjects(env.ASSETS, backupPrefix)
-      const folderKeys = objects.map((object) => object.key)
-      for (let offset = 0; offset < folderKeys.length; offset += 500) {
-        await env.ASSETS.delete(folderKeys.slice(offset, offset + 500))
-      }
-    } catch (_) {
-      // Listing the folder failed -- leave the manifest in place so the set
-      // stays reachable and is retried next prune. Do NOT orphan the folder.
-      return
-    }
-    await env.ASSETS.delete(item.key)
-  }
-
   // Only finalized backups count toward the retention promise. A new
   // copying/partial/failed set cannot evict either known-good backup.
   for (const item of evicted) {
-    await deleteBackupSet(item)
+    await deleteBackupSet(env, item.key)
     removed.push(item.key)
   }
 
@@ -1393,7 +1404,7 @@ export async function pruneCloudflareBackups(env: Env, keep = CLOUDFLARE_BACKUP_
   for (const item of incomplete) {
     const uploadedMs = item.uploaded ? Date.parse(item.uploaded) : 0
     if (!uploadedMs || Date.now() - uploadedMs < STALE_BACKUP_MS) continue
-    await deleteBackupSet(item)
+    await deleteBackupSet(env, item.key)
     staleRemoved.push(item.key)
   }
 
@@ -1818,13 +1829,21 @@ const RESTORE_CALLS_PER_TABLE = 2 // its progress, read and write
 const RESTORE_ACCOUNT_TABLES: readonly string[] = ['roles', 'users']
 /** Never more than this, whatever the plan allows: more calls, or more pictures (two storage calls each), outlast the ten minutes the page waits. */
 const RESTORE_RUN_MAX_CALLS = 1_000
+/** Nor more rows, in the set or here now: one transaction deletes those that are here, and more has not been tried on a real database. */
+const RESTORE_RUN_MAX_ROWS = 20_000
 const RESTORE_RUN_MAX_PICTURES = 2_000
-/** The part of the limit a run may plan with; the rest is for what cannot be counted ahead (signs of life, retries, middleware). */
+/** What the database counts as written for one row put in or taken out: the row and its index entries, 6.6 on average over a shop's tables. */
+const ROWS_WRITTEN_PER_ROW = 7
+/** The part of a limit a run may plan with; the rest is for what cannot be counted ahead (signs of life, retries, middleware, the day's other work). */
 const RUN_SHARE_PERCENT = 80
 
 export type RestoreRunNeed = {
   tables: number; rows: number; pictures: number
+  /** Rows that are here now, in the tables it replaces. */
+  presentRows: number
   databaseCalls: number; allowedDatabaseCalls: number
+  /** Against the rows the plan may write in one day. */
+  writtenRows: number; allowedWrittenRows: number
   /** Everything the platform counts in one number: the restore, the backup of the present data before it, and a read and a write per picture. */
   serviceCalls: number; allowedServiceCalls: number
   fits: boolean
@@ -1833,34 +1852,45 @@ export type RestoreRunNeed = {
 /** Calls of the backup a restore makes of the data it is about to replace: the columns and the pages of each table, and the file itself. */
 const presentBackupCalls = (tables: number, rows: number): number => 10 + 2 * tables + Math.ceil(rows / TABLE_PAGE_SIZE)
 
-const rowChars = (values: readonly unknown[]): number => values.reduce<number>((sum, value) => sum + (typeof value === 'string' ? value.length : 8), 0)
+/** SQLite cuts a text from a JSON list at the character NUL: a row with one is bound value by value. */
+const holdsNul = (values: readonly unknown[]): boolean => values.some((value) => typeof value === 'string' && value.includes('\0'))
+/** A row in a statement of its own weighs so much that a transaction never has more than 250 of them (RESTORE_TRANSACTION_MAX_STATEMENTS). */
+const rowChars = (values: readonly unknown[]): number => Math.max(holdsNul(values) ? RESTORE_CHARS_PER_BATCH / 250 : 0,
+  values.reduce<number>((sum, value) => sum + (typeof value === 'string' ? value.length : 8), 0))
 const batchIsFull = (rows: number, chars: number): boolean => rows >= RESTORE_ROWS_PER_BATCH || chars >= RESTORE_CHARS_PER_BATCH
 
-/** A number of more than 15 digits and the character NUL do not come through a JSON list in SQLite unchanged: such a row is bound value by value. */
-const needsOwnStatement = (values: readonly unknown[]): boolean => values.some((value) => typeof value === 'number'
-  ? !Number.isInteger(value) && Number(value.toPrecision(15)) !== value
-  : typeof value === 'string' && value.includes('\0'))
+/** SQLite reads a number of up to 15 digits from a text exactly, a longer one not always. Then it goes as two numbers whose sum is that number. */
+const asTwo = (value: unknown): [number, number] | null => {
+  if (typeof value !== 'number' || Number.isInteger(value)) return null
+  const near = Number(value.toPrecision(15))
+  return near === value ? null : [near, value - near]
+}
 
 /** Puts these rows in, in their order, with as few statements as they fit into. */
 function insertStatements(env: Env, table: string, columns: readonly string[], rows: readonly unknown[][]): D1PreparedStatement[] {
   const into = `INSERT INTO ${qid(table)} (${columns.map(qid).join(', ')})`
-  const asList = `${into} SELECT ${columns.map((_, index) => `json_extract(value, '$[${index}]')`).join(', ')} FROM json_each(?) ORDER BY key`
   const statements: D1PreparedStatement[] = []
   let list: string[] = [], chars = 0
+  const inTwo = new Set<number>() // columns with such a number in this list
+  const read = (index: number): string => inTwo.has(index)
+    ? `CASE json_type(value, '$[${index}]') WHEN 'array' THEN json_extract(value, '$[${index}][0]') + json_extract(value, '$[${index}][1]') ELSE json_extract(value, '$[${index}]') END`
+    : `json_extract(value, '$[${index}]')`
   const close = () => {
-    if (list.length) statements.push(env.DB.prepare(asList).bind(`[${list.join(',')}]`))
+    if (list.length) statements.push(env.DB.prepare(`${into} SELECT ${columns.map((_, index) => read(index)).join(', ')} FROM json_each(?) ORDER BY key`).bind(`[${list.join(',')}]`))
     list = []
     chars = 0
+    inTwo.clear()
   }
   for (const values of rows) {
-    const row = JSON.stringify(values), size = row.length + 1
-    if (needsOwnStatement(values) || size > RESTORE_CHARS_PER_STATEMENT) {
+    const asked = values.map((value) => asTwo(value) ?? value), row = JSON.stringify(asked), size = row.length + 1
+    if (holdsNul(values) || size > RESTORE_CHARS_PER_STATEMENT) {
       close()
       // sql-bound-params: one parameter per column, and no table has near 100 columns.
       statements.push(env.DB.prepare(`${into} VALUES (${columns.map(() => '?').join(', ')})`).bind(...values))
       continue
     }
     if (list.length >= RESTORE_ROWS_PER_STATEMENT || chars + size > RESTORE_CHARS_PER_STATEMENT) close()
+    asked.forEach((value, index) => { if (Array.isArray(value)) inTwo.add(index) })
     list.push(row)
     chars += size
   }
@@ -1868,9 +1898,9 @@ function insertStatements(env: Env, table: string, columns: readonly string[], r
   return statements
 }
 
-/** The database calls one restore of these tables (rows per table) needs, against what one run may make on the plan in force. `batches`: what was counted
- *  from the rows themselves, for tables with long texts. */
-export function restoreRunNeed(env: Env, tableRows: ReadonlyMap<string, number>, pictures = 0, batchesOf?: ReadonlyMap<string, number>): RestoreRunNeed {
+/** What one restore of these tables (rows per table) needs, against what one run may use on the plan in force. `batchesOf`: insert transactions counted
+ *  from the rows themselves, for tables with long texts. `present`: the rows here now; as many as the set holds when nobody says. */
+export function restoreRunNeed(env: Env, tableRows: ReadonlyMap<string, number>, pictures = 0, batchesOf?: ReadonlyMap<string, number>, present?: number): RestoreRunNeed {
   let rows = 0
   let databaseCalls = RESTORE_FIXED_CALLS + 2 * Math.floor(tableRows.size / RESTORE_DELETE_STATEMENTS_PER_TRANSACTION)
   for (const [table, count] of tableRows) {
@@ -1880,19 +1910,22 @@ export function restoreRunNeed(env: Env, tableRows: ReadonlyMap<string, number>,
   }
   // A set from before the permission and organisation migrations rewrites its roles and accounts once more.
   databaseCalls += 2 * Math.ceil(((tableRows.get('roles') ?? 0) + (tableRows.get('users') ?? 0)) / PERMISSION_EXTRAS_CHUNK)
-  const { serviceCallsPerInvocation } = getPlanLimits(env)
-  const share = (calls: number) => Math.floor(calls * RUN_SHARE_PERCENT / 100)
+  const { serviceCallsPerInvocation, d1DailyRowsWritten } = getPlanLimits(env)
+  const share = (limit: number) => Math.floor(limit * RUN_SHARE_PERCENT / 100)
   const allowedDatabaseCalls = share(Math.min(serviceCallsPerInvocation, RESTORE_RUN_MAX_CALLS))
   const allowedServiceCalls = share(serviceCallsPerInvocation)
-  // The present data is not counted yet: taken to be as many rows as the set holds, until savePresentData counts them.
-  const serviceCalls = databaseCalls + 2 * pictures + presentBackupCalls(tableRows.size, rows)
-  const fits = databaseCalls <= allowedDatabaseCalls && pictures <= RESTORE_RUN_MAX_PICTURES && serviceCalls <= allowedServiceCalls
-  return { tables: tableRows.size, rows, pictures, databaseCalls, allowedDatabaseCalls, serviceCalls, allowedServiceCalls, fits }
+  const allowedWrittenRows = share(d1DailyRowsWritten)
+  const presentRows = present ?? rows
+  const serviceCalls = databaseCalls + 2 * pictures + presentBackupCalls(tableRows.size, presentRows)
+  const writtenRows = ROWS_WRITTEN_PER_ROW * (rows + presentRows)
+  const fits = Math.max(rows, presentRows) <= RESTORE_RUN_MAX_ROWS && writtenRows <= allowedWrittenRows && databaseCalls <= allowedDatabaseCalls
+    && pictures <= RESTORE_RUN_MAX_PICTURES && serviceCalls <= allowedServiceCalls
+  return { tables: tableRows.size, rows, pictures, presentRows, databaseCalls, allowedDatabaseCalls, writtenRows, allowedWrittenRows, serviceCalls, allowedServiceCalls, fits }
 }
 
 /** The English of the language pack key with the same name as the code. */
 export const RESTORE_TOO_LARGE_CODE = 'restore_too_large'
-export const RESTORE_TOO_LARGE_TEXT = 'This backup is too large to restore here. Nothing was changed. To go back in time, ask your provider: the database keeps its own history (Cloudflare: 30 days, Free plan 7 days).'
+export const RESTORE_TOO_LARGE_TEXT = 'There is too much data to restore in one go. Nothing was changed. To go back in time, ask your provider: the database keeps its own history (Cloudflare: 30 days, Free plan 7 days).'
 
 /** A restore refused before it touched anything; the page says it in the reader's language by its code. `detail` names the place, for the history. */
 export class RestoreRefusedError extends Error {
@@ -1918,6 +1951,8 @@ export const RESTORE_BACKUP_FAILED_CODE = 'restore_backup_failed'
 export const RESTORE_BACKUP_FAILED_TEXT = 'A backup of the present data could not be made. No data was changed.'
 export const RESTORE_DATA_CHANGED_CODE = 'restore_data_changed'
 export const RESTORE_DATA_CHANGED_TEXT = 'Something was saved during the backup. No data was changed. Try again.'
+export const RESTORE_IMPORT_OPEN_CODE = 'restore_import_open'
+export const RESTORE_IMPORT_OPEN_TEXT = 'An import or a bulk delete is not finished. Nothing was changed. Finish or cancel it, then try again.'
 
 const unreadableSet = (detail?: string, cause?: unknown) => new RestoreRefusedError(RESTORE_UNREADABLE_CODE, RESTORE_UNREADABLE_TEXT, { detail, cause })
 
@@ -1972,17 +2007,13 @@ type SavedData = { key: string; counted: TableRows }
 
 // The backup a restore makes of what it is about to replace: the rows of the same tables, by the same function the resets use, and like theirs
 // without pictures (a restore deletes none). When this returns, it has been read back and holds every row counted before.
-async function savePresentData(env: Env, tables: readonly string[], need: RestoreRunNeed): Promise<SavedData> {
+async function savePresentData(env: Env, tables: readonly string[]): Promise<SavedData> {
   try {
-    // The rows that are really here, before any is read: a run that ends halfway through its own backup would only leave the shop locked.
     const counted = await countTableRows(env, tables)
-    const rows = [...counted.values()].reduce((sum, count) => sum + count, 0)
-    const calls = need.serviceCalls - presentBackupCalls(need.tables, need.rows) + presentBackupCalls(tables.length, rows)
-    if (calls > need.allowedServiceCalls) throw new Error(`Saving ${rows} rows and restoring needs ${calls} calls; one run may make ${need.allowedServiceCalls}`)
     // Two sets made in one second share a name: never write over another one, least of all the one that is about to be restored.
     while (await env.ASSETS.head(`${CLOUDFLARE_BACKUP_PREFIX}business-os-cloudflare-${stamp()}.json`)) await new Promise((resolve) => setTimeout(resolve, 200))
     const { key } = await createSectionBackup(env, tables, 'manual')
-    const refusal = await readBackBackup(env, key, counted)
+    const refusal = await readBackBackup(env, key, counted).catch(async (error) => { await discardBackup(env, key); throw error })
     if (refusal) console.warn(`[backup] ${key} is whole, but a restore of it would be refused: ${refusal.message}`)
     return { key, counted }
   } catch (error) {
@@ -2089,7 +2120,7 @@ class SetReader {
   readonly tableRows = new Map<string, number>()
   readonly accountRows = new Map<string, { columns: string[]; rows: Record<string, unknown>[] }>()
   refusal: RestoreRefusedError | null = null
-  /** Full insert transactions each table takes, by the rule the inserts follow. */
+  /** Insert transactions each table takes, by the rule the inserts follow. */
   readonly batches = new Map<string, number>()
   private batch = { table: '', rows: 0, chars: 0 }
   /** Rows waiting to be shown to the guards of their table. */
@@ -2128,13 +2159,14 @@ class SetReader {
     if (count === undefined) return
     this.tableRows.set(table, count + 1)
     if (this.refusal) return
-    this.batch = this.batch.table === table ? { table, rows: this.batch.rows + 1, chars: this.batch.chars + rowChars(Object.values(row)) } : { table, rows: 1, chars: rowChars(Object.values(row)) }
-    if (batchIsFull(this.batch.rows, this.batch.chars)) {
-      this.batch = { table: '', rows: 0, chars: 0 }
+    if (this.batch.table !== table || batchIsFull(this.batch.rows, this.batch.chars)) {
+      this.batch = { table, rows: 0, chars: 0 }
       this.batches.set(table, (this.batches.get(table) ?? 0) + 1)
-      const need = restoreRunNeed(this.env, this.tableRows, this.pictures ?? 0, this.batches)
+      const need = restoreRunNeed(this.env, this.tableRows, this.pictures ?? 0, this.batches, 0)
       if (!need.fits) return this.refuse(new RestoreTooLargeError(need))
     }
+    this.batch.rows += 1
+    this.batch.chars += rowChars(Object.values(row))
     this.accountRows.get(table)?.rows.push(row)
     // Custom metadata is backed up, but cannot authorize dropping an arbitrary system table during a later factory reset.
     if (table === 'custom_tables') try { assertCustomTableName(row?.name) } catch (error) { return this.refuse(unreadableSet((error as Error).message, error)) }
@@ -2224,10 +2256,12 @@ async function examineSet(env: Env, key: string, body: ReadableStream<Uint8Array
   if (schema.references.some(({ table_name: child, parent_table: parent }) => parent !== null && (place.get(parent) ?? -1) > (place.get(child) ?? Infinity))) {
     return { reader, lifecycle, refusal: unreadableSet('tables are not in dependency order'), plan: null }
   }
-  const batches = new Map([...reader.batches].map(([table, full]) => [table, full + 1]))
-  const need = restoreRunNeed(env, new Map(tables.map((table) => [table, reader.tableRows.get(table) ?? 0])), lifecycle?.copiedKeys.length ?? reader.contents.r2?.copiedKeys?.length ?? 0, batches)
-  if (!need.fits) return { reader, lifecycle, refusal: new RestoreTooLargeError(need), plan: null }
   const emptied = tablesRestoreEmpties(schema, held, setMigration)
+  // What is here now is saved, read back and deleted in the same run.
+  const present = [...(await countTableRows(env, [...new Set([...tables, ...emptied.all])])).values()].reduce((sum, count) => sum + count, 0)
+  const need = restoreRunNeed(env, new Map(tables.map((table) => [table, reader.tableRows.get(table) ?? 0])),
+    lifecycle?.copiedKeys.length ?? reader.contents.r2?.copiedKeys?.length ?? 0, reader.batches, present)
+  if (!need.fits) return { reader, lifecycle, refusal: new RestoreTooLargeError(need), plan: null }
   return { reader, lifecycle, refusal: null, plan: { schema, live, setMigration, tables, emptied, later: laterAddedHandling(schema, held, emptied.all), need } }
 }
 
@@ -2616,7 +2650,7 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
     // Everything the delete plan below takes away, also what falls with it (old cashier names) or in part (cost prices typed since). Held by
     // scripts/test-restore-empties-what-it-saved-pure.cjs.
     const replaced = [...orderedTables, ...emptied.all, ...(later.keepAliases ? ['user_aliases'] : []), ...(later.dropNewerCosts ? ['product_cost_entries'] : [])]
-    try { saved = await savePresentData(env, replaced, need) } catch (error) {
+    try { saved = await savePresentData(env, replaced) } catch (error) {
       const goOn = presentData === 'save-if-possible' && error instanceof RestoreRefusedError && error.code === RESTORE_BACKUP_FAILED_CODE
       if (!goOn) throw error
       console.error('[backup] the present data could not be backed up; restoring without it, as confirmed', (error.cause as Error)?.message || error)
@@ -2849,9 +2883,9 @@ async function readBackupSummaryTail(env: Env, key: string): Promise<BackupPaylo
 async function tooLargeByItsSummary(env: Env, key: string): Promise<RestoreTooLargeError | null> {
   const summary = await readBackupSummaryTail(env, key)
   if (!summary || !Number.isSafeInteger(summary.tableCount) || !Number.isSafeInteger(summary.rowCount)) return null
-  // As if every row were in one table: the fewest batches these rows can take.
+  // As if every row were in one table, and none here now: the least these rows can take.
   const tables = Math.min(Math.max(summary.tableCount, 0), BACKUP_TABLES.length)
-  const least = restoreRunNeed(env, new Map(Array.from({ length: tables }, (_, index) => [`table ${index}`, index ? 0 : Math.max(summary.rowCount, 0)])))
+  const least = restoreRunNeed(env, new Map(Array.from({ length: tables }, (_, index) => [`table ${index}`, index ? 0 : Math.max(summary.rowCount, 0)])), 0, undefined, 0)
   return least.fits ? null : new RestoreTooLargeError(least)
 }
 

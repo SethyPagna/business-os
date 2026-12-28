@@ -13,7 +13,9 @@ const path = require('node:path')
 const { bundleRoutes, openWorld, PASSWORD } = require('./harness/restore_world.cjs')
 
 const PAID_LIMIT = 1000 // what planTier.ts counts with; the platform allows more by now, never less
-const customers = (from, to) => `WITH RECURSIVE n(i) AS (SELECT ${from} UNION ALL SELECT i+1 FROM n WHERE i<${to}) INSERT INTO customers(id,name,phone) SELECT i,'Customer '||i,'0'||(10000000+i) FROM n`
+const customerNumber = (id) => `INSERT INTO customers(id,name,phone) VALUES(${id},'Customer ${id}','0${10_000_000 + id}')`
+const TOO_MANY = 120_000
+const movements = (count) => `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<${count}) INSERT INTO inventory_movements(id,product_id,product_name,movement_type,quantity,unit_cost_usd,created_at) SELECT i,501,'Soap '||i,'sale',-1,2.1234*i,'2026-12-01 01:00:00' FROM n`
 const shop = [
   "INSERT INTO suppliers(id,name) VALUES(701,'Supplier A')",
   "INSERT INTO products(id,name,stock_quantity) VALUES(501,'Soap',0),(502,'Cream',0)",
@@ -34,8 +36,10 @@ async function main() {
 
   const world = openWorld()
   const tables = lib.BACKUP_TABLES.filter((table) => world.sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table))
-  world.exec(...shop, customers(1, 36_000))
+  world.exec(...shop)
+  world.pretendRows('customers', customerNumber, TOO_MANY)
   const large = await lib.createCloudflareBackup(world.env, 'manual')
+  world.stopPretending()
 
   await check('a set with more rows than one run can put back is refused: every row still there, no hold, a coded sentence', async () => {
     const before = world.fingerprint(tables)
@@ -45,8 +49,24 @@ async function main() {
     assert.equal(answer.status, 409, answer.text)
     assert.equal(answer.body.code, 'restore_too_large')
     assert.equal(answer.body.error, lib.RESTORE_TOO_LARGE_TEXT)
-    assert.ok(answer.body.need.databaseCalls > answer.body.need.allowedDatabaseCalls)
+    assert.equal(answer.body.need.fits, false)
     assert.ok(answer.calls < 20, `the refusal itself is cheap (${answer.calls} calls)`)
+  })
+
+  await check('a small set into a shop with too much data is refused too: what is there now is saved and deleted in the same run', async () => {
+    await nextSecond()
+    const small = await lib.createSectionBackup(world.env, ['customers'], 'manual')
+    world.pretendRows('customers', customerNumber, TOO_MANY)
+    try {
+      const before = world.fingerprint(tables)
+      const answer = await restore(world, small.key, PAID_LIMIT)
+      assert.equal(answer.body.code, 'restore_too_large', answer.text)
+      assert.deepEqual([answer.body.need.rows < 10, answer.body.need.presentRows], [true, TOO_MANY])
+      assert.deepEqual(world.fingerprint(tables), before)
+      assert.equal(world.hold(), null)
+      const dry = await restore(world, small.key, Infinity, { dryRun: true })
+      assert.equal(dry.body.item.result.validation.restoreErrorCode, 'restore_too_large')
+    } finally { world.stopPretending() }
   })
 
   await check('the check before a restore (dry run) says the same, and changes nothing', async () => {
@@ -91,18 +111,19 @@ async function main() {
   })
 
   // The largest set the guard lets through must finish inside the platform's limit, and give back exactly what was backed up.
-  let largestRows = 0
-  await check('the largest set the guard lets through is restored completely, inside the limit and inside what was counted', async () => {
-    const small = openWorld()
+  // Paid: 20,000 rows, the most that is deleted in one transaction. Free: the rows its database may write in a day, 14 for each row deleted and put back.
+  for (const [planTier, limit] of [['paid', 20_000], ['free', 5_714]]) await check(`${planTier}: the largest set the guard lets through is restored completely, inside the limit and inside what was counted`, async () => {
+    routes.planTier.__resetPlanTierCacheForTests()
+    const small = openWorld({ planTier })
     small.exec(...shop)
     const rowsPerTable = new Map(tables.map((table) => [table, small.count(table)]))
-    const fits = (count) => lib.restoreRunNeed(small.env, new Map([...rowsPerTable, ['customers', count]])).fits
-    while (fits(largestRows + 80)) largestRows += 80
-    assert.ok(largestRows > 10_000, `a shop of ${largestRows} rows can still be restored on Paid`)
-    small.exec(customers(1, largestRows))
+    const fits = (count) => lib.restoreRunNeed(small.env, new Map([...rowsPerTable, ['inventory_movements', count]])).fits
+    const largestRows = limit - [...rowsPerTable.values()].reduce((sum, count) => sum + count, 0)
+    assert.deepEqual([fits(largestRows), fits(largestRows + 1)], [true, false])
+    small.exec(movements(largestRows))
     const set = await lib.createCloudflareBackup(small.env, 'manual')
     const before = small.fingerprint(tables)
-    small.exec('DELETE FROM customers WHERE id % 2 = 0', "UPDATE suppliers SET name='Changed after the backup' WHERE id=701", "INSERT INTO products(id,name,stock_quantity) VALUES(503,'Added after the backup',0)")
+    small.exec('DELETE FROM inventory_movements WHERE id % 2 = 0',"UPDATE suppliers SET name='Changed after the backup' WHERE id=701", "INSERT INTO products(id,name,stock_quantity) VALUES(503,'Added after the backup',0)")
     assert.notDeepEqual(small.fingerprint(tables), before)
     const answer = await restore(small, set.key, PAID_LIMIT)
     assert.equal(answer.status, 200, answer.text)
@@ -116,7 +137,8 @@ async function main() {
     const empty = tables.filter((table) => small.count(table) === 0).length
     assert.ok(answer.calls <= need.serviceCalls, `counted ${need.serviceCalls}, made ${answer.calls}`)
     assert.ok(need.serviceCalls - answer.calls < 45 + empty, `and the count is not far off: ${need.serviceCalls}, made ${answer.calls}, ${empty} empty tables`)
-    console.log(`     ${largestRows + 8} rows: ${answer.calls} calls made, ${need.serviceCalls} counted; the restore alone ${need.databaseCalls} of ${need.allowedDatabaseCalls}`)
+    console.log(`     ${limit} rows: ${answer.calls} calls made, ${need.serviceCalls} counted; the restore alone ${need.databaseCalls} of ${need.allowedDatabaseCalls}`)
+    routes.planTier.__resetPlanTierCacheForTests()
   })
 
   await check('Free: a small shop is restored inside its 1,000 calls, a set that does not fit is refused from its last bytes alone', async () => {
@@ -132,8 +154,9 @@ async function main() {
     delete good.audit_logs; delete after.audit_logs // the restore writes its own row there
     assert.deepEqual(after, good)
     await nextSecond()
-    free.exec(customers(1, 36_000))
+    free.pretendRows('customers', customerNumber, TOO_MANY)
     const large = await lib.createCloudflareBackup(free.env, 'manual')
+    free.stopPretending()
     const before = free.fingerprint(tables)
     const gets = free.env.ASSETS._ops.gets.length
     const refused = await restore(free, large.key, 1000)

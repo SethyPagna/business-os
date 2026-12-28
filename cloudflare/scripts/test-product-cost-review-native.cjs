@@ -20,7 +20,7 @@ function real(name){
  new Function('exports','require','module',code)(mod.exports,id=>id.startsWith('./')?real(id.slice(2)):require(id),mod)
  return mod.exports
 }
-function binding(){return {prepare(sql){let values=[];const statement=state.native.db.prepare(sql),api={bind(...params){values=params;return api},async first(){return statement.get(...values)||null},async all(){return {results:statement.all(...values)}},async run(){const result=statement.run(...values);return {meta:{changes:Number(result.changes),last_row_id:Number(result.lastInsertRowid)}}}};return api},async batch(items){state.native.db.exec('BEGIN');try{const results=[];for(const item of items)results.push(await item.run());state.native.db.exec('COMMIT');return results}catch(error){state.native.db.exec('ROLLBACK');throw error}}}}
+function binding(){return {prepare(sql){let values=[];const statement=state.native.db.prepare(sql),api={sql,bind(...params){values=params;return api},async first(){return statement.get(...values)||null},async all(){return {results:statement.all(...values)}},async run(){const result=statement.run(...values);return {meta:{changes:Number(result.changes),last_row_id:Number(result.lastInsertRowid)}}}};return api},async batch(items){state.native.db.exec('BEGIN');try{const results=[];for(const item of items)results.push(await(/^\s*SELECT/i.test(item.sql)?item.all():item.run()));state.native.db.exec('COMMIT');return results}catch(error){state.native.db.exec('ROLLBACK');throw error}}}}
 async function storageCases(){
  fresh()
  try{
@@ -243,7 +243,7 @@ async function backupCases(){
   const doc={format:'business-os-cloudflare-backup',formatVersion:1,tables:Object.fromEntries(tables.map(table=>[table,{columns:rows('PRAGMA table_info("'+table+'")').map(row=>row.name),rows:rows('SELECT * FROM "'+table+'"')}]))}
   const before=JSON.stringify(tables.map(table=>[table,rows('SELECT * FROM "'+table+'" ORDER BY rowid')]))
   let text=JSON.stringify(withCounts(doc))
-  const env={DB:binding(),ASSETS:{async get(key){return {key,etag:'fixed-source',version:'fixture',size:Buffer.byteLength(text),body:new Blob([text]).stream()}}}}
+  const env={DB:binding(),ASSETS:{async get(key){return key===backup.CLOUDFLARE_BACKUP_PREFIX+'fixture.json'?{key,etag:'fixed-source',version:'fixture',size:Buffer.byteLength(text),body:new Blob([text]).stream()}:null}}}
   seedFixture(state.native.db, () => state.native.db.prepare("INSERT INTO system_flags(key,value) VALUES('maintenance',?)").run(JSON.stringify({mode:'restore',token:'review-fixture',backupKey:'fixture.json',startedAt:'2026-10-01T00:00:00Z',updatedAt:'2026-10-01T00:00:00Z',startedBy:'fixture',phase:'deleting'})))
   let error
   try{await backup.restoreCloudflareBackup(env,'fixture.json',undefined,'review-fixture')}catch(failure){error=failure}

@@ -37,6 +37,7 @@ async function mount(lang: string, held: Held, restore: () => Promise<unknown>, 
 }
 const buttons = (surface: MountedSurface, name: string): MemoryNode[] => surface.findAll((node) => node.tagName === 'BUTTON' && accessibleText(node) === name)
 const sentences = (text: string) => text.split(/(?<=[.។])\s+/).filter(Boolean)
+const REFUSED = ['restore_too_large', 'restore_newer_version', 'restore_unreadable', 'restore_not_found', 'restore_parts_missing', 'restore_rows_refused', 'restore_data_changed', 'restore_import_open']
 const says = (surface: MountedSurface, text: string) => sentences(text).every((sentence) => surface.text().includes(sentence))
 const done = async () => ({ job_id: 'job', item: { id: 'job', status: 'completed', progress: 100, result: {} } })
 const refusedWith = (code: string) => async () => { throw Object.assign(new Error(packs.en[code]), { status: 409, code }) }
@@ -83,7 +84,15 @@ try {
       }
     })
 
-    for (const code of ['restore_too_large', 'restore_newer_version', 'restore_unreadable']) await check(`${lang}: ${code} is said in the reader's language and stays readable until the next try`, async () => {
+    await check(`${lang}: a restore that stopped names the backup made before it, and one that had not begun does not`, async () => {
+      const saved = BACKUP.replace('020000Z', '030000Z')
+      for (const [phase, named] of [['inserting', true], ['failed', true], ['saving', false]] as const) {
+        const { surface } = await mount(lang, { mode: 'restore', phase, backupKey: BACKUP, presentBackup: saved, stopped: true }, done)
+        try { assert.equal(surface.text().includes(words.restore_saved_before) && surface.text().includes(saved.split('/').pop()!), named, phase) } finally { await surface.unmount() }
+      }
+    })
+
+    for (const code of REFUSED) await check(`${lang}: ${code} is said in the reader's language and stays readable until the next try`, async () => {
       let answer: () => Promise<unknown> = refusedWith(code)
       const { surface, notices, state } = await mount(lang, { mode: 'restore', phase: 'inserting', backupKey: BACKUP, stopped: true }, () => answer())
       const again = async () => {
@@ -168,7 +177,9 @@ try {
   await check('the Worker sends the codes this page translates, with the English of the pack', async () => {
     const lib = readFileSync(new URL('../../cloudflare/src/lib/backup.ts', import.meta.url), 'utf8')
     const route = readFileSync(new URL('../../cloudflare/src/routes/backups.ts', import.meta.url), 'utf8')
-    for (const [name, code] of [['TOO_LARGE', 'restore_too_large'], ['NEWER', 'restore_newer_version'], ['UNREADABLE', 'restore_unreadable'], ['BACKUP_FAILED', 'restore_backup_failed']]) {
+    const sent = [...lib.matchAll(/RESTORE_(\w+)_CODE = '(\w+)'/g)].map((match) => [match[1], match[2]])
+    assert.deepEqual(sent.map(([, code]) => code).sort(), [...REFUSED, 'restore_backup_failed'].sort(), 'every refusal the Worker has is said by this page')
+    for (const [name, code] of sent) {
       assert.ok(lib.includes(`RESTORE_${name}_CODE = '${code}'`) && lib.includes(`RESTORE_${name}_TEXT = '${packs.en[code]}'`), code)
     }
     assert.ok(lib.includes(`RESET_TOO_LARGE_CODE = 'reset_too_large'`) && lib.includes(`'${packs.en.reset_too_large}'`))

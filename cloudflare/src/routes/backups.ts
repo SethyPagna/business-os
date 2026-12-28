@@ -14,6 +14,8 @@ import {
   finishesStoppedRestore,
   planCloudflareRestore,
   pruneCloudflareBackups,
+  RESTORE_IMPORT_OPEN_CODE,
+  RESTORE_IMPORT_OPEN_TEXT,
   RestoreRefusedError,
   RestoreTooLargeError,
   restoreCloudflareBackup,
@@ -112,6 +114,25 @@ app.get('/', async (c) => {
 // A running restore (a sign of life within RESTORE_SILENT_MS) is neither cleared nor replaced, whoever asks. The English is the language pack's.
 const RESTORE_STILL_RUNNING = { code: 'restore_still_running', error: 'A restore is running. Wait until it is finished. Nothing was changed.' }
 const RESTORE_NOT_COMPLETE = { code: 'restore_not_complete', error: 'The last restore stopped before it finished. Only the same backup or a complete one can finish it. Nothing was changed.' }
+
+type StoppedRestore = NonNullable<Parameters<typeof isHalfRestored>[0]>
+
+/** What this shop, whatever the set, has against a restore at this moment. The dry run and the restore both ask here. */
+async function shopRefusesRestore(env: Env, sourceDir: string, stopped: StoppedRestore | undefined): Promise<{ status: 409 | 503; code: string; error: string } | null> {
+  if (stopped && isHalfRestored(stopped)) {
+    // Every import that is open now is one the stopped run put back: its hold has refused new ones since it began.
+    return await finishesStoppedRestore(env, sourceDir, stopped.backupKey) ? null : { status: 409, ...RESTORE_NOT_COMPLETE }
+  }
+  // Imports and bulk deletes write from their queue, outside the request gate: an open one would write into the restore. The same question as
+  // lib/maintenance.ts admitHold, which has the last word.
+  const open = await env.DB.prepare(`SELECT (SELECT COUNT(*) FROM import_jobs WHERE status IN ('pending','queued','running','analyzing','approved','applying','cancelling')
+    OR julianday(lease_expires_at) > julianday('now')) + (SELECT COUNT(*) FROM bulk_delete_jobs WHERE status IN ('pending','processing')) AS n`).first<{ n: number }>().catch(() => null)
+  // Unknown is not idle.
+  if (!open || !Number.isSafeInteger(open.n) || open.n < 0) {
+    return { status: 503, code: 'import_status_unavailable', error: 'Import activity could not be verified. No restore was started. Try again after the import service is available.' }
+  }
+  return open.n ? { status: 409, code: RESTORE_IMPORT_OPEN_CODE, error: RESTORE_IMPORT_OPEN_TEXT } : null
+}
 
 // Maintenance state (slice C). GET is under the router-wide `backup` gate --
 // seeing that a restore is running isn't destructive. Clearing is: it lets
@@ -244,13 +265,20 @@ app.post('/', finishWithoutCaller(async (c) => {
     if (type === 'import-folder') {
       const sourceDir = String(body.sourceDir || '').trim()
       if (!sourceDir) return c.json({ error: 'Missing backup key or backup file name' }, 400)
+      // A stopped restore is run again (or replaced by another backup) by a new restore; a running one is left alone.
+      const stoppedRestore = state?.mode === 'restore' && restoreHoldStopped(state) ? state : undefined
+      const stillRunning = () => c.json({ ...RESTORE_STILL_RUNNING, maintenance: maintenanceStatus(state) }, 409)
       if (body.dryRun === true) {
+        if (state && !stoppedRestore) return stillRunning()
         // Dry-run validation doesn't touch live data -- kept under the
         // router-wide `backup` gate above rather than requiring
         // `backup_restore` too, same reasoning as list/export: someone
         // deciding whether a backup file is valid isn't yet doing anything
         // destructive.
         const validation = await validateCloudflareBackup(c.env, sourceDir)
+        const against = validation.restorable ? await shopRefusesRestore(c.env, sourceDir, stoppedRestore) : null
+        if (against?.status === 503) return c.json({ code: against.code, error: against.error }, 503)
+        if (against) Object.assign(validation, { restorable: false, restoreErrorCode: against.code, restoreError: against.error })
         const job = await storeSystemJob(c.env, completedJob(withRemovedRows('Cloudflare backup validated', validation), {
           success: true,
           packageId: validation.key.replace(/^backups\/cloudflare\//, ''),
@@ -262,9 +290,7 @@ app.post('/', finishWithoutCaller(async (c) => {
       // administrator with the Restore permission also gives their own password.
       const passwordDenied = await denyUnlessCurrentPassword(c, body, 403)
       if (passwordDenied) return passwordDenied
-      // A stopped restore is run again (or replaced by another backup) by a new restore; a running one is left alone.
-      const stoppedRestore = state?.mode === 'restore' && restoreHoldStopped(state) ? state : undefined
-      if (state && !stoppedRestore) return c.json({ ...RESTORE_STILL_RUNNING, maintenance: maintenanceStatus(state) }, 409)
+      if (state && !stoppedRestore) return stillRunning()
       // Before the hold: a restore that cannot finish in one run must not start, and must not leave the shop locked.
       const refused = (error: unknown) => {
         if (!(error instanceof RestoreRefusedError)) throw error
@@ -275,30 +301,10 @@ app.post('/', finishWithoutCaller(async (c) => {
       } catch (error) { return refused(error) }
       // One that stopped while it saved the present data has touched nothing: the shop is whole, and any backup may be restored.
       const halfRestored = isHalfRestored(stoppedRestore)
-      if (stoppedRestore && halfRestored && !await finishesStoppedRestore(c.env, sourceDir, stoppedRestore.backupKey)) return c.json({ ...RESTORE_NOT_COMPLETE, maintenance: maintenanceStatus(stoppedRestore) }, 409)
-      // Slice C (Part-77): the restore runs under a write-blocking
-      // maintenance flag (lib/maintenance.ts + the index.ts gate) with its
-      // progress persisted into the flag -- a crash mid-restore leaves
-      // maintenance ON, pointing at exactly where it died, instead of a
-      // silently half-restored database serving writes. Refused while any
-      // import job is active: import queue consumers write outside the HTTP
-      // gate, so an in-flight apply would interleave with the restore.
-      // Over a stopped restore every import is one the stopped run put back: its hold has refused new ones since it began.
-      const activeImports = halfRestored ? { n: 0 } : await c.env.DB.prepare(
-        "SELECT COUNT(*) AS n FROM import_jobs WHERE status IN ('pending','queued','running','analyzing','approved','applying','cancelling')",
-      ).first<{ n: number }>().catch(() => null)
-      // Unknown is not idle. Never begin destructive restore when the admission
-      // read failed or returned an invalid count. Transaction-time fencing of
-      // imports starting after this read remains a separate lifecycle requirement.
-      if (!activeImports || !Number.isSafeInteger(activeImports.n) || activeImports.n < 0) {
-        return c.json({ code: 'import_status_unavailable',
-          error: 'Import activity could not be verified. No restore was started. Try again after the import service is available.' }, 503)
-      }
-      if (activeImports.n > 0) {
-        return c.json({
-          error: `${activeImports.n} import job(s) are still active. Wait for them to finish (or cancel them) before restoring -- their queued writes would interleave with the restore.`,
-        }, 409)
-      }
+      const against = await shopRefusesRestore(c.env, sourceDir, stoppedRestore)
+      if (against) return c.json({ code: against.code, error: against.error, ...(stoppedRestore ? { maintenance: maintenanceStatus(stoppedRestore) } : {}) }, against.status)
+      // The restore runs under a write-blocking maintenance flag (lib/maintenance.ts + the index.ts gate) with its progress in the flag: a
+      // crash in the middle leaves it on, pointing at where it died, instead of a half-restored database that serves writes.
       let maintenance: Awaited<ReturnType<typeof beginMaintenance>>
       try {
         maintenance = await beginMaintenance(c.env, {

@@ -13,7 +13,7 @@ import { variantKeysForUploadKeys } from '../lib/imageVariantStore'
 import { cleanOrphanImportStaging } from '../lib/importRetention'
 import { sanitizeMediaList } from '../lib/media'
 import { ensureCoreDataInvariants, dropAllCustomTables, FACTORY_RESET_TABLES, FULL_RESET_EXTRA_TABLES, PRODUCTS_RESET_TABLES, RESET_LOCKED_SALE_TABLES, RESET_LOCKED_TABLES, SALES_RESET_TABLES, presentResetTables, resolveSeedAdminPassword } from '../lib/coreDataInvariants'
-import { BACKUP_TABLES, createBackupForReset, createSectionBackup, readBackBackup, RESTORE_DATA_CHANGED_CODE, RestoreRefusedError, WRITTEN_BY_THE_APP, type TableRows } from '../lib/backup'
+import { BACKUP_TABLES, createBackupForReset, createSectionBackup, discardBackup, readBackBackup, RESTORE_DATA_CHANGED_CODE, RestoreRefusedError, WRITTEN_BY_THE_APP, type TableRows } from '../lib/backup'
 import { uploadAssetNames, uploadNamesShown, uploadTextsInUse } from '../lib/uploadReferences'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { bumpVersion, bumpVersions, getVersionsWithFallback, isUnsafeVersion } from '../lib/cache'
@@ -76,10 +76,9 @@ async function rotateEpochAfterReset(env: Env, source: string): Promise<void> {
   }
 }
 
-/** A reset that deleted nothing asks the person to try again, so it gives back the attempt it counted. */
-async function refuseReset(c: any, code: string, error: string, more: Record<string, unknown> = {}) {
-  const attempt = c.get('countedAttempt') as { key: string; windowSeconds: number } | undefined
-  if (attempt) await c.env.CACHE.put(attempt.key, String(Math.max(0, Number(await c.env.CACHE.get(attempt.key)) - 1)), { expirationTtl: attempt.windowSeconds })
+/** A reset that deleted nothing asks the person to try again, so its attempt does not count (countResetAttempt). */
+function refuseReset(c: any, code: string, error: string, more: Record<string, unknown> = {}) {
+  c.set('attempt', null)
   return c.json({ success: false, code, error, ...more }, 409)
 }
 
@@ -307,7 +306,7 @@ async function runReset(db: ReturnType<typeof getDb>, statements: ResetStatement
     }
     if (done?.value !== token) throw error
   }
-  await db.prepare('DELETE FROM system_flags WHERE key = @key').run({ key: RESET_DONE_KEY }).catch(() => undefined)
+  try { await db.prepare('DELETE FROM system_flags WHERE key = @key').run({ key: RESET_DONE_KEY }) } catch { /* the next reset writes over it */ }
 }
 
 // This one-time identity repair is driven only from the signed-in Admin UI.
@@ -330,21 +329,31 @@ function denyCrossOriginMaintenanceRequest(c: any, requireOrigin: boolean) {
 // the intent of backend's applyRouteRateLimit (5 resets / 10 min) -- not a
 // byte-for-byte port, KV doesn't give us that, but it stops the same
 // accidental-double-click / scripted-retry problem.
-async function rateLimited(c: any, name: string, max: number, windowSeconds: number): Promise<boolean> {
+async function rateLimited(c: any, name: string, max: number, windowSeconds: number, countWhenAnswered = false): Promise<boolean> {
   const user = c.get('user')
   const key = `ratelimit:${name}:${user?.id ?? 'anon'}`
   const raw = await c.env.CACHE.get(key)
   const count = raw ? Number(raw) || 0 : 0
   if (count >= max) return true
-  await c.env.CACHE.put(key, String(count + 1), { expirationTtl: windowSeconds })
-  c.set('countedAttempt', { key, windowSeconds })
+  if (countWhenAnswered) c.set('attempt', { key, count: count + 1, windowSeconds })
+  else await c.env.CACHE.put(key, String(count + 1), { expirationTtl: windowSeconds })
   return false
 }
 
-/**
- * Refuses a reset whose full backup is not complete yet. Such a refusal asks the person to try again, so it gives back
- * the attempt it counted.
- */
+// KV takes one write a second for a key, so a reset's attempt is written once, when its answer is known: refuseReset takes it back before that.
+async function countResetAttempt(c: any, next: () => Promise<void>) {
+  try { await next() } finally {
+    const attempt = c.get('attempt') as { key: string; count: number; windowSeconds: number } | null | undefined
+    try {
+      if (attempt) await c.env.CACHE.put(attempt.key, String(attempt.count), { expirationTtl: attempt.windowSeconds })
+    } catch (error) { console.error('[reset] the attempt could not be counted', (error as Error)?.message || error) }
+  }
+}
+app.use('/reset-data', countResetAttempt)
+app.use('/reset-section', countResetAttempt)
+app.use('/factory-reset', countResetAttempt)
+
+/** Refuses a reset whose full backup is not complete yet. */
 async function denyUnlessBackupReady(c: any, action: string, seen: SeenShop) {
   let backup
   try {
@@ -353,13 +362,14 @@ async function denyUnlessBackupReady(c: any, action: string, seen: SeenShop) {
     return c.json({ success: false, error: `${action} aborted: could not create a backup first (${(error as Error).message || 'unknown error'}). No data was changed.` }, 500)
   }
   if (backup.ready) return denyUnlessRestorable(c, String(backup.key || ''), seen)
-  return refuseReset(c, 'reset_backup_not_ready', `The backup is not finished: ${backup.copied} of ${backup.total} pictures are copied. Nothing was changed. Try again in a few minutes.`, { copied: backup.copied, total: backup.total })
+  return refuseReset(c, 'reset_backup_not_ready', 'The pictures of the backup are still being copied. Nothing was deleted. Try again in a few minutes.', { copied: backup.copied, total: backup.total })
 }
 
 /** A backup that cannot be brought back is none: the reset deletes nothing. */
 async function denyUnlessRestorable(c: any, key: string, { counted }: SeenShop) {
   const refusal = await readBackBackup(c.env, key, counted).catch((error: Error) => error)
   if (!refusal) return null
+  await discardBackup(c.env, key)
   if (refusal instanceof RestoreRefusedError && refusal.code === RESTORE_DATA_CHANGED_CODE) return resetFailed(c, new Error('reset_shop_changed'), '')
   console.error('[reset] the backup could not be restored', refusal.message)
   return refuseReset(c, 'reset_backup_not_restorable', 'This backup could not be restored. Nothing was deleted.', { reason: refusal.message })
@@ -431,7 +441,7 @@ type ResetDataBody = {
 app.post('/reset-data', async (c) => {
   const denied = await denyUnlessRestorePermission(c)
   if (denied) return denied
-  if (await rateLimited(c, 'reset_data', 5, 600)) {
+  if (await rateLimited(c, 'reset_data', 5, 600, true)) {
     return c.json({ error: 'Too many reset attempts. Wait a few minutes and try again.' }, 429)
   }
 
@@ -863,7 +873,7 @@ type ResetSectionBody = { section?: string; confirm?: string; acknowledged?: boo
 app.post('/reset-section', async (c) => {
   const denied = await denyUnlessRestorePermission(c)
   if (denied) return denied
-  if (await rateLimited(c, 'reset_section', 10, 600)) {
+  if (await rateLimited(c, 'reset_section', 10, 600, true)) {
     return c.json({ error: 'Too many reset attempts. Wait a few minutes and try again.' }, 429)
   }
 
@@ -1449,7 +1459,7 @@ app.post('/factory-reset', async (c) => {
   // Matches backend's factory-reset rate limit (2 attempts / 30 minutes) --
   // deliberately tighter than reset-data's 5/10min since this is the more
   // destructive of the two.
-  if (await rateLimited(c, 'factory_reset', 2, 30 * 60)) {
+  if (await rateLimited(c, 'factory_reset', 2, 30 * 60, true)) {
     return c.json({ error: 'Too many factory reset attempts. Wait a few minutes and try again.' }, 429)
   }
 

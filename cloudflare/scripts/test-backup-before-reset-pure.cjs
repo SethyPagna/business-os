@@ -38,7 +38,12 @@ function world({ queue = true } = {}) {
 }
 const sets = async (env) => (await backup.listCloudflareBackups(env)).length
 const pooled = (env) => [...env.ASSETS._store.keys()].filter((key) => key.startsWith('backups/asset-pool/')).length
-async function ready(env) { later(); return backup.createBackupForReset(env) }
+async function ready(env) {
+  later()
+  const { key, ...said } = await backup.createBackupForReset(env)
+  if (said.ready) assert.match(key, /^backups\/cloudflare\/.+\.json$/)
+  return said
+}
 
 let failures = 0
 async function check(name, fn) {
@@ -76,7 +81,9 @@ async function main() {
     const { env } = world()
     await ready(env)
     later(16 * 60 * 1000)
-    assert.deepEqual(await backup.createBackupForReset(env), { ready: true, copied: PICTURES, total: PICTURES })
+    const { key, ...said } = await backup.createBackupForReset(env)
+    assert.ok(key)
+    assert.deepEqual(said, { ready: true, copied: PICTURES, total: PICTURES })
     assert.equal(await sets(env), 2)
   })
 

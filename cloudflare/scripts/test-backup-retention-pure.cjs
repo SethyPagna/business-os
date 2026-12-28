@@ -29,6 +29,7 @@ function world() {
 }
 async function full(env) { clock += 1000; return (await backup.createCloudflareBackup(env, 'manual')).key }
 async function section(env) { clock += 1000; return (await backup.createSectionBackup(env, ['customers'])).key }
+async function reset(env) { clock += 1000; return (await backup.createBackupForReset(env)).key }
 const stored = async (env) => (await backup.listCloudflareBackups(env)).map((item) => item.key).sort()
 
 let failures = 0
@@ -45,13 +46,26 @@ async function main() {
     assert.deepEqual(await stored(env), kept.sort())
   })
 
-  await check('section backups have their own small pool', async () => {
-    const env = world()
-    const older = await full(env)
-    const sections = []
-    for (let i = 0; i < 5; i += 1) sections.push(await section(env))
+  await check('a backup made before a restore or a reset stays 30 days, however many follow it, and the last three for good', async () => {
+    const env = world(), DAY = 24 * 60 * 60 * 1000
+    const byHand = [await full(env), await full(env)]
+    const before = []
+    for (let i = 0; i < 6; i += 1) before.push(await (i % 2 ? section(env) : reset(env)))
+    clock += 29 * DAY
     await backup.pruneCloudflareBackups(env)
-    assert.deepEqual(await stored(env), [older, ...sections.slice(-3)].sort())
+    assert.deepEqual(await stored(env), [...byHand, ...before].sort(), 'the first one, from before the mistake, is still there, and none of them pushed one made by hand out')
+    clock += 2 * DAY
+    await backup.pruneCloudflareBackups(env)
+    assert.deepEqual(await stored(env), [...byHand, ...before.slice(-3)].sort())
+  })
+
+  await check('a backup that was refused is taken away with all that belongs to it', async () => {
+    const env = world()
+    const good = await full(env), refused = await reset(env)
+    await backup.discardBackup(env, refused)
+    assert.deepEqual(await stored(env), [good])
+    const name = refused.split('/').pop().replace(/\.json$/, '')
+    assert.deepEqual((await env.ASSETS.list({ prefix: 'backups/' })).objects.filter((object) => object.key.includes(name)), [])
   })
 
   await check('the newest finished full backup is never deleted', async () => {

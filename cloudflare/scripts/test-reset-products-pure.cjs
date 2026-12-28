@@ -179,6 +179,7 @@ const systemRoute = withStepUp(loadReal, 'routes/system.ts', {
     // via module-level flags so tests can assert call order, failure
     // handling, and -- for the products mode -- WHICH tables the backup
     // was scoped to.
+    BACKUP_TABLES: ['sales', 'products', 'customers'], WRITTEN_BY_THE_APP: [], readBackBackup: async () => null,
     createBackupForReset: async () => { backupCallLog.push('called'); if (backupShouldFail) throw new Error('simulated backup failure'); return backupNotReady || { ready: true, copied: 0, total: 0 } },
     // mode='products' uses the scoped backup instead: the full one walks
     // every backup table and lists the whole R2 bucket, which is what
@@ -669,7 +670,7 @@ async function main() {
       backupNotReady = null
       assert.strictEqual(status, 409, JSON.stringify(json))
       assert.strictEqual(json.code, 'reset_backup_not_ready')
-      assert.match(json.error, /3 of 9 pictures/)
+      assert.deepStrictEqual([json.copied, json.total], [3, 9])
       assert.deepStrictEqual({ sales: count('sales'), products: count('products'), customers: count('customers') }, before)
     }
   })

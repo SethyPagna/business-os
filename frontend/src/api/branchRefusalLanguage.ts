@@ -118,6 +118,7 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
   sale_replacement_required: 'sale_replacement_required',
   sale_replacement_qty_required: 'sale_replacement_qty_required',
   reset_actor_changed: 'reset_actor_changed',
+  reset_backup_not_ready: 'reset_backup_not_ready',
   reset_shop_changed: 'reset_shop_changed',
   reset_outcome_unknown: 'reset_outcome_unknown',
   reset_shift_open: 'reset_shift_open',

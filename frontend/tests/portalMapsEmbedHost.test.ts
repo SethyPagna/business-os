@@ -67,7 +67,8 @@ runTest('the editor and the Worker carry the same explicit suffix list', () => {
 })
 
 runTest('the storefront CSP frame-src names every host the allowlist accepts, so an accepted map is never blocked once the CSP is enforced', () => {
-  const headers = fs.readFileSync(path.join(here, '..', 'public', '_headers'), 'utf8')
+  // The notes above the header name its parts too.
+  const headers = fs.readFileSync(path.join(here, '..', 'public', '_headers'), 'utf8').replace(/^#.*$/gm, '')
   const frameSrc = /frame-src ([^;]+);/.exec(headers)
   assert.ok(frameSrc, '_headers declares frame-src')
   const allowed = new Set(frameSrc[1].trim().split(/\s+/))

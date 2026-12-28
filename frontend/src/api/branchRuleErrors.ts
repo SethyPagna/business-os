@@ -104,6 +104,7 @@ export const BRANCH_RULE_CODE_KEYS: Readonly<Record<string, string>> = {
   request_rate_limited: 'request_rate_limited',
   repair_integrity_restore_permission_required: 'repair_integrity_restore_permission_required',
   reset_actor_changed: 'reset_actor_changed',
+  reset_backup_not_ready: 'reset_backup_not_ready',
   reset_shop_changed: 'reset_shop_changed',
   reset_outcome_unknown: 'reset_outcome_unknown',
   reset_shift_open: 'reset_shift_open',

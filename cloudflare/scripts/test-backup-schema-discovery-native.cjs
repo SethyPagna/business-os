@@ -134,7 +134,7 @@ async function main() {
       }
       const output = await request({ mode, tables, migration: mode === 'migration' ? '9999_newer.sql' : null })
       const discoveries = output.calls.filter(sql => sql.includes('pragma_foreign_key_list(m.name)'))
-      const refusedWhileReading = ['custom-invalid', 'duplicate'].includes(mode)
+      const refusedWhileReading = ['custom-invalid', 'duplicate', 'migration'].includes(mode)
       assert.equal(discoveries.length, refusedWhileReading ? 0 : 1, mode)
       assert(!output.calls.some(sql => sql === 'SELECT name FROM sqlite_master WHERE type = ? AND name = ?'), 'no per-table existence queries')
       assert.equal(output.calls.filter(sql => sql.includes('FROM d1_migrations')).length, mode === 'migration' ? 1 : 0)
