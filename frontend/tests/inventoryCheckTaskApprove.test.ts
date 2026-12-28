@@ -47,7 +47,7 @@ function run(over: RunOver) {
     askToConfirm: async request => { log.asks.push(String(request.title)); log.requests.push(request); return confirms[Math.min(log.asks.length - 1, confirms.length - 1)] },
     setStock: async body => { log.sets.push(body); if (body.productId === over.failProduct) throw new Error('x'); return {} },
     // These units carry no counter's reason, so it is asked.
-    askCause: async () => ({ reason: 'Correction', note: 'Recount' }),
+    askCauses: async lines => new Map(lines.map(line => [line.id, { reason: 'Correction', note: 'Recount' }])),
     notify: message => { log.notes.push(message) },
     ...deps0,
   }
@@ -356,29 +356,37 @@ const lines = (request: ConfirmRequest) => (request.items ?? []).map(item => [St
 { // what the counter said goes with the Set, is listed in the question and is not asked again
   const said = { ...branchUnit(71, 'Jam', 5, 7), stock_reason: 'Broken', note: 'Lid split' }
   let asked = 0
-  const { log, result } = run({ differences: [said], askCause: async () => { asked += 1; return null } })
+  const { log, result } = run({ differences: [said], askCauses: async () => { asked += 1; return null } })
   await result
   assert.equal(asked, 0)
   assert.deepEqual(lines(log.requests[0]).slice(0, 2), [['Jam · Branch total', '7 → 5'], ['Broken', 'Lid split']])
   assert.deepEqual(log.sets.map(withoutId), [{ type: 'set', setScope: 'branch', productId: 71, branchId: TASK_BRANCH, batchId: 971, quantity: 5, expectedBranchQuantity: 7, stock_reason: 'Broken', reason: 'Inventory check: Lid split' }])
 }
-{ // stock that goes down with no reason: asked, starting from the counter's note; going back sends nothing for that product
-  const questions: Array<{ title: string; initial: { note: string } }> = []
+const wrote = (sets: readonly unknown[]) => (sets as Array<Record<string, unknown>>).map(body => [body.productId, body.stock_reason, body.reason])
+{ // stock that goes down with no reason: one question for all of them, each starting from its counter's note; what needs none is set first
+  const questions: Array<Parameters<ApproveFlowDeps['askCauses']>[0]> = []
   const { log, result } = run({ differences: [{ ...branchUnit(72, 'Tea', 3, 9), note: 'Box empty' }, branchUnit(73, 'Rice', 1, 4), branchUnit(74, 'Salt', 9, 4)],
-    askCause: async question => { questions.push(question); return question.title === 'Tea' ? { reason: 'Missing', note: ' Not on the shelf ' } : null } })
+    askCauses: async asked => { questions.push(asked); return new Map([[72, { reason: 'Missing', note: ' Not on the shelf ' }], [73, { reason: 'Broken', note: 'Bag torn' }]]) } })
   await result
-  assert.deepEqual(questions.map(question => [question.title, question.initial.note]), [['Tea', 'Box empty'], ['Rice', '']], 'a raised product is not asked')
-  assert.deepEqual(log.sets.map(body => [body.productId, (body as { stock_reason?: string }).stock_reason, (body as unknown as { reason: string }).reason]), [[72, 'Missing', 'Inventory check: Not on the shelf'], [74, undefined, 'Inventory check']])
-  assert.equal(log.notes.at(-1), 'Stock set for 2 products. 1 not set.')
+  assert.deepEqual(questions, [[{ id: 72, rows: [{ label: 'Tea · Branch total', value: '9 → 3' }], says: { reason: '', note: 'Box empty' }, refusals: 0 }, { id: 73, rows: [{ label: 'Rice · Branch total', value: '4 → 1' }], says: { reason: '', note: '' }, refusals: 0 }]], 'a raised product is not asked')
+  assert.deepEqual(wrote(log.sets), [[74, undefined, 'Inventory check'], [72, 'Missing', 'Inventory check: Not on the shelf'], [73, 'Broken', 'Inventory check: Bag torn']])
+  assert.equal(log.notes.at(-1), 'Stock set for 3 products')
+}
+{ // going back from that question: what is set stays set, and the result names what is still open
+  const { log, result } = run({ differences: [branchUnit(78, 'Fish', 1, 4), branchUnit(79, 'Nuts', 9, 4)], askCauses: async () => null })
+  await result
+  assert.deepEqual(wrote(log.sets), [[79, undefined, 'Inventory check']])
+  assert.equal(log.notes.at(-1), 'Stock set for 1 products. 1 not set.')
+  assert.ok(lines(log.requests.at(-1)!).some(([name]) => name.startsWith('Fish')), JSON.stringify(log.requests.at(-1)))
 }
 { // the reason left the list since the count: refused, asked again red with what was said, and sent under a new id; the product before it is not sent again
-  const questions: Array<{ initial: unknown; refusals: number }> = [], sent: Array<Record<string, unknown>> = []
+  const questions: Array<Parameters<ApproveFlowDeps['askCauses']>[0]> = [], sent: Array<Record<string, unknown>> = []
   const { log, result } = run({ differences: [{ ...branchUnit(76, 'Milk', 2, 5), stock_reason: 'Broken', note: 'Torn' }, { ...branchUnit(77, 'Corn', 2, 5), stock_reason: 'Rats', note: 'Bag open' }],
-    askCause: async question => { questions.push(question); return { reason: 'Broken', note: question.initial.note } },
+    askCauses: async asked => { questions.push(asked); return new Map([[77, { reason: 'Broken', note: asked[0].says.note }]]) },
     setStock: async body => { sent.push(body); if ((body as { stock_reason?: string }).stock_reason === 'Rats') throw Object.assign(new Error('x'), { status: 400, code: 'stock_reason_required' }); return {} } })
   await result
-  assert.deepEqual(questions.map(question => [question.initial, question.refusals]), [[{ reason: 'Rats', note: 'Bag open' }, 1]])
-  assert.deepEqual(sent.map(body => [body.productId, body.stock_reason, body.reason]), [[76, 'Broken', 'Inventory check: Torn'], [77, 'Rats', 'Inventory check: Bag open'], [77, 'Broken', 'Inventory check: Bag open']])
+  assert.deepEqual(questions.map(asked => asked.map(line => [line.id, line.says, line.refusals])), [[[77, { reason: 'Rats', note: 'Bag open' }, 1]]])
+  assert.deepEqual(wrote(sent), [[76, 'Broken', 'Inventory check: Torn'], [77, 'Rats', 'Inventory check: Bag open'], [77, 'Broken', 'Inventory check: Bag open']])
   assert.notEqual(sent[1].client_request_id, sent[2].client_request_id)
   assert.equal(log.notes.at(-1), 'Stock set for 2 products')
 }

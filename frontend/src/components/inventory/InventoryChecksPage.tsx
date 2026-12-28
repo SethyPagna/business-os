@@ -85,7 +85,7 @@ import StatsStrip, { type StatCardDef } from '../shared/StatsStrip.tsx'
 import PaginationControls, { TopPager } from '../shared/PaginationControls.tsx'
 import { useScannerWedge, type ScanOrigin } from '../shared/useScannerWedge.ts'
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
-import { useStockKindNoteDialog } from './useStockKindNoteDialog.tsx'
+import { useSetCausesDialog } from './useSetCausesDialog.tsx'
 import { stockKindNoteRefusal, stockKindNoteWire, stockRuleAsk } from '../../utils/stockKindNote.ts'
 import { toolbarIconButtonClassName } from '../shared/toolbarButtonStyles.ts'
 import { unknownSaveFallback } from './inventoryCheckSaveText.ts'
@@ -460,7 +460,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
   const [writeScope] = useState(() => captureInventoryCheckWriteScope({ branchId, sessionId, epoch: 0 }, () => mounted.current && isCurrent()))
   const current = () => mounted.current && isCurrent() && isActorReadScopeCurrent(writeScope.readScope, false) && isActorWriteIdentityCurrent(writeScope.writeIdentity)
   const { askToConfirm, confirmDialog } = useConfirmDialog(t)
-  const { askStockKindNote, stockKindNoteDialog } = useStockKindNoteDialog((key, fallback = key) => { const value = t(key); return value && value !== key ? value : fallback })
+  const { askSetCauses, setCausesDialog } = useSetCausesDialog((key, fallback = key) => { const value = t(key); return value && value !== key ? value : fallback })
   // The Tasks board looks at All branches until one is chosen (A240); several are for looking only. The server reads at most this many boards at once.
   const boardBranches = data?.branches?.length ? data.branches : taskBranches ?? []
   const boardWord = branchId || (selection.look && selection.look.split(',').length <= TASK_BOARDS_MAX_BRANCHES ? selection.look : '') || (boardBranches.length > 1 && boardBranches.length <= TASK_BOARDS_MAX_BRANCHES ? boardBranches.map(branch => branch.id).sort((a, b) => a - b).join(',') : '')
@@ -1507,7 +1507,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
     let seenAt: string | null = null
     let held: ShownUnits | null = null
     const branchName = branchNameOf(task.branch_id)
-    const outcome = await approveThenOfferSet({ task, branchName, t, tr,approve: (target, review) => tasks.approve(target, review, seenAt), readDetails: readInventoryCheckTaskDetails, askToConfirm, askCause: askStockKindNote, setStock: body => adjustStock(body), canSet: canWriteToServer && rights.can('inventory', 'adjust'), notify, current,
+    const outcome = await approveThenOfferSet({ task, branchName, t, tr,approve: (target, review) => tasks.approve(target, review, seenAt), readDetails: readInventoryCheckTaskDetails, askToConfirm, askCauses: askSetCauses, setStock: body => adjustStock(body), canSet: canWriteToServer && rights.can('inventory', 'adjust'), notify, current,
       heldUnits: () => held,
       figuresReview: async () => {
         const details = await readInventoryCheckTaskDetails(task.id)
@@ -1546,7 +1546,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
       approve: review => tasks.approveCount(target.id, review, shown.item.revision),
       read: async () => ({ differences: (await readInventoryCheckSessionUnits(target.id)).units, branchId: target.branch_id }),
       approvedText: tr('inventory_check_count_approved', 'Count approved'),
-    }, { branchName, t, tr, askToConfirm, askCause: askStockKindNote, setStock: body => adjustStock(body), canSet: !!open && canWriteToServer && rights.can('inventory', 'adjust'), notify, current })
+    }, { branchName, t, tr, askToConfirm, askCauses: askSetCauses, setStock: body => adjustStock(body), canSet: !!open && canWriteToServer && rights.can('inventory', 'adjust'), notify, current })
     if (current()) reloadAll()
     if (current() && outcome.kind === 'refused' && outcome.code === 'inventory_check_count_changed' && !reopened) {
       notify(outcome.message, 'warning')
@@ -1798,7 +1798,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
           onOpen={() => { leaveSheet(); setSection('products'); onSelect({ branchId: String(sheetCount.branch_id), sessionId: sheetCount.id, creatorName: sheetCount.creator_name ?? null, fromTasks: true }) }}
           onApprove={() => { leaveSheet(); void approveCount(sheetCount) }} onHistory={() => { leaveSheet(); setHistoryTarget(sheetCount.id); setHistoryPage(1) }} /> : null}
         {confirmDialog}
-        {stockKindNoteDialog}
+        {setCausesDialog}
       </div>
     </HubSectionNav>
   </div>

@@ -151,7 +151,7 @@ export const productCount = (rows: readonly Pick<InventoryCheckStockDifference, 
 export const unitKey = (row: Pick<InventoryCheckStockDifference, 'product_id' | 'batch_id'>) => `${row.product_id}:${row.batch_id ?? ''}`
 
 /** A unit's line: the product name with its received date (lot) or "Branch total". */
-function unitLabel(t: Translator, row: InventoryCheckStockDifference): string {
+export function unitLabel(t: Translator, row: InventoryCheckStockDifference): string {
   if (row.scope === 'lot') return `${row.name} · ${row.received_at ? fmtDateOnly(row.received_at) : '—'}`
   if (row.scope === 'branch') return `${row.name} · ${label(t, 'inventory_check_branch_total', 'Branch total')}`
   return row.name
