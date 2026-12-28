@@ -90,9 +90,10 @@ function fixture() {
       throw new Error('injected failure after batch metadata')
     }
     let result
-    try { result = sqliteD1Call(sql.prepare(statement.text), 'run', statement.params) }
+    const reads = /^\s*SELECT\b/i.test(statement.text)
+    try { result = sqliteD1Call(sql.prepare(statement.text), reads ? 'all' : 'run', statement.params) }
     catch (error) { if (process.env.STOCK_TEST_DEBUG) console.error('FAILED SQL', statement.text, statement.params); throw error }
-    return { meta: { changes: result.changes, last_row_id: Number(result.lastInsertRowid) } }
+    return reads ? { results: result, meta: { changes: 0 } } : { meta: { changes: result.changes, last_row_id: Number(result.lastInsertRowid) } }
   }))()
   const envDb = {
     prepare(text) {

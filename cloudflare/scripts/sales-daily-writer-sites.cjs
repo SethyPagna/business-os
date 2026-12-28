@@ -32,6 +32,7 @@ module.exports = {
   'src/lib/moveCapture.ts DYNAMIC insert': 'no kernel table: the change capture inserts only into its own tables, named by constants (_move_route, _move_log, _move_key, _move_gap), also inside the trigger text it creates -- never names a kernel table',
   'src/lib/productWrites.ts DYNAMIC insert': 'no kernel table: product row writes (every caller passes the products table; checked by grep) -- never names a kernel table',
   'src/lib/productWrites.ts DYNAMIC update': 'no kernel table: product row writes (every caller passes the products table; checked by grep) -- never names a kernel table',
+  'src/lib/restoredRowChanges.ts sales update': 'wholesale: after the inserts of an older set the restore repeats what a later migration did to its rows (stock_skipped, no money) in RESTORE MODE, so no mark trigger runs -- the data epoch rotates before release: every stored day is old_epoch until the cron re-covers',
   'src/lib/returnBulkAction.ts return_item_batch_allocations delete': 'returns: a restored return names the received dates its units went back to -- revision triggers on return items and allocations',
   'src/lib/returnBulkAction.ts return_item_batch_allocations insert': 'returns: a restored return names the received dates its units went back to -- revision triggers on return items and allocations',
   'src/lib/returnBulkAction.ts return_items update': 'returns: a restored return names the received dates its units went back to -- revision triggers on return items and allocations',

@@ -53,7 +53,11 @@ async function main() {
 
   try {
     await check('a READ over the cap: one stable 503 with the reset time, Retry-After to it, the raw text nowhere, no retry', async (t) => {
+      // The first answer over the cap also tells the administrator (lib/systemAlarm.ts), and that asks the database once. So the second one is counted.
+      const first = await failures()
+      t.eq('the first answer', (await world.api('GET', '/api/customers', undefined, as('read'))).status, 503)
       const before = await failures()
+      t.ok('the call and the alarm, no more', before - first <= 2, before - first)
       const at = new Date()
       const r = await world.api('GET', '/api/customers', undefined, as('read'))
       const after = new Date()

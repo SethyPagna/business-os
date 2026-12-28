@@ -53,7 +53,7 @@ function fixture(names, chunkSize = 100000, columns = ['id', 'name']) {
   const env = { DB: { prepare: prepared, batch: async stmts => {
       sql.exec('BEGIN IMMEDIATE')
       try {
-        const results=stmts.map(s=>{writes.push(s.text);const result=sql.prepare(s.text).run(...s.values);return {success:true,meta:{changes:result.changes}}})
+        const results=stmts.map(s=>{if(/^\s*SELECT\b/i.test(s.text))return {success:true,results:sql.prepare(s.text).all(...s.values),meta:{changes:0}};writes.push(s.text);const result=sql.prepare(s.text).run(...s.values);return {success:true,meta:{changes:result.changes}}})
         sql.exec('COMMIT');return results
       } catch(error) { sql.exec('ROLLBACK');throw error }
     } },

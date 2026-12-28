@@ -40,7 +40,7 @@ function fixture() {
         bind(...values) { params = values; return api },
         async first() { return st.get(...params) || null },
         async all() { return { results: st.all(...params) } },
-        async run() { writes++; if (/^DELETE/.test(sql)) deletes++; const r = st.run(...params); return { success: true, meta: { changes: Number(r.changes) } } },
+        async run() { if (/^\s*SELECT\b/i.test(sql)) return { success: true, results: st.all(...params), meta: { changes: 0 } }; writes++; if (/^DELETE/.test(sql)) deletes++; const r = st.run(...params); return { success: true, meta: { changes: Number(r.changes) } } },
       }; return api
     },
     async batch(items) {
