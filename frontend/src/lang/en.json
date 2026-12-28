@@ -25,6 +25,7 @@
   "product_has_stock": "Products with stock cannot be removed. Stock can only be added to products that have not been removed.",
   "product_created_with_stock": "This product was created with stock, so Undo does not remove it. Use \"Remove product\" on it.",
   "product_in_stock_in": "A stock-in in History can still be undone for this product. Undo it there first.",
+  "undo_refused_removal_twin": "Another product now has the same name and barcode as one of these. Nothing was changed.",
   "product_in_open_sale": "This product is on a sale that is not finished. Finish or cancel the sale first.",
   "transfer_product_removed": "A product of this transfer has been removed, so the transfer cannot be undone or redone. Nothing was changed.",
   "product_removed_or_merged": "This product was removed or merged into another one. Refresh the list.",

@@ -23,7 +23,7 @@ export function removalHistoryStatement(applier: string, label: string, ids: { s
 }
 
 export class BulkRemovalReplayError extends Error {
-  readonly status = 409
+  readonly statusCode = 409
   constructor(message: string, readonly code: string) { super(message) }
 }
 

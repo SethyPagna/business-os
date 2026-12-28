@@ -321,12 +321,12 @@ export async function findSameIdentityProduct(
     FROM products p
     WHERE p.is_active = 1
       AND (LOWER(TRIM(REPLACE(REPLACE(REPLACE(p.name, '  ', ' '), '  ', ' '), '  ', ' '))) IN (SELECT value FROM json_each(@nameKeys))
-        OR (@barcode <> '' AND TRIM(p.barcode) = @barcode))
+        OR (@barcode <> '' AND TRIM(p.barcode) = @barcode AND p.name GLOB '*[^ -~]*'))
       AND (@excludeId IS NULL OR p.id != @excludeId)
     ORDER BY p.id ASC
-    LIMIT 200
   `).all<{ id: number; name: string; barcode: string; cost_price_usd: number; cost_price_khr: number; live_stock_quantity: number }>({
-    nameKeys: JSON.stringify(nameSpellings(name)), barcode: String(barcode ?? '').trim(), excludeId,
+    // The barcode is asked only to reach a stored spelling of accented letters that nameSpellings does not list.
+    nameKeys: JSON.stringify(nameSpellings(name)), barcode: /[^ -~]/.test(wanted) ? String(barcode ?? '').trim() : '', excludeId,
   })
   const named = rows.filter((row) => comparableName(row.name) === wanted)
   if (!self || !named.length) return pickSameIdentityRow(named, barcode)
