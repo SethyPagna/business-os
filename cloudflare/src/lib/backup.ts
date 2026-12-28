@@ -1832,14 +1832,14 @@ const RESTORE_RUN_MAX_CALLS = 1_000
 /** Nor more rows, in the set or here now: one transaction deletes those that are here, and more has not been tried on a real database. */
 const RESTORE_RUN_MAX_ROWS = 20_000
 const RESTORE_RUN_MAX_PICTURES = 2_000
-/** What the database counts as written for one row put in or taken out: the row and its index entries, 6.6 on average over a shop's tables. */
-const ROWS_WRITTEN_PER_ROW = 7
+/** What the database counts as written for one row put in or taken out: the row and its index entries. A shop with many products, whose tables have the most indexes, came to 21.3 for a row deleted and put back. */
+const ROWS_WRITTEN_PER_ROW = 12
 /** The part of a limit a run may plan with; the rest is for what cannot be counted ahead (signs of life, retries, middleware, the day's other work). */
 const RUN_SHARE_PERCENT = 80
 
 export type RestoreRunNeed = {
   tables: number; rows: number; pictures: number
-  /** Rows that are here now, in the tables it replaces. */
+  /** Rows that are here now, in the tables it replaces; at least as many as the set holds. */
   presentRows: number
   databaseCalls: number; allowedDatabaseCalls: number
   /** Against the rows the plan may write in one day. */
@@ -1915,7 +1915,8 @@ export function restoreRunNeed(env: Env, tableRows: ReadonlyMap<string, number>,
   const allowedDatabaseCalls = share(Math.min(serviceCallsPerInvocation, RESTORE_RUN_MAX_CALLS))
   const allowedServiceCalls = share(serviceCallsPerInvocation)
   const allowedWrittenRows = share(d1DailyRowsWritten)
-  const presentRows = present ?? rows
+  // Never fewer than the set holds: when a restore stops, its own rows are the ones that are here, and running it again must not be too large then.
+  const presentRows = Math.max(present ?? rows, rows)
   const serviceCalls = databaseCalls + 2 * pictures + presentBackupCalls(tableRows.size, presentRows)
   const writtenRows = ROWS_WRITTEN_PER_ROW * (rows + presentRows)
   const fits = Math.max(rows, presentRows) <= RESTORE_RUN_MAX_ROWS && writtenRows <= allowedWrittenRows && databaseCalls <= allowedDatabaseCalls

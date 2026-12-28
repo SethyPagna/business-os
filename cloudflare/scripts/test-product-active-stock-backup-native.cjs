@@ -97,7 +97,7 @@ async function main() {
     const child = ledger === 'branch' ? 'branch_stock' : 'branch_batch_stock'
     doc.tables = { [child]: doc.tables[child], ...Object.fromEntries(Object.entries(doc.tables).filter(([name]) => name !== child)) }
     const before = f.snapshot()
-    await assert.rejects(() => backup.restoreCloudflareBackup(f.env(doc), 'fixture.json', undefined, 'fixture-restore'), /dependency order/)
+    await assert.rejects(() => backup.restoreCloudflareBackup(f.env(withCounts(doc)), 'fixture.json', undefined, 'fixture-restore'), /dependency order/)
     assert.equal(f.snapshot(), before); assert.equal(f.deletes(), 0); assert.equal(f.writes(), 0)
     console.log(`PASS ${child} before inactive product/batch refuses before writes through source-order validation`)
   }

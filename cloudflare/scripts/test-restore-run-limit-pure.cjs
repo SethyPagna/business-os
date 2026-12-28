@@ -111,8 +111,8 @@ async function main() {
   })
 
   // The largest set the guard lets through must finish inside the platform's limit, and give back exactly what was backed up.
-  // Paid: 20,000 rows, the most that is deleted in one transaction. Free: the rows its database may write in a day, 14 for each row deleted and put back.
-  for (const [planTier, limit] of [['paid', 20_000], ['free', 5_714]]) await check(`${planTier}: the largest set the guard lets through is restored completely, inside the limit and inside what was counted`, async () => {
+  // Paid: 20,000 rows, the most that is deleted in one transaction. Free: the rows its database may write in a day, 24 for each row deleted and put back.
+  for (const [planTier, limit] of [['paid', 20_000], ['free', 3_333]]) await check(`${planTier}: the largest set the guard lets through is restored completely, inside the limit and inside what was counted`, async () => {
     routes.planTier.__resetPlanTierCacheForTests()
     const small = openWorld({ planTier })
     small.exec(...shop)
@@ -138,6 +138,44 @@ async function main() {
     assert.ok(answer.calls <= need.serviceCalls, `counted ${need.serviceCalls}, made ${answer.calls}`)
     assert.ok(need.serviceCalls - answer.calls < 45 + empty, `and the count is not far off: ${need.serviceCalls}, made ${answer.calls}, ${empty} empty tables`)
     console.log(`     ${limit} rows: ${answer.calls} calls made, ${need.serviceCalls} counted; the restore alone ${need.databaseCalls} of ${need.allowedDatabaseCalls}`)
+    routes.planTier.__resetPlanTierCacheForTests()
+  })
+
+  // In an empty shop nothing has to be deleted. When the restore stops, its own rows are here: the same set must not be too large then.
+  for (const [planTier, setRows] of [['paid', 9_028], ['free', 3_333]]) await check(`${planTier}: ${setRows} rows into an empty shop, stopped near the end: running it again finishes it`, async () => {
+    routes.planTier.__resetPlanTierCacheForTests()
+    const source = openWorld({ planTier })
+    source.exec(...shop)
+    const others = tables.reduce((sum, table) => sum + source.count(table), 0)
+    source.exec(movements(setRows - others))
+    const set = await lib.createCloudflareBackup(source.env, 'manual')
+    const good = source.fingerprint(tables)
+    const empty = openWorld({ planTier })
+    const bring = ({ key }) => { const file = source.env.ASSETS._store.get(key); empty.env.ASSETS._set(key, file.body, { customMetadata: file.customMetadata }) }
+    bring(set)
+    empty.meter.beforeCall = async (calls) => { if (empty.count('inventory_movements') >= setRows * 0.85) { empty.meter.limit = calls; empty.meter.beforeCall = null } } // the platform ends the run: no call after this one
+    const stopped = await restore(empty, set.key, PAID_LIMIT)
+    assert.equal(empty.meter.beforeCall, null, 'it came near the end')
+    assert.notEqual(stopped.status, 200)
+    const hold = JSON.parse(empty.hold())
+    assert.deepEqual([hold.phase, empty.count('inventory_movements') < setRows - others], ['inserting', true])
+    empty.setHold({ ...hold, updatedAt: new Date(Date.now() - 610_000).toISOString() })
+    const again = await restore(empty, set.key, PAID_LIMIT)
+    assert.equal(again.status, 200, again.text)
+    assert.equal(empty.hold(), null)
+    const after = empty.fingerprint(tables)
+    delete good.audit_logs; delete after.audit_logs // the restore writes its own row there
+    assert.deepEqual(after, good)
+    if (planTier === 'free') {
+      await nextSecond()
+      source.exec(`INSERT INTO inventory_movements(id,product_id,product_name,movement_type,quantity,created_at) VALUES(900001,501,'One more','sale',-1,'2026-12-01 01:00:00')`)
+      const larger = await lib.createCloudflareBackup(source.env, 'manual')
+      const fresh = openWorld({ planTier })
+      const file = source.env.ASSETS._store.get(larger.key)
+      fresh.env.ASSETS._set(larger.key, file.body, { customMetadata: file.customMetadata })
+      const refused = await restore(fresh, larger.key, PAID_LIMIT)
+      assert.deepEqual([refused.body.code, fresh.hold(), fresh.count('inventory_movements')], ['restore_too_large', null, 0], 'one row more is not let in at all, instead of only the first time')
+    }
     routes.planTier.__resetPlanTierCacheForTests()
   })
 
