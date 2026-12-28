@@ -57,6 +57,12 @@ for (const [name, choice] of [['Overwrite', overwrite], ['Merge that replaces ev
   })
 }
 
+test('Overwrite: options in numbered columns are sent without a rule that keeps the saved ones', async () => {
+  const { jobs } = await importFile('name,phone,contact_label_1,contact_address_1\nDara,012345678,Home,St 1\n', overwrite)
+  assert.equal(jobs.length, 1)
+  assert.deepEqual([jobs[0].policy.conflictMode, jobs[0].policy.fieldRules.contact_options, jobs[0].policy.fieldRules.address], ['overwrite', undefined, undefined])
+})
+
 test('filling empty fields stays possible with any file', async () => {
   const { jobs } = await importFile('name,phone\nDara,012345678\n', [])
   assert.equal(jobs.length, 1)
