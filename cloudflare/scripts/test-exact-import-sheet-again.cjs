@@ -101,9 +101,7 @@ cases['the same counted file sent again: it says when and by whom, and writes no
     const first = (await s.imports.run(sheet(rows), YES)).id
     assert.deepEqual([refused(s, first), held(s, 104), held(s, 105), receipts(w)], [[6], [60, 60], [12, 12], 1])
     if (cleaned) w.exec(`DELETE FROM import_job_rows WHERE job_id='${first}'; DELETE FROM import_job_source_rows WHERE job_id='${first}'`)
-    // A sale of the 19th that comes into the books later: the count of the 20th did not hold those units.
     await s.sell({ items: [{ product: 104, quantity: 4 }], payment: [{ method: 'Cash', amount_usd: 1.4 }] })
-    w.exec("UPDATE inventory_movements SET created_at='2026-12-19 03:00:00' WHERE id=(SELECT MAX(id) FROM inventory_movements)")
     const before = written(w)
     const id = await s.imports.prepare(sheet(rows, 'the same.csv'))
     const step = await stepOf(s, id)
@@ -114,7 +112,7 @@ cases['the same counted file sent again: it says when and by whom, and writes no
     assert.deepEqual((await stepOf(s, third)).known.imports.map((entry) => entry.id), [first], 'the second one wrote nothing')
     assert.equal((await s.imports.approve(third, YES)).status, 200)
     assert.deepEqual(written(w), before, 'nor a third time')
-    // The person has the rows written once more: 60 lay there on the 20th and nothing moved since, so the 4 come back.
+    // A second real count of that day, after the sale of 4: written again, measured against the stock of now.
     const recount = await s.imports.prepare(sheet(rows))
     assert.equal((await s.imports.approve(recount, { ...YES, write_again: true })).json.code, 'import_rows_again')
     assert.deepEqual((await stepOf(s, recount)).lines.map((line) => [line.name, line.from, line.to]), [['Oat Soap', 56, 60]])

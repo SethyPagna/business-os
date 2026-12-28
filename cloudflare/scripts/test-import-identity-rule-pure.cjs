@@ -22,7 +22,7 @@ const libDir = path.join(__dirname, '..', 'src', 'lib')
 
 const REAL = new Set([
   'batchCode', 'importNumbers', 'importQuantities', 'importDates', 'datedStockCountImport', 'stockActionResolver', 'stockActionImport',
-  'stockActionCatalog', 'formerProducts', 'stockActionCommit', 'sqlBinding', 'productDetailRule', 'stockSheetWritten', 'importRowsWritten', 'importSameFile', 'businessDateWindow', 'salesImportPresent', 'saleStatusResolution', 'financialPrecision',
+  'stockActionCatalog', 'stockActionCommit', 'sqlBinding', 'productDetailRule', 'stockSheetWritten', 'importRowsWritten', 'importSameFile', 'businessDateWindow', 'salesImportPresent', 'saleStatusResolution', 'financialPrecision',
   'branchRoles', 'importBranchAuthority', 'stockReceiptGate',
   'phone',
   // productIdentity carries identityBarcodeKeySql -- the ONE SQL spelling of the
@@ -354,10 +354,9 @@ function seedCatalog(sqlite) {
     sqlite.exec(`
       CREATE TABLE products (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, name_normalized TEXT,
         barcode TEXT, selling_price_usd REAL DEFAULT 0, wholesale_price_usd REAL DEFAULT 0,
-        cost_price_usd REAL DEFAULT 0, is_active INTEGER DEFAULT 1, name_key TEXT DEFAULT '');
+        cost_price_usd REAL DEFAULT 0, is_active INTEGER DEFAULT 1);
       CREATE TABLE branches (id INTEGER PRIMARY KEY, name TEXT, is_default INTEGER DEFAULT 0, is_active INTEGER DEFAULT 1, role TEXT, canonical_key TEXT, successor_branch_id INTEGER);
       CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
-      CREATE TABLE audit_logs (id INTEGER PRIMARY KEY, action TEXT, entity TEXT, entity_id TEXT, details TEXT);
     CREATE TABLE product_batches (id INTEGER PRIMARY KEY AUTOINCREMENT, variant_product_id INTEGER,
         batch_key TEXT, lot_code TEXT, is_active INTEGER DEFAULT 1);
       CREATE TABLE branch_stock (product_id INTEGER, branch_id INTEGER, quantity REAL DEFAULT 0);

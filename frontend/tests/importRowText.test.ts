@@ -71,11 +71,6 @@ assert.equal(importRowMessageText(severalEnglish, english), severalEnglish)
 const barcodeEnglish = 'Barcode 8851234567890 matches 2 products; add the product name so the right row is chosen.'
 assert.equal(importRowMessageText(barcodeEnglish, translate), fill(km.stock_import_barcode_matches_several, { barcode: '8851234567890', count: 2 }))
 assert.equal(importRowMessageText(barcodeEnglish, english), barcodeEnglish)
-// A name with a full stop in it, and the kept product named twice.
-const mergedValues = { name: 'Dr. Balm (885001)', kept: 'St. Ives Cream (885002)' }
-assert.equal(importRowMessageText(fill(en.stock_import_count_of_merged, mergedValues), translate), fill(km.stock_import_count_of_merged, mergedValues))
-const sharedValues = { barcode: '885002', product: 'St. Ives Cream', name: 'Dr. Balm' }
-assert.equal(importRowMessageText(fill(en.stock_import_barcode_of_other, sharedValues), translate), fill(km.stock_import_barcode_of_other, sharedValues))
 // Beside another sentence in the joined message, and with a value that reads like a placeholder: restated in place, in one pass.
 assert.equal(importRowMessageText(`Name or barcode is required. Barcode {count} matches 2 products; add the product name so the right row is chosen.`, translate),
   `${km.stock_import_name_or_barcode_required} ${fill(km.stock_import_barcode_matches_several, { barcode: '{count}', count: 2 })}`)
@@ -111,9 +106,6 @@ const engine = fs.readFileSync(new URL('../../cloudflare/src/lib/importEngine.ts
 const tooLong = engine.match(/const IMPORT_FILE_TOO_LONG = '([^']+)'/)?.[1] ?? ''
 assert.deepEqual([importRowMessageText(tooLong, english), importRowMessageText(tooLong, translate)], [tooLong, km.import_file_too_long.replaceAll('{limit}', '25,000')])
 assert.match(fs.readFileSync(new URL('../src/components/shared/BackgroundImportTracker.tsx', import.meta.url), 'utf8'), /const lastError = importRowMessageText\(String\(job\.last_error \|\| ''\)\.trim\(\), /)
-// A count of a past day that is smaller than what went out since (the sentence itself: test-stock-import-row-sentences-pure.cjs).
-const since = { product: 'Night Cream', branch: 'LC Store', count: '3', date: '2026-12-27', out: '5' }
-assert.equal(importRowMessageText(fill(en.dated_count_sold_since, since), translate), fill(km.dated_count_sold_since, since))
 // The date reader's two refusals say in the pack's English what the Worker says (cloudflare/src/lib/importDates.ts).
 const dates = fs.readFileSync(new URL('../../cloudflare/src/lib/importDates.ts', import.meta.url), 'utf8')
 for (const part of ['The date "', '" cannot be read. Write it as year-month-day, for example 2027-01-31.']) assert.ok(dates.includes(part) && en.import_date_unreadable.includes(part), part)

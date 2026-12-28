@@ -26,7 +26,6 @@ import {
 import { branchRole } from './branchRoles'
 import {
   computeDatedStockCountPlan,
-  DatedCountSoldSinceError,
   DATED_STOCK_COUNT_REASON,
   type DatedCountEntry,
   type ExistingCountMovement,
@@ -34,8 +33,6 @@ import {
   type ExistingBatchState,
   type StockCountPlan,
 } from './datedStockCountImport'
-import { businessToday } from './businessDateWindow'
-import { readMovedLater } from './stockMovedLater'
 
 export const MAX_DATED_STOCK_COUNT_ENTRIES = 5000
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
@@ -190,7 +187,7 @@ export function parseDatedStockCountEntries(body: Record<string, unknown>): { en
 // client-supplied strings (the client only ever sends ids), same as every
 // other write endpoint in this app resolves productId to a real row
 // before acting on it.
-export type DatedStockCountPlanRefusal = { error: string; status: 400 | 404 } | { error: string; status: 409; code: string; redirect?: BranchRedirectDetail; params?: DatedCountSoldSinceError['params'] }
+export type DatedStockCountPlanRefusal = { error: string; status: 400 | 404 } | { error: string; status: 409; code: string; redirect?: BranchRedirectDetail }
 
 type RedirectedEntries = { entries: ParsedDatedCountEntry[]; addressedNames: Map<number, string>; guards: Array<{ addressed: number; effect: number; sells?: boolean }> }
 
@@ -362,9 +359,7 @@ export async function buildDatedStockCountPlan(
   // counts -- computeDatedStockCountPlan's own rule), their lot provenance
   // resolved onto the counted product (FX-stock4 E1).
   const countedDates = new Set(entries.map((e) => `${e.productId}:${e.branchId}:${e.date}`))
-  const firstDate = new Map<string, string>()
-  for (const e of entries) { const pair = `${e.productId}:${e.branchId}`; if (e.date < (firstDate.get(pair) ?? '~')) firstDate.set(pair, e.date) }
-  const supersededMovements = existingCountMovements.filter((m) => countedDates.has(`${m.productId}:${m.branchId}:${m.date}`) || m.date > (firstDate.get(`${m.productId}:${m.branchId}`) ?? '~'))
+  const supersededMovements = existingCountMovements.filter((m) => countedDates.has(`${m.productId}:${m.branchId}:${m.date}`))
   const strayLotActions = await resolveLotsToCountedProduct(db, supersededMovements)
 
   // `+branch_id` keeps the planner on the (product_id, branch_id) unique index instead of reading the whole branch through the covering branch index; the unary +
@@ -455,17 +450,7 @@ export async function buildDatedStockCountPlan(
   }
   placeStrayLotActions(strayLotActions, existingBatches)
 
-  // What moved after the end of a counted day is not part of that count.
-  const earliest = entries.reduce((date, entry) => (entry.date < date ? entry.date : date), businessToday())
-  const movedLater = earliest < businessToday() ? await readMovedLater(db, productIds, branchIds, earliest, true) : []
-
-  let plan: StockCountPlan
-  try {
-    plan = computeDatedStockCountPlan(datedEntries, existingCountMovements, currentStock, existingBatches, movedLater)
-  } catch (error) {
-    if (error instanceof DatedCountSoldSinceError) return { error: error.message, status: 409, code: 'dated_count_sold_since', params: error.params }
-    throw error
-  }
+  const plan = computeDatedStockCountPlan(datedEntries, existingCountMovements, currentStock, existingBatches)
   const branchRedirects = importBranchRedirectGuards(redirected.guards)
   if (branchRedirects.length) plan.branchRedirects = branchRedirects
   return { plan }

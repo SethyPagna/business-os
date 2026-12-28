@@ -7,9 +7,8 @@ export const DATED_STOCK_COUNT_APPLY_ERRORS: Record<string, readonly [key: strin
   dated_stock_count_conflict: ['dated_count_apply_conflict', 'The stock count history for these products changed while this import was being applied. Nothing was changed; preview and apply again.'],
 }
 
-// Refusals whose values the server sends along: the product, the day and both figures, or the rows.
+// Refusals whose rows the server sends along.
 export const DATED_STOCK_COUNT_NAMED_ERRORS: Record<string, string> = {
-  dated_count_sold_since: 'dated_count_sold_since',
   product_price_edit_required: 'dated_count_price_rows',
   import_product_add_required: 'dated_count_add_rows',
 }

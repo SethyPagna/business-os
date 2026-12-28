@@ -115,7 +115,6 @@ export const IMPORT_ROW_PATTERNS: ReadonlyArray<{ pattern: RegExp; key: string; 
   { pattern: /Branch "([^"]*)" must uniquely match an existing active Shop or Warehouse\./g, key: 'inventory_import_branch_unmatched', names: ['branch'] },
   { pattern: /(.+?) does not sell, so a drop there cannot be written as a sale\. To lower its stock use Inventory, Import, Set exact count\./g, key: 'stock_import_drop_not_selling', names: ['branch'] },
   { pattern: /Row (\d+) already counts this product at (.+?)\. Keep one count per product and branch\./g, key: 'import_duplicate_count_row', names: ['row', 'branch'] },
-  { pattern: /(.+?) at (.+?): ([\d.]+) were counted on ([\d-]+), but ([\d.]+) more went out than came in since\. Count it again and use the date of today\./g, key: 'dated_count_sold_since', names: ['product', 'branch', 'count', 'date', 'out'] },
   { pattern: /This file has more than ([\d,]+) rows\. Split it into files of at most [\d,]+ rows\. Nothing was imported\./g, key: 'import_file_too_long', names: ['limit'] },
   { pattern: /Row (\d+) takes out more than is in stock\. This action was not written\./g, key: 'stock_import_row_short', names: ['row'] },
   { pattern: /Row (\d+) counts the same product earlier and was not written, so this count was not written either\./g, key: 'stock_import_row_after_refused', names: ['row'] },
@@ -127,8 +126,6 @@ export const IMPORT_ROW_PATTERNS: ReadonlyArray<{ pattern: RegExp; key: string; 
   { pattern: /Received date "([^"]*)" belongs to (\d+) matching product rows; choose the exact row\./g, key: 'stock_import_batch_ambiguous', names: ['batch', 'count'] },
   { pattern: /Name\/barcode match (\d+) product rows; merge the exact duplicates before importing\./g, key: 'stock_import_match_several_rows', names: ['count'] },
   { pattern: /Barcode (.+?) matches (\d+) products; add the product name so the right row is chosen\./g, key: 'stock_import_barcode_matches_several', names: ['barcode', 'count'] },
-  { pattern: /Barcode (\S+) belongs to (.+?)\. This row makes (.+?) as a new product\./g, key: 'stock_import_barcode_of_other', names: ['barcode', 'product', 'name'] },
-  { pattern: /(.+?) was merged into (.+?)\. Write \2 in this row, with the count of both\./g, key: 'stock_import_count_of_merged', names: ['name', 'kept'] },
 ]
 
 function paramValues(params: unknown, names: readonly string[]): Record<string, string> | null {

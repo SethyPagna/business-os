@@ -376,7 +376,7 @@ export default function DatedStockReconciliationModal({ onClose, onDone, t, prod
       setZeroConfirmed('')
       setStep('plan')
     } catch (e) {
-      setError(datedStockCountApplyErrorText(e, T))
+      setError(e instanceof Error ? e.message : T('dated_count_apply_decisions_failed', 'Could not apply those decisions.'))
       setStep('review')
     } finally {
       setWorking(false)
@@ -613,7 +613,7 @@ export default function DatedStockReconciliationModal({ onClose, onDone, t, prod
           ) : null}
           <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
             <CheckCircle2 className="h-4 w-4 text-green-600 dark:text-green-400" />
-            {T('dated_count_plan_summary', '{n} stock movement(s) will be created.').replace('{n}', String(plan.movementsToCreate.length))} {T('dated_count_after_stays', 'What was sold, received or moved after the counted day stays.')}
+            {T('dated_count_plan_summary', '{n} stock movement(s) will be created.').replace('{n}', String(plan.movementsToCreate.length))}
           </div>
           {stock ? <ImportStockPlan plan={stock} t={(key) => T(key, key)} disabled={working} zeroConfirmed={!zeroOpen} onZeroConfirmed={(yes) => setZeroConfirmed(yes ? stock.zero.key : '')} /> : null}
           <div className="max-h-72 overflow-auto rounded-xl border border-gray-200 dark:border-gray-700">

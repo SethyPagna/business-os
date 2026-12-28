@@ -72,9 +72,7 @@ cases['a removal refused when the file was read stays refused, and the other row
   s.assertLedgers('removal')
 }
 
-// Counted today: the figure is the stock of now, whatever moves until the file is written (a past day: test-exact-import-sheet-past-day.cjs).
-const [YEAR, MONTH, DATE] = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10).split('-')
-const DAY = `${MONTH}/${DATE}/${YEAR}`
+const DAY = '12/20/2026'
 const sheet = (rows) => ({ type: 'stock_actions', policy: { source: 'stock_action_modal', stock_action_mode: 'reconcile', auto_approve: true }, csv: `date,name,barcode,action,shop,warehouse,selling_price,cost_price,supplier\n${rows.join('\n')}\n` })
 cases['a counted stock sheet: the step shows the count, also after stock moved, and a count of 0 still asks'] = async (s, w) => {
   for (const [counted, move, from] of [[0, () => receive(s, 105, 6), 18], [5, () => sell(s, 105, 2), 10], [12, () => sell(s, 105, 2), 10], [12, () => receive(s, 105, 6), 18]]) {

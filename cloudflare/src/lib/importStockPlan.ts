@@ -1,11 +1,9 @@
 // What an analyzed import is about to change, for the step before applying: stock from and to per product and branch, the
 // products a count sets to 0, the refused rows, and each product field from and to. The apply decides nothing from this; the
 // approval uses it for one thing: a count that takes a product with stock to 0 needs a yes that names exactly those products.
-import { businessToday } from './businessDateWindow'
 import type { D1Compat } from './db'
-import type { StockCountPlan, StockMovedOnDay } from './datedStockCountImport'
+import type { StockCountPlan } from './datedStockCountImport'
 import { CONTACT_DATE_NOT_USED } from './importDates'
-import { readMovedLater } from './stockMovedLater'
 
 export interface StockEffect {
   productId: number
@@ -195,23 +193,16 @@ async function importStockEffects(db: D1Compat, job: ImportPlanJob): Promise<Sto
     const steps = counted ? { path: 'branchRefs', direction: "'set'", quantity: "SUM(json_extract(step.value,'$.value'))" }
       : { path: 'plan.branchActions', direction: "json_extract(step.value,'$.direction')", quantity: "json_extract(step.value,'$.quantity')" }
     const rows = await db.staging.prepare(`SELECT json_extract(job_row.result_json,'$.data.productId') AS product_id, json_extract(job_row.result_json,'$.data.productName') AS name,
-        json_extract(job_row.result_json,'$.data.plan.kind') AS kind, json_extract(job_row.result_json,'$.data.sellingPriceUsd') AS price, json_extract(job_row.result_json,'$.data.date') AS day,
+        json_extract(job_row.result_json,'$.data.plan.kind') AS kind, json_extract(job_row.result_json,'$.data.sellingPriceUsd') AS price,
         json_extract(step.value,'$.branchId') AS branch_id, ${steps.direction} AS direction, ${steps.quantity} AS quantity
       FROM import_job_rows job_row, json_each(job_row.result_json,'$.data.${steps.path}') step
       WHERE job_row.job_id=@id AND job_row.phase='analyze' AND job_row.action IN ('create','update') AND json_extract(job_row.result_json,'$.data.productId') IS NOT NULL
         AND ${counted ? "NOT EXISTS (SELECT 1 FROM json_each(job_row.result_json,'$.data.plan.settled') done WHERE done.value=json_extract(step.value,'$.branchId'))" : "json_extract(step.value,'$.direction')<>'none'"} ${counted ? 'GROUP BY job_row.row_number, branch_id' : ''}
       ORDER BY ${counted ? "json_extract(job_row.result_json,'$.data.date')," : ''} job_row.row_number`)
-      .all<{ product_id: number; name: string | null; kind: string; price: number | null; day: string; branch_id: number; direction: string; quantity: number }>({ id: job.id })
-    // A count of a past day ends at its figure plus what moved after that day (lib/stockActionResolver.ts).
-    const today = businessToday()
-    const earliest = counted ? rows.reduce((date, row) => (row.day && row.day < date ? row.day : date), today) : today
-    const movedLater = earliest < today ? await readMovedLater(db, [...new Set(rows.map((row) => Number(row.product_id)))], [...new Set(rows.map((row) => Number(row.branch_id)))], earliest, false) : []
-    const movedBy = new Map<string, StockMovedOnDay[]>()
-    for (const entry of movedLater) movedBy.set(pairKey(entry.productId, entry.branchId), [...(movedBy.get(pairKey(entry.productId, entry.branchId)) ?? []), entry])
+      .all<{ product_id: number; name: string | null; kind: string; price: number | null; branch_id: number; direction: string; quantity: number }>({ id: job.id })
     for (const row of rows) {
       const kind = row.direction === 'set' ? 'set' as const : row.direction === 'add' ? 'add' as const : 'remove' as const
-      const since = (movedBy.get(pairKey(Number(row.product_id), Number(row.branch_id))) ?? []).reduce((sum, entry) => (entry.day > row.day ? sum + Number(entry.quantity) : sum), 0)
-      effects.push({ productId: Number(row.product_id), name: String(row.name ?? ''), branchId: Number(row.branch_id), kind, quantity: Math.max(0, (Number(row.quantity) || 0) + since), counted, ...(row.kind === 'sale' ? { salePrice: Number(row.price) || 0 } : {}) })
+      effects.push({ productId: Number(row.product_id), name: String(row.name ?? ''), branchId: Number(row.branch_id), kind, quantity: Number(row.quantity) || 0, counted, ...(row.kind === 'sale' ? { salePrice: Number(row.price) || 0 } : {}) })
     }
   }
   return effects
