@@ -184,7 +184,8 @@ export async function firstDisallowedReplacementPrice(
  * What this caller may not sell a replacement at. Without the grant: anything under the floor. With it, a cashier may go under the floor by the discount a cashier may give alone
  * (lib/discountLimit.ts) and never below cost; an administrator, and everybody with the grant in a shop without a limit, as far as they want. The discount counts from the catalog or
  * promotion price, so a second exchange takes off nothing more.
- * `belowCost` stays in the server: a quote does not say it, and a save says it last and in the words of the other refusal, so that nobody learns a cost by trying prices.
+ * A price for a product that the shop has set none for is off from nothing: it is only held to the cost.
+ * `belowCost` stays in the server: a quote does not say it, and a save says it last (PRICE_NEEDS_OK) and in the words of the other refusal, so that nobody learns a cost by trying prices.
  */
 export async function judgeReplacementPrices(
   db: D1Compat,
@@ -193,29 +194,38 @@ export async function judgeReplacementPrices(
   exchangeRate: number,
 ): Promise<{ refused: ReplacementPriceLine | null; belowCost: ReplacementPriceLine | null }> {
   const suspects = isAdminControlUser(user) ? [] : underCatalog(lines)
-  if (!suspects.length) return { refused: null, belowCost: null }
+  const unpriced = isAdminControlUser(user) || !canSetSalePrice(user) ? [] : productGroups(lines).filter((group) => group.some(({ line }) => hasNoShopPrice(line)))
+  if (!suspects.length && !unpriced.length) return { refused: null, belowCost: null }
   if (!canSetSalePrice(user)) return { refused: (await underPromotion(db, suspects, lines, exchangeRate))[0]?.[0].line ?? null, belowCost: null }
   const setting = await db.prepare('SELECT value FROM settings WHERE key = @key').get<{ value: string | null }>({ key: DISCOUNT_LIMIT_SETTING })
   const limit = discountLimitPercent(setting?.value)
   if (!(limit > 0)) return { refused: null, belowCost: null }
-  const under = await underPromotion(db, suspects, lines, exchangeRate)
-  const first = (lowered: (base: number, line: ReplacementPriceLine, rate: number) => number) =>
-    under.find((group) => LEGS.some((leg) => { const rate = leg === 'usd' ? 1 : exchangeRate; return groupUnder(group, leg, true, (base, line) => lowered(base, line, rate)) }))?.[0].line ?? null
-  const halfCent = 0.005
+  const under = [...await underPromotion(db, suspects, lines, exchangeRate), ...unpriced]
+  const rate = { usd: 1, khr: exchangeRate }, halfCent = 0.005
+  const first = (lowered: (base: number, line: ReplacementPriceLine, leg: Leg) => number) =>
+    under.find((group) => LEGS.some((leg) => groupUnder(group, leg, true, (base, line) => lowered(base, line, leg))))?.[0].line ?? null
   return {
-    refused: first((base, _line, rate) => base * (1 - limit / 100) - halfCent * rate),
-    belowCost: first((base, line, rate) => Number(line.costUsd) > 0 ? Math.min(base, (Number(line.costUsd) - halfCent) * rate) : 0),
+    refused: first((base, _line, leg) => base * (1 - limit / 100) - halfCent * rate[leg]),
+    belowCost: first((base, line, leg) => {
+      const cost = Number(line.costUsd) > 0 ? (Number(line.costUsd) - halfCent) * rate[leg] : 0
+      // Such a price is given in dollars; the riel beside it may be the catalog's 0.
+      return hasNoShopPrice(line) ? (leg === 'usd' ? cost : 0) : Math.min(base, cost)
+    }),
   }
 }
 
+const hasNoShopPrice = (line: ReplacementPriceLine): boolean => !(line.catalogUsd > 0) && line.priceUsd > 0
+
 const isUnder = (group: readonly Entry[], usePromo: boolean): boolean => LEGS.some((leg) => groupUnder(group, leg, usePromo))
 
-/** The products whose lines are posted under the catalog price, or under the price of the old sale for the units that came back. Reads nothing. */
-function underCatalog(lines: readonly ReplacementPriceLine[]): Entry[][] {
+function productGroups(lines: readonly ReplacementPriceLine[]): Entry[][] {
   const groups = new Map<number, Entry[]>()
   lines.forEach((line, index) => groups.set(line.productId, [...(groups.get(line.productId) ?? []), { line, index, promo: null }]))
-  return [...groups.values()].filter((group) => isUnder(group, false))
+  return [...groups.values()]
 }
+
+/** The products whose lines are posted under the catalog price, or under the price of the old sale for the units that came back. Reads nothing. */
+const underCatalog = (lines: readonly ReplacementPriceLine[]): Entry[][] => productGroups(lines).filter((group) => isUnder(group, false))
 
 /** Those of them that are under the promotion price as well. */
 async function underPromotion(db: D1Compat, suspects: Entry[][], lines: readonly ReplacementPriceLine[], exchangeRate: number): Promise<Entry[][]> {

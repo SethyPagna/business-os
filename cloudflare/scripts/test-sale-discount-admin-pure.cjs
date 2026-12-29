@@ -17,7 +17,7 @@ const stubs = {
   auth: { requireAuth: async (c, next) => { c.set('user', user); return next() }, currentSessionLimitFamily: async () => user.id },
   audit: { audit: async (_env, id, name, action, entity, entityId, details) => { audited.push({ id, name, action, entity, entityId, details }) },
     auditRefusalOnce: async (_env, id, name, route, reason) => { audited.push({ id, name, action: 'step_up_refused', route, reason }) },
-    buildAuditStatement: () => { throw new Error('not used here') }, changedFields: () => null, auditChangeColumns: () => ({ old_value: null, new_value: null }), isSecretShapedAuditKey: () => false },
+    buildAuditStatement: (...args) => load('lib/audit.ts').buildAuditStatement(...args), changedFields: () => null, auditChangeColumns: () => ({ old_value: null, new_value: null }), isSecretShapedAuditKey: () => false },
   cache: { bumpVersion: async () => {}, bumpVersions: async () => {}, getVersionWithFallback: async () => 0, getVersionsWithFallback: async (_e, names) => names.map(() => 0), cachedJsonResponse: async (_env, _key, _ttl, fn) => fn() },
   broadcastHub: { broadcast: async (_env, channel, payload) => { pushed.push([channel, payload]) } },
   telegram: { formatSaleTelegramLines: () => [], formatSaleStatusTelegramLines: () => [], sendTelegramEvent: async () => false, sendReturnTelegramEvent: async () => false },
@@ -43,6 +43,7 @@ const adminKeys = load('lib/settingsAdminKeys.ts')
 const migrations = fs.readdirSync(path.join(root, 'migrations')).filter((name) => name.endsWith('.sql')).sort().map((name) => fs.readFileSync(path.join(root, 'migrations', name), 'utf8'))
 const env = { APP_ENCRYPTION_KEY: 'test-only-key-for-this-file' }
 
+const [COMB, GIFT, BRUSH, BALM] = [25, 26, 27, 28]
 async function shop(limit = '20') {
   const sql = new DatabaseSync(':memory:')
   sql.exec('PRAGMA foreign_keys = OFF;')
@@ -72,12 +73,16 @@ async function shop(limit = '20') {
     },
   }
   // Serum: 10.00, wholesale 7.00, cost 6.00. Cream: 10.00 with a running promotion of 40%, cost 7.00. Soap: 10.00, no cost known. Mask: 5.00, cost 6.00 (sold below cost by its own price).
+  // Comb: 10.00, a wholesale price of 0. Gift: no price of its own, cost 6.00. Brush: 10.00, its cost of 9.00 only in riel. Balm: 10.00, cost 9.00, every piece of it with a received date.
   seedStockFixture(sql, () => sql.exec(`
     INSERT OR REPLACE INTO settings(key,value,updated_at) VALUES ('exchange_rate','4100','s1'),('change_exchange_rate','4100','s1'),('pos_payment_methods','["ABA Bank","Cash"]','s1');
     INSERT INTO branches(id,name,is_active,is_default) VALUES(1,'Shop',1,1);
-    INSERT INTO products(id,name,is_active,stock_quantity,selling_price_usd,wholesale_price_usd,cost_price_usd) VALUES(1,'Serum',1,90,10,7,6),(3,'Soap',1,90,10,NULL,0),(4,'Mask',1,90,5,NULL,6);
+    INSERT INTO products(id,name,is_active,stock_quantity,selling_price_usd,wholesale_price_usd,cost_price_usd,cost_price_khr) VALUES(1,'Serum',1,90,10,7,6,NULL),(3,'Soap',1,90,10,NULL,0,0),(4,'Mask',1,90,5,NULL,6,NULL),
+      (${COMB},'Comb',1,90,10,0,0,0),(${GIFT},'Gift',1,90,0,NULL,6,NULL),(${BRUSH},'Brush',1,90,10,NULL,0,36900),(${BALM},'Balm',1,90,10,NULL,9,NULL);
     INSERT INTO products(id,name,is_active,stock_quantity,selling_price_usd,cost_price_usd,discount_enabled,discount_type,discount_percent) VALUES(2,'Cream',1,90,10,7,1,'percent',40);
-    INSERT INTO branch_stock(product_id,branch_id,quantity) VALUES(1,1,90),(2,1,90),(3,1,90),(4,1,90);
+    INSERT INTO branch_stock(product_id,branch_id,quantity) VALUES(1,1,90),(2,1,90),(3,1,90),(4,1,90),(${COMB},1,90),(${GIFT},1,90),(${BRUSH},1,90),(${BALM},1,90);
+    INSERT INTO product_batches(id,variant_product_id,batch_key,lot_code,received_at,is_active) VALUES(801,${BALM},'k801','L1','2026-01-01',1);
+    INSERT INTO branch_batch_stock(batch_id,branch_id,quantity) VALUES(801,1,90);
   `))
   sql.exec('DELETE FROM users; DELETE FROM roles;')
   sql.prepare("INSERT INTO roles(id,name,code,permissions,is_system) VALUES(1,'Admin','admin','{\"all\":true}',1),(2,'Cashier','cashier','{\"pos\":true}',0),(3,'Reviewer','reviewer','{\"pos\":true,\"review\":true,\"product_cost_view\":true}',0),(4,'Reads','reads','{\"pos\":true,\"review\":true}',0)").run()
@@ -99,6 +104,7 @@ async function shop(limit = '20') {
     request: (id) => call(salesApp, 'GET', `/discount-requests/${id}`), end: (id) => call(salesApp, 'POST', `/discount-requests/${id}/end`, {}), waiting: async () => (await call(salesApp, 'GET', '/discount-requests')).body.requests,
     approvers: async () => (await call(salesApp, 'GET', '/discount-approvers')).body.approvers.map((person) => person.name),
     approve: (id) => call(reviewApp, 'POST', `/${id}/approve`, {}), reject: (id, reason) => call(reviewApp, 'POST', `/${id}/reject`, { reason }), review: (method, url, body) => call(reviewApp, method, url, body),
+    discounts: () => sql.prepare("SELECT * FROM audit_logs WHERE action='discount_confirmed' ORDER BY id").all().map((row) => ({ ...row, details: JSON.parse(row.details) })),
     sales: () => sql.prepare('SELECT COUNT(*) AS n FROM sales').get().n, statuses: () => sql.prepare('SELECT status FROM pending_actions ORDER BY id').all().map((row) => row.status),
     edit: (url, body) => call(salesApp, 'POST', url, body), saleId: () => sql.prepare('SELECT MAX(id) AS id FROM sales').get().id, sale: (id) => sql.prepare('SELECT * FROM sales WHERE id=?').get(id), line: (id) => sql.prepare('SELECT * FROM sale_items WHERE sale_id=?').get(id),
   }
@@ -128,8 +134,10 @@ const order = (items, saleDiscount = 0, fields = {}) => {
   return { offline_owner: ownership.canonicalOfflineSaleOwner(user, 'http://localhost/'), money_precision_version: 1, branch_id: 1, payment_currency: 'USD', exchange_rate: 4100, items, discount_usd: saleDiscount,
     ...paidFor(items, saleDiscount), amount_paid_khr: 0, client_request_id: `sale-${++seq}`, ...fields }
 }
-let passed = 0
-async function check(name, run) { await run(); passed += 1; console.log(`PASS ${name}`) }
+let passed = 0, failed = 0
+async function check(name, run) {
+  try { await run(); passed += 1; console.log(`PASS ${name}`) } catch (error) { failed += 1; console.error(`FAIL ${name}\n`, error) }
+}
 
 ;(async () => {
   user = sok
@@ -208,11 +216,10 @@ async function check(name, run) { await run(); passed += 1; console.log(`PASS ${
   await check('an administrator needs nobody, and the sale keeps who gave the discount', async () => {
     const now = await shop()
     await as(dara, async () => {
-      audited.length = 0
       const sold = await now.ring(order([line({ percent: 50 })]))
       assert.equal(sold.status, 200)
-      const [record] = audited
-      assert.deepEqual([audited.length, record.action, record.entityId, record.details.percent, record.details.below_cost, record.details.confirmed_by], [1, 'discount_confirmed', sold.body.id, 50, true, { id: 1, name: 'dara' }])
+      const [record, ...more] = now.discounts()
+      assert.deepEqual([more.length, record.entity_id, record.details.percent, record.details.below_cost, record.details.confirmed_by], [0, String(sold.body.id), 50, true, { id: 1, name: 'dara' }])
       assert.equal((await now.ask(order([line({ percent: 50 })]))).body.request, null, 'there is nothing to ask')
     })
     assert.deepEqual(now.statuses(), [])
@@ -265,13 +272,12 @@ async function check(name, run) { await run(); passed += 1; console.log(`PASS ${
     now.sql.prepare(`UPDATE pending_actions SET payload_json=json_set(payload_json,'$.branch_id',1) WHERE id=?`).run(id)
     assert.equal(now.sales(), 0)
 
-    audited.length = 0
     const paid = order([asIs, { ...line({ product: 3, quantity: 2 }) }], 0, { client_request_id: body.client_request_id, discount_request_id: id })
     const sold = await now.ring(paid)
     assert.equal(sold.status, 200, `another line without a discount may change: ${JSON.stringify(sold.body)}`)
-    const { confirmed_at: at, ...details } = audited[0].details
+    const [record, ...more] = now.discounts(), { confirmed_at: at, ...details } = record.details
     assert.match(at, /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/)
-    assert.deepEqual([audited.length, audited[0].id, audited[0].action, audited[0].entity, audited[0].entityId, details], [1, 2, 'discount_confirmed', 'sale', sold.body.id,
+    assert.deepEqual([more.length, record.user_id, record.entity, record.entity_id, details], [0, 2, 'sale', String(sold.body.id),
       { receipt_number: sold.body.receiptNumber, request_id: id, percent: 50, limit: 20, below_cost: true, reason: 'Regular customer', asked_by: 'sok', confirmed_by: { id: 3, name: 'pich' } }], 'the record says who asked, why, who approved and when')
     assert.deepEqual([(await now.ring(paid)).body.duplicate, now.sales()], [true, 1], 'the same request is the same sale')
     await refused('the same yes for a new sale', { ...paid, client_request_id: 'sale-again' })
@@ -347,6 +353,112 @@ async function check(name, run) { await run(); passed += 1; console.log(`PASS ${
     const first = await now.edit(`/${now.saleId()}/${url}`, body)
     return first.body.code === 'sale_header_quote_conflict' ? now.edit(`/${now.saleId()}/${url}`, { ...body, expected_header_quote: first.body.header_quote }) : first
   }
+  /** Records an unpaid sale of one line and makes it one from before prices were kept. Gives back how a price is typed on that line. */
+  const oldSale = async (now, item, cost) => {
+    assert.equal((await now.ring({ ...order([item]), ...unpaid })).status, 200)
+    const id = now.saleId()
+    const { sql: guard } = now.sql.prepare("SELECT sql FROM sqlite_master WHERE name='sales_money_precision_update_0161'").get()
+    now.sql.exec('DROP TRIGGER sales_money_precision_update_0161') // a new sale cannot become an old one; only this fixture makes one
+    seedStockFixture(now.sql, () => {
+      now.sql.prepare('UPDATE sale_items SET pricing_snapshot_json=NULL, base_price_usd=NULL, cost_price_usd=? WHERE sale_id=?').run(cost, id)
+      now.sql.prepare('UPDATE sales SET money_precision_version=0, calculated_total_usd=NULL, rounding_adjustment_usd=0 WHERE id=?').run(id)
+    })
+    now.sql.exec(guard)
+    return (typed, quantity = item.quantity, row = now.line(id).id) => {
+      const total_usd = cents4(typed * quantity)
+      return send(now, 'amendments', { sale_item_id: row, kind: 'line_updated', selling_price_input_usd: typed, quantity, pricing_quote: { gross_usd: total_usd, product_discount_usd: 0, manual_discount_usd: 0, total_usd, total_khr: cents4(total_usd * 4100) } })
+    }
+  }
+  const said = ({ status, body }) => [status, body.code ?? 'saved']
+  await check('a price counts from the price the shop has set; 0 is no price', async () => {
+    const now = await shop()
+    const refused = async (name, item, percent) => {
+      const answer = await now.ring(order([item]))
+      assert.deepEqual([...said(answer), answer.body.params?.percent], [409, 'discount_ok_required', percent], `${name}: ${JSON.stringify(answer.body)}`)
+    }
+    await refused('typed on a line marked wholesale, of a product without a wholesale price', line({ product: COMB, typed: 0.5, tag: 'wholesale' }), 95)
+    await refused('sold at a wholesale price that the shop does not have', line({ product: COMB, price: 0, source: 'wholesale' }), 100)
+    assert.equal((await now.ring(order([line({ product: COMB, typed: 8, tag: 'wholesale' })]))).status, 200, '20% off the selling price')
+    await refused('typed for a product without a price, below its cost', line({ product: GIFT, typed: 1 }), null)
+    assert.equal((await now.ring(order([line({ product: GIFT, typed: 6 })]))).status, 200, 'at its cost')
+    await refused('below a cost that is known in riel only', line({ product: BRUSH, typed: 8.5 }), null)
+    assert.equal((await now.ring(order([line({ product: BRUSH, typed: 9 })]))).status, 200, 'at that cost')
+    const body = order([line({ product: GIFT, typed: 1 })]), { id } = (await now.ask(body)).body.request
+    assert.equal((await as(dara, () => now.approve(id))).status, 200)
+    assert.equal((await now.ring({ ...body, items: [{ ...line({ product: GIFT, typed: 0.5 }), client_line_key: body.items[0].client_line_key }], discount_request_id: id })).body.code, 'discount_ok_required', 'the yes was for 1.00')
+    assert.equal((await now.ring({ ...body, discount_request_id: id })).status, 200, 'with a yes')
+    await as(seller, async () => {
+      assert.equal((await now.ring({ ...order([line({ product: GIFT, price: 0 })]), ...unpaid })).status, 200, 'the price the shop has, which is none')
+      for (const [name, item] of [['wholesale', line({ product: COMB, price: 0, source: 'wholesale' })], ['marked wholesale', line({ product: COMB, typed: 0.5, tag: 'wholesale' })], ['without a price', line({ product: GIFT, typed: 1 })], ['cost in riel', line({ product: BRUSH, typed: 8.5 })]]) {
+        assert.deepEqual(said(await send(now, 'items', { items: [item] })), [409, 'discount_admin_only'], `added later, ${name}`)
+      }
+      const typed = line({ product: GIFT, typed: 1 })
+      assert.deepEqual(said(await send(now, 'amendments', { sale_item_id: now.line(now.saleId()).id, kind: 'line_updated', selling_price_input_usd: 1, pricing_quote: typed.pricing_quote })), [409, 'discount_admin_only'], 'typed later')
+    })
+  })
+  await check('an old sale is not walked down step by step', async () => {
+    await as(seller, async () => {
+      const now = await shop(), type = await oldSale(now, line({ product: 3 }), 0)
+      assert.deepEqual(said(await type(8)), [200, 'saved'], '20% off the recorded price')
+      assert.deepEqual(said(await type(6.4)), [409, 'discount_admin_only'], 'another 20% off that')
+      assert.deepEqual(said(await type(8, 3)), [200, 'saved'], 'more pieces at 20%')
+      assert.deepEqual(said(await type(9)), [200, 'saved'], 'back up')
+      assert.deepEqual(said(await type(7.2)), [409, 'discount_admin_only'], 'and down from there')
+      await as(dara, async () => assert.deepEqual(said(await type(5)), [200, 'saved'], 'an administrator'))
+      assert.deepEqual(said(await type(5, 4)), [409, 'discount_admin_only'], 'more pieces of what an administrator gave')
+      assert.deepEqual(said(await send(now, 'items', { items: [line({ product: 3, typed: 8 })] })), [200, 'saved'], 'a line added at 20%')
+      const added = now.sql.prepare('SELECT MAX(id) AS id FROM sale_items').get().id
+      assert.deepEqual(said(await type(6.4, 1, added)), [409, 'discount_admin_only'], 'the added line')
+    })
+  })
+  await check('the answer about a price comes after every other one, on every road', async () => {
+    const everything = (now) => JSON.stringify(['sales', 'sale_items', 'sale_amendments', 'sale_mutation_receipts', 'branch_stock', 'branch_batch_stock', 'inventory_movements', 'audit_logs', 'undo_snapshots', 'action_history'].map((name) => now.sql.prepare(`SELECT * FROM ${name}`).all()))
+    /** `run` sends one change at a price. Balm costs 9.00: 9.50 is fine, 8.50 is below cost and 7.00 also above the limit. */
+    const same = async (name, now, run) => {
+      const before = everything(now), answers = []
+      for (const typed of [9.5, 8.5, 7]) answers.push(said(await run(typed)))
+      assert.ok(answers[0][0] >= 400 && !/discount/.test(answers[0][1]), `${name}: the fixture stands in the way: ${answers[0]}`)
+      assert.deepEqual(answers, [answers[0], answers[0], answers[0]], name)
+      assert.equal(everything(now), before, `${name}: nothing is written`)
+    }
+    const plant = (now, table) => now.sql.exec(`CREATE TRIGGER planted BEFORE ${table} BEGIN SELECT RAISE(ABORT,'CHECK constraint failed: planted'); END`)
+    const last = { sale: 'INSERT ON audit_logs', change: 'UPDATE ON sale_mutation_receipts' }
+    const typedBalm = (typed, more = {}) => ({ ...line({ product: BALM, typed }), batch_id: 801, ...more })
+    const sold = async (item) => { const now = await shop(); assert.equal((await now.ring({ ...order([item]), ...unpaid })).status, 200); return now }
+    await as(seller, async () => {
+      const dateless = { batch_id: undefined, unlotted_stock: true }
+      let now = await shop()
+      await same('a new sale of pieces without a date', now, (typed) => now.ring(order([typedBalm(typed, dateless)])))
+      plant(now, last.sale)
+      await same('a new sale', now, (typed) => now.ring(order([typedBalm(typed)])))
+
+      now = await sold(line({ product: 3 }))
+      await same('pieces without a date added to a sale', now, (typed) => send(now, 'items', { items: [typedBalm(typed, dateless)] }))
+      const swap = (typed) => send(now, 'amendments', { sale_item_id: now.line(now.saleId()).id, kind: 'line_replaced', replacement: typedBalm(typed) })
+      plant(now, last.change)
+      await same('a line added to a sale', now, (typed) => send(now, 'items', { items: [typedBalm(typed)] }))
+      await same('a product exchanged on a sale', now, swap)
+
+      now = await sold(typedBalm(10))
+      plant(now, last.change)
+      await same('a price typed on a sale', now, (typed) => send(now, 'amendments', { sale_item_id: now.line(now.saleId()).id, kind: 'line_updated', selling_price_input_usd: typed, pricing_quote: line({ product: BALM, typed }).pricing_quote }))
+
+      now = await shop()
+      const type = await oldSale(now, line({ product: 3 }), 9)
+      plant(now, last.change)
+      await same('a price typed on an old sale', now, (typed) => type(typed))
+    })
+  })
+  await check('the sale and the record of its discount are written together or not at all', async () => {
+    const now = await shop(), body = order([line({ percent: 50 })]), { id } = (await now.ask(body)).body.request
+    assert.equal((await as(dara, () => now.approve(id))).status, 200)
+    now.sql.exec("CREATE TRIGGER planted BEFORE INSERT ON audit_logs WHEN NEW.action='discount_confirmed' BEGIN SELECT RAISE(ABORT,'planted'); END")
+    assert.notEqual((await now.ring({ ...body, discount_request_id: id })).status, 200)
+    assert.equal(now.sales(), 0)
+    now.sql.exec('DROP TRIGGER planted')
+    assert.equal((await now.ring({ ...body, discount_request_id: id })).status, 200)
+    assert.deepEqual([now.sales(), now.discounts().length], [1, 1])
+  })
   await check('a recorded sale is not changed around the limit', async () => {
     const now = await shop()
     await as(seller, async () => {
@@ -372,17 +484,7 @@ async function check(name, run) { await run(); passed += 1; console.log(`PASS ${
   await check('nor is a sale from before prices were kept with it', async () => {
     const now = await shop()
     await as(seller, async () => {
-      assert.equal((await now.ring({ ...order([line({ product: 3, quantity: 2 })]), ...unpaid })).status, 200)
-      const id = now.saleId()
-      const { sql: guard } = now.sql.prepare("SELECT sql FROM sqlite_master WHERE name='sales_money_precision_update_0161'").get()
-      now.sql.exec('DROP TRIGGER sales_money_precision_update_0161') // a new sale cannot become an old one; only this fixture makes one
-      seedStockFixture(now.sql, () => {
-        now.sql.prepare('UPDATE sale_items SET pricing_snapshot_json=NULL, base_price_usd=NULL, cost_price_usd=9 WHERE sale_id=?').run(id)
-        now.sql.prepare('UPDATE sales SET money_precision_version=0, calculated_total_usd=NULL, rounding_adjustment_usd=0 WHERE id=?').run(id)
-      })
-      now.sql.exec(guard)
-      const quoted = (typed, quantity = 2) => ({ gross_usd: typed * quantity, product_discount_usd: 0, manual_discount_usd: 0, total_usd: typed * quantity, total_khr: typed * quantity * 4100 })
-      const type = (typed, quantity) => send(now, 'amendments', { sale_item_id: now.line(id).id, kind: 'line_updated', selling_price_input_usd: typed, ...(quantity ? { quantity } : {}), pricing_quote: quoted(typed, quantity) })
+      const type = await oldSale(now, line({ product: 3, quantity: 2 }), 9)
       for (const typed of [7, 8.5]) {
         const answer = await type(typed)
         assert.deepEqual([answer.status, answer.body.code], [409, 'discount_admin_only'], `${typed}: ${JSON.stringify(answer.body)}`)
@@ -446,5 +548,6 @@ async function check(name, run) { await run(); passed += 1; console.log(`PASS ${
     const settings = fs.readFileSync(path.join(root, 'src', 'routes', 'settings.ts'), 'utf8')
     assert.match(settings, /code: 'invalid_discount_limit' \}, 400\)/)
   })
-  console.log(`\n${passed} checks passed`)
+  console.log(`\n${passed} checks passed, ${failed} failed`)
+  if (failed) process.exit(1)
 })().catch((error) => { console.error(error); process.exit(1) })

@@ -5,8 +5,8 @@ import type { ConfirmingAdmin } from './destructiveStepUp'
 import type { ReviewAlertHook } from './reviewAlert'
 import { canViewAcquisitionCosts } from './acquisitionCostAccess'
 import { actorSnapshot } from './actorSnapshot'
-import { DISCOUNT_LIMIT_SETTING, discountAsked, discountCovered, discountLimitPercent, discountNeed, type DiscountAsked, type DiscountedLine, type DiscountNeed } from './discountLimit'
-import { multiplyMoney4, subtractMoney4, sumMoney4 } from './moneyPrecision'
+import { DISCOUNT_LIMIT_SETTING, discountAsked, discountCovered, discountLimitPercent, discountNeed, knownCostUsd, pricedByHand, type DiscountAsked, type DiscountedLine, type DiscountNeed } from './discountLimit'
+import { divideMoney4, multiplyMoney4, subtractMoney4, sumMoney4 } from './moneyPrecision'
 import { DISCOUNT_REQUEST_MINUTES, discountRequestStatus, type PendingActionRow } from './pendingActions'
 import { getPermissionTier, hasPermission, isAdminControlUser, type PermissionUser } from './permissions'
 import { evaluateCapturedPricingPool, parseSaleItemPricing, type CapturedPricingLine, type CapturedPricingPool, type ExactLinePricing } from './saleItemPricing'
@@ -49,50 +49,67 @@ function payloadOf(row: PendingActionRow): DiscountPayload | null {
 }
 
 /** What was taken off each line by hand: its discount, and for a typed price what is missing to the price that line would show, which is the wholesale price on a
- * wholesale line and the promotion price while one runs. A typed price above it takes nothing off. */
-export function takenOffByHand(pool: CapturedPricingPool, quantities: Record<string, number>, priced: ReadonlyMap<string, ExactLinePricing>): Map<string, number> {
-  const isTyped = (line: CapturedPricingLine) => line.selling_price_input_usd != null
-  const shown = pool.lines.some(isTyped) ? evaluateCapturedPricingPool({ ...pool, lines: pool.lines.map((line) => !isTyped(line) ? line : {
-    ...line, selling_price_input_usd: null, manual: { type: 'none', value: 0 }, source: line.display_price_mode === 'wholesale' && line.product.wholesale_price_usd != null ? 'wholesale' : 'promotion' }) }, quantities) : null
+ * wholesale line and the promotion price while one runs. A typed price above it takes nothing off. A wholesale price of 0 is no price: such a product is sold at its selling price. */
+export function takenOffByHand(pool: CapturedPricingPool, quantities: Record<string, number>, priced: ReadonlyMap<string, ExactLinePricing>): Map<string, { off_by_hand_usd: number; no_shop_price: boolean }> {
+  const hasWholesalePrice = (line: CapturedPricingLine) => Number(line.product.wholesale_price_usd) > 0
+  const isOwnPrice = (line: CapturedPricingLine) => line.selling_price_input_usd != null || (line.source === 'wholesale' && !hasWholesalePrice(line))
+  const shown = pool.lines.some(isOwnPrice) ? evaluateCapturedPricingPool({ ...pool, lines: pool.lines.map((line) => !isOwnPrice(line) ? line : {
+    ...line, selling_price_input_usd: null, manual: { type: 'none', value: 0 }, source: line.display_price_mode === 'wholesale' && hasWholesalePrice(line) ? 'wholesale' : 'promotion' }) }, quantities) : null
   return new Map(pool.lines.map((line) => {
-    const amounts = priced.get(line.line_key)!
-    return [line.line_key, isTyped(line) ? Math.max(0, subtractMoney4(shown!.get(line.line_key)!.total_usd, amounts.total_usd)) : amounts.manual_discount_usd]
+    const amounts = priced.get(line.line_key)!, shop = isOwnPrice(line) ? shown!.get(line.line_key)! : null
+    return [line.line_key, shop ? { off_by_hand_usd: Math.max(0, subtractMoney4(shop.total_usd, amounts.total_usd)), no_shop_price: !(shop.gross_usd > 0) } : { off_by_hand_usd: amounts.manual_discount_usd, no_shop_price: false }]
   }))
 }
 
-/** The lines of a sale as the limit reads them. `costOf` gives what one piece cost the shop, when it is known. */
-export function discountedLines(pool: CapturedPricingPool, quantities: Record<string, number>, priced: ReadonlyMap<string, ExactLinePricing>, costOf: (productId: number) => unknown): DiscountedLine[] {
-  const off = takenOffByHand(pool, quantities, priced)
+const lineCost = (row: CostRow | undefined, quantity: number, exchangeRate: number): number | null => {
+  const piece = knownCostUsd(row, exchangeRate)
+  return piece === null ? null : multiplyMoney4(piece, quantity)
+}
+type CostRow = { cost_price_usd?: unknown; cost_price_khr?: unknown }
+
+/** The lines of a sale as the limit reads them. `productOf` gives the row that says what one piece cost the shop. */
+export function discountedLines(pool: CapturedPricingPool, quantities: Record<string, number>, priced: ReadonlyMap<string, ExactLinePricing>, productOf: (productId: number) => CostRow | undefined): DiscountedLine[] {
+  const byHand = takenOffByHand(pool, quantities, priced)
   return pool.lines.map((line) => {
-    const productId = Number(line.product.id), quantity = quantities[line.line_key], cost = Number(costOf(productId))
-    return { key: line.line_key, product_id: productId, quantity, total_usd: priced.get(line.line_key)!.total_usd, off_by_hand_usd: off.get(line.line_key)!, cost_usd: cost > 0 ? multiplyMoney4(cost, quantity) : null }
+    const productId = Number(line.product.id), quantity = quantities[line.line_key]
+    return { key: line.line_key, product_id: productId, quantity, total_usd: priced.get(line.line_key)!.total_usd, ...byHand.get(line.line_key)!, cost_usd: lineCost(productOf(productId), quantity, pool.exchange_rate) }
   })
 }
 
-/** A line of a sale from before prices were kept with it, compared with the price it was recorded at. */
-export function oldSaleDiscountLine(before: Record<string, unknown>, after: Record<string, unknown>): DiscountedLine {
-  const amount = (row: Record<string, unknown>, field: string) => Number(row[field]) || 0
-  const quantity = amount(after, 'quantity'), total = amount(after, 'total_usd'), cost = amount(after, 'cost_price_usd')
-  const recorded = before.base_price_usd == null ? sumMoney4([amount(before, 'applied_price_usd'), amount(before, 'manual_discount_usd')]) : Math.max(0, subtractMoney4(amount(before, 'base_price_usd'), amount(before, 'product_discount_usd')))
-  return { key: `old:${before.id}`, product_id: amount(after, 'product_id'), quantity, total_usd: total, off_by_hand_usd: Math.max(0, subtractMoney4(multiplyMoney4(recorded, quantity), total)), cost_usd: cost > 0 ? multiplyMoney4(cost, quantity) : null }
+/** The price per piece that a line of such a sale was first recorded at: the one kept with a line that was added later, what its first change says was there before, or its own. */
+async function firstRecordedPrice(db: Db, saleId: number, line: Record<string, unknown>): Promise<number> {
+  const [kept] = recordedDiscountLines([line])
+  if (kept) return divideMoney4(sumMoney4([kept.total_usd, kept.off_by_hand_usd]), kept.quantity)
+  const first = await db.prepare('SELECT before_json, amount_before_usd FROM sale_amendments WHERE sale_id = @sale AND sale_item_id = @line AND amount_before_usd IS NOT NULL ORDER BY id LIMIT 1')
+    .get<{ before_json: string | null; amount_before_usd: number }>({ sale: saleId, line: Number(line.id) })
+  const before: Record<string, unknown> = first ? { applied_price_usd: first.amount_before_usd, ...JSON.parse(first.before_json || '{}') } : line
+  const amount = (field: string) => Number(before[field]) || 0
+  return before.base_price_usd == null ? sumMoney4([amount('applied_price_usd'), amount('manual_discount_usd')]) : Math.max(0, subtractMoney4(amount('base_price_usd'), amount('product_discount_usd')))
+}
+
+/** A changed line of a sale from before prices were kept with it, compared with the price it was first recorded at: a change is never the starting point of the next one. */
+export async function oldSaleDiscountLine(db: Db, saleId: number, before: Record<string, unknown>, after: Record<string, unknown>, exchangeRate: number): Promise<DiscountedLine> {
+  const quantity = Number(after.quantity) || 0, total = Number(after.total_usd) || 0, recorded = await firstRecordedPrice(db, saleId, before)
+  return { key: `old:${before.id}`, product_id: Number(after.product_id) || 0, quantity, total_usd: total, off_by_hand_usd: Math.max(0, subtractMoney4(multiplyMoney4(recorded, quantity), total)),
+    no_shop_price: !(recorded > 0), cost_usd: lineCost(after, quantity, exchangeRate) }
 }
 
 /** The lines of a recorded sale, from the prices kept with them. A line from before prices were kept has none and is left out. */
-export function recordedDiscountLines(rows: readonly { pricing_snapshot_json?: unknown; cost_price_usd?: unknown }[]): DiscountedLine[] {
+export function recordedDiscountLines(rows: readonly (CostRow & { pricing_snapshot_json?: unknown })[]): DiscountedLine[] {
   const pools = new Map<string, Map<string, DiscountedLine>>()
   return rows.flatMap((row) => {
     const kept = parseSaleItemPricing(row.pricing_snapshot_json as string | null)
     if (!kept) return []
     const { pool, quantities } = kept
-    if (!pools.has(pool.pool_key)) pools.set(pool.pool_key, new Map(discountedLines(pool, quantities, evaluateCapturedPricingPool(pool, quantities), () => null).map((line) => [line.key, line])))
-    const line = pools.get(pool.pool_key)!.get(kept.line_key)!, cost = Number(row.cost_price_usd)
-    return [{ ...line, cost_usd: cost > 0 ? multiplyMoney4(cost, line.quantity) : null }]
+    if (!pools.has(pool.pool_key)) pools.set(pool.pool_key, new Map(discountedLines(pool, quantities, evaluateCapturedPricingPool(pool, quantities), () => undefined).map((line) => [line.key, line])))
+    const line = pools.get(pool.pool_key)!.get(kept.line_key)!
+    return [{ ...line, cost_usd: lineCost(row, line.quantity, pool.exchange_rate) }]
   })
 }
 
 /** What was taken off by hand and which of it needs an OK. Null when nothing was, or when the shop has no limit; a sale without a discount given by hand reads nothing. */
 async function readDiscountNeed(db: Db, lines: readonly DiscountedLine[], saleDiscountUsd: number): Promise<{ need: DiscountNeed | null; limit: number } | null> {
-  if (!(saleDiscountUsd > 0) && !lines.some((line) => line.off_by_hand_usd > 0)) return null
+  if (!(saleDiscountUsd > 0) && !lines.some(pricedByHand)) return null
   const setting = await db.prepare('SELECT value FROM settings WHERE key = @key').get<{ value: string | null }>({ key: DISCOUNT_LIMIT_SETTING })
   const limit = discountLimitPercent(setting?.value)
   return limit > 0 ? { need: discountNeed(lines, saleDiscountUsd, limit), limit } : null
@@ -181,7 +198,7 @@ export async function askForDiscount(env: Env, db: Db, ask: {
   if (admin instanceof Response) return admin
   const { need, limit } = found, percent = need?.percent ?? null
   // Everything that was taken off by hand, so that nothing here tells the cashier which line is below its cost.
-  const about = ask.saleDiscountUsd > 0 ? ask.lines : ask.lines.filter((line) => line.off_by_hand_usd > 0), one = about.length === 1 ? about[0] : null
+  const about = ask.saleDiscountUsd > 0 ? ask.lines : ask.lines.filter(pricedByHand), one = about.length === 1 ? about[0] : null
   const payload: DiscountPayload = {
     client_request_id: ask.requestId, branch_id: ask.branch.id, branch_name: ask.branch.name, send_to: ask.sendTo, reason: ask.reason, percent, limit, below_cost: need?.below_cost ?? false,
     item: one ? { name: ask.nameOf(one.key), quantity: one.quantity } : null, item_count: about.length,

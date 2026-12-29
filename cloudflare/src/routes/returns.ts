@@ -11,7 +11,7 @@ import { acquisitionCostResponses, canViewAcquisitionCosts, canEditAcquisitionCo
 import { fillOmittedReturnCosts } from '../lib/returnCostAccess'
 import { getDb } from '../lib/db'
 import { ordinaryBusinessMaintenanceGuard, runOrdinaryBusinessWrite } from '../lib/businessMaintenanceGuard'
-import { executeStockTransaction, stockTransactionStatementCount, stockTransactionRefusal } from '../lib/stockTransaction'
+import { executeStockTransaction, PRICE_NEEDS_OK, stockTransactionStatementCount, stockTransactionRefusal, stoppedForPrice } from '../lib/stockTransaction'
 import { selectInChunks } from '../lib/sqlBinding'
 import { localDateAtOrAfter, localDateAtOrBefore, localDateExpr } from '../lib/businessDateWindow'
 import { requireAuth, type SessionUser } from '../lib/auth'
@@ -40,6 +40,7 @@ import { assertSaleRecordBatchBounds, buildSaleRecordEventsInsert, SaleRecordEve
 import { loadReturnRecords } from '../lib/returnRecords'
 import { returnExportWindow } from '../lib/returnExportWindow'
 import { unexpectedFailureBody } from '../lib/failureText'
+import { knownCostUsd } from '../lib/discountLimit'
 import { judgeReplacementPrices, RETURN_EDIT_REPLACEMENT_FLOOR_REFUSAL, RETURN_REPLACEMENT_PRICE_REFUSAL } from '../lib/returnReplacementPrice'
 import {
   readSupplierReturnReceipt, supplierReturnReceiptStatement, supplierReturnRequest, SUPPLIER_RETURN_ID_MAX_BYTES, utf8ByteLength,
@@ -1960,7 +1961,7 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
     const meta = productMap.get(line.productId)!
     return {
       productId: line.productId, quantity: line.quantity, priceUsd: line.priceUsd, priceKhr: line.priceKhr,
-      catalogUsd: toNumber(meta.selling_price_usd), catalogKhr: toNumber(meta.selling_price_khr), costUsd: line.unitCostUsd,
+      catalogUsd: toNumber(meta.selling_price_usd), catalogKhr: toNumber(meta.selling_price_khr), costUsd: knownCostUsd(meta, returnExchangeRate),
       returned: recordedSoldLinesForReplacement(sale, returnItems, line.productId, returnExchangeRate),
     }
   }), returnExchangeRate)
@@ -2254,8 +2255,6 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
   if (branchSnapshots.some((row) => row.after < 0)) {
     return c.json({ error: 'Replacement stock changed. Reload and try again.', code: 'write_conflict' }, 409)
   }
-  // The last answer before the return is written: one that something else would refuse must not tell that the price is below the cost.
-  if (replacementPrices.belowCost) return c.json({ ...RETURN_REPLACEMENT_PRICE_REFUSAL, product_id: replacementPrices.belowCost.productId }, 403)
 
   const guardState = {
     sale: saleMeta ? { id: requestedSaleId, revision: saleMeta.write_revision, status: beforeSaleStatus, status_before_return: saleMeta.status_before_return || '' } : null,
@@ -2690,6 +2689,7 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
   let committed: Pick<NonNullable<Awaited<ReturnType<typeof readReceipt>>>,
     'return_id' | 'sale_id' | 'request_digest' | 'response_json'> | undefined
   let productNotes: ProductNotes = {}
+  if (replacementPrices.belowCost) statements.push(PRICE_NEEDS_OK)
   try {
     routeStatements += transactionStatementCount
     if (!db.batchOnce) throw new Error('Customer returns require single-attempt atomic writes')
@@ -2725,6 +2725,7 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
         }
         return c.json({ error: 'client_request_id was already used for different return data.', code: 'idempotency_conflict' }, 409)
       }
+      if (replacementPrices.belowCost && stoppedForPrice(error)) return c.json({ ...RETURN_REPLACEMENT_PRICE_REFUSAL, product_id: replacementPrices.belowCost.productId }, 403)
       const damagedRefusal = soldDamagedLotRefusal(error)
       if (damagedRefusal) return c.json(damagedRefusal, 409)
       const transactionRefusal = stockTransactionRefusal(error)
@@ -3139,7 +3140,7 @@ type ReturnedLineRef = { sale_item_id?: number | null; product_id?: number | nul
 
 /**
  * PATCH /api/returns/:id: the product id of a recorded replacement that the edit takes under what this caller may sell it at
- * (judgeReplacementPrices), or null. The replacement sale is its own sale and is not re-priced by an edit, so taking returned
+ * and under its cost (judgeReplacementPrices), or null. The replacement sale is its own sale and is not re-priced by an edit, so taking returned
  * units away (fewer units covered, or the covering line pointed at another product) could otherwise leave it priced for
  * units that are no longer returned. Only a replacement that PASSED with the lines as they were and FAILS with the edited
  * ones counts: one already under its floor (a grant holder recorded it, or it predates the unit count) never turns an
@@ -3152,24 +3153,25 @@ async function editBreaksReplacementFloor(db: ReturnType<typeof getDb>, input: {
   saleLines: readonly RefundSaleLine[] | null
   before: readonly ReturnedLineRef[]
   after: readonly ReturnedLineRef[]
-}): Promise<number | null> {
+}): Promise<{ refused: number | null; belowCost: number | null }> {
   const recorded = await db.prepare('SELECT product_id,quantity,applied_price_usd,applied_price_khr FROM return_replacement_items WHERE return_id=? ORDER BY id')
     .all<{ product_id: number | null; quantity: number; applied_price_usd: number | null; applied_price_khr: number | null }>([input.returnId])
-  if (!recorded.length) return null
+  if (!recorded.length) return { refused: null, belowCost: null }
   const productIds = [...new Set(recorded.map((row) => Number(row.product_id)).filter((id) => id > 0))]
   const catalog = new Map((await selectInChunks(productIds, 0, (chunk) => db.prepare(
-    `SELECT id,selling_price_usd,selling_price_khr,cost_price_usd FROM products WHERE id IN (${chunk.map(() => '?').join(',')})`,
-  ).all<{ id: number; selling_price_usd: number | null; selling_price_khr: number | null; cost_price_usd: number | null }>(chunk))).map((row) => [Number(row.id), row]))
+    `SELECT id,selling_price_usd,selling_price_khr,cost_price_usd,cost_price_khr FROM products WHERE id IN (${chunk.map(() => '?').join(',')})`,
+  ).all<{ id: number; selling_price_usd: number | null; selling_price_khr: number | null; cost_price_usd: number | null; cost_price_khr: number | null }>(chunk))).map((row) => [Number(row.id), row]))
   const linesFor = (items: readonly ReturnedLineRef[]) => recorded.map((row) => {
     const productId = Number(row.product_id)
     return {
       productId, quantity: Number(row.quantity), priceUsd: Number(row.applied_price_usd) || 0, priceKhr: Number(row.applied_price_khr) || 0,
-      catalogUsd: Number(catalog.get(productId)?.selling_price_usd) || 0, catalogKhr: Number(catalog.get(productId)?.selling_price_khr) || 0, costUsd: catalog.get(productId)?.cost_price_usd,
+      catalogUsd: Number(catalog.get(productId)?.selling_price_usd) || 0, catalogKhr: Number(catalog.get(productId)?.selling_price_khr) || 0, costUsd: knownCostUsd(catalog.get(productId), input.exchangeRate),
       returned: recordedSoldLinesForReplacement(input.saleLines, items, productId, input.exchangeRate),
     }
   })
-  const offender = async (items: readonly ReturnedLineRef[]) => { const { refused, belowCost } = await judgeReplacementPrices(db, input.user, linesFor(items), input.exchangeRate); return refused ?? belowCost }
-  return await offender(input.before) ? null : (await offender(input.after))?.productId ?? null
+  const judge = (items: readonly ReturnedLineRef[]) => judgeReplacementPrices(db, input.user, linesFor(items), input.exchangeRate)
+  const before = await judge(input.before), after = before.refused || before.belowCost ? null : await judge(input.after)
+  return { refused: after?.refused?.productId ?? null, belowCost: after?.belowCost?.productId ?? null }
 }
 
 // PATCH /api/returns/:id -- edit a customer return's items/reason/notes.
@@ -3467,13 +3469,15 @@ app.patch('/:id', async (c) => {
   }
 
   // The replacement sale is not re-priced by this edit, so an edit that takes returned units away could leave it under its floor
-  // (the units a returned unit covers are what let it sell below the catalog price). Refused before anything is written.
+  // (the units a returned unit covers are what let it sell below the catalog price). Refused before anything is written; below cost, as its last answer (PRICE_NEEDS_OK).
+  let replacementBelowCost: number | null = null
   if (Array.isArray(body.items) && !isAdminControlUser(user)) {
-    const offending = await editBreaksReplacementFloor(db, {
+    const floor = await editBreaksReplacementFloor(db, {
       user, returnId, exchangeRate: positiveRate(existing.exchange_rate) ?? SCHEMA_DEFAULT_EXCHANGE_RATE,
       saleLines: existing.sale_id ? editSalePriceLines : null, before: existingItems, after: newItems,
     })
-    if (offending != null) return c.json({ ...RETURN_EDIT_REPLACEMENT_FLOOR_REFUSAL, product_id: offending }, 403)
+    if (floor.refused != null) return c.json({ ...RETURN_EDIT_REPLACEMENT_FLOOR_REFUSAL, product_id: floor.refused }, 403)
+    replacementBelowCost = floor.belowCost
   }
 
   const editLotPlans: Array<{ splits: Array<{ batchId: number; quantity: number }>; plainQuantity: number }> = []
@@ -4006,6 +4010,7 @@ app.patch('/:id', async (c) => {
   })
   const hasStockWrite = touchedProductIds.size > 0 || movedDamagedLot || editReversedDamaged.length > 0 || newItems.some(item => normalizeStockAction(item) === 'damaged')
   assertSaleRecordBatchBounds(hasStockWrite ? stockTransactionStatementCount(statements.length) : statements.length, canonicalIntent, eventBytes)
+  if (replacementBelowCost != null) statements.push(PRICE_NEEDS_OK)
 
   if (hasStockWrite) {
     const own = { source: `return:${id}`, receipt: [linkedSale?.receipt_number, existing.return_number].filter(Boolean).join(' / ') }
@@ -4035,6 +4040,7 @@ app.patch('/:id', async (c) => {
       }
       return c.json({ error: 'client_request_id was already used with different return edit data.', code: 'idempotency_conflict' }, 409)
     }
+    if (replacementBelowCost != null && stoppedForPrice(error)) return c.json({ ...RETURN_EDIT_REPLACEMENT_FLOOR_REFUSAL, product_id: replacementBelowCost }, 403)
     const damagedRefusal = soldDamagedLotRefusal(error)
     if (damagedRefusal) return c.json(damagedRefusal, 409)
     if (error instanceof SaleRecordEventError) {

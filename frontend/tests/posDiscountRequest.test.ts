@@ -6,6 +6,7 @@ import { onRequestNews, type DiscountRequest, type RequestNews } from '../src/ap
 import { saleSubmitRefusalText } from '../src/api/saleSubmitErrors.ts'
 import { saleRefusalReleaseKind } from '../src/components/pos/cashShiftRefusalRelease.ts'
 import { cartDiscountLines, discountAskBody, discountAskRefusalText, discountState, discountTitle, typedPriceFields, type DiscountCartLine } from '../src/components/pos/discountRequest.ts'
+import { getCartLineId, quoteSaleCartLines } from '../src/components/pos/posCore.ts'
 import { answersDiscounts } from '../src/utils/discountApprover.ts'
 import { discountAsked, discountNeed, type DiscountedLine } from '../src/utils/discountLimit.ts'
 import { FOREGROUND_RESUME_REASON } from '../src/utils/permissionRefreshAccumulator.ts'
@@ -40,6 +41,18 @@ const asked = (lines: DiscountedLine[], status: DiscountRequest['status'], limit
   const belowCost: DiscountRequest = { id: 4, status: 'open', by: null, why: null, percent: null, asked: { lines: [{ key: 'a', product_id: 7, quantity: 1, total_usd: 9.5, asked: true }], sale: false, discount_usd: 0 } }
   assert.equal(discountState([line('a', 9.5, 0.5)], 0, '20', belowCost).kind, 'open', 'a price the till sees no need for stays asked: only the server knows the cost')
   assert.equal(discountState([line('a', 10, 0)], 0, '20', belowCost).stale, true)
+}
+{
+  // The prices as the till works them out: a typed price counts from the wholesale price on a line marked wholesale, and a wholesale price of 0 is none.
+  const state = (product: Record<string, unknown>, typed: number, extra = {}) => {
+    const priced = { id: 9, name: 'Comb', selling_price_usd: 10, selling_price_khr: 41000, ...product }
+    const item = { ...priced, pricing_product: priced, quantity: 1, branch_id: 1, price_mode: 'selling', selling_price_input_usd: typed, applied_price_usd: typed, ...extra }
+    return discountState(cartDiscountLines([item], quoteSaleCartLines([item], [], 4100), getCartLineId), 0, '20', null)
+  }
+  const marked = { display_price_mode: 'wholesale' }
+  assert.equal(state({ wholesale_price_usd: 7 }, 7, marked).kind, 'none', 'at the wholesale price nobody is asked')
+  assert.equal(state({ wholesale_price_usd: 7 }, 7).percent, 30, 'without the mark it is a discount')
+  for (const none of [0, null, undefined]) assert.deepEqual([state({ wholesale_price_usd: none }, 0.5, marked).percent, state({ wholesale_price_usd: none }, 8, marked).kind], [95, 'none'], `a wholesale price of ${none}`)
 }
 console.log('PASS the till knows when to ask, and which answer still counts')
 

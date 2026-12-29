@@ -11,6 +11,7 @@ import {
 } from './returnExchange'
 import type { ExchangeCatalogProduct } from './returnExchangeContext'
 import { planReturnMoney, ReturnMoneyError, saleReturnMoney } from './returnRefundSplit'
+import { knownCostUsd } from './discountLimit'
 import { judgeReplacementPrices, RETURN_REPLACEMENT_PRICE_REFUSAL } from './returnReplacementPrice'
 import { recordedSoldLinesForReplacement } from './returnsStock'
 
@@ -127,7 +128,7 @@ export async function priceAndQuoteExchange(input: ExchangeQuoteInputs): Promise
   const { refused, belowCost } = await judgeReplacementPrices(input.db, input.user, priced.lines.map((line) => {
     return {
       productId: line.product_id, quantity: line.quantity, priceUsd: line.unit_price_usd, priceKhr: line.unit_price_khr,
-      catalogUsd: line.catalog_usd, catalogKhr: multiplyMoney4(line.catalog_usd, rate), costUsd: line.cost_price_usd,
+      catalogUsd: line.catalog_usd, catalogKhr: multiplyMoney4(line.catalog_usd, rate), costUsd: knownCostUsd(line, rate),
       returned: recordedSoldLinesForReplacement(soldLines as never, input.returnedLines, line.product_id, rate),
     }
   }), rate)

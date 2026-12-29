@@ -25,8 +25,8 @@ async function open(limit) {
     await steps()
   })
   const saved = () => [world.row('SELECT COUNT(*) AS n FROM sales').n, world.row('SELECT COUNT(*) AS n FROM returns').n]
-  const sell = async (price, { quantity = 1, as = 'clerk' } = {}) => {
-    const answer = await shop.sell({ as, items: [{ product: SERUM, quantity, ...(price ? { price } : {}) }], payment: [{ method: 'ABA', amount_usd: (price ?? 12.5) * quantity }] })
+  const sell = async (price, { quantity = 1, as = 'clerk', product = SERUM } = {}) => {
+    const answer = await shop.sell({ as, items: [{ product, quantity,...(price ? { price } : {}) }], payment: [{ method: 'ABA', amount_usd: (price ?? 12.5) * quantity }] })
     assert.equal(answer.status, 200, JSON.stringify(answer.json))
     return answer.json.id
   }
@@ -166,5 +166,69 @@ async function open(limit) {
       await free.during(async () => free.isSaved('a shop without a limit: as before', await free.exchange(await free.sell(), BALM, HALF)))
     }
     pass('administrators, returns-only accounts and shops without a limit are as before')
+  }
+  {
+    const { shop, world, during, saved, sell, exchange, isRefused, isSaved } = await open('20')
+    const plant = (event) => world.raw.exec(`CREATE TRIGGER planted BEFORE ${event} BEGIN SELECT RAISE(ABORT,'CHECK constraint failed: planted'); END`)
+    /** The write itself fails. Both prices get that answer, and nothing is written. */
+    const same = async (name, event, [above, below]) => {
+      plant(event)
+      const before = saved(), answers = [await above(), await below()].map(({ status, body, json }) => ({ status, body: body ?? json }))
+      world.raw.exec('DROP TRIGGER planted')
+      assert.ok(answers[0].status >= 400 && !/price|floor/.test(answers[0].body.code), `${name}: ${JSON.stringify(answers[0])}`)
+      assert.deepEqual(answers[1], answers[0], name)
+      assert.deepEqual(saved(), before, name)
+    }
+    await during(async () => {
+      const sale = await sell()
+      await same('an exchange', 'DELETE ON return_create_guards', [ABOVE_COST, BELOW_COST].map((price) => () => exchange(sale, BALM, price)))
+
+      const cancel = async (id) => {
+        const row = world.row('SELECT status,return_type,updated_at FROM returns WHERE id=?', id)
+        return shop.call('POST', '/api/returns/bulk', { client_request_id: shop.key('cancel'), field: 'status', source: 'completed', target: 'cancelled',
+          items: [{ id, expected_status: row.status || 'completed', expected_method: row.return_type || 'restock', expected_updated_at: row.updated_at ?? null, replacement: { return_ids: [] } }] }, { as: 'clerk' })
+      }
+      const swapped = []
+      for (const price of [ABOVE_COST, BELOW_COST]) swapped.push(isSaved('one for one at the price it was sold at', await exchange(await sell(price, { product: BALM, as: 'admin' }), BALM, price)).id)
+      await same('a return cancelled, its replacement staying', 'DELETE ON return_bulk_guards', swapped.map((id) => () => cancel(id)))
+      const kept = await cancel(swapped[1])
+      assert.deepEqual([kept.status, kept.json.code], REFUSED, JSON.stringify(kept.json))
+
+      const old = []
+      for (const price of [ABOVE_COST, BELOW_COST]) old.push([await sell(price, { product: BALM, quantity: 2, as: 'admin' }), price])
+      const plain = await sell()
+      world.raw.exec('UPDATE sales SET money_precision_version=0,calculated_total_usd=NULL,rounding_adjustment_usd=0')
+      const back = (id, quantity) => { const sold = shop.saleItems(id)[0]; return [{ sale_item_id: sold.id, product_id: sold.product_id, quantity, applied_price_usd: sold.applied_price_usd, applied_price_khr: sold.applied_price_khr, stock_action: 'restock', branch_id: SHOP }] }
+      const older = (id, price, quantity) => shop.call('POST', '/api/returns', { client_request_id: shop.key('old'), reason: 'Too small', return_type: 'restock', sale_id: id, refund_method: 'ABA', items: back(id, quantity),
+        replacement_items: [{ product_id: BALM, quantity, branch_id: SHOP, applied_price_usd: price, applied_price_khr: Math.round(price * shop.rate) }] }, { as: 'clerk' })
+      await same('an older request', 'DELETE ON return_create_guards', [ABOVE_COST, BELOW_COST].map((price) => () => older(plain, price, 1)))
+
+      const recorded = []
+      for (const [id, price] of old) { const answer = await older(id, price, 2); assert.equal(answer.status, 200, JSON.stringify(answer.json)); recorded.push([answer.json.id, id]) }
+      const edit = ([id, sold]) => shop.call('PATCH', `/api/returns/${id}`, { client_request_id: shop.key('edit'), expected_updated_at: world.row('SELECT updated_at FROM returns WHERE id=?', id).updated_at, reason: 'Only one', items: back(sold, 1) }, { as: 'clerk' })
+      await same('the edit of a return', 'INSERT ON return_mutation_receipts', recorded.map((entry) => () => edit(entry)))
+      const left = await edit(recorded[1])
+      assert.deepEqual([left.status, left.json.code], [403, 'return_edit_replacement_floor'], JSON.stringify(left.json))
+    })
+    pass('the answer about a price comes after every other one, on every road')
+
+    await during(async () => {
+      const price = (selling, usd, khr) => {
+        // The columns of a cost are only written with this permit (lib/stockTransaction.ts).
+        world.raw.exec("INSERT INTO system_flags(key,value) SELECT 'stock_transaction_permit',value FROM system_flags WHERE key='stock_schema_epoch'")
+        world.raw.prepare('UPDATE products SET selling_price_usd=?,selling_price_khr=?,cost_price_usd=?,cost_price_khr=? WHERE id=?').run(selling, selling * shop.rate, usd, khr, BALM)
+        world.raw.exec("DELETE FROM system_flags WHERE key='stock_transaction_permit'")
+        world.fresh()
+      }
+      const stale = [409, 'customer_return_quote_stale']
+      price(0, 2.05, null)
+      isRefused('a price for a product that has none, below its cost', await exchange(await sell(), BALM, BELOW_COST), 'save', stale)
+      isSaved('at its cost', await exchange(await sell(), BALM, 2.05))
+      isSaved('no price at all', await exchange(await sell(), BALM))
+      price(2.2, 0, 2.05 * shop.rate)
+      isRefused('below a cost that is known in riel only', await exchange(await sell(), BALM, BELOW_COST), 'save', stale)
+      isSaved('above that cost', await exchange(await sell(), BALM, ABOVE_COST))
+    })
+    pass('0 is neither a price nor a cost')
   }
 })().catch((error) => { console.error(error); process.exit(1) })

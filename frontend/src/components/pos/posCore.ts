@@ -595,14 +595,15 @@ export type SaleCartLineQuote = ExactLinePricing & {
 }
 
 /** What was taken off each line by hand: its discount, and for a typed price what is missing to the price that line would show, which is the wholesale price on a
- * wholesale line and the promotion price while one runs. A typed price above it takes nothing off. */
-export function takenOffByHand(pool: CapturedPricingPool, quantities: Record<string, number>, priced: ReadonlyMap<string, ExactLinePricing>): Map<string, number> {
-  const isTyped = (line: CapturedPricingLine) => line.selling_price_input_usd != null
-  const shown = pool.lines.some(isTyped) ? evaluateCapturedPricingPool({ ...pool, lines: pool.lines.map((line) => !isTyped(line) ? line : {
-    ...line, selling_price_input_usd: null, manual: { type: 'none', value: 0 }, source: line.display_price_mode === 'wholesale' && line.product.wholesale_price_usd != null ? 'wholesale' : 'promotion' }) }, quantities) : null
+ * wholesale line and the promotion price while one runs. A typed price above it takes nothing off. A wholesale price of 0 is no price: such a product is sold at its selling price. */
+export function takenOffByHand(pool: CapturedPricingPool, quantities: Record<string, number>, priced: ReadonlyMap<string, ExactLinePricing>): Map<string, { off_by_hand_usd: number; no_shop_price: boolean }> {
+  const hasWholesalePrice = (line: CapturedPricingLine) => Number(line.product.wholesale_price_usd) > 0
+  const isOwnPrice = (line: CapturedPricingLine) => line.selling_price_input_usd != null || (line.source === 'wholesale' && !hasWholesalePrice(line))
+  const shown = pool.lines.some(isOwnPrice) ? evaluateCapturedPricingPool({ ...pool, lines: pool.lines.map((line) => !isOwnPrice(line) ? line : {
+    ...line, selling_price_input_usd: null, manual: { type: 'none', value: 0 }, source: line.display_price_mode === 'wholesale' && hasWholesalePrice(line) ? 'wholesale' : 'promotion' }) }, quantities) : null
   return new Map(pool.lines.map((line) => {
-    const amounts = priced.get(line.line_key)!
-    return [line.line_key, isTyped(line) ? Math.max(0, subtractMoney4(shown!.get(line.line_key)!.total_usd, amounts.total_usd)) : amounts.manual_discount_usd]
+    const amounts = priced.get(line.line_key)!, shop = isOwnPrice(line) ? shown!.get(line.line_key)! : null
+    return [line.line_key, shop ? { off_by_hand_usd: Math.max(0, subtractMoney4(shop.total_usd, amounts.total_usd)), no_shop_price: !(shop.gross_usd > 0) } : { off_by_hand_usd: amounts.manual_discount_usd, no_shop_price: false }]
   }))
 }
 
@@ -629,7 +630,7 @@ export function quoteSaleCartLines(cart: readonly ProductRecord[], rules: readon
   const offByHand = takenOffByHand(pool, quantities, amounts)
   return new Map(lines.map(line => {
     const amount = amounts.get(line.line_key)!
-    return [line.line_key, { ...amount, client_line_key: line.line_key, pricing_source: line.source, off_by_hand_usd: offByHand.get(line.line_key)!,
+    return [line.line_key, { ...amount, client_line_key: line.line_key, pricing_source: line.source, off_by_hand_usd: offByHand.get(line.line_key)!.off_by_hand_usd,
       ...(line.display_price_mode === 'selling' || line.display_price_mode === 'wholesale' ? { display_price_mode: line.display_price_mode } : {}),
       ...(line.selling_price_input_usd == null ? {} : { selling_price_input_usd: line.selling_price_input_usd }),
       pricing_quote: { gross_usd: amount.gross_usd, product_discount_usd: amount.product_discount_usd, manual_discount_usd: amount.manual_discount_usd, total_usd: amount.total_usd, total_khr: amount.total_khr } }]

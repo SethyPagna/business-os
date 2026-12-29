@@ -45,7 +45,7 @@ import { SaleMoneyContractError } from './saleMoneyPrecision'
 import { DAMAGED_STOCK_NO_ROOM, soldDamagedLotRefusal, soldDamagedLotStatements } from './saleTransitions'
 import { buildSaleRecordEventsInsert, sha256Hex } from './saleRecordEvents'
 import { normalizeSearchText } from './searchMatch'
-import { stockTransactionRefusal, stockTransactionStatementCount } from './stockTransaction'
+import { PRICE_NEEDS_OK, stockTransactionRefusal, stockTransactionStatementCount, stoppedForPrice } from './stockTransaction'
 import { recordStockCrossings } from './stockCrossingAlert'
 import { TAGGED_DISPOSAL_MOVEMENT_TYPE } from './stockCondition'
 import { formatSaleTelegramLines, sendReturnTelegramEvent } from './telegram'
@@ -666,7 +666,7 @@ export async function createExchangeReturnV1(args: ExchangeCreateArgs): Promise<
     if (mapped) return mapped
     return reply(400, { error: (error as Error).message, code: 'return_too_large' })
   }
-  if (belowCostProductId !== null) return reply(409, { ...REVIEWED_REPLACEMENT_PRICE_REFUSAL, product_id: belowCostProductId })
+  if (belowCostProductId !== null) statements.push(PRICE_NEEDS_OK)
 
   // ---- commit ------------------------------------------------------------------------------------------------------------------------
   let committed: { return_id: number; sale_id: number | null; request_digest: string; response_json: string } | undefined
@@ -703,6 +703,7 @@ export async function createExchangeReturnV1(args: ExchangeCreateArgs): Promise<
         }
         return reply(409, { error: 'client_request_id was already used for different return data.', code: 'idempotency_conflict' })
       }
+      if (belowCostProductId !== null && stoppedForPrice(error)) return reply(409, { ...REVIEWED_REPLACEMENT_PRICE_REFUSAL, product_id: belowCostProductId })
       const damagedRefusal = soldDamagedLotRefusal(error)
       if (damagedRefusal) return reply(409, { ...damagedRefusal })
       const refusal = stockTransactionRefusal(error)

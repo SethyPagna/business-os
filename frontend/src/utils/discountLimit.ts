@@ -13,8 +13,20 @@ export function discountLimitPercent(setting: unknown): number {
   return percent >= 0 && percent <= 100 ? percent : DISCOUNT_LIMIT_DEFAULT
 }
 
-/** `cost_usd` is what the whole line cost the shop, and only the server knows it. */
-export type DiscountedLine = { key: string; product_id: number; quantity: number; total_usd: number; off_by_hand_usd: number; cost_usd?: number | null }
+/** `no_shop_price`: a price was given by hand where the shop has set none, so there is nothing it could be off from. `cost_usd` is what the whole line cost the shop, and only
+ * the server knows it. */
+export type DiscountedLine = { key: string; product_id: number; quantity: number; total_usd: number; off_by_hand_usd: number; no_shop_price?: boolean; cost_usd?: number | null }
+
+/** Whether the price of a line is the seller's own. Only such a price can need an OK: what the shop itself has set never does. */
+export const pricedByHand = (line: DiscountedLine): boolean => line.off_by_hand_usd > 0 || line.no_shop_price === true
+
+/** What one piece cost the shop in dollars, or null when that is not known: 0 and an empty box are no cost, and one that is kept in riel only counts at the rate of the sale. */
+export function knownCostUsd(row: { cost_price_usd?: unknown; cost_price_khr?: unknown } | null | undefined, exchangeRate: number): number | null {
+  const usd = Number(row?.cost_price_usd), khr = Number(row?.cost_price_khr)
+  if (usd > 0) return usd
+  return khr > 0 && exchangeRate > 0 ? Math.round(khr / exchangeRate * 10000) / 10000 : null
+}
+
 /** What needs an OK: lines, the discount on the whole sale, or both. `percent` is null when a price is only below cost. */
 export type DiscountNeed = {
   percent: number | null
@@ -31,7 +43,7 @@ export function discountNeed(lines: readonly DiscountedLine[], saleDiscountUsd: 
   if (!(limit > 0)) return null
   const percentOver = (off: number, before: number) => off > 0 && off - before * limit / 100 > ROUNDING_USD ? Math.min(100, Math.round(off / before * 10000) / 100) : null
   const isBelowCost = (line: DiscountedLine, paid: number) => Number(line.cost_usd) > 0 && Number(line.cost_usd) - paid > ROUNDING_USD
-  const found = lines.filter((line) => line.off_by_hand_usd > 0)
+  const found = lines.filter(pricedByHand)
     .map((line) => ({ key: line.key, percent: percentOver(line.off_by_hand_usd, line.total_usd + line.off_by_hand_usd), below_cost: isBelowCost(line, line.total_usd) }))
     .filter((line) => line.percent !== null || line.below_cost)
   const off = lines.reduce((sum, line) => sum + line.off_by_hand_usd, 0)
@@ -50,7 +62,7 @@ export function discountNeed(lines: readonly DiscountedLine[], saleDiscountUsd: 
 export type DiscountAsked = { lines: { key: string; product_id: number; quantity: number; total_usd: number; asked: boolean }[]; sale: boolean; discount_usd: number }
 
 export function discountAsked(lines: readonly DiscountedLine[], saleDiscountUsd: number): DiscountAsked {
-  return { lines: lines.map((line) => ({ key: line.key, product_id: line.product_id, quantity: line.quantity, total_usd: line.total_usd, asked: line.off_by_hand_usd > 0 })), sale: saleDiscountUsd > 0, discount_usd: saleDiscountUsd }
+  return { lines: lines.map((line) => ({ key: line.key, product_id: line.product_id, quantity: line.quantity, total_usd: line.total_usd, asked: pricedByHand(line) })), sale: saleDiscountUsd > 0, discount_usd: saleDiscountUsd }
 }
 
 const sameLine = (asked: DiscountAsked['lines'][number], line: DiscountedLine | undefined) =>
