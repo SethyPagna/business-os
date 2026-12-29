@@ -90,4 +90,35 @@ const pass = (name) => console.log(`PASS ${name}`)
     assert.deepEqual([s2.change_khr, s2.change_exchange_rate], [20000, CHANGE_RATE], '$5.00 too much at 4,000')
   })
   pass('money handed over too much comes back at the change rate of the shop, as at the till')
+  // The payment of the new sale corrected: Not Paid, then paid again with the same refund credit.
+  const correct = async (made) => {
+    const id = replacementOf(made).id
+    const rows = JSON.parse(shop.saleRow(id).payment_details)
+    ok(await shop.status(id, 'awaiting_payment'), 'back to Not Paid')
+    ok(await shop.settle(id, rows, { replace_existing_payment: true }), 'paid again')
+    return shop.saleRow(id)
+  }
+
+  await world.run(async () => {
+    ok(await shop.call('POST', '/api/shifts/open', { branch_id: SHOP, opening_float_usd: 100, opening_float_khr: FLOAT_KHR }), 'open a shift')
+    await nextSecond()
+    const sale = await sell()
+    const made = ok(await create(sale, cheaper, await quoteFor(sale, cheaper), khr), 'exchange')
+    const before = await drawer()
+    const paid = await correct(made)
+    assert.deepEqual([paid.change_usd, paid.change_khr], [20, 81600], '$20.00 back stays at 4,080')
+    // A corrected payment does not say which notes left, so the drawer counts no change for it and marks it for review.
+    const after = await drawer()
+    assert.deepEqual([before.usd, before.khr, after.usd, after.khr], [100, FLOAT_KHR - 81600, 100, FLOAT_KHR])
+  })
+  pass('a corrected payment of the new sale keeps the riel of the rate of the sale: 81,600, not 80,000')
+
+  await world.run(async () => {
+    ok(await shop.call('POST', '/api/shifts/open', { branch_id: SHOP, opening_float_usd: 100, opening_float_khr: FLOAT_KHR }), 'open a shift')
+    const sale = await sell()
+    const dearer = { product_id: NIGHT, applied_price_usd: 30 }
+    const made = ok(await create(sale, dearer, await quoteFor(sale, dearer), { details: [{ method: 'Cash', amount_usd: 10 }], change_currency: 'KHR' }), 'exchange')
+    assert.equal((await correct(made)).change_khr, 20000, '$5.00 too much stays at 4,000')
+  })
+  pass('change on money handed over stays at the change rate of the shop after a correction')
 })().catch((error) => { console.error(error); process.exit(1) })

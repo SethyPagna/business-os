@@ -5,7 +5,7 @@ import {
   capturedPricingMetadata, capturePricingProduct, evaluateCapturedPricingPool, serializeSaleItemPricing,
   type CapturedPricingPool, type ExactLinePricing, type ReceiptAllocationContext,
 } from './saleItemPricing'
-import { computeSaleTotals, resolveChangeExchangeRate } from './saleTotals'
+import { computeSaleTotals, giveBackRate } from './saleTotals'
 
 // One-step exchange for a money-v1 sale (owner, 22 Oct 2026: "replacement actually isn't replacing but changing or adding
 // both ... the customer pays, or gets back, the difference").
@@ -144,14 +144,6 @@ export function priceExchangeLines(input: {
     total_usd: totals.totalUsd, total_khr: totals.totalKhr,
   }
 }
-
-/**
- * The riel rate of what goes back to the customer. Owner, 28 Dec 2026: money given back for goods (the new goods cost less than
- * what came back) is counted at the rate of the original sale; change on money handed over too much stays at the shop's change rate.
- * One exchange never has both: nothing is taken from a customer who is owed money (settleExchange).
- */
-const giveBackRate = (totalUsd: number, creditUsd: number, changeRateSetting: unknown, saleRate: number): number =>
-  creditUsd > totalUsd ? saleRate : resolveChangeExchangeRate(changeRateSetting, saleRate)
 
 export function buildExchangeQuoteV1(input: {
   saleId: number
