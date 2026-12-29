@@ -68,7 +68,8 @@ export function exchangeOverpaymentUsd(rows: readonly SettlementRow[], exchange:
   if (due.kind === 'give') return due.usd
   if (due.kind === 'even') return 0
   const { paidEquivalentUsd } = settlementTotals(rows, exchange.exchange_rate)
-  return Math.max(0, Math.round((paidEquivalentUsd - due.usd) * 10000) / 10000)
+  // Only the float noise is taken off: rounding to four places here lost up to 100 riel of change.
+  return Math.max(0, Math.round((paidEquivalentUsd - due.usd) * 1e12) / 1e12)
 }
 
 /** What a give-back or an overpayment comes to in riel: at the quote's change rate (`change_exchange_rate`), rounded DOWN to 100 (the drawer never hands out more than is owed). */

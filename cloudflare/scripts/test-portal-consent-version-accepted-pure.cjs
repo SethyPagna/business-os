@@ -1,5 +1,5 @@
 // Storefront consent versions. Owner, 20 Oct 2026: the age-16 wording moved the
-// version to portal-legal-2026-10-20 and nothing earlier is accepted, so every
+// version to portal-legal-2026-10-20 (moved on since, for the sentences about Telegram) and nothing earlier is accepted, so every
 // account agrees again; an account is current only with that exact version AND
 // a stored age confirmation (age_confirmed_at, migration 0262).
 //
@@ -17,9 +17,9 @@ const Module = require('module')
 const { openDb } = require('./harness/d1compat.cjs')
 
 const MIGRATIONS_DIR = path.join(__dirname, '..', 'migrations')
-const CURRENT = 'portal-legal-2026-10-20'
-const EARLIER = 'portal-legal-2026-09-30'
-const OLDEST = 'portal-legal-2026-09-07'
+const { CONSENT_VERSION: CURRENT } = require('./harness/consent_version.cjs')
+const EARLIER = 'portal-legal-2026-10-20'
+const OLDEST = 'portal-legal-2026-09-30'
 
 function wrap(rawDb) {
   return {
@@ -82,10 +82,14 @@ const accounts = loadReal('lib/portalAccounts.ts', {
 })
 
 const jar = { value: null }
+// G38 S3f: the session module now reads the plan limits and the ISO helpers (loader only; no assertion changed).
+const planTier = loadReal('lib/planTier.ts')
 const session = loadReal('lib/portalSession.ts', {
   './db': dbModule,
   './portalAccounts': accounts,
   './anonymousCustomer': anonymousCustomer,
+  './planTier': planTier,
+  './portalTelegramToken': loadReal('lib/portalTelegramToken.ts', { './phone': phone, './planTier': planTier }),
   'hono/cookie': { getCookie: () => jar.value, setCookie: (_c, _n, value) => { jar.value = value }, deleteCookie: () => { jar.value = null } },
 })
 const pending = []
@@ -111,8 +115,9 @@ let passed = 0
 async function check(name, fn) { await fn(); passed += 1; console.log(`PASS ${name}`) }
 
 async function run() {
-  await check('the Worker records the 20 Oct 2026 policy version', () => {
+  await check('the Worker records a version newer than every earlier one', () => {
     assert.strictEqual(accounts.PORTAL_CONSENT_VERSION, CURRENT)
+    assert.ok(CURRENT > EARLIER && EARLIER > OLDEST, CURRENT)
   })
 
   await check('only the current version is accepted; every earlier or unknown one is refused', () => {

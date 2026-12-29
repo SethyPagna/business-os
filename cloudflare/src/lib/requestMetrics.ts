@@ -34,8 +34,8 @@
 // NOT COUNTED: code that calls env.DB.prepare()/batch() directly instead of
 // going through D1Compat (lib/maintenance.ts, lib/productWrites.ts,
 // lib/backup.ts and a handful of route sites). Those statements are invisible
-// here until they move onto D1Compat. The queue() consumers in index.ts run
-// outside any scope and are not counted either.
+// here until they move onto D1Compat. Of the queue() consumers in index.ts only
+// the import one runs in a scope (runBackground).
 // The separate invocation budget includes getMaintenance's raw dispatch and
 // attached background/late attempts. It is shared only by work belonging to
 // this invocation; it does not make other uninstrumented raw routes complete.
@@ -117,6 +117,8 @@ export type RequestMetrics = {
   flags: Record<string, FlagState>
   sealed: boolean
   late: number
+  // 'METHOD template' as registered in code ('BG bg:label' for a job), on the accumulator before it is sealed to its listeners; never a raw path.
+  route?: string
 }
 
 export const REQUEST_METRICS_HOOK_KEY = 'business-os.request-metrics.v1'
@@ -417,6 +419,7 @@ export function createRequestMetricsMiddleware(options: RequestMetricsOptions = 
     try { c.set(CONTEXT_KEY, acc) } catch { /* the accumulator still works through the store */ }
     await store.run(acc, () => next())
     acc.sealed = true
+    try { acc.route = `${String(c.req.method || '').toUpperCase().slice(0, 8)} ${sanitizeTemplate(c.req.routePath)}` } catch { /* no route: no line of its own */ }
     notifySealed(acc, c.env, waitUntilOf(c))
     try {
       const state = cacheStateOf(acc)
@@ -464,10 +467,15 @@ export async function runBackground<T>(env: Env | undefined, label: string, fn: 
     throw error
   } finally {
     acc.sealed = true
-    notifySealed(acc, env)
+    const template = `bg:${String(label).replace(/[^a-z0-9:_-]/gi, '_').slice(0, 80)}`
+    acc.route = `BG ${template}`
+    // A job has no waitUntil: what its seal starts is awaited here, and never fails the job.
+    const started: Promise<unknown>[] = []
+    notifySealed(acc, env, (promise) => { started.push(promise) })
+    await Promise.allSettled(started)
     writeDatapoint(env, {
       kind: 'bg',
-      template: `bg:${String(label).replace(/[^a-z0-9:_-]/gi, '_').slice(0, 80)}`,
+      template,
       method: 'BG',
       status,
       cache: 'bypass',

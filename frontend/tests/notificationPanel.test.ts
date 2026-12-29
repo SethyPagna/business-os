@@ -107,6 +107,8 @@ try {
     await page.goto(`http://127.0.0.1:${address.port}/?lang=${language}${extra}`)
     await page.getByRole('button', { name: packs[language].notifications }).click()
     await page.locator('[data-notification-item-id]').first().waitFor()
+    // The chips are measured anew once the fonts are there: what folds is settled two frames later.
+    await page.evaluate(() => document.fonts.ready.then(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done(true))) })))
     return page
   }
 
@@ -174,7 +176,14 @@ try {
     return chosen.width > 0 && chosen.left >= box.left - 1 && chosen.right <= box.right + 1
   })
   const itemIds = (page: Page) => page.locator('[data-notification-item-id]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-notification-item-id')))
-  const focusOnMore = (page: Page) => page.waitForFunction(() => !!document.activeElement?.closest('[data-rail-more]'), null, { timeout: 2000 })
+  // The list draws its button anew when it closes: focus counts once the same button has held it for some frames, else a key pressed
+  // in between goes to a button that is already gone.
+  const focusOnMore = (page: Page) => page.waitForFunction(() => {
+    const seen = window as unknown as { moreFocus?: { node: Element | null; frames: number } }
+    const node = document.activeElement?.closest('[data-rail-more]') ? document.activeElement : null
+    seen.moreFocus = node && seen.moreFocus?.node === node ? { node, frames: seen.moreFocus.frames + 1 } : { node, frames: 0 }
+    return !!node && seen.moreFocus.frames >= 5
+  }, null, { timeout: 4000, polling: 'raf' })
 
   for (const language of ['en', 'km'] as const) await check(`kind chips ${language}: names, order, one scrolling row of rectangles from 1024px`, async () => {
     const page = await open(language, 1280)

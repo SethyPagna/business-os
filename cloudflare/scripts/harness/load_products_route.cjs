@@ -119,7 +119,7 @@ function createProductsRouteHarness(options = {}) {
   async function request(method, pathname, body) {
     const init = { method, headers: { 'content-type': 'application/json' } }
     if (body !== undefined) init.body = JSON.stringify(body)
-    const res = await app.request(`http://local${pathname}`, init, { DB: raw }, executionCtx)
+    const res = await app.request(`http://local${pathname}`, init, { DB: raw, ...(options.env || {}) }, executionCtx)
     return { status: res.status, json: await res.json().catch(() => null) }
   }
 

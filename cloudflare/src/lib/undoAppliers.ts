@@ -110,6 +110,8 @@ export interface UndoApplierEffects {
   broadcasts: Array<{ channel: BroadcastChannel; payload: Record<string, unknown> }>
   /** Removed products this step brought back, removed again or left on sale, by name (lib/removedProducts.ts): the route adds them to its answer. */
   products?: ProductNotes
+  /** Products a replay left as they are because they were changed meanwhile, by name: the route adds them to its answer. */
+  kept?: string[]
 }
 
 /** Send a peer broadcast now, or record it for the route to send after its bump. */
@@ -161,6 +163,8 @@ export const UNDO_MERGE_CONFLICT_RETRY_CODE = 'merge_conflict_retry'
 // The history entry no longer matches the server (a stale generation, pointer
 // or receipt): refresh history and try again.
 export const UNDO_HISTORY_STALE_CODE = 'undo_history_stale'
+/** A save added rows to the record while it was being undone (lib/productFillDetails.ts): the same record is undone again. */
+export const UNDO_RECORD_GREW_CODE = 'undo_record_grew'
 // This direction was already replayed (by another tab or device).
 export const UNDO_ALREADY_DONE_CODE = 'undo_already_done'
 // The saved replay details are missing, invalid or cannot be checked, so the
@@ -4677,10 +4681,12 @@ const APPLIERS: Record<string, UndoApplierDef> = {
       if (!ctx.user) throw new UndoConflictError('The signed-in user is required to replay this action.')
       const { BRAND_LIBRARY_CHANGED, replayProductFill } = await import('./productFillDetails')
       const { actorId } = await import('./actorSnapshot')
-      const ids = await replayProductFill(getDb(ctx.env), { id: actorId(ctx.user), name: actorSnapshot(ctx.user) }, ctx.direction, payload)
+      const { ids, kept } = await replayProductFill(getDb(ctx.env), { id: actorId(ctx.user), name: actorSnapshot(ctx.user) }, ctx.direction, payload, ctx.historyId)
+      if (ctx.effects) ctx.effects.kept = kept
       await bumpChange(ctx, payload.library ? ['products', 'settings'] : ['products'])
       await announceChange(ctx, 'products', { action: 'update', id: ids[0] })
       if (payload.library) await announceChange(ctx, 'settings', BRAND_LIBRARY_CHANGED)
+      if (payload.listed) await announceChange(ctx, 'categories', { action: 'update' })
     },
   },
   // Payload shape: { applier: 'supplier.backfill', snapshot_id }. The snapshot

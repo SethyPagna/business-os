@@ -7,6 +7,11 @@
 //   - loyalty_points_enabled      -> whether customers earn and spend points
 //   - customer_portal_signup_enabled -> whether strangers may open website accounts
 //   - pos_discount_admin_percent  -> from which discount an administrator must confirm
+//   - customer_portal_telegram_signin_enabled, _bot_name, _connected_at
+//                                 -> whether customers sign in with Telegram, and which
+//                                    bot the website sends them to. By name: the website's
+//                                    own Telegram link (customer_portal_telegram_label)
+//                                    belongs to whoever edits the website
 //   - inventory_saved_reasons     -> which reason for removed stock is a loss (its own route, PUT /api/inventory/reasons, keeps the marks)
 //   - drive_sync_*                -> the Drive connection, its tokens, and its
 //                                    recorded authoriser (lib/driveSyncAuthority)
@@ -20,7 +25,8 @@
 // ('Telegram_Chat_ID ') is caught too. Suffix and prefix matched so the next
 // integration's credential row is covered the day it lands.
 
-const ADMIN_ONLY_SETTING_KEYS = new Set(['telegram_chat_id', 'audit_log_retention_days', 'loyalty_points_enabled', 'customer_portal_signup_enabled', 'pos_discount_admin_percent', 'inventory_saved_reasons'])
+const ADMIN_ONLY_SETTING_KEYS = new Set(['telegram_chat_id', 'audit_log_retention_days', 'loyalty_points_enabled', 'customer_portal_signup_enabled', 'pos_discount_admin_percent', 'inventory_saved_reasons',
+  'customer_portal_telegram_signin_enabled', 'customer_portal_telegram_bot_name', 'customer_portal_telegram_connected_at'])
 const ADMIN_ONLY_SETTING_PREFIXES = ['drive_sync_']
 const ADMIN_ONLY_SETTING_SUFFIXES = ['_refresh_token', '_token', '_secret', '_api_key', '_password']
 

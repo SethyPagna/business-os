@@ -16,11 +16,13 @@ import { promotedRankReadsDiscountOnly } from './promotionRulesSql'
 
 export const LIST_ORDER_SWITCH = 'list_walk'
 
-type ListOrder = 'name' | 'newest'
+type ListOrder = 'name' | 'newest' | 'plain' | 'plain-desc'
 const ORDERS: Record<string, ListOrder> = {
   'family_promoted DESC, family_name ASC': 'name',
   'family_promoted DESC, latest_created_at DESC, family_name ASC': 'newest',
 }
+// A list without promotions (the pictures-only role): its own orders, so a kept one is never the till's, which leads with promoted products.
+const PLAIN_ORDERS: Record<string, ListOrder> = { 'family_name ASC': 'plain', 'family_name DESC': 'plain-desc' }
 
 export interface ListOrderRead {
   db: D1Compat
@@ -31,13 +33,15 @@ export interface ListOrderRead {
   promotedRankSql?: string
   /** Any other option that changes which rows are ranked or how: the walk answers none of them. */
   other: boolean
+  /** See RankedScope.plain. */
+  plain?: boolean
 }
 
 /** Which stored order answers this read, or null when only the sorted statement does: no filter, no join, a known order. */
 export function storedListOrder(read: ListOrderRead): ListOrder | null {
-  if (read.other || read.joinSql.trim() !== '' || !read.promotedRankSql) return null
+  if (read.other || read.joinSql.trim() !== '' || Boolean(read.plain) === Boolean(read.promotedRankSql)) return null
   if (read.whereSql.replace(/\s+/g, ' ').trim() !== 'WHERE p.is_active = 1') return null
-  return ORDERS[read.familyOrderSql] ?? null
+  return (read.plain ? PLAIN_ORDERS : ORDERS)[read.familyOrderSql] ?? null
 }
 
 // What decides which products lead: the promoted condition and the rule values it binds. Its clock (@promoNow) is not part of it: the kept order ends at the next promotion edge.
@@ -82,6 +86,8 @@ export function mergeListOrder(walk: readonly ListFamily[], apart: readonly List
     }
     families.push(...added.slice(next))
   }
+  // The sort is stable, so families with one name stay in key order, as the statement's ties do.
+  if (order === 'plain-desc') families.sort((a, b) => compareStored(b.fn, a.fn))
   // The sort is stable, so families created at the same moment stay in name order.
   if (order === 'newest') families.sort((a, b) => (a.c === b.c ? 0 : a.c === null ? 1 : b.c === null ? -1 : compareStored(b.c, a.c)))
   if (!promoted.size) return families.map((family) => family.k)
@@ -136,9 +142,11 @@ const textOrNull = (value: unknown): value is string | null => value === null ||
 /** The ordered keys and total of an unfiltered list, or null when the walk does not answer this read (the caller runs the sorted statement). */
 export async function readStoredListOrder(read: ListOrderRead, stamped: boolean): Promise<{ keys: string[]; total: number; proof: ListProof } | null> {
   const order = storedListOrder(read)
-  if (!order || !read.promotedRankSql) return null
-  const [walk, apart, lead] = listOrderStatements(order, read.promotedRankSql, promotedRankReadsDiscountOnly(read.promotedRankSql))
-  const statements = [{ sql: walk }, { sql: apart }, { sql: lead, params: read.params }, { sql: stamped ? LIST_STAMP_SQL : NEWEST_PRODUCT_SQL }]
+  if (!order) return null
+  const promotedSql = read.promotedRankSql
+  const [walk, apart, lead] = listOrderStatements(order, promotedSql || '0', Boolean(promotedSql) && promotedRankReadsDiscountOnly(promotedSql as string))
+  // A list without promotions has nothing to lead: it asks no third statement.
+  const statements = [{ sql: walk }, { sql: apart }, ...(promotedSql ? [{ sql: lead, params: read.params }] : []), { sql: stamped ? LIST_STAMP_SQL : NEWEST_PRODUCT_SQL }]
   const answers = await read.db.batch(statements)
   // Never a partial list: an answer that is not whole is no answer.
   if (answers.length !== statements.length || answers.some((answer) => !Array.isArray(answer?.results))) return null
@@ -153,6 +161,6 @@ export async function readStoredListOrder(read: ListOrderRead, stamped: boolean)
     if (typeof row.k !== 'string' || typeof row.fn !== 'string' || !textOrNull(row.c)) return null
     others.push({ k: row.k, fn: row.fn, c: row.c })
   }
-  const keys = mergeListOrder(families, others, new Set(rowsOf(2).map((row) => String(row.k))), order)
-  return { keys, total: keys.length, proof: proofOf(rowsOf(3)[0], stamped) }
+  const keys = mergeListOrder(families, others, new Set(promotedSql ? rowsOf(2).map((row) => String(row.k)) : []), order)
+  return { keys, total: keys.length, proof: proofOf(rowsOf(statements.length - 1)[0], stamped) }
 }

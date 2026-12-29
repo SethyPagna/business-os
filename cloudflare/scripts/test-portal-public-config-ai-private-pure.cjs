@@ -92,6 +92,14 @@ const ctx = { waitUntil(p) { p?.catch?.(() => {}) }, passThroughOnException() {}
     assert.equal(body.intro, '')
   })
 
+  await check('recordsAt says turso only on a Worker with a Turso address, and never the address', async () => {
+    const at = async (more) => (await portal.default.request('https://shop.test/config', {}, { ...env, ...more }, ctx)).text()
+    for (const more of [{}, { TURSO_DB_URL: '' }]) assert.equal(JSON.parse(await at(more)).recordsAt, 'cloudflare')
+    const text = await at({ TURSO_DB_URL: 'libsql://some-database.turso.io', TURSO_AUTH_TOKEN: 'some-key' })
+    assert.equal(JSON.parse(text).recordsAt, 'turso')
+    assert.doesNotMatch(text, /some-database|some-key|libsql/)
+  })
+
   await check('/config and /bootstrap both use the public builder; no public route returns the raw config', async () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'portal.ts'), 'utf8')
     for (const route of ["app.get('/config'", "app.get('/bootstrap'"]) {

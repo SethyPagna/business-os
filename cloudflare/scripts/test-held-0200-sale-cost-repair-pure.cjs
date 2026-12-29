@@ -1118,6 +1118,31 @@ check('held: outside deploy chain, after dependencies including0195; independent
     }
     assert.equal(removalKindFile(text, migrationText + '\nUPDATE inventory_movements SET quantity = 0;'), false, 'control: a repair that writes movements is a dependency')
   }
+  // 0350: one UPDATE of inventory_movements.removal_kind between two read-only assertions, reading that table alone. The repair writes no movement and never
+  // names the column, so neither order changes what the other sees.
+  const testersLostFile = (text, repairText) => {
+    const statements = splitStatements(sqlCode(text)).map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean)
+    const assertion = /^SELECT CASE WHEN .+ THEN 1 ELSE json_extract\('\[\]','\$\[\w+\]'\) END$/
+    return statements.length === 3 && assertion.test(statements[0]) && assertion.test(statements[2])
+      && /^UPDATE inventory_movements SET removal_kind = 'lost' WHERE id IN \( SELECT id FROM \( .+ \) WHERE used AND NOT \([^)]+\) \)$/.test(statements[1])
+      && !/\b(INSERT|DELETE FROM|REPLACE INTO|DROP|CREATE|ALTER|PRAGMA)\b/i.test(statements.join(' ')) && (statements.join(' ').match(/\bUPDATE\b/gi) || []).length === 1
+      && !/\b(sales|sale_items|return_items|returns|branches|products|product_batches|audit_logs|undo_snapshots|sale_cost_repair\w*)\b/i.test(statements.join(' '))
+      && !repairWrites(repairText).includes('inventory_movements') && !namedIn(repairText)('removal_kind')
+  }
+  const testersLost = chain.filter((file) => file === '0350_testers_gifts_are_lost.sql' && testersLostFile(chainText(file), migrationText))
+  if (chain.includes('0350_testers_gifts_are_lost.sql')) {
+    assert.deepEqual(testersLost, ['0350_testers_gifts_are_lost.sql'])
+    const text = chainText(testersLost[0])
+    for (const [label, wrong] of [
+      ['a business write after it', text + '\nUPDATE sale_items SET cost_price_usd = 1;'],
+      ['a second column is written', text.replace("SET removal_kind = 'lost'", "SET removal_kind = 'lost', unit_cost_usd = 0")],
+      ['a table the repair writes is read', text.replace('WHERE used AND NOT', 'WHERE id IN (SELECT id FROM sale_items) AND used AND NOT')],
+    ]) {
+      assert.notEqual(wrong, text, label)
+      assert.equal(testersLostFile(wrong, migrationText), false, 'control: still a dependency: ' + label)
+    }
+    assert.equal(testersLostFile(text, migrationText + '\nUPDATE inventory_movements SET quantity = 0;'), false, 'control: a repair that writes movements is a dependency')
+  }
   // 0340: one flag of its own, three triggers on products that write only that flag, and two indexes. The repair writes neither products nor received dates nor flags and never names
   // the flag, so no trigger fires in it, nothing it reads is changed, and neither order changes what the other sees.
   const listStampFile = (text, repairText) => {
@@ -1173,7 +1198,7 @@ check('held: outside deploy chain, after dependencies including0195; independent
     }
     for (const table of ['sales', 'returns', 'products']) assert.equal(insertGuardsFile(text, migrationText + '\nINSERT INTO ' + table + '(id) VALUES (1);'), false, 'control: a repair that inserts into it is a dependency: ' + table)
   }
-  const dependencies = chain.filter((f) => !removalKind.includes(f) && !insertGuards.includes(f) && !listStamp.includes(f) &&!oldSalesMark.includes(f) && !costReviewDdl.includes(f)&& !(f === '0273_conflict_marks_and_indexes.sql' && conflictMarksFile(chainText(f))) && !admissionGuards.includes(f) && !indexOnly(chainText(f)) && !indexWithAssertionsOnly(chainText(f)) && !indexChangesOnly(chainText(f), migrationText, chain.filter((g) => g < f).map(chainText).join('\n')) && !additiveUnread(chainText(f), migrationText) && !schemaOnlyUnread(chainText(f), migrationText) && !mixed.includes(f) && !flagOnly.includes(f) && !backfills.includes(f) && !revisionTriggers.includes(f) && !systemMark.includes(f) && !loyaltyResets.includes(f) && !derivedDaily.includes(f) && touched.some(namedIn(chainText(f))))
+  const dependencies = chain.filter((f) => !testersLost.includes(f) && !removalKind.includes(f) &&!insertGuards.includes(f) && !listStamp.includes(f) &&!oldSalesMark.includes(f) && !costReviewDdl.includes(f)&& !(f === '0273_conflict_marks_and_indexes.sql' && conflictMarksFile(chainText(f))) && !admissionGuards.includes(f) && !indexOnly(chainText(f)) && !indexWithAssertionsOnly(chainText(f)) && !indexChangesOnly(chainText(f), migrationText, chain.filter((g) => g < f).map(chainText).join('\n')) && !additiveUnread(chainText(f), migrationText) && !schemaOnlyUnread(chainText(f), migrationText) && !mixed.includes(f) && !flagOnly.includes(f) && !backfills.includes(f) && !revisionTriggers.includes(f) && !systemMark.includes(f) && !loyaltyResets.includes(f) && !derivedDaily.includes(f) && touched.some(namedIn(chainText(f))))
   assert.ok(['sale_items', 'return_items', 'catalog_cost_repair_0195_backup'].every((t) => touched.includes(t)), 'control: the scan sees the two tables it writes and the 0195 backup it reads')
   assert.ok(dependencies.includes('0195_catalog_cost_on_hand.sql'), 'control: the scan finds 0195')
   assert.ok(indexOnly('-- x\nCREATE INDEX IF NOT EXISTS i ON sale_items(id);\nCREATE UNIQUE INDEX j ON sale_items(id);'), 'control: an index-only file is skipped')

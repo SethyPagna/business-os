@@ -42,7 +42,7 @@ for (const gone of ['PRODUCT_FILTERS_TTL_SECONDS', 'PRODUCT_LIST_LEGACY_CACHE_SE
 assert.ok(/max-age=\$\{getPlanLimits\(env!\)\.catalogVocabularyCacheSeconds\}/.test(SRC), 'the image-only facet entry takes the same plan field')
 
 // Today's values on both tiers.
-for (const [field, value] of [['catalogVocabularyCacheSeconds', '300'], ['productListLegacyCacheSeconds', '20'], ['productSearchIndexCacheSeconds', '3_600']]) {
+for (const [field, value] of [['catalogVocabularyCacheSeconds', '3_600'], ['possibleDuplicatesCacheSeconds', '3_600'], ['productListLegacyCacheSeconds', '20'], ['productSearchIndexCacheSeconds', '3_600']]) {
   const hits = PLAN.match(new RegExp(`^\\s*${field}: ${value},`, 'gm')) || []
   assert.equal(hits.length, 2, `${field} is ${value} on both tiers`)
 }

@@ -458,7 +458,7 @@ check('buildSearchFilters actually honours ids (the mirror above is not fiction)
   )
   assert.match(
     productsRouteSource,
-    /where\.push\(`p\.id IN \(\$\{placeholders\.join\(', '\)\}\)`\)/,
+    /where\.push\('p\.id IN \(SELECT value FROM json_each\(@byIds\)\)'\)/,
     'and turn it into an id filter',
   )
   assert.match(

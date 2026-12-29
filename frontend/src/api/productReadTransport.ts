@@ -200,12 +200,25 @@ export function getProductBootstrap(params: QueryParams = {}): Promise<unknown> 
   return routeCachedProductQuery(cacheKey, appendQuery('/api/products/bootstrap', query), 'products:bootstrap')
 }
 
-export function getProductsByIds(ids: unknown[] = [], params: QueryParams = {}): Promise<unknown> {
-  const uniqueIds = normalizePositiveUniqueIds(ids, 100)
-  if (!uniqueIds.length) return Promise.resolve({ items: [], total: 0, page: 1, pageSize: 0 })
+// The server answers 100 ids at a time. A longer list is asked in parts, and a part that does not come fails the whole read.
+export async function getProductsByIds(ids: unknown[] = [], params: QueryParams = {}): Promise<unknown> {
+  const uniqueIds = normalizePositiveUniqueIds(ids, Number.MAX_SAFE_INTEGER)
+  if (!uniqueIds.length) return { items: [], total: 0, page: 1, pageSize: 0 }
+  if (uniqueIds.length <= 100) return readProductsPartByIds(uniqueIds, params)
+  const items: unknown[] = []
+  let last: Record<string, unknown> = {}
+  for (let at = 0; at < uniqueIds.length; at += 100) {
+    last = await readProductsPartByIds(uniqueIds.slice(at, at + 100), params) as Record<string, unknown>
+    if (!Array.isArray(last?.items)) throw new Error('Products could not be read.')
+    items.push(...last.items)
+  }
+  return { ...last, items }
+}
+
+function readProductsPartByIds(uniqueIds: number[], params: QueryParams): Promise<unknown> {
   const query = buildQueryString({
     page: 1,
-    pageSize: Math.min(Math.max(uniqueIds.length, 1), 100),
+    pageSize: uniqueIds.length,
     ids: uniqueIds.join(','),
     include: 'branch_stock,images,batches',
     ...params,

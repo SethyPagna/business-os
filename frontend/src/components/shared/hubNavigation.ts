@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { APP_NAVIGATION_EVENT, getAdminPageFromPath } from '../../app/pathRouting.ts'
 
+type PortalMembersSetting = { customer_portal_telegram_signin_enabled?: unknown }
 export type HubAccess = {
   getPermissionTier: (key: string) => string
   hasPermission: (key: string) => boolean
@@ -11,7 +12,11 @@ export type HubAccess = {
    *  offering a section the page will then refuse to render is worse than
    *  not offering it. Pages with no action-gated section never read it. */
   can?: (permissionKey: string, actionKey: string) => boolean
+  /** The shop's settings, for a section that a setting brings (Contacts > Members). */
+  settings?: PortalMembersSetting | null
 }
+/** Members exist once an administrator has used the switch of "Continue with Telegram", on or off; the Worker answers by the same rule. */
+export const hasPortalMembers = (settings: PortalMembersSetting | null | undefined): boolean => settings?.customer_portal_telegram_signin_enabled !== undefined
 export type HubDestination = { id: string; key: string; label: string }
 
 /** These are the existing host section ids, not additional page routes. */
@@ -36,6 +41,7 @@ export function getHubDestinations(page: string, access: HubAccess): HubDestinat
     ['customers', 'customers', 'Customers', can('contacts')],
     ['suppliers', 'suppliers', 'Suppliers', can('contacts') && access.hasPermission('contacts_suppliers')],
     ['delivery', 'pos_delivery', 'Delivery', can('contacts')],
+    ['members', 'members', 'Members', can('contacts') && hasPortalMembers(access.settings)],
     ['duplicates', 'possible_duplicates', 'Conflicts', can('contacts')],
   ] : page === 'promotions' ? [
     ['rules', 'promo_tab_rules', 'Rules', can('promotions')],

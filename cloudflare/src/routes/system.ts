@@ -23,6 +23,7 @@ import { actorSnapshot } from '../lib/actorSnapshot'
 import { denyUnlessAdministrator, denyUnlessCurrentPassword, denyUnlessRepairPermission } from '../lib/destructiveStepUp'
 import { getPlanLimits, resolvePlanTier } from '../lib/planTier'
 import { resetCanBeRestored, RESET_TOO_LARGE_CODE, RESET_TOO_LARGE_TEXT } from '../lib/backup'
+import { removeProposals } from '../lib/productProposals'
 
 // Each R2 delete is its own subrequest, and a Worker invocation has a
 // hard ceiling on how many it may make. A catalog of ~6,700 products with
@@ -643,6 +644,9 @@ app.post('/reset-data', async (c) => {
         imageDeleteErrors: imageDeleteErrors.length || undefined,
       })
 
+      // The loaded proposals name products by number; the file holds nothing that outlives them.
+      await removeProposals(c.env.ASSETS).catch((error) => console.error('[reset] product proposals were not removed', error))
+
       await rotateEpochAfterReset(c.env, 'reset-data')
       await bumpVersion(c.env, 'products')
       c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'reset', mode }))
@@ -731,6 +735,7 @@ app.post('/reset-data', async (c) => {
     }
 
     if (mode === 'all') {
+      await removeProposals(c.env.ASSETS).catch((error) => resetSweepErrors.push(`product proposals: ${(error as Error).message}`))
       // Best-effort R2 cleanup -- not part of the atomic D1 batch (R2 has no
       // transactional link to D1), so failures here are logged but never
       // block the data reset from reporting success.
@@ -1519,6 +1524,7 @@ app.post('/factory-reset', async (c) => {
     // listing size.
     // variants/ = thumbnails derived from uploads/ (lib/imageVariantStore.ts); leaving them
     // behind would keep the wiped photos reachable at /uploads/_v/...
+    await stillToClear('product proposals', () => removeProposals(c.env.ASSETS))
     for (const prefix of ['uploads/', 'variants/', 'imports/']) {
       try {
         const objects = await listObjects(c.env.ASSETS, prefix)

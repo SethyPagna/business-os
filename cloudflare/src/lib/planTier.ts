@@ -486,13 +486,13 @@ export type PlanLimits = {
   productListCacheSeconds: number
 
   // GET /api/products/possible-duplicates: how long the cluster membership (which products look the same) may be served. The entry is keyed on the products version, which every product
-  // create/edit/merge/delete/import/undo and every dismissal advances; what a cluster shows (stock, cost, price) is read live on every hit, so this only bounds what no version moves. Paid keeps
-  // the 300 s the route always had; Free keeps it an hour, because a miss reads every active product.
+  // create/edit/merge/delete/import/undo and every dismissal advances; what a cluster shows (stock, cost, price) is read live on every hit, so this only bounds what no version moves: an hour on
+  // both tiers, because a miss reads every active product.
   possibleDuplicatesCacheSeconds: number
 
-  // routes/products.ts, three lifetimes that were literals (the owner rule: every Free-sized number comes from here). Today's values on both tiers; each is bounded by its own version key or by a hash
-  // check, so a longer value is a later decision. catalogVocabularyCacheSeconds: GET /api/products/filters (the brand/category/unit/supplier/tag/initial lists; the promotion list is read
-  // outside the entry). productListLegacyCacheSeconds: the page payload cache with catalog_ranked_scope OFF. productSearchIndexCacheSeconds: GET /api/products/search-index pages.
+  // routes/products.ts, three lifetimes that were literals (the owner rule: every Free-sized number comes from here). The same on both tiers; each is bounded by its own version key or by a hash
+  // check. catalogVocabularyCacheSeconds: GET /api/products/filters (the brand/category/unit/supplier/tag/initial lists; the promotion list is read outside the entry), /api/units and
+  // /api/categories: an hour, because every writer moves the version and at 300 s no answer was used twice in a quiet shop. productListLegacyCacheSeconds: the page payload cache with catalog_ranked_scope OFF. productSearchIndexCacheSeconds: GET /api/products/search-index pages.
   catalogVocabularyCacheSeconds: number
   productListLegacyCacheSeconds: number
   productSearchIndexCacheSeconds: number
@@ -500,6 +500,11 @@ export type PlanLimits = {
   // The prefetch window of a paged list that reads the shared ranking (the Inventory Check list tells its client): the current page and the pages ahead it may fetch, so a window of
   // pages costs the rows of those pages (the ranking is shared) and no ranking. Free 3 (a page and 2 ahead); Paid 4 (Paid is not rationed).
   catalogListWindowPages: number
+
+  // routes/products.ts, read switch text_order_js: up to this many matching rows the Worker orders a typed list itself; above it the statement runs as well, so the matches are
+  // read twice. Paid holds more rows than any catalogue there is, so it never reads twice. Free keeps the small figure: its CPU time per request is short and the rows travel to the
+  // Worker first (about 170 bytes each).
+  textOrderMaxRows: number
 
   // routes/notifications.ts: how long the bell's cached sections may be served from the cache, ignoring the data versions (the /summary handler's cachedSection calls decide which sections those are). The owner (11 Nov) accepts a bell up to
   // 5 minutes old with an "as of" time, so a sale or a product edit on another device no longer forces a recompute; the acting device's own write asks for a fresh answer (?fresh=1, or ?fresh=a,b for the sections it resolves).
@@ -565,6 +570,17 @@ export type PlanLimits = {
   // Rows counted by this Worker are written to quota_usage when this many are pending, or when this many seconds have passed since the last flush.
   governorFlushRows: number
   governorFlushSeconds: number
+  // The calendar month of a shop whose database is Turso (lib/readBudget.ts readMonth): what its free plan holds, the first notice, and what is added to the count for the rows no
+  // counter sees. The row 'database_month' in system_flags can set other figures. Without Turso nothing reads them.
+  monthRowsRead: number
+  monthRowsWritten: number
+  monthNoticePercent: number
+  monthMarginPercent: number
+  // A timed job that read fewer rows than this and wrote none does not flush by itself (the 5-minute job runs 288 times a day).
+  governorJobFlushRows: number
+  // A request or job that read at least governorRouteRows rows adds them to its route's line of the day; one above heavyRequestRows is counted as heavy. Only reports.
+  governorRouteRows: number
+  heavyRequestRows: number
   // A flush runs only when the invocation has attempted at most this many D1 calls (of d1QueriesPerInvocation), so it can never be the call that breaks a request.
   governorFlushMaxCalls: number
   // How long an isolate trusts the zone it last learned before one extra read may refresh it.
@@ -587,6 +603,34 @@ export type PlanLimits = {
   // both tiers (routes/portal.ts portalAiDailyBudget).
   portalAiDailyMax: number
   portalAiVisitorDailyMax: number
+
+  // ---- Shopper Telegram sign-in (G38 S3) ---------------------------------
+  // The owner's Free rule holds on both tiers: every value below is the same on Paid and Free.
+
+  // Lifetime of the start token and of the pending join row.
+  portalTelegramTokenTtlSeconds: number
+  // The waiting page's poll gaps in order (the fifth repeats; read them with pollScheduleMs) and how long it polls.
+  // Five scalar fields, not an array: the kernel fingerprint accepts constants only.
+  portalTelegramPollDelay1Ms: number
+  portalTelegramPollDelay2Ms: number
+  portalTelegramPollDelay3Ms: number
+  portalTelegramPollDelay4Ms: number
+  portalTelegramPollDelay5Ms: number
+  portalTelegramPollWindowMs: number
+  // Per Telegram user: starts allowed in one window.
+  portalTelegramPendingAttemptsMax: number
+  portalTelegramPendingWindowSeconds: number
+  // Per member: sign-ins allowed in one window.
+  portalTelegramSessionsPerMemberMax: number
+  portalTelegramSessionsPerMemberWindowSeconds: number
+  // Join circuit breaker: new Telegram members allowed in one window.
+  portalTelegramJoinsPerWindowMax: number
+  portalTelegramJoinsWindowSeconds: number
+  // How long one isolate remembers the sign-in switch.
+  portalTelegramGateMemoSeconds: number
+  // Minimum gap between two writes of a member's last_seen_at, and of a session's last_seen_at.
+  portalMemberSeenIntervalSeconds: number
+  portalSessionTouchIntervalSeconds: number
 }
 
 function deepFreeze<T>(value: T): T {
@@ -683,11 +727,12 @@ const PAID_LIMITS: PlanLimits = deepFreeze({
   inventoryLastChangeMaxRows: 8,
   inventoryCheckFilterMaxIds: 10_000,
   productListCacheSeconds: 60,
-  possibleDuplicatesCacheSeconds: 300,
-  catalogVocabularyCacheSeconds: 300,
+  possibleDuplicatesCacheSeconds: 3_600,
+  catalogVocabularyCacheSeconds: 3_600,
   productListLegacyCacheSeconds: 20,
   productSearchIndexCacheSeconds: 3_600,
   catalogListWindowPages: 4,
+  textOrderMaxRows: 12_000,
   notificationSectionCacheSeconds: 245,
   d1DailyRowsRead: 833_000_000,
   d1DailyRowsWritten: 1_666_000,
@@ -697,7 +742,14 @@ const PAID_LIMITS: PlanLimits = deepFreeze({
   governorAmberPercent: 70,
   governorRedPercent: 85,
   governorBlackPercent: 95,
-  governorFlushRows: 20_000,
+  governorFlushRows: 5_000,
+  monthRowsRead: 500_000_000,
+  monthRowsWritten: 10_000_000,
+  monthNoticePercent: 50,
+  monthMarginPercent: 15,
+  governorJobFlushRows: 100,
+  governorRouteRows: 5_000,
+  heavyRequestRows: 100_000,
   governorFlushSeconds: 60,
   governorFlushMaxCalls: 900,
   governorEnforces: false,
@@ -706,6 +758,22 @@ const PAID_LIMITS: PlanLimits = deepFreeze({
   governorHoldSeconds: 30,
   portalAiDailyMax: 300,
   portalAiVisitorDailyMax: 30,
+  portalTelegramTokenTtlSeconds: 600,
+  portalTelegramPollDelay1Ms: 2_000,
+  portalTelegramPollDelay2Ms: 3_000,
+  portalTelegramPollDelay3Ms: 5_000,
+  portalTelegramPollDelay4Ms: 8_000,
+  portalTelegramPollDelay5Ms: 10_000,
+  portalTelegramPollWindowMs: 180_000,
+  portalTelegramPendingAttemptsMax: 5,
+  portalTelegramPendingWindowSeconds: 900,
+  portalTelegramSessionsPerMemberMax: 10,
+  portalTelegramSessionsPerMemberWindowSeconds: 86_400,
+  portalTelegramJoinsPerWindowMax: 30,
+  portalTelegramJoinsWindowSeconds: 3_600,
+  portalTelegramGateMemoSeconds: 30,
+  portalMemberSeenIntervalSeconds: 86_400,
+  portalSessionTouchIntervalSeconds: 3_600,
 })
 
 const FREE_LIMITS: PlanLimits = deepFreeze({
@@ -795,10 +863,11 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   inventoryCheckFilterMaxIds: 2_000,
   productListCacheSeconds: 3_600,
   possibleDuplicatesCacheSeconds: 3_600,
-  catalogVocabularyCacheSeconds: 300,
+  catalogVocabularyCacheSeconds: 3_600,
   productListLegacyCacheSeconds: 20,
   productSearchIndexCacheSeconds: 3_600,
   catalogListWindowPages: 3,
+  textOrderMaxRows: 2_500,
   notificationSectionCacheSeconds: 245,
   d1DailyRowsRead: 5_000_000,
   d1DailyRowsWritten: 100_000,
@@ -808,7 +877,14 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   governorAmberPercent: 70,
   governorRedPercent: 85,
   governorBlackPercent: 95,
-  governorFlushRows: 20_000,
+  governorFlushRows: 5_000,
+  monthRowsRead: 500_000_000,
+  monthRowsWritten: 10_000_000,
+  monthNoticePercent: 50,
+  monthMarginPercent: 15,
+  governorJobFlushRows: 100,
+  governorRouteRows: 5_000,
+  heavyRequestRows: 100_000,
   governorFlushSeconds: 60,
   governorFlushMaxCalls: 45,
   governorEnforces: true,
@@ -817,6 +893,22 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   governorHoldSeconds: 30,
   portalAiDailyMax: 100,
   portalAiVisitorDailyMax: 10,
+  portalTelegramTokenTtlSeconds: 600,
+  portalTelegramPollDelay1Ms: 2_000,
+  portalTelegramPollDelay2Ms: 3_000,
+  portalTelegramPollDelay3Ms: 5_000,
+  portalTelegramPollDelay4Ms: 8_000,
+  portalTelegramPollDelay5Ms: 10_000,
+  portalTelegramPollWindowMs: 180_000,
+  portalTelegramPendingAttemptsMax: 5,
+  portalTelegramPendingWindowSeconds: 900,
+  portalTelegramSessionsPerMemberMax: 10,
+  portalTelegramSessionsPerMemberWindowSeconds: 86_400,
+  portalTelegramJoinsPerWindowMax: 30,
+  portalTelegramJoinsWindowSeconds: 3_600,
+  portalTelegramGateMemoSeconds: 30,
+  portalMemberSeenIntervalSeconds: 86_400,
+  portalSessionTouchIntervalSeconds: 3_600,
 })
 
 /**

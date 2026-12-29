@@ -43,7 +43,8 @@ import { admitRequestBody } from '../lib/requestBodyGuard'
 import { audit, buildAuditStatement, changedFields, isSecretShapedAuditKey } from '../lib/audit'
 import { getPlanLimits } from '../lib/planTier'
 import { countProductDataGaps, findOpenConflictMarkRequest, listProductDataGaps, parseProductConflictMarkInput, parseProductDataGapKind, preflightProductConflictMark, ProductConflictMarkError, readConfirmedValue, setProductConflictMark } from '../lib/productDataGaps'
-import { fillProductDetails, listMissingDetails, BRAND_LIBRARY_CHANGED, mergeBrandSpellings, parseBrandMergeBody, parseProductFillBody, ProductFillError, replaceBrandRecorded } from '../lib/productFillDetails'
+import { fillProductDetails, listMissingDetails, BRAND_LIBRARY_CHANGED, dismissMissingDetails, mergeBrandSpellings, parseBrandMergeBody, parseDismissBody, parseProductFillBody, ProductFillError, replaceBrandRecorded } from '../lib/productFillDetails'
+import { assertKnownProducts, parseProposalsFile, proposalsVersion, ProposalsError, PROPOSALS_MAX_BYTES, readProposals, removeProposals, saveProposals } from '../lib/productProposals'
 import type { PossiblySameProductCluster, PossiblySameProductEntry } from '../lib/productIdentity'
 import { absorbedBarcodes, keeperFollowsBarcode, listTwinDismissals, productIdsInOneCluster } from '../lib/productIdentity'
 import { barcodeIdentityMatches, canonicalProductBarcode, findDuplicateProductGroups, findPossiblySameProductClusters, findSameIdentityProduct, identityBarcodeKey, identityBarcodeLeadingZeroFoldSql, isRealBarcode, normalizeProductClusterKey, sqliteNameKey, productsShareExactIdentity, resolveProductIdentityEdit } from '../lib/productIdentity'
@@ -449,12 +450,14 @@ type ImageOnlyList = {
   grants: ImageOnlyGrants
 }
 
-async function loadImageOnlyList(env: Env, user: SessionUser, rawQuery: Record<string, string>, extraKeys: readonly string[] = [], facetCache?: ImageOnlyFacetCacheContext): Promise<ImageOnlyList> {
+async function loadImageOnlyList(env: Env, user: SessionUser, rawQuery: Record<string, string>, extraKeys: readonly string[] = [], facetCache?: ImageOnlyFacetCacheContext, listScope?: () => Promise<RankedScope | undefined>): Promise<ImageOnlyList> {
   const mergedPermissions = getMergedPermissions(user)
   const { query, received, grants } = parseImageOnlyQuery(rawQuery, mergedPermissions, extraKeys)
+  // Only a plain list (nothing typed, no filter) may take its order from the kept walk; storedListOrder refuses any other statement too.
+  const plain = !query.query && !query.category && !query.brand && !query.stockState && !received.receivedFrom && !received.receivedTo
   const payload = await searchImageOnlyProductsWithIndexFallback(env, query, {
     received, facets: { brand: grants.brand, category: grants.category }, facetCache,
-  })
+  }, plain ? await listScope?.() : undefined)
   return {
     items: payload.items.map((item) => restrictToImageOnlyFields(item as Record<string, unknown>, mergedPermissions)),
     total: payload.total,
@@ -1065,8 +1068,6 @@ async function refreshCachedProductRows(env: Env, items: Array<Record<string, un
 }
 
 const SEEK_PAGE_MIN_RANKED_IDS = 300
-// More matching rows than this and the statement orders them: the rows travel to the Worker before a page is cut (about 150 bytes each).
-const TEXT_ORDER_MAX_ROWS = 2500
 
 async function paginateRankedFamilies(opts: FamilyPaginationOptions, scope: RankedScope): Promise<{ items: Array<Record<string, unknown>>; total: number; totalPages: number; groups?: FamilyGroupTotals[] }> {
   const { page, pageSize } = opts
@@ -1090,7 +1091,7 @@ async function paginateRankedFamilies(opts: FamilyPaginationOptions, scope: Rank
   // list_walk: an unfiltered list is ordered by a walk of idx_products_list_order instead of sorting every product. The same families, order and total; a read the walk does not
   // answer, or a walk that fails (a database without the index), is ranked by the statement.
   const listRead: ListOrderRead = { db: opts.db, params: opts.params, whereSql: opts.whereSql, joinSql: opts.joinSql, familyOrderSql: opts.familyOrderSql, promotedRankSql: opts.promotedRankSql,
-    other: Boolean(opts.candidateSql || opts.rankCteSql || opts.matchRankSql || opts.matchTierSql || opts.familySortValueSql || opts.familyNumericSortSql) }
+    other: Boolean(opts.candidateSql || opts.rankCteSql || opts.matchRankSql || opts.matchTierSql || opts.familySortValueSql || opts.familyNumericSortSql), plain: scope.plain }
   const listOrder = scope.listWalk ? storedListOrder(listRead) : null
   if (scope.storedOnly && !listOrder) return paginateProductFamilies<Record<string, unknown>>(opts)
   const stamped = listOrder !== null && listOrderIsStamped()
@@ -1106,6 +1107,11 @@ async function paginateRankedFamilies(opts: FamilyPaginationOptions, scope: Rank
   let produced = false
   const produce = async () => {
     produced = true
+    // A list without promotions has no promotion edge to read.
+    if (scope.plain) {
+      const ranking = await rank()
+      return { keys: ranking.keys, total: ranking.total, edgeAt: null, ...(ranking.proof === undefined ? {} : { proof: ranking.proof }) }
+    }
     // A stamped order reads its own edge, after the stamp: one kept under the products version, or read a moment earlier, may not know the discount that raised the stamp.
     // On the ranking's own clock: a discount that begins while the ranking runs is then the edge.
     const { promoNow } = opts.params
@@ -1189,7 +1195,7 @@ async function searchProductsPayload(env: Env, query: Record<string, string>, op
   // 60 ids 4 -> 9 ms, 300 ids 13 vs 16 ms, 1,500 ids 130 vs 120 ms), so with products_typed_order_js OFF it keeps
   // the default statements below SEEK_PAGE_MIN_RANKED_IDS. With it ON a typed list of any length takes the lean read below.
   const rankedIdCount = parseRankedIds(query.rankIds, query.rankTiers)?.ids.length ?? 0
-  const seekPageRead = !Object.hasOwn(params, 'byId0') && (rankedIdCount === 0 || rankedIdCount >= SEEK_PAGE_MIN_RANKED_IDS)
+  const seekPageRead = !Object.hasOwn(params, 'byIds') && (rankedIdCount === 0 || rankedIdCount >= SEEK_PAGE_MIN_RANKED_IDS)
   const promotedRankSql = options.imageOnly || grouped ? undefined : `CASE WHEN ${productPromotedSql(promotionRules, params)} THEN 1 ELSE 0 END`
   const promoFilter = String(query.promo || '').trim().toLowerCase()
   if (promoFilter === 'promoted') {
@@ -1291,7 +1297,7 @@ async function searchProductsPayload(env: Env, query: Record<string, string>, op
   // only the page's rows are read, by key. The same families, order, rows and total as the seek-page statement; a read that is not a seek-page read keeps its own path.
   // products_typed_order_js: a typed ranked-id read (the till's keystroke, any length) orders its families in the Worker (paginateRankedIdFamilies); every other read, and any read whose
   // order is not the one that function proves, keeps the statement it always ran. A restricted read (Inventory Check) keeps the ranked scope.
-  const typedOrderRead = rankedIdDriver && typedOrderEligible({ restricted: Boolean(options.ranked), rankedIdCount, imageOnly: Boolean(options.imageOnly), byId: Object.hasOwn(params, 'byId0'), orderSql: effectiveFamilyOrderSql })
+  const typedOrderRead = rankedIdDriver && typedOrderEligible({ restricted: Boolean(options.ranked), rankedIdCount, imageOnly: Boolean(options.imageOnly), byId: Object.hasOwn(params, 'byIds'), orderSql: effectiveFamilyOrderSql })
     ? typedOrderDrivenRead(where, rankedIdDriver) : undefined
   const typedOrdered = typedOrderRead && await readSwitch(env, 'products_typed_order_js')
     ? await paginateRankedIdFamilies<Record<string, unknown>>(familyOptions, typedOrderRead).catch((error: unknown) => {
@@ -1301,7 +1307,7 @@ async function searchProductsPayload(env: Env, query: Record<string, string>, op
     }) : null
   // text_order_js: text the server matches itself reads the matching rows once and orders their families in the Worker (paginateTextFamilies).
   const textOrdered = candidateRead && !rankedIdCount && !options.ranked && await readSwitch(env, 'text_order_js')
-    ? await paginateTextFamilies<Record<string, unknown>>(familyOptions, TEXT_ORDER_MAX_ROWS).catch((error: unknown) => {
+    ? await paginateTextFamilies<Record<string, unknown>>(familyOptions, getPlanLimits(env).textOrderMaxRows).catch((error: unknown) => {
       console.error('[products] text order read failed, using the default statement', { error: error instanceof Error ? `${error.name}: ${error.message.slice(0, 200)}` : 'non-error throw' })
       return null
     }) : null
@@ -1477,17 +1483,15 @@ function buildSearchFilters(query: Record<string, string>, lowStock: LowStockCon
     )].slice(0, 100)
     if (!requestedIds.length) where.push('1 = 0')
     else {
-      const placeholders = requestedIds.map((id, index) => {
-        params[`byId${index}`] = id
-        return `@byId${index}`
-      })
-      where.push(`p.id IN (${placeholders.join(', ')})`)
+      // One bound value whatever the count: D1 takes 100 a statement, and the statement binds other values too.
+      params.byIds = JSON.stringify(requestedIds)
+      where.push('p.id IN (SELECT value FROM json_each(@byIds))')
     }
   }
   // A by-id read is primary-key seeks. The indexed `is_active = 1` lets the planner walk the is_active index (the
   // whole catalogue) and test the id list on every entry instead. Kept outside the `ids` block above, which
   // scripts/test-products-by-id-lookup-pure.cjs executes on its own.
-  if (Object.hasOwn(params, 'byId0')) where[0] = catalogProductSql('p', false)
+  if (Object.hasOwn(params, 'byIds')) where[0] = catalogProductSql('p', false)
 
   // `search` accepted as a third alias alongside query/q. A caller that
   // spells the term with a synonym used to get the WHOLE unfiltered catalog
@@ -1660,13 +1664,24 @@ async function searchRestrictedProductsWithIndexFallback(env: Env, query: Record
 // The image-only twin of the function above: same index-unavailable fallback,
 // plus the received window and facets. Kept separate so the shared reader's
 // source (pinned by test-worker-perf-2-round-trips-pure.cjs) stays untouched.
-async function searchImageOnlyProductsWithIndexFallback(env: Env, query: Record<string, string>, imageOnly: NonNullable<ProductSearchOptions['imageOnly']>) {
+async function searchImageOnlyProductsWithIndexFallback(env: Env, query: Record<string, string>, imageOnly: NonNullable<ProductSearchOptions['imageOnly']>, ranked?: RankedScope) {
   try {
-    return await searchProductsPayload(env, query, { imageOnly })
+    return await searchProductsPayload(env, query, { imageOnly, ranked })
   } catch (error) {
     if (!isProductSearchIndexUnavailable(error)) throw error
-    return searchProductsPayload(env, query, { imageOnly, useSearchIndex: false })
+    return searchProductsPayload(env, query, { imageOnly, ranked, useSearchIndex: false })
   }
+}
+
+// list_walk: the pictures-only role's plain list takes its family order from the index walk and keeps it, without a promoted lead and under a key of its own
+// (lib/productListOrder.ts). Kept is only the order of product family keys: the rows are read live and projected to the role's fields as before. Every other read
+// of this role (storedOnly) keeps its statement.
+async function imageOnlyListScope(c: Context<{ Bindings: Env; Variables: { user: SessionUser } }>): Promise<RankedScope | undefined> {
+  if (!await readSwitch(c.env, 'list_walk')) return undefined
+  let versions: string
+  try { versions = await catalogReadVersion(c.env, ['products']) } catch { versions = unsafeVersionToken() }
+  return { ctx: c.executionCtx, request: c.req.raw, versions, edgeVersions: versions, identity: cacheIdentity(c), ttlSeconds: getPlanLimits(c.env).productListCacheSeconds,
+    listWalk: true, storedOnly: true, plain: true }
 }
 
 function productSearchIncludes(query: Record<string, string>): Set<string> {
@@ -1850,7 +1865,7 @@ app.get('/search', async (c) => {
   if (isImageOnlyRead(user, surface)) {
     c.header('Cache-Control', 'private, no-store')
     try {
-      const { grants: _grants, ...list } = await loadImageOnlyList(c.env, user, query, [], imageOnlyFacetCacheContext(c))
+      const { grants: _grants, ...list } = await loadImageOnlyList(c.env, user, query, [], imageOnlyFacetCacheContext(c), () => imageOnlyListScope(c))
       return c.json(list)
     } catch (error) {
       return imageOnlyQueryErrorResponse(c, error)
@@ -1986,7 +2001,7 @@ app.get('/bootstrap', async (c) => {
   if (isImageOnlyRead(user, surface)) {
     c.header('Cache-Control', 'private, no-store')
     try {
-      const { grants, facets, ...list } = await loadImageOnlyList(c.env, user, query, ['metadata'], imageOnlyFacetCacheContext(c))
+      const { grants, facets, ...list } = await loadImageOnlyList(c.env, user, query, ['metadata'], imageOnlyFacetCacheContext(c), () => imageOnlyListScope(c))
       const branches = grants.branchStock
         ? await getDb(c.env).prepare('SELECT id, name, is_default, is_active FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC').all()
         : undefined
@@ -7234,33 +7249,87 @@ app.get('/data-gaps/counts', async (c) => {
   return c.json({ success: true, counts: visible })
 })
 
-// Products with no brand or category, with the value the shop's own products suggest (lib/productFillDetails.ts). Cached like the counts.
+// Products with missing details and the category names to change (lib/productFillDetails.ts). Cached like the counts; the stored
+// proposals' version is part of the key, so a load or a removal shows at once.
 app.get('/data-gaps/missing', async (c) => {
   const denied = denyDataGaps(c)
   if (denied) return denied
-  const missing = await cachedJsonResponse(new Request(c.req.url, { method: 'GET' }), c.executionCtx,
-    await catalogReadVersion(c.env, ['products', 'stock']), 300, () => listMissingDetails(getDb(c.env)), cacheIdentity(c))
+  const key = new URL(c.req.url)
+  key.searchParams.set('proposals', await proposalsVersion(c.env.ASSETS))
+  const missing = await cachedJsonResponse(new Request(key, { method: 'GET' }), c.executionCtx,
+    await catalogReadVersion(c.env, ['products', 'stock']), 300, async () => {
+      const proposals = await readProposals(c.env.ASSETS)
+      return { ...await listMissingDetails(getDb(c.env), proposals), proposals: proposals ? { fill: proposals.fill.length, names: proposals.names.length } : null }
+    }, cacheIdentity(c))
   return c.json({ success: true, ...missing })
 })
 
-// Fills only a field that is still empty; a product changed meanwhile is skipped and named. Same right as the other lookup changes.
+// Fills only a field that is still empty (or renames a category that still has its old name); a product changed meanwhile is skipped
+// and named. Same right as the other lookup changes; a barcode is the product's own field, so it also needs products edit.
 app.post('/data-gaps/fill', async (c) => {
   const user = c.get('user')
   if (getActionTier(user, 'products', 'manage_lookups') !== 'full') {
     return c.json({ success: false, error: 'You do not have permission to perform this action' }, 403)
   }
   try {
-    const { field, items } = parseProductFillBody(await c.req.json().catch(() => null))
-    const result = await fillProductDetails(getDb(c.env), { id: actorId(user), name: actorSnapshot(user) }, field, items)
+    const { items, step_id } = parseProductFillBody(await c.req.json().catch(() => null))
+    if (items.some((item) => item.values.barcode !== undefined) && getActionTier(user, 'products', 'edit') !== 'full') {
+      return c.json({ success: false, error: 'You do not have permission to perform this action' }, 403)
+    }
+    const result = await fillProductDetails(getDb(c.env), { id: actorId(user), name: actorSnapshot(user) }, items, step_id)
     if (result.filled) {
+      // The category list is cached under the products version too, so this one bump covers a moved name.
       await bumpVersion(c.env, 'products')
       c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'fill-details' }))
+      if (items.some((item) => item.from !== undefined)) c.executionCtx.waitUntil(broadcast(c.env, 'categories', { action: 'update' }))
     }
     return c.json({ success: true, ...result })
   } catch (error) {
     if (error instanceof ProductFillError) return c.json({ success: false, error: error.message, code: error.code }, error.statusCode)
     throw error
   }
+})
+
+// "This is right as it is": the product stays out of the missing brand, category or unit lists. A barcode uses /data-gaps/marks.
+app.post('/data-gaps/dismiss', async (c) => {
+  const user = c.get('user')
+  if (getActionTier(user, 'products', 'manage_lookups') !== 'full') {
+    return c.json({ success: false, error: 'You do not have permission to perform this action' }, 403)
+  }
+  try {
+    const { id, fields } = parseDismissBody(await c.req.json().catch(() => null))
+    const result = await dismissMissingDetails(getDb(c.env), { id: actorId(user), name: actorSnapshot(user) }, id, fields)
+    await bumpVersion(c.env, 'products')
+    c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'update', id }))
+    return c.json({ success: true, ...result })
+  } catch (error) {
+    if (error instanceof ProductFillError) return c.json({ success: false, error: error.message, code: error.code }, error.statusCode)
+    throw error
+  }
+})
+
+// Proposals an administrator loads from a file (lib/productProposals.ts): kept in the shop's own bucket, never in a public route.
+app.post('/data-gaps/proposals', async (c) => {
+  if (!isAdminControlUser(c.get('user'))) return c.json({ success: false, error: 'You do not have permission to perform this action' }, 403)
+  try {
+    const text = await c.req.text()
+    if (new TextEncoder().encode(text).length > PROPOSALS_MAX_BYTES) throw new ProposalsError('proposals_too_many', 'This file is too large')
+    const file = parseProposalsFile((() => { try { return JSON.parse(text) as unknown } catch { return null } })())
+    await assertKnownProducts(getDb(c.env), file)
+    const held = await saveProposals(c.env.ASSETS, file)
+    await audit(c.env, actorId(c.get('user')), actorSnapshot(c.get('user')), 'load_product_proposals', 'product', null, { loaded: file.lines.length, ...held })
+    return c.json({ success: true, loaded: file.lines.length, ...held })
+  } catch (error) {
+    if (error instanceof ProposalsError) return c.json({ success: false, error: error.message, code: error.code }, error.statusCode)
+    throw error
+  }
+})
+
+app.delete('/data-gaps/proposals', async (c) => {
+  if (!isAdminControlUser(c.get('user'))) return c.json({ success: false, error: 'You do not have permission to perform this action' }, 403)
+  await removeProposals(c.env.ASSETS)
+  await audit(c.env, actorId(c.get('user')), actorSnapshot(c.get('user')), 'remove_product_proposals', 'product', null, {})
+  return c.json({ success: true })
 })
 
 // One brand written in several ways, merged into one spelling: one batch with the brand library, audit row and undo record.

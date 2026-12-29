@@ -216,7 +216,9 @@ function plantRow(db, table) {
   const columns = db.prepare(`PRAGMA table_xinfo("${table}")`).all()
   const needed = columns.filter((column) => Number(column.hidden) === 0 && !(column.pk && /int/i.test(column.type)) && (column.pk || (column.notnull && column.dflt_value === null)))
   const values = needed.map((column) => (column.name === 'user_id' ? 901 : /int|real|num/i.test(column.type) ? 1 : `${table}-planted`))
+  db.exec('PRAGMA ignore_check_constraints=ON')
   db.prepare(`INSERT INTO "${table}"(${needed.map((column) => `"${column.name}"`).join(',')}) VALUES(${needed.map(() => '?').join(',')})`).run(...values)
+  db.exec('PRAGMA ignore_check_constraints=OFF')
 }
 
 const toVerify = async (w) => {
@@ -253,7 +255,7 @@ async function atVerify() {
 async function skippedTables() {
   const w = await atVerify()
   const names = Object.entries((await jobOf(w)).tables).filter(([, progress]) => progress.cls === 'skip').map(([name]) => name)
-  assert.equal(names.length, 8, names.join())
+  assert.equal(names.length, 9, names.join())
   const nextIds = () => w.data.prepare('SELECT name, seq FROM sqlite_sequence ORDER BY name').all().filter((row) => names.includes(row.name)).map((row) => `${row.name}=${row.seq}`).join()
   const before = nextIds()
   for (const name of names) plantRow(w.data, name)
