@@ -478,7 +478,8 @@ async function countedTotal(w, total, seen = 16) {
 }
 // Parity: the body is the one the page's own builder makes from the unit, posted to the real handler.
 let pageApproval
-const spreadBody = (w, unit) => pageApproval.stockSetBody(unit, BRANCH, 'Count approved', w.rid('inventory_set'))
+// Below stock the page sends the reason the person chose.
+const spreadBody = (w, unit) => pageApproval.stockSetBody(unit, BRANCH, 'Count approved', w.rid('inventory_set'), unit.counted < unit.stock_now ? 'Correction' : '')
 const onShelf = (w) => [lotQty(w, 1301), lotQty(w, 1302), lotQty(w, C_DATE), branchQty(w, 130)]
 const moves = (w) => w.rows('SELECT batch_id,movement_type,quantity,total_cost_usd FROM inventory_movements WHERE product_id=130 ORDER BY batch_id').map((r) => [r.batch_id, r.movement_type, r.quantity, r.total_cost_usd])
 async function setTotal(w, total) {

@@ -4,7 +4,6 @@ import { getProductBatches, type ProductBatch } from '../../api/batchesTransport
 import { readInventoryCheckLots, type InventoryCheckApproval, type InventoryCheckSessionItem } from '../../api/inventoryChecksTransport.ts'
 import { batchDisplayLabel } from '../../utils/batchLabel.ts'
 import { sortLotsForDisplay } from '../../utils/lotDisplayOrder.ts'
-import { stockReasonWords } from '../../utils/stockKindNote.ts'
 import AppSelect from '../shared/AppSelect'
 import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
 import StockKindNote from './StockKindNote.tsx'
