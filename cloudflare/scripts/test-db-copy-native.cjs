@@ -371,13 +371,36 @@ const relock = async (db, jobId) => { await unlock(db); await lock(db, jobId) }
 const copied = (job) => job.order.filter((name) => job.tables[name].cls === 'copy')
 const one = async (db, sql) => (await db.prepare(sql).all()).results[0]
 
-/** The tiny shop, or the full one, in a D1 that keeps the names of its updates, as production does. */
-async function prepareShop(db) {
+// Made-up devices: after the move each must still be known, or everyone would wait for approval again.
+const KNOWN_DEVICES = [
+  "INSERT INTO trusted_devices(user_id, device_id, device_name, status) VALUES (990101, 'made-up-device-1', 'Till', 'approved'), (990101, 'made-up-device-2', 'Phone', 'pending'), (990001, 'made-up-device-3', 'Old phone', 'rejected')",
+  "INSERT INTO shop_devices(device_id, label, marked_by_user_id) VALUES ('made-up-device-1', 'Till 1', 990101), ('made-up-device-4', 'Back office', 990101)",
+]
+const DEVICE_TABLES = ['trusted_devices', 'shop_devices']
+
+async function knownDevices(old, turso) {
+  const [before, after] = [await contents(old, DEVICE_TABLES), await contents(turso, DEVICE_TABLES, 500)]
+  const tables = []
+  for (const table of DEVICE_TABLES) {
+    const { n } = await one(turso, `SELECT count(*) AS n FROM ${table}`)
+    tables.push({ table, rows: n, equal: before[table] === after[table] })
+    rehearsal.say(`known devices: ${table} ${n} rows, equal ${before[table] === after[table] ? 'yes' : 'no'}`)
+  }
+  assert.ok(tables.every((each) => each.equal && each.rows > 0), 'the known devices are not on Turso as they were')
+  return tables
+}
+
+/**
+ * The tiny shop, or the full one, in a D1 that keeps the names of its updates, as production does. `shop` replaces the
+ * rows: the speed measurement fills the test database with its own.
+ */
+async function prepareShop(db, shop) {
   if (!(await one(db, "SELECT count(*) AS n FROM sqlite_master WHERE name = 'products'")).n) {
     await migrate(db)
-    await seed(db)
+    if (!shop) await seed(db)
     const names = fs.readdirSync(path.join(ROOT, 'migrations')).filter((name) => name.endsWith('.sql')).sort()
     await db.batch(names.map((name) => db.prepare('INSERT INTO d1_migrations(name) VALUES (?)').bind(name)))
+    await db.batch((shop ?? KNOWN_DEVICES).map((sql) => db.prepare(sql)))
   }
   if (!(await one(db, "SELECT count(*) AS n FROM system_flags WHERE key = 'maintenance'")).n) await lock(db, FORWARD)
 }
@@ -401,7 +424,7 @@ async function wayBack({ mf, turso, fresh, ctx, asLeft, old }) {
   if (held?.job !== BACK) await relock(turso, BACK)
   const back = await run(mf, 'to-d1', BACK, { spent: state.back ??= nothingYet(), until })
   ctx.keep()
-  if (!back) return null
+  if (!back || ctx.late()) return null
   if (LARGE) await figuresAlone(mf, 'to-d1', BACK, back)
   rehearsal.phase = 'check'
   const [now, returned] = [await contents(turso, copied(back), 500), await contents(fresh, copied(back))]
@@ -415,9 +438,14 @@ async function wayBack({ mf, turso, fresh, ctx, asLeft, old }) {
   assert.equal((await one(fresh, 'SELECT sale_status AS s FROM sales WHERE id = 990004')).s, 'cancelled')
   assert.equal((await one(fresh, 'SELECT (SELECT count(*) FROM customers WHERE id = 990999) + (SELECT count(*) FROM fees WHERE id = 990002) AS n')).n, 0, 'the deleted rows stay deleted')
   if (old) assert.deepEqual(differing(asLeft, await contents(old, copied(back))), [], 'the first D1 is as it was left')
-  // One row changed on one side must show, or the comparison compares nothing.
-  await fresh.prepare("UPDATE customers SET name = name || 'x' WHERE id = 990777").run()
-  assert.deepEqual(differing(now, await contents(fresh, copied(back))), ['customers'], 'control: one changed row is seen')
+  // One row changed on one side must show, or the comparison compares nothing. Undone, so that a run taken up again is whole.
+  const rename = (name) => fresh.prepare('UPDATE customers SET name = ? WHERE id = 990777').bind(name).run()
+  await rename(`${CUSTOMER}x`)
+  try {
+    assert.notEqual((await contents(fresh, ['customers'])).customers, now.customers, 'control: one changed row is seen')
+  } finally {
+    await rename(CUSTOMER)
+  }
   rehearsal.say(`PASS way back: ${copied(back).length} tables equal row for row; one changed row is seen`)
   return back
 }
@@ -484,7 +512,8 @@ function writeResults(name, result) {
 
 async function rehearse() {
   const name = process.env.COPY_RUN
-  if (!['r0', 'r1', 'r2', 'r3'].includes(name)) throw new Stop('unknown_run')
+  // fill and empty are the speed measurement's: its small shop onto the test database through the copy, and away again.
+  if (!['r0', 'r1', 'r2', 'r3', 'fill', 'empty'].includes(name)) throw new Stop('unknown_run')
   if ((name === 'r1' || name === 'r2') && !KEEP) throw new Stop('keep_folder_needed')
   const folder = KEEP ?? fs.mkdtempSync(path.join(os.tmpdir(), 'rehearsal-'))
   fs.mkdirSync(folder, { recursive: true })
@@ -499,11 +528,17 @@ async function rehearse() {
   const result = { outcome: 'stopped' }
   let mf
   try {
+    if (name === 'empty') {
+      result.emptied = await rehearsal.empty()
+      rehearsal.say(`PASS emptied: ${result.emptied.dropped} objects`)
+      result.outcome = 'passed'
+      return
+    }
     // Which database this is: the one a kept part of this run already worked on, or one to start on.
     let generation = await rehearsal.generation()
     const resumed = (name === 'r1' || name === 'r2') && kept?.run === name && generation !== null && kept.generation === generation
     if (!resumed) fs.rmSync(path.join(folder, 'd1'), { recursive: true, force: true })
-    if (name === 'r0' || (name === 'r1' && !resumed)) {
+    if (name === 'r0' || name === 'fill' || (name === 'r1' && !resumed)) {
       result.emptiedBefore = await rehearsal.empty()
       await rehearsal.mark()
       generation = await rehearsal.generation()
@@ -512,7 +547,9 @@ async function rehearse() {
       if (generation === null) throw new Stop('no_copy_on_turso')
     }
     const state = resumed ? kept : { run: name, generation }
-    const ctx = { state, until, keep: () => writeState(folder, { ...state, totals: rehearsal.totals() }) }
+    // At full size the checks after a copy take minutes: with too little time left they wait for the next part.
+    const late = () => LARGE && Date.now() > until - Number(process.env.COPY_RESERVE_MINUTES ?? 15) * 60_000
+    const ctx = { state, until, late, keep: () => writeState(folder, { ...state, totals: rehearsal.totals() }) }
     ctx.keep()
 
     if (name === 'r2' || name === 'r3') {
@@ -530,16 +567,27 @@ async function rehearse() {
         } })
     }
 
-    if (name === 'r0' || name === 'r1') {
+    if (name === 'fill') {
+      const old = await mf.getD1Database('DB')
+      await prepareShop(old, require('./speed/shop.cjs').shopStatements(process.env.SPEED_PASSWORD))
+      rehearsal.phase = 'rows'
+      const forward = await run(mf, 'to-turso', FORWARD, { spent: nothingYet(), until })
+      assert.ok(forward, 'the small shop is copied in one go')
+      // The copy brought the move's lock with it: the speed Worker must be able to sell.
+      await unlock(turso)
+      rehearsal.say(`PASS filled: ${copied(forward).length} tables, ${forward.figures.length} figures equal`)
+      result.outcome = 'passed'
+    } else if (name === 'r0' || name === 'r1') {
       const old = await mf.getD1Database('DB')
       const fresh = await mf.getD1Database('FRESH')
       await prepareShop(old)
       rehearsal.phase = 'rows'
       const forward = await run(mf, 'to-turso', FORWARD, { spent: state.forward ??= nothingYet(), until })
       ctx.keep()
-      if (forward) {
+      if (forward && !(name === 'r1' && ctx.late())) {
         rehearsal.phase = 'check'
         await checkRows(turso)
+        result.knownDevices = await knownDevices(old, turso)
         result.forward = { rows: Object.values(forward.tables).filter((table) => table.cls === 'copy').reduce((sum, table) => sum + table.rows, 0), seconds: state.forward.wall / 1000, tables: copied(forward).length, figures: forward.figures.length, warnings: forward.warnings }
         rehearsal.say(`PASS copy: ${result.forward.rows} rows in ${result.forward.tables} tables; ${result.forward.figures} figures equal`)
         if (name === 'r1') {
