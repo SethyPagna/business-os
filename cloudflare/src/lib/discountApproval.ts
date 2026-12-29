@@ -278,7 +278,8 @@ export async function askForDiscount(env: Env, db: Db, ask: {
     client_request_id: ask.requestId, branch_id: ask.branch.id, branch_name: ask.branch.name, send_to: ask.sendTo, reason: ask.reason, limit: found.limit, below_cost: found.need?.below_cost ?? false,
     facts, customer: ask.customer, asked: discountAsked(ask.lines, ask.saleDiscountUsd),
   }
-  const earlier = await db.prepare(`SELECT * FROM pending_actions WHERE status = 'open' AND ${DISCOUNT_ROWS} AND requested_by = @me AND json_extract(payload_json, '$.client_request_id') = @request`)
+  // The plus keeps the database on the few open requests; by person it read every request that person ever made.
+  const earlier = await db.prepare(`SELECT * FROM pending_actions WHERE status = 'open' AND ${DISCOUNT_ROWS} AND +requested_by = @me AND json_extract(payload_json, '$.client_request_id') = @request`)
     .all<PendingActionRow>({ me, request: ask.requestId })
   const statements = [
     ...earlier.flatMap((row) => { const before = payloadOf(row); return before ? endStatements(row, before, ask.user, 'asked_again') : [] }),
