@@ -122,6 +122,13 @@ export function targetCounts(items: ProductFillItem[]): Array<{ value: string; c
   return [...counts].map(([value, count]) => ({ value, count })).sort((a, b) => b.count - a.count || a.value.localeCompare(b.value))
 }
 
+/** A whole move: every product of some old name is among the lines and no other product keeps the name, so it leaves the list. */
+export function namesLeave(items: ProductFillItem[], counts: Record<string, number>, held: string[] = []): boolean {
+  const moving = new Map<string, number>()
+  for (const item of items) if (item.from !== undefined) moving.set(item.from, (moving.get(item.from) ?? 0) + 1)
+  return [...moving].some(([from, count]) => count === counts[from] && !held.includes(from))
+}
+
 // --- promotions held by a name ----------------------------------------------------------------------------------------------------
 
 /** One brand or category that goes from a name (empty when none) to another. */

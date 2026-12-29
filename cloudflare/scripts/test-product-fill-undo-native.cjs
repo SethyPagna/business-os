@@ -167,6 +167,81 @@ async function check(world, name, fn) {
     })
   }
 
+  const listRows = () => w.rows('SELECT id, name, color FROM categories ORDER BY name').map((row) => ({ ...row }))
+  const listNames = () => listRows().map((row) => row.name)
+  const listed = (name, color = '#112233') => w.raw.prepare('INSERT INTO categories(name, color) VALUES (?, ?)').run(name, color)
+  const move = async (ids, step) => fill(rename(ids, 'Gels', 'Skin - Gels'), step)
+
+  await check(w, 'a whole move drops the old name from the category list and adds the new one; Undo and Redo turn both', async () => {
+    listed('Gels')
+    const before = listRows(), one = add('List one'), two = add('List two')
+    const step = (await move([one])).action_history_id
+    assert.deepEqual(listNames(), ['Gels', 'Skin - Gels'], 'a name that still has a product stays')
+    assert.equal((await move([two], step)).action_history_id, step)
+    assert.deepEqual(listNames(), ['Skin - Gels'])
+    ok(await replay(step))
+    assert.deepEqual(listRows(), before, 'the old row is back once, with its number and colour, and the new one is gone')
+    ok(await replay(step, 'redo'))
+    assert.deepEqual(listNames(), ['Skin - Gels'])
+  })
+
+  await check(w, 'a removed or inactive product, or a second category, keeps the old name in the list', async () => {
+    listed('Gels')
+    const off = add('Off gel'), moved = add('On gel')
+    w.stockWrite(() => w.exec(`UPDATE products SET is_active = 0 WHERE id = ${off}`))
+    await move([moved])
+    assert.deepEqual(listNames(), ['Gels', 'Skin - Gels'])
+    w.stockWrite(() => w.exec(`UPDATE products SET category = 'Other', categories = 'Other||gels' WHERE id = ${off}`))
+    const again = add('On gel two')
+    await move([again])
+    assert.deepEqual(listNames(), ['Gels', 'Skin - Gels'])
+  })
+
+  await check(w, 'a step in two records: whichever is undone first brings the old row back, and only once', async () => {
+    listed('Gels')
+    const before = listRows(), one = add('Long one'), two = add('Long two')
+    const first = (await move([one])).action_history_id
+    w.raw.prepare(`UPDATE action_history SET undo_payload = json_set(undo_payload, '$.pad', ?) WHERE id = ?`).run('x'.repeat(41000), first)
+    const second = (await move([two], first)).action_history_id
+    assert.notEqual(second, first)
+    ok(await replay(first))
+    assert.deepEqual(listNames(), ['Gels', 'Skin - Gels'], 'the new name is still used')
+    ok(await replay(second))
+    assert.deepEqual(listRows(), before)
+  })
+
+  await check(w, 'Undo leaves a row somebody made meanwhile, and a new name that another product uses', async () => {
+    listed('Gels')
+    const id = add('Mine gel')
+    const step = (await move([id])).action_history_id
+    listed('gels', '#ff0000')
+    add('Uses the new name', { category: 'Skin - Gels' })
+    ok(await replay(step))
+    assert.deepEqual(listRows().map((row) => [row.name, row.color]), [['Skin - Gels', '#6366f1'], ['gels', '#ff0000']])
+  })
+
+  await check(w, 'two administrators at once, and the same press twice, leave one new row and no old one', async () => {
+    listed('Gels')
+    const ids = [add('Twice one'), add('Twice two')]
+    const [a, b] = await Promise.all([move(ids), move(ids)])
+    assert.equal(a.filled + b.filled, 2)
+    assert.equal((await move(ids)).filled, 0)
+    assert.deepEqual(listNames(), ['Skin - Gels'])
+  })
+
+  await check(w, 'the read keeps naming a promotion on a dropped name and says which old names stay', async () => {
+    w.live().env.ASSETS = makeFakeR2()
+    listed('Gels')
+    w.exec(`INSERT INTO promotion_rules(title,rule_type,percent_off,scope_type,category,product_ids,is_active) VALUES('Gel week','percent_off',10,'category','Gels','[]',1)`)
+    const off = add('Off promo gel'), on = add('On promo gel'), solo = add('Solo wash', { category: 'Wash' })
+    w.stockWrite(() => w.exec(`UPDATE products SET is_active = 0 WHERE id = ${off}`))
+    ok(await shop.call('POST', '/api/products/data-gaps/proposals', [[on, 'Gels', 'Skin - Gels', 'sure', ''], [solo, 'Wash', 'Body - Wash', 'sure', '']]))
+    const read1 = ok(await shop.call('GET', '/api/products/data-gaps/missing'))
+    assert.deepEqual(read1.held_names, ['Gels'])
+    await move([on])
+    assert.deepEqual(ok(await shop.call('GET', '/api/products/data-gaps/missing')).promotions, [{ title: 'Gel week', field: 'category', name: 'Gels' }])
+  })
+
   if (failed) process.exit(1)
   process.exit(0)
 })()

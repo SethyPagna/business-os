@@ -8464,6 +8464,7 @@
   "product_names_none": "No category names to change.",
   "product_names_confirm_title": "Change the category of {count} products",
   "product_names_note": "Only products that still have the old name change. History can undo it.",
+  "product_names_leave": "The old names leave the category list.",
   "product_proposals_menu": "Proposals",
   "product_proposals_load": "Load proposals",
   "product_proposals_remove": "Remove proposals",

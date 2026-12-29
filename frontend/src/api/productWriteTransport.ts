@@ -477,6 +477,8 @@ export type ProductNameChange = { id: number; name: string; from: string; to: st
 export type ProductPromotionName = { title: string; field: 'brand' | 'category'; name: string }
 export type ProductMissingDetails = {
   promotions?: ProductPromotionName[]
+  /** Old category names that some product keeps even when all its listed lines move. */
+  held_names?: string[]
   products: ProductMissingRow[]
   brands: string[]
   categories: string[]

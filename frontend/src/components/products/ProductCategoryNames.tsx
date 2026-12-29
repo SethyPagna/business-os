@@ -5,7 +5,7 @@ import PaginationControls, { TopPager } from '../shared/PaginationControls.tsx'
 import SuggestionTextInput from '../shared/SuggestionTextInput.tsx'
 import type { ProductMissingDetails, ProductNameChange } from '../../api/productWriteTransport.ts'
 import {
-  PRODUCT_FILL_PAGE_SIZE, blurredValue, nameGroups, nameItems, nameTarget, nameTicked, targetCounts, typedValue, type NameEdits, type NameGroup,
+  PRODUCT_FILL_PAGE_SIZE, blurredValue, nameGroups, nameItems, nameTarget, namesLeave, nameTicked, targetCounts, typedValue, type NameEdits, type NameGroup,
 } from '../../utils/productFillDetails.ts'
 import type { useFillStep } from './ProductFillStep.tsx'
 
@@ -49,7 +49,8 @@ export default function ProductCategoryNames({ data, step, t, canFill, onPreview
   const ask = () => step.ask({
     title: count(t('product_names_confirm_title') || 'Change the category of {count} products'),
     rows: targetCounts(items).map((entry) => ({ label: entry.value, value: entry.count })),
-    note: t('product_names_note') || 'Only products that still have the old name change. History can undo it.',
+    note: [t('product_names_note') || 'Only products that still have the old name change. History can undo it.',
+      ...(namesLeave(items, data.name_counts, data.held_names) ? [t('product_names_leave') || 'The old names leave the category list.'] : [])].join(' '),
     items,
   })
 

@@ -237,7 +237,7 @@ export async function pendingGroupRedoReceipts(db: ReturnType<typeof getDb>, row
 /** The rows of a missing-details step are many and no screen reads them, so an answer goes without them. */
 function listedPayload(payload: Record<string, unknown>): Record<string, unknown> {
   if (payload.applier !== 'product.fill_details') return payload
-  const { rows: _rows, library: _library, ...rest } = payload
+  const { rows: _rows, library: _library, listed: _listed, made: _made, ...rest } = payload
   return rest
 }
 

@@ -8,7 +8,7 @@ import { build } from 'esbuild'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
-  blurredValue, boxValue, carriedUndo,fieldCounts, fillChunks, itemMoves, keptSentence, mergeChoice, mergePlan, missingItems, nameGroups, nameItems, promoWarning, rowTicked, saveInChunks,
+  blurredValue, boxValue, carriedUndo,fieldCounts, fillChunks, itemMoves, keptSentence, mergeChoice, mergePlan, missingItems, nameGroups, nameItems, namesLeave, promoWarning, rowTicked, saveInChunks,
   shownFields, typedValue, undoRecords, validValue, type RowEdit,
 } from '../src/utils/productFillDetails.ts'
 import type { ProductFillItem, ProductMissingRow, ProductNameChange } from '../src/api/productWriteTransport.ts'
@@ -247,6 +247,18 @@ await runTest('a scanned barcode ticks its line but saves only the barcode, not 
   assert.deepEqual(missingItems([unsure], new Set(), new Map([[1, scanned]]), options), [{ id: 1, updated_at: 't1', unit: 'pcs', barcode: '8850009' }])
   assert.deepEqual(missingItems([unsure], new Set(), new Map([[1, { ...scanned, ticked: true }]]), options),
     [{ id: 1, updated_at: 't1', brand: 'Orrin', unit: 'pcs', barcode: '8850009' }], 'a tick by hand accepts the line')
+})
+
+await runTest('the confirm window says the old names leave the list, for a whole move only', () => {
+  const counts = { Creams: 2, Care: 3 }
+  const move = (id: number, from: string): ProductFillItem => ({ id, from, category: 'New' })
+  assert.equal(namesLeave([move(1, 'Creams'), move(2, 'Creams')], counts, []), true)
+  assert.equal(namesLeave([move(1, 'Creams'), move(3, 'Care')], counts, []), false, 'both names still have products')
+  assert.equal(namesLeave([move(1, 'Creams'), move(2, 'Creams')], counts, ['Creams']), false, 'another product holds it')
+  assert.equal(namesLeave([{ id: 9, category: 'New', updated_at: null }], counts, []), false)
+  assert.equal(en.product_names_leave, 'The old names leave the category list.')
+  assert.ok(km.product_names_leave && km.product_names_leave !== en.product_names_leave)
+  assert.match(read('components/products/ProductCategoryNames.tsx'), /namesLeave\(items, data\.name_counts, data\.held_names\)/)
 })
 
 await runTest('two spellings: a group with a clear target starts ticked, a tie waits for a choice', () => {

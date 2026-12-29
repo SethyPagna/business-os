@@ -369,7 +369,22 @@ const withLibrary = (used: string[], library: Array<{ name: string | null }>): s
   return [...used, ...extra].sort((a, b) => a.localeCompare(b))
 }
 
-export async function listMissingDetails(db: Db, proposals: StoredProposals | null = null): Promise<MissingDetails & { promotions: PromotionName[] }> {
+/** The category columns of every product the list above leaves out (removed, inactive, group heads): they hold a name too. */
+const HELD_ELSEWHERE_SQL = `SELECT category, categories FROM products p
+  WHERE p.is_active IS NOT 1 OR (COALESCE(p.is_group, 0) = 1 AND COALESCE(p.parent_id, 0) = 0)`
+
+/** The old names that a whole move would still leave on some product: an unlisted one, or one that carries it as a second category. */
+async function heldNames(db: Db, rows: FillProductRow[], names: NameChange[]): Promise<string[]> {
+  if (!names.length) return []
+  const others = await db.prepare(HELD_ELSEWHERE_SQL).all<{ category: string | null; categories: string | null }>({})
+  const held = new Set([
+    ...others.flatMap((row) => members(row.category, row.categories)),
+    ...rows.flatMap((row) => members(null, row.categories).filter((name) => !sameName(name, row.category ?? ''))),
+  ].map((name) => name.toLowerCase()))
+  return [...new Set(names.map((change) => change.from))].filter((name) => held.has(name.toLowerCase()))
+}
+
+export async function listMissingDetails(db: Db, proposals: StoredProposals | null = null): Promise<MissingDetails & { promotions: PromotionName[]; held_names: string[] }> {
   const [rows, extras] = await Promise.all([
     db.prepare(MISSING_DETAILS_SQL).all<FillProductRow>({}),
     db.prepare(MISSING_EXTRAS_SQL).all<{ kind: string; a: string | number | null; b: string | null }>({}),
@@ -382,7 +397,7 @@ export async function listMissingDetails(db: Db, proposals: StoredProposals | nu
     noBarcodeMarked: new Set(of('marked').map((row) => Number(row.a))),
   })
   return { ...found, categories: withLibrary(found.categories, library('category')), units: withLibrary(found.units, library('unit')),
-    promotions: promotionNames(of('promotion'), new Date()) }
+    promotions: promotionNames(of('promotion'), new Date()), held_names: await heldNames(db, rows, found.names) }
 }
 
 // --- fill, undo, redo -------------------------------------------------------------------------------------------------------------
@@ -504,6 +519,66 @@ const hasValue = (field: FillField, row: CurrentRow): boolean => {
   return !noBarcode(row.barcode)
 }
 
+// --- the category list beside a rename ---------------------------------------------------------------------------------------------
+
+/** A row of the category list as it was, so that Undo can put it back. */
+type ListRow = { id: number; name: string; color: string | null; created_at: string | null }
+/** `listed` are the rows of the old names; `made` the new names that had no row. */
+type NameList = { listed: ListRow[]; made: string[] }
+
+const lowerNames = '(SELECT lower(trim(value)) FROM json_each(@names))'
+
+/** Drops the rows of these names that no product holds, the removed and inactive ones included. One pass over the products. */
+const dropUnheld = (names: string[]) => (!names.length ? [] : [{
+  sql: `DELETE FROM categories WHERE lower(trim(name)) IN ${lowerNames} AND id NOT IN (SELECT c.id FROM products p CROSS JOIN categories c
+    ON lower(trim(c.name)) IN ${lowerNames} AND (lower(trim(p.category)) = lower(trim(c.name))
+      OR instr('||' || lower(COALESCE(p.categories, '')) || '||', '||' || lower(trim(c.name)) || '||') > 0))`,
+  params: { names: JSON.stringify(names) },
+}])
+
+const addMissing = (names: string[]) => (!names.length ? [] : [{
+  sql: `INSERT OR IGNORE INTO categories (name, updated_at) SELECT value, CURRENT_TIMESTAMP FROM json_each(@names)`,
+  params: { names: JSON.stringify(names) },
+}])
+
+/** A row comes back with its number when that is still free; a row somebody made with the same name meanwhile stays instead. */
+const putBack = (rows: ListRow[]) => (!rows.length ? [] : [{
+  sql: `INSERT OR IGNORE INTO categories (id, name, color, created_at, updated_at)
+    SELECT CASE WHEN EXISTS (SELECT 1 FROM categories c WHERE c.id = json_extract(j.value, '$.id')) THEN NULL ELSE json_extract(j.value, '$.id') END,
+      json_extract(j.value, '$.name'), json_extract(j.value, '$.color'), json_extract(j.value, '$.created_at'), CURRENT_TIMESTAMP
+    FROM json_each(@rows) j WHERE NOT EXISTS (SELECT 1 FROM categories c WHERE lower(trim(c.name)) = lower(trim(json_extract(j.value, '$.name'))))`,
+  params: { rows: JSON.stringify(rows) },
+}])
+
+const sameName = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase()
+
+/** What a rename does to the list. The new rows an earlier record of the same press made are carried along, whichever is undone last. */
+async function nameList(db: Db, actor: ConflictActor, items: FillItem[], stepId: number | null): Promise<NameList> {
+  const [rows, earlier] = await Promise.all([
+    db.prepare('SELECT id, name, color, created_at FROM categories').all<ListRow>({}),
+    stepId === null ? null : db.prepare(`SELECT json_extract(undo_payload, '$.made') AS made FROM action_history
+      WHERE id = @id AND created_by_id IS @uid AND json_extract(undo_payload, '$.applier') = @applier`)
+      .get<{ made: string | null }>({ id: stepId, uid: actor.id, applier: PRODUCT_FILL_APPLIER }),
+  ])
+  const listed = rows.filter((row) => items.some((item) => sameName(item.from!, row.name)))
+  const made = JSON.parse(earlier?.made ?? '[]') as string[]
+  for (const { values } of items) {
+    const to = values.category!
+    if (!rows.some((row) => sameName(row.name, to)) && !made.some((known) => sameName(known, to))) made.push(to)
+  }
+  return { listed, made }
+}
+
+/** The list follows the products, in their batch. Redo: add the new names, drop the emptied ones. Undo: the reverse. */
+function listStatements(payload: Record<string, unknown>, direction: 'undo' | 'redo') {
+  const { listed = [], made = [] } = payload as Partial<NameList>
+  if (!Array.isArray(listed) || !Array.isArray(made) || listed.some((row) => typeof row?.name !== 'string')
+    || made.some((name) => typeof name !== 'string')) throw unreadable()
+  return direction === 'redo'
+    ? [...addMissing(made), ...dropUnheld(listed.map((row) => row.name))]
+    : [...putBack(listed), ...dropUnheld(made)]
+}
+
 /** The record this step already wrote, when it can take more rows. */
 async function openStep(db: Db, actor: ConflictActor, stepId: number | null, adding: number): Promise<number | null> {
   if (stepId === null) return null
@@ -551,12 +626,15 @@ export async function fillProductDetails(db: Db, actor: ConflictActor, items: Fi
   const count = changes.length
   const renaming = items.every((item) => item.from !== undefined)
   const rows = changes.map(({ id, before, after }) => ({ id, before, after }))
+  const moved = renaming ? items.filter((item) => changes.some((change) => change.id === item.id)) : []
+  const list = renaming ? await nameList(db, actor, moved, stepId) : null
   const append = await openStep(db, actor, stepId, new TextEncoder().encode(JSON.stringify(rows)).length)
   let record: Array<{ sql: string; params?: Record<string, unknown> }>
   if (append !== null) {
     // Rows are added inside the database, so two batches of one step can never lose each other's.
+    const noted = list ? `, '$.listed', json(@listed), '$.made', json(@made)` : ''
     const joined = (column: string) => `${column} = json_set(${column}, '$.rows', json((SELECT json_group_array(json(value)) FROM
-      (SELECT value FROM json_each(action_history.${column}, '$.rows') UNION ALL SELECT value FROM json_each(@add)))))`
+      (SELECT value FROM json_each(action_history.${column}, '$.rows') UNION ALL SELECT value FROM json_each(@add))))${noted})`
     const total = `(json_array_length(undo_payload, '$.rows') + json_array_length(@add))`
     const verb = renaming ? 'Changed the category of ' : 'Filled details of '
     record = [
@@ -564,10 +642,11 @@ export async function fillProductDetails(db: Db, actor: ConflictActor, items: Fi
           ELSE json_extract('[1]', '$[${CHANGED_TOKEN}]') END AS product_fill_step_guard`, params: { id: append } },
       { sql: `UPDATE action_history SET label = '${verb}' || ${total} || ' products',
           undo_label = 'Undo changing ' || ${total} || ' products', redo_label = 'Redo changing ' || ${total} || ' products',
-          ${joined('undo_payload')}, ${joined('redo_payload')} WHERE id = @id`, params: { id: append, add: JSON.stringify(rows) } },
+          ${joined('undo_payload')}, ${joined('redo_payload')} WHERE id = @id`,
+      params: { id: append, add: JSON.stringify(rows), ...(list ? { listed: JSON.stringify(list.listed), made: JSON.stringify(list.made) } : {}) } },
     ]
   } else {
-    const payload = JSON.stringify({ applier: PRODUCT_FILL_APPLIER, field: 'details', step: 1, rows })
+    const payload = JSON.stringify({ applier: PRODUCT_FILL_APPLIER, field: 'details', step: 1, rows, ...list })
     record = [{ sql: `INSERT INTO action_history (scope, entity, entity_id, label, undo_label, redo_label, reversible, status, undo_payload, redo_payload, created_by_id, created_by_name)
         VALUES ('products', 'product', NULL, @label, @undoLabel, @redoLabel, 1, 'undoable', @payload, @payload, @uid, @uname)`,
       params: { ...stepTexts(count, renaming), payload, uid: actor.id, uname: actor.name } }]
@@ -577,6 +656,7 @@ export async function fillProductDetails(db: Db, actor: ConflictActor, items: Fi
     results = await db.batch([
       ...writeStatements(changes.map((change) => ({ id: change.id, at: change.at, from: change.before, to: change.after }))),
       ...record,
+      ...(list ? [...addMissing(moved.map((item) => item.values.category!)), ...dropUnheld(list.listed.map((row) => row.name))] : []),
       buildAuditStatement(actor.id, actor.name, 'fill_details', 'product', null,
         { count, products: changes.map(({ id, after }) => ({ id, ...after })) }),
       ordinaryBusinessMaintenanceGuard,
@@ -803,7 +883,8 @@ const recordGrew = async (db: Db, record: number, count: number): Promise<boolea
  * A save of many products is put back one by one: every product that still holds what the save wrote gets its old values, one
  * already back is left, and any other is left as it is and named.
  */
-async function replayStep(db: Db, actor: ConflictActor, direction: 'undo' | 'redo', rows: Change[], record?: number, retried = false): Promise<ReplayResult> {
+async function replayStep(db: Db, actor: ConflictActor, direction: 'undo' | 'redo', rows: Change[], list: ReturnType<typeof listStatements>,
+  record?: number, retried = false): Promise<ReplayResult> {
   const back = direction === 'undo'
   const found = await db.prepare(`SELECT id, name, brand, brands, brand_compact, category, categories, unit, unit_normalized, barcode FROM products
     WHERE id IN (SELECT value FROM json_each(@ids))`).all<Values & { id: number; name: string | null }>({ ids: JSON.stringify(rows.map((row) => row.id)) })
@@ -820,6 +901,7 @@ async function replayStep(db: Db, actor: ConflictActor, direction: 'undo' | 'red
   try {
     await db.batch([
       ...(writes.length ? writeStatements(writes) : []),
+      ...list,
       ...turned(record, direction, rows.length),
       buildAuditStatement(actor.id, actor.name, 'fill_details', 'product', null, { direction, count: writes.length, kept: kept.length, products: ids }),
       ordinaryBusinessMaintenanceGuard,
@@ -829,7 +911,7 @@ async function replayStep(db: Db, actor: ConflictActor, direction: 'undo' | 'red
     if (record !== undefined && await recordGrew(db, record, rows.length)) {
       throw new ProductConflictReplayError('A save added products to this action. Try again.', 'undo_history_stale')
     }
-    if (!retried) return replayStep(db, actor, direction, rows, record, true)
+    if (!retried) return replayStep(db, actor, direction, rows, list, record, true)
     throw new ProductConflictReplayError('These products changed while saving. Try again.', 'undo_record_changed')
   }
   return { ids: ids.length ? ids : rows.map((row) => row.id), kept }
@@ -851,7 +933,7 @@ export async function replayProductFill(db: Db, actor: ConflictActor, direction:
   const rows = Array.isArray(payload.rows) ? payload.rows as Change[] : []
   const known = (values: unknown) => Boolean(values) && Object.keys(values as Values).every((column) => ALL_COLUMNS.includes(column))
   if (!rows.length || rows.some((row) => !Number.isInteger(row?.id) || !known(row.before) || !known(row.after))) throw unreadable()
-  if (payload.step === 1) return replayStep(db, actor, direction, rows, record)
+  if (payload.step === 1) return replayStep(db, actor, direction, rows, listStatements(payload, direction), record)
   const library = payload.library as LibraryChange | undefined
   try {
     await db.batch([

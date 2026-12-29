@@ -4684,6 +4684,7 @@ const APPLIERS: Record<string, UndoApplierDef> = {
       await bumpChange(ctx, payload.library ? ['products', 'settings'] : ['products'])
       await announceChange(ctx, 'products', { action: 'update', id: ids[0] })
       if (payload.library) await announceChange(ctx, 'settings', BRAND_LIBRARY_CHANGED)
+      if (payload.listed) await announceChange(ctx, 'categories', { action: 'update' })
     },
   },
   // Payload shape: { applier: 'supplier.backfill', snapshot_id }. The snapshot

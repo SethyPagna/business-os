@@ -7264,8 +7264,10 @@ app.post('/data-gaps/fill', async (c) => {
     }
     const result = await fillProductDetails(getDb(c.env), { id: actorId(user), name: actorSnapshot(user) }, items, step_id)
     if (result.filled) {
+      // The category list is cached under the products version too, so this one bump covers a moved name.
       await bumpVersion(c.env, 'products')
       c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'fill-details' }))
+      if (items.some((item) => item.from !== undefined)) c.executionCtx.waitUntil(broadcast(c.env, 'categories', { action: 'update' }))
     }
     return c.json({ success: true, ...result })
   } catch (error) {
