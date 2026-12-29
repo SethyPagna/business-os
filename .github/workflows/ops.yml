@@ -87,6 +87,13 @@
 #                 refs/heads/main. The public log carries the mode, the job id, phase names, numbers, table names,
 #                 fixed refusal codes, PASS or FAIL, and at the end whether the shop is open and the one next step; what the
 #                 Worker returned is only in the encrypted file.
+#   backup-load   a backup the app made goes into an EMPTY Turso database (TURSO_DB_URL), when Turso's own
+#                 history no longer reaches back far enough and the file is too large for the Restore page.
+#                 backup_file: its name, business-os-cloudflare-<date>-<time>Z. A DRY RUN unless apply is ticked:
+#                 it reads the file and says its date and rows per table, and writes nothing. With apply, on the
+#                 runner: the app's own restore puts the file into a throw-away local D1 and the app's own copy
+#                 takes that to Turso, compares it and lifts the lock. Runs only from refs/heads/main. The public
+#                 log carries fixed words, numbers, table names and PASS/FAIL; the file is never written to disk.
 #   branch-cutover
 #                 the Shop -> LC Store consolidation, driven through the Worker's own
 #                 token-gated endpoint (/api/internal/branch-cutover/*, switched on by the
@@ -173,6 +180,7 @@ on:
           - d1-physical-export
           - consistency
           - database-copy
+          - backup-load
       mode:
         description: r2-apac-copy - verify-only (default; compares, writes nothing). copy and topup are refused once production is bound to the apac bucket. Before the switch - copy (mirrors; its prune deletes only DESTINATION keys the old bucket lacks) or verify-only (compares, writes nothing). After the switch - topup (copies missing or older objects; never overwrites newer, never prunes or deletes). No mode writes or deletes the old bucket. r2-old-retire - plan, expire or delete-bucket.
         required: true
@@ -227,7 +235,7 @@ on:
           - keep
           - turn-off
       apply:
-        description: settings-upsert, read-switch, admin-way-back and database-copy open-old only - tick to write. Unticked is a dry run that reads the current values and records the plan, and writes nothing.
+        description: settings-upsert, read-switch, admin-way-back, database-copy open-old and backup-load only - tick to write. Unticked is a dry run that reads and records the plan, and writes nothing.
         required: true
         default: false
         type: boolean
@@ -284,6 +292,11 @@ on:
         type: string
       approved_folds:
         description: 'branch-cutover only - owner-approved folds of an inactive product that holds stock into its active twin, as dup:keeper product ids separated by commas (for example 7091:1529). Leave empty for none. Only used by inspect and start.'
+        required: false
+        default: ''
+        type: string
+      backup_file:
+        description: backup-load only - the name of the backup, business-os-cloudflare-<date>-<time>Z
         required: false
         default: ''
         type: string
@@ -1039,6 +1052,67 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ops-database-copy
+          path: ${{ runner.temp }}/ops-out/*.enc.json
+          retention-days: 3
+          if-no-files-found: ignore
+
+  backup-load:
+    name: backup-load
+    needs: gate
+    if: inputs.task == 'backup-load' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    environment: production
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check the confirm word
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if (-not [string]::Equals($env:CONFIRM, 'backup-load', [System.StringComparison]::Ordinal)) {
+            Write-Output '::error::Type backup-load in the confirm box to run this job.'
+            exit 1
+          }
+
+      - name: Check out
+        id: checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: cloudflare/package-lock.json
+
+      - name: Install packages (cloudflare)
+        working-directory: cloudflare
+        run: npm ci --no-audit --no-fund
+
+      # The file stays in the runner's memory; only the encrypted report is uploaded. The step stops 30 minutes before the job.
+      - name: Load the backup into the empty Turso database (a dry run unless apply is ticked)
+        timeout-minutes: 120
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TURSO_DB_URL: ${{ secrets.TURSO_DB_URL }}
+          TURSO_MIGRATE_TOKEN: ${{ secrets.TURSO_MIGRATE_TOKEN }}
+          OPS_BACKUP_FILE: ${{ inputs.backup_file }}
+          OPS_APPLY: ${{ inputs.apply }}
+          WRANGLER_WRITE_LOGS: 'false'
+          WRANGLER_SEND_METRICS: 'false'
+          OPS_OUT_DIR: ${{ runner.temp }}/ops-out
+        run: node ops/scripts/ops-backup-load.mjs
+
+      - name: Upload the encrypted file
+        if: always() && steps.checkout.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ops-backup-load
           path: ${{ runner.temp }}/ops-out/*.enc.json
           retention-days: 3
           if-no-files-found: ignore

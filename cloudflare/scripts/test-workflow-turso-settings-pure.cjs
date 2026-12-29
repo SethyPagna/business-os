@@ -25,6 +25,8 @@ const STEPS = {
   'ops-branch-cutover': D1_ONLY,
   // open-old writes the old D1 database, and only under a config that names D1.
   'ops-database-copy': D1_ONLY,
+  // Loads a backup into an empty Turso: it writes and reads with the one key that may write.
+  'ops-backup-load': ['TURSO_DB_URL', 'TURSO_MIGRATE_TOKEN'],
   'ops-r2': NONE,
   'ops-r2-inventory': NONE,
   'ops-r2-retire': NONE,
