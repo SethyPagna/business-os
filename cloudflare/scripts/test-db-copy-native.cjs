@@ -49,7 +49,7 @@ const SHOP_SQL = new Set(loadDbCopy().SHOP_FIGURES.map((figure) => figure.sql))
 // D1 is metered inside the Worker, where its row counts arrive: rows read and written and the time D1 says each call took,
 // for the figure comparison apart from the rest.
 const WORKER = `
-import { COPY_REQUEST_MS, copyEnds, createCopyJob, runCopyStep, readCopyJob } from './src/lib/dbCopy'
+import { COPY_REQUEST_MS, copyEnds, createCopyJob, resumeCopyJob, runCopyStep, readCopyJob } from './src/lib/dbCopy'
 import { SHOP_FIGURES, compareShopFigure, compareTablePart } from './src/lib/dbFigures'
 
 const SHOP = new Set(SHOP_FIGURES.map((figure) => figure.sql))
@@ -105,6 +105,7 @@ export default {
     const ends = copyEnds(direction === 'to-turso' ? { ...env, DB: metered(env.DB, meter) } : { ...env, DB_BACKEND: 'libsql', DB_COPY_TARGET: metered(env.FRESH, meter) }, direction, phasedFetch, COPY_REQUEST_MS)
     try {
       if (action === 'create') { phase = 'schema'; return Response.json({ job: await createCopyJob(ends, { jobId, searchTerms, pageRows }) }) }
+      if (action === 'resume') return Response.json({ job: await resumeCopyJob(ends, jobId) })
       if (action === 'figures') phase = 'figures'
       if (action === 'job') return Response.json({ job: (await readCopyJob(ends.target, jobId)).job })
       if (action === 'figures') {
@@ -284,14 +285,15 @@ const nothingYet = () => ({ total: { figures: {}, rest: {} }, steps: 0, wall: 0,
 /** Runs the job to "verified", or until `until` comes first: then it answers null and `spent` holds the cost so far. */
 async function run(mf, direction, jobId, { spent = nothingYet(), until = Infinity } = {}) {
   // The largest page when measuring, so that one direction fits in one run.
-  await ask(mf, direction, jobId, { action: 'create', searchTerms: SEARCH_TERMS, pageRows: LARGE ? 500 : undefined })
+  const { job: found } = await ask(mf, direction, jobId, { action: 'create', searchTerms: SEARCH_TERMS, pageRows: LARGE ? 500 : undefined })
+  if (found.state === 'failed') await ask(mf, direction, jobId, { action: 'resume' })
   const started = Date.now()
   const before = { ...turso }
   let outcome = 'more'
   while (outcome === 'more' && Date.now() < until) {
     const at = Date.now()
     // Small shares when measuring, so that few steps hold both row checks and figures.
-    const answer = await ask(mf, direction, jobId, { action: 'step', budget: LARGE ? (rehearsal ? 25 : 100) : 500 })
+    const answer = await ask(mf, direction, jobId, { action: 'step', budget: LARGE ? (rehearsal ? 10 : 100) : 500 })
     outcome = answer.outcome
     // As the queue does it: another try, perhaps this one's own whose answer was lost, moved the job on.
     if (outcome === 'stale') {
@@ -532,6 +534,8 @@ async function rehearse() {
   const until = Date.now() + (Number(process.env.COPY_MINUTES) || 130) * 60_000
   const unfinished = path.join(folder, 'unfinished')
   fs.rmSync(unfinished, { force: true })
+  const goOn = () => fs.writeFileSync(unfinished, '')
+  let keepState
   const result = { outcome: 'stopped' }
   let mf
   try {
@@ -558,6 +562,7 @@ async function rehearse() {
     const late = () => LARGE && Date.now() > until - Number(process.env.COPY_RESERVE_MINUTES ?? 15) * 60_000
     const ctx = { state, until, late, keep: () => writeState(folder, { ...state, totals: rehearsal.totals() }) }
     ctx.keep()
+    if (name === 'r1' || name === 'r2') keepState = () => { ctx.keep(); goOn() }
 
     if (name === 'r2' || name === 'r3') {
       const verified = await rehearsal.d1().prepare(`SELECT json_extract(data, '$.state') AS s, json_extract(data, '$.direction') AS d FROM _copy_job WHERE id = '${FORWARD}'`).all()
@@ -629,7 +634,7 @@ async function rehearse() {
     }
     if (result.outcome !== 'passed') {
       result.outcome = 'not finished'
-      fs.writeFileSync(unfinished, '')
+      goOn()
       rehearsal.say('::warning::not finished: run this job again to go on')
       process.exitCode = 2
     }
@@ -638,6 +643,8 @@ async function rehearse() {
     if (rehearsal.capped) error = new Stop('row_cap')
     result.stopped = error instanceof Stop ? error.code : rehearsal.safe(String(error.message).split('\n')[0]).slice(0, 300)
     rehearsal.say(`stopped: ${result.stopped}`)
+    // What was copied stays copied: a mended version pushed to the same branch goes on from here.
+    keepState?.()
     process.exitCode = 1
   } finally {
     await mf?.dispose()

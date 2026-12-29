@@ -4,7 +4,8 @@
 #   r1  the full-size copy, checked row by row and figure by figure
 #   r2  a day of made-up work on Turso, then the way back at full size
 #   r3  a database update with the release kit, and one that must fail and leave nothing
-# A run that says "not finished" goes on where it stopped with "Re-run all jobs".
+# A run that says "not finished" goes on where it stopped with "Re-run all jobs". A stopped r1 or r2 is kept too: a mended
+# version or a new cap pushed to the same branch goes on from there.
 # Held to these rules by cloudflare/scripts/test-turso-rehearsal-workflow-pure.cjs.
 name: Turso rehearsal
 
@@ -52,7 +53,7 @@ jobs:
             exit 1
           }
           $run = $Matches[1]
-          $caps = @{ r0 = 1000000, 60000; r1 = 15000000, 3500000; r2 = 10000000, 20000; r3 = 1000000, 60000 }
+          $caps = @{ r0 = 1000000, 60000; r1 = 15000000, 2500000; r2 = 10000000, 20000; r3 = 1000000, 60000 }
           "COPY_RUN=$run" >> $env:GITHUB_ENV
           "REHEARSAL_MAX_ROWS_READ=$($caps[$run][0])" >> $env:GITHUB_ENV
           "REHEARSAL_MAX_ROWS_WRITTEN=$($caps[$run][1])" >> $env:GITHUB_ENV
