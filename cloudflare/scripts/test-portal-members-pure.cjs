@@ -240,6 +240,27 @@ checks['New Telegram keeps the number when Contacts has none, or the member is n
   refused(await act(staff, free, 'link', { customerId: 701 }), 'member_link_refused')
 }
 
+checks['New Telegram ends the old password too: whoever knew it is out; a pause leaves it'] = async (w) => {
+  const staff = w.staff('sok', EDITOR)
+  customer(w, 701, 'Sokha Chan', '012345678')
+  await join(w, 5550001, 'Sokha', '+855 12 345 678')
+  let member = done(await act(staff, (await list(staff))[0], 'link', { customerId: 701 }))
+  const given = await staff.post('/api/customers/701/portal-reset', {})
+  assert.equal(given.status, 200, given.text)
+  const opens = async () => {
+    const browser = w.browser()
+    await browser.post('/api/portal/auth/signin', { identifier: 'Sokha', phone: '012345678', password: given.json.temporaryPassword, consent: true, ageConfirmed: true, consentLocale: 'en' })
+    return Boolean((await browser.me()).account)
+  }
+  assert.equal(await opens(), true, 'control: the password works')
+  member = done(await act(staff, done(await act(staff, member, 'pause')), 'resume'))
+  assert.equal(await opens(), true, 'and still after a pause')
+  done(await act(staff, member, 'new_telegram'))
+  assert.equal(await opens(), false)
+  assert.equal((await join(w, 5550002, 'Sokha', '+855 12 345 678')).status, 'signed_in')
+  assert.equal(await opens(), false, 'nor when the new Telegram has taken the account')
+}
+
 checks['no other step of staff opens an account to a new Telegram'] = async (w) => {
   const staff = w.staff('sok', EDITOR)
   w.raw.prepare("INSERT INTO portal_accounts (id, name, phone, member_code, status) VALUES (90, 'Password Member', '012000999', 'W-7KQ4-M9XD', 'active')").run()
@@ -298,6 +319,7 @@ const faults = [
   ['a history that is ahead of the member, as an older backup leaves it: every step works, and of two people at once the second is still told', 'routes/portalMembers.ts', 'MAX(m.link_version, COALESCE((SELECT MAX(e.link_version) FROM portal_member_events e WHERE e.account_id = m.id), 0)) + 1', 'm.link_version + 1'],
   ['two members, one customer: the customer belongs to the first', 'routes/portalMembers.ts', 'if (!unique) throw error', 'throw error'],
   ['a lost Telegram: after staff checked the person, the same phone opens the same account, once and within a day', 'lib/portalTelegramJoin.ts', "AND e.action = 'new_telegram' AND datetime(e.created_at) > datetime(@now, @reopen_window)", "AND e.action = 'new_telegram'"],
+  ['New Telegram ends the old password too: whoever knew it is out; a pause leaves it', 'routes/portalMembers.ts', 'telegram_user_id = NULL, password_hash = NULL, phone', 'telegram_user_id = NULL, phone'],
   ['no other step of staff opens an account to a new Telegram', 'lib/portalTelegramJoin.ts', "AND e.action = 'new_telegram' AND", 'AND'],
   ['a lost Telegram: after staff checked the person, the same phone opens the same account, once and within a day', 'routes/portalMembers.ts', "AND telegram_verified_at IS NOT NULL\", signsOut: true", 'AND telegram_verified_at IS NOT NULL"'],
   ['who may do what', 'routes/portalMembers.ts', "if (getActionTier(user, 'contacts', 'edit') !== 'full')", 'if (false)'],

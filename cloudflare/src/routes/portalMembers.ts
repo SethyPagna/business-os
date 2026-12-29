@@ -114,7 +114,7 @@ const ACTIONS: Record<string, { set: string; from: string; signsOut?: boolean; r
   resume: { set: "status = 'active'", from: "status = 'suspended'", refused: 'This member is not paused.' },
   // The next Telegram has to prove the number in Contacts, so a customer who changed that too opens the same account.
   new_telegram: {
-    set: `telegram_user_id = NULL, phone = COALESCE((SELECT NULLIF(c.phone_normalized, '') FROM customers c WHERE c.id = portal_accounts.contact_id), phone)`,
+    set: `telegram_user_id = NULL, password_hash = NULL, phone = COALESCE((SELECT NULLIF(c.phone_normalized, '') FROM customers c WHERE c.id = portal_accounts.contact_id), phone)`,
     from: "status <> 'closed' AND telegram_verified_at IS NOT NULL", signsOut: true, refused: 'This member has no Telegram.',
   },
   close: {

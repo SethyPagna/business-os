@@ -2706,7 +2706,7 @@
   "members_resume": "Resume",
   "members_resume_confirm": "The member can use the account again.",
   "members_new_telegram": "New Telegram",
-  "members_new_telegram_confirm": "First check who the person is. All devices are signed out. The next Telegram with this phone number opens the account, once, within one day.",
+  "members_new_telegram_confirm": "First check who the person is. All devices are signed out. The old password stops working. The next Telegram with this phone number opens the account, once, within one day.",
   "members_close": "Close account",
   "members_close_confirm": "All devices are signed out and the phone number is free for a new account. This cannot be undone.",
   "members_changed": "This member has changed. Look again.",
