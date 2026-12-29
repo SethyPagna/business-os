@@ -1,6 +1,6 @@
 // What the policies say about signing in with Telegram, as the owner approved it on 28 Dec 2026: every sentence, in English and Khmer,
 // stands in the text, in both language packs and on the page the customer opens. That the shop does what they say is held by
-// cloudflare/scripts/test-portal-telegram-promises-pure.cjs.
+// cloudflare/scripts/test-portal-telegram-promises-pure.cjs. The sentence on devices got its first words on 29 Dec, so that it is true without the button.
 //
 // Run: node tests/portalLegalTelegram.test.ts
 import assert from 'node:assert/strict'
@@ -45,8 +45,8 @@ const APPROVED: ReadonlyArray<{ page: Page; key: string; en: string; km: string 
   },
   {
     page: 'privacy', key: 'portal_legal_privacy_security_b',
-    en: 'Your account shows on how many devices you are signed in, and one button signs the others out.',
-    km: 'គណនីរបស់អ្នកបង្ហាញចំនួនឧបករណ៍ដែលអ្នកបានចូល ហើយប៊ូតុងមួយធ្វើឱ្យឧបករណ៍ផ្សេងទៀតចេញ។',
+    en: 'If you continue with Telegram, your account shows on how many devices you are signed in, and one button signs the others out.',
+    km: 'បើអ្នកបន្តជាមួយ Telegram គណនីរបស់អ្នកបង្ហាញចំនួនឧបករណ៍ដែលអ្នកបានចូល ហើយប៊ូតុងមួយធ្វើឱ្យឧបករណ៍ផ្សេងទៀតចេញ។',
   },
   {
     page: 'privacy', key: 'portal_legal_privacy_scam_b',

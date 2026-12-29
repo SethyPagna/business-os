@@ -250,8 +250,9 @@ assert.match(PORTAL_LEGAL_KM.portal_legal_terms_ip_b, /ម្ចាស់សិ�
 // Short and plain: the text may not grow past the 30 Sep rewrite plus the picture-review disclosure, the 7-day returns section, the age-16 wording and the assistant provider section and the one sentence that says translation is paused while signed in. Owner, 21 Nov 2026: the translator-safe rewording says each fact in a full short sentence (no clause chains), which costs 145 words: 1,217 English words now, and the cap moved with it.
 const words = (text: string) => text.split(/\s+/).filter(Boolean).length
 // 1237 since 28 Dec 2026: plus the one sentence that says earlier contact details stay in the record of changes and on past purchases (20 words).
-// 1505 since release 47: plus the sentences about signing in with Telegram, approved by the owner word for word (268 words, portalLegalTelegram.test.ts).
-assert.ok(words(privacyEn) + words(termsEn) <= 1505, `privacy + terms run ${words(privacyEn) + words(termsEn)} English words; keep them short`)
+// 1510 since release 47: plus the sentences about signing in with Telegram, approved by the owner word for word (268 words, portalLegalTelegram.test.ts),
+// and "If you continue with Telegram," before the one on devices, which is not true for a shop without that button.
+assert.ok(words(privacyEn) + words(termsEn) <= 1510, `privacy + terms run ${words(privacyEn) + words(termsEn)} English words; keep them short`)
 
 // Page keys
 assert.equal(isLegalPageKey('privacy'), true)
