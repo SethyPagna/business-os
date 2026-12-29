@@ -82,10 +82,11 @@ async function play(backend) {
     tell('an old page of staff', [stale.status, stale.json.code])
     // Someone else's step landed between the read and the write: the unique line refuses, and the whole batch is taken back.
     const before = await listed()
-    await put("INSERT INTO portal_member_events(id, account_id, link_version, action, user_id, created_at) VALUES(99, ?, ?, 'pause', 801, '2026-12-28T00:00:00.000Z')", before.id, before.version + 1)
+    await put(`CREATE TRIGGER someone_else_was_first AFTER UPDATE OF link_version ON portal_accounts BEGIN
+      INSERT INTO portal_member_events(account_id, link_version, action, user_id, created_at) VALUES(NEW.id, NEW.link_version, 'pause', 801, '2026-12-28T00:00:00.000Z'); END`)
     await act('pause')
     tell('nothing of it stayed', { same: JSON.stringify(await listed()) === JSON.stringify(before) })
-    await put('DELETE FROM portal_member_events WHERE id = 99')
+    await put('DROP TRIGGER someone_else_was_first')
     await act('pause')
     tell('paused: the PC', (await pc.me())?.account ?? null)
     await again('paused: signing in', sokha)
