@@ -523,6 +523,8 @@ export function buildPortalConfig(settings: SettingsMap, env: Env) {
     // (CatalogEditorSurface.tsx) and is deliberately NOT published here: no
     // visitor feature depends on it, and internal readiness has no business
     // on an anonymous response (owner, 2026-09-14).
+    // Where the shop's records are kept, for the privacy policy: 'turso' from the moment this shop's Worker has a Turso address.
+    recordsAt: env.TURSO_DB_URL ? 'turso' : 'cloudflare',
     businessLegalName: settings.business_legal_name || '',
     businessRegistrationNumber: settings.business_registration_number || '',
     businessTagline: settings.customer_portal_business_tagline || '',

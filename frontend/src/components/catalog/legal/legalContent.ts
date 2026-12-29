@@ -34,6 +34,8 @@ export type LegalPageKey = 'privacy' | 'terms' | 'cookies'
 // 20 Oct 2026 (age-16 wording) every earlier account agrees again through the
 // re-consent prompt (ConsentRenewalPrompt).
 export const PORTAL_LEGAL_LAST_UPDATED_ISO = '2026-12-28'
+// The day the sentence on Turso (portal_legal_privacy_sharing_turso) began, on a site that shows it.
+export const LEGAL_TURSO_ISO = '2027-01-02'
 export const PORTAL_LEGAL_CONSENT_VERSION = 'portal-legal-2026-10-20'
 
 export function formatLegalLastUpdated(iso: string = PORTAL_LEGAL_LAST_UPDATED_ISO): string {
@@ -65,6 +67,9 @@ export function isLegalPageKey(value: unknown): value is LegalPageKey {
   return value === 'privacy' || value === 'terms' || value === 'cookies'
 }
 
+/** Shown only where the shop's records are at Turso (recordsAt in /api/portal/config). */
+export const LEGAL_TURSO_BODY = 'portal_legal_privacy_sharing_turso'
+
 export const LEGAL_PAGE_SECTIONS: Record<LegalPageKey, readonly LegalSection[]> = {
   privacy: [
     { heading: 'portal_legal_privacy_who_h', bodies: ['portal_legal_privacy_who_b'] },
@@ -72,7 +77,7 @@ export const LEGAL_PAGE_SECTIONS: Record<LegalPageKey, readonly LegalSection[]> 
     { heading: 'portal_legal_privacy_why_h', bodies: ['portal_legal_privacy_why_b'] },
     { heading: 'portal_legal_privacy_basis_h', bodies: ['portal_legal_privacy_basis_b'] },
     { heading: 'portal_legal_privacy_retention_h', bodies: ['portal_legal_privacy_retention_b'] },
-    { heading: 'portal_legal_privacy_sharing_h', bodies: ['portal_legal_privacy_sharing_b', 'portal_legal_privacy_sharing_list'] },
+    { heading: 'portal_legal_privacy_sharing_h', bodies: ['portal_legal_privacy_sharing_b', 'portal_legal_privacy_sharing_list', LEGAL_TURSO_BODY] },
     { heading: 'portal_legal_privacy_translate_h', bodies: ['portal_legal_privacy_translate_b'] },
     { heading: 'portal_legal_privacy_ai_h', bodies: ['portal_legal_privacy_ai_b'] },
     { heading: 'portal_legal_privacy_security_h', bodies: ['portal_legal_privacy_security_b'] },
@@ -185,6 +190,7 @@ const EN: Record<string, string> = {
   portal_legal_privacy_sharing_h: 'Who else receives your data',
   portal_legal_privacy_sharing_b: 'This site has no advertising trackers, and we use your details only for what this policy describes.',
   portal_legal_privacy_sharing_list: 'Cloudflare hosts the site, its data, images and security records. Error reports go to Sentry, and Cloudinary resizes some product photos. Google receives a request when you open the About page, because the store map loads there. Social media links open those apps, which follow their own policies.',
+  portal_legal_privacy_sharing_turso: "Turso (part of Supabase) stores the shop's data, including your account details and security records, in Singapore.",
   portal_legal_privacy_translate_h: 'Translation',
   portal_legal_privacy_translate_b: 'The Simplified Chinese, Traditional Chinese, French and Spanish versions of this site are machine translations. Google Translate makes them in your browser when you pick one of these languages. The page text is then sent to Google. If you stay on Khmer or English, nothing is sent to Google. Translation is paused while you are signed in or while the account panel is open.',
   portal_legal_privacy_ai_h: 'The assistant',
@@ -325,6 +331,7 @@ const KM: Record<string, string> = {
   portal_legal_privacy_sharing_h: 'អ្នកផ្សេងទៀតដែលទទួលទិន្នន័យរបស់អ្នក',
   portal_legal_privacy_sharing_b: 'គេហទំព័រនេះគ្មានឧបករណ៍តាមដានសម្រាប់ការផ្សាយពាណិជ្ជកម្មទេ ហើយយើងប្រើព័ត៌មានរបស់អ្នកសម្រាប់តែអ្វីដែលគោលការណ៍នេះពណ៌នាប៉ុណ្ណោះ។',
   portal_legal_privacy_sharing_list: 'Cloudflare បង្ហោះគេហទំព័រ ទិន្នន័យ រូបភាព និងកំណត់ត្រាសុវត្ថិភាព។ របាយការណ៍កំហុសផ្ញើទៅ Sentry ហើយ Cloudinary កែទំហំរូបភាពផលិតផលខ្លះ។ Google ទទួលសំណើ នៅពេលអ្នកបើកទំព័រអំពីយើង ព្រោះផែនទីហាងផ្ទុកនៅទីនោះ។ តំណបណ្តាញសង្គមបើកកម្មវិធីទាំងនោះ ដែលអនុវត្តគោលការណ៍ផ្ទាល់ខ្លួន។',
+  portal_legal_privacy_sharing_turso: 'Turso (ផ្នែកមួយនៃ Supabase) រក្សាទុកទិន្នន័យរបស់ហាង រួមទាំងព័ត៌មានគណនីរបស់អ្នក និងកំណត់ត្រាសុវត្ថិភាព នៅប្រទេសសិង្ហបុរី។',
   portal_legal_privacy_translate_h: 'ការបកប្រែ',
   portal_legal_privacy_translate_b: 'កំណែភាសាចិនសាមញ្ញ ចិនប្រពៃណី បារាំង និងអេស្ប៉ាញនៃគេហទំព័រនេះ ជាការបកប្រែដោយម៉ាស៊ីន។ Google Translate ធ្វើការបកប្រែទាំងនោះនៅក្នុងកម្មវិធីរុករករបស់អ្នក ពេលអ្នកជ្រើសរើសមួយក្នុងចំណោមភាសាទាំងនេះ។ បន្ទាប់មក អត្ថបទទំព័រត្រូវបានផ្ញើទៅ Google។ បើអ្នកនៅភាសាខ្មែរ ឬអង់គ្លេស គ្មានអ្វីត្រូវបានផ្ញើទៅ Google ទេ។ ការបកប្រែត្រូវបានផ្អាក ពេលអ្នកចូលគណនី ឬពេលផ្ទាំងគណនីបើក។',
   portal_legal_privacy_ai_h: 'ជំនួយការ',

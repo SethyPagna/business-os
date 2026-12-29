@@ -167,6 +167,7 @@ type PortalConfig = LegacyCatalogRecord & {
   addressLink?: string
   businessAddress?: string
   businessLegalName?: string
+  recordsAt?: string
   businessRegistrationNumber?: string
   businessCover?: string
   businessEmail?: string
@@ -3537,7 +3538,7 @@ export default function CatalogPage({ publicView = false }: { publicView?: boole
         contactChannels={contactChannels}
         catalogSection={renderCatalogSection()}
         secondaryTabSection={renderSecondaryTabSection()}
-        footer={<PortalFooter copy={copy} businessName={displayConfig.businessName} legalName={displayConfig.businessLegalName} registrationNumber={displayConfig.businessRegistrationNumber} address={displayConfig.businessAddress} phone={displayConfig.businessPhone} email={displayConfig.businessEmail} socialLinks={socialLinks} />}
+        footer={<PortalFooter copy={copy} businessName={displayConfig.businessName} legalName={displayConfig.businessLegalName} registrationNumber={displayConfig.businessRegistrationNumber} recordsAt={displayConfig.recordsAt} address={displayConfig.businessAddress} phone={displayConfig.businessPhone} email={displayConfig.businessEmail} socialLinks={socialLinks} />}
         productDetailView={productDetailView}
         closeProductDetailView={closeProductDetailView}
         productDetailShopName={displayConfig.businessName || displayConfig.title || ''}
