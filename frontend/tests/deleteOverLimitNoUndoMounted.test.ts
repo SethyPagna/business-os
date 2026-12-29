@@ -16,6 +16,7 @@ try {
       component: 'components/products/DeleteConfirmModal.tsx',
       props: { t, onClose: () => {}, onConfirm: () => {}, summary, working: false, undoable },
       app,
+      doubles: {},
     })
     const shows = (text: string) => surface.findAll((node) => node.textContent === text).length > 0
     assert.equal(shows(words.cannot_be_undone), !undoable, `undoable ${undoable}`)
