@@ -676,6 +676,28 @@ async function outage() {
   console.log('PASS an outage past every retry shows as stalled and resume finishes the job')
 }
 
+/** The switch release published by mistake while rows are still being copied: the half copy takes no write. */
+async function switchTooSoon() {
+  const world = await boot()
+  const onD1 = world.env
+  const jobId = (await world.operator('begin', { direction: 'to-turso', actorId: world.actorId })).json.jobId
+  const at = world.queued.findIndex((message) => message.body.kind === 'database-copy')
+  const [message] = world.queued.splice(at, 1)
+  await world.queue(message.queue, [message.body])
+  assert.equal((await world.operator('status', { jobId })).json.phase, 'rows', 'control: the copy is half way')
+  await switched(world, onD1)
+  const refused = await write(world, 'on-half-a-copy')
+  assert.deepEqual([refused.status, refused.json.code], [503, 'database_move_in_progress'])
+  await drain(world)
+  world.env = onD1
+  await world.restart()
+  assert.equal((await world.operator('resume', { jobId })).status, 200)
+  await drain(world)
+  assert.equal((await world.operator('status', { jobId })).json.state, 'verified')
+  world.close()
+  console.log('PASS a switch release published in the middle of the copy takes no write, and the copy still ends verified')
+}
+
 /** The one rule of `unlock` and `status` on when a comparison counts. */
 async function lateRule() {
   const { build } = require('esbuild')
@@ -822,7 +844,7 @@ async function secrets() {
 }
 
 ;(async () => {
-  const all = [guard, move, inUse, inUseSinceTheFirstLook, allCompared, aborted,abortedWhileUnreachable, abortAfterGoLive, forbiddenMoves, unlockWithoutFigures, unlockCutOff,abortDuringUnlock, cronStepFromBeforeTheLock, outage, lateRule, progressAnswers, gates, secrets]
+  const all = [guard, move, inUse, inUseSinceTheFirstLook, allCompared, aborted,abortedWhileUnreachable, abortAfterGoLive, forbiddenMoves, unlockWithoutFigures, unlockCutOff,abortDuringUnlock, cronStepFromBeforeTheLock, outage, lateRule, progressAnswers, switchTooSoon, gates, secrets]
   // Names as arguments run those alone, so that a busy laptop can take the file in parts.
   const named = process.argv.slice(2)
   for (const check of all) if (!named.length || named.includes(check.name)) await check()
