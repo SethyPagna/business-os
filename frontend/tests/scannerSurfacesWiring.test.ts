@@ -302,6 +302,8 @@ runTest('every file that renders a scan button also registers the scanner gun (k
     // Lane 933 owns the inventory count page and its controls.
     'inventory/InventoryCheckControls.tsx': 'lane 933',
     // The POS and Products registered theirs in 6.0.923, with the exact-hit highlight.
+    // Its scan buttons fill one line's barcode box, not a search: a gun types into the box that has the focus.
+    'products/ProductFillDetailsList.tsx': 'barcode boxes',
   }
   const unwired: string[] = []
   const walk = (dir: string): void => {

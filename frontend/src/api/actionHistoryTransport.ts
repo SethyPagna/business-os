@@ -108,6 +108,7 @@ const REPLAY_REFUSAL_KEYS: Readonly<Record<string, { undo: string; redo: string 
   undo_record_changed: { undo: 'undo_refused_record_changed', redo: 'redo_refused_record_changed' },
   undo_no_default_branch: { undo: 'undo_refused_no_default_branch', redo: 'redo_refused_no_default_branch' },
   undo_history_stale: { undo: 'undo_refused_history_stale', redo: 'redo_refused_history_stale' },
+  undo_record_grew: { undo: 'undo_refused_history_stale', redo: 'redo_refused_history_stale' },
   undo_already_done: { undo: 'undo_refused_already_done', redo: 'redo_refused_already_done' },
   undo_history_unusable: { undo: 'undo_refused_history_unusable', redo: 'redo_refused_history_unusable' },
   undo_preview_limit: { undo: 'movement_revert_history_required', redo: 'movement_revert_history_required' },
@@ -153,6 +154,14 @@ async function localizeReplayRefusal(error: unknown, direction: 'undo' | 'redo')
     }
   }
   throw error
+}
+
+/** The sentence for an answer whose `kept` names products an Undo or Redo left as they are. */
+export async function keptNotice(names: string[]): Promise<string> {
+  const language = typeof document !== 'undefined' ? String(document.documentElement?.getAttribute('lang') || '').trim().toLowerCase() : ''
+  const pack = (language.startsWith('km') ? (await import('../lang/km.json')).default : (await import('../lang/en.json')).default) as Record<string, unknown>
+  const { keptSentence } = await import('../utils/productFillDetails.ts')
+  return keptSentence(names, (key) => (typeof pack[key] === 'string' ? pack[key] as string : undefined))
 }
 
 export function undoActionHistory(id: string | number, payload: ActionHistoryPayload = {}): Promise<unknown> {
