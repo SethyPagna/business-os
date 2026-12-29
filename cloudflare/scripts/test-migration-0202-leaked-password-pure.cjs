@@ -182,11 +182,13 @@ const authRoute = load('routes/auth.ts', {
   '../lib/passwordPolicy': policy,
   '../lib/settingsVisibility': { settingsVisibleTo: (_user, v) => v },
   '../lib/otpChallenge': { issueOtpChallenge: async () => 'ch', isLiveOtpChallenge: async () => false, consumeOtpChallenge: noop },
+  '../lib/signInFailureLog': { recordFailedSignIn: noop },
   '../lib/loginLockout': {
     recordFailedLogin: async () => ({ locked: false, failedCount: 1 }),
     getLoginLockoutState: async () => ({ locked: false }),
     clearLoginLockout: noop,
     userIdLockoutKey: (id) => `uid:${id}`,
+    typedNameKey: async (_env, typed) => `~${typed}`,
     perNetworkLockoutKey: (key, ip) => `${key}@${ip}`,
     worstLockoutState: (...states) => states[0] || { locked: false },
   },

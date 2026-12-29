@@ -385,15 +385,16 @@ const j = (path: string, alias = 'x'): string => `json_extract(${alias}.value,'$
 /**
  * A line returned as "Remove entirely" put its units into a held lot and wrote them off in the same batch (returnsStock.ts planDamagedReturnLine). Taking the
  * return back takes both back and leaves the lot empty; bringing it back books both again. Each step reverses the last one of the write-off's own chain
- * ('revert:<movement>'), which is how the loss report knows whether the loss stands (removalLosses.ts), and copies the write-off's cost, date and branch.
+ * ('revert:<movement>'), which is how the loss report knows whether the loss stands (removalLosses.ts), and copies the write-off's cost, date and branch (and its Operation when it is booked again).
  */
 function writtenOffLotStatements(lotId: number, writeOff: number, returnId: number, quantity: number, reason: string, user: SessionUser): Statement[] {
   const chain = `WITH RECURSIVE chain(id) AS (SELECT CAST(@writeOff AS INTEGER) UNION ALL
     SELECT m.id FROM inventory_movements m JOIN chain ON m.reference_id='revert:' || chain.id WHERE m.id>chain.id)`
   const takenBack = quantity < 0
   const move = (type: string, moved: number, reference: string): Statement => ({
-    sql: `INSERT INTO inventory_movements(product_id,product_name,branch_id,branch_name,addressed_branch_name,movement_type,quantity,unit_cost_usd,unit_cost_khr,total_cost_usd,total_cost_khr,reason,reference_id,user_id,user_name,batch_id)
-      SELECT product_id,product_name,branch_id,branch_name,addressed_branch_name,@type,@moved,unit_cost_usd,unit_cost_khr,total_cost_usd,total_cost_khr,@reason,${reference},@userId,@userName,batch_id FROM inventory_movements WHERE id=@writeOff`,
+    sql: `INSERT INTO inventory_movements(product_id,product_name,branch_id,branch_name,addressed_branch_name,movement_type,quantity,unit_cost_usd,unit_cost_khr,total_cost_usd,total_cost_khr,reason,reference_id,user_id,user_name,batch_id,removal_kind)
+      SELECT product_id,product_name,branch_id,branch_name,addressed_branch_name,@type,@moved,unit_cost_usd,unit_cost_khr,total_cost_usd,total_cost_khr,@reason,${reference},@userId,@userName,batch_id,
+        CASE WHEN @type='write_off' THEN removal_kind END FROM inventory_movements WHERE id=@writeOff`,
     params: { type, moved, reason, userId: user.id ?? null, userName: actorSnapshot(user), writeOff, ...(reference === '@returnId' ? { returnId } : {}) },
   })
   const last = `(${chain} SELECT 'revert:' || MAX(id) FROM chain)`

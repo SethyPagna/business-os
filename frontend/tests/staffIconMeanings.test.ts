@@ -49,7 +49,8 @@ const ROWS: Row[] = [
   { file: 'inventory/InventoryCheckApprovalPanel.tsx', meaning: 'Reopen line', has: [/<RotateCcw [^\n]*\/><\/LineButton>/], lacks: [icon('undo-2')] },
   // Records are History; Notes is a sticky note so the pencil means Edit
   { file: 'inventory/ProductDetailModal.tsx', meaning: 'Records', has: [/<History [^\n]*\/>[\s\S]{0,200}'field_history'/], lacks: [icon('scroll-text')] },
-  { file: 'products/surfaces/ProductDetailModal.tsx', meaning: 'Records', has: [/<History [^\n]*\/>[\s\S]{0,200}'field_history'/], lacks: [icon('scroll-text')] },
+  { file: 'products/surfaces/ProductDetailModal.tsx', meaning: 'Stock records', has: [/<History [^\n]*\/>[\s\S]{0,200}'stock_records'/], lacks: [icon('scroll-text')] },
+  { file: 'products/surfaces/ProductDetailReport.tsx', meaning: 'Stock records', has: [/movements: \{\s*icon: History,/], lacks: [icon('scroll-text')] },
   { file: 'navigation/Sidebar.tsx', meaning: 'Notes', has: [/notes: StickyNote,/], lacks: [icon('pencil')] },
   { file: 'notes/NotesPage.tsx', meaning: 'Notes', has: [/<StickyNote /], lacks: [icon('pencil')] },
   { file: 'shared/NotesWidget.tsx', meaning: 'Notes button', has: [/<StickyNote /], lacks: [icon('pencil')] },

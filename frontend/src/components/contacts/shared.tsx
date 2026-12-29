@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
+import { createPortal } from 'react-dom'
+import { useContactColumns } from './useContactColumns.tsx'
 import MoreHorizontal from 'lucide-react/dist/esm/icons/more-horizontal.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import Modal from '../shared/Modal'
@@ -96,6 +98,11 @@ interface ContactTableProps<T extends ContactRow> {
   loadingLabel?: string
   loadingDetails?: string
   t?: TranslateFn
+  /** Where the pager above the list stands when the page's toolbar holds it; null until that place exists. */
+  pagerHost?: HTMLElement | null
+  /** Saved name of this table's dragged widths, and a stable key for each column (never its translated label). */
+  widthTable: string
+  columnKeys: string[]
 }
 
 const useApp = useAppHook as () => AppContextValue
@@ -158,6 +165,19 @@ export function useContactSelection<T extends ContactRow>(rows: T[] = []): Conta
     selectionModeActive: selectedIds.size > 0,
     getRowLongPressState,
   }
+}
+
+/**
+ * The search a link brings is taken once: the same link pressed again brings it again, and a tab opened later by hand starts without it.
+ * `show` drops the filters too, or the record could be hidden by one.
+ */
+export function useLinkedSearch(search: string | undefined, onTaken: (() => void) | undefined, show: (search: string) => void): void {
+  useEffect(() => {
+    if (!search) return
+    show(search)
+    onTaken?.()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search])
 }
 
 export function countActiveFlags(flags: readonly unknown[] = []): number {
@@ -271,15 +291,14 @@ export function DetailModal({ item, fields = [], onEdit, onDelete, onClose, t, e
             </div>
           ))}
         </div>
+        {/* The window closes by the X above its corner; this row holds actions only. */}
         <div className="flex flex-nowrap gap-1.5 overflow-x-auto pb-0.5">
           {extraButtons.map((button) => (
             <button key={button.label} type="button" className="btn-secondary h-8 flex-1 whitespace-nowrap px-2 py-0 text-xs" onClick={button.onClick}>{button.label}</button>
           ))}
           {/* A handler is withheld when the role lacks the action; render no control rather than a dead one. */}
           {onEdit ? <button type="button" className="btn-secondary h-8 flex-1 whitespace-nowrap px-2 py-0 text-xs" onClick={onEdit}>{t?.('edit') || 'Edit'}</button> : null}
-          {onDelete ? <button type="button" className="btn-secondary h-8 flex-1 whitespace-nowrap border-red-300 px-2 py-0 text-xs text-red-600 dark:border-red-500/40 dark:text-red-400" onClick={onDelete}>{t?.('delete') || 'Delete'}</button> : null}
-          <button type="button" className="btn-primary h-8 flex-1 whitespace-nowrap px-2 py-0 text-xs" onClick={onClose}>{t?.('close') || 'Close'}</button>
-        </div>
+          {onDelete ? <button type="button" className="btn-secondary h-8 flex-1 whitespace-nowrap border-red-300 px-2 py-0 text-xs text-red-600 dark:border-red-500/40 dark:text-red-400" onClick={onDelete}>{t?.('delete') || 'Delete'}</button> : null}        </div>
       </div>
     </Modal>
   )
@@ -304,7 +323,11 @@ export function ContactTable<T extends ContactRow>({
   loadingLabel = 'Loading contacts...',
   loadingDetails = 'Fetching contact records and grouped filters.',
   t,
+  pagerHost,
+  widthTable,
+  columnKeys,
 }: ContactTableProps<T>) {
+  const sizing = useContactColumns(widthTable)
   const selectAllRef = useRef<HTMLInputElement | null>(null)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
@@ -371,7 +394,7 @@ export function ContactTable<T extends ContactRow>({
             </tbody>
           </table>
         </div>
-        <div className="space-y-3 md:hidden">
+        <div className="space-y-1.5 md:hidden">
           {skeletonRows.slice(0, 6).map((row) => (
             <div key={`contact-mobile-skeleton-${row}`} className="card animate-pulse p-3">
               <div className="mb-3 flex items-start justify-between gap-3">
@@ -429,23 +452,24 @@ export function ContactTable<T extends ContactRow>({
     <>
       {loading ? (
         <div className="mb-2 rounded-xl border border-blue-100 bg-blue-50/80 px-3 py-2 text-xs text-blue-600 dark:border-blue-900/40 dark:bg-blue-900/20 dark:text-blue-300">
-          Refreshing...
+          {t?.('refreshing') || 'Refreshing...'}
         </div>
       ) : null}
-      <div className="mb-2 flex justify-center"><TopPager>{pager}</TopPager></div>
+      {pagerHost === undefined ? <div className="mb-2 flex justify-center"><TopPager>{pager}</TopPager></div> : null}
+      {pagerHost ? createPortal(<TopPager>{pager}</TopPager>, pagerHost) : null}
       <div className="list-frame hidden overflow-x-auto md:block">
-        <table className="list-table w-full text-xs">
+        <table className={`list-table w-full text-xs ${sizing.tableClass}`}>
           <thead className="text-left">
-            <tr>
+            <tr ref={sizing.rowRef}>
               <th className={selectionModeActive ? 'w-10 px-3 py-2' : 'w-0 px-0 py-2'}>
                 {selectionModeActive ? (
                   <>
-                    <label htmlFor="contacts-select-all" className="sr-only">Select all contacts</label>
+                    <label htmlFor="contacts-select-all" className="sr-only">{t?.('select_all') || 'Select all'}</label>
                     <input
                       ref={selectAllRef}
                       id="contacts-select-all"
                       name="contacts_select_all"
-                      aria-label={t?.('select_all') || 'Select all contacts'}
+                      aria-label={t?.('select_all') || 'Select all'}
                       type="checkbox"
                       className="h-4 w-4 rounded"
                       checked={!!selectAll?.checked}
@@ -454,8 +478,11 @@ export function ContactTable<T extends ContactRow>({
                   </>
                 ) : null}
               </th>
-              {columns.map((column) => (
-                <th key={String(column)} className="whitespace-nowrap px-3 py-1.5 font-semibold">{column}</th>
+              {columns.map((column, index) => (
+                <th key={columnKeys[index]} data-column={columnKeys[index]} style={sizing.style(columnKeys[index])} className="relative whitespace-nowrap px-3 py-1.5 font-semibold">
+                  {column}
+                  {index < columns.length - 1 ? sizing.grip(columnKeys[index], String(column)) : null}
+                </th>
               ))}
               <th className="w-10 px-2 py-1.5" />
             </tr>
@@ -465,7 +492,7 @@ export function ContactTable<T extends ContactRow>({
           </tbody>
         </table>
       </div>
-      <div className="space-y-2 md:hidden">
+      <div className="space-y-1.5 md:hidden">
         {pagedRows.map((row) => renderCard?.(row))}
       </div>
       <div className="mt-3 flex justify-center">

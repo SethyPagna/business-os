@@ -24,6 +24,10 @@ const SENSITIVE_KEYS = new Set([
   // it out of the broad authenticated settings/bootstrap maps so an account
   // without POS access cannot bypass that endpoint's actor boundary.
   'pos_address_presets_v1',
+  // Changed only on the Devices panel by an administrator (PUT
+  // /api/auth/devices/session-idle). Left out of the settings maps so the
+  // Settings form, which saves everything it loaded, cannot put an old value back.
+  'session_idle_days',
 ])
 
 // System-owned rows (6.0.993): written and read only by the Worker's own cron

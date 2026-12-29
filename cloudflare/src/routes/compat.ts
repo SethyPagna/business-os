@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { ACQUISITION_COST_TEXT_PATTERNS, acquisitionCostResponses, canViewAcquisitionCosts } from '../lib/acquisitionCostAccess'
 import { getDb } from '../lib/db'
+import { anyOfSql, filterIds } from '../lib/filterPicks'
 import { cacheIdentity } from '../lib/cacheKey'
 import { requireAuth } from '../lib/auth'
 import type { Env } from '../index'
@@ -334,7 +335,7 @@ async function dashboardAnalytics(env: Env, query: Record<string, string>, user:
   // Opened first: the versions it keys on must not be newer than the snapshot the rankings come from.
   const rankingsCache = await openDashboardRankingsCache(env, rankingsContext, filters)
   const [
-    { totals, periodSeries: periodData, byPayment, byBranch, topCustomers: rankedCustomers = [], hourlyDist, topProducts: rankedProducts = [], topProductsQty: rankedProductsQty = [] },
+    { totals, periodSeries: periodData, lossPeriods, byPayment, byBranch, topCustomers: rankedCustomers = [], hourlyDist, topProducts: rankedProducts = [], topProductsQty: rankedProductsQty = [] },
     prevTotals,
     periodReturns,
     periodSupplierReturns,
@@ -400,6 +401,8 @@ async function dashboardAnalytics(env: Env, query: Record<string, string>, user:
     // the same gate (AL finding L4: they used to reach every dashboard caller
     // with cost, profit and the courier cost intact). 4-place bucket rows.
     periodData: (periodData || []).map((row) => gateTotals(row as unknown as Record<string, unknown>, isAdmin, canViewCosts, BUCKET_MONEY_PLACES, canViewCourier)),
+    // Broken, lost and not sorted per period, for the graph. Cost money: absent for everyone else, so that not even the day of a loss shows.
+    ...(canViewCosts && lossPeriods ? { lossPeriods } : {}),
     byPayment: byPayment || [],
     byBranch: byBranch || [],
     topProducts: topProducts || [],
@@ -1057,15 +1060,20 @@ app.post('/system/drive-sync/restore-stage/jobs', requireAuth, async (c) => {
   }
   const notInPlan = driveNotInPlan(c)
   if (notInPlan) return notInPlan
+  const body = await c.req.json<{ fileId?: unknown }>().catch(() => ({} as { fileId?: unknown }))
+  const fileId = String(body?.fileId ?? '').trim()
+  if (fileId && !/^[A-Za-z0-9_-]{1,200}$/.test(fileId)) return c.json({ error: 'Choose a copy from the list.', code: 'drive_copy_invalid' }, 400)
   try {
-    const job = await enqueueDriveRestoreStageJob(c.env)
+    const job = await enqueueDriveRestoreStageJob(c.env, fileId)
     await audit(c.env, Number(user?.id || 0), user?.username || null, 'create', 'backup', 'google-drive-restore-stage', {
       job_id: job.id,
+      ...(fileId ? { drive_file_id: fileId } : {}),
       destructive_restore: false,
     })
     return c.json({ job_id: job.id, item: job }, 202)
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Could not queue Google Drive restore staging.'
+    if ((error as { code?: string })?.code === 'drive_copy_busy') return c.json({ error: message, code: 'drive_copy_busy' }, 409)
     return c.json({ error: message }, 503)
   }
 })
@@ -1164,8 +1172,15 @@ app.get('/transfers', async (c) => {
     }
     if (!validDay(startDate) || !validDay(endDate) || (startDate && endDate && startDate > endDate)) return c.json({ error: 'Invalid transfer date range' }, 400)
   }
-  const fromBranchId = String(query.fromBranchId || query.from_branch_id || '').trim()
-  const toBranchId = String(query.toBranchId || query.to_branch_id || '').trim()
+  let fromBranchIds: number[] | null
+  let toBranchIds: number[] | null
+  try {
+    fromBranchIds = filterIds(query.fromBranchId || query.from_branch_id)
+    toBranchIds = filterIds(query.toBranchId || query.to_branch_id)
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error
+    return c.json({ error: error.message }, 400)
+  }
   const clauses: string[] = ['1=1']
   const bindings: Record<string, unknown> = {}
   if (!['1', 'true', 'yes'].includes(String(query.includeCutover || query.include_cutover || '').trim().toLowerCase())) {
@@ -1200,16 +1215,12 @@ app.get('/transfers', async (c) => {
     bindings.startTime = startTime
     bindings.endTime = endTime
   }
-  if (fromBranchId && /^\d+$/.test(fromBranchId)) {
-    clauses.push('st.from_branch_id = @fromBranchId')
-    bindings.fromBranchId = Number(fromBranchId)
-  }
-  if (toBranchId && /^\d+$/.test(toBranchId)) {
-    clauses.push('st.to_branch_id = @toBranchId')
-    bindings.toBranchId = Number(toBranchId)
-  }
-
-  const where = `WHERE ${clauses.join(' AND ')}`
+  const sides = [['st.from_branch_id', 'fromBranchId', fromBranchIds], ['st.to_branch_id', 'toBranchId', toBranchIds]] as const
+  // `inOrder`: several branches cannot be read in date order from a branch index, so the plus leaves the page on idx_stock_transfers_created,
+  // where it stops after its rows. The count reads every match either way and keeps the branch index.
+  const whereSql = (inOrder: boolean) => `WHERE ${[...clauses, ...sides.flatMap(([column, key, picks]) =>
+    picks ? [anyOfSql(inOrder && picks.length > 1 ? `+${column}` : column, key, picks, bindings)] : [])].join(' AND ')}`
+  const where = whereSql(true)
   const db = getDb(c.env)
   const hasPaging = Object.prototype.hasOwnProperty.call(query, 'page') || Object.prototype.hasOwnProperty.call(query, 'pageSize')
 
@@ -1232,7 +1243,7 @@ app.get('/transfers', async (c) => {
   const page = clampInt(query.page, 1, 1, 100000)
   const pageSize = clampInt(query.pageSize, 20, 1, 200)
   const offset = (page - 1) * pageSize
-  const countRow = await db.prepare(`SELECT COUNT(*) AS count FROM stock_transfers st ${where}`).get<{ count: number }>(bindings)
+  const countRow = await db.prepare(`SELECT COUNT(*) AS count FROM stock_transfers st ${whereSql(false)}`).get<{ count: number }>(bindings)
   const total = Number(countRow?.count || 0)
   const items = await db.prepare(`
     SELECT st.*, st.notes AS note, ${branchHistoryNameSql('st.from_branch_name', 'b1.name')} AS from_name, ${branchHistoryNameSql('st.to_branch_name', 'b2.name')} AS to_name

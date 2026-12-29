@@ -279,15 +279,12 @@ const FORMS: ModalForm[] = [
     open: addButton('add_customer', 'Add Customer'),
     root: byId('customer-form-name'),
     field: (root) => root.locator('#customer-form-name'),
-    cancel: true,
     second: {
       name: 'a Contact Option address',
       field: (root) => root.locator('#customer-option-0-address'),
-      known: 'the Contact Options live in separate state that useFormDirty(form) never sees, so an address typed alone is dropped on X with no prompt (contacts/CustomerFormModal.tsx:130 tracks form only)',
     },
     known: {
       escape: K.noKeyboard('contacts/CustomerFormModal.tsx:230'),
-      cancel: K.rawCancel('contacts/CustomerFormModal.tsx:343'),
       back: K.noRegistry('contacts/CustomerFormModal.tsx:230'),
     },
   },
@@ -297,16 +294,14 @@ const FORMS: ModalForm[] = [
     open: addButton('add_supplier', 'Add Supplier'),
     root: byId('supplier-form-name'),
     field: (root) => root.locator('#supplier-form-name'),
-    cancel: true,
     second: {
       name: 'the phone number',
       field: (root) => root.locator('#supplier-form-phone'),
-      value: '012345678',
-      known: 'the first-slot phone writes options[0], which useFormDirty(form) never sees, so a phone typed alone is dropped on X with no prompt (contacts/SuppliersTab.tsx:265 tracks form only)',
+      // The field shows a number in groups.
+      value: '012 345 678',
     },
     known: {
       escape: K.noKeyboard('contacts/SuppliersTab.tsx:352'),
-      cancel: K.rawCancel('contacts/SuppliersTab.tsx:463'),
       back: K.noRegistry('contacts/SuppliersTab.tsx:352'),
     },
   },
@@ -316,16 +311,13 @@ const FORMS: ModalForm[] = [
     open: addButton('add_delivery_contact', 'Add Delivery'),
     root: byId('delivery-form-name'),
     field: (root) => root.locator('#delivery-form-name'),
-    cancel: true,
     second: {
       name: 'a Contact Option phone',
       field: (root) => root.locator('#delivery-option-0-phone'),
-      value: '012345678',
-      known: 'the Contact Options live in separate state that useFormDirty(form) never sees (contacts/DeliveryTab.tsx:303 tracks form only)',
+      value: '012 345 678',
     },
     known: {
       escape: K.noKeyboard('contacts/DeliveryTab.tsx:392'),
-      cancel: K.rawCancel('contacts/DeliveryTab.tsx:464'),
       back: K.noRegistry('contacts/DeliveryTab.tsx:392'),
     },
   },
@@ -335,7 +327,6 @@ const FORMS: ModalForm[] = [
     open: addButton('add_fee', 'Add Expense'),
     root: byId('fee-label'),
     field: (root) => root.locator('#fee-label'),
-    cancel: true,
     // The second currency field: dirty must not depend on which of the two amounts was typed.
     second: { name: 'the riel amount', field: (root) => root.locator('#fee-amount-khr'), value: '4100' },
     known: {
@@ -455,7 +446,6 @@ const FORMS: ModalForm[] = [
     root: byId('branch-name'),
     // The branch name is read-only on an existing branch (BranchForm.tsx:191 readOnly), so the typed field is the location.
     field: (root) => root.locator('#branch-location'),
-    cancel: true,
     second: { name: 'the phone number', field: (root) => root.locator('#branch-phone'), value: '012345678' },
     known: {
       escape: K.noKeyboard('branches/Branches.tsx:1837'),

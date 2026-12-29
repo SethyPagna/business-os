@@ -32,9 +32,9 @@ const ROUTE_SETS = {
   'routes-a': /^w-(login|pay)|^w-sale-(delivery|1-|3-|10-|30-|not|cancel-3)/,
   'routes-b': /^w-sale-86/,
   'routes-c': /^w-return/,
-  'routes-d': /^w-stock/,
+  'routes-d': /^w-(stock|unsorted)/,
   'routes-e': /^w-(transfer|shift|adjust|batch|fast)/,
-  'routes-f': /^w-(inventory|fee|delivery|customer|product|read|set|logout)/,
+  'routes-f': /^w-(inventory|fee|delivery|customer|supplier|product|read|set|logout)/,
 }
 const PART = process.env.MOVE_CAPTURE_PART || 'shapes'
 assert.ok([...Object.keys(ROUTE_SETS), 'cost', 'shapes'].includes(PART), `MOVE_CAPTURE_PART ${PART}`)

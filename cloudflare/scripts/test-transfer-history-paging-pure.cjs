@@ -34,10 +34,10 @@ check('transfer date filters use Cambodia UTC+7 business-day helpers', () => {
 })
 
 check('transfer branch filters are applied before pagination', () => {
-  assert.match(compat, /st\.from_branch_id = @fromBranchId/)
-  assert.match(compat, /st\.to_branch_id = @toBranchId/)
-  assert.match(branches, /fromBranchId: transferFromFilter !== 'all'/)
-  assert.match(branches, /toBranchId: transferToFilter !== 'all'/)
+  assert.match(compat, /\['st\.from_branch_id', 'fromBranchId', fromBranchIds\]/)
+  assert.match(compat, /\['st\.to_branch_id', 'toBranchId', toBranchIds\]/)
+  assert.match(branches, /fromBranchId: picksParam\(transferFromFilter\)/)
+  assert.match(branches, /toBranchId: picksParam\(transferToFilter\)/)
 })
 
 check('transfer note field matches the frontend contract', () => {

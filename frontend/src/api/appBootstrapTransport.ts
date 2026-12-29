@@ -6,6 +6,7 @@ import {
   currentReadEpoch,
   getSyncServerUrl,
   isInvalidSessionError,
+  isDatabaseRefusal,
   isNetErr,
   isTransientGatewayError,
   setSyncServerUrl,
@@ -168,8 +169,8 @@ async function readAppBootstrapOnce(): Promise<unknown> {
         authError: typeof message === 'string' && message ? message : 'Please sign in again to continue.',
       }
     }
-    // The daily database limit is not a lost connection: the shell stays up under its own banner (api/http.ts).
-    if (readErrorField(error, 'code') === 'd1_daily_limit') throw error
+    // A database that refuses or does not answer is not a lost connection: the shell stays up under its own banner (api/http.ts).
+    if (isDatabaseRefusal(readErrorField(error, 'code'))) throw error
     const status = readErrorField(error, 'status')
     if (isNetErr(error) || isTransientGatewayError(status)) {
       const localBootstrap = buildLocalBootstrap()

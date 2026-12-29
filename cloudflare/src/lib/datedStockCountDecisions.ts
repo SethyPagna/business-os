@@ -1,5 +1,7 @@
 import { executeStockTransaction } from './stockTransaction'
 import { foldNativeDigits } from './searchMatch'
+import { parseImportCost } from './importNumbers'
+import { sellingPriceCeilCent } from './moneyPrecision'
 // Executes a human's per-row decisions against Part 288/289/290's
 // analysis-only resolve output (lib/datedStockCountResolve.ts). That
 // layer never writes a product or a price -- it only reports what it
@@ -53,6 +55,8 @@ import { foldNativeDigits } from './searchMatch'
 import type { D1Compat } from './db'
 import type { ResolvedDatedCountRow, UnresolvedDatedCountRow } from './datedStockCountResolve'
 import { validateCanonicalImportBranchIds, withCanonicalImportBranchWriteGuard } from './importBranchAuthority'
+export { refusedRowNumbers } from './importNumbers'
+export { PRODUCT_DISCOUNT_PRICE_REFUSAL } from './productDiscountGate'
 
 export type DatedCountDecisionAction = 'create_new' | 'link_variant' | 'create_child' | 'skip'
 
@@ -122,16 +126,31 @@ export interface ApplyDatedStockCountDecisionsResult {
   skipped: DatedCountSkipped[]
   errors: DatedCountDecisionError[]
   productsCreated: ProductCreatedFromDecision[]
+  pricesChanged: Array<{ productId: number; before: StoredPrices; after: StoredPrices }>
 }
+
+interface StoredPrices { selling_price_usd: number | null; selling_price_khr: number | null }
 
 // The client echoes /resolve's rows back, so the barcode of a product created here folds again (Khmer-layout scanner
 // digits -> ASCII) rather than trusting the echo.
 const createdBarcode = (row: UnresolvedDatedCountRow['raw']): string | null => row.barcode == null ? null : foldNativeDigits(row.barcode)
 
-function pickPrice(row: UnresolvedDatedCountRow['raw']): { usd: number; khr: number } {
+const PRICE_BELOW_ZERO = 'The price is not a clear number from 0 up. Correct it or leave the cell empty.'
+
+/** The two prices a request carries, null where it gives none, or null altogether when one is not a price. */
+function readPrices(usd: unknown, khr: unknown): { usd: number | null; khr: number | null } | null {
+  const [dollars, riel] = [parseImportCost(usd), parseImportCost(khr)]
+  return dollars === 'invalid' || riel === 'invalid' ? null : { usd: dollars == null ? null : sellingPriceCeilCent(dollars), khr: riel }
+}
+
+/** What the choices ask for beyond a count, by row: the route holds each against the right it takes. */
+export function datedCountRowsNeedingRights(resolved: ResolvedDatedCountRow[], unresolved: UnresolvedDatedCountRow[], decisions: DatedCountDecision[]): { price: number[]; add: number[]; child: number[] } {
+  const chosen = new Map(decisions.map((decision) => [decision.rowNumber, decision]))
+  const created = (action: DatedCountDecisionAction) => unresolved.filter((row) => chosen.get(row.rowNumber)?.action === action).map((row) => row.rowNumber)
   return {
-    usd: row.sellingPriceUsd != null && Number.isFinite(row.sellingPriceUsd) ? Number(row.sellingPriceUsd) : 0,
-    khr: row.sellingPriceKhr != null && Number.isFinite(row.sellingPriceKhr) ? Number(row.sellingPriceKhr) : 0,
+    price: resolved.filter((row) => row.priceConflict && chosen.get(row.rowNumber)?.priceResolution === 'apply_new').map((row) => row.rowNumber),
+    add: [...created('create_new'), ...created('create_child')].sort((a, b) => a - b),
+    child: created('create_child'),
   }
 }
 
@@ -160,6 +179,7 @@ export async function applyDatedStockCountDecisions(
       errors: [...new Set([...resolved.map((row) => row.rowNumber), ...unresolved.map((row) => row.rowNumber)])]
         .map((rowNumber) => ({ rowNumber, error: branchAuthorityError })),
       productsCreated: [],
+      pricesChanged: [],
     }
   }
   const guardedDb = withCanonicalImportBranchWriteGuard(db, branchIds)
@@ -167,16 +187,18 @@ export async function applyDatedStockCountDecisions(
   // ---- Part 1: price-conflict decisions on already-resolved rows ----
   // No row is dropped here -- every resolved row is carried through to
   // the output either way; only its priceConflict (if any) is acted on.
+  // The stored price is read here again: the row came back from the client.
   const finalResolved: ResolvedDatedCountRow[] = []
+  const pricesChanged: ApplyDatedStockCountDecisionsResult['pricesChanged'] = []
   for (const row of resolved) {
-    if (row.priceConflict) {
-      const decision = decisionByRow.get(row.rowNumber)
-      const resolution = decision?.priceResolution ?? row.priceConflict.suggestedResolution
-      if (resolution === 'apply_new') {
-        const usd = row.priceConflict.importedUsd ?? row.priceConflict.currentUsd
-        const khr = row.priceConflict.importedKhr ?? row.priceConflict.currentKhr
-        await guardedDb.prepare(`UPDATE products SET selling_price_usd = @usd, selling_price_khr = @khr, updated_at = CURRENT_TIMESTAMP WHERE id = @id`).run({ usd, khr, id: row.productId })
-      }
+    if (row.priceConflict && decisionByRow.get(row.rowNumber)?.priceResolution === 'apply_new') {
+      const price = readPrices(row.priceConflict.importedUsd, row.priceConflict.importedKhr)
+      if (!price) { errors.push({ rowNumber: row.rowNumber, error: PRICE_BELOW_ZERO }); continue }
+      const before = await db.prepare('SELECT selling_price_usd, selling_price_khr FROM products WHERE id = @id').get<StoredPrices>({ id: row.productId })
+      if (!before) { errors.push({ rowNumber: row.rowNumber, error: `Product ${row.productId} no longer exists.` }); continue }
+      const after = { selling_price_usd: price.usd ?? before.selling_price_usd, selling_price_khr: price.khr ?? before.selling_price_khr }
+      await guardedDb.prepare(`UPDATE products SET selling_price_usd = @selling_price_usd, selling_price_khr = @selling_price_khr, updated_at = CURRENT_TIMESTAMP WHERE id = @id`).run({ ...after, id: row.productId })
+      pricesChanged.push({ productId: row.productId, before, after })
     }
     finalResolved.push(row)
   }
@@ -226,10 +248,11 @@ export async function applyDatedStockCountDecisions(
     if (decision.action === 'create_new') {
       const name = String(row.raw.productName ?? '').trim()
       if (!name) { errors.push({ rowNumber: row.rowNumber, error: 'create_new requires a product name; this row had none.' }); continue }
-      const price = pickPrice(row.raw)
+      const price = readPrices(row.raw.sellingPriceUsd, row.raw.sellingPriceKhr)
+      if (!price) { errors.push({ rowNumber: row.rowNumber, error: PRICE_BELOW_ZERO }); continue }
       const [inserted] = await executeStockTransaction(guardedDb, [{
         sql: `INSERT INTO products (name, sku, barcode, selling_price_usd, selling_price_khr, cost_price_usd, cost_price_khr, is_active) VALUES (@name, @sku, @barcode, @usd, @khr, NULL, NULL, 1)`,
-        params: { name, sku: row.raw.sku ?? null, barcode: createdBarcode(row.raw), usd: price.usd, khr: price.khr },
+        params: { name, sku: row.raw.sku ?? null, barcode: createdBarcode(row.raw), usd: price.usd ?? 0, khr: price.khr ?? 0 },
       }], 'retry')
       const productId = Number(inserted.meta?.last_row_id)
       productsCreated.push({ rowNumber: row.rowNumber, productId, name, action: 'create_new' })
@@ -277,15 +300,16 @@ export async function applyDatedStockCountDecisions(
     // parent's real stored name, never anything from the row/decision.
     const nameUnlocked = nameDiffers && !!decision.nameOverrideConfirmed
     const finalName = nameUnlocked ? (requestedName as string) : parent.name
-    const price = pickPrice(row.raw)
+    const price = readPrices(row.raw.sellingPriceUsd, row.raw.sellingPriceKhr)
+    if (!price) { errors.push({ rowNumber: row.rowNumber, error: PRICE_BELOW_ZERO }); continue }
     const [inserted] = await executeStockTransaction(guardedDb, [{
       sql: `INSERT INTO products (name, sku, barcode, selling_price_usd, selling_price_khr, cost_price_usd, cost_price_khr, is_active) VALUES (@name, @sku, @barcode, @usd, @khr, NULL, NULL, 1)`,
-      params: { name: finalName, sku: row.raw.sku ?? null, barcode: createdBarcode(row.raw), usd: price.usd, khr: price.khr },
+      params: { name: finalName, sku: row.raw.sku ?? null, barcode: createdBarcode(row.raw), usd: price.usd ?? 0, khr: price.khr ?? 0 },
     }], 'retry')
     const productId = Number(inserted.meta?.last_row_id)
     productsCreated.push({ rowNumber: row.rowNumber, productId, name: finalName, action: 'create_child', ...(nameUnlocked ? { nameUnlocked: true } : {}) })
     newlyResolved.push({ rowNumber: row.rowNumber, date: row.raw.date, productId, branchId, count: row.raw.count })
   }
 
-  return { resolved: [...finalResolved, ...newlyResolved], skipped, errors, productsCreated }
+  return { resolved: [...finalResolved, ...newlyResolved], skipped, errors, productsCreated, pricesChanged }
 }

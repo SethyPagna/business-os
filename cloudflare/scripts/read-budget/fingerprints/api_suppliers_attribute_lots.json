@@ -1,0 +1,56 @@
+{
+ "w-supplier-many-dates-200": [
+  [
+   "6fc52fae201c",
+   "WITH org AS ( SELECT id FROM organizations WHERE (public_id = ?1 OR slug = ?2) AND name = ?3 AND is_active = 1"
+  ],
+  [
+   "f575f147f46b",
+   "SELECT value AS flag, CASE WHEN json_valid(value) THEN CASE WHEN json_extract(value, '$.status') = 'verified' "
+  ],
+  [
+   "ed5837fc77e4",
+   "SELECT value FROM system_flags WHERE key = ?"
+  ],
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "f4be191c34b2",
+   "SELECT id, name FROM suppliers WHERE id = ?1"
+  ],
+  [
+   "ba5c6f1afdd5",
+   "SELECT b.id, b.variant_product_id, b.supplier_id, b.supplier_name, b.is_active, CASE WHEN b.supplier_id IS NOT"
+  ],
+  [
+   "a375b8efaf97",
+   "B| SELECT CASE WHEN (SELECT COUNT(*) FROM json_each(?1) l JOIN product_batches b ON b.id = json_extract(l.valu"
+  ],
+  [
+   "76ccee10b4cb",
+   "B| UPDATE product_batches SET supplier_id = ?1, supplier_name = ?2, updated_at = CURRENT_TIMESTAMP WHERE id IN"
+  ],
+  [
+   "49cc8b40e77a",
+   "B| INSERT INTO undo_snapshots (kind, status, payload_json, created_by_id, created_by_name) VALUES ('supplier.b"
+  ],
+  [
+   "0cbc4a3322e3",
+   "B| INSERT INTO action_history (scope, entity, entity_id, label, undo_label, redo_label, reversible, status, un"
+  ],
+  [
+   "2cf03cf82637",
+   "B| INSERT INTO audit_logs (user_id, user_name, action, entity, entity_id, details, table_name, record_id, old_"
+  ],
+  [
+   "a49c8702fc68",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?)"
+  ],
+  [
+   "14f7288fdd70",
+   "INSERT INTO quota_usage (resource, window_key, used, updated_at) VALUES (?1, ?2, ?3, CURRENT_TIMESTAMP) ON CON"
+  ]
+ ]
+}

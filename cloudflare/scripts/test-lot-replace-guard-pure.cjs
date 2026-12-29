@@ -197,7 +197,7 @@ const INNOCENT = [
     assert.match(body, /fetch: \([^)]*\) => app\.fetch\(request, guardEnvDatabases\(env\), ctx\)/, 'fetch wraps env')
     assert.match(body, /async queue\(batch: MessageBatch<unknown>, rawEnv: Env\)[^\n]*\n\s*const env = guardEnvDatabases\(rawEnv\)/, 'queue wraps env')
     assert.match(body, /async scheduled\(controller: ScheduledController, rawEnv: Env, ctx: ExecutionContext\)[^\n]*\n\s*const env = guardEnvDatabases\(rawEnv\)/, 'scheduled wraps env')
-    assert.match(text, /import \{ guardEnvDatabases \} from '\.\/lib\/db'/)
+    assert.match(text, /import \{[^}]*\bguardEnvDatabases\b[^}]*\} from '\.\/lib\/db'/)
   })
   console.log(`${passed} lot replace guard checks passed`)
 })().catch((e) => { console.error(e); process.exit(1) })

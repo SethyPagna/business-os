@@ -208,6 +208,7 @@ const inventoryRoute = loadReal('routes/inventory.ts', { '../lib/schemaObjectPro
   // The one shared reason-length cap (lib/stockReason.ts). REAL, not a
   // stub: the point of the module is that every wire measures the same way.
   '../lib/stockReason': loadReal('lib/stockReason.ts'),
+  '../lib/stockKindRule': require('./harness/stock-kind-rule.cjs'),
   '../lib/sqlBinding': sqlBinding,
   '../lib/familyPagination': { paginateProductFamilies: async () => ({ items: [], total: 0, page: 1, pageCount: 0 }) },
   '../lib/familyStockStats': { getFamilyStockStats: async () => ({}) },
@@ -217,6 +218,7 @@ const inventoryRoute = loadReal('routes/inventory.ts', { '../lib/schemaObjectPro
   '../lib/telegram': { sendTelegramEvent: async () => false },
   '../lib/permissions': permissions,
   '../lib/acquisitionCostAccess': acquisitionCostAccess,
+  '../lib/inventoryCheckAccess': loadReal('lib/inventoryCheckAccess.ts', { './permissions': permissions, './acquisitionCostAccess': acquisitionCostAccess }),
   '../lib/reviewGate': { maybeQueueForReview: async () => null },
   '../durable-objects/broadcastHub': { broadcast: async () => {} },
   '../lib/cache': { bumpVersion: async () => {} },
@@ -292,6 +294,7 @@ const batchesRoute = loadReal('routes/batches.ts', {
   // The one shared reason-length cap (lib/stockReason.ts). REAL, not a
   // stub: the point of the module is that every wire measures the same way.
   '../lib/stockReason': loadReal('lib/stockReason.ts'),
+  '../lib/stockKindRule': require('./harness/stock-kind-rule.cjs'),
   // K2 Part 416: routes/batches.ts gained the damaged-lots POS lookup;
   // these tests exercise receive/adjust, so an empty stub is honest.
   '../lib/returnsStock': { listOpenDamagedLots: async () => [] },
@@ -431,7 +434,7 @@ async function main() {
     await req('POST', '/adjust', { productId: 1, type: 'add', supplierName: 'Fixture Supplier', unitCostUsd: 2, quantity: 5, reason: 'r', branchId: 1, batchId: 'new' })
     const lotId = batchRows()[0].id
     const { status, json } = await req('POST', '/adjust', {
-      productId: 1, type: 'remove', quantity: 2, reason: 'damage', branchId: 1,
+      productId: 1, type: 'remove', quantity: 2, reason: 'damage', stock_reason: 'Broken', branchId: 1,
       batchId: lotId, supplierId: 7, supplierName: 'Acme Beauty Co',
     })
     assert.strictEqual(status, 200, JSON.stringify(json))

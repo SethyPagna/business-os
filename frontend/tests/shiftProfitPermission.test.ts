@@ -12,7 +12,7 @@ import {
 } from '../src/components/shifts/shiftReportModel.ts'
 
 const cases = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'cloudflare', 'scripts', 'fixtures', 'shift-profit-permission-cases.json'), 'utf8'))
-const COST_KEYS = ['cogs_usd', 'profit_usd', 'profit_without_not_paid_usd', 'cost_missing_snapshot_lines', 'removal_loss_usd', 'revenue_after_losses_usd', 'profit_after_losses_usd', 'removal_loss_unvalued_rows']
+const COST_KEYS = ['cogs_usd', 'profit_usd', 'profit_without_not_paid_usd', 'cost_missing_snapshot_lines', 'removal_loss_usd', 'revenue_after_losses_usd', 'profit_after_losses_usd', 'removal_loss_unvalued_qty', 'removal_loss_unvalued_rows']
 
 const pair = { usd: 0, khr: 0 }
 const full = {
@@ -26,13 +26,25 @@ const full = {
   figures: {
     opening: { usd: 10, khr: 0 }, additional_cash: pair, closing: { usd: 120, khr: 0 }, sales_usd: 100, cogs_usd: 60, profit_usd: 40, sales_without_not_paid_usd: 95,
     profit_without_not_paid_usd: 37, cost_missing_snapshot_lines: 2, delivery_fee_usd: 3, credit_usd: 5, refunds_usd: 1, delivery_cost: pair, other_expenses: pair,
-    removal_loss_usd: 4, revenue_after_losses_usd: 96, profit_after_losses_usd: 36, removal_loss_unvalued_rows: 1,
+    removal_loss_usd: 4, revenue_after_losses_usd: 96, profit_after_losses_usd: 36, removal_loss_unvalued_qty: 40, removal_loss_unvalued_rows: 1,
   },
 } as unknown as Shift
 const serialized = (value: unknown) => JSON.stringify(value)
 const userOf = (row: any) => ({ role_code: row.role_code, role_permissions: row.role_permissions, permissions: row.permissions })
 
 assert.ok(cases.users.length >= 8)
+// The page's list and the server's list hold the same names: a figure added to one alone would stay in what the screen keeps.
+{
+  const listOf = (file: string, name: string): string[] => {
+    const body = fs.readFileSync(path.join(import.meta.dirname, '..', '..', file), 'utf8').match(new RegExp(`const ${name} = \\[([^\\]]*)\\]`))
+    assert.ok(body, `${name} in ${file}`)
+    return [...body[1].matchAll(/'(\w+)'/g)].map((match) => match[1])
+  }
+  const server = 'cloudflare/src/lib/shiftReconciliation.ts'
+  const expected = [...listOf(server, 'SHIFT_FIGURE_COST_KEYS'), ...listOf(server, 'LOSS_GROUP_KEYS')].sort()
+  assert.ok(expected.length >= 13 && COST_KEYS.every((key) => expected.includes(key)), 'the server list was read')
+  assert.deepEqual(listOf('frontend/src/components/shifts/shiftReportModel.ts', 'SHIFT_FIGURE_COST_KEYS').sort(), expected, 'page and server drop the same cost figures')
+}
 for (const row of cases.users) {
   const seen = shiftFiguresForViewer(full, userOf(row)) as any
   // Business results block.

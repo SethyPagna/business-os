@@ -37,11 +37,13 @@ export interface RestoreMaintenanceState {
   startedAt: string
   startedBy: string
   // Progress -- updated as the restore streams; after a crash this shows
-  // exactly where it died.
-  phase: 'deleting' | 'inserting' | 'assets' | 'failed'
+  // exactly where it died. 'saving' (a backup of the present data is being made) promises that no row has been touched yet.
+  phase: 'saving' | 'deleting' | 'inserting' | 'assets' | 'failed'
   table?: string
   rowsDone?: number
   error?: string
+  /** The backup of the data this restore replaced, named from the first delete on: when it stops, that set is the way back. */
+  presentBackup?: string
   updatedAt: string
   // Read-time observation only; not persisted in the lease or used as owner.
   revision?: string
@@ -129,9 +131,10 @@ function parseState(raw: unknown): MaintenanceState | null {
       if (typeof value[field] !== 'string' || !value[field].trim()) return null
     }
     if (!Number.isFinite(Date.parse(value.startedAt)) || !Number.isFinite(Date.parse(value.updatedAt))) return null
-    if (!['deleting', 'inserting', 'assets', 'failed'].includes(value.phase)) return null
+    if (!['saving', 'deleting', 'inserting', 'assets', 'failed'].includes(value.phase)) return null
     if (value.table !== undefined && typeof value.table !== 'string') return null
     if (value.error !== undefined && typeof value.error !== 'string') return null
+    if (value.presentBackup !== undefined && typeof value.presentBackup !== 'string') return null
     if (value.rowsDone !== undefined && (typeof value.rowsDone !== 'number' || !Number.isFinite(value.rowsDone) || value.rowsDone < 0)) return null
     // Construct only validated fields; do not reflect unknown stored properties
     // (including a forged read-time revision) into the API or audit records.
@@ -139,6 +142,7 @@ function parseState(raw: unknown): MaintenanceState | null {
       startedAt: value.startedAt, startedBy: value.startedBy, updatedAt: value.updatedAt,
       phase: value.phase, ...(value.table !== undefined ? { table: value.table } : {}),
       ...(value.error !== undefined ? { error: value.error } : {}),
+      ...(value.presentBackup !== undefined ? { presentBackup: value.presentBackup } : {}),
       ...(value.rowsDone !== undefined ? { rowsDone: value.rowsDone } : {}) }
   } catch {
     return null
@@ -169,31 +173,54 @@ export async function getMaintenance(env: Env): Promise<MaintenanceState | null>
   }
 }
 
-// Begins maintenance; refuses if another restore already holds it (the
-// caller decides whether to surface "force clear first"). Returns the state
-// with the holder token the caller uses for updates/end.
-export async function beginMaintenance(env: Env, input: { backupKey: string; startedBy: string }): Promise<RestoreMaintenanceState> {
+/** A running restore records its progress at least every RESTORE_BEAT_MS (lib/backup.ts); one silent this long has stopped. As long as the page waits for its answer. */
+export const RESTORE_SILENT_MS = 10 * 60 * 1000
+
+/**
+ * A restore the platform stopped (call limit, processor time, a caller that went away) never writes 'failed', so its age decides:
+ * only a stopped hold may be cleared or replaced. A last sign that far in the FUTURE is a wrong clock, not a running restore.
+ * An error is written only when the run is over; over 'saving' it means that no row was touched and only the release failed.
+ */
+export function restoreHoldStopped(state: MaintenanceState | null, nowMs: number = Date.now()): boolean {
+  if (state?.mode !== 'restore') return false
+  return state.phase === 'failed' || state.error !== undefined || Math.abs(nowMs - Date.parse(state.updatedAt)) >= RESTORE_SILENT_MS
+}
+
+/** Whether the stopped restore behind this hold had begun to change rows: then only a finished restore makes the shop whole again. */
+export const isHalfRestored = (stopped: RestoreMaintenanceState | undefined): boolean => stopped !== undefined && stopped.phase !== 'saving'
+
+// Begins maintenance; refuses if another restore already holds it. `replaceStopped` is a stopped hold the caller has seen: it is
+// exchanged for the new one in a single write, so the half-restored database never takes a write in between, and a run that is
+// still alive after all loses its permit at its next batch. Returns the state with the holder token the caller uses for updates/end.
+export async function beginMaintenance(env: Env, input: { backupKey: string; startedBy: string; replaceStopped?: RestoreMaintenanceState }): Promise<RestoreMaintenanceState> {
   const state: RestoreMaintenanceState = {
     mode: 'restore',
     token: crypto.randomUUID(),
     backupKey: input.backupKey,
     startedAt: new Date().toISOString(),
     startedBy: input.startedBy,
-    phase: 'deleting',
+    phase: isHalfRestored(input.replaceStopped) ? 'deleting' : 'saving',
+    // What a half-restored shop holds is saved by nobody: the last real data is still the set the stopped run made first.
+    ...(isHalfRestored(input.replaceStopped) && input.replaceStopped?.presentBackup ? { presentBackup: input.replaceStopped.presentBackup } : {}),
     updatedAt: new Date().toISOString(),
   }
-  await admitHold(env, state)
+  await admitHold(env, state, input.replaceStopped)
   return state
 }
 
 /** The same admission for every hold that must not start over an open import or bulk delete. */
-async function admitHold(env: Env, state: RestoreMaintenanceState | DatabaseMoveMaintenanceState): Promise<void> {
+async function admitHold(env: Env, state: RestoreMaintenanceState | DatabaseMoveMaintenanceState, replaceStopped?: RestoreMaintenanceState): Promise<void> {
   if (!parseState(JSON.stringify(state))) throw new MaintenanceAdmissionConflictError()
   // Admission is decided by this one main-D1 write transaction, not by the
   // route's earlier advisory COUNT. A queued import/bulk job or an unexpired
   // import lease must win over restore even when its status is stale/failed.
   // Conversely, once this INSERT wins, every fenced business batch refuses.
-  const statement = env.DB.prepare(`INSERT INTO system_flags (key, value, updated_at)
+  const held = replaceStopped ? await restoreStockAuthority(env, replaceStopped.token, replaceStopped.backupKey) : null
+  if (held && (!restoreHoldStopped(replaceStopped!) || await stateRevision(held.snapshot) !== replaceStopped!.revision)) throw new MaintenanceAdmissionConflictError()
+  // The exchange does not ask for open jobs: under a hold none can start, so any it finds were put back by the stopped restore itself.
+  const [sql, values] = held
+    ? ['UPDATE system_flags SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE key = ? AND value = ?', [JSON.stringify(state), MAINTENANCE_FLAG_KEY, held.snapshot]] as const
+    : [`INSERT INTO system_flags (key, value, updated_at)
     SELECT ?, ?, CURRENT_TIMESTAMP
     WHERE NOT EXISTS (
       SELECT 1 FROM import_jobs
@@ -203,10 +230,10 @@ async function admitHold(env: Env, state: RestoreMaintenanceState | DatabaseMove
     AND NOT EXISTS (
       SELECT 1 FROM bulk_delete_jobs WHERE status IN ('pending','processing')
     )
-    ON CONFLICT(key) DO NOTHING`)
-    .bind(MAINTENANCE_FLAG_KEY, JSON.stringify(state))
+    ON CONFLICT(key) DO NOTHING`, [MAINTENANCE_FLAG_KEY, JSON.stringify(state)]] as const
+  const statement = env.DB.prepare(sql).bind(...values)
   let result: D1Result
-  try { [result] = await executeRawStockTransaction(env.DB, [statement]) } catch (error) {
+  try { [result] = held ? await executeRawRestoreStockTransaction(env.DB, [statement], held) : await executeRawStockTransaction(env.DB, [statement]) } catch (error) {
     if (error instanceof Error && ('code' in error && error.code === 'stock_schema_unavailable')) throw new MaintenanceAdmissionConflictError()
     throw error
   }
@@ -237,7 +264,7 @@ export async function endDatabaseMove(env: Env, jobId: string, verifiedJobTable?
   return Number(result.meta.changes ?? 0) > 0
 }
 
-export async function updateMaintenance(env: Env, token: string, patch: Partial<Pick<RestoreMaintenanceState, 'phase' | 'table' | 'rowsDone' | 'error'>>): Promise<void> {
+export async function updateMaintenance(env: Env, token: string, patch: Partial<Pick<RestoreMaintenanceState, 'phase' | 'table' | 'rowsDone' | 'error' | 'presentBackup'>>): Promise<void> {
   if (!token.trim()) return
   const hook = (globalThis as unknown as Record<symbol, { rawD1Start?(count: number): void } | undefined>)[Symbol.for('business-os.request-metrics.v1')]
   hook?.rawD1Start?.(1)
@@ -251,7 +278,7 @@ export async function updateMaintenance(env: Env, token: string, patch: Partial<
   const statement = env.DB.prepare(`UPDATE system_flags SET value = json_patch(value, ?), updated_at = CURRENT_TIMESTAMP
     WHERE key = ? AND value = ?`)
     .bind(JSON.stringify({ phase: patch.phase, table: patch.table, rowsDone: patch.rowsDone,
-      error: patch.error, updatedAt: new Date().toISOString() }), MAINTENANCE_FLAG_KEY, row.value)
+      error: patch.error, presentBackup: patch.presentBackup, updatedAt: new Date().toISOString() }), MAINTENANCE_FLAG_KEY, row.value)
   await executeRawRestoreStockTransaction(env.DB, [statement], { token, backupKey: state.backupKey, snapshot: row.value })
 }
 
@@ -321,5 +348,5 @@ export function maintenanceStatus(state: MaintenanceState | null): Record<string
   if (state.mode !== 'restore') return { mode: state.mode, phase: state.phase, error: state.error, revision: state.revision }
   const { token, ...status } = state
   void token
-  return status
+  return { ...status, stopped: restoreHoldStopped(state) } // decided by the server's clock, never by the reader's
 }

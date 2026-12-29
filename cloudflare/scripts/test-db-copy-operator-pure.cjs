@@ -38,9 +38,10 @@ async function boot(env = {}) {
   })
   world.data.exec("UPDATE users SET must_change_password = 0 WHERE username = 'admin'")
   world.actorId = world.data.prepare("SELECT id FROM users WHERE username = 'admin'").get().id
-  // A start is asked for while nobody is working: every session is left idle first, unless a test is about who is not.
+  // A start is asked for while nobody is working: every session is left idle first, unless a test is about who is not. Two days only: a sign-in that was
+  // not used for weeks is ended by itself (lib/sessionIdle.ts).
   world.leaveIdle = () => {
-    for (const db of [world.data, world.server.db]) if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'user_sessions'").get()) db.exec("UPDATE user_sessions SET last_seen_at = '2026-01-01 00:00:00'")
+    for (const db of [world.data, world.server.db]) if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'user_sessions'").get()) db.exec("UPDATE user_sessions SET last_seen_at = datetime('now', '-2 days')")
   }
   world.operator = async (action, body, token = OPERATOR) => {
     if (action === 'begin' && !world.staysSignedIn) world.leaveIdle()

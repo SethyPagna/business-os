@@ -138,7 +138,8 @@ async function filtersAndPaging() {
   assert.deepEqual(named(s, mine.active), ['far', 'open']); assert.deepEqual(named(s, mine.items), ['approved', 'matches']); assert.equal(mine.total, 2)
   const first = await view(w, 'admin', '&pageSize=2&page=1'), second = await view(w, 'admin', '&pageSize=2&page=2')
   assert.deepEqual(named(s, first.items), ['approved', 'handClosed']); assert.deepEqual(named(s, second.items), ['matches', 'inApprovedTask'])
-  assert.deepEqual([first.total, first.page, first.pageSize, second.page], [4, 1, 2, 2])
+  // The history is read in steps: the total is counted as far as the page shown and one row more, which says there is another page.
+  assert.deepEqual([first.total, first.page, first.pageSize, second.page, second.total], [3, 1, 2, 2, 4])
   assert.equal(first.active.length, 4, 'the active group is not paged')
   assert.deepEqual(named(s, second.active), named(s, first.active))
   // Business days are on started_at, as in the normal list.

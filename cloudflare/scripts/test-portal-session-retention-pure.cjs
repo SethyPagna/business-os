@@ -371,7 +371,7 @@ async function run() {
     const accountId = seedAccount()
     await session.createPortalSession(ctx.env, accountId)
     await session.createPortalSession(ctx.env, accountId)
-    await session.revokePortalSessionsForAccount(ctx.env, accountId)
+    await session.revokePortalSessionsForAccount(ctx.env, accountId, { sql: "UPDATE portal_accounts SET password_hash = 'new' WHERE id = @id", params: { id: accountId } })
     const rows = rawDb.prepare('SELECT last_ip, user_agent, revoked_at FROM portal_sessions WHERE account_id = ?').all([accountId])
     assert.equal(rows.length, 2)
     for (const row of rows) {

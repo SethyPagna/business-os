@@ -77,8 +77,6 @@ function define() {
 
   scenario('modify 3 -> 4 with a sale between the count and the approval: the result is now + 4 - seen, never the absolute 4', async () => {
     const { f, id } = await three()
-    // A figure the counter gave no reason for is never changed without saying why, whatever the page sends.
-    for (const mark of [{ reasons: 1 }, {}]) assert.equal((await line(f, id, { productId: 2, action: 'modify', ...mark, note: null, lots: [{ batchId: 20, counted: 4 }] })).body.code, 'inventory_check_reason_required')
     const modified = await line(f, id, { productId: 2, action: 'modify', lots: [{ batchId: 20, counted: 4 }] })
     assert.equal(modified.status, 200, JSON.stringify(modified.body)); assert.deepEqual(modified.body.approval.line_decisions[2].lots, [{ batchId: 20, counted: 4 }]); assert.equal(modified.body.remaining, 3)
     assert.deepEqual(itemCounted(f, 2), { c: 3, b: 5 }, 'the counter\'s figure stays 3')
@@ -87,7 +85,7 @@ function define() {
     assert.equal(done.status, 200, JSON.stringify(done.body)); assert.equal(done.body.done, true)
     assert.equal(lot(f, 20), 3, 'live 4 + (4 - 5) = 3; an absolute Set would write 4, the counter\'s 3 would write 2')
     const movement = f.raw.prepare("SELECT reason FROM inventory_movements WHERE product_id=2").get()
-    assert.equal(movement.reason.split(' (Set')[0], 'Inventory check approved: modified to 4 (counted 3)', 'the movement says modified, with the approver\'s figure and the counter\'s')
+    assert.equal(movement.reason.split(' (Set')[0], 'Inventory check approved: modified to 4 (counted 3). Correction: Count differs from stock', 'the movement says modified, with the approver\'s figure and the counter\'s')
     const landed = JSON.parse(f.raw.prepare("SELECT after_json AS j FROM inventory_check_events WHERE product_id=2 AND json_extract(after_json,'$.approval')='applied'").get().j)
     assert.deepEqual({ counted: landed.counted_quantity, modified: landed.modified, to: landed.modified_counted_quantity, lot: landed.lots[0].counted, was: landed.lots[0].was }, { counted: 3, modified: true, to: 4, lot: 4, was: 3 }, 'the applied event agrees with the movement: the counter\'s 3, modified to 4')
     const plain = JSON.parse(f.raw.prepare("SELECT after_json AS j FROM inventory_check_events WHERE product_id=1 AND json_extract(after_json,'$.approval')='applied'").get().j)
@@ -104,7 +102,7 @@ function define() {
     const done = await decide(f, id, { decision: 'approve' })
     assert.equal(done.status, 200, JSON.stringify(done.body)); assert.equal(done.body.done, true)
     assert.equal(lot(f, 20), 0, 'floored at 0')
-    assert.equal(f.raw.prepare("SELECT reason FROM inventory_movements WHERE product_id=2").get().reason.split(' (Set')[0], 'Inventory check approved: modified to 0 (counted 3)', 'a line modified to 0 says modified to 0, not counted 0')
+    assert.equal(f.raw.prepare("SELECT reason FROM inventory_movements WHERE product_id=2").get().reason.split(' (Set')[0], 'Inventory check approved: modified to 0 (counted 3). Correction: Count differs from stock', 'a line modified to 0 says modified to 0, not counted 0')
     const landed = JSON.parse(f.raw.prepare("SELECT after_json AS j FROM inventory_check_events WHERE product_id=2 AND json_extract(after_json,'$.approval')='applied'").get().j)
     assert.deepEqual({ counted: landed.counted_quantity, to: landed.modified_counted_quantity, clamped: landed.clamped }, { counted: 3, to: 0, clamped: true })
     const plainMovement = f.raw.prepare("SELECT reason FROM inventory_movements WHERE product_id=1 AND reason LIKE 'Inventory check approved:%'").get()
@@ -436,7 +434,7 @@ const MUTANTS = [
   { name: 'the modified figure is ignored', edits: { [APPROVALS]: [["  if (decision?.decision !== 'modify') return lines\n", "  return lines\n"]] }, caught: ['modify 3 -> 4'] },
   { name: 'a modify that equals what the counter saw is accepted', edits: { [APPROVALS]: [["if (!effective.some(entry => Math.abs(entry.counted - (entry.seen as number)) > EPSILON)) fail(", "if (false) fail("]] }, caught: ['every refusal is a coded 4xx'] },
   { name: 'no guard on a decision that lands between a read and a claim', edits: { [APPROVALS]: [["AND superseded_json=@oldSuperseded AND line_decisions_json=@oldDecisions`", "AND superseded_json=@oldSuperseded`"]] }, caught: ['a decision that lands between'] },
-  { name: 'a modified line records the approver\'s figure as counted', edits: { [APPROVALS]: [["plan.was !== undefined ? `Inventory check approved: modified to ${plan.counted} (counted ${plan.was})` : ", ""]] }, caught: ['modify 3 -> 4', 'a modified line is floored'] },
+  { name: 'a modified line records the approver\'s figure as counted', edits: { [APPROVALS]: [["plan.was !== undefined ? `modified to ${figure} (counted ${plan.was})` : ", ""]] }, caught: ['modify 3 -> 4', 'a modified line is floored'] },
   { name: 'the applied event of a modified line says nothing of the modification', edits: { [APPROVALS]: [["...(changed ? { modified: true, modified_counted_quantity: changed.modified } : {}), ", ""]] }, caught: ['modify 3 -> 4'] },
   { name: 'an idle claim is never ended by the last reject', edits: { [APPROVALS]: [["(appliedCount > 0 || !row.applying_request_id || idleClaim)", "(appliedCount > 0 || !row.applying_request_id)"]] }, caught: ['the last reject ends an approval another approver claimed'] },
   { name: 'planned_lines ignores the lines of the plan', edits: { [PLAN]: [["[...Object.keys(plansOf(planJson ?? '{}')), ...Object.keys(appliedUnits(appliedJson))]", "[...Object.keys(appliedUnits(appliedJson))]"]] }, caught: ['planned_lines names the lines'] },

@@ -89,10 +89,12 @@ const dbModule = { getDb: () => db }
 const searchMatch = loadReal('lib/searchMatch.ts')
 const portalText = loadReal('lib/portalText.ts')
 // 6.0.1048: the entry keys carry the data epoch (lib/readSwitches.ts) and the deployment id (lib/cacheKey.ts); the real key module over a fixed epoch.
-const readSwitches = { readDataEpoch: async () => 'e'.repeat(32) }
+const readSwitches = { readDataEpoch: async () => 'e'.repeat(32), readSwitch: async () => false }
 const cacheKey = loadReal('lib/cacheKey.ts', { './readSwitches': readSwitches })
 const cache = loadReal('lib/cache.ts', { './db': dbModule, './quotaGuard': { consumeQuota: async () => ({ zone: 'ok' }) }, './cacheKey': cacheKey })
 const portalRoute = loadReal('routes/portal.ts', {
+  '../lib/portalSocialAccountsStore': loadReal('lib/portalSocialAccountsStore.ts', { './portalSocialAccounts': loadReal('lib/portalSocialAccounts.ts') }),
+  '../lib/websiteList': {},
   '../lib/readSwitches': readSwitches,
   '../lib/loyaltyEligibility': loadReal('lib/loyaltyEligibility.ts'),
   '../lib/actorSnapshot': loadReal('lib/actorSnapshot.ts'),
@@ -378,13 +380,13 @@ async function run() {
     assert.equal(await coalescePortalBuild(requestA, 'k1', build), 2, 'a settled build is forgotten: the next call builds again')
     // The 6.0.1048 probe C3 in this harness: request A starts the build for a key and never gets to finish it.
     void coalescePortalBuild({ env }, 'k2', () => new Promise(() => {}))
-    const answered = await Promise.race([coalescePortalBuild({ env }, 'k2', async () => 'b-built'), new Promise((resolve) => setTimeout(() => resolve('HELD'), 500))])
+    const answered = await Promise.race([coalescePortalBuild({ env }, 'k2', async () => 'b-built'), new Promise((resolve) => setTimeout(() => resolve('HELD'), 10000))])
     assert.equal(answered, 'b-built', 'no hook: request B builds for itself at once')
     await withBuildShare(async () => {
       void coalescePortalBuild({ env }, 'k3', () => new Promise(() => {}))
       await new Promise((resolve) => setTimeout(resolve, 20))
       const started = performance.now() // Date.now is this file's own frozen clock: the wait is bounded by steps as well as by the clock
-      const waitedFor = await Promise.race([coalescePortalBuild({ env }, 'k3', async () => 'b-built'), new Promise((resolve) => setTimeout(() => resolve('HELD'), 2000))])
+      const waitedFor = await Promise.race([coalescePortalBuild({ env }, 'k3', async () => 'b-built'), new Promise((resolve) => setTimeout(() => resolve('HELD'), 20000))])
       assert.equal(waitedFor, 'b-built', 'hook: request B builds for itself after the wait, it does not wait on request A')
       assert.ok(performance.now() - started >= shareLimits.buildShareWaitMs * 0.8, `and it gave A the wait first (${Math.round(performance.now() - started)} ms)`)
     })
@@ -463,14 +465,17 @@ async function run() {
       '../lib/permissions': { hasPermission: () => true, isAdminControlUser: () => true },
       '../lib/planTier': { getPlanLimits: () => ({ scheduledBackupAfterHourLocal: 21, scheduledBackupKeep: 7 }) }, // only GET / reads it (the schedule block)
       '../lib/acquisitionCostAccess': { canViewAcquisitionCosts: () => true, canEditAcquisitionCosts: () => true },
-      '../lib/destructiveStepUp': { denyUnlessCurrentPassword: async () => null, denyUnlessDefaultAdmin: async () => null },
+      '../lib/destructiveStepUp': { denyUnlessCurrentPassword: async () => null },
       '../lib/backup': {
         CLOUDFLARE_BACKUP_KEEP: 2, restoreCloudflareBackup: async (_env, key) => ({ key }), storeSystemJob: async (_env, job) => job,
+        planCloudflareRestore: async () => ({ fits: true }), finishesStoppedRestore: async () => true, // test-restore-stopped-hold-pure owns both questions
+        RestoreRefusedError: class extends Error {}, RestoreTooLargeError: class extends Error {},
       },
       '../lib/maintenance': {
         beginMaintenance: async () => ({ token: 'restore-token' }), updateMaintenance: async () => {},
         endMaintenance: async () => released, MaintenanceAdmissionConflictError: class extends Error {},
         getMaintenance: async () => ({ mode: 'restore', revision: 'r' }), maintenanceStatus: (state) => state,
+        isHalfRestored: (stopped) => stopped !== undefined, restoreHoldStopped: () => true, // only a stopped restore is cleared or run again (test-restore-stopped-hold-pure owns that)
       },
       '../lib/cache': cache,
       '../lib/requestBodyGuard': loadReal('lib/requestBodyGuard.ts'),

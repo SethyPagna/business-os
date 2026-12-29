@@ -1,6 +1,7 @@
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
 import { useEffect, useState } from 'react'
-import { supplierDisplay } from '../../utils/supplierDisplay.ts'
+import { ReturnPartyLink, ReturnReceiptLink } from './ReturnLinks.tsx'
+import { returnTypeName } from './returnNames.ts'
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
 import Repeat from 'lucide-react/dist/esm/icons/repeat.js'
 import { useApp as useAppHook } from '../../AppContext.tsx'
@@ -13,8 +14,6 @@ import { DetailRow, DetailRowGroup, MoneyRow } from '../shared/DetailRows.tsx'
 import { getReturn as fetchReturnDetail, getReturnRecords as fetchReturnRecords } from '../../api/returnsReadTransport.ts'
 import { normalizeStockAction, stockActionOption, wentBackToDamagedStock } from './helpers/returnOptions.ts'
 import StockActionIcon from './StockActionIcon.tsx'
-
-import { customerDisplayName } from '../../utils/customerIdentity.ts'
 
 const CUSTOMER_SCOPE = 'customer'
 const SUPPLIER_SCOPE = 'supplier'
@@ -49,6 +48,7 @@ interface ReturnDetail {
   supplier_settlement?: string | null
   return_type?: string | null
   receipt_number?: string | null
+  sale_id?: number | string | null
   replacement_sale_id?: number | string | null
   replacement_receipt_number?: string | null
   supplier_name?: string | null
@@ -175,9 +175,7 @@ export default function ReturnDetailModal({ ret, onClose, onMinimize, onEdit, on
   const scope = normalizeScope(ret.return_scope)
   const isSupplier = scope === SUPPLIER_SCOPE
 
-  const typeLabel = isSupplier
-    ? (ret.supplier_settlement || tr('settlement_refund', 'refund'))
-    : (ret.return_type || tr('manual_return', 'manual'))
+  const typeLabel = returnTypeName(ret, tr)
 
   return (
     <Modal
@@ -227,30 +225,17 @@ export default function ReturnDetailModal({ ret, onClose, onMinimize, onEdit, on
             <DetailRow label={tr('type', 'Type')} value={typeLabel} />
             {ret.receipt_number ? (
               <DetailRow label={tr('original_receipt', 'Original Receipt')}>
-                <CopyableId
-                  value={ret.receipt_number}
-                  copyLabel={tr('copy_receipt_number', 'Copy receipt number')}
-                  copiedLabel={tr('copied', 'Copied')}
-                  className="max-w-full"
-                  valueClassName="font-mono text-sm text-gray-800 dark:text-gray-200"
-                />
+                <ReturnReceiptLink saleId={ret.sale_id} receipt={ret.receipt_number} tr={tr} onLeave={onClose} className="text-sm" copy />
               </DetailRow>
             ) : null}
             {ret.replacement_receipt_number ? (
               <DetailRow label={tr('replacement_sale_receipt', 'Replacement Sale Receipt')}>
-                <CopyableId
-                  value={ret.replacement_receipt_number}
-                  copyLabel={tr('copy_receipt_number', 'Copy receipt number')}
-                  copiedLabel={tr('copied', 'Copied')}
-                  className="max-w-full"
-                  valueClassName="font-mono text-sm font-semibold text-gray-800 dark:text-gray-200"
-                />
+                <ReturnReceiptLink saleId={ret.replacement_sale_id} receipt={ret.replacement_receipt_number} tr={tr} onLeave={onClose} className="text-sm font-semibold" copy />
               </DetailRow>
             ) : null}
-            <DetailRow
-              label={isSupplier ? tr('supplier', 'Supplier') : tr('customer', 'Customer')}
-              value={isSupplier ? supplierDisplay(ret.supplier_name, tr) : customerDisplayName(ret, tr('walk_in', 'General'))}
-            />
+            <DetailRow label={isSupplier ? tr('supplier', 'Supplier') : tr('customer', 'Customer')}>
+              <ReturnPartyLink ret={ret} supplier={isSupplier} tr={tr} onLeave={onClose} />
+            </DetailRow>
             <DetailRow label={tr('branch', 'Branch')} value={ret.branch_name || '-'} />
             <DetailRow label={tr('cashier', 'Cashier')} value={ret.cashier_name || '-'} />
             <DetailRow label={tr('reason', 'Reason')} value={ret.reason || '-'} />
@@ -263,15 +248,15 @@ export default function ReturnDetailModal({ ret, onClose, onMinimize, onEdit, on
             {tr('items', 'Items')} ({items.length})
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="border-y border-gray-200 bg-gray-50 text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:border-gray-700 dark:bg-gray-900/35 dark:text-gray-400">
+            <table className="list-table w-full text-sm">
+              <thead>
                 <tr>
                   <th className="px-1.5 py-1.5 text-left sm:px-2">{tr('product', 'Product')}</th>
                   <th className="px-1.5 py-1.5 text-right sm:px-2">{tr('qty_short', 'Qty')}</th>
                   {!isSupplier || canViewCosts ? <th className="px-1.5 py-1.5 text-right sm:px-2">{tr('line_total', 'Line total')}</th> : null}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
+              <tbody>
                 {items.length === 0 ? (
                   <tr>
                     <td colSpan={3} className="px-2 py-3 text-sm text-gray-400">{tr('no_item_details', 'No item details available.')}</td>
@@ -298,7 +283,7 @@ export default function ReturnDetailModal({ ret, onClose, onMinimize, onEdit, on
                           <span
                             data-tag="damaged"
                             title={tr('stock_action_damaged_hint', 'Tracked as damaged stock tied to this return — kept out of sellable stock.')}
-                            className="inline-flex flex-shrink-0 items-center gap-1 rounded-full border border-orange-300 bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-orange-700 dark:border-orange-700 dark:bg-orange-900/40 dark:text-orange-300"
+                            className="inline-flex flex-shrink-0 items-center gap-1 rounded-md border border-orange-300 bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-orange-700 dark:border-orange-700 dark:bg-orange-900/40 dark:text-orange-300"
                           >
                             <StockActionIcon action="damaged" /> {tr('stock_action_damaged', 'Damaged')}
                           </span>
@@ -362,15 +347,15 @@ export default function ReturnDetailModal({ ret, onClose, onMinimize, onEdit, on
               <Repeat className="mr-1 inline h-3.5 w-3.5 align-[-2px]" aria-hidden="true" />{tr('replacement_sale_items_label', 'Replacement sale items')} ({replacementItems.length})
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="border-y border-emerald-200 text-[11px] font-semibold uppercase tracking-wide text-emerald-700/80 dark:border-emerald-800 dark:text-emerald-300/80">
+              <table className="list-table w-full text-sm">
+                <thead>
                   <tr>
                     <th className="px-1.5 py-1.5 text-left sm:px-2">{tr('product', 'Product')}</th>
                     <th className="px-1.5 py-1.5 text-right sm:px-2">{tr('qty_short', 'Qty')}</th>
                     {!isSupplier || canViewCosts ? <th className="px-1.5 py-1.5 text-right sm:px-2">{tr('line_total', 'Line total')}</th> : null}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-emerald-100 dark:divide-emerald-800/60">
+                <tbody>
                   {replacementItems.map((line, index) => (
                     <tr key={`${line.id || 'replacement'}-${index}`}>
                       <td className="break-words px-1.5 py-1.5 align-top sm:px-2 text-gray-700 dark:text-gray-300">
@@ -422,7 +407,8 @@ export default function ReturnDetailModal({ ret, onClose, onMinimize, onEdit, on
                       marker="data-replacement-sale"
                       labelSpan={2}
                       tone="credit"
-                      label={`${tr('replacement_sale_total', 'New sale total')}${ret.replacement_receipt_number ? ` · ${ret.replacement_receipt_number}` : ''}`}
+                      label={tr('replacement_sale_total', 'New sale total')}
+                      note={ret.replacement_receipt_number ? <> · <ReturnReceiptLink saleId={ret.replacement_sale_id} receipt={ret.replacement_receipt_number} tr={tr} onLeave={onClose} /></> : null}
                       amount={fmtUSD(replacementItems.reduce((sum, line) => sum + Number(line.total_usd || 0), 0))}
                     />
                   )}

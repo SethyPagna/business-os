@@ -165,6 +165,8 @@ export interface EphemeralRetentionResult {
   deleted?: Record<string, number>
   /** Stopped at the per-visit bound with work left; run again soon. */
   more?: boolean
+  /** One table or more was refused (named in `reason`); the others were still cleaned. The rotation records a failed visit. */
+  failed?: true
 }
 
 // Scheduled slices. Each is one cron visit; the legacy no-argument call still
@@ -330,6 +332,7 @@ export async function maybeRunScheduledEphemeralRetention(env: Env, group?: Ephe
 
   const db = getDb(env)
   const deleted: Record<string, number> = {}
+  const failedTables: string[] = []
   let more = false
   const want = (name: EphemeralRetentionGroup) => !group || group === name
   // Each table guarded independently: a table missing on a not-yet-migrated
@@ -337,7 +340,10 @@ export async function maybeRunScheduledEphemeralRetention(env: Env, group?: Ephe
   // table's own bounded budget is collected into `more`.
   const step = async (label: string, fn: (budget: Budget) => Promise<number>, batches: number = MAX_BATCHES_PER_VISIT) => {
     const budget = new Budget(batches)
-    try { deleted[label] = await fn(budget) } catch (error) { console.error(`[ephemeral-retention] ${label} failed`, (error as Error)?.message || error) }
+    try { deleted[label] = await fn(budget) } catch (error) {
+      failedTables.push(label)
+      console.error(`[ephemeral-retention] ${label} failed`, (error as Error)?.message || error)
+    }
     if (budget.more) more = true
   }
   // Tables that share one visit get one statement each; a slice with a single
@@ -348,7 +354,12 @@ export async function maybeRunScheduledEphemeralRetention(env: Env, group?: Ephe
     await step('rate_limit_events', (b) => batchDeleteById(env, db, 'rate_limit_events', 'created_at < @cutoff', { cutoff: daysAgo(RATE_LIMIT_TTL_DAYS) }, b))
   }
   if (want('auth')) {
-    await step('user_sessions', (b) => batchDeleteById(env, db, 'user_sessions', "revoked_at IS NOT NULL OR (expires_at IS NOT NULL AND expires_at < CURRENT_TIMESTAMP)", {}, b), shared)
+    // Also the sign-ins nobody used for the shop's idle limit: a browser that never comes back would otherwise leave its row until the ten-year expiry.
+    await step('user_sessions', async (b) => {
+      const { readSessionIdleDays, sessionIdleCutoff } = await import('./sessionIdle')
+      const idleCutoff = sessionIdleCutoff(await readSessionIdleDays(db))
+      return batchDeleteById(env, db, 'user_sessions', "revoked_at IS NOT NULL OR (expires_at IS NOT NULL AND expires_at < CURRENT_TIMESTAMP) OR datetime(COALESCE(last_seen_at, created_at)) <= @idleCutoff", { idleCutoff }, b)
+    }, shared)
     // S-R1. datetime() on both sides: a raw `expires_at < CURRENT_TIMESTAMP` keeps an ISO row (written by the Worker)
     // of the same UTC day, because 'T' sorts after ' '. Covers expired Telegram tickets too (they are rows here).
     // The per-member sign-in cap counts these rows by created_at, so a row is kept until it has also left the cap window:
@@ -386,5 +397,5 @@ export async function maybeRunScheduledEphemeralRetention(env: Env, group?: Ephe
   // Not stamped while work remains: the next visit resumes instead of waiting
   // out the interval.
   if (!more) await setSettingValue(env, lastRunKey, new Date().toISOString())
-  return { skipped: false, deleted, ...(more ? { more: true } : {}) }
+  return { skipped: false, deleted, ...(more ? { more: true } : {}), ...(failedTables.length ? { failed: true, reason: failedTables.join(', ') } : {}) }
 }

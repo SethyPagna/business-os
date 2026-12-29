@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createHarness, type MemoryNode } from './mountedComponentHarness.ts'
+import { sayCauses } from './inventoryCheckCauseSteps.ts'
+import { reasonsDouble } from './stockReasonPick.ts'
 import type { InventoryCheckSession, InventoryCheckSessionItem } from '../src/api/inventoryChecksTransport.ts'
 import { APP_NAVIGATION_EVENT } from '../src/app/pathRouting.ts'
 import * as dirtyWork from '../src/utils/dirtyWork.ts'
@@ -62,6 +64,7 @@ const app = {
   },
 }
 const doubles = {
+  ...reasonsDouble,
   // The Tasks board has no list to learn the branches from, so it reads the branch list itself; this shop has two, so a cold open must ask for one. (A failed read has its own test: inventoryCheckTasksRefusedMounted.)
   'api/branchTransport.ts': { getBranches: async () => [{ id: 1, name: 'Main', is_active: 1 }, { id: 2, name: 'Second', is_active: 1 }] },
   'utils/dirtyWork.ts': dirtyWork,
@@ -286,7 +289,7 @@ try {
     await counting.type(countOf(13), '7')
     assert.equal(submitButton().getAttribute('aria-disabled'), null, `${language}: Submit is live once every picked row has a count`)
     assert.equal(submitButton().getAttribute('title'), pack.inventory_check_submit)
-    for (const field of counting.findAll(node => node.getAttribute('data-check-reason') !== null)) await counting.type(field, 'Counted again')
+    await sayCauses(counting)
     await counting.click(submitButton())
     const review = counting.find(node => node.tagName === 'DL', 'submit review').textContent
     assert.ok(review.includes(pack.products) && review.includes('2') && review.includes('Second') && review.includes(pack.inventory_check_differences + '1'), `${language}: the review shows 2 products, the branch and how many differ: ${review}`)

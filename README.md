@@ -37,7 +37,7 @@ run\verify-local.bat
 This installs dependencies, typechecks both `frontend/` and `cloudflare/`,
 runs the pure-logic test suites, and builds the frontend — without touching
 D1, secrets, or deploy. See `run/README.md` for what each script does and
-`DEPLOY.md` for the full deploy pipeline (`run\full-automation.bat`).
+`DEPLOY.md` for how a release is made (on GitHub).
 
 To run the Worker locally against a local D1 copy:
 

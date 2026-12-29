@@ -106,9 +106,12 @@ const taggedLotActions = loadModule('lib/damagedLotActions.ts', (id) => {
   if (id === './sqlBinding') return sqlBinding
   return require(id)
 })
+const permissions = loadModule('lib/permissions.ts', require)
+const acquisitionCostAccess = loadModule('lib/acquisitionCostAccess.ts', dep => dep === './permissions' ? permissions : require(dep))
 const inventoryRequire = (id) => {
   if (id === '../lib/receivingBranch') return loadModule('lib/receivingBranch.ts', require)
-  if (id === '../lib/acquisitionCostAccess') return loadModule('lib/acquisitionCostAccess.ts', dep => dep === './permissions' ? loadModule('lib/permissions.ts', require) : require(dep))
+  if (id === '../lib/acquisitionCostAccess') return acquisitionCostAccess
+  if (id === '../lib/inventoryCheckAccess') return loadModule('lib/inventoryCheckAccess.ts', dep => dep === './permissions' ? permissions : dep === './acquisitionCostAccess' ? acquisitionCostAccess : require(dep))
   if (id === '../lib/stockCondition') return taggedStockCondition
   if (id === '../lib/damagedLotActions') return taggedLotActions
   if (id === '../lib/moneyPrecision') return moneyPrecision
@@ -142,6 +145,7 @@ const inventoryRequire = (id) => {
   if (id === '../lib/movementCostSnapshot') return movementCostSnapshot
   if (id === '../lib/transferOperation') return loadModule('lib/transferOperation.ts', (dep) => {
     if (dep === './movementCostSnapshot') return movementCostSnapshot
+    if (dep === './productMergeLots') return require('./harness/load-pure.cjs')('lib/productMergeLots.ts')
     if (dep === './db') return { getDb: () => wrapDb(routeDb) }
     if (dep === './permissions') return { getActionTier: user => user?.tier || 'none' }
     if (dep === './actorSnapshot') return { actorSnapshot: user => user?.name || null }
@@ -169,6 +173,7 @@ const inventoryRequire = (id) => {
   if (id === '../lib/movementCostSnapshot') return movementCostSnapshot
   if (id === '../lib/batchCode') return { ...batchCode, normalizeTypedDate: noop }
   if (id === '../lib/stockReason') return stockReason
+  if (id === '../lib/stockKindRule') return require('./harness/stock-kind-rule.cjs')
   if (id === '../lib/stockReceiptGate') return { appendReceiptNotes: noop, FREE_GOODS_REASON_NOTE: '', stockReceiptGateCode: noop, stockReceiptGateMessage: noop }
   // UI-STOCK 5.3: only a receipt with free units reaches these.
   if (id === '../lib/stockSessionMath') return { effectiveUnitCost: noop }

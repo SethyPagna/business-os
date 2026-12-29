@@ -77,7 +77,7 @@ async function main() {
       const result = await call({ mode })
       assert.equal(result.current.token, result.replacement.token, mode)
       assert.notEqual(result.current.token, result.old.token, mode)
-      assert.equal(result.current.phase, 'deleting', mode)
+      assert.equal(result.current.phase, result.replacement.phase, mode)
       assert.equal(result.intercepted,true,mode)
       assert.equal(result.permits,0,mode)
       assert.equal(result.result,mode==='progress-race'?'stock_schema_unavailable':false,mode)

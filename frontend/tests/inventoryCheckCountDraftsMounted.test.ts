@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { countInput, createTasksWorld, open, openTask, pack, rowOf, task, viewerUser, type Surface } from './inventoryCheckTasksWorld.ts'
+import { countInput, createTasksWorld, open, openTask, pack, rowOf, sayCauses, task, viewerUser, type Surface } from './inventoryCheckTasksWorld.ts'
 import { forgetDeviceDrafts } from './inventoryCheckDeviceDrafts.ts'
 import * as dirtyWork from '../src/utils/dirtyWork.ts'
 
@@ -92,7 +92,7 @@ reset()
 surface = await mountList()
 await surface.type(countInput(surface, 3), '9'); await surface.type(countInput(surface, 5), '7')
 world.failures.submit = Object.assign(new Error('answer lost'), { outcome: 'unknown' })
-for (const field of surface.findAll(node => node.getAttribute('data-check-reason') !== null)) if (!(field as unknown as { value: string }).value) await surface.type(field, 'Counted again')
+await sayCauses(surface)
 await surface.click(surface.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit')); await confirm(surface, words.inventory_check_submit)
 const first = world.ofRoute('submissions')[0].params.requestId as string
 assert.ok(first, 'the first send carries a request id')

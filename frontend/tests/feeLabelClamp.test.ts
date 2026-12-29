@@ -112,27 +112,26 @@ check('Expenses export covers visible, filtered-all, and all-record scopes with 
   // E1-F: every request carries the rows already loaded as its offset (the same number `offset += PAGE` gave), so a switch flipped
   // mid-export keeps paging; the cursor itself is pinned in feesExportCursor.test.ts.
   assert.match(feesTransportSource, /offset: all\.length/)
-  assert.match(feesPageSource, /openFeeExport\('visible'\)/)
-  assert.match(feesPageSource, /openFeeExport\('filtered'\)/)
-  assert.match(feesPageSource, /openFeeExport\('all'\)/)
-  assert.match(feesPageSource, /<ExportOptionsDialog/)
+  // One window: the filtered list or every expense. A page on screen alone is a cut file, so it is no choice.
+  assert.match(feesPageSource, /<ExportStepsDialog/)
+  assert.equal(/openFeeExport|ExportOptionsDialog/.test(feesPageSource), false)
 })
 
 check('Expenses keeps reliable filtered paging and responsive dense rows', () => {
   assert.match(feesPageSource, /const nextPage = clampPage\(page, nextResult\.total, pageSize\)/, 'deleted or filtered final pages must clamp from the server total')
   assert.match(feesPageSource, /if \(nextPage !== page\)[\s\S]*setPage\(nextPage\)[\s\S]*return[\s\S]*setResult\(nextResult\)/, 'valid-page loading must happen before accepting stale empty rows')
   assert.match(feesPageSource, /rangeAsPageSize[\s\S]*page=\{page\}[\s\S]*totalItems=\{result\.total\}/, 'Back, Next, page and page-size must use filtered totals')
-  assert.match(feesPageSource, /\.\.\.\(branchFilter \? \{ branchId: branchFilter \} : \{\}\)/, 'report totals must follow the branch filter')
+  assert.match(feesPageSource, /\.\.\.\(branchParam \? \{ branchId: branchParam \} : \{\}\)/, 'report totals must follow the branch filter')
   assert.match(feesPageSource, /className="dense-data-table min-w-\[720px\] table-fixed"/, 'desktop must use the shared dense table')
   assert.match(feesPageSource, /dense-data-shell hidden overflow-x-auto md:block/, 'the table must start at the safe desktop breakpoint')
   assert.match(feesPageSource, /space-y-3 md:hidden/, 'mobile must retain dedicated cards')
   const primary = feesPageSource.slice(feesPageSource.indexOf('data-expense-line="primary"'), feesPageSource.indexOf('data-expense-line="secondary"'))
   assert.ok(primary.indexOf('fmtClock24(fee.created_at)') < primary.indexOf('feeTypeLabel(fee.fee_type)') && primary.indexOf('feeTypeLabel(fee.fee_type)') < primary.indexOf("fee.label || ''"), 'compact primary metadata is time, category, then label')
   const secondary = feesPageSource.slice(feesPageSource.indexOf('data-expense-line="secondary"'), feesPageSource.indexOf('</button>', feesPageSource.indexOf('data-expense-line="secondary"')))
-  assert.match(secondary, /fee\.created_by_name[\s\S]*fee\.branch_name/, 'compact metadata keeps normal cashier then branch text')
+  assert.match(secondary, /feePerson\(fee\)[\s\S]*fee\.branch_name/, 'compact metadata keeps normal cashier then branch text')
   assert.doesNotMatch(secondary, /fee\.delivery_contact_name/, 'delivery detail no longer crowds the compact list row')
   assert.match(feesPageSource, /data-expense-detail-actions=""[\s\S]*\{canEditFee \? \([\s\S]*\{canDeleteFee \? \(/, 'Edit/Delete live in the permission-gated detail action row')
-  assert.match(feesPageSource, /data-tone="violet"[\s\S]*data-tone="blue"[\s\S]*data-tone="emerald"/, 'type, category and amount headers must use semantic tones')
+  assert.match(feesPageSource, /data-tone="violet"[\s\S]*data-tone="blue"[\s\S]*data-expense-amount-cell="" className="bg-red-500\/5/, 'type and category headings keep their tones; the Amount cells have the red tint of money going out')
 })
 
 check('saved expense labels are the one editable category source', () => {

@@ -1064,9 +1064,9 @@ export const queueGoogleDriveSyncNow = async () => {
   return queueGoogleDriveSyncNowRequest()
 }
 
-export const queueGoogleDriveRestoreStage = async () => {
+export const queueGoogleDriveRestoreStage = async (fileId?: string) => {
   const { queueGoogleDriveRestoreStage: queueGoogleDriveRestoreStageRequest } = await loadDriveSyncTransport()
-  return queueGoogleDriveRestoreStageRequest()
+  return queueGoogleDriveRestoreStageRequest(fileId)
 }
 
 export const syncGoogleDriveNow = async () => {

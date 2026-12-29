@@ -127,11 +127,13 @@ await runTest('unavailable legacy stock finalization uses the actual error forma
   assert.equal(describe(new Error('ordinary failure'), key => key), 'ordinary failure')
 })
 
-await runTest('a backup restore asks for the built-in admin and the password after the dry run returns, and the dialog sends it', () => {
-  const restoreBranch = between(backupsRoute, "if (type === 'import-folder') {", 'beginMaintenance(c.env')
-  assert.ok(restoreBranch.indexOf('body.dryRun === true') < restoreBranch.indexOf("denyUnlessDefaultAdmin(c, 'restore')"), 'a dry-run validation stays under the plain backup gate')
-  assert.ok(restoreBranch.indexOf("denyUnlessDefaultAdmin(c, 'restore')") < restoreBranch.indexOf('denyUnlessCurrentPassword(c, body, 403)'))
-  assert.match(backupPanel, /queueBackupFolderRestore\?\.\(folderImportPath, \{ currentPassword: restorePassword \}\)/)
+await runTest('a backup restore asks for an administrator and the password after the dry run returns, and the dialog sends it', () => {
+  const gate = between(backupsRoute, "} else if (type === 'import-folder') {", '} else {')
+  assert.match(gate, /!isAdminControlUser\(user\)[\s\S]*!hasPermission\(user, 'backup_restore'\)/)
+  const restoreBranch = between(backupsRoute, 'const sourceDir = String(body.sourceDir', 'beginMaintenance(c.env')
+  assert.ok(restoreBranch.indexOf('body.dryRun === true') < restoreBranch.indexOf('denyUnlessCurrentPassword(c, body, 403)'), 'a dry-run validation stays under the plain backup gate')
+  assert.match(backupPanel, /await restoreFrom\(folderImportPath, restorePassword\)/)
+  assert.match(backupPanel, /queueBackupFolderRestore\?\.\(sourceDir, \{ currentPassword, \.\.\.\(withoutBackup \? \{ withoutBackup \} : \{\}\) \}\)/)
 })
 
 await runTest('reset-data and reset-section share one phrase-and-acknowledgement check, phrase first', () => {

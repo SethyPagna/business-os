@@ -5,6 +5,7 @@ import Modal from '../shared/Modal.tsx'
 import PaginationControls, { TopPager } from '../shared/PaginationControls.tsx'
 import type { InventoryCheckHistoryEvent } from '../../api/inventoryChecksTransport.ts'
 import { fmtDateTime24 } from '../../utils/formatters.ts'
+import { countReasonWords } from './inventoryCheckStatus.ts'
 import { toolbarIconButtonClassName } from '../shared/toolbarButtonStyles.ts'
 
 type Translator = (key: string) => string | undefined
@@ -33,7 +34,7 @@ export const historyStateLabel = (t: Translator, state: unknown): string | null 
 
 function HistoryRow({ event, t }: { event: InventoryCheckHistoryEvent; t: Translator }) {
   const before = historyStateLabel(t, event.before?.state), after = historyStateLabel(t, event.after?.state)
-  const reason = typeof event.after?.reason === 'string' && event.after.reason ? event.after.reason : null
+  const reason = typeof event.after?.reason === 'string' ? countReasonWords(event.after.reason, (key, fallback) => label(t, key, fallback)) : ''
   // dd/mm/yyyy HH:mm · @user · product · Not started → Issue · reason. A session-level event (create/close/resume) names the action instead of a state change.
   const change = event.product_id === null || !after
     ? historyActionLabel(t, event.action)

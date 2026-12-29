@@ -17,7 +17,7 @@ const { ATOMIC, applyFixture, day, runUrls, bodies, step, log, finish } = requir
 const SALES = 'src/routes/sales.ts'
 const KERNEL = 'src/lib/salesAnalytics.ts'
 const RESOLVE = 'const pinned = await resolveReportScopeIds(env, scalarScope)'
-const NO_RESOLVE = 'const pinned = { scope: scalarScope, ids: null }'
+const NO_RESOLVE = "const pinned = { scope: scalarScope, ids: null, mark: '' }"
 const LIST_ID = '  if (query.id) pushSaleIdFilter(where, params, parseSaleIdFilter(query.id))'
 const LIST_ID_OLD = `  if (query.id) {
     const ids = String(query.id).split(',').map((v) => v.trim()).filter(Boolean).map((v) => Number(v)).filter((v) => Number.isFinite(v))
@@ -51,9 +51,9 @@ const MUTANTS = {
   sliceDropsAnId: [{ name: 'm-slice-short', file: KERNEL, from: 'JSON.stringify(ids.slice(start, end))', to: 'JSON.stringify(ids.slice(start, end - 1))' }],
   // every list scope resolved, a status-only filter included (two resolves it cannot repay)
   resolvesEveryFilter: [{ name: 'm-gate', file: KERNEL, from: 'if (!LIST_SCOPE_TEXT_SEARCH.test(subquery[1])) return unresolved', to: '' }],
-  keepsOneId: [{ name: 'm-one-id', file: KERNEL, from: '`${subquery[1]} LIMIT @reportScopeLimit`', to: '`${subquery[1]} LIMIT @reportScopeLimit - @reportScopeLimit + 1`' }],
-  emptyMatchIsNoFilter: [{ name: 'm-empty', file: KERNEL, from: '  if (ids.some((id) => !Number.isSafeInteger(id))) return unresolved', to: '  if (ids.some((id) => !Number.isSafeInteger(id))) return unresolved\n  if (!ids.length) return { scope: undefined, ids: null }' }],
-  resolverIgnoresTheScope: [{ name: 'm-resolve-none', file: KERNEL, from: RESOLVE, to: 'const pinned = { scope: undefined, ids: null }' }],
+  keepsOneId: [{ name: 'm-one-id', file: KERNEL, from: 'LIMIT @reportScopeLimit) matched`', to: 'LIMIT @reportScopeLimit - @reportScopeLimit + 1) matched`' }],
+  emptyMatchIsNoFilter: [{ name: 'm-empty', file: KERNEL, from: '  if (ids.some((id) => !Number.isSafeInteger(id))) return unresolved', to: '  if (ids.some((id) => !Number.isSafeInteger(id))) return unresolved\n  if (!ids.length) return { scope: undefined, ids: null, mark: "" }' }],
+  resolverIgnoresTheScope: [{ name: 'm-resolve-none', file: KERNEL, from: RESOLVE, to: 'const pinned = { scope: undefined, ids: null, mark: "" }' }],
   idScopeNotAtomic: [{ name: 'm-atomic', file: KERNEL, from: "  'JSON_EACH',", to: "  'LENGTH'," }],
   // (anchors are one line: the patcher reads the CRLF files verbatim)
   idFilterDropped: [{ name: 'm-no-id', file: SALES, from: '  pushSaleIdFilter(where, params, saleIds)', to: '' }],
@@ -153,10 +153,7 @@ async function idUrls(ctx, world) {
   return out
 }
 
-// A match that is nearly the whole of a narrow window pays for its two resolves (2R) and saves little (4(R-N) on the sale pages, N ids against a window scan of R ~ 1.6N): the net 2R-4N is
-// 5-7% of a 15K-row read on the seed ("Customer" over 30d: 15,831 -> 16,667; every receipt: 14,115 -> 15,037), and 30% under the pre-lane route. Every other shape, and every unwindowed broad match, must read no more than the oracle.
-const WINDOWED_BROAD = /(customer broad|every receipt|receipt prefix) \| (30d|today)$/
-const WINDOWED_BROAD_PRICE = 1.08
+// The sales are found once and their revisions compared after the read (two rows a sale), so no shape may read more than the oracle, not even a match that is nearly the whole of a narrow window.
 const NO_TEXT = /^stats (no search|status only)/
 const MUTANT_SHAPES = [
   'stats customer name | all-time', 'stats customer name | 30d', 'stats product name | today', 'stats khmer | all-time', 'stats latin folded | all-time', 'stats no match | all-time',
@@ -214,7 +211,7 @@ const pick = (res, names) => Object.fromEntries(names.map((n) => [n, res[n]]))
 
   await step('rows: every filtered request reads fewer rows than the oracle, and the searches far fewer', () => {
     for (const [o, n] of [[oldOff, newOff], [oldOn, newOn]]) {
-      for (const name of SEARCH_NAMES) assert.ok(n[name].rr <= o[name].rr * (WINDOWED_BROAD.test(name) ? WINDOWED_BROAD_PRICE : 1), `${name}: rows ${n[name].rr} > ${o[name].rr}`)
+      for (const name of SEARCH_NAMES) assert.ok(n[name].rr <= o[name].rr, `${name}: rows ${n[name].rr} > ${o[name].rr}`)
       for (const name of ['stats customer name | all-time', 'stats customer name | 30d', 'stats product name | all-time', 'stats khmer | all-time', 'stats latin folded | all-time', 'stats no match | all-time', 'stats receipt exact | all-time', 'stats phone full | all-time']) {
         assert.ok(n[name].rr < o[name].rr * 0.6, `${name}: expected well under the oracle (${n[name].rr} vs ${o[name].rr})`)
       }
@@ -306,7 +303,7 @@ const pick = (res, names) => Object.fromEntries(names.map((n) => [n, res[n]]))
     for (const [res, o] of [[nearOff, oldOff], [nearOn, oldOn]]) {
       assert.deepEqual(bodies(res), bodies(pick(o, BROAD)))
       for (const name of BROAD) assert.ok(res[name].ids && !res[name].subquery, name + ' must resolve to an id list under the cap')
-      for (const name of BROAD) assert.ok(res[name].rr <= o[name].rr * (WINDOWED_BROAD.test(name) ? WINDOWED_BROAD_PRICE : 1), `${name}: near-cap rows ${res[name].rr} > oracle ${o[name].rr}`)
+      for (const name of BROAD) assert.ok(res[name].rr <= o[name].rr, `${name}: near-cap rows ${res[name].rr} > oracle ${o[name].rr}`)
     }
   })
 

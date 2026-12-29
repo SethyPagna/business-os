@@ -489,6 +489,12 @@ const returnLines = assertAllBilingual(telegram.formatReturnTelegramLines({
 }), 'customer return')
 assert.ok(returnLines.includes('· Settlement/វិធីដោះស្រាយ: refund/សងប្រាក់'), 'the settlement enum is translated')
 
+const refundLines = assertAllBilingual(telegram.formatReturnTelegramLines({
+  kind: 'customer', createdAt: '2026-09-03T03:04:05.000Z', returnNumber: 'RET-2', items: [{ product: 'Rice 5kg', quantity: 1 }], refundUsd: 10, refundKhr: 20500,
+  refundParts: [{ method: 'ABA', amount_usd: 10, amount_khr: 0 }, { method: 'Cash', amount_usd: 0, amount_khr: 20500 }], by: 'Sethy',
+}), 'refund by two methods')
+assert.ok(refundLines.includes('· Refund/សងប្រាក់: $10.00 (ABA) + 20,500៛ (Cash)'), `the methods keep the shop's own names:\n${refundLines.join('\n')}`)
+
 assertAllBilingual(telegram.formatReturnTelegramLines({
   kind: 'supplier', createdAt: '2026-09-03T03:04:05.000Z', returnNumber: 'SRET-1', party: 'Acme',
   branch: 'Shop', items: [{ product: 'Rice 5kg', quantity: 2 }], compensationUsd: 10, lossUsd: 2, by: 'Sethy',

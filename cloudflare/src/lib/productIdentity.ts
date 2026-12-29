@@ -302,28 +302,47 @@ export function pickSameIdentityRow<T extends { id?: number; barcode?: string | 
  * rankBarcodeIdentityWinner) for the case this name group already holds two
  * or more DIFFERENT real barcodes and a broken/empty incoming value has to
  * pick one to wildcard against.
+ *
+ * With findIdentityMatch(es) below this is THE answer to "which other product is the same item": a product a person marked
+ * "Keep both" with `self` (the edited product; null for one not yet made) is never it.
  */
 export async function findSameIdentityProduct(
   db: D1Compat,
   name: string,
   barcode: unknown,
   excludeId: number | null,
+  self: KeptApartRow | null,
 ): Promise<{ id: number; name: string; barcode: string; cost_price_usd: number; cost_price_khr: number } | null> {
-  const nameKey = normalizeProductGroupName(name)
-  if (!nameKey) return null
+  const wanted = comparableName(name)
+  if (!wanted) return null
   const rows = await db.prepare(`
     SELECT p.id, p.name, p.barcode, p.cost_price_usd, p.cost_price_khr,
            COALESCE((SELECT SUM(bs.quantity) FROM branch_stock bs WHERE bs.product_id = p.id), 0) AS live_stock_quantity
     FROM products p
     WHERE p.is_active = 1
-      AND LOWER(TRIM(REPLACE(REPLACE(REPLACE(p.name, '  ', ' '), '  ', ' '), '  ', ' '))) = @nameKey
+      AND (LOWER(TRIM(REPLACE(REPLACE(REPLACE(p.name, '  ', ' '), '  ', ' '), '  ', ' '))) IN (SELECT value FROM json_each(@nameKeys))
+        OR (@barcode <> '' AND TRIM(p.barcode) = @barcode AND p.name GLOB '*[^ -~]*'))
       AND (@excludeId IS NULL OR p.id != @excludeId)
     ORDER BY p.id ASC
-    LIMIT 200
   `).all<{ id: number; name: string; barcode: string; cost_price_usd: number; cost_price_khr: number; live_stock_quantity: number }>({
-    nameKey, excludeId,
+    // The barcode reaches a stored spelling nameSpellings does not list: mixed accented capitals, a hard space.
+    nameKeys: JSON.stringify(nameSpellings(name)), barcode: String(barcode ?? '').trim(), excludeId,
   })
-  return pickSameIdentityRow(rows, barcode)
+  const named = rows.filter((row) => comparableName(row.name) === wanted)
+  if (!self || !named.length) return pickSameIdentityRow(named, barcode)
+  const keptApart = await readKeptApart(db)
+  return pickSameIdentityRow(named.filter((row) => !keptApart(self, row)), barcode)
+}
+
+/** A name as people read it: spacing, small or capital letters (accented ones too) and composed or decomposed letters aside. */
+export const comparableName = (name: unknown): string => String(name ?? '').normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase()
+
+// The stored name keys a typed name may stand under: SQLite folds A to Z only, so each spelling of the accented letters is asked.
+export function nameSpellings(name: unknown): string[] {
+  const typed = String(name ?? '').trim().replace(/\s+/g, ' ')
+  const lower = typed.toLowerCase()
+  const forms = [typed, lower, typed.toUpperCase(), lower.replace(/(^|\s)(\S)/g, (_all, gap: string, first: string) => gap + first.toUpperCase())]
+  return [...new Set(forms.flatMap((form) => [sqliteNameKey(form.normalize('NFC')), sqliteNameKey(form.normalize('NFD'))]))]
 }
 
 // Finds another ACTIVE product row that is genuinely the same item as
@@ -358,7 +377,11 @@ export async function findIdentityMatch(
   // candidate is broken/empty and the group holds several real codes),
   // rankBarcodeIdentityWinner picks the same row canonicalProductBarcode
   // would choose as the merge survivor -- most stock, then lowest id.
-  const matches = candidates.filter((candidate) => barcodeIdentityMatches(candidate.barcode, source.barcode))
+  let matches = candidates.filter((candidate) => barcodeIdentityMatches(candidate.barcode, source.barcode))
+  if (matches.length) {
+    const keptApart = await readKeptApart(db)
+    matches = matches.filter((candidate) => !keptApart(source, candidate))
+  }
   return matches.length ? rankBarcodeIdentityWinner(matches) : null
 }
 
@@ -394,11 +417,12 @@ export async function findIdentityMatches(
     if (!candidatesByNameKey.has(candidate.name_key)) candidatesByNameKey.set(candidate.name_key, [])
     candidatesByNameKey.get(candidate.name_key)!.push(candidate)
   }
+  const keptApart = await readKeptApart(db)
   for (const source of sources) {
     const nameKey = nameKeyOf(source.name)
     if (!nameKey) continue
     const pool = candidatesByNameKey.get(nameKey) || []
-    const matches = pool.filter((candidate) => candidate.id !== source.id && barcodeIdentityMatches(candidate.barcode, source.barcode))
+    const matches = pool.filter((candidate) => candidate.id !== source.id && barcodeIdentityMatches(candidate.barcode, source.barcode) && !keptApart(source, candidate))
     if (matches.length) result.set(source.id, rankBarcodeIdentityWinner(matches))
   }
   return result
@@ -701,7 +725,8 @@ export async function findPossiblySameProductClusters(db: D1Compat, options: { i
 }
 
 export async function findDuplicateProductGroups(db: D1Compat): Promise<ProductDuplicateGroup[]> {
-  const rows = await db
+  // The "Keep both" decisions ride in the same read, as rows without an id (name = type, barcode = value).
+  const read = await db
     .prepare(`
       SELECT p.id, p.name, p.barcode, p.cost_price_usd, p.cost_price_khr,
              p.selling_price_usd, p.selling_price_khr, p.image_path, p.name_key,
@@ -710,9 +735,13 @@ export async function findDuplicateProductGroups(db: D1Compat): Promise<ProductD
       LEFT JOIN branch_stock bs ON bs.product_id = p.id
       WHERE p.is_active = 1 AND COALESCE(p.is_group, 0) = 0
       GROUP BY p.id
-      ORDER BY p.name_key ASC, p.id ASC
+      UNION ALL
+      SELECT NULL, cluster_type, cluster_value, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM product_duplicate_dismissals
+      ORDER BY 9, 1
     `)
     .all<ProductIdentityRow & { name_key: string }>({})
+  const rows = read.filter((row) => row.id != null)
+  const keptApart = keptApartRule(read.filter((row) => row.id == null).map((row) => ({ cluster_type: String(row.name), cluster_value: String(row.barcode) })))
 
   const byNameKey = new Map<string, (ProductIdentityRow & { name_key: string })[]>()
   const byRawBarcode = new Map<string, (ProductIdentityRow & { name_key: string })[]>()
@@ -797,9 +826,38 @@ export async function findDuplicateProductGroups(db: D1Compat): Promise<ProductD
         if (stockDiff) return stockDiff
         return a.id - b.id
       })
-      const [canonical, ...duplicates] = ordered
-      groups.push({ canonical, duplicates })
+      // Never two rows a person marked "Keep both" in one group, whatever third row links them.
+      const apart: (typeof ordered)[] = []
+      for (const row of ordered) {
+        const home = apart.find((members) => members.every((member) => !keptApart(member, row)))
+        if (home) home.push(row)
+        else apart.push([row])
+      }
+      for (const [canonical, ...duplicates] of apart) if (duplicates.length) groups.push({ canonical, duplicates })
     }
   }
   return groups
 }
+
+/** Whether two products were marked "Keep both", from the stored Conflicts decisions. */
+export async function readKeptApart(db: D1Compat): Promise<(a: KeptApartRow, b: KeptApartRow) => boolean> {
+  const rows = await db.prepare(`SELECT cluster_type, cluster_value FROM product_duplicate_dismissals`)
+    .all<{ cluster_type: string; cluster_value: string }>({})
+  return keptApartRule(rows)
+}
+
+function keptApartRule(rows: Array<{ cluster_type: string; cluster_value: string }>): (a: KeptApartRow, b: KeptApartRow) => boolean {
+  const marked = new Set(rows.map((row) => dismissKey(row.cluster_type, row.cluster_value)))
+  return (a, b) => {
+    if (!marked.size) return false
+    const both = (type: string, key: (row: KeptApartRow) => string) => {
+      const value = key(a)
+      return !!value && value === key(b) && marked.has(dismissKey(type, value))
+    }
+    const name = (row: KeptApartRow) => sqliteNameKey(row.name)
+    return both('name', name) || both('barcode', (row) => String(row.barcode ?? '').trim())
+      || both('similar', (row) => normalizeProductFuzzyName(row.name))
+      || (name(a) === name(b) && both('leadingzero', (row) => identityBarcodeKey(row.barcode)))
+  }
+}
+type KeptApartRow = { name: string | null; barcode: string | null }

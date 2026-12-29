@@ -38,7 +38,7 @@ const missingKey = (row: SaleLinkMissing): string => `${row.name.toLowerCase()}|
 export type SaleLinkToolbarControls = { loading: boolean; refresh: () => void; showKept: boolean; setShowKept: (value: boolean) => void }
 
 export default function SaleLinkConflictsSection({ t, notify, renderToolbar }: { t: TranslateFn; notify: NotifyFn; renderToolbar: (controls: SaleLinkToolbarControls) => ReactNode }) {
-  const { can } = useApp() as { can: (permissionKey: string, actionKey: string) => boolean }
+  const { can, fmtUSD } = useApp() as { can: (permissionKey: string, actionKey: string) => boolean; fmtUSD: (value: unknown) => string }
   const canResolveConflicts = can('contacts', 'resolve_conflicts')
   const canRelinkSales = can('contacts', 'relink_sales')
   // Creating a customer from a conflict row is a contacts Add; linking to an existing one is not.
@@ -168,7 +168,7 @@ export default function SaleLinkConflictsSection({ t, notify, renderToolbar }: {
     }
   }
 
-  const money = (value: unknown): string => `$${(Number(value) || 0).toFixed(2)}`
+  const money = (value: unknown): string => fmtUSD(Number(value) || 0)
   const mismatches = data?.mismatches || []
   const missing = data?.missing || []
 

@@ -31,7 +31,7 @@ console.log('PASS the Worker detail carries the sale version and the edit route 
 const modal = read('../src/components/returns/EditReturnModal.tsx')
 assert.match(modal, /const editLock = returnEditLock\(ret\)/)
 assert.match(modal, /if \(returnEditLock\(ret\)\) return\n/, 'submit refuses to send a locked edit (run for both locks in returnMoneyV1Flow.test.ts)')
-assert.match(modal, /if \(editLock\) return createPortal\(/, 'the locked panel replaces the form from first paint')
+assert.match(modal, /if \(editLock\) return \(\s*<Modal [^>]*unsavedChanges="read-only"/, 'the locked panel replaces the form from first paint')
 // 6.0.992 ships with this lane: every legacy_return_on_exact_sale lock opens the Update money details panel first
 // (tests/returnLegacyConvert.test.ts), so this panel only ever shows the exact-return lock.
 assert.match(modal, /if \(editLock === 'legacy_return_on_exact_sale'\) return <ReturnLegacyLockPanel /)

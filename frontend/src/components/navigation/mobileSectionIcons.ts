@@ -1,5 +1,4 @@
 import type { LucideIcon } from 'lucide-react'
-import ArrowRightLeft from 'lucide-react/dist/esm/icons/arrow-right-left.js'
 import BadgeDollarSign from 'lucide-react/dist/esm/icons/badge-dollar-sign.js'
 import BadgePercent from 'lucide-react/dist/esm/icons/badge-percent.js'
 import BarChart3 from 'lucide-react/dist/esm/icons/bar-chart-3.js'
@@ -32,7 +31,6 @@ const ICONS_BY_SECTION: Record<string, LucideIcon> = {
   'inventory:products': PackageSearch,
   'inventory:sessions': ClipboardList,
   'inventory:tasks': ListTodo,
-  'branches:transfers': ArrowRightLeft,
   'branches:rfid': Radio,
   'sales:sales': BadgeDollarSign,
   'sales:returns': Undo2,

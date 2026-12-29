@@ -3103,8 +3103,8 @@ export default function SaleDetailModal({
                     const target = String(sale.status_before_cancel || 'completed')
                     setStatusSaving(true)
                     try {
-                      await onStatusChange(sale.id, target, statusNotes)
-                      onClose()
+                      // false: the person said no, or it was not saved.
+                      if (await onStatusChange(sale.id, target, statusNotes) !== false) onClose()
                     } finally {
                       setStatusSaving(false)
                     }

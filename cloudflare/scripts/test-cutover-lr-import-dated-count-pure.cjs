@@ -202,7 +202,10 @@ async function main() {
     // never uses it (the plan comparison below), and the rest of each entry is exactly what it was.
     assert.deepEqual(now.entries.entries.map(({ addressedBranchId, ...rest }) => rest), then.entries.entries, 'parsed entries')
     assert.deepEqual(now.plan, then.plan, 'plan: identical, no branchRedirects key')
-    assert.deepEqual(withoutProductAdmission(now.writes), withoutProductAdmission(then.writes), 'every non-admission write statement byte-identical')
+    // Since then a movement also says that a lowered figure is a count (removal_kind, test-exact-import-count-kind.cjs); the rest is as it was.
+    const withoutKind = (batches) => batches.map((batch) => batch.map((statement) => (/"INSERT INTO inventory_movements /.test(statement)
+      ? statement.replace(', batch_id, removal_kind)', ', batch_id)').replace(/, (?:'count'|NULL)\)(","params":)/, ')$1') : statement)))
+    assert.deepEqual(withoutProductAdmission(withoutKind(now.writes)), withoutProductAdmission(then.writes), 'every non-admission write statement byte-identical')
     assert.deepEqual(now.rows, then.rows)
     assert.equal(now.rows.movements.length, 2, 'control: the count really wrote (Shop 3->4, Warehouse 5->3)')
   })

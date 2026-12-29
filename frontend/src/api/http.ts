@@ -479,6 +479,9 @@ export const FOREIGN_BODY_ERRORS = {
   failed: { key: 'request_failed_page', message: 'The request failed. Please try again.' },
 } as const
 
+/** A write whose answer cannot be read: it may have been done. */
+export const UNKNOWN_OUTCOME_MESSAGE = { key: 'write_outcome_unknown_bar', message: 'Result unknown. Check the record first.' } as const
+
 function foreignBodyError(status: number): { key: string; message: string } {
   if (status === 413) return FOREIGN_BODY_ERRORS.tooLarge
   if (status === 429) return FOREIGN_BODY_ERRORS.rateLimited
@@ -495,44 +498,74 @@ export const D1_DAILY_LIMIT_CODE = 'd1_daily_limit'
 export const D1_DAILY_LIMIT_EVENT = 'server:d1-limit'
 export const D1_DAILY_LIMIT_KEY = 'd1_daily_limit_banner'
 export const D1_DAILY_LIMIT_MESSAGE = 'Daily limit. Nothing saves until 07:00.'
+
+// The database refuses or does not answer: the same bar and recheck for all three. Only the daily limit also blocks
+// saving, since the others may lift a moment later.
+export const DATABASE_REFUSALS = {
+  [D1_DAILY_LIMIT_CODE]: { key: D1_DAILY_LIMIT_KEY, message: D1_DAILY_LIMIT_MESSAGE },
+  database_usage_limit: { key: 'database_usage_limit', message: 'Database limit reached. Nothing can be saved.' },
+  database_unreachable: { key: 'database_unreachable', message: "The shop's database does not answer, so nothing can be saved." },
+} as const
+export type DatabaseRefusalCode = keyof typeof DATABASE_REFUSALS
+
 const D1_LIMIT_RECHECK_MS = 60_000
-let _d1LimitActive = false
+let _databaseRefusal: DatabaseRefusalCode | null = null
 let _d1LimitRecheck: ReturnType<typeof setTimeout> | null = null
+// One dropped connection is not an outage: the page asks again after three seconds, and only when that fails too the bar says so.
+const UNANSWERED_PATIENCE_MS = 3_000
+let _unansweredSince = 0
+
+export function getDatabaseRefusal(): DatabaseRefusalCode | null {
+  return _databaseRefusal
+}
 
 export function isD1DailyLimitActive(): boolean {
-  return _d1LimitActive
+  return _databaseRefusal === D1_DAILY_LIMIT_CODE
+}
+
+export function isDatabaseRefusal(code: unknown): code is DatabaseRefusalCode {
+  return typeof code === 'string' && Object.prototype.hasOwnProperty.call(DATABASE_REFUSALS, code)
 }
 
 // The Worker's refusal becomes the banner sentence, and is not a gateway failure (the server answered).
-function noteD1DailyLimit(error: ApiRuntimeError): void {
+function noteDatabaseRefusal(error: ApiRuntimeError, code: DatabaseRefusalCode): void {
   error.transientGateway = false
-  error.message = D1_DAILY_LIMIT_MESSAGE
-  error.messageKey = D1_DAILY_LIMIT_KEY
-  setD1DailyLimit(true)
+  error.message = DATABASE_REFUSALS[code].message
+  error.messageKey = DATABASE_REFUSALS[code].key
+  if (code === 'database_unreachable' && !_databaseRefusal) {
+    if (!_unansweredSince) { _unansweredSince = Date.now(); scheduleD1LimitRecheck(UNANSWERED_PATIENCE_MS + 100) }
+    if (Date.now() - _unansweredSince < UNANSWERED_PATIENCE_MS) return
+  }
+  setDatabaseRefusal(code)
 }
 
-function setD1DailyLimit(active: boolean): void {
-  if (active === _d1LimitActive) return
-  _d1LimitActive = active
-  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(D1_DAILY_LIMIT_EVENT, { detail: { active } }))
-  if (active) scheduleD1LimitRecheck()
-  else if (_d1LimitRecheck) { clearTimeout(_d1LimitRecheck); _d1LimitRecheck = null }
+function setDatabaseRefusal(code: DatabaseRefusalCode | null): void {
+  if (code === _databaseRefusal) return
+  _databaseRefusal = code
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(D1_DAILY_LIMIT_EVENT, { detail: { active: !!code, code } }))
+  if (code) scheduleD1LimitRecheck()
 }
 
-function scheduleD1LimitRecheck(): void {
+function noteDatabaseAnswer(): void {
+  _unansweredSince = 0
+  if (_d1LimitRecheck) { clearTimeout(_d1LimitRecheck); _d1LimitRecheck = null }
+  setDatabaseRefusal(null)
+}
+
+function scheduleD1LimitRecheck(delayMs = D1_LIMIT_RECHECK_MS): void {
   if (_d1LimitRecheck) return
   _d1LimitRecheck = setTimeout(() => {
     _d1LimitRecheck = null
-    if (!_d1LimitActive) return
+    if (!_databaseRefusal && !_unansweredSince) return
     const visible = typeof document === 'undefined' || document.visibilityState !== 'hidden'
     const probe = visible ? apiFetch('GET', '/api/branches', undefined, 8000).catch(() => {}) : Promise.resolve()
-    void probe.then(() => { if (_d1LimitActive) scheduleD1LimitRecheck() })
-  }, D1_LIMIT_RECHECK_MS)
+    void probe.then(() => { if (_databaseRefusal) scheduleD1LimitRecheck() })
+  }, delayMs)
 }
 
 // Nothing is sent: the database refuses every query until the day turns over.
 async function refuseWriteUnderD1Limit(channel: string): Promise<void> {
-  if (!_d1LimitActive) return
+  if (!isD1DailyLimitActive()) return
   logCall(channel, 'd1-limit-write-blocked', 0, false)
   const error = new Error(D1_DAILY_LIMIT_MESSAGE) as ApiRuntimeError
   error.status = 503
@@ -572,6 +605,17 @@ async function restateInKhmer(error: ApiRuntimeError): Promise<void> {
   const language = await import('./branchRefusalLanguage.ts')
   await language.restateBranchRefusal(error)
   await language.restateForeignBodyError(error)
+}
+
+/** A 200 that is a page and not JSON (a sign-in page of a network): the browser's "Unexpected token '<'" is replaced. It stays a SyntaxError, which the
+ *  callers that hold a request read as "unclear". */
+async function sayUnreadableAnswer(error: unknown, isMutation: boolean): Promise<never> {
+  if (error instanceof SyntaxError) {
+    const { key, message } = isMutation ? UNKNOWN_OUTCOME_MESSAGE : FOREIGN_BODY_ERRORS.failed
+    Object.assign(error, { message, messageKey: key })
+    await restateInKhmer(error as ApiRuntimeError)
+  }
+  throw error
 }
 
 function createApiError(status: number, parsed: LooseRecord | null, text: string): ApiRuntimeError {
@@ -943,19 +987,16 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms))
 }
 
+// Does this device really hold an answer? Many readers have an empty stand-in ({ fees: [], total: 0, limit: 100 }): empty lists, page
+// numbers and nulls are nothing, or a lost connection would look like "no expenses". A list (`items`, `rows`) speaks for the whole.
 function hasUsableLocalData(value: any): boolean {
   if (value == null) return false
   if (Array.isArray(value)) return value.length > 0
-  if (typeof value === 'object') {
-    if (Array.isArray(value.items)) {
-      return value.items.length > 0 || Number(value.total || 0) > 0
-    }
-    if (Array.isArray(value.rows)) {
-      return value.rows.length > 0 || Number(value.total || 0) > 0
-    }
-    return Object.keys(value).length > 0
-  }
-  return true
+  if (typeof value !== 'object') return true
+  if (Number(value.total || 0) > 0) return true
+  const list = [value.items, value.rows].find(Array.isArray)
+  if (list) return list.length > 0
+  return Object.values(value).some((part) => (typeof part === 'string' ? part !== '' : typeof part === 'object' && hasUsableLocalData(part)))
 }
 
 function isRequestTimeoutError(error: any): boolean {
@@ -993,8 +1034,8 @@ function suspectServerDown(): void {
 }
 
 function noteReadFailure(channel: string, error: any, source: string, startedAt: number): boolean {
-  if (error?.code === D1_DAILY_LIMIT_CODE || isReadBudgetCode(error?.code)) {
-    logCall(channel, source || (error.code === D1_DAILY_LIMIT_CODE ? 'd1-daily-limit' : 'read-budget-paused'), Date.now() - startedAt, false)
+  if (isDatabaseRefusal(error?.code) || isReadBudgetCode(error?.code)) {
+    logCall(channel, source || (isDatabaseRefusal(error.code) ? error.code : 'read-budget-paused'), Date.now() - startedAt, false)
     return false
   }
   const gateway = isTransientGatewayError(error?.status)
@@ -1065,7 +1106,8 @@ export function __resetApiHealthForTests(): void {
   _healthTimer = null
   _healthInitialTimer = null
   _healthProbeInFlight = null
-  _d1LimitActive = false
+  _databaseRefusal = null
+  _unansweredSince = 0
   if (_d1LimitRecheck) clearTimeout(_d1LimitRecheck)
   _d1LimitRecheck = null
   _lastHealthProbeResult = null
@@ -1280,14 +1322,14 @@ async function apiFetchOnce(method: unknown, path: string, body?: unknown, timeo
         dispatchPasswordChangeRequired(path, requestSequence)
       }
       // A branch-rule refusal is restated in the UI language by its code (api/branchRefusalLanguage.ts).
-      if (apiError.code === D1_DAILY_LIMIT_CODE) noteD1DailyLimit(apiError)
+      if (isDatabaseRefusal(apiError.code)) noteDatabaseRefusal(apiError, apiError.code)
       else if (res.status === 429 && isReadBudgetCode(apiError.code)) noteReadBudget(apiError, res.headers.get('Retry-After'), parsed?.resetsAt, normalizedMethod, path)
       if (apiError) await restateInKhmer(apiError)
       throw apiError || new Error(msg || `HTTP ${res.status}`)
     }
-    // Any API answer proves D1 is serving again.
-    if (_d1LimitActive && path.startsWith('/api/')) setD1DailyLimit(false)
-    const result = await res.json()
+    // Any API answer proves the database is serving again.
+    if ((_databaseRefusal || _unansweredSince) && path.startsWith('/api/')) noteDatabaseAnswer()
+    const result = await res.json().catch((error: unknown) => sayUnreadableAnswer(error, isMutation))
     if (isMutation) { invalidateAfterMutation(path); announceProductNotes(result) }
     if (establishesActor) {
       cookieUser = result?.user && typeof result.user === 'object' ? result.user : undefined
@@ -1828,7 +1870,6 @@ async function routeOnce<T = any>(
   const retryTimedOutRead = typeof options === 'boolean' ? true : options?.retryTimedOutRead !== false
   const callerSignal = typeof options === 'boolean' ? undefined : options?.signal
   throwIfRequestAborted(callerSignal)
-  const browserExplicitlyOffline = typeof navigator !== 'undefined' && navigator.onLine === false
 
   // ?€?€ Reads ?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€?€
   if (!isWrite) {
@@ -1875,81 +1916,80 @@ async function routeOnce<T = any>(
           return cached
         }
 
-        // No cache ??try server (skip if known offline)
-        if ((_serverOnline || readServerBaseUrl) && !browserExplicitlyOffline || !localFn) {
-          // Request deduplication: if same request already in flight, wait for it instead of re-requesting
-          if (hasReusableInflight(channel)) {
-            if (localFn) {
-              if (raceLocalFallback) {
-                return raceServerReadWithLocalFallback(channel, _inflight[channel], localFn, token, t0, 'cache-dedup', HEALTHY_SERVER_LOCAL_FALLBACK_MS, callerSignal)
-              }
-              logCall(channel, 'cache-dedup', Date.now() - t0)
-              return _inflight[channel]
+        // No cache: ask the server, whatever navigator.onLine says (a VPN or an iPhone home-screen app can leave it false with a
+        // working server). A real loss of signal fails in the fetch, and an empty local copy is then never shown as "nothing here".
+        // Request deduplication: if same request already in flight, wait for it instead of re-requesting
+        if (hasReusableInflight(channel)) {
+          if (localFn) {
+            if (raceLocalFallback) {
+              return raceServerReadWithLocalFallback(channel, _inflight[channel], localFn, token, t0, 'cache-dedup', HEALTHY_SERVER_LOCAL_FALLBACK_MS, callerSignal)
             }
             logCall(channel, 'cache-dedup', Date.now() - t0)
             return _inflight[channel]
           }
+          logCall(channel, 'cache-dedup', Date.now() - t0)
+          return _inflight[channel]
+        }
 
-          const searchGroup = typeof options === 'object' ? options.searchGroup : undefined
-          const groupCtrl = searchGroup ? beginSearchGroup(searchGroup) : null
-          const promise = trackCacheRead(token, () => tryServerReadWithRetry(serverFn, groupCtrl?.signal || callerSignal, retryTimedOutRead).then(result => {
-            throwIfRequestAborted(callerSignal)
-            _successfulServerReads.add(promise)
-            cacheReadResult(token, result)
-            setServerHealth(true)
-            logCall(channel, 'server', Date.now() - t0)
-            clearInflight(channel, promise)
-            if (searchGroup && groupCtrl) endSearchGroup(searchGroup, groupCtrl)
-            return result
-          }).catch(e => {
-            clearInflight(channel, promise)
-            if (searchGroup && groupCtrl) endSearchGroup(searchGroup, groupCtrl)
-            throw e
-          }))
+        const searchGroup = typeof options === 'object' ? options.searchGroup : undefined
+        const groupCtrl = searchGroup ? beginSearchGroup(searchGroup) : null
+        const promise = trackCacheRead(token, () => tryServerReadWithRetry(serverFn, groupCtrl?.signal || callerSignal, retryTimedOutRead).then(result => {
+          throwIfRequestAborted(callerSignal)
+          _successfulServerReads.add(promise)
+          cacheReadResult(token, result)
+          setServerHealth(true)
+          logCall(channel, 'server', Date.now() - t0)
+          clearInflight(channel, promise)
+          if (searchGroup && groupCtrl) endSearchGroup(searchGroup, groupCtrl)
+          return result
+        }).catch(e => {
+          clearInflight(channel, promise)
+          if (searchGroup && groupCtrl) endSearchGroup(searchGroup, groupCtrl)
+          throw e
+        }))
 
-          _inflight[channel] = promise
-          _inflightScopes.set(promise, scope)
-          _inflightStartedAt[channel] = Date.now()
+        _inflight[channel] = promise
+        _inflightScopes.set(promise, scope)
+        _inflightStartedAt[channel] = Date.now()
 
-          if (localFn && raceLocalFallback) {
-            return raceServerReadWithLocalFallback(channel, promise, localFn, token, t0, '', HEALTHY_SERVER_LOCAL_FALLBACK_MS, callerSignal)
-          } else {
-            try {
-              return await promise
-            } catch (e) {
-              if (isAbortError(e)) {
-                // Superseded by a newer search in the same group -- not a
-                // real failure, so skip noteReadFailure (which would
-                // otherwise wrongly mark the server unhealthy) and skip the
-                // local-fallback read (the caller's own tracked-request-id
-                // check already discards whatever this resolves to, so
-                // reading local data for it would be pure waste).
-                logCall(channel, 'search-superseded', Date.now() - t0, false)
-                throw e
-              }
-              if (isApiVersionMismatchError(e)) {
-                logCall(channel, 'api-version-mismatch', Date.now() - t0, false)
-                throw e
-              }
-              if (isReadAuthorizationError(e)) {
-                logCall(channel, 'auth-required', Date.now() - t0, false)
-                throw e
-              }
-              noteReadFailure(channel, e, 'local-fallback', t0)
-              if (localFn) {
-                throwIfRequestAborted(callerSignal)
-                const localResult = await localFn(callerSignal)
-                throwIfRequestAborted(callerSignal)
-                if (hasUsableLocalData(localResult)) {
-                  cacheReadResult(token, localResult)
-                  logCall(channel, 'local-fallback', Date.now() - t0)
-                  return localResult
-                }
-              }
-              // Nothing usable to fall back to -- surface the real failure
-              // instead of silently resolving as an empty-but-successful read.
+        if (localFn && raceLocalFallback) {
+          return raceServerReadWithLocalFallback(channel, promise, localFn, token, t0, '', HEALTHY_SERVER_LOCAL_FALLBACK_MS, callerSignal)
+        } else {
+          try {
+            return await promise
+          } catch (e) {
+            if (isAbortError(e)) {
+              // Superseded by a newer search in the same group -- not a
+              // real failure, so skip noteReadFailure (which would
+              // otherwise wrongly mark the server unhealthy) and skip the
+              // local-fallback read (the caller's own tracked-request-id
+              // check already discards whatever this resolves to, so
+              // reading local data for it would be pure waste).
+              logCall(channel, 'search-superseded', Date.now() - t0, false)
               throw e
             }
+            if (isApiVersionMismatchError(e)) {
+              logCall(channel, 'api-version-mismatch', Date.now() - t0, false)
+              throw e
+            }
+            if (isReadAuthorizationError(e)) {
+              logCall(channel, 'auth-required', Date.now() - t0, false)
+              throw e
+            }
+            noteReadFailure(channel, e, 'local-fallback', t0)
+            if (localFn) {
+              throwIfRequestAborted(callerSignal)
+              const localResult = await localFn(callerSignal)
+              throwIfRequestAborted(callerSignal)
+              if (hasUsableLocalData(localResult)) {
+                cacheReadResult(token, localResult)
+                logCall(channel, 'local-fallback', Date.now() - t0)
+                return localResult
+              }
+            }
+            // Nothing usable to fall back to -- surface the real failure
+            // instead of silently resolving as an empty-but-successful read.
+            throw e
           }
         }
       }

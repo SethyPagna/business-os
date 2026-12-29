@@ -1,6 +1,6 @@
 import type { Context } from 'hono'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
-import { getDb } from './db'
+import { getDb, type BindParams } from './db'
 import { PORTAL_CONSENT_VERSION, portalConsentCurrent } from './portalAccounts'
 import type { Env } from '../index'
 import { customerIsProfileSql } from './anonymousCustomer'
@@ -264,12 +264,15 @@ export async function revokePortalSession<E extends { Bindings: Env } = { Bindin
   `).run({ now: portalNowIso(), token_hash: tokenHash })
 }
 
-// Kill every live session for an account -- used after a password reset so a stolen/forgotten password can't keep a
-// session alive elsewhere. By account, so it revokes an unclaimed Telegram ticket too, which is wanted (S-S5).
-export async function revokePortalSessionsForAccount(env: Env, accountId: number): Promise<void> {
-  await getDb(env).prepare(
-    'UPDATE portal_sessions SET revoked_at = @now WHERE account_id = @account_id AND revoked_at IS NULL',
-  ).run({ now: portalNowIso(), account_id: accountId })
+// Kill every live session for an account, used after a password reset so a stolen/forgotten password can't keep a session
+// alive elsewhere. By account, so it revokes an unclaimed Telegram ticket too, which is wanted (S-S5). `change`: the new
+// password, saved in the same batch; when it changes no row the sign-ins stay, and the answer is false.
+export async function revokePortalSessionsForAccount(env: Env, accountId: number, change: { sql: string; params: BindParams }): Promise<boolean> {
+  const [saved] = await getDb(env).batch([change, {
+    sql: 'UPDATE portal_sessions SET revoked_at = @now WHERE account_id = @account_id AND revoked_at IS NULL AND changes() > 0',
+    params: { now: portalNowIso(), account_id: accountId },
+  }])
+  return Number(saved?.meta?.changes || 0) > 0
 }
 
 // S-D1: the devices a member is signed in on: every session that still opens the account, however little it was used, so

@@ -99,6 +99,12 @@ const deliveryCases: Array<[unknown, string, string]> = [
   ['[Bldg A] St 9', '[Bldg A] St 9', 'a typed bracketed delivery address prints as typed'],
   ['[{"address":{"x":1}}]', '', 'an object address never prints'],
   ['["St 9"]', 'St 9', 'a legacy string array prints its entry'],
+  // The address of a delivery file is kept as the option "Address", in its area.
+  [JSON.stringify([{ label: 'Default', area: 'Toul Kork' }, { label: 'address ', area: 'St 9' }]), 'St 9', 'the option named "Address" beats another area'],
+  [JSON.stringify([{ label: 'Address', phone: '012', area: 'Toul Kork' }, { label: 'Address', area: 'St 9' }]), 'St 9', 'an option with a number is a person, whatever its label'],
+  [JSON.stringify([{ label: 'Address', area: 'St 9' }, { label: 'Shop', address: 'St 271' }]), 'St 271', 'a saved street still goes first'],
+  [JSON.stringify([null, { label: 'Address', area: '' }, { area: 'Toul Kork' }]), 'Toul Kork', 'an empty one prints nothing'],
+  [JSON.stringify([{ area: 'Toul Kork' }, { label: 'Address', area: '[{"label":"Home","phone":"012 7' }]), 'Toul Kork', 'a list cut in the middle that was kept there is not printed'],
 ]
 for (const [input, expected, label] of deliveryCases) {
   assert.equal(deliveryDisplayAddress(input), expected, `frontend delivery: ${label}`)

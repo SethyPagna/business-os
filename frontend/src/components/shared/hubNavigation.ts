@@ -26,7 +26,6 @@ export function getHubDestinations(page: string, access: HubAccess): HubDestinat
   const inventoryChecks = access.canAccessPage ? access.canAccessPage('inventory') : can('inventory_checks')
   const rows: Array<[string, string, string, boolean]> = page === 'branches' ? [
     ['overview', 'overview', 'Overview', can('branches')],
-    ['transfers', 'transfer', 'Transfer', can('branches')],
     ['rfid', 'rfid', 'RFID', can('inventory')],
   ] : page === 'inventory' ? [
     ['products', 'inventory', 'Inventory', inventoryChecks],
@@ -125,13 +124,16 @@ const LEGACY_SECTION_PATHS: Record<string, string> = {
  * guess. The host publishes its choice a tick later (useHubSection's
  * `publish`) and the chrome follows the committed route from then on.
  */
-/** A section that was renamed: the old anchor still opens it (a bookmark, an old link). Inventory's Issues became Tasks (issuing count tasks); the old Issues list is gone. */
+/** A section that was renamed or moved: the old anchor still opens it (a bookmark, an old link). Inventory's Issues became Tasks (issuing count tasks); the old Issues list is gone. */
 export const LEGACY_SECTION_ANCHORS: Record<string, string> = { 'inventory:issues': 'tasks' }
+
+/** A view inside a section with an address of its own, which is kept: Branches' Transfer records are part of its overview. */
+export const SECTION_VIEW_ANCHORS: Record<string, string> = { 'branches:transfers': 'overview' }
 
 export function resolveChromeSection(page: string, pathname: string, hash: string, allowed: readonly string[]): string {
   const prefix = `#hub:${page}:`
   const typed = hash.startsWith(prefix) ? hash.slice(prefix.length) : ''
-  const requested = LEGACY_SECTION_ANCHORS[`${page}:${typed}`] ?? typed
+  const requested = LEGACY_SECTION_ANCHORS[`${page}:${typed}`] ?? SECTION_VIEW_ANCHORS[`${page}:${typed}`] ?? typed
   if (allowed.includes(requested)) return requested
   const oldSection = LEGACY_SECTION_PATHS[pathname.toLowerCase().replace(/\/$/, '')]
   return oldSection && allowed.includes(oldSection) ? oldSection : ''
@@ -178,6 +180,7 @@ export function useHubSection<S extends string>(page: string, initial: S | (() =
       if (window.location.hash && !window.location.hash.startsWith('#hub:')) return
       const anchor = hubAnchor(page, id)
       if (window.location.hash === `#${anchor}`) return
+      if (SECTION_VIEW_ANCHORS[window.location.hash.replace(/^#hub:/, '')] === id) return
       window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}#${anchor}`)
       window.dispatchEvent(new CustomEvent(APP_NAVIGATION_EVENT, {
         detail: { page, path: window.location.pathname, anchor },

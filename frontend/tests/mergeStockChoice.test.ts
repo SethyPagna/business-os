@@ -142,7 +142,7 @@ test('exact-identity twin surfaces use the shared stock choice flow', () => {
   assert.match(duplicatesTab, /<ResolveModal/)
   assert.doesNotMatch(duplicatesTab, /mergeWithChoice\(/, 'the tab has one merge path: the Resolve grid')
   assert.match(productResolveAdapter, /if \(!ctx\.data\.previews\.get\(id\)\?\.needsStockChoice\) return undefined/)
-  assert.match(productResolveAdapter, /api\.merge\(token\.keepId, step\.mergeId, step\.stock, keep, token\.costReview\)/)
+  assert.match(productResolveAdapter, /api\.merge\(token\.keepId, step\.mergeId, step\.stock, keep, token\.costReview, step\.stock === 'write_off' \? token\.removal : undefined\)/)
   // No surface may reach past the flow and merge without an answer.
   for (const [label, src] of [['duplicates tab', duplicatesTab], ['products page', productsPage], ['product form', productForm]] as const) {
     assert.ok(!/mergePossiblySameProducts\(/.test(src), `${label} must not call the raw merge transport directly`)

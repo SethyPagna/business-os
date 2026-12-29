@@ -4,27 +4,22 @@ import { collectPageHealth, expectNoRuntimeErrors } from './support/harness'
 import { E2E_ACCOUNTS, gotoAdminPage, signIn } from './support/session'
 
 /**
- * records-details-float.spec.ts -- a product's Records: the hint, before/after,
- * and the VIEW-ONLY "more details" float.
+ * records-details-float.spec.ts -- a product's edits in Stock records: before/after and the VIEW-ONLY "more details" float.
  *
- * Owner, 5 Oct 2026: keep the "tap a record to view details" hint; a record
- * shows before and after; a "more details" option opens another float that is
- * view only; the product's created date lives in its own Records.
+ * Owner, 5 Oct 2026: a record shows before and after; a "more details" option opens another float that is view only; the
+ * product's created date is one of its records. Owner, 27 Dec 2026: the edits and the stock movements are one list,
+ * Stock records, newest first.
  *
- * WHAT THIS PROVES, in the built app at 360x800 and 1280x800, in English and
- * Khmer:
- *  - the Records float paints its real rows at once, with the hint beside the
- *    count and the product's created date as its own line;
+ * WHAT THIS PROVES, in the built app at 360x800 and 1280x800, in English and Khmer:
+ *  - Stock records holds the product's edit and its own created date, newest first, under the "tap a record" hint;
  *  - pressing a record shows before and after in place, changed fields only;
- *  - the icon on the open row opens a second float with the whole record, and
- *    that float holds no input, no select, no textarea and no button but the
- *    header close;
- *  - nothing overflows the viewport sideways, and the cost line is present for
- *    the admin who holds cost permission (the hidden case is a unit test,
- *    recordDetailFloat.test.ts -- this fixture has only full-role accounts).
+ *  - the icon on the open row opens a second float with the whole record, and that float holds no input, no select, no
+ *    textarea and no button but the header close;
+ *  - nothing overflows the viewport sideways, and the cost line is present for the admin who holds cost permission (the
+ *    hidden case is a unit test, recordDetailFloat.test.ts -- this fixture has only full-role accounts).
  *
- * The audit endpoint is answered here with a fixed trail: the fixture server has
- * no audit rows. Screenshots go to RECORDS_FLOAT_SHOTS when it is set.
+ * The audit trail, the movements and the report are answered here: the fixture server has none of them. Screenshots go to
+ * RECORDS_FLOAT_SHOTS when it is set.
  */
 test.use({ serviceWorkers: 'block' })
 
@@ -47,7 +42,7 @@ const AUDIT_ITEMS = [
 
 // The fixture products carry no created_at; the real list read does (products.ts
 // selects p.created_at). Stamp one on every product the page reads so the product's
-// own created date can be seen in its Records.
+// own created date can be seen in its Stock records.
 const CREATED_AT = '2026-08-01 09:30:00'
 function stampCreatedAt(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(stampCreatedAt)
@@ -73,6 +68,9 @@ async function openProductRecords(page: Page, language: 'en' | 'km'): Promise<vo
     contentType: 'application/json',
     body: JSON.stringify({ items: AUDIT_ITEMS, hasMore: false, nextCursor: null }),
   }))
+  // No stock movement and an empty report: the two records under test are the edit and the created date.
+  await page.route('**/api/products/stock-ledger**', (route) => route.fulfill({ json: { items: [], total: 0 } }))
+  await page.route('**/api/products/*/detail-report**', (route) => route.fulfill({ json: { batch_total: 0, batches: [], suppliers: [], sales: { by_day: [], by_month: [] } } }))
   await signIn(page, E2E_ACCOUNTS.cashierA, 'admin123')
   await gotoAdminPage(page, '/products')
   if (language === 'km') {
@@ -82,7 +80,7 @@ async function openProductRecords(page: Page, language: 'en' | 'km'): Promise<vo
   }
   // The phone and desktop layouts both render the name; press the one that is on screen.
   await page.getByText('E2E Product 001 Aurelia').filter({ visible: true }).first().click()
-  await page.locator('[data-product-field-history]').click()
+  await page.locator('[data-product-report-chip="movements"]').click()
 }
 
 async function expectNoSidewaysOverflow(page: Page): Promise<void> {
@@ -105,21 +103,22 @@ for (const size of [{ width: 360, height: 800, name: '360' }, { width: 1280, hei
     test.describe(`${size.name}px, ${language}`, () => {
       test.use({ viewport: { width: size.width, height: size.height } })
 
-      test('Records: hint, before/after, then the view-only details float', async ({ page }) => {
+      test('Stock records: before/after, then the view-only details float', async ({ page }) => {
         const health = collectPageHealth(page)
         await openProductRecords(page, language)
 
         const records = page.getByRole('dialog').last()
-        await expect(records.locator('[data-records-row]').first()).toBeVisible()
+        const rows = records.locator('[data-stock-record]')
+        await expect(rows.first()).toBeVisible()
         await expect(records.locator('[data-records-hint]')).toBeVisible()
         await expect(records.locator('[data-records-hint]')).toHaveText(language === 'en' ? /Tap a record to view details\./ : /ចុចលើកំណត់ត្រា/)
         await shot(page, `records-list-${language}-${size.name}`)
 
-        // Two lines: the product's own created date first (the audit trail has no create row here), then the edit.
-        await expect(records.locator('[data-records-row]')).toHaveCount(2)
-        await expect(records.locator('[data-records-row]').first()).toContainText('01/08/2026')
-        const update = records.locator('[data-records-row]', { hasText: 'sokha' }).first()
-        await update.click()
+        // Two lines, newest first: the edit, then the product's own created date (the audit trail has no create row here).
+        await expect(rows).toHaveCount(2)
+        await expect(rows.last()).toContainText('01/08/2026')
+        const update = rows.filter({ hasText: 'sokha' }).first()
+        await update.locator('button').first().click()
         await expect(records.locator('table')).toBeVisible()
         await expect(records.locator('table')).toContainText('$21.92')
         await expect(records.locator('table')).not.toContainText('8800000001000')
@@ -142,10 +141,10 @@ for (const size of [{ width: 360, height: 800, name: '360' }, { width: 1280, hei
         await shot(page, `record-details-${language}-${size.name}`)
         await expectNoSidewaysOverflow(page)
 
-        // Closing the details float returns to the Records float, still open.
+        // Closing the details float returns to the list, still open.
         await detailDialog.locator('button').click()
         await expect(page.locator('[data-record-detail]')).toHaveCount(0)
-        await expect(records.locator('[data-records-row]').first()).toBeVisible()
+        await expect(rows.first()).toBeVisible()
         expectNoRuntimeErrors(health)
       })
     })

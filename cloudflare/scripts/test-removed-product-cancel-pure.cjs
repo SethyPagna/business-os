@@ -78,6 +78,14 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
     assert.deepEqual(answer.json.params, { names: NAME })
     shop.assertUntouched(before, 'twin')
   })
+  // A pair marked "Keep both" is two products: the other one does not replace it, so the goods come back.
+  await world.run(async () => {
+    const sale = await sell(40)
+    await remove['clean-up']()
+    world.stockWrite(() => world.exec(`INSERT INTO products(id,name,sku,barcode,category,unit,stock_quantity,selling_price_usd,selling_price_khr,is_active) VALUES(203,'${NAME}','SKU-203','8850000103','Skin','pcs',0,3.68,15088,1)`))
+    world.exec(`INSERT INTO product_duplicate_dismissals(cluster_type,cluster_value) VALUES('name',lower('${NAME}'))`)
+    shop.ok(await shop.cancel(sale), 'kept apart')
+  })
   await world.run(async () => {
     world.stockWrite(() => {
       world.exec(`INSERT INTO products(id,name,sku,barcode,category,unit,stock_quantity,selling_price_usd,selling_price_khr,cost_price_usd,cost_price_khr,is_active) VALUES(201,'Rose Serum','SKU-201','8850000101','Skin','pcs',10,12.5,51250,5,20500,1)`)
@@ -86,7 +94,7 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
       world.exec(`INSERT INTO branch_stock(product_id,branch_id,quantity) VALUES(201,${SHOP},10)`)
     })
     const sale = shop.ok(await shop.sell({ items: [{ product: 201, quantity: 4 }], payment: [{ method: 'ABA', amount_usd: 50 }] }), 'sell').id
-    shop.ok(await shop.call('POST', '/api/products/possible-duplicates/merge', { keepId: SERUM, mergeId: 201, stock: 'write_off' }, { as: 'admin' }), 'merge')
+    shop.ok(await shop.call('POST', '/api/products/possible-duplicates/merge', { keepId: SERUM, mergeId: 201, stock: 'write_off', stock_reason: 'Missing', reason: 'Not on the shelf' }, { as: 'admin' }), 'merge')
     const before = shop.everything()
     const answer = await shop.cancel(sale)
     shop.refused(answer, 'removed_product_merged', 'merged')

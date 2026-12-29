@@ -178,6 +178,7 @@ const inventoryRoute = loadReal('routes/inventory.ts', { '../lib/schemaObjectPro
   // The one shared reason-length cap (lib/stockReason.ts). REAL, not a
   // stub: the point of the module is that every wire measures the same way.
   '../lib/stockReason': loadReal('lib/stockReason.ts'),
+  '../lib/stockKindRule': require('./harness/stock-kind-rule.cjs'),
   '../lib/sqlBinding': sqlBinding,
   '../lib/familyPagination': { paginateProductFamilies: async () => ({ items: [], total: 0, page: 1, pageCount: 0 }) },
   '../lib/familyStockStats': { getFamilyStockStats: async () => ({}) },
@@ -187,6 +188,7 @@ const inventoryRoute = loadReal('routes/inventory.ts', { '../lib/schemaObjectPro
   '../lib/telegram': { sendTelegramEvent: async () => false, formatStockChangeTelegramLines: () => [] },
   '../lib/permissions': permissions,
   '../lib/acquisitionCostAccess': acquisitionCostAccess,
+  '../lib/inventoryCheckAccess': loadReal('lib/inventoryCheckAccess.ts', { './permissions': permissions, './acquisitionCostAccess': acquisitionCostAccess }),
   '../lib/reviewGate': { maybeQueueForReview: async () => null },
   '../durable-objects/broadcastHub': { broadcast: async () => {} },
   '../lib/cache': { bumpVersion: async () => {} },
@@ -272,7 +274,7 @@ async function check(name, fn) {
 async function main() {
   await check('set 0 empties a branch that holds stock', async () => {
     seed(5)
-    const { status, json } = await req({ productId: 1, type: 'set', quantity: 0, reason: 'Counted none', branchId: 1 })
+    const { status, json } = await req({ productId: 1, type: 'set', quantity: 0, reason: 'Counted none', stock_reason: 'Correction', branchId: 1 })
     assert.strictEqual(status, 200, `set-to-zero must be accepted, got ${status} ${JSON.stringify(json)}`)
     assert.strictEqual(branchQty(), 0, 'the branch total is exactly the number the operator set')
     const rows = movements()
@@ -311,7 +313,7 @@ async function main() {
 
   await check('remove 0 is still refused', async () => {
     seed(5)
-    const { status } = await req({ productId: 1, type: 'remove', quantity: 0, reason: 'Write-off', branchId: 1 })
+    const { status } = await req({ productId: 1, type: 'remove', quantity: 0, reason: 'Write-off', stock_reason: 'Missing', branchId: 1 })
     assert.strictEqual(status, 400, 'a zero remove takes nothing out')
     assert.strictEqual(branchQty(), 5)
   })

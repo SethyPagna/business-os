@@ -4,7 +4,7 @@ import Loader2 from 'lucide-react/dist/esm/icons/loader-2.js'
 import InfoHint from '../shared/InfoHint.tsx'
 import Sentences from '../shared/Sentences.tsx'
 import Modal from '../shared/Modal.tsx'
-import CancelSaleFields, { EMPTY_CANCEL_FIELDS, cancelFieldsComplete, cancelFieldsDirty, type CancelFieldsValue } from './CancelSaleFields.tsx'
+import CancelSaleFields, { EMPTY_CANCEL_FIELDS, cancelFieldsComplete, cancelFieldsDirty, cancelFieldsPressable, type CancelFieldsValue } from './CancelSaleFields.tsx'
 
 type TranslateFn = (key: string) => string | undefined
 
@@ -40,13 +40,15 @@ type CancelSaleModalProps = {
 export default function CancelSaleModal({ label, bulk = false, stockSkipped = false, saving = false, onClose, onConfirm, t }: CancelSaleModalProps) {
   const [fields, setFields] = useState<CancelFieldsValue>(EMPTY_CANCEL_FIELDS)
 
-  useEffect(() => { setFields(EMPTY_CANCEL_FIELDS) }, [label])
+  useEffect(() => { setFields(EMPTY_CANCEL_FIELDS); setTried(false) }, [label])
 
   const tr = (key: string, fallback: string): string => t(key) || fallback
-  const canConfirm = cancelFieldsComplete(fields) && !saving
+  const [tried, setTried] = useState(false)
+  const canPress = cancelFieldsPressable(fields) && !saving
 
   const confirm = () => {
-    if (!canConfirm || !fields.cancel_reason) return
+    if (!canPress || !fields.cancel_reason) return
+    if (!cancelFieldsComplete(fields)) { setTried(true); return }
     const payload: SaleCancelPayload = { cancel_reason: fields.cancel_reason }
     if (fields.cancel_note.trim()) payload.cancel_note = fields.cancel_note.trim()
     if (!bulk) {
@@ -82,13 +84,13 @@ export default function CancelSaleModal({ label, bulk = false, stockSkipped = fa
     >
       <div className="space-y-3">
         {stockSkipped ? <p className="rounded-xl bg-gray-100 p-3 text-xs leading-relaxed text-gray-600 dark:bg-gray-700/40 dark:text-gray-300"><Sentences text={t('sale_cancel_no_stock') || 'This sale does not move stock. If goods came back, use Return instead of Cancel.'} /></p> : null}
-        <CancelSaleFields value={fields} onChange={(patch) => setFields((current) => ({ ...current, ...patch }))} disabled={saving} withFee={!bulk} tr={tr} />
+        <CancelSaleFields value={fields} onChange={(patch) => setFields((current) => ({ ...current, ...patch }))} disabled={saving} withFee={!bulk} tried={tried} tr={tr} />
         <div className="flex justify-end border-t border-gray-200 pt-3 dark:border-gray-700">
           <button
             type="button"
             className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg bg-red-600 px-4 text-sm font-medium text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
             onClick={confirm}
-            disabled={!canConfirm}
+            disabled={!canPress}
           >
             {saving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Ban className="h-4 w-4" aria-hidden="true" />}
             {tr('confirm', 'Confirm')}

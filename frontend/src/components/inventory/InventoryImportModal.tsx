@@ -321,7 +321,7 @@ export default function InventoryImportModal({ onClose, onDone }: ImportModalPro
               },
               remove: {
                 title: tr('inventory_action_remove_title', 'Remove stock', 'ដកស្តុក'),
-                hint: tr('inventory_action_remove_hint', 'Stock going out -- shrinkage, breakage, corrections.', 'ស្តុកចេញ'),
+                hint: tr('inventory_action_remove_hint', 'Stock going out, for example a correction.', 'ស្តុកចេញ ឧទាហរណ៍ ការកែតម្រូវ។'),
               },
               set: {
                 title: tr('inventory_action_set_title', 'Set exact count', 'កំណត់ចំនួនពិត'),

@@ -97,6 +97,7 @@ const loadAuthRoute = (authModule) => load('routes/auth.ts', {
   '../lib/passwordPolicy': { passwordTooShort: () => false, passwordMinLengthError: () => '', passwordKnownLeaked: () => false, setPasswordMustChange: async () => {} },
   '../lib/settingsVisibility': { settingsVisibleTo: (_user, v) => v },
   '../lib/otpChallenge': { issueOtpChallenge: async () => 'ch', isLiveOtpChallenge: async () => false, consumeOtpChallenge: noop },
+  '../lib/signInFailureLog': { recordFailedSignIn: noop },
   '../lib/loginLockout': { recordFailedLogin: noop, getLoginLockoutState: async () => ({ locked: false }), clearLoginLockout: noop },
   '../lib/deviceTrust': { requiresDeviceApproval: () => false, checkDeviceTrust: async () => ({ status: 'approved' }) },
   '../lib/deviceCookie': { resolveAndPinDevice: async (_c, _userId, bodyId) => bodyId },
@@ -128,6 +129,7 @@ const devicesRoute = load('routes/devices.ts', {
   '../durable-objects/broadcastHub': { broadcast: noop },
   '../lib/deviceTrust': { maxApprovedDevicesPerUser: () => 5, countApprovedDevices: async () => 0 },
   '../lib/sqlBinding': load('lib/sqlBinding.ts'),
+  '../lib/sessionIdle': load('lib/sessionIdle.ts'),
   '../index': {},
 }).default
 

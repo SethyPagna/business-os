@@ -45,7 +45,7 @@ const ADMIN = 900003, COUNTER = 900001, BLIND = 900002, VIEWER = 900005, FOREIGN
 function reset() {
   db?.close(); db = new DatabaseSync(':memory:')
   for (const sql of loadAll({ through: 242 })) db.exec(sql)
-  for (const file of ['0259_inventory_check_sessions.sql', '0285_inventory_check_items_latest.sql', '0286_inventory_check_approvals.sql', '0294_inventory_check_lot_lines.sql', '0316_inventory_check_line_decisions.sql', '0318_inventory_check_task_index.sql', '0319_inventory_check_open_task_index.sql', '0332_inventory_check_items_done_indexes.sql', '0335_count_task_number_and_approval.sql']) db.exec(fs.readFileSync(path.join(__dirname, '../migrations', file), 'utf8'))
+  for (const file of ['0259_inventory_check_sessions.sql', '0285_inventory_check_items_latest.sql', '0286_inventory_check_approvals.sql', '0294_inventory_check_lot_lines.sql', '0316_inventory_check_line_decisions.sql', '0318_inventory_check_task_index.sql', '0319_inventory_check_open_task_index.sql', '0332_inventory_check_items_done_indexes.sql', '0335_count_task_number_and_approval.sql', '0343_removal_kind.sql']) db.exec(fs.readFileSync(path.join(__dirname, '../migrations', file), 'utf8'))
   const full = { inventory_checks: true, inventory_check_show_stock: true, inventory_check_show_barcode: true, inventory_check_show_brand: true, inventory_check_show_category: true, inventory_check_show_received: true }
   db.prepare('INSERT INTO roles(id,name,code,permissions) VALUES(900001,?,?,?),(900002,?,?,?),(900005,?,?,?)').run('Counter', 'employee', JSON.stringify(full),
     'Blind', 'blind', JSON.stringify({ inventory_checks: true, inventory_check_show_brand: true }),
@@ -136,7 +136,7 @@ async function lotMain() {
     const response = await lotSubmit([lotLine(910001, [lot(910001, 5, 5), lot(920001, 2, 4)], { note: 'Two missing in the new lot' }), lotLine(910002, [lot(910002, 5, 5)], { checked: true })])
     assert.equal(response.status, 201, JSON.stringify(response.body)); assert.equal(response.body.created, true)
     assert.deepEqual(response.body.item.progress, { total: 2, unstarted: 0, done: 1, issue: 1 })
-    assert.deepEqual(itemOf(910001), { state: 'issue', counted_quantity: 7, baseline_quantity: 9, reason: 'Two missing in the new lot' }, 'counted = the sum of the lines, baseline = the sum of what was seen')
+    assert.deepEqual(itemOf(910001), { state: 'issue', counted_quantity: 7, baseline_quantity: 9, reason: 'Correction: Two missing in the new lot' }, 'counted = the sum of the lines, baseline = the sum of what was seen')
     assert.deepEqual(itemOf(910002), { state: 'done', counted_quantity: 5, baseline_quantity: 5, reason: null })
     assert.deepEqual(lotLines(), [
       { product_id: 910001, batch_id: 910001, scope: 'lot', seen_quantity: 5, counted_quantity: 5, seen_source: 'screen' },

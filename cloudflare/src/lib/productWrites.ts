@@ -14,7 +14,7 @@ import { getDb } from './db'
 import { getExpectedUpdatedAt } from './conflictControl'
 import { tableColumnSet } from './schemaProbe'
 import { sanitizeMediaList } from './media'
-import { dateToBatchCode } from './batchCode'
+import { dateToBatchCode, typedDateForStorage } from './batchCode'
 import { businessToday } from './businessDateWindow'
 import { normalizeSearchText, compactSearchText, foldNativeDigits } from './searchMatch'
 import { MAX_IMAGES_PER_PRODUCT } from './importImageMatch'
@@ -136,12 +136,12 @@ export function readProductMoneyPlan(body: Record<string, unknown>): MoneyPlan |
     if (raw.kind !== 'update' || !isRecord(group) || Object.keys(group).sort().join(',') !== 'from,members,target_members,to'
       || typeof group.from !== 'string' || !group.from || typeof group.to !== 'string' || !group.to
       || group.from !== String((raw.before as MoneyBefore).name || '').trim()
-      || group.to !== String(body.name || '').trim() || group.from.toLowerCase() === group.to.toLowerCase()
+      || group.to !== String(body.name || '').trim() || asStoredKey(group.from) === asStoredKey(group.to)
       || Object.keys(raw.after).length) return invalidMoneyPlan()
     if (!Array.isArray(group.members) || !group.members.length || !Array.isArray(group.target_members)
       || group.members.length + group.target_members.length > 500 || groupSnapshotBytes(group.members, group.target_members) > 500_000) return invalidMoneyPlan()
     const ids = new Set<number>()
-    for (const [members, key] of [[group.members, group.from.toLowerCase()], [group.target_members, group.to.toLowerCase()]] as const) for (const member of members) {
+    for (const [members, key] of [[group.members, asStoredKey(group.from)], [group.target_members, asStoredKey(group.to)]] as const) for (const member of members) {
       if (!isRecord(member) || !Number.isSafeInteger(member.id) || Number(member.id) <= 0 || ids.has(Number(member.id))
         || member.is_active !== 1 || member.name_key !== key
         || Object.entries(member).some(([key, value]) => !/^[a-z_][a-z_0-9]*$/i.test(key)
@@ -162,6 +162,9 @@ export function readProductMoneyPlan(body: Record<string, unknown>): MoneyPlan |
   }
   return raw as unknown as MoneyPlan
 }
+// As SQLite makes products.name_key, lower(trim(name)): only A to Z are folded, so "Ô" stays as it is.
+const asStoredKey = (value: unknown) => String(value).trim().replace(/[A-Z]/g, (letter) => letter.toLowerCase())
+
 /** New HTTP requests only. Never call this when replaying an old queued plan. */
 export async function prepareProductMoneyWrite(env: Env, body: Record<string, unknown>, productId: number | null, expectedUpdatedAt?: string | null): Promise<void> {
   if (!isRecord(body)) throw new ProductMoneyWriteError('product_money_version_invalid', 'A product edit must be an object.', 400)
@@ -179,7 +182,7 @@ export async function prepareProductMoneyWrite(env: Env, body: Record<string, un
     if (expectedUpdatedAt && String(current.updated_at || '').trim() !== expectedUpdatedAt) {
       throw new ProductMoneyWriteError('product_money_state_conflict', 'The product changed after the editor loaded. Refresh and submit a new edit.')
     }
-    groupRename = body.__rename_scope === 'group' && body.name !== undefined && String(name || '').trim().toLowerCase() !== String(body.name).trim().toLowerCase()
+    groupRename = body.__rename_scope === 'group' && body.name !== undefined && asStoredKey(name || '') !== asStoredKey(body.name)
   }
   const after: MoneyPlan['after'] = {}
   for (const field of fields) after[field] = nextMoney(field, body[field], before?.[field])
@@ -203,8 +206,8 @@ export async function prepareProductMoneyWrite(env: Env, body: Record<string, un
   if (groupRename) {
     const from = String(before!.name || '').trim()
     const to = String(body.name).trim()
-    const members = await getDb(env).prepare('SELECT * FROM products WHERE name_key=@key AND is_active=1 ORDER BY id LIMIT 501').all<Record<string, unknown>>({ key: from.toLowerCase() })
-    const target_members = await getDb(env).prepare('SELECT * FROM products WHERE name_key=@key AND is_active=1 ORDER BY id LIMIT 501').all<Record<string, unknown>>({ key: to.toLowerCase() })
+    const members = await getDb(env).prepare('SELECT * FROM products WHERE name_key=@key AND is_active=1 ORDER BY id LIMIT 501').all<Record<string, unknown>>({ key: asStoredKey(from) })
+    const target_members = await getDb(env).prepare('SELECT * FROM products WHERE name_key=@key AND is_active=1 ORDER BY id LIMIT 501').all<Record<string, unknown>>({ key: asStoredKey(to) })
     if (members.length + target_members.length > 500 || groupSnapshotBytes(members, target_members) > 500_000) throw new ProductMoneyWriteError('product_group_plan_too_large', 'The product group is too large for a guarded rename.', 400)
     group = { from, to, members, target_members }
   }
@@ -650,6 +653,7 @@ export async function createProductWithInitialStock(
   actor?: { id: number | null; name: string | null },
 ): Promise<{ item: Record<string, unknown>; id: number; replayed?: Record<string, unknown> }> {
   const db = getDb(env)
+  if (body.expiry_date) body = { ...body, expiry_date: typedDateForStorage(body.expiry_date) }
   const { branchId, quantity, landing } = await productCreateDestination(env, body, redirectTarget)
   const gallery = 'image_gallery' in body ? validateProductImageGallery(body.image_gallery, maxImages) : null
   // With the caller's request id the key repeats, and products.client_request_id is unique: a second attempt of the same
@@ -667,8 +671,8 @@ export async function createProductWithInitialStock(
     { sql: `INSERT INTO branch_stock(product_id,branch_id,quantity)
       SELECT p.id,b.id,CASE WHEN b.id=@branchId THEN @quantity ELSE 0 END
       FROM products p CROSS JOIN branches b WHERE p.client_request_id=@key AND p.client_request_id<>'' AND b.is_active=1`, params },
-    { sql: `INSERT INTO product_batches(variant_product_id,batch_key,lot_code,received_at,is_active,notes,batch_number)
-      SELECT id,'initial:'||id,@lotCode,datetime('now'),1,'Default received date created with product',1
+    { sql: `INSERT INTO product_batches(variant_product_id,batch_key,lot_code,expiry_date,received_at,is_active,notes,batch_number)
+      SELECT id,'initial:'||id,@lotCode,date(expiry_date),datetime('now'),1,'Default received date created with product',1
       FROM products WHERE client_request_id=@key AND client_request_id<>''`, params },
   ]
   if (branchId != null) statements.push({ sql: `INSERT INTO branch_batch_stock(batch_id,branch_id,quantity)
@@ -809,7 +813,7 @@ export async function updateRow(env: Env, table: string, id: string | number, bo
       AND NOT EXISTS (SELECT 1 FROM json_each(?) expected WHERE NOT EXISTS (
         SELECT 1 FROM products p WHERE ${joinBalanced(groupColumns.filter(key => !judged || (key !== 'updated_at' && key !== 'stock_quantity')).map(key => `p."${key}" IS json_extract(expected.value,'$.${key}')`))}
       )) THEN 1 ELSE json('product_money_state_conflict') END`)
-      .bind(name.toLowerCase(), members.length, JSON.stringify(members))
+      .bind(asStoredKey(name), members.length, JSON.stringify(members))
     try {
       const results = await dispatch([
         ...(nativeStockGuard ? [nativeStockGuard] : []),
@@ -818,7 +822,7 @@ export async function updateRow(env: Env, table: string, id: string | number, bo
         statement,
         env.DB.prepare(`SELECT CASE WHEN changes() > 0 THEN 1 ELSE json('product_money_state_conflict') END`),
         env.DB.prepare(`UPDATE products SET name = ?, updated_at = ? WHERE name_key = ? AND is_active = 1 AND id != ?`)
-          .bind(group.to, payload.updated_at, group.from.toLowerCase(), id),
+          .bind(group.to, payload.updated_at, asStoredKey(group.from), id),
       ])
       result = results[nativeStockGuard ? 3 : 2]
     } catch (error) {
@@ -1073,8 +1077,8 @@ export async function seedInitialBatchForNewProduct(
     quantity: Math.max(0, Number(chosenBranchQty) || 0),
   }
   const statements = [{
-    sql: `INSERT INTO product_batches (variant_product_id, batch_key, lot_code, received_at, is_active, notes, batch_number)
-      VALUES (@productId, @batchKey, @lotCode, datetime('now'), 1, @notes, 1)
+    sql: `INSERT INTO product_batches (variant_product_id, batch_key, lot_code, expiry_date, received_at, is_active, notes, batch_number)
+      VALUES (@productId, @batchKey, @lotCode, (SELECT date(expiry_date) FROM products WHERE id = @productId), datetime('now'), 1, @notes, 1)
       ON CONFLICT(variant_product_id, batch_key) DO UPDATE SET is_active = 1`,
     params,
   }]

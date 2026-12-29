@@ -553,11 +553,11 @@ export function planReconcileBranchSnapshot(input: {
   // FIRST, so it reads the branch before anything below changes it. No movement when the figure is the same, which is also what a redelivered row finds.
   const actorSql = `(SELECT COALESCE(json_extract(policy_json,'$.apply_authorized_by_id'),created_by_id) FROM import_jobs WHERE id=@jobId)`
   const figure = (value: string) => `RTRIM(RTRIM(printf('%.6f',${value}),'0'),'.')`
-  const movement: StockWriteStatement[] = input.source ? [{ sql: `INSERT INTO inventory_movements(product_id,product_name,branch_id,branch_name,movement_type,quantity,unit_cost_usd,unit_cost_khr,total_cost_usd,total_cost_khr,reason,reference_id,user_id,user_name,created_at)
+  const movement: StockWriteStatement[] = input.source ? [{ sql: `INSERT INTO inventory_movements(product_id,product_name,branch_id,branch_name,movement_type,quantity,unit_cost_usd,unit_cost_khr,total_cost_usd,total_cost_khr,reason,reference_id,user_id,user_name,created_at,removal_kind)
       SELECT @productId,(SELECT name FROM products WHERE id=@productId),@branchId,(SELECT name FROM branches WHERE id=@branchId),
         CASE WHEN @quantity > held.q THEN 'in' ELSE 'out' END,ABS(@quantity-held.q),NULL,NULL,NULL,NULL,
         'Product import ' || @jobId || ', row ' || CAST(@rowNumber AS INTEGER) || ' (stock from ' || ${figure('held.q')} || ' to ' || ${figure('@quantity')} || ')',
-        'product-import:' || @jobId || ':' || CAST(@rowNumber AS INTEGER),${actorSql},(SELECT COALESCE(name,username) FROM users WHERE id=${actorSql}),CURRENT_TIMESTAMP
+        'product-import:' || @jobId || ':' || CAST(@rowNumber AS INTEGER),${actorSql},(SELECT COALESCE(name,username) FROM users WHERE id=${actorSql}),CURRENT_TIMESTAMP,CASE WHEN @quantity < held.q THEN 'count' END
       FROM (SELECT COALESCE((SELECT quantity FROM branch_stock WHERE product_id=@productId AND branch_id=@branchId),0) AS q) held WHERE @quantity <> held.q`,
     params: { productId: input.productId, branchId: input.branchId, quantity: input.quantity, jobId: input.source.jobId, rowNumber: input.source.rowNumber } }] : []
   return [

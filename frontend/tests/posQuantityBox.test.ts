@@ -17,14 +17,16 @@ assert.ok(openStatusPicker, 'POS.tsx has openStatusPicker')
 const lineProps = /onQtyRefused=\{[^\n]*?\}\}/.exec(pos)?.[0] ?? '', completeProps = /(?<=onClick=\{openStatusPicker\} )onMouseDown=\{[^\n]*?\}\}/.exec(pos)?.[0] ?? ''
 const exact = /onClick=\{([^\n]*?)\}>\{t\('pos_exact_amount'\)\} \{usdSymbol\}/.exec(pos)?.[1]
 assert.ok(exact, 'the page has the button for the exact amount in dollars')
-const payExact = /\n( {2}const \[exactDue, setExactDue\] = [\s\S]*?\n {2}const payExact = [\s\S]*?\n {2}\}\)\n)/.exec(pos)?.[1]
-assert.ok(payExact, 'POS.tsx has payExact and the effect that pays')
+const payExact = /\n( {2}const \[exactDue, setExactDue\] = [\s\S]*?\n {2}\}\)\n)/.exec(pos)?.[1]
+assert.ok(payExact, 'POS.tsx has the effect that pays the exact amount')
+const takeTypedLine = /\n( {2}useEffect\(\(\) => \{\n {4}if \(!isActive\) return\n {4}let line: [\s\S]*?\n {2}\}, \[isActive, notify, t\]\)\n)/.exec(pos)?.[1]
+assert.ok(takeTypedLine, 'POS.tsx takes a typed line before any press')
 // The automatic wholesale price follows the number on the line one drawing later.
 const wholesaleEffect = /\n( {2}const repriceWholesale = [\s\S]*?\n {2}\}, \[[^\n]*\]\)\n)/.exec(pos)?.[1]
 assert.ok(wholesaleEffect, 'POS.tsx has the effect of the automatic wholesale price')
 
 const fixture = `
-import React, { useEffect, useRef, useState } from 'react'; import { createRoot } from 'react-dom/client';
+import React, { useEffect, useRef, useState } from 'react'; import { createRoot } from 'react-dom/client'; import { flushSync } from 'react-dom';
 import CartItem from './src/components/pos/CartItem.tsx';
 import { applyWholesaleAutoPricing } from './src/components/pos/posCore.ts';
 const getCartLineId = (item) => item.cart_line_id
@@ -35,12 +37,21 @@ const getDisplayStock = () => 0
 window.said = []; window.details = 0
 const notify = (text) => { window.said.push(text) }
 function Till() {
-  const [active, setActive] = useState({ cart: [{ id: 7, cart_line_id: 'a', name: 'Serum', quantity: 1, applied_price_usd: 7.5, applied_price_khr: 30750, batch_id: 12, batch_label: '05/12/2026', batch_available_quantity: 59, ...window.product }] })
-  const patchActive = (patch) => setActive((current) => ({ ...current, ...patch }))
+  const [orders, setOrders] = useState([
+    { id: 'one', cart: [{ id: 7, cart_line_id: 'a', name: 'Serum', quantity: 1, applied_price_usd: 7.5, applied_price_khr: 30750, batch_id: 12, batch_label: '05/12/2026', batch_available_quantity: 59, ...window.product }] },
+    { id: 'two', cart: [{ id: 8, cart_line_id: 'b', name: 'Toner', quantity: 1, applied_price_usd: 5, applied_price_khr: 20500, batch_id: 21, batch_label: '05/12/2026', batch_available_quantity: 40 }] },
+  ])
+  const [resolvedActiveId, setActiveId] = useState('one'), [isActive, setIsActive] = useState(true)
+  const active = orders.find((order) => order.id === resolvedActiveId)
+  const patchActive = (patch) => setOrders((all) => all.map((order) => order.id === resolvedActiveId ? { ...order, ...patch } : order))
+  const completeSaleRef = useRef(null)
+${takeTypedLine}
+  window.orders = orders.map((order) => order.cart.map((item) => [item.quantity, item.applied_price_usd])); window.leaveTill = () => setIsActive(false)
+  const updatePrice = (id, kind, value) => patchActive({ cart: active.cart.map((item) => getCartLineId(item) === id ? { ...item, base_price_usd: Number(value), applied_price_usd: Number(value) } : item) })
   const exchangeRate = 4100, moneyVersion = 1, repricePromotions = () => false
 ${wholesaleEffect}
   const [statusPickerFor, setStatusPickerFor] = useState(null)
-  const resolvedActiveId = 'one', loading = false, savingBlocked = false, changeProblem = null, checkoutInFlightRef = useRef(false), quantityRefusedRef = useRef('')
+  const loading = false, savingBlocked = false, changeProblem = null, checkoutInFlightRef = useRef(false), quantityRefusedRef = useRef('')
   const refuseTypedChange = () => {}, handleCheckout = () => {}
 ${updateQty}
 ${openStatusPicker}
@@ -48,11 +59,13 @@ ${openStatusPicker}
   const setExactPayment = (currency, amount) => { window.paid = [currency, amount] }
 ${payExact}
   window.cart = active.cart.map((item) => item.quantity); window.picker = statusPickerFor !== null
-  return <div><button id="exact" onClick={${exact}}>Exact</button><button id="complete" ${completeProps} onClick={openStatusPicker}>Complete</button>{active.cart.map((item) => <CartItem key={item.cart_line_id} item={item} branches={[]} t={t} moneyPrecisionVersion={1} onQtyChange={updateQty} ${lineProps}
-    onPriceChange={() => {}} onDiscountChange={() => {}} onBranchChange={() => {}} onToggleTierTag={() => {}} onRemove={(id) => patchActive({ cart: active.cart.filter((entry) => getCartLineId(entry) !== id) })}
+  return <div style={{ display: isActive ? 'block' : 'none' }}><button id="order-one" onClick={() => setActiveId('one')}>1</button><button id="order-two" onClick={() => setActiveId('two')}>2</button><button id="add" onClick={() => patchActive({ cart: [...active.cart, { ...active.cart[0], cart_line_id: 'c', quantity: 1 }] })}>add</button><button id="exact" onClick={${exact}}>Exact</button><button id="complete" ref={completeSaleRef} ${completeProps} onClick={openStatusPicker}>Complete</button>{active.cart.map((item) => <CartItem key={item.cart_line_id} item={item} branches={[]} t={t} moneyPrecisionVersion={1} onQtyChange={updateQty} ${lineProps}
+    onPriceChange={updatePrice} onDiscountChange={() => {}} onBranchChange={() => {}} onToggleTierTag={() => {}} onRemove={(id) => patchActive({ cart: active.cart.filter((entry) => getCartLineId(entry) !== id) })}
     onShowDetails={() => { window.details += 1 }} fmtUSD={String} fmtKHR={String} usdSymbol="$" khrSymbol="៛" />)}<button id="other">other</button></div>
 }
 createRoot(document.getElementById('root')).render(<Till />)
+// The menu of the app stands beside the till, not in it.
+const menu = document.createElement('button'); menu.id = 'menu'; menu.onclick = () => window.leaveTill(); document.body.append(menu)
 `
 const built = await build({ stdin: { contents: fixture, loader: 'tsx', resolveDir: root, sourcefile: 'quantity-box-fixture.tsx' }, bundle: true, format: 'iife', platform: 'browser', write: false, jsx: 'automatic', logLevel: 'error', loader: { '.css': 'empty' } })
 
@@ -176,9 +189,63 @@ try {
     await touch(page, '[aria-label="decrease_quantity"]')
     await touch(page, '#complete')
     assert.deepEqual([(await state()).cart, (await state()).said], [[3], []])
-    await retype(page, box, '')
-    await touch(page, '[aria-label="increase_quantity"]')
-    assert.deepEqual((await state()).cart, [4], 'an empty box counts as the number on the line')
+  })
+  // A press that ended a refused number does nothing else in that line: it would count from the old number, and at 1 the minus takes the product off the order.
+  const mouse = (page: Page, button: string) => page.locator(button).first().click()
+  const minus = '[aria-label="decrease_quantity"]', plus = '[aria-label="increase_quantity"]', bin = '[aria-label="remove"]'
+  for (const [device, press] of [['touch', touch], ['mouse', mouse]] as const) {
+    for (const [typed, button, name, again, word] of [
+      ['12', minus, 'minus', [], 'not_enough_stock'], ['12', plus, 'plus', [2], 'not_enough_stock'], ['12', bin, 'x', [], 'not_enough_stock'],
+      ['0', minus, 'minus', [], 'quantity_must_be_positive'], ['', minus, 'minus', [], 'quantity_must_be_positive'], ['', plus, 'plus', [2], 'quantity_must_be_positive'],
+    ] as const) {
+      const { page, box, state } = await till({ batch_available_quantity: 10 })
+      await retype(page, box, typed)
+      await press(page, button)
+      assert.deepEqual([await state(), await box.inputValue()], [{ cart: [1], said: [word], details: 0 }, '1'], `${device}: "${typed}" and the ${name}: the line stays as it was, and the page says why once`)
+      await press(page, button)
+      assert.deepEqual((await state()).cart, again, `${device}: "${typed}" and the ${name}: pressed again it does its work`)
+      await page.close()
+      console.log(`PASS ${device}: "${typed}" and the ${name} changes nothing, the next press does`)
+    }
+    const { page, box, state } = await till({ batch_available_quantity: 10 })
+    await retype(page, box, '5')
+    await press(page, minus)
+    assert.deepEqual(await state(), { cart: [4], said: [], details: 0 }, `${device}: a number that is taken counts before the minus`)
+    await press(page, '#add')
+    await retype(page, box, '12')
+    await page.locator(minus).nth(1).evaluate((button) => { button.id = 'second-minus' })
+    await press(page, '#second-minus')
+    assert.deepEqual(await state(), { cart: [4], said: ['not_enough_stock'], details: 0 }, `${device}: the minus of another line does what it says`)
+    await page.close()
+    console.log(`PASS ${device}: "5" and the minus gives 4, and another line is not held back`)
+  }
+  await check('a refused number left with Tab, then a press without a pointer (a screen reader): that is a press of its own', async ({ page, box, state }) => {
+    await retype(page, box, '60')
+    await page.keyboard.press('Tab')
+    await touch(page, plus)
+    assert.deepEqual([(await state()).cart, (await state()).said], [[2], ['not_enough_stock']])
+  })
+  // What is half typed in a line goes with the line when another order or another page is opened: it is taken before the press does its work.
+  const ordersOf = (page: Page) => page.evaluate(() => (window as unknown as { orders: number[][][] }).orders)
+  for (const [where, button] of [['another order is opened', '#order-two'], ['another page is opened', '#menu']]) await check(`touch: a typed quantity is kept when ${where}`, async ({ page, box, state }) => {
+    await retype(page, box, '5')
+    await touch(page, button)
+    assert.deepEqual([await ordersOf(page), (await state()).said], [[[[5, 7.5]], [[1, 5]]], []])
+  })
+  await check('touch: a typed price is kept when another order is opened', async ({ page }) => {
+    await retype(page, page.locator('input[type="number"]').nth(1), '6.25')
+    await touch(page, '#order-two')
+    assert.deepEqual(await ordersOf(page), [[[1, 6.25]], [[1, 5]]])
+  })
+  await check('touch: a quantity above the stock is refused aloud and the other order still opens', async ({ page, box, state }) => {
+    await retype(page, box, '60')
+    await touch(page, '#order-two')
+    assert.deepEqual([await ordersOf(page), (await state()).said, await box.inputValue()], [[[[1, 7.5]], [[1, 5]]], ['not_enough_stock'], '1'])
+  })
+  await check('touch: a product added while a quantity is typed does not take it back', async ({ page, box }) => {
+    await retype(page, box, '5')
+    await touch(page, '#add')
+    assert.deepEqual((await ordersOf(page))[0], [[5, 7.5], [1, 7.5]])
   })
   await check('the minus at 1 and the x remove the line', async ({ page, state }) => {
     await page.getByRole('button', { name: 'decrease_quantity', exact: true }).click()

@@ -15,3 +15,16 @@ assert.match(source, /leading\?: ReactNode/)
 assert.match(source, /trailing\?: ReactNode/)
 
 console.log('PASS shared pager action row keeps a true center with equal bounded side slots')
+
+// ToolbarPagerRow: buttons with words at the ends; the pager, never a button, takes a second line.
+const toolbarRow = readFileSync(new URL('../src/components/shared/ToolbarPagerRow.tsx', import.meta.url), 'utf8')
+for (const [from, side] of [['min-[390px]', '1fr'], ['sm', 'minmax(max-content,1fr)']]) {
+  // From sm the side tracks never get narrower than their buttons: at 768 px beside the menu a button lay on the pager.
+  assert.ok(toolbarRow.includes(`${from}:grid-cols-[${side}_auto_${side}]`), `${from}: equal side tracks keep the pager on the centre line`)
+  assert.ok(toolbarRow.includes(`${from}:col-start-2 ${from}:row-start-1`), `${from}: the pager joins the buttons' line`)
+}
+assert.match(toolbarRow, /data-row-pager="" className=\{`col-span-2 [^`]*\$\{sides \? 'row-start-2' : 'row-start-1'\}/, 'narrower, the pager has its own centred line; alone it needs no second line')
+assert.match(toolbarRow, /data-row-leading="" className=\{`col-start-1 row-start-1 /)
+assert.match(toolbarRow, /data-row-trailing="" className=\{`col-start-2 row-start-1 /, 'the buttons stay on the first line')
+assert.match(toolbarRow, /inline-grid w-full/, 'not the phone-wide .grid gap rule')
+console.log('PASS shared toolbar pager row')

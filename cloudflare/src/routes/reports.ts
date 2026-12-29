@@ -8,7 +8,6 @@ import { round2 } from '../lib/saleTotals'
 import {
   getBusinessSummaryDayRows,
   getBusinessSummaryPeriodRows,
-  getBusinessSummarySalesRows,
   businessSummarySalesRowsFromSnapshot,
   readSalesReportSnapshot,
   salesTotalsFromSnapshot,
@@ -249,17 +248,21 @@ export function gateTotals<T extends Record<string, unknown>>(row: T, isAdmin: b
   // -- stock priced at what it cost -- so it leaves by the same door. That
   // includes revenue_after_losses_usd: revenue itself is not admin-only, so
   // sending it beside the canonical revenue would let any caller recover the
-  // loss (and therefore cost) by subtraction. All five travel together, and
+  // loss (and therefore cost) by subtraction. They travel together, and
   // they are OMITTED rather than zeroed, like every other gated key here.
+  // Every figure named removal_loss_... belongs to it, the groups and any
+  // figure added later too, so they are told by the name and not one by one.
   const {
     cost_usd, profit_usd, cost_missing_snapshot_lines, cost_known_lines, cost_complete, pending_cost_usd, pending_profit_usd,
     profit_without_not_paid_usd, unvalued_cost_usd, returned_cost_usd, returned_cost_shortfall_usd,
     delivery_actual_cost_usd, delivery_actual_cost_count, delivery_margin_usd, delivery_net_usd,
     recognized_delivery_cost_usd, pending_delivery_cost_usd, margin_pct,
-    removal_loss_usd, removal_loss_qty, removal_loss_unvalued_rows,
     revenue_after_losses_usd, profit_after_losses_usd,
-    money_precision_mode, money_complete, money_unknown_cost_lines, money_contributing_rows, ...rest
+    money_precision_mode, money_complete, money_unknown_cost_lines, money_contributing_rows, ...named
   } = row as Record<string, unknown>
+  const isLoss = ([key]: [string, unknown]): boolean => key.startsWith('removal_loss_')
+  const losses = Object.entries(named).filter((entry) => isLoss(entry) && entry[1] !== undefined)
+  const rest: Record<string, unknown> = Object.fromEntries(Object.entries(named).filter((entry) => !isLoss(entry)))
   // The kernel quantizes money: 2 places for a window total, 4 for a bucket row
   // (BUCKET_MONEY_PLACES, owner 13 Oct 2026). A bucket row keeps its 4 places.
   const money = (value: number): number => (places === 4 ? Math.round(value * 10_000) / 10_000 : round2(value))
@@ -291,10 +294,8 @@ export function gateTotals<T extends Record<string, unknown>>(row: T, isAdmin: b
     // matched to stock movements (a payment-method or status filter, a grouped
     // row), and turning that into 0 would print "no losses" for a question
     // that was never asked.
-    ...(removal_loss_usd === undefined ? {} : {
-      removal_loss_usd: money(num(removal_loss_usd)),
-      removal_loss_qty: num(removal_loss_qty),
-      removal_loss_unvalued_rows: num(removal_loss_unvalued_rows),
+    ...(losses.length === 0 ? {} : {
+      ...Object.fromEntries(losses.map(([key, value]) => [key, key.endsWith('_usd') ? money(num(value)) : num(value)])),
       revenue_after_losses_usd: money(num(revenue_after_losses_usd)),
       profit_after_losses_usd: money(num(profit_after_losses_usd)),
     }),
@@ -322,6 +323,12 @@ export function gateProductRow(row: Record<string, unknown>, isAdmin: boolean, p
       money_unknown_cost_lines: diagnostic.unknown_cost_lines, money_contributing_rows: diagnostic.contributing_rows }
       : money_precision_mode !== undefined ? { money_precision_mode, money_complete, money_unknown_cost_lines, money_contributing_rows } : {}),
   }
+}
+
+/** The record behind the customer's name of each sale, from the rows the report has read anyway. A row whose name is not shown gets no id either. */
+const customerIdOf = (snapshot: SalesReportSnapshot) => {
+  const ids = new Map(snapshot.sales.map((sale) => [Number(sale.id), Number(sale.customer_id) || null]))
+  return (row: Record<string, unknown>): Record<string, unknown> => ({ ...row, customer_id: row.customer ? ids.get(Number(row.id)) ?? null : null })
 }
 
 export function gateBusinessSummarySaleRow(row: Record<string, unknown>, isAdmin: boolean, canViewCosts: boolean, canViewCourier = isAdmin): Record<string, unknown> {
@@ -542,8 +549,10 @@ app.get('/periods', async (c) => {
   try { f = parseViewFilters(query) } catch (error) { return c.json({ error: filterError(error) }, 400) }
   const granularity = parseGranularity(query.granularity)
   const isAdmin = isAdminControlUser(user)
-  const periodRows = await getBusinessSummaryPeriodRows(c.env, f, granularity)
-  const rows = periodRows.map((r) => gateTotals(r as unknown as Record<string, unknown>, isAdmin, canViewAcquisitionCosts(user), BUCKET_MONEY_PLACES, canViewCourierCost(user)))
+  const costs = canViewAcquisitionCosts(user)
+  // A period is also there for a stock loss alone. Without the cost right such a row would be a $0.00 day that says something was lost: it is left out.
+  const periodRows = (await getBusinessSummaryPeriodRows(c.env, f, granularity)).filter((row) => costs || row.tx_count > 0 || row.cancelled_tx_count > 0)
+  const rows = periodRows.map((r) => gateTotals(r as unknown as Record<string, unknown>, isAdmin, costs, BUCKET_MONEY_PLACES, canViewCourierCost(user)))
   return c.json({ granularity, is_admin: isAdmin, filters: f, rows })
 })
 
@@ -642,7 +651,7 @@ for (const kind of ['sales', 'returns', 'expenses'] as const) {
         const cohort = salesExportCohort(snapshot, search, phoneSearchAccessOf(user), await salesOfMatchingCustomers(db, search))
         const canViewCosts = canViewAcquisitionCosts(user)
         const canViewCourier = canViewCourierCost(user)
-        const rows = businessSummarySalesRowsFromSnapshot(cohort).map((row) => gateBusinessSummarySaleRow(row, isAdmin, canViewCosts, canViewCourier))
+        const rows = businessSummarySalesRowsFromSnapshot(cohort).map((row) => gateBusinessSummarySaleRow(row, isAdmin, canViewCosts, canViewCourier)).map(customerIdOf(cohort))
         rows.sort((left, right) => (descending ? -1 : 1) * (reportExportStamp(String(left.cursor_at)) - reportExportStamp(String(right.cursor_at))
           || Number(left.id) - Number(right.id)))
         // The export's totals row sits under 4-place receipt rows and is their
@@ -666,7 +675,8 @@ for (const kind of ['sales', 'returns', 'expenses'] as const) {
         ? clampInt(query.snapshotMaxId, 0, 0, Number.MAX_SAFE_INTEGER) : null
       if (requestedSnapshot === 0) return c.json({ rows: [], snapshot_max_id: 0, has_more: false, next_cursor: null })
       if (requestedSnapshot != null) f.maxSaleId = requestedSnapshot
-      let rows = await getBusinessSummarySalesRows(c.env, f)
+      const read = await readSalesReportSnapshot(c.env, f)
+      let rows = businessSummarySalesRowsFromSnapshot(read)
       const snapshot = requestedSnapshot ?? rows.reduce((maximum, row) => Math.max(maximum, num(row.id)), 0)
       if (!snapshot) return c.json({ rows: [], snapshot_max_id: 0, has_more: false, next_cursor: null })
       if (query.q?.trim()) {
@@ -690,7 +700,7 @@ for (const kind of ['sales', 'returns', 'expenses'] as const) {
           : stamp(row) > afterStamp || (stamp(row) === afterStamp && num(row.id) > afterId))
       }
       const hasMore = rows.length > pageSize
-      const page = rows.slice(0, pageSize).map((row) => gateBusinessSummarySaleRow(row, isAdmin, canViewAcquisitionCosts(user), canViewCourierCost(user)))
+      const page = rows.slice(0, pageSize).map((row) => gateBusinessSummarySaleRow(row, isAdmin, canViewAcquisitionCosts(user), canViewCourierCost(user))).map(customerIdOf(read))
       const last = page[page.length - 1]
       return c.json({ rows: page, snapshot_max_id: snapshot, has_more: hasMore,
         next_cursor: hasMore && last ? { created_at: last.cursor_at || '', id: last.id } : null, is_admin: isAdmin })
@@ -717,10 +727,10 @@ for (const kind of ['sales', 'returns', 'expenses'] as const) {
     if (kind === 'returns') {
       select = `r.id, r.created_at AS cursor_at, r.created_at AS date, ${localDateExpr('r.created_at')} AS business_date,
         r.return_number, r.receipt_number AS sale_receipt_number, ${reportCustomerNameExpr('r.')} AS party, r.return_scope AS scope,
-        r.return_type AS type, r.reason, r.status, r.total_refund_usd AS refund_usd, r.total_refund_khr AS refund_khr, ${returnSaleCancelledSql('r')} AS sale_cancelled`
+        r.sale_id, r.return_type AS type, r.reason, r.status, r.total_refund_usd AS refund_usd, r.total_refund_khr AS refund_khr, ${returnSaleCancelledSql('r')} AS sale_cancelled`
     } else {
       select = `f.id, f.created_at AS cursor_at, f.created_at, f.fee_date AS date, f.fee_type AS type, f.label,
-        ${branchHistoryNameSql('f.branch_name', 'b.name')} AS branch, s.receipt_number AS linked_sale_receipt_number, f.notes, f.amount_usd, f.amount_khr`
+        ${branchHistoryNameSql('f.branch_name', 'b.name')} AS branch, s.receipt_number AS linked_sale_receipt_number, f.sale_id AS linked_sale_id, f.notes, f.amount_usd, f.amount_khr`
       joins = 'LEFT JOIN branches b ON b.id=f.branch_id LEFT JOIN sales s ON s.id=f.sale_id'
     }
     if (intents) {
@@ -730,8 +740,8 @@ for (const kind of ['sales', 'returns', 'expenses'] as const) {
       const effective = { sql: clauses.join(' AND '), params: { ...params } }
       if (snapshotMaxId !== null) { clauses.push(`${alias}.id <= @exportMaximum`); params.exportMaximum = snapshotMaxId }
       const columns = kind === 'returns'
-        ? ['id', 'cursor_at', 'date', 'business_date', 'return_number', 'sale_receipt_number', 'party', 'scope', 'type', 'reason', 'status', 'refund_usd', 'refund_khr', 'sale_cancelled']
-        : ['id', 'cursor_at', 'created_at', 'date', 'type', 'label', 'branch', 'linked_sale_receipt_number', 'notes', 'amount_usd', 'amount_khr']
+        ? ['id', 'cursor_at', 'date', 'business_date', 'return_number', 'sale_receipt_number', 'sale_id', 'party', 'scope', 'type', 'reason', 'status', 'refund_usd', 'refund_khr', 'sale_cancelled']
+        : ['id', 'cursor_at', 'created_at', 'date', 'type', 'label', 'branch', 'linked_sale_receipt_number', 'linked_sale_id', 'notes', 'amount_usd', 'amount_khr']
       const rows = await readRecordExport(db, `SELECT ${select} FROM ${table} ${alias} ${joins} WHERE ${clauses.join(' AND ')} ORDER BY ${alias}.id`, params, columns)
       if (!rows) return c.json({ code: 'report_export_too_large', error: 'This export is too large. Narrow the report filters.' }, 413)
       const maximum = snapshotMaxId ?? rows.reduce((max, row) => Math.max(max, Number(row.id)), 0)

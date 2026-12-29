@@ -80,7 +80,7 @@ async function check(name, fn) {
     token = state.token
     const read = await getMaintenance(env)
     assert.equal(read.backupKey, 'backups/cloudflare/test.json')
-    assert.equal(read.phase, 'deleting')
+    assert.equal(read.phase, 'saving', 'no row is touched before the present data is saved')
     assert.equal(read.token, token)
     assert.equal(db.prepare("SELECT COUNT(*) n FROM system_flags WHERE key='stock_transaction_permit'").get().n, 0)
   })
@@ -156,7 +156,8 @@ async function check(name, fn) {
   await check('wiring: restoreCloudflareBackup reports progress and system_flags stays OUT of BACKUP_TABLES', () => {
     const backupSrc = fs.readFileSync(path.join(cloudflareRoot, 'src', 'lib', 'backup.ts'), 'utf8')
     assert.match(backupSrc, /onProgress\?: \(progress: RestoreProgress\) => Promise<void>/)
-    assert.match(backupSrc, /onProgress\?\.\(\{ phase: 'deleting' \}\)/)
+    assert.match(backupSrc, /onProgress\?\.\(\{ phase: 'saving' \}\)/)
+    assert.match(backupSrc, /onProgress\?\.\(\{ phase: 'deleting', \.\.\.\(saved \? \{ presentBackup: saved\.key \} : \{\}\) \}\)/)
     assert.match(backupSrc, /onProgress\?\.\(\{ phase: 'assets' \}\)/)
     const tablesBlock = backupSrc.slice(backupSrc.indexOf('export const BACKUP_TABLES'), backupSrc.indexOf(']', backupSrc.indexOf('export const BACKUP_TABLES')))
     assert.ok(!tablesBlock.includes("'system_flags'"), 'system_flags must never join BACKUP_TABLES')

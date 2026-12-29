@@ -186,7 +186,7 @@ runTest('the Stock Session asks for the cost and the payment, and sends them onl
   // a Remove and a scoped Set carry none of them.
   const line = {
     key: 'k', requestId: 'r', product: { id: 7, name: 'Soap' }, productName: 'Soap', quantity: 2, freeQuantity: 0,
-    unitCost: '2.5', sellingPrice: '', freeGoods: false, expiryDate: '', batchChoice: 'new', batchLabel: '', reason: '',
+    unitCost: '2.5', sellingPrice: '', freeGoods: false, expiryDate: '', batchChoice: 'new', batchLabel: '', savedReason: '', reason: '',
     conditionTag: '', createdProduct: false, status: 'queued', detail: '',
   }
   const ctx = {

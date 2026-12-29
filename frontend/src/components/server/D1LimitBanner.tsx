@@ -1,28 +1,28 @@
 import { useEffect, useState } from 'react'
 import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle.js'
 import { useApp as useAppHook } from '../../app/AppContextCore.tsx'
-import { D1_DAILY_LIMIT_EVENT, D1_DAILY_LIMIT_KEY, D1_DAILY_LIMIT_MESSAGE, isD1DailyLimitActive } from '../../api/http.ts'
+import { D1_DAILY_LIMIT_EVENT, DATABASE_REFUSALS, getDatabaseRefusal, type DatabaseRefusalCode } from '../../api/http.ts'
 
 const useApp = useAppHook as () => { t: (key: string) => string }
 
-// The Free plan's daily D1 row cap (api/http.ts D1_DAILY_LIMIT_*): while it holds, every query fails until 07:00 in
-// Cambodia, so saving is blocked and this one full-width bar says why. It is not the connection banner: the server
-// answers, and nothing is retrying or refreshing.
+// The database refuses or does not answer (api/http.ts DATABASE_REFUSALS): while it holds, this one full-width bar says
+// why. It is not the connection banner: the server answers, and nothing is retrying or refreshing.
 export default function D1LimitBanner() {
   const { t } = useApp()
-  const [active, setActive] = useState(isD1DailyLimitActive)
+  const [code, setCode] = useState<DatabaseRefusalCode | null>(getDatabaseRefusal)
   useEffect(() => {
-    const onChange = (event: Event) => setActive(!!(event as CustomEvent<{ active?: boolean }>).detail?.active)
+    const onChange = () => setCode(getDatabaseRefusal())
     window.addEventListener(D1_DAILY_LIMIT_EVENT, onChange)
-    setActive(isD1DailyLimitActive())
+    onChange()
     return () => window.removeEventListener(D1_DAILY_LIMIT_EVENT, onChange)
   }, [])
-  if (!active) return null
-  const translated = t(D1_DAILY_LIMIT_KEY)
+  if (!code) return null
+  const { key, message } = DATABASE_REFUSALS[code]
+  const translated = t(key)
   return (
     <div role="alert" className="ui-notice is-error is-bar w-full">
       <AlertTriangle aria-hidden="true" />
-      <span className="ui-notice-text">{translated && translated !== D1_DAILY_LIMIT_KEY ? translated : D1_DAILY_LIMIT_MESSAGE}</span>
+      <span className="ui-notice-text">{translated && translated !== key ? translated : message}</span>
     </div>
   )
 }

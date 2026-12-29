@@ -33,8 +33,8 @@
    "SELECT s.created_at AS report_cursor_at,si.sale_id AS report_cursor_sale,si.id,si.sale_id,si.product_id,si.pro"
   ],
   [
-   "f2326a0d77d3",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "63219a8cc1c8",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "565dcbd1d43d",
@@ -57,8 +57,8 @@
    "SELECT s.created_at AS report_cursor_at,si.sale_id AS report_cursor_sale,si.id,si.sale_id,si.product_id,si.pro"
   ],
   [
-   "f2326a0d77d3",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "63219a8cc1c8",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "565dcbd1d43d",

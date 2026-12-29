@@ -11,6 +11,7 @@ import { lowStockThresholdSql, type LowStockConfig } from './lowStockSettings'
 import { stockVisibleProductSql } from './productStockGuard'
 import { foldNativeDigits } from './searchMatch'
 import { setRecordVisibleSql } from './inventoryCheckSetRecord'
+import { savedReasons, SAVED_REASONS_SQL, unlabelledCountText } from './stockReason'
 import type { PermissionUser } from './permissions'
 
 export { getInventoryCheckAccess as getInventoryCheckProductsAccess } from './inventoryCheckAccess'
@@ -397,6 +398,7 @@ export async function readInventoryCheckProducts(db: Pick<D1Compat, 'batch'>, us
   if (access.fields.sales) stats.qty_sold = Number(summary.qty_sold)
   if (access.fields.customers) stats.unique_customer_count = Number(summary.unique_customer_count)
   let issues: Array<Record<string, unknown>> | undefined
+  let savedText: string | undefined
   if (options.observationFilter) {
     const params = { ...plan.params, issueProductIds: JSON.stringify(items.filter(item => item.checkable).map(item => item.id)) }
     const where = observationWhere(options.observationFilter, params)
@@ -405,7 +407,8 @@ export async function readInventoryCheckProducts(db: Pick<D1Compat, 'batch'>, us
       CASE WHEN @showIssueCounts=1 OR s.created_by=@observationViewer THEN 1 ELSE 0 END AS __show_count
       FROM inventory_check_items i JOIN inventory_check_sessions s ON s.id=i.session_id
       WHERE i.product_id IN (SELECT value FROM json_each(@issueProductIds)) AND i.state='issue' AND ${where}
-      ORDER BY i.product_id,s.updated_at DESC,s.id LIMIT 501`, params: { ...params, showIssueCounts: Number(access.fields.stock) } }])
+      ORDER BY i.product_id,s.updated_at DESC,s.id LIMIT 501`, params: { ...params, showIssueCounts: Number(access.fields.stock) } }, ...access.fields.stock ? [] : [{ sql: SAVED_REASONS_SQL, params: {} }]])
+    savedText = (result[1]?.results?.[0] as { value?: string } | undefined)?.value
     if (result[0]?.success !== true) throw new Error('Inventory issue read did not complete')
     issues = (result[0].results || []).map(value => {
       const row = value as Record<string, unknown>, { __show_count, counted_quantity, ...identity } = row
@@ -414,6 +417,11 @@ export async function readInventoryCheckProducts(db: Pick<D1Compat, 'batch'>, us
     if (issues.length > 500) throw new InventoryCheckProductsLimitError()
   }
   const facetValues = Object.fromEntries([['brands','brand_facets'],['categories','category_facets'],['reasons','reason_facets']].map(([key, column]) => [key, JSON.parse(String(summary[column] || '[]')) as string[]]))
+  if (!access.fields.stock && (issues?.length || facetValues.reasons.length)) {
+    const reasons = savedReasons(savedText)
+    issues = issues?.map(issue => ({ ...issue, reason: unlabelledCountText(reasons, issue.reason as string | null) }))
+    facetValues.reasons = [...new Set(facetValues.reasons.map(text => unlabelledCountText(reasons, text)).filter((text): text is string => !!text))]
+  }
   return { ...paged, items, stats, branches: JSON.parse(String(summary.branches || '[]')) as Array<{ id: number; name: string }>,
     facets: { ...(access.fields.brand ? { brands: facetValues.brands.slice(0,200) } : {}), ...(access.fields.category ? { categories: facetValues.categories.slice(0,200) } : {}), reasons: facetValues.reasons.slice(0,200) },
     facetsLimited: Object.fromEntries(Object.entries(facetValues).map(([key, values]) => [key, values.length > 200])),
@@ -486,7 +494,7 @@ export async function readInventoryCheckProductsSimple(db: Pick<D1Compat, 'batch
   const SUMMARY_PREFIX = '__sum_'
   const summaryNames = ['total_variants', ...wantCounts ? ['in_check', 'ok', 'issue'] : [], 'brand_facets', 'category_facets']
   const branchesSql = `SELECT (SELECT json_group_array(json_object('id',id,'name',name)) FROM branches WHERE is_active=1) AS branches,
-    (SELECT COUNT(*) FROM branches WHERE id=@branchId AND is_active=1) AS selected_branch_exists`
+    (SELECT COUNT(*) FROM branches WHERE id=@branchId AND is_active=1) AS selected_branch_exists${access.fields.stock ? '' : `,(${SAVED_REASONS_SQL}) AS saved_reasons`}`
   let branchRow: Record<string, unknown> = {}, summary: Record<string, unknown> = {}
   const paged = await paginateProductFamilies<Record<string, unknown>>({
     db: { prepare: (sql: string) => ({
@@ -530,6 +538,7 @@ export async function readInventoryCheckProductsSimple(db: Pick<D1Compat, 'batch
   if (paged.items.length > 500) throw new InventoryCheckProductsLimitError()
   const items: Array<Record<string, unknown>> = [], diagnostics: Array<Record<string, unknown>> = []
   const headers = new Set<number>()
+  const noteReasons = savedReasons(branchRow.saved_reasons as string | undefined)
   for (const row of paged.items) {
     if (row.__header) {
       const header = JSON.parse(String(row.__header)) as Record<string, unknown>
@@ -537,7 +546,7 @@ export async function readInventoryCheckProductsSimple(db: Pick<D1Compat, 'batch
     }
     const flags = ['invalid_quantity', 'negative_quantity', 'lot_exceeds_ordinary', 'cache_mismatch', 'invalid_allocation', 'unallocated_damaged', 'missing_branch_allocation'].filter(key => Number(row[key]) > 0)
     const byId = row.__check_by_id == null ? null : Number(row.__check_by_id)
-    const facts = inSession ? {} : { check_status: row.check_status, check_note: row.check_note ?? null, check_at: row.check_at ?? null,
+    const facts = inSession ? {} : { check_status: row.check_status, check_note: access.fields.stock ? row.check_note ?? null : unlabelledCountText(noteReasons, (row.check_note as string | null) ?? null), check_at: row.check_at ?? null,
       check_session_id: row.check_session_id ?? null, check_branch_id: row.check_branch_id ?? null,
       // Counted quantities follow the stock field or the session's creator (as the Issues list always did); names follow the staff-identity rule.
       ...(row.__check_count != null && (access.fields.stock || Number(row.__check_creator) === check.viewerId) ? { check_counted_quantity: Number(row.__check_count) } : {}),

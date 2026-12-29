@@ -24,13 +24,13 @@ import { ordinaryBusinessMaintenanceGuard } from './businessMaintenanceGuard'
 import { audit, buildAuditStatement, changedFields } from './audit'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { bumpVersion, bumpVersions } from './cache'
-import { createProductWithInitialStock, productCreateDestination, updateRow, syncProductImageGallery, readProductMoneyPlan, foldBarcodeInput, PRODUCT_MONEY_VERSION, PRODUCT_SKIP_KEYS, IMAGE_ONLY_METADATA_KEYS, ProductMoneyWriteError, queuedProductEditClashes, productClashSentence } from './productWrites'
+import { createProductWithInitialStock, productCreateDestination, updateRow, syncProductImageGallery, readProductMoneyPlan, foldBarcodeInput, PRODUCT_MONEY_VERSION, PRODUCT_SKIP_KEYS, IMAGE_ONLY_METADATA_KEYS, ProductMoneyWriteError, queuedProductEditClashes, productClashSentence, replaceFirstMultiValue } from './productWrites'
 import { foldCreateIntoExisting, foldCreateWithStockInWrite, type FoldDuplicate } from './createFold'
 import type { RedirectTarget } from './branchRedirectWrite'
 import { branchEditHistory, branchUpdateStatements, assertBranchExpectedState, BranchEditConflictError, isBranchEditGuardError, BranchApprovalReceiptError } from './branchWrites'
 import { assertCanonicalBranchSetMutationAllowed, type BranchIdentitySnapshot } from './canonicalBranchIdentity'
 import { assertUpdatedAtMatch, getExpectedUpdatedAt } from './conflictControl'
-import { getActionTier, hasPermission } from './permissions'
+import { getActionTier, hasPermission, isAdminControlUser } from './permissions'
 import { omitUnchangedProductImageFields, productImageFieldsChanged, productImageFieldsChangedResolved, resolveProductImageFields, productPicturesSinceSeen } from './productImagePermission'
 import { parseProductRemovePendingPointer, parseProductRemovePlan, productRemoveApprovalStatements, productRemovePlanDigest,
   ProductRemoveError, type ProductRemoveOperationRow } from './productDelete'
@@ -38,6 +38,7 @@ import { findSameIdentityProduct, resolveProductIdentityEdit } from './productId
 import { productDiscountWindowNeedsStored, productDiscountWindowRefusal } from './productDiscountGate'
 import type { SessionUser } from './auth'
 import { pendingActionApprovalStatements, type PendingActionRow } from './pendingActions'
+import { REASON_ADMIN_ONLY, keepsMarkedReasons, markHistory, readReasons, reasonsToSave } from './stockReason'
 import type { Env } from '../index'
 
 export class NoReviewApplierError extends Error {
@@ -352,7 +353,7 @@ registerApplier('products', 'create', 'product', async (env, row, reviewer, wait
   if (!name) throw new Error('Pending product create is missing a name')
   // Owner rulings 9 and 16 (13 Oct 2026): a create the direct route would fold into an existing product is folded
   // here too, with its starting quantity recorded as a normal stock-in.
-  const createTwin = await findSameIdentityProduct(getDb(env), name, body.barcode, null)
+  const createTwin = await findSameIdentityProduct(getDb(env), name, body.barcode, null, null)
   if (createTwin) return applyApprovedCreateFold(env, row, reviewer, createTwin, name, body, waitUntil)
   const changesImages = productImageFieldsChanged(body)
   if (changesImages) await assertPendingProductImagePermission(env, row)
@@ -549,7 +550,7 @@ registerApplier('products', 'update', 'product', async (env, row, reviewer, wait
     const current = await getDb(env).prepare('SELECT name, barcode FROM products WHERE id = @id')
       .get<{ name: string | null; barcode: string | null }>({ id })
     const { nextName, nextBarcode, changesIdentity } = resolveProductIdentityEdit(current, body)
-    const identityTwin = changesIdentity ? await findSameIdentityProduct(getDb(env), nextName, nextBarcode, Number(id)) : null
+    const identityTwin = changesIdentity ? await findSameIdentityProduct(getDb(env), nextName, nextBarcode, Number(id), current ?? null) : null
     if (identityTwin) return applyApprovedIdentityMerge(env, row, reviewer, reviewerUser, identityTwin, nextName, nextBarcode == null ? null : String(nextBarcode), body, waitUntil)
   }
   const submittedImageFields = Object.prototype.hasOwnProperty.call(body, 'image_path')
@@ -569,6 +570,14 @@ registerApplier('products', 'update', 'product', async (env, row, reviewer, wait
     } else {
       omitUnchangedProductImageFields(body)
     }
+  }
+  // The queued body carries the first category or brand only: the stored list follows it, as on a direct save.
+  for (const [one, many] of [['category', 'categories'], ['brand', 'brands']] as const) {
+    if (!(one in body) || many in body) continue
+    const stored = await getDb(env).prepare('SELECT category, categories, brand, brands FROM products WHERE id = @id')
+      .get<Record<'category' | 'categories' | 'brand' | 'brands', string | null>>({ id })
+    const list = stored ? replaceFirstMultiValue(body[one], stored[one], stored[many]) : undefined
+    if (list !== undefined) body[many] = list
   }
   // Legacy queued values keep their original interpretation; cost evidence commits with the edit.
   const costActor = row.requested_by != null || row.requested_by_name != null
@@ -672,14 +681,17 @@ registerApplier('products', 'delete', 'product', async (env, row, reviewer, wait
 // see that route's own comment for why adjust/transfer/move-row are
 // deliberately NOT wired yet (live-state dependencies at apply time
 // that this simple settings-row overwrite doesn't have).
-registerApplier('inventory', 'update', 'inventory_reason', async (env, row, reviewer, waitUntil) => {
+registerApplier('inventory', 'update', 'inventory_reason', async (env, row, reviewer, waitUntil, reviewerUser) => {
   const payload = JSON.parse(row.payload_json || '{}') as { items?: unknown }
-  const items = Array.isArray(payload.items) ? payload.items : []
+  // The person who asked is no administrator: the marks in force stay (lib/stockReason.ts), and a list without a marked reason is approved by an administrator only.
+  const saved = await readReasons(getDb(env))
+  const items = reasonsToSave(payload.items, saved, false)
+  if (!(reviewerUser && isAdminControlUser(reviewerUser)) && !keepsMarkedReasons(saved, items)) throw new ReviewCodedRefusal(REASON_ADMIN_ONLY.code, 403, REASON_ADMIN_ONLY.error)
   await getDb(env).prepare(`
     INSERT INTO settings (key, value, updated_at) VALUES ('inventory_saved_reasons', @value, CURRENT_TIMESTAMP)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
   `).run({ value: JSON.stringify(items) })
-  await audit(env, reviewer.id, reviewer.name, 'update', 'inventory_reason', null, { count: items.length })
+  await audit(env, reviewer.id, reviewer.name, 'update', 'inventory_reason', null, { count: items.length, ...markHistory(saved, items) })
   await notify(env, waitUntil, 'inventory', { action: 'reasons_update' })
 })
 

@@ -552,6 +552,10 @@ export type PlanLimits = {
   // CPU-heavy routes have to be bounded by rows, bytes or page size.
   d1QueriesPerInvocation: number
 
+  // Calls to D1, R2 and KV together one invocation may make; only the restore count reads it (restoreRunNeed, lib/backup.ts).
+  // Source: developers.cloudflare.com/workers/platform/limits (updated 22 Dec 2026), "Subrequests to internal services"; the D1 limits page (updated 23 Dec 2026) gives the same figures.
+  serviceCallsPerInvocation: number
+
   // The daily allowance governor (lib/readBudget.ts), owner 2 Nov 2026: percentages of d1DailyRowsRead and d1DailyRowsWritten at which the day turns
   // amber (background extras stop, admins told), red (big reports, long ranges, exports and the stock-check sort pause) and black (only selling,
   // payments, returns, shifts, sign-in, receipts, POS lookups and stock receiving work). The same on both tiers; Paid has no wall, so it only reports.
@@ -717,6 +721,7 @@ const PAID_LIMITS: PlanLimits = deepFreeze({
   d1DailyRowsWritten: 1_666_000,
   d1MaxDatabaseBytes: 10 * 1024 * 1024 * 1024,
   d1QueriesPerInvocation: 1000,
+  serviceCallsPerInvocation: 10_000,
   governorAmberPercent: 70,
   governorRedPercent: 85,
   governorBlackPercent: 95,
@@ -843,6 +848,7 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   d1DailyRowsWritten: 100_000,
   d1MaxDatabaseBytes: 500 * 1024 * 1024,
   d1QueriesPerInvocation: 50,
+  serviceCallsPerInvocation: 1_000,
   governorAmberPercent: 70,
   governorRedPercent: 85,
   governorBlackPercent: 95,

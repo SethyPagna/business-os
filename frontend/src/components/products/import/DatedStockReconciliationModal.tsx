@@ -376,7 +376,7 @@ export default function DatedStockReconciliationModal({ onClose, onDone, t, prod
       setZeroConfirmed('')
       setStep('plan')
     } catch (e) {
-      setError(e instanceof Error ? e.message : T('dated_count_apply_decisions_failed', 'Could not apply those decisions.'))
+      setError(datedStockCountApplyErrorText(e, T))
       setStep('review')
     } finally {
       setWorking(false)
@@ -608,7 +608,7 @@ export default function DatedStockReconciliationModal({ onClose, onDone, t, prod
         <div className="max-h-[calc(60*var(--app-vh))] space-y-3 overflow-y-auto pr-1">
           {applyErrors.length > 0 ? (
             <div className="rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/20 dark:text-amber-300">
-              {T('dated_count_rows_skipped_as_errors', '{n} row(s) could not be applied and were skipped as errors.').replace('{n}', String(applyErrors.length))}
+              {T('dated_count_rows_skipped_as_errors', '{n} row(s) could not be applied and were skipped as errors.').replace('{n}', String(applyErrors.length))} ({T('dated_count_row', 'Row')} {applyErrors.map((row) => row.rowNumber).join(', ')})
             </div>
           ) : null}
           <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">

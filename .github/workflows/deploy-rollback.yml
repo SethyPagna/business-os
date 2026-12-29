@@ -11,7 +11,8 @@
 #              full sha being returned to) equal the ones in the checked-out
 #              release, for both wrangler.toml and wrangler.free.toml. When
 #              they differ, redeploy the previous sha through deploy.yml
-#              instead: it applies that sha's own tomls.
+#              instead, with "Go back to an older version" ticked: it applies
+#              that sha's own tomls.
 #   database - put a D1 database back to a Time Travel restore point
 #              (from the Deploy run's summary). Every write made after that
 #              point is lost.

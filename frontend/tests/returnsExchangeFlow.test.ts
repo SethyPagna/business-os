@@ -83,7 +83,7 @@ console.log('PASS returned and replacement product names wrap in full, never ell
 // ---------------------------------------------------------------------------
 assert.match(newReturn, /data-section="replacement-sale"/, 'the replacement sale must be its own section')
 assert.match(newReturn, /Search another product by name, SKU or barcode/, 'the replacement section must carry its own catalog search bar')
-assert.match(newReturn, /searchProducts\(\{ query, page: 1, pageSize: 30 \}\)/, 'it must reuse the shared product search transport, as POS does')
+assert.match(newReturn, /searchProducts\(\{ \.\.\.productSearchRequest\(query\)\.params, page: 1, pageSize: 30 \}\)/, 'it must reuse the shared product search transport, as POS does')
 assert.match(newReturn, /addReplacementFromCandidate/, 'picking a search result must add a replacement line')
 // The search must not be per-already-added-line any more: that forced the
 // operator to add a line BEFORE they could look for what belongs on it.

@@ -445,9 +445,9 @@ const FIXTURE_PATCHES = [
     from: "  await notify(env, waitUntil, 'products', { action: 'update', id })\n})",
     to: "  await notify(env, waitUntil, 'products', { action: 'update', id })\n  if (String(body.name || '').includes('[merged-fixture]')) return { pendingActionMarkedAtomically: false, mergedInto: { survivorId: 9, survivorName: 'Rice 5kg', mergedName: 'Rice 1kg' } } as never\n})" },
   { name: 'contract-fixture', file: 'src/lib/reviewApply.ts',
-    from: '  const items = Array.isArray(payload.items) ? payload.items : []\n',
+    from: '  const items = reasonsToSave(payload.items, saved, false)\n',
     to: [
-      '  const items = Array.isArray(payload.items) ? payload.items : []',
+      '  const items = reasonsToSave(payload.items, saved, false)',
       '  {',
       '    const seen = (reviewer as { confirmMergeInto?: number }).confirmMergeInto',
       `    await getDb(env).prepare("INSERT INTO settings(key,value,updated_at) VALUES('rt_confirm_seen',@v,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run({ v: String(seen) })`,

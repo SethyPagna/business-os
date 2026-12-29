@@ -41,6 +41,7 @@ import type { InventoryCheckListStatus, InventoryCheckLotRow, InventoryCheckObse
 import InventoryCheckControls, { countActiveFilters, type InventoryCheckFilters } from './InventoryCheckControls.tsx'
 import InventoryCheckRows, { InventoryCheckSheetHeader, type InventoryCheckFocusRequest } from './InventoryCheckRows.tsx'
 import InventoryCheckListRows, { InventoryCheckIssueBar, InventoryCheckListHeader, InventoryCheckSelectionBar, type ListDraft, type ListSales } from './InventoryCheckListRows.tsx'
+import type { CountCause } from './InventoryCheckCause.tsx'
 import InventoryCheckTaskDetailsSheet from './InventoryCheckTaskDetails.tsx'
 import InventoryCheckTasksPager from './InventoryCheckTasksPager.tsx'
 import InventoryCheckCountDetailsSheet from './InventoryCheckCountDetails.tsx'
@@ -54,7 +55,7 @@ import { countDraftBaseKey, judgeRestored, keepsMovedMark, markStockMoved, moved
 import { checkDaysOf, dayChipsOf, type CheckDay } from './inventoryCheckDays.ts'
 import { finiteQuantity, parseCount } from './InventoryCheckCountEditor.tsx'
 import { fixStockOpening, fixStockRequestId, type FixStockOpening } from './inventoryCheckFixStock.ts'
-import { countCheck, countDiffers, countsByTotal, datesMissBranch, incompleteLotAnswers, lotLines, lotsSeenNow, lotTotals, splitSubmission, staleLotFigures, stockedDatesOf, uncountedDates, type SubmissionLotLine } from './inventoryCheckLots.ts'
+import { countCheck, countDiffers, countsByTotal, datesMissBranch, incompleteLotAnswers, lotLines, lotsSeenNow, lotTotals, splitSubmission, staleLotFigures, stockedDatesOf, uncountedDates, countAsks, type SubmissionLotLine } from './inventoryCheckLots.ts'
 import { adjustStock } from '../../api/inventoryWriteTransport.ts'
 import { readInventoryCheckSessionUnits, readInventoryCheckSessionUnitsAll, readInventoryCheckTaskDetails } from '../../api/inventoryChecksTransport.ts'
 import { approveThenOfferSet, approveThenOfferSubject, type ShownUnits } from './inventoryCheckTaskApproveFlow.ts'
@@ -84,6 +85,8 @@ import StatsStrip, { type StatCardDef } from '../shared/StatsStrip.tsx'
 import PaginationControls, { TopPager } from '../shared/PaginationControls.tsx'
 import { useScannerWedge, type ScanOrigin } from '../shared/useScannerWedge.ts'
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
+import { useSetCausesDialog } from './useSetCausesDialog.tsx'
+import { stockKindNoteRefusal, stockKindNoteWire, stockRuleAsk } from '../../utils/stockKindNote.ts'
 import { toolbarIconButtonClassName } from '../shared/toolbarButtonStyles.ts'
 import { unknownSaveFallback } from './inventoryCheckSaveText.ts'
 import { statsPresetRange, type DateTimeRange } from '../shared/statsStripPresets.ts'
@@ -143,8 +146,11 @@ function isStaleConflict(cause: unknown) {
   return status === 409 && code !== 'inventory_check_owner_required'
 }
 /** What the list holds for one picked or counted product until Submit: the row's own fields plus the name and the stock the person saw. */
-type SubmissionLine = { productId: number; countedQuantity: number; seenQuantity: number | null; checked: boolean; note?: string; lots?: SubmissionLotLine['lots'] }
+type SubmissionLine = { productId: number; countedQuantity: number; seenQuantity: number | null; checked: boolean; note?: string; stock_reason?: string; lots?: SubmissionLotLine['lots'] }
 type DraftEntry = CountDraftEntry
+const saysOf = (draft: DraftEntry) => ({ reason: draft.reason ?? '', note: draft.note })
+/** What a typed count still misses, by the server's code of it. */
+const missingOf = (draft: DraftEntry | undefined) => draft ? stockKindNoteRefusal(saysOf(draft), countAsks(draft)) : null
 const COUNTS_WORK_KEY = 'inventory-check:counts'
 const MAX_SUBMISSION = 500
 /** Choosing a grouping puts the sort back at the name order. */
@@ -417,7 +423,9 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
   const lifecycleAttempt = useRef<{ action: 'close' | 'resume'; revision: number; requestId: string } | null>(null)
   // Products whose count by received date left a stocked date out, found by Submit before any request was sent (the rows say which dates).
   const [uncounted, setUncounted] = useState<ReadonlySet<string>>(() => new Set())
-  const [needReason, setNeedReason] = useState<ReadonlySet<string>>(new Set())
+  // Products whose reason or note was found missing, and how often: the first gap takes the cursor each time.
+  const [needReason, setNeedReason] = useState<ReadonlyMap<string, number>>(new Map())
+  const markMissing = (ids: readonly string[]) => setNeedReason(previous => new Map(ids.map(id => [id, (previous.get(id) ?? 0) + 1])))
   // The owner's way to count: what has been picked and typed on the list, held here (in memory only) until it is submitted. Keyed by product id,
   // so it survives paging and filtering; the snapshot (name, stock seen) is what the review and the server's "marked checked" test read.
   // The counts typed are also kept on this device: one key per user, branch and task (or the plain list), frozen for this mount (an account or server switch leaves a draft with its owner).
@@ -452,6 +460,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
   const [writeScope] = useState(() => captureInventoryCheckWriteScope({ branchId, sessionId, epoch: 0 }, () => mounted.current && isCurrent()))
   const current = () => mounted.current && isCurrent() && isActorReadScopeCurrent(writeScope.readScope, false) && isActorWriteIdentityCurrent(writeScope.writeIdentity)
   const { askToConfirm, confirmDialog } = useConfirmDialog(t)
+  const { askSetCauses, setCausesDialog } = useSetCausesDialog((key, fallback = key) => { const value = t(key); return value && value !== key ? value : fallback })
   // The Tasks board looks at All branches until one is chosen (A240); several are for looking only. The server reads at most this many boards at once.
   const boardBranches = data?.branches?.length ? data.branches : taskBranches ?? []
   const boardWord = branchId || (selection.look && selection.look.split(',').length <= TASK_BOARDS_MAX_BRANCHES ? selection.look : '') || (boardBranches.length > 1 && boardBranches.length <= TASK_BOARDS_MAX_BRANCHES ? boardBranches.map(branch => branch.id).sort((a, b) => a - b).join(',') : '')
@@ -462,7 +471,17 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
   useEffect(() => { if (hubSection === 'sessions' && oneList && tasks.answered && !tasks.off) setSection('tasks') }, [hubSection, oneList, tasks.answered, tasks.off])
   // The counts made outside a task, read once the board of this branch has answered and again when it changes or the page is refreshed. Their closed pages follow the board's.
   const answeredWord = tasks.board ? (tasks.board.branchIds ? [...tasks.board.branchIds].sort((a, b) => a - b).join(',') : String(tasks.board.branchId)) : ''
-  const outside = useInventoryCheckOutsideCounts(boundary, taskBoard && answeredWord === boardWord ? boardWord : '',tasks.closedPage, `${refresh}:${tasks.board?.version ?? ''}`, tasks.answered, listScope)
+  // All branches, and the one active branch of a shop that has no other to choose, ask for the counts of every branch: one disabled since would never be listed, or approved, otherwise (M3).
+  const everyBranch = !selection.look && (!branchId || (boardBranches.length === 1 && String(boardBranches[0].id) === branchId))
+  const outsideWord = taskBoard && boardWord && answeredWord === boardWord ? everyBranch ? 'all' : boardWord : ''
+  const outside = useInventoryCheckOutsideCounts(boundary, outsideWord, tasks.closedPage, `${refresh}:${tasks.board?.version ?? ''}`, tasks.answered, listScope)
+  const activeCountBranch = (count: Pick<InventoryCheckSession, 'branch_id'>) => boardBranches.find(branch => branch.id === Number(count.branch_id))
+  /** The name a count's row carries: several branches name every row; a branch that is no longer active is always named, as such. */
+  const countBranchName = (count: InventoryCheckSession): string | undefined => {
+    const active = activeCountBranch(count)
+    if (active) return severalBoards ? active.name : undefined
+    return boardBranches.length && count.branch_name ? `${count.branch_name} (${tr('inactive', 'Inactive')})` : undefined
+  }
   useEffect(() => {
     if (taskBoard) boardView.current = { branchId, look: selection.look, branches: boardBranches, states: taskStates, mine: sessionFilters.mine, range: sessionRange, closedPage: tasks.closedPage }
   }, [taskBoard, branchId, selection.look, boardBranches, taskStates, sessionFilters.mine, sessionRange, tasks.closedPage])
@@ -934,16 +953,16 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
       const current = previous[id] ?? { selected: false, count: '', checked: false, note: '', name: product.name, seen }
       const changed = change(current)
       const next = { ...current, ...changed, name: product.name, seen: 'count' in current && current.count !== '' && keepsMovedMark(changed) ? current.seen : seen, checkAt: product.check_at ?? null, ...(keepsMovedMark(changed) ? {} : { stockMoved: undefined }) }
-      if (!next.selected && next.count === '' && next.note === '' && !Object.keys(next.lots ?? {}).length) { const rest = { ...previous }; delete rest[id]; return rest }
+      if (!next.selected && next.count === '' && next.note === '' && !next.reason && !Object.keys(next.lots ?? {}).length) { const rest = { ...previous }; delete rest[id]; return rest }
       return { ...previous, [id]: next }
     })
   }
   const draftHandlers = {
     // The total is the person's own figure: it never clears the typed dates, and typing a date never changes it.
     onCount: (product: InventoryCheckProduct, value: string) => patchDraft(product, current => ({ count: value, checked: false, selected: value.trim() !== '' ? true : current.selected })),
-    onClear: (product: InventoryCheckProduct) => patchDraft(product, () => ({ count: '', checked: false, selected: false, note: '', lots: undefined, stocked: undefined })),
+    onClear: (product: InventoryCheckProduct) => patchDraft(product, () => ({ count: '', checked: false, selected: false, note: '', reason: undefined, lots: undefined, stocked: undefined })),
     onClearLots: (product: InventoryCheckProduct) => patchDraft(product, () => ({ lots: undefined, stocked: undefined })),
-    onNote: (product: InventoryCheckProduct, value: string) => patchDraft(product, () => ({ note: value })),
+    onCause: (product: InventoryCheckProduct, change: CountCause) => patchDraft(product, () => change),
     // "Count is right": a count typed by date is from now on measured against what each date holds now, or the next Submit would be refused again.
     onConfirmMoved: (product: InventoryCheckProduct) => patchDraft(product, current => { const lots = lotsSeenNow(product, current.lots); return { stockMoved: undefined, ...(lots ? { lots } : {}) } }),
     // A count typed on one received date (ic_lot_counts). The dates are checked against the typed total, never added into it.
@@ -993,9 +1012,9 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
   async function setFromRow(product: InventoryCheckProduct): Promise<boolean> {
     const id = Number(product.id), draft = drafts[String(id)]
     if (!wiredRaw.current || !current() || !directSetOn || inFlight.current || submitAttempt.current || !rowSetReady(product, draft)) return false
-    // The reason stands in the window, under the count: it turns red there and takes the cursor.
-    const reason = draft.note.trim()
-    if (!reason) { setNeedReason(new Set([String(id)])); return false }
+    // Reason and Note stand in the window, under the count: what is missing turns red there and takes the cursor.
+    if (missingOf(draft)) { markMissing([String(id)]); return false }
+    const { reason = '', stock_reason } = stockKindNoteWire(saysOf(draft), countAsks(draft))
     inFlight.current = true; setBusy(true); setWriteError('')
     try {
       let units = rowSetDatedUnits(product, draft)
@@ -1016,13 +1035,13 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
       const confirmed = await askToConfirm(question)
       if (confirmed) swallowSecondTap()
       if (!confirmed || !current()) return false
-      const body = rowSetBody(units, Number(branchId), reason, fixStockRequestId(product.check_session_id, id) ?? createClientRequestId('inventory_set'))
+      const body = rowSetBody(units, Number(branchId), reason, fixStockRequestId(product.check_session_id, id) ?? createClientRequestId('inventory_set'), stock_reason)
       const send = () => adjustStock(body)
       let sent: unknown
       try { sent = await send() } catch (cause) { if (!isUnknownResult(cause)) throw cause; sent = await sendSetAgain(send) }
       if (!current() || !wiredRaw.current) return true
       const answer = sent as { batchId?: number; after: { lotQuantity?: number; branchQuantity: number }; lines?: Array<{ batchId: number; after: { lotQuantity: number } }>; issue_closed?: boolean }
-      const written = answer.lines ?? ('lots' in body && body.lots ? body.lots.map(line => ({ batchId: line.batchId, after: { lotQuantity: line.quantity } })) : [{ batchId: answer.batchId ?? body.batchId, after: { lotQuantity: answer.after.lotQuantity ?? body.quantity } }])
+      const written = answer.lines ?? ('lots' in body ? (body.lots ?? []).map(line => ({ batchId: line.batchId, after: { lotQuantity: line.quantity } })) : [{ batchId: answer.batchId ?? body.batchId, after: { lotQuantity: answer.after.lotQuantity ?? body.quantity } }])
       const branchAfter = answer.after.branchQuantity
       let next = wiredRaw.current
       for (const line of written) next = patchWiredRaw(next, { productId: id, branchId: Number(branchId), batchId: line.batchId, after: { lotQuantity: line.after.lotQuantity, branchQuantity: branchAfter } })
@@ -1047,6 +1066,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
         // Each refusal says what it is (a waiting count, a disabled branch, maintenance); only an unknown failure is "not saved".
         const code = refusalCode(cause)
         const refusal = code && Object.hasOwn(OWN_REFUSALS, code) ? OWN_REFUSALS[code] : await knownRefusal(cause)
+        if (stockRuleAsk(cause)) markMissing([String(id)])
         sayForProduct(product, tr(refusal?.key ?? 'inventory_check_save_failed', refusal?.fallback ?? 'Check not saved. Try again.'))
       }
       return false
@@ -1101,15 +1121,16 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
       return next
     })
   }
-  // A count that differs has no reason yet: nothing is sent, the field turns red, and the first one comes into view.
+  // A count that differs has no reason or note yet: nothing is sent, the field turns red, and the first one comes into view.
   function askReason(ids: readonly string[]) {
-    setNeedReason(new Set(ids))
+    markMissing(ids)
     setTimeout(() => {
-      const field = typeof document === 'undefined' ? null : ids.map(id => document.querySelector<HTMLInputElement>(`[data-inventory-check-row="${id}"] [data-check-reason]`)).find(Boolean)
+      const gap = typeof document === 'undefined' ? null : document.querySelector<HTMLElement>('[data-inventory-check-row] [data-stock-gap]')
+      const field = gap?.querySelector('button') ?? gap
       field?.scrollIntoView?.({ block: 'center' }); field?.focus()
     }, 50)
   }
-  const reasonText = (ids: readonly string[]) => `${tr('inventory_check_reason_required', 'Enter why the count differs.')} ${t('products')}: ${ids.map(id => drafts[id]?.name).filter(Boolean).join(', ')}`
+  const reasonText = (ids: readonly string[]) => `${ids.some(id => missingOf(drafts[id]) === 'stock_reason_required') ? tr('stock_reason_required', 'Choose a reason.') : tr('inventory_check_reason_required', 'Enter why the count differs.')} ${t('products')}: ${ids.map(id => drafts[id]?.name).filter(Boolean).join(', ')}`
   const totalOnlyText = () => tr('inventory_check_error_total_only', 'Nothing was submitted. Count the marked products as one total. Other counts are kept.')
   async function submit() {
     if (!current() || !selecting || submitBlocked || inFlight.current || selectedIds.length === 0) return
@@ -1145,14 +1166,17 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
         setWriteError(`${tr('inventory_check_confirm_moved', 'Nothing was submitted. Stock changed since you counted: confirm or change the count.')} ${t('products')}: ${movedSince.map(id => drafts[id].name).join(', ')}`)
         return
       }
-      const silent = access.fields.stock ? selectedIds.filter(id => countDiffers(drafts[id]) && !drafts[id].note.trim()) : []
+      const silent = access.fields.stock ? selectedIds.filter(id => missingOf(drafts[id])) : []
       if (silent.length) { askReason(silent); setWriteError(reasonText(silent)); return }
       const allLines: SubmissionLine[] = selectedIds.map(Number).sort((a, b) => a - b).map(productId => {
-        const entry = drafts[String(productId)], count = parseCount(entry.count), note = entry.note.trim()
+        const entry = drafts[String(productId)], count = parseCount(entry.count)
         const countedQuantity = count.kind === 'valid' ? count.value : 0
         const lots = lotCountsOn ? lotLines(entry.lots) : []
         const differs = access.fields.stock && countDiffers(entry)
-        return { productId, countedQuantity, seenQuantity: entry.seen, checked: access.fields.stock && entry.checked && !differs && !lots.length, ...(differs && note ? { note } : {}), ...(lots.length ? { lots } : {}) }
+        // A reason chosen while the count was still lower does not go with one that no longer is.
+        const { reason: note, stock_reason } = differs ? stockKindNoteWire(saysOf(entry), countAsks(entry)) : {}
+        return { productId, countedQuantity, seenQuantity: entry.seen, checked: access.fields.stock && entry.checked && !differs && !lots.length,
+          ...(note ? { note } : {}), ...(stock_reason ? { stock_reason } : {}), ...(lots.length ? { lots } : {}) }
       })
       // One submission carries at most the plan's line cap (sent in capabilities): the lines that fit go now, the rest stay as drafts for the next Submit. Nothing is refused for being long.
       // The caps are present whenever the server enforces them (ic_lot_counts, or the wired page whose plain lines go through the same writer): the split follows the caps, not the lot switch.
@@ -1218,11 +1242,11 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
       } else if (current() && !unknown && isStaleConflict(cause)) reloadAll()
       // The server names the products whose earlier count is being applied, that left a date out, or that must be one total (the refusal is the same whatever figure was typed): the person is told which, and the counts are kept.
       // A count the server found different and unexplained: the rows are read again, so the field shows, and it is marked.
-      if (current() && (cause as { code?: unknown })?.code === 'inventory_check_reason_required' && Array.isArray((cause as { productIds?: unknown }).productIds)) {
+      if (current() && ['stock_reason_required', 'stock_note_required', 'inventory_check_reason_required'].includes(String((cause as { code?: unknown })?.code)) && Array.isArray((cause as { productIds?: unknown }).productIds)) {
         askReason((cause as { productIds: unknown[] }).productIds.map(String))
         reloadAll()
       }
-      const busy = ['inventory_check_reason_required', 'inventory_check_count_in_progress', 'inventory_check_lots_incomplete', 'inventory_check_total_only'].includes(String((cause as { code?: unknown })?.code)) && Array.isArray((cause as { productIds?: unknown }).productIds)
+      const busy = ['stock_reason_required', 'stock_note_required', 'inventory_check_reason_required', 'inventory_check_count_in_progress', 'inventory_check_lots_incomplete', 'inventory_check_total_only'].includes(String((cause as { code?: unknown })?.code)) && Array.isArray((cause as { productIds?: unknown }).productIds)
         ? ((cause as { productIds: unknown[] }).productIds).map(id => draftsRef.current[String(id)]?.name).filter((name): name is string => typeof name === 'string' && name !== '') : []
       if (current()) setWriteError(refusal ? `${tr(refusal.key, refusal.fallback)}${busy.length ? ` ${t('products')}: ${busy.join(', ')}` : ''}${stale ? ` ${stale.changed.map(item => `${item.name}${item.receivedAt ? ` (${fmtDateOnly(item.receivedAt)})` : ''}: ${item.was ?? '—'} → ${item.now}`).join('; ')}` : ''}` : tr(unknown ? unknownSaveKey(cause) : 'inventory_check_save_failed', unknown ? 'Save result unknown. Check the session before retrying.' : 'Check not saved. Try again.'))
     } finally { inFlight.current = false; if (current()) setBusy(false) }
@@ -1349,7 +1373,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
   const listRowProps = { products: visibleProducts, drafts, selecting, rowRefusals, changedHere, locked: busy || !!submitAttempt.current, ...(issuingNow ? { picks, onPick: togglePick } : {}), canViewStock: access.fields.stock, canViewCounts,
     ...(access.fields.price ? { priceText, promotionRules: data?.promotionRules, exchangeRate } : {}),
     // Cost only for a viewer canViewAcquisitionCosts allows (fields.cost); the Worker sends the cost keys to nobody else either.
-    ...(access.fields.cost ? { costText: priceText, onOpenCost: setCostFor } : {}), focusRequest, onCountEntered: onCommitted, t, onOpenProduct: openDetail, ...(selecting && !issuingNow ? { onOpenCount: openCount, advanceRequest } : {}), onCount: draftHandlers.onCount, onNote: draftHandlers.onNote, onConfirmMoved: draftHandlers.onConfirmMoved, ...(sales ? { sales } : {}), ...(headerColumns ? { columnsSlot: true } : {}),
+    ...(access.fields.cost ? { costText: priceText, onOpenCost: setCostFor } : {}), focusRequest, onCountEntered: onCommitted, t, onOpenProduct: openDetail, ...(selecting && !issuingNow ? { onOpenCount: openCount, advanceRequest } : {}), onCount: draftHandlers.onCount, onCause: draftHandlers.onCause, onConfirmMoved: draftHandlers.onConfirmMoved, ...(sales ? { sales } : {}), ...(headerColumns ? { columnsSlot: true } : {}),
     ...(lotCountsOn && branchId ? { lotCounts: true, loadLots } : {}), needReason }
   const canCheckRows = fresh && canEdit && session?.status === 'open' && canWriteToServer && !lifecycleAttempt.current
   // One column header for the whole list, pinned with the controls: the rows below line up under it from 1024px.
@@ -1483,7 +1507,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
     let seenAt: string | null = null
     let held: ShownUnits | null = null
     const branchName = branchNameOf(task.branch_id)
-    const outcome = await approveThenOfferSet({ task, branchName, t, tr,approve: (target, review) => tasks.approve(target, review, seenAt), readDetails: readInventoryCheckTaskDetails, askToConfirm, setStock: body => adjustStock(body), canSet: canWriteToServer && rights.can('inventory', 'adjust'), notify, current,
+    const outcome = await approveThenOfferSet({ task, branchName, t, tr,approve: (target, review) => tasks.approve(target, review, seenAt), readDetails: readInventoryCheckTaskDetails, askToConfirm, askCauses: askSetCauses, setStock: body => adjustStock(body), canSet: canWriteToServer && rights.can('inventory', 'adjust'), notify, current,
       heldUnits: () => held,
       figuresReview: async () => {
         const details = await readInventoryCheckTaskDetails(task.id)
@@ -1500,7 +1524,9 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
     setWriteError('')
     const withStock = access.fields.stock
     let held: ShownUnits | null = null
-    const branchName = branchNameOf(Number(target.branch_id))
+    // A count of a branch disabled since is named by its own record, and no Set follows it: stock there is closed, and a Set must not land on another branch.
+    const open = branches.find(branch => branch.id === Number(target.branch_id))
+    const branchName = open?.name ?? target.branch_name ?? null
     // Nothing is approved unseen: the dialog lists what this read answers, and its revision lets the server refuse a count that changed since.
     const shown = await readInventoryCheckSession(target.id).catch(() => null)
     if (!current()) return
@@ -1520,7 +1546,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
       approve: review => tasks.approveCount(target.id, review, shown.item.revision),
       read: async () => ({ differences: (await readInventoryCheckSessionUnits(target.id)).units, branchId: target.branch_id }),
       approvedText: tr('inventory_check_count_approved', 'Count approved'),
-    }, { branchName, t, tr, askToConfirm, setStock: body => adjustStock(body), canSet: canWriteToServer && rights.can('inventory', 'adjust'), notify, current })
+    }, { branchName, t, tr, askToConfirm, askCauses: askSetCauses, setStock: body => adjustStock(body), canSet: !!open && canWriteToServer && rights.can('inventory', 'adjust'), notify, current })
     if (current()) reloadAll()
     if (current() && outcome.kind === 'refused' && outcome.code === 'inventory_check_count_changed' && !reopened) {
       notify(outcome.message, 'warning')
@@ -1710,9 +1736,9 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
           <IconAction label={t('retry')} onClick={reloadAll}><RotateCcw className="h-4 w-4" aria-hidden="true" /></IconAction>
         </div> : null}
         {sessionId && fresh && approval && session?.scope?.membership === 'submission'
-          ? <Suspense fallback={null}><InventoryCheckApprovalPanel approval={approval} items={items} canDecide={canDecide} canClose={canClose} busy={busy} refused={refusedLines} lineErrors={lineErrors} t={t}
-            onApprove={() => { void decideApproval('approve') }} onReject={() => { void decideApproval('reject') }} onClose={() => { void decideApproval('close') }}
-            onAccept={productId => { void decideApproval('approve', [productId]) }} onModify={(productId, figures) => decideLine({ productId, action: 'modify', ...figures })}
+          ? <Suspense fallback={null}><InventoryCheckApprovalPanel approval={approval} items={items} branchId={Number(session.branch_id)} canDecide={canDecide} canClose={canClose} busy={busy} refused={refusedLines} lineErrors={lineErrors} t={t}
+            onApprove={choices => { void decideApproval('approve', undefined, choices) }} onReject={() => { void decideApproval('reject') }} onClose={() => { void decideApproval('close') }}
+            onAccept={(productId, choices) => { void decideApproval('approve', [productId], choices) }} onModify={(productId, figures) => decideLine({ productId, action: 'modify', ...figures })}
             onRejectLine={productId => { void decideLine({ productId, action: 'reject' }) }} onReopen={productId => { void decideLine({ productId, action: 'reopen' }) }} /></Suspense> : null}
         {sessionId && fresh && !approval && session?.review && !session.review.task_open
           ? <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs" data-count-approval={session.review.state}>
@@ -1729,7 +1755,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
         </div>
           : tasks.board ? <><InventoryCheckTasksList board={tasks.board} t={t} deviceCounts={draftCountOfTask} canWork={access.canWorkTasks} busy={tasks.busy}
             onPickup={task => { void pickupTask(task) }} onApprove={task => { void approveTask(task) }} onDetails={task => setDetailsId(task.id)}
-            states={taskStates} branchName={severalBoards ? id => branches.find(branch => branch.id === id)?.name : undefined} counts={outside}onCountOpen={count => setCountId(count.id)} onCountApprove={count => { void approveCount(count) }} />{!taskStates || isMultiActive(taskStates, 'closed') ? <InventoryCheckTasksPager board={{ closed: closedPages }} t={t} onPage={tasks.setClosedPage} /> : null}</>
+            states={taskStates} branchName={severalBoards ? id => branches.find(branch => branch.id === id)?.name : undefined} countBranch={countBranchName} counts={outside}onCountOpen={count => setCountId(count.id)} onCountApprove={count => { void approveCount(count) }} />{!taskStates || isMultiActive(taskStates, 'closed') ? <InventoryCheckTasksPager board={{ closed: closedPages }} t={t} onPage={tasks.setClosedPage} /> : null}</>
             : tasks.failed || tasks.off || tasks.refusal ? null : <ListSkeleton loadingText={t('loading')} />)
           : section === 'sessions' ? (fresh && sessions?.items.length ? <InventoryCheckSessionsList items={sessions.items} t={t} onOpen={item => {
             // A pickup holds no items: its row opens the task it is for, never a session sheet.
@@ -1752,8 +1778,8 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
         </div> : null}
         {pagerNode('bottom')}
         {detailNow && fresh ? <Suspense fallback={null}><InventoryCheckDetail product={detailNow} covered={confirmDialog !== null} onScan={(code, origin) => { setDetail(null); setGunScan({ code, token: ++scanSeq.current, origin }) }} count={selecting && !issuingNow && !sessionId && !detailNow.is_group && detailNow.checkable !== false ? {
-          draft: drafts[String(detailNow.id)], lotCounts: lotCountsOn && !!branchId, loadLots, canViewCounts, locked: busy || !!submitAttempt.current, focus: countFocus, refused: !!rowRefusals[String(detailNow.id)], needReason: needReason.has(String(detailNow.id)), error: writeError === errorBefore ? '' : writeError,
-          onCount: draftHandlers.onCount, onNote: draftHandlers.onNote, onConfirmMoved: draftHandlers.onConfirmMoved, onLotCount: draftHandlers.onLotCount, onClear: draftHandlers.onClear, onClearLots: draftHandlers.onClearLots,
+          draft: drafts[String(detailNow.id)], lotCounts: lotCountsOn && !!branchId, loadLots, canViewCounts, locked: busy || !!submitAttempt.current, focus: countFocus, refused: !!rowRefusals[String(detailNow.id)], needReason: needReason.get(String(detailNow.id)), error: writeError === errorBefore ? '' : writeError,
+          onCount: draftHandlers.onCount, onCause: draftHandlers.onCause, onConfirmMoved: draftHandlers.onConfirmMoved, onLotCount: draftHandlers.onLotCount, onClear: draftHandlers.onClear, onClearLots: draftHandlers.onClearLots,
           onSet: lotCountsOn && directSetOn ? setFromRow : undefined, onAdvance: () => setAdvanceRequest(previous => ({ id: detailNow.id, token: (previous?.token ?? 0) + 1 })) } : undefined} observation={observations[String(detailNow.id)]} unavailable={unavailableIds.has(String(detailNow.id))} fields={access.fields} priceText={access.fields.price ? priceText : undefined} promotionRules={data?.promotionRules} exchangeRate={exchangeRate} fmtUSD={fmtUSD} fmtKHR={fmtKHR} navigateTo={navigateTo} t={t} onClose={() => setDetail(null)}
           onFixStock={fixOpening ? () => openFixStock(fixOpening) : undefined}
           onOpenRequest={offered && !selection.look && detail.check_pending === true && pendingSessionOf(detail) && detail.check_branch_id != null ?() => openRequest(String(detail.check_branch_id), String(pendingSessionOf(detail))) : undefined}
@@ -1772,6 +1798,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
           onOpen={() => { leaveSheet(); setSection('products'); onSelect({ branchId: String(sheetCount.branch_id), sessionId: sheetCount.id, creatorName: sheetCount.creator_name ?? null, fromTasks: true }) }}
           onApprove={() => { leaveSheet(); void approveCount(sheetCount) }} onHistory={() => { leaveSheet(); setHistoryTarget(sheetCount.id); setHistoryPage(1) }} /> : null}
         {confirmDialog}
+        {setCausesDialog}
       </div>
     </HubSectionNav>
   </div>

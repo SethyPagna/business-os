@@ -157,6 +157,7 @@ runTest('every showTime in the app lands on a component that forwards it to the 
     StatsRangeRow: 'components/shared/StatsRangeRow.tsx',
     DateTimeRangePicker: 'components/shared/DateTimeRangePicker.tsx',
     ExportRangeDialog: 'components/shared/ExportRangeDialog.tsx',
+    ExportStepsDialog: 'components/shared/ExportStepsDialog.tsx',
   }
   const strangers = uses.filter((use) => !(use.tag in forwarders) && !/DateTimeRangePicker\.tsx$/.test(use.file))
   assert.deepEqual(strangers, [], 'a showTime on a component outside the picker chain would print dates only; route it through StatsRangeRow or the picker')
@@ -164,6 +165,7 @@ runTest('every showTime in the app lands on a component that forwards it to the 
   assert.ok(forwardsShowTime('components/shared/StatsStrip.tsx', 'StatsRangeRow'), 'StatsStrip -> StatsRangeRow')
   assert.ok(forwardsShowTime('components/shared/StatsRangeRow.tsx', 'DateTimeRangePicker'), 'StatsRangeRow -> DateTimeRangePicker')
   assert.ok(forwardsShowTime('components/shared/ExportRangeDialog.tsx', 'StatsRangeRow'), 'ExportRangeDialog -> StatsRangeRow')
+  assert.ok(forwardsShowTime('components/shared/ExportStepsDialog.tsx', 'StatsRangeRow'), 'ExportStepsDialog -> StatsRangeRow')
   const picker = readFileSync(join(srcRoot, 'components/shared/DateTimeRangePicker.tsx'), 'utf8')
   assert.match(picker, /rangeTriggerEndpoints\(value, showTime\)/, 'the picker prints its trigger from showTime')
   // The pages the owner named, by file.

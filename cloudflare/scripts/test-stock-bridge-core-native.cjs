@@ -146,7 +146,7 @@ async function main() {
     assert.equal(calls,beforeCalls); assert.equal(state(), before)
   })
   await check('actual lot SET and replay keep guarded history with physical effects', async () => {
-    const input = { productId: 1001, branchId: 1, batchId: 1001, setScope: 'lot', quantity: 6, reason: 'Fixture count' }
+    const input = { productId: 1001, branchId: 1, batchId: 1001, setScope: 'lot', quantity: 6, reason: 'Fixture count', stock_reason: 'Correction' }
     const response = await set.applyStockLotSet(db, actor, 'bridge-native-set-01', input)
     assert.equal(response.status, 200, JSON.stringify(response)); assert.deepEqual(totals(), [6,6,6])
     const before = state(); const replay = await set.applyStockLotSet(db, actor, 'bridge-native-set-01', input)

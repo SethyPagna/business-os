@@ -46,7 +46,7 @@ function kit() {
       assert.equal(s.status, 201, JSON.stringify(s.json))
       const rj = await ic('admin', 'POST', `/sessions/${s.json.item.id}/approval/lines`, { productId: product, action: 'reject', requestId: w.rid('rj') }); assert.equal(rj.status, 200, JSON.stringify(rj.json))
     },
-    lotSet: async (product = 130) => { await sleep(4); return w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: product, branchId: 1, batchId: product * 10 + 1, quantity: 2, expectedLotQuantity: 3, reason: 'Physical count', client_request_id: 'inventory_set_' + w.rid('a') }) },
+    lotSet: async (product = 130) => { await sleep(4); return w.call('admin', 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: product, branchId: 1, batchId: product * 10 + 1, quantity: 2, expectedLotQuantity: 3, reason: 'Physical count', stock_reason: 'Correction', client_request_id: 'inventory_set_' + w.rid('a') }) },
     undo: async (hid) => { await sleep(4); return w.call('admin', 'POST', `/api/action-history/${hid}/undo`, {}) },
     status: (id) => w.row('SELECT status FROM inventory_check_sessions WHERE id=?', id).status,
   }

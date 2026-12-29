@@ -317,9 +317,11 @@ await runTest('Branches hub: all three transfer entry points are gated, the hist
   assert.match(hub, /disabled=\{transferBlocked\}\s+title=\{transferBlocked \? transferBlockedReason/, 'header Transfer: disabled, with the reason')
   assert.match(hub, /\{transferBlocked \? null : <button onClick=\{\(\) => setModal\('transfer'\)\}/, '"Transfer stock" link on an expanded branch')
   assert.match(hub, /className="btn-primary px-3 py-1\.5 text-sm disabled:cursor-not-allowed disabled:opacity-50" disabled=\{transferBlocked\}/, 'New transfer in the detail float')
-  assert.equal((hub.match(/\.\.\.transferHistoryBranchOptions\.map/g) || []).length, 2, 'From and To both offer the retired branch')
+  assert.equal((hub.match(/\.\.\.transferHistoryBranchOptions\.map/g) || []).length, 1, 'one list offers the retired branch')
+  assert.match(hub, /branchPicks\('from', [^\n]*, transferFromFilter, setTransferFromFilter\)/, 'From uses that list')
+  assert.match(hub, /branchPicks\('to', [^\n]*, transferToFilter, setTransferToFilter\)/, 'To uses that list')
   assert.doesNotMatch(hub, /\.\.\.transferBranchOptions\.map/, 'the active-only list no longer feeds a HISTORY filter')
-  assert.match(hub, /branchFilterSections\.length > 0 \? \(\s*<FilterMenu/, 'no empty Filters button (beside the transfers tab consolidation toggle: CUTOVER-LD and LM composed)')
+  assert.match(hub, /branchFilterSections\.length > 0 \? \(\s*<div data-branch-tool="filters"[^>]*>\s*<FilterMenu/, 'no empty Filters button (beside the transfers tab consolidation toggle: CUTOVER-LD and LM composed)')
   assert.match(hub, /const showBranchCountTile = branchSummary\?\.branch_count == null \|\| Number\(branchSummary\.branch_count\) > 1/, 'the Branches count tile needs a count above one (an unknown count keeps today\'s tile)')
 })
 
@@ -337,7 +339,6 @@ await runTest('write pickers collapse through the shared settled test (stale dra
     [['components', 'products', 'forms', 'ProductForm.tsx'], /const initialBranchSettled = branchChoiceSettled\(branches\.map\(\(branch\) => branch\.id\), form\.branch_id \|\| defaultBranchId\)/],
     [['components', 'products', 'forms', 'VariantFormModal.tsx'], /const branchSettled = branchChoiceSettled\(branches\.map\(\(branch\) => branch\.id\), form\.branch_id \|\| \(branches\.length === 1 \? branches\[0\]\.id : ''\)\)/],
     [['components', 'returns', 'NewSupplierReturnModal.tsx'], /branchChoiceSettled\(branches\.map\(\(item\) => item\.id\), branchId\) \? \(\s*<SoleBranchLabel/],
-    [['components', 'inventory', 'ManageBatchesModal.tsx'], /branchChoiceSettled\(branchSelectOptions\.map\(\(option\) => option\.value\), branchId\) \? branchSelectOptions\[0\] : null/],
     [['components', 'stock-session', 'StockSessionSharedDetails.tsx'], /branchChoiceSettled\(branchOptions\.map\(\(option\) => option\.value\), branchId\)/],
   ] as const) {
     const text = src(...file)

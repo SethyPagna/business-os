@@ -314,6 +314,7 @@ async function updateStepSaysUnknown(run) {
   fs.writeFileSync(path.join(cf, 'package-lock.json'), JSON.stringify({ packages: { 'node_modules/wrangler': { version: '4.116.0' } } }))
   fs.writeFileSync(path.join(cf, 'node_modules', 'wrangler', 'package.json'), JSON.stringify({ version: '4.116.0' }))
   for (const file of lib.GUARD_MIGRATIONS) fs.copyFileSync(path.join(REPO, 'cloudflare', 'migrations', file.name), path.join(cf, 'migrations', file.name))
+  fs.writeFileSync(path.join(cf, 'migrations', '0001_base.sql'), '-- already in the ledger: a release without it would be an older version\n')
   fs.writeFileSync(path.join(cf, 'migrations', '0300_next.sql'), 'CREATE TABLE next (id);')
 
   const db = turso()
@@ -338,6 +339,9 @@ async function updateStepSaysUnknown(run) {
   const recordDir = path.join(records, 'one')
   fs.mkdirSync(recordDir, { recursive: true })
   const ctx = { args: {}, dryRun: false, ci: true, sha, subject: 'x', releaseDir, repoRoot: REPO, worktrees: [], records, recordDir, state: {}, databaseEnv: ENV, databaseFetch: lost().fetchImpl }
+  // The step also asks the site which version is live (test-deploy-kit-pure.cjs): nobody answers here.
+  const { httpGet } = ex
+  ex.httpGet = async () => ({ status: 0, headers: {}, body: '' })
   try {
     const stepped = await run('migrations', ctx)
     assert.equal(stepped.ok, false, stepped.text)
@@ -369,6 +373,7 @@ async function updateStepSaysUnknown(run) {
   } finally {
     lib.DATABASES.push(...others)
     lib.validateGuardState = validate
+    ex.httpGet = httpGet
     if (confirmWord === undefined) delete process.env.RELEASE_CONFIRM
     else process.env.RELEASE_CONFIRM = confirmWord
     db.server.close()

@@ -5,7 +5,7 @@ import { Hono, type Context } from 'hono'
 import { executeStockTransaction, stockTransactionRefusal, stockTransactionStatementCount } from '../lib/stockTransaction'
 import { acquisitionCostResponses, canEditAcquisitionCosts, canViewAcquisitionCosts, hasCatalogCostWrite, SUPPLIER_VIEW_REFUSAL, canViewSupplier, copyUnseenSupplier, dropUnseenBlankSupplier } from '../lib/acquisitionCostAccess'
 import { roundMoney4 } from '../lib/moneyPrecision'
-import { PRODUCT_SUPPLIER_REFUSAL, productSupplierChanged } from '../lib/productSupplierGate'
+import { COUNTS_FOR_NO_OTHER_SQL, PRODUCT_SUPPLIER_REFUSAL, productSupplierChanged, SUPPLIER_DATES_REFUSALS, writeSupplierOnDates, type SupplierDate } from '../lib/productSupplierGate'
 import { PRODUCT_DISCOUNT_PRICE_FIELDS, PRODUCT_DISCOUNT_PRICE_REFUSAL, PRODUCT_DISCOUNT_SELECT, keepStoredDiscountRendering, normalizeProductDiscountBody, productDiscountChanged, productDiscountWindowNeedsStored, productDiscountWindowRefusal } from '../lib/productDiscountGate'
 import { enqueueImageNormalization } from '../lib/imageAudit'
 import { getDb } from '../lib/db'
@@ -34,6 +34,8 @@ import { attachBeforeQty, buildStockLedgerQuery, decodeStockLedgerCursor, ledger
 import { laterOpenSets, type LaterOpenSet } from '../lib/stockRevertEffect'
 import { buildStockInSessionListQuery, parseStockInSessionKey, readStockInSessionsPage, stockInSessionKeyCountSql, stockInSessionLineParams, stockInSessionLinesSql, STOCK_RECEIPT_TYPE_SQL } from '../lib/stockInSessionsQuery'
 import { getProductSalesBreakdown, productLedgerGroups } from '../lib/productSalesLedger'
+import { typedDateForStorage } from '../lib/batchCode'
+import { CLEANUP_REMOVAL_APPLIER, removalHistoryStatement } from '../lib/productBulkRemoval'
 import { businessToday, localRangeClockError, localDateExpr, localMonthExpr } from '../lib/businessDateWindow'
 import { isPublicImageFormat, UNSUPPORTED_IMAGE_MESSAGE, validateUploadedBuffer, type DetectedUploadFormat } from '../lib/uploadSecurity'
 import { checkRateLimit, getClientIp } from '../lib/rateLimit'
@@ -48,16 +50,17 @@ import { barcodeIdentityMatches, canonicalProductBarcode, findDuplicateProductGr
 import { lotRemainingSql } from '../lib/lotRemaining'
 import { compareCosts, normalizeProductGroupName } from '../lib/productDetailRule'
 import type { CostVerdict, MergedCostOutlier } from '../lib/productDetailRule'
-import { captureProductMergeGroupGraph, productMergeGroupGraphGuard, type AtomicMergeGraphReceipt, prepareAtomicMergeGraphReceipt, buildAtomicMergeHistoryStatements, closeStockSessionsStatements, readOpenStockSessions, finalizeAtomicMergeHistory, mergeStateFingerprint, PRODUCT_MERGE_GROUP_ACTION_KIND, PRODUCT_MERGE_GROUP_CHILD_KIND, productMergeGroupPrefixFingerprint, registerMergeFold, registerProductMergeGroupRedo, recordSupplierBackfillSnapshot, MERGE_REPARENT_TABLES, type AtomicMergeKnownIds, type AtomicMergeStatement, type MergeReversal, type MergeStockDisposition, type ProductMergeKeeperChoice } from '../lib/undoAppliers'
+import { captureProductMergeGroupGraph, productMergeGroupGraphGuard, type AtomicMergeGraphReceipt, prepareAtomicMergeGraphReceipt, buildAtomicMergeHistoryStatements, closeStockSessionsStatements, readOpenStockSessions, finalizeAtomicMergeHistory, mergeStateFingerprint, PRODUCT_MERGE_GROUP_ACTION_KIND, PRODUCT_MERGE_GROUP_CHILD_KIND, productMergeGroupPrefixFingerprint, registerMergeFold, registerProductMergeGroupRedo, MERGE_REPARENT_TABLES, TRANSFER_BATCH_IDENTITY_TRIGGER_SQL, TRANSFER_MEMBERS_IMMUTABLE_TRIGGER_SQL, type AtomicMergeKnownIds, type AtomicMergeStatement, type MergeRemoval, type MergeReversal, type MergeStockDisposition, type ProductMergeKeeperChoice } from '../lib/undoAppliers'
+import { checkMergeWriteOff } from '../lib/stockKindRule'
 import { INVALID_RESOLVE_CHOICES_CODE, KEEPER_CHOICE_BEFORE_SQL, MERGE_APPLIED_PROBE_SQL, ProductResolveChoiceError, RESOLVE_EDIT_PERMISSION_CODE, keeperChoiceBefore, keeperChoiceStatements, mergeFailedBody, parseProductResolveChoices, resolveChoicesTypeValues, resolveChoiceValues, type ProductResolveChoices, type ResolveChoiceValues } from '../lib/productResolveChoices'
-import { createProductMergeClusterPlan, isMergePriceEditError, MERGE_COST_FIELDS, MERGE_PRICE_EDIT_CODE, MERGE_PRICE_EDIT_MESSAGE, MERGE_PRICE_FIELDS, mergePriceEditError, mergePriceOverrides, parseProductMergeClusterPlan, productMergeCaseKey, productMergeCasAssertion, productMergeNumericError, productMergeSourceUnmovedAssertion, MERGE_CONFLICT_RETRY, productMergePlanKeeperMatches, productMergePlanSourceMemberMatches, resolveProductMergeClusterPlanEconomics, resolveProductMergeEconomics, type ProductMergeClusterPlan, type ProductMergeEconomics, type ProductMergeNumericIssue } from '../lib/productMerge'
+import { createProductMergeClusterPlan, isMergePriceEditError, MERGE_COST_FIELDS, MERGE_PRICE_EDIT_CODE, MERGE_PRICE_EDIT_MESSAGE, MERGE_PRICE_FIELDS, mergePriceEditError, mergePriceOverrides, parseProductMergeClusterPlan, productMergeCaseKey, productMergeCasAssertion, productMergeNumericError, productMergeSourceUnmovedAssertion, MERGE_CONFLICT_RETRY, MERGE_REMOVE_STOCK_CODE, MERGE_REMOVE_STOCK_MESSAGE, productMergePlanKeeperMatches, productMergePlanSourceMemberMatches, resolveProductMergeClusterPlanEconomics, resolveProductMergeEconomics, type ProductMergeClusterPlan, type ProductMergeEconomics, type ProductMergeNumericIssue } from '../lib/productMerge'
 import { sendTelegramEvent } from '../lib/telegram'
 import { PRODUCT_EDIT_ALERT_HEADING, PRODUCT_MERGE_ALERT_HEADING, formatProductEditAlertLines, formatProductMergeAlertLines, productEditAlertFields } from '../lib/productEditAlert'
 import { CATALOG_COST_DERIVE_SQL, COST_MIRROR_COLUMNS, HALF_UP_4DP, isCostRoundingOf, catalogCostRecomputeIfChangedSql, costEntryActorParams, costMirrorSql, typedCostEntriesBeforeWriteSql } from '../lib/catalogCostRecompute'
 import { explicitCostReviewWritePlan, mergeCostOutcome, mergeCostReviewStatements, mergeCostAuthorityUsdSql, type MergeCostFallback, type MergeCostOutcome } from '../lib/productCostReview'
 import { PRODUCT_MERGE_READ_BATCH_MAX_STATEMENTS, productMergeSourceExtent, readProductMergeCaseSnapshot, readProductMergeDependentLotSnapshots, planProductMergeCaseSnapshot, planProductMergeDependentLotSnapshots, runProductMergeReadBatch, type ProductMergeReadPlan } from '../lib/productMergeSnapshot'
 import type { ProductMergeCaseSnapshot, ProductMergeLotSnapshot } from '../lib/productMergeSnapshot'
-import { isMergeableLot, matchDuplicateLots, mergeLotReceivedDate, planFoldedLotMetadata, type MergeLotRow } from '../lib/productMergeLots'
+import { isMergeableLot, matchDuplicateLots,mergeLotReceivedDate, planFoldedLotMetadata, type MergeLotRow } from '../lib/productMergeLots'
 import {
   PRODUCT_CONFLICT_MERGE_MANIFEST_VERSION,
   ProductConflictMergeValidationError,
@@ -877,7 +880,7 @@ async function expandSearchResultsToNameSiblings(env: Env, items: Array<Record<s
   for (const item of items) {
     const rawName = String(item.name || '').trim().replace(/\s+/g, ' ')
     if (!rawName) continue
-    const key = rawName.toLowerCase()
+    const key = sqliteNameKey(rawName)
     if (!namesByKey.has(key)) namesByKey.set(key, rawName)
   }
   if (!namesByKey.size) return items
@@ -2285,12 +2288,11 @@ app.get('/:id/supplier-purchases', async (c) => {
 // D5 (Part 578, item 3): attribute a supplier to this product's UNATTRIBUTED
 // lots after the fact. Supplier attribution lives on the lot (0062); a lot whose
 // name never matched a suppliers row at receive time keeps supplier_id NULL and
-// "stays linkable later" -- this is that later linking. Only lots with
-// supplier_id IS NULL are touched (never re-attributes an already-linked lot);
-// when batchIds is given, the set is narrowed to those (still NULL-only). Fully
-// undoable/redoable via the supplier.backfill applier -- the reversal (each
-// lot's prior supplier_id/_name) goes to undo_snapshots, a small action_history
-// row points at it. Gated by the products EDIT action (attributing a lot's
+// "stays linkable later" -- this is that later linking. A lot that counts for
+// a supplier is never touched; when batchIds is given, all of those lots are
+// written or none. The write, its Undo (supplier.backfill applier) and the audit
+// row are one batch: writeSupplierOnDates in lib/productSupplierGate.ts, shared
+// with POST /suppliers/attribute-lots. Gated by the products EDIT action (attributing a lot's
 // supplier is a product edit), full tier -- the same tier the applier demands -- and by products:supplier.
 app.post('/:id/suppliers/backfill', async (c) => {
   const user = c.get('user')
@@ -2309,43 +2311,45 @@ app.post('/:id/suppliers/backfill', async (c) => {
   const supplier = await db.prepare('SELECT id, name FROM suppliers WHERE id = ?').get<{ id: number; name: string }>([supplierId])
   if (!supplier) return c.json({ error: 'Supplier not found' }, 404)
 
-  // Optional narrowing to specific lots (still NULL-only below). Non-integer
-  // entries are dropped; an explicitly empty list means "nothing selected".
+  // The ticked dates: all of them are written or none. An explicitly empty list means "nothing selected".
+  // Without a list (a page opened before the last update) every date in use without a supplier is meant.
   const rawIds = Array.isArray(body.batchIds) ? body.batchIds : null
-  const wantIds = rawIds == null ? null : rawIds.map(Number).filter((n) => Number.isInteger(n) && n > 0)
+  const wantIds = rawIds == null ? null : [...new Set(rawIds.map(Number))]
+  if (wantIds?.some((id) => !Number.isSafeInteger(id) || id <= 0)) return c.json({ error: 'Choose the received dates again.' }, 400)
   if (wantIds != null && wantIds.length === 0) {
     return c.json({ success: true, updated: 0, actionHistoryId: null })
   }
-  const narrow = wantIds != null ? ` AND id IN (${wantIds.join(',')})` : ''
-
-  // The lots this backfill will touch: this product's active, still-
-  // unattributed lots (optionally narrowed to the chosen ids). Capture each
-  // lot's prior attribution for the reversal.
   const targets = await db.prepare(
-    `SELECT id, supplier_id, supplier_name FROM product_batches
-     WHERE variant_product_id = @productId AND is_active = 1 AND supplier_id IS NULL${narrow}`,
-  ).all<{ id: number; supplier_id: number | null; supplier_name: string | null }>({ productId })
+    `SELECT b.id, b.variant_product_id, b.supplier_id, b.supplier_name, b.is_active, ${COUNTS_FOR_NO_OTHER_SQL} AS free FROM product_batches b
+     WHERE b.variant_product_id = @productId AND ${wantIds ? 'b.id IN (SELECT value FROM json_each(@ids))' : 'b.is_active = 1 AND b.supplier_id IS NULL'}`,
+  ).all<SupplierDate & { is_active: number; free: number }>({ productId, supplierId, ...(wantIds ? { ids: JSON.stringify(wantIds) } : {}) })
+  if (wantIds && (targets.length !== wantIds.length || targets.some((t) => Number(t.is_active) !== 1))) {
+    const [refusal, status] = SUPPLIER_DATES_REFUSALS.date_gone
+    return c.json(refusal, status)
+  }
   if (!targets.length) {
     return c.json({ success: true, updated: 0, actionHistoryId: null })
   }
-  const ids = targets.map((t) => Number(t.id))
-  await db.prepare(
-    `UPDATE product_batches SET supplier_id = @supplierId, supplier_name = @name, updated_at = CURRENT_TIMESTAMP
-     WHERE id IN (${ids.join(',')})`,
-  ).run({ supplierId, name: supplier.name })
-
-  const undoRecord = await recordSupplierBackfillSnapshot(c.env, user, {
-    productId,
-    supplierId,
-    supplierName: supplier.name,
-    lots: targets.map((t) => ({ id: Number(t.id), prevSupplierId: t.supplier_id == null ? null : Number(t.supplier_id), prevSupplierName: t.supplier_name ?? null })),
+  // The same save again after a lost answer.
+  if (targets.every((t) => Number(t.supplier_id) === supplierId)) return c.json({ success: true, updated: 0, already: true, actionHistoryId: null })
+  const taken = targets.filter((t) => !t.free)
+  if (taken.length) {
+    const others = [...new Set(taken.map((t) => String(t.supplier_name ?? '').trim()).filter(Boolean))].slice(0, 3).join(', ')
+    return c.json({ error: `Some of these received dates already count for ${others || 'another supplier'}. Untick them, or choose that supplier.`, code: 'supplier_already_set' }, 409)
+  }
+  const written = await writeSupplierOnDates(db, {
+    supplier, dates: targets, scope: 'products', by: { id: user?.id ?? null, name: actorSnapshot(user) },
+    audit: buildAuditStatement(user?.id ?? null, actorSnapshot(user), 'supplier_backfill', 'product', productId, { supplierId, lots: targets.length }),
   })
+  if (!written.saved) {
+    const [refusal, status] = SUPPLIER_DATES_REFUSALS[written.reason]
+    return c.json(refusal, status)
+  }
 
-  await audit(c.env, user?.id ?? null, actorSnapshot(user), 'supplier_backfill', 'product', productId, { supplierId, lots: ids.length })
   await bumpVersion(c.env, 'products')
   c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'update' }))
   c.executionCtx.waitUntil(broadcast(c.env, 'inventory', { action: 'update' }))
-  return c.json({ success: true, updated: ids.length, actionHistoryId: undoRecord?.actionHistoryId ?? null })
+  return c.json({ success: true, updated: targets.length, actionHistoryId: written.historyId })
 })
 
 // D1 (Part 415): the Products page's Stock Change ledger -- one row per
@@ -2810,11 +2814,12 @@ async function findSameProductIdentityProduct(
   name: string,
   barcode: unknown,
   excludeId: number | null,
+  self: { name: string | null; barcode: string | null } | null,
 ): Promise<{ id: number; name: string; barcode: string; cost_price_usd: number | null; cost_price_khr: number | null } | null> {
   // The lookup itself (the name-group SQL narrow + pickSameIdentityRow) lives
   // in lib/productIdentity.ts so the review applier judges a queued create or
   // edit at approval by this very rule.
-  return findSameIdentityProduct(getDb(env), name, barcode, excludeId)
+  return findSameIdentityProduct(getDb(env), name, barcode, excludeId, self)
 }
 
 // The Sep 16 2026 create-fold (a create that identifies as the SAME product as an existing active row folds into
@@ -2890,7 +2895,7 @@ app.post('/', async (c) => {
   // reviewer approves. The tier test is maybeQueueForReview's own.
   const duplicate = getPermissionTier(user, 'products') === 'review'
     ? null
-    : await findSameProductIdentityProduct(c.env, name, body.barcode, null)
+    : await findSameProductIdentityProduct(c.env, name, body.barcode, null, null)
   if (duplicate) {
     // Owner ruling 16 (13 Oct 2026): a starting quantity typed on a fold is recorded as a normal stock-in in the
     // same D1 batch as the fold; refused, never silently dropped (lib/createFold.ts).
@@ -3178,6 +3183,7 @@ const PRODUCT_UPDATE_FIELDS = new Set([
 app.put('/:id', async (c) => {
   const user = c.get('user')
   const body = (await c.req.json<Record<string, unknown>>().catch(() => ({}))) as Record<string, unknown>
+  if (body.expiry_date !== undefined) body.expiry_date = typedDateForStorage(body.expiry_date)
   const statusRefusal = productStatusInputRefusal(c, body)
   if (statusRefusal) return statusRefusal
   if (hasCatalogCostWrite(body, user)) {
@@ -3236,9 +3242,8 @@ app.put('/:id', async (c) => {
   // No-op when the client sends no token, so token-less/bulk writes are
   // unaffected; a missing row surfaces as a 'deleted' conflict.
   try { await assertProductsActive(getDb(c.env), [Number(id)]) } catch (error) {
-    const refusal = productStockGuardError(error)
-    if (refusal) return c.json({ success: false, code: refusal.code, error: refusal.message }, 409)
-    throw error
+    if (!productStockGuardError(error)) throw error
+    return c.json({ success: false, code: 'product_removed_or_merged', error: 'This product was removed or merged into another one. Refresh the list.' }, 409)
   }
   // With `seen` the edit is judged field by field and the row's time stamp is not asked: every sale moves it.
   // Hidden figures are named, never sent back.
@@ -3385,22 +3390,27 @@ app.put('/:id', async (c) => {
   // neither does a full-form save that re-sends the name and barcode the row
   // already has.
   // "Rename the brand everywhere" travels with the save: nothing is written until it is confirmed, and the right is checked first.
-  let brandRename: { from: string; to: string } | null = null
+  let brandRename: { from: string; to: string; edited: { id: number; brand: string | null; brands: string | null; brand_compact: string | null } } | null = null
   if (body.__brand_scope === 'all' && body.brand !== undefined) {
     // The brand the person was asked about, never one read from a row somebody else may have changed since. A page that
     // names none gets the row's brand only while it is still the one the page opened with.
-    const held = await getDb(c.env).prepare('SELECT brand FROM products WHERE id = @id').get<{ brand: string | null }>({ id })
+    const held = await getDb(c.env).prepare('SELECT brand, brands, brand_compact FROM products WHERE id = @id').get<{ brand: string | null; brands: string | null; brand_compact: string | null }>({ id })
     const current = String(held?.brand || '').trim()
     const from = String(body.__brand_from ?? '').trim() || (!seen || sameWords(seen.brand, current) ? current : '')
     const to = String(body.brand || '').trim()
     if (!from) renamedAlone.push('brand')
     else if (to && !sameWords(from, to)) {
       if (getActionTier(user, 'products', 'manage_lookups') !== 'full') return c.json({ error: 'You do not have permission to perform this action' }, 403)
-      brandRename = { from, to }
+      brandRename = { from, to, edited: { id: Number(id), brand: held?.brand ?? null, brands: held?.brands ?? null, brand_compact: held?.brand_compact ?? null } }
     }
   }
   delete body.__brand_scope
   delete body.__brand_from
+  // A save that merges or waits for review answers early and carries no brand rename: it says so.
+  const notCarried = () => {
+    const names = [...new Set([...renamedAlone, ...(brandRename ? ['brand' as const] : [])])]
+    return names.length ? { renamed_alone: names } : {}
+  }
   if (body.barcode !== undefined) {
     const nextBarcodeText = String(body.barcode ?? '').trim()
     if (SCIENTIFIC_NOTATION_BARCODE.test(nextBarcodeText)) {
@@ -3431,7 +3441,7 @@ app.put('/:id', async (c) => {
     // key and no longer reaches this block at all.
     const { nextName, nextBarcode, changesIdentity } = resolveProductIdentityEdit(current, body)
     if (changesIdentity) {
-      const duplicate = await findSameProductIdentityProduct(c.env, nextName, nextBarcode, Number(id))
+      const duplicate = await findSameProductIdentityProduct(c.env, nextName, nextBarcode, Number(id), current as { name: string | null; barcode: string | null })
       // An Undo / Redo never merges: another product holds the old name now, so the name and barcode stay as they are.
       if (duplicate && restoring) {
         for (const field of ['name', 'barcode'] as const) {
@@ -3556,7 +3566,7 @@ app.put('/:id', async (c) => {
           // The edit renamed this row onto an existing identity and folded it in: that is a merge, announced as one.
           announceProductAlert(c, user, PRODUCT_MERGE_ALERT_HEADING, formatProductMergeAlertLines({ kept: String(duplicate.name || ''), merged: String(dupRow.name || ''), by: actorSnapshot(user) }))
           mergedAndFolded = true
-          return c.json(normalProductWriteResponse({ item, product: item, id: duplicate.id, merged_into: duplicate.id, success: true, foldResult: { quantityMoved: foldResult.quantityMoved, batchesMoved: foldResult.batchesMoved } }))
+          return c.json(normalProductWriteResponse({ item, product: item, id: duplicate.id, merged_into: duplicate.id, success: true, foldResult: { quantityMoved: foldResult.quantityMoved, batchesMoved: foldResult.batchesMoved }, ...notCarried() }))
         } finally {
           await bumpVersion(c.env, 'products')
           if (mergedAndFolded) c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'update', id: duplicate.id }))
@@ -3576,7 +3586,7 @@ app.put('/:id', async (c) => {
       if (body.__rename_scope === 'group') {
         const groupRows = await getDb(c.env)
           .prepare('SELECT id, name FROM products WHERE name_key = @nameKey AND is_active = 1')
-          .all<{ id: number; name: string }>({ nameKey: String(current?.name || '').trim().toLowerCase() })
+          .all<{ id: number; name: string }>({ nameKey: sqliteNameKey(current?.name) })
         // The names as they were: the page's Undo gives each product its own back.
         renamedRows = groupRows.map((row) => ({ id: Number(row.id), name: row.name }))
         renamedProductIds = groupRows.map((row) => Number(row.id)).filter(Number.isFinite)
@@ -3586,7 +3596,7 @@ app.put('/:id', async (c) => {
     }
     if (!readProductMoneyPlan(body) && body.__rename_scope === 'group' && body.name !== undefined && current?.name) {
       const fromName = String(current.name || '').trim()
-      if (fromName && fromName.toLowerCase() !== nextName.toLowerCase()) {
+      if (fromName && sqliteNameKey(fromName) !== sqliteNameKey(nextName)) {
         const carried = await applyRenameCarry(getDb(c.env), 'product_name', fromName, nextName, new Date().toISOString())
         await audit(c.env, user?.id ?? null, actorSnapshot(user), 'rename', 'product_group', id, { from: fromName, to: nextName, rows: carried.products })
         wroteProductRenameAudit = true
@@ -3611,7 +3621,7 @@ app.put('/:id', async (c) => {
     if (pendingId != null) {
       // A group rename carried above is already written: queueing the rest of the edit must not hide it.
       if (renamedProductIds.length) await bumpVersion(c.env, 'products')
-      return c.json({ success: true, pending: true, pendingActionId: pendingId, ...(restoring ? { kept } : {}) }, 202)
+      return c.json({ success: true, pending: true, pendingActionId: pendingId, ...(restoring ? { kept } : {}), ...notCarried() }, 202)
     }
   }
 
@@ -3716,7 +3726,7 @@ app.put('/:id', async (c) => {
   // when they kept the old brand (a fault, or more products than one change may rewrite).
   if (brandRename) {
     try {
-      if (await replaceBrandRecorded(getDb(c.env), { id: actorId(user), name: actorSnapshot(user) }, [brandRename.from, brandRename.to], brandRename.to)) {
+      if (await replaceBrandRecorded(getDb(c.env), { id: actorId(user), name: actorSnapshot(user) }, [brandRename.from, brandRename.to], brandRename.to, brandRename.edited)) {
         await bumpVersions(c.env, ['products', 'settings'])
         c.executionCtx.waitUntil(broadcast(c.env, 'settings', BRAND_LIBRARY_CHANGED))
       } else renamedAlone.push('brand')
@@ -4207,6 +4217,17 @@ async function loadWireImagePreviousState(db: ReturnType<typeof getDb>, productI
   return { covers, galleries }
 }
 
+/** `product:photo` for every photo these products had before a run of the last day, from the runs' own history lines. */
+async function photosBeforeRecentRuns(db: ReturnType<typeof getDb>, productIds: number[]): Promise<Set<string>> {
+  if (!productIds.length) return new Set()
+  const rows = await db.prepare(`SELECT DISTINCT json_extract(product.value, '$.id') AS id, photo.value AS path
+      FROM audit_logs line, json_each(line.details, '$.products') product, json_each(product.value, '$.previousGallery') photo
+      WHERE line.action = 'wire_images' AND line.created_at >= datetime('now', '-1 day')
+        AND json_extract(product.value, '$.id') IN (SELECT value FROM json_each(@ids))`)
+    .all<{ id: number; path: string }>({ ids: JSON.stringify(productIds) })
+  return new Set(rows.map((row) => `${row.id}:${row.path}`))
+}
+
 // One row per WIRE_IMAGES_AUDIT_CHUNK products, sharing an operation id: a
 // whole-catalog wire in one row can pass D1's row-size limit, and audit()
 // swallows that failure, so an unbounded row would leave no trail at all.
@@ -4262,13 +4283,20 @@ app.post('/wire-images', async (c) => {
       const rawPaths = Array.isArray(pair?.imagePaths)
         ? pair.imagePaths
         : pair?.imagePath != null ? [pair.imagePath] : []
-      const imagePaths = sanitizeMediaList(rawPaths).slice(0, MAX_IMAGES_PER_PRODUCT)
+      const imagePaths = sanitizeMediaList(rawPaths).slice(0, ADMIN_MAX_IMAGES_PER_PRODUCT)
       if (!imagePaths.length) return null
       return { productId, imagePaths }
     })
     .filter((entry): entry is { productId: number; imagePaths: string[] } => entry !== null)
 
   if (!applied.length) return c.json({ success: true, updated: 0 })
+
+  // A run gives a product at most three. Its Undo gives back what was there, and an administrator may have put five.
+  const more = applied.filter((entry) => entry.imagePaths.length > MAX_IMAGES_PER_PRODUCT)
+  const had = await photosBeforeRecentRuns(db, more.map((entry) => entry.productId))
+  for (const entry of more) {
+    if (!entry.imagePaths.slice(MAX_IMAGES_PER_PRODUCT).every((path) => had.has(`${entry.productId}:${path}`))) entry.imagePaths = entry.imagePaths.slice(0, MAX_IMAGES_PER_PRODUCT)
+  }
 
   const previous = await loadWireImagePreviousState(db, applied.map((entry) => entry.productId))
 
@@ -4282,7 +4310,7 @@ app.post('/wire-images', async (c) => {
       sql: `UPDATE products SET image_path = @imagePath, updated_at = CURRENT_TIMESTAMP WHERE id = @id AND is_active = 1`,
       params: { id: entry.productId, imagePath: entry.imagePaths[0] },
     }])
-    await syncProductImageGallery(c.env, entry.productId, entry.imagePaths)
+    await syncProductImageGallery(c.env, entry.productId, entry.imagePaths, ADMIN_MAX_IMAGES_PER_PRODUCT)
   }
   await auditWireImages(c.env, user, applied, previous)
   await bumpVersion(c.env, 'products')
@@ -4714,10 +4742,10 @@ function sameBarcodeText(a: unknown, b: unknown): boolean {
 //                  keeper for the same branch has its quantities added into
 //                  that one row rather than being duplicated.
 //   'write_off' -- the lots are deactivated in place with their per-branch
-//                  stock cleared, and one balancing NEGATIVE inventory_movement
-//                  per branch is written on the discarded row (naming the
-//                  reason, the user and the time) so the ledger still adds up
-//                  after the row is gone. Nothing lands on the keeper's shelf.
+//                  stock cleared, and the units leave the keeper's ledger as the
+//                  loss the person named (`removal`: Broken or Lost, and a note),
+//                  one row per received date at its own cost, so the ledger still
+//                  adds up after the row is gone. Nothing lands on the keeper's shelf.
 //
 // There is no third, silent path: the review endpoint refuses to guess when a
 // stocked row arrives without a choice (400 stock_choice_required).
@@ -4758,6 +4786,8 @@ export async function foldDuplicateProductInto(
   // system-detected cluster), and a permitted reviewer's chosen cost replaces
   // the averaged one. Stored in the reversal so a redo repeats it exactly.
   keeperChoice?: ProductMergeKeeperChoice,
+  // What the person said about stock a 'write_off' removes. The routes ask for it; only a redo of a merge from before the choice existed comes without.
+  removal?: MergeRemoval,
 ): Promise<{
   batchesMoved: number
   batchesFolded: number
@@ -4798,20 +4828,18 @@ export async function foldDuplicateProductInto(
   // product_id both read the keeper id -- a true statement: the merchandise,
   // now identified as the keeper, moved between those two branches.
   //
-  // The one case that STAYS refused: a REVERSED (undone) transfer
-  // (transfer_operation_receipts.replay_state <> 'applied'). A reversed
-  // transfer's live branch_stock/batches no longer necessarily reflect what
-  // its allocations_json describes -- silently repointing product identity
-  // there would paper over a reconciliation gap a human should look at
-  // directly, not something a merge should resolve as a side effect.
+  // An undone transfer is rewritten the same way: its stock is back where it was. Only its Redo is refused while the
+  // merge stands (replayTransferOperation). Any other state stays refused.
   const transferMemberRows = await db.prepare(`
     SELECT m.receipt_id, m.ordinal, m.source_product_id, m.destination_product_id, r.replay_state
     FROM transfer_operation_members m
     JOIN transfer_operation_receipts r ON r.id = m.receipt_id
     WHERE m.source_product_id IN (@keeper,@duplicate) OR m.destination_product_id IN (@keeper,@duplicate)
   `).all<{ receipt_id: number; ordinal: number; source_product_id: number; destination_product_id: number; replay_state: string }>({ keeper: canonical.id, duplicate: dup.id })
-  if (transferMemberRows.some((row) => String(row.replay_state) !== 'applied')) {
-    throw new Error('merge_state_conflict: Product has a reversed transfer pending reconciliation and cannot be merged yet.')
+  const transferredSides = transferMemberRows.filter((row) => row.source_product_id === dup.id || row.destination_product_id === dup.id)
+    .map((row) => ({ receiptId: row.receipt_id, ordinal: row.ordinal, source: row.source_product_id === dup.id, destination: row.destination_product_id === dup.id }))
+  if (transferMemberRows.some((row) => !['applied', 'reversed'].includes(String(row.replay_state)))) {
+    throw new Error('merge_state_conflict: Product has a transfer pending reconciliation and cannot be merged yet.')
   }
   // Every product_batches lot this transfer's allocations_json names (on
   // either side) -- only these are blocked by transfer_batch_identity_update
@@ -5014,27 +5042,43 @@ export async function foldDuplicateProductInto(
   }
   let quantityMoved = 0
   let quantityWrittenOff = 0
+  const writeOffText = `${removal ? `${removal.note} -- ` : ''}${writeOffReason(dup, `${mergeContext}${adjustmentMovementMarker ? ` ${adjustmentMovementMarker}` : ''}`)}`
+  // The loss a person named, one row per received date at that date's own cost; units on no date have no known cost. Read from the stock itself, before it is cleared below.
+  if (writeOffStock && removal) {
+    statements.push({
+      sql: `INSERT INTO inventory_movements (product_id, product_name, branch_id, branch_name, movement_type, quantity, unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, user_id, user_name, created_at, batch_id, removal_kind)
+            SELECT @keeperId, @productName, gone.branch_id, (SELECT name FROM branches WHERE id = gone.branch_id), 'write_off', gone.quantity, gone.cost, NULL, ROUND(gone.cost * gone.quantity, 4), NULL,
+              @reason, @userId, @userName, CURRENT_TIMESTAMP, gone.batch_id, @removalKind
+            FROM (
+              SELECT bbs.branch_id AS branch_id, pb.id AS batch_id, bbs.quantity AS quantity, pb.unit_cost_usd AS cost
+              FROM product_batches pb JOIN branch_batch_stock bbs ON bbs.batch_id = pb.id WHERE pb.variant_product_id = @dupId
+              UNION ALL
+              SELECT bs.branch_id, NULL, ROUND(bs.quantity - COALESCE((SELECT SUM(dated.quantity) FROM product_batches own JOIN branch_batch_stock dated ON dated.batch_id = own.id
+                WHERE own.variant_product_id = @dupId AND dated.branch_id = bs.branch_id), 0), 9), NULL
+              FROM branch_stock bs WHERE bs.product_id = @dupId AND bs.quantity > 0
+            ) gone WHERE gone.quantity > 0`,
+      params: { keeperId: canonicalId, dupId: dup.id, productName: canonicalName, reason: writeOffText, userId: user?.id ?? null, userName: actorSnapshot(user), removalKind: removal.kind },
+    })
+  }
   for (const row of stockRows) {
     const qty = Number(row.quantity) || 0
     if (!qty) continue
     if (writeOffStock) {
-      // REMOVE: nothing lands on the keeper. One negative movement per branch,
-      // equal to exactly what the discarded row held there, written against the
-      // DISCARDED product so it sits in that row's own history -- the reparent
-      // pass further down then carries it onto the keeper with the rest of that
-      // history, which is what keeps the keeper's ledger balanced (the stock
-      // came in on the discarded row and went out again on the same row).
+      // REMOVE: nothing lands on the keeper. A loss the person named is written above, row by row, with its reason. Only the Redo of a merge from before the
+      // reason was asked has none: it writes what that merge wrote, one negative line per branch without a cost, which is no loss, so a past figure never moves.
+      // Written on the KEEPER, where the discarded row's history goes, so its ledger balances and Undo finds every line by the merge marker.
       quantityWrittenOff += qty
+      if (removal && qty > 0) continue
       statements.push({
         sql: `INSERT INTO inventory_movements (product_id, product_name, branch_id, branch_name, movement_type, quantity, unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, user_id, user_name, created_at)
               VALUES (@productId, @productName, @branchId, @branchName, 'adjustment', @quantity, NULL, NULL, NULL, NULL, @reason, @userId, @userName, CURRENT_TIMESTAMP)`,
         params: {
-          productId: dup.id,
-          productName: dup.name,
+          productId: canonicalId,
+          productName: canonicalName,
           branchId: row.branch_id,
           branchName: branchNameById.get(row.branch_id) || null,
           quantity: -qty,
-          reason: writeOffReason(dup, `${mergeContext}${adjustmentMovementMarker ? ` ${adjustmentMovementMarker}` : ''}`),
+          reason: writeOffText,
           userId: user?.id ?? null,
           userName: actorSnapshot(user),
         },
@@ -5093,10 +5137,8 @@ export async function foldDuplicateProductInto(
     })
   }
 
-  // Rewrite the duplicate's transfer provenance onto the keeper BEFORE
-  // deactivating it -- 0151's transfer_product_identity_update trigger
-  // refuses to flip is_active on a product still referenced by ANY member
-  // row, so this must land first, in the same batch. transfer_members_
+  // Rewrite the duplicate's transfer provenance onto the keeper in this same batch, or its transfers would name a removed
+  // product (0347 lets the flip through). transfer_members_
   // immutable_update refuses any UPDATE unconditionally, so it is dropped
   // immediately before and recreated byte-identically immediately after
   // (same construction as 0165's/0168's statement-scoped trigger drops).
@@ -5104,10 +5146,7 @@ export async function foldDuplicateProductInto(
     statements.push({ sql: 'DROP TRIGGER IF EXISTS transfer_members_immutable_update' })
     statements.push({ sql: 'UPDATE transfer_operation_members SET source_product_id = @canonicalId WHERE source_product_id = @dupId', params: { canonicalId, dupId: dup.id } })
     statements.push({ sql: 'UPDATE transfer_operation_members SET destination_product_id = @canonicalId WHERE destination_product_id = @dupId', params: { canonicalId, dupId: dup.id } })
-    statements.push({
-      sql: `CREATE TRIGGER transfer_members_immutable_update BEFORE UPDATE ON transfer_operation_members
-BEGIN SELECT RAISE(ABORT,'transfer provenance is immutable'); END`,
-    })
+    statements.push({ sql: TRANSFER_MEMBERS_IMMUTABLE_TRIGGER_SQL })
   }
   statements.push({
     sql: `UPDATE products
@@ -5315,13 +5354,7 @@ BEGIN SELECT RAISE(ABORT,'transfer provenance is immutable'); END`,
       if (batchIsTransferEvidenced) {
         statements.push({ sql: 'DROP TRIGGER IF EXISTS transfer_batch_identity_update' })
         statements.push(repointLotsStatement(canonicalId, [{ id: batchRow.id, number: nextCanonicalBatchNumber, key: batchKeyOnKeeper }]))
-        statements.push({
-          sql: `CREATE TRIGGER transfer_batch_identity_update BEFORE UPDATE OF id,variant_product_id ON product_batches
-WHEN (NEW.id IS NOT OLD.id OR NEW.variant_product_id IS NOT OLD.variant_product_id)
- AND EXISTS(SELECT 1 FROM transfer_operation_members m,json_each(m.allocations_json) a
-   WHERE json_extract(a.value,'$.source_batch_id')=OLD.id OR json_extract(a.value,'$.destination_batch_id')=OLD.id)
-BEGIN SELECT RAISE(ABORT,'lot has immutable transfer provenance'); END`,
-        })
+        statements.push({ sql: TRANSFER_BATCH_IDENTITY_TRIGGER_SQL })
       } else {
         lotsToRepoint.push({ id: batchRow.id, number: nextCanonicalBatchNumber, key: batchKeyOnKeeper })
       }
@@ -5458,6 +5491,7 @@ BEGIN SELECT RAISE(ABORT,'lot has immutable transfer provenance'); END`,
     mergedIntoProductName: canonicalName,
     canonicalBarcode: keeperBarcodeAfter,
     stockDisposition,
+    ...(removal ? { removal_kind: removal.kind, reason: removal.note } : {}),
     priceChanges: priceChangesForAudit,
     batchesMoved: batchesMovedThisDup,
     batchesFoldedIntoExistingLot: batchesFoldedThisDup,
@@ -5529,6 +5563,7 @@ BEGIN SELECT RAISE(ABORT,'lot has immutable transfer provenance'); END`,
     dupImagesBefore: dupImageRows.map((r) => ({ image_path: String(r.image_path), sort_order: r.sort_order == null ? null : Number(r.sort_order) })),
     imagesMovedToKeeper: imagesMovedPaths,
     repointedBatches,
+    ...(transferredSides.length ? { transferMembers: transferredSides } : {}),
     foldedBatches,
     writtenOffBatches,
     reparentedSaleItemIds,
@@ -5540,6 +5575,7 @@ BEGIN SELECT RAISE(ABORT,'lot has immutable transfer provenance'); END`,
     adjustmentMovementIds: [],
     ...(adjustmentMovementMarker ? { adjustmentMovementMarker } : {}),
     stockDisposition,
+    ...(writeOffStock && removal ? { removal } : {}),
     mergeContext,
     ...(atomicHistory?.bulkClusterPlan ? { bulkClusterPlan: atomicHistory.bulkClusterPlan } : {}),
     ...(atomicHistory ? { operationId: atomicHistory.operationId } : {}),
@@ -5632,13 +5668,11 @@ BEGIN SELECT RAISE(ABORT,'lot has immutable transfer provenance'); END`,
   // fold's rows carry the dup-specific reason fragment -- the dup is now
   // inactive and cannot be re-merged, so no other rows can match) so undo
   // deletes those exact rows by id rather than by a fragile reason match.
-  // A WRITE-OFF's balancing rows were written on the DUP and then carried onto
-  // the keeper by the reparent pass, so they answer to the keeper id here just
-  // like the merge path's adjustments. Both fragments are matched so undo
+  // A WRITE-OFF's rows are on the keeper too. Both fragments are matched so undo
   // deletes exactly this fold's own rows whichever disposition ran.
   const adjustmentMovementIds = atomicHistory ? [] : (await db
     .prepare(`SELECT id FROM inventory_movements
-              WHERE product_id = @keeperId AND movement_type = 'adjustment'
+              WHERE product_id = @keeperId AND movement_type IN ('adjustment', 'write_off')
                 AND (reason LIKE @frag OR reason LIKE @writeOffFrag)`)
     .all<{ id: number }>({
       keeperId: canonicalId,
@@ -5690,11 +5724,11 @@ BEGIN SELECT RAISE(ABORT,'lot has immutable transfer provenance'); END`,
 // since this file imports MergeReversal from there). See lib/undoAppliers.ts.
 // Redo repeats the original decisions: stock disposition, economics and the
 // Resolve grid's keeper choice (N1/N4), passed through to the fold's own slot.
-registerMergeFold((env, db, user, canonical, dup, branchNameById, mergeContext, stockDisposition, economicsOverride, keeperChoice, reviewReplay) => (
+registerMergeFold((env, db, user, canonical, dup, branchNameById, mergeContext, stockDisposition, economicsOverride, keeperChoice, reviewReplay, removal) => (
   foldDuplicateProductInto(env, db, user, canonical, dup, branchNameById, mergeContext, stockDisposition, economicsOverride,
     reviewReplay ? { operationId: reviewReplay.operationId, costAuthorityVersion: 3, costFallback: reviewReplay.outcome.original,
       costReviewRoot: reviewReplay.outcome.rootKey, costReviewGeneration: reviewReplay.generation,
-      preStatements: reviewReplay.guards, groupCompletionStatements: reviewReplay.complete } : undefined, keeperChoice)
+      preStatements: reviewReplay.guards, groupCompletionStatements: reviewReplay.complete } : undefined, keeperChoice, removal)
 ))
 
 type DuplicatePreviewStockRow = { branch_id: number; quantity: number }
@@ -6190,7 +6224,7 @@ function leadingZeroScopeAtomicAssertions(
       THEN 1 ELSE json_extract('', '$') END AS leading_zero_identity_guard`,
     params: {
       folded: identityBarcodeKey(group.canonical.barcode),
-      nameKey: normalizeProductGroupName(group.canonical.name),
+      nameKey: sqliteNameKey(group.canonical.name),
       memberIds: JSON.stringify([group.canonical.id, duplicate.id].sort((a, b) => a - b)),
     },
   }, {
@@ -6203,15 +6237,11 @@ function leadingZeroScopeAtomicAssertions(
     )) THEN 1 ELSE json_extract('', '$') END AS leading_zero_product_guard`,
     params: { rows: JSON.stringify(productState) },
   }, {
-    // Transfer-aware (see foldDuplicateProductInto's header comment): a
-    // product referenced by a committed, still-APPLIED transfer no longer
-    // fails this guard -- foldDuplicateProductInto rewrites that provenance
-    // onto the keeper itself. Only a REVERSED (undone) transfer still blocks
-    // the leading-zero approved-plan path, same carve-out as the direct fold.
+    // Transfer-aware, as the direct fold: an applied or undone transfer is rewritten onto the keeper; any other state blocks.
     sql: `SELECT CASE WHEN
       NOT EXISTS(SELECT 1 FROM transfer_operation_members m JOIN transfer_operation_receipts r ON r.id=m.receipt_id
         WHERE (m.source_product_id IN (@keeper,@duplicate) OR m.destination_product_id IN (@keeper,@duplicate))
-          AND r.replay_state<>'applied')
+          AND r.replay_state NOT IN ('applied','reversed'))
       THEN 1 ELSE json_extract('', '$') END AS leading_zero_authority_guard`,
     params: { keeper: group.canonical.id, duplicate: duplicate.id },
   },
@@ -7426,7 +7456,8 @@ function selectedConflictStateFingerprintSqlTerms(clusterType: ProductConflictPr
     `SELECT 'product_batch' AS kind, printf('%020d', id) AS row_key,
             json_object('id',id,'variant_product_id',variant_product_id,'batch_key',batch_key,
               'batch_number',batch_number,'is_active',is_active,'updated_at',updated_at,
-              'unit_cost_usd',${selectedConflictExactScalarSql('unit_cost_usd')},'received_at',received_at) AS value
+              'supplier_id',supplier_id,'supplier_name',supplier_name,'payment_status',payment_status,'credit_due_date',credit_due_date,
+              'unit_cost_usd',${selectedConflictExactScalarSql('unit_cost_usd')},'received_at',received_at,'created_at',created_at) AS value
      FROM product_batches WHERE variant_product_id IN (@keeperId, @mergedId)`,
     `SELECT 'branch_batch_stock' AS kind, printf('%020d:%020d', bbs.batch_id, bbs.branch_id) AS row_key,
             json_object('batch_id',bbs.batch_id,'branch_id',bbs.branch_id,'quantity',bbs.quantity,
@@ -8414,7 +8445,8 @@ async function buildProductConflictActionFinalPlan(
   // 16 Nov 2026: a lot folds into the kept lot received the same business day, else it is created (productMergeLots.ts).
   // Each fold reads the keeper as the earlier folds left it, so a lot an earlier member created is a target for the next.
   const distinctLots = (rows: readonly ProductConflictActionLotRow[]): MergeLotRow[] => [...new Map(rows.map((row) => [Number(row.batch_id),
-    { id: Number(row.batch_id), received_at: row.received_at, batch_number: row.batch_number }])).values()]
+    { id: Number(row.batch_id), received_at: row.received_at, batch_number: row.batch_number, batch_key: row.batch_key,
+      supplier_id: row.supplier_id, supplier_name: row.supplier_name, payment_status: row.payment_status, credit_due_date: row.credit_due_date, created_at: row.created_at }])).values()]
   const keeperLots = distinctLots(plan.lots.rows.filter((row) => Number(row.product_id) === resolution.keeper_id))
   const lotDispositions: ProductConflictActionFinalPlan['projected_result']['lot_dispositions'] = []
   for (const memberId of foldMembers) {
@@ -8745,7 +8777,7 @@ async function readBoundedProductConflictActionDetails(db: ReturnType<typeof get
     const { sql, params } = buildInClause('reviewLotProduct', chunk)
     lots.push(...await db.prepare(`SELECT pb.variant_product_id AS product_id,pb.id AS batch_id,pb.batch_key,pb.batch_number,pb.lot_code,pb.expiry_date,pb.received_at,
       pb.is_active,pb.notes,pb.unit_cost_usd,pb.received_quantity,pb.received_branch_id,pb.received_cost_usd,
-      pb.supplier_id,pb.supplier_name,pb.payment_status,pb.credit_due_date,bbs.branch_id,bbs.quantity
+      pb.supplier_id,pb.supplier_name,pb.payment_status,pb.credit_due_date,pb.created_at,bbs.branch_id,bbs.quantity
       FROM product_batches pb LEFT JOIN branch_batch_stock bbs ON bbs.batch_id=pb.id
       WHERE pb.variant_product_id IN (${sql}) ORDER BY pb.variant_product_id,pb.id,bbs.branch_id`).all<ProductConflictActionLotRow>(params))
   }
@@ -9015,6 +9047,7 @@ app.post('/possible-duplicates/merge-batch/preview', async (c) => {
         keep_id: item.keeper.id,
         merge_id: item.discarded.id,
         needs_stock_choice: item.needsStockChoice,
+        may_remove_stock: getActionTier(user, 'inventory', 'adjust') === 'full',
         before: item.before,
         after_by_stock_choice: item.afterByStockChoice,
         state_digest: item.stateDigest,
@@ -10245,6 +10278,9 @@ app.post('/possible-duplicates/merge-batch', async (c) => {
     const validation = error instanceof ProductConflictMergeValidationError ? error : new ProductConflictMergeValidationError('The selected merge request is invalid.')
     return c.json({ success: false, code: validation.code, error: validation.message }, 400)
   }
+  // One answer for every pair whose stock is written off; which of them hold stock is checked below.
+  const writeOff = request.cases.some((item) => item.stock === 'write_off') ? await checkMergeWriteOff(getDb(c.env), user, 1, request) : null
+  if (writeOff?.refusal) return c.json({ success: false, ...writeOff.refusal.body }, writeOff.refusal.status)
 
   const counted = createCountedProductMergeDb(getDb(c.env))
   const db = counted.db
@@ -10256,6 +10292,9 @@ app.post('/possible-duplicates/merge-batch', async (c) => {
     return c.json({ success: false, code: 'idempotency_conflict', error: 'client_request_id was already used with a different selected merge manifest or stock choice.' }, 409)
   }
 
+  if (request.cases.some((item) => item.stock === 'write_off') && getActionTier(user, 'inventory', 'adjust') !== 'full') {
+    return c.json({ success: false, code: MERGE_REMOVE_STOCK_CODE, error: MERGE_REMOVE_STOCK_MESSAGE }, 403)
+  }
   const canChangeImages = getActionTier(user, 'products', 'image') === 'full'
   if (!run) {
     const previewCases = request.cases.map((item): ProductConflictPreviewCase => {
@@ -10456,6 +10495,8 @@ app.post('/possible-duplicates/merge-batch', async (c) => {
             preparedSnapshot: prepared.snapshot,
             preparedDependentLotSnapshots: prepared.dependentLots,
           },
+          undefined,
+          selectedChoice === 'write_off' ? writeOff?.removal : undefined,
         )
         madeProgress = true
         await db.prepare(`UPDATE product_conflict_merge_run_cases SET status=@status,action_history_id=@historyId,updated_at=CURRENT_TIMESTAMP
@@ -10602,7 +10643,8 @@ async function readResolveProductGroup(db: ReturnType<typeof getDb>, ids: number
     const remaining = merged.slice(index)
     fingerprints[remaining.join(',')] = await resolveProductDigest(JSON.stringify(subset(remaining)))
   }
-  return { rows, fingerprints, graph: graph as unknown as MergeCostPreviewGraph, reviewedDigest: await resolveProductDigest({ rows, fingerprints }) }
+  // lotRule: a review read before the rule about which received dates join is not applied under the new one; it asks for a new look.
+  return { rows, fingerprints, graph: graph as unknown as MergeCostPreviewGraph, reviewedDigest: await resolveProductDigest({ rows, fingerprints, lotRule: 2 }) }
 }
 
 app.post('/resolve/cost-preview', async (c) => {
@@ -10647,7 +10689,11 @@ app.get('/possible-duplicates/merge-preview', async (c) => {
     .filter((id) => Number.isSafeInteger(id) && id > 0)
   if (keepMode && groupIds.length > 12) return c.json({ code: 'resolve_group_too_large', error: 'Resolve at most 12 products at a time.' }, 400)
   const beforeReview = await readResolveProductGroup(db, keepMode ? groupIds : [keepId, mergeId], keepId)
-  const branchRows = await db.prepare('SELECT id, name FROM branches').all<{ id: number; name: string }>({})
+  // Only the newest merge into a product can be undone, so this one closes the Undo of earlierMerges. Read with the branches:
+  // the preview's number of queries stays what it was.
+  const branchRows = await db.prepare(`SELECT id, name, (SELECT COUNT(*) FROM undo_snapshots WHERE kind IN ('product.merge', @child)
+    AND status = 'applied' AND json_extract(payload_json, '$.keeperId') = @keepId) AS earlierMerges FROM branches`)
+    .all<{ id: number; name: string; earlierMerges: number }>({ child: PRODUCT_MERGE_GROUP_CHILD_KIND, keepId })
   const branchNameById = new Map<number, string>(branchRows.map((b) => [b.id, b.name]))
   const [stockImpact, pricing, identity, closingSessions] = await Promise.all([
     readMergeStockImpact(db, mergeId, branchNameById),
@@ -10706,9 +10752,11 @@ app.get('/possible-duplicates/merge-preview', async (c) => {
     mergeId,
     stockImpact,
     needsStockChoice: mergeStockImpactNeedsChoice(stockImpact),
+    mayRemoveStock: getActionTier(user, 'inventory', 'adjust') === 'full',
     pricing,
     // Merging closes these stock-in sessions' Undo; said before the reviewer confirms.
     closesStockSessions: closingSessions.map((session) => session.operationId),
+    closesMergeUndo: Number(branchRows[0]?.earlierMerges || 0),
     // The gate the client has always read and the server has never sent.
     identity,
     ...(keepMode ? {
@@ -10732,13 +10780,17 @@ app.post('/possible-duplicates/merge', async (c) => {
   if (getActionTier(user, 'products', 'merge_duplicates') !== 'full') {
     return c.json({ error: 'You do not have permission to perform this action' }, 403)
   }
-  const body = await c.req.json().catch(() => ({})) as { keepId?: unknown; mergeId?: unknown; stock?: unknown; keep?: unknown; cost_price_usd?: unknown; cost_price_khr?: unknown; resolve?: ResolveProductRequest; choices?: unknown; cost_review?: unknown }
+  const body = await c.req.json().catch(() => ({})) as { keepId?: unknown; mergeId?: unknown; stock?: unknown; keep?: unknown; cost_price_usd?: unknown; cost_price_khr?: unknown; resolve?: ResolveProductRequest; choices?: unknown; cost_review?: unknown; removal_kind?: unknown; reason?: unknown }
   const keepId = Number(body.keepId)
   const mergeId = Number(body.mergeId)
   // The operator's answer for the discarded row's stock. Anything other than
   // the two words is treated as "no answer given", never as a default.
   const stockChoice: MergeStockDisposition | null =
     body.stock === 'merge' ? 'merge' : body.stock === 'write_off' ? 'write_off' : null
+  const removesStock = stockChoice === 'write_off' || (Array.isArray(body.resolve?.steps) && body.resolve.steps.some((step) => step?.stock === 'write_off'))
+  if (removesStock && getActionTier(user, 'inventory', 'adjust') !== 'full') {
+    return c.json({ success: false, code: MERGE_REMOVE_STOCK_CODE, error: MERGE_REMOVE_STOCK_MESSAGE }, 403)
+  }
   if (!Number.isSafeInteger(keepId) || keepId <= 0 || !Number.isSafeInteger(mergeId) || mergeId <= 0 || keepId === mergeId) {
     return c.json({ error: 'keepId and mergeId (two different ids) are required' }, 400)
   }
@@ -10941,6 +10993,8 @@ app.post('/possible-duplicates/merge', async (c) => {
       identity,
     }, 400)
   }
+  const writeOff = stockChoice === 'write_off' ? await checkMergeWriteOff(db, user, stockImpact.branches.reduce((sum, branch) => sum + Math.max(0, branch.quantity), 0), body) : null
+  if (writeOff?.refusal) return c.json({ success: false, ...writeOff.refusal.body }, writeOff.refusal.status)
   if (getActionTier(user, 'products', 'image') !== 'full' && (await productMergeChangesImages(
     db,
     [{ keeper, discarded: dup }],
@@ -10965,6 +11019,7 @@ app.post('/possible-duplicates/merge', async (c) => {
           khr: costOrNull(resolvePlan.rows.find(row => Number(row.id) === keepId)?.cost_price_khr),
         }, auditContext: { resolvePlan, operationId, resolvedMergeId: mergeId } } : {}) },
       keepMode ? { follows: true, requiresProductEdit: resolveChoicesTypeValues({ choices }), ...(chosenCost ? { cost: chosenCost } : {}), ...(resolvePlan ? { economics: resolveProductMergeEconomics(resolvePlan.rows) } : {}), ...(choiceFields ? { fields: choiceFields } : {}) } : undefined,
+      writeOff?.removal,
     )
   } catch (error) {
     if (stockTransactionRefusal(error)) throw error
@@ -11220,7 +11275,9 @@ app.post('/zero-quantity-delete', async (c) => {
   }
 
   if (statements.length) {
-    try { await executeStockTransaction(db, [productStockGuardStatement(deletedIds), ...statements], 'retry') } catch (error) {
+    const record = removalHistoryStatement(CLEANUP_REMOVAL_APPLIER, 'Removed products with no stock', { sql: 'SELECT value AS id FROM json_each(@removalIds)', params: { removalIds: JSON.stringify(deletedIds) } },
+      { id: user?.id ?? null, name: actorSnapshot(user) })
+    try { await executeStockTransaction(db, [productStockGuardStatement(deletedIds), record, ...statements], 'retry') } catch (error) {
       const stockError = productStockGuardError(error)
       if (stockError) return c.json({ success: false, code: stockError.code, error: stockError.message }, 409)
       throw error

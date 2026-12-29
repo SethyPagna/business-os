@@ -4,7 +4,8 @@ import Modal from '../shared/Modal'
 import StatsRangeRow from '../shared/StatsRangeRow.tsx'
 import { todayDateTimeRange, type DateTimeRange } from '../shared/DateTimeRangePicker.tsx'
 import { getDeliveryContactReport } from '../../api/salesTransport.ts'
-import { useSync } from '../../AppContext.tsx'
+import { useApp, useSync } from '../../AppContext.tsx'
+import { fmtDate } from '../../utils/formatters'
 import { deliveryProfitIsLoss, showsCourierCost, showsDeliveryProfit, showsLinkedExpenses } from './deliveryReportCourierMoney.ts'
 
 // X3 (Part 395): "delivery can also check expenses of delivery by contact" --
@@ -45,15 +46,10 @@ function tr(t: TranslateFn, key: string, fallback: string): string {
   return t(key) || fallback
 }
 
-function money(value: unknown): string {
-  return `$${(Number(value) || 0).toFixed(2)}`
-}
-
-function expenseMoney(usd: unknown, khr: unknown): string {
-  return `${money(usd)} · ${(Number(khr) || 0).toLocaleString()}៛`
-}
-
 export default function DeliveryContactReportModal({ contactId, contactName, t, onClose }: DeliveryContactReportModalProps) {
+  const { fmtUSD } = useApp() as { fmtUSD: (value: unknown) => string }
+  const money = (value: unknown): string => fmtUSD(Number(value) || 0)
+  const expenseMoney = (usd: unknown, khr: unknown): string => `${money(usd)} · ${(Number(khr) || 0).toLocaleString()}៛`
   // Keep the loader's complete-range invariant while opening on Cambodia's
   // current business day. The picker continues to own later custom ranges.
   const [range, setRange] = useState<DateTimeRange>(() => todayDateTimeRange())
@@ -135,7 +131,7 @@ export default function DeliveryContactReportModal({ contactId, contactName, t, 
           <>
             <div className="grid grid-cols-2 gap-2">
               {stat(tr(t, 'deliveries', 'Deliveries'), String(row.deliveries),
-                row.last_delivery_at ? `${tr(t, 'last_delivery', 'Last')}: ${String(row.last_delivery_at).slice(0, 10)}` : undefined)}
+                row.last_delivery_at ? `${tr(t, 'last_delivery', 'Last')}: ${fmtDate(row.last_delivery_at)}` : undefined)}
               {stat(tr(t, 'delivery_charged', 'Delivery fee charged'), money(row.charged_fee_usd))}
               {stat(tr(t, 'delivery_absorbed', 'Absorbed by store'), money(row.absorbed_fee_usd))}
               {showsCourierCost(row) ? stat(
@@ -146,7 +142,7 @@ export default function DeliveryContactReportModal({ contactId, contactName, t, 
               {showsLinkedExpenses(row) ? stat(
                 tr(t, 'linked_delivery_expenses', 'Linked expenses'),
                 expenseMoney(row.linked_expense_usd, row.linked_expense_khr),
-                `${row.linked_expense_count ?? 0} ${tr(t, 'expense_rows', 'expense rows')}${row.last_expense_at ? ` · ${tr(t, 'last_delivery', 'Last')}: ${String(row.last_expense_at).slice(0, 10)}` : ''}`,
+                `${row.linked_expense_count ?? 0} ${tr(t, 'expense_rows', 'expense rows')}${row.last_expense_at ? ` · ${tr(t, 'last_delivery', 'Last')}: ${fmtDate(row.last_expense_at)}` : ''}`,
               ) : null}
             </div>
             {showsDeliveryProfit(row) ? (

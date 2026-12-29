@@ -203,12 +203,12 @@ console.log('PASS both tabs send one request number')
   // A refused order is open again under the number it had. The server keeps no trace of a refused number, and two tabs that press the order in the same moment
   // send the same one, so that the second gets the first sale back.
   const press = transformSync([cut("    let clientRequestId = String(active.checkoutRequestId || '')", '\n    }\n'), cut('      const durableOrders = ', '\n'), 'const sent = () => [clientRequestId, durableOrders]'].join('\n'), { loader: 'tsx' }).code
-  const free = transformSync(`const free = () => {${cut('    setOrders(previous => previous.map(order => order.id === orderId && order.checkoutRequestId === requestId', '\n')}}`, { loader: 'tsx' }).code
+  const free = transformSync(`const free = () => {${cut('    setOrders(previous => previous.map(order => {\n      if (order.id !== orderId || order.checkoutRequestId !== requestId) return order', '\n    }))\n')}}`, { loader: 'tsx' }).code
   const complete = (orders: Order[]) => new Function('env', `with(env) { ${press}\nreturn sent() }`)({ active: orders[0], ordersRef: { current: orders }, resolvedActiveId: 'one', orderKey: 'one', checkoutRequestIdsRef: { current: new Map() }, frozen: {}, newSaleRequestId }) as [string, Order[]]
   const [first, waiting] = complete([order('one', 3)])
   assert.deepEqual([first, waiting[0].checkoutRequestId], ['sale_one', 'sale_one'], 'the first press sends the number the order got with its first product')
   let orders = waiting
-  new Function('env', `with(env) { ${free}\nfree() }`)({ setOrders: (update: (previous: Order[]) => Order[]) => { orders = update(orders) }, orderId: 'one', requestId: 'sale_one' })
+  new Function('env', `with(env) { ${free}\nfree() }`)({ setOrders: (update: (previous: Order[]) => Order[]) => { orders = update(orders) }, orderId: 'one', requestId: 'sale_one', goneCustomer: null })
   assert.equal(orders[0].checkoutRequestId, '', 'refused and open again')
   const twin = JSON.parse(JSON.stringify(orders)) as Order[]
   assert.deepEqual([complete(orders)[0], complete(twin)[0]], [first, first], 'both tabs send the number the order has had from the start')

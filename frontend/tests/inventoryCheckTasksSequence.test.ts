@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { act } from 'react'
 import { advanceSourceTimers, installSteppedClock } from './mountedComponentHarness.ts'
-import { actionIn, countInput, createTasksWorld, open, openTask, pack, task, taskRowOf, viewerUser, type Surface } from './inventoryCheckTasksWorld.ts'
+import { actionIn, countInput, createTasksWorld, open, openTask, pack, sayCauses, task, taskRowOf, viewerUser, type Surface } from './inventoryCheckTasksWorld.ts'
 
 // The request-count sequence of the Tasks screens (spec section 8): each action costs exactly these requests, and nothing polls.
 const words = pack('en')
@@ -28,7 +28,7 @@ world.reset(); await foreground(surface)
 assert.equal(routes(), 'tasks', 'visible: ONE board read')
 // Submit in the view: the submission, the reload (list + overlay) and one board read
 await surface.type(countInput(surface, 2), '5'); world.reset()
-for (const field of surface.findAll(node => node.getAttribute('data-check-reason') !== null)) if (!(field as unknown as { value: string }).value) await surface.type(field, 'Counted again')
+await sayCauses(surface)
 await surface.click(surface.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit')); await confirm(surface, words.inventory_check_submit)
 assert.deepEqual(routes().split(',').sort(), ['list', 'overlay', 'submissions', 'tasks'], 'Submit in the view: 1 submission, the reload, 1 board read')
 // Back: one board read and the counts
@@ -37,7 +37,7 @@ assert.equal(routes(), 'tasks,outside', 'Back: ONE board read and ONE read of th
 // A Submit that finishes the task reads the board ONCE: the board it returns to reads itself (it used to be read here as well)
 await openTask(surface, 't1')
 await surface.type(countInput(surface, 4), '5'); world.reset()
-for (const field of surface.findAll(node => node.getAttribute('data-check-reason') !== null)) if (!(field as unknown as { value: string }).value) await surface.type(field, 'Counted again')
+await sayCauses(surface)
 await surface.click(surface.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit')); await confirm(surface, words.inventory_check_submit)
 assert.equal(routes(), 'submissions,tasks,outside', 'a Submit that closes the task: the submission, ONE board read and ONE read of the counts')
 assert.equal(taskRowOf(surface, 't1').getAttribute('data-task-status'), 'open', 'a count never closes a task (owner rule of 4 Dec)')

@@ -37,6 +37,8 @@ import { buildBulkSaleCancelInput, getSales as fetchSales, getSalesStats as fetc
 import { getSalesCustomerPicker, getDeliveryContacts } from '../../api/contactReadTransport.ts'
 import { customerRequestIsCurrent, saleCustomerMode } from '../../utils/saleCustomerMode.ts'
 import StatsStrip, { type StatCardDef } from '../shared/StatsStrip.tsx'
+import IncludeLossesSwitch from '../shared/IncludeLossesSwitch.tsx'
+import { lossCard, lossFiguresOf, lossLabels, useIncludeLosses } from '../../utils/lossView.ts'
 import ShiftHistoryModal from '../shifts/ShiftHistoryModal.tsx'
 import { useTodayRange } from '../shared/useTodayRange.ts'
 import { EMPTY_DATE_TIME_RANGE } from '../shared/DateTimeRangePicker.tsx'
@@ -1939,6 +1941,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
   }, [filteredIds.length, selectedIds.size])
 
   const stripHasTime = !!stripRange.startTime || !!stripRange.endTime
+  const includeLosses = useIncludeLosses()
   const stripCards = useMemo<StatCardDef[]>(() => {
     const totals = (stripData?.totals || {}) as Record<string, number>
     const byStatus = stripData?.by_status || []
@@ -1982,6 +1985,11 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
     const removalLossUsd = Number(totals.removal_loss_usd) || 0
     const revenueInclLosses = Number(totals.revenue_after_losses_usd ?? (revenueUsd - removalLossUsd))
     const profitInclLosses = Number(totals.profit_after_losses_usd ?? (profitUsd - removalLossUsd))
+    // Owner, 27 Dec 2026: one switch, shared with the Dashboard and Reports. On, the two cards show the figures with the losses taken off, under their own names.
+    const losses = costReader ? lossFiguresOf(totals) : null
+    const lossLabel = lossLabels(translateOr)
+    const withLosses = includeLosses && Boolean(losses)
+    const lossesCard = losses ? lossCard(losses, { revenueUsd: revenueInclLosses, profitUsd: profitInclLosses }, translateOr, fmtUSD) : null
     // Owner, 20 Oct 2026: the kernel's revenue and profit WITHOUT Not Paid sales, and what those still owe.
     // Printed only when Not Paid sales moved the figure; absent from an older Worker, never derived here.
     const revenuePaidOnly = typeof totals.revenue_without_not_paid_usd === 'number' && totals.revenue_without_not_paid_usd !== revenueUsd
@@ -2022,8 +2030,9 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
       },
       {
         key: 'revenue',
-        label: t('revenue') || 'Revenue',
-        value: fmtUSD(revenueUsd),
+        label: withLosses ? lossLabel.revenue : t('revenue') || 'Revenue',
+        value: fmtUSD(withLosses ? revenueInclLosses : revenueUsd),
+        sub: withLosses ? `${t('revenue') || 'Revenue'} ${fmtUSD(revenueUsd)}` : undefined,
         tone: 'accent',
         hint: `${translateOr('stats_revenue_hint', 'Revenue is net sales minus the refunds that reverse them, before tax and delivery. Collected = what actually changed hands, including tax and customer-paid delivery.')}
 
@@ -2066,10 +2075,10 @@ ${buildEquation({ key: 'revenue', fallback: 'Revenue', usd: revenueUsd }, revenu
       }] : []),
       ...(showProfit ? [{
         key: 'profit',
-        label: profitExclDelivery ? profitCardLabel : (t('gross_profit') || 'Gross Profit'),
-        value: fmtUSD(profitUsd),
-        tone: profitUsd < 0 ? ('crit' as const) : ('ok' as const),
-        sub: revenueUsd > 0 ? `${((profitUsd / revenueUsd) * 100).toFixed(1)}% ${translateOr('profit_margin_short', 'margin')}` : undefined,
+        label: withLosses ? lossLabel.profit : profitExclDelivery ? profitCardLabel : (t('gross_profit') || 'Gross Profit'),
+        value: fmtUSD(withLosses ? profitInclLosses : profitUsd),
+        tone: (withLosses ? profitInclLosses : profitUsd) < 0 ? ('crit' as const) : ('ok' as const),
+        sub: withLosses ? `${profitCardLabel} ${fmtUSD(profitUsd)}` : revenueUsd > 0 ? `${((profitUsd / revenueUsd) * 100).toFixed(1)}% ${translateOr('profit_margin_short', 'margin')}` : undefined,
         hint: `${profitExclDelivery
           ? translateOr('rpt_hint_profit_excl_delivery', 'Revenue − cost of goods sold. Delivery fees and actual delivery cost are not included. Includes Not Paid sales; operating expenses are separate.')
           : translateOr('stats_profit_hint', 'Profit = revenue − cost of goods sold + delivery fees charged − actual delivery cost. Includes Not Paid sales.', 'ចំណេញ = ចំណូល − ថ្លៃដើមទំនិញលក់ + ថ្លៃដឹកគិតពីអតិថិជន − ថ្លៃដឹកដើម។ រួមបញ្ចូលការលក់ជាប្រាក់ជំពាក់។')}
@@ -2094,6 +2103,15 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
             { label: translateOr('rpt_profit_after_losses', 'Profit incl. losses'), value: fmtUSD(profitInclLosses), tone: profitInclLosses < 0 ? ('crit' as const) : undefined },
           ] : []),
         ],
+      }] : []),
+      ...(lossesCard ? [{
+        key: 'losses',
+        label: lossesCard.label,
+        value: lossesCard.value,
+        sub: lossesCard.sub,
+        tone: removalLossUsd > 0 ? ('warn' as const) : undefined,
+        hint: lossesCard.hint,
+        details: lossesCard.details,
       }] : []),
       {
         key: 'payments',
@@ -2142,7 +2160,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
       })
     }
     return stripStatus === 'ready' ? cards : cards.map(({ key, label, hint }) => ({ key, label, hint, value: '—' }))
-  }, [canViewFees, feeStripData, fmtKHR, fmtUSD, settings?.currency_usd_symbol, stripData, stripHasTime, stripStatus, t, translateOr, user])
+  }, [canViewFees, feeStripData, fmtKHR, fmtUSD, includeLosses, settings?.currency_usd_symbol, stripData, stripHasTime, stripStatus, t, translateOr, user])
 
   // A sale "counts" toward the headline figures only when it contributes to
   // the money shown (user, Aug 31: "count only what the money counts"), and
@@ -2865,6 +2883,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
         showTime
         iconOnly
         compactRange
+        cardsControl={canViewAcquisitionCosts(user) && lossFiguresOf(stripData?.totals) ? <IncludeLossesSwitch tr={translateOr} /> : null}
         // No `summary` beside the Stats chip on Sales: the outside "N sales ·
         // $revenue" duplicated the strip's own Sales + Revenue cards (user,
         // Aug 31: "the outside stats is redundant with the stat in the stat

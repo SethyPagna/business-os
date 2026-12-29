@@ -311,15 +311,16 @@ runTest('K2: NewReturnModal wires the chooser and Replace', () => {
   // Replace: full catalog name/SKU/barcode search, NEVER a scan auto-pick,
   // POS-way lot picker, payload keys. The standing project rule is that a
   // scan only narrows the list -- the operator still chooses the row.
-  assert.match(newReturnSource, /searchProducts\(\{ query, page: 1, pageSize: 30 \}\)/)
+  assert.match(newReturnSource, /searchProducts\(\{ \.\.\.productSearchRequest\(query\)\.params, page: 1, pageSize: 30 \}\)/)
   assert.doesNotMatch(newReturnSource, /if \(exactBarcode\) pickReplacementRow\(/)
   assert.doesNotMatch(newReturnSource, /normName\(row\.name\) === normName\(name\)/)
   assert.match(newReturnSource, /<ScanSearchButton/)
   assert.match(newReturnSource, /getProductBatches\(productId, branchId, true\)/)
   // 6.0.952: a row is posted as one line per price (the returned units at the sold price, the rest at the catalog price).
   assert.match(newReturnSource, /replacement_items: replacements\.flatMap\(\(line\) => partsOf\(line\)\.map/)
-  // 5.3: the overlay portals to document.body like the other returns modals
-  assert.match(newReturnSource, /return createPortal\(/)
+  // 5.3: the window portals to document.body through the shared Modal
+  assert.match(newReturnSource, /return \(\s*<Modal\b/)
+  assert.doesNotMatch(newReturnSource, /modal-viewport-safe/, 'no hand-made overlay beside the shared Modal')
 })
 
 runTest('K2: EditReturnModal edits with the same chooser and sends stock_action', () => {

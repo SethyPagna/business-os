@@ -379,7 +379,8 @@ export function buildContactMergePlan(input: ContactMergeInput): ContactMergePla
   const repoint = (mergeId: number, mergedName: string, keeperOnly: boolean): ContactMergeStatement[] => {
     const statements: ContactMergeStatement[] = []
     const carryName = !keeperOnly || nameChanged
-    const mergedNameLower = mergedName.trim().toLowerCase()
+    // Compared with SQLite's lower(), which folds A to Z only.
+    const mergedNameLower = mergedName.trim().replace(/[A-Z]/g, (letter) => letter.toLowerCase())
     const byName = carryName && Boolean(mergedNameLower) && !renamedFrom.includes(mergedNameLower)
     if (byName) renamedFrom.push(mergedNameLower)
     if (table === 'customers') {

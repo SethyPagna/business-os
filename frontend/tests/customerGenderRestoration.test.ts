@@ -147,7 +147,7 @@ assert.match(modal, /executeCustomerGenderRestorationChunk\([\s\S]*preview: api\
 assert.match(modal, /isActorReadScopeCurrent\(scope, false\)/)
 assert.match(modal, /const scopeCurrent = isActorReadScopeCurrent\(openedScopeRef\.current, false\)/)
 assert.match(modal, /if \(scopeCurrent\) return[^]*?operationGenerationRef\.current \+= 1[^]*?setManifest\(null\)[^]*?setStatus\(null\)[^]*?setConfirmed\(false\)/, 'same-user authority refresh fences callbacks and clears private state')
-assert.match(modal, /if \(!scopeCurrent\) \{[^]*?customer_gender_restore_session_refreshed[^]*?onClick=\{onClose\}/, 'stale scope stays visibly closable instead of returning an invisible mounted modal')
+assert.match(modal, /if \(!scopeCurrent\) \{[^]*?<Modal[^\n]*onClose=\{onClose\}[^]*?customer_gender_restore_session_refreshed/, 'stale scope stays visibly closable instead of returning an invisible mounted modal')
 const extractStaleView = (source: string): string => {
   const normalized = source.replace(/\r\n?/g, '\n')
   const start = normalized.indexOf('if (!scopeCurrent) {')

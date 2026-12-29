@@ -31,6 +31,8 @@ const STARTS = [118, 180]
 const DECIDED = {
   'damaged_stock_lots.condition_tag': 'described', 'damaged_stock_lots.source': 'described', 'damaged_stock_lots.unit_cost_usd': 'described',
   'inventory_movements.free_quantity': 'described', 'inventory_movements.addressed_branch_name': 'described',
+  // Why a removal happened (0343). A merge writes it only on rows it makes itself, a stock-in session never, and a person may sort an old removal later.
+  'inventory_movements.removal_kind': 'described',
   'product_batches.received_branch_name': 'described', 'product_batches.merge_deactivated_at': 'state',
   'product_cost_entries.previous_cost_usd': 'described',
   // Whatever sets or clears this key also changes a column the saved rows know (updated_at, stock, lots or movements), so a later review still stops the undo.
@@ -70,6 +72,7 @@ async function merged(label) {
   await w.applyGroup(d1, f, ids, label)
   const after = w.businessState(d1.db) + linkedRows(d1.db)
   assert.notEqual(after, before)
+  assert.equal(all(d1.db, 'SELECT COUNT(*) AS n FROM product_batches WHERE merge_deactivated_at IS NOT NULL')[0].n, 1, 'the two lots of one day joined')
   assert.equal(all(d1.db, 'SELECT product_id FROM inventory_movements WHERE id=700')[0].product_id, 10000, 'the merge moved the linked movement')
   return { d1, f, before, after, state: () => w.businessState(d1.db) + linkedRows(d1.db) }
 }
@@ -116,6 +119,18 @@ async function main() {
       const steps = await w.groupAll(world.f, world.d1, direction)
       assert.ok(complete(steps), `${direction}: ${show(steps)}`)
       assert.equal(world.state(), expected, direction)
+    }
+  })
+
+  await check('a merge whose saved rows know removal_kind: an old loss sorted later is no later activity, undo, redo and undo again complete', async () => {
+    const world = await merged('a loss sorted after the merge')
+    const kind = () => all(world.d1.db, 'SELECT removal_kind FROM inventory_movements WHERE id = 700')[0].removal_kind
+    assert.equal(kind(), null)
+    world.d1.db.exec("UPDATE inventory_movements SET removal_kind = 'lost' WHERE id = 700")
+    for (const [direction, expected] of [['undo', world.before], ['redo', world.after], ['undo', world.before]]) {
+      const steps = await w.groupAll(world.f, world.d1, direction)
+      assert.ok(complete(steps), `${direction}: ${show(steps)}`)
+      assert.deepEqual([world.state(), kind()], [expected, 'lost'], direction)
     }
   })
 

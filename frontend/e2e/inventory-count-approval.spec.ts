@@ -1,6 +1,7 @@
 import { expect, test, type Browser, type Locator, type Page, type Route, type TestInfo } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { ADMIN_ORIGIN, seedDeviceSettings } from './support/harness'
+import { answerReasons, sayCauses } from './support/countCauses'
 import { shown } from './support/shown'
 import { ROLES, type RoleDef } from './support/roleMatrix'
 import { openAsRole, type RoleSession } from './support/roleSession'
@@ -59,12 +60,15 @@ class World {
     })
   }
   units(all = false) {
-    const unit = (id: number) => { const counted = id === 12 ? this.counted12 : STOCK; const lands = counted !== STOCK; return { product_id: id, name: `Count product ${id}`, scope: 'branch', batch_id: lands ? 900 + id : null, received_at: lands ? '2026-11-01' : null, counted, stock_now: STOCK, seen: STOCK, counted_at: NOW, moved_since_count: false, differs: counted !== STOCK } }
+    // What the counter said of a line travels with its unit, as the server sends it.
+    const said = (id: number) => { const line = (this.submissions.at(-1)?.lines as Array<{ productId: number; stock_reason?: string; note?: string }> | undefined)?.find(row => row.productId === id); return line?.stock_reason ? { stock_reason: line.stock_reason, note: line.note } : {} }
+    const unit = (id: number) => { const counted = id === 12 ? this.counted12 : STOCK; const lands = counted !== STOCK; return { product_id: id, name: `Count product ${id}`, scope: 'branch', batch_id: lands ? 900 + id : null, received_at: lands ? '2026-11-01' : null, counted, stock_now: STOCK, seen: STOCK, counted_at: NOW, moved_since_count: false, differs: counted !== STOCK, ...said(id) } }
     return PRODUCTS.map(unit).filter(row => all || row.differs)
   }
 }
 
 async function attach(page: Page, world: World, approver: boolean): Promise<void> {
+  await answerReasons(page)
   await page.route('**/api/branches**', route => route.request().method() === 'GET' ? route.fulfill({ json: [{ id: 1, name: 'Main shop', is_active: 1 }] }) : route.fallback())
   await page.route('**/api/inventory/adjust', async (route: Route) => { world.sets.push(route.request().postDataJSON() as Record<string, any>); world.stock12 = Number((route.request().postDataJSON() as Record<string, any>).quantity); return route.fulfill({ json: { success: true } }) })
   await page.route('**/api/inventory-checks/**', async (route: Route) => {
@@ -162,7 +166,7 @@ async function employeeSubmits(browser: Browser, testInfo: TestInfo, world: Worl
   await expect(row(page, 11)).toBeVisible({ timeout: 30_000 })
   await row(page, 11).locator('[data-check-count]').fill(String(STOCK))
   await row(page, 12).locator('[data-check-count]').fill(String(world.counted12))
-  for (const reason of await page.locator('[data-check-reason]').all()) await reason.fill('Counted again')
+  await sayCauses(page)
   await page.locator('[data-selection-action="submit"]').click()
   await confirm(page, EN.inventory_check_submit)
   await expect.poll(() => world.submissions.length).toBe(1)
@@ -203,7 +207,7 @@ test.describe('Count approval', () => {
     expect(world.sets, 'approving alone sets no stock').toHaveLength(0)
     await confirm(page, EN.inventory_check_set)
     await expect.poll(() => world.sets.length).toBe(1)
-    expect(world.sets[0]).toMatchObject({ type: 'set', productId: 12, branchId: 1, batchId: 912, quantity: 3, expectedBranchQuantity: STOCK })
+    expect(world.sets[0]).toMatchObject({ type: 'set', productId: 12, branchId: 1, batchId: 912, quantity: 3, expectedBranchQuantity: STOCK, stock_reason: 'Correction', reason: `${EN.inventory_check_fix_stock_reason}: Counted again` })
     await session.close()
   })
 

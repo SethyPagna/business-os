@@ -82,7 +82,8 @@ runTest('no surface still decodes a missing supplier as a dash, a hidden chip or
     'components/products/surfaces/AttributeSupplierModal.tsx',
     'components/products/SelectedConflictMergeReviewModal.tsx',
     'components/pos/ProductDetailSheet.tsx',
-    'components/returns/ReturnDetailModal.tsx',
+    // The return detail names its supplier through ReturnLinks.
+    'components/returns/ReturnLinks.tsx',
     'components/returns/ReturnsListSurface.tsx',
   ]) {
     assert.match(src(file), /supplierDisplay\(/, `${file} does not use the shared label`)

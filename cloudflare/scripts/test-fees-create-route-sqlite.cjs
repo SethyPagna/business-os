@@ -113,6 +113,7 @@ const actorSnapshot = loadReal('lib/actorSnapshot.ts')
 const feeOperationReceipt = loadReal('lib/feeOperationReceipt.ts')
 const route = loadReal('routes/fees.ts', { '../lib/schemaObjectProbe': require('./harness/schema_object_probe.cjs'),
   hono: require('hono'),
+  '../lib/filterPicks': loadReal('lib/filterPicks.ts'),
   '../lib/db': { getDb: () => db },
   '../lib/auth': {
     requireAuth: async (c, next) => {

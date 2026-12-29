@@ -49,13 +49,16 @@ const lang = loadModule()
 const REDIRECT_CODES = ['branch_redirect_required', 'branch_redirect_target_invalid', 'branch_retired_no_successor', 'branch_retired_damaged_stock']
 const BULK_CODES = ['bulk_delete_queue_unavailable', 'bulk_delete_queue_resume_required']
 const PLAN_CODES = ["stock_session_query_budget_exceeded","customer_return_over_plan_budget","stock_import_unit_over_tier_budget","stock_import_reconcile_over_tier_budget","import_queue_required","import_apply_permission_revoked"]
-const CODES = [...PLAN_CODES,'branch_not_sellable', 'sale_branch_mismatch', 'sale_identity_conflict', 'unrecorded_stock_line_invalid', 'fee_branch_invalid', 'fee_sale_invalid', 'fee_sale_branch_mismatch', ...REDIRECT_CODES, 'product_has_stock', 'product_in_open_sale', 'product_in_stock_in', 'product_status_unsupported', 'product_replacement_incomplete', 'product_merge_permission_required', ...BULK_CODES, 'bulk_price_outcome_unknown']
+const CODES = [...PLAN_CODES,'branch_not_sellable', 'sale_branch_mismatch', 'sale_identity_conflict', 'unrecorded_stock_line_invalid', 'fee_branch_invalid', 'fee_sale_invalid', 'fee_sale_branch_mismatch', ...REDIRECT_CODES, 'product_has_stock', 'product_in_open_sale', 'product_in_stock_in', 'transfer_product_removed', 'product_removed_or_merged', 'product_status_unsupported', 'product_replacement_incomplete', 'product_merge_permission_required', ...BULK_CODES, 'bulk_price_outcome_unknown']
 const refusal = (code: unknown, message = 'Worker English', status = 400) => Object.assign(new Error(message), { status, code })
 const STOCK_ALIASES = { stock_schema_unavailable: 'stock_receipt_unavailable', stock_transaction_outcome_unknown: 'stock_request_outcome_unknown' }
 // Add product form codes whose own pack key is already a stock-line sentence.
 const FORM_ALIASES = { stock_request_in_flight: 'request_still_saving', product_create_outcome_unknown: 'product_save_result_unknown' }
 // A step-up refusal of a destructive system route (cloudflare/src/lib/destructiveStepUp.ts), restated like the branch rules.
 CODES.push('repair_integrity_restore_permission_required')
+CODES.push('reset_actor_changed')
+const RESET_REFUSALS = ['reset_backup_not_ready', 'reset_backup_not_restorable', 'reset_shift_open', 'reset_shop_changed']
+CODES.push(...RESET_REFUSALS, 'reset_outcome_unknown')
 CODES.push('loyalty_points_disabled')
 // A create that came without a usable request id: the pack tells the cashier to reload and try again.
 CODES.push('client_request_id_required', 'invalid_client_request_id')
@@ -149,7 +152,12 @@ await runTest('a removed product that cannot come back is refused by name in bot
 // idempotency_conflict is the one restated code that is NOT one Worker sentence: about fifteen sentences across sales, returns, expenses,
 // transfers and stock carry it, so its pack text is a single operator-language sentence for the class (checked below).
 // return_export_range_invalid / return_export_ids_invalid: the Worker words each refusal differently (six range sentences, one ids sentence with the limit in it), so the pack carries one operator-language sentence per code.
-const SHARED_CODES = ['idempotency_conflict', 'money_precision_review_needed', 'return_export_range_invalid', 'return_export_ids_invalid']
+// loss_sorting_unknown / loss_sorting_changed: two sentences each on the Worker (sorting, and its Undo), one for the person.
+const SHARED_CODES = ['idempotency_conflict', 'money_precision_review_needed', 'return_export_range_invalid', 'return_export_ids_invalid', 'loss_sorting_unknown', 'loss_sorting_changed']
+// The reason of a dated count or a merge cannot be edited. The Worker half joins with the import lane of release 46; from then on its sentence and status are held
+// to the pack like those above, and the line can move into the table.
+if (read(WORKER, 'routes', 'inventory.ts').includes('movement_reason_locked')) WORKER_SENTENCE_CODES.movement_reason_locked = ['routes/inventory.ts', 'movement_reason_locked']
+else CODES.push('movement_reason_locked')
 CODES.push(...Object.keys(WORKER_SENTENCE_CODES), ...SHARED_CODES)
 
 await runTest('return money and supplier refusals carry the Worker sentence as English and a real Khmer pair', async () => {
@@ -384,6 +392,9 @@ await runTest('every code is one the Worker really sends, with the pack English 
   }
   assert.equal((sales.match(/SALE_BRANCH_MISMATCH_BODY, 400\)/g) || []).length, 4, 'every header/line branch disagreement is the coded body')
   const stepUp = read(WORKER, 'lib', 'destructiveStepUp.ts')
+  assert.ok(read(WORKER, 'routes', 'system.ts').includes(`code: 'reset_actor_changed', error: '${EN.reset_actor_changed}'`), 'system.ts sends the pack English for a stopped reset')
+  for (const code of RESET_REFUSALS) assert.ok(read(WORKER, 'routes', 'system.ts').includes(`refuseReset(c, '${code}', '${EN[code]}'`), `system.ts sends the pack English for ${code}`)
+  assert.ok(read(WORKER, 'routes', 'system.ts').includes(`code: 'reset_outcome_unknown', error: '${EN.reset_outcome_unknown}'`))
   assert.ok(stepUp.includes("REPAIR_INTEGRITY_PERMISSION_CODE = 'repair_integrity_restore_permission_required'"), 'the data-repair permission refusal is destructiveStepUp.ts code')
   assert.ok(stepUp.includes("REPAIR_INTEGRITY_PERMISSION_ERROR = '" + EN.repair_integrity_restore_permission_required + "'"), 'destructiveStepUp.ts sends the pack English for it')
 })

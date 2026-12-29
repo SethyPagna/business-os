@@ -86,6 +86,7 @@ const sqlBinding = loadTs('lib/sqlBinding.ts', {})
 const deletedKeys = []
 const route = loadTs('routes/files.ts', {
   hono: { Hono },
+  '../lib/filterPicks': loadTs('lib/filterPicks.ts', {}),
   '../lib/auth': { requireAuth: async (c, next) => { c.set('user', c.env.TEST_USER); await next() } },
   '../lib/db': { getDb: () => dbShim },
   '../lib/permissions': permissions,

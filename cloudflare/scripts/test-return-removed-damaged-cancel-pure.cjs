@@ -41,7 +41,12 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
     await new Promise((resolve) => setTimeout(resolve, 1100))
     return shop.ok(await shop.call('GET', '/api/shifts/1/history', undefined, { as: 'admin' }), 'shift').shift.reconciliation.expected
   }
-  const lossIn = (state) => state.report.sales.totals.removal_loss_usd
+  // The cost of the thrown units is already in the sale's cost of goods, so it stands beside the losses and never in them.
+  const lossIn = (state) => {
+    assert.equal(state.report.sales.totals.removal_loss_usd, 0, 'profit counts the cost once')
+    return state.report.sales.totals.removal_loss_returned_usd
+  }
+  const operations = () => world.rows("SELECT movement_type,removal_kind FROM inventory_movements WHERE movement_type IN ('damage_in','write_off','damage_reversal') ORDER BY id").map((row) => `${row.movement_type}:${row.removal_kind}`)
   const same = (now, then, at) => {
     const plain = (value) => JSON.parse(JSON.stringify(value, (key, entry) => /server_time|generated_at|now|as_of|elapsed|updated_at/.test(key) ? undefined : entry))
     assert.deepEqual(plain(now), plain(then), at)
@@ -75,6 +80,7 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
       shop.ok(await shop.step(action, 'redo'), `redo ${round}`); same(await seen(sale), start, `redone ${round}`)
     }
     shop.ok(await shop.returnStatus(id, 'cancelled', 'completed'), 'restore'); same(await seen(sale), returned, 'restored')
+    assert.deepEqual([...new Set(operations())].sort(), ['damage_in:null', 'damage_reversal:null', 'write_off:broken'], 'every write-off says Broken, the first one and the ones booked again')
     shop.ok(await shop.returnStatus(id, 'completed', 'cancelled'), 'cancel again'); same(await seen(sale), start, 'cancelled again')
 
     // The same units can be returned again, this time as they should have been.

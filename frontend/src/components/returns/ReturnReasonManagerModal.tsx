@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Modal from '../shared/Modal.tsx'
 import ReasonListEditor from '../shared/ReasonListEditor.tsx'
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
@@ -33,12 +33,15 @@ export default function ReturnReasonManagerModal({ onClose, onChanged, notify, t
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [editorDirty, setEditorDirty] = useState(false)
+  // Saving replaces the whole list, so it waits until the shop's own list was read.
+  const wasRead = useRef(false)
 
   const load = useCallback(async () => {
     setLoading(true)
     try {
       const response = await getReturnReasonPresets() as ReturnReasonPresetResponse
       setPresets(resolveReturnReasonPresets(response, fallback))
+      wasRead.current = true
     } catch (error) {
       notify(error instanceof Error ? error.message : tr('return_reason_load_failed', 'Reasons not loaded'), 'error')
     } finally {
@@ -48,15 +51,25 @@ export default function ReturnReasonManagerModal({ onClose, onChanged, notify, t
 
   useEffect(() => { void load() }, [load])
 
-  const persist = async (next: ReturnReasonPresets, successMessage: string) => {
+  const readFirst = async (): Promise<boolean> => {
+    if (wasRead.current) return true
+    await load()
+    if (wasRead.current) notify(tr('return_reason_save_failed', 'Reasons not saved'), 'error')
+    return false
+  }
+
+  const persist = async (next: ReturnReasonPresets, successMessage: string): Promise<boolean> => {
+    if (!await readFirst()) return false
     setSaving(true)
     try {
       const response = await saveReturnReasonPresets(next) as ReturnReasonPresetResponse
       setPresets(resolveReturnReasonPresets(response, next))
       notify(successMessage, 'success')
       onChanged?.()
+      return true
     } catch (error) {
       notify(error instanceof Error ? error.message : tr('return_reason_save_failed', 'Reasons not saved'), 'error')
+      return false
     } finally {
       setSaving(false)
     }
@@ -69,12 +82,12 @@ export default function ReturnReasonManagerModal({ onClose, onChanged, notify, t
       notify(tr('return_reason_exists_notice', 'That reason already exists.'), 'info')
       return
     }
-    setDraft('')
-    await persist({ ...presets, [scope]: nextList }, tr('return_reason_added', 'Saved return reason added.'))
+    if (await persist({ ...presets, [scope]: nextList }, tr('return_reason_added', 'Saved return reason added.'))) setDraft('')
   }
 
   const rename = async (from: string, to: string): Promise<boolean> => {
     if (to.toLocaleLowerCase() === from.toLocaleLowerCase()) return true
+    if (!await readFirst()) return false
     setSaving(true)
     try {
       const impact = await getReturnReasonImpact({ return_scope: scope, from, to }) as { linked_records?: number; target_exists?: boolean }
@@ -147,7 +160,7 @@ export default function ReturnReasonManagerModal({ onClose, onChanged, notify, t
           items={rows}
           tr={tr}
           loading={loading}
-          busy={saving}
+          busy={saving || loading}
           draft={draft}
           onDraftChange={setDraft}
           onAdd={(label) => add(label)}
