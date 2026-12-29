@@ -163,7 +163,8 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
   // Only the details of a row (they carry its key) stand beside the list; a menu stays under its button.
   const isDetail = anchorKey !== undefined
   const docked = open && isDetail && place === 'side'
-  const panelWidth = size !== 'lg' ? 320 : docked ? 384 : 448
+  // Docked: as wide as "Membership discounts" needs beside an amount. main.css leaves the same room.
+  const panelWidth = docked ? (size === 'lg' ? 384 : 352) : size === 'lg' ? 448 : 320
   const anchorKeyRef = useRef(anchorKey)
   anchorKeyRef.current = anchorKey
   const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null)
