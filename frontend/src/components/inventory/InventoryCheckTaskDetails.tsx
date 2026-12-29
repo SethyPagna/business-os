@@ -10,6 +10,7 @@ import Fold from '../shared/kit/Fold.tsx'
 import Modal from '../shared/Modal.tsx'
 import { TaskStateChip } from './InventoryCheckTasksList.tsx'
 import { completeDetails, detailRows,differingProducts, historyLines, provisionalDetails } from './inventoryCheckTaskDetailsText.ts'
+import { isWaitingForApproval } from './inventoryCheckTaskApproval.ts'
 import { taskName, taskNumberText } from './inventoryCheckTaskText.ts'
 
 type Translator = (key: string) => string | null | undefined
@@ -19,7 +20,7 @@ const label = (t: Translator, key: string, fallback: string) => { const value = 
  * The sheet of one task, opened from a press on its row or on "...": the facts, one short line each, then every action this account may use, each with an icon and a word. A bottom sheet on a
  * phone, the shared dialog on a PC. The row already holds most facts; the Worker is read only for what it does not (the differences of a counted task, how a closed one ended, the history).
  */
-export default function InventoryCheckTaskDetailsSheet({ task, t, compact, busy, canWork, canIssue, seeStock, inTask, onClose, onOpen, onApprove, onPickup, onRelease, onCloseTask }: {
+export default function InventoryCheckTaskDetailsSheet({ task, t, compact, busy, canWork, canIssue, seeStock, inTask, onClose, onOpen, onApprove, onPickup, onRelease, onRecount, onCloseTask }: {
   task: InventoryCheckTask
   t: Translator
   /** A phone: the sheet comes up from the bottom. */
@@ -37,6 +38,8 @@ export default function InventoryCheckTaskDetailsSheet({ task, t, compact, busy,
   onApprove: (task: InventoryCheckTask) => void
   onPickup: () => void
   onRelease: () => void
+  /** Hand a sent count back for a recount. */
+  onRecount: (task: InventoryCheckTask) => void
   onCloseTask: () => void
 }) {
   const [details, setDetails] = useState<InventoryCheckTaskDetails | null>(null)
@@ -79,7 +82,9 @@ export default function InventoryCheckTaskDetailsSheet({ task, t, compact, busy,
       {current.can_approve === true || blocked ? button('approve', label(t, 'inventory_check_task_approve', 'Approve'), <Check className={icon} aria-hidden="true" />, () => onApprove(current), { primary: true, off: blocked }) : null}
       {current.can_pickup && canWork ? button('pickup', label(t, 'inventory_check_task_pickup', 'Pick up'), <Hand className={icon} aria-hidden="true" />, onPickup, { primary: current.can_approve !== true && !blocked }) : null}
       {inTask ? null : button('details', label(t, 'details', 'Details'), <Eye className={icon} aria-hidden="true" />, onOpen)}
-      {current.can_release ? button('release', label(t, 'inventory_check_task_release', 'Hand back'), <Undo2 className={icon} aria-hidden="true" />, onRelease) : null}
+      {/* One Hand back: a sent count goes back to be counted again; before it is sent, the person only lets go of the task. */}
+      {current.can_recount ? button('recount', label(t, 'inventory_check_task_release', 'Hand back'), <Undo2 className={icon} aria-hidden="true" />, () => onRecount(current))
+        : current.can_release && !isWaitingForApproval(current) ? button('release', label(t, 'inventory_check_task_release', 'Hand back'), <Undo2 className={icon} aria-hidden="true" />, onRelease) : null}
       {current.can_close || (blocked && canIssue) ? button('close', label(t, 'inventory_check_task_close', 'Close task'), <Lock className={icon} aria-hidden="true" />, onCloseTask, { off: !current.can_close }) : null}
       {button('history', label(t, 'history', 'History'), <History className={icon} aria-hidden="true" />, () => setHistory(value => value !== true))}
     </div>

@@ -82,4 +82,6 @@ export const REFUSAL_MESSAGES: Record<string, { key: string; fallback: string }>
   inventory_check_task_limit: { key: 'inventory_check_error_task_limit', fallback: 'This branch has reached its limit of open tasks. Close one first.' },
   inventory_check_task_not_countable: { key: 'inventory_check_error_task_not_countable', fallback: 'A task is counted from the list, not by editing its lines.' },
   inventory_check_release_forbidden: { key: 'inventory_check_error_release_forbidden', fallback: 'Only the person who picked this task up, or someone who can issue tasks, can hand it back.' },
+  inventory_check_recount_forbidden: { key: 'inventory_check_error_recount_forbidden', fallback: 'Only someone who can approve or issue tasks can hand a sent count back.' },
+  inventory_check_recount_nothing: { key: 'inventory_check_error_recount_nothing', fallback: 'Nothing to count again: these numbers were already used for stock.' },
 }

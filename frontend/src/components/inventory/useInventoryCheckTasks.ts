@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { approveInventoryCheckCount, approveInventoryCheckTask, closeInventoryCheckTask, issueInventoryCheckTask, pickupInventoryCheckTask, readInventoryCheckTasks, releaseInventoryCheckTask, type InventoryCheckListScope, type InventoryCheckTask, type InventoryCheckTaskScope, type InventoryCheckTasksAnswer, type InventoryCheckWriteScope } from '../../api/inventoryChecksTransport.ts'
+import { approveInventoryCheckCount, approveInventoryCheckTask, closeInventoryCheckTask, issueInventoryCheckTask, pickupInventoryCheckTask, readInventoryCheckTasks, recountInventoryCheckTask, releaseInventoryCheckTask, type InventoryCheckListScope, type InventoryCheckTask, type InventoryCheckTaskScope, type InventoryCheckTasksAnswer, type InventoryCheckWriteScope } from '../../api/inventoryChecksTransport.ts'
 import { createClientRequestId } from '../../api/requestIds.ts'
 import { startVisibleInterval } from '../../utils/visibilityPolling.ts'
 import type { ConfirmRequest } from '../shared/useConfirmDialog.tsx'
@@ -53,7 +53,7 @@ type Args = {
   /** False while the device is offline: every write is refused with the page's offline sentence, as every other save on the page is. */
   canWriteToServer: boolean
 }
-type Attempt = { requestId: string; scope?: InventoryCheckTaskScope; revision?: number | null }
+type Attempt = { requestId: string; scope?: InventoryCheckTaskScope; revision?: number | null; reason?: string }
 
 export function useInventoryCheckTasks(args: Args) {
   const { boundary, branchId, enabled } = args
@@ -185,6 +185,19 @@ export function useInventoryCheckTasks(args: Args) {
     if ((outcome.kind === 'done' && !options.leaving) || (outcome.kind === 'refused' && outcome.code !== 'offline')) void refresh()
     return outcome
   }
+  /** Hand a sent count back for a recount. `ask` answers why (null goes back); a retry after an unknown outcome sends the same words under the same request id. */
+  async function recount(task: InventoryCheckTask, ask: () => Promise<string | null>): Promise<TaskOutcome> {
+    const attemptKey = `recount:${task.id}`
+    let reason = attempts.current.get(attemptKey)?.reason
+    if (reason === undefined) {
+      const answer = await ask()
+      if (answer === null || !live.current || !args.current()) return { kind: 'cancelled' }
+      reason = answer
+    }
+    const outcome = await perform(attemptKey, null, undefined, attempt => recountInventoryCheckTask(args.writeScope, task.id, attempt.requestId, attempt.reason!), () => ({ reason }))
+    if (outcome.kind === 'done' || (outcome.kind === 'refused' && outcome.code !== 'offline')) void refresh()
+    return outcome
+  }
   async function close(task: InventoryCheckTask, review: TaskReview): Promise<TaskOutcome> {
     const outcome = await perform(`close:${task.id}`, review, undefined, attempt => closeInventoryCheckTask(args.writeScope, task.id, task.revision, attempt.requestId))
     if (outcome.kind === 'done' || (outcome.kind === 'refused' && outcome.code !== 'offline')) void refresh()
@@ -200,5 +213,5 @@ export function useInventoryCheckTasks(args: Args) {
     if (outcome.kind === 'done' || (outcome.kind === 'refused' && outcome.code !== 'offline')) void refresh()
     return outcome
   }
-  return { closedPage, setClosedPage, board: drawnFor.current === `${boundary}:${listed}` ? board : held.get(key) ?? null, loading, failed, answered, refusal, off, handedBack, busy, retrying, refresh, issue, pickup, release, close, approve, approveCount }
+  return { closedPage, setClosedPage, board: drawnFor.current === `${boundary}:${listed}` ? board : held.get(key) ?? null, loading, failed, answered, refusal, off, handedBack, busy, retrying, refresh, issue, pickup, release, recount, close, approve, approveCount }
 }
