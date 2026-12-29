@@ -31,7 +31,6 @@ const PAGES = {
     'sales-daily-report', 'sales-export-30d', 'customers-reports-ar-invoices', 'suppliers-reports-stock-in-invoices'],
 }
 const SALE = 'w-sale-3-lines'
-const SALES = 3
 
 /** What the full-size shop lacks to be signed in to: statements of the seed the row budgets use (read-budget/world.cjs). */
 const accountSql = (username, passwordHash) => [
@@ -46,7 +45,7 @@ const codeText = (json) => (typeof json?.code === 'string' && /^[a-z0-9_]{1,60}$
  * send(method, url, { body, cookie }) -> { status, json, speed: [trips, read, written, dbMs, ms], cookies };
  * all(sql, ...values) -> rows; label(text) names the slow statements that follow; capped() -> whether the row cap is reached.
  */
-async function measurePages({ send, all, origin, ctx, username, password, label = () => {}, capped = () => false, say = console.log, pages = PAGES, sales = SALES }) {
+async function measurePages({ send, all, origin, ctx, username, password, label = () => {}, capped = () => false, say = console.log, pages = PAGES }) {
   const shapes = new Map(getShapes(ctx).map((shape) => [shape.id, shape]))
   const missing = Object.values(pages).flat().filter((id) => !shapes.has(id))
   if (missing.length) throw new Error(`no such page request: ${missing.join(', ')}`)
@@ -65,7 +64,7 @@ async function measurePages({ send, all, origin, ctx, username, password, label 
     const met = good ? asked.every((one) => one.ms <= LIMITS[kind]) : false
     const one = { kind, id, met, limit: LIMITS[kind], asked }
     results.push(one)
-    say(`${met ? 'ok  ' : good ? 'SLOW' : 'FAIL'} ${kind.padEnd(6)} ${id} | ${asked.map((a) => (a.code ? `${a.status} ${a.code} ` : '') + `${a.ms} ms, ${a.trips} trips, ${a.read} read`).join(' | ')}`)
+    say(`${met ? 'ok  ' : good ? 'SLOW' : 'FAIL'} ${kind.padEnd(6)} ${id} | ${asked.map((a) => (a.code ? `${a.status} ${a.code} ` : '') + `${a.ms} ms, ${a.trips} trips, ${a.read} read${a.written ? `, ${a.written} written` : ''}`).join(' | ')}`)
   }
 
   for (const [kind, ids] of Object.entries(pages)) {
@@ -80,23 +79,25 @@ async function measurePages({ send, all, origin, ctx, username, password, label 
     }
   }
 
-  // The till's own write, with lots of the full catalogue. The quotes are fetched as the till does, through answers that write nothing.
+  // The till's own write, last because it uses up the cap of rows written: the first saved while the quotes are fetched as the till does, the second right after.
   const sale = writeShapes().find((shape) => shape.id === SALE)
-  if (sale && sales) {
+  if (sale) {
     label(SALE)
+    const answers = []
     const world = { orgId: organization, ctx, all, send: async (method, url, body) => {
       if (body?.offline_owner) body.offline_owner.authority = origin
       const answer = await send(method, url, { cookie, body })
+      // A 409 names the prices the till has to confirm and writes nothing.
+      if (answer.status !== 409 && !capped()) answers.push(answer)
       return { ...answer, text: codeText(answer.json) }
     } }
-    const answers = []
-    for (let i = 0; i < sales && !capped(); i += 1) {
-      const body = await sale.prepare(world)
-      if (capped()) break
-      answers.push(await world.send('POST', '/api/sales', body))
+    try {
+      await world.send('POST', '/api/sales', await sale.prepare(world))
+    } catch (error) {
+      if (!capped() && !answers.length) throw error
     }
-    if (answers.length && !capped()) line('till', SALE, answers)
-    else notMeasured.push(SALE)
+    if (answers.length) line('till', SALE, answers)
+    if (answers.length < 2) notMeasured.push(`${SALE} (${answers.length} of 2)`)
   }
   label('')
   const over = results.filter((one) => !one.met)

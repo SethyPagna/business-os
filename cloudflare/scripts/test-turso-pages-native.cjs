@@ -19,7 +19,6 @@ async function main() {
   for (const sql of seedSql({ variant: 'base' })) server.db.exec(sql)
   const before = server.db.prepare('SELECT count(*) AS n FROM sales').get().n
   const lines = []
-  let written = 0
   try {
     const transport = async (url, init) => {
       if (!url.startsWith('https://fake-database-fake-org.turso.io/')) return new Response('External network refused', { status: 503 })
@@ -33,7 +32,7 @@ async function main() {
     const sale = result.results.find((one) => one.id === SALE)
     assert.equal(server.db.prepare('SELECT count(*) AS n FROM sales').get().n - before, sale.asked.length, 'each sale is saved once')
     assert.ok(sale.asked.every((one) => one.trips > 1))
-    written = result.results.flatMap((one) => one.asked).reduce((sum, one) => sum + one.written, 0)
+    const written = result.results.flatMap((one) => one.asked).reduce((sum, one) => sum + one.written, 0)
     console.log(`rows written by the requests: ${written}; read: ${result.results.flatMap((one) => one.asked).reduce((sum, one) => sum + one.read, 0)}`)
     console.log('PASS every page request and the sales are answered')
   } finally {
