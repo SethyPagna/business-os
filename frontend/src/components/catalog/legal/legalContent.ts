@@ -35,7 +35,7 @@ export type LegalPageKey = 'privacy' | 'terms' | 'cookies'
 // re-consent prompt (ConsentRenewalPrompt).
 export const PORTAL_LEGAL_LAST_UPDATED_ISO = '2026-12-28'
 // The day the sentence on Turso (portal_legal_privacy_sharing_turso) began, on a site that shows it.
-export const LEGAL_TURSO_ISO = '2027-01-02'
+export const LEGAL_TURSO_ISO = '2026-12-31'
 export const PORTAL_LEGAL_CONSENT_VERSION = 'portal-legal-2026-10-20'
 
 export function formatLegalLastUpdated(iso: string = PORTAL_LEGAL_LAST_UPDATED_ISO): string {
