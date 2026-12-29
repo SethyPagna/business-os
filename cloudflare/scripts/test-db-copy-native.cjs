@@ -509,14 +509,13 @@ async function databaseUpdate(turso) {
 /** The app's own pages against the full copy (scripts/speed/pages.cjs): the real app in workerd here, the database on Turso. */
 async function pagesAtFullSize(turso) {
   const { pagesOf } = require('./speed/pages.cjs')
-  const { splitStatements } = require('../../ops/scripts/deploy-kit/libsql.cjs')
   const { contextOn, seedContext } = require('./read-budget/seed.cjs')
   const dir = path.join(ROOT, 'migrations')
   const applied = new Set((await turso.prepare('SELECT name FROM d1_migrations').all()).results.map((row) => row.name))
   const newer = fs.readdirSync(dir).filter((file) => file.endsWith('.sql') && !applied.has(file)).sort()
   // Statement by statement: a file sent whole comes back without row numbers.
   for (const file of newer) {
-    const sqls = splitStatements(fs.readFileSync(path.join(dir, file), 'utf8'))
+    const sqls = split(fs.readFileSync(path.join(dir, file), 'utf8')).filter((sql) => sql.trim())
     await turso.batch([...sqls.map((sql) => turso.prepare(sql)), turso.prepare('INSERT INTO d1_migrations(name) VALUES (?)').bind(file)])
   }
   await unlock(turso)
