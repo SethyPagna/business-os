@@ -297,13 +297,13 @@ check('the governor reading of an isolate follows today\'s memo plus its pending
 })
 
 // A request through the REAL requestMetricsMiddleware (no recorder): the middleware seals it and notifies the listener after its store has ended.
-async function throughRealMiddleware(counter, env, calls, { waits = [], rows = 30_000 } = {}) {
+async function throughRealMiddleware(counter, env, calls, { waits = [], rows = 30_000, method = 'GET', template = '/api/probe' } = {}) {
   const hook = globalThis[Symbol.for('business-os.request-metrics.v1')]
   const remove = metrics.addSealListener(counter.onSealed)
   const store = new Map()
   const c = {
     env, executionCtx: { waitUntil: (promise) => waits.push(promise) },
-    req: { method: 'GET', routePath: '/api/probe', query: () => ({}) }, res: new Response('ok'),
+    req: { method, routePath: template, query: () => ({}) }, res: new Response('ok'),
     get: (key) => store.get(key), set: (key, value) => { store.set(key, value) }, header() {},
   }
   try {
@@ -595,6 +595,64 @@ check('a timed job whose flush fails is not broken by it and keeps the count', a
   w.failNext = 1
   assert.equal(await runJob(counter, { ...PAID_ENV, DB: w.DB }, 500, 0), 'done')
   assert.equal(counter.pending().read, 500)
+})
+
+const routeRows = (w) => Object.fromEntries(w.rows().filter((r) => /^(rows|heavy)_route:/.test(r.resource)).map((r) => [r.resource, r.used]))
+
+check('a request of 5,000 rows or more adds them to its route; above the heavy mark it is counted; smaller ones add nothing', async () => {
+  const w = world()
+  const counter = shadowCounter()
+  const env = { ...PAID_ENV, DB: w.DB }
+  for (const rows of [4_999, 5_000, 100_000, 100_001]) await throughRealMiddleware(counter, env, 1, { rows, template: '/api/products/:id' })
+  await throughRealMiddleware(counter, env, 1, { rows: 200_000, method: 'POST', template: '/api/sales' })
+  assert.deepEqual(routeRows(w), {
+    'rows_route:GET /api/products/:id': 5_000 + 100_000 + 100_001,
+    'heavy_route:GET /api/products/:id': 1,
+    'rows_route:POST /api/sales': 200_000,
+    'heavy_route:POST /api/sales': 1,
+  })
+  assert.equal(w.calls, 5, 'one statement per request (its one written row brings the first to the flush size); the route rows are more VALUES rows of the same upsert')
+})
+
+check('an address no route is registered for adds no row, and neither does a switch that is off', async () => {
+  const w = world()
+  const counter = shadowCounter()
+  const env = { ...PAID_ENV, DB: w.DB }
+  await throughRealMiddleware(counter, env, 1, { rows: 200_000, template: '/api/*' })
+  await throughRealMiddleware(counter, env, 1, { rows: 200_000, template: '' })
+  assert.deepEqual(routeRows(w), {})
+  const off = counting.createGovernorCounter({ now: () => DAY1, switches: fakeSwitches(() => DAY1, 'off') })
+  await off.followMode(env)
+  const w2 = world()
+  await throughRealMiddleware(off, { ...env, DB: w2.DB }, 1, { rows: 200_000 })
+  assert.equal(w2.calls, 0)
+})
+
+check('at most 12 routes go in one flush, the rest waits for the next one, and a failed flush keeps them all', async () => {
+  const w = world()
+  const counter = shadowCounter(() => DAY1, { log: () => {} })
+  const env = { ...PAID_ENV, DB: w.DB }
+  for (let i = 0; i < 15; i += 1) {
+    const acc = sealedRequest(6_000, 0)
+    acc.route = `GET /api/r${i}`
+    counter.onSealed(acc, env)
+  }
+  w.failNext = 1
+  await counter.flush(w)
+  assert.deepEqual(routeRows(w), {})
+  await counter.flush(w)
+  assert.equal(Object.keys(routeRows(w)).length, 12, 'twelve routes in one statement')
+  counter.note(1, 0)
+  await counter.flush(w)
+  assert.equal(Object.keys(routeRows(w)).length, 15, 'the other three with the next one')
+  assert.equal(routeRows(w)['rows_route:GET /api/r0'], 6_000)
+})
+
+check('a timed job\'s heavy run is counted under its job name', async () => {
+  const w = world()
+  const counter = shadowCounter()
+  await runJob(counter, { ...PAID_ENV, DB: w.DB }, 150_000, 0)
+  assert.deepEqual(routeRows(w), { 'rows_route:BG bg:cron:test': 150_000, 'heavy_route:BG bg:cron:test': 1 })
 })
 
 ;(async () => {

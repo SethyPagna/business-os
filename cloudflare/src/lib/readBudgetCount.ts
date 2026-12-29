@@ -18,6 +18,13 @@ export const GOVERNOR_FLUSH_SQL = `INSERT INTO quota_usage (resource, window_key
 VALUES (?1, ?3, ?4, CURRENT_TIMESTAMP), (?2, ?3, ?5, CURRENT_TIMESTAMP)
 ON CONFLICT(resource, window_key) DO UPDATE SET used = used + excluded.used, updated_at = CURRENT_TIMESTAMP
 RETURNING resource, used`
+/** The same upsert with `extra` more rows (?6,?7 and on: resource, value) of the same day: the per-route figures travel in the one statement. */
+export function governorFlushSql(extra: number): string {
+  if (!extra) return GOVERNOR_FLUSH_SQL
+  const more = Array.from({ length: extra }, (_, i) => `, (?${6 + 2 * i}, ?3, ?${7 + 2 * i}, CURRENT_TIMESTAMP)`).join('')
+  return GOVERNOR_FLUSH_SQL.replace('CURRENT_TIMESTAMP)\nON CONFLICT', `CURRENT_TIMESTAMP)${more}\nON CONFLICT`)
+}
+export const GOVERNOR_ROUTES_PER_FLUSH = 12
 export const GOVERNOR_USAGE_SQL = 'SELECT resource, used FROM quota_usage WHERE window_key = ?1 AND resource IN (?2, ?3)'
 
 type D1Result = { results?: unknown[]; meta?: { rows_read?: number; rows_written?: number } }
@@ -78,6 +85,7 @@ export function createGovernorCounter(options: CounterOptions = {}) {
   let pendingRead = 0
   let pendingWritten = 0
   let lastFlushAt = 0
+  const pendingRoutes = new Map<string, { rows: number; heavy: number }>()
   // Start times, 0 = nothing running. A hold older than the plan's governorHoldSeconds is treated as gone: an invocation torn down mid-call never runs its finally.
   let flushingSince = 0
   let refreshingSince = 0
@@ -98,7 +106,7 @@ export function createGovernorCounter(options: CounterOptions = {}) {
   function learnMode(next: GovernorMode): void {
     mode = next
     learned = true
-    if (next === 'off') { pendingRead = 0; pendingWritten = 0; lastFlushAt = 0 }
+    if (next === 'off') { pendingRead = 0; pendingWritten = 0; lastFlushAt = 0; pendingRoutes.clear() }
   }
 
   /**
@@ -168,14 +176,24 @@ export function createGovernorCounter(options: CounterOptions = {}) {
     pendingWritten = 0
     lastFlushAt = now()
     const startedDay = governorDay(now())
+    const routes = [...pendingRoutes].slice(0, GOVERNOR_ROUTES_PER_FLUSH)
+    for (const [route] of routes) pendingRoutes.delete(route)
+    const extra = routes.flatMap(([route, kept]) => [[`rows_route:${route}`, kept.rows], [`heavy_route:${route}`, kept.heavy]] as const).filter(([, value]) => value > 0)
     registerCall(sealed)
     try {
-      const result = await env.DB.prepare(GOVERNOR_FLUSH_SQL).bind(GOVERNOR_READ_RESOURCE, GOVERNOR_WRITTEN_RESOURCE, startedDay, readDelta, writtenDelta).all()
+      const result = await env.DB.prepare(governorFlushSql(extra.length)).bind(GOVERNOR_READ_RESOURCE, GOVERNOR_WRITTEN_RESOURCE, startedDay, readDelta, writtenDelta, ...extra.flat()).all()
       flushes += 1
       learnUsage(result, startedDay)
     } catch (error) {
       // An isolate that learned off while this flush was in flight has dropped its counts: putting these back would write them into whatever day the switch next goes on.
-      if (!learnedOff()) { pendingRead += readDelta; pendingWritten += writtenDelta }
+      if (!learnedOff()) {
+        pendingRead += readDelta
+        pendingWritten += writtenDelta
+        for (const [route, kept] of routes) {
+          const added = pendingRoutes.get(route) || { rows: 0, heavy: 0 }
+          pendingRoutes.set(route, { rows: kept.rows + added.rows, heavy: kept.heavy + added.heavy })
+        }
+      }
       log('governor flush failed; the count is kept for the next flush', error)
     } finally {
       flushingSince = 0
@@ -238,10 +256,21 @@ export function createGovernorCounter(options: CounterOptions = {}) {
     return acc.invocation.attemptedCalls >= 1 && acc.invocation.attemptedCalls <= plan.governorFlushMaxCalls
   }
 
+  /** A route's own figures, under its registered template only: an unmatched address or a catch-all adds no row. */
+  function noteRoute(acc: RequestMetrics, plan: PlanLimits): void {
+    const route = acc.route || ''
+    const rows = finite(acc.rowsRead)
+    if (learnedOff() || rows < plan.governorRouteRows || !route || route.endsWith('*') || route.endsWith('(unmatched)')) return
+    const kept = pendingRoutes.get(route) || { rows: 0, heavy: 0 }
+    pendingRoutes.set(route, { rows: kept.rows + rows, heavy: kept.heavy + Number(rows > plan.heavyRequestRows) })
+  }
+
   function onSealed(acc: RequestMetrics, env: Env | undefined, waitUntil?: (promise: Promise<unknown>) => void): void {
     note(acc.rowsRead, acc.rowsWritten)
-    if (!env || !waitUntil) return
+    if (!env) return
     const plan = getPlanLimits(env)
+    noteRoute(acc, plan)
+    if (!waitUntil) return
     if (!(acc.kind === 'bg' ? jobFlushDue(acc, plan) : flushDue(plan, acc.invocation.attemptedCalls))) return
     waitUntil(settleThenFlush(env, acc))
   }
@@ -262,7 +291,7 @@ export function createGovernorCounter(options: CounterOptions = {}) {
     memoFresh: (): boolean => switches.fresh(),
     mode: (): GovernorMode => mode,
     pending: (): GovernorUsage => ({ read: pendingRead, written: pendingWritten }),
-    reset(): void { pendingRead = 0; pendingWritten = 0; lastFlushAt = 0; flushingSince = 0; refreshingSince = 0; modeRefreshingSince = 0; flushes = 0; memo = null; mode = 'off'; learned = false },
+    reset(): void { pendingRead = 0; pendingWritten = 0; lastFlushAt = 0; flushingSince = 0; refreshingSince = 0; modeRefreshingSince = 0; flushes = 0; memo = null; mode = 'off'; learned = false; pendingRoutes.clear() },
   }
 }
 
