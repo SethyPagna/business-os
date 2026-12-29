@@ -9,6 +9,9 @@ const explained = require('./harness/explained-counts.cjs')
 
 const REASON = 'Stock changed since the count'
 const IC = '/api/inventory-checks'
+// The review alert as index.ts installs it: the route sends through this global hook.
+const announced = []
+globalThis[Symbol.for('business-os.review-alert.v1')] = { announce: (_env, event) => { announced.push(event) } }
 
 async function sentTask({ fixStock = true, first = 100 } = {}) {
   const w = buildWorld()
@@ -36,8 +39,10 @@ async function handsBack(fixStock) {
   const stockBefore = t.stock()
 
   const request = { requestId: t.w.rid('recount') }
+  announced.length = 0
   const answer = t.ok(await t.recount('admin', request), 200, 'recount')
   assert.equal(answer.item.approval_state, null)
+  assert.deepEqual(announced.map((event) => [event.kind, event.reason, event.row.entity_id]), [['rejected', REASON, sent]], 'one notice, with the reason, for the count that was sent')
 
   const after = await t.view()
   assert.deepEqual([after.status, after.approval_state, after.done, after.total, after.can_recount], ['open', null, 0, 2, false], 'every product of the sent count is counted again')
@@ -48,6 +53,7 @@ async function handsBack(fixStock) {
   assert.deepEqual(t.approvals().map((row) => [row.status, row.decision_note]), fixStock ? [['rejected', REASON]] : [])
   assert.deepEqual(t.stock(), stockBefore, 'stock never changes')
   assert.equal(t.ok(await t.recount('admin', request), 200, 'repeat').receipt.replayed, true, 'a repeat of the same request answers, it does not write again')
+  assert.equal(announced.length, 1, 'and tells nobody again')
 
   t.ok(await t.recount('admin'), 409, 'twice')
   assert.equal((await t.approveTask()).status, 409, 'the other person who approves meanwhile is refused')
