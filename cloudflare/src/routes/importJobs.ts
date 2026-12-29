@@ -500,6 +500,8 @@ export async function reapStalledImportJobs(env: Env): Promise<void> {
     `).run().catch(() => null) // best-effort housekeeping -- a failed reap shouldn't break the list endpoint
     // A stalled import died without a word (cut off, so its queue message ended without a dead-letter visit): this is the first code that knows.
     if (Number(reaped?.changes ?? 0) > 0) {
+      // What it saved before it stopped may never have been announced: the kept product lists follow this version.
+      try { await bumpVersion(env, 'products') } catch { /* the lists end by their own time */ }
       const { raiseSystemAlarmLater } = await import('../lib/systemAlarm')
       await raiseSystemAlarmLater(env, { kind: 'job', job: 'import' })
     }

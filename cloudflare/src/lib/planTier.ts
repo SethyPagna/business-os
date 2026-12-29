@@ -486,13 +486,13 @@ export type PlanLimits = {
   productListCacheSeconds: number
 
   // GET /api/products/possible-duplicates: how long the cluster membership (which products look the same) may be served. The entry is keyed on the products version, which every product
-  // create/edit/merge/delete/import/undo and every dismissal advances; what a cluster shows (stock, cost, price) is read live on every hit, so this only bounds what no version moves. Paid keeps
-  // the 300 s the route always had; Free keeps it an hour, because a miss reads every active product.
+  // create/edit/merge/delete/import/undo and every dismissal advances; what a cluster shows (stock, cost, price) is read live on every hit, so this only bounds what no version moves: an hour on
+  // both tiers, because a miss reads every active product.
   possibleDuplicatesCacheSeconds: number
 
-  // routes/products.ts, three lifetimes that were literals (the owner rule: every Free-sized number comes from here). Today's values on both tiers; each is bounded by its own version key or by a hash
-  // check, so a longer value is a later decision. catalogVocabularyCacheSeconds: GET /api/products/filters (the brand/category/unit/supplier/tag/initial lists; the promotion list is read
-  // outside the entry). productListLegacyCacheSeconds: the page payload cache with catalog_ranked_scope OFF. productSearchIndexCacheSeconds: GET /api/products/search-index pages.
+  // routes/products.ts, three lifetimes that were literals (the owner rule: every Free-sized number comes from here). The same on both tiers; each is bounded by its own version key or by a hash
+  // check. catalogVocabularyCacheSeconds: GET /api/products/filters (the brand/category/unit/supplier/tag/initial lists; the promotion list is read outside the entry), /api/units and
+  // /api/categories: an hour, because every writer moves the version and at 300 s no answer was used twice in a quiet shop. productListLegacyCacheSeconds: the page payload cache with catalog_ranked_scope OFF. productSearchIndexCacheSeconds: GET /api/products/search-index pages.
   catalogVocabularyCacheSeconds: number
   productListLegacyCacheSeconds: number
   productSearchIndexCacheSeconds: number
@@ -693,8 +693,8 @@ const PAID_LIMITS: PlanLimits = deepFreeze({
   inventoryLastChangeMaxRows: 8,
   inventoryCheckFilterMaxIds: 10_000,
   productListCacheSeconds: 60,
-  possibleDuplicatesCacheSeconds: 300,
-  catalogVocabularyCacheSeconds: 300,
+  possibleDuplicatesCacheSeconds: 3_600,
+  catalogVocabularyCacheSeconds: 3_600,
   productListLegacyCacheSeconds: 20,
   productSearchIndexCacheSeconds: 3_600,
   catalogListWindowPages: 4,
@@ -809,7 +809,7 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   inventoryCheckFilterMaxIds: 2_000,
   productListCacheSeconds: 3_600,
   possibleDuplicatesCacheSeconds: 3_600,
-  catalogVocabularyCacheSeconds: 300,
+  catalogVocabularyCacheSeconds: 3_600,
   productListLegacyCacheSeconds: 20,
   productSearchIndexCacheSeconds: 3_600,
   catalogListWindowPages: 3,

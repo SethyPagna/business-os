@@ -461,11 +461,13 @@ const STALLED_BULK_DELETE_REAP_MINUTES = 20
 // only does work when someone is actually looking (polling a job).
 export async function reapStalledBulkDeleteJobs(env: Env): Promise<void> {
   const db = await getImportFencedDb(env)
-  await db.prepare(`
+  const reaped = await db.prepare(`
     UPDATE bulk_delete_jobs
     SET status = 'failed', finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP,
         last_error = 'Stalled: no progress for over ${STALLED_BULK_DELETE_REAP_MINUTES} minutes (the background worker likely crashed or was reset mid-job). Safe to retry the remaining ids.'
     WHERE status IN ('pending', 'processing')
       AND updated_at < datetime('now', '-${STALLED_BULK_DELETE_REAP_MINUTES} minutes')
-  `).run().catch(() => { /* best-effort housekeeping, same as import's reaper */ })
+  `).run().catch(() => null) // best-effort housekeeping, same as import's reaper
+  // What it removed before it stopped may never have been announced: the kept product lists follow this version.
+  if (Number(reaped?.changes ?? 0) > 0) try { await bumpVersion(env, 'products') } catch { /* the lists end by their own time */ }
 }

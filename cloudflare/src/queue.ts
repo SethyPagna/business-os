@@ -25,6 +25,7 @@ import { runQueuedDriveRestoreStage, runQueuedDriveSync, type DriveSyncQueueMess
 import { normalizeStoredImage } from './lib/imageAudit'
 import { registerInlineImportRunner, type ImportQueueMessage } from './lib/queueDispatch'
 import { purgeImportIncomingFiles } from './lib/importIncomingFiles'
+import { bumpVersion } from './lib/cache'
 import { planHasFeature } from './lib/productPlan'
 import type { DatabaseCopyMessage } from './lib/dbCopy'
 
@@ -191,6 +192,8 @@ export async function handleImportDeadLetterQueue(batch: MessageBatch<ImportJobM
         // the maintenance fence, which retries this message).
         await purgeImportIncomingFiles(env, db, jobId)
       }
+      // What it saved before it was cut off may never have been announced: the kept product lists follow this version.
+      if (kind !== 'analyze') try { await bumpVersion(env, 'products') } catch { /* the lists end by their own time */ }
       await alarmJobFailed(env, kind === 'bulk-delete' ? 'bulk-delete' : 'import')
     } catch (error) {
       if (isImportMaintenanceFenceError(error)) {
