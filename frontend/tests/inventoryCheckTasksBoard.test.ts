@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { actionIn, createTasksWorld, hasAction, open, openSheet, openTask, pack, task, taskRowOf, viewerUser, type BoardTask, type Surface, type Viewer } from './inventoryCheckTasksWorld.ts'
 
 // The Tasks board, run as four viewers over one fixture board. The server decides each task's buttons (can_pickup / can_release / can_close) and whether issued_by is sent; the page draws what it is told:
-// one main action and "..." on the row, the rest in the task's sheet.
+// one main action, Hand back where it is allowed, and "..." on the row, the rest in the task's sheet.
 const world = await createTasksWorld()
 const fill = (text: string, values: Record<string, string | number>) => Object.entries(values).reduce((out, [key, value]) => out.replace(`{${key}}`, String(value)), text)
 // t1 free · t2 picked up by someone else · t3 mine · t4 everything counted · t5 two products removed · t6 closed
@@ -58,10 +58,11 @@ for (const language of ['en', 'km'] as const) {
     assert.ok(!text.includes('@boss') && !text.includes(words.inventory_check_created_by) && !text.includes('—') && !text.includes('undefined'), `${where}: no creator on the board, no placeholder`)
     const creator = await fromSheet(surface, 't1', words.close, sheet => sheet.querySelectorAll('[data-task-detail-row]').find(node => node.getAttribute('data-task-detail-row') === 'created_by')?.textContent ?? null)
     assert.equal(creator, viewer === 'employee' ? null : `${words.inventory_check_created_by}@boss`, `${where}: the sheet names the creator, labelled`)
-    // the buttons: the row holds Pick up (when nobody holds the task) and "..."; the sheet holds the rest
+    // the buttons: the row holds Pick up (when nobody holds the task), Hand back (for whoever the sheet offers it to) and "..."; the sheet holds the rest
     assert.equal(hasAction(surface, 't1', 'pickup'), viewer !== 'issuer', `${where}: Pick up only for someone who may work tasks`)
     assert.equal(hasAction(surface, 't2', 'pickup'), false, `${where}: nobody picks up what someone else holds`)
-    for (const id of ['t1', 't2', 't3', 't6']) assert.equal(hasAction(surface, id, 'release') || hasAction(surface, id, 'close'), false, `${where} ${id}: Hand back and Close task are not on the row`)
+    for (const [id, offered] of [['t1', false], ['t2', viewer !== 'employee'], ['t3', true], ['t6', false]] as const) assert.equal(hasAction(surface, id, 'release'), offered, `${where} ${id}: Hand back on the row`)
+    for (const id of ['t1', 't2', 't3', 't6']) assert.equal(hasAction(surface, id, 'close'), false, `${where} ${id}: Close task is not on the row`)
     const t1 = await fromSheet(surface, 't1', words.close, actionsOf), t2 = await fromSheet(surface, 't2', words.close, actionsOf), t3 = await fromSheet(surface, 't3', words.close, actionsOf)
     assert.equal(t3.includes('release'), true, `${where}: Hand back on a held task for the picker or an issuer`)
     assert.equal(t2.includes('release'), viewer !== 'employee', `${where}: an employee cannot hand back someone else's pickup`)
