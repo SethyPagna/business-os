@@ -119,6 +119,26 @@ checks['two people at once: the first counts, the second is told'] = async (w) =
   assert.deepEqual([now.status, now.customer], ['suspended', null])
 }
 
+// test-portal-members-after-restore-pure.cjs makes such a state with a real backup.
+checks['a history that is ahead of the member, as an older backup leaves it: every step works, and of two people at once the second is still told'] = async (w) => {
+  const [sok, dara] = [w.staff('sok', EDITOR), w.staff('dara', EDITOR)]
+  await join(w, 5550001, 'Sokha', '+855 12 345 678')
+  const [joined] = await list(sok)
+  done(await act(sok, done(await act(sok, joined, 'pause')), 'resume'))
+  w.raw.prepare('UPDATE portal_accounts SET link_version = 0').run()
+
+  const [member] = await list(sok)
+  let first = null
+  w.beforeNext = ['UPDATE portal_accounts SET status', async () => { first = await act(sok, member, 'pause') }]
+  const second = await act(dara, member, 'close')
+  const paused = done(first)
+  refused(second, 'member_changed')
+  refused(await act(dara, member, 'close'), 'member_changed')
+  assert.deepEqual([paused.status, paused.version], ['suspended', 3], 'the number after the newest line')
+  assert.deepEqual((await history(sok, member)).map((each) => each.action), ['pause', 'resume', 'pause'])
+  done(await act(dara, done(await act(sok, done(await act(sok, paused, 'resume')), 'new_telegram')), 'close'))
+}
+
 checks['two members, one customer: the customer belongs to the first'] = async (w) => {
   const staff = w.staff('sok', EDITOR)
   customer(w, 701, 'Sokha Chan', '012345678')
@@ -273,7 +293,9 @@ const faults = [
   ['New Telegram keeps the number when Contacts has none, or the member is not linked; an unproved number links to nobody', 'routes/portalMembers.ts', 'AND contact_id IS NULL AND telegram_user_id IS NOT NULL AND EXISTS', 'AND contact_id IS NULL AND telegram_verified_at IS NOT NULL AND EXISTS'],
   ['New Telegram keeps the number when Contacts has none, or the member is not linked; an unproved number links to nobody', 'routes/portalMembers.ts', "COALESCE((SELECT NULLIF(c.phone_normalized, '') FROM", 'COALESCE((SELECT c.phone_normalized FROM'],
   ['a new Telegram and a new number: staff change the number in Contacts, New Telegram takes it, the same account opens', 'routes/portalMembers.ts', "if (unique[1].startsWith('portal_accounts.phone'))", 'if (false)'],
-  ['two people at once: the first counts, the second is told', 'routes/portalMembers.ts', 'AND link_version = @version AND contact_id IS @before', 'AND contact_id IS @before'],
+  // Two guards, each enough alone: the counter the step starts from, and the one line a number has in the history. The fault takes both.
+  ['two people at once: the first counts, the second is told', 'routes/portalMembers.ts', 'AND link_version = @version AND contact_id IS @before', 'AND contact_id IS @before', ['link_version = @next, updated_at', 'link_version = link_version + 1, updated_at']],
+  ['a history that is ahead of the member, as an older backup leaves it: every step works, and of two people at once the second is still told', 'routes/portalMembers.ts', 'MAX(m.link_version, COALESCE((SELECT MAX(e.link_version) FROM portal_member_events e WHERE e.account_id = m.id), 0)) + 1', 'm.link_version + 1'],
   ['two members, one customer: the customer belongs to the first', 'routes/portalMembers.ts', 'if (!unique) throw error', 'throw error'],
   ['a lost Telegram: after staff checked the person, the same phone opens the same account, once and within a day', 'lib/portalTelegramJoin.ts', "AND e.action = 'new_telegram' AND datetime(e.created_at) > datetime(@now, @reopen_window)", "AND e.action = 'new_telegram'"],
   ['no other step of staff opens an account to a new Telegram', 'lib/portalTelegramJoin.ts', "AND e.action = 'new_telegram' AND", 'AND'],
@@ -295,8 +317,8 @@ async function main() {
   console.log('ok  before the switch was ever used, the address does not exist for staff either')
   if (failed) { process.exitCode = 1; console.error(`${failed} of ${Object.keys(checks).length} failed`); return }
 
-  for (const [name, file, from, to] of faults) {
-    const faulty = await createSigninWorld({ [file]: [[from, to]] })
+  for (const [name, file, from, to, ...more] of faults) {
+    const faulty = await createSigninWorld({ [file]: [[from, to], ...more] })
     let caught = null
     try { await faulty.run(checks[name]) } catch (error) { caught = error }
     assert.ok(caught, `a fault stayed green: ${file}: ${from}`)

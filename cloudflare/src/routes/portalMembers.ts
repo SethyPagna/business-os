@@ -143,16 +143,18 @@ app.post('/:id/actions', async (c) => {
 
   const db = getDb(c.env)
   const id = Number(c.req.param('id'))
-  const load = () => db.prepare(`${MEMBER_SQL} WHERE a.id = @id`).get<MemberRow>({ id })
+  // next_version is past the newest line of the history too: a restored backup can bring an older counter than the history that stayed.
+  const load = () => db.prepare(`SELECT m.*, MAX(m.link_version, COALESCE((SELECT MAX(e.link_version) FROM portal_member_events e WHERE e.account_id = m.id), 0)) + 1 AS next_version
+    FROM (${MEMBER_SQL} WHERE a.id = @id) m`).get<MemberRow & { next_version: number }>({ id })
   const member = await load()
   if (!member) return c.json({ error: 'Member not found.', code: 'member_not_found' }, 404)
   if (member.link_version !== body.version) return changedMeanwhile(c)
 
   const params = {
-    id, customer, action: name, version: member.link_version, next: member.link_version + 1, before: member.contact_id, now: portalNowIso(),
+    id, customer, action: name, version: member.link_version, next: member.next_version, before: member.contact_id, now: portalNowIso(),
     user: user.id, user_name: actorSnapshot(user), note: String(body.note ?? '').trim().slice(0, 500) || null,
   }
-  const change = `UPDATE portal_accounts SET ${action.set}, link_version = link_version + 1, updated_at = @now
+  const change = `UPDATE portal_accounts SET ${action.set}, link_version = @next, updated_at = @now
     WHERE id = @id AND link_version = @version AND contact_id IS @before AND ${action.from}`
   try {
     const [changed] = await db.batch([{ sql: change, params }, { sql: EVENT_SQL, params }, ...(action.signsOut ? [{ sql: SIGN_OUT_SQL, params }] : [])])
@@ -166,7 +168,7 @@ app.post('/:id/actions', async (c) => {
   }
   await bumpVersions(c.env, ['customers']).catch(() => {})
   await audit(c.env, user.id, actorSnapshot(user), `member_${name}`, 'portal_account', id, { customerBefore: member.contact_id, customerAfter: customer, note: params.note })
-  const after = (await load()) as MemberRow
+  const after = (await load())!
   const suggestions = canBeLinked(after) ? (await suggestionsFor(c.env, [after])).get(after.phone as string) : []
   return c.json({ member: memberView(after, suggestions) })
 })
