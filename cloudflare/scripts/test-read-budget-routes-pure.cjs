@@ -147,10 +147,10 @@ check('the stage rule: green and amber refuse nothing, red pauses H, black pause
   for (const zone of ['green', 'amber']) for (const cls of ['P', 'N', 'H']) assert.deepEqual(routes.admissionOf(cls, zone), serve, `${zone} ${cls}`)
   assert.deepEqual(routes.admissionOf('P', 'red'), serve)
   assert.deepEqual(routes.admissionOf('N', 'red'), serve)
-  assert.deepEqual(routes.admissionOf('H', 'red'), { serve: false, code: 'daily_limit_reports_paused' })
+  assert.deepEqual(routes.admissionOf('H', 'red'), { serve: false, code: 'read_budget_shed' })
   assert.deepEqual(routes.admissionOf('P', 'black'), serve)
-  assert.deepEqual(routes.admissionOf('N', 'black'), { serve: false, code: 'daily_limit_sales_only' })
-  assert.deepEqual(routes.admissionOf('H', 'black'), { serve: false, code: 'daily_limit_sales_only' })
+  assert.deepEqual(routes.admissionOf('N', 'black'), { serve: false, code: 'read_budget_reserved' })
+  assert.deepEqual(routes.admissionOf('H', 'black'), { serve: false, code: 'read_budget_reserved' })
 })
 
 ;(async () => {

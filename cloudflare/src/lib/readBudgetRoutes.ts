@@ -6,8 +6,9 @@ import type { PlanLimits } from './planTier'
 import type { GovernorZone } from './readBudget'
 
 export type RouteReadClass = 'P' | 'N' | 'H'
-export const DAILY_LIMIT_REPORTS_PAUSED = 'daily_limit_reports_paused'
-export const DAILY_LIMIT_SALES_ONLY = 'daily_limit_sales_only'
+// The two codes the page knows (frontend api/readBudgetShed.ts): it shows one banner with the end of the pause and does not ask the same again.
+export const DAILY_LIMIT_REPORTS_PAUSED = 'read_budget_shed'
+export const DAILY_LIMIT_SALES_ONLY = 'read_budget_reserved'
 
 // Each entry is 'VERB' (the group's own path) or 'VERB /sub/path'.
 const group = (prefix: string, entries: string[]): string[] => entries.map((entry) => {

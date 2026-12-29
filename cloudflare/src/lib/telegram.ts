@@ -1994,11 +1994,14 @@ export async function sendTelegramGovernorAlert(env: Env, input: GovernorAlertIn
 export type SystemJob = 'backup' | 'drive-copy' | 'import' | 'bulk-delete' | 'pictures' | 'cleanup' | 'daily-totals'
 export type SystemArea = 'sales' | 'returns' | 'products' | 'inventory' | 'reports' | 'dashboard' | 'contacts' | 'branches' | 'settings' | 'website'
   | 'sign-in' | 'users' | 'backup' | 'import' | 'library' | 'shift' | 'expenses' | 'promotions' | 'bell' | 'jobs'
+export type MonthStage = 'half' | 'amber' | 'red' | 'black'
 export type SystemAlarm =
   | { kind: 'job'; job: SystemJob }
   | { kind: 'server-errors'; count: number; area: SystemArea | null }
   /** A daily limit past 70% (warn) or 90% (critical); `day` is the UTC day it is counted in. */
   | { kind: 'limit'; what: 'cache'; zone: 'warn' | 'critical'; percent: number; day: string }
+  /** The month of a Turso database: half used, past 70%, past 85% (big reports pause), past 95% (only selling goes on). `until` is the day it starts anew. */
+  | { kind: 'month-limit'; stage: MonthStage; percent: number; month: string; until: string }
   | { kind: 'database-limit'; daily: boolean }
   | { kind: 'database-unreachable' }
 /** Everything a send needs apart from the bot token, so it can be kept where a database failure does not reach it. */
@@ -2050,6 +2053,17 @@ export function formatSystemAlarm(shopLabel: string, alarm: SystemAlarm): string
       `⚠️ ${bi(`Today's ${limit.name.en} allowance is ${percent}% used`, `បានប្រើ ${percent}% នៃដែនកំណត់${limit.name.km}ថ្ងៃនេះ`)}`,
       shop,
       words(limit.effect),
+    ].join('\n')
+  }
+  if (alarm.kind === 'month-limit') {
+    const percent = Math.max(0, Math.min(100, Math.floor(Number(alarm.percent) || 0)))
+    const until = cleanLine(alarm.until, 10)
+    return [
+      `${alarm.stage === 'black' ? '⛔' : '⚠️'} ${bi(`The database has used ${percent}% of this month's allowance`, `មូលដ្ឋានទិន្នន័យបានប្រើ ${percent}% នៃដែនកំណត់ខែនេះ`)}`,
+      shop,
+      alarm.stage === 'black' ? bi(`Only selling, payments, returns, shifts and Stock In work until ${until}.`, `មានតែការលក់ ការទូទាត់ ការប្រគល់មកវិញ វេន និងការបញ្ចូលស្តុក ដែលដំណើរការដល់ ${until}។`)
+        : alarm.stage === 'red' ? bi(`Big reports, long dates and exports are paused until ${until}.`, `របាយការណ៍ធំ កាលបរិច្ឆេទវែង និងការនាំចេញ ត្រូវបានផ្អាកដល់ ${until}។`)
+          : bi(`Nothing stops. It starts anew on ${until}.`, `គ្មានអ្វីឈប់ទេ។ វាចាប់ផ្ដើមថ្មីនៅ ${until}។`),
     ].join('\n')
   }
   if (alarm.kind === 'database-unreachable') {

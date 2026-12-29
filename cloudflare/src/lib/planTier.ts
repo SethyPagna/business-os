@@ -570,6 +570,12 @@ export type PlanLimits = {
   // Rows counted by this Worker are written to quota_usage when this many are pending, or when this many seconds have passed since the last flush.
   governorFlushRows: number
   governorFlushSeconds: number
+  // The calendar month of a shop whose database is Turso (lib/readBudget.ts readMonth): what its free plan holds, the first notice, and what is added to the count for the rows no
+  // counter sees. The row 'database_month' in system_flags can set other figures. Without Turso nothing reads them.
+  monthRowsRead: number
+  monthRowsWritten: number
+  monthNoticePercent: number
+  monthMarginPercent: number
   // A timed job that read fewer rows than this and wrote none does not flush by itself (the 5-minute job runs 288 times a day).
   governorJobFlushRows: number
   // A request or job that read at least governorRouteRows rows adds them to its route's line of the day; one above heavyRequestRows is counted as heavy. Only reports.
@@ -709,6 +715,10 @@ const PAID_LIMITS: PlanLimits = deepFreeze({
   governorRedPercent: 85,
   governorBlackPercent: 95,
   governorFlushRows: 5_000,
+  monthRowsRead: 500_000_000,
+  monthRowsWritten: 10_000_000,
+  monthNoticePercent: 50,
+  monthMarginPercent: 15,
   governorJobFlushRows: 100,
   governorRouteRows: 5_000,
   heavyRequestRows: 100_000,
@@ -824,6 +834,10 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   governorRedPercent: 85,
   governorBlackPercent: 95,
   governorFlushRows: 5_000,
+  monthRowsRead: 500_000_000,
+  monthRowsWritten: 10_000_000,
+  monthNoticePercent: 50,
+  monthMarginPercent: 15,
   governorJobFlushRows: 100,
   governorRouteRows: 5_000,
   heavyRequestRows: 100_000,

@@ -11,6 +11,7 @@
 import type { Env } from '../index'
 import type { SystemAlarm, SystemAlarmTarget, SystemArea, SystemJob } from './telegram'
 import { getDb } from './db'
+import { getPlanLimits } from './planTier'
 import { deferRequestWork } from './requestDefer'
 
 export type { SystemAlarm, SystemJob } from './telegram'
@@ -41,6 +42,7 @@ RETURNING used`
 export function alarmCause(alarm: SystemAlarm): string {
   if (alarm.kind === 'job') return `job:${alarm.job}`
   if (alarm.kind === 'limit') return `limit:${alarm.what}:${alarm.zone}`
+  if (alarm.kind === 'month-limit') return `month-limit:${alarm.stage}`
   if (alarm.kind === 'server-errors') return `server-errors:${alarm.area ?? 'other'}`
   return alarm.kind
 }
@@ -48,6 +50,7 @@ export function alarmCause(alarm: SystemAlarm): string {
 /** A daily limit belongs to its UTC day and is announced once in it; everything else has a quiet time. */
 function alarmDay(alarm: SystemAlarm): string | null {
   if (alarm.kind === 'limit') return alarm.day
+  if (alarm.kind === 'month-limit') return alarm.month
   return alarm.kind === 'database-limit' && alarm.daily ? new Date().toISOString().slice(0, 10) : null
 }
 
@@ -217,6 +220,19 @@ export async function alarmForDailyLimit(env: Env): Promise<void> {
   await raiseSystemAlarm(env, {
     kind: 'limit', what: 'cache', zone: status.zone === 'warn' ? 'warn' : 'critical', percent: (status.used / status.limit) * 100, day,
   })
+}
+
+/** The month of a Turso database, looked at once an hour by the 5-minute visit: one message for each stage a month, the highest one reached. */
+export async function alarmForMonth(env: Env, nowMs: number): Promise<void> {
+  const minute = new Date(nowMs).getUTCMinutes()
+  const { governorCounter, hasMonthlyAllowance } = await import('./readBudgetCount')
+  if (!hasMonthlyAllowance(env) || minute < 30 || minute >= 35) return
+  const reading = await governorCounter.learnedMonth(env, true)
+  if (!reading) return
+  const { governorMonth, nextMonthStart } = await import('./readBudget')
+  const percent = Math.max(reading.readPercent, reading.writtenPercent)
+  const stage = reading.zone !== 'green' ? reading.zone : percent >= getPlanLimits(env).monthNoticePercent ? 'half' as const : null
+  if (stage) await raiseSystemAlarm(env, { kind: 'month-limit', stage, percent, month: governorMonth(nowMs), until: nextMonthStart(nowMs).slice(0, 10).split('-').reverse().join('/') })
 }
 
 export type CronVisit = { lane: string; tick?: { stepId: string | null; ok: boolean; skipped?: string; killedBefore?: boolean } }

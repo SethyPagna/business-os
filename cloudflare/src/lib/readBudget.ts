@@ -80,3 +80,36 @@ export function readGovernor(usage: GovernorUsage, limits: GovernorLimits): Gove
     exhausted: (limits.rowsRead > 0 && usage.read >= limits.rowsRead) || (limits.rowsWritten > 0 && usage.written >= limits.rowsWritten),
   }
 }
+
+// ---- The month of a Turso database. Its free plan counts a calendar month (UTC); at the limit it refuses everything, reading too. ----
+
+/** The row of system_flags with this shop's own figures: { rowsRead, rowsWritten, marginPercent, start: { month: '2027-01', read, written } }; each may be missing. */
+export const MONTH_ALLOWANCE_KEY = 'database_month'
+export type MonthAllowance = { limits: GovernorLimits; marginPercent: number; start: GovernorUsage }
+
+export const governorMonth = (now: Date | number = Date.now()): string => governorDay(now).slice(0, 7)
+
+export function nextMonthStart(now: Date | number = Date.now()): string {
+  const at = new Date(now)
+  return new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1)).toISOString()
+}
+
+const above = (value: unknown, least: number, otherwise: number): number => (typeof value === 'number' && Number.isFinite(value) && value > least ? value : otherwise)
+
+/** `start` is what was used before the counter began (copies of the database); it belongs to its own month only. An unreadable row means the plan's figures. */
+export function monthAllowanceOf(stored: unknown, plan: PlanLimits, month: string): MonthAllowance {
+  let set: { rowsRead?: unknown; rowsWritten?: unknown; marginPercent?: unknown; start?: { month?: unknown; read?: unknown; written?: unknown } } = {}
+  try { set = JSON.parse(String(stored || '{}')) || {} } catch { /* the plan's figures */ }
+  const start = set.start?.month === month ? set.start : {}
+  return {
+    limits: { ...governorLimitsOf(plan), rowsRead: above(set.rowsRead, 0, plan.monthRowsRead), rowsWritten: above(set.rowsWritten, 0, plan.monthRowsWritten) },
+    marginPercent: above(set.marginPercent, -1, plan.monthMarginPercent),
+    start: { read: above(start.read, 0, 0), written: above(start.written, 0, 0) },
+  }
+}
+
+/** The stage of the month: the starting figure plus what was counted, with the margin for the rows no counter sees. */
+export function readMonth(counted: GovernorUsage, allowance: MonthAllowance): GovernorReading {
+  const share = 1 + allowance.marginPercent / 100
+  return readGovernor({ read: allowance.start.read + counted.read * share, written: allowance.start.written + counted.written * share }, allowance.limits)
+}
