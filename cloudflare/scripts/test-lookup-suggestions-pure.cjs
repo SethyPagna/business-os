@@ -126,6 +126,23 @@ check('units get the identical treatment -- one rule, both lookups', () => {
   assert.deepEqual(rows.map((row) => row.source), ['products', 'products'])
 })
 
+check('the collected values answer as the plain GROUP BY did, on spellings, spaces, quotes, Khmer, numbers and switched-off products', () => {
+  const plain = (column) => db.prepare(`SELECT MIN(trim(p.${column})) AS value, MAX(CASE WHEN COALESCE(p.is_active, 1) = 1 THEN 1 ELSE 0 END) AS active
+    FROM products p WHERE trim(COALESCE(p.${column}, '')) <> '' GROUP BY lower(trim(p.${column})) ORDER BY lower(MIN(trim(p.${column}))) ASC`).all()
+  const values = ['Serum', 'SERUM', ' serum ', '0', '1', '10', 'a"b', "it's", 'back\\slash', 'line\nbreak', 'ក្រែម', 'ក្រែម ', '💄', 'Éclat', 'éclat', '%_', '', '   ', null, 12, 1.5]
+  const add = db.prepare('INSERT INTO products (name, category, unit, is_active) VALUES (?, ?, ?, ?)')
+  let seed = 7
+  const pick = (list) => list[(seed = (seed * 1103515245 + 12345) % 2147483648) % list.length]
+  for (let i = 0; i < 400; i += 1) add.run(`P${i}`, pick(values), pick(values), pick([0, 1, 1, null, 2]))
+  for (const column of ['category', 'unit']) {
+    assert.ok(plain(column).length > 12)
+    assert.deepEqual(readUsed(column), plain(column))
+    const plan = db.prepare(`EXPLAIN QUERY PLAN ${usedLookupValuesSql(column)}`).all().map((row) => row.detail)
+    const collected = plan.findIndex((step) => /^SCAN j\b/.test(step))
+    assert.ok(collected > 0 && plan.findIndex((step) => /TEMP B-TREE FOR GROUP BY/.test(step)) > collected, `the products themselves are not sorted: ${plan.join(' | ')}`)
+  }
+})
+
 check('the route wires the shared merge into BOTH lookup GETs', () => {
   const routeSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'lookups.ts'), 'utf8')
   assert.match(routeSrc, /mergeLookupSuggestionRows/, 'GET must return the merged suggestion rows')

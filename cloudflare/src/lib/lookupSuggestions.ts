@@ -116,14 +116,20 @@ export function mergeLookupSuggestionRows(
  *
  * `is_active` may be absent on very old rows; COALESCE keeps those countable
  * as active rather than silently demoting them.
+ *
+ * The different values are collected first and grouped after: a GROUP BY over the products sorts all of them, and the database bills the sort as a second reading.
  */
 export function usedLookupValuesSql(column: 'category' | 'unit'): string {
   return `
-    SELECT MIN(trim(p.${column})) AS value,
-           MAX(CASE WHEN COALESCE(p.is_active, 1) = 1 THEN 1 ELSE 0 END) AS active
-    FROM products p
-    WHERE trim(COALESCE(p.${column}, '')) <> ''
-    GROUP BY lower(trim(p.${column}))
-    ORDER BY lower(MIN(trim(p.${column}))) ASC
+    WITH used AS (
+      SELECT json_group_array(DISTINCT CASE WHEN COALESCE(p.is_active, 1) = 1 THEN '1' ELSE '0' END || trim(p.${column})) AS found
+      FROM products p
+      WHERE trim(COALESCE(p.${column}, '')) <> ''
+    )
+    SELECT MIN(substr(j.value, 2)) AS value,
+           MAX(substr(j.value, 1, 1) = '1') AS active
+    FROM used, json_each(used.found) j
+    GROUP BY lower(substr(j.value, 2))
+    ORDER BY lower(MIN(substr(j.value, 2))) ASC
   `
 }

@@ -2,7 +2,7 @@
 //
 // The bell and the Dashboard count every product that is sold or that still has stock, so each fresh answer asked every removed product (30% of the catalogue) for leftover stock in four tables: 22,345
 // rows to learn that there is none. The database refuses every write that would make one (the twelve triggers of migration 0242; a restore keeps them on), so the set of these products cannot grow. It
-// is looked up once an hour all the same, for a row older than the triggers. The statements then ask only the products of that list, live: one that was sold out or put back since is judged as it is now.
+// is looked up once a day all the same, for a row older than the triggers. The statements then ask only the products of that list, live: one that was sold out or put back since is judged as it is now.
 //
 // The list is kept in KV under the database's data epoch: a restore makes a new one at once. Without an epoch, or with a list too long to hand over, the answer is null and the statement asks every
 // removed product itself, as before.
@@ -11,7 +11,7 @@ import { getDb } from './db'
 import { removedWithStockSql } from './productStockGuard'
 import { readDataEpoch } from './readSwitches'
 
-const KEEP_SECONDS = 3600
+const KEEP_SECONDS = 86_400
 const MOST_IDS = 500
 
 export const REMOVED_WITH_STOCK_SQL = `SELECT p.id FROM products p WHERE ${removedWithStockSql(false)} ORDER BY p.id LIMIT ${MOST_IDS + 1}`
