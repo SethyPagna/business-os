@@ -45,6 +45,12 @@ export type FoldProps = {
 }
 
 const MOBILE_BREAKPOINT = 768
+// From here on the details of a row stand beside the list instead of on it (owner, 30 Dec 2026: "so many empty spaces to utilize,
+// no need to blur or darken, and not blocked"). The page makes room: styles/main.css, body[data-fold-docked].
+const DOCK_BREAKPOINT = 1024
+const DOCK_GAP = 8
+type Place = 'sheet' | 'under' | 'side'
+const placeFor = (width: number): Place => width < MOBILE_BREAKPOINT ? 'sheet' : width < DOCK_BREAKPOINT ? 'under' : 'side'
 const FOLD_HISTORY_MARKER = '__businessOsFold'
 
 // The header carries the record's NAME (a product, a customer, a receipt
@@ -79,9 +85,8 @@ function getFocusable(root: HTMLElement | null): HTMLElement[] {
 // the Gate 2A audit found, without touching those pages' own data logic
 // (P2-1 does not adopt Fold into any page -- that is P2-4/P2-5's job).
 //
-// Dims the page at every width and never pushes it: a white panel on a white page could not be told from it (owner,
-// 30 Dec 2026). On a wide screen the dimming takes no press, so a press on another row still moves the panel there and
-// outside clicks close it via the same document-level
+// The details of a row dim the page only where they lie on it (below 1024 px); beside the list nothing is dimmed or covered.
+// The dimming takes no press, so a press on another row still moves the panel there. Outside clicks close it via the same document-level
 // listener pattern PortalMenu.tsx already uses (not a full-screen scrim),
 // except on the mobile sheet, where a translucent scrim is the expected
 // "sliding up from the bottom" affordance and closes it on its own click: a
@@ -146,7 +151,6 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
     const value = t(key)
     return value && value !== key ? value : fallback
   }
-  const panelWidth = size === 'lg' ? 448 : 320
   const panelRef = useRef<HTMLDivElement>(null)
   // The phone sheet sits on the bottom edge, where an iPhone paints its keyboard.
   useVisualViewportInset()
@@ -154,7 +158,14 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
   const pressedBackdropRef = useRef(false)
   const previouslyFocusedRef = useRef<HTMLElement | null>(null)
   const pushedHistoryRef = useRef(false)
-  const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth < MOBILE_BREAKPOINT)
+  const [place, setPlace] = useState<Place>(() => typeof window === 'undefined' ? 'under' : placeFor(window.innerWidth))
+  const isMobile = place === 'sheet'
+  // Only the details of a row (they carry its key) stand beside the list; a menu stays under its button.
+  const isDetail = anchorKey !== undefined
+  const docked = open && isDetail && place === 'side'
+  const panelWidth = size !== 'lg' ? 320 : docked ? 384 : 448
+  const anchorKeyRef = useRef(anchorKey)
+  anchorKeyRef.current = anchorKey
   const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null)
   // THE close contract, and why `onClose` may never be an effect dependency.
   //
@@ -176,10 +187,17 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
   onCloseRef.current = onClose
 
   useEffect(() => {
-    const onResize = () => setIsMobile(window.innerWidth < MOBILE_BREAKPOINT)
+    const onResize = () => setPlace(placeFor(window.innerWidth))
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
   }, [])
+
+  // Before the first paint, so the page and the panel appear in their places together.
+  useLayoutEffect(() => {
+    if (!docked) return undefined
+    document.body.setAttribute('data-fold-docked', size)
+    return () => document.body.removeAttribute('data-fold-docked')
+  }, [docked, size])
 
   // Anchor position (desktop only) + outside-click / Escape handling. Measured before the first paint: the panel would be
   // drawn in the middle of the screen for one frame and then jump to its row.
@@ -210,20 +228,28 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
       })
     }
     if (!isMobile) track()
-    const closeIfOutside = (event: MouseEvent | TouchEvent) => {
-      const target = event.target
-      if (!(target instanceof Node)) return
+    const isOutside = (target: EventTarget | null): boolean => {
+      if (!(target instanceof Node)) return false
       // A select's or a "..." list opened from this panel is portalled to <body>. The phone sheet's backdrop closes on its own click (below), never at the first touch.
-      if (target instanceof Element && target.closest('[data-app-select-menu], [data-portal-menu-content], [data-fold-backdrop]')) return
-      if (panelRef.current?.contains(target)) return
-      if (anchorRef?.current?.contains(target)) return
-      onCloseRef.current()
+      if (target instanceof Element && target.closest('[data-app-select-menu], [data-portal-menu-content], [data-fold-backdrop]')) return false
+      return !panelRef.current?.contains(target) && !anchorRef?.current?.contains(target)
+    }
+    const closeIfOutside = (event: MouseEvent | TouchEvent) => { if (isOutside(event.target)) onCloseRef.current() }
+    // Beside the list only a finished click counts, never the touch that scrolls it, and a click that opened another row keeps the panel.
+    const openedAt = performance.now()
+    const closeIfClickedElsewhere = (event: MouseEvent) => {
+      if (event.timeStamp < openedAt || !isOutside(event.target)) return
+      const key = anchorKeyRef.current
+      window.setTimeout(() => { if (anchorKeyRef.current === key) onCloseRef.current() }, 0)
     }
     const closeIfEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !listOwnsEscape()) onCloseRef.current()
     }
-    document.addEventListener('mousedown', closeIfOutside)
-    document.addEventListener('touchstart', closeIfOutside)
+    if (docked) document.addEventListener('click', closeIfClickedElsewhere)
+    else {
+      document.addEventListener('mousedown', closeIfOutside)
+      document.addEventListener('touchstart', closeIfOutside)
+    }
     document.addEventListener('keydown', closeIfEscape)
     // A scroll MOVES the anchored panel with its row; it never closes it, and
     // `placeAnchored` keeps the moved panel inside the viewport so the row can
@@ -236,6 +262,7 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
       window.addEventListener('resize', scheduleTrack)
     }
     return () => {
+      document.removeEventListener('click', closeIfClickedElsewhere)
       document.removeEventListener('mousedown', closeIfOutside)
       document.removeEventListener('touchstart', closeIfOutside)
       document.removeEventListener('keydown', closeIfEscape)
@@ -248,7 +275,7 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
   // this dep the panel kept the previous row's position. Re-running is
   // cheap (it re-arms three listeners and takes one measurement) and it is
   // NOT the history effect, which must stay keyed on `open` alone.
-  }, [open, isMobile, anchorRef, anchorKey])
+  }, [open, isMobile, docked, anchorRef, anchorKey])
 
   // Focus trap + return focus.
   useEffect(() => {
@@ -258,7 +285,8 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
     ;(focusables[0] || panelRef.current)?.focus()
 
     const trapTab = (event: KeyboardEvent) => {
-      if (event.key !== 'Tab') return
+      // Beside the list the page stays usable, by keyboard too.
+      if (event.key !== 'Tab' || document.body.hasAttribute('data-fold-docked')) return
       const items = getFocusable(panelRef.current)
       if (items.length === 0) {
         event.preventDefault()
@@ -309,6 +337,8 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
 
   const panelStyle: CSSProperties = isMobile
     ? {}
+    : docked
+      ? { position: 'fixed', top: FOLD_TOP_MARGIN, right: `calc(${DOCK_GAP}px + env(safe-area-inset-right, 0px))`, maxHeight: `calc(100 * var(--app-vh, 1vh) - ${FOLD_TOP_MARGIN + DOCK_GAP}px)`, zIndex: 'var(--z-fold)' }
     : anchorRect
       ? placeAnchored(anchorRect, panelWidth)
       // Held at the top, so that what arrives later makes it longer and never moves it.
@@ -352,12 +382,12 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
     <div
       ref={panelRef}
       role="dialog"
-      aria-modal="true"
+      aria-modal={docked ? undefined : "true"}
       aria-label={typeof title === 'string' ? title : undefined}
       tabIndex={-1}
-      // The second shadow dims the page around the panel; a shadow takes no press.
-      style={{ ...panelStyle, boxShadow: 'var(--ui-shadow-3), 0 0 0 100vmax var(--ui-backdrop-soft)' }}
-      className={[size === 'lg' ? 'w-[28rem]' : 'w-80', 'max-h-[70vh] flex flex-col rounded-[var(--ui-radius-lg)] border border-[var(--ui-line)] bg-[var(--ui-surface)]', className].join(' ').trim()}
+      // The second shadow dims the page a row's details lie on; a shadow takes no press.
+      style={{ ...panelStyle, width: panelWidth, boxShadow: isDetail && !docked ? 'var(--ui-shadow-3), 0 0 0 100vmax var(--ui-backdrop-soft)' : 'var(--ui-shadow-3)' }}
+      className={['max-h-[70vh] flex flex-col rounded-[var(--ui-radius-lg)] border border-[var(--ui-line)] bg-[var(--ui-surface)]', className].join(' ').trim()}
     >
       <div className="flex min-w-0 items-center gap-2 border-b border-[var(--ui-line)] px-3 py-2">
         <h3 className={FOLD_TITLE_CLASS}>{title}</h3>

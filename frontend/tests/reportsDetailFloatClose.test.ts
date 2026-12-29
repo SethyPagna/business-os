@@ -236,6 +236,11 @@ try {
     return state.rows >= 12 ? true : null
   })
 
+  // Below 1024 px the details lie on the list, under their row; from there on they stand beside it (the last checks of this part).
+  const screen = (width: number, height: number) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+  await screen(960, 900)
+  await evaluate(settle)
+
   const openRow = async () => {
     await evaluate(`(() => { document.querySelectorAll('table tbody tr')[2].click(); return true })()`)
     await evaluate(settle)
@@ -443,6 +448,38 @@ try {
     await evaluate(settle)
     assert.equal(await evaluate<boolean>(floatOpen), false, 'the one close affordance in the header closes the float')
   })
+
+  for (const [width, height] of [[1133, 744], [1440, 900], [1920, 1080]] as const) await check(`${width} px: the details stand beside the list, nothing is dimmed or covered, the list stays usable`, async () => {
+    await screen(width, height)
+    await evaluate(`(() => { if(!document.querySelector('main')){ const main=document.createElement('main'), root=document.getElementById('root'); root.before(main); main.append(root) } })()`)
+    await evaluate(settle)
+    assert.equal(await openRow(), true, 'a row opens its details')
+    const look = () => evaluate<any>(`(() => { const p=document.querySelector('[role="dialog"]'); if(!p) return null; const r=p.getBoundingClientRect(), x=p.querySelector('[aria-label="Close"]').getBoundingClientRect(), root=document.getElementById('root').getBoundingClientRect()
+      return { left:r.left, right:r.right, top:r.top, bottom:r.bottom, x:[x.left,x.top,x.right], root:root.right, shadow:getComputedStyle(p).boxShadow, title:p.querySelector('h3').textContent, modal:p.getAttribute('aria-modal') } })()`)
+    const first = await look()
+    assert.ok(first.left >= first.root, `the page ends where the panel begins (${first.root} and ${first.left})`)
+    assert.ok(first.right <= width - 7 && first.bottom <= height && first.top >= 0 && first.x[1] >= 0 && first.x[2] <= width, JSON.stringify(first))
+    assert.doesNotMatch(first.shadow, /0\\.32/, 'nothing is dimmed')
+    assert.equal(first.modal, null, 'the page behind is not closed off')
+    if (process.env.BUSINESS_OS_SCREENSHOTS_DIR) fs.writeFileSync(path.join(process.env.BUSINESS_OS_SCREENSHOTS_DIR, `detail-beside-${width}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'))
+    // A touch that scrolls the list is no press.
+    await evaluate(`document.querySelectorAll('table tbody tr')[4].dispatchEvent(new Event('touchstart', { bubbles: true }))`)
+    await evaluate(settle)
+    assert.equal(await evaluate<boolean>(floatOpen), true, 'touching the list to scroll it leaves the details open')
+    // Real mouse presses: another row changes what is shown, in place; a press beside the rows closes.
+    const press = async (x: number, y: number) => { for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }); await evaluate(settle) }
+    const row = await evaluate<any>(`(() => { const r=document.querySelectorAll('table tbody tr')[5].getBoundingClientRect(); return [r.left+260, r.top+r.height/2] })()`)
+    await press(row[0], row[1])
+    const second = await look()
+    assert.ok(second, 'pressing another row keeps the panel')
+    assert.notEqual(second.title, first.title, 'and shows that row')
+    assert.deepEqual([second.left, second.top], [first.left, first.top], 'in the same place')
+    await press(5, 5)
+    assert.equal(await evaluate<boolean>(floatOpen), false, 'a press elsewhere closes the details')
+    assert.equal(await evaluate<string>(`getComputedStyle(document.querySelector('main')).paddingRight`), '0px', 'and the page has its full width again')
+  })
+  await send('Emulation.clearDeviceMetricsOverride')
+  await evaluate(settle)
 
   // -------------------------------------------------------------------------
   // The two claims reportsReadableRows can only make as regexes, measured.

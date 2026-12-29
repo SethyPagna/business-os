@@ -71,8 +71,11 @@ async function openConflicts(page: Page): Promise<void> {
 async function pickChip(page: Page, kind: string, label: string): Promise<void> {
   const chip = page.locator(`[data-product-data-gap-kind="${kind}"]`)
   await expect(page.locator('[data-product-data-gap-kind]').first()).toBeVisible()
+  // The row draws its buttons before it knows which fit: wait for this one or for "More".
+  const more = page.locator('[data-product-data-gaps]').getByRole('button', { name: /^(More|\.\.\.|…)/ }).first()
+  await expect(async () => expect(await chip.isVisible() || await more.isVisible()).toBe(true)).toPass()
   if (await chip.isVisible()) return chip.click()
-  await page.locator('[data-product-data-gaps]').getByRole('button', { name: /^(More|\.\.\.|…)/ }).first().click()
+  await more.click()
   await shot(page, `chips-more-${kind}`)
   await page.getByRole('button', { name: new RegExp(`^${label}`) }).or(page.getByRole('menuitem', { name: new RegExp(`^${label}`) }))
     .or(page.getByRole('menuitemcheckbox', { name: new RegExp(`^${label}`) })).filter({ visible: true }).first().click()

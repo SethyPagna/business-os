@@ -224,7 +224,7 @@ check('the anchored panel re-measures when the open row changes', () => {
   // 275px while the newly-opened row sat at 542px). The row's identity is
   // passed in as `anchorKey` and keyed into the placement effect.
   assert.match(fold, /anchorKey\?: string \| number/, 'the kit takes the anchor identity as a prop')
-  assert.match(fold, /\}, \[open, isMobile, anchorRef, anchorKey\]\)/, 'the placement effect re-measures when the open row changes')
+  assert.match(fold, /\}, \[open, isMobile, docked, anchorRef, anchorKey\]\)/, 'the placement effect re-measures when the open row changes')
   // The history effect deliberately stays keyed on `open` alone: re-arming it
   // on every row change would push a second entry per row (Part 143767f4).
   assert.doesNotMatch(fold, /\}, \[open, anchorKey\]\)/, 'the history entry is not re-armed per row')
