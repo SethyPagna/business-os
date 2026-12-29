@@ -21,7 +21,7 @@ interface DeleteConfirmModalProps {
   onConfirm: (reason: string) => void
   summary: DeleteImpactSummary
   working: boolean
-  // False for a selection too large for the page to undo.
+  // False for a selection too large for the page to undo, or with stock on hand (the page refuses that Undo).
   undoable: boolean
 }
 

@@ -1,4 +1,4 @@
-// Deleting more products than the page can undo says so before the delete, and takes its limit from the code that chooses the path.
+// A delete the page cannot undo says so before the delete: too many products (the limit of the code that chooses the path) or stock on hand (the rule that refuses the Undo).
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createHarness } from './mountedComponentHarness.ts'
@@ -24,7 +24,9 @@ try {
     await surface.unmount?.()
   }
   const products = readFileSync(new URL('../src/components/products/Products.tsx', import.meta.url), 'utf8')
-  assert.match(products, /undoable=\{pendingDelete\.ids\.length <= BULK_DELETE_JOB_THRESHOLD\}/)
+  assert.match(products, /undoable=\{pendingDelete\.ids\.length <= BULK_DELETE_JOB_THRESHOLD && !snapshotProductsByIds\(pendingDelete\.ids\)\.some\(\(snapshot\) => snapshotHoldsStock\(snapshot\)\)\}/)
+  assert.match(products, /const removedWithStock = deletedSnapshots\.some\(\(snapshot\) => snapshotHoldsStock\(snapshot\)\)/)
+  assert.match(products, /const removedWithStock = snapshotHoldsStock\(snapshot\)/)
   assert.match(products, /if \(ids\.length > BULK_DELETE_JOB_THRESHOLD\) return runBulkDeleteJobConfirmed/)
   console.log('deleteOverLimitNoUndoMounted ok')
 } finally {
