@@ -31,6 +31,8 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
   product_has_stock: 'product_has_stock',
   product_in_stock_in: 'product_in_stock_in',
   product_in_open_sale: 'product_in_open_sale',
+  transfer_product_removed: 'transfer_product_removed',
+  product_removed_or_merged: 'product_removed_or_merged',
   // A write that came without a usable request id (lib/stockMutationReceipt.ts): the pack says to reload and try again.
   client_request_id_required: 'client_request_id_required',
   invalid_client_request_id: 'invalid_client_request_id',
@@ -40,6 +42,11 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
   stock_request_in_flight: 'request_still_saving',
   product_create_outcome_unknown: 'product_save_result_unknown',
   date_window_reversed: 'date_window_reversed',
+  // The reason of a dated count or of a merge of duplicate rows, edited in Stock Change (PATCH /inventory/movements/:id/reason).
+  movement_reason_locked: 'movement_reason_locked',
+  // Sorting old losses (POST /inventory/unsorted-losses, and its Undo).
+  loss_sorting_unknown: 'loss_sorting_unknown',
+  loss_sorting_changed: 'loss_sorting_changed',
   promotion_rule_limit: 'promotion_rule_limit',
   promotion_rule_products: 'promotion_rule_products',
   // Too many requests from one network in a minute, refused before the database is read (lib/edgeLimit.ts).
@@ -117,6 +124,12 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
   sale_units_remove_required: 'sale_units_remove_required',
   sale_replacement_required: 'sale_replacement_required',
   sale_replacement_qty_required: 'sale_replacement_qty_required',
+  reset_actor_changed: 'reset_actor_changed',
+  reset_backup_not_ready: 'reset_backup_not_ready',
+  reset_shop_changed: 'reset_shop_changed',
+  reset_outcome_unknown: 'reset_outcome_unknown',
+  reset_shift_open: 'reset_shift_open',
+  reset_backup_not_restorable: 'reset_backup_not_restorable',
   // A sale line sold from damaged stock whose lot cannot give more, or can no longer take its units back (lib/saleTransitions.ts).
   damaged_stock_short: 'damaged_stock_short',
   damaged_stock_no_room: 'damaged_stock_no_room',
@@ -129,6 +142,7 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
 export const DATABASE_MESSAGE_KEYS: Readonly<Record<string, string>> = {
   database_move_in_progress: 'database_move_in_progress',
   database_usage_limit: 'database_usage_limit',
+  database_unreachable: 'database_unreachable',
   database_backend_misconfigured: 'database_backend_misconfigured',
   database_error: 'database_error',
   // Many Worker sentences share this code; only the one that is the pack's word for word is restated.

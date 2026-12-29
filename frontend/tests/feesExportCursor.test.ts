@@ -12,8 +12,9 @@ import * as retryRecordScope from '../src/api/retryRecordScope.ts'
 const require = createRequire(import.meta.url)
 const source = fs.readFileSync(new URL('../src/api/feesTransport.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
-type Row = { id: number }
-type Server = { rows: Row[]; on: boolean; cap: number; requests: URLSearchParams[]; beforeRequest?: (n: number, server: Server) => void; repeatCursor?: boolean }
+type Row = { id: number; kind?: string }
+type Answer = { rows: Row[]; total: number; stopped: boolean }
+type Server = { rows: Row[]; on: boolean; cap: number; requests: URLSearchParams[]; beforeRequest?: (n: number, server: Server) => void; repeatCursor?: boolean; noTotal?: boolean }
 
 function loadTransport(text = source) {
   let server!: Server
@@ -37,7 +38,10 @@ function loadTransport(text = source) {
     if (id === './retryRecordScope.ts') return retryRecordScope
     throw new Error(id)
   }, module)
-  return (next: Server) => { server = next; return module.exports.getAllFeesForExport({ source: 'all' }) as Promise<Row[]> }
+  return (next: Server, options?: { signal?: AbortSignal; onProgress?: (loaded: number, total: number) => void }) => {
+    server = next
+    return module.exports.getAllFeesForExport({ source: 'all' }, options) as Promise<Answer>
+  }
 }
 
 const newest = (count: number): Row[] => Array.from({ length: count }, (_, i) => ({ id: count - i }))
@@ -59,10 +63,12 @@ function answer(server: Server, query: URLSearchParams) {
     }
   }
   const offset = Number(query.get('offset') || 0)
-  return { fees: server.rows.slice(offset, offset + Math.min(limit, 500)), total: server.rows.length, limit, offset, summary: [] }
+  return { fees: server.rows.slice(offset, offset + Math.min(limit, 500)), ...(server.noTotal ? {} : { total: server.rows.length }), limit, offset, summary: [] }
 }
 
-const ids = (rows: Row[]) => rows.map((r) => r.id)
+const ids = (answer: Answer | Row[]) => (Array.isArray(answer) ? answer : answer.rows).map((r) => r.id)
+// Whether the window would save it: every row counted by the server, and the end reached cleanly.
+const whole = (answer: Answer) => !answer.stopped && Number.isFinite(answer.total) && answer.rows.length >= answer.total
 const fresh = (count: number, extra: Partial<Server> = {}): Server => ({ rows: newest(count), on: true, cap: 250, requests: [], ...extra })
 const flipOffAtRequest = (n: number) => (at: number, s: Server) => { if (at === n) s.on = false }
 
@@ -71,6 +77,8 @@ const flipOffAtRequest = (n: number) => (at: number, s: Server) => { if (at === 
   const server = fresh(1203)
   const rows = await loadTransport()(server)
   assert.deepEqual(ids(rows), ids(newest(1203)))
+  assert.equal(rows.total, 1203)
+  assert.equal(whole(rows), true)
   assert.equal(server.requests.length, 5, '1203 rows over pages of 250')
   assert.equal(server.requests[0].get('cursor'), 'start')
   assert.equal(server.requests[0].get('offset'), '0')
@@ -108,7 +116,8 @@ const flipOffAtRequest = (n: number) => (at: number, s: Server) => { if (at === 
   const cursorRows = await loadTransport()(fresh(1203, { beforeRequest: insert }))
   assert.deepEqual(ids(cursorRows), ids(newest(1203)), 'cursor export: the snapshot, no duplicate, no gap, the new row in no page')
   const offsetRows = await loadTransport()(fresh(1203, { on: false, beforeRequest: insert }))
-  assert.ok(new Set(ids(offsetRows)).size < offsetRows.length, 'control: the offset export shifts and repeats a row')
+  assert.ok(new Set(ids(offsetRows)).size < offsetRows.rows.length, 'control: the offset export shifts and repeats a row')
+  assert.equal(offsetRows.stopped, true, 'a row that came twice stops the export: another one is hidden though the counts match')
   const servedRowGone = (n: number, s: Server) => { if (n === 2) s.rows = s.rows.filter((r) => r.id !== 1200) }
   const afterDelete = await loadTransport()(fresh(1203, { beforeRequest: servedRowGone }))
   assert.deepEqual(ids(afterDelete), ids(newest(1203)), 'cursor export: a row served before it was deleted stays, and nothing else moves')
@@ -119,7 +128,8 @@ const flipOffAtRequest = (n: number) => (at: number, s: Server) => { if (at === 
 // 6. A row deleted mid-export, ahead of the cursor: every other row is still there once.
 {
   const rows = await loadTransport()(fresh(1203, { beforeRequest: (n, s) => { if (n === 3) s.rows = s.rows.filter((r) => r.id !== 100) } }))
-  assert.equal(new Set(ids(rows)).size, rows.length, 'no duplicate')
+  assert.equal(new Set(ids(rows)).size, rows.rows.length, 'no duplicate')
+  assert.equal(whole(rows), false, 'one row fewer than the server counted is never called whole')
   assert.deepEqual(ids(rows), ids(newest(1203)).filter((id) => id !== 100))
 }
 
@@ -128,17 +138,46 @@ const flipOffAtRequest = (n: number) => (at: number, s: Server) => { if (at === 
   const server = fresh(1203, { repeatCursor: true })
   const rows = await loadTransport()(server)
   assert.equal(server.requests.length, 2, 'the cursor handed back unchanged ends the export')
-  assert.equal(rows.length, 500)
+  assert.equal(rows.rows.length, 500)
+  assert.equal(rows.stopped, true)
   const empty = fresh(1203, { cap: 0 })
-  assert.deepEqual(await loadTransport()(empty), [])
+  const nothing = await loadTransport()(empty)
+  assert.deepEqual([nothing.rows.length, nothing.stopped], [0, true])
   assert.equal(empty.requests.length, 1)
 }
 
 // 8. An empty export is an empty list and one request.
 {
   const server = fresh(0)
-  assert.deepEqual(await loadTransport()(server), [])
+  assert.deepEqual(await loadTransport()(server), { rows: [], total: 0, stopped: false })
   assert.equal(server.requests.length, 1)
+}
+
+// 8a. Offset pages: a short page or an empty one before the total is a stop; a first answer without a count is not a count of what is held.
+{
+  const short = await loadTransport()(fresh(1203, { on: false, beforeRequest: (n, s) => { if (n === 2) s.rows = s.rows.slice(0, 700) } }))
+  assert.deepEqual([short.rows.length, short.total, short.stopped], [700, 1203, true])
+  const gone = await loadTransport()(fresh(1203, { on: false, beforeRequest: (n, s) => { if (n === 3) s.rows = s.rows.slice(0, 1000) } }))
+  assert.deepEqual([gone.rows.length, gone.stopped], [1000, true])
+  const uncounted = await loadTransport()(fresh(3, { on: false, noTotal: true }))
+  assert.equal(Number.isNaN(uncounted.total), true)
+}
+
+// 8b. A courier cost on a sale and a stored expense may share a number; the same one twice may not.
+{
+  const both = await loadTransport()(fresh(0, { on: false, rows: [{ id: 5 }, { id: 5, kind: 'sale_delivery' }] }))
+  assert.equal(whole(both), true)
+  const twice = await loadTransport()(fresh(0, { on: false, rows: [{ id: 5, kind: 'sale_delivery' }, { id: 5, kind: 'sale_delivery' }] }))
+  assert.equal(twice.stopped, true)
+}
+
+// 8c. The stop signal is looked at between pages, and progress is told after each.
+{
+  const stop = new AbortController()
+  const server = fresh(1203, { on: false })
+  const told: string[] = []
+  await assert.rejects(loadTransport()(server, { signal: stop.signal, onProgress: (loaded, total) => { told.push(`${loaded}/${total}`); stop.abort() } }))
+  assert.deepEqual([server.requests.length, told], [1, ['500/1203']])
 }
 
 // 9. Mutants of the client: each must turn a scenario above red.
@@ -151,17 +190,17 @@ const flipOffAtRequest = (n: number) => (at: number, s: Server) => { if (at === 
     },
     {
       name: 'a short page ends a cursor export',
-      from: 'if (!result.next_cursor || result.next_cursor === cursor) break', to: 'if (!result.next_cursor || rows.length < 500) break',
+      from: 'if (!result.next_cursor) return', to: 'if (!result.next_cursor || rows.length < 500) return',
       scenario: async (server = fresh(1203)) => { assert.deepEqual(ids(await run(server)), ids(newest(1203))) },
     },
     {
       name: 'the cursor is asked for again after an offset answer',
-      from: '    cursor = null\n    if (rows.length < PAGE', to: '    if (rows.length < PAGE',
+      from: '    cursor = null\n    if (rows.length === PAGE', to: '    if (rows.length === PAGE',
       scenario: async (server = fresh(1203, { on: false })) => { await run(server); assert.deepEqual(server.requests.map((q) => q.get('cursor')), ['start', null, null]) },
     },
     {
       name: 'an offset export ignores the total and asks once more at the end',
-      from: 'if (rows.length < PAGE || all.length >= total) break', to: 'if (rows.length < PAGE) break',
+      from: 'if (rows.length === PAGE && !(all.length >= total)) continue', to: 'if (rows.length === PAGE) continue',
       scenario: async (server = fresh(1000, { on: false })) => { assert.deepEqual(ids(await run(server)), ids(newest(1000))); assert.equal(server.requests.length, 2) },
     },
   ]

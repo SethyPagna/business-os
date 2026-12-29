@@ -43,6 +43,7 @@ const fileAssets = load('lib/fileAssets.ts')
 const OWNER = { id: 1, username: 'owner', name: 'Owner', role_code: 'admin', permissions: '{}' }
 
 const filesRoute = load('routes/files.ts', {
+  '../lib/filterPicks': load('lib/filterPicks.ts'),
   '../lib/imageAudit': { enqueueImageNormalization: noop },
   '../lib/imageVariantStore': { persistClientImageVariants: async () => ({}), deleteImageVariants: async () => {}, variantKeysForUploadKeys: () => [] },
   '../lib/imagePipeline': { optimizeImage: async () => null, IMAGE_MAX_BYTES: 8 * 1024 * 1024 },

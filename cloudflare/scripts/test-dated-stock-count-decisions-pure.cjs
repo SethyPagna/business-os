@@ -99,7 +99,7 @@ const originalCompile = Module.prototype._compile
 Module.prototype._compile = function (content, filename) {
   if (filename.includes(`${path.sep}cloudflare${path.sep}src${path.sep}lib${path.sep}`)) {
     const originalRequire = this.require.bind(this)
-    this.require = (id) => (relMap[id] ? relMap[id]() : originalRequire(id))
+    this.require = (id) => (relMap[id] ? relMap[id]() : id.startsWith('./') ? loadReal(`lib/${id.slice(2)}.ts`) : originalRequire(id))
   }
   return originalCompile.call(this, content, filename)
 }

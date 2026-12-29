@@ -40,6 +40,27 @@ try {
 }
 const need = (): Mod => { assert.ok(mod, 'components/users/lastAdminErrors.ts exists'); return mod! }
 
+await runTest('the other two refusals of the same guard are told in both languages too', () => {
+  for (const code of ['admin_control_changed', 'role_missing']) {
+    for (const pack of [en, km]) assert.equal(need().lastAdminRequiredMessage({ success: false, code }, (key, fallback) => pack[key] ?? fallback), pack[code])
+    assert.ok(km[code] && km[code] !== en[code])
+    assert.match(read('../../cloudflare/src/lib/adminControlGuard.ts'), new RegExp(`'${code}'`))
+  }
+  assert.equal(need().lastAdminRequiredMessage({ code: 'write_conflict' }, (_key, fallback) => fallback), null)
+})
+
+await runTest('a name somebody else signs in with is told in both languages, on the Users page and in My Profile', () => {
+  const server = read('../../cloudflare/src/routes/users.ts')
+  assert.match(server, /code: `\$\{field\}_taken`/)
+  for (const field of ['username', 'name', 'email', 'phone']) {
+    const code = `${field}_taken`
+    assert.ok(server.includes(`identityTaken('${field}', `))
+    for (const pack of [en, km]) assert.equal(need().lastAdminRequiredMessage({ code }, (key, fallback) => pack[key] ?? fallback), pack[code])
+    assert.ok(km[code] && km[code] !== en[code])
+  }
+  assert.ok(read('../src/components/users/UserProfileModal.tsx').includes('lastAdminRequiredMessage(error, tr) || getErrorMessage('))
+})
+
 // The app's tr: the pack value when present, else the call's fallback.
 const trFrom = (pack: Record<string, string>) => (key: string, fallback: string) => pack[key] ?? fallback
 
@@ -119,7 +140,7 @@ await runTest('every Users page path that writes a user or a role maps the code'
   }
   // A refused Undo/Redo arrives as a thrown ApiError (apiFetch throws on 409),
   // so each edit's Undo and Redo request maps that path too.
-  const thrown = /\.(updateUser|updateRole)\([^\n]*'(Undo|Redo) (user|role) update'\)\n\s*\.catch\(\(error: unknown\) => \{ throw lastAdminRequiredError\(error, tr\) \}\)/g
+  const thrown = /\.(updateUser|updateRole)\([^\n]*'(Undo|Redo) (user|role) update'\)\)\n\s*\.catch\(\(error: unknown\) => \{ throw lastAdminRequiredError\(error, tr\) \}\)/g
   const mapped = [...users.matchAll(thrown)].map((m) => `${m[2]} ${m[3]}`).sort()
   assert.deepEqual(mapped, ['Redo role', 'Redo user', 'Undo role', 'Undo user'])
 })

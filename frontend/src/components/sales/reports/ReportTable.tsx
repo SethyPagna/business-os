@@ -40,6 +40,8 @@ export interface ReportColumn<Row> {
   khr?: (row: Row) => number
   /** Display override (badges, links). CSV still uses `value`. */
   render?: (row: Row) => ReactNode
+  /** `render` draws a link: a receipt-style card that holds one cannot be a button around it. */
+  linked?: boolean
   /** Bold the cell (the basis column). */
   emphasis?: boolean
   /** Default sort direction when the header is first clicked. */
@@ -148,7 +150,15 @@ export function csvColumnsFor<Row>(columns: Array<ReportColumn<Row>>, fmtMoney: 
   }))
 }
 
-export default function ReportTable<Row>({
+/**
+ * Which columns show is decided once, when the table is first drawn (useColumnPreferences). A report knows its columns only when its figures are there, so
+ * a table whose columns or defaults changed is a new table: it reads the person's saved choice, or the defaults, for the columns it now has.
+ */
+export default function ReportTable<Row>(props: ReportTableProps<Row>) {
+  return <ReportTableOfColumns key={props.columns.map((column) => `${column.key}${column.defaultVisible === false ? '-' : ''}`).join(' ')} {...props} />
+}
+
+function ReportTableOfColumns<Row>({
   surfaceKey,
   columns,
   rows,
@@ -207,6 +217,7 @@ export default function ReportTable<Row>({
         lines,
         body: cardBody ? cardBody(row) : undefined,
         onClick: onRowClick ? (el) => onRowClick(row, el) : undefined,
+        linked: primary.linked || lineColumns.some((c) => c.linked),
         selected: selectedKey != null && selectedKey === key,
       }
     })

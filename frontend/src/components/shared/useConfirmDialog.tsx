@@ -62,6 +62,8 @@ function cancelPending(pending: PendingConfirm | null) {
 const openQuestions: Array<() => void> = []
 if (typeof window !== 'undefined') {
   window.addEventListener('keydown', (event) => {
+    // Held down, Escape repeats: one press answers one thing, not the question and then the window under it.
+    if (event.key === 'Escape' && event.repeat) { event.stopImmediatePropagation(); return }
     const answerNo = openQuestions.at(-1)
     if (!answerNo || event.key !== 'Escape' || event.defaultPrevented) return
     event.preventDefault()

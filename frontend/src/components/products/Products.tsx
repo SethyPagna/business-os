@@ -27,6 +27,8 @@ import AlphaIndexRail from '../shared/AlphaIndexRail'
 import FilterMenu from '../shared/FilterMenu'
 import InfoHint from '../shared/InfoHint'
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
+import { useStockKindNoteDialog } from '../inventory/useStockKindNoteDialog.tsx'
+import { stockKindNoteWire, type StockKindNoteValue } from '../../utils/stockKindNote.ts'
 import PortalMenu from '../shared/PortalMenu'
 import AppSelect from '../shared/AppSelect'
 import SuggestionTextInput from '../shared/SuggestionTextInput.tsx'
@@ -1600,6 +1602,7 @@ function ProductsFullEditor() {
   // row beside info/History/Manage (user, Aug 31). null when that section is
   // not mounted, so the header controls disappear with it.
   const [ledgerActions, setLedgerActions] = useState<StockChangeHeaderActions | null>(null)
+  const clearFiltersRef = useRef(() => {})
   const productWorkIntentRef = useRef({ revision: 0, modal: null as ProductModalMode, stockSession: false })
   const [stockSession, setStockSessionState] = useState<ProductsStockSession | null>(null)
   const setStockSession = useCallback((next: ProductsStockSession | null) => {
@@ -1623,6 +1626,8 @@ function ProductsFullEditor() {
       if (!raw) return
       try {
         const payload = JSON.parse(raw) as { stockFilter?: unknown; search?: unknown; unit?: unknown; brand?: unknown; category?: unknown }
+        // A link names one product: a filter left on from before would hide it, and the list would look empty.
+        if (String(payload?.search || '').trim()) clearFiltersRef.current()
         const stockState = String(payload?.stockFilter || '')
         if (stockState === 'low' || stockState === 'out' || stockState === 'in_stock') setStockFilter(stockState)
         const focusSearch = String(payload?.search || '').trim()
@@ -1878,6 +1883,7 @@ function ProductsFullEditor() {
   // discarded twin that still holds stock asks what happens to it first.
   const { mergeWithChoice, mergeStockChoiceDialog } = useMergeStockChoice(t)
   const { askToConfirm, confirmDialog } = useConfirmDialog(t)
+  const { askStockKindNote, stockKindNoteDialog } = useStockKindNoteDialog(tr)
   // The label the bulk-edit form itself shows for a field, so a bulk review
   // (FX-ui) names each change the way the operator just entered it. Every
   // field buildProductBulkInfoUpdates / buildProductBulkPricingUpdates and the
@@ -1963,7 +1969,7 @@ function ProductsFullEditor() {
   // matching "stays until I search again" rather than "stays forever" or
   // "disappears on the very next silent refresh."
   const pinnedEditedProductsRef = useRef<Map<number, ProductRecord>>(new Map())
-  const pendingClearRef = useRef<Map<string, string>>(new Map())
+  const pendingClearRef = useRef<Map<string, { id: string; words: StockKindNoteValue }>>(new Map())
   const pendingMovesRef = useRef<Map<string, string>>(new Map())
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   // The code of a scan whose exact match has not been revealed yet; typing clears it.
@@ -2690,6 +2696,7 @@ function ProductsFullEditor() {
       }
       if (pendingReview) {
         notify(tr('reason_submitted_for_review', 'Submitted for review -- changes will appear once approved.'))
+        if (renamedAlone) notify(tr('product_renamed_alone', 'Saved for this product only. The other products were not renamed.', 'បានរក្សាទុកសម្រាប់ផលិតផលនេះប៉ុណ្ណោះ។ ផលិតផលផ្សេងទៀតមិនបានប្ដូរឈ្មោះទេ។'), 'warning')
         return
       }
 
@@ -2945,17 +2952,18 @@ function ProductsFullEditor() {
     // zeroes stock_quantity and each branch_stock row), so the before is the
     // selection's total on hand.
     const stockBefore = selectedVisibleIds.reduce((sum, id) => sum + (Number(productsById.get(Number(id))?.stock_quantity) || 0), 0)
-    if (!(await askToConfirm({
+    const wanted = selectedVisibleIds.map((id) => ({ productId: Number(id), shown: Number(productsById.get(Number(id))?.stock_quantity) || 0 }))
+    const words = await askStockKindNote({
       title: tr('bulk_out_of_stock', 'Set No Stock'),
       items: [
         { label: tr('products', 'Products'), value: selectedVisibleCount },
         { label: tr('quantity', 'Quantity'), value: `${stockBefore.toLocaleString()} → 0` },
       ],
       confirmLabel: tr('bulk_out_of_stock', 'Set No Stock'),
-      danger: true,
-    }))) return
+      initial: pendingClearRef.current.get(JSON.stringify(wanted.slice(0, 100)))?.words,
+    })
+    if (!words) return
     const snapshots = snapshotProductsByIds(selectedVisibleIds)
-    const wanted = selectedVisibleIds.map((id) => ({ productId: Number(id), shown: Number(productsById.get(Number(id))?.stock_quantity) || 0 }))
     setBulkActionBusy(true)
     try {
       const { stockWriteRefusalText } = await loadProductWriteHelpers()
@@ -2969,11 +2977,13 @@ function ProductsFullEditor() {
       for (let at = 0; at < wanted.length && !refusal; at += 100) {
         const part = wanted.slice(at, at + 100)
         const key = JSON.stringify(part)
-        const id = pendingClearRef.current.get(key) || createClientRequestId('clear')
-        pendingClearRef.current.set(key, id)
+        // Unanswered before: the same words are the same request. Other words are a new one; it can only take out what is still there.
+        const unanswered = pendingClearRef.current.get(key)
+        const id = unanswered && unanswered.words.reason === words.reason && unanswered.words.note === words.note ? unanswered.id : createClientRequestId('clear')
+        pendingClearRef.current.set(key, { id, words })
         try {
           const result = await runProductStockMutation(
-            () => productApi.clearStock({ client_request_id: id, reason: 'Bulk set out of stock', products: part }),
+            () => productApi.clearStock({ client_request_id: id, ...stockKindNoteWire(words, 'reason-note'), products: part }),
             'Set products to no stock',
           )
           pendingClearRef.current.delete(key)
@@ -2986,7 +2996,7 @@ function ProductsFullEditor() {
           answered = status >= 400 && status < 500 && failure.code !== 'stock_request_in_flight'
           // A reload may have dropped the id while this request was out: an unknown outcome keeps it.
           if (answered) pendingClearRef.current.delete(key)
-          else pendingClearRef.current.set(key, id)
+          else pendingClearRef.current.set(key, { id, words })
           refusal = stockWriteRefusalText(error, tr)
         }
       }
@@ -4188,7 +4198,8 @@ function ProductsFullEditor() {
     // the export walks) is untouched by it.
   }) + (searchMode === 'OR' ? 1 : 0) + (hideZeroStockRows ? 1 : 0)
 
-  const clearAllFilters = useCallback(() => {
+  // Everything that can hide a product; the order of the list stays.
+  const clearHidingFilters = useCallback(() => {
     setCatFilter(new Set())
     setBrandFilter(new Set())
     setBranchFilter('all')
@@ -4199,6 +4210,12 @@ function ProductsFullEditor() {
     setIssueFilter('all')
     setPromoFilter('all')
     setMergedFilter('all')
+    setHideZeroStockRows(false)
+  }, [])
+  clearFiltersRef.current = clearHidingFilters
+
+  const clearAllFilters = useCallback(() => {
+    clearHidingFilters()
     // setInitialFilter('all') removed -- no setter exists anymore, and
     // initialFilter is permanently 'all' already (see its declaration).
     // Name A-Z is the actual default sort for this page (see the initial
@@ -4207,8 +4224,7 @@ function ProductsFullEditor() {
     // than restoring the real default.
     setProductSortDirection('name_asc')
     setSearchMode('AND')
-    setHideZeroStockRows(false)
-  }, [])
+  }, [clearHidingFilters])
 
   const handleSearchInputChange = useCallback((value: string) => {
     // A fresh search is exactly the "search again" moment
@@ -6164,6 +6180,7 @@ function ProductsFullEditor() {
 
       {/* The merge/remove stock decision behind an exact-duplicate "Keep this". */}
       {mergeStockChoiceDialog}
+      {stockKindNoteDialog}
       {confirmDialog}
     </div>
   )

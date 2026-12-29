@@ -1,7 +1,7 @@
 'use strict'
 // The whole Worker (src/index.ts: every middleware, route and lib, bundled with esbuild) running inside this Node process on an in-memory SQLite that carries every
 // migration. Nothing in src/ is replaced: sign-in, rights, the D1 adapter, the caches and the audit trail are the shipped code. Only the platform is a stand-in: D1 over
-// node:sqlite, KV, R2, the Cache API and the Durable Object stubs live in memory, and no request can leave the process (fetch refuses).
+// node:sqlite, KV, R2, the Cache API and the Durable Object stubs live in memory, and no request can leave the process (fetch refuses, unless a test answers it itself: world.answerOutside).
 //
 // One database serves many runs: `run(fn)` opens a transaction, gives `fn` a fresh Worker instance on it, and rolls everything back, so a run costs milliseconds.
 const assert = require('node:assert/strict')
@@ -167,7 +167,7 @@ async function createExactWorld({ seed, accounts = {}, sourceEdits, bindings = {
   function instance() {
     const caches = memoryCaches()
     const mod = { exports: {} }
-    const refuseFetch = async (input) => { outside.push(String(input?.url ?? input)); throw new TypeError('fetch failed: the exact world has no network') }
+    const refuseFetch = async (input, init) => { const url = String(input?.url ?? input); outside.push(url); const answer = world.answerOutside?.(url, init); if (answer) return answer; throw new TypeError('fetch failed: the exact world has no network') }
     // Back-off sleeps only slow a test down; the order of events stays the same.
     const quickTimeout = (fn, ms, ...args) => setTimeout(fn, ms > 1000 ? ms : 0, ...args)
     script.runInThisContext()(mod.exports, require, mod, quickTimeout, caches, refuseFetch, sink)

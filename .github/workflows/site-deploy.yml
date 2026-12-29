@@ -5,7 +5,7 @@
 #
 # Runs ONLY when someone presses "Run workflow" from main, and refuses to start unless the confirm box
 # holds the word site-deploy. The chosen ref must be the current tip of main, and a re-run is refused.
-# It uses the secrets of the `bm` environment (the account the
+# It runs in the environment `bm` (the account the
 # site lives in) and touches nothing else: no D1 database, no R2 bucket, no other Worker,
 # no secret, no route and no domain. ops/scripts/site-deploy-guard.mjs stops the run when a
 # Worker with the target's name already exists and is not this site (the forwarding deploy may replace

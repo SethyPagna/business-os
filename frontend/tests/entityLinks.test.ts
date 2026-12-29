@@ -31,7 +31,7 @@ assert.match(products, /payload\?\.unit/, 'Products must consume exact unit focu
 assert.match(products, /payload\?\.brand/, 'Products must consume exact brand focus')
 assert.match(products, /payload\?\.category/, 'Products must consume exact category focus')
 assert.match(contacts, /bos:contacts:focus/, 'Contacts must consume entity focus handoffs')
-assert.match(contacts, /setResolveSearch\(\(current\) => \(\{ \.\.\.current, \[targetTab\]: search \}\)\)/, 'Contacts must seed the selected tab search')
+assert.match(contacts, /setResolveSearch\(\(current\) => \(\{ \.\.\.current, \[targetTab\]: text \}\)\)/, 'Contacts must seed the selected tab search')
 
 for (const expected of [
   'hub:contacts:customers',

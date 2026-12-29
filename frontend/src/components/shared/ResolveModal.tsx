@@ -52,7 +52,17 @@ export type ResolveDraft = { selection: ResolveSelection; columns: Record<string
 /** One field the resolve changes, as the server will write it. */
 export type ResolveChange = { label: string; before: string; after: string }
 
+/** What the confirm still asks before it writes (products: why stock goes). The adapter owns the value; this file only holds it. */
+export type ResolveQuestion<T> = {
+  initial: unknown
+  missing(value: unknown): boolean
+  /** The frozen review with the answer in it. */
+  answered(token: T, value: unknown): T
+  render(props: { value: unknown; onChange: (next: unknown) => void; refusals: number }): ReactNode
+}
+
 export type ResolveReview<T> = {
+  question?: ResolveQuestion<T>
   /** Lead line of the confirm, e.g. "Merge 3 products into #101". */
   message?: string
   /** Only the fields that change (stock per branch included). Empty: the records merge as they are. */
@@ -194,6 +204,7 @@ export default function ResolveModal<P, T>({ title, adapter, onClose, onApplied,
   const [changed, setChanged] = useState<ReadonlySet<string>>(NO_CHANGES)
   const [failure, setFailure] = useState<Failure | null>(null)
   const [review, setReview] = useState<ResolveReview<T> | null>(null)
+  const [answer, setAnswer] = useState<{ value: unknown; refusals: number }>({ value: undefined, refusals: 0 })
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
   const [resume, setResume] = useState<{ token: T } | null>(null)
   const [result, setResult] = useState<ResolveApplyResult<T> | null>(null)
@@ -259,6 +270,8 @@ export default function ResolveModal<P, T>({ title, adapter, onClose, onApplied,
       const next = await adapterRef.current.review(current, chosen, controller.signal)
       if (controller.signal.aborted) return
       setReview(next)
+      // Going Back and reviewing again keeps the words already given.
+      setAnswer((current) => ({ value: current.value ?? next.question?.initial, refusals: 0 }))
       setPhase('confirm')
     } catch (error) {
       if (controller.signal.aborted) return
@@ -500,7 +513,10 @@ export default function ResolveModal<P, T>({ title, adapter, onClose, onApplied,
           confirmLabel={tr('resolve', 'Resolve')}
           cancelLabel={tr('back', 'Back')}
           layer="nested"
-          onConfirm={() => { void runApply(review.token) }}
+          onConfirm={() => {
+            if (review.question?.missing(answer.value)) { setAnswer((current) => ({ ...current, refusals: current.refusals + 1 })); return }
+            void runApply(review.question ? review.question.answered(review.token, answer.value) : review.token)
+          }}
           onClose={() => setPhase('ready')}
           t={(key) => t(key)}
         >
@@ -515,6 +531,7 @@ export default function ResolveModal<P, T>({ title, adapter, onClose, onApplied,
               ))}
             </ul>
           ) : null}
+          {review.question?.render({ ...answer, onChange: (value) => setAnswer((current) => ({ ...current, value })) })}
         </ConfirmDialog>
       ) : null}
     </Modal>

@@ -22,6 +22,19 @@ const CODE_TEXT: Record<string, [key: string, fallback: string]> = {
   type_archived: ['expense_err_type_name_archived', 'That type is archived. Restore it instead.'],
 }
 
+const FIELD_OF_CODE: Record<string, 'fee_type' | 'label'> = {
+  fee_type_archived: 'fee_type',
+  fee_type_unknown: 'fee_type',
+  fee_type_invalid: 'fee_type',
+  label_too_long: 'label',
+}
+
+/** The field of the expense form a refusal is about, or null when it is about none of them. */
+export function feeRefusalField(error: unknown): 'fee_type' | 'label' | null {
+  const code = String((error as { code?: unknown } | null)?.code || '')
+  return Object.hasOwn(FIELD_OF_CODE, code) ? FIELD_OF_CODE[code] : null
+}
+
 /** The translated sentence for a refusal the catalog is known to send, or null for anything else. */
 export function catalogRefusalText(error: unknown, tr: CatalogTranslate): string | null {
   const code = String((error as { code?: unknown } | null)?.code || '')

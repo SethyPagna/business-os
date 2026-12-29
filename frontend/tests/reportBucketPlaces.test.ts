@@ -79,7 +79,8 @@ test('every split-row table, card and export prints through the 4-place formatte
   assert.match(grouped, /`\$\{basisLabel\} \$\{fmtMoney\(totalBasis\)\}`/)
   const period = read('src/components/sales/reports/PeriodReport.tsx')
   assert.match(period, /csvColumnsFor\(columns, fmtRow\)/)
-  assert.match(period, /`\$\{basisLabel\} \$\{fmtMoney\(basisValue\(totals, options\.basis\)\)\}`/)
+  assert.match(period, /`\$\{includeLosses && options\.basis === 'revenue' \? incl\.revenue : basisLabel\} \$\{fmtMoney\(basisOf\(totals\)\)\}`/)
+  assert.match(period, /const basisOf = [^\n]*num\(r\.revenue_after_losses_usd\) : basisValue\(r, options\.basis\)\)/, 'the headline is the plain basis, or revenue with the losses taken off')
   const sales = read('src/components/sales/reports/SalesListReport.tsx')
   assert.match(sales, /language: language \|\| 'en', fmtMoney: fmtRow,/, 'the receipt export prints 4 places')
   assert.match(sales, /value: fmtRow\(r\.net_revenue_usd\)/, 'a receipt detail matches its row')
@@ -88,7 +89,7 @@ test('every split-row table, card and export prints through the 4-place formatte
 test('the Sales strip payment rows and the Dashboard period export carry 4 places', () => {
   const strip = read('src/components/sales/Sales.tsx')
   assert.match(strip, /fmtSplitUsd\(Number\(\(row as Record<string, unknown>\)\.collected_usd\) \|\| 0\)/)
-  assert.match(strip, /value: fmtUSD\(revenueUsd\),/, 'the headline Revenue card keeps cents')
+  assert.match(strip, /value: fmtUSD\(withLosses \? revenueInclLosses : revenueUsd\),/, 'the headline Revenue card keeps cents, with the losses taken off too')
   const dashboard = read('src/components/dashboard/dashboardExport.ts')
   const salesRows = dashboard.slice(dashboard.indexOf('function buildDashboardSalesRows'), dashboard.indexOf('function buildDashboardTopProductRows'))
   assert.equal((salesRows.match(/splitCsv\(/g) || []).length, 8, 'every money column of a period row')

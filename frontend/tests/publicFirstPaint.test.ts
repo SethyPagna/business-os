@@ -211,6 +211,8 @@ await runTest('the paint reader drops a value of the wrong type instead of letti
   const { parsePaintEmbed } = need()
   const config = parsePaintEmbed(embedText({ kind: 'paint', v: 1, config: { businessName: { html: '<b>x</b>' }, showAbout: 'yes', logoSize: '96', links: ['https://x.test'], contactLinks: { telegram: 7 }, businessTagline: 'Kept' } }))
   assert.deepEqual(config, { businessTagline: 'Kept' })
+  const links = parsePaintEmbed(embedText({ kind: 'paint', v: 1, config: { links: { facebook: 'https://facebook.com/shop', telegram: null, website: 7 }, contactLinks: { telegram: 7 }, businessTagline: 'Kept' } }))
+  assert.deepEqual(links, { links: { facebook: 'https://facebook.com/shop' }, businessTagline: 'Kept' }, 'one bad link does not take the good ones with it')
 })
 
 await runTest('readPaintEmbed reads #business-os-portal-paint and nothing else', () => {

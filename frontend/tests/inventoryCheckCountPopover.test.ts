@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createHarness, type MemoryNode, type MountedSurface } from './mountedComponentHarness.ts'
+import { isCauseNote } from './inventoryCheckCauseSteps.ts'
+import { reasonButton, reasonsDouble } from './stockReasonPick.ts'
 import { isDraftKind, ROW_STATUS_WORDS, rowStatusKind } from '../src/components/inventory/inventoryCheckStatus.ts'
 import type { InventoryCheckLotRow, InventoryCheckLotsAnswer, InventoryCheckProduct } from '../src/types/inventoryChecks.ts'
 import { UNSAVED_ROW_CLASS } from '../src/components/inventory/inventoryCheckGroups.ts'
@@ -70,14 +72,14 @@ const base = {
   products: [product, other], drafts: {}, selecting: true, canViewStock: true, canViewCounts: true, lotCounts: true, loadLots, t: (key: string) => key,
   onOpenProduct: (item: InventoryCheckProduct) => { calls.push(['open', item.id]) },
   onCount: (item: InventoryCheckProduct, value: string) => { calls.push(['count', item.id, value]) },
-  onNote: (item: InventoryCheckProduct, value: string) => { calls.push(['note', item.id, value]) },
+  onCause: (item: InventoryCheckProduct, change: Record<string, unknown>) => { calls.push(['cause', item.id, change]) },
   onLotCount: (item: InventoryCheckProduct, row: InventoryCheckLotRow, value: string) => { calls.push(['lot', item.id, row.batchId, value]) },
   onClear: (item: InventoryCheckProduct) => { calls.push(['clear', item.id]) },
   onClearLots: (item: InventoryCheckProduct) => { calls.push(['clearLots', item.id]) },
 }
 const harness = await createHarness({})
 const live: MountedSurface[] = []
-const mount = async (props: Record<string, unknown> = {}) => { const mounted = await harness.mount({ component: '../tests/CountWindowHost.tsx', props: { ...base, ...props }, app: { user: { id: 1, role_code: 'admin', permissions: {} }, getPermissionTier: () => 'full', can: () => true }, doubles: {} }); live.push(mounted); return mounted }
+const mount = async (props: Record<string, unknown> = {}) => { const mounted = await harness.mount({ component: '../tests/CountWindowHost.tsx', props: { ...base, ...props }, app: { user: { id: 1, role_code: 'admin', permissions: {} }, getPermissionTier: () => 'full', can: () => true }, doubles: reasonsDouble }); live.push(mounted); return mounted }
 const row = (s: MountedSurface, id: number) => s.find(node => node.getAttribute('data-inventory-check-row') === String(id), `row ${id}`)
 const statusButton = (s: MountedSurface, id: number) => s.find(node => node.getAttribute('data-count-box') !== null && row(s, id).contains(node), `count box ${id}`)
 const popover = (s: MountedSurface) => s.find(node => node.getAttribute('data-inventory-check-popover') !== null, 'popover')
@@ -85,6 +87,8 @@ const popoverOpen = (s: MountedSurface) => s.findAll(node => node.getAttribute('
 const inPopover = (s: MountedSurface, attribute: string) => s.findAll(node => node.getAttribute(attribute) !== null && popover(s).contains(node))
 const action = (s: MountedSurface, name: string) => name === 'close' ? s.find(node => node.className.split(/\s+/).includes('window-close'), 'close') : s.find(node => node.getAttribute('data-popover-action') === name && popover(s).contains(node), `count action ${name}`)
 const flat = (node: MemoryNode) => node.textContent.replace(/\s+/g, ' ').trim()
+const causeNotes = (s: MountedSurface) => s.findAll(node => isCauseNote(node) && popover(s).contains(node))
+const reasonOf = (s: MountedSurface) => reasonButton(s, popover(s))
 const isDisabled = (node: MemoryNode) => node.getAttribute('disabled') !== null || (node as unknown as { disabled?: boolean }).disabled === true
 const open = async (s: MountedSurface, id = 701) => {
   await s.click(statusButton(s, id)); await s.settle?.()
@@ -212,8 +216,9 @@ const cases: Array<[string, () => Promise<void>]> = [
     const order = s.findAll(node => line.contains(node) && (['INPUT', 'BUTTON'].includes(node.tagName) || node.getAttribute('data-popover-delta') !== null)).map(node => node.tagName === 'INPUT' ? 'count' : node.getAttribute('data-popover-delta') !== null ? 'difference' : node.getAttribute('data-popover-action'))
     assert.deepEqual(order, ['count', 'difference', 'clear'], 'Reset stands after the difference: ' + order.join(', '))
     assert.equal(flat(inPopover(s, 'data-popover-delta')[0]), '−5')
-    assert.equal(inPopover(s, 'data-check-reason').length, 1, 'a difference asks for its reason here')
-    for (const field of s.findAll(node => node.getAttribute('data-check-reason') !== null)) assert.equal(field.getAttribute('data-scan-guard'), 'true', 'a barcode scanned into a reason goes to Search, here and in the row')
+    assert.equal(causeNotes(s).length, 1, 'a difference asks for its reason here')
+    assert.ok(reasonOf(s), 'and below stock one of the saved reasons')
+    for (const field of s.findAll(isCauseNote)) assert.equal(field.getAttribute('data-scan-guard'), 'true', 'a barcode scanned into a reason goes to Search, here and in the row')
     const meta = s.find(node => node.getAttribute('data-detail-meta-row') !== null, 'identity line')
     assert.ok(meta.textContent.indexOf('8851') < meta.textContent.indexOf('Dior') && meta.textContent.indexOf('Dior') < meta.textContent.indexOf('Skin'), 'barcode, brand, category')
     const fold = s.find(node => node.getAttribute('data-detail-fold') !== null, 'fold'), arrow = s.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-controls') === fold.getAttribute('id'), 'arrow')
@@ -281,14 +286,33 @@ const cases: Array<[string, () => Promise<void>]> = [
     const next = s.find(node => node.getAttribute('data-check-count') !== null && row(s, 702).contains(node), 'next row count')
     assert.ok(doc.activeElement === next, 'and moves on to the next row’s count')
   }],
-  ['Enter in a figure that differs goes to its reason, and Enter there moves on to the next row', async () => {
+  ['above stock the window asks the Note only, and says where a new delivery belongs', async () => {
+    const s = await mount({ lotCounts: false, drafts: { 701: { selected: true, count: '12', checked: false, note: '' } } })
+    await open(s)
+    assert.equal(reasonOf(s), undefined, 'nothing is missing, so there is no reason to choose')
+    assert.equal(causeNotes(s).length, 1)
+    assert.equal(inPopover(s, 'data-check-new-delivery').length, 1)
+    assert.equal(popover(s).querySelectorAll('select').length, 0, 'the received date is named by the approver')
+  }],
+  ['Enter in a figure below stock without its reason goes to the reason', async () => {
     const s = await mount({ lotCounts: false, drafts: { 701: { selected: true, count: '4', checked: false, note: '' } } })
+    await open(s)
+    const doc = s.body.ownerDocument as unknown as { activeElement: MemoryNode | null }
+    const total = inPopover(s, 'data-popover-total')[0]
+    await s.call(total, 'onKeyDown', [{ key: 'Enter', preventDefault() {}, currentTarget: total, target: total, nativeEvent: { isComposing: false } }])
+    assert.ok(popoverOpen(s) && doc.activeElement === reasonOf(s))
+  }],
+  ['Enter in a figure that differs goes to its note, and Enter there moves on to the next row once the count is explained', async () => {
+    const s = await mount({ lotCounts: false, drafts: { 701: { selected: true, count: '4', checked: false, note: '', reason: 'Broken' } } })
     await open(s)
     const doc = s.body.ownerDocument as unknown as { activeElement: MemoryNode | null }
     const enter = (node: MemoryNode) => s.call(node, 'onKeyDown', [{ key: 'Enter', preventDefault() {}, currentTarget: node, target: node, nativeEvent: { isComposing: false } }])
     await enter(inPopover(s, 'data-popover-total')[0])
-    assert.ok(popoverOpen(s) && doc.activeElement === inPopover(s, 'data-check-reason')[0], 'the reason is asked for before the window goes')
-    await enter(inPopover(s, 'data-check-reason')[0])
+    assert.ok(popoverOpen(s) && doc.activeElement === causeNotes(s)[0], 'the note is asked for before the window goes')
+    await enter(causeNotes(s)[0])
+    assert.ok(popoverOpen(s), 'Enter in an empty note does not leave it behind')
+    await s.render({ ...base, lotCounts: false, drafts: { 701: { selected: true, count: '4', checked: false, note: 'Lid split', reason: 'Broken' } } })
+    await enter(causeNotes(s)[0])
     assert.equal(popoverOpen(s), false)
     assert.ok(doc.activeElement === s.find(node => node.getAttribute('data-check-count') !== null && row(s, 702).contains(node), 'next row count'), 'on to the next product')
   }],
@@ -301,16 +325,19 @@ const cases: Array<[string, () => Promise<void>]> = [
     await open(s, 702)
     answer(true); await new Promise(resolve => setTimeout(resolve, 20))
     assert.equal(popover(s).getAttribute('data-inventory-check-popover'), '702', 'the second window stays open')
-    await s.click(action(s, 'set')); answer(true); await new Promise(resolve => setTimeout(resolve, 20))
+    await s.click(action(s, 'set')); answer(true); await s.waitFor(() => !popoverOpen(s), 'its own answer closes it')
     assert.equal(popoverOpen(s), false, 'its own answer closes it')
   }],
   ['a Submit or a Set without its reason turns the reason red in the window and takes the cursor there', async () => {
-    const s = await mount({ lotCounts: false, drafts: { 701: { selected: true, count: '4', checked: false, note: '' } } })
+    const s = await mount({ lotCounts: false, drafts: { 701: { selected: true, count: '4', checked: false, note: '', reason: 'Broken' } } })
     await open(s)
-    assert.notEqual(inPopover(s, 'data-check-reason')[0].getAttribute('aria-invalid'), 'true')
-    await s.render({ ...base, lotCounts: false, needReason: new Set(['701']), drafts: { 701: { selected: true, count: '4', checked: false, note: '' } } })
+    await s.waitFor(() => /broken/i.test(reasonOf(s)?.textContent ?? ''), 'the saved reasons')
+    assert.notEqual(causeNotes(s)[0].getAttribute('aria-invalid'), 'true')
+    await s.render({ ...base, lotCounts: false, needReason: new Map([['701', 1]]), drafts: { 701: { selected: true, count: '4', checked: false, note: '', reason: 'Broken' } } })
     const doc = s.body.ownerDocument as unknown as { activeElement: MemoryNode | null }
-    assert.equal(inPopover(s, 'data-check-reason')[0].getAttribute('aria-invalid'), 'true'); assert.ok(doc.activeElement === inPopover(s, 'data-check-reason')[0], 'cursor in the reason')
+    assert.equal(causeNotes(s)[0].getAttribute('aria-invalid'), 'true'); assert.ok(doc.activeElement === causeNotes(s)[0], 'cursor in the note')
+    await s.render({ ...base, lotCounts: false, needReason: new Map([['701', 2]]), drafts: { 701: { selected: true, count: '4', checked: false, note: 'Lid split' } } })
+    assert.ok(doc.activeElement === reasonOf(s), 'and in the reason when that is the one missing')
   }],
   // ---- H (round 2b): the per-batch entries are their own chunk, requested only when ic_lot_counts is on (a till without it never downloads them). ----
   ['the per-batch entries load lazily and only when lot counts are on', async () => {

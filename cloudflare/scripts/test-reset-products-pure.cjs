@@ -82,7 +82,8 @@ function loadReal(relPath, requireOverrides = {}) {
 // backup_restore, not just backup (Part 513): destructive resets now demand
 // the restore/reset permission -- the export-grade 'backup' alone no longer
 // clears the gate this test drives.
-const FAKE_USER = { id: 1, username: 'admin', name: 'Test User', permissions: JSON.stringify({ backup: true, backup_restore: true }) }
+// A holder of the right who is not an administrator. The session carries what its account row and role hold, as the real lookup does.
+const FAKE_USER = { id: 1, username: 'stock-lead', name: 'Test User', role_code: 'reset_holder', role_permissions: '{}', permissions: JSON.stringify({ backup: true, backup_restore: true }) }
 // Factory reset demands more (FX-sec): administrator control (the admin role),
 // the typed phrase, the caller's REAL current password, a configured seed
 // admin password and a backup first. This owner satisfies every guard.
@@ -144,8 +145,9 @@ const systemRoute = withStepUp(loadReal, 'routes/system.ts', {
   '../lib/planTier': planTier,
   '../lib/actorSnapshot': actorSnapshotKernel,
   '../lib/imageVariantStore': imageVariantStore,
+  '../lib/uploadReferences': loadReal('lib/uploadReferences.ts'),
   '../lib/db': { getDb: () => db },
-  '../lib/auth': { requireAuth: async (c, next) => { c.set('user', sessionUser); return next() } },
+  '../lib/auth': { closeLiveConnections: async () => {}, requireAuth: async (c, next) => { c.set('user', sessionUser); return next() } },
   // The REAL current-password guard and the real lib/passwordHash.ts (a
   // legacy bcrypt row below, so a real bcrypt compare); only its
   // rate-limit store is stubbed, like '../lib/rateLimit' below.
@@ -177,7 +179,8 @@ const systemRoute = withStepUp(loadReal, 'routes/system.ts', {
     // via module-level flags so tests can assert call order, failure
     // handling, and -- for the products mode -- WHICH tables the backup
     // was scoped to.
-    createCloudflareBackup: async () => { backupCallLog.push('called'); if (backupShouldFail) throw new Error('simulated backup failure'); return { name: 'fake-backup' } },
+    BACKUP_TABLES: ['sales', 'products', 'customers'], WRITTEN_BY_THE_APP: [], readBackBackup: async () => null,
+    createBackupForReset: async () => { backupCallLog.push('called'); if (backupShouldFail) throw new Error('simulated backup failure'); return backupNotReady || { ready: true, copied: 0, total: 0 } },
     // mode='products' uses the scoped backup instead: the full one walks
     // every backup table and lists the whole R2 bucket, which is what
     // produced the reported `Exceeded CPU Limit` before the reset could
@@ -218,6 +221,7 @@ const ALL_IMPORT_RESET_TABLES = [
 
 let backupCallLog = []
 let backupShouldFail = false
+let backupNotReady = null
 let sectionBackupTables = null
 let sectionBackupHook = null
 
@@ -240,11 +244,13 @@ function exec(sql) { rawDbHandle.exec(sql) }
 function row(sql) { return rawDbHandle.prepare(sql).get() }
 function count(table) { return row(`SELECT COUNT(*) AS n FROM "${table}"`).n }
 function tableExists(table) { return Boolean(row(`SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='${table}'`)) }
-const presentProductsResetTables = () => PRODUCTS_RESET_TABLES.filter(tableExists)
+// What only points at action_history has its rows in test-resets-in-a-used-shop-pure.cjs, which fills every table before each reset.
+const FILLED_THERE = coreDataInvariants.RESET_ACTION_RECORDS.filter((table) => !table.startsWith('stock_')).concat('product_duplicate_dismissals', 'product_cost_entries', 'stock_crossing_alerts')
+const presentProductsResetTables = () => PRODUCTS_RESET_TABLES.filter((table) => tableExists(table) && !FILLED_THERE.includes(table))
 
 function seed() {
   return seedStockFixture(rawDbHandle, () => {
-  exec(`INSERT OR IGNORE INTO roles(id,name,code,is_system,permissions) VALUES(901,'Default admin','admin',1,'{"all":true}'); DELETE FROM users WHERE id=900; INSERT OR REPLACE INTO users(id,username,name,password,role_id,is_active) VALUES(1,'admin','Admin','${OWNER_PASSWORD_HASH}',901,1)`)
+  exec(`INSERT OR IGNORE INTO roles(id,name,code,is_system,permissions) VALUES(901,'Default admin','admin',1,'{"all":true}'); INSERT OR IGNORE INTO roles(id,name,code,is_system,permissions) VALUES(902,'Reset holder','reset_holder',0,'{}'); DELETE FROM users WHERE id=900; INSERT OR REPLACE INTO users(id,username,name,password,role_id,is_active,permissions) VALUES(1,'stock-lead','Admin','${OWNER_PASSWORD_HASH}',902,1,'${FAKE_USER.permissions}')`)
   // Wipe every table this test touches so each check() starts clean,
   // regardless of run order.
   exec(`INSERT INTO system_flags(key,value) VALUES('sale_record_events_reset_guard','{"mode":"reset","token":"test-seed"}')
@@ -655,6 +661,20 @@ async function main() {
     assert.strictEqual(count('customers'), 1, 'customers must be UNCHANGED when the pre-reset backup fails')
   })
 
+  await check('modes sales and all wait for a finished backup: 409 with the picture count, nothing changed', async () => {
+    for (const mode of ['sales', 'all']) {
+      seed()
+      backupNotReady = { ready: false, copied: 3, total: 9 }
+      const before = { sales: count('sales'), products: count('products'), customers: count('customers') }
+      const { status, json } = await req('POST', '/reset-data', { mode })
+      backupNotReady = null
+      assert.strictEqual(status, 409, JSON.stringify(json))
+      assert.strictEqual(json.code, 'reset_backup_not_ready')
+      assert.deepStrictEqual([json.copied, json.total], [3, 9])
+      assert.deepStrictEqual({ sales: count('sales'), products: count('products'), customers: count('customers') }, before)
+    }
+  })
+
   await check('mode=all deletes file_assets rows too (Part 248 fix -- previously left dangling rows pointing at R2 objects the uploads/ wipe below had already deleted)', async () => {
     seed()
     assert.strictEqual(count('file_assets'), 1, 'sanity: file_assets should be seeded before the reset')
@@ -676,15 +696,13 @@ async function main() {
     assert.strictEqual(count('product_remove_operations'), 0)
     assert.strictEqual(count('product_conflict_action_groups'), 0)
     assert.strictEqual(count('product_conflict_action_reviews'), 0)
-    const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'system.ts'), 'utf8')
-    const casesAt = source.indexOf("DELETE FROM product_conflict_merge_run_cases")
-    const runsAt = source.indexOf("DELETE FROM product_conflict_merge_runs")
-    const productsAt = source.indexOf("DELETE FROM product_batches", casesAt)
+    const at = (table) => coreDataInvariants.FULL_RESET_EXTRA_TABLES.indexOf(table)
+    const [casesAt, runsAt, productsAt] = [at('product_conflict_merge_run_cases'), at('product_conflict_merge_runs'), at('product_batches')]
     assert.ok(casesAt > -1 && casesAt < runsAt && runsAt < productsAt, 'mode=all is ordered case children, parent run, then product data')
-    const actionMembersAt = source.indexOf("DELETE FROM product_conflict_action_group_members")
-    const removalsAt = source.indexOf("DELETE FROM product_remove_operations", actionMembersAt)
-    const actionGroupsAt = source.indexOf("DELETE FROM product_conflict_action_groups", actionMembersAt)
-    const actionReviewsAt = source.indexOf("DELETE FROM product_conflict_action_reviews", actionMembersAt)
+    const actionMembersAt = at('product_conflict_action_group_members')
+    const removalsAt = at('product_remove_operations')
+    const actionGroupsAt = at('product_conflict_action_groups')
+    const actionReviewsAt = at('product_conflict_action_reviews')
     assert.ok(
       actionMembersAt > -1
       && actionMembersAt < actionGroupsAt

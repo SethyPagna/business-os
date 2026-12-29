@@ -48,20 +48,17 @@ assert.deepEqual(stockInReportBranchOptions([{ id: 1, name: 'Shop' }, { id: 2, n
 assert.match(component, /stockInReportBranchOptions\(branches, tr\('branch_retired_tag'/)
 for (const lang of ['en', 'km']) {
   const pack = JSON.parse(readFileSync(new URL('../src/lang/' + lang + '.json', import.meta.url), 'utf8')) as Record<string, string>
-  for (const key of ['branch_retired_tag', 'transfers_show_consolidation', 'transfers_hide_consolidation']) assert.ok(String(pack[key] || '').trim(), lang + '.' + key)
+  for (const key of ['branch_retired_tag', 'branch_merge_moves', 'show_branch_merge_moves']) assert.ok(String(pack[key] || '').trim(), lang + '.' + key)
 }
 
-// The Transfer History toggle: icon-only with a translated tooltip, it re-queries with includeCutover, resets paging,
-// is part of the filter count and Clear, and the export uses the same scope.
+// The old branch-merge moves are a line in Filters: it re-queries with includeCutover, resets paging, is part of the
+// filter count and Clear, and the export uses the same scope. tests/branchesSections.test.ts mounts the line itself.
 const branches = readFileSync(new URL('../src/components/branches/Branches.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 assert.match(branches, /\.\.\.\(showConsolidationTransfers \? \{ includeCutover: '1' \} : \{\}\),\n\s+page: transferPage,/, 'list request')
-assert.match(branches, /\.\.\.\(showConsolidationTransfers \? \{ includeCutover: '1' \} : \{\}\),\n\s+page: exportPage,/, 'export request')
+assert.match(branches, /\.\.\.\(showConsolidationTransfers \? \{ includeCutover: '1' \} : \{\}\),\n\s+page,\n\s+pageSize: 200,/, 'export request')
 assert.match(branches, /\[requestedMode, \.\.\.\(requestedMode === 'transfers' \? \[branchDateRange, transferFromFilter, transferToFilter, showConsolidationTransfers,/, 'load key')
-assert.match(branches, /setShowConsolidationTransfers\(\(value\) => !value\); setTransferPage\(1\)/, 'toggle resets paging')
+assert.match(branches, /setShowConsolidationTransfers\(\(value\) => !value\); setTransferPage\(1\)/, 'the line resets paging')
 assert.match(branches, /setShowConsolidationTransfers\(false\)\n\s+setTransferPage\(1\)/, 'Clear resets it')
-const toggle = /aria-pressed=\{showConsolidationTransfers\}[\s\S]*?<\/button>/.exec(branches)?.[0] || ''
-assert.match(toggle, /title=\{showConsolidationTransfers \? tr\('transfers_hide_consolidation'/)
-assert.match(toggle, /aria-label=\{/)
-assert.doesNotMatch(toggle.replace(/<GitMerge[^>]*\/>/, ''), />\s*\{?tr\(/, 'icon only: no visible text')
+assert.match(branches, /id: 'merge_moves',[\s\S]{0,200}active: showConsolidationTransfers,/, 'Filters shows as active while it is on')
 
 console.log('PASS stock-in invoice branch labels keep the name at the time')

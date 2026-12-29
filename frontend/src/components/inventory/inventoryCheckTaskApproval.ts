@@ -2,6 +2,8 @@ import type { InventoryCheckSessionItem, InventoryCheckStockDifference, Inventor
 import type { ConfirmRequest } from '../shared/useConfirmDialog.tsx'
 import { fmtDateOnly } from '../../utils/formatters.ts'
 import { computeExpiryStatus } from '../pos/posCore.ts'
+import { stockReasonWords, type StockKindNoteValue } from '../../utils/stockKindNote.ts'
+import { DEFAULT_COUNT_NOTE } from './inventoryCheckStatus.ts'
 import { taskName, taskNumberText, type TaskReview } from './inventoryCheckTaskText.ts'
 
 type Translator = (key: string) => string | null | undefined
@@ -88,7 +90,15 @@ export function stockSetReview(t: Translator, differences: readonly InventoryChe
     label: `\u00a0\u00a0\u00a0${line.received_at ? fmtDateOnly(line.received_at) : '—'}${line.expiry_date && computeExpiryStatus(line.expiry_date.slice(0, 10))?.status === 'expired' ? ` · ${label(t, 'expired', 'Expired')}` : ''}`,
     value: `${line.from} → ${line.to}`,
   }))
-  const toSet = [...settable.filter(row => shownProducts.has(row.product_id)).flatMap(row => [{ label: unitLabel(t, row), value: `${row.stock_now} → ${row.counted}` }, ...dateLines(row)]),
+  // What the counter said of it goes under the product's last row, so the person who sets reads what will be written.
+  const set = settable.filter(row => shownProducts.has(row.product_id))
+  const saidLines = (row: InventoryCheckStockDifference, index: number) => {
+    if (set.slice(index + 1).some(later => later.product_id === row.product_id)) return []
+    const { lowers, reason, note } = setSays(set.filter(other => other.product_id === row.product_id))
+    const word = lowers ? stockReasonWords(reason, (key, fallback) => label(t, key, fallback)) : ''
+    return word || note ? [{ label: `\u00a0\u00a0\u00a0${word || label(t, 'stock_note', 'Note')}`, value: note }] : []
+  }
+  const toSet = [...set.flatMap((row, index) => [{ label: unitLabel(t, row), value: `${row.stock_now} → ${row.counted}` }, ...dateLines(row), ...saidLines(row, index)]),
     ...(listed.length > SET_REVIEW_ROWS ? [{ label: label(t, 'inventory_check_task_set_more', 'and {count} more').replace('{count}', String(listed.length - SET_REVIEW_ROWS)), value: '' }] : [])]
   const countedText = label(t, 'inventory_check_task_counted_line', 'counted {count}')
   const countedLine = (row: InventoryCheckStockDifference) => ({ label: unitLabel(t, row), value: countedText.replace('{count}', String(row.counted)) })
@@ -141,7 +151,7 @@ export const productCount = (rows: readonly Pick<InventoryCheckStockDifference, 
 export const unitKey = (row: Pick<InventoryCheckStockDifference, 'product_id' | 'batch_id'>) => `${row.product_id}:${row.batch_id ?? ''}`
 
 /** A unit's line: the product name with its received date (lot) or "Branch total". */
-function unitLabel(t: Translator, row: InventoryCheckStockDifference): string {
+export function unitLabel(t: Translator, row: InventoryCheckStockDifference): string {
   if (row.scope === 'lot') return `${row.name} · ${row.received_at ? fmtDateOnly(row.received_at) : '—'}`
   if (row.scope === 'branch') return `${row.name} · ${label(t, 'inventory_check_branch_total', 'Branch total')}`
   return row.name
@@ -199,17 +209,29 @@ export function stockSetResultReview(t: Translator, tally: SetTally, moved: read
 /** Products by outcome: set, need a new count, not set, result unknown. One product is one request, so there is no "partly". */
 export type SetTally = { done: number; recount: number; failed: number; unknown: number }
 
+/** What the units of one product are Set with: whether its stock goes down, and the Reason and Note the counter gave (the server's own words for no note are none). */
+export function setSays(rows: readonly InventoryCheckStockDifference[]): StockKindNoteValue & { lowers: boolean } {
+  return {
+    lowers: rows.reduce((sum, row) => sum + row.counted - row.stock_now, 0) < -1e-9,
+    reason: rows.find(row => row.stock_reason)?.stock_reason ?? '',
+    note: rows.find(row => row.note && row.note !== DEFAULT_COUNT_NOTE)?.note ?? '',
+  }
+}
+/** The reason of the Set: what it came from, then the note, within what the writer and its undo accept. */
+export const setReason = (reason: string, note: string): string => note ? `${reason}: ${note}`.slice(0, 500).replace(/[\uD800-\uDBFF]$/, '') : reason
+
 /**
  * The Set request of one unit, through the existing Set quantity path (`adjustStock`): the unit's lot (`batchId`) becomes the counted figure,
  * only while the stock is still the figure the read showed (`expectedLotQuantity` for a lot unit, `expectedBranchQuantity` for a branch unit).
  * A unit without a received date is never turned into a body.
  */
-export function stockSetBody(row: InventoryCheckStockDifference, branchId: number, reason: string, clientRequestId: string) {
+export function stockSetBody(row: InventoryCheckStockDifference, branchId: number, reason: string, clientRequestId: string, stockReason = '') {
   if (!hasLot(row) || (row.scope !== 'lot' && row.scope !== 'branch')) throw new Error('This unit cannot be set: it has no received date.')
+  const why = stockReason ? { stock_reason: stockReason } : {}
   // One total: the dates the server said it goes on, and the total, which the server checks against its own spread of the dates as they are then.
   if (row.scope === 'branch' && row.spread?.length) return { type: 'set' as const, setScope: 'lot' as const, productId: row.product_id, branchId, total: row.counted,
-    lots: row.spread.map(line => ({ batchId: line.batch_id, quantity: line.to, expectedLotQuantity: line.from })), expectedBranchQuantity: row.stock_now, reason, client_request_id: clientRequestId }
-  const base = { type: 'set' as const, setScope: row.scope, productId: row.product_id, branchId, batchId: row.batch_id as number, quantity: row.counted }
+    lots: row.spread.map(line => ({ batchId: line.batch_id, quantity: line.to, expectedLotQuantity: line.from })), expectedBranchQuantity: row.stock_now, ...why, reason, client_request_id: clientRequestId }
+  const base = { type: 'set' as const, setScope: row.scope, productId: row.product_id, branchId, batchId: row.batch_id as number, quantity: row.counted, ...why }
   return row.scope === 'lot'
     ? { ...base, expectedLotQuantity: row.stock_now, reason, client_request_id: clientRequestId }
     : { ...base, expectedBranchQuantity: row.stock_now, reason, client_request_id: clientRequestId }
@@ -218,12 +240,12 @@ export function stockSetBody(row: InventoryCheckStockDifference, branchId: numbe
 /**
  * The one Set request of a product counted on two or more received dates: every date with its shown quantity, and the shown branch quantity. The server writes all of them or none.
  */
-export function stockSetDatesBody(rows: readonly InventoryCheckStockDifference[], branchId: number, reason: string, clientRequestId: string) {
+export function stockSetDatesBody(rows: readonly InventoryCheckStockDifference[], branchId: number, reason: string, clientRequestId: string, stockReason = '') {
   const [first] = rows
   if (rows.some(row => !hasLot(row) || row.scope !== 'lot' || row.product_id !== first.product_id) || typeof first.branch_now !== 'number') throw new Error('These dates cannot be set together.')
   return { type: 'set' as const, setScope: 'lot' as const, productId: first.product_id, branchId,
     lots: rows.map(row => ({ batchId: row.batch_id as number, quantity: row.counted, expectedLotQuantity: row.stock_now })),
-    expectedBranchQuantity: first.branch_now, reason, client_request_id: clientRequestId }
+    expectedBranchQuantity: first.branch_now, ...(stockReason ? { stock_reason: stockReason } : {}), reason, client_request_id: clientRequestId }
 }
 
 export type StockSetRequestBody = ReturnType<typeof stockSetBody> | ReturnType<typeof stockSetDatesBody>

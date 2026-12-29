@@ -366,7 +366,7 @@ const scopeOf = (call) => call.body.scope
     assert.equal((await request('GET', '/api/telegram/status')).status, 200)
     pass('gate: a manager with the full settings grant gets 403 on status, test, today-summary and connect-commands; an administrator passes (the Settings screen shows Telegram to administrators only)')
 
-    assert.deepEqual([...telegram.TELEGRAM_ERROR_CODES].sort(), ['telegram_admin_url_invalid', 'telegram_chat_missing', 'telegram_menu_failed', 'telegram_rejected', 'telegram_token_missing', 'telegram_webhook_failed'])
+    assert.deepEqual([...telegram.TELEGRAM_ERROR_CODES].sort(), ['telegram_admin_url_invalid', 'telegram_chat_missing', 'telegram_menu_failed', 'telegram_no_answer', 'telegram_rejected', 'telegram_token_missing', 'telegram_webhook_failed'])
     const failure = async (url, { settings = BASE, runEnv = env, answer } = {}) => {
       reset(settings)
       if (answer) respond = answer
@@ -389,6 +389,24 @@ const scopeOf = (call) => call.body.scope
     assert.match(res.json.error, /^Telegram rejected the message \(400\)/)
     res = await failure('/api/telegram/today-summary', { answer: (method) => (method === 'sendMessage' ? { status: 403, json: { ok: false } } : defaultAnswer(method)) })
     assert.deepEqual([res.status, res.json.code], [400, 'telegram_rejected'])
+    // Telegram silent: one try, and the person hears that the message may still arrive.
+    const silent = () => { throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }) }
+    for (const url of ['/api/telegram/test', '/api/telegram/today-summary']) {
+      res = await failure(url, { answer: silent })
+      assert.deepEqual([res.status, res.json], [400, { error: 'Telegram did not answer. The message may still arrive. Look in the chat before you send it again.', code: 'telegram_no_answer' }], url)
+      assert.deepEqual(methods(), ['sendMessage'], `${url} is not sent a second time by itself`)
+      assert.ok(calls[0].signal instanceof AbortSignal)
+    }
+    res = await failure('/api/telegram/connect-commands', { answer: silent })
+    assert.deepEqual([res.status, res.json], [400, { error: 'Telegram did not answer. Try again.', code: 'telegram_no_answer' }])
+    // A silent look-up of the bot's name or the sender's rights ends too, and a write does not run on a guess.
+    reset(); respond = (method) => (method === 'getMe' ? silent() : defaultAnswer(method))
+    await webhook(inTopic('/settopic@some_bot sales', 9003))
+    assert.ok(calls.every((call) => call.signal instanceof AbortSignal) && !methods().includes('sendMessage'))
+    reset(); respond = (method) => (method === 'getChatMember' ? silent() : defaultAnswer(method))
+    await webhook(inTopic('/settopic sales', 9003))
+    assert.match(calls.find((call) => call.method === 'sendMessage').body.text, /Could not check your admin rights/)
+    assert.ok(calls.every((call) => call.signal instanceof AbortSignal))
     pass('codes: token missing, chat missing, admin url invalid, webhook failed (HTTP and ok:false), rejected (test and today-summary) and menu failed, each with the message it always had')
     const settingsTranslatesCodes = /"telegram_error_/.test(fs.readFileSync(path.join(root, '..', 'frontend', 'src', 'lang', 'en.json'), 'utf8'))
     const telegramSource = fs.readFileSync(path.join(root, 'src', 'lib', 'telegram.ts'), 'utf8')

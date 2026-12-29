@@ -37,9 +37,9 @@ const react = {
 const onWindow = new Set<(e: any) => void>(), onDocument = new Set<(e: any) => void>()
 const node = (listeners: Set<(e: any) => void>) => ({ addEventListener: (_: string, fn: any, capture: unknown) => { assert.equal(capture, true); listeners.add(fn) }, removeEventListener: (_: string, fn: any) => { listeners.delete(fn) } })
 Object.assign(globalThis, { window: node(onWindow), document: node(onDocument) })
-function pressEscape() {
+function pressEscape(repeat = false) {
   let stopped = false, stoppedNow = false
-  const event = { key: 'Escape', defaultPrevented: false, preventDefault() { this.defaultPrevented = true }, stopPropagation() { stopped = true }, stopImmediatePropagation() { stopped = stoppedNow = true } }
+  const event = { key: 'Escape', repeat, defaultPrevented: false, preventDefault() { this.defaultPrevented = true }, stopPropagation() { stopped = true }, stopImmediatePropagation() { stopped = stoppedNow = true } }
   for (const listeners of [onWindow, onDocument]) {
     for (const fn of [...listeners]) { fn(event); if (stoppedNow) return event }
     if (stopped) return event
@@ -183,6 +183,7 @@ await runTest('the window under a question never hears its Escape, whichever nod
     assert.equal(closed, 0, `${name}: the window stays`)
     assert.equal(await done, false, `${name}: the question got a no`)
     assert.equal(dialog(), null)
+    if (name === 'document') { pressEscape(true); assert.equal(closed, 0, 'the key is still held down: one press answers one thing') }
     assert.equal(pressEscape().defaultPrevented, true)
     assert.equal(closed, 1, `${name}: the next Escape is the window's own`)
     listeners.delete(under)

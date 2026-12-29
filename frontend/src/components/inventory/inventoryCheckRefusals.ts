@@ -1,5 +1,8 @@
 // What a definite server refusal says, by its code. Cold: it is read only after a write was refused, so it is its own chunk.
 export const REFUSAL_MESSAGES: Record<string, { key: string; fallback: string }> = {
+  stock_reason_required: { key: 'stock_reason_required', fallback: 'Choose a reason.' },
+  stock_note_required: { key: 'stock_note_required', fallback: 'Write a note.' },
+  stock_date_required: { key: 'stock_date_required', fallback: 'Choose the received date.' },
   inventory_check_count_requires_issue: { key: 'inventory_check_error_count_requires_issue', fallback: 'Counted quantity differs from stock. Record it as a difference.' },
   inventory_check_lot_counts_off: { key: 'inventory_check_error_lot_counts_off', fallback: 'Counting by received date was turned off. The page was reloaded: count again.' },
   branch_redirect_required: { key: 'branch_redirect_required', fallback: 'This change is addressed to a disabled branch. Choose the active branch it should go to. Nothing was changed.' },

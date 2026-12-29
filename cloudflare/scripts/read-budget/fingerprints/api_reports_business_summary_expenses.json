@@ -9,7 +9,7 @@
    "SELECT MAX(f.id) AS max_id FROM fees f WHERE 1=1 AND f.fee_date >= ?1 AND f.fee_date <= ?2"
   ],
   [
-   "49dbd6bf168b",
+   "d127f41eafee",
    "SELECT f.id, f.created_at AS cursor_at, f.created_at, f.fee_date AS date, f.fee_type AS type, f.label, CASE WH"
   ]
  ]

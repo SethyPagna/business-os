@@ -13,7 +13,7 @@ const SRC = path.join(ROOT, 'cloudflare', 'src')
 
 // file (under cloudflare/src) -> number of raw sites at 6.0.1039
 const ALLOWED = {
-  'lib/backup.ts': 13, // backup and restore run against the binding directly, outside any request budget; the 13th is the restore-time account organisation step, which runs through executeRawRestoreStockTransaction like the permission-extras step above it
+  'lib/backup.ts': 36, // backup and restore run against the binding directly, outside any request budget (10 of these were hidden from this count until it read `/uploads/*` in a comment rightly); the newest: readLiveVersion (the columns and the update list a set is compared with), readInsertGuards and askInsertGuards (the rules that would refuse a row), sameRowsGuard (nothing was saved meanwhile), insertStatements (the lists of rows), the foreign key checks put off for a table that points at itself, what a restore of an older set removes, and the old cashier names kept over it (all reads go to countRawRows)
   'lib/maintenance.ts': 9, // the maintenance fence is read before the metered wrapper exists; 8 and 9 lift the database-move hold the same way
   'lib/productWrites.ts': 7, // product write batches built on the binding
   'lib/readBudgetCount.ts': 2, // the governor's own flush and zone read: they report their meta rows to the counter themselves, so they must not count through the wrapper
@@ -22,7 +22,8 @@ const ALLOWED = {
   'routes/importJobs.ts': 1,
 }
 
-const stripCode = (text) => text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:\\])\/\/.*$/gm, '$1 ')
+// Whichever comment begins first wins: `// the public /uploads/*` opens no block.
+const stripCode = (text) => text.replace(/\/\*[\s\S]*?\*\/|(^|[^:\\])\/\/.*$/gm, (_, before = '') => `${before} `)
 const RAW = /\b(?:IMPORT_)?DB\s*\.\s*(?:prepare|batch|exec)\s*(?:<[^()]*>)?\s*\(/g
 const sites = (text) => (stripCode(text).match(RAW) || []).length
 
@@ -42,6 +43,7 @@ check('the scanner counts raw sites and skips comments (positive control)', () =
   assert.strictEqual(sites('await env.DB.prepare(`SELECT 1`).first()'), 1)
   assert.strictEqual(sites('c.env.DB.prepare("x"); env.DB.batch<{ a: number }>([]); env.DB.exec("y")'), 3)
   assert.strictEqual(sites('// env.DB.prepare(x)\n/* env.DB.batch(y) */ const db = getDb(env)'), 0)
+  assert.strictEqual(sites('// the public prefix /uploads/* serves\nenv.DB.prepare(x)\n/** next */'), 1)
 })
 
 check('raw env.DB sites exist only in the allowlisted files, in the listed number', () => {

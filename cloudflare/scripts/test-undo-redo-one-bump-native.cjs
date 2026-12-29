@@ -159,7 +159,8 @@ async function main() {
     assert.deepEqual([...kindsLine.matchAll(/'([a-z_.]+)'/g)].map((m) => m[1]).sort(), ['branch.update', 'supplier.backfill'], 'route products replay kinds')
     const nextLine = (file, needle) => { const lines = text(file).split('\n'); const i = lines.findIndex((line) => line.includes(needle)); return i < 0 ? '' : lines[i + 1] }
     assert.match(nextLine('routes/branches.ts', 'Every product row lists the branches'), /bumpVersion\(c\.env, 'products'\)/, 'branch writer bumps products')
-    assert.match(nextLine('routes/products.ts', "'supplier_backfill', 'product'"), /bumpVersion\(c\.env, 'products'\)/, 'supplier backfill writer bumps products')
+    const backfill = text('routes/products.ts').replaceAll('\r\n', '\n').split("app.post('/:id/suppliers/backfill'")[1].split('\napp.')[0]
+    assert.match(backfill, /await writeSupplierOnDates\([\s\S]*\n {2}await bumpVersion\(c\.env, 'products'\)/, 'supplier backfill writer bumps products, after the write')
     const quoted = (value) => [...new Set([...value.matchAll(/'([a-z_]+)'/g)].map((match) => match[1]))]
     for (const [file, helperName, kind, expected] of parity) {
       const source = text(file)

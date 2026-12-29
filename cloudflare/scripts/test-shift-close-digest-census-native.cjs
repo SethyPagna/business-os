@@ -356,17 +356,24 @@ async function main() {
     } finally { telegram.restore() }
   }
   const scrubbed = (answer) => JSON.stringify(answer.body, (key, value) => (key === 'updated_at' || key === 'shift_code' ? undefined : value))
+  // 6.0.4789: the figures also say how many removed UNITS have no known cost, beside the number of rows. No removal here is without one, so the base's side gets a 0.
+  const scrubbedBase = (answer) => scrubbed(answer).replace(/"removal_loss_unvalued_rows":0/g, '"removal_loss_unvalued_qty":0,$&')
+  // The parts of the loss are new in release 46: checked against the sum, then set aside on the lane's side.
+  const { withoutLossGroups } = require('./harness/shift_loss_groups.cjs')
+  const lossBlocks = { count: 0 }
+  const scrubbedHead = (answer) => scrubbed({ ...answer, body: withoutLossGroups(answer.body, lossBlocks) })
   const base = createLoader({}, BASE_REF)
   const head = createLoader()
   await check('THE GATE: with nothing moved close_drift is null as before; a write landing after the commit is reported as drift exactly as the base commit reports it', async () => {
     const [quietOld, quietNew] = [await closeWithLateWrite(base, false), await closeWithLateWrite(head, false)]
     assert.equal(quietNew.answer.status, 200); assert.equal(quietNew.answer.body.shift.close_drift, null)
-    assert.equal(scrubbed(quietNew.answer), scrubbed(quietOld.answer), 'quiet close: byte-identical to the base')
+    assert.equal(scrubbedHead(quietNew.answer), scrubbedBase(quietOld.answer), 'quiet close: byte-identical to the base')
+    assert.ok(lossBlocks.count > 0, 'CONTROL: the close carried the parts of the loss')
     const [lateOld, lateNew] = [await closeWithLateWrite(base, true), await closeWithLateWrite(head, true)]
     assert.ok(lateOld.fired && lateNew.fired, 'the late write landed in both worlds')
     assert.ok(lateOld.answer.body.shift.close_drift && lateOld.answer.body.shift.close_drift.components.length > 0, 'CONTROL: the base reports a drift for that write')
     assert.ok(lateNew.answer.body.shift.close_drift, 'the gate did not swallow it')
-    assert.equal(scrubbed(lateNew.answer), scrubbed(lateOld.answer), 'late write: byte-identical to the base (drift components, sales and current figures)')
+    assert.equal(scrubbedHead(lateNew.answer), scrubbedBase(lateOld.answer), 'late write: byte-identical to the base (drift components, sales and current figures)')
   })
   await check('THE GATE, REQUIRED RED: a response that always answers "no drift" (the mutant) hides that write -- this file is red on it', async () => {
     const mutant = createLoader({ 'routes/shifts.ts': (text) => text.replace('if (digestNow === closedOn.digestValue) {', 'if (true) {') })

@@ -33,7 +33,7 @@ function transpileLib(name, overrides) {
 
 function realRevokeSessionsForDevice(db) {
   // auth.ts imports the real planTier (session touch interval) since d1-queries; load it rather than stubbing the limits.
-  const overrides = { './db': { getDb: () => db }, 'hono/cookie': {}, './planTier': transpileLib('planTier.ts', {}) }
+  const overrides = { './db': { getDb: () => ({ batch: async (items) => items.map(({ sql, params }) => ({ meta: { changes: Number(db.prepare(sql).run(params).changes) } })) }) }, 'hono/cookie': {}, './planTier': transpileLib('planTier.ts', {}) }
   return transpileLib('auth.ts', overrides).revokeSessionsForDevice
 }
 

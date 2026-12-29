@@ -62,8 +62,9 @@ check('with two organisations, or none, nothing is guessed', () => {
 
 check('the restore runs them only for a backup older than 0336, after the last insert flush and before the assets', () => {
   assert.match(backupSource, /orderedTables\.includes\('users'\) && \(backupMigrationNumber == null \|\| backupMigrationNumber < ACCOUNT_ORGANIZATION_MIGRATION\)\) \{\n\s+await assignRestoredAccountsOrganization\(env, restoreToken \|\| '', source\)/)
-  const flush = backupSource.indexOf('await flush()\n    // A backup older than migration 0270')
   const call = backupSource.indexOf('await assignRestoredAccountsOrganization(env, restoreToken')
+  // The row loop's closing flush, at the function's own indentation.
+  const flush = backupSource.lastIndexOf('\n    await flush()\n', call)
   const assets = backupSource.indexOf("await onProgress?.({ phase: 'assets' })", call)
   assert.ok(flush > 0 && call > flush && assets > call)
 })

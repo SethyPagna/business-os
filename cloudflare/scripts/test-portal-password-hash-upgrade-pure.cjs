@@ -171,7 +171,7 @@ async function run() {
   await check('the staff storefront-password reset writes through hashPassword', async () => {
     const contacts = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'contacts.ts'), 'utf8')
     assert.ok(!/bcrypt/.test(contacts), 'routes/contacts.ts no longer touches bcrypt')
-    assert.ok(contacts.includes(".run({ h: await hashPassword(tempPassword, c.env), aid: account.id, customerId: id })"))
+    assert.ok(contacts.includes("params: { h: await hashPassword(tempPassword, c.env), aid: account.id, customerId: id }"))
     const portalAccounts = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'portalAccounts.ts'), 'utf8')
     assert.ok(!/bcrypt\./.test(portalAccounts), 'lib/portalAccounts.ts never calls bcrypt directly')
   })

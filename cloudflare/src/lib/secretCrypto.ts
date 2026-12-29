@@ -16,9 +16,9 @@
 //     read (a Drive refresh token), upgradeLegacySecret() returns the
 //     encrypted replacement a caller can persist opportunistically.
 // There is no local-dev plaintext mode: the Worker has no env signal that
-// reliably means "local", and .dev.vars is pushed to production by
-// scripts/sync-secrets.cjs, so any opt-out flag placed there would ship.
-// Local dev sets APP_ENCRYPTION_KEY in .dev.vars like production does.
+// reliably means "local". Local dev puts its own APP_ENCRYPTION_KEY (any 64
+// hex characters, never a live shop's) in .dev.vars. A shop's key is set once
+// with `wrangler secret put`; scripts/sync-secrets.cjs never sends it.
 
 const ENC_PREFIX = 'enc:v1'
 

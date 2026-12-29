@@ -387,6 +387,11 @@ const baseFormulaNumber = (json) => {
   assert.ok(json.startsWith('{"v":1,"formula":2,'), 'the base stores formula 2')
   return json.replace('"formula":2,', '"formula":3,')
 }
+// 6.0.4789: the figures also say how many removed UNITS have no known cost, beside the number of rows. Every removal here has a cost, so the base's side gets a 0; nothing else is mapped.
+const withUnvaluedUnits = (value) => (value ? JSON.parse(JSON.stringify(value).replace(/"removal_loss_unvalued_rows":(\d+)/g, (rows, count) => {
+  assert.equal(count, '0', 'every removal of these days has a cost')
+  return `"removal_loss_unvalued_qty":0,${rows}`
+})) : value)
 // 6.0.2993 (owner A70) renamed the cash-used row's label, words only. The base commit still prints the old pair, so the BASE side's text maps exactly that
 // one en/km pair to the new one before it is compared; the lane's own text is never mapped (it is pinned to the new pair by its own check below).
 const OLD_CASH_USED_LABEL = 'Additional change used/ប្រាក់អាប់បន្ថែមដែលបានប្រើ'
@@ -399,6 +404,15 @@ const baseLabelRenamed = (text) => String(text).split(OLD_CASH_USED_LABEL).join(
 // order and the per-shift dollar half, nothing else) before they are compared: each "$A · B៛", "$A", "B៛" or "$0.00" becomes "B៛ · $A" when the message has any dollar, else "B៛".
 // The lane's own text is never mapped; it is pinned riel-first by its own check below. The mapping lives in harness/shift_base_text_map.cjs, proven by test-shift-close-base-text-map-pure.cjs.
 const { baseMoneyRielFirst } = require('./harness/shift_base_text_map.cjs')
+// The parts of the loss are new in release 46: checked against the sum, then set aside on the lane's side; every other character still has to match.
+const { withoutLossGroups, withoutLossRows } = require('./harness/shift_loss_groups.cjs')
+const lossBlocks = { count: 0 }
+/** The first row that differs, so a red names it instead of two whole messages. */
+const rowDifference = (now, was) => {
+  const [a, b] = [String(now).split('\n'), String(was).split('\n')]
+  const at = a.findIndex((row, index) => row !== b[index])
+  return at < 0 && a.length === b.length ? '' : ` -- row ${at < 0 ? a.length : at}: now ${JSON.stringify(a.slice(at < 0 ? a.length : at).slice(0, 2))}, base ${JSON.stringify(b.slice(at < 0 ? a.length : at).slice(0, 2))}`
+}
 const NL = String.fromCharCode(10)
 const CLOSED_LATE_ROW = new RegExp('Closed late|បិទយឺត')
 // Rows start with the bullet "· ". The close-time row is "· Close/បិទ: <date time>".
@@ -419,7 +433,12 @@ async function main() {
     const oldRun = await runClose(base, { ...options, requestId })
     oldRun.telegram = oldRun.telegram.map(baseLabelRenamed).map(baseMoneyRielFirst)
     oldRun.figures = baseFormulaNumber(oldRun.figures)
+    if (oldRun.figures) oldRun.figures = JSON.stringify(withUnvaluedUnits(JSON.parse(oldRun.figures)))
+    oldRun.close.body = withUnvaluedUnits(oldRun.close.body)
     const newRun = await runClose(head, { ...options, requestId, refuse: 50 })
+    newRun.telegram = newRun.telegram.map(withoutLossRows)
+    if (newRun.figures) newRun.figures = JSON.stringify(withoutLossGroups(JSON.parse(newRun.figures), lossBlocks))
+    newRun.close.body = withoutLossGroups(newRun.close.body, lossBlocks)
     runs.push({ scenario, oldRun, newRun })
   }
   const table = runs.map(({ scenario, oldRun, newRun }) => `${scenario.name}: base ${oldRun.calls} (close+waitUntil) -> close ${newRun.closeCalls} / queued report ${newRun.reportCalls}`)
@@ -432,6 +451,7 @@ async function main() {
   }
 
   await check('ORACLE (the base commit): the close response, the stored figures and the Telegram text are byte-identical in every scenario', () => {
+    assert.ok(lossBlocks.count >= runs.length, `CONTROL: every close carried the parts of the loss (${lossBlocks.count})`)
     for (const { scenario, oldRun, newRun } of runs) {
       assert.equal(oldRun.close.status, 200, `${scenario.name}: base ${JSON.stringify(oldRun.close.body)}`)
       assert.equal(newRun.close.status, 200, `${scenario.name}: ${JSON.stringify(newRun.close.body)}`)
@@ -446,8 +466,8 @@ async function main() {
       assert.equal(newRun.figures, oldRun.figures, `${scenario.name}: shift_close_figures.figures_json`)
       if (scenario.drawerOnly) continue // the sales-side lines of a write that lands after the close are checked below
       // The base sent the close message AND (where the scenario amends) the amend message inline; the queued path sends the close message, the amend is retired by the harness.
-      if (scenario.afterClose) assert.equal(scrub(newRun.telegram[0]), scrub(oldRun.telegram[0]), `${scenario.name}: the CLOSE message`)
-      else assert.equal(texts(newRun), texts(oldRun), `${scenario.name}: the Telegram report text`)
+      if (scenario.afterClose) assert.equal(scrub(newRun.telegram[0]), scrub(oldRun.telegram[0]), `${scenario.name}: the CLOSE message${rowDifference(scrub(newRun.telegram[0]), scrub(oldRun.telegram[0]))}`)
+      else assert.equal(texts(newRun), texts(oldRun), `${scenario.name}: the Telegram report text${rowDifference(scrub(newRun.telegram.join(NL)), scrub(oldRun.telegram.join(NL)))}`)
       assert.equal(newRun.telegram.length > 0, scenario.telegramOn !== false, `${scenario.name}: the report was sent exactly when Telegram is on`)
     }
   })
@@ -567,7 +587,8 @@ async function main() {
       assert.equal(newLife[name].result.status, oldLife[name].result.status, `${name}: the answer`)
       assert.equal(oldLife[name].sent.length, 1, `${name}: the base sends one message`)
       assert.equal(newLife[name].sent.length, 1, `${name}: the queued report is sent once (it was delivered twice)`)
-      assert.equal(scrub(newLife[name].sent[0]), scrub(baseMoneyRielFirst(baseLabelRenamed(oldLife[name].sent[0]))), `${name}: the report text`)
+      const [now, was] = [scrub(withoutLossRows(newLife[name].sent[0])), scrub(baseMoneyRielFirst(baseLabelRenamed(oldLife[name].sent[0])))]
+      assert.equal(now, was, `${name}: the report text${rowDifference(now, was)}`)
       assert.equal(newLife[name].keys.length, 1, `${name}: one recorded report`)
       assert.match(newLife[name].keys[0], new RegExp(`^shift-report:\\d+:r\\d+:${name}$`), `${name}: the key names the shift, the revision and the action`)
     }
@@ -611,7 +632,7 @@ async function main() {
     if (process.env.TRACE_HISTORY) console.log(newHistory.log.map((entry, index) => `${index} [${entry.kind}] ${entry.sql.replace(/\s+/g, ' ').slice(0, 150)}`).join('\n'))
     assert.equal(oldHistory.answer.status, 200, JSON.stringify(oldHistory.answer.body))
     assert.equal(newHistory.answer.status, 200)
-    assert.equal(normalizeBody(newHistory.answer.body), normalizeBody(oldHistory.answer.body), 'the history body')
+    assert.equal(normalizeBody(withoutLossGroups(newHistory.answer.body)), normalizeBody(withUnvaluedUnits(oldHistory.answer.body)), 'the history body')
     assert.ok(newHistory.answer.body.shift.reconciliation && newHistory.answer.body.amendments.length >= 2, 'CONTROL: a real record with figures and its amendments')
     assert.ok(newHistory.calls <= CEILING, `the history made ${newHistory.calls} calls`)
   })

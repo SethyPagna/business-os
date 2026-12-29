@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle.js'
 import { useApp as useAppHook } from '../../app/AppContextCore.tsx'
-import { D1_DAILY_LIMIT_EVENT, isD1DailyLimitActive } from '../../api/http.ts'
+import { D1_DAILY_LIMIT_EVENT, getDatabaseRefusal } from '../../api/http.ts'
 import {
   READ_BUDGET_BANNER_KEYS, READ_BUDGET_BANNER_MESSAGES, READ_BUDGET_EVENT, getReadBudgetPause, readBudgetSentence, type ReadBudgetPause,
 } from '../../api/readBudgetShed.ts'
@@ -13,14 +13,14 @@ const useApp = useAppHook as () => { t: (key: string) => string }
 export default function ReadBudgetBanner() {
   const { t } = useApp()
   const [pause, setPause] = useState<ReadBudgetPause | null>(() => getReadBudgetPause())
-  const [limited, setLimited] = useState(isD1DailyLimitActive)
+  const [limited, setLimited] = useState(() => !!getDatabaseRefusal())
   useEffect(() => {
     const onPause = () => setPause(getReadBudgetPause())
     const onLimit = (event: Event) => setLimited(!!(event as CustomEvent<{ active?: boolean }>).detail?.active)
     window.addEventListener(READ_BUDGET_EVENT, onPause)
     window.addEventListener(D1_DAILY_LIMIT_EVENT, onLimit)
     onPause()
-    setLimited(isD1DailyLimitActive())
+    setLimited(!!getDatabaseRefusal())
     return () => {
       window.removeEventListener(READ_BUDGET_EVENT, onPause)
       window.removeEventListener(D1_DAILY_LIMIT_EVENT, onLimit)

@@ -25,7 +25,6 @@ const NOTHING_TO_TYPE: Record<string, [number, string]> = {
   'App.tsx': [1, 'three answers about unsaved work'],
   'components/pos/POS.tsx': [2, 'the status buttons; the finished receipt'],
   'components/receipt-settings/ReceiptSettings.tsx': [1, 'the receipt preview'],
-  'components/returns/NewReturnModal.tsx': [2, 'two notices; the form itself is the shared Modal'],
   'components/dashboard/Dashboard.tsx': [5, 'figures and lists'],
   'components/products/surfaces/ProductDetailReport.tsx': [1, 'a list of records'],
   'components/catalog/legal/ConsentRenewalPrompt.tsx': [1, 'a tick box and two buttons'],
@@ -58,7 +57,7 @@ const drawn = sources.filter(({ text }) => /\bfixed inset-0\b/.test(text)).map((
   name, text, windows: windowsOf(name, text),
   mayHoldField: FIELD.test(text) || /\{children\}/.test(text) || partsOf(name, text).some(part => FIELD.test(byName.get(part)!)),
 }))
-assert.ok(drawn.flatMap(({ windows }) => windows).length >= 38 && drawn.filter(({ mayHoldField }) => mayHoldField).length >= 18, 'control: the windows were found')
+assert.ok(drawn.flatMap(({ windows }) => windows).length >= 37 && drawn.filter(({ mayHoldField }) => mayHoldField).length >= 18, 'control: the windows were found')
 for (const name of ['components/pos/QuickAddModal.tsx', 'components/catalog/PortalSheet.tsx', 'components/shared/kit/Fold.tsx']) assert.ok(drawn.find(entry => entry.name === name)?.mayHoldField, `control: ${name} has its fields in other files`)
 for (const [name, [count]] of Object.entries(NOTHING_TO_TYPE)) assert.equal(drawn.find(entry => entry.name === name)?.windows.length, count, `${name}: another window than the ones without a field?`)
 assert.deepEqual(drawn.filter(({ name, mayHoldField }) => mayHoldField && !NOTHING_TO_TYPE[name]).flatMap(({ text, windows }) => windows.filter(({ classes }) => !ROOM.test(classes) || !HEIGHT_KEPT.test(text)).map(({ name, line }) => `${name}:${line}`)), [],
@@ -126,8 +125,12 @@ await browser.run('PASS windows and the keyboard: Escape answers the question fi
   await browser.mouseClick('[data-ask]')
   await browser.pause(200)
   assert.deepEqual((await dialogs()).sort(), ['question', 'window'], 'control: the question stands over the window')
+  const inQuestion = () => browser.evaluate<boolean>("Boolean(document.activeElement?.closest('[role=dialog]')?.textContent.includes('Sure?'))")
+  assert.equal(await inQuestion(), true, 'control: the question has the focus')
+  for (let tab = 1; tab <= 4; tab += 1) { await browser.press('Tab'); assert.equal(await inQuestion(), true, `Tab ${tab} stays in the question`) }
   await browser.press('Escape'); await browser.pause(200)
   assert.deepEqual(await dialogs(), ['window'], 'the first Escape answers the question')
+  assert.equal(await browser.evaluate("document.activeElement === document.querySelector('[data-ask]')"), true, 'and the focus is back on the button that asked')
   assert.equal(await browser.evaluate('window.__answer'), false, 'with no')
   await browser.press('Escape'); await browser.pause(200)
   assert.deepEqual(await dialogs(), [], 'the next one closes the window')
@@ -140,6 +143,12 @@ await browser.run('PASS windows and the keyboard: Escape answers the question fi
     assert.deepEqual(await shown(), [true, true], `control (${node}): the question stands over the window`)
     await browser.press('Escape'); await browser.pause(200)
     assert.deepEqual(await shown(), [true, false], `${node}: Escape answers the question and leaves the window`)
+    assert.equal(await browser.evaluate("document.activeElement === document.querySelector('[data-own-ask]')"), true, `${node}: the focus is back on the button that asked`)
+    // Escape held down: the presses the key repeats answer nothing, so the window under the question stays.
+    await browser.mouseClick('[data-own-ask]'); await browser.pause(200)
+    await browser.press('Escape'); await browser.pause(100)
+    await browser.evaluate("(document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', repeat: true, bubbles: true, cancelable: true })), true)"); await browser.pause(150)
+    assert.deepEqual(await shown(), [true, false], `${node}: a held Escape answers the question and stops there`)
     assert.equal(await browser.evaluate('window.__answer'), false)
     await browser.press('Escape'); await browser.pause(200)
     assert.deepEqual(await shown(), [false, false], `${node}: the next one is the window's own`)

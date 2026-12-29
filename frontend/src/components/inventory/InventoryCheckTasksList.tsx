@@ -193,11 +193,13 @@ function CountRow({ count, t, busy, branch, onOpen, onApprove }: { count: Invent
   </li>
 }
 
-export default function InventoryCheckTasksList({ board, t, canWork, busy, onPickup, onApprove, onDetails, deviceCounts, counts, onCountOpen, onCountApprove, states = '', branchName }: {
+export default function InventoryCheckTasksList({ board, t, canWork, busy, onPickup, onApprove, onDetails, deviceCounts, counts, onCountOpen, onCountApprove, states = '', branchName, countBranch }: {
   /** The chosen list states, a comma list ('' is All). */
   states?: string
   /** Given when several branches are shown: the name of each row's branch. */
   branchName?: (branchId: number) => string | undefined
+  /** The same for a count made outside a task, which may be of a branch that is no longer active. */
+  countBranch?: (count: InventoryCheckSession) => string | undefined
   board: InventoryCheckTasksAnswer
   /** How many typed, unsubmitted counts this device holds for a task. */
   deviceCounts?: (task: InventoryCheckTask) => number
@@ -224,7 +226,7 @@ export default function InventoryCheckTasksList({ board, t, canWork, busy, onPic
   return <ul className="min-w-0 divide-y" aria-label={label(t, 'inventory_check_tasks', 'Tasks')} data-inventory-check-tasks>
     {entries.map(entry => {
       if (entry.kind === 'failed') return <li key="counts-failed" data-counts-failed className="min-w-0 py-1"><TasksReadError text={label(t, 'inventory_check_counts_load_failed', 'Counts not loaded. Try again.')} retry={label(t, 'retry', 'Retry')} onRetry={() => counts?.retry()} /></li>
-      if (entry.kind === 'count') return <CountRow key={`count-${entry.count.id}`} count={entry.count} t={t} busy={busy} branch={branchName?.(Number(entry.count.branch_id))}onOpen={() => onCountOpen?.(entry.count)} onApprove={() => onCountApprove?.(entry.count)} />
+      if (entry.kind === 'count') return <CountRow key={`count-${entry.count.id}`} count={entry.count} t={t} busy={busy} branch={countBranch?.(entry.count)} onOpen={() => onCountOpen?.(entry.count)} onApprove={() => onCountApprove?.(entry.count)} />
       const task = entry.task
       const name = taskName(t, task)
       const number = taskNumberText(task)

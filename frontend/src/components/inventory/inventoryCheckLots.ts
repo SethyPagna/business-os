@@ -2,12 +2,13 @@
 //
 // A product's count is ONE total the person types. A date line is what was typed on one received date (counted) against the figure the screen showed (seen); typed dates must add up to the total.
 import type { InventoryCheckLotRow } from '../../types/inventoryChecks.ts'
+import type { StockKindNoteAsks } from '../../utils/stockKindNote.ts'
 import type { StockConflictAnswer } from './stockAnswerPatch.ts'
 
 /** What is typed on one received date of a row, with the figure the row showed when it was typed. Keyed by batch id. */
 export type LotDraft = Readonly<Record<string, { count: string; seen: number }>>
 
-export type SubmissionLotLine = { productId: number; countedQuantity: number; seenQuantity: number | null; lots: Array<{ batchId: number; scope: 'lot'; counted: number; seen: number }>; checked: boolean; note?: string }
+export type SubmissionLotLine = { productId: number; countedQuantity: number; seenQuantity: number | null; lots: Array<{ batchId: number; scope: 'lot'; counted: number; seen: number }>; checked: boolean; note?: string; stock_reason?: string }
 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 
@@ -128,10 +129,17 @@ export function lotLines(lots: LotDraft | undefined): SubmissionLotLine['lots'] 
   return entries.sort((a, b) => a.batchId - b.batchId)
 }
 
-/** A typed total or a typed date that is not the figure shown when it was typed: the count needs a reason. */
+/** A typed total or a typed date that is not the figure shown when it was typed. */
 export function countDiffers(draft: { count: string; seen: number | null; lots?: LotDraft }): boolean {
   const total = lotCountOf(draft.count)
   return (total.kind === 'valid' && draft.seen !== null && Math.abs(total.value - draft.seen) > EPSILON) || lotLines(draft.lots).some(line => Math.abs(line.counted - line.seen) > EPSILON)
+}
+
+/** What a typed count asks: below stock a Reason and a Note; above it, or with units on other dates, only the Note; a match asks nothing. */
+export function countAsks(draft: { count: string; seen: number | null; lots?: LotDraft }): StockKindNoteAsks | null {
+  if (!countDiffers(draft)) return null
+  const total = lotCountOf(draft.count)
+  return total.kind === 'valid' && draft.seen !== null && draft.seen - total.value > EPSILON ? 'reason-note' : 'note'
 }
 
 /** What one line costs against the submission's cap: a line carries one entry per received date, a plain line (one total) counts as one. The server counts the same way. */

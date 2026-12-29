@@ -1,6 +1,7 @@
 import type { RequestMetrics } from '../lib/requestMetrics'
 import { productStockGuardAnswer, productStockGuardError } from '../lib/productStockGuard'
 import type { UndoApplierEffects } from '../lib/undoAppliers'
+import { MERGE_REMOVE_STOCK_CODE, MERGE_REMOVE_STOCK_MESSAGE } from '../lib/productMerge'
 import { stockTransactionRefusal } from '../lib/stockTransaction'
 import { Hono, type Context } from 'hono'
 import { SUPPLIER_VIEW_REFUSAL, acquisitionCostResponses, canViewSupplier, hasAcquisitionCostInput, projectAcquisitionCosts } from '../lib/acquisitionCostAccess'
@@ -143,7 +144,7 @@ function isServerManagedPayload(value: unknown): boolean {
   if (!value || typeof value !== 'object') return false
   const payload = value as Record<string, unknown>
   const kind = String(payload.applier || '')
-  return kind === CUSTOMER_GENDER_RESTORATION_KIND || kind === RETURN_LEGACY_CONVERT_KIND || kind === TRANSFER_OPERATION_KIND || kind === STOCK_LOT_SET_KIND || kind === STOCK_IN_LINE_EDIT_KIND || kind === 'stock.clear' || SERVER_BULK_KINDS.has(kind) || kind === PRODUCT_MERGE_GROUP_ACTION_KIND || kind === PRODUCT_REMOVE_ACTION_KIND
+  return kind === CUSTOMER_GENDER_RESTORATION_KIND || kind === RETURN_LEGACY_CONVERT_KIND || kind === TRANSFER_OPERATION_KIND || kind === STOCK_LOT_SET_KIND || kind === STOCK_IN_LINE_EDIT_KIND || kind === 'stock.clear' || kind === 'loss.sort' || SERVER_BULK_KINDS.has(kind) || kind === PRODUCT_MERGE_GROUP_ACTION_KIND || kind === PRODUCT_REMOVE_ACTION_KIND
     || (kind === 'product.merge' && payload.merge_version === 3)
     || (kind === SALE_ADD_ITEMS_ACTION_KIND && typeof payload.operation_id === 'string' && payload.operation_id.length > 0)
 }
@@ -506,6 +507,7 @@ function serverReplayBumpNamespaces(applierName: string, payload: Record<string,
     case STOCK_LOT_SET_KIND: return ['products', 'inventory_checks']
     case STOCK_IN_LINE_EDIT_KIND: return ['products']
     case 'stock.clear': return ['products']
+    case 'loss.sort': return ['stock']
     case STOCK_SESSION_KIND: return ['products', 'stock']
     case SALE_SETTLEMENT_ACTION_KIND: return ['sales']
     case RETURN_BULK_ACTION_KIND: return ['products', 'returns', 'sales', 'stock']
@@ -546,7 +548,7 @@ async function completeServerHistoryTransition(c: Context<{ Bindings: Env; Varia
     const nextStatus = direction === 'undo' ? 'redoable' : 'undoable'
     // A scoped Set replays by generation like a stock session: its applier
     // checks the generation and state itself, and a repeat is idempotent.
-    const stockReplay = [STOCK_SESSION_KIND, STOCK_LOT_SET_KIND, STOCK_IN_LINE_EDIT_KIND, 'stock.clear'].includes(String(parseJson(existing.undo_payload)?.applier || ''))
+    const stockReplay = [STOCK_SESSION_KIND, STOCK_LOT_SET_KIND, STOCK_IN_LINE_EDIT_KIND, 'stock.clear', 'loss.sort'].includes(String(parseJson(existing.undo_payload)?.applier || ''))
     const groupReplay = parseJson(existing.undo_payload)?.applier === PRODUCT_MERGE_GROUP_ACTION_KIND
     const productRemoveReplay = parseJson(existing.undo_payload)?.applier === PRODUCT_REMOVE_ACTION_KIND
     const transferReplay = parseJson(existing.undo_payload)?.applier === TRANSFER_OPERATION_KIND
@@ -567,7 +569,7 @@ async function completeServerHistoryTransition(c: Context<{ Bindings: Env; Varia
       ? await mergeReplayPermissionEffects(c.env, payload, user, direction)
       : { changesProductImages: false, choicePermissionError: null }
     const { changesProductImages: replayChangesProductImages, choicePermissionError } = replayPermissionEffects
-    if (choicePermissionError) return c.json({ success: false, code: choicePermissionError, error: 'Current permission is required to replay the saved Resolve choices.' }, 403)
+    if (choicePermissionError) return c.json({ success: false, code: choicePermissionError, error: choicePermissionError === MERGE_REMOVE_STOCK_CODE ? MERGE_REMOVE_STOCK_MESSAGE : 'Current permission is required to replay the saved Resolve choices.' }, 403)
     // The applier's own declared permission gates its replay -- full tier,
     // checked HERE at operate time too (recording is gated the same way, but
     // rows written before this gate existed, or by a user since demoted,
@@ -683,7 +685,7 @@ async function completeServerHistoryTransition(c: Context<{ Bindings: Env; Varia
           ? announceTransferOperation(c.env)
           : applier.name === STOCK_LOT_SET_KIND
           ? announceStockLotSet(c.env, existing.entity_id)
-          : applier.name === STOCK_IN_LINE_EDIT_KIND || applier.name === 'stock.clear'
+          : applier.name === STOCK_IN_LINE_EDIT_KIND || applier.name === 'stock.clear' || applier.name === 'loss.sort'
           ? announceStockInLineEdit(c.env)
           : applier.name === STOCK_SESSION_KIND
           ? announceStockSession(c.env, { operationId: String(payload.operation_id) })

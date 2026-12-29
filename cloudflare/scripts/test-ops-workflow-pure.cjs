@@ -241,7 +241,7 @@ function strings(node, at = [], out = []) {
 // ------------------------------------------------------ what ops.yml must be
 
 const CUTOVER_TOKEN_ENV = { BRANCH_CUTOVER_OPERATOR_TOKEN: '${{ secrets.BRANCH_CUTOVER_OPERATOR_TOKEN }}' }
-const TASKS = ['d1-export', 'r2-apac-copy', 'r2-inventory', 'r2-old-retire', 'secret-names', 'settings-upsert', 'read-switch', 'branch-cutover', 'd1-physical-export', 'consistency']
+const TASKS = ['d1-export', 'r2-apac-copy', 'r2-inventory', 'r2-old-retire', 'secret-names', 'settings-upsert', 'read-switch', 'admin-way-back', 'branch-cutover', 'd1-physical-export', 'consistency']
 const OUT_DIR = '${{ runner.temp }}/ops-out'
 const UPLOAD_PATH = '${{ runner.temp }}/ops-out/*.enc.json'
 // The only job allowed to run from any ref other than main is none: d1-physical-export reads production wholesale and
@@ -330,6 +330,12 @@ const TASK_STEPS = {
     databaseStep(TURSO_WRITE, 'node ops/scripts/ops-read-switch.mjs', { OPS_APPLY: '${{ inputs.apply }}' }),
     { kind: 'upload' },
   ],
+  // Same shape: the fingerprint, the administrator id and the two-step choice are read from the event payload file.
+  'admin-way-back': [
+    ...PRELUDE,
+    scriptStep('node ops/scripts/ops-admin-way-back.mjs', { OPS_APPLY: '${{ inputs.apply }}' }),
+    { kind: 'upload' },
+  ],
   // One mode per run. The operator token is the only secret beyond the Cloudflare pair, and the job runs only from main.
   'branch-cutover': [
     ...PRELUDE,
@@ -355,7 +361,7 @@ const TASK_STEPS = {
 }
 
 // The scripts the workflow runs, and everything they import.
-const ENTRY_SCRIPTS = ['ops/scripts/ops-d1-export.mjs', 'ops/scripts/ops-r2.mjs', 'ops/scripts/ops-r2-inventory.mjs', 'ops/scripts/ops-r2-retire.mjs', 'ops/scripts/ops-secret-names.mjs', 'ops/scripts/ops-settings-upsert.mjs', 'ops/scripts/ops-read-switch.mjs', 'ops/scripts/ops-branch-cutover.mjs', 'ops/scripts/ops-d1-physical-export.mjs', 'ops/scripts/ops-consistency.mjs']
+const ENTRY_SCRIPTS = ['ops/scripts/ops-d1-export.mjs', 'ops/scripts/ops-r2.mjs', 'ops/scripts/ops-r2-inventory.mjs', 'ops/scripts/ops-r2-retire.mjs', 'ops/scripts/ops-secret-names.mjs', 'ops/scripts/ops-settings-upsert.mjs', 'ops/scripts/ops-read-switch.mjs', 'ops/scripts/ops-admin-way-back.mjs', 'ops/scripts/ops-branch-cutover.mjs', 'ops/scripts/ops-d1-physical-export.mjs', 'ops/scripts/ops-consistency.mjs']
 const RUNNER_SCRIPTS = [
   'ops/scripts/ops-common.mjs',
   'ops/scripts/ops-crypto.mjs',
@@ -370,6 +376,7 @@ const RUNNER_SCRIPTS = [
   'ops/scripts/ops-secret-names.mjs',
   'ops/scripts/ops-settings-upsert.mjs',
   'ops/scripts/ops-read-switch.mjs',
+  'ops/scripts/ops-admin-way-back.mjs',
   'ops/scripts/ops-branch-cutover.mjs',
   'ops/scripts/branch-cutover-loop.mjs',
   'ops/scripts/ops-consistency.mjs',
@@ -530,7 +537,15 @@ async function main() {
 
   await check('ops.yml: the task choices are the task jobs; confirm is required and has no default', () => {
     const inputs = WF.on.workflow_dispatch.inputs
-    assert.deepStrictEqual(Object.keys(inputs).sort(), ['actor_user_id', 'apply', 'approved_folds', 'confirm', 'cutover_mode', 'mode', 'operation_id', 'pack', 'query', 'settings', 'switch', 'task'])
+    assert.deepStrictEqual(Object.keys(inputs).sort(), ['actor_user_id', 'admin_id', 'apply', 'approved_folds', 'confirm', 'cutover_mode', 'fingerprint', 'mode', 'operation_id', 'pack', 'query', 'settings', 'switch', 'task', 'two_step'])
+    for (const name of ['fingerprint', 'admin_id']) {
+      assert.strictEqual(inputs[name].type, 'string')
+      assert.strictEqual(inputs[name].required, 'false')
+      assert.strictEqual(inputs[name].default, '')
+    }
+    assert.strictEqual(inputs.two_step.type, 'choice')
+    assert.deepStrictEqual(inputs.two_step.options, ['keep', 'turn-off'])
+    assert.strictEqual(inputs.two_step.default, 'keep', 'two-step sign-in is cleared only when asked for')
     assert.strictEqual(inputs.cutover_mode.type, 'choice')
     assert.deepStrictEqual(inputs.cutover_mode.options, cutover.MODES, 'the workflow offers exactly the modes the script runs, in runbook order')
     assert.strictEqual(inputs.cutover_mode.default, 'inspect', 'the default mode only reads')
@@ -745,7 +760,7 @@ async function main() {
     assert.deepStrictEqual(where('${{ inputs.confirm }}'), ['jobs.gate.steps.N.env.CONFIRM', ...TASKS.flatMap((t) => (t === 'r2-old-retire' ? [`jobs.${t}.steps.N.env.CONFIRM`, `jobs.${t}.steps.N.env.CONFIRM`] : [`jobs.${t}.steps.N.env.CONFIRM`]))])
     assert.deepStrictEqual(where('${{ inputs.query }}'), ['jobs.d1-export.steps.N.env.OPS_QUERY'])
     assert.deepStrictEqual(where('${{ inputs.mode }}'), ['jobs.r2-apac-copy.steps.N.env.OPS_R2_MODE', 'jobs.r2-apac-copy.steps.N.env.OPS_R2_MODE', 'jobs.r2-apac-copy.steps.N.env.OPS_R2_MODE', 'jobs.r2-old-retire.steps.N.env.OPS_R2_RETIRE_MODE'])
-    assert.deepStrictEqual(where('${{ inputs.apply }}'), ['jobs.settings-upsert.steps.N.env.OPS_APPLY', 'jobs.read-switch.steps.N.env.OPS_APPLY'])
+    assert.deepStrictEqual(where('${{ inputs.apply }}'), ['jobs.settings-upsert.steps.N.env.OPS_APPLY', 'jobs.read-switch.steps.N.env.OPS_APPLY', 'jobs.admin-way-back.steps.N.env.OPS_APPLY'])
     assert.deepStrictEqual(where('${{ inputs.pack }}'), ['jobs.consistency.steps.N.env.OPS_PACK'])
     assert.deepStrictEqual(where('${{ inputs.cutover_mode }}'), ['jobs.branch-cutover.steps.N.env.OPS_CUTOVER_MODE'])
     assert.deepStrictEqual(where('${{ inputs.operation_id }}'), ['jobs.branch-cutover.steps.N.env.OPS_OPERATION_ID'])
@@ -754,7 +769,7 @@ async function main() {
     assert.deepStrictEqual(where(CUTOVER_TOKEN_ENV.BRANCH_CUTOVER_OPERATOR_TOKEN), ['jobs.branch-cutover.steps.N.env.BRANCH_CUTOVER_OPERATOR_TOKEN'], 'the operator token reaches one step only')
     // The topic ids never pass through an expression or a step env (whose
     // values the public log prints): the script reads the event payload file.
-    assert.deepStrictEqual(strings(WF).filter(([, v]) => /inputs\.settings|inputs\.switch|github\.event|OPS_SETTINGS|OPS_SWITCH/.test(v)).map(([w]) => w), [])
+    assert.deepStrictEqual(strings(WF).filter(([, v]) => /inputs\.settings|inputs\.switch|inputs\.fingerprint|inputs\.admin_id|inputs\.two_step|github\.event|OPS_SETTINGS|OPS_SWITCH|OPS_FINGERPRINT|OPS_ADMIN_ID|OPS_TWO_STEP/.test(v)).map(([w]) => w), [])
     const r2 = code['ops/scripts/ops-r2.mjs']
     assert.ok(r2.includes("  if (mode === 'copy' && !out.problems.length && !dest.present && dest.missing) {\n    const r = await create()") && count(r2, /\bcreate\(\)/g) === 1, 'only copy mode may create the destination bucket')
     assert.strictEqual(count(r2, /const mode = String\(process\.env\.OPS_R2_MODE \|\| 'copy'\)\.trim\(\)/g), 2, 'buckets and run both take the mode from the workflow input')
@@ -956,6 +971,7 @@ async function main() {
       "ops/scripts/ops-r2.mjs: ['deploy', ...config]",
       "ops/scripts/ops-r2.mjs: ['r2', 'bucket', 'create', DEST_BUCKET, '--location', DEST_LOCATION]",
       "ops/scripts/ops-r2.mjs: ['secret', 'put', 'COPY_TOKEN', ...config]",
+      'ops/scripts/ops-admin-way-back.mjs: wranglerArgs(sql)',
       'ops/scripts/ops-read-switch.mjs: wranglerArgs(sql)',
       'ops/scripts/ops-settings-upsert.mjs: wranglerArgs(sql)',
     ].sort())
@@ -1057,7 +1073,7 @@ async function main() {
         required.set(file, [...(required.get(file) || []), m[1].slice(1, -1)])
       }
     }
-    assert.deepStrictEqual([...dotted].sort(), ['CLOUDFLARE_API_TOKEN', 'CONFIRM', 'GITHUB_EVENT_PATH', 'GITHUB_REF', 'GITHUB_RUN_ID', 'GITHUB_SHA', 'GITHUB_STEP_SUMMARY', 'OPS_CUTOVER_BASE_URL', 'OPS_R2_MODE', 'OPS_R2_RETIRE_BUCKET', 'OPS_R2_RETIRE_MODE'])
+    assert.deepStrictEqual([...dotted].sort(), ['CLOUDFLARE_API_TOKEN', 'CONFIRM', 'GITHUB_EVENT_PATH', 'GITHUB_REF', 'GITHUB_RUN_ATTEMPT', 'GITHUB_RUN_ID', 'GITHUB_SHA', 'GITHUB_STEP_SUMMARY', 'OPS_CUTOVER_BASE_URL', 'OPS_R2_MODE', 'OPS_R2_RETIRE_BUCKET', 'OPS_R2_RETIRE_MODE'])
     assert.strictEqual(indexed, 1, 'process.env[name] only in requireEnv')
     assert.strictEqual(spread, 1, 'the environment is passed on only to wrangler')
     // Every step gives its script what the script requires.

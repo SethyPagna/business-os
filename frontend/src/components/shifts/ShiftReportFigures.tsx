@@ -2,6 +2,7 @@ import { useApp } from '../../AppContext.tsx'
 import InfoHint from '../shared/InfoHint.tsx'
 import { shiftFigureRows, shiftFiguresOf, shiftHasUsd, shiftMoneyText, shiftRegisteredRows, shiftRowNotCounted } from './shiftReportModel.ts'
 import type { Shift } from '../../api/shiftTransport.ts'
+import { withoutCostText } from '../../utils/lossUnits.ts'
 
 /**
  * The admin half of the shift report, in the order the owner reads it
@@ -76,20 +77,20 @@ export default function ShiftReportFigures({ shift, closedLate = false, classNam
           <dl className="mt-1.5 min-w-0 divide-y divide-gray-100 text-xs dark:divide-zinc-800">
             {rows.map((row) => (
               <div key={row.key} className="flex min-w-0 items-baseline justify-between gap-3 py-1">
-                <dt className="flex shrink-0 items-center gap-1 text-gray-500 dark:text-gray-400">
+                <dt className="flex min-w-0 items-center gap-1 text-gray-500 dark:text-gray-400">
                   {t(row.key)}
                   {row.hintKey ? <InfoHint text={t(row.hintKey)} label={t(row.key)} /> : null}
                 </dt>
-                <dd className={`min-w-0 break-words text-right font-medium ${
+                <dd className={`break-words text-right font-medium ${
                   row.tone === 'positive' ? 'text-green-700 dark:text-green-400'
                     : row.tone === 'negative' ? 'text-red-600 dark:text-red-400'
                       : 'text-gray-800 dark:text-gray-100'
                 }`}>
                   {/* Business results are dollars (canonical revenue); only the two pairs (delivery cost, other expenses) follow the per-shift riel-first rule. */}
-                  {row.khr == null ? fmtUSD(row.usd) : shiftMoneyText({ usd: row.usd, khr: row.khr }, showUsd, fmtUSD, fmtKHR)}
+                  {row.khr == null ? <span className="whitespace-nowrap">{fmtUSD(row.usd)}</span> : shiftMoneyText({ usd: row.usd, khr: row.khr }, showUsd, fmtUSD, fmtKHR)}
                   {row.unvaluedCount ? (
                     <span className="block text-[10px] font-normal text-amber-600 dark:text-amber-400">
-                      {tr('rpt_note_removal_unvalued', '{count} removed row(s) had no recorded cost').replace('{count}', String(row.unvaluedCount))}
+                      {withoutCostText(row.unvaluedCount, tr)}
                     </span>
                   ) : null}
                 </dd>

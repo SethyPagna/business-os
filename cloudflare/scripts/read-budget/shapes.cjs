@@ -108,7 +108,7 @@ function getEntries(ctx) {
     ['inventory/bootstrap', '/api/inventory/bootstrap'], ['inventory/summary', '/api/inventory/summary'], ['inventory/stats', '/api/inventory/stats'],
     ['inventory/movements default', `/api/inventory/movements?${P}`], ['inventory/movements 30d', `/api/inventory/movements?${P}&${R(M, T)}`], ['inventory/movements search', `/api/inventory/movements?${P}&search=product`],
     ['inventory/movements/:id/balance', '/api/inventory/movements/1/balance'], ['inventory/products/:id/sales-figures (details window)', `/api/inventory/products/${PID}/sales-figures`],['inventory/reasons', '/api/inventory/reasons'], ['inventory/reasons/impact', '/api/inventory/reasons/impact?reason=seed'],
-    ['inventory/tagged-lots', '/api/inventory/tagged-lots'], ['inventory/rfid/status', '/api/inventory/rfid/status'], ['inventory/rfid/tags/search', '/api/inventory/rfid/tags/search?q=x'],
+    ['inventory/tagged-lots', '/api/inventory/tagged-lots'], ['inventory/unsorted-losses', '/api/inventory/unsorted-losses'], ['inventory/rfid/status', '/api/inventory/rfid/status'], ['inventory/rfid/tags/search', '/api/inventory/rfid/tags/search?q=x'],
     ['inventory/rfid/sessions/:id/review', '/api/inventory/rfid/sessions/1/review'], ['transfers', `/api/transfers?${P}`],
     // inventory checks. A shape with { without: ['ic_simple'] } uses the OLD query words (a date window, customerRanking, state=): ic_simple, which production runs with, refuses them with 400
     // (lib/inventoryCheckAccess.ts SIMPLE_QUERY_KEYS), so the live pass measures those shapes with ic_simple taken out of the pass's switches (A1) and they answer 200 there.
@@ -148,6 +148,8 @@ function getEntries(ctx) {
     ['suppliers/reports/stock-in-invoices', `/api/suppliers/reports/stock-in-invoices?from=${Y}&to=${T}`], ['suppliers/reports/stock-in-invoices all-time', '/api/suppliers/reports/stock-in-invoices'],['suppliers/reports/stock-in-invoice-lines', `/api/suppliers/reports/stock-in-invoice-lines?${R(Y, T)}`],
     ['suppliers/reports/ap-invoices', `/api/suppliers/reports/ap-invoices?${R(Y, T)}`],
     ['delivery-contacts list', '/api/delivery-contacts?page=1&pageSize=50'], ['delivery-contacts/duplicates', '/api/delivery-contacts/duplicates'],
+    // The export walks the list 500 at a time; only its first part counts them all.
+    ['customers/export', '/api/customers/export'], ['customers/export next part', '/api/customers/export?after=1000'], ['suppliers/export', '/api/suppliers/export'], ['delivery-contacts/export', '/api/delivery-contacts/export'],
     // dashboard / reports / notifications
     ['dashboard/startup today', `/api/dashboard/startup?${R(T, T)}&granularity=day`], ['dashboard/startup 7d', `/api/dashboard/startup?${R(W, T)}&granularity=day`],
     ['dashboard/startup 30d', `/api/dashboard/startup?${R(M, T)}&granularity=day`], ['dashboard/startup 365d', `/api/dashboard/startup?${R(Y, T)}&granularity=month`],

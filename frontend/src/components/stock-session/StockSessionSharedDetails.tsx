@@ -6,6 +6,7 @@ import CalendarDays from 'lucide-react/dist/esm/icons/calendar-days.js'
 import AppSelect from '../shared/AppSelect.tsx'
 import DateEntryInput from '../shared/DateEntryInput.tsx'
 import SuggestionTextInput from '../shared/SuggestionTextInput.tsx'
+import { RequiredMark } from '../shared/fieldMarks.tsx'
 import { useSupplierSuggestions, type SupplierChoice } from '../shared/SupplierPickerField.tsx'
 import { branchChoiceSettled } from '../../utils/branchScope.ts'
 import { isImeComposingKey } from '../../utils/imeComposition.ts'
@@ -14,6 +15,8 @@ type Translate = (key: string, fallbackEn?: string, fallbackKm?: string) => stri
 type IconType = ComponentType<{ className?: string; 'aria-hidden'?: boolean | 'true' }>
 
 export const INVALID_RING = 'ring-2 ring-red-400 dark:ring-red-500'
+/** The small name inside a box, at its top edge; the box keeps room for it with pt-3. */
+export const INSET_LABEL = 'pointer-events-none absolute top-0 z-10 truncate text-[9px] font-medium leading-[1.6] text-gray-500 dark:text-gray-400'
 
 /** A control whose name is its 16px leading icon (labels live inside the control, S9). */
 export function IconField({ icon: Icon, title, children, className = '' }: { icon: IconType; title: string; children: ReactNode; className?: string }) {
@@ -29,8 +32,10 @@ export function IconField({ icon: Icon, title, children, className = '' }: { ico
  * A number box with its name inset at the top-left, so the name stays readable
  * once the box holds a value (a placeholder would vanish).
  */
-export function InsetNumberField({ label, value, onChange, disabled = false, invalid = false, step = '1', min = '0', onEnter, onBlur, id, placeholder, title }: {
+export function InsetNumberField({ label, required = false, value, onChange, disabled = false, invalid = false, step = '1', min = '0', onEnter, onBlur, id, placeholder, title }: {
   label: string
+  /** Marked with the red asterisk. */
+  required?: boolean
   value: string
   onChange: (next: string) => void
   disabled?: boolean
@@ -45,8 +50,9 @@ export function InsetNumberField({ label, value, onChange, disabled = false, inv
 }) {
   return (
     <label className="relative block min-w-0" title={title || label}>
-      <span className="pointer-events-none absolute left-2 top-0 z-10 max-w-[calc(100%-0.75rem)] truncate text-[9px] font-medium leading-[1.6] text-gray-400 dark:text-gray-500">{label}</span>
+      <span className={`left-2 max-w-[calc(100%-0.75rem)] ${INSET_LABEL}`}>{label}<RequiredMark show={required} /></span>
       <input
+        aria-required={required || undefined}
         id={id}
         type="number"
         inputMode={step === '1' ? 'numeric' : 'decimal'}
@@ -70,10 +76,12 @@ export function InsetNumberField({ label, value, onChange, disabled = false, inv
  * read and the exact-name resolver are SupplierPickerField's own hook; the
  * box lives here so components/shared (the catalog's app-shared) stays as it was.
  */
-function CompactSupplierField({ value, onChange, tr, disabled, invalid }: {
+function CompactSupplierField({ value, onChange, tr, required, disabled, invalid }: {
   value: SupplierChoice
   onChange: (next: SupplierChoice) => void
   tr: Translate
+  /** Marked with the red asterisk, after the name in the empty box. */
+  required?: boolean
   disabled?: boolean
   invalid?: boolean
 }) {
@@ -96,6 +104,10 @@ function CompactSupplierField({ value, onChange, tr, disabled, invalid }: {
         inputClassName={`input h-10 w-full min-w-0 pl-8 text-sm ${invalid ? INVALID_RING : ''}`}
         onChange={handleChange}
       />
+      {required && !value.supplierName ? (
+        // As large as the input's own text: text-sm, and on a phone the 16 px that styles/main.css forces on every input over it.
+        <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-8 flex items-center text-sm max-md:[&&&]:!text-[length:max(16px,1em)]"><span className="invisible">{label}</span><RequiredMark /></span>
+      ) : null}
     </IconField>
   )
 }
@@ -110,6 +122,7 @@ type SharedDetailsProps = {
   supplier: SupplierChoice
   onSupplier: (next: SupplierChoice) => void
   supplierInvalid?: boolean
+  supplierRequired?: boolean
   /** Off in Remove and Set for a person who cannot see which supplier a received date came from: it could narrow nothing. */
   showSupplier?: boolean
   branchId: string
@@ -128,7 +141,7 @@ type SharedDetailsProps = {
  * Brand | Supplier, Branch | Received date -- so the float never changes shape.
  */
 export default function StockSessionSharedDetails({
-  tr, packLookup, brand, onBrand, brandOptions, onRequestBrands, supplier, onSupplier, supplierInvalid = false, showSupplier = true,
+  tr, packLookup, brand, onBrand, brandOptions, onRequestBrands, supplier, onSupplier, supplierInvalid = false, supplierRequired = false, showSupplier = true,
   branchId, onBranch, branchOptions, branchInvalid = false, submissionLocked = false, submissionMessage, receivedDate, onReceivedDate, disabled = false,
 }: SharedDetailsProps) {
   const brandLabel = tr('brand', 'Brand')
@@ -159,7 +172,7 @@ export default function StockSessionSharedDetails({
             onChange={(next) => onBrand(next)}
           />
         </IconField>
-        {showSupplier ? <CompactSupplierField value={supplier} onChange={onSupplier} tr={tr} disabled={disabled} invalid={supplierInvalid} /> : null}
+        {showSupplier ? <CompactSupplierField value={supplier} onChange={onSupplier} tr={tr} required={supplierRequired} disabled={disabled} invalid={supplierInvalid} /> : null}
         {soleBranch ? (
           <IconField icon={Store} title={`${branchLabel}: ${soleBranch.label}`}>
             <div role="group" aria-label={`${branchLabel}: ${soleBranch.label}`} data-stock-session-sole-branch className="input flex h-10 w-full min-w-0 cursor-default items-center pl-8 pr-2 text-sm">

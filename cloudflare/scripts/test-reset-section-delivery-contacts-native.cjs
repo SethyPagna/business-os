@@ -74,7 +74,7 @@ async function main() {
     : undefined))
   if (process.exitCode) { console.log('KILLED mutant (red as required)'); process.exitCode = realExit } else { console.log('SURVIVED mutant'); process.exitCode = 1; return }
   await run('MUTANT: full data reset deletes every driver', (file, source) => (file === 'routes/system.ts'
-    ? source.replace('{ sql: RESET_UNUSED_DELIVERY_CONTACTS_SQL },', "{ sql: 'DELETE FROM delivery_contacts' },")
+    ? source.replace("mode === 'all' ? [{ sql: RESET_UNUSED_DELIVERY_CONTACTS_SQL }]", "mode === 'all' ? [{ sql: 'DELETE FROM delivery_contacts' }]")
     : undefined))
   if (process.exitCode) { console.log('KILLED mutant (red as required)'); process.exitCode = realExit } else { console.log('SURVIVED mutant'); process.exitCode = 1 }
 }

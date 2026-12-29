@@ -51,32 +51,29 @@ test('the float is the shared one, keyed on the record it shows', () => {
   assert.doesNotMatch(float, /<Modal |<FilterMenu |<thead/)
 })
 
-test('BOTH product detail panes carry Field history, on the same terms', () => {
-  const panes = [
-    read('../src/components/inventory/ProductDetailModal.tsx'),
-    read('../src/components/products/surfaces/ProductDetailModal.tsx'),
-  ]
-  for (const pane of panes) {
-    assert.match(pane, /data-product-field-history=""/)
-    assert.match(pane, /getPermissionTier\('audit_log'\) === 'full'/)
-    assert.match(pane, /entity="product"/)
-    assert.match(pane, /field_history/)
-    // Khmer subscripts clip in a Latin line box.
-    assert.match(pane, /leading-relaxed[^]{0,80}field_history/)
-    // It sits with the other per-product history affordance, not in a corner
-    // of its own.
-    assert.match(pane, /stock_history|batches|view_batches/i)
-  }
+test('BOTH product detail panes carry the product\'s edits, on the same terms', () => {
+  // Since 27 Dec 2026 the Products pane holds them in Stock records (also on Inventory's live window); the older
+  // Inventory pane, which no route mounts, keeps its Records button.
+  const inventory = read('../src/components/inventory/ProductDetailModal.tsx')
+  const products = read('../src/components/products/surfaces/ProductDetailModal.tsx')
+  for (const pane of [inventory, products]) assert.match(pane, /getPermissionTier\('audit_log'\) === 'full'/)
+  assert.match(inventory, /data-product-field-history=""/)
+  assert.match(inventory, /entity="product"/)
+  assert.match(inventory, /leading-relaxed[^]{0,80}field_history/)
+  assert.doesNotMatch(products, /data-product-field-history/, 'no separate Records button')
+  assert.match(products, /audit=\{canReadFieldHistory\}/)
+  assert.match(products, /data-product-stock-records=""/)
+  const records = read('../src/components/products/surfaces/ProductDetailStockRecords.tsx')
+  assert.match(records, /getEntityAuditRecords\('product', productId/)
+  assert.match(records, /getPermissionTier\('audit_log'\) === 'full'/)
 })
 
 test('the phone gets it too: the product pane renders it in the one links row at every width', () => {
   // UI-DETAIL 2.3: the pane used to place its links in a desktop column and a
   // phone block (one hidden by CSS). Now there is ONE links row, shown at every
-  // width; the Records chip leads it with Received dates, both in leadingPills.
+  // width; Received dates leads it, and Stock records follows for a reader with either right.
   const pane = read('../src/components/products/surfaces/ProductDetailModal.tsx').replace(/\r\n/g, '\n')
-  assert.equal(pane.split('data-product-field-history=""').length - 1, 1, 'one Records link')
-  const pills = pane.slice(pane.indexOf('const leadingPills = ('), pane.indexOf('const modal = ('))
-  assert.match(pills, /canReadFieldHistory && productId > 0 \? \(\s*<button\s+type="button"\s+data-product-field-history=""/)
+  assert.match(pane, /report && \(showHistory \|\| \(canReadFieldHistory && productId > 0\)\) \?/)
   const row = pane.slice(pane.lastIndexOf('<div', pane.indexOf('data-detail-links-row')), pane.indexOf('data-detail-links-row'))
   assert.doesNotMatch(row, /\bhidden\b|sm:hidden/, 'the links row is not hidden at any width')
   assert.match(pane, /<Suspense fallback=\{<div className="flex flex-wrap gap-1\.5">\{leadingPills\}<\/div>\}>/, 'the chip shows while the report chunk loads')
@@ -92,9 +89,11 @@ test('the phone gets it too: the product pane renders it in the one links row at
 // every page (measured on a real build: catalog-products 31 -> 32 chunks, past
 // the tests/performanceBudgets.test.ts budget).
 test('the float is never on a page\'s startup path: lazy at the consumer AND its own chunk', () => {
+  const products = read('../src/components/products/surfaces/ProductDetailModal.tsx')
+  assert.match(products, /const StockRecordsFloat = lazyRetry\(\(\) => import\('[^']*ProductDetailStockRecords\.tsx'\)/)
+  assert.doesNotMatch(products, /^import StockRecordsFloat from/m)
   const consumers = [
     '../src/components/inventory/ProductDetailModal.tsx',
-    '../src/components/products/surfaces/ProductDetailModal.tsx',
     '../src/components/contacts/CustomersTab.tsx',
     '../src/components/contacts/SuppliersTab.tsx',
     '../src/components/contacts/DeliveryTab.tsx',

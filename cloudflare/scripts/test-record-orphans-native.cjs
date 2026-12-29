@@ -163,6 +163,8 @@ const CHILD_SCOPED = {
   // existing imported row; it never deletes one). Pinned by
   // test-migration-0181-receivables-paid-repair-pure.cjs.
   'customer_receivables_paid_multiple_repair.receivable_id': 'customer_receivables',
+  // 0343: the received date a counter names for units found above the figure. Received dates are switched off, never deleted.
+  'inventory_check_items.found_batch_id': 'product_batches',
 }
 
 function resolveOwner(base, known) {

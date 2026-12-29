@@ -108,7 +108,7 @@ const oilSame = { selling_price_usd: 3.1235, selling_price_khr: 12500, wholesale
   const src = fs.readFileSync(path.join(__dirname, '../src/lib/importEngine.ts'), 'utf8')
   const apply = src.indexOf("job.type === 'products' && !authority.allowProductPriceWrites")
   assert.ok(apply > 0 && apply < src.indexOf("sw.lap('classifyChunkMs')", apply), 'the apply refuses a changing chunk before any write of that chunk')
-  assert.match(src, /allowProductPriceWrites = job\.type !== 'products' \|\| getActionTier\(actor, 'products', 'price'\) !== 'none'/)
+  assert.match(src, /allowProductPriceWrites = \(job\.type !== 'products' && job\.type !== 'stock_actions'\) \|\| getActionTier\(actor, 'products', 'price'\) !== 'none'/)
   assert.match(src, /ImportApplyAuthorizationError\('products:price'/)
   const routes = fs.readFileSync(path.join(__dirname, '../src/routes/importJobs.ts'), 'utf8')
   assert.equal((routes.match(/requireChangedProductImportPriceAction\(c as any, job\)/g) || []).length, 2, 'both the approve and the re-apply route refuse before queueing')

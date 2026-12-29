@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Pushes secrets from .dev.vars up to the real Cloudflare Worker so
 // production has them too, without you ever typing `wrangler secret put`
-// by hand. Run automatically by `npm run deploy:full` / full-automation.ps1
-// before `wrangler deploy`; safe to run on its own too (`npm run secrets:sync`).
+// by hand. Run by `npm run deploy:full` / full-automation.ps1 (first set-up of
+// a shop) before `wrangler deploy`; also on its own (`npm run secrets:sync`).
 //
 // Only the keys listed in SECRET_KEYS get pushed -- everything else in
 // .dev.vars is treated as local-dev-only and ignored here (e.g. anything
@@ -20,10 +20,12 @@ const DEV_VARS_FILE = path.join(CLOUDFLARE_DIR, '.dev.vars')
 const AUTH_FILE = path.join(CLOUDFLARE_DIR, '.wrangler-auth.local')
 const WRANGLER_BIN = path.join(CLOUDFLARE_DIR, 'node_modules', 'wrangler', 'bin', 'wrangler.js')
 
+// Never a key that stored data is locked with: a local value sent over the live
+// one makes that data unreadable, and Cloudflare never shows the old one again.
 const SECRET_KEYS = [
   'GOOGLE_LOGIN_CLIENT_SECRET',
   'GOOGLE_DRIVE_CLIENT_SECRET',
-  'RESEND_API_KEY', 'CLOUDINARY_API_SECRET', 'APP_ENCRYPTION_KEY',
+  'RESEND_API_KEY', 'CLOUDINARY_API_SECRET',
 ]
 
 function parseEnvFile(filePath) {

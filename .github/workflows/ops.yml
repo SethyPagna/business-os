@@ -60,6 +60,19 @@
 #                 audit row and aborts if the swap matched nothing; then the row is read
 #                 back. The switch input is read from the run's event payload. The log
 #                 carries the switch name, the old and new state and the epochs only.
+#   admin-way-back
+#                 lets an administrator who is locked out back in. On your own computer,
+#                 ops/scripts/admin-way-back.mjs makes a private one-time link and its
+#                 fingerprint; this task takes the fingerprint only and records it as a
+#                 password reset link of one active administrator, good for 60 minutes.
+#                 fingerprint: 64 lower-case hex characters. admin_id: empty when there is
+#                 only one active administrator. two_step: turn-off also clears two-step
+#                 sign-in and signs the account out. A DRY RUN unless apply is ticked.
+#                 With apply, one D1 batch ends the account's older reset links, inserts
+#                 the new one and writes the audit row, or changes nothing. The inputs are
+#                 read from the run's event payload. The log carries the number of
+#                 administrators, PASS/FAIL and problem codes only. Approve only a run you
+#                 started yourself, with your own fingerprint.
 #   branch-cutover
 #                 the Shop -> LC Store consolidation, driven through the Worker's own
 #                 token-gated endpoint (/api/internal/branch-cutover/*, switched on by the
@@ -141,6 +154,7 @@ on:
           - secret-names
           - settings-upsert
           - read-switch
+          - admin-way-back
           - branch-cutover
           - d1-physical-export
           - consistency
@@ -179,8 +193,26 @@ on:
         required: false
         default: ''
         type: string
+      fingerprint:
+        description: admin-way-back only - the fingerprint printed by ops/scripts/admin-way-back.mjs (64 characters). Never paste the private link here.
+        required: false
+        default: ''
+        type: string
+      admin_id:
+        description: admin-way-back only - the id of the administrator. Leave empty when there is only one active administrator.
+        required: false
+        default: ''
+        type: string
+      two_step:
+        description: admin-way-back only - keep (two-step sign-in stays) or turn-off (the authenticator is lost; also signs the account out)
+        required: true
+        default: keep
+        type: choice
+        options:
+          - keep
+          - turn-off
       apply:
-        description: settings-upsert and read-switch only - tick to write. Unticked is a dry run that reads the current values and records the plan, and writes nothing.
+        description: settings-upsert, read-switch and admin-way-back only - tick to write. Unticked is a dry run that reads the current values and records the plan, and writes nothing.
         required: true
         default: false
         type: boolean
@@ -662,6 +694,62 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ops-read-switch
+          path: ${{ runner.temp }}/ops-out/*.enc.json
+          retention-days: 3
+          if-no-files-found: ignore
+
+  admin-way-back:
+    name: admin-way-back
+    needs: gate
+    if: inputs.task == 'admin-way-back'
+    runs-on: windows-latest
+    environment: production
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check the confirm word
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if (-not [string]::Equals($env:CONFIRM, 'admin-way-back', [System.StringComparison]::Ordinal)) {
+            Write-Output '::error::Type admin-way-back in the confirm box to run this job.'
+            exit 1
+          }
+
+      - name: Check out
+        id: checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: cloudflare/package-lock.json
+
+      - name: Install packages (cloudflare)
+        working-directory: cloudflare
+        run: npm ci --no-audit --no-fund
+
+      # Reads fingerprint, admin_id and two_step from the event payload file, so none of them is in this step's env or
+      # its log. Logs the number of administrators, PASS/FAIL, problem codes and the encrypted file's size.
+      - name: Record the one-time link (a dry run unless apply is ticked)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          OPS_APPLY: ${{ inputs.apply }}
+          OPS_OUT_DIR: ${{ runner.temp }}/ops-out
+        run: node ops/scripts/ops-admin-way-back.mjs
+
+      - name: Upload the encrypted files
+        if: always() && steps.checkout.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ops-admin-way-back
           path: ${{ runner.temp }}/ops-out/*.enc.json
           retention-days: 3
           if-no-files-found: ignore

@@ -85,8 +85,13 @@ const mergedAwaySql = (p: string) => `(EXISTS(SELECT 1 FROM product_batches WHER
  * The product rule for "the same product" (lib/productIdentity.ts): the same name, and barcodes that do not contradict each other. The + makes SQLite look
  * among the products of that name; without it, it reads every product on sale.
  */
-const twinSql = (p: string) => `EXISTS(SELECT 1 FROM products t WHERE t.name_key=${p}.name_key AND +t.is_active=1 AND t.id<>${p}.id
-  AND (NOT ${identityBarcodeIsRealSql('t.barcode')} OR NOT ${identityBarcodeIsRealSql(`${p}.barcode`)} OR ${identityBarcodeKeySql('t.barcode')}=${identityBarcodeKeySql(`${p}.barcode`)}))`
+export const twinSql = (p: string) => `EXISTS(SELECT 1 FROM products t WHERE t.name_key=${p}.name_key AND +t.is_active=1 AND t.id<>${p}.id
+  AND (NOT ${identityBarcodeIsRealSql('t.barcode')} OR NOT ${identityBarcodeIsRealSql(`${p}.barcode`)} OR ${identityBarcodeKeySql('t.barcode')}=${identityBarcodeKeySql(`${p}.barcode`)})
+  AND NOT ${keptApartSql(p, 't')})`
+// A pair a person marked "Keep both" is two products (lib/productIdentity.ts readKeptApart): neither stands for the other.
+const keptApartSql = (p: string, t: string) => `EXISTS(SELECT 1 FROM product_duplicate_dismissals d WHERE (d.cluster_type='name' AND d.cluster_value=${p}.name_key)
+    OR (d.cluster_type='barcode' AND d.cluster_value<>'' AND d.cluster_value=trim(COALESCE(${p}.barcode,'')) AND d.cluster_value=trim(COALESCE(${t}.barcode,'')))
+    OR (d.cluster_type='leadingzero' AND d.cluster_value=${identityBarcodeKeySql(`${p}.barcode`)} AND d.cluster_value=${identityBarcodeKeySql(`${t}.barcode`)}))`
 /** A received date that stayed behind on another, removed product: the line moved to the kept one. */
 const strandedDateSql = `pb.id IN (SELECT value FROM json_each(@dates)) AND dp.is_active IS NOT 1
   AND (pb.merge_deactivated_at IS NOT NULL OR pb.variant_product_id NOT IN (SELECT value FROM json_each(@products)))`

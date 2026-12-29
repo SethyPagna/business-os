@@ -7,6 +7,7 @@
 //   - loyalty_points_enabled      -> whether customers earn and spend points
 //   - customer_portal_signup_enabled -> whether strangers may open website accounts
 //   - pos_discount_admin_percent  -> from which discount an administrator must confirm
+//   - inventory_saved_reasons     -> which reason for removed stock is a loss (its own route, PUT /api/inventory/reasons, keeps the marks)
 //   - drive_sync_*                -> the Drive connection, its tokens, and its
 //                                    recorded authoriser (lib/driveSyncAuthority)
 //   - *_refresh_token, *_token, *_secret, *_api_key, *_password
@@ -19,7 +20,7 @@
 // ('Telegram_Chat_ID ') is caught too. Suffix and prefix matched so the next
 // integration's credential row is covered the day it lands.
 
-const ADMIN_ONLY_SETTING_KEYS = new Set(['telegram_chat_id', 'audit_log_retention_days', 'loyalty_points_enabled', 'customer_portal_signup_enabled', 'pos_discount_admin_percent'])
+const ADMIN_ONLY_SETTING_KEYS = new Set(['telegram_chat_id', 'audit_log_retention_days', 'loyalty_points_enabled', 'customer_portal_signup_enabled', 'pos_discount_admin_percent', 'inventory_saved_reasons'])
 const ADMIN_ONLY_SETTING_PREFIXES = ['drive_sync_']
 const ADMIN_ONLY_SETTING_SUFFIXES = ['_refresh_token', '_token', '_secret', '_api_key', '_password']
 

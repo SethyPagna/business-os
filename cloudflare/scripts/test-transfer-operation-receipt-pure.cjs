@@ -28,7 +28,7 @@ function wrapDb() {
     },
   }
 }
-const realLibraries = new Set(['continuousReadWindow', 'movementCostSnapshot', 'operationWriteReadiness', 'db', 'sqlBinding', 'batchCode', 'productBatches', 'branchRoles', 'branchRoleGuards', 'canonicalBranchIdentity', 'transferOperationReceipt', 'transferOperation', 'permissions', 'actorSnapshot', 'undoAppliers', 'failureText'])
+const realLibraries = new Set(['continuousReadWindow', 'movementCostSnapshot', 'productMergeLots', 'moneyPrecision', 'businessDateWindow', 'operationWriteReadiness', 'db', 'sqlBinding', 'batchCode', 'productBatches', 'branchRoles', 'branchRoleGuards', 'canonicalBranchIdentity', 'transferOperationReceipt', 'transferOperation', 'permissions', 'actorSnapshot', 'undoAppliers', 'failureText'])
 realLibraries.add('moneyPrecision')
 realLibraries.add('schemaObjectProbe')
 realLibraries.add('acquisitionCostAccess')

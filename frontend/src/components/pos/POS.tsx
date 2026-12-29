@@ -2938,18 +2938,37 @@ export default function POS() {
 
   // On a tablet a touched button does not leave the box being typed in, and a line that goes away with its order or page takes the half-typed number along.
   // So every press first takes what is typed in a line, drawn before the button does its work, as it goes with a mouse.
+  // A press that ended a refused number does nothing else in that line: it would count from the old number, and at 1 the minus takes the product off the order.
   useEffect(() => {
     if (!isActive) return
-    const takeTypedLine = (event: MouseEvent) => {
-      const typing = document.activeElement
-      if (!(typing instanceof HTMLInputElement) || typing === event.target || !typing.closest('[data-pos-line]')) return
-      // Complete takes it itself: it has to know whether the number was refused.
-      if (completeSaleRef.current?.contains(event.target as Node)) return
-      flushSync(() => typing.blur())
+    let line: Element | null = null
+    const startPress = () => {
+      line = document.activeElement?.closest('[data-pos-line]') ?? null
+      quantityRefusedRef.current = ''
     }
+    const takeTypedLine = (event: MouseEvent) => {
+      const typing = document.activeElement, target = event.target as Node
+      // Complete takes it itself: it has to know whether the number was refused.
+      if (completeSaleRef.current?.contains(target)) return
+      if (typing instanceof HTMLInputElement && typing !== target && typing.closest('[data-pos-line]')) {
+        startPress()
+        flushSync(() => typing.blur())
+      } else if (!event.detail) return // Pressed without a pointer: the box was left before this press.
+      const refused = quantityRefusedRef.current
+      quantityRefusedRef.current = ''
+      if (!refused || !line?.contains(target)) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (refused !== 'said') notify(t(refused), 'error')
+    }
+    // A mouse leaves the box between these two.
+    document.addEventListener('pointerdown', startPress, true)
     document.addEventListener('click', takeTypedLine, true)
-    return () => document.removeEventListener('click', takeTypedLine, true)
-  }, [isActive])
+    return () => {
+      document.removeEventListener('pointerdown', startPress, true)
+      document.removeEventListener('click', takeTypedLine, true)
+    }
+  }, [isActive, notify, t])
 
   // G1: "buy >= X save Y" rules depend on the line's QUANTITY, so every
   // cart change re-evaluates 'promotion'-mode lines through the shared

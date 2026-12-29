@@ -48,7 +48,7 @@ for (const [page, contract] of Object.entries(sectionMatrix)) {
 const branchesHub = read('components/branches/BranchesHubPage.tsx')
 assert.doesNotMatch(branchesHub, /id: 'movements'/, 'Branches hub must not restore a separate generic Movement mini-section')
 assert.doesNotMatch(branchesHub, /hostSection="movements"/, 'the redundant Inventory movement ledger must stay removed from Branches')
-assert.match(branchesHub, /active === 'transfers'[\s\S]*view="transfers"/, 'Transfer must own transfer history without a second movement ledger')
+assert.match(branchesHub, /view=\{records \? 'transfers' : 'branches'\}/, 'the overview owns the transfer records without a second movement ledger')
 assert.doesNotMatch(branchesHub, /hostSection="products"/, 'the standalone Inventory replaces the old Branches products list')
 assert.match(branchesHub, /navigateTo\('inventory', hubAnchor\('inventory', 'products'\)\)/, 'old Branches products links redirect to Inventory')
 assert.doesNotMatch(branchesHub, /active === 'inventory'/, 'Branches must not restore the redundant branch-inventory duplicate section')

@@ -39,6 +39,7 @@ export const FIELD_INVENTORY: Entry[] = [
   { file: 'src/components/files/FilePickerModal.tsx', marker: 'search_files', count: 1, purpose: 'file search (Website Editor picker)', cls: 'editor-only' },
   { file: 'src/components/files/FilePickerModal.tsx', marker: 'type="file"', count: 1, purpose: 'file upload (Website Editor picker)', cls: 'editor-only' },
   { file: 'src/components/shared/useConfirmDialog.tsx', marker: 'name="admin_username"', count: 1, purpose: 'the administrator who confirms at a cashier\'s till', cls: 'editor-only' },
+  { file: 'src/components/shared/FilterMenu.tsx', marker: "T('search', 'Search')", count: 1, purpose: 'filter list search (the picker\'s Type filter)', cls: 'editor-only' },
   { file: 'src/components/shared/useConfirmDialog.tsx', marker: 'name="current_password"', count: 1, purpose: 'staff re-authentication in a confirm dialog', cls: 'editor-only' },
 ]
 

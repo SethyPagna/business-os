@@ -27,5 +27,7 @@ test('Branch transfers send shared continuous hours in list/export and refresh w
   const source = fs.readFileSync(new URL('../src/components/branches/Branches.tsx', import.meta.url), 'utf8')
   assert.equal((source.match(/continuousRangeParams\(branchDateRange\)/g) || []).length, 2)
   assert.match(source, /<StatsRangeRow[\s\S]{0,100}continuous[\s\S]{0,100}showTime=\{tab === 'transfers'\}/)
-  assert.equal((source.match(/branchDateRange\.endTime, branchDateRange\.startTime/g) || []).length, 2)
+  assert.equal((source.match(/branchDateRange\.endTime, branchDateRange\.startTime/g) || []).length, 1, 'the list reloads when the hours change')
+  // The export reader is made anew on every draw, so it reads the hours on screen without a list of its own.
+  assert.match(source, /const readTransferExport = \(opened: [^)]*\) => async \(\{ signal, onProgress \}: ExportRequest\)/)
 })

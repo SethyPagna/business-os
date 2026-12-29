@@ -120,7 +120,7 @@ await check('source lock: /otp/verify gates in the right order -- challenge, loc
   assert.ok(challengeAt < userSelectAt, 'the challenge check must run before any DB read')
   // S-auth4d: the lockout keys are the account's, scoped to this network, and
   // the per-user allowance is spent only after the challenge check.
-  assert.ok(body.includes('const usernameLockoutKey = perNetworkLockoutKey(user.username, ip)'), 'the username lockout key is scoped to the network')
+  assert.ok(body.includes('const usernameLockoutKey = perNetworkLockoutKey(await typedNameKey(c.env, user.username), ip)'), 'the username lockout key is scoped to the network')
   assert.ok(body.includes('const accountLockoutKey = perNetworkLockoutKey(userIdLockoutKey(user.id), ip)'), 'the account-id lockout key is scoped to the network')
   const userLimitAt = body.indexOf("checkRateLimit(c.env, 'auth:otp', `user:${body.userId}`")
   assert.ok(userLimitAt > challengeAt, 'forged calls without a live challenge must not spend the per-user allowance')
@@ -157,7 +157,7 @@ await check('source lock: peer-admin 2FA recovery requires a password-confirmed,
   assert.ok(body.includes('requireAuth'), 'recovery must require an existing administrator session')
   assert.ok(body.includes("String(body.confirmation || '').trim().toUpperCase() !== 'RESET 2FA'"), 'recovery needs an explicit confirmation phrase')
   assert.ok(body.includes('!(await verifyPassword(String(body.password || \'\'), actorRecord.password, c.env)).ok'), 'recovery must verify the acting administrator password')
-  assert.ok(body.includes('revokeUserSessions(c.env, target.id)'), 'recovery must revoke the affected account sessions')
+  assert.ok(body.includes('revokeUserSessions(c.env, target.id, { change: [{'), 'recovery must revoke the affected account sessions')
   assert.ok(body.includes("'otp_recovery_reset'"), 'recovery must be audited')
   assert.ok(/otpRecoveryReset/.test(modal), 'the shared OTP dialog must call the recovery transport')
   assert.ok(/mode="recover"/.test(users), 'Users must open the recovery dialog for another account')

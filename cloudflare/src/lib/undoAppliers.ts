@@ -1,6 +1,7 @@
 import { productStockGuardError } from './productStockGuard'
 import { executeStockTransaction } from './stockTransaction'
 import type { ProductNotes } from './removedProducts'
+import type { LossKind } from './removalLosses'
 import type { Env } from '../index'
 import type { SessionUser } from './auth'
 // Type-only on purpose: dozens of test loaders stub this module's relative
@@ -52,6 +53,8 @@ import {
   parseProductMergeClusterPlan,
   resolveProductMergeClusterPlanEconomics,
   type ProductMergeEconomics,
+  MERGE_REMOVE_STOCK_CODE,
+  MERGE_REMOVE_STOCK_MESSAGE,
 } from './productMerge'
 import { PRODUCT_REMOVE_ACTION_KIND, parseProductRemoveSnapshot, productRemovePlanDigest, productRemoveReplayStatements,
   type ProductRemoveOperationRow } from './productDelete'
@@ -259,7 +262,18 @@ export const CONFLICTS_ACCESS_REFUSAL = {
 // ever soft-deleted, so its id is stable across the whole undo/redo cycle.
 // ---------------------------------------------------------------------------
 
+// The two transfer-record guards a merge and its Undo lift inside their own batch and put straight back (0151/0168).
+export const TRANSFER_BATCH_IDENTITY_TRIGGER_SQL = `CREATE TRIGGER transfer_batch_identity_update BEFORE UPDATE OF id,variant_product_id ON product_batches
+WHEN (NEW.id IS NOT OLD.id OR NEW.variant_product_id IS NOT OLD.variant_product_id)
+ AND EXISTS(SELECT 1 FROM transfer_operation_members m,json_each(m.allocations_json) a
+   WHERE json_extract(a.value,'$.source_batch_id')=OLD.id OR json_extract(a.value,'$.destination_batch_id')=OLD.id)
+BEGIN SELECT RAISE(ABORT,'lot has immutable transfer provenance'); END`
+export const TRANSFER_MEMBERS_IMMUTABLE_TRIGGER_SQL = `CREATE TRIGGER transfer_members_immutable_update BEFORE UPDATE ON transfer_operation_members
+BEGIN SELECT RAISE(ABORT,'transfer provenance is immutable'); END`
+
 export interface MergeReversal {
+  /** Which transfer record sides named the discarded product before the merge; Undo writes exactly those back. */
+  transferMembers?: Array<{ receiptId: number; ordinal: number; source: boolean; destination: boolean }>
   keeperId: number
   keeperName: string | null
   dupId: number
@@ -360,6 +374,8 @@ export interface MergeReversal {
   // What the fold did with the discarded row's stock. Absent on snapshots
   // written before the choice existed -- those were all 'merge'.
   stockDisposition?: MergeStockDisposition
+  /** WRITE-OFF only: what the person said it was. Absent on merges from before the choice existed: their redo books no loss, as the merge did. */
+  removal?: MergeRemoval
   // WRITE-OFF only: the discarded row's lots, deactivated in place with their
   // per-branch stock cleared. Undo reactivates each and re-inserts the stock.
   writtenOffBatches?: Array<{
@@ -424,6 +440,16 @@ async function mergeChoicePermissionError(reversal: MergeReversal, user: Session
   return null
 }
 
+// Redo of a "Remove the stock" merge takes the units off again, so it asks the removal right again.
+function lacksStockRemovalRight(direction: 'undo' | 'redo', reversals: MergeReversal[], user: SessionUser | null | undefined): boolean {
+  return direction === 'redo' && reversals.some((reversal) => reversal.stockDisposition === 'write_off')
+    && (!user || getActionTier(user, 'inventory', 'adjust') !== 'full')
+}
+
+function assertStockRemovalRight(direction: 'undo' | 'redo', reversals: MergeReversal[], user: SessionUser | null | undefined): void {
+  if (lacksStockRemovalRight(direction, reversals, user)) throw new UndoConflictError(MERGE_REMOVE_STOCK_MESSAGE, MERGE_REMOVE_STOCK_CODE)
+}
+
 async function assertMergeChoicePermissions(reversals: MergeReversal[], user: SessionUser | null | undefined): Promise<void> {
   for (const reversal of reversals) {
     const code = await mergeChoicePermissionError(reversal, user)
@@ -442,11 +468,11 @@ export async function mergeReplayPermissionEffects(env: Env, payload: Record<str
   const snap = await readMergeReplayPermissionSnapshot(env, payload)
   return {
     changesProductImages: await mergeReplayImagesFromSnapshot(env, payload, direction, snap),
-    choicePermissionError: await mergeReplayChoicePermissionFromSnapshot(payload, user, snap),
+    choicePermissionError: await mergeReplayChoicePermissionFromSnapshot(payload, user, snap, direction),
   }
 }
 
-async function mergeReplayChoicePermissionFromSnapshot(payload: Record<string, unknown>, user: SessionUser, snap: { payload_json: string } | undefined): Promise<string | null> {
+async function mergeReplayChoicePermissionFromSnapshot(payload: Record<string, unknown>, user: SessionUser, snap: { payload_json: string } | undefined, direction: 'undo' | 'redo'): Promise<string | null> {
   const kind = String(payload.applier || '')
   if (kind !== 'product.merge' && kind !== 'product.merge.bulk') return null
   const snapshotId = Number(payload.snapshot_id || 0)
@@ -456,6 +482,7 @@ async function mergeReplayChoicePermissionFromSnapshot(payload: Record<string, u
     const parsed = JSON.parse(snap.payload_json) as MergeReversal & { reversals?: MergeReversal[] }
     const reversals = kind === 'product.merge.bulk' ? parsed.reversals : [parsed]
     if (!Array.isArray(reversals) || !reversals.length) return 'product_edit_permission_required'
+    if (lacksStockRemovalRight(direction, reversals, user)) return MERGE_REMOVE_STOCK_CODE
     for (const reversal of reversals) {
       const code = await mergeChoicePermissionError(reversal, user)
       if (code) return code
@@ -550,6 +577,9 @@ async function mergeReplayImagesFromSnapshot(
 // There is deliberately no third, silent path: a caller that supplies neither
 // for a stocked row is rejected (see routes/products.ts's merge endpoint).
 export type MergeStockDisposition = 'merge' | 'write_off'
+
+/** What stock a merge writes off is, from the reason a person chose (stockKindRule.ts): a loss, null when nobody has said which one. A redo books the same one. */
+export type MergeRemoval = { kind: LossKind | null; note: string }
 
 // The Resolve grid's Keep merge (owner N1/N4, 23 Sep 2026): the kept product
 // keeps its name and barcode, and a permitted reviewer's chosen cost replaces
@@ -794,6 +824,7 @@ export type MergeFoldFn = (
   economicsOverride?: ProductMergeEconomics,
   keeperChoice?: ProductMergeKeeperChoice,
   reviewReplay?: { outcome: MergeCostOutcome; operationId: string; generation: number; guards: AtomicMergeStatement[]; complete: (reversal: MergeReversal) => AtomicMergeStatement[] },
+  removal?: MergeRemoval,
 ) => Promise<{ reversal: MergeReversal }>
 
 let mergeFoldFn: MergeFoldFn | null = null
@@ -935,7 +966,7 @@ function mergeFingerprintReads(reversals: MergeReversal[], lockAllBatchMetadata 
       reads.push({
         key: `adjustments:${reversalIndex}:marker`,
         sql: `SELECT * FROM inventory_movements
-              WHERE product_id=? AND movement_type='adjustment'
+              WHERE product_id=? AND movement_type IN ('adjustment','write_off')
                 AND instr(COALESCE(reason, ''), ?) > 0`,
         // The merge marker is literal data. D1 rejects some long LIKE patterns,
         // while instr preserves the intended contains check without wildcard parsing.
@@ -1009,7 +1040,7 @@ export async function mergeStateFingerprint(
     else if (key.startsWith('movementHeads:')) movementHeads.push(...rows)
     else if (key.startsWith('productImages:')) productImages.push(...rows)
     else if (key.startsWith('stockSessions:')) stockSessions.push(...rows)
-    else if (key.startsWith('adjustments:')) adjustmentRows.push(...rows)
+    else if (key.startsWith('adjustments:')) adjustmentRows.push(...rows.map(withoutSortedLater))
     else if (key.startsWith('promotionRules:')) promotionRules.push(...rows)
     else if (key.startsWith('childProducts:')) childProducts.push(...rows)
     else if (key.startsWith('saleAllocations:')) saleAllocations.push(...rows)
@@ -1017,7 +1048,7 @@ export async function mergeStateFingerprint(
     else if (key.startsWith('linked:')) {
       const [, tableIndexText] = key.split(':')
       const entry = MERGE_REPARENT_TABLES[Number(tableIndexText)]
-      if (entry) (linkedRows[`${entry.table}.${entry.column}`] ??= []).push(...rows)
+      if (entry) (linkedRows[`${entry.table}.${entry.column}`] ??= []).push(...rows.map(withoutSortedLater))
     }
   }
   const batchStockByKey = new Map<string, Record<string, unknown>>()
@@ -1102,6 +1133,9 @@ const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.str
 // still compared exactly. The exception is a column that carries a state a later action sets (a lot a later merge folded): it must be empty in every live row.
 // A new column on one of these tables is a decision between the two: scripts/test-saved-rows-and-new-columns-pure.cjs names the tables and fails until it is made.
 const RECEIPT_STATE_COLUMNS: readonly string[] = ['merge_deactivated_at']
+// Never compared, also when the receipt could know it: people sort a loss into its group later (lib/lossSorting.ts), and neither undo nor redo depends on the group.
+const SORTED_LATER_COLUMNS: readonly string[] = ['removal_kind']
+const withoutSortedLater = (row: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(row).filter(([field]) => !SORTED_LATER_COLUMNS.includes(field)))
 
 /**
  * One graph read ([column names, rows]) as the live schema serialises it, projected onto the saved column list; null when a saved column is missing live or a
@@ -2437,6 +2471,18 @@ async function buildMergeReversalStatements(env: Env, r: MergeReversal, canChang
     stmts.push({ sql: 'UPDATE products SET name = @name, barcode = @barcode WHERE id = @dupId', params: { dupId, name: r.editedFrom.name, barcode: r.editedFrom.barcode } })
   }
   stmts.push(mergeKeeperRestoreStatement(r, canChangeProductImages))
+  if (r.transferMembers?.length) {
+    stmts.push({ sql: 'DROP TRIGGER IF EXISTS transfer_members_immutable_update' })
+    for (const side of ['source', 'destination'] as const) {
+      const rows = r.transferMembers.filter((member) => member[side]).map((member) => [member.receiptId, member.ordinal])
+      if (rows.length) stmts.push({
+        sql: `UPDATE transfer_operation_members SET ${side}_product_id = @dupId WHERE ${side}_product_id = @keeperId
+              AND EXISTS(SELECT 1 FROM json_each(@rows) j WHERE json_extract(j.value,'$[0]') = receipt_id AND json_extract(j.value,'$[1]') = ordinal)`,
+        params: { dupId, keeperId, rows: JSON.stringify(rows) },
+      })
+    }
+    stmts.push({ sql: TRANSFER_MEMBERS_IMMUTABLE_TRIGGER_SQL })
+  }
   if (r.keeperPricingBefore) {
     // Cost is restored only when the snapshot recorded it. A pre-Sep-4-2026
     // snapshot has no cost_price_* in its payload, and writing `|| 0` for a
@@ -2529,7 +2575,7 @@ async function buildMergeReversalStatements(env: Env, r: MergeReversal, canChang
   } else if (r.adjustmentMovementMarker) {
     stmts.push({
       sql: `DELETE FROM inventory_movements
-            WHERE product_id=@keeperId AND movement_type='adjustment'
+            WHERE product_id=@keeperId AND movement_type IN ('adjustment','write_off')
               AND instr(COALESCE(reason, ''), @marker) > 0`,
       params: { keeperId, marker: String(r.adjustmentMovementMarker) },
     })
@@ -2614,12 +2660,19 @@ async function buildMergeReversalStatements(env: Env, r: MergeReversal, canChang
   // 6. product_batches: point the re-pointed batches back at the dup with their
   //    original number; reactivate each folded batch, re-insert its per-branch
   //    stock, and restore the keeper batch's stock for the folded branches.
+  // A date that was ever transferred may not change its product; the guard is lifted only when one of these was.
+  const movedBack = (r.repointedBatches || []).map((b) => Number(b.id))
+  const transferred = movedBack.length ? await db.prepare(`SELECT 1 AS found FROM transfer_operation_members m, json_each(m.allocations_json) a
+    WHERE json_extract(a.value,'$.source_batch_id') IN (SELECT value FROM json_each(?)) OR json_extract(a.value,'$.destination_batch_id') IN (SELECT value FROM json_each(?)) LIMIT 1`)
+    .get<{ found: number }>([JSON.stringify(movedBack), JSON.stringify(movedBack)]) : null
+  if (transferred) stmts.push({ sql: 'DROP TRIGGER IF EXISTS transfer_batch_identity_update' })
   for (const b of (r.repointedBatches || [])) {
     stmts.push({ sql: 'UPDATE product_batches SET variant_product_id = @dupId, batch_number = @num, updated_at = CURRENT_TIMESTAMP WHERE id = @id', params: { dupId, num: b.batchNumber == null ? null : Number(b.batchNumber), id: Number(b.id) } })
     if (typeof b.batchKeyBefore === 'string' && b.batchKeyBefore) {
       stmts.push({ sql: 'UPDATE product_batches SET batch_key = @key WHERE id = @id AND variant_product_id = @dupId', params: { key: b.batchKeyBefore, id: Number(b.id), dupId } })
     }
   }
+  if (transferred) stmts.push({ sql: TRANSFER_BATCH_IDENTITY_TRIGGER_SQL })
   // The kept lot's own cost, expiry and activity before the fold, once per kept lot, written AFTER every folded lot's stock is back:
   // a kept lot that was archived goes back to archived only once nothing sits on it (the 0154 stock trigger refuses stock on an
   // inactive lot), and with several discarded lots folded into one kept lot the first restore would otherwise run while a later
@@ -2742,6 +2795,8 @@ async function redoBulkMergeFolds(
       r.stockDisposition === 'write_off' ? 'write_off' : 'merge',
       economicsOverride,
       r.keeperChoice,
+      undefined,
+      r.removal,
     )
     preserveBulkClusterPlan(r, one)
     fresh.push(one)
@@ -3509,6 +3564,7 @@ async function replayProductMergeGroup(payload: Record<string, unknown>, ctx: Un
     && (Number(association.history_reversible)!==0 || pendingReceipt.length!==1)) {
     throw new UndoConflictError('The recorded group redo has no pending authoritative receipt.',UNDO_HISTORY_STALE_CODE)
   }
+  assertStockRemovalRight(ctx.direction, children.slice(appliedCount).map((child) => child.reversal), ctx.user)
   if(pointer.mergeVersion===3 && ctx.direction==='redo' && pendingReceipt.length) {
     if(pendingReceipt.length!==1 || pendingReceipt[0].id!==children[appliedCount-1]?.id
       || (terminal ? generation!==expectedGeneration+1 : generation!==expectedGeneration)) {
@@ -3711,7 +3767,7 @@ export function mergeReplayGraphSql(reversal: MergeReversal | MergeReversal[], s
   for (const [index, read] of reads.entries()) {
     const wildcard = read.sql.match(/^SELECT \* FROM (\w+)/)
     const projection = read.sql.match(/^SELECT ([\s\S]+?) FROM /)?.[1]
-    const columns = wildcard ? schema.get(wildcard[1]) : projection?.split(',').map(value => value.trim().match(/(?: AS )?(\w+)$/i)?.[1])
+    const columns = wildcard ? schema.get(wildcard[1])?.filter(name => !SORTED_LATER_COLUMNS.includes(name)) : projection?.split(',').map(value => value.trim().match(/(?: AS )?(\w+)$/i)?.[1])
     if (!columns?.length || columns.some(name => !name || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))) {
       throw new UndoConflictError('Missing merge graph schema.')
     }
@@ -4010,7 +4066,7 @@ async function replayMergeCostReview(payload: Record<string, unknown>, ctx: Undo
         { outcome, operationId: String(reversal.operationId), generation: generation + 1, guards, complete: fresh => {
           preserveBulkClusterPlan(reversal, fresh)
           return complete({ ...fresh, fingerprintPending: true })
-        } })
+        } }, reversal.removal)
       await reconcile()
     }
   }
@@ -4050,6 +4106,15 @@ const APPLIERS: Record<string, UndoApplierDef> = {
       if (!ctx.user || !ctx.historyId) throw new UndoConflictError('Stock correction history context is required.')
       const { replayStockClear } = await import('./stockClear')
       await replayStockClear(ctx.env, ctx.user, ctx.direction, ctx.historyId, ctx.generation, payload)
+    },
+  },
+  // Sorting of old losses (lib/lossSorting.ts): 'all' is the administrator's right, checked again inside the replay.
+  'loss.sort': {
+    permission: 'all',
+    run: async (payload, ctx) => {
+      if (!ctx.user || !ctx.historyId) throw new UndoConflictError('Loss sorting history context is required.')
+      const { replayLossSorting } = await import('./lossSorting')
+      await replayLossSorting(ctx.env, ctx.user, ctx.direction, ctx.historyId, ctx.generation, payload)
     },
   },
   // Scoped Set (lib/stockLotAdjustment.ts): the server moves exactly the
@@ -4443,6 +4508,7 @@ const APPLIERS: Record<string, UndoApplierDef> = {
       }
 
       await assertMergeChoicePermissions([reversal], ctx.user)
+      assertStockRemovalRight(ctx.direction, [reversal], ctx.user)
 
       if (Object.hasOwn(reversal, 'costReviewOutcome') || payload.merge_version === 3 || (reversal.bulkClusterPlan as { version?: unknown } | undefined)?.version === 3) {
         return replayMergeCostReview(payload, ctx, snap, reversal)
@@ -4476,6 +4542,8 @@ const APPLIERS: Record<string, UndoApplierDef> = {
           reversal.stockDisposition === 'write_off' ? 'write_off' : 'merge',
           economicsOverride,
           reversal.keeperChoice,
+          undefined,
+          reversal.removal,
         )
         preserveBulkClusterPlan(reversal, fresh)
         await executeStockTransaction(db, [{ sql: 'UPDATE products SET stock_quantity = (SELECT COALESCE(SUM(quantity), 0) FROM branch_stock WHERE product_id = @id), updated_at = CURRENT_TIMESTAMP WHERE id = @id', params: { id: keeperId } }], 'retry')
@@ -4524,6 +4592,7 @@ const APPLIERS: Record<string, UndoApplierDef> = {
       }
       if (!reversals.length) throw new Error('This merge has no saved folds to replay.')
       await assertMergeChoicePermissions(reversals, ctx.user)
+      assertStockRemovalRight(ctx.direction, reversals, ctx.user)
 
       if (ctx.direction === 'undo') {
         if (String(snap.status) !== 'applied') throw new UndoConflictError('This merge has already been undone.', UNDO_ALREADY_DONE_CODE)
@@ -4578,6 +4647,29 @@ const APPLIERS: Record<string, UndoApplierDef> = {
   },
   // Filled brands or categories (lib/productFillDetails.ts). The payload holds each product's fields before and after; a later change to
   // any of them refuses the whole replay. Same right as the fill itself.
+  // A clean-up's or a replace-all import's removals (lib/productBulkRemoval.ts): each under the right of the act itself.
+  'product.cleanup_removal': {
+    permission: 'products', action: 'zero_qty_cleanup',
+    run: async (payload, ctx) => {
+      if (!ctx.user) throw new UndoConflictError('The signed-in user is required to replay this action.')
+      const { replayBulkRemoval } = await import('./productBulkRemoval')
+      const { actorId } = await import('./actorSnapshot')
+      const ids = await replayBulkRemoval(getDb(ctx.env), { id: actorId(ctx.user), name: actorSnapshot(ctx.user) }, ctx.direction, payload)
+      await bumpChange(ctx, ['products'])
+      await announceChange(ctx, 'products', { action: ctx.direction === 'undo' ? 'update' : 'delete', id: ids[0] })
+    },
+  },
+  'product.replace_removal': {
+    permission: 'products', action: 'import_replace_all',
+    run: async (payload, ctx) => {
+      if (!ctx.user) throw new UndoConflictError('The signed-in user is required to replay this action.')
+      const { replayBulkRemoval } = await import('./productBulkRemoval')
+      const { actorId } = await import('./actorSnapshot')
+      const ids = await replayBulkRemoval(getDb(ctx.env), { id: actorId(ctx.user), name: actorSnapshot(ctx.user) }, ctx.direction, payload)
+      await bumpChange(ctx, ['products'])
+      await announceChange(ctx, 'products', { action: ctx.direction === 'undo' ? 'update' : 'delete', id: ids[0] })
+    },
+  },
   'product.fill_details': {
     permission: 'products',
     action: 'manage_lookups',

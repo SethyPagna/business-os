@@ -204,9 +204,6 @@ export default function CustomerGenderRestorationModal({ t, notify, user, onClos
             <p className="font-semibold">{tr('customer_gender_restore_session_refreshed', 'The secure session refreshed')}</p>
             <p className="mt-1"><Sentences text={tr('customer_gender_restore_session_refreshed_help', 'The selected file was cleared and no new request will be sent. Close and reopen this tool, check saved status, then reselect the approved file to continue.')} /></p>
           </div>
-          <div className="flex justify-end">
-            <button type="button" className="btn-secondary" onClick={onClose}>{tr('close', 'Close')}</button>
-          </div>
         </div>
       </Modal>
     )
@@ -270,7 +267,6 @@ export default function CustomerGenderRestorationModal({ t, notify, user, onClos
         ) : null}
 
         <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 pt-3 dark:border-slate-700">
-          <button type="button" className="btn-secondary" disabled={busy} onClick={onClose}>{tr('close', 'Close')}</button>
           {manifest && !complete ? <button type="button" className="btn-primary" disabled={busy || !confirmed || reversed.length > 0} onClick={() => void applyAll()}>{unknown ? tr('customer_gender_restore_explicit_retry', 'Explicitly retry remaining chunks') : tr('customer_gender_restore_apply', 'Apply remaining approved chunks')}</button> : null}
         </div>
       </div>

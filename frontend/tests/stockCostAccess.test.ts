@@ -10,7 +10,7 @@ const read = (path: string) => readFileSync(new URL(`../src/components/${path}`,
 const line = {
   key: '1', requestId: 'req-1', product: { id: 7, name: 'Serum' }, productName: 'Serum', quantity: 0, freeQuantity: 0,
   unitCost: '88', sellingPrice: '', freeGoods: false, expiryDate: '', batchChoice: 4, batchLabel: '20/09/2026',
-  reason: '', conditionTag: '', createdProduct: false, status: 'queued', detail: '',
+  savedReason: '', reason: '', conditionTag: '', createdProduct: false, status: 'queued', detail: '',
 } as unknown as StockSessionLine
 const context = {
   branchId: '1', receivedDate: '2026-09-20', supplier: { supplierId: 3, supplierName: 'Supplier' },

@@ -568,7 +568,7 @@ async function main() {
     t.eq('contacts.ts passes no access to buildContactMatchClause', argued('routes/contacts.ts', /buildContactMatchClause\([^)]*phoneSearchAccessOf\(/g), 0)
     t.eq('contacts.ts passes no access to buildSalesCustomerMatchClause', argued('routes/contacts.ts', /buildSalesCustomerMatchClause\([^)]*phoneSearchAccessOf\(/g), 0)
     t.ok('contacts.ts has the calls', callsOf('routes/contacts.ts', 'buildContactMatchClause') >= 2 && callsOf('routes/contacts.ts', 'buildSalesCustomerMatchClause') >= 1)
-    t.eq('sales.ts buildSalesSearchWhere calls carry the access', argued('routes/sales.ts', /buildSalesSearchWhere\(query, params, phoneSearchAccessOf\(/g), callsOf('routes/sales.ts', 'buildSalesSearchWhere'))
+    t.eq('sales.ts buildSalesSearchWhere calls carry the access', argued('routes/sales.ts', /buildSalesSearchWhere\(query, (?:params|values), phoneSearchAccessOf\(/g), callsOf('routes/sales.ts', 'buildSalesSearchWhere'))
     t.eq('returns.ts returnsFilter calls carry the access', argued('routes/returns.ts', /returnsFilter\([\s\S]*?phoneSearchAccessOf\(/g), callsOf('routes/returns.ts', 'returnsFilter'))
   })
 

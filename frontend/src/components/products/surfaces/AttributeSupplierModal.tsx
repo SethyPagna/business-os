@@ -18,7 +18,8 @@ import { fmtDate } from '../../../utils/formatters'
 // picks an EXISTING supplier (a free-text name is name-only and can't be linked
 // by id, so the confirm stays disabled until a suggestion is chosen -- the same
 // match-only rule the import engine follows), selects which unknown lots it
-// covers (all by default), and applies. The whole thing is one undoable/redoable
+// covers (all by default), and applies. The ticked ids are always sent: a date
+// that is not on this list (older than its limit, or received since) stays as it is. The whole thing is one undoable/redoable
 // action server-side (POST /:id/suppliers/backfill), surfaced by the Products
 // page's ActionHistoryBar. Single close affordance (header X), per house rule.
 
@@ -51,7 +52,9 @@ export default function AttributeSupplierModal({
   const [selected, setSelected] = useState<Set<number>>(() => new Set(lots.map((l) => l.id)))
   const [busy, setBusy] = useState(false)
 
-  const selectedCount = selected.size
+  // The list is read again after a refusal; a date that is no longer on it is no longer ticked.
+  const ids = lots.map((lot) => lot.id).filter((id) => selected.has(id))
+  const selectedCount = ids.length
   const canApply = choice.supplierId != null && selectedCount > 0 && !busy
   const allSelected = selectedCount === lots.length && lots.length > 0
 
@@ -66,17 +69,17 @@ export default function AttributeSupplierModal({
     })
   }
   const toggleAll = () => {
-    setSelected((prev) => (prev.size === lots.length ? new Set<number>() : new Set(lots.map((l) => l.id))))
+    setSelected(allSelected ? new Set<number>() : new Set(lots.map((l) => l.id)))
   }
 
   const apply = async () => {
     if (!canApply || choice.supplierId == null) return
     setBusy(true)
     try {
-      const ids = Array.from(selected)
-      const result = await backfillProductSupplier(productId, choice.supplierId, ids.length === lots.length ? undefined : ids)
+      const result = await backfillProductSupplier(productId, choice.supplierId, ids)
       if (result && result.success) {
-        const n = Number(result.updated || 0)
+        // "already" answers a repeat of a save whose first answer was lost: every ticked date has this supplier.
+        const n = result.already ? ids.length : Number(result.updated || 0)
         notify(
           tr('supplier_attributed_n', `Attributed ${n} received date(s) to ${choice.supplierName}`).replace('{n}', String(n)).replace('{name}', choice.supplierName),
           'success',
@@ -87,7 +90,12 @@ export default function AttributeSupplierModal({
         notify(result?.error || tr('supplier_attribute_failed', 'Could not attribute the supplier.'), 'error')
       }
     } catch (error) {
-      notify(error instanceof Error ? error.message : tr('supplier_attribute_failed', 'Could not attribute the supplier.'), 'error')
+      const code = (error as { code?: string } | null)?.code
+      // A refusal means the list is old. After a lost answer it stays: the next press sends the same dates, and the server knows a repeat.
+      if (code === 'supplier_already_set' || code === 'received_date_gone') onDone()
+      notify(code === 'supplier_already_set' ? tr('supplier_already_set', 'Some already have a supplier. Nothing was saved.')
+        : code === 'received_date_gone' ? tr('supplier_line_gone', 'Some lines are no longer in use. Nothing was saved.')
+        : error instanceof Error ? error.message : tr('supplier_attribute_failed', 'Could not attribute the supplier.'), 'error')
     } finally {
       setBusy(false)
     }
@@ -104,7 +112,7 @@ export default function AttributeSupplierModal({
   const requestClose = () => { if (!busy) closeGuard.requestClose() }
 
   const modal = (
-    <div className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1060] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center" onClick={requestClose}>
+    <div className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1080] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center" onClick={requestClose}>
       <div
         className="modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:max-w-md sm:rounded-2xl dark:bg-gray-800"
         onClick={(event) => event.stopPropagation()}

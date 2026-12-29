@@ -44,8 +44,8 @@ test('Dashboard: top products, top customers and busy hours (cards, view-more li
 })
 
 test('Dashboard: the headline KPI cards keep cents', () => {
-  assert.match(dashboard, /value: fmtUSD\(aRevenue\),/)
-  assert.doesNotMatch(dashboard, /fmtSplitUsd\(aRevenue\)/)
+  assert.match(dashboard, /value: fmtUSD\(includeLosses \? aRevenueInclLosses : aRevenue\),/)
+  assert.doesNotMatch(dashboard, /fmtSplitUsd\((?:includeLosses \? )?aRevenue(?:InclLosses)?\b/)
   assert.doesNotMatch(dashboard, /fmtSplitUsd\(aProfit\)/)
 })
 

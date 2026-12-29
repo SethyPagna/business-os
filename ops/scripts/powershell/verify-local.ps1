@@ -255,5 +255,5 @@ if ($env:BUSINESS_OS_SKIP_BUILD -eq '1') {
   }
 }
 
-Write-Host "`nAll local checks passed. Nothing was deployed -- run\full-automation.bat handles that." -ForegroundColor Green
+Write-Host "`nAll local checks passed. Nothing was deployed -- a release is made on GitHub, see DEPLOY.md." -ForegroundColor Green
 exit 0

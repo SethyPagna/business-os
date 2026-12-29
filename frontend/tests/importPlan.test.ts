@@ -54,6 +54,10 @@ for (const [language, pack] of Object.entries(packs)) {
   for (const code of ['import_stock_to_zero', 'import_read_again', 'import_rows_again']) {
     assert.equal(importApprovalErrorText(Object.assign(new Error('server words'), { code }), translate), pack[code])
   }
+  // A stock sheet that raises prices names its lines; a products file is refused as a whole, in the words the request already carries.
+  const priceRefusal = (params?: object) => Object.assign(new Error('server words'), { code: 'product_price_edit_required', params })
+  assert.equal(importApprovalErrorText(priceRefusal({ row_numbers: '2, 4' }), translate), pack.import_price_rows.replace('{row_numbers}', '2, 4'))
+  assert.equal(importApprovalErrorText(priceRefusal(), translate), 'server words')
   const sameFile = importApprovalErrorText(Object.assign(new Error('server words'), { code: 'import_same_file', params: { date: '2026-12-28 00:30', person: 'Dara' } }), translate)
   assert.ok(sameFile.includes('2026-12-28 00:30') && sameFile.includes('Dara') && !sameFile.includes('{'), sameFile)
   const running = importApprovalErrorText(Object.assign(new Error('server words'), { code: 'import_sheet_running', params: { date: '2026-12-28 00:30', person: 'Dara', file: 'count.csv' } }), translate)

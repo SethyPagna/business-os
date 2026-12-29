@@ -4,6 +4,7 @@ import { getDb } from './db'
 import { getInventoryCheckAccess, InventoryCheckQueryError } from './inventoryCheckAccess'
 import { canSeeStaffIdentity, waitingLineSql } from './inventoryCheckSessions'
 import { setRecordVisibleSql } from './inventoryCheckSetRecord'
+import { savedReasons, SAVED_REASONS_SQL, unlabelledCountText } from './stockReason'
 import { getPlanLimits } from './planTier'
 import { POPULATION_TOKEN_SQL, populationTokenOf } from './inventoryCheckList'
 
@@ -107,6 +108,7 @@ export async function readInventoryOverlay(env: Env, user: SessionUser, request:
     ...(withPending ? [{ sql: several ? PENDING_LINES_ACROSS_SQL : PENDING_LINES_SQL, params }] : []),
     { sql: LAST_CHANGE_SQL, params: { ids: params.ids, lastChangeRows: getPlanLimits(env).inventoryLastChangeMaxRows } },
     ...(request.lotLines ? [{ sql: several ? LOT_LINES_ACROSS_SQL : LOT_LINES_SQL, params }] : []),
+    ...(access.fields.stock ? [] : [{ sql: SAVED_REASONS_SQL, params: {} }]),
   ]
   // The membership token of the status counts rides this batch (last), so a warm open is one call; a database without its table (0317) answers the batch without it and the counts are computed uncached.
   const slot = request.populationToken
@@ -131,12 +133,13 @@ export async function readInventoryOverlay(env: Env, user: SessionUser, request:
     const list = linesOf.get(Number(line.product_id)) ?? []; list.push(line); linesOf.set(Number(line.product_id), list)
   }
   const viewer = { ...user, tokenHash: '' }
+  const reasons = access.fields.stock ? [] : savedReasons((results[statements.length - 1]?.results?.[0] as { value?: string } | undefined)?.value)
   return ids.map((id): OverlayEntry => {
     const row = counts.get(id)
     const entry: OverlayEntry = { product_id: id, last_change_at: lastChange.get(id) ?? null }
     if (row) {
       const byId = row.updated_by == null ? null : Number(row.updated_by)
-      entry.check = { state: row.state === 'issue' ? 'issue' : 'ok', approval: row.approval_state === 'waiting' ? 'waiting' : row.approval_state === 'approved' ? 'approved' : null, note: row.reason ?? null,
+      entry.check = { state: row.state === 'issue' ? 'issue' : 'ok', approval: row.approval_state === 'waiting' ? 'waiting' : row.approval_state === 'approved' ? 'approved' : null, note: access.fields.stock ? row.reason ?? null : unlabelledCountText(reasons, row.reason ?? null),
         ...(access.fields.stock && row.before_quantity != null ? { before_quantity: Number(row.before_quantity) } : {}), at: row.updated_at ?? null, session_id: row.session_id, revision: Number(row.revision),
         // The counted figure follows the stock field or the session's creator (as the Issues list always did); the figure seen when counting is stock.
         ...(row.counted_quantity != null && (access.fields.stock || Number(row.created_by) === user.id) ? { counted_quantity: Number(row.counted_quantity) } : {}),

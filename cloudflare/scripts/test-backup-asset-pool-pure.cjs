@@ -347,8 +347,9 @@ async function mainPool() {
     const started = await withClock(1, () => createCloudflareBackup(env, 'manual'))
     const inflight = await stateOf(env, started.name.replace(/\.json$/, ''))
     assert.strictEqual(inflight.status, 'copying', 'second set has not been drained')
-    await pruneCloudflareBackups(env, 0) // keep no finalized manual backup: night 0 is evicted
-    assert.ok(!env.ASSETS._store.has(`${CLOUDFLARE_BACKUP_PREFIX}${n0.name}.json`), 'night 0 really was evicted')
+    // Retention never removes the newest finished full set, so the older owner is taken away by hand before the sweep.
+    await env.ASSETS.delete([`${CLOUDFLARE_BACKUP_PREFIX}${n0.name}.json`, `${CLOUDFLARE_BACKUP_PREFIX}${n0.name}/state.json`])
+    await pruneCloudflareBackups(env, 0)
     for (const asset of inflight.assets) {
       if (Number(asset.key.slice(-8, -4)) < 150) continue // new versions still pending in the queue
       assert.ok(env.ASSETS._store.has(assetPoolKey(asset)), `pinned by the in-progress set: ${asset.key}`)
@@ -395,7 +396,8 @@ async function mainPool() {
     const result = await restoreOwned(env, a.name + '.json')
     assert.strictEqual(result.restoredAssets, 2)
     assert.ok(Buffer.compare(bytesOf(env, 'uploads/img-0000.png'), Buffer.from(png(0))) === 0)
-    const prune = await pruneCloudflareBackups(env, 0)
+    await night(env, 1, 'manual') // a newer full set, so the old-format one may go
+    const prune = await pruneCloudflareBackups(env, 1)
     assert.strictEqual(prune.removed.length, 1)
     assert.strictEqual([...env.ASSETS._store.keys()].filter((k) => k.startsWith(folder)).length, 0)
     assert.strictEqual(prune.poolRemoved, 0)
@@ -406,12 +408,13 @@ async function mainPool() {
     env.ASSETS._set('backups/other/keep.bin', 'x')
     env.ASSETS._set('private/portal-submissions/s.png', Buffer.from(png(3)))
     await night(env, 0)
-    await night(env, 1)
+    env.ASSETS._set('uploads/img-0000.png', Buffer.from(png(1)), IMG) // only night 0 holds the first version
+    const newest = await night(env, 1)
     await withClock(3, () => pruneCloudflareBackups(env, 0, 0)) // the pool grace (24 h) has passed for every object
     assert.ok(env.ASSETS._store.has('backups/other/keep.bin'))
     assert.ok(env.ASSETS._store.has('private/portal-submissions/s.png'))
     assert.strictEqual([...env.ASSETS._store.keys()].filter((k) => k.startsWith('uploads/')).length, 3)
-    assert.strictEqual(poolKeys(env).length, 0, 'with no backup left the pool is empty')
+    assert.deepStrictEqual(poolKeys(env), (await stateOf(env, newest.name)).assets.map(assetPoolKey).sort(), 'only what the one set left names remains')
   })
 
   console.log(`\n${passed} check(s) passed.`)

@@ -115,7 +115,7 @@ test('E6: an opted-in save with an empty diff still has something to show', () =
   const page = readFileSync(new URL('../src/components/utils-settings/AuditLog.tsx', import.meta.url), 'utf8')
   // The page names the context rows with its pack (auditLogEntityLabels.test.ts
   // pins the vocabulary); the call is still the details column, no old side.
-  assert.match(page, /const contextRows = buildAuditFieldDiff\(null, detailLog\.details, fieldLabelFor\)/)
+  assert.match(page, /const contextRows = buildAuditFieldDiff\(null, detailLog\.details, fieldLabelFor, fieldValueFor\)/)
   // The row expands in place and always carries its who/when/where block, so an
   // empty diff is never a blank panel.
   assert.match(page, /const detailPanel = \(detailLog: AuditLogRow\) =>/)

@@ -133,14 +133,15 @@ async function interruptedWorld(label, { pre = null, run0313 = false, lostReconc
 async function main() {
   // 1. Normal paths: exact D1 calls / statements (re-measured on rc/20261117b with merge-by-date's set-based fold composed in; the 3-member and resume
   // figures fell from 7aa09848b's. The redo preflight reuses the redo's own read).
+  // Each undo makes one read more: was a date that goes back ever part of a transfer (6.0.4473).
   const two = await normalWorld('2-member normal', 2, null)
-  assert.deepEqual(two.undo, [[9, 53]], '2-member group undo calls/statements')
+  assert.deepEqual(two.undo, [[10, 54]], '2-member group undo calls/statements')
   assert.deepEqual(two.redo, [[16, 98]], '2-member group redo calls/statements')
   const twoLong = await normalWorld('2-member, long KHR, no 0313', 2, KHR_1)
-  assert.deepEqual(twoLong.undo, [[9, 53]], 'a long cost with no 0313 reads nothing live (undo)')
+  assert.deepEqual(twoLong.undo, [[10, 54]], 'a long cost with no 0313 reads nothing live (undo)')
   assert.deepEqual(twoLong.redo, [[16, 98]], 'a long cost with no 0313 reads nothing live (redo)')
   const three = await normalWorld('3-member normal', 3, null)
-  assert.deepEqual(three.undo, [[9, 56], [9, 53]], '3-member group undo calls/statements')
+  assert.deepEqual(three.undo, [[10, 57], [10, 54]], '3-member group undo calls/statements')
   assert.deepEqual(three.redo, [[16, 95], [17, 99]], '3-member group redo calls/statements')
 
   // Apply resume after an interruption: the normal path.

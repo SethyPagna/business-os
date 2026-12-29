@@ -122,12 +122,12 @@ cases.push(
     await r.actions.decideApproval('approve', [1])
     assert.equal(r.log.confirms.length, 1); assert.equal(r.log.confirms[0].confirmLabel, 'Approve')
     const first = r.state.items[0], dates = datesOf(first).filter(line => line.scope === 'lot')
-    assert.deepEqual(rows(r.log.confirms[0]).map(row => row[1]), datesOf(first).map(line => `${line.seen ?? '—'} → ${line.counted}`), 'what the counter saw and the figure applied, for each date')
+    assert.deepEqual(rows(r.log.confirms[0]).map(row => row[1]), [...datesOf(first).map(line => `${line.seen ?? '—'} → ${line.counted}`), 'Correction 2'], 'what the counter saw and the figure applied, for each date, then what goes and why')
     assert.ok(dates.length > 0 && rows(r.log.confirms[0]).every(row => row[0].startsWith(String((first.product_snapshot as { name: string }).name))), 'the rows carry the product name')
     assert.deepEqual(r.log.approvals[0].productIds, [1])
     const plain = rig('pending'); plain.script.push({ approval: accepted.approval, applied: 1, remaining: 2, done: true })
     await plain.actions.decideApproval('approve', [3])
-    assert.deepEqual(rows(plain.log.confirms[0]), [[String((plain.state.items[2].product_snapshot as { name: string }).name), 'Now 5 → Set to 2']], 'a line counted as one figure reads Now → Set to')
+    assert.deepEqual(rows(plain.log.confirms[0]), [[String((plain.state.items[2].product_snapshot as { name: string }).name), 'Now 5 → Set to 2 · Correction 3']], 'a line counted as one figure reads Now → Set to, and what goes and why')
   }],
   ['finding 4 (mutant M9): the Approve-all dialog quotes the approver figures of the Worker\'s modified lines, per date for the dated one, and leaves the rejected line out', async () => {
     const r = rig('decided_dated'); r.script.push({ approval: { ...r.state.approval, status: 'approved' }, applied: 2, remaining: 0, done: true })
@@ -138,7 +138,7 @@ cases.push(
     const dates = datesOf(first)
     assert.deepEqual(shown.slice(1, 1 + dates.length).map(row => row[1]), dates.map((line, index) => `${line.seen ?? '—'} → ${own.find(entry => entry.batchId === (first.lot_lines![index] as { batch_id: number }).batch_id)?.counted ?? line.counted}`), 'each date: seen → the approver figure (the counter figure where he did not list the date)')
     assert.notDeepEqual(shown.slice(1, 1 + dates.length).map(row => row[1]), dates.map(line => `${line.seen ?? '—'} → ${line.counted}`), 'and not what the counter typed')
-    assert.deepEqual(shown.at(-1), [String((r.state.items[2].product_snapshot as { name: string }).name), 'Now 5 → Set to 4'], 'line 3 was modified to 4: 5 + 4 - 5, not the counter\'s 2')
+    assert.deepEqual(shown.at(-1), [String((r.state.items[2].product_snapshot as { name: string }).name), 'Now 5 → Set to 4 · Correction 1'], 'line 3 was modified to 4: 5 + 4 - 5, not the counter\'s 2; one unit goes, not three')
     assert.ok(!shown.some(row => row[0].startsWith(String((r.state.items[1].product_snapshot as { name: string }).name))), 'the rejected line is not in the review')
   }],
   ['finding 13: the Reject and Close dialogs count the lines they end, not the rejected one (3 lines, 1 rejected: 2)', async () => {

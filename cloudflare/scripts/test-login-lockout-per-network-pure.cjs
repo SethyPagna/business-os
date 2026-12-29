@@ -186,11 +186,13 @@ async function main() {
     assert.equal(typedRows.length >= 4, true, JSON.stringify(typedRows))
   })
 
-  await check('who waits now waits on: the rows of ordinary names, names with a # and the server\'s own rows keep their keys', async () => {
-    for (const [stored, username, id] of [['owner', 'owner', 711], ['#1 shop', '#1 shop', 712], ['#vip: dara', '#VIP: Dara', 713], ['#uid:714', 'fourteen', 714]]) {
+  // A wrong password of an account is counted twice: under the typed name and under the account. The typed name's key is a fingerprint since 6.0.4152,
+  // so a row with the plain name is never read again; the account's row kept its key and holds the wait over the update.
+  await check('who waits now waits on: names, names with a # and the server\'s own rows', async () => {
+    for (const [stored, username, id] of [['owner', 'owner', 711], ['#1 shop', '#1 shop', 712], ['#vip: dara', '#VIP: Dara', 713], ['fourteen', 'fourteen', 714]]) {
       const h = createAuthHarness()
       h.addUser({ id, username, name: `Name ${id}`, email: `${id}@shop.test`, password: 'right-password' })
-      h.raw.prepare("INSERT INTO login_lockouts (username, failed_count, locked_until) VALUES (?, 7, strftime('%Y-%m-%dT%H:%M:%fZ','now','+60 seconds'))").run([`${stored}@${ATTACKER}`])
+      for (const key of [stored, `#uid:${id}`]) h.raw.prepare("INSERT INTO login_lockouts (username, failed_count, locked_until) VALUES (?, 7, strftime('%Y-%m-%dT%H:%M:%fZ','now','+60 seconds'))").run([`${key}@${ATTACKER}`])
       const answer = await h.request('/login', 'POST', { username, password: 'right-password' }, { ip: ATTACKER })
       assert.deepEqual([answer.status, answer.body.code], [429, 'login_locked'], stored)
     }

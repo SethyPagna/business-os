@@ -26,7 +26,7 @@ const sheet: InventoryCheckProduct[] = [{ id: 11, name: 'Sheet variant', quantit
 const listedStatus = ['inventory_check_approval_pending', null]
 const sheetState = ['inventory_check_done', 'inventory_check_issue']
 const mountList = (lang: Record<string, string>) => track(harness.mount({ component: 'components/inventory/InventoryCheckListRows.tsx',
-  props: { products: listed, drafts: {}, selecting: true, canViewStock: true, canViewCounts: true, t: translator(lang), onOpenProduct: () => {}, onCount: () => {}, onChecked: () => {}, onNote: () => {}, onToggle: () => {} }, app: {}, doubles: {} }))
+  props: { products: listed, drafts: {}, selecting: true, canViewStock: true, canViewCounts: true, t: translator(lang), onOpenProduct: () => {}, onCount: () => {}, onChecked: () => {}, onCause: () => {}, onToggle: () => {} }, app: {}, doubles: {} }))
 const mountSheet = (lang: Record<string, string>) => track(harness.mount({ component: 'components/inventory/InventoryCheckRows.tsx',
   props: { products: sheet, observations: { 11: { product_id: 11, state: 'done', revision: 1 }, 12: { product_id: 12, state: 'issue', revision: 1, reason: 'Crushed', counted_quantity: 5 } }, pending: {}, errors: {}, canCheck: true, t: translator(lang), onOpenProduct: () => {}, onSave: async () => {} }, app: {}, doubles: {} }))
 

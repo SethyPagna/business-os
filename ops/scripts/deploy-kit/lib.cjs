@@ -19,7 +19,7 @@ const GUARD_MIGRATIONS = [
 const MAIN_DATABASE_ID = '49795be9-eabe-43f1-8e16-b86faed60cb1'
 const MAIN_ACCOUNT_ID = '743e5b727d139e85ed11679097f6f99e'
 
-const DEFAULT_REF = 'claude/urgent-20260925'
+const DEFAULT_REF = 'main'
 // DEPLOY.md "Free vs paid deploy" marks Workers Paid as current, and every
 // deploy recorded in progress.md reports `tier paid`.
 const DEFAULT_PLAN = 'paid'
@@ -57,6 +57,8 @@ const WRANGLER_SUBCOMMANDS_USED = [
   ['d1', 'migrations', 'list'],
   ['d1', 'execute'],
   ['deployments', 'status'],
+  ['versions', 'view'],
+  ['versions', 'list'],
   ['rollback'],
 ]
 
@@ -81,9 +83,10 @@ const FLAG_ALIASES = {
   'use-cert': 'useCert', usecert: 'useCert', 'no-apply': 'noApply', noapply: 'noApply', counts: 'counts',
   target: 'target', db: 'db', bookmark: 'bookmark', 'version-id': 'versionId', versionid: 'versionId',
   'previous-sha': 'previousSha', previoussha: 'previousSha',
+  'allow-older': 'allowOlder', allowolder: 'allowOlder',
   help: 'help', h: 'help',
 }
-const BOOLEAN_FLAGS = new Set(['dryRun', 'ci', 'useCert', 'noApply', 'help'])
+const BOOLEAN_FLAGS = new Set(['dryRun', 'ci', 'useCert', 'noApply', 'allowOlder', 'help'])
 
 // Accepts both PowerShell style (-DryRun, -Plan free) and GNU style
 // (--dry-run, --plan=free). The first bare word is the command.
@@ -100,7 +103,8 @@ function parseArgs(argv) {
     const key = FLAG_ALIASES[m[1].toLowerCase()]
     if (!key) throw new Error(`Unknown option ${raw}`)
     if (BOOLEAN_FLAGS.has(key)) {
-      out[key] = m[2] == null ? true : !/^(0|false|no)$/i.test(m[2])
+      // Only a clear yes goes back to an older version; every other flag is on unless it says no.
+      out[key] = m[2] == null ? true : key === 'allowOlder' ? /^(1|true|yes)$/i.test(m[2]) : !/^(0|false|no)$/i.test(m[2])
     } else {
       const value = m[2] != null ? m[2] : argv[i + 1]
       if (m[2] == null) i += 1
@@ -170,6 +174,8 @@ const commandCatalog = {
   whoami: () => wrangler('whoami', ['whoami'], 'none'),
   timeTravelInfo: (db) => wrangler(`time-travel-info:${db}`, ['d1', 'time-travel', 'info', db, '--json'], 'confirm'),
   deploymentStatus: () => wrangler('deployments-status', ['deployments', 'status', '--json'], 'confirm'),
+  versionView: (id) => wrangler('version-view', ['versions', 'view', id, '--name', WORKER_NAME, '--json'], 'confirm'),
+  versionsList: () => wrangler('versions-list', ['versions', 'list', '--name', WORKER_NAME, '--json'], 'confirm'),
   counts: (mode = 'full') => wrangler('counts', ['d1', 'execute', 'business-os', '--remote', '--json', '--command', countsSql(KEY_TABLES, mode)], 'confirm'),
   migrationNames: () => wrangler('migration-names', ['d1', 'execute', 'business-os', '--remote', '--json', '--command', 'SELECT name FROM d1_migrations ORDER BY name'], 'confirm'),
   importMigrationLedger: () => wrangler('import-migration-ledger', ['d1', 'execute', 'business-os-import', '--remote', '--json', '--command', 'SELECT name FROM d1_migrations ORDER BY name'], 'confirm'),
@@ -209,7 +215,7 @@ function parseCrons(toml) {
   const list = [...m[1].matchAll(/"([^"]*)"|'([^']*)'/g)].map((x) => (x[1] != null ? x[1] : x[2]).trim().replace(/\s+/g, ' '))
   return list.sort()
 }
-const ROLLBACK_REDEPLOY_ADVICE = 'Cron triggers are not part of a Worker version, so a version rollback would keep the current crons firing the older code, which runs every sweep (including the full backup) on every tick. Redeploy the previous sha through deploy.yml instead (Actions, Deploy, ref = the previous sha): it applies that sha\'s own wrangler tomls.'
+const ROLLBACK_REDEPLOY_ADVICE = 'Cron triggers are not part of a Worker version, so a version rollback would keep the current crons firing the older code, which runs every sweep (including the full backup) on every tick. Redeploy the previous sha through deploy.yml instead (Actions, Deploy, ref = the previous sha, "Go back to an older version" ticked): it applies that sha\'s own wrangler tomls.'
 // current/target: { 'wrangler.toml': text, 'wrangler.free.toml': text }
 function cronRollbackCheck(current, target) {
   const names = ['wrangler.toml', 'wrangler.free.toml']
@@ -230,6 +236,8 @@ function sampleCatalog() {
     commandCatalog.whoami(),
     ...DATABASES.map((d) => commandCatalog.timeTravelInfo(d.name)),
     commandCatalog.deploymentStatus(),
+    commandCatalog.versionView('00000000-0000-0000-0000-000000000000'),
+    commandCatalog.versionsList(),
     commandCatalog.counts(),
     commandCatalog.counts('rowid'),
     commandCatalog.migrationNames(),
@@ -428,12 +436,35 @@ function findKey(value, key) {
 // `id` comes first and the Worker version(s) it serves sit under versions[].
 // A rollback needs the version id, so take the version with the most traffic.
 function liveVersionId(json) {
+  return servingVersionIds(json)[0] || ''
+}
+
+/** Every version that serves people now, the one with the most traffic first (two while traffic is split). */
+function servingVersionIds(json) {
   const versions = findKey(json, 'versions')
-  if (!Array.isArray(versions)) return ''
-  const top = versions
+  if (!Array.isArray(versions)) return []
+  return versions
     .filter((v) => v && typeof v.version_id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v.version_id))
-    .sort((a, b) => Number(b.percentage || 0) - Number(a.percentage || 0))[0]
-  return top ? top.version_id : ''
+    .filter((v, _index, all) => all.length === 1 || v.percentage == null || Number(v.percentage) > 0)
+    .sort((a, b) => Number(b.percentage || 0) - Number(a.percentage || 0))
+    .map((v) => v.version_id)
+}
+
+// A secret saved at Cloudflare makes a new version of the same code, without a tag: step back over those to the one a release made.
+function tagInList(list, id) {
+  const versions = (Array.isArray(list) ? list : []).filter((v) => v && Number.isInteger(v.number)).sort((a, b) => b.number - a.number)
+  for (let at = versions.findIndex((v) => v.id === id); at >= 0 && at < versions.length; at += 1) {
+    const notes = versions[at].annotations || {}
+    if (commitOf(notes['workers/tag'])) return notes['workers/tag']
+    if (notes['workers/triggered_by'] !== 'secret') return ''
+  }
+  return ''
+}
+
+// The commit in a build stamp or a version tag (cloudflare/scripts/deploy.cjs writes both); '' for anything else.
+function commitOf(stamp) {
+  const m = /^([0-9a-f]{7,40})(-dirty)?$/.exec(String(stamp || ''))
+  return m ? m[1] : ''
 }
 
 // The single row countsSql returns; null unless every table has a count.
@@ -554,6 +585,6 @@ module.exports = {
   parseCrons, cronRollbackCheck, ROLLBACK_REDEPLOY_ADVICE,
   parseArgs, commandCatalog, sampleCatalog, countsSql, chooseCountsMode, pendingMigrationCount, COUNTS_REQUESTS, DEFAULT_COUNTS, isProductionSpec, assertApproved,
   classifyResponse, lowerHeaders, parseMigrationNames, validateImportMigrationLedger, firstCommentLine, tablesTouched,
-  parseWranglerJson, findKey, liveVersionId, parseCounts, compareCounts, countsLines, countChange, checkVersion,
+  parseWranglerJson, findKey, liveVersionId, servingVersionIds, tagInList, commitOf, parseCounts, compareCounts, countsLines, countChange, checkVersion,
   recordDirName, certFileName, certMatches, samePath, forbiddenReleasePath, todayStamp,
 }

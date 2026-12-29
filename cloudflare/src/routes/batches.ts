@@ -13,7 +13,7 @@ import { cacheIdentity } from '../lib/cache'
 import { BRANCH_IDS_REFUSAL, getTrackedProductIds, listBatchesAcrossBranches, listBatchesForProduct, parseBranchIds, parseReceiptSellingPrice, planReceiptSellingPrice, receiveBatchStock, type ReceiptSellingPriceRow } from '../lib/productBatches'
 import { executeStockTransaction } from '../lib/stockTransaction'
 import { listOpenDamagedLots } from '../lib/returnsStock'
-import { dateToBatchCode, isStorableDate, normalizeTypedDate } from '../lib/batchCode'
+import { dateToBatchCode, isStorableDate, normalizeTypedDate, typedDateForStorage } from '../lib/batchCode'
 import { businessToday } from '../lib/businessDateWindow'
 import { assertUpdatedAtMatch, getExpectedUpdatedAt, writeConflictResponse, WriteConflictError } from '../lib/conflictControl'
 import { appendReceiptNotes, FREE_GOODS_REASON_NOTE, parseFreeQuantity, stockReceiptGateCode, stockReceiptGateMessage } from '../lib/stockReceiptGate'
@@ -371,7 +371,7 @@ async function runReceiveBatchActionKernel(c: BatchesContext, body: ReceiveBody,
       productId,
       branchId,
       quantity,
-      expiryDate: body.expiry_date || null,
+      expiryDate: typedDateForStorage(body.expiry_date) || null,
       receivedDate: body.received_date || null,
       batchId: explicitBatchId,
       notes: body.notes || null,
@@ -462,7 +462,7 @@ async function runReceiveBatchActionKernel(c: BatchesContext, body: ReceiveBody,
       product_name: product.name,
       branch_id: branchId,
       quantity,
-      expiry_date: body.expiry_date || null,
+      expiry_date: typedDateForStorage(body.expiry_date) || null,
       lot_code: lotCode,
       reason,
       ...(freeQuantity > 0 ? { free_quantity: freeQuantity, paid_quantity: paidQuantity } : {}),
@@ -524,6 +524,7 @@ app.patch('/:id', async (c) => {
   const updates: string[] = []
   const params: Record<string, unknown> = { id }
   // A date saved before these rules is kept as it is: only a changed one is asked.
+  if (body.expiry_date !== undefined) body.expiry_date = typedDateForStorage(body.expiry_date)
   if (body.expiry_date !== undefined && body.expiry_date !== existing.expiry_date && !isStorableDate(body.expiry_date)) return c.json({ error: 'The expiry date cannot be read. មិនអាចអានកាលបរិច្ឆេទផុតកំណត់បានទេ។', code: 'invalid_expiry_date' }, 400)
   if (body.expiry_date !== undefined) { updates.push('expiry_date = @expiry_date'); params.expiry_date = body.expiry_date || null }
   if (body.notes !== undefined) { updates.push('notes = @notes'); params.notes = body.notes || null }
@@ -641,8 +642,8 @@ app.patch('/:id/branches/:branchId', async (c) => {
   // branch aggregate floors at zero; positive stock reactivates the lot) and
   // adds what this route never had: one atomic batch under the maintenance
   // guard, the owner's loss rule (a downward correction is a 'remove' at the
-  // lot's cost), a per-request idempotency id and exact undo/redo.
-  const reasonText = typeof body.reason === 'string' && body.reason.trim() ? body.reason.trim() : `Quantity correction (received date #${batchId})`
+  // lot's cost), a per-request idempotency id and exact undo/redo. It also asks
+  // a saved reason and the Note (lib/stockKindRule.ts): nothing is written for the person.
   const requestIdText = typeof body.client_request_id === 'string' ? body.client_request_id.trim() : ''
   // A direct Set is held while any count of this product at this branch waits for approval (owner rule), whatever the request id is; the hold is the same one POST /api/inventory/adjust
   // applies to a scoped Set (lib/inventoryCheckFixStock.ts), so Products can never settle stock around a queued count either.
@@ -651,7 +652,7 @@ app.patch('/:id/branches/:branchId', async (c) => {
   const { applyStockLotSet, scopedSetBump } = await import('../lib/stockLotAdjustment')
   const closeIssue = await (await import('../lib/readSwitches')).readSwitch(c.env, 'ic_lot_counts')
   const result = await applyStockLotSet(db, user, /^[A-Za-z0-9_-]{8,120}$/.test(requestIdText) ? requestIdText : null, {
-    productId: batch.productId, branchId, batchId, quantity, setScope: 'lot', reason: reasonText, conditionTag: null,
+    productId: batch.productId, branchId, batchId, quantity, setScope: 'lot', ...(body.stock_reason === undefined ? {} : { stock_reason: body.stock_reason }), reason: typeof body.reason === 'string' ? body.reason : '', conditionTag: null,
     // The lot figure the editor showed: a count that moved since refuses 409.
     ...(typeof body.expectedLotQuantity === 'number' && Number.isFinite(body.expectedLotQuantity) && body.expectedLotQuantity >= 0
       ? { expectedLotQuantity: body.expectedLotQuantity } : {}),

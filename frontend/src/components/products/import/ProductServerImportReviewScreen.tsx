@@ -39,6 +39,7 @@ type ReviewPayload = {
   total?: number
   counts?: Record<string, number>
   unresolvedProductConflicts?: number
+  replacement?: { remove: number; with_stock: number } | null
 }
 
 function unwrapJob(value: unknown): Record<string, unknown> | null {
@@ -102,6 +103,7 @@ function ProductServerImportReviewBody({ jobId, jobRevision, t, notify, onApprov
   // language. Read from the job's own policy, never inferred from the rows.
   const [replaceAll, setReplaceAll] = useState(false)
   const [jobError, setJobError] = useState('')
+  const [replacement, setReplacement] = useState<ReviewPayload['replacement']>(null)
   const [rows, setRows] = useState<ReviewRow[]>([])
   const [total, setTotal] = useState(0)
   const [counts, setCounts] = useState<Record<string, number>>({})
@@ -144,7 +146,10 @@ function ProductServerImportReviewBody({ jobId, jobRevision, t, notify, onApprov
         const job = unwrapJob(raw)
         const nextStatus = String(job?.status || 'queued').toLowerCase()
         setStatus(nextStatus)
-        setReplaceAll((job?.policy as { import_mode?: unknown } | null | undefined)?.import_mode === 'replace_all')
+        const replaces = (job?.policy as { import_mode?: unknown } | null | undefined)?.import_mode === 'replace_all'
+        setReplaceAll(replaces)
+        // Removing products needs a yes that has seen how many: this mode never confirms itself.
+        if (replaces) setAutoFellBack(true)
         setJobError(String(job?.last_error || job?.error_message || ''))
         if (job) onJob?.(job)
         if (!['awaiting_review', 'failed', 'cancelled', 'completed', 'completed_with_errors'].includes(nextStatus)) {
@@ -169,6 +174,7 @@ function ProductServerImportReviewBody({ jobId, jobRevision, t, notify, onApprov
       setTotal(Math.max(0, Number(raw?.total) || 0))
       setCounts(raw?.counts && typeof raw.counts === 'object' ? raw.counts : {})
       setUnresolved(Math.max(0, Number(raw?.unresolvedProductConflicts) || 0))
+      setReplacement(raw?.replacement ?? null)
     } catch (error) {
       setJobError(error instanceof Error ? error.message : tr('import_review_failed', 'Could not load import review.'))
     } finally {
@@ -305,7 +311,10 @@ function ProductServerImportReviewBody({ jobId, jobRevision, t, notify, onApprov
     <PaginationControls compact rangeAsPageSize page={page} pageSize={PAGE_SIZE} totalItems={total} label="records" onPageChange={setPage} />
   )
   return <div className="space-y-4">
-    <div><h3 className="text-sm font-semibold">{tr('import_review_title', 'Review before importing')} — Products</h3><p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{summary || tr('import_review_no_actions', 'No actionable rows were found.')}</p>{replaceAll ? <p className="mt-1 text-xs text-slate-500 dark:text-slate-400"><Sentences text={tr('import_replace_skip_note', 'Replace entire catalog: a row you skip keeps its product. Only products the file never mentions are removed.')} /></p> : null}</div>
+    <div><h3 className="text-sm font-semibold">{tr('import_review_title', 'Review before importing')} — Products</h3><p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{summary || tr('import_review_no_actions', 'No actionable rows were found.')}</p>{replaceAll ? <p className="mt-1 text-xs text-slate-500 dark:text-slate-400"><Sentences text={tr('import_replace_skip_note', 'Replace entire catalog: a row you skip keeps its product. Only products the file never mentions are removed.')} /></p> : null}{replaceAll && replacement ? <p role="status" className="mt-1 text-xs font-semibold text-red-700 dark:text-red-300"><Sentences text={(replacement.with_stock > 0
+      ? tr('import_replace_refused_preview', '{count} products are not in this file, and {stocked} of them have stock: no product will be removed. The rows of the file are still saved.')
+      : tr('import_replace_remove_preview', '{count} products that are not in this file will be removed. You can bring them back in History.'))
+      .replace('{count}', String(replacement.remove)).replace('{stocked}', String(replacement.with_stock))} /></p> : null}</div>
     {unresolved > 0 ? <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100"><Sentences text={tr('import_flagged_rows_hint', '{n} rows need a choice. A barcode or SKU that another product has makes a separate product. Accept that, or skip the row.').replace('{n}', String(unresolved))} /></div> : null}
     {step}
     <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
@@ -330,7 +339,7 @@ function ProductServerImportReviewBody({ jobId, jobRevision, t, notify, onApprov
     </div>
     <div className="flex justify-center">{pager}</div>
     {jobError ? <p role="alert" className="ui-error-field"><Sentences text={jobError} /></p> : null}
-    <div className="sticky bottom-0 -mx-5 -mb-5 flex justify-end gap-2 border-t border-slate-100 bg-white px-5 pb-5 pt-3 dark:border-slate-800 dark:bg-slate-900"><button type="button" className="btn-secondary" disabled={approving} onClick={() => void onReviewLater()}>Review later</button><button type="button" className="btn-primary" disabled={!canEditCosts || approving || loadingRows || unresolved > 0 || zeroOpen} onClick={() => void confirm()}>{approving ? 'Approving…' : 'Confirm & import'}</button></div>
+    <div className="sticky bottom-0 -mx-5 -mb-5 flex justify-end gap-2 border-t border-slate-100 bg-white px-5 pb-5 pt-3 dark:border-slate-800 dark:bg-slate-900"><button type="button" className="btn-secondary" disabled={approving} onClick={() => void onReviewLater()}>Review later</button><button type="button" className="btn-primary" disabled={!canEditCosts || approving || loadingRows || unresolved > 0 || zeroOpen || (replaceAll && !replacement)} onClick={() => void confirm()}>{approving ? 'Approving…' : 'Confirm & import'}</button></div>
   </div>
 }
 

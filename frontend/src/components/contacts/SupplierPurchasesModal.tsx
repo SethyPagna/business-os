@@ -9,6 +9,7 @@ import PaginationControls, { DEFAULT_PAGE_SIZE, TopPager } from '../shared/Pagin
 import { batchDisplayLabel } from '../../utils/batchLabel.ts'
 import InvoiceDetailFloat from './InvoiceDetailFloat.tsx'
 import CopyableId from '../shared/CopyableId.tsx'
+import EntityLink, { type EntityNavigate } from '../shared/EntityLink.tsx'
 
 type TranslateFn = (key: string) => string | undefined
 
@@ -49,6 +50,8 @@ type SupplierPurchasesModalProps = {
   fetchPurchases: (id: number | string, params?: { page?: number; page_size?: number; from?: string; to?: string }) => Promise<unknown>
   onClose: () => void
   t: TranslateFn
+  /** Goes to a product, closing the windows on the way; without it a name is plain text. */
+  navigate?: EntityNavigate
 }
 
 // D5 (Part 384): the supplier's purchase history -- one row per batch
@@ -57,8 +60,8 @@ type SupplierPurchasesModalProps = {
 // paid / on-credit state the admin reminders are built on. Reached from
 // the supplier detail modal, so it inherits the contacts_suppliers gate
 // front and back.
-export default function SupplierPurchasesModal({ supplierId, supplierName, fetchPurchases, onClose, t }: SupplierPurchasesModalProps) {
-  const { user } = useApp() as { user: any }
+export default function SupplierPurchasesModal({ supplierId, supplierName, fetchPurchases, onClose, t, navigate }: SupplierPurchasesModalProps) {
+  const { user, fmtUSD } = useApp() as { user: any; fmtUSD: (value: unknown) => string }
   const canViewCosts = canViewAcquisitionCosts(user)
   const [data, setData] = useState<PurchasesPayload | null>(null)
   const [error, setError] = useState('')
@@ -106,19 +109,23 @@ export default function SupplierPurchasesModal({ supplierId, supplierName, fetch
 
   const totals = data?.totals || {}
   const batches = Array.isArray(data?.batches) ? data!.batches! : []
-  const money = (value: unknown): string => `$${(Number(value) || 0).toFixed(2)}`
+  const money = (value: unknown): string => fmtUSD(Number(value) || 0)
+  const productName = (batch: PurchaseBatch) => {
+    if (!batch.product_name || !navigate) return batch.product_name || '--'
+    return <EntityLink page="products" anchor="hub:products:products" search={batch.product_name} navigate={navigate} className="-my-2 inline-block py-2">{batch.product_name}</EntityLink>
+  }
   const qty = (value: unknown): string => (value == null ? '--' : String(Number(value) || 0))
 
   const paymentChip = (batch: PurchaseBatch) => {
     if (batch.payment_status === 'credit') {
       return (
-        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium leading-5 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
+        <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-medium leading-5 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
           {tr('on_credit', 'Not Yet Paid')}{batch.credit_due_date ? ` · ${fmtDateOnly(batch.credit_due_date)}` : ''}
         </span>
       )
     }
     if (batch.payment_status === 'paid') {
-      return <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium leading-5 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">{tr('paid', 'Paid')}</span>
+      return <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium leading-5 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">{tr('paid', 'Paid')}</span>
     }
     return <span className="text-[11px] leading-5 text-gray-400">--</span>
   }
@@ -197,8 +204,8 @@ export default function SupplierPurchasesModal({ supplierId, supplierName, fetch
                   inside an already-narrow modal. Either one opens the same
                   per-line float on click. */}
               <div className="hidden md:block">
-                <table className="w-full min-w-[640px] text-left text-xs">
-                  <thead className="sticky top-0 bg-gray-50 text-[11px] uppercase tracking-wide text-gray-500 dark:bg-gray-800 dark:text-gray-400">
+                <table className="list-table w-full min-w-[640px] text-left text-xs">
+                  <thead className="sticky top-0">
                     <tr>
                       <th className="px-3 py-2">{tr('product', 'Product')}</th>
                       <th className="px-3 py-2">{tr('batch', 'Received date')}</th>
@@ -213,10 +220,10 @@ export default function SupplierPurchasesModal({ supplierId, supplierName, fetch
                     {batches.map((batch) => (
                       <tr
                         key={batch.id}
-                        className="cursor-pointer border-t border-gray-100 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-700/40"
+                        className="cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/40"
                         onClick={() => setDetailBatch(batch)}
                       >
-                        <td className="px-3 py-2 leading-6 text-gray-800 dark:text-gray-100">{batch.product_name || '--'}</td>
+                        <td className="px-3 py-2 leading-6 text-gray-800 dark:text-gray-100">{productName(batch)}</td>
                         <td className="px-3 py-2 leading-6 text-gray-500">{batchDisplayLabel({ id: batch.id, lot_code: batch.lot_code, received_at: batch.received_at, batch_number: batch.batch_number }, tr('batch', 'Received date'))}</td>
                         <td className="px-3 py-2 leading-6 text-gray-500">{batch.received_at ? fmtDateOnly(batch.received_at) : '--'}</td>
                         <td className="px-3 py-2 text-right leading-6 text-gray-800 dark:text-gray-100">{qty(batch.received_quantity)}</td>
@@ -236,10 +243,10 @@ export default function SupplierPurchasesModal({ supplierId, supplierName, fetch
                     tabIndex={0}
                     className="cursor-pointer rounded-xl border border-gray-200 px-3 py-2 active:bg-gray-50 dark:border-gray-700 dark:active:bg-gray-700/40"
                     onClick={() => setDetailBatch(batch)}
-                    onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setDetailBatch(batch) } }}
+                    onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); setDetailBatch(batch) } }}
                   >
                     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                      <span className="min-w-0 flex-1 detail-scroll-text text-sm leading-6 text-gray-900 dark:text-white">{batch.product_name || '--'}</span>
+                      <span className="min-w-0 flex-1 detail-scroll-text text-sm leading-6 text-gray-900 dark:text-white">{productName(batch)}</span>
                       {canViewCosts ? <span className="text-sm font-semibold leading-6 tabular-nums text-gray-900 dark:text-white">{batch.unit_cost_usd == null ? '--' : money(batch.unit_cost_usd)}</span> : null}
                     </div>
                     <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -286,7 +293,7 @@ export default function SupplierPurchasesModal({ supplierId, supplierName, fetch
               key: 'line',
               title: tr('details', 'Details'),
               facts: [
-                { key: 'product', label: tr('product', 'Product'), value: detailBatch.product_name || '--' },
+                { key: 'product', label: tr('product', 'Product'), value: productName(detailBatch) },
                 { key: 'supplier', label: tr('supplier', 'Supplier'), value: supplierDisplay(supplierName, tr) },
                 { key: 'received_at', label: tr('received_date', 'Received date'), value: detailBatch.received_at ? fmtDateOnly(detailBatch.received_at) : '--' },
                 { key: 'received_quantity', label: tr('quantity_received', 'Qty received'), value: qty(detailBatch.received_quantity) },

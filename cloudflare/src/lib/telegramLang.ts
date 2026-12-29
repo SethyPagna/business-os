@@ -355,6 +355,13 @@ const LABELS = {
   // Owner, 20 Oct 2026: revenue and profit also WITHOUT Not Paid sales.
   revenuePaidOnly: { en: 'Revenue (paid only)', km: 'ចំណូល (បានបង់)' },   // km.json revenue_paid_only
   profitPaidOnly: { en: 'Profit (paid only)', km: 'ចំណេញ (បានបង់)' },     // km.json profit_paid_only
+  // Stock removed, at cost (label `loss`), in its parts, and the two figures with it taken off (owner, 27 Dec 2026).
+  lossBroken: { en: 'Broken', km: 'ខូច' },                               // km.json loss_broken
+  lossLost: { en: 'Lost', km: 'បាត់' },                                   // km.json loss_lost
+  lossUnsorted: { en: 'Loss, not sorted', km: 'ខាតបង់ មិនទាន់ចាត់ប្រភេទ' }, // km.json loss_unsorted
+  lossReturned: { en: 'Broken goods from returns, already counted in profit', km: 'ទំនិញខូចពីការប្រគល់មកវិញ គិតក្នុងចំណេញរួចហើយ' }, // km.json loss_returned
+  revenueInclLosses: { en: 'Revenue incl. losses', km: 'ចំណូលរួមខាតបង់' },  // km.json rpt_revenue_after_losses
+  profitInclLosses: { en: 'Profit incl. losses', km: 'ចំណេញរួមខាតបង់' },    // km.json rpt_profit_after_losses
   // The owner's reference splits the cut two ways -- "Discount on Items" and
   // "Discount on Invoices" -- so the two figures keep their own names instead
   // of collapsing into the receipt summary's single `discount` label.
@@ -921,7 +928,7 @@ export const TELEGRAM_COMMANDS: readonly CommandDoc[] = [
 ]
 
 /**
- * The eight message families a forum topic can receive, in the order
+ * The nine message families a forum topic can receive, in the order
  * Settings → Telegram → Forum topics lists them. `en`/`km` are the Settings
  * screen's own labels (frontend lang packs, telegram_topic_<family>_label --
  * scripts/test-telegram-settopic-pure.cjs fails if either drifts), so the bot
@@ -932,7 +939,7 @@ export const TELEGRAM_COMMANDS: readonly CommandDoc[] = [
 export type TelegramTopicFamily = {
   family: string
   key: 'telegram_topic_shift' | 'telegram_topic_sales' | 'telegram_topic_status' | 'telegram_topic_returns'
-    | 'telegram_topic_expenses' | 'telegram_topic_stock' | 'telegram_topic_reports' | 'telegram_topic_alerts'
+    | 'telegram_topic_expenses' | 'telegram_topic_stock' | 'telegram_topic_reports' | 'telegram_topic_alerts' | 'telegram_topic_system'
   en: string
   km: string
   aliases: readonly string[]
@@ -946,6 +953,7 @@ export const TELEGRAM_TOPIC_FAMILIES: readonly TelegramTopicFamily[] = [
   { family: 'stock', key: 'telegram_topic_stock', en: 'Stock in/out', km: 'ស្តុកចូល/ចេញ', aliases: ['stockin', 'stockout', 'ស្តុក'] },
   { family: 'reports', key: 'telegram_topic_reports', en: "Day's summary", km: 'សេចក្តីសង្ខេបប្រចាំថ្ងៃ', aliases: ['report', 'summary', 'daily', 'សង្ខេប', 'របាយការណ៍'] },
   { family: 'alerts', key: 'telegram_topic_alerts', en: 'Test & alerts', km: 'សាកល្បង និងការជូនដំណឹង', aliases: ['alert', 'test', 'ជូនដំណឹង', 'ការជូនដំណឹង'] },
+  { family: 'system', key: 'telegram_topic_system', en: 'System alarms', km: 'ការព្រមានពីប្រព័ន្ធ', aliases: ['alarm', 'alarms', 'ប្រព័ន្ធ', 'ព្រមាន'] },
 ]
 
 // Khmer keyboards put zero-width spaces between words; a typed `លក់` often

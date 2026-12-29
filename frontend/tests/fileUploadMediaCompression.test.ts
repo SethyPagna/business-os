@@ -251,7 +251,9 @@ await runCase('the Library upload hint states the limit the transport and the Wo
   assert.match(khmer, /[ក-៿]/)
   assert.match(page, /MAX_UPLOAD_MEGABYTES,\n  renameFileAsset as renameFileAssetRequest,/)
   assert.ok(page.includes(`tr('library_upload_media_hint', '${english}').replace('{mb}', String(MAX_UPLOAD_MEGABYTES))`), 'FilesPage does not fill the {mb} slot from the transport limit, or its English fallback differs from en.json')
-  assert.match(page, /<p className="basis-full text-right text-xs leading-relaxed [^"]*">\n\s*<Sentences text=\{tr\('library_upload_media_hint'/, 'the hint line box needs leading-relaxed so Khmer glyphs are not clipped')
+  // The sentence lives in the page's (i) panel, whose box is leading-relaxed (shared/InfoHint.tsx) so Khmer glyphs are not clipped.
+  assert.match(page, /description: canManageLibrary \? uploadHint :/, 'the (i) states what may be uploaded to a person who may upload')
+  assert.match(fs.readFileSync(path.join(FRONTEND, 'src', 'components', 'shared', 'InfoHint.tsx'), 'utf8'), /leading-relaxed/)
 })
 
 await runCase('both packs carry every size message with the same {mb} slot, Khmer in km, and each code fallback equals en.json', () => {

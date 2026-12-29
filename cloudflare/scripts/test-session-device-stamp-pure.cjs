@@ -125,8 +125,12 @@ check('the touch interval is the plan\'s, in code and in the SQL guard; no liter
   assert.equal([...plan.matchAll(/sessionTouchIntervalSeconds: 15 \* 60,/g)].length, 2, 'Paid and Free both 15 minutes')
 })
 
-check('only the start of a database move decides on last_seen_at: otherwise it is written by the touch, listed on the Devices page and used as the freshest-session fallback', () => {
-  const allowed = new Set(['lib/auth.ts', 'routes/devices.ts', 'lib/audit.ts', 'lib/auditWriteReceipt.ts', 'routes/contacts.ts', 'routes/pos.ts', 'routes/settings.ts', 'routes/users.ts', 'routes/feesCatalog.ts', 'lib/deviceTrust.ts', 'lib/portalSession.ts', 'lib/planTier.ts', 'routes/dbCopyOperator.ts'])
+check('only the idle limit and the start of a database move decide on last_seen_at: elsewhere it is written by the touch, listed on the Devices page and the freshest-session fallback', () => {
+  // The limit counts in weeks, the touch in minutes: a sign-in in use can never look unused.
+  const shortestDays = Math.min(...JSON.parse(read('lib/sessionIdle.ts').match(/SESSION_IDLE_CHOICES: readonly number\[\] = (\[[\d, ]+\])/)[1]))
+  assert.ok(shortestDays >= 7, `the shortest idle limit is ${shortestDays} days`)
+  assert.match(read('lib/auth.ts'), new RegExp(`SHORTEST_SESSION_IDLE_MS = ${shortestDays} \\* 24 \\* 60 \\* 60 \\* 1000`), 'the check in auth.ts starts at the shortest choice')
+  const allowed = new Set(['lib/auth.ts', 'routes/devices.ts', 'lib/audit.ts', 'lib/auditWriteReceipt.ts', 'routes/contacts.ts', 'routes/pos.ts', 'routes/settings.ts', 'routes/users.ts', 'routes/feesCatalog.ts', 'lib/deviceTrust.ts', 'lib/portalSession.ts', 'lib/planTier.ts', 'lib/sessionIdle.ts', 'lib/ephemeralRetention.ts', 'routes/dbCopyOperator.ts'])
   const move = read('routes/dbCopyOperator.ts')
   assert.match(move, /FROM user_sessions/, 'control: the start of a move looks at the sessions')
   assert.doesNotMatch(move, /\b(?:UPDATE(?:\s+OR\s+\w+)?|INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|DELETE\s+FROM)\s+user_sessions\b/i, 'the start of a database move only reads sessions')

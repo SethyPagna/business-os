@@ -48,6 +48,10 @@ assert.equal(importRowDetailText({ code: 'inventory_import_zero_receipt', messag
 // B-C7: a contacts import row that changes nothing is a skip with this code; the review restates it in either language.
 assert.equal(importRowDetailText({ code: 'contact_import_unchanged', params: {}, message: 'No changes: this row already matches the record on file.' }, translate), km.contact_import_unchanged)
 assert.equal(importRowDetailText({ code: 'contact_import_unchanged', params: {}, message: 'No changes: this row already matches the record on file.' }, (key: string, fallback: string) => en[key] || fallback), en.contact_import_unchanged)
+// A contact has room for three options: the row that does not fit is refused, with what to do.
+assert.equal(importRowDetailText({ code: 'contact_address_no_place', params: {}, message: 'x' }, translate), km.contact_address_no_place)
+assert.equal(importRowDetailText({ code: 'contact_phone_in_row', params: { row: 3, name: 'Dara' }, message: 'x' }, translate), km.contact_phone_in_row.replace('{row}', '3').replace('{name}', 'Dara'))
+assert.equal(importRowDetailText({ code: 'contact_options_too_many', params: { count: 4, limit: 3 }, message: 'x' }, translate), km.contact_options_too_many.replace('{count}', '4').replace('{limit}', '3'))
 assert.equal(importRowDetailText({ code: 'inventory_import_vendor_unknown', params: { a: 1 }, message: 'Unexpected vendor failure' }, translate), 'Unexpected vendor failure', 'an unknown code keeps its message')
 // The English UI shows the pack text, which is the Worker's sentence word for word.
 const english = (key: string, fallback: string) => en[key] || fallback
@@ -102,6 +106,21 @@ const engine = fs.readFileSync(new URL('../../cloudflare/src/lib/importEngine.ts
 const tooLong = engine.match(/const IMPORT_FILE_TOO_LONG = '([^']+)'/)?.[1] ?? ''
 assert.deepEqual([importRowMessageText(tooLong, english), importRowMessageText(tooLong, translate)], [tooLong, km.import_file_too_long.replaceAll('{limit}', '25,000')])
 assert.match(fs.readFileSync(new URL('../src/components/shared/BackgroundImportTracker.tsx', import.meta.url), 'utf8'), /const lastError = importRowMessageText\(String\(job\.last_error \|\| ''\)\.trim\(\), /)
+// The date reader's two refusals say in the pack's English what the Worker says (cloudflare/src/lib/importDates.ts).
+const dates = fs.readFileSync(new URL('../../cloudflare/src/lib/importDates.ts', import.meta.url), 'utf8')
+for (const part of ['The date "', '" cannot be read. Write it as year-month-day, for example 2027-01-31.']) assert.ok(dates.includes(part) && en.import_date_unreadable.includes(part), part)
+// A saved contact keeps the day it was added: the file's date is named, on the row and in the review table alike.
+assert.ok(engine.includes('" cannot be read and is not used. A saved contact keeps the day it was added.') && en.contact_date_not_used.endsWith('" cannot be read and is not used. A saved contact keeps the day it was added.'))
+for (const row of [{ code: 'contact_date_not_used', params: { value: 'soon' }, message: 'x' }, { message: null, warnings: [{ kind: 'other', code: 'contact_date_not_used', params: { value: 'soon' }, message: 'x' }] }]) {
+  assert.equal(importRowDetailText(row, translate), fill(km.contact_date_not_used, { value: 'soon' }))
+}
+for (const [code, key] of [['import_name_missing', 'name_required'], ['masked_phone_input', 'masked_phone_input']]) {
+  assert.ok(engine.includes(`code: '${code}'`), code)
+  assert.equal(importRowDetailText({ code, params: null, message: 'x' }, translate), km[key])
+}
+assert.ok(dates.includes('Write it as year-month-day.') && en.import_date_unclear.endsWith('Write it as year-month-day.'))
+assert.equal(importRowDetailText({ code: 'import_date_unclear', params: { value: '03/04/2026', first: '2026-04-03', second: '2026-03-04' }, message: 'x' }, translate),
+  fill(km.import_date_unclear, { value: '03/04/2026', first: '2026-04-03', second: '2026-03-04' }))
 // The numeric-parse sentences carry a per-field name from the shared parser and stay as the Worker wrote them.
 assert.equal(importRowMessageText('Invalid shop quantity', translate), 'Invalid shop quantity')
 console.log('PASS unified stock import row sentences restated in Khmer in place; the English UI and unknown sentences are unchanged')

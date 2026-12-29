@@ -102,20 +102,18 @@ Module._load = function patchedLoad(request, parent, isMain) {
 }
 const backupModuleObj = { exports: {} }
 // A restore of a pre-0270 backup loads lib/permissionExtras.ts on demand (a dynamic import); give it the real module and the real
-// permissions helpers it reads, since this require outlives the one-off load patch above.
-let permissionExtrasModule = null
-function loadPermissionExtras() {
-  if (permissionExtrasModule) return permissionExtrasModule
-  const load = (relPath, requires) => {
-    const compiled = transpile(relPath)
-    const mod = { exports: {} }
-    new Function('exports', 'require', 'module', compiled.outputText)(mod.exports, (id) => requires[id], mod)
-    return mod.exports
-  }
-  permissionExtrasModule = load('lib/permissionExtras.ts', { './permissions': load('lib/permissions.ts', { './db': {} }) })
-  return permissionExtrasModule
+// permissions helpers it reads, since this require outlives the one-off load patch above. Any older set loads lib/restoredRowChanges.ts the same way.
+const loadLib = (relPath, requires) => {
+  const compiled = transpile(relPath)
+  const mod = { exports: {} }
+  new Function('exports', 'require', 'module', compiled.outputText)(mod.exports, (id) => requires[id], mod)
+  return mod.exports
 }
-const backupRequire = (id) => (id === './permissionExtras' ? loadPermissionExtras() : require(id))
+const loadedOnDemand = {
+  './permissionExtras': () => loadLib('lib/permissionExtras.ts', { './permissions': loadLib('lib/permissions.ts', { './db': {} }) }),
+  './restoredRowChanges': () => loadLib('lib/restoredRowChanges.ts', {}),
+}
+const backupRequire = (id) => (loadedOnDemand[id] ? loadedOnDemand[id]() : require(id))
 new Function('exports', 'require', 'module', '__filename', '__dirname', backup.outputText)(
   backupModuleObj.exports, backupRequire, backupModuleObj, backup.sourcePath, path.dirname(backup.sourcePath),
 )
@@ -163,6 +161,10 @@ function makeFakeD1(schema) {
     if (sql.includes('FROM sqlite_master AS m LEFT JOIN pragma_foreign_key_list(m.name)')) {
       return { all: () => ({ results: Object.keys(schema).map(table_name => ({ table_name, parent_table: null, fk_id: null, fk_seq: null })) }) }
     }
+    if (sql.includes('FROM sqlite_master AS m JOIN pragma_table_info(m.name)')) {
+      return { all: () => ({ results: Object.entries(schema).flatMap(([table_name, { columns }]) => columns.map((column_name) => ({ table_name, column_name }))) }) }
+    }
+    if (sql.includes("FROM sqlite_master WHERE type = 'trigger'")) return { all: () => ({ results: [] }) }
     if (sql === "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (SELECT value FROM json_each(?))") {
       const wanted = JSON.parse(values[0])
       return { all: () => ({ results: wanted.filter((name) => schema[name]).map((name) => ({ name })) }) }
@@ -177,6 +179,9 @@ function makeFakeD1(schema) {
     }
     if ((m = sql.match(/^SELECT MAX\(rowid\) AS upper FROM "([^"]+)"$/))) {
       return { all: () => ({ results: [{ upper: schema[m[1]]?.rows.length || null }] }) }
+    }
+    if ((m = sql.match(/^SELECT COUNT\(\*\) AS upper FROM "([^"]+)"$/))) {
+      return { all: () => ({ results: [{ upper: schema[m[1]]?.rows.length || 0 }] }) }
     }
     if ((m = sql.match(/^SELECT rowid AS "([^"]+)", \* FROM "([^"]+)" WHERE (rowid > \? AND )?rowid <= \? ORDER BY rowid LIMIT \?$/))) {
       const [, alias, tableName, hasAfter] = m
@@ -558,17 +563,12 @@ async function main() {
     const firstManifest = JSON.parse(await (await env.ASSETS.get(first.key)).text())
 
     const second = await createCloudflareBackup(env, 'manual')
-    assert.strictEqual(second.summary.assetsBackedUp, ASSET_CAP)
+    // The second run copies the 15 the first one left and holds the whole catalogue: earlier copies count.
+    assert.strictEqual(second.summary.assetsBackedUp, ASSET_CAP + 15)
+    assert.strictEqual(second.status, 'finalized')
     const secondManifest = JSON.parse(await (await env.ASSETS.get(second.key)).text())
-
-    // The two runs' copied sets should differ (real progress was made),
-    // and together they should cover every one of the seeded assets at
-    // least once -- the actual guarantee this cursor exists to provide.
-    const firstKeys = new Set(firstManifest.r2.copiedKeys)
-    const secondKeys = new Set(secondManifest.r2.copiedKeys)
-    assert.notDeepStrictEqual([...firstKeys].sort(), [...secondKeys].sort(), 'second run should not just repeat the first run\'s exact set')
-    const union = new Set([...firstKeys, ...secondKeys])
-    assert.strictEqual(union.size, ASSET_CAP + 15, 'two runs together should cover every seeded asset at least once')
+    assert.strictEqual(firstManifest.r2.copiedKeys.length, ASSET_CAP)
+    assert.strictEqual(new Set(secondManifest.r2.copiedKeys).size, ASSET_CAP + 15)
   })
 
   // -- Test 3: restore replaces live table contents with the backup's,
@@ -604,24 +604,22 @@ async function main() {
     assert.strictEqual((await (await liveEnv.ASSETS.get('uploads/logo.png')).text()), 'GIF89aLOGO', 'asset bytes should be copied back to their original key')
   })
 
-  // -- Test 4: restore only writes columns that exist in the CURRENT live
-  // schema -- a backup taken before a column was dropped shouldn't fail or
-  // try to insert into a column that's gone.
-  await checkAsync('restoreCloudflareBackup drops backup columns no longer present in the live schema', async () => {
+  // -- Test 4: a column the live schema does not have is never dropped in silence.
+  await checkAsync('restoreCloudflareBackup refuses a set with a column the live schema does not know, and changes nothing', async () => {
     const backupSchema = {
-      settings: { columns: ['key', 'value', 'legacy_col'], rows: [{ key: 'x', value: 'y', legacy_col: 'gone' }] },
+      settings: { columns: ['key', 'value', 'added_later'], rows: [{ key: 'x', value: 'y', added_later: 'would be lost' }] },
     }
     const backupEnv = makeEnv({ schema: backupSchema, assets: {} })
     const created = await createCloudflareBackup(backupEnv, 'manual')
 
-    // Live schema has dropped legacy_col.
-    const liveSchema = { settings: { columns: ['key', 'value'], rows: [] } }
+    // No column of a backup was ever removed (test-restore-across-migrations-pure.cjs), so an unknown one is from a newer version.
+    const liveSchema = { settings: { columns: ['key', 'value'], rows: [{ key: 'x', value: 'live' }] } }
     const liveEnv = makeEnv({ schema: liveSchema, assets: {} })
     liveEnv.DB = makeRestoreD1(liveSchema)
     for (const [key, value] of backupEnv.ASSETS._store) liveEnv.ASSETS._store.set(key, value)
 
-    await restoreOwned(liveEnv, created.key)
-    assert.deepStrictEqual(liveSchema.settings.rows, [{ key: 'x', value: 'y' }], 'legacy_col should be silently dropped, not cause a failure')
+    await assert.rejects(() => restoreOwned(liveEnv, created.key), { code: 'restore_newer_version' })
+    assert.deepStrictEqual(liveSchema.settings.rows, [{ key: 'x', value: 'live' }])
   })
 
   // -- Test 5: prune keeps the newest N manifests and deletes the rest,
@@ -895,7 +893,7 @@ async function main() {
     assert.deepStrictEqual(state.failedKeys, ['uploads/00-fail.png'])
     assert.strictEqual(state.attempts['uploads/00-fail.png'], 3)
     const validation = await validateCloudflareBackup(env, created.key)
-    assert.strictEqual(validation.restorable, false)
+    assert.strictEqual(validation.restorable, true, 'a restore puts the rows back and reports the missing picture, so the dry run may not say otherwise')
     assert.strictEqual(validation.failedAssets, 1)
   })
 

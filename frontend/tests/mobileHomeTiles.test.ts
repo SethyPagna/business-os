@@ -30,7 +30,7 @@ const items: Item[] = [
 const sectionsById: Record<string, string[]> = {
   products: ['products', 'stock_changes', 'stock_in_sessions', 'duplicates'],
   sales: ['sales', 'returns', 'fees', 'reports'],
-  branches: ['overview', 'products', 'transfers', 'rfid'],
+  branches: ['overview', 'rfid'],
   settings: ['settings', 'users', 'backup'],
 }
 const sectionsOf = (id: string): string[] => sectionsById[id] || []
@@ -75,7 +75,7 @@ runTest('only one tile is ever unfolded, and it carries that tile\'s own section
   const panels = entries.filter((entry) => entry.kind === 'sections')
   assert.equal(panels.length, 1)
   assert.equal(panels[0].kind === 'sections' && panels[0].ownerId, 'branches')
-  assert.deepEqual(panels[0].kind === 'sections' ? panels[0].sections : [], ['overview', 'products', 'transfers', 'rfid'])
+  assert.deepEqual(panels[0].kind === 'sections' ? panels[0].sections : [], ['overview', 'rfid'])
   assert.deepEqual(entries.filter((entry) => entry.kind === 'tile' && entry.expanded).map((entry) => entry.key), ['branches'])
 })
 
@@ -122,7 +122,7 @@ runTest('every permission-visible subpage has its own semantic icon', () => {
   const access = { getPermissionTier: () => 'full', hasPermission: () => true, can: () => true }
   const pairs = ['branches', 'inventory', 'sales', 'contacts', 'promotions', 'settings', 'products', 'review']
     .flatMap((ownerId) => getHubDestinations(ownerId, access).map((section) => [ownerId, section.id] as const))
-  assert.equal(pairs.length, 26, 'the eight section groups expose 26 fully permitted subpages')
+  assert.equal(pairs.length, 25, 'the eight section groups expose 25 fully permitted subpages; Transfer records are part of Branches')
   const icons = pairs.map(([ownerId, sectionId]) => {
     const icon = getMobileSectionIcon(ownerId, sectionId)
     assert.ok(icon, `${ownerId}:${sectionId} has an icon`)

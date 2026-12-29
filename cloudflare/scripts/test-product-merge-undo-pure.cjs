@@ -434,6 +434,8 @@ async function serialMergeStateFingerprint(d1, reversals, reparentTables) {
   saleAllocations.sort(byNumbers(['id']))
   returnAllocations.sort(byNumbers(['id']))
   for (const rows of Object.values(linkedRows)) rows.sort(byNumbers(['id']))
+  // The group of a loss is sorted later by people and is not part of a receipt (SORTED_LATER_COLUMNS, lib/undoAppliers.ts).
+  for (const row of [adjustmentRows, ...Object.values(linkedRows)].flat()) delete row.removal_kind
   return JSON.stringify({ products, branchStock, batches, batchStock, movementHeads, adjustmentRows, productImages, stockSessions, linkedRows, promotionRules, childProducts, saleAllocations, returnAllocations })
 }
 
@@ -590,11 +592,11 @@ assert.throws(() => d1.db.prepare("INSERT INTO products(name) VALUES('unadmitted
     assert.match(productsSrc, /const reparentedMovementIds = byTable\('inventory_movements'\)/)
     assert.match(snapshotSrc, /rfid_confirmed_qty FROM branch_stock WHERE product_id = @id/)
     assert.match(productsSrc, /const adjustmentMovementIds =/)
-    // Redo runs the real fold, passing the Resolve grid's keeper choice (N1/N4)
-    // through to the fold's own slot (behaviour: test-product-resolve-keep-merge-native.cjs).
-    assert.match(productsSrc, /registerMergeFold\(\(env, db, user, canonical, dup, branchNameById, mergeContext, stockDisposition, economicsOverride, keeperChoice, reviewReplay\) => \(\s*foldDuplicateProductInto\(env, db, user, canonical, dup, branchNameById, mergeContext, stockDisposition, economicsOverride,/)
+    // Redo runs the real fold, passing the Resolve grid's keeper choice (N1/N4) and
+    // the Operation and Note of written-off stock through to the fold's own slots (behaviour: test-product-resolve-keep-merge-native.cjs).
+    assert.match(productsSrc, /registerMergeFold\(\(env, db, user, canonical, dup, branchNameById, mergeContext, stockDisposition, economicsOverride, keeperChoice, reviewReplay, removal\) => \(\s*foldDuplicateProductInto\(env, db, user, canonical, dup, branchNameById, mergeContext, stockDisposition, economicsOverride,/)
     assert.match(productsSrc, /reviewReplay \? \{ operationId: reviewReplay\.operationId, costAuthorityVersion: 3, costFallback: reviewReplay\.outcome\.original,/)
-    assert.match(productsSrc, /groupCompletionStatements: reviewReplay\.complete \} : undefined, keeperChoice\)/)
+    assert.match(productsSrc, /groupCompletionStatements: reviewReplay\.complete \} : undefined, keeperChoice, removal\)/)
     assert.match(productsSrc, /buildAtomicMergeHistoryStatements\(user, reversal, atomicHistory\.operationId, auditDetails, preparedGraph\)/)
     assert.match(productsSrc, /await finalizeAtomicMergeHistory\(env, atomicHistory\.operationId, reversal, db, undefined, preparedGraph\)/)
     assert.match(appliersSrc, /VALUES\('products','product',@entityId,@label,@undoLabel,@redoLabel,0,'recorded'/)

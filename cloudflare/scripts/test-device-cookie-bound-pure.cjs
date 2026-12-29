@@ -10,16 +10,16 @@ const assert = require('node:assert/strict')
 const { createHash } = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
-const ts = require('typescript')
 const { Hono } = require('hono')
 const { createAuthHarness } = require('./harness/load_auth_route.cjs')
+const { transpileOnce } = require('./harness/transpile_once.cjs')
 
 const SRC = path.join(__dirname, '..', 'src')
 function loadTs(rel, overrides, mutate = (text) => text, cache = new Map()) {
   if (cache.has(rel)) return cache.get(rel).exports
   const sourcePath = path.join(SRC, rel)
   const text = mutate(fs.readFileSync(sourcePath, 'utf8').replace(/\r\n/g, '\n'), rel)
-  const output = ts.transpileModule(text, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true }, fileName: sourcePath }).outputText
+  const output = transpileOnce(text, sourcePath)
   const mod = { exports: {} }
   cache.set(rel, mod)
   const localRequire = (request) => {
@@ -65,7 +65,7 @@ function setup(mutate = (t) => t, envPatch = {}) {
   const admin = { id: 11, username: 'owner', name: 'Owner', role_code: 'admin', role_permissions: '{"all":true}', permissions: '{}' }
   const devices = loadTs('routes/devices.ts', {
     '../lib/db': { getDb: () => h.db },
-    '../lib/auth': { requireAuth: async (c, next) => { c.set('user', admin); return next() }, revokeSessionsForDevice: async () => 0, revokeUserSessions: async () => {} },
+    '../lib/auth': { requireAuth: async (c, next) => { c.set('user', admin); return next() }, revokeSessionsForDevice: async (_env, _user, _device, change = []) => { if (change.length) await h.db.batch(change); return 0 }, revokeUserSessions: async () => {}, closeLiveConnections: async () => {} },
     '../lib/audit': { audit: async () => {} },
     '../lib/permissions': permissions,
     '../durable-objects/broadcastHub': { broadcast: async () => {} },

@@ -31,6 +31,7 @@ const db = {
 
 let inspected = 0
 const stubs = {
+  './fetchWithin': { fetchWithin: (_ms, url, init) => fetch(url, init), isTimeLimitError: () => false },
   './db': { getDb: () => db },
   './secretCrypto': {
     decryptSecret: async (value) => value === 'access-enc' ? 'access-token' : 'refresh-token',
@@ -40,7 +41,8 @@ const stubs = {
   './planTier': { getPlanLimits: () => ({ driveStaleMirrorHours: 24 }) },
   './backup': {
     DRIVE_STAGED_BACKUP_PREFIX: 'backups/cloudflare/drive-staged-',
-    listCloudflareBackups: async () => [],
+    // The copies here carry no shop mark: they are this shop's because its own storage still lists the backup.
+    listCloudflareBackups: async () => [{ key: 'backups/cloudflare/final.json', size: corrupt ? 7 : driveForm === 'gzip' ? gzBytes.length : bytes.length }],
     inspectCloudflareBackupStream: async (stream) => {
       inspected += 1
       // the real inspector sniffs gzip (0x1f 0x8b) and reads through it

@@ -4,9 +4,12 @@ import Modal from '../shared/Modal'
 import StatsRangeRow from '../shared/StatsRangeRow.tsx'
 import PaginationControls, { DEFAULT_PAGE_SIZE, TopPager } from '../shared/PaginationControls.tsx'
 import { fmtDateTime24 } from '../../utils/formatters'
-import CopyableId from '../shared/CopyableId.tsx'
+import EntityLink, { type EntityNavigate } from '../shared/EntityLink.tsx'
+import { saleLinkTarget } from '../sales/salesFocus.ts'
+import { useApp } from '../../AppContext.tsx'
 import StatusBadge from '../sales/StatusBadge.tsx'
 import { getCustomerSalesReport } from '../../api/salesTransport.ts'
+import ReceiptCopyButton from './ReceiptCopyButton.tsx'
 
 // X4 (Part 395): the customer leg of the per-contact drills -- purchase
 // totals for one customer over a range (suppliers: D5 Purchases; couriers:
@@ -60,17 +63,26 @@ interface CustomerPurchasesReportModalProps {
   customerName: string
   t: TranslateFn
   onClose: () => void
+  /** Goes to a sale, closing the windows on the way; without it a receipt is plain text. */
+  navigate?: EntityNavigate
 }
 
 function tr(t: TranslateFn, key: string, fallback: string): string {
   return t(key) || fallback
 }
 
-function money(value: unknown): string {
-  return `$${(Number(value) || 0).toFixed(2)}`
-}
-
-export default function CustomerPurchasesReportModal({ customerId, customerName, t, onClose }: CustomerPurchasesReportModalProps) {
+export default function CustomerPurchasesReportModal({ customerId, customerName, t, onClose, navigate }: CustomerPurchasesReportModalProps) {
+  const { fmtUSD, notify } = useApp() as { fmtUSD: (value: unknown) => string; notify: (message: string, tone?: string) => void }
+  const money = (value: unknown): string => fmtUSD(Number(value) || 0)
+  const receipt = (sale: CustomerSaleRow) => {
+    if (!sale.receipt_number) return '--'
+    return (
+      <span className="inline-flex min-w-0 items-center gap-1">
+        {navigate ? <EntityLink page="sales" anchor="hub:sales:sales" {...saleLinkTarget(sale.id, sale.receipt_number)} navigate={navigate} className="-my-2 inline-block break-all py-2 font-mono">{sale.receipt_number}</EntityLink> : <span className="break-all font-mono">{sale.receipt_number}</span>}
+        <ReceiptCopyButton value={sale.receipt_number} t={t} notify={notify} />
+      </span>
+    )
+  }
   // P10-21: empty bounds mean all-time. Only once the operator picks a range
   // does the request carry startDate/endDate at all (getCustomerSalesReport
   // builds its query with skipEmpty, so these never reach the Worker as
@@ -198,8 +210,8 @@ export default function CustomerPurchasesReportModal({ customerId, customerName,
             ) : (
               <div className="min-h-0 flex-1 overflow-y-auto rounded-xl border border-gray-200 dark:border-gray-700">
                 <div className="hidden md:block">
-                  <table className="w-full min-w-[560px] text-left text-xs">
-                    <thead className="sticky top-0 bg-gray-50 text-[11px] uppercase tracking-wide text-gray-500 dark:bg-gray-800 dark:text-gray-400">
+                  <table className="list-table w-full min-w-[560px] text-left text-xs">
+                    <thead className="sticky top-0">
                       <tr>
                         <th className="px-3 py-2">{tr(t, 'receipt_number', 'Receipt #')}</th>
                         <th className="px-3 py-2">{tr(t, 'date', 'Date')}</th>
@@ -210,10 +222,8 @@ export default function CustomerPurchasesReportModal({ customerId, customerName,
                     </thead>
                     <tbody>
                       {sales.map((sale) => (
-                        <tr key={sale.id} className="border-t border-gray-100 dark:border-gray-800">
-                          <td className="px-3 py-2 leading-6 text-gray-800 dark:text-gray-100">
-                            <CopyableId value={sale.receipt_number || '--'} copyLabel={tr(t, 'copy', 'Copy')} copiedLabel={tr(t, 'copied', 'Copied')} valueClassName="text-xs leading-6" />
-                          </td>
+                        <tr key={sale.id}>
+                          <td className="px-3 py-2 leading-6 text-gray-800 dark:text-gray-100">{receipt(sale)}</td>
                           <td className="px-3 py-2 leading-6 text-gray-500">{fmtDateTime24(sale.created_at)}</td>
                           <td className="px-3 py-2 leading-6 text-gray-500">{sale.branch_name || '--'}</td>
                           <td className="px-3 py-2 leading-6"><StatusBadge status={sale.status} t={(key) => t(key) || key} /></td>
@@ -227,7 +237,7 @@ export default function CustomerPurchasesReportModal({ customerId, customerName,
                   {sales.map((sale) => (
                     <div key={sale.id} className="rounded-xl border border-gray-200 px-3 py-2 dark:border-gray-700">
                       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                        <CopyableId value={sale.receipt_number || '--'} copyLabel={tr(t, 'copy', 'Copy')} copiedLabel={tr(t, 'copied', 'Copied')} valueClassName="min-w-0 flex-1 text-sm leading-6 text-gray-900 dark:text-white" />
+                        <span className="min-w-0 flex-1 text-sm leading-6 text-gray-900 dark:text-white">{receipt(sale)}</span>
                         <span className="text-sm font-semibold leading-6 tabular-nums text-gray-900 dark:text-white">{money(sale.total_usd)}</span>
                       </div>
                       <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">

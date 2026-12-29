@@ -101,6 +101,11 @@ export type InventoryCheckObservation = {
   state: 'unstarted' | 'done' | 'issue'
   counted_quantity: number | null
   reason: string | null
+  /** `reason` in its two parts: the saved reason (null when the list does not hold it), and the note alone. */
+  stock_reason?: string | null
+  note?: string | null
+  /** The received date an earlier count named for units above stock. */
+  found_batch_id?: number | null
   revision: number
   baseline_quantity?: number | null
   current_quantity?: number | null

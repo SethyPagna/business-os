@@ -57,13 +57,13 @@ assert.match(pageSource, /if \(!canBulkReturns\) throw new Error[\s\S]*applyBulk
 assert.match(pageSource, /savePendingBulkRequest\(null\)/)
 assert.match(
   primaryStatsRowSource,
-  /range=\{stripRange\}[\s\S]*onRangeChange=\{setStripRange\}[\s\S]*rangeActions=\{\([\s\S]*canExportReturns \? \([\s\S]*<SectionExportAction>[\s\S]*<ExportMenu[\s\S]*items=\{exportItems\}[\s\S]*iconOnly/,
+  /range=\{stripRange\}[\s\S]*onRangeChange=\{setStripRange\}[\s\S]*rangeActions=\{\([\s\S]*canExportReturns \? \([\s\S]*<SectionExportAction>[\s\S]*setExportOpen\(exportScope\)/,
   'permission-gated Export should use the shared mobile-title wrapper from the compact Stats/date row',
 )
-assert.match(primaryStatsRowSource, /<ActionHistoryBar[\s\S]*setShowCustomerForm\(true\)/, 'History and Add Return remain in the date row')
+assert.match(primaryStatsRowSource, /<ActionHistoryBar/, 'History remains in the date row')
 assert.doesNotMatch(pageSource, /data-returns-secondary-actions/, 'the old horizontally overflowing action rail stays removed')
-const pagerActionSource = pageSource.slice(pageSource.indexOf('<PagerActionRow', searchToolbarStart), pageSource.indexOf('</PagerActionRow>', searchToolbarStart))
-assert.match(pagerActionSource, /<ShiftHistoryModal[\s\S]*trailing=\{canEditReturn[\s\S]*setShowReasonManager\(true\)/, 'Shift and permission-gated Reasons flank the centered pager')
+const pagerActionSource = pageSource.slice(pageSource.indexOf('<ToolbarPagerRow', searchToolbarStart), pageSource.indexOf('</ToolbarPagerRow>', searchToolbarStart))
+assert.match(pagerActionSource, /<ShiftHistoryModal[\s\S]*setShowReasonManager\(true\)[\s\S]*trailing=\{[\s\S]*setShowCustomerForm\(true\)/, 'Shift and permission-gated Reasons lead the pager, Add Return ends it')
 assert.match(pageSource, /selectionEnabled=\{canBulkReturns\}/)
 assert.match(pageSource, /canBulkReturns && pendingBulkRequest/)
 assert.match(pageSource, /canBulkReturns && bulkActionSnapshot\?\.rows\.length/)
