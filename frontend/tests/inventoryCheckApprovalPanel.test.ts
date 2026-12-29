@@ -23,7 +23,7 @@ const calls: Call[] = []
 const base = { approval: pending, items, canDecide: true, busy: false, t: (key: string) => key, onApprove: () => { calls.push('approve') }, onReject: () => { calls.push('reject') } }
 const harness = await createHarness({})
 const live: MountedSurface[] = []
-const doubles = { ...reasonsDouble, 'api/inventoryChecksTransport.ts': { readInventoryCheckLots: async () => ({ productId: 1, branchId: 1, lots: [{ batchId: 11, receivedAt: '2026-10-01', expiry: null, quantity: 7 }] }) } }
+const doubles = { ...reasonsDouble, 'api/batchesTransport.ts': { getProductBatches: async () => ({ batches: [{ id: 11, received_at: '2026-10-01', expiry_date: null, quantity: 7 }] }) } }
 const mount = async (props: Record<string, unknown> = {}) => { const surface = await harness.mount({ component: 'components/inventory/InventoryCheckApprovalPanel.tsx', props: { ...base, ...props }, app: {}, doubles }); live.push(surface); return surface }
 const action = (surface: MountedSurface, name: string) => surface.findAll(node => node.getAttribute('data-approval-action') === name)[0]
 const lineOf = (surface: MountedSurface, id: number) => surface.find(node => node.getAttribute('data-approval-line') === String(id), `line ${id}`)

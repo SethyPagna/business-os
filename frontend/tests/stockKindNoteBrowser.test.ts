@@ -97,6 +97,9 @@ await browser.run('PASS Reason and Note in both languages: 320 px, a phone sidew
     assert.ok(text.includes(words.stock_reason_required) && text.includes(words.stock_note_required), `${label}: both sentences ${text}`)
     assert.equal(await browser.evaluate(`document.activeElement === document.querySelector('${REASON}')`), true, `${label}: the focus is on the first gap`)
     assert.deepEqual(await tooWide(), [], `${label}: nothing is wider than its place`)
+    const [reasonBox] = await boxes(REASON), [noteBox] = await boxes('[data-stock-kind-note] input[type=text]')
+    if (width >= 640) assert.ok(Math.abs(noteBox.top - reasonBox.top) < 1 && noteBox.left > reasonBox.right, `${label}: both in one row ${JSON.stringify([reasonBox, noteBox])}`)
+    else assert.ok(noteBox.top > reasonBox.bottom, `${label}: the note is below the reason`)
     for (const selector of [REASON, '[data-stock-kind-note] input[type=text]', PRESS[scene]]) {
       const at = await inView(selector)
       assert.ok(at.top >= -0.5 && at.bottom <= height + 0.5 && at.left >= 0 && at.right <= width + 0.5, `${label}: ${selector} can be brought into sight ${JSON.stringify(at)}`)

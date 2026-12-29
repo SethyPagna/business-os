@@ -24,7 +24,7 @@ export type StockKindNoteProps = {
   onEnter?: () => void
 }
 
-const LABEL = 'text-xs font-semibold text-gray-600 dark:text-gray-300'
+const LABEL = 'text-xs font-semibold text-gray-600 sm:block dark:text-gray-300'
 
 /** Reason (one of the saved ones) and Note, asked in the same way wherever stock is lowered by hand. The rule is utils/stockKindNote.ts. */
 export default function StockKindNote({ value, onChange, asks, tr, lossOnly = false, refusals = 0, disabled = false, above = null, onEnter }: StockKindNoteProps) {
@@ -57,14 +57,15 @@ export default function StockKindNote({ value, onChange, asks, tr, lossOnly = fa
   const placeholder = state === 'loading' ? tr('loading', 'Loading...') : tr('stock_reason_choose', 'Choose a reason', 'ជ្រើសរើសមូលហេតុ')
 
   return (
-    <div className="space-y-2" data-stock-kind-note={asks}>
+    // From 640 px on both stand in one row where the place is wide enough for it.
+    <div className="grid grid-cols-1 items-start gap-x-3 gap-y-2 sm:grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))]" data-stock-kind-note={asks}>
       {asks === 'reason-note' ? (
         <div ref={reasonBox} data-stock-gap={red.reason || undefined}>
           <label htmlFor={`${id}-reason`} className={LABEL}>{reasonName}<RequiredMark /></label>
           <AppSelect
             id={`${id}-reason`}
             ariaLabel={reasonName}
-            className="mt-1 w-full"
+            className="mt-1 w-full sm:flex"
             buttonClassName={`min-h-11 w-full !rounded-lg ${red.reason ? INVALID_INPUT_CLASS : value.reason ? '' : '!font-normal !text-gray-500 dark:!text-gray-400'}`}
             value={value.reason}
             options={[{ value: '', label: placeholder, disabled: true }, ...offered.map((entry) => ({ value: entry.label, label: stockReasonWords(entry.label, tr) }))]}
@@ -83,7 +84,7 @@ export default function StockKindNote({ value, onChange, asks, tr, lossOnly = fa
         <div className="flex flex-wrap items-center justify-between gap-x-3">
           <label htmlFor={`${id}-note`} className={LABEL}>{tr('stock_note', 'Note', 'កំណត់ចំណាំ')}<RequiredMark /></label>
           {fills ? (
-            <button type="button" disabled={disabled} onClick={() => onChange(same)} className="min-h-8 text-xs font-medium text-blue-700 disabled:opacity-60 dark:text-blue-300">
+            <button type="button" disabled={disabled} onClick={() => onChange(same)} className="min-h-8 text-xs font-medium text-blue-700 disabled:opacity-60 sm:-my-2 dark:text-blue-300">
               {tr('stock_same_as_above', 'Same as above', 'ដូចខាងលើ')}
             </button>
           ) : null}

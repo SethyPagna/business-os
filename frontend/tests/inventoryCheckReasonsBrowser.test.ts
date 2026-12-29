@@ -45,7 +45,7 @@ const fixture = String.raw`
     if (p === '/api/inventory-checks/sessions') return respond(url.searchParams.get('view') === 'outside' ? { view: 'outside', active: [session], items: [], total: 0, page: 1, pageSize: 20 } : { items: [session], total: 1, page: 1, pageSize: 20, totalPages: 1, count_approval: true })
     if (p === '/api/inventory-checks/sessions/count-1/approval' && method === 'POST') { window.__sent.push(JSON.parse(String(init.body))); return respond({ approval, applied: 0, remaining: 4, done: false, refused: [{ productId: 1, code: 'stock_reason_required' }] }) }
     if (p === '/api/inventory-checks/sessions/count-1') return respond({ item: session, items, approval })
-    if (p.includes('/lots')) return respond({ productId: 3, branchId: 1, lots: [{ batchId: 30, receivedAt: '2026-10-01', expiry: null, quantity: 4 }] })
+    if (p === '/api/batches') return respond({ batches: [{ id: 29, received_at: '2026-09-02', expiry_date: null, quantity: 0 }, { id: 30, received_at: '2026-10-01', expiry_date: null, quantity: 4 }] })
     return respond({})
   }
   const scene = params.get('scene')
@@ -116,7 +116,13 @@ const fits = async (label: string, scope: string) => {
   })()`)
   assert.deepEqual(faults, [], label)
 }
-const SIZES = [[320, 568], [390, 844], [820, 1180], [1280, 800]] as const
+/** From 640 px on Reason and Note stand in one row, equally wide; on a phone the Note is below. */
+const placed = async (label: string, scope: string, width: number) => {
+  const [reason, note] = await browser.evaluate<Array<{ top: number; bottom: number; left: number; right: number }>>(`[...document.querySelectorAll(${JSON.stringify(`${scope} [data-app-select-button], ${scope} input[type=text]`)})].slice(0, 2).map(node => { const r = node.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right } })`)
+  if (width < 640) assert.ok(note.top > reason.bottom && Math.abs(note.left - reason.left) < 1, `${label}: the note is below the reason ${JSON.stringify([reason, note])}`)
+  else assert.ok(Math.abs(note.top - reason.top) < 1 && note.left > reason.right && Math.abs((note.right - note.left) - (reason.right - reason.left)) < 1, `${label}: both in one row ${JSON.stringify([reason, note])}`)
+}
+const SIZES =[[320, 568], [390, 844], [820, 1180], [1280, 800]] as const
 /** SCENE=sheet, approval or set runs that one alone. */
 const languages = (scene: string) => !process.env.SCENE || process.env.SCENE === scene ? ['en', 'km'] : []
 const WINDOW = '[data-inventory-check-popover]', CAUSE = `${WINDOW} [data-check-cause]`
@@ -138,6 +144,7 @@ await browser.run('PASS the reason and the note of a count on the real page: the
     assert.equal(await count(`${CAUSE} [data-required-mark]`), 2, `${label}: both are marked as needed`)
     assert.equal(await count(`${WINDOW} input[type=radio]`), 0, `${label}: Count, Broken and Lost are gone`)
     await fits(label, WINDOW)
+    await placed(label, CAUSE, width)
     await picture(`${label} below`)
 
     await press(`${WINDOW} [data-popover-action="set"]`)
@@ -188,6 +195,7 @@ await browser.run('PASS the reason and the note of a count on the real page: the
     assert.ok(await focusIn(LINE(2)), `${label}: the cursor is on the first line that lacks something`)
     assert.equal(await browser.evaluate("(() => { const el = document.activeElement, r = el.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!hit && (el === hit || el.contains(hit)) })()"), true, `${label}: and nothing lies over it`)
     await fits(`${label} red`, LINES)
+    await placed(label, LINE(2), width)
     if (lang === 'km') await browser.khmerRoom(label, LINES, 8)
     await browser.evaluate(`(${q(LINE(2))}.scrollIntoView({ block: 'center' }), true)`); await browser.pause(80)
     await picture(`${label} missing`)
@@ -231,6 +239,7 @@ await browser.run('PASS the reason and the note of a count on the real page: the
     await browser.pause(120)
     assert.ok(await focusIn(PRODUCT(1)), `${label}: the cursor is on the first line`)
     await fits(`${label} red`, SET)
+    await placed(label, PRODUCT(1), width)
     if (lang === 'km') await browser.khmerRoom(label, SET, 9)
     await picture(`${label} missing`)
     await choose(PRODUCT(1), 'Broken')
