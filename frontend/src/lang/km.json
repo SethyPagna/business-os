@@ -3283,6 +3283,8 @@
   "audit_tagged_dispose": "បានបោះចោលស្តុកមានស្លាក",
   "audit_tagged_restore": "បានស្ដារស្តុកមានស្លាក",
   "audit_supplier_backfill": "បានបន្ថែមអ្នកផ្គត់ផ្គង់",
+  "audit_load_product_proposals": "បានផ្ទុកសំណើ",
+  "audit_remove_product_proposals": "បានលុបសំណើ",
   "audit_wire_images": "បានបន្ថែមរូបភាព",
   "audit_unwire_images": "បានដករូបភាព",
   "audit_merge_duplicate": "បានបញ្ចូលផលិតផលស្ទួន",

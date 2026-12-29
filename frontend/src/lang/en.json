@@ -3283,6 +3283,8 @@
   "audit_tagged_dispose": "Tagged stock discarded",
   "audit_tagged_restore": "Tagged stock restored",
   "audit_supplier_backfill": "Supplier added",
+  "audit_load_product_proposals": "Proposals loaded",
+  "audit_remove_product_proposals": "Proposals removed",
   "audit_wire_images": "Pictures added",
   "audit_unwire_images": "Pictures removed",
   "audit_merge_duplicate": "Duplicate merged",
