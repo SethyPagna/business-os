@@ -1914,3 +1914,13 @@ body[data-density='spacious'] th, body[data-density='spacious'] td { padding-top
 .chip-rail-item:disabled { cursor: not-allowed; opacity: 0.5; }
 .chip-rail-stretch > .chip-rail-item { flex: 1 0 auto; }
 body.lang-km .chip-rail-item { line-height: var(--km-line-height, 1.6); }
+
+/* THE DETAILS OF A ROW BESIDE THE LIST (owner, 30 Dec: so many empty spaces to utilize, no need to blur or darken, not blocked).
+   From 1024 px a window that shows one row of the page's list stands at the right; the page makes room, stays usable and is not
+   dimmed. Typed work in the window (.window-beside-held) holds the page: a press on it asks first. Twice the class: utilities lose. */
+@media (min-width: 1024px) {
+  .window-beside.window-beside { align-items: flex-start; justify-content: flex-end; padding: 3.5rem calc(8px + env(safe-area-inset-right, 0px)) 8px 8px !important; overflow: hidden; background: transparent; pointer-events: none; }
+  .window-beside.window-beside > * { width: 28rem; max-width: 28rem; max-height: calc(100 * var(--app-vh, 1vh) - 4rem); margin: 0; border: 1px solid var(--ui-line-2); border-radius: var(--ui-radius-lg); pointer-events: auto; }
+  .window-beside.window-beside-held { pointer-events: auto; }
+  body:has(> .window-beside) main { padding-right: calc(28rem + 16px + env(safe-area-inset-right, 0px)); }
+}

@@ -45,6 +45,8 @@ type ModalProps = {
    * Escape or a tap outside answer as `onClose`, ahead of the window under it.
    */
   question?: boolean
+  /** The details of a list's row: from 1024 px they stand beside the list and the page stays usable (styles/main.css, .window-beside). */
+  beside?: boolean
   wide?: boolean
   size?: ModalSize
   // Lets the operator drag the modal window around by its header -- added
@@ -78,7 +80,7 @@ type ModalProps = {
   unsavedChanges: UnsavedChangesDeclaration
 }
 
-export default function Modal({ title, onClose, children, wide, size, draggable, headerExtra, onMinimize, closeAffordance = 'visible', closeDisabled = false, keyboard = false, question = false, layer = 'default', bare = false, unsavedChanges }: ModalProps) {
+export default function Modal({ title, onClose, children, wide, size, draggable, headerExtra, onMinimize, closeAffordance = 'visible', closeDisabled = false, keyboard = false, question = false, beside = false, layer = 'default', bare = false, unsavedChanges }: ModalProps) {
   const titleId = useId()
   const { t } = useApp()
   const tr = (key: string, fallback: string): string => {
@@ -101,6 +103,8 @@ export default function Modal({ title, onClose, children, wide, size, draggable,
     'max-w-2xl'
 
   const [offset, setOffset] = useState({ x: 0, y: 0 })
+  // Typed work holds the page: a press on it asks first, as it does over a window in the middle.
+  const besideClass = !beside ? '' : unsavedChanges === 'read-only' || ('dirty' in unsavedChanges && !unsavedChanges.dirty) ? ' window-beside' : ' window-beside window-beside-held'
   // The X stands above the window's corner (owner, 27 Dec).
   const closeAbove = closeAffordance === 'visible' && !question && !bare
   const pressedOutsideRef = useRef(false)
@@ -193,7 +197,7 @@ export default function Modal({ title, onClose, children, wide, size, draggable,
     // -- a toast confirming an action taken while a modal is open should
     // stay visible on top of it, not get hidden behind the backdrop.
     <div
-      className={`modal-viewport-safe ${closeAbove ? 'window-close-room' : ''} pointer-events-auto fixed inset-0 bg-black/50 flex items-start sm:items-center justify-center ${layer === 'top' ? 'z-[1090]' : layer === 'nested' ? 'z-[1070]' : 'z-[1050]'} overflow-y-auto sm:p-4`}
+      className={`modal-viewport-safe ${closeAbove ? 'window-close-room' : ''} pointer-events-auto fixed inset-0 bg-black/50 flex items-start sm:items-center justify-center ${layer === 'top' ? 'z-[1090]' : layer === 'nested' ? 'z-[1070]' : 'z-[1050]'} overflow-y-auto sm:p-4${besideClass}`}
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}

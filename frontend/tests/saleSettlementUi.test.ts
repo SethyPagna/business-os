@@ -394,7 +394,7 @@ assert.doesNotMatch(statusConfirmSurface, /if \(statusPrompt\.mode === 'single'\
 assert.match(salesSource, /useEffect\(\(\) => \(\) => \{\s*pendingStatusResultRef\.current\?\.settle\(false\)\s*pendingStatusResultRef\.current = null/, 'Sales unmount releases an open confirmation request before clearing page state')
 assert.match(modalSource, /setSettlementSession\(\(current\) => advanceSettlementReviewVersion\(current, result\)\)/, 'the next same-modal payment review advances to the committed status version')
 assert.match(modalSource, /settlementSession\.exchangeRate/, 'the editor and coverage preview use the frozen settings rate')
-assert.match(modalSource, /useCloseGuard\(\{ dirty: settlementDirty \|\| addLines.length > 0/, 'edited tender, item and amendment rows are protected by the standard close guard')
+assert.match(modalSource, /const typedWork = settlementDirty \|\| addLines.length > 0[^\n]*\n[^\n]*useCloseGuard\(\{ dirty: typedWork \}/, 'edited tender, item and amendment rows are protected by the standard close guard')
 assert.match(modalSource, /setStatusReviewRequestId\(\(requestId\) => requestId \+ 1\)/, 'Record payment explicitly opens the status review step')
 assert.match(workflowSource, /reviewRequestId > 0\) setStep\('review'\)/, 'the workflow honors an external review request without changing its normal destination flow')
 assert.doesNotMatch(modalSource, /payment_method:\s*method[\s\S]{0,120}amount_paid_usd/, 'settlement no longer sends derived payment aggregates')
