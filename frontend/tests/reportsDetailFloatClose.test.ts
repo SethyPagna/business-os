@@ -243,7 +243,12 @@ try {
   }
 
   await check('a row click opens the detail float', async () => {
+    // What is painted: the panel's place in every frame from its first one on (owner, 30 Dec: "looks like a glitch").
+    await evaluate(`(() => { window.__places=[]; const look=()=>{ const p=document.querySelector('[role="dialog"]'); if(p){ const r=p.getBoundingClientRect(); window.__places.push([Math.round(r.left),Math.round(r.top)].join()) } if(window.__places.length<8) requestAnimationFrame(look) }
+      new MutationObserver((_list, observer)=>{ if(document.querySelector('[role="dialog"]')){ observer.disconnect(); look() } }).observe(document.body,{childList:true}) })()`)
     assert.equal(await openRow(), true, 'clicking a report row opens its detail float')
+    const places = await waitFor(async () => { const seen = await evaluate<string[]>('window.__places'); return seen.length >= 8 ? seen : null })
+    assert.equal(new Set(places).size, 1, `the panel is drawn at its row from its first frame on, never somewhere else first (${[...new Set(places)].join(' -> ')})`)
   })
 
   await check('an unrelated re-render of the view leaves the float open', async () => {

@@ -1,5 +1,5 @@
 import X from 'lucide-react/dist/esm/icons/x.js'
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import KeyboardRoom from '../KeyboardRoom.tsx'
 import { listOwnsEscape } from '../useDialogKeyboard.ts'
@@ -181,8 +181,9 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
     return () => window.removeEventListener('resize', onResize)
   }, [])
 
-  // Anchor position (desktop only) + outside-click / Escape handling.
-  useEffect(() => {
+  // Anchor position (desktop only) + outside-click / Escape handling. Measured before the first paint: the panel would be
+  // drawn in the middle of the screen for one frame and then jump to its row.
+  useLayoutEffect(() => {
     if (!open) return undefined
     // One measurement per FRAME, not one per scroll event. A capture-phase
     // scroll listener on `document` fires for every nested scroller and every
