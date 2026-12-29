@@ -12,7 +12,7 @@
 
 const assert = require('node:assert/strict')
 const { bootWorld } = require('./read-budget/world.cjs')
-const { writeShapes, measureWrite, resetSequence, returnOf } = require('./read-budget/writes.cjs')
+const { writeShapes, measureWrite, readsSwitches, routeStatements, resetSequence, returnOf } = require('./read-budget/writes.cjs')
 
 const LIMIT = 50
 const ID = {
@@ -20,15 +20,8 @@ const ID = {
   ret: (n) => `w-return-${n}-lines`,
 }
 
-// What the row counter does after the answer is no part of the route: it learns the switches once in a new isolate, then writes its row (lib/readBudgetCount.ts).
-const SWITCHES = (s) => /system_flags/i.test(s.raw) && JSON.stringify(s.values || []).includes('read_switches')
-function routeStatements(stmts) {
-  let end = stmts.length
-  while (end > 0 && (SWITCHES(stmts[end - 1]) || /quota_usage/.test(stmts[end - 1].raw))) end -= 1
-  return stmts.slice(0, end)
-}
 async function switchReads(world) {
-  return routeStatements((await world.last()).stmts || []).filter(SWITCHES).length
+  return routeStatements((await world.last()).stmts || []).filter(readsSwitches).length
 }
 
 async function measureAll(world, ids) {

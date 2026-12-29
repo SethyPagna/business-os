@@ -12,7 +12,7 @@
 const assert = require('node:assert/strict')
 const crypto = require('node:crypto')
 const { bootWorld } = require('./read-budget/world.cjs')
-const { writeShapes, measureWrite, resetSequence, lots } = require('./read-budget/writes.cjs')
+const { writeShapes, measureWrite, readsSwitches, routeStatements, resetSequence, lots } = require('./read-budget/writes.cjs')
 
 // A 2-line fast stock-in: the Free call-counted cap is 2 (lib/planTier.ts), so both lines are carried on Free(ON) and on Paid. A 3-line request
 // differs BY DESIGN (Free saves 2 and defers 1, Paid saves 3), so it is measured in test-call-counting-free-native.cjs, not compared here.
@@ -83,14 +83,6 @@ function firstDifference(a, b) {
   return 'none'
 }
 
-// What the row counter does after the answer is no part of the route: it learns the switches once in a new isolate, then writes its row (lib/readBudgetCount.ts).
-const SWITCHES = (s) => /system_flags/i.test(s.raw) && JSON.stringify(s.values || []).includes('read_switches')
-function routeStatements(stmts) {
-  let end = stmts.length
-  while (end > 0 && (SWITCHES(stmts[end - 1]) || /quota_usage/.test(stmts[end - 1].raw))) end -= 1
-  return stmts.slice(0, end)
-}
-
 async function runAll(world) {
   resetSequence()
   const results = {}
@@ -103,7 +95,7 @@ async function runAll(world) {
     assert.ok(shape, `unknown shape ${id}`)
     const m = await measureWrite(world, shape)
     results[id] = { status: m.status, code: m.code, calls: m.calls, bgError: m.bgError, tables: await snapshotDelta(world, previous), changed: m.changed,
-      switchReads: routeStatements((await world.last()).stmts || []).filter(SWITCHES).length }
+      switchReads: routeStatements((await world.last()).stmts || []).filter(readsSwitches).length }
   }
   return results
 }

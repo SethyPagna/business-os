@@ -18,7 +18,7 @@ const assert = require('node:assert/strict')
 const { createHash } = require('node:crypto')
 const fs = require('node:fs')
 const { bootWorld } = require('./read-budget/world.cjs')
-const { writeShapes, measureWrite, resetSequence } = require('./read-budget/writes.cjs')
+const { writeShapes, measureWrite, routeStatements, resetSequence } = require('./read-budget/writes.cjs')
 const { loadMoveCapture } = require('./harness/move_capture_load.cjs')
 
 const MUTANTS = {
@@ -119,7 +119,10 @@ async function routePass(world, shapes) {
   for (const shape of shapes) {
     try {
       const m = await measureWrite(world, shape)
-      results.set(shape.id, { status: m.status, code: m.code, calls: m.calls, statements: m.statements, rowsRead: m.rowsRead, rowsWritten: m.rowsWritten, ms: m.ms, changed: m.changed, answer: steady(m.json), bgError: m.bgError })
+      // The capture adds rows, so one pass can cross the row counter's line and the other not: what it does after the answer is left out of both.
+      const all = (await world.last()).stmts || []
+      const after = all.length - routeStatements(all).length
+      results.set(shape.id, { status: m.status, code: m.code, calls: m.calls - after, statements: m.statements - after, rowsRead: m.rowsRead, rowsWritten: m.rowsWritten, ms: m.ms, changed: m.changed, answer: steady(m.json), bgError: m.bgError })
     } catch (error) {
       results.set(shape.id, { thrown: String(error.message).replace(/\d+/g, 'N').slice(0, 200) })
     }
