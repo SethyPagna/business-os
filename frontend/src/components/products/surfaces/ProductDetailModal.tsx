@@ -501,7 +501,7 @@ export default function ProductDetailModal({
           <div className={`min-h-0 flex-1 space-y-2.5 overflow-auto px-4 ${folding ? 'pb-3 pt-1' : 'py-3'}`}>
             {folding ? (renderStock ? renderStock(stockLine) : stockLine) : (
               // Phones: one column. sm and up: identity rows left, prices and stock right, split by a thin divider; the links row spans both.
-              <div className="grid grid-cols-1 gap-y-2.5 sm:grid-cols-2 sm:gap-x-5 sm:divide-x sm:divide-gray-100 dark:sm:divide-gray-700">
+              <div className="beside-stack grid grid-cols-1 gap-y-2.5 sm:grid-cols-2 sm:gap-x-5 sm:divide-x sm:divide-gray-100 dark:sm:divide-gray-700">
                 <div className="min-w-0 space-y-2.5 sm:pr-5">{identityRows}</div>
                 <div className="min-w-0 space-y-2.5 border-t border-gray-100 pt-2.5 dark:border-gray-700 sm:border-t-0 sm:pl-5 sm:pt-0">
                   {priceLine}

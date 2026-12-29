@@ -116,7 +116,7 @@ test('the details of a sale, a product and a customer stand beside the list', as
       const list = page.locator('main')
       const panel = page.locator('body > .window-beside > *')
       for (const row of [first, second]) {
-        await list.getByText(row, { exact: true }).filter({ visible: true }).first().click()
+        await list.getByText(row).filter({ visible: true }).first().click()
         await expect(panel, `${width} ${name} ${row}`).toBeVisible({ timeout: 15_000 })
         await expect(panel.getByText(row).first(), `${width} ${name} shows ${row}`).toBeVisible({ timeout: 15_000 })
       }

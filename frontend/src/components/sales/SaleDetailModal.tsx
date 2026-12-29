@@ -2015,7 +2015,7 @@ export default function SaleDetailModal({
         </div> : null}
         <div className="modal-scroll space-y-4 p-4" {...(bodyLocked ? { tabIndex: 0, role: 'region', 'aria-label': translateOr('sale_details', 'Sale details', 'ព័ត៌មានលម្អិតការលក់') } : {})}>
         <div ref={bodyRef} className="space-y-4">
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="beside-stack grid gap-4 md:grid-cols-2">
             <SectionCard title={t('sale') || 'Sale'}>
               <DetailRowGroup>
                 <div className="hidden sm:block"><DetailRow label={t('cashier') || 'Cashier'} value={sale.cashier_name} /></div>

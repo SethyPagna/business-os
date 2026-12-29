@@ -1922,5 +1922,10 @@ body.lang-km .chip-rail-item { line-height: var(--km-line-height, 1.6); }
   .window-beside.window-beside { align-items: flex-start; justify-content: flex-end; padding: 3.5rem calc(8px + env(safe-area-inset-right, 0px)) 8px 8px !important; overflow: hidden; background: transparent; pointer-events: none; }
   .window-beside.window-beside > * { width: 28rem; max-width: 28rem; max-height: calc(100 * var(--app-vh, 1vh) - 4rem); margin: 0; border: 1px solid var(--ui-line-2); border-radius: var(--ui-radius-lg); pointer-events: auto; }
   .window-beside.window-beside-held { pointer-events: auto; }
+  /* Two columns of a wide window stand below each other here, or words break in the middle. */
+  .window-beside .beside-stack { grid-template-columns: minmax(0, 1fr); }
+  .window-beside .beside-stack[class*='divide-x'] > * { border-left-width: 0 !important; }
+  /* The section tabs keep a row of their own when the page is this narrow. */
+  body:has(> .window-beside) [data-section-tabs] { flex: 1 0 100%; }
   body:has(> .window-beside) main { padding-right: calc(28rem + 16px + env(safe-area-inset-right, 0px)); }
 }
