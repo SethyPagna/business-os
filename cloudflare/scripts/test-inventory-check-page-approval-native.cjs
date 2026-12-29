@@ -14,10 +14,11 @@ const { person } = require('./harness/inv-app.cjs')
 const FRONTEND = path.join(__dirname, '../../frontend/src')
 const BRANCH = 1, COUNTED = 132, DATED = 130, DATELESS = 131
 const BLIND = person(95, 'employee', { ...COUNTER, inventory_check_show_stock: false })
+const NARROW = person(96, 'approver', { ...COUNTER, inventory_check_approve: true, inventory: true, 'inventory:view': false })
 let controller, choices, order
 
 const world = (edits) => {
-  const w = buildWorld(edits)
+  const w = buildWorld(edits, { narrow: NARROW })
   w.raw.prepare('INSERT INTO roles(id,name,code,permissions) VALUES(?,?,?,?)').run([95, 'R95', BLIND.role_code, BLIND.role_permissions])
   w.raw.prepare('INSERT INTO users(id,username,name,password,role_id,permissions,organization_id,is_active) VALUES(?,?,?,?,?,?,?,1)').run([95, BLIND.username, BLIND.name, 'unused', 95, BLIND.permissions, BLIND.organization_id])
   w.raw.prepare("INSERT INTO user_sessions(user_id,token_hash,expires_at,last_seen_at) VALUES(?,?,'2099-01-01T00:00:00.000Z',CURRENT_TIMESTAMP)").run([95, createHash('sha256').update('token-95').digest('hex')])
@@ -30,7 +31,7 @@ const dateQty = (w, batch) => w.row('SELECT quantity AS q FROM branch_batch_stoc
 /** One of the page's transport files as it is, with only its HTTP layer led to the world. A refusal is thrown as the page's client throws it. */
 function transport(w, file) {
   const apiFetch = async (method, url, body) => {
-    const answer = await w.call('admin', method, url, body)
+    const answer = await w.call(w.approver ?? 'admin', method, url, body)
     if (answer.status >= 400) throw Object.assign(new Error(answer.json.error || answer.json.code), answer.json, { status: answer.status })
     return answer.json
   }
@@ -119,6 +120,21 @@ async function foundWithoutDate(w) {
   assert.equal(await page.actions().decideLine({ productId: DATELESS, action: 'reject' }), true)
   assert.equal(qty(w, DATELESS), 0)
 }
+/**
+ * An approver with only the rights approving needs: Inventory may be adjusted, not viewed, and there is no till and no sales page. He is refused the product's dates (403, what
+ * InventoryCheckApprovalCause falls back on); the count's own list gives him the dates with stock, and the higher count is approved with one of them.
+ */
+async function narrowApprover(w) {
+  w.approver = 'narrow'
+  await submit(w, 'emp1', { productId: DATED, countedQuantity: qty(w, DATED) + 2, seenQuantity: qty(w, DATED), note: 'Found behind the shelf' })
+  const page = await open(w), [older] = batchesOf(DATED), before = [qty(w, DATED), dateQty(w, older)]
+  await assert.rejects(page.dates(DATED), (error) => error.status === 403)
+  const { lots } = await transport(w, 'inventoryChecksTransport.ts').readInventoryCheckLots({ productId: DATED, branchId: BRANCH })
+  assert.deepEqual(lots.map((lot) => [lot.batchId, lot.quantity]), batchesOf(DATED).map((batch) => [batch, dateQty(w, batch)]))
+  await page.actions().decideApproval('approve', undefined, choices.lineChoices(page.items, page.approval, { [DATED]: { found: older } }))
+  assert.deepEqual([page.said, page.refused], [{}, {}])
+  assert.deepEqual([qty(w, DATED), dateQty(w, older)], before.map((units) => units + 2))
+}
 
 async function main() {
   controller = await import('../../frontend/src/components/inventory/inventoryCheckApprovalController.ts')
@@ -130,6 +146,7 @@ async function main() {
     ['a blind count that was higher is modified and approved', () => modifyWithoutWords(world(), 2)],
     ['units found of a product without stock go on an empty received date', () => foundOnEmptyDate(world())],
     ['units found of a product without any received date can only be rejected', () => foundWithoutDate(world())],
+    ['an approver who may not view Inventory approves a higher count', () => narrowApprover(world())],
   ]) {
     try { await run(); console.log(`PASS ${name}`) } catch (error) { failures.push(name); console.log(`FAIL ${name}\n     ${String(error && error.stack || error).split('\n').slice(0, 8).join('\n     ')}`) }
   }

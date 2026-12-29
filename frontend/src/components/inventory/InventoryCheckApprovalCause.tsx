@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
 import { getProductBatches, type ProductBatch } from '../../api/batchesTransport.ts'
-import type { InventoryCheckApproval, InventoryCheckSessionItem } from '../../api/inventoryChecksTransport.ts'
+import { readInventoryCheckLots, type InventoryCheckApproval, type InventoryCheckSessionItem } from '../../api/inventoryChecksTransport.ts'
 import { batchDisplayLabel } from '../../utils/batchLabel.ts'
 import { sortLotsForDisplay } from '../../utils/lotDisplayOrder.ts'
 import { stockReasonWords } from '../../utils/stockKindNote.ts'
@@ -53,14 +53,24 @@ export default function InventoryCheckApprovalCause({ item, branchId, approval, 
   </div>
 }
 
-/** The received date of units counted above stock: any of the product's dates, also one without stock, as the stock window's Set lists them. Read when the line is first shown. */
+type DateChoice = Pick<ProductBatch, 'id' | 'received_at' | 'lot_code' | 'batch_number' | 'quantity'>
+/** The product's received dates, also those without stock, as the stock window's Set lists them. An approver who may not view Inventory is refused that read: the count's own list holds the dates with stock. */
+async function readDateChoices(productId: number, branchId: number): Promise<DateChoice[]> {
+  try { return sortLotsForDisplay((await getProductBatches(productId, branchId)).batches) } catch (cause) {
+    if ((cause as { status?: unknown })?.status !== 403) throw cause
+    const { lots } = await readInventoryCheckLots({ productId, branchId })
+    return sortLotsForDisplay(lots.map(lot => ({ id: lot.batchId, received_at: lot.receivedAt, lot_code: lot.lotCode ?? null, batch_number: lot.batchNumber ?? null, quantity: lot.quantity })))
+  }
+}
+
+/** The received date of units counted above stock, read when the line is first shown. */
 function ReceivedDate({ productId, branchId, value, missing, busy, onChange, tr }: { productId: number; branchId: number; value: number | ''; missing: boolean; busy: boolean; onChange: (found: number | '') => void; tr: Translate }) {
-  const [rows, setRows] = useState<readonly ProductBatch[] | null>(null)
+  const [rows, setRows] = useState<readonly DateChoice[] | null>(null)
   const [failed, setFailed] = useState(false)
   const [reads, setReads] = useState(0)
   useEffect(() => {
     let left = false
-    getProductBatches(productId, branchId).then(answer => { if (!left) setRows(sortLotsForDisplay(answer.batches)) }, () => { if (!left) setFailed(true) })
+    readDateChoices(productId, branchId).then(dates => { if (!left) setRows(dates) }, () => { if (!left) setFailed(true) })
     return () => { left = true }
   }, [productId, branchId, reads])
   if (rows && !rows.length) return <p data-approval-date-none className="text-amber-700 dark:text-amber-300">{tr('inventory_check_date_none_hint', 'No received date to choose. Reject this line and use Stock In.')}</p>
