@@ -261,6 +261,23 @@ checks['phone numbers: only the own number counts, a held number is refused, a n
   assert.deepEqual(w.rows('SELECT phone FROM portal_accounts'), [{ phone: STORED_PHONE }], 'a sign-in goes by the Telegram account; the shop keeps the number it knows')
 }
 
+checks['a forwarded contact card proves no number, not even the own card: it can be from before the number had a new owner'] = async (w) => {
+  const former = person(666003)
+  const { token } = await w.browser().start()
+  says(await w.telegram(former.presses(token)), /share your phone number/)
+  const before = counts(w)
+  const marks = { forward_origin: { type: 'user', date: 1600000000, sender_user: { id: 666003 } }, forward_date: 1600000000, forward_from: { id: 666003 } }
+  for (const fields of [marks, ...Object.entries(marks).map(([key, value]) => ({ [key]: value }))]) {
+    const card = former.shares(PHONE)
+    Object.assign(card.message, fields)
+    const { value, written } = await w.measure(() => w.telegram(card))
+    says(value, /Use the Share my phone number button/)
+    assert.equal(written, 0, Object.keys(fields).join())
+  }
+  assert.deepEqual(counts(w), before)
+  says(await w.telegram(former.shares(PHONE)), /Done/)
+}
+
 checks['thousands of starts: no row; five tries for a person; thirty new members an hour'] = async (w) => {
   const { written, calls } = await w.measure(async () => { for (let i = 0; i < 300; i += 1) await w.browser().start() })
   assert.equal(written, 0)
@@ -484,6 +501,8 @@ const faults = [
   ['the database fails half way: no half sign-in, and the next try works', 'routes/portalTelegram.ts', "    return c.json(botMethod(update, { id: 'R-LATER', lang: languageOf(update) }))", '    throw error'],
   ['no log line holds a person, a link or a secret', 'routes/portalTelegram.ts', "error instanceof Error ? error.message : 'unknown')", 'JSON.stringify(update))'],
   ['phone numbers: only the own number counts, a held number is refused, a new number keeps the account', 'lib/portalTelegramToken.ts', '|| userId !== fromId', ''],
+  ['a forwarded contact card proves no number, not even the own card: it can be from before the number had a new owner', 'lib/portalTelegramToken.ts', 'message.forward_origin !== undefined || ', ''],
+  ['a forwarded contact card proves no number, not even the own card: it can be from before the number had a new owner', 'lib/portalTelegramToken.ts', ' || message.forward_from !== undefined', ''],
 ]
 
 async function main() {

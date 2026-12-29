@@ -354,13 +354,17 @@ export function classifyUpdate(body: unknown): ClassifiedUpdate {
   return hasMessage ? classifyMessage(body.message) : classifyCallback(body.callback_query)
 }
 
+// A forwarded card can be old: its number may have a new owner by now. Only the button sends the number Telegram knows today.
+const isForwarded = (message: Record<string, unknown>) =>
+  message.forward_origin !== undefined || message.forward_date !== undefined || message.forward_from !== undefined
+
 function classifyMessage(message: unknown): ClassifiedUpdate {
   if (!isRecord(message) || !isRecord(message.chat) || message.chat.type !== 'private') return IGNORE
   const from = message.from
   if (!validSender(from) || message.chat.id !== from.id) return IGNORE
   const languageCode = languageOf(from)
   if (isRecord(message.contact)) {
-    return { kind: 'contact', fromId: from.id, languageCode, contact: { userId: message.contact.user_id, phoneNumber: message.contact.phone_number, firstName: rawName(from.first_name), lastName: rawName(from.last_name) } }
+    return { kind: 'contact', fromId: from.id, languageCode, contact: { userId: isForwarded(message) ? null : message.contact.user_id, phoneNumber: message.contact.phone_number, firstName: rawName(from.first_name), lastName: rawName(from.last_name) } }
   }
   const start = typeof message.text === 'string' ? /^\/start ([A-Za-z0-9_-]{51})$/.exec(message.text) : null
   if (start) return { kind: 'start', fromId: from.id, token: start[1], languageCode }
