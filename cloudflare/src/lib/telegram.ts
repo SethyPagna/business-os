@@ -1994,11 +1994,14 @@ export async function sendTelegramGovernorAlert(env: Env, input: GovernorAlertIn
 export type SystemJob = 'backup' | 'drive-copy' | 'import' | 'bulk-delete' | 'pictures' | 'cleanup' | 'daily-totals'
 export type SystemArea = 'sales' | 'returns' | 'products' | 'inventory' | 'reports' | 'dashboard' | 'contacts' | 'branches' | 'settings' | 'website'
   | 'sign-in' | 'users' | 'backup' | 'import' | 'library' | 'shift' | 'expenses' | 'promotions' | 'bell' | 'jobs'
+export type MonthStage = 'half' | 'amber' | 'red' | 'black' | 'off' | 'start'
 export type SystemAlarm =
   | { kind: 'job'; job: SystemJob }
   | { kind: 'server-errors'; count: number; area: SystemArea | null }
   /** A daily limit past 70% (warn) or 90% (critical); `day` is the UTC day it is counted in. */
   | { kind: 'limit'; what: 'cache'; zone: 'warn' | 'critical'; percent: number; day: string }
+  /** The month of a Turso database: half used, past 70%, past 85% (big reports pause), past 95% (only selling goes on); or the guard is off, or began on the day `since` without a starting figure. `until` is the day it starts anew. */
+  | { kind: 'month-limit'; stage: MonthStage; percent: number; month: string; until: string; since?: string }
   | { kind: 'database-limit'; daily: boolean }
   | { kind: 'database-unreachable' }
 /** Everything a send needs apart from the bot token, so it can be kept where a database failure does not reach it. */
@@ -2052,6 +2055,32 @@ export function formatSystemAlarm(shopLabel: string, alarm: SystemAlarm): string
       words(limit.effect),
     ].join('\n')
   }
+  if (alarm.kind === 'month-limit') {
+    const percent = Math.max(0, Math.min(100, Math.floor(Number(alarm.percent) || 0)))
+    const until = cleanLine(alarm.until, 10)
+    if (alarm.stage === 'off') {
+      return [
+        `⚠️ ${bi("Nobody counts this month's use of the database", 'គ្មានអ្នករាប់ការប្រើមូលដ្ឋានទិន្នន័យខែនេះទេ')}`,
+        shop,
+        bi('No warning comes before the limit. At 100% selling stops too.', 'គ្មានការជូនដំណឹងមុនដល់ដែនកំណត់ទេ។ នៅ 100% ការលក់ក៏ឈប់ដែរ។'),
+      ].join('\n')
+    }
+    if (alarm.stage === 'start') {
+      const since = cleanLine(alarm.since, 10)
+      return [
+        `⚠️ ${bi("This month's count of the database is not complete", 'ការរាប់មូលដ្ឋានទិន្នន័យខែនេះមិនពេញលេញ')}`,
+        shop,
+        bi(`It began on ${since}. What was used before is missing.`, `វាចាប់ផ្ដើមនៅ ${since}។ អ្វីដែលបានប្រើមុននោះមិនមានទេ។`),
+      ].join('\n')
+    }
+    return [
+      `${alarm.stage === 'black' ? '⛔' : '⚠️'} ${bi(`The database has used ${percent}% of this month's allowance`, `មូលដ្ឋានទិន្នន័យបានប្រើ ${percent}% នៃដែនកំណត់ខែនេះ`)}`,
+      shop,
+      alarm.stage === 'black' ? bi(`Only selling, payments, returns, shifts and Stock In work until ${until}. At 100% they stop too.`, `មានតែការលក់ ការទូទាត់ ការប្រគល់មកវិញ វេន និងការបញ្ចូលស្តុក ដែលដំណើរការដល់ ${until}។ នៅ 100% ក៏ឈប់ដែរ។`)
+        : alarm.stage === 'red' ? bi(`Big reports, long dates and exports are paused until ${until}. At 100% selling stops too.`, `របាយការណ៍ធំ កាលបរិច្ឆេទវែង និងការនាំចេញ ត្រូវបានផ្អាកដល់ ${until}។ នៅ 100% ការលក់ក៏ឈប់ដែរ។`)
+          : bi(`Nothing stops. It starts anew on ${until}.`, `គ្មានអ្វីឈប់ទេ។ វាចាប់ផ្ដើមថ្មីនៅ ${until}។`),
+    ].join('\n')
+  }
   if (alarm.kind === 'database-unreachable') {
     return [
       `⛔ ${bi('The database does not answer. The shop cannot save.', 'មូលដ្ឋានទិន្នន័យមិនឆ្លើយតបទេ។ ហាងមិនអាចរក្សាទុកបានទេ។')}`,
@@ -2086,6 +2115,8 @@ export async function sendSystemAlarm(env: Env, target: SystemAlarmTarget, alarm
 export type ReadsLineFigures = {
   total: number | null; before: number | null; top: { area: SystemArea | null; rows: number }[]; warned: (SystemArea | null)[]
   heavy: number; heavyAreas: (SystemArea | null)[]; heavyLimit: number
+  /** Percent of a Turso database's month, margin included; null or missing without one. */
+  month?: { read: number; written: number } | null
 }
 export type ReadsLineTarget = { chatId: string; threadId: number; language: TelegramLanguage }
 const OTHER_AREA: Words = { en: 'Other', km: 'ផ្សេងៗ' }
@@ -2109,6 +2140,10 @@ export function formatReadsLine(figures: ReadsLineFigures): string {
       const limit = figures.heavyLimit.toLocaleString('en-US')
       const many = figures.heavy === 1 ? 'request' : 'requests'
       parts.push(en ? `${figures.heavy} ${many} read more than ${limit} rows: ${names(figures.heavyAreas)}.` : `សំណើ ${figures.heavy} បានអានលើសពី ${limit} ជួរ៖ ${names(figures.heavyAreas)}។`)
+    }
+    if (figures.month) {
+      const { read, written } = figures.month
+      parts.push(en ? 'This month, margin included: ' + `${read}% read, ${written}% written.` : `ខែនេះ រួមទាំងបម្រុង៖ អាន ${read}% សរសេរ ${written}%។`)
     }
     return parts.join(' ')
   }

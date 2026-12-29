@@ -34,8 +34,8 @@
 // NOT COUNTED: code that calls env.DB.prepare()/batch() directly instead of
 // going through D1Compat (lib/maintenance.ts, lib/productWrites.ts,
 // lib/backup.ts and a handful of route sites). Those statements are invisible
-// here until they move onto D1Compat. The queue() consumers in index.ts run
-// outside any scope and are not counted either.
+// here until they move onto D1Compat. Of the queue() consumers in index.ts only
+// the import one runs in a scope (runBackground).
 // The separate invocation budget includes getMaintenance's raw dispatch and
 // attached background/late attempts. It is shared only by work belonging to
 // this invocation; it does not make other uninstrumented raw routes complete.

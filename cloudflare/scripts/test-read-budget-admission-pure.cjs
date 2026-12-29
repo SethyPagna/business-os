@@ -45,7 +45,7 @@ const counting = load(path.join(SRC, 'lib/readBudgetCount.ts'), { './requestMetr
 const clock = { t: Date.parse('2026-12-09T10:00:00Z') }
 const switches = { fresh: () => state.fresh, read: async () => { state.switchReads += 1; state.fresh = true; return { state: state.memoState } } }
 const counter = counting.createGovernorCounter({ now: () => clock.t, switches, log: () => {} })
-const admission = load(path.join(SRC, 'lib/readBudgetAdmission.ts'), { './readBudgetCount': { governorCounter: counter } })
+const admission = load(path.join(SRC, 'lib/readBudgetAdmission.ts'), { './readBudgetCount': { governorCounter: counter, hasMonthlyAllowance: counting.hasMonthlyAllowance } })
 const FREE = planTier.PLAN_LIMITS_BY_TIER.free
 const ENV = { PLAN_TIER: 'free', DB: { prepare() { state.dbCalls += 1; return { bind: () => ({ all: async () => ({ results: [{ resource: 'd1_rows_read', used: 0.96 * 5_000_000 }, { resource: 'd1_rows_written', used: 0 }], meta: { rows_read: 2, rows_written: 0 } }) }) } } } }
 
@@ -156,7 +156,7 @@ check('R1 enforcing: a refusal looks the session up; a lookup that throws serves
   const refused = await run(context({ path: '/api/reports/overview' }), { authenticates: false })
   assert.equal(refused.seen.ran, false)
   assert.equal(refused.status, 429)
-  assert.equal(JSON.parse(refused.body).code, 'daily_limit_sales_only')
+  assert.equal(JSON.parse(refused.body).code, 'read_budget_reserved')
   assert.match(JSON.parse(refused.body).error, /receipts and Stock In work until 07:00 \(Cambodia time\)/, 'U6 the 429 text names Stock In, as the alert and the screens do')
   assert.doesNotMatch(refused.body, /receiving stock/)
   assert.equal(state.dbCalls, 0, 'a refusal makes no D1 call of its own (the lookup is the stub)')
@@ -186,7 +186,7 @@ check('R1 after-response work that throws never changes the response (the header
 check('an authenticated shadow response carries X-BOS-Budget and the Paid plan never refuses', async () => {
   await startAs('shadow', { zone: 'black' })
   const out = await run(context({ path: '/api/reports/overview' }))
-  assert.match(out.response.headers.get('X-BOS-Budget') || '', /^zone=black;.*would=daily_limit_sales_only$/)
+  assert.match(out.response.headers.get('X-BOS-Budget') || '', /^zone=black;.*would=read_budget_reserved$/)
   assert.equal(out.status, 200, 'shadow never refuses')
 })
 
@@ -221,7 +221,7 @@ check('T4 no Telegram alert on a plan that does not enforce: Paid never alerts (
   for (const [label, planModule, mode, expected] of [['paid shadow', planTierPaid, 'shadow', 0], ['paid on', planTierPaid, 'on', 0], ['free shadow', planTier, 'shadow', 1], ['free on', planTier, 'on', 1]]) {
     reset('off')
     state.alertDue = true
-    const adm = load(path.join(SRC, 'lib/readBudgetAdmission.ts'), { './readBudgetCount': { governorCounter: sameCounter(mode) }, './planTier': planModule })
+    const adm = load(path.join(SRC, 'lib/readBudgetAdmission.ts'), { './readBudgetCount': { governorCounter: sameCounter(mode), hasMonthlyAllowance: counting.hasMonthlyAllowance }, './planTier': planModule })
     const c = context({ path: '/api/branches', attempted: 3 })
     await adm.readBudgetAdmission(c, async () => { c.vars.user = state.user })
     calls.push(`${label}=${state.alerts}`)
