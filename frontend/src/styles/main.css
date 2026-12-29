@@ -1921,7 +1921,7 @@ body.lang-km .chip-rail-item { line-height: var(--km-line-height, 1.6); }
 @media (min-width: 1024px) {
   body { --beside-width: clamp(24rem, 37vw, 28rem); }
   .window-beside.window-beside { align-items: flex-start; justify-content: flex-end; padding: 3.5rem calc(8px + env(safe-area-inset-right, 0px)) 8px 8px !important; overflow: hidden; background: transparent; pointer-events: none; }
-  .window-beside.window-beside > * { width: var(--beside-width); max-width: var(--beside-width); max-height: calc(100 * var(--app-vh, 1vh) - 4rem - var(--kb-inset, 0px)); margin: 0; border: 1px solid var(--ui-line-2); border-radius: var(--ui-radius-lg); pointer-events: auto; }
+  .window-beside.window-beside > * { width: var(--beside-width); max-width: var(--beside-width); max-height: calc(100 * var(--app-vh, 1vh) - 4rem - var(--kb-inset, 0px) - var(--old-app-bar, 0px)); margin: 0; border: 1px solid var(--ui-line-2); border-radius: var(--ui-radius-lg); pointer-events: auto; }
   /* A free page keeps the bell and what it opens above the window. */
   .window-beside.window-beside:not(.window-beside-held) { z-index: 1005; }
   .window-beside.window-beside-held { pointer-events: auto; }

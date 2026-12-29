@@ -1464,8 +1464,11 @@ export default function SaleDetailModal({
     if (!saleId) return
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
     if (takesFocus) requestAnimationFrame(() => closeButtonRef.current?.focus())
-    // The list may have been scrolled meanwhile, or another row pressed.
-    return () => previousFocus?.focus({ preventScroll: true })
+    // The list may have been scrolled meanwhile, or another row pressed: that one keeps the focus.
+    return () => {
+      const active = document.activeElement
+      if (!active || active === document.body || !active.isConnected || modalPanelRef.current?.contains(active)) previousFocus?.focus({ preventScroll: true })
+    }
   }, [saleId, takesFocus])
 
   // The review dialogs drawn above this window; they do not take the keyboard themselves.

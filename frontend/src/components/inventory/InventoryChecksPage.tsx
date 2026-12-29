@@ -403,8 +403,8 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
   const errorNow = useRef(''); errorNow.current = writeError
   const [errorBefore, setErrorBefore] = useState('')
   useEffect(() => { if (!writeError) setErrorBefore('') }, [writeError])
-  const openDetail = useCallback((product: InventoryCheckProduct) => { setCountFocus(false); setErrorBefore(errorNow.current); setDetail(product) }, [])
-  const openCount = useCallback((product: InventoryCheckProduct) => { setCountFocus(true); setErrorBefore(errorNow.current); setDetail(product) }, [])
+  const openDetail = useCallback((product: InventoryCheckProduct) => { setCountFocus(false); setErrorBefore(errorNow.current); setDetailsId(''); setDetail(product) }, [])
+  const openCount = useCallback((product: InventoryCheckProduct) => { setCountFocus(true); setErrorBefore(errorNow.current); setDetailsId(''); setDetail(product) }, [])
   const [advanceRequest, setAdvanceRequest] = useState<{ id: InventoryCheckProduct['id']; token: number }>()
   const [fixStock, setFixStock] = useState<FixStockOpening | null>(null)
   const [costFor, setCostFor] = useState<InventoryCheckProduct | null>(null)

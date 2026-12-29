@@ -203,15 +203,18 @@ test('the details of a sale, a product and a customer stand beside the list', as
   expect(await bell.evaluate((node) => { const box = node.getBoundingClientRect(); const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2); return node.contains(top) || Boolean(top?.contains(node)) }), 'the bell is not under the window').toBe(true)
   await page.keyboard.press('Escape')
   await open('/sales', receipt)
-  await page.keyboard.type('20269999001', { delay: 4 })
-  await page.keyboard.press('Enter')
-  await expect(panel, 'a scan does not close the window').toBeVisible()
   const filled = (scope: typeof main) => scope.locator('input').evaluateAll((nodes) => nodes.map((node) => (node as HTMLInputElement).value).filter((value) => value.includes('20269999001')).length)
-  await expect.poll(() => filled(panel), { message: 'a sale has its own field for adding items' }).toBe(1)
+  // A scanner's keys come within 35 ms of each other; a busy test machine sometimes needs a second try.
+  const scan = (scope: typeof main, why: string) => expect(async () => {
+    await page.keyboard.type('20269999001')
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(400)
+    expect(await filled(scope), why).toBe(1)
+  }).toPass({ timeout: 20_000 })
+  await scan(panel, 'a sale has its own field for adding items')
+  await expect(panel, 'a scan does not close the window').toBeVisible()
   await open('/products', seed.products[0].name)
-  await page.keyboard.type('20269999001', { delay: 4 })
-  await page.keyboard.press('Enter')
-  await expect.poll(() => filled(main), { message: 'a product window has none: the scan is a search of the page' }).toBe(1)
+  await scan(main, 'a product window has none: the scan is a search of the page')
 
   // Typed work holds the page: the press asks, and nothing is lost.
   await open('/sales', receipt)

@@ -2901,6 +2901,7 @@ function ProductsFullEditor() {
       const deletedIds = deletionRun.successes
         .filter((entry) => entry.value?.pending !== true)
         .map((entry) => Number(entry.item))
+      setDetailProduct((current) => (current && deletedIds.includes(Number(current.id)) ? null : current))
       const serverReceiptIds = deletionRun.successes
         .filter((entry) => entry.value?.pending !== true && Number(entry.value?.action_history_id || 0) > 0)
         .map((entry) => Number(entry.item))
