@@ -434,7 +434,7 @@ async function serialMergeStateFingerprint(d1, reversals, reparentTables) {
   saleAllocations.sort(byNumbers(['id']))
   returnAllocations.sort(byNumbers(['id']))
   for (const rows of Object.values(linkedRows)) rows.sort(byNumbers(['id']))
-  // The group of a loss is sorted later by people and is not part of a receipt (RECEIPT_FREE_COLUMNS, lib/undoAppliers.ts).
+  // The group of a loss is sorted later by people and is not part of a receipt (SORTED_LATER_COLUMNS, lib/undoAppliers.ts).
   for (const row of [adjustmentRows, ...Object.values(linkedRows)].flat()) delete row.removal_kind
   return JSON.stringify({ products, branchStock, batches, batchStock, movementHeads, adjustmentRows, productImages, stockSessions, linkedRows, promotionRules, childProducts, saleAllocations, returnAllocations })
 }
