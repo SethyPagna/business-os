@@ -1,0 +1,113 @@
+# One rehearsal step of the database copy against the Turso TEST database (cloudflare/scripts/test-db-copy-native.cjs).
+# Starts only by pushing a branch named lane/turso-go-r0-*, -r1-*, -r2-* or -r3-*; pushing anything else starts nothing.
+#   r0  the whole copy and the way back with a tiny shop, what Turso charges per statement, then the database is emptied
+#   r1  the full-size copy, checked row by row and figure by figure
+#   r2  a day of made-up work on Turso, then the way back at full size
+#   r3  a database update with the release kit, and one that must fail and leave nothing
+# A run that says "not finished" goes on where it stopped with "Re-run all jobs".
+# Held to these rules by cloudflare/scripts/test-turso-rehearsal-workflow-pure.cjs.
+name: Turso rehearsal
+
+on:
+  push:
+    branches:
+      - 'lane/turso-go-r0-**'
+      - 'lane/turso-go-r1-**'
+      - 'lane/turso-go-r2-**'
+      - 'lane/turso-go-r3-**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: turso-rehearsal
+  cancel-in-progress: false
+
+jobs:
+  rehearsal:
+    name: Rehearsal
+    runs-on: windows-latest
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check that both secrets are set
+        env:
+          TURSO_TEST_DB_URL: ${{ secrets.TURSO_TEST_DB_URL }}
+          TURSO_TEST_AUTH_TOKEN: ${{ secrets.TURSO_TEST_AUTH_TOKEN }}
+        run: |
+          $missing = @()
+          if ([string]::IsNullOrWhiteSpace($env:TURSO_TEST_DB_URL)) { $missing += 'TURSO_TEST_DB_URL' }
+          if ([string]::IsNullOrWhiteSpace($env:TURSO_TEST_AUTH_TOKEN)) { $missing += 'TURSO_TEST_AUTH_TOKEN' }
+          if ($missing.Count) {
+            Write-Output "::error::Missing secret: $($missing -join ', ')"
+            exit 1
+          }
+
+      - name: Which step, and its row caps
+        run: |
+          if ($env:GITHUB_REF_NAME -cnotmatch '^lane/turso-go-(r[0-3])-') {
+            Write-Output '::error::Not a rehearsal branch'
+            exit 1
+          }
+          $run = $Matches[1]
+          $caps = @{ r0 = 1000000, 60000; r1 = 15000000, 3500000; r2 = 10000000, 20000; r3 = 1000000, 60000 }
+          "COPY_RUN=$run" >> $env:GITHUB_ENV
+          "REHEARSAL_MAX_ROWS_READ=$($caps[$run][0])" >> $env:GITHUB_ENV
+          "REHEARSAL_MAX_ROWS_WRITTEN=$($caps[$run][1])" >> $env:GITHUB_ENV
+          if ($run -ne 'r0') { "COPY_SEED=read-budget" >> $env:GITHUB_ENV }
+
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.2
+          cache: npm
+          cache-dependency-path: cloudflare/package-lock.json
+
+      - name: Install packages (cloudflare)
+        working-directory: cloudflare
+        run: npm ci --no-audit --no-fund
+
+      - name: Take up what an unfinished run kept
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/rehearsal-keep
+          key: rehearsal-${{ env.COPY_RUN }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: rehearsal-${{ env.COPY_RUN }}-
+
+      - name: Run the step
+        working-directory: cloudflare
+        env:
+          COPY_TARGET: real
+          COPY_KEEP: ${{ runner.temp }}/rehearsal-keep
+          COPY_MINUTES: 115
+          REHEARSAL_RESULTS_DIR: ${{ runner.temp }}/rehearsal-results
+          TURSO_TEST_DB_URL: ${{ secrets.TURSO_TEST_DB_URL }}
+          TURSO_TEST_AUTH_TOKEN: ${{ secrets.TURSO_TEST_AUTH_TOKEN }}
+        run: node scripts/test-db-copy-native.cjs
+
+      - name: Keep the figures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: turso-rehearsal-${{ env.COPY_RUN }}
+          path: ${{ runner.temp }}/rehearsal-results
+
+      - name: Is there something to go on with
+        id: unfinished
+        if: ${{ !cancelled() }}
+        run: |
+          if (Test-Path "$env:RUNNER_TEMP/rehearsal-keep/unfinished") { "keep=true" >> $env:GITHUB_OUTPUT }
+
+      - name: Keep what an unfinished run needs
+        if: ${{ !cancelled() && steps.unfinished.outputs.keep == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/rehearsal-keep
+          key: rehearsal-${{ env.COPY_RUN }}-${{ github.run_id }}-${{ github.run_attempt }}

@@ -10,10 +10,13 @@
 // seeded alike without copying, `out` stops after the copy to Turso, `back` runs the way back alone from a stand-in seeded
 // directly. COPY_KEEP=<folder> keeps the first D1 between runs, so it is seeded once. With `back` it keeps both databases
 // of the way back: the run stops after COPY_MINUTES of steps, says "not finished", and the next one goes on with the job.
+// COPY_TARGET=real runs one rehearsal step (COPY_RUN=r0..r3) against a Turso TEST database: see harness/turso_rehearsal.cjs.
+// COPY_TARGET=rehearse runs the same steps against the fake Hrana server, kept in the file REHEARSAL_STANDIN.
 // Run: node scripts/test-db-copy-native.cjs
 const assert = require('node:assert/strict')
 const crypto = require('node:crypto')
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 const { Miniflare, Log, LogLevel, Response: MiniflareResponse } = require('miniflare')
 const { unstable_splitSqlQuery: split } = require('wrangler')
@@ -21,14 +24,16 @@ const { unstable_splitSqlQuery: split } = require('wrangler')
 const LARGE = process.env.COPY_SEED === 'read-budget'
 const PART = process.env.COPY_PART
 const KEEP = process.env.COPY_KEEP && path.resolve(process.env.COPY_KEEP)
+const TARGET = process.env.COPY_TARGET
 /** The way back taken over several runs: the stand-in Turso must outlive one, so its database is a file. */
-const IN_PARTS = PART === 'back' && Boolean(KEEP)
+const IN_PARTS = !TARGET && PART === 'back' && Boolean(KEEP)
+const STAND_IN_FILE = IN_PARTS ? path.join(KEEP, 'turso.sqlite') : TARGET === 'rehearse' ? process.env.REHEARSAL_STANDIN : undefined
 
 const sqlite = require('node:sqlite')
 const InMemory = sqlite.DatabaseSync
-if (IN_PARTS) {
-  fs.mkdirSync(KEEP, { recursive: true })
-  sqlite.DatabaseSync = class extends InMemory { constructor(file, options) { super(file === ':memory:' ? path.join(KEEP, 'turso.sqlite') : file, options) } }
+if (STAND_IN_FILE) {
+  fs.mkdirSync(path.dirname(STAND_IN_FILE), { recursive: true })
+  sqlite.DatabaseSync = class extends InMemory { constructor(file, options = {}) { super(file === ':memory:' ? STAND_IN_FILE : file, options) } }
 }
 // Takes the class as it is now: only the stand-in's database is the file.
 const { createFakeHranaServer } = require('./harness/fake_hrana_server.cjs')
@@ -37,6 +42,7 @@ const { d1Over } = require('./harness/db_backend_world.cjs')
 const { ROOT, loadDbCopy } = require('./harness/db_copy_load.cjs')
 const { TOKEN, TURSO_URL, SEARCH_TERMS, KHMER, SHOP_SEED } = require('./harness/db_copy_world.cjs')
 const { sizeSeed } = require('./harness/db_copy_size.cjs')
+const { openRehearsal, readState, writeState, Stop } = require('./harness/turso_rehearsal.cjs')
 
 const SHOP_SQL = new Set(loadDbCopy().SHOP_FIGURES.map((figure) => figure.sql))
 
@@ -49,6 +55,24 @@ import { SHOP_FIGURES, compareShopFigure, compareTablePart } from './src/lib/dbF
 const SHOP = new Set(SHOP_FIGURES.map((figure) => figure.sql))
 const isFigure = (sql) => SHOP.has(sql) || sql.startsWith('SELECT count(*) AS n, CAST(min(k)') || sql.startsWith('PRAGMA table_info(')
 
+// The job's phase, from the job row as it is written: it labels each request to Turso in the rehearsal's figures.
+let phase = 'schema'
+const seen = (data) => {
+  try {
+    const job = JSON.parse(data)
+    phase = job.phase === 'done' || (job.phase === 'verify' && (job.figures?.length || job.figurePart)) ? 'figures' : job.phase === 'verify' ? 'row check' : job.phase
+  } catch { /* not a job row */ }
+}
+const writesJob = (sql) => sql.startsWith('UPDATE _copy_job')
+
+const phasedFetch = async (input, init) => {
+  const response = await fetch(input, { ...init, headers: { ...init.headers, 'x-copy-phase': phase } })
+  for (const request of JSON.parse(init.body).requests) {
+    for (const step of request.batch?.steps ?? []) if (writesJob(step.stmt.sql)) seen(step.stmt.args[0].value)
+  }
+  return response
+}
+
 function metered(db, meter) {
   // A write after a figure statement and before any other is the job recording that figure.
   let figures = false
@@ -57,9 +81,11 @@ function metered(db, meter) {
     into.calls += 1
     for (const meta of metas) { into.rowsRead += meta.rows_read ?? 0; into.rowsWritten += meta.rows_written ?? 0; into.ms += meta.duration ?? 0 }
   }
-  const wrap = (statement, sql) => ({
+  const wrap = (statement, sql, values) => ({
     raw: statement,
-    bind: (...values) => wrap(statement.bind(...values), sql),
+    sql,
+    values,
+    bind: (...values) => wrap(statement.bind(...values), sql, values),
     all: async () => {
       if (isFigure(sql)) figures = true
       else if (!sql.startsWith('SELECT seq, data FROM _copy_job')) figures = false
@@ -68,7 +94,7 @@ function metered(db, meter) {
       return result
     },
   })
-  return { prepare: (sql) => wrap(db.prepare(sql), sql), batch: async (statements) => { const results = await db.batch(statements.map((one) => one.raw)); add(figures ? 'figures' : 'rest', results.map((one) => one.meta)); return results } }
+  return { prepare: (sql) => wrap(db.prepare(sql), sql), batch: async (statements) => { const results = await db.batch(statements.map((one) => one.raw)); add(figures ? 'figures' : 'rest', results.map((one) => one.meta)); for (const one of statements) if (writesJob(one.sql)) seen(one.values[0]); return results } }
 }
 
 export default {
@@ -76,9 +102,10 @@ export default {
     const { action, direction, jobId, searchTerms, pageRows, budget, items } = await request.json()
     const zero = () => ({ calls: 0, rowsRead: 0, rowsWritten: 0, ms: 0 })
     const meter = { figures: zero(), rest: zero() }
-    const ends = copyEnds(direction === 'to-turso' ? { ...env, DB: metered(env.DB, meter) } : { ...env, DB_BACKEND: 'libsql', DB_COPY_TARGET: metered(env.FRESH, meter) }, direction)
+    const ends = copyEnds(direction === 'to-turso' ? { ...env, DB: metered(env.DB, meter) } : { ...env, DB_BACKEND: 'libsql', DB_COPY_TARGET: metered(env.FRESH, meter) }, direction, phasedFetch)
     try {
-      if (action === 'create') return Response.json({ job: await createCopyJob(ends, { jobId, searchTerms, pageRows }) })
+      if (action === 'create') { phase = 'schema'; return Response.json({ job: await createCopyJob(ends, { jobId, searchTerms, pageRows }) }) }
+      if (action === 'figures') phase = 'figures'
       if (action === 'job') return Response.json({ job: (await readCopyJob(ends.target, jobId)).job })
       if (action === 'figures') {
         const differ = []
@@ -193,12 +220,12 @@ const WRITTEN = ['customers', 'sales', 'sale_items', 'inventory_movements', 'bra
   'returns', 'return_items', 'shift_sessions', 'stock_session_operations', 'stock_session_members', 'action_history', 'fees']
 
 /** A fingerprint of every row of every copied table, by a statement of the test's own: whole numbers as text, texts and blobs as bytes. */
-async function contents(db, tables) {
+async function contents(db, tables, pageSize = 2000) {
   const hashes = {}
   for (const table of tables) {
     const columns = (await db.prepare(`PRAGMA table_info("${table}")`).all()).results.map((column) => `"${column.name}"`)
     const select = columns.map((column, i) => `CASE typeof(${column}) WHEN 'integer' THEN 'i' || ${column} WHEN 'real' THEN ${column} ELSE typeof(${column}) || hex(${column}) END AS c${i}`)
-    const page = db.prepare(`SELECT rowid AS rid, ${select.join(', ')} FROM "${table}" WHERE rowid > ? ORDER BY rowid LIMIT 2000`)
+    const page = db.prepare(`SELECT rowid AS rid, ${select.join(', ')} FROM "${table}" WHERE rowid > ? ORDER BY rowid LIMIT ${pageSize}`)
     const hash = crypto.createHash('sha256')
     let after = Number.MIN_SAFE_INTEGER
     for (;;) {
@@ -232,11 +259,23 @@ const sumInto = (into, from) => { for (const key of Object.keys(from)) into[key]
 const seconds = (ms) => (ms / 1000).toFixed(1)
 const took = (since) => ({ ...Object.fromEntries(Object.entries(turso).map(([key, value]) => [key, value - since[key]])) })
 
+/** Set while a rehearsal runs. */
+let rehearsal = null
+// A request lost on the way is taken again, as the queue would: the job's sequence number makes that safe.
+const TRANSIENT = new Set(['busy', 'network', 'outcome_unknown', 'overloaded'])
+
 async function ask(mf, direction, jobId, body) {
-  const response = await mf.dispatchFetch('http://copy.test/', { method: 'POST', body: JSON.stringify({ direction, jobId, ...body }) })
-  const answer = await response.json()
-  assert.equal(response.status, 200, `${direction} ${body.action}: ${answer.error}`)
-  return answer
+  for (let tries = 1; ; tries += 1) {
+    const response = await mf.dispatchFetch('http://copy.test/', { method: 'POST', body: JSON.stringify({ direction, jobId, ...body }) })
+    const answer = await response.json()
+    if (rehearsal?.capped) throw new Stop('row_cap')
+    if (rehearsal && response.status !== 200 && TRANSIENT.has(answer.error) && tries < 20) {
+      await new Promise((resolve) => setTimeout(resolve, 3000))
+      continue
+    }
+    assert.equal(response.status, 200, `${direction} ${body.action}: ${answer.error}`)
+    return answer
+  }
 }
 
 /** What a job has cost so far; a job taken over several runs carries it from one to the next. */
@@ -268,13 +307,16 @@ async function run(mf, direction, jobId, { spent = nothingYet(), until = Infinit
     console.log(`not finished: ${direction} is in phase ${job.phase} after run ${spent.runs}, ${spent.steps} steps, ${seconds(spent.wall)} s; ${rows} rows copied`)
     return null
   }
+  if (rehearsal?.capped) throw new Stop('row_cap')
   assert.equal(outcome, 'verified', `${direction}: ${JSON.stringify(job.failure)}`)
   console.log(`PASS ${direction}: verified in ${spent.steps} steps over ${spent.runs} runs, ${seconds(spent.wall)} s; ${job.figures.length} figures equal; page ${job.pageRows} rows; warnings ${JSON.stringify(job.warnings)}`)
   console.log(`  rows copied ${rows}`)
   for (const [label, part] of [['copy and row check', spent.total.rest], ['figures', spent.total.figures]]) console.log(`  D1, ${label}: ${part.calls} calls, ${part.rowsRead} rows read, ${part.rowsWritten} rows written, ${seconds(part.ms)} s in the database`)
   const fake = spent.turso
+  console.log(`  ${seconds(spent.figureWall)} s of the job's ${seconds(spent.wall)} s in steps that held figures`)
+  if (rehearsal) return job
   console.log(`  Turso stand-in, whole job: ${fake.requests} requests, ${fake.statements} statements, ${fake.returned} rows returned, ${fake.written} rows written, ${seconds(fake.ms)} s answering`)
-  console.log(`  of which figures: ${fake.figureRequests} Turso requests, ${seconds(fake.figureMs)} s answering; ${seconds(spent.figureWall)} s of the job's ${seconds(spent.wall)} s in steps that held figures`)
+  console.log(`  of which figures: ${fake.figureRequests} Turso requests, ${seconds(fake.figureMs)} s answering`)
   return job
 }
 
@@ -315,11 +357,243 @@ async function figuresAlone(mf, direction, jobId, job) {
   if (PART !== 'figures') assert.deepEqual(differ, [], `${direction}: figures alone`)
   console.log(`FIGURES ALONE ${direction}: ${tables.length} tables and ${names.length} shop figures in ${seconds(wall)} s; differing ${JSON.stringify(differ)}`)
   console.log(`  D1 side: ${meter.calls} calls, ${meter.rowsRead} rows read, ${seconds(meter.ms)} s in the database`)
+  if (rehearsal) return
   console.log(`  Turso side: ${fake.requests} requests, ${seconds(fake.ms)} s answering (its row count is not Turso's)`)
   console.log(`  waiting for the two databases ${seconds(waiting)} s, the rest (Worker, transport) ${seconds(wall - waiting)} s`)
 }
 
+// ---------------------------------------------------------------- the rehearsal (COPY_TARGET)
+
+const FORWARD = 'native-job-1'
+const BACK = 'native-job-2'
+const unlock = (db) => permitted(db, [db.prepare("DELETE FROM system_flags WHERE key = 'maintenance'")])
+const relock = async (db, jobId) => { await unlock(db); await lock(db, jobId) }
+const copied = (job) => job.order.filter((name) => job.tables[name].cls === 'copy')
+const one = async (db, sql) => (await db.prepare(sql).all()).results[0]
+
+/** The tiny shop, or the full one, in a D1 that keeps the names of its updates, as production does. */
+async function prepareShop(db) {
+  if (!(await one(db, "SELECT count(*) AS n FROM sqlite_master WHERE name = 'products'")).n) {
+    await migrate(db)
+    await seed(db)
+    const names = fs.readdirSync(path.join(ROOT, 'migrations')).filter((name) => name.endsWith('.sql')).sort()
+    await db.batch(names.map((name) => db.prepare('INSERT INTO d1_migrations(name) VALUES (?)').bind(name)))
+  }
+  if (!(await one(db, "SELECT count(*) AS n FROM system_flags WHERE key = 'maintenance'")).n) await lock(db, FORWARD)
+}
+
+async function checkRows(turso) {
+  assert.equal((await one(turso, "SELECT CAST(value AS TEXT) AS v FROM settings WHERE key='copy_int64'")).v, '9223372036854775807')
+  assert.equal((await one(turso, "SELECT hex(value) AS h FROM settings WHERE key='copy_nul'")).h, '610062')
+}
+
+/** A day of work on Turso, then the way back into a fresh D1, and every row of the two compared. */
+async function wayBack({ mf, turso, fresh, ctx, asLeft, old }) {
+  const { state, until } = ctx
+  if (!(await one(turso, 'SELECT count(*) AS n FROM customers WHERE id = 990777')).n) {
+    state.before = await contents(turso, WRITTEN, 500)
+    ctx.keep()
+    await unlock(turso)
+    await permitted(turso, A_DAY.map((sql) => turso.prepare(sql)))
+  }
+  // Written only when it is not this job's already: a lock written anew gets a new row id, and a resumed copy holds the old one.
+  const held = await one(turso, "SELECT json_extract(value, '$.jobId') AS job FROM system_flags WHERE key = 'maintenance'")
+  if (held?.job !== BACK) await relock(turso, BACK)
+  const back = await run(mf, 'to-d1', BACK, { spent: state.back ??= nothingYet(), until })
+  ctx.keep()
+  if (!back) return null
+  if (LARGE) await figuresAlone(mf, 'to-d1', BACK, back)
+  rehearsal.phase = 'check'
+  const [now, returned] = [await contents(turso, copied(back), 500), await contents(fresh, copied(back))]
+  assert.deepEqual(differing(now, returned), [], `the fresh D1 does not hold every row Turso holds: ${differing(now, returned).join(' ')}`)
+  for (const table of WRITTEN) {
+    if (state.before) assert.notEqual(returned[table], state.before[table], `control: the day changed ${table}`)
+    if (asLeft) assert.ok(differing(asLeft, returned).includes(table), `control: the day changed ${table}`)
+  }
+  assert.equal((await one(fresh, 'SELECT name FROM customers WHERE id = 990777')).name, CUSTOMER)
+  assert.deepEqual(await one(fresh, 'SELECT count(*) AS lines, sum(total_usd) AS total FROM sale_items WHERE sale_id = 990800'), { lines: 3, total: 33.3 })
+  assert.equal((await one(fresh, 'SELECT sale_status AS s FROM sales WHERE id = 990004')).s, 'cancelled')
+  assert.equal((await one(fresh, 'SELECT (SELECT count(*) FROM customers WHERE id = 990999) + (SELECT count(*) FROM fees WHERE id = 990002) AS n')).n, 0, 'the deleted rows stay deleted')
+  if (old) assert.deepEqual(differing(asLeft, await contents(old, copied(back))), [], 'the first D1 is as it was left')
+  // One row changed on one side must show, or the comparison compares nothing.
+  await fresh.prepare("UPDATE customers SET name = name || 'x' WHERE id = 990777").run()
+  assert.deepEqual(differing(now, await contents(fresh, copied(back))), ['customers'], 'control: one changed row is seen')
+  rehearsal.say(`PASS way back: ${copied(back).length} tables equal row for row; one changed row is seen`)
+  return back
+}
+
+const UPDATE_FILE = '9001_rehearsal_update.sql'
+const FAILING_FILE = '9002_rehearsal_update_fails.sql'
+const UPDATES = {
+  [UPDATE_FILE]: `CREATE TABLE zz_r3_old(id INTEGER PRIMARY KEY, name TEXT);
+INSERT INTO zz_r3_old(id, name) SELECT id, name FROM products ORDER BY id LIMIT 5000;
+CREATE TABLE zz_r3(id INTEGER PRIMARY KEY, name TEXT, seen INTEGER NOT NULL DEFAULT 0);
+INSERT INTO zz_r3(id, name) SELECT id, name FROM zz_r3_old;
+DROP TABLE zz_r3_old;
+CREATE INDEX zz_r3_name ON zz_r3(name);
+CREATE INDEX zz_r3_n ON zz_r3(seen);
+CREATE TRIGGER zz_r3_touch AFTER UPDATE OF name ON zz_r3 BEGIN UPDATE zz_r3 SET seen = seen + 1 WHERE id = new.id; END;`,
+  [FAILING_FILE]: `CREATE TABLE zz_r3_bad(id INTEGER PRIMARY KEY);
+INSERT INTO zz_r3_bad VALUES (1);
+INSERT INTO zz_r3_missing VALUES (1);`,
+}
+
+/** The release kit's database update on Turso: one that must arrive whole, then one that must leave nothing. */
+async function databaseUpdate(turso) {
+  const { applyMigrations, appliedMigrations } = require('../../ops/scripts/deploy-kit/libsql.cjs')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rehearsal-update-'))
+  try {
+    for (const [name, sql] of Object.entries(UPDATES)) fs.writeFileSync(path.join(dir, name), sql)
+    rehearsal.phase = 'update'
+    const done = (await appliedMigrations(rehearsal.kit())).includes(UPDATE_FILE)
+    const started = Date.now()
+    await assert.rejects(applyMigrations({ dir, ...rehearsal.kit() }), (error) => {
+      assert.deepEqual(error.applied, done ? [] : [UPDATE_FILE])
+      assert.ok(error.message.includes(FAILING_FILE))
+      return true
+    })
+    const ms = Date.now() - started
+    rehearsal.phase = 'check'
+    const ledger = await appliedMigrations(rehearsal.kit())
+    assert.ok(ledger.includes(UPDATE_FILE) && !ledger.includes(FAILING_FILE), 'the ledger names the update that arrived and no other')
+    const names = (await turso.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'zz\\_r3%' ESCAPE '\\'").all()).results.map((row) => row.name).sort()
+    assert.deepEqual(names, ['zz_r3', 'zz_r3_n', 'zz_r3_name', 'zz_r3_touch'], 'the failed update left nothing')
+    const rows = (await one(turso, 'SELECT count(*) AS n FROM zz_r3')).n
+    assert.equal(rows, Math.min(5000, (await one(turso, 'SELECT count(*) AS n FROM products')).n))
+    await turso.prepare("UPDATE zz_r3 SET name = 'touched' WHERE id = (SELECT min(id) FROM zz_r3)").run()
+    assert.equal((await one(turso, 'SELECT seen FROM zz_r3 ORDER BY id LIMIT 1')).seen > 0, true, 'the trigger fires')
+    rehearsal.say(`PASS database update: ${rows} rows moved to the new table, 2 indexes, 1 trigger; the failing update left nothing; ${seconds(ms)} s for both`)
+    return { rows, seconds: ms / 1000 }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+function writeResults(name, result) {
+  const report = rehearsal.report()
+  rehearsal.say(report.text)
+  const folder = process.env.REHEARSAL_RESULTS_DIR
+  const body = rehearsal.safe(JSON.stringify({ run: name, target: rehearsal.real ? 'real' : 'stand-in', node: process.version, ...result, report }, null, 1))
+  if (folder) {
+    fs.mkdirSync(folder, { recursive: true })
+    fs.writeFileSync(path.join(folder, `rehearsal-${name}.json`), body)
+    fs.writeFileSync(path.join(folder, `rehearsal-${name}.txt`), `${report.text}\n`)
+  }
+  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### ${name}: ${result.outcome}\n\n\`\`\`\n${report.text}\n\`\`\`\n`)
+}
+
+async function rehearse() {
+  const name = process.env.COPY_RUN
+  if (!['r0', 'r1', 'r2', 'r3'].includes(name)) throw new Stop('unknown_run')
+  if ((name === 'r1' || name === 'r2') && !KEEP) throw new Stop('keep_folder_needed')
+  const folder = KEEP ?? fs.mkdtempSync(path.join(os.tmpdir(), 'rehearsal-'))
+  fs.mkdirSync(folder, { recursive: true })
+  const kept = readState(folder)
+  const standIn = TARGET === 'rehearse' ? createFakeHranaServer({ token: TOKEN }) : undefined
+  standIn?.db.exec('PRAGMA synchronous = OFF')
+  rehearsal = openRehearsal({ standIn, previous: kept?.run === name ? kept.totals : undefined })
+  if (rehearsal.real) for (const level of ['log', 'warn', 'error']) { const print = console[level].bind(console); console[level] = (...parts) => print(rehearsal.safe(parts.map(String).join(' '))) }
+  const until = Date.now() + (Number(process.env.COPY_MINUTES) || 130) * 60_000
+  const unfinished = path.join(folder, 'unfinished')
+  fs.rmSync(unfinished, { force: true })
+  const result = { outcome: 'stopped' }
+  let mf
+  try {
+    // Which database this is: the one a kept part of this run already worked on, or one to start on.
+    let generation = await rehearsal.generation()
+    const resumed = (name === 'r1' || name === 'r2') && kept?.run === name && generation !== null && kept.generation === generation
+    if (!resumed) fs.rmSync(path.join(folder, 'd1'), { recursive: true, force: true })
+    if (name === 'r0' || (name === 'r1' && !resumed)) {
+      result.emptiedBefore = await rehearsal.empty()
+      await rehearsal.mark()
+      generation = await rehearsal.generation()
+    } else {
+      await rehearsal.requireOurs()
+      if (generation === null) throw new Stop('no_copy_on_turso')
+    }
+    const state = resumed ? kept : { run: name, generation }
+    const ctx = { state, until, keep: () => writeState(folder, { ...state, totals: rehearsal.totals() }) }
+    ctx.keep()
+
+    if (name === 'r2' || name === 'r3') {
+      const verified = await rehearsal.d1().prepare(`SELECT json_extract(data, '$.state') AS s, json_extract(data, '$.direction') AS d FROM _copy_job WHERE id = '${FORWARD}'`).all()
+      if (verified.results[0]?.s !== 'verified' || verified.results[0].d !== 'to-turso') throw new Stop('no_verified_copy')
+    }
+    const turso = rehearsal.d1()
+    if (name !== 'r3') {
+      mf = new Miniflare({ modules: true, script: await bundle(), compatibilityDate: '2026-07-01', compatibilityFlags: ['nodejs_compat'],
+        d1Databases: { DB: 'copy-old', FRESH: 'copy-fresh' }, bindings: { TURSO_DB_URL: TURSO_URL, TURSO_AUTH_TOKEN: TOKEN }, log: new Log(LogLevel.ERROR),
+        d1Persist: path.join(folder, 'd1'),
+        outboundService: async (request) => {
+          const answer = await rehearsal.transport(request.url, { method: request.method, headers: Object.fromEntries(request.headers), body: await request.text() })
+          return new MiniflareResponse(await answer.text(), { status: answer.status, headers: { 'content-type': 'application/json' } })
+        } })
+    }
+
+    if (name === 'r0' || name === 'r1') {
+      const old = await mf.getD1Database('DB')
+      const fresh = await mf.getD1Database('FRESH')
+      await prepareShop(old)
+      rehearsal.phase = 'rows'
+      const forward = await run(mf, 'to-turso', FORWARD, { spent: state.forward ??= nothingYet(), until })
+      ctx.keep()
+      if (forward) {
+        rehearsal.phase = 'check'
+        await checkRows(turso)
+        result.forward = { rows: Object.values(forward.tables).filter((table) => table.cls === 'copy').reduce((sum, table) => sum + table.rows, 0), seconds: state.forward.wall / 1000, tables: copied(forward).length, figures: forward.figures.length, warnings: forward.warnings }
+        rehearsal.say(`PASS copy: ${result.forward.rows} rows in ${result.forward.tables} tables; ${result.forward.figures} figures equal`)
+        if (name === 'r1') {
+          if (LARGE) await figuresAlone(mf, 'to-turso', FORWARD, forward)
+          result.outcome = 'passed'
+        } else {
+          await deferredForeignKeys(fresh)
+          const asLeft = await contents(old, copied(forward))
+          const back = await wayBack({ mf, turso, fresh, ctx, asLeft, old })
+          result.wayBack = { seconds: state.back.wall / 1000, tables: copied(back).length }
+          result.probe = await rehearsal.probe()
+          for (const row of result.probe.results) rehearsal.say(`  ${row.indexes} indexes | ${row.statement}: ${row.rowsWritten} written, ${row.rowsRead} read`)
+          const counts = result.probe.insert100
+          rehearsal.say(`index entries are charged: ${result.probe.indexEntriesCharged ? 'yes' : 'no'} (100 rows inserted: ${counts.noIndex} written with no index, ${counts.oneIndex} with one, ${counts.threeIndexes} with three)`)
+          result.emptiedAfter = await rehearsal.empty()
+          assert.deepEqual(await rehearsal.listObjects(), [], 'the test database is empty again')
+          rehearsal.say(`PASS emptied again: ${result.emptiedAfter.dropped} objects, ${result.emptiedAfter.rowsRead} rows read, ${result.emptiedAfter.rowsWritten} rows written`)
+          result.outcome = 'passed'
+        }
+      }
+    } else if (name === 'r2') {
+      const fresh = await mf.getD1Database('FRESH')
+      if (!resumed) await deferredForeignKeys(fresh)
+      const back = await wayBack({ mf, turso, fresh, ctx })
+      if (back) {
+        result.wayBack = { seconds: state.back.wall / 1000, tables: copied(back).length }
+        result.outcome = 'passed'
+      }
+    } else {
+      result.update = await databaseUpdate(turso)
+      result.outcome = 'passed'
+    }
+    if (result.outcome !== 'passed') {
+      result.outcome = 'not finished'
+      fs.writeFileSync(unfinished, '')
+      rehearsal.say('::warning::not finished: run this job again to go on')
+      process.exitCode = 2
+    }
+    ctx.keep()
+  } catch (error) {
+    if (rehearsal.capped) error = new Stop('row_cap')
+    result.stopped = error instanceof Stop ? error.code : rehearsal.safe(String(error.message).split('\n')[0]).slice(0, 300)
+    rehearsal.say(`stopped: ${result.stopped}`)
+    process.exitCode = 1
+  } finally {
+    await mf?.dispose()
+    standIn?.close()
+    writeResults(name, result)
+    if (!KEEP) fs.rmSync(folder, { recursive: true, force: true })
+  }
+}
+
 async function main() {
+  if (TARGET) return rehearse()
   const server = createFakeHranaServer({ token: TOKEN })
   const mf = new Miniflare({ modules: true, script: await bundle(), compatibilityDate: '2026-07-01', compatibilityFlags: ['nodejs_compat'],
     d1Databases: { DB: 'copy-old', FRESH: 'copy-fresh' }, bindings: { TURSO_DB_URL: TURSO_URL, TURSO_AUTH_TOKEN: TOKEN }, log: new Log(LogLevel.ERROR),
@@ -420,4 +694,5 @@ async function main() {
   }
 }
 
-main().catch((error) => { console.error(error); process.exitCode = 1 })
+// In a rehearsal an error's text could carry the address: only a fixed code leaves.
+main().catch((error) => { console.error(TARGET ? `stopped: ${error instanceof Stop ? error.code : 'internal'}` : error); process.exitCode = 1 })
