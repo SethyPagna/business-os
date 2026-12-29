@@ -164,11 +164,11 @@ runTest('the sentence on Turso shows only where the server says the records are 
   for (const language of ['en', 'km'] as const) {
     const pack = language === 'en' ? PORTAL_LEGAL_EN : PORTAL_LEGAL_KM
     const sentence = pack.portal_legal_privacy_sharing_turso
-    for (const recordsAt of [undefined, 'cloudflare', '']) assert.doesNotMatch(renderPage('privacy', language, { recordsAt }), /Turso|Supabase|02\/01\/2027/, `${language} ${recordsAt}`)
+    for (const recordsAt of [undefined, 'cloudflare', '']) assert.doesNotMatch(renderPage('privacy', language, { recordsAt }), /Turso|Supabase|31\/12\/2026/, `${language} ${recordsAt}`)
     const page = decoded(renderPage('privacy', language, { recordsAt: 'turso' }))
     assert.equal(page.split(sentence).length, 2, `${language} shows it once`)
     assert.ok(page.includes(`${pack.portal_legal_privacy_sharing_list} ${sentence}`), `${language} after the paragraph on the other companies`)
-    assert.equal(page.split('02/01/2027').length, 3, `${language}: both dates at the top say when it began`)
+    assert.equal(page.split('31/12/2026').length, 3, `${language}: both dates at the top say when it began`)
     for (const other of ['terms', 'cookies']) assert.doesNotMatch(renderPage(other, language, { recordsAt: 'turso' }), /Turso/)
   }
 })
