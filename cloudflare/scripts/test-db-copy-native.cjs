@@ -49,7 +49,7 @@ const SHOP_SQL = new Set(loadDbCopy().SHOP_FIGURES.map((figure) => figure.sql))
 // D1 is metered inside the Worker, where its row counts arrive: rows read and written and the time D1 says each call took,
 // for the figure comparison apart from the rest.
 const WORKER = `
-import { copyEnds, createCopyJob, runCopyStep, readCopyJob } from './src/lib/dbCopy'
+import { COPY_REQUEST_MS, copyEnds, createCopyJob, runCopyStep, readCopyJob } from './src/lib/dbCopy'
 import { SHOP_FIGURES, compareShopFigure, compareTablePart } from './src/lib/dbFigures'
 
 const SHOP = new Set(SHOP_FIGURES.map((figure) => figure.sql))
@@ -102,7 +102,7 @@ export default {
     const { action, direction, jobId, searchTerms, pageRows, budget, items } = await request.json()
     const zero = () => ({ calls: 0, rowsRead: 0, rowsWritten: 0, ms: 0 })
     const meter = { figures: zero(), rest: zero() }
-    const ends = copyEnds(direction === 'to-turso' ? { ...env, DB: metered(env.DB, meter) } : { ...env, DB_BACKEND: 'libsql', DB_COPY_TARGET: metered(env.FRESH, meter) }, direction, phasedFetch)
+    const ends = copyEnds(direction === 'to-turso' ? { ...env, DB: metered(env.DB, meter) } : { ...env, DB_BACKEND: 'libsql', DB_COPY_TARGET: metered(env.FRESH, meter) }, direction, phasedFetch, COPY_REQUEST_MS)
     try {
       if (action === 'create') { phase = 'schema'; return Response.json({ job: await createCopyJob(ends, { jobId, searchTerms, pageRows }) }) }
       if (action === 'figures') phase = 'figures'
@@ -279,7 +279,7 @@ async function ask(mf, direction, jobId, body) {
 }
 
 /** What a job has cost so far; a job taken over several runs carries it from one to the next. */
-const nothingYet = () => ({ total: { figures: {}, rest: {} }, steps: 0, wall: 0, figureWall: 0, turso: {}, runs: 0 })
+const nothingYet = () => ({ total: { figures: {}, rest: {} }, steps: 0, wall: 0, figureWall: 0, turso: {}, runs: 0, stale: 0 })
 
 /** Runs the job to "verified", or until `until` comes first: then it answers null and `spent` holds the cost so far. */
 async function run(mf, direction, jobId, { spent = nothingYet(), until = Infinity } = {}) {
@@ -291,8 +291,15 @@ async function run(mf, direction, jobId, { spent = nothingYet(), until = Infinit
   while (outcome === 'more' && Date.now() < until) {
     const at = Date.now()
     // Small shares when measuring, so that few steps hold both row checks and figures.
-    const answer = await ask(mf, direction, jobId, { action: 'step', budget: LARGE ? 100 : 500 })
+    const answer = await ask(mf, direction, jobId, { action: 'step', budget: LARGE ? (rehearsal ? 25 : 100) : 500 })
     outcome = answer.outcome
+    // As the queue does it: another try, perhaps this one's own whose answer was lost, moved the job on.
+    if (outcome === 'stale') {
+      assert.ok(++spent.stale <= 20, 'the job moves without us')
+      console.log('a step met the saved work of an earlier one and looks again')
+      await new Promise((resolve) => setTimeout(resolve, 3000))
+      outcome = 'more'
+    }
     for (const part of ['figures', 'rest']) sumInto(spent.total[part], answer.meter[part])
     if (answer.meter.figures.calls) spent.figureWall += Date.now() - at
     spent.steps += 1

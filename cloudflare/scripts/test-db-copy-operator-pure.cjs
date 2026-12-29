@@ -676,6 +676,61 @@ async function outage() {
   console.log('PASS an outage past every retry shows as stalled and resume finishes the job')
 }
 
+/** Rehearsal of 29 Dec 2026: an index took 21 seconds, the answer was given up, and the second try met the first one's saved work. */
+async function slowIndex() {
+  const world = await boot()
+  const limits = []
+  const timeout = AbortSignal.timeout
+  AbortSignal.timeout = (ms) => { limits.push(ms); return timeout.call(AbortSignal, ms) }
+  const real = world.server.fetch
+  const clock = Date.now
+  try {
+    const jobId = (await world.operator('begin', { direction: 'to-turso', actorId: world.actorId })).json.jobId
+    const status = async () => (await world.operator('status', { jobId, direction: 'to-turso' })).json
+    limits.length = 0
+    assert.equal((await status()).state, 'running')
+    assert.ok(limits.length && Math.max(...limits) <= 10_000, 'a person waits ten seconds at most')
+
+    const next = () => world.queued.splice(world.queued.findIndex((one) => one.body.kind === 'database-copy'), 1)[0]
+    let late
+    let delivered = false
+    world.server.fetch = async (url, init) => {
+      if (delivered || !/CREATE (UNIQUE )?INDEX/.test(String(init.body))) return real(url, init)
+      if (!late) { late = [url, init]; throw new Error('The operation was aborted due to timeout') }
+      delivered = true
+      await real(...late)
+      return real(url, init)
+    }
+    limits.length = 0
+    world.retries.length = 0
+    let message
+    while (!world.retries.length) { message = next(); await world.queue(message.queue, [message.body]) }
+    assert.equal(Math.max(...limits), 300_000, 'the copy waits five minutes')
+    assert.ok(!world.queued.some((one) => one.body.kind === 'database-copy'), 'control: only the retry is left')
+    await world.queue(message.queue, [message.body], 2)
+    assert.ok(delivered, 'control: the retry met the work of the first try')
+    const again = world.queued.filter((one) => one.body.kind === 'database-copy')
+    assert.deepEqual(again.map((one) => one.delaySeconds), [60], 'it looks again a minute later')
+
+    // Every trip takes a minute: a message stops beginning new work long before the 15 minutes it may run.
+    world.server.fetch = async (url, init) => { const at = Date.now(); Date.now = () => at + 60_000; trips += 1; return real(url, init) }
+    let trips = 0
+    message = next()
+    await world.queue(message.queue, [message.body])
+    assert.ok(trips >= 4 && trips <= 7, `${trips} trips of a minute in one message`)
+    world.server.fetch = real
+    Date.now = clock
+    await drain(world)
+    assert.equal((await status()).state, 'verified')
+  } finally {
+    AbortSignal.timeout = timeout
+    world.server.fetch = real
+    Date.now = clock
+    world.close()
+  }
+  console.log('PASS an index that outlasts the wait: the copy waits longer than a person, looks again by itself and ends verified')
+}
+
 /** Only a verified copy unlocks, only a named user who may restore backups acts, and the cache marker moves. */
 async function gates() {
   const world = await boot()
@@ -740,7 +795,7 @@ async function secrets() {
 }
 
 ;(async () => {
-  const all = [guard, move, inUse, inUseSinceTheFirstLook, allCompared, aborted,abortedWhileUnreachable, abortAfterGoLive, forbiddenMoves, unlockWithoutFigures, unlockCutOff,abortDuringUnlock, cronStepFromBeforeTheLock, outage, gates, secrets]
+  const all = [guard, move, inUse, inUseSinceTheFirstLook, allCompared, aborted,abortedWhileUnreachable, abortAfterGoLive, forbiddenMoves, unlockWithoutFigures, unlockCutOff,abortDuringUnlock, cronStepFromBeforeTheLock, outage, slowIndex, gates, secrets]
   // Names as arguments run those alone, so that a busy laptop can take the file in parts.
   const named = process.argv.slice(2)
   for (const check of all) if (!named.length || named.includes(check.name)) await check()

@@ -14,7 +14,7 @@ const SECRET_NAMES = ['TURSO_TEST_DB_URL', 'TURSO_TEST_AUTH_TOKEN']
 const MARK = '_litestream_rehearsal_mark'
 // A request without row numbers may still have been billed: it counts as the largest the copy makes.
 const WORST_CASE = { read: 10_000, written: 5_000 }
-const REQUEST_TIMEOUT_MS = 120_000
+const REQUEST_TIMEOUT_MS = 300_000
 
 class Stop extends Error {
   constructor(code) {
