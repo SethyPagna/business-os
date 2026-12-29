@@ -24,12 +24,12 @@ const DB = { prepare: (sql) => ({ bind: (...values) => ({ all: async () => { ask
 
 const at = (file) => path.normalize(path.join(SRC, file))
 const resolveTs = (base) => { for (const c of [base, `${base}.ts`, path.join(base, 'index.ts')]) if (fs.existsSync(c) && fs.statSync(c).isFile()) return c; return base }
-let governor = 'shadow', flips = 1
+let governor = 'shadow', flips = 1, unreadable = false
 let user = { id: 1 }
 const stubs = new Map([
   [at('lib/db.ts'), { getDb: () => dbShim }],
   [at('lib/auth.ts'), { getSessionUser: async () => user }],
-  [at('lib/readSwitches.ts'), { readSwitchState: async () => ({ state: governor, epoch: flips, readable: true }), switchHeaderValue: () => 'x' }],
+  [at('lib/readSwitches.ts'), { readSwitchState: async () => (unreadable ? { state: 'off', epoch: 0 } : { state: governor, epoch: flips }), switchHeaderValue: () => (unreadable ? null : 'x') }],
 ])
 const compiled = new Map()
 function load(file) {
@@ -89,6 +89,7 @@ const ACTS = {
     ['POST', '/api/returns/quote', 'returnsTransport.ts', '/api/returns/quote'], ['POST', '/api/returns', 'returnsTransport.ts', '/api/returns']],
   'open and close a shift': [['GET', '/api/shifts', 'shiftTransport.ts', '/api/shifts'], ['GET', '/api/shifts/current', 'shiftTransport.ts', '/api/shifts/current'], ['GET', '/api/shifts/policy', 'shiftTransport.ts', '/api/shifts/policy'],
     ['POST', '/api/shifts/open', 'shiftTransport.ts', '/api/shifts/open'], ['POST', '/api/shifts/close', 'shiftTransport.ts', '/close'], ['POST', '/api/shifts/7/close', 'shiftTransport.ts', '/close']],
+  'pay an expense from the drawer': [['GET', '/api/fees', 'feesTransport.ts', '/api/fees'], ['GET', '/api/fees/types', 'feesTransport.ts', '/api/fees/types'], ['GET', '/api/fees/labels', 'feesTransport.ts', '/api/fees/labels'], ['POST', '/api/fees', 'feesTransport.ts', '/api/fees']],
   'receive stock': [['GET', '/api/inventory/products/search', 'inventoryTransport.ts', '/api/inventory/products/search'], ['GET', '/api/suppliers', 'contactReadTransport.ts', '/api/suppliers'], ['GET', '/api/batches?productId=5&branchId=2', 'batchesTransport.ts', '/api/batches?'],
     ['POST', '/api/products/receiving-cost-preview', 'batchesTransport.ts', '/api/products/receiving-cost-preview'], ['POST', '/api/batches', 'batchesTransport.ts', '/api/batches'], ['POST', '/api/inventory/sessions', 'inventoryWriteTransport.ts', '/api/inventory/sessions'],
     ['POST', '/api/inventory/fast-stock-in/commit', 'inventoryWriteTransport.ts', '/api/inventory/fast-stock-in/commit']],
@@ -212,13 +213,16 @@ async function main() {
       await alarms.alarmForMonth(TURSO, clock); return sent.map((body) => body.text)
     }
     const late = ['2027-01-05', '2027-01-06', '2027-01-20'], start = (from) => ({ start: { from, read: 5, written: 5_200_000 } })
-    for (const wrong of [{}, start('2026-12-31'), start('2027-01-02'), { start: { month: '2027-01', rowsWritten: 5_200_000 } }]) {
+    for (const wrong of [{}, start('2026-12-31'), start('2027-01-02'), { start: { month: '2027-01', rowsWritten: 5_200_000 } },
+      ...['5,200,000', '5.2M', undefined, -1].map((written) => ({ start: { from: '2027-01-05', read: 5, written } })), { start: { from: '2027-01-05', read: 5, rowsWritten: 5_200_000 } }]) {
       const texts = await told(wrong, late)
       assert.match(texts[0] || '', /This month's count of the database is not complete[\s\S]*It began on 05\/01\/2027\. What was used before is missing\./, JSON.stringify(wrong)); assert.match(texts[0], /[ក-៿]/)
     }
     for (const from of ['2027-01-04', '2027-01-05', '2027-01-06']) assert.ok(!(await told(start(from), late)).some((text) => /not complete/.test(text)), from)
     assert.deepEqual(await told({}, ['2027-01-01', ...late]), [], 'counted from the 1st: nothing is missing')
-    governor = 'off'
+    unreadable = true
+    assert.deepEqual(await told({}, ['2027-01-01', '2027-01-20']), [], 'a switch that could not be read is not a switch that is off')
+    unreadable = false; governor = 'off'
     const off = await told({}, ['2027-01-01', '2027-01-20'])
     assert.equal(off.length, 1); assert.match(off[0], /Nobody counts this month's use of the database[\s\S]*No warning comes before the limit\. At 100% selling stops too\./)
     sent.length = 0; await alarms.alarmForMonth(TURSO, clock); assert.equal(sent.length, 0, 'once a month')
@@ -229,7 +233,7 @@ async function main() {
     const told = async (env) => {
       rawDb.exec("DELETE FROM quota_usage; DELETE FROM system_flags WHERE key = 'database_month'")
       put('d1_rows_read', '2027-01-01', 0); put('d1_rows_read', '2027-01-19', 100_000_000); put('d1_rows_written', '2027-01-19', 3_000_000)
-      flagRow({ marginPercent: 10, start: { from: '2027-01-01', written: 2_000_000 } })
+      flagRow({ marginPercent: 10, start: { from: '2027-01-01', read: 0, written: 2_000_000 } })
       newIsolate(); sent.length = 0; clock = Date.parse('2027-01-20T00:00:00Z')
       await line.sendReadsLine(env, clock); return sent.map((body) => body.text).join('\n')
     }

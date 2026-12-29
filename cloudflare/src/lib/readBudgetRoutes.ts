@@ -36,7 +36,8 @@ export const P_ROUTES: string[] = [
   ...group('categories', ['GET']),
   ...group('units', ['GET']),
   ...group('promotions', ['GET /rules/active']),
-  ...group('fees', ['GET /labels', 'GET /types']),
+  // An expense paid from the drawer is part of what the shift's close expects in it.
+  ...group('fees', ['GET', 'POST', 'GET /labels', 'GET /types']),
   ...group('pos', ['GET /address-presets']),
   ...group('inventory', ['POST /sessions', 'POST /fast-stock-in/commit', 'POST /stock-in-lines/:movementId/edit', 'GET /products/search']),
   ...group('suppliers', ['GET', 'POST', 'GET /check-duplicate']),
@@ -73,7 +74,7 @@ export const N_ROUTES: string[] = [
   ...group('categories', ['POST', 'PUT /:id', 'PATCH /:id', 'DELETE /:id']),
   ...group('customers', ['POST /:id/points', 'POST /:id/portal-reset', 'GET /:id/rename-impact', 'DELETE /:id', 'POST /bulk-delete-jobs', 'GET /bulk-delete-jobs/:id', 'POST /bulk-delete-jobs/:id/cancel', 'POST /duplicates/dismiss', 'POST /duplicates/undismiss', 'POST /gender-restoration/apply', 'POST /gender-restoration/preview', 'GET /gender-restoration/status', 'GET /link-conflicts', 'POST /link-conflicts/dismiss', 'POST /link-conflicts/relink', 'POST /link-conflicts/resolve-missing', 'POST /link-conflicts/undismiss', 'POST /merge', 'GET /points-summary']),
   ...group('delivery-contacts', ['GET /:id/rename-impact', 'DELETE /:id', 'POST /bulk-delete-jobs', 'GET /bulk-delete-jobs/:id', 'POST /bulk-delete-jobs/:id/cancel', 'POST /duplicates/dismiss', 'POST /duplicates/undismiss', 'POST /merge']),
-  ...group('fees', ['GET', 'POST', 'GET /:id', 'PUT /:id', 'DELETE /:id', 'POST /labels', 'POST /labels/archive', 'POST /labels/classify', 'GET /labels/impact', 'POST /labels/replace', 'POST /labels/restore', 'GET /labels/type-impact', 'POST /types', 'POST /types/archive', 'GET /types/impact', 'POST /types/rename', 'POST /types/restore']),
+  ...group('fees', ['GET /:id', 'PUT /:id', 'DELETE /:id', 'POST /labels', 'POST /labels/archive', 'POST /labels/classify', 'GET /labels/impact', 'POST /labels/replace', 'POST /labels/restore', 'GET /labels/type-impact', 'POST /types', 'POST /types/archive', 'GET /types/impact', 'POST /types/rename', 'POST /types/restore']),
   ...group('files', ['GET', 'POST /upload', 'GET /:id/download', 'POST /:id/rewire', 'GET /:id/usage', 'DELETE /:id', 'PATCH /:id']),
   ...group('import-jobs', ['GET', 'POST', 'GET /:id', 'DELETE /:id', 'POST /:id/approve', 'POST /:id/cancel', 'POST /:id/csv', 'PATCH /:id/decisions', 'POST /:id/delete', 'POST /:id/dismiss', 'GET /:id/errors.csv', 'POST /:id/images', 'POST /:id/images/:fileId/recompress', 'PATCH /:id/images/assign-existing', 'PATCH /:id/images/assign', 'PATCH /:id/images/resolve-limit', 'POST /:id/images/wire', 'GET /:id/report', 'POST /:id/retry', 'GET /:id/review', 'POST /:id/start', 'GET /:id/stock-plan', 'POST /:id/zip', 'GET /queue/status']),
   ...group('internal', ['POST /branch-cutover/:action']),

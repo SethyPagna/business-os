@@ -232,7 +232,8 @@ export async function alarmForMonth(env: Env, nowMs: number): Promise<void> {
   const dayFirst = (date: string): string => date.slice(0, 10).split('-').reverse().join('/')
   const month = { kind: 'month-limit' as const, month: governorMonth(nowMs), until: dayFirst(nextMonthStart(nowMs)) }
   if (!reading) {
-    if (governorCounter.mode() === 'off') await raiseSystemAlarm(env, { ...month, stage: 'off', percent: 0 })
+    // Only the switch's own word: a copy that could not read it starts at off too.
+    if (governorCounter.learnedOff()) await raiseSystemAlarm(env, { ...month, stage: 'off', percent: 0 })
     return
   }
   if (reading.startMissing) await raiseSystemAlarm(env, { ...month, stage: 'start', percent: 0, since: dayFirst(reading.startMissing) })

@@ -328,7 +328,7 @@ export function createGovernorCounter(options: CounterOptions = {}) {
   }
 
   return {
-    note, flushDue, flush, settleThenFlush, onSealed, usage, reading, modeNow, followMode, modeRefreshDue, refreshMode, refreshDue, refreshUsage, monthReading, learnedMonth,
+    note, flushDue, flush, settleThenFlush, onSealed, usage, reading, modeNow, followMode, modeRefreshDue, refreshMode, refreshDue, refreshUsage, monthReading, learnedMonth, learnedOff,
     memoFresh: (): boolean => switches.fresh(),
     mode: (): GovernorMode => mode,
     pending: (): GovernorUsage => ({ read: pendingRead, written: pendingWritten }),

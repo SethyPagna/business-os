@@ -99,10 +99,8 @@ export function nextMonthStart(now: Date | number = Date.now()): string {
   return new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1)).toISOString()
 }
 
-const above = (value: unknown, least: number, otherwise: number): number => {
-  const figure = typeof value === 'number' || (typeof value === 'string' && value.trim()) ? Number(value) : NaN
-  return Number.isFinite(figure) && figure > least ? figure : otherwise
-}
+const figureOf = (value: unknown): number => (typeof value === 'number' || (typeof value === 'string' && value.trim()) ? Number(value) : NaN)
+const above = (value: unknown, least: number, otherwise: number): number => (Number.isFinite(figureOf(value)) && figureOf(value) > least ? figureOf(value) : otherwise)
 
 /** The starting figure belongs to its own month only. An unreadable row means the plan's figures. */
 export function monthAllowanceOf(stored: unknown, plan: PlanLimits, month: string): MonthAllowance {
@@ -116,7 +114,8 @@ export function monthAllowanceOf(stored: unknown, plan: PlanLimits, month: strin
     limits: { ...governorLimitsOf(plan), rowsRead: above(set.rowsRead, 0, plan.monthRowsRead), rowsWritten: above(set.rowsWritten, 0, plan.monthRowsWritten) },
     marginPercent: above(set.marginPercent, -1, plan.monthMarginPercent),
     before: { read: both('read'), written: both('written') },
-    from,
+    // Its day vouches for both figures; one that is missing or cannot be read ("5.2M") leaves the month incomplete.
+    from: [start.read, start.written].every((value) => figureOf(value) >= 0) ? from : null,
   }
 }
 
