@@ -226,13 +226,17 @@ function searchTermsOf(value: unknown): string[] {
   return value as string[]
 }
 
+/** True when the database holds no object of its own. */
+export async function isEmptyDatabase(driver: SqlDriver): Promise<boolean> {
+  return !(await rowsOf<{ name: string }>(driver, 'SELECT name FROM sqlite_master')).some((row) => !INTERNAL_TABLE.test(row.name))
+}
+
 /** Starts a job on an empty target. The same job id on its own target answers the job that is there; anything else in the target refuses. */
 export async function createCopyJob(ends: CopyEnds, input: { jobId: string; pageRows?: unknown; searchTerms?: unknown }): Promise<CopyJob> {
   const pageRowsAsked = input.pageRows === undefined ? COPY_PAGE_ROWS : input.pageRows
   if (!Number.isInteger(pageRowsAsked) || (pageRowsAsked as number) < 1 || (pageRowsAsked as number) > COPY_PAGE_ROWS_MAX) throw new CopyRefusal('page_rows')
   const searchTerms = searchTermsOf(input.searchTerms)
-  const objects = (await rowsOf<{ name: string }>(ends.target, 'SELECT name FROM sqlite_master')).filter((row) => !INTERNAL_TABLE.test(row.name))
-  if (objects.length) {
+  if (!await isEmptyDatabase(ends.target)) {
     const own = await readCopyJob(ends.target, input.jobId)
     if (own && own.job.direction === ends.direction) return own.job
     throw new CopyRefusal('target_not_empty')

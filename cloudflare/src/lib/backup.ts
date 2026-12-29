@@ -2131,7 +2131,8 @@ class SetReader {
   private readonly lotsOfOffProducts = new Set<number>()
   private readonly offLots = new Set<number>()
 
-  constructor(private readonly env: Env, private readonly guards: InsertGuards, private readonly pictures: number | null) {}
+  /** `unbounded`: the set is loaded by a tool outside a Worker run, so how much one run may do does not apply. No route asks for it. */
+  constructor(private readonly env: Env, private readonly guards: InsertGuards, private readonly pictures: number | null, private readonly unbounded = false) {}
 
   refuse(refusal: RestoreRefusedError | null): void { this.refusal ??= refusal }
 
@@ -2165,7 +2166,7 @@ class SetReader {
       this.batch = { table, rows: 0, chars: 0 }
       this.batches.set(table, (this.batches.get(table) ?? 0) + 1)
       const need = restoreRunNeed(this.env, this.tableRows, this.pictures ?? 0, this.batches, 0)
-      if (!need.fits) return this.refuse(new RestoreTooLargeError(need))
+      if (!need.fits && !this.unbounded) return this.refuse(new RestoreTooLargeError(need))
     }
     this.batch.rows += 1
     this.batch.chars += rowChars(Object.values(row))
@@ -2219,14 +2220,14 @@ type ExaminedSet = { reader: SetReader; lifecycle: BackupLifecycleState | null }
  * columns take their defaults, and what later migrations did to the rows is done again after the inserts. `known`: a refusal the caller has already
  * found. `toTheEnd`: read on after a refusal, for a caller that describes the set or counts its rows.
  */
-async function examineSet(env: Env, key: string, body: ReadableStream<Uint8Array>, options: { known?: RestoreRefusedError | null; toTheEnd?: boolean } = {}): Promise<ExaminedSet> {
+async function examineSet(env: Env, key: string, body: ReadableStream<Uint8Array>, options: { known?: RestoreRefusedError | null; toTheEnd?: boolean; unbounded?: boolean } = {}): Promise<ExaminedSet> {
   let reader: SetReader, lifecycle: BackupLifecycleState | null, live: LiveVersion
   const events = streamBackupEvents(body)
   try {
     lifecycle = await getCloudflareBackupState(env, key.slice(CLOUDFLARE_BACKUP_PREFIX.length).replace(/\.json$/, ''))
     live = await readLiveVersion(env)
     const guards = await readInsertGuards(env)
-    reader = new SetReader(env, guards, lifecycle?.copiedKeys.length ?? null)
+    reader = new SetReader(env, guards, lifecycle?.copiedKeys.length ?? null, options.unbounded)
     reader.refuse(options.known ?? null)
     const showGuards = async () => {
       const { waiting } = reader
@@ -2268,8 +2269,15 @@ async function examineSet(env: Env, key: string, body: ReadableStream<Uint8Array
   const present = [...(await countTableRows(env, [...new Set([...tables, ...emptied.all])])).values()].reduce((sum, count) => sum + count, 0)
   const need = restoreRunNeed(env, new Map(tables.map((table) => [table, reader.tableRows.get(table) ?? 0])),
     lifecycle?.copiedKeys.length ?? reader.contents.r2?.copiedKeys?.length ?? 0, reader.batches, present)
-  if (!need.fits) return { reader, lifecycle, refusal: new RestoreTooLargeError(need), plan: null }
+  if (!need.fits && !options.unbounded) return { reader, lifecycle, refusal: new RestoreTooLargeError(need), plan: null }
   return { reader, lifecycle, refusal: null, plan: { schema, live, setMigration, tables, emptied, later: laterAddedHandling(schema, held, emptied.all), need } }
+}
+
+/** For lib/backupLoad.ts, before it writes anything: the rows per table, the ids the accounts name, and why the set would be refused. */
+export async function examineSetForLoad(env: Env, key: string) {
+  const { reader, refusal, plan } = await examineSet(env, key, await openBackupStream(env, key), { toTheEnd: true, unbounded: true })
+  const named = (column: string) => [...new Set(reader.accountRows.get('users')?.rows.map((user) => user[column]).filter((id) => id != null))]
+  return { createdAt: reader.contents.createdAt, tables: Object.fromEntries(reader.tableRows), restored: plan?.tables ?? [], organizations: named('organization_id'), organizationGroups: named('organization_group_id'), refusal }
 }
 
 export const RESET_TOO_LARGE_CODE = 'reset_too_large'
@@ -2608,7 +2616,8 @@ async function restoreBackedUpAsset(env: Env, backedUpKey: string, originalKey: 
   }
 }
 
-export async function restoreCloudflareBackup(env: Env, source: string, onProgress?: (progress: RestoreProgress) => Promise<void>, restoreToken?: string, presentData: PresentData = 'leave') {
+/** `unbounded`: see SetReader. Only lib/backupLoad.ts, which runs in a local Worker on a runner, passes it. */
+export async function restoreCloudflareBackup(env: Env, source: string, onProgress?: (progress: RestoreProgress) => Promise<void>, restoreToken?: string, presentData: PresentData = 'leave', unbounded = false) {
   const key = resolveBackupKey(source)
 
   // Streaming restore (10.1). The old path called object.json() -- the ENTIRE
@@ -2626,7 +2635,7 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
 
   // The caller asked the same before it took its hold (planCloudflareRestore); this asks about the bytes that are really about to be restored.
   const validatedSource = await openPinnedBackupSource(env, key)
-  const { reader, lifecycle, refusal, plan } = await examineSet(env, key, validatedSource.body)
+  const { reader, lifecycle, refusal, plan } = await examineSet(env, key, validatedSource.body, { unbounded })
   if (refusal) throw refusal
   const { contents, accountRows } = reader
   const { live, setMigration: backupMigrationNumber, tables: orderedTables, emptied, later } = plan
