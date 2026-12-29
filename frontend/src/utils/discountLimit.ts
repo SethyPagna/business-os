@@ -2,7 +2,7 @@
 // an OK exactly when the server would refuse the sale. Counted: what was taken off by hand, on a line (a percentage, an amount, a lower price typed) and on the whole sale. Not
 // counted: promotions and points, which an administrator has set up. The server also knows what a line cost the shop; the till does not and never says so.
 export const DISCOUNT_LIMIT_SETTING = 'pos_discount_admin_percent'
-/** What the box in Settings suggests. */
+/** What the text in Settings calls usual, and what a value that cannot be read counts as. */
 export const DISCOUNT_LIMIT_DEFAULT = 20
 
 /** The limit in percent. 0 is no limit, and so is a box that is empty or was never filled in: a shop turns the rule on itself. */

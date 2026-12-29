@@ -21,6 +21,7 @@ import { authenticatedOrganizationId, frozenSaleOwnerStillCurrent, normalizeOffl
 import { saleSubmitRefusalText } from '../src/api/saleSubmitErrors.ts'
 import { saleRefusalReleaseKind } from '../src/components/pos/cashShiftRefusalRelease.ts'
 import { newSaleRequestId, savedSaleIsSent, savedSalePaidOtherwise } from '../src/components/pos/posOrderTabs.ts'
+import { typedPriceFields } from '../src/components/pos/discountRequest.ts'
 import { saleStatusDisplay } from '../src/utils/saleStatusDisplay.ts'
 
 const saved = { id: 17, subtotal_usd: 1.2345, discount_usd: 0, membership_discount_usd: 0, tax_usd: 0, exchange_rate: 4000, amount_paid_usd: 1.23, amount_paid_khr: 0, items: [{ quantity: 1, applied_price_usd: 1.2345, total_usd: 1.2345 }], money_precision_version: 1, calculated_total_usd: 1.2345, rounding_adjustment_usd: -0.0045, total_usd: 1.23, subtotal_khr: 4938, discount_khr: 0, membership_discount_khr: 0, tax_khr: 0, total_khr: 4920, delivery_fee_usd: 0, delivery_fee_khr: 0, change_usd: 0, change_khr: 0 }
@@ -99,7 +100,7 @@ assert.deepEqual(nativeChange, { changeUsd: 0, changeKhr: 20 }, 'actual POS comp
 const itemMapStart = posSource.indexOf('items: active.cart.map(i => (')
 const itemMapEnd = posSource.indexOf('\n      subtotal_usd:', itemMapStart)
 const itemMapCode = posSource.slice(itemMapStart + 'items: '.length, itemMapEnd).trim().replace(/,$/, '')
-const sentItems = new Function('active', 'pricedCart', 'getCartLineId', `${transformSync(`const items = ${itemMapCode}`, { loader: 'tsx' }).code}; return items`)({ cart }, { quotes }, getCartLineId)
+const sentItems = new Function('active', 'pricedCart', 'getCartLineId', 'typedPriceFields', `${transformSync(`const items = ${itemMapCode}`, { loader: 'tsx' }).code}; return items`)({ cart }, { quotes }, getCartLineId, typedPriceFields)
 assert.equal(sentItems[0].total, 29)
 assert.equal(sentItems[0].pricing_quote.total_usd, 29, 'actual POS payload mapper uses exact quote, not unit reconstruction')
 assert.equal(sentItems[0].client_line_key, 'original-line')
@@ -137,7 +138,7 @@ async function checkoutProbe(options: { body?: Record<string, unknown>; proof?: 
     t: (key: string) => key, notify: (message: string) => notices.push(message),
     getErrorMessage: (error: Error) => error.message, localizeBranchRuleError: (error: unknown) => error,
     // POS.tsx imports it; the extracted callback runs with the real one.
-    saleSubmitRefusalText, saleRefusalReleaseKind, newSaleRequestId, savedSaleIsSent, takeOrdersFromOtherTab: () => false, rereadDiscountLimit: () => {},
+    saleSubmitRefusalText, saleRefusalReleaseKind, newSaleRequestId, savedSaleIsSent, takeOrdersFromOtherTab: () => false, discountApproval: { stopsSale: () => false, refused: () => false }, typedPriceFields,
   }
   const callback = new Function('env', `with(env) { ${callbackCode}; return handleCheckout }`)(env)
   await callback()

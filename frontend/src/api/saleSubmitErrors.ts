@@ -21,7 +21,8 @@
 //  * customer_state_conflict - the customer changed (deleted, or made anonymous) between the sale's read and its write (409): nothing was recorded; review the customer.
 //  * insufficient_stock_for_item - an item is short of stock (409, before anything was written). The text names the product and what is left from the Worker's params, on every screen,
 //    and the received date (or damaged stock) it was picked from when only that ran short. stock_conflict, the same shortage met in the write, names no item.
-//  * discount_admin_required - a discount above the shop's limit without an administrator's yes (409, nothing recorded). The till asks first; this answers one whose limit was lowered meanwhile.
+//  * discount_ok_required / discount_ok_waiting - a discount above the shop's limit or a price below cost without an OK, or with one still asked for (409, nothing recorded). The till opens
+//    the window that asks for the first; it is never told which of the two reasons it was.
 //  * invalid_actual_change_total - the change typed at the till is not what is owed (400, nothing recorded). The till says the amounts before it sends; this restates it for an order sent earlier.
 // One code uses a different key: sale_created_at_too_old, a queued sale older than the Worker's window (B1-R) refused and kept on the device for the
 // owner (server_sale_kept_on_device).
@@ -42,6 +43,8 @@ const SALE_SUBMIT_REFUSAL_OWN_KEY: readonly string[] = [
   'membership_points_not_whole_units',
   'membership_discount_above_points_value',
   'invalid_actual_change_total',
+  'discount_ok_required',
+  'discount_ok_waiting',
 ]
 
 /**
@@ -61,7 +64,6 @@ export function saleSubmitRefusalText(error: unknown, t: (key: string) => string
   // includes() is false for anything that is not one of the listed strings, so a missing or non-string code needs no separate check.
   if (code === 'insufficient_stock_for_item' || code === 'stock_conflict') return insufficientStockText(error, t)
   if (saleRateChanged(error)) return t('sale_mutation_rate_changed') || null
-  if (code === 'discount_admin_required') return t(code)?.replace('{limit}', String((error as { params?: { limit?: unknown } }).params?.limit ?? '')) || null
   const key = code === 'sale_created_at_too_old' ? 'server_sale_kept_on_device' : SALE_SUBMIT_REFUSAL_OWN_KEY.includes(code as string) ? code as string : null
   const text = key ? t(key) : null
   return typeof text === 'string' && text.trim() ? text : null

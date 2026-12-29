@@ -1,0 +1,50 @@
+import { useSyncExternalStore } from 'react'
+import { listWaitingDiscounts, onRequestNews, type WaitingDiscount } from '../../api/discountRequestTransport.ts'
+
+// The requests that wait for the signed-in person: one list for the pop-up on every page and for the bell.
+
+type WaitingApprovals = {
+  waiting: readonly WaitingDiscount[]
+  /** Closed with the x: still in the bell. */
+  closed: ReadonlySet<number>
+  /** The bell is open and shows them itself. */
+  bellOpen: boolean
+}
+
+const NOTHING: WaitingApprovals = { waiting: [], closed: new Set(), bellOpen: false }
+let state = NOTHING
+const answered = new Set<number>()
+const listeners = new Set<() => void>()
+
+function change(patch: Partial<WaitingApprovals>): void {
+  state = { ...state, ...patch }
+  for (const listener of [...listeners]) listener()
+}
+
+const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }
+
+export const useWaitingApprovals = (): WaitingApprovals => useSyncExternalStore(subscribe, () => state)
+
+export const closeApprovalPopup = (id: number): void => change({ closed: new Set([...state.closed, id]) })
+
+export const bellShowsApprovals = (bellOpen: boolean): void => { if (state.bellOpen !== bellOpen) change({ bellOpen }) }
+
+export function approvalAnswered(id: number): void {
+  answered.add(id)
+  if (state.waiting.some((request) => request.id === id)) change({ waiting: state.waiting.filter((request) => request.id !== id) })
+}
+
+/** Reads the list now, and again only when a request was asked or may have been missed. Returns what stops it. */
+export function watchWaitingApprovals(): () => void {
+  let stopped = false
+  const read = async () => {
+    const waiting = await listWaitingDiscounts().catch(() => null)
+    if (waiting && !stopped) change({ waiting: waiting.filter((request) => !answered.has(request.id)) })
+  }
+  const stopListening = onRequestNews((news) => {
+    if (news && news.status !== 'open') approvalAnswered(news.id)
+    else if (!news || news.discount) void read()
+  })
+  void read()
+  return () => { stopped = true; stopListening(); change(NOTHING) }
+}

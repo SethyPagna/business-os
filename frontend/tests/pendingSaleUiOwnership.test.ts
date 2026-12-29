@@ -148,7 +148,7 @@ async function retry(payload: Record<string, unknown> | undefined, failure: Erro
     createPosSale: async (value: unknown) => { dispatched++; assert.equal(JSON.stringify(value), original); throw failure },
     withLoaderTimeout: (fn: () => unknown) => fn(), POS_CHECKOUT_TIMEOUT_MS: 45000,
     setLoading: () => {}, notify: (message: string) => notifications.push(message), t: (key: string) => key,
-    getErrorMessage: (error: Error) => error.message, saleSubmitRefusalText, saleRefusalReleaseKind, takeOrdersFromOtherTab: () => false, rereadDiscountLimit: () => {},
+    getErrorMessage: (error: Error) => error.message, saleSubmitRefusalText, saleRefusalReleaseKind, takeOrdersFromOtherTab: () => false, discountApproval: { stopsSale: () => false, refused: () => false },
     closeOrder: () => assert.fail('failed checkout must remain open'),
     setOrders: () => assert.fail('failed checkout must not reset the saved request'),
   })

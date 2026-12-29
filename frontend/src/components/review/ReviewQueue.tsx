@@ -114,6 +114,7 @@ function reviewDestination(row: PendingActionRow): { page: string; section: stri
 function statusBadgeClass(status: PendingActionStatus): string {
   if (status === 'approved') return 'bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300'
   if (status === 'rejected') return 'bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-300'
+  if (status === 'ended') return 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-300'
   return 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
 }
 
@@ -365,7 +366,20 @@ export default function ReviewQueue() {
     }
   }
 
-  const rowTitle = (row: PendingActionRow): string => row.summary || `${entityFieldLabel(row.entity_type, tr)}${row.entity_id != null ? ` #${row.entity_id}` : ''}`
+  // A discount asked at the till: what the pop-up says about it. The rest of its payload only binds the yes to that order.
+  const discountFacts = (row: PendingActionRow): { title: string; facts: Record<string, unknown> } | null => {
+    if (row.section !== 'pos' || row.action_type !== 'discount') return null
+    const asked = reviewPayload(row) as { percent?: number | null; item?: { name?: string } | null; before_usd?: number; after_usd?: number; reason?: string; branch_name?: string }
+    const price = (value: unknown) => fmtUSD ? fmtUSD(value) : String(value)
+    return {
+      title: [asked.percent == null ? tr('approval_needed_price', 'This price needs an OK') : tr('approval_discount', 'Discount {percent}%').replace('{percent}', String(asked.percent)), asked.item?.name].filter(Boolean).join(' · '),
+      facts: {
+        [tr('price', 'Price')]: tr('approval_price_change', '{from} to {to}').replace('{from}', () => price(asked.before_usd)).replace('{to}', () => price(asked.after_usd)),
+        [tr('reason', 'Reason')]: asked.reason, [tr('branch', 'Branch')]: asked.branch_name,
+      },
+    }
+  }
+  const rowTitle = (row: PendingActionRow): string => discountFacts(row)?.title || row.summary || `${entityFieldLabel(row.entity_type, tr)}${row.entity_id != null ? ` #${row.entity_id}` : ''}`
 
   return (
     <div className="page-scroll flex min-w-0 flex-col p-3 sm:p-6">
@@ -414,7 +428,8 @@ export default function ReviewQueue() {
             const expanded = expandedId === row.id
             const isBusy = busyId === row.id
             const payload = reviewPayload(row)
-            const content = buildAuditFieldDiff(null, JSON.stringify(payload), key => entityFieldLabel(key, tr), (key, value) => entityFieldValue(key, value, tr))
+            const discount = discountFacts(row)
+            const content = discount ? buildAuditFieldDiff(null, JSON.stringify(discount.facts), key => key) : buildAuditFieldDiff(null, JSON.stringify(payload), key => entityFieldLabel(key, tr), (key, value) => entityFieldValue(key, value, tr))
             const destination = reviewDestination(row)
             const canNavigate = destination && can(row.section, 'view') && getHubDestinations(destination.page, { getPermissionTier, hasPermission, can }).some(item => item.id === destination.section)
             const search = row.section === 'products' ? String(payload.barcode || payload.name || '') : row.section === 'contacts' ? String(payload.phone || payload.name || '') : undefined

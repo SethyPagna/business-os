@@ -2,7 +2,6 @@ import Sentences from '../shared/Sentences.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { isAdminControlUser } from '../../utils/permissions.ts'
-import { DISCOUNT_LIMIT_DEFAULT } from '../../utils/discountLimit.ts'
 import { planDisplayName, type ProductPlanSummary } from '../../utils/productPlan.ts'
 import { useApp as useAppHook } from '../../AppContext.tsx'
 import { BUSINESS_TIME_ZONE } from '../../constants.ts'
@@ -1475,7 +1474,6 @@ export default function Settings() {
               min="0"
               max="100"
               step="any"
-              placeholder={String(DISCOUNT_LIMIT_DEFAULT)}
               disabled={!isAdmin}
               value={form.pos_discount_admin_percent ?? ''}
               onChange={(event) => setValue('pos_discount_admin_percent', event.target.value)}

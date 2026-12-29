@@ -46,7 +46,7 @@ async function scenario(options: { receipt?: boolean; ref?: Map<string, string> 
   let recorded: unknown = null
   const shared = {
     captureActorReadScope: () => ({}), isActorReadScopeCurrent: () => true, assertActorSessionDispatchAllowed: () => {},
-    cashShiftRefusalOutcome, saleRefusalReleaseKind, newSaleRequestId, takeOrdersFromOtherTab: () => false, rereadDiscountLimit: () => {}, SHIFT_STATE_CHANGED_EVENT: 'shift-state-changed', window: { dispatchEvent: (event: { type: string }) => { events.push(event.type) } },
+    cashShiftRefusalOutcome, saleRefusalReleaseKind, newSaleRequestId, takeOrdersFromOtherTab: () => false, discountApproval: { stopsSale: () => false, refused: () => false }, SHIFT_STATE_CHANGED_EVENT: 'shift-state-changed', window: { dispatchEvent: (event: { type: string }) => { events.push(event.type) } },
     Event: class { type: string; constructor(type: string) { this.type = type } },
     CustomEvent: class { type: string; constructor(type: string) { this.type = type } },
     checkoutInFlightRef: { current: false }, checkoutRequestIdsRef: ref, resolvedActiveId: 'order-1',

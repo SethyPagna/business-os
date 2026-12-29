@@ -228,7 +228,7 @@ async function check(name, run) { await run(); passed += 1; console.log(`PASS ${
     assert.deepEqual([asked.status, asked.body.request.status, asked.body.request.percent, asked.body.request.by], [200, 'open', 50, null], JSON.stringify(asked.body))
     assert.doesNotMatch(JSON.stringify(asked.body), /cost/, 'the till is not told')
     assert.doesNotMatch(JSON.stringify((await now.review('GET', '/mine')).body), /cost/, 'nor in the list of own requests')
-    assert.deepEqual([pushed, announced.map((event) => [event.kind, event.row.section, event.row.action_type])], [[['pendingActions', { id, status: 'open' }]], [['created', 'pos', 'discount']]])
+    assert.deepEqual([pushed, announced.map((event) => [event.kind, event.row.section, event.row.action_type])], [[['pendingActions', { id, status: 'open', action: 'discount' }]], [['created', 'pos', 'discount']]])
     assert.equal(now.sales(), 0, 'asking records no sale')
 
     const withRequest = { ...body, discount_request_id: id }

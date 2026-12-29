@@ -73,7 +73,7 @@ export type DiscountRefusal = { error: string; code: string; params: { limit: nu
 export type DiscountConfirmed = { request_id: number | null; percent: number | null; limit: number; below_cost: boolean; reason: string | null; asked_by: string | null; confirmed_by: { id: number | null; name: string | null }; confirmed_at: string | null }
 
 // A till page from before the request existed shows this text as it is, so it says both languages and the way on: the order is kept over a reload.
-const OK_REQUIRED = 'This price needs an OK. Reload the page to ask for it. តម្លៃនេះត្រូវការការយល់ព្រម។ សូមផ្ទុកទំព័រឡើងវិញ ដើម្បីស្នើសុំ។'
+const OK_REQUIRED = 'This price needs an OK. Reload the page to ask for it. តម្លៃនេះត្រូវការការអនុម័ត។ សូមផ្ទុកទំព័រឡើងវិញ ដើម្បីស្នើសុំ។'
 const OK_WAITING = 'This price is still waiting for an OK.'
 
 /** Whether a sale may be recorded with the discounts it carries. An administrator needs nobody's yes. */
@@ -122,16 +122,16 @@ export function discountRequestForTill(row: PendingActionRow) {
   return { id: row.id, status: discountRequestStatus(row), by: row.reviewed_by_name, why: row.reject_reason, percent: payload?.percent ?? null, asked: payload?.asked ?? null }
 }
 
-export type DiscountAskRefusal = { refusal: { error: string; code: string }; status: 400 }
+export type DiscountAskRefusal = { refusal: { error: string; code: string } }
 
 /** The words of a request, checked before the order is read. */
 export async function readDiscountAsk(db: Db, askingId: number, body: { discount_reason?: unknown; send_to?: unknown }): Promise<{ reason: string; sendTo: number | null } | DiscountAskRefusal> {
   const reason = typeof body.discount_reason === 'string' ? body.discount_reason.trim() : ''
-  if (!reason || reason.length > DISCOUNT_REASON_MAX_LENGTH) return { refusal: { error: 'Enter a short reason.', code: 'discount_reason_required' }, status: 400 }
+  if (!reason || reason.length > DISCOUNT_REASON_MAX_LENGTH) return { refusal: { error: 'Enter a short reason.', code: 'discount_reason_required' } }
   if (body.send_to == null || body.send_to === '') return { reason, sendTo: null }
   const sendTo = Number(body.send_to)
   if ((await discountApprovers(db, askingId)).some((person) => person.id === sendTo)) return { reason, sendTo }
-  return { refusal: { error: 'This person can no longer approve discounts. Choose another one.', code: 'discount_approver_unknown' }, status: 400 }
+  return { refusal: { error: 'This person can no longer approve discounts. Choose another one.', code: 'discount_approver_unknown' } }
 }
 
 /** Stores the request, already answered when an administrator confirmed it at the till, and ends the older one of the same order. Null when nothing in the order needs an OK. */

@@ -1,7 +1,7 @@
 import { normalizePriceValue, priceText } from '../../utils/pricing.ts'
 import { divideMoney4, multiplyMoney4, percentageMoney4, roundMoney2, roundMoney4, sellingPriceCeilCent, settlementRounding4, subtractMoney4, sumMoney4 } from '../../utils/moneyPrecision.ts'
 import { evaluatePromotionPricing, evaluateCartPromotionAdjustments, type PromotionRule } from '../../utils/promotionRules.ts'
-import { capturePricingProduct, capturePricingRule,evaluateCapturedPricingPool, SaleDiscountRefusedError, type CapturedPricingPool, type ExactLinePricing, type PricingSource } from '../../utils/saleItemPricing.ts'
+import { capturePricingProduct, capturePricingRule,evaluateCapturedPricingPool, SaleDiscountRefusedError, takenOffByHand, type CapturedPricingPool, type ExactLinePricing, type PricingSource } from '../../utils/saleItemPricing.ts'
 import { buildProductGroups, compareProductsByNameBranchPriceBarcode } from '../../utils/productGrouping.ts'
 import type { ProductRecord as ProductGroupRecord } from '../../utils/productGrouping.ts'
 import { aggregateInitialOptions } from '../../utils/initials.ts'
@@ -589,6 +589,8 @@ export type SaleCartLineQuote = ExactLinePricing & {
   pricing_source: PricingSource
   display_price_mode?: 'selling' | 'wholesale'
   selling_price_input_usd?: number
+  /** Taken off by the cashier: the discount, and what a typed price lacks to the shown one (utils/discountLimit.ts). */
+  off_by_hand_usd: number
   pricing_quote: Pick<ExactLinePricing, 'gross_usd' | 'product_discount_usd' | 'manual_discount_usd' | 'total_usd' | 'total_khr'>
 }
 
@@ -610,10 +612,12 @@ export function quoteSaleCartLines(cart: readonly ProductRecord[], rules: readon
   })
   const pool: CapturedPricingPool = { version: 1, pool_key: 'client-quote', evaluation_time: new Date(now instanceof Date ? now.getTime() : now).toISOString(), exchange_rate: exchangeRate, rules: rules.map(capturePricingRule), lines }
   // A new basket: a fixed discount over a line's price is refused here, as the Worker will on save.
-  const amounts = evaluateCapturedPricingPool(pool, Object.fromEntries(cart.map(item => [getCartLineId(item), Number((item as Record<string, unknown>).quantity)])), { refuseOversizedFixed: true })
+  const quantities = Object.fromEntries(cart.map(item => [getCartLineId(item), Number((item as Record<string, unknown>).quantity)]))
+  const amounts = evaluateCapturedPricingPool(pool, quantities, { refuseOversizedFixed: true })
+  const offByHand = takenOffByHand(pool, quantities, amounts)
   return new Map(lines.map(line => {
     const amount = amounts.get(line.line_key)!
-    return [line.line_key, { ...amount, client_line_key: line.line_key, pricing_source: line.source,
+    return [line.line_key, { ...amount, client_line_key: line.line_key, pricing_source: line.source, off_by_hand_usd: offByHand.get(line.line_key)!,
       ...(line.display_price_mode === 'selling' || line.display_price_mode === 'wholesale' ? { display_price_mode: line.display_price_mode } : {}),
       ...(line.selling_price_input_usd == null ? {} : { selling_price_input_usd: line.selling_price_input_usd }),
       pricing_quote: { gross_usd: amount.gross_usd, product_discount_usd: amount.product_discount_usd, manual_discount_usd: amount.manual_discount_usd, total_usd: amount.total_usd, total_khr: amount.total_khr } }]

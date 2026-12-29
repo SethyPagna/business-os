@@ -1158,7 +1158,7 @@ runTest('the public field vocabulary is exact and closed', () => {
     'delivery_fee_usd', 'actual_delivery_cost_usd', 'is_delivery', 'driver',
     'payment_method', 'payment_details', 'amount_paid_usd', 'amount_paid_khr',
     'change_usd', 'change_khr', 'cancel_reason', 'cancel_note', 'notes', 'item_count',
-    'held_units', 'stock_effect',
+    'held_units', 'stock_effect', 'discount_percent', 'discount_reason', 'approved_by',
   ])
   const records = buildSaleRecords({ sale: SALE, ledger: LEDGER, audit: AUDIT, bulk: BULK })
   for (const record of records) {
@@ -1166,6 +1166,18 @@ runTest('the public field vocabulary is exact and closed', () => {
       assert.ok(SALE_RECORD_FIELDS.includes(change.field), `${change.field} is not a declared field`)
     }
   }
+})
+
+runTest('an approved discount says how much, why and who approved it, and never that the price was below cost', () => {
+  const approved = (details) => buildSaleRecords({ sale: SALE, audit: [{ id: 504, action: 'discount_confirmed', user_name: 'sokha', created_at: '2026-09-06 10:00:00', details: JSON.stringify(details) }] })
+    .find((entry) => entry.kind === 'discount_approved')
+  const record = approved({ percent: 25, limit: 20, below_cost: true, reason: 'Regular customer', confirmed_by: { id: 2, name: 'dara' } })
+  assert.strictEqual(record.actor_username, 'sokha', 'who asked')
+  const value = (field) => { const change = changed(record, field); assert.deepStrictEqual(change.before, { state: 'known_none' }); return change.after.value }
+  assert.deepStrictEqual([value('discount_percent'), value('discount_reason'), value('approved_by')], [25, 'Regular customer', 'dara'])
+  assert.doesNotMatch(JSON.stringify(record), /cost/i)
+  const price = approved({ percent: null, limit: 20, below_cost: true, reason: 'Last piece', confirmed_by: { id: 2, name: 'dara' } })
+  assert.deepStrictEqual(price.changes.map((change) => change.field), ['discount_reason', 'approved_by'], 'a price without a percentage names none')
 })
 
 runTest('the durable event vocabulary recognizes only the recovery projector fields', () => {

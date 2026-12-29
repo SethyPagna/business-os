@@ -682,7 +682,7 @@ const recordSale = async (c: AmendmentContext): Promise<Response> => {
   try {
   const clientRequestId = normalizeClientRequestId(body.client_request_id)
   const ask = asking ? await readDiscountAsk(db, Number(user.id), body) : null
-  if (ask && 'refusal' in ask) return c.json(ask.refusal, ask.status)
+  if (ask && 'refusal' in ask) return c.json(ask.refusal, 400)
   if (ask && !clientRequestId) return c.json({ error: 'A valid request identity is required.', code: 'invalid_client_request_id' }, 400)
   if (clientRequestId) {
     const existingSale = await db
@@ -1225,7 +1225,7 @@ const recordSale = async (c: AmendmentContext): Promise<Response> => {
       } })
     if (answer instanceof Response) return answer
     if (!answer) return c.json({ request: null })
-    c.executionCtx.waitUntil(broadcast(c.env, 'pendingActions', { id: answer.id, status: answer.status }))
+    c.executionCtx.waitUntil(broadcast(c.env, 'pendingActions', { id: answer.id, status: answer.status, action: 'discount' }))
     if (answer.status === 'approved') await audit(c.env, answer.reviewed_by, answer.reviewed_by_name, 'approve', 'pending_action', answer.id, answer)
     return c.json({ request: discountRequestForTill(answer) })
   }
@@ -2227,7 +2227,7 @@ app.get('/discount-requests/:id', async (c) => {
 
 app.post('/discount-requests/:id/end', async (c) => {
   const ended = await endDiscountRequest(getDb(c.env), c.req.param('id'), Number(c.get('user').id))
-  if (ended) c.executionCtx.waitUntil(broadcast(c.env, 'pendingActions', { id: Number(c.req.param('id')), status: 'ended' }))
+  if (ended) c.executionCtx.waitUntil(broadcast(c.env, 'pendingActions', { id: Number(c.req.param('id')), status: 'ended', action: 'discount' }))
   return c.json({ ended })
 })
 
