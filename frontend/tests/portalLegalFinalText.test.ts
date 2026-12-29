@@ -53,6 +53,7 @@ const FIXTURE: Record<string, string> = {
   portal_legal_privacy_basis_b: "Creating an account is your choice. Before you create one, we ask you to agree to this policy and the Terms & Conditions. To change your mind, ask us to close your account.",
   portal_legal_privacy_retention_b: "We delete security records after 1 day. You stay signed in for up to 399 days. If you use the site while signed in after the first 200 days, your sign-in starts again with a full 399 days. Signing out ends your sign-in at once. We delete the questions you ask the AI assistant after 30 days. We delete pictures sent for review 90 days after the review. If no one reviews them, we delete them 180 days after you send them. We keep a short record of each picture review. We keep your account until you ask us to close it. We also keep your earlier name, phone number or address in our record of changes and on your past purchases. Sentry keeps error reports for a period that Sentry sets.",
   portal_legal_privacy_sharing_list: "Cloudflare hosts the site, its data, images and security records. Error reports go to Sentry, and Cloudinary resizes some product photos. Google receives a request when you open the About page, because the store map loads there. Social media links open those apps, which follow their own policies.",
+  portal_legal_privacy_sharing_turso: "Turso (part of Supabase) stores the shop's data, including your account details and security records, in Singapore.",
   portal_legal_privacy_translate_b: "The Simplified Chinese, Traditional Chinese, French and Spanish versions of this site are machine translations. Google Translate makes them in your browser when you pick one of these languages. The page text is then sent to Google. If you stay on Khmer or English, nothing is sent to Google. Translation is paused while you are signed in or while the account panel is open.",
   portal_legal_privacy_ai_b: "The questions you ask the AI assistant go to a third-party AI provider and are processed outside Cambodia. We delete our own copy after 30 days.",
   portal_legal_privacy_ai_named: "The questions you ask the AI assistant go to {providers} and are processed outside Cambodia. We delete our own copy after 30 days.",
@@ -156,6 +157,20 @@ runTest('the official-text notice shows once on each of the three pages, in both
     }
   }
   assert.doesNotMatch(visible(renderPage('privacy', 'en').replace(/data-portal-legal-page="privacy"[\s\S]*$/, '')), /official text/, 'the footer alone does not carry the notice')
+})
+
+runTest('the sentence on Turso shows only where the server says the records are there, as the last paragraph on who else receives data', () => {
+  const decoded = (html: string) => visible(html).replace(/&#x27;/g, "'").replace(/&amp;/g, '&')
+  for (const language of ['en', 'km'] as const) {
+    const pack = language === 'en' ? PORTAL_LEGAL_EN : PORTAL_LEGAL_KM
+    const sentence = pack.portal_legal_privacy_sharing_turso
+    for (const recordsAt of [undefined, 'cloudflare', '']) assert.doesNotMatch(renderPage('privacy', language, { recordsAt }), /Turso|Supabase|02\/01\/2027/, `${language} ${recordsAt}`)
+    const page = decoded(renderPage('privacy', language, { recordsAt: 'turso' }))
+    assert.equal(page.split(sentence).length, 2, `${language} shows it once`)
+    assert.ok(page.includes(`${pack.portal_legal_privacy_sharing_list} ${sentence}`), `${language} after the paragraph on the other companies`)
+    assert.equal(page.split('02/01/2027').length, 3, `${language}: both dates at the top say when it began`)
+    for (const other of ['terms', 'cookies']) assert.doesNotMatch(renderPage(other, language, { recordsAt: 'turso' }), /Turso/)
+  }
 })
 
 runTest('ONE source string: the dock picker note is the policy pages\' official-text notice, in both languages', () => {

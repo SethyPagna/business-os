@@ -7791,6 +7791,7 @@
   "portal_legal_privacy_sharing_h": "Who else receives your data",
   "portal_legal_privacy_sharing_b": "This site has no advertising trackers, and we use your details only for what this policy describes.",
   "portal_legal_privacy_sharing_list": "Cloudflare hosts the site, its data, images and security records. Error reports go to Sentry, and Cloudinary resizes some product photos. Google receives a request when you open the About page, because the store map loads there. Social media links open those apps, which follow their own policies.",
+  "portal_legal_privacy_sharing_turso": "Turso (part of Supabase) stores the shop's data, including your account details and security records, in Singapore.",
   "portal_legal_privacy_translate_h": "Translation",
   "portal_legal_privacy_translate_b": "The Simplified Chinese, Traditional Chinese, French and Spanish versions of this site are machine translations. Google Translate makes them in your browser when you pick one of these languages. The page text is then sent to Google. If you stay on Khmer or English, nothing is sent to Google. Translation is paused while you are signed in or while the account panel is open.",
   "portal_legal_privacy_security_h": "How we protect it",
