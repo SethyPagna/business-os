@@ -346,7 +346,9 @@ class Run {
     const plan = await this.sourcePlan()
     const tables = [...plan.tables.filter((table) => !table.virtual), ...plan.tables.filter((table) => table.virtual)]
     const byName = new Map(tables.map((table) => [table.name, table]))
-    this.job.order = [...loadOrder(tables.filter((table) => !table.virtual)), ...tables.filter((table) => table.virtual).map((table) => table.name)]
+    // The write lock is a row of system_flags: copied first, the new database takes no write from the first page on.
+    const lockFirst = tables.filter((table) => !table.virtual).sort((a, b) => Number(b.name === 'system_flags') - Number(a.name === 'system_flags'))
+    this.job.order = [...loadOrder(lockFirst), ...tables.filter((table) => table.virtual).map((table) => table.name)]
     for (const name of this.job.order) {
       const table = byName.get(name)!
       this.job.tables[name] = { cls: table.cls, virtual: table.virtual, cursor: null, rows: 0, pages: 0, rowsRead: 0, hash: EMPTY_HASH }
