@@ -471,6 +471,15 @@ function fastStockIn(rows) {
 }
 
 // One shape, cold: rows read and written, D1 calls, and which tables changed in the measured request alone.
+// What the row counter does after the answer is no part of the route (lib/readBudgetCount.ts): a new isolate that has met 5,000 rows, read and written together, learns the
+// switches with one statement and then writes its row with another. A request that lies near that line has it in one run and not in the next.
+const readsSwitches = (s) => /system_flags/i.test(s.raw) && JSON.stringify(s.values || []).includes('read_switches')
+function routeStatements(stmts) {
+  let end = stmts.length
+  while (end > 0 && (readsSwitches(stmts[end - 1]) || /quota_usage/.test(stmts[end - 1].raw))) end -= 1
+  return stmts.slice(0, end)
+}
+
 async function measureWrite(world, shape, { fingerprints = false } = {}) {
   const out = await runShape(world, shape, { cold: true, cacheMiss: false, counts: rowCounts, fingerprints })
   return { ...out, changed: changedTables(out.countsBefore || {}, out.countsAfter || {}) }
@@ -479,4 +488,4 @@ async function measureWrite(world, shape, { fingerprints = false } = {}) {
 // Request ids come from one counter, so two worlds that run the same shapes in the same order send the same ids.
 const resetSequence = () => { sequence = 0 }
 
-module.exports = { shiftCloseInstant, writeShapes, measureWrite, rowCounts, lots, resetSequence, returnOf, waitingCount }
+module.exports = { shiftCloseInstant, writeShapes, measureWrite, readsSwitches, routeStatements, rowCounts, lots, resetSequence, returnOf, waitingCount }
