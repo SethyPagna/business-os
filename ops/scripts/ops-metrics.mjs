@@ -203,6 +203,38 @@ export async function queryAnalytics({ fetchImpl = fetch, accountId, token, sql,
   return last
 }
 
+// D1's own count of rows read and written for each UTC day: Cloudflare's figures, not the app's counter, which misses much.
+// Never fails the run: a token without this right leaves the days out and says so.
+export const D1_DAYS_BACK = 14
+export async function readD1Days({ fetchImpl = fetch, accountId, token, databaseId, today = new Date(), timeoutMs = 30000 }) {
+  const day = (back) => new Date(today.getTime() - back * 86400000).toISOString().slice(0, 10)
+  const query = `query D1Days($account: string!, $database: string!, $from: Date!, $to: Date!) {
+  viewer { accounts(filter: { accountTag: $account }) {
+    d1AnalyticsAdaptiveGroups(limit: 100, filter: { databaseId: $database, date_geq: $from, date_leq: $to }, orderBy: [date_ASC]) {
+      dimensions { date } sum { rowsRead rowsWritten readQueries writeQueries } } } } }`
+  try {
+    const res = await fetchImpl(`${API_BASE}/graphql`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'user-agent': 'business-os-ops' },
+      body: JSON.stringify({ query, variables: { account: accountId, database: databaseId, from: day(D1_DAYS_BACK), to: day(0) } }),
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    let json = null
+    try { json = JSON.parse(await res.text()) } catch { /* not JSON */ }
+    const groups = json?.data?.viewer?.accounts?.[0]?.d1AnalyticsAdaptiveGroups
+    if (!res.ok || json?.errors?.length || !Array.isArray(groups)) return { ok: false, status: res.status, error: truncate(JSON.stringify(json?.errors ?? null), 500), days: [] }
+    return { ok: true, status: res.status, error: null, days: groups.map((group) => ({ date: group.dimensions.date, ...group.sum })) }
+  } catch (err) {
+    return { ok: false, status: 0, error: err && err.name === 'TimeoutError' ? 'timed out' : 'no answer', days: [] }
+  }
+}
+
+/** The id of the shop's own database (binding DB) in the Worker's config. */
+export function databaseIdOf(toml) {
+  const block = toml.split(/^\[\[/m).find((part) => part.startsWith('d1_databases]]') && /^binding\s*=\s*"DB"/m.test(part))
+  return /^database_id\s*=\s*"([0-9a-f-]{36})"/m.exec(block || '')?.[1] || null
+}
+
 export async function readMetrics({ fetchImpl, accountId, token, from, days, revision, dir = METRICS_DIR }) {
   const windows = tradingWindows(from, days)
   const problems = []
@@ -253,7 +285,7 @@ export async function readMetrics({ fetchImpl, accountId, token, from, days, rev
   }
 }
 
-export function publicLines({ result, bytes }) {
+export function publicLines({ result, bytes, d1Days }) {
   const lines = [['metrics: Analytics Engine request metrics, counts only (the numbers are in the encrypted file)', {}]]
   lines.push(['window: {days} trading days, one build only: {filtered}', { days: result.windows.length, filtered: Boolean(result.revision) }])
   lines.push(['route groups: {groups}', { groups: result.latency.length }])
@@ -273,6 +305,7 @@ export function publicLines({ result, bytes }) {
     if (q && !q.ok) lines.push(['query {name}: HTTP {status}', { name: publicToken(name), status: q.status }])
   }
   for (const problem of result.problems) lines.push(['problem: {code}', { code: new OpsError(problem) }])
+  if (d1Days) lines.push(['database rows a day: read {ok}, {days} days', { ok: d1Days.ok, days: d1Days.days.length }])
   if (bytes !== undefined) lines.push(['encrypted file: {bytes} bytes', { bytes }])
   lines.push(['metrics verdict: {verdict}', { verdict: result.ok ? 'PASS' : 'FAIL' }])
   return lines
@@ -293,8 +326,10 @@ export async function runMetrics({ env, fetchImpl = fetch }) {
   const commit = commitId()
   const run = runId()
   const payload = { kind: 'metrics', commit, runId: run, startedAt, finishedAt: new Date().toISOString(), minRowsForP95: MIN_ROWS_FOR_P95, ...result }
+  const databaseId = databaseIdOf(fs.readFileSync(path.join(METRICS_DIR, '../../../cloudflare/wrangler.toml'), 'utf8'))
+  payload.d1Days = databaseId ? await readD1Days({ fetchImpl, accountId: get('CLOUDFLARE_ACCOUNT_ID'), token: get('CLOUDFLARE_API_TOKEN'), databaseId }) : { ok: false, status: 0, error: 'no database in the config', days: [] }
   const report = writeEncryptedReport(outDir, `metrics-${run}`, payload, { kind: 'metrics', name: 'request-metrics', commit, runId: run, createdAt: payload.finishedAt })
-  return { result, report, lines: publicLines({ result, bytes: report.bytes }) }
+  return { result, report, lines: publicLines({ result, bytes: report.bytes, d1Days: payload.d1Days }) }
 }
 
 async function main() {
