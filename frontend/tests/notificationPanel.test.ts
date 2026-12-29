@@ -107,6 +107,8 @@ try {
     await page.goto(`http://127.0.0.1:${address.port}/?lang=${language}${extra}`)
     await page.getByRole('button', { name: packs[language].notifications }).click()
     await page.locator('[data-notification-item-id]').first().waitFor()
+    // The chips are measured anew once the fonts are there: what folds is settled two frames later.
+    await page.evaluate(() => document.fonts.ready.then(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done(true))) })))
     return page
   }
 
