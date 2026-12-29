@@ -176,6 +176,7 @@ import {
 } from './helpers/productMenuHelpers.ts'
 import { buildProductSupplierOptions } from './helpers/productSupplierOptions.ts'
 import { snapshotHoldsStock } from './helpers/productSnapshotStock.ts'
+import { undoOutcomeText, type UndoKept } from './helpers/undoOutcome.ts'
 import { buildHierarchicalCategoryFilterOptions } from '../shared/CategoryFilterOptions.tsx'
 import { buildAvailabilityFilterSection } from '../shared/AvailabilityFilterOptions.tsx'
 import { buildSearchModeFilterSection } from '../shared/SearchModeFilterOptions.tsx'
@@ -4389,19 +4390,13 @@ function ProductsFullEditor() {
       // an Undo put back a riel price that has no dollar price.
       updateProduct: (productId, payload) => runProductWriteMutation(() => productApi.updateProduct(productId, { ...payload, restore_prices: true }), 'Restore product'),
     }, only).catch(async (error: unknown) => {
-      const { notRestored } = error as { notRestored?: number }
+      const { notRestored, restored, kept } = error as { notRestored?: number; restored: number; kept: UndoKept[] }
       if (!notRestored) throw error
       await load(true)
-      throw new Error(tr('product_undo_part', '{left} of {total} products were not changed: {error} Try again.', 'ផលិតផល {left} ក្នុងចំណោម {total} មិនទាន់បានផ្លាស់ប្ដូរ៖ {error} សូមព្យាយាមម្ដងទៀត។')
-        .replace('{left}', String(notRestored)).replace('{total}', String(targets.length)).replace('{error}', getErrorMessage(error, tr('failed', 'Failed'))))
+      throw new Error(undoOutcomeText({ restored, kept, notRestored, total: targets.length, error: getErrorMessage(error, tr('failed', 'Failed')) }, tr, bulkFieldLabel))
     })
     await load(true)
-    if (!kept.length) return
-    const list = kept.flatMap((product) => product.changes.map((change) => change.field === 'removed'
-      ? `${product.name}: ${tr('product_undo_gone', 'removed or merged', 'បានលុប ឬបញ្ចូលគ្នា')}`
-      : `${product.name}: ${bulkFieldLabel(change.field)}${change.to === undefined || change.to === null ? '' : ` ${change.to}`}`))
-    notify(tr('product_undo_kept', 'Restored: {done}. Changed by someone else and kept: {list}', 'បានដាក់វិញ៖ {done}។ អ្នកផ្សេងបានប្ដូរ ហើយរក្សាទុក៖ {list}')
-      .replace('{done}', String(restored)).replace('{list}', `${list.slice(0, 5).join('; ')}${list.length > 5 ? ` +${list.length - 5}` : ''}`), 'warning')
+    if (kept.length) notify(undoOutcomeText({ restored, kept }, tr, bulkFieldLabel), 'warning')
   }, [bulkFieldLabel, fetchProductsByIds, load, notify, runProductWriteMutation, tr, user?.id, user?.name])
 
   // The owner's refusal pattern (5 Oct 2026): say WHY Undo is not allowed and

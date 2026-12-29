@@ -323,7 +323,7 @@ export interface ProductSnapshotFieldRestoreDeps {
 
 // Undo (targets = before, written = after) or Redo (the two the other way round). The server writes a field only where the
 // product still holds what the action wrote, and answers with what it kept. Returns how many products were put back and
-// what stayed; throws the first failure after every product has been tried, with `notRestored` counting them.
+// what stayed; throws the first failure after every product has been tried, with `notRestored`, `restored` and `kept` on it.
 export async function restoreProductSnapshotFields(
   targets: ProductRecord[],
   written: ProductRecord[],
@@ -351,8 +351,9 @@ export async function restoreProductSnapshotFields(
     if (response?.kept?.length) kept.push({ id: productId, name: String((target as ProductUpdates).name || `#${productId}`), changes: response.kept })
     return response?.unchanged ? 0 : 1
   })
-  if (run.failures.length) throw Object.assign((run.failures[0].error || new Error('Failed to restore products')) as Error, { notRestored: run.failures.length })
-  return { restored: run.successes.reduce((sum, result) => sum + Number(result.value), 0), kept }
+  const restored = run.successes.reduce((sum, result) => sum + Number(result.value), 0)
+  if (run.failures.length) throw Object.assign((run.failures[0].error || new Error('Failed to restore products')) as Error, { notRestored: run.failures.length, restored, kept })
+  return { restored, kept }
 }
 
 export function buildProductBranchStockAdjustments(snapshot: ProductRecord = {}, currentProduct: ProductRecord = {}): BranchStockAdjustment[] {
