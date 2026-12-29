@@ -187,7 +187,7 @@ async function main() {
       for (const operation of result.ledger.cache) assert.equal(operation.path, facetPath, 'no image-only list response cache access');
       for (const write of result.ledger.writes) {
         assert.equal(write.path, facetPath);
-        assert.equal(write.control, 'public, max-age=300');
+        assert.equal(write.control, 'public, max-age=3600');
         const keys = Object.keys(write.body).sort();
         assert.ok(keys.length > 0 && keys.every((key) => ['brands', 'categories'].includes(key)), 'facet cache stores no list/row/other fields');
         for (const values of Object.values(write.body)) assert.ok(Array.isArray(values) && values.every((value) => typeof value === 'string'));

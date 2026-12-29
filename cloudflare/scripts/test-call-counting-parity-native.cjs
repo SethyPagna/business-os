@@ -83,6 +83,14 @@ function firstDifference(a, b) {
   return 'none'
 }
 
+// What the row counter does after the answer is no part of the route: it learns the switches once in a new isolate, then writes its row (lib/readBudgetCount.ts).
+const SWITCHES = (s) => /system_flags/i.test(s.raw) && JSON.stringify(s.values || []).includes('read_switches')
+function routeStatements(stmts) {
+  let end = stmts.length
+  while (end > 0 && (SWITCHES(stmts[end - 1]) || /quota_usage/.test(stmts[end - 1].raw))) end -= 1
+  return stmts.slice(0, end)
+}
+
 async function runAll(world) {
   resetSequence()
   const results = {}
@@ -95,7 +103,7 @@ async function runAll(world) {
     assert.ok(shape, `unknown shape ${id}`)
     const m = await measureWrite(world, shape)
     results[id] = { status: m.status, code: m.code, calls: m.calls, bgError: m.bgError, tables: await snapshotDelta(world, previous), changed: m.changed,
-      switchReads: ((await world.last()).stmts || []).filter((s) => /system_flags/i.test(s.raw) && JSON.stringify(s.values || []).includes('read_switches')).length }
+      switchReads: routeStatements((await world.last()).stmts || []).filter(SWITCHES).length }
   }
   return results
 }
