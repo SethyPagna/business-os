@@ -38,6 +38,7 @@ import {
   type ExchangeLotDelta, type ExchangeMovementRow, type ExchangeReturnAllocationRow, type ExchangeReturnItemRow,
 } from './returnExchangeWrite'
 import { refundCashOut, saleReturnTagWrite } from './returnRefundSplit'
+import { REVIEWED_REPLACEMENT_PRICE_REFUSAL } from './returnReplacementPrice'
 import { DAMAGE_IN_MOVEMENT, damagedReturnParts, planDamagedReturnLine, productsGivenBack, REPLACEMENT_OUT_MOVEMENT, resolveDamagedReturnChoice } from './returnsStock'
 import { buildSaleCreationSnapshot } from './saleCreationSnapshot'
 import { SaleMoneyContractError } from './saleMoneyPrecision'
@@ -196,7 +197,7 @@ export async function createExchangeReturnV1(args: ExchangeCreateArgs): Promise<
     bodyBranchId: body.branch_id, redirectTarget, evaluatedAt: occurredAt, changeRateSetting: ctx.settings.change_exchange_rate,
   })
   if (!quoted.ok) return reply(quoted.status, quoted.body)
-  const { rate, headerEffect, recordedBranchId, branchId, branchRow, replacementIntents, priced, quote: exchangeQuote, refundUsd, refundKhr, owedReductionUsd, notPaid } = quoted
+  const { rate, headerEffect, recordedBranchId, branchId, branchRow, replacementIntents, priced, quote: exchangeQuote, refundUsd, refundKhr, owedReductionUsd, notPaid, belowCostProductId } = quoted
   if (JSON.stringify(exchangeQuote) !== JSON.stringify(intent.expected_exchange)) {
     return reply(409, { error: 'The replacement changed. Review it before recording the return.', code: 'customer_return_quote_stale', action: 'review_required' })
   }
@@ -665,6 +666,7 @@ export async function createExchangeReturnV1(args: ExchangeCreateArgs): Promise<
     if (mapped) return mapped
     return reply(400, { error: (error as Error).message, code: 'return_too_large' })
   }
+  if (belowCostProductId !== null) return reply(409, { ...REVIEWED_REPLACEMENT_PRICE_REFUSAL, product_id: belowCostProductId })
 
   // ---- commit ------------------------------------------------------------------------------------------------------------------------
   let committed: { return_id: number; sale_id: number | null; request_digest: string; response_json: string } | undefined

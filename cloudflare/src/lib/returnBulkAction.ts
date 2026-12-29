@@ -4,7 +4,7 @@ import { productStockGuardStatement, productStockGuardError } from './productSto
 import { getDb, type D1Compat } from './db'
 import type { Env } from '../index'
 import type { SessionUser } from './auth'
-import { getActionTier } from './permissions'
+import { getActionTier, isAdminControlUser } from './permissions'
 import { getPlanLimits } from './planTier'
 import { bumpVersions } from './cache'
 import { RETURN_WRITE_CACHE_NAMESPACES } from './returnCacheVersions'
@@ -15,7 +15,7 @@ import { parseSaleItemPricing } from './saleItemPricing'
 import { validateCustomerReturnRestorationCohortV1, validateCustomerReturnRestorationMemberV1,
   type CustomerReturnRestorationV1 } from './customerReturnEntitlement'
 import { multiplyMoney4, sellingPriceCeilCent, subtractDecimalSum } from './moneyPrecision'
-import { canSetSalePrice, firstDisallowedReplacementPrice, RETURN_REPLACEMENT_PRICE_REFUSAL, type ReplacementPriceLine } from './returnReplacementPrice'
+import { judgeReplacementPrices, RETURN_REPLACEMENT_PRICE_REFUSAL, type ReplacementPriceLine } from './returnReplacementPrice'
 import {
   assertReturnCreateCapacity, ReturnCapacityError, type ReturnCapacityParams,
 } from './returnCreateAction'
@@ -930,7 +930,7 @@ type ExchangeSaleMoney = {
   // The sale's own money and every return on it, read by the same statement (no extra D1 query): what a take-back's debt/cash split is planned against.
   stored: SaleReturnMoney
 }
-type ReplacementInfo = Omit<ReplacementOutstanding, 'lines'> & { lines: Array<ReplacementOutstandingLine & { catalog_usd: number | null }>; money: ExchangeSaleMoney }
+type ReplacementInfo = Omit<ReplacementOutstanding, 'lines'> & { lines: Array<ReplacementOutstandingLine & { catalog_usd: number | null; cost_usd: number | null }>; money: ExchangeSaleMoney }
 
 function recordedCatalog(itemsJson: unknown, index: number): number | null {
   if (typeof itemsJson !== 'string' || itemsJson.length > 200_000) return null
@@ -950,7 +950,7 @@ async function readReplacementInfo(db: D1Compat, returnIds: number[]): Promise<M
       COALESCE(si.applied_price_usd,rri.applied_price_usd) AS applied_price_usd,COALESCE(si.applied_price_khr,rri.applied_price_khr) AS applied_price_khr,
       MAX(COALESCE(si.returned_quantity,0),0)+COALESCE((SELECT SUM(ri.quantity) FROM return_items ri JOIN returns r2 ON r2.id=ri.return_id
         WHERE ri.sale_item_id=rri.sale_item_id AND COALESCE(r2.status,'completed')<>'cancelled'),0) AS returned_quantity,
-      s.id AS sale_id,s.sale_status,s.receipt_number,s.exchange_rate,s.money_precision_version,p.selling_price_usd,s.items AS sale_items_json,
+      s.id AS sale_id,s.sale_status,s.receipt_number,s.exchange_rate,s.money_precision_version,p.selling_price_usd,COALESCE(si.cost_price_usd,p.cost_price_usd) AS cost_price_usd,s.items AS sale_items_json,
       s.source_return_id,s.return_state,s.payment_method,s.payment_details,s.amount_paid_usd,s.amount_paid_khr,s.total_usd,s.change_usd,s.change_khr,
       r.total_refund_usd AS refund_usd,r.owed_reduction_usd AS refund_owed_usd,s.calculated_total_usd,s.status_before_return,
       ${saleReturnMoneySql('s')}
@@ -987,6 +987,7 @@ async function readReplacementInfo(db: D1Compat, returnIds: number[]): Promise<M
       // The catalog price the line was sold against, recorded on the sale when the exchange was made (release review P2-2: a catalog that moved since is not what
       // the floor holds the units to); today's catalog only for a sale that recorded none.
       catalog_usd: recordedCatalog(row.sale_items_json, info.lines.length) ?? (row.selling_price_usd == null ? null : Number(row.selling_price_usd)),
+      cost_usd: row.cost_price_usd == null ? null : Number(row.cost_price_usd),
     })
     infos.set(returnId, info)
   }
@@ -1000,7 +1001,7 @@ async function readReplacementInfo(db: D1Compat, returnIds: number[]): Promise<M
 export async function readReplacementOutstanding(db: D1Compat, returnIds: number[]): Promise<ReplacementOutstanding[]> {
   const infos = await readReplacementInfo(db, returnIds)
   return [...infos.values()].flatMap(({ lines, money: _money, ...info }) => {
-    const left = lines.filter((line) => line.quantity > 0).map(({ catalog_usd: _catalog, ...line }) => line)
+    const left = lines.filter((line) => line.quantity > 0).map(({ catalog_usd: _catalog, cost_usd: _cost, ...line }) => line)
     return left.length ? [{ ...info, lines: left }] : []
   })
 }
@@ -1072,12 +1073,12 @@ async function planReplacementChoices(db: D1Compat, request: BulkRequest, return
     fail('A return being cancelled has replacement items still with the customer. Say whether they are cancelled too.', 409, 'return_cancel_replacement_choice_required', undefined, {
       replacements: undecided.map(({ info, kept }) => ({
         return_id: info.return_id, sale_id: info.sale_id, receipt_number: info.receipt_number, money_precision_version: info.money_precision_version, exchange_rate: info.exchange_rate,
-        lines: kept.map(({ catalog_usd: _catalog, ...line }) => line),
+        lines: kept.map(({ catalog_usd: _catalog, cost_usd: _cost, ...line }) => line),
       })),
     })
   }
-  // The units that stay behind a cancelled return: priced like a sale of their own for a caller who may not set prices.
-  if (user && !canSetSalePrice(user)) {
+  // The units that stay behind a cancelled return: priced like a sale of their own.
+  if (user && !isAdminControlUser(user)) {
     for (const item of request.items) {
       const info = infos.get(item.id)
       const stay = info ? info.lines.filter((line) => line.quantity > 0 && line.product_id != null) : []
@@ -1086,10 +1087,10 @@ async function planReplacementChoices(db: D1Compat, request: BulkRequest, return
         const catalogUsd = sellingPriceCeilCent(line.catalog_usd ?? line.applied_price_usd)
         return {
           productId: line.product_id!, quantity: line.quantity, priceUsd: line.applied_price_usd, priceKhr: line.applied_price_khr,
-          catalogUsd, catalogKhr: multiplyMoney4(catalogUsd, info.exchange_rate), returned: [],
+          catalogUsd, catalogKhr: multiplyMoney4(catalogUsd, info.exchange_rate), returned: [], costUsd: line.cost_usd,
         }
       })
-      const offender = await firstDisallowedReplacementPrice(db, lines, info.exchange_rate)
+      const { refused, belowCost } = await judgeReplacementPrices(db, user, lines, info.exchange_rate), offender = refused ?? belowCost
       if (offender) fail(RETURN_REPLACEMENT_PRICE_REFUSAL.error, 403, RETURN_REPLACEMENT_PRICE_REFUSAL.code, undefined, { product_id: offender.productId })
     }
   }

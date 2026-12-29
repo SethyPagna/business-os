@@ -192,7 +192,7 @@ await runTest('the failed-save and price-floor texts are the Worker fixed senten
   assert.ok(returns.includes(`unexpectedFailureBody('returns', error, '${EN.return_edit_failed}', 'return_edit_failed'), 500)`), 'PATCH /returns/:id answers a failed save with the fixed text, 500, detail to the log')
   const price = read(WORKER, 'lib', 'returnReplacementPrice.ts')
   assert.ok(price.includes(`error: '${EN.return_replacement_price_forbidden}',`) && price.includes("code: 'return_replacement_price_forbidden',"))
-  assert.ok(returns.includes('RETURN_REPLACEMENT_PRICE_REFUSAL, product_id: offender.productId }, 403)'), 'refused with 403 before anything is written')
+  assert.ok(returns.includes('RETURN_REPLACEMENT_PRICE_REFUSAL, product_id: replacementPrices.refused.productId }, 403)'), 'refused with 403 before anything is written')
   // The two failed-save texts replaced an interpolated (error as Error).message: no database text is put into either response any more.
   assert.ok(!returns.includes('Failed to record supplier return items'), 'the raw supplier failure text is gone')
   assert.ok(!returns.includes('Failed to update return:'), 'the raw return-edit failure text is gone')

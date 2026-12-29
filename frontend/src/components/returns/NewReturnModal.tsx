@@ -58,7 +58,7 @@ import type { ExchangeQuoteV1, PendingReturnCreateV1, ReturnQuoteV1 } from '../.
 import SaleSettlementEditor from '../sales/SaleSettlementEditor.tsx'
 import { CashOutShiftNote } from '../shifts/CashShiftNote.tsx'
 import { saleSubmitRefusalText } from '../../api/saleSubmitErrors.ts'
-import { releaseRefusedReturnRequest, type AttemptedReturnRequest } from './helpers/returnCashShiftRefusal.ts'
+import { releaseRefusedReturnRequest, returnRefusalCode, type AttemptedReturnRequest } from './helpers/returnCashShiftRefusal.ts'
 import { configuredSettlementMethods, type SettlementRow } from '../sales/saleSettlement.ts'
 import { exchangeGiveBackNeedsShift, refundCashShareUsd } from '../sales/settlementCashShift.ts'
 import { receiptTotalsFigures, returnOwedReductionUsd, type ReceiptTotalsSale } from '../../utils/receiptTotals.ts'
@@ -1138,7 +1138,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
       // frozen request: an earlier timed-out attempt could already be committed.
       if (await releaseRefusedReturnRequest(error, attempted, async (saved, recovery) => { await (await loadReturnsTransport()).clearPendingReturnCreateV1(user?.id, saved, recovery) })) { if (!current()) return; setPendingV1(null); setReviewedPendingBody(null) }
       setPendingQuoteRejected((error as { returnV1QuoteRejected?: boolean })?.returnV1QuoteRejected === true)
-      notify(saleSubmitRefusalText(error, (key) => T(key, ''), { canOpen: canUseShifts }) ?? T((error as { code?: string })?.code || 'return_v1_pending', getLoaderErrorMessage(error)), 'error')
+      notify(saleSubmitRefusalText(error, (key) => T(key, ''), { canOpen: canUseShifts }) ?? T(returnRefusalCode(error) || 'return_v1_pending', getLoaderErrorMessage(error)), 'error')
     } finally {
       finishSingleAction(submitInFlightRef)
       if (current()) setSubmitting(false)

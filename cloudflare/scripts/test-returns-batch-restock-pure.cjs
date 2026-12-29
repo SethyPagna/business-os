@@ -287,7 +287,7 @@ const returnsRoute = loadReal('routes/returns.ts', {
   // Security follow-up B: the replacement-price floor and the supplier-return receipt the route now imports, REAL over the same kernels.
   '../lib/returnReplacementPrice': loadReal('lib/returnReplacementPrice.ts', {
     './permissions': permissions, './moneyPrecision': moneyPrecisionKernel, './promotionRules': promotionRulesKernel,
-    './saleItemPricing': saleItemPricingKernel, './sqlBinding': loadReal('lib/sqlBinding.ts'),
+    './saleItemPricing': saleItemPricingKernel, './sqlBinding': loadReal('lib/sqlBinding.ts'), './discountLimit': loadReal('lib/discountLimit.ts'),
   }),
   '../lib/supplierReturnReceipt': loadReal('lib/supplierReturnReceipt.ts', { './saleRecordEvents': saleRecordEventsKernel }),
   // routes/returns.ts counts imported returned units through saleTransitions (N1 / finding C).

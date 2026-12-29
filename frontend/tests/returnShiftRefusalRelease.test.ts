@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { releaseRefusedReturnRequest } from '../src/components/returns/helpers/returnCashShiftRefusal.ts'
+import { releaseRefusedReturnRequest, returnRefusalCode } from '../src/components/returns/helpers/returnCashShiftRefusal.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 let failed = 0
@@ -28,6 +28,14 @@ await runTest('a shift refusal releases the saved request', async () => {
   const released = await releaseRefusedReturnRequest(refusal(), attempted, async (pending, recovery) => { cleared.push([pending, recovery]) })
   assert.equal(released, true)
   assert.deepEqual(cleared, [[attempted.pending, attempted.recovery]], 'the same saved request, cleared once')
+})
+await runTest('a refused price releases the saved request and keeps its own words', async () => {
+  // Without this the return form would stay on "Retry original request" for a request that is refused every time.
+  const price = Object.assign(new Error('x'), { status: 409, code: 'customer_return_quote_stale', params: { refusal: 'return_replacement_price_forbidden' } })
+  assert.equal(await releaseRefusedReturnRequest(price, attempted, async () => {}), true)
+  assert.equal(returnRefusalCode(price), 'return_replacement_price_forbidden')
+  assert.equal(returnRefusalCode(Object.assign(new Error('x'), { code: 'customer_return_quote_stale', params: null })), 'customer_return_quote_stale')
+  assert.equal(returnRefusalCode(new Error('Failed to fetch')), '')
 })
 await runTest('a lost network keeps the saved request', async () => {
   let calls = 0
