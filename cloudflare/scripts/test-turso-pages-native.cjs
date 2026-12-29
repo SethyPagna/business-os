@@ -7,7 +7,7 @@ const { createFakeHranaServer } = require('./harness/fake_hrana_server.cjs')
 const { loadAll } = require('./harness/load_migrations.cjs')
 const { d1Over } = require('./harness/db_backend_world.cjs')
 const { seedSql, seedContext, contextOn } = require('./read-budget/seed.cjs')
-const { pagesOf, PAGES, SALE } = require('./speed/pages.cjs')
+const { pagesOf, PAGES, AGAIN, SALE } = require('./speed/pages.cjs')
 
 const TURSO = { url: 'libsql://fake-database-fake-org.turso.io', token: 'fake-token' }
 
@@ -24,7 +24,8 @@ async function main() {
       if (!url.startsWith('https://fake-database-fake-org.turso.io/')) return new Response('External network refused', { status: 503 })
       return server.fetch(url, init)
     }
-    const result = await pagesOf({ turso: d1Over(server.db), ctx: contextOn(seedContext().anchorDate), tursoUrl: TURSO.url, token: TURSO.token, transport, say: (line) => { lines.push(line); console.log(line) } })
+    const run = (more) => pagesOf({ turso: d1Over(server.db), ctx: contextOn(seedContext().anchorDate), tursoUrl: TURSO.url, token: TURSO.token, transport, say: (line) => { lines.push(line); console.log(line) }, ...more })
+    const result = await run()
     const refused = result.results.filter((one) => one.asked.some((answer) => answer.status < 200 || answer.status >= 300))
     assert.deepEqual(refused.map((one) => `${one.id} ${one.asked.map((answer) => `${answer.status} ${answer.code ?? ''}`).join(', ')}`), [], 'every request is answered')
     assert.equal(result.results.length, Object.values(PAGES).flat().length + 1)
@@ -34,7 +35,10 @@ async function main() {
     assert.ok(sale.asked.every((one) => one.trips > 1))
     const written = result.results.flatMap((one) => one.asked).reduce((sum, one) => sum + one.written, 0)
     console.log(`rows written by the requests: ${written}; read: ${result.results.flatMap((one) => one.asked).reduce((sum, one) => sum + one.read, 0)}`)
-    console.log('PASS every page request and the sales are answered')
+    // The second part finds the account and its sign-in there already.
+    const again = await run({ pages: AGAIN, sales: 2 })
+    assert.deepEqual([again.notMeasured, again.results.filter((one) => one.asked.some((answer) => answer.status < 200 || answer.status >= 300)), again.results.at(-1).asked.length], [[], [], 4])
+    console.log('PASS every page request and the sales are answered, and once more')
   } finally {
     server.close()
   }

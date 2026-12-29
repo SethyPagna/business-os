@@ -52,6 +52,12 @@ function statementsOf(body) {
   return (body?.requests ?? []).flatMap((one) => (one.stmt ? [one.stmt.sql] : one.batch ? one.batch.steps.map((step) => step.stmt.sql) : one.sql ? [one.sql] : []))
 }
 
+/** The statement one step of an answer belongs to: answers come in the order of the requests, a batch's in the order of its steps. */
+function sqlAt(body, { request, step }) {
+  const one = body?.requests?.[request]
+  return String((one?.batch ? one.batch.steps[step]?.stmt?.sql : one?.stmt?.sql ?? one?.sql) ?? '')
+}
+
 function kindOf(sqls) {
   if (sqls.some((sql) => /^\s*CREATE\s+(?:UNIQUE\s+)?INDEX/i.test(sql) || /VALUES\('rebuild'\)/.test(sql))) return 'index build'
   return sqls.some((sql) => /^\s*BEGIN IMMEDIATE/i.test(sql) || /^\s*(?:insert|update|delete|replace|create|drop|alter)\b/i.test(sql)) ? 'commit' : 'read'
@@ -62,11 +68,11 @@ function countAnswer(body) {
   const sum = { read: 0, written: 0, ms: 0, numbered: false, steps: [] }
   let numbered = 0
   let unnumbered = 0
-  for (const one of Array.isArray(body?.results) ? body.results : []) {
+  for (const [request, one] of (Array.isArray(body?.results) ? body.results : []).entries()) {
     if (one.response?.type === 'sequence') unnumbered += 1
     const result = one.response?.result
-    for (const step of result?.step_results || [result]) {
-      sum.steps.push({ ms: isCount(step?.query_duration_ms) ? step.query_duration_ms : 0, read: isCount(step?.rows_read) ? step.rows_read : 0 })
+    for (const [step_, step] of (result?.step_results || [result]).entries()) {
+      sum.steps.push({ request, step: step_, ms: isCount(step?.query_duration_ms) ? step.query_duration_ms : 0, read: isCount(step?.rows_read) ? step.rows_read : 0 })
       if (!step) continue
       if (isCount(step.rows_read) && isCount(step.rows_written)) numbered += 1
       else unnumbered += 1
@@ -170,9 +176,9 @@ function openRehearsal({ env = process.env, standIn, fetch: network = fetch, pre
     let parsed = null
     try { parsed = JSON.parse(text) } catch { parsed = null }
     const answer = countAnswer(parsed)
-    answer.steps.forEach((step, at) => {
-      if (step.ms >= SLOW_MS) slow.push({ label: state.label || phase, ms: Math.round(step.ms), read: step.read, sql: safe(String(sqls.length === answer.steps.length ? sqls[at] : sqls[0] ?? '').replace(/\s+/g, ' ').trim()).slice(0, 220) })
-    })
+    for (const step of answer.steps) {
+      if (step.ms >= SLOW_MS) slow.push({ label: state.label || phase, ms: Math.round(step.ms), read: step.read, sql: safe(sqlAt(body, step).replace(/\s+/g, ' ').trim()).slice(0, 420) })
+    }
     totals.rowsRead += answer.read
     totals.rowsWritten += answer.written
     if (runs && !(response.ok && answer.numbered) && response.status !== 401 && response.status !== 404) charge()

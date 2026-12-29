@@ -508,7 +508,7 @@ async function databaseUpdate(turso) {
 
 /** The app's own pages against the full copy (scripts/speed/pages.cjs): the real app in workerd here, the database on Turso. */
 async function pagesAtFullSize(turso) {
-  const { pagesOf } = require('./speed/pages.cjs')
+  const { pagesOf, AGAIN } = require('./speed/pages.cjs')
   const { contextOn, seedContext } = require('./read-budget/seed.cjs')
   const dir = path.join(ROOT, 'migrations')
   const applied = new Set((await turso.prepare('SELECT name FROM d1_migrations').all()).results.map((row) => row.name))
@@ -521,7 +521,7 @@ async function pagesAtFullSize(turso) {
   await unlock(turso)
   rehearsal.say(`  ready: ${newer.length} newer database updates`)
   const pages = await pagesOf({ turso, ctx: contextOn(seedContext().anchorDate), tursoUrl: TURSO_URL, token: TOKEN, transport: rehearsal.transport,
-    label: (text) => { rehearsal.label = text }, started: () => { rehearsal.phase = 'pages' }, capped: () => rehearsal.capped, say: (line) => rehearsal.say(line) })
+    label: (text) => { rehearsal.label = text }, started: () => { rehearsal.phase = 'pages' }, capped: () => rehearsal.capped, say: (line) => rehearsal.say(line), pages: AGAIN, sales: 2 })
   for (const one of rehearsal.slow().slice(0, 30)) rehearsal.say(`slow ${one.ms} ms, ${one.read} read | ${one.label} | ${one.sql}`)
   return pages
 }

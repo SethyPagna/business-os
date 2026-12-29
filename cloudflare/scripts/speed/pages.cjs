@@ -30,12 +30,18 @@ const PAGES = {
   report: ['dashboard-startup-30d', 'dashboard-startup-365d', 'reports-overview-30d', 'reports-overview-all-time', 'reports-grouped-by-product-30d', 'reports-grouped-by-product-365d', 'sales-stats-whole-day-365d',
     'sales-daily-report', 'sales-export-30d', 'customers-reports-ar-invoices', 'suppliers-reports-stock-in-invoices'],
 }
+/** The second part of r5: what the till needs, often enough to see how much one answer differs from the next, and what was over its limit. */
+const AGAIN = {
+  till: Object.entries({ 'products-bootstrap-pos-first-load': 5, 'products-search-pos-page-name-asc-family-metadata-0': 5, 'products-search-pos-text': 5, 'products-search-products-barcode': 5, 'products-filters-pos-scoped': 3 }).flatMap(([id, times]) => Array(times).fill(id)),
+  page: ['notifications-summary-bell', 'dashboard-startup-today'],
+  report: ['reports-grouped-by-product-365d'],
+}
 const SALE = 'w-sale-3-lines'
 
 /** What the full-size shop lacks to be signed in to: statements of the seed the row budgets use (read-budget/world.cjs). */
 const accountSql = (username, passwordHash) => [
   "INSERT OR IGNORE INTO roles(id, name, code, permissions, is_system) VALUES (901, 'Budget admin', 'admin', '{\"all\":true}', 0)",
-  `INSERT OR REPLACE INTO users(id, username, name, password, role_id, permissions, is_active, organization_id, must_change_password) VALUES (901, '${username}', 'Budget Admin', '${passwordHash}', 901, '{}', 1, (SELECT id FROM organizations ORDER BY id LIMIT 1), 0)`,
+  `INSERT INTO users(id, username, name, password, role_id, permissions, is_active, organization_id, must_change_password) VALUES (901, '${username}', 'Budget Admin', '${passwordHash}', 901, '{}', 1, (SELECT id FROM organizations ORDER BY id LIMIT 1), 0) ON CONFLICT(id) DO UPDATE SET password = excluded.password`,
   `INSERT OR REPLACE INTO system_flags(key, value) VALUES ('read_switches', '${JSON.stringify({ epoch: 1, switches: SWITCHES })}')`,
 ]
 
@@ -45,7 +51,7 @@ const codeText = (json) => (typeof json?.code === 'string' && /^[a-z0-9_]{1,60}$
  * send(method, url, { body, cookie }) -> { status, json, speed: [trips, read, written, dbMs, ms], cookies };
  * all(sql, ...values) -> rows; label(text) names the slow statements that follow; capped() -> whether the row cap is reached.
  */
-async function measurePages({ send, all, origin, ctx, username, password, label = () => {}, capped = () => false, say = console.log, pages = PAGES }) {
+async function measurePages({ send, all, origin, ctx, username, password, label = () => {}, capped = () => false, say = console.log, pages = PAGES, sales = 1 }) {
   const shapes = new Map(getShapes(ctx).map((shape) => [shape.id, shape]))
   const missing = Object.values(pages).flat().filter((id) => !shapes.has(id))
   if (missing.length) throw new Error(`no such page request: ${missing.join(', ')}`)
@@ -92,12 +98,12 @@ async function measurePages({ send, all, origin, ctx, username, password, label 
       return { ...answer, text: codeText(answer.json) }
     } }
     try {
-      await world.send('POST', '/api/sales', await sale.prepare(world))
+      for (let i = 0; i < sales && !capped(); i += 1) await world.send('POST', '/api/sales', await sale.prepare(world))
     } catch (error) {
       if (!capped() && !answers.length) throw error
     }
     if (answers.length) line('till', SALE, answers)
-    if (answers.length < 2) notMeasured.push(`${SALE} (${answers.length} of 2)`)
+    if (answers.length < 2 * sales) notMeasured.push(`${SALE} (${answers.length} of ${2 * sales})`)
   }
   label('')
   const over = results.filter((one) => !one.met)
@@ -139,4 +145,4 @@ async function pagesOf({ turso, ctx, tursoUrl, token, transport, started = () =>
   }
 }
 
-module.exports = { pagesOf, measurePages, accountSql, PAGES, LIMITS, SWITCHES, SALE }
+module.exports = { pagesOf, measurePages, accountSql, PAGES, AGAIN, LIMITS, SWITCHES, SALE }

@@ -78,7 +78,7 @@ async function main() {
   })
 
   await check('the caps of each step are those of the plan', () => {
-    for (const line of ['r0 = 1000000, 60000', 'r1 = 25000000, 3200000', 'r2 = 10000000, 20000', 'r3 = 1000000, 60000', 'r5 = 12000000, 500']) assert.ok(WORKFLOW.includes(line), line)
+    for (const line of ['r0 = 1000000, 60000', 'r1 = 25000000, 3200000', 'r2 = 10000000, 20000', 'r3 = 1000000, 60000', 'r5 = 3000000, 3000']) assert.ok(WORKFLOW.includes(line), line)
   })
 
   await check('a real run without caps or without the secrets stops before any request', () => {
