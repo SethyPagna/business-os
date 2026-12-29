@@ -14,7 +14,7 @@ const stubs = {
   './lib/importMaintenanceFence': {},
   './lib/importEngine': { runImportAnalyze: run, runImportApply: run, isImportApplyAuthorizationError: () => false, isImportFileRefusal: () => false },
   './lib/bulkDeleteEngine': { runBulkDeleteJob: run },
-  './lib/backup': {}, './lib/driveSyncQueue': {}, './lib/productPlan': {}, './lib/imageAudit': {}, './lib/importIncomingFiles': {},
+  './lib/backup': {}, './lib/driveSyncQueue': {}, './lib/productPlan': {}, './lib/imageAudit': {}, './lib/importIncomingFiles': {}, './lib/cache': {},
   './lib/queueDispatch': { registerInlineImportRunner() {} },
 }
 const mod = { exports: {} }
