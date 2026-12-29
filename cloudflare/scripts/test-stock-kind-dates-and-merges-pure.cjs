@@ -25,6 +25,12 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
     const { totals } = shop.ok(await shop.call('GET', `/api/reports/overview?startDate=${day}&endDate=${day}`), 'report').sales
     return Object.fromEntries(['usd', 'qty', 'unvalued_rows', 'broken_usd', 'broken_qty', 'lost_usd', 'lost_qty', 'unsorted_qty'].map((name) => [name, totals[`removal_loss_${name}`]]))
   }
+  /** The loss of one day, [USD, pieces], as the report, the Dashboard and the periods say it. */
+  const everywhere = async (day) => {
+    const range = `startDate=${day}&endDate=${day}`, sum = (rows) => rows.reduce(([usd, qty], row) => [usd + (row.removal_loss_usd ?? 0), qty + (row.removal_loss_qty ?? 0)], [0, 0])
+    return [sum([shop.ok(await shop.call('GET', `/api/reports/overview?${range}`), 'report').sales.totals]), sum([shop.ok(await shop.call('GET', `/api/analytics?${range}&granularity=day`), 'dashboard').totals]),
+      sum(shop.ok(await shop.call('GET', `/api/reports/periods?${range}&granularity=day`), 'periods').rows)]
+  }
   const NONE = { usd: 0, qty: 0, unvalued_rows: 0, broken_usd: 0, broken_qty: 0, lost_usd: 0, lost_qty: 0, unsorted_qty: 0 }
   const since = (mark) => world.rows('SELECT movement_type t,product_id p,branch_id b,batch_id lot,quantity q,unit_cost_usd cost,total_cost_usd total,removal_kind kind,reason FROM inventory_movements WHERE id>? ORDER BY id', mark).map((row) => ({ ...row }))
   const refused = async (send, status, code, words) => {
@@ -77,6 +83,7 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
     assert.ok(written.every((row) => row.reason.startsWith('Broken: Leaked in the box -- Duplicate product "Rose Serum"')), written[0].reason)
     const LOSSES = { ...NONE, usd: 22, qty: 7, unvalued_rows: 2, broken_usd: 22, broken_qty: 7 }
     assert.deepEqual(await losses(), LOSSES)
+    assert.deepEqual(await everywhere(world.row("SELECT date('now','+7 hours') AS day").day), [[22, 7], [22, 7], [22, 7]], 'report, Dashboard and periods say the same')
     const audit = JSON.parse(world.row("SELECT details FROM audit_logs WHERE action='merge_duplicate' ORDER BY id DESC LIMIT 1").details)
     assert.deepEqual([audit.stockDisposition, audit.removal_kind, audit.reason, audit.quantityWrittenOff], ['write_off', 'broken', 'Broken: Leaked in the box', 7])
     const merged = shop.shelf()
@@ -122,6 +129,39 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
     shop.ok(await shop.step(action, 'undo'), 'undo again')
   })
   pass('a merge from before the choice is undone and redone as it was')
+
+  // The same with a merge that release 45 itself made (fixtures/merge-removed-stock-by-release-45.json says how it was recorded): its rows and its saved undo payload,
+  // not an imitation. 45 wrote one 'adjustment' per branch without a cost, which is no loss, so no figure may move at any step.
+  const recorded = require('./fixtures/merge-removed-stock-by-release-45.json')
+  const load = ({ gone, rows }) => {
+    const first = ['branch_batch_stock', 'branch_stock', 'product_batches', 'products'], tables = [...first, ...Object.keys({ ...gone, ...rows }).filter((name) => !first.includes(name))]
+    const same = (row) => Object.keys(row).map((name) => `"${name}" IS ?`).join(' AND ')
+    world.stockWrite(() => {
+      for (const table of Object.keys(gone)) for (const row of gone[table]) world.raw.prepare(`DELETE FROM ${table} WHERE ${same(row)}`).run(...Object.values(row))
+      world.exec(`UPDATE products SET stock_quantity=0 WHERE id=${TWIN}`) // the database retires only an empty product
+      // Twice: the triggers of one table touch another, and the recorded value is the last word.
+      for (const table of [...tables, ...tables]) for (const row of rows[table] ?? []) world.raw.prepare(`INSERT INTO ${table}(${Object.keys(row).map((name) => `"${name}"`).join(',')}) VALUES(${Object.keys(row).map(() => '?').join(',')})
+        ON CONFLICT DO UPDATE SET ${Object.keys(row).map((name) => `"${name}"=excluded."${name}"`).join(',')}`).run(...Object.values(row))
+    })
+    for (const table of tables) for (const row of rows[table] ?? []) assert.equal(world.raw.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${same(row)}`).get(...Object.values(row)).n, 1, `${table}: as recorded`)
+  }
+  for (const [name, saved] of Object.entries(recorded.merges)) await world.run(async () => {
+    seedTwin()
+    if (name.startsWith('with ')) world.exec(`INSERT INTO inventory_movements(product_id,product_name,branch_id,movement_type,quantity,reason,batch_id) VALUES(${TWIN},'Rose Serum',${SHOP},'add',4,'received',2011)`)
+    const start = shop.shelf()
+    load(saved)
+    const merged = shop.shelf(), mark = shop.movementMark()
+    assert.notDeepEqual(merged, start)
+    const none = async (at) => { for (const day of ['2026-12-29', world.row("SELECT date('now','+7 hours') AS day").day]) assert.deepEqual(await everywhere(day), [[0, 0], [0, 0], [0, 0]], `${name}, ${at}: no loss on ${day}`) }
+    await none('merged by 45')
+    for (const step of ['undo', 'redo', 'undo', 'redo', 'undo']) {
+      shop.ok(await shop.step(saved.action, step), `${name}: ${step}`)
+      assert.deepEqual(shop.shelf(), step === 'undo' ? start : merged, `${name}, ${step}: every branch, received date and total`)
+      assert.deepEqual(since(mark).map((row) => [row.t, row.p, row.b, row.lot, row.q, row.total, row.kind]), step === 'undo' ? [] : [['adjustment', SERUM, SHOP, null, -5, null, null], ['adjustment', SERUM, STORE, null, -2, null, null]], `${name}, ${step}: the lines 45 wrote`)
+      await none(step)
+    }
+  })
+  pass('a merge that release 45 made is undone and redone line for line, stock exact, and no loss figure moves')
 
   await world.run(async () => {
     seedTwin()

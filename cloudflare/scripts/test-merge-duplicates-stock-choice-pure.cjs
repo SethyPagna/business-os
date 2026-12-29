@@ -346,7 +346,7 @@ async function main() {
       {}, adapter, { id: 42, username: 'reviewer', name: 'Reviewer' },
       { id: KEEPER, name: 'Anastasia Dipbrow Pomade Dark Brown' },
       { id: DUP, name: 'Anastasia Dipbrow Pomade Dark Brown', image_path: null },
-      branchNames, 'possible-duplicates review merge', 'write_off',
+      branchNames, 'possible-duplicates review merge', 'write_off', undefined, undefined, undefined, { kind: 'lost', note: 'Missing: Not on the shelf' },
     )
 
     await check('nothing lands on the keeper\'s shelf and the discarded row keeps no stock', () => {

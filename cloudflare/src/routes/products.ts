@@ -5064,31 +5064,20 @@ export async function foldDuplicateProductInto(
     const qty = Number(row.quantity) || 0
     if (!qty) continue
     if (writeOffStock) {
-      // REMOVE: nothing lands on the keeper. A loss the person named is written above, row by row, with its reason. Without one:
-      // one 'write_off' per branch and received date (and one for units on no date), together what the discarded row held there,
-      // so one unknown cost leaves only its own pieces unpriced. Written on the KEEPER, where the discarded row's history goes,
-      // so its ledger balances and Undo finds every line by the merge marker. Cost: the lots' own, never a guess.
+      // REMOVE: nothing lands on the keeper. A loss the person named is written above, row by row, with its reason. Only the Redo of a merge from before the
+      // reason was asked has none: it writes what that merge wrote, one negative line per branch without a cost, which is no loss, so a past figure never moves.
+      // Written on the KEEPER, where the discarded row's history goes, so its ledger balances and Undo finds every line by the merge marker.
       quantityWrittenOff += qty
       if (removal && qty > 0) continue
       statements.push({
         sql: `INSERT INTO inventory_movements (product_id, product_name, branch_id, branch_name, movement_type, quantity, unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, user_id, user_name, created_at)
-              WITH lots AS (SELECT SUM(s.quantity) AS q, CASE WHEN b.unit_cost_usd IS NOT NULL THEN SUM(s.quantity * b.unit_cost_usd) END AS c
-                  FROM branch_batch_stock s JOIN product_batches b ON b.id = s.batch_id
-                  WHERE b.variant_product_id = @dupId AND s.branch_id = @branchId AND s.quantity <> 0
-                  GROUP BY substr(b.received_at, 1, 10), b.unit_cost_usd IS NULL),
-                -- Lots that hold more than the branch does cannot be trusted: then the whole figure is one unpriced line.
-                held AS (SELECT CASE WHEN COALESCE(SUM(q), 0) <= @quantity + 1e-9 THEN COALESCE(SUM(q), 0) ELSE 0 END AS q FROM lots),
-                lines AS (SELECT q, c FROM lots WHERE (SELECT q FROM held) > 0
-                  UNION ALL SELECT @quantity - q, NULL FROM held WHERE @quantity - q > 1e-9)
-              SELECT @productId, @productName, @branchId, @branchName, 'write_off', q, NULL, NULL, c, NULL, @reason, @userId, @userName, CURRENT_TIMESTAMP
-              FROM lines`,
+              VALUES (@productId, @productName, @branchId, @branchName, 'adjustment', @quantity, NULL, NULL, NULL, NULL, @reason, @userId, @userName, CURRENT_TIMESTAMP)`,
         params: {
-          dupId: dup.id,
           productId: canonicalId,
           productName: canonicalName,
           branchId: row.branch_id,
           branchName: branchNameById.get(row.branch_id) || null,
-          quantity: qty,
+          quantity: -qty,
           reason: writeOffText,
           userId: user?.id ?? null,
           userName: actorSnapshot(user),
