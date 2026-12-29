@@ -1,6 +1,6 @@
 // The choices behind Products -> Conflicts -> missing details and category names: what each box holds, what is ticked, what will be
 // written and in what parts.
-import type { ProductBrandDouble, ProductFillField, ProductFillItem, ProductFillResult, ProductMissingRow, ProductNameChange } from '../api/productWriteTransport.ts'
+import type { ProductBrandDouble, ProductFillField, ProductFillItem, ProductFillResult, ProductMissingRow, ProductNameChange, ProductPromotionName } from '../api/productWriteTransport.ts'
 
 export const PRODUCT_FILL_CHUNK = 50
 export const PRODUCT_FILL_PAGE_SIZE = 50
@@ -117,6 +117,28 @@ export function targetCounts(items: ProductFillItem[]): Array<{ value: string; c
   const counts = new Map<string, number>()
   for (const item of items) counts.set(item.category!, (counts.get(item.category!) ?? 0) + 1)
   return [...counts].map(([value, count]) => ({ value, count })).sort((a, b) => b.count - a.count || a.value.localeCompare(b.value))
+}
+
+// --- promotions held by a name ----------------------------------------------------------------------------------------------------
+
+/** One brand or category that goes from a name (empty when none) to another. */
+export type NameMove = { field: 'brand' | 'category'; from: string; to: string }
+
+export const itemMoves = (items: ProductFillItem[]): NameMove[] => items.flatMap((item) => [
+  ...(item.brand === undefined ? [] : [{ field: 'brand' as const, from: '', to: item.brand }]),
+  ...(item.category === undefined ? [] : [{ field: 'category' as const, from: item.from ?? '', to: item.category }]),
+])
+
+/** The sentence for the confirm window, or '': a price moves when a product starts or stops carrying a promotion's name. */
+export function promoWarning(promotions: ProductPromotionName[], moves: NameMove[], t: (key: string) => string | undefined): string {
+  const key = (value: string) => value.trim().toLowerCase()
+  const names = [...new Set(promotions.filter((promo) => moves.some((move) => move.field === promo.field
+    && (key(move.from) === key(promo.name)) !== (key(move.to) === key(promo.name)))).map((promo) => promo.title || promo.name))]
+  if (!names.length) return ''
+  const listed = names.slice(0, 3).map((name) => `'${name}'`).join(', ') + (names.length > 3 ? ' …' : '')
+  const text = names.length === 1 ? t('product_fill_promo') || 'Prices change: {names} uses this name.'
+    : t('product_fill_promos') || 'Prices change: {names} use this name.'
+  return text.replace('{names}', () => listed)
 }
 
 // --- one press, many batches ------------------------------------------------------------------------------------------------------

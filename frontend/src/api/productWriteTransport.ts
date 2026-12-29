@@ -473,7 +473,10 @@ export type ProductMissingRow = {
 /** One brand written in several ways; `target` is the spelling most products use, null on a tie. */
 export type ProductBrandDouble = { target: string | null; spellings: Array<{ value: string; count: number }> }
 export type ProductNameChange = { id: number; name: string; from: string; to: string; sure: boolean; note: string }
+/** A running or planned promotion that holds a category or brand by name. */
+export type ProductPromotionName = { title: string; field: 'brand' | 'category'; name: string }
 export type ProductMissingDetails = {
+  promotions?: ProductPromotionName[]
   products: ProductMissingRow[]
   brands: string[]
   categories: string[]

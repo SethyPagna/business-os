@@ -1,9 +1,9 @@
 import { useState, type ReactNode } from 'react'
 import Undo2 from 'lucide-react/dist/esm/icons/undo-2.js'
 import ConfirmDialog, { type ConfirmReviewItem } from '../shared/ConfirmDialog.tsx'
-import { fillProductDetails, type ProductFillItem } from '../../api/productWriteTransport.ts'
+import { fillProductDetails, type ProductFillItem, type ProductPromotionName } from '../../api/productWriteTransport.ts'
 import { undoActionHistory } from '../../api/actionHistoryTransport.ts'
-import { saveInChunks } from '../../utils/productFillDetails.ts'
+import { itemMoves, promoWarning, saveInChunks } from '../../utils/productFillDetails.ts'
 
 // One press of Save on the missing details and category names: one confirmation, batches with a visible count, then Undo for the
 // whole step. A cut leaves whole batches saved and says how many; Save again goes on with what is left.
@@ -12,8 +12,9 @@ type TranslateFn = (key: string) => string | undefined
 type Ask = { title: string; rows: ConfirmReviewItem[]; items: ProductFillItem[]; note?: string }
 type Done = { text: string; historyIds: number[] }
 
-export function useFillStep({ t, notify, reload, busy }: {
+export function useFillStep({ t, notify, reload, busy, promotions = [] }: {
   t: TranslateFn
+  promotions?: ProductPromotionName[]
   notify: (message: string, tone?: string) => void
   reload: () => void
   /** Set while batches are sent, so the page does not read the whole list again after each one. */
@@ -59,6 +60,7 @@ export function useFillStep({ t, notify, reload, busy }: {
     }
   }
 
+  const promo = asking ? promoWarning(promotions, itemMoves(asking.items), t) : ''
   const view = (
     <>
       {progress ? (
@@ -77,7 +79,9 @@ export function useFillStep({ t, notify, reload, busy }: {
       ) : null}
       {asking ? (
         <ConfirmDialog title={asking.title} items={asking.rows} note={asking.note} confirmLabel={t('confirm') || 'Confirm'}
-          onConfirm={() => void run()} onClose={() => setAsking(null)} t={t} />
+          onConfirm={() => void run()} onClose={() => setAsking(null)} t={t}>
+          {promo ? <p data-product-fill-promo className="font-medium text-amber-700 dark:text-amber-400">{promo}</p> : null}
+        </ConfirmDialog>
       ) : null}
     </>
   )

@@ -10,6 +10,7 @@ import { ordinaryBusinessMaintenanceGuard } from './businessMaintenanceGuard'
 import { ProductConflictReplayError, type ConflictActor } from './productDataGaps'
 import { normalizeMultiValue } from './productWrites'
 import { compactSearchText, normalizeSearchText } from './searchMatch'
+import { isRuleActive, normalizePromotionRule } from './promotionRules'
 import { buildBrandLibraryMutationPlan, replaceMultiMembers } from './renameCascade'
 import type { StoredProposals } from './productProposals'
 
@@ -335,14 +336,31 @@ export function suggestMissingDetails(rows: FillProductRow[], extra: MissingExtr
 export const MISSING_DETAILS_SQL = `SELECT id, name, sku, image_path, brand, brands, category, categories, unit, barcode, updated_at FROM products p
   WHERE +p.is_active = 1 AND NOT (COALESCE(p.is_group, 0) = 1 AND COALESCE(p.parent_id, 0) = 0) ORDER BY p.id`
 
-// The small lists beside the product read, in one statement: what was kept as it is, the "no barcode" marks that still hold, and
-// the shop's category and unit lists. CROSS JOIN keeps the marks outside, so the products are never scanned for them.
+// The small lists beside the product read, in one statement: what was kept as it is, the "no barcode" marks that still hold, the
+// shop's category and unit lists, and the promotions that hold a category or brand by name. CROSS JOIN keeps the marks outside, so
+// the products are never scanned for them. D1 takes at most 5 arms in one compound SELECT, and there are 5.
 export const MISSING_EXTRAS_SQL = `SELECT 'dismissed' AS kind, cluster_type AS a, cluster_value AS b FROM product_duplicate_dismissals
     WHERE cluster_type IN (${DISMISS_FIELDS.map((field) => `'${dismissType(field)}'`).join(', ')})
   UNION ALL SELECT 'marked', m.product_id, NULL FROM product_conflict_marks m CROSS JOIN products p ON p.id = m.product_id
     WHERE m.mark = 'no_barcode' AND m.confirmed_barcode IS p.barcode
   UNION ALL SELECT 'category', name, NULL FROM categories
-  UNION ALL SELECT 'unit', name, NULL FROM units`
+  UNION ALL SELECT 'unit', name, NULL FROM units
+  UNION ALL SELECT 'promotion', title, json_object('id', id, 'rule_type', rule_type, 'min_quantity', min_quantity, 'save_usd', save_usd,
+      'save_khr', save_khr, 'percent_off', percent_off, 'min_spend_usd', min_spend_usd, 'min_spend_khr', min_spend_khr,
+      'scope_type', scope_type, 'category', category, 'brand', brand, 'ends_at', ends_at)
+    FROM promotion_rules WHERE is_active = 1 AND scope_type IN ('category', 'brand')`
+
+export type PromotionName = { title: string; field: 'brand' | 'category'; name: string }
+
+/** Running and planned promotions held by a category or brand name: the start date is left out, so a later one counts too. */
+function promotionNames(rows: Array<{ a: string | number | null; b: string | null }>, now: Date): PromotionName[] {
+  return rows.flatMap((row) => {
+    const rule = normalizePromotionRule({ ...JSON.parse(row.b ?? '{}') as Record<string, unknown>, title: row.a, is_active: 1 })
+    if (!rule || rule.scope_type === 'products' || !isRuleActive(rule, now)) return []
+    const name = rule.scope_type === 'brand' ? rule.brand : rule.category
+    return [{ title: rule.title, field: rule.scope_type, name }]
+  })
+}
 
 /** The unit and category names the shop keeps in its lists are offered too, so an unused one can still be picked. */
 const withLibrary = (used: string[], library: Array<{ name: string | null }>): string[] => {
@@ -351,7 +369,7 @@ const withLibrary = (used: string[], library: Array<{ name: string | null }>): s
   return [...used, ...extra].sort((a, b) => a.localeCompare(b))
 }
 
-export async function listMissingDetails(db: Db, proposals: StoredProposals | null = null): Promise<MissingDetails> {
+export async function listMissingDetails(db: Db, proposals: StoredProposals | null = null): Promise<MissingDetails & { promotions: PromotionName[] }> {
   const [rows, extras] = await Promise.all([
     db.prepare(MISSING_DETAILS_SQL).all<FillProductRow>({}),
     db.prepare(MISSING_EXTRAS_SQL).all<{ kind: string; a: string | number | null; b: string | null }>({}),
@@ -363,7 +381,8 @@ export async function listMissingDetails(db: Db, proposals: StoredProposals | nu
     dismissed: new Set(of('dismissed').map((row) => `${String(row.a).slice('missing_'.length)}:${row.b}`)),
     noBarcodeMarked: new Set(of('marked').map((row) => Number(row.a))),
   })
-  return { ...found, categories: withLibrary(found.categories, library('category')), units: withLibrary(found.units, library('unit')) }
+  return { ...found, categories: withLibrary(found.categories, library('category')), units: withLibrary(found.units, library('unit')),
+    promotions: promotionNames(of('promotion'), new Date()) }
 }
 
 // --- fill, undo, redo -------------------------------------------------------------------------------------------------------------

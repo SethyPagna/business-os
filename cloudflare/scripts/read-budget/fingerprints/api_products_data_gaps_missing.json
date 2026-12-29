@@ -13,7 +13,7 @@
    "SELECT id, name, sku, image_path, brand, brands, category, categories, unit, barcode, updated_at FROM products"
   ],
   [
-   "52832ec53d68",
+   "bc946a675942",
    "SELECT 'dismissed' AS kind, cluster_type AS a, cluster_value AS b FROM product_duplicate_dismissals WHERE clus"
   ]
  ]

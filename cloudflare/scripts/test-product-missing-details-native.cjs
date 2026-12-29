@@ -286,5 +286,19 @@ const count = (where) => db.prepare(`SELECT COUNT(*) n FROM products WHERE is_ac
     assert.notEqual(other.json.action_history_id, full.json.action_history_id)
   })
 
+  await check('the read names the running and planned promotions that hold a category or brand by name', async () => {
+    const rule = db.prepare(`INSERT INTO promotion_rules(title,rule_type,percent_off,scope_type,category,brand,product_ids,starts_at,ends_at,is_active) VALUES(?,'percent_off',?,?,?,?,'[1]',?,?,?)`)
+    rule.run('Creams -20%', 20, 'category', 'Creams', null, null, null, 1)
+    rule.run('Velta week', 10, 'brand', null, 'Velta', '2099-01-01', '2099-02-01', 1)
+    rule.run('Ended', 10, 'category', 'Soap', null, '2020-01-01', '2020-02-01', 1)
+    rule.run('Off', 10, 'category', 'Soap', null, null, null, 0)
+    rule.run('No benefit', 0, 'category', 'Soap', null, null, null, 1)
+    rule.run('By products', 10, 'products', null, null, null, null, 1)
+    const rules = db.prepare('SELECT * FROM promotion_rules ORDER BY id').all()
+    await refresh()
+    assert.deepEqual(list.promotions, [{ title: 'Creams -20%', field: 'category', name: 'Creams' }, { title: 'Velta week', field: 'brand', name: 'Velta' }])
+    assert.deepEqual(db.prepare('SELECT * FROM promotion_rules ORDER BY id').all(), rules, 'the promotions are only read')
+  })
+
   if (failed) process.exit(1)
 })()

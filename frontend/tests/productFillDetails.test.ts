@@ -8,7 +8,7 @@ import { build } from 'esbuild'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
-  blurredValue, boxValue, fieldCounts, fillChunks, mergeChoice, mergePlan, missingItems, nameGroups, nameItems, rowTicked, saveInChunks,
+  blurredValue, boxValue, fieldCounts, fillChunks, itemMoves, mergeChoice, mergePlan, missingItems, nameGroups, nameItems, promoWarning, rowTicked, saveInChunks,
   shownFields, typedValue, validValue, type RowEdit,
 } from '../src/utils/productFillDetails.ts'
 import type { ProductFillItem, ProductMissingRow, ProductNameChange } from '../src/api/productWriteTransport.ts'
@@ -169,6 +169,19 @@ await runTest('a brand typed in Manage brands keeps its letters: trimmed, never 
   assert.match(modal, /const clean = cleanName\(newBrand\)/)
   assert.match(modal, /const to = cleanName\(toNameRaw\)/)
   assert.match(modal, /\.map\(\(entry\) => cleanName\(entry\)\)/)
+})
+
+await runTest('the confirm window names the promotions that hold an old or a new name', () => {
+  const promos = [{ title: 'Creams −20%', field: 'category' as const, name: 'creams' }, { title: 'Velta week', field: 'brand' as const, name: 'Velta' }]
+  const t = (key: string) => en[key]
+  assert.equal(promoWarning(promos, itemMoves([{ id: 1, category: 'Skin', from: 'Creams' }]), t), "Prices change: 'Creams −20%' uses this name.")
+  assert.equal(promoWarning(promos, itemMoves([{ id: 2, brand: 'Velta', category: 'Creams', updated_at: null }]), t), "Prices change: 'Creams −20%', 'Velta week' use this name.")
+  assert.equal(promoWarning(promos, [{ field: 'brand', from: 'VELTA', to: 'Velta' }], t), '', 'prices match names without case')
+  assert.equal(promoWarning(promos, [{ field: 'brand', from: 'Vélta', to: 'Velta' }], t), "Prices change: 'Velta week' uses this name.")
+  assert.equal(promoWarning(promos, itemMoves([{ id: 3, unit: 'pcs', updated_at: null }]), t), '')
+  for (const key of ['product_fill_promo', 'product_fill_promos']) assert.ok(en[key] && km[key] && km[key] !== en[key], key)
+  assert.match(read('components/products/ProductFillStep.tsx'), /promoWarning\(promotions, itemMoves\(asking\.items\), t\)/)
+  assert.match(read('components/products/ProductBrandDoubles.tsx'), /promoWarning\(promotions, plan\.flatMap/)
 })
 
 await runTest('two spellings: a group with a clear target starts ticked, a tie waits for a choice', () => {

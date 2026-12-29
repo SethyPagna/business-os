@@ -95,7 +95,7 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
     return () => { current = false }
   }, [missingReload])
   const reload = () => { setMissingReload((n) => n + 1); void pagerRef.current?.reload() }
-  const step = useFillStep({ t, notify, reload, busy })
+  const step = useFillStep({ t, notify, reload, busy, promotions: missing?.promotions })
 
   useEffect(() => {
     if (!canSeeCost) return
@@ -294,7 +294,7 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
                 dismissable={dismissable} onDismiss={(row, fields) => setDismissing({ row, fields })} />
             ) : (
               <>
-                <ProductBrandDoubles groups={doubles} t={t} notify={notify} canMerge={canFill} onMerged={reload} />
+                <ProductBrandDoubles groups={doubles} t={t} notify={notify} canMerge={canFill} onMerged={reload} promotions={missing.promotions} />
                 <ProductCategoryNames data={missing} step={step} t={t} canFill={canFill} onPreviewProduct={onPreviewProduct} />
               </>
             )}
