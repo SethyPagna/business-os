@@ -334,7 +334,7 @@ const TASK_STEPS = {
   // Same shape: the fingerprint, the administrator id and the two-step choice are read from the event payload file.
   'admin-way-back': [
     ...PRELUDE,
-    scriptStep('node ops/scripts/ops-admin-way-back.mjs', { OPS_APPLY: '${{ inputs.apply }}' }),
+    databaseStep(TURSO_WRITE, 'node ops/scripts/ops-admin-way-back.mjs', { OPS_APPLY: '${{ inputs.apply }}' }),
     { kind: 'upload' },
   ],
   // One mode per run. The operator token is the only secret beyond the Cloudflare pair, and the job runs only from main.
