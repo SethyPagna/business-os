@@ -43,20 +43,41 @@ const status = (table, id) => db.prepare(`SELECT status FROM ${table} WHERE id =
 let passed = 0
 // Node ends quietly when an awaited promise never settles: only the last line makes this file green.
 process.exitCode = 1
-const check = async (name, body) => { fresh(); await body(); passed += 1; console.log(`PASS ${name}`) }
+const warned = []
+console.warn = (...parts) => { warned.push(parts.join(' ')) }
+console.error = () => {}
+const check = async (name, body) => { fresh(); warned.length = 0; await body(); passed += 1; console.log(`PASS ${name}`) }
 
 async function main() {
   const queue = load('queue.ts')
+  const table = (kind) => (kind === 'bulk-delete' ? 'bulk_delete_jobs' : 'import_jobs')
   const dead = async (kind) => {
     const message = { body: { jobId: 'j', kind }, attempts: 3, acked: 0, ack() { this.acked += 1 }, retry() { throw new Error('retried') } }
     await queue.handleImportDeadLetterQueue({ messages: [message] }, {})
     return message.acked
   }
   await check('the last retry of an import or a bulk removal failed: the version moves once', async () => {
-    for (const kind of ['apply', 'bulk-delete']) { bumps.length = 0; assert.equal(await dead(kind), 1); assert.deepEqual(bumps, ['products'], kind) }
+    for (const kind of ['apply', 'bulk-delete']) {
+      bumps.length = 0
+      db.prepare(`INSERT INTO ${table(kind)} (id, status) VALUES ('j', 'processing')`).run()
+      assert.equal(await dead(kind), 1); assert.deepEqual(bumps, ['products'], kind)
+      assert.ok(db.prepare(`SELECT finished_at FROM ${table(kind)} WHERE id = 'j'`).get().finished_at, 'closed')
+      // Closed already, here or by a cancel that announced it: a second message moves nothing.
+      assert.equal(await dead(kind), 1); assert.deepEqual(bumps, ['products'], `${kind} again`)
+    }
   })
-  await check('an analysis saves no product: it moves nothing', async () => { assert.equal(await dead('analyze'), 1); assert.deepEqual(bumps, []) })
-  await check('a version that cannot be moved never brings the dead message back', async () => { failBump = true; assert.equal(await dead('apply'), 1) })
+  await check('an analysis saves no product: it moves nothing', async () => {
+    db.prepare("INSERT INTO import_jobs (id, status) VALUES ('j', 'analyzing')").run()
+    assert.equal(await dead('analyze'), 1); assert.deepEqual(bumps, [])
+  })
+  await check('a version that cannot be moved is written to the log and never brings the dead message back', async () => {
+    for (const kind of ['apply', 'bulk-delete']) {
+      failBump = true; warned.length = 0
+      db.prepare(`INSERT INTO ${table(kind)} (id, status) VALUES ('j', 'processing')`).run()
+      assert.equal(await dead(kind), 1); assert.match(warned.join('\n'), /version/, kind)
+      assert.ok(db.prepare(`SELECT finished_at FROM ${table(kind)} WHERE id = 'j'`).get().finished_at, 'the job is closed all the same')
+    }
+  })
 
   const { reapStalledImportJobs } = load('routes/importJobs.ts')
   await check('a silent import is closed and the version moves; a running one and an empty look move nothing', async () => {
@@ -65,7 +86,8 @@ async function main() {
     await reapStalledImportJobs({}); assert.deepEqual(bumps, []); assert.equal(status('import_jobs', 'live'), 'running')
     db.prepare("INSERT INTO import_jobs (id, type, status, updated_at) VALUES ('dead', 'products', 'applying', @at)").run({ at: OLD })
     failBump = true
-    await reapStalledImportJobs({}); assert.deepEqual(bumps, ['products']); assert.equal(status('import_jobs', 'dead'), 'failed')
+    await reapStalledImportJobs({}); assert.deepEqual(bumps, ['products']); assert.equal(status('import_jobs', 'dead'), 'failed'); assert.match(warned.join('\n'), /version/)
+    await reapStalledImportJobs({}); assert.deepEqual(bumps, ['products'], 'the next look finds nothing and moves nothing')
   })
 
   const { reapStalledBulkDeleteJobs } = load('lib/bulkDeleteEngine.ts')
@@ -74,9 +96,10 @@ async function main() {
     await reapStalledBulkDeleteJobs({}); assert.deepEqual(bumps, [])
     db.prepare("INSERT INTO bulk_delete_jobs (id, status, updated_at) VALUES ('dead', 'processing', @at)").run({ at: OLD })
     failBump = true
-    await reapStalledBulkDeleteJobs({}); assert.deepEqual(bumps, ['products']); assert.equal(status('bulk_delete_jobs', 'dead'), 'failed')
+    await reapStalledBulkDeleteJobs({}); assert.deepEqual(bumps, ['products']); assert.equal(status('bulk_delete_jobs', 'dead'), 'failed'); assert.match(warned.join('\n'), /version/)
+    await reapStalledBulkDeleteJobs({}); assert.deepEqual(bumps, ['products'], 'the next look finds nothing and moves nothing')
   })
   console.log(`${passed} checks passed.`)
   process.exitCode = 0
 }
-main().catch((error) => { console.error(error) })
+main().catch((error) => { process.stdout.write('FAIL ' + (error.stack || error) + '\n') })

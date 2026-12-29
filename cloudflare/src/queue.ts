@@ -155,6 +155,7 @@ export async function handleImportDeadLetterQueue(batch: MessageBatch<ImportJobM
     try {
       const { jobId, kind } = message.body
       console.error('[import-queue] job exhausted all retries, moved to DLQ', { jobId, kind })
+      let closed: { changes?: number } | null | void
       if (kind === 'bulk-delete') {
         // Same terminal-failure bookkeeping as the import branch below, but
         // against bulk_delete_jobs -- markJobFailed (import-specific) can't
@@ -164,7 +165,7 @@ export async function handleImportDeadLetterQueue(batch: MessageBatch<ImportJobM
         // runBulkDeleteJob), so this doesn't lose progress, it just stops
         // resuming it automatically; retrying re-enqueues the same jobId
         // and picks up from that cursor.
-        await db.prepare(`
+        closed = await db.prepare(`
           UPDATE bulk_delete_jobs
           SET status = 'failed', finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP,
               last_error = 'Bulk delete failed after repeated retries (a persistent infrastructure error). Already-processed ids stay deleted; safe to retry the rest.'
@@ -186,14 +187,16 @@ export async function handleImportDeadLetterQueue(batch: MessageBatch<ImportJobM
         // (also called from inside a chunk that might still be retried),
         // THIS call site is genuinely terminal: Cloudflare has already given
         // up on the message, nothing will resume it.
-        await db.prepare(`UPDATE import_jobs SET finished_at = CURRENT_TIMESTAMP WHERE id = @id AND finished_at IS NULL`).run({ id: jobId }).catch(() => { /* best-effort -- markJobFailed's own write already recorded the failure */ })
+        closed = await db.prepare(`UPDATE import_jobs SET finished_at = CURRENT_TIMESTAMP WHERE id = @id AND finished_at IS NULL`).run({ id: jobId }).catch(() => { /* best-effort -- markJobFailed's own write already recorded the failure */ })
         // S-uploads: definitively failed, so the job's temporary CSV/ZIP
         // goes now (lib/importIncomingFiles.ts; never throws except for
         // the maintenance fence, which retries this message).
         await purgeImportIncomingFiles(env, db, jobId)
       }
       // What it saved before it was cut off may never have been announced: the kept product lists follow this version.
-      if (kind !== 'analyze') try { await bumpVersion(env, 'products') } catch { /* the lists end by their own time */ }
+      if (kind !== 'analyze' && Number(closed?.changes ?? 0) > 0) {
+        try { await bumpVersion(env, 'products') } catch (error) { console.warn('[jobs] products version not moved after a dead job; the kept lists end by their own time', String((error as Error)?.message || error).slice(0, 160)) }
+      }
       await alarmJobFailed(env, kind === 'bulk-delete' ? 'bulk-delete' : 'import')
     } catch (error) {
       if (isImportMaintenanceFenceError(error)) {

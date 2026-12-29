@@ -469,5 +469,7 @@ export async function reapStalledBulkDeleteJobs(env: Env): Promise<void> {
       AND updated_at < datetime('now', '-${STALLED_BULK_DELETE_REAP_MINUTES} minutes')
   `).run().catch(() => null) // best-effort housekeeping, same as import's reaper
   // What it removed before it stopped may never have been announced: the kept product lists follow this version.
-  if (Number(reaped?.changes ?? 0) > 0) try { await bumpVersion(env, 'products') } catch { /* the lists end by their own time */ }
+  if (Number(reaped?.changes ?? 0) > 0) {
+    try { await bumpVersion(env, 'products') } catch (error) { console.warn('[jobs] products version not moved after a dead job; the kept lists end by their own time', String((error as Error)?.message || error).slice(0, 160)) }
+  }
 }
