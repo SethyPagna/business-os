@@ -1174,7 +1174,7 @@ app.get('/movements/:id/balance', async (c) => {
 app.get('/reasons', async (c) => c.json({ items: await readReasons(getDb(c.env)) }))
 
 // The movements a rename also changes: "Old", and "Old: note", of which only the first word is the reason. Lines the app finds again by their reason keep it.
-const LINKED_REASON = `(lower(trim(COALESCE(reason,''))) = @from OR substr(lower(trim(COALESCE(reason,''))),1,length(@from)+1) = @from || ':') AND NOT ${movementReasonLockedSql()}`
+const linkedReason = () => `(lower(trim(COALESCE(reason,''))) = @from OR substr(lower(trim(COALESCE(reason,''))),1,length(@from)+1) = @from || ':') AND NOT ${movementReasonLockedSql()}`
 
 app.get('/reasons/impact', async (c) => {
   const type = String(c.req.query('type') || 'adjust').trim().toLowerCase()
@@ -1187,7 +1187,7 @@ app.get('/reasons/impact', async (c) => {
   // instead of two sequential get() calls.
   const [settingsResult, countResult] = await db.batch([
     { sql: "SELECT value FROM settings WHERE key = 'inventory_saved_reasons'" },
-    { sql: `SELECT COUNT(*) AS n FROM inventory_movements WHERE ${LINKED_REASON}`, params: { from: from.toLowerCase() } },
+    { sql: `SELECT COUNT(*) AS n FROM inventory_movements WHERE ${linkedReason()}`, params: { from: from.toLowerCase() } },
   ])
   const saved = savedReasons((settingsResult?.results?.[0] as { value?: string } | undefined)?.value)
   const movements = Number((countResult?.results?.[0] as { n?: number } | undefined)?.n || 0)
@@ -1226,7 +1226,7 @@ app.post('/reasons/replace', async (c) => {
     params: { value: JSON.stringify(next) },
   }]
   if (scope === 'linked') statements.push({
-    sql: `UPDATE inventory_movements SET reason = @to || substr(trim(reason),length(@from)+1) WHERE ${LINKED_REASON}`,
+    sql: `UPDATE inventory_movements SET reason = @to || substr(trim(reason),length(@from)+1) WHERE ${linkedReason()}`,
     params: { from: from.toLowerCase(), to },
   })
   const results = await ordinaryBusinessBatch(db, statements)
