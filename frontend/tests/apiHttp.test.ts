@@ -624,7 +624,7 @@ await runTest('product id lookup normalizes ids without intermediate map/filter 
     querySource,
     /export function normalizePositiveUniqueIds\(ids: unknown\[\] = \[\], limit = 100\): number\[\][\s\S]*const seen = new Set<number>\(\)[\s\S]*for \(const value of ids \|\| \[\]\)[\s\S]*uniqueIds\.push\(id\)[\s\S]*if \(uniqueIds\.length >= limit\) break/,
   )
-  assert.match(productReadTransportSource, /const uniqueIds = normalizePositiveUniqueIds\(ids, 100\)/)
+  assert.match(productReadTransportSource, /const uniqueIds = normalizePositiveUniqueIds\(ids, Number\.MAX_SAFE_INTEGER\)/)
   assert.deepEqual(normalizePositiveUniqueIds([3, '3', '2', 0, -1, 'x', 4], 2), [3, 2])
   assert.doesNotMatch(source, /Array\.from\(new Set\(\(ids \|\| \[\]\)\.map/)
   assert.doesNotMatch(productReadTransportSource, /Array\.from\(new Set\(\(ids \|\| \[\]\)\.map/)
@@ -1054,7 +1054,7 @@ await runTest('actor query and query cache cleanup avoid chained entry/filter al
   assert.match(productReadTransportSource, /export function searchProducts/)
   assert.match(productReadTransportSource, /export function getProductBootstrap/)
   assert.match(productReadTransportSource, /\/api\/products\/bootstrap/)
-  assert.match(productReadTransportSource, /normalizePositiveUniqueIds\(ids, 100\)/)
+  assert.match(productReadTransportSource, /normalizePositiveUniqueIds\(ids, Number\.MAX_SAFE_INTEGER\)/)
   assert.match(productReadTransportSource, /readCachedQueryResult\(cacheKey\)/)
   assert.match(productReadTransportSource, /requireLiveServerWrite\('products:lookup:replace'\)/)
   assert.doesNotMatch(productReadTransportSource, /requireLiveServerWrite\([^)]*,\s*apiFetch/)

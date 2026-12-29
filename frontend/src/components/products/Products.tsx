@@ -2247,12 +2247,12 @@ function ProductsFullEditor() {
       (ids || [])
         .map((id) => Number(id))
         .filter((id) => Number.isFinite(id) && id > 0),
-    )).slice(0, 100)
+    ))
     if (!uniqueIds.length) return []
     const payload = await withLoaderTimeout(
       () => productApi.getProductsByIds(uniqueIds, { include: 'branch_stock,images,batches' }),
       'Products by id',
-      PRODUCTS_BY_ID_TIMEOUT_MS,
+      PRODUCTS_BY_ID_TIMEOUT_MS * Math.ceil(uniqueIds.length / 100),
     )
     // Resolve by id, never by position. Consumers here take latestProducts[0]
     // for a single-id refetch (post-save snapshot, undo/redo, created-row
@@ -4380,12 +4380,21 @@ function ProductsFullEditor() {
     if (!targets.length) return
     const { restoreProductSnapshotFields, buildProductWritePayload: build } = await loadProductWriteHelpers()
     const { restored, kept } = await restoreProductSnapshotFields(targets, written, {
-      fetchProductsByIds: (ids) => fetchProductsByIds(ids),
+      // Read before anything is written: a failed read leaves every product and the Undo as they were.
+      fetchProductsByIds: (ids) => fetchProductsByIds(ids).catch(() => {
+        throw new Error(tr('product_undo_not_read', 'The products could not be read, so nothing was changed. Try again.', 'មិនអាចអានផលិតផលបានទេ ដូច្នេះគ្មានអ្វីត្រូវបានផ្លាស់ប្ដូរ។ សូមព្យាយាមម្ដងទៀត។'))
+      }),
       buildPayload: (snapshot) => build(snapshot, { id: user?.id, name: user?.name }),
       // The server writes each field only where the product still holds what the action wrote. restore_prices lets
       // an Undo put back a riel price that has no dollar price.
       updateProduct: (productId, payload) => runProductWriteMutation(() => productApi.updateProduct(productId, { ...payload, restore_prices: true }), 'Restore product'),
-    }, only)
+    }, only).catch(async (error: unknown) => {
+      const { notRestored } = error as { notRestored?: number }
+      if (!notRestored) throw error
+      await load(true)
+      throw new Error(tr('product_undo_part', '{left} of {total} products were not changed: {error} Try again.', 'ផលិតផល {left} ក្នុងចំណោម {total} មិនទាន់បានផ្លាស់ប្ដូរ៖ {error} សូមព្យាយាមម្ដងទៀត។')
+        .replace('{left}', String(notRestored)).replace('{total}', String(targets.length)).replace('{error}', getErrorMessage(error, tr('failed', 'Failed'))))
+    })
     await load(true)
     if (!kept.length) return
     const list = kept.flatMap((product) => product.changes.map((change) => change.field === 'removed'
