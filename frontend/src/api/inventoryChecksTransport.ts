@@ -118,9 +118,11 @@ export type InventoryCheckTask = {
   mine: boolean
   pickup_session_id?: string
   /** The Worker's note on a task reopened because a count it relied on was taken back (absent from a Worker that does not send it; `by` only for a viewer who may see staff identity). */
-  reopened?: { at: string; reason: string; by?: string }
+  reopened?: { at: string; reason: string; note?: string; by?: string }
   can_pickup: boolean
   can_release: boolean
+  /** A sent count may be handed back for a recount (the viewer may approve or issue tasks). Absent from a Worker that does not send it. */
+  can_recount?: boolean
   can_close: boolean
 }
 export type InventoryCheckTasksAnswer = {
@@ -323,7 +325,7 @@ export function readInventoryCheckTasks(branchId: string | number, signal?: Abor
 }
 
 /** One event of a task's history (details read). `reason` only on a reopen. */
-export type InventoryCheckTaskEvent = { at: string; code: 'issued' | 'picked_up' | 'handed_back' | 'reopened' | 'waiting_for_approval' | 'approved' | 'closed' | 'closed_without_approval'; by: string | null; reason?: string }
+export type InventoryCheckTaskEvent = { at: string; code: 'issued' | 'picked_up' | 'handed_back' | 'reopened' | 'waiting_for_approval' | 'approved' | 'closed' | 'closed_without_approval'; by: string | null; reason?: string; note?: string; counts?: string[] }
 /**
  * One SET UNIT of a product whose newest count differs from the stock now; sent only to a viewer who may see stock. A 'lot' unit is one received date
  * counted by dates, a 'branch' unit a branch total landing on a lot the Worker chose; `batch_id: null` means no received date (cannot be set here).
@@ -363,6 +365,11 @@ export function pickupInventoryCheckTask(scope: InventoryCheckWriteScope, taskId
 
 export function releaseInventoryCheckTask(scope: InventoryCheckWriteScope, taskId: string, requestId: string): Promise<{ item: InventoryCheckSession; receipt: InventoryCheckReceipt; released: boolean }> {
   return write(scope, `${taskPath(taskId)}/release`, 'POST', { requestId })
+}
+
+/** Hand a sent count back for a recount, with why: the sent numbers are not used and no stock moves. */
+export function recountInventoryCheckTask(scope: InventoryCheckWriteScope, taskId: string, requestId: string, reason: string): Promise<{ item: InventoryCheckTask; replayed?: boolean }> {
+  return write(scope, `${taskPath(taskId)}/recount`, 'POST', { requestId, reason })
 }
 
 /** Approve a task that waits for approval: it closes; no stock moves. */

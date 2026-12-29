@@ -70,7 +70,8 @@ async function main() {
     assert.equal(await dead('analyze'), 1); assert.deepEqual(bumps, [])
   })
   await check('a second delivery that finds nothing to do (cancelled meanwhile) moves the version; a first one, or one that works on, leaves it to the engine', async () => {
-    const deliver = async (attempts, answer, kind = 'apply') => {
+    const deliver = async (attempts, answer, kind = 'apply', now = 'cancelled') => {
+      db.prepare('DELETE FROM import_jobs').run(); db.prepare("INSERT INTO import_jobs (id, status) VALUES ('j', @now)").run({ now })
       bumps.length = 0; outcome = answer
       const message = { body: { jobId: 'j', kind }, attempts, timestamp: new Date(), acked: 0, ack() { this.acked += 1 }, retry() { throw new Error('retried') } }
       await queue.handleImportQueue({ messages: [message] }, {})
@@ -79,6 +80,7 @@ async function main() {
     }
     assert.equal(await deliver(2, { applied: 0, failed: 0 }), 'products')
     assert.equal(await deliver(1, { applied: 0, failed: 0 }), '')
+    for (const now of ['completed', 'awaiting_review', 'failed', 'applying']) assert.equal(await deliver(2, { applied: 0, failed: 0 }, 'apply', now), '', `a late message of a job that is ${now}`)
     assert.equal(await deliver(2, { applied: 3, failed: 0 }), '')
     assert.equal(await deliver(2, undefined, 'analyze'), '')
   })

@@ -187,6 +187,8 @@ const ROWS = [
   ['product', 'conflict_unmark', PURGED],
   ['product', 'lookup_replace', PURGED],
   ['product', 'supplier_backfill', PURGED],
+  ['product', 'load_product_proposals', PURGED],
+  ['product', 'remove_product_proposals', PURGED],
   ['product', 'wire_images', PURGED],
   ['product', 'unwire_images', PURGED],
   ['product', 'zero_quantity_delete', KEPT],

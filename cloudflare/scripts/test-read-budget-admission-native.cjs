@@ -141,7 +141,9 @@ function sameAnswer(a, b, tag, writes = false) {
   const own = b.stmts.filter((s) => /quota_usage/.test(s)).length - a.stmts.filter((s) => /quota_usage/.test(s)).length
   check(Math.abs(own) <= 1, `${tag}: ${own} governor statements in one request`)
   check(b.calls - a.calls === own, `${tag}: ${a.calls} D1 calls against ${b.calls} with ${own} governor statements`)
-  check(Math.abs(b.rr - a.rr) <= readSlack + 8 * Math.abs(own) && Math.abs(b.rw - a.rw) <= 4 * Math.abs(own), `${tag}: rows read/written ${a.rr}/${a.rw} against ${b.rr}/${b.rw} with ${own} governor statements`)
+  // It carries the day's two counters and a row for each route that read much since the last one.
+  const routeRows = b.stmts.filter((s) => /INSERT INTO quota_usage/.test(s)).reduce((n, s) => n + Math.max(0, s.split('CURRENT_TIMESTAMP)').length - 3), 0)
+  check(routeRows <= 24 && Math.abs(b.rr - a.rr) <= readSlack + 8 * Math.abs(own) + 4 * routeRows && Math.abs(b.rw - a.rw) <= 4 * Math.abs(own) + 2 * routeRows, `${tag}: rows read/written ${a.rr}/${a.rw} against ${b.rr}/${b.rw} with ${own} governor statements`)
   const left = governorFree(a.stmts)
   const right = governorFree(b.stmts)
   check(left.length === right.length && left.every((s, i) => s === right[i]), `${tag}: the statements differ (${left.length} against ${right.length})`)

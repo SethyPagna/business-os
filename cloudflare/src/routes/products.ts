@@ -7317,7 +7317,8 @@ app.post('/data-gaps/proposals', async (c) => {
     const file = parseProposalsFile((() => { try { return JSON.parse(text) as unknown } catch { return null } })())
     await assertKnownProducts(getDb(c.env), file)
     const held = await saveProposals(c.env.ASSETS, file)
-    await audit(c.env, actorId(c.get('user')), actorSnapshot(c.get('user')), 'load_product_proposals', 'product', null, { loaded: file.lines.length, ...held })
+    const user = c.get('user')
+    await audit(c.env, actorId(user), actorSnapshot(user), 'load_product_proposals', 'product', null, { loaded: file.lines.length, ...held })
     return c.json({ success: true, loaded: file.lines.length, ...held })
   } catch (error) {
     if (error instanceof ProposalsError) return c.json({ success: false, error: error.message, code: error.code }, error.statusCode)
@@ -7328,7 +7329,8 @@ app.post('/data-gaps/proposals', async (c) => {
 app.delete('/data-gaps/proposals', async (c) => {
   if (!isAdminControlUser(c.get('user'))) return c.json({ success: false, error: 'You do not have permission to perform this action' }, 403)
   await removeProposals(c.env.ASSETS)
-  await audit(c.env, actorId(c.get('user')), actorSnapshot(c.get('user')), 'remove_product_proposals', 'product', null, {})
+  const user = c.get('user')
+  await audit(c.env, actorId(user), actorSnapshot(user), 'remove_product_proposals', 'product', null, {})
   return c.json({ success: true })
 })
 

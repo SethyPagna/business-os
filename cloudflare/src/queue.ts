@@ -54,6 +54,12 @@ async function alarmJobFailed(env: Env, job: 'backup' | 'import' | 'bulk-delete'
   await raiseSystemAlarm(env, { kind: 'job', job })
 }
 
+async function importWasCancelled(env: Env, jobId: string): Promise<boolean> {
+  const db = await getImportFencedDb(env)
+  const row = await db.prepare('SELECT status FROM import_jobs WHERE id = @id').get<{ status: string }>({ id: jobId }).catch(() => undefined)
+  return row?.status === 'cancelled'
+}
+
 export async function handleImportQueue(batch: MessageBatch<ImportJobMessage>, env: Env): Promise<void> {
   for (const [index, message] of batch.messages.entries()) {
     if (index > 0) {
@@ -81,8 +87,9 @@ export async function handleImportQueue(batch: MessageBatch<ImportJobMessage>, e
         await runImportAnalyze(env, jobId, queueLatencyMs, attempt)
       } else if (kind === 'apply') {
         const done = await runImportApply(env, jobId, queueLatencyMs, attempt)
-        // A second delivery that found nothing to do (cancelled meanwhile): what the first saved before it was cut off may never have been announced.
-        if (attempt > 1 && !done?.applied && !done?.failed) await bumpVersion(env, 'products')
+        // Cancelled between two deliveries: what the first saved before it was cut off may never have been announced. A late message of a finished job, or of one that waits for
+        // its review, changes nothing at all.
+        if (attempt > 1 && !done?.applied && !done?.failed && await importWasCancelled(env, jobId)) await bumpVersion(env, 'products')
       } else {
         // bulk-delete jobs share this queue rather than a dedicated one --
         // see bulk_delete_jobs migration's header for why. No

@@ -7,7 +7,8 @@
 //           anybody was seen lately (people_active), the acting user too, with the number and no name; no way to force it.
 //           Refused without a word to search for (search_terms_missing), and while the database holds a table the copy
 //           would leave behind (table_not_planned, with the names)
-//   status  where the job is; with no job to show while a move holds the lock, `unknown_job` names the one that does
+//   status  where the job is, read only: tables passed, minutes of this job's lock, and whether its comparison began late
+//           enough after the lock for `unlock`; with no job to show while a move holds the lock, `unknown_job` names it
 //   resume  queue an interrupted job again
 //   verify  compare everything again
 //   abort   on the OLD database: stop the job and lift the lock
@@ -24,7 +25,7 @@ import { hasPermission } from '../lib/permissions'
 import { operatorTokenMatches, branchCutoverOperatorEnabled, parseOperatorBody } from '../lib/branchCutoverOperator'
 import { invalidateCachesAfterMaintenance } from '../lib/cache'
 import { rotateDataEpoch } from '../lib/dataEpoch'
-import { DATABASE_MOVE_JOB_ID, MaintenanceAdmissionConflictError, beginDatabaseMove, endDatabaseMove, getMaintenance } from '../lib/maintenance'
+import { DATABASE_MOVE_JOB_ID, MaintenanceAdmissionConflictError, beginDatabaseMove, endDatabaseMove, getMaintenance, type MaintenanceState } from '../lib/maintenance'
 import {
   COPY_SETTLE_MS, CopyRefusal, abortCopyJob, copyEnds, copySummary, createCopyJob, holdsMove, leaveOldDatabase, markedLive, readCopyJob, resumeCopyJob, reverifyCopyJob, tablesLeftBehind, unmarkLive,
   type CopyDirection, type CopyJob,
@@ -36,7 +37,22 @@ export const DATABASE_COPY_TOKEN_HEADER = 'x-database-copy-token'
 const ACTIONS = ['begin', 'status', 'resume', 'verify', 'abort', 'unlock'] as const
 
 type Outcome = { status: number; body: Record<string, unknown> }
-const done = (job: CopyJob): Outcome => ({ status: 200, body: { ok: true, ...copySummary(job) } })
+const done = (job: CopyJob): Outcome => ({ status: 200, body: { ok: true, ...copySummary(job), tablesDone: job.at, tablesTotal: job.order.length } })
+
+/**
+ * A step that began before the lock may have written after an earlier comparison looked. A job verified by a version that
+ * compared no figures has none: `verify` on the release that still reads the old database adds them.
+ */
+export function comparisonLateEnough(job: Pick<CopyJob, 'figures' | 'verifyStartedAt'>, held: { startedAt: string }): boolean {
+  return !(!job.figures?.length || !((job.verifyStartedAt ?? 0) - Date.parse(held.startedAt) >= COPY_SETTLE_MS))
+}
+
+function statusOf(job: CopyJob, held: MaintenanceState | null): Outcome {
+  const mine = held?.mode === 'database-move' && held.jobId === job.id ? held : null
+  const minutes = mine ? Math.floor((Date.now() - Date.parse(mine.startedAt)) / 60000) : Number.NaN
+  const late = !!mine && job.state === 'verified' && comparisonLateEnough(job, mine)
+  return { status: 200, body: { ...done(job).body, comparisonLateEnough: late, ...(Number.isFinite(minutes) ? { lockMinutes: minutes } : {}) } }
+}
 const refused = (refusal: string, more: { count?: number; tables?: string[]; jobId?: string } = {}): Outcome => ({ status: 409, body: { ok: false, code: 'refused', refusal, ...more } })
 
 async function actorOf(env: Env, id: unknown): Promise<SessionUser | null> {
@@ -130,9 +146,7 @@ async function unlock(env: Env, jobId: string, body: Record<string, unknown>): P
   if (job.state !== 'verified') return refused('not_verified')
   const held = await getMaintenance(env)
   if (held?.mode !== 'database-move' || held.jobId !== jobId) return refused('not_locked')
-  // Run `verify` again: a step that began before the lock may have written after this comparison looked. A job verified
-  // by a version that compared no figures has none: `verify` on the release that still reads the old database adds them.
-  if (!job.figures?.length || !((job.verifyStartedAt ?? 0) - Date.parse(held.startedAt) >= COPY_SETTLE_MS)) return refused('verify_again')
+  if (!comparisonLateEnough(job, held)) return refused('verify_again')
   // The cache marker moves before anything can be written: nothing cached from before the move is served afterwards.
   // It is also done before the old database is marked, so that a failure up to here leaves `abort` free.
   await rotateDataEpoch(env, { settle: true })
@@ -190,19 +204,19 @@ async function act(env: Env, action: (typeof ACTIONS)[number], body: Record<stri
   }
   if (action === 'unlock') return unlock(env, jobId, body)
   if (action === 'abort') return abort(env, jobId, body)
+  // The lock names the direction, so the caller need not repeat it while the job holds it; `status` answers from it too.
+  const held = action === 'status' || body.direction === undefined ? await getMaintenance(env) : null
   if (action === 'status') {
     const here = await jobHere(env, jobId)
-    if (here) return done(here)
+    if (here) return statusOf(here, held)
     // A lock can be left with no job behind it (lock_left): asked about any other job, the answer names that one.
     const lock = await holder(env)
     if (lock.jobId && lock.jobId !== jobId) return refused('unknown_job', lock)
   }
-  // The lock names the direction, so the caller need not repeat it while the job holds it.
-  const held = body.direction === undefined ? await getMaintenance(env) : null
-  const ends = copyEnds(env, directionOf(held?.mode === 'database-move' && held.jobId === jobId ? held.direction : body.direction))
+  const ends = copyEnds(env, directionOf(body.direction === undefined && held?.mode === 'database-move' && held.jobId === jobId ? held.direction : body.direction))
   if (action === 'status') {
     const there = await readCopyJob(ends.target, jobId)
-    return there ? done(there.job) : refused('unknown_job', await holder(env))
+    return there ? statusOf(there.job, held) : refused('unknown_job', await holder(env))
   }
   const job = action === 'resume' ? await resumeCopyJob(ends, jobId) : await reverifyCopyJob(ends, jobId)
   await queueJob(env, job)

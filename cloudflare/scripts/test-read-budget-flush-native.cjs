@@ -22,12 +22,12 @@ const FOLLOW = [
   { name: 'follow-import', file: 'src/index.ts', from: "import './lib/readBudgetCount'", to: "import { governorCounter } from './lib/readBudgetCount'" },
   {
     name: 'follow-middleware', file: 'src/index.ts', from: "app.use('/api/*', callCountingMiddleware)",
-    to: "app.use('/api/*', callCountingMiddleware)\napp.use('/api/*', async (c, next) => {\n  await governorCounter.followMode(c.env)\n  await next()\n  const p = governorCounter.pending()\n  const u = governorCounter.usage()\n  const v = `${governorCounter.mode()}|${p.read}|${p.written}|${u ? u.read + ':' + u.written : '-'}`\n  try { c.res.headers.set('x-gov', v) } catch { c.res = new Response(c.res.body, c.res); c.res.headers.set('x-gov', v) }\n})",
+    to: "app.use('/api/*', callCountingMiddleware)\napp.use('/api/*', async (c, next) => {\n  await governorCounter.followMode(c.env)\n  await next()\n  const p = governorCounter.pending()\n  const u = governorCounter.usage()\n  const v = `${governorCounter.mode()}|${p.read}|${p.written}|${u ? u.read + ':' + u.written : '-'}|${governorCounter.learnedOff()}`\n  try { c.res.headers.set('x-gov', v) } catch { c.res = new Response(c.res.body, c.res); c.res.headers.set('x-gov', v) }\n})",
   },
 ]
 const MUTANTS = {
   upsert_replaces: [{ name: 'upsert-replaces', file: 'src/lib/readBudgetCount.ts', from: 'SET used = used + excluded.used', to: 'SET used = excluded.used' }],
-  count_while_off: [{ name: 'count-while-off', file: 'src/lib/readBudgetCount.ts', from: "if (modeNow() === 'off') return", to: '' }],
+  count_while_off: [{ name: 'count-while-off', file: 'src/lib/readBudgetCount.ts', from: "    if (learnedOff()) return\n    if (lastFlushAt === 0)", to: '    if (lastFlushAt === 0)' }],
   statements_not_rows: [{ name: 'statements-not-rows', file: 'src/lib/readBudgetCount.ts', from: 'note(acc.rowsRead, acc.rowsWritten)', to: 'note(acc.statements, acc.statements)' }],
 }
 const ROOM = 2
@@ -45,10 +45,10 @@ async function call(world, url, { clock } = {}) {
   const response = await world.mf.dispatchFetch(ORIGIN + url, { method: 'GET', headers })
   await response.text()
   const h = (name) => response.headers.get(name)
-  const [mode, pr, pw, usage] = String(h('x-gov') || 'none|0|0|-').split('|')
+  const [mode, pr, pw, usage, learnedOff] = String(h('x-gov') || 'none|0|0|-|false').split('|')
   const stmts = ((await world.last()).stmts || [])
   const flushes = stmts.filter((s) => String(s.raw).startsWith(FLUSH_HEAD)).map((s) => ({ read: Number(s.values[3]), written: Number(s.values[4]), day: s.values[2], sql: s.raw }))
-  return { url, status: response.status, calls: Number(h('x-d1-calls')), statements: Number(h('x-d1-statements')), rr: Number(h('x-d1-rr')), rw: Number(h('x-d1-rw')), mode, pr: Number(pr), pw: Number(pw), usage, flushes, stmts }
+  return { url, status: response.status, calls: Number(h('x-d1-calls')), statements: Number(h('x-d1-statements')), rr: Number(h('x-d1-rr')), rw: Number(h('x-d1-rw')), mode, pr: Number(pr), pw: Number(pw), usage, learnedOff: learnedOff === 'true', flushes, stmts }
 }
 const table = async (world, day) => {
   const rows = (await world.db.prepare(`SELECT resource, window_key, used FROM quota_usage WHERE resource IN (?, ?)${day ? ' AND window_key = ?' : ''}`).bind(...RESOURCES, ...(day ? [day] : [])).all()).results
@@ -56,12 +56,12 @@ const table = async (world, day) => {
   return { rows, read: sum('d1_rows_read'), written: sum('d1_rows_written') }
 }
 
-// One isolate's record: the requests counted since it learned the mode, and every successful flush's bound delta.
+// One isolate's record: every request since it started (what it meets before it has learned the mode is kept and counted too), and every successful flush's bound delta.
 function ledger() { return { counted: [], flushed: { read: 0, written: 0 }, attempts: 0 } }
 async function send(world, led, url, opts) {
   const before = await table(world)
   const r = await call(world, url, opts)
-  if (r.mode !== 'off' || led.counted.length) led.counted.push(r)
+  led.counted.push(r)
   const after = await table(world)
   for (const f of r.flushes) {
     led.attempts += 1
@@ -74,7 +74,7 @@ async function learn(world, led) {
   for (let i = 0; i < 6; i += 1) { const r = await send(world, led, '/api/settings'); if (r.mode !== 'off') return true }
   return false
 }
-// quota_usage plus what the isolate still holds equals everything the proxy saw since the mode was learned.
+// quota_usage plus what the isolate still holds equals everything the proxy saw since the isolate started.
 async function reconcile(world, led, label) {
   const sumR = led.counted.reduce((a, r) => a + r.rr, 0)
   const sumW = led.counted.reduce((a, r) => a + r.rw, 0)
@@ -112,11 +112,15 @@ async function main() {
     await world.restart()
     const offCalls = [...CANDIDATES.slice(0, 5), ...CANDIDATES.slice(0, 3)]
     const offFlushes = []
+    let offLearned = false
     for (const url of offCalls) {
       const r = await call(world, url)
       offFlushes.push(...r.flushes)
-      check(r.mode === 'off' && r.pr === 0 && r.pw === 0, `switch off: ${url} left mode ${r.mode} pending ${r.pr}/${r.pw}`)
+      // Kept in memory until the isolate has learned the switch, then dropped.
+      check(r.mode === 'off' && (!r.learnedOff || (r.pr === 0 && r.pw === 0)), `switch off: ${url} left mode ${r.mode} pending ${r.pr}/${r.pw}`)
+      offLearned = offLearned || r.learnedOff
     }
+    check(offLearned, 'switch off: the isolate never learned it')
     const offFar = await call(world, '/api/settings', { clock: Date.now() + 10 * 60_000 })
     check(offFar.mode === 'off' && offFar.pr === 0 && offFar.flushes.length === 0, 'switch off: a request ten minutes later counted or flushed')
     check(offFlushes.length === 0 && (await table(world)).rows.length === 0, 'switch off: a governor row or statement exists')
@@ -129,7 +133,7 @@ async function main() {
     const mixed = []
     for (const url of CANDIDATES) mixed.push(await send(world, a, url))
     check(mixed.some((r) => r.statements !== r.rr) && mixed.some((r) => r.rr > 0), 'the requests do not tell statement counts from rows')
-    check(a.counted.every((r) => r.mode === 'shadow'), 'shadow: a counted request was not in shadow')
+    check(mixed.every((r) => r.mode === 'shadow'), 'shadow: a request after the learning was not in shadow')
     await reconcile(world, a, 'shadow, before any flush')
 
     // 4. A flush by time, with the shift-overview drain (a runBackground job) in the same counted total.
