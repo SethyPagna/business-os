@@ -5,7 +5,7 @@ const assert = require('node:assert/strict')
 const { spawnSync } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
-const { configOf, publishArgs, NAME, NAMES } = require('./speed/deploy.cjs')
+const { configOf, publishArgs, wrangler, leftovers, NAME, NAMES } = require('./speed/deploy.cjs')
 const { compare } = require('./speed/measure.cjs')
 
 const ROOT = path.join(__dirname, '../..')
@@ -98,6 +98,35 @@ check('the deploy tool passes secrets on standard input and prints no answer of 
   const run = spawnSync(process.execPath, [path.join(__dirname, 'speed', 'deploy.cjs'), 'nothing'], { encoding: 'utf8' })
   assert.equal(run.status, 1)
   assert.match(run.stdout, /^::error::make, deploy d1\|turso, or remove$/m)
+})
+
+check('a wrangler run never starts inside the repository, and its folder is removed', () => {
+  let cwd
+  wrangler(['d1', 'list'], undefined, (command, args, options) => {
+    cwd = options.cwd
+    assert.deepEqual(fs.readdirSync(cwd), [], 'the folder is empty')
+    return { status: 0 }
+  })
+  for (let folder = cwd; ; folder = path.dirname(folder)) {
+    assert.ok(!['.git', 'wrangler.toml', 'wrangler.json', 'wrangler.jsonc'].some((name) => fs.existsSync(path.join(folder, name))), 'a repository or a config is above the folder')
+    if (path.dirname(folder) === folder) break
+  }
+  assert.ok(path.relative(ROOT, cwd).startsWith('..') || path.isAbsolute(path.relative(ROOT, cwd)))
+  assert.ok(!fs.existsSync(cwd))
+  assert.equal(read('cloudflare', 'scripts', 'speed', 'deploy.cjs').split('spawn(').length, 2, 'one place starts wrangler')
+})
+
+check('what is left is read from the account; an unreadable list is red', () => {
+  const absent = (args) => ({ ok: false, stdout: '', out: args[0] === 'r2' ? 'no [code: 10006]' : 'no [code: 10007]' })
+  const account = (names) => (args) => {
+    if (args.includes('info') || args[0] === 'deployments') return absent(args)
+    if (args[0] === 'r2') return { ok: true, stdout: `Listing buckets...\n${names.map((name) => `name:           ${name}`).join('\n')}`, out: '' }
+    return { ok: true, stdout: JSON.stringify(names.map((name) => ({ name, title: name }))), out: '' }
+  }
+  assert.deepEqual(leftovers(account(['a-shop-of-its-own'])), [])
+  assert.deepEqual(leftovers(account([`${NAME}-x`])), [`database ${NAME}-x`, `cache ${NAME}-x`, `file bucket ${NAME}-x`])
+  assert.equal(leftovers(() => ({ ok: false, stdout: '', out: 'Authentication error [code: 10000]' })).length, 5)
+  assert.equal(leftovers(() => ({ ok: true, stdout: 'something else', out: '' })).filter((one) => one.endsWith('(list not read)')).length, 3)
 })
 
 check('Turso is shown beside D1, request by request', () => {

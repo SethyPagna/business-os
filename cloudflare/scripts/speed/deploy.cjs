@@ -6,6 +6,7 @@
 //   node scripts/speed/deploy.cjs remove        everything above; safe to run again, and alone
 // Wrangler's own output is never printed: it carries ids and the account's address.
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 const { spawnSync } = require('node:child_process')
 
@@ -15,10 +16,19 @@ const HERE = __dirname
 const TEMPLATE = path.join(HERE, 'wrangler.speed.toml')
 const CONFIG = path.join(HERE, 'wrangler.speed.generated.toml')
 
-function wrangler(args, input) {
+/**
+ * Every run starts in an empty folder outside the repository: started inside it, a command without `-c` would look
+ * upward and take the shop's own config.
+ */
+function wrangler(args, input, spawn = spawnSync) {
   const bin = path.join(HERE, '..', '..', 'node_modules', 'wrangler', 'bin', 'wrangler.js')
-  const run = spawnSync(process.execPath, [bin, ...args], { cwd: HERE, encoding: 'utf8', input, timeout: 900_000, env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' } })
-  return { ok: run.status === 0, out: `${run.stdout ?? ''}\n${run.stderr ?? ''}` }
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'speed-wrangler-'))
+  try {
+    const run = spawn(process.execPath, [bin, ...args], { cwd, encoding: 'utf8', input, timeout: 900_000, env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' } })
+    return { ok: run.status === 0, stdout: run.stdout ?? '', out: `${run.stdout ?? ''}\n${run.stderr ?? ''}` }
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true })
+  }
 }
 
 /** Runs one command that must work. What failed is named with Cloudflare's error code and nothing else. */
@@ -74,32 +84,56 @@ function deploy(backend) {
   if (process.env.GITHUB_ENV) fs.appendFileSync(process.env.GITHUB_ENV, `SPEED_URL=${url}\n`)
 }
 
-/** Every step is tried, whatever the one before did; the names still there at the end are listed. */
-function remove() {
+const jsonList = (text) => JSON.parse(text.slice(text.indexOf('['), text.lastIndexOf(']') + 1))
+
+/** What of ours is still on the account, by looking. What cannot be read counts as still there. */
+function leftovers(run = wrangler) {
   const left = []
-  const gone = /not found|does not exist|could not find|couldn't find|10007|7404|10006/i
-  const attempt = (what, args) => {
-    const result = wrangler(args)
-    if (result.ok) console.log(`removed: ${what}`)
-    else if (gone.test(result.out)) console.log(`was not there: ${what}`)
-    else left.push(what)
+  const listed = (what, args, namesIn) => {
+    const result = run(args)
+    try {
+      if (!result.ok) throw new Error('refused')
+      left.push(...namesIn(result.stdout).filter((name) => name.startsWith(NAME)).map((name) => `${what} ${name}`))
+    } catch {
+      left.push(`${what} (list not read)`)
+    }
   }
+  listed('database', ['d1', 'list', '--json'], (text) => jsonList(text).map((one) => one.name))
+  listed('cache', ['kv', 'namespace', 'list'], (text) => jsonList(text).map((one) => one.title))
+  listed('file bucket', ['r2', 'bucket', 'list'], (text) => {
+    if (!text.includes('Listing buckets')) throw new Error('not a list')
+    return [...text.matchAll(/^name:\s+(\S+)/gm)].map((match) => match[1])
+  })
+  // The bucket list gives one page only, so the bucket and the Worker are also asked for by name.
+  const absent = (what, args, saysAbsent) => {
+    const result = run(args)
+    if (result.ok) left.push(what)
+    else if (!saysAbsent.test(result.out)) left.push(`${what} (not read)`)
+  }
+  absent(`file bucket ${NAMES.bucket}`, ['r2', 'bucket', 'info', NAMES.bucket], /code: 10006|bucket does not exist/i)
+  absent(`the Worker ${NAME}`, ['deployments', 'list', '--name', NAME, '--json'], /code: 10007|Worker does not exist/i)
+  return [...new Set(left)]
+}
+
+/** Every step is tried, whatever the one before did; then the account is read, and what is still there is named. */
+function remove() {
+  const attempt = (what, args) => console.log(`${wrangler(args).ok ? 'removed' : 'not removed'}: ${what}`)
   attempt('the Worker', ['delete', '--name', NAME, '--force'])
   attempt('database', ['d1', 'delete', NAMES.db, '-y'])
   attempt('import database', ['d1', 'delete', NAMES.importDb, '-y'])
   const list = wrangler(['kv', 'namespace', 'list'])
-  if (!list.ok) left.push('cache (not listed)')
-  else {
-    const spaces = JSON.parse(list.out.slice(list.out.indexOf('['), list.out.lastIndexOf(']') + 1))
+  if (list.ok) {
     // Only a namespace of exactly this name: the account holds the shop's own too.
-    for (const space of spaces.filter((one) => one.title === NAMES.kv)) attempt('cache', ['kv', 'namespace', 'delete', '--namespace-id', space.id])
+    for (const space of jsonList(list.stdout).filter((one) => one.title === NAMES.kv)) attempt('cache', ['kv', 'namespace', 'delete', '--namespace-id', space.id])
   }
   attempt('file bucket', ['r2', 'bucket', 'delete', NAMES.bucket])
   for (const file of [CONFIG, IDS]) fs.rmSync(file, { force: true })
+  const left = leftovers()
   if (left.length) throw new Error(`still there, remove by hand: ${left.join(', ')}`)
+  console.log('nothing of this run is left')
 }
 
-module.exports = { configOf, publishArgs, NAME, NAMES }
+module.exports = { configOf, publishArgs, wrangler, leftovers, NAME, NAMES }
 
 if (require.main === module) {
   const [command, backend] = process.argv.slice(2)

@@ -11,7 +11,8 @@ const { products, deviceOf, ADMIN_ID, CLERK_IDS, KHMER } = require('./shop.cjs')
 
 /** How much of each is asked. */
 const COUNTS = { ping: 200, sale: 100, stockIn: 10, tillSeconds: 120, salesPerTill: 60, search: 100, stockSession: 20, shiftClose: 3, dashboard: 10, report: 5 }
-const CAPS = { read: 3_000_000, written: 60_000 }
+/** Turso rows of one run, what the fill writes included: 3,000,000 read and 100,000 written. */
+const CAPS = { read: 3_000_000, written: 100_000 }
 const KHR = 4000
 
 const at = (sorted, share) => (sorted.length ? sorted[Math.max(0, Math.ceil(share * sorted.length) - 1)] : null)
@@ -232,8 +233,9 @@ async function measure({ send, origin, password, backend, counts = COUNTS, caps 
 const pair = (one) => `${one.median ?? '-'} / ${one.p95 ?? '-'}`
 function textOf(result) {
   return [
-    `${result.backend}: request | answered | Worker ms median / 95 | trips | database ms median / 95 | rows written | refused`,
-    ...result.requests.map((one) => `${one.label} | ${one.n} | ${pair(one.ms)} | ${one.trips.median ?? '-'} | ${pair(one.databaseMs)} | ${one.rowsWritten ?? '-'} | ${Object.entries(one.refused).map(([code, n]) => `${n} x ${code}`).join(', ') || 'none'}`),
+    // The largest value beside the others: an answer served from a cache then shows as one.
+    `${result.backend}: request | answered | Worker ms median / 95 / max | trips median / max | database ms median / 95 | rows written | refused`,
+    ...result.requests.map((one) => `${one.label} | ${one.n} | ${pair(one.ms)} / ${one.ms.max ?? '-'} | ${one.trips.median ?? '-'} / ${one.trips.max ?? '-'} | ${pair(one.databaseMs)} | ${one.rowsWritten ?? '-'} | ${Object.entries(one.refused).map(([code, n]) => `${n} x ${code}`).join(', ') || 'none'}`),
     `four tills: ${result.tills.sold} sales in ${result.tills.seconds} s`,
     `after: ${result.check.saved} sales answered as saved, ${result.check.lost} lost, ${result.check.doubled} doubled, ${result.check.notAnswered} saved but not answered; stock off by ${result.check.stockOff.join(' / ')} (branch / lots / products); ${result.check.productsApart} products where branch and lots differ`,
     `refusals: ${Object.entries(result.check.refusals).map(([code, n]) => `${n} x ${code}`).join(', ') || 'none'}`,

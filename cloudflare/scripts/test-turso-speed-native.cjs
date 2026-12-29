@@ -16,7 +16,7 @@ const { measure, answerOf } = require('./speed/measure.cjs')
 const ROOT = path.resolve(__dirname, '..')
 const PASSWORD = 'made-up-speed-password'
 const KEY = 'made-up-speed-key'
-const TURSO = { url: 'libsql://fake-database-fake-org.turso.io', token: 'fake-hrana-token' }
+const TURSO = { url: 'libsql://fake-database-fake-org.turso.io', token: 'fake-token' }
 const COUNTS = { ping: 3, sale: 3, stockIn: 1, tillSeconds: 4, salesPerTill: 2, search: 4, stockSession: 1, shiftClose: 2, dashboard: 1, report: 1 }
 const BACKENDS = (process.env.SPEED_BACKENDS || 'd1,turso').split(',')
 
