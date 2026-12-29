@@ -232,8 +232,8 @@ async function units() {
   const read = (who, session = id) => ic(w, who, 'GET', `/sessions/${session}/units`)
   const got = (await read('admin')).json.units
   assert.deepEqual(got.map(strip), [
-    { product_id: 100, name: 'Item 100', scope: 'branch', batch_id: null, received_at: null, counted: 6, stock_now: 10, seen: 10, counted_at: 'string', moved_since_count: false, differs: true },
-    { product_id: 130, name: 'Lotted 130', scope: 'lot', batch_id: 1301, received_at: '2026-09-02', counted: 2, stock_now: 3, branch_now: 10, seen: 3, counted_at: 'string', moved_since_count: false, differs: true },
+    { stock_reason: 'Correction', note: 'Count differs from stock', product_id: 100, name: 'Item 100', scope: 'branch', batch_id: null, received_at: null, counted: 6, stock_now: 10, seen: 10, counted_at: 'string', moved_since_count: false, differs: true },
+    { stock_reason: 'Correction', note: 'Count differs from stock', product_id: 130, name: 'Lotted 130', scope: 'lot', batch_id: 1301, received_at: '2026-09-02', counted: 2, stock_now: 3, branch_now: 10, seen: 3, counted_at: 'string', moved_since_count: false, differs: true },
   ], 'only the lines that differ from stock now')
   const every = (await ic(w, 'admin', 'GET', `/sessions/${id}/units?all=1`)).json.units
   assert.deepEqual(every.map((u) => [u.product_id, u.counted, u.stock_now, u.differs, u.moved_since_count]), [[100, 6, 10, true, false], [101, 10, 10, false, false], [130, 2, 3, true, false], [130, 7, 7, false, false]], 'all=1 lists the matching lines too, against the stock now')
@@ -347,10 +347,10 @@ async function cost() {
   const lines = Array.from({ length: 10 }, (_, i) => plain(100 + i, 10))
   const sub = await measure(() => submit(w, 'emp1', lines)); assert.equal(sub.answer.status, 201)
   const task = await issue(w, [110, 111, 112]); await pickup(w, 'emp1', task)
-  const named = await measure(() => submit(w, 'emp1', [plain(110, 10)], { taskId: task })); assert.equal(named.answer.status, 201)
+  const named = await measure(() => submit(w, 'emp1', [plain(110, 9)], { taskId: task })); assert.equal(named.answer.status, 201)
   const second = await measure(() => submit(w, 'emp1', lines.map((l) => ({ ...l, countedQuantity: 9 })))); assert.equal(second.answer.status, 201)
   console.log('     calls:', sub.calls, named.calls, second.calls)
-  assert.equal(named.calls, second.calls, 'naming a task adds no call (the products guard rides the existing task guard)')
+  assert.equal(named.calls, second.calls, 'naming a task adds no call (the products guard rides the existing task guard); both counts are lower, so both read the saved reasons')
   const id = sub.answer.json.item.id
   const count = await measure(() => approveCount(w, 'admin', id)); assert.equal(count.answer.status, 200)
   assert.ok(count.calls <= 6, `approve a count: ${count.calls} calls`); assert.equal(count.rows, 2, 'approve a count writes the session and one event')

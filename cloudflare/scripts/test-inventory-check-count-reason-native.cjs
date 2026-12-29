@@ -63,14 +63,18 @@ async function unmarked(w) {
   assert.equal((await send(w, 'emp1', [plain(w, 100, 0), plain(w, 101, 2, 'Two found')], {})).status, 201)
   assert.deepEqual(reasonsOf(w), [[100, 'done', null], [101, 'issue', 'Two found']])
 }
-/** A figure the counter gave no reason for is changed by an approver only with one, whatever the request says. A counter without stock view is never asked, so their line has none. */
+/** Changing a figure asks no words: the page's Modify has no field for them. Approving asks the reason and the Note of a lower figure. */
 async function changedByApprover(w) {
-  const counted = qty(w, 101) + 2
+  const counted = qty(w, 101) - 2
   assert.equal((await send(w, 'blind', [{ productId: 101, countedQuantity: counted }], {})).status, 201)
   const id = w.row('SELECT session_id AS id FROM inventory_check_approvals').id
-  const modify = (body) => w.call('admin', 'POST', `/api/inventory-checks/sessions/${id}/approval/lines`, { productId: 101, action: 'modify', counted: counted + 1, requestId: w.rid('line'), ...body })
-  for (const body of [{}, { note: '  ' }, { reasons: 1 }]) assert.equal((await modify(body)).json.code, 'inventory_check_reason_required', JSON.stringify(body))
-  assert.equal((await modify({ note: 'Counted again' })).status, 200)
+  assert.equal((await w.call('admin', 'POST', `/api/inventory-checks/sessions/${id}/approval/lines`, { productId: 101, action: 'modify', counted: counted + 1, requestId: w.rid('line') })).status, 200)
+  const approve = (body) => w.call('admin', 'POST', `/api/inventory-checks/sessions/${id}/approval`, { decision: 'approve', requestId: w.rid('dec'), ...body })
+  const unsaid = await approve({})
+  assert.equal(unsaid.json.code, 'stock_reason_required', JSON.stringify(unsaid.json))
+  const said = await approve({ choices: [{ productId: 101, stock_reason: 'Missing', note: 'Counted again' }] })
+  assert.equal(said.status, 200, JSON.stringify(said.json))
+  assert.equal(qty(w, 101), counted + 1)
 }
 
 async function main() {
@@ -79,7 +83,7 @@ async function main() {
   const run = async (name, fn) => { try { await fn(); console.log(`PASS ${name}`) } catch (error) { failures.push(name); console.log(`FAIL ${name}\n     ${String(error && error.stack || error).split('\n').slice(0, 5).join('\n     ')}`) } }
   await run('old page, plain writer', () => unmarked(world(undefined, 'off')))
   await run('old page, lot writer', () => unmarked(world()))
-  await run('an approver changes a figure with no reason', () => changedByApprover(withFixStock(world())))
+  await run('an approver changes a figure with no words and approves it with a reason', () => changedByApprover(withFixStock(world())))
   await run('plain writer', () => rule(world(undefined, 'off')))
   await run('lot writer, one total', () => rule(world()))
   await run('lot writer, by received date', () => dated(world()))
@@ -98,7 +102,6 @@ async function main() {
   for (const [label, edits, target] of [
     ['leniency in the plain writer', { [file]: [["baseline, matched, state, reason: state === 'issue' ? line.note : null", "baseline, matched, state, reason: state === 'issue' ? line.note ?? (body.reasons === 1 ? null : DEFAULT_COUNT_NOTE) : null"]] }, (edits) => unmarked(world(edits, 'off'))],
     ['leniency in the lot writer', { [file]: [["seen, matched, state, reason: state === 'issue' ? line.note : null", "seen, matched, state, reason: state === 'issue' ? line.note ?? (body.reasons === 1 ? null : DEFAULT_COUNT_NOTE) : null"]] }, (edits) => unmarked(world(edits))],
-    ['leniency in the approver\'s change', { 'lib/inventoryCheckApprovals.ts': [['if (!parsed.note && (!line.reason', 'if (false && (!line.reason']] }, (edits) => changedByApprover(withFixStock(world(edits)))],
   ]) {
     let dead = false
     try { await target(edits) } catch (error) { if (/source edit must match once/.test(String(error && error.message))) throw error; dead = true }
