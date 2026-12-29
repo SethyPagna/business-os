@@ -294,6 +294,13 @@ const ROWS = [
   ['telegram_webhook', 'connect', PURGED],
   ['portal_submission', 'review', KEPT],
   ['portal_account', 'consent_renew', PURGED],
+  ['portal_telegram', 'connect', PURGED],
+  ['portal_account', 'member_link', PURGED],
+  ['portal_account', 'member_unlink', PURGED],
+  ['portal_account', 'member_pause', PURGED],
+  ['portal_account', 'member_resume', PURGED],
+  ['portal_account', 'member_new_telegram', PURGED],
+  ['portal_account', 'member_close', PURGED],
 ]
 
 // The rule itself, written by hand and NOT derived from ROWS or from the SQL, so a table that drifts from the rule is
@@ -399,6 +406,9 @@ const DYNAMIC_WRITERS = [
   { file: 'routes/contacts.ts', entity: 'config.entity', action: "'update'", cls: 'contact edits (they carry the replaced note)', kept: true, pairs: [['customer', 'update'], ['supplier', 'update'], ['delivery_contact', 'update']] },
   { file: 'routes/contacts.ts', entity: 'config.entity', action: "'delete'", cls: 'contact edits (they carry the removed note)', kept: true, pairs: [['customer', 'delete'], ['supplier', 'delete'], ['delivery_contact', 'delete']] },
   { file: 'routes/contacts.ts', entity: 'config.entity', action: "'portal_reset'", cls: 'contact edits', kept: false, pairs: [['customer', 'portal_reset']] },
+  // The lasting record of these is portal_member_events, written in the same batch as the change and never cleaned up.
+  { file: 'routes/portalMembers.ts', entity: "'portal_account'", action: '`member_${name}`', cls: 'website members', kept: false,
+    pairs: ['link', 'unlink', 'pause', 'resume', 'new_telegram', 'close'].map((action) => ['portal_account', `member_${action}`]) },
   { file: 'routes/lookups.ts', entity: 'kind', action: "'create'", cls: 'catalog lookups', kept: false, pairs: [['category', 'create'], ['unit', 'create']] },
   { file: 'routes/lookups.ts', entity: 'kind', action: "{merge|update}", cls: 'catalog lookups', kept: false, pairs: [['category', 'merge'], ['category', 'update'], ['unit', 'merge'], ['unit', 'update']] },
   { file: 'routes/lookups.ts', entity: 'kind', action: "'delete'", cls: 'catalog lookups', kept: false, pairs: [['category', 'delete'], ['unit', 'delete']] },

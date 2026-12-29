@@ -57,13 +57,13 @@ check('the legacy class split is pinned: 137 SCHEMA, 57 GENERIC-DATA, 21 CLIENT-
   assert.deepEqual(client, CLIENT_SPECIFIC, 'reclassifying a legacy migration is a decision: edit this list in the same commit and say why')
 })
 
-check('from 0270 on only 0310 is CLIENT-SPECIFIC-DATA (it forces a role policy), and the 50 files written since are classified and linted', () => {
-  assert.equal(lateEntries.length, 50)
+check('from 0270 on only 0310 is CLIENT-SPECIFIC-DATA (it forces a role policy), and the 51 files written since are classified and linted', () => {
+  assert.equal(lateEntries.length, 51)
   assert.deepEqual(lateEntries.filter((m) => m.class === 'CLIENT-SPECIFIC-DATA').map((m) => m.name.slice(0, 4)), ['0310'], 'a new forced client policy is a decision: edit this list in the same commit and say why')
   const policy = lateEntries.find((m) => m.name.startsWith('0310'))
   assert.ok(policy.clientPolicy && /FORCES/.test(policy.reason), 'the reason says the file forces the policy and clientPolicy names the ruling')
   const count = (cls) => lateEntries.filter((m) => m.class === cls).length
-  assert.equal(count('SCHEMA'), 33)
+  assert.equal(count('SCHEMA'), 34)
   assert.equal(count('GENERIC-DATA'), 16)
 })
 

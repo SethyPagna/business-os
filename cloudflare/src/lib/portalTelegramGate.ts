@@ -1,0 +1,104 @@
+import { botIdFromToken, isUsableSecret, parseWebhookCidrs, webhookSecretConfigured, type PortalTelegramEnv } from './portalTelegramToken'
+import { getPlanLimits } from './planTier'
+import { governorCounter } from './readBudgetCount'
+import type { D1Compat } from './db'
+import type { Env } from '../index'
+
+// G38 S3c: "is Telegram sign-in available", and the per-isolate memo of its switch.
+// Design: AMEND-g38-lean-writes-1.2 sections 2.9, 8.1 and 8.3.
+// Only the exact text 'true' turns the switch on (ruling, wave 2).
+
+export const TELEGRAM_SIGNIN_SWITCH_KEY = 'customer_portal_telegram_signin_enabled'
+
+export const TELEGRAM_SIGNIN_BOT_KEY = 'customer_portal_telegram_bot_name'
+
+// S-G1 (section 7): the one read the gate does. The bot comes with it for the link, the shop's name for the bot's question.
+const GATE_SQL = "SELECT key, value FROM settings WHERE key IN ('customer_portal_telegram_signin_enabled', 'customer_portal_telegram_bot_name', 'business_name')"
+
+// everSet: the owner has used the switch at least once, on or off, so there can be members to look after.
+export type PortalTelegramGate = { enabled: boolean; everSet: boolean; shopName: string; bot: string }
+
+const GATE_OFF: PortalTelegramGate = { enabled: false, everSet: false, shopName: '', bot: '' }
+
+type GateDb = Pick<D1Compat, 'prepare'>
+
+type Memo = { value: PortalTelegramGate; at: number; graceUsed: boolean }
+let memo: Memo | null = null
+
+export function resetPortalTelegramGateMemo(): void {
+  memo = null
+}
+
+// One S-G1 per memo period per isolate, once a value has resolved. A failed read keeps the previous value for one more period; with no previous
+// value, or after that one period, the switch counts as off.
+export async function readPortalTelegramGate(env: PortalTelegramEnv, db: GateDb, nowMs: number = Date.now()): Promise<PortalTelegramGate> {
+  const periodMs = getPlanLimits(env).portalTelegramGateMemoSeconds * 1000
+  if (memo && nowMs >= memo.at && nowMs - memo.at < periodMs) return memo.value
+  // Only a resolved value is shared between requests. A read in flight belongs to the request that started it: awaiting
+  // another request's promise can hang for good once that request answered or was cancelled (workerd), so a request that
+  // finds no fresh value runs its own S-G1.
+  // The memo object is its own version: every write makes a new one. A failure decides the grace only if the memo is still the
+  // one this request found; if another outcome landed first (a success, or a failure that already took the grace), this one changes nothing.
+  const seen = memo
+  try {
+    const rows = await db.prepare(GATE_SQL).all<{ key: string; value: unknown }>()
+    const stored = new Map(rows.map((row) => [row.key, row.value]))
+    const value = {
+      enabled: stored.get(TELEGRAM_SIGNIN_SWITCH_KEY) === 'true', everSet: stored.has(TELEGRAM_SIGNIN_SWITCH_KEY),
+      shopName: String(stored.get('business_name') ?? ''), bot: String(stored.get(TELEGRAM_SIGNIN_BOT_KEY) ?? ''),
+    }
+    memo = { value, at: nowMs, graceUsed: false }
+    return value
+  } catch {
+    if (memo !== seen) return memo ? memo.value : GATE_OFF
+    if (memo && !memo.graceUsed) memo = { value: memo.value, at: nowMs, graceUsed: true }
+    else memo = { value: GATE_OFF, at: nowMs, graceUsed: true }
+    return memo.value
+  }
+}
+
+// On the last stage of the day's database allowance only the till's own work goes on, so new Telegram sign-ins wait for the
+// next day. The stage is what this isolate already knows (readBudgetCount.ts): no query, and an unknown stage pauses nothing.
+export function telegramSigninPaused(env: Env): boolean {
+  if (governorCounter.modeNow() !== 'on' || !getPlanLimits(env).governorEnforces) return false
+  return governorCounter.reading(env)?.zone === 'black'
+}
+
+const USERNAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]{4,31}$/
+
+export function normalizeBotUsername(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const bare = value.startsWith('@') ? value.slice(1) : value
+  return USERNAME_PATTERN.test(bare) ? bare : null
+}
+
+export type TelegramSigninEnv = PortalTelegramEnv & { PORTAL_TELEGRAM_BOT_USERNAME?: string }
+
+// What Connect stores of the bot (routes/portalTelegramSetup.ts): its number and the name Telegram gave. The number is in the
+// token too, so after a change of the token the old name counts for nothing until the new bot is connected.
+export function storedBot(env: PortalTelegramEnv, username: string): string {
+  return `${botIdFromToken(env.PORTAL_TELEGRAM_BOT_TOKEN)}:${username}`
+}
+
+// The bot's public name, for the link. A name in the shop's settings file goes first; no shop needs one there.
+export function telegramBotName(env: TelegramSigninEnv, stored: unknown): string | null {
+  const fromFile = normalizeBotUsername(env.PORTAL_TELEGRAM_BOT_USERNAME)
+  if (fromFile) return fromFile
+  const [id, name] = String(stored ?? '').split(':')
+  return id !== '' && id === botIdFromToken(env.PORTAL_TELEGRAM_BOT_TOKEN) ? normalizeBotUsername(name) : null
+}
+
+// The secrets the shop must have before the switch means anything (section 2.9). No default for any of them: a client that
+// sets none stays dark.
+export async function telegramSigninConfigured(env: TelegramSigninEnv): Promise<boolean> {
+  if (!(await webhookSecretConfigured(env))) return false
+  if (!isUsableSecret(env.PORTAL_ABUSE_HMAC_SECRET)) return false
+  if (botIdFromToken(env.PORTAL_TELEGRAM_BOT_TOKEN) === null) return false
+  if (parseWebhookCidrs(env.PORTAL_TELEGRAM_WEBHOOK_CIDRS) === null) return false
+  return true
+}
+
+// On, with a connected bot and every secret: only then does a customer see the button.
+export async function telegramSigninAvailable(env: TelegramSigninEnv, gate: { enabled: boolean; bot?: unknown }): Promise<boolean> {
+  return gate?.enabled === true && telegramBotName(env, gate.bot) !== null && (await telegramSigninConfigured(env))
+}

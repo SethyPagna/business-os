@@ -33,6 +33,7 @@ const EXCLUDED = {
   portal_sessions: 'storefront auth ephemera',
   portal_auth_lockouts: 'storefront auth ephemera',
   portal_password_resets: 'storefront auth ephemera (reset tokens)',
+  portal_telegram_pending: 'storefront auth ephemera (Telegram starts)',
   password_reset_requests: '0203 transient admin password-reset requests; a restore must not resurrect stale ones',
   // Runtime state owned by the running Worker, not by the business.
   cache_versions: 'runtime cache state',

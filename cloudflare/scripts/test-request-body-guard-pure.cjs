@@ -152,7 +152,7 @@ async function main() {
     '../lib/portalText': load('lib/portalText.ts'),
     '../lib/portalSocialAccountsStore': load('lib/portalSocialAccountsStore.ts', { './portalSocialAccounts': load('lib/portalSocialAccounts.ts') }),
     '../lib/portalSession': {
-      createPortalSession: async () => ({ token: '', expiresAt: '' }),
+      createPortalSessionReplacingPresented: async () => ({ token: '', expiresAt: '' }), createPortalSession: async () => ({ token: '', expiresAt: '' }),
       setPortalCookie: () => {}, clearPortalCookie: () => {}, revokePortalSession: async () => {},
       getPortalAccountState: async () => ({ status: 'unauthenticated', account: null }),
     },
@@ -201,6 +201,7 @@ async function main() {
     './routes/auth': { __esModule: true, default: authRoutes },
     './routes/system': { __esModule: true, default: system },
     './routes/sync': { createSyncRoute: () => new Hono() },
+    './routes/portalTelegram': { __esModule: true, default: new Hono(), PORTAL_TELEGRAM_WEBHOOK_PATH: '/api/portal/telegram/webhook', portalTelegramWebhookGate: (_c, next) => next() },
     // Real module, not a stub: index.ts iterates APP_DOCUMENT_ROUTES at module
     // scope to register the admin-host document handler, and the poisoned proxy
     // is not iterable.

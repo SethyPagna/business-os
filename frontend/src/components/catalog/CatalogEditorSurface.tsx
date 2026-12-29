@@ -27,6 +27,7 @@ import { createEditorText } from './editor/editorText.ts'
 import { PORTAL_MAP_FRAME_REFERRER, PORTAL_MAP_FRAME_SANDBOX } from './portalEditorUtils.ts'
 import EditorBar from './editor/EditorBar.tsx'
 import SocialAccountsPanel from './editor/SocialAccountsPanel.tsx'
+import TelegramSignInPanel from './editor/TelegramSignInPanel.tsx'
 import {
   EDITOR_SECTIONS,
   SECTION_PICKER_ID,
@@ -1792,6 +1793,7 @@ function CatalogEditorSurfaceContent() {
           </div>
 
           <div id="portal-section-features" className={activeEditorSection === 'features' ? 'grid min-w-0 gap-4 rounded-2xl border border-slate-200 bg-slate-50 p-4' : 'hidden'} {...panel('features')}>
+            {activeEditorSection === 'features' ? <TelegramSignInPanel /> : null}
             {assistantAllowed ? (
             <div className="space-y-5" data-testid="portal-assistant-settings">
               <HintLabel

@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { Suspense, useId, useState } from 'react'
 import type { ReactNode } from 'react'
 import LogOut from 'lucide-react/dist/esm/icons/log-out.js'
 import Eye from 'lucide-react/dist/esm/icons/eye.js'
@@ -11,6 +11,11 @@ import { PRODUCT_BAND_CLASS, PRODUCT_INSET_CLASS } from './portalProductSurfaces
 import { PORTAL_SHEET_CORNER_PAD } from './PortalSheet.tsx'
 import type { PortalContactEntry } from './portalSocialLinks.ts'
 import type { PortalAccountProfile } from './portalAccount.ts'
+import { lazyRetry } from '../../utils/lazyImport.ts'
+
+// Fetched only while the shop has "Continue with Telegram" on.
+const PortalTelegramSignIn = lazyRetry(() => import('./telegram/PortalTelegramSignIn.tsx'), 'public-catalog-telegram-sign-in')
+const PortalDevicesRow = lazyRetry(() => import('./telegram/PortalDevicesRow.tsx'), 'public-catalog-devices-row')
 
 // The storefront Account sheet (§2). Guests can use everything; an account only adds "permanent memory" for the cart + wishlist. Sign-up needs a
 // name + a unique phone (+ an optional membership ID that auto-generates) + a password of the customer's own choosing; sign-in needs (name OR
@@ -36,6 +41,7 @@ export default function CatalogAccountSection({
   signupEnabled = false,
   errorCode = '',
   contactEntries = [],
+  adoptTelegramSession,
 }: {
   copy: CopyFn
   account: PortalAccountProfile | null
@@ -59,7 +65,10 @@ export default function CatalogAccountSection({
   errorCode?: string
   /** The chat entries (Phone, Messenger, Telegram, WhatsApp) shown under the "Forgot password?" line. None: the line alone tells the shopper to ask the shop. */
   contactEntries?: readonly PortalContactEntry[]
+  /** Reads the account after a Telegram sign-in (usePortalAccount adoptSession). Passed only while the server says Telegram sign-in is on. */
+  adoptTelegramSession?: () => Promise<boolean>
 }) {
+  const [usePassword, setUsePassword] = useState(false)
   const [mode, setMode] = useState<'signin' | 'signup'>('signin')
   // The server is the authority: a sign-up it refused as paused is paused for the rest of the visit, whatever the config said.
   const signupOpen = signupEnabled && errorCode !== 'portal_signup_paused'
@@ -127,6 +136,7 @@ export default function CatalogAccountSection({
           />
           <SummaryRow label={copy('inList', 'In list', 'ក្នុងបញ្ជី')} value={cartCount} />
           <SummaryRow label={copy('saved', 'Saved')} value={wishlistCount} />
+          {adoptTelegramSession ? <Suspense fallback={null}><PortalDevicesRow copy={copy} /></Suspense> : null}
         </dl>
         <button
           type="button"
@@ -137,6 +147,14 @@ export default function CatalogAccountSection({
           {copy('signOut', 'Sign out')}
         </button>
       </div>
+    )
+  }
+
+  if (adoptTelegramSession && !usePassword) {
+    return (
+      <Suspense fallback={<div className="min-h-52" />}>
+        <PortalTelegramSignIn copy={copy} language={consentLocale} onSignedIn={adoptTelegramSession} onUsePassword={() => setUsePassword(true)} />
+      </Suspense>
     )
   }
 
@@ -158,6 +176,10 @@ export default function CatalogAccountSection({
               </button>
             ))}
           </div>
+        ) : adoptTelegramSession && !errorCode ? (
+          <button type="button" onClick={() => setUsePassword(false)} className="min-h-11 text-sm font-semibold text-[#23201b] underline underline-offset-2 dark:text-neutral-100">
+            {copy('telegramContinue', 'Continue with Telegram', 'បន្តជាមួយ Telegram')}
+          </button>
         ) : (
           <p data-portal-signup-paused="true" role={errorCode === 'portal_signup_paused' ? 'alert' : undefined} className="text-sm text-stone-600 dark:text-neutral-300">
             {copy('signupPausedLine', 'Sign-up is paused.', 'ការចុះឈ្មោះត្រូវបានផ្អាក។')}
