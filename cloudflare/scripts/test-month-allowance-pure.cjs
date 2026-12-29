@@ -130,6 +130,7 @@ async function main() {
     assert.equal((await ask('GET', '/api/reports/overview')).status, 429, 'the last seconds of the month')
     clock = Date.parse('2027-02-01T00:00:05Z')
     assert.equal((await ask('GET', '/api/reports/overview')).status, 200, 'the same isolate')
+    assert.equal((await governorCounter.learnedMonth(TURSO, true)).readPercent, 0, 'a new month starts at nothing')
     assert.equal((await ask('PUT', '/api/products/5')).status, 200)
   })
 
