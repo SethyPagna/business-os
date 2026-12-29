@@ -3,8 +3,9 @@
 // sign-in routes, and every status, header, body and database call must be the same.
 // Run: node scripts/test-portal-telegram-off-pure.cjs
 // Against a released version instead: node scripts/test-portal-telegram-off-pure.cjs --against <its cloudflare folder>
-// (the answers of every request; the database calls only of requests without a session, whose reading release 46 made cheaper).
+// (the answers of every request; the database calls only of requests without a session, whose reading became cheaper with the sign-in).
 const assert = require('node:assert/strict')
+const fs = require('node:fs')
 const path = require('node:path')
 const { createHash } = require('node:crypto')
 const { createSigninWorld, person, SETUP, SHOP_URL, STAFF_URL, WEBHOOK } = require('./harness/telegram-signin-world.cjs')
@@ -55,17 +56,18 @@ const requests = (w) => {
   ]
 }
 
-async function record(w) {
+// `agreed`: the policies the member agreed to, as that Worker knows them; the answers are compared without it.
+async function record(w, agreed = CONSENT_VERSION) {
   const hash = createHash('sha256').update(MEMBER_TOKEN).digest('hex')
   w.raw.prepare(`INSERT INTO portal_accounts (id, name, phone, member_code, status, consent_version, consent_at, age_confirmed_at)
-    VALUES (1, 'Member One', '012000001', 'W-7KQ4-M9XD', 'active', '${CONSENT_VERSION}', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`).run()
+    VALUES (1, 'Member One', '012000001', 'W-7KQ4-M9XD', 'active', '${agreed}', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`).run()
   // A young session: one near its end is renewed, and its cookie would carry the second of the request (test-portal-session-update-pure.cjs has those).
   w.raw.prepare('INSERT INTO portal_sessions (account_id, token_hash, expires_at, created_at, last_seen_at) VALUES (1, ?, ?, ?, NULL)')
     .run(hash, new Date(Date.now() + 398 * 86400e3).toISOString(), new Date(Date.now() - 86400e3).toISOString())
   const seen = []
   for (const [name, ask, readsSwitch] of requests(w)) {
     const { value, calls } = await w.measure(ask)
-    seen.push({ name, readsSwitch, answer: { status: value.status, headers: value.headers, cookies: value.cookies, text: value.text }, calls })
+    seen.push({ name, readsSwitch, answer: { status: value.status, headers: value.headers, cookies: value.cookies, text: value.text.replaceAll(agreed, CONSENT_VERSION) }, calls })
   }
   return seen
 }
@@ -76,6 +78,8 @@ async function main() {
   const now = await createSigninWorld()
   const before = released ? await createSigninWorld({}, released) : await createSigninWorld(WITHOUT_SIGNIN)
   if (released) console.log(`against ${path.basename(path.dirname(released))}`)
+  const agreed = released ? /PORTAL_CONSENT_VERSION = '([^']+)'/.exec(fs.readFileSync(path.join(released, 'src', 'lib', 'portalAccounts.ts'), 'utf8'))[1] : CONSENT_VERSION
+  const recordBefore = (w) => record(w, agreed)
   const shops = [
     ['nothing set up', { setup: {}, switchValue: null }, 0],
     ['nothing set up, the switch turned on', { setup: {}, switchValue: 'true' }, 0],
@@ -86,7 +90,7 @@ async function main() {
     ['the bot connected, a switch value that is not exactly true', { switchValue: 'TRUE' }, 1],
   ]
   for (const [shop, options, gateReads] of shops) {
-    const [old, fresh] = [await before.run(record, options), await now.run(record, options)]
+    const [old, fresh] = [await before.run(recordBefore, options), await now.run((w) => record(w), options)]
     let extra = 0
     fresh.forEach((each, i) => {
       assert.deepEqual(each.answer, old[i].answer, `${shop}: ${each.name}: the answer`)
@@ -101,7 +105,7 @@ async function main() {
   }
 
   // Control: with sign-in on, the same comparison is not equal, so it can tell.
-  const [off, on] = [await before.run(record), await now.run(record)]
+  const [off, on] = [await before.run(recordBefore), await now.run((w) => record(w))]
   const differing = on.filter((each, i) => JSON.stringify(each.answer) !== JSON.stringify(off[i].answer)).map((each) => each.name)
   assert.deepEqual(differing, ['the website settings', 'the first page', 'start', 'start, a large body', 'poll', 'devices, a visitor', 'devices, a member', 'sign out others'])
   const flags = on.slice(0, 2).map((each) => { const body = JSON.parse(each.answer.text); return (body.config ?? body).telegramSignin })

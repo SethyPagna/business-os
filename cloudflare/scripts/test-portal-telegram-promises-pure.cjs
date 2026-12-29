@@ -4,6 +4,8 @@
 // The last part plants one fault at a time and expects the check of that name to fail.
 // Run: node scripts/test-portal-telegram-promises-pure.cjs
 const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
 const { createSigninWorld, person } = require('./harness/telegram-signin-world.cjs')
 
 const SOKHA = 5550001
@@ -117,7 +119,36 @@ checks['closing an account: what goes at once, what stays'] = async (w) => {
   assert.deepEqual(w.rows('SELECT action, note, user_id FROM portal_member_events'), [{ action: 'close', note: 'asked for it', user_id: staff.id }])
 }
 
+checks['a customer stays signed in after weeks without a visit; the limit for unused staff sign-ins does not reach him'] = async (w) => {
+  const staff = w.staff('sok', { contacts: true })
+  const browser = await join(w, person(SOKHA, { first_name: 'Sokha' }))
+  assert.equal((await staff.get('/api/portal-members')).status, 200)
+  w.later(100 * 86400)
+  await twoDays(w)
+  assert.equal((await staff.get('/api/portal-members')).status, 401, 'control: the unused staff sign-in has ended')
+  assert.ok((await browser.me()).account)
+}
+
+checks['after the move to another database: one sign-in, the same account, nothing else to do'] = async (w) => {
+  const sokha = person(SOKHA, { first_name: 'Sokha' })
+  const browser = await join(w, sokha)
+  assert.equal((await browser.request('/api/portal/account/wishlist', { method: 'PUT', body: { items: [{ id: 7 }] } })).status, 200)
+  const { account } = await browser.me()
+  const left = /skip: words\(`([^`]+)`/.exec(fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'dbCopyCore.ts'), 'utf8'))[1].split(/\s+/)
+  assert.ok(left.includes('portal_sessions') && left.includes('portal_telegram_pending') && !left.includes('portal_accounts'), 'what the move leaves behind')
+  for (const table of left.filter((name) => w.rows("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", name).length)) w.raw.prepare(`DELETE FROM "${table}"`).run()
+  assert.equal((await browser.me()).account, null)
+
+  const { token, code } = await browser.start()
+  says(await w.telegram(sokha.taps(rightButton(says(await w.telegram(sokha.presses(token)), /as Sokha\?/), code))), /Signed in/)
+  assert.deepEqual(await browser.poll(), { status: 'signed_in' })
+  assert.deepEqual((await browser.me()).account, account)
+  assert.match((await browser.get('/api/portal/account/wishlist')).text, /7/, 'the saved list is there')
+  assert.equal(w.rows('SELECT COUNT(*) AS n FROM portal_accounts')[0].n, 1)
+}
+
 const faults = [
+  ['a customer stays signed in after weeks without a visit; the limit for unused staff sign-ins does not reach him', 'lib/ephemeralRetention.ts', "'portal_sessions', '(revoked_at", "'portal_sessions', '(last_seen_at IS NOT NULL OR revoked_at"],
   ['a sign-in that was not finished is gone within 2 days', 'lib/ephemeralRetention.ts', "'portal_telegram_pending', 'datetime(expires_at) < datetime(@now)'", "'portal_telegram_pending', '@now IS NULL'"],
   ['a sign-in that was not finished is gone within 2 days', 'lib/ephemeralRetention.ts', "'portal_sessions', '(revoked_at", "'portal_sessions', '0 AND (revoked_at"],
   ['the waiting cookie: 10 minutes, no script reads it, gone when signed in', 'routes/portalTelegram.ts', 'maxAge: limits.portalTelegramTokenTtlSeconds', 'maxAge: 86400'],
