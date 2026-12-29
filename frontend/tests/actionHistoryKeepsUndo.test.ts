@@ -11,7 +11,7 @@ const other = { id: 1, username: 'owner', role_code: 'cashier', role_permissions
 
 async function mount(recorded: Array<Record<string, unknown>> = []) {
   let changed: (channel: string) => void = () => { throw new Error('not mounted') }
-  const calls = { created: 0, undone: 0, redone: 0, closures: [] as string[], reads: 0 }
+  const calls = { created: 0, undone: 0, redone: 0, closures: [] as string[], told: [] as string[], reads: 0 }
   const notices: string[] = []
   const props = {
     notify: (message: string) => { notices.push(message) }, user, otherUser: other, recordedServerId: 91,
@@ -31,6 +31,8 @@ async function mount(recorded: Array<Record<string, unknown>> = []) {
       },
     },
   })
+  // The harness's window has no events of its own: note what the page would be told.
+  window.dispatchEvent = (event: Event) => { if (event.type === 'sync:update') calls.told.push((event as CustomEvent<{ channel: string }>).detail.channel); return true }
   return { surface, calls, notices, changed: (channel: string) => changed(channel) }
 }
 
@@ -67,7 +69,7 @@ try {
       assert.equal(stateOf(ctx.surface).canUndo, true)
     } finally { await ctx.surface.unmount() }
   })
-  await check('an Undo from the recorded list says that it is done and frees the buttons', async () => {
+  await check('an Undo from the recorded list says that it is done, frees the buttons and has the page read again', async () => {
     const ctx = await mount([{ id: 91, label: 'Delete Jar', status: 'undoable', server_replayable: true, undo_payload: { applier: 'product.restore' }, redo_payload: {} }])
     try {
       await press(ctx.surface, 'load')
@@ -75,6 +77,8 @@ try {
       await press(ctx.surface, 'undo-recorded')
       await ctx.surface.waitFor(() => ctx.notices.length === 1, 'the notice')
       assert.deepEqual([ctx.notices, ctx.calls.undone, stateOf(ctx.surface).busy], [['Undone'], 1, ''])
+      await ctx.surface.waitFor(() => ctx.calls.told.length > 0, 'the page being told')
+      assert.deepEqual(ctx.calls.told, ['fixture'])
     } finally { await ctx.surface.unmount() }
   })
   await check('somebody with other rights does not get the list of the one before', async () => {

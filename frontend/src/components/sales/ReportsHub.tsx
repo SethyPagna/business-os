@@ -448,10 +448,11 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
             : props.view.id === 'expenses' ? <ExpensesReport {...props} />
               : <GroupedReport key={props.view.id} {...props} />
 
-  // Below the two-sided width every other report opens in a window over the Overview. The Overview behind it keeps
+  // On a phone every other report opens in a window over the Overview; with more room it takes the Overview's place on the
+  // page, under the dates and the list of reports (owner, 30 Dec: on a tablet the window hid both). The Overview behind it keeps
   // the filters it was last shown with, so a change made in the window costs no second read, and one that was never
   // shown is not read until the window closes.
-  const windowed = !wide && !!view && view.id !== 'overview' && views.some((v) => v.id === 'overview')
+  const windowed = compact && !!view && view.id !== 'overview' && views.some((v) => v.id === 'overview')
   const overviewSeen = useRef(false)
   if (view?.id === 'overview') overviewSeen.current = true
   const overviewFilters = useRef(filters)

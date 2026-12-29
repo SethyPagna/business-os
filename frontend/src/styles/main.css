@@ -339,6 +339,8 @@ body:has([data-page-bg])      { background-color: var(--ui-page-bg) !important; 
   --ui-radius-lg: 12px;
   --ui-shadow-3: 0 12px 32px rgba(17, 24, 39, .22);
   --ui-backdrop: rgba(0, 0, 0, .5);
+  /* Under a panel that stands beside its row: the row stays readable. */
+  --ui-backdrop-soft: rgba(0, 0, 0, .32);
   --ui-size-h3: 15px;
   --z-fold: 1020;
 }

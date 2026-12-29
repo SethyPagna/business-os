@@ -268,6 +268,22 @@ export function writeCachedServerItems(scope: string, items: ServerHistoryItem[]
   }
 }
 
+// The page behind a history list, as the change messages name it.
+const PAGE_CHANNEL: Readonly<Record<string, string>> = { 'product-brands': 'products', 'product-categories': 'categories', 'product-units': 'units' }
+const PUSH_WAIT_MS = 1200
+
+/** The server tells every open page what an Undo changed. This page asks for itself when that message does not come: a tablet's line is often down. */
+function refreshPageUnlessTold(scope: string): void {
+  const channel = PAGE_CHANNEL[scope] || scope
+  let told = false
+  const listen = (event: Event) => { if ((event as CustomEvent<{ channel?: string } | null>).detail?.channel === channel) told = true }
+  window.addEventListener('sync:update', listen)
+  window.setTimeout(() => {
+    window.removeEventListener('sync:update', listen)
+    if (!told) window.dispatchEvent(new CustomEvent('sync:update', { detail: { channel, ts: Date.now() } }))
+  }, PUSH_WAIT_MS)
+}
+
 export function useActionHistory({ limit = 10, notify, scope = 'global', enabled = true, user = null }: ActionHistoryOptions = {}) {
   const readScope = captureActorReadScope('actionHistory')
   const ownerKey = `${scopedWorkDraftKey(`history_${scope}`)}:${JSON.stringify(effectivePermissions(user))}`
@@ -553,6 +569,7 @@ export function useActionHistory({ limit = 10, notify, scope = 'global', enabled
       const updated = (response as { item?: ServerHistoryItem }).item
       if (updated) setServerItems((current) => current.map((row) => String(row.id) === String(updated.id) ? updated : row))
       refreshServerItems()
+      refreshPageUnlessTold(scope)
       const kept = (response as { kept?: string[] }).kept
       if (kept?.length) notify?.(await api.keptNotice(kept), 'warning')
       else if (label) notify?.(label)
@@ -572,7 +589,7 @@ export function useActionHistory({ limit = 10, notify, scope = 'global', enabled
     } finally {
       if (ownerRef.current === requestOwner && isActorReadScopeCurrent(readScope, false)) setBusy('')
     }
-  }, [busy, notify, owner, refreshServerItems, serverItems])
+  }, [busy, notify, owner, refreshServerItems, scope, serverItems])
 
   const undoServer = useCallback((serverId: ActionHistoryId, label = '') => runServerEntry('undo', serverId, label), [runServerEntry])
   const redoServer = useCallback((serverId: ActionHistoryId, label = '') => runServerEntry('redo', serverId, label), [runServerEntry])

@@ -211,7 +211,28 @@ try {
       fs.writeFileSync(path.join(screenshotDirectory, `reports-${lang}-${width}x800-picker.png`), Buffer.from(shot.data, 'base64'))
     }
   }
-  console.log('PASS composed ReportsHub toolbar and portaled date picker at 320/390/360/1280 EN/KM')
+  // From 768 px a report takes the Overview's place on the page: the dates and the list of reports stay in sight. Only a phone opens a window.
+  for (const [width, height] of [[390, 760], [768, 1024], [1133, 744], [1180, 820]] as const) {
+    await navigate(width, 'en')
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true })
+    for (const report of [1, 2, 3]) {
+      if (report > 1 && width < 768) break
+      await evaluate(`document.querySelectorAll('[data-reports-hub] [data-reports-list] button')[${report}].click()`)
+      const seen = await waitFor(async () => await evaluate<any>(`(() => {
+        const chips=[...document.querySelectorAll('[data-reports-hub] [data-reports-list] button')]; const chip=chips[${report}]; const window_=document.querySelector('.reports-report-window')
+        const title=[...document.querySelectorAll('.reports-frame-header h2, .reports-report-window h3')].map(n=>n.textContent.trim()); const name=chip.textContent.trim()
+        if(!title.includes(name)) return null
+        const uncovered=(node)=>{const r=node.getBoundingClientRect(); const at=document.elementFromPoint(r.left+Math.min(20,r.width/2),r.top+r.height/2); return !!at&&(node===at||node.contains(at)||at.contains(node))}
+        return { window: !!window_, dim: !!document.querySelector('[data-fold-backdrop], [data-fold-dim]'), chip: uncovered(chip), dates: uncovered(document.querySelector('[data-reports-hub] [data-date-range-trigger-values]')), overflow: document.documentElement.scrollWidth-document.documentElement.clientWidth }
+      })()`))
+      assert.deepEqual(seen, width < 768 ? { ...seen, window: true, dim: true, overflow: 0 } : { window: false, dim: false, chip: true, dates: true, overflow: 0 }, `${width}px report ${report}`)
+      if (screenshotDirectory) {
+        const shot = await send('Page.captureScreenshot', { format: 'png' })
+        fs.writeFileSync(path.join(screenshotDirectory, `reports-open-${width}x${height}-${report}.png`), Buffer.from(shot.data, 'base64'))
+      }
+    }
+  }
+  console.log('PASS composed ReportsHub toolbar and portaled date picker at 320/390/360/1280 EN/KM, a report opened at 390/768/1133/1180')
 } catch (error) {
   exitCode = 1
   console.error('FAIL composed ReportsHub toolbar')

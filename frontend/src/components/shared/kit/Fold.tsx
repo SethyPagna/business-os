@@ -79,8 +79,9 @@ function getFocusable(root: HTMLElement | null): HTMLElement[] {
 // the Gate 2A audit found, without touching those pages' own data logic
 // (P2-1 does not adopt Fold into any page -- that is P2-4/P2-5's job).
 //
-// Never dims/pushes page content -- unlike Modal, this is a lighter,
-// row-anchored layer: outside clicks close it via the same document-level
+// Dims the page at every width and never pushes it: a white panel on a white page could not be told from it (owner,
+// 30 Dec 2026). On a wide screen the dimming takes no press, so a press on another row still moves the panel there and
+// outside clicks close it via the same document-level
 // listener pattern PortalMenu.tsx already uses (not a full-screen scrim),
 // except on the mobile sheet, where a translucent scrim is the expected
 // "sliding up from the bottom" affordance and closes it on its own click: a
@@ -309,7 +310,8 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
     ? {}
     : anchorRect
       ? placeAnchored(anchorRect, panelWidth)
-      : { position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', zIndex: 'var(--z-fold)' }
+      // Held at the top, so that what arrives later makes it longer and never moves it.
+      : { position: 'fixed', top: `max(${FOLD_TOP_MARGIN}px, 10vh)`, left: '50%', transform: 'translateX(-50%)', zIndex: 'var(--z-fold)' }
 
   const node = isMobile ? (
     <div
@@ -346,6 +348,8 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
       </div>
     </div>
   ) : (
+    <>
+    <div className="pointer-events-none fixed inset-0 z-[var(--z-fold)]" style={{ backgroundColor: 'var(--ui-backdrop-soft)' }} data-fold-dim="" aria-hidden="true" />
     <div
       ref={panelRef}
       role="dialog"
@@ -364,6 +368,7 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2.5">{children}</div>
     </div>
+    </>
   )
 
   return createPortal(node, document.body)
