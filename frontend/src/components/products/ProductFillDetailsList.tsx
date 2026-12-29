@@ -134,7 +134,7 @@ export default function ProductFillDetailsList({ data, chosen, step, t, canFill,
         <TopPager>{pager}</TopPager>
         {canFill ? (
           <button type="button" data-product-fill-button className="btn-primary ml-auto" disabled={!items.length || step.working} onClick={ask}>
-            {count(t('product_fill_save') || 'Save {count}')}
+            {(t('product_fill_save') || 'Save {count}').replace('{count}', String(items.length))}
           </button>
         ) : null}
       </div>

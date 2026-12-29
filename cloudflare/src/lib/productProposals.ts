@@ -52,7 +52,9 @@ function fillLine(entry: unknown): FillLine {
 
 function nameLine(entry: unknown): NameLine {
   if (!Array.isArray(entry) || entry.length !== 5) throw invalid()
-  const [id, from, to, sure, note] = entry
+  const [id, saved, to, sure, note] = entry
+  // The old name is as the shop saved it, which can carry a space at its end; names are compared without it.
+  const from = typeof saved === 'string' ? saved.trim() : saved
   if (!isId(id) || !isText(from) || !isText(to) || (sure !== 'sure' && sure !== 'unsure') || !isNote(note)) throw invalid()
   return [id, from, to, sure, note]
 }

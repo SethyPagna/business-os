@@ -117,7 +117,7 @@ export default function ProductCategoryNames({ data, step, t, canFill, onPreview
         <TopPager>{pager}</TopPager>
         {canFill ? (
           <button type="button" data-product-names-button className="btn-primary ml-auto" disabled={!items.length || step.working} onClick={ask}>
-            {count(t('product_fill_save') || 'Save {count}')}
+            {(t('product_fill_save') || 'Save {count}').replace('{count}', String(items.length))}
           </button>
         ) : null}
       </div>

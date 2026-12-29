@@ -180,6 +180,20 @@ const count = (where) => db.prepare(`SELECT COUNT(*) n FROM products WHERE is_ac
     assert.deepEqual(everything(), before)
   })
 
+  await check('an old name saved with a space at its end still moves, and Undo gives the space back', async () => {
+    let spaced
+    seedStockFixture(db, () => { spaced = add('Spaced gel', { brand: 'Velta', category: 'Gels ' }) })
+    assert.equal((await load([[spaced, 'Gels ', 'Skin - Gels', 'sure', '']])).status, 200)
+    await refresh()
+    assert.deepEqual(list.names.map((c) => [c.id, c.from]), [[spaced, 'Gels']])
+    const res = await fill([{ id: spaced, category: 'Skin - Gels', from: 'Gels' }])
+    assert.equal(res.json.filled, 1, JSON.stringify(res.json))
+    assert.deepEqual([row(spaced).category, row(spaced).categories], ['Skin - Gels', 'Skin - Gels'])
+    await replay('undo', history().at(-1))
+    assert.deepEqual([row(spaced).category, row(spaced).categories], ['Gels ', 'Gels '])
+    assert.equal((await call('DELETE', '/data-gaps/proposals')).status, 200)
+  })
+
   await check('one press fills several fields of one product and undoes to exactly what was there', async () => {
     const before = everything()
     const res = await fill([{ id: ids.all, brand: 'Velta', category: 'Balms', unit: 'tube', barcode: '8850001', updated_at: AT }])
@@ -265,8 +279,9 @@ const count = (where) => db.prepare(`SELECT COUNT(*) n FROM products WHERE is_ac
   await check('a full record takes no more rows, and another account never adds to it', async () => {
     const extra = []
     seedStockFixture(db, () => { for (let i = 0; i < 2; i++) extra.push(add(`Extra ${i}`, { brand: 'Velta', category: 'Old one' })) })
+    db.prepare("UPDATE action_history SET undo_payload = json_set(undo_payload, '$.pad', ?) WHERE id = ?").run('x'.repeat(lib.PRODUCT_STEP_MAX_BYTES), step)
     const full = await fill([{ id: extra[0], category: 'New name', from: 'Old one' }], admin, step)
-    assert.notEqual(full.json.action_history_id, step, 'a step stops at 2,000 products')
+    assert.notEqual(full.json.action_history_id, step, 'a record stops before the D1 row limit')
     const other = await fill([{ id: extra[1], category: 'New name', from: 'Old one' }], manager, full.json.action_history_id)
     assert.notEqual(other.json.action_history_id, full.json.action_history_id)
   })

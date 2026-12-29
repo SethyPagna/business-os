@@ -23,8 +23,6 @@ export function useFillStep({ t, notify, reload, busy }: {
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
   const [done, setDone] = useState<Done | null>(null)
   const [undoing, setUndoing] = useState(false)
-  const say = (key: string, fallback: string, values: Record<string, number>) =>
-    Object.entries(values).reduce((text, [name, value]) => text.replace(`{${name}}`, String(value)), t(key) || fallback)
 
   const run = async () => {
     if (!asking) return
@@ -37,9 +35,10 @@ export function useFillStep({ t, notify, reload, busy }: {
     busy.current = false
     setProgress(null)
     const skipped = result.skipped.length ? (t('product_fill_skipped') || 'Skipped: {names}').replace('{names}', result.skipped.slice(0, 5).join(', ') + (result.skipped.length > 5 ? ' …' : '')) : ''
-    if (result.error) notify(say('product_fill_stopped', '{count} saved. Press Save again to go on.', { count: result.saved }), 'error')
-    else notify([say('product_fill_saved', '{count} saved', { count: result.saved }), skipped].filter(Boolean).join(' · '), skipped ? 'warning' : undefined)
-    if (result.historyIds.length) setDone({ text: say('product_fill_saved', '{count} saved', { count: result.saved }), historyIds: result.historyIds })
+    const saved = (t('product_fill_saved') || '{count} saved').replace('{count}', String(result.saved))
+    if (result.error) notify((t('product_fill_stopped') || '{count} saved. Press Save again to go on.').replace('{count}', String(result.saved)), 'error')
+    else notify([saved, skipped].filter(Boolean).join(' · '), skipped ? 'warning' : undefined)
+    if (result.historyIds.length) setDone({ text: saved, historyIds: result.historyIds })
     reload()
   }
 
@@ -64,7 +63,7 @@ export function useFillStep({ t, notify, reload, busy }: {
     <>
       {progress ? (
         <div role="status" data-product-fill-progress className="space-y-1 rounded-lg border border-gray-200 px-2 py-1.5 text-sm dark:border-zinc-700">
-          <span>{say('product_fill_progress', '{done} of {total}', progress)}</span>
+          <span>{(t('product_fill_progress') || '{done} of {total}').replace('{done}', String(progress.done)).replace('{total}', String(progress.total))}</span>
           <progress className="h-1.5 w-full" value={progress.done} max={progress.total} />
         </div>
       ) : null}

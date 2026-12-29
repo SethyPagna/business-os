@@ -17,8 +17,8 @@ type Db = ReturnType<typeof getDb>
 
 export const PRODUCT_FILL_APPLIER = 'product.fill_details'
 export const PRODUCT_FILL_MAX_ITEMS = 50
-/** Products one undo record holds; a longer step goes on in a new record (the record is stored twice and D1 rows stop at 2 MB). */
-export const PRODUCT_STEP_MAX = 2000
+/** Bytes of one side of an undo record; a longer step goes on in a new one (the record is stored twice and a D1 row stops at 2 MB). */
+export const PRODUCT_STEP_MAX_BYTES = 850_000
 const MAX_VALUE_LENGTH = 200
 export const MAX_BARCODE_LENGTH = 100
 
@@ -335,10 +335,14 @@ export function suggestMissingDetails(rows: FillProductRow[], extra: MissingExtr
 export const MISSING_DETAILS_SQL = `SELECT id, name, sku, image_path, brand, brands, category, categories, unit, barcode, updated_at FROM products p
   WHERE +p.is_active = 1 AND NOT (COALESCE(p.is_group, 0) = 1 AND COALESCE(p.parent_id, 0) = 0) ORDER BY p.id`
 
-const DISMISSED_TYPES_SQL = `SELECT cluster_type, cluster_value FROM product_duplicate_dismissals
-  WHERE cluster_type IN (${DISMISS_FIELDS.map((field) => `'${dismissType(field)}'`).join(', ')})`
-const NO_BARCODE_MARKS_SQL = `SELECT m.product_id FROM product_conflict_marks m JOIN products p ON p.id = m.product_id
-  WHERE m.mark = 'no_barcode' AND m.confirmed_barcode IS p.barcode`
+// The small lists beside the product read, in one statement: what was kept as it is, the "no barcode" marks that still hold, and
+// the shop's category and unit lists. CROSS JOIN keeps the marks outside, so the products are never scanned for them.
+export const MISSING_EXTRAS_SQL = `SELECT 'dismissed' AS kind, cluster_type AS a, cluster_value AS b FROM product_duplicate_dismissals
+    WHERE cluster_type IN (${DISMISS_FIELDS.map((field) => `'${dismissType(field)}'`).join(', ')})
+  UNION ALL SELECT 'marked', m.product_id, NULL FROM product_conflict_marks m CROSS JOIN products p ON p.id = m.product_id
+    WHERE m.mark = 'no_barcode' AND m.confirmed_barcode IS p.barcode
+  UNION ALL SELECT 'category', name, NULL FROM categories
+  UNION ALL SELECT 'unit', name, NULL FROM units`
 
 /** The unit and category names the shop keeps in its lists are offered too, so an unused one can still be picked. */
 const withLibrary = (used: string[], library: Array<{ name: string | null }>): string[] => {
@@ -348,19 +352,18 @@ const withLibrary = (used: string[], library: Array<{ name: string | null }>): s
 }
 
 export async function listMissingDetails(db: Db, proposals: StoredProposals | null = null): Promise<MissingDetails> {
-  const [rows, dismissed, marked, categories, units] = await Promise.all([
+  const [rows, extras] = await Promise.all([
     db.prepare(MISSING_DETAILS_SQL).all<FillProductRow>({}),
-    db.prepare(DISMISSED_TYPES_SQL).all<{ cluster_type: string; cluster_value: string }>({}),
-    db.prepare(NO_BARCODE_MARKS_SQL).all<{ product_id: number }>({}),
-    db.prepare('SELECT name FROM categories').all<{ name: string | null }>({}),
-    db.prepare('SELECT name FROM units').all<{ name: string | null }>({}),
+    db.prepare(MISSING_EXTRAS_SQL).all<{ kind: string; a: string | number | null; b: string | null }>({}),
   ])
+  const of = (kind: string) => extras.filter((row) => row.kind === kind)
+  const library = (kind: string) => of(kind).map((row) => ({ name: row.a === null ? null : String(row.a) }))
   const found = suggestMissingDetails(rows, {
     proposals,
-    dismissed: new Set(dismissed.map((row) => `${row.cluster_type.slice('missing_'.length)}:${row.cluster_value}`)),
-    noBarcodeMarked: new Set(marked.map((row) => Number(row.product_id))),
+    dismissed: new Set(of('dismissed').map((row) => `${String(row.a).slice('missing_'.length)}:${row.b}`)),
+    noBarcodeMarked: new Set(of('marked').map((row) => Number(row.a))),
   })
-  return { ...found, categories: withLibrary(found.categories, categories), units: withLibrary(found.units, units) }
+  return { ...found, categories: withLibrary(found.categories, library('category')), units: withLibrary(found.units, library('unit')) }
 }
 
 // --- fill, undo, redo -------------------------------------------------------------------------------------------------------------
@@ -485,10 +488,10 @@ const hasValue = (field: FillField, row: CurrentRow): boolean => {
 /** The record this step already wrote, when it can take more rows. */
 async function openStep(db: Db, actor: ConflictActor, stepId: number | null, adding: number): Promise<number | null> {
   if (stepId === null) return null
-  const row = await db.prepare(`SELECT id, json_array_length(undo_payload, '$.rows') AS n FROM action_history
+  const row = await db.prepare(`SELECT id, length(CAST(undo_payload AS BLOB)) AS bytes FROM action_history
     WHERE id = @id AND status = 'undoable' AND created_by_id IS @uid AND json_extract(undo_payload, '$.applier') = @applier
-      AND json_extract(undo_payload, '$.step') = 1`).get<{ id: number; n: number }>({ id: stepId, uid: actor.id, applier: PRODUCT_FILL_APPLIER })
-  return row && Number(row.n) + adding <= PRODUCT_STEP_MAX ? Number(row.id) : null
+      AND json_extract(undo_payload, '$.step') = 1`).get<{ id: number; bytes: number }>({ id: stepId, uid: actor.id, applier: PRODUCT_FILL_APPLIER })
+  return row && Number(row.bytes) + adding <= PRODUCT_STEP_MAX_BYTES ? Number(row.id) : null
 }
 
 const stepTexts = (count: number, renaming: boolean) => {
@@ -529,7 +532,7 @@ export async function fillProductDetails(db: Db, actor: ConflictActor, items: Fi
   const count = changes.length
   const renaming = items.every((item) => item.from !== undefined)
   const rows = changes.map(({ id, before, after }) => ({ id, before, after }))
-  const append = await openStep(db, actor, stepId, count)
+  const append = await openStep(db, actor, stepId, new TextEncoder().encode(JSON.stringify(rows)).length)
   let record: Array<{ sql: string; params?: Record<string, unknown> }>
   if (append !== null) {
     // Rows are added inside the database, so two batches of one step can never lose each other's.
