@@ -9,7 +9,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
   blurredValue, boxValue, fieldCounts, fillChunks, itemMoves, keptSentence, mergeChoice, mergePlan, missingItems, nameGroups, nameItems, promoWarning, rowTicked, saveInChunks,
-  shownFields, typedValue, validValue, type RowEdit,
+  shownFields, typedValue, undoRecords, validValue, type RowEdit,
 } from '../src/utils/productFillDetails.ts'
 import type { ProductFillItem, ProductMissingRow, ProductNameChange } from '../src/api/productWriteTransport.ts'
 
@@ -192,6 +192,23 @@ await runTest('an Undo that leaves some products says how many and which, on the
   for (const key of ['product_undo_kept', 'product_undo_kept_one']) assert.ok(en[key] && km[key] && km[key] !== en[key], key)
   assert.match(read('components/products/ProductFillStep.tsx'), /keptSentence\(kept, t\)/)
   assert.equal(read('utils/actionHistory.ts').match(/api\.keptNotice\(kept\)/g)?.length, 2)
+})
+
+await runTest('Undo of many records: each leaves the list once undone, so pressing again goes on after a cut', async () => {
+  const sent: number[] = []
+  let left = [1, 2, 3]
+  const send = (fail: number) => async (id: number) => {
+    if (id === fail) throw new Error('the connection is gone')
+    sent.push(id)
+    if (id === 3) throw Object.assign(new Error('already undone in History'), { code: 'undo_history_stale' })
+    return { kept: id === 2 ? ['Gel'] : undefined }
+  }
+  await assert.rejects(undoRecords(left, send(1), (next) => { left = next }))
+  assert.deepEqual([sent, left], [[3, 2], [1]])
+  assert.deepEqual(await undoRecords(left, send(0), (next) => { left = next }), [])
+  assert.deepEqual([sent, left], [[3, 2, 1], []])
+  assert.deepEqual(await undoRecords([2], send(0), () => {}), ['Gel'])
+  assert.match(read('components/products/ProductFillStep.tsx'), /undoRecords\(done\.historyIds, undoActionHistory,/)
 })
 
 await runTest('two spellings: a group with a clear target starts ticked, a tie waits for a choice', () => {

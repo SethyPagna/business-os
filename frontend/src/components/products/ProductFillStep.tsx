@@ -3,7 +3,7 @@ import Undo2 from 'lucide-react/dist/esm/icons/undo-2.js'
 import ConfirmDialog, { type ConfirmReviewItem } from '../shared/ConfirmDialog.tsx'
 import { fillProductDetails, type ProductFillItem, type ProductPromotionName } from '../../api/productWriteTransport.ts'
 import { undoActionHistory } from '../../api/actionHistoryTransport.ts'
-import { itemMoves, keptSentence, promoWarning, saveInChunks } from '../../utils/productFillDetails.ts'
+import { itemMoves, keptSentence, promoWarning, saveInChunks, undoRecords } from '../../utils/productFillDetails.ts'
 
 // One press of Save on the missing details and category names: one confirmation, batches with a visible count, then Undo for the
 // whole step. A cut leaves whole batches saved and says how many; Save again goes on with what is left.
@@ -48,9 +48,7 @@ export function useFillStep({ t, notify, reload, busy, promotions = [] }: {
     setUndoing(true)
     busy.current = true
     try {
-      const kept: string[] = []
-      for (const id of [...done.historyIds].reverse()) kept.push(...((await undoActionHistory(id)) as { kept?: string[] })?.kept ?? [])
-      setDone(null)
+      const kept = await undoRecords(done.historyIds, undoActionHistory, (left) => setDone(left.length ? { ...done, historyIds: left } : null))
       if (kept.length) notify(keptSentence(kept, t), 'warning')
       else notify(t('product_fill_undone') || 'Undone')
     } catch (error) {

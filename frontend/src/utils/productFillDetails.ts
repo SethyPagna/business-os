@@ -149,6 +149,25 @@ export function keptSentence(names: string[], t: (key: string) => string | undef
   return text.replace('{count}', () => String(names.length)).replace('{names}', () => listed)
 }
 
+/**
+ * Undoes the records newest first and answers the products left as they are. A record leaves the list once it is undone (or was
+ * already undone elsewhere), so after a cut pressing again goes on with the rest.
+ */
+export async function undoRecords(ids: number[], send: (id: number) => Promise<unknown>, onLeft: (left: number[]) => void): Promise<string[]> {
+  const kept: string[] = []
+  let left = ids
+  for (const id of [...ids].reverse()) {
+    try {
+      kept.push(...(await send(id) as { kept?: string[] } | null)?.kept ?? [])
+    } catch (error) {
+      if ((error as { code?: string }).code !== 'undo_history_stale') throw error
+    }
+    left = left.filter((other) => other !== id)
+    onLeft(left)
+  }
+  return kept
+}
+
 // --- one press, many batches ------------------------------------------------------------------------------------------------------
 
 export function fillChunks<T>(items: T[], size = PRODUCT_FILL_CHUNK): T[][] {

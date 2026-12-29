@@ -52,6 +52,49 @@ async function check(world, name, fn) {
     assert.equal(status(step), 'redoable')
   })
 
+  await check(w, 'a long step is cut into records of about 250 products, and each is put back by itself', async () => {
+    const ids = []
+    for (let i = 0; i < 700; i++) ids.push(add(`Gel ${i}`))
+    const records = []
+    let step = 0
+    for (let at = 0; at < ids.length; at += 50) {
+      step = (await fill(rename(ids.slice(at, at + 50), 'Gels', 'Skin - Gels'), step)).action_history_id
+      if (!records.includes(step)) records.push(step)
+    }
+    const rows = records.map((id) => w.row(`SELECT length(CAST(undo_payload AS BLOB)) AS bytes, json_array_length(undo_payload, '$.rows') AS n FROM action_history WHERE id = ?`, id))
+    assert.ok(records.length >= 3, `records ${records.length}`)
+    assert.ok(rows.every((row) => row.bytes <= 41000 && row.n <= 300), JSON.stringify(rows))
+    ok(await replay(records.at(-1)))
+    assert.equal(w.row("SELECT COUNT(*) AS n FROM products WHERE category = 'Skin - Gels'").n, 700 - rows.at(-1).n)
+    for (const id of records.slice(0, -1).reverse()) ok(await replay(id))
+    assert.equal(w.row("SELECT COUNT(*) AS n FROM products WHERE category = 'Skin - Gels'").n, 0)
+  })
+
+  await check(w, 'the products and the record turn in one batch: a Worker stopped right after it leaves them together', async () => {
+    const id = add('Stop gel')
+    const step = (await fill(rename([id], 'Gels', 'Skin - Gels'))).action_history_id
+    const env = w.live().env, prepare = env.DB.prepare
+    let stopped = 0
+    env.DB.prepare = function (sql) {
+      if (/UPDATE action_history SET status = [^,]+, last_error = NULL/.test(sql)){ stopped += 1; throw new Error('the Worker was stopped') }
+      return prepare.call(this, sql)
+    }
+    const answer = await replay(step)
+    env.DB.prepare = prepare
+    assert.ok(stopped > 0 && answer.status >= 500, `${stopped} ${answer.status}`)
+    assert.equal(read(id).category, 'Gels')
+    assert.equal(status(step), 'redoable')
+  })
+
+  await check(w, 'products already back with the record still undoable: Undo finishes it', async () => {
+    const id = add('Half gel')
+    const step = (await fill(rename([id], 'Gels', 'Skin - Gels'))).action_history_id
+    w.exec(`UPDATE products SET category = 'Gels', categories = 'Gels' WHERE id = ${id}`)
+    const answer = ok(await replay(step))
+    assert.equal(answer.kept, undefined)
+    assert.equal(status(step), 'redoable')
+  })
+
   if (failed) process.exit(1)
   process.exit(0)
 })()

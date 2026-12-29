@@ -236,13 +236,19 @@ const count = (where) => db.prepare(`SELECT COUNT(*) n FROM products WHERE is_ac
   seedStockFixture(db, () => { for (let i = 0; i < 2000; i++) many.push(add(`Bulk item ${i}`, { brand: 'Velta', category: i % 2 ? 'Old one' : 'Old two' })) })
   const items = many.map((id, i) => ({ id, category: 'New name', from: i % 2 ? 'Old one' : 'Old two' }))
   let step = 0
+  const made = []
+  const send = async (list) => {
+    const res = await fill(list, admin, step)
+    step = res.json.action_history_id
+    if (step && !made.includes(step)) made.push(step)
+    return res
+  }
+  const stepRecords = () => history().filter((record) => made.includes(record.id))
 
-  await check('2,000 products in batches are one undo step; a cut keeps whole batches and pressing again goes on', async () => {
-    const records = history().length
+  await check('2,000 products in batches are one press in records of about 250; a cut keeps whole batches and pressing again goes on', async () => {
     for (let at = 0; at < 500; at += 50) {
-      const res = await fill(items.slice(at, at + 50), admin, step)
+      const res = await send(items.slice(at, at + 50))
       assert.equal(res.json.filled, 50, JSON.stringify(res.json).slice(0, 200))
-      step = res.json.action_history_id
     }
     const batch = h.db.batch
     h.db.batch = async () => { throw new Error('the connection is gone') }
@@ -251,28 +257,25 @@ const count = (where) => db.prepare(`SELECT COUNT(*) n FROM products WHERE is_ac
     assert.equal(count("category = 'New name'"), 500, 'whole batches only')
     const again = await fill(items.slice(450, 500), admin, step)
     assert.deepEqual([again.json.filled, again.json.action_history_id], [0, step], 'what is done is not done twice')
-    for (let at = 500; at < 2000; at += 50) {
-      const res = await fill(items.slice(at, at + 50), admin, step)
-      assert.equal(res.json.action_history_id, step)
-    }
+    for (let at = 500; at < 2000; at += 50) await send(items.slice(at, at + 50))
     assert.equal(count("category = 'New name'"), 2000)
-    assert.equal(history().length, records + 1)
-    const record = history().at(-1)
-    assert.equal(record.label, 'Changed the category of 2000 products')
-    const payload = JSON.parse(record.undo_payload)
-    assert.equal(payload.rows.length, 2000)
-    assert.equal(record.redo_payload, record.undo_payload)
-    console.log('record bytes (both copies):', record.undo_payload.length * 2)
-    assert.ok(record.undo_payload.length * 2 < 1800000, 'under the D1 row limit')
+    const sizes = stepRecords().map((record) => {
+      const rows = JSON.parse(record.undo_payload).rows.length
+      assert.equal(record.redo_payload, record.undo_payload)
+      assert.equal(record.label, `Changed the category of ${rows} products`)
+      return { rows, bytes: Buffer.byteLength(record.undo_payload) }
+    })
+    console.log('records:', sizes.map((size) => `${size.rows}/${size.bytes}`).join(' '))
+    assert.equal(sizes.reduce((sum, size) => sum + size.rows, 0), 2000)
+    assert.ok(sizes.length >= 6 && sizes.every((size) => size.bytes <= lib.PRODUCT_STEP_MAX_BYTES + 1000))
   })
 
   await check('Undo brings every one of the 2,000 back, Redo applies them again', async () => {
-    const record = history().at(-1)
-    await replay('undo', record)
+    for (const record of stepRecords().reverse()) await replay('undo', record)
     assert.equal(count("category = 'New name'"), 0)
     assert.equal(count("category = 'Old one' AND categories = 'Old one'"), 1000)
     assert.equal(count("category = 'Old two' AND categories = 'Old two'"), 1000)
-    await replay('redo', record)
+    for (const record of stepRecords()) await replay('redo', record)
     assert.equal(count("category = 'New name'"), 2000)
   })
 

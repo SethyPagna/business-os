@@ -18,8 +18,8 @@ type Db = ReturnType<typeof getDb>
 
 export const PRODUCT_FILL_APPLIER = 'product.fill_details'
 export const PRODUCT_FILL_MAX_ITEMS = 50
-/** Bytes of one side of an undo record; a longer step goes on in a new one (the record is stored twice and a D1 row stops at 2 MB). */
-export const PRODUCT_STEP_MAX_BYTES = 850_000
+/** Bytes of one side of an undo record: about 250 products, so that one Undo stays a small request. A longer step goes on in a new one. */
+export const PRODUCT_STEP_MAX_BYTES = 40_000
 const MAX_VALUE_LENGTH = 200
 export const MAX_BARCODE_LENGTH = 100
 
@@ -780,11 +780,17 @@ const holds = (current: Values, side: Values): boolean =>
 
 export type ReplayResult = { ids: number[]; kept: string[] }
 
+/** The record turns over in the batch that writes the products, so that the two never come apart. */
+const turned = (record: number | undefined, direction: 'undo' | 'redo') => (record === undefined ? [] : [{
+  sql: 'UPDATE action_history SET status = @status, updated_at = CURRENT_TIMESTAMP WHERE id = @record',
+  params: { status: direction === 'undo' ? 'redoable' : 'undoable', record },
+}])
+
 /**
  * A save of many products is put back one by one: every product that still holds what the save wrote gets its old values, one
  * already back is left, and any other is left as it is and named.
  */
-async function replayStep(db: Db, actor: ConflictActor, direction: 'undo' | 'redo', rows: Change[], retried = false): Promise<ReplayResult> {
+async function replayStep(db: Db, actor: ConflictActor, direction: 'undo' | 'redo', rows: Change[], record?: number, retried = false): Promise<ReplayResult> {
   const back = direction === 'undo'
   const found = await db.prepare(`SELECT id, name, brand, brands, brand_compact, category, categories, unit, unit_normalized, barcode FROM products
     WHERE id IN (SELECT value FROM json_each(@ids))`).all<Values & { id: number; name: string | null }>({ ids: JSON.stringify(rows.map((row) => row.id)) })
@@ -801,24 +807,26 @@ async function replayStep(db: Db, actor: ConflictActor, direction: 'undo' | 'red
   try {
     await db.batch([
       ...(writes.length ? writeStatements(writes) : []),
+      ...turned(record, direction),
       buildAuditStatement(actor.id, actor.name, 'fill_details', 'product', null, { direction, count: writes.length, kept: kept.length, products: ids }),
       ordinaryBusinessMaintenanceGuard,
     ])
   } catch (error) {
     if (!isChangedError(error)) throw error
-    if (!retried) return replayStep(db, actor, direction, rows, true)
+    if (!retried) return replayStep(db, actor, direction, rows, record, true)
     throw new ProductConflictReplayError('These products changed while saving. Try again.', 'undo_record_changed')
   }
   return { ids: ids.length ? ids : rows.map((row) => row.id), kept }
 }
 
-export async function replayProductFill(db: Db, actor: ConflictActor, direction: 'undo' | 'redo', payload: Record<string, unknown>): Promise<ReplayResult> {
+export async function replayProductFill(db: Db, actor: ConflictActor, direction: 'undo' | 'redo', payload: Record<string, unknown>, record?: number): Promise<ReplayResult> {
   const back = direction === 'undo'
   if (payload.dismissed !== undefined) {
     const entries = Array.isArray(payload.dismissed) ? payload.dismissed as Dismissal[] : []
     if (!entries.length || entries.some((entry) => !DISMISS_FIELDS.some((f) => dismissType(f) === entry?.type) || !/^\d+$/.test(entry.value))) throw unreadable()
     await db.batch([
       ...dismissStatements(entries, actor, !back),
+      ...turned(record, direction),
       buildAuditStatement(actor.id, actor.name, back ? 'conflict_unmark' : 'conflict_mark', 'product', entries[0].value, { direction }),
       ordinaryBusinessMaintenanceGuard,
     ])
@@ -827,12 +835,13 @@ export async function replayProductFill(db: Db, actor: ConflictActor, direction:
   const rows = Array.isArray(payload.rows) ? payload.rows as Change[] : []
   const known = (values: unknown) => Boolean(values) && Object.keys(values as Values).every((column) => ALL_COLUMNS.includes(column))
   if (!rows.length || rows.some((row) => !Number.isInteger(row?.id) || !known(row.before) || !known(row.after))) throw unreadable()
-  if (payload.step === 1) return replayStep(db, actor, direction, rows)
+  if (payload.step === 1) return replayStep(db, actor, direction, rows, record)
   const library = payload.library as LibraryChange | undefined
   try {
     await db.batch([
       ...writeStatements(rows.map((row) => ({ id: row.id, from: back ? row.after : row.before, to: back ? row.before : row.after }))),
       ...(library ? librarySwap(back ? library.after : library.before, back ? library.before : library.after) : []),
+      ...turned(record, direction),
       buildAuditStatement(actor.id, actor.name, 'fill_details', 'product', null, { direction, count: rows.length, products: rows.map((row) => row.id) }),
       ordinaryBusinessMaintenanceGuard,
     ])
