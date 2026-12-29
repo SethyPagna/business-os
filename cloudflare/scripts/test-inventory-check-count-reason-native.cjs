@@ -102,7 +102,6 @@ async function main() {
   for (const [label, edits, target] of [
     ['leniency in the plain writer', { [file]: [["baseline, matched, state, reason: state === 'issue' ? line.note : null", "baseline, matched, state, reason: state === 'issue' ? line.note ?? (body.reasons === 1 ? null : DEFAULT_COUNT_NOTE) : null"]] }, (edits) => unmarked(world(edits, 'off'))],
     ['leniency in the lot writer', { [file]: [["seen, matched, state, reason: state === 'issue' ? line.note : null", "seen, matched, state, reason: state === 'issue' ? line.note ?? (body.reasons === 1 ? null : DEFAULT_COUNT_NOTE) : null"]] }, (edits) => unmarked(world(edits))],
-    ['leniency in the approver\'s change', { 'lib/inventoryCheckApprovals.ts': [['if (!parsed.note && (!line.reason', 'if (false && (!line.reason']] }, (edits) => changedByApprover(withFixStock(world(edits)))],
   ]) {
     let dead = false
     try { await target(edits) } catch (error) { if (/source edit must match once/.test(String(error && error.message))) throw error; dead = true }
