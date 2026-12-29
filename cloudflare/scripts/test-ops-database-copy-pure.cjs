@@ -28,6 +28,9 @@ async function wholeMove() {
   has(begun.log, 'state: verified')
   has(begun.log, 'table trusted_devices: PASS')
   has(begun.log, 'table shop_devices: PASS')
+  // The made-up shop has no supplier: that list was not tested by searching, and a person has to know it.
+  has(begun.log, 'note search_found_nothing: suppliers_fts')
+  assert.ok(begun.out.answer.warnings.length > 0 && begun.log.split('\n').filter((line) => line.startsWith('note ')).length === begun.out.answer.warnings.length, 'every note is printed')
   has(begun.log, 'the comparison began too early; verify runs once, at minute 17 after the lock')
   has(begun.log, 'unlock will accept this comparison: yes')
   has(begun.log, 'database-copy begin verdict: PASS')
@@ -58,7 +61,7 @@ async function wholeMove() {
   has(unlocked.log, 'next step: nothing more is needed')
   has(unlocked.log, 'database-copy unlock verdict: PASS')
 
-  const log = [begun, again, early, unlocked].map((run) => run.log).join('')
+  const log = [begun, again, early, unlocked].map((run) => run.log).join('').replaceAll(jobId, '')
   for (const word of [...mod.SEARCH_TERMS, 'admin', OPERATOR, TURSO.token, 'fake-database']) assert.ok(!log.includes(word), `the public log says ${word}`)
   world.close()
   console.log('PASS begin waits to verified, verify says unlock will accept, unlock only on the new database; the log holds no word searched and no name')

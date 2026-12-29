@@ -31,8 +31,9 @@ export const ACTOR = 'ops:database-copy'
 export const MODES = Object.freeze(['status', 'begin', 'resume', 'verify', 'abort', 'unlock', 'open-old'])
 export const DIRECTIONS = Object.freeze(['to-turso', 'to-d1'])
 export const PAGE_ROWS = 500
-// Words the rebuilt search indexes are asked on both databases: English, Khmer, and parts of words.
-export const SEARCH_TERMS = Object.freeze(['cream', 'serum', 'lotion', 'ក្រែម', 'សាប៊ូ', 'rea', 'oti'])
+// Words the rebuilt search indexes are asked on both databases, at most ten: products in English and Khmer, a part of a word, the start of barcodes,
+// common family names and the start of phone numbers. A list in which none is found was not tested by searching: the end of the run names it.
+export const SEARCH_TERMS = Object.freeze(['cream', 'serum', 'ក្រែម', 'សាប៊ូ', 'rea', '885', 'sok', 'chan', '012', '096'])
 export const POLL_MS = 20_000
 export const WAIT_MINUTES = 100
 // `unlock` takes a comparison that began 16 minutes after the lock; `begin` asks for one a minute later.
@@ -227,6 +228,11 @@ function ended(out, job, minutes) {
   for (const name of DEVICE_TABLES) {
     const table = tables.find((one) => one.name === name)
     out.lines.push(['table {name}: {result}', { name: word(name), result: table ? RESULT_WORD[table.result] : 'absent' }])
+  }
+  for (const warning of job.warnings || []) {
+    const [code, name] = String(warning).split(':')
+    if (name) out.lines.push(['note {code}: {name}', { code: word(code), name: word(name) }])
+    else out.lines.push(['note {code}', { code: word(code) }])
   }
   out.ok = job.state === 'verified'
   if (!out.ok) return out
