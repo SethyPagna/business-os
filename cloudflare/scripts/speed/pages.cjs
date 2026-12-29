@@ -17,7 +17,7 @@ const LIMITS = { till: 1000, page: 2000, report: 8000 }
 const TRIP_MS = 5
 
 /** The read switches the shop runs with. */
-const SWITCHES = { ic_simple: 'on', ic_wired: 'on', ic_lot_counts: 'on', report_atomic: 'on', report_atomic_long: 'on', catalog_ranked_scope: 'on', products_typed_order_js: 'on', ledger_filter_sets: 'on', web_list: 'on', governor: 'shadow:0.1' }
+const SWITCHES = { ic_simple: 'on', ic_wired: 'on', ic_lot_counts: 'on', report_atomic: 'on', report_atomic_long: 'on', catalog_ranked_scope: 'on', products_typed_order_js: 'on', ledger_filter_sets: 'on', web_list: 'on', list_walk: 'on', governor: 'shadow:0.1' }
 
 /** Ids of read-budget/shapes.cjs, in the order asked: what the shop needs most comes first, what reads most comes last. */
 const PAGES = {
@@ -42,7 +42,7 @@ const SALE = 'w-sale-3-lines'
 const accountSql = (username, passwordHash) => [
   "INSERT OR IGNORE INTO roles(id, name, code, permissions, is_system) VALUES (901, 'Budget admin', 'admin', '{\"all\":true}', 0)",
   `INSERT INTO users(id, username, name, password, role_id, permissions, is_active, organization_id, must_change_password) VALUES (901, '${username}', 'Budget Admin', '${passwordHash}', 901, '{}', 1, (SELECT id FROM organizations ORDER BY id LIMIT 1), 0) ON CONFLICT(id) DO UPDATE SET password = excluded.password`,
-  `INSERT OR REPLACE INTO system_flags(key, value) VALUES ('read_switches', '${JSON.stringify({ epoch: 1, switches: SWITCHES })}')`,
+  `INSERT OR REPLACE INTO system_flags(key, value) VALUES ('read_switches', '${JSON.stringify({ epoch: 2, switches: SWITCHES })}')`,
 ]
 
 const codeText = (json) => (typeof json?.code === 'string' && /^[a-z0-9_]{1,60}$/.test(json.code) ? json.code : 'no code')
