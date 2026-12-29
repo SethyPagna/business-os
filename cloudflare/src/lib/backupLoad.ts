@@ -16,14 +16,15 @@ import { guardEnvDatabases } from './db'
 import { SqlError } from './sql/errors'
 import './sql/selectBackend'
 
-export const LOAD_KEY = `${CLOUDFLARE_BACKUP_PREFIX}load.json`
+// A Worker's entry may export handlers only: nothing else is exported from here, or workerd does not start.
+const LOAD_KEY = `${CLOUDFLARE_BACKUP_PREFIX}load.json`
 
 // What a database fresh from the migrations holds that a backup does not carry, put right after the restore:
 //  - the organisation and its group, which the accounts name by id: they take the file's id (the tool stops on two);
 //  - three marks in system_flags, which a new database has as if it had never held anything. The points checkpoint is in the
 //    file's own audit row (0251). The other two go to their safe side: without the revert mark a removal is judged by
 //    times alone (0250), and every old $0 cost is asked about again (0273).
-export const AFTER_LOAD_SQL = [
+const AFTER_LOAD_SQL = [
   `UPDATE organizations SET id = (SELECT MAX(organization_id) FROM users)
    WHERE (SELECT COUNT(*) FROM organizations) = 1 AND EXISTS (SELECT 1 FROM users WHERE organization_id IS NOT NULL)`,
   `UPDATE organization_groups SET id = (SELECT MAX(organization_group_id) FROM users)
@@ -93,6 +94,8 @@ function inLines(work: () => Promise<Record<string, unknown>>): Response {
 interface Ask { action: string; jobId?: string; searchTerms?: string[]; pageRows?: number; budget?: number }
 
 export default {
+  /** Read by test-backup-load-steps-pure.cjs. */
+  afterLoadSql: AFTER_LOAD_SQL,
   async fetch(request: Request, bindings: Env & { FILE: Fetcher }): Promise<Response> {
     const env: Env = { ...bindings, ASSETS: fileBucket(bindings.FILE) }
     const ask = await request.json<Ask>()

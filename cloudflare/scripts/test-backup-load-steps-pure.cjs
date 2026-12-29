@@ -107,7 +107,8 @@ async function main() {
     INSERT INTO products(id, name, is_active) VALUES (41, 'Item', 1);
     UPDATE audit_logs SET new_value = json_set(new_value, '$.sales', 3) WHERE record_id = 'loyalty_points_reset';
   `))
-  for (const sql of module_.exports.AFTER_LOAD_SQL) db.exec(sql)
+  assert.deepEqual(Object.keys(module_.exports), ['default'], 'the entry of a Worker exports its handlers and nothing else')
+  for (const sql of module_.exports.default.afterLoadSql) db.exec(sql)
   const one = (sql) => ({ ...db.prepare(sql).get() })
   assert.deepEqual(one('SELECT id FROM organizations'), { id: 7 })
   assert.deepEqual(one('SELECT id, organization_id FROM organization_groups'), { id: 9, organization_id: 7 })
