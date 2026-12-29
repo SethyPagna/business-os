@@ -76,11 +76,13 @@ const NOT_COUNTED = (heavyLimit: number): ReadsLineFigures => ({ total: null, be
 async function readFigures(env: Env, day: string, before: string, from: string): Promise<ReadsLineFigures> {
   const heavyLimit = getPlanLimits(env).heavyRequestRows
   try {
-    if ((await readSwitchState(env, 'governor')).state === 'off') return NOT_COUNTED(heavyLimit)
+    const { governorCounter } = await import('./readBudgetCount')
+    const month = await governorCounter.learnedMonth(env, true)
+    if (!month && (await readSwitchState(env, 'governor')).state === 'off') return NOT_COUNTED(heavyLimit)
     const db = getDb(env)
     const totals = await db.prepare(DAY_TOTALS_SQL).all<{ window_key: string; used: number }>({ day, before })
     const routes = await db.prepare(ROUTE_ROWS_SQL).all<Row>({ day, from })
-    return figuresOf(day, before, totals, routes, heavyLimit)
+    return { ...figuresOf(day, before, totals, routes, heavyLimit), month: month && { read: Math.floor(month.readPercent), written: Math.floor(month.writtenPercent) } }
   } catch {
     return NOT_COUNTED(heavyLimit)
   }

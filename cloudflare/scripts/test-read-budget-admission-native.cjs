@@ -32,7 +32,7 @@ const WRITE_LIMIT = 100_000
 const RESOURCES = ['d1_rows_read', 'd1_rows_written']
 const LEVELS = [['69.9', 69.9, 'green'], ['70', 70.05, 'amber'], ['84.9', 84.9, 'amber'], ['85', 85.05, 'red'], ['94.9', 94.9, 'red'], ['95', 95.05, 'black']]
 const PROBES = [
-  ['P', '/api/branches'], ['P', '/api/settings'], ['N', '/api/users'], ['N', '/api/sales?startDate=2026-12-01&endDate=2026-12-01'], ['N', '/api/inventory-checks/products?sortBy=name'],
+  ['P', '/api/branches'], ['P', '/api/settings'], ['P', '/api/users'], ['P', '/api/sales?startDate=2026-12-01&endDate=2026-12-01'], ['N', '/api/promotions'], ['N', '/api/transfers'], ['N', '/api/inventory-checks/products?sortBy=name'],
   ['H', '/api/reports/overview'], ['H', '/api/sales'], ['H', '/api/inventory-checks/products?sortBy=stock'],
 ]
 const refusedBy = { green: () => null, amber: () => null, red: (c) => (c === 'H' ? 'read_budget_shed' : null), black: (c) => (c === 'P' ? null : 'read_budget_reserved') }

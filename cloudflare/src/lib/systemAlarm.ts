@@ -222,17 +222,23 @@ export async function alarmForDailyLimit(env: Env): Promise<void> {
   })
 }
 
-/** The month of a Turso database, looked at once an hour by the 5-minute visit: one message for each stage a month, the highest one reached. */
+/** The month of a Turso database, looked at once an hour by the 5-minute visit: one message for each stage a month, the highest one reached, and one when the guard itself is off or does not know what the month held before it. */
 export async function alarmForMonth(env: Env, nowMs: number): Promise<void> {
   const minute = new Date(nowMs).getUTCMinutes()
   const { governorCounter, hasMonthlyAllowance } = await import('./readBudgetCount')
   if (!hasMonthlyAllowance(env) || minute < 30 || minute >= 35) return
   const reading = await governorCounter.learnedMonth(env, true)
-  if (!reading) return
   const { governorMonth, nextMonthStart } = await import('./readBudget')
+  const dayFirst = (date: string): string => date.slice(0, 10).split('-').reverse().join('/')
+  const month = { kind: 'month-limit' as const, month: governorMonth(nowMs), until: dayFirst(nextMonthStart(nowMs)) }
+  if (!reading) {
+    if (governorCounter.mode() === 'off') await raiseSystemAlarm(env, { ...month, stage: 'off', percent: 0 })
+    return
+  }
+  if (reading.startMissing) await raiseSystemAlarm(env, { ...month, stage: 'start', percent: 0, since: dayFirst(reading.startMissing) })
   const percent = Math.max(reading.readPercent, reading.writtenPercent)
   const stage = reading.zone !== 'green' ? reading.zone : percent >= getPlanLimits(env).monthNoticePercent ? 'half' as const : null
-  if (stage) await raiseSystemAlarm(env, { kind: 'month-limit', stage, percent, month: governorMonth(nowMs), until: nextMonthStart(nowMs).slice(0, 10).split('-').reverse().join('/') })
+  if (stage) await raiseSystemAlarm(env, { ...month, stage, percent })
 }
 
 export type CronVisit = { lane: string; tick?: { stepId: string | null; ok: boolean; skipped?: string; killedBefore?: boolean } }

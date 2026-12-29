@@ -83,9 +83,14 @@ export function readGovernor(usage: GovernorUsage, limits: GovernorLimits): Gove
 
 // ---- The month of a Turso database. Its free plan counts a calendar month (UTC); at the limit it refuses everything, reading too. ----
 
-/** The row of system_flags with this shop's own figures: { rowsRead, rowsWritten, marginPercent, start: { month: '2027-01', read, written } }; each may be missing. */
+/**
+ * The row of system_flags with this shop's own figures, each may be missing: { rowsRead, rowsWritten, marginPercent, start: { from: '2027-01-05', read, written }, eachMonth: { read, written } }.
+ * `start` is what was used before the counter began on the day `from`; `eachMonth` is what is read past the app every month and no counter in it can see.
+ */
 export const MONTH_ALLOWANCE_KEY = 'database_month'
-export type MonthAllowance = { limits: GovernorLimits; marginPercent: number; start: GovernorUsage }
+export type MonthAllowance = { limits: GovernorLimits; marginPercent: number; before: GovernorUsage; from: string | null }
+/** `startMissing`: the counter began inside the month and no starting figure belongs to that day, so the month holds more than is counted. */
+export type MonthReading = GovernorReading & { startMissing: string | null }
 
 export const governorMonth = (now: Date | number = Date.now()): string => governorDay(now).slice(0, 7)
 
@@ -94,22 +99,33 @@ export function nextMonthStart(now: Date | number = Date.now()): string {
   return new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1)).toISOString()
 }
 
-const above = (value: unknown, least: number, otherwise: number): number => (typeof value === 'number' && Number.isFinite(value) && value > least ? value : otherwise)
+const above = (value: unknown, least: number, otherwise: number): number => {
+  const figure = typeof value === 'number' || (typeof value === 'string' && value.trim()) ? Number(value) : NaN
+  return Number.isFinite(figure) && figure > least ? figure : otherwise
+}
 
-/** `start` is what was used before the counter began (copies of the database); it belongs to its own month only. An unreadable row means the plan's figures. */
+/** The starting figure belongs to its own month only. An unreadable row means the plan's figures. */
 export function monthAllowanceOf(stored: unknown, plan: PlanLimits, month: string): MonthAllowance {
-  let set: { rowsRead?: unknown; rowsWritten?: unknown; marginPercent?: unknown; start?: { month?: unknown; read?: unknown; written?: unknown } } = {}
+  type Used = { from?: unknown; read?: unknown; written?: unknown }
+  let set: { rowsRead?: unknown; rowsWritten?: unknown; marginPercent?: unknown; start?: Used; eachMonth?: Used } = {}
   try { set = JSON.parse(String(stored || '{}')) || {} } catch { /* the plan's figures */ }
-  const start = set.start?.month === month ? set.start : {}
+  const from = /^\d{4}-\d{2}-\d{2}$/.test(String(set.start?.from)) && String(set.start?.from).startsWith(month) ? String(set.start?.from) : null
+  const start: Used = from ? set.start || {} : {}
+  const both = (key: 'read' | 'written'): number => above(start[key], 0, 0) + above(set.eachMonth?.[key], 0, 0)
   return {
     limits: { ...governorLimitsOf(plan), rowsRead: above(set.rowsRead, 0, plan.monthRowsRead), rowsWritten: above(set.rowsWritten, 0, plan.monthRowsWritten) },
     marginPercent: above(set.marginPercent, -1, plan.monthMarginPercent),
-    start: { read: above(start.read, 0, 0), written: above(start.written, 0, 0) },
+    before: { read: both('read'), written: both('written') },
+    from,
   }
 }
 
-/** The stage of the month: the starting figure plus what was counted, with the margin for the rows no counter sees. */
-export function readMonth(counted: GovernorUsage, allowance: MonthAllowance): GovernorReading {
+/** The stage of the month: what was used without the counter plus what was counted, with the margin for the rows it misses. `began` is the first day of the month with a count. */
+export function readMonth(counted: GovernorUsage, allowance: MonthAllowance, began: string): MonthReading {
   const share = 1 + allowance.marginPercent / 100
-  return readGovernor({ read: allowance.start.read + counted.read * share, written: allowance.start.written + counted.written * share }, allowance.limits)
+  const { before, from, limits } = allowance
+  const reading = readGovernor({ read: before.read + counted.read * share, written: before.written + counted.written * share }, limits)
+  // One day of play: the move runs over midnight UTC.
+  const known = began.endsWith('-01') || (from !== null && Math.abs(Date.parse(began) - Date.parse(from)) <= 86_400_000)
+  return { ...reading, startMissing: known ? null : began }
 }
