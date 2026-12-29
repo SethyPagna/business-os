@@ -552,21 +552,26 @@ const putBack = (rows: ListRow[]) => (!rows.length ? [] : [{
 
 const sameName = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase()
 
-/** What a rename does to the list. The new rows an earlier record of the same press made are carried along, whichever is undone last. */
-async function nameList(db: Db, actor: ConflictActor, items: FillItem[], stepId: number | null): Promise<NameList> {
+/**
+ * What a rename does to the list, added to what the earlier batches of the same press noted: in one record and into the next, so
+ * that whichever is undone last has every row. `leaving` are the old names of this batch, the only ones it can have emptied.
+ */
+async function nameList(db: Db, actor: ConflictActor, items: FillItem[], stepId: number | null): Promise<NameList & { leaving: string[] }> {
   const [rows, earlier] = await Promise.all([
     db.prepare('SELECT id, name, color, created_at FROM categories').all<ListRow>({}),
-    stepId === null ? null : db.prepare(`SELECT json_extract(undo_payload, '$.made') AS made FROM action_history
-      WHERE id = @id AND created_by_id IS @uid AND json_extract(undo_payload, '$.applier') = @applier`)
-      .get<{ made: string | null }>({ id: stepId, uid: actor.id, applier: PRODUCT_FILL_APPLIER }),
+    stepId === null ? null : db.prepare(`SELECT json_extract(undo_payload, '$.listed') AS listed, json_extract(undo_payload, '$.made') AS made
+      FROM action_history WHERE id = @id AND created_by_id IS @uid AND json_extract(undo_payload, '$.applier') = @applier`)
+      .get<{ listed: string | null; made: string | null }>({ id: stepId, uid: actor.id, applier: PRODUCT_FILL_APPLIER }),
   ])
-  const listed = rows.filter((row) => items.some((item) => sameName(item.from!, row.name)))
+  const here = rows.filter((row) => items.some((item) => sameName(item.from!, row.name)))
+  const listed = JSON.parse(earlier?.listed ?? '[]') as ListRow[]
+  listed.push(...here.filter((row) => !listed.some((known) => known.id === row.id)))
   const made = JSON.parse(earlier?.made ?? '[]') as string[]
   for (const { values } of items) {
     const to = values.category!
     if (!rows.some((row) => sameName(row.name, to)) && !made.some((known) => sameName(known, to))) made.push(to)
   }
-  return { listed, made }
+  return { listed, made, leaving: here.map((row) => row.name) }
 }
 
 /** The list follows the products, in their batch. Redo: add the new names, drop the emptied ones. Undo: the reverse. */
@@ -627,7 +632,8 @@ export async function fillProductDetails(db: Db, actor: ConflictActor, items: Fi
   const renaming = items.every((item) => item.from !== undefined)
   const rows = changes.map(({ id, before, after }) => ({ id, before, after }))
   const moved = renaming ? items.filter((item) => changes.some((change) => change.id === item.id)) : []
-  const list = renaming ? await nameList(db, actor, moved, stepId) : null
+  const { leaving = [], ...noted } = renaming ? await nameList(db, actor, moved, stepId) : {}
+  const list = renaming ? noted as NameList : null
   const append = await openStep(db, actor, stepId, new TextEncoder().encode(JSON.stringify(rows)).length)
   let record: Array<{ sql: string; params?: Record<string, unknown> }>
   if (append !== null) {
@@ -656,7 +662,7 @@ export async function fillProductDetails(db: Db, actor: ConflictActor, items: Fi
     results = await db.batch([
       ...writeStatements(changes.map((change) => ({ id: change.id, at: change.at, from: change.before, to: change.after }))),
       ...record,
-      ...(list ? [...addMissing(moved.map((item) => item.values.category!)), ...dropUnheld(list.listed.map((row) => row.name))] : []),
+      ...(list ? [...addMissing(moved.map((item) => item.values.category!)), ...dropUnheld(leaving)] : []),
       buildAuditStatement(actor.id, actor.name, 'fill_details', 'product', null,
         { count, products: changes.map(({ id, after }) => ({ id, ...after })) }),
       ordinaryBusinessMaintenanceGuard,

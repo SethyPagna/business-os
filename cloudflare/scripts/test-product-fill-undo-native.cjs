@@ -220,6 +220,23 @@ async function check(world, name, fn) {
     assert.deepEqual(listRows().map((row) => [row.name, row.color]), [['Skin - Gels', '#6366f1'], ['gels', '#ff0000']])
   })
 
+  const moveAs = (ids, from, step) => fill(rename(ids, from, `Skin - ${from}`), step)
+
+  await check(w, 'several old names in one record all come back, and so does a name whose products lie in two records', async () => {
+    listed('Gels', '#111111'); listed('Balms', '#222222'); listed('Soaps', '#333333')
+    const before = listRows()
+    const gel = add('Three gel'), balm = add('Three balm', { category: 'Balms' }), soap = add('Three soap', { category: 'Soaps' }), late = add('Late gel')
+    const first = (await moveAs([gel], 'Gels')).action_history_id
+    assert.equal((await moveAs([balm], 'Balms', first)).action_history_id, first)
+    assert.equal((await moveAs([soap], 'Soaps', first)).action_history_id, first)
+    w.raw.prepare(`UPDATE action_history SET undo_payload = json_set(undo_payload, '$.pad', ?) WHERE id = ?`).run('x'.repeat(41000), first)
+    const second = (await moveAs([late], 'Gels', first)).action_history_id
+    assert.notEqual(second, first)
+    ok(await replay(second))
+    ok(await replay(first))
+    assert.deepEqual(listRows(), before)
+  })
+
   await check(w, 'two administrators at once, and the same press twice, leave one new row and no old one', async () => {
     listed('Gels')
     const ids = [add('Twice one'), add('Twice two')]
