@@ -206,7 +206,7 @@ function CountRow({ count, t, busy, branch, onOpen, onApprove }: { count: Invent
   </li>
 }
 
-export default function InventoryCheckTasksList({ board, t, canWork, busy, onPickup, onApprove, onRelease, onRecount, stockChanged, onDetails, deviceCounts, counts, onCountOpen, onCountApprove, states = '', branchName, countBranch }: {
+export default function InventoryCheckTasksList({ board, t, canWork, busy, onPickup, onApprove, onRelease, onRecount, onDetails, deviceCounts, counts, onCountOpen, onCountApprove, states = '', branchName, countBranch }: {
   /** The chosen list states, a comma list ('' is All). */
   states?: string
   /** Given when several branches are shown: the name of each row's branch. */
@@ -225,8 +225,6 @@ export default function InventoryCheckTasksList({ board, t, canWork, busy, onPic
   onRelease: (task: InventoryCheckTask) => void
   /** Hand a sent count back for a recount. */
   onRecount: (task: InventoryCheckTask) => void
-  /** By task id: how many products of a waiting task had stock moves since they were counted. */
-  stockChanged?: ReadonlyMap<string, number>
   /** A press anywhere on the row, or on "...": the task's sheet. */
   onDetails: (task: InventoryCheckTask) => void
   /** The counts made outside a task, listed with the tasks. */
@@ -255,7 +253,6 @@ export default function InventoryCheckTasksList({ board, t, canWork, busy, onPic
       const typed = task.status === 'open' && deviceCounts ? deviceCounts(task) : 0
       // Only a Worker that sends the field draws the line; today's sends nothing.
       const reopened = task.reopened
-      const changed = attention ? stockChanged?.get(task.id) ?? 0 : 0
       return <li key={task.id} data-inventory-check-task={task.id} data-task-status={task.status} data-task-mine={task.mine ? '' : undefined} data-task-attention={attention ? '' : undefined} className={cardClass(attention)}>
         {/* The whole row opens the task's sheet (a tap anywhere). The name is a real button (on a phone it is the free space between the state and the action), so the keyboard and screen readers have a control named by the task. */}
         <div data-task-open className={`flex w-full min-w-0 cursor-pointer flex-wrap items-center gap-x-2 gap-y-0.5 py-[3px] text-left text-xs ${rowPad(attention)}`} onClick={() => onDetails(task)}>
@@ -283,7 +280,6 @@ export default function InventoryCheckTasksList({ board, t, canWork, busy, onPic
           </div>
         </div>
         {reopened ? <p data-task-reopened className={`cursor-pointer pb-2 text-[11px] leading-relaxed text-amber-700 dark:text-amber-300 ${rowPad(attention)}`} onClick={() => onDetails(task)}>{reopenedText(t, reopened)}</p> : null}
-        {changed > 0 ? <p data-task-stock-changed className={`cursor-pointer pb-2 text-[11px] font-semibold leading-relaxed text-amber-800 dark:text-amber-200 ${rowPad(attention)}`} onClick={() => onDetails(task)}>{changed === 1 ? label(t, 'inventory_check_task_stock_changed_one', 'Stock changed: 1 product') : label(t, 'inventory_check_task_stock_changed_many', 'Stock changed: {count} products').replace('{count}', String(changed))}</p> : null}
       </li>
     })}
     {counts?.data?.activeMore ? <li data-counts-more className="py-1 text-[11px] leading-relaxed text-gray-500 dark:text-gray-400"><Sentences text={label(t, 'inventory_check_counts_more', 'More counts are open than are listed. Choose one branch or a date.')} /></li> : null}

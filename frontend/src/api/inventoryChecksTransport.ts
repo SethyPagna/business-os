@@ -325,7 +325,7 @@ export function readInventoryCheckTasks(branchId: string | number, signal?: Abor
 }
 
 /** One event of a task's history (details read). `reason` only on a reopen. */
-export type InventoryCheckTaskEvent = { at: string; code: 'issued' | 'picked_up' | 'handed_back' | 'reopened' | 'waiting_for_approval' | 'approved' | 'closed' | 'closed_without_approval'; by: string | null; reason?: string; note?: string }
+export type InventoryCheckTaskEvent = { at: string; code: 'issued' | 'picked_up' | 'handed_back' | 'reopened' | 'waiting_for_approval' | 'approved' | 'closed' | 'closed_without_approval'; by: string | null; reason?: string; note?: string; counts?: string[] }
 /**
  * One SET UNIT of a product whose newest count differs from the stock now; sent only to a viewer who may see stock. A 'lot' unit is one received date
  * counted by dates, a 'branch' unit a branch total landing on a lot the Worker chose; `batch_id: null` means no received date (cannot be set here).

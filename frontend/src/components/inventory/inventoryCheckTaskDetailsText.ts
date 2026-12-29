@@ -49,10 +49,11 @@ function selfApproval(events: readonly InventoryCheckTaskEvent[]): { approved: I
   return before?.code === 'waiting_for_approval' && approved.by && before.by === approved.by ? { approved, waiting: before } : null
 }
 
-export function historyLines(t: Translator, events: readonly InventoryCheckTaskEvent[]): Array<{ code: InventoryCheckTaskEvent['code']; at: string; text: string }> {
+/** `counts`: on a hand back, the counts whose figures it took back; each keeps them in its own history. */
+export function historyLines(t: Translator, events: readonly InventoryCheckTaskEvent[]): Array<{ code: InventoryCheckTaskEvent['code']; at: string; text: string; counts: string[] }> {
   const own = selfApproval(events)
   return events.filter(event => event !== own?.waiting).map(event => ({
-    code: event.code, at: event.at,
+    code: event.code, at: event.at, counts: event.counts ?? [],
     text: own && event === own.approved ? countedApprovedText(t, event.by as string, event.at) : eventText(t, event),
   }))
 }

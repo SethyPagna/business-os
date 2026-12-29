@@ -87,7 +87,7 @@ import { useScannerWedge, type ScanOrigin } from '../shared/useScannerWedge.ts'
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import { useSetCausesDialog } from './useSetCausesDialog.tsx'
 import { useRecountDialog } from './useRecountDialog.tsx'
-import { useTaskStockChanged } from './useTaskStockChanged.ts'
+import { movedProducts } from './inventoryCheckTaskApproval.ts'
 import { stockKindNoteRefusal, stockKindNoteWire, stockRuleAsk } from '../../utils/stockKindNote.ts'
 import { toolbarIconButtonClassName } from '../shared/toolbarButtonStyles.ts'
 import { unknownSaveFallback } from './inventoryCheckSaveText.ts'
@@ -472,7 +472,6 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
     [sessionRange.startDate, sessionRange.endDate, sessionFilters.mine])
   const tasks = useInventoryCheckTasks({ boundary, branchId: taskId ? branchId : boardWord, scope: taskId ? undefined : listScope, firstClosedPage: !taskId && boardView.current?.branchId === branchId && (boardView.current.look ?? '') === (selection.look ?? '') ? boardView.current.closedPage : undefined, enabled: section === 'tasks',taskId, writeScope, current, t, tr, askToConfirm, unknownSaveKey, canWriteToServer })
   useEffect(() => { if (hubSection === 'sessions' && oneList && tasks.answered && !tasks.off) setSection('tasks') }, [hubSection, oneList, tasks.answered, tasks.off])
-  const stockChanged = useTaskStockChanged(tasks.board?.items ?? [], access.fields.stock)
   // The counts made outside a task, read once the board of this branch has answered and again when it changes or the page is refreshed. Their closed pages follow the board's.
   const answeredWord = tasks.board ? (tasks.board.branchIds ? [...tasks.board.branchIds].sort((a, b) => a - b).join(',') : String(tasks.board.branchId)) : ''
   // All branches, and the one active branch of a shop that has no other to choose, ask for the counts of every branch: one disabled since would never be listed, or approved, otherwise (M3).
@@ -1499,13 +1498,13 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
       if (taskView) toBoard()
     } else if (outcome.kind === 'refused' || outcome.kind === 'unknown') toastOrError(outcome)
   }
-  /** A sent count goes back to be counted again. The reason is written in beforehand only when stock is known to have moved since the count. */
+  /** A sent count goes back to be counted again. Whether stock moved since the count is read when the question is asked, for a viewer who may see stock. */
   async function recountTask(task: InventoryCheckTask) {
     if (!current()) return
     setWriteError('')
     const { message, items } = taskReview(t, 'release', task, branchNameOf(task.branch_id))
-    const reason = (stockChanged.get(task.id) ?? 0) > 0 ? tr('inventory_check_task_recount_default', 'Stock changed since the count') : ''
-    const outcome = await tasks.recount(task, () => askRecount({ name: message ?? '', items: items ?? [], reason }))
+    const moved = () => access.fields.stock ? readInventoryCheckTaskDetails(task.id).then(details => movedProducts(details.stock_differences ?? []), () => 0) : Promise.resolve(0)
+    const outcome = await tasks.recount(task, () => askRecount({ name: message ?? '', items: items ?? [], moved: moved() }))
     if (current() && (outcome.kind === 'refused' || outcome.kind === 'unknown')) toastOrError(outcome)
   }
   async function closeTask(task: InventoryCheckTask) {
@@ -1767,7 +1766,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
           {branches.length > 1 ? <ChipRail label={t('branch')}>{branches.map(branch => <RailChip key={branch.id} selected={false} onClick={() => onSelect({ branchId: String(branch.id), sessionId: '', knownBranches: branches })}>{branch.name}</RailChip>)}</ChipRail> : null}
         </div>
           : tasks.board ? <><InventoryCheckTasksList board={tasks.board} t={t} deviceCounts={draftCountOfTask} canWork={access.canWorkTasks} busy={tasks.busy}
-            onPickup={task => { void pickupTask(task) }} onApprove={task => { void approveTask(task) }} onRelease={task => { void releaseTask(task) }} onRecount={task => { void recountTask(task) }} stockChanged={stockChanged} onDetails={task => setDetailsId(task.id)}
+            onPickup={task => { void pickupTask(task) }} onApprove={task => { void approveTask(task) }} onRelease={task => { void releaseTask(task) }} onRecount={task => { void recountTask(task) }} onDetails={task => setDetailsId(task.id)}
             states={taskStates} branchName={severalBoards ? id => branches.find(branch => branch.id === id)?.name : undefined} countBranch={countBranchName} counts={outside}onCountOpen={count => setCountId(count.id)} onCountApprove={count => { void approveCount(count) }} />{!taskStates || isMultiActive(taskStates, 'closed') ? <InventoryCheckTasksPager board={{ closed: closedPages }} t={t} onPage={tasks.setClosedPage} /> : null}</>
             : tasks.failed || tasks.off || tasks.refusal ? null : <ListSkeleton loadingText={t('loading')} />)
           : section === 'sessions' ? (fresh && sessions?.items.length ? <InventoryCheckSessionsList items={sessions.items} t={t} onOpen={item => {
@@ -1806,7 +1805,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
         {sheetTask ? <InventoryCheckTaskDetailsSheet key={sheetTask.id} task={sheetTask} t={t} compact={compact} busy={tasks.busy || controlsLocked} inTask={taskView && sheetTask.id === taskId}
           canWork={access.canWorkTasks} canIssue={tasks.board?.capabilities.issue === true} seeStock={access.fields.stock} onClose={() => setDetailsId('')}
           onOpen={() => { leaveSheet(); onSelect({ branchId: String(sheetTask.branch_id), sessionId: '', taskId: sheetTask.id }) }} onApprove={task => { leaveSheet(); void approveTask(task) }}
-          onPickup={() => { leaveSheet(); void pickupTask(sheetTask) }} onRelease={() => { leaveSheet(); void releaseTask(sheetTask) }} onRecount={task => { leaveSheet(); void recountTask(task) }} onCloseTask={() => { leaveSheet(); void closeTask(sheetTask) }} /> : null}
+          onPickup={() => { leaveSheet(); void pickupTask(sheetTask) }} onRelease={() => { leaveSheet(); void releaseTask(sheetTask) }} onRecount={task => { leaveSheet(); void recountTask(task) }} onCountHistory={id => { leaveSheet(); setHistoryTarget(id); setHistoryPage(1) }} onCloseTask={() => { leaveSheet(); void closeTask(sheetTask) }} /> : null}
         {sheetCount ? <InventoryCheckCountDetailsSheet key={sheetCount.id} count={sheetCount} t={t} compact={compact} busy={tasks.busy || controlsLocked} onClose={() => setCountId('')}
           onOpen={() => { leaveSheet(); setSection('products'); onSelect({ branchId: String(sheetCount.branch_id), sessionId: sheetCount.id, creatorName: sheetCount.creator_name ?? null, fromTasks: true }) }}
           onApprove={() => { leaveSheet(); void approveCount(sheetCount) }} onHistory={() => { leaveSheet(); setHistoryTarget(sheetCount.id); setHistoryPage(1) }} /> : null}

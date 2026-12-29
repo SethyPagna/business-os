@@ -69,6 +69,8 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
     /** What a details read answers beyond the board row, by task id: the units that differ, the history, how it closed. */
     details: new Map<string, { stock_differences?: Array<Record<string, unknown>> | null; events?: Array<Record<string, unknown>>; closed?: Record<string, unknown> | null }>(),
     notices: [] as Array<{ text: string; tone: string }>,
+    /** What a count's history read answers. */
+    history: [] as Array<Record<string, unknown>>,
     guard: null as null | ReturnType<typeof dirtyWork.getDirtyWork>,
     user: viewerUser('employee') as ReturnType<typeof viewerUser>,
     language: 'en' as 'en' | 'km',
@@ -152,7 +154,7 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
         return JSON.parse(JSON.stringify({ item, items: [] }))
       },
       readInventoryCheckSessionUnitsAll: async () => ({ units: [] }),
-      readInventoryCheckHistory: async (id: string) => { record('history', { id }); return { items: [], total: 0, page: 1, pageSize: 20 } },
+      readInventoryCheckHistory: async (id: string) => { record('history', { id }); return { items: world.history, total: world.history.length, page: 1, pageSize: 20 } },
       readInventoryCheckTasks: async (branchId: string | number, _signal?: AbortSignal, closedPage = 1, filters: Record<string, unknown> = {}) => {
         record('tasks', { branchId, closedPage, ...filters })
         if (world.boardStatus === 404) throw Object.assign(new Error('Not found'), { status: 404, code: 'not_found' })

@@ -73,6 +73,11 @@ export function reopenedText(t: Translator, reopened: TaskReopened): string {
   return [why, fmtDateTime24(reopened.at), typeof reopened.by === 'string' && reopened.by ? `@${reopened.by}` : ''].filter(Boolean).join(' · ')
 }
 
+/** "Stock changed: 3 products": how many products of a waiting count had stock moves since they were counted. */
+export function stockChangedText(t: Translator, count: number): string {
+  return count === 1 ? label(t, 'inventory_check_task_stock_changed_one', 'Stock changed: 1 product') : label(t, 'inventory_check_task_stock_changed_many', 'Stock changed: {count} products').replace('{count}', String(count))
+}
+
 export function pickerText(t: Translator, name: string): string {
   return label(t, 'inventory_check_task_picked_up_by', 'Picked up by {name}').replace('{name}', `@${name}`)
 }
