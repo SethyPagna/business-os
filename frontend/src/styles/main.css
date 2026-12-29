@@ -218,7 +218,7 @@ body.lang-km .section-title {
 }
 
 /* The details of a row stand at the right (kit/Fold.tsx): the page keeps clear of them, so nothing is covered. */
-body[data-fold-docked='md'] main { padding-right: calc(336px + env(safe-area-inset-right, 0px)); }
+body[data-fold-docked='md'] main { padding-right: calc(368px + env(safe-area-inset-right, 0px)); }
 body[data-fold-docked='lg'] main { padding-right: calc(400px + env(safe-area-inset-right, 0px)); }
 
 /* `.page-scroll > h1` further down sets 1.1 for the 28px page title -- display
