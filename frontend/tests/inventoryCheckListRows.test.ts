@@ -142,7 +142,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     const s = await mount({ drafts: { 501: { selected: true, count: '8', checked: true, note: '' }, 502: { selected: true, count: '3', checked: false, note: 'Shelf short' }, 503: { selected: false, count: '9', checked: false, note: '' } } })
     assert.equal(inRow(s, 501, 'data-check-count').getAttribute('placeholder'), '8', 'the placeholder is the stock now')
     assert.equal(allInRow(s, 501, 'data-check-draft-note').length, 0, 'a matching count needs no note')
-    const draftNote = inRow(s, 502, 'data-check-draft-note')
+    inRow(s, 502, 'data-check-draft-note')
     assert.equal(allInRow(s, 502, 'data-check-difference')[0].textContent, '−2', 'the difference is shown with its sign')
     const noteOf = () => s.findAll(node => isCauseNote(node) && row(s, 502).contains(node))[0]
     assert.equal((noteOf() as unknown as { value?: string }).value, 'Shelf short')

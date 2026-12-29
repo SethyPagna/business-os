@@ -54,14 +54,16 @@ async function setUnits(w) {
   const read = (await ic(w, 'admin', 'GET', `/tasks/${task}`)).json
   assert.equal(read.task.branch_id, BRANCH)
   const units = read.stock_differences
+  // What the counter said goes with the line: a reason and a note below stock, a note alone above it (harness/explained-counts.cjs).
+  const above = { note: 'Count differs from stock' }, below = { stock_reason: 'Correction', ...above }
   const strip = ({ spread: _spread, ...u }) => ({ ...u, counted_at: typeof u.counted_at })
   assert.deepEqual(units.map(strip), [
-    { product_id: 100, name: 'Item 100', scope: 'branch', batch_id: null, received_at: null, counted: 6, stock_now: 10, seen: 10, counted_at: 'string', moved_since_count: false },
-    { product_id: 130, name: 'Lotted 130', scope: 'lot', batch_id: 1301, received_at: '2026-09-02', counted: 2, stock_now: 3, branch_now: 10, seen: 3, counted_at: 'string', moved_since_count: false },
-    { product_id: 130, name: 'Lotted 130', scope: 'lot', batch_id: 1302, received_at: '2026-09-09', counted: 9, stock_now: 7, branch_now: 10, seen: 7, counted_at: 'string', moved_since_count: false },
-    { product_id: 131, name: 'Lotted 131', scope: 'branch', batch_id: units[3].batch_id, received_at: '2026-09-02', counted: 8, stock_now: 10, seen: 10, counted_at: 'string', moved_since_count: false },
-    { product_id: 132, name: 'Lotted 132', scope: 'branch', batch_id: units[4].batch_id, received_at: units[4].received_at, counted: 7, stock_now: 11, seen: 10, counted_at: 'string', moved_since_count: true },
-    { product_id: 133, name: 'Lotted 133', scope: 'branch', batch_id: units[5].batch_id, received_at: units[5].received_at, counted: 12, stock_now: 10, seen: 10, counted_at: 'string', moved_since_count: false },
+    { ...below, product_id: 100, name: 'Item 100', scope: 'branch', batch_id: null, received_at: null, counted: 6, stock_now: 10, seen: 10, counted_at: 'string', moved_since_count: false },
+    { ...above, product_id: 130, name: 'Lotted 130', scope: 'lot', batch_id: 1301, received_at: '2026-09-02', counted: 2, stock_now: 3, branch_now: 10, seen: 3, counted_at: 'string', moved_since_count: false },
+    { ...above, product_id: 130, name: 'Lotted 130', scope: 'lot', batch_id: 1302, received_at: '2026-09-09', counted: 9, stock_now: 7, branch_now: 10, seen: 7, counted_at: 'string', moved_since_count: false },
+    { ...below, product_id: 131, name: 'Lotted 131', scope: 'branch', batch_id: units[3].batch_id, received_at: '2026-09-02', counted: 8, stock_now: 10, seen: 10, counted_at: 'string', moved_since_count: false },
+    { ...below, product_id: 132, name: 'Lotted 132', scope: 'branch', batch_id: units[4].batch_id, received_at: units[4].received_at, counted: 7, stock_now: 11, seen: 10, counted_at: 'string', moved_since_count: true },
+    { ...above, product_id: 133, name: 'Lotted 133', scope: 'branch', batch_id: units[5].batch_id, received_at: units[5].received_at, counted: 12, stock_now: 10, seen: 10, counted_at: 'string', moved_since_count: false },
   ], 'one unit per received-date line, one total unit per plain count, the lot of a total the approval plan chooses')
   assert.ok([1311, 1312].includes(units[3].batch_id), 'a branch total lands on a lot of the product')
   assert.equal(units[3].batch_id, 1311, 'a total lands on the oldest lot holding stock first, as the till takes (owner A203)')

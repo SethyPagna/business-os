@@ -19,7 +19,7 @@ const reasonOf = (units) => units.reduce((sum, unit) => sum + unit.counted - uni
 const post = (w, units) => w.call('admin', 'POST', '/api/inventory/adjust', page.rowSetBody(units, BRANCH, 'Inventory check', w.rid('inventory_set'), reasonOf(units)))
 const submitAfter = async (w, draft, taskId) => {
   const lots = lotsRules.lotLines(draft.lots)
-  const answer = await ic(w, 'emp1', 'POST', '/submissions', { branchId: BRANCH, requestId: w.rid('sub'), ...(taskId ? { taskId } : {}), lines: [{ productId: PRODUCT, countedQuantity: Number(draft.count), seenQuantity: draft.seen, checked: false, ...(draft.note ? { note: draft.note } : {}), ...(lots.length ? { lots } : {}) }] })
+  const answer = await ic(w, 'emp1', 'POST', '/submissions', { branchId: BRANCH, requestId: w.rid('sub'), ...(taskId ? { taskId } : {}), lines: [{ productId: PRODUCT, countedQuantity: Number(draft.count), seenQuantity: draft.seen, checked: false, ...(draft.note ? { note: draft.note, ...(Number(draft.count) < draft.seen ? { stock_reason: 'Correction' } : {}) } : {}), ...(lots.length ? { lots } : {}) }] })
   assert.equal(answer.status, 201, JSON.stringify(answer.json))
 }
 const afterSet = (w, draft) => page.draftAfterSet(draft, branchQty(w), new Map(dates(w).map((d) => [d.batchId, d.quantity])))
