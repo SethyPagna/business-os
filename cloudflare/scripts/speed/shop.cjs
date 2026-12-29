@@ -1,7 +1,7 @@
 'use strict'
 // A small made-up shop for the speed measurement: enough products, lots and stock for the requests measured, a little sales
 // history for the dashboard and the reports, one administrator, and clerks whose devices are already known. The same
-// statements fill D1 and, through the copy tool, Turso.
+// statements reach Turso through the copy tool.
 
 const PRODUCTS = 120
 const FIRST_PRODUCT = 1000
@@ -73,6 +73,3 @@ function shopStatements(password) {
 }
 
 module.exports = { shopSql, shopStatements, products, deviceOf, CLERK_KEYS, ADMIN_ID, CLERK_IDS, STOCK, PRODUCTS, KHMER }
-
-// node scripts/speed/shop.cjs <file>: the shop as SQL for `wrangler d1 execute --file` (SPEED_PASSWORD).
-if (require.main === module) require('node:fs').writeFileSync(process.argv[2], `${shopStatements(process.env.SPEED_PASSWORD).join(';\n')};\n`)

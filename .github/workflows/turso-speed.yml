@@ -1,6 +1,7 @@
 # Speed of the app on Turso through a throw-away Worker placed like the shop's (cloudflare/scripts/speed/).
-# It makes the Worker and everything it needs, fills the Turso TEST database and an empty D1 with the same made-up shop,
-# measures the same requests on both, then removes all of it and empties the test database, whatever happened.
+# It makes the Worker and what it needs, sees it reach the Turso TEST database, and only then fills that database with a
+# made-up shop: a start that fails costs no rows. It measures, then removes all of it and empties the test database, whatever
+# happened.
 # Starts by pushing a branch named lane/turso-go-r4-*; a branch named lane/turso-go-r4-clean-* only removes.
 # Held to these rules by cloudflare/scripts/test-turso-speed-workflow-pure.cjs.
 name: Turso speed
@@ -84,6 +85,22 @@ jobs:
             "$name=$value" >> $env:GITHUB_ENV
           }
 
+      - name: Make the Worker and see it reach the empty test database
+        if: ${{ env.MEASURE == 'yes' }}
+        working-directory: cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TURSO_TEST_DB_URL: ${{ secrets.TURSO_TEST_DB_URL }}
+          TURSO_TEST_AUTH_TOKEN: ${{ secrets.TURSO_TEST_AUTH_TOKEN }}
+        run: |
+          node scripts/speed/deploy.cjs make
+          if ($LASTEXITCODE) { exit 1 }
+          node scripts/speed/deploy.cjs deploy
+          if ($LASTEXITCODE) { exit 1 }
+          Get-Content $env:GITHUB_ENV | Where-Object { $_ -like 'SPEED_URL=*' } | Select-Object -Last 1 | ForEach-Object { $env:SPEED_URL = $_.Substring(10) }
+          node scripts/speed/measure.cjs start
+
       - name: Fill the test database with the made-up shop
         if: ${{ env.MEASURE == 'yes' }}
         working-directory: cloudflare
@@ -97,45 +114,13 @@ jobs:
           TURSO_TEST_AUTH_TOKEN: ${{ secrets.TURSO_TEST_AUTH_TOKEN }}
         run: node scripts/test-db-copy-native.cjs
 
-      - name: Make the Worker's resources and measure on D1
+      - name: Measure
         if: ${{ env.MEASURE == 'yes' }}
         working-directory: cloudflare
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          SPEED_SHOP_SQL: ${{ runner.temp }}/speed-shop.sql
-          SPEED_RESULTS_DIR: ${{ runner.temp }}/speed-results
-          SPEED_BACKEND: d1
-        run: |
-          node scripts/speed/shop.cjs $env:SPEED_SHOP_SQL
-          if ($LASTEXITCODE) { exit 1 }
-          node scripts/speed/deploy.cjs make
-          if ($LASTEXITCODE) { exit 1 }
-          node scripts/speed/deploy.cjs deploy d1
-          if ($LASTEXITCODE) { exit 1 }
-          Get-Content $env:GITHUB_ENV | Where-Object { $_ -like 'SPEED_URL=*' } | Select-Object -Last 1 | ForEach-Object { $env:SPEED_URL = $_.Substring(10) }
-          Start-Sleep -Seconds 30
-          node scripts/speed/measure.cjs
-
-      - name: Publish on Turso and measure the same
-        if: ${{ env.MEASURE == 'yes' }}
-        working-directory: cloudflare
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          TURSO_TEST_DB_URL: ${{ secrets.TURSO_TEST_DB_URL }}
-          TURSO_TEST_AUTH_TOKEN: ${{ secrets.TURSO_TEST_AUTH_TOKEN }}
           SPEED_RESULTS_DIR: ${{ runner.temp }}/speed-results
           SPEED_FILLED: ${{ runner.temp }}/speed-results/rehearsal-fill.json
-          SPEED_BACKEND: turso
-        run: |
-          node scripts/speed/deploy.cjs deploy turso
-          if ($LASTEXITCODE) { exit 1 }
-          Get-Content $env:GITHUB_ENV | Where-Object { $_ -like 'SPEED_URL=*' } | Select-Object -Last 1 | ForEach-Object { $env:SPEED_URL = $_.Substring(10) }
-          Start-Sleep -Seconds 30
-          node scripts/speed/measure.cjs
-          if ($LASTEXITCODE) { exit 1 }
-          node scripts/speed/measure.cjs compare
+        run: node scripts/speed/measure.cjs
 
       - name: Remove the Worker and everything it made
         if: ${{ always() }}

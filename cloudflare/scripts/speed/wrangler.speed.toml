@@ -1,5 +1,6 @@
 # The throw-away Worker of the speed measurement (.github/workflows/turso-speed.yml). It is made and removed by
-# scripts/speed/deploy.cjs, which fills the ids in; nothing here belongs to any shop. No domain, no crons, no queues.
+# scripts/speed/deploy.cjs, which fills the id in; nothing here belongs to any shop. No domain, no crons, no queues, no D1:
+# with Turso in use the app asks for none.
 name = "business-os-turso-speed"
 main = "entry.ts"
 compatibility_date = "2026-07-01"
@@ -10,18 +11,6 @@ workers_dev = true
 [placement]
 mode = "targeted"
 region = "aws:ap-southeast-1"
-
-[[d1_databases]]
-binding = "DB"
-database_name = "business-os-turso-speed-db"
-database_id = "__DB_ID__"
-migrations_dir = "../../migrations"
-
-[[d1_databases]]
-binding = "IMPORT_DB"
-database_name = "business-os-turso-speed-import"
-database_id = "__IMPORT_DB_ID__"
-migrations_dir = "../../migrations-import"
 
 [[r2_buckets]]
 binding = "ASSETS"
@@ -51,4 +40,4 @@ new_sqlite_classes = ["BroadcastHub"]
 PLAN_TIER = "paid"
 BUSINESS_OS_ORGANIZATION_SLUG = "business-os"
 BUSINESS_OS_ORGANIZATION_NAME = "Business OS"
-# Which database is not set here: deploy.cjs passes it for the Turso publish only.
+# Which database is not set here: deploy.cjs passes it.

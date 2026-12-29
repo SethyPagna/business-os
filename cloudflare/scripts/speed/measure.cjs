@@ -2,9 +2,9 @@
 // Measures the speed Worker from outside. Every time, trip count and database time comes from the Worker itself, so the
 // distance of this machine does not count. Only counts, times and fixed codes are printed or written.
 //   SPEED_URL, SPEED_KEY, SPEED_PASSWORD   the Worker of this run (made in the workflow)
-//   SPEED_BACKEND=turso|d1                 which database that deployment uses; names the results
-//   SPEED_RESULTS_DIR                      where <backend>.json and .txt are written
-//   node scripts/speed/measure.cjs           measure      node scripts/speed/measure.cjs compare   Turso beside D1
+//   SPEED_RESULTS_DIR                      where speed.json and speed.txt are written
+//   node scripts/speed/measure.cjs start     the Worker answers, only with this run's key, and reaches the database
+//   node scripts/speed/measure.cjs           measure
 const fs = require('node:fs')
 const path = require('node:path')
 const { products, deviceOf, ADMIN_ID, CLERK_IDS, KHMER } = require('./shop.cjs')
@@ -25,16 +25,15 @@ const newBook = () => ({ sold: 0, received: 0, saved: [], refusals: {}, unknownW
 const codeText = (code) => (typeof code === 'string' && /^[a-z0-9_]{1,60}$/.test(code) ? code : 'no code')
 
 /**
- * send(method, path, { body, cookie, deviceId }) -> { status, json, speed: [trips, read, written, dbMs, ms], timing, cookies }.
+ * send(method, path, { body, cookie, deviceId }) -> { status, json, speed: [trips, read, written, dbMs, ms], cookies }.
  * `origin` is the address the app sees (admin.<host>).
  */
-async function measure({ send, origin, password, backend, counts = COUNTS, caps = CAPS, say = console.log, runId = Date.now().toString(36) }) {
+async function measure({ send, origin, password, counts = COUNTS, caps = CAPS, say = console.log, runId = Date.now().toString(36) }) {
   const samples = new Map()
   const spent = { read: 0, written: 0 }
   const book = newBook()
   const notMeasured = []
-  // The caps are Turso's; D1's rows cost this run nothing to speak of.
-  const capped = () => backend === 'turso' && (spent.read >= caps.read || spent.written >= caps.written)
+  const capped = () => spent.read >= caps.read || spent.written >= caps.written
   let sequence = 0
   const key = (label) => `speed-${runId}-${label}-${++sequence}`
 
@@ -42,11 +41,7 @@ async function measure({ send, origin, password, backend, counts = COUNTS, caps 
   async function ask(label, method, url, options = {}) {
     const answer = await send(method, url, options)
     const [trips, read, written, databaseMs, ms] = answer.speed
-    // D1 has no trip counter here: the app's own timing header says how often it asked, and how long the database took.
-    const d1 = /d1;dur=([\d.]+);desc="rr=(\d+) rw=(\d+)[^"]*", d1n;desc="(\d+)"/.exec(answer.timing || '')
-    const one = backend === 'd1' && d1
-      ? { ms, trips: Number(d1[4]), databaseMs: Number(d1[1]), read: Number(d1[2]), written: Number(d1[3]) }
-      : { ms, trips: backend === 'd1' ? null : trips, databaseMs: backend === 'd1' ? null : databaseMs, read, written }
+    const one = { ms, trips, databaseMs, read, written }
     spent.read += one.read
     spent.written += one.written
     const ok = answer.status >= 200 && answer.status < 300
@@ -225,7 +220,7 @@ async function measure({ send, origin, password, backend, counts = COUNTS, caps 
     limit('Fast Stock In with 24 lines, 95 of 100 ms', of('Fast Stock In, 24 lines')?.ms.p95, 2999),
     { name: 'no sale lost, doubled or refused, and stock fits', met: clean ? 'yes' : 'no' },
   ]
-  const result = { backend, requests, tills, check, devices, limits, rows: spent, notMeasured }
+  const result = { requests, tills, check, devices, limits, rows: spent, notMeasured }
   say(textOf(result))
   return result
 }
@@ -234,7 +229,7 @@ const pair = (one) => `${one.median ?? '-'} / ${one.p95 ?? '-'}`
 function textOf(result) {
   return [
     // The largest value beside the others: an answer served from a cache then shows as one.
-    `${result.backend}: request | answered | Worker ms median / 95 / max | trips median / max | database ms median / 95 | rows written | refused`,
+    `request | answered | Worker ms median / 95 / max | trips median / max | database ms median / 95 | rows written | refused`,
     ...result.requests.map((one) => `${one.label} | ${one.n} | ${pair(one.ms)} / ${one.ms.max ?? '-'} | ${one.trips.median ?? '-'} / ${one.trips.max ?? '-'} | ${pair(one.databaseMs)} | ${one.rowsWritten ?? '-'} | ${Object.entries(one.refused).map(([code, n]) => `${n} x ${code}`).join(', ') || 'none'}`),
     `four tills: ${result.tills.sold} sales in ${result.tills.seconds} s`,
     `after: ${result.check.saved} sales answered as saved, ${result.check.lost} lost, ${result.check.doubled} doubled, ${result.check.notAnswered} saved but not answered; stock off by ${result.check.stockOff.join(' / ')} (branch / lots / products); ${result.check.productsApart} products where branch and lots differ`,
@@ -245,25 +240,28 @@ function textOf(result) {
   ].join('\n')
 }
 
-/** "Turso x times D1", request by request, from the two result files. */
-function compare(turso, d1) {
-  const times = (a, b) => (a != null && b ? Math.round((a / b) * 10) / 10 : '-')
-  return ['request | Turso ms median / 95 | D1 ms median / 95 | Turso x D1 (median, 95)',
-    ...turso.requests.map((one) => {
-      const other = d1.requests.find((two) => two.label === one.label)
-      return `${one.label} | ${pair(one.ms)} | ${other ? pair(other.ms) : '-'} | ${times(one.ms.median, other?.ms.median)}, ${times(one.ms.p95, other?.ms.p95)}`
-    })].join('\n')
-}
-
 /** `send` over HTTP to the deployed Worker. */
 function httpSend(base, speedKey, origin) {
   return async (method, url, { body, cookie, deviceId } = {}) => {
     const response = await fetch(`${base}${url}`, { method, redirect: 'manual', signal: AbortSignal.timeout(120_000),
       headers: { 'x-speed-key': speedKey, 'content-type': 'application/json', 'sec-fetch-site': 'same-origin', origin, ...(cookie ? { cookie } : {}), ...(deviceId ? { 'x-device-id': deviceId } : {}) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }) }).catch(() => null)
-    if (!response) return { status: 0, json: { code: 'no_answer' }, speed: [0, 0, 0, 0, 0], timing: '', cookies: '' }
+    if (!response) return { status: 0, json: { code: 'no_answer' }, speed: [0, 0, 0, 0, 0], cookies: '' }
     return answerOf(response)
   }
+}
+
+/** A new address needs a while to answer everywhere. Costs one row: `ping(key)` asks SELECT 1. */
+async function started(ping, key, { tries = 24, pause = 5000 } = {}) {
+  let answer
+  for (let i = 0; i < tries; i += 1) {
+    answer = await ping(key)
+    if (answer.status === 200 && answer.speed[0] === 1) break
+    await new Promise((resolve) => setTimeout(resolve, pause))
+  }
+  if (answer.status !== 200 || answer.speed[0] !== 1) throw new Error(`the Worker does not reach the database: ${answer.status} ${codeText(answer.json?.code)}`)
+  if ((await ping('wrong')).status !== 404) throw new Error('the Worker answers without the key of this run')
+  console.log('the Worker answers with its key alone and reaches the database')
 }
 
 async function answerOf(response) {
@@ -272,38 +270,31 @@ async function answerOf(response) {
   try { json = JSON.parse(text) } catch { json = null }
   const speed = String(response.headers.get('x-speed') || '0,0,0,0,0').split(',').map(Number)
   const cookies = (response.headers.getSetCookie?.() ?? []).map((one) => one.split(';')[0]).join('; ')
-  return { status: response.status, json, speed, timing: response.headers.get('server-timing') || '', cookies }
+  return { status: response.status, json, speed, cookies }
 }
 
 async function main() {
   const folder = process.env.SPEED_RESULTS_DIR
   const file = (name) => path.join(folder, name)
-  const summaryTo = (text) => { if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\`\`\`\n${text}\n\`\`\`\n`) }
-  if (process.argv[2] === 'compare') {
-    const [turso, d1] = ['turso', 'd1'].map((name) => JSON.parse(fs.readFileSync(file(`${name}.json`), 'utf8')))
-    const text = compare(turso, d1)
-    console.log(text)
-    fs.writeFileSync(file('compare.txt'), `${text}\n`)
-    return summaryTo(text)
-  }
   const base = String(process.env.SPEED_URL || '').replace(/\/+$/, '')
-  const { SPEED_KEY: speedKey, SPEED_PASSWORD: password, SPEED_BACKEND: backend } = process.env
-  if (!base || !speedKey || !password || !['turso', 'd1'].includes(backend)) throw new Error('SPEED_URL, SPEED_KEY, SPEED_PASSWORD and SPEED_BACKEND are needed')
+  const { SPEED_KEY: speedKey, SPEED_PASSWORD: password } = process.env
+  if (!base || !speedKey || !password) throw new Error('SPEED_URL, SPEED_KEY and SPEED_PASSWORD are needed')
   const host = new URL(base)
   const origin = `${host.protocol}//admin.${host.host}`
   // The run's caps cover filling the test database too: what that wrote is taken off.
-  const filled = backend === 'turso' && process.env.SPEED_FILLED ? JSON.parse(fs.readFileSync(process.env.SPEED_FILLED, 'utf8')).report.totals : null
+  if (process.argv[2] === 'start') return started((key) => httpSend(base, key, origin)('GET', '/__speed/ping'), speedKey)
+  const filled = process.env.SPEED_FILLED ? JSON.parse(fs.readFileSync(process.env.SPEED_FILLED, 'utf8')).report.totals : null
   const caps = filled ? { read: CAPS.read - filled.rowsRead - filled.chargedRead, written: CAPS.written - filled.rowsWritten - filled.chargedWritten } : CAPS
-  const result = await measure({ send: httpSend(base, speedKey, origin), origin, password, backend, caps })
+  const result = await measure({ send: httpSend(base, speedKey, origin), origin, password, caps })
   if (folder) {
     fs.mkdirSync(folder, { recursive: true })
-    fs.writeFileSync(file(`${backend}.json`), JSON.stringify(result, null, 1))
-    fs.writeFileSync(file(`${backend}.txt`), `${textOf(result)}\n`)
+    fs.writeFileSync(file('speed.json'), JSON.stringify(result, null, 1))
+    fs.writeFileSync(file('speed.txt'), `${textOf(result)}\n`)
   }
-  summaryTo(textOf(result))
+  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\`\`\`\n${textOf(result)}\n\`\`\`\n`)
 }
 
-module.exports = { measure, compare, answerOf, textOf, COUNTS, CAPS }
+module.exports = { measure, started, answerOf, COUNTS, CAPS }
 
 // A message of fetch could carry the address, so only the message of our own checks is printed.
 if (require.main === module) main().catch((error) => { console.log(`stopped: ${String(error.message).split('\n')[0].replace(/https?:\/\/\S+/g, '[address]').slice(0, 200)}`); process.exitCode = 1 })

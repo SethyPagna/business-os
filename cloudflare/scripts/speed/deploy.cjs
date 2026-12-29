@@ -1,17 +1,16 @@
 'use strict'
 // Makes, deploys and removes the throw-away speed Worker and everything it needs. Run only by the turso-speed workflow.
-//   node scripts/speed/deploy.cjs make          two D1 databases, a KV namespace, an R2 bucket; fills the D1 (SPEED_SHOP_SQL)
-//   node scripts/speed/deploy.cjs deploy d1     the Worker on its own D1
-//   node scripts/speed/deploy.cjs deploy turso  the same Worker on the Turso test database
-//   node scripts/speed/deploy.cjs remove        everything above; safe to run again, and alone
-// Wrangler's own output is never printed: it carries ids and the account's address.
+//   node scripts/speed/deploy.cjs make      a KV namespace and an R2 bucket
+//   node scripts/speed/deploy.cjs deploy    the Worker, on the Turso test database
+//   node scripts/speed/deploy.cjs remove    everything above; safe to run again, and alone
+// Of wrangler's own output only the reason of a failure is printed, masked: the rest carries ids and the account's address.
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { spawnSync } = require('node:child_process')
 
 const NAME = 'business-os-turso-speed'
-const NAMES = { db: `${NAME}-db`, importDb: `${NAME}-import`, bucket: `${NAME}-files`, kv: `${NAME}-cache` }
+const NAMES = { bucket: `${NAME}-files`, kv: `${NAME}-cache` }
 const HERE = __dirname
 const TEMPLATE = path.join(HERE, 'wrangler.speed.toml')
 const CONFIG = path.join(HERE, 'wrangler.speed.generated.toml')
@@ -31,10 +30,32 @@ function wrangler(args, input, spawn = spawnSync) {
   }
 }
 
-/** Runs one command that must work. What failed is named with Cloudflare's error code and nothing else. */
+/** Whatever could name the account, a person, a database or a key. */
+const PRIVATE_ENV = ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID', 'TURSO_TEST_DB_URL', 'TURSO_TEST_AUTH_TOKEN', 'SPEED_KEY', 'SPEED_PASSWORD']
+function masked(text) {
+  let out = text
+  for (const name of PRIVATE_ENV) if (process.env[name]) out = out.split(process.env[name]).join('[secret]')
+  return out
+    .replace(/\b\w+:\/\/[^\s"'`)]+/g, '[address]')
+    .replace(/[^\s"'`(]+@[^\s"'`)]+/g, '[mail]')
+    .replace(/\b[\w-]+(?:\.[\w-]+)+\.(?:dev|io|com|net|org)\b/gi, '[address]')
+    .replace(/(["'`])(?:(?!\1).)*\baccount\b(?:(?!\1).)*\1/gi, '[account]')
+    .replace(/\baccounts?\/[^\s/]+/gi, 'accounts/[id]')
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{20,}|\b[0-9a-f]{24,}\b/gi, '[id]')
+    .replace(/[A-Za-z0-9+/_=-]{32,}/g, '[key]')
+}
+
+/** Why a command failed: its first error line and the one after it, which often holds the reason. */
+function reasonOf(out) {
+  const lines = out.replace(/\x1b\[[0-9;]*m/g, '').split('\n').map((line) => line.trim()).filter(Boolean)
+  const at = lines.findIndex((line) => /\[ERROR\]|\berror\b|\bfailed\b/i.test(line))
+  return masked((at < 0 ? lines.slice(-2) : lines.slice(at, at + 2)).join(' ')).slice(0, 300) || 'no answer'
+}
+
+/** Runs one command that must work; a failure says why. */
 function must(step, args, input) {
   const result = wrangler(args, input)
-  if (!result.ok) throw new Error(`${step} failed ${/\[code: (\d+)\]/.exec(result.out)?.[1] ?? ''}`.trim())
+  if (!result.ok) throw new Error(`${step} failed: ${reasonOf(result.out)}`)
   console.log(`${step}: done`)
   return result.out
 }
@@ -45,42 +66,25 @@ const found = (step, out, pattern) => {
   return value
 }
 
-/** The template with this run's ids. */
-const configOf = (template, ids) => template.replace('__DB_ID__', ids.db).replace('__IMPORT_DB_ID__', ids.importDb).replace('__KV_ID__', ids.kv)
+/** The template with this run's cache. */
+const configOf = (template, kvId) => template.replace('__KV_ID__', kvId)
 
-/** The Turso publish alone names the database; no config file of this repository does. */
-const publishArgs = (backend) => ['deploy', '-c', CONFIG, ...(backend === 'turso' ? ['--var', 'DB_BACKEND:libsql'] : [])]
-
-const IDS = path.join(HERE, 'speed-ids.generated.json')
-const writeConfig = () => fs.writeFileSync(CONFIG, configOf(fs.readFileSync(TEMPLATE, 'utf8'), JSON.parse(fs.readFileSync(IDS, 'utf8'))))
+/** The publish names the database; no config file of this repository does. */
+const publishArgs = () => ['deploy', '-c', CONFIG, '--var', 'DB_BACKEND:libsql']
 
 function make() {
-  const uuid = /database_id\s*=\s*"([0-9a-f-]{36})"|"database_id"\s*:\s*"([0-9a-f-]{36})"/i
-  const database = (step, name) => {
-    const match = uuid.exec(must(step, ['d1', 'create', name, '--location', 'apac']))
-    if (!match) throw new Error(`${step}: no id in the answer`)
-    return match[1] ?? match[2]
-  }
-  const ids = { db: database('database', NAMES.db), importDb: database('import database', NAMES.importDb) }
-  ids.kv = found('cache', must('cache', ['kv', 'namespace', 'create', NAMES.kv]), /\bid"?\s*[=:]\s*"([0-9a-f]{32})"/i)
+  const kvId = found('cache', must('cache', ['kv', 'namespace', 'create', NAMES.kv]), /\bid"?\s*[=:]\s*"([0-9a-f]{32})"/i)
   must('file bucket', ['r2', 'bucket', 'create', NAMES.bucket])
-  fs.writeFileSync(IDS, JSON.stringify(ids))
-  writeConfig()
-  must('database updates', ['d1', 'migrations', 'apply', NAMES.db, '--remote', '-c', CONFIG])
-  must('import database updates', ['d1', 'migrations', 'apply', NAMES.importDb, '--remote', '-c', CONFIG])
-  must('the made-up shop', ['d1', 'execute', NAMES.db, '--remote', '-y', '-c', CONFIG, '--file', process.env.SPEED_SHOP_SQL])
+  fs.writeFileSync(CONFIG, configOf(fs.readFileSync(TEMPLATE, 'utf8'), kvId))
 }
 
-function deploy(backend) {
-  writeConfig()
-  const out = must(`publish on ${backend}`, publishArgs(backend))
-  const url = found('publish', out, /(https:\/\/business-os-turso-speed\.[a-z0-9-]+\.workers\.dev)/i)
-  const secrets = { SPEED_KEY: process.env.SPEED_KEY }
-  if (backend === 'turso') Object.assign(secrets, { TURSO_DB_URL: process.env.TURSO_TEST_DB_URL, TURSO_AUTH_TOKEN: process.env.TURSO_TEST_AUTH_TOKEN })
+function deploy() {
+  const secrets = { SPEED_KEY: process.env.SPEED_KEY, TURSO_DB_URL: process.env.TURSO_TEST_DB_URL, TURSO_AUTH_TOKEN: process.env.TURSO_TEST_AUTH_TOKEN }
   if (Object.values(secrets).some((value) => !value)) throw new Error('a secret of this run is missing')
+  const url = found('publish', must('publish', publishArgs()), /(https:\/\/business-os-turso-speed\.[a-z0-9-]+\.workers\.dev)/i)
+  console.log(`::add-mask::${url}`)
   // From standard input: no secret is ever a file or an argument.
   must('secrets', ['secret', 'bulk', '-c', CONFIG], JSON.stringify(secrets))
-  console.log(`::add-mask::${url}`)
   if (process.env.GITHUB_ENV) fs.appendFileSync(process.env.GITHUB_ENV, `SPEED_URL=${url}\n`)
 }
 
@@ -98,7 +102,6 @@ function leftovers(run = wrangler) {
       left.push(`${what} (list not read)`)
     }
   }
-  listed('database', ['d1', 'list', '--json'], (text) => jsonList(text).map((one) => one.name))
   listed('cache', ['kv', 'namespace', 'list'], (text) => jsonList(text).map((one) => one.title))
   listed('file bucket', ['r2', 'bucket', 'list'], (text) => {
     if (!text.includes('Listing buckets')) throw new Error('not a list')
@@ -117,33 +120,34 @@ function leftovers(run = wrangler) {
 
 /** Every step is tried, whatever the one before did; then the account is read, and what is still there is named. */
 function remove() {
-  const attempt = (what, args) => console.log(`${wrangler(args).ok ? 'removed' : 'not removed'}: ${what}`)
+  const attempt = (what, args) => {
+    const result = wrangler(args)
+    console.log(result.ok ? `removed: ${what}` : `not removed: ${what} (${reasonOf(result.out)})`)
+  }
   attempt('the Worker', ['delete', '--name', NAME, '--force'])
-  attempt('database', ['d1', 'delete', NAMES.db, '-y'])
-  attempt('import database', ['d1', 'delete', NAMES.importDb, '-y'])
   const list = wrangler(['kv', 'namespace', 'list'])
   if (list.ok) {
     // Only a namespace of exactly this name: the account holds the shop's own too.
     for (const space of jsonList(list.stdout).filter((one) => one.title === NAMES.kv)) attempt('cache', ['kv', 'namespace', 'delete', '--namespace-id', space.id])
   }
   attempt('file bucket', ['r2', 'bucket', 'delete', NAMES.bucket])
-  for (const file of [CONFIG, IDS]) fs.rmSync(file, { force: true })
+  fs.rmSync(CONFIG, { force: true })
   const left = leftovers()
   if (left.length) throw new Error(`still there, remove by hand: ${left.join(', ')}`)
   console.log('nothing of this run is left')
 }
 
-module.exports = { configOf, publishArgs, wrangler, leftovers, NAME, NAMES }
+module.exports = { configOf, publishArgs, wrangler, leftovers, reasonOf, NAME, NAMES }
 
 if (require.main === module) {
-  const [command, backend] = process.argv.slice(2)
+  const command = process.argv[2]
   try {
     if (command === 'make') make()
-    else if (command === 'deploy' && ['d1', 'turso'].includes(backend)) deploy(backend)
+    else if (command === 'deploy') deploy()
     else if (command === 'remove') remove()
-    else throw new Error('make, deploy d1|turso, or remove')
+    else throw new Error('make, deploy or remove')
   } catch (error) {
-    console.log(`::error::${String(error.message).split('\n')[0].replace(/https?:\/\/\S+/g, '[address]')}`)
+    console.log(`::error::${masked(String(error.message).split('\n')[0])}`)
     process.exitCode = 1
   }
 }
