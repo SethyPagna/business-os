@@ -232,7 +232,7 @@ await runTest('Review tier: the transport chains the queued-for-review refresh, 
   assert.match(section, /getPermissionTier\?\.\('products'\) === 'review'/)
   assert.equal((section.match(/queuesForReview \? t\('conflict_sent_for_review_state'\)/g) || []).length, 2, 'both dialogs show "Pending approval" as the after-state for a Review-tier account')
   assert.match(section, /onConfirmZero=\{canConfirmZero \?/, 'the $0 button needs products edit and an administrator, not the Full tier')
-  assert.match(section, /onMarkNoBarcode=\{canEditProduct \?/)
+  assert.match(section, /field === 'barcode' \? canEditProduct : canFill/, 'the no-barcode decision needs products edit, so a Review-tier account keeps it')
   assert.ok(!/=== 'full'/.test(section), 'no Full-tier gate remains on the buttons')
 })
 

@@ -490,6 +490,7 @@ export async function reapStalledImportJobs(env: Env): Promise<void> {
   // query run and report its own result/error instead of masking list data.
   if (!candidates) return
 
+  let closed = 0
   if (Number(candidates.active_stale || 0) > 0) {
     const reaped = await db.prepare(`
       UPDATE import_jobs
@@ -500,6 +501,7 @@ export async function reapStalledImportJobs(env: Env): Promise<void> {
     `).run().catch(() => null) // best-effort housekeeping -- a failed reap shouldn't break the list endpoint
     // A stalled import died without a word (cut off, so its queue message ended without a dead-letter visit): this is the first code that knows.
     if (Number(reaped?.changes ?? 0) > 0) {
+      closed += Number(reaped?.changes)
       const { raiseSystemAlarmLater } = await import('../lib/systemAlarm')
       await raiseSystemAlarmLater(env, { kind: 'job', job: 'import' })
     }
@@ -514,14 +516,17 @@ export async function reapStalledImportJobs(env: Env): Promise<void> {
     `).run().catch(() => {})
   }
   if (Number(candidates.cancelling_stale || 0) > 0) {
-    await db.prepare(`
+    const cancelled = await db.prepare(`
       UPDATE import_jobs
       SET status = 'cancelled', phase = 'cancelled', finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP,
           last_error = COALESCE(NULLIF(last_error, ''), 'Cancel never confirmed by the worker -- treated as cancelled after a long timeout.')
       WHERE status = 'cancelling'
         AND updated_at < datetime('now', '-${STALLED_IMPORT_JOB_REAP_MINUTES} minutes')
-    `).run().catch(() => {})
+    `).run().catch(() => null)
+    closed += Number(cancelled?.changes ?? 0)
   }
+  // What such a job saved before it stopped may never have been announced: the kept product lists follow this version. Only when one was closed: this runs at every read of the list.
+  if (closed > 0) await bumpVersion(env, 'products')
 }
 
 app.get('/', async (c) => {

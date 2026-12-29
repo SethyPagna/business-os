@@ -29,8 +29,9 @@ import { loadActivePromotionRules, productPromotedSql, singleRuleAppliesSql } fr
 import { pageFamiliesByKeys, paginateProductFamilies, type FamilyPaginationOptions } from '../lib/familyPagination'
 import { readWebsiteList, websiteMenuSql, type WebsiteList } from '../lib/websiteList'
 import { PORTAL_CONSENT_VERSION, signupPortalAccount, signinPortalAccount, renewPortalConsent, loadPortalMemberView } from '../lib/portalAccounts'
-import { createPortalSession, setPortalCookie, clearPortalCookie, revokePortalSession, getPortalAccountState, portalActorLabel } from '../lib/portalSession'
+import { createPortalSessionReplacingPresented, setPortalCookie, clearPortalCookie, revokePortalSession, getPortalAccountState, portalActorLabel } from '../lib/portalSession'
 import { getPortalLockoutState, recordPortalFailure, clearPortalLockout } from '../lib/portalAuthLockout'
+import { telegramSigninAvailable } from '../lib/portalTelegramGate'
 import { canonicalizePhone } from '../lib/phone'
 import type { Env } from '../index'
 import { actorSnapshot } from '../lib/actorSnapshot'
@@ -523,6 +524,8 @@ export function buildPortalConfig(settings: SettingsMap, env: Env) {
     // (CatalogEditorSurface.tsx) and is deliberately NOT published here: no
     // visitor feature depends on it, and internal readiness has no business
     // on an anonymous response (owner, 2026-09-14).
+    // Where the shop's records are kept, for the privacy policy: 'turso' from the moment this shop's Worker has a Turso address.
+    recordsAt: env.TURSO_DB_URL ? 'turso' : 'cloudflare',
     businessLegalName: settings.business_legal_name || '',
     businessRegistrationNumber: settings.business_registration_number || '',
     businessTagline: settings.customer_portal_business_tagline || '',
@@ -1781,7 +1784,14 @@ async function keepActiveProductIds(env: Env, ids: readonly number[]): Promise<n
   return ids.filter((id) => active.has(id))
 }
 
-type PublicPortalConfig = ReturnType<typeof buildPublicPortalConfig>
+type PublicPortalConfig = ReturnType<typeof buildPublicPortalConfig> & { telegramSignin?: true }
+
+// The website shows "Continue with Telegram" only when this is sent. Without it the answer is the one every shop always got.
+async function withTelegramSignin(env: Env, settings: SettingsMap, publicConfig: PublicPortalConfig): Promise<PublicPortalConfig> {
+  if (settings.customer_portal_telegram_signin_enabled !== 'true') return publicConfig
+  if (await telegramSigninAvailable(env, { enabled: true, bot: settings.customer_portal_telegram_bot_name })) publicConfig.telegramSignin = true
+  return publicConfig
+}
 
 async function withActiveRecommendedProducts(env: Env, publicConfig: PublicPortalConfig): Promise<PublicPortalConfig> {
   publicConfig.recommendedProductIds = await keepActiveProductIds(env, publicConfig.recommendedProductIds)
@@ -1803,7 +1813,8 @@ function portalCatalogTtl(showOutOfStockProducts: boolean): number {
 
 app.get('/config', (c) => servePortalPublic(c, 'config', false, async () => {
   const settings = await loadSettingsMap(c.env)
-  return { value: await withActiveRecommendedProducts(c.env, buildPublicPortalConfig(settings, c.env)), ttl: PORTAL_BODY_TTL_SECONDS }
+  const config = await withTelegramSignin(c.env, settings, buildPublicPortalConfig(settings, c.env))
+  return { value: await withActiveRecommendedProducts(c.env, config), ttl: PORTAL_BODY_TTL_SECONDS }
 }, null))
 
 app.get('/bootstrap', (c) => servePortalPublic(c, 'bootstrap', true, async (_params, keep) => {
@@ -1811,7 +1822,7 @@ app.get('/bootstrap', (c) => servePortalPublic(c, 'bootstrap', true, async (_par
   const showOutOfStockProducts = portalShowsOutOfStock(settings)
   const stockRule = resolvePortalStockRule(settings)
   const [config, meta, catalog] = await Promise.all([
-    withActiveRecommendedProducts(c.env, buildPublicPortalConfig(settings, c.env)),
+    withTelegramSignin(c.env, settings, buildPublicPortalConfig(settings, c.env)).then((base) => withActiveRecommendedProducts(c.env, base)),
     buildPortalMeta(c.env, showOutOfStockProducts, stockRule),
     buildPortalCatalog(c.env, showOutOfStockProducts, portalShowsPrices(settings), stockRule, keep),
   ])
@@ -2542,7 +2553,7 @@ app.post('/auth/signup', async (c) => {
     return c.json({ error: result.error, code: result.code }, result.status as 400 | 409 | 503)
   }
   await clearPortalLockout(c.env, 'signup', ipKey)
-  const session = await createPortalSession(c.env, result.accountId)
+  const session = await createPortalSessionReplacingPresented(c, result.accountId)
   setPortalCookie(c, session.token, session.expiresAt)
   return c.json({ ok: true, account: { membershipId: result.membershipId, name: result.name, email: null } })
 })
@@ -2592,7 +2603,7 @@ app.post('/auth/signin', async (c) => {
     return c.json({ error: result.error, code: result.code }, result.status as 401 | 428 | 503)
   }
   await clearPortalLockout(c.env, 'signin', lockKey)
-  const session = await createPortalSession(c.env, result.accountId)
+  const session = await createPortalSessionReplacingPresented(c, result.accountId)
   setPortalCookie(c, session.token, session.expiresAt)
   const profile = await loadAccountProfile(c.env, result.accountId)
   return c.json({ ok: true, account: profile })

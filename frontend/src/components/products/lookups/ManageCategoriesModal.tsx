@@ -258,9 +258,10 @@ export default function ManageCategoriesModal({ onClose, onReviewSelection, t }:
       field: 'category',
       snapshots,
       label: 'Category product restore',
+      say: { t, notify },
       timeoutMs: PRODUCT_CATEGORY_PRODUCTS_TIMEOUT_MS,
     })
-  }, [])
+  }, [notify, t])
   const runCategoryMutation = useCallback((loader: () => Promise<CategoryMutationResult | undefined>, label: string) => (
     withLoaderTimeout(loader, label, PRODUCT_CATEGORY_MUTATION_TIMEOUT_MS)
   ), [])

@@ -1,10 +1,11 @@
-import { getHubDestinations, useHubSection } from '../shared/hubNavigation.ts'
+import { getHubDestinations, hasPortalMembers, useHubSection } from '../shared/hubNavigation.ts'
 import type { ComponentType, SVGProps } from 'react'
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { Suspense, useEffect, useRef, useState } from 'react'
 import Truck from 'lucide-react/dist/esm/icons/truck.js'
 import Users from 'lucide-react/dist/esm/icons/users.js'
 import Factory from 'lucide-react/dist/esm/icons/factory.js'
+import UserCheck from 'lucide-react/dist/esm/icons/user-check.js'
 import { ConflictIcon } from '../shared/ConflictIcon.ts'
 import { useApp as useAppHook } from '../../AppContext.tsx'
 import { useIsPageActive } from '../shared/pageActivity'
@@ -12,7 +13,7 @@ import HubSectionNav, { type HubSectionDef, readStoredHubSection } from '../shar
 
 type TranslateFn = (key: string) => string | undefined
 type NotifyFn = (message: string, tone?: string) => void
-type ContactTabId = 'customers' | 'suppliers' | 'delivery' | 'duplicates'
+type ContactTabId = 'customers' | 'suppliers' | 'delivery' | 'members' | 'duplicates'
 type ContactTabIcon = ComponentType<SVGProps<SVGSVGElement>>
 
 interface AppContextValue {
@@ -22,6 +23,7 @@ interface AppContextValue {
   navigateTo: (page: string, anchor?: string) => void
   getPermissionTier: (key: string) => string
   hasPermission: (key: string) => boolean
+  settings?: Record<string, unknown>
 }
 
 interface ContactTabDefinition {
@@ -67,6 +69,7 @@ const TABS = (t: TranslateFn): ContactTabDefinition[] => [
   { id: 'customers', label: t('customers') || 'Customers', icon: Users },
   { id: 'suppliers', label: t('suppliers') || 'Suppliers', icon: Factory },
   { id: 'delivery', label: t('pos_delivery') || 'Delivery', icon: Truck },
+  { id: 'members', label: t('members') || 'Members', icon: UserCheck },
   { id: 'duplicates', label: t('possible_duplicates') || 'Conflicts', icon: ConflictIcon },
 ]
 
@@ -75,6 +78,7 @@ const CONTACT_DESC_KEYS: Record<ContactTabId, string> = {
   customers: 'hub_desc_contacts_customers',
   suppliers: 'hub_desc_contacts_suppliers',
   delivery: 'hub_desc_contacts_delivery',
+  members: 'hub_desc_contacts_members',
   duplicates: 'hub_desc_contacts_duplicates',
 }
 
@@ -98,6 +102,7 @@ const CustomersTab = lazyRetry(() => loadCustomersTab().then((module) => ({ defa
 const SuppliersTab = lazyRetry(() => loadSuppliersTab().then((module) => ({ default: module.SuppliersTab })), 'contacts-suppliers-tab')
 const DeliveryTab = lazyRetry(() => loadDeliveryTab().then((module) => ({ default: module.DeliveryTab })), 'contacts-delivery-tab')
 const DuplicatesTab = lazyRetry(() => loadDuplicatesTab(), 'contacts-duplicates-tab')
+const MembersTab = lazyRetry(() => import('./MembersTab.tsx'), 'contacts-members-tab')
 
 function ContactTabFallback({ t, label }: ContactTabFallbackProps) {
   return (
@@ -157,7 +162,8 @@ async function presentCustomerName(id: number): Promise<string> {
 }
 
 export default function Contacts() {
-  const { t, notify, hasPermission, getPermissionTier, can, navigateTo } = useApp()
+  const { t, notify, hasPermission, getPermissionTier, can, navigateTo, settings } = useApp()
+  const showMembers = hasPortalMembers(settings)
   const isActive = useIsPageActive('contacts')
   // Supplier privacy (Part 383 R2): the Suppliers section is admin-managed
   // -- an employee only sees it when granted 'contacts_suppliers' (admins
@@ -167,10 +173,10 @@ export default function Contacts() {
   // presentation, not the security boundary.
   const canSeeSuppliers = hasPermission('contacts_suppliers')
   const [tab, setTab] = useHubSection<ContactTabId>('contacts', () => {
-    const validIds = (['customers', 'suppliers', 'delivery', 'duplicates'] as ContactTabId[]).filter((id) =>
-      id !== 'suppliers' || canSeeSuppliers)
+    const validIds = (['customers', 'suppliers', 'delivery', 'members', 'duplicates'] as ContactTabId[]).filter((id) =>
+      (id !== 'suppliers' || canSeeSuppliers) && (id !== 'members' || showMembers))
     return (readStoredHubSection(CONTACTS_HUB_STORAGE_KEY, validIds) as ContactTabId | null) || 'customers'
-  }, getHubDestinations('contacts', { getPermissionTier, hasPermission, can }).map((item) => item.id), navigateTo)
+  }, getHubDestinations('contacts', { getPermissionTier, hasPermission, can, settings }).map((item) => item.id), navigateTo)
   // Seeds a tab's own search box when an EntityLink elsewhere in the app
   // opens a contact by name or phone. Keyed per-tab (not a single shared
   // string) so switching tabs manually doesn't leave a stale search behind
@@ -227,7 +233,7 @@ export default function Contacts() {
     id,
     label,
     icon,
-    hidden: !can('contacts', 'view') || (id === 'suppliers' && !canSeeSuppliers),
+    hidden: !can('contacts', 'view') || (id === 'suppliers' && !canSeeSuppliers) || (id === 'members' && !showMembers),
     description: t(CONTACT_DESC_KEYS[id]) || undefined,
   }))
 
@@ -259,6 +265,11 @@ export default function Contacts() {
         {tab === 'delivery' ? (
           <Suspense fallback={<ContactTabFallback t={t} label={t('pos_delivery') || 'delivery'} />}>
             <DeliveryTab t={t} notify={notify} active={isActive} initialSearch={resolveSearch.delivery} onLinkTaken={() => setResolveSearch({})} actionHost={actionHost} />
+          </Suspense>
+        ) : null}
+        {tab === 'members' && showMembers ? (
+          <Suspense fallback={<ContactTabFallback t={t} label={t('members') || 'Members'} />}>
+            <MembersTab t={t} notify={notify} />
           </Suspense>
         ) : null}
         {tab === 'duplicates' ? (

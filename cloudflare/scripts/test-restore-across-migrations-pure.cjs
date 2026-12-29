@@ -29,7 +29,13 @@ const NOT_REPEATED = {
   336: 'accounts: repeated by assignRestoredAccountsOrganization in lib/backup.ts; count tasks: locked against changes',
 }
 
+// A migration that fills a column another one made: a database without the first has not had it either.
+const NEEDS = { 350: 343 }
+// A repeated change on a column it did not make is chosen by the number a set names, so no later migration may be given a lower number than these.
+const BY_NUMBER = [350]
+
 const number = (name) => Number(name.slice(0, 4))
+const leftOut = (missing) => (name) => missing.includes(name) || missing.some((each) => number(each) === NEEDS[number(name)])
 const code = (name) => fs.readFileSync(path.join(MIGRATIONS, name), 'utf8').replace(/--.*$/gm, '')
 const flat = (text) => text.replace(/\s+/g, ' ').replace(/;\s*$/, '').trim()
 
@@ -68,10 +74,10 @@ async function main() {
 
   /** A shop that had not had `missing` makes a backup, gets them in this order, is damaged and restored: it must be the shop the migrations made. */
   const acrossUpdate = async (missing) => {
-    const world = openWorld({ leaveOut: (name) => missing.includes(name) })
+    const world = openWorld({ leaveOut: leftOut(missing) })
     world.exec(...shop)
     const set = await lib.createCloudflareBackup(world.env, 'manual')
-    for (const name of missing) world.migrate(name)
+    for (const name of names.filter(leftOut(missing))) world.migrate(name)
     const updated = rows(world)
     world.exec(...damage)
     assert.notDeepEqual(rows(world), updated)
@@ -165,7 +171,7 @@ async function main() {
     const adding = recent.filter((name) => number(name) > IN_ORDER_UNTIL && /ALTER TABLE\s+(\w+)\s+ADD COLUMN/i.test(code(name)) && isBackupTable.has(/ALTER TABLE\s+(\w+)\s+ADD COLUMN/i.exec(code(name))[1]))
     assert.ok(adding.length, 'at least one such update exists')
     for (const name of adding) {
-      const behind = openWorld({ leaveOut: (each) => each === name })
+      const behind = openWorld({ leaveOut: leftOut([name]) })
       behind.exec(...shop)
       await refusedWith(behind, text, 'restore_newer_version', lib.RESTORE_NEWER_TEXT)
     }
@@ -198,7 +204,7 @@ async function main() {
     }).map(number)
     assert.deepEqual(changing.filter((each) => !repeated.has(each) && !NOT_REPEATED[each]), [])
     assert.deepEqual(Object.keys(NOT_REPEATED).map(Number).filter((each) => !changing.includes(each)), [], 'no reason is left over')
-    for (const { migration, addsColumn } of repeated.values()) assert.ok(addsColumn || migration <= IN_ORDER_UNTIL, `${migration}: only a column of its own tells whether a set has had it`)
+    for (const { migration, addsColumn } of repeated.values()) assert.ok(addsColumn || migration <= IN_ORDER_UNTIL || BY_NUMBER.includes(migration),`${migration}: only a column of its own tells whether a set has had it`)
   })
 
   await check('no column or table of a backup was ever removed, and none was added that an older row cannot fill', async () => {

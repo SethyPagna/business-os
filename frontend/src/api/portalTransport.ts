@@ -100,6 +100,22 @@ export async function askPortalAi(payload: PortalPayload = {}): Promise<unknown>
   return json
 }
 
+// The sign-in bot of the website (cloudflare/src/routes/portalTelegramSetup.ts); administrators only.
+export type PortalTelegramSetup = {
+  state: 'connected' | 'not_connected' | 'not_ready' | 'staff_bot' | 'used_elsewhere' | 'other_bot' | 'unreachable'
+  bot?: string | null
+  since?: string | null
+  lastErrorAt?: string | null
+}
+
+export function getPortalTelegramSetup(): Promise<PortalTelegramSetup> {
+  return apiFetch('GET', '/api/portal-telegram') as Promise<PortalTelegramSetup>
+}
+
+export function connectPortalTelegram(): Promise<PortalTelegramSetup> {
+  return apiFetch('POST', '/api/portal-telegram/connect', {}) as Promise<PortalTelegramSetup>
+}
+
 export function getPortalSubmissionsForReview(): Promise<unknown> {
   return route('portalSubmissions:get', () => apiFetch('GET', '/api/portal/submissions/review'), () => [])
 }

@@ -26,6 +26,8 @@ import { DASHBOARD_RANKING_ROWS, openDashboardRankingsCache, type DashboardRanki
 import { getFamilyStockAlertPage, type FamilyStockAlertState } from '../lib/familyStockStats'
 import { loadDashboardStockOverview, type DashboardStockOverviewContext } from '../lib/dashboardStockOverview'
 import { readExpiringProducts } from '../lib/expiryAlerts'
+import { readSwitch } from '../lib/readSwitches'
+import { removedProductsWithStock } from '../lib/removedStock'
 import { loadLowStockConfig } from '../lib/lowStockSettings'
 import { localRangeClockError, isLocalRangeClock, businessToday, localDateAtOrAfter, localDateAtOrBefore, localDateRangeClause, localTimeRangeClause } from '../lib/businessDateWindow'
 import { continuousReadWindowSql, parseContinuousReadWindow } from '../lib/continuousReadWindow'
@@ -509,12 +511,15 @@ app.get('/dashboard/stock-alerts', async (c) => {
     DASHBOARD_STOCK_ALERT_MAX_PAGE_SIZE,
     Math.max(1, Number.parseInt(c.req.query('pageSize') || String(DASHBOARD_STOCK_ALERT_PAGE_SIZE), 10) || DASHBOARD_STOCK_ALERT_PAGE_SIZE),
   )
+  const listWalk = await readSwitch(c.env, 'list_walk')
   const result = await getFamilyStockAlertPage({
     db: getDb(c.env),
     lowStock: await loadLowStockConfig(c.env),
     state: rawState as FamilyStockAlertState,
     page,
     pageSize,
+    listWalk,
+    removed: listWalk ? await removedProductsWithStock(c.env) : null,
   })
   return c.json(result)
 })

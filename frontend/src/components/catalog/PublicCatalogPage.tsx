@@ -102,6 +102,7 @@ type PortalConfig = LooseRecord & {
   aiTitle?: string
   businessAddress?: string
   businessLegalName?: string
+  recordsAt?: string
   businessRegistrationNumber?: string
   businessCover?: string
   businessEmail?: string
@@ -182,6 +183,7 @@ type PortalConfig = LooseRecord & {
   stockThresholdMode?: string
   submissionEnabled?: boolean
   submissionRewardPoints?: string | number
+  telegramSignin?: boolean
   title?: string
   translateWidgetEnabled?: boolean
 }
@@ -1574,6 +1576,7 @@ export default function PublicCatalogPage() {
           wishlistCount={wishlist.count}
           signupEnabled={displayConfig.signupEnabled === true}
           contactEntries={contactEntries}
+          adoptTelegramSession={displayConfig.telegramSignin === true ? portalAccount.adoptSession : undefined}
         />
       </Suspense>
     </PortalSheet>
@@ -1680,7 +1683,7 @@ export default function PublicCatalogPage() {
       publicPortalNavRef={publicPortalNavRef as RefObject<HTMLElement>}
       catalogSection={!loadFailed && activeTab === 'products' ? catalogSection : null}
       secondaryTabSection={loadFailed ? loadFailedPanel : secondaryTabSection}
-      footer={footerReady ? <PortalFooter copy={copy} businessName={displayConfig.businessName} legalName={displayConfig.businessLegalName} registrationNumber={displayConfig.businessRegistrationNumber} address={displayConfig.businessAddress} phone={displayConfig.businessPhone} email={displayConfig.businessEmail} socialLinks={socialLinks} /> : null}
+      footer={footerReady ? <PortalFooter copy={copy} businessName={displayConfig.businessName} legalName={displayConfig.businessLegalName} registrationNumber={displayConfig.businessRegistrationNumber} recordsAt={displayConfig.recordsAt} address={displayConfig.businessAddress} phone={displayConfig.businessPhone} email={displayConfig.businessEmail} socialLinks={socialLinks} /> : null}
       productDetailView={productDetailView}
       closeProductDetailView={closeProductDetailView}
       onAddToBucket={addToBucket}

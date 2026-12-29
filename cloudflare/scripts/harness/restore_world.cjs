@@ -35,6 +35,7 @@ async function bundleRoutes() {
       export * as planTier from './src/lib/planTier.ts'
       export * as invariants from './src/lib/coreDataInvariants.ts'
       export * as gate from './src/lib/coreInvariantsGate.ts'
+      ${fs.existsSync(path.join(root, 'src/routes/portalMembers.ts')) ? "export { default as portalMembers } from './src/routes/portalMembers.ts'" : ''}
       ${fs.existsSync(path.join(root, 'src/lib/restoredRowChanges.ts')) ? "export * as rowChanges from './src/lib/restoredRowChanges.ts'" : ''}
     ` },
     bundle: true, write: false, format: 'cjs', platform: 'node', external: ['cloudflare:*'], logLevel: 'error',

@@ -85,6 +85,8 @@ export const AUDIT_ACTION_LABELS: Record<string, [string, string]> = {
   stock_tagged_dispose: ['audit_tagged_dispose', 'Tagged stock discarded'],
   stock_tagged_restore: ['audit_tagged_restore', 'Tagged stock restored'],
   supplier_backfill: ['audit_supplier_backfill', 'Supplier added'],
+  load_product_proposals: ['audit_load_product_proposals', 'Proposals loaded'],
+  remove_product_proposals: ['audit_remove_product_proposals', 'Proposals removed'],
   wire_images: ['audit_wire_images', 'Pictures added'],
   unwire_images: ['audit_unwire_images', 'Pictures removed'],
   merge_duplicate: ['audit_merge_duplicate', 'Duplicate merged'],

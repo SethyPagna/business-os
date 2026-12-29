@@ -21,6 +21,8 @@ interface DeleteConfirmModalProps {
   onConfirm: (reason: string) => void
   summary: DeleteImpactSummary
   working: boolean
+  // False for a selection too large for the page to undo, or with stock on hand (the page refuses that Undo).
+  undoable: boolean
 }
 
 // The "show what will be affected and require explicit confirmation" half
@@ -41,6 +43,7 @@ export default function DeleteConfirmModal({
   onConfirm,
   summary,
   working,
+  undoable,
 }: DeleteConfirmModalProps) {
   const T = (key: string, fallback: string): string => {
     const value = t?.(key)
@@ -107,7 +110,9 @@ export default function DeleteConfirmModal({
         )}
 
         <p className="text-xs text-gray-500 dark:text-gray-400">
-          {T('delete_confirm_soft_delete_note', 'This is a soft delete -- past sales and movement records are unaffected, and you can undo this from the page immediately after.')}
+          {undoable
+            ? T('delete_confirm_soft_delete_note', 'This is a soft delete -- past sales and movement records are unaffected, and you can undo this from the page immediately after.')
+            : T('cannot_be_undone', 'This cannot be undone.')}
         </p>
 
         <div className="flex min-w-0 items-center gap-1.5">

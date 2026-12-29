@@ -876,6 +876,8 @@ export const FACTORY_RESET_TABLES = [
   'portal_sessions',
   'portal_password_resets',
   'portal_auth_lockouts',
+  'portal_telegram_pending',
+  'portal_member_events',
   'portal_accounts',
   'user_notes',
   'user_aliases',

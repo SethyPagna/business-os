@@ -1,4 +1,5 @@
-import { withLoaderTimeout } from '../../../utils/loaders'
+import { withLoaderTimeout } from '../../../utils/loaders.ts'
+import { undoOutcomeText, type UndoKept } from '../helpers/undoOutcome.ts'
 
 const LOOKUP_PRODUCT_PAGE_SIZE = 100
 const LOOKUP_PRODUCT_NAME_CONCURRENCY = 2
@@ -48,6 +49,7 @@ type RestoreLookupSnapshotOptions = {
   label?: string
   timeoutMs?: number
   extraUpdateFields?: Record<string, unknown>
+  say?: { t: (key: string) => string | undefined; notify: (message: string, type?: string) => void }
 }
 
 export function normalizeLookup(value: unknown): string {
@@ -198,8 +200,11 @@ export async function restoreLookupProductSnapshots({
   label = 'Lookup product restore',
   timeoutMs,
   extraUpdateFields = {},
-}: RestoreLookupSnapshotOptions): Promise<void> {
-  if (!snapshots.length) return
+  say,
+}: RestoreLookupSnapshotOptions): Promise<{ restored: number; kept: UndoKept[] }> {
+  const kept: UndoKept[] = []
+  let restored = 0
+  if (!snapshots.length) return { restored, kept }
   const client = api || getFallbackApiClient()
   const latestProducts = await fetchProductsByIds({
     api: client,
@@ -212,22 +217,46 @@ export async function restoreLookupProductSnapshots({
       .map((product) => [Number(product?.id || 0), product] as const)
       .filter(([id]) => Number.isFinite(id) && id > 0),
   )
-  // Keyed on the snapshot's own id, so this loop is fail-closed: until
-  // /api/products/search learned to honour `ids` (fixed in this lane), the
-  // fetch above answered with the head of the whole catalog and the undo
-  // silently restored NOTHING for any product outside that first page --
-  // never the wrong product.
+  // Keyed on the snapshot's own id. Every product is tried; the delete left the field empty, so a field that holds
+  // something else was changed since and stays.
+  const failures: unknown[] = []
   for (const snapshot of snapshots) {
     const productId = Number(snapshot?.id || 0)
+    const name = String(snapshot?.name || `#${productId}`)
     const latest = latestMap.get(productId)
-    if (!latest) continue
+    if (!latest) {
+      kept.push({ id: productId, name, changes: [{ field: 'removed' }] })
+      continue
+    }
     const nextValue = String(snapshot?.[field] || '').trim()
     const currentValue = String(latest?.[field] || '').trim()
-    if (currentValue === nextValue) continue
-    await client.updateProduct?.(productId, {
-      [field]: nextValue,
-      expectedUpdatedAt: latest?.updated_at || snapshot?.updated_at || undefined,
-      ...extraUpdateFields,
-    })
+    if (normalizeLookup(currentValue) === normalizeLookup(nextValue)) continue
+    if (currentValue) {
+      kept.push({ id: productId, name, changes: [{ field, to: currentValue }] })
+      continue
+    }
+    try {
+      const response = await client.updateProduct?.(productId, {
+        [field]: nextValue,
+        expectedUpdatedAt: latest?.updated_at || snapshot?.updated_at || undefined,
+        ...extraUpdateFields,
+      }) as { success?: boolean; error?: string } | undefined
+      if (response?.success === false) throw new Error(response.error || 'Failed to restore product')
+      restored += 1
+    } catch (error) {
+      failures.push(error)
+    }
   }
+  const tr = (key: string, english: string): string => {
+    const value = say?.t(key)
+    return value && value !== key ? value : english
+  }
+  const fieldLabel = (key: string) => tr(key, key)
+  if (failures.length) {
+    const first = failures[0] as Error
+    if (!say) throw Object.assign(first, { notRestored: failures.length, restored, kept })
+    throw new Error(undoOutcomeText({ restored, kept, notRestored: failures.length, total: snapshots.length, error: first?.message || tr('failed', 'Failed') }, tr, fieldLabel))
+  }
+  if (say && kept.length) say.notify(undoOutcomeText({ restored, kept }, tr, fieldLabel), 'warning')
+  return { restored, kept }
 }

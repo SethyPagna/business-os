@@ -440,6 +440,8 @@ export function useActionHistory({ limit = 10, notify, scope = 'global', enabled
         // the closure must not mutate again; a refresh-only callback (if the
         // consumer supplied one) re-pulls the page instead.
         serverApplied = !!(response && typeof response === 'object' && (response as { applied?: unknown }).applied)
+        const kept = (response as { kept?: string[] } | null)?.kept
+        if (kept?.length) notify?.(await api.keptNotice(kept), 'warning')
         refreshServerItems()
       }
       const replay = resolveReplayAction({ serverApplied, refresh: entry.refresh, action })
@@ -537,7 +539,9 @@ export function useActionHistory({ limit = 10, notify, scope = 'global', enabled
       const updated = (response as { item?: ServerHistoryItem }).item
       if (updated) setServerItems((current) => current.map((row) => String(row.id) === String(updated.id) ? updated : row))
       refreshServerItems()
-      if (label) notify?.(label)
+      const kept = (response as { kept?: string[] }).kept
+      if (kept?.length) notify?.(await api.keptNotice(kept), 'warning')
+      else if (label) notify?.(label)
       return true
     } catch (error) {
       if (actorScopeRef.current !== requestScope || !isActorReadScopeCurrent(readScope)) return false

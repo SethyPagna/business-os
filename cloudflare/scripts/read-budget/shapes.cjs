@@ -232,6 +232,7 @@ function getEntries(ctx) {
     ['portal/catalog/products/search q one word every product matches', '/api/portal/catalog/products/search?q=product&page=1&pageSize=24', { anon: true }],
     ['portal/catalog/products/search q two words every product matches', '/api/portal/catalog/products/search?q=product%20brand&page=1&pageSize=24', { anon: true }], ['portal/catalog/products/search q one letter', '/api/portal/catalog/products/search?q=m&page=1&pageSize=24', { anon: true }], ['portal/catalog/products/search q two letters', '/api/portal/catalog/products/search?q=ml&page=1&pageSize=24', { anon: true }],
     ['portal/ai/status', '/api/portal/ai/status', { anon: true }], ['portal/auth/me', '/api/portal/auth/me', { anon: true }], ['portal/account/cart', '/api/portal/account/cart', { anon: true }],
+    ['portal/account/devices', '/api/portal/account/devices', { anon: true }],
     ['portal/account/wishlist', '/api/portal/account/wishlist', { anon: true }], ['portal/membership/:n', '/api/portal/membership/1', { anon: true }],
     ['portal/submissions/review', '/api/portal/submissions/review'], ['portal/submissions/:id/screenshot/:i', '/api/portal/submissions/1/screenshot/0'],
     ['inventory-checks/products all-time name page, page 2', `/api/inventory-checks/products?branchId=1&sortBy=name&sortDirection=asc&page=2&pageSize=20`],
@@ -331,6 +332,16 @@ function getEntries(ctx) {
     ['inventory/products/search text (inventory_seek ON, sales figures on)', `/api/inventory/products/search?${P}&query=balm&salesFigures=1`, { switches: ['inventory_seek'] }],
     ['inventory/bootstrap (inventory_seek ON, sales figures on)', '/api/inventory/bootstrap?salesFigures=1', { switches: ['inventory_seek'] }],
     ['branches/:id/stock (inventory_seek ON)', '/api/branches/1/stock?page=1&pageSize=50', { switches: ['inventory_seek'] }],
+    // Products as a person who may see only pictures (runner.cjs picturesOnly): nothing typed, and a typed word.
+    ['products/search pictures only, nothing typed', `/api/products/search?${P}&sort=name_asc&surface=products`, { role: 'pictures-only' }],
+    ['products/search pictures only, typed cream', `/api/products/search?${P}&sort=name_asc&surface=products&query=cream`, { role: 'pictures-only' }],
+    ['products/search pictures only, nothing typed (list_walk ON)', `/api/products/search?${P}&sort=name_asc&surface=products`, { role: 'pictures-only', switches: ['list_walk'] }],
+    // The lists that take their order from an index (list_walk) or from the Worker (text_order_js), measured the way they run once the switch is on.
+    ['products/search Products default (list_walk ON)', `/api/products/search?${P}&searchMode=smart&sort=created_desc&include=branch_stock,images,batches,tagged_lots`, { switches: ['list_walk', 'catalog_ranked_scope'] }],
+    ['products/search POS page (list_walk ON)', '/api/products/search?page=1&pageSize=48&sort=name_asc&include=branch_stock,images,family&metadata=0&surface=pos&branchId=1', { switches: ['list_walk', 'catalog_ranked_scope'] }],
+    ['dashboard/stock-alerts (list_walk ON)', '/api/dashboard/stock-alerts?state=low&page=1&pageSize=10', { switches: ['list_walk'] }],
+    ['products/search POS text (text_order_js ON)', '/api/products/search?page=1&pageSize=48&query=cream&sort=name_asc&include=branch_stock,images,family&metadata=0&surface=pos&branchId=1', { switches: ['text_order_js'] }],
+    ['reports/overview all-time', '/api/reports/overview'],
   ]
 }
 
@@ -343,7 +354,7 @@ function getShapes(ctx) {
     let id = slug(label)
     if (seen.has(id)) id += '-' + [...seen].filter((x) => x.startsWith(id)).length
     seen.add(id)
-    return { id, kind: 'get', method: 'GET', label, url, anon: Boolean(opt.anon), longRange: LONG_RANGE.test(label), ...(opt.switches ? { switches: opt.switches } : {}), ...(opt.without ? { without: opt.without } : {}), ...(opt.salesDays ? { salesDays: true } : {}), ...(opt.dirtyDays ? { dirtyDays: opt.dirtyDays } : {}), ...(opt.needsWaiting ? { needsWaiting: true } : {}) }
+    return { id, kind: 'get', method: 'GET', label, url, anon: Boolean(opt.anon), longRange: LONG_RANGE.test(label), ...(opt.switches ? { switches: opt.switches } : {}), ...(opt.without ? { without: opt.without } : {}), ...(opt.salesDays ? { salesDays: true } : {}), ...(opt.dirtyDays ? { dirtyDays: opt.dirtyDays } : {}), ...(opt.needsWaiting ? { needsWaiting: true } : {}), ...(opt.role ? { role: opt.role } : {}) }
   })
 }
 

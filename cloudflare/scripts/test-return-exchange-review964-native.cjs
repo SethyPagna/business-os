@@ -20,7 +20,7 @@ const MUTANTS = {
   'dry-run-ignores-planned': [{ file: BULK, from: 'line.quantity = Math.max(0, Number(subtractDecimalSum(line.quantity, [planned.quantity])))', to: 'void 0' }],
   'fifo-before-restock': [{ file: 'src/lib/returnExchangePlan.ts', from: 'fifoLotsFor(ctx, line.productId, line.branchId, ownRestocks)', to: 'fifoLotsFor(ctx, line.productId, line.branchId)' }],
   'lotless-line-generic-refusal': [{ file: 'src/lib/returnExchangePlan.ts', from: "if (lotPlans.some((plan, index) => plan.plainQuantity > 0 && input.returnLines[index].stock_action === 'restock')) {", to: 'if (false) {' }],
-  'quote-sale-rate': [{ file: 'src/lib/returnExchange.ts', from: 'change_exchange_rate: resolveChangeExchangeRate(input.changeRateSetting, input.exchangeRate),', to: 'change_exchange_rate: input.exchangeRate,' }],
+  'give-back-at-change-rate': [{ file: 'src/lib/returnExchange.ts', from: 'creditUsd > totalUsd ? saleRate : resolveChangeExchangeRate(changeRateSetting, saleRate)', to: 'resolveChangeExchangeRate(changeRateSetting, saleRate)' }],
 }
 
 async function main() {
@@ -308,8 +308,8 @@ async function main() {
       const quoted = x.quote.exchange
       const screen = Math.floor((-quoted.net_usd) * quoted.change_exchange_rate / 100 + 1e-9) * 100
       const recordedKhr = (await cols(x.s2.id)).change_khr
-      r.check(`P2-4: the quote states the change rate (${quoted.change_exchange_rate}, the sale's is ${quoted.exchange_rate}) and the screen figure ${screen} is what the Worker records (${recordedKhr})`, () => {
-        assert.equal(quoted.change_exchange_rate, 4100)
+      r.check(`P2-4: money given back is quoted at the sale's rate (${quoted.change_exchange_rate}), not the shop's change rate 4100, and the screen figure ${screen} is what the Worker records (${recordedKhr})`, () => {
+        assert.equal(quoted.change_exchange_rate, quoted.exchange_rate)
         assert.notEqual(quoted.exchange_rate, 4100, 'the setting differs from the sale rate, so the two rates would give different riel')
         assert.equal(screen, recordedKhr)
       })

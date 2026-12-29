@@ -239,8 +239,8 @@ export type TaskRow = {
   selection: unknown; total: number; done: number; removed: number
   /** True only for a closed task whose figures come from its close event; absent for open, reopened and legacy-closed tasks (their figures are live). */
   atClose?: true; pickup_id: string | null; picked_by: number | null; picker: string | null; picked_at: string | null
-  /** An OPEN task whose newest event is its reopen (a count it relied on was taken back): when, why, and the account that took it back (the route shows the name only to a viewer who may see staff identity). */
-  reopened: { at: string; cause: 'resumed' | 'set_undone'; by: number | null; name: string | null } | null
+  /** An OPEN task whose newest event is its reopen (a count it relied on was taken back, or it was handed back for a recount with `note`): when, why, and the account that did it (the route shows the name only to a viewer who may see staff identity). */
+  reopened: { at: string; cause: 'resumed' | 'set_undone' | 'recount'; note: string | null; by: number | null; name: string | null } | null
 }
 
 /** The Tasks page's filters: the task's issue day (a Cambodia business day) and "mine". */
@@ -269,7 +269,7 @@ const taskRowsSql = (heads: string, more: string): string => `WITH ${heads}
       iu.username AS issuer, json_extract(page.scope_json,'$.selection') AS selection,
       CASE WHEN page.status='closed' THEN COALESCE(page.frozen,${liveFiguresSql()}) ELSE ${liveFiguresSql()} END AS figures, page.frozen IS NOT NULL AS at_close,
       pk.id AS pickup_id, pk.created_by AS picked_by, pu.username AS picker, pk.started_at AS picked_at,
-      CASE WHEN page.status='open' THEN (SELECT CASE WHEN e.action='resume' AND json_extract(e.after_json,'$.reopened')=1 THEN json_object('at',e.created_at,'cause',json_extract(e.after_json,'$.cause'),'by',e.actor_id,'name',(SELECT ru.username FROM users ru WHERE ru.id=e.actor_id)) END
+      CASE WHEN page.status='open' THEN (SELECT CASE WHEN e.action='resume' AND json_extract(e.after_json,'$.reopened')=1 THEN json_object('at',e.created_at,'cause',json_extract(e.after_json,'$.cause'),'note',json_extract(e.after_json,'$.note'),'by',e.actor_id,'name',(SELECT ru.username FROM users ru WHERE ru.id=e.actor_id)) END
         FROM inventory_check_events e WHERE e.session_id=page.id ORDER BY e.id DESC LIMIT 1) END AS reopened
     FROM page LEFT JOIN users iu ON iu.id=page.created_by
       LEFT JOIN ${S} pk INDEXED BY inventory_check_sessions_kind_task ON pk.organization_id IS @org AND ${kindOf('pk')}='${PICKUP_MEMBERSHIP}' AND ${taskOf('pk')}=+page.id AND pk.status='open'
@@ -301,7 +301,8 @@ export async function readTaskRow(db: D1Compat, args: { organization: number | n
 }
 
 export type TaskEventCode = 'issued' | 'picked_up' | 'handed_back' | 'reopened' | 'waiting_for_approval' | 'approved' | 'closed' | 'closed_without_approval'
-export type TaskEvent = { at: string; code: TaskEventCode; by: string | null; reason?: 'count_reopened' | 'set_undone' }
+/** `counts`: the count sessions a recount took the numbers of; their history holds the old figures. */
+export type TaskEvent = { at: string; code: TaskEventCode; by: string | null; reason?: 'count_reopened' | 'set_undone' | 'recount'; note?: string; counts?: string[] }
 export type TaskDetails = { events: TaskEvent[]; closedHow: 'hand' | 'approval' | 'auto' | 'unapproved' | 'unknown' | null; closedBy: string | null }
 type EventSqlRow = { id: number; session_id: string; action: string; actor_name: string | null; request_id: string; after_json: string | null; created_at: string }
 const EVENT_COLUMNS = 'e.id,e.session_id,e.action,e.actor_name,e.request_id,e.after_json,e.created_at'
@@ -321,7 +322,9 @@ export async function readTaskDetails(db: D1Compat, args: { organization: number
     const after = parse(row.after_json), own = row.session_id === args.id
     if (own && row.action === 'create') events.push({ id: row.id, at: row.created_at, code: 'issued', by: row.actor_name })
     else if (own && row.action === 'observe' && after.waiting === 1) events.push({ id: row.id, at: row.created_at, code: 'waiting_for_approval', by: row.actor_name })
-    else if (own && row.action === 'resume' && after.reopened === 1) events.push({ id: row.id, at: row.created_at, code: 'reopened', by: row.actor_name, reason: after.cause === 'set_undone' ? 'set_undone' : 'count_reopened' })
+    else if (own && row.action === 'resume' && after.reopened === 1) events.push({ id: row.id, at: row.created_at, code: 'reopened', by: row.actor_name,
+      reason: after.cause === 'set_undone' || after.cause === 'recount' ? after.cause : 'count_reopened', ...(after.cause === 'recount' && typeof after.note === 'string' ? { note: after.note } : {}),
+      ...(after.cause === 'recount' && Array.isArray(after.counts) ? { counts: after.counts.filter((id): id is string => typeof id === 'string') } : {}) })
     else if (own && row.action === 'close') {
       const how = after.approved === 1 ? 'approval' : after.auto === 1 ? 'auto' : after.waitingClosed === 1 ? 'unapproved' : 'hand'
       events.push({ id: row.id, at: row.created_at, code: how === 'approval' ? 'approved' : how === 'unapproved' ? 'closed_without_approval' : 'closed', by: how === 'auto' ? null : row.actor_name })
@@ -439,9 +442,10 @@ async function stockUnits(db: D1Compat, organization: number | null, rows: Count
 function parseReopened(value: string | null | undefined): TaskRow['reopened'] {
   if (value == null) return null
   try {
-    const parsed = JSON.parse(value) as { at?: unknown; cause?: unknown; by?: unknown; name?: unknown }
+    const parsed = JSON.parse(value) as { at?: unknown; cause?: unknown; note?: unknown; by?: unknown; name?: unknown }
     if (typeof parsed.at !== 'string') return null
-    return { at: parsed.at, cause: parsed.cause === 'set_undone' ? 'set_undone' : 'resumed', by: typeof parsed.by === 'number' ? parsed.by : null, name: typeof parsed.name === 'string' ? parsed.name : null }
+    return { at: parsed.at, cause: parsed.cause === 'set_undone' || parsed.cause === 'recount' ? parsed.cause : 'resumed', note: typeof parsed.note === 'string' ? parsed.note : null,
+      by: typeof parsed.by === 'number' ? parsed.by : null, name: typeof parsed.name === 'string' ? parsed.name : null }
   } catch { return null }
 }
 

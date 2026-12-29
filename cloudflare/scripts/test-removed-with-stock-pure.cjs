@@ -91,8 +91,8 @@ async function main() {
   const ask = async () => { const before = asked; const list = await lib.removedProductsWithStock(env); return [list, asked - before] }
   assert.deepEqual(await ask(), ['[2]', 1])
   assert.deepEqual(await ask(), ['[2]', 0])
-  clock = 3599; assert.deepEqual(await ask(), ['[2]', 0])
-  clock = 3600; assert.deepEqual(await ask(), ['[2]', 1], 'looked up again after an hour')
+  clock = 86_399; assert.deepEqual(await ask(), ['[2]', 0], 'one lookup a day: 28,573 rows each')
+  clock = 86_400; assert.deepEqual(await ask(), ['[2]', 1], 'looked up again after a day')
   epoch = 'e2'; assert.deepEqual(await ask(), ['[2]', 1], 'a restore starts a new list')
   for (const text of ['{"a":1}', '[1,"x"]', '[1', '', 'null']) { kept.set('removed-with-stock:v1:e2', { text, until: 1e9 }); assert.deepEqual(await ask(), ['[2]', 1], `an unreadable list is not used: ${text}`) }
   epoch = null; assert.deepEqual(await ask(), [null, 0], 'no epoch: every removed product is asked')

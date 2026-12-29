@@ -110,6 +110,12 @@ export const COPY_REQUEST_MS = 5 * 60_000
 const COPY_STEP_MS = 4 * 60_000
 
 const TRANSIENT = new Set(['busy', 'network', 'outcome_unknown', 'overloaded'])
+
+/** One index of the largest table took 21 seconds on a real Turso, and a check of every reference reads the whole database. */
+export const COPY_REQUEST_MS = 5 * 60_000
+/** A queue message may run for 15 minutes. After four no new step begins; one that has begun makes up to four trips, and one cut off is delivered again. */
+const COPY_STEP_MS = 4 * 60_000
+
 /** The copy and the source disagree: only a new, empty target can answer that. */
 const VERDICTS = new Set(['source_changed', 'target_differs', 'schema_differs', 'foreign_key_differs', 'search_differs', 'sequence_differs', 'figures_differ'])
 const MAX_SEARCH_TERMS = 10
@@ -694,7 +700,7 @@ export async function runCopyMessage(env: CopyQueueEnv, message: DatabaseCopyMes
   return outcome
 }
 
-/** A running job that has not moved for this long has no message left (queue.ts waits less than this in all). */
+/** A running job that has not moved for this long most likely has no message left; one that still waits for lost answers does no harm beside a new one. */
 export const COPY_STALLED_MS = 20 * 60_000
 
 /** What may leave the server: names of tables and figures, counts and fixed codes. The search terms, every row and every figure stay behind. */

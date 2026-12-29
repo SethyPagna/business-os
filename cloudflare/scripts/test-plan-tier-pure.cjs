@@ -208,11 +208,12 @@ const PAID = {
   inventoryLastChangeMaxRows: 8,
   inventoryCheckFilterMaxIds: 10000,
   productListCacheSeconds: 60,
-  possibleDuplicatesCacheSeconds: 300,
-  catalogVocabularyCacheSeconds: 300,
+  possibleDuplicatesCacheSeconds: 3600,
+  catalogVocabularyCacheSeconds: 3600,
   productListLegacyCacheSeconds: 20,
   productSearchIndexCacheSeconds: 3600,
   catalogListWindowPages: 4,
+  textOrderMaxRows: 12000,
   notificationSectionCacheSeconds: 245,
   d1DailyRowsRead: 833000000,
   d1DailyRowsWritten: 1666000,
@@ -222,7 +223,14 @@ const PAID = {
   governorAmberPercent: 70,
   governorRedPercent: 85,
   governorBlackPercent: 95,
-  governorFlushRows: 20000,
+  governorFlushRows: 5000,
+  monthRowsRead: 500000000,
+  monthRowsWritten: 10000000,
+  monthNoticePercent: 50,
+  monthMarginPercent: 15,
+  governorJobFlushRows: 100,
+  governorRouteRows: 5000,
+  heavyRequestRows: 100000,
   governorFlushSeconds: 60,
   governorFlushMaxCalls: 900,
   governorEnforces: false,
@@ -231,6 +239,22 @@ const PAID = {
   governorHoldSeconds: 30,
   portalAiDailyMax: 300,
   portalAiVisitorDailyMax: 30,
+  portalTelegramTokenTtlSeconds: 600,
+  portalTelegramPollDelay1Ms: 2000,
+  portalTelegramPollDelay2Ms: 3000,
+  portalTelegramPollDelay3Ms: 5000,
+  portalTelegramPollDelay4Ms: 8000,
+  portalTelegramPollDelay5Ms: 10000,
+  portalTelegramPollWindowMs: 180000,
+  portalTelegramPendingAttemptsMax: 5,
+  portalTelegramPendingWindowSeconds: 900,
+  portalTelegramSessionsPerMemberMax: 10,
+  portalTelegramSessionsPerMemberWindowSeconds: 86400,
+  portalTelegramJoinsPerWindowMax: 30,
+  portalTelegramJoinsWindowSeconds: 3600,
+  portalTelegramGateMemoSeconds: 30,
+  portalMemberSeenIntervalSeconds: 86400,
+  portalSessionTouchIntervalSeconds: 3600,
 }
 const FREE = {
   tier: 'free',
@@ -319,10 +343,11 @@ const FREE = {
   inventoryCheckFilterMaxIds: 2000,
   productListCacheSeconds: 3600,
   possibleDuplicatesCacheSeconds: 3600,
-  catalogVocabularyCacheSeconds: 300,
+  catalogVocabularyCacheSeconds: 3600,
   productListLegacyCacheSeconds: 20,
   productSearchIndexCacheSeconds: 3600,
   catalogListWindowPages: 3,
+  textOrderMaxRows: 2500,
   notificationSectionCacheSeconds: 245,
   d1DailyRowsRead: 5000000,
   d1DailyRowsWritten: 100000,
@@ -332,7 +357,14 @@ const FREE = {
   governorAmberPercent: 70,
   governorRedPercent: 85,
   governorBlackPercent: 95,
-  governorFlushRows: 20000,
+  governorFlushRows: 5000,
+  monthRowsRead: 500000000,
+  monthRowsWritten: 10000000,
+  monthNoticePercent: 50,
+  monthMarginPercent: 15,
+  governorJobFlushRows: 100,
+  governorRouteRows: 5000,
+  heavyRequestRows: 100000,
   governorFlushSeconds: 60,
   governorFlushMaxCalls: 45,
   governorEnforces: true,
@@ -341,6 +373,22 @@ const FREE = {
   governorHoldSeconds: 30,
   portalAiDailyMax: 100,
   portalAiVisitorDailyMax: 10,
+  portalTelegramTokenTtlSeconds: 600,
+  portalTelegramPollDelay1Ms: 2000,
+  portalTelegramPollDelay2Ms: 3000,
+  portalTelegramPollDelay3Ms: 5000,
+  portalTelegramPollDelay4Ms: 8000,
+  portalTelegramPollDelay5Ms: 10000,
+  portalTelegramPollWindowMs: 180000,
+  portalTelegramPendingAttemptsMax: 5,
+  portalTelegramPendingWindowSeconds: 900,
+  portalTelegramSessionsPerMemberMax: 10,
+  portalTelegramSessionsPerMemberWindowSeconds: 86400,
+  portalTelegramJoinsPerWindowMax: 30,
+  portalTelegramJoinsWindowSeconds: 3600,
+  portalTelegramGateMemoSeconds: 30,
+  portalMemberSeenIntervalSeconds: 86400,
+  portalSessionTouchIntervalSeconds: 3600,
 }
 
 check('the paid table is exactly the numbers production runs today', async () => {
@@ -366,7 +414,7 @@ check('both tables carry exactly the same field set, with no extras', async () =
 // is not in the list. Every one differs between the tiers, so none needs an exemption.
 // inventoryCheckApprovalTakeoverSeconds (lib/inventoryCheckApprovals.ts) is a lease: how long a claimed Inventory Check approval may sit idle before another
 // approver takes it over. Free is the longer one (a Free request applies one line, a slow phone is normal there): Paid 5 min, Free 15 min.
-const FREE_IS_LONGER = ['productListCacheSeconds', 'possibleDuplicatesCacheSeconds', 'dashboardStockOverviewCacheSeconds', 'readSwitchMemoSeconds', 'buildSharePollMs', 'buildShareWaitMs', 'buildShareStaleMs', 'inventoryCheckApprovalTakeoverSeconds']
+const FREE_IS_LONGER = ['productListCacheSeconds', 'dashboardStockOverviewCacheSeconds', 'readSwitchMemoSeconds', 'buildSharePollMs', 'buildShareWaitMs', 'buildShareStaleMs', 'inventoryCheckApprovalTakeoverSeconds']
 
 // PAGE SIZES (planTier.ts): a page is one D1 call and calls are what Free rations (50 per invocation), so on these Free is
 // deliberately the LARGER number; Paid keeps its old size so its reads do not change. Their own list, one line apart from the
@@ -386,7 +434,10 @@ const FREE_IS_LONGER_ALL = [...FREE_IS_LONGER, ...FREE_IS_LONGER_PAGE_SIZES]
 // only how many days a visit works through (recompute, older reconcile slice, rebuild range) and the CPU, wall and payload budgets are sized by the tier and differ;
 // the per-row CPU estimate, the fixed day cost, the queries a day costs and the reserve are facts of the code, the same on both tiers.
 // 20 Nov: the bell section lifetime is 245 s on both tiers (the follow-up read adds 25 s slack, up to 20 s jitter and an 8 s read) (owner 11 Nov: up to 5 minutes), and the three catalogue lifetimes that were literals keep today's single value on both.
-const SAME_ON_BOTH_TIERS = ['stockClearProductsPerWrite', 'shiftPeopleListMax','inventoryCheckSalesFigureMaxIds','notificationSectionCacheSeconds','catalogVocabularyCacheSeconds', 'productListLegacyCacheSeconds', 'productSearchIndexCacheSeconds', 'expenseExportPageRows', 'dashboardOverviewMaxAgeSeconds', 'coreInvariantsReverifySeconds', 'sessionTouchIntervalSeconds', 'maxApprovedDevicesPerUser', 'scheduledBackupAfterHourLocal', 'scheduledBackupKeep', 'scheduledBackupMaxAttemptsPerDay', 'scheduledBackupCopyPollGapMinutes', 'scheduledBackupStaleHours', 'backupPoolGraceHours', 'driveStaleMirrorHours', 'salesDailyReconcileRecentDays', 'dailyReportDefaultDays', 'salesDailyReconcileMinIntervalSeconds', 'salesDailyAlertListedDays', 'salesDailyCpuMsPerSourceRow', 'salesDailyCpuMsPerDayFixed', 'salesDailyRowBuildCpuMsPerSourceRow', 'salesDailyRowCompareCpuMsPerSourceRow','salesDailyKernelQueriesPerDay', 'salesDailyQueryReserve', 'catalogCardQueryReserve', 'catalogCardClaimStaleSeconds', 'salesDailyFailBackoffSeconds', 'salesDailyFailBackoffMaxSeconds', 'salesDailyPoisonAlertAfter', 'governorAmberPercent', 'governorRedPercent', 'governorBlackPercent', 'governorFlushRows', 'governorFlushSeconds', 'governorZoneRefreshSeconds', 'governorHoldSeconds', 'governorLongRangeDays']
+const SAME_ON_BOTH_TIERS = ['monthRowsRead', 'monthRowsWritten', 'monthNoticePercent', 'monthMarginPercent', 'stockClearProductsPerWrite', 'shiftPeopleListMax','inventoryCheckSalesFigureMaxIds','notificationSectionCacheSeconds','possibleDuplicatesCacheSeconds', 'catalogVocabularyCacheSeconds', 'productListLegacyCacheSeconds', 'productSearchIndexCacheSeconds', 'expenseExportPageRows', 'dashboardOverviewMaxAgeSeconds', 'coreInvariantsReverifySeconds', 'sessionTouchIntervalSeconds', 'maxApprovedDevicesPerUser', 'scheduledBackupAfterHourLocal', 'scheduledBackupKeep', 'scheduledBackupMaxAttemptsPerDay', 'scheduledBackupCopyPollGapMinutes', 'scheduledBackupStaleHours', 'backupPoolGraceHours', 'driveStaleMirrorHours', 'salesDailyReconcileRecentDays', 'dailyReportDefaultDays', 'salesDailyReconcileMinIntervalSeconds', 'salesDailyAlertListedDays', 'salesDailyCpuMsPerSourceRow', 'salesDailyCpuMsPerDayFixed', 'salesDailyRowBuildCpuMsPerSourceRow', 'salesDailyRowCompareCpuMsPerSourceRow','salesDailyKernelQueriesPerDay', 'salesDailyQueryReserve', 'catalogCardQueryReserve', 'catalogCardClaimStaleSeconds', 'salesDailyFailBackoffSeconds', 'salesDailyFailBackoffMaxSeconds', 'salesDailyPoisonAlertAfter', 'governorAmberPercent', 'governorRedPercent', 'governorBlackPercent', 'governorFlushRows', 'governorFlushSeconds', 'governorJobFlushRows', 'governorRouteRows', 'heavyRequestRows','governorZoneRefreshSeconds', 'governorHoldSeconds', 'governorLongRangeDays']
+
+// The shopper Telegram sign-in limits (G38 S3): security and pacing rules, not plan sizes. Their own line, so no other lane edits it.
+SAME_ON_BOTH_TIERS.push(...Object.keys(PAID).filter((key) => key.startsWith('portalTelegram')), 'portalMemberSeenIntervalSeconds', 'portalSessionTouchIntervalSeconds')
 
 // ---- POSITIVE CONTROL -----------------------------------------------------
 //

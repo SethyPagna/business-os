@@ -348,13 +348,38 @@ function fakeAnalytics(answers) {
     }
   })
 
-  await check('ops-metrics.mjs prints only through the public-log formatter, fetches once, imports only ops-common and node built-ins', () => {
+  await check('database rows a day: Cloudflare\'s own count of the shop\'s database, 14 days back; a refusal never fails the run', async () => {
+    const toml = read('cloudflare', 'wrangler.toml')
+    const id = metrics.databaseIdOf(toml)
+    assert.match(id, /^[0-9a-f-]{36}$/)
+    assert.ok(toml.slice(toml.indexOf('binding = "DB"')).includes(id) && metrics.databaseIdOf('[[d1_databases]]\nbinding = "IMPORT_DB"\ndatabase_id = "' + id + '"') === null, 'the DB binding, not the import one')
+    const calls = []
+    const answering = (status, body) => async (url, init) => { calls.push({ url, init }); return { ok: status === 200, status, text: async () => body } }
+    const groups = [{ dimensions: { date: '2026-12-28' }, sum: { rowsRead: 7654321, rowsWritten: 43210, readQueries: 5, writeQueries: 6 } }]
+    const good = JSON.stringify({ data: { viewer: { accounts: [{ d1AnalyticsAdaptiveGroups: groups }] } }, errors: null })
+    const ask = (fetchImpl) => metrics.readD1Days({ fetchImpl, accountId: ACCOUNT, token: TOKEN, databaseId: id, today: new Date('2026-12-29T10:00:00Z') })
+    const days = await ask(answering(200, good))
+    assert.deepStrictEqual(days.days, [{ date: '2026-12-28', rowsRead: 7654321, rowsWritten: 43210, readQueries: 5, writeQueries: 6 }])
+    assert.deepStrictEqual(JSON.parse(calls[0].init.body).variables, { account: ACCOUNT, database: id, from: '2026-12-15', to: '2026-12-29', near: '2026-12-23' })
+    for (const [status, body] of [[403, 'no'], [200, JSON.stringify({ data: null, errors: [{ message: 'not authorized' }] })], [200, 'not json']]) {
+      const refused = await ask(answering(status, body))
+      assert.ok(refused.ok === false && refused.days.length === 0, `${status} ${body}`)
+    }
+    assert.strictEqual((await ask(async () => { throw new Error('down') })).error, 'no answer')
+    const result = await metrics.readMetrics({ fetchImpl: fakeAnalytics({ 'build-revisions': { status: 200, data: [{ revision: 'dev' }] } }).fetchImpl, accountId: ACCOUNT, token: TOKEN, from: '2026-09-29', days: 1 })
+    const text = metrics.publicLines({ result, d1Days: days }).map(([a, b]) => common.formatPublic(a, b)).join('\n')
+    assert.ok(text.includes('database rows a day: read yes, 1 days') && !/7654321|43210/.test(text), text)
+  })
+
+  await check('ops-metrics.mjs prints only through the public-log formatter, fetches at two places, imports only ops-common and node built-ins', () => {
     const source = read('ops', 'scripts', 'ops-metrics.mjs')
     const count = (re) => (source.match(re) || []).length
     assert.strictEqual(count(/process\.stdout\.write\(|console\.\w+\(/g), 0, 'no direct printing')
     assert.strictEqual(count(/\bspawn|child_process|execSync|execFile/g), 0, 'no child process')
-    assert.strictEqual(count(/\bfetchImpl\(/g), 1, 'one outbound call site')
-    assert.ok(source.includes('`${API_BASE}/accounts/${accountId}/analytics_engine/sql`'), 'the only URL is the SQL API of the account')
+    assert.strictEqual(count(/\bfetchImpl\(/g), 2, 'two outbound call sites')
+    assert.ok(source.includes('`${API_BASE}/graphql`'), 'the second URL is Cloudflare\'s own analytics')
+    assert.strictEqual(count(/https?:/g), 0, 'no address of its own')
+    assert.ok(source.includes('`${API_BASE}/accounts/${accountId}/analytics_engine/sql`'), 'the first URL is the SQL API of the account')
     assert.deepStrictEqual([...source.matchAll(/\bfrom '([^']+)'/g)].map((m) => m[1]).sort(), ['./ops-common.mjs', 'node:fs', 'node:path', 'node:url'])
     assert.deepStrictEqual([...source.matchAll(/\b(say|summary)\(\s*([^,]+),/g)].map((m) => `${m[1]}(${m[2]})`), ['say(template)', 'summary(template)'], 'every public line comes from publicLines()')
     for (const m of source.matchAll(/new OpsError\(\s*([^,)]+)/g)) assert.ok(/^'[a-z][a-z0-9-]*'$/.test(m[1]) || m[1] === 'problem', `new OpsError(${m[1]})`)

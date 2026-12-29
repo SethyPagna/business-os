@@ -455,9 +455,10 @@ export type ProductDataGapPage = { items: ProductDataGapRow[]; has_more: boolean
 /** unknown_cost is absent for a role without product_cost_view. */
 export type ProductDataGapCounts = { unknown_cost?: number; empty_barcode: number; placeholder_barcode: number }
 
-// Products with no brand or category (cloudflare/src/lib/productFillDetails.ts), with the value the shop's own products suggest.
-export type ProductFillField = 'brand' | 'category'
-export type ProductFillSuggestion = { value: string; source: 'start' | 'learned' }
+// Products with missing details and the category names to change (cloudflare/src/lib/productFillDetails.ts).
+export type ProductFillField = 'brand' | 'category' | 'unit' | 'barcode'
+/** `sure` and `is_new` come with a stored proposal only (source 'stored'). */
+export type ProductFillSuggestion = { value: string; source: 'start' | 'learned' | 'stored'; sure?: boolean; is_new?: boolean }
 export type ProductMissingRow = {
   id: number
   name: string
@@ -467,10 +468,26 @@ export type ProductMissingRow = {
   need: ProductFillField[]
   brand: ProductFillSuggestion | null
   category: ProductFillSuggestion | null
+  unit: ProductFillSuggestion | null
 }
 /** One brand written in several ways; `target` is the spelling most products use, null on a tie. */
 export type ProductBrandDouble = { target: string | null; spellings: Array<{ value: string; count: number }> }
-export type ProductMissingDetails = { products: ProductMissingRow[]; brands: string[]; categories: string[]; brand_doubles?: ProductBrandDouble[] }
+export type ProductNameChange = { id: number; name: string; from: string; to: string; sure: boolean; note: string }
+/** A running or planned promotion that holds a category or brand by name. */
+export type ProductPromotionName = { title: string; field: 'brand' | 'category'; name: string }
+export type ProductMissingDetails = {
+  promotions?: ProductPromotionName[]
+  /** Old category names that some product keeps even when all its listed lines move. */
+  held_names?: string[]
+  products: ProductMissingRow[]
+  brands: string[]
+  categories: string[]
+  units: string[]
+  brand_doubles?: ProductBrandDouble[]
+  names: ProductNameChange[]
+  name_counts: Record<string, number>
+  proposals: { fill: number; names: number } | null
+}
 
 /** Rewrites one brand's other spellings to `to`, with its Undo record. */
 export function mergeBrandSpellings(from: string[], to: string): Promise<{ products: number }> {
@@ -481,8 +498,9 @@ export function mergeBrandSpellings(from: string[], to: string): Promise<{ produ
     true,
   ) as Promise<{ products: number }>
 }
-export type ProductFillItem = { id: number; updated_at: string | null; brand?: string; category?: string }
-export type ProductFillResult = { filled: number; skipped: Array<{ id: number; name: string; reason: string }> }
+/** Empty fields to fill, or with `from` a category's new name while the product still has the old one. */
+export type ProductFillItem = { id: number; updated_at?: string | null; brand?: string; category?: string; unit?: string; barcode?: string; from?: string }
+export type ProductFillResult = { filled: number; skipped: Array<{ id: number; name: string; reason: string }>; action_history_id: number }
 
 export function getProductMissingDetails(): Promise<ProductMissingDetails> {
   return route(
@@ -493,14 +511,37 @@ export function getProductMissingDetails(): Promise<ProductMissingDetails> {
   ) as Promise<ProductMissingDetails>
 }
 
-/** At most 50 products, all brands or all categories; only empty fields are written. */
-export function fillProductDetails(items: ProductFillItem[]): Promise<ProductFillResult> {
+/** At most 50 products; `stepId` adds them to the undo record an earlier batch of the same press wrote. */
+export function fillProductDetails(items: ProductFillItem[], stepId: number | null = null): Promise<ProductFillResult> {
   return route(
     'products:fillDetails',
-    () => apiFetch('POST', '/api/products/data-gaps/fill', { items }),
+    () => apiFetch('POST', '/api/products/data-gaps/fill', { items, ...(stepId ? { step_id: stepId } : {}) }),
     null,
     true,
   ) as Promise<ProductFillResult>
+}
+
+/** "This is right as it is": the product leaves the lists for these fields. */
+export function dismissMissingDetails(id: number, fields: ProductFillField[]): Promise<{ action_history_id: number }> {
+  return route(
+    'products:dismissMissing',
+    () => apiFetch('POST', '/api/products/data-gaps/dismiss', { id, fields }),
+    null,
+    true,
+  ) as Promise<{ action_history_id: number }>
+}
+
+export function loadProductProposals(lines: unknown): Promise<{ loaded: number }> {
+  return route(
+    'products:loadProposals',
+    () => apiFetch('POST', '/api/products/data-gaps/proposals', lines),
+    null,
+    true,
+  ) as Promise<{ loaded: number }>
+}
+
+export function removeProductProposals(): Promise<unknown> {
+  return route('products:removeProposals', () => apiFetch('DELETE', '/api/products/data-gaps/proposals'), null, true)
 }
 
 export const PRODUCT_DATA_GAP_PAGE_SIZE = 20
@@ -529,13 +570,13 @@ export function getProductDataGapCounts(): Promise<ProductDataGapCounts> {
 // A Review-tier account's decision is queued for an admin instead (202 { pending: true, pendingActionId }): nothing is applied yet.
 // The caller refreshes the "waiting for review" tags (noteQueuedForReview); the transport must not import that store, which would pull
 // it into the shared API chunk's closure (tests/performanceBudgets.test.ts). Asking again returns the same open request.
-export function setProductConflictMark(productId: number, mark: ProductConflictMark, set: boolean): Promise<{ changed?: boolean; pending?: boolean; pendingActionId?: number }> {
+export function setProductConflictMark(productId: number, mark: ProductConflictMark, set: boolean): Promise<{ changed?: boolean; pending?: boolean; pendingActionId?: number; action_history_id?: number }> {
   return route(
     'products:conflictMark',
     () => apiFetch('POST', '/api/products/data-gaps/marks', { product_id: productId, mark, set }),
     null,
     true,
-  ) as Promise<{ changed?: boolean; pending?: boolean; pendingActionId?: number }>
+  ) as Promise<{ changed?: boolean; pending?: boolean; pendingActionId?: number; action_history_id?: number }>
 }
 
 // Staff callers go through components/shared/twinDismissalsTransport.ts dismissProductClusterAndRefresh, which also re-reads the rulings behind the Duplicate tag.

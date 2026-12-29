@@ -97,6 +97,7 @@ const app = withStepUp(loadReal, 'routes/system.ts', {
   '../lib/importRetention': { cleanOrphanImportStaging: async () => ({}) },
   // Thumbnails derived from uploads/: the pure key helper only (the wipe itself is by prefix).
   '../lib/imageVariantStore': { variantKeysForUploadKeys: () => [] },
+  '../lib/productProposals': { removeProposals: async () => {} },
   '../lib/uploadReferences': {},
   '../lib/media': { sanitizeMediaList: (v) => v },
   '../lib/coreDataInvariants': {
