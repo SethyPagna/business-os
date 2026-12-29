@@ -224,6 +224,12 @@ await runTest('after a cut the page Undo covers the earlier presses too, and the
   assert.match(read('components/products/ProductFillStep.tsx'), /carriedUndo\(before, result\)/)
 })
 
+await runTest('a barcode in Khmer digits is read as plain digits, so only zeros stay unsent', () => {
+  const lines = [row(1, ['barcode']), row(2, ['barcode'])]
+  const typed = new Map<number, RowEdit>([[1, { values: { barcode: '០០០' } }], [2, { values: { barcode: '៨៨៥០១២៣' } }]])
+  assert.deepEqual(missingItems(lines, new Set(), typed, options), [{ id: 2, updated_at: 't2', barcode: '8850123' }])
+})
+
 await runTest('two spellings: a group with a clear target starts ticked, a tie waits for a choice', () => {
   const clear = { target: 'Velta', spellings: [{ value: 'Velta', count: 3 }, { value: 'VELTA', count: 1 }] }
   const tie = { target: null, spellings: [{ value: 'Orrin', count: 2 }, { value: 'ORRIN', count: 2 }] }

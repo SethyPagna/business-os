@@ -1,5 +1,6 @@
 // The choices behind Products -> Conflicts -> missing details and category names: what each box holds, what is ticked, what will be
 // written and in what parts.
+import { foldNativeDigits } from './searchMatch.ts'
 import type { ProductBrandDouble, ProductFillField, ProductFillItem, ProductFillResult, ProductMissingRow, ProductNameChange, ProductPromotionName } from '../api/productWriteTransport.ts'
 
 export const PRODUCT_FILL_CHUNK = 50
@@ -33,7 +34,7 @@ export function proposalSure(row: ProductMissingRow, field: ProductFillField): b
 /** A value that may be saved: a name from the list or the proposed one; a barcode that is more than zeros. */
 export function validValue(row: ProductMissingRow, field: ProductFillField, value: string, options: FillOptions): boolean {
   if (field === 'barcode') {
-    const code = value.trim()
+    const code = foldNativeDigits(value).trim()
     return code.length <= 100 && !/^0*$/.test(code)
   }
   return value !== '' && (options[field].includes(value) || proposalOf(row, field)?.value === value)
@@ -54,7 +55,7 @@ export function missingItems(rows: ProductMissingRow[], chosen: ReadonlySet<Prod
     if (!rowTicked(row, fields, edit)) return []
     const values = fields.flatMap((field) => {
       const value = boxValue(row, field, edit)
-      return validValue(row, field, value, options) ? [[field, value.trim()]] : []
+      return validValue(row, field, value, options) ? [[field, (field === 'barcode' ? foldNativeDigits(value) : value).trim()]] : []
     })
     return values.length ? [{ id: row.id, updated_at: row.updated_at, ...Object.fromEntries(values) }] : []
   })

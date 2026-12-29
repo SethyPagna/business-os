@@ -9,7 +9,7 @@ import { buildAuditStatement } from './audit'
 import { ordinaryBusinessMaintenanceGuard } from './businessMaintenanceGuard'
 import { ProductConflictReplayError, type ConflictActor } from './productDataGaps'
 import { normalizeMultiValue } from './productWrites'
-import { compactSearchText, normalizeSearchText } from './searchMatch'
+import { compactSearchText, foldNativeDigits, normalizeSearchText } from './searchMatch'
 import { isRuleActive, normalizePromotionRule } from './promotionRules'
 import { buildBrandLibraryMutationPlan, replaceMultiMembers } from './renameCascade'
 import type { StoredProposals } from './productProposals'
@@ -403,9 +403,9 @@ export class ProductFillError extends Error {
 
 const invalid = (): ProductFillError => new ProductFillError(400, 'fill_invalid', 'Send 1 to 50 products, each with the values to save')
 
-/** A typed value that may be stored: trimmed, within its length, no separator; a barcode of only zeros is none. */
+/** A typed value that may be stored: trimmed, within its length, no separator; a barcode in plain digits, and only zeros is none. */
 function cleanValue(field: FillField, value: unknown): string | null {
-  const text = typeof value === 'string' ? value.trim() : ''
+  const text = typeof value === 'string' ? (field === 'barcode' ? foldNativeDigits(value) : value).trim() : ''
   if (!text || text.includes('||') || text.length > (field === 'barcode' ? MAX_BARCODE_LENGTH : MAX_VALUE_LENGTH)) return null
   return field === 'barcode' && noBarcode(text) ? null : text
 }

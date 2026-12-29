@@ -95,6 +95,17 @@ async function check(world, name, fn) {
     assert.equal(status(step), 'redoable')
   })
 
+  await check(w, 'a barcode typed with Khmer digits is stored in plain digits, and only zeros in either are refused', async () => {
+    const id = add('Khmer gel')
+    w.exec(`UPDATE products SET barcode = NULL WHERE id = ${id}`)
+    const at = read(id).updated_at
+    for (const zeros of ['០០០', '0០0']) {
+      assert.equal((await shop.call('POST', '/api/products/data-gaps/fill', { items: [{ id, barcode: zeros, updated_at: at }] })).status, 400, zeros)
+    }
+    assert.equal((await fill([{ id, barcode: ' ៨៨៥០១២៣ ', updated_at: at }])).filled, 1)
+    assert.equal(w.row('SELECT barcode FROM products WHERE id = ?', id).barcode, '8850123')
+  })
+
   if (failed) process.exit(1)
   process.exit(0)
 })()
