@@ -39,7 +39,10 @@ export function watchWaitingApprovals(): () => void {
   let stopped = false
   const read = async () => {
     const waiting = await listWaitingDiscounts().catch(() => null)
-    if (waiting && !stopped) change({ waiting: waiting.filter((request) => !answered.has(request.id)) })
+    if (!waiting || stopped) return
+    change({ waiting: waiting.filter((request) => !answered.has(request.id)) })
+    // The bell comes half a minute after the page (App.tsx). With somebody waiting it comes now, so that a closed pop-up is found there.
+    if (state.waiting.length) window.dispatchEvent(new Event('notification:activity'))
   }
   const stopListening = onRequestNews((news) => {
     if (news && news.status !== 'open') approvalAnswered(news.id)

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { listDiscountApprovers, type DiscountApprover } from '../../api/discountRequestTransport.ts'
+import AppSelect from '../shared/AppSelect.tsx'
 import ConfirmDialog from '../shared/ConfirmDialog'
 import { RequiredMark } from '../shared/fieldMarks.tsx'
 import Sentences from '../shared/Sentences.tsx'
@@ -35,7 +36,7 @@ export default function DiscountRequestWindow({ title, sending = false, refusal 
     reasonRef.current?.focus()
   }
   return (
-    <ConfirmDialog title={title} confirmLabel={t('send')} workingLabel={t('loading')} working={sending} typed={reason.trim() !== ''} onConfirm={() => withReason(onSend)} onClose={onClose} t={t}>
+    <ConfirmDialog title={title} confirmLabel={t(sending ? 'loading' : 'send')} confirmDisabled={sending} typed={reason.trim() !== ''} onConfirm={() => withReason(onSend)} onClose={onClose} t={t}>
       <div className="space-y-3">
         <div>
           <label htmlFor="discount-request-reason" className="mb-1 block text-xs text-gray-500 dark:text-gray-400">{t('reason')}<RequiredMark /></label>
@@ -57,10 +58,8 @@ export default function DiscountRequestWindow({ title, sending = false, refusal 
         </div>
         <div>
           <label htmlFor="discount-request-to" className="mb-1 block text-xs text-gray-500 dark:text-gray-400">{t('approval_send_to')}</label>
-          <select id="discount-request-to" name="discount_request_to" className="input w-full" disabled={sending} value={sendTo} onChange={(event) => setSendTo(event.target.value)}>
-            <option value="">{t('approval_everyone')}</option>
-            {approvers.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
-          </select>
+          <AppSelect id="discount-request-to" name="discount_request_to" ariaLabel={t('approval_send_to')} buttonClassName="w-full" disabled={sending} value={sendTo} onChange={setSendTo}
+            options={[{ value: '', label: t('approval_everyone') }, ...approvers.map((person) => ({ value: person.id, label: person.name }))]} />
         </div>
         {refusal ? <p role="alert" className="ui-error-field"><Sentences text={refusal} /></p> : null}
         <button type="button" className="text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400" disabled={sending} onClick={() => withReason(onHere)}>{t('approval_admin_here')}</button>

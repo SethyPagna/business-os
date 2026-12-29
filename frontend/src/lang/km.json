@@ -5479,7 +5479,7 @@
   "approval_discount": "បញ្ចុះតម្លៃ {percent}%",
   "approval_price_change": "{from} ទៅ {to}",
   "approval_below_cost": "ក្រោមថ្លៃដើម",
-  "approval_reject_reason": "មូលហេតុ (មិនចាំបាច់)",
+  "perm_act_pos_discount": "អនុម័តការបញ្ចុះតម្លៃ",
   "send": "ផ្ញើ",
   "admin_username": "ឈ្មោះអ្នកប្រើរបស់អ្នកគ្រប់គ្រង",
   "admin_confirmation_required": "សូមបញ្ចូលឈ្មោះអ្នកប្រើ និងពាក្យសម្ងាត់របស់អ្នកគ្រប់គ្រង។",

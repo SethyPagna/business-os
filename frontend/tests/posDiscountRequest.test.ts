@@ -17,7 +17,7 @@ const packs = Object.fromEntries(['en', 'km'].map((lang) => [lang, JSON.parse(re
 const line = (key: string, total: number, off: number, quantity = 1): DiscountedLine => ({ key, product_id: 7, quantity, total_usd: total, off_by_hand_usd: off })
 const asked = (lines: DiscountedLine[], status: DiscountRequest['status'], limit = 20, saleDiscount = 0): DiscountRequest => {
   const need = discountNeed(lines, saleDiscount, limit)!
-  return { id: 3, status, by: 'Dara', why: null, percent: need.percent, asked: discountAsked(lines, saleDiscount, need) }
+  return { id: 3, status, by: 'Dara', why: null, percent: need.percent, asked: discountAsked(lines, saleDiscount) }
 }
 
 {
@@ -61,7 +61,7 @@ console.log('PASS the till sends the order the way a sale of it would go')
 for (const lang of ['en', 'km']) {
   const t = (key: string) => packs[lang][key]
   assert.equal(discountTitle(25, t), packs[lang].approval_needed_discount.replace('{percent}', '25'))
-  for (const [code, params] of [['discount_ok_required', { limit: 20, percent: null, lines: ['k0'], sale: false }], ['discount_ok_waiting', undefined]] as const) {
+  for (const [code, params] of [['discount_ok_required', { limit: 20, percent: null }], ['discount_ok_waiting', undefined]] as const) {
     const error = Object.assign(new Error('This price needs an OK.'), { status: 409, code, params })
     assert.equal(saleSubmitRefusalText(error, t), packs[lang][code])
     assert.equal(saleRefusalReleaseKind(error), 'definitive', 'a refused order can be changed again')

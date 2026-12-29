@@ -5483,7 +5483,7 @@
   "approval_discount": "Discount {percent}%",
   "approval_price_change": "{from} to {to}",
   "approval_below_cost": "Below cost",
-  "approval_reject_reason": "Reason (optional)",
+  "perm_act_pos_discount": "Approve discounts",
   "send": "Send",
   "admin_username": "Admin username",
   "admin_confirmation_required": "Enter an admin's username and password.",

@@ -45,12 +45,12 @@ export function discountNeed(lines: readonly DiscountedLine[], saleDiscountUsd: 
   return { percent: percents.length ? Math.max(...percents) : null, below_cost: saleBelowCost || found.some((line) => line.below_cost), sale, lines: found }
 }
 
-/** The order an OK was asked for: every line as it stood, which of them the OK is about, and whether it is about the whole sale. */
+/** The order an OK was asked for: every line as it stood, on which of them something was taken off by hand, and whether something was taken off the whole sale. The till gets
+ * this back, so it never says which of them is below its cost. */
 export type DiscountAsked = { lines: { key: string; product_id: number; quantity: number; total_usd: number; asked: boolean }[]; sale: boolean; discount_usd: number }
 
-export function discountAsked(lines: readonly DiscountedLine[], saleDiscountUsd: number, need: DiscountNeed): DiscountAsked {
-  const asked = new Set(need.lines.map((line) => line.key))
-  return { lines: lines.map((line) => ({ key: line.key, product_id: line.product_id, quantity: line.quantity, total_usd: line.total_usd, asked: asked.has(line.key) })), sale: need.sale !== null, discount_usd: saleDiscountUsd }
+export function discountAsked(lines: readonly DiscountedLine[], saleDiscountUsd: number): DiscountAsked {
+  return { lines: lines.map((line) => ({ key: line.key, product_id: line.product_id, quantity: line.quantity, total_usd: line.total_usd, asked: line.off_by_hand_usd > 0 })), sale: saleDiscountUsd > 0, discount_usd: saleDiscountUsd }
 }
 
 const sameLine = (asked: DiscountAsked['lines'][number], line: DiscountedLine | undefined) =>

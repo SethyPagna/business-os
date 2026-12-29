@@ -43,15 +43,18 @@ export function useDiscountApproval({ orders, order, orderNumber, lines, quotes,
   const [refusal, setRefusal] = useState('')
   const state = isAdmin ? { kind: 'none' as const, percent: null, stale: false } : discountState(lines, saleDiscountUsd, setting, order.discountRequest)
 
-  const openWindow = (percent: number | null) => { setRefusal(''); setAsking({ orderId: order.id, percent }) }
+  // The window can be closed while a slow server still thinks: its answer then belongs to the order and no longer to a window.
+  const opened = useRef(0)
+  const showWindow = (next: typeof asking) => { opened.current += 1; setRefusal(''); setSending(false); setAsking(next) }
+  const openWindow = (percent: number | null) => showWindow({ orderId: order.id, percent })
 
   const ask = async (words: DiscountRequestWords & { admin_username?: string; currentPassword?: string }) => {
     if (!quotes) throw new Error('money_precision_unavailable')
-    const saleNumber = order.saleRequestId || newSaleRequestId()
+    const saleNumber = order.saleRequestId || newSaleRequestId(), window = opened.current
     try {
       const request = await askForDiscount(stampOfflineSaleOwner({ ...discountAskBody({ cart: order.cart, branchId, saleDiscountUsd, exchangeRate, saleNumber }, quotes, keyOf), ...words }))
       patchOrder(order.id, { saleRequestId: saleNumber, discountRequest: request ?? undefined })
-      setAsking(null)
+      if (opened.current === window) showWindow(null)
     } catch (error) {
       if ((error as { code?: string } | null)?.code !== 'sale_pricing_quote_conflict') throw error
       await updatePrices(order.id)
@@ -59,8 +62,9 @@ export function useDiscountApproval({ orders, order, orderNumber, lines, quotes,
     }
   }
   const send = async (words: DiscountRequestWords) => {
+    const window = opened.current
     setSending(true); setRefusal('')
-    try { await ask(words) } catch (error) { setRefusal(discountAskRefusalText(error, t)) } finally { setSending(false) }
+    try { await ask(words) } catch (error) { if (opened.current === window) { setRefusal(discountAskRefusalText(error, t)); setSending(false) } }
   }
   const confirmHere = (words: DiscountRequestWords) => askForPassword({ title: discountTitle(asking?.percent ?? null, t), otherAccount: true, confirmLabel: t('approve') }, async (currentPassword, username) => {
     try { await ask({ ...words, admin_username: username, currentPassword }); return null } catch (error) { return discountAskRefusalText(error, t) }
@@ -105,7 +109,7 @@ export function useDiscountApproval({ orders, order, orderNumber, lines, quotes,
       : state.kind === 'approved' ? [request ? answerText(request, t) : '', 'text-green-700 dark:text-green-400'] : [request ? answerText(request, t) : '', 'text-red-600 dark:text-red-400']
   const button = 'min-h-8 shrink-0 rounded-lg border border-gray-300 px-3 text-xs font-medium text-gray-700 dark:border-gray-600 dark:text-gray-200'
   const line = state.kind === 'none' ? null : (
-    <div role="status" data-discount-approval={state.kind} className={`mb-1.5 flex items-center justify-between gap-2 text-xs font-medium ${tone}`}>
+    <div role="status" data-discount-approval={state.kind} className={`mb-1.5 flex items-center justify-between gap-2 text-xs font-medium max-md:ml-8 ${tone}`}>
       <span className="min-w-0 break-words">{text}</span>
       {order.checkoutRequestId || state.kind === 'approved' ? null : state.kind === 'open'
         ? <button type="button" className={button} onClick={() => patchOrder(order.id, { discountRequest: undefined })}>{t('cancel')}</button>
@@ -115,7 +119,7 @@ export function useDiscountApproval({ orders, order, orderNumber, lines, quotes,
   return {
     line,
     window: asking && asking.orderId === order.id
-      ? <DiscountRequestWindow title={discountTitle(asking.percent, t)} sending={sending} refusal={refusal} onSend={(words) => { void send(words) }} onHere={(words) => { void confirmHere(words) }} onClose={() => setAsking(null)} t={t} /> : null,
+      ? <DiscountRequestWindow title={discountTitle(asking.percent, t)} sending={sending} refusal={refusal} onSend={(words) => { void send(words) }} onHere={(words) => { void confirmHere(words) }} onClose={() => showWindow(null)} t={t} /> : null,
     stopsSale: () => {
       if (state.kind !== 'needed' && state.kind !== 'rejected') return false
       openWindow(state.percent)

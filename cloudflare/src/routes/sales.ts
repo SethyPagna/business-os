@@ -1,7 +1,8 @@
 import { executeStockTransaction, stockTransactionStatementCount } from '../lib/stockTransaction'
 import { loyaltyAccrualSql, loyaltyPointsEnabled as isLoyaltyEnabled } from '../lib/loyaltyEligibility'
 import { checkPointsDiscount } from '../lib/pointsRedemptionRule'
-import { askForDiscount, checkSaleDiscount, discountApprovers, discountedLines, discountRequestForTill, editedDiscountRefusal, endDiscountRequest, ownDiscountRequest, readDiscountAsk, waitingDiscounts } from '../lib/discountApproval'
+import { askForDiscount, checkSaleDiscount, discountApprovers, discountedLines, discountRequestForTill, editedDiscountRefusal, endDiscountRequest, oldSaleDiscountLine, ownDiscountRequest, readDiscountAsk, recordedDiscountLines, waitingDiscounts } from '../lib/discountApproval'
+import type { DiscountedLine } from '../lib/discountLimit'
 import { confirmByAdmin } from '../lib/destructiveStepUp'
 import { productStockGuardAnswer, productStockGuardError } from '../lib/productStockGuard'
 import { executeGoodsMove, goodsOrigins, movementsIn, productListVersions, strandedDateRefusal, type ProductNotes } from '../lib/removedProducts'
@@ -1229,8 +1230,6 @@ const recordSale = async (c: AmendmentContext): Promise<Response> => {
     if (answer.status === 'approved') await audit(c.env, answer.reviewed_by, answer.reviewed_by_name, 'approve', 'pending_action', answer.id, answer)
     return c.json({ request: discountRequestForTill(answer) })
   }
-  const discountCheck = await checkSaleDiscount(db, { user, lines: discountLines, saleDiscountUsd: discountUsd, branchId: saleHeaderBranchId, requestId: clientRequestId, approval: body.discount_request_id })
-  if ('refusal' in discountCheck) return c.json(discountCheck.refusal, 409)
   const discountKhr = body.discount_khr === undefined ? multiplyMoney4(discountUsd,exchangeRate) : newSaleMoney4(body.discount_khr)
   const taxUsd = newSaleMoney4(body.tax_usd)
   const allocationContext={version:1 as const,lines:priced.map(line=>({line_key:line.client_line_key!,amount:line.lineTotalUsd})),
@@ -1493,6 +1492,9 @@ const recordSale = async (c: AmendmentContext): Promise<Response> => {
     if (error instanceof SaleCreationSnapshotError) return c.json({ error: error.message }, 400)
     throw error
   }
+  // The last answer before the sale is written: a sale that something else would refuse must not tell whether its price is below the cost.
+  const discountCheck = await checkSaleDiscount(db, { user, lines: discountLines, saleDiscountUsd: discountUsd, branchId: saleHeaderBranchId, requestId: clientRequestId, approval: body.discount_request_id })
+  if ('refusal' in discountCheck) return c.json(discountCheck.refusal, 409)
   // Same fold as the search_normalized param below; a function so a
   // receipt-race retry can refold it around the new number.
   const saleSearchNormalizedFor = (searchReceiptNumber: string) => normalizeSearchText(
@@ -3857,8 +3859,6 @@ app.post('/:id/items', async (c) => {
     if (!quote || ['gross_usd','product_discount_usd','manual_discount_usd','total_usd','total_khr'].some(k=>quote[k as keyof typeof quote]!==exact[k as keyof typeof quote]))
       return c.json({error:'Review the current added-item quote.',code:'sale_pricing_quote_conflict',pricing_quotes:[...addedPricing].map(([client_line_key,amounts])=>({client_line_key,...amounts}))},409)
   }
-  const addedDiscountRefusal = await editedDiscountRefusal(db, user, discountedLines(addedPool, addedQuantities, addedPricing, (productId) => productMap.get(productId)?.cost_price_usd))
-  if (addedDiscountRefusal) return c.json(addedDiscountRefusal, 409)
   const candidateLines = requested.map((item,index) => {
     const product = productMap.get(item.productId)
     const lineKey=addedPool.lines[index].line_key
@@ -3976,6 +3976,10 @@ app.post('/:id/items', async (c) => {
     const old=parseSaleItemPricing(row.pricing_snapshot_json)!
     row.pricing_snapshot_json=serializeSaleItemPricing(old.pool,old.quantities,old.line_key,finalAllocation)
   }
+  const discountRefusal = await editedDiscountRefusal(db, user, {
+    lines: recordedDiscountLines([...precisionBasket.lines, ...planned.map((line) => ({ pricing_snapshot_json: line.pricingSnapshotJson, cost_price_usd: line.costPriceUsd }))]),
+    changed: new Set(addedPool.lines.map((line) => line.line_key)), saleDiscountUsd: Number(sale.money_precision_version) === 1 ? Number(sale.discount_usd) || 0 : 0, lessIsLeft: false })
+  if (discountRefusal) return c.json(discountRefusal, 409)
 
   // ---- The amendment ledger entries for this addition (S4-30).
   //
@@ -5132,6 +5136,8 @@ app.post('/:id/amendments', async (c) => {
     if (moved < 0 && line.branch_id && !line.damaged_lot_id) amendCrossingLines.push({ productId: Number(line.product_id), branchId: Number(line.branch_id), quantity: -moved })
   }
   let pricingRowsAfter=precisionBasket!.lines.map(row=>({...row}))
+  const discountToCheck=new Set<string>() // lines that are new, cheaper or more than before
+  const oldSaleLines:DiscountedLine[]=[]
   const repricedPools=new Map<string,{pool:CapturedPricingPool;quantities:Record<string,number>}>()
   const historicalBasket=Number((sale as Record<string,unknown>).money_precision_version)===0
   const historicalBaseline=historicalBasket?recordedHistoricalLineTotal(line as Record<string,unknown>):null
@@ -5168,6 +5174,8 @@ app.post('/:id/amendments', async (c) => {
     statements.push({sql:`UPDATE sale_items SET ${changedFields.map(key=>`${key}=@${key}`).join(',')} WHERE id=@itemId AND sale_id=@saleId`,
       params:{...Object.fromEntries(changedFields.map(key=>[key,historical.row[key]])),itemId:line.id,saleId}})
     pricingRowsAfter=pricingRowsAfter.map(row=>row.id===line.id?historical.row:row)
+    oldSaleLines.push(oldSaleDiscountLine(original,historical.row))
+    if(Number(historical.row.applied_price_usd)<Number(line.applied_price_usd)||nextQuantity>currentQuantity)discountToCheck.add(oldSaleLines[0].key)
     historicalSubtotalTerms=[subtotalBeforeUsd,-historicalBaseline!.amount,Number(historical.row.total_usd)]
     ledgerEntries.push({saleId,kind:kind as 'line_updated',groupId,saleItemId:line.id,productId:line.product_id,productName:line.product_name,
       quantityBefore:currentQuantity,quantityAfter:nextQuantity,amountBeforeUsd:Number(line.applied_price_usd),amountAfterUsd:Number(historical.row.applied_price_usd),
@@ -5215,11 +5223,7 @@ app.post('/:id/amendments', async (c) => {
     if (!quantityChanged && JSON.stringify(target)===JSON.stringify(originalSnapshot.pool.lines.find(row=>row.line_key===target.line_key)))
       return c.json({error:'Enter a new quantity, selling price, or discount.'},400)
     const nextPrice=targetMoney.applied_price_usd
-    // A price that goes up, or stays while the quantity changes, takes nothing more off than what was agreed before.
-    if (nextPrice < Number(line.applied_price_usd)) {
-      const discountRefusal = await editedDiscountRefusal(db, user, discountedLines(pool, quantities, evaluated, () => line.cost_price_usd).filter((entry) => entry.key === target.line_key))
-      if (discountRefusal) return c.json(discountRefusal, 409)
-    }
+    if (nextPrice < Number(line.applied_price_usd) || nextQty > currentQuantity) discountToCheck.add(target.line_key)
     const workingLine = { ...line, applied_price_usd: nextPrice }
     let quantityPlan: AmendmentPlan | null = null
     if (quantityChanged) {
@@ -5385,8 +5389,7 @@ app.post('/:id/amendments', async (c) => {
     const replacementQuantities={[replacement.client_line_key]:quantity}
     const replacementAmounts=evaluateCapturedPricingPool(replacementPool,replacementQuantities,{refuseOversizedFixed:true})
     const replacementPricing=replacementAmounts.get(replacement.client_line_key)!
-    const discountRefusal = await editedDiscountRefusal(db, user, discountedLines(replacementPool, replacementQuantities, replacementAmounts, () => product.cost_price_usd))
-    if (discountRefusal) return c.json(discountRefusal, 409)
+    discountToCheck.add(replacement.client_line_key)
     const quote=replacement.pricing_quote
     if (!quote || (['gross_usd','product_discount_usd','manual_discount_usd','total_usd','total_khr'] as const).some(key=>quote[key]!==replacementPricing[key]))
       return c.json({error:'Replacement pricing changed. Review the authoritative quote.',code:'sale_pricing_quote_conflict',quotes:{[replacement.client_line_key]:replacementPricing}},409)
@@ -5520,6 +5523,9 @@ app.post('/:id/amendments', async (c) => {
     const existingPricingRows=pricingRowsAfter.filter(row=>Number(row.id)>0)
     if (existingPricingRows.length) statements.push(...pricingRowsStatements(saleId,existingPricingRows))
     }
+    const discountRefusal=await editedDiscountRefusal(db,user,{lines:[...recordedDiscountLines(pricingRowsAfter),...oldSaleLines],changed:discountToCheck,
+      saleDiscountUsd:historicalBasket?0:Number(sale.discount_usd)||0,lessIsLeft:subtotalAfterUsd<subtotalBeforeUsd})
+    if(discountRefusal)return c.json(discountRefusal,409)
     if (replacementLines) {
       replacementLines[0].pricingSnapshotJson=String(pricingRowsAfter.find(row=>Number(row.id)===0)!.pricing_snapshot_json)
       const finalPlan=planSaleLineAddition({saleId,saleStatus,lines:replacementLines,exchangeRate,userId:user?.id??null,userName:actorSnapshot(user)})

@@ -1,7 +1,7 @@
 import { normalizePriceValue, priceText } from '../../utils/pricing.ts'
 import { divideMoney4, multiplyMoney4, percentageMoney4, roundMoney2, roundMoney4, sellingPriceCeilCent, settlementRounding4, subtractMoney4, sumMoney4 } from '../../utils/moneyPrecision.ts'
 import { evaluatePromotionPricing, evaluateCartPromotionAdjustments, type PromotionRule } from '../../utils/promotionRules.ts'
-import { capturePricingProduct, capturePricingRule,evaluateCapturedPricingPool, SaleDiscountRefusedError, takenOffByHand, type CapturedPricingPool, type ExactLinePricing, type PricingSource } from '../../utils/saleItemPricing.ts'
+import { capturePricingProduct, capturePricingRule,evaluateCapturedPricingPool, SaleDiscountRefusedError, type CapturedPricingLine, type CapturedPricingPool, type ExactLinePricing, type PricingSource } from '../../utils/saleItemPricing.ts'
 import { buildProductGroups, compareProductsByNameBranchPriceBarcode } from '../../utils/productGrouping.ts'
 import type { ProductRecord as ProductGroupRecord } from '../../utils/productGrouping.ts'
 import { aggregateInitialOptions } from '../../utils/initials.ts'
@@ -592,6 +592,18 @@ export type SaleCartLineQuote = ExactLinePricing & {
   /** Taken off by the cashier: the discount, and what a typed price lacks to the shown one (utils/discountLimit.ts). */
   off_by_hand_usd: number
   pricing_quote: Pick<ExactLinePricing, 'gross_usd' | 'product_discount_usd' | 'manual_discount_usd' | 'total_usd' | 'total_khr'>
+}
+
+/** What was taken off each line by hand: its discount, and for a typed price what is missing to the price that line would show, which is the wholesale price on a
+ * wholesale line and the promotion price while one runs. A typed price above it takes nothing off. */
+export function takenOffByHand(pool: CapturedPricingPool, quantities: Record<string, number>, priced: ReadonlyMap<string, ExactLinePricing>): Map<string, number> {
+  const isTyped = (line: CapturedPricingLine) => line.selling_price_input_usd != null
+  const shown = pool.lines.some(isTyped) ? evaluateCapturedPricingPool({ ...pool, lines: pool.lines.map((line) => !isTyped(line) ? line : {
+    ...line, selling_price_input_usd: null, manual: { type: 'none', value: 0 }, source: line.display_price_mode === 'wholesale' && line.product.wholesale_price_usd != null ? 'wholesale' : 'promotion' }) }, quantities) : null
+  return new Map(pool.lines.map((line) => {
+    const amounts = priced.get(line.line_key)!
+    return [line.line_key, isTyped(line) ? Math.max(0, subtractMoney4(shown!.get(line.line_key)!.total_usd, amounts.total_usd)) : amounts.manual_discount_usd]
+  }))
 }
 
 /** A client quote is expectation only. The server captures its own authorized

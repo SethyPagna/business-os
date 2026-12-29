@@ -392,6 +392,7 @@ const ALWAYS_REFUSED = {
   'branches:delete': 'Shop and Warehouse are fixed: the route checks the switch and then always answers 409, so there is nothing to grant.',
 }
 const SECTION_LEVEL = {
+  'pos:discount': 'POS is one switch, on or off. Whoever has it together with Review and seeing costs may approve a discount (owner, 28 Dec 2026: no new right), so there is no row of its own.',
   'audit_log:view': 'The section tier is the switch (None / View = own entries / Full = everyone), so a separate row would say the same thing twice.',
   'promotions:view': 'The section tier is the switch (None / View / Full), so a separate row would say the same thing twice.',
 }
@@ -794,7 +795,7 @@ check('a listed exception is still true (no stale listing)', () => {
     const [section] = pair.split(':')
     if (!workerActions.has(pair)) problems.push(`${pair} is listed as section-level but the Worker no longer checks it`)
     if (editorRows.has(pair)) problems.push(`${pair} now has an editor row; remove it from SECTION_LEVEL`)
-    if (!definitionByKey.get(section)?.tier) problems.push(`${pair} is section-level but ${section} is not a tiered editor key`)
+    if (!definitionByKey.has(section)) problems.push(`${pair} is section-level but ${section} is not an editor key`)
   }
   for (const [name, entry] of Object.entries(BROWSER_ONLY)) {
     const isAction = name.includes(':')

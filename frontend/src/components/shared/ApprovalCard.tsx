@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useApp } from '../../AppContext.tsx'
+import { useApp } from '../../app/AppContextCore.tsx'
 import { answerDiscountRequest, type WaitingDiscount } from '../../api/discountRequestTransport.ts'
 import { approvalAnswered } from './waitingApprovals.ts'
 
@@ -49,8 +49,8 @@ export default function ApprovalCard({ request }: { request: WaitingDiscount }) 
           autoComplete="off"
           autoFocus
           maxLength={120}
-          placeholder={t('approval_reject_reason')}
-          aria-label={t('approval_reject_reason')}
+          placeholder={t('reason')}
+          aria-label={t('reason')}
           disabled={working}
           value={why}
           onChange={(event) => setWhy(event.target.value)}

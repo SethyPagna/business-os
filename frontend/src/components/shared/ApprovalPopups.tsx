@@ -1,7 +1,7 @@
 import { X } from 'lucide-react'
 import { useEffect } from 'react'
 import { createPortal } from 'react-dom'
-import { useApp } from '../../AppContext.tsx'
+import { useApp } from '../../app/AppContextCore.tsx'
 import ApprovalCard from './ApprovalCard.tsx'
 import { closeApprovalPopup, useWaitingApprovals, watchWaitingApprovals } from './waitingApprovals.ts'
 
@@ -13,9 +13,10 @@ export default function ApprovalPopups() {
   const shown = bellOpen ? [] : waiting.filter((request) => !closed.has(request.id))
   if (!shown.length) return null
   return createPortal((
-    <div className="fixed right-3 top-[4.75rem] z-[1090] max-h-[70vh] w-[min(24rem,92vw)] space-y-2 overflow-y-auto" role="status" aria-label={t('approvals')} data-approval-popups>
+    // The room around the cards is for their shadow; what lies under it stays usable.
+    <div className="pointer-events-none fixed right-[env(safe-area-inset-right)] top-16 z-[1090] max-h-[calc(75*var(--app-vh))] w-[min(25.5rem,100vw)] space-y-2 overflow-y-auto p-3 pb-8" role="status" aria-label={t('approvals')} data-approval-popups>
       {shown.map((request) => (
-        <div key={request.id} className="flex items-start gap-2 rounded-xl border border-gray-200 bg-white p-3 shadow-2xl dark:border-gray-700 dark:bg-gray-800">
+        <div key={request.id} className="pointer-events-auto flex items-start gap-2 rounded-xl border border-gray-200 bg-white p-3 shadow-lg dark:border-gray-700 dark:bg-gray-800">
           <ApprovalCard request={request} />
           <button type="button" aria-label={t('close')} title={t('close')} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700" onClick={() => closeApprovalPopup(request.id)}>
             <X className="h-4 w-4" aria-hidden="true" />
