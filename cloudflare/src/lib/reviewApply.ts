@@ -37,7 +37,7 @@ import { parseProductRemovePendingPointer, parseProductRemovePlan, productRemove
 import { findSameIdentityProduct, resolveProductIdentityEdit } from './productIdentity'
 import { productDiscountWindowNeedsStored, productDiscountWindowRefusal } from './productDiscountGate'
 import type { SessionUser } from './auth'
-import { pendingActionApprovalStatements, type PendingActionRow } from './pendingActions'
+import { discountRequestStatus, pendingActionApprovalStatements, type PendingActionRow } from './pendingActions'
 import { REASON_ADMIN_ONLY, keepsMarkedReasons, markHistory, readReasons, reasonsToSave } from './stockReason'
 import type { Env } from '../index'
 
@@ -693,6 +693,12 @@ registerApplier('inventory', 'update', 'inventory_reason', async (env, row, revi
   `).run({ value: JSON.stringify(items) })
   await audit(env, reviewer.id, reviewer.name, 'update', 'inventory_reason', null, { count: items.length, ...markHistory(saved, items) })
   await notify(env, waitUntil, 'inventory', { action: 'reasons_update' })
+})
+
+// --- pos / discount / sale ----------------------------------------
+// Nothing to write: the yes is the answered row itself, and the sale looks it up (lib/discountApproval.ts).
+registerApplier('pos', 'discount', 'sale', async (_env, row) => {
+  if (discountRequestStatus(row) !== 'open') throw new ReviewCodedRefusal('discount_request_ended', 409, 'This request has ended. The cashier can ask again.')
 })
 
 // Historical create requests must not bypass the fixed two-branch contract

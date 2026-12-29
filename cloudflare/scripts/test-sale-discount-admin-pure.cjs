@@ -1,6 +1,6 @@
 'use strict'
-// A discount above the shop's limit needs an administrator's yes. The till asks for it; this test shows that the server refuses the sale without it, whatever the till sent.
-// Drives the real POST /api/sales, POST /api/sales/discount-confirmation and POST /api/settings over in-memory node:sqlite with every migration applied.
+// A discount above the shop's limit, or a price below cost, needs somebody else's yes. The till asks for it; this test shows that the server refuses the sale without it, whatever
+// the till sent, and that a yes is good for that order alone. Drives the real routes (sales, the review queue's approve and reject) over in-memory node:sqlite with every migration.
 //
 // Run: node scripts/test-sale-discount-admin-pure.cjs
 const fs = require('node:fs')
@@ -12,17 +12,18 @@ const { seedStockFixture } = require('./harness/seed-stock-fixture.cjs')
 
 const root = path.join(__dirname, '..')
 let user = null
-const audited = []
+const audited = [], pushed = [], announced = []
 const stubs = {
   auth: { requireAuth: async (c, next) => { c.set('user', user); return next() }, currentSessionLimitFamily: async () => user.id },
   audit: { audit: async (_env, id, name, action, entity, entityId, details) => { audited.push({ id, name, action, entity, entityId, details }) },
     auditRefusalOnce: async (_env, id, name, route, reason) => { audited.push({ id, name, action: 'step_up_refused', route, reason }) },
-    changedFields: () => null, auditChangeColumns: () => ({ old_value: null, new_value: null }), isSecretShapedAuditKey: () => false },
+    buildAuditStatement: () => { throw new Error('not used here') }, changedFields: () => null, auditChangeColumns: () => ({ old_value: null, new_value: null }), isSecretShapedAuditKey: () => false },
   cache: { bumpVersion: async () => {}, bumpVersions: async () => {}, getVersionWithFallback: async () => 0, getVersionsWithFallback: async (_e, names) => names.map(() => 0), cachedJsonResponse: async (_env, _key, _ttl, fn) => fn() },
-  broadcastHub: { broadcast: async () => {} },
+  broadcastHub: { broadcast: async (_env, channel, payload) => { pushed.push([channel, payload]) } },
   telegram: { formatSaleTelegramLines: () => [], formatSaleStatusTelegramLines: () => [], sendTelegramEvent: async () => false, sendReturnTelegramEvent: async () => false },
   undoAppliers: { recordSaleAddItemsUndoSnapshot: async () => null },
 }
+globalThis[Symbol.for('business-os.review-alert.v1')] = { announce: async (_env, event) => { announced.push(event) }, nameBeforeChange: async () => null }
 const transpile = (file) => ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }, fileName: file }).outputText
 const modules = new Map()
 function load(rel) {
@@ -34,14 +35,15 @@ function load(rel) {
   return mod.exports
 }
 const salesApp = load('routes/sales.ts').default
+const reviewApp = load('routes/reviewQueue.ts').default
 const ownership = load('lib/offlineSaleOwnership.ts')
-const { discountLimitPercent, discountOverLimit } = load('lib/discountLimit.ts')
+const { discountAsked, discountCovered, discountLimitPercent, discountNeed, discountStillAsAsked } = load('lib/discountLimit.ts')
 const { hashPassword } = load('lib/passwordHash.ts')
 const adminKeys = load('lib/settingsAdminKeys.ts')
 const migrations = fs.readdirSync(path.join(root, 'migrations')).filter((name) => name.endsWith('.sql')).sort().map((name) => fs.readFileSync(path.join(root, 'migrations', name), 'utf8'))
 const env = { APP_ENCRYPTION_KEY: 'test-only-key-for-this-file' }
 
-async function shop() {
+async function shop(limit = '20') {
   const sql = new DatabaseSync(':memory:')
   sql.exec('PRAGMA foreign_keys = OFF;')
   for (const text of migrations) sql.exec(text)
@@ -69,31 +71,54 @@ async function shop() {
       } catch (error) { sql.exec('ROLLBACK'); throw error }
     },
   }
+  // Serum: 10.00, wholesale 7.00, cost 6.00. Cream: 10.00 with a running promotion of 40%, cost 7.00. Soap: 10.00, no cost known. Mask: 5.00, cost 6.00 (sold below cost by its own price).
   seedStockFixture(sql, () => sql.exec(`
     INSERT OR REPLACE INTO settings(key,value,updated_at) VALUES ('exchange_rate','4100','s1'),('change_exchange_rate','4100','s1'),('pos_payment_methods','["ABA Bank","Cash"]','s1');
     INSERT INTO branches(id,name,is_active,is_default) VALUES(1,'Shop',1,1);
-    INSERT INTO products(id,name,is_active,stock_quantity,selling_price_usd) VALUES(1,'Serum',1,90,10);
-    INSERT INTO branch_stock(product_id,branch_id,quantity) VALUES(1,1,90);
+    INSERT INTO products(id,name,is_active,stock_quantity,selling_price_usd,wholesale_price_usd,cost_price_usd) VALUES(1,'Serum',1,90,10,7,6),(3,'Soap',1,90,10,NULL,0),(4,'Mask',1,90,5,NULL,6);
+    INSERT INTO products(id,name,is_active,stock_quantity,selling_price_usd,cost_price_usd,discount_enabled,discount_type,discount_percent) VALUES(2,'Cream',1,90,10,7,1,'percent',40);
+    INSERT INTO branch_stock(product_id,branch_id,quantity) VALUES(1,1,90),(2,1,90),(3,1,90),(4,1,90);
   `))
   sql.exec('DELETE FROM users; DELETE FROM roles;')
-  sql.prepare("INSERT INTO roles(id,name,code,permissions,is_system) VALUES(1,'Admin','admin','{\"all\":true}',1),(2,'Cashier','cashier','{\"pos\":true}',0)").run()
+  sql.prepare("INSERT INTO roles(id,name,code,permissions,is_system) VALUES(1,'Admin','admin','{\"all\":true}',1),(2,'Cashier','cashier','{\"pos\":true}',0),(3,'Reviewer','reviewer','{\"pos\":true,\"review\":true,\"product_cost_view\":true}',0),(4,'Reads','reads','{\"pos\":true,\"review\":true}',0)").run()
   const account = sql.prepare('INSERT INTO users(id,username,name,password,role_id,permissions,is_active) VALUES(?,?,?,?,?,?,1)')
-  account.run(1, 'Dara', 'Dara', await hashPassword('dara-right', env), 1, '{}')
+  account.run(1, 'dara', 'Dara', await hashPassword('dara-right', env), 1, '{}')
   account.run(2, 'sok', 'Sok', await hashPassword('sok-right', env), 2, '{}')
+  account.run(3, 'pich', 'Pich', 'x', 3, '{}')
+  account.run(4, 'vanna', 'Vanna', 'x', 4, '{}')
   const ctx = { waitUntil: (promise) => { promise?.catch?.(() => {}) }, passThroughOnException() {} }
-  const post = async (url, body) => { const response = await salesApp.request(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }, { DB, ...env }, ctx); return { status: response.status, body: await response.json() } }
-  return { sql, ring: (body) => post('/', body), confirm: (body) => post('/discount-confirmation', body), sales: () => sql.prepare('SELECT COUNT(*) AS n FROM sales').get().n,
-    limit: (value) => value === null ? sql.prepare("DELETE FROM settings WHERE key='pos_discount_admin_percent'").run() : sql.prepare("INSERT OR REPLACE INTO settings(key,value,updated_at) VALUES('pos_discount_admin_percent',?,'s1')").run(value) }
+  const call = async (app, method, url, body) => {
+    const response = await app.request(url, { method, headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }, { DB, ...env }, ctx)
+    return { status: response.status, body: await response.json() }
+  }
+  const setLimit = (value) => value === null ? sql.prepare("DELETE FROM settings WHERE key='pos_discount_admin_percent'").run() : sql.prepare("INSERT OR REPLACE INTO settings(key,value,updated_at) VALUES('pos_discount_admin_percent',?,'s1')").run(value)
+  setLimit(limit)
+  return {
+    sql, limit: setLimit, cost: (id, usd) => seedStockFixture(sql, () => sql.exec(`UPDATE products SET cost_price_usd=${usd} WHERE id=${id}`)), ring: (body) => call(salesApp, 'POST', '/', body),
+    ask: (body, fields = {}) => call(salesApp, 'POST', '/discount-requests', { ...body, discount_reason: 'Regular customer', ...fields }),
+    request: (id) => call(salesApp, 'GET', `/discount-requests/${id}`), end: (id) => call(salesApp, 'POST', `/discount-requests/${id}/end`, {}), waiting: async () => (await call(salesApp, 'GET', '/discount-requests')).body.requests,
+    approvers: async () => (await call(salesApp, 'GET', '/discount-approvers')).body.approvers.map((person) => person.name),
+    approve: (id) => call(reviewApp, 'POST', `/${id}/approve`, {}), reject: (id, reason) => call(reviewApp, 'POST', `/${id}/reject`, { reason }), review: (method, url, body) => call(reviewApp, method, url, body),
+    sales: () => sql.prepare('SELECT COUNT(*) AS n FROM sales').get().n, statuses: () => sql.prepare('SELECT status FROM pending_actions ORDER BY id').all().map((row) => row.status),
+    edit: (url, body) => call(salesApp, 'POST', url, body), saleId: () => sql.prepare('SELECT MAX(id) AS id FROM sales').get().id, sale: (id) => sql.prepare('SELECT * FROM sales WHERE id=?').get(id), line: (id) => sql.prepare('SELECT * FROM sale_items WHERE sale_id=?').get(id),
+  }
 }
-const dara = { id: 1, name: 'Dara', username: 'Dara', role_code: 'admin', permissions: '{}', role_permissions: '{"all":true}', organization_id: null }
-const sok = { id: 2, name: 'Sok', username: 'sok', role_code: 'cashier', permissions: '{}', role_permissions: '{"pos":true}', organization_id: null }
+const person = (id, username, role) => ({ id, name: username, username, role_code: role, permissions: '{}', organization_id: null })
+const dara = { ...person(1, 'dara', 'admin'), role_permissions: '{"all":true}' }
+const sok = { ...person(2, 'sok', 'cashier'), role_permissions: '{"pos":true}' }
+const pich = { ...person(3, 'pich', 'reviewer'), role_permissions: '{"pos":true,"review":true,"product_cost_view":true}' }
+const vanna = { ...person(4, 'vanna', 'reads'), role_permissions: '{"pos":true,"review":true}' }
+const as = async (who, run) => { const before = user; user = who; try { return await run() } finally { user = before } }
+
 let seq = 0
-/** One line of 10.00 with a discount by hand: { percent } or { amount }. */
-const line = ({ percent, amount } = {}) => {
-  const off = percent != null ? percent / 10 : amount ?? 0, total = Math.round((10 - off) * 10000) / 10000
-  return { product_id: 1, quantity: 1, branch_id: 1, client_line_key: `line-${++seq}`, pricing_source: 'selling', applied_price_usd: total,
+const cents4 = (value) => Math.round(value * 10000) / 10000
+/** One line, priced as the till prices it. `typed` is a price typed over the shown one; `percent` and `amount` are a discount by hand; `promotion` is what a running promotion takes off. */
+const line = ({ product = 1, price = 10, quantity = 1, typed, tag, percent, amount, promotion = 0, source } = {}) => {
+  const gross = cents4((typed ?? price) * quantity), after = cents4(gross - promotion * quantity), off = percent != null ? cents4(after * percent / 100) : cents4((amount ?? 0) * quantity), total = cents4(after - off)
+  return { product_id: product, quantity, branch_id: 1, client_line_key: `line-${++seq}`, pricing_source: source ?? (typed != null ? 'manual' : promotion ? 'promotion' : 'selling'), applied_price_usd: total / quantity,
+    ...(typed != null ? { selling_price_input_usd: typed } : {}), ...(tag ? { display_price_mode: tag } : {}),
     ...(off ? { manual_discount_type: percent != null ? 'percent' : 'fixed', manual_discount_value: percent ?? amount } : {}),
-    pricing_quote: { gross_usd: 10, product_discount_usd: 0, manual_discount_usd: off, total_usd: total, total_khr: Math.round(total * 4100 * 10000) / 10000 } }
+    pricing_quote: { gross_usd: gross, product_discount_usd: cents4(promotion * quantity), manual_discount_usd: off, total_usd: total, total_khr: cents4(total * 4100) } }
 }
 const order = (items, saleDiscount = 0, fields = {}) => {
   const total = Math.round((items.reduce((sum, item) => sum + item.pricing_quote.total_usd, 0) - saleDiscount) * 100) / 100
@@ -104,98 +129,231 @@ let passed = 0
 async function check(name, run) { await run(); passed += 1; console.log(`PASS ${name}`) }
 
 ;(async () => {
-  await check('the rule: above the limit, by hand, on a line and on the whole sale', () => {
-    for (const [setting, limit] of [[undefined, 20], [null, 20], ['', 20], ['20', 20], ['0', 0], ['12.5', 12.5], ['100', 100], ['-1', 20], ['101', 20], ['twenty', 20]]) assert.equal(discountLimitPercent(setting), limit, `setting ${setting}`)
-    const row = (total_usd, manual_discount_usd, key = 'a') => ({ key, total_usd, manual_discount_usd })
-    assert.equal(discountOverLimit([row(8, 2)], 0, 20), null, 'exactly 20% is allowed')
-    assert.equal(discountOverLimit([row(7.9973, 1.9994)], 0, 20), null, 'a rounded 20% is allowed')
-    assert.deepEqual(discountOverLimit([row(7.99, 2.01)], 0, 20), { highest: 20.1, sale: 20.1, lines: [{ key: 'a', percent: 20.1 }] }, 'one cent more is not')
-    assert.deepEqual(discountOverLimit([row(90, 0), row(5, 5, 'b')], 0, 20), { highest: 50, sale: null, lines: [{ key: 'b', percent: 50 }] }, 'one line, also in a large sale')
-    assert.deepEqual(discountOverLimit([row(8.5, 1.5)], 0.85, 20), { highest: 23.5, sale: 23.5, lines: [] }, 'a line discount and a sale discount count together')
-    assert.deepEqual(discountOverLimit([row(0, 10)], 0, 20), { highest: 100, sale: 100, lines: [{ key: 'a', percent: 100 }] }, 'a gift')
-    assert.equal(discountOverLimit([row(0, 10)], 0, 0), null, '0 is no limit')
-    assert.equal(discountOverLimit([row(0, 0)], 0, 20), null, 'a line that costs nothing has no discount')
+  user = sok
+  await check('the rule: above the limit by hand, or below cost, on a line and on the whole sale', () => {
+    for (const [setting, limit] of [[undefined, 0], [null, 0], ['', 0], [' ', 0], ['0', 0], ['20', 20], ['12.5', 12.5], ['100', 100], ['-1', 20], ['101', 20], ['twenty', 20]]) assert.equal(discountLimitPercent(setting), limit, `setting ${setting}`)
+    const row = (total_usd, off_by_hand_usd, key = 'a', cost_usd = null) => ({ key, product_id: 1, quantity: 1, total_usd, off_by_hand_usd, cost_usd })
+    const lineOnly = (percent, below_cost = false, key = 'a') => ({ percent, below_cost, sale: null, lines: [{ key, percent, below_cost }] })
+    assert.equal(discountNeed([row(8, 2)], 0, 20), null, 'exactly 20% is allowed')
+    assert.equal(discountNeed([row(7.9973, 1.9994)], 0, 20), null, 'a rounded 20% is allowed')
+    assert.deepEqual(discountNeed([row(7.99, 2.01)], 0, 20), lineOnly(20.1), 'one cent more is not')
+    assert.deepEqual(discountNeed([row(90, 0), row(5, 5, 'b')], 0, 20), lineOnly(50, false, 'b'), 'one line, also in a large sale')
+    assert.deepEqual(discountNeed([row(8.5, 1.5)], 0.85, 20), { percent: 23.5, below_cost: false, sale: { percent: 23.5, below_cost: false }, lines: [] }, 'a line discount and a sale discount count together')
+    assert.deepEqual(discountNeed([row(0, 10)], 0, 20), lineOnly(100), 'a gift')
+    assert.equal(discountNeed([row(0, 10, 'a', 6)], 0, 0), null, '0 is no rule at all')
+    assert.equal(discountNeed([row(0, 0)], 0, 20), null, 'a line that costs nothing has no discount')
+    assert.deepEqual(discountNeed([row(9, 1, 'a', 9.5)], 0, 20), lineOnly(null, true), 'a small discount below cost')
+    assert.equal(discountNeed([row(9, 1, 'a', 9)], 0, 20), null, 'down to the cost is allowed')
+    assert.equal(discountNeed([row(9, 0, 'a', 9.5)], 0, 20), null, "the shop's own price below cost is not the cashier's")
+    assert.deepEqual(discountNeed([row(10, 0, 'a', 9.5)], 1, 20), { percent: null, below_cost: true, sale: { percent: null, below_cost: true }, lines: [] }, 'the sale discount takes the line below its cost')
+    assert.deepEqual(discountNeed([row(5, 5, 'a', 6)], 0, 100), lineOnly(null, true), 'at 100 only a price below cost asks')
+    const lines = [row(5, 5), row(10, 0, 'b')], need = discountNeed(lines, 0, 20), asked = discountAsked(lines, 0, need)
+    assert.equal(discountCovered(need, asked, lines, 0), true)
+    assert.equal(discountCovered(need, asked, [lines[0], row(20, 0, 'c')], 0), true, 'another line without a discount may change')
+    for (const changed of [{ quantity: 2 }, { total_usd: 4.99 }, { total_usd: 5.01 }, { product_id: 2 }, { key: 'z' }]) assert.equal(discountStillAsAsked(asked, [{ ...lines[0], ...changed }, lines[1]], 0), false, JSON.stringify(changed))
+    const whole = discountAsked(lines, 6, discountNeed(lines, 6, 20))
+    assert.equal(discountStillAsAsked(whole, lines, 6), true)
+    assert.equal(discountStillAsAsked(whole, [lines[0], row(9, 0, 'b')], 6), false, 'a yes to the whole sale is about every line')
+    assert.equal(discountStillAsAsked(whole, lines, 7), false)
+    assert.equal(discountStillAsAsked(whole, [...lines, row(1, 0, 'c')], 6), false)
   })
   await check('the till and the server use one rule', () => {
     const [server, page] = ['src/lib', '../frontend/src/utils'].map((folder) => fs.readFileSync(path.join(root, folder, 'discountLimit.ts'), 'utf8').replaceAll('\r\n', '\n'))
     assert.equal(page, server)
+    const typed = ['src/lib', '../frontend/src/utils'].map((folder) => /\/\*\* What was taken off each line by hand[\s\S]*?\n}\n/.exec(fs.readFileSync(path.join(root, folder, 'saleItemPricing.ts'), 'utf8').replaceAll('\r\n', '\n'))?.[0])
+    assert.ok(typed[0]); assert.equal(typed[1], typed[0])
   })
   await check('a sale up to the limit is recorded, one above it is refused and writes nothing', async () => {
     const now = await shop()
-    user = sok
-    assert.equal((await now.ring(order([line({ percent: 20 })], 0))).status, 200, '20% on a line')
-    assert.equal((await now.ring(order([line({ amount: 2 })], 0))).status, 200, 'the same as an amount')
-    assert.equal((await now.ring(order([line()], 2))).status, 200, '20% on the sale')
-    const cases = [['a line in percent', order([line({ percent: 25 })]), 25], ['a line as an amount', order([line({ amount: 2.5 })]), 25], ['the whole sale', order([line()], 3), 30], ['both together', order([line({ percent: 15 })], 0.85), 23.5]]
+    for (const [name, body] of [['20% on a line', order([line({ percent: 20 })])], ['the same as an amount', order([line({ amount: 2 })])], ['20% on the sale', order([line()], 2)], ['a price typed 20% lower', order([line({ typed: 8 })])], ['a higher price', order([line({ typed: 12 })])],
+      ['a higher price and 20% off it', order([line({ typed: 12, percent: 20 })])], ['the wholesale price on a wholesale line', order([line({ typed: 7, tag: 'wholesale' })])]]) assert.equal((await now.ring(body)).status, 200, name)
+    const recorded = now.sales()
+    const cases = [['a line in percent', order([line({ percent: 25 })]), 25], ['a line as an amount', order([line({ amount: 2.5 })]), 25], ['the whole sale', order([line()], 3), 30], ['both together', order([line({ percent: 15 })], 0.85), 23.5],
+      ['a lower price typed', order([line({ typed: 7.5 })]), 25], ['a lower price typed and a discount on it', order([line({ typed: 9, percent: 15 })]), 23.5], ['three pieces', order([line({ typed: 7, quantity: 3 })]), 30]]
     for (const [name, body, percent] of cases) {
       const refused = await now.ring(body)
-      assert.deepEqual([refused.status, refused.body], [409, { error: 'An admin must confirm a discount above 20%.', code: 'discount_admin_required', params: { limit: 20, percent } }], name)
+      assert.deepEqual([refused.status, refused.body.code, refused.body.params.limit, refused.body.params.percent], [409, 'discount_ok_required', 20, percent], name)
+      assert.match(refused.body.error, /^This price needs an OK\. Reload the page to ask for it\. .*[ក-៿]/, 'a till page from before the request shows this text as it is, in both languages')
     }
-    user = dara
-    assert.equal((await now.ring(order([line({ percent: 25 })]))).body.code, 'discount_admin_required', 'also for an administrator who has not confirmed it')
-    assert.equal(now.sales(), 3)
-    now.limit('0')
-    assert.equal((await now.ring(order([line({ percent: 90 })]))).status, 200, '0 is no limit')
+    assert.equal(now.sales(), recorded)
+    for (const off of ['0', '', null]) {
+      now.limit(off)
+      assert.equal((await now.ring(order([line({ percent: 90 })]))).status, 200, `no rule with ${off}: also below cost`)
+    }
     now.limit('50')
-    assert.equal((await now.ring(order([line({ percent: 50 })]))).status, 200)
-    assert.equal((await now.ring(order([line({ percent: 51 })]))).body.params.limit, 50)
+    assert.equal((await now.ring(order([line({ product: 3, percent: 50 })]))).status, 200)
+    assert.equal((await now.ring(order([line({ product: 3, percent: 51 })]))).body.params.limit, 50)
   })
-  await check('an administrator confirms with their own name and password, for this sale only', async () => {
+  await check('a price below cost is refused without saying why, a promotion never is', async () => {
     const now = await shop()
-    user = sok
-    const body = order([line({ percent: 30 })])
-    const ask = (fields) => now.confirm({ client_request_id: body.client_request_id, percent: 30, admin_username: 'dara', currentPassword: 'dara-right', ...fields })
-    audited.length = 0
-    const refusals = []
-    for (const fields of [{ currentPassword: 'wrong' }, { admin_username: 'sok', currentPassword: 'sok-right' }, { admin_username: 'nobody' }]) refusals.push(await ask(fields))
-    for (const refusal of refusals) assert.deepEqual([refusal.status, refusal.body], [403, { success: false, error: 'This is not the username and password of an admin.', code: 'admin_confirmation_refused' }], 'a wrong password, a cashier and an unknown name get one answer')
-    assert.equal((await ask({ currentPassword: '' })).body.code, 'admin_confirmation_required')
-    assert.equal((await ask({ admin_username: '', currentPassword: 'sok-right' })).body.code, 'admin_confirmation_required', 'the cashier cannot confirm alone')
-    assert.doesNotMatch(JSON.stringify(audited), /right|wrong/, 'no password in the audit log')
-    assert.ok(audited.every((row) => row.action === 'step_up_refused' && row.id === 2))
+    now.cost(1, 9)
+    for (const [name, body] of [['5% off', order([line({ percent: 5, amount: undefined }), line({ product: 3 })]) ], ['typed', order([line({ typed: 8.5 })])], ['on the whole sale', order([line(), line({ product: 3 })], 2.5)]]) {
+      const answer = await now.ring(body)
+      if (name === '5% off') { assert.equal(answer.status, 200, '9.50 is above the cost of 9.00'); continue }
+      assert.deepEqual([answer.status, answer.body.code, answer.body.params.percent], [409, 'discount_ok_required', null], name)
+      assert.doesNotMatch(JSON.stringify(answer.body), /cost|below|9(\.0+)?[^0-9]/i, `${name}: the cashier is not told why`)
+    }
+    assert.equal((await now.ring(order([line({ percent: 10 })]))).status, 200, 'down to the cost')
+    assert.equal((await now.ring(order([line({ product: 3, percent: 20 })]))).status, 200, 'a product whose cost is not known')
+    assert.equal((await now.ring(order([line({ product: 4, price: 5 })]))).status, 200, "the shop's own price")
+    assert.equal((await now.ring(order([line({ product: 2, promotion: 4 })]))).status, 200, 'the promotion alone, 40% and below cost')
+    assert.equal((await now.ring(order([line({ product: 2, promotion: 4, percent: 1 })]))).body.code, 'discount_ok_required', 'a discount on top of it, below cost')
+    now.cost(2, 0)
+    assert.equal((await now.ring(order([line({ product: 2, typed: 5 })]))).status, 200, 'a typed price is compared with the promotion price: 5.00 is 16.67% below 6.00')
+    assert.equal((await now.ring(order([line({ product: 2, typed: 4.5 })]))).body.params.percent, 25)
+  })
+  await check('an administrator needs nobody, and the sale keeps who gave the discount', async () => {
+    const now = await shop()
+    await as(dara, async () => {
+      audited.length = 0
+      const sold = await now.ring(order([line({ percent: 50 })]))
+      assert.equal(sold.status, 200)
+      const [record] = audited
+      assert.deepEqual([audited.length, record.action, record.entityId, record.details.percent, record.details.below_cost, record.details.confirmed_by], [1, 'discount_confirmed', sold.body.id, 50, true, { id: 1, name: 'dara' }])
+      assert.equal((await now.ask(order([line({ percent: 50 })]))).body.request, null, 'there is nothing to ask')
+    })
+    assert.deepEqual(now.statuses(), [])
+  })
+  await check('ask, approve, sell: one yes for this order alone', async () => {
+    const now = await shop()
+    pushed.length = 0; announced.length = 0
+    const body = order([line({ percent: 50, quantity: 2 }), line({ product: 3 })])
+    for (const [reason, code] of [['', 'discount_reason_required'], ['   ', 'discount_reason_required'], ['x'.repeat(201), 'discount_reason_required']]) assert.equal((await now.ask(body, { discount_reason: reason })).body.code, code)
+    assert.deepEqual(await now.approvers(), ['Dara', 'Pich'], 'administrators and reviewers who may see costs')
+    for (const nobody of [2, 4, 99, 'x']) assert.equal((await now.ask(body, { send_to: nobody })).body.code, 'discount_approver_unknown', `send to ${nobody}`)
+    assert.equal((await now.ask(order([line()]))).body.request, null, 'an order without such a discount needs no yes')
+    assert.deepEqual([now.statuses(), pushed.length, now.sales()], [[], 0, 0])
+    const asked = await now.ask(body)
+    const { id } = asked.body.request
+    assert.deepEqual([asked.status, asked.body.request.status, asked.body.request.percent, asked.body.request.by], [200, 'open', 50, null], JSON.stringify(asked.body))
+    assert.doesNotMatch(JSON.stringify(asked.body), /cost/, 'the till is not told')
+    assert.doesNotMatch(JSON.stringify((await now.review('GET', '/mine')).body), /cost/, 'nor in the list of own requests')
+    assert.deepEqual([pushed, announced.map((event) => [event.kind, event.row.section, event.row.action_type])], [[['pendingActions', { id, status: 'open' }]], [['created', 'pos', 'discount']]])
+    assert.equal(now.sales(), 0, 'asking records no sale')
 
-    const yes = await ask({})
-    assert.deepEqual([yes.status, yes.body.percent, yes.body.confirmed_by], [200, 30, 'Dara'])
-    const ticket = yes.body.ticket
-    const refused = async (name, sale) => assert.equal((await now.ring(sale)).body.code, 'discount_admin_required', name)
-    await refused('another sale', order([line({ percent: 30 })], 0, { discount_ticket: ticket }))
-    await refused('a larger discount', { ...order([line({ percent: 31 })], 0, { discount_ticket: ticket }), client_request_id: body.client_request_id })
-    await refused('a changed ticket', { ...body, discount_ticket: ticket.replace(/^1\.3000/, '1.9900') })
-    for (const wrong of ['', 'x', '1.3000.', `${ticket}.x`, 7, null, { ticket }]) await refused(`not a ticket: ${JSON.stringify(wrong)}`, { ...body, discount_ticket: wrong })
-    user = { ...sok, id: 3 }
-    await refused('another account', { ...body, offline_owner: ownership.canonicalOfflineSaleOwner(user, 'http://localhost/'), discount_ticket: ticket })
-    user = sok
-    now.sql.prepare('UPDATE users SET is_active=0 WHERE id=1').run()
-    await refused('the administrator has left', { ...body, discount_ticket: ticket })
-    now.sql.prepare('UPDATE users SET is_active=1 WHERE id=1').run()
+    const withRequest = { ...body, discount_request_id: id }
+    assert.deepEqual([(await now.ring(withRequest)).body.code, (await now.ring(body)).body.code], ['discount_ok_waiting', 'discount_ok_required'])
+    assert.deepEqual(await now.waiting(), [], 'the cashier has nothing to answer')
+    assert.deepEqual(await as(vanna, now.waiting), [], 'a reviewer who may not see costs is not asked')
+    const [card] = await as(dara, now.waiting)
+    assert.deepEqual({ ...card, created_at: '' }, { id, percent: 50, item: { name: 'Serum', quantity: 2 }, item_count: 1, before_usd: 20, after_usd: 10, reason: 'Regular customer', who: 'sok', branch: 'Shop', below_cost: true, created_at: '' })
+    assert.equal((await now.approve(id)).status, 403, 'not by the cashier')
+    assert.equal((await as({ ...pich, id: 2 }, () => now.approve(id))).body.code, 'review_self_approval', 'nobody approves their own request')
+    assert.equal((await as(vanna, () => now.approve(id))).body.code, 'review_action_full_required')
+    assert.equal((await as(pich, () => now.approve(id))).status, 200)
+    assert.equal((await as(dara, () => now.approve(id))).status, 409, 'the first answer counts')
+    assert.deepEqual([(await now.request(id)).body.request.status, (await now.request(id)).body.request.by], ['approved', 'pich'])
+    assert.equal((await as(vanna, () => now.request(id))).status, 404, "somebody else's request")
+
+    const refused = async (name, sale, who = sok) => assert.equal((await as(who, () => now.ring(sale))).body.code, 'discount_ok_required', name)
+    const [asIs, other] = body.items
+    await refused('another sale number', { ...withRequest, client_request_id: 'sale-other' })
+    await refused('one piece more', { ...withRequest, items: [{ ...line({ percent: 50, quantity: 3 }), client_line_key: asIs.client_line_key }, other] })
+    await refused('a lower price', { ...withRequest, items: [{ ...line({ percent: 51, quantity: 2 }), client_line_key: asIs.client_line_key }, other] })
+    await refused('another product', { ...withRequest, items: [{ ...line({ product: 3, percent: 50, quantity: 2 }), client_line_key: asIs.client_line_key }, other] })
+    await refused('another line', { ...withRequest, items: [line({ percent: 50, quantity: 2 }), other] })
+    await refused('a second discounted line', { ...withRequest, items: [asIs, line({ product: 3, percent: 30 })] })
+    await refused('a discount on the whole sale on top', { ...withRequest, discount_usd: 1 })
+    await as({ ...sok, id: 5 }, async () => refused('another person', { ...withRequest, offline_owner: ownership.canonicalOfflineSaleOwner(user, 'http://localhost/') }, user))
+    for (const wrong of [id + 1, 0, -1, 'x', null, { id }]) await refused(`not that request: ${JSON.stringify(wrong)}`, { ...body, discount_request_id: wrong })
+    now.sql.prepare(`UPDATE pending_actions SET payload_json=json_set(payload_json,'$.branch_id',2) WHERE id=?`).run(id)
+    await refused('another branch', withRequest)
+    now.sql.prepare(`UPDATE pending_actions SET payload_json=json_set(payload_json,'$.branch_id',1) WHERE id=?`).run(id)
     assert.equal(now.sales(), 0)
 
     audited.length = 0
-    const sold = await now.ring({ ...body, discount_ticket: ticket })
-    assert.equal(sold.status, 200, JSON.stringify(sold.body))
-    assert.deepEqual(audited.map(({ id, action, entity, entityId, details }) => ({ id, action, entity, entityId, details })), [{ id: 2, action: 'discount_confirmed', entity: 'sale', entityId: sold.body.id,
-      details: { receipt_number: sold.body.receiptNumber, percent: 30, limit: 20, confirmed_by: { id: 1, name: 'Dara' } } }], 'the record says who sold and who confirmed')
-    const again = await now.ring({ ...body, discount_ticket: ticket })
-    assert.deepEqual([again.body.duplicate, now.sales()], [true, 1], 'the same request is the same sale')
+    const paid = order([asIs, { ...line({ product: 3, quantity: 2 }) }], 0, { client_request_id: body.client_request_id, discount_request_id: id })
+    const sold = await now.ring(paid)
+    assert.equal(sold.status, 200, `another line without a discount may change: ${JSON.stringify(sold.body)}`)
+    const { confirmed_at: at, ...details } = audited[0].details
+    assert.match(at, /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/)
+    assert.deepEqual([audited.length, audited[0].id, audited[0].action, audited[0].entity, audited[0].entityId, details], [1, 2, 'discount_confirmed', 'sale', sold.body.id,
+      { receipt_number: sold.body.receiptNumber, request_id: id, percent: 50, limit: 20, below_cost: true, reason: 'Regular customer', asked_by: 'sok', confirmed_by: { id: 3, name: 'pich' } }], 'the record says who asked, why, who approved and when')
+    assert.deepEqual([(await now.ring(paid)).body.duplicate, now.sales()], [true, 1], 'the same request is the same sale')
+    await refused('the same yes for a new sale', { ...paid, client_request_id: 'sale-again' })
   })
-  await check('an administrator at the till confirms with their own password alone', async () => {
+  await check('sent to one person, only that person is asked', async () => {
     const now = await shop()
-    user = dara
+    const { id } = (await now.ask(order([line({ percent: 30 })]), { send_to: 3 })).body.request
+    assert.deepEqual([(await as(dara, now.waiting)).length, (await as(pich, now.waiting)).map((card) => card.id)], [0, [id]])
+    assert.equal((await as(dara, () => now.approve(id))).status, 200, 'an administrator can still answer it on the Review page')
+  })
+  await check('rejected, asked again, withdrawn, out of time', async () => {
+    const now = await shop()
     const body = order([line({ percent: 30 })])
-    assert.equal((await now.confirm({ client_request_id: body.client_request_id, percent: 30, currentPassword: 'wrong' })).body.code, 'admin_confirmation_refused')
-    const yes = await now.confirm({ client_request_id: body.client_request_id, percent: 30, currentPassword: 'dara-right' })
-    assert.equal((await now.ring({ ...body, discount_ticket: yes.body.ticket })).status, 200)
+    const first = (await now.ask(body)).body.request.id
+    assert.equal((await as(dara, () => now.reject(first, 'Too much'))).status, 200)
+    assert.deepEqual((({ status, by, why }) => [status, by, why])((await now.request(first)).body.request), ['rejected', 'dara', 'Too much'])
+    assert.equal((await now.ring({ ...body, discount_request_id: first })).body.code, 'discount_ok_required')
+    assert.equal((await now.review('POST', `/${first}/resubmit`, { payload: { percent: 1 } })).status, 404, 'a rejected request is not reopened with other figures')
+    const second = (await now.ask(body)).body.request.id, third = (await now.ask(body, { discount_reason: 'Box is dented' })).body.request.id
+    assert.deepEqual([now.statuses(), (await as(dara, now.waiting)).map((card) => card.id)], [['rejected', 'ended', 'open'], [third]], 'a newer request of the same order replaces the older one')
+    assert.equal((await as(dara, () => now.approve(second))).status, 409)
+    assert.deepEqual([(await as(vanna, () => now.end(third))).body.ended, (await now.end(third)).body.ended, (await now.end(third)).body.ended], [false, true, false], 'only by the cashier who asked, once')
+    assert.deepEqual([(await as(dara, now.waiting)), (await now.request(third)).body.request.status], [[], 'ended'])
+
+    const late = (await now.ask(body)).body.request.id
+    now.sql.prepare("UPDATE pending_actions SET created_at=datetime('now','-61 minutes') WHERE id=?").run(late)
+    assert.deepEqual([(await as(dara, now.waiting)), (await now.request(late)).body.request.status], [[], 'ended'], 'nobody is asked after an hour')
+    assert.deepEqual((({ status, body: { code } }) => [status, code])(await as(dara, () => now.approve(late))), [409, 'discount_request_ended'])
+    await now.ask(order([line({ percent: 40 })]))
+    assert.equal(now.statuses()[3], 'ended', 'the next request of anybody clears it away')
+
+    const old = (await now.ask(body)).body.request.id
+    assert.equal((await as(dara, () => now.approve(old))).status, 200)
+    now.sql.prepare("UPDATE pending_actions SET reviewed_at=datetime('now','-61 minutes') WHERE id=?").run(old)
+    assert.equal((await now.ring({ ...body, discount_request_id: old })).body.code, 'discount_ok_required', 'a yes ends after an hour')
+    now.sql.prepare("UPDATE pending_actions SET reviewed_at=datetime('now','-59 minutes') WHERE id=?").run(old)
+    assert.equal((await now.ring({ ...body, discount_request_id: old })).status, 200)
   })
-  await check('passwords cannot be tried without end, and a wrong question is refused', async () => {
+  await check('an administrator who stands at the till confirms with a user name and password', async () => {
     const now = await shop()
-    user = sok
-    const ask = (fields) => now.confirm({ client_request_id: 'one', percent: 30, admin_username: 'dara', currentPassword: 'wrong', ...fields })
-    for (let n = 0; n < 10; n += 1) assert.equal((await ask({})).status, 403)
-    const stopped = await ask({ currentPassword: 'dara-right' })
+    const body = order([line({ percent: 30 })])
+    const ask = (fields) => now.ask(body, { admin_username: ' Dara ', currentPassword: 'dara-right', ...fields })
+    audited.length = 0
+    for (const fields of [{ currentPassword: 'wrong' }, { admin_username: 'sok', currentPassword: 'sok-right' }, { admin_username: 'nobody' }]) {
+      const refusal = await ask(fields)
+      assert.deepEqual([refusal.status, refusal.body], [403, { success: false, error: 'This is not the username and password of an admin.', code: 'admin_confirmation_refused' }], 'a wrong password, a cashier and an unknown name get one answer')
+    }
+    assert.equal((await ask({ currentPassword: '' })).body.code, 'admin_confirmation_required')
+    assert.equal((await ask({ admin_username: '', currentPassword: 'sok-right' })).body.code, 'admin_confirmation_required', 'the cashier cannot confirm alone')
+    assert.doesNotMatch(JSON.stringify(audited), /right|wrong/, 'no password in the audit log')
+    assert.deepEqual([now.statuses(), audited.every((row) => row.action === 'step_up_refused' && row.id === 2)], [[], true])
+    const yes = await ask({})
+    assert.deepEqual([yes.body.request.status, yes.body.request.by, now.statuses()], ['approved', 'dara', ['approved']])
+    assert.doesNotMatch(JSON.stringify(now.sql.prepare('SELECT * FROM pending_actions').all()), /dara-right|currentPassword/, 'the password is stored nowhere')
+    assert.equal((await now.ring({ ...body, discount_request_id: yes.body.request.id })).status, 200)
+  })
+  await check('passwords cannot be tried without end', async () => {
+    const now = await shop()
+    const body = order([line({ percent: 30 })])
+    for (let n = 0; n < 10; n += 1) assert.equal((await now.ask(body, { admin_username: 'dara', currentPassword: 'wrong' })).status, 403)
+    const stopped = await now.ask(body, { admin_username: 'dara', currentPassword: 'dara-right' })
     assert.deepEqual([stopped.status, stopped.body.code], [429, 'current_password_rate_limited'])
-    for (const fields of [{ percent: 0 }, { percent: 101 }, { percent: 'x' }, { client_request_id: '' }]) assert.equal((await ask(fields)).status, 400)
-    user = { ...sok, role_permissions: '{}' }
-    assert.equal((await ask({})).status, 403, 'an account that may not sell')
+    await as({ ...sok, role_permissions: '{}' }, async () => {
+      assert.equal((await now.ask(body)).status, 403, 'an account that may not sell')
+      assert.equal((await now.waiting()).length, 0)
+    })
+  })
+  await check('a recorded sale is not changed around the limit', async () => {
+    const now = await shop()
+    const seller = { ...sok, role_permissions: '{"pos":true,"sales":true}' }
+    await as(seller, async () => {
+      const { client_line_key: _key, ...first } = line({ product: 3 })
+      assert.equal((await now.ring({ ...order([{ ...first, client_line_key: 'sold' }]), sale_status: 'awaiting_payment', payment_details: [], amount_paid_usd: 0 })).status, 200)
+      const id = now.saleId()
+      const add = (item) => now.edit(`/${id}/items`, { items: [item], money_precision_version: 1, client_request_id: `add-${++seq}`, expected_updated_at: now.sale(id).updated_at, expected_exchange_rate: 4100 })
+      const amend = (fields, item) => now.edit(`/${id}/amendments`, { sale_item_id: now.line(id).id, money_precision_version: 1, client_request_id: `amend-${++seq}`, expected_updated_at: now.sale(id).updated_at, expected_exchange_rate: 4100, ...fields, ...(item ? { pricing_quote: item.pricing_quote } : {}) })
+      const isRefused = (name, answer) => assert.deepEqual([answer.status, answer.body.code], [409, 'discount_admin_only'], `${name}: ${JSON.stringify(answer.body)}`)
+      isRefused('a line added', await add(line({ product: 3, percent: 30 })))
+      isRefused('a line added below cost', await add(line({ typed: 5.9 })))
+      isRefused('a price typed later', await amend({ kind: 'line_updated', selling_price_input_usd: 7 }, line({ product: 3, typed: 7 })))
+      isRefused('a discount given later', await amend({ kind: 'line_updated', manual_discount_type: 'percent', manual_discount_value: 30 }, line({ product: 3, percent: 30 })))
+      isRefused('a product exchanged', await amend({ kind: 'line_replaced', replacement: line({ percent: 30 }) }))
+      const notTheLimit = (name, answer) => assert.notEqual(answer.body.code, 'discount_admin_only', name)
+      notTheLimit('20% later', await amend({ kind: 'line_updated', manual_discount_type: 'percent', manual_discount_value: 20 }, line({ product: 3, percent: 20 })))
+      await as({ ...dara, role_permissions: '{"all":true}' }, async () => notTheLimit('an administrator', await amend({ kind: 'line_updated', selling_price_input_usd: 5 }, line({ product: 3, typed: 5 }))))
+    })
   })
   await check('only an administrator changes the limit', () => {
     assert.equal(adminKeys.firstChangedAdminOnlySettingKey(['pos_discount_admin_percent'], {}, () => '90'), 'pos_discount_admin_percent')

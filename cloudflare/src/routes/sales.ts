@@ -1,7 +1,7 @@
 import { executeStockTransaction, stockTransactionStatementCount } from '../lib/stockTransaction'
 import { loyaltyAccrualSql, loyaltyPointsEnabled as isLoyaltyEnabled } from '../lib/loyaltyEligibility'
 import { checkPointsDiscount } from '../lib/pointsRedemptionRule'
-import { checkSaleDiscount, issueDiscountTicket } from '../lib/discountConfirmation'
+import { askForDiscount, checkSaleDiscount, discountApprovers, discountedLines, discountRequestForTill, editedDiscountRefusal, endDiscountRequest, ownDiscountRequest, readDiscountAsk, waitingDiscounts } from '../lib/discountApproval'
 import { confirmByAdmin } from '../lib/destructiveStepUp'
 import { productStockGuardAnswer, productStockGuardError } from '../lib/productStockGuard'
 import { executeGoodsMove, goodsOrigins, movementsIn, productListVersions, strandedDateRefusal, type ProductNotes } from '../lib/removedProducts'
@@ -580,26 +580,13 @@ app.get('/create-receipt', async (c) => {
   return c.json({ committed: true, response: { id:receipt.id, receiptNumber:sale.receipt_number, duplicate:true, sale } })
 })
 
-// An administrator confirms a discount above the limit at the till. Answers the ticket the sale carries; nothing is written here.
-app.post('/discount-confirmation', async (c) => {
-  c.header('Cache-Control','private, no-store')
-  const user = c.get('user')
-  if (!hasAnyPermission(user, ['pos', 'sales'])) return c.json({ error: 'You do not have permission to perform this action' }, 403)
-  type Asked = { client_request_id?: unknown; percent?: unknown; admin_username?: unknown; currentPassword?: unknown }
-  const body = await c.req.json<Asked>().catch(() => ({}) as Asked)
-  const requestId = normalizeClientRequestId(body.client_request_id), percent = Number(body.percent), cashierId = Number(user?.id)
-  if (!requestId || !(percent > 0 && percent <= 100)) return c.json({ error: 'The sale number and the discount are required.', code: 'invalid_discount_confirmation' }, 400)
-  const answer = await confirmByAdmin(c, body)
-  if ('refusal' in answer) return answer.refusal
-  const ticket = await issueDiscountTicket(c.env, { adminId: answer.admin.id, percent, cashierId, requestId })
-  if (!ticket) return c.json({ error: 'This shop is not set up to confirm discounts yet.', code: 'discount_confirmation_unavailable' }, 503)
-  return c.json({ ticket, percent, confirmed_by: answer.admin.name })
-})
-
 /** The one sentence of the riel cash rule (owner, 27 Oct 2026); the till restates it from the language pack by its code. */
 const RIEL_CASH_REFUSAL = 'Riel paid in cash must be whole 100 riel notes.'
 
-app.post('/', async (c) => {
+// Records a sale. POST /discount-requests runs the same reading of the same order up to its prices and then stores a request for an OK, never a sale: a page cannot ask about
+// other figures than the ones the sale will be held to.
+const recordSale = async (c: AmendmentContext): Promise<Response> => {
+  const asking = c.req.path.endsWith('/discount-requests')
   const db = getDb(c.env)
   // Real gap: this endpoint only checked requireAuth (any logged-in user).
   // Sale creation happens from two places -- POS checkout (frontend gates
@@ -661,8 +648,12 @@ app.post('/', async (c) => {
     // false = this sale does not earn loyalty points (POS toggle); anything
     // else keeps the default auto-accrual. See migration 0061.
     loyalty_accrual?: boolean
-    // An administrator's yes to a discount above the limit (POST /discount-confirmation).
-    discount_ticket?: unknown
+    // The answered request for a discount above the limit (POST /discount-requests, lib/discountApproval.ts); the fields after it are only read when asking.
+    discount_request_id?: unknown
+    discount_reason?: unknown
+    send_to?: unknown
+    admin_username?: unknown
+    currentPassword?: unknown
     // Delivery -- same gap: is_delivery/delivery_contact_id/delivery_fee_*
     // are real columns on `sales` (0001_init.sql) and real POS UI state,
     // just never wired into this insert.
@@ -690,6 +681,9 @@ app.post('/', async (c) => {
 
   try {
   const clientRequestId = normalizeClientRequestId(body.client_request_id)
+  const ask = asking ? await readDiscountAsk(db, Number(user.id), body) : null
+  if (ask && 'refusal' in ask) return c.json(ask.refusal, ask.status)
+  if (ask && !clientRequestId) return c.json({ error: 'A valid request identity is required.', code: 'invalid_client_request_id' }, 400)
   if (clientRequestId) {
     const existingSale = await db
       // Repeat the partial-index predicate explicitly. SQLite does not infer
@@ -1219,10 +1213,23 @@ app.post('/', async (c) => {
   })
   subtotalUsd = sumMoney4(priced.map(line => line.lineTotalUsd))
   const discountUsd = newSaleMoney4(body.discount_usd)
-  const discountCheck = await checkSaleDiscount(c.env, db, {
-    lines: normalized.map((item) => { const exact = exactPricing.get(item.client_line_key!)!; return { key: item.client_line_key!, total_usd: exact.total_usd, manual_discount_usd: exact.manual_discount_usd } }),
-    saleDiscountUsd: discountUsd, ticket: body.discount_ticket, cashierId: offlineOwner.actor_id, requestId: clientRequestId,
-  })
+  const discountLines = discountedLines(pricingPool, pricingQuantities, exactPricing, (productId) => productMap.get(productId)?.cost_price_usd)
+  if (ask) {
+    const nameOf = (key: string) => { const item = normalized.find((line) => line.client_line_key === key); return productMap.get(item?.product_id ?? 0)?.name || '' }
+    const answer = await askForDiscount(c.env, db, { user, requestId: clientRequestId!, branch: { id: saleHeaderBranchId, name: saleBranchRows[0].name }, lines: discountLines, nameOf, saleDiscountUsd: discountUsd, ...ask,
+      // An administrator who stands at this till confirms with a user name and password instead of being asked elsewhere.
+      confirm: async () => {
+        if (body.admin_username == null) return null
+        const confirmed = await confirmByAdmin(c, body)
+        return 'refusal' in confirmed ? confirmed.refusal : confirmed.admin
+      } })
+    if (answer instanceof Response) return answer
+    if (!answer) return c.json({ request: null })
+    c.executionCtx.waitUntil(broadcast(c.env, 'pendingActions', { id: answer.id, status: answer.status }))
+    if (answer.status === 'approved') await audit(c.env, answer.reviewed_by, answer.reviewed_by_name, 'approve', 'pending_action', answer.id, answer)
+    return c.json({ request: discountRequestForTill(answer) })
+  }
+  const discountCheck = await checkSaleDiscount(db, { user, lines: discountLines, saleDiscountUsd: discountUsd, branchId: saleHeaderBranchId, requestId: clientRequestId, approval: body.discount_request_id })
   if ('refusal' in discountCheck) return c.json(discountCheck.refusal, 409)
   const discountKhr = body.discount_khr === undefined ? multiplyMoney4(discountUsd,exchangeRate) : newSaleMoney4(body.discount_khr)
   const taxUsd = newSaleMoney4(body.tax_usd)
@@ -2196,6 +2203,32 @@ app.post('/', async (c) => {
     if (error instanceof SaleMoneyContractError || error instanceof MoneyPrecisionError || error instanceof SaleItemPricingError) return c.json({ error: error.message, code: error.code }, 400)
     throw error
   }
+}
+app.post('/', recordSale)
+app.post('/discount-requests', recordSale)
+
+app.get('/discount-approvers', async (c) => {
+  c.header('Cache-Control','private, no-store')
+  if (!hasAnyPermission(c.get('user'), ['pos', 'sales'])) return c.json({ error: 'You do not have permission to perform this action' }, 403)
+  return c.json({ approvers: await discountApprovers(getDb(c.env), Number(c.get('user').id)) })
+})
+
+// What waits for the person who asks: the bell and its pop-up read this when a request is announced, not on a clock of their own.
+app.get('/discount-requests', async (c) => {
+  c.header('Cache-Control','private, no-store')
+  return c.json({ requests: await waitingDiscounts(getDb(c.env), c.get('user')) })
+})
+
+app.get('/discount-requests/:id', async (c) => {
+  c.header('Cache-Control','private, no-store')
+  const row = await ownDiscountRequest(getDb(c.env), c.req.param('id'), Number(c.get('user').id))
+  return row ? c.json({ request: discountRequestForTill(row) }) : c.json({ error: 'Not found' }, 404)
+})
+
+app.post('/discount-requests/:id/end', async (c) => {
+  const ended = await endDiscountRequest(getDb(c.env), c.req.param('id'), Number(c.get('user').id))
+  if (ended) c.executionCtx.waitUntil(broadcast(c.env, 'pendingActions', { id: Number(c.req.param('id')), status: 'ended' }))
+  return c.json({ ended })
 })
 
 // PATCH /api/sales/:id/status -- change a sale's lifecycle status
@@ -3824,6 +3857,8 @@ app.post('/:id/items', async (c) => {
     if (!quote || ['gross_usd','product_discount_usd','manual_discount_usd','total_usd','total_khr'].some(k=>quote[k as keyof typeof quote]!==exact[k as keyof typeof quote]))
       return c.json({error:'Review the current added-item quote.',code:'sale_pricing_quote_conflict',pricing_quotes:[...addedPricing].map(([client_line_key,amounts])=>({client_line_key,...amounts}))},409)
   }
+  const addedDiscountRefusal = await editedDiscountRefusal(db, user, discountedLines(addedPool, addedQuantities, addedPricing, (productId) => productMap.get(productId)?.cost_price_usd))
+  if (addedDiscountRefusal) return c.json(addedDiscountRefusal, 409)
   const candidateLines = requested.map((item,index) => {
     const product = productMap.get(item.productId)
     const lineKey=addedPool.lines[index].line_key
@@ -5180,6 +5215,11 @@ app.post('/:id/amendments', async (c) => {
     if (!quantityChanged && JSON.stringify(target)===JSON.stringify(originalSnapshot.pool.lines.find(row=>row.line_key===target.line_key)))
       return c.json({error:'Enter a new quantity, selling price, or discount.'},400)
     const nextPrice=targetMoney.applied_price_usd
+    // A price that goes up, or stays while the quantity changes, takes nothing more off than what was agreed before.
+    if (nextPrice < Number(line.applied_price_usd)) {
+      const discountRefusal = await editedDiscountRefusal(db, user, discountedLines(pool, quantities, evaluated, () => line.cost_price_usd).filter((entry) => entry.key === target.line_key))
+      if (discountRefusal) return c.json(discountRefusal, 409)
+    }
     const workingLine = { ...line, applied_price_usd: nextPrice }
     let quantityPlan: AmendmentPlan | null = null
     if (quantityChanged) {
@@ -5343,7 +5383,10 @@ app.post('/:id/amendments', async (c) => {
       manual:{type:replacement.manual_discount_type==null?'none':replacement.manual_discount_type as 'fixed'|'percent',value:replacement.manual_discount_type==='percent'?replacement.manual_discount_value??0:newSaleMoney4(replacement.manual_discount_value)}
     }]}
     const replacementQuantities={[replacement.client_line_key]:quantity}
-    const replacementPricing=evaluateCapturedPricingPool(replacementPool,replacementQuantities,{refuseOversizedFixed:true}).get(replacement.client_line_key)!
+    const replacementAmounts=evaluateCapturedPricingPool(replacementPool,replacementQuantities,{refuseOversizedFixed:true})
+    const replacementPricing=replacementAmounts.get(replacement.client_line_key)!
+    const discountRefusal = await editedDiscountRefusal(db, user, discountedLines(replacementPool, replacementQuantities, replacementAmounts, () => product.cost_price_usd))
+    if (discountRefusal) return c.json(discountRefusal, 409)
     const quote=replacement.pricing_quote
     if (!quote || (['gross_usd','product_discount_usd','manual_discount_usd','total_usd','total_khr'] as const).some(key=>quote[key]!==replacementPricing[key]))
       return c.json({error:'Replacement pricing changed. Review the authoritative quote.',code:'sale_pricing_quote_conflict',quotes:{[replacement.client_line_key]:replacementPricing}},409)

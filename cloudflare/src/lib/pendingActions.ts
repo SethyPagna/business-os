@@ -16,6 +16,15 @@ import type { Env } from '../index'
 
 export type PendingActionStatus = 'open' | 'approved' | 'rejected'
 
+/** A request for an OK to a discount (lib/discountApproval.ts): how many minutes it waits for an answer, and how many a yes can be used after it was given. */
+export const DISCOUNT_REQUEST_MINUTES = 60
+const inTime = (at: string | null): boolean => Date.now() - Date.parse(`${String(at).replace(' ', 'T')}Z`) < DISCOUNT_REQUEST_MINUTES * 60_000
+
+/** A discount request is also 'ended': withdrawn by the cashier, replaced by a newer one of the same order, or out of time. */
+export function discountRequestStatus(row: Pick<PendingActionRow, 'status' | 'created_at' | 'reviewed_at'>): PendingActionStatus | 'ended' {
+  return (row.status === 'open' && !inTime(row.created_at)) || (row.status === 'approved' && !inTime(row.reviewed_at)) ? 'ended' : row.status
+}
+
 export interface PendingActionRow {
   id: number
   section: string
@@ -324,7 +333,8 @@ export async function countOpenPendingActions(env: Env): Promise<number> {
  * Guarded on BOTH `id` and `requested_by` in the UPDATE itself, not by a
  * read-then-write check, so one person can never reopen another's rejected
  * request even by guessing an id -- and only from 'rejected', so this can
- * never resurrect something already approved and applied.
+ * never resurrect something already approved and applied. A discount request
+ * is not reopened: its figures are the server's, so the till asks anew.
  */
 export async function resubmitPendingAction(
   env: Env,
@@ -342,7 +352,7 @@ export async function resubmitPendingAction(
         payload_json = COALESCE(@payload_json, payload_json),
         summary = COALESCE(@summary, summary),
         updated_at = CURRENT_TIMESTAMP
-    WHERE id = @id AND requested_by = @requested_by AND status = 'rejected'
+    WHERE id = @id AND requested_by = @requested_by AND status = 'rejected' AND section <> 'pos'
   `).run({
     id,
     requested_by: input.requestedBy,

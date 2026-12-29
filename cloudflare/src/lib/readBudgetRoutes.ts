@@ -20,7 +20,7 @@ export const P_ROUTES: string[] = [
   ...group('organizations', ['GET /bootstrap', 'GET /current', 'GET /search']),
   ...group('runtime', ['GET /read-switches', 'PUT /read-switches', 'GET /version']),
   ...group('users', ['POST /:id/change-password']),
-  ...group('sales', ['POST', 'POST /discount-confirmation', 'GET /:id/amendments', 'POST /:id/amendments', 'PATCH /:id/customer', 'POST /:id/items', 'POST /:id/line-receipt/:kind', 'GET /:id/records', 'POST /:id/status-receipt', 'PATCH /:id/status', 'GET /create-receipt', 'GET /delivery-options', 'GET /money-precision-capability']),
+  ...group('sales', ['POST', 'GET /discount-approvers', 'GET /discount-requests', 'POST /discount-requests', 'GET /discount-requests/:id', 'POST /discount-requests/:id/end', 'GET /:id/amendments', 'POST /:id/amendments', 'PATCH /:id/customer', 'POST /:id/items', 'POST /:id/line-receipt/:kind', 'GET /:id/records', 'POST /:id/status-receipt', 'PATCH /:id/status', 'GET /create-receipt', 'GET /delivery-options', 'GET /money-precision-capability']),
   ...group('returns', ['POST', 'GET /:id', 'GET /:id/records', 'PATCH /:id', 'POST /bulk', 'GET /capabilities', 'GET /damaged-lots', 'POST /quote', 'GET /reason-presets', 'GET /receipt-lookup']),
   ...group('shifts', ['POST /:id/cancel', 'POST /:id/close', 'GET /:id/history', 'POST /:id/reopen', 'PATCH /:id', 'POST /close', 'GET /current', 'POST /open', 'GET /policy']),
   ...group('products', ['GET /bootstrap', 'GET /filters', 'GET /search', 'GET /search-index', 'POST', 'POST /variant', 'POST /receiving-cost-preview']),

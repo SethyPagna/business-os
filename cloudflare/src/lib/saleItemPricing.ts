@@ -208,6 +208,18 @@ export function evaluateCapturedPricingPool(pool: CapturedPricingPool, quantitie
   return result
 }
 
+/** What was taken off each line by hand: its discount, and for a typed price what is missing to the price that line would show, which is the wholesale price on a
+ * wholesale line and the promotion price while one runs. A typed price above it takes nothing off. */
+export function takenOffByHand(pool: CapturedPricingPool, quantities: Record<string, number>, priced: ReadonlyMap<string, ExactLinePricing>): Map<string, number> {
+  const isTyped = (line: CapturedPricingLine) => line.selling_price_input_usd != null
+  const shown = pool.lines.some(isTyped) ? evaluateCapturedPricingPool({ ...pool, lines: pool.lines.map((line) => !isTyped(line) ? line : {
+    ...line, selling_price_input_usd: null, manual: { type: 'none', value: 0 }, source: line.display_price_mode === 'wholesale' && line.product.wholesale_price_usd != null ? 'wholesale' : 'promotion' }) }, quantities) : null
+  return new Map(pool.lines.map((line) => {
+    const amounts = priced.get(line.line_key)!
+    return [line.line_key, isTyped(line) ? Math.max(0, subtractMoney4(shown!.get(line.line_key)!.total_usd, amounts.total_usd)) : amounts.manual_discount_usd]
+  }))
+}
+
 export function serializeSaleItemPricing(pool: CapturedPricingPool, quantities: Record<string,number>, lineKey: string, allocation: ReceiptAllocationContext): string {
   const amounts = evaluateCapturedPricingPool(pool,quantities).get(lineKey)
   if (!amounts) invalid()
