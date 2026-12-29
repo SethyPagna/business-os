@@ -63,6 +63,12 @@ async function main() {
   }
   console.log('PASS two organisation ids stop the load and the dry run')
 
+  for (const apply of [true, false]) {
+    const bad = await run(fake({ read: { ...READ, refusal: { error: 'restore_newer_version' } } }), apply)
+    assert.deepEqual([bad.out.ok, bad.code, bad.asked.includes('load')], [false, 'restore_newer_version', false])
+  }
+  console.log('PASS a file the app refuses is not loaded')
+
   for (const [name, local, finished] of [
     ['the local database holds fewer rows than the file', { customers: 2, sales: 2 }, job()],
     ['the new database holds fewer rows than the file', READ.tables, job({ customers: 3, sales: 1 })],
