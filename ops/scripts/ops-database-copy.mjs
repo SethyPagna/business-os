@@ -277,7 +277,7 @@ export async function runCopy({ mode, jobId: typed, direction, actorUserId, send
 
 const HOLDS = (jobId) => `key = 'maintenance' AND CASE WHEN json_valid(value) THEN json_extract(value, '$.mode') END = 'database-move' AND CASE WHEN json_valid(value) THEN json_extract(value, '$.jobId') END = '${jobId}'`
 const MARKED = (jobId) => `key = 'database_move_live' AND value = '${jobId}'`
-export const oldStateSql = (jobId) => `SELECT EXISTS (SELECT 1 FROM system_flags WHERE ${HOLDS(jobId)}) AS locked, EXISTS (SELECT 1 FROM system_flags WHERE ${MARKED(jobId)}) AS marked, (SELECT value FROM system_flags WHERE key = 'data_epoch') AS epoch, (SELECT MAX(created_at) FROM sales) AS newest`
+export const oldStateSql = (jobId) => `SELECT EXISTS (SELECT 1 FROM system_flags WHERE ${HOLDS(jobId)}) AS locked, EXISTS (SELECT 1 FROM system_flags WHERE ${MARKED(jobId)}) AS marked, (SELECT value FROM system_flags WHERE key = 'data_epoch') AS epoch, (SELECT json_extract(value, '$.startedAt') FROM system_flags WHERE ${HOLDS(jobId)}) AS started, (SELECT MAX(created_at) FROM sales) AS newest, (SELECT created_at FROM sales ORDER BY id DESC LIMIT 1) AS last`
 
 /** The app's own statements that change the cache marker, read from its source so that there is one copy. */
 export function epochStatements(source = fs.readFileSync(path.join(CLOUDFLARE_DIR, 'src', 'lib', 'dataEpochSql.ts'), 'utf8')) {
@@ -304,13 +304,23 @@ export function openOldBatch({ jobId, context }) {
   return statements.map((statement) => `${statement};`).join('\n')
 }
 
-/** Day and hour in Cambodia of a stored UTC time. */
-export function saleHour(stored) {
-  const text = String(stored)
-  const at = Date.parse(text.includes('T') ? text : `${text.replace(' ', 'T')}Z`)
-  if (!Number.isFinite(at)) return null
-  const local = new Date(at + 7 * 3600_000)
-  return { year: local.getUTCFullYear(), month: local.getUTCMonth() + 1, day: local.getUTCDate(), hour: local.getUTCHours() }
+// Stored times are UTC, written with or without the T and the Z.
+function utcTime(stored) {
+  const text = String(stored).trim().replace(' ', 'T')
+  return Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/.test(text) ? text : `${text}Z`)
+}
+
+/**
+ * 'yes', 'no' or 'unknown'. `sales` are the stored times of the newest sale by time and by number, so that one written
+ * in another form cannot hide another. The times themselves never reach the public log.
+ */
+export function saleAfterLock(started, sales) {
+  const stored = sales.filter((value) => value !== null && value !== undefined)
+  if (!stored.length) return 'no'
+  const lock = utcTime(started)
+  const times = stored.map(utcTime)
+  if (times.some((time) => time > lock)) return 'yes'
+  return Number.isFinite(lock) && times.every(Number.isFinite) ? 'no' : 'unknown'
 }
 
 /**
@@ -334,10 +344,14 @@ export async function openOld({ jobId, apply, configBackend, liveNamesTurso, d1,
   }
   out.before = await read()
   out.lines.push(['lock of this job on D1: {answer}', { answer: out.before.locked === 1 }], ['mark of this job on D1: {answer}', { answer: out.before.marked === 1 }])
-  const newest = saleHour(out.before.newest)
-  if (newest) out.lines.push(['newest sale on D1: {year}-{month}-{day}, hour {hour}, Cambodia time', newest])
-  else out.lines.push(['newest sale on D1: none'])
   if (out.before.locked !== 1) return fail(out, NEXT.jobId)
+  // A locked database takes no sale: one that is there, or cannot be ruled out, is looked at by a person first.
+  const after = saleAfterLock(out.before.started, [out.before.newest, out.before.last])
+  out.lines.push(['a sale on D1 after the lock: {answer}', { answer: after }])
+  if (after !== 'no') {
+    out.lines.push(['nothing was written'])
+    return fail(out, NEXT.stop)
+  }
   if (apply !== true) {
     out.lines.push(['nothing was written'])
     out.next = NEXT.apply

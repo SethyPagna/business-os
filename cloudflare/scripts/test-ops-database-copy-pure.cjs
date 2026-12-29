@@ -325,6 +325,8 @@ async function openOld() {
   const sell = () => world.send('POST', '/api/sales', { ...body, client_request_id: `open-old-sale-${sales_ += 1}` })
   world.data.exec('UPDATE shift_sessions SET closed_at = opened_at, closing_counted_usd = 0, closing_counted_khr = 0 WHERE closed_at IS NULL AND cancelled_at IS NULL')
   world.idle()
+  // The seed dates some sales after today.
+  world.data.exec("UPDATE sales SET created_at = datetime('now', '-1 day') WHERE datetime(created_at) > datetime('now', '-1 day') OR datetime(created_at) IS NULL")
   const jobId = (await world.task('begin', { perWait: 0, waitMinutes: 0 })).out.jobId
   // What `unlock` leaves on the database that was left.
   world.data.prepare("INSERT OR REPLACE INTO system_flags(key, value) VALUES ('database_move_live', ?)").run(jobId)
@@ -332,7 +334,6 @@ async function openOld() {
   assert.equal((await sell()).status, 503, 'control: the old database is shut')
 
   const fake = d1Fake(world.data)
-  const sales = world.data.prepare('SELECT max(created_at) AS at FROM sales').get().at
   const epoch = () => world.data.prepare("SELECT value FROM system_flags WHERE key = 'data_epoch'").get()?.value
   const flags = () => world.data.prepare("SELECT key, value FROM system_flags WHERE key IN ('maintenance', 'database_move_live') ORDER BY key").all().map((row) => ({ ...row }))
   const shut = flags()
@@ -347,13 +348,22 @@ async function openOld() {
   has(looked.log, 'nothing was written')
   has(looked.log, 'next step: tick apply to open the old database')
   has(looked.log, 'database-copy open-old verdict: PASS')
-  const at = mod.saleHour(sales)
-  has(looked.log, `newest sale on D1: ${at.year}-${at.month}-${at.day}, hour ${at.hour}, Cambodia time`)
-  assert.deepEqual(mod.saleHour('2027-01-04 17:30:00'), { year: 2027, month: 1, day: 5, hour: 0 })
+  has(looked.log, 'a sale on D1 after the lock: no')
+  const noTime = (log) => assert.ok(!/\d{4}-\d{1,2}-\d{1,2}|\d{1,2}:\d{2}|hour|Cambodia/.test(log), `the public log shows a time:\n${log}`)
+  noTime(looked.log)
+  // Both stored times stay in the result that is encrypted.
+  assert.ok(looked.out.before.newest && looked.out.before.started)
+  assert.equal(mod.saleAfterLock('2027-01-04T15:45:00.000Z', ['2027-01-04 15:45:01']), 'yes')
+  assert.equal(mod.saleAfterLock('2027-01-04T15:45:00.500Z', ['2027-01-04 15:45:00']), 'no')
+  assert.equal(mod.saleAfterLock('2027-01-04T15:45:00.000Z', ['2027-01-04T09:00:00.000Z', '2027-01-04 16:00:00']), 'yes', 'another form hides none')
+  assert.equal(mod.saleAfterLock('2027-01-04T15:45:00.000Z', ['not a time']), 'unknown')
+  assert.equal(mod.saleAfterLock(null, ['2027-01-04 15:00:00']), 'unknown')
+  assert.equal(mod.saleAfterLock(null, [null, null]), 'no', 'no sale at all')
   assert.equal(fake.calls.length, 1, 'one read, no write')
   unchanged('without apply')
   const plan = world.data.prepare(`EXPLAIN QUERY PLAN ${mod.oldStateSql(jobId)}`).all().map((row) => row.detail).join('; ')
-  assert.ok(!/SCAN sales\b(?! USING)/.test(plan), `the newest sale is read through an index: ${plan}`)
+  // By time through the index; by number as a walk from the end that stops at the first row (no sorting).
+  assert.ok(/SEARCH sales USING COVERING INDEX idx_sales_created/.test(plan) && !plan.includes('TEMP B-TREE'), `one row each for the newest sale: ${plan}`)
 
   for (const [label, more] of [['a config that names Turso', { configBackend: 'libsql' }], ['a live version that names Turso', { liveNamesTurso: true }]]) {
     fake.calls.length = 0
@@ -380,6 +390,19 @@ async function openOld() {
     world.data.prepare("UPDATE system_flags SET value = ? WHERE key = 'maintenance'").run(value)
     world.data.exec("DELETE FROM system_flags WHERE key = 'stock_transaction_permit'")
   }
+  for (const [started, answer] of [['2000-01-01T00:00:00.000Z', 'yes'], ['not a time', 'unknown']]) {
+    setLock(JSON.stringify({ ...JSON.parse(lock), startedAt: started }))
+    const held = flags()
+    fake.calls.length = 0
+    const refused = await open({})
+    has(refused.log, `a sale on D1 after the lock: ${answer}`)
+    has(refused.log, 'nothing was written')
+    has(refused.log, 'next step: stop and give the encrypted report to the builder')
+    has(refused.log, 'database-copy open-old verdict: FAIL')
+    noTime(refused.log)
+    assert.equal(fake.calls.length, 1, 'one read, no write')
+    unchanged(`a sale after the lock: ${answer}`, held)
+  }
   setLock(JSON.stringify({ ...JSON.parse(lock), mode: 'restore' }))
   const other = flags()
   has((await open({})).log, 'database-copy open-old verdict: FAIL')
@@ -389,6 +412,7 @@ async function openOld() {
 
   const opened = await open({})
   has(opened.log, 'old database opened: yes')
+  noTime(opened.log)
   has(opened.log, 'database-copy open-old verdict: PASS')
   assert.deepEqual(flags(), [], 'lock and mark are gone')
   assert.notEqual(epoch(), epochBefore, 'the cache marker moved')

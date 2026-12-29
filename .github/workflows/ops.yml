@@ -76,10 +76,11 @@
 #   database-copy the database move to Turso or back, through the Worker's own token-gated endpoint
 #                 (/api/internal/database-copy/*, switched on by the Worker secret DATABASE_COPY_OPERATOR_TOKEN,
 #                 which this job also holds as an environment secret of the same name). copy_mode, one per run:
-#                 status (reads only; job_id may be empty while a move holds the lock), begin (needs direction and
+#                 status (reads only; waits while a copy runs; job_id may be empty while a move holds the lock), begin (needs direction and
 #                 actor_user_id; then waits up to 100 minutes), resume, verify (then waits), abort, unlock (both
 #                 need actor_user_id) and open-old. A waiting run holds the production-deploy group: cancel it
-#                 before starting another task; the copy goes on in Cloudflare. open-old opens the old D1 database
+#                 before starting another task; the copy goes on in Cloudflare, and a cancelled run leaves no report
+#                 (run status for one). open-old opens the old D1 database
 #                 by hand when Turso cannot be reached: it works only while the config on main names D1 and the
 #                 live version does too, for the job that holds D1, and writes only with apply. Runs only from
 #                 refs/heads/main. The public log carries the mode, the job id, phase names, numbers, table names,
@@ -249,7 +250,7 @@ on:
         default: ''
         type: string
       copy_mode:
-        description: database-copy only - status (reads only), begin, resume, verify, abort, unlock or open-old
+        description: database-copy only - status (reads only; waits while a copy runs), begin, resume, verify, abort, unlock or open-old
         required: true
         default: status
         type: choice
