@@ -73,6 +73,17 @@
 #                 read from the run's event payload. The log carries the number of
 #                 administrators, PASS/FAIL and problem codes only. Approve only a run you
 #                 started yourself, with your own fingerprint.
+#   database-copy the database move to Turso or back, through the Worker's own token-gated endpoint
+#                 (/api/internal/database-copy/*, switched on by the Worker secret DATABASE_COPY_OPERATOR_TOKEN,
+#                 which this job also holds as an environment secret of the same name). copy_mode, one per run:
+#                 status (reads only; job_id may be empty while a move holds the lock), begin (needs direction and
+#                 actor_user_id; then waits up to 100 minutes), resume, verify (then waits), abort, unlock (both
+#                 need actor_user_id) and open-old. A waiting run holds the production-deploy group: cancel it
+#                 before starting another task; the copy goes on in Cloudflare. open-old opens the old D1 database
+#                 by hand when Turso cannot be reached: it works only while the config on main names D1 and the
+#                 live version does too, for the job that holds D1, and writes only with apply. Runs only from
+#                 refs/heads/main. The public log carries the mode, the job id, phase names, numbers, table names,
+#                 fixed refusal codes and PASS or FAIL; what the Worker returned is only in the encrypted file.
 #   branch-cutover
 #                 the Shop -> LC Store consolidation, driven through the Worker's own
 #                 token-gated endpoint (/api/internal/branch-cutover/*, switched on by the
@@ -158,6 +169,7 @@ on:
           - branch-cutover
           - d1-physical-export
           - consistency
+          - database-copy
       mode:
         description: r2-apac-copy - verify-only (default; compares, writes nothing). copy and topup are refused once production is bound to the apac bucket. Before the switch - copy (mirrors; its prune deletes only DESTINATION keys the old bucket lacks) or verify-only (compares, writes nothing). After the switch - topup (copies missing or older objects; never overwrites newer, never prunes or deletes). No mode writes or deletes the old bucket. r2-old-retire - plan, expire or delete-bucket.
         required: true
@@ -212,7 +224,7 @@ on:
           - keep
           - turn-off
       apply:
-        description: settings-upsert, read-switch and admin-way-back only - tick to write. Unticked is a dry run that reads the current values and records the plan, and writes nothing.
+        description: settings-upsert, read-switch, admin-way-back and database-copy open-old only - tick to write. Unticked is a dry run that reads the current values and records the plan, and writes nothing.
         required: true
         default: false
         type: boolean
@@ -236,8 +248,34 @@ on:
         required: false
         default: ''
         type: string
+      copy_mode:
+        description: database-copy only - status (reads only), begin, resume, verify, abort, unlock or open-old
+        required: true
+        default: status
+        type: choice
+        options:
+          - status
+          - begin
+          - resume
+          - verify
+          - abort
+          - unlock
+          - open-old
+      direction:
+        description: database-copy only - to-turso (the move) or to-d1 (the way back)
+        required: true
+        default: to-turso
+        type: choice
+        options:
+          - to-turso
+          - to-d1
+      job_id:
+        description: database-copy only - the job id printed by begin. Leave empty for status to find the one that holds the lock.
+        required: false
+        default: ''
+        type: string
       actor_user_id:
-        description: branch-cutover only - the id of the administrator the run acts as (inspect and start). Later steps use the actor recorded in the journal.
+        description: branch-cutover (inspect and start) and database-copy (begin, abort, unlock) - the id of the administrator the run acts as.
         required: false
         default: ''
         type: string
@@ -933,6 +971,68 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ops-consistency
+          path: ${{ runner.temp }}/ops-out/*.enc.json
+          retention-days: 3
+          if-no-files-found: ignore
+
+  database-copy:
+    name: database-copy
+    needs: gate
+    if: inputs.task == 'database-copy' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    environment: production
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check the confirm word
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if (-not [string]::Equals($env:CONFIRM, 'database-copy', [System.StringComparison]::Ordinal)) {
+            Write-Output '::error::Type database-copy in the confirm box to run this job.'
+            exit 1
+          }
+
+      - name: Check out
+        id: checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: cloudflare/package-lock.json
+
+      - name: Install packages (cloudflare)
+        working-directory: cloudflare
+        run: npm ci --no-audit --no-fund
+
+      # One mode per run. The step stops 30 minutes before the job so the upload below still runs.
+      - name: Run the copy mode (token-gated endpoint, encrypted report)
+        timeout-minutes: 120
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DATABASE_COPY_OPERATOR_TOKEN: ${{ secrets.DATABASE_COPY_OPERATOR_TOKEN }}
+          OPS_COPY_MODE: ${{ inputs.copy_mode }}
+          OPS_COPY_DIRECTION: ${{ inputs.direction }}
+          OPS_COPY_JOB_ID: ${{ inputs.job_id }}
+          OPS_ACTOR_USER_ID: ${{ inputs.actor_user_id }}
+          OPS_APPLY: ${{ inputs.apply }}
+          WRANGLER_WRITE_LOGS: 'false'
+          OPS_OUT_DIR: ${{ runner.temp }}/ops-out
+        run: node ops/scripts/ops-database-copy.mjs
+
+      - name: Upload the encrypted files
+        if: always() && steps.checkout.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ops-database-copy
           path: ${{ runner.temp }}/ops-out/*.enc.json
           retention-days: 3
           if-no-files-found: ignore
