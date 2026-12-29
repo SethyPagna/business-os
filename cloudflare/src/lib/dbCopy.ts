@@ -104,6 +104,11 @@ const stmt = (sql: string, args: unknown[] = []): Stmt => ({ sql, args: args.map
 const INTERNAL_TABLE = /^(?:sqlite_|_cf_|_litestream|libsql_)/i
 const MASTER_SQL = 'SELECT type, name, tbl_name, sql FROM sqlite_master'
 /** Worth another try later: the cursor has not moved past anything that was not committed. */
+/** One index of the largest table took 21 seconds on a real Turso, and a check of every reference reads the whole database. */
+export const COPY_REQUEST_MS = 5 * 60_000
+/** A queue message may run for 15 minutes: after four nothing new begins, and what has begun may take its five. */
+const COPY_STEP_MS = 4 * 60_000
+
 const TRANSIENT = new Set(['busy', 'network', 'outcome_unknown', 'overloaded'])
 /** The copy and the source disagree: only a new, empty target can answer that. */
 const VERDICTS = new Set(['source_changed', 'target_differs', 'schema_differs', 'foreign_key_differs', 'search_differs', 'sequence_differs', 'figures_differ'])
@@ -123,12 +128,12 @@ function deferredForeignKeys(driver: SqlDriver): SqlDriver {
 /**
  * The two databases of one direction. The Turso address and key are read straight from the secrets the backend switch uses
  * (lib/sql/selectBackend.ts checks their shape); a missing or malformed one refuses without saying anything about it.
- * IMPORT_DB is never a side: it stays on D1.
+ * IMPORT_DB is never a side: it stays on D1. `timeoutMs`: how long one Turso request may take; without it the app's ten seconds.
  */
-export function copyEnds(env: CopyEnv, direction: CopyDirection, fetcher: typeof fetch = (input, init) => fetch(input, init)): CopyEnds {
+export function copyEnds(env: CopyEnv, direction: CopyDirection, fetcher: typeof fetch = (input, init) => fetch(input, init), timeoutMs?: number): CopyEnds {
   const turso = readDatabaseBackend({ DB_BACKEND: 'libsql', TURSO_DB_URL: env.TURSO_DB_URL, TURSO_AUTH_TOKEN: env.TURSO_AUTH_TOKEN, TURSO_PROTOCOL: env.TURSO_PROTOCOL })
   if (turso.kind !== 'libsql') throw new CopyRefusal('turso_settings')
-  const config = { url: turso.url, authToken: turso.authToken, protocol: turso.protocol, fetch: fetcher }
+  const config = { url: turso.url, authToken: turso.authToken, protocol: turso.protocol, fetch: fetcher, timeoutMs }
   if (direction === 'to-turso') {
     // With DB_BACKEND set, env.DB already is Turso: there is nothing older to copy from.
     if (env.DB_BACKEND || !env.DB) throw new CopyRefusal('source_not_d1')
@@ -298,9 +303,10 @@ class Run {
     if (this.job.state !== 'running') return this.job.state
     try {
       await this.requireLock()
+      const until = Date.now() + COPY_STEP_MS
       do {
         await this.advance()
-      } while (this.job.state === 'running' && this.calls < budget)
+      } while (this.job.state === 'running' && this.calls < budget && Date.now() < until)
       return this.job.state === 'running' ? 'more' : this.job.state
     } catch (error) {
       if (movedOn(error)) return 'stale'
@@ -670,16 +676,21 @@ export interface CopyQueueEnv extends CopyEnv {
 /** Half of the calls one invocation may make (lib/planTier.ts); the rest is headroom, and the next message goes on. */
 export const copyStepBudget = (env: CopyQueueEnv): number => Math.floor(getPlanLimits(env as never).d1QueriesPerInvocation / 2)
 
-/** One queue message: one share of the job, then the next message. Throws only for an error worth a retry. */
+/**
+ * One queue message: one share of the job, then the next message. Throws only for an error worth a retry. When somebody else
+ * moved the job on, that can have been this message's own earlier try, whose answer was lost: it looks again a minute later
+ * instead of leaving the job to nobody. Two messages take turns that way; the job's end ends both.
+ */
 export async function runCopyMessage(env: CopyQueueEnv, message: DatabaseCopyMessage): Promise<CopyOutcome> {
   let ends: CopyEnds
-  try { ends = copyEnds(env, message.direction) } catch (error) {
+  try { ends = copyEnds(env, message.direction, undefined, COPY_REQUEST_MS) } catch (error) {
     console.error('[database-copy] not started', message.jobId, codeOf(error))
     return 'gone'
   }
   const outcome = await runCopyStep(ends, message.jobId, copyStepBudget(env))
   if (outcome === 'more') await env.BACKUP_QUEUE!.send(message)
-  else if (outcome !== 'stale') console.log('[database-copy] ended', message.jobId, outcome)
+  else if (outcome === 'stale') await env.BACKUP_QUEUE!.send(message, { delaySeconds: 60 })
+  else console.log('[database-copy] ended', message.jobId, outcome)
   return outcome
 }
 

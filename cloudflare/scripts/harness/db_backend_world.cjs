@@ -188,7 +188,7 @@ async function bootBackendWorld({ backend = 'd1', seed = true, sources = {}, env
     world.poisonedUses.push(prop)
     throw new Error(`the D1 binding was used (${prop})`)
   } })
-  const queue = (name) => ({ async send(body) { world.queued.push({ queue: name, body }) }, async sendBatch(messages) { for (const m of messages) world.queued.push({ queue: name, body: m.body }) } })
+  const queue = (name) => ({ async send(body, options) { world.queued.push({ queue: name, body, ...options }) }, async sendBatch(messages) { for (const m of messages) world.queued.push({ queue: name, body: m.body }) } })
   const env = {
     DB: backend === 'turso' ? poisoned : d1Over(data, (entry) => log.push(entry)),
     IMPORT_DB: d1Over(importData),
