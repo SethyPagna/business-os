@@ -1,6 +1,6 @@
 import type { Context } from 'hono'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
-import { getDb } from './db'
+import { getDb, type BindParams } from './db'
 import { PORTAL_CONSENT_VERSION, portalConsentCurrent } from './portalAccounts'
 import type { Env } from '../index'
 import { customerIsProfileSql } from './anonymousCustomer'
@@ -185,11 +185,14 @@ export async function revokePortalSession<E extends { Bindings: Env } = { Bindin
 }
 
 // Kill every live session for an account — used after a password reset so a
-// stolen/forgotten password can't keep a session alive elsewhere.
-export async function revokePortalSessionsForAccount(env: Env, accountId: number): Promise<void> {
-  await getDb(env).prepare(
-    'UPDATE portal_sessions SET revoked_at = CURRENT_TIMESTAMP WHERE account_id = @account_id AND revoked_at IS NULL',
-  ).run({ account_id: accountId })
+// stolen/forgotten password can't keep a session alive elsewhere. `change`: the new password, saved in the same batch; when it
+// changes no row the sign-ins stay, and the answer is false.
+export async function revokePortalSessionsForAccount(env: Env, accountId: number, change: { sql: string; params: BindParams }): Promise<boolean> {
+  const [saved] = await getDb(env).batch([change, {
+    sql: 'UPDATE portal_sessions SET revoked_at = CURRENT_TIMESTAMP WHERE account_id = @account_id AND revoked_at IS NULL AND changes() > 0',
+    params: { account_id: accountId },
+  }])
+  return Number(saved?.meta?.changes || 0) > 0
 }
 
 // Hono middleware for the storefront's own account routes. Reads ONLY

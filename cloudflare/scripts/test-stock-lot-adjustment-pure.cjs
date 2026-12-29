@@ -1,4 +1,5 @@
 const { seedStockFixture } = require('./harness/seed-stock-fixture.cjs')
+const { withCounts } = require('./harness/backup_set.cjs')
 function seedFixture(raw, seed) {
   const value = seedStockFixture(raw, seed)
   assert.equal(raw.prepare("SELECT COUNT(*) n FROM system_flags WHERE key='stock_transaction_permit'").get().n, 0)
@@ -556,10 +557,10 @@ async function main() {
     assert.ok(backup.BACKUP_TABLES.indexOf('stock_lot_adjustment_operations') > backup.BACKUP_TABLES.indexOf('action_history'))
     assert.ok(backup.SALE_REPLAY_RESTORE_BUNDLE.includes('stock_lot_adjustment_operations'))
     const set = await send(f, 'POST', '/api/inventory/adjust', setLot('lot-backup-00001', 5))
-    const doc = JSON.stringify({ format: 'business-os-cloudflare-backup', formatVersion: 1, tables: Object.fromEntries(backup.BACKUP_TABLES
+    const doc = JSON.stringify(withCounts({ format: 'business-os-cloudflare-backup', formatVersion: 1, tables: Object.fromEntries(backup.BACKUP_TABLES
       .filter(t => f.sql.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(t))
       .map(t => [t, { columns: f.sql.pragma(`table_info(${t})`).map(c => c.name), rows: f.sql.prepare(`SELECT * FROM ${t}`).all() }])),
-      r2: { assets: [], copiedKeys: [] }, summary: { schemaMigration: '0193_stock_lot_adjustment_operations.sql' } })
+      r2: { assets: [], copiedKeys: [] }, summary: { schemaMigration: '0193_stock_lot_adjustment_operations.sql' } }))
     const saved = f.sql.prepare('SELECT * FROM stock_lot_adjustment_operations').all()
     await send(f, 'POST', '/api/inventory/adjust', setLot('lot-backup-00002', 7, { batchId: 11 }))
     const etag = require('node:crypto').createHash('sha256').update(doc).digest('hex')

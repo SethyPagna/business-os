@@ -2,34 +2,25 @@ import { getDb } from './db'
 import { auditRefusalOnce } from './audit'
 import { actorSnapshot } from './actorSnapshot'
 
-// The two checks a route that wipes, rolls back or releases data asks for after
-// its own permission gate: the built-in default admin account, and the caller's
-// current password. Both leave a step_up_refused audit row when they refuse.
-//   - denyUnlessDefaultAdmin: routes/system.ts (resets, finalize, orphan
-//     cleanup, factory reset) and routes/backups.ts (restore).
-//   - denyUnlessCurrentPassword: those two, plus routes/system.ts (integrity
-//     repair), routes/backups.ts (forced maintenance clear),
-//     routes/compat.ts (audit-log purge) and routes/settings.ts (audit-log
-//     retention, and the linked payment-method replace that rewrites past
-//     sales).
+// The checks a route that wipes, rolls back or releases data asks for besides
+// its own permission gate. Each leaves a step_up_refused audit row when it
+// refuses. They follow the right the account holds, never its username.
+//   - denyUnlessCurrentPassword: routes/system.ts (resets, finalize, orphan
+//     cleanup, factory reset, integrity repair), routes/backups.ts (restore,
+//     forced maintenance clear), routes/compat.ts (audit-log purge) and
+//     routes/settings.ts (audit-log retention, and the linked payment-method
+//     replace that rewrites past sales).
+//   - denyUnlessAdministrator: routes/system.ts (factory reset), which deletes
+//     every account, the administrators' too.
 //   - denyUnlessRepairPermission: routes/system.ts (integrity repair), which
-//     rewrites stock and sale statuses and so needs the Restore permission; the
-//     route passes whether the caller holds it, so this refusal is audited and
-//     coded like the others.
+//     rewrites stock and sale statuses and so needs the Restore permission.
+// The route passes whether the caller qualifies, so these refusals are audited
+// and coded like the others.
 
-export async function denyUnlessDefaultAdmin(c: any, action: 'reset' | 'restore' = 'reset') {
-  const actorId = Number(c.get('user')?.id)
-  const account = Number.isSafeInteger(actorId) && actorId > 0
-    ? await getDb(c.env).prepare(`SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id
-        WHERE u.id = @id AND lower(trim(u.username)) = 'admin' AND u.is_active = 1
-          AND u.deleted_at IS NULL AND r.code = 'admin' AND r.is_system = 1`)
-      .get<{ id: number }>({ id: actorId })
-    : null
-  if (account) return null
-  if (action === 'restore') {
-    return refuse(c, 403, 'restore_builtin_admin_only', 'Only the active built-in default admin account can restore a backup. No data was changed.')
-  }
-  return refuse(c, 403, 'reset_builtin_admin_only', 'Only the active built-in default admin account can reset data.')
+// The code is the language pack key, and the English is the pack's.
+export async function denyUnlessAdministrator(c: any, allowed: boolean) {
+  if (allowed) return null
+  return refuse(c, 403, 'factory_reset_admin_only', 'Only an administrator can run a factory reset.')
 }
 
 // The English is the language pack's, word for word (pinned by frontend tests/branchRefusalLanguage.test.ts); the code is the pack key.
@@ -63,7 +54,7 @@ export async function denyUnlessCurrentPassword(c: any, body: { currentPassword?
   }
   const actorId = Number(c.get('user')?.id || 0)
   const account = actorId
-    ? await getDb(c.env).prepare('SELECT password FROM users WHERE id = @id AND deleted_at IS NULL').get<{ password: string | null }>({ id: actorId })
+    ? await getDb(c.env).prepare('SELECT password FROM users WHERE id = @id AND is_active = 1 AND deleted_at IS NULL').get<{ password: string | null }>({ id: actorId })
     : null
   if (!account) return c.json({ error: 'Please sign in again to continue.' }, 403)
   const guard = await import('./currentPasswordGuard')

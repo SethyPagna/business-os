@@ -124,6 +124,12 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
   sale_units_remove_required: 'sale_units_remove_required',
   sale_replacement_required: 'sale_replacement_required',
   sale_replacement_qty_required: 'sale_replacement_qty_required',
+  reset_actor_changed: 'reset_actor_changed',
+  reset_backup_not_ready: 'reset_backup_not_ready',
+  reset_shop_changed: 'reset_shop_changed',
+  reset_outcome_unknown: 'reset_outcome_unknown',
+  reset_shift_open: 'reset_shift_open',
+  reset_backup_not_restorable: 'reset_backup_not_restorable',
   // A sale line sold from damaged stock whose lot cannot give more, or can no longer take its units back (lib/saleTransitions.ts).
   damaged_stock_short: 'damaged_stock_short',
   damaged_stock_no_room: 'damaged_stock_no_room',
@@ -136,6 +142,7 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
 export const DATABASE_MESSAGE_KEYS: Readonly<Record<string, string>> = {
   database_move_in_progress: 'database_move_in_progress',
   database_usage_limit: 'database_usage_limit',
+  database_unreachable: 'database_unreachable',
   database_backend_misconfigured: 'database_backend_misconfigured',
   database_error: 'database_error',
   // Many Worker sentences share this code; only the one that is the pack's word for word is restated.

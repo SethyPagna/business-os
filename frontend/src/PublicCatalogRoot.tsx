@@ -7,6 +7,8 @@ import { installPortalTranslateDomGuard } from './components/catalog/portalTrans
 import PublicStorefrontSkeleton from './components/catalog/PublicStorefrontSkeleton.tsx'
 import { resolveStorefrontCopy } from './components/catalog/portalLanguagePacks.ts'
 import { readPublicStorefrontLanguage } from './components/catalog/portalLanguageOptions.ts'
+import { installWindowErrorReport } from './runtime/windowErrorReport.ts'
+import { reportClientCrash } from './utils/clientCrashReport.ts'
 
 // Every storefront page load, before the first render: Chrome's built-in
 // translator and translation extensions move text nodes React owns, and React's next commit then throws on
@@ -15,6 +17,7 @@ import { readPublicStorefrontLanguage } from './components/catalog/portalLanguag
 // storefront entry only -- index.tsx loads it when isPublicCatalogPath() is
 // true and AdminRoot otherwise -- so the admin app keeps the native methods.
 installPortalTranslateDomGuard()
+installWindowErrorReport(window, (error) => { void reportClientCrash(error, 'public-window') })
 
 function PublicCatalogFallback(): ReactElement {
   const label = resolveStorefrontCopy(readPublicStorefrontLanguage(), (key) => key, 'loadingPortal', 'Loading website...')

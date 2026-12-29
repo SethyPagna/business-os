@@ -55,9 +55,9 @@ for (const table of [
 const resetSource = fs.readFileSync(path.join(__dirname, '../src/lib/coreDataInvariants.ts'), 'utf8')
 const systemSource = fs.readFileSync(path.join(__dirname, '../src/routes/system.ts'), 'utf8')
 assert.match(systemSource, /SALE_INCIDENT_RECOVERY_RESET_GUARD_KEY[\s\S]*sale_incident_recovery_reset_guard/)
-assert.match(systemSource, /DELETE FROM sale_incident_recovery_members[\s\S]*DELETE FROM sale_incident_recovery_receipts/)
+assert.match(resetSource, /RESET_ACTION_RECORDS = \[[^\]]*'sale_incident_recovery_members',\s*'sale_incident_recovery_receipts'/)
 assert.match(systemSource, /SALE_NOT_PAID_STOCK_RECOVERY_RESET_GUARD_KEY[\s\S]*sale_not_paid_stock_recovery_reset_guard/)
-assert.match(systemSource, /DELETE FROM sale_not_paid_stock_recovery_members[\s\S]*DELETE FROM sale_not_paid_stock_recovery_receipts/)
+assert.match(resetSource, /RESET_ACTION_RECORDS = \[[^\]]*'sale_not_paid_stock_recovery_members',\s*'sale_not_paid_stock_recovery_receipts'/)
 const resetList = resetSource.match(/export const FACTORY_RESET_TABLES = \[([\s\S]*?)\n\]/)[1]
 const resetTables = [...resetList.matchAll(/'([^']+)'/g)].map(match => match[1])
 assert(resetTables.indexOf('sale_mutation_members') > -1)
@@ -138,7 +138,7 @@ console.log('PASS: historical finance and durable reversal backup coverage')
     })))()
   } } }
   const ownership = await maintenance.beginMaintenance(env, { backupKey: 'fixture.json', startedBy: 'replay restore fixture' })
-  assert.match(source, /for \(const table of \[\.\.\.orderedTables\]\.reverse\(\)\)/)
+  assert.match(source, /for \(const table of \[\.\.\.deleteOrder\]\.reverse\(\)\)/)
   const statements = [...bundle].reverse().map(({ table }) => prepare(`DELETE FROM "${table}"`))
   for(const {table,rows} of bundle) for(const row of rows) {
     const columns=Object.keys(row)

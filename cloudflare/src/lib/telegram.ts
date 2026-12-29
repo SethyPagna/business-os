@@ -76,9 +76,12 @@ type TelegramUpdate = { message?: TelegramMessage }
 // The owner's Telegram forum topics: one settings key per message family,
 // read the same way every other Telegram setting is (generic key/value, no
 // migration). Empty means "send to General", exactly as before this existed.
+// telegram_topic_system: failed jobs, repeated errors and limits (lib/systemAlarm.ts); empty falls back to the summary topic.
+// No comment inside the list: ops/scripts/ops-settings-upsert.mjs reads it.
 export const TELEGRAM_TOPIC_KEYS = [
   'telegram_topic_shift', 'telegram_topic_sales', 'telegram_topic_status', 'telegram_topic_returns',
   'telegram_topic_expenses', 'telegram_topic_stock', 'telegram_topic_reports', 'telegram_topic_alerts',
+  'telegram_topic_system',
 ] as const
 export type TelegramTopicKey = typeof TELEGRAM_TOPIC_KEYS[number]
 
@@ -338,7 +341,7 @@ async function getTelegramConfig(env: Env): Promise<TelegramConfig> {
 }
 
 export const TELEGRAM_ERROR_CODES = [
-  'telegram_token_missing', 'telegram_chat_missing', 'telegram_admin_url_invalid', 'telegram_webhook_failed', 'telegram_rejected', 'telegram_menu_failed',
+  'telegram_token_missing', 'telegram_chat_missing', 'telegram_admin_url_invalid', 'telegram_webhook_failed', 'telegram_rejected', 'telegram_menu_failed', 'telegram_no_answer',
 ] as const
 export type TelegramErrorCode = typeof TELEGRAM_ERROR_CODES[number]
 
@@ -373,14 +376,21 @@ export function splitTelegramMessage(text: string): string[] {
   return chunks
 }
 
-function sendTelegramApi(config: TelegramConfig, chatId: string, part: string, messageThreadId?: number, timeoutMs?: number): Promise<Response> {
+type TelegramSender = Pick<TelegramConfig, 'token' | 'chatId'>
+const TELEGRAM_WAIT_MS = 10_000
+const TELEGRAM_LOOKUP_WAIT_MS = 5_000
+const isSilence = (error: unknown): boolean => ['TimeoutError', 'AbortError'].includes(String((error as { name?: unknown } | null)?.name))
+
+function sendTelegramApi(config: TelegramSender, chatId: string, part: string, messageThreadId: number | undefined, timeoutMs: number): Promise<Response> {
   return fetch(`https://api.telegram.org/bot${config.token}/sendMessage`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       chat_id: chatId, text: part, disable_web_page_preview: true,
       ...(messageThreadId ? { message_thread_id: messageThreadId } : {}),
     }),
-    ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
+    signal: AbortSignal.timeout(timeoutMs),
+  }).catch((error) => {
+    throw isSilence(error) ? new TelegramError('telegram_no_answer', 'Telegram did not answer. The message may still arrive. Look in the chat before you send it again.') : error
   })
 }
 
@@ -412,8 +422,8 @@ async function transientRetryWaitMs(response: Response): Promise<number> {
 // behaviour -- it throws, unretried.
 const DELETED_TOPIC_MESSAGE = /message thread not found|topic_deleted|topic closed/i
 
-async function postTelegram(config: TelegramConfig, text: string, chatId = config.chatId, messageThreadId?: number, topicKey?: TelegramTopicKey, options: TelegramSendOptions = {}): Promise<void> {
-  const timeoutMs = options.retryOnce ? RETRYING_ATTEMPT_TIMEOUT_MS : undefined
+async function postTelegram(config: TelegramSender, text: string, chatId = config.chatId, messageThreadId?: number, topicKey?: TelegramTopicKey, options: TelegramSendOptions = {}): Promise<void> {
+  const timeoutMs = options.retryOnce ? RETRYING_ATTEMPT_TIMEOUT_MS : TELEGRAM_WAIT_MS
   for (const part of splitTelegramMessage(text)) {
     let retriesLeft = options.retryOnce ? 1 : 0
     const attempt = async (thread?: number): Promise<Response> => {
@@ -1966,12 +1976,108 @@ export async function sendTelegramGovernorAlert(env: Env, input: GovernorAlertIn
     const config = await getTelegramConfig(env)
     if (!config.enabled || configurationProblem(config)) return false
     const name = await shopName(env)
-    await postTelegram(config, withLanguage(config.language, () => formatGovernorAlert(name, input)), config.chatId, config.topics.telegram_topic_alerts, 'telegram_topic_alerts', { retryOnce: true })
+    // With a System alarms topic every allowance warning sits together there; without one this alert stays in the Alerts topic, where it always was.
+    const topicKey: TelegramTopicKey = config.topics.telegram_topic_system ? 'telegram_topic_system' : 'telegram_topic_alerts'
+    await postTelegram(config, withLanguage(config.language, () => formatGovernorAlert(name, input)), config.chatId, config.topics[topicKey], topicKey, { retryOnce: true })
     return true
   } catch (error) {
     console.error('[telegram] the allowance alert could not be sent', error)
     return false
   }
+}
+
+// ---- System alarms (lib/systemAlarm.ts decides when; this is the wording and the send) -----------
+// A failed job, repeated server errors, a daily limit nearly used, a database that refuses. Like the two owner alerts above they have no switch of their
+// own. They go to the System alarms topic, or to the summary topic while none is set. No error text, no figure of money, no name: only what happened,
+// where, and what to do.
+export type SystemJob = 'backup' | 'drive-copy' | 'import' | 'bulk-delete' | 'pictures' | 'cleanup' | 'daily-totals'
+export type SystemArea = 'sales' | 'returns' | 'products' | 'inventory' | 'reports' | 'dashboard' | 'contacts' | 'branches' | 'settings' | 'website'
+  | 'sign-in' | 'users' | 'backup' | 'import' | 'library' | 'shift' | 'expenses' | 'promotions'
+export type SystemAlarm =
+  | { kind: 'job'; job: SystemJob }
+  | { kind: 'server-errors'; count: number; area: SystemArea | null }
+  /** A daily limit past 70% (warn) or 90% (critical); `day` is the UTC day it is counted in. */
+  | { kind: 'limit'; what: 'cache'; zone: 'warn' | 'critical'; percent: number; day: string }
+  | { kind: 'database-limit'; daily: boolean }
+  | { kind: 'database-unreachable' }
+/** Everything a send needs apart from the bot token, so it can be kept where a database failure does not reach it. */
+export type SystemAlarmTarget = { chatId: string; threadId?: number; topicKey: TelegramTopicKey; language: TelegramLanguage; shop: string }
+
+type Words = { en: string; km: string }
+const RETRIES_ALONE: Words = { en: 'It tries again by itself.', km: 'វានឹងព្យាយាមម្ដងទៀតដោយខ្លួនឯង។' }
+const SYSTEM_JOB_WORDS: Record<SystemJob, { name: Words; next: Words }> = {
+  backup: { name: { en: 'Backup', km: 'បម្រុងទុក' }, next: { en: 'It tries again by itself. The last good backup is kept.', km: 'វានឹងព្យាយាមម្ដងទៀតដោយខ្លួនឯង។ ការបម្រុងទុកល្អចុងក្រោយនៅរក្សាទុក។' } },
+  'drive-copy': { name: { en: 'Google Drive copy', km: 'ការចម្លងទៅ Google Drive' }, next: { en: 'Open Backup and check Google Drive.', km: 'បើក បម្រុងទុក ហើយពិនិត្យ Google Drive។' } },
+  import: { name: { en: 'Import', km: 'នាំចូល' }, next: { en: 'Open the import and try again.', km: 'បើកការនាំចូល ហើយព្យាយាមម្ដងទៀត។' } },
+  'bulk-delete': { name: { en: 'Deleting many products', km: 'ការលុបផលិតផលច្រើន' }, next: { en: 'The rest was not deleted. Try again.', km: 'អ្វីដែលនៅសល់មិនត្រូវបានលុបទេ។ សូមព្យាយាមម្ដងទៀត។' } },
+  pictures: { name: { en: 'Picture check', km: 'ការពិនិត្យរូបភាព' }, next: RETRIES_ALONE },
+  cleanup: { name: { en: 'Clean-up of old records', km: 'ការសម្អាតកំណត់ត្រាចាស់' }, next: RETRIES_ALONE },
+  'daily-totals': { name: { en: 'Daily sales totals', km: 'សរុបការលក់ប្រចាំថ្ងៃ' }, next: RETRIES_ALONE },
+}
+const SYSTEM_AREA_WORDS: Record<SystemArea, Words> = {
+  sales: { en: 'Sales', km: 'ការលក់' }, returns: { en: 'Returns', km: 'ការប្រគល់មកវិញ' }, products: { en: 'Products', km: 'ផលិតផល' },
+  inventory: { en: 'Inventory', km: 'ស្តុក' }, reports: { en: 'Reports', km: 'របាយការណ៍' }, dashboard: { en: 'Dashboard', km: 'ផ្ទាំងគ្រប់គ្រង' },
+  contacts: { en: 'Contacts', km: 'ទំនាក់ទំនង' }, branches: { en: 'Branches', km: 'សាខា' }, settings: { en: 'Settings', km: 'ការកំណត់' },
+  website: { en: 'Website', km: 'គេហទំព័រ' }, 'sign-in': { en: 'Sign in', km: 'ការចូល' }, users: { en: 'Users', km: 'អ្នកប្រើប្រាស់' },
+  backup: { en: 'Backup', km: 'បម្រុងទុក' }, import: { en: 'Import', km: 'នាំចូល' }, library: { en: 'Library', km: 'បណ្ណាល័យ' },
+  shift: { en: 'Shift', km: 'វេន' }, expenses: { en: 'Expenses', km: 'ចំណាយ' }, promotions: { en: 'Promotions', km: 'ប្រូម៉ូសិន' },
+}
+const SYSTEM_LIMIT_WORDS: Record<'cache', { name: Words; effect: Words }> = {
+  cache: { name: { en: 'cache', km: 'ឃ្លាំងបណ្ដោះអាសន្ន' }, effect: { en: 'Nothing stops: the app uses the database instead.', km: 'គ្មានអ្វីឈប់ទេ៖ កម្មវិធីប្រើមូលដ្ឋានទិន្នន័យជំនួសវិញ។' } },
+}
+const words = (text: Words): string => bi(text.en, text.km)
+
+export function formatSystemAlarm(shopLabel: string, alarm: SystemAlarm): string {
+  const shop = labeled('shop', cleanLine(shopLabel || 'Business OS', 80))
+  if (alarm.kind === 'job') {
+    const job = SYSTEM_JOB_WORDS[alarm.job]
+    return [`⚠️ ${bi('A job failed', 'ការងារមួយបរាជ័យ')}`, shop, words(job.name), words(job.next)].join('\n')
+  }
+  if (alarm.kind === 'server-errors') {
+    return [
+      `⚠️ ${bi(`The app failed ${Math.floor(alarm.count)} times`, `កម្មវិធីបរាជ័យ ${Math.floor(alarm.count)} ដង`)}`,
+      shop,
+      ...(alarm.area ? [`${bi('Where', 'កន្លែង')}: ${words(SYSTEM_AREA_WORDS[alarm.area])}`] : []),
+      bi('Open the app and check that saving works.', 'បើកកម្មវិធី ហើយពិនិត្យថាអាចរក្សាទុកបាន។'),
+    ].join('\n')
+  }
+  if (alarm.kind === 'limit') {
+    const percent = Math.max(0, Math.min(100, Math.floor(Number(alarm.percent) || 0)))
+    const limit = SYSTEM_LIMIT_WORDS[alarm.what]
+    return [
+      `⚠️ ${bi(`Today's ${limit.name.en} allowance is ${percent}% used`, `បានប្រើ ${percent}% នៃដែនកំណត់${limit.name.km}ថ្ងៃនេះ`)}`,
+      shop,
+      words(limit.effect),
+    ].join('\n')
+  }
+  if (alarm.kind === 'database-unreachable') {
+    return [
+      `⛔ ${bi('The database does not answer. The shop cannot save.', 'មូលដ្ឋានទិន្នន័យមិនឆ្លើយតបទេ។ ហាងមិនអាចរក្សាទុកបានទេ។')}`,
+      shop,
+      bi('Check the app again in a few minutes.', 'សូមពិនិត្យកម្មវិធីម្ដងទៀតក្នុងពីរបីនាទី។'),
+    ].join('\n')
+  }
+  return [
+    `⛔ ${bi('The database stopped. The shop cannot save.', 'មូលដ្ឋានទិន្នន័យបានឈប់។ ហាងមិនអាចរក្សាទុកបានទេ។')}`,
+    shop,
+    alarm.daily
+      ? bi("Today's limit is used up. It works again at 07:00.", 'ដែនកំណត់ថ្ងៃនេះអស់ហើយ។ វាដំណើរការវិញនៅម៉ោង 07:00។')
+      : bi('The limit is used up. Raise it to go on.', 'ដែនកំណត់អស់ហើយ។ សូមដំឡើងវាដើម្បីបន្ត។'),
+  ].join('\n')
+}
+
+/** Where alarms go today; null while Telegram is off or not set up. */
+export async function systemAlarmTarget(env: Env): Promise<SystemAlarmTarget | null> {
+  const config = await getTelegramConfig(env)
+  if (!config.enabled || configurationProblem(config)) return null
+  const topicKey: TelegramTopicKey = config.topics.telegram_topic_system ? 'telegram_topic_system' : 'telegram_topic_reports'
+  return { chatId: config.chatId, threadId: config.topics[topicKey], topicKey, language: config.language, shop: await shopName(env) }
+}
+
+export async function sendSystemAlarm(env: Env, target: SystemAlarmTarget, alarm: SystemAlarm): Promise<void> {
+  const token = String(env.TELEGRAM_BOT_TOKEN || '').trim()
+  if (!token) throw new TelegramError('telegram_token_missing', 'Telegram bot token is not configured on this Worker.')
+  await postTelegram({ token, chatId: target.chatId }, withLanguage(target.language, () => formatSystemAlarm(target.shop, alarm)), target.chatId, target.threadId, target.topicKey, { retryOnce: true })
 }
 
 // ---- T10: the Reports overview, one minute after a shift closes -----------
@@ -2463,7 +2569,9 @@ export async function deliverTelegramShiftOverview(env: Env, key: string, nowMs:
   } catch (error) {
     const message = firstCharacters(String((error as Error)?.message || error), 300)
     console.error('[telegram] shift overview could not be sent', message)
-    if (attempts < SHIFT_OVERVIEW_MAX_ATTEMPTS) {
+    // No answer is not a refusal: the overview may already be in the chat, and a second one would repeat it.
+    const mayHaveArrived = error instanceof TelegramError && error.code === 'telegram_no_answer'
+    if (attempts < SHIFT_OVERVIEW_MAX_ATTEMPTS && !mayHaveArrived) {
       // Back to pending a minute on, and to the drain: the queue message
       // that brought it here is acknowledged either way.
       await settle('pending', message, ", due_at = @retryAt, dispatch = 'fallback'").catch(() => undefined)
@@ -2767,7 +2875,8 @@ const TOPIC_ID_LABEL = () => bi('Topic ID', 'លេខសម្គាល់ប�
 export function formatTopicsOverview(topics: Partial<Record<TelegramTopicKey, number | undefined>>): string {
   return [
     `📌 ${bi('Forum topics', 'ប្រធានបទក្នុងវេទិកា')}`,
-    ...TELEGRAM_TOPIC_FAMILIES.map((entry) => row(topicFamilyName(entry), topics[entry.key] ?? topicGroupName())),
+    // An empty System alarms topic is the summary topic's (systemAlarmTarget), not the group.
+    ...TELEGRAM_TOPIC_FAMILIES.map((entry) => row(topicFamilyName(entry), topics[entry.key] ?? (entry.family === 'system' ? topics.telegram_topic_reports : undefined) ?? topicGroupName())),
     '',
     `${bi('Change it inside the topic', 'ប្ដូរនៅក្នុងប្រធានបទនោះ')}: /settopic sales`,
     `${bi('Back to the group', 'ត្រឡប់ទៅក្រុមវិញ')}: /settopic sales general`,
@@ -2848,6 +2957,7 @@ async function isGroupAdmin(config: TelegramConfig, chatId: string, message: Tel
     const response = await fetch(`https://api.telegram.org/bot${config.token}/getChatMember`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ chat_id: chatId, user_id: userId }),
+      signal: AbortSignal.timeout(TELEGRAM_LOOKUP_WAIT_MS),
     })
     if (!response.ok) return null
     const result = await response.json<{ ok?: boolean; result?: { status?: string } }>().catch(() => null)
@@ -2932,6 +3042,7 @@ async function ownBotUsername(token: string): Promise<string | null> {
   try {
     const response = await fetch(`https://api.telegram.org/bot${token}/getMe`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+      signal: AbortSignal.timeout(TELEGRAM_LOOKUP_WAIT_MS),
     })
     if (!response.ok) return null
     const result = await response.json<{ ok?: boolean; result?: { username?: string } }>().catch(() => null)
@@ -2997,6 +3108,9 @@ export async function configureTelegramWebhook(env: Env): Promise<void> {
   const response = await fetch(`https://api.telegram.org/bot${config.token}/setWebhook`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ url: webhookUrl, secret_token: await webhookSecretFromToken(config.token), allowed_updates: ['message'], drop_pending_updates: false }),
+    signal: AbortSignal.timeout(TELEGRAM_WAIT_MS),
+  }).catch((error) => {
+    throw isSilence(error) ? new TelegramError('telegram_no_answer', 'Telegram did not answer. Try again.') : error
   })
   if (!response.ok) throw new TelegramError('telegram_webhook_failed', `Telegram could not connect the command webhook (${response.status}).`)
   const result = await response.json<{ ok?: boolean; description?: string }>().catch(() => ({} as { ok?: boolean; description?: string }))
@@ -3388,6 +3502,8 @@ export type TelegramReturnLine = {
   product: string; quantity: number; refundUsd?: number | null; receivedDate?: string | null; lot?: string | null
   stockAction?: string | null; branchOnHand?: number | null; totalOnHand?: number | null
 }
+/** One method of a refund. `credit` paid for the goods of an exchange: it is no money given back. */
+export type TelegramRefundPart = { method: string; amount_usd: number; amount_khr: number; credit?: 1 }
 export type TelegramReturnSummary = {
   kind: 'customer' | 'supplier'; createdAt?: string | null; returnNumber: string
   receiptNumber?: string | null; party?: string | null; branch?: string | null
@@ -3395,6 +3511,8 @@ export type TelegramReturnSummary = {
   items: TelegramReturnLine[]; refundUsd?: number | null; refundKhr?: number | null
   /** Part of a customer return that lowered a Not Paid sale's debt; refundUsd/refundKhr are then the cash part. */
   debtLoweredUsd?: number | null
+  /** How it was paid back, as the return stores it (returns.refund_payments); left out when the return names no methods. */
+  refundParts?: readonly TelegramRefundPart[] | null
   compensationUsd?: number | null; compensationKhr?: number | null; lossUsd?: number | null; lossKhr?: number | null
   replacements?: Array<{ product: string; quantity: number }>; by?: string | null
 }
@@ -3447,7 +3565,15 @@ export function formatTransferTelegramLines(transfer: TelegramTransferSummary): 
   ]
 }
 
+// `Refund: $10.00 (ABA) + 20,500៛ (Cash)`: every method with its own amount, in the form of the sale's Paid line.
+// A return from before the methods were asked has only its amount; one whose whole value paid for new goods gave nothing back.
+function refundText(ret: { refundUsd?: number | null; refundKhr?: number | null; refundParts?: readonly TelegramRefundPart[] | null }): string {
+  if (ret.refundParts) return ret.refundParts.filter((part) => !part.credit && (part.amount_usd || part.amount_khr)).map((part) => `${money(part.amount_usd, part.amount_khr)} (${cleanLine(part.method, 40)})`).join(' + ')
+  return Number(ret.refundUsd) || Number(ret.refundKhr) ? money(ret.refundUsd, ret.refundKhr) : ''
+}
+
 export function formatReturnTelegramLines(ret: TelegramReturnSummary): string[] {
+  const refund = refundText(ret)
   const items = ret.items.slice(0, TELEGRAM_MAX_ITEM_LINES).flatMap((item) => {
     const received = receivedDateText(item.receivedDate, item.lot)
     return telegramRowLines(`• ${cleanLine(item.product, 100)}`, [
@@ -3460,7 +3586,6 @@ export function formatReturnTelegramLines(ret: TelegramReturnSummary): string[] 
   })
   const replacements = (ret.replacements || []).slice(0, TELEGRAM_MAX_ITEM_LINES)
     .flatMap((rep) => telegramRowLines(`↔ ${cleanLine(rep.product, 100)}`, [String(Math.abs(Number(rep.quantity) || 0))]))
-  const hasMoney = (ret.refundUsd || 0) !== 0 || (ret.refundKhr || 0) !== 0
   return [
     `Date: ${formatBusinessDateTime(ret.createdAt)}`,
     `${ret.kind === 'supplier' ? 'SRET' : 'RET'}: ${ret.returnNumber}`,
@@ -3479,7 +3604,7 @@ export function formatReturnTelegramLines(ret: TelegramReturnSummary): string[] 
       // No refund money means no refund line. A settlement that moved no cash
       // (a replacement, a write-off) already says so on its own Settlement
       // line, so "Refund: none" was a line that stated nothing.
-      : (hasMoney ? `Refund: ${money(ret.refundUsd, ret.refundKhr)}` : ''),
+      : (refund ? `Refund: ${refund}` : ''),
     ret.kind === 'customer' && (ret.debtLoweredUsd || 0) > 0 ? `Debt lowered: ${usd(Number(ret.debtLoweredUsd))}` : '',
     ret.kind === 'supplier' && ((ret.lossUsd || 0) > 0 || (ret.lossKhr || 0) > 0) ? `Loss: ${money(ret.lossUsd, ret.lossKhr)}` : '',
     ret.by ? `By: ${ret.by}` : '',
@@ -3546,11 +3671,13 @@ export async function sendReturnTelegramEvent(env: Env, returnId: number, base: 
 // status NOW, so an undo of a cancel reports a restore without the caller
 // having to work out the direction.
 
-// refund*: the cash part only (what left, or comes back to, a drawer -- the shift drawer SQL); debtLoweredUsd: the
+// refundUsd, refundKhr: the cash part only (what left, or comes back to, a drawer -- the shift drawer SQL). refundParts: every
+// method, bank transfers too, when the return names them. debtLoweredUsd: the
 // part that lowered a Not Paid sale's debt instead (returns.owed_reduction_usd).
 export type TelegramReturnStatusRow = {
   returnNumber: string; receiptNumber?: string | null; party?: string | null; branch?: string | null
   refundUsd?: number | null; refundKhr?: number | null; debtLoweredUsd?: number | null
+  refundParts?: readonly TelegramRefundPart[] | null
 }
 
 /**
@@ -3564,23 +3691,22 @@ export function formatReturnStatusTelegramLines(input: { kind: 'customer' | 'sup
   const lines: string[] = [`Date: ${formatBusinessDateTime(null, input.nowMs ?? Date.now())}`]
   if (input.returns.length === 1) {
     const ret = input.returns[0]
-    const hasMoney = (Number(ret.refundUsd) || 0) !== 0 || (Number(ret.refundKhr) || 0) !== 0
+    const refund = input.kind === 'customer' ? refundText(ret) : ''
     lines.push(
       `${code}: ${ret.returnNumber}`,
       ret.receiptNumber ? `INV: ${ret.receiptNumber}` : '',
       ret.party ? `${partyLabel}: ${ret.party}` : '',
       ret.branch ? `Branch: ${ret.branch}` : '',
-      input.kind === 'customer' && hasMoney ? `Refund: ${money(ret.refundUsd, ret.refundKhr)}` : '',
+      refund ? `Refund: ${refund}` : '',
     )
   } else {
     // No cap needed: a grouped Returns action holds at most RETURN_BULK_LIMIT
     // (25) returns, and the sender below never passes more than that.
     for (const ret of input.returns) {
-      const hasMoney = (Number(ret.refundUsd) || 0) !== 0 || (Number(ret.refundKhr) || 0) !== 0
       lines.push(...telegramRowLines(`• ${cleanLine(ret.returnNumber, 40)}`, [
         ret.receiptNumber ? cleanLine(ret.receiptNumber, 40) : '',
         ret.party ? cleanLine(ret.party, 60) : '',
-        input.kind === 'customer' && hasMoney ? money(ret.refundUsd, ret.refundKhr) : '',
+        input.kind === 'customer' ? refundText(ret) : '',
       ].filter(Boolean)))
     }
   }
@@ -3599,7 +3725,7 @@ type ReturnStatusDbRow = {
   id: number; return_number: string | null; status: string | null; return_scope: string | null
   receipt_number: string | null; customer_name: string | null; supplier_name: string | null
   branch_name: string | null; total_refund_usd: number | null; total_refund_khr: number | null
-  owed_reduction_usd: number | null; cash_usd: number | null; cash_khr: number | null
+  owed_reduction_usd: number | null; cash_usd: number | null; cash_khr: number | null; refund_payments: string | null
 }
 
 /**
@@ -3614,7 +3740,7 @@ export async function sendReturnStatusTelegramEvents(env: Env, returnIds: readon
   const rows = await getDb(env).prepare(`
     SELECT r.id, r.return_number, r.status, r.return_scope, r.receipt_number, r.customer_name, r.supplier_name,
       ${branchHistoryNameSql('r.branch_name', 'b.name')} AS branch_name, r.total_refund_usd, r.total_refund_khr,
-      r.owed_reduction_usd, ${refundDrawerUsdSql('r')} AS cash_usd, ${refundDrawerKhrSql('r')} AS cash_khr
+      r.owed_reduction_usd, ${refundDrawerUsdSql('r')} AS cash_usd, ${refundDrawerKhrSql('r')} AS cash_khr, r.refund_payments
     FROM returns r LEFT JOIN branches b ON b.id = r.branch_id
     WHERE r.id IN (SELECT value FROM json_each(@ids)) ORDER BY r.id
   `).all<ReturnStatusDbRow>({ ids: JSON.stringify(ids) })
@@ -3629,7 +3755,7 @@ export async function sendReturnStatusTelegramEvents(env: Env, returnIds: readon
       receiptNumber: row.receipt_number,
       party: kind === 'supplier' ? row.supplier_name : row.customer_name,
       branch: row.branch_name,
-      ...(kind === 'customer' ? { refundUsd: Number(row.cash_usd) || 0, refundKhr: Number(row.cash_khr) || 0, debtLoweredUsd: Number(row.owed_reduction_usd) || 0 }
+      ...(kind === 'customer' ? { refundUsd: Number(row.cash_usd) || 0, refundKhr: Number(row.cash_khr) || 0, refundParts: JSON.parse(row.refund_payments ?? 'null'), debtLoweredUsd: Number(row.owed_reduction_usd) || 0 }
         : { refundUsd: row.total_refund_usd, refundKhr: row.total_refund_khr }),
     })
     groups.set(key, group)

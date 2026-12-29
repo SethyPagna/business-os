@@ -464,14 +464,17 @@ async function run() {
       '../lib/permissions': { hasPermission: () => true, isAdminControlUser: () => true },
       '../lib/planTier': { getPlanLimits: () => ({ scheduledBackupAfterHourLocal: 21, scheduledBackupKeep: 7 }) }, // only GET / reads it (the schedule block)
       '../lib/acquisitionCostAccess': { canViewAcquisitionCosts: () => true, canEditAcquisitionCosts: () => true },
-      '../lib/destructiveStepUp': { denyUnlessCurrentPassword: async () => null, denyUnlessDefaultAdmin: async () => null },
+      '../lib/destructiveStepUp': { denyUnlessCurrentPassword: async () => null },
       '../lib/backup': {
         CLOUDFLARE_BACKUP_KEEP: 2, restoreCloudflareBackup: async (_env, key) => ({ key }), storeSystemJob: async (_env, job) => job,
+        planCloudflareRestore: async () => ({ fits: true }), finishesStoppedRestore: async () => true, // test-restore-stopped-hold-pure owns both questions
+        RestoreRefusedError: class extends Error {}, RestoreTooLargeError: class extends Error {},
       },
       '../lib/maintenance': {
         beginMaintenance: async () => ({ token: 'restore-token' }), updateMaintenance: async () => {},
         endMaintenance: async () => released, MaintenanceAdmissionConflictError: class extends Error {},
         getMaintenance: async () => ({ mode: 'restore', revision: 'r' }), maintenanceStatus: (state) => state,
+        isHalfRestored: (stopped) => stopped !== undefined, restoreHoldStopped: () => true, // only a stopped restore is cleared or run again (test-restore-stopped-hold-pure owns that)
       },
       '../lib/cache': cache,
       '../lib/requestBodyGuard': loadReal('lib/requestBodyGuard.ts'),

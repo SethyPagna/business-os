@@ -116,6 +116,7 @@ const BEFORE_AFTER: Array<{
   // A topic id set by /settopic, from nothing (General) to topic 12. The words
   // are the Settings screen's own, heading first: "Shift reports" alone would
   // not say it is WHERE shift reports go.
+  { entity: 'settings', writtenBy: 'devices.ts', before: { session_idle_days: 30 }, after: { session_idle_days: 14 }, expects: en.session_idle_label },
   { entity: 'settings', writtenBy: 'telegramTopicSetting.ts', dir: 'lib', before: { telegram_topic_shift: '' }, after: { telegram_topic_shift: '12' }, expects: `${en.telegram_topics_title} - ${en.telegram_topic_shift_label}` },
   { entity: 'fee', writtenBy: 'fees.ts', before: { amount_usd: 5 }, after: { amount_usd: 6 }, expects: en.amount_usd },
   // A reviewer approving a queued expense delete writes the removed expense (FEE_DELETE_AUDIT_COLUMNS).

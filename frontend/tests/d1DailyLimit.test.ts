@@ -72,6 +72,7 @@ async function onPage(run: (page: Page) => Promise<void>): Promise<void> {
     __resetApiHealthForTests(); cacheClearAll(); setSyncServerUrl('')
   }
 }
+const later = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms) })
 const tick = async () => { for (let i = 0; i < 4; i++) await new Promise<void>((resolve) => setImmediate(resolve)) }
 const limitEvents = (page: Page) => page.events.filter((event) => event.type === D1_DAILY_LIMIT_EVENT).map((event) => event.detail.active)
 
@@ -147,23 +148,76 @@ await runTest('while the limit holds, one cheap read a minute checks whether the
   } finally { globalThis.setTimeout = realSetTimeout }
 }))
 
-await runTest('the bootstrap is not turned into "offline" by the limit', async () => {
+await runTest('the start of the app is not turned into "offline" by a database that refuses or does not answer', async () => {
   const bundled = buildSync({
     stdin: { contents: "export * from './src/api/appBootstrapTransport.ts'; export * as http from './src/api/http.ts'", resolveDir: FRONTEND, loader: 'ts' },
     bundle: true, write: false, format: 'cjs', platform: 'node', logLevel: 'silent',
   }).outputFiles[0].text
   const mod = { exports: {} as Record<string, any> }
   new Function('module', 'exports', 'require', bundled)(mod, mod.exports, (name: string) => { throw new Error(`unexpected require ${name}`) })
-  await onPage(async () => {
+  for (const code of ['d1_daily_limit', 'database_usage_limit', 'database_unreachable']) await onPage(async (page) => {
+    page.answer = () => ({ status: 503, body: { success: false, code, error: 'Worker words' } })
     ;(globalThis as { window?: any }).window.__businessOsAuthBootstrapPromise = null
     ;(globalThis as { document?: unknown }).document = { getElementById: () => null, documentElement: { getAttribute: () => 'en' } }
     mod.exports.http.setSyncServerUrl('https://sync.example.test')
     const error: any = await mod.exports.getAppBootstrap().then(() => null, (e: unknown) => e)
-    assert.equal(error?.code, 'd1_daily_limit', 'it rejects with the limit instead of resolving as an offline shell')
+    assert.equal(error?.code, code, 'it rejects with the reason instead of resolving as an offline shell')
     delete (globalThis as { document?: unknown }).document
     mod.exports.http.__resetApiHealthForTests()
   })
 })
+
+const REFUSALS = [
+  ['database_unreachable', "The shop's database does not answer, so nothing can be saved."],
+  ['database_usage_limit', 'Database limit reached. Nothing can be saved.'],
+] as const
+
+for (const [code, sentence] of REFUSALS) {
+  await runTest(`${code} raises the same banner with its own sentence, asks no probe, blocks no write and lifts by itself`, () => onPage(async (page) => {
+    page.answer = () => ({ status: 503, body: { success: false, code, error: 'Worker words' } })
+    const error: any = await route('sales:get:x', () => apiFetch('GET', '/api/sales', undefined, 2000)).then(() => null, (e) => e)
+    await tick()
+    assert.equal(error?.message, sentence)
+    assert.equal(error.messageKey, code)
+    assert.equal(error.transientGateway, false)
+    if (code === 'database_unreachable') {
+      await Promise.all(['/api/products', '/api/returns'].map((url) => apiFetch('GET', url, undefined, 2000).catch(() => {})))
+      assert.deepEqual(limitEvents(page), [], 'reads lost at the same moment are not an outage yet')
+      page.urls.length = 0
+      await later(3_400)
+      assert.deepEqual(page.urls, ['/api/branches'], 'the page asks once more by itself')
+    }
+    assert.deepEqual(limitEvents(page), [true])
+    assert.equal(page.events.find((event) => event.type === D1_DAILY_LIMIT_EVENT)?.detail.code, code)
+    assert.equal(page.urls.includes('/health'), false, 'the server answered: no /health probe')
+    assert.equal(isD1DailyLimitActive(), false, 'the database may be back a second later')
+    assert.deepEqual(await route('sales:create', async () => ({ id: 7 }), null, true), { id: 7 }, 'a write is still sent')
+    page.answer = () => ({ status: 200, body: { ok: true } })
+    await apiFetch('GET', '/api/branches', undefined, 2000)
+    assert.deepEqual(limitEvents(page), [true, false])
+  }))
+  await runTest(`${code} is in both packs, Khmer without English`, () => {
+    assert.equal(EN[code], sentence)
+    assert.ok(KM[code] && KM[code] !== EN[code])
+    assert.doesNotMatch(KM[code], /[A-Za-z]/)
+  })
+}
+
+await runTest('a database that answers again within three seconds never shows the bar, and nothing more is asked', () => onPage(async (page) => {
+  const lost = () => ({ status: 503, body: { success: false, code: 'database_unreachable', error: 'Worker words' } })
+  const works = () => ({ status: 200, body: { ok: true } })
+  for (let round = 0; round < 2; round += 1) {
+    page.answer = lost
+    await apiFetch('GET', '/api/sales', undefined, 2000).catch(() => {})
+    page.answer = works
+    await apiFetch('GET', '/api/products', undefined, 2000)
+    await later(2_000)
+  }
+  assert.deepEqual(page.urls, ['/api/sales', '/api/products', '/api/sales', '/api/products'], 'one second lost here and there is no reason to ask more')
+  await later(1_400)
+  assert.equal(page.urls.length, 4)
+  assert.deepEqual(limitEvents(page), [])
+}))
 
 await runTest('the banner sentence is in both packs word for word, Khmer is short and has no English', () => {
   assert.equal(EN.d1_daily_limit_banner, D1_DAILY_LIMIT_MESSAGE)

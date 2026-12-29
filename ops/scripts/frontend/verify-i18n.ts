@@ -94,6 +94,8 @@ const CALL_SHAPES = [
   // shape scan can see -- catch them at the table instead.
   /\btKey:\s*'([a-z][a-z0-9_]*)'/g,
   /\breviewTKey:\s*'([a-z][a-z0-9_]*)'/g,
+  // The same in lists of choices (Backup's maintenance row, the contact import's kinds): labelKey, hintKey.
+  /\b(?:label|hint)Key:\s*'([a-z][a-z0-9_]*)'/g,
 ]
 const missing = new Map<string, Set<string>>()
 for (const file of files) {

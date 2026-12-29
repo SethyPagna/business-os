@@ -83,16 +83,18 @@ insert.run({ user_id: 2, token_hash: 'hash-live-2', device_name: 'POS tablet', d
 insert.run({ user_id: 2, token_hash: 'hash-revoked', device_name: 'Stolen phone', device_id: 'd4', expires_at: future, revoked_at: past })
 
 const now = new Date().toISOString()
+// 30 days back, in the form lib/sessionIdle.ts sessionIdleCutoff gives; the limit itself is tested in test-session-idle-limit-pure.cjs.
+const idle_cutoff = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 19).replace('T', ' ')
 // better-sqlite3 named params use : or @ prefixes at bind time; the route's
 // @now/@user_id map directly.
-const listAll = db.prepare(`${liveSelect} ORDER BY s.last_seen_at DESC LIMIT 200`).all({ now })
+const listAll = db.prepare(`${liveSelect} ORDER BY s.last_seen_at DESC LIMIT 200`).all({ now, idle_cutoff })
 ok(listAll.length === 2, 'listing returns exactly the two LIVE sessions (expired + revoked excluded)')
 ok(listAll.every((row) => !('token_hash' in row)), 'no listed row carries token_hash')
 ok(listAll.every((row) => typeof row.username === 'string' && typeof row.user_name === 'string'),
   'rows join the owning account (username + display name) for per-user grouping')
 
 const listOne = db.prepare(`${liveSelect} AND s.user_id = @user_id ORDER BY s.last_seen_at DESC LIMIT 200`)
-  .all({ now, user_id: 1 })
+  .all({ now, idle_cutoff, user_id: 1 })
 ok(listOne.length === 1 && listOne[0].device_name === 'iPhone', '?userId= scopes the listing to that account')
 
 // Revoke user 1's live session via the route's UPDATE, then prove the auth
@@ -101,15 +103,15 @@ ok(listOne.length === 1 && listOne[0].device_name === 'iPhone', '?userId= scopes
 const liveId = listOne[0].id
 db.prepare('UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP WHERE id = @id').run({ id: liveId })
 const afterRevoke = db.prepare(`${liveSelect} AND s.user_id = @user_id ORDER BY s.last_seen_at DESC LIMIT 200`)
-  .all({ now, user_id: 1 })
+  .all({ now, idle_cutoff, user_id: 1 })
 ok(afterRevoke.length === 0, 'revoking the session removes it from the live set (auth would now refuse it)')
-const untouched = db.prepare(`${liveSelect} ORDER BY s.last_seen_at DESC LIMIT 200`).all({ now })
+const untouched = db.prepare(`${liveSelect} ORDER BY s.last_seen_at DESC LIMIT 200`).all({ now, idle_cutoff })
 ok(untouched.length === 1 && untouched[0].user_id === 2, 'revoke touched exactly one row -- the other account is untouched')
 
 // Sign-out-everywhere = lib/auth revokeUserSessions' own SQL (pinned there).
 db.prepare('UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP WHERE user_id = @user_id AND revoked_at IS NULL')
   .run({ user_id: 2 })
-const afterAll = db.prepare(`${liveSelect} ORDER BY s.last_seen_at DESC LIMIT 200`).all({ now })
+const afterAll = db.prepare(`${liveSelect} ORDER BY s.last_seen_at DESC LIMIT 200`).all({ now, idle_cutoff })
 ok(afterAll.length === 0, 'sign-out-everywhere leaves the account with zero live sessions')
 
 console.log(`\nAll ${checks} admin-session checks passed.`)

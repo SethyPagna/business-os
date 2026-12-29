@@ -56,6 +56,10 @@ function isolate(f, original = false) {
       const at = source.indexOf(guard, start)
       assert.ok(at > start)
       source = source.slice(0, at) + source.slice(at + guard.length)
+      // The original did not look for a hold before it began to repair, either.
+      const held = /  if \(await db\.prepare\("SELECT 1 AS held FROM system_flags[^\n]*\n[^\n]*\n  \}\n/
+      assert.match(source, held)
+      source = source.replace(held, '')
     }
     const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS,
       target: ts.ScriptTarget.ES2022, esModuleInterop: true }, fileName: rel }).outputText
@@ -177,9 +181,11 @@ async function main() {
     assert.deepEqual(stock(f), []); noPermit(f)
     assert.equal(count(f, 'maintenance'), 1); assert.equal(count(f, 'core_invariants_build'), 0)
     const before = f.discoveries
-    assert.equal(await worker.core.ensureCoreDataInvariantsForBuildOnce(f.env, options), 'repaired')
-    assert.ok(f.discoveries > before, 'rejected memo is evicted and retry executes discovery')
+    assert.equal(await worker.core.ensureCoreDataInvariantsForBuildOnce(f.env, options), 'held', 'the rejected memo is evicted, and the hold is seen before anything is repaired')
     assert.deepEqual(stock(f), []); assert.equal(count(f, 'core_invariants_build'), 0); noPermit(f)
+    seedStockFixture(f.raw, () => f.raw.exec("DELETE FROM system_flags WHERE key='maintenance'"))
+    assert.equal(await worker.core.ensureCoreDataInvariantsForBuildOnce(f.env, options), 'repaired', 'a held answer is not remembered')
+    assert.ok(f.discoveries > before); assert.equal(stock(f)[0].quantity, 7); noPermit(f)
     console.log('PASS post-discovery maintenance race refuses atomically and evicts rejected retry memo')
   }
 }

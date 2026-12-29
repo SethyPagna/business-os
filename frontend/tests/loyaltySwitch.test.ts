@@ -154,4 +154,37 @@ function verifyFallbacks(node: ts.Node): void {
 verifyFallbacks(pageAst)
 assert.deepEqual(renderedGuidance, guidanceKeys)
 
+// Every connection that comes back brings a new settings object. What somebody is typing stays, the other fields follow the shop, and a saved field
+// follows it again. The page's own code, cut out and run with a small stand-in for React.
+{
+  const cut = (from: string, to: string) => { const at = page.indexOf(from), end = page.indexOf(to, at); assert.ok(at > 0 && end > at, from); return page.slice(at, end) }
+  const parts = `${cut('  const typed = useRef(', '\n')}\n${cut('  useEffect(() => {', '  const loadCustomerPoints')}\n${cut('  function setValue<', '  async function handleLookup')}`
+  const state = { form: {} as Record<string, unknown>, settings: {} as Record<string, string>, refs: null as null | { current: unknown }, save: async (_sent: Record<string, string>): Promise<unknown> => ({ success: true }) }
+  const render = () => {
+    let effect = () => {}
+    const run = evaluate(`export function page() { ${parts}\n return { setValue, handleSave } }`, {
+      settings: state.settings, form: state.form, useRef: (first: unknown) => (state.refs ??= { current: first }), useEffect: (next: () => void) => { effect = next },
+      setForm: (next: unknown) => { state.form = (typeof next === 'function' ? next(state.form) : next) as Record<string, unknown> },
+      beginSingleAction: () => true, finishSingleAction() {}, saveInFlightRef: {}, setSaving() {}, saveSettings: (sent: Record<string, string>) => state.save(sent),
+      basis: 'usd', redeemPoints: 100, redeemValueUsd: 1, redeemValueKhr: 4100, rewardPoints: 5, isAdminControlUser: () => true, user: {},
+      settingsSaveSucceeded: (result: { success?: boolean }) => result.success === true, notify() {}, copy: String, getErrorMessage: String,
+    }).page()
+    return { ...run, settingsCame: () => effect() }
+  }
+  const come = (settings: Record<string, string>) => { state.settings = settings; render().settingsCame() }
+  come({ customer_portal_membership_info_text: 'old text', customer_portal_points_per_usd: '1' })
+  render().setValue('customer_portal_membership_info_text', 'new words')
+  come({ customer_portal_membership_info_text: 'old text', customer_portal_points_per_usd: '2' })
+  assert.deepEqual([state.form.customer_portal_membership_info_text, state.form.customer_portal_points_per_usd], ['new words', '2'], 'typed words stay, the rest follows')
+  state.save = async () => ({ success: false })
+  await render().handleSave()
+  come({ customer_portal_membership_info_text: 'old text' })
+  assert.equal(state.form.customer_portal_membership_info_text, 'new words', 'a refused save keeps them')
+  // Typed on while the save is under way: only what was sent counts as saved.
+  state.save = async () => { render().setValue('customer_portal_points_per_usd', '3'); return { success: true } }
+  await render().handleSave()
+  come({ customer_portal_membership_info_text: 'from another device', customer_portal_points_per_usd: '2' })
+  assert.deepEqual([state.form.customer_portal_membership_info_text, state.form.customer_portal_points_per_usd], ['from another device', '3'])
+}
+
 console.log('PASS loyalty defaults, settings save, global gate, draft opt-out, POS control and EN/KM guidance; five old-behavior controls fail')

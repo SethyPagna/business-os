@@ -176,7 +176,9 @@ check('source lock: the restore refuses a newer-schema backup BEFORE any delete,
   const restoreAt = src.indexOf('export async function restoreCloudflareBackup')
   assert.ok(restoreAt > -1)
   const body = src.slice(restoreAt)
-  const refusalAt = body.indexOf('backupMigrationNumber > liveMigrationNumber')
+  // What it refuses: test-restore-across-migrations-pure.cjs and test-restore-refusals-agree-pure.cjs.
+  assert.ok(/isNewerSet\(reader\.contents\.columns/.test(src.slice(src.indexOf('async function examineSet('), restoreAt)), 'the one reader asks for a newer set')
+  const refusalAt = body.indexOf('if (refusal) throw refusal')
   const deleteAt = body.indexOf('DELETE FROM ${qid(table)}')
   assert.ok(refusalAt > -1, 'the newer-schema refusal must exist')
   assert.ok(deleteAt > -1, 'expected the table delete loop')

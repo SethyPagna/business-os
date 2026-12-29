@@ -53,10 +53,12 @@ const props: Record<string, unknown> = {
   },
 }
 async function switchServer(url: string) {
-  const server = await harness.mount({ component: 'components/server/ServerPage.tsx', app, doubles })
-  await server.click(server.button(/Advanced/))
+  // The Server page takes its button names from the language pack, so it is mounted with the real English words.
+  const words = JSON.parse(readFileSync(new URL('../src/lang/en.json', import.meta.url), 'utf8'))
+  const server = await harness.mount({ component: 'components/server/ServerPage.tsx', app: { ...app, t: (key: string) => words[key] ?? key }, doubles })
+  await server.click(server.button(new RegExp(words.sync_advanced_settings)))
   await server.type(server.find(node => node.id === 'server-manual-url', 'manual URL'), url)
-  await server.click(server.button('Save and Reconnect'))
+  await server.click(server.button(words.sync_save_connect))
   await server.unmount()
   assert.equal(syncUrl, url)
 }

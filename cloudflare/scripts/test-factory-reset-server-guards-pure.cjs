@@ -48,9 +48,10 @@ function loadReal(relPath, overrides = {}) {
 }
 
 const SCHEMA = `
-  CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, password TEXT, deleted_at TEXT, role_id INTEGER, is_active INTEGER DEFAULT 1);
-  CREATE TABLE roles(id INTEGER PRIMARY KEY,code TEXT,is_system INTEGER);
+  CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, password TEXT, deleted_at TEXT, role_id INTEGER, is_active INTEGER DEFAULT 1, permissions TEXT);
+  CREATE TABLE roles(id INTEGER PRIMARY KEY,code TEXT,is_system INTEGER,permissions TEXT);
   CREATE TABLE sales (id INTEGER PRIMARY KEY, total REAL);
+  CREATE TABLE shift_sessions (id INTEGER PRIMARY KEY, closed_at TEXT, cancelled_at TEXT);
   CREATE TABLE system_flags (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
   INSERT INTO system_flags(key,value) VALUES('stock_schema_epoch','legacy-separate-pool-v1');
   CREATE TABLE import_job_rows (id INTEGER PRIMARY KEY);
@@ -60,13 +61,14 @@ const SCHEMA = `
 let db
 let log
 let backupFails
+let backupState
 let seedPassword
 let cache
 let actor
 let passwordLimited
 
 const SEED_SECRET = 'seed-secret-Zq81'
-const ADMIN = { id: 1, username: 'admin', role_code: 'admin', permissions: '{}', role_permissions: '{}' }
+const ADMIN = { id: 1, username: 'front-desk', role_code: 'admin', permissions: '{}', role_permissions: '{}' }
 // Holds backup_restore (the old gate) but is not an administrator.
 const RESTORER = { id: 2, username: 'restorer', role_code: 'manager', permissions: JSON.stringify({ backup: true, backup_restore: true }), role_permissions: '{}' }
 // Named "admin" with no admin role and no `all` grant (item 2's reserved name).
@@ -80,7 +82,7 @@ const app = withStepUp(loadReal, 'routes/system.ts', {
   '../lib/planTier': loadReal('lib/planTier.ts'),
   '../lib/actorSnapshot': { actorSnapshot: (u) => u?.username || null },
   '../lib/db': { getDb: () => db },
-  '../lib/auth': { requireAuth: async (c, next) => { c.set('user', actor); return next() } },
+  '../lib/auth': { closeLiveConnections: async () => {}, requireAuth: async (c, next) => { c.set('user', actor); return next() } },
   '../lib/contactDeleteGuard': loadReal('lib/contactDeleteGuard.ts'),
   '../lib/audit': { audit: async (...args) => { log.push(`audit:${args[3]}`) }, auditRefusalOnce: async () => { log.push('audit:step_up_refused') } },
   '../lib/permissions': permissions,
@@ -95,17 +97,19 @@ const app = withStepUp(loadReal, 'routes/system.ts', {
   '../lib/importRetention': { cleanOrphanImportStaging: async () => ({}) },
   // Thumbnails derived from uploads/: the pure key helper only (the wipe itself is by prefix).
   '../lib/imageVariantStore': { variantKeysForUploadKeys: () => [] },
+  '../lib/uploadReferences': {},
   '../lib/media': { sanitizeMediaList: (v) => v },
   '../lib/coreDataInvariants': {
     FACTORY_RESET_TABLES: ['sales'],
-    PRODUCTS_RESET_TABLES: [],
+    PRODUCTS_RESET_TABLES: [], SALES_RESET_TABLES: ['sales'], FULL_RESET_EXTRA_TABLES: [], RESET_LOCKED_SALE_TABLES: [], RESET_LOCKED_TABLES: [],
     presentResetTables: async (_db, tables) => tables,
     dropAllCustomTables: async () => { log.push('drop-custom'); return [] },
     ensureCoreDataInvariants: async () => { log.push('reseed'); return { adminUserCreated: true, adminPassword: seedPassword } },
     resolveSeedAdminPassword: () => seedPassword,
   },
   '../lib/backup': {
-    createCloudflareBackup: async () => { log.push('backup'); if (backupFails) throw new Error('simulated backup failure'); return { name: 'b' } },
+    BACKUP_TABLES: ['sales', 'products', 'customers'], WRITTEN_BY_THE_APP: [], readBackBackup: async () => null,
+    createBackupForReset: async () => { log.push('backup'); if (backupFails) throw new Error('simulated backup failure'); return backupState },
     createSectionBackup: async () => { log.push('section-backup'); return { name: 's' } },
   },
   '../lib/currentPasswordGuard': {
@@ -124,11 +128,15 @@ const ctx = { waitUntil(p) { p?.catch?.(() => {}) }, passThroughOnException() {}
 
 function reset() {
   db = openDb([SCHEMA])
-  db.prepare("INSERT INTO roles VALUES(1,'admin',1),(2,'manager',0)").run()
-  db.prepare(`INSERT INTO users(id, username, password,role_id) VALUES (1,'admin','hash:owner-pw',1), (2,'restorer','hash:restorer-pw',2), (3,'admin','hash:named-pw',2)`).run()
+  db.prepare("INSERT INTO roles VALUES(1,'admin',1,'{}'),(2,'manager',0,'{}')").run()
+  for (const [user, password] of [[ADMIN, 'owner-pw'], [RESTORER, 'restorer-pw'], [NAMED_ADMIN, 'named-pw']]) {
+    db.prepare('INSERT INTO users(id, username, password, role_id, permissions) VALUES (@id, @username, @password, @role, @permissions)')
+      .run({ id: user.id, username: user.username, password: `hash:${password}`, role: user === ADMIN ? 1 : 2, permissions: user.permissions })
+  }
   db.prepare(`INSERT INTO sales(id, total) VALUES (1, 10), (2, 20)`).run()
   log = []
   backupFails = false
+  backupState = { ready: true, copied: 0, total: 0 }
   seedPassword = SEED_SECRET
   passwordLimited = false
   cache = new Map()
@@ -165,6 +173,9 @@ async function check(name, fn) {
     actor = RESTORER
     const res = await post({ acknowledged:true, confirm: 'FACTORY RESET', currentPassword: 'restorer-pw' })
     assert.equal(res.status, 403, res.text)
+    assert.equal(res.json?.code, 'factory_reset_admin_only')
+    assert.equal(res.json?.error, 'Only an administrator can run a factory reset.')
+    assert.ok(log.includes('audit:step_up_refused'), 'the refusal is recorded')
     assert.equal(wiped(), false, 'no wipe')
     assert.equal(log.includes('backup'), false, 'no backup either')
   })
@@ -173,7 +184,21 @@ async function check(name, fn) {
     actor = NAMED_ADMIN
     const res = await post({ acknowledged:true, confirm: 'FACTORY RESET', currentPassword: 'named-pw' })
     assert.equal(res.status, 403, res.text)
+    assert.equal(res.json?.code, 'factory_reset_admin_only')
     assert.equal(wiped(), false)
+  })
+
+  await check('an account switched off or deleted after sign-in is refused at the password step', async () => {
+    for (const change of ["UPDATE users SET is_active=0 WHERE id=1", "UPDATE users SET deleted_at='2026-12-27' WHERE id=1"]) {
+      reset()
+      db.prepare(change).run()
+      const res = await post(GOOD)
+      assert.equal(res.status, 403, res.text)
+      assert.equal(res.json?.error, 'Please sign in again to continue.')
+      assert.equal(log.some((entry) => entry.startsWith('verify:')), false, 'its password is not even checked')
+      assert.equal(log.includes('backup'), false)
+      assert.equal(wiped(), false)
+    }
   })
 
   await check('an administrator with NO body is refused (the phrase is enforced server-side)', async () => {
@@ -232,6 +257,22 @@ async function check(name, fn) {
     assert.equal(res.status, 500, res.text)
     assert.match(String(res.json?.error || ''), /backup/i)
     assert.equal(wiped(), false)
+  })
+
+  await check('a backup still copying pictures refuses with the count, changes nothing and does not use up the attempts', async () => {
+    backupState = { ready: false, copied: 20, total: 25 }
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      const res = await post(GOOD)
+      assert.equal(res.status, 409, res.text)
+      assert.equal(res.json?.code, 'reset_backup_not_ready')
+      assert.deepEqual([res.json.copied, res.json.total], [20, 25])
+      assert.equal(wiped(), false)
+      assert.equal(log.some((entry) => entry.startsWith('r2-list:')), false)
+    }
+    backupState = { ready: true, copied: 25, total: 25 }
+    const done = await post(GOOD)
+    assert.equal(done.status, 200, done.text)
+    assert.equal(salesLeft(), 0)
   })
 
   await check('all four conditions met: backup first, then the wipe; no password in the response', async () => {

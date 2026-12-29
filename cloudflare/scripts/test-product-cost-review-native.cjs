@@ -1,4 +1,5 @@
 const { seedStockFixture } = require('./harness/seed-stock-fixture.cjs')
+const { withCounts } = require('./harness/backup_set.cjs')
 function seedFixture(raw, seed) {
   const value = seedStockFixture(raw, seed)
   assert.throws(() => raw.exec("INSERT INTO products(name) VALUES('unadmitted fixture probe')"), /stock_transaction_required/)
@@ -19,7 +20,7 @@ function real(name){
  new Function('exports','require','module',code)(mod.exports,id=>id.startsWith('./')?real(id.slice(2)):require(id),mod)
  return mod.exports
 }
-function binding(){return {prepare(sql){let values=[];const statement=state.native.db.prepare(sql),api={bind(...params){values=params;return api},async first(){return statement.get(...values)||null},async all(){return {results:statement.all(...values)}},async run(){const result=statement.run(...values);return {meta:{changes:Number(result.changes),last_row_id:Number(result.lastInsertRowid)}}}};return api},async batch(items){state.native.db.exec('BEGIN');try{const results=[];for(const item of items)results.push(await item.run());state.native.db.exec('COMMIT');return results}catch(error){state.native.db.exec('ROLLBACK');throw error}}}}
+function binding(){return {prepare(sql){let values=[];const statement=state.native.db.prepare(sql),api={sql,bind(...params){values=params;return api},async first(){return statement.get(...values)||null},async all(){return {results:statement.all(...values)}},async run(){const result=statement.run(...values);return {meta:{changes:Number(result.changes),last_row_id:Number(result.lastInsertRowid)}}}};return api},async batch(items){state.native.db.exec('BEGIN');try{const results=[];for(const item of items)results.push(await(/^\s*SELECT/i.test(item.sql)?item.all():item.run()));state.native.db.exec('COMMIT');return results}catch(error){state.native.db.exec('ROLLBACK');throw error}}}}
 async function storageCases(){
  fresh()
  try{
@@ -241,21 +242,23 @@ async function backupCases(){
   const tables=backup.BACKUP_TABLES.filter(table=>one("SELECT name FROM sqlite_master WHERE type='table' AND name=?",table))
   const doc={format:'business-os-cloudflare-backup',formatVersion:1,tables:Object.fromEntries(tables.map(table=>[table,{columns:rows('PRAGMA table_info("'+table+'")').map(row=>row.name),rows:rows('SELECT * FROM "'+table+'"')}]))}
   const before=JSON.stringify(tables.map(table=>[table,rows('SELECT * FROM "'+table+'" ORDER BY rowid')]))
-  let text=JSON.stringify(doc)
-  const env={DB:binding(),ASSETS:{async get(key){return {key,etag:'fixed-source',version:'fixture',size:Buffer.byteLength(text),body:new Blob([text]).stream()}}}}
+  let text=JSON.stringify(withCounts(doc))
+  const env={DB:binding(),ASSETS:{async get(key){return key===backup.CLOUDFLARE_BACKUP_PREFIX+'fixture.json'?{key,etag:'fixed-source',version:'fixture',size:Buffer.byteLength(text),body:new Blob([text]).stream()}:null}}}
   seedFixture(state.native.db, () => state.native.db.prepare("INSERT INTO system_flags(key,value) VALUES('maintenance',?)").run(JSON.stringify({mode:'restore',token:'review-fixture',backupKey:'fixture.json',startedAt:'2026-10-01T00:00:00Z',updatedAt:'2026-10-01T00:00:00Z',startedBy:'fixture',phase:'deleting'})))
   let error
   try{await backup.restoreCloudflareBackup(env,'fixture.json',undefined,'review-fixture')}catch(failure){error=failure}
   console.log('BACKUP_PROBE '+JSON.stringify({error:error?.message??null,businessChanged:JSON.stringify(tables.map(table=>[table,rows('SELECT * FROM "'+table+'" ORDER BY rowid')]))!==before}))
-  assert.match(error?.message??'',/merge cost review.*validated restore/i)
+  assert.equal(error,undefined)
+  assert.ok(one('SELECT COUNT(*) n FROM products WHERE cost_review_key IS NOT NULL').n>0,'the fixture holds a cost that still waits for a yes')
   assert.equal(JSON.stringify(tables.map(table=>[table,rows('SELECT * FROM "'+table+'" ORDER BY rowid')])),before)
-  console.log('PASS protected review snapshot refuses before DELETE and preserves complete synthetic business snapshot')
+  console.log('PASS a set with a cost that waits for a yes, and its history, comes back row by row')
   doc.tables.products.rows.forEach(row=>{row.cost_review_key=null})
   doc.tables.audit_logs.rows=doc.tables.audit_logs.rows.filter(row=>!JSON.parse(row.details||'{}').cost_review)
-  text=JSON.stringify(doc)
-  await assert.rejects(()=>backup.restoreCloudflareBackup(env,'fixture.json',undefined,'review-fixture'),/merge cost review.*validated restore/i)
-  assert.equal(JSON.stringify(tables.map(table=>[table,rows('SELECT * FROM "'+table+'" ORDER BY rowid')])),before)
-  console.log('PASS unflagged older snapshot cannot erase live review marker or its admitted history before DELETE')
+  text=JSON.stringify(withCounts(doc))
+  await backup.restoreCloudflareBackup(env,'fixture.json',undefined,'review-fixture')
+  assert.equal(one('SELECT COUNT(*) n FROM products WHERE cost_review_key IS NOT NULL').n,0)
+  assert.equal(one("SELECT COUNT(*) n FROM audit_logs WHERE action='cost_override'").n,doc.tables.audit_logs.rows.filter(row=>row.action==='cost_override').length)
+  console.log('PASS an older set from before that merge brings the time before it back')
  }finally{state.native.db.close()}
  fresh();state.native.db.close()
  state.native=require('./harness/d1compat.cjs').openDb(require('./harness/load_migrations.cjs').loadAll({through:254}))
@@ -264,7 +267,7 @@ async function backupCases(){
   assert.equal(rows('PRAGMA table_info(products)').some(row=>row.name==='cost_review_key'),false)
   const backup=real('backup'),tables=backup.BACKUP_TABLES.filter(table=>one("SELECT name FROM sqlite_master WHERE type='table' AND name=?",table))
   const doc={format:'business-os-cloudflare-backup',formatVersion:1,tables:Object.fromEntries(tables.map(table=>[table,{columns:rows('PRAGMA table_info("'+table+'")').map(row=>row.name),rows:rows('SELECT * FROM "'+table+'"')}]))}
-  const text=JSON.stringify(doc),env={DB:binding(),ASSETS:{async get(key){return key===backup.CLOUDFLARE_BACKUP_PREFIX+'legacy.json'?{key,etag:'legacy-source',version:'fixture',size:Buffer.byteLength(text),body:new Blob([text]).stream()}:null}}}
+  const text=JSON.stringify(withCounts(doc)),env={DB:binding(),ASSETS:{async get(key){return key===backup.CLOUDFLARE_BACKUP_PREFIX+'legacy.json'?{key,etag:'legacy-source',version:'fixture',size:Buffer.byteLength(text),body:new Blob([text]).stream()}:null}}}
   seedFixture(state.native.db, () => state.native.db.prepare("INSERT INTO system_flags(key,value) VALUES('maintenance',?)").run(JSON.stringify({mode:'restore',token:'review-fixture',backupKey:'legacy.json',startedAt:'2026-10-01T00:00:00Z',updatedAt:'2026-10-01T00:00:00Z',startedBy:'fixture',phase:'deleting'})))
   await backup.restoreCloudflareBackup(env,'legacy.json',undefined,'review-fixture')
   assert.equal(one('SELECT cost_price_usd value FROM products WHERE id=10').value,5.1234)

@@ -64,7 +64,7 @@ const usersRoute = load('routes/users.ts', {
   '../lib/db': { getDb: (env) => env.DB },
   '../lib/userIdentity': { buildUserRenameStatements: () => [] },
   // The last-administrator guard is proven by test-last-admin-guard-pure.cjs; this fixture has no admin rows.
-  '../lib/adminControlGuard': { planAdminControlWrite: async () => ({ guard: { sql: 'SELECT 1', params: {} } }), isAdminControlGuardAbort: () => false, lastAdminRequiredBody: () => ({}) },
+  '../lib/adminControlGuard': { planAdminControlWrite: async () => ({ guards: [{ sql: 'SELECT 1', params: {} }], noLongerAdmin: [] }), isAdminControlChanged: () => false, adminControlChangedBody: () => ({}), isAdminControlGuardAbort: () => false, lastAdminRequiredBody: () => ({}) },
   '../lib/auth': { requireAuth: async (c, next) => { c.set('user', actor); return next() }, revokeUserSessions: noop },
   '../lib/audit': { changedFields: () => null, auditChangeColumns: () => ({}), audit: noop },
   '../lib/permissions': require('./harness/permissions_stub.cjs').permissionsWith({ isAdminControlUser: (u) => u?.isAdmin === true }),
@@ -125,6 +125,7 @@ const authRoute = load('routes/auth.ts', {
   '../lib/passwordPolicy': { passwordTooShort: () => false, passwordMinLengthError: () => '', passwordKnownLeaked: () => false, setPasswordMustChange: async () => {} },
   '../lib/settingsVisibility': { settingsVisibleTo: (_user, v) => v },
   '../lib/otpChallenge': { issueOtpChallenge: async () => 'ch', isLiveOtpChallenge: async () => false, consumeOtpChallenge: noop },
+  '../lib/signInFailureLog': { recordFailedSignIn: noop },
   '../lib/loginLockout': { recordFailedLogin: noop, getLoginLockoutState: async () => ({ locked: false }), clearLoginLockout: noop },
   '../lib/deviceTrust': { requiresDeviceApproval: () => false, checkDeviceTrust: async () => ({ status: 'approved' }) },
   '../lib/deviceCookie': { resolveDeviceId: async (_c, _userId, bodyId) => bodyId },

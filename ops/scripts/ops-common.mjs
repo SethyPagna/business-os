@@ -129,8 +129,10 @@ export function runMain(fn) {
 
 export function isMain(metaUrl) {
   if (!process.argv[1]) return false
-  const here = path.resolve(fileURLToPath(metaUrl))
-  const invoked = path.resolve(process.argv[1])
+  // Real paths: Node names this file by them, a shell in a linked folder (a Windows junction) does not.
+  const real = (file) => { try { return fs.realpathSync.native(file) } catch { return path.resolve(file) } }
+  const here = real(fileURLToPath(metaUrl))
+  const invoked = real(process.argv[1])
   return process.platform === 'win32' ? here.toLowerCase() === invoked.toLowerCase() : here === invoked
 }
 

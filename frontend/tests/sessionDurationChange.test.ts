@@ -196,6 +196,7 @@ function saveSettingsCallback(spies: SaveSpies, answer: () => Promise<unknown>):
     sendChangedSettings,
     DEVICE_LOCAL_SETTING_KEYS: run(declarationText('DEVICE_LOCAL_SETTING_KEYS'), {}),
     settingsRef: { current: {} },
+    settingsNews: { current: 0 },
     inFlightSettingKeysRef: { current: new Map() },
     getAppApi: () => ({
       saveSettings: async (changed: Record<string, unknown>) => { spies.saved.push(changed); spies.events.push('server-settings'); return { saved: {} } },

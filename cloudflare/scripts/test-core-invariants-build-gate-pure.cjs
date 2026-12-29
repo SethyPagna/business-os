@@ -275,10 +275,14 @@ async function main() {
   await check('repair fenced by maintenance stays uncertified, so later isolates keep checking', async () => {
     const w = await seeded()
     seedStockFixture(w.raw, () => w.raw.exec(`DELETE FROM branch_stock WHERE product_id=102; INSERT INTO system_flags(key,value) VALUES('maintenance','{"mode":"restore","token":"t"}')`))
-    for (let i = 0; i < 3; i++) assert.equal(await isolate().ensureCoreDataInvariantsForBuildOnce(w.env, opts()), 'repaired')
+    const one = isolate()
+    for (const each of [one, one, isolate()]) assert.equal(await each.ensureCoreDataInvariantsForBuildOnce(w.env, opts()), 'held')
     assert.equal(stockRows(w, 102), 0, 'the backfill honours the fence')
     assert.equal(flag(w), null, 'never certified while the violation stands')
-    assert.equal(fullScans(w), 6, 'every isolate re-checks (fast path + repair-path rescan), as before the gate')
+    assert.equal(fullScans(w), 3, 'each time is a new check, the same isolate included')
+    w.raw.exec("DELETE FROM system_flags WHERE key='maintenance'")
+    assert.equal(await one.ensureCoreDataInvariantsForBuildOnce(w.env, opts()), 'repaired', 'and the first request after the hold repairs it')
+    assert.equal(stockRows(w, 102), 1)
   })
 
   await check('FAIL SAFE: flag read failure runs the full check', async () => {

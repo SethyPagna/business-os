@@ -24,9 +24,9 @@
 --   cash_shifts          entity shift_session
 --   product_price_cost   entity product(s) with action create/update/cost_override/
 --                        catalog_cost_recompute_backfill
---   system_writes        system reset/factory reset/finalize migration, data-integrity repair,
---                        backup restore, import job approve/retry, rebuild of the daily sales
---                        figures, read switches
+--   system_writes        system reset/factory reset/finalize migration, a refused restore or reset,
+--                        data-integrity repair, backup made and restored, import job approve/retry,
+--                        rebuild of the daily sales figures, read switches
 --   contact_links        customer / supplier / delivery_contact merges and sale links
 --   legacy_actions       no entity and action sale / sale_settlement / return
 --   undo_redo            product(s) / action_history / no entity, action *_undo or *_redo
@@ -68,10 +68,10 @@ WITH old AS (
       WHEN e IN ('fee', 'fee_label', 'fee_type') THEN 'expenses'
       WHEN e = 'shift_session' THEN 'cash_shifts'
       WHEN e IN ('product', 'products') AND a IN ('create', 'update', 'cost_override', 'catalog_cost_recompute_backfill') THEN 'product_price_cost'
-      WHEN (e = 'system' AND a IN ('reset_data', 'factory_reset', 'finalize_migration', 'sales_daily_rebuild'))
+      WHEN (e = 'system' AND a IN ('reset_data', 'factory_reset', 'finalize_migration', 'sales_daily_rebuild', 'step_up_refused'))
         OR e = 'read_switch'
         OR (e = 'data-integrity' AND a = 'repair')
-        OR (e = 'backup' AND a = 'restore')
+        OR (e = 'backup' AND a IN ('create', 'restore'))
         OR (e = 'import_job' AND a IN ('import_job_approve', 'import_job_retry')) THEN 'system_writes'
       WHEN (e = 'customer' AND a IN ('merge', 'link_sales', 'relink_sales', 'create_and_link_sales', 'customer_same_name_phone_merge',
                                      'mark_anonymous_customer', 'clear_shared_general_membership'))

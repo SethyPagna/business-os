@@ -26,7 +26,7 @@ const AUDIT_LOG_RETENTION_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000
 // edit, of shift open/close and cash records, and the review decisions that apply stock or money changes.
 // An undo or redo is kept only when what it undid is kept; any other undo or redo is history that follows the
 // retention setting (13 Oct: the Undo/Redo history may be pruned). Logins, device approvals, settings changes,
-// refused step-ups and every row not named here follow the retention setting. Owner, 27 Dec 2026: replaced and removed
+// and every row not named here follow the retention setting. Backups made, refused resets and restores, and replaced or removed
 // notes and reasons stay as well (AUDIT_RETENTION_KEPT_WORDS_ENTITY_ACTIONS below).
 //
 // The classes are the entity and action values the writers use, not a guess:
@@ -118,12 +118,15 @@ export const AUDIT_RETENTION_DELETABLE_SQL = `NOT (${AUDIT_RETENTION_KEPT_FOREVE
         AND (${AUDIT_REVIEW_SECTION_SQL} IN (${sqlList(AUDIT_RETENTION_KEPT_REVIEW_SECTIONS)})
           OR (${AUDIT_ACTION_SQL} = 'approve' AND ${AUDIT_REVIEW_SECTION_SQL} IN (${sqlList(AUDIT_RETENTION_KEPT_APPROVED_REVIEW_SECTIONS)}))))`
 
+// Owner, 27 Oct 2026: every backup made and every refused restore or reset stays.
 // Owner, 27 Dec 2026: a new note or reason replaces the old one, but the old one stays in past records. These rows hold the replaced or
 // removed words (a contact's old note, phone and address, a branch note, a rejection, why a product was removed), so they are kept too.
-// Beside the predicate above and not inside it: that text must stay equal to the index of migrations/0303. The price is that each daily
+// All of these stand beside the predicate above and not inside it: that text must stay equal to the index of migrations/0303. The price is that each daily
 // sweep reads these rows again; put them into the index when a migration rebuilds it.
 const AUDIT_RETENTION_CONTACT_ACTIONS = ['update', 'delete', 'action_undo', 'action_redo'] as const
 export const AUDIT_RETENTION_KEPT_WORDS_ENTITY_ACTIONS: Readonly<Record<string, readonly string[]>> = {
+  backup: ['create'],
+  system: ['step_up_refused'],
   customer: AUDIT_RETENTION_CONTACT_ACTIONS,
   supplier: AUDIT_RETENTION_CONTACT_ACTIONS,
   delivery_contact: AUDIT_RETENTION_CONTACT_ACTIONS,

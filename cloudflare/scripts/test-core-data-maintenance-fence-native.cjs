@@ -73,7 +73,7 @@ async function check(name, fn) {
 async function main() {
   for (const mode of ['held', 'acquired-after-discovery']) {
     for (const flag of ['{"mode":"restore","token":"held"}', '{"mode":"branch-cutover","token":"held"}', '{corrupt']) {
-      await check(`${mode} ${flag} preserves the preexisting no-op or raced typed-refusal boundary`, async () => {
+      await check(`${mode} ${flag} writes nothing: a coded answer when it was held before, the typed refusal when it came in between`, async () => {
         const w = await seeded()
         try {
           const before = stock(w)
@@ -81,10 +81,8 @@ async function main() {
           if (mode === 'held') hold(w.raw)
           else w.control.afterDiscovery = hold
           if (mode === 'held') {
-            const result = await w.core.ensureCoreDataInvariantsOnce(w.env)
-            assert.ok(result.organizationId)
-            assert.ok(result.adminUserId)
-            assert.equal(result.adminUserCreated, false)
+            // Something is missing (product 100 has no stock row): it says so and writes nothing; the request gate lets the request through.
+            await assert.rejects(w.core.ensureCoreDataInvariantsOnce(w.env), error => w.core.isCoreDataHeld(error))
           } else {
             await assert.rejects(w.core.ensureCoreDataInvariantsOnce(w.env), error => error.code === 'stock_schema_unavailable')
           }

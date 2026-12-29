@@ -110,7 +110,7 @@ check('every allowed entry still hits (no stale exclusions) and Worker, migratio
 check('the generic writers of the Worker are plain INSERT only (backup restore, product writes, import, stock session, contacts, lookups)', () => {
   const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8')
   const generic = [
-    ['cloudflare/src/lib/backup.ts', /insertSql = `INSERT INTO \$\{qid\(ev\.table\)\}/],
+    ['cloudflare/src/lib/backup.ts', /const into = `INSERT INTO \$\{qid\(table\)\}/],
     ['cloudflare/src/lib/productWrites.ts', /sql: `INSERT INTO "\$\{table\}"/],
     ['cloudflare/src/lib/importEngine.ts', /sql: `INSERT INTO "\$\{table\}"/],
     ['cloudflare/src/lib/stockSession.ts', /sql: `INSERT INTO \$\{table\}\(/],

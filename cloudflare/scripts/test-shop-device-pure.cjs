@@ -8,8 +8,8 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
-const ts = require('typescript')
 const { createAuthHarness } = require('./harness/load_auth_route.cjs')
+const { transpileOnce } = require('./harness/transpile_once.cjs')
 
 const SRC = path.join(__dirname, '..', 'src')
 
@@ -17,10 +17,7 @@ function loadTs(rel, overrides, mutate = (text) => text, cache = new Map()) {
   if (cache.has(rel)) return cache.get(rel).exports
   const sourcePath = path.join(SRC, rel)
   const text = mutate(fs.readFileSync(sourcePath, 'utf8').replace(/\r\n/g, '\n'), rel)
-  const output = ts.transpileModule(text, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
-    fileName: sourcePath,
-  }).outputText
+  const output = transpileOnce(text, sourcePath)
   const mod = { exports: {} }
   cache.set(rel, mod)
   const localRequire = (request) => {
@@ -70,7 +67,7 @@ function setup(mutate = (text) => text) {
     },
   })
   const trustAudits = []
-  const stubs = { './db': { getDb: () => h.db }, './audit': { audit: async (...args) => { trustAudits.push({ action: args[3], details: args[6] }) } }, '../durable-objects/broadcastHub': { broadcast: async () => {} } }
+  const stubs = { './db': { getDb: () => h.db }, './audit': { audit: async (...args) => { trustAudits.push({ userName: args[2], action: args[3], details: args[6] }) } }, '../durable-objects/broadcastHub': { broadcast: async () => {} } }
   authLib = loadTs('lib/auth.ts', { './planTier': loadTs('lib/planTier.ts', {}), './db': { getDb: () => h.db }, '../index': {} }, mutate)
   deviceTrust = loadTs('lib/deviceTrust.ts', stubs, mutate)
   const cookieLib = loadTs('lib/deviceCookie.ts', stubs)
@@ -79,7 +76,7 @@ function setup(mutate = (text) => text) {
   let current = ADMIN
   const devices = loadTs('routes/devices.ts', {
     '../lib/db': { getDb: () => h.db },
-    '../lib/auth': { requireAuth: async (c, next) => { c.set('user', current); return next() }, revokeSessionsForDevice: async () => 0, revokeUserSessions: async () => {} },
+    '../lib/auth': { requireAuth: async (c, next) => { c.set('user', current); return next() }, revokeSessionsForDevice: async (_env, _user, _device, change = []) => { if (change.length) await h.db.batch(change); return 0 }, revokeUserSessions: async () => {}, closeLiveConnections: async () => {} },
     '../lib/audit': { audit: async (...args) => { audits.push([args[3], args[4], args[5], args[6]]) } },
     '../lib/permissions': permissions,
     '../durable-objects/broadcastHub': { broadcast: async () => {} },
@@ -485,7 +482,7 @@ async function suite(mutate, label) {
     assert.equal(alerts[0].details.newCountry, 'US')
     assert.equal(alerts[0].details.shopDevice, true)
     assert.equal(alerts[0].details.deviceName, 'Till 1', "the bell (routes/notifications.ts reads details.deviceName) shows the till's label, not 'Device for user #12' (L-3)")
-    assert.match(fs.readFileSync(path.join(SRC, 'routes/notifications.ts'), 'utf8'), /label: parsed.deviceName ||/, 'and the bell still reads that field')
+    assert.equal(alerts[0].userName, 'dara', 'and it says who signed in')
     assert.equal(shop().last_country, 'US', 'the till is now seen from the new country')
     const listed = (await w.call('/shop', 'GET')).body.shopDevices[0]
     assert.equal(listed.last_country, 'US')

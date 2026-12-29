@@ -83,15 +83,16 @@ function currentOwner(): OfflineSaleOwner | null {
   try { return captureOfflineSaleOwner() } catch { return null }
 }
 
-function errorText(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback
+/** The raw text of a failure, shown only in small print after a plain sentence. */
+function errorDetail(error: unknown): string {
+  return error instanceof Error ? error.message : ''
 }
 
 export default function LegacyQueueNotice({ recordCount, storagePersisted, onClose, onChanged }: LegacyQueueNoticeProps) {
   const { t, notify, canWriteToServer, formatDateTime } = useApp()
   const { askToConfirm, confirmDialog } = useConfirmDialog()
   const [loaded, setLoaded] = useState<{ state: QueueState; scope: ActorReadScope } | null>(null)
-  const [loadError, setLoadError] = useState('')
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [exportedToken, setExportedToken] = useState('')
   const actionRef = useRef(false)
@@ -102,11 +103,16 @@ export default function LegacyQueueNotice({ recordCount, storagePersisted, onClo
       const value = await withLoaderTimeout(() => queueApi().getPendingSyncState?.(), 'Retained sales', STATE_TIMEOUT_MS)
       if (!isActorReadScopeCurrent(scope, false)) return
       setLoaded({ state: normalizeState(value), scope })
-      setLoadError('')
+      setLoadError(null)
     } catch (error) {
-      if (isActorReadScopeCurrent(scope, false)) setLoadError(errorText(error, t('legacy_queue_load_failed')))
+      if (isActorReadScopeCurrent(scope, false)) setLoadError(errorDetail(error))
     }
-  }, [t])
+  }, [])
+
+  const notifyFailure = (error: unknown) => {
+    const detail = errorDetail(error)
+    notify(detail ? `${t('legacy_queue_action_failed')} (${detail})` : t('legacy_queue_action_failed'), 'error')
+  }
 
   useEffect(() => { void load() }, [load])
 
@@ -137,7 +143,7 @@ export default function LegacyQueueNotice({ recordCount, storagePersisted, onClo
       setExportedToken(reviewToken)
       notify(t('legacy_queue_exported').replace('{count}', String(file.rows?.length ?? 0)), 'success')
     } catch (error) {
-      notify(errorText(error, t('legacy_queue_action_failed')), 'error')
+      notifyFailure(error)
     }
   })
 
@@ -154,7 +160,7 @@ export default function LegacyQueueNotice({ recordCount, storagePersisted, onClo
           .replace('{synced}', String(result?.synced ?? 0))
           .replace('{attempted}', String(result?.attempted ?? 0)), (result?.synced ?? 0) === (result?.attempted ?? 0) ? 'success' : 'warning')
       } catch (error) {
-        notify(errorText(error, t('legacy_queue_action_failed')), 'error')
+        notifyFailure(error)
       }
       onChanged()
       await load()
@@ -174,7 +180,7 @@ export default function LegacyQueueNotice({ recordCount, storagePersisted, onClo
         const result = await withLoaderTimeout(() => queueApi().discardPendingSyncQueue!('Reviewed pending sales were exported and cleared.', reviewToken), 'Clear retained sales', ACTION_TIMEOUT_MS)
         notify(t('legacy_queue_cleared').replace('{count}', String(result?.discarded ?? 0)), 'success')
       } catch (error) {
-        notify(errorText(error, t('legacy_queue_action_failed')), 'error')
+        notifyFailure(error)
       }
       onChanged()
       await load()
@@ -195,7 +201,12 @@ export default function LegacyQueueNotice({ recordCount, storagePersisted, onClo
             <InfoHint className="shrink-0" label={t('storage_eviction_title')} text={t('storage_eviction_detail')} />
           </div>
         ) : null}
-        {loadError ? <p role="alert" className="ui-error"><Sentences text={loadError} /></p> : null}
+        {loadError !== null ? (
+          <div role="alert" className="ui-error">
+            <Sentences text={t('legacy_queue_load_failed')} />
+            {loadError ? <small className="block opacity-70">{loadError}</small> : null}
+          </div>
+        ) : null}
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold">{t('legacy_queue_own_count')}: {ownTotal}</span>
           <div className="ml-auto flex items-center gap-2">
@@ -229,7 +240,12 @@ export default function LegacyQueueNotice({ recordCount, storagePersisted, onClo
                     <span className="min-w-0 flex-1 truncate">{item.entity_name || ''}</span>
                   </div>
                   {keptReason ? <p className="ui-error-field mb-1"><Sentences text={keptReason} /></p>
-                    : item.error ? <p className="ui-error-field mb-1"><Sentences text={item.error} /></p> : null}
+                    : item.error ? (
+                      <p className="ui-error-field mb-1">
+                        {t('legacy_queue_item_failed')}
+                        <small className="block opacity-70">{item.error}</small>
+                      </p>
+                    ) : null}
                 </li>
               )
             })}

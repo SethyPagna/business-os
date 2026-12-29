@@ -12,10 +12,10 @@
 'use strict'
 const fs = require('node:fs')
 const path = require('node:path')
-const ts = require('typescript')
 const bcrypt = require('bcryptjs')
 const { openDb } = require('./d1compat.cjs')
 const { loadAll } = require('./load_migrations.cjs')
+const { transpileOnce } = require('./transpile_once.cjs')
 
 function fakeKv() {
   const store = new Map()
@@ -68,7 +68,7 @@ function createAuthHarness(options = {}) {
       clearSessionCookie: () => {},
       getSessionUser: async () => (sessionUserId ? users.get(sessionUserId) || null : null),
       revokeSession: async () => {},
-      revokeUserSessions: async () => {},
+      revokeUserSessions: async (_env, userId, options) => { await db.batch([...(options?.change || []), { sql: 'UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP WHERE user_id = @id AND revoked_at IS NULL', params: { id: Number(userId) } }]) },
       requireAuth: async (c, next) => {
         const user = sessionUserId ? users.get(sessionUserId) : null
         if (!user) return c.json({ error: 'Not authenticated' }, 401)
@@ -97,10 +97,7 @@ function createAuthHarness(options = {}) {
     const sourcePath = path.join(__dirname, '..', '..', 'src', rel)
     // options.mutate(text, rel) lets a test break one line of any module the harness loads (a mutant), as the tests' own loadTs helpers do.
     const sourceText = fs.readFileSync(sourcePath, 'utf8')
-    const output = ts.transpileModule(options.mutate ? options.mutate(sourceText, rel) : sourceText, {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
-      fileName: sourcePath,
-    }).outputText
+    const output = transpileOnce(options.mutate ? options.mutate(sourceText, rel) : sourceText, sourcePath)
     const mod = { exports: {} }
     cache.set(rel, mod)
     const localRequire = (request) => {

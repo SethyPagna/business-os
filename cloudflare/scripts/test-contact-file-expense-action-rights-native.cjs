@@ -173,15 +173,17 @@ async function main() {
       t.eq('the till finds a customer', [picker.status, picker.json.items.some((item) => item.name === 'Dara')], [200, true])
       const names = await world.api('GET', '/api/suppliers?fields=names', undefined, { as: 'namesonly' })
       t.eq('supplier names', [names.status, /85512000711/.test(names.text)], [200, false])
+      // An encoded parameter name is refused for everybody (lib/plainQueryNames.ts), before any right is asked.
+      const refusal = (query) => (query.includes('%') ? 400 : 403)
       for (const query of ['', '?fields=', '?fields=picker', '?%66ields=x&fields=sales_picker', '?fields=x&fields=sales_picker', '?fields=all&%66ields=sales_picker', '?fields%5B%5D=sales_picker']) {
         const answer = await world.api('GET', `/api/customers${query}`, undefined, { as: 'till' })
-        t.eq(`till: customers${query}`, [answer.status, /Dara/.test(answer.text)], [403, false])
+        t.eq(`till: customers${query}`, [answer.status, /Dara/.test(answer.text)], [refusal(query), false])
       }
       for (const query of ['', '?fields=', '?fields=picker', '?%66ields=x&fields=names', '?fields=x&fields=names', '?fields=all&%66ields=names']) {
         const answer = await world.api('GET', `/api/suppliers${query}`, undefined, { as: 'namesonly' })
-        t.eq(`no suppliers right: suppliers${query}`, [answer.status, /Kim Heng/.test(answer.text)], [403, false])
+        t.eq(`no suppliers right: suppliers${query}`, [answer.status, /Kim Heng/.test(answer.text)], [refusal(query), false])
         const hidden = await world.api('GET', `/api/suppliers${query}`, undefined, { as: 'noview' })
-        t.eq(`no directory: suppliers${query}`, [hidden.status, /Kim Heng/.test(hidden.text)], [403, false])
+        t.eq(`no directory: suppliers${query}`, [hidden.status, /Kim Heng/.test(hidden.text)], [refusal(query), false])
       }
       // Twice: the first answer is stored in the background, the second gives it time to be there.
       await world.api('GET', '/api/suppliers?fields=x&fields=names')

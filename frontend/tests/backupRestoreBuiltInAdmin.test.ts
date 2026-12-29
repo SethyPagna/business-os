@@ -1,12 +1,12 @@
-// The Backup page offers a restore only to the one account the Worker lets restore (the built-in default admin),
-// asks that account for its password, and speaks the Worker's coded refusals in the operator's language.
+// The Backup page offers a restore to any administrator, whatever the username, asks for that account's password,
+// and speaks the Worker's coded refusals in the operator's language.
 // The REAL Backup page is mounted over a transport whose answers the test controls, in both language packs.
 //
-//   other accounts   a backup_restore holder who is not the built-in admin sees one translated sentence, no password
+//   other accounts   a backup_restore holder who is not an administrator sees one translated sentence, no password
 //                    field and no Restore button
 //   cancel           cancelling the confirmation empties the password field
 //   the copy         the confirmation says the data is replaced (it does not say the package is only validated)
-//   refusals         incorrect_password / current_password_rate_limited / restore_builtin_admin_only reach the notice in
+//   refusals         incorrect_password / current_password_rate_limited reach the notice in
 //                    the pack's language, not the Worker's English
 //   force clear      the banner's force clear needs the password too; a wrong one is translated
 import assert from 'node:assert/strict'
@@ -16,8 +16,8 @@ import { createHarness, accessibleText, type MountedSurface, type MemoryNode } f
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 const packs = Object.fromEntries(['en', 'km'].map((lang) => [lang, JSON.parse(read(`../src/lang/${lang}.json`))])) as Record<string, Record<string, string>>
 const BACKUP = 'business-os-cloudflare-20261014-020000Z.json'
-const builtInAdmin = { id: 1, username: 'admin', role_code: 'admin', role_permissions: { all: true } }
-const operator = { id: 2, username: 'owner', role_code: 'admin', role_permissions: { all: true } }
+const administrator = { id: 1, username: 'front-desk', role_code: 'admin', role_permissions: { all: true } }
+const manager = { id: 2, username: 'admin', role_code: 'manager', permissions: { backup: true, backup_restore: true } }
 const PASSWORD = 'correct horse'
 
 const harness = await createHarness({ observe: ['api/systemJobs.ts'] })
@@ -88,8 +88,8 @@ try {
       assert.doesNotMatch(words.backup_restore_validated, lang === 'en' ? /validated/i : /ផ្ទៀងផ្ទាត់/, 'the completion message does not say the restore was only validated')
     })
 
-    await check(`${lang} a backup_restore holder who is not the built-in admin sees one sentence and no restore controls`, async () => {
-      const ctx = await mount(lang, { user: operator })
+    await check(`${lang} a backup_restore holder who is not an administrator sees one sentence and no restore controls`, async () => {
+      const ctx = await mount(lang, { user: manager })
       try {
         await showRestoreSection(ctx)
         const note = byTestId(ctx.surface, 'backup-restore-builtin-admin-only')
@@ -100,8 +100,8 @@ try {
       } finally { await ctx.surface.unmount() }
     })
 
-    await check(`${lang} the built-in admin: cancelling the confirmation empties the password, the copy says data is replaced`, async () => {
-      const ctx = await mount(lang, { user: builtInAdmin })
+    await check(`${lang} an administrator of any name: cancelling the confirmation empties the password, the copy says data is replaced`, async () => {
+      const ctx = await mount(lang, { user: administrator })
       try {
         assert.equal(byTestId(ctx.surface, 'backup-restore-builtin-admin-only').length, 0)
         await openRestore(ctx)
@@ -119,10 +119,9 @@ try {
     for (const [code, english] of [
       ['incorrect_password', 'Current password is incorrect. No data was changed.'],
       ['current_password_rate_limited', 'Too many wrong current-password attempts.'],
-      ['restore_builtin_admin_only', 'Only the active built-in default admin account can restore a backup. No data was changed.'],
     ] as const) {
       await check(`${lang} a ${code} refusal is shown in the pack's language, not the Worker's English`, async () => {
-        const ctx = await mount(lang, { user: builtInAdmin, restore: async () => { throw refusal(english, code, code === 'current_password_rate_limited' ? 429 : 403) } })
+        const ctx = await mount(lang, { user: administrator, restore: async () => { throw refusal(english, code, code === 'current_password_rate_limited' ? 429 : 403) } })
         try {
           await openRestore(ctx)
           await ctx.surface.type(ctx.surface.field('backup-restore-password'), PASSWORD)
@@ -137,7 +136,7 @@ try {
 
     const crashed = { mode: 'restore', phase: 'failed', error: 'Restore failed: D1 timeout', backupKey: BACKUP, startedBy: 'admin' }
     await check(`${lang} the banner's force clear needs the password, sends it, and empties the field`, async () => {
-      const ctx = await mount(lang, { user: builtInAdmin, maintenance: crashed })
+      const ctx = await mount(lang, { user: administrator, maintenance: crashed })
       try {
         const clear = buttonsNamed(ctx.surface, words.restore_maintenance_clear)
         assert.equal(clear.length, 1)
@@ -152,7 +151,7 @@ try {
     })
 
     await check(`${lang} a wrong password on the force clear is shown in the pack's language and the password is emptied`, async () => {
-      const ctx = await mount(lang, { user: builtInAdmin, maintenance: crashed, clear: async () => { throw refusal('Current password is incorrect. No data was changed.', 'incorrect_password') } })
+      const ctx = await mount(lang, { user: administrator, maintenance: crashed, clear: async () => { throw refusal('Current password is incorrect. No data was changed.', 'incorrect_password') } })
       try {
         await ctx.surface.type(ctx.surface.field('backup-maintenance-clear-password'), 'wrong')
         await ctx.surface.click(buttonsNamed(ctx.surface, words.restore_maintenance_clear)[0])
@@ -170,11 +169,11 @@ try {
 
 await check('the Worker sends the codes this page translates', async () => {
   const stepUp = read('../../cloudflare/src/lib/destructiveStepUp.ts')
-  for (const code of ['restore_builtin_admin_only', 'current_password_required', 'incorrect_password', 'current_password_rate_limited']) {
+  for (const code of ['current_password_required', 'incorrect_password', 'current_password_rate_limited']) {
     assert.ok(stepUp.includes(`'${code}'`), `the Worker sends ${code}`)
   }
   const page = read('../src/components/utils-settings/Backup.tsx')
-  assert.match(page, /STEP_UP_REFUSAL_CODES = \['restore_builtin_admin_only', 'current_password_required', 'incorrect_password', 'current_password_rate_limited'\]/)
+  assert.match(page, /STEP_UP_REFUSAL_CODES = \['current_password_required', 'incorrect_password', 'current_password_rate_limited'\]/)
   const labels = read('../src/utils/auditVocabulary.ts')
   assert.ok(labels.includes("step_up_refused: ['step_up_refused', 'Protected action refused']"), 'the Audit Log labels the refusal row')
 })

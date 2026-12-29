@@ -104,7 +104,10 @@ function expectCode(res, status, code) {
   await check('/login per-identifier and per-account limits share one code', async () => {
     const h = harness()
     const typedIp = freshIp()
-    seedRateLimit(h, 'auth:login_user', `user:nobody-here@${typedIp}`, 8)
+    await h.request('/login', 'POST', { username: 'nobody-here', password: 'wrong' }, { ip: typedIp })
+    const { client_key: typedKey } = h.raw.prepare("SELECT client_key FROM rate_limit_events WHERE bucket = 'auth:login_user'").get({})
+    assert.ok(!typedKey.includes('nobody-here'), 'what was typed is not in the key')
+    seedRateLimit(h, 'auth:login_user', typedKey, 7)
     const typed = await h.request('/login', 'POST', { username: 'nobody-here', password: 'wrong' }, { ip: typedIp })
     expectCode(typed, 429, 'login_rate_limited_account')
 

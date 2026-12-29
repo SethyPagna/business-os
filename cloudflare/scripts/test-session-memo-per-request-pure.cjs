@@ -76,13 +76,13 @@ function context(token = 'tok-a') {
 }
 
 function liveRow() {
-  // last_seen far in the past and past half-life, so both side effects fire.
+  // Last seen a day ago (not a week: then the idle limit is read too) and past half-life, so both side effects fire.
   return {
     id: 7, username: 'cashier', name: 'Cashier', organization_id: 1, role_id: 3,
     permissions: '{}', is_active: 1, role_code: 'employee', role_permissions: '{"pos":true}', role_name: 'Employee',
     session_created_at: new Date(Date.now() - 20 * 86400000).toISOString(),
     session_expires_at: new Date(Date.now() + 5 * 86400000).toISOString(),
-    session_last_seen_at: '2000-01-01 00:00:00',
+    session_last_seen_at: new Date(Date.now() - 86400000).toISOString().slice(0, 19).replace('T', ' '),
   }
 }
 

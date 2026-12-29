@@ -122,6 +122,8 @@ export interface TickResult {
   error?: string
   /** Not run: gated by minIntervalMs, or another tick took this position. */
   skipped?: 'recent' | 'lost-race' | 'duplicate' | 'claim-failed' | 'state-unreadable'
+  /** The step's previous visit started and never finished: no code of that visit could say so (lib/systemAlarm.ts). */
+  killedBefore?: true
 }
 
 const emptyStep = (): StepState => ({ startedAt: null, finishedAt: null, okAt: null, error: null, failures: 0, killed: 0, runs: 0 })
@@ -238,7 +240,8 @@ export async function runRotationTick(steps: readonly RotationStep[], store: Rot
     return { stepId: step.id, ok: true, more: false, skipped: 'recent' }
   }
   // Started on an earlier visit and never finished: the isolate was killed.
-  if (record.startedAt && (!record.finishedAt || record.finishedAt < record.startedAt)) {
+  const killedBefore = !!record.startedAt && (!record.finishedAt || record.finishedAt < record.startedAt)
+  if (killedBefore) {
     record.killed += 1
     record.failures += 1
     if (record.windowKey !== undefined) record.windowFailures = (record.windowFailures || 0) + 1 // counts against the window it died in
@@ -291,7 +294,7 @@ export async function runRotationTick(steps: readonly RotationStep[], store: Rot
     current.resumeStreak = 0
   }
   await commit() // losing here only drops this visit's health row; the cursor never rewinds
-  return { stepId: step.id, ok, more, ...(error ? { error } : {}) }
+  return { stepId: step.id, ok, more, ...(error ? { error } : {}), ...(killedBefore ? { killedBefore } : {}) }
 }
 
 export type StepHealthStatus = 'never' | 'ok' | 'failing' | 'killed' | 'starved'
