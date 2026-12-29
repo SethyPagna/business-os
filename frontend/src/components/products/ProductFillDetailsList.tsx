@@ -57,7 +57,7 @@ export function ProductFillRow({ row, fields, options, edit, canFill, canBarcode
         if (field === 'barcode') {
           if (!canBarcode) return null
           return (
-            <span key={field} data-product-fill-box={field} className="flex min-w-0 basis-full items-center gap-1 sm:w-44 sm:basis-auto">
+            <span key={field} data-product-fill-box={field} className="flex min-w-0 flex-1 basis-[60%] items-center gap-1 sm:w-56 sm:flex-none sm:basis-auto">
               <input type="text" inputMode="numeric" className="input !h-9 min-w-0 flex-1" value={value} placeholder={label} aria-label={ariaLabel}
                 onChange={(event) => set(field, event.target.value)} />
               <ScanSearchButton onDetected={(code) => set(field, code)} t={(key) => t(key) || key} className="!h-9 !w-9" />

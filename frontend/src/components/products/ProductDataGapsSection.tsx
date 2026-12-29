@@ -250,7 +250,7 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
     <section data-product-data-gaps className="space-y-2 border-t border-gray-100 pt-3 dark:border-zinc-800">
       <div className="flex min-w-0 items-center gap-1.5">
         <ConflictIcon aria-hidden="true" className={`h-4 w-4 shrink-0 ${CONFLICT_ICON_CLASS}`} />
-        <ChipRail label={t('type') || 'Type'} className="flex-1">
+        <ChipRail label={t('type') || 'Type'} className="flex-1" multiple>
           {canSeeCost ? (
             <RailChip data-product-data-gap-kind="unknown_cost" selected={view === 'cost'} onClick={() => setView('cost')}>
               {t('conflict_type_unknown_cost') || 'Unknown cost'}{state.counts?.unknown_cost ? ` · ${state.counts.unknown_cost}` : ''}
