@@ -20,7 +20,7 @@ globalThis.fetch = async (url, init) => { assert.ok(String(url).startsWith('http
 const rawDb = openDb(loadAll())
 const dbShim = { prepare(sql) { const stmt = rawDb.prepare(sql); return { get: async (p) => stmt.get(p), all: async (p) => stmt.all(p) || [], run: async (p) => ({ changes: stmt.run(p).meta?.changes ?? 0 }) } } }
 const asked = []
-const DB = { prepare: (sql) => ({ bind: (...values) => ({ all: async () => { asked.push(sql); return { results: rawDb.db.prepare(sql).all(...values), meta: { rows_read: 0, rows_written: 0 } } } }) }) }
+const DB = { prepare: (sql) => ({ bind: (...values) => ({ all: async () => { asked.push(sql); await new Promise((resolve) => setTimeout(resolve, 2)); return { results: rawDb.db.prepare(sql).all(...values), meta: { rows_read: 0, rows_written: 0 } } } }) }) }
 
 const at = (file) => path.normalize(path.join(SRC, file))
 const resolveTs = (base) => { for (const c of [base, `${base}.ts`, path.join(base, 'index.ts')]) if (fs.existsSync(c) && fs.statSync(c).isFile()) return c; return base }
