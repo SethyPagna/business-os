@@ -216,12 +216,35 @@ export async function getFamilyStockAlertPage(opts: {
   state: FamilyStockAlertState
   page: number
   pageSize: number
+  /** Read switch list_walk: the page comes from the index walk of the overview (familyStockOverviewWalkSql); a walk that fails runs the statements below. */
+  listWalk?: boolean
+  removed?: string | null
 }): Promise<FamilyStockAlertPage> {
-  const { db, lowStock, state } = opts
+  const { db, lowStock, state, removed = null } = opts
   const page = Math.max(1, Math.trunc(opts.page) || 1)
   const pageSize = Math.max(1, Math.trunc(opts.pageSize) || 1)
   const offset = (page - 1) * pageSize
   const lowThresholdSql = lowStockThresholdSql(lowStock, 'p.low_stock_threshold')
+  const pageOf = (items: FamilyStockAlertRow[], total: number): FamilyStockAlertPage => ({
+    items,
+    total,
+    page,
+    pageSize,
+    totalPages: Math.max(1, Math.ceil(total / pageSize)),
+    hasMore: offset + items.length < total,
+  })
+  if (opts.listWalk) {
+    const read = async () => db.prepare(familyStockOverviewWalkSql(lowThresholdSql, removed !== null, state))
+      .all<Record<string, unknown>>({ previewSize: pageSize, offset, ...(removed === null ? {} : { removed }) })
+    const walked = await read().catch((error: unknown) => {
+      console.error('[dashboard] stock list by index failed, using the default statements', error instanceof Error ? error.message.slice(0, 200) : 'non-error throw')
+      return null
+    })
+    if (walked) {
+      const stats = walked.find((row) => row.row_kind === 'stats')
+      return pageOf(alertRowsOf(walked, state), Number(stats?.[state === 'low' ? 'low_stock' : 'out_of_stock'] || 0))
+    }
+  }
   const eligibleSql = state === 'low'
     ? 'has_healthy = 0 AND has_low = 1'
     : 'has_healthy = 0 AND has_low = 0'
@@ -315,14 +338,25 @@ export async function getFamilyStockAlertPage(opts: {
     family_stock_quantity: Number(row.family_stock_quantity || 0),
     family_size: Number(row.family_size || 1),
   }))
-  return {
-    items: normalizedItems,
-    total,
-    page,
-    pageSize,
-    totalPages: Math.max(1, Math.ceil(total / pageSize)),
-    hasMore: offset + normalizedItems.length < total,
-  }
+  return pageOf(normalizedItems, total)
+}
+
+/** The alert rows of one state out of the overview statements' result, in rank order. */
+function alertRowsOf(rows: Record<string, unknown>[], state: FamilyStockAlertState): FamilyStockAlertRow[] {
+  return rows
+    .filter((row) => row.row_kind === 'alert' && row.alert_state === state)
+    .sort((a, b) => Number(a.family_rank) - Number(b.family_rank))
+    .map((row) => ({
+      id: row.id as number,
+      name: row.name as string | null,
+      category: row.category as string | null,
+      unit: row.unit as string | null,
+      stock_quantity: Number(row.stock_quantity || 0),
+      low_stock_threshold: row.low_stock_threshold as number | null,
+      out_of_stock_threshold: row.out_of_stock_threshold as number | null,
+      family_stock_quantity: Number(row.family_stock_quantity || 0),
+      family_size: Number(row.family_size || 1),
+    }))
 }
 
 export interface FamilyStockOverview {
@@ -488,14 +522,17 @@ const exactSql = (column: string) => `format('%!.17g', ${column})`
  * products that still have stock: those of the list @removed, or every removed product without it) are read apart; a family that has one of them is taken out of the walk and totalled from all its rows. The walk returns one row: the totals, and the families that are low
  * or out as two JSON lists, from which the previews are picked. Requires idx_products_list_order: without it the statement fails and getFamilyStockOverview runs the one above.
  */
-export function familyStockOverviewWalkSql(lowThresholdSql: string, removedListed = false): string {
+export function familyStockOverviewWalkSql(lowThresholdSql: string, removedListed = false, only?: FamilyStockAlertState): string {
+  // One state: a page of it (@offset) for the stock list; both: the first rows of each for the overview.
+  const skip = only ? ' OFFSET @offset' : ''
+  const states: FamilyStockAlertState[] = only ? [only] : ['low', 'out']
   const walk = `products p INDEXED BY ${LIST_ORDER_INDEX}`
   const flagged = "json_array(family_root_id, family_name, " + exactSql('minimum_qty') + ", " + exactSql('total_qty') + ", family_size, nh_count)"
   const preview = (state: FamilyStockAlertState, column: string) => `SELECT * FROM (
         SELECT j.value ->> 0 AS family_root_id, '${state}' AS alert_state, CAST(j.value ->> 5 AS INTEGER) AS nh_count, CAST(j.value ->> 3 AS NUMERIC) AS e_total_qty, CAST(j.value ->> 4 AS INTEGER) AS e_family_size,
                CAST(j.value ->> 2 AS NUMERIC) AS minimum_qty, j.value ->> 1 AS family_name
         FROM totals, json_each(totals.${column}) j
-        ORDER BY minimum_qty ASC, family_name ASC, family_root_id ASC LIMIT @previewSize)`
+        ORDER BY minimum_qty ASC, family_name ASC, family_root_id ASC LIMIT @previewSize${skip})`
   return `
     WITH apart AS MATERIALIZED (
       SELECT ${FAMILY_ROOT_KEY_SQL} AS k, ${OVERVIEW_ROW_COLUMNS_SQL}
@@ -524,7 +561,7 @@ export function familyStockOverviewWalkSql(lowThresholdSql: string, removedListe
     ),
     previewed AS MATERIALIZED (
       SELECT f.*, ROW_NUMBER() OVER (PARTITION BY alert_state ORDER BY minimum_qty ASC, family_name ASC, family_root_id ASC) AS family_rank
-      FROM (${preview('low', 'low_families')} UNION ALL ${preview('out', 'out_families')}) f
+      FROM (${states.map((name) => preview(name, `${name}_families`)).join(' UNION ALL ')}) f
     ),
     ${overviewAlertCtesSql(lowThresholdSql)}
     ${overviewResultSql(`total_products, in_stock, healthy, low_stock, out_of_stock, total_stock_quantity, stock_value_usd, stock_value_khr, stock_value_unknown_products, stock_value_unknown_quantity
@@ -588,20 +625,7 @@ export async function getFamilyStockOverview(opts: {
     stock_value_unknown_quantity: Number(statsRow.stock_value_unknown_quantity || 0),
   }
   const page = (state: FamilyStockAlertState, total: number): FamilyStockAlertPage => {
-    const items: FamilyStockAlertRow[] = list
-      .filter((row) => row.row_kind === 'alert' && row.alert_state === state)
-      .sort((a, b) => Number(a.family_rank) - Number(b.family_rank))
-      .map((row) => ({
-        id: row.id as number,
-        name: row.name as string | null,
-        category: row.category as string | null,
-        unit: row.unit as string | null,
-        stock_quantity: Number(row.stock_quantity || 0),
-        low_stock_threshold: row.low_stock_threshold as number | null,
-        out_of_stock_threshold: row.out_of_stock_threshold as number | null,
-        family_stock_quantity: Number(row.family_stock_quantity || 0),
-        family_size: Number(row.family_size || 1),
-      }))
+    const items = alertRowsOf(list, state)
     return {
       items,
       total,
