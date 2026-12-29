@@ -27,7 +27,7 @@ const KEPT = {
   product_merge_pairs_0174: REPAIR, permission_extras_0270_fix: REPAIR, permission_extras_0270_state: REPAIR,
 }
 // In no backup, and nothing a shop would miss: sign-ins, queues, guards of one request, copies and logs.
-const NOT_IN_BACKUP = /_guards$|^rfid_|^import_job_|^portal_(sessions|password_resets|auth_lockouts)$|^sales_day|^sales_daily|^catalog_card|^telegram_|^image_audit|^(ai_response_logs|verification_codes|user_sessions|organizations|organization_groups|trusted_devices|shop_devices|login_lockouts|password_reset_requests|bulk_delete_jobs|stock_crossing_alerts)$/
+const NOT_IN_BACKUP = /_guards$|^rfid_|^import_job_|^portal_(sessions|password_resets|auth_lockouts|telegram_pending)$|^sales_day|^sales_daily|^catalog_card|^telegram_|^image_audit|^(ai_response_logs|verification_codes|user_sessions|organizations|organization_groups|trusted_devices|shop_devices|login_lockouts|password_reset_requests|bulk_delete_jobs|stock_crossing_alerts)$/
 
 const file = path.join(__dirname, '..', 'src', 'lib', 'coreDataInvariants.ts')
 const mod = { exports: {} }
