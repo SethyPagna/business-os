@@ -190,15 +190,18 @@ async function main() {
     put('heavy_route:GET /api/dashboard/overview', day(1), 1)
     put('heavy_route:GET /api/reports/overview', day(2), 9)
     assert.ok((await textAt()).endsWith(' 3 requests read more than 100,000 rows: Reports, Dashboard.'))
-    rawDb.exec('DELETE FROM quota_usage'); put('d1_rows_read', day(1), 200_000); put('heavy_route:BG bg:cron:backup', day(1), 1)
+    rawDb.exec('DELETE FROM quota_usage'); put('d1_rows_read', day(1), 200_000); put('heavy_route:GET /api/notes', day(1), 1)
     assert.ok((await textAt()).endsWith(' 1 request read more than 100,000 rows: Other.'))
   })
 
-  await check('the bell is a part of its own, and a job or an unknown address is Other', async () => {
-    put('d1_rows_read', day(1), 2_000_000)
+  await check('the bell and the timed jobs are parts of their own, both requests of the Dashboard are one part, and an unknown address is Other', async () => {
+    put('d1_rows_read', day(1), 3_000_000)
     route('/api/notifications/summary', day(1), 900_000)
     put('rows_route:BG bg:cron:image-audit', day(1), 700_000)
-    assert.equal(await textAt(), 'Database yesterday: 2.0 M rows read. Most: Bell 0.9 M, Other 0.7 M.')
+    route('/api/dashboard', day(1), 300_000); route('/api/analytics', day(1), 300_000)
+    assert.equal(await textAt(), 'Database yesterday: 3.0 M rows read. Most: Bell 0.9 M, Timed jobs 0.7 M, Dashboard 0.6 M.')
+    rawDb.exec('DELETE FROM quota_usage'); put('d1_rows_read', day(1), 2_000_000); route('/api/notes', day(1), 700_000)
+    assert.equal(await textAt(), 'Database yesterday: 2.0 M rows read. Most: Other 0.7 M.')
   })
 
   await check('its own route rows older than 15 days are deleted, a bounded number at a time, and nothing else', async () => {

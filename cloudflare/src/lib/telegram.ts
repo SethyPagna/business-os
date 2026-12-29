@@ -1992,7 +1992,7 @@ export async function sendTelegramGovernorAlert(env: Env, input: GovernorAlertIn
 // where, and what to do.
 export type SystemJob = 'backup' | 'drive-copy' | 'import' | 'bulk-delete' | 'pictures' | 'cleanup' | 'daily-totals'
 export type SystemArea = 'sales' | 'returns' | 'products' | 'inventory' | 'reports' | 'dashboard' | 'contacts' | 'branches' | 'settings' | 'website'
-  | 'sign-in' | 'users' | 'backup' | 'import' | 'library' | 'shift' | 'expenses' | 'promotions' | 'bell'
+  | 'sign-in' | 'users' | 'backup' | 'import' | 'library' | 'shift' | 'expenses' | 'promotions' | 'bell' | 'jobs'
 export type SystemAlarm =
   | { kind: 'job'; job: SystemJob }
   | { kind: 'server-errors'; count: number; area: SystemArea | null }
@@ -2021,7 +2021,7 @@ const SYSTEM_AREA_WORDS: Record<SystemArea, Words> = {
   website: { en: 'Website', km: 'គេហទំព័រ' }, 'sign-in': { en: 'Sign in', km: 'ការចូល' }, users: { en: 'Users', km: 'អ្នកប្រើប្រាស់' },
   backup: { en: 'Backup', km: 'បម្រុងទុក' }, import: { en: 'Import', km: 'នាំចូល' }, library: { en: 'Library', km: 'បណ្ណាល័យ' },
   shift: { en: 'Shift', km: 'វេន' }, expenses: { en: 'Expenses', km: 'ចំណាយ' }, promotions: { en: 'Promotions', km: 'ប្រូម៉ូសិន' },
-  bell: { en: 'Bell', km: 'កណ្ដឹង' },
+  bell: { en: 'Bell', km: 'កណ្ដឹង' }, jobs: { en: 'Timed jobs', km: 'ការងារស្វ័យប្រវត្តិ' },
 }
 const SYSTEM_LIMIT_WORDS: Record<'cache', { name: Words; effect: Words }> = {
   cache: { name: { en: 'cache', km: 'ឃ្លាំងបណ្ដោះអាសន្ន' }, effect: { en: 'Nothing stops: the app uses the database instead.', km: 'គ្មានអ្វីឈប់ទេ៖ កម្មវិធីប្រើមូលដ្ឋានទិន្នន័យជំនួសវិញ។' } },

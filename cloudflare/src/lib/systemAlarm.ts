@@ -143,7 +143,7 @@ const AREA_OF_ROUTE = new Map<string, SystemArea>([
   ['customers', 'contacts'], ['suppliers', 'contacts'], ['delivery-contacts', 'contacts'], ['branches', 'branches'],
   ['settings', 'settings'], ['portal', 'website'], ['auth', 'sign-in'], ['users', 'users'], ['roles', 'users'], ['backups', 'backup'],
   ['import-jobs', 'import'], ['files', 'library'], ['shifts', 'shift'], ['fees', 'expenses'], ['promotions', 'promotions'],
-  ['notifications', 'bell'], ['categories', 'products'], ['units', 'products'], ['transfers', 'inventory'], ['analytics', 'reports'],
+  ['notifications', 'bell'], ['categories', 'products'], ['units', 'products'], ['transfers', 'inventory'], ['analytics', 'dashboard'],
 ])
 
 export function alarmArea(path: string): SystemArea | null {

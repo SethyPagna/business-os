@@ -256,13 +256,13 @@ export function createGovernorCounter(options: CounterOptions = {}) {
     return acc.invocation.attemptedCalls >= 1 && acc.invocation.attemptedCalls <= plan.governorFlushMaxCalls
   }
 
-  /** A route's own figures, under its registered template only: an unmatched address or a catch-all adds no row. */
+  /** A route's own figures, under its registered template only: an unmatched address or a catch-all adds no row. A job is never heavy: the nightly backup reads everything by design. */
   function noteRoute(acc: RequestMetrics, plan: PlanLimits): void {
     const route = acc.route || ''
     const rows = finite(acc.rowsRead)
     if (learnedOff() || rows < plan.governorRouteRows || !route || route.endsWith('*') || route.endsWith('(unmatched)')) return
     const kept = pendingRoutes.get(route) || { rows: 0, heavy: 0 }
-    pendingRoutes.set(route, { rows: kept.rows + rows, heavy: kept.heavy + Number(rows > plan.heavyRequestRows) })
+    pendingRoutes.set(route, { rows: kept.rows + rows, heavy: kept.heavy + Number(acc.kind !== 'bg' && rows > plan.heavyRequestRows) })
   }
 
   function onSealed(acc: RequestMetrics, env: Env | undefined, waitUntil?: (promise: Promise<unknown>) => void): void {

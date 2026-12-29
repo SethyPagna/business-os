@@ -30,8 +30,8 @@ export const ROUTE_ROWS_DELETE_SQL = `DELETE FROM quota_usage WHERE rowid IN (SE
 
 type Row = { resource: string; window_key: string; used: number }
 
-/** The template of a route row ('rows_route:GET /api/x' gives '/api/x'): a job's has no address and so no part. */
-const areaOfResource = (resource: string): SystemArea | null => alarmArea(resource.slice(resource.indexOf(' ') + 1))
+/** The part of the app behind a route row ('rows_route:GET /api/x' gives '/api/x'); a job has no address. */
+const areaOfResource = (resource: string): SystemArea | null => (resource.includes(':BG ') ? 'jobs' : alarmArea(resource.slice(resource.indexOf(' ') + 1)))
 
 const median = (values: number[]): number => {
   const sorted = [...values].sort((a, b) => a - b)

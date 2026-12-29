@@ -648,11 +648,11 @@ check('at most 12 routes go in one flush, the rest waits for the next one, and a
   assert.equal(routeRows(w)['rows_route:GET /api/r0'], 6_000)
 })
 
-check('a timed job\'s heavy run is counted under its job name', async () => {
+check('a timed job\'s rows are kept under its job name, and it is never a heavy request (the nightly backup reads everything)', async () => {
   const w = world()
   const counter = shadowCounter()
   await runJob(counter, { ...PAID_ENV, DB: w.DB }, 150_000, 0)
-  assert.deepEqual(routeRows(w), { 'rows_route:BG bg:cron:test': 150_000, 'heavy_route:BG bg:cron:test': 1 })
+  assert.deepEqual(routeRows(w), { 'rows_route:BG bg:cron:test': 150_000 })
 })
 
 ;(async () => {
