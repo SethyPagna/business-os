@@ -398,7 +398,7 @@ function sendTelegramApi(config: TelegramSender, chatId: string, part: string, m
  * `retryOnce`: one more try after a 429 (waiting retry_after, at most 3 s) or a 5xx. Never after a thrown error or the
  * attempt timeout: Telegram may already have accepted the message, and a second send would show it twice.
  */
-export type TelegramSendOptions = { retryOnce?: boolean }
+export type TelegramSendOptions = { retryOnce?: boolean; /** Never fall back to General: a topic that is gone throws with `topicGone`. */ topicOnly?: boolean }
 const RETRY_WAIT_CAP_MS = 3000
 const RETRY_WAIT_DEFAULT_MS = 500
 const RETRYING_ATTEMPT_TIMEOUT_MS = 8000
@@ -438,6 +438,7 @@ async function postTelegram(config: TelegramSender, text: string, chatId = confi
     if (!response.ok) {
       let body = await response.text().catch(() => '')
       if (response.status === 400 && messageThreadId && DELETED_TOPIC_MESSAGE.test(body)) {
+        if (options.topicOnly) throw Object.assign(new TelegramError('telegram_rejected', 'The topic of this message was deleted or closed in Telegram; nothing was sent.'), { topicGone: true })
         console.warn(`Telegram: the topic for "${topicKey || 'message_thread_id'}" (chat ${chatId}, thread ${messageThreadId}) looks deleted or closed; retrying in General. Fix ${topicKey ? `the ${topicKey} setting` : 'the topic setting'} in Settings.`)
         response = await attempt()
         if (!response.ok) body = await response.text().catch(() => '')
@@ -1992,12 +1993,15 @@ export async function sendTelegramGovernorAlert(env: Env, input: GovernorAlertIn
 // where, and what to do.
 export type SystemJob = 'backup' | 'drive-copy' | 'import' | 'bulk-delete' | 'pictures' | 'cleanup' | 'daily-totals'
 export type SystemArea = 'sales' | 'returns' | 'products' | 'inventory' | 'reports' | 'dashboard' | 'contacts' | 'branches' | 'settings' | 'website'
-  | 'sign-in' | 'users' | 'backup' | 'import' | 'library' | 'shift' | 'expenses' | 'promotions'
+  | 'sign-in' | 'users' | 'backup' | 'import' | 'library' | 'shift' | 'expenses' | 'promotions' | 'bell' | 'jobs'
+export type MonthStage = 'half' | 'amber' | 'red' | 'black' | 'off' | 'start'
 export type SystemAlarm =
   | { kind: 'job'; job: SystemJob }
   | { kind: 'server-errors'; count: number; area: SystemArea | null }
   /** A daily limit past 70% (warn) or 90% (critical); `day` is the UTC day it is counted in. */
   | { kind: 'limit'; what: 'cache'; zone: 'warn' | 'critical'; percent: number; day: string }
+  /** The month of a Turso database: half used, past 70%, past 85% (big reports pause), past 95% (only selling goes on); or the guard is off, or began on the day `since` without a starting figure. `until` is the day it starts anew. */
+  | { kind: 'month-limit'; stage: MonthStage; percent: number; month: string; until: string; since?: string }
   | { kind: 'database-limit'; daily: boolean }
   | { kind: 'database-unreachable' }
 /** Everything a send needs apart from the bot token, so it can be kept where a database failure does not reach it. */
@@ -2021,6 +2025,7 @@ const SYSTEM_AREA_WORDS: Record<SystemArea, Words> = {
   website: { en: 'Website', km: 'គេហទំព័រ' }, 'sign-in': { en: 'Sign in', km: 'ការចូល' }, users: { en: 'Users', km: 'អ្នកប្រើប្រាស់' },
   backup: { en: 'Backup', km: 'បម្រុងទុក' }, import: { en: 'Import', km: 'នាំចូល' }, library: { en: 'Library', km: 'បណ្ណាល័យ' },
   shift: { en: 'Shift', km: 'វេន' }, expenses: { en: 'Expenses', km: 'ចំណាយ' }, promotions: { en: 'Promotions', km: 'ប្រូម៉ូសិន' },
+  bell: { en: 'Bell', km: 'កណ្ដឹង' }, jobs: { en: 'Timed jobs', km: 'ការងារស្វ័យប្រវត្តិ' },
 }
 const SYSTEM_LIMIT_WORDS: Record<'cache', { name: Words; effect: Words }> = {
   cache: { name: { en: 'cache', km: 'ឃ្លាំងបណ្ដោះអាសន្ន' }, effect: { en: 'Nothing stops: the app uses the database instead.', km: 'គ្មានអ្វីឈប់ទេ៖ កម្មវិធីប្រើមូលដ្ឋានទិន្នន័យជំនួសវិញ។' } },
@@ -2048,6 +2053,32 @@ export function formatSystemAlarm(shopLabel: string, alarm: SystemAlarm): string
       `⚠️ ${bi(`Today's ${limit.name.en} allowance is ${percent}% used`, `បានប្រើ ${percent}% នៃដែនកំណត់${limit.name.km}ថ្ងៃនេះ`)}`,
       shop,
       words(limit.effect),
+    ].join('\n')
+  }
+  if (alarm.kind === 'month-limit') {
+    const percent = Math.max(0, Math.min(100, Math.floor(Number(alarm.percent) || 0)))
+    const until = cleanLine(alarm.until, 10)
+    if (alarm.stage === 'off') {
+      return [
+        `⚠️ ${bi("Nobody counts this month's use of the database", 'គ្មានអ្នករាប់ការប្រើមូលដ្ឋានទិន្នន័យខែនេះទេ')}`,
+        shop,
+        bi('No warning comes before the limit. At 100% selling stops too.', 'គ្មានការជូនដំណឹងមុនដល់ដែនកំណត់ទេ។ នៅ 100% ការលក់ក៏ឈប់ដែរ។'),
+      ].join('\n')
+    }
+    if (alarm.stage === 'start') {
+      const since = cleanLine(alarm.since, 10)
+      return [
+        `⚠️ ${bi("This month's count of the database is not complete", 'ការរាប់មូលដ្ឋានទិន្នន័យខែនេះមិនពេញលេញ')}`,
+        shop,
+        bi(`It began on ${since}. What was used before is missing.`, `វាចាប់ផ្ដើមនៅ ${since}។ អ្វីដែលបានប្រើមុននោះមិនមានទេ។`),
+      ].join('\n')
+    }
+    return [
+      `${alarm.stage === 'black' ? '⛔' : '⚠️'} ${bi(`The database has used ${percent}% of this month's allowance`, `មូលដ្ឋានទិន្នន័យបានប្រើ ${percent}% នៃដែនកំណត់ខែនេះ`)}`,
+      shop,
+      alarm.stage === 'black' ? bi(`Only selling, payments, returns, shifts and Stock In work until ${until}. At 100% they stop too.`, `មានតែការលក់ ការទូទាត់ ការប្រគល់មកវិញ វេន និងការបញ្ចូលស្តុក ដែលដំណើរការដល់ ${until}។ នៅ 100% ក៏ឈប់ដែរ។`)
+        : alarm.stage === 'red' ? bi(`Big reports, long dates and exports are paused until ${until}. At 100% selling stops too.`, `របាយការណ៍ធំ កាលបរិច្ឆេទវែង និងការនាំចេញ ត្រូវបានផ្អាកដល់ ${until}។ នៅ 100% ការលក់ក៏ឈប់ដែរ។`)
+          : bi(`Nothing stops. It starts anew on ${until}.`, `គ្មានអ្វីឈប់ទេ។ វាចាប់ផ្ដើមថ្មីនៅ ${until}។`),
     ].join('\n')
   }
   if (alarm.kind === 'database-unreachable') {
@@ -2078,6 +2109,58 @@ export async function sendSystemAlarm(env: Env, target: SystemAlarmTarget, alarm
   const token = String(env.TELEGRAM_BOT_TOKEN || '').trim()
   if (!token) throw new TelegramError('telegram_token_missing', 'Telegram bot token is not configured on this Worker.')
   await postTelegram({ token, chatId: target.chatId }, withLanguage(target.language, () => formatSystemAlarm(target.shop, alarm)), target.chatId, target.threadId, target.topicKey, { retryOnce: true })
+}
+
+// ---- The daily line about the database (lib/readsLine.ts decides when and reads the figures; this is the wording and the send) -----
+export type ReadsLineFigures = {
+  total: number | null; before: number | null; top: { area: SystemArea | null; rows: number }[]; warned: (SystemArea | null)[]
+  heavy: number; heavyAreas: (SystemArea | null)[]; heavyLimit: number
+  /** Percent of a Turso database's month, margin included; null or missing without one. */
+  month?: { read: number; written: number } | null
+}
+export type ReadsLineTarget = { chatId: string; threadId: number; language: TelegramLanguage }
+const OTHER_AREA: Words = { en: 'Other', km: 'ផ្សេងៗ' }
+const rowsWords = (rows: number): string => (rows >= 100_000 ? `${(rows / 1_000_000).toFixed(1)} M` : `${Math.max(1, Math.round(rows / 1000))} k`)
+
+export function formatReadsLine(figures: ReadsLineFigures): string {
+  const say = (language: 'en' | 'km'): string => {
+    const en = language === 'en'
+    if (!figures.total) return en ? 'Database yesterday: not counted.' : 'មូលដ្ឋានទិន្នន័យម្សិលមិញ៖ មិនបានរាប់។'
+    const area = (key: SystemArea | null): string => (key ? SYSTEM_AREA_WORDS[key] : OTHER_AREA)[language]
+    const names = (keys: (SystemArea | null)[]): string => [...new Set(keys.map(area))].join(', ')
+    const before = figures.before ? (en ? ` (day before ${rowsWords(figures.before)})` : ` (ថ្ងៃមុន ${rowsWords(figures.before)})`) : ''
+    // Whole sentences in both languages, not "label: value" rows of the bilingual table.
+    const parts = [en ? 'Database yesterday: ' + `${rowsWords(figures.total)} rows read${before}.` : `មូលដ្ឋានទិន្នន័យម្សិលមិញ៖ បានអាន ${rowsWords(figures.total)} ជួរ${before}។`]
+    if (figures.top.length) {
+      const most = figures.top.map((entry) => `${area(entry.area)} ${rowsWords(entry.rows)}`).join(', ')
+      parts.push(en ? 'Most: ' + `${most}.` : `ច្រើនបំផុត៖ ${most}។`)
+    }
+    if (figures.warned.length) parts.push(en ? `⚠️ More than usual: ${names(figures.warned)}.` : `⚠️ ច្រើនជាងធម្មតា៖ ${names(figures.warned)}។`)
+    if (figures.heavy > 0) {
+      const limit = figures.heavyLimit.toLocaleString('en-US')
+      const many = figures.heavy === 1 ? 'request' : 'requests'
+      parts.push(en ? `${figures.heavy} ${many} read more than ${limit} rows: ${names(figures.heavyAreas)}.` : `សំណើ ${figures.heavy} បានអានលើសពី ${limit} ជួរ៖ ${names(figures.heavyAreas)}។`)
+    }
+    if (figures.month) {
+      const { read, written } = figures.month
+      parts.push(en ? 'This month, margin included: ' + `${read}% read, ${written}% written.` : `ខែនេះ រួមទាំងបម្រុង៖ អាន ${read}% សរសេរ ${written}%។`)
+    }
+    return parts.join(' ')
+  }
+  return bi(say('en'), say('km'))
+}
+
+/** The System alarms topic and nowhere else: null while there is none, or Telegram is off or not set up. */
+export async function readsLineTarget(env: Env): Promise<ReadsLineTarget | null> {
+  const config = await getTelegramConfig(env)
+  const threadId = config.topics.telegram_topic_system
+  if (!threadId || !config.enabled || configurationProblem(config)) return null
+  return { chatId: config.chatId, threadId, language: config.language }
+}
+
+export async function sendReadsLine(env: Env, target: ReadsLineTarget, figures: ReadsLineFigures): Promise<void> {
+  const token = String(env.TELEGRAM_BOT_TOKEN || '').trim()
+  await postTelegram({ token, chatId: target.chatId }, withLanguage(target.language, () => formatReadsLine(figures)), target.chatId, target.threadId, 'telegram_topic_system', { retryOnce: true, topicOnly: true })
 }
 
 // ---- T10: the Reports overview, one minute after a shift closes -----------

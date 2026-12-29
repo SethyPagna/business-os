@@ -40,7 +40,7 @@ const app = withStepUp(load, 'routes/system.ts', {
  '../lib/permissions':load('lib/permissions.ts'), '../lib/db':{getDb:()=>db}, '../lib/audit':{audit:noop,auditRefusalOnce:noop},
  '../lib/dataIntegrity':{}, '../lib/contactDeleteGuard':load('lib/contactDeleteGuard.ts'), '../lib/productStockGuard':guard,
  '../lib/r2':{listObjects:async()=>[],deleteObject:noop,deleteObjectsBulk:async()=>({deleted:0,errors:[]})},
- '../lib/imageVariantStore':{variantKeysForUploadKeys:()=>[]}, '../lib/uploadReferences':load('lib/uploadReferences.ts'), '../lib/importRetention':{}, '../lib/media':{sanitizeMediaList:x=>x},
+ '../lib/imageVariantStore':{variantKeysForUploadKeys:()=>[]}, '../lib/productProposals':{removeProposals:async()=>{}},'../lib/uploadReferences':load('lib/uploadReferences.ts'), '../lib/importRetention':{}, '../lib/media':{sanitizeMediaList:x=>x},
  '../lib/coreDataInvariants':{...core,dropAllCustomTables:async()=>[]},
  '../lib/backup':{BACKUP_TABLES: ['sales', 'products', 'customers'], WRITTEN_BY_THE_APP: [], readBackBackup: async () => null,createBackupForReset:async()=>{await backup();return{ready:true,copied:0,total:0}},createSectionBackup:async(env,tables)=>{assert.ok(tables.includes('damaged_stock_lots'));await backup();return{key:'s'}}},
  '../durable-objects/broadcastHub':{broadcast:noop}, '../lib/cache':{bumpVersion:noop,bumpVersions:noop}, '../lib/errorReporting':{},

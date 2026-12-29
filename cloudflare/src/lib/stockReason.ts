@@ -34,6 +34,7 @@ const FIRST_REASONS: InventoryReason[] = [
   { type: 'adjust', label: 'Expired', counts_as: 'broken' },
   { type: 'adjust', label: 'Return damaged', counts_as: 'broken' },
   { type: 'adjust', label: 'Missing', counts_as: 'lost' },
+  { type: 'adjust', label: 'Tester, sample or gift', counts_as: 'lost' },
   { type: 'adjust', label: 'Correction', counts_as: 'none' },
 ]
 

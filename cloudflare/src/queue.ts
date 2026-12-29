@@ -25,6 +25,7 @@ import { runQueuedDriveRestoreStage, runQueuedDriveSync, type DriveSyncQueueMess
 import { normalizeStoredImage } from './lib/imageAudit'
 import { registerInlineImportRunner, type ImportQueueMessage } from './lib/queueDispatch'
 import { purgeImportIncomingFiles } from './lib/importIncomingFiles'
+import { bumpVersion } from './lib/cache'
 import { planHasFeature } from './lib/productPlan'
 import type { DatabaseCopyMessage } from './lib/dbCopy'
 
@@ -53,6 +54,12 @@ async function alarmJobFailed(env: Env, job: 'backup' | 'import' | 'bulk-delete'
   await raiseSystemAlarm(env, { kind: 'job', job })
 }
 
+async function importWasCancelled(env: Env, jobId: string): Promise<boolean> {
+  const db = await getImportFencedDb(env)
+  const row = await db.prepare('SELECT status FROM import_jobs WHERE id = @id').get<{ status: string }>({ id: jobId }).catch(() => undefined)
+  return row?.status === 'cancelled'
+}
+
 export async function handleImportQueue(batch: MessageBatch<ImportJobMessage>, env: Env): Promise<void> {
   for (const [index, message] of batch.messages.entries()) {
     if (index > 0) {
@@ -79,7 +86,10 @@ export async function handleImportQueue(batch: MessageBatch<ImportJobMessage>, e
       if (kind === 'analyze') {
         await runImportAnalyze(env, jobId, queueLatencyMs, attempt)
       } else if (kind === 'apply') {
-        await runImportApply(env, jobId, queueLatencyMs, attempt)
+        const done = await runImportApply(env, jobId, queueLatencyMs, attempt)
+        // Cancelled between two deliveries: what the first saved before it was cut off may never have been announced. A late message of a finished job, or of one that waits for
+        // its review, changes nothing at all.
+        if (attempt > 1 && !done?.applied && !done?.failed && await importWasCancelled(env, jobId)) await bumpVersion(env, 'products')
       } else {
         // bulk-delete jobs share this queue rather than a dedicated one --
         // see bulk_delete_jobs migration's header for why. No
@@ -191,6 +201,9 @@ export async function handleImportDeadLetterQueue(batch: MessageBatch<ImportJobM
         // the maintenance fence, which retries this message).
         await purgeImportIncomingFiles(env, db, jobId)
       }
+      // What it saved before it was cut off may never have been announced: the kept product lists follow this version. Also when the job was closed before: a run after
+      // a Retry, or one the reaper gave up too early, may have saved more. bumpVersion never throws.
+      if (kind !== 'analyze') await bumpVersion(env, 'products')
       await alarmJobFailed(env, kind === 'bulk-delete' ? 'bulk-delete' : 'import')
     } catch (error) {
       if (isImportMaintenanceFenceError(error)) {

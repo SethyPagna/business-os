@@ -31,8 +31,9 @@ export const ACTOR = 'ops:database-copy'
 export const MODES = Object.freeze(['status', 'begin', 'resume', 'verify', 'abort', 'unlock', 'open-old'])
 export const DIRECTIONS = Object.freeze(['to-turso', 'to-d1'])
 export const PAGE_ROWS = 500
-// Words the rebuilt search indexes are asked on both databases: English, Khmer, and parts of words.
-export const SEARCH_TERMS = Object.freeze(['cream', 'serum', 'lotion', 'ក្រែម', 'សាប៊ូ', 'rea', 'oti'])
+// Words the rebuilt search indexes are asked on both databases, at most ten: products in English and Khmer, a part of a word, the start of barcodes,
+// common family names and the start of phone numbers. A list in which none is found was not tested by searching: the end of the run names it.
+export const SEARCH_TERMS = Object.freeze(['cream', 'serum', 'ក្រែម', 'សាប៊ូ', 'rea', '885', 'sok', 'chan', '012', '096'])
 export const POLL_MS = 20_000
 export const WAIT_MINUTES = 100
 // `unlock` takes a comparison that began 16 minutes after the lock; `begin` asks for one a minute later.
@@ -48,7 +49,8 @@ export const NEXT = Object.freeze({
   nothingToBegin: 'next step: nothing more is needed; only to leave this database on purpose, run begin with the other direction',
   status: 'next step: run status with this job id',
   noAnswer: 'next step: run status; if it says this again, look whether the shop saves a sale; only if not, publish the version before the switch and run abort',
-  resume: 'next step: run resume with this job id',
+  noAnswerBack: 'next step: run status again when Turso answers; if it is gone for good, stop and restore Turso first',
+  resume: 'next step: run resume with this job id; if it stalls again at the same table, run abort',
   resumeFailed: 'next step: run resume with this job id; if it fails with the same code again, run abort',
   abort: 'next step: run abort with this job id',
   verify: 'next step: run verify with this job id, 16 minutes after the lock or later',
@@ -68,7 +70,7 @@ export const NEXT = Object.freeze({
   people: 'next step: everybody signs out; wait 25 minutes, then run begin again',
   work: 'next step: wait until the running import or restore ends, then run begin again',
   key: 'next step: put the same key on GitHub and on the Worker',
-  older: 'next step: publish the version that is on D1 first, then run open-old',
+  older: 'next step: nothing more is needed if the shop saves a sale; only if Turso is gone for good, publish the version before the switch, then run open-old',
   revert: 'next step: bring main to the version that is live, then run open-old',
   apply: 'next step: tick apply to open the old database',
   applyMarked: 'next step: tick apply only if nobody has sold on the new database or it is gone for good; else publish the switch again',
@@ -227,6 +229,11 @@ function ended(out, job, minutes) {
     const table = tables.find((one) => one.name === name)
     out.lines.push(['table {name}: {result}', { name: word(name), result: table ? RESULT_WORD[table.result] : 'absent' }])
   }
+  for (const warning of job.warnings || []) {
+    const [code, name] = String(warning).split(':')
+    if (name) out.lines.push(['note {code}: {name}', { code: word(code), name: word(name) }])
+    else out.lines.push(['note {code}', { code: word(code) }])
+  }
   out.ok = job.state === 'verified'
   if (!out.ok) return out
   if (job.lockMinutes !== undefined) out.lines.push(['minutes since the lock: {minutes}', { minutes: count(job.lockMinutes) }])
@@ -281,7 +288,7 @@ function stepFor({ mode, code, back, lock, job, noJob, silent }) {
     if (mode === 'begin') return ON_THE_NEW.has(code) ? NEXT.nothingToBegin : NEXT.again
     return (mode === 'abort' && !code) || job?.state === 'aborted' ? NEXT.emptyFirst : NEXT.nothing
   }
-  if (lock === 'unknown' || silent) return NEXT.noAnswer
+  if (lock === 'unknown' || silent) return back ? NEXT.noAnswerBack : NEXT.noAnswer
   const ready = job?.state === 'verified' && job.comparisonLateEnough !== false
   if (code === 'not_the_old_database') return NEXT.toOldAbort
   if (ON_THE_NEW.has(code)) return ready ? NEXT.unlock : NEXT.toOld

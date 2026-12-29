@@ -13,8 +13,8 @@
    "SELECT * FROM units ORDER BY lower(name) ASC"
   ],
   [
-   "85009ef0486e",
-   "SELECT MIN(trim(p.unit)) AS value, MAX(CASE WHEN COALESCE(p.is_active, 1) = 1 THEN 1 ELSE 0 END) AS active FRO"
+   "6380a285267c",
+   "WITH used AS ( SELECT json_group_array(DISTINCT CASE WHEN COALESCE(p.is_active, 1) = 1 THEN '1' ELSE '0' END |"
   ]
  ]
 }

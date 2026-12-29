@@ -1,15 +1,16 @@
 import { useState } from 'react'
 import AppSelect from '../shared/AppSelect.tsx'
 import ConfirmDialog from '../shared/ConfirmDialog.tsx'
-import { mergeBrandSpellings, type ProductBrandDouble } from '../../api/productWriteTransport.ts'
-import { mergeChoice, mergePlan, type MergeOverride } from '../../utils/productFillDetails.ts'
+import { mergeBrandSpellings, type ProductBrandDouble, type ProductPromotionName } from '../../api/productWriteTransport.ts'
+import { mergeChoice, mergePlan, promoWarning, type MergeOverride } from '../../utils/productFillDetails.ts'
 
 // "Same brand, two spellings": one line per group, merged into the spelling most products use. A tie is not ticked and asks which to keep.
 
 type TranslateFn = (key: string) => string | undefined
 
-export default function ProductBrandDoubles({ groups, t, notify, canMerge, onMerged }: {
+export default function ProductBrandDoubles({ groups, t, notify, canMerge, onMerged, promotions = [] }: {
   groups: ProductBrandDouble[]
+  promotions?: ProductPromotionName[]
   t: TranslateFn
   notify: (message: string, tone?: string) => void
   canMerge: boolean
@@ -22,6 +23,7 @@ export default function ProductBrandDoubles({ groups, t, notify, canMerge, onMer
   const plan = mergePlan(groups, overrides)
   const mergeLabel = (t('product_merge_button') || 'Merge {count}').replace('{count}', String(plan.length))
   const set = (index: number, next: MergeOverride) => setOverrides((before) => new Map(before).set(index, next))
+  const promo = promoWarning(promotions, plan.flatMap((step) => step.from.map((from) => ({ field: 'brand' as const, from, to: step.to }))), t)
 
   const merge = async () => {
     setSaving(true)
@@ -78,7 +80,9 @@ export default function ProductBrandDoubles({ groups, t, notify, canMerge, onMer
           onConfirm={() => void merge()}
           onClose={() => { if (!saving) setReviewing(false) }}
           t={t}
-        />
+        >
+          {promo ? <p data-product-merge-promo className="font-medium text-amber-700 dark:text-amber-400">{promo}</p> : null}
+        </ConfirmDialog>
       ) : null}
     </div>
   )

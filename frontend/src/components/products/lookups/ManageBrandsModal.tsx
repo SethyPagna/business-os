@@ -338,6 +338,7 @@ export default function ManageBrandsModal({
       field,
       snapshots,
       label: 'Brand product restore',
+      say: { t, notify },
       timeoutMs: PRODUCT_BRAND_PRODUCTS_TIMEOUT_MS,
       extraUpdateFields: {
         userId: user?.id,

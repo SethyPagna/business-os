@@ -23,6 +23,7 @@ export const STOCK_NOTE_MAX = 500
 const FIRST_REASONS: Record<string, [key: string, fallback: string]> = {
   broken: ['stock_kind_broken', 'Broken'], expired: ['expired', 'Expired'], 'return damaged': ['stock_reason_return_damaged', 'Return damaged'],
   missing: ['stock_reason_missing', 'Missing'], correction: ['stock_reason_correction', 'Correction'],
+  'tester, sample or gift': ['stock_reason_tester_gift', 'Tester, sample or gift'],
 }
 /** A saved reason, or a record's "reason: note", in the reader's language. */
 export function stockReasonWords(text: string, tr: (key: string, fallback: string) => string): string {

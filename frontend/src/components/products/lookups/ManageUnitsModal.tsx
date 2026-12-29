@@ -255,9 +255,10 @@ export default function ManageUnitsModal({ onClose, onReviewSelection, t }: Mana
       field: 'unit',
       snapshots,
       label: 'Unit product restore',
+      say: { t, notify },
       timeoutMs: PRODUCT_UNIT_PRODUCTS_TIMEOUT_MS,
     })
-  }, [])
+  }, [notify, t])
   const runUnitMutation = useCallback((loader: () => Promise<UnitMutationResult | undefined>, label: string) => (
     withLoaderTimeout(loader, label, PRODUCT_UNIT_MUTATION_TIMEOUT_MS)
   ), [])

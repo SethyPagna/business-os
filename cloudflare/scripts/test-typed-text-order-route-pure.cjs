@@ -95,7 +95,7 @@ async function main() {
   console.log('ok  a failed read runs the statement, and the log says so')
 
   for (const [label, edits] of Object.entries({
-    'a list cut at the limit': { 'routes/products.ts': [['const TEXT_ORDER_MAX_ROWS = 2500', 'const TEXT_ORDER_MAX_ROWS = 20']], 'lib/familyPagination.ts': [['if (rows.length > maxRows) return null', 'rows.length = Math.min(rows.length, maxRows)']] },
+    'a list cut at the limit': { 'lib/planTier.ts': [['textOrderMaxRows: 12_000,', 'textOrderMaxRows: 20,']], 'lib/familyPagination.ts': [['if (rows.length > maxRows) return null', 'rows.length = Math.min(rows.length, maxRows)']] },
     'the last page is lost': { 'lib/familyPagination.ts': [['  const items = await pageFamiliesByKeys<T>(opts, keys.slice((page - 1) * pageSize, page * pageSize))\n  return { items, total: keys.length, page, pageSize, totalPages: Math.max(1, Math.ceil(keys.length / pageSize)) }\n}', '  const items = await pageFamiliesByKeys<T>(opts, keys.slice((page - 1) * pageSize, page * pageSize))\n  return { items, total: keys.length, page, pageSize, totalPages: Math.max(1, Math.floor(keys.length / pageSize)) }\n}']] },
   })) {
     const wrong = world(edits)

@@ -13,7 +13,7 @@ async function check(name, run) {
   try { await run(); console.log(`PASS ${name}`) } catch (error) { failed += 1; console.error(`FAIL ${name}`, error) }
 }
 const URL = '/api/inventory/reasons'
-const FIRST = { Broken: 'broken', Correction: 'none', Expired: 'broken', Missing: 'lost', 'Return damaged': 'broken' }
+const FIRST = { Broken: 'broken', Correction: 'none', Expired: 'broken', Missing: 'lost', 'Return damaged': 'broken', 'Tester, sample or gift': 'lost' }
 const stored = (f) => JSON.parse(f.raw.prepare("SELECT value FROM settings WHERE key='inventory_saved_reasons'").get()?.value ?? 'null')
 const have = (f, items) => f.raw.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('inventory_saved_reasons',?)").run(JSON.stringify(items))
 /** Label and mark of every reason for a stock change, as the list answers them. */
@@ -38,7 +38,7 @@ async function main() {
     const f = staff.world()
     have(f, [...adjust('expired', 'Shelf 3'), { type: 'transfer', label: 'Restock' }])
     const items = await list(staff, f)
-    assert.deepEqual(marks(items), { Broken: 'broken', Correction: 'none', expired: null, Missing: 'lost', 'Return damaged': 'broken', 'Shelf 3': null })
+    assert.deepEqual(marks(items), { Broken: 'broken', Correction: 'none', expired: null, Missing: 'lost', 'Return damaged': 'broken', 'Shelf 3': null, 'Tester, sample or gift': 'lost' })
     assert.deepEqual(items.find((item) => item.type === 'transfer'), { type: 'transfer', label: 'Restock' }, 'only a reason for a stock change has a mark')
   })
 
@@ -48,7 +48,7 @@ async function main() {
     const items = await list(boss, f)
     let now = await save(boss, f, items.map((item) => (item.label === 'Shelf 3' ? { ...item, counts_as: 'lost' } : item)))
     assert.deepEqual(marks(now), { ...FIRST, 'Shelf 3': 'lost' })
-    assert.deepEqual(lastLine(f), { action: 'update', count: 6, marks: 'Shelf 3: not set -> lost' })
+    assert.deepEqual(lastLine(f), { action: 'update', count: 7, marks: 'Shelf 3: not set -> lost' })
     now = await save(boss, f, now.map((item) => (item.label === 'Shelf 3' ? { ...item, counts_as: null } : item)))
     assert.deepEqual([marks(now)['Shelf 3'], lastLine(f).marks], [null, 'Shelf 3: lost -> not set'])
     now = await save(boss, f, now.map((item) => (item.label === 'Missing' ? { ...item, counts_as: 'used' } : item)))
@@ -60,7 +60,7 @@ async function main() {
     const f = staff.world()
     let now = await save(staff, f, [...(await list(staff, f)).map((item) => ({ ...item, counts_as: 'none' })), { type: 'adjust', label: 'Shelf 3', counts_as: 'none' }])
     assert.deepEqual(marks(now), { ...FIRST, 'Shelf 3': null }, 'the sent marks are not taken, the new reason has none')
-    assert.deepEqual(lastLine(f), { action: 'update', count: 6 })
+    assert.deepEqual(lastLine(f), { action: 'update', count: 7 })
     now = ok(await rename(staff, f, 'Shelf 3', 'Shelf 4')).items
     assert.deepEqual([marks(now), lastLine(f).marks], [{ ...FIRST, 'Shelf 4': null }, undefined])
     assert.deepEqual(marks(ok(await rename(staff, f, 'Shelf 4', 'missing')).items), FIRST, 'renamed to a reason that exists: that one stays as it is')

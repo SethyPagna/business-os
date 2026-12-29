@@ -176,6 +176,7 @@ import {
 } from './helpers/productMenuHelpers.ts'
 import { buildProductSupplierOptions } from './helpers/productSupplierOptions.ts'
 import { snapshotHoldsStock } from './helpers/productSnapshotStock.ts'
+import { undoOutcomeText, type UndoKept } from './helpers/undoOutcome.ts'
 import { buildHierarchicalCategoryFilterOptions } from '../shared/CategoryFilterOptions.tsx'
 import { buildAvailabilityFilterSection } from '../shared/AvailabilityFilterOptions.tsx'
 import { buildSearchModeFilterSection } from '../shared/SearchModeFilterOptions.tsx'
@@ -2247,12 +2248,12 @@ function ProductsFullEditor() {
       (ids || [])
         .map((id) => Number(id))
         .filter((id) => Number.isFinite(id) && id > 0),
-    )).slice(0, 100)
+    ))
     if (!uniqueIds.length) return []
     const payload = await withLoaderTimeout(
       () => productApi.getProductsByIds(uniqueIds, { include: 'branch_stock,images,batches' }),
       'Products by id',
-      PRODUCTS_BY_ID_TIMEOUT_MS,
+      PRODUCTS_BY_ID_TIMEOUT_MS * Math.ceil(uniqueIds.length / 100),
     )
     // Resolve by id, never by position. Consumers here take latestProducts[0]
     // for a single-id refetch (post-save snapshot, undo/redo, created-row
@@ -4380,19 +4381,22 @@ function ProductsFullEditor() {
     if (!targets.length) return
     const { restoreProductSnapshotFields, buildProductWritePayload: build } = await loadProductWriteHelpers()
     const { restored, kept } = await restoreProductSnapshotFields(targets, written, {
-      fetchProductsByIds: (ids) => fetchProductsByIds(ids),
+      // Read before anything is written: a failed read leaves every product and the Undo as they were.
+      fetchProductsByIds: (ids) => fetchProductsByIds(ids).catch(() => {
+        throw new Error(tr('product_undo_not_read', 'The products could not be read, so nothing was changed. Try again.', 'មិនអាចអានផលិតផលបានទេ ដូច្នេះគ្មានអ្វីត្រូវបានផ្លាស់ប្ដូរ។ សូមព្យាយាមម្ដងទៀត។'))
+      }),
       buildPayload: (snapshot) => build(snapshot, { id: user?.id, name: user?.name }),
       // The server writes each field only where the product still holds what the action wrote. restore_prices lets
       // an Undo put back a riel price that has no dollar price.
       updateProduct: (productId, payload) => runProductWriteMutation(() => productApi.updateProduct(productId, { ...payload, restore_prices: true }), 'Restore product'),
-    }, only)
+    }, only).catch(async (error: unknown) => {
+      const { notRestored, restored, kept } = error as { notRestored?: number; restored: number; kept: UndoKept[] }
+      if (!notRestored) throw error
+      await load(true)
+      throw new Error(undoOutcomeText({ restored, kept, notRestored, total: targets.length, error: getErrorMessage(error, tr('failed', 'Failed')) }, tr, bulkFieldLabel))
+    })
     await load(true)
-    if (!kept.length) return
-    const list = kept.flatMap((product) => product.changes.map((change) => change.field === 'removed'
-      ? `${product.name}: ${tr('product_undo_gone', 'removed or merged', 'បានលុប ឬបញ្ចូលគ្នា')}`
-      : `${product.name}: ${bulkFieldLabel(change.field)}${change.to === undefined || change.to === null ? '' : ` ${change.to}`}`))
-    notify(tr('product_undo_kept', 'Restored: {done}. Changed by someone else and kept: {list}', 'បានដាក់វិញ៖ {done}។ អ្នកផ្សេងបានប្ដូរ ហើយរក្សាទុក៖ {list}')
-      .replace('{done}', String(restored)).replace('{list}', `${list.slice(0, 5).join('; ')}${list.length > 5 ? ` +${list.length - 5}` : ''}`), 'warning')
+    if (kept.length) notify(undoOutcomeText({ restored, kept }, tr, bulkFieldLabel), 'warning')
   }, [bulkFieldLabel, fetchProductsByIds, load, notify, runProductWriteMutation, tr, user?.id, user?.name])
 
   // The owner's refusal pattern (5 Oct 2026): say WHY Undo is not allowed and
@@ -6175,6 +6179,7 @@ function ProductsFullEditor() {
           onConfirm={runPendingDeleteConfirmed}
           summary={summarizeDeleteImpact(snapshotProductsByIds(pendingDelete.ids))}
           working={deleteConfirmBusy}
+          undoable={pendingDelete.ids.length <= BULK_DELETE_JOB_THRESHOLD && !snapshotProductsByIds(pendingDelete.ids).some((snapshot) => snapshotHoldsStock(snapshot))}
         />
       )}
 

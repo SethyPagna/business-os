@@ -33,7 +33,8 @@ export function eventText(t: Translator, event: InventoryCheckTaskEvent): string
   const known = EVENT_TEXT[event.code]
   const name = known ? label(t, known[0], known[1]) : String(event.code)
   const why = event.code === 'reopened' && event.reason === 'count_reopened' ? label(t, 'inventory_check_task_reopened_count', 'Reopened: a count was taken back')
-    : event.code === 'reopened' && event.reason === 'set_undone' ? label(t, 'inventory_check_task_reopened_set', 'Reopened: a stock Set was undone') : ''
+    : event.code === 'reopened' && event.reason === 'set_undone' ? label(t, 'inventory_check_task_reopened_set', 'Reopened: a stock Set was undone')
+      : event.code === 'reopened' && event.reason === 'recount' ? [label(t, 'inventory_check_task_reopened_recount', 'Handed back for a recount'), event.note].filter(Boolean).join(': ') : ''
   return join([why || name, who(event.by), fmtDateTime24(event.at)])
 }
 
@@ -48,10 +49,11 @@ function selfApproval(events: readonly InventoryCheckTaskEvent[]): { approved: I
   return before?.code === 'waiting_for_approval' && approved.by && before.by === approved.by ? { approved, waiting: before } : null
 }
 
-export function historyLines(t: Translator, events: readonly InventoryCheckTaskEvent[]): Array<{ code: InventoryCheckTaskEvent['code']; at: string; text: string }> {
+/** `counts`: on a hand back, the counts whose figures it took back; each keeps them in its own history. */
+export function historyLines(t: Translator, events: readonly InventoryCheckTaskEvent[]): Array<{ code: InventoryCheckTaskEvent['code']; at: string; text: string; counts: string[] }> {
   const own = selfApproval(events)
   return events.filter(event => event !== own?.waiting).map(event => ({
-    code: event.code, at: event.at,
+    code: event.code, at: event.at, counts: event.counts ?? [],
     text: own && event === own.approved ? countedApprovedText(t, event.by as string, event.at) : eventText(t, event),
   }))
 }

@@ -1783,7 +1783,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
             {exchangeQuote ? (() => {
               const due = exchangeDue(exchangeQuote)
               const overpaidUsd = exchangeOverpaymentUsd(payRows, exchangeQuote)
-              // At the rate the Worker figures the give-back at (the shop's change rate, else the sale's), so the screen shows what is recorded.
+              // At the rate the Worker named in the quote (the sale's for money given back, the shop's for change), so the screen shows what is recorded.
               const rielOut = changeRielRoundedDown(overpaidUsd, exchangeQuote.change_exchange_rate)
               const tr = (key: string, english: string, khmer?: string): string => {
                 const value = typeof t === 'function' ? t(key) : undefined

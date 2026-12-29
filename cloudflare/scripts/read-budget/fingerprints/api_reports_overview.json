@@ -100,5 +100,83 @@
    "a1671ff574bf",
    "SELECT COALESCE(fee_type, '') AS fee_type, COUNT(*) AS count, ROUND(COALESCE(SUM(amount_usd), 0), 2) AS amount"
   ]
+ ],
+ "reports-overview-all-time": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "3ddd0cbc91d6",
+   "SELECT m.id AS id, m.created_at AS created_at, m.quantity AS quantity, m.unit_cost_usd AS unit_cost_usd, m.tot"
+  ],
+  [
+   "0113b1f718bf",
+   "B| SELECT CASE WHEN n>100000 THEN json_extract('[1]','$[report_flags_rows]') WHEN (((2+v+MAX(n-1,0)+256)+CASE "
+  ],
+  [
+   "f0c0fd0f3d59",
+   "B| SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "71104499f0e9",
+   "B| SELECT key,typeof(value) AS storage_type,CAST(value AS BLOB) AS raw_bytes, length(CAST(value AS BLOB)) AS b"
+  ],
+  [
+   "922d5c934c0b",
+   "B| SELECT CASE WHEN (SELECT COUNT(*) FROM system_flags WHERE key IN ('maintenance','maintenance_mode'))=0 AND "
+  ],
+  [
+   "3c2f6bddebf8",
+   "B| SELECT CASE WHEN SUM(n)>100000 THEN json_extract('[1]','$[report_totals_rows]') WHEN (SUM(bytes+2+MAX(n-1,0"
+  ],
+  [
+   "60a885d2cd44",
+   "B| SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name,s.cashier_id,s.cash"
+  ],
+  [
+   "58c04e82c01d",
+   "B| SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name,s.cashier_id,s.cashier_name,s.customer_id,"
+  ],
+  [
+   "e2000ced1952",
+   "B| SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,si.product"
+  ],
+  [
+   "13cd7e4a0394",
+   "B| SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.r"
+  ],
+  [
+   "2b43a92ba97f",
+   "B| SELECT ri.id,ri.return_id,ri.cost_price_usd,ri.quantity,ri.stock_action,ri.return_to_stock,ri.sale_item_id,"
+  ],
+  [
+   "faf4546fb85b",
+   "B| SELECT f.id,f.delivery_contact_id,COALESCE(NULLIF(TRIM(dc.name),''),'') AS delivery_contact_name, f.amount_"
+  ],
+  [
+   "dbbde375a683",
+   "B| SELECT CASE WHEN n>100000 THEN json_extract('[1]','$[report_flags_rows]') WHEN (2+v+MAX(n-1,0)+256)>1425575"
+  ],
+  [
+   "f0c0fd0f3d59",
+   "B| SELECT value FROM system_flags WHERE key IN ('maintenance','maintenance_mode') ORDER BY key"
+  ],
+  [
+   "22cebadffa5f",
+   "SELECT COUNT(*) AS count, ROUND(COALESCE(SUM(total_refund_usd), 0), 2) AS refund_usd, ROUND(COALESCE(SUM(total"
+  ],
+  [
+   "f2e6eb47be6b",
+   "SELECT COALESCE(NULLIF(TRIM(reason), ''), '') AS reason, COUNT(*) AS count, ROUND(COALESCE(SUM(total_refund_us"
+  ],
+  [
+   "b1df7ec0306d",
+   "SELECT COUNT(*) AS count, ROUND(COALESCE(SUM(amount_usd), 0), 2) AS amount_usd, ROUND(COALESCE(SUM(amount_khr)"
+  ],
+  [
+   "42ed7360b64c",
+   "SELECT COALESCE(fee_type, '') AS fee_type, COUNT(*) AS count, ROUND(COALESCE(SUM(amount_usd), 0), 2) AS amount"
+  ]
  ]
 }

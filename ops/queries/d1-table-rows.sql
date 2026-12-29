@@ -206,5 +206,7 @@ SELECT
     'catalog_card_segments', (SELECT COUNT(*) FROM catalog_card_segments),
     'catalog_card_groups', (SELECT COUNT(*) FROM catalog_card_groups),
     'catalog_card_rail', (SELECT COUNT(*) FROM catalog_card_rail),
-    'catalog_card_dirty', (SELECT COUNT(*) FROM catalog_card_dirty)
+    'catalog_card_dirty', (SELECT COUNT(*) FROM catalog_card_dirty),
+    'portal_telegram_pending', (SELECT COUNT(*) FROM portal_telegram_pending),
+    'portal_member_events', (SELECT COUNT(*) FROM portal_member_events)
   ) AS rows_11;

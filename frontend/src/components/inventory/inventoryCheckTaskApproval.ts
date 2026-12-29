@@ -148,6 +148,8 @@ export function splitDifferences(differences: readonly InventoryCheckStockDiffer
 }
 
 export const productCount = (rows: readonly Pick<InventoryCheckStockDifference, 'product_id'>[]) => new Set(rows.map(row => row.product_id)).size
+/** The products of a sent count whose stock moved after it was counted, so their numbers are never set (the Worker's own mark, as the Approve review reads it). */
+export const movedProducts = (differences: readonly InventoryCheckStockDifference[]): number => productCount(differences.filter(row => row.moved_since_count === true))
 export const unitKey = (row: Pick<InventoryCheckStockDifference, 'product_id' | 'batch_id'>) => `${row.product_id}:${row.batch_id ?? ''}`
 
 /** A unit's line: the product name with its received date (lot) or "Branch total". */

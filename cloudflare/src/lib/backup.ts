@@ -177,6 +177,8 @@ export const BACKUP_TABLES = [
   'customers',
   // Website member accounts. They hold password hashes, as `users` does.
   'portal_accounts',
+  // What staff did with a member (0342): its lines carry the counter of the member above, so both come from one moment. No foreign keys.
+  'portal_member_events',
   'customer_receivables',
   'supplier_invoices',
   'customer_share_submissions',
@@ -362,6 +364,7 @@ export const BACKUP_TABLE_BORN: Record<string, number> = Object.fromEntries(Obje
   286: 'inventory_check_approvals',
   292: 'fee_types fee_labels',
   294: 'inventory_check_lot_lines',
+  342: 'portal_member_events',
 }).flatMap(([migration, tables]) => tables.split(' ').map((table) => [table, Number(migration)])))
 
 type BackupTable = {
@@ -2454,6 +2457,7 @@ const TABLE_WORDS: Record<string, string> = {
   fee_labels: 'expense labels',
   product_cost_entries: 'typed cost prices',
   portal_accounts: 'website accounts',
+  portal_member_events: 'website account changes',
   user_aliases: 'old cashier names',
 }
 

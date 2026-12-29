@@ -53,7 +53,13 @@ await runTest('S-auth4e: Connect Google re-enters the current password, which th
 })
 
 await runTest('visible auth and diagnostics copy no longer mentions Supabase', () => {
-  ;[loginSource, profileSource, backupSource, enSource, kmSource].forEach((source) => {
+  // One sentence of the privacy policy names Supabase as the owner of Turso, where the records are kept; nothing about signing in.
+  const packs = [enSource, kmSource].map((source) => {
+    const { portal_legal_privacy_sharing_turso: where, ...rest } = JSON.parse(source) as Record<string, string>
+    assert.match(where, /^Turso \(.*Supabase\)/)
+    return JSON.stringify(rest)
+  })
+  ;[loginSource, profileSource, backupSource, ...packs].forEach((source) => {
     assert.doesNotMatch(source, /Supabase/i)
   })
   assert.match(backupSource, /Google login/)

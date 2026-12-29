@@ -120,10 +120,16 @@ const creditRow = (usd, method = 'Cash') => ({ ...row(method, usd), refund_credi
   const backKhr = settle({ totalUsd: 6.5, creditUsd: 10, payment: { details: [], change_currency: 'KHR' } })
   assert.deepEqual({ ...backKhr.change }, { changeUsd: 0, changeKhr: 14300, changeIsActual: 1, changeExchangeRate: RATE })
 
-  // 5. A dedicated change rate converts the riel change (Part 534): 3.50 x 4000 = 14,000.
+  // 5. Money given back for goods stays at the rate of the sale whatever the change rate says (owner, 28 Dec 2026): 3.50 x 4100 = 14,350, down to 14,300.
   const ownRate = settle({ totalUsd: 6.5, creditUsd: 10, changeRateSetting: '4000', payment: { details: [], change_currency: 'KHR' } })
-  assert.equal(ownRate.change.changeKhr, 14000)
-  assert.equal(ownRate.change.changeExchangeRate, 4000)
+  assert.equal(ownRate.change.changeKhr, 14300)
+  assert.equal(ownRate.change.changeExchangeRate, RATE)
+  // Nothing is taken from a customer who is owed money, so one change is never made of both rates.
+  assert.throws(() => settle({ totalUsd: 6.5, creditUsd: 10, payment: { details: [row('Cash', 5)], change_currency: 'KHR' } }),
+    (error) => error.code === 'return_exchange_payment_invalid')
+  // Change on money handed over too much stays at the shop's change rate, as at the till.
+  const tooMuch = settle({ totalUsd: 15, creditUsd: 10, changeRateSetting: '4000', payment: { details: [row('Cash', 10)], change_currency: 'KHR' } })
+  assert.deepEqual([tooMuch.change.changeKhr, tooMuch.change.changeExchangeRate], [20000, 4000])
 
   // 6. More units than were returned: the whole extra is the customer's to pay.
   const extra = settle({ totalUsd: 30, creditUsd: 10, payment: { details: [row('Cash', 20)], change_currency: 'USD' } })

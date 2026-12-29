@@ -42,15 +42,27 @@ try {
     assert.deepEqual(searches, ['@1'], 'one initial load')
     const input = surface.find((node) => node.getAttribute('id') === 'products-image-only-search', 'image-only search box')
     const onChange = propsOf(input).onChange as (event: unknown) => void
-    for (const value of ['l', 'li', 'lip', 'lips', 'lipst', 'lipstick']) {
-      // One render per keystroke, 40 ms apart -- faster than the 180 ms pause.
-      await act(async () => { onChange({ target: { value } }) })
-      await act(async () => { await pause(40) })
+    // One render per keystroke, 40 ms apart -- faster than the 180 ms pause. A busy machine can stretch a gap past the pause:
+    // a search in between is right then, and another word is typed.
+    let widest = Infinity
+    for (let attempt = 0; attempt < 8 && widest >= 170; attempt += 1) {
+      const word = ['lipstick', 'perfumes'][attempt % 2]
+      searches.length = 0
+      widest = 0
+      let last = 0
+      for (const length of [1, 2, 3, 4, 5, 8]) {
+        await act(async () => { onChange({ target: { value: word.slice(0, length) } }) })
+        const now = performance.now()
+        if (last) widest = Math.max(widest, now - last)
+        last = now
+        await act(async () => { await pause(40) })
+      }
+      await surface.settle()
+      await act(async () => { await pause(250) })
+      await surface.settle()
+      if (widest < 170) assert.deepEqual(searches, [`${word}@1`], 'six keystrokes, one search for the final term')
     }
-    await surface.settle()
-    await act(async () => { await pause(250) })
-    await surface.settle()
-    assert.deepEqual(searches, ['@1', 'lipstick@1'], 'six keystrokes, one search for the final term')
+    assert.ok(widest < 170, 'the machine never typed fast enough to judge')
     await surface.unmount()
   }
 

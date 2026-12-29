@@ -32,6 +32,8 @@ export type RankedScope = {
   listWalk?: boolean
   /** Keep only a list whose order comes from that index; any other is ranked for this request alone, as without a scope (the till's opening, which kept nothing before). */
   storedOnly?: boolean
+  /** A list that ranks without promotions (the pictures-only list): no promoted lead, no promotion edge, and a kept order of its own. */
+  plain?: boolean
   /** The kept entry is known to be old: rank again and replace it. */
   renew?: boolean
 }

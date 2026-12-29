@@ -16,7 +16,7 @@ export const viewerUser = (viewer: Viewer) => viewer === 'admin' ? { id: 1, user
 
 export type BoardTask = { id: string; branch_id: number; title: string; status: 'open' | 'closed'; revision: number; issued_at: string; issued_by?: string; closed_at: string | null; total: number; done: number; at_close?: true; removed: number
   selection: { kind: 'ids' } | { kind: 'filters'; filters: Record<string, string> } | null; picked_up_by: string | null; picked_up_at: string | null; mine: boolean; pickup_session_id?: string; can_pickup: boolean; can_release: boolean; can_close: boolean
-  task_no?: number; approval_state?: 'waiting' | 'approved' | null; waiting_at?: string | null; can_approve?: boolean; approve_blocked?: 'own_count' }
+  task_no?: number; approval_state?: 'waiting' | 'approved' | null; waiting_at?: string | null; can_approve?: boolean; approve_blocked?: 'own_count'; can_recount?: boolean }
 export const task = (id: string, over: Partial<BoardTask> = {}): BoardTask => ({ id, branch_id: 1, title: '', status: 'open', revision: 0, issued_at: '2026-11-18T03:00:00.000Z', issued_by: 'boss', closed_at: null, total: 4, done: 0, removed: 0, selection: { kind: 'ids' },
   picked_up_by: null, picked_up_at: null, mine: false, can_pickup: true, can_release: false, can_close: false, ...over })
 
@@ -69,6 +69,8 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
     /** What a details read answers beyond the board row, by task id: the units that differ, the history, how it closed. */
     details: new Map<string, { stock_differences?: Array<Record<string, unknown>> | null; events?: Array<Record<string, unknown>>; closed?: Record<string, unknown> | null }>(),
     notices: [] as Array<{ text: string; tone: string }>,
+    /** What a count's history read answers. */
+    history: [] as Array<Record<string, unknown>>,
     guard: null as null | ReturnType<typeof dirtyWork.getDirtyWork>,
     user: viewerUser('employee') as ReturnType<typeof viewerUser>,
     language: 'en' as 'en' | 'km',
@@ -152,7 +154,7 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
         return JSON.parse(JSON.stringify({ item, items: [] }))
       },
       readInventoryCheckSessionUnitsAll: async () => ({ units: [] }),
-      readInventoryCheckHistory: async (id: string) => { record('history', { id }); return { items: [], total: 0, page: 1, pageSize: 20 } },
+      readInventoryCheckHistory: async (id: string) => { record('history', { id }); return { items: world.history, total: world.history.length, page: 1, pageSize: 20 } },
       readInventoryCheckTasks: async (branchId: string | number, _signal?: AbortSignal, closedPage = 1, filters: Record<string, unknown> = {}) => {
         record('tasks', { branchId, closedPage, ...filters })
         if (world.boardStatus === 404) throw Object.assign(new Error('Not found'), { status: 404, code: 'not_found' })
@@ -175,6 +177,11 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
         record('pickup', { id, requestId }); fail('pickup')
         mark(id, { picked_up_by: world.user.username, mine: true, can_pickup: false, can_release: true, pickup_session_id: 'pickup-1' })
         return { item: { id: 'pickup-1' }, receipt: {}, created: true }
+      },
+      recountInventoryCheckTask: async (_scope: unknown, id: string, requestId: string, reason: string) => {
+        record('recount', { id, requestId, reason }); fail('recount')
+        mark(id, { approval_state: null, done: 0, can_approve: false, can_recount: false })
+        return { item: { id } }
       },
       releaseInventoryCheckTask: async (_scope: unknown, id: string, requestId: string) => {
         record('release', { id, requestId }); fail('release')

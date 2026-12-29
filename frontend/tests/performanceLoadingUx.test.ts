@@ -2927,7 +2927,7 @@ assert.match(
 )
 assert.match(
   products,
-  /withLoaderTimeout\(\s*\(\) => productApi\.getProductsByIds\(uniqueIds, \{ include: 'branch_stock,images,batches' \}\),\s*'Products by id',\s*PRODUCTS_BY_ID_TIMEOUT_MS,\s*\)/,
+  /withLoaderTimeout\(\s*\(\) => productApi\.getProductsByIds\(uniqueIds, \{ include: 'branch_stock,images,batches' \}\),\s*'Products by id',\s*PRODUCTS_BY_ID_TIMEOUT_MS \* Math\.ceil\(uniqueIds\.length \/ 100\),\s*\)/,
   'products by-id refreshes should timeout slow detail requests',
 )
 assert.match(
