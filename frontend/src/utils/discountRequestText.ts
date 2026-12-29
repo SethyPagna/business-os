@@ -19,19 +19,19 @@ export type DiscountFacts = {
 }
 export type DiscountWords = { t: (key: string) => string | undefined; fmtUSD: (amount: number) => string }
 
-const fill = (text: string | undefined, values: Record<string, string>): string => Object.entries(values).reduce((sum, [key, value]) => sum.replace(`{${key}}`, () => value), text || '')
+const fill = (text: string | undefined, values: Record<string, string>): string => Object.entries(values).reduce((sum, [key, value]) => sum.replace(key, () => value), text || '')
 
 /** "$10.00 to $5.00 each". Where the shop has no price there is only the one that was typed. */
 export function discountPriceText({ price_before_usd: before, price_after_usd: after, item_count: count, quantity, whole_sale: whole }: DiscountFacts, { t, fmtUSD }: DiscountWords): string {
   const single = count === 1 && !whole, text = (amount: number) => single ? priceText(fmtUSD, amount) : fmtUSD(amount)
-  const price = before === null ? text(after) : fill(t('approval_price_change'), { from: text(before), to: text(after) })
+  const price = before === null ? text(after) : fill(t('approval_price_change'), { '{from}': text(before), '{to}': text(after) })
   return single && quantity !== 1 ? `${price} ${t('each') || ''}` : price
 }
 
 export const discountProductText = ({ product, quantity, item_count: count }: DiscountFacts): string => count === 1 ? `${product} × ${quantity}` : product
 
 export const discountTitleText = (facts: DiscountFacts, words: DiscountWords): string => [
-  facts.percent === null ? words.t('approval_needed_price') : fill(words.t(facts.whole_sale ? 'approval_discount_sale' : 'approval_discount'), { percent: String(facts.percent) }), discountPriceText(facts, words),
+  facts.percent === null ? words.t('approval_needed_price') : fill(words.t(facts.whole_sale ? 'approval_discount_sale' : 'approval_discount'), { '{percent}': String(facts.percent) }), discountPriceText(facts, words),
 ].join(' · ')
 
 const named = (label: string | undefined, value: string): string => `${label || ''}: ${value}`
@@ -48,7 +48,7 @@ export function discountEntryText(entry: { action?: unknown; entity?: unknown; d
   try {
     const facts = JSON.parse(String(entry.details)) as DiscountFacts & { price_answered_usd?: number; note?: string | null; receipt_number?: string }
     if (typeof facts.product !== 'string') return null
-    return [discountTitleText(facts, words), facts.price_answered_usd === undefined ? '' : fill(words.t('approval_given_at'), { price: priceText(words.fmtUSD, facts.price_answered_usd) }), ...discountLines(facts, words),
+    return [discountTitleText(facts, words), facts.price_answered_usd === undefined ? '' : fill(words.t('approval_given_at'), { '{price}': priceText(words.fmtUSD, facts.price_answered_usd) }), ...discountLines(facts, words),
       facts.note ? named(words.t('note'), facts.note) : '', facts.receipt_number ?? ''].filter(Boolean).join(' · ')
   } catch { return null }
 }
