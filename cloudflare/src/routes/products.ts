@@ -43,7 +43,8 @@ import { admitRequestBody } from '../lib/requestBodyGuard'
 import { audit, buildAuditStatement, changedFields, isSecretShapedAuditKey } from '../lib/audit'
 import { getPlanLimits } from '../lib/planTier'
 import { countProductDataGaps, findOpenConflictMarkRequest, listProductDataGaps, parseProductConflictMarkInput, parseProductDataGapKind, preflightProductConflictMark, ProductConflictMarkError, readConfirmedValue, setProductConflictMark } from '../lib/productDataGaps'
-import { fillProductDetails, listMissingDetails, BRAND_LIBRARY_CHANGED, mergeBrandSpellings, parseBrandMergeBody, parseProductFillBody, ProductFillError, replaceBrandRecorded } from '../lib/productFillDetails'
+import { fillProductDetails, listMissingDetails, BRAND_LIBRARY_CHANGED, dismissMissingDetails, mergeBrandSpellings, parseBrandMergeBody, parseDismissBody, parseProductFillBody, ProductFillError, replaceBrandRecorded } from '../lib/productFillDetails'
+import { assertKnownProducts, parseProposalsFile, proposalsVersion, ProposalsError, PROPOSALS_MAX_BYTES, readProposals, removeProposals, saveProposals } from '../lib/productProposals'
 import type { PossiblySameProductCluster, PossiblySameProductEntry } from '../lib/productIdentity'
 import { absorbedBarcodes, keeperFollowsBarcode, listTwinDismissals, productIdsInOneCluster } from '../lib/productIdentity'
 import { barcodeIdentityMatches, canonicalProductBarcode, findDuplicateProductGroups, findPossiblySameProductClusters, findSameIdentityProduct, identityBarcodeKey, identityBarcodeLeadingZeroFoldSql, isRealBarcode, normalizeProductClusterKey, sqliteNameKey, productsShareExactIdentity, resolveProductIdentityEdit } from '../lib/productIdentity'
@@ -7234,24 +7235,34 @@ app.get('/data-gaps/counts', async (c) => {
   return c.json({ success: true, counts: visible })
 })
 
-// Products with no brand or category, with the value the shop's own products suggest (lib/productFillDetails.ts). Cached like the counts.
+// Products with missing details and the category names to change (lib/productFillDetails.ts). Cached like the counts; the stored
+// proposals' version is part of the key, so a load or a removal shows at once.
 app.get('/data-gaps/missing', async (c) => {
   const denied = denyDataGaps(c)
   if (denied) return denied
-  const missing = await cachedJsonResponse(new Request(c.req.url, { method: 'GET' }), c.executionCtx,
-    await catalogReadVersion(c.env, ['products', 'stock']), 300, () => listMissingDetails(getDb(c.env)), cacheIdentity(c))
+  const key = new URL(c.req.url)
+  key.searchParams.set('proposals', await proposalsVersion(c.env.ASSETS))
+  const missing = await cachedJsonResponse(new Request(key, { method: 'GET' }), c.executionCtx,
+    await catalogReadVersion(c.env, ['products', 'stock']), 300, async () => {
+      const proposals = await readProposals(c.env.ASSETS)
+      return { ...await listMissingDetails(getDb(c.env), proposals), proposals: proposals ? { fill: proposals.fill.length, names: proposals.names.length } : null }
+    }, cacheIdentity(c))
   return c.json({ success: true, ...missing })
 })
 
-// Fills only a field that is still empty; a product changed meanwhile is skipped and named. Same right as the other lookup changes.
+// Fills only a field that is still empty (or renames a category that still has its old name); a product changed meanwhile is skipped
+// and named. Same right as the other lookup changes; a barcode is the product's own field, so it also needs products edit.
 app.post('/data-gaps/fill', async (c) => {
   const user = c.get('user')
   if (getActionTier(user, 'products', 'manage_lookups') !== 'full') {
     return c.json({ success: false, error: 'You do not have permission to perform this action' }, 403)
   }
   try {
-    const { field, items } = parseProductFillBody(await c.req.json().catch(() => null))
-    const result = await fillProductDetails(getDb(c.env), { id: actorId(user), name: actorSnapshot(user) }, field, items)
+    const { items, step_id } = parseProductFillBody(await c.req.json().catch(() => null))
+    if (items.some((item) => item.values.barcode !== undefined) && getActionTier(user, 'products', 'edit') !== 'full') {
+      return c.json({ success: false, error: 'You do not have permission to perform this action' }, 403)
+    }
+    const result = await fillProductDetails(getDb(c.env), { id: actorId(user), name: actorSnapshot(user) }, items, step_id)
     if (result.filled) {
       await bumpVersion(c.env, 'products')
       c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'fill-details' }))
@@ -7261,6 +7272,45 @@ app.post('/data-gaps/fill', async (c) => {
     if (error instanceof ProductFillError) return c.json({ success: false, error: error.message, code: error.code }, error.statusCode)
     throw error
   }
+})
+
+// "This is right as it is": the product stays out of the missing brand, category or unit lists. A barcode uses /data-gaps/marks.
+app.post('/data-gaps/dismiss', async (c) => {
+  const user = c.get('user')
+  if (getActionTier(user, 'products', 'manage_lookups') !== 'full') {
+    return c.json({ success: false, error: 'You do not have permission to perform this action' }, 403)
+  }
+  try {
+    const { id, fields } = parseDismissBody(await c.req.json().catch(() => null))
+    const result = await dismissMissingDetails(getDb(c.env), { id: actorId(user), name: actorSnapshot(user) }, id, fields)
+    await bumpVersion(c.env, 'products')
+    c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'update', id }))
+    return c.json({ success: true, ...result })
+  } catch (error) {
+    if (error instanceof ProductFillError) return c.json({ success: false, error: error.message, code: error.code }, error.statusCode)
+    throw error
+  }
+})
+
+// Proposals an administrator loads from a file (lib/productProposals.ts): kept in the shop's own bucket, never in a public route.
+app.post('/data-gaps/proposals', async (c) => {
+  if (!isAdminControlUser(c.get('user'))) return c.json({ success: false, error: 'You do not have permission to perform this action' }, 403)
+  try {
+    const text = await c.req.text()
+    if (new TextEncoder().encode(text).length > PROPOSALS_MAX_BYTES) throw new ProposalsError('proposals_too_many', 'This file is too large')
+    const file = parseProposalsFile((() => { try { return JSON.parse(text) as unknown } catch { return null } })())
+    await assertKnownProducts(getDb(c.env), file)
+    return c.json({ success: true, loaded: file.lines.length, ...await saveProposals(c.env.ASSETS, file) })
+  } catch (error) {
+    if (error instanceof ProposalsError) return c.json({ success: false, error: error.message, code: error.code }, error.statusCode)
+    throw error
+  }
+})
+
+app.delete('/data-gaps/proposals', async (c) => {
+  if (!isAdminControlUser(c.get('user'))) return c.json({ success: false, error: 'You do not have permission to perform this action' }, 403)
+  await removeProposals(c.env.ASSETS)
+  return c.json({ success: true })
 })
 
 // One brand written in several ways, merged into one spelling: one batch with the brand library, audit row and undo record.

@@ -15,7 +15,8 @@ const lib = h.load('lib/productFillDetails.ts')
 const db = h.raw.db
 
 let nextId = 0
-const insert = db.prepare('INSERT INTO products(id,name,brand,brands,brand_compact,category,categories,is_active,is_group,parent_id,stock_quantity,selling_price_usd,updated_at) VALUES(?,?,?,?,?,?,?,1,0,null,0,1,?)')
+// Every product has a barcode, so only brand and category are missing here (unit and barcode: test-product-missing-details-native.cjs).
+const insert = db.prepare("INSERT INTO products(id,name,brand,brands,brand_compact,category,categories,barcode,is_active,is_group,parent_id,stock_quantity,selling_price_usd,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,'88' || ?1,1,0,null,0,1,?8)")
 const add = (name, brand = null, category = null, extra = {}) => {
   const id = ++nextId
   insert.run(id, name, brand, extra.brands ?? brand, brand ? brand.toLowerCase().replace(/[^a-z0-9]/g, '') : null, category, extra.categories ?? null, '2026-12-01T00:00:00.000Z')
@@ -150,8 +151,11 @@ const byId = id => list.products.find(p => p.id === id)
       {}, { items: [] }, { items: [{ id: ids.startRare, updated_at: AT }] },
       { items: [{ id: ids.startRare, brand: 'a||b', updated_at: AT }] },
       { items: [{ id: ids.startRare, brand: '  ', updated_at: AT }] },
-      { items: [{ id: ids.startRare, brand: 'X', category: 'Y', updated_at: AT }] },
-      { items: [{ id: ids.startRare, brand: 'X', updated_at: AT }, { id: ids.catSame, category: 'Y', updated_at: AT }] },
+      { items: [{ id: ids.startRare, barcode: '000', updated_at: AT }] },
+      { items: [{ id: ids.startRare, brand: 'X', from: 'Blush', updated_at: AT }] },
+      { items: [{ id: ids.startRare, category: 'Blush', from: 'Blush' }] },
+      { items: [{ id: ids.startRare, brand: 'X', updated_at: AT }, { id: ids.startRare, category: 'Y', updated_at: AT }] },
+      { items: [{ id: ids.startRare, brand: 'X', updated_at: AT }], step_id: 'one' },
       { items: Array.from({ length: 51 }, (_, i) => ({ id: i + 1, brand: 'X', updated_at: AT })) },
     ]) assert.equal((await post(body)).status, 400, JSON.stringify(body).slice(0, 80))
     assert.equal(db.prepare('SELECT COUNT(*) n FROM action_history').get().n, 0)
