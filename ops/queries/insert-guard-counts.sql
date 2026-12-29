@@ -1,5 +1,8 @@
 -- insert-guard-counts: one row per rule (name, n). Every n should be 0; send any other to whoever keeps the backups before a release.
 -- Written by cloudflare/scripts/test-restore-asks-every-guard-pure.cjs --write. Reads products, stock, received dates, damaged stock, shifts and branches once each; writes nothing.
+-- ops:min-rows 1
+-- ops:max-rows 60
+-- ops:max-rows-read 4000000
 SELECT j.key AS name, j.value AS n FROM json_each(json_object(
   'batch_stock_insert_active_0242', (SELECT COUNT(*) FROM branch_batch_stock AS NEW WHERE (NEW.quantity<>0 AND EXISTS(SELECT 1 FROM product_batches b JOIN products p ON p.id=b.variant_product_id WHERE b.id=NEW.batch_id AND p.is_active IS NOT 1))),
   'positive_lot_require_active_insert_0154', (SELECT COUNT(*) FROM branch_batch_stock AS NEW WHERE (NEW.quantity>0) AND (NOT EXISTS (SELECT 1 FROM product_batches WHERE id=NEW.batch_id AND is_active=1))),

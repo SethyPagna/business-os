@@ -96,13 +96,16 @@ const PRODUCT_PAGE = ['/api/products/search?query=Aloe&pageSize=50&include=branc
     // unrestricted: the same statements and the same answer as the unfixed source
     for (const request of UNRESTRICTED) {
       const m1 = app.mark(), m2 = unfixed.mark()
-      const fixedRes = await list(app, request), oldRes = await list(unfixed, request)
+      // Both databases are copies of one, so their answers carry the same key in the one Cache API of this process.
+      app.clearCaches(); unfixed.clearCaches(); const fixedRes = await list(app, request)
+      app.clearCaches(); unfixed.clearCaches(); const oldRes = await list(unfixed, request)
       compared++
       check(`seed ${seed} no state "${request}": the same statements and the same answer as before the fix`, listReads(app.since(m1)) === listReads(unfixed.since(m2)) && JSON.stringify(fixedRes.json) === JSON.stringify(oldRes.json) && fixedRes.status === oldRes.status)
     }
     for (const url of PRODUCT_PAGE) {
       const m1 = app.mark(), m2 = unfixed.mark()
-      const fixedRes = await app.get(url), oldRes = await unfixed.get(url)
+      app.clearCaches(); unfixed.clearCaches(); const fixedRes = await app.get(url)
+      app.clearCaches(); unfixed.clearCaches(); const oldRes = await unfixed.get(url)
       compared++
       check(`seed ${seed} the Products page "${url.slice(20, 60)}": the same statements and the same answer as before the fix`, listReads(app.since(m1)) === listReads(unfixed.since(m2)) && JSON.stringify(fixedRes.json) === JSON.stringify(oldRes.json) && fixedRes.status === oldRes.status)
     }

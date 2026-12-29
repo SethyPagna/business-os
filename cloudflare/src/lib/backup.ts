@@ -2629,7 +2629,7 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
   const { reader, lifecycle, refusal, plan } = await examineSet(env, key, validatedSource.body)
   if (refusal) throw refusal
   const { contents, accountRows } = reader
-  const { live, setMigration: backupMigrationNumber, tables: orderedTables, emptied, later, need } = plan
+  const { live, setMigration: backupMigrationNumber, tables: orderedTables, emptied, later } = plan
   const documentTables = new Set(contents.columns.keys())
   const setCreatedAt = contents.createdAt || null
   const backupMigration = contents.summary?.schemaMigration ?? null

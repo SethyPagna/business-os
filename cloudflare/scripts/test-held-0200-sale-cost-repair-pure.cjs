@@ -1146,7 +1146,34 @@ check('held: outside deploy chain, after dependencies including0195; independent
     }
     for (const write of ['UPDATE products SET name = name', "UPDATE system_flags SET value = 'x'", 'DELETE FROM product_batches']) assert.equal(listStampFile(text, migrationText + '\n' + write + ';'), false, 'control: a repair that writes what it touches is a dependency: ' + write)
   }
-  const dependencies = chain.filter((f) => !removalKind.includes(f) && !listStamp.includes(f) &&!oldSalesMark.includes(f) && !costReviewDdl.includes(f)&& !(f === '0273_conflict_marks_and_indexes.sql' && conflictMarksFile(chainText(f))) && !admissionGuards.includes(f) && !indexOnly(chainText(f)) && !indexWithAssertionsOnly(chainText(f)) && !indexChangesOnly(chainText(f), migrationText, chain.filter((g) => g < f).map(chainText).join('\n')) && !additiveUnread(chainText(f), migrationText) && !schemaOnlyUnread(chainText(f), migrationText) && !mixed.includes(f) && !flagOnly.includes(f) && !backfills.includes(f) && !revisionTriggers.includes(f) && !systemMark.includes(f) && !loyaltyResets.includes(f) && !derivedDaily.includes(f) && touched.some(namedIn(chainText(f))))
+  // 0348: three insert guards are made again under their own names, with one more condition (they rest while a restore holds the shop). A guard only refuses; it writes nothing.
+  // The repair inserts no sale, no return and no product, so none of them ever fires in it and neither order changes what the other sees.
+  const insertGuardsFile = (text, repairText) => {
+    const statements = splitStatements(sqlCode(text)).map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean)
+    if (statements.length !== 9) return false
+    for (let i = 0; i < 9; i += 3) {
+      const name = /^DROP TRIGGER IF EXISTS (\w+)$/.exec(statements[i])?.[1], made = /^CREATE TRIGGER (\w+) BEFORE INSERT ON (sales|returns|products) WHEN (.+) BEGIN SELECT RAISE\(ABORT, '\w+'\)$/.exec(statements[i + 1])
+      if (!name || made?.[1] !== name || statements[i + 2] !== 'END' || /\b(INSERT|UPDATE|DELETE|REPLACE INTO)\b/i.test(made[3])) return false
+    }
+    return !/\bINTO\s+(sales|returns|products)\b/i.test(sqlCode(repairText))
+  }
+  const insertGuards = chain.filter((file) => file === '0348_insert_guards_rest_in_a_restore.sql' && insertGuardsFile(chainText(file), migrationText))
+  if (chain.includes('0348_insert_guards_rest_in_a_restore.sql')) {
+    assert.deepEqual(insertGuards, ['0348_insert_guards_rest_in_a_restore.sql'])
+    const text = chainText(insertGuards[0])
+    for (const [label, wrong] of [
+      ['a business write after it', text + '\nUPDATE sale_items SET cost_price_usd = 1;'],
+      ['a guard of a table the repair writes', text.replace('BEFORE INSERT ON returns', 'BEFORE INSERT ON sale_items')],
+      ['a guard of a change instead of an insert', text.replace('BEFORE INSERT ON sales', 'BEFORE UPDATE ON sales')],
+      ['a guard that writes', text.replace("SELECT RAISE(ABORT, 'product_cost_review_write_refused');", "UPDATE sale_items SET cost_price_usd = 1;")],
+      ['another guard dropped', text.replace('DROP TRIGGER IF EXISTS returns_money_precision_insert', 'DROP TRIGGER IF EXISTS returns_money_precision_update')],
+    ]) {
+      assert.notEqual(wrong, text, label)
+      assert.equal(insertGuardsFile(wrong, migrationText), false, 'control: still a dependency: ' + label)
+    }
+    for (const table of ['sales', 'returns', 'products']) assert.equal(insertGuardsFile(text, migrationText + '\nINSERT INTO ' + table + '(id) VALUES (1);'), false, 'control: a repair that inserts into it is a dependency: ' + table)
+  }
+  const dependencies = chain.filter((f) => !removalKind.includes(f) && !insertGuards.includes(f) && !listStamp.includes(f) &&!oldSalesMark.includes(f) && !costReviewDdl.includes(f)&& !(f === '0273_conflict_marks_and_indexes.sql' && conflictMarksFile(chainText(f))) && !admissionGuards.includes(f) && !indexOnly(chainText(f)) && !indexWithAssertionsOnly(chainText(f)) && !indexChangesOnly(chainText(f), migrationText, chain.filter((g) => g < f).map(chainText).join('\n')) && !additiveUnread(chainText(f), migrationText) && !schemaOnlyUnread(chainText(f), migrationText) && !mixed.includes(f) && !flagOnly.includes(f) && !backfills.includes(f) && !revisionTriggers.includes(f) && !systemMark.includes(f) && !loyaltyResets.includes(f) && !derivedDaily.includes(f) && touched.some(namedIn(chainText(f))))
   assert.ok(['sale_items', 'return_items', 'catalog_cost_repair_0195_backup'].every((t) => touched.includes(t)), 'control: the scan sees the two tables it writes and the 0195 backup it reads')
   assert.ok(dependencies.includes('0195_catalog_cost_on_hand.sql'), 'control: the scan finds 0195')
   assert.ok(indexOnly('-- x\nCREATE INDEX IF NOT EXISTS i ON sale_items(id);\nCREATE UNIQUE INDEX j ON sale_items(id);'), 'control: an index-only file is skipped')
