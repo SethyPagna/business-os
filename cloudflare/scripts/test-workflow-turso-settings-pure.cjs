@@ -20,6 +20,7 @@ const STEPS = {
   'ops-d1-physical-export': READ,
   'ops-settings-upsert': WRITE,
   'ops-read-switch': WRITE,
+  'ops-month-start': WRITE,
   'ops-admin-way-back': WRITE,
   // Time Travel bookmark only, which Turso does not have: refused there.
   'ops-branch-cutover': D1_ONLY,

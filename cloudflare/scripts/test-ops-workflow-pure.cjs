@@ -242,12 +242,12 @@ function strings(node, at = [], out = []) {
 
 const CUTOVER_TOKEN_ENV = { BRANCH_CUTOVER_OPERATOR_TOKEN: '${{ secrets.BRANCH_CUTOVER_OPERATOR_TOKEN }}' }
 const COPY_TOKEN_ENV = { DATABASE_COPY_OPERATOR_TOKEN: '${{ secrets.DATABASE_COPY_OPERATOR_TOKEN }}' }
-const TASKS = ['d1-export', 'r2-apac-copy', 'r2-inventory', 'r2-old-retire', 'secret-names', 'settings-upsert', 'read-switch', 'admin-way-back', 'branch-cutover', 'd1-physical-export', 'consistency', 'database-copy', 'backup-load']
+const TASKS = ['d1-export', 'r2-apac-copy', 'r2-inventory', 'r2-old-retire', 'secret-names', 'settings-upsert', 'read-switch', 'month-start', 'admin-way-back', 'branch-cutover', 'd1-physical-export', 'consistency', 'database-copy', 'backup-load']
 const OUT_DIR = '${{ runner.temp }}/ops-out'
 const UPLOAD_PATH = '${{ runner.temp }}/ops-out/*.enc.json'
 // The only job allowed to run from any ref other than main is none: d1-physical-export reads production wholesale,
 // branch-cutover moves stock and database-copy moves the database, so they run only from refs/heads/main (their job `if`, repeated by the script).
-const MAIN_ONLY = new Set(['branch-cutover', 'd1-physical-export', 'r2-old-retire', 'database-copy', 'backup-load'])
+const MAIN_ONLY = new Set(['branch-cutover', 'd1-physical-export', 'r2-old-retire', 'database-copy', 'backup-load', 'month-start'])
 const jobCondition = (task) => (MAIN_ONLY.has(task) ? `inputs.task == '${task}' && github.ref == 'refs/heads/main'` : `inputs.task == '${task}'`)
 const AFTER_CHECKOUT = "always() && steps.checkout.outcome == 'success'"
 const SECRET_ENV = {
@@ -331,6 +331,12 @@ const TASK_STEPS = {
     databaseStep(TURSO_WRITE, 'node ops/scripts/ops-read-switch.mjs', { OPS_APPLY: '${{ inputs.apply }}' }),
     { kind: 'upload' },
   ],
+  // Same shape: the day and the two numbers are read from the event payload file.
+  'month-start': [
+    ...PRELUDE,
+    databaseStep(TURSO_WRITE, 'node ops/scripts/ops-month-start.mjs', { OPS_APPLY: '${{ inputs.apply }}' }),
+    { kind: 'upload' },
+  ],
   // Same shape: the fingerprint, the administrator id and the two-step choice are read from the event payload file.
   'admin-way-back': [
     ...PRELUDE,
@@ -378,7 +384,7 @@ const TASK_STEPS = {
 }
 
 // The scripts the workflow runs, and everything they import.
-const ENTRY_SCRIPTS = ['ops/scripts/ops-d1-export.mjs', 'ops/scripts/ops-r2.mjs', 'ops/scripts/ops-r2-inventory.mjs', 'ops/scripts/ops-r2-retire.mjs', 'ops/scripts/ops-secret-names.mjs', 'ops/scripts/ops-settings-upsert.mjs', 'ops/scripts/ops-read-switch.mjs', 'ops/scripts/ops-admin-way-back.mjs', 'ops/scripts/ops-branch-cutover.mjs', 'ops/scripts/ops-d1-physical-export.mjs', 'ops/scripts/ops-consistency.mjs', 'ops/scripts/ops-database-copy.mjs', 'ops/scripts/ops-backup-load.mjs']
+const ENTRY_SCRIPTS = ['ops/scripts/ops-d1-export.mjs', 'ops/scripts/ops-r2.mjs', 'ops/scripts/ops-r2-inventory.mjs', 'ops/scripts/ops-r2-retire.mjs', 'ops/scripts/ops-secret-names.mjs', 'ops/scripts/ops-settings-upsert.mjs', 'ops/scripts/ops-read-switch.mjs', 'ops/scripts/ops-admin-way-back.mjs', 'ops/scripts/ops-branch-cutover.mjs', 'ops/scripts/ops-d1-physical-export.mjs', 'ops/scripts/ops-consistency.mjs', 'ops/scripts/ops-database-copy.mjs', 'ops/scripts/ops-backup-load.mjs', 'ops/scripts/ops-month-start.mjs']
 const RUNNER_SCRIPTS = [
   'ops/scripts/ops-common.mjs',
   'ops/scripts/ops-crypto.mjs',
@@ -399,6 +405,7 @@ const RUNNER_SCRIPTS = [
   'ops/scripts/ops-consistency.mjs',
   'ops/scripts/ops-database-copy.mjs',
   'ops/scripts/ops-backup-load.mjs',
+  'ops/scripts/ops-month-start.mjs',
   'ops/scripts/metrics/storage-alarm.mjs',
   'ops/scripts/deploy-kit/libsql.cjs',
 ]
@@ -557,7 +564,7 @@ async function main() {
 
   await check('ops.yml: the task choices are the task jobs; confirm is required and has no default', () => {
     const inputs = WF.on.workflow_dispatch.inputs
-    assert.deepStrictEqual(Object.keys(inputs).sort(), ['actor_user_id', 'admin_id', 'apply', 'approved_folds', 'backup_file', 'confirm', 'copy_mode', 'cutover_mode', 'direction', 'fingerprint', 'job_id', 'mode', 'operation_id', 'pack', 'query', 'settings', 'switch', 'task', 'two_step'])
+    assert.deepStrictEqual(Object.keys(inputs).sort(), ['actor_user_id', 'admin_id', 'apply', 'approved_folds', 'backup_file', 'confirm', 'copy_mode', 'cutover_mode', 'direction', 'fingerprint', 'job_id', 'mode', 'month_from', 'month_read', 'month_written', 'operation_id', 'pack', 'query', 'settings', 'switch', 'task', 'two_step'])
     assert.deepStrictEqual(inputs.copy_mode.options, copy.MODES, 'the workflow offers exactly the modes the script runs')
     assert.strictEqual(inputs.copy_mode.default, 'status', 'the default mode only reads')
     assert.deepStrictEqual(inputs.direction.options, copy.DIRECTIONS)
@@ -787,7 +794,7 @@ async function main() {
     assert.deepStrictEqual(where('${{ inputs.confirm }}'), ['jobs.gate.steps.N.env.CONFIRM', ...TASKS.flatMap((t) => (t === 'r2-old-retire' ? [`jobs.${t}.steps.N.env.CONFIRM`, `jobs.${t}.steps.N.env.CONFIRM`] : [`jobs.${t}.steps.N.env.CONFIRM`]))])
     assert.deepStrictEqual(where('${{ inputs.query }}'), ['jobs.d1-export.steps.N.env.OPS_QUERY'])
     assert.deepStrictEqual(where('${{ inputs.mode }}'), ['jobs.r2-apac-copy.steps.N.env.OPS_R2_MODE', 'jobs.r2-apac-copy.steps.N.env.OPS_R2_MODE', 'jobs.r2-apac-copy.steps.N.env.OPS_R2_MODE', 'jobs.r2-old-retire.steps.N.env.OPS_R2_RETIRE_MODE'])
-    assert.deepStrictEqual(where('${{ inputs.apply }}'), ['jobs.settings-upsert.steps.N.env.OPS_APPLY', 'jobs.read-switch.steps.N.env.OPS_APPLY', 'jobs.admin-way-back.steps.N.env.OPS_APPLY', 'jobs.database-copy.steps.N.env.OPS_APPLY', 'jobs.backup-load.steps.N.env.OPS_APPLY'])
+    assert.deepStrictEqual(where('${{ inputs.apply }}'), ['jobs.settings-upsert.steps.N.env.OPS_APPLY', 'jobs.read-switch.steps.N.env.OPS_APPLY', 'jobs.month-start.steps.N.env.OPS_APPLY', 'jobs.admin-way-back.steps.N.env.OPS_APPLY', 'jobs.database-copy.steps.N.env.OPS_APPLY', 'jobs.backup-load.steps.N.env.OPS_APPLY'])
     assert.deepStrictEqual(where('${{ inputs.backup_file }}'), ['jobs.backup-load.steps.N.env.OPS_BACKUP_FILE'])
     assert.deepStrictEqual(where(COPY_TOKEN_ENV.DATABASE_COPY_OPERATOR_TOKEN), ['jobs.database-copy.steps.N.env.DATABASE_COPY_OPERATOR_TOKEN'], 'the copy key reaches one step only')
     assert.deepStrictEqual(where('${{ inputs.pack }}'), ['jobs.consistency.steps.N.env.OPS_PACK'])
@@ -947,6 +954,7 @@ async function main() {
       'ops/scripts/ops-d1-export.mjs: name',
       'ops/scripts/ops-d1-physical-export.mjs: codesText(errorCodes)',
       'ops/scripts/ops-database-copy.mjs: shown',
+      'ops/scripts/ops-month-start.mjs: from',
       "ops/scripts/ops-read-switch.mjs: String(value).replace(':', '-')",
     ], 'publicToken() only for the query FILE name and Cloudflare error-code numbers')
     // secret-names prints counts only: no secret's name, not even an expected one.
@@ -1006,6 +1014,7 @@ async function main() {
       "ops/scripts/ops-r2.mjs: ['r2', 'bucket', 'create', DEST_BUCKET, '--location', DEST_LOCATION]",
       "ops/scripts/ops-r2.mjs: ['secret', 'put', 'COPY_TOKEN', ...config]",
       'ops/scripts/ops-admin-way-back.mjs: wranglerArgs(sql)',
+      'ops/scripts/ops-month-start.mjs: wranglerArgs(sql)',
       'ops/scripts/ops-read-switch.mjs: wranglerArgs(sql)',
       'ops/scripts/ops-settings-upsert.mjs: wranglerArgs(sql)',
     ].sort())
