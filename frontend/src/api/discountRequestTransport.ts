@@ -1,4 +1,5 @@
 import type { DiscountAsked } from '../utils/discountLimit.ts'
+import type { DiscountFacts, DiscountOutcome } from '../utils/discountRequestText.ts'
 import { FOREGROUND_RESUME_REASON } from '../utils/permissionRefreshAccumulator.ts'
 import { apiFetch } from './http.ts'
 
@@ -6,10 +7,19 @@ import { apiFetch } from './http.ts'
 // server here: the order stays open meanwhile and can be sold without the discount.
 const TIMEOUT_MS = 15_000
 
-export type DiscountRequest = { id: number; status: 'open' | 'approved' | 'rejected' | 'ended'; by: string | null; why: string | null; percent: number | null; asked: DiscountAsked | null }
+export type DiscountRequest = {
+  id: number; status: 'open' | 'approved' | 'rejected' | 'ended'; by: string | null; why: string | null; percent: number | null; asked: DiscountAsked | null
+  /** Approved at another price: `asked` is the order that may be sold with it. The price is of one piece, or of the whole sale when the discount is on it. */
+  answer?: { price_usd: number; percent: number | null; note: string | null; asked: DiscountAsked } | null
+}
 export type DiscountApprover = { id: number; name: string }
-/** A request that waits for the signed-in person. `below_cost` is only there for an account that may see costs. */
-export type WaitingDiscount = { id: number; percent: number | null; item: { name: string; quantity: number } | null; item_count: number; before_usd: number; after_usd: number; reason: string; who: string | null; branch: string | null; below_cost?: boolean }
+/** A request as people read it. `below_cost` is only there for an account that may see costs, the customer for one that may answer. */
+export type WaitingDiscount = DiscountFacts & {
+  id: number; requested_by: string | null; branch_name: string | null; created_at: string; below_cost?: boolean
+  /** Whether another price can be answered, and the highest one. One number cannot answer several prices. */
+  can_change: boolean; highest_usd: number | null
+  outcome: DiscountOutcome; answer?: { price_usd: number; percent: number | null; note: string | null }; receipt_number?: string
+}
 
 const read = (path: string) => apiFetch('GET', path, undefined, TIMEOUT_MS)
 const send = (path: string, body: Record<string, unknown>) => apiFetch('POST', path, body, TIMEOUT_MS, { changesNoRecord: true })
@@ -41,8 +51,11 @@ export async function listWaitingDiscounts(): Promise<WaitingDiscount[]> {
   return (await read('/api/sales/discount-requests') as { requests?: WaitingDiscount[] }).requests ?? []
 }
 
-export async function answerDiscountRequest(id: number, answer: 'approve' | 'reject', reason = ''): Promise<void> {
-  await send(`/api/review/${id}/${answer}`, reason ? { reason } : {})
+/** No, yes, or yes at another price. */
+export type DiscountAnswer = { reject: string } | { price_usd?: number; note?: string }
+export async function answerDiscountRequest(id: number, answer: DiscountAnswer): Promise<void> {
+  if ('reject' in answer) await send(`/api/review/${id}/reject`, answer.reject ? { reason: answer.reject } : {})
+  else await send(`/api/review/${id}/approve`, answer)
 }
 
 export type RequestNews = { id: number; status: string; discount: boolean }

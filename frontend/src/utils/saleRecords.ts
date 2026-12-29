@@ -161,9 +161,13 @@ export const SALE_RECORD_FIELD_RULES: Record<string, { key: string; format: Sale
   item_count: { key: 'product_lines', format: 'quantity' },
   held_units: { key: 'held_units', format: 'quantity' },
   stock_effect: { key: 'recovery_stock_action', format: 'text' },
+  discount_product: { key: 'product', format: 'text' },
+  discount_price_usd: { key: 'price', format: 'money' },
   discount_percent: { key: 'record_discount_percent', format: 'quantity' },
   discount_reason: { key: 'reason', format: 'text' },
+  discount_note: { key: 'note', format: 'text' },
   approved_by: { key: 'record_approved_by', format: 'text' },
+  discount_request: { key: 'audit_request_number', format: 'text' },
 }
 
 /** Recovery records are intentionally narrow: operational metadata is not a sale detail. */

@@ -1158,7 +1158,7 @@ runTest('the public field vocabulary is exact and closed', () => {
     'delivery_fee_usd', 'actual_delivery_cost_usd', 'is_delivery', 'driver',
     'payment_method', 'payment_details', 'amount_paid_usd', 'amount_paid_khr',
     'change_usd', 'change_khr', 'cancel_reason', 'cancel_note', 'notes', 'item_count',
-    'held_units', 'stock_effect', 'discount_percent', 'discount_reason', 'approved_by',
+    'held_units', 'stock_effect', 'discount_product', 'discount_price_usd', 'discount_percent', 'discount_reason', 'discount_note', 'approved_by', 'discount_request',
   ])
   const records = buildSaleRecords({ sale: SALE, ledger: LEDGER, audit: AUDIT, bulk: BULK })
   for (const record of records) {
@@ -1171,13 +1171,16 @@ runTest('the public field vocabulary is exact and closed', () => {
 runTest('an approved discount says how much, why and who approved it, and never that the price was below cost', () => {
   const approved = (details) => buildSaleRecords({ sale: SALE, audit: [{ id: 504, action: 'discount_confirmed', user_name: 'sokha', created_at: '2026-09-06 10:00:00', details: JSON.stringify(details) }] })
     .find((entry) => entry.kind === 'discount_approved')
-  const record = approved({ percent: 25, limit: 20, below_cost: true, reason: 'Regular customer', confirmed_by: { id: 2, name: 'dara' } })
+  const details = { request_id: 31, product: 'Serum', quantity: 2, item_count: 1, price_before_usd: 10, price_after_usd: 7.5, percent: 25, limit: 20, below_cost: true, customer_name: 'Vuthy', branch_name: 'Shop',
+    reason: 'Regular customer', note: 'Only today', requested_by: 'sokha', reviewed_by: 'dara', reviewed_at: '2026-09-06 09:59:00' }
+  const record = approved(details)
   assert.strictEqual(record.actor_username, 'sokha', 'who asked')
-  const value = (field) => { const change = changed(record, field); assert.deepStrictEqual(change.before, { state: 'known_none' }); return change.after.value }
-  assert.deepStrictEqual([value('discount_percent'), value('discount_reason'), value('approved_by')], [25, 'Regular customer', 'dara'])
+  assert.deepStrictEqual(record.changes.map(({ field, before, after }) => [field, before.value ?? before.state, after.value]), [['discount_product', 'known_none', 'Serum × 2'], ['discount_price_usd', 10, 7.5], ['discount_percent', 'known_none', 25],
+    ['discount_reason', 'known_none', 'Regular customer'], ['discount_note', 'known_none', 'Only today'], ['approved_by', 'known_none', 'dara'], ['discount_request', 'known_none', 31]])
   assert.doesNotMatch(JSON.stringify(record), /cost/i)
-  const price = approved({ percent: null, limit: 20, below_cost: true, reason: 'Last piece', confirmed_by: { id: 2, name: 'dara' } })
-  assert.deepStrictEqual(price.changes.map((change) => change.field), ['discount_reason', 'approved_by'], 'a price without a percentage names none')
+  const own = approved({ ...details, request_id: null, product: 'Gift × 1, Soap × 2', item_count: 2, price_before_usd: null, percent: null, reason: null, note: null })
+  assert.deepStrictEqual(own.changes.map(({ field, before, after }) => [field, before.value ?? before.state, after.value]), [['discount_product', 'known_none', 'Gift × 1, Soap × 2'], ['discount_price_usd', 'known_none', 7.5], ['approved_by', 'known_none', 'dara']],
+    "an administrator's own discount has no request, and what there is not is not named")
 })
 
 runTest('the durable event vocabulary recognizes only the recovery projector fields', () => {

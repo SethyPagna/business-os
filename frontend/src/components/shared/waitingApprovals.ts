@@ -1,4 +1,5 @@
-import { useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useApp } from '../../app/AppContextCore.tsx'
 import { listWaitingDiscounts, onRequestNews, type WaitingDiscount } from '../../api/discountRequestTransport.ts'
 
 // The requests that wait for the signed-in person: one list for the pop-up on every page and for the bell.
@@ -9,9 +10,11 @@ type WaitingApprovals = {
   closed: ReadonlySet<number>
   /** The bell is open and shows them itself. */
   bellOpen: boolean
+  /** The pages with an open window that nothing may lie over: a sale, a return. */
+  busyPages: readonly string[]
 }
 
-const NOTHING: WaitingApprovals = { waiting: [], closed: new Set(), bellOpen: false }
+const NOTHING: WaitingApprovals = { waiting: [], closed: new Set(), bellOpen: false, busyPages: [] }
 let state = NOTHING
 const answered = new Set<number>()
 const listeners = new Set<() => void>()
@@ -26,6 +29,16 @@ const subscribe = (listener: () => void) => { listeners.add(listener); return ()
 export const useWaitingApprovals = (): WaitingApprovals => useSyncExternalStore(subscribe, () => state)
 
 export const closeApprovalPopup = (id: number): void => change({ closed: new Set([...state.closed, id]) })
+
+/** For a window in which somebody works on a sale or a return: while it is open the requests only count up in the bell. */
+export function useNoApprovalPopups(): void {
+  const { page } = useApp() as { page?: string }
+  const [openedOn] = useState(page ?? '')
+  useEffect(() => {
+    change({ busyPages: [...state.busyPages, openedOn] })
+    return () => { const at = state.busyPages.indexOf(openedOn); change({ busyPages: state.busyPages.filter((_, index) => index !== at) }) }
+  }, [openedOn])
+}
 
 export const bellShowsApprovals = (bellOpen: boolean): void => { if (state.bellOpen !== bellOpen) change({ bellOpen }) }
 
@@ -49,5 +62,5 @@ export function watchWaitingApprovals(): () => void {
     else if (!news || news.discount) void read()
   })
   void read()
-  return () => { stopped = true; stopListening(); change(NOTHING) }
+  return () => { stopped = true; stopListening(); change({ ...NOTHING, busyPages: state.busyPages }) }
 }

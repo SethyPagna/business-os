@@ -106,7 +106,7 @@ async function shop(limit = '20') {
     approve: (id) => call(reviewApp, 'POST', `/${id}/approve`, {}), reject: (id, reason) => call(reviewApp, 'POST', `/${id}/reject`, { reason }), review: (method, url, body) => call(reviewApp, method, url, body),
     discounts: () => sql.prepare("SELECT * FROM audit_logs WHERE action='discount_confirmed' ORDER BY id").all().map((row) => ({ ...row, details: JSON.parse(row.details) })),
     sales: () => sql.prepare('SELECT COUNT(*) AS n FROM sales').get().n, statuses: () => sql.prepare('SELECT status FROM pending_actions ORDER BY id').all().map((row) => row.status),
-    edit: (url, body) => call(salesApp, 'POST', url, body), saleId: () => sql.prepare('SELECT MAX(id) AS id FROM sales').get().id, sale: (id) => sql.prepare('SELECT * FROM sales WHERE id=?').get(id), line: (id) => sql.prepare('SELECT * FROM sale_items WHERE sale_id=?').get(id),
+    edit: (url, body) => call(salesApp, 'POST', url, body), records: (id) => call(salesApp, 'GET', `/${id}/records`), saleId: () => sql.prepare('SELECT MAX(id) AS id FROM sales').get().id, sale: (id) => sql.prepare('SELECT * FROM sales WHERE id=?').get(id), line: (id) => sql.prepare('SELECT * FROM sale_items WHERE sale_id=?').get(id),
   }
 }
 const person = (id, username, role) => ({ id, name: username, username, role_code: role, permissions: '{}', organization_id: null })
@@ -219,7 +219,7 @@ async function check(name, run) {
       const sold = await now.ring(order([line({ percent: 50 })]))
       assert.equal(sold.status, 200)
       const [record, ...more] = now.discounts()
-      assert.deepEqual([more.length, record.entity_id, record.details.percent, record.details.below_cost, record.details.confirmed_by], [0, String(sold.body.id), 50, true, { id: 1, name: 'dara' }])
+      assert.deepEqual([more.length, record.entity_id, record.details.percent, record.details.below_cost, record.details.reviewed_by, record.details.request_id], [0, String(sold.body.id), 50, true, 'dara', null])
       assert.equal((await now.ask(order([line({ percent: 50 })]))).body.request, null, 'there is nothing to ask')
     })
     assert.deepEqual(now.statuses(), [])
@@ -246,7 +246,8 @@ async function check(name, run) {
     assert.deepEqual(await now.waiting(), [], 'the cashier has nothing to answer')
     assert.deepEqual(await as(vanna, now.waiting), [], 'a reviewer who may not see costs is not asked')
     const [card] = await as(dara, now.waiting)
-    assert.deepEqual({ ...card, created_at: '' }, { id, percent: 50, item: { name: 'Serum', quantity: 2 }, item_count: 1, before_usd: 20, after_usd: 10, reason: 'Regular customer', who: 'sok', branch: 'Shop', below_cost: true, created_at: '' })
+    assert.deepEqual({ ...card, created_at: '' }, { id, product: 'Serum', quantity: 2, item_count: 1, price_before_usd: 10, price_after_usd: 5, percent: 50, customer_name: null, reason: 'Regular customer', branch_name: 'Shop', below_cost: true,
+      can_change: true, highest_usd: 10, outcome: 'open', requested_by: 'sok', created_at: '' }, 'one product by the price of one piece')
     assert.equal((await now.approve(id)).status, 403, 'not by the cashier')
     assert.equal((await as({ ...pich, id: 2 }, () => now.approve(id))).body.code, 'review_self_approval', 'nobody approves their own request')
     assert.equal((await as(vanna, () => now.approve(id))).body.code, 'review_action_full_required')
@@ -275,10 +276,11 @@ async function check(name, run) {
     const paid = order([asIs, { ...line({ product: 3, quantity: 2 }) }], 0, { client_request_id: body.client_request_id, discount_request_id: id })
     const sold = await now.ring(paid)
     assert.equal(sold.status, 200, `another line without a discount may change: ${JSON.stringify(sold.body)}`)
-    const [record, ...more] = now.discounts(), { confirmed_at: at, ...details } = record.details
+    const [record, ...more] = now.discounts(), { reviewed_at: at, ...details } = record.details
     assert.match(at, /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/)
     assert.deepEqual([more.length, record.user_id, record.entity, record.entity_id, details], [0, 2, 'sale', String(sold.body.id),
-      { receipt_number: sold.body.receiptNumber, request_id: id, percent: 50, limit: 20, below_cost: true, reason: 'Regular customer', asked_by: 'sok', confirmed_by: { id: 3, name: 'pich' } }], 'the record says who asked, why, who approved and when')
+      { receipt_number: sold.body.receiptNumber, request_id: id, product: 'Serum', quantity: 2, item_count: 1, price_before_usd: 10, price_after_usd: 5, percent: 50, limit: 20, below_cost: true, customer_name: null, branch_name: 'Shop',
+        reason: 'Regular customer', note: null, requested_by: 'sok', reviewed_by: 'pich' }], 'the record says what, who asked, why, who approved and when')
     assert.deepEqual([(await now.ring(paid)).body.duplicate, now.sales()], [true, 1], 'the same request is the same sale')
     await refused('the same yes for a new sale', { ...paid, client_request_id: 'sale-again' })
   })
@@ -298,7 +300,7 @@ async function check(name, run) {
     assert.equal((await now.review('POST', `/${first}/resubmit`, { payload: { percent: 1 } })).status, 404, 'a rejected request is not reopened with other figures')
     const second = (await now.ask(body)).body.request.id, third = (await now.ask(body, { discount_reason: 'Box is dented' })).body.request.id
     assert.deepEqual([now.statuses(), (await as(dara, now.waiting)).map((card) => card.id)], [['rejected', 'ended', 'open'], [third]], 'a newer request of the same order replaces the older one')
-    assert.equal((await as(dara, () => now.approve(second))).status, 409)
+    for (const answer of [() => now.approve(second), () => now.reject(second, 'Too much')]) assert.deepEqual((({ status, body: { code } }) => [status, code])(await as(dara, answer)), [409, 'discount_request_ended'], 'nobody else answered it: nobody waits for it any more')
     assert.deepEqual([(await as(vanna, () => now.end(third))).body.ended, (await now.end(third)).body.ended, (await now.end(third)).body.ended], [false, true, false], 'only by the cashier who asked, once')
     assert.deepEqual([(await as(dara, now.waiting)), (await now.request(third)).body.request.status], [[], 'ended'])
 
@@ -452,10 +454,12 @@ async function check(name, run) {
   await check('the sale and the record of its discount are written together or not at all', async () => {
     const now = await shop(), body = order([line({ percent: 50 })]), { id } = (await now.ask(body)).body.request
     assert.equal((await as(dara, () => now.approve(id))).status, 200)
-    now.sql.exec("CREATE TRIGGER planted BEFORE INSERT ON audit_logs WHEN NEW.action='discount_confirmed' BEGIN SELECT RAISE(ABORT,'planted'); END")
-    assert.notEqual((await now.ring({ ...body, discount_request_id: id })).status, 200)
-    assert.equal(now.sales(), 0)
-    now.sql.exec('DROP TRIGGER planted')
+    for (const write of ["INSERT ON audit_logs WHEN NEW.action='discount_confirmed'", 'UPDATE ON pending_actions WHEN NEW.entity_id IS NOT NULL']) {
+      now.sql.exec(`CREATE TRIGGER planted BEFORE ${write} BEGIN SELECT RAISE(ABORT,'planted'); END`)
+      assert.notEqual((await now.ring({ ...body, discount_request_id: id })).status, 200, write)
+      assert.deepEqual([now.sales(), now.discounts().length, now.sql.prepare('SELECT entity_id FROM pending_actions').get().entity_id], [0, 0, null], write)
+      now.sql.exec('DROP TRIGGER planted')
+    }
     assert.equal((await now.ring({ ...body, discount_request_id: id })).status, 200)
     assert.deepEqual([now.sales(), now.discounts().length], [1, 1])
   })
@@ -529,18 +533,152 @@ async function check(name, run) {
     const now = await shop()
     now.cost(1, 9)
     const pair = (typed) => order([line({ typed }), line({ product: 3, typed: 9.9 })])
-    const told = ({ status, body: { request } }) => ({ status, request: request && { ...request, id: 0, asked: { ...request.asked, lines: request.asked.lines.map((entry) => ({ ...entry, key: '', total_usd: 0 })) } } })
+    const told = ({ status, body: { request } }) => ({ status, request: request && { ...request, id: 0, percent: 0, asked: { ...request.asked, lines: request.asked.lines.map((entry) => ({ ...entry, key: '', total_usd: 0 })) } } })
     const above = await now.ask(pair(9.5)), below = await now.ask(pair(8.5))
     assert.deepEqual(told(above), told(below), 'the same answer above and below the cost, and somebody is asked both times')
+    assert.deepEqual([above.body.request.percent, below.body.request.percent], [3, 8], 'the percentage is what was typed, also when only the cost is in the way')
     assert.equal((await as(dara, now.waiting)).length, 2)
     const mine = (await now.review('GET', '/mine')).body.data.map((row) => JSON.parse(row.payload_json))
-    assert.deepEqual(mine.map(({ percent, item, item_count: count }) => ({ percent, item, count })), [{ percent: null, item: null, count: 2 }, { percent: null, item: null, count: 2 }], 'nor does the list of own requests')
+    assert.deepEqual(mine.map(({ percent, product, item_count: count }) => ({ percent, product, count })), [{ percent: 8, product: 'Serum × 1, Soap × 1', count: 2 }, { percent: 3, product: 'Serum × 1, Soap × 1', count: 2 }], 'nor does the list of own requests')
     for (const [name, wrong] of [['delivery', { is_delivery: true, delivery_fee_usd: 1, delivery_fee_paid_by: 'nobody' }], ['too little paid', { payment_details: [], amount_paid_usd: 0, sale_status: 'completed' }]]) {
       const answers = []
       for (const typed of [9.5, 8.5]) { const { status, body } = await now.ring({ ...order([line({ typed })]), ...wrong }); answers.push([status, body.code ?? body.error]) }
       assert.deepEqual(answers[0], answers[1], `${name}: a sale that would be refused anyway`)
     }
     assert.equal(now.sales(), 0)
+  })
+  const customers = (now) => now.sql.exec("INSERT INTO customers(id,name,phone,is_anonymous) VALUES(7,'Vuthy','012345678',0),(8,'Srey','012999888',0),(9,'General',NULL,1)")
+  await check('a request is a briefing: what, for which customer, why, who and where', async () => {
+    const now = await shop()
+    customers(now)
+    const body = order([line({ product: 3, percent: 40, quantity: 2 })], 0, { customer_id: 7, customer_name: 'Typed by the page', customer_phone: '012345678' })
+    const asked = (await now.ask(body)).body
+    assert.doesNotMatch(JSON.stringify(asked), /Vuthy|Typed/, 'the till is not told its own customer')
+    const [{ created_at: at, ...card }] = await as(dara, now.waiting)
+    assert.match(at, /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/)
+    assert.deepEqual(card, { id: asked.request.id, product: 'Soap', quantity: 2, item_count: 1, price_before_usd: 10, price_after_usd: 6, percent: 40, customer_name: 'Vuthy', reason: 'Regular customer', branch_name: 'Shop',
+      below_cost: false, can_change: true, highest_usd: 10, outcome: 'open', requested_by: 'sok' }, "the customer's own name, not the words of the page")
+    const listed = async (who, url = '/?status=open') => JSON.parse((await as(who, () => now.review('GET', url))).body.data[0].payload_json)
+    assert.equal((await listed(pich)).customer_name, 'Vuthy')
+    for (const [name, seen] of [['a reviewer who may not approve it', await listed(vanna)], ['the cashier', await listed(sok, '/mine')], ['one request', JSON.parse((await as(vanna, () => now.review('GET', `/${asked.request.id}`))).body.data.payload_json)]]) {
+      assert.deepEqual(['customer_name' in seen, 'below_cost' in seen, seen.product], [false, false, 'Soap'], name)
+    }
+    assert.equal((await as(dara, () => now.approve(asked.request.id))).status, 200)
+    const sold = await now.ring({ ...body, customer_id: 8, customer_name: 'Srey', customer_phone: '012999888', discount_request_id: asked.request.id })
+    assert.equal(sold.status, 200, `another customer does not spoil the yes: ${JSON.stringify(sold.body)}`)
+    assert.deepEqual([now.discounts()[0].details.customer_name, (await listed(dara, '/?status=approved')).customer_name], ['Srey', 'Vuthy'], 'the sale names its customer, the request the one it was asked for')
+
+    for (const [name, fields] of [['nobody', {}], ['the general customer', { customer_id: 9 }]]) {
+      assert.equal((await now.ask(order([line({ percent: 40 })], 0, fields))).status, 200)
+      assert.equal((await as(dara, now.waiting)).at(-1).customer_name, null, name)
+    }
+    await now.ask(order([line({ product: GIFT, typed: 1 })]))
+    assert.deepEqual((({ price_before_usd: before, price_after_usd: after, percent }) => [before, after, percent])((await as(dara, now.waiting)).at(-1)), [null, 1, null], 'a product without a price of its own')
+    await now.ask(order([1, 3, COMB, BRUSH, BALM, GIFT].map((product) => line({ product, price: product === GIFT ? 0 : 10, quantity: 2 })), 40))
+    assert.deepEqual((({ product, quantity, item_count: count, price_before_usd: before, price_after_usd: after, percent }) => [product, quantity, count, before, after, percent])((await as(dara, now.waiting)).at(-1)),
+      ['Serum × 2, Soap × 2, Comb × 2, Brush × 2, Balm × 2, +1', 12, 6, 100, 60, 40], 'the whole sale by its sum, and it says that there are more')
+  })
+  const steps = (now) => now.sql.prepare("SELECT * FROM audit_logs WHERE entity='discount_request' ORDER BY id").all().map((row) => ({ step: row.action, request: Number(row.entity_id), by: row.user_name, ...JSON.parse(row.details) }))
+  const outcomes = async (now) => Object.fromEntries((await as(dara, () => now.review('GET', '/?status=all'))).body.data.map((row) => [row.id, JSON.parse(row.payload_json)]))
+  await check('every step leaves one entry, and the request and its sale name each other', async () => {
+    const now = await shop()
+    customers(now)
+    audited.length = 0
+    const body = order([line({ percent: 30 })], 0, { customer_id: 7 })
+    const id = async (fields) => (await now.ask(body, fields)).body.request.id
+    const withdrawn = await id(), told = { product: 'Serum', quantity: 1, item_count: 1, price_before_usd: 10, price_after_usd: 7, percent: 30, limit: 20, below_cost: false, customer_name: 'Vuthy', branch_name: 'Shop', reason: 'Regular customer', requested_by: 'sok' }
+    assert.deepEqual(steps(now), [{ step: 'discount_asked', request: withdrawn, by: 'sok', ...told }])
+    await now.end(withdrawn); await now.end(withdrawn)
+    const replaced = await id(), rejected = await id({ discount_reason: 'Box is dented' })
+    await as(dara, () => now.reject(rejected, 'Too much')); await as(pich, () => now.reject(rejected, 'Me too'))
+    const used = await id()
+    await as(pich, () => now.approve(used)); await as(dara, () => now.approve(used))
+    const here = (await now.ask(order([line({ percent: 35 })]), { admin_username: 'dara', currentPassword: 'dara-right' })).body.request.id
+    assert.deepEqual(steps(now).map(({ step, request, by, note, reviewed_by: reviewer }) => [step, request, by, note, reviewer]), [['discount_asked', withdrawn, 'sok', undefined, undefined], ['discount_withdrawn', withdrawn, 'sok', undefined, undefined],
+      ['discount_asked', replaced, 'sok', undefined, undefined], ['discount_withdrawn', replaced, 'sok', undefined, undefined], ['discount_asked', rejected, 'sok', undefined, undefined], ['discount_rejected', rejected, 'dara', 'Too much', 'dara'],
+      ['discount_asked', used, 'sok', undefined, undefined], ['discount_approved', used, 'pich', undefined, 'pich'], ['discount_asked', here, 'sok', undefined, undefined], ['discount_approved', here, 'dara', undefined, 'dara']])
+    assert.deepEqual(audited, [], 'and no second entry of another kind')
+    for (const { step, request, by, note: _note, reviewed_by: _by, ...entry } of steps(now).slice(0, 8)) assert.deepEqual(entry, { ...told, ...(request === rejected ? { reason: 'Box is dented' } : {}) }, `${step} ${request} ${by}`)
+
+    const sold = await now.ring({ ...body, discount_request_id: used })
+    assert.equal(sold.status, 200, JSON.stringify(sold.body))
+    const [record] = now.discounts()
+    assert.deepEqual([record.entity_id, record.details.request_id, record.details.requested_by, record.details.reviewed_by], [String(sold.body.id), used, 'sok', 'pich'])
+    const row = now.sql.prepare('SELECT * FROM pending_actions WHERE id=?').get(used)
+    assert.deepEqual([row.entity_id, JSON.parse(row.payload_json).receipt_number], [sold.body.id, sold.body.receiptNumber])
+    const late = (await now.ask(order([line({ percent: 31 })]))).body.request.id
+    now.sql.prepare("UPDATE pending_actions SET created_at=datetime('now','-61 minutes') WHERE id=?").run(late)
+    assert.equal((await outcomes(now))[late].outcome, 'expired', 'also before the next request clears it away')
+    now.sql.prepare("UPDATE pending_actions SET reviewed_at=datetime('now','-61 minutes') WHERE id=?").run(here)
+    await now.ask(order([line({ percent: 32 })]))
+    const now_ = await outcomes(now)
+    assert.deepEqual([withdrawn, replaced, rejected, used, late, here].map((key) => [now_[key].outcome, now_[key].receipt_number]), [['withdrawn', undefined], ['asked_again', undefined], ['rejected', undefined], ['used', sold.body.receiptNumber],
+      ['expired', undefined], ['not_used', undefined]], 'a request that was never used says why')
+  })
+  await check('an entry is no sign of a price below cost', async () => {
+    const now = await shop()
+    now.cost(1, 9)
+    const count = () => now.discounts().length
+    for (const typed of [9.5, 8.5]) {
+      const before = count(), body = order([line({ typed })])
+      const { id } = (await now.ask(body)).body.request
+      await as(dara, () => now.approve(id))
+      assert.equal((await now.ring({ ...body, discount_request_id: id })).status, 200)
+      assert.equal(count(), before + 1, `asked for ${typed}`)
+      await as(dara, async () => assert.equal((await now.ring({ ...order([line({ typed })]), ...unpaid })).status, 200))
+      assert.equal(count(), before + 2, `an administrator at ${typed}`)
+      const added = line({ product: 1, typed })
+      await as(dara, async () => assert.deepEqual(said(await send(now, 'items', { items: [added] })), [200, 'saved']))
+      assert.equal(count(), before + 3, `an administrator adds one at ${typed}`)
+      await as(dara, async () => assert.deepEqual(said(await send(now, 'amendments', { sale_item_id: now.line(now.saleId()).id, kind: 'line_updated', selling_price_input_usd: typed - 0.1, pricing_quote: line({ typed: cents4(typed - 0.1) }).pricing_quote })), [200, 'saved']))
+      assert.equal(count(), before + 4, `an administrator changes one to ${typed - 0.1}`)
+      assert.deepEqual((({ request_id: request, product, price_before_usd: from, price_after_usd: to, reviewed_by: by }) => [request, product, from, to, by])(now.discounts().at(-1).details), [null, 'Serum', 10, cents4(typed - 0.1), 'dara'])
+    }
+    assert.equal(now.discounts().every((entry) => /^\d+$/.test(entry.entity_id)), true)
+    const { projectAcquisitionCosts } = load('lib/acquisitionCostAccess.ts')
+    const entries = now.sql.prepare("SELECT action, details, new_value FROM audit_logs WHERE entity='discount_request' OR action='discount_confirmed'").all().map((row) => ({ ...row }))
+    assert.match(JSON.stringify(entries), /below_cost/, 'an administrator reads it')
+    assert.doesNotMatch(JSON.stringify(projectAcquisitionCosts(entries, sok)), /cost/, 'somebody without the cost right does not')
+    const history = await as(seller, () => now.review('GET', '/mine')), records = await as(seller, () => now.records(now.saleId()))
+    assert.equal(records.status, 200, JSON.stringify(records.body))
+    assert.match(JSON.stringify(records.body), /discount_approved/)
+    assert.doesNotMatch(JSON.stringify([history.body, records.body]), /below|_cost/)
+  })
+  await check('answered with another price: the yes is good for exactly that price', async () => {
+    const now = await shop(), change = (id, fields, who = dara) => as(who, () => now.review('POST', `/${id}/approve`, fields))
+    const body = order([line({ percent: 50, quantity: 2 }), line({ product: 3 })]), { id } = (await now.ask(body)).body.request
+    for (const price of [-1, 'x', null, '', 10.01, {}, true]) assert.deepEqual((({ status, body: { code } }) => [status, code])(await change(id, { price_usd: price })), [400, 'discount_price_invalid'], JSON.stringify(price))
+    assert.equal((await change(id, { price_usd: 6, note: 'x'.repeat(201) })).body.code, 'reason_too_long')
+    assert.deepEqual([now.statuses(), steps(now).length], [['open'], 1])
+    assert.equal((await change(id, { price_usd: 6 }, sok)).status, 403)
+    assert.equal((await change(id, { price_usd: 6, note: ' Not lower ' })).status, 200)
+    assert.equal((await change(id, { price_usd: 5 }, pich)).status, 409, 'the first answer counts')
+    const { request } = (await now.request(id)).body
+    assert.deepEqual([request.status, request.by, request.answer.price_usd, request.answer.percent, request.answer.note, request.answer.asked.lines.map((entry) => entry.total_usd), request.asked.lines.map((entry) => entry.total_usd)],
+      ['approved', 'dara', 6, 40, 'Not lower', [12, 10], [10, 10]])
+    assert.doesNotMatch(JSON.stringify(request), /cost/)
+    assert.deepEqual((({ step, by, price_after_usd: asked, price_answered_usd: answered, percent_answered: percent, note }) => [step, by, asked, answered, percent, note])(steps(now).at(-1)), ['discount_changed', 'dara', 5, 6, 40, 'Not lower'])
+    const at = (typed) => { const items = [{ ...line({ typed, quantity: 2 }), client_line_key: body.items[0].client_line_key }, body.items[1]]; return { ...body, items, ...paidFor(items), discount_request_id: id } }
+    for (const [name, sale] of [['the price asked for', { ...body, discount_request_id: id }], ['one cent less', at(5.99)], ['one cent more', at(6.01)]]) assert.equal((await now.ring(sale)).body.code, 'discount_ok_required', name)
+    const sold = await now.ring(at(6))
+    assert.equal(sold.status, 200, JSON.stringify(sold.body))
+    assert.deepEqual((({ price_after_usd: price, price_asked_usd: asked, note, reviewed_by: by }) => [price, asked, note, by])(now.discounts()[0].details), [6, 5, 'Not lower', 'dara'])
+
+    const whole = order([line({ quantity: 2 }), line({ product: 3, percent: 10 })], 9), { id: sale } = (await now.ask(whole)).body.request
+    assert.deepEqual((({ price_before_usd: before, price_after_usd: after, highest_usd: highest }) => [before, after, highest])((await as(dara, now.waiting))[0]), [30, 20, 29], 'the discount of the line stays')
+    assert.equal((await change(sale, { price_usd: 29.5 })).body.code, 'discount_price_invalid')
+    assert.equal((await change(sale, { price_usd: 23 })).status, 200)
+    assert.deepEqual([(await now.request(sale)).body.request.answer.asked.discount_usd, (await now.ring({ ...whole, discount_request_id: sale })).body.code], [6, 'discount_ok_required'])
+    assert.equal((await now.ring({ ...whole, discount_usd: 6, ...paidFor(whole.items, 6), discount_request_id: sale })).status, 200)
+
+    const { id: two } = (await now.ask(order([line({ percent: 30 }), line({ product: 3, percent: 40 })]))).body.request
+    assert.equal((await as(dara, now.waiting))[0].can_change, false, 'one number cannot answer two prices')
+    assert.equal((await change(two, { price_usd: 12 })).body.code, 'discount_price_invalid')
+    assert.equal((await change(two, {})).status, 200)
+    const { id: free } = (await now.ask(order([line({ product: GIFT, typed: 1 })]))).body.request
+    assert.deepEqual((({ can_change: can, highest_usd: highest }) => [can, highest])((await as(dara, now.waiting))[0]), [true, null], 'a product without a price has no highest one')
+    assert.equal((await change(free, { price_usd: 6.491 })).status, 200)
+    assert.deepEqual((({ price_usd: price, percent }) => [price, percent])((await now.request(free)).body.request.answer), [6.5, null], 'whole cents, as the till types a price')
   })
   await check('only an administrator changes the limit', () => {
     assert.equal(adminKeys.firstChangedAdminOnlySettingKey(['pos_discount_admin_percent'], {}, () => '90'), 'pos_discount_admin_percent')

@@ -34,7 +34,7 @@ export interface PendingActionRow {
   payload_json: string
   expected_entity_state_json?: string | null
   summary: string | null
-  status: PendingActionStatus
+  status: PendingActionStatus | 'ended'
   requested_by: number | null
   requested_by_name: string | null
   reviewed_by: number | null

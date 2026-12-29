@@ -1,7 +1,7 @@
 import { executeStockTransaction, PRICE_NEEDS_OK, stockTransactionStatementCount, stoppedForPrice } from '../lib/stockTransaction'
 import { loyaltyAccrualSql, loyaltyPointsEnabled as isLoyaltyEnabled } from '../lib/loyaltyEligibility'
 import { checkPointsDiscount } from '../lib/pointsRedemptionRule'
-import { askForDiscount, checkSaleDiscount, discountApprovers, discountedLines, discountRequestForTill, editedDiscountRefusal, endDiscountRequest, oldSaleDiscountLine, ownDiscountRequest, readDiscountAsk, recordedDiscountLines, waitingDiscounts } from '../lib/discountApproval'
+import { askForDiscount, checkEditedDiscount, checkSaleDiscount, discountApprovers, discountedLines, discountRequestForTill, discountUsedStatement, endDiscountRequest, oldSaleDiscountLine, ownDiscountRequest, readDiscountAsk, recordedDiscountLines, waitingDiscounts } from '../lib/discountApproval'
 import type { DiscountedLine } from '../lib/discountLimit'
 import { confirmByAdmin } from '../lib/destructiveStepUp'
 import { productStockGuardAnswer, productStockGuardError } from '../lib/productStockGuard'
@@ -580,6 +580,13 @@ app.get('/create-receipt', async (c) => {
   if (!sale || !sale.items.length) return c.json({ committed: false, code: 'sale_incomplete' })
   return c.json({ committed: true, response: { id:receipt.id, receiptNumber:sale.receipt_number, duplicate:true, sale } })
 })
+
+/** How the history names a discount given on a recorded sale (lib/discountApproval.ts). */
+const discountedSaleWords = (sale: object, lines: readonly object[]) => {
+  const { customer_name: customer, branch_name: branch } = sale as { customer_name?: unknown; branch_name?: unknown }
+  const names = new Map((lines as readonly { product_id?: unknown; product_name?: unknown }[]).map((line) => [Number(line.product_id), String(line.product_name || '')]))
+  return { nameOf: (productId: number) => names.get(productId) || '', customerName: String(customer || '') || null, branchName: String(branch || '') || null }
+}
 
 /** The one sentence of the riel cash rule (owner, 27 Oct 2026); the till restates it from the language pack by its code. */
 const RIEL_CASH_REFUSAL = 'Riel paid in cash must be whole 100 riel notes.'
@@ -1215,9 +1222,10 @@ const recordSale = async (c: AmendmentContext): Promise<Response> => {
   subtotalUsd = sumMoney4(priced.map(line => line.lineTotalUsd))
   const discountUsd = newSaleMoney4(body.discount_usd)
   const discountLines = discountedLines(pricingPool, pricingQuantities, exactPricing, (productId) => productMap.get(productId))
+  const discountedName = (productId: number) => productMap.get(productId)?.name || ''
   if (ask) {
-    const nameOf = (key: string) => { const item = normalized.find((line) => line.client_line_key === key); return productMap.get(item?.product_id ?? 0)?.name || '' }
-    const answer = await askForDiscount(c.env, db, { user, requestId: clientRequestId!, branch: { id: saleHeaderBranchId, name: saleBranchRows[0].name }, lines: discountLines, nameOf, saleDiscountUsd: discountUsd, ...ask,
+    const answer = await askForDiscount(c.env, db, { user, requestId: clientRequestId!, branch: { id: saleHeaderBranchId, name: saleBranchRows[0].name }, customer: customer ? { id: customer.id, name: customer.name } : null,
+      lines: discountLines, nameOf: discountedName, saleDiscountUsd: discountUsd, ...ask,
       // An administrator who stands at this till confirms with a user name and password instead of being asked elsewhere.
       confirm: async () => {
         if (body.admin_username == null) return null
@@ -1227,7 +1235,6 @@ const recordSale = async (c: AmendmentContext): Promise<Response> => {
     if (answer instanceof Response) return answer
     if (!answer) return c.json({ request: null })
     c.executionCtx.waitUntil(broadcast(c.env, 'pendingActions', { id: answer.id, status: answer.status, action: 'discount' }))
-    if (answer.status === 'approved') await audit(c.env, answer.reviewed_by, answer.reviewed_by_name, 'approve', 'pending_action', answer.id, answer)
     return c.json({ request: discountRequestForTill(answer) })
   }
   const discountKhr = body.discount_khr === undefined ? multiplyMoney4(discountUsd,exchangeRate) : newSaleMoney4(body.discount_khr)
@@ -1493,7 +1500,8 @@ const recordSale = async (c: AmendmentContext): Promise<Response> => {
     throw error
   }
   // A refusal is not answered here: it is the last statement of the write (PRICE_NEEDS_OK).
-  const discountCheck = await checkSaleDiscount(db, { user, lines: discountLines, saleDiscountUsd: discountUsd, branchId: saleHeaderBranchId, requestId: clientRequestId, approval: body.discount_request_id })
+  const discountCheck = await checkSaleDiscount(db, { user, lines: discountLines, saleDiscountUsd: discountUsd, branchId: saleHeaderBranchId, requestId: clientRequestId, approval: body.discount_request_id,
+    nameOf: discountedName, customerName: saleCustomerName, branchName: branchRow?.name || null })
   // Same fold as the search_normalized param below; a function so a
   // receipt-race retry can refold it around the new number.
   const saleSearchNormalizedFor = (searchReceiptNumber: string) => normalizeSearchText(
@@ -1681,8 +1689,9 @@ const recordSale = async (c: AmendmentContext): Promise<Response> => {
       sale_write_key: saleWriteKey,
     } as Record<string, unknown>,
   }
-  const saleDiscountAudit = (discountReceiptNumber: string) => 'confirmed' in discountCheck && discountCheck.confirmed
-    ? buildAuditStatement(offlineOwner.actor_id, actorSnapshot(user), 'discount_confirmed', 'sale', null, { receipt_number: discountReceiptNumber, ...discountCheck.confirmed }, undefined, { entityIdSubquery: {
+  const saleDiscount = 'confirmed' in discountCheck ? discountCheck.confirmed : null
+  const saleDiscountAudit = (discountReceiptNumber: string) => saleDiscount
+    ? buildAuditStatement(offlineOwner.actor_id, actorSnapshot(user), 'discount_confirmed', 'sale', null, { receipt_number: discountReceiptNumber, ...saleDiscount }, undefined, { entityIdSubquery: {
       sql: "(SELECT CAST(id AS TEXT) FROM sales WHERE client_request_id = @sale_write_key AND client_request_id <> '')", params: { sale_write_key: saleWriteKey } } })
     : null
   const saleDiscountAuditStatement = saleDiscountAudit(receiptNumber)
@@ -2009,7 +2018,8 @@ const recordSale = async (c: AmendmentContext): Promise<Response> => {
             ), 0) = @item_count
             THEN 1 ELSE json_extract('sale_create_incomplete', '$') END`,
       params: { sale_write_key: saleWriteKey, item_count: priced.length },
-    }, saleCreationAuditStatement, ...(saleDiscountAuditStatement ? [saleDiscountAuditStatement] : []), ...('refusal' in discountCheck ? [PRICE_NEEDS_OK] : []))
+    }, saleCreationAuditStatement, ...(saleDiscountAuditStatement ? [saleDiscountAuditStatement] : []), ...(saleDiscount?.request_id ? [discountUsedStatement(saleDiscount.request_id, saleWriteKey)] : []),
+    ...('refusal' in discountCheck ? [PRICE_NEEDS_OK] : []))
     // Receipt-race retry. A failed batch rolled back completely, so re-running
     // it with a fresh number re-evaluates every guard (stock, pricing,
     // customer) from scratch. Retry ONLY when the failure is attributable to
@@ -2231,7 +2241,7 @@ app.get('/discount-requests/:id', async (c) => {
 })
 
 app.post('/discount-requests/:id/end', async (c) => {
-  const ended = await endDiscountRequest(getDb(c.env), c.req.param('id'), Number(c.get('user').id))
+  const ended = await endDiscountRequest(getDb(c.env), c.req.param('id'), c.get('user'))
   if (ended) c.executionCtx.waitUntil(broadcast(c.env, 'pendingActions', { id: Number(c.req.param('id')), status: 'ended', action: 'discount' }))
   return c.json({ ended })
 })
@@ -3979,9 +3989,10 @@ app.post('/:id/items', async (c) => {
     const old=parseSaleItemPricing(row.pricing_snapshot_json)!
     row.pricing_snapshot_json=serializeSaleItemPricing(old.pool,old.quantities,old.line_key,finalAllocation)
   }
-  const discountRefusal = await editedDiscountRefusal(db, user, {
+  const { refusal: discountRefusal, confirmed: discountGiven } = await checkEditedDiscount(db, user, {
     lines: recordedDiscountLines([...precisionBasket.lines, ...planned.map((line) => ({ pricing_snapshot_json: line.pricingSnapshotJson, cost_price_usd: line.costPriceUsd, cost_price_khr: line.costPriceKhr }))]),
-    changed: new Set(addedPool.lines.map((line) => line.line_key)), saleDiscountUsd: Number(sale.money_precision_version) === 1 ? Number(sale.discount_usd) || 0 : 0, lessIsLeft: false })
+    changed: new Set(addedPool.lines.map((line) => line.line_key)), saleDiscountUsd: Number(sale.money_precision_version) === 1 ? Number(sale.discount_usd) || 0 : 0, lessIsLeft: false,
+    ...discountedSaleWords(sale, [...precisionBasket.lines, ...planned.map((line) => ({ product_id: line.productId, product_name: line.productName }))]) })
 
   // ---- The amendment ledger entries for this addition (S4-30).
   //
@@ -4174,6 +4185,7 @@ app.post('/:id/items', async (c) => {
       { sql: 'DELETE FROM sale_mutation_guards', params: {} },
       { sql: 'DELETE FROM sale_bulk_guards', params: {} },
     )
+    if (discountGiven) atomicStatements.push(buildAuditStatement(Number(user.id), actorSnapshot(user), 'discount_confirmed', 'sale', saleId, discountGiven))
     if (discountRefusal) atomicStatements.push(PRICE_NEEDS_OK)
     batchResults = await executeStockTransaction(db, atomicStatements, 'retry') as typeof batchResults
   } catch (error) {
@@ -5142,7 +5154,7 @@ app.post('/:id/amendments', async (c) => {
   let pricingRowsAfter=precisionBasket!.lines.map(row=>({...row}))
   const discountToCheck=new Set<string>() // lines that are new, cheaper or more than before, or got a price of their own where the shop has none
   const oldSaleLines:DiscountedLine[]=[]
-  let discountRefusal:Awaited<ReturnType<typeof editedDiscountRefusal>>=null
+  let discountCheck:Awaited<ReturnType<typeof checkEditedDiscount>>|null=null
   const repricedPools=new Map<string,{pool:CapturedPricingPool;quantities:Record<string,number>}>()
   const historicalBasket=Number((sale as Record<string,unknown>).money_precision_version)===0
   const historicalBaseline=historicalBasket?recordedHistoricalLineTotal(line as Record<string,unknown>):null
@@ -5531,8 +5543,8 @@ app.post('/:id/amendments', async (c) => {
     const existingPricingRows=pricingRowsAfter.filter(row=>Number(row.id)>0)
     if (existingPricingRows.length) statements.push(...pricingRowsStatements(saleId,existingPricingRows))
     }
-    discountRefusal=await editedDiscountRefusal(db,user,{lines:[...recordedDiscountLines(pricingRowsAfter),...oldSaleLines],changed:discountToCheck,
-      saleDiscountUsd:historicalBasket?0:Number(sale.discount_usd)||0,lessIsLeft:subtotalAfterUsd<subtotalBeforeUsd})
+    discountCheck=await checkEditedDiscount(db,user,{lines:[...recordedDiscountLines(pricingRowsAfter),...oldSaleLines],changed:discountToCheck,
+      saleDiscountUsd:historicalBasket?0:Number(sale.discount_usd)||0,lessIsLeft:subtotalAfterUsd<subtotalBeforeUsd,...discountedSaleWords(sale,pricingRowsAfter)})
     if (replacementLines) {
       replacementLines[0].pricingSnapshotJson=String(pricingRowsAfter.find(row=>Number(row.id)===0)!.pricing_snapshot_json)
       const finalPlan=planSaleLineAddition({saleId,saleStatus,lines:replacementLines,exchangeRate,userId:user?.id??null,userName:actorSnapshot(user)})
@@ -5605,7 +5617,8 @@ app.post('/:id/amendments', async (c) => {
       { sql: 'DELETE FROM sale_bulk_guards', params: {} },
     ]
     if (!writesStock) amendmentStatements.push(ordinaryBusinessMaintenanceGuard)
-    if (discountRefusal) amendmentStatements.push(PRICE_NEEDS_OK)
+    if (discountCheck?.confirmed) amendmentStatements.push(buildAuditStatement(Number(user.id), actorSnapshot(user), 'discount_confirmed', 'sale', saleId, discountCheck.confirmed))
+    if (discountCheck?.refusal) amendmentStatements.push(PRICE_NEEDS_OK)
     await (writesStock ? executeStockTransaction(db, amendmentStatements, 'retry') : db.batch(amendmentStatements))
   } catch (error) {
     const retry = await db.prepare(`SELECT request_digest,response_json FROM sale_mutation_receipts
@@ -5616,7 +5629,7 @@ app.post('/:id/amendments', async (c) => {
       return c.json(storedMutationResponse(retry.response_json))
     }
     if (retry) return c.json({ error: 'client_request_id was already used with different amendment data.', code: 'idempotency_conflict' }, 409)
-    if (discountRefusal && stoppedForPrice(error)) return c.json(discountRefusal, 409)
+    if (discountCheck?.refusal && stoppedForPrice(error)) return c.json(discountCheck.refusal, 409)
     const stockGuard = productStockGuardError(error)
     if (stockGuard) return c.json({ error: stockGuard.message, code: stockGuard.code }, 409)
     const damagedRefusal = soldDamagedLotRefusal(error)

@@ -124,7 +124,7 @@ import { changeWasTyped, typedChangeAmounts, typedChangeProblem } from './posAct
 import { customerIsGone, customerSetAside, typedCustomerPatch, withoutGoneCustomer, type SetAsideCustomer } from './posOrderCustomer.ts'
 import { newSaleRequestId, ordersFromOtherTab, savedSaleIsSent, savedSalePaidOtherwise, type OtherTabNews } from './posOrderTabs.ts'
 import type { DiscountRequest } from '../../api/discountRequestTransport.ts'
-import { cartDiscountLines, typedPriceFields } from './discountRequest.ts'
+import { cartAtPrice, cartDiscountLines, typedPriceFields } from './discountRequest.ts'
 import { useDiscountApproval } from './useDiscountApproval.tsx'
 import { contactDisplayAddress, deliveryDisplayAddress } from '../contacts/contactOptionUtils.ts'
 import { filterSelectableCustomerRows, isAnonymousCustomerIdentity, isSelectableCustomerIdentity } from '../../utils/customerIdentity.ts'
@@ -3295,9 +3295,10 @@ export default function POS() {
     : Math.round(parseFloat(active.discountKhr) || CURRENCY.usdToKhr(discUsd, exchangeRate))
   const discountLines = useMemo(() => cartDiscountLines(active.cart, pricedCart.quotes, getCartLineId), [active.cart, pricedCart.quotes])
   const discountApproval = useDiscountApproval({
-    orders, order: active, orderNumber: (id) => t('pos_order_n').replace('{n}', String(orders.findIndex((order) => order.id === id) + 1)), lines: discountLines, quotes: pricedCart.quotes, keyOf: getCartLineId,
+    orders, order: active, lines: discountLines, quotes: pricedCart.quotes, keyOf: getCartLineId, customerId: isSelectableCustomerIdentity(active.customer) ? active.customer.id || null : null,
     saleDiscountUsd: discUsd, setting: settings.pos_discount_admin_percent, branchId: cartTotals.branchIds.length === 1 ? cartTotals.branchIds[0] : null, exchangeRate, isAdmin: isAdminControlUser(user),
-    patchOrder: (id, patch) => setOrders((previous) => previous.map((order) => order.id === id ? { ...order, ...patch } : order)), updatePrices: (id) => updateOrderPrices(id), rereadLimit: () => { void loadSettings({ force: true }).catch(() => {}) }, askForPassword, notify, t,
+    patchOrder: (id, patch) => setOrders((previous) => previous.map((order) => order.id === id ? { ...order, ...patch } : order)), updatePrices: (id) => updateOrderPrices(id), rereadLimit: () => { void loadSettings({ force: true }).catch(() => {}) }, askForPassword, notify, fmtUSD, t,
+    setPrice: (lineKey, usd) => lineKey === null ? handleDiscountUsd(usd === null ? '' : String(usd)) : patchActive({ cart: cartAtPrice(active.cart, lineKey, usd, promotionRules, exchangeRate) }),
   })
   const membershipDiscUsd = moneyVersion === 1 ? v1Basket.totals?.membershipDiscUsd ?? 0 : parseFloat(active.membershipDiscountUsd) || 0
   const membershipDiscKhr = moneyVersion === 1 ? v1Basket.totals?.membershipDiscKhr ?? 0 : Math.round(parseFloat(active.membershipDiscountKhr) || CURRENCY.usdToKhr(membershipDiscUsd, exchangeRate))

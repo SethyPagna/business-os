@@ -318,6 +318,27 @@ const ENTITY_FIELD_LABEL_KEYS: Record<string, [string, string]> = {
   // What a removal was: Count, Broken or Lost (cloudflare/src/lib/lossSorting.ts).
   removal_kind: ['stock_reason_counts_as', 'Counts as'],
   marks: ['stock_reason_counts_as', 'Counts as'],
+  // A discount that was asked for or given (cloudflare/src/lib/discountApproval.ts).
+  sale: ['sale', 'Sale'],
+  product: ['product', 'Product'],
+  quantity: ['quantity', 'Quantity'],
+  item_count: ['product_lines', 'Product lines'],
+  whole_sale: ['pos_discount_whole_sale', 'Whole sale'],
+  price_before_usd: ['audit_price_before', 'Price before'],
+  price_after_usd: ['audit_price_after', 'Price after'],
+  price_asked_usd: ['audit_price_asked', 'Price asked for'],
+  price_answered_usd: ['audit_price_answered', 'Price approved'],
+  percent: ['record_discount_percent', 'Discount (%)'],
+  percent_answered: ['audit_percent_answered', 'Discount approved (%)'],
+  limit: ['audit_discount_limit', 'Limit (%)'],
+  below_cost: ['approval_below_cost', 'Below cost'],
+  branch_name: ['branch', 'Branch'],
+  note: ['note', 'Note'],
+  requested_by: ['requested_by', 'Requested by'],
+  reviewed_by: ['reviewed_by', 'Reviewed by'],
+  reviewed_at: ['audit_answered_at', 'Answered at'],
+  request_id: ['audit_request_number', 'Request no.'],
+  receipt_number: ['receipt_number', 'Receipt number'],
 }
 
 /**
@@ -411,6 +432,8 @@ export function entityFieldLabel(field: string, label: LabelFn): string {
 /** Columns that store a word of a fixed list, with the pack's word for it. */
 const ENTITY_VALUE_LABEL_KEYS: Record<string, Record<string, [string, string]>> = {
   removal_kind: { count: ['stock_reason_no_loss', 'No loss'], broken: ['stock_kind_broken', 'Broken'], lost: ['stock_kind_lost', 'Lost'] },
+  below_cost: { Yes: ['yes', 'Yes'], No: ['no', 'No'] },
+  whole_sale: { Yes: ['yes', 'Yes'] },
 }
 
 /** What a saved reason counted as and counts as now, in the line the server writes: "Water damage: not set -> broken; Expired: broken -> removed" (markHistory in cloudflare/src/lib/stockReason.ts). */

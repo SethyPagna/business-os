@@ -1,4 +1,5 @@
 import Sentences from '../shared/Sentences.tsx'
+import { useNoApprovalPopups } from '../shared/waitingApprovals.ts'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { priceText } from '../../utils/pricing.ts'
 import { createPortal } from 'react-dom'
@@ -472,6 +473,7 @@ export default function SaleDetailModal({
     return claimSyncProblemPresentation(statusRecoveryOwner)
   }, [pendingStatus, statusRecoveryOwner?.actorId, statusRecoveryOwner?.requestId, statusRecoveryOwner?.problem.errorId, statusRecoveryOwner?.problem.channel, statusRecoveryOwner?.problem.code])
   const { navigateTo, user, authReady, notify } = useApp() as { navigateTo?: (page: string, anchor?: string) => void; user?: SaleSecurityUser | null; authReady: boolean; notify?: (message: string, kind?: string) => void }
+  useNoApprovalPopups()
   const securityFingerprint = saleSecurityFingerprint(user, authReady)
   const moneyCapability = useSaleMoneyCapability(Boolean(sale && user && authReady), securityFingerprint, sale?.money_precision_version !== 1)
   const savedMoneyVersion = sale?.money_precision_version === 1 ? 1 : 0

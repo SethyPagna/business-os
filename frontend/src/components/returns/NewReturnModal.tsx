@@ -1,5 +1,6 @@
 // ── NewReturnModal ───────────────────────────────────────────────────────────
 import Sentences from '../shared/Sentences.tsx'
+import { useNoApprovalPopups } from '../shared/waitingApprovals.ts'
 import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle.js'
 import { priceText } from '../../utils/pricing.ts'
 import Banknote from 'lucide-react/dist/esm/icons/banknote.js'
@@ -368,6 +369,7 @@ function lineReturnQuantities(item: SaleItemRow, recorded: number, v1: boolean):
 
 export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, initialReceiptQuery }: NewReturnModalProps) {
   const { user, t, settings, fmtKHR, getPermissionTier } = useApp()
+  useNoApprovalPopups()
   const canUseShifts = typeof getPermissionTier !== 'function' || getPermissionTier('pos') === 'full' || getPermissionTier('sales') === 'full'
   const T = (key: string, fallback: string): string => {
     const value = typeof t === 'function' ? t(key) : undefined

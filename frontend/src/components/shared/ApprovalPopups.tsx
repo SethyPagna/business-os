@@ -5,12 +5,13 @@ import { useApp } from '../../app/AppContextCore.tsx'
 import ApprovalCard from './ApprovalCard.tsx'
 import { closeApprovalPopup, useWaitingApprovals, watchWaitingApprovals } from './waitingApprovals.ts'
 
-/** The requests that wait for this person, on every page. A new one comes under the first, so it never lies over the first one's buttons, and it takes no focus from what is being typed. */
+/** The requests that wait for this person, on every page but the till and an open sale or return: there only the bell counts them. A new one comes under the first, so it never lies
+ * over the first one's buttons, and it takes no focus from what is being typed. */
 export default function ApprovalPopups() {
-  const { t } = useApp() as { t: (key: string) => string }
-  const { waiting, closed, bellOpen } = useWaitingApprovals()
+  const { t, page = '' } = useApp() as { t: (key: string) => string; page?: string }
+  const { waiting, closed, bellOpen, busyPages } = useWaitingApprovals()
   useEffect(() => watchWaitingApprovals(), [])
-  const shown = bellOpen ? [] : waiting.filter((request) => !closed.has(request.id))
+  const shown = bellOpen || page === 'pos' || busyPages.includes(page) ? [] : waiting.filter((request) => !closed.has(request.id))
   if (!shown.length) return null
   return createPortal((
     // The room around the cards is for their shadow; what lies under it stays usable.

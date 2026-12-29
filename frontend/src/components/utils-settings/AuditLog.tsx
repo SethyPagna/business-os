@@ -49,6 +49,7 @@ import {
 } from '../../utils/auditLogView.ts'
 import AuditFieldDiffLine from './AuditFieldDiffLine.tsx'
 import FailedSignInLines from './FailedSignInLines.tsx'
+import { discountEntryText } from '../../utils/discountRequestText.ts'
 import { failedSignInSummary, parseFailedSignIn } from '../../utils/failedSignIn.ts'
 import { fmtDayFirst, fmtTimezoneLabel } from '../../utils/formatters.ts'
 import { BUSINESS_TIME_ZONE } from '../../constants.ts'
@@ -110,6 +111,7 @@ interface AppContextValue {
     username?: unknown
   } | null
   hasPermission?: (permission: string) => boolean
+  fmtUSD: (amount: number) => string
 }
 
 interface DetailRowProps {
@@ -277,9 +279,11 @@ function auditReason(log: AuditLogRow): string | null {
   return null
 }
 
-function readableSummary(log: AuditLogRow, label: LabelFn): string | null {
+function readableSummary(log: AuditLogRow, label: LabelFn, fmtUSD: (amount: number) => string): string | null {
   const failedSignIn = parseFailedSignIn(log.action, log.details)
   if (failedSignIn) return failedSignInSummary(failedSignIn, label)
+  const discount = discountEntryText(log, { t: (key) => label(key, ''), fmtUSD })
+  if (discount) return discount
   const parsed = parseLogJson(log.new_value)
   if (isRecord(parsed)) {
     const keys = ['name', 'receiptNumber', 'returnNumber', 'username', 'reason', 'status', 'branch', 'destinationDir', 'sourceDir', 'notes', 'platform', 'membershipNumber']
@@ -346,7 +350,7 @@ const AUDIT_SCOPE_LABELS: Record<AuditScope, [string, string]> = {
 }
 
 export default function AuditLog() {
-  const { t, user, language, hasPermission } = useApp()
+  const { t, user, language, hasPermission, fmtUSD } = useApp()
   // E3: renders inside Review & Logs now -- lifecycle keys on that page.
   const isActive = useIsPageActive('review')
   const isAdmin = isAdminControlUser(user)
@@ -614,10 +618,10 @@ export default function AuditLog() {
         action: actionLabel(log.action),
         device: auditDeviceLabel(log, copy),
         timezone: auditTimezoneLabel(log),
-        summary: readableSummary(log, vocab) || '',
+        summary: readableSummary(log, vocab, fmtUSD) || '',
       })),
     })
-  }, [actionLabel, copy, vocab])
+  }, [actionLabel, copy, vocab, fmtUSD])
 
   const handleRefresh = useCallback(() => {
     void load(false)
@@ -708,7 +712,7 @@ export default function AuditLog() {
               <DetailRow label={copy('audit_scope_section', 'Section')} value={detailLog.section ? sectionLabel(detailLog.section) : null} />
               <DetailRow label={copy('entry', 'Entry', 'លំដាប់')} value={`#${Number(detailLog.id || 0)}`} />
               <DetailRow label={t('reason') || 'Reason'} value={historyField(auditReason(detailLog))} />
-              <DetailRow label={t('summary') || 'Summary'} value={historyField(readableSummary(detailLog, vocab))} />
+              <DetailRow label={t('summary') || 'Summary'} value={historyField(readableSummary(detailLog, vocab, fmtUSD))} />
             </div>
           </div>
         </div>
@@ -927,7 +931,7 @@ export default function AuditLog() {
                   {group.rows.map((log) => {
                     const rowId = String(log.id)
                     const open = expandedId === rowId
-                    const summary = readableSummary(log, vocab)
+                    const summary = readableSummary(log, vocab, fmtUSD)
                     return (
                       <li key={rowId}>
                         <button

@@ -64,7 +64,13 @@ export const AUDIT_ACTION_LABELS: Record<string, [string, string]> = {
   action_redo: ['redo', 'Redo'],
   // A protected action (restore, reset, retention change, forced maintenance clear) that the admin or password check refused.
   step_up_refused: ['step_up_refused', 'Protected action refused'],
-  discount_confirmed: ['discount_confirmed', 'Discount approved'],
+  discount_confirmed: ['discount_confirmed', 'Discount given'],
+  // The steps of a request for a discount (cloudflare/src/lib/discountApproval.ts).
+  discount_asked: ['audit_discount_asked', 'Discount asked for'],
+  discount_approved: ['audit_discount_approved', 'Discount approved'],
+  discount_changed: ['audit_discount_changed', 'Another price approved'],
+  discount_rejected: ['audit_discount_rejected', 'Discount rejected'],
+  discount_withdrawn: ['audit_discount_withdrawn', 'Request withdrawn'],
   // 6.0.992: a locked return's money details were updated (never "format" on screen, owner 27 Oct 2026).
   return_money_convert: ['return_convert_title', 'Update money details'],
   // 6.0.1041: a read-switch flip (PUT /api/runtime/read-switches) writes this action under the 'read_switch' entity.
@@ -137,6 +143,7 @@ export const AUDIT_ENTITY_LABELS: Record<string, [string, string]> = {
   return_reason: ['reason', 'Reason'],
   sale: ['sale', 'Sale'],
   sale_item: ['sale_item', 'Sale item'],
+  discount_request: ['discount_request', 'Discount request'],
   stock: ['stock', 'Stock'],
   stock_transfer: ['stock_transfer', 'Stock Transfer'],
   stock_session: ['stock_in_session', 'Stock-in session'],

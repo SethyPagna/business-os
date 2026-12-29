@@ -8,6 +8,11 @@ import { getHubDestinations, hubAnchor } from '../shared/hubNavigation.ts'
 import { REVIEW_TIER_KEYS } from '../../utils/permissions.ts'
 import { entityFieldLabel, entityFieldValue } from '../../utils/entityRecords.ts'
 import { buildAuditFieldDiff } from '../../utils/auditLogFieldDiff.ts'
+import type { WaitingDiscount } from '../../api/discountRequestTransport.ts'
+import { discountOutcomeText } from '../../utils/discountRequestText.ts'
+import { priceText } from '../../utils/pricing.ts'
+import { saleLinkTarget } from '../sales/salesFocus.ts'
+import ApprovalCard from '../shared/ApprovalCard.tsx'
 import AuditFieldDiffLine from '../utils-settings/AuditFieldDiffLine.tsx'
 import { fmtDateTime24, parseServerTimestampMs } from '../../utils/formatters.ts'
 import CheckCircle2 from 'lucide-react/dist/esm/icons/check-circle-2.js'
@@ -366,20 +371,13 @@ export default function ReviewQueue() {
     }
   }
 
-  // A discount asked at the till: what the pop-up says about it. The rest of its payload only binds the yes to that order.
-  const discountFacts = (row: PendingActionRow): { title: string; facts: Record<string, unknown> } | null => {
-    if (row.section !== 'pos' || row.action_type !== 'discount') return null
-    const asked = reviewPayload(row) as { percent?: number | null; item?: { name?: string } | null; before_usd?: number; after_usd?: number; reason?: string; branch_name?: string }
-    const price = (value: unknown) => fmtUSD ? fmtUSD(value) : String(value)
-    return {
-      title: [asked.percent == null ? tr('approval_needed_price', 'This price needs an OK') : tr('approval_discount', 'Discount {percent}%').replace('{percent}', String(asked.percent)), asked.item?.name].filter(Boolean).join(' · '),
-      facts: {
-        [tr('price', 'Price')]: tr('approval_price_change', '{from} to {to}').replace('{from}', () => price(asked.before_usd)).replace('{to}', () => price(asked.after_usd)),
-        [tr('reason', 'Reason')]: asked.reason, [tr('branch', 'Branch')]: asked.branch_name,
-      },
-    }
+  // A discount asked at the till: the server sends what people read of it (cloudflare/src/lib/discountApproval.ts reviewRowShown), and it is told and answered as in the pop-up.
+  const discountOf = (row: PendingActionRow): WaitingDiscount | null => {
+    const shown = row.section === 'pos' && row.action_type === 'discount' ? reviewPayload(row) as unknown as WaitingDiscount : null
+    return shown && typeof shown.product === 'string' ? { ...shown, id: row.id, requested_by: row.requested_by_name, created_at: row.created_at } : null
   }
-  const rowTitle = (row: PendingActionRow): string => discountFacts(row)?.title || row.summary || `${entityFieldLabel(row.entity_type, tr)}${row.entity_id != null ? ` #${row.entity_id}` : ''}`
+  const discountWords = { t: (key: string) => tr(key, ''), fmtUSD: (amount: number) => fmtUSD ? fmtUSD(amount) : String(amount) }
+  const rowTitle = (row: PendingActionRow): string => row.summary || `${entityFieldLabel(row.entity_type, tr)}${row.entity_id != null ? ` #${row.entity_id}` : ''}`
 
   return (
     <div className="page-scroll flex min-w-0 flex-col p-3 sm:p-6">
@@ -428,12 +426,17 @@ export default function ReviewQueue() {
             const expanded = expandedId === row.id
             const isBusy = busyId === row.id
             const payload = reviewPayload(row)
-            const discount = discountFacts(row)
-            const content = discount ? buildAuditFieldDiff(null, JSON.stringify(discount.facts), key => key) : buildAuditFieldDiff(null, JSON.stringify(payload), key => entityFieldLabel(key, tr), (key, value) => entityFieldValue(key, value, tr))
+            const discount = discountOf(row)
+            const content = discount ? [] : buildAuditFieldDiff(null, JSON.stringify(payload), key => entityFieldLabel(key, tr), (key, value) => entityFieldValue(key, value, tr))
             const destination = reviewDestination(row)
             const canNavigate = destination && can(row.section, 'view') && getHubDestinations(destination.page, { getPermissionTier, hasPermission, can }).some(item => item.id === destination.section)
             const search = row.section === 'products' ? String(payload.barcode || payload.name || '') : row.section === 'contacts' ? String(payload.phone || payload.name || '') : undefined
             const approveRefusal = row.status === 'open' ? approveRefusalCode(row) : null
+            // Somebody who may answer it reads the customer; anybody else gets the refusal of the usual buttons.
+            const answersHere = discount?.outcome === 'open' && canReview && !approveRefusal && discount.customer_name !== undefined
+            // One that ran out of time has ended before the next request writes it down.
+            const status = discount?.outcome === 'expired' ? 'ended' : row.status
+            const outcome = discount ? discountOutcomeText(discount.outcome, discount.receipt_number, discountWords) : ''
             return (
               <div key={row.id} className="rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
                 <div className="flex flex-wrap items-start justify-between gap-2 p-3">
@@ -443,32 +446,38 @@ export default function ReviewQueue() {
                         {tr(row.section, row.section)}
                       </span>
                       <span className="text-xs text-slate-400">{tr(row.action_type, row.action_type)} / {entityFieldLabel(row.entity_type, tr)}</span>
-                      <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${statusBadgeClass(row.status)}`}>
-                        {tr(row.status, row.status)}
+                      <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${statusBadgeClass(status)}`}>
+                        {tr(status, status)}
                       </span>
                     </div>
-                    <p className="mt-1 detail-scroll-text text-sm font-medium text-slate-700 dark:text-slate-200">
+                    {discount ? <div className="mt-1"><ApprovalCard request={discount} canAnswer={answersHere} onAnswered={() => { void load(true, true) }} /></div> : <p className="mt-1 detail-scroll-text text-sm font-medium text-slate-700 dark:text-slate-200">
                       {rowTitle(row)}
                       {canNavigate && destination ? <> · <EntityLink page={destination.page} anchor={hubAnchor(destination.page, destination.section)} search={search} navigate={navigateTo}>{tr('view_details', 'View details')}</EntityLink></> : null}
-                    </p>
-                    <p className="mt-0.5 text-xs text-slate-400">
+                    </p>}
+                    {discount ? null : <p className="mt-0.5 text-xs text-slate-400">
                       {tr('requested_by', 'Requested by')}: {row.requested_by_name || '--'} · {formatDateTime(row.created_at)}
-                    </p>
-                    {row.status !== 'open' ? (
+                    </p>}
+                    {(discount ? row.reviewed_by_name : row.status !== 'open') ? (
                       <p className="mt-0.5 text-xs text-slate-400">
                         {tr('reviewed_by', 'Reviewed by')}: {row.reviewed_by_name || '--'} · {formatDateTime(row.reviewed_at)}
                         {row.reject_reason ? ` — ${row.reject_reason}` : ''}
                       </p>
                     ) : null}
-                    <div className="mt-2 min-w-0 space-y-1 [overflow-wrap:anywhere]">
+                    {discount?.answer ? <p className="mt-0.5 text-xs font-medium text-slate-700 [overflow-wrap:anywhere] dark:text-slate-200">
+                      {[tr('approval_given_at', 'Approved at {price}').replace('{price}', () => priceText(discountWords.fmtUSD, discount.answer!.price_usd)), discount.answer.note].filter(Boolean).join(' · ')}
+                    </p> : null}
+                    {outcome ? <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                      {discount?.outcome === 'used' && can('sales', 'view') ? <EntityLink page="sales" anchor="hub:sales:sales" {...saleLinkTarget(row.entity_id, discount.receipt_number)} navigate={navigateTo}>{outcome}</EntityLink> : outcome}
+                    </p> : null}
+                    {discount ? null : <div className="mt-2 min-w-0 space-y-1 [overflow-wrap:anywhere]">
                       {(expanded ? content : content.slice(0, 3)).map(field => <AuditFieldDiffLine key={field.key} row={field} />)}
                       {!content.length ? <p className="text-xs text-slate-400">{tr('historical_details_unavailable', 'Historical details unavailable')}</p> : null}
-                    </div>
+                    </div>}
                     {content.length > 3 ? <button type="button" aria-expanded={expanded} className="mt-1 text-xs font-medium text-blue-600 underline dark:text-blue-400" onClick={() => setExpandedId(expanded ? null : row.id)}>
                       {expanded ? tr('hide_details', 'Hide details') : tr('view_details', 'View details')}
                     </button> : null}
                   </div>
-                  {row.status === 'open' && canReview ? (
+                  {row.status === 'open' && canReview && !answersHere && discount?.outcome !== 'expired' ? (
                     <div className="flex shrink-0 items-center gap-1">
                       {approveRefusal ? (
                         <span className="max-w-[16rem] text-xs text-slate-400">{refusalText(approveRefusal, row.section)}</span>
