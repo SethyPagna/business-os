@@ -15,6 +15,8 @@ const MARK = '_litestream_rehearsal_mark'
 // A request without row numbers may still have been billed: it counts as the largest the copy makes.
 const WORST_CASE = { read: 10_000, written: 5_000 }
 const REQUEST_TIMEOUT_MS = 300_000
+/** A statement that takes Turso at least this long is named in the report. */
+const SLOW_MS = 300
 
 class Stop extends Error {
   constructor(code) {
@@ -57,13 +59,14 @@ function kindOf(sqls) {
 
 /** Rows and database time an answer reports. `numbered` is false when anything that ran came without numbers. */
 function countAnswer(body) {
-  const sum = { read: 0, written: 0, ms: 0, numbered: false }
+  const sum = { read: 0, written: 0, ms: 0, numbered: false, steps: [] }
   let numbered = 0
   let unnumbered = 0
   for (const one of Array.isArray(body?.results) ? body.results : []) {
     if (one.response?.type === 'sequence') unnumbered += 1
     const result = one.response?.result
     for (const step of result?.step_results || [result]) {
+      sum.steps.push({ ms: isCount(step?.query_duration_ms) ? step.query_duration_ms : 0, read: isCount(step?.rows_read) ? step.rows_read : 0 })
       if (!step) continue
       if (isCount(step.rows_read) && isCount(step.rows_written)) numbered += 1
       else unnumbered += 1
@@ -97,7 +100,8 @@ function openRehearsal({ env = process.env, standIn, fetch: network = fetch, pre
   const token = real ? secrets.token : MADE_UP_TOKEN
   const hidden = real ? [secrets.token, secrets.url, secrets.base, secrets.host] : []
   const totals = previous ? structuredClone(previous) : emptyTotals()
-  const state = { capped: false, phase: 'setup' }
+  const state = { capped: false, phase: 'setup', label: '' }
+  const slow = []
 
   /** Removes the address, its host, the key and anything shaped like either from a printed text. */
   const safe = (text) => {
@@ -166,6 +170,9 @@ function openRehearsal({ env = process.env, standIn, fetch: network = fetch, pre
     let parsed = null
     try { parsed = JSON.parse(text) } catch { parsed = null }
     const answer = countAnswer(parsed)
+    answer.steps.forEach((step, at) => {
+      if (step.ms >= SLOW_MS) slow.push({ label: state.label || phase, ms: Math.round(step.ms), read: step.read, sql: safe(String(sqls.length === answer.steps.length ? sqls[at] : sqls[0] ?? '').replace(/\s+/g, ' ').trim()).slice(0, 220) })
+    })
     totals.rowsRead += answer.read
     totals.rowsWritten += answer.written
     if (runs && !(response.ok && answer.numbered) && response.status !== 401 && response.status !== 404) charge()
@@ -292,7 +299,7 @@ function openRehearsal({ env = process.env, standIn, fetch: network = fetch, pre
     return { results, indexEntriesCharged: three > none, insert100: { noIndex: none, oneIndex: written(1), threeIndexes: three } }
   }
 
-  const PHASES = ['setup', 'schema', 'rows', 'finish', 'row check', 'figures', 'probe', 'check', 'update', 'empty']
+  const PHASES = ['setup', 'schema', 'rows', 'finish', 'row check', 'figures', 'probe', 'check', 'update', 'pages', 'empty']
 
   /** Numbers only: per phase and kind of request, and what the waiting would be next to Turso. */
   function report() {
@@ -323,6 +330,9 @@ function openRehearsal({ env = process.env, standIn, fetch: network = fetch, pre
     spent,
     get capped() { return state.capped },
     set phase(name) { state.phase = name },
+    set label(name) { state.label = name },
+    /** The slowest statements, the slowest first: the words of the statement are this repository's, over made-up rows. */
+    slow: () => [...slow].sort((a, b) => b.ms - a.ms).slice(0, 60),
     /** What applyMigrations of the release kit is given: the made-up address and keys, and the metered transport. */
     kit: () => ({
       env: { TURSO_DB_URL: MADE_UP_URL, TURSO_MIGRATE_TOKEN: MADE_UP_TOKEN, TURSO_CHECK_TOKEN: `x.${Buffer.from('{"a":"ro"}').toString('base64url')}.x` },

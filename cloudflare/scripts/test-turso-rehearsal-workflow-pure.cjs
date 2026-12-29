@@ -50,7 +50,7 @@ async function main() {
   await check('only a push to the four rehearsal branches starts it', () => {
     const on = topBlock(WORKFLOW, 'on')
     assert.deepEqual([...on.matchAll(/^ {2}([a-z_]+):/gm)].map((found) => found[1]), ['push'])
-    assert.deepEqual([...on.matchAll(/^ {6}- '([^']+)'$/gm)].map((found) => found[1]), [0, 1, 2, 3].map((n) => `lane/turso-go-r${n}-**`))
+    assert.deepEqual([...on.matchAll(/^ {6}- '([^']+)'$/gm)].map((found) => found[1]), [0, 1, 2, 3, 5].map((n) => `lane/turso-go-r${n}-**`))
     assert.doesNotMatch(code, /workflow_dispatch|pull_request|schedule:|workflow_run|repository_dispatch|workflow_call|tags:/)
   })
 
@@ -78,7 +78,7 @@ async function main() {
   })
 
   await check('the caps of each step are those of the plan', () => {
-    for (const line of ['r0 = 1000000, 60000', 'r1 = 25000000, 3200000', 'r2 = 10000000, 20000', 'r3 = 1000000, 60000']) assert.ok(WORKFLOW.includes(line), line)
+    for (const line of ['r0 = 1000000, 60000', 'r1 = 25000000, 3200000', 'r2 = 10000000, 20000', 'r3 = 1000000, 60000', 'r5 = 12000000, 500']) assert.ok(WORKFLOW.includes(line), line)
   })
 
   await check('a real run without caps or without the secrets stops before any request', () => {

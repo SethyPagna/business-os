@@ -506,8 +506,30 @@ async function databaseUpdate(turso) {
   }
 }
 
+/** The app's own pages against the full copy (scripts/speed/pages.cjs): the real app in workerd here, the database on Turso. */
+async function pagesAtFullSize(turso) {
+  const { pagesOf } = require('./speed/pages.cjs')
+  const { splitStatements } = require('../../ops/scripts/deploy-kit/libsql.cjs')
+  const { contextOn, seedContext } = require('./read-budget/seed.cjs')
+  const dir = path.join(ROOT, 'migrations')
+  const applied = new Set((await turso.prepare('SELECT name FROM d1_migrations').all()).results.map((row) => row.name))
+  const newer = fs.readdirSync(dir).filter((file) => file.endsWith('.sql') && !applied.has(file)).sort()
+  // Statement by statement: a file sent whole comes back without row numbers.
+  for (const file of newer) {
+    const sqls = splitStatements(fs.readFileSync(path.join(dir, file), 'utf8'))
+    await turso.batch([...sqls.map((sql) => turso.prepare(sql)), turso.prepare('INSERT INTO d1_migrations(name) VALUES (?)').bind(file)])
+  }
+  await unlock(turso)
+  rehearsal.say(`  ready: ${newer.length} newer database updates`)
+  const pages = await pagesOf({ turso, ctx: contextOn(seedContext().anchorDate), tursoUrl: TURSO_URL, token: TOKEN, transport: rehearsal.transport,
+    label: (text) => { rehearsal.label = text }, started: () => { rehearsal.phase = 'pages' }, capped: () => rehearsal.capped, say: (line) => rehearsal.say(line) })
+  for (const one of rehearsal.slow().slice(0, 30)) rehearsal.say(`slow ${one.ms} ms, ${one.read} read | ${one.label} | ${one.sql}`)
+  return pages
+}
+
 function writeResults(name, result) {
   const report = rehearsal.report()
+  report.slow = rehearsal.slow()
   rehearsal.say(report.text)
   const folder = process.env.REHEARSAL_RESULTS_DIR
   const body = rehearsal.safe(JSON.stringify({ run: name, target: rehearsal.real ? 'real' : 'stand-in', node: process.version, ...result, report }, null, 1))
@@ -522,7 +544,7 @@ function writeResults(name, result) {
 async function rehearse() {
   const name = process.env.COPY_RUN
   // fill and empty are the speed measurement's: its small shop onto the test database through the copy, and away again.
-  if (!['r0', 'r1', 'r2', 'r3', 'fill', 'empty'].includes(name)) throw new Stop('unknown_run')
+  if (!['r0', 'r1', 'r2', 'r3', 'r5', 'fill', 'empty'].includes(name)) throw new Stop('unknown_run')
   if ((name === 'r1' || name === 'r2') && !KEEP) throw new Stop('keep_folder_needed')
   const folder = KEEP ?? fs.mkdtempSync(path.join(os.tmpdir(), 'rehearsal-'))
   fs.mkdirSync(folder, { recursive: true })
@@ -564,12 +586,12 @@ async function rehearse() {
     ctx.keep()
     if (name === 'r1' || name === 'r2') keepState = () => { ctx.keep(); goOn() }
 
-    if (name === 'r2' || name === 'r3') {
+    if (name === 'r2' || name === 'r3' || name === 'r5') {
       const verified = await rehearsal.d1().prepare(`SELECT json_extract(data, '$.state') AS s, json_extract(data, '$.direction') AS d FROM _copy_job WHERE id = '${FORWARD}'`).all()
       if (verified.results[0]?.s !== 'verified' || verified.results[0].d !== 'to-turso') throw new Stop('no_verified_copy')
     }
     const turso = rehearsal.d1()
-    if (name !== 'r3') {
+    if (name !== 'r3' && name !== 'r5') {
       mf = new Miniflare({ modules: true, script: await bundle(), compatibilityDate: '2026-07-01', compatibilityFlags: ['nodejs_compat'],
         d1Databases: { DB: 'copy-old', FRESH: 'copy-fresh' }, bindings: { TURSO_DB_URL: TURSO_URL, TURSO_AUTH_TOKEN: TOKEN }, log: new Log(LogLevel.ERROR),
         d1Persist: path.join(folder, 'd1'),
@@ -628,6 +650,9 @@ async function rehearse() {
         result.wayBack = { seconds: state.back.wall / 1000, tables: copied(back).length }
         result.outcome = 'passed'
       }
+    } else if (name === 'r5') {
+      result.pages = await pagesAtFullSize(turso)
+      result.outcome = 'passed'
     } else {
       result.update = await databaseUpdate(turso)
       result.outcome = 'passed'

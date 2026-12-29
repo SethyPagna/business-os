@@ -104,11 +104,6 @@ const stmt = (sql: string, args: unknown[] = []): Stmt => ({ sql, args: args.map
 const INTERNAL_TABLE = /^(?:sqlite_|_cf_|_litestream|libsql_)/i
 const MASTER_SQL = 'SELECT type, name, tbl_name, sql FROM sqlite_master'
 /** Worth another try later: the cursor has not moved past anything that was not committed. */
-/** One index of the largest table took 21 seconds on a real Turso, and a check of every reference reads the whole database. */
-export const COPY_REQUEST_MS = 5 * 60_000
-/** A queue message may run for 15 minutes: after four nothing new begins, and what has begun may take its five. */
-const COPY_STEP_MS = 4 * 60_000
-
 const TRANSIENT = new Set(['busy', 'network', 'outcome_unknown', 'overloaded'])
 
 /** One index of the largest table took 21 seconds on a real Turso, and a check of every reference reads the whole database. */

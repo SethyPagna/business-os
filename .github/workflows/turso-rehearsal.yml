@@ -1,9 +1,10 @@
 # One rehearsal step of the database copy against the Turso TEST database (cloudflare/scripts/test-db-copy-native.cjs).
-# Starts only by pushing a branch named lane/turso-go-r0-*, -r1-*, -r2-* or -r3-*; pushing anything else starts nothing.
+# Starts only by pushing a branch named lane/turso-go-r0-*, -r1-*, -r2-*, -r3-* or -r5-*; pushing anything else starts nothing.
 #   r0  the whole copy and the way back with a tiny shop, what Turso charges per statement, then the database is emptied
 #   r1  the full-size copy, checked row by row and figure by figure
 #   r2  a day of made-up work on Turso, then the way back at full size
 #   r3  a database update with the release kit, and one that must fail and leave nothing
+#   r5  the app's own pages asked on the full copy: trips, rows and Turso's own time (r4 is the speed workflow)
 # A run that says "not finished" goes on where it stopped with "Re-run all jobs". A stopped r1 or r2 is kept too: a mended
 # version or a new cap pushed to the same branch goes on from there.
 # Held to these rules by cloudflare/scripts/test-turso-rehearsal-workflow-pure.cjs.
@@ -16,6 +17,7 @@ on:
       - 'lane/turso-go-r1-**'
       - 'lane/turso-go-r2-**'
       - 'lane/turso-go-r3-**'
+      - 'lane/turso-go-r5-**'
 
 permissions:
   contents: read
@@ -48,12 +50,12 @@ jobs:
 
       - name: Which step, and its row caps
         run: |
-          if ($env:GITHUB_REF_NAME -cnotmatch '^lane/turso-go-(r[0-3])-') {
+          if ($env:GITHUB_REF_NAME -cnotmatch '^lane/turso-go-(r[0-35])-') {
             Write-Output '::error::Not a rehearsal branch'
             exit 1
           }
           $run = $Matches[1]
-          $caps = @{ r0 = 1000000, 60000; r1 = 25000000, 3200000; r2 = 10000000, 20000; r3 = 1000000, 60000 }
+          $caps = @{ r0 = 1000000, 60000; r1 = 25000000, 3200000; r2 = 10000000, 20000; r3 = 1000000, 60000; r5 = 12000000, 500 }
           "COPY_RUN=$run" >> $env:GITHUB_ENV
           "REHEARSAL_MAX_ROWS_READ=$($caps[$run][0])" >> $env:GITHUB_ENV
           "REHEARSAL_MAX_ROWS_WRITTEN=$($caps[$run][1])" >> $env:GITHUB_ENV
