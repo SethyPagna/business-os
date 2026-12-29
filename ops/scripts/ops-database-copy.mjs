@@ -41,39 +41,47 @@ const DEVICE_TABLES = ['trusted_devices', 'shop_devices']
 const JOB_ID = /^[A-Za-z0-9_-]{8,64}$/
 const ENDED = new Set(['verified', 'failed', 'aborted', 'stalled'])
 
-// The one next step of a run that has one.
+// Every run ends with whether the shop is open and with one step that works from there (nextStep).
+export const SHOP = Object.freeze({ open: 'the shop is open', locked: 'the shop is locked', unknown: 'not known whether the shop is open' })
 export const NEXT = Object.freeze({
+  nothing: 'next step: nothing more is needed',
   status: 'next step: run status with this job id',
-  statusAny: 'next step: run status and leave the job id empty',
+  noAnswer: 'next step: run status; if it says this again, publish the version before the switch and run abort',
   resume: 'next step: run resume with this job id',
   abort: 'next step: run abort with this job id',
+  verify: 'next step: run verify with this job id, 16 minutes after the lock or later',
+  unlock: 'next step: with the switch release published, run unlock with this job id',
+  unlockAgain: 'next step: run unlock with this job id again; if the old database is gone for good, run open-old',
+  toOld: 'next step: publish the version before the switch, then run status with this job id',
+  toOldAbort: 'next step: publish the version before the switch, then run abort; to go on with the move, run unlock',
+  toSwitch: 'next step: publish the switch release again; the shop is open there',
+  oldOpen: 'next step: publish the version before the switch; the shop is open there',
+  unreadable: 'next step: run abort again when Turso answers; if it is gone for good, run open-old',
+  unreadableBack: 'next step: run abort again when the new database answers',
   again: 'next step: run begin again',
+  emptyFirst: 'next step: when you try again, run begin on an empty database',
+  direction: 'next step: run begin with the other direction',
   jobId: 'next step: type the job id that begin printed',
   actor: 'next step: type the id of an administrator who may restore backups',
   shift: 'next step: close every shift, then run begin again',
   people: 'next step: everybody signs out; wait 25 minutes, then run begin again',
   work: 'next step: wait until the running import or restore ends, then run begin again',
-  verify: 'next step: run verify with this job id',
-  later: 'next step: run verify 16 minutes after the lock',
-  switchFirst: 'next step: publish the switch release first, then run unlock',
-  live: 'next step: the new database is open; do not use the old one',
-  unreadable: 'next step: run abort again when Turso answers',
   key: 'next step: put the same key on GitHub and on the Worker',
   older: 'next step: publish the old version first, then run open-old',
+  revert: 'next step: take the switch commit back on main, then run open-old',
   apply: 'next step: tick apply to open the old database',
-  beforeSwitch: 'next step: publish the version before the switch, run verify, then publish the switch again',
-  abortTurso: 'next step: run abort; the next try needs an empty Turso database',
-  abortD1: 'next step: run abort; the next try needs an empty D1 database',
-  againTurso: 'next step: run begin again on an empty Turso database',
-  againD1: 'next step: run begin again on an empty D1 database',
+  applyMarked: 'next step: tick apply only if nobody has sold on the new database or it is gone for good; else publish the switch again',
   stop: 'next step: stop and give the encrypted report to the builder',
 })
+// Refusals that say what to type or to wait for, whatever the job and the lock.
 const REFUSAL_NEXT = {
-  move_already_started: NEXT.status, unknown_job: NEXT.status, bad_job_id: NEXT.jobId, actor_not_permitted: NEXT.actor,
-  shift_open: NEXT.shift, people_active: NEXT.people, maintenance_active: NEXT.work, work_in_progress: NEXT.work,
-  lock_left: NEXT.abort, verify_again: NEXT.beforeSwitch, source_not_d1: NEXT.beforeSwitch, source_not_turso: NEXT.beforeSwitch, not_verified: NEXT.status,
-  not_the_new_database: NEXT.switchFirst, not_the_old_database: NEXT.live, target_is_live: NEXT.live, target_unreadable: NEXT.unreadable, job_needs_new_target: NEXT.abortTurso,
+  unauthorized: NEXT.key, not_enabled: NEXT.key, bad_job_id: NEXT.jobId, actor_not_permitted: NEXT.actor, shift_open: NEXT.shift,
+  people_active: NEXT.people, maintenance_active: NEXT.work, work_in_progress: NEXT.work, lock_left: NEXT.abort,
+  old_database_unlocked: NEXT.oldOpen, target_is_live: NEXT.toSwitch, turso_settings: NEXT.stop, table_not_planned: NEXT.stop,
+  search_terms_missing: NEXT.stop, queue_missing: NEXT.stop, target_not_allowed: NEXT.stop, no_target_database: NEXT.stop,
 }
+// The new database is the one in use, which these cannot work on.
+const ON_THE_NEW = new Set(['source_not_d1', 'source_not_turso'])
 
 /** The failures a job cannot be resumed from, read from the app's own list so that there is one copy. */
 export function verdictCodes(source = fs.readFileSync(path.join(CLOUDFLARE_DIR, 'src', 'lib', 'dbCopy.ts'), 'utf8')) {
@@ -101,6 +109,11 @@ async function call(send, action, body) {
   if (status === 401) return { answered: true, ok: false, json, refusal: 'unauthorized' }
   if (status === 404 && json?.code === 'not_found') return { answered: true, ok: false, json, refusal: 'not_enabled' }
   return { answered: false, json }
+}
+
+// Only the Worker's fixed words.
+const sayCode = (answer) => {
+  if (/^[a-z_]{1,40}$/.test(answer.json?.code || '')) say('the Worker answered: {code}', { code: word(answer.json.code) })
 }
 
 /** The direction is sent only when the Worker cannot tell it from the lock. */
@@ -138,12 +151,17 @@ async function watch({ send, jobId, direction, now, pause, waitMinutes, out, fin
     const minutes = Math.floor((now() - begun) / 60000)
     if (!answer.answered) {
       missed += 1
-      if (missed % 5 === 1) say('no answer to status, asking again; minutes {minutes}', { minutes })
+      if (missed % 5 === 1) {
+        say('no answer to status, asking again; minutes {minutes}', { minutes })
+        sayCode(answer)
+      }
     } else if (!answer.ok) {
       return refused(out, answer)
     } else {
+      missed = 0
       const job = answer.json
       out.answer = job
+      out.job = job
       const done = job.tablesDone ?? (job.tables || []).filter((table) => table.verified).length
       const total = job.tablesTotal ?? (job.tables || []).length
       const line = `${job.state} ${job.phase} ${done} ${Math.floor(minutes / 5)}`
@@ -167,95 +185,150 @@ async function watch({ send, jobId, direction, now, pause, waitMinutes, out, fin
     }
     if (now() - begun >= waitMinutes * 60000) {
       out.lines.push(['the time is up after {minutes} minutes; the copy is not stopped', { minutes: waitMinutes }])
-      return fail(out, NEXT.status)
+      out.silent = missed > 0
+      out.ok = false
+      return out
     }
     await pause(POLL_MS)
   }
 }
 
-function fail(out, next) {
-  out.ok = false
-  out.next = next
-  return out
-}
-
 function refused(out, answer) {
   const code = answer.refusal
   out.answer = answer.json
+  out.code = code
   out.lines.push(['refused: {code}', { code: word(code) }])
-  if (answer.json?.jobId) out.lines.push(['job id {jobId}', { jobId: word(answer.json.jobId) }])
+  if (answer.json?.jobId) {
+    out.jobId = String(answer.json.jobId)
+    out.lines.push(['job id {jobId}', { jobId: word(out.jobId) }])
+  }
   if (answer.json?.count !== undefined) out.lines.push(['number: {count}', { count: count(answer.json.count) }])
   for (const name of answer.json?.tables || []) out.lines.push(['table: {name}', { name: word(name) }])
-  return fail(out, code === 'unauthorized' || code === 'not_enabled' ? NEXT.key : REFUSAL_NEXT[code] || NEXT.stop)
+  out.ok = false
+  return out
+}
+
+function differing(job) {
+  const names = new Set([...tableResults(job).filter((table) => table.result === 'differs').map((table) => table.name), ...(job.figures || []).filter((figure) => !figure.same).map((figure) => figure.name)])
+  if (job.failure?.table) names.add(job.failure.table)
+  return names
 }
 
 function ended(out, job, minutes) {
   out.lines.push(['state: {state}', { state: word(job.state) }])
   const tables = tableResults(job)
   out.tables = tables
-  const differing = new Set([...tables.filter((table) => table.result === 'differs').map((table) => table.name), ...(job.figures || []).filter((figure) => !figure.same).map((figure) => figure.name)])
-  if (job.failure) {
-    out.lines.push(['failed: code {code} in phase {phase}', { code: word(job.failure.code), phase: word(job.failure.phase) }])
-    if (job.failure.table) differing.add(job.failure.table)
-  }
-  for (const name of differing) out.lines.push(['differs: {name}', { name: word(name) }])
+  if (job.failure) out.lines.push(['failed: code {code} in phase {phase}', { code: word(job.failure.code), phase: word(job.failure.phase) }])
+  for (const name of differing(job)) out.lines.push(['differs: {name}', { name: word(name) }])
   for (const name of DEVICE_TABLES) {
     const table = tables.find((one) => one.name === name)
     out.lines.push(['table {name}: {result}', { name: word(name), result: table ? RESULT_WORD[table.result] : 'absent' }])
   }
-  const back = job.direction === 'to-d1'
-  if (job.state === 'stalled') return fail(out, NEXT.resume)
-  if (job.state === 'aborted') return fail(out, back ? NEXT.againD1 : NEXT.againTurso)
-  if (job.state === 'failed') {
-    const differs = differing.size > 0 || verdictCodes().has(job.failure?.code)
-    return fail(out, differs ? (back ? NEXT.abortD1 : NEXT.abortTurso) : NEXT.resume)
-  }
-  out.ok = true
+  out.ok = job.state === 'verified'
+  if (!out.ok) return out
   if (job.lockMinutes !== undefined) out.lines.push(['minutes since the lock: {minutes}', { minutes: count(job.lockMinutes) }])
-  if (job.comparisonLateEnough === undefined) {
-    // A version that does not say: the person counts.
-    out.lines.push(['minutes of this run: {minutes}', { minutes }])
-    out.next = NEXT.later
-  } else if (job.lockMinutes !== undefined) {
-    out.lines.push(['unlock will accept this comparison: {answer}', { answer: job.comparisonLateEnough === true }])
-    if (!job.comparisonLateEnough) out.next = job.lockMinutes < SETTLE_MINUTES ? NEXT.later : NEXT.verify
-  } else {
-    out.lines.push(['no lock of this job: the shop is open on the database in use'])
-  }
+  // A version that does not say: the person counts.
+  if (job.comparisonLateEnough === undefined) out.lines.push(['minutes of this run: {minutes}', { minutes }])
+  else if (job.lockMinutes !== undefined) out.lines.push(['unlock will accept this comparison: {answer}', { answer: job.comparisonLateEnough === true }])
   return out
 }
 
-/** Every mode but open-old. */
-export async function runCopy({ mode, jobId: typed, direction, actorUserId, send, now = Date.now, pause = sleep, waitMinutes = WAIT_MINUTES }) {
-  if (!DIRECTIONS.includes(direction)) throw new OpsError('bad-direction', 'The direction is to-turso or to-d1.')
-  const out = { ok: true, lines: [], answer: null, tables: [], next: null, jobId: null }
+/** Whether a move holds the database in use, and how the job stands, where the run does not say. Reads only. */
+async function look({ send, direction, out }) {
+  if (out.job?.lockMinutes !== undefined) return { lock: 'locked', job: out.job }
+  let job = out.job
+  let lock = 'unknown'
+  let holder = null
+  let silent = out.silent === true
+  if (out.jobId) {
+    const answer = await ask(send, 'status', { jobId: out.jobId }, direction)
+    silent = !answer.answered
+    if (answer.ok) job = answer.json
+    if (answer.json?.lockMinutes !== undefined) lock = 'locked'
+    else if (answer.refusal === 'unknown_job') holder = answer.json.jobId ?? null
+  }
+  if (lock === 'unknown' && !holder) {
+    const answer = await call(send, 'status', {})
+    if (answer.refusal === 'unknown_job') holder = answer.json.jobId ?? null
+    else if (answer.refusal === 'bad_job_id') lock = 'open'
+  }
+  if (holder) lock = 'locked'
+  if (holder && holder !== out.jobId) {
+    out.jobId = String(holder)
+    out.lines.push(['job id {jobId}', { jobId: word(holder) }])
+    return { lock, job: null }
+  }
+  // The job that holds the lock and is nowhere: a start that stopped between the two.
+  return { lock, job, noJob: holder !== null && !job, silent }
+}
+
+/** The one place that says what to do. */
+function nextStep({ mode, code, direction, lock, job, noJob, silent }) {
+  const back = (job?.direction || direction) === 'to-d1'
+  if (code === 'target_not_empty') return NEXT.emptyFirst
+  if (code === 'old_database_unreachable') return NEXT.unlockAgain
+  if (code === 'target_unreadable') return back ? NEXT.unreadableBack : NEXT.unreadable
+  if (REFUSAL_NEXT[code]) return REFUSAL_NEXT[code]
+  if (mode === 'begin' && ON_THE_NEW.has(code)) return NEXT.direction
+  if (lock === 'open') {
+    if (mode === 'begin') return NEXT.again
+    return mode === 'abort' || job?.state === 'aborted' ? NEXT.emptyFirst : NEXT.nothing
+  }
+  if (lock === 'unknown' || silent) return NEXT.noAnswer
+  const ready = job?.state === 'verified' && job.comparisonLateEnough !== false
+  if (code === 'not_the_old_database') return NEXT.toOldAbort
+  if (ON_THE_NEW.has(code)) return ready ? NEXT.unlock : NEXT.toOld
+  if (code === 'verify_again' || code === 'not_verified') return NEXT.toOld
+  if (noJob) return NEXT.abort
+  if (!job) return NEXT.status
+  if (job.state === 'aborted') return NEXT.abort
+  if (job.state === 'stalled') return NEXT.resume
+  if (job.state === 'running') return NEXT.status
+  if (job.state === 'failed') {
+    // A used up month does not pass tonight, and a difference needs an empty database.
+    const over = job.failure?.code === 'quota_blocked' || verdictCodes().has(job.failure?.code) || differing(job).size > 0
+    return over ? NEXT.abort : NEXT.resume
+  }
+  // An older Worker does not say: one more comparison, then unlock refuses one that was still too early.
+  if (job.comparisonLateEnough === false || (job.comparisonLateEnough === undefined && mode !== 'verify')) return NEXT.verify
+  return NEXT.unlock
+}
+
+async function act({ mode, typed, direction, actorUserId, send, now, pause, waitMinutes, out }) {
   const needActor = () => {
     if (!Number.isSafeInteger(actorUserId) || actorUserId < 1) throw new OpsError('actor-user-missing', 'OPS_ACTOR_USER_ID must be a user id.')
     return actorUserId
   }
   let jobId = String(typed || '').trim()
-  if (jobId && !JOB_ID.test(jobId)) return fail(out, NEXT.jobId)
+  const badJobId = () => refused(out, { refusal: 'bad_job_id', json: null })
+  if (jobId && !JOB_ID.test(jobId)) return badJobId()
   const named = () => { out.jobId = jobId; say('job id {jobId}', { jobId: word(jobId) }) }
   const watching = (finish) => watch({ send, jobId, direction, now, pause, waitMinutes, out, finish })
+  const lost = (answer) => {
+    out.ok = false
+    out.lines.push(['no answer to {mode}', { mode: word(mode) }])
+    sayCode(answer)
+    return out
+  }
 
   if (mode === 'begin') {
     const answer = await call(send, 'begin', { direction, actorId: needActor(), pageRows: PAGE_ROWS, searchTerms: SEARCH_TERMS })
     if (answer.answered && !answer.ok) return refused(out, answer)
-    if (!answer.answered) {
-      // Never repeated: the Worker is asked what holds the lock.
-      say('no answer to begin; asking which job holds the lock')
-      const state = await call(send, 'status', {})
-      if (state.refusal === 'unknown_job' && state.json.jobId) return refused(out, { ...state, refusal: 'move_already_started' })
-      return fail(out, state.refusal === 'bad_job_id' ? NEXT.again : NEXT.statusAny)
-    }
+    // Never repeated: whether it locked anything is looked up at the end.
+    if (!answer.answered) return lost(answer)
     jobId = String(answer.json.jobId)
     named()
     return watching(true)
   }
   if (!jobId) {
-    if (mode !== 'status') return fail(out, NEXT.jobId)
+    if (mode !== 'status') return badJobId()
     const state = await call(send, 'status', {})
-    if (state.refusal !== 'unknown_job' || !state.json.jobId) return state.answered ? refused(out, state) : fail(out, NEXT.statusAny)
+    if (state.refusal === 'bad_job_id') {
+      out.lines.push(['no move holds the database in use'])
+      out.lock = 'open'
+      return out
+    }
+    if (state.refusal !== 'unknown_job' || !state.json.jobId) return state.answered ? refused(out, state) : lost(state)
     jobId = String(state.json.jobId)
   }
   named()
@@ -263,13 +336,27 @@ export async function runCopy({ mode, jobId: typed, direction, actorUserId, send
 
   const body = mode === 'abort' || mode === 'unlock' ? { jobId, actorId: needActor() } : { jobId }
   const answer = await ask(send, mode, body, direction)
-  if (!answer.answered) return fail(out, NEXT.status)
+  if (!answer.answered) return lost(answer)
   if (!answer.ok) return refused(out, answer)
   out.answer = answer.json
   if (mode === 'verify') return watching()
-  if (mode === 'resume') out.next = NEXT.status
-  else out.lines.push(['unlocked: {answer}', { answer: answer.json.unlocked === true }])
+  if (mode === 'resume') return out
+  out.lock = 'open'
+  out.lines.push(['unlocked: {answer}', { answer: answer.json.unlocked === true }])
   if (mode === 'abort') out.lines.push(['copy job stopped: {answer}', { answer: answer.json.jobStopped === true }])
+  return out
+}
+
+/** Every mode but open-old. */
+export async function runCopy({ mode, jobId, direction, actorUserId, send, now = Date.now, pause = sleep, waitMinutes = WAIT_MINUTES }) {
+  if (!DIRECTIONS.includes(direction)) throw new OpsError('bad-direction', 'The direction is to-turso or to-d1.')
+  const out = { ok: true, lines: [], answer: null, tables: [], jobId: null, job: null, code: null, lock: null }
+  await act({ mode, typed: jobId, direction, actorUserId, send, now, pause, waitMinutes, out })
+  // A restore or import holds writing too, and the status of a move does not show it.
+  if (out.code === 'maintenance_active') out.lock = 'unknown'
+  const found = out.lock ? { lock: out.lock, job: out.job } : await look({ send, direction, out })
+  out.shop = SHOP[found.lock]
+  out.next = nextStep({ ...found, mode, code: out.code, direction })
   return out
 }
 
@@ -277,7 +364,7 @@ export async function runCopy({ mode, jobId: typed, direction, actorUserId, send
 
 const HOLDS = (jobId) => `key = 'maintenance' AND CASE WHEN json_valid(value) THEN json_extract(value, '$.mode') END = 'database-move' AND CASE WHEN json_valid(value) THEN json_extract(value, '$.jobId') END = '${jobId}'`
 const MARKED = (jobId) => `key = 'database_move_live' AND value = '${jobId}'`
-export const oldStateSql = (jobId) => `SELECT EXISTS (SELECT 1 FROM system_flags WHERE ${HOLDS(jobId)}) AS locked, EXISTS (SELECT 1 FROM system_flags WHERE ${MARKED(jobId)}) AS marked, (SELECT value FROM system_flags WHERE key = 'data_epoch') AS epoch, (SELECT json_extract(value, '$.startedAt') FROM system_flags WHERE ${HOLDS(jobId)}) AS started, (SELECT MAX(created_at) FROM sales) AS newest, (SELECT created_at FROM sales ORDER BY id DESC LIMIT 1) AS last`
+export const oldStateSql = (jobId) => `SELECT EXISTS (SELECT 1 FROM system_flags WHERE ${HOLDS(jobId)}) AS locked, EXISTS (SELECT 1 FROM system_flags WHERE ${MARKED(jobId)}) AS marked, (SELECT value FROM system_flags WHERE key = 'data_epoch') AS epoch, EXISTS (SELECT 1 FROM system_flags WHERE key = 'maintenance') AS held, (SELECT MAX(created_at) FROM sales) AS newest`
 
 /** The app's own statements that change the cache marker, read from its source so that there is one copy. */
 export function epochStatements(source = fs.readFileSync(path.join(CLOUDFLARE_DIR, 'src', 'lib', 'dataEpochSql.ts'), 'utf8')) {
@@ -304,37 +391,20 @@ export function openOldBatch({ jobId, context }) {
   return statements.map((statement) => `${statement};`).join('\n')
 }
 
-// Stored times are UTC, written with or without the T and the Z.
-function utcTime(stored) {
-  const text = String(stored).trim().replace(' ', 'T')
-  return Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/.test(text) ? text : `${text}Z`)
-}
-
-/**
- * 'yes', 'no' or 'unknown'. `sales` are the stored times of the newest sale by time and by number, so that one written
- * in another form cannot hide another. The times themselves never reach the public log.
- */
-export function saleAfterLock(started, sales) {
-  const stored = sales.filter((value) => value !== null && value !== undefined)
-  if (!stored.length) return 'no'
-  const lock = utcTime(started)
-  const times = stored.map(utcTime)
-  if (times.some((time) => time > lock)) return 'yes'
-  return Number.isFinite(lock) && times.every(Number.isFinite) ? 'no' : 'unknown'
-}
-
 /**
  * configBackend: what the checked-out config names. liveNamesTurso: whether a version with traffic does.
  * d1(sql) -> { code, stdout, stderr, timedOut } (runWrangler in production).
  */
 export async function openOld({ jobId, apply, configBackend, liveNamesTurso, d1, context }) {
-  const out = { ok: true, lines: [], next: null, jobId: null, before: null, write: null, after: null }
-  if (!JOB_ID.test(String(jobId))) return fail(out, NEXT.jobId)
+  const out = { ok: true, lines: [], shop: SHOP.unknown, next: null, jobId: null, before: null, write: null, after: null }
+  const end = (ok, next) => Object.assign(out, { ok, next })
+  if (!JOB_ID.test(String(jobId))) return end(false, NEXT.jobId)
   out.jobId = jobId
   out.lines.push(['job id {jobId}', { jobId: word(jobId) }], ['apply: {answer}', { answer: apply === true }])
   out.lines.push(['config on main names Turso: {answer}', { answer: configBackend === 'libsql' }], ['live version names Turso: {answer}', { answer: liveNamesTurso === true }])
   // Under a config that says Turso, runWrangler sends a D1 command there instead: nothing is sent.
-  if (configBackend !== 'd1' || liveNamesTurso !== false) return fail(out, NEXT.older)
+  if (liveNamesTurso !== false) return end(false, NEXT.older)
+  if (configBackend !== 'd1') return end(false, NEXT.revert)
 
   const read = async () => {
     const r = await d1(oldStateSql(jobId))
@@ -344,18 +414,18 @@ export async function openOld({ jobId, apply, configBackend, liveNamesTurso, d1,
   }
   out.before = await read()
   out.lines.push(['lock of this job on D1: {answer}', { answer: out.before.locked === 1 }], ['mark of this job on D1: {answer}', { answer: out.before.marked === 1 }])
-  if (out.before.locked !== 1) return fail(out, NEXT.jobId)
-  // A locked database takes no sale: one that is there, or cannot be ruled out, is looked at by a person first.
-  const after = saleAfterLock(out.before.started, [out.before.newest, out.before.last])
-  out.lines.push(['a sale on D1 after the lock: {answer}', { answer: after }])
-  if (after !== 'no') {
-    out.lines.push(['nothing was written'])
-    return fail(out, NEXT.stop)
+  if (out.before.held !== 1) {
+    out.shop = SHOP.open
+    out.lines.push(['no move holds D1: it is open'])
+    return end(true, NEXT.nothing)
   }
+  out.shop = SHOP.locked
+  if (out.before.locked !== 1) return end(false, NEXT.jobId)
+  const marked = out.before.marked === 1
+  if (marked) out.lines.push(['the new database was opened; what was sold there is NOT on D1'])
   if (apply !== true) {
     out.lines.push(['nothing was written'])
-    out.next = NEXT.apply
-    return out
+    return end(true, marked ? NEXT.applyMarked : NEXT.apply)
   }
   const r = await d1(openOldBatch({ jobId, context }))
   out.write = { exitCode: r.code, timedOut: r.timedOut, stdout: truncate(r.stdout, 4000), stderr: truncate(r.stderr, 4000) }
@@ -363,7 +433,10 @@ export async function openOld({ jobId, apply, configBackend, liveNamesTurso, d1,
   out.after = await read()
   const opened = out.after.locked === 0 && out.after.marked === 0 && out.after.epoch !== out.before.epoch
   out.lines.push(['old database opened: {answer}', { answer: opened }])
-  return opened ? out : fail(out, NEXT.stop)
+  if (!opened) return end(false, NEXT.stop)
+  out.shop = SHOP.open
+  if (marked) out.lines.push(['never publish the switch again with this Turso database; the next try needs an empty one'])
+  return end(true, NEXT.nothing)
 }
 
 /** Whether any version that carries traffic has DB_BACKEND set to Turso. */
@@ -395,7 +468,7 @@ export async function run({ mode, env, deps = {} }) {
 
 /** Prints the end of a run and answers its exit code. */
 export function publish(mode, out) {
-  const end = out.lines.concat(out.next ? [[out.next]] : [], [['database-copy {mode} verdict: {verdict}', { mode: word(mode), verdict: out.ok ? 'PASS' : 'FAIL' }]])
+  const end = out.lines.concat([[out.shop], [out.next]], [['database-copy {mode} verdict: {verdict}', { mode: word(mode), verdict: out.ok ? 'PASS' : 'FAIL' }]])
   for (const [template, values] of end) { say(template, values); summary(template, values) }
   return out.ok ? 0 : 1
 }
@@ -415,7 +488,7 @@ async function main() {
     out = await run({ mode, env: process.env })
   } catch (err) {
     failure = err
-    out = { ok: false, lines: [['stopped: {code}', { code: err instanceof OpsError ? err : 'unknown' }]], next: NEXT.stop }
+    out = { ok: false, lines: [['stopped: {code}', { code: err instanceof OpsError ? err : 'unknown' }]], shop: SHOP.unknown, next: NEXT.stop }
   }
   const id = runId()
   const { lines, ...result } = out

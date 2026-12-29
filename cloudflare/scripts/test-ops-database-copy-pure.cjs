@@ -7,65 +7,13 @@ const fs = require('node:fs')
 const path = require('node:path')
 const util = require('node:util')
 const { spawnSync } = require('node:child_process')
-const { pathToFileURL } = require('node:url')
-const { bootBackendWorld, ORIGIN, TURSO } = require('./harness/db_backend_world.cjs')
 const { writeShapes, resetSequence } = require('./read-budget/writes.cjs')
-const libsql = require('../../ops/scripts/deploy-kit/libsql.cjs')
+const { ROOT, OPERATOR, TURSO, load, printed, boot, has, d1Fake } = require('./harness/ops_database_copy_world.cjs')
 
-const ROOT = path.resolve(__dirname, '..', '..')
-const OPERATOR = 'copy-test-key-0123456789abcdefghij'
-const load = () => import(pathToFileURL(path.join(ROOT, 'ops', 'scripts', 'ops-database-copy.mjs')).href)
 for (const name of ['log', 'warn', 'error', 'info', 'debug']) {
   const real = console[name].bind(console)
   console[name] = (...args) => { const line = util.format(...args); if (line.startsWith('PASS') || line === '\nOK') real(line) }
 }
-
-/** What `run` printed to the public log, as one text. */
-async function printed(run) {
-  const real = process.stdout.write
-  let log = ''
-  process.stdout.write = (chunk) => { log += chunk; return true }
-  try { return { out: await run(), log } } finally { process.stdout.write = real }
-}
-
-async function boot({ seed = false } = {}) {
-  const mod = await load()
-  const world = await bootBackendWorld({ seed, env: { PLAN_TIER: 'paid', DATABASE_COPY_OPERATOR_TOKEN: OPERATOR, TURSO_DB_URL: TURSO.url, TURSO_AUTH_TOKEN: TURSO.token } })
-  world.data.exec("UPDATE users SET must_change_password = 0 WHERE username = 'admin'")
-  world.actorId = world.data.prepare("SELECT id FROM users WHERE username = 'admin'").get().id
-  world.idle = () => world.data.exec("UPDATE user_sessions SET last_seen_at = datetime('now', '-2 days')")
-  const clock = Date.now
-  let ahead = 0
-  Date.now = () => clock() + ahead
-  world.later = (minutes) => { ahead += minutes * 60000 }
-  world.asked = []
-  world.copyMessages = 0
-  const send = async (action, text) => {
-    world.asked.push([action, JSON.parse(text)])
-    const response = await world.request(new Request(`${ORIGIN}/api/internal/database-copy/${action}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-database-copy-token': world.key ?? OPERATOR }, body: text }))
-    return { status: response.status, json: await response.json() }
-  }
-  world.send_ = send
-  world.drain = async (most = Infinity) => {
-    for (let done = 0; done < most; done += 1) {
-      const at = world.queued.findIndex((message) => message.body.kind === 'database-copy')
-      if (at < 0) return
-      const [message] = world.queued.splice(at, 1)
-      await world.queue(message.queue, [message.body])
-      world.copyMessages += 1
-    }
-  }
-  /** One run of the task; while it waits, the copy goes on by `perWait` queue messages. */
-  world.task = (mode, { jobId = '', perWait = 4, ...more } = {}) => printed(() => mod.runCopy({
-    mode, jobId, direction: 'to-turso', actorUserId: world.actorId, send, now: () => Date.now(),
-    pause: async (ms) => { world.later(ms / 60000); await world.drain(perWait) }, ...more,
-  }).then((out) => { mod.publish(mode, out); return out }))
-  const close = world.close
-  world.close = () => { Date.now = clock; close() }
-  return world
-}
-
-const has = (log, line) => assert.ok(log.split('\n').includes(line), `the log lacks "${line}":\n${log}`)
 
 async function wholeMove() {
   const mod = await load()
@@ -83,7 +31,8 @@ async function wholeMove() {
   has(begun.log, 'the comparison began too early; verify runs once, at minute 17 after the lock')
   has(begun.log, 'unlock will accept this comparison: yes')
   has(begun.log, 'database-copy begin verdict: PASS')
-  assert.ok(!begun.log.includes('next step'), begun.log)
+  has(begun.log, 'the shop is locked')
+  has(begun.log, 'next step: with the switch release published, run unlock with this job id')
   assert.equal(world.asked.filter(([action]) => action === 'verify').length, 1, 'begin sends verify once')
   assert.match(begun.log, /^phase rows, tables done \d+ of \d+, minutes \d+$/m)
   assert.match(begun.log, /^minutes since the lock: \d+$/m)
@@ -93,17 +42,20 @@ async function wholeMove() {
   const again = await world.task('verify', { jobId })
   has(again.log, 'unlock will accept this comparison: yes')
   has(again.log, 'database-copy verify verdict: PASS')
-  assert.ok(!again.log.includes('next step'), again.log)
+  has(again.log, 'next step: with the switch release published, run unlock with this job id')
 
   const early = await world.task('unlock', { jobId })
   has(early.log, 'refused: not_the_new_database')
-  has(early.log, 'next step: publish the switch release first, then run unlock')
+  has(early.log, 'the shop is locked')
+  has(early.log, 'next step: with the switch release published, run unlock with this job id')
   has(early.log, 'database-copy unlock verdict: FAIL')
 
   world.env = { ...world.env, DB_BACKEND: 'libsql' }
   await world.restart()
   const unlocked = await world.task('unlock', { jobId })
   has(unlocked.log, 'unlocked: yes')
+  has(unlocked.log, 'the shop is open')
+  has(unlocked.log, 'next step: nothing more is needed')
   has(unlocked.log, 'database-copy unlock verdict: PASS')
 
   const log = [begun, again, early, unlocked].map((run) => run.log).join('')
@@ -133,12 +85,14 @@ async function refusals() {
     const asked = world.asked.length
     const none = await world.task(mode)
     has(none.log, 'next step: type the job id that begin printed')
-    assert.equal(world.asked.length, asked, `${mode} without a job id asks nothing`)
+    assert.ok(world.asked.slice(asked).every(([action]) => action === 'status'), `${mode} without a job id only reads`)
   }
   const idle = await world.task('status')
-  has(idle.log, 'refused: bad_job_id')
+  has(idle.log, 'no move holds the database in use')
+  has(idle.log, 'the shop is open')
+  has(idle.log, 'next step: nothing more is needed')
   world.close()
-  console.log('PASS a refusal is one code, its number and one next step; a mode that needs a job id asks nothing without it')
+  console.log('PASS a refusal is one code, its number and one next step; a mode that needs a job id only reads without it')
 }
 
 async function lostBegin() {
@@ -151,9 +105,10 @@ async function lostBegin() {
     return answer
   }
   const run = await world.task('begin', { send: lost })
-  const jobId = run.out.answer.jobId
-  has(run.log, 'refused: move_already_started')
+  const jobId = run.out.jobId
+  has(run.log, 'no answer to begin')
   has(run.log, `job id ${jobId}`)
+  has(run.log, 'the shop is locked')
   has(run.log, 'next step: run status with this job id')
   assert.equal(begins, 1, 'begin is not repeated')
 
@@ -173,7 +128,8 @@ async function lostBegin() {
   has(aborted.log, 'copy job stopped: yes')
   const after = await world.task('status', { jobId })
   has(after.log, 'state: aborted')
-  has(after.log, 'next step: run begin again on an empty Turso database')
+  has(after.log, 'the shop is open')
+  has(after.log, 'next step: when you try again, run begin on an empty database')
 
   const never = await world.task('begin', { send: async (action, text) => { if (action === 'begin') throw new Error('no network'); return world.send_(action, text) } })
   has(never.log, 'next step: run begin again')
@@ -194,7 +150,8 @@ async function olderAnswers() {
   has(run.log, 'state: verified')
   assert.match(run.log, /^minutes of this run: \d+$/m)
   assert.match(run.log, /^phase rows, tables done \d+ of \d+, minutes \d+$/m)
-  has(run.log, 'next step: run verify 16 minutes after the lock')
+  has(run.log, 'the shop is locked')
+  has(run.log, 'next step: run verify with this job id, 16 minutes after the lock or later')
   has(run.log, 'database-copy begin verdict: PASS')
   assert.ok(!run.log.includes('since the lock:') && !run.log.includes('will accept'), run.log)
   assert.ok(!world.asked.some(([action]) => action === 'verify'), 'nothing is verified on a guess')
@@ -229,17 +186,17 @@ async function tooEarly() {
   await world.drain()
   const soon = await world.task('status', { jobId })
   has(soon.log, 'unlock will accept this comparison: no')
-  has(soon.log, 'next step: run verify 16 minutes after the lock')
-  assert.ok(!soon.log.includes('shop is open'), 'the lock is held')
+  has(soon.log, 'next step: run verify with this job id, 16 minutes after the lock or later')
+  has(soon.log, 'the shop is locked')
   assert.ok(!world.asked.some(([action]) => action === 'verify'), 'only begin verifies by itself')
   world.later(17)
   const later = await world.task('status', { jobId })
-  has(later.log, 'next step: run verify with this job id')
+  has(later.log, 'next step: run verify with this job id, 16 minutes after the lock or later')
 
   const onD1 = world.env
   world.env = { ...onD1, DB_BACKEND: 'libsql' }
   await world.restart()
-  const way = 'next step: publish the version before the switch, run verify, then publish the switch again'
+  const way = 'next step: publish the version before the switch, then run status with this job id'
   const unlock = await world.task('unlock', { jobId })
   has(unlock.log, 'refused: verify_again')
   has(unlock.log, way)
@@ -253,12 +210,17 @@ async function tooEarly() {
   world.env = { ...onD1, DB_BACKEND: 'libsql' }
   await world.restart()
   const before = await world.task('status', { jobId })
-  assert.ok(!before.log.includes('shop is open'), before.log)
+  has(before.log, 'the shop is locked')
+  has(before.log, 'next step: with the switch release published, run unlock with this job id')
   // The answer to unlock is lost; the person asks status.
   const lost = async (action, text) => { const answer = await world.send_(action, text); if (action === 'unlock') throw new Error('lost'); return answer }
-  has((await world.task('unlock', { jobId, send: lost })).log, 'next step: run status with this job id')
+  const unheard = await world.task('unlock', { jobId, send: lost })
+  has(unheard.log, 'no answer to unlock')
+  has(unheard.log, 'the shop is open')
+  has(unheard.log, 'next step: nothing more is needed')
   const after = await world.task('status', { jobId })
-  has(after.log, 'no lock of this job: the shop is open on the database in use')
+  has(after.log, 'the shop is open')
+  has(after.log, 'next step: nothing more is needed')
   has(after.log, 'database-copy status verdict: PASS')
   world.close()
   console.log('PASS too early is said by the minute; after the switch the step printed is the one that works; an open shop is said')
@@ -276,38 +238,16 @@ async function failures() {
   world.later(17)
   const found = await world.task('verify', { jobId, perWait: 100 })
   has(found.log, 'differs: roles')
-  has(found.log, 'next step: run abort; the next try needs an empty Turso database')
+  has(found.log, 'next step: run abort with this job id')
   has(found.log, 'database-copy verify verdict: FAIL')
   has((await world.task('resume', { jobId })).log, 'refused: job_needs_new_target')
 
-  const answering = (failure) => async () => ({ status: 200, json: { ok: true, jobId, direction: 'to-turso', state: 'failed', phase: failure.phase, failure, tables: [], figures: [], search: [] } })
+  const answering = (failure) => async () => ({ status: 200, json: { ok: true, jobId, lockMinutes: 3, direction: 'to-turso', state: 'failed', phase: failure.phase, failure, tables: [], figures: [], search: [] } })
   has((await world.task('status', { jobId, send: answering({ phase: 'finish', table: null, code: 'internal' }) })).log, 'next step: run resume with this job id')
-  has((await world.task('status', { jobId, send: answering({ phase: 'finish', table: null, code: 'search_differs' }) })).log, 'next step: run abort; the next try needs an empty Turso database')
+  has((await world.task('status', { jobId, send: answering({ phase: 'finish', table: null, code: 'search_differs' }) })).log, 'next step: run abort with this job id')
+  has((await world.task('status', { jobId, send: answering({ phase: 'rows', table: null, code: 'quota_blocked' }) })).log, 'next step: run abort with this job id')
   world.close()
   console.log('PASS a difference says abort and an empty database; another failure says resume')
-}
-
-/** D1 runs one command as one transaction. */
-function d1Fake(db) {
-  const calls = []
-  const d1 = async (sql) => {
-    calls.push(sql)
-    db.exec('BEGIN')
-    try {
-      const sets = libsql.splitStatements(sql).map((statement) => {
-        const before = db.prepare('SELECT total_changes() AS n').get().n
-        const results = db.prepare(statement).all().map((row) => ({ ...row }))
-        const changes = db.prepare('SELECT total_changes() AS n').get().n - before
-        return { success: true, results, meta: { changes } }
-      })
-      db.exec('COMMIT')
-      return { code: 0, stdout: JSON.stringify(sets), stderr: '', timedOut: false }
-    } catch (error) {
-      db.exec('ROLLBACK')
-      return { code: 1, stdout: '', stderr: String(error.message), timedOut: false }
-    }
-  }
-  return { d1, calls }
 }
 
 async function openOld() {
@@ -346,30 +286,28 @@ async function openOld() {
   has(looked.log, 'lock of this job on D1: yes')
   has(looked.log, 'mark of this job on D1: yes')
   has(looked.log, 'nothing was written')
-  has(looked.log, 'next step: tick apply to open the old database')
+  has(looked.log, 'the shop is locked')
+  has(looked.log, 'the new database was opened; what was sold there is NOT on D1')
+  has(looked.log, 'next step: tick apply only if nobody has sold on the new database or it is gone for good; else publish the switch again')
   has(looked.log, 'database-copy open-old verdict: PASS')
-  has(looked.log, 'a sale on D1 after the lock: no')
   const noTime = (log) => assert.ok(!/\d{4}-\d{1,2}-\d{1,2}|\d{1,2}:\d{2}|hour|Cambodia/.test(log), `the public log shows a time:\n${log}`)
   noTime(looked.log)
-  // Both stored times stay in the result that is encrypted.
-  assert.ok(looked.out.before.newest && looked.out.before.started)
-  assert.equal(mod.saleAfterLock('2027-01-04T15:45:00.000Z', ['2027-01-04 15:45:01']), 'yes')
-  assert.equal(mod.saleAfterLock('2027-01-04T15:45:00.500Z', ['2027-01-04 15:45:00']), 'no')
-  assert.equal(mod.saleAfterLock('2027-01-04T15:45:00.000Z', ['2027-01-04T09:00:00.000Z', '2027-01-04 16:00:00']), 'yes', 'another form hides none')
-  assert.equal(mod.saleAfterLock('2027-01-04T15:45:00.000Z', ['not a time']), 'unknown')
-  assert.equal(mod.saleAfterLock(null, ['2027-01-04 15:00:00']), 'unknown')
-  assert.equal(mod.saleAfterLock(null, [null, null]), 'no', 'no sale at all')
+  // The newest stored time stays in the result that is encrypted.
+  assert.ok(looked.out.before.newest)
   assert.equal(fake.calls.length, 1, 'one read, no write')
   unchanged('without apply')
   const plan = world.data.prepare(`EXPLAIN QUERY PLAN ${mod.oldStateSql(jobId)}`).all().map((row) => row.detail).join('; ')
-  // By time through the index; by number as a walk from the end that stops at the first row (no sorting).
-  assert.ok(/SEARCH sales USING COVERING INDEX idx_sales_created/.test(plan) && !plan.includes('TEMP B-TREE'), `one row each for the newest sale: ${plan}`)
+  assert.ok(/SEARCH sales USING COVERING INDEX idx_sales_created/.test(plan) && !plan.includes('TEMP B-TREE'), `one row for the newest sale: ${plan}`)
 
-  for (const [label, more] of [['a config that names Turso', { configBackend: 'libsql' }], ['a live version that names Turso', { liveNamesTurso: true }]]) {
+  for (const [label, more, next] of [
+    ['a config that names Turso', { configBackend: 'libsql' }, 'next step: take the switch commit back on main, then run open-old'],
+    ['a live version that names Turso', { liveNamesTurso: true }, 'next step: publish the old version first, then run open-old'],
+  ]) {
     fake.calls.length = 0
     const refused = await open(more)
     has(refused.log, 'database-copy open-old verdict: FAIL')
-    has(refused.log, 'next step: publish the old version first, then run open-old')
+    has(refused.log, 'not known whether the shop is open')
+    has(refused.log, next)
     assert.equal(fake.calls.length, 0, `${label}: nothing is sent`)
     unchanged(label)
   }
@@ -390,19 +328,6 @@ async function openOld() {
     world.data.prepare("UPDATE system_flags SET value = ? WHERE key = 'maintenance'").run(value)
     world.data.exec("DELETE FROM system_flags WHERE key = 'stock_transaction_permit'")
   }
-  for (const [started, answer] of [['2000-01-01T00:00:00.000Z', 'yes'], ['not a time', 'unknown']]) {
-    setLock(JSON.stringify({ ...JSON.parse(lock), startedAt: started }))
-    const held = flags()
-    fake.calls.length = 0
-    const refused = await open({})
-    has(refused.log, `a sale on D1 after the lock: ${answer}`)
-    has(refused.log, 'nothing was written')
-    has(refused.log, 'next step: stop and give the encrypted report to the builder')
-    has(refused.log, 'database-copy open-old verdict: FAIL')
-    noTime(refused.log)
-    assert.equal(fake.calls.length, 1, 'one read, no write')
-    unchanged(`a sale after the lock: ${answer}`, held)
-  }
   setLock(JSON.stringify({ ...JSON.parse(lock), mode: 'restore' }))
   const other = flags()
   has((await open({})).log, 'database-copy open-old verdict: FAIL')
@@ -419,8 +344,21 @@ async function openOld() {
   assert.equal(world.data.prepare("SELECT count(*) AS n FROM audit_logs WHERE action = 'database_move_open_old' AND entity_id = ?").get(jobId).n, 1)
   const sold = await sell()
   assert.ok(sold.status < 300, `a sale works again: ${sold.status} ${sold.text.slice(0, 200)}`)
+  has(opened.log, 'the shop is open')
+  has(opened.log, 'never publish the switch again with this Turso database; the next try needs an empty one')
+  has(opened.log, 'next step: nothing more is needed')
   const twice = await open({})
-  has(twice.log, 'database-copy open-old verdict: FAIL')
+  has(twice.log, 'no move holds D1: it is open')
+  has(twice.log, 'the shop is open')
+  has(twice.log, 'database-copy open-old verdict: PASS')
+
+  // A move that was never opened has no mark: apply is the next step, and nothing is said about sales.
+  world.data.exec("INSERT OR REPLACE INTO system_flags(key, value) VALUES ('stock_transaction_permit', 'legacy-separate-pool-v1')")
+  world.data.prepare("INSERT OR REPLACE INTO system_flags(key, value) VALUES ('maintenance', ?)").run(lock)
+  world.data.exec("DELETE FROM system_flags WHERE key = 'stock_transaction_permit'")
+  const unmarked = await open({ apply: false })
+  has(unmarked.log, 'next step: tick apply to open the old database')
+  assert.ok(!unmarked.log.includes('NOT on D1'), unmarked.log)
 
   // The statements are the app's own.
   const ts = require('typescript')
