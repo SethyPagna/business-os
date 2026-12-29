@@ -217,6 +217,10 @@ body.lang-km .section-title {
   line-height: var(--km-line-height, 1.6);
 }
 
+/* The details of a row stand at the right (kit/Fold.tsx): the page keeps clear of them, so nothing is covered. */
+body[data-fold-docked='md'] main { padding-right: calc(368px + env(safe-area-inset-right, 0px)); }
+body[data-fold-docked='lg'] main { padding-right: calc(400px + env(safe-area-inset-right, 0px)); }
+
 /* `.page-scroll > h1` further down sets 1.1 for the 28px page title -- display
    leading that works for Latin and cuts Khmer in half. Same specificity as
    `body.lang-km h1` and it wins on source order, so the km floor has to be
@@ -339,6 +343,8 @@ body:has([data-page-bg])      { background-color: var(--ui-page-bg) !important; 
   --ui-radius-lg: 12px;
   --ui-shadow-3: 0 12px 32px rgba(17, 24, 39, .22);
   --ui-backdrop: rgba(0, 0, 0, .5);
+  /* Under a panel that stands beside its row: the row stays readable. */
+  --ui-backdrop-soft: rgba(0, 0, 0, .32);
   --ui-size-h3: 15px;
   --z-fold: 1020;
 }
@@ -1908,3 +1914,22 @@ body[data-density='spacious'] th, body[data-density='spacious'] td { padding-top
 .chip-rail-item:disabled { cursor: not-allowed; opacity: 0.5; }
 .chip-rail-stretch > .chip-rail-item { flex: 1 0 auto; }
 body.lang-km .chip-rail-item { line-height: var(--km-line-height, 1.6); }
+
+/* THE DETAILS OF A ROW BESIDE THE LIST (owner, 30 Dec: so many empty spaces to utilize, no need to blur or darken, not blocked).
+   From 1024 px a window that shows one row of the page's list stands at the right; the page makes room, stays usable and is not
+   dimmed. Typed work in the window (.window-beside-held) holds the page: a press on it asks first. Twice the class: utilities lose. */
+@media (min-width: 1024px) {
+  .window-beside.window-beside { align-items: flex-start; justify-content: flex-end; padding: 3.5rem calc(8px + env(safe-area-inset-right, 0px)) 8px 8px !important; overflow: hidden; background: transparent; pointer-events: none; }
+  .window-beside.window-beside > * { width: 28rem; max-width: 28rem; max-height: calc(100 * var(--app-vh, 1vh) - 4rem); margin: 0; border: 1px solid var(--ui-line-2); border-radius: var(--ui-radius-lg); pointer-events: auto; }
+  .window-beside.window-beside-held { pointer-events: auto; }
+  /* Two columns of a wide window stand below each other here, or words break in the middle. */
+  .window-beside .beside-stack { grid-template-columns: minmax(0, 1fr); }
+  .window-beside .beside-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .window-beside .beside-stack[class*='divide-x'] > * { border-left-width: 0 !important; }
+  /* The section tabs keep a row of their own when the page is this narrow. */
+  body:has(> .window-beside) [data-section-tabs] { flex: 1 0 100%; }
+  /* Inventory's search and its buttons stand below each other, as they do under 1024 px, or the last button is pushed under the window. */
+  body:has(> .window-beside) [data-beside-rows] { flex-direction: column; align-items: stretch; }
+  body:has(> .window-beside) [data-beside-rows] > *, body:has(> .window-beside) [data-inventory-check-query-lock] { width: auto; min-width: 0; }
+  body:has(> .window-beside) main { padding-right: calc(28rem + 16px + env(safe-area-inset-right, 0px)); }
+}

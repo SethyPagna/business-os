@@ -52,5 +52,5 @@ export default function InventoryCheckCountDetailsSheet({ count, t, compact, bus
   const chip = <span className="inline-flex flex-wrap items-center gap-1"><TaskStateChip task={waiting ? { status: 'open', approval_state: 'waiting' } : { status: count.status, approval_state: null }} t={t} />{!waiting && count.approval ? <ApprovalChip status={approvalChipStatus(count.approval)} t={t} /> : null}</span>
   return compact
     ? <Fold open onClose={onClose} title={title} actions={chip}>{body}</Fold>
-    : <Modal title={title} headerExtra={chip} onClose={onClose} size="sm" keyboard unsavedChanges="read-only">{body}</Modal>
+    : <Modal title={title} headerExtra={chip} onClose={onClose} size="sm" keyboard beside unsavedChanges="read-only">{body}</Modal>
 }

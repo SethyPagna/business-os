@@ -43,15 +43,15 @@ assert.match(overview, /className="reports-overview-statement"/)
 assert.match(css, /\.reports-filter-fold\s*\{[^}]*max-width:\s*calc\(100vw - 16px\)/, 'the portalled filter stays inside a phone viewport')
 assert.match(css, /\.reports-filter-grid\s*\{[^}]*overflow:\s*hidden/, 'the compact filter grid contains its controls')
 assert.doesNotMatch(css, /reports-overview-tabs|reports-frame-secondary-actions/, 'the two Reports-only chip scrollers are retired: every Reports chip row is the shared ChipRail')
-assert.match(hub, /<ChipRail label=\{trh\('reports', 'Reports'\)\} data-reports-list="">/, 'the report list is the shared ChipRail: one sideways row')
+assert.match(hub, /<ChipRail label=\{trh\('reports', 'Reports'\)\} oneLine=\{!compact\} data-reports-list="">/, 'the report list is the shared ChipRail: one sideways row')
 assert.match(hub, /showTime=\{supportsTime\}/)
 assert.match(hub, /showTime=\{supportsTime\}\s+continuous/)
 assert.equal((hub.match(/\{presetControls\}/g) || []).length, 3, 'both stacked layouts and the report window offer the same presets')
-assert.match(hub, /<ChipRail label=\{trh\('quick_range', 'Quick range'\)\} data-reports-presets="">\s*\{mobilePresets\.map/, 'preset labels stay readable in the shared horizontally scrolling ChipRail (nowrap, overflow-x auto: chipRail.test.ts)')
+assert.match(hub, /<ChipRail label=\{trh\('quick_range', 'Quick range'\)\} oneLine=\{!compact\} data-reports-presets="">\s*\{mobilePresets\.map/, 'preset labels stay readable in the shared horizontally scrolling ChipRail (nowrap, overflow-x auto: chipRail.test.ts)')
 assert.doesNotMatch(css, /reports-mobile-preset/, 'the Reports-only preset row styling is retired')
 assert.match(css, /\.reports-title-actions\s*\{[^}]*display:\s*flex[^}]*white-space:\s*nowrap/, 'Filters and Show share one non-wrapping row')
 assert.match(hub, /titleControl: wide \? undefined : reportControlRow/, 'the same compact action row reaches every report type')
-assert.match(css, /\.reports-desktop-primary\s*\{[^}]*flex-direction: row/)
+assert.match(css, /\.reports-desktop-controls\s*\{[^}]*position: sticky;[^}]*display: flex;/)
 const applySource = picker.slice(picker.indexOf('const apply ='), picker.indexOf('// Day clicks alternate'))
 const makeApply = new Function('value', 'continuous', 'setRangeInvalid', 'onChange', `${stripTypeScriptTypes(applySource)}; return apply`)
 const base = { startDate: '2026-09-05', endDate: '2026-09-05', startTime: '23:59', endTime: '23:59' }
@@ -127,10 +127,9 @@ const gutterOrder = ['@media (min-width: 768px)', '@media (min-width: 1024px)', 
 for (let i = 1; i < gutterOrder.length; i += 1) {
   assert.ok(css.indexOf(gutterOrder[i - 1]) < css.indexOf(gutterOrder[i]), `${gutterOrder[i - 1]} must precede ${gutterOrder[i]} so wider screens win the cascade`)
 }
-// The 1024 desktop tier gains its own, larger gutter (O9 names >=1024): 3.5vw
-// with a 28px floor, handing over to the 1280 tier without a step down. The
-// old declaration must be gone as a declaration (a comment may still cite it).
-assert.match(tier1024, /\[data-reports-hub\]\s*\{[^}]*padding-inline: clamp\(28px, 3\.5vw, 56px\);/, '1024px gets a larger gutter than the tablet tier')
+// From 1024 px the report takes the room: the same 12 px as the two sides from 1280 px (owner, 24 Dec: fewer and smaller margins; 30 Dec:
+// more space for the reports). It replaces the larger gutter of September.
+assert.match(tier1024, /\[data-reports-hub\]\s*\{[^}]*padding-inline: 12px;/, '1024px has the small gutter')
 assert.doesNotMatch(css, /padding-inline: clamp\(20px, 3vw, 48px\);/, 'the old 1024 gutter declaration is gone')
 assert.match(css, /@media \(min-width: 768px\)\s*\{\s*\[data-reports-hub\]\s*\{\s*padding-inline: clamp\(12px, 2vw, 24px\);/, 'tablet gutter (61237948) is unchanged')
 

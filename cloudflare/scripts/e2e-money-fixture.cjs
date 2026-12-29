@@ -43,7 +43,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const http = require('node:http')
-const { createHash } = require('node:crypto')
+const { createHash, randomBytes } = require('node:crypto')
 const { execFileSync } = require('node:child_process')
 const { build } = require('esbuild')
 const { Miniflare, Log, LogLevel } = require('miniflare')
@@ -135,7 +135,7 @@ async function startMoneyFixture(options = {}) {
     modules: true, script: bundle.outputFiles[0].text, compatibilityDate: '2026-07-01', compatibilityFlags: ['nodejs_compat'],
     d1Databases: ['DB'], r2Buckets: ['ASSETS'], kvNamespaces: ['CACHE'],
     durableObjects: { BROADCAST_HUB: 'BroadcastHub', SYNC_UPLOADS: 'SyncUploadSession' },
-    bindings: { PLAN_TIER: 'paid', BUSINESS_OS_LOCAL_DEV: '1', BUSINESS_OS_PUBLIC_URL: origin, BUSINESS_OS_ADMIN_URL: origin, BUSINESS_OS_ORGANIZATION_SLUG: 'leang-cosmetics', BUSINESS_OS_ORGANIZATION_NAME: SEED.organizationName },
+    bindings: { PLAN_TIER: 'paid', BUSINESS_OS_LOCAL_DEV: '1', BUSINESS_OS_PUBLIC_URL: origin, BUSINESS_OS_ADMIN_URL: origin, BUSINESS_OS_ORGANIZATION_SLUG: 'leang-cosmetics', BUSINESS_OS_ORGANIZATION_NAME: SEED.organizationName, PORTAL_ABUSE_HMAC_SECRET: randomBytes(32).toString('hex') },
     outboundService: request => { info.outboundRefusals.push({ method: request.method, url: request.url }); return new Response('External network refused by local fixture', { status: 503 }) },
     log: new Log(LogLevel.ERROR),
   })

@@ -95,7 +95,7 @@ export default function HubSectionNav({
   if (layered || visible.length <= 1) return <>{content}</>
 
   const rail = (
-    <ChipRail label={(typeof t === 'function' && t('sections')) || 'Sections'} className="hub-section-pills chip-rail-tall">
+    <ChipRail label={(typeof t === 'function' && t('sections')) || 'Sections'} oneLine className="hub-section-pills chip-rail-tall">
       {visible.map((section) => {
         const Icon = section.icon
         const isActive = active === section.id

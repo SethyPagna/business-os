@@ -103,5 +103,5 @@ export default function InventoryCheckTaskDetailsSheet({ task, t, compact, busy,
   const chip = <TaskStateChip task={current} t={t} />
   return compact
     ? <Fold open onClose={onClose} title={title} actions={chip}>{body}</Fold>
-    : <Modal title={title} headerExtra={chip} onClose={onClose} size="sm" keyboard unsavedChanges="read-only">{body}</Modal>
+    : <Modal title={title} headerExtra={chip} onClose={onClose} size="sm" keyboard beside unsavedChanges="read-only">{body}</Modal>
 }

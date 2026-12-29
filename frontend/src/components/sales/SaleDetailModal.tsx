@@ -91,6 +91,7 @@ import {
   type SettlementRow,
 } from './saleSettlement.ts'
 import { useCloseGuard } from '../../utils/useCloseGuard.ts'
+import { useBesideWindow } from '../shared/besideWindow.ts'
 import { useVisualViewportInset } from '../../utils/useVisualViewportInset.ts'
 import { useInert } from '../shared/useInert.ts'
 import { contactDisplayAddress, deliveryOptionHint } from '../contacts/contactOptionUtils.ts'
@@ -1437,8 +1438,11 @@ export default function SaleDetailModal({
   const bodyLocked = pendingLineMutation?.actor === lineMutationActor || lineRefreshRequired
   const bodyRef = useRef<HTMLDivElement | null>(null)
   useInert(bodyRef, bodyLocked)
-  const baseCloseGuard = useCloseGuard({ dirty: settlementDirty || addLines.length > 0 || amendLineId !== null || feeEditing || actualCostEditing || deliveryAdding || driverChanging || !!statusNotes.trim() }, () => { if (!saleWriteBusy) onClose() })
+  const typedWork = settlementDirty || addLines.length > 0 || amendLineId !== null || feeEditing || actualCostEditing || deliveryAdding || driverChanging || !!statusNotes.trim()
+  const baseCloseGuard = useCloseGuard({ dirty: typedWork }, () => { if (!saleWriteBusy) onClose() })
   const closeGuard = { ...baseCloseGuard, requestClose: () => { if (!saleWriteBusy) baseCloseGuard.requestClose() } }
+  const holdsPage = typedWork || saleWriteBusy || covered
+  useBesideWindow(true, holdsPage, onClose)
 
   // A committed edit that keeps this detail open moves the sale's version and
   // total. Payment that has not been opened yet starts from the new row, so
@@ -1917,7 +1921,7 @@ export default function SaleDetailModal({
 
   return createPortal(
     <div
-      className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center sm:p-4"
+      className={`modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center sm:p-4 window-beside ${holdsPage ? 'window-beside-held' : ''}`}
       onClick={addSheetGroup || replacePicking ? undefined : closeGuard.requestClose}
       ref={overlayRef}
       aria-hidden={addSheetGroup || replacePicking ? true : undefined}
@@ -2016,7 +2020,7 @@ export default function SaleDetailModal({
         </div> : null}
         <div className="modal-scroll space-y-4 p-4" {...(bodyLocked ? { tabIndex: 0, role: 'region', 'aria-label': translateOr('sale_details', 'Sale details', 'ព័ត៌មានលម្អិតការលក់') } : {})}>
         <div ref={bodyRef} className="space-y-4">
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="beside-stack grid gap-4 md:grid-cols-2">
             <SectionCard title={t('sale') || 'Sale'}>
               <DetailRowGroup>
                 <div className="hidden sm:block"><DetailRow label={t('cashier') || 'Cashier'} value={sale.cashier_name} /></div>
