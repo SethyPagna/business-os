@@ -121,8 +121,9 @@ const withSwitches = (names, url, without = []) => ({ prepare: (world) => world.
 // before the request (and its cold restart) and taken away after it, with whatever the sign-in wrote, so no other shape's rows, statements or fingerprints see them.
 const PICTURES_ONLY = JSON.stringify({ products_image_only: true, products_image_only_show_brand: true, products_image_only_show_category: true })
 const SIGN_IN_TABLES = ['audit_logs', 'user_sessions', 'rate_limit_events', 'login_lockouts']
-const picturesOnly = (url) => ({
+const picturesOnly = (url, switches) => ({
   prepare: async (world) => {
+    if (switches.length) await setSwitches(world, switches)
     const before = {}
     for (const table of SIGN_IN_TABLES) before[table] = (await world.all(`SELECT COALESCE(MAX(rowid), 0) AS top FROM ${table}`))[0].top
     const hash = require('bcryptjs').hashSync('budget-password-3', 4)
@@ -135,6 +136,7 @@ const picturesOnly = (url) => ({
   },
   run: async (world, send, { cookie, before }) => {
     try { return await world.send('GET', url, undefined, { cookie, miss: true }) } finally {
+      if (switches.length) await clearSwitches(world)
       for (const table of SIGN_IN_TABLES) await world.db.prepare(`DELETE FROM ${table} WHERE rowid > ?`).bind(before[table]).run()
       for (const [table, column] of [['trusted_devices', 'user_id'], ['users', 'id'], ['roles', 'id']]) await world.db.prepare(`DELETE FROM ${table} WHERE ${column} = 903`).run()
     }
@@ -148,7 +150,7 @@ async function measureGet(world, shape, { cold = true, statements = false, finge
     await world.restart(); await world.login()
   }
   const url = await resolveUrl(world, shape.url)
-  const probe = { method: 'GET', url, anon: shape.anon, ...(shape.role ? picturesOnly(url) : shape.switches || shape.without ? withSwitches(shape.switches || [], url, shape.without || []) : {}) }
+  const probe = { method: 'GET', url, anon: shape.anon, ...(shape.role ? picturesOnly(url, shape.switches || []) : shape.switches || shape.without ? withSwitches(shape.switches || [], url, shape.without || []) : {}) }
   const out = { url }
   if (shape.dirtyDays) await dirtyPastDays(world, shape.dirtyDays)
   try {
@@ -277,7 +279,7 @@ async function runLivePass({ partIndex, label, observe }) {
       let m
       try {
         const url = await resolveUrl(world, shape.url)
-        const probe = { method: 'GET', url, anon: shape.anon, ...(shape.role ? picturesOnly(url) : shape.switches || shape.without ? withSwitches(shape.switches || [], url, shape.without || []) : {}) }
+        const probe = { method: 'GET', url, anon: shape.anon, ...(shape.role ? picturesOnly(url, shape.switches || []) : shape.switches || shape.without ? withSwitches(shape.switches || [], url, shape.without || []) : {}) }
         m = await runShape(world, probe, { cold: true })
       } catch (e) { reds.push(`${shape.id}: threw ${String(e.message).slice(0, 160)}`); continue }
       if (observe) observe(shape, m)

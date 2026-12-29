@@ -334,6 +334,12 @@ function getEntries(ctx) {
     // Products as a person who may see only pictures (runner.cjs picturesOnly): nothing typed, and a typed word.
     ['products/search pictures only, nothing typed', `/api/products/search?${P}&sort=name_asc&surface=products`, { role: 'pictures-only' }],
     ['products/search pictures only, typed cream', `/api/products/search?${P}&sort=name_asc&surface=products&query=cream`, { role: 'pictures-only' }],
+    ['products/search pictures only, nothing typed (list_walk ON)', `/api/products/search?${P}&sort=name_asc&surface=products`, { role: 'pictures-only', switches: ['list_walk'] }],
+    // The lists that take their order from an index (list_walk) or from the Worker (text_order_js), measured the way they run once the switch is on.
+    ['products/search Products default (list_walk ON)', `/api/products/search?${P}&searchMode=smart&sort=created_desc&include=branch_stock,images,batches,tagged_lots`, { switches: ['list_walk', 'catalog_ranked_scope'] }],
+    ['products/search POS page (list_walk ON)', '/api/products/search?page=1&pageSize=48&sort=name_asc&include=branch_stock,images,family&metadata=0&surface=pos&branchId=1', { switches: ['list_walk', 'catalog_ranked_scope'] }],
+    ['dashboard/stock-alerts (list_walk ON)', '/api/dashboard/stock-alerts?state=low&page=1&pageSize=10', { switches: ['list_walk'] }],
+    ['products/search POS text (text_order_js ON)', '/api/products/search?page=1&pageSize=48&query=cream&sort=name_asc&include=branch_stock,images,family&metadata=0&surface=pos&branchId=1', { switches: ['text_order_js'] }],
     ['reports/overview all-time', '/api/reports/overview'],
   ]
 }
