@@ -26,7 +26,7 @@ import { parseSalesFiguresQuery, readSalesFigures } from '../lib/inventoryCheckS
 import { getActionTier } from '../lib/permissions'
 import { attachLotRows, readProductSearchList } from './products'
 import { anotherTaskApproverExists, approveInventoryCheckCount, approveInventoryCheckTask, approvalsAvailable, readInventoryCheckSessionUnits, createInventoryCheckLotSubmission, createInventoryCheckSession, createInventoryCheckSubmission, lotLinesAvailable, getInventoryCheckSession, inventoryCheckDigest, inventoryCheckSessionHistory,
-  InventoryCheckSessionError, listInventoryCheckSessions, patchInventoryCheckObservation, patchInventoryCheckSession, pickupInventoryCheckTask, releaseInventoryCheckTask, REPLACED_NOTE,
+  InventoryCheckSessionError, listInventoryCheckSessions, patchInventoryCheckObservation, patchInventoryCheckSession, pickupInventoryCheckTask, recountInventoryCheckTask, releaseInventoryCheckTask, REPLACED_NOTE,
   taskBoardFilter, type InventoryCheckPickupTask } from '../lib/inventoryCheckSessions'
 
 // A global hook, not an import: the alert module is installed by index.ts, many tests load this route alone, and an absent hook is a no-op
@@ -335,11 +335,12 @@ const taskView = (row: TaskRow, user: SessionUser, canApprove: boolean) => {
   return { id: row.id, branch_id: row.branch_id, title: row.title, status: row.status, revision: row.revision, issued_at: row.started_at, task_no: row.task_no, issued_by: row.issuer, closed_at: row.closed_at, total: row.total, done: row.done, removed: row.removed,
     approval_state: open ? row.approval_state : row.approval_state === 'approved' ? 'approved' : null, waiting_at: open ? row.waiting_at : null, approved_by: row.approval_state === 'approved' ? row.approved_by_name : null, approved_at: row.approval_state === 'approved' ? row.approved_at : null, ...(row.atClose ? { at_close: true } : {}), selection,
     picked_up_by: row.pickup_id ? row.picker : null, picked_up_at: row.pickup_id ? row.picked_at : null, mine, ...(mine ? { pickup_session_id: row.pickup_id } : {}),
-    can_pickup: open && row.pickup_id === null && canWorkInventoryCountTasks(user), can_release: open && row.pickup_id !== null && (mine || canIssueInventoryCountTasks(user)), can_close: open && canIssueInventoryCountTasks(user) && (row.approval_state !== 'waiting' || canApprove), can_approve: canApprove,
+    can_pickup: open && row.pickup_id === null && canWorkInventoryCountTasks(user), can_release: open && row.pickup_id !== null && (mine || canIssueInventoryCountTasks(user)),
+    can_recount: open && row.approval_state === 'waiting' && (canApproveInventoryCountTasks(user) || canIssueInventoryCountTasks(user)), can_close: open && canIssueInventoryCountTasks(user) && (row.approval_state !== 'waiting' || canApprove), can_approve: canApprove,
     // Why Approve is off for an account that holds the permission: it counted a product of this task and another approver exists (approvableTasks already knows, so this reads nothing).
     ...(open && row.approval_state === 'waiting' && !canApprove && canApproveInventoryCountTasks(user) ? { approve_blocked: 'own_count' as const } : {}),
-    // A task whose count was taken back (owner, 19 Nov): the reason and when; who took it back only for a viewer who may see staff identity, as issued_by.
-    ...(open && row.reopened ? { reopened: { at: row.reopened.at, reason: row.reopened.cause === 'set_undone' ? 'set_undone' : 'count_reopened', ...(row.reopened.name !== null ? { by: row.reopened.name } : {}) } } : {}) }
+    // A task whose count was taken back (owner, 19 Nov) or handed back for a recount: the reason and when; who did it only for a viewer who may see staff identity, as issued_by.
+    ...(open && row.reopened ? { reopened: { at: row.reopened.at, reason: row.reopened.cause === 'resumed' ? 'count_reopened' : row.reopened.cause, ...(row.reopened.note !== null ? { note: row.reopened.note } : {}), ...(row.reopened.name !== null ? { by: row.reopened.name } : {}) } } : {}) }
 }
 /** The waiting tasks of `rows` this viewer may approve now: they hold the approve permission and did not count the task, unless no other approver exists (the rule of the approve writer; one bounded read, only for a holder). */
 async function approvableTasks(env: Env, user: SessionUser, rows: TaskRow[]): Promise<Set<string>> {
@@ -479,6 +480,16 @@ app.post('/tasks/:id/release', async c => {
   if (!await readSwitch(c.env, 'ic_wired')) return notWired(c)
   boardWrites(c)
   return c.json(boardBranch(c, await releaseInventoryCheckTask(getDb(c.env), await principal(c), c.req.param('id'), await c.req.json().catch(() => null))))
+})
+// A count that was sent and waits is handed back to be counted again: no stock is written; each person who sent a count is told why.
+app.post('/tasks/:id/recount', async c => {
+  if (!await readSwitch(c.env, 'ic_wired')) return notWired(c)
+  boardWrites(c)
+  const body = await c.req.json().catch(() => null) as { reason?: unknown } | null
+  const { returned, ...result } = boardBranch(c, await recountInventoryCheckTask(getDb(c.env), await principal(c), c.req.param('id'), body))
+  for (const sessionId of returned) await announceCount(c.env, c.get('user'), { kind: 'rejected', sessionId, reason: String(body?.reason ?? '').trim() })
+  const user = c.get('user'), row = await readTaskRow(getDb(c.env), { organization: user.organization_id ?? null, id: result.item.id })
+  return c.json({ ...result, item: row ? taskView(row, user, false) : result.item })
 })
 // The owner's way to count (ic_simple): pick products, type counts in the rows, submit once. With the switch off the route does not exist.
 app.post('/submissions', async c => {

@@ -5,7 +5,7 @@ import type { SessionUser } from './auth'
 import { resolveLowStockConfig, type LowStockConfig } from './lowStockSettings'
 import { canApproveInventoryCounts, canApproveInventoryCountTasks, ownCountBars, canIssueInventoryCountTasks, canWorkInventoryCountTasks, getInventoryCheckAccess, INVENTORY_CHECK_MAX_BOARD_BRANCHES, pickedBranchIds, projectInventoryCheckProduct, validateInventoryCheckQuery } from './inventoryCheckAccess'
 import { unitsForViewer } from './countSpread'
-import { autoCloseParams, autoCloseTaskStatements, CHECKABLE_SQL, newerCountSql, readSessionCountedUnits, type StockUnit, closedTaskIds, closePickupsStatements, kindOf, OPEN_PICKUP_SQL, OPEN_TASK_COUNT_SQL, PICKUP_MEMBERSHIP, reopenParams, reopenTaskStatements, readTaskLeftToCount, reopenedTaskIds, TASK_COUNTABLE_SQL, taskItemCountableSql, taskLeftSql, TASK_MEMBERSHIP, taskCloseEventSql, taskOf, tasksCountedBy, taskCountedByActorSql, type TaskBoardFilter } from './inventoryCheckTasks'
+import { autoCloseParams, autoCloseTaskStatements, CHECKABLE_SQL, newerCountSql, readSessionCountedUnits, type StockUnit, closedTaskIds, closePickupsStatements, kindOf, OPEN_PICKUP_SQL, OPEN_TASK_COUNT_SQL, PICKUP_MEMBERSHIP, reopenParams, reopenTaskStatements, readTaskLeftToCount, reopenedTaskIds, TASK_COUNTABLE_SQL, taskItemCountableSql, taskItemDoneSql, taskLeftSql, TASK_MEMBERSHIP, taskCloseEventSql, taskOf, tasksCountedBy, taskCountedByActorSql, type TaskBoardFilter } from './inventoryCheckTasks'
 import { buildInventoryCheckStockQuery, readInventoryCheckStock, resetInventoryCheckStockSchemaMemo, type InventoryCheckStockRow } from './inventoryCheckStock'
 import { buildInventoryCheckProductMembershipQuery } from './inventoryCheckProducts'
 import { hasPermission, isAdminControlUser } from './permissions'
@@ -588,6 +588,7 @@ async function commit(db: D1Compat, principal: InventoryCheckPrincipal, actor: A
       if (twin) return { event: twin, replayed: true }
       fail(409, 'inventory_check_task_limit')
     }
+    if (text.includes('inventory_check_recount_nothing')) fail(409, 'inventory_check_recount_nothing')
     if (text.includes('inventory_check_task_not_waiting')) {
       // Another approver, or a twin of this very request, got there first: a twin is a replay, anything else is a refusal.
       let twin: EventRow | undefined
@@ -1514,6 +1515,48 @@ export async function releaseInventoryCheckTask(db: D1Compat, principal: Invento
   if (task.picked_by !== actor.id && !canIssueInventoryCountTasks(actor)) fail(403, 'inventory_check_release_forbidden')
   const result = await patchInventoryCheckSession(db, principal, pickupId, { expectedRevision: task.pickup_revision, requestId: key, action: 'close' })
   return { ...result, released: true }
+}
+/**
+ * Handing a sent count back for a recount (owner, 29 Dec 2026): whoever may approve or issue tasks, while the task waits. In ONE batch: the counts sent for the task that no decision has used are marked handed back
+ * (their numbers and reasons stay; finalCountSql no longer counts them), their waiting stock approvals are rejected with the reason, and the task is open again for whoever holds it. No stock is written. A count
+ * already approved, or one whose stock is being or was partly set, is never taken back. An approval of the task racing this one loses or wins by the task's revision.
+ */
+export async function recountInventoryCheckTask(db: D1Compat, principal: InventoryCheckPrincipal, taskId: string, input: unknown) {
+  const body = object(input), actor = await currentInventoryCheckActor(db, principal); await schemaReady(db)
+  if (!canApproveInventoryCountTasks(actor) && !canIssueInventoryCountTasks(actor)) fail(403, 'inventory_check_recount_forbidden')
+  const key = requestId(body.requestId), reason = typeof body.reason === 'string' ? body.reason.trim() : ''
+  if (!reason || reason.length > 200) fail(400, 'inventory_check_invalid_note')
+  const hash = await inventoryCheckDigest(JSON.stringify({ action: 'recount', task: taskId, reason }))
+  const existing = await receipt(db, actor, key, hash)
+  if (existing) return { item: { id: taskId, branch_id: (await sessionRow(db, actor, taskId)).branch_id }, receipt: receiptResponse(existing, true), returned: [] as string[] }
+  const task = await taskState(db, actor, taskId)
+  if (!task) return fail(404, 'inventory_check_task_not_found')
+  if (task.status !== 'open' || task.approval_state !== 'waiting') fail(409, 'inventory_check_task_not_waiting')
+  const sent = (await db.prepare(`SELECT id FROM inventory_check_sessions INDEXED BY inventory_check_sessions_kind_task WHERE organization_id IS @org AND ${kindOf('inventory_check_sessions')}='submission'
+    AND ${taskOf('inventory_check_sessions')}=@task AND status='closed' AND (approval_state='waiting' OR (approval_state IS NULL AND waiting_at IS NULL))`).all<{ id: string }>({ org: actor.organization_id, task: taskId })).map(row => row.id)
+  const now = new Date().toISOString(), name = actorSnapshot(actor)
+  const params = { id: taskId, org: actor.organization_id, rev: task.revision, now, ids: JSON.stringify(sent), actorId: actor.id, actorName: name, reason, key, hash }
+  const theirs = 'organization_id IS @org AND session_id IN (SELECT value FROM json_each(@ids))'
+  const approvals = await approvalsAvailable(db)
+  const statements: Statement[] = [
+    guard(`EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@id AND organization_id IS @org AND status='open' AND approval_state='waiting' AND revision=@rev)`, 'inventory_check_task_not_waiting', params),
+    ...(approvals ? [
+      guard(`NOT EXISTS(SELECT 1 FROM inventory_check_approvals WHERE ${theirs} AND status='pending' AND (applying_request_id IS NOT NULL OR COALESCE(applied_json,'{}') NOT IN ('{}','')))`, 'inventory_check_count_in_progress', params),
+      { sql: `UPDATE inventory_check_approvals SET status='rejected',decided_by=@actorId,decided_by_name=@actorName,decided_at=@now,decision_note=@reason,decision_request_id=@key,plan_json='{}' WHERE ${theirs} AND status='pending'`, params },
+    ] : []),
+    { sql: `UPDATE inventory_check_sessions SET approval_state=NULL,waiting_at=@now,revision=revision+1,updated_at=@now WHERE organization_id IS @org AND id IN (SELECT value FROM json_each(@ids))`, params },
+    { sql: `INSERT INTO inventory_check_events(session_id,product_id,actor_id,actor_name,action,request_id,request_hash,before_json,after_json,result_json,created_at)
+      SELECT s.id,NULL,@actorId,@actorName,'observe',@key||'-recount-'||s.id,@hash,json_object('status','closed','revision',s.revision-1),
+        json_object('status','closed','revision',s.revision,'returned',1,'note',@reason),json_object('sessionRevision',s.revision),@now
+      FROM inventory_check_sessions s WHERE s.organization_id IS @org AND s.id IN (SELECT value FROM json_each(@ids))`, params },
+    { sql: `UPDATE inventory_check_sessions SET approval_state=NULL,waiting_at=NULL,revision=revision+1,updated_at=@now WHERE id=@id AND organization_id IS @org AND status='open' AND approval_state='waiting' AND revision=@rev`, params },
+    guard('changes()=1', 'inventory_check_task_not_waiting', {}),
+    // Something must be left to count: numbers already used for stock are not taken back, and a task they alone complete stays as it is.
+    guard(`EXISTS(SELECT 1 FROM inventory_check_sessions t CROSS JOIN inventory_check_items n ON n.session_id=t.id WHERE t.id=@id AND ${taskItemCountableSql('n')} AND NOT ${taskItemDoneSql('n', 't.branch_id', 't.started_at', '@org')})`, 'inventory_check_recount_nothing', params),
+    eventStatement(actor, { sessionId: taskId, action: 'resume', key, hash, before: { status: 'open', revision: task.revision }, after: { status: 'open', revision: task.revision + 1, reopened: 1, cause: 'recount', note: reason }, result: { sessionRevision: task.revision + 1 }, now }),
+  ]
+  const saved = await commit(db, principal, actor, statements, key, hash)
+  return { item: { id: taskId, branch_id: task.branch_id }, receipt: receiptResponse(saved.event, saved.replayed), returned: saved.replayed ? [] as string[] : sent }
 }
 /** Can anyone else in the organization approve a waiting task? Only then is a person kept from approving a task they counted; a sole approver must still be able to. */
 /** Whether this person may approve the task now: the approve permission, and the own-count rule (a person who counted it is barred while another approver exists). One rule for the approve writer and the hand close of a waiting task. */
