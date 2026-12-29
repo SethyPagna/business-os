@@ -7,7 +7,7 @@ import { pack } from './inventoryCheckTasksWorld.ts'
 import { chooseReason, reasonButton, reasonsDouble, SAVED_REASONS } from './stockReasonPick.ts'
 
 const harness = await createHarness({})
-const sent: unknown[] = []
+const sent: unknown[] = [], asked: Array<[number, number]> = []
 const item = (product_id: number, counted: number, more: Record<string, unknown> = {}) => ({ product_id, state: 'issue', counted_quantity: counted, baseline_quantity: 8, current_quantity: 8, reason: null, stock_reason: null, note: null, revision: 1,
   product_snapshot: { id: product_id, name: `Product ${product_id}` }, ...more })
 const approval = { status: 'pending', lines: 5, applied: 0, submitted_at: '2026-12-20T02:00:00.000Z', can_approve: true }
@@ -19,10 +19,11 @@ const items = [
   item(15, 4),
 ]
 const words = pack('en')
-let readDates: () => Promise<unknown> = async () => ({ productId: 13, branchId: 3, lots: [{ batchId: 91, receivedAt: '2026-10-01', expiry: null, quantity: 8 }] })
+const dates = (...rows: Array<[id: number, received_at: string | null, quantity: number, lot_code?: string]>) => ({ batches: rows.map(([id, received_at, quantity, lot_code = null]) => ({ id, received_at, quantity, lot_code, expiry_date: null })) })
+let readDates: () => Promise<unknown> = async () => dates([90, '2026-09-02', 0], [91, '2026-10-01', 8])
 const props = { approval, items, branchId: 3, canDecide: true, busy: false, t: (key: string) => words[key], onApprove: (choices: unknown) => { sent.push(choices) }, onReject: () => {}, onAccept: (id: number, choices: unknown) => { sent.push([id, choices]) } }
 const mount = (more: Record<string, unknown> = {}) => harness.mount({ component: 'components/inventory/InventoryCheckApprovalPanel.tsx', app: {},
-  doubles: { ...reasonsDouble, 'api/inventoryChecksTransport.ts': { readInventoryCheckLots: () => readDates() } },
+  doubles: { ...reasonsDouble, 'api/batchesTransport.ts': { getProductBatches: (product: number, branch: number) => { asked.push([product, branch]); return readDates() } } },
   props: { ...props, ...more } })
 
 const surface: MountedSurface = await mount()
@@ -65,7 +66,10 @@ assert.equal(valueOf(noteOf(15)), 'Not on the shelf')
 await surface.click(approveAll())
 assert.equal(sent.length, 0, 'the date is still missing')
 const dateOf = (id: number) => surface.find(node => node.getAttribute('data-approval-date') === String(id), 'received date')
+assert.deepEqual(asked, [[13, 3]], 'the dates of that product at the branch of the count, read once')
 await surface.click(surface.button('Choose a received date', dateOf(13)))
+const offered = () => surface.findAll(node => !!node.getAttribute('data-app-select-option')).map(node => node.textContent)
+assert.deepEqual(offered(), ['01/10/2026 · 8', '02/09/2026 · 0'], 'every date with its stock, the newest first, also one without stock')
 await surface.click(surface.find(node => node.getAttribute('data-app-select-option') === '91', '01/10/2026'))
 await surface.click(approveAll())
 const all = [{ productId: 12, stock_reason: 'Missing', note: 'Not on the shelf' }, { productId: 13, found_batch_id: 91 }, { productId: 14, stock_reason: 'Missing', note: 'Old words' }, { productId: 15, stock_reason: 'Missing', note: 'Not on the shelf' }]
@@ -94,10 +98,22 @@ readDates = async () => { throw new Error('offline') }
 const offline = await mount({ items: [items[2]] })
 await offline.waitFor(() => offline.text().includes('Received dates not loaded'), 'the failed read')
 assert.equal(offline.text().includes('No received date to choose'), false)
-readDates = async () => ({ productId: 13, branchId: 3, lots: [] })
+readDates = async () => dates()
 await offline.click(offline.button('Try again'))
 await offline.waitFor(() => offline.text().includes('No received date to choose'), 'the answer without a date')
 await offline.unmount()
+
+// Units found of a product without stock: its empty received date is there to choose, and the line is approved with it.
+readDates = async () => dates([95, '2026-09-02', 0])
+sent.length = 0
+const found = await mount({ items: [item(16, 3, { baseline_quantity: 0, current_quantity: 0, reason: 'Behind the shelf', note: 'Behind the shelf' })] })
+await found.waitFor(() => found.text().includes('Choose a received date'), 'the empty date')
+assert.equal(found.text().includes('No received date to choose'), false)
+await found.click(found.button('Choose a received date'))
+await found.click(found.find(node => node.getAttribute('data-app-select-option') === '95', '02/09/2026 · 0'))
+await found.click(found.find(node => node.getAttribute('data-approval-action') === 'approve', 'Approve all'))
+assert.deepEqual(sent, [[{ productId: 16, found_batch_id: 95 }]])
+await found.unmount()
 
 // A count that needs nothing said is one press.
 const plain = await mount({ items: [items[0]] })

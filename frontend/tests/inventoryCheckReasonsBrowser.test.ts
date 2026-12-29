@@ -45,7 +45,7 @@ const fixture = String.raw`
     if (p === '/api/inventory-checks/sessions') return respond(url.searchParams.get('view') === 'outside' ? { view: 'outside', active: [session], items: [], total: 0, page: 1, pageSize: 20 } : { items: [session], total: 1, page: 1, pageSize: 20, totalPages: 1, count_approval: true })
     if (p === '/api/inventory-checks/sessions/count-1/approval' && method === 'POST') { window.__sent.push(JSON.parse(String(init.body))); return respond({ approval, applied: 0, remaining: 4, done: false, refused: [{ productId: 1, code: 'stock_reason_required' }] }) }
     if (p === '/api/inventory-checks/sessions/count-1') return respond({ item: session, items, approval })
-    if (p.includes('/lots')) return respond({ productId: 3, branchId: 1, lots: [{ batchId: 30, receivedAt: '2026-10-01', expiry: null, quantity: 4 }] })
+    if (p === '/api/batches') return respond({ batches: [{ id: 29, received_at: '2026-09-02', expiry_date: null, quantity: 0 }, { id: 30, received_at: '2026-10-01', expiry_date: null, quantity: 4 }] })
     return respond({})
   }
   const scene = params.get('scene')
