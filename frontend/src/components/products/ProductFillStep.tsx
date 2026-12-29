@@ -38,7 +38,7 @@ export function useFillStep({ t, notify, reload, busy, promotions = [] }: {
     setProgress(null)
     const skipped = result.skipped.length ? (t('product_fill_skipped') || 'Skipped: {names}').replace('{names}', result.skipped.slice(0, 5).join(', ') + (result.skipped.length > 5 ? ' …' : '')) : ''
     const saved = (t('product_fill_saved') || '{count} saved').replace('{count}', String(result.saved))
-    if (result.error) notify((t('product_fill_stopped') || '{count} saved. Press Save again to go on.').replace('{count}', String(result.saved)), 'error')
+    if (result.error) notify((t('product_fill_stopped') || '{count} saved. Press Save again to go on. See History.').replace('{count}', String(result.saved)), 'error')
     else notify([saved, skipped].filter(Boolean).join(' · '), skipped ? 'warning' : undefined)
     const covered = carriedUndo(before, result)
     if (covered) setDone({ ...covered, text: (t('product_fill_saved') || '{count} saved').replace('{count}', String(covered.saved)) })
