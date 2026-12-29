@@ -89,6 +89,7 @@ import { dispatchCron } from './lib/cronDispatch'
 import { settingsRotationStore } from './lib/cronRotationStore'
 import { deferRequestWork, runWithRequestDefer } from './lib/requestDefer'
 import { alarmForBackupVisit, alarmForCronVisit, alarmForDailyLimit, DAILY_JOB_QUIET_MINUTES, noteDatabaseUnreachable, noteServerError, raiseSystemAlarm, refreshAlarmTarget } from './lib/systemAlarm'
+import { sendReadsLine } from './lib/readsLine'
 // Installs the hook the storefront, Dashboard, core-data and stock-session code reach through (lib/buildShare.ts); nothing is imported from it.
 import './lib/buildShare'
 import { installReviewAlerts } from './lib/reviewAlert'
@@ -969,6 +970,7 @@ export default {
       // Where to send an alarm on the day the database does not answer. Before the heavy step, which may be cut off.
       if (controller?.cron === CRON_HEAVY) await refreshAlarmTarget(env)
       if (controller?.cron === CRON_ROTATION) await alarmForDailyLimit(env)
+      if (controller?.cron === CRON_ROTATION) await sendReadsLine(env)
       const visit = await dispatchCron(controller?.cron, controller?.scheduledTime ?? Date.now(), {
         // The backstop for a shift overview nothing else has sent (the request
         // path drains too, but only while someone is using the app).

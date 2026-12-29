@@ -1992,7 +1992,7 @@ export async function sendTelegramGovernorAlert(env: Env, input: GovernorAlertIn
 // where, and what to do.
 export type SystemJob = 'backup' | 'drive-copy' | 'import' | 'bulk-delete' | 'pictures' | 'cleanup' | 'daily-totals'
 export type SystemArea = 'sales' | 'returns' | 'products' | 'inventory' | 'reports' | 'dashboard' | 'contacts' | 'branches' | 'settings' | 'website'
-  | 'sign-in' | 'users' | 'backup' | 'import' | 'library' | 'shift' | 'expenses' | 'promotions'
+  | 'sign-in' | 'users' | 'backup' | 'import' | 'library' | 'shift' | 'expenses' | 'promotions' | 'bell'
 export type SystemAlarm =
   | { kind: 'job'; job: SystemJob }
   | { kind: 'server-errors'; count: number; area: SystemArea | null }
@@ -2021,6 +2021,7 @@ const SYSTEM_AREA_WORDS: Record<SystemArea, Words> = {
   website: { en: 'Website', km: 'គេហទំព័រ' }, 'sign-in': { en: 'Sign in', km: 'ការចូល' }, users: { en: 'Users', km: 'អ្នកប្រើប្រាស់' },
   backup: { en: 'Backup', km: 'បម្រុងទុក' }, import: { en: 'Import', km: 'នាំចូល' }, library: { en: 'Library', km: 'បណ្ណាល័យ' },
   shift: { en: 'Shift', km: 'វេន' }, expenses: { en: 'Expenses', km: 'ចំណាយ' }, promotions: { en: 'Promotions', km: 'ប្រូម៉ូសិន' },
+  bell: { en: 'Bell', km: 'កណ្ដឹង' },
 }
 const SYSTEM_LIMIT_WORDS: Record<'cache', { name: Words; effect: Words }> = {
   cache: { name: { en: 'cache', km: 'ឃ្លាំងបណ្ដោះអាសន្ន' }, effect: { en: 'Nothing stops: the app uses the database instead.', km: 'គ្មានអ្វីឈប់ទេ៖ កម្មវិធីប្រើមូលដ្ឋានទិន្នន័យជំនួសវិញ។' } },
@@ -2078,6 +2079,51 @@ export async function sendSystemAlarm(env: Env, target: SystemAlarmTarget, alarm
   const token = String(env.TELEGRAM_BOT_TOKEN || '').trim()
   if (!token) throw new TelegramError('telegram_token_missing', 'Telegram bot token is not configured on this Worker.')
   await postTelegram({ token, chatId: target.chatId }, withLanguage(target.language, () => formatSystemAlarm(target.shop, alarm)), target.chatId, target.threadId, target.topicKey, { retryOnce: true })
+}
+
+// ---- The daily line about the database (lib/readsLine.ts decides when and reads the figures; this is the wording and the send) -----
+export type ReadsLineFigures = {
+  total: number | null; before: number | null; top: { area: SystemArea | null; rows: number }[]; warned: (SystemArea | null)[]
+  heavy: number; heavyAreas: (SystemArea | null)[]; heavyLimit: number
+}
+const OTHER_AREA: Words = { en: 'Other', km: 'ផ្សេងៗ' }
+const rowsWords = (rows: number): string => (rows >= 100_000 ? `${(rows / 1_000_000).toFixed(1)} M` : `${Math.max(1, Math.round(rows / 1000))} k`)
+
+export function formatReadsLine(figures: ReadsLineFigures): string {
+  const say = (language: 'en' | 'km'): string => {
+    const en = language === 'en'
+    if (!figures.total) return en ? 'Database yesterday: not counted.' : 'មូលដ្ឋានទិន្នន័យម្សិលមិញ៖ មិនបានរាប់។'
+    const area = (key: SystemArea | null): string => (key ? SYSTEM_AREA_WORDS[key] : OTHER_AREA)[language]
+    const names = (keys: (SystemArea | null)[]): string => [...new Set(keys.map(area))].join(', ')
+    const before = figures.before ? (en ? ` (day before ${rowsWords(figures.before)})` : ` (ថ្ងៃមុន ${rowsWords(figures.before)})`) : ''
+    // Whole sentences in both languages, not "label: value" rows of the bilingual table.
+    const parts = [en ? 'Database yesterday: ' + `${rowsWords(figures.total)} rows read${before}.` : `មូលដ្ឋានទិន្នន័យម្សិលមិញ៖ បានអាន ${rowsWords(figures.total)} ជួរ${before}។`]
+    if (figures.top.length) {
+      const most = figures.top.map((entry) => `${area(entry.area)} ${rowsWords(entry.rows)}`).join(', ')
+      parts.push(en ? 'Most: ' + `${most}.` : `ច្រើនបំផុត៖ ${most}។`)
+    }
+    if (figures.warned.length) parts.push(en ? `⚠️ More than usual: ${names(figures.warned)}.` : `⚠️ ច្រើនជាងធម្មតា៖ ${names(figures.warned)}។`)
+    if (figures.heavy > 0) {
+      const limit = figures.heavyLimit.toLocaleString('en-US')
+      const many = figures.heavy === 1 ? 'request' : 'requests'
+      parts.push(en ? `${figures.heavy} ${many} read more than ${limit} rows: ${names(figures.heavyAreas)}.` : `សំណើ ${figures.heavy} បានអានលើសពី ${limit} ជួរ៖ ${names(figures.heavyAreas)}។`)
+    }
+    return parts.join(' ')
+  }
+  return bi(say('en'), say('km'))
+}
+
+/** The System alarms topic and nowhere else: null while there is none, or Telegram is off or not set up. */
+export async function readsLineTarget(env: Env): Promise<SystemAlarmTarget | null> {
+  const config = await getTelegramConfig(env)
+  const threadId = config.topics.telegram_topic_system
+  if (!threadId || !config.enabled || configurationProblem(config)) return null
+  return { chatId: config.chatId, threadId, topicKey: 'telegram_topic_system', language: config.language, shop: await shopName(env) }
+}
+
+export async function sendReadsLine(env: Env, target: SystemAlarmTarget, figures: ReadsLineFigures): Promise<void> {
+  const token = String(env.TELEGRAM_BOT_TOKEN || '').trim()
+  await postTelegram({ token, chatId: target.chatId }, withLanguage(target.language, () => formatReadsLine(figures)), target.chatId, target.threadId, target.topicKey, { retryOnce: true })
 }
 
 // ---- T10: the Reports overview, one minute after a shift closes -----------
