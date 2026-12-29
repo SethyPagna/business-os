@@ -20,7 +20,8 @@ export type InventoryCheckCauseProps = {
 /** Reason and Note are the shared stock component. A counter names no cost and no received date: the approver does. */
 export default function InventoryCheckCause({ value, onChange, difference, refusals = 0, locked = false, onEnter, tr }: InventoryCheckCauseProps) {
   const asks = difference < 0 ? 'reason-note' as const : 'note' as const
-  return <div data-check-cause={asks} className="min-w-0 max-w-md">
+  // The Note alone keeps the half it has beside a Reason.
+  return <div data-check-cause={asks} className={`min-w-0 max-w-md ${asks === 'note' ? 'sm:max-w-[min(50%_-_0.375rem,17.625rem)]' : 'sm:max-w-xl'}`}>
     <StockKindNote value={{ reason: value.reason ?? '', note: value.note }} asks={asks} tr={tr} refusals={refusals} disabled={locked} onEnter={onEnter} onChange={onChange} />
     {difference > 0 ? <p data-check-new-delivery className="mt-1 text-xs text-gray-500 dark:text-gray-400">{tr('inventory_check_new_delivery_hint', 'New delivery? Do not count it: use Stock In.')}</p> : null}
   </div>
