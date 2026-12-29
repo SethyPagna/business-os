@@ -223,7 +223,7 @@ try {
         const title=[...document.querySelectorAll('.reports-frame-header h2, .reports-report-window h3')].map(n=>n.textContent.trim()); const name=chip.textContent.trim()
         if(!title.includes(name)) return null
         const uncovered=(node)=>{const r=node.getBoundingClientRect(); const at=document.elementFromPoint(r.left+Math.min(20,r.width/2),r.top+r.height/2); return !!at&&(node===at||node.contains(at)||at.contains(node))}
-        return { window: !!window_, dim: !!document.querySelector('[data-fold-backdrop], [data-fold-dim]'), chip: uncovered(chip), dates: uncovered(document.querySelector('[data-reports-hub] [data-date-range-trigger-values]')), overflow: document.documentElement.scrollWidth-document.documentElement.clientWidth }
+        return { window: !!window_, dim: !!document.querySelector('[data-fold-backdrop], .reports-fold-panel'), chip: uncovered(chip), dates: uncovered(document.querySelector('[data-reports-hub] [data-date-range-trigger-values]')), overflow: document.documentElement.scrollWidth-document.documentElement.clientWidth }
       })()`))
       assert.deepEqual(seen, width < 768 ? { ...seen, window: true, dim: true, overflow: 0 } : { window: false, dim: false, chip: true, dates: true, overflow: 0 }, `${width}px report ${report}`)
       if (screenshotDirectory) {

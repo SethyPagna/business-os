@@ -248,6 +248,8 @@ try {
       new MutationObserver((_list, observer)=>{ if(document.querySelector('[role="dialog"]')){ observer.disconnect(); look() } }).observe(document.body,{childList:true}) })()`)
     assert.equal(await openRow(), true, 'clicking a report row opens its detail float')
     const places = await waitFor(async () => { const seen = await evaluate<string[]>('window.__places'); return seen.length >= 8 ? seen : null })
+    assert.match(await evaluate<string>(`getComputedStyle(document.querySelector('[role="dialog"]')).boxShadow`), /rgba\(0, 0, 0, 0\.32\)/, 'the page around the panel is dimmed')
+    if (process.env.BUSINESS_OS_SCREENSHOTS_DIR) fs.writeFileSync(path.join(process.env.BUSINESS_OS_SCREENSHOTS_DIR, 'detail-panel.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'))
     assert.equal(new Set(places).size, 1, `the panel is drawn at its row from its first frame on, never somewhere else first (${[...new Set(places)].join(' -> ')})`)
   })
 

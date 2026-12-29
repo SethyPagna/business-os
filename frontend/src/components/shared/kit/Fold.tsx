@@ -349,16 +349,15 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
       </div>
     </div>
   ) : (
-    <>
-    <div className="pointer-events-none fixed inset-0 z-[var(--z-fold)]" style={{ backgroundColor: 'var(--ui-backdrop-soft)' }} data-fold-dim="" aria-hidden="true" />
     <div
       ref={panelRef}
       role="dialog"
       aria-modal="true"
       aria-label={typeof title === 'string' ? title : undefined}
       tabIndex={-1}
-      style={panelStyle}
-      className={[size === 'lg' ? 'w-[28rem]' : 'w-80', 'max-h-[70vh] flex flex-col rounded-[var(--ui-radius-lg)] border border-[var(--ui-line)] bg-[var(--ui-surface)] shadow-[var(--ui-shadow-3)]', className].join(' ').trim()}
+      // The second shadow dims the page around the panel; a shadow takes no press.
+      style={{ ...panelStyle, boxShadow: 'var(--ui-shadow-3), 0 0 0 100vmax var(--ui-backdrop-soft)' }}
+      className={[size === 'lg' ? 'w-[28rem]' : 'w-80', 'max-h-[70vh] flex flex-col rounded-[var(--ui-radius-lg)] border border-[var(--ui-line)] bg-[var(--ui-surface)]', className].join(' ').trim()}
     >
       <div className="flex min-w-0 items-center gap-2 border-b border-[var(--ui-line)] px-3 py-2">
         <h3 className={FOLD_TITLE_CLASS}>{title}</h3>
@@ -369,7 +368,6 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2.5">{children}</div>
     </div>
-    </>
   )
 
   return createPortal(node, document.body)
