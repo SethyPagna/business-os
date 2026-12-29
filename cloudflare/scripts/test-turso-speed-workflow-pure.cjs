@@ -154,12 +154,16 @@ check('what is left is read from the account; an unreadable list is red', () => 
 
 /** started() waits, so it is checked after the others. */
 async function start() {
-  const good = { status: 200, speed: [1, 1, 0, 0, 3] }
+  const good = { status: 200, speed: [1, 1, 0, 0, 3], metered: true }
   const closed = { status: 404, speed: [0, 0, 0, 0, 0] }
-  const answers = (first) => { const left = [...first]; return async (key) => (key === 'right' ? left.shift() ?? good : closed) }
+  const answers = (first, wrong = []) => { const left = [...first], others = [...wrong]; return async (key) => (key === 'right' ? left.shift() ?? good : others.shift() ?? closed) }
   await started(answers([closed, { ...good, speed: [0, 0, 0, 0, 1] }]), 'right', { tries: 3, pause: 0 })
-  await assert.rejects(started(async () => ({ status: 500, json: { code: 'database_unavailable' }, speed: [1, 0, 0, 0, 1] }), 'right', { tries: 2, pause: 0 }), /does not reach the database: 500 database_unavailable$/)
-  await assert.rejects(started(async () => good, 'right', { tries: 1, pause: 0 }), /answers without the key/)
+  await assert.rejects(started(async () => ({ status: 500, json: { code: 'database_unavailable' }, speed: [1, 0, 0, 0, 1], metered: true }), 'right', { tries: 2, pause: 0 }), /does not reach the database: 500 database_unavailable$/)
+  await assert.rejects(started(async () => good, 'right', { tries: 3, pause: 0 }), /answers without the key of this run: 200/)
+  // Run 52490758403: a place that did not know the new address yet is not an open door.
+  const notYet = { status: 503, json: null, speed: [0, 0, 0, 0, 0], metered: false }
+  await started(answers([], [{ ...notYet, status: 0 }, notYet]), 'right', { tries: 3, pause: 0 })
+  await assert.rejects(started(answers([], [notYet, notYet]), 'right', { tries: 2, pause: 0 }), /a wrong key is not answered with 404 but: 503 no code$/)
   passed += 1
   console.log('PASS the start waits for the address, says why it fails, and refuses an open door')
 }

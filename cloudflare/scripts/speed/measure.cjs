@@ -251,16 +251,28 @@ function httpSend(base, speedKey, origin) {
   }
 }
 
-/** A new address needs a while to answer everywhere. Costs one row: `ping(key)` asks SELECT 1. */
+/**
+ * A new address needs a while to answer the same everywhere, so both questions are repeated: with this run's key SELECT 1
+ * is one trip (one row each time), with a wrong key there is nothing. Only an answer of the app to the wrong key ends at once.
+ */
 async function started(ping, key, { tries = 24, pause = 5000 } = {}) {
-  let answer
-  for (let i = 0; i < tries; i += 1) {
-    answer = await ping(key)
-    if (answer.status === 200 && answer.speed[0] === 1) break
-    await new Promise((resolve) => setTimeout(resolve, pause))
+  const until = async (ask, good) => {
+    let answer
+    for (let i = 0; i < tries; i += 1) {
+      answer = await ask()
+      if (good(answer)) return { good: true, answer }
+      await new Promise((resolve) => setTimeout(resolve, pause))
+    }
+    return { good: false, answer }
   }
-  if (answer.status !== 200 || answer.speed[0] !== 1) throw new Error(`the Worker does not reach the database: ${answer.status} ${codeText(answer.json?.code)}`)
-  if ((await ping('wrong')).status !== 404) throw new Error('the Worker answers without the key of this run')
+  const said = (answer) => `${answer.status} ${codeText(answer.json?.code)}`
+  const mine = await until(() => ping(key), (answer) => answer.status === 200 && answer.speed[0] === 1)
+  if (!mine.good) throw new Error(`the Worker does not reach the database: ${said(mine.answer)}`)
+  const wrong = await until(() => ping('wrong'), (answer) => {
+    if (answer.metered) throw new Error(`the Worker answers without the key of this run: ${said(answer)}`)
+    return answer.status === 404
+  })
+  if (!wrong.good) throw new Error(`a wrong key is not answered with 404 but: ${said(wrong.answer)}`)
   console.log('the Worker answers with its key alone and reaches the database')
 }
 
@@ -269,8 +281,9 @@ async function answerOf(response) {
   let json = null
   try { json = JSON.parse(text) } catch { json = null }
   const speed = String(response.headers.get('x-speed') || '0,0,0,0,0').split(',').map(Number)
+  const metered = response.headers.has('x-speed') // set behind the key only
   const cookies = (response.headers.getSetCookie?.() ?? []).map((one) => one.split(';')[0]).join('; ')
-  return { status: response.status, json, speed, cookies }
+  return { status: response.status, json, speed, metered, cookies }
 }
 
 async function main() {
