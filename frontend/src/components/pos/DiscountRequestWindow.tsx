@@ -58,7 +58,7 @@ export default function DiscountRequestWindow({ title, sending = false, refusal 
         </div>
         <div>
           <label htmlFor="discount-request-to" className="mb-1 block text-xs text-gray-500 dark:text-gray-400">{t('approval_send_to')}</label>
-          <AppSelect id="discount-request-to" name="discount_request_to" ariaLabel={t('approval_send_to')} buttonClassName="w-full" disabled={sending} value={sendTo} onChange={setSendTo}
+          <AppSelect id="discount-request-to" name="discount_request_to" ariaLabel={t('approval_send_to')} className="w-full" buttonClassName="w-full" disabled={sending} value={sendTo} onChange={setSendTo}
             options={[{ value: '', label: t('approval_everyone') }, ...approvers.map((person) => ({ value: person.id, label: person.name }))]} />
         </div>
         {refusal ? <p role="alert" className="ui-error-field"><Sentences text={refusal} /></p> : null}
