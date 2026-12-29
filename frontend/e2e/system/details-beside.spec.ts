@@ -90,11 +90,11 @@ async function loadProposals(page: Page, file: unknown[]): Promise<void> {
 }
 
 test('the details of a sale, a product and a customer stand beside the list', async ({ page, request }) => {
-  test.setTimeout(200_000)
+  test.setTimeout(260_000)
   for (const name of ['Walk Customer One', 'Walk Customer Two']) await call(request, '/api/customers', 'POST', { name, phone: name.endsWith('One') ? '012555001' : '012555002' })
   await signInAs(page, 'admin', seed)
   for (const made of [1, 2]) {
-    const product = seed.products[0]
+    const product = seed.products[made - 1]
     await openPos(page, seed)
     await addToCart(page, product, product.lots[0], 1)
     await tapExact(page, 'usd')
@@ -110,7 +110,7 @@ test('the details of a sale, a product and a customer stand beside the list', as
     ['contacts', '/contacts', 'Walk Customer One', 'Walk Customer Two'],
   ]
   const seen: unknown[] = []
-  for (const [width, height] of [[1133, 744], [1440, 900]] as const) {
+  for (const [width, height] of [[1024, 768], [1133, 744], [1440, 900]] as const) {
     await page.setViewportSize({ width, height })
     for (const [name, path_, first, second] of pages) {
       await page.goto(`${MONEY_ORIGIN}${path_}`)
@@ -165,6 +165,56 @@ test('the details of a sale, a product and a customer stand beside the list', as
   await expect(panel).toBeVisible()
   await main.getByRole('button', { name: 'Invoices', exact: true }).filter({ visible: true }).first().click()
   await expect(panel, 'a tab inside the section').toHaveCount(0)
+
+  // Another product never shows what was opened for the one before (its receipts, amounts and costs).
+  const productSales = async () => {
+    await panel.locator('[data-product-report-chip="sales"]').click()
+    const day = page.getByRole('button', { name: /^\d\d\/\d\d\/\d{4}/ }).filter({ visible: true }).last()
+    await expect(day).toBeVisible({ timeout: 15_000 })
+    return day
+  }
+  const [firstReceipt, secondReceipt] = sales.map((sale: { receipt_number: string }) => String(sale.receipt_number))
+  await open('/products', seed.products[0].name)
+  await (await productSales()).click()
+  await expect(page.getByText(firstReceipt).first()).toBeVisible({ timeout: 15_000 })
+  await page.keyboard.press('Escape')
+  if (await page.getByText(firstReceipt).count()) await page.getByRole('button', { name: 'Close', exact: true }).last().click()
+  await main.getByText(seed.products[1].name).filter({ visible: true }).first().click()
+  await expect(panel.getByText(seed.products[1].name).first()).toBeVisible()
+  const day = await productSales()
+  await expect(page.getByText(firstReceipt), 'nothing of the product before').toHaveCount(0)
+  await page.waitForTimeout(800) // an open list of the product before would show itself now
+  await expect(page.getByText(firstReceipt), 'still nothing of the product before').toHaveCount(0)
+  await day.click()
+  await expect(page.getByText(secondReceipt).first()).toBeVisible({ timeout: 15_000 })
+
+  // A change of stock on the page's Stock changes opens beside the list too.
+  await page.goto(`${MONEY_ORIGIN}/products`)
+  await main.getByRole('button', { name: 'Stock Changes', exact: true }).filter({ visible: true }).first().click()
+  await main.getByText(seed.products[0].name).filter({ visible: true }).first().click()
+  await expect(panel, 'stock change').toBeVisible({ timeout: 15_000 })
+  await page.screenshot({ path: `${process.env.E2E_WALK_SHOTS || test.info().outputDir}/beside-1440-stock-change.png` })
+
+  // The bell lies above the window, a scan goes to the page's search, and the window stays.
+  await open('/sales', receipt)
+  await page.locator('[data-notification-bell], button[aria-label*="otification"]').filter({ visible: true }).first().click()
+  const bell = page.locator('[data-notification-status]').first()
+  await expect(bell).toBeVisible()
+  expect(await bell.evaluate((node) => { const box = node.getBoundingClientRect(); const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2); return node.contains(top) || Boolean(top?.contains(node)) }), 'the bell is not under the window').toBe(true)
+  await page.keyboard.press('Escape')
+  await open('/sales', receipt)
+  const filled = (scope: typeof main) => scope.locator('input').evaluateAll((nodes) => nodes.map((node) => (node as HTMLInputElement).value).filter((value) => value.includes('20269999001')).length)
+  // A scanner's keys come within 35 ms of each other; a busy test machine sometimes needs a second try.
+  const scan = (scope: typeof main, why: string) => expect(async () => {
+    await page.keyboard.type('20269999001')
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(400)
+    expect(await filled(scope), why).toBe(1)
+  }).toPass({ timeout: 20_000 })
+  await scan(panel, 'a sale has its own field for adding items')
+  await expect(panel, 'a scan does not close the window').toBeVisible()
+  await open('/products', seed.products[0].name)
+  await scan(main, 'a product window has none: the scan is a search of the page')
 
   // Typed work holds the page: the press asks, and nothing is lost.
   await open('/sales', receipt)

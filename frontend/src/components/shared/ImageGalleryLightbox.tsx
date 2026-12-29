@@ -428,7 +428,7 @@ export default function ImageGalleryLightbox({
   }
 
   return createPortal(
-    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/35 p-2 backdrop-blur-md sm:p-4" onClick={() => onClose?.()}>
+    <div role="dialog" aria-modal="true" aria-label={title || undefined} className="fixed inset-0 z-[1060] flex items-center justify-center bg-slate-950/35 p-2 backdrop-blur-md sm:p-4" onClick={() => onClose?.()}>
       {/* w-full/h-full up to a capped max on larger screens -- on a narrow
           phone this fills the safe viewport edge-to-edge (minus the outer
           p-2) rather than reserving a fixed vw fraction that could still

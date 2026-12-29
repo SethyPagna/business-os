@@ -159,7 +159,7 @@ console.log('PASS dialogKeyboard: focus, Escape, listbox precedence, Tab wrap, s
 // The sale window listens for Escape first (capture), so it has to stand back itself for what sits above it.
 {
   const sale = readFileSync(new URL('../src/components/sales/SaleDetailModal.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
-  assert.match(sale, /if \(event\.key === 'Escape'\) \{\s*(?:\/\/[^\n]*\n\s*)?if \(listOwnsEscape\(\)\) return\s*event\.preventDefault\(\)\s*event\.stopPropagation\(\)\s*if \(reviewOpen\) \{/)
+  assert.match(sale, /if \(event\.key === 'Escape'\) \{\s*(?:\/\/[^\n]*\n\s*)?if \(listOwnsEscape\(\) \|\| \(pageFree && !reviewOpen && pageDialogOpen\(\)\)\) return\s*event\.preventDefault\(\)\s*event\.stopPropagation\(\)\s*if \(reviewOpen\) \{/, 'beside a free page a dialog of the page closes first')
   const reviewOpen = sale.match(/const reviewOpen = [^\n]*/)?.[0] || ''
   for (const state of ['addConfirmOpen', 'driverConfirm', 'amendConfirm', 'lineReviewConfirm', 'lineDiscardConfirm']) assert.ok(reviewOpen.includes(state), state)
   assert.equal(sale.match(/<ConfirmDialog\b/g)?.length, 5, 'a new review dialog in the sale window needs its state in reviewOpen')
@@ -176,7 +176,7 @@ console.log('PASS dialogKeyboard: focus, Escape, listbox precedence, Tab wrap, s
     let handler: ((event: unknown) => void) | undefined
     const env: Record<string, unknown> = {
       ...open, saleId: 1, covered: !!state.covered, addSheetGroup: null, replacePicking: false, saleWriteBusy: !!state.saleWriteBusy,
-      lineMutationActor: 'me', detailScope: 'sale', isActorReadScopeCurrent: () => true, listOwnsEscape: () => !!state.list,
+      lineMutationActor: 'me', detailScope: 'sale', isActorReadScopeCurrent: () => true, listOwnsEscape: () => !!state.list, pageFree: !!state.pageFree, pageDialogOpen: () => !!state.pageDialog,
       closeGuard: { promptOpen: false, requestClose: () => calls.push('close sale') },
       setAddConfirmOpen: (value: boolean) => { if (open.addConfirmOpen !== value) calls.push('close add') },
       setDriverConfirm: (value: unknown) => { if (open.driverConfirm !== value) calls.push('close driver') },
@@ -204,6 +204,8 @@ console.log('PASS dialogKeyboard: focus, Escape, listbox precedence, Tab wrap, s
     assert.deepEqual(press({ ...state, list: true }), { calls: [], taken: false }, 'an open list keeps its Escape')
   }
   assert.deepEqual(press({}), { calls: ['close sale'], taken: true })
+  assert.deepEqual(press({ pageFree: true }), { calls: ['close sale'], taken: true }, 'beside the list too')
+  assert.deepEqual(press({ pageFree: true, pageDialog: true }), { calls: [], taken: false }, 'a dialog the page opened answers first')
   console.log('PASS Escape cancels the open review in the sale window, or closes the sale when there is none')
 
   // While a change waits for its answer the middle of the window is inert. Tab goes round what is left: a locked button at the end let it walk out of the window.

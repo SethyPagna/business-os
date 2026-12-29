@@ -1892,6 +1892,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
       {detailRet ? (
         <Suspense fallback={null}>
           <ReturnDetailModal
+            key={String(detailRet.id)}
             ret={detailRet}
             onClose={closeReturnDetail}
             onMinimize={() => minimizeReturnDetail(detailRet)}

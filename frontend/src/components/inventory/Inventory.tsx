@@ -2711,6 +2711,7 @@ ${inventoryFeesFormulaText}`,
       {detailProduct && (
         <Suspense fallback={null}>
           <ProductDetailModal
+            key={String((detailProduct as { id?: unknown }).id)}
             product={detailProduct}
             salesScope={detailSalesScope}
             onClose={() => setDetailProduct(null)}
