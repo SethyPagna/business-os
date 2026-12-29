@@ -182,8 +182,13 @@ async function bulkBrand(page: Page, request: Request, word: string, ids: number
   await page.getByPlaceholder(/search/i).first().fill(word)
   const first = page.getByText(`${word} 00`).filter({ visible: true }).first()
   await expect(first).toBeVisible({ timeout: 60_000 })
-  await first.click({ delay: 900 })
-  await page.getByRole('checkbox').filter({ visible: true }).first().check()
+  // A list that still moves under the finger takes no long press: press again, as a person does.
+  const all = page.getByRole('checkbox').filter({ visible: true }).first()
+  await expect(async () => {
+    if (!(await all.isVisible())) await first.click({ delay: 900 })
+    await expect(all).toBeVisible({ timeout: 2000 })
+  }).toPass({ timeout: 60_000 })
+  await all.check()
   await page.getByRole('button', { name: /^Info$|^Basic info$/i }).first().click()
   await page.getByPlaceholder('Leave blank to keep').last().fill('Walk After')
   await page.getByRole('button', { name: `Apply to ${ids.length} products` }).click()
