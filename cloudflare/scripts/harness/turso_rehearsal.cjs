@@ -8,7 +8,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 
 const MADE_UP_URL = 'libsql://fake-database-fake-org.turso.io'
-const MADE_UP_TOKEN = 'fake-hrana-token'
+const MADE_UP_ACCESS = 'fake-hrana-token'
 const MADE_UP_HOST = 'https://fake-database-fake-org.turso.io/'
 const SECRET_NAMES = ['TURSO_TEST_DB_URL', 'TURSO_TEST_AUTH_TOKEN']
 const MARK = '_litestream_rehearsal_mark'
@@ -97,7 +97,7 @@ function openRehearsal({ env = process.env, standIn, fetch: network = fetch, pre
   const real = env.COPY_TARGET === 'real'
   const caps = capsFor(real, env)
   const secrets = real ? readSecrets(env) : null
-  const token = real ? secrets.token : MADE_UP_TOKEN
+  const token = real ? secrets.token : MADE_UP_ACCESS
   const hidden = real ? [secrets.token, secrets.url, secrets.base, secrets.host] : []
   const totals = previous ? structuredClone(previous) : emptyTotals()
   const state = { capped: false, phase: 'setup', label: '' }
@@ -183,7 +183,7 @@ function openRehearsal({ env = process.env, standIn, fetch: network = fetch, pre
     return new Response(text, { status: response.status, headers: { 'content-type': response.headers.get('content-type') ?? 'application/json' } })
   }
 
-  const driverConfig = { url: MADE_UP_URL, authToken: MADE_UP_TOKEN, protocol: 'v3', fetch: transport, timeoutMs: REQUEST_TIMEOUT_MS }
+  const driverConfig = { url: MADE_UP_URL, authToken: MADE_UP_ACCESS, protocol: 'v3', fetch: transport, timeoutMs: REQUEST_TIMEOUT_MS }
   const drivers = () => {
     const { createLibsqlDriver, createLibsqlLoader } = require('./db_copy_load.cjs').loadDbCopy()
     return { driver: createLibsqlDriver(driverConfig), loader: createLibsqlLoader(driverConfig) }
@@ -335,7 +335,7 @@ function openRehearsal({ env = process.env, standIn, fetch: network = fetch, pre
     slow: () => [...slow].sort((a, b) => b.ms - a.ms).slice(0, 60),
     /** What applyMigrations of the release kit is given: the made-up address and keys, and the metered transport. */
     kit: () => ({
-      env: { TURSO_DB_URL: MADE_UP_URL, TURSO_MIGRATE_TOKEN: MADE_UP_TOKEN, TURSO_CHECK_TOKEN: `x.${Buffer.from('{"a":"ro"}').toString('base64url')}.x` },
+      env: { TURSO_DB_URL: MADE_UP_URL, TURSO_MIGRATE_TOKEN: MADE_UP_ACCESS, TURSO_CHECK_TOKEN: `x.${Buffer.from('{"a":"ro"}').toString('base64url')}.x` },
       fetchImpl: transport,
     }),
   }
@@ -349,4 +349,4 @@ function readState(folder) {
 }
 const writeState = (folder, state) => fs.writeFileSync(path.join(folder, 'rehearsal-state.json'), JSON.stringify(state))
 
-module.exports = { openRehearsal, capsFor, readState, writeState, Stop, MADE_UP_URL, MADE_UP_TOKEN, MARK, WORST_CASE }
+module.exports = { openRehearsal, capsFor, readState, writeState, Stop, MADE_UP_URL, MADE_UP_ACCESS, MARK, WORST_CASE }

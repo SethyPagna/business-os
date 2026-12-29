@@ -7,7 +7,7 @@ const { spawnSync } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
 const { createFakeHranaServer } = require('./harness/fake_hrana_server.cjs')
-const { openRehearsal, capsFor, MADE_UP_URL, MADE_UP_TOKEN, MARK, WORST_CASE } = require('./harness/turso_rehearsal.cjs')
+const { openRehearsal, capsFor, MADE_UP_URL, MADE_UP_ACCESS, MARK, WORST_CASE } = require('./harness/turso_rehearsal.cjs')
 
 const ROOT = path.join(__dirname, '../..')
 const read = (...parts) => fs.readFileSync(path.join(ROOT, ...parts), 'utf8').replace(/\r\n/g, '\n')
@@ -37,11 +37,11 @@ const HOST = 'planted-rehearsal-someorg.turso.io'
 const REAL_ENV = { COPY_TARGET: 'real', TURSO_TEST_DB_URL: planted.url, TURSO_TEST_AUTH_TOKEN: planted.token, REHEARSAL_MAX_ROWS_READ: '1000000', REHEARSAL_MAX_ROWS_WRITTEN: '1000000' }
 
 const pipeline = (rehearsal, sql, headers = {}) => rehearsal.transport(`${MADE_UP_URL.replace('libsql:', 'https:')}/v3/pipeline`, {
-  method: 'POST', headers: { authorization: `Bearer ${MADE_UP_TOKEN}`, ...headers },
+  method: 'POST', headers: { authorization: `Bearer ${MADE_UP_ACCESS}`, ...headers },
   body: JSON.stringify({ baton: null, requests: [{ type: 'execute', stmt: { sql, args: [], want_rows: true } }, { type: 'close' }] }),
 })
 const opened = (env = {}, extra = {}) => {
-  const server = createFakeHranaServer({ token: MADE_UP_TOKEN })
+  const server = createFakeHranaServer({ token: MADE_UP_ACCESS })
   return { server, rehearsal: openRehearsal({ env: { COPY_TARGET: 'rehearse', ...env }, standIn: server, ...extra }) }
 }
 const tables = (server) => server.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map((row) => row.name)
