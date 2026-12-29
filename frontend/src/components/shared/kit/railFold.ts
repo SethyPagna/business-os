@@ -78,10 +78,11 @@ function choiceOf(child: Element, itemClass: string): HTMLButtonElement | null {
  * draws in `moreRef`. A child marked `data-rail-label` is the row's caption and stays. The buttons stay mounted and only hidden, so the list's row presses the real one: same handler,
  * same permission, same disabled state. A row holding anything else than such buttons is left alone.
  */
-export function useRailFold(itemClass: string) {
+export function useRailFold(itemClass: string, always = false) {
   const rowRef = useRef<HTMLDivElement | null>(null)
   const moreRef = useRef<HTMLDivElement | null>(null)
-  const folds = useRailFolds()
+  const narrow = useRailFolds()
+  const folds = always || narrow
   const [hidden, setHidden] = useState<FoldedItem[]>([])
   const signature = useRef('')
   const listed = useRef<HTMLButtonElement[]>([])

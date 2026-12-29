@@ -388,7 +388,7 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
       tabIndex={-1}
       // The second shadow dims the page a row's details lie on; a shadow takes no press.
       style={{ ...panelStyle, width: panelWidth, boxShadow: isDetail && !docked ? 'var(--ui-shadow-3), 0 0 0 100vmax var(--ui-backdrop-soft)' : 'var(--ui-shadow-3)' }}
-      className={['max-h-[70vh] flex flex-col rounded-[var(--ui-radius-lg)] border border-[var(--ui-line)] bg-[var(--ui-surface)]', className].join(' ').trim()}
+      className={['max-h-[70vh] flex flex-col rounded-[var(--ui-radius-lg)] border border-[var(--ui-line-2)] bg-[var(--ui-surface)]', className].join(' ').trim()}
     >
       <div className="flex min-w-0 items-center gap-2 border-b border-[var(--ui-line)] px-3 py-2">
         <h3 className={FOLD_TITLE_CLASS}>{title}</h3>
