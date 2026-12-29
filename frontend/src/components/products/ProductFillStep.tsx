@@ -3,14 +3,14 @@ import Undo2 from 'lucide-react/dist/esm/icons/undo-2.js'
 import ConfirmDialog, { type ConfirmReviewItem } from '../shared/ConfirmDialog.tsx'
 import { fillProductDetails, type ProductFillItem, type ProductPromotionName } from '../../api/productWriteTransport.ts'
 import { undoActionHistory } from '../../api/actionHistoryTransport.ts'
-import { itemMoves, keptSentence, promoWarning, saveInChunks, undoRecords } from '../../utils/productFillDetails.ts'
+import { carriedUndo, itemMoves, keptSentence, promoWarning, saveInChunks, undoRecords, type FillDone } from '../../utils/productFillDetails.ts'
 
 // One press of Save on the missing details and category names: one confirmation, batches with a visible count, then Undo for the
 // whole step. A cut leaves whole batches saved and says how many; Save again goes on with what is left.
 
 type TranslateFn = (key: string) => string | undefined
 type Ask = { title: string; rows: ConfirmReviewItem[]; items: ProductFillItem[]; note?: string }
-type Done = { text: string; historyIds: number[] }
+type Done = FillDone & { text: string }
 
 export function useFillStep({ t, notify, reload, busy, promotions = [] }: {
   t: TranslateFn
@@ -29,6 +29,7 @@ export function useFillStep({ t, notify, reload, busy, promotions = [] }: {
     if (!asking) return
     const { items } = asking
     setAsking(null)
+    const before = done
     setDone(null)
     setProgress({ done: 0, total: items.length })
     busy.current = true
@@ -39,7 +40,8 @@ export function useFillStep({ t, notify, reload, busy, promotions = [] }: {
     const saved = (t('product_fill_saved') || '{count} saved').replace('{count}', String(result.saved))
     if (result.error) notify((t('product_fill_stopped') || '{count} saved. Press Save again to go on.').replace('{count}', String(result.saved)), 'error')
     else notify([saved, skipped].filter(Boolean).join(' · '), skipped ? 'warning' : undefined)
-    if (result.historyIds.length) setDone({ text: saved, historyIds: result.historyIds })
+    const covered = carriedUndo(before, result)
+    if (covered) setDone({ ...covered, text: (t('product_fill_saved') || '{count} saved').replace('{count}', String(covered.saved)) })
     reload()
   }
 

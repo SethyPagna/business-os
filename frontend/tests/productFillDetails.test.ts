@@ -8,7 +8,7 @@ import { build } from 'esbuild'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
-  blurredValue, boxValue, fieldCounts, fillChunks, itemMoves, keptSentence, mergeChoice, mergePlan, missingItems, nameGroups, nameItems, promoWarning, rowTicked, saveInChunks,
+  blurredValue, boxValue, carriedUndo,fieldCounts, fillChunks, itemMoves, keptSentence, mergeChoice, mergePlan, missingItems, nameGroups, nameItems, promoWarning, rowTicked, saveInChunks,
   shownFields, typedValue, undoRecords, validValue, type RowEdit,
 } from '../src/utils/productFillDetails.ts'
 import type { ProductFillItem, ProductMissingRow, ProductNameChange } from '../src/api/productWriteTransport.ts'
@@ -209,6 +209,19 @@ await runTest('Undo of many records: each leaves the list once undone, so pressi
   assert.deepEqual([sent, left], [[3, 2, 1], []])
   assert.deepEqual(await undoRecords([2], send(0), () => {}), ['Gel'])
   assert.match(read('components/products/ProductFillStep.tsx'), /undoRecords\(done\.historyIds, undoActionHistory,/)
+})
+
+await runTest('after a cut the page Undo covers the earlier presses too, and the message sends to History', () => {
+  const press = (historyIds: number[], saved: number, error: unknown = null) => ({ historyIds, saved, error, skipped: [] })
+  const cut = carriedUndo(null, press([1, 2], 500, new Error('gone')))
+  assert.deepEqual(cut, { historyIds: [1, 2], saved: 500, cut: true })
+  const again = carriedUndo(cut, press([], 0, new Error('gone')))
+  assert.deepEqual(again, { historyIds: [1, 2], saved: 500, cut: true })
+  assert.deepEqual(carriedUndo(again, press([3], 100)), { historyIds: [1, 2, 3], saved: 600, cut: false })
+  assert.deepEqual(carriedUndo({ historyIds: [3], saved: 100, cut: false }, press([4], 5)), { historyIds: [4], saved: 5, cut: false }, 'a new press after a whole one stands alone')
+  assert.equal(carriedUndo(null, press([], 0)), null)
+  assert.match(en.product_fill_stopped, /See History\.$/)
+  assert.match(read('components/products/ProductFillStep.tsx'), /carriedUndo\(before, result\)/)
 })
 
 await runTest('two spellings: a group with a clear target starts ticked, a tie waits for a choice', () => {

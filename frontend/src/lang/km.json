@@ -8457,7 +8457,7 @@
   "product_fill_empty": "ទុកទទេ",
   "product_fill_progress": "{done} ក្នុងចំណោម {total}",
   "product_fill_saved": "បានរក្សាទុក {count}",
-  "product_fill_stopped": "បានរក្សាទុក {count}។ ចុចរក្សាទុកម្ដងទៀត ដើម្បីបន្ត។",
+  "product_fill_stopped": "បានរក្សាទុក {count}។ ចុចរក្សាទុកម្ដងទៀត ដើម្បីបន្ត។ សូមមើលប្រវត្តិ។",
   "product_fill_undone": "បានត្រឡប់វិញ",
   "product_fill_undo_failed": "មិនអាចត្រឡប់វិញបានទេ",
   "product_names_chip": "ឈ្មោះប្រភេទ",

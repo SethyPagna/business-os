@@ -8457,7 +8457,7 @@
   "product_fill_empty": "Stays empty",
   "product_fill_progress": "{done} of {total}",
   "product_fill_saved": "{count} saved",
-  "product_fill_stopped": "{count} saved. Press Save again to go on.",
+  "product_fill_stopped": "{count} saved. Press Save again to go on. See History.",
   "product_fill_undone": "Undone",
   "product_fill_undo_failed": "Could not undo",
   "product_names_chip": "Category names",

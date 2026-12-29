@@ -149,6 +149,15 @@ export function keptSentence(names: string[], t: (key: string) => string | undef
   return text.replace('{count}', () => String(names.length)).replace('{names}', () => listed)
 }
 
+export type FillDone = { historyIds: number[]; saved?: number; cut?: boolean }
+
+/** What the Undo button covers after a press: after a cut, the earlier presses of the same work too. */
+export function carriedUndo(before: FillDone | null, result: StepResult): Required<FillDone> | null {
+  const earlier = before?.cut ? before : null
+  const historyIds = [...new Set([...earlier?.historyIds ?? [], ...result.historyIds])]
+  return historyIds.length ? { historyIds, saved: (earlier?.saved ?? 0) + result.saved, cut: Boolean(result.error) } : null
+}
+
 /**
  * Undoes the records newest first and answers the products left as they are. A record leaves the list once it is undone (or was
  * already undone elsewhere), so after a cut pressing again goes on with the rest.
