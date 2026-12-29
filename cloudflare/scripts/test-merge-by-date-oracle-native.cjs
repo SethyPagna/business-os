@@ -245,20 +245,18 @@ async function checkRest(ctx) {
   else for (const k of Object.keys(before)) if (J(before[k]) !== J(afterUndo[k])) issues.push('undo inexact in ' + k + ': ' + diffRows(before[k], afterUndo[k]))
   return ctx
 }
-module.exports = { runSeed, checkRest, genWorld, build, snap, historyAction, bizDate, oracleCost, K, D, J }
-if (require.main === module) {
-  (async () => {
-    const [from, to] = process.argv.slice(2).length ? process.argv.slice(2).map(Number) : (process.env.ORACLE_RANGE || '1 75').split(' ').map(Number)
-    let bad = 0, seeds = 0
-    for (let s = from; s <= to; s++) {
-      seeds += 1
-      try {
-        const ctx = await runSeed(s)
-        if (ctx.h) await checkRest(ctx)
-        if (ctx.issues.length) { bad++; console.log(J({ seed: s, issues: ctx.issues.slice(0, 4) })) }
-      } catch (e) { bad++; console.log(J({ seed: s, crash: String(e.stack).slice(0, 600) })) }
-    }
-    console.log('seeds ' + seeds + ', bad ' + bad)
-    if (bad) process.exitCode = 1
-  })()
+async function runSeeds(from, to) {
+  let bad = 0, seeds = 0
+  for (let s = from; s <= to; s++) {
+    seeds += 1
+    try {
+      const ctx = await runSeed(s)
+      if (ctx.h) await checkRest(ctx)
+      if (ctx.issues.length) { bad++; console.log(J({ seed: s, issues: ctx.issues.slice(0, 4) })) }
+    } catch (e) { bad++; console.log(J({ seed: s, crash: String(e.stack).slice(0, 600) })) }
+  }
+  console.log(`seeds ${from} to ${to}: ${seeds}, bad ${bad}`)
+  if (bad || !seeds) process.exitCode = 1
 }
+module.exports = { runSeeds, runSeed, checkRest, genWorld, build, snap, historyAction, bizDate, oracleCost, K, D, J }
+if (require.main === module) runSeeds(...(process.argv.length > 2 ? process.argv.slice(2).map(Number) : [1, 75]))

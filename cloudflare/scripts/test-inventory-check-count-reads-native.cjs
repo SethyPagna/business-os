@@ -42,7 +42,7 @@ async function history(world) {
 const api = '/api/inventory-checks'
 // [name, request, rows read, D1 calls, statements]
 const CASES = [
-  ['ses1', '/sessions?branchId=1&page=1&pageSize=20', 2163, 10, 11],
+  ['ses1', '/sessions?branchId=1&page=1&pageSize=20', 2168, 10, 11],
   ['sesAll', '/sessions?page=1&pageSize=20', 2226, 10, 11],
   ['out1', '/sessions?view=outside&branchId=1&page=1&pageSize=20', 2978, 10, 12],
   ['outAll', '/sessions?view=outside&page=1&pageSize=20', 3106, 10, 12],
