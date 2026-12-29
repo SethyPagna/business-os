@@ -230,6 +230,14 @@ await runTest('a barcode in Khmer digits is read as plain digits, so only zeros 
   assert.deepEqual(missingItems(lines, new Set(), typed, options), [{ id: 2, updated_at: 't2', barcode: '8850123' }])
 })
 
+await runTest('a scanned barcode ticks its line but saves only the barcode, not an unsure value beside it', () => {
+  const unsure = row(1, ['brand', 'unit', 'barcode'], { brand: { value: 'Orrin', source: 'stored', sure: false }, unit: { value: 'pcs', source: 'stored', sure: true } })
+  const scanned: RowEdit = { values: { barcode: '8850009' } }
+  assert.deepEqual(missingItems([unsure], new Set(), new Map([[1, scanned]]), options), [{ id: 1, updated_at: 't1', unit: 'pcs', barcode: '8850009' }])
+  assert.deepEqual(missingItems([unsure], new Set(), new Map([[1, { ...scanned, ticked: true }]]), options),
+    [{ id: 1, updated_at: 't1', brand: 'Orrin', unit: 'pcs', barcode: '8850009' }], 'a tick by hand accepts the line')
+})
+
 await runTest('two spellings: a group with a clear target starts ticked, a tie waits for a choice', () => {
   const clear = { target: 'Velta', spellings: [{ value: 'Velta', count: 3 }, { value: 'VELTA', count: 1 }] }
   const tie = { target: null, spellings: [{ value: 'Orrin', count: 2 }, { value: 'ORRIN', count: 2 }] }

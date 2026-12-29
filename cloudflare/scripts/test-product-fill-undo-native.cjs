@@ -3,6 +3,8 @@
 // migration, in-memory database). Every name is invented.
 const assert = require('node:assert/strict')
 const { createExactShop } = require('./harness/exact-shop.cjs')
+const { ADMIN_PASSWORD } = require('./harness/exact-world.cjs')
+const { makeFakeR2 } = require('./harness/fake_r2.cjs')
 
 let failed = 0
 async function check(world, name, fn) {
@@ -105,6 +107,65 @@ async function check(world, name, fn) {
     assert.equal((await fill([{ id, barcode: ' ៨៨៥០១២៣ ', updated_at: at }])).filled, 1)
     assert.equal(w.row('SELECT barcode FROM products WHERE id = ?', id).barcode, '8850123')
   })
+
+  await check(w, 'the history list and the replay answer leave the rows of a step record out', async () => {
+    const id = add('List gel')
+    const step = (await fill(rename([id], 'Gels', 'Skin - Gels'))).action_history_id
+    const listed = ok(await shop.call('GET', '/api/action-history?scope=products')).items.find((item) => item.id === step)
+    assert.equal(listed.undo_payload.applier, 'product.fill_details')
+    assert.ok(!('rows' in listed.undo_payload) && !('rows' in listed.redo_payload), JSON.stringify(listed.undo_payload))
+    assert.equal(listed.server_replayable, true)
+    const answer = ok(await replay(step))
+    assert.ok(!('rows' in answer.payload) && !('rows' in answer.item.undo_payload), JSON.stringify(answer.payload))
+    assert.equal(read(id).category, 'Gels')
+  })
+
+  await check(w, 'a batch that joins the record while it is being undone stops the Undo, and pressing again takes both', async () => {
+    const first = add('Race gel'), second = add('Race gel two')
+    const step = (await fill(rename([first], 'Gels', 'Skin - Gels'))).action_history_id
+    const env = w.live().env, batch = env.DB.batch
+    env.DB.batch = async function (statements) {
+      if (!statements.some((statement) => /UPDATE products SET/.test(statement.sql))) return batch.call(this, statements)
+      env.DB.batch = batch
+      assert.equal((await fill(rename([second], 'Gels', 'Skin - Gels'), step)).action_history_id, step)
+      return batch.call(this, statements)
+    }
+    const answer = await replay(step)
+    env.DB.batch = batch
+    assert.deepEqual([answer.status, answer.json.code], [409, 'undo_history_stale'], answer.text.slice(0, 200))
+    assert.deepEqual([read(first).category, status(step)], ['Skin - Gels', 'undoable'])
+    ok(await replay(step))
+    assert.deepEqual([read(first).category, read(second).category], ['Gels', 'Gels'])
+  })
+
+  const file = 'private/product-proposals.json'
+  const bucket = () => w.live().env.ASSETS
+  const loadFile = async (id) => {
+    w.live().env.ASSETS = makeFakeR2()
+    ok(await shop.call('POST', '/api/products/data-gaps/proposals', [{ id, brand: 'Velta' }]))
+    assert.ok(bucket()._store.has(file))
+  }
+  const audits = (action) => w.row('SELECT COUNT(*) AS n FROM audit_logs WHERE action = ?', action).n
+
+  await check(w, 'loading and removing a proposals file write one audit row each', async () => {
+    await loadFile(add('File gel'))
+    assert.equal(audits('load_product_proposals'), 1)
+    ok(await shop.call('DELETE', '/api/products/data-gaps/proposals'))
+    assert.equal(audits('remove_product_proposals'), 1)
+  })
+
+  for (const [name, url, body, stays] of [
+    ['a factory reset', '/api/system/factory-reset', { confirm: 'FACTORY RESET' }, false],
+    ['a full data reset', '/api/system/reset-data', { mode: 'all', confirm: 'DELETE ALL DATA' }, false],
+    ['a products reset', '/api/system/reset-data', { mode: 'products', confirm: 'RESET PRODUCTS' }, false],
+    ['a sales reset (the products stay)', '/api/system/reset-data', { mode: 'sales', confirm: 'RESET SALES' }, true],
+  ]) {
+    await check(w, `${name} ${stays ? 'keeps' : 'removes'} the proposals file`, async () => {
+      await loadFile(add('Reset gel'))
+      ok(await shop.call('POST', url, { ...body, acknowledged: true, currentPassword: ADMIN_PASSWORD }))
+      assert.equal(bucket()._store.has(file), stays)
+    })
+  }
 
   if (failed) process.exit(1)
   process.exit(0)

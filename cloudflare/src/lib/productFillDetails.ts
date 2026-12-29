@@ -780,11 +780,24 @@ const holds = (current: Values, side: Values): boolean =>
 
 export type ReplayResult = { ids: number[]; kept: string[] }
 
-/** The record turns over in the batch that writes the products, so that the two never come apart. */
-const turned = (record: number | undefined, direction: 'undo' | 'redo') => (record === undefined ? [] : [{
-  sql: 'UPDATE action_history SET status = @status, updated_at = CURRENT_TIMESTAMP WHERE id = @record',
-  params: { status: direction === 'undo' ? 'redoable' : 'undoable', record },
-}])
+/**
+ * The record turns over in the batch that writes the products, so that the two never come apart. With `count`, the batch also
+ * stops when a late save has added rows to the record since it was read.
+ */
+const turned = (record: number | undefined, direction: 'undo' | 'redo', count?: number) => (record === undefined ? [] : [
+  ...(count === undefined ? [] : [{
+    sql: `SELECT CASE WHEN (SELECT json_array_length(undo_payload, '$.rows') FROM action_history WHERE id = @record) = @count
+      THEN 1 ELSE json_extract('[1]', '$[${CHANGED_TOKEN}]') END AS product_fill_count_guard`,
+    params: { record, count },
+  }]),
+  {
+    sql: 'UPDATE action_history SET status = @status, updated_at = CURRENT_TIMESTAMP WHERE id = @record',
+    params: { status: direction === 'undo' ? 'redoable' : 'undoable', record },
+  },
+])
+
+const recordGrew = async (db: Db, record: number, count: number): Promise<boolean> =>
+  Number((await db.prepare("SELECT json_array_length(undo_payload, '$.rows') AS n FROM action_history WHERE id = @record").get<{ n: number }>({ record }))?.n) !== count
 
 /**
  * A save of many products is put back one by one: every product that still holds what the save wrote gets its old values, one
@@ -807,12 +820,15 @@ async function replayStep(db: Db, actor: ConflictActor, direction: 'undo' | 'red
   try {
     await db.batch([
       ...(writes.length ? writeStatements(writes) : []),
-      ...turned(record, direction),
+      ...turned(record, direction, rows.length),
       buildAuditStatement(actor.id, actor.name, 'fill_details', 'product', null, { direction, count: writes.length, kept: kept.length, products: ids }),
       ordinaryBusinessMaintenanceGuard,
     ])
   } catch (error) {
     if (!isChangedError(error)) throw error
+    if (record !== undefined && await recordGrew(db, record, rows.length)) {
+      throw new ProductConflictReplayError('A save added products to this action. Try again.', 'undo_history_stale')
+    }
     if (!retried) return replayStep(db, actor, direction, rows, record, true)
     throw new ProductConflictReplayError('These products changed while saving. Try again.', 'undo_record_changed')
   }

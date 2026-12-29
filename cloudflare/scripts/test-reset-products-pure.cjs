@@ -145,6 +145,7 @@ const systemRoute = withStepUp(loadReal, 'routes/system.ts', {
   '../lib/planTier': planTier,
   '../lib/actorSnapshot': actorSnapshotKernel,
   '../lib/imageVariantStore': imageVariantStore,
+  '../lib/productProposals': { removeProposals: async () => {} },
   '../lib/uploadReferences': loadReal('lib/uploadReferences.ts'),
   '../lib/db': { getDb: () => db },
   '../lib/auth': { closeLiveConnections: async () => {}, requireAuth: async (c, next) => { c.set('user', sessionUser); return next() } },

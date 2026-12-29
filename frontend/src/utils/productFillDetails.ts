@@ -54,6 +54,8 @@ export function missingItems(rows: ProductMissingRow[], chosen: ReadonlySet<Prod
     const fields = shownFields(row, chosen)
     if (!rowTicked(row, fields, edit)) return []
     const values = fields.flatMap((field) => {
+      // A line ticked only by typing or scanning into one box does not take an unsure value from another with it.
+      if (edit?.ticked === undefined && edit?.values?.[field] === undefined && !proposalSure(row, field)) return []
       const value = boxValue(row, field, edit)
       return validValue(row, field, value, options) ? [[field, (field === 'barcode' ? foldNativeDigits(value) : value).trim()]] : []
     })

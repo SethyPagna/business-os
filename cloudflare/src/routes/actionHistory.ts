@@ -234,6 +234,13 @@ export async function pendingGroupRedoReceipts(db: ReturnType<typeof getDb>, row
   return found
 }
 
+/** The rows of a missing-details step are many and no screen reads them, so an answer goes without them. */
+function listedPayload(payload: Record<string, unknown>): Record<string, unknown> {
+  if (payload.applier !== 'product.fill_details') return payload
+  const { rows: _rows, library: _library, ...rest } = payload
+  return rest
+}
+
 async function mapRow(row: ActionHistoryRow, user: SessionUser, env: Env, pendingRedo?: { version: 1; history_id: number; group_operation_id: string; expected_generation: number }) {
   const undoPayload = parseJson(row.undo_payload)
   const redoPayload = parseJson(row.redo_payload)
@@ -254,8 +261,8 @@ async function mapRow(row: ActionHistoryRow, user: SessionUser, env: Env, pendin
   return {
     ...row,
     reversible: !!row.reversible,
-    undo_payload: undoPayload,
-    redo_payload: redoPayload,
+    undo_payload: listedPayload(undoPayload),
+    redo_payload: listedPayload(redoPayload),
     ...(pendingRedo ? { pending_redo: pendingRedo } : {}),
     server_replayable: !!(applier
       && !choicePermissionError
@@ -758,7 +765,7 @@ async function completeServerHistoryTransition(c: Context<{ Bindings: Env; Varia
       success: true,
       applied,
       item: row ? await mapRow(row, user, c.env) : null,
-      payload,
+      payload: listedPayload(payload),
       ...(effects.kept?.length ? { kept: effects.kept } : {}),
     }, user))
   } catch (error) {
