@@ -218,7 +218,12 @@ export async function joinFromContact(
       const member = await db.prepare(TELEGRAM_MEMBER_SQL).get({ tg })
       return { reply: member ? 'R-DONE-ALREADY' : 'R-LATER' }
     }
-    if (Number(results[0]?.meta?.changes ?? 0) < 1) return { reply: 'R-BUSY' }
+    if (Number(results[0]?.meta?.changes ?? 0) < 1) {
+      // Somebody proved the same number a moment before, or the hour is full.
+      const taken = await db.prepare(PHONE_HOLDER_SQL).get<{ telegram_user_id: number | null }>({ phone: verdict.phone })
+      if (taken) return { reply: taken.telegram_user_id === tg ? 'R-DONE-ALREADY' : 'R-PHONE-HELD' }
+      return { reply: 'R-BUSY' }
+    }
     return { reply: 'R-JOINED', removeKeyboard: true }
   }
   return { reply: 'R-LATER' }

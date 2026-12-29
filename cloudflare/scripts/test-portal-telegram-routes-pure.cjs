@@ -269,6 +269,22 @@ checks['phone numbers: only the own number counts, a held number is refused, a n
   assert.deepEqual(w.rows('SELECT phone FROM portal_accounts'), [{ phone: STORED_PHONE }], 'a sign-in goes by the Telegram account; the shop keeps the number it knows')
 }
 
+checks['one number proved twice in the same moment: the first joins, the second is told why not'] = async (w) => {
+  for (const [second, text] of [[person(666004), /already has an account\. Contact the shop/], [null, /You already have an account/]]) {
+    const first = person(second ? SOKHA : SOKHA + 1), other = second ?? first, phone = second ? PHONE : '+855 12 999 888'
+    const [one, two] = [w.browser(), w.browser()]
+    says(await w.telegram(other.presses((await two.start()).token)), /share your phone number/)
+    says(await w.telegram(first.presses((await one.start()).token)), /share your phone number/)
+    let won = null
+    w.beforeNext = ['INSERT INTO portal_accounts', async () => { won = await w.telegram(first.shares(phone)) }]
+    const late = await w.telegram(other.shares(phone))
+    says(won, /Done/)
+    says(late, text)
+    assert.deepEqual([await one.poll(), (await two.poll()).status], [{ status: 'signed_in' }, 'waiting'])
+  }
+  assert.equal(count(w, 'portal_accounts'), 2)
+}
+
 checks['a forwarded contact card proves no number, not even the own card: it can be from before the number had a new owner'] = async (w) => {
   const former = person(666003)
   const { token } = await w.browser().start()
@@ -512,6 +528,7 @@ const faults = [
   ['a forwarded contact card proves no number, not even the own card: it can be from before the number had a new owner', 'lib/portalTelegramToken.ts', 'message.forward_origin !== undefined || ', ''],
   ['a forwarded contact card proves no number, not even the own card: it can be from before the number had a new owner', 'lib/portalTelegramToken.ts', ' || message.forward_from !== undefined', ''],
   ['a message too large to read: accepted without a word, nothing written, so Telegram does not send it again','routes/portalTelegram.ts', 'refused.status === 413 ? c.body(null, 200) : refused', 'refused'],
+  ['one number proved twice in the same moment: the first joins, the second is told why not', 'lib/portalTelegramJoin.ts', "taken.telegram_user_id === tg ? 'R-DONE-ALREADY' : 'R-PHONE-HELD'", "'R-PHONE-HELD'"],
 ]
 
 async function main() {
