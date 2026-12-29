@@ -1189,7 +1189,7 @@ async function taskDetails(w) {
   assert.deepEqual(d.json.approval, { state: 'waiting', waiting_at: d.json.task.waiting_at, approved_by: null, approved_at: null }); assert.equal(d.json.can_approve, false)
   assert.equal(d.json.events.length, 20, 'at most the newest 20 events'); assert.equal(d.json.events[0].code, 'waiting_for_approval'); assert.equal(d.json.events[0].by, 'u72')
   assert.ok(d.json.events.every((e, i, all) => i === 0 || all[i - 1].at >= e.at), 'newest first'); assert.deepEqual([...new Set(d.json.events.map((e) => e.code))].sort(), ['handed_back', 'picked_up', 'waiting_for_approval'])
-  assert.deepEqual(d.json.stock_differences.map((l) => ({ ...l, counted_at: typeof l.counted_at })), [{ product_id: 101, name: 'Item 101', scope: 'branch', batch_id: null, received_at: null, counted: 9, stock_now: 10, seen: 10, counted_at: 'string', moved_since_count: false }])
+  assert.deepEqual(d.json.stock_differences.map((l) => ({ ...l, counted_at: typeof l.counted_at })), [{ stock_reason: 'Correction', note: 'Count differs from stock', product_id: 101, name: 'Item 101', scope: 'branch', batch_id: null, received_at: null, counted: 9, stock_now: 10, seen: 10, counted_at: 'string', moved_since_count: false }])
   w.as('blind'); assert.equal((await w.get(`/tasks/${task}`)).json.stock_differences, null, 'no stock field, no stock figures')
   assert.equal((await approve(w, task)).status, 200); w.as('admin')
   const closed = (await w.get(`/tasks/${task}`)).json

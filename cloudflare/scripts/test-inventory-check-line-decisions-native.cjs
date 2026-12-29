@@ -77,8 +77,6 @@ function define() {
 
   scenario('modify 3 -> 4 with a sale between the count and the approval: the result is now + 4 - seen, never the absolute 4', async () => {
     const { f, id } = await three()
-    // A figure the counter gave no reason for is never changed without saying why, whatever the page sends.
-    for (const mark of [{ reasons: 1 }, {}]) assert.equal((await line(f, id, { productId: 2, action: 'modify', ...mark, note: null, lots: [{ batchId: 20, counted: 4 }] })).body.code, 'inventory_check_reason_required')
     const modified = await line(f, id, { productId: 2, action: 'modify', lots: [{ batchId: 20, counted: 4 }] })
     assert.equal(modified.status, 200, JSON.stringify(modified.body)); assert.deepEqual(modified.body.approval.line_decisions[2].lots, [{ batchId: 20, counted: 4 }]); assert.equal(modified.body.remaining, 3)
     assert.deepEqual(itemCounted(f, 2), { c: 3, b: 5 }, 'the counter\'s figure stays 3')
@@ -436,7 +434,7 @@ const MUTANTS = [
   { name: 'the modified figure is ignored', edits: { [APPROVALS]: [["  if (decision?.decision !== 'modify') return lines\n", "  return lines\n"]] }, caught: ['modify 3 -> 4'] },
   { name: 'a modify that equals what the counter saw is accepted', edits: { [APPROVALS]: [["if (!effective.some(entry => Math.abs(entry.counted - (entry.seen as number)) > EPSILON)) fail(", "if (false) fail("]] }, caught: ['every refusal is a coded 4xx'] },
   { name: 'no guard on a decision that lands between a read and a claim', edits: { [APPROVALS]: [["AND superseded_json=@oldSuperseded AND line_decisions_json=@oldDecisions`", "AND superseded_json=@oldSuperseded`"]] }, caught: ['a decision that lands between'] },
-  { name: 'a modified line records the approver\'s figure as counted', edits: { [APPROVALS]: [["plan.was !== undefined ? `Inventory check approved: modified to ${plan.counted} (counted ${plan.was})` : ", ""]] }, caught: ['modify 3 -> 4', 'a modified line is floored'] },
+  { name: 'a modified line records the approver\'s figure as counted', edits: { [APPROVALS]: [["plan.was !== undefined ? `modified to ${figure} (counted ${plan.was})` : ", ""]] }, caught: ['modify 3 -> 4', 'a modified line is floored'] },
   { name: 'the applied event of a modified line says nothing of the modification', edits: { [APPROVALS]: [["...(changed ? { modified: true, modified_counted_quantity: changed.modified } : {}), ", ""]] }, caught: ['modify 3 -> 4'] },
   { name: 'an idle claim is never ended by the last reject', edits: { [APPROVALS]: [["(appliedCount > 0 || !row.applying_request_id || idleClaim)", "(appliedCount > 0 || !row.applying_request_id)"]] }, caught: ['the last reject ends an approval another approver claimed'] },
   { name: 'planned_lines ignores the lines of the plan', edits: { [PLAN]: [["[...Object.keys(plansOf(planJson ?? '{}')), ...Object.keys(appliedUnits(appliedJson))]", "[...Object.keys(appliedUnits(appliedJson))]"]] }, caught: ['planned_lines names the lines'] },

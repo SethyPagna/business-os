@@ -114,7 +114,7 @@ async function aNewCountOrAStockDecisionMovesItsBoard() {
   // Applying writes to a received date, so this one is a product that has them.
   const approved = await submit(w, 'emp1', 1, LOTTED[0], 2)
   before = await version(1)
-  assert.equal(ok(await ic(w, 'admin', 'POST', `/sessions/${approved}/approval`, { requestId: w.rid('dec'), decision: 'approve' })).done, true)
+  assert.equal(ok(await ic(w, 'admin', 'POST', `/sessions/${approved}/approval`, { requestId: w.rid('dec'), decision: 'approve', choices: [{ productId: LOTTED[0], found_batch_id: LOTTED[0] * 10 + 2 }] })).done, true)
   assert.notEqual(await version(1), before, 'an applied approval')
   const byLine = await submit(w, 'emp1', 1, 113, 2)
   before = await version(1)

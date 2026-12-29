@@ -62,7 +62,7 @@ async function halfApplied(k, f, tag) {
   const row = k.approvals(f)[0]
   assert.ok(row.applying_request_id, `the approval is still claimed (approve answered ${first.status} ${first.body.code || ''})`)
   assert.deepEqual(Object.keys(JSON.parse(row.plan_json)), ['1:10'], 'the plan holds the date that did not land, under its dated key')
-  assert.deepEqual(Object.keys(JSON.parse(row.applied_json).units ?? {}), ['1:11'], 'the date that landed is held, not yet a line')
+  assert.deepEqual(Object.keys(JSON.parse(row.applied_json).units ?? {}), ['1:11-m', '1:11'], 'the date that landed is held, not yet a line: the unit that moved to A and the unit that is gone')
   assert.deepEqual(k.lots(f), [[10, 5], [11, 2]], 'date B landed, date A did not')
   return { id, row }
 }
@@ -129,7 +129,7 @@ async function closedRecord(k) {
   assert.equal(row.status, 'approved', 'a date landed, so it ended approved, never "Replaced"'); assert.notEqual(row.decision_note, 'Replaced by a newer count')
   const applied = JSON.parse(row.applied_json)
   assert.deepEqual(Object.keys(applied.lines), ['1'], 'the applied line is recorded'); assert.equal(applied.lines['1'].partial, true, 'marked partial')
-  assert.deepEqual(applied.lines['1'].lots.map(lot => [lot.batchId, lot.after]), [[11, 2]], 'with the date that landed')
+  assert.deepEqual(applied.lines['1'].lots.map(lot => [lot.batchId, lot.after]), [[11, 3], [11, 2]], 'with the date that landed, in its two parts: the unit that moved, then the unit that is gone')
   assert.deepEqual(k.lots(f), [[10, 5], [11, 2]], 'stock is what the record says')
   // Now the recount can be made, and it is measured from the stock that is there.
   const again = await k.submit(f, 'rg-recount-0007', [{ productId: 1, lots: [{ batchId: 10, scope: 'lot', counted: 4, seen: 5 }, { batchId: 11, scope: 'lot', counted: 2, seen: 2 }] }])
