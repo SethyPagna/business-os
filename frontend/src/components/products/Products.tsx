@@ -6179,6 +6179,7 @@ function ProductsFullEditor() {
           onConfirm={runPendingDeleteConfirmed}
           summary={summarizeDeleteImpact(snapshotProductsByIds(pendingDelete.ids))}
           working={deleteConfirmBusy}
+          undoable={pendingDelete.ids.length <= BULK_DELETE_JOB_THRESHOLD}
         />
       )}
 
