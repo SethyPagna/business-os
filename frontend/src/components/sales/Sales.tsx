@@ -853,6 +853,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
     const isLatestQuery = () => latestQueryKeyRef.current === queryKey
     const isOwnRequest = () => aliveRef.current && requestSecurity === statusSecurityRef.current && isTrackedRequestCurrent(loadRequestRef, requestId)
     const isCurrent = () => isOwnRequest() && isLatestQuery()
+    const cancelledElsewhere = (error: unknown) => (error as { name?: unknown } | null)?.name === 'AbortError'
     // The rows, and the ref the row-patch handlers read, change in the same step.
     const publishRows = (rows: SaleRecord[]) => {
       salesRef.current = rows
@@ -873,11 +874,15 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
         }
       }
       try {
-        const result = await withLoaderTimeout(
+        const readPage = () => withLoaderTimeout(
           () => fetchSales(params, { signal: controller.signal }),
           'Sales',
           SALES_LIST_REQUEST_TIMEOUT_MS,
         )
+        const result = await readPage().catch((error) => {
+          if (controller.signal.aborted || !cancelledElsewhere(error)) throw error
+          return readPage() // cancelled by a call that shared this read, not a failure: read once more, as the totals do
+        })
         if (!isCurrent()) { superseded = isOwnRequest(); return }
         const rows = normalizeSaleRows(result)
         if (rows.length || Array.isArray(result)) {
@@ -894,7 +899,8 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
         if (!isCurrent()) { superseded = isOwnRequest() && !isLatestQuery(); return }
         console.error('[Sales] load failed:', getErrorMessage(error, 'Unknown sales load error'))
         if (!silent && !loadedOnceRef.current) {
-          setLoadError(getErrorMessage(error, translateOr('sales_load_failed', 'Sales not loaded')))
+          const notLoaded = translateOr('sales_load_failed', 'Sales not loaded')
+          setLoadError(cancelledElsewhere(error) ? notLoaded : getErrorMessage(error, notLoaded))
         } else if (!silent) {
           setLoadError(translateOr('sales_refresh_failed', 'Sales could not refresh right now. Showing the latest loaded data.'))
         }
