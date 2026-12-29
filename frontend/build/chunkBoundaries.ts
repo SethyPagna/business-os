@@ -66,6 +66,7 @@ const neutralChunks: ReadonlyArray<readonly [string, string]> = [
   ['/src/components/shared/UnsavedChangesPrompt.tsx', 'shared-modal'],
   ['/src/components/shared/MinimizeButton.tsx', 'shared-modal'],
   ['/src/components/shared/modalCloseContext.ts', 'shared-modal'],
+  ['/src/components/shared/besideWindow.ts', 'shared-modal'],
   // Modal and lazy recovery share this React-only hook. Keep recovery from
   // importing the modal implementation back through its keyboard contract.
   ['/src/components/shared/useDialogKeyboard.ts', 'shared-ui'],

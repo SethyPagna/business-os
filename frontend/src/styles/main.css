@@ -1924,8 +1924,12 @@ body.lang-km .chip-rail-item { line-height: var(--km-line-height, 1.6); }
   .window-beside.window-beside-held { pointer-events: auto; }
   /* Two columns of a wide window stand below each other here, or words break in the middle. */
   .window-beside .beside-stack { grid-template-columns: minmax(0, 1fr); }
+  .window-beside .beside-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .window-beside .beside-stack[class*='divide-x'] > * { border-left-width: 0 !important; }
   /* The section tabs keep a row of their own when the page is this narrow. */
   body:has(> .window-beside) [data-section-tabs] { flex: 1 0 100%; }
+  /* Inventory's search and its buttons stand below each other, as they do under 1024 px, or the last button is pushed under the window. */
+  body:has(> .window-beside) [data-beside-rows] { flex-direction: column; align-items: stretch; }
+  body:has(> .window-beside) [data-beside-rows] > *, body:has(> .window-beside) [data-inventory-check-query-lock] { width: auto; min-width: 0; }
   body:has(> .window-beside) main { padding-right: calc(28rem + 16px + env(safe-area-inset-right, 0px)); }
 }

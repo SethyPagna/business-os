@@ -106,6 +106,7 @@ test('the details of a sale, a product and a customer stand beside the list', as
   const pages: Array<[string, string, string, string]> = [
     ['sales', '/sales', String(sales[0].receipt_number), String(sales[1].receipt_number)],
     ['products', '/products', seed.products[0].name, seed.products[1].name],
+    ['inventory', '/inventory', seed.products[0].name, seed.products[1].name],
     ['contacts', '/contacts', 'Walk Customer One', 'Walk Customer Two'],
   ]
   const seen: unknown[] = []
@@ -125,6 +126,15 @@ test('the details of a sale, a product and a customer stand beside the list', as
       const box = (await panel.boundingBox())!
       const inner = await panel.evaluate((node) => node.scrollWidth - node.clientWidth)
       seen.push([width, name, Math.round(main), Math.round(box.x), Math.round(box.y + box.height), inner])
+      const cut = await list.evaluate((node) => {
+        const edge = node.getBoundingClientRect().right - Number.parseFloat(getComputedStyle(node).paddingRight)
+        return [...node.querySelectorAll('button')].filter((button) => {
+          const box = button.getBoundingClientRect()
+          const rail = button.closest('.chip-rail, .overflow-x-auto, .scroll-x-clean, table')
+          return box.width > 0 && box.right > edge + 1 && !rail
+        }).map((button) => (button.getAttribute('aria-label') || button.textContent || '').trim().slice(0, 40))
+      })
+      expect(cut, `${width} ${name}: nothing of the page is under the window`).toEqual([])
       await page.screenshot({ path: `${process.env.E2E_WALK_SHOTS || test.info().outputDir}/beside-${width}-${name}.png` })
       expect(box.x, `${width} ${name}`).toBeGreaterThanOrEqual(main)
       expect(box.y + box.height).toBeLessThanOrEqual(height)
@@ -133,4 +143,34 @@ test('the details of a sale, a product and a customer stand beside the list', as
     }
   }
   console.log('BESIDE', JSON.stringify(seen))
+
+  // Leaving the page or its section closes the details; they never stand over the next page.
+  const panel = page.locator('body > .window-beside > *')
+  const main = page.locator('main')
+  const open = async (path_: string, row: string) => {
+    await page.goto(`${MONEY_ORIGIN}${path_}`)
+    await main.getByText(row).filter({ visible: true }).first().click()
+    await expect(panel).toBeVisible({ timeout: 15_000 })
+  }
+  const receipt = String(sales[0].receipt_number)
+  await open('/sales', receipt)
+  await page.locator('aside, nav').getByRole('button', { name: 'Products', exact: true }).filter({ visible: true }).first().click()
+  await expect(main.getByText(seed.products[0].name).filter({ visible: true }).first()).toBeVisible({ timeout: 15_000 })
+  await expect(panel, 'another page').toHaveCount(0)
+  await open('/contacts', 'Walk Customer One')
+  await main.getByRole('button', { name: 'Suppliers', exact: true }).filter({ visible: true }).first().click()
+  await expect(panel, 'another section').toHaveCount(0)
+  await main.getByRole('button', { name: 'Customers', exact: true }).filter({ visible: true }).first().click() // the page remembers its last section
+  await main.getByText('Walk Customer One').filter({ visible: true }).first().click()
+  await expect(panel).toBeVisible()
+  await main.getByRole('button', { name: 'Invoices', exact: true }).filter({ visible: true }).first().click()
+  await expect(panel, 'a tab inside the section').toHaveCount(0)
+
+  // Typed work holds the page: the press asks, and nothing is lost.
+  await open('/sales', receipt)
+  await panel.getByRole('button', { name: 'Add delivery', exact: true }).click()
+  await expect(page.locator('body > .window-beside-held')).toHaveCount(1)
+  await page.mouse.click(300, 650)
+  await expect(page.getByText('Discard unsaved changes?').first()).toBeVisible()
+  await expect(panel).toBeVisible()
 })

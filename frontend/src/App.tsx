@@ -1,6 +1,7 @@
 import { useMobileSectionNavMode } from './utils/sectionNavPreference.ts'
 import { getAuthStorage } from './utils/authStorage.ts'
 import { getHubPageFromLocation } from './components/shared/hubNavigation.ts'
+import { PageSlotId } from './components/shared/pageActivity.ts'
 import type { CSSProperties, FocusEvent, MouseEvent } from 'react'
 import { Component, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ComponentType, ErrorInfo, ReactNode } from 'react'
@@ -1630,7 +1631,7 @@ function PageSlot({ accessDenied, activePageId, canAccessPage, pageId }: PageSlo
     >
       <PageErrorBoundary key={`${pageId}-boundary`} pageId={pageId}>
         <Suspense fallback={<PageLoader />}>
-          {canAccessPage(pageId) ? <PageComponent /> : accessDenied}
+          <PageSlotId.Provider value={pageId}>{canAccessPage(pageId) ? <PageComponent /> : accessDenied}</PageSlotId.Provider>
         </Suspense>
       </PageErrorBoundary>
     </div>

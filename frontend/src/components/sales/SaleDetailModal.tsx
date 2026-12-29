@@ -90,6 +90,7 @@ import {
   type SettlementRow,
 } from './saleSettlement.ts'
 import { useCloseGuard } from '../../utils/useCloseGuard.ts'
+import { useBesideWindow } from '../shared/besideWindow.ts'
 import { useVisualViewportInset } from '../../utils/useVisualViewportInset.ts'
 import { useInert } from '../shared/useInert.ts'
 import { contactDisplayAddress, deliveryOptionHint } from '../contacts/contactOptionUtils.ts'
@@ -1438,6 +1439,8 @@ export default function SaleDetailModal({
   const typedWork = settlementDirty || addLines.length > 0 || amendLineId !== null || feeEditing || actualCostEditing || deliveryAdding || driverChanging || !!statusNotes.trim()
   const baseCloseGuard = useCloseGuard({ dirty: typedWork }, () => { if (!saleWriteBusy) onClose() })
   const closeGuard = { ...baseCloseGuard, requestClose: () => { if (!saleWriteBusy) baseCloseGuard.requestClose() } }
+  const holdsPage = typedWork || saleWriteBusy || covered
+  useBesideWindow(true, holdsPage, onClose)
 
   // A committed edit that keeps this detail open moves the sale's version and
   // total. Payment that has not been opened yet starts from the new row, so
@@ -1916,7 +1919,7 @@ export default function SaleDetailModal({
 
   return createPortal(
     <div
-      className={`modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center sm:p-4 window-beside ${typedWork || saleWriteBusy || covered ? 'window-beside-held' : ''}`}
+      className={`modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center sm:p-4 window-beside ${holdsPage ? 'window-beside-held' : ''}`}
       onClick={addSheetGroup || replacePicking ? undefined : closeGuard.requestClose}
       ref={overlayRef}
       aria-hidden={addSheetGroup || replacePicking ? true : undefined}

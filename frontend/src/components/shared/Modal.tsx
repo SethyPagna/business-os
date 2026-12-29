@@ -8,6 +8,7 @@ import type { DraftPreservingMinimize, UnsavedChangesDeclaration } from '../../u
 import { ModalCloseContext } from './modalCloseContext.ts'
 import UnsavedChangesPrompt from './UnsavedChangesPrompt.tsx'
 import { useDialogKeyboard } from './useDialogKeyboard.ts'
+import { useBesideWindow } from './besideWindow.ts'
 
 // Same cast UnsavedChangesPrompt.tsx uses next to this file -- Modal is
 // rendered from every admin surface, all of which sit under the one
@@ -104,7 +105,9 @@ export default function Modal({ title, onClose, children, wide, size, draggable,
 
   const [offset, setOffset] = useState({ x: 0, y: 0 })
   // Typed work holds the page: a press on it asks first, as it does over a window in the middle.
-  const besideClass = !beside ? '' : unsavedChanges === 'read-only' || ('dirty' in unsavedChanges && !unsavedChanges.dirty) ? ' window-beside' : ' window-beside window-beside-held'
+  const besideHeld = !(unsavedChanges === 'read-only' || ('dirty' in unsavedChanges && !unsavedChanges.dirty))
+  const besideClass = !beside ? '' : besideHeld ? ' window-beside window-beside-held' : ' window-beside'
+  useBesideWindow(beside, besideHeld, onClose)
   // The X stands above the window's corner (owner, 27 Dec).
   const closeAbove = closeAffordance === 'visible' && !question && !bare
   const pressedOutsideRef = useRef(false)

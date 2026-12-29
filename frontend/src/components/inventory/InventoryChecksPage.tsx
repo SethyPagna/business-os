@@ -1649,7 +1649,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
   // Inside a task: one bar with Back and "..." first, then the search; under it the task's own line (number, state, progress, who has it). Every task action is in the sheet "..." opens.
   const taskBar = <div className="flex min-w-0 flex-col gap-1" data-inventory-check-actions data-inventory-check-task-bar>
     {/* Below 1024 px the sales controls take their own row: beside Back and "..." they left the search no room on a phone. */}
-    <div className="flex min-w-0 flex-col gap-1 lg:flex-row lg:items-center">
+    <div className="flex min-w-0 flex-col gap-1 lg:flex-row lg:items-center" data-beside-rows="">
       <div className="flex min-w-0 items-center gap-1 lg:w-[32rem]" data-task-bar-row>
         <IconAction label={t('back')} touch disabled={controlsLocked || tasks.busy} onClick={leaveTask}><ArrowLeft className="h-5 w-5" aria-hidden="true" /></IconAction>
         {taskRow ? <TaskMoreButton task={taskRow} t={t} onMore={() => setDetailsId(taskRow.id)} /> : null}
@@ -1716,7 +1716,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
                 {statusChips.map(chip => <RailChip key={chip.value || 'all'} selected={chip.value ? isMultiActive(filters.checkState, chip.value) : filters.checkState === ''} disabled={controlsLocked} onClick={() => chooseCheckState(chip.value)}
                   badge={chip.count === undefined ? undefined : <span className="tabular-nums opacity-70">{chip.count}</span>}>{chip.label}</RailChip>)}
               </ChipRail> : null}
-              {taskView ? taskBar : <div className="flex min-w-0 flex-col gap-1 lg:flex-row lg:items-center lg:gap-2">
+              {taskView ? taskBar : <div className="flex min-w-0 flex-col gap-1 lg:flex-row lg:items-center lg:gap-2" data-beside-rows="">
                 {queryControls('lg:w-[26rem] lg:shrink-0')}
                 {headerRow ? salesControls : null}
                 <div className="flex min-w-0 items-center gap-1 lg:flex-1">{contextBar}{sessionId ? null : selectionBar}</div>
