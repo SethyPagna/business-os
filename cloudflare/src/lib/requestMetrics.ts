@@ -464,7 +464,10 @@ export async function runBackground<T>(env: Env | undefined, label: string, fn: 
     throw error
   } finally {
     acc.sealed = true
-    notifySealed(acc, env)
+    // A job has no waitUntil: what its seal starts is awaited here, and never fails the job.
+    const started: Promise<unknown>[] = []
+    notifySealed(acc, env, (promise) => { started.push(promise) })
+    await Promise.allSettled(started)
     writeDatapoint(env, {
       kind: 'bg',
       template: `bg:${String(label).replace(/[^a-z0-9:_-]/gi, '_').slice(0, 80)}`,

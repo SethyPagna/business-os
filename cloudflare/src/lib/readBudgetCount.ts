@@ -1,8 +1,8 @@
 // The daily allowance governor, counting half: every request's and background run's rows (D1's own meta.rows_read / rows_written, summed by
 // lib/requestMetrics.ts) are added to this isolate's pending count and flushed to quota_usage in ONE upsert statement run in waitUntil.
 // The mode is the read switch `governor` (lib/readSwitches.ts), learned from that switch's memo and never with a read of this file's own: off
-// (the default) counts nothing and runs no statement; shadow and on count. Rows an isolate meets while the switch reads off are not counted.
-// The flush is never the call that breaks a request: it runs only when the invocation has already made a D1 call and has room under the plan's call
+// (the default) writes nothing; shadow and on count. A new isolate keeps what it meets until it has learned the switch, then writes it or drops it.
+// A timed job has no waitUntil, so its flush is awaited by the job. The flush is never the call that breaks a request: it runs only when the invocation has already made a D1 call and has room under the plan's call
 // budget, a failure is logged and swallowed, and its delta is kept for the next flush. No migration: quota_usage (0050) holds the rows.
 import type { Env } from '../index'
 import { getPlanLimits, type PlanLimits } from './planTier'
@@ -85,9 +85,11 @@ export function createGovernorCounter(options: CounterOptions = {}) {
   let flushes = 0
   let memo: UsageMemo | null = null
   let mode: GovernorMode = options.startMode || 'off'
+  let learned = options.startMode !== undefined
 
   /** The mode as this isolate last learned it (off until one has been): no statement, no await. The seal listener and the flush decisions use it. */
   const modeNow = (): GovernorMode => mode
+  const learnedOff = (): boolean => learned && mode === 'off'
 
   const held = (since: number, plan: PlanLimits): boolean => since !== 0 && now() - since < plan.governorHoldSeconds * 1000
   const planOf = (env: unknown): PlanLimits => getPlanLimits(env as Env)
@@ -95,6 +97,7 @@ export function createGovernorCounter(options: CounterOptions = {}) {
   /** The one place the mode changes. Learning off drops what is pending: off runs no further statement, so a rollback by switch ends the flushes. */
   function learnMode(next: GovernorMode): void {
     mode = next
+    learned = true
     if (next === 'off') { pendingRead = 0; pendingWritten = 0; lastFlushAt = 0 }
   }
 
@@ -131,7 +134,7 @@ export function createGovernorCounter(options: CounterOptions = {}) {
   }
 
   function note(rowsRead: number, rowsWritten: number): void {
-    if (modeNow() === 'off') return
+    if (learnedOff()) return
     if (lastFlushAt === 0) lastFlushAt = now()
     pendingRead += finite(rowsRead)
     pendingWritten += finite(rowsWritten)
@@ -139,7 +142,7 @@ export function createGovernorCounter(options: CounterOptions = {}) {
 
   /** Due by rows or by time; never for a request that made no D1 call of its own, never above the plan's call room. */
   function flushDue(plan: PlanLimits, attemptedCalls: number): boolean {
-    if (modeNow() === 'off' || held(flushingSince, plan)) return false
+    if (learnedOff() || held(flushingSince, plan)) return false
     if (pendingRead + pendingWritten <= 0) return false
     if (attemptedCalls < 1 || attemptedCalls > plan.governorFlushMaxCalls) return false
     return pendingRead + pendingWritten >= plan.governorFlushRows || now() - lastFlushAt >= plan.governorFlushSeconds * 1000
@@ -172,7 +175,7 @@ export function createGovernorCounter(options: CounterOptions = {}) {
       learnUsage(result, startedDay)
     } catch (error) {
       // An isolate that learned off while this flush was in flight has dropped its counts: putting these back would write them into whatever day the switch next goes on.
-      if (modeNow() !== 'off') { pendingRead += readDelta; pendingWritten += writtenDelta }
+      if (!learnedOff()) { pendingRead += readDelta; pendingWritten += writtenDelta }
       log('governor flush failed; the count is kept for the next flush', error)
     } finally {
       flushingSince = 0
@@ -215,22 +218,31 @@ export function createGovernorCounter(options: CounterOptions = {}) {
   async function settleThenFlush(env: Env, sealed: RequestMetrics): Promise<void> {
     try {
       await followMode(env)
-      if (modeNow() === 'off') return
+      if (learnedOff()) return
       if (!switches.fresh()) {
         if (held(modeRefreshingSince, planOf(env))) return
         registerCall(sealed)
         await refreshMode(env)
-        if (modeNow() === 'off') return
       }
+      if (modeNow() === 'off') return
       await flush(env as unknown as FlushEnv, sealed)
     } catch (error) {
       log('governor settle failed; the count is kept for the next flush', error)
     }
   }
 
+  /** A job's own flush: the isolate may end with it, so it does not wait for the size or time rules; a small job that wrote nothing leaves its rows to the next one. */
+  function jobFlushDue(acc: RequestMetrics, plan: PlanLimits): boolean {
+    if (learnedOff() || held(flushingSince, plan) || pendingRead + pendingWritten <= 0) return false
+    if (acc.rowsRead < plan.governorJobFlushRows && acc.rowsWritten <= 0) return false
+    return acc.invocation.attemptedCalls >= 1 && acc.invocation.attemptedCalls <= plan.governorFlushMaxCalls
+  }
+
   function onSealed(acc: RequestMetrics, env: Env | undefined, waitUntil?: (promise: Promise<unknown>) => void): void {
     note(acc.rowsRead, acc.rowsWritten)
-    if (!env || !waitUntil || !flushDue(getPlanLimits(env), acc.invocation.attemptedCalls)) return
+    if (!env || !waitUntil) return
+    const plan = getPlanLimits(env)
+    if (!(acc.kind === 'bg' ? jobFlushDue(acc, plan) : flushDue(plan, acc.invocation.attemptedCalls))) return
     waitUntil(settleThenFlush(env, acc))
   }
 
@@ -250,7 +262,7 @@ export function createGovernorCounter(options: CounterOptions = {}) {
     memoFresh: (): boolean => switches.fresh(),
     mode: (): GovernorMode => mode,
     pending: (): GovernorUsage => ({ read: pendingRead, written: pendingWritten }),
-    reset(): void { pendingRead = 0; pendingWritten = 0; lastFlushAt = 0; flushingSince = 0; refreshingSince = 0; modeRefreshingSince = 0; flushes = 0; memo = null; mode = 'off' },
+    reset(): void { pendingRead = 0; pendingWritten = 0; lastFlushAt = 0; flushingSince = 0; refreshingSince = 0; modeRefreshingSince = 0; flushes = 0; memo = null; mode = 'off'; learned = false },
   }
 }
 

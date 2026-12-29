@@ -24,7 +24,9 @@ const metrics = load('lib/requestMetrics.ts')
 const planTier = load('lib/planTier.ts')
 const readBudget = load('lib/readBudget.ts')
 // The counter's default switch access is the real store; the tests hand it their own (a fake clock, a state they set), so the store is stubbed out of the load.
-const counting = load('lib/readBudgetCount.ts', { './requestMetrics': metrics, './planTier': planTier, './readBudget': readBudget, './readSwitches': { readSwitchState: async () => ({ state: 'off' }), switchHeaderValue: () => null } }, process.env.READ_BUDGET_COUNT_SOURCE)
+// The module registers its own counter as a seal listener when loaded; that one is left out, each test adds the counter it checks.
+const unlisted = { ...metrics, addSealListener: () => () => {} }
+const counting = load('lib/readBudgetCount.ts', { './requestMetrics': unlisted, './planTier': planTier, './readBudget': readBudget, './readSwitches': { readSwitchState: async () => ({ state: 'off' }), switchHeaderValue: () => null } }, process.env.READ_BUDGET_COUNT_SOURCE)
 // A switch memo with a clock: `state` is what the stored row says, `memoMs` how long an isolate trusts what it read, `reads` the statements the counter paid for.
 // It behaves like the real store (lib/readSwitches.ts): a read that cannot reach D1 does not throw, it answers all OFF with readable false and the memo holds
 // that answer for the period (a read inside it makes no statement), while fresh() (the header of a fresh AND readable memo) is false for it. `broken` makes the next read fail that way.
@@ -200,11 +202,12 @@ check('a runBackground job counts: its rows reach the pending count through the 
   } finally { remove() }
 })
 
-check('switch off (also never learned): no count, no flush, no statement, no zone refresh, whatever the request metrics say', async () => {
+check('switch off, learned: no count, no flush, no statement, no zone refresh, whatever the request metrics say', async () => {
   const w = world()
   let clock = DAY1
   const sw = fakeSwitches(() => clock, 'off')
   const counter = counting.createGovernorCounter({ now: () => clock, switches: sw })
+  assert.equal(await counter.followMode(FREE_ENV), 'off')
   const queued = []
   counter.onSealed(sealedRequest(FREE.governorFlushRows * 3, 50, 2), { ...FREE_ENV, ...w }, (promise) => queued.push(promise))
   assert.deepEqual(counter.pending(), { read: 0, written: 0 }, 'off counts nothing')
@@ -218,9 +221,7 @@ check('switch off (also never learned): no count, no flush, no statement, no zon
   assert.deepEqual(w.rows(), [], 'zero quota_usage rows')
   const never = counting.createGovernorCounter({ now: () => clock, switches: { fresh: () => false, read: async () => { throw new Error('must not be asked') } } })
   assert.equal(await never.followMode(FREE_ENV), 'off')
-  never.note(99, 9)
   assert.equal(never.mode(), 'off')
-  assert.deepEqual(never.pending(), { read: 0, written: 0 })
 })
 
 check('the mode follows a flip in both directions within the switch memo time: off -> shadow -> off -> on, fake clock, no statement of the counter\'s own', async () => {
@@ -472,7 +473,7 @@ check('U2 a switch read that fails the way the real store fails (all off, readab
   assert.deepEqual(throwing.pending(), { read: 5, written: 1 })
   // The counter's own adapter to the real store: the store's memo header is null for an unreadable memo, and is what tells the two answers apart.
   const storeState = { state: 'off', header: null }
-  const adapted = load('lib/readBudgetCount.ts', { './requestMetrics': metrics, './planTier': planTier, './readBudget': readBudget, './readSwitches': { readSwitchState: async () => ({ state: storeState.state }), switchHeaderValue: () => storeState.header } }, process.env.READ_BUDGET_COUNT_SOURCE)
+  const adapted = load('lib/readBudgetCount.ts', { './requestMetrics': unlisted, './planTier': planTier, './readBudget': readBudget, './readSwitches': { readSwitchState: async () => ({ state: storeState.state }), switchHeaderValue: () => storeState.header } }, process.env.READ_BUDGET_COUNT_SOURCE)
   const viaStore = adapted.createGovernorCounter({ now: () => clock, startMode: 'shadow', log: () => {} })
   viaStore.note(9, 1)
   await viaStore.refreshMode(FREE_ENV)
@@ -481,6 +482,119 @@ check('U2 a switch read that fails the way the real store fails (all off, readab
   storeState.header = 'e=1;probe=0'
   await viaStore.refreshMode(FREE_ENV)
   assert.equal(viaStore.mode(), 'off', 'the same answer from a readable memo is the owner\'s word')
+})
+
+const PAID_ENV = { PLAN_TIER: 'paid' }
+// One Worker copy from its first request: it has read no switch yet, every request follows the mode (as the admission middleware does), then seals.
+async function workerCopy(requests, gapSeconds, state = 'shadow') {
+  const w = world()
+  let clock = DAY1
+  const sw = fakeSwitches(() => clock, state, 5000)
+  sw.learned = null
+  sw.readAt = -Infinity
+  const counter = counting.createGovernorCounter({ now: () => clock, switches: sw })
+  for (const rows of requests) {
+    await counter.followMode(PAID_ENV)
+    sw.consult()
+    clock += 400
+    const queued = []
+    counter.onSealed(sealedRequest(rows, 0, 5), { ...PAID_ENV, DB: w.DB }, (p) => queued.push(p))
+    await Promise.all(queued)
+    clock += gapSeconds * 1000
+  }
+  return { w, sw, counter, kept: Number(w.used('d1_rows_read', '2026-12-01') || 0), total: requests.reduce((a, b) => a + b, 0) }
+}
+
+check('a new Worker copy counts from its first request: the four traffic patterns are counted in full', async () => {
+  for (const [requests, gap] of [
+    [[24000], 1],
+    [[24000, 24000, 9000], 2],
+    [[9000, 5000, 5000], 15],
+    [[24000, 900, 900, 9000, 900, 200, 9000, 900, 900, 200], 20],
+  ]) {
+    const { kept, counter, total } = await workerCopy(requests, gap)
+    assert.equal(kept + counter.pending().read, total, `kept in the table or still pending: ${requests}`)
+    assert.ok(total - kept < planTier.PLAN_LIMITS_BY_TIER.paid.governorFlushRows, `${requests}: only a rest below the flush size may wait, lost ${total - kept}`)
+  }
+  const one = await workerCopy([24000], 1)
+  assert.equal(one.kept, 24000, 'one opening, then the copy ends')
+})
+
+check('switch off: a new copy asks the switch once, drops what it kept, writes nothing and never asks again', async () => {
+  const { w, sw, counter } = await workerCopy([24000, 900, 900, 9000, 900, 200, 9000, 900, 900, 200], 20, 'off')
+  assert.equal(w.calls, 0)
+  assert.deepEqual(w.rows(), [])
+  assert.deepEqual(counter.pending(), { read: 0, written: 0 })
+  assert.equal(sw.reads, 0, 'the fresh memo answered: no statement of the counter\'s own')
+  let clock = DAY1
+  const w2 = world()
+  const cold = fakeSwitches(() => clock, 'off', 5000)
+  cold.readAt = -Infinity
+  const alone = counting.createGovernorCounter({ now: () => clock, switches: cold })
+  const queued = []
+  for (let i = 0; i < 4; i += 1) {
+    alone.onSealed(sealedRequest(24000, 0, 5), { ...PAID_ENV, DB: w2.DB }, (p) => queued.push(p))
+    await Promise.all(queued)
+    clock += 90_000
+  }
+  assert.equal(cold.reads, 1, 'one read of the switch, then off is known')
+  assert.equal(w2.calls, 0)
+  assert.deepEqual(alone.pending(), { read: 0, written: 0 })
+})
+
+check('a new copy whose switch cannot be read keeps the rows and writes nothing until it has learned it', async () => {
+  let clock = DAY1
+  const w = world()
+  const sw = fakeSwitches(() => clock, 'shadow', 5000)
+  sw.readAt = -Infinity
+  sw.broken = true
+  const counter = counting.createGovernorCounter({ now: () => clock, switches: sw, log: () => {} })
+  const queued = []
+  counter.onSealed(sealedRequest(24000, 0, 5), { ...PAID_ENV, DB: w.DB }, (p) => queued.push(p))
+  await Promise.all(queued)
+  assert.equal(w.calls, 0)
+  assert.equal(counter.pending().read, 24000)
+  sw.broken = false
+  clock += 90_000
+  counter.onSealed(sealedRequest(10, 0, 5), { ...PAID_ENV, DB: w.DB }, (p) => queued.push(p))
+  await Promise.all(queued)
+  assert.equal(w.used('d1_rows_read', '2026-12-01'), 24010)
+})
+
+// A timed job runs through the real runBackground: no waitUntil, the flush is awaited there.
+async function runJob(counter, env, rowsRead, rowsWritten, { fail = false } = {}) {
+  const hook = globalThis[Symbol.for(metrics.REQUEST_METRICS_HOOK_KEY)]
+  const remove = metrics.addSealListener(counter.onSealed)
+  try {
+    return await metrics.runBackground(env, 'cron:test', async () => {
+      hook.d1Start(1)
+      hook.d1Call(1, [{ rows_read: rowsRead, rows_written: rowsWritten }])
+      if (fail) throw new Error('job failed')
+      return 'done'
+    })
+  } finally { remove() }
+}
+
+check('a timed job\'s rows arrive before the job returns; a small job waits; a failing job still counts and keeps its error', async () => {
+  const w = world()
+  const counter = shadowCounter()
+  const env = { ...PAID_ENV, DB: w.DB }
+  assert.equal(await runJob(counter, env, 1234, 0), 'done')
+  assert.equal(w.used('d1_rows_read', '2026-12-01'), 1234, 'awaited, not left for a request that may never come')
+  await runJob(counter, env, 99, 0)
+  assert.equal(w.calls, 1, 'under 100 rows and nothing written: no flush of its own')
+  await runJob(counter, env, 0, 3)
+  assert.equal(w.used('d1_rows_written', '2026-12-01'), 3 + 2, 'a job that wrote flushes (with the 2 rows the first flush wrote)')
+  await assert.rejects(runJob(counter, env, 500, 0, { fail: true }), /job failed/)
+  assert.equal(w.used('d1_rows_read', '2026-12-01'), 1234 + 99 + 500)
+})
+
+check('a timed job whose flush fails is not broken by it and keeps the count', async () => {
+  const w = world()
+  const counter = shadowCounter(() => DAY1, { log: () => {} })
+  w.failNext = 1
+  assert.equal(await runJob(counter, { ...PAID_ENV, DB: w.DB }, 500, 0), 'done')
+  assert.equal(counter.pending().read, 500)
 })
 
 ;(async () => {

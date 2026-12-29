@@ -565,6 +565,8 @@ export type PlanLimits = {
   // Rows counted by this Worker are written to quota_usage when this many are pending, or when this many seconds have passed since the last flush.
   governorFlushRows: number
   governorFlushSeconds: number
+  // A timed job that read fewer rows than this and wrote none does not flush by itself (the 5-minute job runs 288 times a day).
+  governorJobFlushRows: number
   // A flush runs only when the invocation has attempted at most this many D1 calls (of d1QueriesPerInvocation), so it can never be the call that breaks a request.
   governorFlushMaxCalls: number
   // How long an isolate trusts the zone it last learned before one extra read may refresh it.
@@ -697,7 +699,8 @@ const PAID_LIMITS: PlanLimits = deepFreeze({
   governorAmberPercent: 70,
   governorRedPercent: 85,
   governorBlackPercent: 95,
-  governorFlushRows: 20_000,
+  governorFlushRows: 5_000,
+  governorJobFlushRows: 100,
   governorFlushSeconds: 60,
   governorFlushMaxCalls: 900,
   governorEnforces: false,
@@ -808,7 +811,8 @@ const FREE_LIMITS: PlanLimits = deepFreeze({
   governorAmberPercent: 70,
   governorRedPercent: 85,
   governorBlackPercent: 95,
-  governorFlushRows: 20_000,
+  governorFlushRows: 5_000,
+  governorJobFlushRows: 100,
   governorFlushSeconds: 60,
   governorFlushMaxCalls: 45,
   governorEnforces: true,
