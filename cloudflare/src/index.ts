@@ -82,7 +82,7 @@ import { readDataEpoch, readSwitchHeader } from './lib/readSwitches'
 import { loadPlanGrant, primePlan } from './lib/planPrime'
 import { callCountingMiddleware } from './lib/callCounting'
 import { phoneMaskResponses } from './lib/phoneMaskMiddleware'
-import { CRON_HEAVY, CRON_ROTATION, CRON_STATE_KEY, UNGATED_STEP_MIN_INTERVAL_MS } from './lib/cronRotation'
+import { CRON_HEAVY, CRON_ROTATION, CRON_STATE_KEY, CRON_TELEGRAM, UNGATED_STEP_MIN_INTERVAL_MS } from './lib/cronRotation'
 import type { RotationStep } from './lib/cronRotation'
 import { runScheduledDriveSyncStep } from './lib/driveSyncCron'
 import { dispatchCron } from './lib/cronDispatch'
@@ -970,7 +970,8 @@ export default {
       // Where to send an alarm on the day the database does not answer. Before the heavy step, which may be cut off.
       if (controller?.cron === CRON_HEAVY) await refreshAlarmTarget(env)
       if (controller?.cron === CRON_ROTATION) await alarmForDailyLimit(env)
-      if (controller?.cron === CRON_ROTATION) await sendReadsLine(env)
+      // The visit that tries the daily line does nothing else (Free: 50 database calls a visit); a shift overview that is due waits for the next one, 5 minutes later.
+      if (controller?.cron === CRON_TELEGRAM && await sendReadsLine(env, controller.scheduledTime ?? Date.now())) return
       const visit = await dispatchCron(controller?.cron, controller?.scheduledTime ?? Date.now(), {
         // The backstop for a shift overview nothing else has sent (the request
         // path drains too, but only while someone is using the app).

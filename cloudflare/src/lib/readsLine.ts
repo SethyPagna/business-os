@@ -1,7 +1,8 @@
 // One line a day about the database, to the System alarms topic only: yesterday's rows read, the parts that read most, a warning when one address read far more
 // than usual, and how many requests were heavy. The figures are the counter's own rows in quota_usage (lib/readBudgetCount.ts). Words and send: lib/telegram.ts.
-// Sent at the first 15-minute visit from 00:00 UTC, by a later one until 06:00 UTC if that fails; one claim a UTC day, given back when nothing was sent. No
-// topic or Telegram off is not an error: nothing is sent, claimed or logged. It never throws.
+// Tried by the 5-minute Telegram visit at 00:00 UTC and, if that fails, on each hour until 05:00; one claim a UTC day, given back when Telegram refused. No topic
+// or Telegram off is not an error: nothing is sent, claimed or logged. A visit that tried it does nothing else (src/index.ts): on Free both together can pass the
+// 50 database calls of one visit. It never throws.
 import type { Env } from '../index'
 import { getDb } from './db'
 import { getPlanLimits } from './planTier'
@@ -26,7 +27,7 @@ RETURNING used`
 const ROUTE_ROWS_WHERE = `((resource >= 'heavy_route:' AND resource < 'heavy_route;') OR (resource >= 'rows_route:' AND resource < 'rows_route;'))`
 export const ROUTE_ROWS_SQL = `SELECT resource, window_key, used FROM quota_usage WHERE ${ROUTE_ROWS_WHERE} AND window_key >= @from AND window_key <= @day`
 export const DAY_TOTALS_SQL = `SELECT window_key, used FROM quota_usage WHERE resource = 'd1_rows_read' AND window_key IN (@day, @before)`
-export const ROUTE_ROWS_DELETE_SQL = `DELETE FROM quota_usage WHERE rowid IN (SELECT rowid FROM quota_usage WHERE ${ROUTE_ROWS_WHERE} AND window_key < @cutoff LIMIT ${ROUTE_ROWS_DELETE_LIMIT})`
+export const ROUTE_ROWS_DELETE_SQL = `DELETE FROM quota_usage WHERE rowid IN (SELECT rowid FROM quota_usage WHERE (resource = 'reads_line' OR ${ROUTE_ROWS_WHERE}) AND window_key < @cutoff LIMIT ${ROUTE_ROWS_DELETE_LIMIT})`
 
 type Row = { resource: string; window_key: string; used: number }
 
@@ -48,6 +49,8 @@ const add = (sums: Map<SystemArea | null, number>, area: SystemArea | null, rows
 export function figuresOf(day: string, before: string, totals: { window_key: string; used: number }[], routes: Row[], heavyLimit: number): ReadsLineFigures {
   const totalOf = (key: string): number | null => Number(totals.find((row) => row.window_key === key)?.used) || null
   const rowRoutes = routes.filter((row) => row.resource.startsWith('rows_route:'))
+  // Rows by route exist since the counter counts every row. A day is comparable when the day before it has some too: then it was counted that way from its first hour.
+  const whole = (key: string): boolean => [key, governorDay(Date.parse(key) - DAY_MS)].every((date) => rowRoutes.some((row) => row.window_key === date))
   const areas = new Map<SystemArea | null, number>()
   for (const row of rowRoutes) if (row.window_key === day) add(areas, areaOfResource(row.resource), Number(row.used))
   const heavy = new Map<SystemArea | null, number>()
@@ -63,7 +66,7 @@ export function figuresOf(day: string, before: string, totals: { window_key: str
     }
   }
   return {
-    total: totalOf(day), before: totalOf(before), top: mostFirst(areas).slice(0, TOP_AREAS), warned,
+    total: totalOf(day), before: whole(before) ? totalOf(before) : null, top: whole(day) ? mostFirst(areas).slice(0, TOP_AREAS) : [], warned,
     heavy: [...heavy.values()].reduce((sum, value) => sum + value, 0), heavyAreas: mostFirst(heavy).map((entry) => entry.area), heavyLimit,
   }
 }
@@ -83,10 +86,10 @@ async function readFigures(env: Env, day: string, before: string, from: string):
   }
 }
 
-/** True when the line was sent. */
+/** True when this visit tried to send the line. `nowMs` is the time the visit was planned for. */
 export async function sendReadsLine(env: Env, nowMs: number = Date.now()): Promise<boolean> {
   const hour = new Date(nowMs).getUTCHours()
-  if (hour >= READS_LINE_UNTIL_HOUR_UTC) return false
+  if (hour >= READS_LINE_UNTIL_HOUR_UTC || new Date(nowMs).getUTCMinutes() >= 5) return false
   const back = (days: number): string => governorDay(nowMs - days * DAY_MS)
   try {
     const db = getDb(env)
@@ -100,12 +103,13 @@ export async function sendReadsLine(env: Env, nowMs: number = Date.now()): Promi
     if (!claimed.length) return false
     try {
       await telegram.sendReadsLine(env, target, await readFigures(env, day, back(2), back(ROUTE_ROWS_KEPT_DAYS)))
-      return true
     } catch (error) {
       console.warn('[reads line] not sent', String((error as Error)?.message || error).slice(0, 200))
-      if ((error as { code?: string })?.code !== 'telegram_no_answer') await db.prepare("DELETE FROM quota_usage WHERE resource = 'reads_line' AND window_key = @day").run({ day })
-      return false
+      // Without an answer Telegram may have it already; a topic that is gone will not be back within the hour.
+      const { code, topicGone } = (error || {}) as { code?: string; topicGone?: boolean }
+      if (code !== 'telegram_no_answer' && !topicGone) await db.prepare("DELETE FROM quota_usage WHERE resource = 'reads_line' AND window_key = @day").run({ day })
     }
+    return true
   } catch (error) {
     console.warn('[reads line] not run', String((error as Error)?.message || error).slice(0, 200))
     return false

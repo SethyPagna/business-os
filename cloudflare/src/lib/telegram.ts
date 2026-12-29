@@ -398,7 +398,7 @@ function sendTelegramApi(config: TelegramSender, chatId: string, part: string, m
  * `retryOnce`: one more try after a 429 (waiting retry_after, at most 3 s) or a 5xx. Never after a thrown error or the
  * attempt timeout: Telegram may already have accepted the message, and a second send would show it twice.
  */
-export type TelegramSendOptions = { retryOnce?: boolean }
+export type TelegramSendOptions = { retryOnce?: boolean; /** Never fall back to General: a topic that is gone throws with `topicGone`. */ topicOnly?: boolean }
 const RETRY_WAIT_CAP_MS = 3000
 const RETRY_WAIT_DEFAULT_MS = 500
 const RETRYING_ATTEMPT_TIMEOUT_MS = 8000
@@ -438,6 +438,7 @@ async function postTelegram(config: TelegramSender, text: string, chatId = confi
     if (!response.ok) {
       let body = await response.text().catch(() => '')
       if (response.status === 400 && messageThreadId && DELETED_TOPIC_MESSAGE.test(body)) {
+        if (options.topicOnly) throw Object.assign(new TelegramError('telegram_rejected', 'The topic of this message was deleted or closed in Telegram; nothing was sent.'), { topicGone: true })
         console.warn(`Telegram: the topic for "${topicKey || 'message_thread_id'}" (chat ${chatId}, thread ${messageThreadId}) looks deleted or closed; retrying in General. Fix ${topicKey ? `the ${topicKey} setting` : 'the topic setting'} in Settings.`)
         response = await attempt()
         if (!response.ok) body = await response.text().catch(() => '')
@@ -2086,6 +2087,7 @@ export type ReadsLineFigures = {
   total: number | null; before: number | null; top: { area: SystemArea | null; rows: number }[]; warned: (SystemArea | null)[]
   heavy: number; heavyAreas: (SystemArea | null)[]; heavyLimit: number
 }
+export type ReadsLineTarget = { chatId: string; threadId: number; language: TelegramLanguage }
 const OTHER_AREA: Words = { en: 'Other', km: 'ផ្សេងៗ' }
 const rowsWords = (rows: number): string => (rows >= 100_000 ? `${(rows / 1_000_000).toFixed(1)} M` : `${Math.max(1, Math.round(rows / 1000))} k`)
 
@@ -2114,16 +2116,16 @@ export function formatReadsLine(figures: ReadsLineFigures): string {
 }
 
 /** The System alarms topic and nowhere else: null while there is none, or Telegram is off or not set up. */
-export async function readsLineTarget(env: Env): Promise<SystemAlarmTarget | null> {
+export async function readsLineTarget(env: Env): Promise<ReadsLineTarget | null> {
   const config = await getTelegramConfig(env)
   const threadId = config.topics.telegram_topic_system
   if (!threadId || !config.enabled || configurationProblem(config)) return null
-  return { chatId: config.chatId, threadId, topicKey: 'telegram_topic_system', language: config.language, shop: await shopName(env) }
+  return { chatId: config.chatId, threadId, language: config.language }
 }
 
-export async function sendReadsLine(env: Env, target: SystemAlarmTarget, figures: ReadsLineFigures): Promise<void> {
+export async function sendReadsLine(env: Env, target: ReadsLineTarget, figures: ReadsLineFigures): Promise<void> {
   const token = String(env.TELEGRAM_BOT_TOKEN || '').trim()
-  await postTelegram({ token, chatId: target.chatId }, withLanguage(target.language, () => formatReadsLine(figures)), target.chatId, target.threadId, target.topicKey, { retryOnce: true })
+  await postTelegram({ token, chatId: target.chatId }, withLanguage(target.language, () => formatReadsLine(figures)), target.chatId, target.threadId, 'telegram_topic_system', { retryOnce: true, topicOnly: true })
 }
 
 // ---- T10: the Reports overview, one minute after a shift closes -----------

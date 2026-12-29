@@ -14,11 +14,12 @@ const { loadAll } = require('./harness/load_migrations.cjs')
 const SRC = path.join(__dirname, '..', 'src')
 const sent = []
 let telegramStatus = 200 // 0: Telegram does not answer in time
+let refusal = 'chat not found'
 globalThis.fetch = async (url, init) => {
   assert.ok(String(url).startsWith('https://api.telegram.org/bot'), 'only the Telegram API is ever called')
   sent.push(JSON.parse(init.body))
   if (telegramStatus === 0) throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' })
-  return new Response(telegramStatus === 200 ? '{"ok":true}' : '{"ok":false,"description":"chat not found"}', { status: telegramStatus })
+  return new Response(telegramStatus === 200 ? '{"ok":true}' : `{"ok":false,"description":"${refusal}"}`, { status: telegramStatus })
 }
 const logged = []
 for (const level of ['error', 'warn']) console[level] = (...args) => logged.push(args.join(' '))
@@ -59,7 +60,8 @@ const setSetting = (key, value) => (value === null
 const put = (resource, day, used) => rawDb.prepare('INSERT INTO quota_usage (resource, window_key, used) VALUES (@r, @d, @u)').run({ r: resource, d: day, u: used })
 const count = (where) => rawDb.prepare(`SELECT COUNT(*) AS n FROM quota_usage WHERE ${where}`).get().n
 const day = (back) => new Date(Date.parse('2026-12-29T00:00:00Z') - back * 86_400_000).toISOString().slice(0, 10)
-const AT = Date.parse('2026-12-29T00:05:00Z') // the first visit of the day; yesterday is day(1)
+const AT = Date.parse('2026-12-29T00:00:00Z') // the first visit of the day; yesterday is day(1)
+const HOUR = 60 * 60_000
 const env = { DB: {}, TELEGRAM_BOT_TOKEN: 'PLACEHOLDER-TOKEN-NOT-A-REAL-BOT' }
 const route = (template, d, rows) => put(`rows_route:GET ${template}`, d, rows)
 const KHMER = /[ក-៿]/
@@ -73,11 +75,14 @@ function yesterday() {
   route('/api/dashboard/overview', day(1), 600_000)
   route('/api/portal/products', day(1), 200_000)
   route('/api/sales', day(1), 100_000)
+  seenBefore()
 }
+/** The new counter was at work on the two days before yesterday too, so yesterday and the day before are whole days. */
+function seenBefore() { route('/api/notes', day(2), 5_000); route('/api/notes', day(3), 5_000) }
 
 let passed = 0
 const check = async (name, run) => {
-  sent.length = 0; logged.length = 0; failReads = false; telegramStatus = 200; governor = 'shadow'
+  sent.length = 0; logged.length = 0; failReads = false; telegramStatus = 200; refusal = 'chat not found'; governor = 'shadow'
   rawDb.exec('DELETE FROM quota_usage')
   setSetting('business_name', 'Synthetic Shop'); setSetting('telegram_chat_id', '555000111'); setSetting('telegram_topic_reports', '66'); setSetting('telegram_topic_system', '77')
   setSetting('telegram_automation_enabled', null); setSetting('telegram_language', 'en')
@@ -115,33 +120,48 @@ async function main() {
     assert.equal(await line.sendReadsLine(env, AT), false)
     assert.equal(sent.length, 0); assert.deepEqual(logged, []); assert.equal(count("resource = 'reads_line'"), 0)
     setSetting('telegram_automation_enabled', null)
-    assert.equal(await line.sendReadsLine(env, AT + 15 * 60_000), true)
+    assert.equal(await line.sendReadsLine(env, AT + HOUR), true)
     assert.equal(sent.length, 1)
   })
 
-  await check('once a day: a later visit sends nothing, and from 06:00 UTC no visit does', async () => {
+  await check('tried on the hour only, from 00:00 to 05:00 UTC, and once a day: a later visit sends nothing', async () => {
     yesterday()
     assert.equal(await line.sendReadsLine(env, AT), true)
-    assert.equal(await line.sendReadsLine(env, AT + 15 * 60_000), false)
+    assert.equal(await line.sendReadsLine(env, AT + HOUR), false)
     assert.equal(sent.length, 1)
     rawDb.exec("DELETE FROM quota_usage WHERE resource = 'reads_line'")
-    assert.equal(await line.sendReadsLine(env, Date.parse('2026-12-29T06:00:00Z')), false)
-    assert.equal(await line.sendReadsLine(env, Date.parse('2026-12-29T05:45:00Z')), true)
+    for (const minutes of [5, 15, 55, 65, 6 * 60, 23 * 60]) assert.equal(await line.sendReadsLine(env, AT + minutes * 60_000), false, `${minutes} minutes`)
+    assert.equal(sent.length, 1)
+    assert.equal(await line.sendReadsLine(env, AT + 5 * HOUR), true)
+    assert.equal(sent.length, 2)
+  })
+
+  await check('the topic was deleted or closed in Telegram: nothing goes to General, and that day is not tried again', async () => {
+    for (const words of ['Bad Request: message thread not found', 'Bad Request: TOPIC_DELETED', 'Bad Request: topic closed']) {
+      rawDb.exec('DELETE FROM quota_usage'); sent.length = 0
+      yesterday(); telegramStatus = 400; refusal = words
+      assert.equal(await line.sendReadsLine(env, AT), true)
+      assert.deepEqual(sent.map((body) => body.message_thread_id), [77], words)
+      assert.equal(await line.sendReadsLine(env, AT + HOUR), false)
+      assert.equal(sent.length, 1)
+    }
   })
 
   await check('a refused message gives the claim back and a later visit sends it; one Telegram did not answer keeps the claim', async () => {
     yesterday()
     telegramStatus = 400
-    assert.equal(await line.sendReadsLine(env, AT), false)
+    assert.equal(await line.sendReadsLine(env, AT), true, 'the visit is used up')
     assert.equal(count("resource = 'reads_line'"), 0)
-    telegramStatus = 200
-    assert.equal(await line.sendReadsLine(env, AT + 15 * 60_000), true)
+    telegramStatus = 200; sent.length = 0
+    assert.equal(await line.sendReadsLine(env, AT + HOUR), true)
+    assert.equal(sent.length, 1)
     rawDb.exec("DELETE FROM quota_usage WHERE resource = 'reads_line'")
     telegramStatus = 0; sent.length = 0
-    assert.equal(await line.sendReadsLine(env, AT), false)
+    assert.equal(await line.sendReadsLine(env, AT), true)
     assert.equal(count("resource = 'reads_line'"), 1)
     telegramStatus = 200
-    assert.equal(await line.sendReadsLine(env, AT + 15 * 60_000), false)
+    assert.equal(await line.sendReadsLine(env, AT + HOUR), false)
+    assert.equal(sent.length, 1)
   })
 
   await check('no count for yesterday, the switch off, or a read that fails: not counted, never a zero', async () => {
@@ -158,6 +178,18 @@ async function main() {
   await check('the day before is left out when it was not counted', async () => {
     put('d1_rows_read', day(1), 45_000)
     assert.equal(await textAt(), 'Database yesterday: 45 k rows read.')
+  })
+
+  await check('the first days of the counter by route: no part and no day before that was only half counted', async () => {
+    const lineOf = async (...days) => {
+      rawDb.exec('DELETE FROM quota_usage')
+      put('d1_rows_read', day(1), 7_800_000); put('d1_rows_read', day(2), 4_300_000)
+      for (const back of days) route('/api/products', day(back), 900_000)
+      return textAt()
+    }
+    assert.equal(await lineOf(1), 'Database yesterday: 7.8 M rows read.', 'it began yesterday')
+    assert.equal(await lineOf(1, 2), 'Database yesterday: 7.8 M rows read. Most: Products 0.9 M.', 'it began the day before')
+    assert.equal(await lineOf(1, 2, 3), 'Database yesterday: 7.8 M rows read (day before 4.3 M). Most: Products 0.9 M.')
   })
 
   await check('a warning names the part whose one address read more than twice its middle day, above 500,000 rows', async () => {
@@ -195,12 +227,12 @@ async function main() {
   })
 
   await check('the bell and the timed jobs are parts of their own, both requests of the Dashboard are one part, and an unknown address is Other', async () => {
-    put('d1_rows_read', day(1), 3_000_000)
+    put('d1_rows_read', day(1), 3_000_000); seenBefore()
     route('/api/notifications/summary', day(1), 900_000)
     put('rows_route:BG bg:cron:image-audit', day(1), 700_000)
     route('/api/dashboard', day(1), 300_000); route('/api/analytics', day(1), 300_000)
     assert.equal(await textAt(), 'Database yesterday: 3.0 M rows read. Most: Bell 0.9 M, Timed jobs 0.7 M, Dashboard 0.6 M.')
-    rawDb.exec('DELETE FROM quota_usage'); put('d1_rows_read', day(1), 2_000_000); route('/api/notes', day(1), 700_000)
+    rawDb.exec('DELETE FROM quota_usage'); put('d1_rows_read', day(1), 2_000_000); route('/api/notes', day(1), 700_000); seenBefore()
     assert.equal(await textAt(), 'Database yesterday: 2.0 M rows read. Most: Other 0.7 M.')
   })
 
@@ -208,18 +240,23 @@ async function main() {
     put('rows_route:GET /api/sales', day(16), 9); put('heavy_route:GET /api/sales', day(16), 1); put('rows_route:GET /api/sales', day(15), 9)
     put('d1_rows_read', day(16), 9); put('alarm:job:backup', day(16), 1)
     for (let i = 0; i < 600; i += 1) put(`rows_route:GET /api/r${i}`, day(30), 1)
+    put('reads_line', day(40), 1)
     setSetting('telegram_topic_system', null)
     await line.sendReadsLine(env, AT)
-    assert.equal(count("window_key = '" + day(16) + "' AND resource LIKE '%_route:%'") + count("window_key = '" + day(30) + "'"), 102, '500 of 602 old rows a visit')
-    await line.sendReadsLine(env, AT + 15 * 60_000)
+    const old = () => count("window_key = '" + day(16) + "' AND resource LIKE '%_route:%'") + count("window_key = '" + day(30) + "'") + count("resource = 'reads_line'")
+    assert.equal(old(), 103, '500 of 603 old rows a visit')
+    await line.sendReadsLine(env, AT)
+    assert.equal(old(), 0)
     assert.equal(count("window_key IN ('" + day(16) + "','" + day(30) + "') AND resource LIKE '%_route:%'"), 0)
     assert.equal(count("resource IN ('d1_rows_read','alarm:job:backup')"), 2)
     assert.equal(count("window_key = '" + day(15) + "'"), 1)
   })
 
-  await check('the Worker sends it at the 15-minute visit, next to the daily limit alarm', () => {
+  await check('the Worker tries it at the 5-minute Telegram visit, by the time that visit was planned for, and does nothing else then', () => {
     const index = fs.readFileSync(path.join(SRC, 'index.ts'), 'utf8').replace(/\r\n/g, '\n')
-    assert.match(index, /=== CRON_ROTATION\) await alarmForDailyLimit\(env\)\n      if \(controller\?\.cron === CRON_ROTATION\) await sendReadsLine\(env\)\n/)
+    const call = index.indexOf('if (controller?.cron === CRON_TELEGRAM && await sendReadsLine(env, controller.scheduledTime ?? Date.now())) return\n')
+    assert.ok(call > 0 && call < index.indexOf('await dispatchCron(controller?.cron'), 'before the drain')
+    assert.equal(index.split('sendReadsLine(env').length, 2)
   })
   process.stdout.write(`${passed} passed\n`)
 }
