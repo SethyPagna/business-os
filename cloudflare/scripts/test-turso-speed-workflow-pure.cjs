@@ -161,9 +161,9 @@ async function start() {
   await assert.rejects(started(async () => ({ status: 500, json: { code: 'database_unavailable' }, speed: [1, 0, 0, 0, 1], metered: true }), 'right', { tries: 2, pause: 0 }), /does not reach the database: 500 database_unavailable$/)
   await assert.rejects(started(async () => good, 'right', { tries: 3, pause: 0 }), /answers without the key of this run: 200/)
   // Run 52490758403: a place that did not know the new address yet is not an open door.
-  const notYet = { status: 503, json: null, speed: [0, 0, 0, 0, 0], metered: false }
+  const notYet = { status: 503, json: null, words: 'error code: 1042 at abc.someone.workers.dev', speed: [0, 0, 0, 0, 0], metered: false }
   await started(answers([], [{ ...notYet, status: 0 }, notYet]), 'right', { tries: 3, pause: 0 })
-  await assert.rejects(started(answers([], [notYet, notYet]), 'right', { tries: 2, pause: 0 }), /a wrong key is not answered with 404 but: 503 no code$/)
+  await assert.rejects(started(answers([], [notYet, notYet]), 'right', { tries: 2, pause: 0 }), /a wrong key is not answered with 404 but: 503 "error code: 1042 at \[address\]"$/)
   passed += 1
   console.log('PASS the start waits for the address, says why it fails, and refuses an open door')
 }

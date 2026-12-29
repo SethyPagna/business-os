@@ -8,6 +8,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { products, deviceOf, ADMIN_ID, CLERK_IDS, KHMER } = require('./shop.cjs')
+const { masked } = require('./deploy.cjs')
 
 /** How much of each is asked. */
 const COUNTS = { ping: 200, sale: 100, stockIn: 10, tillSeconds: 120, salesPerTill: 60, search: 100, stockSession: 20, shiftClose: 3, dashboard: 10, report: 5 }
@@ -265,7 +266,7 @@ async function started(ping, key, { tries = 24, pause = 5000 } = {}) {
     }
     return { good: false, answer }
   }
-  const said = (answer) => `${answer.status} ${codeText(answer.json?.code)}`
+  const said = (answer) => `${answer.status} ${answer.json ? codeText(answer.json.code) : `"${masked(answer.words ?? '').slice(0, 60)}"`}`
   const mine = await until(() => ping(key), (answer) => answer.status === 200 && answer.speed[0] === 1)
   if (!mine.good) throw new Error(`the Worker does not reach the database: ${said(mine.answer)}`)
   const wrong = await until(() => ping('wrong'), (answer) => {
@@ -283,7 +284,7 @@ async function answerOf(response) {
   const speed = String(response.headers.get('x-speed') || '0,0,0,0,0').split(',').map(Number)
   const metered = response.headers.has('x-speed') // set behind the key only
   const cookies = (response.headers.getSetCookie?.() ?? []).map((one) => one.split(';')[0]).join('; ')
-  return { status: response.status, json, speed, metered, cookies }
+  return { status: response.status, json, words: text.replace(/<[^>]*>|\s+/g, ' ').trim().slice(0, 200), speed, metered, cookies }
 }
 
 async function main() {

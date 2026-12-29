@@ -137,7 +137,7 @@ function remove() {
   console.log('nothing of this run is left')
 }
 
-module.exports = { configOf, publishArgs, wrangler, leftovers, reasonOf, NAME, NAMES }
+module.exports = { configOf, publishArgs, wrangler, leftovers, masked, reasonOf, NAME, NAMES }
 
 if (require.main === module) {
   const command = process.argv[2]
