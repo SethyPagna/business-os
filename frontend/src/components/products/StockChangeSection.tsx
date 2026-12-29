@@ -1306,7 +1306,7 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
       </div>
 
       {detail ? (
-        <Modal title={`${detail.product_name}`} onClose={closeDetail} closeDisabled={rowBusy && revertInFlightRef.current} unsavedChanges="read-only">
+        <Modal title={`${detail.product_name}`} onClose={closeDetail} beside={editingReason !== null || confirmRevert || reasonReview || rowBusy ? 'held' : true} closeDisabled={rowBusy && revertInFlightRef.current} unsavedChanges="read-only">
           <div className="space-y-3">
             {/* Identity belongs with the title. It is deliberately not another
                 fact card competing with the action summary below. */}

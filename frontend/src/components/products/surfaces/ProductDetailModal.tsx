@@ -231,10 +231,11 @@ export default function ProductDetailModal({
   const panelRef = useRef<HTMLDivElement | null>(null)
   // The window rises above a phone keyboard: Inventory counts in it.
   useVisualViewportInset()
-  useDialogKeyboard(panelRef, { enabled: folding, promptOpen: false, onPromptEscape: () => {}, onEscape: () => { if (costFloatOpen) return; if (descriptionDetailOpen) setDescriptionDetailOpen(false); else onClose() } })
-  useInert(panelRef, covered, true)
   const held = holdsPage || covered
-  useBesideWindow(true, held, onClose)
+  const pageFree = useBesideWindow(true, held, onClose)
+  const [takesFocus] = useState(!pageFree)
+  useDialogKeyboard(panelRef, { enabled: folding, trap: takesFocus, promptOpen: false, onPromptEscape: () => {}, onEscape: () => { if (costFloatOpen) return; if (descriptionDetailOpen) setDescriptionDetailOpen(false); else onClose() } })
+  useInert(panelRef, covered, true)
   // One active branch: its chip would only repeat the quantity above.
   const branchStockLines = showStock ? branchStockLinesWorthShowing(p.branch_stock || []) : []
   // The catalog cost column decides known vs unknown; the purchase column is a default-0 mirror and only stands in when the record carries no cost key.
@@ -443,7 +444,7 @@ export default function ProductDetailModal({
         The child floats (description, field history, cost calculation) are
         SIBLINGS of this overlay, never children -- see the note after it. */}
     <div className={`modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center sm:p-4 window-beside ${held ? 'window-beside-held' : ''}`} onClick={onClose}>
-      <div ref={panelRef} {...(folding ? { role: 'dialog', 'aria-modal': true, 'aria-label': productName, tabIndex: -1 } : {})} className={`modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl ${folding ? 'outline-none sm:max-w-lg' : 'sm:max-w-3xl'} sm:rounded-2xl dark:bg-gray-800`} onClick={(event) => event.stopPropagation()}>
+      <div ref={panelRef} {...(folding ? { role: 'dialog', 'aria-modal': pageFree ? undefined : true, 'aria-label': productName, tabIndex: -1 } : {})} className={`modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl ${folding ? 'outline-none sm:max-w-lg' : 'sm:max-w-3xl'} sm:rounded-2xl dark:bg-gray-800`} onClick={(event) => event.stopPropagation()}>
         {/* items-start + gap-3: the thumbnail sits by the first title line
             and the gap is the guaranteed space before the X. */}
         <div className={`flex items-start gap-3 px-4 ${folding ? 'pb-2 pt-3' : 'border-b border-gray-200 py-3 dark:border-gray-700'}`}>

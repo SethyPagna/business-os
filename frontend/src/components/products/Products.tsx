@@ -1782,6 +1782,13 @@ function ProductsFullEditor() {
     return () => window.removeEventListener(RESTORE_WORK_EVENT, onRestore)
   }, [can, canAddProduct, notify])
   const [detailProduct,setDetailProduct]= useState<ProductRecord | null>(null)
+  // The window stands beside the list, so it shows what the list shows after a reload.
+  useEffect(() => {
+    setDetailProduct((current) => {
+      const fresh = current && products.find((row) => Number(row.id) === Number(current.id))
+      return fresh && fresh !== current ? { ...current, ...fresh } : current
+    })
+  }, [products])
   // The list's cost cell opens the cost calculation directly (owner, 25 Sep 2026).
   const [costFloatProduct, setCostFloatProduct] = useState<ProductRecord | null>(null)
   // An adjustment parked by the retired one-product form reopens as the
@@ -2844,6 +2851,7 @@ function ProductsFullEditor() {
       // completion even if this component unmounts, since it's a server
       // job either way, not something that needs Products.tsx open.
       setPendingDelete(null)
+      setDetailProduct(null)
       notify(`Deleting ${totalCount.toLocaleString()} products in the background…`)
       let status = await productApi.getBulkDeleteJobStatus(jobId)
       while (status.status === 'pending' || status.status === 'processing') {
@@ -5892,6 +5900,7 @@ function ProductsFullEditor() {
       {detailProduct && (
         <Suspense fallback={null}>
           <ProductDetailModal
+            key={Number(detailProduct.id) || 0}
             p={{
               ...detailProduct,
               name: String(detailProduct.name || ''),

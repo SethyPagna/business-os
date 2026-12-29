@@ -90,7 +90,7 @@ import {
   type SettlementRow,
 } from './saleSettlement.ts'
 import { useCloseGuard } from '../../utils/useCloseGuard.ts'
-import { useBesideWindow } from '../shared/besideWindow.ts'
+import { pageDialogOpen, useBesideWindow } from '../shared/besideWindow.ts'
 import { useVisualViewportInset } from '../../utils/useVisualViewportInset.ts'
 import { useInert } from '../shared/useInert.ts'
 import { contactDisplayAddress, deliveryOptionHint } from '../contacts/contactOptionUtils.ts'
@@ -1440,7 +1440,8 @@ export default function SaleDetailModal({
   const baseCloseGuard = useCloseGuard({ dirty: typedWork }, () => { if (!saleWriteBusy) onClose() })
   const closeGuard = { ...baseCloseGuard, requestClose: () => { if (!saleWriteBusy) baseCloseGuard.requestClose() } }
   const holdsPage = typedWork || saleWriteBusy || covered
-  useBesideWindow(true, holdsPage, onClose)
+  const pageFree = useBesideWindow(true, holdsPage, onClose)
+  const [takesFocus] = useState(!pageFree)
 
   // A committed edit that keeps this detail open moves the sale's version and
   // total. Payment that has not been opened yet starts from the new row, so
@@ -1462,9 +1463,10 @@ export default function SaleDetailModal({
   useEffect(() => {
     if (!saleId) return
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    requestAnimationFrame(() => closeButtonRef.current?.focus())
-    return () => previousFocus?.focus()
-  }, [saleId])
+    if (takesFocus) requestAnimationFrame(() => closeButtonRef.current?.focus())
+    // The list may have been scrolled meanwhile, or another row pressed.
+    return () => previousFocus?.focus({ preventScroll: true })
+  }, [saleId, takesFocus])
 
   // The review dialogs drawn above this window; they do not take the keyboard themselves.
   const reviewOpen = addConfirmOpen || !!driverConfirm || !!amendConfirm || !!lineDiscardConfirm || (lineReviewConfirm?.actor === lineMutationActor && lineReviewConfirm.detail === detailScope && isActorReadScopeCurrent(lineReviewConfirm.scope))
@@ -1473,7 +1475,7 @@ export default function SaleDetailModal({
     if (!saleId || covered || addSheetGroup || replacePicking || closeGuard.promptOpen) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        if (listOwnsEscape()) return
+        if (listOwnsEscape() || (pageFree && !reviewOpen && pageDialogOpen())) return
         event.preventDefault()
         event.stopPropagation()
         if (reviewOpen) {
@@ -1484,7 +1486,7 @@ export default function SaleDetailModal({
         closeGuard.requestClose()
         return
       }
-      if (event.key !== 'Tab') return
+      if (event.key !== 'Tab' || pageFree) return
       const panel = modalPanelRef.current
       if (!panel) return
       const focusable = Array.from(panel.querySelectorAll<HTMLElement>(
@@ -1503,7 +1505,7 @@ export default function SaleDetailModal({
     }
     document.addEventListener('keydown', onKeyDown, true)
     return () => document.removeEventListener('keydown', onKeyDown, true)
-  }, [covered, addSheetGroup, replacePicking, closeGuard.promptOpen, closeGuard.requestClose, saleId, reviewOpen, saleWriteBusy])
+  }, [covered, addSheetGroup, replacePicking, closeGuard.promptOpen, closeGuard.requestClose, saleId, reviewOpen, saleWriteBusy, pageFree])
 
   if (!sale) return null
 
@@ -1927,7 +1929,7 @@ export default function SaleDetailModal({
       <div
         ref={modalPanelRef}
         role="dialog"
-        aria-modal="true"
+        aria-modal={pageFree ? undefined : 'true'}
         aria-label={translateOr('sale_details', 'Sale details', 'ព័ត៌មានលម្អិតការលក់')}
         className="modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:max-w-3xl sm:rounded-2xl dark:bg-gray-800"
         onClick={(event: MouseEvent<HTMLDivElement>) => event.stopPropagation()}

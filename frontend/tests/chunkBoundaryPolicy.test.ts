@@ -55,6 +55,7 @@ const boundaries: Array<[string, string]> = [
   ['components/shared/besideWindow.ts', 'shared-modal'],
   ['components/shared/UnsavedChangesPrompt.tsx', 'shared-modal'],
   ['components/shared/useDialogKeyboard.ts', 'shared-ui'],
+  ['utils/useViewport.ts', 'shared-ui'],
   // The G37 client search index is admin-only; in app-api-methods it rode the storefront's boot closure.
   ['api/productSearchIndex.ts', 'product-search-index'],
   ['utils/searchCore.ts', 'product-search-index'],

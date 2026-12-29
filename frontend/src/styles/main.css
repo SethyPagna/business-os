@@ -1919,8 +1919,11 @@ body.lang-km .chip-rail-item { line-height: var(--km-line-height, 1.6); }
    From 1024 px a window that shows one row of the page's list stands at the right; the page makes room, stays usable and is not
    dimmed. Typed work in the window (.window-beside-held) holds the page: a press on it asks first. Twice the class: utilities lose. */
 @media (min-width: 1024px) {
+  body { --beside-width: clamp(24rem, 37vw, 28rem); }
   .window-beside.window-beside { align-items: flex-start; justify-content: flex-end; padding: 3.5rem calc(8px + env(safe-area-inset-right, 0px)) 8px 8px !important; overflow: hidden; background: transparent; pointer-events: none; }
-  .window-beside.window-beside > * { width: 28rem; max-width: 28rem; max-height: calc(100 * var(--app-vh, 1vh) - 4rem); margin: 0; border: 1px solid var(--ui-line-2); border-radius: var(--ui-radius-lg); pointer-events: auto; }
+  .window-beside.window-beside > * { width: var(--beside-width); max-width: var(--beside-width); max-height: calc(100 * var(--app-vh, 1vh) - 4rem - var(--kb-inset, 0px)); margin: 0; border: 1px solid var(--ui-line-2); border-radius: var(--ui-radius-lg); pointer-events: auto; }
+  /* A free page keeps the bell and what it opens above the window. */
+  .window-beside.window-beside:not(.window-beside-held) { z-index: 1005; }
   .window-beside.window-beside-held { pointer-events: auto; }
   /* Two columns of a wide window stand below each other here, or words break in the middle. */
   .window-beside .beside-stack { grid-template-columns: minmax(0, 1fr); }
@@ -1931,5 +1934,5 @@ body.lang-km .chip-rail-item { line-height: var(--km-line-height, 1.6); }
   /* Inventory's search and its buttons stand below each other, as they do under 1024 px, or the last button is pushed under the window. */
   body:has(> .window-beside) [data-beside-rows] { flex-direction: column; align-items: stretch; }
   body:has(> .window-beside) [data-beside-rows] > *, body:has(> .window-beside) [data-inventory-check-query-lock] { width: auto; min-width: 0; }
-  body:has(> .window-beside) main { padding-right: calc(28rem + 16px + env(safe-area-inset-right, 0px)); }
+  body:has(> .window-beside) main { padding-right: calc(var(--beside-width) + 16px + env(safe-area-inset-right, 0px)); }
 }
