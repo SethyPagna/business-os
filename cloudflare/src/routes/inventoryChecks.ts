@@ -336,7 +336,7 @@ const taskView = (row: TaskRow, user: SessionUser, canApprove: boolean) => {
     approval_state: open ? row.approval_state : row.approval_state === 'approved' ? 'approved' : null, waiting_at: open ? row.waiting_at : null, approved_by: row.approval_state === 'approved' ? row.approved_by_name : null, approved_at: row.approval_state === 'approved' ? row.approved_at : null, ...(row.atClose ? { at_close: true } : {}), selection,
     picked_up_by: row.pickup_id ? row.picker : null, picked_up_at: row.pickup_id ? row.picked_at : null, mine, ...(mine ? { pickup_session_id: row.pickup_id } : {}),
     can_pickup: open && row.pickup_id === null && canWorkInventoryCountTasks(user), can_release: open && row.pickup_id !== null && (mine || canIssueInventoryCountTasks(user)),
-    can_recount: open && row.approval_state === 'waiting' && (canApproveInventoryCountTasks(user) || canIssueInventoryCountTasks(user)), can_close: open && canIssueInventoryCountTasks(user) && (row.approval_state !== 'waiting' || canApprove), can_approve: canApprove,
+    can_recount: open && row.approval_state === 'waiting' && (canApprove || canIssueInventoryCountTasks(user)), can_close: open && canIssueInventoryCountTasks(user) && (row.approval_state !== 'waiting' || canApprove), can_approve: canApprove,
     // Why Approve is off for an account that holds the permission: it counted a product of this task and another approver exists (approvableTasks already knows, so this reads nothing).
     ...(open && row.approval_state === 'waiting' && !canApprove && canApproveInventoryCountTasks(user) ? { approve_blocked: 'own_count' as const } : {}),
     // A task whose count was taken back (owner, 19 Nov) or handed back for a recount: the reason and when; who did it only for a viewer who may see staff identity, as issued_by.
@@ -487,7 +487,8 @@ app.post('/tasks/:id/recount', async c => {
   boardWrites(c)
   const body = await c.req.json().catch(() => null) as { reason?: unknown } | null
   const { returned, ...result } = boardBranch(c, await recountInventoryCheckTask(getDb(c.env), await principal(c), c.req.param('id'), body))
-  for (const sessionId of returned) await announceCount(c.env, c.get('user'), { kind: 'rejected', sessionId, reason: String(body?.reason ?? '').trim() })
+  // One notice for the hand back, however many counts it took back.
+  if (returned.length) await announceCount(c.env, c.get('user'), { kind: 'rejected', sessionId: returned[0], reason: String(body?.reason ?? '').trim() })
   const user = c.get('user'), row = await readTaskRow(getDb(c.env), { organization: user.organization_id ?? null, id: result.item.id })
   return c.json({ ...result, item: row ? taskView(row, user, false) : result.item })
 })

@@ -48,12 +48,9 @@ export const TASK_COUNTABLE_SQL = `(${catalogProductSql('p', false)} AND ${CHECK
 /** Can the product of this task item still be counted? */
 export const taskItemCountableSql = (item: string): string => `EXISTS(SELECT 1 FROM products p WHERE p.id=${item}.product_id AND ${TASK_COUNTABLE_SQL})`
 
-/**
- * A FINAL count (x the item, xs its session): the done rule's own predicate. taskItemDoneSql, the reopen's skip and its `l` all use this one text, so they can never disagree.
- * A count handed back for a recount keeps its numbers but is not final for any task: it is marked by a waiting time on a count that waits no longer (every other write clears both together).
- */
+/** A FINAL count (x the item, xs its session): the done rule's own predicate. taskItemDoneSql, the reopen's skip and its `l` all use this one text, so they can never disagree. */
 export const finalCountSql = (x: string, xs: string, org: string): string => `${x}.state IN ('done','issue') AND ${xs}.status='closed' AND ${xs}.organization_id IS ${org} AND ${xs}.branch_id=${x}.branch_id
-      AND ${kindOf(xs)} IS NOT 'stock_set_undo' AND json_extract(${xs}.scope_json,'$.restore') IS NOT 1 AND (${xs}.approval_state IS NOT NULL OR ${xs}.waiting_at IS NULL)`
+      AND ${kindOf(xs)} IS NOT 'stock_set_undo' AND json_extract(${xs}.scope_json,'$.restore') IS NOT 1`
 
 /**
  * Is this product of the task counted? `item` is the task's item row alias; `branch`, `since` and `org` are SQL expressions or parameters. One seek of the 0285 index per product:
@@ -304,7 +301,8 @@ export async function readTaskRow(db: D1Compat, args: { organization: number | n
 }
 
 export type TaskEventCode = 'issued' | 'picked_up' | 'handed_back' | 'reopened' | 'waiting_for_approval' | 'approved' | 'closed' | 'closed_without_approval'
-export type TaskEvent = { at: string; code: TaskEventCode; by: string | null; reason?: 'count_reopened' | 'set_undone' | 'recount'; note?: string }
+/** `counts`: the count sessions a recount took the numbers of; their history holds the old figures. */
+export type TaskEvent = { at: string; code: TaskEventCode; by: string | null; reason?: 'count_reopened' | 'set_undone' | 'recount'; note?: string; counts?: string[] }
 export type TaskDetails = { events: TaskEvent[]; closedHow: 'hand' | 'approval' | 'auto' | 'unapproved' | 'unknown' | null; closedBy: string | null }
 type EventSqlRow = { id: number; session_id: string; action: string; actor_name: string | null; request_id: string; after_json: string | null; created_at: string }
 const EVENT_COLUMNS = 'e.id,e.session_id,e.action,e.actor_name,e.request_id,e.after_json,e.created_at'
@@ -325,7 +323,8 @@ export async function readTaskDetails(db: D1Compat, args: { organization: number
     if (own && row.action === 'create') events.push({ id: row.id, at: row.created_at, code: 'issued', by: row.actor_name })
     else if (own && row.action === 'observe' && after.waiting === 1) events.push({ id: row.id, at: row.created_at, code: 'waiting_for_approval', by: row.actor_name })
     else if (own && row.action === 'resume' && after.reopened === 1) events.push({ id: row.id, at: row.created_at, code: 'reopened', by: row.actor_name,
-      reason: after.cause === 'set_undone' || after.cause === 'recount' ? after.cause : 'count_reopened', ...(after.cause === 'recount' && typeof after.note === 'string' ? { note: after.note } : {}) })
+      reason: after.cause === 'set_undone' || after.cause === 'recount' ? after.cause : 'count_reopened', ...(after.cause === 'recount' && typeof after.note === 'string' ? { note: after.note } : {}),
+      ...(after.cause === 'recount' && Array.isArray(after.counts) ? { counts: after.counts.filter((id): id is string => typeof id === 'string') } : {}) })
     else if (own && row.action === 'close') {
       const how = after.approved === 1 ? 'approval' : after.auto === 1 ? 'auto' : after.waitingClosed === 1 ? 'unapproved' : 'hand'
       events.push({ id: row.id, at: row.created_at, code: how === 'approval' ? 'approved' : how === 'unapproved' ? 'closed_without_approval' : 'closed', by: how === 'auto' ? null : row.actor_name })

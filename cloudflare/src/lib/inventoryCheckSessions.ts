@@ -395,7 +395,7 @@ export async function getInventoryCheckSession(db: D1Compat, principal: Inventor
   const found = await countReview(actor, session, taskOpen, () => anotherTaskApproverExists(db, actor))
   const review = found?.can_approve && ('approval' in approval || (await withStockApproval(db, session.organization_id, [session.id])).size) ? { ...found, can_approve: false } : found
   const reasons = items.some(item => item.reason) ? await readReasons(db) : []
-  return { item: await projectSession(db, actor, session), items: items.map(item => ({ ...projectObservation(actor, item, ownSession, reasons, byId.get(item.product_id)), ...(linesOf.has(item.product_id) ? { lot_lines: linesOf.get(item.product_id) } : {}) })), ...approval, ...(review ? { review } : {}) }
+  return { item: await projectSession(db, actor, session), items: items.map(item => ({ ...projectObservation(actor, item, ownSession, reasons, byId.get(item.product_id)), ...(item.state !== 'unstarted' && linesOf.has(item.product_id) ? { lot_lines: linesOf.get(item.product_id) } : {}) })), ...approval, ...(review ? { review } : {}) }
 }
 /** The units of one submitted count for the Set that follows its approval: the products still at this count's figure (no newer count) whose figure differs from stock now. Null for a viewer who does not see stock. */
 export async function readInventoryCheckSessionUnits(db: D1Compat, principal: InventoryCheckPrincipal, id: string, limit: number, all = false): Promise<StockUnit[] | null> {
@@ -589,6 +589,8 @@ async function commit(db: D1Compat, principal: InventoryCheckPrincipal, actor: A
       fail(409, 'inventory_check_task_limit')
     }
     if (text.includes('inventory_check_recount_nothing')) fail(409, 'inventory_check_recount_nothing')
+    if (text.includes('inventory_check_recount_set')) fail(409, 'inventory_check_recount_set')
+    if (text.includes('inventory_check_recount_closed')) fail(409, 'inventory_check_recount_closed')
     if (text.includes('inventory_check_task_not_waiting')) {
       // Another approver, or a twin of this very request, got there first: a twin is a replay, anything else is a refusal.
       let twin: EventRow | undefined
@@ -1516,10 +1518,18 @@ export async function releaseInventoryCheckTask(db: D1Compat, principal: Invento
   const result = await patchInventoryCheckSession(db, principal, pickupId, { expectedRevision: task.pickup_revision, requestId: key, action: 'close' })
   return { ...result, released: true }
 }
+/** The counts sent for one task (@task), whatever their state. */
+const TASK_SUBMISSIONS_SQL = `FROM inventory_check_sessions s INDEXED BY inventory_check_sessions_kind_task WHERE s.organization_id IS @org AND ${kindOf('s')}='submission' AND ${taskOf('s')}=@task AND s.status='closed'`
+/** Was stock written from any of the counts (@all)? By an approval (lines or units recorded as applied), or by a Set that closed a difference of one of them. */
+const stockSetFromSql = (approvals: boolean): string => `${approvals ? `EXISTS(SELECT 1 FROM inventory_check_approvals a WHERE a.organization_id IS @org AND a.session_id IN (SELECT value FROM json_each(@all))
+    AND (EXISTS(SELECT 1 FROM json_each(a.applied_json,'$.lines')) OR EXISTS(SELECT 1 FROM json_each(a.applied_json,'$.units')))) OR ` : ''}EXISTS(SELECT 1 FROM inventory_check_items n
+    CROSS JOIN inventory_check_items x INDEXED BY inventory_check_items_product_latest ON x.product_id=n.product_id AND x.branch_id=n.branch_id AND x.updated_at>=n.updated_at
+    CROSS JOIN inventory_check_sessions xs ON xs.id=x.session_id
+    WHERE n.session_id IN (SELECT value FROM json_each(@all)) AND n.state<>'unstarted' AND json_extract(xs.scope_json,'$.closes')=n.session_id)`
 /**
- * Handing a sent count back for a recount (owner, 29 Dec 2026): whoever may approve or issue tasks, while the task waits. In ONE batch: the counts sent for the task that no decision has used are marked handed back
- * (their numbers and reasons stay; finalCountSql no longer counts them), their waiting stock approvals are rejected with the reason, and the task is open again for whoever holds it. No stock is written. A count
- * already approved, or one whose stock is being or was partly set, is never taken back. An approval of the task racing this one loses or wins by the task's revision.
+ * Handing a sent count back for a recount (owner, 29 Dec 2026): whoever may approve this task now or may issue tasks, while it waits. In ONE batch: every line of the counts sent for the task goes back to not
+ * counted (the Undo of a Set takes a line back the same way), with the old figure and reason in its event; a waiting stock approval is rejected with the reason; the task is open again for whoever holds it.
+ * No stock is written. Once stock was set from a count, in part too, nothing is taken back. An approval of the task racing this one loses or wins by the task's revision.
  */
 export async function recountInventoryCheckTask(db: D1Compat, principal: InventoryCheckPrincipal, taskId: string, input: unknown) {
   const body = object(input), actor = await currentInventoryCheckActor(db, principal); await schemaReady(db)
@@ -1531,29 +1541,39 @@ export async function recountInventoryCheckTask(db: D1Compat, principal: Invento
   if (existing) return { item: { id: taskId, branch_id: (await sessionRow(db, actor, taskId)).branch_id }, receipt: receiptResponse(existing, true), returned: [] as string[] }
   const task = await taskState(db, actor, taskId)
   if (!task) return fail(404, 'inventory_check_task_not_found')
-  if (task.status !== 'open' || task.approval_state !== 'waiting') fail(409, 'inventory_check_task_not_waiting')
-  const sent = (await db.prepare(`SELECT id FROM inventory_check_sessions INDEXED BY inventory_check_sessions_kind_task WHERE organization_id IS @org AND ${kindOf('inventory_check_sessions')}='submission'
-    AND ${taskOf('inventory_check_sessions')}=@task AND status='closed' AND (approval_state='waiting' OR (approval_state IS NULL AND waiting_at IS NULL))`).all<{ id: string }>({ org: actor.organization_id, task: taskId })).map(row => row.id)
-  const now = new Date().toISOString(), name = actorSnapshot(actor)
-  const params = { id: taskId, org: actor.organization_id, rev: task.revision, now, ids: JSON.stringify(sent), actorId: actor.id, actorName: name, reason, key, hash }
-  const theirs = 'organization_id IS @org AND session_id IN (SELECT value FROM json_each(@ids))'
+  if (!canIssueInventoryCountTasks(actor) && !await mayApproveTaskNow(db, actor, taskId)) fail(403, 'inventory_check_recount_forbidden')
+  if (task.status !== 'open') fail(409, 'inventory_check_recount_closed')
+  if (task.approval_state !== 'waiting') fail(409, 'inventory_check_task_not_waiting')
   const approvals = await approvalsAvailable(db)
+  const counts = await db.prepare(`SELECT s.id,s.approval_state,EXISTS(SELECT 1 FROM inventory_check_items i WHERE i.session_id=s.id AND i.state<>'unstarted') AS held ${TASK_SUBMISSIONS_SQL}`)
+    .all<{ id: string; approval_state: string | null; held: number }>({ org: actor.organization_id, task: taskId })
+  const all = JSON.stringify(counts.map(count => count.id)), sent = counts.filter(count => count.approval_state !== 'approved' && count.held).map(count => count.id)
+  const setFrom = stockSetFromSql(approvals)
+  if ((await db.prepare(`SELECT (${setFrom}) AS taken`).get<{ taken: number }>({ org: actor.organization_id, all }))?.taken) fail(409, 'inventory_check_recount_set')
+  if (!sent.length) fail(409, 'inventory_check_recount_no_count')
+  const now = new Date().toISOString(), name = actorSnapshot(actor)
+  const params = { id: taskId, org: actor.organization_id, rev: task.revision, now, all, ids: JSON.stringify(sent), actorId: actor.id, actorName: name, reason, key, hash }
+  const theirs = 'organization_id IS @org AND session_id IN (SELECT value FROM json_each(@ids))'
+  const held = "session_id IN (SELECT value FROM json_each(@ids)) AND state<>'unstarted'"
   const statements: Statement[] = [
-    guard(`EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@id AND organization_id IS @org AND status='open' AND approval_state='waiting' AND revision=@rev)`, 'inventory_check_task_not_waiting', params),
-    ...(approvals ? [
-      guard(`NOT EXISTS(SELECT 1 FROM inventory_check_approvals WHERE ${theirs} AND status='pending' AND (applying_request_id IS NOT NULL OR COALESCE(applied_json,'{}') NOT IN ('{}','')))`, 'inventory_check_count_in_progress', params),
-      { sql: `UPDATE inventory_check_approvals SET status='rejected',decided_by=@actorId,decided_by_name=@actorName,decided_at=@now,decision_note=@reason,decision_request_id=@key,plan_json='{}' WHERE ${theirs} AND status='pending'`, params },
-    ] : []),
-    { sql: `UPDATE inventory_check_sessions SET approval_state=NULL,waiting_at=@now,revision=revision+1,updated_at=@now WHERE organization_id IS @org AND id IN (SELECT value FROM json_each(@ids))`, params },
+    guard(`EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@id AND organization_id IS @org AND status='open')`, 'inventory_check_recount_closed', params),
+    guard(`EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@id AND organization_id IS @org AND approval_state='waiting' AND revision=@rev)`, 'inventory_check_task_not_waiting', params),
+    ...(approvals ? [guard(`NOT EXISTS(SELECT 1 FROM inventory_check_approvals WHERE ${theirs} AND status='pending' AND applying_request_id IS NOT NULL)`, 'inventory_check_count_in_progress', params)] : []),
+    guard(`NOT (${setFrom})`, 'inventory_check_recount_set', params),
+    ...(approvals ? [{ sql: `UPDATE inventory_check_approvals SET status='rejected',decided_by=@actorId,decided_by_name=@actorName,decided_at=@now,decision_note=@reason,decision_request_id=@key,plan_json='{}' WHERE ${theirs} AND status='pending'`, params }] : []),
+    // The events first: they read the lines as they were.
     { sql: `INSERT INTO inventory_check_events(session_id,product_id,actor_id,actor_name,action,request_id,request_hash,before_json,after_json,result_json,created_at)
-      SELECT s.id,NULL,@actorId,@actorName,'observe',@key||'-recount-'||s.id,@hash,json_object('status','closed','revision',s.revision-1),
-        json_object('status','closed','revision',s.revision,'returned',1,'note',@reason),json_object('sessionRevision',s.revision),@now
-      FROM inventory_check_sessions s WHERE s.organization_id IS @org AND s.id IN (SELECT value FROM json_each(@ids))`, params },
+      SELECT i.session_id,i.product_id,@actorId,@actorName,'observe',@key||'-recount-'||i.session_id||'-'||i.product_id,@hash,
+        json_object('state',i.state,'counted_quantity',i.counted_quantity,'reason',i.reason,'revision',i.revision,'updated_by',i.updated_by,'updated_at',i.updated_at),
+        json_object('state','unstarted','counted_quantity',NULL,'reason',NULL,'revision',i.revision+1,'cause','recount'),json_object('sessionRevision',s.revision+1,'itemRevision',i.revision+1),@now
+      FROM inventory_check_items i CROSS JOIN inventory_check_sessions s ON s.id=i.session_id WHERE i.session_id IN (SELECT value FROM json_each(@ids)) AND i.state<>'unstarted'`, params },
+    { sql: `UPDATE inventory_check_items SET state='unstarted',counted_quantity=NULL,reason=NULL,updated_by=NULL,updated_at=NULL,revision=revision+1 WHERE ${held}`, params },
+    { sql: `UPDATE inventory_check_sessions SET approval_state=NULL,waiting_at=NULL,revision=revision+1,updated_at=@now WHERE organization_id IS @org AND id IN (SELECT value FROM json_each(@ids))`, params },
     { sql: `UPDATE inventory_check_sessions SET approval_state=NULL,waiting_at=NULL,revision=revision+1,updated_at=@now WHERE id=@id AND organization_id IS @org AND status='open' AND approval_state='waiting' AND revision=@rev`, params },
     guard('changes()=1', 'inventory_check_task_not_waiting', {}),
-    // Something must be left to count: numbers already used for stock are not taken back, and a task they alone complete stays as it is.
+    // Something must be left to count: a task that other counts alone complete stays as it is.
     guard(`EXISTS(SELECT 1 FROM inventory_check_sessions t CROSS JOIN inventory_check_items n ON n.session_id=t.id WHERE t.id=@id AND ${taskItemCountableSql('n')} AND NOT ${taskItemDoneSql('n', 't.branch_id', 't.started_at', '@org')})`, 'inventory_check_recount_nothing', params),
-    eventStatement(actor, { sessionId: taskId, action: 'resume', key, hash, before: { status: 'open', revision: task.revision }, after: { status: 'open', revision: task.revision + 1, reopened: 1, cause: 'recount', note: reason }, result: { sessionRevision: task.revision + 1 }, now }),
+    eventStatement(actor, { sessionId: taskId, action: 'resume', key, hash, before: { status: 'open', revision: task.revision }, after: { status: 'open', revision: task.revision + 1, reopened: 1, cause: 'recount', note: reason, counts: sent }, result: { sessionRevision: task.revision + 1 }, now }),
   ]
   const saved = await commit(db, principal, actor, statements, key, hash)
   return { item: { id: taskId, branch_id: task.branch_id }, receipt: receiptResponse(saved.event, saved.replayed), returned: saved.replayed ? [] as string[] : sent }
