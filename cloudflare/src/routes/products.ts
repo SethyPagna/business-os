@@ -1189,7 +1189,7 @@ async function searchProductsPayload(env: Env, query: Record<string, string>, op
   // 60 ids 4 -> 9 ms, 300 ids 13 vs 16 ms, 1,500 ids 130 vs 120 ms), so with products_typed_order_js OFF it keeps
   // the default statements below SEEK_PAGE_MIN_RANKED_IDS. With it ON a typed list of any length takes the lean read below.
   const rankedIdCount = parseRankedIds(query.rankIds, query.rankTiers)?.ids.length ?? 0
-  const seekPageRead = !Object.hasOwn(params, 'byId0') && (rankedIdCount === 0 || rankedIdCount >= SEEK_PAGE_MIN_RANKED_IDS)
+  const seekPageRead = !Object.hasOwn(params, 'byIds') && (rankedIdCount === 0 || rankedIdCount >= SEEK_PAGE_MIN_RANKED_IDS)
   const promotedRankSql = options.imageOnly || grouped ? undefined : `CASE WHEN ${productPromotedSql(promotionRules, params)} THEN 1 ELSE 0 END`
   const promoFilter = String(query.promo || '').trim().toLowerCase()
   if (promoFilter === 'promoted') {
@@ -1291,7 +1291,7 @@ async function searchProductsPayload(env: Env, query: Record<string, string>, op
   // only the page's rows are read, by key. The same families, order, rows and total as the seek-page statement; a read that is not a seek-page read keeps its own path.
   // products_typed_order_js: a typed ranked-id read (the till's keystroke, any length) orders its families in the Worker (paginateRankedIdFamilies); every other read, and any read whose
   // order is not the one that function proves, keeps the statement it always ran. A restricted read (Inventory Check) keeps the ranked scope.
-  const typedOrderRead = rankedIdDriver && typedOrderEligible({ restricted: Boolean(options.ranked), rankedIdCount, imageOnly: Boolean(options.imageOnly), byId: Object.hasOwn(params, 'byId0'), orderSql: effectiveFamilyOrderSql })
+  const typedOrderRead = rankedIdDriver && typedOrderEligible({ restricted: Boolean(options.ranked), rankedIdCount, imageOnly: Boolean(options.imageOnly), byId: Object.hasOwn(params, 'byIds'), orderSql: effectiveFamilyOrderSql })
     ? typedOrderDrivenRead(where, rankedIdDriver) : undefined
   const typedOrdered = typedOrderRead && await readSwitch(env, 'products_typed_order_js')
     ? await paginateRankedIdFamilies<Record<string, unknown>>(familyOptions, typedOrderRead).catch((error: unknown) => {
@@ -1477,17 +1477,15 @@ function buildSearchFilters(query: Record<string, string>, lowStock: LowStockCon
     )].slice(0, 100)
     if (!requestedIds.length) where.push('1 = 0')
     else {
-      const placeholders = requestedIds.map((id, index) => {
-        params[`byId${index}`] = id
-        return `@byId${index}`
-      })
-      where.push(`p.id IN (${placeholders.join(', ')})`)
+      // One bound value whatever the count: D1 takes 100 a statement, and the statement binds other values too.
+      params.byIds = JSON.stringify(requestedIds)
+      where.push('p.id IN (SELECT value FROM json_each(@byIds))')
     }
   }
   // A by-id read is primary-key seeks. The indexed `is_active = 1` lets the planner walk the is_active index (the
   // whole catalogue) and test the id list on every entry instead. Kept outside the `ids` block above, which
   // scripts/test-products-by-id-lookup-pure.cjs executes on its own.
-  if (Object.hasOwn(params, 'byId0')) where[0] = catalogProductSql('p', false)
+  if (Object.hasOwn(params, 'byIds')) where[0] = catalogProductSql('p', false)
 
   // `search` accepted as a third alias alongside query/q. A caller that
   // spells the term with a synonym used to get the WHOLE unfiltered catalog
