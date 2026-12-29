@@ -63,18 +63,18 @@ async function unmarked(w) {
   assert.equal((await send(w, 'emp1', [plain(w, 100, 0), plain(w, 101, 2, 'Two found')], {})).status, 201)
   assert.deepEqual(reasonsOf(w), [[100, 'done', null], [101, 'issue', 'Two found']])
 }
-/** Changing a figure asks no words: the page's Modify has no field for them. Approving asks the reason and the Note of a lower figure. */
+/** Changing a figure asks no words: the page's Modify has no field for them. Approving asks the reason and the Note of a lower figure. (130 has received dates; a product without one is not approved at all.) */
 async function changedByApprover(w) {
-  const counted = qty(w, 101) - 2
-  assert.equal((await send(w, 'blind', [{ productId: 101, countedQuantity: counted }], {})).status, 201)
+  const counted = qty(w, 130) - 2
+  assert.equal((await send(w, 'blind', [{ productId: 130, countedQuantity: counted }], {})).status, 201)
   const id = w.row('SELECT session_id AS id FROM inventory_check_approvals').id
-  assert.equal((await w.call('admin', 'POST', `/api/inventory-checks/sessions/${id}/approval/lines`, { productId: 101, action: 'modify', counted: counted + 1, requestId: w.rid('line') })).status, 200)
+  assert.equal((await w.call('admin', 'POST', `/api/inventory-checks/sessions/${id}/approval/lines`, { productId: 130, action: 'modify', counted: counted + 1, requestId: w.rid('line') })).status, 200)
   const approve = (body) => w.call('admin', 'POST', `/api/inventory-checks/sessions/${id}/approval`, { decision: 'approve', requestId: w.rid('dec'), ...body })
   const unsaid = await approve({})
   assert.equal(unsaid.json.code, 'stock_reason_required', JSON.stringify(unsaid.json))
-  const said = await approve({ choices: [{ productId: 101, stock_reason: 'Missing', note: 'Counted again' }] })
+  const said = await approve({ choices: [{ productId: 130, stock_reason: 'Missing', note: 'Counted again' }] })
   assert.equal(said.status, 200, JSON.stringify(said.json))
-  assert.equal(qty(w, 101), counted + 1)
+  assert.equal(qty(w, 130), counted + 1)
 }
 
 async function main() {
