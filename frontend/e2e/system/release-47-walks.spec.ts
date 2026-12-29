@@ -14,7 +14,8 @@ import { addToCart, completeSale, lotLabel, openPos, setLinePrice, tapExact } fr
  *   E2E_SYSTEM=1 npx playwright test e2e/system/release-47-walks.spec.ts --project=desktop-chromium --workers=1
  *   (and --project=android-chromium for the phone size)
  *
- * Conflicts fill and category names with Undo, the two delete windows, phone sign-in with Telegram off and the privacy page, and an exchange's money back in riel.
+ * Conflicts fill and category names with Undo, Undo of a 120-product bulk change after a second person's edit, Undo and
+ * Redo of a small one, the two delete windows, phone sign-in with Telegram off and the privacy page, and an exchange's money back in riel.
  * Every name is made up. E2E_WALK_SHOTS=<folder> keeps a picture of every step.
  */
 
@@ -156,6 +157,85 @@ test('2 category names: move two old names, promotion named, undo', async ({ pag
   expect(await categoryRows()).toEqual(before)
 })
 
+/** Rows with one brand, under shared names: the list pages by name, so one page holds them all. */
+async function makeBulk(request: Request, word: string, names: number): Promise<number[]> {
+  const ids: number[] = []
+  for (let n = 0; n < names; n += 1) {
+    const name = `${word} ${String(n).padStart(2, '0')}`
+    for (let row = 1; row <= 6; row += 1) ids.push(await makeProduct(request, { name, brand: 'Walk Before', barcode: `${word.length}${names}${String(n).padStart(4, '0')}${row}`, allow_duplicate_name: true }))
+  }
+  return ids
+}
+
+async function brandCounts(request: Request, ids: number[]): Promise<Record<string, number>> {
+  const count: Record<string, number> = {}
+  for (const row of await productRows(request, ids)) count[row.brand] = (count[row.brand] || 0) + 1
+  return count
+}
+
+/** Search, long press, select all, Info, a new brand, Apply, Save. */
+async function bulkBrand(page: Page, request: Request, word: string, ids: number[]): Promise<void> {
+  await page.goto(`${MONEY_ORIGIN}/products`)
+  await page.getByPlaceholder(/search/i).first().fill(word)
+  const first = page.getByText(`${word} 00`).filter({ visible: true }).first()
+  await expect(first).toBeVisible({ timeout: 60_000 })
+  await first.click({ delay: 900 })
+  await page.getByRole('checkbox').filter({ visible: true }).first().check()
+  await page.getByRole('button', { name: /^Info$|^Basic info$/i }).first().click()
+  await page.getByPlaceholder('Leave blank to keep').last().fill('Walk After')
+  await page.getByRole('button', { name: `Apply to ${ids.length} products` }).click()
+  await shot(page, `3-${ids.length}-confirm`)
+  await page.getByRole('button', { name: 'Save', exact: true }).last().click()
+  await expect.poll(async () => (await brandCounts(request, ids))['Walk After'], { timeout: 240_000, intervals: [3000] }).toBe(ids.length)
+  await expect(page.getByText(`Updated ${ids.length} products`).first()).toBeVisible({ timeout: 120_000 })
+}
+
+/** The line of one action in the History menu: its name ends with what a press does. */
+async function pressHistory(page: Page, count: number, press: 'Undo' | 'Redo'): Promise<void> {
+  await page.getByRole('button', { name: 'History', exact: true }).first().click()
+  const line = page.getByRole('button', { name: new RegExp(`Update ${count} products\\s*${press}$`) })
+  await expect(line, `${press} is offered for the ${count}-product change`).toBeVisible({ timeout: 30_000 })
+  await expect(line).toBeEnabled()
+  await shot(page, `3-${count}-history-${press}`)
+  await line.click()
+}
+
+test('3 undo of a 120-product bulk change keeps a second person\'s edit', async ({ page, request }) => {
+  const ids = await makeBulk(request, 'Quartzjar', 20)
+  await call(request, '/api/users', 'POST', { username: 'walk_second', name: 'Walk Second Person', password: seed.password, role_id: seed.actors.admin.id, currentPassword: seed.password })
+  await signInAs(page, 'admin', seed)
+  await bulkBrand(page, request, 'Quartzjar', ids)
+
+  const second = await request.post(`${MONEY_ORIGIN}/api/auth/login`, {
+    headers: { 'sec-fetch-site': 'same-origin' }, data: { username: 'walk_second', password: seed.password, organizationId: (await loadReady(request)).organizationId },
+  })
+  expect(second.status(), await second.text()).toBe(200)
+  const [row] = await selectRows(request, 'SELECT * FROM products WHERE id=?', [ids[43]])
+  const edit = await request.put(`${MONEY_ORIGIN}/api/products/${ids[43]}`, {
+    headers: { 'sec-fetch-site': 'same-origin' }, data: { name: row.name, brand: 'Walk Third', expected_updated_at: row.updated_at, updated_at: row.updated_at },
+  })
+  expect(edit.status(), await edit.text()).toBe(200)
+
+  await pressHistory(page, ids.length, 'Undo')
+  const named = page.getByText(new RegExp(`Changed by someone else and kept:.*${row.name}`)).first()
+  await expect(named, 'the product left alone is named').toBeVisible({ timeout: 240_000 })
+  await shot(page, '3-120-kept-named')
+  await expect.poll(() => brandCounts(request, ids), { timeout: 240_000, intervals: [3000] }).toEqual({ 'Walk Before': 119, 'Walk Third': 1 })
+})
+
+test('3b undo and redo of a 6-product bulk change', async ({ page, request }) => {
+  const ids = await makeBulk(request, 'Onyxpot', 1)
+  await signInAs(page, 'admin', seed)
+  await bulkBrand(page, request, 'Onyxpot', ids)
+  await pressHistory(page, ids.length, 'Undo')
+  await expect.poll(() => brandCounts(request, ids), { timeout: 60_000 }).toEqual({ 'Walk Before': 6 })
+  await shot(page, '3-6-undone')
+  await page.keyboard.press('Escape')
+  await pressHistory(page, ids.length, 'Redo')
+  await expect.poll(() => brandCounts(request, ids), { timeout: 60_000 }).toEqual({ 'Walk After': 6 })
+  await shot(page, '3-6-redone')
+})
+
 test('4 delete window: with stock it cannot be undone, without stock Undo works', async ({ page, request }) => {
   const stocked = seed.products[3]
   const empty = await makeProduct(request, { name: 'Walk Empty Jar' })
@@ -190,6 +270,7 @@ test('4 delete window: with stock it cannot be undone, without stock Undo works'
   await shot(page, '4d-undo-pressed')
   if (await page.getByRole('dialog').count()) await page.getByRole('button', { name: /^(Confirm|Undo)$/ }).last().click()
   await expect.poll(async () => (await selectRows(request, "SELECT COUNT(*) AS n FROM products WHERE name='Walk Empty Jar' AND is_active=1"))[0].n, { timeout: 60_000 }).toBe(1)
+  await expect(page.getByText('Walk Empty Jar').filter({ visible: true }).first(), 'the searched list shows it again without a reload').toBeVisible({ timeout: 30_000 })
   await shot(page, '4e-restored')
 })
 
