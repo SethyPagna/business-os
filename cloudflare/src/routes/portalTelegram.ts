@@ -265,7 +265,8 @@ async function replyTo(env: TelegramSigninEnv, update: AnsweredUpdate): Promise<
 app.post('/telegram/webhook', async (c, next) => {
   if ((c as Context).get(AUTHENTIC) !== true) return next()
   const refused = await admitRequestBody(c, SMALL_BODY_BYTES)
-  if (refused) return refused
+  // Too large is accepted unread: Telegram would send the same update again until it hears 200.
+  if (refused) return refused.status === 413 ? c.body(null, 200) : refused
   const update = classifyUpdate(await jsonBody(c))
   if (update.kind === 'ignore') return c.body(null, 200)
   // Telegram sends an update again until it hears 200, so a failure is a reply too.

@@ -223,6 +223,14 @@ checks['made-up updates from Telegram: only a private chat with the person thems
   assert.equal(ticket.id, 777002, 'whoever taps signs in as themself, never as the person the question was sent to')
 }
 
+checks['a message too large to read: accepted without a word, nothing written, so Telegram does not send it again'] = async (w) => {
+  const sokha = person(SOKHA)
+  says(await w.telegram(sokha.writes('x'.repeat(60 * 1024))), /press Continue with Telegram/)
+  const { value, written } = await w.measure(() => w.telegram(sokha.writes('x'.repeat(70 * 1024))))
+  assert.deepEqual([value.status, value.text, written], [200, '', 0])
+  assert.equal((await w.telegram(sokha.writes('x'.repeat(70 * 1024)), { secret: null })).status, NEVER_EXISTED, 'a stranger learns nothing from it')
+}
+
 checks['the wrong number: nothing is opened'] = async (w) => {
   const sokha = person(SOKHA)
   await join(w, sokha)
@@ -503,6 +511,7 @@ const faults = [
   ['phone numbers: only the own number counts, a held number is refused, a new number keeps the account', 'lib/portalTelegramToken.ts', '|| userId !== fromId', ''],
   ['a forwarded contact card proves no number, not even the own card: it can be from before the number had a new owner', 'lib/portalTelegramToken.ts', 'message.forward_origin !== undefined || ', ''],
   ['a forwarded contact card proves no number, not even the own card: it can be from before the number had a new owner', 'lib/portalTelegramToken.ts', ' || message.forward_from !== undefined', ''],
+  ['a message too large to read: accepted without a word, nothing written, so Telegram does not send it again','routes/portalTelegram.ts', 'refused.status === 413 ? c.body(null, 200) : refused', 'refused'],
 ]
 
 async function main() {
