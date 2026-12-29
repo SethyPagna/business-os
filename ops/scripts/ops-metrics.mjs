@@ -206,24 +206,31 @@ export async function queryAnalytics({ fetchImpl = fetch, accountId, token, sql,
 // D1's own count of rows read and written for each UTC day: Cloudflare's figures, not the app's counter, which misses much.
 // Never fails the run: a token without this right leaves the days out and says so.
 export const D1_DAYS_BACK = 14
+// The hours and the dearest statements of the last days: what reads outside the shop's own requests (backups, checks, timed jobs) shows only here.
+export const D1_STATEMENT_DAYS = 6
 export async function readD1Days({ fetchImpl = fetch, accountId, token, databaseId, today = new Date(), timeoutMs = 30000 }) {
   const day = (back) => new Date(today.getTime() - back * 86400000).toISOString().slice(0, 10)
-  const query = `query D1Days($account: string!, $database: string!, $from: Date!, $to: Date!) {
+  const query = `query D1Days($account: string!, $database: string!, $from: Date!, $to: Date!, $near: Date!) {
   viewer { accounts(filter: { accountTag: $account }) {
     d1AnalyticsAdaptiveGroups(limit: 100, filter: { databaseId: $database, date_geq: $from, date_leq: $to }, orderBy: [date_ASC]) {
-      dimensions { date } sum { rowsRead rowsWritten readQueries writeQueries } } } } }`
+      dimensions { date } sum { rowsRead rowsWritten readQueries writeQueries } }
+    hours: d1AnalyticsAdaptiveGroups(limit: 400, filter: { databaseId: $database, date_geq: $near, date_leq: $to }, orderBy: [datetimeHour_ASC]) {
+      dimensions { datetimeHour } sum { rowsRead rowsWritten } }
+    statements: d1QueriesAdaptiveGroups(limit: 120, filter: { databaseId: $database, date_geq: $near, date_leq: $to }, orderBy: [sum_rowsRead_DESC]) {
+      count dimensions { query } sum { rowsRead rowsWritten } } } } }`
   try {
     const res = await fetchImpl(`${API_BASE}/graphql`, {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'user-agent': 'business-os-ops' },
-      body: JSON.stringify({ query, variables: { account: accountId, database: databaseId, from: day(D1_DAYS_BACK), to: day(0) } }),
+      body: JSON.stringify({ query, variables: { account: accountId, database: databaseId, from: day(D1_DAYS_BACK), to: day(0), near: day(D1_STATEMENT_DAYS) } }),
       signal: AbortSignal.timeout(timeoutMs),
     })
     let json = null
     try { json = JSON.parse(await res.text()) } catch { /* not JSON */ }
-    const groups = json?.data?.viewer?.accounts?.[0]?.d1AnalyticsAdaptiveGroups
+    const account = json?.data?.viewer?.accounts?.[0]
+    const groups = account?.d1AnalyticsAdaptiveGroups
     if (!res.ok || json?.errors?.length || !Array.isArray(groups)) return { ok: false, status: res.status, error: truncate(JSON.stringify(json?.errors ?? null), 500), days: [] }
-    return { ok: true, status: res.status, error: null, days: groups.map((group) => ({ date: group.dimensions.date, ...group.sum })) }
+    return { ok: true, status: res.status, error: null, days: groups.map((group) => ({ date: group.dimensions.date, ...group.sum })), hours: account.hours || [], statements: account.statements || [] }
   } catch (err) {
     return { ok: false, status: 0, error: err && err.name === 'TimeoutError' ? 'timed out' : 'no answer', days: [] }
   }

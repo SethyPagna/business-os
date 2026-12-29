@@ -360,7 +360,7 @@ function fakeAnalytics(answers) {
     const ask = (fetchImpl) => metrics.readD1Days({ fetchImpl, accountId: ACCOUNT, token: TOKEN, databaseId: id, today: new Date('2026-12-29T10:00:00Z') })
     const days = await ask(answering(200, good))
     assert.deepStrictEqual(days.days, [{ date: '2026-12-28', rowsRead: 7654321, rowsWritten: 43210, readQueries: 5, writeQueries: 6 }])
-    assert.deepStrictEqual(JSON.parse(calls[0].init.body).variables, { account: ACCOUNT, database: id, from: '2026-12-15', to: '2026-12-29' })
+    assert.deepStrictEqual(JSON.parse(calls[0].init.body).variables, { account: ACCOUNT, database: id, from: '2026-12-15', to: '2026-12-29', near: '2026-12-23' })
     for (const [status, body] of [[403, 'no'], [200, JSON.stringify({ data: null, errors: [{ message: 'not authorized' }] })], [200, 'not json']]) {
       const refused = await ask(answering(status, body))
       assert.ok(refused.ok === false && refused.days.length === 0, `${status} ${body}`)
