@@ -115,6 +115,7 @@ async function check(name, fn) {
     await world.run(async () => {
       for (let n = 0; n < 3; n += 1) assert.equal((await shop.sell({ items: [{ product: 106, quantity: 2 }], payment: [{ method: 'ABA', amount_usd: 5 }] })).status, 200)
       freeze('2031-01-20T18:45:00.000Z') // 01:45 on 21 January in Cambodia
+      world.exec("UPDATE user_sessions SET last_seen_at='2031-02-01 00:00:00'") // in use all the time: a sign-in ends after 30 days without use, and only this clock jumps, not the database's
       try {
         const items = [1, 2].map((id) => ({ id, expected_status: 'completed', expected_updated_at: shop.saleRow(id).updated_at, cancel: { reason: 'buyer_refused', fee_usd: 3, fee_khr: 12000 } }))
         const grouped = await shop.call('POST', '/api/sales/bulk-status', { client_request_id: 'm7-group-cancel', target_status: 'cancelled', items })

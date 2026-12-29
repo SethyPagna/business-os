@@ -75,6 +75,8 @@ const NAMED_COMPANIONS = {
   305: 'test-migration-0305-telegram-shift-report-sends-pure.cjs',
   // 0345 adds how a refund was paid back to returns; its companion applies the real chain, drives the return routes and pins the rules of the four columns.
   345: 'test-refund-parts-pure.cjs',
+  // 0348 lets three insert guards rest while a restore holds the shop; its companion applies the real chain and pins the three, word for word (the restore itself: test-restore-used-shop-pure.cjs).
+  348: 'test-restore-asks-every-guard-pure.cjs',
   // 0250 stores the multi-lot Revert watermark; its companion applies the real chain and pins the stored value.
   250: 'test-migration-0250-multilot-watermark-sqlite.cjs',
   251: 'test-loyalty-reset-watermark-native.cjs',

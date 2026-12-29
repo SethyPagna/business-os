@@ -2,7 +2,7 @@
 // A row can stand in a shop and still be refused when it is inserted again: an UPDATE is checked by other rules than an INSERT. A restore inserts every row
 // after it has emptied the tables, so such a rule must rest during a restore, or be known here with the reason why it cannot stop one.
 //   1. Every rule that can refuse an INSERT into a backed-up table: it rests (maintenance mode 'restore'), or it wants the permit a restore has, or it is in KNOWN.
-//   2. 0348 changes nothing but that rest.
+//   2. 0348_insert_guards_rest_in_a_restore.sql changes nothing but that rest.
 //   3. ops/queries/insert-guard-counts.sql counts the rows each rule that does not rest would refuse, written from the updates. After a new rule: run this with --write.
 //   4. No update since 0324 makes a rule stricter for the columns an older backup already has (UNIQUE, CHECK, NOT NULL, foreign keys): or it is in STRICTER.
 //   5. The tables that point at themselves are the two the restore defers the check for.
@@ -111,7 +111,7 @@ console.log('PASS two tables point at themselves; the restore waits with that ch
 
 // 3. the query file
 assert(counted.length <= 16, 'D1 lets a function have 32 arguments: cut the query in two')
-const query = `-- insert-guard-counts: one row per rule (name, n). Every n should be 0; send any other to whoever keeps the backups before a release.\n-- Written by cloudflare/scripts/test-restore-asks-every-guard-pure.cjs --write. Reads products, stock, received dates, damaged stock, shifts and branches once each; writes nothing.\nSELECT j.key AS name, j.value AS n FROM json_each(json_object(\n${counted.map(([name, count]) => `  '${name}', ${count}`).join(',\n')}\n)) AS j;\n`
+const query = `-- insert-guard-counts: one row per rule (name, n). Every n should be 0; send any other to whoever keeps the backups before a release.\n-- Written by cloudflare/scripts/test-restore-asks-every-guard-pure.cjs --write. Reads products, stock, received dates, damaged stock, shifts and branches once each; writes nothing.\n-- ops:min-rows 1\n-- ops:max-rows 60\n-- ops:max-rows-read 4000000\nSELECT j.key AS name, j.value AS n FROM json_each(json_object(\n${counted.map(([name, count]) => `  '${name}', ${count}`).join(',\n')}\n)) AS j;\n`
 if (process.argv.includes('--write')) fs.writeFileSync(QUERY, query)
 assert.equal(fs.readFileSync(QUERY, 'utf8').replace(/\r\n/g, '\n'), query, 'ops/queries/insert-guard-counts.sql is not what the updates say: run this test with --write')
 assert.deepEqual(all(query).map(({ name, n }) => [name, n]), counted.map(([name]) => [name, 0]))
