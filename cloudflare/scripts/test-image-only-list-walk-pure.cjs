@@ -1,7 +1,8 @@
 // Products for a person who may see only pictures, with read switch list_walk: the plain list takes its order from the kept index walk. The role must never see more
 // than with the switch off, so every answer is compared byte for byte, status and error codes too, through the real routes.
 //
-//   1. Every mix of the role's eight rights: the plain list (both sorts, page 2, last page, past the end, the opening), every filter it may and may not use, a typed text.
+//   1. No right, all eight, each alone, each missing: the plain list (both sorts, page 2, last page, past the end, the opening), every filter the role may and may not use, a typed
+//      text. Every one of the 256 mixes: the plain list and the opening. ALL_MIXES=1 asks every list of every mix (about ten minutes).
 //   2. No row holds a field its rights do not give.
 //   3. After a new product, a rename, a removal and a running promotion, and with another role asking before and after.
 //   4. Controls: the till's kept order used for this role, the projection forgotten, a filtered list answered from the plain order.
@@ -78,7 +79,9 @@ async function main() {
   }
 
   let asked = 0, walks = 0
-  for (let bits = 0; bits < 1 << RIGHTS.length; bits += 1) {
+  const every = (1 << RIGHTS.length) - 1
+  const asking = process.env.ALL_MIXES ? Array.from({ length: every + 1 }, (_, bits) => bits) : [0, every, ...RIGHTS.flatMap((_, i) => [1 << i, every ^ (1 << i)])]
+  for (const bits of asking) {
     const role = roleWith(bits)
     app.setUser(role)
     for (const template of LISTS) {
@@ -90,8 +93,8 @@ async function main() {
       if (!FILTERED.test(list) && off.status === 200) assert.ok(walked, `${list}: the plain list is walked`)
     }
   }
-  assert.ok(walks > 2000)
-  console.log(`ok  ${1 << RIGHTS.length} mixes of rights, ${asked} lists: same bytes, status and codes with the switch on and off; no field without its right`)
+  assert.ok(walks >= asking.length * 8)
+  console.log(`ok  ${asking.length} mixes of rights, ${asked} lists: same bytes, status and codes with the switch on and off; no field without its right`)
 
   // Every mix after every other with nothing cleared: what one role left in a cache never reaches the next.
   const shared = ['search?page=1&pageSize=7&sort=name_asc', 'bootstrap?page=1&pageSize=7']
