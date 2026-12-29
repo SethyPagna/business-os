@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
-import Upload from 'lucide-react/dist/esm/icons/upload.js'
-import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
+import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
+import PortalMenu from '../shared/PortalMenu.tsx'
 import { useApp, useSync } from '../../AppContext'
 import { ConflictIcon, CONFLICT_ICON_CLASS } from '../shared/ConflictIcon.ts'
 import ConfirmDialog from '../shared/ConfirmDialog.tsx'
@@ -270,16 +270,16 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
         {admin ? (
           <>
             <input ref={fileInput} type="file" accept=".json,application/json" className="hidden" onChange={(event) => void loadFile(event)} />
-            <button type="button" data-product-proposals-load className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-gray-200 text-gray-500 dark:border-zinc-700"
-              title={t('product_proposals_load') || 'Load proposals'} aria-label={t('product_proposals_load') || 'Load proposals'} onClick={() => fileInput.current?.click()}>
-              <Upload aria-hidden="true" className="h-4 w-4" />
-            </button>
-            {missing?.proposals ? (
-              <button type="button" data-product-proposals-remove className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-gray-200 text-gray-500 dark:border-zinc-700"
-                title={t('product_proposals_remove') || 'Remove proposals'} aria-label={t('product_proposals_remove') || 'Remove proposals'} onClick={() => void removeFile()}>
-                <Trash2 aria-hidden="true" className="h-4 w-4" />
-              </button>
-            ) : null}
+            <PortalMenu
+              align="right"
+              compact
+              triggerWrapperClassName="shrink-0"
+              trigger={<button type="button" data-product-proposals-menu className="flex h-8 items-center gap-1 rounded-lg border border-gray-200 px-2 text-xs font-medium text-gray-600 dark:border-zinc-700 dark:text-gray-300">{t('product_proposals_menu') || 'Proposals'}<ChevronDown aria-hidden="true" className="h-3.5 w-3.5" /></button>}
+              items={[
+                { label: t('product_proposals_load') || 'Load proposals', onClick: () => fileInput.current?.click() },
+                missing?.proposals ? { label: t('product_proposals_remove') || 'Remove proposals', onClick: () => void removeFile() } : null,
+              ]}
+            />
           </>
         ) : null}
       </div>

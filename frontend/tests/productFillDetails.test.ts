@@ -152,6 +152,17 @@ await runTest('the section: one read, the fill gated on manage_lookups, proposal
   for (const file of ['ProductFillDetailsList.tsx', 'ProductCategoryNames.tsx']) assert.doesNotMatch(read(`components/products/${file}`), /getProductMissingDetails|fillProductDetails\(/)
 })
 
+await runTest('load and remove proposals sit in one menu with words, for administrators only, and no bin that reads as deleting products', () => {
+  const section = read('components/products/ProductDataGapsSection.tsx')
+  assert.doesNotMatch(section, /trash/i)
+  const menu = section.slice(section.indexOf('{admin ? ('), section.indexOf('{step.view}'))
+  assert.match(menu, /<PortalMenu/)
+  assert.match(menu, /label: t\('product_proposals_load'\) \|\| 'Load proposals', onClick: \(\) => fileInput\.current\?\.click\(\)/)
+  assert.match(menu, /missing\?\.proposals \? \{ label: t\('product_proposals_remove'\) \|\| 'Remove proposals', onClick: \(\) => void removeFile\(\) \}/)
+  assert.match(menu, />\{t\('product_proposals_menu'\) \|\| 'Proposals'\}</)
+  assert.ok(en.product_proposals_menu && km.product_proposals_menu !== en.product_proposals_menu)
+})
+
 await runTest('both language packs carry every string', () => {
   const keys = ['conflict_type_no_unit', 'product_data_gaps_none_missing', 'product_fill_save', 'product_fill_confirm_title', 'product_fill_new', 'product_fill_unsure',
     'product_fill_keep', 'product_fill_keep_message', 'product_fill_saved', 'product_fill_stopped', 'product_fill_progress', 'product_fill_undone',
@@ -189,7 +200,7 @@ await runTest('an Undo that leaves some products says how many and which, on the
   assert.equal(keptSentence(['Hair gel'], t), '1 was changed meanwhile and stays: Hair gel')
   assert.equal(keptSentence(['A', 'B', 'C'], t), '3 were changed meanwhile and stay: A, B, C')
   assert.match(keptSentence(['A', 'B', 'C', 'D', 'E', 'F'], t), /^6 .*: A, B, C, D, E …$/)
-  for (const key of ['product_undo_kept', 'product_undo_kept_one']) assert.ok(en[key] && km[key] && km[key] !== en[key], key)
+  for (const key of ['product_fill_kept', 'product_fill_kept_one']) assert.ok(en[key] && km[key] && km[key] !== en[key], key)
   assert.match(read('components/products/ProductFillStep.tsx'), /keptSentence\(kept, t\)/)
   assert.equal(read('utils/actionHistory.ts').match(/api\.keptNotice\(kept\)/g)?.length, 2)
 })
