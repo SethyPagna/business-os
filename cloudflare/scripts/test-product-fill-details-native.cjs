@@ -189,17 +189,18 @@ const byId = id => list.products.find(p => p.id === id)
     assert.equal(JSON.parse(audit[0].details).count, 2)
   })
 
-  await check('Undo puts back exactly what was there, Redo re-applies, and a later edit refuses both', async () => {
+  await check('Undo puts back exactly what was there, Redo re-applies, and a later edit keeps that product and names it', async () => {
     const actor = { id: 7, name: 'Admin' }
     const payload = JSON.parse(db.prepare('SELECT undo_payload FROM action_history').get().undo_payload)
     await lib.replayProductFill(h.db, actor, 'undo', payload)
     assert.deepEqual([row(ids.startRare).brand, row(ids.startRare).brands, row(ids.startRare).brand_compact], [null, null, null])
-    await assert.rejects(lib.replayProductFill(h.db, actor, 'undo', payload), e => e.code === 'undo_record_changed' || e.code === 'undo_already_done')
+    assert.deepEqual((await lib.replayProductFill(h.db, actor, 'undo', payload)).kept, [], 'products already back are not reported')
     await lib.replayProductFill(h.db, actor, 'redo', payload)
     assert.equal(row(ids.startRare).brand, 'Rare Beauty')
     db.prepare("UPDATE products SET brand='Edited', brands='Edited' WHERE id = ?").run(ids.startRare)
-    await assert.rejects(lib.replayProductFill(h.db, actor, 'undo', payload), e => e.code === 'undo_record_changed')
-    assert.equal(row(ids.spelling).brand, 'Kérastase', 'a refused undo changes nothing')
+    assert.equal((await lib.replayProductFill(h.db, actor, 'undo', payload)).kept.length, 1)
+    assert.equal(row(ids.startRare).brand, 'Edited', 'the edited product stays')
+    assert.equal(row(ids.spelling).brand, null, 'the others go back')
     assert.ok(db.prepare("SELECT COUNT(*) n FROM audit_logs WHERE action = 'fill_details'").get().n >= 3, 'each replay is audited')
   })
 

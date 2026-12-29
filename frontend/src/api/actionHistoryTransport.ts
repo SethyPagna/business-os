@@ -155,6 +155,14 @@ async function localizeReplayRefusal(error: unknown, direction: 'undo' | 'redo')
   throw error
 }
 
+/** The sentence for an answer whose `kept` names products an Undo or Redo left as they are. */
+export async function keptNotice(names: string[]): Promise<string> {
+  const language = typeof document !== 'undefined' ? String(document.documentElement?.getAttribute('lang') || '').trim().toLowerCase() : ''
+  const pack = (language.startsWith('km') ? (await import('../lang/km.json')).default : (await import('../lang/en.json')).default) as Record<string, unknown>
+  const { keptSentence } = await import('../utils/productFillDetails.ts')
+  return keptSentence(names, (key) => (typeof pack[key] === 'string' ? pack[key] as string : undefined))
+}
+
 export function undoActionHistory(id: string | number, payload: ActionHistoryPayload = {}): Promise<unknown> {
   return route(
     `actionHistory:undo:${id}`,

@@ -8,7 +8,7 @@ import { build } from 'esbuild'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
-  blurredValue, boxValue, fieldCounts, fillChunks, itemMoves, mergeChoice, mergePlan, missingItems, nameGroups, nameItems, promoWarning, rowTicked, saveInChunks,
+  blurredValue, boxValue, fieldCounts, fillChunks, itemMoves, keptSentence, mergeChoice, mergePlan, missingItems, nameGroups, nameItems, promoWarning, rowTicked, saveInChunks,
   shownFields, typedValue, validValue, type RowEdit,
 } from '../src/utils/productFillDetails.ts'
 import type { ProductFillItem, ProductMissingRow, ProductNameChange } from '../src/api/productWriteTransport.ts'
@@ -182,6 +182,16 @@ await runTest('the confirm window names the promotions that hold an old or a new
   for (const key of ['product_fill_promo', 'product_fill_promos']) assert.ok(en[key] && km[key] && km[key] !== en[key], key)
   assert.match(read('components/products/ProductFillStep.tsx'), /promoWarning\(promotions, itemMoves\(asking\.items\), t\)/)
   assert.match(read('components/products/ProductBrandDoubles.tsx'), /promoWarning\(promotions, plan\.flatMap/)
+})
+
+await runTest('an Undo that leaves some products says how many and which, on the page and in History', () => {
+  const t = (key: string) => en[key]
+  assert.equal(keptSentence(['Hair gel'], t), '1 was changed meanwhile and stays: Hair gel')
+  assert.equal(keptSentence(['A', 'B', 'C'], t), '3 were changed meanwhile and stay: A, B, C')
+  assert.match(keptSentence(['A', 'B', 'C', 'D', 'E', 'F'], t), /^6 .*: A, B, C, D, E …$/)
+  for (const key of ['product_undo_kept', 'product_undo_kept_one']) assert.ok(en[key] && km[key] && km[key] !== en[key], key)
+  assert.match(read('components/products/ProductFillStep.tsx'), /keptSentence\(kept, t\)/)
+  assert.equal(read('utils/actionHistory.ts').match(/api\.keptNotice\(kept\)/g)?.length, 2)
 })
 
 await runTest('two spellings: a group with a clear target starts ticked, a tie waits for a choice', () => {

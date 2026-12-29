@@ -141,6 +141,14 @@ export function promoWarning(promotions: ProductPromotionName[], moves: NameMove
   return text.replace('{names}', () => listed)
 }
 
+/** The products an Undo left as they are (the answer's `kept`), in one sentence. */
+export function keptSentence(names: string[], t: (key: string) => string | undefined): string {
+  const listed = names.slice(0, 5).join(', ') + (names.length > 5 ? ' …' : '')
+  const text = names.length === 1 ? t('product_undo_kept_one') || '{count} was changed meanwhile and stays: {names}'
+    : t('product_undo_kept') || '{count} were changed meanwhile and stay: {names}'
+  return text.replace('{count}', () => String(names.length)).replace('{names}', () => listed)
+}
+
 // --- one press, many batches ------------------------------------------------------------------------------------------------------
 
 export function fillChunks<T>(items: T[], size = PRODUCT_FILL_CHUNK): T[][] {

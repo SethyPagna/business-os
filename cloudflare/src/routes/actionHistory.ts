@@ -759,6 +759,7 @@ async function completeServerHistoryTransition(c: Context<{ Bindings: Env; Varia
       applied,
       item: row ? await mapRow(row, user, c.env) : null,
       payload,
+      ...(effects.kept?.length ? { kept: effects.kept } : {}),
     }, user))
   } catch (error) {
     const stockGuard = productStockGuardError(error)

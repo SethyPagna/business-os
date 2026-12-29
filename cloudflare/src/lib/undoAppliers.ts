@@ -110,6 +110,8 @@ export interface UndoApplierEffects {
   broadcasts: Array<{ channel: BroadcastChannel; payload: Record<string, unknown> }>
   /** Removed products this step brought back, removed again or left on sale, by name (lib/removedProducts.ts): the route adds them to its answer. */
   products?: ProductNotes
+  /** Products a replay left as they are because they were changed meanwhile, by name: the route adds them to its answer. */
+  kept?: string[]
 }
 
 /** Send a peer broadcast now, or record it for the route to send after its bump. */
@@ -4677,7 +4679,8 @@ const APPLIERS: Record<string, UndoApplierDef> = {
       if (!ctx.user) throw new UndoConflictError('The signed-in user is required to replay this action.')
       const { BRAND_LIBRARY_CHANGED, replayProductFill } = await import('./productFillDetails')
       const { actorId } = await import('./actorSnapshot')
-      const ids = await replayProductFill(getDb(ctx.env), { id: actorId(ctx.user), name: actorSnapshot(ctx.user) }, ctx.direction, payload)
+      const { ids, kept } = await replayProductFill(getDb(ctx.env), { id: actorId(ctx.user), name: actorSnapshot(ctx.user) }, ctx.direction, payload)
+      if (ctx.effects) ctx.effects.kept = kept
       await bumpChange(ctx, payload.library ? ['products', 'settings'] : ['products'])
       await announceChange(ctx, 'products', { action: 'update', id: ids[0] })
       if (payload.library) await announceChange(ctx, 'settings', BRAND_LIBRARY_CHANGED)

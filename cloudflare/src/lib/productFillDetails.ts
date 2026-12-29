@@ -767,7 +767,52 @@ export async function replaceBrandRecorded(db: Db, actor: ConflictActor, from: s
   return { products: changes.length, action_history_id: Number(results[2 + plan.statements.length]?.meta?.last_row_id ?? 0) }
 }
 
-export async function replayProductFill(db: Db, actor: ConflictActor, direction: 'undo' | 'redo', payload: Record<string, unknown>): Promise<number[]> {
+const COMPARED = ['brand', 'brands', 'category', 'categories', 'unit', 'barcode'] as const
+
+/** NULL is empty text, and an empty second list says what the first column says, so an edit that writes it out changed nothing. */
+function plain(values: Values, column: string): string {
+  const first = column === 'categories' ? values.category : column === 'brands' ? values.brand : null
+  return String(values[column] || first || '')
+}
+
+const holds = (current: Values, side: Values): boolean =>
+  COMPARED.every((column) => side[column] === undefined || plain(current, column) === plain(side, column))
+
+export type ReplayResult = { ids: number[]; kept: string[] }
+
+/**
+ * A save of many products is put back one by one: every product that still holds what the save wrote gets its old values, one
+ * already back is left, and any other is left as it is and named.
+ */
+async function replayStep(db: Db, actor: ConflictActor, direction: 'undo' | 'redo', rows: Change[], retried = false): Promise<ReplayResult> {
+  const back = direction === 'undo'
+  const found = await db.prepare(`SELECT id, name, brand, brands, brand_compact, category, categories, unit, unit_normalized, barcode FROM products
+    WHERE id IN (SELECT value FROM json_each(@ids))`).all<Values & { id: number; name: string | null }>({ ids: JSON.stringify(rows.map((row) => row.id)) })
+  const current = new Map(found.map((row) => [Number(row.id), row as unknown as Values]))
+  const writes: Array<{ id: number; from: Values; to: Values }> = []
+  const kept: string[] = []
+  for (const row of rows) {
+    const now = current.get(row.id)
+    const target = back ? row.before : row.after
+    if (now && holds(now, back ? row.after : row.before)) writes.push({ id: row.id, from: now, to: target })
+    else if (!now || !holds(now, target)) kept.push(now?.name ?? `#${row.id}`)
+  }
+  const ids = writes.map((write) => write.id)
+  try {
+    await db.batch([
+      ...(writes.length ? writeStatements(writes) : []),
+      buildAuditStatement(actor.id, actor.name, 'fill_details', 'product', null, { direction, count: writes.length, kept: kept.length, products: ids }),
+      ordinaryBusinessMaintenanceGuard,
+    ])
+  } catch (error) {
+    if (!isChangedError(error)) throw error
+    if (!retried) return replayStep(db, actor, direction, rows, true)
+    throw new ProductConflictReplayError('These products changed while saving. Try again.', 'undo_record_changed')
+  }
+  return { ids: ids.length ? ids : rows.map((row) => row.id), kept }
+}
+
+export async function replayProductFill(db: Db, actor: ConflictActor, direction: 'undo' | 'redo', payload: Record<string, unknown>): Promise<ReplayResult> {
   const back = direction === 'undo'
   if (payload.dismissed !== undefined) {
     const entries = Array.isArray(payload.dismissed) ? payload.dismissed as Dismissal[] : []
@@ -777,11 +822,12 @@ export async function replayProductFill(db: Db, actor: ConflictActor, direction:
       buildAuditStatement(actor.id, actor.name, back ? 'conflict_unmark' : 'conflict_mark', 'product', entries[0].value, { direction }),
       ordinaryBusinessMaintenanceGuard,
     ])
-    return entries.map((entry) => Number(entry.value))
+    return { ids: entries.map((entry) => Number(entry.value)), kept: [] }
   }
   const rows = Array.isArray(payload.rows) ? payload.rows as Change[] : []
   const known = (values: unknown) => Boolean(values) && Object.keys(values as Values).every((column) => ALL_COLUMNS.includes(column))
   if (!rows.length || rows.some((row) => !Number.isInteger(row?.id) || !known(row.before) || !known(row.after))) throw unreadable()
+  if (payload.step === 1) return replayStep(db, actor, direction, rows)
   const library = payload.library as LibraryChange | undefined
   try {
     await db.batch([
@@ -795,5 +841,5 @@ export async function replayProductFill(db: Db, actor: ConflictActor, direction:
     throw new ProductConflictReplayError(
       `A product changed after this action, so it can no longer be ${back ? 'undone' : 'redone'}. Nothing was changed.`, 'undo_record_changed')
   }
-  return rows.map((row) => row.id)
+  return { ids: rows.map((row) => row.id), kept: [] }
 }
