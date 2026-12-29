@@ -35,6 +35,8 @@ export const PAGE_ROWS = 500
 export const SEARCH_TERMS = Object.freeze(['cream', 'serum', 'lotion', 'ក្រែម', 'សាប៊ូ', 'rea', 'oti'])
 export const POLL_MS = 20_000
 export const WAIT_MINUTES = 100
+// `unlock` takes a comparison that began 16 minutes after the lock; `begin` asks for one a minute later.
+const SETTLE_MINUTES = 16
 const DEVICE_TABLES = ['trusted_devices', 'shop_devices']
 const JOB_ID = /^[A-Za-z0-9_-]{8,64}$/
 const ENDED = new Set(['verified', 'failed', 'aborted', 'stalled'])
@@ -59,13 +61,25 @@ export const NEXT = Object.freeze({
   key: 'next step: put the same key on GitHub and on the Worker',
   older: 'next step: publish the old version first, then run open-old',
   apply: 'next step: tick apply to open the old database',
+  beforeSwitch: 'next step: publish the version before the switch, run verify, then publish the switch again',
+  abortTurso: 'next step: run abort; the next try needs an empty Turso database',
+  abortD1: 'next step: run abort; the next try needs an empty D1 database',
+  againTurso: 'next step: run begin again on an empty Turso database',
+  againD1: 'next step: run begin again on an empty D1 database',
   stop: 'next step: stop and give the encrypted report to the builder',
 })
 const REFUSAL_NEXT = {
   move_already_started: NEXT.status, unknown_job: NEXT.status, bad_job_id: NEXT.jobId, actor_not_permitted: NEXT.actor,
   shift_open: NEXT.shift, people_active: NEXT.people, maintenance_active: NEXT.work, work_in_progress: NEXT.work,
-  lock_left: NEXT.abort, verify_again: NEXT.verify, not_verified: NEXT.status, not_the_new_database: NEXT.switchFirst,
-  not_the_old_database: NEXT.live, target_is_live: NEXT.live, target_unreadable: NEXT.unreadable, job_needs_new_target: NEXT.abort,
+  lock_left: NEXT.abort, verify_again: NEXT.beforeSwitch, source_not_d1: NEXT.beforeSwitch, source_not_turso: NEXT.beforeSwitch, not_verified: NEXT.status,
+  not_the_new_database: NEXT.switchFirst, not_the_old_database: NEXT.live, target_is_live: NEXT.live, target_unreadable: NEXT.unreadable, job_needs_new_target: NEXT.abortTurso,
+}
+
+/** The failures a job cannot be resumed from, read from the app's own list so that there is one copy. */
+export function verdictCodes(source = fs.readFileSync(path.join(CLOUDFLARE_DIR, 'src', 'lib', 'dbCopy.ts'), 'utf8')) {
+  const found = /const VERDICTS = new Set\(\[([^\]]*)\]\)/.exec(source)
+  if (!found) throw new OpsError('verdict-list-missing', 'The list of verdicts in dbCopy.ts was not found.')
+  return new Set([...found[1].matchAll(/'([a-z_]+)'/g)].map((match) => match[1]))
 }
 
 // The Worker's ids, codes, phases and table names are fixed words; anything else is not printed.
@@ -110,8 +124,11 @@ export function tableResults(answer) {
 
 const RESULT_WORD = { same: 'PASS', differs: 'FAIL', 'not copied': 'SKIPPED', 'not compared yet': 'unknown' }
 
-/** Asks until the job ends or the time is up; the last answer, and the lines of the end. */
-async function watch({ send, jobId, direction, now, pause, waitMinutes, out }) {
+/**
+ * Asks until the job ends or the time is up; the last answer, and the lines of the end. With `finish` (begin), a comparison
+ * that began too early for `unlock` is asked for once more, within the same time.
+ */
+async function watch({ send, jobId, direction, now, pause, waitMinutes, out, finish = false }) {
   const begun = now()
   let printed = ''
   let missed = 0
@@ -133,6 +150,18 @@ async function watch({ send, jobId, direction, now, pause, waitMinutes, out }) {
       if (line !== printed) {
         printed = line
         say('phase {phase}, tables done {done} of {total}, minutes {minutes}', { phase: word(job.phase), done: count(done), total: count(total), minutes: count(job.lockMinutes ?? minutes) })
+      }
+      if (finish && job.state === 'verified' && job.comparisonLateEnough === false && job.lockMinutes !== undefined) {
+        finish = false
+        say('the comparison began too early; verify runs once, at minute {minute} after the lock', { minute: SETTLE_MINUTES + 1 })
+        const at = now() + (SETTLE_MINUTES + 1 - job.lockMinutes) * 60000
+        while (now() < at && now() - begun < waitMinutes * 60000) await pause(POLL_MS)
+        if (now() >= at) {
+          const sent = await ask(send, 'verify', { jobId }, direction)
+          if (sent.answered && !sent.ok) return refused(out, sent)
+          if (!sent.answered) say('no answer to verify; asking status, verify is not sent again')
+        }
+        continue
       }
       if (ENDED.has(job.state)) return ended(out, job, minutes)
     }
@@ -174,9 +203,13 @@ function ended(out, job, minutes) {
     const table = tables.find((one) => one.name === name)
     out.lines.push(['table {name}: {result}', { name: word(name), result: table ? RESULT_WORD[table.result] : 'absent' }])
   }
+  const back = job.direction === 'to-d1'
   if (job.state === 'stalled') return fail(out, NEXT.resume)
-  if (job.state === 'aborted') return fail(out, NEXT.again)
-  if (job.state === 'failed') return fail(out, NEXT.resume)
+  if (job.state === 'aborted') return fail(out, back ? NEXT.againD1 : NEXT.againTurso)
+  if (job.state === 'failed') {
+    const differs = differing.size > 0 || verdictCodes().has(job.failure?.code)
+    return fail(out, differs ? (back ? NEXT.abortD1 : NEXT.abortTurso) : NEXT.resume)
+  }
   out.ok = true
   if (job.lockMinutes !== undefined) out.lines.push(['minutes since the lock: {minutes}', { minutes: count(job.lockMinutes) }])
   if (job.comparisonLateEnough === undefined) {
@@ -185,7 +218,9 @@ function ended(out, job, minutes) {
     out.next = NEXT.later
   } else if (job.lockMinutes !== undefined) {
     out.lines.push(['unlock will accept this comparison: {answer}', { answer: job.comparisonLateEnough === true }])
-    if (!job.comparisonLateEnough) out.next = NEXT.verify
+    if (!job.comparisonLateEnough) out.next = job.lockMinutes < SETTLE_MINUTES ? NEXT.later : NEXT.verify
+  } else {
+    out.lines.push(['no lock of this job: the shop is open on the database in use'])
   }
   return out
 }
@@ -201,7 +236,7 @@ export async function runCopy({ mode, jobId: typed, direction, actorUserId, send
   let jobId = String(typed || '').trim()
   if (jobId && !JOB_ID.test(jobId)) return fail(out, NEXT.jobId)
   const named = () => { out.jobId = jobId; say('job id {jobId}', { jobId: word(jobId) }) }
-  const watching = () => watch({ send, jobId, direction, now, pause, waitMinutes, out })
+  const watching = (finish) => watch({ send, jobId, direction, now, pause, waitMinutes, out, finish })
 
   if (mode === 'begin') {
     const answer = await call(send, 'begin', { direction, actorId: needActor(), pageRows: PAGE_ROWS, searchTerms: SEARCH_TERMS })
@@ -215,7 +250,7 @@ export async function runCopy({ mode, jobId: typed, direction, actorUserId, send
     }
     jobId = String(answer.json.jobId)
     named()
-    return watching()
+    return watching(true)
   }
   if (!jobId) {
     if (mode !== 'status') return fail(out, NEXT.jobId)

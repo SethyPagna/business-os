@@ -80,15 +80,16 @@ async function wholeMove() {
   has(begun.log, 'state: verified')
   has(begun.log, 'table trusted_devices: PASS')
   has(begun.log, 'table shop_devices: PASS')
-  has(begun.log, 'unlock will accept this comparison: no')
-  has(begun.log, 'next step: run verify with this job id')
+  has(begun.log, 'the comparison began too early; verify runs once, at minute 17 after the lock')
+  has(begun.log, 'unlock will accept this comparison: yes')
   has(begun.log, 'database-copy begin verdict: PASS')
+  assert.ok(!begun.log.includes('next step'), begun.log)
+  assert.equal(world.asked.filter(([action]) => action === 'verify').length, 1, 'begin sends verify once')
   assert.match(begun.log, /^phase rows, tables done \d+ of \d+, minutes \d+$/m)
   assert.match(begun.log, /^minutes since the lock: \d+$/m)
   assert.equal(begun.out.tables.length, begun.out.answer.tables.length)
   assert.deepEqual(begun.out.tables.filter((table) => !['same', 'not copied'].includes(table.result)), [], 'every table has a result')
 
-  world.later(17)
   const again = await world.task('verify', { jobId })
   has(again.log, 'unlock will accept this comparison: yes')
   has(again.log, 'database-copy verify verdict: PASS')
@@ -172,7 +173,7 @@ async function lostBegin() {
   has(aborted.log, 'copy job stopped: yes')
   const after = await world.task('status', { jobId })
   has(after.log, 'state: aborted')
-  has(after.log, 'next step: run begin again')
+  has(after.log, 'next step: run begin again on an empty Turso database')
 
   const never = await world.task('begin', { send: async (action, text) => { if (action === 'begin') throw new Error('no network'); return world.send_(action, text) } })
   has(never.log, 'next step: run begin again')
@@ -196,8 +197,94 @@ async function olderAnswers() {
   has(run.log, 'next step: run verify 16 minutes after the lock')
   has(run.log, 'database-copy begin verdict: PASS')
   assert.ok(!run.log.includes('since the lock:') && !run.log.includes('will accept'), run.log)
+  assert.ok(!world.asked.some(([action]) => action === 'verify'), 'nothing is verified on a guess')
   world.close()
   console.log('PASS without the newer answers the log gives phase and minutes of the run and says to verify after 16 minutes')
+}
+
+/** A lost answer to the verify of `begin`: status is asked, and verify is not sent twice. */
+async function lostVerify() {
+  const world = await boot()
+  world.idle()
+  let sent = 0
+  const lost = async (action, text) => {
+    const answer = await world.send_(action, text)
+    if (action === 'verify') { sent += 1; throw new Error('the answer was lost') }
+    return answer
+  }
+  const run = await world.task('begin', { send: lost })
+  has(run.log, 'no answer to verify; asking status, verify is not sent again')
+  has(run.log, 'unlock will accept this comparison: yes')
+  has(run.log, 'database-copy begin verdict: PASS')
+  assert.equal(sent, 1)
+  world.close()
+  console.log('PASS a lost verify of begin is not sent again')
+}
+
+/** A copy checked too early: what status says, and the way that works once the switch release is live. */
+async function tooEarly() {
+  const world = await boot()
+  world.idle()
+  const jobId = (await world.task('begin', { perWait: 0, waitMinutes: 0 })).out.jobId
+  await world.drain()
+  const soon = await world.task('status', { jobId })
+  has(soon.log, 'unlock will accept this comparison: no')
+  has(soon.log, 'next step: run verify 16 minutes after the lock')
+  assert.ok(!soon.log.includes('shop is open'), 'the lock is held')
+  assert.ok(!world.asked.some(([action]) => action === 'verify'), 'only begin verifies by itself')
+  world.later(17)
+  const later = await world.task('status', { jobId })
+  has(later.log, 'next step: run verify with this job id')
+
+  const onD1 = world.env
+  world.env = { ...onD1, DB_BACKEND: 'libsql' }
+  await world.restart()
+  const way = 'next step: publish the version before the switch, run verify, then publish the switch again'
+  const unlock = await world.task('unlock', { jobId })
+  has(unlock.log, 'refused: verify_again')
+  has(unlock.log, way)
+  const verify = await world.task('verify', { jobId })
+  has(verify.log, 'refused: source_not_d1')
+  has(verify.log, way)
+
+  world.env = onD1
+  await world.restart()
+  has((await world.task('verify', { jobId, perWait: 100 })).log, 'unlock will accept this comparison: yes')
+  world.env = { ...onD1, DB_BACKEND: 'libsql' }
+  await world.restart()
+  const before = await world.task('status', { jobId })
+  assert.ok(!before.log.includes('shop is open'), before.log)
+  // The answer to unlock is lost; the person asks status.
+  const lost = async (action, text) => { const answer = await world.send_(action, text); if (action === 'unlock') throw new Error('lost'); return answer }
+  has((await world.task('unlock', { jobId, send: lost })).log, 'next step: run status with this job id')
+  const after = await world.task('status', { jobId })
+  has(after.log, 'no lock of this job: the shop is open on the database in use')
+  has(after.log, 'database-copy status verdict: PASS')
+  world.close()
+  console.log('PASS too early is said by the minute; after the switch the step printed is the one that works; an open shop is said')
+}
+
+/** A job that differs cannot be resumed; any other failure can. */
+async function failures() {
+  const mod = await load()
+  assert.ok(mod.verdictCodes().has('source_changed') && mod.verdictCodes().has('figures_differ') && !mod.verdictCodes().has('network'))
+  const world = await boot()
+  world.idle()
+  const jobId = (await world.task('begin', { perWait: 0, waitMinutes: 0 })).out.jobId
+  await world.drain()
+  world.server.db.exec("UPDATE roles SET name = name || ' changed' WHERE id = (SELECT MIN(id) FROM roles)")
+  world.later(17)
+  const found = await world.task('verify', { jobId, perWait: 100 })
+  has(found.log, 'differs: roles')
+  has(found.log, 'next step: run abort; the next try needs an empty Turso database')
+  has(found.log, 'database-copy verify verdict: FAIL')
+  has((await world.task('resume', { jobId })).log, 'refused: job_needs_new_target')
+
+  const answering = (failure) => async () => ({ status: 200, json: { ok: true, jobId, direction: 'to-turso', state: 'failed', phase: failure.phase, failure, tables: [], figures: [], search: [] } })
+  has((await world.task('status', { jobId, send: answering({ phase: 'finish', table: null, code: 'internal' }) })).log, 'next step: run resume with this job id')
+  has((await world.task('status', { jobId, send: answering({ phase: 'finish', table: null, code: 'search_differs' }) })).log, 'next step: run abort; the next try needs an empty Turso database')
+  world.close()
+  console.log('PASS a difference says abort and an empty database; another failure says resume')
 }
 
 /** D1 runs one command as one transaction. */
@@ -362,7 +449,7 @@ async function dark() {
 }
 
 ;(async () => {
-  const all = [dark, liveVersion, wholeMove, refusals, lostBegin, olderAnswers, openOld]
+  const all = [dark, liveVersion, wholeMove, refusals, lostBegin, olderAnswers, lostVerify, tooEarly, failures, openOld]
   const named = process.argv.slice(2)
   for (const check of all) if (!named.length || named.includes(check.name)) await check()
   console.log('\nOK')
