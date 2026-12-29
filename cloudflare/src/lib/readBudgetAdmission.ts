@@ -8,8 +8,8 @@ import { getSessionUser } from './auth'
 import { getPlanLimits, type PlanLimits } from './planTier'
 import { alertDetailOf, governorAlerter } from './readBudgetAlert'
 import { nextUtcMidnight } from './d1DailyLimit'
-import { governorCounter, type FlushEnv } from './readBudgetCount'
-import type { GovernorMode, GovernorReading } from './readBudget'
+import { governorCounter, hasMonthlyAllowance, type FlushEnv } from './readBudgetCount'
+import { nextMonthStart, type GovernorMode, type GovernorReading } from './readBudget'
 import { admissionOf, DAILY_LIMIT_REPORTS_PAUSED, DAILY_LIMIT_SALES_ONLY, routeClassOf, type RouteReadClass } from './readBudgetRoutes'
 import { requestMetricsOf } from './requestMetrics'
 
@@ -18,6 +18,25 @@ export const BUDGET_HEADER = 'X-BOS-Budget'
 const REFUSAL_TEXT: Record<string, string> = {
   [DAILY_LIMIT_REPORTS_PAUSED]: "Big reports, long date ranges and exports are paused until 07:00 (Cambodia time) because today's database allowance is nearly used.",
   [DAILY_LIMIT_SALES_ONLY]: "Only selling, payments, returns, shifts, sign-in, receipts and Stock In work until 07:00 (Cambodia time) because today's database allowance is nearly used.",
+}
+
+const MONTH_TEXT: Record<string, string> = {
+  [DAILY_LIMIT_REPORTS_PAUSED]: "Big reports, long date ranges and exports are paused until the 1st because this month's database allowance is nearly used.",
+  [DAILY_LIMIT_SALES_ONLY]: "Only selling, payments, returns, shifts, sign-in, receipts and Stock In work until the 1st because this month's database allowance is nearly used.",
+}
+const DAY_SECONDS = 86_400
+
+/** The month of a Turso database pauses whatever the plan and with the switch at shadow too: at its limit nothing works, selling included. Null: go on. */
+async function monthRefusal(c: Context<{ Bindings: Env }>, routeClass: RouteReadClass): Promise<Response | null> {
+  // A new isolate asks before a big report; for anything else it learns the month after the answer.
+  const reading = routeClass === 'H' ? await governorCounter.learnedMonth(c.env) : governorCounter.monthReading(c.env)
+  const decision = reading ? admissionOf(routeClass, reading.zone) : { serve: true as const }
+  if (!reading || decision.serve || !(await getSessionUser(c))) return null
+  flag(c, 'governor_refused', 'on')
+  const resetsAt = nextMonthStart()
+  c.header('Retry-After', String(Math.min(DAY_SECONDS, Math.max(1, Math.ceil((Date.parse(resetsAt) - Date.now()) / 1000)))))
+  c.header(BUDGET_HEADER, budgetHeaderValue(reading, decision.code))
+  return c.json({ success: false, code: decision.code, error: MONTH_TEXT[decision.code], resetsAt }, 429)
 }
 
 export function budgetHeaderValue(reading: GovernorReading | null, would: string): string {
@@ -44,6 +63,10 @@ export async function readBudgetAdmission(c: Context<{ Bindings: Env }>, next: N
   let routeClass: RouteReadClass = 'N'
   try {
     mode = await governorCounter.followMode(env)
+    if (hasMonthlyAllowance(env)) {
+      const refusal = await monthRefusal(c, routeClassOf(c.req.method, c.req.path, c.req.query(), getPlanLimits(env)))
+      if (refusal) return refusal
+    }
     if (mode === 'off') return next()
     plan = getPlanLimits(env)
     routeClass = routeClassOf(c.req.method, c.req.path, c.req.query(), plan)
@@ -74,7 +97,7 @@ export async function readBudgetAdmission(c: Context<{ Bindings: Env }>, next: N
     setHeader(c, BUDGET_HEADER, budgetHeaderValue(reading, would))
     const attempted = requestMetricsOf(c)?.invocation.attemptedCalls ?? 0
     afterResponse(c, governorCounter.modeRefreshDue(plan, attempted), () => governorCounter.refreshMode(env))
-    afterResponse(c, governorCounter.refreshDue(plan, attempted), () => governorCounter.refreshUsage(env as unknown as FlushEnv))
+    afterResponse(c, governorCounter.refreshDue(plan, attempted, env), () => governorCounter.refreshUsage(env as unknown as FlushEnv))
     announceZone(c, env, plan, reading, mode === 'on' && plan.governorEnforces, attempted)
   } catch (error) {
     console.warn('governor after-response work failed; the response stands', error instanceof Error ? error.message : String(error))
@@ -101,6 +124,8 @@ function announceZone(c: Context, env: Env, plan: PlanLimits, reading: GovernorR
  */
 export async function governorAllowsBackground(env: Env): Promise<boolean> {
   const plan = getPlanLimits(env)
+  const month = await governorCounter.learnedMonth(env, true)
+  if (month && (month.zone === 'red' || month.zone === 'black')) return false
   await governorCounter.followMode(env)
   if (governorCounter.modeRefreshDue(plan, 1)) await governorCounter.refreshMode(env)
   if (governorCounter.modeNow() !== 'on' || !plan.governorEnforces) return true

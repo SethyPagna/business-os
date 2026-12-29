@@ -6,7 +6,7 @@
 // the write allowance, seeded at 69.9 / 70 / 84.9 / 85 / 94.9 / 95 per cent (the edge levels sit 0.05 per cent inside their band, so a few warm-up rows
 // cannot move them; the exact edge is pinned by the pure zone test):
 //  * shadow: nothing is refused, X-BOS-Budget names the stage and the would-be decision, on authenticated /api responses only;
-//  * on: red refuses H with 429 daily_limit_reports_paused, black refuses H and N with 429 daily_limit_sales_only, P is served at every stage;
+//  * on: red refuses H with 429 read_budget_shed, black refuses H and N with 429 read_budget_reserved, P is served at every stage;
 //  * a 429 makes no D1 call after the session lookup;
 //  * observe is invisible: the same requests with the switch off and in shadow on a day seeded at 96 per cent answer the same status and body, make the same
 //    D1 calls and read the same rows, whatever the class; a sale and a stock receiving do the same in shadow and in on at 96 per cent as with the switch off;
@@ -32,10 +32,10 @@ const WRITE_LIMIT = 100_000
 const RESOURCES = ['d1_rows_read', 'd1_rows_written']
 const LEVELS = [['69.9', 69.9, 'green'], ['70', 70.05, 'amber'], ['84.9', 84.9, 'amber'], ['85', 85.05, 'red'], ['94.9', 94.9, 'red'], ['95', 95.05, 'black']]
 const PROBES = [
-  ['P', '/api/branches'], ['P', '/api/settings'], ['N', '/api/users'], ['N', '/api/sales?startDate=2026-12-01&endDate=2026-12-01'], ['N', '/api/inventory-checks/products?sortBy=name'],
+  ['P', '/api/branches'], ['P', '/api/settings'], ['P', '/api/users'], ['P', '/api/sales?startDate=2026-12-01&endDate=2026-12-01'], ['N', '/api/promotions'], ['N', '/api/transfers'], ['N', '/api/inventory-checks/products?sortBy=name'],
   ['H', '/api/reports/overview'], ['H', '/api/sales'], ['H', '/api/inventory-checks/products?sortBy=stock'],
 ]
-const refusedBy = { green: () => null, amber: () => null, red: (c) => (c === 'H' ? 'daily_limit_reports_paused' : null), black: (c) => (c === 'P' ? null : 'daily_limit_sales_only') }
+const refusedBy = { green: () => null, amber: () => null, red: (c) => (c === 'H' ? 'read_budget_shed' : null), black: (c) => (c === 'P' ? null : 'read_budget_reserved') }
 
 const reds = []
 const check = (ok, message) => { if (!ok) reds.push(message) }
@@ -265,7 +265,7 @@ async function paidPhase(patches) {
     for (const [cls, url] of PROBES.filter(([c]) => c !== 'P')) {
       const r = await call(paid, 'GET', url)
       check(r.status !== 429, `paid: ${cls} ${url} was refused`)
-      check(r.would === 'daily_limit_sales_only', `paid: ${cls} ${url} reported would=${r.would}`)
+      check(r.would === 'read_budget_reserved', `paid: ${cls} ${url} reported would=${r.would}`)
     }
   } finally { await paid.dispose() }
 }

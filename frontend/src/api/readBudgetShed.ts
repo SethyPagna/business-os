@@ -53,6 +53,12 @@ export function businessClockText(at: number): string {
   return `${part('hour')}:${part('minute')}`
 }
 
+/** A pause that ends after more than a day (the month's allowance) is told by its date, dd/mm/yyyy, on the same clock. */
+function pauseEndText(at: number, now: number): string {
+  if (at - now <= MAX_RETRY_SECONDS * 1000) return businessClockText(at)
+  return new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: BUSINESS_TIME_ZONE }).format(new Date(at))
+}
+
 export function readBudgetSentence(template: string, timeText: string): string {
   return template.split('{time}').join(timeText)
 }
@@ -87,7 +93,7 @@ export function noteReadBudgetShed(input: { code: ReadBudgetCode; method: string
   const retryUntil = now + input.retryAfter * 1000
   const reset = typeof input.resetsAt === 'string' ? Date.parse(input.resetsAt) : NaN
   const expiresAt = Number.isFinite(reset) && reset > now ? Math.min(reset, now + MAX_RETRY_SECONDS * 1000) : retryUntil
-  const next: ReadBudgetPause = { code: input.code, timeText: businessClockText(expiresAt), expiresAt }
+  const next: ReadBudgetPause = { code: input.code, timeText: pauseEndText(Number.isFinite(reset) && reset > now ? reset : retryUntil, now), expiresAt }
   if (String(input.method).toUpperCase() === 'GET' || String(input.method).toUpperCase() === 'HEAD') {
     if (holds.size >= MAX_HELD_REQUESTS) for (const [key, hold] of holds) if (hold.until <= now) holds.delete(key)
     if (holds.size < MAX_HELD_REQUESTS) holds.set(requestKey(input.method, input.path), { until: retryUntil, pause: next })

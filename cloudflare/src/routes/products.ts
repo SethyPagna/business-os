@@ -449,12 +449,14 @@ type ImageOnlyList = {
   grants: ImageOnlyGrants
 }
 
-async function loadImageOnlyList(env: Env, user: SessionUser, rawQuery: Record<string, string>, extraKeys: readonly string[] = [], facetCache?: ImageOnlyFacetCacheContext): Promise<ImageOnlyList> {
+async function loadImageOnlyList(env: Env, user: SessionUser, rawQuery: Record<string, string>, extraKeys: readonly string[] = [], facetCache?: ImageOnlyFacetCacheContext, listScope?: () => Promise<RankedScope | undefined>): Promise<ImageOnlyList> {
   const mergedPermissions = getMergedPermissions(user)
   const { query, received, grants } = parseImageOnlyQuery(rawQuery, mergedPermissions, extraKeys)
+  // Only a plain list (nothing typed, no filter) may take its order from the kept walk; storedListOrder refuses any other statement too.
+  const plain = !query.query && !query.category && !query.brand && !query.stockState && !received.receivedFrom && !received.receivedTo
   const payload = await searchImageOnlyProductsWithIndexFallback(env, query, {
     received, facets: { brand: grants.brand, category: grants.category }, facetCache,
-  })
+  }, plain ? await listScope?.() : undefined)
   return {
     items: payload.items.map((item) => restrictToImageOnlyFields(item as Record<string, unknown>, mergedPermissions)),
     total: payload.total,
@@ -1065,8 +1067,6 @@ async function refreshCachedProductRows(env: Env, items: Array<Record<string, un
 }
 
 const SEEK_PAGE_MIN_RANKED_IDS = 300
-// More matching rows than this and the statement orders them: the rows travel to the Worker before a page is cut (about 150 bytes each).
-const TEXT_ORDER_MAX_ROWS = 2500
 
 async function paginateRankedFamilies(opts: FamilyPaginationOptions, scope: RankedScope): Promise<{ items: Array<Record<string, unknown>>; total: number; totalPages: number; groups?: FamilyGroupTotals[] }> {
   const { page, pageSize } = opts
@@ -1090,7 +1090,7 @@ async function paginateRankedFamilies(opts: FamilyPaginationOptions, scope: Rank
   // list_walk: an unfiltered list is ordered by a walk of idx_products_list_order instead of sorting every product. The same families, order and total; a read the walk does not
   // answer, or a walk that fails (a database without the index), is ranked by the statement.
   const listRead: ListOrderRead = { db: opts.db, params: opts.params, whereSql: opts.whereSql, joinSql: opts.joinSql, familyOrderSql: opts.familyOrderSql, promotedRankSql: opts.promotedRankSql,
-    other: Boolean(opts.candidateSql || opts.rankCteSql || opts.matchRankSql || opts.matchTierSql || opts.familySortValueSql || opts.familyNumericSortSql) }
+    other: Boolean(opts.candidateSql || opts.rankCteSql || opts.matchRankSql || opts.matchTierSql || opts.familySortValueSql || opts.familyNumericSortSql), plain: scope.plain }
   const listOrder = scope.listWalk ? storedListOrder(listRead) : null
   if (scope.storedOnly && !listOrder) return paginateProductFamilies<Record<string, unknown>>(opts)
   const stamped = listOrder !== null && listOrderIsStamped()
@@ -1106,6 +1106,11 @@ async function paginateRankedFamilies(opts: FamilyPaginationOptions, scope: Rank
   let produced = false
   const produce = async () => {
     produced = true
+    // A list without promotions has no promotion edge to read.
+    if (scope.plain) {
+      const ranking = await rank()
+      return { keys: ranking.keys, total: ranking.total, edgeAt: null, ...(ranking.proof === undefined ? {} : { proof: ranking.proof }) }
+    }
     // A stamped order reads its own edge, after the stamp: one kept under the products version, or read a moment earlier, may not know the discount that raised the stamp.
     // On the ranking's own clock: a discount that begins while the ranking runs is then the edge.
     const { promoNow } = opts.params
@@ -1301,7 +1306,7 @@ async function searchProductsPayload(env: Env, query: Record<string, string>, op
     }) : null
   // text_order_js: text the server matches itself reads the matching rows once and orders their families in the Worker (paginateTextFamilies).
   const textOrdered = candidateRead && !rankedIdCount && !options.ranked && await readSwitch(env, 'text_order_js')
-    ? await paginateTextFamilies<Record<string, unknown>>(familyOptions, TEXT_ORDER_MAX_ROWS).catch((error: unknown) => {
+    ? await paginateTextFamilies<Record<string, unknown>>(familyOptions, getPlanLimits(env).textOrderMaxRows).catch((error: unknown) => {
       console.error('[products] text order read failed, using the default statement', { error: error instanceof Error ? `${error.name}: ${error.message.slice(0, 200)}` : 'non-error throw' })
       return null
     }) : null
@@ -1658,13 +1663,24 @@ async function searchRestrictedProductsWithIndexFallback(env: Env, query: Record
 // The image-only twin of the function above: same index-unavailable fallback,
 // plus the received window and facets. Kept separate so the shared reader's
 // source (pinned by test-worker-perf-2-round-trips-pure.cjs) stays untouched.
-async function searchImageOnlyProductsWithIndexFallback(env: Env, query: Record<string, string>, imageOnly: NonNullable<ProductSearchOptions['imageOnly']>) {
+async function searchImageOnlyProductsWithIndexFallback(env: Env, query: Record<string, string>, imageOnly: NonNullable<ProductSearchOptions['imageOnly']>, ranked?: RankedScope) {
   try {
-    return await searchProductsPayload(env, query, { imageOnly })
+    return await searchProductsPayload(env, query, { imageOnly, ranked })
   } catch (error) {
     if (!isProductSearchIndexUnavailable(error)) throw error
-    return searchProductsPayload(env, query, { imageOnly, useSearchIndex: false })
+    return searchProductsPayload(env, query, { imageOnly, ranked, useSearchIndex: false })
   }
+}
+
+// list_walk: the pictures-only role's plain list takes its family order from the index walk and keeps it, without a promoted lead and under a key of its own
+// (lib/productListOrder.ts). Kept is only the order of product family keys: the rows are read live and projected to the role's fields as before. Every other read
+// of this role (storedOnly) keeps its statement.
+async function imageOnlyListScope(c: Context<{ Bindings: Env; Variables: { user: SessionUser } }>): Promise<RankedScope | undefined> {
+  if (!await readSwitch(c.env, 'list_walk')) return undefined
+  let versions: string
+  try { versions = await catalogReadVersion(c.env, ['products']) } catch { versions = unsafeVersionToken() }
+  return { ctx: c.executionCtx, request: c.req.raw, versions, edgeVersions: versions, identity: cacheIdentity(c), ttlSeconds: getPlanLimits(c.env).productListCacheSeconds,
+    listWalk: true, storedOnly: true, plain: true }
 }
 
 function productSearchIncludes(query: Record<string, string>): Set<string> {
@@ -1848,7 +1864,7 @@ app.get('/search', async (c) => {
   if (isImageOnlyRead(user, surface)) {
     c.header('Cache-Control', 'private, no-store')
     try {
-      const { grants: _grants, ...list } = await loadImageOnlyList(c.env, user, query, [], imageOnlyFacetCacheContext(c))
+      const { grants: _grants, ...list } = await loadImageOnlyList(c.env, user, query, [], imageOnlyFacetCacheContext(c), () => imageOnlyListScope(c))
       return c.json(list)
     } catch (error) {
       return imageOnlyQueryErrorResponse(c, error)
@@ -1984,7 +2000,7 @@ app.get('/bootstrap', async (c) => {
   if (isImageOnlyRead(user, surface)) {
     c.header('Cache-Control', 'private, no-store')
     try {
-      const { grants, facets, ...list } = await loadImageOnlyList(c.env, user, query, ['metadata'], imageOnlyFacetCacheContext(c))
+      const { grants, facets, ...list } = await loadImageOnlyList(c.env, user, query, ['metadata'], imageOnlyFacetCacheContext(c), () => imageOnlyListScope(c))
       const branches = grants.branchStock
         ? await getDb(c.env).prepare('SELECT id, name, is_default, is_active FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC').all()
         : undefined

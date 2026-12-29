@@ -132,7 +132,7 @@ function registerLookupRoutes(kind: LookupKind, table: 'categories' | 'units') {
   }
 
   // The used-values half is a GROUP BY over every product row (about 17k reads), so the list is cached under the lookup and products versions for the plan's
-  // list lifetime. A version that cannot be read computes the list uncached rather than serving a body nothing can invalidate.
+  // vocabulary lifetime. A version that cannot be read computes the list uncached rather than serving a body nothing can invalidate.
   app.get(`/${table}`, async (c) => {
     let version: string | null = null
     try {
@@ -142,7 +142,7 @@ function registerLookupRoutes(kind: LookupKind, table: 'categories' | 'units') {
     if (!version) return c.json(await readList(c.env))
     const keyed = new URL(c.req.url)
     keyed.search = ''
-    return c.json(await cachedJsonResponse(new Request(keyed.toString(), { method: 'GET' }), c.executionCtx, version, getPlanLimits(c.env).productListCacheSeconds,
+    return c.json(await cachedJsonResponse(new Request(keyed.toString(), { method: 'GET' }), c.executionCtx, version, getPlanLimits(c.env).catalogVocabularyCacheSeconds,
       () => readList(c.env), cacheIdentity(c)))
   })
 

@@ -85,13 +85,14 @@ import { readDataEpoch, readSwitchHeader } from './lib/readSwitches'
 import { loadPlanGrant, primePlan } from './lib/planPrime'
 import { callCountingMiddleware } from './lib/callCounting'
 import { phoneMaskResponses } from './lib/phoneMaskMiddleware'
-import { CRON_HEAVY, CRON_ROTATION, CRON_STATE_KEY, UNGATED_STEP_MIN_INTERVAL_MS } from './lib/cronRotation'
+import { CRON_HEAVY, CRON_ROTATION, CRON_STATE_KEY, CRON_TELEGRAM, UNGATED_STEP_MIN_INTERVAL_MS } from './lib/cronRotation'
 import type { RotationStep } from './lib/cronRotation'
 import { runScheduledDriveSyncStep } from './lib/driveSyncCron'
 import { dispatchCron } from './lib/cronDispatch'
 import { settingsRotationStore } from './lib/cronRotationStore'
 import { deferRequestWork, runWithRequestDefer } from './lib/requestDefer'
-import { alarmForBackupVisit, alarmForCronVisit, alarmForDailyLimit, DAILY_JOB_QUIET_MINUTES, noteDatabaseUnreachable, noteServerError, raiseSystemAlarm, refreshAlarmTarget } from './lib/systemAlarm'
+import { alarmForBackupVisit, alarmForCronVisit, alarmForDailyLimit, alarmForMonth, DAILY_JOB_QUIET_MINUTES, noteDatabaseUnreachable, noteServerError, raiseSystemAlarm, refreshAlarmTarget } from './lib/systemAlarm'
+import { sendReadsLine } from './lib/readsLine'
 // Installs the hook the storefront, Dashboard, core-data and stock-session code reach through (lib/buildShare.ts); nothing is imported from it.
 import './lib/buildShare'
 import { installReviewAlerts } from './lib/reviewAlert'
@@ -890,8 +891,9 @@ export default {
       return
     }
     await loadPlanGrant(env)
+    // Counted like a timed job (lib/requestMetrics.ts): an import writes more rows than a day of selling.
     if (batch.queue === 'business-os-import') {
-      await handleImportQueue(batch as MessageBatch<{ jobId: string; kind: 'analyze' | 'apply' | 'bulk-delete' }>, env)
+      await runBackground(env, 'queue:import', () => handleImportQueue(batch as MessageBatch<{ jobId: string; kind: 'analyze' | 'apply' | 'bulk-delete' }>, env))
     } else if (batch.queue === 'business-os-import-dlq') {
       await handleImportDeadLetterQueue(batch as MessageBatch<{ jobId: string; kind: 'analyze' | 'apply' | 'bulk-delete' }>, env)
     } else if (batch.queue === 'business-os-media') {
@@ -976,6 +978,9 @@ export default {
       // Where to send an alarm on the day the database does not answer. Before the heavy step, which may be cut off.
       if (controller?.cron === CRON_HEAVY) await refreshAlarmTarget(env)
       if (controller?.cron === CRON_ROTATION) await alarmForDailyLimit(env)
+      // The visit that tries the daily line does nothing else (Free: 50 database calls a visit); a shift overview that is due waits for the next one, 5 minutes later.
+      if (controller?.cron === CRON_TELEGRAM && await sendReadsLine(env, controller.scheduledTime ?? Date.now())) return
+      if (controller?.cron === CRON_TELEGRAM) await alarmForMonth(env, controller.scheduledTime ?? Date.now())
       const visit = await dispatchCron(controller?.cron, controller?.scheduledTime ?? Date.now(), {
         // The backstop for a shift overview nothing else has sent (the request
         // path drains too, but only while someone is using the app).

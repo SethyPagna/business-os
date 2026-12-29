@@ -764,7 +764,9 @@ function returnsFilter(query: Record<string, string>, range: { sql: string; para
       return wordClauses.length > 1 ? `(${wordClauses.join(' AND ')})` : wordClauses[0]
     })
     const joiner = searchMode === 'OR' ? ' OR ' : ' AND '
-    const combined = groupClauses.length > 1 ? groupClauses.map((c) => `(${c})`).join(joiner) : groupClauses[0]
+    const joined = groupClauses.length > 1 ? groupClauses.map((c) => `(${c})`).join(joiner) : groupClauses[0]
+    // The other conditions are added with AND, which would hold for the last group alone.
+    const combined = groupClauses.length > 1 && searchMode === 'OR' ? `(${joined})` : joined
     where.push(usesRestrictedHaystack ? restrictedSearchScope(combined, digitWordHaystack) : combined)
   }
 

@@ -13,8 +13,8 @@
    "SELECT * FROM categories ORDER BY lower(name) ASC"
   ],
   [
-   "ff45c855b5e1",
-   "SELECT MIN(trim(p.category)) AS value, MAX(CASE WHEN COALESCE(p.is_active, 1) = 1 THEN 1 ELSE 0 END) AS active"
+   "c414da958bdb",
+   "WITH used AS ( SELECT json_group_array(DISTINCT CASE WHEN COALESCE(p.is_active, 1) = 1 THEN '1' ELSE '0' END |"
   ]
  ]
 }

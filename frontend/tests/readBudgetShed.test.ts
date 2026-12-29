@@ -225,6 +225,21 @@ await runTest('without a header the pause still ends by itself at resetsAt', () 
   })
 }))
 
+await runTest('a pause for the rest of the month is told by its date; it is asked again after a day', () => onPage(async (page) => {
+  await withClock(MORNING, async (advance) => {
+    const end = new Date(RESETS_MS + 20 * 86_400_000).toISOString()
+    const date = end.slice(0, 10).split('-').reverse().join('/')
+    reply(page, 429, { ...SHED, resetsAt: end }, { 'Retry-After': '86400' })
+    const error = await apiFetch('GET', '/api/reports/profit', undefined, 2000).catch((caught) => caught)
+    assert.equal(error.message, `Paused until ${date}`)
+    assert.equal(getReadBudgetPause()?.timeText, date)
+    advance(23 * 3_600_000)
+    assert.notEqual(getReadBudgetPause(), null)
+    advance(2 * 3_600_000)
+    assert.equal(getReadBudgetPause(), null)
+  })
+}))
+
 await runTest('Retry-After: seconds from the header, else the body, else a minute; never under one second or over a day', () => {
   assert.equal(retryAfterSeconds('90', 5), 90)
   assert.equal(retryAfterSeconds(null, 45), 45)
