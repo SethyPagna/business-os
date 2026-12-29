@@ -4,7 +4,7 @@
 //   exactly as it was (no fold, no marker, no activation) on both sides; M3 discarded lots of one date the keeper lacks end as ONE new lot
 //   (first created, the others folded in); after any merge there is at most one active lot per received date from the merge's own doing;
 //   stock is conserved; the second apply writes nothing; undo restores EVERY table exactly.
-// Run (from cloudflare/): node scripts/test-merge-by-date-oracle-native.cjs [from to]   (default seeds 1..N_DEFAULT)
+// Run (from cloudflare/): node scripts/test-merge-by-date-oracle-native.cjs [from to]   (default seeds 1 to 75; 76 to 150 run in test-merge-by-date-oracle-b-native.cjs)
 const { createProductsRouteHarness } = require('./harness/load_products_route.cjs')
 const ADMIN = { id: 7, username: 'admin', name: 'Admin', role_code: 'admin', permissions: JSON.stringify({ all: true }) }
 const K = 1, D = 2
@@ -248,7 +248,7 @@ async function checkRest(ctx) {
 module.exports = { runSeed, checkRest, genWorld, build, snap, historyAction, bizDate, oracleCost, K, D, J }
 if (require.main === module) {
   (async () => {
-    const [from, to] = process.argv.slice(2).length ? process.argv.slice(2).map(Number) : [1, Number(process.env.ORACLE_SEEDS || 150)]
+    const [from, to] = process.argv.slice(2).length ? process.argv.slice(2).map(Number) : (process.env.ORACLE_RANGE || '1 75').split(' ').map(Number)
     let bad = 0, seeds = 0
     for (let s = from; s <= to; s++) {
       seeds += 1
