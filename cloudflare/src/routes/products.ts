@@ -1065,8 +1065,6 @@ async function refreshCachedProductRows(env: Env, items: Array<Record<string, un
 }
 
 const SEEK_PAGE_MIN_RANKED_IDS = 300
-// More matching rows than this and the statement orders them: the rows travel to the Worker before a page is cut (about 150 bytes each).
-const TEXT_ORDER_MAX_ROWS = 2500
 
 async function paginateRankedFamilies(opts: FamilyPaginationOptions, scope: RankedScope): Promise<{ items: Array<Record<string, unknown>>; total: number; totalPages: number; groups?: FamilyGroupTotals[] }> {
   const { page, pageSize } = opts
@@ -1301,7 +1299,7 @@ async function searchProductsPayload(env: Env, query: Record<string, string>, op
     }) : null
   // text_order_js: text the server matches itself reads the matching rows once and orders their families in the Worker (paginateTextFamilies).
   const textOrdered = candidateRead && !rankedIdCount && !options.ranked && await readSwitch(env, 'text_order_js')
-    ? await paginateTextFamilies<Record<string, unknown>>(familyOptions, TEXT_ORDER_MAX_ROWS).catch((error: unknown) => {
+    ? await paginateTextFamilies<Record<string, unknown>>(familyOptions, getPlanLimits(env).textOrderMaxRows).catch((error: unknown) => {
       console.error('[products] text order read failed, using the default statement', { error: error instanceof Error ? `${error.name}: ${error.message.slice(0, 200)}` : 'non-error throw' })
       return null
     }) : null
