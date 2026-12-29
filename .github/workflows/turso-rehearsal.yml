@@ -55,7 +55,7 @@ jobs:
             exit 1
           }
           $run = $Matches[1]
-          $caps = @{ r0 = 1000000, 60000; r1 = 25000000, 3200000; r2 = 10000000, 20000; r3 = 1000000, 60000; r5 = 3000000, 3000 }
+          $caps = @{ r0 = 1000000, 60000; r1 = 25000000, 3200000; r2 = 10000000, 20000; r3 = 1000000, 60000; r5 = 1000000, 2900 }
           "COPY_RUN=$run" >> $env:GITHUB_ENV
           "REHEARSAL_MAX_ROWS_READ=$($caps[$run][0])" >> $env:GITHUB_ENV
           "REHEARSAL_MAX_ROWS_WRITTEN=$($caps[$run][1])" >> $env:GITHUB_ENV

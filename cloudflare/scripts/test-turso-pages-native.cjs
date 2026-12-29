@@ -7,6 +7,7 @@ const { createFakeHranaServer } = require('./harness/fake_hrana_server.cjs')
 const { loadAll } = require('./harness/load_migrations.cjs')
 const { d1Over } = require('./harness/db_backend_world.cjs')
 const { seedSql, seedContext, contextOn } = require('./read-budget/seed.cjs')
+const { resetSequence } = require('./read-budget/writes.cjs')
 const { pagesOf, PAGES, AGAIN, SALE } = require('./speed/pages.cjs')
 
 const TURSO = { url: 'libsql://fake-database-fake-org.turso.io', token: 'fake-token' }
@@ -35,8 +36,10 @@ async function main() {
     assert.ok(sale.asked.every((one) => one.trips > 1))
     const written = result.results.flatMap((one) => one.asked).reduce((sum, one) => sum + one.written, 0)
     console.log(`rows written by the requests: ${written}; read: ${result.results.flatMap((one) => one.asked).reduce((sum, one) => sum + one.read, 0)}`)
-    // The second part finds the account and its sign-in there already.
+    // The second part finds the account and its sign-in there already, and numbers its sales from 1 again, as a new process does.
+    resetSequence()
     const again = await run({ pages: AGAIN, sales: 2 })
+    assert.equal(server.db.prepare('SELECT count(*) AS n FROM sales').get().n - before, sale.asked.length + 4, 'the second part saves sales of its own')
     assert.deepEqual([again.notMeasured, again.results.filter((one) => one.asked.some((answer) => answer.status < 200 || answer.status >= 300)), again.results.at(-1).asked.length], [[], [], 4])
     console.log('PASS every page request and the sales are answered, and once more')
   } finally {

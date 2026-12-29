@@ -30,6 +30,9 @@ const PAGES = {
   report: ['dashboard-startup-30d', 'dashboard-startup-365d', 'reports-overview-30d', 'reports-overview-all-time', 'reports-grouped-by-product-30d', 'reports-grouped-by-product-365d', 'sales-stats-whole-day-365d',
     'sales-daily-report', 'sales-export-30d', 'customers-reports-ar-invoices', 'suppliers-reports-stock-in-invoices'],
 }
+/** The third start of r5: what the second did not reach. */
+const LAST = { till: ['shifts-current'], page: ['notifications-summary-bell'] }
+
 /** The second part of r5: what the till needs, often enough to see how much one answer differs from the next, and what was over its limit. */
 const AGAIN = {
   till: Object.entries({ 'products-bootstrap-pos-first-load': 5, 'products-search-pos-page-name-asc-family-metadata-0': 5, 'products-search-pos-text': 5, 'products-search-products-barcode': 5, 'products-filters-pos-scoped': 3 }).flatMap(([id, times]) => Array(times).fill(id)),
@@ -90,9 +93,14 @@ async function measurePages({ send, all, origin, ctx, username, password, label 
   if (sale) {
     label(SALE)
     const answers = []
+    // The shapes number their sales from 1 in every process: without a mark of this run the app answers with the sale of the run before.
+    const mark = randomBytes(4).toString('hex')
     const world = { orgId: organization, ctx, all, send: async (method, url, body) => {
-      if (body?.offline_owner) body.offline_owner.authority = origin
-      const answer = await send(method, url, { cookie, body })
+      const marked = body && JSON.parse(JSON.stringify(body).replaceAll('"rb-', `"rb-${mark}-`))
+      if (marked?.offline_owner) marked.offline_owner.authority = origin
+      const answer = await send(method, url, { cookie, body: marked })
+      // The quotes name the lines by the marked key; the shape compares them with its own.
+      if (Array.isArray(answer.json?.pricing_quotes)) for (const quote of answer.json.pricing_quotes) quote.client_line_key = String(quote.client_line_key).replace(`rb-${mark}-`, 'rb-')
       // A 409 names the prices the till has to confirm and writes nothing.
       if (answer.status !== 409 && !capped()) answers.push(answer)
       return { ...answer, text: codeText(answer.json) }
@@ -100,7 +108,7 @@ async function measurePages({ send, all, origin, ctx, username, password, label 
     try {
       for (let i = 0; i < sales && !capped(); i += 1) await world.send('POST', '/api/sales', await sale.prepare(world))
     } catch (error) {
-      if (!capped() && !answers.length) throw error
+      if (!capped()) say(`the sales stopped: ${String(error.message).split('\n')[0].slice(0, 120)}`)
     }
     if (answers.length) line('till', SALE, answers)
     if (answers.length < 2 * sales) notMeasured.push(`${SALE} (${answers.length} of ${2 * sales})`)
@@ -145,4 +153,4 @@ async function pagesOf({ turso, ctx, tursoUrl, token, transport, started = () =>
   }
 }
 
-module.exports = { pagesOf, measurePages, accountSql, PAGES, AGAIN, LIMITS, SWITCHES, SALE }
+module.exports = { pagesOf, measurePages, accountSql, PAGES, AGAIN, LAST, LIMITS, SWITCHES, SALE }
