@@ -133,7 +133,10 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
   // The same with a merge that release 45 itself made (fixtures/merge-removed-stock-by-release-45.json says how it was recorded): its rows and its saved undo payload,
   // not an imitation. 45 wrote one 'adjustment' per branch without a cost, which is no loss, so no figure may move at any step.
   const recorded = require('./fixtures/merge-removed-stock-by-release-45.json')
-  const load = ({ gone, rows }) => {
+  // The receipt compares amounts as printf('%!.17g') text, which belongs to the engine that wrote it (SQLite 3.53 changed it). The recording was made with 3.51.3, a database reads its own.
+  const ownText = (payload) => payload.replace(/(?<=")-?\d+\.\d{12,}(?=\\*")/g, (text) => world.raw.prepare("SELECT printf('%!.17g',CAST(? AS REAL)) AS text").get(text).text)
+  const load = ({ gone, rows: written }) => {
+    const rows = { ...written, undo_snapshots: written.undo_snapshots.map((row) => ({ ...row, payload_json: ownText(row.payload_json) })) }
     const first = ['branch_batch_stock', 'branch_stock', 'product_batches', 'products'], tables = [...first, ...Object.keys({ ...gone, ...rows }).filter((name) => !first.includes(name))]
     const same = (row) => Object.keys(row).map((name) => `"${name}" IS ?`).join(' AND ')
     world.stockWrite(() => {
