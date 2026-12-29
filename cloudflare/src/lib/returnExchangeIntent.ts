@@ -26,7 +26,7 @@ export type ExchangeQuoteV1 = {
   version: 1
   sale_id: number
   exchange_rate: number
-  /** The rate a give-back or an overpayment in riel is figured at: the shop's change rate setting, else the sale's rate. What the screen shows is what the Worker records (6.0.964). */
+  /** The riel rate of what goes back: money given back (net < 0) at the sale's rate, change on an overpayment at the shop's change rate. What the screen shows is what the Worker records (6.0.964). */
   change_exchange_rate: number
   /** The original sale reads Not Paid: no cash is netted across a debt; a shortfall leaves the replacement Not Paid. */
   not_paid: boolean

@@ -145,6 +145,14 @@ export function priceExchangeLines(input: {
   }
 }
 
+/**
+ * The riel rate of what goes back to the customer. Owner, 28 Dec 2026: money given back for goods (the new goods cost less than
+ * what came back) is counted at the rate of the original sale; change on money handed over too much stays at the shop's change rate.
+ * One exchange never has both: nothing is taken from a customer who is owed money (settleExchange).
+ */
+const giveBackRate = (totalUsd: number, creditUsd: number, changeRateSetting: unknown, saleRate: number): number =>
+  creditUsd > totalUsd ? saleRate : resolveChangeExchangeRate(changeRateSetting, saleRate)
+
 export function buildExchangeQuoteV1(input: {
   saleId: number
   exchangeRate: number
@@ -159,7 +167,7 @@ export function buildExchangeQuoteV1(input: {
     version: 1,
     sale_id: input.saleId,
     exchange_rate: input.exchangeRate,
-    change_exchange_rate: resolveChangeExchangeRate(input.changeRateSetting, input.exchangeRate),
+    change_exchange_rate: giveBackRate(input.pricing.total_usd, credit, input.changeRateSetting, input.exchangeRate),
     not_paid: input.notPaid,
     lines: input.pricing.lines.map((line) => ({
       product_id: line.product_id, product_name: line.product_name, branch_id: line.branch_id, batch_id: line.batch_id,
@@ -190,7 +198,7 @@ export type ExchangeSettlement = {
 /**
  * Settles S2: the refund's cash share is the first tender row, the customer's rows follow, and whatever the tender exceeds the
  * total by is the sale's ACTUAL change in the chosen currency. Dollar change is the overpayment to the cent; riel change is the
- * overpayment at the change rate ROUNDED DOWN to 100 riel (owner, 21 Oct 2026: a riel refund rounds down, the drawer expects the
+ * overpayment at giveBackRate ROUNDED DOWN to 100 riel (owner, 21 Oct 2026: a riel refund rounds down, the drawer expects the
  * rounded amount; up to 99 riel stays with the till). A tender that does not cover the total is a 400 -- except when the original
  * sale reads Not Paid, where the replacement stays Not Paid for the rest (nothing is netted across a debt, and none is invented).
  */
@@ -208,6 +216,10 @@ export function settleExchange(input: {
   if (paymentDetails.length > RETURN_EXCHANGE_MAX_TENDER_ROWS + 1) {
     throw new ReturnExchangeError('return_exchange_payment_invalid', 'The replacement payment has too many rows.')
   }
+  if (input.creditUsd > input.totalUsd && input.payment.details.length) {
+    throw new ReturnExchangeError('return_exchange_payment_invalid', 'Money is given back here: take no payment.')
+  }
+  const changeRate = giveBackRate(input.totalUsd, input.creditUsd, input.changeRateSetting, input.exchangeRate)
   const amountPaidUsd = sumMoney4(paymentDetails.map((row) => row.amount_usd))
   const amountPaidKhr = paymentDetails.reduce((sum, row) => sum + row.amount_khr, 0)
   let covered = false
@@ -224,7 +236,7 @@ export function settleExchange(input: {
   }
   const surplus = nativeChangeAmounts({
     paidUsd: amountPaidUsd, paidKhr: amountPaidKhr, payableUsd: input.totalUsd, exchangeRate: input.exchangeRate,
-    changeExchangeRate: resolveChangeExchangeRate(input.changeRateSetting, input.exchangeRate),
+    changeExchangeRate: changeRate,
   })
   if (!surplus.hasOverpayment) return { paymentDetails, paymentMethod, amountPaidUsd, amountPaidKhr, change: none, saleStatus: 'completed' }
   const candidates = input.payment.change_currency === 'KHR'
@@ -236,7 +248,7 @@ export function settleExchange(input: {
       const change = planNativeSaleChange({
         actualIntent: true, rawChangeUsd: candidate.usd, rawChangeKhr: candidate.khr,
         amountPaidUsd, amountPaidKhr, totalUsd: input.totalUsd, exchangeRate: input.exchangeRate,
-        changeExchangeRate: input.changeRateSetting, fallbackChangeUsd: 0, fallbackChangeKhr: 0,
+        changeExchangeRate: changeRate, fallbackChangeUsd: 0, fallbackChangeKhr: 0,
       })
       return { paymentDetails, paymentMethod, amountPaidUsd, amountPaidKhr, change, saleStatus: 'completed' }
     } catch (error) {
