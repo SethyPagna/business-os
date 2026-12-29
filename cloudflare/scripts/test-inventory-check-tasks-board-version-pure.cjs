@@ -33,6 +33,7 @@ const WRITERS = [
   { method: 'post', path: '/tasks/:id/pickup', moves: true, why: 'the board shows who has the task' },
   { method: 'post', path: '/tasks/:id/approve', moves: true, why: 'an approval closes the task: its row changes state' },
   { method: 'post', path: '/tasks/:id/release', moves: true, why: 'the board shows who has the task' },
+  { method: 'post', path: '/tasks/:id/recount', moves: true, why: 'a waiting task returns to open: its row changes state and figures' },
   { method: 'post', path: '/submissions', moves: true, why: 'a final count appears (and the waiting mark it carries)' },
   { method: 'post', path: '/sessions/:id/approve', moves: true, why: 'no task figure moves, but the Tasks page lists the counts beside the board and re-reads on its version' },
   { method: 'post', path: '/sessions/:id/approval', moves: true, why: 'the decision that ends an approval changes the state the Tasks page lists for the count' },
