@@ -242,7 +242,7 @@ on:
           - keep
           - turn-off
       apply:
-        description: settings-upsert, read-switch, admin-way-back, database-copy open-old, backup-load and month-start only -tick to write. Unticked is a dry run that reads and records the plan, and writes nothing.
+        description: settings-upsert, read-switch, admin-way-back, database-copy open-old, backup-load and month-start only - tick to write. Unticked is a dry run that reads and records the plan, and writes nothing.
         required: true
         default: false
         type: boolean

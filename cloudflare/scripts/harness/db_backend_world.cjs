@@ -158,21 +158,24 @@ const durableStorage = () => {
   }
 }
 
-async function bootBackendWorld({ backend = 'd1', seed = true, sources = {}, env: extraEnv = {} } = {}) {
+// `turso`: a fake Turso that already holds a database (one a tool loaded); it is served as it is, neither migrated nor changed first.
+async function bootBackendWorld({ backend = 'd1', seed = true, sources = {}, env: extraEnv = {}, turso } = {}) {
   const code = await bundle(sources)
   const restoreGlobals = determinism()
   const realFetch = globalThis.fetch
   const realCaches = globalThis.caches
   const log = []
   const fetched = []
-  const server = createFakeHranaServer({ token: TURSO.token })
+  const server = turso ?? createFakeHranaServer({ token: TURSO.token })
   const data = backend === 'turso' ? server.db : new DatabaseSync(':memory:')
   const importData = new DatabaseSync(':memory:')
   data.exec('PRAGMA foreign_keys = ON')
-  migrate(data, 'migrations')
   migrate(importData, 'migrations-import')
-  data.exec('CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL)')
-  for (const name of fs.readdirSync(path.join(ROOT, 'migrations')).filter((n) => n.endsWith('.sql')).sort()) data.prepare('INSERT INTO d1_migrations(name) VALUES(?)').run(name)
+  if (!turso) {
+    migrate(data, 'migrations')
+    data.exec('CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL)')
+    for (const name of fs.readdirSync(path.join(ROOT, 'migrations')).filter((n) => n.endsWith('.sql')).sort()) data.prepare('INSERT INTO d1_migrations(name) VALUES(?)').run(name)
+  }
 
   globalThis.fetch = async (input, init) => {
     const url = String(input?.url ?? input)
