@@ -163,6 +163,8 @@ export const UNDO_MERGE_CONFLICT_RETRY_CODE = 'merge_conflict_retry'
 // The history entry no longer matches the server (a stale generation, pointer
 // or receipt): refresh history and try again.
 export const UNDO_HISTORY_STALE_CODE = 'undo_history_stale'
+/** A save added rows to the record while it was being undone (lib/productFillDetails.ts): the same record is undone again. */
+export const UNDO_RECORD_GREW_CODE = 'undo_record_grew'
 // This direction was already replayed (by another tab or device).
 export const UNDO_ALREADY_DONE_CODE = 'undo_already_done'
 // The saved replay details are missing, invalid or cannot be checked, so the

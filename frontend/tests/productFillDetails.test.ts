@@ -222,6 +222,23 @@ await runTest('Undo of many records: each leaves the list once undone, so pressi
   assert.match(read('components/products/ProductFillStep.tsx'), /undoRecords\(done\.historyIds, undoActionHistory,/)
 })
 
+await runTest('a record that a late save added to is undone again, not counted as done', async () => {
+  const sent: number[] = []
+  let grown = 2
+  const send = async (id: number) => {
+    sent.push(id)
+    if (grown-- > 0) throw Object.assign(new Error('a save added products'), { code: 'undo_record_grew' })
+    return {}
+  }
+  let left = [7]
+  await undoRecords(left, send, (next) => { left = next })
+  assert.deepEqual([sent, left], [[7, 7, 7], []])
+  sent.length = 0
+  grown = 99
+  await assert.rejects(undoRecords([8], send, () => assert.fail('the record stays')))
+  assert.equal(sent.length, 3)
+})
+
 await runTest('after a cut the page Undo covers the earlier presses too, and the message sends to History', () => {
   const press = (historyIds: number[], saved: number, error: unknown = null) => ({ historyIds, saved, error, skipped: [] })
   const cut = carriedUndo(null, press([1, 2], 500, new Error('gone')))

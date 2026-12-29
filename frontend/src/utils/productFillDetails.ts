@@ -176,10 +176,16 @@ export async function undoRecords(ids: number[], send: (id: number) => Promise<u
   const kept: string[] = []
   let left = ids
   for (const id of [...ids].reverse()) {
-    try {
-      kept.push(...(await send(id) as { kept?: string[] } | null)?.kept ?? [])
-    } catch (error) {
-      if ((error as { code?: string }).code !== 'undo_history_stale') throw error
+    for (let tries = 1; ; tries++) {
+      try {
+        kept.push(...(await send(id) as { kept?: string[] } | null)?.kept ?? [])
+      } catch (error) {
+        const code = (error as { code?: string }).code
+        // A late save added to the record while it was being undone: it is still to be undone.
+        if (code === 'undo_record_grew' && tries < 3) continue
+        if (code !== 'undo_history_stale') throw error
+      }
+      break
     }
     left = left.filter((other) => other !== id)
     onLeft(left)

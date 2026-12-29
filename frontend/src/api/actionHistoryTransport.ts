@@ -108,6 +108,7 @@ const REPLAY_REFUSAL_KEYS: Readonly<Record<string, { undo: string; redo: string 
   undo_record_changed: { undo: 'undo_refused_record_changed', redo: 'redo_refused_record_changed' },
   undo_no_default_branch: { undo: 'undo_refused_no_default_branch', redo: 'redo_refused_no_default_branch' },
   undo_history_stale: { undo: 'undo_refused_history_stale', redo: 'redo_refused_history_stale' },
+  undo_record_grew: { undo: 'undo_refused_history_stale', redo: 'redo_refused_history_stale' },
   undo_already_done: { undo: 'undo_refused_already_done', redo: 'redo_refused_already_done' },
   undo_history_unusable: { undo: 'undo_refused_history_unusable', redo: 'redo_refused_history_unusable' },
   undo_preview_limit: { undo: 'movement_revert_history_required', redo: 'movement_revert_history_required' },

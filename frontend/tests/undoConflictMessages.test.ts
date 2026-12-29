@@ -64,6 +64,7 @@ const CODE_KEYS = [
   ['UNDO_RECORD_CHANGED_CODE', KEYS.recordChanged],
   ['UNDO_NO_DEFAULT_BRANCH_CODE', KEYS.noDefaultBranch],
   ['UNDO_HISTORY_STALE_CODE', KEYS.historyStale],
+  ['UNDO_RECORD_GREW_CODE', KEYS.historyStale],
   ['UNDO_ALREADY_DONE_CODE', KEYS.alreadyDone],
   ['UNDO_HISTORY_UNUSABLE_CODE', KEYS.historyUnusable],
   ['UNDO_NEEDS_ORIGINAL_TAB_CODE', KEYS.needsOriginalTab],

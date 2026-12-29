@@ -915,7 +915,8 @@ async function replayStep(db: Db, actor: ConflictActor, direction: 'undo' | 'red
   } catch (error) {
     if (!isChangedError(error)) throw error
     if (record !== undefined && await recordGrew(db, record, rows.length)) {
-      throw new ProductConflictReplayError('A save added products to this action. Try again.', 'undo_history_stale')
+      // A code of its own (undoAppliers UNDO_RECORD_GREW_CODE): the record is still to be undone, unlike a stale one.
+      throw new ProductConflictReplayError('A save added products to this action. Try again.', 'undo_record_grew')
     }
     if (!retried) return replayStep(db, actor, direction, rows, list, record, true)
     throw new ProductConflictReplayError('These products changed while saving. Try again.', 'undo_record_changed')

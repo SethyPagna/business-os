@@ -132,7 +132,7 @@ async function check(world, name, fn) {
     }
     const answer = await replay(step)
     env.DB.batch = batch
-    assert.deepEqual([answer.status, answer.json.code], [409, 'undo_history_stale'], answer.text.slice(0, 200))
+    assert.deepEqual([answer.status, answer.json.code], [409, 'undo_record_grew'], answer.text.slice(0, 200))
     assert.deepEqual([read(first).category, status(step)], ['Skin - Gels', 'undoable'])
     ok(await replay(step))
     assert.deepEqual([read(first).category, read(second).category], ['Gels', 'Gels'])
