@@ -528,11 +528,16 @@ type NameList = { listed: ListRow[]; made: string[] }
 
 const lowerNames = '(SELECT lower(trim(value)) FROM json_each(@names))'
 
-/** Drops the rows of these names that no product holds, the removed and inactive ones included. One pass over the products. */
+/**
+ * Drops the rows of these names that no product holds, the removed and inactive ones included. A name is first asked of the category
+ * index, which stops at the first product; only a name found there on none costs a pass over the products (for second categories
+ * and spaces around a name), and one pass serves all such names of the statement.
+ */
 const dropUnheld = (names: string[]) => (!names.length ? [] : [{
-  sql: `DELETE FROM categories WHERE lower(trim(name)) IN ${lowerNames} AND id NOT IN (SELECT c.id FROM products p CROSS JOIN categories c
-    ON lower(trim(c.name)) IN ${lowerNames} AND (lower(trim(p.category)) = lower(trim(c.name))
-      OR instr('||' || lower(COALESCE(p.categories, '')) || '||', '||' || lower(trim(c.name)) || '||') > 0))`,
+  sql: `WITH held(v) AS MATERIALIZED (SELECT DISTINCT '||' || lower(trim(COALESCE(category, ''))) || '||' || lower(COALESCE(categories, '')) || '||' FROM products)
+    DELETE FROM categories WHERE lower(trim(name)) IN ${lowerNames}
+      AND NOT EXISTS (SELECT 1 FROM products p WHERE lower(p.category) = lower(trim(categories.name)))
+      AND NOT EXISTS (SELECT 1 FROM held h WHERE instr(h.v, '||' || lower(trim(categories.name)) || '||') > 0)`,
   params: { names: JSON.stringify(names) },
 }])
 

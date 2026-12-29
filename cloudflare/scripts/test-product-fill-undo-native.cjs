@@ -237,6 +237,23 @@ async function check(world, name, fn) {
     assert.deepEqual(listRows(), before)
   })
 
+  await check(w, 'the check that no product holds an old name asks the category index first', async () => {
+    listed('Gels')
+    const id = add('Plan gel'), env = w.live().env, batch = env.DB.batch
+    let sql = ''
+    env.DB.batch = function (statements) {
+      sql ||= statements.map((statement) => statement.sql).find((text) => /DELETE FROM categories/.test(text)) || ''
+      return batch.call(this, statements)
+    }
+    await move([id])
+    env.DB.batch = batch
+    const probe = () => w.raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(JSON.stringify(['Gels'])).map((row) => row.detail)
+    const asks = (plan) => assert.ok(plan.some((detail) => /SEARCH p USING (COVERING )?INDEX idx_products_category_lower_pg/.test(detail)), plan.join(' | '))
+    asks(probe())
+    w.raw.exec('ANALYZE')
+    asks(probe())
+  })
+
   await check(w, 'two administrators at once, and the same press twice, leave one new row and no old one', async () => {
     listed('Gels')
     const ids = [add('Twice one'), add('Twice two')]
