@@ -676,6 +676,88 @@ async function outage() {
   console.log('PASS an outage past every retry shows as stalled and resume finishes the job')
 }
 
+/** The one rule of `unlock` and `status` on when a comparison counts. */
+async function lateRule() {
+  const { build } = require('esbuild')
+  const out = await build({ entryPoints: [path.join(ROOT, 'src', 'routes', 'dbCopyOperator.ts')], bundle: true, write: false, platform: 'node', format: 'cjs', logLevel: 'error', alias: { 'cloudflare:workers': path.join(ROOT, 'scripts/read-budget/cloudflare-workers-stub.mjs') } })
+  const mod = { exports: {} }
+  new Function('module', 'exports', 'require', out.outputFiles[0].text)(mod, mod.exports, require)
+  const { comparisonLateEnough } = mod.exports
+  const held = { startedAt: '2027-01-04T15:00:00.000Z' }
+  const locked = Date.parse(held.startedAt)
+  const job = (seconds) => ({ figures: [{ name: 'sales', same: true }], verifyStartedAt: locked + seconds * 1000 })
+  assert.equal(comparisonLateEnough(job(15 * 60 + 59), held), false, '15 min 59 s')
+  assert.equal(comparisonLateEnough(job(16 * 60), held), true, '16 min 0 s')
+  assert.equal(comparisonLateEnough({ ...job(3600), figures: [] }, held), false, 'no figures')
+  assert.equal(comparisonLateEnough({ ...job(3600), figures: undefined }, held), false, 'no figures at all')
+  assert.equal(comparisonLateEnough({ figures: job(3600).figures }, held), false, 'no start of the comparison')
+  assert.equal(comparisonLateEnough(job(3600), { startedAt: 'unreadable' }), false, 'an unreadable lock time')
+  console.log('PASS a comparison counts from minute 16 after the lock, with figures and two readable times')
+}
+
+/** What `status` adds for the person watching: read only, and true only for this job's own lock. */
+async function progressAnswers() {
+  const world = await boot()
+  const jobId = (await world.operator('begin', { direction: 'to-turso', actorId: world.actorId })).json.jobId
+  const status = async () => (await world.operator('status', { jobId, direction: 'to-turso' })).json
+  const seen = []
+  for (;;) {
+    const at = world.queued.findIndex((message) => message.body.kind === 'database-copy')
+    if (at < 0) break
+    const [message] = world.queued.splice(at, 1)
+    await world.queue(message.queue, [message.body])
+    const queued = world.queued.length
+    const writes = () => [world.data, world.server.db].map((db) => db.prepare('SELECT total_changes() AS n').get().n)
+    const before = writes()
+    const answer = await status()
+    assert.deepEqual([writes(), world.queued.length], [before, queued], 'status writes nothing and queues nothing')
+    seen.push(answer)
+  }
+  const rows = seen.filter((answer) => answer.phase === 'rows')
+  assert.ok(rows.length > 2, 'control: the rows phase was seen')
+  for (const answer of rows) {
+    // An empty table has no page and no row to show for itself: it counts once the job's order has passed it.
+    assert.equal(answer.tablesTotal, answer.tables.length)
+    assert.ok(answer.tables.slice(answer.tablesDone + 1).every((table) => table.pages === 0), 'nothing past the order is counted')
+  }
+  assert.ok(rows.some((answer) => answer.tables.slice(0, answer.tablesDone).some((table) => table.class === 'copy' && table.rows === 0)), 'control: an empty table was passed and counted')
+  assert.ok(seen.slice(0, -1).every((answer) => answer.comparisonLateEnough === false), 'false until verified')
+  const soon = seen.at(-1)
+  assert.deepEqual([soon.state, soon.comparisonLateEnough, soon.lockMinutes, soon.tablesDone], ['verified', false, 0, soon.tablesTotal])
+  await lateVerify(world, jobId)
+  const clock = Date.now
+  Date.now = () => clock() + 18 * 60000
+  try {
+    const late = await status()
+    assert.deepEqual([late.comparisonLateEnough, late.lockMinutes >= 18], [true, true])
+  } finally { Date.now = clock }
+  const lock = world.lockOf(world.data)
+  const setLock = (db, value) => {
+    db.exec("INSERT OR REPLACE INTO system_flags(key, value) VALUES ('stock_transaction_permit', 'legacy-separate-pool-v1')")
+    db.prepare("UPDATE system_flags SET value = ? WHERE key = 'maintenance'").run(value)
+    db.exec("DELETE FROM system_flags WHERE key = 'stock_transaction_permit'")
+  }
+  setLock(world.data, lock.replace(jobId, 'another-job-0001'))
+  assert.deepEqual(await status(), { ok: false, code: 'refused', refusal: 'unknown_job', jobId: 'another-job-0001' })
+  setLock(world.data, lock)
+  // On the database in use the job is found whatever the lock says.
+  const onD1 = world.env
+  await switched(world, onD1)
+  const copied = world.lockOf(world.server.db)
+  setLock(world.server.db, copied.replace(jobId, 'another-job-0001'))
+  const others = await status()
+  assert.deepEqual([others.state, others.comparisonLateEnough, 'lockMinutes' in others], ['verified', false, false], 'the lock of another job says nothing')
+  setLock(world.server.db, copied)
+  assert.equal((await status()).comparisonLateEnough, true, 'control')
+  world.env = onD1
+  await world.restart()
+  assert.equal((await world.operator('abort', { jobId, actorId: world.actorId })).status, 200)
+  const after = await status()
+  assert.deepEqual([after.comparisonLateEnough, 'lockMinutes' in after], [false, false], 'no lock')
+  world.close()
+  console.log('PASS status adds tables passed, minutes of this lock and whether the comparison is late enough, and only reads')
+}
+
 /** Only a verified copy unlocks, only a named user who may restore backups acts, and the cache marker moves. */
 async function gates() {
   const world = await boot()
@@ -740,7 +822,7 @@ async function secrets() {
 }
 
 ;(async () => {
-  const all = [guard, move, inUse, inUseSinceTheFirstLook, allCompared, aborted,abortedWhileUnreachable, abortAfterGoLive, forbiddenMoves, unlockWithoutFigures, unlockCutOff,abortDuringUnlock, cronStepFromBeforeTheLock, outage, gates, secrets]
+  const all = [guard, move, inUse, inUseSinceTheFirstLook, allCompared, aborted,abortedWhileUnreachable, abortAfterGoLive, forbiddenMoves, unlockWithoutFigures, unlockCutOff,abortDuringUnlock, cronStepFromBeforeTheLock, outage, lateRule, progressAnswers, gates, secrets]
   // Names as arguments run those alone, so that a busy laptop can take the file in parts.
   const named = process.argv.slice(2)
   for (const check of all) if (!named.length || named.includes(check.name)) await check()
