@@ -23,7 +23,8 @@ const CUSTOMER = 'អតិថិជន Copy'
 
 /** The made-up shop, with what a database fresh from the migrations would not have: another organisation id and real marks. */
 function madeUpShop() {
-  const db = seedShop(seed(migrated()))
+  // The full-size shop brings its own rows and ids; the small copy shop would collide with them.
+  const db = LARGE ? migrated() : seedShop(seed(migrated()))
   if (LARGE) {
     const { seedSql } = require('./read-budget/seed.cjs')
     const { sizeSeed } = require('./harness/db_copy_size.cjs')
@@ -75,8 +76,13 @@ async function main() {
   const outbound = async (request) => {
     if (!request.url.startsWith('https://fake-database-fake-org.turso.io/')) return new Response('External network refused', { status: 503 })
     const body = await request.text()
+    const asked = Date.now()
     const answer = await server.fetch(request.url, { method: request.method, headers: Object.fromEntries(request.headers), body })
     const text = await answer.text()
+    // When measuring: the long or refused requests, on made-up data only.
+    if (LARGE && (Date.now() - asked > 20_000 || answer.status >= 300 || text.includes('"type":"error"'))) {
+      console.log(`  stand-in ${answer.status} after ${Math.round((Date.now() - asked) / 1000)} s, ${body.length} bytes asked, ${text.length} answered: ${(text.match(/"message":"[^"]{0,160}/) || [''])[0]} | ${body.slice(0, 300)}`)
+    }
     for (const one of JSON.parse(text).results ?? []) for (const step of one.response?.result?.step_results ?? [one.response?.result]) written += step?.rows_written ?? 0
     if (body.includes('"batch"') && loseAnswer > 0 && --loseAnswer === 0) {
       lost += 1

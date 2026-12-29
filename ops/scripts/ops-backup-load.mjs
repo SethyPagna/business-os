@@ -210,6 +210,7 @@ export async function loadBackup({ world, readFile, apply, now = Date.now, pause
     for (let attempt = 1; ; attempt += 1) {
       const answer = await world.ask(action, more)
       if (!answer.failed || !TRANSIENT.has(answer.error) || attempt >= RETRIES) return answer
+      progress('asked again after {code}, attempt {attempt}', { code: codeWord(answer.error), attempt })
       await pause(Math.min(60_000, 2000 * attempt))
     }
   }
