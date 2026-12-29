@@ -11,16 +11,17 @@ const { D1Compat } = require('./harness/d1compat.cjs')
 
 const SRC = path.join(__dirname, '..', 'src')
 const bumps = []
-let failBump = false
 let db
 const quiet = () => new Proxy({}, { get: (_target, key) => (key === '__esModule' ? true : key === 'then' ? undefined : () => undefined) })
 const run = (sql) => ({ run: async (params) => { const result = db.prepare(sql).run(params); return { changes: result.meta?.changes ?? 0 } }, get: async (params) => db.prepare(sql).get(params) })
-const cache = { bumpVersion: async (_env, name) => { bumps.push(name); if (failBump) throw new Error('KV refused') }, bumpVersions: async (_env, names) => { bumps.push(...names); if (failBump) throw new Error('KV refused') } }
+// The real functions never throw (lib/cache.ts logs a version it could not move), so no caller here guards against it.
+const cache = { bumpVersion: async (_env, name) => { bumps.push(name) } }
+let outcome = { applied: 1, failed: 0 }
 const stubs = {
   cache,
   importMaintenanceFence: { getImportFencedDb: async () => ({ prepare: run }), isImportMaintenanceFenceError: () => false },
   db: { getImportFencedDb: async () => ({ prepare: run }), isImportMaintenanceFenceError: () => false, isRetryableD1Error: () => false },
-  importEngine: { markJobFailed: async () => {}, runImportAnalyze: async () => {}, runImportApply: async () => {} },
+  importEngine: { markJobFailed: async () => {}, runImportAnalyze: async () => {}, runImportApply: async () => outcome, isImportApplyAuthorizationError: () => false },
   importIncomingFiles: { purgeImportIncomingFiles: async () => {} },
   queueDispatch: { registerInlineImportRunner: () => {} },
 }
@@ -37,16 +38,14 @@ function fresh() {
   const raw = new DatabaseSync(':memory:')
   raw.exec(`CREATE TABLE import_jobs (id TEXT PRIMARY KEY, type TEXT, status TEXT, phase TEXT, last_error TEXT, updated_at TEXT DEFAULT CURRENT_TIMESTAMP, finished_at TEXT);
     CREATE TABLE bulk_delete_jobs (id TEXT PRIMARY KEY, status TEXT, last_error TEXT, updated_at TEXT DEFAULT CURRENT_TIMESTAMP, finished_at TEXT)`)
-  db = new D1Compat(raw); bumps.length = 0; failBump = false
+  db = new D1Compat(raw); bumps.length = 0
 }
 const status = (table, id) => db.prepare(`SELECT status FROM ${table} WHERE id = @id`).get({ id }).status
 let passed = 0
 // Node ends quietly when an awaited promise never settles: only the last line makes this file green.
 process.exitCode = 1
-const warned = []
-console.warn = (...parts) => { warned.push(parts.join(' ')) }
 console.error = () => {}
-const check = async (name, body) => { fresh(); warned.length = 0; await body(); passed += 1; console.log(`PASS ${name}`) }
+const check = async (name, body) => { fresh(); await body(); passed += 1; console.log(`PASS ${name}`) }
 
 async function main() {
   const queue = load('queue.ts')
@@ -56,27 +55,32 @@ async function main() {
     await queue.handleImportDeadLetterQueue({ messages: [message] }, {})
     return message.acked
   }
-  await check('the last retry of an import or a bulk removal failed: the version moves once', async () => {
+  await check('the last retry of an import or a bulk removal failed: the version moves, also when the job was closed before', async () => {
     for (const kind of ['apply', 'bulk-delete']) {
       bumps.length = 0
       db.prepare(`INSERT INTO ${table(kind)} (id, status) VALUES ('j', 'processing')`).run()
       assert.equal(await dead(kind), 1); assert.deepEqual(bumps, ['products'], kind)
       assert.ok(db.prepare(`SELECT finished_at FROM ${table(kind)} WHERE id = 'j'`).get().finished_at, 'closed')
-      // Closed already, here or by a cancel that announced it: a second message moves nothing.
-      assert.equal(await dead(kind), 1); assert.deepEqual(bumps, ['products'], `${kind} again`)
+      // finished_at stays from here on: a Retry that saves more and dies, or a run the reaper gave up too early, ends in a second dead letter.
+      assert.equal(await dead(kind), 1); assert.deepEqual(bumps, ['products', 'products'], `${kind} again`)
     }
   })
   await check('an analysis saves no product: it moves nothing', async () => {
     db.prepare("INSERT INTO import_jobs (id, status) VALUES ('j', 'analyzing')").run()
     assert.equal(await dead('analyze'), 1); assert.deepEqual(bumps, [])
   })
-  await check('a version that cannot be moved is written to the log and never brings the dead message back', async () => {
-    for (const kind of ['apply', 'bulk-delete']) {
-      failBump = true; warned.length = 0
-      db.prepare(`INSERT INTO ${table(kind)} (id, status) VALUES ('j', 'processing')`).run()
-      assert.equal(await dead(kind), 1); assert.match(warned.join('\n'), /version/, kind)
-      assert.ok(db.prepare(`SELECT finished_at FROM ${table(kind)} WHERE id = 'j'`).get().finished_at, 'the job is closed all the same')
+  await check('a second delivery that finds nothing to do (cancelled meanwhile) moves the version; a first one, or one that works on, leaves it to the engine', async () => {
+    const deliver = async (attempts, answer, kind = 'apply') => {
+      bumps.length = 0; outcome = answer
+      const message = { body: { jobId: 'j', kind }, attempts, timestamp: new Date(), acked: 0, ack() { this.acked += 1 }, retry() { throw new Error('retried') } }
+      await queue.handleImportQueue({ messages: [message] }, {})
+      assert.equal(message.acked, 1)
+      return bumps.join()
     }
+    assert.equal(await deliver(2, { applied: 0, failed: 0 }), 'products')
+    assert.equal(await deliver(1, { applied: 0, failed: 0 }), '')
+    assert.equal(await deliver(2, { applied: 3, failed: 0 }), '')
+    assert.equal(await deliver(2, undefined, 'analyze'), '')
   })
 
   const { reapStalledImportJobs } = load('routes/importJobs.ts')
@@ -85,9 +89,12 @@ async function main() {
     db.prepare("INSERT INTO import_jobs (id, type, status) VALUES ('live', 'products', 'running')").run()
     await reapStalledImportJobs({}); assert.deepEqual(bumps, []); assert.equal(status('import_jobs', 'live'), 'running')
     db.prepare("INSERT INTO import_jobs (id, type, status, updated_at) VALUES ('dead', 'products', 'applying', @at)").run({ at: OLD })
-    failBump = true
-    await reapStalledImportJobs({}); assert.deepEqual(bumps, ['products']); assert.equal(status('import_jobs', 'dead'), 'failed'); assert.match(warned.join('\n'), /version/)
+    await reapStalledImportJobs({}); assert.deepEqual(bumps, ['products']); assert.equal(status('import_jobs', 'dead'), 'failed')
     await reapStalledImportJobs({}); assert.deepEqual(bumps, ['products'], 'the next look finds nothing and moves nothing')
+    db.prepare("INSERT INTO import_jobs (id, type, status, updated_at) VALUES ('stopping', 'products', 'cancelling', @at), ('silent', 'products', 'running', @at)").run({ at: OLD })
+    await reapStalledImportJobs({}); assert.equal(status('import_jobs', 'stopping'), 'cancelled'); assert.deepEqual(bumps, ['products', 'products'], 'a cancel nobody confirmed too; two jobs, one move')
+    db.prepare("INSERT INTO import_jobs (id, type, status, updated_at) VALUES ('unstarted', 'products', 'pending', @at)").run({ at: OLD })
+    await reapStalledImportJobs({}); assert.equal(status('import_jobs', 'unstarted'), 'failed'); assert.equal(bumps.length, 2, 'one that never started saved nothing')
   })
 
   const { reapStalledBulkDeleteJobs } = load('lib/bulkDeleteEngine.ts')
@@ -95,8 +102,7 @@ async function main() {
     db.prepare("INSERT INTO bulk_delete_jobs (id, status) VALUES ('live', 'processing')").run()
     await reapStalledBulkDeleteJobs({}); assert.deepEqual(bumps, [])
     db.prepare("INSERT INTO bulk_delete_jobs (id, status, updated_at) VALUES ('dead', 'processing', @at)").run({ at: OLD })
-    failBump = true
-    await reapStalledBulkDeleteJobs({}); assert.deepEqual(bumps, ['products']); assert.equal(status('bulk_delete_jobs', 'dead'), 'failed'); assert.match(warned.join('\n'), /version/)
+    await reapStalledBulkDeleteJobs({}); assert.deepEqual(bumps, ['products']); assert.equal(status('bulk_delete_jobs', 'dead'), 'failed')
     await reapStalledBulkDeleteJobs({}); assert.deepEqual(bumps, ['products'], 'the next look finds nothing and moves nothing')
   })
   console.log(`${passed} checks passed.`)
