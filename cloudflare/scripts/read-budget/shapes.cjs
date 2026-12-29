@@ -331,6 +331,10 @@ function getEntries(ctx) {
     ['inventory/products/search text (inventory_seek ON, sales figures on)', `/api/inventory/products/search?${P}&query=balm&salesFigures=1`, { switches: ['inventory_seek'] }],
     ['inventory/bootstrap (inventory_seek ON, sales figures on)', '/api/inventory/bootstrap?salesFigures=1', { switches: ['inventory_seek'] }],
     ['branches/:id/stock (inventory_seek ON)', '/api/branches/1/stock?page=1&pageSize=50', { switches: ['inventory_seek'] }],
+    // Products as a person who may see only pictures (runner.cjs picturesOnly): nothing typed, and a typed word.
+    ['products/search pictures only, nothing typed', `/api/products/search?${P}&sort=name_asc&surface=products`, { role: 'pictures-only' }],
+    ['products/search pictures only, typed cream', `/api/products/search?${P}&sort=name_asc&surface=products&query=cream`, { role: 'pictures-only' }],
+    ['reports/overview all-time', '/api/reports/overview'],
   ]
 }
 
@@ -343,7 +347,7 @@ function getShapes(ctx) {
     let id = slug(label)
     if (seen.has(id)) id += '-' + [...seen].filter((x) => x.startsWith(id)).length
     seen.add(id)
-    return { id, kind: 'get', method: 'GET', label, url, anon: Boolean(opt.anon), longRange: LONG_RANGE.test(label), ...(opt.switches ? { switches: opt.switches } : {}), ...(opt.without ? { without: opt.without } : {}), ...(opt.salesDays ? { salesDays: true } : {}), ...(opt.dirtyDays ? { dirtyDays: opt.dirtyDays } : {}), ...(opt.needsWaiting ? { needsWaiting: true } : {}) }
+    return { id, kind: 'get', method: 'GET', label, url, anon: Boolean(opt.anon), longRange: LONG_RANGE.test(label), ...(opt.switches ? { switches: opt.switches } : {}), ...(opt.without ? { without: opt.without } : {}), ...(opt.salesDays ? { salesDays: true } : {}), ...(opt.dirtyDays ? { dirtyDays: opt.dirtyDays } : {}), ...(opt.needsWaiting ? { needsWaiting: true } : {}), ...(opt.role ? { role: opt.role } : {}) }
   })
 }
 

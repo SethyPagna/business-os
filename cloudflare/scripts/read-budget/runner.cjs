@@ -117,6 +117,30 @@ const setSwitches = (world, names) => world.addSwitches(names)
 const clearSwitches = (world) => world.restoreSwitches()
 const withSwitches = (names, url, without = []) => ({ prepare: (world) => world.addSwitches(names, { without }), run: async (world, send) => { try { return await send('GET', url) } finally { await clearSwitches(world) } } })
 
+// A shape with `role: 'pictures-only'` is measured signed in as a person who may only see pictures and names. The role, the person, the device and the session are made
+// before the request (and its cold restart) and taken away after it, with whatever the sign-in wrote, so no other shape's rows, statements or fingerprints see them.
+const PICTURES_ONLY = JSON.stringify({ products_image_only: true, products_image_only_show_brand: true, products_image_only_show_category: true })
+const SIGN_IN_TABLES = ['audit_logs', 'user_sessions', 'rate_limit_events', 'login_lockouts']
+const picturesOnly = (url) => ({
+  prepare: async (world) => {
+    const before = {}
+    for (const table of SIGN_IN_TABLES) before[table] = (await world.all(`SELECT COALESCE(MAX(rowid), 0) AS top FROM ${table}`))[0].top
+    const hash = require('bcryptjs').hashSync('budget-password-3', 4)
+    await world.db.prepare("INSERT INTO roles(id,name,code,permissions,is_system) VALUES(903,'Pictures only','employee',?,0)").bind(PICTURES_ONLY).run()
+    await world.db.prepare("INSERT INTO users(id,username,name,password,role_id,permissions,is_active,organization_id,must_change_password) VALUES(903,'budget_pictures','budget_pictures',?,903,'{}',1,?,0)").bind(hash, world.orgId).run()
+    await world.db.prepare("INSERT INTO trusted_devices(user_id, device_id, device_name, status, decided_at) VALUES(903,'budget-pictures','budget pictures','approved',datetime('now'))").run()
+    const login = await world.send('POST', '/api/auth/login', { username: 'budget_pictures', password: 'budget-password-3', organizationId: world.orgId, deviceId: 'budget-pictures' }, { cookie: null })
+    if (!login.setCookie) throw new Error('pictures-only fixture: could not sign in: ' + login.text.slice(0, 200))
+    return { cookie: login.setCookie.split(';')[0], before }
+  },
+  run: async (world, send, { cookie, before }) => {
+    try { return await world.send('GET', url, undefined, { cookie, miss: true }) } finally {
+      for (const table of SIGN_IN_TABLES) await world.db.prepare(`DELETE FROM ${table} WHERE rowid > ?`).bind(before[table]).run()
+      for (const [table, column] of [['trusted_devices', 'user_id'], ['users', 'id'], ['roles', 'id']]) await world.db.prepare(`DELETE FROM ${table} WHERE ${column} = 903`).run()
+    }
+  },
+})
+
 async function measureGet(world, shape, { cold = true, statements = false, fingerprints = false } = {}) {
   if (shape.needsWaiting && !world.state?.waitingId) {
     // The fixture signs a counter in and swaps the stored switches around its own requests: a fresh isolate and the admin session again, so the measured request meets the pass's switches.
@@ -124,7 +148,7 @@ async function measureGet(world, shape, { cold = true, statements = false, finge
     await world.restart(); await world.login()
   }
   const url = await resolveUrl(world, shape.url)
-  const probe = { method: 'GET', url, anon: shape.anon, ...(shape.switches || shape.without ? withSwitches(shape.switches || [], url, shape.without || []) : {}) }
+  const probe = { method: 'GET', url, anon: shape.anon, ...(shape.role ? picturesOnly(url) : shape.switches || shape.without ? withSwitches(shape.switches || [], url, shape.without || []) : {}) }
   const out = { url }
   if (shape.dirtyDays) await dirtyPastDays(world, shape.dirtyDays)
   try {
@@ -253,7 +277,7 @@ async function runLivePass({ partIndex, label, observe }) {
       let m
       try {
         const url = await resolveUrl(world, shape.url)
-        const probe = { method: 'GET', url, anon: shape.anon, ...(shape.switches || shape.without ? withSwitches(shape.switches || [], url, shape.without || []) : {}) }
+        const probe = { method: 'GET', url, anon: shape.anon, ...(shape.role ? picturesOnly(url) : shape.switches || shape.without ? withSwitches(shape.switches || [], url, shape.without || []) : {}) }
         m = await runShape(world, probe, { cold: true })
       } catch (e) { reds.push(`${shape.id}: threw ${String(e.message).slice(0, 160)}`); continue }
       if (observe) observe(shape, m)
