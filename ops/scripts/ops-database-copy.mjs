@@ -45,9 +45,11 @@ const ENDED = new Set(['verified', 'failed', 'aborted', 'stalled'])
 export const SHOP = Object.freeze({ open: 'the shop is open', locked: 'the shop is locked', unknown: 'not known whether the shop is open' })
 export const NEXT = Object.freeze({
   nothing: 'next step: nothing more is needed',
+  nothingToBegin: 'next step: nothing more is needed; only to leave this database on purpose, run begin with the other direction',
   status: 'next step: run status with this job id',
-  noAnswer: 'next step: run status; if it says this again, publish the version before the switch and run abort',
+  noAnswer: 'next step: run status; if it says this again, look whether the shop saves a sale; only if not, publish the version before the switch and run abort',
   resume: 'next step: run resume with this job id',
+  resumeFailed: 'next step: run resume with this job id; if it fails with the same code again, run abort',
   abort: 'next step: run abort with this job id',
   verify: 'next step: run verify with this job id, 16 minutes after the lock or later',
   unlock: 'next step: with the switch release published, run unlock with this job id',
@@ -60,19 +62,20 @@ export const NEXT = Object.freeze({
   unreadableBack: 'next step: run abort again when the new database answers',
   again: 'next step: run begin again',
   emptyFirst: 'next step: when you try again, run begin on an empty database',
-  direction: 'next step: run begin with the other direction',
   jobId: 'next step: type the job id that begin printed',
   actor: 'next step: type the id of an administrator who may restore backups',
   shift: 'next step: close every shift, then run begin again',
   people: 'next step: everybody signs out; wait 25 minutes, then run begin again',
   work: 'next step: wait until the running import or restore ends, then run begin again',
   key: 'next step: put the same key on GitHub and on the Worker',
-  older: 'next step: publish the old version first, then run open-old',
-  revert: 'next step: take the switch commit back on main, then run open-old',
+  older: 'next step: publish the version that is on D1 first, then run open-old',
+  revert: 'next step: bring main to the version that is live, then run open-old',
   apply: 'next step: tick apply to open the old database',
   applyMarked: 'next step: tick apply only if nobody has sold on the new database or it is gone for good; else publish the switch again',
   stop: 'next step: stop and give the encrypted report to the builder',
 })
+// On the way back the same steps go to other releases.
+const onTheWayBack = (text) => text.replace('the switch release', 'the way-back release').replace('the version before the switch', 'the release that is on Turso')
 // Refusals that say what to type or to wait for, whatever the job and the lock.
 const REFUSAL_NEXT = {
   unauthorized: NEXT.key, not_enabled: NEXT.key, bad_job_id: NEXT.jobId, actor_not_permitted: NEXT.actor, shift_open: NEXT.shift,
@@ -263,16 +266,20 @@ async function look({ send, direction, out }) {
 }
 
 /** The one place that says what to do. */
-function nextStep({ mode, code, direction, lock, job, noJob, silent }) {
-  const back = (job?.direction || direction) === 'to-d1'
+function nextStep(found) {
+  const back = (found.job?.direction || found.direction) === 'to-d1'
+  const text = stepFor({ ...found, back })
+  return back ? onTheWayBack(text) : text
+}
+
+function stepFor({ mode, code, back, lock, job, noJob, silent }) {
   if (code === 'target_not_empty') return NEXT.emptyFirst
   if (code === 'old_database_unreachable') return NEXT.unlockAgain
   if (code === 'target_unreadable') return back ? NEXT.unreadableBack : NEXT.unreadable
   if (REFUSAL_NEXT[code]) return REFUSAL_NEXT[code]
-  if (mode === 'begin' && ON_THE_NEW.has(code)) return NEXT.direction
   if (lock === 'open') {
-    if (mode === 'begin') return NEXT.again
-    return mode === 'abort' || job?.state === 'aborted' ? NEXT.emptyFirst : NEXT.nothing
+    if (mode === 'begin') return ON_THE_NEW.has(code) ? NEXT.nothingToBegin : NEXT.again
+    return (mode === 'abort' && !code) || job?.state === 'aborted' ? NEXT.emptyFirst : NEXT.nothing
   }
   if (lock === 'unknown' || silent) return NEXT.noAnswer
   const ready = job?.state === 'verified' && job.comparisonLateEnough !== false
@@ -287,7 +294,7 @@ function nextStep({ mode, code, direction, lock, job, noJob, silent }) {
   if (job.state === 'failed') {
     // A used up month does not pass tonight, and a difference needs an empty database.
     const over = job.failure?.code === 'quota_blocked' || verdictCodes().has(job.failure?.code) || differing(job).size > 0
-    return over ? NEXT.abort : NEXT.resume
+    return over ? NEXT.abort : NEXT.resumeFailed
   }
   // An older Worker does not say: one more comparison, then unlock refuses one that was still too early.
   if (job.comparisonLateEnough === false || (job.comparisonLateEnough === undefined && mode !== 'verify')) return NEXT.verify
@@ -295,13 +302,11 @@ function nextStep({ mode, code, direction, lock, job, noJob, silent }) {
 }
 
 async function act({ mode, typed, direction, actorUserId, send, now, pause, waitMinutes, out }) {
-  const needActor = () => {
-    if (!Number.isSafeInteger(actorUserId) || actorUserId < 1) throw new OpsError('actor-user-missing', 'OPS_ACTOR_USER_ID must be a user id.')
-    return actorUserId
-  }
   let jobId = String(typed || '').trim()
   const badJobId = () => refused(out, { refusal: 'bad_job_id', json: null })
   if (jobId && !JOB_ID.test(jobId)) return badJobId()
+  // Nothing is sent without somebody to answer for it.
+  if (['begin', 'abort', 'unlock'].includes(mode) && !(Number.isSafeInteger(actorUserId) && actorUserId > 0)) return refused(out, { refusal: 'actor_not_permitted', json: null })
   const named = () => { out.jobId = jobId; say('job id {jobId}', { jobId: word(jobId) }) }
   const watching = (finish) => watch({ send, jobId, direction, now, pause, waitMinutes, out, finish })
   const lost = (answer) => {
@@ -312,7 +317,7 @@ async function act({ mode, typed, direction, actorUserId, send, now, pause, wait
   }
 
   if (mode === 'begin') {
-    const answer = await call(send, 'begin', { direction, actorId: needActor(), pageRows: PAGE_ROWS, searchTerms: SEARCH_TERMS })
+    const answer = await call(send, 'begin', { direction, actorId: actorUserId, pageRows: PAGE_ROWS, searchTerms: SEARCH_TERMS })
     if (answer.answered && !answer.ok) return refused(out, answer)
     // Never repeated: whether it locked anything is looked up at the end.
     if (!answer.answered) return lost(answer)
@@ -334,7 +339,7 @@ async function act({ mode, typed, direction, actorUserId, send, now, pause, wait
   named()
   if (mode === 'status') return watching()
 
-  const body = mode === 'abort' || mode === 'unlock' ? { jobId, actorId: needActor() } : { jobId }
+  const body = mode === 'abort' || mode === 'unlock' ? { jobId, actorId: actorUserId } : { jobId }
   const answer = await ask(send, mode, body, direction)
   if (!answer.answered) return lost(answer)
   if (!answer.ok) return refused(out, answer)

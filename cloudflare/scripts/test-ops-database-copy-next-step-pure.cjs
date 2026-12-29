@@ -16,6 +16,10 @@ for (const name of ['log', 'warn', 'error', 'info', 'debug']) {
 }
 
 const MOST_STEPS = 8
+const RELEASES = [
+  ['the switch release', 'to-turso', 'new'], ['publish the switch again', 'to-turso', 'new'], ['the version before the switch', 'to-turso', 'old'], ['the version that is on D1', 'to-turso', 'old'],
+  ['the way-back release', 'to-d1', 'new'], ['the release that is on Turso', 'to-d1', 'old'],
+]
 const has = (db, sql) => { try { return Boolean(db.prepare(sql).get()) } catch { return false } }
 const locked = (db) => has(db, "SELECT 1 FROM system_flags WHERE key = 'maintenance'")
 const marked = (db) => has(db, "SELECT 1 FROM system_flags WHERE key = 'database_move_live'")
@@ -39,15 +43,21 @@ async function shop({ free = false } = {}) {
   world.releases = {
     'to-turso': { old: base, new: { ...base, DB_BACKEND: 'libsql' } },
   }
-  world.publish = async (which) => {
+  world.publish = async (which, direction = world.direction) => {
     world.live = which
-    world.env = world.releases[world.direction][which]
+    world.env = world.releases[direction][which]
     world.config = world.env.DB_BACKEND ? 'libsql' : 'd1'
     await world.restart()
   }
   world.live = 'old'
   world.onTurso = () => Boolean(world.env.DB_BACKEND)
-  world.d1Live = () => (world.direction === 'to-d1' ? world.second : world.first)
+  /** Publishes the release a printed step names. */
+  world.publishNamed = async (step) => {
+    const [, direction, which] = RELEASES.find(([words]) => step.includes(words)) ?? []
+    assert.ok(which, `no release is named in "${step}"`)
+    if (world.releases[direction]) await world.publish(which, direction)
+  }
+  world.d1Live = () => (world.second && world.env.DB === world.releases['to-d1']?.new.DB ? world.second : world.first)
   world.liveDb = () => (world.onTurso() ? world.server.db : world.d1Live())
   const fetch_ = globalThis.fetch
   world.loseTurso = () => {
@@ -56,6 +66,7 @@ async function shop({ free = false } = {}) {
   }
   /** One run of the task, and whether its shop line was true. */
   world.run = async (mode, options = {}) => {
+    world.lastMode = mode
     const run = mode === 'open-old'
       ? await printed(() => mod.openOld({ jobId: world.jobId, apply: options.apply === true, configBackend: world.config, liveNamesTurso: world.onTurso(), d1: d1Fake(world.d1Live()).d1, context: { runId: '1', commit: 'unknown' } }).then((out) => { mod.publish(mode, out); return out }))
       : await world.task(mode, { jobId: mode === 'begin' ? '' : world.jobId, direction: world.direction, waitMinutes: 30, perWait: 100, ...options })
@@ -96,39 +107,41 @@ async function saved(world) {
 
 /** What each printed step asks of the person. */
 const STEPS = [
-  [/publish the version before the switch, run verify, then publish the switch again/, async (w) => { await w.publish('old'); return w.run('verify') }],
-  [/nothing more is needed|when you try again, run begin/, async () => { throw new Error('the log says nothing is left to do, and the shop takes no write') }],
+  [/nothing more is needed$|when you try again, run begin/, async () => { throw new Error('the log says nothing is left to do, and the shop takes no write') }],
   [/tick apply only if nobody has sold .* else publish the switch again/, async (w) => (w.tursoGone ? w.run('open-old', { apply: true }) : (await w.publish('new'), ''))],
-  [/publish the switch release again; the shop is open there/, async (w) => { await w.publish('new'); return '' }],
-  [/publish the version before the switch; the shop is open there/, async (w) => { await w.publish('old'); return '' }],
-  [/publish the version before the switch, then run status/, async (w) => { await w.publish('old'); return w.run('status') }],
-  [/publish the version before the switch, then run abort/, async (w) => { await w.publish('old'); return w.run('abort') }],
-  [/with the switch release published, run unlock|publish the switch release first, then run unlock/, async (w) => { await w.publish('new'); return w.run('unlock') }],
-  [/run status; if it says this again, publish the version before the switch and run abort/, async (w, again) => {
+  [/publish .*; the shop is open there/, async (w, step) => { await w.publishNamed(step); return '' }],
+  [/publish .*, then run status/, async (w, step) => { await w.publishNamed(step); return w.run('status') }],
+  [/publish .*, then run abort/, async (w, step) => { await w.publishNamed(step); return w.run('abort') }],
+  [/with .* published, run unlock/, async (w, step) => { await w.publishNamed(step); return w.run('unlock') }],
+  [/run status; if it says this again, look whether the shop saves a sale; only if not, publish .* and run abort/, async (w, step, again) => {
     if (!again) return w.run('status')
-    await w.publish('old')
+    if (await saved(w)) return ''
+    await w.publishNamed(step)
     return w.run('abort')
   }],
   [/run abort again when Turso answers; if it is gone for good, run open-old/, async (w) => (w.tursoGone ? w.run('open-old') : w.run('abort'))],
   [/run abort again when Turso answers$/, async (w) => w.run('abort')],
   [/run status/, async (w) => w.run('status')],
+  [/run resume with this job id; if it fails with the same code again, run abort/, async (w, step, again) => w.run(again ? 'abort' : 'resume')],
   [/run resume/, async (w) => w.run('resume')],
   [/run abort with this job id|run abort; the next try/, async (w) => w.run('abort')],
   [/run verify/, async (w) => { w.later(16); return w.run('verify') }],
   [/run unlock with this job id again|run unlock again/, async (w) => w.run('unlock')],
-  [/publish the old version first, then run open-old/, async (w) => { await w.publish('old'); return w.run('open-old') }],
-  [/take the switch commit back on main, then run open-old/, async (w) => { w.config = 'd1'; return w.run('open-old') }],
+  [/publish .* first, then run open-old/, async (w, step) => { await w.publishNamed(step); return w.run('open-old') }],
+  [/bring main to the version that is live, then run open-old/, async (w) => { w.config = w.env.DB_BACKEND ? 'libsql' : 'd1'; return w.run('open-old') }],
+  // "On purpose" is for a person who wants to leave; a tired one who follows every line does it, and must not have been told to.
+  [/^next step: run begin with the other direction/, async (w) => { w.idle(); return w.run('begin', { direction: w.direction === 'to-d1' ? 'to-turso' : 'to-d1' }) }],
+  [/type the id of an administrator/, async (w) => w.run(w.lastMode)],
   [/tick apply to open the old database/, async (w) => w.run('open-old', { apply: true })],
   [/run begin again/, async (w) => { w.idle(); return w.run('begin') }],
 ]
 
 // Nothing to do on an open shop; any other step is done as printed, also when the shop is open.
-const NOTHING = /nothing more is needed|when you try again, run begin|run begin again|run begin with the other direction/
+const NOTHING = /nothing more is needed|when you try again, run begin|run begin again/
 
 /** Follows the printed steps until a write is saved, on `meant`, with no second database open. */
 async function follow(world, first, meant) {
   let next = first
-  let before = null
   for (;;) {
     const name = await saved(world)
     if (name && (!next || NOTHING.test(next))) {
@@ -144,9 +157,8 @@ async function follow(world, first, meant) {
     const step = STEPS.find(([pattern]) => pattern.test(next))
     assert.ok(step, `no step to follow: "${next}"\n${world.log}`)
     world.steps.push(next)
-    const again = next === before
-    before = next
-    next = await step[1](world, again)
+    const again = world.steps.slice(0, -1).includes(next)
+    next = await step[1](world, next, again)
     assert.ok(next || await saved(world), `the step left the shop closed and printed none:\n${world.steps.join('\n')}`)
   }
 }
@@ -214,7 +226,17 @@ const STATES = {
   // P1-4
   verifyAfterTheMove: ['turso', async (w) => { await verified(w); await w.publish('new'); await w.run('unlock'); return w.run('verify') }],
   resumeAfterTheMove: ['turso', async (w) => { await verified(w); await w.publish('new'); await w.run('unlock'); return w.run('resume') }],
+  abortAfterTheMove: ['turso', async (w) => {
+    await verified(w)
+    await w.publish('new')
+    await w.run('unlock')
+    const next = await w.run('abort')
+    assert.match(next, /nothing more is needed$/, `nothing was called off, and the log says "${next}"`)
+    return next
+  }],
   beginAfterTheMove: ['turso', async (w) => { await verified(w); await w.publish('new'); await w.run('unlock'); w.idle(); return w.run('begin') }],
+  unlockOnTheWayBack: ['d1', async (w) => { await wayBack(w); return w.run('status') }],
+  abortOnTheWayBackRelease: ['turso', async (w) => { await wayBack(w); await w.publish('new'); return w.run('abort') }],
   statusOnTheWayBack: ['d1', async (w) => { await wayBack(w); w.direction = 'to-turso'; const next = await w.run('status'); w.direction = 'to-d1'; return next }],
   // P1-5
   tursoGoneAfterTheMark: ['d1', async (w) => { await verified(w); await w.publish('new'); MARK(w); w.loseTurso(); return w.run('unlock') }],
@@ -225,6 +247,15 @@ const STATES = {
   statusAfterALostUnlock: ['turso', async (w) => { await verified(w); await w.publish('new'); MARK(w); return w.run('status') }],
   tursoGoneWhileCopying: ['d1', async (w) => { await w.run('begin', { perWait: 0, waitMinutes: 0 }); await w.drain(3); w.loseTurso(); return w.run('status', { perWait: 0 }) }],
   beginWithoutTurso: ['d1', async (w) => { w.loseTurso(); return w.run('begin') }],
+  noAdministrator: ['d1', async (w) => { await verified(w); return w.run('abort', { actorUserId: Number.NaN }) }],
+  failsEveryTime: ['d1', async (w) => {
+    await w.run('begin', { perWait: 0, waitMinutes: 0 })
+    await w.drain(1)
+    // The name of the last index is taken: the same error on every try, and no table to name.
+    const last = w.first.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL ORDER BY rowid DESC LIMIT 1").get().name
+    w.server.db.exec(`CREATE TABLE "${last}"(x)`)
+    return w.run('status')
+  }],
   secondUnlock: ['turso', async (w) => { await verified(w); await w.publish('new'); await w.run('unlock'); return w.run('unlock') }],
   verifyOfAnAbortedJob: ['d1', async (w) => { await verified(w); await w.run('abort'); return w.run('verify') }],
   switchInTheMiddle: ['turso', async (w) => { await w.run('begin', { perWait: 0, waitMinutes: 0 }); await w.drain(1); await w.publish('new'); return w.run('status') }],
@@ -232,7 +263,7 @@ const STATES = {
   unlockTooEarly: ['turso', async (w) => { await w.run('begin', { perWait: 0, waitMinutes: 0 }); await w.drain(); await w.publish('new'); return w.run('unlock') }],
   abortOfTheWayBack: ['turso', async (w) => { await wayBack(w); return w.run('abort') }],
 }
-const FREE = new Set(['switchInTheMiddle'])
+const FREE = new Set(['switchInTheMiddle', 'failsEveryTime'])
 
 ;(async () => {
   const named = process.argv.slice(2)

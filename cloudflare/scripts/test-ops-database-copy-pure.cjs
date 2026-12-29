@@ -243,7 +243,7 @@ async function failures() {
   has((await world.task('resume', { jobId })).log, 'refused: job_needs_new_target')
 
   const answering = (failure) => async () => ({ status: 200, json: { ok: true, jobId, lockMinutes: 3, direction: 'to-turso', state: 'failed', phase: failure.phase, failure, tables: [], figures: [], search: [] } })
-  has((await world.task('status', { jobId, send: answering({ phase: 'finish', table: null, code: 'internal' }) })).log, 'next step: run resume with this job id')
+  has((await world.task('status', { jobId, send: answering({ phase: 'finish', table: null, code: 'internal' }) })).log, 'next step: run resume with this job id; if it fails with the same code again, run abort')
   has((await world.task('status', { jobId, send: answering({ phase: 'finish', table: null, code: 'search_differs' }) })).log, 'next step: run abort with this job id')
   has((await world.task('status', { jobId, send: answering({ phase: 'rows', table: null, code: 'quota_blocked' }) })).log, 'next step: run abort with this job id')
   world.close()
@@ -300,8 +300,8 @@ async function openOld() {
   assert.ok(/SEARCH sales USING COVERING INDEX idx_sales_created/.test(plan) && !plan.includes('TEMP B-TREE'), `one row for the newest sale: ${plan}`)
 
   for (const [label, more, next] of [
-    ['a config that names Turso', { configBackend: 'libsql' }, 'next step: take the switch commit back on main, then run open-old'],
-    ['a live version that names Turso', { liveNamesTurso: true }, 'next step: publish the old version first, then run open-old'],
+    ['a config that names Turso', { configBackend: 'libsql' }, 'next step: bring main to the version that is live, then run open-old'],
+    ['a live version that names Turso', { liveNamesTurso: true }, 'next step: publish the version that is on D1 first, then run open-old'],
   ]) {
     fake.calls.length = 0
     const refused = await open(more)
