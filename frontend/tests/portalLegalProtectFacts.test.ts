@@ -103,7 +103,7 @@ const renderPage = (page: string, language: 'en' | 'km') => {
   const copy = (key: string, fallback = '', fallbackKm = fallback) => resolveStorefrontCopy(language, (k: string) => k, key, fallback, fallbackKm)
   globals.window = { location: { search: `?legal=${page}`, pathname: '/' } }
   try {
-    return renderToStaticMarkup(React.createElement(PortalFooter, { copy, businessName: details.name, legalName: details.legalName, registrationNumber: details.registrationNumber, address: details.address, phone: details.phone, email: details.email }))
+    return renderToStaticMarkup(React.createElement(PortalFooter, { copy, businessName: details.name, legalName: details.legalName, registrationNumber: details.registrationNumber, address: details.address, phone: details.phone, email: details.email, recordsAt: 'turso' }))
   } finally { delete globals.window }
 }
 const SPAN = '<span translate="no" class="notranslate">'
