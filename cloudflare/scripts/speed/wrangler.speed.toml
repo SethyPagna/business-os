@@ -1,0 +1,54 @@
+# The throw-away Worker of the speed measurement (.github/workflows/turso-speed.yml). It is made and removed by
+# scripts/speed/deploy.cjs, which fills the ids in; nothing here belongs to any shop. No domain, no crons, no queues.
+name = "business-os-turso-speed"
+main = "entry.ts"
+compatibility_date = "2026-07-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+# Where the shop's Worker runs too.
+[placement]
+mode = "targeted"
+region = "aws:ap-southeast-1"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "business-os-turso-speed-db"
+database_id = "__DB_ID__"
+migrations_dir = "../../migrations"
+
+[[d1_databases]]
+binding = "IMPORT_DB"
+database_name = "business-os-turso-speed-import"
+database_id = "__IMPORT_DB_ID__"
+migrations_dir = "../../migrations-import"
+
+[[r2_buckets]]
+binding = "ASSETS"
+bucket_name = "business-os-turso-speed-files"
+
+[[kv_namespaces]]
+binding = "CACHE"
+id = "__KV_ID__"
+
+[[durable_objects.bindings]]
+name = "SYNC_UPLOADS"
+class_name = "SyncUploadSession"
+
+[[durable_objects.bindings]]
+name = "BROADCAST_HUB"
+class_name = "BroadcastHub"
+
+[[migrations]]
+tag = "v1-sync-upload-session"
+new_sqlite_classes = ["SyncUploadSession"]
+
+[[migrations]]
+tag = "v2-broadcast-hub"
+new_sqlite_classes = ["BroadcastHub"]
+
+[vars]
+PLAN_TIER = "paid"
+BUSINESS_OS_ORGANIZATION_SLUG = "business-os"
+BUSINESS_OS_ORGANIZATION_NAME = "Business OS"
+# Which database is not set here: deploy.cjs passes it for the Turso publish only.

@@ -1,0 +1,166 @@
+# Speed of the app on Turso through a throw-away Worker placed like the shop's (cloudflare/scripts/speed/).
+# It makes the Worker and everything it needs, fills the Turso TEST database and an empty D1 with the same made-up shop,
+# measures the same requests on both, then removes all of it and empties the test database, whatever happened.
+# Starts by pushing a branch named lane/turso-go-r4-*; a branch named lane/turso-go-r4-clean-* only removes.
+# Held to these rules by cloudflare/scripts/test-turso-speed-workflow-pure.cjs.
+name: Turso speed
+
+on:
+  push:
+    branches:
+      - 'lane/turso-go-r4-**'
+  workflow_dispatch:
+    inputs:
+      remove_only:
+        description: Only remove what an earlier run left
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+# The same group as the rehearsal: both use the one test database.
+concurrency:
+  group: turso-rehearsal
+  cancel-in-progress: false
+
+jobs:
+  speed:
+    name: Speed
+    runs-on: windows-latest
+    # The Cloudflare token and account are secrets of this environment; its reviewer starts the run.
+    environment: production
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Measure or only remove
+        env:
+          REMOVE_ONLY: ${{ inputs.remove_only }}
+        run: |
+          $only = ($env:GITHUB_REF_NAME -clike 'lane/turso-go-r4-clean-*') -or ($env:REMOVE_ONLY -eq 'true')
+          "MEASURE=$(if ($only) { 'no' } else { 'yes' })" >> $env:GITHUB_ENV
+
+      - name: Check that the secrets are set
+        env:
+          TURSO_TEST_DB_URL: ${{ secrets.TURSO_TEST_DB_URL }}
+          TURSO_TEST_AUTH_TOKEN: ${{ secrets.TURSO_TEST_AUTH_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          $missing = @()
+          foreach ($name in 'TURSO_TEST_DB_URL', 'TURSO_TEST_AUTH_TOKEN', 'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID') {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { $missing += $name }
+          }
+          if ($missing.Count) {
+            Write-Output "::error::Missing secret: $($missing -join ', ')"
+            exit 1
+          }
+
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.2
+          cache: npm
+          cache-dependency-path: cloudflare/package-lock.json
+
+      - name: Install packages (cloudflare)
+        working-directory: cloudflare
+        run: npm ci --no-audit --no-fund
+
+      - name: Make this run's key and password
+        if: ${{ env.MEASURE == 'yes' }}
+        run: |
+          foreach ($name in 'SPEED_KEY', 'SPEED_PASSWORD') {
+            $value = node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('hex'))"
+            Write-Output "::add-mask::$value"
+            "$name=$value" >> $env:GITHUB_ENV
+          }
+
+      - name: Fill the test database with the made-up shop
+        if: ${{ env.MEASURE == 'yes' }}
+        working-directory: cloudflare
+        env:
+          COPY_TARGET: real
+          COPY_RUN: fill
+          REHEARSAL_MAX_ROWS_READ: 1500000
+          REHEARSAL_MAX_ROWS_WRITTEN: 30000
+          REHEARSAL_RESULTS_DIR: ${{ runner.temp }}/speed-results
+          TURSO_TEST_DB_URL: ${{ secrets.TURSO_TEST_DB_URL }}
+          TURSO_TEST_AUTH_TOKEN: ${{ secrets.TURSO_TEST_AUTH_TOKEN }}
+        run: node scripts/test-db-copy-native.cjs
+
+      - name: Make the Worker's resources and measure on D1
+        if: ${{ env.MEASURE == 'yes' }}
+        working-directory: cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SPEED_SHOP_SQL: ${{ runner.temp }}/speed-shop.sql
+          SPEED_RESULTS_DIR: ${{ runner.temp }}/speed-results
+          SPEED_BACKEND: d1
+        run: |
+          node scripts/speed/shop.cjs $env:SPEED_SHOP_SQL
+          if ($LASTEXITCODE) { exit 1 }
+          node scripts/speed/deploy.cjs make
+          if ($LASTEXITCODE) { exit 1 }
+          node scripts/speed/deploy.cjs deploy d1
+          if ($LASTEXITCODE) { exit 1 }
+          Get-Content $env:GITHUB_ENV | Where-Object { $_ -like 'SPEED_URL=*' } | Select-Object -Last 1 | ForEach-Object { $env:SPEED_URL = $_.Substring(10) }
+          Start-Sleep -Seconds 30
+          node scripts/speed/measure.cjs
+
+      - name: Publish on Turso and measure the same
+        if: ${{ env.MEASURE == 'yes' }}
+        working-directory: cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TURSO_TEST_DB_URL: ${{ secrets.TURSO_TEST_DB_URL }}
+          TURSO_TEST_AUTH_TOKEN: ${{ secrets.TURSO_TEST_AUTH_TOKEN }}
+          SPEED_RESULTS_DIR: ${{ runner.temp }}/speed-results
+          SPEED_FILLED: ${{ runner.temp }}/speed-results/rehearsal-fill.json
+          SPEED_BACKEND: turso
+        run: |
+          node scripts/speed/deploy.cjs deploy turso
+          if ($LASTEXITCODE) { exit 1 }
+          Get-Content $env:GITHUB_ENV | Where-Object { $_ -like 'SPEED_URL=*' } | Select-Object -Last 1 | ForEach-Object { $env:SPEED_URL = $_.Substring(10) }
+          Start-Sleep -Seconds 30
+          node scripts/speed/measure.cjs
+          if ($LASTEXITCODE) { exit 1 }
+          node scripts/speed/measure.cjs compare
+
+      - name: Remove the Worker and everything it made
+        if: ${{ always() }}
+        working-directory: cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/speed/deploy.cjs remove
+
+      - name: Empty the test database
+        if: ${{ always() && env.MEASURE == 'yes' }}
+        working-directory: cloudflare
+        env:
+          COPY_TARGET: real
+          COPY_RUN: empty
+          REHEARSAL_MAX_ROWS_READ: 1500000
+          REHEARSAL_MAX_ROWS_WRITTEN: 30000
+          REHEARSAL_RESULTS_DIR: ${{ runner.temp }}/speed-results
+          TURSO_TEST_DB_URL: ${{ secrets.TURSO_TEST_DB_URL }}
+          TURSO_TEST_AUTH_TOKEN: ${{ secrets.TURSO_TEST_AUTH_TOKEN }}
+        run: node scripts/test-db-copy-native.cjs
+
+      - name: Keep the figures
+        if: ${{ !cancelled() && env.MEASURE == 'yes' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: turso-speed
+          path: ${{ runner.temp }}/speed-results
