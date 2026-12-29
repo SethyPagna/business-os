@@ -23,7 +23,8 @@ const dates = (...rows: Array<[id: number, received_at: string | null, quantity:
 let readDates: () => Promise<unknown> = async () => dates([90, '2026-09-02', 0], [91, '2026-10-01', 8])
 const props = { approval, items, branchId: 3, canDecide: true, busy: false, t: (key: string) => words[key], onApprove: (choices: unknown) => { sent.push(choices) }, onReject: () => {}, onAccept: (id: number, choices: unknown) => { sent.push([id, choices]) } }
 const mount = (more: Record<string, unknown> = {}) => harness.mount({ component: 'components/inventory/InventoryCheckApprovalPanel.tsx', app: {},
-  doubles: { ...reasonsDouble, 'api/batchesTransport.ts': { getProductBatches: (product: number, branch: number) => { asked.push([product, branch]); return readDates() } } },
+  doubles: { ...reasonsDouble, 'api/batchesTransport.ts': { getProductBatches: (product: number, branch: number) => { asked.push([product, branch]); return readDates() } },
+    'api/inventoryChecksTransport.ts': { readInventoryCheckLots: async () => ({ productId: 13, branchId: 3, lots: [{ batchId: 91, receivedAt: '2026-10-01', expiry: null, lotCode: null, batchNumber: 2, quantity: 8 }] }) } },
   props: { ...props, ...more } })
 
 const surface: MountedSurface = await mount()
@@ -102,6 +103,15 @@ readDates = async () => dates()
 await offline.click(offline.button('Try again'))
 await offline.waitFor(() => offline.text().includes('No received date to choose'), 'the answer without a date')
 await offline.unmount()
+
+// An approver who may not view Inventory is refused the product's dates: the count's own list stands in.
+readDates = async () => { throw Object.assign(new Error('You do not have permission to perform this action'), { status: 403 }) }
+const narrow = await mount({ items: [items[2]] })
+await narrow.waitFor(() => narrow.text().includes('Choose a received date'), 'the dates of the count')
+assert.equal(narrow.text().includes('Received dates not loaded'), false)
+await narrow.click(narrow.button('Choose a received date'))
+assert.equal(narrow.find(node => node.getAttribute('data-app-select-option') === '91', 'the date').textContent, '01/10/2026 · 8')
+await narrow.unmount()
 
 // Units found of a product without stock: its empty received date is there to choose, and the line is approved with it.
 readDates = async () => dates([95, '2026-09-02', 0])
