@@ -10,6 +10,8 @@ import { broadcast } from '../durable-objects/broadcastHub'
 import {
   listPendingActions,
   listPendingActionTargets,
+  countWaitingPendingActions,
+  MESSAGES_PAGE_SIZE,
   type ListPendingActionsOptions,
   getPendingAction,
   type PendingActionRow,
@@ -101,6 +103,13 @@ function readFieldsParam(values: string[] | undefined): 'targets' | undefined | 
   if (values === undefined) return undefined
   return values.length === 1 && values[0] === 'targets' ? 'targets' : 'invalid'
 }
+// Notes > Messages reads a page at a time; without ?page= a list is whole, as the Review page reads it.
+function readPage(value: string | undefined): number | undefined {
+  return value === undefined ? undefined : Math.min(10_000, Math.max(1, Math.floor(Number(value)) || 1))
+}
+const pageBody = <Row>(rows: Row[], page: number | undefined) =>
+  page === undefined ? { success: true, data: rows } : { success: true, data: rows.slice(0, MESSAGES_PAGE_SIZE), has_more: rows.length > MESSAGES_PAGE_SIZE }
+
 // A "Confirm $0 cost" request is cost data: a reader without product_cost_view neither lists, counts, opens, approves nor rejects it.
 // Same test as pendingActions.ts NOT_COST_MARK_SQL, for one row; an unreadable payload counts as one.
 function isCostMarkRequest(row: PendingActionRow): boolean {
@@ -149,9 +158,10 @@ app.get('/mine', async (c) => {
   // exactly the rows they most need to see.
   const fields = readFieldsParam(c.req.queries('fields'))
   if (fields === 'invalid') return c.json(INVALID_FIELDS_BODY, 400)
-  const options: ListPendingActionsOptions = { status, requestedBy: Number(user.id), excludeCostMarks: !canViewAcquisitionCosts(user) }
+  const page = readPage(c.req.query('page'))
+  const options: ListPendingActionsOptions = { status, requestedBy: Number(user.id), excludeCostMarks: !canViewAcquisitionCosts(user), page }
   const rows = fields === 'targets' ? await listPendingActionTargets(c.env, options) : await rowsShown(await listPendingActions(c.env, options), user)
-  return c.json({ success: true, data: rows })
+  return c.json(pageBody(rows, page))
 })
 
 app.post('/:id/resubmit', async (c) => {
@@ -267,9 +277,20 @@ app.get('/', async (c) => {
   const section = c.req.query('section') || null
   const fields = readFieldsParam(c.req.queries('fields'))
   if (fields === 'invalid') return c.json(INVALID_FIELDS_BODY, 400)
-  const options: ListPendingActionsOptions = { status, section, excludeCostMarks: !canViewAcquisitionCosts(c.get('user')) }
-  const rows = fields === 'targets' ? await listPendingActionTargets(c.env, options) : await rowsShown(await listPendingActions(c.env, options), c.get('user'))
-  return c.json({ success: true, data: rows })
+  const page = readPage(c.req.query('page'))
+  const user = c.get('user')
+  const forMe = c.req.query('scope') === 'for_me'
+  if (forMe && !hasPermission(user, 'review')) return c.json(pageBody([], page))
+  const options: ListPendingActionsOptions = { status, section, excludeCostMarks: !canViewAcquisitionCosts(user), page, ...(forMe ? { waitingFor: Number(user.id) } : {}) }
+  const rows = fields === 'targets' ? await listPendingActionTargets(c.env, options) : await rowsShown(await listPendingActions(c.env, options), user)
+  return c.json(pageBody(rows, page))
+})
+
+// The number on the Messages tab: what this reviewer may answer and did not ask.
+app.get('/waiting-count', async (c) => {
+  const user = c.get('user')
+  const count = hasPermission(user, 'review') ? await countWaitingPendingActions(c.env, Number(user.id), !canViewAcquisitionCosts(user)) : 0
+  return c.json({ success: true, count })
 })
 
 app.get('/:id', async (c) => {

@@ -198,7 +198,16 @@ export interface ListPendingActionsOptions {
    * request itself says a product costs $0, so it is hidden from that reader's lists, counts and badges (owner rule: cost stays private).
    */
   excludeCostMarks?: boolean
+  /** Only what waits for this user: open, asked by somebody else, a discount still in time. */
+  waitingFor?: number
+  /**
+   * One page, newest first, plus one row that says whether there is a next one. It reads by id, which follows created_at, so
+   * it walks the key or the status / requested_by index and stops, with no sort.
+   */
+  page?: number
 }
+
+export const MESSAGES_PAGE_SIZE = 30
 
 /** What the pending-review tag needs to point at a record: no payload, expected state, summary or reason. */
 export type PendingActionTarget = Pick<PendingActionRow,
@@ -218,11 +227,24 @@ export function listPendingActionTargets(env: Env, options: ListPendingActionsOp
   return selectPendingActions<PendingActionTarget>(env, options, TARGET_COLUMNS)
 }
 
+const WAITING_SQL = `status = 'open' AND requested_by IS NOT @waitingFor
+  AND NOT (section = 'pos' AND action_type = 'discount' AND created_at <= datetime('now', '-${DISCOUNT_REQUEST_MINUTES} minutes'))`
+
+export async function countWaitingPendingActions(env: Env, waitingFor: number, excludeCostMarks: boolean): Promise<number> {
+  const row = await getDb(env).prepare(`SELECT COUNT(*) AS n FROM pending_actions WHERE ${WAITING_SQL}${excludeCostMarks ? ` AND ${NOT_COST_MARK_SQL}` : ''}`)
+    .get<{ n: number }>({ waitingFor })
+  return row?.n ?? 0
+}
+
 async function selectPendingActions<Row>(env: Env, options: ListPendingActionsOptions, columns: string): Promise<Row[]> {
   const db = getDb(env)
-  const status = options.status ?? 'open'
+  const status = options.waitingFor != null ? 'all' : options.status ?? 'open'
   const clauses: string[] = []
   const params: Record<string, unknown> = {}
+  if (options.waitingFor != null) {
+    clauses.push(WAITING_SQL)
+    params.waitingFor = options.waitingFor
+  }
   if (status !== 'all') {
     clauses.push('status = @status')
     params.status = status
@@ -237,8 +259,10 @@ async function selectPendingActions<Row>(env: Env, options: ListPendingActionsOp
   }
   if (options.excludeCostMarks) clauses.push(NOT_COST_MARK_SQL)
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''
+  const order = options.page == null ? 'ORDER BY created_at DESC, id DESC'
+    : `ORDER BY id DESC LIMIT ${MESSAGES_PAGE_SIZE + 1} OFFSET ${(options.page - 1) * MESSAGES_PAGE_SIZE}`
   const rows = await db.prepare(`
-    SELECT ${columns} FROM pending_actions ${where} ORDER BY created_at DESC, id DESC
+    SELECT ${columns} FROM pending_actions ${where} ${order}
   `).all<Row>(params)
   return rows ?? []
 }
