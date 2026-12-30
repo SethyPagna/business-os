@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import Search from 'lucide-react/dist/esm/icons/search.js'
 import CalendarDays from 'lucide-react/dist/esm/icons/calendar-days.js'
 import CalendarClock from 'lucide-react/dist/esm/icons/calendar-clock.js'
@@ -64,6 +64,13 @@ type LineEntryProps = {
   pickedStock: number
   /** The branch the stock stands in; empty where there is only one. */
   pickedBranch?: string
+  /** Puts the whole session aside, this window with it. */
+  onMinimize?: () => void
+  /** Add | Remove | Set, while the session holds no line: a product opened by itself is not always an Add. */
+  modes?: ReactNode
+  /** The day a new delivery came in: the session's own, so it holds for every line. */
+  receivedDate?: string
+  onReceivedDate?: (value: string) => void
   /** Another window stands over this one: Escape is not this one's. */
   covered?: boolean
   pickedIsNew: boolean
@@ -117,7 +124,7 @@ type LineEntryProps = {
 export default function StockSessionLineEntry(props: LineEntryProps) {
   const {
     tr, packLookup, mode, busy, searchInputRef, query, onQuery, groups, total = 0, onMore = null, moreBusy = false, onOpenGroup, createText, onCreate, onScan, onScanMoved, hasTypedValues, onScanKept,
-    picked, pickedStock, pickedBranch = '', covered = false, pickedIsNew, onClearPick, quantity, onQuantity,
+    picked, pickedStock, pickedBranch = '', covered = false, onMinimize, modes = null, receivedDate = '', onReceivedDate, pickedIsNew, onClearPick, quantity, onQuantity,
     unitCost, onUnitCost, canViewCosts, canEditCosts, canReceive, sellingPrice, onSellingPrice, wholesalePrice, onWholesalePrice, canEditPrice, freeUnits, onFreeUnits,
     expiryDate, onExpiryDate, lotOptions, lotValue, lotNeeded, onLot, conditionTag, onConditionTag, tagDisabled,
     kindNote, reason, onReason, savedReasons, onManageReasons, supplier, onAdd, editing, refusal, invalidField,
@@ -196,6 +203,8 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
   const [supplierAskedFor, setSupplierAskedFor] = useState('')
   const asksSupplier = supplier !== null && (!supplier.value.supplierName.trim() || supplierAskedFor === pickedKey)
   useEffect(() => { if (asksSupplier) setSupplierAskedFor(pickedKey) }, [asksSupplier, pickedKey])
+
+  const newDate = lotValue === 'new' ? onReceivedDate : undefined
 
   // More stays as it was left, for every product of the session.
   const [more, setMore] = useState(false)
@@ -280,12 +289,14 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
           </>}
           onClose={onClearPick}
           closeDisabled={busy || covered}
+          onMinimize={onMinimize}
           layer="nested"
           size="sm"
           keyboard
           unsavedChanges={{ dirty: hasTypedValues }}
         >
           <div ref={entryRef} role="region" tabIndex={0} aria-label={String(picked.name || `#${picked.id}`)} className="space-y-2 outline-none" data-stock-session-line={mode}>
+            {modes ? <div className="flex">{modes}</div> : null}
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-xs text-gray-500 dark:text-gray-400">
               <span className="dense-id break-all">{picked.barcode || ''}</span>
               <span className="tabular-nums">{pickedBranch ? `${pickedBranch} · ` : ''}{tr('stock', 'Stock')} {pickedIsNew ? pickedStock : <StockQty qty={pickedStock} product={picked} />}</span>
@@ -330,8 +341,22 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
                 </button>
                 {more ? (
                   <>
-                    <div className={`grid gap-2 ${onFreeUnits ? 'grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]' : ''}`}>
-                      {tagSelect}
+                    <div className={`grid gap-2 ${newDate || onFreeUnits ? 'grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]' : ''}`}>
+                      {newDate ? (
+                        <IconField icon={CalendarDays} title={tr('received_date', 'Received date')}>
+                          <DateEntryInput
+                            className="h-10 w-full pl-8 text-xs sm:text-sm"
+                            t={packLookup}
+                            ariaLabel={tr('received_date', 'Received date')}
+                            placeholder={tr('received_date', 'Received date')}
+                            disabled={busy}
+                            when="past"
+                            value={receivedDate}
+                            onChange={newDate}
+                          />
+                        </IconField>
+                      ) : null}
+                      <div className={newDate && onFreeUnits ? 'order-last col-span-2' : ''}>{tagSelect}</div>
                       {onFreeUnits ? <InsetNumberField label={freeLabel} value={freeUnits} onChange={onFreeUnits} disabled={busy} onEnter={onAdd} /> : null}
                     </div>
                     <div

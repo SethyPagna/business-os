@@ -1719,7 +1719,8 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
   // without them takes the path it always took.
   const freeQuantity = body.freeQuantity == null ? 0 : parseFreeQuantity(body.freeQuantity)
   if (freeQuantity == null) return c.json({ error: 'Free units must be a whole number from 0', code: 'invalid_free_quantity' }, 400)
-  const sellingPrice = parseReceiptSellingPrice(body.sellingPriceUsd, body.sellingPriceKhr, body.wholesalePriceUsd)
+  const sellingPrice = body.sellingPriceUsd == null && body.sellingPriceKhr == null && body.wholesalePriceUsd == null ? undefined
+    : parseReceiptSellingPrice(body.sellingPriceUsd, body.sellingPriceKhr, body.wholesalePriceUsd)
   if (sellingPrice === null) return c.json({ error: 'The selling price is not a valid amount', code: 'invalid_selling_price' }, 400)
   // P3-L6: the condition tag chosen on the remove control ("Keep in group
   // as broken/damaged/...") or on a tagged restock. Absent means the

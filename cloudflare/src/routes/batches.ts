@@ -292,7 +292,8 @@ async function runReceiveBatchActionKernel(c: BatchesContext, body: ReceiveBody,
   // A body without free units or a selling price takes the path it always took.
   const freeQuantity = body.free_quantity == null ? 0 : parseFreeQuantity(body.free_quantity)
   if (freeQuantity == null) return c.json({ error: 'Free units must be a whole number from 0', code: 'invalid_free_quantity' }, 400)
-  const sellingPrice = parseReceiptSellingPrice(body.selling_price_usd, body.selling_price_khr, body.wholesale_price_usd)
+  const sellingPrice = body.selling_price_usd == null && body.selling_price_khr == null && body.wholesale_price_usd == null ? undefined
+    : parseReceiptSellingPrice(body.selling_price_usd, body.selling_price_khr, body.wholesale_price_usd)
   if (sellingPrice === null) return c.json({ error: 'The selling price is not a valid amount', code: 'invalid_selling_price' }, 400)
   if (!productId || !addressedBranchId) return c.json({ error: 'product_id and branch_id are required' }, 400)
   // A fully free receipt pays for nothing: 0 paid units plus its free units.

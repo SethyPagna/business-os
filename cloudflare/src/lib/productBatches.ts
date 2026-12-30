@@ -862,7 +862,8 @@ export function planReceiptSellingPrice(row: ReceiptSellingPriceRow, price: Rece
   const after: Record<string, number | null> = Object.fromEntries(sent.map(({ column, value }) => [column, value]))
   return {
     statement: {
-      sql: `UPDATE products SET ${sent.map(({ column }) => `${column} = @${column}`).join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = @productId`,
+      sql: `UPDATE products SET updated_at = CURRENT_TIMESTAMP${price.usd != null ? ', selling_price_usd = @selling_price_usd' : ''}${price.khr != null ? ', selling_price_khr = @selling_price_khr' : ''}${price.wholesaleUsd != null ? ', wholesale_price_usd = @wholesale_price_usd' : ''}
+          WHERE id = @productId`,
       params: { productId: row.id, ...after },
     },
     before,

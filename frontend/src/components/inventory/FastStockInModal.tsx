@@ -82,7 +82,7 @@ import {
 } from '../../utils/stockSessionDraft.ts'
 import { convertLegacyStockDraft, type LegacyStockDraft } from '../../utils/legacyStockDrafts.ts'
 import { discardStockAdjustDraft, stockAdjustDraftKey } from '../../utils/stockAdjustDraft.ts'
-import StockSessionHeader, { StockSessionSteps, STOCK_MODE_KEYS } from '../stock-session/StockSessionHeader.tsx'
+import StockSessionHeader, { StockModeTabs, StockSessionSteps, STOCK_MODE_KEYS } from '../stock-session/StockSessionHeader.tsx'
 import StockSessionSharedDetails from '../stock-session/StockSessionSharedDetails.tsx'
 import { labelInactiveChoices } from '../../utils/branchScope.ts'
 import StockSessionLineEntry from '../stock-session/StockSessionLineEntry.tsx'
@@ -1525,6 +1525,10 @@ export default function FastStockInModal({
                 // While sent lines hold the session, or another account signed in, the window would only stand over the page's own message and buttons.
                 picked={entryLocked || ownerDiffers ? null : picked}
                 covered={reasonsOpen}
+                onMinimize={onMinimize ? preserveAndMinimize : undefined}
+                modes={lockMode || modeSwitchBlocked(received) ? null : <StockModeTabs mode={mode} onModeChange={changeMode} disabled={editLocked} tr={tr} />}
+                receivedDate={receivedDate}
+                onReceivedDate={setReceivedDate}
                 pickedStock={branchQuantity}
                 pickedBranch={branchOptions.length > 1 ? String(branchOptions.find((option) => String(option.value) === branchId)?.label || '') : ''}
                 pickedIsNew={Boolean(createPayload) || (picked ? createdProductIds.includes(String(picked.id)) : false)}

@@ -60,7 +60,7 @@ const openDates = async (float: MountedSurface): Promise<string[]> => {
 }
 const press = async (float: MountedSurface, label: string) => { await float.click(float.button(label)); await float.settle() }
 const row = (float: MountedSurface) => float.find((node) => node.hasAttribute('data-stock-session-line'), 'the window of the line')
-const add = async (float: MountedSurface) => { await float.click(float.button(en.add, row(float))); await float.settle() }
+const add = async (float: MountedSurface) => { await float.click(float.find((node) => node.tagName === 'BUTTON' && /btn-primary/.test(node.className) && node.textContent === en.add && row(float).contains(node), 'the Add of the window')); await float.settle() }
 const admin = { id: 3, username: 'fixture', role_code: 'admin' }
 // May correct stock, holds neither cost right.
 const employee = { id: 4, username: 'fixture', role_code: 'staff', role_permissions: { inventory: true, products: true, product_cost_view: false, product_cost_edit: false } }
