@@ -27,7 +27,7 @@ fixture = fixture.replace('if (kind && options.tailRetries && !failures.has(kind
       if (kind && options.tailRetries && nth % 2 === 1) {`)
 // Failure injection stays at the actual binding dispatch. D1Compat must retry the real product
 // snapshot once per line; each failed and successful attempt is metered by the unchanged Worker.
-const preflightSql = 'SELECT id, name, selling_price_usd, selling_price_khr, cost_price_usd, cost_price_khr FROM products WHERE id = '
+const preflightSql = 'SELECT id, name, selling_price_usd, selling_price_khr, ' + (baseline ? '' : 'wholesale_price_usd, ') + 'cost_price_usd, cost_price_khr FROM products WHERE id = '
 assert.ok(fixture.includes('const kind = /SELECT namespace'), 'actual dispatch classifier remains present')
 const branchPreflightSql = 'SELECT id, name, role, is_active, successor_branch_id FROM branches'
 const lotPreflightSql = baseline ? 'SELECT id,batch_key,received_at,unit_cost_usd FROM product_batches WHERE variant_product_id=' : 'SELECT pb.id,pb.batch_key,pb.received_at,pb.unit_cost_usd,pb.received_cost_usd,'
