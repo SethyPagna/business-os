@@ -30,7 +30,7 @@ const SALES = Number(process.env.MOVE_CAPTURE_SALES) || 30
 const CANCELS = 11
 const ROUTE_SETS = {
   'routes-a': /^w-(login|pay)|^w-sale-(delivery|1-|3-|10-|30-|not|cancel-3)/,
-  'routes-b': /^w-sale-86/,
+  'routes-b': /^w-(sale-86|discount)/,
   'routes-c': /^w-return/,
   'routes-d': /^w-(stock|unsorted)/,
   'routes-e': /^w-(transfer|shift|adjust|batch|fast)/,
