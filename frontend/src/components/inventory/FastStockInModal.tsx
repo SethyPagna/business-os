@@ -777,7 +777,7 @@ export default function FastStockInModal({
   }
 
   const changeMode = (next: StockMode) => {
-    if (lockMode || saving || modeSwitchBlocked(received) || next === mode) return
+    if (lockMode || saving || ownerDiffers || modeSwitchBlocked(received) || next === mode) return
     // The reason of a receipt is not the note of a removal, nor the other way round.
     if (mode === 'add' || next === 'add') clearKindNote()
     setModeState(next)
@@ -1526,7 +1526,7 @@ export default function FastStockInModal({
                 picked={entryLocked || ownerDiffers ? null : picked}
                 covered={reasonsOpen}
                 pickedStock={branchQuantity}
-                pickedBranch={receivingBranchOptions.length > 1 ? String(receivingBranchOptions.find((option) => String(option.value) === branchId)?.label || '') : ''}
+                pickedBranch={branchOptions.length > 1 ? String(branchOptions.find((option) => String(option.value) === branchId)?.label || '') : ''}
                 pickedIsNew={Boolean(createPayload) || (picked ? createdProductIds.includes(String(picked.id)) : false)}
                 onClearPick={() => { setEditingKey(''); resetLine(); init.pristine = { ...init.pristine, ...emptyEntry(mode) } }}
                 quantity={quantity}

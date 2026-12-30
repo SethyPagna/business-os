@@ -66,6 +66,9 @@ try {
     const old = normalizeStockSessionDraft({ ...halfSent, lines: [], picked: product(9), query: 'Serum 9' }, () => 'stockline-0009')
     assert.equal(old?.wholesalePrice, '7', 'a draft of the page before takes the wholesale price of its product')
     assert.equal(normalizeStockSessionDraft({ ...halfSent, lines: [], picked: product(9), wholesalePrice: '' }, () => 'stockline-0009')?.wholesalePrice, '', 'a cleared one stays cleared')
+    const made = { name: 'New serum', wholesale_price_usd: 5 }
+    const held = normalizeStockSessionDraft({ ...halfSent, lines: [{ ...line(4, 'queued'), product: { id: '', name: 'New serum' }, createPayload: made }, line(5, 'queued')], picked: { id: '', name: 'New serum' }, createPayload: made }, () => 'stockline-0009')
+    assert.deepEqual([held?.wholesalePrice, ...(held?.lines.map((entry) => entry.wholesalePrice) || [])], ['5', '5', ''], 'a new product parked by the page before keeps the wholesale price of its form; an existing one sends no change')
     const entry = readFileSync(new URL('../src/components/stock-session/StockSessionLineEntry.tsx', import.meta.url), 'utf8'), host = readFileSync(new URL('../src/components/inventory/FastStockInModal.tsx', import.meta.url), 'utf8')
     assert.match(entry, /closeDisabled=\{busy \|\| covered\}/); assert.match(host, /covered=\{reasonsOpen\}/, 'Escape over the reasons manager does not close the product under it')
     console.log('PASS older drafts and the reasons manager')

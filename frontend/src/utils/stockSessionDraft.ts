@@ -115,6 +115,8 @@ export type StockSessionDraft = {
 }
 
 const asString = (value: unknown, fallback = ''): string => (typeof value === 'string' ? value : fallback)
+/** A draft of the page before 6.0.5050 has no wholesale price of its own: the one its new product or its product carries. */
+const heldWholesale = (from: unknown): string => String(Number((from as { wholesale_price_usd?: unknown } | null | undefined)?.wholesale_price_usd) || '')
 const isMode = (value: unknown): value is StockMode => value === 'add' || value === 'remove' || value === 'set'
 const isStep = (value: unknown): value is StockSessionStep => value === 'items' || value === 'payment' || value === 'review'
 
@@ -144,7 +146,7 @@ function normalizeLine(raw: unknown, mintRequestId: () => string): StockSessionL
     unitCost: mode === 'add' || (mode === 'set' && line.batchChoice === 'new') ? asString(line.unitCost) : '',
     ...(typeof line.typedUnitCost === 'string' ? { typedUnitCost: line.typedUnitCost } : {}),
     sellingPrice: mode === 'add' ? asString(line.sellingPrice) : '',
-    wholesalePrice: mode === 'add' ? asString(line.wholesalePrice) : '',
+    wholesalePrice: mode === 'add' ? asString(line.wholesalePrice ?? heldWholesale(line.createPayload)) : '',
     freeGoods: mode === 'add' && line.freeGoods === true,
     expiryDate: mode === 'add' ? asString(line.expiryDate) : '',
     batchChoice: normalizeLotChoice(line.batchChoice),
@@ -242,8 +244,7 @@ export function normalizeStockSessionDraft(raw: unknown, mintRequestId: () => st
     quantity: asString(draft.quantity, '1'),
     unitCost: asString(draft.unitCost),
     sellingPrice: asString(draft.sellingPrice),
-    // A draft of the page before had no wholesale price: the product's own, so nothing counts as typed.
-    wholesalePrice: asString(draft.wholesalePrice ?? String(Number(picked?.wholesale_price_usd) || '')),
+    wholesalePrice: asString(draft.wholesalePrice ?? (heldWholesale(draft.createPayload) || heldWholesale(picked))),
     freeUnits: asString(draft.freeUnits),
     expiryDate: asString(draft.expiryDate),
     savedReason: asString(draft.savedReason),
