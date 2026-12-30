@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createHarness, propsOf, type MemoryNode, type MountedSurface } from './mountedComponentHarness.ts'
 import { scopedWorkDraftKey } from '../src/utils/workDrafts.ts'
+import { stockSessionParkedMode } from '../src/utils/stockSessionBusy.ts'
 import { normalizeStockSessionDraft } from '../src/utils/stockSessionDraft.ts'
 
 const en = JSON.parse(readFileSync(new URL('../src/lang/en.json', import.meta.url), 'utf8')) as Record<string, string>
@@ -61,6 +62,26 @@ try {
     assert.deepEqual([float.findAll((node) => node.getAttribute('data-unsaved-actions') !== null).length, closed], [0, 1], 'nothing was typed, so nothing is asked')
     await float.unmount()
     console.log('PASS an untouched product leaves no unsaved work behind')
+  }
+  {
+    signedIn()
+    const dates = async (float: MountedSurface): Promise<number> => {
+      await float.click(float.find((node) => node.tagName === 'BUTTON' && node.getAttribute('aria-expanded') === 'false' && node.textContent.startsWith(en.more), 'More'))
+      return float.findAll((node) => node.tagName === 'INPUT' && node.getAttribute('aria-label') === en.received_date && Boolean(windows(float)[0]?.contains(node))).length
+    }
+    const alone = await mount({ initialProduct: product(9) })
+    assert.deepEqual([await dates(alone), windows(alone)[0].querySelectorAll('[role="radio"]').length], [1, 3], 'an empty session: the delivery date and the three modes stand in the window')
+    await alone.unmount()
+    signedIn()
+    localStorage.setItem(scopedWorkDraftKey('fast_stockin'), JSON.stringify({ at: Date.now(), data: { ...halfSent, lines: [line(3, 'queued')], receivingSubmissions: undefined } }))
+    const second = await mount({ initialProduct: product(9) })
+    assert.deepEqual([await dates(second), windows(second)[0].querySelectorAll('[role="radio"]').length], [0, 0], 'the date of another new delivery in the list is not changed from the window of this product, nor is the mode')
+    await second.unmount()
+    localStorage.setItem(scopedWorkDraftKey('fast_stockin'), JSON.stringify({ at: Date.now(), data: { ...halfSent, mode: 'remove', lines: [] } }))
+    assert.equal(stockSessionParkedMode(), 'remove', 'a parked removal opens as a removal')
+    localStorage.clear()
+    assert.equal(stockSessionParkedMode(), 'add')
+    console.log('PASS the date and the mode are offered only while they are this product\'s alone')
   }
   {
     const old = normalizeStockSessionDraft({ ...halfSent, lines: [], picked: product(9), query: 'Serum 9' }, () => 'stockline-0009')

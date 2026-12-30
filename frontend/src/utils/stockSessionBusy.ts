@@ -1,6 +1,7 @@
 import { readWorkDraft, scopedWorkDraftKey } from './workDrafts.ts'
 
 type SessionDraftShape = {
+  mode?: unknown
   branchId?: unknown
   lines?: Array<{ status?: unknown; product?: { id?: unknown } | null } | null>
 }
@@ -22,6 +23,12 @@ function readSessionDraft(): SessionDraftShape | null {
 export function stockSessionHasItems(): boolean {
   const lines = readSessionDraft()?.lines
   return Array.isArray(lines) && lines.length > 0
+}
+
+/** The mode the parked session was left in: opened in another one, an entry without a line would be dropped. */
+export function stockSessionParkedMode(): 'add' | 'remove' | 'set' {
+  const mode = readSessionDraft()?.mode
+  return mode === 'remove' || mode === 'set' ? mode : 'add'
 }
 
 /**

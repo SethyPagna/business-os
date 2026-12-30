@@ -1525,10 +1525,12 @@ export default function FastStockInModal({
                 // While sent lines hold the session, or another account signed in, the window would only stand over the page's own message and buttons.
                 picked={entryLocked || ownerDiffers ? null : picked}
                 covered={reasonsOpen}
-                onMinimize={onMinimize ? preserveAndMinimize : undefined}
-                modes={lockMode || modeSwitchBlocked(received) ? null : <StockModeTabs mode={mode} onModeChange={changeMode} disabled={editLocked} tr={tr} />}
+                // A line being edited is not in the draft yet, so it cannot be put aside from here.
+                onMinimize={onMinimize && !editingKey ? preserveAndMinimize : undefined}
+                modes={lockMode || createPayload || modeSwitchBlocked(received) ? null : <StockModeTabs mode={mode} onModeChange={changeMode} disabled={editLocked || !lotsReady} tr={tr} />}
                 receivedDate={receivedDate}
-                onReceivedDate={setReceivedDate}
+                // One date holds for every new delivery of the session: with others in the list it is changed on the page, where that is said.
+                onReceivedDate={detailsLocked || received.some((line) => line.key !== editingKey && line.batchChoice === 'new') ? undefined : setReceivedDate}
                 pickedStock={branchQuantity}
                 pickedBranch={branchOptions.length > 1 ? String(branchOptions.find((option) => String(option.value) === branchId)?.label || '') : ''}
                 pickedIsNew={Boolean(createPayload) || (picked ? createdProductIds.includes(String(picked.id)) : false)}
