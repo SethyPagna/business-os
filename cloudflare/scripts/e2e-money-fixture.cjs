@@ -46,7 +46,7 @@ const http = require('node:http')
 const { createHash, randomBytes } = require('node:crypto')
 const { execFileSync } = require('node:child_process')
 const { build } = require('esbuild')
-const { Miniflare, Log, LogLevel } = require('miniflare')
+const { Miniflare, Log, LogLevel, coupleWebSocket } = require('miniflare')
 const { unstable_splitSqlQuery: splitSql } = require('wrangler')
 const bcrypt = require('bcryptjs')
 
@@ -317,6 +317,19 @@ async function startMoneyFixture(options = {}) {
     })
     // Node closes an idle keep-alive socket after 5 s; a client that reuses it in that instant is answered ECONNRESET (seen in the
     // first desktop run, on a read of /__fixture/state between two slow gestures). Hold idle sockets far longer than any gap a case leaves.
+    // The live connection (/ws), for a spec with two people: E2E_MONEY_LIVE=1. Without it the page works as when that connection is down.
+    if (process.env.E2E_MONEY_LIVE === '1') {
+      const { WebSocketServer } = require(require.resolve('ws', { paths: [require.resolve('miniflare')] }))
+      const sockets = new WebSocketServer({ noServer: true })
+      server.on('upgrade', async (req, socket, head) => {
+        try {
+          const headers = Object.fromEntries(Object.entries(req.headers).filter(([name]) => !name.startsWith('sec-websocket-')))
+          const response = await mf.dispatchFetch(new URL(req.url, origin).href, { headers })
+          if (!response.webSocket) { socket.end(`HTTP/1.1 ${response.status} Refused\r\nConnection: close\r\n\r\n`); return }
+          sockets.handleUpgrade(req, socket, head, client => { void coupleWebSocket(client, response.webSocket) })
+        } catch (error) { console.error(error); socket.destroy() }
+      })
+    }
     server.keepAliveTimeout = 120_000
     server.headersTimeout = 125_000
     await new Promise(resolve => server.listen(port, '127.0.0.1', resolve))
