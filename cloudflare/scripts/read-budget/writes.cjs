@@ -265,8 +265,8 @@ function setRedo() {
 // A discount above the shop's limit, asked at the till. Only while one of these shapes runs does the shop have a limit, and is the signed-in person a
 // cashier: an administrator does not ask, and the request would be answered without being stored.
 async function discountAsk(world, label, n, offset) {
-  await world.db.prepare("INSERT OR IGNORE INTO roles(id,name,code,permissions) VALUES(902,'Budget Cashier','cashier','{\"pos\":true,\"sales\":true}')").run()
-  await world.db.prepare('UPDATE users SET role_id=902 WHERE id=901').run()
+  await world.db.prepare("INSERT OR IGNORE INTO roles(id,name,code,permissions) VALUES(904,'Budget Cashier','cashier','{\"pos\":true,\"sales\":true}')").run()
+  await world.db.prepare('UPDATE users SET role_id=904 WHERE id=901').run()
   await world.restart()
   await world.db.prepare("INSERT OR REPLACE INTO settings(key,value,updated_at) VALUES('pos_discount_admin_percent','20',CURRENT_TIMESTAMP)").run()
   const body = { ...await saleRequest(world, label, await lots(world, n, offset), { paid: false }), discount_reason: 'Regular customer' }
