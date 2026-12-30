@@ -11,6 +11,7 @@ import { buildQueryString } from '../src/api/query.ts'
 import { clampPageNumber } from '../src/utils/pagerState.ts'
 import { isProductSearchTooShort } from '../src/api/productSearchIndex.ts'
 import { createSalesReloadCoalescer } from '../src/components/sales/salesReloadCoalescer.ts'
+import { NO_SALES_FOUND, searchedTotals } from '../src/components/sales/searchedTotals.ts'
 import { saleSecurityFingerprint } from '../src/components/sales/saleSettlementConfig.ts'
 import { activeSalesFocusId } from '../src/components/sales/salesFocus.ts'
 
@@ -53,15 +54,15 @@ const retryExpressions = retryButtons.map(n => {
 const rowFailure = statements.find(n => ts.isIfStatement(n) && /loadError.*!loading.*!sales.length/.test(n.expression.getText(ast))) as ts.IfStatement
 assert.ok(rowFailure, 'actual row-only early error gate')
 const statsReadEffects = statements.filter(n => ts.isExpressionStatement(n)
-  && n.getText(ast).startsWith('useEffect(') && n.getText(ast).includes('void loadSalesStats().then'))
+  && n.getText(ast).startsWith('useEffect(') && n.getText(ast).includes('else void loadSalesStats()'))
 const pageReadEffects = statements.filter(n => ts.isExpressionStatement(n)
   && n.getText(ast).startsWith('useEffect(') && n.getText(ast).includes('loadSales(false)')
   && n.getText(ast).includes('if (!isActive)') && n.getText(ast).includes('clearLoadWatchdog'))
 assert.equal(statsReadEffects.length, 1, 'actual Stats callback dependency effect')
 assert.equal(pageReadEffects.length, 1, 'actual list callback dependency effect')
 // d1-client C3 (6.0.1623): the search the stats and list reads use is the last search long enough to query (effectiveSalesSearch), held in a ref.
-const projections = ['lastSalesSearchRef', 'effectiveSalesSearch', 'focusSaleId', 'salesStatsParams', 'salesReadAuthority', 'salesStatsScope', 'salesStatsScopeRef', 'salesPageParams', 'salesPageScope',
-  'salesPageRowsRef', 'salesStatsRead', 'currentSalesStatsRead', 'salesStats', 'salesStatsError', 'salesReadError',
+const projections = ['lastSalesSearchRef', 'effectiveSalesSearch', 'focusSaleId', 'salesFilterParams', 'salesReadAuthority', 'salesPageParams', 'salesPageScope', 'salesPageRowsRef', 'isPageShown', 'searched', 'salesStatsParams', 'salesStatsScope', 'salesStatsScopeRef',
+  'salesStatsRead', 'currentSalesStatsRead', 'salesStats', 'salesStatsError', 'salesReadError',
   'loadSales', 'loadSalesStats', 'retrySalesReads', 'totalSalesCount', 'currentSalesPageItems', 'revenue', 'revenueCount', 'creditUsd', 'paidOnlyUsd']
 const code = `${pending.getText(ast)}\n${projections.map(declaration).join('\n')}\n${statsScopeAssignment.getText(ast)}\n${clampEffect.getText(ast)}\n${syncEffect.getText(ast)}\n`
 const compile = (body: string, result: string) => new Function('env', `with(env){${transformSync(body, { loader: 'tsx', target: 'es2022', jsxFactory: 'jsx', jsxFragment: 'Fragment' }).code};return (${result})}`)
@@ -119,7 +120,8 @@ function harness(statsApi?: (params: any) => Promise<unknown>, options: { autoRe
     },
   ))
   const fireReload = () => { for (const [id, callback] of [...reloadTimers]) { reloadTimers.delete(id); callback() } }
-  const helpers = { activeSalesFocusId, isProductSearchTooShort, beginTrackedRequest, invalidateTrackedRequest, isTrackedRequestCurrent, requireSalesStatsResult,
+  const useSearchedTotals = (search: any) => { const kept = h.api.useRef(null), { found, ...answer } = searchedTotals(kept.current, search); kept.current = found; return answer }
+  const helpers = { useSearchedTotals, NO_SALES_FOUND, activeSalesFocusId, isProductSearchTooShort, beginTrackedRequest, invalidateTrackedRequest, isTrackedRequestCurrent, requireSalesStatsResult,
     captureActorReadScope: scopes.captureActorReadScope, isActorReadScopeCurrent: scopes.isActorReadScopeCurrent, assertActorReadScope: scopes.assertActorReadScope,
     clampPage: clampPageNumber, clearLoadWatchdog() {}, withLoaderTimeout: (fn: () => unknown) => fn(), SALES_LIST_REQUEST_TIMEOUT_MS: 8000,
     normalizeSaleRows: (value: unknown) => Array.isArray(value) ? value : [], getErrorMessage: (e: any) => e.message,
@@ -190,6 +192,25 @@ try {
     // picking dates ends the focus even with the receipt still in the box
     h.props.search = 'R0000123'; h.props.debouncedSearch = 'R0000123'; h.props.salesDateRange = { startDate: '2026-11-01', endDate: '2026-11-02' }; h.render()
     assert.deepEqual(h.view.salesStatsParams, { search: 'R0000123', startDate: '2026-11-01', endDate: '2026-11-02' })
+  })
+  await test('a search looks through every sale once: its totals are read for the sales the list found', async () => {
+    const start = () => { const h = harness(undefined, { autoReadEffects: true, props: { search: 'serum', debouncedSearch: 'serum', salesDateRange: {}, salesPage: 1, statusFilter: 'completed' } }); h.commit(); return h }
+    const answer = async (h: ReturnType<typeof harness>, rows: unknown) => { h.rows.at(-1).resolve(rows); await h.flush(); h.commit(); await h.flush() }
+    let h = start()
+    assert.deepEqual([h.rows.length, h.stats.length], [1, 0], 'the list first'); assert.equal(h.rows[0].params.search, 'serum'); unknown(h.view)
+    await answer(h, page(3))
+    assert.deepEqual(h.stats.map((call) => call.params), [{ id: '61,62,63' }], 'by number: they meet the other filters already')
+    h.stats[0].resolve(valid(21, 3)); await h.flush(); assert.equal(h.view.revenue, 21)
+    h.props.syncChannel = { channel: 'sales', ts: 5 }; h.render(); h.commit(); h.fireReload(); await h.flush()
+    assert.deepEqual(h.stats[1].params, { id: '61,62,63' }, 'a change elsewhere reads both again')
+    h = start(); await answer(h, [])
+    assert.deepEqual([h.stats.length, h.view.totalSalesCount, h.view.revenue, h.view.salesStatsError], [0, 0, 0, null], 'nothing found: nothing asked')
+    h = start(); await answer(h, page(20))
+    assert.deepEqual(h.stats.map((call) => call.params), [{ status: 'completed', search: 'serum' }], 'more than one page: by the text')
+    h.stats[0].resolve(valid(700, 45)); await h.flush(); h.props.salesPage = 2; h.render(); h.commit(); await answer(h, page(20)); h.props.salesPage = 1; h.render(); h.commit(); await answer(h, page(20))
+    assert.deepEqual([h.stats.length, h.view.revenue], [1, 700], 'turning pages reads no totals')
+    h = start(); h.rows[0].reject(new Error('list failed')); await h.flush(); h.commit(); await h.flush()
+    assert.deepEqual(h.stats.map((call) => call.params), [{ status: 'completed', search: 'serum' }], 'the list failed: the totals go their own way')
   })
   await test('render gate hides old ready/error immediately on filter or authority change before effects', async () => {
     for (const ready of [true, false]) {
