@@ -40,10 +40,11 @@ const route = load('routes/reviewQueue.ts', {
   '../lib/discountApproval': { reviewRowShown: (row) => row },
   '../lib/auth': { requireAuth: async (c, next) => { c.set('user', c.env.user); await next() } },
   '../lib/permissions': { hasPermission: holds, getPermissionTier: (user, key) => key === 'review' ? user.review : 'full', getActionTier: () => 'full' },
-  '../lib/acquisitionCostAccess': { acquisitionCostResponses: async (_c, next) => next(), canViewAcquisitionCosts: () => true, hasAcquisitionCostInput: () => false },
+  '../lib/acquisitionCostAccess': { acquisitionCostResponses: async (_c, next) => next(), canViewAcquisitionCosts: (user) => user.seesCost !== false, hasAcquisitionCostInput: () => false },
 }).default
 
 const REVIEWER = { id: 1, review: 'full' }
+const REVIEWER_WITHOUT_COST = { id: 4, review: 'full', seesCost: false }
 const VIEWER = { id: 3, review: 'view' }
 const CASHIER = { id: 2, review: 'none' }
 const call = async (user, url) => {
@@ -100,6 +101,20 @@ async function main() {
   assert.ok(cashiers.body.data.every((row) => row.requested_by === 2))
   assert.strictEqual((await call(CASHIER, '/mine')).body.data.length, 42, 'without a page number the list is whole, as before')
   console.log('PASS mine is the session own, paged only when asked')
+
+  const waiting = async (user) => (await call(user, '/waiting-count')).body.count
+  const before = [await waiting(REVIEWER), await waiting(REVIEWER_WITHOUT_COST)]
+  const mark = (payload) => add(2, { action: 'conflict_mark', payload })
+  const costMarks = [mark('{"mark":"zero_cost_confirmed"}'), mark('not json')], otherMark = mark('{"mark":"no_barcode"}')
+  assert.deepStrictEqual([await waiting(REVIEWER), await waiting(REVIEWER_WITHOUT_COST)], [before[0] + 3, before[1] + 1], 'a cost question is not counted for a reviewer who may not see cost')
+  for (const url of ['/?scope=for_me&page=1', '/?status=all&page=1']) {
+    const ids = async (user) => (await call(user, url)).body.data.map((row) => row.id)
+    const seen = await ids(REVIEWER), without = await ids(REVIEWER_WITHOUT_COST)
+    assert.ok([...costMarks, otherMark].every((id) => seen.includes(id)), url)
+    assert.ok(without.includes(otherMark) && costMarks.every((id) => !without.includes(id)), url)
+  }
+  for (const id of costMarks) assert.strictEqual((await call(REVIEWER_WITHOUT_COST, `/${id}`)).status, 404)
+  console.log('PASS a cost question is neither listed, counted nor opened without the right to see cost')
 
   statements.length = 0
   await call(REVIEWER, '/?status=all&page=1')
