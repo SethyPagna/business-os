@@ -356,8 +356,8 @@ async function check(name, run) {
     return first.body.code === 'sale_header_quote_conflict' ? now.edit(`/${now.saleId()}/${url}`, { ...body, expected_header_quote: first.body.header_quote }) : first
   }
   /** Records an unpaid sale of one line and makes it one from before prices were kept. Gives back how a price is typed on that line. */
-  const oldSale = async (now, item, cost) => {
-    assert.equal((await now.ring({ ...order([item]), ...unpaid })).status, 200)
+  const oldSale = async (now, item, cost, saleDiscount = 0) => {
+    assert.equal((await now.ring({ ...order([item], saleDiscount), ...unpaid })).status, 200)
     const id = now.saleId()
     const { sql: guard } = now.sql.prepare("SELECT sql FROM sqlite_master WHERE name='sales_money_precision_update_0161'").get()
     now.sql.exec('DROP TRIGGER sales_money_precision_update_0161') // a new sale cannot become an old one; only this fixture makes one
@@ -411,6 +411,21 @@ async function check(name, run) {
       assert.deepEqual(said(await send(now, 'items', { items: [line({ product: 3, typed: 8 })] })), [200, 'saved'], 'a line added at 20%')
       const added = now.sql.prepare('SELECT MAX(id) AS id FROM sale_items').get().id
       assert.deepEqual(said(await type(6.4, 1, added)), [409, 'discount_admin_only'], 'the added line')
+    })
+  })
+  await check('a discount on the whole of an old sale is not left on a few pieces', async () => {
+    await as(seller, async () => {
+      const now = await shop(), type = await oldSale(now, line({ product: 3, quantity: 5 }), 0, 10)
+      assert.deepEqual(said(await type(10, 3)), [409, 'discount_admin_only'], '10.00 off 30.00')
+      assert.deepEqual(said(await type(9)), [409, 'discount_admin_only'], 'both together above the limit')
+      assert.deepEqual(said(await send(now, 'items', { items: [line({ product: 3, typed: 8, quantity: 5 })] })), [200, 'saved'], '20% in all')
+      const added = now.sql.prepare('SELECT MAX(id) AS id FROM sale_items').get().id
+      assert.deepEqual(said(await type(10, 5, added)), [200, 'saved'], 'the added line at the price of the shop')
+      assert.deepEqual(said(await type(10, 1, added)), [200, 'saved'], '10.00 off 60.00')
+      assert.deepEqual(said(await type(10, 3)), [409, 'discount_admin_only'], '10.00 off 40.00: the added line counts as it is now')
+      assert.deepEqual(said(await send(now, 'amendments', { sale_item_id: added, kind: 'line_removed' })), [200, 'saved'], '10.00 off 50.00')
+      await as(dara, async () => assert.deepEqual(said(await type(10, 3)), [200, 'saved'], 'an administrator'))
+      assert.deepEqual(said(await type(10, 2)), [409, 'discount_admin_only'], 'and fewer again')
     })
   })
   await check('the answer about a price comes after every other one, on every road', async () => {

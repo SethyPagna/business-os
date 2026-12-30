@@ -95,22 +95,31 @@ export function discountedLines(pool: CapturedPricingPool, quantities: Record<st
   })
 }
 
-/** The price per piece that a line of such a sale was first recorded at: the one kept with a line that was added later, what its first change says was there before, or its own. */
-async function firstRecordedPrice(db: Db, saleId: number, line: Record<string, unknown>): Promise<number> {
+type FirstChange = { sale_item_id: number; before_json: string | null; amount_before_usd: number }
+
+/** The price per piece that a line of a sale from before prices were kept with it was first recorded at: the one kept with a line that was added later, what its first change says was there before, or its own. */
+function firstRecordedPrice(line: Record<string, unknown>, first: FirstChange | undefined): number {
   const [kept] = recordedDiscountLines([line])
   if (kept) return divideMoney4(sumMoney4([kept.total_usd, kept.off_by_hand_usd]), kept.quantity)
-  const first = await db.prepare('SELECT before_json, amount_before_usd FROM sale_amendments WHERE sale_id = @sale AND sale_item_id = @line AND amount_before_usd IS NOT NULL ORDER BY id LIMIT 1')
-    .get<{ before_json: string | null; amount_before_usd: number }>({ sale: saleId, line: Number(line.id) })
   const before: Record<string, unknown> = first ? { applied_price_usd: first.amount_before_usd, ...JSON.parse(first.before_json || '{}') } : line
   const amount = (field: string) => Number(before[field]) || 0
   return before.base_price_usd == null ? sumMoney4([amount('applied_price_usd'), amount('manual_discount_usd')]) : Math.max(0, subtractMoney4(amount('base_price_usd'), amount('product_discount_usd')))
 }
 
-/** A changed line of a sale from before prices were kept with it, compared with the price it was first recorded at: a change is never the starting point of the next one. */
-export async function oldSaleDiscountLine(db: Db, saleId: number, before: Record<string, unknown>, after: Record<string, unknown>, exchangeRate: number): Promise<DiscountedLine> {
-  const quantity = Number(after.quantity) || 0, total = Number(after.total_usd) || 0, recorded = await firstRecordedPrice(db, saleId, before)
-  return { key: `old:${before.id}`, product_id: Number(after.product_id) || 0, quantity, total_usd: total, off_by_hand_usd: Math.max(0, subtractMoney4(multiplyMoney4(recorded, quantity), total)),
-    no_shop_price: !(recorded > 0), cost_usd: lineCost(after, quantity, exchangeRate) }
+export const oldSaleLineKey = (saleItemId: unknown): string => `old:${saleItemId}`
+
+/** Lines of such a sale as they are after a change, each compared with the price it was first recorded at: a change is never the starting point of the next one. `recorded` are
+ * its lines before the change. */
+export async function oldSaleDiscountLines(db: Db, saleId: number, recorded: readonly Record<string, unknown>[], after: readonly Record<string, unknown>[], exchangeRate: number): Promise<DiscountedLine[]> {
+  if (!after.length) return []
+  const changes = await db.prepare('SELECT sale_item_id, before_json, amount_before_usd FROM sale_amendments WHERE sale_id = @sale AND amount_before_usd IS NOT NULL ORDER BY id DESC').all<FirstChange>({ sale: saleId })
+  const firstOf = new Map(changes.map((change) => [Number(change.sale_item_id), change])), before = new Map(recorded.map((line) => [Number(line.id), line]))
+  return after.map((line) => {
+    const id = Number(line.id), quantity = Number(line.quantity) || 0, price = firstRecordedPrice(before.get(id) ?? line, firstOf.get(id))
+    const total = line.total_usd == null ? multiplyMoney4(Number(line.applied_price_usd) || 0, quantity) : Number(line.total_usd) || 0
+    return { key: oldSaleLineKey(id), product_id: Number(line.product_id) || 0, quantity, total_usd: total, off_by_hand_usd: Math.max(0, subtractMoney4(multiplyMoney4(price, quantity), total)),
+      no_shop_price: !(price > 0), cost_usd: lineCost(line, quantity, exchangeRate) }
+  })
 }
 
 /** The lines of a recorded sale, from the prices kept with them. A line from before prices were kept has none and is left out. */
