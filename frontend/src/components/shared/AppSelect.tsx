@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { placeList } from './listPlacement.ts'
 
 export type AppSelectOption = {
   value: string | number
@@ -63,22 +64,7 @@ export default function AppSelect({
       setOpen(false)
       return
     }
-    const rect = root.getBoundingClientRect()
-    const menuHeight = menuRef.current?.offsetHeight || Math.min(272, 40 * Math.max(1, options.length))
-    const viewport = window.visualViewport
-    const viewportTop = viewport?.offsetTop || 0
-    const viewportLeft = viewport?.offsetLeft || 0
-    const viewportBottom = viewportTop + (viewport?.height || window.innerHeight)
-    const viewportWidth = viewport?.width || window.innerWidth
-    const below = Math.max(0, viewportBottom - rect.bottom - 14)
-    const above = Math.max(0, rect.top - viewportTop - 14)
-    const placeBelow = below >= menuHeight || below >= above
-    const maxHeight = Math.max(1, Math.min(288, placeBelow ? below : above))
-    const height = Math.min(menuHeight, maxHeight)
-    const top = Math.max(viewportTop + 8, Math.min(placeBelow ? rect.bottom + 6 : rect.top - height - 6, viewportBottom - height - 8))
-    const width = Math.min(Math.max(rect.width, 112), viewportWidth - 16)
-    const left = Math.max(viewportLeft + 8, Math.min(rect.left, viewportLeft + viewportWidth - width - 8))
-    setPosition({ top, left, width, maxHeight })
+    setPosition(placeList(root.getBoundingClientRect(), menuRef.current?.offsetHeight || Math.min(272, 40 * Math.max(1, options.length))))
   }, [options.length])
 
   useEffect(() => {

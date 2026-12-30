@@ -72,6 +72,8 @@ const neutralChunks: ReadonlyArray<readonly [string, string]> = [
   // Modal and lazy recovery share this React-only hook. Keep recovery from
   // importing the modal implementation back through its keyboard contract.
   ['/src/components/shared/useDialogKeyboard.ts', 'shared-ui'],
+  // Used by AppSelect and by the text fields with suggestions, which are a chunk of their own.
+  ['/src/components/shared/listPlacement.ts', 'shared-ui'],
   // Unpinned, Rollup filed this 5-line hook inside the storefront page chunk (catalog-public), so POS, Sales,
   // Products, Inventory, Customers, Returns and Reports statically loaded the storefront and its legal pages.
   ['/src/utils/useDebouncedValue.ts', 'shared-ui'],

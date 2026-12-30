@@ -1,5 +1,7 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import Sentences from './Sentences.tsx'
+import { placeList, type ListPlacement } from './listPlacement.ts'
 import {
   buildSuggestionMatches,
   nextSuggestionIndex,
@@ -35,8 +37,8 @@ import { SCAN_GUARD_PROPS } from '../../utils/scannerWedge.ts'
 //    everything -- discovering what exists is the whole point
 //  - matching is case-insensitive substring over the value and the meta line
 //  - options are de-duplicated case-insensitively
-//  - the list FLOATS above the content (absolute + z-40); it never pushes the
-//    form down
+//  - the list stands on the page itself, over every window and button, under
+//    the field or above it (listPlacement.ts); it never pushes the form down
 //  - picks land on MOUSEDOWN with preventDefault, so the input's blur cannot
 //    swallow them -- on touch too, since a tap's synthetic mousedown is
 //    dispatched before the focus change (click is the fallback path; see
@@ -140,8 +142,32 @@ export default function SuggestionTextInput({
   const showEmptyHint = Boolean(emptyHint) && !loading && matches.length === 0
   const listOpen = open && !disabled && (loading || matches.length > 0 || showEmptyHint)
 
+  const fieldRef = useRef<HTMLDivElement | null>(null)
+  const listRef = useRef<HTMLDivElement | null>(null)
+  const [place, setPlace] = useState<ListPlacement | null>(null)
+  useLayoutEffect(() => {
+    if (!listOpen) { setPlace(null); return undefined }
+    const move = () => {
+      if (!fieldRef.current) return
+      const next = placeList(fieldRef.current.getBoundingClientRect(), listRef.current?.scrollHeight || 44, 224)
+      setPlace((now) => (now && now.top === next.top && now.left === next.left && now.width === next.width && now.maxHeight === next.maxHeight ? now : next))
+    }
+    move()
+    const viewport = window.visualViewport
+    window.addEventListener('scroll', move, true)
+    window.addEventListener('resize', move)
+    viewport?.addEventListener('resize', move)
+    viewport?.addEventListener('scroll', move)
+    return () => {
+      window.removeEventListener('scroll', move, true)
+      window.removeEventListener('resize', move)
+      viewport?.removeEventListener('resize', move)
+      viewport?.removeEventListener('scroll', move)
+    }
+  }, [listOpen, matches.length, place?.width])
+
   return (
-    <div className={`relative ${className || ''}`.trim()}>
+    <div ref={fieldRef} className={`relative ${className || ''}`.trim()}>
       <input
         id={id}
         name={name}
@@ -186,12 +212,14 @@ export default function SuggestionTextInput({
           }
         }}
       />
-      {listOpen ? (
+      {listOpen ? createPortal(
         <div
+          ref={listRef}
           id={listId}
           role="listbox"
           aria-label={ariaLabel}
-          className="absolute left-0 right-0 top-full z-40 mt-1 max-h-[min(14rem,45vh)] overflow-y-auto overscroll-contain rounded-xl border border-gray-200 bg-white shadow-xl dark:border-zinc-600 dark:bg-zinc-800"
+          style={{ position: 'fixed', top: place?.top ?? 0, left: place?.left ?? 0, width: place?.width, maxHeight: place?.maxHeight ?? 224, zIndex: 10000, visibility: place ? undefined : 'hidden' }}
+          className="overflow-y-auto overscroll-contain rounded-xl border border-gray-200 bg-white shadow-xl dark:border-zinc-600 dark:bg-zinc-800"
         >
           {loading && !matches.length ? (
             <div className="px-3 py-2 text-[11px] text-gray-400">{loadingLabel || 'Loading...'}</div>
@@ -232,7 +260,8 @@ export default function SuggestionTextInput({
               {option.selected ? <span className="shrink-0 text-xs text-blue-500">✓</span> : null}
             </button>
           ))}
-        </div>
+        </div>,
+        document.body,
       ) : null}
     </div>
   )

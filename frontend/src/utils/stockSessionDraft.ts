@@ -29,6 +29,7 @@ export interface StockSessionProduct extends ProductRecord {
   purchase_price_usd?: number | string | null
   selling_price_usd?: number | string | null
   selling_price_khr?: number | string | null
+  wholesale_price_usd?: number | string | null
   branch_stock?: Array<{ branch_id?: number | string | null; branch_name?: string | null; quantity?: number | string | null }>
 }
 
@@ -51,6 +52,8 @@ export type StockSessionLine = {
   typedUnitCost?: string
   /** Add only: the selling price for the product; equal to the current one = unchanged. */
   sellingPrice: string
+  /** Add only: the wholesale price, by the same rule. A line queued before 30 Dec 2026 has none. */
+  wholesalePrice?: string
   /** v1 lines carried an explicit $0 declaration; kept so an old draft commits as queued. */
   freeGoods: boolean
   expiryDate: string
@@ -96,6 +99,9 @@ export type StockSessionDraft = {
   quantity: string
   unitCost: string
   sellingPrice: string
+  wholesalePrice: string
+  /** Add: the units given at no cost, as typed. */
+  freeUnits: string
   expiryDate: string
   savedReason: string
   reason: string
@@ -109,6 +115,8 @@ export type StockSessionDraft = {
 }
 
 const asString = (value: unknown, fallback = ''): string => (typeof value === 'string' ? value : fallback)
+/** A draft of the page before 6.0.5050 has no wholesale price of its own: the one its new product or its product carries. */
+const heldWholesale = (from: unknown): string => String(Number((from as { wholesale_price_usd?: unknown } | null | undefined)?.wholesale_price_usd) || '')
 const isMode = (value: unknown): value is StockMode => value === 'add' || value === 'remove' || value === 'set'
 const isStep = (value: unknown): value is StockSessionStep => value === 'items' || value === 'payment' || value === 'review'
 
@@ -138,6 +146,7 @@ function normalizeLine(raw: unknown, mintRequestId: () => string): StockSessionL
     unitCost: mode === 'add' || (mode === 'set' && line.batchChoice === 'new') ? asString(line.unitCost) : '',
     ...(typeof line.typedUnitCost === 'string' ? { typedUnitCost: line.typedUnitCost } : {}),
     sellingPrice: mode === 'add' ? asString(line.sellingPrice) : '',
+    wholesalePrice: mode === 'add' ? asString(line.wholesalePrice ?? heldWholesale(line.createPayload)) : '',
     freeGoods: mode === 'add' && line.freeGoods === true,
     expiryDate: mode === 'add' ? asString(line.expiryDate) : '',
     batchChoice: normalizeLotChoice(line.batchChoice),
@@ -186,6 +195,8 @@ export function emptyStockSessionDraft(seed: {
     quantity: '1',
     unitCost: '',
     sellingPrice: '',
+    wholesalePrice: '',
+    freeUnits: '',
     expiryDate: '',
     savedReason: '',
     reason: '',
@@ -233,6 +244,8 @@ export function normalizeStockSessionDraft(raw: unknown, mintRequestId: () => st
     quantity: asString(draft.quantity, '1'),
     unitCost: asString(draft.unitCost),
     sellingPrice: asString(draft.sellingPrice),
+    wholesalePrice: asString(draft.wholesalePrice ?? (heldWholesale(draft.createPayload) || heldWholesale(picked))),
+    freeUnits: asString(draft.freeUnits),
     expiryDate: asString(draft.expiryDate),
     savedReason: asString(draft.savedReason),
     reason: asString(draft.reason),
@@ -314,18 +327,24 @@ export function sessionItemsTotal(lines: readonly Pick<StockSessionLine, 'mode' 
   return paidItemsTotal(lines.filter((line) => line.mode === 'add').map((line) => ({ qty: Math.max(0, toNumber(line.quantity)), unitCost: Math.max(0, toNumber(line.unitCost)) })))
 }
 
-/** The selling price a line would write, or null when it leaves the product's price alone. */
-export function lineSellingPriceChange(line: Pick<StockSessionLine, 'mode' | 'sellingPrice' | 'product'>): number | null {
-  if (line.mode !== 'add') return null
-  const typed = String(line.sellingPrice ?? '').trim()
+function priceChange(typedPrice: string | undefined, stored: number | string | null | undefined): number | null {
+  const typed = String(typedPrice ?? '').trim()
   if (typed === '') return null
   const next = Number(typed)
   if (!Number.isFinite(next) || next < 0) return null
   const entered = sellingPriceCeilCent(next)
-  const current = line.product.selling_price_usd == null || String(line.product.selling_price_usd).trim() === ''
-    ? null
-    : sellingPriceCeilCent(toNumber(line.product.selling_price_usd))
+  const current = stored == null || String(stored).trim() === '' ? null : sellingPriceCeilCent(toNumber(stored))
   return current === entered ? null : entered
+}
+
+/** The selling price a line would write, or null when it leaves the product's price alone. */
+export function lineSellingPriceChange(line: Pick<StockSessionLine, 'mode' | 'sellingPrice' | 'product'>): number | null {
+  return line.mode === 'add' ? priceChange(line.sellingPrice, line.product.selling_price_usd) : null
+}
+
+/** The wholesale price a line would write. A product without one stores 0. */
+export function lineWholesalePriceChange(line: Pick<StockSessionLine, 'mode' | 'wholesalePrice' | 'product'>): number | null {
+  return line.mode === 'add' ? priceChange(line.wholesalePrice, line.product.wholesale_price_usd ?? 0) : null
 }
 
 export type LineRequestContext = {
@@ -386,7 +405,8 @@ export function buildStockLineRequest(line: StockSessionLine, ctx: LineRequestCo
   }
   const free = line.freeQuantity > 0 ? { freeQuantity: line.freeQuantity } : {}
   const price = ctx.canEditPrice ? lineSellingPriceChange(line) : null
-  const newPrice = price != null ? { sellingPriceUsd: price } : {}
+  const wholesale = ctx.canEditPrice ? lineWholesalePriceChange(line) : null
+  const newPrice = { ...(price != null ? { sellingPriceUsd: price } : {}), ...(wholesale != null ? { wholesalePriceUsd: wholesale } : {}) }
   const supplierName = ctx.supplier.supplierName.trim() || null
   const creditDueDate = ctx.paymentStatus === 'credit' ? ctx.creditDueDate.trim() : null
   if (line.conditionTag) {
@@ -683,7 +703,7 @@ export function lineEntryRefusal(input: {
 }
 
 /** `savedReason` and `note` only for Remove and Set, where clearing the row drops them. */
-export type LineEntryValues = { quantity: string; unitCost: string; sellingPrice: string; expiryDate: string; savedReason?: string; note?: string }
+export type LineEntryValues = { quantity: string; unitCost: string; sellingPrice: string; wholesalePrice?: string; freeUnits?: string; expiryDate: string; savedReason?: string; note?: string }
 
 const sameEntryValue = (typed: string, filled: string): boolean => {
   const a = String(typed ?? '').trim()
@@ -699,7 +719,7 @@ const sameEntryValue = (typed: string, filled: string): boolean => {
  */
 export function lineEntryHasTypedValues(entry: LineEntryValues & { holdsNewProduct: boolean }, loaded: Partial<LineEntryValues>): boolean {
   if (entry.holdsNewProduct) return true
-  return (['quantity', 'unitCost', 'sellingPrice', 'expiryDate', 'savedReason', 'note'] as const).some((field) => !sameEntryValue(entry[field] ?? '', loaded[field] ?? ''))
+  return (['quantity', 'unitCost', 'sellingPrice', 'wholesalePrice', 'freeUnits', 'expiryDate', 'savedReason', 'note'] as const).some((field) => !sameEntryValue(entry[field] ?? '', loaded[field] ?? ''))
 }
 
 export type SessionLinesRefusal = { key: string; messageKey: string; fallback: string; field: 'qty' | 'supplier' | 'cost' | 'words' | 'date' }
@@ -783,6 +803,8 @@ export type StockLineReview = {
   costPreview?: ReceivingCostEstimate
   priceBefore: number | null
   priceAfter: number | null
+  wholesaleBefore: number | null
+  wholesaleAfter: number | null
   tag: string
   savedReason: string
   reason: string
@@ -807,13 +829,13 @@ export function reviewStockLine(line: StockSessionLine, branchId: string, costPr
   const base = {
     key: line.key, name: line.productName, barcode: String(line.product.barcode || ''), mode: line.mode, stockBefore, lotLabel: line.batchLabel,
     tag: line.conditionTag, savedReason: line.savedReason, reason: line.reason, freeQuantity: line.freeQuantity,
-    costBefore: null, costAfter: null, priceBefore: null, priceAfter: null,
+    costBefore: null, costAfter: null, priceBefore: null, priceAfter: null, wholesaleBefore: null, wholesaleAfter: null,
     newUnitCost: line.mode === 'set' && line.batchChoice === 'new' ? toNumber(line.unitCost) : null,
   }
   if (line.mode === 'add') {
     const added = Math.max(0, line.quantity) + Math.max(0, line.freeQuantity)
     const currentCost = catalogCostOf(line.product)
-    const price = lineSellingPriceChange(line)
+    const price = lineSellingPriceChange(line), wholesale = lineWholesalePriceChange(line)
     return {
       ...base,
       stockAfter: stockBefore + added,
@@ -824,6 +846,8 @@ export function reviewStockLine(line: StockSessionLine, branchId: string, costPr
       costPreview,
       priceBefore: price == null ? null : (line.product.selling_price_usd == null ? null : toNumber(line.product.selling_price_usd)),
       priceAfter: price,
+      wholesaleBefore: wholesale == null ? null : toNumber(line.product.wholesale_price_usd),
+      wholesaleAfter: wholesale,
     }
   }
   const lotBefore = typeof line.batchChoice === 'number' && line.expectedLotQuantity != null ? line.expectedLotQuantity : null

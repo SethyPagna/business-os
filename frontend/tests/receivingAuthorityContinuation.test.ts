@@ -570,7 +570,7 @@ await check('F4: an owner change while the product attempt registers cannot hold
       isActorWriteIdentityCurrent: actor.isActorWriteIdentityCurrent, receivingIdentity, setSignInChanged: (value: boolean) => flags.push(value),
       omitUnauthorizedCatalogCosts: (value: unknown) => value, user: { id: 7 }, onPrepareProduct: async (value: unknown) => value,
       createClientRequestId: () => 'product-1', registerReceivingProductAttempt: async () => { await change() },
-      stockFailureText: () => 'Failed', tr, priceText: (value: unknown) => String(value ?? ''),
+      stockFailureText: () => 'Failed', tr, priceText: (value: unknown) => String(value ?? ''), wholesaleText: (value: unknown) => String(value ?? ''),
       applyEntry: (entry: unknown) => applied.push(entry), setBatchChoice: () => applied.push('batch'), setSupplier: () => applied.push('supplier'),
       supplier: { supplierName: '' }, brand: '', canReceive: true, canViewCosts: true,
     }
@@ -648,7 +648,7 @@ await check('the receiving flow says the sign-in guards in the UI language', asy
       omitUnauthorizedCatalogCosts: (value: unknown) => value, user: { id: 7 },
       onPrepareProduct: async (value: unknown) => { if (step === 'prepare') throw refusal; return value },
       createClientRequestId: () => 'product-1', registerReceivingProductAttempt: async () => { if (step === 'register') throw refusal },
-      actorGuardText, failureText, stockFailureText, tr, priceText: (value: unknown) => String(value ?? ''),
+      actorGuardText, failureText, stockFailureText, tr, priceText: (value: unknown) => String(value ?? ''), wholesaleText: (value: unknown) => String(value ?? ''),
       applyEntry() {}, setBatchChoice() {}, setSupplier() {}, supplier: { supplierName: '' }, brand: '', canReceive: true, canViewCosts: true,
     }
     dependencies.ownerChangedText = extract(modal, 'ownerChangedText', { tr })

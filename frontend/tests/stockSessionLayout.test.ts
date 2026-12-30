@@ -92,11 +92,11 @@ runTest('360 px: no mode or select text is clipped (browser pass, 30 Sep: "Remâ€
   // Measured at 360: "Remove" needed 67 px in a 63 px segment; the lot and
   // tag selects kept 49 and 25 px for their text. Phones split the row.
   assert.match(header, /min-w-0 truncate rounded-\[0\.6rem\] px-1 /, 'the mode segments keep 1 px-unit padding so "Remove" fits')
-  const rows = [...entry.matchAll(/<div className="(grid grid-cols-[^ ]+ gap-1\.5 sm:grid-cols-\[[^"]+\])">/g)].map((match) => match[1])
-  assert.equal(rows.length, 2, 'the Add E3 row and the Remove/Set row are two columns on a phone')
-  assert.match(rows[0], /^grid grid-cols-2 /, 'Add: Expiry and Tag share the second phone row equally')
+  assert.match(entry, /grid-cols-\[minmax\(0,1\.25fr\)_minmax\(0,1fr\)\] gap-2">\s*\{lotSelect\}/, 'Add: the received date gets the wider half beside Expiry')
+  const rows = [...entry.matchAll(/<div className="(grid grid-cols-[^ ]+ gap-2 sm:grid-cols-\[[^"]+\])">/g)].map((match) => match[1])
+  assert.equal(rows.length, 1, 'the Remove/Set row is two columns on a phone')
   // "Remove entirely" needed 102 px of text room in an even half (86 px).
-  assert.match(rows[1], /^grid grid-cols-\[minmax\(0,0\.7fr\)_minmax\(0,1\.3fr\)\] /, 'Remove/Set: the Tag select gets the wider phone cell')
+  assert.match(rows[0], /^grid grid-cols-\[minmax\(0,0\.7fr\)_minmax\(0,1\.3fr\)\] /, 'Remove/Set: the Tag select gets the wider phone cell')
   for (const row of rows) assert.match(row, /sm:grid-cols-\[minmax\(0,1\.5fr\)_minmax\(0,(1\.2|0\.8)fr\)_minmax\(0,1\.2fr\)\]/, 'one row from sm up, as the spec draws it')
   assert.match(entry, /<div className="col-span-2 sm:col-span-1">\s*\{lotSelect\}/, 'the received date takes the whole first phone row')
   assert.equal((entry.match(/\{lotSelect\}/g) || []).length, 2)
@@ -133,7 +133,7 @@ runTest('S13: "Items" is the list; one compact row per line; no Existing badge',
 
 runTest('Items and Review show the barcode under the name: two child rows of one name differ only by it', () => {
   // The old queue did this (tests/stockInSessionProductNames); the rewrite lost it.
-  const barcodeLine = /\{(line\.product|review)\.barcode \? <span className="block break-all dense-id text-\[10px\] text-gray-400">\{(line\.product|review)\.barcode\}<\/span> : null\}/
+  const barcodeLine = /\{(line\.product|review)\.barcode \? <span className="break-all dense-id text-\[10px\] text-gray-400">\{(line\.product|review)\.barcode\}<\/span> : null\}/
   assert.match(items, barcodeLine, 'Items: the barcode sits under the name')
   assert.match(review, barcodeLine, 'Review: the barcode sits under the name')
   assert.match(src('utils/stockSessionDraft.ts'), /barcode: String\(line\.product\.barcode \|\| ''\)/, 'the review carries the barcode')

@@ -96,7 +96,7 @@ async function lifecycleChecks() {
 ;(async () => {
   if (!baseline) await lifecycleChecks()
   assert.equal(load('lib/planTier.ts').getPlanLimits({ PLAN_TIER: 'paid' }).stockInLinesPerRequest, 24)
-  assert.match(fs.readFileSync(path.join(__dirname, '../src/routes/inventory.ts'), 'utf8'), /reserve: body\.sellingPriceUsd != null \|\| body\.sellingPriceKhr != null \? 18 : 16/, 'optional price receipt retains its 18-statement reserve')
+  assert.match(fs.readFileSync(path.join(__dirname, '../src/routes/inventory.ts'), 'utf8'), /reserve: body\.sellingPriceUsd != null \|\| body\.sellingPriceKhr != null \|\| body\.wholesalePriceUsd != null \? 18 : 16/, 'optional price receipt retains its 18-statement reserve')
   const options = { multiLine: true, tailRetries: true, delayedKv: true, releaseKvAfterResponse: baseline, enforceCap: !baseline, preflightRetries: baseline || pressureControl, branchPreflightRetries: (baseline || pressureControl) && pressureReads >= 2, lotPreflightRetries: (baseline || pressureControl) && pressureReads >= 3 }
   const f = await world('paid', 'optional-tagged', false, options)
   const before = f.effects()

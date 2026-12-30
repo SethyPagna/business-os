@@ -60,9 +60,9 @@ async function open(props: Record<string, unknown>): Promise<MountedSurface> {
 const asked = (float: MountedSurface) => String(float.findAll(node => node.getAttribute('data-stock-kind-note') !== null)[0]?.getAttribute('data-stock-kind-note') ?? '')
 const note = (float: MountedSurface) => float.find(node => node.tagName === 'INPUT' && propsOf(node).placeholder === 'What happened?', 'the note')
 const amount = (float: MountedSurface, label: string) => float.find(node => node.tagName === 'INPUT' && node.getAttribute('aria-label') === label, label)
-const entry = (float: MountedSurface) => float.findAll(node => node.getAttribute('data-stock-session-entry') !== null)[0]
-// "Add" is also the name of a mode at the top: the entry row's own button first.
-const press = (float: MountedSurface, label: string) => float.click(label === 'Add' || label === 'Save' ? float.button(label, entry(float)) : float.button(label))
+const entry = (float: MountedSurface) => float.findAll(node => node.getAttribute('data-stock-session-line') !== null)[0]
+// "Add" is also the name of a mode at the top: the window's own button first.
+const press = (float: MountedSurface, label: string) => float.click(label === 'Add' || label === 'Save' ? float.find(node => node.tagName === 'BUTTON' && /btn-primary/.test(node.className) && node.textContent === label && Boolean(entry(float)?.contains(node)), `the ${label} of the window`) : float.button(label))
 const items = (float: MountedSurface) => float.findAll(node => node.tagName === 'LI' && node.parentElement?.parentElement?.getAttribute('aria-label') === 'Items').map(node => node.textContent)
 const ready = (float: MountedSurface) => float.waitFor(() => float.text().includes('· 6'), 'the received date')
 
@@ -111,7 +111,7 @@ try {
     assert.deepEqual([asked(float), float.text().includes('Write a note.')], ['reason-note', true], 'and it opens with both marked')
     await press(float, 'Same as above')
     await press(float, 'Save')
-    assert.deepEqual(items(float).map(text => /Missing.*Not on the shelf/.test(text) || text), [true, true], 'one tap took the words of the line above')
+    assert.deepEqual(items(float).map(text => /Not on the shelf.*Missing/.test(text) || text), [true, true], 'one tap took the words of the line above')
     await press(float, 'Next')
     assert.equal(float.findAll(node => node.getAttribute('data-stock-session-review') !== null).length, 1)
 
@@ -133,6 +133,7 @@ try {
     localStorage.clear()
     const float = await open({ initialMode: 'add', initialProduct: product, initialHeader: { supplier: { supplierId: 4, supplierName: 'Fixture supplier' } } })
     assert.equal(asked(float), '', 'stock that comes in is asked neither')
+    await float.click(float.button('More'))
     assert.equal(float.findAll(node => propsOf(node).id === 'stock-session-reason').length, 1, 'and keeps its own reason, with the saved ones')
     await float.unmount()
   }
