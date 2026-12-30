@@ -428,6 +428,25 @@ async function check(name, run) {
       assert.deepEqual(said(await type(10, 2)), [409, 'discount_admin_only'], 'and fewer again')
     })
   })
+  await check('goods at their full price may be added to a sale with a large discount, but nothing that makes it larger', async () => {
+    await as(seller, async () => {
+      for (const age of ['a sale of today', 'an old sale']) {
+        const now = await shop(), type = (typed, quantity) => age === 'an old sale' ? old(typed, quantity) : send(now, 'amendments', { sale_item_id: now.line(now.saleId()).id, kind: 'line_updated', quantity, pricing_quote: line({ product: 3, quantity }).pricing_quote })
+        let old
+        await as(dara, async () => {
+          if (age === 'an old sale') old = await oldSale(now, line({ product: 3, quantity: 5 }), 0, 25)
+          else assert.equal((await now.ring({ ...order([line({ product: 3, quantity: 5 })], 25), ...unpaid })).status, 200)
+        })
+        const add = (item) => send(now, 'items', { items: [item] })
+        assert.deepEqual(said(await add(line({ product: 3 }))), [200, 'saved'], `${age}: one more at the full price`)
+        assert.deepEqual(said(await add(line({ product: 3, typed: 9 }))), [200, 'saved'], `${age}: within the limit, and the whole falls`)
+        assert.deepEqual(said(await add(line({ product: 3, typed: 7 }))), [409, 'discount_admin_only'], `${age}: too cheap by itself`)
+        assert.deepEqual(said(await add(line({ product: BALM }))), [409, 'discount_admin_only'], `${age}: its share of the discount takes it below its cost`)
+        assert.deepEqual(said(await type(10, 6)), [200, 'saved'], `${age}: one piece more of the same`)
+        assert.deepEqual(said(await type(10, 4)), [409, 'discount_admin_only'], `${age}: fewer pieces`)
+      }
+    })
+  })
   await check('the answer about a price comes after every other one, on every road', async () => {
     const everything = (now) => JSON.stringify(['sales', 'sale_items', 'sale_amendments', 'sale_mutation_receipts', 'branch_stock', 'branch_batch_stock', 'inventory_movements', 'audit_logs', 'undo_snapshots', 'action_history'].map((name) => now.sql.prepare(`SELECT * FROM ${name}`).all()))
     /** `run` sends one change at a price. Balm costs 9.00: 9.50 is fine, 8.50 is below cost and 7.00 also above the limit. */
