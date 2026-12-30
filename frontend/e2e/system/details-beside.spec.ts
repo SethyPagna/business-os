@@ -106,7 +106,7 @@ test('the details of a sale, a product and a customer stand beside the list', as
   }
   const sales = await selectRows(request, 'SELECT receipt_number FROM sales ORDER BY id')
   const pages: Array<[string, string, string, string]> = [
-    ['sales', '/sales', String(sales[0].receipt_number), String(sales[1].receipt_number)],
+    ['sales', '/#hub:sales:sales', String(sales[0].receipt_number), String(sales[1].receipt_number)],
     ['products', '/products', seed.products[0].name, seed.products[1].name],
     ['inventory', '/inventory', seed.products[0].name, seed.products[1].name],
     ['contacts', '/contacts', 'Walk Customer One', 'Walk Customer Two'],
@@ -156,7 +156,7 @@ test('the details of a sale, a product and a customer stand beside the list', as
     await expect(panel).toBeVisible({ timeout: 15_000 })
   }
   const receipt = String(sales[0].receipt_number)
-  await open('/sales', receipt)
+  await open('/#hub:sales:sales', receipt) // the page remembers its last section
   await page.locator('aside, nav').getByRole('button', { name: 'Products', exact: true }).filter({ visible: true }).first().click()
   await expect(main.getByText(seed.products[0].name).filter({ visible: true }).first()).toBeVisible({ timeout: 15_000 })
   await expect(panel, 'another page').toHaveCount(0)
@@ -199,13 +199,13 @@ test('the details of a sale, a product and a customer stand beside the list', as
   await page.screenshot({ path: `${process.env.E2E_WALK_SHOTS || test.info().outputDir}/beside-1440-stock-change.png` })
 
   // The bell lies above the window, a scan goes to the page's search, and the window stays.
-  await open('/sales', receipt)
+  await open('/#hub:sales:sales', receipt)
   await page.locator('[data-notification-bell], button[aria-label*="otification"]').filter({ visible: true }).first().click()
   const bell = page.locator('[data-notification-status]').first()
   await expect(bell).toBeVisible()
   expect(await bell.evaluate((node) => { const box = node.getBoundingClientRect(); const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2); return node.contains(top) || Boolean(top?.contains(node)) }), 'the bell is not under the window').toBe(true)
   await page.keyboard.press('Escape')
-  await open('/sales', receipt)
+  await open('/#hub:sales:sales', receipt)
   const filled = (scope: typeof main) => scope.locator('input').evaluateAll((nodes) => nodes.map((node) => (node as HTMLInputElement).value).filter((value) => value.includes('20269999001')).length)
   // A scanner's keys come within 35 ms of each other; a busy test machine sometimes needs a second try.
   const scan = (scope: typeof main, why: string) => expect(async () => {
@@ -220,7 +220,7 @@ test('the details of a sale, a product and a customer stand beside the list', as
   await scan(main, 'a product window has none: the scan is a search of the page')
 
   // Typed work holds the page: the press asks, and nothing is lost.
-  await open('/sales', receipt)
+  await open('/#hub:sales:sales', receipt)
   await panel.getByRole('button', { name: 'Add delivery', exact: true }).click()
   await expect(page.locator('body > .window-beside-held')).toHaveCount(1)
   await page.mouse.click(300, 650)
