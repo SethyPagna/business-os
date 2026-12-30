@@ -240,11 +240,11 @@ runTest('a burst into a quantity box tells the person where the code went, in th
 runTest('Stock Session: a picked product does not hide the scanner from the Qty / Cost / Price boxes', () => {
   const entry = read('../src/components/stock-session/StockSessionLineEntry.tsx')
   // Qty, Cost and Price add the line on Enter; the search box is not rendered once a product is picked.
-  assert.equal((entry.match(/onEnter=\{onAdd\}/g) || []).length, 6, 'Qty/Cost/Price (add), the Qty/Set-to box (remove, set), the Cost of a new received date (set) and the Note are the Enter-adds')
+  assert.equal((entry.match(/onEnter=\{onAdd\}/g) || []).length, 8, 'Qty/Cost/Price/Wholesale/Free units (add), the Qty/Set-to box (remove, set), the Cost of a new received date (set) and the Note are the Enter-adds')
   assert.match(entry, /<StockKindNote [^>]*onEnter=\{onAdd\}/, 'the Note guards itself against a scan (scannerWedgeReasonGuard)')
   assert.match(entry, /const entryRef = useRef<HTMLDivElement \| null>\(null\)/)
   assert.match(entry, /\{ get current\(\) \{ return searchInputRef\.current \?\? entryRef\.current \} \}/, 'the entry row anchors the hook while the search box is gone')
-  assert.match(entry, /<div ref=\{entryRef\} className="space-y-1\.5" data-stock-session-entry=\{mode\}>/)
+  assert.match(entry, /<div ref=\{entryRef\} role="region"[^>]* data-stock-session-line=\{mode\}>/)
   assert.ok(entry.indexOf('if (picked) onClearPick()') < entry.indexOf('onScan(code)'), 'the pick is cleared (as the chip\'s X does) before the code is set')
 })
 

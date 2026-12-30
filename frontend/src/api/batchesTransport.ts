@@ -96,6 +96,8 @@ export type ReceiveBatchPayload = {
   freeQuantity?: number
   /** Stock Session: the product's new selling price, only when the line changes it. */
   sellingPriceUsd?: number
+  /** The same for its wholesale price. */
+  wholesalePriceUsd?: number
 }
 
 // The lot a cashier picked at checkout for a batch-tracked product -- see
@@ -221,6 +223,7 @@ export function receiveBatchWireBody(payload: ReceiveBatchPayload): Record<strin
     // Absent rather than 0/null so a retried older line keeps its 0192 fingerprint.
     ...(Number(payload.freeQuantity) > 0 ? { free_quantity: Number(payload.freeQuantity) } : {}),
     ...(payload.sellingPriceUsd != null ? { selling_price_usd: payload.sellingPriceUsd } : {}),
+    ...(payload.wholesalePriceUsd != null ? { wholesale_price_usd: payload.wholesalePriceUsd } : {}),
   }
 }
 

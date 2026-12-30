@@ -27,7 +27,7 @@ async function mountEntry(): Promise<MountedSurface> {
       searchInputRef: { current: null }, query: '', onQuery() {}, groups: [], onOpenGroup() {}, createText: null, onCreate() {}, onScan() {},
       picked: { id: 1, name: 'Synthetic serum' }, pickedStock: 3, pickedIsNew: false, onClearPick() {},
       quantity: '2', onQuantity() {}, unitCost: '1', onUnitCost() {}, canViewCosts: true, canEditCosts: true, canReceive: true,
-      sellingPrice: '3', onSellingPrice() {}, canEditPrice: true, expiryDate: '', onExpiryDate() {}, lotOptions: [], lotValue: '', onLot() {},
+      sellingPrice: '3', onSellingPrice() {}, wholesalePrice: '', onWholesalePrice() {}, freeUnits: '', onFreeUnits() {}, supplier: null, hasTypedValues: false, canEditPrice: true, expiryDate: '', onExpiryDate() {}, lotOptions: [], lotValue: '', onLot() {},
       conditionTag: '', onConditionTag() {}, tagDisabled: false,
       reason: '', onReason: (next: string) => { reasons.push(next) },
       savedReasons: [{ id: 'r1', label: 'Counted again' }], onAdd: () => { adds += 1 }, editing: false, refusal: null, invalidField: null,
@@ -51,6 +51,7 @@ async function press(surface: MountedSurface, target: MemoryNode, spec: Key): Pr
 try {
   for (const [name, label] of [['reason box', 'Reason'], ['quantity field', 'Qty'], ['cost field', 'Cost']] as const) {
     const surface = await mountEntry()
+    if (label === 'Reason') await surface.click(surface.button('More'))
     const box = input(surface, label)
 
     for (const composing of [

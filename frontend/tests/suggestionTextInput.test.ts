@@ -174,8 +174,8 @@ check('the shared supplier picker delegates to the same control (one implementat
 check('the control opens on focus AND on typing, and floats above the form', () => {
   assert.match(component, /onFocus=\{\(\) => \{ setOpen\(true\); requestOptions\(\) \}\}/, 'focus opens the list')
   assert.match(component, /onChange=\{\(event\) => \{ onChange\(event\.target\.value\); setOpen\(true\)/, 'typing opens the list')
-  assert.match(component, /className="absolute left-0 right-0 top-full z-40/, 'the list floats; it never pushes the form down')
-  assert.match(component, /max-h-\[min\(14rem,45vh\)\]/, 'the list is capped against the viewport so it stays on screen at 375px')
+  assert.match(component, /\{listOpen \? createPortal\([\s\S]*position: 'fixed'[\s\S]*zIndex: 10000[\s\S]*document\.body,\s*\) : null\}/, 'the list stands on the page itself: it never pushes the form down, and no button or window lies over it (owner, 30 Dec)')
+  assert.match(component, /placeList\(fieldRef\.current\.getBoundingClientRect\(\), [^)]+, 224\)/, 'under the field or above it, never taller than the room there')
 })
 
 check('DISCRIMINATING: a tap picks through mousedown -- no onTouchStart may pick', () => {

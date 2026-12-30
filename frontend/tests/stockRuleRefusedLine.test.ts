@@ -49,7 +49,7 @@ async function open(lines: StockSessionLine[], answers: Array<Answer[] | Error>,
 type Surface = Awaited<ReturnType<typeof open>>['surface']
 const note = (surface: Surface) => surface.find((node) => node.getAttribute('placeholder') === words.stock_note_placeholder, 'the Note')
 const press = async (surface: Surface, label: string) => {
-  const entry = label === words.save ? surface.find((node) => node.hasAttribute('data-stock-session-entry'), 'the entry row') : undefined
+  const entry = label === words.save ? surface.find((node) => node.hasAttribute('data-stock-session-line'), 'the window of the line') : undefined
   await surface.click(surface.button(label, entry)); await surface.settle()
 }
 const noReason: Answer = { ok: false, error: 'Choose a reason. If this page has no such choice, reload it.', code: 'stock_reason_required' }

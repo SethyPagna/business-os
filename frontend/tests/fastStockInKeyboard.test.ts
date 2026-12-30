@@ -38,7 +38,7 @@ async function mount(mode: string, onClose: () => void, extraProps: Record<strin
 try {
   for (const mode of ['add', 'remove', 'set']) {
     let closed = 0
-    const surface = await mount(mode, () => { closed += 1 })
+    const surface = await mount(mode, () => { closed += 1 }, { initialProduct: null })
     const panel = surface.find(node => node.getAttribute('role') === 'dialog', 'actual session dialog')
     const body = surface.find(node => node.className.includes('modal-scroll'), 'actual scroll body')
     assert.equal(body.getAttribute('role'), 'region', `${mode}: keyboard scroll target is named`)
@@ -51,7 +51,7 @@ try {
     assert.equal(document.activeElement, controls[0] as unknown)
     await press(surface, 'Tab', true)
     assert.equal(document.activeElement, controls.at(-1) as unknown)
-    await surface.type(field(surface, mode === 'set' ? 'Set to' : 'Qty'), '2')
+    await surface.type(field(surface, 'Product or barcode'), 'Key')
     await press(surface, 'Escape')
     assert.equal(closed, 0, `${mode}: dirty Escape cannot discard the draft`)
     assert.ok(surface.findAll(node => node.getAttribute('data-unsaved-actions') != null).length === 1)
@@ -63,6 +63,23 @@ try {
     await surface.click(surface.button('Discard'))
     assert.equal(closed, 1, `${mode}: only explicit Discard closes dirty work`)
     assert.equal(propsOf(body).tabIndex, 0)
+    await surface.unmount()
+  }
+  for (const mode of ['add', 'remove', 'set']) {
+    let closed = 0
+    const surface = await mount(mode, () => { closed += 1 })
+    const windows = () => surface.findAll(node => node.hasAttribute('data-stock-session-line'))
+    const line = windows()[0]
+    assert.deepEqual([line.getAttribute('role'), line.getAttribute('tabindex'), line.getAttribute('aria-label')], ['region', '0', 'Keyboard fixture'], `${mode}: the window of the product is a named scroll target`)
+    assert.ok(line.contains(document.activeElement as unknown as MemoryNode), `${mode}: opening focus stays inside`)
+    await surface.type(field(surface, mode === 'set' ? 'Set to' : 'Qty'), '2')
+    await press(surface, 'Escape')
+    assert.deepEqual([windows().length, surface.findAll(node => node.getAttribute('data-unsaved-actions') != null).length], [1, 1], `${mode}: Escape asks before typed values go`)
+    await press(surface, 'Escape')
+    assert.equal(windows().length, 1)
+    await press(surface, 'Escape')
+    await surface.click(surface.button('Discard'))
+    assert.deepEqual([windows().length, closed], [0, 0], `${mode}: only the window closes, the session stays`)
     await surface.unmount()
   }
   let closed = 0

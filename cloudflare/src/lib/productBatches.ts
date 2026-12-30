@@ -827,24 +827,27 @@ export async function receiveBatchStock(db: D1Compat, input: {
 // A receipt may carry the selling price the operator typed for the product.
 // The latest entered price wins, even when lower (owner, 30 Sep 2026), and it
 // is rounded up to the cent like every selling price. KHR is optional: when it
-// is not sent the row keeps its own KHR price.
-export type ReceiptSellingPrice = { usd: number; khr: number | null }
+// is not sent the row keeps its own KHR price. The wholesale price rides by the
+// same rules, with the selling price or alone (owner, 30 Dec 2026).
+export type ReceiptSellingPrice = { usd: number | null; khr: number | null; wholesaleUsd: number | null }
 
 /** undefined when no price was sent, null when one was sent but is unreadable. */
-export function parseReceiptSellingPrice(usdValue: unknown, khrValue: unknown): ReceiptSellingPrice | null | undefined {
+export function parseReceiptSellingPrice(usdValue: unknown, khrValue: unknown, wholesaleValue?: unknown): ReceiptSellingPrice | null | undefined {
   const blank = (value: unknown) => value == null || (typeof value === 'string' && value.trim() === '')
-  if (blank(usdValue)) return blank(khrValue) ? undefined : null
+  if (blank(usdValue) && !blank(khrValue)) return null
+  if (blank(usdValue) && blank(wholesaleValue)) return undefined
   try {
-    const usd = sellingPriceCeilCent(usdValue as string | number)
+    const usd = blank(usdValue) ? null : sellingPriceCeilCent(usdValue as string | number)
+    const wholesaleUsd = blank(wholesaleValue) ? null : sellingPriceCeilCent(wholesaleValue as string | number)
     const khr = blank(khrValue) ? null : nullableMoney4(khrValue as string | number)
     if (khr != null && khr < 0) return null
-    return { usd, khr }
+    return { usd, khr, wholesaleUsd }
   } catch {
     return null
   }
 }
 
-export type ReceiptSellingPriceRow = { id: number; selling_price_usd: number | null; selling_price_khr: number | null }
+export type ReceiptSellingPriceRow = { id: number; selling_price_usd: number | null; selling_price_khr: number | null; wholesale_price_usd: number | null }
 
 /** The price write a receipt carries, or null when the row already sells at that price. */
 export function planReceiptSellingPrice(row: ReceiptSellingPriceRow, price: ReceiptSellingPrice): {
@@ -852,17 +855,15 @@ export function planReceiptSellingPrice(row: ReceiptSellingPriceRow, price: Rece
   before: Record<string, number | null>
   after: Record<string, number | null>
 } | null {
-  const usdChanged = Number(row.selling_price_usd ?? 0) !== price.usd
-  const khrChanged = price.khr != null && Number(row.selling_price_khr ?? 0) !== price.khr
-  if (!usdChanged && !khrChanged) return null
-  const before: Record<string, number | null> = { selling_price_usd: row.selling_price_usd }
-  const after: Record<string, number | null> = { selling_price_usd: price.usd }
-  if (price.khr != null) { before.selling_price_khr = row.selling_price_khr; after.selling_price_khr = price.khr }
+  const sent = ([['selling_price_usd', price.usd], ['selling_price_khr', price.khr], ['wholesale_price_usd', price.wholesaleUsd]] as const)
+    .flatMap(([column, value]) => (value == null ? [] : [{ column, value }]))
+  if (sent.every(({ column, value }) => Number(row[column] ?? 0) === value)) return null
+  const before: Record<string, number | null> = Object.fromEntries(sent.map(({ column }) => [column, row[column]]))
+  const after: Record<string, number | null> = Object.fromEntries(sent.map(({ column, value }) => [column, value]))
   return {
     statement: {
-      sql: `UPDATE products SET selling_price_usd = @sellingUsd${price.khr != null ? ', selling_price_khr = @sellingKhr' : ''},
-          updated_at = CURRENT_TIMESTAMP WHERE id = @productId`,
-      params: { productId: row.id, sellingUsd: price.usd, ...(price.khr != null ? { sellingKhr: price.khr } : {}) },
+      sql: `UPDATE products SET ${sent.map(({ column }) => `${column} = @${column}`).join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = @productId`,
+      params: { productId: row.id, ...after },
     },
     before,
     after,

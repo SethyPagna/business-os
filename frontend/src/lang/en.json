@@ -6937,6 +6937,7 @@
   "stock_receipt_free_goods": "Free",
   "stock_line_qty": "Qty",
   "free_quantity_not_receipt": "Free units apply to Add only",
+  "stock_free_units": "Free units",
   "stock_free_suffix": "{n} free",
   "stock_receipt_free_goods_hint": "Tick only when the supplier gave these goods at no cost. The declaration is written onto the receipt.",
   "stock_set_down_hint": "This set lowers the quantity, so it takes stock out: it has no supplier and no cost. Choose the received date to take it from, otherwise the oldest received dates are drained first.",
