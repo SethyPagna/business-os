@@ -99,6 +99,7 @@ import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
 import { isAdminControlUser, saleAmendmentWindowAllows } from '../../utils/permissions.ts'
 import { advanceSaleSecurityScope, saleSecurityFingerprint } from './saleSettlementConfig.ts'
 import { activeSalesFocusId, salesHandoffState, useSettleSalesFocus, type SalesFocus } from './salesFocus.ts'
+import { NO_SALES_FOUND, useSearchedTotals } from './searchedTotals.ts'
 import { recoverSaleStatus, type SaleStatusRecoveryResult } from '../../utils/saleStatusRecovery.ts'
 import { PAID_SALE_STATUSES, salePaymentStatus, statusChangeNeedsPayment } from '../../utils/saleStatusResolution.ts'
 import { saleStatusDisplay, saleStatusWords } from '../../utils/saleStatusDisplay.ts'
@@ -776,25 +777,32 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
   const focusSaleId = activeSalesFocusId(salesFocus, search, effectiveSalesSearch, salesDateRange)
   // Editing the search (past the debounce lag) or picking dates ends the focus for good: typing the same receipt again is then a fresh search.
   useSettleSalesFocus(salesFocus, setSalesFocus, search, effectiveSalesSearch, salesDateRange)
-  const salesStatsParams = useMemo(() => ({
+  const salesFilterParams = useMemo(() => ({
     ...(isAdmin && userFilter !== 'all' ? { userId: userFilter } : {}),
     ...(statusFilter !== 'all' ? { status: statusFilter } : {}),
     ...(focusSaleId ? { id: focusSaleId } : effectiveSalesSearch ? { search: effectiveSalesSearch } : {}),
     ...salesDateRange,
   }), [isAdmin, userFilter, statusFilter, effectiveSalesSearch, focusSaleId, salesDateRange])
   const salesReadAuthority = captureActorReadScope('sales').authority
-  const salesStatsScope = JSON.stringify([statusSecurityScope, salesReadAuthority, salesStatsParams])
-  const salesStatsScopeRef = useRef(salesStatsScope)
-  const salesStatsAbortRef = useRef<AbortController | null>(null)
-  salesStatsScopeRef.current = salesStatsScope
   const salesPageParams = useMemo(() => ({
-    ...salesStatsParams, page: salesPage, limit: salesPageSize,
+    ...salesFilterParams, page: salesPage, limit: salesPageSize,
     sortBy: salesSortSpec.field, sortDir: salesSortSpec.direction,
-  }), [salesStatsParams, salesPage, salesPageSize, salesSortSpec.field, salesSortSpec.direction])
+  }), [salesFilterParams, salesPage, salesPageSize, salesSortSpec.field, salesSortSpec.direction])
   const salesPageScope = JSON.stringify([statusSecurityScope, salesReadAuthority, salesPageParams])
   const salesPageRowsRef = useRef<{
     scope: string; count: number; readScope: ReturnType<typeof captureActorReadScope>
   } | null>(null)
+  const isPageShown = salesPageRowsRef.current?.scope === salesPageScope && isActorReadScopeCurrent(salesPageRowsRef.current.readScope, false)
+  const searched = useSearchedTotals({
+    filter: JSON.stringify([statusSecurityScope, salesReadAuthority, salesFilterParams]), isSearch: 'search' in salesFilterParams, page: salesPage, pageSize: salesPageSize,
+    rows: isPageShown ? sales : null, failed: Boolean(loadError),
+  })
+  // The sales that were found meet every filter already: their numbers alone say it all.
+  const salesStatsParams = useMemo(() => searched.ids ? { id: searched.ids } : salesFilterParams, [salesFilterParams, searched.ids])
+  const salesStatsScope = JSON.stringify([statusSecurityScope, salesReadAuthority, salesStatsParams])
+  const salesStatsScopeRef = useRef(salesStatsScope)
+  const salesStatsAbortRef = useRef<AbortController | null>(null)
+  salesStatsScopeRef.current = salesStatsScope
   const [salesStatsRead, setSalesStatsRead] = useState<{
     scope: string; readScope: ReturnType<typeof captureActorReadScope>
     status: 'loading' | 'ready' | 'error'; value: SalesStatsResult | null
@@ -987,10 +995,10 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
   }, [loadSales, loadSalesStats])
 
   useEffect(() => {
-    let cancelled = false
-    void loadSalesStats().then(() => { if (cancelled) return })
-    return () => { cancelled = true }
-  }, [loadSalesStats])
+    if (searched.wait) return
+    if (searched.ids === '') setSalesStatsRead({ scope: salesStatsScope, readScope: captureActorReadScope('sales:stats'), status: 'ready', value: NO_SALES_FOUND })
+    else void loadSalesStats()
+  }, [loadSalesStats, salesStatsScope, searched.ids, searched.wait])
 
   // The foldable stats strip (shared StatsStrip): range-scoped figures with
   // per-card breakdowns. Only the period is shared with the list: search,
@@ -1107,7 +1115,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
     if (plan.userOptions) setUserOptionsLoaded(false)
     if (plan.rowsAndTotals) {
       void loadSales(true)
-      void loadSalesStats() // Z3a: the header totals reload in lockstep with the rows
+      if (searched.ids !== '') void loadSalesStats() // Z3a: the header totals reload in lockstep with the rows; a search that found nothing has totals again when the list finds something
     }
     if (plan.strip) void loadStatsStrip()
   }

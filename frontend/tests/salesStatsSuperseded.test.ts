@@ -10,6 +10,7 @@ import { getSalesStats, SALES_LIST_REQUEST_TIMEOUT_MS } from '../src/api/salesTr
 import { clampPageNumber } from '../src/utils/pagerState.ts'
 import { isProductSearchTooShort } from '../src/api/productSearchIndex.ts'
 import { createSalesReloadCoalescer } from '../src/components/sales/salesReloadCoalescer.ts'
+import { NO_SALES_FOUND, searchedTotals } from '../src/components/sales/searchedTotals.ts'
 import { activeSalesFocusId } from '../src/components/sales/salesFocus.ts'
 
 const read = (rel: string) => readFileSync(new URL('../src/' + rel, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
@@ -51,15 +52,15 @@ const retryExpressions = retryButtons.map(n => {
 const rowFailure = statements.find(n => ts.isIfStatement(n) && /loadError.*!loading.*!sales.length/.test(n.expression.getText(ast))) as ts.IfStatement
 assert.ok(rowFailure, 'actual row-only early error gate')
 const statsReadEffects = statements.filter(n => ts.isExpressionStatement(n)
-  && n.getText(ast).startsWith('useEffect(') && n.getText(ast).includes('void loadSalesStats().then'))
+  && n.getText(ast).startsWith('useEffect(') && n.getText(ast).includes('else void loadSalesStats()'))
 const pageReadEffects = statements.filter(n => ts.isExpressionStatement(n)
   && n.getText(ast).startsWith('useEffect(') && n.getText(ast).includes('loadSales(false)')
   && n.getText(ast).includes('if (!isActive)') && n.getText(ast).includes('clearLoadWatchdog'))
 assert.equal(statsReadEffects.length, 1, 'actual Stats callback dependency effect')
 assert.equal(pageReadEffects.length, 1, 'actual list callback dependency effect')
 // d1-client C3 (6.0.1623): the search the stats and list reads use is the last search long enough to query (effectiveSalesSearch), held in a ref.
-const projections = ['lastSalesSearchRef', 'effectiveSalesSearch', 'focusSaleId', 'salesStatsParams', 'salesReadAuthority', 'salesStatsScope', 'salesStatsScopeRef', 'salesPageParams', 'salesPageScope',
-  'salesPageRowsRef', 'salesStatsRead', 'currentSalesStatsRead', 'salesStats', 'salesStatsError', 'salesReadError',
+const projections = ['lastSalesSearchRef', 'effectiveSalesSearch', 'focusSaleId', 'salesFilterParams', 'salesReadAuthority', 'salesPageParams', 'salesPageScope', 'salesPageRowsRef', 'isPageShown', 'searched', 'salesStatsParams', 'salesStatsScope', 'salesStatsScopeRef',
+  'salesStatsRead', 'currentSalesStatsRead', 'salesStats', 'salesStatsError', 'salesReadError',
   'loadSales', 'loadSalesStats', 'retrySalesReads', 'totalSalesCount', 'currentSalesPageItems', 'revenue', 'revenueCount', 'creditUsd', 'paidOnlyUsd']
 const code = `${pending.getText(ast)}\n${projections.map(declaration).join('\n')}\n${statsScopeAssignment.getText(ast)}\n${clampEffect.getText(ast)}\n${syncEffect.getText(ast)}\n`
 const compile = (body: string, result: string) => new Function('env', `with(env){${transformSync(body, { loader: 'tsx', target: 'es2022', jsxFactory: 'jsx', jsxFragment: 'Fragment' }).code};return (${result})}`)
@@ -117,7 +118,8 @@ function harness(statsApi?: (params: any, options?: any) => Promise<unknown>, op
     },
   ))
   const fireReload = () => { for (const [id, callback] of [...reloadTimers]) { reloadTimers.delete(id); callback() } }
-  const helpers = { activeSalesFocusId, isProductSearchTooShort, beginTrackedRequest, invalidateTrackedRequest, isTrackedRequestCurrent, requireSalesStatsResult,
+  const useSearchedTotals = (search: any) => { const kept = h.api.useRef(null), { found, ...answer } = searchedTotals(kept.current, search); kept.current = found; return answer }
+  const helpers = { useSearchedTotals, NO_SALES_FOUND, activeSalesFocusId, isProductSearchTooShort, beginTrackedRequest, invalidateTrackedRequest, isTrackedRequestCurrent, requireSalesStatsResult,
     captureActorReadScope: scopes.captureActorReadScope, isActorReadScopeCurrent: scopes.isActorReadScopeCurrent, assertActorReadScope: scopes.assertActorReadScope,
     clampPage: clampPageNumber, clearLoadWatchdog() {}, withLoaderTimeout: (fn: () => unknown) => fn(), SALES_LIST_REQUEST_TIMEOUT_MS: 8000,
     normalizeSaleRows: (value: unknown) => Array.isArray(value) ? value : [], getErrorMessage: (e: any) => e.message,
