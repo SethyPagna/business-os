@@ -25,6 +25,8 @@ assert.deepEqual([step(null, { page: 2, rows: rows(21, 22) }).ids, step(null, { 
 assert.equal(step(few.found, { filter: 'cream', page: 3 }).wait, true, 'a new text on a later page: the page goes back to the first one, and the totals wait for it')
 assert.equal(step(null, { pageSize: 100, rows: rows(...Array.from({ length: 51 }, (_, at) => at + 1)) }).ids, null, 'never more numbers than a question can hold')
 
+assert.deepEqual([step(few.found, { page: 2, pageSize: 2, rows: rows(9) }).ids, step(few.found, { page: 2, pageSize: 2, rows: rows(9) }).wait], [null, false], 'smaller pages: the first page no longer holds them all')
+
 const other = step(few.found, { filter: 'cream' })
 assert.deepEqual([other.ids, other.wait], [null, true], 'another text or filter starts again')
 assert.deepEqual([step(null, { failed: true }).ids, step(null, { failed: true }).wait], [null, false], 'the list could not be read: the totals go their own way, as before')

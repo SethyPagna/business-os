@@ -23,7 +23,7 @@ export function searchedTotals(kept: Found | null, { filter, isSearch, page, pag
   if (!isSearch) return { found: null, ids: null, wait: false }
   const isWhole = rows !== null && rows.length < pageSize && rows.length <= MAX_FOUND
   const known = kept?.filter === filter ? kept : null
-  const found = !rows || (known && page > 1) ? known : { filter, ids: isWhole && page === 1 ? rows.map((row) => Number(row.id)).sort((a, b) => a - b).join(',') : null }
+  const found = !rows ? known : { filter, ids: isWhole && page === 1 ? rows.map((row) => Number(row.id)).sort((a, b) => a - b).join(',') : null }
   return { found, ids: found?.ids ?? null, wait: !found && !failed }
 }
 
