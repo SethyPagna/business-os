@@ -15,6 +15,7 @@ import { discountOutcomeText } from '../../utils/discountRequestText.ts'
 import { priceText } from '../../utils/pricing.ts'
 import { saleLinkTarget } from '../sales/salesFocus.ts'
 import ApprovalCard from '../shared/ApprovalCard.tsx'
+import { useNoApprovalPopups } from '../shared/waitingApprovals.ts'
 import AuditFieldDiffLine from '../utils-settings/AuditFieldDiffLine.tsx'
 import { fmtDateTime24, parseServerTimestampMs } from '../../utils/formatters.ts'
 import CheckCircle2 from 'lucide-react/dist/esm/icons/check-circle-2.js'
@@ -134,6 +135,7 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
   const canReview = getPermissionTier('review') === 'full'
   const { syncChannel } = useSync()
   const isActive = useIsPageActive(messages ? 'notes' : 'review')
+  useNoApprovalPopups() // the requests stand here already
   const canRead = getPermissionTier('review') !== 'none'
   const scopes: MessageScope[] = !canRead ? ['mine'] : canReview ? ['for_me', 'mine', 'all'] : ['mine', 'all']
   const tr = useCallback((key: string, fallback: string): string => {
