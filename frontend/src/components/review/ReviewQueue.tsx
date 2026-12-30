@@ -4,6 +4,7 @@ import EntityLink from '../shared/EntityLink.tsx'
 import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
 import ConfirmDialog from '../shared/ConfirmDialog'
 import ReviewMergeDialog from './ReviewMergeDialog.tsx'
+import { MessageChips, MessagePager } from './MessageControls.tsx'
 import { getHubDestinations, hubAnchor } from '../shared/hubNavigation.ts'
 import { REVIEW_TIER_KEYS } from '../../utils/permissions.ts'
 import { entityFieldLabel, entityFieldValue } from '../../utils/entityRecords.ts'
@@ -45,7 +46,9 @@ import {
   approvePendingAction,
   approveProductCreatePendingAction,
   reconcileProductCreatePendingAction,
+  getMessageRequests,
   getPendingActions as getPendingActionsRequest,
+  type MessageScope,
   rejectPendingAction,
   type ApprovePendingActionResult,
   type PendingActionRow,
@@ -123,14 +126,17 @@ function statusBadgeClass(status: PendingActionStatus): string {
   return 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
 }
 
-export default function ReviewQueue() {
+/** `messages` is Notes > Messages: the same cards and answers, over For me / Mine / All, 30 a page. */
+export default function ReviewQueue({ messages = false }: { messages?: boolean }) {
   const { t, notify, getPermissionTier, can, hasPermission, navigateTo, user, fmtUSD } = useApp()
   // Part 557 slice 5: 'review' is a view-tier section. A View-only grant reads
   // the pending queue but Approve/Reject are hidden here and refused by the
   // backend (both re-check strict hasPermission('review')). Full only.
   const canReview = getPermissionTier('review') === 'full'
   const { syncChannel } = useSync()
-  const isActive = useIsPageActive('review')
+  const isActive = useIsPageActive(messages ? 'notes' : 'review')
+  const canRead = getPermissionTier('review') !== 'none'
+  const scopes: MessageScope[] = !canRead ? ['mine'] : canReview ? ['for_me', 'mine', 'all'] : ['mine', 'all']
   const tr = useCallback((key: string, fallback: string): string => {
     const value = t(key)
     return value && value !== key ? value : fallback
@@ -142,6 +148,10 @@ export default function ReviewQueue() {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('open')
   const [sectionFilter, setSectionFilter] = useState('')
+  const [pickedScope, setScope] = useState<MessageScope | null>(null)
+  const scope = pickedScope && scopes.includes(pickedScope) ? pickedScope : canReview ? 'for_me' : canRead ? 'all' : 'mine'
+  const [pageNumber, setPageNumber] = useState(1)
+  const [hasMore, setHasMore] = useState(false)
   const [expandedId, setExpandedId] = useState<number | null>(null)
   const [busyId, setBusyId] = useState<number | null>(null)
   const [rejectDraft, setRejectDraft] = useState<RejectDraft | null>(null)
@@ -161,7 +171,7 @@ export default function ReviewQueue() {
     setLoadError(null)
     try {
       const response = await withLoaderTimeout(
-        () => getPendingActionsRequest({
+        (): Promise<{ data: PendingActionRow[]; has_more?: boolean }> => messages ? getMessageRequests(scope, pageNumber) : getPendingActionsRequest({
           status: statusFilter,
           section: sectionFilter || undefined,
         }),
@@ -170,6 +180,7 @@ export default function ReviewQueue() {
       )
       if (!isTrackedRequestCurrent(loadRequestRef, requestId) || !isActorReadScopeCurrent(actorScope, false)) return
       setRows(response?.data || [])
+      setHasMore(response?.has_more === true)
     } catch (error) {
       if (!isTrackedRequestCurrent(loadRequestRef, requestId) || !isActorReadScopeCurrent(actorScope, false)) return
       setLoadError(error instanceof Error ? error.message : String(error || ''))
@@ -179,7 +190,7 @@ export default function ReviewQueue() {
         setHasLoadedOnce(true)
       }
     }
-  }, [statusFilter, sectionFilter])
+  }, [statusFilter, sectionFilter, messages, scope, pageNumber])
 
   useEffect(() => {
     if (!isActive) return
@@ -382,6 +393,7 @@ export default function ReviewQueue() {
   return (
     <div className="page-scroll flex min-w-0 flex-col p-3 sm:p-6">
       <div className="sticky top-2 z-30 mb-4 min-w-0 space-y-2 bg-gray-50 pb-2 dark:bg-gray-900">
+        {messages ? <MessageChips tr={tr} scopes={scopes} selected={scope} onPick={(picked) => { setScope(picked); setPageNumber(1) }} /> : <>
         <ChipRail label={tr('sections', 'Sections')}>
           <span data-rail-label="" className="shrink-0 text-xs font-semibold text-slate-500">{tr('sections', 'Sections')}:</span>
           {sectionOptions.map((section) => (
@@ -398,6 +410,7 @@ export default function ReviewQueue() {
             </RailChip>
           ))}
         </ChipRail>
+        </>}
       </div>
 
       {loadError ? (
@@ -513,6 +526,8 @@ export default function ReviewQueue() {
           })}
         </div>
       )}
+
+      {messages ? <MessagePager tr={tr} page={pageNumber} hasMore={hasMore} busy={loading} onPage={setPageNumber} /> : null}
 
       {mergeDraft ? (
         <ReviewMergeDialog

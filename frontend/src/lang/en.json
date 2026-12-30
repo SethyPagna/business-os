@@ -1,4 +1,7 @@
 {
+  "messages_for_me": "For me",
+  "messages_mine": "Mine",
+  "notes_messages": "Messages",
   "product_draft_unknown_authority": "An older draft is preserved on this device. Its server cannot be verified, so it has not been opened here.",
   "product_draft_authority_changed": "The account or server changed. Reopen this form to continue. Its draft stays with the original account and server.",
   "stock_session_query_budget_exceeded": "This stock change is too large for the current plan. Use fewer products or received dates, then try again.",

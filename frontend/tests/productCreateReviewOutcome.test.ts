@@ -147,7 +147,7 @@ await check('generic and branch approval paths retain existing response policy',
 await check('actual review load ignores response after actor authority changes',async()=>{
   const pending=deferred();let version=1;const effects: string[]=[]
   const run=extract(source,'load',{useCallback:(fn:any)=>fn,captureActorReadScope:()=>({authority:version}),isActorReadScopeCurrent:(scope:any)=>scope.authority===version,
-    beginTrackedRequest,isTrackedRequestCurrent,loadRequestRef:{current:0},statusFilter:'open',sectionFilter:'',withLoaderTimeout,REVIEW_LOAD_TIMEOUT_MS:100,
+    beginTrackedRequest,isTrackedRequestCurrent,loadRequestRef:{current:0},statusFilter:'open',sectionFilter:'',messages:false,scope:'all',pageNumber:1,setHasMore:()=>{},withLoaderTimeout,REVIEW_LOAD_TIMEOUT_MS:100,
     getPendingActionsRequest:()=>pending.promise,setLoading:()=>effects.push('loading'),setLoadError:()=>effects.push('error'),setRows:()=>effects.push('rows'),setHasLoadedOnce:()=>effects.push('loaded')})
   const result=run();effects.length=0;version++;pending.resolve({data:[row]});await result;assert.deepEqual(effects,[])
 })

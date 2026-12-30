@@ -1,0 +1,67 @@
+// Notes > Messages: the Review page's cards and buttons over For me / Mine / All, 30 a page. The REAL queue is mounted.
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { createHarness, accessibleText, type MountedSurface } from './mountedComponentHarness.ts'
+import { getHubDestinations } from '../src/components/shared/hubNavigation.ts'
+
+const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
+const words = JSON.parse(read('../src/lang/en.json')) as Record<string, string>
+
+assert.deepEqual(getHubDestinations('notes', { getPermissionTier: () => 'none', hasPermission: () => false }).map((item) => item.id), ['notes', 'messages'])
+console.log('PASS Notes has two tabs for everybody')
+
+const row = {
+  id: 41, section: 'fees', action_type: 'delete', entity_type: 'fee', entity_id: 7, payload_json: '{}', summary: 'Delete fee #7: Staff lunch', status: 'open',
+  requested_by: 2, requested_by_name: 'Cashier', reviewed_by: null, reviewed_by_name: null, reviewed_at: null, reject_reason: null,
+  created_at: '2026-10-13T03:00:00Z', updated_at: '2026-10-13T03:00:00Z',
+}
+const harness = await createHarness({ observe: ['api/http.ts'] })
+const buttons = (surface: MountedSurface, name: string) => surface.findAll((node) => node.tagName === 'BUTTON' && accessibleText(node) === name)
+
+async function mount(tier: 'full' | 'view' | 'none') {
+  const reads: unknown[][] = []
+  const surface = await harness.mount({
+    component: 'components/review/ReviewQueue.tsx', props: { messages: true },
+    app: {
+      page: 'notes', t: (key: string) => words[key] || '', notify: () => {}, getPermissionTier: (key: string) => key === 'review' ? tier : 'full',
+      can: () => true, hasPermission: () => tier === 'full', navigateTo: () => {}, user: { id: 1 },
+    },
+    doubles: {
+      'api/http.ts': { cacheInvalidate: () => {} },
+      'api/reviewQueueTransport.ts': {
+        getMessageRequests: async (scope: string, page: number) => { reads.push([scope, page]); return { data: [row], has_more: page === 1 } },
+        getPendingActions: async () => { throw new Error('the whole queue is not read here') },
+      },
+    },
+  })
+  return { surface, reads }
+}
+
+try {
+  const full = await mount('full')
+  assert.deepEqual(full.reads, [['for_me', 1]])
+  for (const name of [words.messages_for_me, words.messages_mine, words.all]) assert.equal(buttons(full.surface, name).length, 1, name)
+  assert.equal(buttons(full.surface, words.approve).length, 1)
+  assert.equal(buttons(full.surface, words.reject).length, 1)
+  await full.surface.click(buttons(full.surface, words.next)[0])
+  assert.deepEqual(full.reads.at(-1), ['for_me', 2])
+  assert.equal(buttons(full.surface, words.next)[0].getAttribute('disabled') !== null, true)
+  await full.surface.click(buttons(full.surface, words.messages_mine)[0])
+  assert.deepEqual(full.reads.at(-1), ['mine', 1], 'another chip starts at the first page')
+  console.log('PASS a reviewer starts on For me, pages, and answers with the Review page buttons')
+
+  await full.surface.unmount()
+  const viewer = await mount('view')
+  assert.deepEqual(viewer.reads, [['all', 1]])
+  assert.equal(buttons(viewer.surface, words.messages_for_me).length, 0)
+  assert.equal(buttons(viewer.surface, words.approve).length, 0)
+  console.log('PASS a view-only reviewer has no For me and no answers')
+
+  await viewer.surface.unmount()
+  const cashier = await mount('none')
+  assert.deepEqual(cashier.reads, [['mine', 1]])
+  for (const name of [words.messages_for_me, words.messages_mine, words.all, words.approve, words.reject]) assert.equal(buttons(cashier.surface, name).length, 0, name)
+  console.log('PASS without the review right there is Mine only and no chips')
+} finally {
+  await harness.close()
+}

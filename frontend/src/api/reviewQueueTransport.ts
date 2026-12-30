@@ -46,6 +46,29 @@ export function getPendingActions(params: PendingActionListParams = {}): Promise
   ) as Promise<{ data: PendingActionRow[] }>
 }
 
+/** Notes > Messages: 30 requests a page, newest first. 'mine' needs no review right. */
+export type MessageScope = 'for_me' | 'mine' | 'all'
+
+export function getMessageRequests(scope: MessageScope, page: number): Promise<{ data: PendingActionRow[]; has_more?: boolean }> {
+  const path = scope === 'mine' ? '/api/review/mine' : '/api/review'
+  const query = buildQueryString({ page, ...(scope === 'all' ? { status: 'all' } : {}), ...(scope === 'for_me' ? { scope } : {}) })
+  return route(
+    `review:messages:${scope}:${page}`,
+    () => apiFetch('GET', appendQuery(path, query)),
+    () => ({ data: [] }),
+    { raceLocalFallback: false },
+  ) as Promise<{ data: PendingActionRow[]; has_more?: boolean }>
+}
+
+export function getWaitingRequestCount(): Promise<{ count: number }> {
+  return route(
+    'review:waiting-count',
+    () => apiFetch('GET', '/api/review/waiting-count'),
+    () => ({ count: 0 }),
+    { raceLocalFallback: false },
+  ) as Promise<{ count: number }>
+}
+
 export function getPendingAction(id: number): Promise<{ data: PendingActionRow }> {
   return route(
     `review:get-one:${id}`,
