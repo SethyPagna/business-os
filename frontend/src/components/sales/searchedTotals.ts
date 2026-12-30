@@ -22,8 +22,9 @@ type Search = {
 export function searchedTotals(kept: Found | null, { filter, isSearch, page, pageSize, rows, failed }: Search): { found: Found | null; ids: string | null; wait: boolean } {
   if (!isSearch) return { found: null, ids: null, wait: false }
   const isWhole = rows !== null && rows.length < pageSize && rows.length <= MAX_FOUND
-  const found = rows && page === 1 ? { filter, ids: isWhole ? rows.map((row) => Number(row.id)).sort((a, b) => a - b).join(',') : null } : kept?.filter === filter ? kept : null
-  return { found, ids: found?.ids ?? null, wait: !found && page === 1 && !failed }
+  const known = kept?.filter === filter ? kept : null
+  const found = !rows || (known && page > 1) ? known : { filter, ids: isWhole && page === 1 ? rows.map((row) => Number(row.id)).sort((a, b) => a - b).join(',') : null }
+  return { found, ids: found?.ids ?? null, wait: !found && !failed }
 }
 
 export function useSearchedTotals(search: Search): { ids: string | null; wait: boolean } {

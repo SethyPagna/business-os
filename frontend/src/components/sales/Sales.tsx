@@ -792,7 +792,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
   const salesPageRowsRef = useRef<{
     scope: string; count: number; readScope: ReturnType<typeof captureActorReadScope>
   } | null>(null)
-  const isPageShown = salesPageRowsRef.current?.scope === salesPageScope && isActorReadScopeCurrent(salesPageRowsRef.current.readScope)
+  const isPageShown = salesPageRowsRef.current?.scope === salesPageScope && isActorReadScopeCurrent(salesPageRowsRef.current.readScope, false)
   const searched = useSearchedTotals({
     filter: JSON.stringify([statusSecurityScope, salesReadAuthority, salesFilterParams]), isSearch: 'search' in salesFilterParams, page: salesPage, pageSize: salesPageSize,
     rows: isPageShown ? sales : null, failed: Boolean(loadError),
@@ -1109,7 +1109,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
     if (plan.userOptions) setUserOptionsLoaded(false)
     if (plan.rowsAndTotals) {
       void loadSales(true)
-      void loadSalesStats() // Z3a: the header totals reload in lockstep with the rows
+      if (searched.ids !== '') void loadSalesStats() // Z3a: the header totals reload in lockstep with the rows; a search that found nothing has totals again when the list finds something
     }
     if (plan.strip) void loadStatsStrip()
   }
