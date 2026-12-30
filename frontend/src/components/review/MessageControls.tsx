@@ -1,5 +1,5 @@
 import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
-import type { MessageScope } from '../../api/reviewQueueTransport.ts'
+import type { MessageScope } from './messageRequests.ts'
 
 const PAGE_BUTTON = 'min-h-9 rounded-lg border border-gray-300 px-3 text-sm font-medium text-gray-700 disabled:opacity-40 dark:border-gray-600 dark:text-gray-200'
 const SCOPE_WORDS: Record<MessageScope, [string, string]> = { for_me: ['messages_for_me', 'For me'], mine: ['messages_mine', 'Mine'], all: ['all', 'All'] }

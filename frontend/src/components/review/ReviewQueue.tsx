@@ -5,6 +5,7 @@ import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
 import ConfirmDialog from '../shared/ConfirmDialog'
 import ReviewMergeDialog from './ReviewMergeDialog.tsx'
 import { MessageChips, MessagePager } from './MessageControls.tsx'
+import { getMessageRequests, type MessageScope } from './messageRequests.ts'
 import { getHubDestinations, hubAnchor } from '../shared/hubNavigation.ts'
 import { REVIEW_TIER_KEYS } from '../../utils/permissions.ts'
 import { entityFieldLabel, entityFieldValue } from '../../utils/entityRecords.ts'
@@ -46,9 +47,7 @@ import {
   approvePendingAction,
   approveProductCreatePendingAction,
   reconcileProductCreatePendingAction,
-  getMessageRequests,
   getPendingActions as getPendingActionsRequest,
-  type MessageScope,
   rejectPendingAction,
   type ApprovePendingActionResult,
   type PendingActionRow,

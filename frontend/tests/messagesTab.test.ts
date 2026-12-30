@@ -15,7 +15,7 @@ const row = {
   requested_by: 2, requested_by_name: 'Cashier', reviewed_by: null, reviewed_by_name: null, reviewed_at: null, reject_reason: null,
   created_at: '2026-10-13T03:00:00Z', updated_at: '2026-10-13T03:00:00Z',
 }
-const harness = await createHarness({ observe: ['api/http.ts'] })
+const harness = await createHarness({ observe: ['api/http.ts', 'components/review/messageRequests.ts'] })
 const buttons = (surface: MountedSurface, name: string) => surface.findAll((node) => node.tagName === 'BUTTON' && accessibleText(node) === name)
 
 async function mount(tier: 'full' | 'view' | 'none') {
@@ -28,8 +28,10 @@ async function mount(tier: 'full' | 'view' | 'none') {
     },
     doubles: {
       'api/http.ts': { cacheInvalidate: () => {} },
-      'api/reviewQueueTransport.ts': {
+      'components/review/messageRequests.ts': {
         getMessageRequests: async (scope: string, page: number) => { reads.push([scope, page]); return { data: [row], has_more: page === 1 } },
+      },
+      'api/reviewQueueTransport.ts': {
         getPendingActions: async () => { throw new Error('the whole queue is not read here') },
       },
     },

@@ -10,8 +10,7 @@ import GripVertical from 'lucide-react/dist/esm/icons/grip-vertical.js'
 import { noteDisplayTitle } from './useNotesController.ts'
 import { useNotes } from './NotesContext.tsx'
 import type { NoteRecord } from '../../api/notesTransport.ts'
-import { getWaitingRequestCount } from '../../api/reviewQueueTransport.ts'
-import { cacheInvalidate } from '../../api/http.ts'
+import { getWaitingRequestCount } from '../review/messageRequests.ts'
 import { useApp as useAppHook, useSync as useSyncHook } from '../../app/AppContextCore.tsx'
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import HubSectionNav, { type HubSectionDef } from '../shared/HubSectionNav.tsx'
@@ -53,7 +52,6 @@ export default function NotesPage() {
   useEffect(() => {
     if (!isActive || !answers) return
     let stopped = false
-    if (news) cacheInvalidate('review')
     getWaitingRequestCount().then((response) => { if (!stopped) setWaiting(response?.count || 0) }, () => {})
     return () => { stopped = true }
   }, [isActive, answers, news])
