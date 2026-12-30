@@ -606,11 +606,12 @@ async function main() {
     t.ok('reviewQueue reads the hook key', read(QUEUE).includes(key))
     t.ok('products.ts (removal requests are queued by its own insert) reads the hook key', read(PRODUCTS).includes(key))
     t.ok('inventoryChecks.ts (a count waiting for approval is announced from its two routes) reads the hook key', read(COUNTS).includes(key))
+    t.ok('discountApproval.ts (a discount that waits for a yes) reads the hook key', read('src/lib/discountApproval.ts').includes(key))
     t.ok('reviewAlert defines the same key', read(ALERT).includes("export const REVIEW_ALERT_HOOK_KEY = 'business-os.review-alert.v1'"))
     t.ok('index.ts installs the alerts', /^installReviewAlerts\(\)$/m.test(read('src/index.ts')))
     t.ok('index.ts registers the request scope', read('src/index.ts').includes('runWithRequestDefer(waitUntil'))
     // The two route files must not import the alert module (they are loaded in isolation by many tests); a type import is erased.
-    for (const rel of [GATE, QUEUE, PRODUCTS, COUNTS]) {
+    for (const rel of [GATE, QUEUE, PRODUCTS, COUNTS, 'src/lib/discountApproval.ts']) {
       t.ok(rel + ' has no value import of reviewAlert', !/^import (?!type )[^\n]*['"][./]+\/?(lib\/)?reviewAlert['"]/m.test(read(rel)), rel)
       t.ok(rel + ' has no value import of requestDefer', !/^import (?!type )[^\n]*requestDefer['"]/m.test(read(rel)), rel)
     }
@@ -626,7 +627,7 @@ async function main() {
     // A count's approval has its own decision route (lib/inventoryCheckApprovals.ts), not an applier: the one phrase key that is not one.
     const NOT_APPLIERS = ['inventory_checks:approve:count', 'inventory_checks:approve:task']
     for (const mapped of lib.REVIEW_ALERT_REQUEST_KEYS) t.ok('phrase key ' + mapped + ' is a real applier or the count approval', appliers.includes(mapped) || NOT_APPLIERS.includes(mapped), mapped)
-    t.eq('nine request phrases', lib.REVIEW_ALERT_REQUEST_KEYS.length, 9)
+    t.eq('ten request phrases', lib.REVIEW_ALERT_REQUEST_KEYS.length, 10)
   })
 
   // ---- the Worker --------------------------------------------------------------------------
