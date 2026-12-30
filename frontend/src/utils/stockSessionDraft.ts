@@ -111,6 +111,8 @@ export type StockSessionDraft = {
   createRequestId: string
   scannedBarcode: string
   createdProductIds: string[]
+  /** The listed line that stands in the window: without it a reload would take the correction for a second line. */
+  editingKey?: string
   lines: StockSessionLine[]
 }
 
@@ -255,6 +257,7 @@ export function normalizeStockSessionDraft(raw: unknown, mintRequestId: () => st
     createRequestId: asString(draft.createRequestId),
     scannedBarcode: asString(draft.scannedBarcode),
     createdProductIds: Array.isArray(draft.createdProductIds) ? draft.createdProductIds.map(String) : [],
+    ...(picked && lines.some((line) => line.key === draft.editingKey && line.status !== 'saved') ? { editingKey: String(draft.editingKey) } : {}),
     lines,
   }
 }

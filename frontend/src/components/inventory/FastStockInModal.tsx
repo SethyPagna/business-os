@@ -289,7 +289,7 @@ export default function FastStockInModal({
       rewrite = true
     }
     if (initialProduct) {
-      opened = { ...opened, ...entryFor(initialProduct, opened.mode) }
+      opened = { ...opened, ...entryFor(initialProduct, opened.mode), editingKey: '' }
       if (!stored) pristine = { ...pristine, ...entryFor(initialProduct, opened.mode) }
     }
     const submissions = restoreReceivingSubmissions(storedRaw, opened.lines)
@@ -351,7 +351,7 @@ export default function FastStockInModal({
 
   // ---- the session's lines ----
   const [received, setReceived] = useState<StockSessionLine[]>(init.draft.lines)
-  const [editingKey, setEditingKey] = useState('')
+  const [editingKey, setEditingKey] = useState(init.draft.editingKey || '')
   const [freeEditKey, setFreeEditKey] = useState('')
   const [linesInvalidKey, setLinesInvalidKey] = useState('')
   const [supplierRefused, setSupplierRefused] = useState(false)
@@ -435,7 +435,7 @@ export default function FastStockInModal({
       version: 2, sessionId: sessionIdRef.current, mode, step: currentStep, brand, branchId, receivedDate, supplier,
       paymentStatus, creditDueDate, paidAmount, query, picked, quantity, unitCost: protectedUnitCost,
       sellingPrice, wholesalePrice, freeUnits, expiryDate, savedReason, reason, conditionTag, batchChoice, createPayload, createRequestId, scannedBarcode,
-      createdProductIds, lines,
+      createdProductIds, lines, ...(editingKey && picked ? { editingKey } : {}),
       ...(receivingDetailsLocked(submissionsRef.current, lines) || Object.keys(submissionsRef.current.products).length ? { receivingSubmissions: retainReceivingSubmissions(submissionsRef.current, lines) } : {}),
     }
   }
@@ -1525,8 +1525,7 @@ export default function FastStockInModal({
                 // While sent lines hold the session, or another account signed in, the window would only stand over the page's own message and buttons.
                 picked={entryLocked || ownerDiffers ? null : picked}
                 covered={reasonsOpen}
-                // A line being edited is not in the draft yet, so it cannot be put aside from here.
-                onMinimize={onMinimize && !editingKey ? preserveAndMinimize : undefined}
+                onMinimize={onMinimize ? preserveAndMinimize : undefined}
                 modes={lockMode || createPayload || modeSwitchBlocked(received) ? null : <StockModeTabs mode={mode} onModeChange={changeMode} disabled={editLocked || !lotsReady} tr={tr} />}
                 receivedDate={receivedDate}
                 // One date holds for every new delivery of the session: with others in the list it is changed on the page, where that is said.

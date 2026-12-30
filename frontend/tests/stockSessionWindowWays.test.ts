@@ -84,6 +84,30 @@ try {
     console.log('PASS the date and the mode are offered only while they are this product\'s alone')
   }
   {
+    signedIn()
+    const key = scopedWorkDraftKey('fast_stockin'), stored = () => { const raw = JSON.parse(String(localStorage.getItem(key))); return raw.data ?? raw }
+    localStorage.setItem(key, JSON.stringify({ at: Date.now(), data: { ...halfSent, lines: [line(3, 'queued'), line(4, 'queued')], receivingSubmissions: undefined } }))
+    const quantity = (float: MountedSurface) => float.find((node) => node.tagName === 'INPUT' && node.getAttribute('aria-label') === en.stock_line_qty, 'the quantity')
+    const first = await mount()
+    await first.click(first.find((node) => node.tagName === 'BUTTON' && node.textContent.includes('Serum 4') && !windows(first).length, 'the line of Serum 4')); await first.settle()
+    await first.type(quantity(first), '7')
+    await first.unmount()
+    assert.equal(stored().editingKey, 'k4', 'the draft says which line is being corrected')
+    const again = await mount()
+    assert.equal(String(propsOf(quantity(again)).value), '7', 'after a reload the correction is still there')
+    await again.click(again.find((node) => node.tagName === 'BUTTON' && /btn-primary/.test(node.className) && node.textContent === en.save && windows(again)[0].contains(node), 'Save')); await again.settle()
+    await again.unmount()
+    assert.deepEqual(stored().lines.map((entry: { key: string; quantity: number }) => [entry.key, entry.quantity]), [['k3', 2], ['k4', 7]], 'and it is saved into its own line, not beside it')
+    assert.equal(stored().editingKey, undefined)
+    localStorage.setItem(key, JSON.stringify({ at: Date.now(), data: { ...halfSent, lines: [line(3, 'queued')], editingKey: 'k3', picked: product(3), quantity: '9', receivingSubmissions: undefined } }))
+    const other = await mount({ initialProduct: product(9) })
+    assert.equal(windows(other)[0].getAttribute('aria-label'), 'Serum 9')
+    await other.click(other.find((node) => node.tagName === 'BUTTON' && /btn-primary/.test(node.className) && node.textContent === en.add && windows(other)[0].contains(node), 'Add, not Save')); await other.settle()
+    await other.unmount()
+    assert.deepEqual(stored().lines.map((entry: { product: { id: number }; quantity: number }) => [Number(entry.product.id), entry.quantity]).sort(), [[3, 2], [9, 1]], 'a session opened with another product never writes over the line that was open')
+    console.log('PASS a correction of a listed line survives a reload')
+  }
+  {
     const old = normalizeStockSessionDraft({ ...halfSent, lines: [], picked: product(9), query: 'Serum 9' }, () => 'stockline-0009')
     assert.equal(old?.wholesalePrice, '7', 'a draft of the page before takes the wholesale price of its product')
     assert.equal(normalizeStockSessionDraft({ ...halfSent, lines: [], picked: product(9), wholesalePrice: '' }, () => 'stockline-0009')?.wholesalePrice, '', 'a cleared one stays cleared')
