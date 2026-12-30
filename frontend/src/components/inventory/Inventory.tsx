@@ -20,6 +20,7 @@ import { fmtTime } from '../../utils/formatters'
 import { matchesSearchTermGroups } from '../../utils/searchMatch.ts'
 import { productSearchRequest, rankedSearchOverride, useProductSearchIndex } from '../../api/productSearchIndex.ts'
 import { useDebouncedValue } from '../../utils/useDebouncedValue.ts'
+import { productSearchDelay } from '../../utils/productSearchDelay.ts'
 import LazyPortalMenu from '../shared/LazyPortalMenu'
 import type { PortalMenuItem } from '../shared/PortalMenu'
 import FilterMenu from '../shared/FilterMenu'
@@ -456,7 +457,7 @@ export default function Inventory({ hostSection, onHostSectionChange, embedded =
   // `search` itself stays undebounced for the input's own `value` so typing
   // still feels instant; only the value driving network effects/pagination
   // resets below waits out the pause.
-  const debouncedSearch = useDebouncedValue(search, 180)
+  const debouncedSearch = useDebouncedValue(search, productSearchDelay(search, 180))
   const deferredSearch = String(debouncedSearch || '').trim()
   // G37: product search (products tab + stats) matches on this device with
   // the shared search core and sends ranked ids; movements keep their own

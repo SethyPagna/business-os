@@ -19,6 +19,7 @@ import { receiveBatchStock, getProductBatches, getReceivingCostPreview, receivin
 import { adjustStock, commitFastStockIn, isDeferredStockInResult, type FastStockInCommitLineResult, type FastStockInCommitSettled } from '../../api/inventoryWriteTransport.ts'
 import { getProductFilters, searchProducts } from '../../api/methods.ts'
 import { productSearchSendParams, useProductSearchIndex } from '../../api/productSearchIndex.ts'
+import { productSearchDelay } from '../../utils/productSearchDelay.ts'
 import { readWorkDraft, scheduleWorkDraftWrite, clearWorkDraft, flushPendingWorkDraft, writeWorkDraft, scopedWorkDraftKey } from '../../utils/workDrafts.ts'
 import { createClientRequestId } from '../../api/requestIds.ts'
 import { stockFailureText, stockLineNeedsRemoval } from '../../utils/stockAdjustOutcome.ts'
@@ -509,7 +510,7 @@ export default function FastStockInModal({
         setCandidateTotal(Number(payload?.total ?? items.length) || items.length)
         setSearchCompleteFor(text)
       } catch { /* suggestions only -- typing again retries */ }
-    }, 200)
+    }, productSearchDelay(text, 200))
     return () => window.clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, picked, selectedGroup, brand, searchIndexGeneration])

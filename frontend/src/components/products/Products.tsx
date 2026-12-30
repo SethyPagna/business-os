@@ -132,6 +132,7 @@ import {
   parseBrandColorMap,
   useDebouncedValue,
 } from './helpers/productPageHelpers.ts'
+import { productSearchDelay } from '../../utils/productSearchDelay.ts'
 import {
   buildProductLightboxGalleryInput,
   buildProductLightboxState,
@@ -2004,7 +2005,7 @@ function ProductsFullEditor() {
     return created
   }, [])
   const actionHistory = useActionHistory({ limit: 10, notify, scope: 'products', enabled: historyReady, user })
-  const debouncedSearch = useDebouncedValue(search, 180)
+  const debouncedSearch = useDebouncedValue(search, productSearchDelay(search, 180))
   // "Searchable filter for special stock states" (progress.md backlog item
   // #2): a term like `stock:0` or `out of stock` inside the search box is
   // parsed out here and treated as if "Out of stock" had been picked from

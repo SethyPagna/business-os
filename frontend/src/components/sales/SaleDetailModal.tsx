@@ -12,6 +12,7 @@ import UserX from 'lucide-react/dist/esm/icons/user-x.js'
 import Check from 'lucide-react/dist/esm/icons/check.js'
 import { searchProducts } from '../../api/methods.ts'
 import { canSearchProductText, productSearchRequest } from '../../api/productSearchIndex.ts'
+import { productSearchDelay } from '../../utils/productSearchDelay.ts'
 import { getSaleDeliveryOptions, getSaleLineReceipt } from '../../api/salesTransport.ts'
 import { captureActorReadScope, isActorReadScopeCurrent } from '../../api/actorReadScope.ts'
 import { getSyncServerUrl } from '../../api/httpState.ts'
@@ -902,7 +903,7 @@ export default function SaleDetailModal({
       return undefined
     }
     setAddCandidates([])
-    const timer = window.setTimeout(() => { void loadAddProductSearchPage(text, 1, false) }, 300)
+    const timer = window.setTimeout(() => { void loadAddProductSearchPage(text, 1, false) }, productSearchDelay(text, 300))
     return () => { window.clearTimeout(timer); ++addSearchSeqRef.current }
     // The request function deliberately belongs to this effect's render. Its
     // scope/query are captured and independently checked before publication.

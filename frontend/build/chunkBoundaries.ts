@@ -77,6 +77,7 @@ const neutralChunks: ReadonlyArray<readonly [string, string]> = [
   // Unpinned, Rollup filed this 5-line hook inside the storefront page chunk (catalog-public), so POS, Sales,
   // Products, Inventory, Customers, Returns and Reports statically loaded the storefront and its legal pages.
   ['/src/utils/useDebouncedValue.ts', 'shared-ui'],
+  ['/src/utils/productSearchDelay.ts', 'shared-ui'],
   // Modal reads the width through it; in 'app-shared', which imports Modal, that closes a cycle.
   ['/src/utils/useViewport.ts', 'shared-ui'],
   // Dependency-free helpers shared by POS, Sales, Settings, Backup, the bell and the page host: unpinned, Rollup filed them in
