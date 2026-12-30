@@ -92,6 +92,8 @@ async function loadProposals(page: Page, file: unknown[]): Promise<void> {
 test('the details of a sale, a product and a customer stand beside the list', async ({ page, request }) => {
   test.setTimeout(260_000)
   for (const name of ['Walk Customer One', 'Walk Customer Two']) await call(request, '/api/customers', 'POST', { name, phone: name.endsWith('One') ? '012555001' : '012555002' })
+  const today = new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10)
+  for (const label of ['Walk Shop Rent', 'Walk Water Bill']) await call(request, '/api/fees', 'POST', { fee_type: 'other', label, amount_usd: 12.5, amount_khr: 0, fee_date: today, branch_id: seed.branches[0].id, client_request_id: `walk-${label.replace(/ /g, '-')}-${Date.now()}` })
   await signInAs(page, 'admin', seed)
   for (const made of [1, 2]) {
     const product = seed.products[made - 1]
@@ -108,6 +110,7 @@ test('the details of a sale, a product and a customer stand beside the list', as
     ['products', '/products', seed.products[0].name, seed.products[1].name],
     ['inventory', '/inventory', seed.products[0].name, seed.products[1].name],
     ['contacts', '/contacts', 'Walk Customer One', 'Walk Customer Two'],
+    ['expenses', '/fees', 'Walk Shop Rent', 'Walk Water Bill'],
   ]
   const seen: unknown[] = []
   for (const [width, height] of [[1024, 768], [1133, 744], [1440, 900]] as const) {

@@ -1126,6 +1126,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
           title={tr('details', 'Details')}
           onClose={closeModal}
           size="sm"
+          beside
           closeDisabled={deletingId === selected.id}
           unsavedChanges="read-only"
         >
@@ -1207,7 +1208,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
 
       {/* A courier cost recorded on a sale opens its own read-only surface: nothing there can be edited or deleted. */}
       {selected?.kind === 'sale_delivery' && modal === 'detail' ? (
-        <Modal title={tr('details', 'Details')} onClose={closeModal} size="sm" unsavedChanges="read-only">
+        <Modal title={tr('details', 'Details')} onClose={closeModal} size="sm" beside unsavedChanges="read-only">
           <div data-expense-sale-detail="" className="space-y-4">
             <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-700 dark:bg-slate-900/50">
               <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-3">
