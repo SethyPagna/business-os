@@ -170,7 +170,7 @@ async function run() {
     assert.equal(json.sellingPriceUsd, 5.51, `${label}: the answer reports the new price`)
     assert.deepEqual(price(db), { selling_price_usd: 5.51, selling_price_khr: 0 }, `${label}: $5.501 is stored rounded UP to $5.51; KHR untouched when not sent`)
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM products').get().n, 1, `${label}: no new row for a new price (child-row rule)`)
-    const together = batchLog.find((sqls) => sqls.some((sql) => /UPDATE products SET selling_price_usd/.test(sql)))
+    const together = batchLog.find((sqls) => sqls.some((sql) => /UPDATE products SET [^;]*, selling_price_usd = @/.test(sql)))
     assert.ok(together && together.some((sql) => /INSERT INTO branch_batch_stock/.test(sql)), `${label}: the price is written in the same D1 batch as the receipt`)
     const [entry] = priceAudits()
     assert.ok(entry, `${label}: audited like a product edit`)
@@ -248,7 +248,7 @@ async function wholesale() {
     assert.equal(alone.json.sellingPriceUsd, null, label + ': no new selling price is reported')
     assert.equal(alone.json.wholesalePriceUsd, 4.21, label)
     assert.deepEqual(priceAudits()[0][7], { before: { wholesale_price_usd: 0 }, after: { wholesale_price_usd: 4.21 } }, label + ': in the Records of the product')
-    const together = batchLog.find((sqls) => sqls.some((sql) => /UPDATE products SET wholesale_price_usd/.test(sql)))
+    const together = batchLog.find((sqls) => sqls.some((sql) => /UPDATE products SET [^;]*, wholesale_price_usd = @/.test(sql)))
     assert.ok(together && together.some((sql) => /INSERT INTO branch_batch_stock/.test(sql)), label + ': in the same D1 batch as the receipt')
     auditCalls = []
     assert.equal((await send(db, { wholesalePriceUsd: 4, sellingPriceUsd: 6 })).status, 200)
