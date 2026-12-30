@@ -227,8 +227,11 @@ export function listPendingActionTargets(env: Env, options: ListPendingActionsOp
   return selectPendingActions<PendingActionTarget>(env, options, TARGET_COLUMNS)
 }
 
+// A discount waits for the person it was sent to, or for everybody who may answer, and only while it is in time (lib/discountApproval.ts waitingDiscounts).
 const WAITING_SQL = `status = 'open' AND requested_by IS NOT @waitingFor
-  AND NOT (section = 'pos' AND action_type = 'discount' AND created_at <= datetime('now', '-${DISCOUNT_REQUEST_MINUTES} minutes'))`
+  AND CASE WHEN section = 'pos' AND action_type = 'discount'
+    THEN created_at > datetime('now', '-${DISCOUNT_REQUEST_MINUTES} minutes') AND COALESCE(json_extract(payload_json, '$.send_to'), @waitingFor) = @waitingFor
+    ELSE 1 END`
 
 export async function countWaitingPendingActions(env: Env, waitingFor: number, excludeCostMarks: boolean): Promise<number> {
   const row = await getDb(env).prepare(`SELECT COUNT(*) AS n FROM pending_actions WHERE ${WAITING_SQL}${excludeCostMarks ? ` AND ${NOT_COST_MARK_SQL}` : ''}`)

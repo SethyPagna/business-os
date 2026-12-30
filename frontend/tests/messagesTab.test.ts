@@ -15,13 +15,13 @@ const row = {
   requested_by: 2, requested_by_name: 'Cashier', reviewed_by: null, reviewed_by_name: null, reviewed_at: null, reject_reason: null,
   created_at: '2026-10-13T03:00:00Z', updated_at: '2026-10-13T03:00:00Z',
 }
-const harness = await createHarness({ observe: ['api/http.ts', 'components/review/messageRequests.ts'] })
+const harness = await createHarness({ observe: ['api/http.ts', 'components/review/messageRequests.ts', 'components/shared/waitingApprovals.ts'] })
 const buttons = (surface: MountedSurface, name: string) => surface.findAll((node) => node.tagName === 'BUTTON' && accessibleText(node) === name)
 
-async function mount(tier: 'full' | 'view' | 'none') {
-  const reads: unknown[][] = []
+async function mount(tier: 'full' | 'view' | 'none', answer: (scope: string, page: number) => unknown = (_scope, page) => ({ data: [row], has_more: page === 1 }), props: Record<string, unknown> = { messages: true }) {
+  const reads: unknown[][] = [], holds: unknown[] = []
   const surface = await harness.mount({
-    component: 'components/review/ReviewQueue.tsx', props: { messages: true },
+    component: 'components/review/ReviewQueue.tsx', props,
     app: {
       page: 'notes', t: (key: string) => words[key] || '', notify: () => {}, getPermissionTier: (key: string) => key === 'review' ? tier : 'full',
       can: () => true, hasPermission: () => tier === 'full', navigateTo: () => {}, user: { id: 1 },
@@ -29,14 +29,15 @@ async function mount(tier: 'full' | 'view' | 'none') {
     doubles: {
       'api/http.ts': { cacheInvalidate: () => {} },
       'components/review/messageRequests.ts': {
-        getMessageRequests: async (scope: string, page: number) => { reads.push([scope, page]); return { data: [row], has_more: page === 1 } },
+        getMessageRequests: async (scope: string, page: number) => { reads.push([scope, page]); return answer(scope, page) },
       },
+      'components/shared/waitingApprovals.ts': { useNoApprovalPopups: (where: unknown) => { holds.push(where) } },
       'api/reviewQueueTransport.ts': {
-        getPendingActions: async () => { throw new Error('the whole queue is not read here') },
+        getPendingActions: async () => { if (props.messages) throw new Error('the whole queue is not read here'); return { data: [row] } },
       },
     },
   })
-  return { surface, reads }
+  return { surface, reads, holds }
 }
 
 try {
@@ -53,6 +54,28 @@ try {
   console.log('PASS a reviewer starts on For me, pages, and answers with the Review page buttons')
 
   await full.surface.unmount()
+
+  let left = 1
+  const last = await mount('full', (_scope, page) => page === 1 ? { data: [row], has_more: left > 0 } : { data: left > 0 ? [row] : [], has_more: false })
+  assert.equal(last.holds.at(-1), 'notes', 'the newest requests stand on the page: no pop-up lies over them')
+  left = 0
+  await last.surface.click(buttons(last.surface, words.next)[0])
+  assert.deepEqual(last.reads.slice(-2), [['for_me', 2], ['for_me', 1]], 'a page that has become empty goes back to the one before')
+  await last.surface.click(buttons(last.surface, words.messages_mine)[0])
+  assert.equal(last.holds.at(-1), null, 'a new request does not stand under Mine: its pop-up comes')
+  await last.surface.unmount()
+  const review = await mount('full', undefined, {})
+  assert.equal(review.holds.at(-1), 'review')
+  await review.surface.unmount()
+  console.log('PASS an empty later page goes back, and pop-ups stay away only where the request stands')
+
+  const slow: Array<(value: unknown) => void> = []
+  const quick = await mount('full', (scope) => scope === 'all' ? new Promise((resolve) => { slow.push(resolve) }) : { data: [row], has_more: false })
+  await quick.surface.click(buttons(quick.surface, words.all)[0])
+  assert.equal(buttons(quick.surface, words.approve).length, 0, 'the rows of the chip before do not stand under the new one')
+  await quick.surface.unmount()
+  console.log('PASS another chip shows its own rows only')
+
   const viewer = await mount('view')
   assert.deepEqual(viewer.reads, [['all', 1]])
   assert.equal(buttons(viewer.surface, words.messages_for_me).length, 0)

@@ -63,7 +63,7 @@ function fixture(send: () => Promise<unknown>, get: () => Promise<unknown> = asy
     approveProductCreatePendingAction,reconcileProductCreatePendingAction,cacheInvalidate,captureActorReadScope,
     isActorReadScopeCurrent:(scope:any)=>process.env.PRODUCT_REVIEW_WRONG==='skip_effect_guard'||scope.authority===String(version),
     withLoaderTimeout, REVIEW_MUTATION_TIMEOUT_MS:5,
-    notify:(...args:unknown[])=>effects.notices.push(args), tr:(key:string)=>key, load:async()=>{effects.loads++}, ...branchErrors,...outcomes,
+    notify:(...args:unknown[])=>effects.notices.push(args), tr:(key:string)=>key, reload:async()=>{effects.loads++}, ...branchErrors,...outcomes,
     ...(process.env.PRODUCT_REVIEW_WRONG==='weak_approval'?{isConfirmedProductCreateApproval:(_id:number,response:any)=>response?.success===true}:{}),
   }
   const handleProductCreateApprove=extract(source,'handleProductCreateApprove',shared)

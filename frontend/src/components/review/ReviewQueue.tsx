@@ -135,7 +135,6 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
   const canReview = getPermissionTier('review') === 'full'
   const { syncChannel } = useSync()
   const isActive = useIsPageActive(messages ? 'notes' : 'review')
-  useNoApprovalPopups() // the requests stand here already
   const canRead = getPermissionTier('review') !== 'none'
   const scopes: MessageScope[] = !canRead ? ['mine'] : canReview ? ['for_me', 'mine', 'all'] : ['mine', 'all']
   const tr = useCallback((key: string, fallback: string): string => {
@@ -153,6 +152,9 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
   const scope = pickedScope && scopes.includes(pickedScope) ? pickedScope : canReview ? 'for_me' : canRead ? 'all' : 'mine'
   const [pageNumber, setPageNumber] = useState(1)
   const [hasMore, setHasMore] = useState(false)
+  // Where a new discount request stands in the list, no pop-up lies over it.
+  const showsNewRequests = messages ? scope === 'for_me' && pageNumber === 1 : ['open', 'all'].includes(statusFilter) && ['', 'pos'].includes(sectionFilter)
+  useNoApprovalPopups(showsNewRequests ? messages ? 'notes' : 'review' : null)
   const [expandedId, setExpandedId] = useState<number | null>(null)
   const [busyId, setBusyId] = useState<number | null>(null)
   const [rejectDraft, setRejectDraft] = useState<RejectDraft | null>(null)
@@ -180,6 +182,7 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
         REVIEW_LOAD_TIMEOUT_MS,
       )
       if (!isTrackedRequestCurrent(loadRequestRef, requestId) || !isActorReadScopeCurrent(actorScope, false)) return
+      if (messages && pageNumber > 1 && !response?.data?.length) { setPageNumber(pageNumber - 1); return }
       setRows(response?.data || [])
       setHasMore(response?.has_more === true)
     } catch (error) {
@@ -192,6 +195,10 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
       }
     }
   }, [statusFilter, sectionFilter, messages, scope, pageNumber])
+  // After an answer: the list that is chosen by then, not the one the answer started from.
+  const loadRef = useRef(load)
+  loadRef.current = load
+  const reload = (fresh = false) => loadRef.current(true, fresh)
 
   useEffect(() => {
     if (!isActive) return
@@ -239,7 +246,7 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
       if (!current() || confirmed) return
       confirmed = true
       notify(status === 'approved' ? tr('pending_action_approved', 'Approved -- the change has been applied') : tr('pending_action_rejected', 'Rejected'), status === 'approved' ? 'success' : 'info')
-      await load(true)
+      await reload()
     }
     let reconciliation: Promise<void> | null = null
     const reconcile = (failure?: unknown): Promise<void> => {
@@ -256,7 +263,7 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
           notify(refusal ? refusal : (failure as { code?: string } | undefined)?.code === 'receiving_branch_inactive'
             ? tr('receiving_branch_inactive', 'This branch is inactive. Choose an active branch for new stock. Previously submitted lines keep their original branch.')
             : unconfirmed(), 'error')
-          await load(true)
+          await reload()
         }
       })().finally(() => { reconciliation = null })
       return reconciliation
@@ -308,7 +315,7 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
         const fields = unapplied.map((field) => entityFieldLabel(field, tr)).join(', ')
         notify(tr('review_merge_rest_unapplied', 'The products were merged, but these changes could not be saved on the kept product: {fields}. Edit the kept product to apply them.').replace('{fields}', fields), 'warning')
       }
-      await load(true)
+      await reload()
     } catch (error) {
       // The Worker merges only into a product the approver has confirmed: its refusal carries the merge to review, which
       // opens the dialog; confirming sends this approval again naming exactly that product.
@@ -322,7 +329,7 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
       const stale = reviewStaleDecision(error)
       if (stale) {
         notify(reviewStaleDecisionText(stale, (key) => tr(key, '')), 'warning')
-        await load(true, true)
+        await reload(true)
         return
       }
       // Every other refusal the Worker codes (self-approval, a missing grant and which one, no approval rule, ...) reads
@@ -360,7 +367,7 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
       )
       setRejectDraft(null)
       notify(tr('pending_action_rejected', 'Rejected'), 'success')
-      await load(true)
+      await reload()
     } catch (error) {
       // A reason the Worker refused leaves the request open -- keep the dialog and the typed text, and say why.
       const reasonRefusal = reviewRejectReasonRefusalText(error, (key) => tr(key, ''))
@@ -372,7 +379,7 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
       const stale = reviewStaleDecision(error)
       if (stale) {
         notify(reviewStaleDecisionText(stale, (key) => tr(key, '')), 'warning')
-        await load(true, true)
+        await reload(true)
         return
       }
       const detail = error as { code?: unknown; permission?: unknown } | null
@@ -394,7 +401,7 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
   return (
     <div className="page-scroll flex min-w-0 flex-col p-3 sm:p-6">
       <div className="sticky top-2 z-30 mb-4 min-w-0 space-y-2 bg-gray-50 pb-2 dark:bg-gray-900">
-        {messages ? <MessageChips tr={tr} scopes={scopes} selected={scope} onPick={(picked) => { setScope(picked); setPageNumber(1) }} /> : <>
+        {messages ? <MessageChips tr={tr} scopes={scopes} selected={scope} onPick={(picked) => { if (picked === scope) return; setScope(picked); setPageNumber(1); setRows([]); setHasLoadedOnce(false) }} /> : <>
         <ChipRail label={tr('sections', 'Sections')}>
           <span data-rail-label="" className="shrink-0 text-xs font-semibold text-slate-500">{tr('sections', 'Sections')}:</span>
           {sectionOptions.map((section) => (
@@ -464,7 +471,7 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
                         {tr(status, status)}
                       </span>
                     </div>
-                    {discount ? <div className="mt-1"><ApprovalCard request={discount} canAnswer={answersHere} onAnswered={() => { void load(true, true) }} /></div> : <p className="mt-1 detail-scroll-text text-sm font-medium text-slate-700 dark:text-slate-200">
+                    {discount ? <div className="mt-1"><ApprovalCard key={row.status} request={discount} canAnswer={answersHere} onAnswered={() => { void reload(true) }} /></div> : <p className="mt-1 detail-scroll-text text-sm font-medium text-slate-700 dark:text-slate-200">
                       {rowTitle(row)}
                       {canNavigate && destination ? <> · <EntityLink page={destination.page} anchor={hubAnchor(destination.page, destination.section)} search={search} navigate={navigateTo}>{tr('view_details', 'View details')}</EntityLink></> : null}
                     </p>}

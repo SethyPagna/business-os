@@ -30,14 +30,19 @@ export const useWaitingApprovals = (): WaitingApprovals => useSyncExternalStore(
 
 export const closeApprovalPopup = (id: number): void => change({ closed: new Set([...state.closed, id]) })
 
-/** For a window in which somebody works on a sale or a return: while it is open the requests only count up in the bell. */
-export function useNoApprovalPopups(): void {
+/**
+ * For a window in which somebody works on a sale or a return: while it is open the requests only count up in the bell.
+ * `where` names the page for a part that can be drawn before its page is the open one; null holds nothing back.
+ */
+export function useNoApprovalPopups(where?: string | null): void {
   const { page } = useApp() as { page?: string }
   const [openedOn] = useState(page ?? '')
+  const held = where === undefined ? openedOn : where
   useEffect(() => {
-    change({ busyPages: [...state.busyPages, openedOn] })
-    return () => { const at = state.busyPages.indexOf(openedOn); change({ busyPages: state.busyPages.filter((_, index) => index !== at) }) }
-  }, [openedOn])
+    if (held === null) return
+    change({ busyPages: [...state.busyPages, held] })
+    return () => { const at = state.busyPages.indexOf(held); change({ busyPages: state.busyPages.filter((_, index) => index !== at) }) }
+  }, [held])
 }
 
 export const bellShowsApprovals = (bellOpen: boolean): void => { if (state.bellOpen !== bellOpen) change({ bellOpen }) }

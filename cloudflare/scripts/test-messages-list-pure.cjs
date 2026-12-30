@@ -52,9 +52,9 @@ const call = async (user, url) => {
 }
 
 const insert = db.prepare(`INSERT INTO pending_actions (section, action_type, entity_type, entity_id, payload_json, status, requested_by, requested_by_name, created_at)
-  VALUES (@section, @action_type, @entity_type, 1, '{}', @status, @by, 'x', datetime('now', @age))`)
-const add = (by, { status = 'open', section = 'products', action = 'update', entity = 'product', age = '-1 minutes' } = {}) =>
-  Number(insert.run({ section, action_type: action, entity_type: entity, status, by, age }).meta.last_row_id)
+  VALUES (@section, @action_type, @entity_type, 1, @payload, @status, @by, 'x', datetime('now', @age))`)
+const add = (by, { status = 'open', section = 'products', action = 'update', entity = 'product', age = '-1 minutes', payload = '{}' } = {}) =>
+  Number(insert.run({ section, action_type: action, entity_type: entity, status, by, age, payload }).meta.last_row_id)
 
 async function main() {
   for (let i = 0; i < 35; i++) add(2)
@@ -63,23 +63,26 @@ async function main() {
   const expired = add(2, { section: 'pos', action: 'discount', entity: 'sale', age: '-61 minutes' })
   const fresh = add(2, { section: 'pos', action: 'discount', entity: 'sale', age: '-59 minutes' })
 
+  const discountTo = (to) => add(2, { section: 'pos', action: 'discount', entity: 'sale', age: '-2 minutes', payload: JSON.stringify({ send_to: to }) })
+  const toOther = discountTo(9), toMe = discountTo(1), toAll = discountTo(null), odd = add(2, { payload: 'not json' })
+
   const first = await call(REVIEWER, '/?status=all&page=1')
   assert.strictEqual(first.body.data.length, 30)
   assert.strictEqual(first.body.has_more, true)
-  assert.strictEqual(first.body.data[0].id, fresh, 'newest first')
+  assert.strictEqual(first.body.data[0].id, odd, 'newest first')
   const second = await call(REVIEWER, '/?status=all&page=2')
-  assert.strictEqual(second.body.data.length, 9)
+  assert.strictEqual(second.body.data.length, 13)
   assert.strictEqual(second.body.has_more, false)
   console.log('PASS all, 30 a page, newest first')
 
   const forMe = await call(REVIEWER, '/?scope=for_me&page=1')
   const forMe2 = await call(REVIEWER, '/?scope=for_me&page=2')
   const ids = [...forMe.body.data, ...forMe2.body.data].map((row) => row.id)
-  assert.strictEqual(ids.length, 36)
-  for (const gone of [own, answered, expired]) assert.ok(!ids.includes(gone), `${gone} does not wait for me`)
-  assert.ok(ids.includes(fresh))
-  assert.deepStrictEqual((await call(REVIEWER, '/waiting-count')).body, { success: true, count: 36 })
-  console.log('PASS for me and its count leave out my own, the answered and the run-out')
+  assert.strictEqual(ids.length, 39)
+  for (const gone of [own, answered, expired, toOther]) assert.ok(!ids.includes(gone), `${gone} does not wait for me`)
+  for (const here of [fresh, toMe, toAll, odd]) assert.ok(ids.includes(here), `${here} waits for me`)
+  assert.deepStrictEqual((await call(REVIEWER, '/waiting-count')).body, { success: true, count: 39 })
+  console.log('PASS for me and its count leave out my own, the answered, the run-out and a discount sent to somebody else')
 
   assert.strictEqual((await call(VIEWER, '/?scope=for_me&page=1')).body.data.length, 0)
   assert.strictEqual((await call(VIEWER, '/waiting-count')).body.count, 0)
@@ -95,7 +98,7 @@ async function main() {
   assert.strictEqual(cashiers.body.data.length, 30)
   assert.strictEqual(cashiers.body.has_more, true)
   assert.ok(cashiers.body.data.every((row) => row.requested_by === 2))
-  assert.strictEqual((await call(CASHIER, '/mine')).body.data.length, 38, 'without a page number the list is whole, as before')
+  assert.strictEqual((await call(CASHIER, '/mine')).body.data.length, 42, 'without a page number the list is whole, as before')
   console.log('PASS mine is the session own, paged only when asked')
 
   statements.length = 0

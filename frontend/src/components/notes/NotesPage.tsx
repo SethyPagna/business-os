@@ -48,7 +48,9 @@ export default function NotesPage() {
   // What waits for this person's answer. Read on opening the page and when a request changes, never on a clock.
   const answers = getPermissionTier('review') === 'full'
   const [waiting, setWaiting] = useState(0)
-  const news = syncChannel?.channel === 'pendingActions' ? syncChannel.ts : null
+  const newsRef = useRef<unknown>(null)
+  if (syncChannel?.channel === 'pendingActions') newsRef.current = syncChannel.ts
+  const news = newsRef.current
   useEffect(() => {
     if (!isActive || !answers) return
     let stopped = false
