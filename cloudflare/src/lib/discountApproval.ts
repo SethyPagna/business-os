@@ -6,7 +6,7 @@ import type { ReviewAlertHook } from './reviewAlert'
 import { canViewAcquisitionCosts } from './acquisitionCostAccess'
 import { actorSnapshot } from './actorSnapshot'
 import { buildAuditStatement } from './audit'
-import { DISCOUNT_LIMIT_SETTING, discountAsked, discountCovered, discountLimitPercent, discountNeed, discountStillAsAsked, knownCostUsd, pricedByHand, type DiscountAsked, type DiscountedLine, type DiscountNeed } from './discountLimit'
+import { DISCOUNT_LIMIT_SETTING, discountAsked, discountCovered, discountForCustomer, discountLimitPercent, discountNeed, discountStillAsAsked, knownCostUsd, pricedByHand, type DiscountAsked, type DiscountedLine, type DiscountNeed } from './discountLimit'
 import { divideMoney4, multiplyMoney4, sellingPriceCeilCent, subtractMoney4, sumMoney4 } from './moneyPrecision'
 import { DISCOUNT_REQUEST_MINUTES, discountRequestStatus, type PendingActionRow } from './pendingActions'
 import { getPermissionTier, hasPermission, isAdminControlUser, type PermissionUser } from './permissions'
@@ -51,7 +51,7 @@ type DiscountPayload = {
   limit: number
   below_cost: boolean
   facts: DiscountFacts
-  /** The customer of the order as it was asked. Another one afterwards does not make the yes invalid. */
+  /** The customer of the order as it was asked, null for nobody in particular. */
   customer: { id: number; name: string | null } | null
   asked: DiscountAsked
   answer?: DiscountAnswer
@@ -183,7 +183,7 @@ function ownDiscountRecord(user: SessionUser, facts: DiscountFacts, found: { nee
 /** Whether a sale may be recorded with the discounts it carries. An administrator needs nobody's yes. A yes that the sale names is recorded also when none was needed, for the same
  * reason as an administrator's small discount. */
 export async function checkSaleDiscount(db: Db, sale: SaleWords & {
-  user: SessionUser; lines: readonly DiscountedLine[]; saleDiscountUsd: number; branchId: number; requestId: string | null; approval: unknown
+  user: SessionUser; lines: readonly DiscountedLine[]; saleDiscountUsd: number; branchId: number; customerId: number | null; requestId: string | null; approval: unknown
 }): Promise<{ refusal: DiscountRefusal } | { confirmed: DiscountRecord | null }> {
   const found = await readDiscountNeed(db, sale.lines, sale.saleDiscountUsd), need = found?.need ?? null
   const facts = () => discountFacts(sale.lines, sale.saleDiscountUsd, sale.nameOf)
@@ -191,7 +191,7 @@ export async function checkSaleDiscount(db: Db, sale: SaleWords & {
   const row = await readRequest(db, sale.approval)
   const payload = row && isDiscountRequest(row) && Number(row.requested_by) === Number(sale.user.id) ? payloadOf(row) : null
   const good = payload?.answer?.asked ?? payload?.asked
-  const covers = good && payload!.client_request_id === sale.requestId && payload!.branch_id === sale.branchId
+  const covers = good && payload!.client_request_id === sale.requestId && payload!.branch_id === sale.branchId && discountForCustomer(payload!.customer?.id ?? null, sale.customerId)
     && (need ? discountCovered(need, good, sale.lines, sale.saleDiscountUsd) : discountStillAsAsked(good, sale.lines, sale.saleDiscountUsd))
   const status = covers ? discountRequestStatus(row!) : null
   if (status === 'approved') {
@@ -243,7 +243,7 @@ export async function discountApprovers(db: Db, askingId: number): Promise<{ id:
 /** What the till is told about its request. */
 export function discountRequestForTill(row: PendingActionRow) {
   const payload = payloadOf(row)
-  return { id: row.id, status: discountRequestStatus(row), by: row.reviewed_by_name, why: row.reject_reason, percent: payload?.facts.percent ?? null, asked: payload?.asked ?? null, answer: payload?.answer ?? null }
+  return { id: row.id, status: discountRequestStatus(row), by: row.reviewed_by_name, why: row.reject_reason, percent: payload?.facts.percent ?? null, customer_id: payload?.customer?.id ?? null, asked: payload?.asked ?? null, answer: payload?.answer ?? null }
 }
 
 /** One entry of the history for each step of a request, written together with that step. The sale that uses the yes has an entry of its own (DiscountRecord). */

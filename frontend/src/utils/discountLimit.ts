@@ -75,6 +75,9 @@ export function discountStillAsAsked(asked: DiscountAsked, lines: readonly Disco
   return asked.lines.every((line) => (!asked.sale && !line.asked) || sameLine(line, now.get(line.key)))
 }
 
+/** An OK for a customer is for that customer only. One that was asked for nobody in particular still holds when a customer is added. */
+export const discountForCustomer = (askedFor: number | null, customerId: number | null): boolean => askedFor === null || askedFor === customerId
+
 /** Whether an OK covers everything in the order that needs one now. */
 export function discountCovered(need: DiscountNeed, asked: DiscountAsked, lines: readonly DiscountedLine[], saleDiscountUsd: number): boolean {
   const given = new Set(asked.lines.filter((line) => line.asked).map((line) => line.key))

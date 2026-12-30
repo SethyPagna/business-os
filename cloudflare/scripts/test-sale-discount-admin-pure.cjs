@@ -579,9 +579,17 @@ async function check(name, run) {
       assert.deepEqual(['customer_name' in seen, 'below_cost' in seen, seen.product], [false, false, 'Soap'], name)
     }
     assert.equal((await as(dara, () => now.approve(asked.request.id))).status, 200)
-    const sold = await now.ring({ ...body, customer_id: 8, customer_name: 'Srey', customer_phone: '012999888', discount_request_id: asked.request.id })
-    assert.equal(sold.status, 200, `another customer does not spoil the yes: ${JSON.stringify(sold.body)}`)
-    assert.deepEqual([now.discounts()[0].details.customer_name, (await listed(dara, '/?status=approved')).customer_name], ['Srey', 'Vuthy'], 'the sale names its customer, the request the one it was asked for')
+    for (const [name, fields] of [['another customer', { customer_id: 8, customer_name: 'Srey', customer_phone: '012999888' }], ['the general customer', { customer_id: 9, customer_name: undefined, customer_phone: undefined }],
+      ['nobody', { customer_id: undefined, customer_name: undefined, customer_phone: undefined }], ['his name alone', { customer_id: undefined, customer_name: 'Vuthy' }]]) {
+      const other = await now.ring({ ...body, ...fields, discount_request_id: asked.request.id })
+      assert.deepEqual([other.status, other.body.code], [409, 'discount_ok_required'], `a yes for one customer is not one for ${name}`)
+    }
+    const sold = await now.ring({ ...body, customer_name: 'Vuthy', discount_request_id: asked.request.id })
+    assert.equal(sold.status, 200, JSON.stringify(sold.body))
+    assert.deepEqual([now.discounts()[0].details.customer_name, (await listed(dara, '/?status=approved')).customer_name], ['Vuthy', 'Vuthy'])
+    const anyone = order([line({ percent: 40 })]), { id: open } = (await now.ask(anyone)).body.request
+    assert.equal((await as(dara, () => now.approve(open))).status, 200)
+    assert.equal((await now.ring({ ...anyone, customer_id: 8, customer_name: 'Srey', customer_phone: '012999888', discount_request_id: open })).status, 200, 'asked for nobody in particular: a customer may still be added')
 
     for (const [name, fields] of [['nobody', {}], ['the general customer', { customer_id: 9 }]]) {
       assert.equal((await now.ask(order([line({ percent: 40 })], 0, fields))).status, 200)

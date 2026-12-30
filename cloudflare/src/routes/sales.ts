@@ -1499,7 +1499,7 @@ const recordSale = async (c: AmendmentContext): Promise<Response> => {
     throw error
   }
   // A refusal is not answered here: it is the last statement of the write (PRICE_NEEDS_OK).
-  const discountCheck = await checkSaleDiscount(db, { user, lines: discountLines, saleDiscountUsd: discountUsd, branchId: saleHeaderBranchId, requestId: clientRequestId, approval: body.discount_request_id,
+  const discountCheck = await checkSaleDiscount(db, { user, lines: discountLines, saleDiscountUsd: discountUsd, branchId: saleHeaderBranchId, customerId: customer?.id ?? null, requestId: clientRequestId, approval: body.discount_request_id,
     nameOf: discountedName, customerName: saleCustomerName, branchName: branchRow?.name || null })
   // Same fold as the search_normalized param below; a function so a
   // receipt-race retry can refold it around the new number.

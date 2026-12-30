@@ -9,6 +9,8 @@ const TIMEOUT_MS = 15_000
 
 export type DiscountRequest = {
   id: number; status: 'open' | 'approved' | 'rejected' | 'ended'; by: string | null; why: string | null; percent: number | null; asked: DiscountAsked | null
+  /** Whom it was asked for; null is nobody in particular. */
+  customer_id: number | null
   /** Approved at another price: `asked` is the order that may be sold with it. The price is of one piece, or of the whole sale when the discount is on it. */
   answer?: { price_usd: number; percent: number | null; note: string | null; asked: DiscountAsked } | null
 }
@@ -34,7 +36,7 @@ export async function readDiscountRequest(id: number): Promise<DiscountRequest |
   try {
     return (await read(`/api/sales/discount-requests/${id}`) as { request?: DiscountRequest }).request ?? null
   } catch (error) {
-    return (error as { status?: unknown } | null)?.status === 404 ? { id, status: 'ended', by: null, why: null, percent: null, asked: null } : null
+    return (error as { status?: unknown } | null)?.status === 404 ? { id, status: 'ended', by: null, why: null, percent: null, asked: null, customer_id: null } : null
   }
 }
 

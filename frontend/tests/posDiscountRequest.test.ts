@@ -19,7 +19,7 @@ const packs = Object.fromEntries(['en', 'km'].map((lang) => [lang, JSON.parse(re
 const line = (key: string, total: number, off: number, quantity = 1): DiscountedLine => ({ key, product_id: 7, quantity, total_usd: total, off_by_hand_usd: off })
 const asked = (lines: DiscountedLine[], status: DiscountRequest['status'], limit = 20, saleDiscount = 0): DiscountRequest => {
   const need = discountNeed(lines, saleDiscount, limit)!
-  return { id: 3, status, by: 'Dara', why: null, percent: need.percent, asked: discountAsked(lines, saleDiscount) }
+  return { id: 3, status, by: 'Dara', why: null, percent: need.percent, asked: discountAsked(lines, saleDiscount), customer_id: null }
 }
 
 {
@@ -31,6 +31,12 @@ const asked = (lines: DiscountedLine[], status: DiscountRequest['status'], limit
   assert.deepEqual(discountState(null, 0, '20', null), { kind: 'none', percent: null, stale: false }, 'a till without prices claims nothing')
   for (const status of ['open', 'approved', 'rejected'] as const) assert.deepEqual(discountState(over, 0, '20', asked(over, status)), { kind: status, percent: 25, stale: false })
   assert.equal(discountState(over, 0, '20', asked(over, 'ended')).kind, 'needed', 'an ended request asks again')
+  for (const status of ['open', 'approved', 'rejected'] as const) {
+    const forSeven = { ...asked(over, status), customer_id: 7 }
+    assert.equal(discountState(over, 0, '20', forSeven, 7).kind, status)
+    for (const other of [8, null]) assert.deepEqual(discountState(over, 0, '20', forSeven, other), { kind: 'needed', percent: 25, stale: true }, 'a yes for one customer is for no other')
+    assert.equal(discountState(over, 0, '20', asked(over, status), 7).kind, status, 'asked for nobody in particular: a customer may still be added')
+  }
   assert.equal(discountState([...over, line('c', 5, 0)], 0, '20', asked(over, 'approved')).kind, 'approved', 'another product at its full price changes nothing')
   assert.deepEqual(discountState([line('a', 7, 3), line('b', 90, 0)], 0, '20', asked(over, 'approved')), { kind: 'needed', percent: 30, stale: true }, 'another price needs another yes')
   assert.deepEqual(discountState([line('a', 15, 5, 2), line('b', 90, 0)], 0, '20', asked(over, 'approved')), { kind: 'needed', percent: 25, stale: true }, 'and so does another quantity')
@@ -39,7 +45,7 @@ const asked = (lines: DiscountedLine[], status: DiscountRequest['status'], limit
   const whole = [line('a', 10, 0), line('b', 10, 0)]
   assert.deepEqual(discountState(whole, 6, '20', asked(whole, 'approved', 20, 6)).kind, 'approved')
   assert.deepEqual(discountState([...whole, line('c', 1, 0)], 6, '20', asked(whole, 'approved', 20, 6)).stale, true, 'a yes for the whole sale is about every line')
-  const belowCost: DiscountRequest = { id: 4, status: 'open', by: null, why: null, percent: null, asked: { lines: [{ key: 'a', product_id: 7, quantity: 1, total_usd: 9.5, asked: true }], sale: false, discount_usd: 0 } }
+  const belowCost: DiscountRequest = { id: 4, status: 'open', by: null, why: null, percent: null, customer_id: null, asked: { lines: [{ key: 'a', product_id: 7, quantity: 1, total_usd: 9.5, asked: true }], sale: false, discount_usd: 0 } }
   assert.equal(discountState([line('a', 9.5, 0.5)], 0, '20', belowCost).kind, 'open', 'a price the till sees no need for stays asked: only the server knows the cost')
   assert.equal(discountState([line('a', 10, 0)], 0, '20', belowCost).stale, true)
 }
@@ -220,7 +226,7 @@ console.log('PASS the till asks before the order is frozen, and sends the reques
   const bundle = await build({ entryPoints: [decodeURIComponent(entry.pathname).replace(/^\/(?=[A-Za-z]:)/, '')], bundle: true, platform: 'node', format: 'cjs', write: false, external: ['react', 'react-dom'], define: { 'import.meta.env': '{}' }, logLevel: 'error' })
   const module = { exports: {} as { DiscountAnswerMark: (props: { request: DiscountRequest | undefined; t: (key: string) => string }) => null } }
   new Function('require', 'module', 'exports', bundle.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports)
-  const mark = (status?: DiscountRequest['status']) => renderToStaticMarkup(createElement(module.exports.DiscountAnswerMark, { request: status && { id: 7, status, by: null, why: null, percent: 30, asked: null }, t: (key) => `<${key}>` }))
+  const mark = (status?: DiscountRequest['status']) => renderToStaticMarkup(createElement(module.exports.DiscountAnswerMark, { request: status && { id: 7, status, by: null, why: null, percent: 30, asked: null, customer_id: null }, t: (key) => `<${key}>` }))
   assert.match(mark('approved'), /aria-label="&lt;approved&gt;"[^>]*>✓</)
   assert.match(mark('rejected'), /aria-label="&lt;rejected&gt;"[^>]*>!</)
   assert.deepEqual([mark(), mark('open'), mark('ended')], ['', '', ''], 'nothing to look at')

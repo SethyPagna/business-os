@@ -1,5 +1,5 @@
 import type { DiscountRequest } from '../../api/discountRequestTransport.ts'
-import { discountCovered, discountLimitPercent, discountNeed, discountStillAsAsked, type DiscountAsked, type DiscountedLine } from '../../utils/discountLimit.ts'
+import { discountCovered, discountForCustomer, discountLimitPercent, discountNeed, discountStillAsAsked, type DiscountAsked, type DiscountedLine } from '../../utils/discountLimit.ts'
 import { priceText } from '../../utils/pricing.ts'
 import { getCartLineId, quoteSaleCartLines } from './posCore.ts'
 
@@ -20,15 +20,16 @@ export function cartDiscountLines(cart: readonly DiscountCartLine[], quotes: Rea
  * was asked for is no longer in the order. */
 export type DiscountState = { kind: 'none' | 'needed' | 'open' | 'approved' | 'changed' | 'rejected'; percent: number | null; stale: boolean }
 
-export function discountState(lines: readonly DiscountedLine[] | null, saleDiscountUsd: number, setting: unknown, request: DiscountRequest | null | undefined): DiscountState {
+export function discountState(lines: readonly DiscountedLine[] | null, saleDiscountUsd: number, setting: unknown, request: DiscountRequest | null | undefined, customerId: number | null = null): DiscountState {
   const waiting = request && request.status !== 'ended' ? { kind: request.status, percent: request.percent, stale: false } as const : null
   if (!lines) return waiting ?? { kind: 'none', percent: null, stale: false }
   const need = discountNeed(lines, saleDiscountUsd, discountLimitPercent(setting))
   // A request also stays when the till sees no need for it: the price may be below cost, which only the server knows.
-  const covers = (order: DiscountAsked | null | undefined) => Boolean(order && discountStillAsAsked(order, lines, saleDiscountUsd) && (!need || discountCovered(need, order, lines, saleDiscountUsd)))
+  const isForThem = discountForCustomer(request?.customer_id ?? null, customerId)
+  const covers = (order: DiscountAsked | null | undefined) => Boolean(order && isForThem && discountStillAsAsked(order, lines, saleDiscountUsd) && (!need || discountCovered(need, order, lines, saleDiscountUsd)))
   if (waiting && request!.answer && !covers(request!.answer.asked)) { if (covers(request!.asked)) return { ...waiting, kind: 'changed' } }
   else if (waiting && covers(request!.answer?.asked ?? request!.asked)) return waiting
-  const stands = [request?.asked, request?.answer?.asked].some((order) => order && discountStillAsAsked(order, lines, saleDiscountUsd))
+  const stands = isForThem && [request?.asked, request?.answer?.asked].some((order) => order && discountStillAsAsked(order, lines, saleDiscountUsd))
   return { kind: need ? 'needed' : 'none', percent: need?.percent ?? null, stale: Boolean(request) && !stands }
 }
 

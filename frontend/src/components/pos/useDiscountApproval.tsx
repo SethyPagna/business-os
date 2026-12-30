@@ -52,7 +52,7 @@ export function useDiscountApproval({ orders, order, lines, quotes, keyOf, saleD
   const [asking, setAsking] = useState<{ orderId: string; percent: number | null } | null>(null)
   const [sending, setSending] = useState(false)
   const [refusal, setRefusal] = useState('')
-  const state = isAdmin ? { kind: 'none' as const, percent: null, stale: false } : discountState(lines, saleDiscountUsd, setting, order.discountRequest)
+  const state = isAdmin ? { kind: 'none' as const, percent: null, stale: false } : discountState(lines, saleDiscountUsd, setting, order.discountRequest, Number(customerId) || null)
 
   // The window can be closed while a slow server still thinks: its answer then belongs to the order and no longer to a window.
   const opened = useRef(0)
