@@ -4,7 +4,8 @@ import EntityLink from '../shared/EntityLink.tsx'
 import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
 import ConfirmDialog from '../shared/ConfirmDialog'
 import ReviewMergeDialog from './ReviewMergeDialog.tsx'
-import { MessageChips, MessagePager } from './MessageControls.tsx'
+import { MessageChips } from './MessageControls.tsx'
+import PaginationControls, { TopPager } from '../shared/PaginationControls.tsx'
 import { getMessageRequests, type MessageScope } from './messageRequests.ts'
 import { getHubDestinations, hubAnchor } from '../shared/hubNavigation.ts'
 import { REVIEW_TIER_KEYS } from '../../utils/permissions.ts'
@@ -125,6 +126,8 @@ function statusBadgeClass(status: PendingActionStatus): string {
   if (status === 'ended') return 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-300'
   return 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
 }
+
+const MESSAGES_A_PAGE = 30
 
 /** `messages` is Notes > Messages: the same cards and answers, over For me / Mine / All, 30 a page. */
 export default function ReviewQueue({ messages = false }: { messages?: boolean }) {
@@ -398,6 +401,10 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
   const discountWords = { t: (key: string) => tr(key, ''), fmtUSD: (amount: number) => fmtUSD ? fmtUSD(amount) : String(amount) }
   const rowTitle = (row: PendingActionRow): string => row.summary || `${entityFieldLabel(row.entity_type, tr)}${row.entity_id != null ? ` #${row.entity_id}` : ''}`
 
+  const pager = messages && (pageNumber > 1 || hasMore) ? (
+    <PaginationControls compact rangeAsPageSize totalItemsKnown={false} page={pageNumber} pageSize={MESSAGES_A_PAGE} pageItems={rows.length} hasNext={hasMore && !loading} onPageChange={setPageNumber} t={t} />
+  ) : null
+
   return (
     <div className="page-scroll flex min-w-0 flex-col p-3 sm:p-6">
       <div className="sticky top-2 z-30 mb-4 min-w-0 space-y-2 bg-gray-50 pb-2 dark:bg-gray-900">
@@ -430,6 +437,7 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
         </div>
       ) : null}
 
+      {pager ? <TopPager>{pager}</TopPager> : null}
       {loading && !hasLoadedOnce ? (
         <div className="space-y-2">
           {Array.from({ length: 4 }).map((_, index) => (
@@ -535,7 +543,7 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
         </div>
       )}
 
-      {messages ? <MessagePager tr={tr} page={pageNumber} hasMore={hasMore} busy={loading} onPage={setPageNumber} /> : null}
+      {pager}
 
       {mergeDraft ? (
         <ReviewMergeDialog
