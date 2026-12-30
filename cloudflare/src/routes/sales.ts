@@ -3989,10 +3989,10 @@ app.post('/:id/items', async (c) => {
     row.pricing_snapshot_json=serializeSaleItemPricing(old.pool,old.quantities,old.line_key,finalAllocation)
   }
   const isOldSale = Number(sale.money_precision_version) === 0, saleDiscountUsd = Number(sale.discount_usd) || 0
+  const linesBefore = !isOldSale ? recordedDiscountLines(precisionBasket.lines) : saleDiscountUsd > 0 ? await oldSaleDiscountLines(db, saleId, precisionBasket.lines, precisionBasket.lines, exchangeRate) : []
   const { refusal: discountRefusal, confirmed: discountGiven } = await checkEditedDiscount(db, user, {
-    lines: [...(isOldSale && saleDiscountUsd > 0 ? await oldSaleDiscountLines(db, saleId, precisionBasket.lines, precisionBasket.lines, exchangeRate) : []),
-      ...recordedDiscountLines([...(isOldSale ? [] : precisionBasket.lines), ...planned.map((line) => ({ pricing_snapshot_json: line.pricingSnapshotJson, cost_price_usd: line.costPriceUsd, cost_price_khr: line.costPriceKhr }))])],
-    changed: new Set(addedPool.lines.map((line) => line.line_key)), saleDiscountUsd, lessIsLeft: false,
+    lines: [...linesBefore, ...recordedDiscountLines([...planned.map((line) => ({ pricing_snapshot_json: line.pricingSnapshotJson, cost_price_usd: line.costPriceUsd, cost_price_khr: line.costPriceKhr }))])],
+    changed: new Set(addedPool.lines.map((line) => line.line_key)), saleDiscountUsd, lessIsLeft: false, before: () => linesBefore,
     ...discountedSaleWords(sale, [...precisionBasket.lines, ...planned.map((line) => ({ product_id: line.productId, product_name: line.productName }))]) })
 
   // ---- The amendment ledger entries for this addition (S4-30).
@@ -5544,7 +5544,8 @@ app.post('/:id/amendments', async (c) => {
     const oldSaleLines=historicalBasket?await oldSaleDiscountLines(db,saleId,precisionBasket!.lines,pricingRowsAfter.filter(row=>Number(row.id)>0&&(saleDiscountUsd>0||row.id===line.id)),exchangeRate):[]
     if(body.selling_price_input_usd!==undefined&&oldSaleLines.some(row=>row.no_shop_price&&row.key===oldSaleLineKey(line.id)))discountToCheck.add(oldSaleLineKey(line.id))
     discountCheck=await checkEditedDiscount(db,user,{lines:[...recordedDiscountLines(historicalBasket?pricingRowsAfter.filter(row=>Number(row.id)===0):pricingRowsAfter),...oldSaleLines],changed:discountToCheck,
-      saleDiscountUsd,lessIsLeft:subtotalAfterUsd<subtotalBeforeUsd,...discountedSaleWords(sale,pricingRowsAfter)})
+      saleDiscountUsd,lessIsLeft:subtotalAfterUsd<subtotalBeforeUsd,
+      before:()=>historicalBasket?oldSaleDiscountLines(db,saleId,precisionBasket!.lines,precisionBasket!.lines,exchangeRate):recordedDiscountLines(precisionBasket!.lines),...discountedSaleWords(sale,pricingRowsAfter)})
     if (replacementLines) {
       replacementLines[0].pricingSnapshotJson=String(pricingRowsAfter.find(row=>Number(row.id)===0)!.pricing_snapshot_json)
       const finalPlan=planSaleLineAddition({saleId,saleStatus,lines:replacementLines,exchangeRate,userId:user?.id??null,userName:actorSnapshot(user)})

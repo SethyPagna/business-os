@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { adminCall, assertLoopback, loadReady, selectRows, signInAs, type Seed } from '../support/moneyFixture'
-import { addToCart, completeSale, openPos, setLinePrice, showCart, tapExact } from '../support/posDriver'
+import { addToCart, attachCustomer, completeSale, openPos, setLinePrice, showCart, tapExact } from '../support/posDriver'
 
 /**
  * TIER "SYSTEM" -- a discount above the limit, from the till to the answer and back, with two people signed in at once.
@@ -104,4 +104,24 @@ test('the answer reaches a till that serves the next customer, and the sale keep
     const [sale] = await selectRows(request, 'SELECT id FROM sales ORDER BY id DESC LIMIT 1')
     expect([asked.status, asked.reviewed_by_name, Number(asked.entity_id)]).toEqual(['approved', seed.actors.admin.username, Number(sale.id)])
   } finally { await office.close() }
+})
+
+test('a yes for one customer is gone when the order gets another one', async ({ page, request }) => {
+  const product = seed.products[0]
+  await openTill(page)
+  await addToCart(page, product, product.lots[0])
+  await attachCustomer(page, seed.customer.name)
+  await askFor(page, '8', 'Birthday')
+  const [asked] = await selectRows(request, "SELECT id,payload_json FROM pending_actions WHERE action_type='discount' AND status='open' ORDER BY id DESC LIMIT 1")
+  expect(JSON.parse(String(asked.payload_json)).customer.name).toBe(seed.customer.name)
+  expect((await adminCall(request, `/api/review/${asked.id}/approve`, 'POST', {})).status).toBe(200)
+  await expect(state(page, 'approved')).toContainText(seed.actors.admin.username, { timeout: 30_000 })
+  await shot(page, 'customer-approved')
+
+  await page.locator('#pos-customer-search').locator('xpath=..').getByRole('button', { name: 'Clear', exact: true }).click()
+  await expect(state(page, 'needed')).toBeVisible()
+  await shot(page, 'customer-gone')
+  await tapExact(page, 'usd')
+  await completeSale(page, 'completed')
+  await expect(page.locator('#discount-request-reason'), 'the sale asks again').toBeVisible({ timeout: 15_000 })
 })

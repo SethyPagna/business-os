@@ -210,9 +210,19 @@ export const discountUsedStatement = (requestId: number, saleWriteKey: string) =
   params: { request: requestId, sale_write_key: saleWriteKey },
 })
 
+/** Whether a change has to answer for the discount on the whole sale: it leaves less to carry it, makes its percentage higher, or adds a line that falls below its cost by its share. */
+async function wholeSaleCounts(after: { lines: readonly DiscountedLine[]; saleDiscountUsd: number; lessIsLeft: boolean; before: () => DiscountedLine[] | Promise<DiscountedLine[]> }, changed: readonly DiscountedLine[]): Promise<boolean> {
+  if (after.lessIsLeft) return true
+  const sum = (lines: readonly DiscountedLine[], of: (line: DiscountedLine) => number) => lines.reduce((total, line) => total + of(line), 0)
+  const total = sum(after.lines, (line) => line.total_usd), left = total > 0 ? 1 - after.saleDiscountUsd / total : 0
+  if (changed.some((line) => Number(line.cost_usd) - line.total_usd * left > 0.005)) return true
+  const share = (lines: readonly DiscountedLine[]) => { const off = sum(lines, (line) => line.off_by_hand_usd), full = sum(lines, (line) => line.total_usd) + off; return full > 0 ? (off + after.saleDiscountUsd) / full : 1 }
+  return share(after.lines) > share(await after.before()) + 1e-9
+}
+
 /** A recorded sale as a change would leave it. There is no order that could wait for an answer, so only an administrator goes beyond the limit here. `changed` are the lines that are
  * new, cheaper or more than before; an OK was for the pieces it was asked for. A discount on the whole sale weighs more when less is left, and a new line gets its share of it. */
-export async function checkEditedDiscount(db: Db, user: SessionUser, after: SaleWords & { lines: readonly DiscountedLine[]; changed: ReadonlySet<string>; saleDiscountUsd: number; lessIsLeft: boolean }): Promise<{ refusal: DiscountRefusal | null; confirmed: DiscountRecord | null }> {
+export async function checkEditedDiscount(db: Db, user: SessionUser, after: SaleWords & { lines: readonly DiscountedLine[]; changed: ReadonlySet<string>; saleDiscountUsd: number; lessIsLeft: boolean; before: () => DiscountedLine[] | Promise<DiscountedLine[]> }): Promise<{ refusal: DiscountRefusal | null; confirmed: DiscountRecord | null }> {
   const fine = { refusal: null, confirmed: null }
   if (!(after.changed.size || after.lessIsLeft)) return fine
   const changed = after.lines.filter((line) => after.changed.has(line.key))
@@ -222,7 +232,7 @@ export async function checkEditedDiscount(db: Db, user: SessionUser, after: Sale
     const facts = changed.some(pricedByHand) ? discountFacts(changed, 0, after.nameOf) : after.saleDiscountUsd > 0 ? discountFacts(after.lines, after.saleDiscountUsd, after.nameOf) : null
     return facts ? { refusal: null, confirmed: ownDiscountRecord(user, facts, found, after) } : fine
   }
-  const reasons = [...(found.need?.sale ? [found.need.sale] : []), ...(found.need?.lines ?? []).filter((line) => after.changed.has(line.key))], percents = reasons.flatMap((reason) => reason.percent ?? [])
+  const reasons = [...(found.need?.sale && await wholeSaleCounts(after, changed) ? [found.need.sale] : []), ...(found.need?.lines ?? []).filter((line) => after.changed.has(line.key))], percents = reasons.flatMap((reason) => reason.percent ?? [])
   if (!reasons.length) return fine
   return { refusal: { error: 'This price needs an admin. Ask an admin to change the sale.', code: 'discount_admin_only', params: { limit: found.limit, percent: percents.length ? Math.max(...percents) : null } }, confirmed: null }
 }

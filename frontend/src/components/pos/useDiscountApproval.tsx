@@ -106,7 +106,8 @@ export function useDiscountApproval({ orders, order, lines, quotes, keyOf, saleD
     for (const [id, status] of known.current) if (status === 'open' && !requests.has(id)) void endDiscountRequest(id)
     known.current = requests
   }, [orders])
-  const staleId = state.stale && !order.checkoutRequestId ? order.id : ''
+  // A yes stays with the order: a customer taken out by mistake and put back can still use it.
+  const staleId = state.stale && !order.checkoutRequestId && order.discountRequest?.status !== 'approved' ? order.id : ''
   useEffect(() => {
     if (!staleId) return undefined
     const timer = window.setTimeout(() => now.current.patchOrder(staleId, { discountRequest: undefined }), STALE_MS)
