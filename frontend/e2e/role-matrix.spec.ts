@@ -126,7 +126,9 @@ async function readPhoneNav(session: Session, access: RoleAccess): Promise<void>
     const wantSections = expectedHubSections(access, tile.id).map((section) => section.id)
     expect.soft(tile.expandable, `tile ${tile.id} unfolds sections iff the role is offered some (${wantSections.join(',') || 'none'})`).toBe(wantSections.length > 0)
     if (!wantSections.length || !tile.expandable) continue
-    await layer.locator(`[data-bos-nav-id="${tile.id}"]`).click()
+    // The menu opens with the current page's own parts unfolded (navLayerToggle); a tap would fold them away.
+    const button = layer.locator(`[data-bos-nav-id="${tile.id}"]`)
+    if (await button.getAttribute('aria-expanded') !== 'true') await button.click()
     await expect.poll(
       async () => sorted(await layer.locator(`[data-bos-section^="${tile.id}:"]`).evaluateAll((nodes) => nodes.map((node) => (node.getAttribute('data-bos-section') || '').split(':')[1]))),
       { message: `sections under ${tile.id}`, timeout: 10_000 },

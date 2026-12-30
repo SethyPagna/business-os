@@ -763,7 +763,7 @@ for (const lang of LANGS) {
 
     test('text typed in a note is written, even if the person leaves the page straight away', async ({ page, context }) => {
       const api = await startSession(page, context, lang)
-      await chromeTo(page, lang, { nav: 'notes' })
+      await chromeTo(page, lang, { nav: 'notes', section: 'notes' })
       api.expect = [/^\/api\/notes(\/\d+)?$/]
       api.recording = true
       await page.getByRole('button', { name: say(lang, 'notes_new', 'New note'), exact: true }).first().click()
@@ -775,7 +775,7 @@ for (const lang of LANGS) {
     test('on a phone, Back to notes right after typing still writes the note', async ({ page, context }) => {
       test.skip(!isPhone(page), 'the Back to notes control exists only below 640 px (notes/NotesPage.tsx:232)')
       const api = await startSession(page, context, lang)
-      await chromeTo(page, lang, { nav: 'notes' })
+      await chromeTo(page, lang, { nav: 'notes', section: 'notes' })
       api.expect = [/^\/api\/notes(\/\d+)?$/]
       api.recording = true
       await page.getByRole('button', { name: say(lang, 'notes_new', 'New note'), exact: true }).first().click()
