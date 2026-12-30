@@ -212,3 +212,18 @@ console.log('PASS the lists are read when something happened, never on a clock')
   assert.ok(getSettingsRefreshChannels({ pos_discount_admin_percent: '30' }).includes('pos'), 'an open till hears of a new limit')
 }
 console.log('PASS the till asks before the order is frozen, and sends the request with the sale')
+
+{
+  // The cashier serves the next customer while the first order waits: its tab says that the answer is there, and which one.
+  const { build } = await import('esbuild'), { createRequire } = await import('node:module'), { createElement } = await import('react'), { renderToStaticMarkup } = await import('react-dom/server')
+  const entry = new URL('../src/components/pos/useDiscountApproval.tsx', import.meta.url)
+  const bundle = await build({ entryPoints: [decodeURIComponent(entry.pathname).replace(/^\/(?=[A-Za-z]:)/, '')], bundle: true, platform: 'node', format: 'cjs', write: false, external: ['react', 'react-dom'], define: { 'import.meta.env': '{}' }, logLevel: 'error' })
+  const module = { exports: {} as { DiscountAnswerMark: (props: { request: DiscountRequest | undefined; t: (key: string) => string }) => null } }
+  new Function('require', 'module', 'exports', bundle.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports)
+  const mark = (status?: DiscountRequest['status']) => renderToStaticMarkup(createElement(module.exports.DiscountAnswerMark, { request: status && { id: 7, status, by: null, why: null, percent: 30, asked: null }, t: (key) => `<${key}>` }))
+  assert.match(mark('approved'), /aria-label="&lt;approved&gt;"[^>]*>✓</)
+  assert.match(mark('rejected'), /aria-label="&lt;rejected&gt;"[^>]*>!</)
+  assert.deepEqual([mark(), mark('open'), mark('ended')], ['', '', ''], 'nothing to look at')
+  assert.match(read('../src/components/pos/POS.tsx'), /resolvedActiveId === order\.id \? null : <DiscountAnswerMark request=\{order\.discountRequest\} t=\{t\} \/>/, 'the order on screen says it in words')
+}
+console.log('PASS the tab of another open order shows that its request was answered')

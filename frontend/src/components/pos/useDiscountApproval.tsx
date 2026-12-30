@@ -13,6 +13,14 @@ type Order = { id: string; cart: readonly DiscountCartLine[]; saleRequestId?: st
 /** What was asked for left the order and stayed away this long: nobody needs to answer it. Shorter changes are a number being corrected. */
 const STALE_MS = 3000
 
+/** On the tab of an open order that is not on screen: its request was answered. The order itself says it in words. */
+export function DiscountAnswerMark({ request, t }: { request: DiscountRequest | undefined; t: (key: string) => string }): ReactNode {
+  if (request?.status !== 'approved' && request?.status !== 'rejected') return null
+  const isYes = request.status === 'approved', label = t(request.status)
+  return <span role="img" aria-label={label} title={label} data-discount-answer={request.status}
+    className={`flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white ${isYes ? 'bg-green-700' : 'bg-red-600'}`}>{isYes ? '✓' : '!'}</span>
+}
+
 /**
  * The OK an order needs for a discount above the limit or a price below cost: the line above Complete Sale, the window that asks, and the answer when it comes. Nothing here
  * waits: the order stays open, and Complete Sale asks the server, which knows the answer also when this till did not hear it.

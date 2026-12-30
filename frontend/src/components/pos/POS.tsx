@@ -125,7 +125,7 @@ import { customerIsGone, customerSetAside, typedCustomerPatch, withoutGoneCustom
 import { newSaleRequestId, ordersFromOtherTab, savedSaleIsSent, savedSalePaidOtherwise, type OtherTabNews } from './posOrderTabs.ts'
 import type { DiscountRequest } from '../../api/discountRequestTransport.ts'
 import { cartAtPrice, cartDiscountLines, typedPriceFields } from './discountRequest.ts'
-import { useDiscountApproval } from './useDiscountApproval.tsx'
+import { DiscountAnswerMark, useDiscountApproval } from './useDiscountApproval.tsx'
 import { contactDisplayAddress, deliveryDisplayAddress } from '../contacts/contactOptionUtils.ts'
 import { filterSelectableCustomerRows, isAnonymousCustomerIdentity, isSelectableCustomerIdentity } from '../../utils/customerIdentity.ts'
 import type { BatchSelection } from '../../api/batchesTransport.ts'
@@ -4198,6 +4198,7 @@ export default function POS() {
                 {order.cart.length > 0 && (
                   <span className={`w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-bold flex-shrink-0 ${resolvedActiveId === order.id ? 'bg-white/30 text-white' : 'bg-blue-600 text-white'}`}>{order.cart.length}</span>
                 )}
+                {resolvedActiveId === order.id ? null : <DiscountAnswerMark request={order.discountRequest} t={t} />}
                 {orders.length > 1 && (
                   <button
                     type="button"
