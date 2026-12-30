@@ -236,6 +236,10 @@ for (const relative of ['api/shiftTransport.ts', 'api/saleSubmitErrors.ts', 'com
     assert.equal(closure.has(path.join(frontend, 'src', money)), false, `${relative} must not import ${money}: it would put money-core on the storefront and index boot paths`)
   }
 }
+// One icon taken from the package itself brings all of them along, into the chunk of the file that asks (50 KB in app-shared, which the storefront loads). A type costs nothing.
+for (const file of fs.readdirSync(path.join(frontend, 'src'), { recursive: true, encoding: 'utf8' }).filter(name => /\.tsx?$/.test(name))) {
+  assert.doesNotMatch(fs.readFileSync(path.join(frontend, 'src', file), 'utf8'), /^import (?!type )[^\n]*from 'lucide-react'/m, `${file}: import the icon from lucide-react/dist/esm/icons/<name>.js`)
+}
 console.log('PASS neutral chunk policy, real config ordering, and source dependency boundaries')
 
 // Run explicitly after a build; ordinary unit runs must not silently inspect

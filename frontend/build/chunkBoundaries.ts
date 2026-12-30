@@ -34,6 +34,8 @@ const neutralChunks: ReadonlyArray<readonly [string, string]> = [
   ['/src/api/dataEpoch.ts', 'api-http-core'],
   ['/src/api/readBudgetShed.ts', 'api-http-core'],
   ['/src/api/productNotes.ts', 'api-http-core'],
+  // A leaf that AppContext.tsx and the transports read alike. In app-auth, next to AppContext.tsx, app-api-methods would import app-auth back: a static chunk cycle.
+  ['/src/utils/permissionRefreshAccumulator.ts', 'permissions-core'],
   ['/src/components/catalog/catalogPagination.tsx', 'catalog-public-utils'],
   ['/src/components/catalog/portalContrast.ts', 'catalog-public-utils'],
   // The one primary-button recipe and the category/brand name parser are read by the storefront surfaces, the page and the Products chunk alike.

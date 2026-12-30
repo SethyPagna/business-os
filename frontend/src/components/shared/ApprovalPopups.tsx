@@ -1,4 +1,4 @@
-import { X } from 'lucide-react'
+import X from 'lucide-react/dist/esm/icons/x.js'
 import { useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { useApp } from '../../app/AppContextCore.tsx'
