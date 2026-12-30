@@ -1,0 +1,114 @@
+{
+ "w-discount-ask-3-lines": [
+  [
+   "6fc52fae201c",
+   "WITH org AS ( SELECT id FROM organizations WHERE (public_id = ?1 OR slug = ?2) AND name = ?3 AND is_active = 1"
+  ],
+  [
+   "f575f147f46b",
+   "SELECT value AS flag, CASE WHEN json_valid(value) THEN CASE WHEN json_extract(value, '$.status') = 'verified' "
+  ],
+  [
+   "ed5837fc77e4",
+   "SELECT value FROM system_flags WHERE key = ?"
+  ],
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "b767a444e4f0",
+   "SELECT id, receipt_number, cashier_id, (SELECT COUNT(*) FROM sale_items WHERE sale_id = sales.id) AS item_coun"
+  ],
+  [
+   "ee5c279b378f",
+   "PRAGMA table_info(sales)"
+  ],
+  [
+   "5e03ed490345",
+   "PRAGMA table_info(returns)"
+  ],
+  [
+   "5093525f7c41",
+   "PRAGMA table_info(sale_items)"
+  ],
+  [
+   "65502cdb613c",
+   "SELECT id, name, role, is_active FROM branches WHERE id IN (?)"
+  ],
+  [
+   "595a2ab6baa9",
+   "SELECT * FROM products WHERE id IN (?,?,?)"
+  ],
+  [
+   "4730a6628f96",
+   "SELECT product_id, quantity FROM branch_stock WHERE +branch_id = CAST(? AS INTEGER) AND product_id IN (?,?,?)"
+  ],
+  [
+   "05c532f073d1",
+   "SELECT pb.variant_product_id AS product_id, bbs.branch_id AS branch_id, pb.id AS batch_id, pb.lot_code, pb.rec"
+  ],
+  [
+   "4e72d72386c7",
+   "SELECT key,value FROM settings WHERE key IN ('exchange_rate','change_exchange_rate','pos_payment_method_kinds'"
+  ],
+  [
+   "29a42853b7cb",
+   "SELECT value FROM settings WHERE key = 'loyalty_points_enabled'"
+  ],
+  [
+   "c59b6d6fc95e",
+   "SELECT * FROM promotion_rules WHERE is_active=1 AND (ends_at IS NULL OR date(ends_at) IS NOT ends_at OR ends_a"
+  ],
+  [
+   "0eb61bd8a3cd",
+   "SELECT receipt_number AS hit FROM sales WHERE receipt_number IN (SELECT value FROM json_each(?))"
+  ],
+  [
+   "2f067b274c81",
+   "SELECT name FROM branches WHERE id = ?"
+  ],
+  [
+   "d5c02824cec9",
+   "SELECT value FROM settings WHERE key = ?1"
+  ],
+  [
+   "a7d1ac031f5d",
+   "SELECT * FROM pending_actions WHERE status = 'open' AND +section = 'pos' AND action_type = 'discount' AND enti"
+  ],
+  [
+   "deadda7c3cee",
+   "B| UPDATE pending_actions SET status = 'ended', payload_json = json_set(payload_json, '$.ended', 'expired'), u"
+  ],
+  [
+   "f19bcc3bdbd5",
+   "B| INSERT INTO pending_actions (section, action_type, entity_type, payload_json, summary, status, requested_by"
+  ],
+  [
+   "d4732caebd44",
+   "B| INSERT INTO audit_logs (user_id, user_name, action, entity, entity_id, details, table_name, record_id, old_"
+  ],
+  [
+   "157942f009a7",
+   "SELECT key, value FROM settings WHERE key IN (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+  ]
+ ],
+ "w-discount-requests-waiting": [
+  [
+   "6fc52fae201c",
+   "WITH org AS ( SELECT id FROM organizations WHERE (public_id = ?1 OR slug = ?2) AND name = ?3 AND is_active = 1"
+  ],
+  [
+   "f575f147f46b",
+   "SELECT value AS flag, CASE WHEN json_valid(value) THEN CASE WHEN json_extract(value, '$.status') = 'verified' "
+  ],
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "364561197475",
+   "SELECT send_key FROM telegram_scheduled_sends WHERE status = 'pending' AND due_at <= ?1 AND (dispatch = 'fallb"
+  ]
+ ]
+}

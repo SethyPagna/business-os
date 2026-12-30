@@ -1,0 +1,12 @@
+{
+ "sales-discount-approvers": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "feb8a24093b0",
+   "SELECT u.id, u.username, u.permissions, r.code AS role_code, r.permissions AS role_permissions FROM users u LE"
+  ]
+ ]
+}

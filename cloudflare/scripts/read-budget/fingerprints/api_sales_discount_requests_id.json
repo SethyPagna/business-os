@@ -1,0 +1,24 @@
+{
+ "w-discount-request-read": [
+  [
+   "6fc52fae201c",
+   "WITH org AS ( SELECT id FROM organizations WHERE (public_id = ?1 OR slug = ?2) AND name = ?3 AND is_active = 1"
+  ],
+  [
+   "f575f147f46b",
+   "SELECT value AS flag, CASE WHEN json_valid(value) THEN CASE WHEN json_extract(value, '$.status') = 'verified' "
+  ],
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "57482f826e28",
+   "SELECT * FROM pending_actions WHERE id = ?1"
+  ],
+  [
+   "364561197475",
+   "SELECT send_key FROM telegram_scheduled_sends WHERE status = 'pending' AND due_at <= ?1 AND (dispatch = 'fallb"
+  ]
+ ]
+}

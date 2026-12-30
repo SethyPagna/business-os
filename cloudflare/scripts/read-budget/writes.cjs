@@ -262,6 +262,46 @@ function setRedo() {
     } }
 }
 
+// A discount above the shop's limit, asked at the till. Only while one of these shapes runs does the shop have a limit, and is the signed-in person a
+// cashier: an administrator does not ask, and the request would be answered without being stored.
+async function discountAsk(world, label, n, offset) {
+  await world.db.prepare("INSERT OR IGNORE INTO roles(id,name,code,permissions) VALUES(902,'Budget Cashier','cashier','{\"pos\":true,\"sales\":true}')").run()
+  await world.db.prepare('UPDATE users SET role_id=902 WHERE id=901').run()
+  await world.restart()
+  await world.db.prepare("INSERT OR REPLACE INTO settings(key,value,updated_at) VALUES('pos_discount_admin_percent','20',CURRENT_TIMESTAMP)").run()
+  const body = { ...await saleRequest(world, label, await lots(world, n, offset), { paid: false }), discount_reason: 'Regular customer' }
+  for (const item of body.items) Object.assign(item, { manual_discount_type: 'percent', manual_discount_value: 50 })
+  const probe = await world.send('POST', '/api/sales/discount-requests', body)
+  if (probe.status !== 409 || probe.json?.code !== 'sale_pricing_quote_conflict') throw new Error(`${label}: discount probe answered ${probe.status} ${probe.text.slice(0, 200)}`)
+  const quotes = new Map(probe.json.pricing_quotes.map((x) => [x.client_line_key, x]))
+  for (const item of body.items) item.pricing_quote = Object.fromEntries(QUOTE_KEYS.map((q) => [q, quotes.get(item.client_line_key)[q]]))
+  return body
+}
+async function askedDiscount(world, label, offset) {
+  const answer = await world.send('POST', '/api/sales/discount-requests', await discountAsk(world, label, 1, offset))
+  if (answer.status >= 300 || !answer.json.request) throw new Error(`${label}: the request answered ${answer.status} ${answer.text.slice(0, 200)}`)
+  return answer.json.request.id
+}
+const noDiscountLimit = (world) => world.db.batch([world.db.prepare("DELETE FROM settings WHERE key='pos_discount_admin_percent'"), world.db.prepare('UPDATE users SET role_id=901 WHERE id=901')])
+const discountShape = (id, label, method, url, prepare, run) => ({ id, label, method, url, prepare,
+  run: async (world, send, given) => { try { return await run(send, given) } finally { await noDiscountLimit(world) } } })
+function discountShapes() {
+  return [
+    discountShape('w-discount-ask-3-lines', 'POST /api/sales/discount-requests 3 lines', 'POST', '/api/sales/discount-requests',
+      (world) => discountAsk(world, 'ask', 3, 420), async (send, body) => {
+        const answer = await send('POST', '/api/sales/discount-requests', body)
+        if (!answer.json?.request) throw new Error('the request was not stored: ' + answer.text.slice(0, 200))
+        return answer
+      }),
+    discountShape('w-discount-request-read', 'GET /api/sales/discount-requests/:id one that waits', 'GET', '/api/sales/discount-requests/:id',
+      (world) => askedDiscount(world, 'askread', 430), (send, id) => send('GET', `/api/sales/discount-requests/${id}`)),
+    discountShape('w-discount-requests-waiting', 'GET /api/sales/discount-requests with requests that wait', 'GET', '/api/sales/discount-requests',
+      (world) => askedDiscount(world, 'askwait', 440), (send) => send('GET', '/api/sales/discount-requests')),
+    discountShape('w-discount-request-end', 'POST /api/sales/discount-requests/:id/end', 'POST', '/api/sales/discount-requests/:id/end',
+      (world) => askedDiscount(world, 'askend', 450), (send, id) => send('POST', `/api/sales/discount-requests/${id}/end`, {})),
+  ]
+}
+
 function writeShapes() {
   const shapes = [
     { id: 'w-login-cold', label: 'POST /api/auth/login (cold isolate)', method: 'POST', url: '/api/auth/login', anon: true,
@@ -416,6 +456,7 @@ function writeShapes() {
         return ids
       },
       run: async (world, send, ids) => send('POST', '/api/suppliers/attribute-lots', { supplier_id: 3, batch_ids: ids }) },
+    ...discountShapes(),
     { id: 'w-logout', label: 'POST /api/auth/logout', method: 'POST', url: '/api/auth/logout', body: {} },
   ]
   return shapes.map((s) => ({ kind: 'write', variant: 'base', ...s }))
