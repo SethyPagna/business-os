@@ -55,6 +55,21 @@ try {
 
   await full.surface.unmount()
 
+  const page30 = Array.from({ length: 30 }, (_, index) => ({ ...row, id: 100 + index }))
+  const whole = await mount('full', (_scope, page) => ({ data: page30, has_more: page === 1 }))
+  assert.equal(buttons(whole.surface, words.next).length, 2, 'above and below the list')
+  assert.ok(buttons(whole.surface, words.next).every((button) => button.getAttribute('disabled') === null))
+  await whole.surface.click(buttons(whole.surface, words.next)[1])
+  assert.deepEqual(whole.reads.at(-1), ['for_me', 2])
+  assert.ok(buttons(whole.surface, words.next).every((button) => button.getAttribute('disabled') !== null), 'a full last page offers no empty one')
+  await whole.surface.click(buttons(whole.surface, words.back)[0])
+  assert.deepEqual(whole.reads.at(-1), ['for_me', 1])
+  await whole.surface.unmount()
+  const single = await mount('full', () => ({ data: page30, has_more: false }))
+  assert.equal(buttons(single.surface, words.next).length, 0, 'one page needs no page buttons')
+  await single.surface.unmount()
+  console.log('PASS a full last page offers no empty one, and one page shows no page buttons')
+
   let left = 1
   const last = await mount('full', (_scope, page) => page === 1 ? { data: [row], has_more: left > 0 } : { data: left > 0 ? [row] : [], has_more: false })
   assert.equal(last.holds.at(-1), 'notes', 'the newest requests stand on the page: no pop-up lies over them')
