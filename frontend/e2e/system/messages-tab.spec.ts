@@ -42,6 +42,15 @@ async function ask(page: Page, price: string, reason: string): Promise<void> {
   await expect(page.locator('[data-discount-approval="open"]')).toBeVisible({ timeout: 30_000 })
 }
 
+// On a phone the menu holds the parts of a page, as for Sales; elsewhere they are tabs with the number of requests that wait.
+async function openMessages(page: Page, isMobile: boolean, waiting?: string): Promise<void> {
+  if (isMobile) { await page.goto(`${MONEY_ORIGIN}/#hub:notes:messages`); return }
+  await page.goto(`${MONEY_ORIGIN}/notes`)
+  const messages = page.getByRole('tab', { name: /^Messages/ }).or(page.getByRole('button', { name: /^Messages/ })).first()
+  if (waiting) await expect(messages).toContainText(waiting, { timeout: 60_000 })
+  await messages.click()
+}
+
 test('a request and its answer stand in Messages for both', async ({ page, browser, request, isMobile }) => {
   await signInAs(page, 'cashier', seed)
   await openPos(page, seed)
@@ -65,10 +74,7 @@ test('a request and its answer stand in Messages for both', async ({ page, brows
   try {
     const admin = await office.newPage()
     await signInAs(admin, 'admin', seed)
-    await admin.goto(`${MONEY_ORIGIN}/notes`)
-    const messages = admin.getByRole('tab', { name: /^Messages/ }).or(admin.getByRole('button', { name: /^Messages/ })).first()
-    await expect(messages).toContainText('1', { timeout: 60_000 })
-    await messages.click()
+    await openMessages(admin, isMobile, '1')
     await expect(admin.getByText('Birthday, she brings two friends').last()).toBeVisible({ timeout: 30_000 })
     await expect(admin.locator('[data-approval-popups]'), 'the request stands on the page, no pop-up lies over it').toHaveCount(0)
     await shot(admin, 'admin-for-me')
@@ -77,8 +83,7 @@ test('a request and its answer stand in Messages for both', async ({ page, brows
     await expect(admin.getByText('Too low for this one').first()).toBeVisible({ timeout: 30_000 })
     await shot(admin, 'admin-all')
   } finally { await office.close() }
-  await page.goto(`${MONEY_ORIGIN}/notes`)
-  await page.getByRole('tab', { name: /^Messages/ }).or(page.getByRole('button', { name: /^Messages/ })).first().click()
+  await openMessages(page, isMobile)
   await expect(page.getByText('Too low for this one').first()).toBeVisible({ timeout: 30_000 })
   await shot(page, 'cashier-mine')
 })
