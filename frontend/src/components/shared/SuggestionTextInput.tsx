@@ -164,7 +164,7 @@ export default function SuggestionTextInput({
       viewport?.removeEventListener('resize', move)
       viewport?.removeEventListener('scroll', move)
     }
-  }, [listOpen, matches.length])
+  }, [listOpen, matches.length, place?.width])
 
   return (
     <div ref={fieldRef} className={`relative ${className || ''}`.trim()}>

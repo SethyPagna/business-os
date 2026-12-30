@@ -252,7 +252,7 @@ runTest('Stock Session host: the gun and the camera share one handler with typin
   const host = read('../src/components/inventory/FastStockInModal.tsx')
   assert.match(host, /onScan=\{\(value\) => \{\s*const barcode = String\(value \|\| ''\)\.trim\(\)\s*setQuery\(barcode\)\s*setPicked\(null\)\s*setScannedBarcode\(barcode\)\s*setCreatePayload\(null\)\s*\}\}/)
   assert.match(host, /onQuery=\{\(text\) => \{ setQuery\(text\); setPicked\(null\); setScannedBarcode\(''\); setCreatePayload\(null\) \}\}/)
-  assert.match(host, /onClearPick=\{\(\) => \{ setEditingKey\(''\); resetLine\(\) \}\}/, 'a stale editing key would let the next Add overwrite a queued line')
+  assert.match(host, /onClearPick=\{\(\) => \{ setEditingKey\(''\); resetLine\(\); /, 'a stale editing key would let the next Add overwrite a queued line')
 })
 
 runTest('Stock Session host: "+ Create" decides barcode-or-name with the Khmer-digit fold', () => {

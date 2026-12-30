@@ -242,7 +242,8 @@ export function normalizeStockSessionDraft(raw: unknown, mintRequestId: () => st
     quantity: asString(draft.quantity, '1'),
     unitCost: asString(draft.unitCost),
     sellingPrice: asString(draft.sellingPrice),
-    wholesalePrice: asString(draft.wholesalePrice),
+    // A draft of the page before had no wholesale price: the product's own, so nothing counts as typed.
+    wholesalePrice: asString(draft.wholesalePrice ?? String(Number(picked?.wholesale_price_usd) || '')),
     freeUnits: asString(draft.freeUnits),
     expiryDate: asString(draft.expiryDate),
     savedReason: asString(draft.savedReason),

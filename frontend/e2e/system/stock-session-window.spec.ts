@@ -131,3 +131,28 @@ test('several products under one name are chosen from first', async ({ page, req
   await expect(line(page).getByRole('spinbutton', { name: 'Wholesale', exact: true })).toHaveValue('9')
   await shot(page, 'twins-3-window')
 })
+
+test('Remove and Set: the reasons stand free too, and the reasons manager closes alone', async ({ page, isMobile }) => {
+  await signInAs(page, 'admin', seed)
+  const [width, height] = isMobile ? [360, 640] : [768, 1024]
+  await page.setViewportSize({ width, height })
+  for (const mode of ['Remove', 'Set']) {
+    await page.goto(`${MONEY_ORIGIN}/products`)
+    await page.evaluate(() => { for (const key of Object.keys(localStorage)) if (key.includes('fast_stockin')) localStorage.removeItem(key) })
+    await page.reload()
+    await page.getByRole('button', { name: 'Adjust stock', exact: true }).filter({ visible: true }).first().click()
+    await page.getByRole('radio', { name: mode, exact: true }).click()
+    await pick(page, seed.products[2].name)
+    await expect(line(page)).toContainText('Shop · Stock')
+    if (mode === 'Set') await line(page).getByRole('spinbutton', { name: 'Set to', exact: true }).fill('1')
+    await line(page).getByRole('button', { name: 'Reason', exact: true }).click()
+    await nothingOver(page, `${mode}: the reasons`)
+    await shot(page, `${width}-6-${mode.toLowerCase()}-reasons`)
+    await list(page).getByRole('option').last().click()
+    await line(page).getByRole('textbox', { name: 'Note', exact: true }).fill('Walk')
+    await line(page).getByRole('button', { name: 'Add', exact: true }).click()
+    await expect(line(page)).toHaveCount(0)
+    await expect(page.getByRole('region', { name: 'Items' }).getByRole('listitem')).toHaveCount(1)
+    await shot(page, `${width}-7-${mode.toLowerCase()}-list`)
+  }
+})

@@ -62,6 +62,10 @@ type LineEntryProps = {
   onScanKept?: () => void
   picked: StockSessionProduct | null
   pickedStock: number
+  /** The branch the stock stands in; empty where there is only one. */
+  pickedBranch?: string
+  /** Another window stands over this one: Escape is not this one's. */
+  covered?: boolean
   pickedIsNew: boolean
   onClearPick: () => void
   // E2 / E3
@@ -113,7 +117,7 @@ type LineEntryProps = {
 export default function StockSessionLineEntry(props: LineEntryProps) {
   const {
     tr, packLookup, mode, busy, searchInputRef, query, onQuery, groups, total = 0, onMore = null, moreBusy = false, onOpenGroup, createText, onCreate, onScan, onScanMoved, hasTypedValues, onScanKept,
-    picked, pickedStock, pickedIsNew, onClearPick, quantity, onQuantity,
+    picked, pickedStock, pickedBranch = '', covered = false, pickedIsNew, onClearPick, quantity, onQuantity,
     unitCost, onUnitCost, canViewCosts, canEditCosts, canReceive, sellingPrice, onSellingPrice, wholesalePrice, onWholesalePrice, canEditPrice, freeUnits, onFreeUnits,
     expiryDate, onExpiryDate, lotOptions, lotValue, lotNeeded, onLot, conditionTag, onConditionTag, tagDisabled,
     kindNote, reason, onReason, savedReasons, onManageReasons, supplier, onAdd, editing, refusal, invalidField,
@@ -275,7 +279,7 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
             {pickedIsNew ? <span className="ml-1.5 inline-block rounded bg-emerald-100 px-1 align-middle text-[10px] font-semibold text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">{tr('stock_session_new_product', 'New')}</span> : null}
           </>}
           onClose={onClearPick}
-          closeDisabled={busy}
+          closeDisabled={busy || covered}
           layer="nested"
           size="sm"
           keyboard
@@ -284,7 +288,7 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
           <div ref={entryRef} role="region" tabIndex={0} aria-label={String(picked.name || `#${picked.id}`)} className="space-y-2 outline-none" data-stock-session-line={mode}>
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-xs text-gray-500 dark:text-gray-400">
               <span className="dense-id break-all">{picked.barcode || ''}</span>
-              <span className="tabular-nums">{tr('stock', 'Stock')} {pickedIsNew ? pickedStock : <StockQty qty={pickedStock} product={picked} />}</span>
+              <span className="tabular-nums">{pickedBranch ? `${pickedBranch} · ` : ''}{tr('stock', 'Stock')} {pickedIsNew ? pickedStock : <StockQty qty={pickedStock} product={picked} />}</span>
             </div>
             {supplier && asksSupplier ? <CompactSupplierField id="stock-session-line-supplier" value={supplier.value} onChange={supplier.onChange} tr={tr} required disabled={busy} invalid={supplier.invalid} /> : null}
 

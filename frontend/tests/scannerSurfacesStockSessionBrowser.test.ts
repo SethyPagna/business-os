@@ -191,7 +191,7 @@ try {
         ;(window as any).__open({ mode: 'add', ...opts })
       }, options)
       try {
-        await page.waitForSelector('[data-stock-session-entry]', { timeout: 8000 })
+        await page.waitForSelector(options.picked ? '[data-stock-session-line]' : '[data-stock-session-entry]', { timeout: 8000 })
         break
       } catch (error) {
         if (attempt > 0) throw error
@@ -381,7 +381,8 @@ try {
       await typeKeys(gun(CODE), 4)
       await page.waitForTimeout(300)
       assert.deepEqual(await notices(), FINISH_NOTICE)
-      await page.getByRole('button', { name: 'Clear', exact: true }).click()
+      await page.getByRole('dialog', { name: 'Gun fixture' }).getByRole('button', { name: 'Close', exact: true }).click()
+      await page.getByRole('button', { name: 'Discard', exact: true }).click()
       await page.waitForSelector(SEARCH, SETTLE)
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
       await typeKeys(gun(CODE), 4)

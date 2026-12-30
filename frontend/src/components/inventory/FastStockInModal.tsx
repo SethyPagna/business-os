@@ -214,7 +214,7 @@ export default function FastStockInModal({
   const canViewCosts = canViewAcquisitionCosts(user)
   const canEditCosts = canEditAcquisitionCosts(user)
   const permissions = effectivePermissions(user)
-  const canEditPrice = permissions.getPermissionTier('products') === 'full' && permissions.can('products', 'edit')
+  const canEditPrice = permissions.getPermissionTier('products') === 'full' && permissions.can('products', 'edit') && permissions.can('products', 'price')
   const canReceive = permissions.can('inventory', 'adjust')
   const canFree = canReceive && canEditCosts
   const canCreate = (canCreateProducts ?? true) && permissions.can('products', 'add')
@@ -231,6 +231,11 @@ export default function FastStockInModal({
       expiryDate: '', batchChoice: mode === 'add' ? 'new' : 'none', createPayload: null, createRequestId: '', scannedBarcode: '',
     }
   }
+
+  const emptyEntry = (mode: StockMode): Partial<StockSessionDraft> => ({
+    query: '', picked: null, quantity: mode === 'set' ? '' : '1', unitCost: '', sellingPrice: '', wholesalePrice: '', freeUnits: '',
+    expiryDate: '', batchChoice: mode === 'add' ? 'new' : 'none', createPayload: null, createRequestId: '', scannedBarcode: '',
+  })
 
   // Resolved once per mount (S1): the draft, the mode it opens in, and the
   // pristine snapshot, all from the same resolution.
@@ -819,7 +824,7 @@ export default function FastStockInModal({
     const heldPayload = createPayload ? {
       ...createPayload,
       ...(linePrice !== '' ? { selling_price_usd: Number(linePrice) } : {}),
-      ...(lineWholesale !== '' ? { wholesale_price_usd: Number(lineWholesale) } : {}),
+      ...(lineWholesale !== '' || createPayload.wholesale_price_usd ? { wholesale_price_usd: Number(lineWholesale) } : {}),
       ...(canEditCosts && lineCost !== '' && qty > 0 ? { cost_price_usd: Number(lineCost) } : {}),
     } : null
     const product: ProductCandidate = !heldPayload ? picked : { ...picked,
@@ -1517,10 +1522,13 @@ export default function FastStockInModal({
                 onScanMoved={() => notify(tr('scan_moved_to_search', 'Barcode moved to search'), 'info')}
                 hasTypedValues={entryHasTypedValues}
                 onScanKept={() => notify(tr('stock_session_scan_finish_item', 'Add or clear this item first'), 'warning')}
-                picked={picked}
+                // While sent lines hold the session, or another account signed in, the window would only stand over the page's own message and buttons.
+                picked={entryLocked || ownerDiffers ? null : picked}
+                covered={reasonsOpen}
                 pickedStock={branchQuantity}
+                pickedBranch={receivingBranchOptions.length > 1 ? String(receivingBranchOptions.find((option) => String(option.value) === branchId)?.label || '') : ''}
                 pickedIsNew={Boolean(createPayload) || (picked ? createdProductIds.includes(String(picked.id)) : false)}
-                onClearPick={() => { setEditingKey(''); resetLine() }}
+                onClearPick={() => { setEditingKey(''); resetLine(); init.pristine = { ...init.pristine, ...emptyEntry(mode) } }}
                 quantity={quantity}
                 onQuantity={setQuantity}
                 unitCost={unitCost}

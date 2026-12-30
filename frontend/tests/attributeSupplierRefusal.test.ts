@@ -30,7 +30,7 @@ test('the ticked dates are always sent; after a refusal the list is read again a
   await surface.call(field, 'onFocus', [{ target: field, currentTarget: field }])
   await surface.settle()
   await surface.type(field, 'Kim Heng')
-  const save = async () => { await surface.click(surface.findAll((n) => n.tagName === 'BUTTON').at(-1)!); await surface.settle() }
+  const save = async () => { await surface.click(surface.findAll((n) => n.tagName === 'BUTTON' && n.getAttribute('role') !== 'option').at(-1)!); await surface.settle() }
   await save()
   assert.deepEqual([sent, notices, closed, read], [[[11, 12, 13]], [km.supplier_line_gone], 0, 1], 'all ticked: the dates of this list by their ids, never "all of the product"')
   const boxes = () => surface.findAll((n) => n.tagName === 'INPUT' && n.getAttribute('type') === 'checkbox')
@@ -75,7 +75,7 @@ test('the refusal is read in Khmer, and nothing closes', async () => {
   await surface.call(field, 'onFocus', [{ target: field, currentTarget: field }])
   await surface.settle()
   await surface.type(field, 'Kim Heng')
-  await surface.click(surface.findAll((n) => n.tagName === 'BUTTON').at(-1)!)
+  await surface.click(surface.findAll((n) => n.tagName === 'BUTTON' && n.getAttribute('role') !== 'option').at(-1)!)
   await surface.settle()
   assert.deepEqual(notices, [km.supplier_already_set])
   assert.equal(closed, 0)
