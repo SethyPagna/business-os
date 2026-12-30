@@ -83,7 +83,7 @@ try {
     await float.type(labelled(float, en.set_to)[0], '8')
     await add(float)
     assert.equal(notices.pop(), en.stock_receipt_supplier_required, 'without a supplier the line is not taken')
-    assert.deepEqual(red(), [en.supplier], 'and the supplier is red')
+    assert.deepEqual(red(), [en.supplier, en.supplier], 'and the supplier is red, on the page and in the window')
     await float.type(float.find((node) => node.tagName === 'INPUT' && node.getAttribute('aria-label') === en.supplier, 'the supplier'), 'Glow Supply'); await float.settle()
     await float.type(labelled(float, en.cost)[0], '3.5')
     await add(float)

@@ -110,7 +110,7 @@ runTest('no selling / wholesale / promotion / unit price reaches fmtUSD or fmtKH
 runTest('every surface that shows a price calls priceText: card, sheets, product lists, promotions, returns, receipt, records, variant pills', () => {
   const must: Array<[string, RegExp]> = [
     ['components/pos/ProductCard.tsx', /priceText\(fmtUSD, groupProduct \?/],
-    ['components/pos/ProductDetailSheet.tsx', /priceText\(fmtUSD, asNumber\(product\.selling_price_usd\)\)/],
+    ['components/pos/ProductDetailSheet.tsx', /priceText\(fmtUSD, asNumber\(facts\.selling_price_usd\)\)/],
     // shownPrice prints through priceText; a price kept in riel only is shown in riel.
     ['components/products/Products.tsx', /shownPrice\(fmtUSD, fmtKHR, sellingUsd, /],
     ['components/products/ProductsImageOnlyView.tsx', /priceText\(fmtUSD, product\.selling_price_usd\)/],

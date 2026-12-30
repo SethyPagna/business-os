@@ -133,7 +133,7 @@ runTest('S13: "Items" is the list; one compact row per line; no Existing badge',
 
 runTest('Items and Review show the barcode under the name: two child rows of one name differ only by it', () => {
   // The old queue did this (tests/stockInSessionProductNames); the rewrite lost it.
-  const barcodeLine = /\{(line\.product|review)\.barcode \? <span className="block break-all dense-id text-\[10px\] text-gray-400">\{(line\.product|review)\.barcode\}<\/span> : null\}/
+  const barcodeLine = /\{(line\.product|review)\.barcode \? <span className="break-all dense-id text-\[10px\] text-gray-400">\{(line\.product|review)\.barcode\}<\/span> : null\}/
   assert.match(items, barcodeLine, 'Items: the barcode sits under the name')
   assert.match(review, barcodeLine, 'Review: the barcode sits under the name')
   assert.match(src('utils/stockSessionDraft.ts'), /barcode: String\(line\.product\.barcode \|\| ''\)/, 'the review carries the barcode')

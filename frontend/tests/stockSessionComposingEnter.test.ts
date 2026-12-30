@@ -75,6 +75,7 @@ try {
 
   {
     const surface = await mountEntry()
+    await surface.click(surface.button('More'))
     const box = input(surface, 'Reason')
     await surface.call(box, 'onFocus', [{}])
     await press(surface, box, { key: 'ArrowDown' })

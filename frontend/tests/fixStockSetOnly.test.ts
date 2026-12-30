@@ -84,6 +84,7 @@ try {
 
   await check('Fix stock: a parked Add draft in storage is not resumed into the locked session', async () => {
     const parked = await mountFloat({ initialMode: 'add', initialLines: [{ mode: 'add', quantity: 3, product }] })
+    await pickProduct(parked)
     assert.ok(costFields(parked).length > 0, 'the parked Add session shows Cost')
     await parked.unmount()
     const float = await mountFloat({ initialMode: 'set', lockMode: 'set', initialLines: undefined }, true)
