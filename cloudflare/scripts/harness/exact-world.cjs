@@ -1,5 +1,5 @@
 'use strict'
-// The whole Worker (src/index.ts: every middleware, route and lib, bundled with esbuild) running inside this Node process on an in-memory SQLite that carries every
+// The whole Worker (the entry that wrangler.toml names: every middleware, route and lib, bundled with esbuild) running inside this Node process on an in-memory SQLite that carries every
 // migration. Nothing in src/ is replaced: sign-in, rights, the D1 adapter, the caches and the audit trail are the shipped code. Only the platform is a stand-in: D1 over
 // node:sqlite, KV, R2, the Cache API and the Durable Object stubs live in memory, and no request can leave the process (fetch refuses, unless a test answers it itself: world.answerOutside).
 //
@@ -19,13 +19,15 @@ const D1_MAX_BOUND = 100
 
 const bundles = new Map(), compiled = new Map()
 const compile = (text, filename) => new vm.Script(`(function(exports,require,module,setTimeout,caches,fetch,console,Date){${text}\n})`, { filename })
+/** The file that Cloudflare starts. */
+const entryOf = (checkout) => { const config = path.join(checkout, 'wrangler.toml'); return path.join(checkout, (fs.existsSync(config) && /^main\s*=\s*"([^"]+)"/m.exec(fs.readFileSync(config, 'utf8'))?.[1]) || 'src/index.ts') }
 /**
  * The Worker as one script. `edits`: planted faults for a control, [[from, to], ...] on the bundled text, each `from` (a text or a pattern) exactly once.
  * `checkout`: the cloudflare folder whose Worker it is, for a test that runs two versions beside each other.
  */
 function workerScript(edits, checkout = root) {
   if (!bundles.has(checkout)) bundles.set(checkout, require('esbuild').buildSync({
-    entryPoints: [path.join(checkout, 'src', 'index.ts')], bundle: true, write: false, platform: 'node', format: 'cjs', target: 'es2022',
+    entryPoints: [entryOf(checkout)], bundle: true, write: false, platform: 'node', format: 'cjs', target: 'es2022',
     conditions: ['workerd', 'worker', 'browser'], external: ['node:*'], nodePaths: [path.join(root, 'node_modules')], logLevel: 'error',
   }).outputFiles[0].text)
   let text = bundles.get(checkout)

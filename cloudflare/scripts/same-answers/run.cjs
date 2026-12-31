@@ -24,7 +24,7 @@ function checkoutOf(name, into) {
   const sha = git('rev-parse', '--verify', `${name}^{commit}`), to = path.join(into, sha.slice(0, 12))
   if (!fs.existsSync(to)) {
     fs.mkdirSync(to)
-    git('archive', '-o', path.join(to, 'tree.tar'), sha, 'cloudflare/src', 'cloudflare/migrations', 'cloudflare/package.json')
+    git('archive', '-o', path.join(to, 'tree.tar'), sha, 'cloudflare/src', 'cloudflare/migrations', 'cloudflare/package.json', 'cloudflare/wrangler.toml')
     execFileSync('tar', ['-xf', 'tree.tar'], { cwd: to })
     fs.rmSync(path.join(to, 'tree.tar'))
   }
@@ -39,7 +39,8 @@ async function askBoth({ old, now, database, questions, folder, edits, spoil, ag
     const file = path.join(folder, `${name}.sqlite`)
     fs.copyFileSync(database.file, file)
     const world = await createExactWorld({ checkout, database: { ...database, file }, sourceEdits: { bundle: [LIST, ...sourceEdits] } })
-    routes[name] = listed()
+    routes[name] = await listed(world)
+    world.fresh()
     world.raw.exec('PRAGMA synchronous = OFF')
     return world
   }

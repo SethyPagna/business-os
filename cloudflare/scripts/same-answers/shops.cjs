@@ -22,9 +22,16 @@ const ASKS_FIRST = { products: 'review', inventory: 'review', contacts: 'review'
 const OUTSIDE = new Set(['/api/auth/oauth/callback', '/api/system/drive-sync/oauth/callback'])
 const REFUSES = ['governor', 'call_counting'] // these two count and refuse requests; they answer nothing themselves
 
-/** The Worker's own list of addresses. */
-const LIST = [/(app\d*)\.route\("\/api\/sync", createSyncRoute\(\)\);/, (whole, app) => `${whole} globalThis.__sameAnswers.routes = ${app}.routes;`]
-const listed = () => { const seen = new Map(); for (const r of globalThis.__sameAnswers.routes) if (r.method !== 'ALL' && r.method !== 'HEAD') seen.set(`${r.method} ${r.path}`, { method: r.method, route: r.path }); return [...seen.values()] }
+/** The Worker's own list of addresses: all on the app, or, for a Worker that loads a file with the first request for it (`late`), on the app and in those files. */
+const LIST = [/(app\d*)\.route\("\/api\/sync", createSyncRoute\(\)\);|late\d*\("\/api\/sync", .*\);/, (whole, app, _place, text) => (app ? `${whole} globalThis.__sameAnswers.routes = ${app}.routes;`
+  : `${whole} globalThis.__sameAnswers.files = ${/(files\d*)\.push\(\{ at,/.exec(text)[1]}; globalThis.__sameAnswers.routes = ${/(app\d*)\.use\("\/api\/portal\/telegram\/webhook"/.exec(text)[1]}.routes;`)]
+const listed = async (world) => {
+  await world.send('GET', '/api/no-such-address', undefined, { as: null }) // the app itself may also be loaded with the first request
+  const { routes, files = [] } = globalThis.__sameAnswers, all = [...routes], seen = new Map()
+  for (const file of files) for (const r of (await file.load()).routes) all.push({ method: r.method, path: `${file.at}${r.path === '/' ? '' : r.path}` })
+  for (const r of all) if (r.method !== 'ALL' && r.method !== 'HEAD') seen.set(`${r.method} ${r.path}`, { method: r.method, route: r.path })
+  return [...seen.values()]
+}
 /** The same, and the names of the parameters a request reads while it is answered. */
 const PROBE = [
   LIST,
@@ -38,7 +45,7 @@ function probe() {
     return new Proxy(value ?? {}, { get(target, name) { if (typeof name === 'string') names.add(name); return target[name] }, has(target, name) { if (typeof name === 'string') names.add(name); return name in target } })
   }
   globalThis.__sameAnswers = { read, routes: [] }
-  return { names, routes: listed }
+  return { names }
 }
 /** The read switches that are on in the shop (28 December 2026). When one is turned on or off there, change it here. */
 const LIVE = ['catalog_ranked_scope', 'ic_lot_counts', 'ic_simple', 'ic_wired', 'ledger_filter_sets', 'products_typed_order_js', 'report_atomic', 'report_atomic_long']
@@ -144,7 +151,7 @@ async function questionsOf(checkout, database, { mixes = 24, seed = 1 } = {}) {
   const book = dictionary(world), next = random(seed), anyOf = (list) => list[Math.floor(next() * list.length)]
   const every = switchNames(checkout).filter((name) => !REFUSES.includes(name))
   const questions = [], left = []
-  const routes = seen.routes().filter((r) => r.method === 'GET' && r.route.startsWith('/api/') && !OUTSIDE.has(r.route)).map((r) => r.route)
+  const routes = (await listed(world)).filter((r) => r.method === 'GET' && r.route.startsWith('/api/') && !OUTSIDE.has(r.route)).map((r) => r.route)
   world.setSwitches(every); world.fresh()
   for (const route of routes) {
     const known = book.records[route.slice(0, route.indexOf(':'))], records = !/:/.test(route) ? [null] : known?.length ? known : ['1']
