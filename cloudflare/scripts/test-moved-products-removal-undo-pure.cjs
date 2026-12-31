@@ -64,6 +64,38 @@ function counted(db) {
     assert.equal(onSale(db), total - 215)
     console.log('PASS clean-up: one record, Undo and Redo')
   }
+  for (const road of ['clean-up', 'replace all']) {
+    const db = shop()
+    const total = onSale(db)
+    if (road === 'clean-up') assert.equal((await W.call(products, db, 'POST', '/zero-quantity-delete', { ids: IDS })).body.deletedCount, 215)
+    else {
+      const keep = db.prepare('SELECT id FROM products WHERE is_active=1 AND id<5000').all().map((row) => row.id)
+      assert.equal(await engine.finalizeProductReplacement(getDb({ DB: W.binding(db) }), '2026-06-01 00:00:00', { keepProductIds: keep, actor: { id: 1, name: 'A' } }), 215)
+    }
+    const [record] = records(db)
+    const off = (id) => db.prepare('SELECT is_active AS a FROM products WHERE id=?').get([id]).a === 0
+    const told = (id, action) => db.prepare("INSERT INTO audit_logs(user_name,action,entity,entity_id,details) VALUES('B',?,'product',?,'{}')").run([action, String(id)])
+    // Each came back by itself (goods of an old sale returned), and then went for a reason of its own: one deleted by a person, one merged into another product, which now has its name.
+    for (const id of [5001, 5002, 5003]) W.seed(db, () => { db.prepare('UPDATE products SET is_active=1 WHERE id=?').run([id]); told(id, 'product_removal_undo') })
+    const gone = await W.call(products, db, 'DELETE', '/5001', { reason: 'No longer sold' })
+    assert.equal(gone.status, 200, JSON.stringify(gone.body)); assert.ok(off(5001))
+    W.seed(db, () => {
+      db.prepare('UPDATE products SET is_active=0 WHERE id=5002').run([]); told(5002, 'merge_duplicate')
+      db.prepare("INSERT INTO products(id,name,is_active,stock_quantity) VALUES(9998,'Moved 5002',1,0)").run([])
+    })
+    const back = await step(db, record.id, 'undo')
+    assert.equal(back.status, 200, `${road}: ${JSON.stringify(back.body)}`)
+    assert.deepEqual([off(5001), off(5002)], [true, true], `${road}: the deleted and the merged one stay away`); assert.equal(onSale(db), total - 2 + 1)
+    assert.deepEqual(back.body.kept, ['Moved 5001', 'Moved 5002'], `${road}: the answer names what it left alone`)
+    // Redo removes only what the Undo brought back: the merge of 5002 was undone meanwhile, so it is on sale by that act.
+    W.seed(db, () => db.exec('UPDATE products SET is_active=0 WHERE id=9998; UPDATE products SET is_active=1 WHERE id=5002'))
+    const again = await step(db, record.id, 'redo')
+    assert.equal(again.status, 200, JSON.stringify(again.body))
+    assert.deepEqual(again.body.kept, ['Moved 5002', 'Moved 5003'], '5003 came back by itself, not by this Undo'); assert.ok(!off(5002) && off(5001)); assert.equal(onSale(db), total - 215 + 2)
+    const last = await step(db, record.id, 'undo')
+    assert.equal(last.status, 200, JSON.stringify(last.body)); assert.deepEqual(last.body.kept, ['Moved 5001']); assert.equal(onSale(db), total - 1)
+    console.log(`PASS ${road}: Undo leaves what was removed or merged by itself, and says so; Redo removes only what it brought back`)
+  }
   {
     const db = shop()
     const total = onSale(db)
