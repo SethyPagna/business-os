@@ -178,6 +178,32 @@ export function atomicBatchRequest(stmts: ReadonlyArray<EncodedStmt>, readOnly =
   return { type: 'batch', batch: { steps } }
 }
 
+/** One transaction holding several writes, each inside its own savepoint, so a refused one is undone alone. A savepoint opens,
+ * and the COMMIT runs, only once the write before is settled (released, or rolled back to its savepoint): after an error that
+ * undoes the whole transaction, a SAVEPOINT would otherwise start and commit a transaction of its own.
+ * Write k takes its statements + 4 steps: SAVEPOINT, the statements, RELEASE, ROLLBACK TO, RELEASE. `starts` is where each begins. */
+export function groupedBatchRequest(writes: ReadonlyArray<ReadonlyArray<EncodedStmt>>, foreignKeys = true): { request: HranaRequest; starts: number[] } {
+  const steps: HranaBatchStep[] = [pragmaFirst(foreignKeys), step('BEGIN IMMEDIATE', [], pragmaDone)]
+  const ok = (at: number): HranaCond => ({ type: 'ok', step: at })
+  let settled: HranaCond = ok(1)
+  const starts = writes.map((stmts, index) => {
+    const start = steps.length
+    const name = `w${index}`
+    steps.push(step(`SAVEPOINT ${name}`, [], settled))
+    stmts.forEach((one, at) => steps.push(step(one.sql, one.args, ok(start + at))))
+    const release = start + stmts.length + 1
+    steps.push(step(`RELEASE ${name}`, [], ok(release - 1)))
+    steps.push(step(`ROLLBACK TO ${name}`, [], { type: 'and', conds: [ok(start), { type: 'not', cond: ok(release) }] }))
+    steps.push(step(`RELEASE ${name}`, [], ok(release + 1)))
+    settled = { type: 'or', conds: [ok(release), ok(release + 1)] }
+    return start
+  })
+  const commit = steps.length
+  steps.push(step('COMMIT', [], settled))
+  steps.push(step('ROLLBACK', [], { type: 'and', conds: [ok(1), { type: 'not', cond: ok(commit) }] }))
+  return { request: { type: 'batch', batch: { steps } }, starts }
+}
+
 export function pipelineBody(requests: HranaRequest[]): HranaPipelineRequest {
   return { baton: null, requests: [...requests, { type: 'close' }] }
 }

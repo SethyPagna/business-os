@@ -132,7 +132,7 @@ async function trips() {
       const { old, now } = await sameAsBefore('turso', many(n, mix))
       assert.ok(now.results.every((r) => r.ok), JSON.stringify(now.results.filter((r) => !r.ok)))
       if (n === 1) assert.equal(now.trips, old.trips, 'one line is as before')
-      if (n === 24) assert.ok(now.trips <= 20, `${mix}: 24 lines took ${now.trips} trips`)
+      if (n === 24) assert.ok(now.trips <= 20 && now.transactions <= 10, `${mix}: 24 lines took ${now.trips} trips and ${now.transactions} transactions`)
       console.log(`  ${mix} ${n} lines: trips ${old.trips} -> ${now.trips}, transactions ${old.transactions} -> ${now.transactions}`)
     }
   }
@@ -282,10 +282,13 @@ function rig(replaced = {}, transport) {
   const { createLibsqlDriver } = load('lib/sql/libsqlDriver.ts')
   const { createD1Facade } = load('lib/sql/d1Facade.ts')
   const trips = load('lib/sql/coalesce.ts')
-  const server = createFakeHranaServer({ token: 't' })
-  server.db.exec('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT UNIQUE)')
+  const server = createFakeHranaServer({ token: 'rig-token' })
+  server.db.exec(`CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT UNIQUE CHECK (v <> 'bad-check'));
+    CREATE TABLE child (parent INTEGER REFERENCES t(id) DEFERRABLE INITIALLY DEFERRED);
+    CREATE TRIGGER t_refuses BEFORE INSERT ON t WHEN NEW.v = 'bad-trigger' BEGIN SELECT RAISE(ABORT, 'refused_by_trigger'); END;
+    CREATE TRIGGER t_undoes BEFORE INSERT ON t WHEN NEW.v = 'boom' BEGIN SELECT RAISE(ROLLBACK, 'whole_transaction'); END;`)
   const send = (url, init) => server.fetch(url, init)
-  const db = createD1Facade(trips.coalesceReads(createLibsqlDriver({ url: 'libsql://a-b.turso.io', authToken: 't', fetch: transport ? (url, init) => transport(send, url, init) : send })))
+  const db = createD1Facade(trips.coalesceReads(createLibsqlDriver({ url: 'libsql://a-b.turso.io', authToken: 'rig-token', fetch: transport ? (url, init) => transport(send, url, init) : send })))
   const insert = (v) => db.prepare('INSERT INTO t(v) VALUES (?)').bind(v)
   const rows = () => server.db.prepare('SELECT v FROM t ORDER BY id').all().map((r) => r.v)
   const sent = () => server.stats.bodies.map((body) => body.requests.filter((r) => r.batch).map((r) => r.batch.steps.map((s) => s.stmt.sql.split(' ')[0] + (s.stmt.args.length ? ':' + s.stmt.args.map((a) => a.value).join(',') : ''))))
@@ -310,22 +313,25 @@ async function outsideTheScope() {
   assert.deepEqual(bodies[1], bodies[0], 'without the scope the driver sends what it sent before')
 }
 
+/** Each request's transactions, as the first words of their statements. */
+const transactions = (sent) => sent.map((trip) => trip.flatMap((batch) => batch.filter((word) => ['BEGIN', 'COMMIT', 'SAVEPOINT'].includes(word.split(' ')[0]))))
+const outcomesOf = (tasks) => tasks.map((task) => () => task().then(() => 'ok', (error) => error))
+
 async function insideTheScope() {
   const { server, db, insert, rows, sent, run, together } = rig()
   const later = async (n) => { for (let i = 0; i < n; i += 1) await db.prepare('SELECT v FROM t WHERE id = ?').bind(i).all() }
   // The first task reaches its writes last; the second is refused.
-  const settled = await run(() => together([
+  const settled = await run(() => together(outcomesOf([
     async () => { await later(3); await insert('one').run(); await db.batch([insert('one-a'), insert('one-b')]) },
     async () => { await insert('two').run(); await db.batch([insert('two-a'), insert('one')]) },
     async () => { await insert('three').run(); await db.batch([insert('three-a'), insert('three-b')]) },
-  ].map((task) => () => task().then(() => 'ok', (error) => String(error.message)))))
-  assert.equal(settled[0], 'ok')
-  assert.match(settled[1], /UNIQUE/)
-  assert.equal(settled[2], 'ok')
-  assert.deepEqual(rows(), ['one', 'two', 'three', 'one-a', 'one-b', 'three-a', 'three-b'], 'writes are made in the order of the tasks, a refused batch whole')
-  const writes = sent().filter((trip) => trip.some((batch) => batch.includes('BEGIN')))
-  assert.deepEqual(writes.map((trip) => trip.length), [3, 3], 'two shared trips of three transactions')
-  for (const batch of writes.flat()) assert.deepEqual([batch[1], batch[batch.length - 2]], ['BEGIN', 'COMMIT'], 'each write is its own transaction')
+  ])))
+  assert.deepEqual([settled[0], settled[2]], ['ok', 'ok'])
+  assert.match(String(settled[1].message), /UNIQUE/)
+  assert.deepEqual(rows(), ['one', 'two', 'three', 'one-a', 'one-b', 'three-a', 'three-b'], 'writes are made in the order of the tasks, a refused one whole')
+  const writes = transactions(sent()).filter((trip) => trip.length)
+  assert.deepEqual(writes, [['BEGIN', 'SAVEPOINT', 'SAVEPOINT', 'SAVEPOINT', 'COMMIT'], ['BEGIN', 'SAVEPOINT', 'SAVEPOINT', 'SAVEPOINT', 'COMMIT']], 'two trips, one transaction each')
+  assert.equal(server.db.isTransaction, false)
 
   // A task with one more single write than the others: the stock batches still leave together.
   const uneven = rig()
@@ -343,21 +349,109 @@ async function insideTheScope() {
   assert.deepEqual(waiting.rows(), ['first', 'second'])
 }
 
+/** A CHECK, a trigger and a guard each refuse one write in the middle: it alone is undone, with the error it has alone. */
+async function refusedInTheMiddle() {
+  const { db, insert, rows, sent, run, together } = rig()
+  const outcomes = await run(() => together(outcomesOf([
+    () => db.batch([insert('a1'), insert('a2')]),
+    () => db.batch([insert('b1'), insert('bad-check')]),
+    () => db.batch([insert('c1'), insert('bad-trigger')]),
+    () => db.batch([insert('d1'), db.prepare("SELECT json_extract('[1]','$[planted_guard]')"), insert('d2')]),
+    () => db.batch([insert('e1'), insert('e2')]),
+  ])))
+  assert.deepEqual([outcomes[0], outcomes[4]], ['ok', 'ok'])
+  assert.deepEqual(outcomes.slice(1, 4).map((e) => [e.code, e.guardCode ?? null, e.stepIndex]), [['constraint', null, 1], ['guard', 'refused_by_trigger', 1], ['guard', 'planted_guard', 1]])
+  assert.deepEqual(rows(), ['a1', 'a2', 'e1', 'e2'])
+  assert.deepEqual(transactions(sent()), [['BEGIN', ...Array(5).fill('SAVEPOINT'), 'COMMIT']])
+}
+
+/** An error that undoes the whole transaction: nothing after it is saved on its own, and every write says so. */
+async function theWholeTransactionUndone() {
+  const { server, db, insert, rows, run, together } = rig()
+  const outcomes = await run(() => together(outcomesOf([
+    () => db.batch([insert('a1'), insert('a2')]),
+    () => db.batch([insert('b1'), insert('boom')]),
+    () => db.batch([insert('c1'), insert('c2')]),
+    () => db.batch([insert('d1'), insert('d2')]),
+  ])))
+  assert.deepEqual(rows(), [], 'nothing is saved')
+  assert.equal(server.db.isTransaction, false)
+  assert.equal(outcomes[1].guardCode, 'whole_transaction')
+  for (const i of [0, 2, 3]) assert.match(String(outcomes[i].message), /nothing was saved/, `write ${i}: ${outcomes[i]}`)
+  assert.equal(server.stats.pipelines, 1, 'nothing is sent again')
+}
+
+/** Changes the server's answer to a shared transaction's COMMIT: a failure, with the transaction still there to roll back or not. */
+const failingCommit = (leftToRollBack) => async (send, url, init) => {
+  const answer = await (await send(url, init)).json()
+  const batch = answer.results[0].response.result
+  const commit = batch.step_results.length - 2
+  batch.step_results[commit] = null
+  batch.step_errors[commit] = { message: 'SQLite error: disk I/O error', code: 'SQLITE_IOERR' }
+  batch.step_results[commit + 1] = leftToRollBack ? { cols: [], rows: [], affected_row_count: 0 } : null
+  batch.step_errors[commit + 1] = leftToRollBack ? null : { message: 'SQLite error: cannot rollback - no transaction is active', code: 'SQLITE_ERROR' }
+  return new Response(JSON.stringify(answer), { status: 200 })
+}
+
+async function commitFails() {
+  // A real COMMIT refusal (a deferred foreign key), rolled back by the server.
+  const real = rig()
+  const deferred = await real.run(() => real.together(outcomesOf([
+    () => real.db.batch([real.insert('a1'), real.insert('a2')]),
+    () => real.db.batch([real.db.prepare('INSERT INTO child(parent) VALUES (999)'), real.insert('b1')]),
+  ])))
+  for (const outcome of deferred) assert.match(String(outcome.message), /nothing was saved/)
+  assert.deepEqual(real.rows(), [])
+
+  for (const [leftToRollBack, expected] of [[true, /nothing was saved/], [false, /may or may not have happened/]]) {
+    const { db, insert, run, together } = rig({}, failingCommit(leftToRollBack))
+    const outcomes = await run(() => together(outcomesOf([() => db.batch([insert('a'), insert('b')]), () => db.batch([insert('c'), insert('d')])])))
+    for (const outcome of outcomes) {
+      assert.match(String(outcome.message), expected, `left to roll back ${leftToRollBack}`)
+      assert.equal(outcome.code, leftToRollBack ? 'unknown' : 'outcome_unknown')
+    }
+  }
+}
+
 async function lostWrites() {
   for (const drop of ['before', 'after']) {
     const { server, insert, db, rows, run, together } = rig()
     server.next({ drop })
-    const outcomes = await run(() => together([
+    const outcomes = await run(() => together(outcomesOf([
+      () => db.batch([insert('a'), insert('a2')]), () => db.batch([insert('b'), insert('b2')]), () => insert('c').run(),
+    ])))
+    // The single statement goes first, in a transaction of its own, and its request is the lost one.
+    assert.equal(outcomes[2].code, 'outcome_unknown', `drop ${drop}`)
+    assert.deepEqual([outcomes[0], outcomes[1]], ['ok', 'ok'])
+    assert.equal(server.stats.pipelines, 2, 'nothing is sent again')
+    assert.deepEqual(rows(), drop === 'after' ? ['c', 'a', 'a2', 'b', 'b2'] : ['a', 'a2', 'b', 'b2'])
+  }
+  for (const drop of ['before', 'after']) {
+    const { server, insert, db, rows, run, together } = rig()
+    server.next({ drop })
+    const outcomes = await run(() => together(outcomesOf([
       () => db.batch([insert('a'), insert('a2')]), () => db.batch([insert('b'), insert('b2')]), () => db.batch([insert('c'), insert('d')]),
-    ].map((write) => () => write().then(() => 'ok', (error) => error.code))))
-    assert.deepEqual(outcomes, ['outcome_unknown', 'outcome_unknown', 'outcome_unknown'], `drop ${drop}`)
+    ])))
+    assert.deepEqual(outcomes.map((e) => e.code), ['outcome_unknown', 'outcome_unknown', 'outcome_unknown'], `drop ${drop}`)
     assert.equal(server.stats.pipelines, 1, 'nothing is sent again')
     assert.deepEqual(rows(), drop === 'after' ? ['a', 'a2', 'b', 'b2', 'c', 'd'] : [])
   }
 }
 
+/** A transaction holds at most 150 statements; a write larger than that goes alone; the rest follow in the order of the tasks. */
+async function sizeLimit() {
+  for (const [sizes, expected] of [[[70, 70, 80], [2, 1]], [[200, 2, 2], [1, 2]], [[2, 200, 2], [1, 1, 1]]]) {
+    const { insert, db, rows, sent, run, together } = rig()
+    const values = sizes.map((size, task) => Array.from({ length: size }, (_, i) => `${task}-${i}`))
+    await run(() => together(values.map((list) => () => db.batch(list.map(insert)))))
+    assert.deepEqual(rows(), values.flat())
+    assert.deepEqual(transactions(sent()).map((trip) => trip.filter((word) => word === 'SAVEPOINT').length || 1), expected, `sizes ${sizes}`)
+    assert.ok(transactions(sent()).every((trip) => trip[0] === 'BEGIN' && trip.at(-1) === 'COMMIT'))
+  }
+}
+
 async function main() {
-  for (const [name, check] of Object.entries({ outsideTheScope, insideTheScope, lostWrites, comparison, trips, freePlan, lostAnswer, twoPeople })) {
+  for (const [name, check] of Object.entries({ outsideTheScope, insideTheScope, refusedInTheMiddle, theWholeTransactionUndone, commitFails, lostWrites, sizeLimit, comparison, trips, freePlan, lostAnswer, twoPeople })) {
     if (process.env.ONLY && !process.env.ONLY.split(',').includes(name)) continue
     await check()
     console.log(`ok ${name}`)

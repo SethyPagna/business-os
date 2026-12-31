@@ -89,7 +89,7 @@ function watch(group: WriteGroup) {
   }, 0)
 }
 
-/** Runs tasks that cannot touch each other at the same time; on Turso their writes share trips, each still its own transaction. */
+/** Runs tasks that cannot touch each other at the same time; on Turso their writes share a trip and its transaction, each in its own savepoint. */
 export async function runWithWriteTrips<T>(tasks: Array<() => Promise<T>>): Promise<T[]> {
   const group: WriteGroup = { running: new Set(tasks.map((_, index) => index)), waiting: [] }
   return Promise.all(tasks.map((task, index) => writeScope.run({ group, task: index }, async () => {
