@@ -128,6 +128,7 @@ async function main() {
     const lines = logLines(dry)
     assert.ok(lines.includes('table sales: 7 rows') && lines.some((line) => /^date of the backup, in Cambodia: \d{4}-\d{2}-\d{2}$/.test(line)), lines.join('\n'))
     assert.ok(!lines.join('\n').includes(CUSTOMER) && !lines.join('\n').includes('Copy supplier'), 'the public lines hold no row')
+    assert.ok(!lines.some((line) => line.startsWith('the file lacks table ')), 'the set the app writes today lacks no table')
     assert.equal(rowsOnTurso(server), 0)
     console.log('PASS a dry run says rows per table and the date, and writes nothing')
 
@@ -145,7 +146,7 @@ async function main() {
     server = createFakeHranaServer({ token: TOKEN })
 
     // Filled while the file was being loaded: asked again right before the first write.
-    const late = await run(bytes, { over: { askLong: async (action) => { const answer = await world.askLong(action); server.db.exec('CREATE TABLE something(id INTEGER)'); return answer } } })
+    const late = await run(bytes, { over: { ask: async (action, more) => { const answer = await world.ask(action, more); if (action === 'load') server.db.exec('CREATE TABLE something(id INTEGER)'); return answer } } })
     assert.deepEqual([late.ok, late.detail.refusal.code, rowsOnTurso(server)], [false, 'target_not_empty', 1])
     console.log('PASS a target filled during the load is refused before the first write')
     server = createFakeHranaServer({ token: TOKEN })
