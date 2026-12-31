@@ -7016,7 +7016,7 @@
   "target_quantity": "Target quantity",
   "lot_quantity": "Received-date quantity",
   "branch_total": "Branch total",
-  "stock_set_lot_negative": "The selected received date does not have enough stock for this branch total.",
+  "stock_dates_over_branch": "The received dates of this product hold more than the branch. Nothing was changed. Ask an administrator to correct its stock with a product import.",
   "stock_set_new_date_higher": "A new received date is only for a higher figure.",
   "stock_set_new_date_free": "Enter a cost above $0, or put free goods in with Add.",
   "selected_received_date": "Selected received date",

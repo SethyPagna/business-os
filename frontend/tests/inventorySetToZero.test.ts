@@ -103,6 +103,18 @@ runTest('the Stock Session posts a set to zero and refuses a blank or negative o
   }
 })
 
+runTest('the Stock Session says it when the received dates hold more than the branch', () => {
+  const ask = (quantity: string) => lineEntryRefusal({
+    mode: 'set', hasProduct: true, branchId: '1', quantity, unitCost: '', supplierName: '', lotChoice: 7,
+    lot: { id: 7, quantity: 7 } as never, canReceive: true, canEditCosts: true, branchQuantity: 2,
+  })
+  assert.equal(ask('5'), null)
+  const refused = ask('4')
+  assert.equal(refused?.key, 'stock_dates_over_branch'); assert.equal(refused?.field, 'qty')
+  assert.equal(refused?.fallback, en.stock_dates_over_branch)
+  assert.match(String(km.stock_dates_over_branch), /[ក-៿]/)
+})
+
 runTest('no retired per-row guard survives on the Inventory page', () => {
   const inventorySource = read('../src/components/inventory/Inventory.tsx')
   assert.doesNotMatch(inventorySource, /if \(!qty \|\| qty <= 0\) return notify\('Invalid quantity'/)

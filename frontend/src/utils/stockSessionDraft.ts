@@ -670,7 +670,7 @@ export function lineEntryRefusal(input: {
     if (!Number.isSafeInteger(qty) || qty < 0) return { key: 'fast_stockin_set_qty', fallback: 'Quantity must be 0 or more', field: 'qty' }
     if (input.lot) {
       const preview = scopedSetPreview({ scope: 'lot', targetQuantity: qty, lotQuantity: input.lot.quantity, branchQuantity: input.branchQuantity })
-      if (!preview.valid) return { key: 'stock_set_lot_negative', fallback: 'The selected received date does not have enough stock for this branch total.', field: 'qty' }
+      if (!preview.valid) return { key: 'stock_dates_over_branch', fallback: 'The received dates of this product hold more than the branch. Nothing was changed. Ask an administrator to correct its stock with a product import.', field: 'qty' }
     }
     if (input.lotChoice === 'new') {
       if (qty <= input.branchQuantity) return { key: 'stock_set_new_date_higher', fallback: 'A new received date is only for a higher figure.', field: 'qty' }

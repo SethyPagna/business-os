@@ -169,8 +169,8 @@ export type ScopedSetPreview = {
 /**
  * Pure mirror of cloudflare/src/lib/stockLotAdjustment.ts snapshotAfter, for
  * the review dialog and early validation (the Worker re-checks it):
- *   lot     d = q - L   L' = q      B' = max(0, B + d)
- *   branch  d = q - B   L' = L + d  B' = q   (invalid when L + d < 0)
+ *   lot     d = q - L   L' = q      B' = B + d   (invalid when B + d < 0: the dates hold more than the branch)
+ *   branch  d = q - B   L' = L + d  B' = q       (invalid when L + d < 0)
  */
 export function scopedSetPreview(input: {
   scope: unknown
@@ -185,7 +185,7 @@ export function scopedSetPreview(input: {
   const finite = [targetQuantity, beforeLotQuantity, beforeBranchQuantity].every(Number.isFinite)
   const delta = scope === 'lot' ? targetQuantity - beforeLotQuantity : targetQuantity - beforeBranchQuantity
   const afterLotQuantity = beforeLotQuantity + delta
-  const afterBranchQuantity = scope === 'lot' ? Math.max(0, beforeBranchQuantity + delta) : targetQuantity
+  const afterBranchQuantity = scope === 'lot' ? beforeBranchQuantity + delta : targetQuantity
   return {
     scope, targetQuantity, beforeLotQuantity, beforeBranchQuantity, delta, afterLotQuantity, afterBranchQuantity,
     valid: finite && targetQuantity >= 0 && afterLotQuantity >= 0 && afterBranchQuantity >= 0,

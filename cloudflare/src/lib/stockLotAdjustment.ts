@@ -18,7 +18,8 @@ import { productStockGuardStatement, productStockGuardError } from './productSto
 //   variance      q is computed here, not sent: q = max(0, live + counted - seen) of the scope's
 //                 quantity (lot L, or branch B), read by this writer's own facts and pinned by
 //                 stateGuard; then exactly one of the two rows below (INV S6, count approvals)
-//   scope lot     d = q - L        L' = q      B' = max(0, B + d)   P += B' - B
+//   scope lot     d = q - L        L' = q      B' = B + d           P += d
+//                 (refused 409 when B + d < 0: the dates hold more than the branch)
 //   scope branch  d = q - B        L' = L + d  B' = q               P += d
 //                 (refused 409 when L + d < 0: the lot cannot cover it)
 //   d > 0         movement 'adjustment' |d| at the lot's unit_cost_usd
@@ -33,10 +34,9 @@ import { productStockGuardStatement, productStockGuardError } from './productSto
 //   d = 0         no write at all
 //   tag with d >= 0  refused 400 (a tag names units that LEFT sellable stock)
 //
-// The B floor on lot scope is the Part-77 decision the batch correction route
-// has always carried: the lot figure being set is authoritative and a drifted
-// aggregate must not make the repair impossible. The exact B'/B pair is kept
-// in the snapshots, so undo still restores B exactly.
+// Until 31 Dec 2026 B stopped at 0 on lot scope (the Part-77 decision), so the
+// movement told more units than the branch gave. The exact B'/B pair is kept in
+// the snapshots, so the undo of such an old Set still restores B exactly.
 //
 // VARIANCE (INV S6). An approved count line is applied as what the count FOUND: request.variance = {counted, seen} (what was counted, and the figure the counter saw). The target is
 // max(0, live + counted - seen), computed from the quantity this writer reads in its own facts, so a sale between the count and the approval survives it, and pinned by stateGuard in the
@@ -335,11 +335,20 @@ function forwardMovementStatements(before: Snapshot, effect: Effect, user: Sessi
   })]
 }
 
+/**
+ * A Set by received date takes from the branch what it takes from the date. The branch lacks it only when the dates hold more than the branch: a Set would then
+ * tell more units than the branch gave, so nothing is written. A product import that gives the branch's stock fits the dates to it (lib/productBatches.ts
+ * planReconcileBranchSnapshot). The sentence is the pack's, word for word (frontend/src/lang, the same key).
+ */
+const datesOverBranch = (): StockLotSetResult =>
+  conflict('The received dates of this product hold more than the branch. Nothing was changed. Ask an administrator to correct its stock with a product import.', 'stock_dates_over_branch')
+
 function snapshotAfter(before: Snapshot, request: StockLotSetRequest): { after: Snapshot; lotDelta: number } | null {
   const lotDelta = request.setScope === 'lot' ? request.quantity - before.lotQuantity : request.quantity - before.branchQuantity
   const lotQuantity = before.lotQuantity + lotDelta
-  const branchQuantity = request.setScope === 'lot' ? Math.max(0, before.branchQuantity + lotDelta) : request.quantity
-  if (!(lotQuantity >= 0) || !(branchQuantity >= 0)) return null
+  const branchLeft = request.setScope === 'lot' ? before.branchQuantity + lotDelta : request.quantity
+  if (!(lotQuantity >= 0) || !(exactFigure(branchLeft) >= 0)) return null
+  const branchQuantity = Math.max(0, branchLeft) // binary dust alone
   return {
     lotDelta,
     after: {
@@ -522,8 +531,7 @@ export async function applyStockLotSetDates(
   }
   const changes = request.lots.map(line => ({ line, date: read.get(line.batchId)!, delta: exactFigure(line.quantity - read.get(line.batchId)!.lot) }))
   const branchAfter = exactFigure(changes.reduce((sum, change) => sum + change.delta, branchQuantity))
-  // The dates hold more than the branch does: no figure for the branch is right, so none is written.
-  if (branchAfter < 0) return changedSince()
+  if (branchAfter < 0) return datesOverBranch()
   const after = { branchQuantity: branchAfter, lotExists: 1, branchExists: branchExists || (branchAfter > 0 ? 1 : 0) }
   const guardParams = {
     product: request.productId, branch: request.branchId, branchQty: branchQuantity, branchExists, count: request.lots.length,
@@ -734,7 +742,7 @@ export async function applyStockLotSet(
     return conflict('Stock changed since this received date was loaded. Refresh and try again.', 'stock_conflict', { current: { lotQuantity: before.lotQuantity, branchQuantity: before.branchQuantity } })
   }
   const planned = snapshotAfter(before, request)
-  if (!planned) return conflict('The selected received date does not have enough stock for this branch total.', 'selected_lot_unavailable')
+  if (!planned) return request.setScope === 'lot' ? datesOverBranch() : conflict('The selected received date does not have enough stock for this branch total.', 'selected_lot_unavailable')
   const { after, lotDelta } = planned
   if (request.conditionTag && lotDelta >= 0) {
     return { status: 400, body: { error: 'A condition tag can only be recorded when Set lowers stock.', code: 'set_tag_requires_decrease' } }

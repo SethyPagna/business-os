@@ -42,9 +42,10 @@ test('scoped Set preview matches the Worker lot and branch arithmetic', () => {
   )
   assert.equal(scopedSetPreview({ scope: 'branch', targetQuantity: 10, lotQuantity: 3, branchQuantity: 20 }).valid, false,
     'a branch-total Set cannot drain more than the selected lot holds')
-  // Part-77 floor, as the Worker applies it: a drifted aggregate floors at 0.
-  assert.equal(scopedSetPreview({ scope: 'lot', targetQuantity: 0, lotQuantity: 10, branchQuantity: 4 }).afterBranchQuantity, 0)
-  assert.match(worker, /Math\.max\(0, before\.branchQuantity \+ lotDelta\)/, 'the Worker floors the same way')
+  assert.equal(scopedSetPreview({ scope: 'lot', targetQuantity: 0, lotQuantity: 10, branchQuantity: 4 }).valid, false,
+    'a date cannot give more than the branch holds')
+  assert.equal(scopedSetPreview({ scope: 'lot', targetQuantity: 6, lotQuantity: 10, branchQuantity: 4 }).valid, true)
+  assert.match(worker, /request\.setScope === 'lot' \? before\.branchQuantity \+ lotDelta : request\.quantity/, 'the Worker reads the same figure')
   assert.equal(normalizeStockSetScope(undefined), 'lot', 'the selected received date is the default')
 })
 

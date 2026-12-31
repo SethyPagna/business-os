@@ -508,14 +508,6 @@ async function main() {
     assert.equal(loss(f).removal_loss_usd, 9)
     assert.equal((await undo(f, res.json.action_history_id, 0)).status, 200)
     assert.deepEqual(stock(f), { lot10: 3, lot11: 7, branch: 10, product: 10, held: 0 })
-    // Part-77 floor kept: a drifted aggregate floors at zero, undo restores it exactly.
-    seedFixture(f.sql, () => f.sql.exec('UPDATE branch_stock SET quantity=2 WHERE product_id=1 AND branch_id=1'))
-    const floored = await send(f, 'PATCH', '/api/batches/11/branches/1', { quantity: 0, ...LOST })
-    assert.equal(floored.status, 200)
-    assert.equal(stock(f).branch, 0)
-    assert.equal((await undo(f, floored.json.action_history_id, 0)).status, 200)
-    assert.equal(stock(f).branch, 2)
-    assert.equal(stock(f).lot11, 7)
     // The editor's figure is a guard, and its request id makes a retry replay.
     assert.equal((await send(f, 'PATCH', '/api/batches/10/branches/1', { quantity: 1, expectedLotQuantity: 9, ...LOST })).status, 409)
     const before = movements(f).length
@@ -524,6 +516,44 @@ async function main() {
     assert.equal(once.status, 200); assert.equal(again.json.replayed, true)
     assert.equal(stock(f).lot10, 1)
     assert.equal(movements(f).length, before + 1, 'the retried PATCH is applied once')
+  })
+
+  // Until 31 Dec 2026 the branch stopped at zero while the date lost all its units, so the movement told more units than the branch gave.
+  await check('received dates that hold more than the branch: a Set the branch cannot give is refused by every road, and nothing is written', async () => {
+    const f = seeded()
+    seedFixture(f.sql, () => f.sql.exec('UPDATE branch_stock SET quantity=2 WHERE product_id=1 AND branch_id=1; UPDATE products SET stock_quantity=2 WHERE id=1'))
+    const before = stock(f)
+    assert.deepEqual(before, { lot10: 3, lot11: 7, branch: 2, product: 2, held: 0 }, 'the dates hold 10, the branch 2')
+    const refusal = { status: 409, code: 'stock_dates_over_branch' }
+    const roads = {
+      'one date, the received-date window': () => send(f, 'PATCH', '/api/batches/11/branches/1', { quantity: 0, ...LOST }),
+      'one date, the stock window': () => send(f, 'POST', '/api/inventory/adjust', setLot('over-branch-one-1', 0)),
+      'one date, set aside as damaged': () => send(f, 'POST', '/api/inventory/adjust', setLot('over-branch-tag-1', 0, { conditionTag: 'broken' })),
+      'several dates': () => send(f, 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: 1, branchId: 1, lots: [{ batchId: 10, quantity: 2, expectedLotQuantity: 3 }, { batchId: 11, quantity: 0, expectedLotQuantity: 7 }],
+        expectedBranchQuantity: 2, ...LOST, client_request_id: 'over-branch-many1' }),
+    }
+    for (const [road, press] of Object.entries(roads)) {
+      const res = await press()
+      assert.deepEqual({ status: res.status, code: res.json.code }, refusal, `${road}: ${JSON.stringify(res.json)}`)
+      assert.match(res.json.error, /^The received dates of this product hold more than the branch\. Nothing was changed\. /, road)
+      assert.deepEqual(stock(f), before, road)
+      assert.equal(movements(f).length, 0, road)
+      assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM action_history').get().n + f.sql.prepare('SELECT COUNT(*) n FROM stock_lot_adjustment_operations').get().n, 0, road)
+    }
+    // What the branch can give is still given, and a raised date needs nothing from it.
+    const lowered = await send(f, 'PATCH', '/api/batches/11/branches/1', { quantity: 5, ...LOST })
+    assert.equal(lowered.status, 200, JSON.stringify(lowered.json))
+    assert.deepEqual(stock(f), { lot10: 3, lot11: 5, branch: 0, product: 0, held: 0 })
+    assert.equal((await undo(f, lowered.json.action_history_id, 0)).status, 200)
+    assert.deepEqual(stock(f), before)
+    assert.equal((await send(f, 'PATCH', '/api/batches/10/branches/1', { quantity: 4, ...LOST })).status, 200)
+    assert.deepEqual(stock(f), { lot10: 4, lot11: 7, branch: 3, product: 3, held: 0 })
+    // What the sentence tells to do: a product import that gives the branch's own figure fits the dates to it, and the Set then goes through.
+    await load('lib/stockTransaction.ts').executeStockTransaction(new (load('lib/db.ts').D1Compat)(f.env.DB),
+      load('lib/productBatches.ts').planReconcileBranchSnapshot({ productId: 1, branchId: 1, quantity: 3, receivedDate: '2026-12-31' }), 'retry')
+    assert.deepEqual(stock(f), { lot10: 3, lot11: 0, branch: 3, product: 3, held: 0 })
+    assert.equal((await send(f, 'PATCH', '/api/batches/10/branches/1', { quantity: 0, ...LOST })).status, 200)
+    assert.deepEqual(stock(f), { lot10: 0, lot11: 0, branch: 0, product: 0, held: 0 })
   })
 
   await check('the stock ledger refuses to revert a scoped Set or its undo counter', async () => {

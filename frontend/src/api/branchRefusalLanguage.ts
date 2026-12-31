@@ -41,6 +41,8 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
   // A Save that is still being recorded, and a create whose result is unknown (lib/productWrites.ts). Stock lines localize these codes themselves.
   stock_request_in_flight: 'request_still_saving',
   product_create_outcome_unknown: 'product_save_result_unknown',
+  // A Set by received date the branch cannot give (lib/stockLotAdjustment.ts datesOverBranch).
+  stock_dates_over_branch: 'stock_dates_over_branch',
   date_window_reversed: 'date_window_reversed',
   // The reason of a dated count or of a merge of duplicate rows, edited in Stock Change (PATCH /inventory/movements/:id/reason).
   movement_reason_locked: 'movement_reason_locked',
