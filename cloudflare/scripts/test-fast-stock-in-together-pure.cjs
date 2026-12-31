@@ -512,6 +512,21 @@ async function lostWrites() {
   }
 }
 
+/** A group takes the write lock at its start, and a busy one waits its turn as a single write does. */
+async function busyGroup() {
+  const { server, db, insert, rows, run, together } = rig()
+  const release = server.holdWriteLock()
+  setTimeout(release, 120)
+  const outcomes = await run(() => together(outcomesOf([
+    () => db.batch([insert('a'), insert('a2')]), () => db.batch([insert('b'), insert('b2')]), () => db.batch([insert('c'), insert('c2')]),
+  ])))
+  assert.deepEqual(outcomes.map((o) => (o === 'ok' ? o : o.message)), ['ok', 'ok', 'ok'])
+  assert.deepEqual(rows(), ['a', 'a2', 'b', 'b2', 'c', 'c2'], 'all is saved once')
+  const begins = server.stats.bodies.flatMap((body) => body.requests.flatMap((r) => (r.batch ? r.batch.steps : [])).map((s) => s.stmt.sql).filter((sql) => /^BEGIN/.test(sql)))
+  assert.ok(begins.length > 1, 'the group was sent again while the database was busy')
+  assert.deepEqual([...new Set(begins)], ['BEGIN IMMEDIATE'])
+}
+
 /** A transaction holds at most 150 statements; a write larger than that goes alone; the rest follow in the order of the tasks. */
 async function sizeLimit() {
   for (const [sizes, expected] of [[[70, 70, 80], [2, 1]], [[200, 2, 2], [1, 2]], [[2, 200, 2], [1, 1, 1]]]) {
@@ -524,11 +539,56 @@ async function sizeLimit() {
   }
 }
 
+/** A server that answers every SAVEPOINT step with an error. */
+function refuseSavepoints(world) {
+  const answer = world.server.fetch
+  const prepare = world.server.db.prepare.bind(world.server.db)
+  world.server.db.prepare = (sql) => {
+    if (/^SAVEPOINT /.test(sql)) throw new Error('SQL input error: unsupported statement')
+    return prepare(sql)
+  }
+  world.server.fetch = async (url, init) => {
+    const body = await (await answer(url, init)).json()
+    for (const result of body.results) {
+      for (const error of result.response?.result?.step_errors ?? []) if (error && /unsupported statement/.test(error.message)) error.code = 'SQL_INPUT_ERROR'
+    }
+    return new Response(JSON.stringify(body), { status: 200 })
+  }
+}
+
+/** A server without SAVEPOINT: every line of a shared trip is refused, the claims of the lines included, so nothing is saved. */
+async function savepointRefused() {
+  for (const count of [3, 24]) {
+    const world = await boot('turso')
+    try {
+      const lines = await many(count, 'both')(world)
+      refuseSavepoints(world)
+      const before = dump(world.data)
+      // At once, and again when a claim would be old enough to be taken over: nothing is left behind, so both answer the same.
+      for (const turn of ['first', 'at once', 'later']) {
+        if (turn === 'later') await age(world)
+        const from = world.server.stats.bodies.length
+        const answer = await world.send('POST', URL_COMMIT, { lines })
+        assert.equal(answer.status, 200, answer.text.slice(0, 300))
+        assert.deepEqual(answer.json.results, lines.map((line) => ({
+          ok: false, key: line.key, error: 'Stock recording is temporarily unavailable. Keep this form open and try again.', code: 'stock_receipt_unavailable',
+        })), `${count} lines, ${turn}`)
+        const after = dump(world.data)
+        for (const table of Object.keys(before)) assert.deepEqual(after[table], before[table], `${count} lines, ${turn}: table ${table}`)
+        const groups = world.server.stats.bodies.slice(from).filter((body) => JSON.stringify(body).includes('SAVEPOINT w0'))
+        assert.equal(groups.length, 1, `${count} lines, ${turn}: the refused group is not sent again`)
+      }
+    } finally {
+      world.close()
+    }
+  }
+}
+
 async function main() {
   // A check that waits for ever leaves Node with nothing to do, which would end as success.
   let finished = false
   process.on('exit', () => { if (!finished) { console.error('a check never ended'); process.exitCode = 1 } })
-  for (const [name, check] of Object.entries({ outsideTheScope, insideTheScope, refusedInTheMiddle, theWholeTransactionUndone, commitFails, lostWrites, sizeLimit, settledBetweenGroups, grouping, comparison, trips, freePlan, lostAnswer, twoPeople })) {
+  for (const [name, check] of Object.entries({ outsideTheScope, insideTheScope, refusedInTheMiddle, theWholeTransactionUndone, commitFails, lostWrites, sizeLimit, busyGroup, settledBetweenGroups, grouping, comparison, trips, freePlan, lostAnswer, twoPeople, savepointRefused })) {
     if (process.env.ONLY && !process.env.ONLY.split(',').includes(name)) continue
     await check()
     console.log(`ok ${name}`)

@@ -393,11 +393,7 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): LibsqlDriver {
     if (stepResults[commit] === null) {
       throw rolledBack ? nothingSaved() : undecodable(writes)
     }
-    try {
-      return stepResults.slice(ATOMIC_FIRST_STATEMENT, commit).map((result) => toResult(result as HranaStmtResult))
-    } catch {
-      throw undecodable(writes)
-    }
+    return rows(stepResults.slice(ATOMIC_FIRST_STATEMENT, commit), writes)
   }
 
   return Object.assign(driver, { atomicEach })

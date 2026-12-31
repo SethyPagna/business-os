@@ -153,23 +153,6 @@ export function stockInCommitSessionRefusal(lines: StockInCommitLine[], raw: unk
   return null
 }
 
-// POST /api/inventory/fast-stock-in/commit -- body: { lines: StockInCommitLine[], session?: StockInCommitSession }.
-// Lines are saved in order, and two lines on the same product never overlap (each kernel call reads and then
-// writes). On Turso, neighbouring lines that cannot touch each other run at the same time (joinKeys below). A
-// failure on one line does not stop the rest -- exactly the old per-line
-// loop's behaviour, where each `await adjustStock(...)`/`await
-// receiveBatchStock(...)` sat in its own try/catch and the for-loop kept
-// going after a caught error. `results` always has one entry per input line,
-// in the same order, so the caller can map status back onto its own list by
-// index without depending on `key`.
-// Lines past the plan's stockInLinesPerRequest are answered 'deferred' in
-// that same one-entry-per-line shape and are NEVER attempted: no permission
-// check, no read, no write. Only a prefix is attempted, so what the client
-// re-sends is the untouched tail, still in its original order.
-// Exported separately from the route registration so scripts/test-fast-stock-in-commit-pure.cjs
-// can call it directly with a fake Context, the same way runAdjustAction and
-// runReceiveBatchAction are tested -- no real Hono app.request() round trip
-// needed to exercise the ordering/permission/kernel-parity behaviour.
 // What two lines must not share to run at the same time: the product and the request id. null: the line runs alone.
 // Only receipts that write one product's stock once; a removal, a Set, a changed pricing block, a correction, a count
 // approval line and a tagged receipt (a second movement after the first) keep their place in the order.
@@ -198,11 +181,31 @@ function groupEnd(lines: StockInCommitLine[], from: number, limit: number): numb
 
 type RunTogether = <T>(tasks: Array<() => Promise<T>>) => Promise<T[]>
 
+// POST /api/inventory/fast-stock-in/commit -- body: { lines: StockInCommitLine[], session?: StockInCommitSession }.
+// Lines are saved in order, and two lines on the same product never overlap (each kernel call reads and then
+// writes). On Turso, neighbouring lines that cannot touch each other run at the same time (joinKeys above). A
+// failure on one line does not stop the rest -- exactly the old per-line
+// loop's behaviour, where each `await adjustStock(...)`/`await
+// receiveBatchStock(...)` sat in its own try/catch and the for-loop kept
+// going after a caught error. `results` always has one entry per input line,
+// in the same order, so the caller can map status back onto its own list by
+// index without depending on `key`.
+// Lines past the plan's stockInLinesPerRequest are answered 'deferred' in
+// that same one-entry-per-line shape and are NEVER attempted: no permission
+// check, no read, no write. A line that runs out of the request's query budget
+// is answered 'deferred' too, and so is all after its group; inside a group the
+// lines behind it may already be saved. The client re-sends by position, only
+// the deferred lines, in their original order.
+// Exported separately from the route registration so scripts/test-fast-stock-in-commit-pure.cjs
+// can call it directly with a fake Context, the same way runAdjustAction and
+// runReceiveBatchAction are tested -- no real Hono app.request() round trip
+// needed to exercise the ordering/permission/kernel-parity behaviour.
 export async function runStockInCommit(c: InventoryContext, lines: StockInCommitLine[]): Promise<StockInCommitLineResult[]> {
   // call_counting ON raises the cap to the call-counted N (planTier.ts stockInLinesPerRequestByCalls); a context without the resolver keeps the old cap.
   const limits = getPlanLimits(c.env)
   const metrics = (c as unknown as { get(key: string): unknown }).get('requestMetrics') as { callCounting?: () => Promise<boolean> } | undefined
   const cap = (await metrics?.callCounting?.()) === true ? limits.stockInLinesPerRequestByCalls : limits.stockInLinesPerRequest
+  // With a higher line limit on a plan with 50 calls a whole group can be put off: measure before raising it.
   // Lines run together only where their reads and writes can share trips (lib/sql/coalesce.ts, Turso), on any plan.
   const together = c.env.DB_BACKEND && cap > 1 ? (globalThis as unknown as Record<symbol, RunTogether | undefined>)[Symbol.for('business-os.write-trips.v1')] : undefined
   const attempted = Math.min(cap, lines.length)
