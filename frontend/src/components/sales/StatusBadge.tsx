@@ -86,10 +86,10 @@ function Chip({ s, t }: { s: SaleStatus; t?: TranslateFn }) {
   )
 }
 
-/** Under a sale's total: what the customer still owes, and nothing when nothing is owed. */
+/** Under a sale's total: what the customer still owes, and nothing when nothing is owed. One short word: on a phone a longer one pushes the tags away. */
 export function StillOwed({ sale, t, fmtUSD }: { sale: SaleOwedRow; t: (key: string) => string | undefined; fmtUSD: (value: number) => string }) {
   const { owedUsd } = saleOwed(sale)
-  return owedUsd > 0 ? <div className="whitespace-nowrap text-xs font-medium text-orange-700 dark:text-orange-300">{t('not_paid_owed') || 'Still owed'} {fmtUSD(owedUsd)}</div> : null
+  return owedUsd > 0 ? <div className="whitespace-nowrap text-xs font-medium text-orange-700 dark:text-orange-300">{t('owes') || 'Owes'} {fmtUSD(owedUsd)}</div> : null
 }
 
 export default function StatusBadge({ sale, status, t }: StatusBadgeProps) {
