@@ -42,20 +42,19 @@ async function main() {
   const bindings = { PLAN_TIER: 'paid', SPEED_KEY: KEY, BUSINESS_OS_ORGANIZATION_SLUG: 'business-os', BUSINESS_OS_ORGANIZATION_NAME: 'Business OS' }
   // As scripts/speed/deploy.cjs publishes them: the D1 is the target of the first one's copy and the database of the second.
   const mf = new Miniflare({ log: new Log(LogLevel.ERROR), workers: [
-    { name: 'turso', ...common, d1Databases: { DB_COPY_TARGET: 'speed-d1' }, bindings: { ...bindings, DB_BACKEND: 'libsql', TURSO_DB_URL: TURSO.url, TURSO_AUTH_TOKEN: TURSO.token }, outboundService: outbound(() => { toTurso += 1 }) },
-    { name: 'd1', ...common, d1Databases: { DB: 'speed-d1' }, bindings, outboundService: outbound(() => { fromD1Side += 1 }) },
+    { name: 'turso', routes: ['turso.example.workers.dev/*'], ...common, d1Databases: { DB_COPY_TARGET: 'speed-d1' }, bindings: { ...bindings, DB_BACKEND: 'libsql', TURSO_DB_URL: TURSO.url, TURSO_AUTH_TOKEN: TURSO.token }, outboundService: outbound(() => { toTurso += 1 }) },
+    { name: 'd1', routes: ['d1.example.workers.dev/*'], ...common, d1Databases: { DB: 'speed-d1' }, bindings, outboundService: outbound(() => { fromD1Side += 1 }) },
   ] })
   try {
-    const side = async (name, worker) => {
-      const fetcher = await mf.getWorker(worker)
+    const side = (name, worker) => {
       const host = `${worker}.example.workers.dev`
       const origin = `https://admin.${host}`
-      const send = async (method, url, { body, cookie, key = KEY } = {}) => answerOf(await fetcher.fetch(`https://${host}${url}`, {
+      const send = async (method, url, { body, cookie, key = KEY } = {}) => answerOf(await mf.dispatchFetch(`https://${host}${url}`, {
         method, headers: { 'x-speed-key': key, 'x-speed-trips': 'yes', 'content-type': 'application/json', 'sec-fetch-site': 'same-origin', origin, ...(cookie ? { cookie } : {}) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }) }))
       return { name, origin, send }
     }
-    const sides = [await side('Turso', 'turso'), await side('D1', 'd1')]
+    const sides = [side('Turso', 'turso'), side('D1', 'd1')]
     // In the workflow's order: both Workers reach their empty databases first, then the shop is filled in.
     for (const { send } of sides) {
       await started((key) => send('GET', '/__speed/ping', { key }), KEY, { tries: 1 })
