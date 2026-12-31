@@ -54,7 +54,7 @@ for (const text of ['s', 'se', 'la ro', ' se ', 'ស្']) assert.equal(posSearc
 for (const text of ['', 'ser', 'la roche', 'se cream', '12', 'a1', '3ce']) assert.equal(productSearchDelay(text, 200), 200, `"${text}" waits as usual`)
 assert.equal(productSearchDelay('se', 1000), 1000, 'never shorter than the page waits')
 assert.equal(posSearchDebounceMs('A1', 'A1'), 0, 'a short scanned code does not wait')
-for (const page of ['products/Products', 'products/ProductsImageOnlyView', 'inventory/Inventory', 'inventory/FastStockInModal', 'branches/TransferModal', 'promotions/PromotionsPage', 'sales/SaleDetailModal']) {
+for (const page of ['products/Products', 'products/ProductsImageOnlyView', 'inventory/Inventory', 'inventory/FastStockInModal', 'promotions/PromotionsPage', 'sales/SaleDetailModal']) {
   assert.match(readFileSync(new URL(`../src/components/${page}.tsx`, import.meta.url), 'utf8'), /productSearchDelay\((search|text|query), /, `${page} asks the server for a short text only after the longer pause`)
 }
 assert.equal(posSearchDebounceMs('6001234567890', '6001234567890'), 0, 'a scanned code does not wait')

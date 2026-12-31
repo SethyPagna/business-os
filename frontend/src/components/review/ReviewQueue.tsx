@@ -402,7 +402,7 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
   const rowTitle = (row: PendingActionRow): string => row.summary || `${entityFieldLabel(row.entity_type, tr)}${row.entity_id != null ? ` #${row.entity_id}` : ''}`
 
   const pager = messages && (pageNumber > 1 || hasMore) ? (
-    <PaginationControls compact rangeAsPageSize totalItemsKnown={false} page={pageNumber} pageSize={MESSAGES_A_PAGE} pageItems={rows.length} hasNext={hasMore && !loading} onPageChange={setPageNumber} t={t} />
+    <PaginationControls compact rangeAsPageSize editablePageInput={false} totalItemsKnown={false} page={pageNumber} pageSize={MESSAGES_A_PAGE} pageItems={rows.length} hasNext={hasMore && !loading} onPageChange={setPageNumber} t={t} />
   ) : null
 
   return (

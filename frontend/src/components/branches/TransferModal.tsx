@@ -33,7 +33,6 @@ import {
 import { getProductBatches, getTrackedBatchProductIds } from '../../api/batchesTransport.ts'
 import type { ProductBatch } from '../../api/batchesTransport.ts'
 import { useDebouncedValue } from '../products/helpers/productPageHelpers.ts'
-import { productSearchDelay } from '../../utils/productSearchDelay.ts'
 import { createRowSearch } from '../../utils/rowSearch.ts'
 import { productSearchRequest, rankedSearchOverride, useProductSearchIndex } from '../../api/productSearchIndex.ts'
 import AppSelect, { type AppSelectOption } from '../shared/AppSelect.tsx'
@@ -309,7 +308,7 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
   const [fromBranch, setFromBranch] = useState(initialDraft?.fromBranch || '')
   const [toBranch, setToBranch] = useState(initialDraft?.toBranch || '')
   const [search, setSearch] = useState(initialDraft?.search || '')
-  const debouncedSearch = useDebouncedValue(search, productSearchDelay(search, TRANSFER_SEARCH_DEBOUNCE_MS))
+  const debouncedSearch = useDebouncedValue(search, TRANSFER_SEARCH_DEBOUNCE_MS)
   const [products, setProducts] = useState<TransferProduct[]>([])
   const [selectedProduct, setSelectedProduct] = useState<TransferProduct | null>(null)
   const [quantity, setQuantity] = useState('')

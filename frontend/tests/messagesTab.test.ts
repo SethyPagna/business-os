@@ -59,6 +59,7 @@ try {
   const whole = await mount('full', (_scope, page) => ({ data: page30, has_more: page === 1 }))
   assert.equal(buttons(whole.surface, words.next).length, 2, 'above and below the list')
   assert.ok(buttons(whole.surface, words.next).every((button) => button.getAttribute('disabled') === null))
+  assert.equal(whole.surface.findAll((node) => node.tagName === 'INPUT').length, 0, 'no page number to type: an empty page far away would be read back one by one')
   await whole.surface.click(buttons(whole.surface, words.next)[1])
   assert.deepEqual(whole.reads.at(-1), ['for_me', 2])
   assert.ok(buttons(whole.surface, words.next).every((button) => button.getAttribute('disabled') !== null), 'a full last page offers no empty one')

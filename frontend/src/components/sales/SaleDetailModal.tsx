@@ -903,6 +903,7 @@ export default function SaleDetailModal({
       return undefined
     }
     setAddCandidates([])
+    setAddSearching(true) // the pause counts as searching: "No products matched" is an answer, never the wait for one
     const timer = window.setTimeout(() => { void loadAddProductSearchPage(text, 1, false) }, productSearchDelay(text, 300))
     return () => { window.clearTimeout(timer); ++addSearchSeqRef.current }
     // The request function deliberately belongs to this effect's render. Its

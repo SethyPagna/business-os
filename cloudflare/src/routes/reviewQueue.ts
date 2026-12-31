@@ -116,6 +116,7 @@ function isCostMarkRequest(row: PendingActionRow): boolean {
   if (row.section !== 'products' || row.action_type !== 'conflict_mark' || row.entity_type !== 'product') return false
   try { return (JSON.parse(row.payload_json || '{}') as { mark?: unknown }).mark === 'zero_cost_confirmed' } catch { return true }
 }
+const mayAnswerDiscounts = async (user: SessionUser): Promise<boolean> => (await import('../lib/discountApproval')).canApproveDiscount(user)
 const costMarkHiddenFrom = (user: SessionUser, row: PendingActionRow): boolean => !canViewAcquisitionCosts(user) && isCostMarkRequest(row)
 
 // A discount asked at the till is answered here like any other request, but it is stored, shown and recorded by its own module, which is only loaded for such a row: many tests
@@ -281,7 +282,7 @@ app.get('/', async (c) => {
   const user = c.get('user')
   const forMe = c.req.query('scope') === 'for_me'
   if (forMe && !hasPermission(user, 'review')) return c.json(pageBody([], page))
-  const options: ListPendingActionsOptions = { status, section, excludeCostMarks: !canViewAcquisitionCosts(user), page, ...(forMe ? { waitingFor: Number(user.id) } : {}) }
+  const options: ListPendingActionsOptions = { status, section, excludeCostMarks: !canViewAcquisitionCosts(user), page, ...(forMe ? { waitingFor: Number(user.id), excludeDiscounts: !(await mayAnswerDiscounts(user)) } : {}) }
   const rows = fields === 'targets' ? await listPendingActionTargets(c.env, options) : await rowsShown(await listPendingActions(c.env, options), user)
   return c.json(pageBody(rows, page))
 })
@@ -289,7 +290,7 @@ app.get('/', async (c) => {
 // The number on the Messages tab: what this reviewer may answer and did not ask.
 app.get('/waiting-count', async (c) => {
   const user = c.get('user')
-  const count = hasPermission(user, 'review') ? await countWaitingPendingActions(c.env, Number(user.id), !canViewAcquisitionCosts(user)) : 0
+  const count = hasPermission(user, 'review') ? await countWaitingPendingActions(c.env, Number(user.id), { excludeCostMarks: !canViewAcquisitionCosts(user), excludeDiscounts: !(await mayAnswerDiscounts(user)) }) : 0
   return c.json({ success: true, count })
 })
 

@@ -37,7 +37,7 @@ const lib = load('lib/pendingActions.ts', { './db': { getDb: () => dbForLib } })
 const holds = (user, key) => user.review === 'full' && key === 'review'
 const route = load('routes/reviewQueue.ts', {
   '../lib/pendingActions': lib,
-  '../lib/discountApproval': { reviewRowShown: (row) => row },
+  '../lib/discountApproval': { reviewRowShown: (row) => row, canApproveDiscount: (user) => user.review === 'full' && user.seesCost !== false },
   '../lib/auth': { requireAuth: async (c, next) => { c.set('user', c.env.user); await next() } },
   '../lib/permissions': { hasPermission: holds, getPermissionTier: (user, key) => key === 'review' ? user.review : 'full', getActionTier: () => 'full' },
   '../lib/acquisitionCostAccess': { acquisitionCostResponses: async (_c, next) => next(), canViewAcquisitionCosts: (user) => user.seesCost !== false, hasAcquisitionCostInput: () => false },
@@ -115,6 +115,15 @@ async function main() {
   }
   for (const id of costMarks) assert.strictEqual((await call(REVIEWER_WITHOUT_COST, `/${id}`)).status, 404)
   console.log('PASS a cost question is neither listed, counted nor opened without the right to see cost')
+
+  const forMeOf = async (user) => {
+    const ids = []
+    for (let page = 1; ; page++) { const { body } = await call(user, `/?scope=for_me&page=${page}`); ids.push(...body.data.map((row) => row.id)); if (!body.has_more) return ids }
+  }
+  const answerable = await forMeOf(REVIEWER), restricted = await forMeOf(REVIEWER_WITHOUT_COST)
+  for (const id of [fresh, toAll]) assert.ok(answerable.includes(id) && !restricted.includes(id), `${id}: a discount waits only for a person who may answer it`)
+  assert.deepStrictEqual([await waiting(REVIEWER), await waiting(REVIEWER_WITHOUT_COST)], [answerable.length, restricted.length], 'the number is the length of the list')
+  console.log('PASS a discount waits, and is counted, only for a person who may answer it')
 
   statements.length = 0
   await call(REVIEWER, '/?status=all&page=1')

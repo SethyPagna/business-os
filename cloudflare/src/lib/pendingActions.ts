@@ -198,6 +198,8 @@ export interface ListPendingActionsOptions {
    * request itself says a product costs $0, so it is hidden from that reader's lists, counts and badges (owner rule: cost stays private).
    */
   excludeCostMarks?: boolean
+  /** Leaves out what waits for a yes to a discount: for a reviewer who may not answer one (lib/discountApproval.ts canApproveDiscount). */
+  excludeDiscounts?: boolean
   /** Only what waits for this user: open, asked by somebody else, a discount still in time. */
   waitingFor?: number
   /**
@@ -233,8 +235,10 @@ const WAITING_SQL = `status = 'open' AND requested_by IS NOT @waitingFor
     THEN created_at > datetime('now', '-${DISCOUNT_REQUEST_MINUTES} minutes') AND COALESCE(json_extract(payload_json, '$.send_to'), @waitingFor) = @waitingFor
     ELSE 1 END`
 
-export async function countWaitingPendingActions(env: Env, waitingFor: number, excludeCostMarks: boolean): Promise<number> {
-  const row = await getDb(env).prepare(`SELECT COUNT(*) AS n FROM pending_actions WHERE ${WAITING_SQL}${excludeCostMarks ? ` AND ${NOT_COST_MARK_SQL}` : ''}`)
+const NOT_DISCOUNT_SQL = "NOT (section = 'pos' AND action_type = 'discount')"
+
+export async function countWaitingPendingActions(env: Env, waitingFor: number, leave: Pick<ListPendingActionsOptions, 'excludeCostMarks' | 'excludeDiscounts'>): Promise<number> {
+  const row = await getDb(env).prepare(`SELECT COUNT(*) AS n FROM pending_actions WHERE ${WAITING_SQL}${leave.excludeCostMarks ? ` AND ${NOT_COST_MARK_SQL}` : ''}${leave.excludeDiscounts ? ` AND ${NOT_DISCOUNT_SQL}` : ''}`)
     .get<{ n: number }>({ waitingFor })
   return row?.n ?? 0
 }
@@ -261,6 +265,7 @@ async function selectPendingActions<Row>(env: Env, options: ListPendingActionsOp
     params.requestedBy = options.requestedBy
   }
   if (options.excludeCostMarks) clauses.push(NOT_COST_MARK_SQL)
+  if (options.excludeDiscounts) clauses.push(NOT_DISCOUNT_SQL)
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''
   const order = options.page == null ? 'ORDER BY created_at DESC, id DESC'
     : `ORDER BY id DESC LIMIT ${MESSAGES_PAGE_SIZE + 1} OFFSET ${(options.page - 1) * MESSAGES_PAGE_SIZE}`
