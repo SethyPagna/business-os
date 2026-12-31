@@ -6398,7 +6398,7 @@ app.get('/', async (c) => {
               )
             ORDER BY a.id DESC LIMIT 1
           ),0)=1 THEN 1 ELSE 0 END AS payment_correction_allowed
-      FROM sales s
+      FROM sales s${byId ? ' NOT INDEXED' : ''}
       LEFT JOIN customers c ON c.id = s.customer_id
       LEFT JOIN delivery_contacts dc ON dc.id = s.delivery_contact_id AND COALESCE(s.is_delivery, 0) <> 0
       WHERE ${conditions.join(' AND ')}

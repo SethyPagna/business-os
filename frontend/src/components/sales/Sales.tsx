@@ -2270,7 +2270,13 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
   }
   const readWholeExport = async ({ signal, onProgress }: ExportRequest) => {
     if (!wholeExport) return { rows: [], total: 0, stopped: true }
-    const answer = await getSalesExportList(wholeExport.filters, wholeExport.direction, { signal, onProgress })
+    const read = await getSalesExportList(wholeExport.filters, wholeExport.direction, { signal, onProgress })
+    const stillCurrent = () => {
+      if (read.stillCurrent()) return true
+      notify(translateOr('export_stopped', 'Export stopped. No file was saved.', 'ការនាំចេញបានឈប់។ មិនបានរក្សាទុកឯកសារទេ។'), 'error')
+      return false
+    }
+    const answer = { ...read, stillCurrent }
     // A sale can be several rows of the file, so whether all arrived is judged on the sales, before they become rows.
     if (exportIsCut(answer)) return answer
     const rows = buildSaleExportRows(normalizeSaleRows(answer.rows))

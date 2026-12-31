@@ -42,7 +42,7 @@ delivery_contact_name TEXT, delivery_contact_phone TEXT, sale_status TEXT);
 INSERT INTO delivery_contacts VALUES(1,'ដារ៉ា','0012034567');
 INSERT INTO sales VALUES(1,NULL,1,1,NULL,'  ','completed'),(2,NULL,1,1,'Original name','000123','completed'),
 (3,NULL,1,0,NULL,NULL,'completed'),(4,NULL,99,1,NULL,NULL,'completed'),(5,NULL,1,1,'','00456','completed');`)
-const sql = query.replace("${conditions.join(' AND ')}", '1=1').replace('${orderSql}', 's.id ASC')
+const sql = query.replace("${conditions.join(' AND ')}", '1=1').replace('${orderSql}', 's.id ASC').replace("${byId ? ' NOT INDEXED' : ''}", ' NOT INDEXED')
 assert.ok(!sql.includes('${'), 'unresolved query template')
 ;(async () => {
 const rows = await shape(db.prepare(sql).all({limit:20,offset:0}), new Map(), new Map(), new Map(), 1,

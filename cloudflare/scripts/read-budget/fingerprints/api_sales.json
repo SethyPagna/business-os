@@ -1996,5 +1996,31 @@
    "14f7288fdd70",
    "INSERT INTO quota_usage (resource, window_key, used, updated_at) VALUES (?1, ?2, ?3, CURRENT_TIMESTAMP) ON CON"
   ]
+ ],
+ "sales-export-step-by-status": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "9d58aa10b960",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
+  ],
+  [
+   "59aebb0cdddb",
+   "SELECT s.*, CASE WHEN COALESCE(c.is_anonymous,0)=1 THEN NULL ELSE c.membership_number END AS customer_membersh"
+  ],
+  [
+   "59b5f9e8097d",
+   "SELECT si.*, CASE WHEN trim(COALESCE(CASE WHEN si.branch_id IS ss.branch_id THEN ss.branch_name END,''),char(9"
+  ],
+  [
+   "d2134297e154",
+   "SELECT s.id AS sale_id, (SELECT COUNT(*) FROM sale_amendments sa WHERE sa.sale_id = s.id AND NOT ( sa.group_id"
+  ],
+  [
+   "ba64420cf995",
+   "SELECT id,sale_id,total_refund_usd,total_refund_khr,(CASE WHEN returns.refund_currency IS NULL THEN CASE WHEN "
+  ]
  ]
 }

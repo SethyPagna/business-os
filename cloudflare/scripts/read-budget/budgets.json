@@ -881,6 +881,7 @@
     {"id":"w-discount-ask-3-lines","method":"POST","route":"/api/sales/discount-requests","params":"","status":200,"cold_calls_max":24,"rows_max":206,"rows_max_analyze":206,"rows_written_max":20,"class":"N","expect":"ok"},
     {"id":"w-discount-request-read","method":"GET","route":"/api/sales/discount-requests/:id","params":"","status":200,"cold_calls_max":6,"rows_max":28,"rows_max_analyze":28,"rows_written_max":8,"class":"N","expect":"ok"},
     {"id":"w-discount-requests-waiting","method":"GET","route":"/api/sales/discount-requests","params":"","status":200,"cold_calls_max":5,"rows_max":27,"rows_max_analyze":27,"rows_written_max":8,"class":"N","expect":"ok"},
-    {"id":"w-discount-request-end","method":"POST","route":"/api/sales/discount-requests/:id/end","params":"","status":200,"cold_calls_max":7,"rows_max":39,"rows_max_analyze":39,"rows_written_max":17,"class":"N","expect":"ok"}
+    {"id":"w-discount-request-end","method":"POST","route":"/api/sales/discount-requests/:id/end","params":"","status":200,"cold_calls_max":7,"rows_max":39,"rows_max_analyze":39,"rows_written_max":17,"class":"N","expect":"ok"},
+    {"id":"sales-export-step-by-status","method":"GET","route":"/api/sales","params":"status=completed&afterId=0&limit=100","status":200,"cold_calls_max":13,"rows_max":2111,"rows_max_analyze":2017,"rows_written_max":8,"class":"N","expect":"ok","pins":[{"match":"INDEXED BY idx_sale_bulk_members_sale","index":"idx_sale_bulk_members_sale"}]}
   ]
 }

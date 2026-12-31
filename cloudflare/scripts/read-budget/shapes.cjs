@@ -123,6 +123,8 @@ function getEntries(ctx) {
     // sales
     ['sales list today', `/api/sales?page=1&limit=20&${R(T, T)}`], ['sales list 30d', `/api/sales?page=1&limit=20&${R(M, T)}`], ['sales list all-time', '/api/sales?page=1&limit=20'],
     ['sales list search all-time', '/api/sales?page=1&limit=20&search=Customer%2012'], ['sales list receipt search', '/api/sales?page=1&limit=20&search=R0100005'],
+    // One step of the whole export with a status chosen: it must walk by id, not read every sale of that status again.
+    ['sales export step by status', '/api/sales?status=completed&afterId=0&limit=100'],
     ['sales/stats today', `/api/sales/stats?${R(T, T)}`], ['sales/stats 30d', `/api/sales/stats?${R(M, T)}`], ['sales/stats all-time', '/api/sales/stats'], ['sales/stats search', '/api/sales/stats?search=Customer%2012'],
     ['sales/stats-strip today', `/api/sales/stats-strip?${R(T, T)}`], ['sales/stats-strip 30d', `/api/sales/stats-strip?${R(M, T)}`],
     ['sales/stats stored 1d', H(T), stored], ['sales/stats stored 7d', H(W), stored], ['sales/stats stored 30d', H(M), stored], ['sales/stats stored 90d', H(D90), stored],
