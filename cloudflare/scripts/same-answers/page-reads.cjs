@@ -1,6 +1,6 @@
 'use strict'
 // Rows read by what a person does on the pages, on the large made-up shop of the read budget: opening a page, coming back to it with nothing changed, one filter
-// more, coming back after a sale and after an expense made elsewhere. The requests are the ones the built page really sent (seen in a browser, 31 Dec 2026).
+// more, coming back after a sale, an expense and a stock-in made elsewhere. The requests are the ones the built page really sent (seen in a browser, 31 Dec 2026).
 //   node scripts/same-answers/page-reads.cjs [--tier=paid] [--switches=a,b]
 const { bootWorld } = require('../read-budget/world.cjs')
 const { writeShapes } = require('../read-budget/writes.cjs')
@@ -60,9 +60,14 @@ async function main() {
     await round('settled', PAGES)
     await write('w-fee')
     await round('after an expense', PAGES)
-    const NAMES = ['first', 'again', 'after a sale', 'after an expense']
-    console.log(`Rows read, large shop (${option('tier', 'paid')}); "=" the answer was the same as the time before\npage | request | ${NAMES.join(' | ')}`)
-    for (const [key, seen] of [...rows].sort((a, b) => (b[1].again?.rows ?? 0) - (a[1].again?.rows ?? 0))) console.log(`${key} | ${NAMES.map((name) => (seen[name] ? `${seen[name].rows}${seen[name].same ? '=' : ''} (${seen[name].calls})` : '-')).join(' | ')}`)
+    await round('settled', PAGES)
+    await write('w-fast-stock-in-1-line')
+    await round('after a stock-in', PAGES)
+    const NAMES = ['first', 'again', 'after a sale', 'after an expense', 'after a stock-in']
+    console.log(`Rows read (calls), large shop, ${option('tier', 'paid')}; "=" the answer was the same as the time before\n${NAMES.join(' | ')} | page: request`)
+    const cell = (one) => (one ? `${one.rows}${one.same ? '=' : ''} (${one.calls})` : '-')
+    for (const [key, seen] of [...rows].sort((a, b) => (b[1].again?.rows ?? 0) - (a[1].again?.rows ?? 0))) console.log(`${NAMES.map((name) => cell(seen[name])).join(' | ')} | ${key.replace(' | ', ': ').replace('/api/', '')}`.slice(0, 190))
+    if (process.env.GITHUB_ACTIONS) process.exitCode = 1 // the lane check shows the output of a red line only, and this list is there to be read
   } finally { await world.dispose() }
 }
 main().catch((error) => { console.error(error); process.exit(1) })
