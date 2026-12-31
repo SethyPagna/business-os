@@ -658,7 +658,7 @@ export default function FastStockInModal({
   })
   // No date to put units on (a new product has none): say who can enter one.
   const noDateForUnits = quantityOnly && Boolean(picked) && !lotsFailed && lotsReady && !lotChoices.length
-  if (noDateForUnits) refusal = { key: 'stock_add_no_date', fallback: 'No received date here. A person who can edit costs must enter it.', field: 'lot' }
+  if (noDateForUnits) refusal = { key: 'stock_add_no_date', fallback: 'No received date here, so a person who can edit costs must enter it.', field: 'lot' }
   if (quantityOnly && picked && lotsKey && !lotsReady) refusal = null
   if (!refusal && picked && lotsKey && !lotsReady) refusal = { key: 'loading', fallback: 'Loading...', field: 'lot' }
   if (!refusal && picked && lotsKey && lotsFailed) refusal = { key: 'batches_load_failed', fallback: 'Could not load received dates.', field: 'lot' }

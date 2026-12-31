@@ -307,7 +307,7 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
             </div>
             {supplier && asksSupplier ? <CompactSupplierField id="stock-session-line-supplier" value={supplier.value} onChange={supplier.onChange} tr={tr} required disabled={busy} invalid={supplier.invalid} /> : null}
 
-            {noDate ? <p className="text-sm text-amber-700 dark:text-amber-300">{tr('stock_add_no_date', 'No received date here. A person who can edit costs must enter it.')}</p> : null}
+            {noDate ? <p className="text-sm text-amber-700 dark:text-amber-300">{tr('stock_add_no_date', 'No received date here, so a person who can edit costs must enter it.')}</p> : null}
 
             {mode === 'add' && !quantityOnly ? (
               <>
