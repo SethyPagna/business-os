@@ -9,12 +9,26 @@
    "SELECT namespace, version FROM cache_versions WHERE namespace IN (?)"
   ],
   [
-   "df53ed04ef21",
-   "SELECT p.id, p.name, p.barcode, p.cost_price_usd, p.cost_price_khr, p.selling_price_usd, COALESCE(SUM(bs.quant"
+   "ac257d828077",
+   "SELECT p.id, p.name, p.barcode, p.name_key FROM products p WHERE p.is_active = 1 AND COALESCE(p.is_group, 0) ="
   ],
   [
    "d189820e9395",
    "SELECT cluster_type, cluster_value FROM product_duplicate_dismissals"
+  ],
+  [
+   "51b519882519",
+   "SELECT p.id, p.name, p.barcode, p.cost_price_usd, p.cost_price_khr, p.selling_price_usd, p.image_path, COALESC"
+  ]
+ ],
+ "products-possible-duplicates-of-the-rows-of-a-list": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "57aeca0de07e",
+   "SELECT p.id, p.name, p.barcode FROM products p WHERE ltrim(lower(replace(replace(trim(COALESCE(p.barcode, ''))"
   ]
  ]
 }
