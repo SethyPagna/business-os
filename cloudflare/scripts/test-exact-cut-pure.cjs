@@ -15,9 +15,11 @@ const RECORDS = new Set(['sales', 'sale_items', 'sale_item_batch_allocations', '
   'branch_stock', 'branch_batch_stock', 'product_batches', 'damaged_stock_lots', 'inventory_movements', 'stock_transfers', 'products', 'fees', 'settings', 'customers', 'shift_sessions'])
 const CHANCE = [[/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, '#'], [/\b([0-9a-f]{32,64}|[0-9a-f]{16})\b/g, '#'], [/(\d{4}-\d\d-\d\d)[T ]\d\d:\d\d:\d\d(\.\d+)?Z?/g, '$1']]
 let tables = null
+const known = new Map() // a row is cleaned once: nearly all of them stay as they are
+const clean = (row) => { let text = known.get(row); if (text === undefined) known.set(row, text = CHANCE.reduce((was, [from, to]) => was.replace(from, to), row)); return text }
 const stateOf = (world) => {
-  tables ??= world.rows("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name<>'quota_usage'").map((row) => row.name)
-  return Object.fromEntries(tables.map((name) => [name, CHANCE.reduce((text, [from, to]) => text.replace(from, to), world.rows(`SELECT * FROM "${name}"`).map(({ id, ...row }) => JSON.stringify(row)).sort().join())]))
+  tables ??= world.rows("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name<>'quota_usage' AND name NOT LIKE '%fts%'").map((row) => row.name)
+  return Object.fromEntries(tables.map((name) => [name, world.rows(`SELECT * FROM "${name}"`).map(({ id, ...row }) => clean(JSON.stringify(row))).sort().join()]))
 }
 const apart = (a, b) => Object.keys(a).filter((name) => a[name] !== b[name])
 const counts = { acts: 0, cuts: 0, whole: 0, nothing: 0, waited: 0 }
