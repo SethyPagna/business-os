@@ -15,11 +15,12 @@ type Translate = (key: string, fallback?: string) => string
 type Setter = (value: string) => void
 type MultiSetter = (value: Set<string>) => void
 
-interface ProductExportScope {
-  id: 'selected' | 'visible' | 'full'
+export interface ProductExportScope {
+  id: 'selected' | 'visible' | 'filtered' | 'full'
   label: string
-  count: number
   rows: ProductRow[]
+  /** Every product of the choice is read from the server; `rows` holds none of them. */
+  whole?: boolean
   filePrefix: string
 }
 
@@ -29,10 +30,10 @@ interface BuildProductExportItemsOptions {
   catFilter?: MultiFilterValue
   createdDateFrom?: string
   createdDateTo?: string
-  exportProductsCsv?: (rows: ProductRow[], prefix: string) => void
   filtered?: ProductRow[]
-  products?: ProductRow[]
   selectedProducts?: ProductRow[]
+  otherFiltersActive?: boolean
+  morePages?: boolean
   stockFilter?: unknown
   supplierFilter?: MultiFilterValue
   tr?: Translate
@@ -207,9 +208,10 @@ function safeFilterLabel(t: (key: string) => string, key: string, fallback: stri
 // near-identical "Export ..." rows stacked directly in the Manage dropdown
 // (user-reported clutter, Aug 2026 polish pass). This instead returns at
 // most 3 genuinely distinct scopes (selected / current view / full list)
-// for the export panel (ExportFieldsModal) to render as a single choice,
+// for the export window (ProductExportDialog) to render as a single choice,
 // with the active-filters state folded into one descriptive label +
-// filename instead of one row per filter kind.
+// filename instead of one row per filter kind. A `whole` scope holds no
+// rows: they are read from the server, past the page on screen.
 export function buildProductExportScopes({
   brandFilter = 'all',
   branchFilter = 'all',
@@ -217,10 +219,11 @@ export function buildProductExportScopes({
   createdDateFrom = '',
   createdDateTo = '',
   filtered = [],
-  products = [],
   selectedProducts = [],
   stockFilter = 'all',
   supplierFilter = 'all',
+  otherFiltersActive = false,
+  morePages = false,
   tr = (key, fallback) => fallback || key,
 }: BuildProductExportItemsOptions = {}): ProductExportScope[] {
   const filtersActive = stockFilter !== 'all'
@@ -229,36 +232,18 @@ export function buildProductExportScopes({
     || Boolean(toMultiFilterSet(supplierFilter))
     || branchFilter !== 'all'
     || Boolean(createdDateFrom || createdDateTo)
+    || otherFiltersActive
 
   const scopes: ProductExportScope[] = []
   if (selectedProducts.length) {
-    scopes.push({
-      id: 'selected',
-      label: tr('export_scope_selected', 'Selected products'),
-      count: selectedProducts.length,
-      rows: selectedProducts,
-      filePrefix: 'products-selected',
-    })
+    scopes.push({ id: 'selected', label: tr('export_scope_selected', 'Selected products'), rows: selectedProducts, filePrefix: 'products-selected' })
   }
-  scopes.push({
-    id: 'visible',
-    label: filtersActive ? tr('export_scope_filtered', 'Current filtered results') : tr('export_scope_visible', 'All visible products'),
-    count: filtered.length,
-    rows: filtered,
-    filePrefix: filtersActive ? 'products-filtered' : 'products-visible',
-  })
-  // Only a distinct scope when it would actually export something
-  // different from "visible" above -- an unfiltered visible list already
-  // is the full list, so a separate identical row would just be the same
-  // clutter this function exists to remove.
-  if (products.length !== filtered.length) {
-    scopes.push({
-      id: 'full',
-      label: tr('export_scope_full', 'Full product list (ignore filters)'),
-      count: products.length,
-      rows: products,
-      filePrefix: 'products-all',
-    })
+  scopes.push(filtersActive
+    ? { id: 'filtered', label: tr('export_scope_filtered', 'Current filtered results'), rows: [], whole: true, filePrefix: 'products-filtered' }
+    : { id: 'visible', label: tr('export_scope_visible', 'All visible products'), rows: filtered, filePrefix: 'products-visible' })
+  // An unfiltered list on one page is already the full list.
+  if (filtersActive || morePages) {
+    scopes.push({ id: 'full', label: tr('export_scope_full', 'Full product list (ignore filters)'), rows: [], whole: true, filePrefix: 'products-all' })
   }
   return scopes
 }

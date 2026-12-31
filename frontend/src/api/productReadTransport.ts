@@ -2,6 +2,7 @@ import { apiFetch, cacheGet, cacheInvalidateWithDerived, cacheSet, requireLiveSe
 import { appendQuery, buildQueryString, normalizePositiveUniqueIds, type QueryParams } from './query.ts'
 import { captureActorReadScope, isActorReadScopeCurrent, type ActorReadScope } from './actorReadScope.ts'
 import type { InventoryMovementBalance } from './inventoryTransport.ts'
+import type { ExportRequest } from '../utils/exportSteps.ts'
 
 type LookupReplacementPayload = {
   type?: unknown
@@ -198,6 +199,25 @@ export function getProductBootstrap(params: QueryParams = {}): Promise<unknown> 
   const query = buildQueryString(canonical)
   const cacheKey = `products:bootstrap:${readKeyOf(canonical)}`
   return routeCachedProductQuery(cacheKey, appendQuery('/api/products/bootstrap', query), 'products:bootstrap')
+}
+
+/** The export's read: every product the list's filters match, from the server alone, never a cache or the local copy. */
+export async function getProductExportList(
+  filters: Record<string, string | number | undefined>,
+  changedMessage: string,
+  options: Pick<ExportRequest, 'signal' | 'onProgress'>,
+) {
+  const { readProductExportList } = await import('../utils/productExportList.ts')
+  // The account alone: a sale or an edit made meanwhile on any till must not end the reading or drop the file.
+  const scope = captureActorReadScope('products')
+  const stillCurrent = () => isActorReadScopeCurrent(scope, false)
+  const answer = await readProductExportList(async (path, signal) => {
+    // A failed step is said in the window's own words, never in the transport's English.
+    const data = await apiFetch('GET', path, undefined, 30_000, { signal }).catch(() => { throw new Error('') })
+    if (!stillCurrent()) throw new Error('')
+    return data
+  }, filters, changedMessage, options)
+  return { ...answer, stillCurrent }
 }
 
 // The server answers 100 ids at a time. A longer list is asked in parts, and a part that does not come fails the whole read.

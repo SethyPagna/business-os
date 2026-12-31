@@ -2440,6 +2440,7 @@
   "export_pick_columns": "Pick at least one column.",
   "export_popup_blocked": "The print view was blocked — allow pop-ups for this site and try again.",
   "export_products_desc": "Choose which fields to include for {count} product(s). Name is always included.",
+  "export_products_changed": "Products changed while they were being read.",
   "export_products_title": "Export products",
   "export_sales_chart": "Sales Chart Data",
   "export_sales_hint": "Preview the accounting summary first, then export the detailed CSV for the selected date range.",

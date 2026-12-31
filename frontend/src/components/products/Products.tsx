@@ -14,7 +14,6 @@ import { Suspense, memo, useState, useEffect, useCallback, useMemo, useRef } fro
 import type { ReactNode, MouseEvent as ReactMouseEvent } from 'react'
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { listCatalogPriceAttempts, prepareCatalogPriceAttempt, readCatalogPriceAttempt, settleCatalogPriceAttempt, type CatalogPriceAttempt } from '../../utils/productBulkPriceAttempt.ts'
-import { todayStr } from '../../utils/dateHelpers.ts'
 import MoreVertical from 'lucide-react/dist/esm/icons/more-vertical.js'
 import Plus from 'lucide-react/dist/esm/icons/plus.js'
 import ImagePlus from 'lucide-react/dist/esm/icons/image-plus.js'
@@ -170,11 +169,13 @@ import {
 } from './helpers/productDisplayHelpers.ts'
 import {
   buildProductExportScopes,
+  type ProductExportScope,
   buildProductFilterSections,
   countActiveProductFilters,
   isProductCategorySelected,
   toggleProductCategoryValues,
 } from './helpers/productMenuHelpers.ts'
+import type { ProductListFilters } from './ProductExportDialog.tsx'
 import { buildProductSupplierOptions } from './helpers/productSupplierOptions.ts'
 import { snapshotHoldsStock } from './helpers/productSnapshotStock.ts'
 import { undoOutcomeText, type UndoKept } from './helpers/undoOutcome.ts'
@@ -227,7 +228,7 @@ const ProductDetailModal = lazyRetry(() => import('./surfaces/ProductDetailModal
 // batch editor Inventory already ships, not a second copy of it.
 const ManageBatchesModal = lazyRetry(() => import('../inventory/ManageBatchesModal'), 'products-manage-batches-modal')
 const ImageGalleryLightbox = lazyRetry(() => import('../shared/ImageGalleryLightbox'), 'products-image-gallery-lightbox')
-const ExportFieldsModal = lazyRetry(() => import('./ExportFieldsModal'), 'products-export-fields-modal')
+const ProductExportDialog = lazyRetry(() => import('./ProductExportDialog.tsx'), 'products-export-dialog')
 const ActionHistoryBar = lazyRetry(() => import('../shared/ActionHistoryBar'), 'products-action-history-bar')
 
 type EntityId = string | number
@@ -1680,13 +1681,9 @@ function ProductsFullEditor() {
   const [initialFilter] = useState('all')
   const [selectedIds,    setSelectedIds]    = useState<Set<number>>(new Set())
   const [, setBulkEditOpen]   = useState(false)
-  const [exportFieldsOpen, setExportFieldsOpen] = useState(false)
-  // Which scope (Selected/Filtered/Full) the export panel currently has
-  // picked -- reset to the richest available scope each time the panel
-  // opens (see the onExport handler below), same default-behavior-
-  // preserving intent as ExportFieldsModal's own "every field group
-  // checked by default".
-  const [exportScopeId, setExportScopeId] = useState<string>('visible')
+  // The export window keeps what it was opened on: its choices, what the list was asked with and the branch picked then.
+  const [exportOpen, setExportOpen] = useState<{ scopes: ProductExportScope[]; filters: ProductListFilters; branchId?: string } | null>(null)
+  const listQueryRef = useRef<Record<string, string | number | undefined>>({})
   const [bulkEditMode,   setBulkEditMode]   = useState<BulkEditMode>(null)
   const [bulkEditForm,   setBulkEditForm]   = useState<BulkEditForm>({})
   const [catFilter,    setCatFilter]    = useState<Set<string>>(new Set())
@@ -2124,6 +2121,7 @@ function ProductsFullEditor() {
           // tagged_lots folds the held-stock groups for this page into the answer (no second request).
           include: 'branch_stock,images,batches,tagged_lots',
         }
+        listQueryRef.current = productQuery
         const result = await settleLoaderMap({
           products: () => productApi.searchProducts(productQuery),
         })
@@ -3884,44 +3882,6 @@ function ProductsFullEditor() {
     lowStock: lowStockConfig,
   }), [brandFilter, branchFilter, catFilter, effectiveStockState, groupFilter, issueFilter, lowStockConfig, parentProductIds, products, productsRanked, searchMode, searchTerms, supplierFilter])
 
-  // Name kept as "...Csv" for now (it's an internal identifier, not shown
-  // to users -- see productMenuHelpers.ts's menu item labels, none of which
-  // say "CSV") to keep this diff small, but the actual output is real
-  // .xlsx: downloadXLSX writes barcode-shaped columns as Excel Text cells
-  // and Khmer text as native UTF-8, so re-opening the export in Excel and
-  // re-importing it never turns barcodes into scientific notation or Khmer
-  // into '?' the way a plain CSV round-trip through Excel can. See
-  // utils/xlsxExport.ts's header comment for the full explanation.
-  // H1+X5 (Part 402): the format comes from ExportFieldsModal's new format
-  // row (xlsx default -- the barcode-safe choice). PDF goes through the
-  // shared print view; CSV exists for re-import/machine use.
-  const exportProductsCsv = useCallback(async (rowsToExport = filtered, filePrefix = 'products', groups?: import('./helpers/productExport.ts').ExportFieldGroup[], branchId?: string, format: 'csv' | 'xlsx' | 'pdf' = 'xlsx') => {
-    const { buildProductExportRows } = await import('./helpers/productExport.ts')
-    const rows = buildProductExportRows(rowsToExport, { canViewCosts, canViewSupplier: seesSupplier, ...(groups ? { groups } : {}), ...(branchId ? { branchId } : {}) })
-    // Business-day stamp, not the raw UTC date -- an export taken between
-    // 00:00 and 06:59 Phnom Penh time is still UTC "yesterday", so slicing
-    // toISOString() here named the file and print title a day early.
-    const filename = `${filePrefix}-${todayStr()}`
-    if (format === 'csv') {
-      const { downloadCSV } = await import('../../utils/csv.ts')
-      downloadCSV(`${filename}.csv`, rows)
-      return
-    }
-    if (format === 'pdf') {
-      const { openPrintExport } = await import('../../utils/exportOptions.ts')
-      const opened = openPrintExport({
-        title: `${filePrefix} — ${todayStr()}`,
-        subtitle: `${rows.length} ${t('records') || 'records'}`,
-        headers: rows.length ? Object.keys(rows[0]) : [],
-        rows,
-      })
-      if (!opened) notify(t('export_popup_blocked') || 'The print view was blocked -- allow pop-ups for this site and try again.', 'error')
-      return
-    }
-    const { downloadXLSX } = await import('../../utils/xlsxExport.ts')
-    downloadXLSX(`${filename}.xlsx`, rows)
-  }, [filtered, notify, t])
-
   const productsById = useMemo(() => buildProductIdMap(products), [products])
   // What a bulk write replaces, for its review's before -> after (FX-ui): the
   // one current value when every selected product shares it, "Mixed" when
@@ -4172,21 +4132,20 @@ function ProductsFullEditor() {
     (ids: EntityId[] = []) => isSelectionScopePartiallySelectedHelper(ids, selectedVisibleIdsSet),
     [selectedVisibleIdsSet],
   )
-  // Scopes (Selected/Filtered/Full, at most 3) for the single Export panel
-  // -- see ExportFieldsModal.tsx and productMenuHelpers.ts's
-  // buildProductExportScopes for why this replaced the old flat menu-item
-  // list (up to 9 near-duplicate "Export ..." rows in the Manage dropdown).
+  // The choices of the export window (productMenuHelpers.ts): the ticked rows, the page or every product of the filters, the full list.
   const productExportScopes = useMemo(() => buildProductExportScopes({
     brandFilter,
     branchFilter,
     catFilter,
     filtered,
-    products,
     selectedProducts,
-    stockFilter,
+    stockFilter: effectiveStockState,
     supplierFilter,
+    otherFiltersActive: Boolean(cleanedSearchQuery || unitFilter)
+      || [groupFilter, initialFilter, issueFilter, promoFilter, mergedFilter].some((value) => value !== 'all'),
+    morePages: productTotalPages > 1,
     tr,
-  }), [brandFilter, branchFilter, catFilter, filtered, products, selectedProducts, stockFilter, supplierFilter, tr])
+  }), [brandFilter, branchFilter, catFilter, cleanedSearchQuery, effectiveStockState, filtered, groupFilter, initialFilter, issueFilter, mergedFilter, productTotalPages, promoFilter, selectedProducts, stockFilter, supplierFilter, tr, unitFilter])
 
   const suppliers = useMemo(
     () => buildProductSupplierOptions(productFilterMeta.suppliers),
@@ -5278,13 +5237,8 @@ function ProductsFullEditor() {
               activeProductSection === 'stock_changes'
                 ? (ledgerActions ? () => ledgerActions?.runExport() : undefined)
                 : (canExportProducts ? () => {
-                    // Default to the richest scope available each time the
-                    // panel opens: Selected (if anything's checked) beats
-                    // Filtered (if filters are narrowing the list) beats the
-                    // plain visible/full list -- same "most likely to be what
-                    // was meant" ordering buildProductExportScopes returns.
-                    setExportScopeId(productExportScopes[0]?.id || 'visible')
-                    setExportFieldsOpen(true)
+                    const { page: _page, pageSize: _pageSize, include: _include, searchFallback: _label, ...filters } = listQueryRef.current
+                    setExportOpen({ scopes: productExportScopes, filters, branchId: branchFilter === 'all' ? undefined : branchFilter })
                   } : undefined)
             }
             /* Products and Stock-in Sessions share this Stock Session opener.
@@ -6105,35 +6059,19 @@ function ProductsFullEditor() {
           <ImportModeWizard onClose={()=>setModal(null)} onDone={() => { void load() }} t={t} products={products} branches={branchOptions} />
         </Suspense>
       )}
-      {exportFieldsOpen && (
+      {exportOpen && canExportProducts ? (
         <Suspense fallback={null}>
-          <ExportFieldsModal
-            rowCount={filtered.length}
-            omit={seesSupplier ? undefined : ['supplier']}
-            scopes={productExportScopes.map((scope) => ({ id: scope.id, label: scope.label, count: scope.count }))}
-            selectedScopeId={exportScopeId}
-            onScopeChange={setExportScopeId}
-            onClose={() => setExportFieldsOpen(false)}
-            onConfirm={(groups, format) => {
-              setExportFieldsOpen(false)
-              const scope = productExportScopes.find((s) => s.id === exportScopeId) || productExportScopes[0]
-              // 'full' scope explicitly means "ignore filters" (see
-              // buildProductExportScopes' own comment/label for it) -- the
-              // branch filter is one of those filters, so Stock_Quantity
-              // there should stay the real cross-branch aggregate, not one
-              // branch's row. 'visible'/'selected' both respect the
-              // current filters otherwise, so they should respect the
-              // branch filter's own number too -- see
-              // buildProductExportRows' branchId comment for why this
-              // matters (an unscoped export while branch-filtered used to
-              // write every OTHER branch's stock into Stock_Quantity too).
-              const branchId = scope?.id !== 'full' && branchFilter !== 'all' ? branchFilter : undefined
-              void exportProductsCsv(scope?.rows ?? filtered, scope?.filePrefix ?? 'products', groups, branchId, format)
-            }}
+          <ProductExportDialog
+            {...exportOpen}
+            canViewCosts={canViewCosts}
+            canViewSupplier={seesSupplier}
+            canExport={() => canExportProducts}
+            onClose={() => setExportOpen(null)}
+            notify={notify}
             t={t}
           />
         </Suspense>
-      )}
+      ) : null}
       {mergeDuplicatesReviewOpen && (
         <MergeDuplicatesReviewModal
           t={t}

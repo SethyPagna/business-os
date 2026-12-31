@@ -46,7 +46,6 @@ const scopesWithFiltersActive = buildProductExportScopes({
   createdDateFrom: '2026-05-01',
   createdDateTo: '2026-05-31',
   filtered,
-  products,
   selectedProducts,
   stockFilter: 'low',
   supplierFilter: new Set(['Supplier A']),
@@ -54,21 +53,19 @@ const scopesWithFiltersActive = buildProductExportScopes({
 })
 
 assert.deepEqual(
-  scopesWithFiltersActive.map((scope) => ({ id: scope.id, label: scope.label, count: scope.count, filePrefix: scope.filePrefix })),
+  scopesWithFiltersActive.map((scope) => ({ id: scope.id, label: scope.label, filePrefix: scope.filePrefix })),
   [
-    { id: 'selected', label: 'Selected products (export_scope_selected)', count: 1, filePrefix: 'products-selected' },
-    { id: 'visible', label: 'Current filtered results (export_scope_filtered)', count: 1, filePrefix: 'products-filtered' },
-    { id: 'full', label: 'Full product list (ignore filters) (export_scope_full)', count: 2, filePrefix: 'products-all' },
+    { id: 'selected', label: 'Selected products (export_scope_selected)', filePrefix: 'products-selected' },
+    { id: 'filtered', label: 'Current filtered results (export_scope_filtered)', filePrefix: 'products-filtered' },
+    { id: 'full', label: 'Full product list (ignore filters) (export_scope_full)', filePrefix: 'products-all' },
   ],
-  'export scopes collapse per-filter-type rows into one filtered scope, plus selected/full when they differ',
+  'export scopes collapse per-filter-type rows into one filtered scope, plus selected/full',
 )
 assert.deepEqual(scopesWithFiltersActive[0].rows, selectedProducts, 'selected scope carries the selected rows')
-assert.deepEqual(scopesWithFiltersActive[1].rows, filtered, 'visible scope carries the filtered rows')
-assert.deepEqual(scopesWithFiltersActive[2].rows, products, 'full scope carries every product')
+assert.ok(scopesWithFiltersActive[1].whole && scopesWithFiltersActive[2].whole, 'filtered and full are read from the server')
 
-// No filters active and nothing selected: visible === full, so the "full"
-// scope is correctly omitted rather than duplicating an identical row.
-const scopesNoFilters = buildProductExportScopes({ filtered: products, products, tr })
+// No filters active, nothing selected, one page: the page is the full list.
+const scopesNoFilters = buildProductExportScopes({ filtered: products, tr })
 assert.deepEqual(
   scopesNoFilters.map((scope) => scope.id),
   ['visible'],

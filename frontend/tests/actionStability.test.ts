@@ -791,7 +791,8 @@ await runTest('product page save and delete actions use shared guards and bounde
   assert.match(save, /runProductWriteMutation\(\(\) => productApi\.updateProduct\(selected\.id \|\| 0, body, assertCurrent\), 'Update product'\)/)
   assert.match(source, /runProductWriteMutation\([\s\S]*\(\) => productApi\.uploadProductImage\(\{ productId, filePath: entry, fileName \}, assertCurrent\),[\s\S]*PRODUCT_IMAGE_UPLOAD_TIMEOUT_MS/)
   // The export window's PDF or CSV choice reaches the writer (it gave Excel whatever was chosen).
-  assert.match(source, /onConfirm=\{\(groups, format\) => \{[\s\S]{0,1500}void exportProductsCsv\(scope\?\.rows \?\? filtered, scope\?\.filePrefix \?\? 'products', groups, branchId, format\)/)
+  assert.match(readFrontend('src/components/shared/ExportStepsDialog.tsx'), /if \(format === 'csv'\)[\s\S]*downloadCSV[\s\S]*else if \(format === 'xlsx'\)[\s\S]*openPrintExport/)
+  assert.match(source, /<ProductExportDialog\b/, 'Products export goes through that window')
   assert.match(source, /<button type="button" onClick=\{\(\) => load\(false\)\} className="btn-primary">\{tr\('retry', 'Retry', '[^']+'\)\}<\/button>/, 'the load error speaks the page language')
   // RET-B F2: Undo/Redo restores product fields only, through the shared helper.
   assert.match(source, /restoreProductSnapshotFields\(targets, written, \{[\s\S]*runProductWriteMutation\(\(\) => productApi\.updateProduct\(productId, \{ \.\.\.payload, restore_prices: true \}\), 'Restore product'\)/)

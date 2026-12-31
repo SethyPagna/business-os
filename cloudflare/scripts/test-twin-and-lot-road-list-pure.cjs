@@ -82,7 +82,7 @@ const LISTS = {
     'lib/renameCascade.ts': 3,
     'lib/stockSession.ts': 4,
     'routes/contacts.ts': 3,
-    'routes/products.ts': 5,
+    'routes/products.ts': 6, // one is the typed product export: the rest of each matched name family, as its pages show
   }],
 }
 
