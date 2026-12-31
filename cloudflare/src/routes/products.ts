@@ -47,7 +47,7 @@ import { fillProductDetails, listMissingDetails, BRAND_LIBRARY_CHANGED, dismissM
 import { assertKnownProducts, parseProposalsFile, proposalsVersion, ProposalsError, PROPOSALS_MAX_BYTES, readProposals, removeProposals, saveProposals } from '../lib/productProposals'
 import type { PossiblySameProductCluster, PossiblySameProductEntry } from '../lib/productIdentity'
 import { absorbedBarcodes, keeperFollowsBarcode, listTwinDismissals, productIdsInOneCluster } from '../lib/productIdentity'
-import { barcodeIdentityMatches, canonicalProductBarcode, findDuplicateProductGroups, findPossiblySameProductClusters, findSameIdentityProduct, identityBarcodeKey, identityBarcodeLeadingZeroFoldSql, isRealBarcode, normalizeProductClusterKey, sqliteNameKey, productsShareExactIdentity, resolveProductIdentityEdit } from '../lib/productIdentity'
+import { barcodeIdentityMatches, canonicalProductBarcode, findDuplicateProductGroups, findPossiblySameProductClusters, MIN_REAL_BARCODE_LENGTH, findSameIdentityProduct, identityBarcodeKey, identityBarcodeLeadingZeroFoldSql, isRealBarcode, normalizeProductClusterKey, sqliteNameKey, productsShareExactIdentity, resolveProductIdentityEdit } from '../lib/productIdentity'
 import { lotRemainingSql } from '../lib/lotRemaining'
 import { compareCosts, normalizeProductGroupName } from '../lib/productDetailRule'
 import type { CostVerdict, MergedCostOutlier } from '../lib/productDetailRule'
@@ -127,6 +127,7 @@ import {
   buildIssueStateClauses,
   compactSearchText,
   normalizeSearchText,
+  normalizedBarcodeSql,
 } from '../lib/searchMatch'
 import { buildFamilyRelevanceOrderSql, buildProductSearchQuery, parseRankedIds, searchCandidateRead } from '../lib/productSearchQuery'
 import { omitUnchangedProductImageFields, productImageFieldsChanged, productImageFieldsChangedResolved, resolveProductImageFields, ProductImageAssetError, productPicturesSinceSeen } from '../lib/productImagePermission'
@@ -7195,10 +7196,44 @@ async function withLiveClusterMembers(env: Env, clusters: PossiblySameProductClu
   }))
 }
 
+// The same_barcode clusters of the sweep (findPossiblySameProductClusters) that hold one of these products, by a seek per barcode instead of a read of every product: the Products list asks for the rows it shows. The
+// index holds the barcode without spaces, hyphens and leading zeros, so a seek also finds rows spelled otherwise; the grouping is the sweep's own (the trimmed barcode). Members come back
+// with the sweep's identityOnly placeholders.
+async function findSameBarcodeClusters(db: ReturnType<typeof getDb>, ids: readonly number[]): Promise<PossiblySameProductCluster[]> {
+  const rows = await db.prepare(`
+    SELECT p.id, p.name, p.barcode FROM products p
+    WHERE ${normalizedBarcodeSql('p.barcode')} IN (
+        SELECT ${normalizedBarcodeSql('l.barcode')} FROM json_each(@ids) j CROSS JOIN products l ON l.id = j.value WHERE length(trim(l.barcode)) >= ${MIN_REAL_BARCODE_LENGTH})
+      AND +p.is_active = 1 AND COALESCE(p.is_group, 0) = 0
+  `).all<{ id: number; name: string | null; barcode: string | null }>({ ids: JSON.stringify(ids) })
+  const asked = new Set(ids)
+  const byBarcode = new Map<string, typeof rows>()
+  for (const row of rows.sort((a, b) => a.id - b.id)) {
+    const barcode = String(row.barcode || '').trim()
+    if (barcode.length >= MIN_REAL_BARCODE_LENGTH) byBarcode.set(barcode, [...(byBarcode.get(barcode) ?? []), row])
+  }
+  const shared = [...byBarcode].filter(([, group]) => group.length > 1 && group.some((row) => asked.has(row.id)))
+  if (!shared.length) return []
+  const kept = await db.prepare(`SELECT cluster_value FROM product_duplicate_dismissals WHERE cluster_type = 'barcode' AND cluster_value IN (SELECT value FROM json_each(@values))`)
+    .all<{ cluster_value: string }>({ values: JSON.stringify(shared.map(([barcode]) => barcode)) })
+  const dismissed = new Set(kept.map((row) => row.cluster_value))
+  return shared.filter(([barcode]) => !dismissed.has(barcode)).map(([value, group]) => ({
+    type: 'barcode', value, severity: 'same_barcode',
+    products: group.map((row) => ({ ...row, cost_price_usd: null, cost_price_khr: null, selling_price_usd: null, stock_quantity: null, image_path: null })),
+  }))
+}
+
 app.get('/possible-duplicates', async (c) => {
   const user = c.get('user')
   if (getActionTier(user, 'products', 'merge_duplicates') !== 'full') {
     return c.json({ success: false, error: 'You do not have permission to perform this action' }, 403)
+  }
+  // ?ids=: only the same-barcode groups of these products, read live. The Products list marks its rows with it.
+  const asked = c.req.query('ids')
+  if (asked !== undefined) {
+    const ids = [...new Set(asked.split(',').map(Number))]
+    if (ids.length > 2_000 || !ids.every((id) => Number.isSafeInteger(id) && id > 0)) return c.json({ success: false, error: 'ids must be product ids' }, 400)
+    return c.json({ success: true, clusters: await withLiveClusterMembers(c.env, await findSameBarcodeClusters(getDb(c.env), ids)) ?? [] })
   }
   // Which products look the same depends on products rows and the dismissals, never on stock, so the groups are keyed on the products version alone and live for
   // possibleDuplicatesCacheSeconds. A hit re-reads what a group shows (stock, cost, price, image) live, and a group whose member changed identity or left the

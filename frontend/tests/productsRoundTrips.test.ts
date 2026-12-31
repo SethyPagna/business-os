@@ -1,7 +1,7 @@
 // Request counts of the REAL Products page (lane 6.0.894). Stubs sit at the transport layer, so every number below is a
 // request the browser would send. Before: open = possible-duplicates x1, every page/search/filter change = one more
-// whole-catalog scan, plus a separate tagged-lots read after each list. After: the scan runs once per products sync
-// generation, and the list read carries the held stock of its own rows.
+// whole-catalog scan, plus a separate tagged-lots read after each list. After: the twins are asked for the rows of the list
+// alone, each row once per products sync generation, and the list read carries the held stock of its own rows.
 import assert from 'node:assert/strict'
 import { act } from 'react'
 import { createHarness, propsOf, type MemoryNode, type MountedSurface } from './mountedComponentHarness.ts'
@@ -26,10 +26,12 @@ async function check(name: string, run: () => Promise<void>): Promise<void> {
   }
 }
 
-interface Calls { search: Array<Record<string, unknown>>; duplicates: number; duplicatesFresh: number; tagged: Array<Array<number | string>> }
+interface Calls { search: Array<Record<string, unknown>>; duplicates: Array<readonly number[] | 'whole catalogue'>; tagged: Array<Array<number | string>> }
+type Twins = (ids: readonly number[], call: number) => Promise<unknown>
+const twinOf = (id: number) => ({ type: 'barcode', value: `88500${id}`, severity: 'same_barcode', products: [id, id + 100].map((one) => ({ id: one, name: pageRows(id > 2 ? 2 : 1).find((r) => r.id === id)?.name, barcode: `88500${id}` })) })
 
-async function mountProducts(options: { folded?: boolean } = {}) {
-  const calls: Calls = { search: [], duplicates: 0, duplicatesFresh: 0, tagged: [] }
+async function mountProducts(options: { folded?: boolean; twins?: Twins } = {}) {
+  const calls: Calls = { search: [], duplicates: [], tagged: [] }
   const folded = options.folded !== false
   const page = await harness.mount({
     component: '../tests/productsSyncHost.tsx',
@@ -48,10 +50,9 @@ async function mountProducts(options: { folded?: boolean } = {}) {
         getProductFilters: async () => ({ brands: [], categories: [], suppliers: [], initials: [] }),
       },
       'api/productWriteTransport.ts': {
-        getPossiblySameProducts: async (options?: { fresh?: boolean }) => {
-          calls.duplicates += 1
-          if (options?.fresh) calls.duplicatesFresh += 1
-          return { clusters: [] }
+        getPossiblySameProducts: async (asked?: { ids?: readonly number[] }) => {
+          calls.duplicates.push(asked?.ids ?? 'whole catalogue')
+          return options.twins && asked?.ids ? options.twins(asked.ids, calls.duplicates.length) : { clusters: [] }
         },
       },
       'api/damagedLotsTransport.ts': {
@@ -68,37 +69,59 @@ const sync = async (surface: MountedSurface, channel: string) => {
   await surface.settle()
 }
 const nextPage = (surface: MountedSurface): MemoryNode => surface.find((node) => node.tagName === 'BUTTON' && /next/i.test(`${propsOf(node)['aria-label'] ?? ''}${propsOf(node).title ?? ''}${node.textContent}`) && propsOf(node).disabled !== true, 'the next-page button')
+const previousPage = (surface: MountedSurface): MemoryNode => surface.find((node) => node.tagName === 'BUTTON' && /back|prev/i.test(`${propsOf(node)['aria-label'] ?? ''}${propsOf(node).title ?? ''}${node.textContent}`) && propsOf(node).disabled !== true, 'the previous-page button')
+const marks = (surface: MountedSurface): number => surface.findAll((node) => node.tagName === 'BUTTON' && /duplicate_keep_this|Keep this/.test(String(node.textContent).trim())).length
 
 try {
-  await check('open: one whole-catalog duplicates scan and NO separate tagged-lots read', async () => {
+  await check('open: the twins of the shown rows are asked once, and NO separate tagged-lots read', async () => {
     const { page, calls } = await mountProducts()
     assert.ok(calls.search.length >= 1, 'the list was read')
     assert.ok(String(calls.search[0].include).includes('tagged_lots'), `list read asks for tagged_lots: ${String(calls.search[0].include)}`)
-    assert.equal(calls.duplicates, 1, 'one duplicates scan at open')
+    assert.deepEqual(calls.duplicates, [[1, 2]], 'one question for the two rows, never for the whole catalogue')
     assert.deepEqual(calls.tagged, [], 'tagged lots arrive with the list')
     assert.ok(page.text().includes('damaged'), 'the folded held stock is rendered')
   })
 
-  await check('a page turn reads the list again but not duplicates, and still not tagged-lots', async () => {
+  await check('a page turn asks for the twins of its own rows, a way back asks nothing, and still no tagged-lots', async () => {
     const { page, calls } = await mountProducts()
     const searches = calls.search.length
     await page.click(nextPage(page))
     assert.ok(calls.search.length > searches, 'page 2 was read')
-    assert.equal(calls.duplicates, 1, 'no second duplicates scan for a page turn')
+    assert.deepEqual(calls.duplicates, [[1, 2], [3, 4]], 'only the rows page 2 brings')
+    await page.click(previousPage(page))
+    assert.equal(calls.duplicates.length, 2, 'rows already asked are not asked again')
     assert.deepEqual(calls.tagged, [], 'page 2 held stock came with its list')
   })
 
-  await check('a products sync (merge or rename) rescans duplicates exactly once', async () => {
+  await check('a products sync (merge or rename) asks for the shown rows again exactly once', async () => {
     const { page, calls } = await mountProducts()
     await sync(page, 'products')
-    assert.equal(calls.duplicates, 2, 'open scan + one scan for the sync')
+    assert.deepEqual(calls.duplicates, [[1, 2], [1, 2]], 'open + one for the sync')
   })
 
-  await check('a stock-only sync (inventory/sales) never rescans the whole catalog', async () => {
+  await check('the marks of an earlier page stay when the next page brings its own', async () => {
+    const { page } = await mountProducts({ twins: async (ids) => ({ clusters: ids.filter((id) => id === 1 || id === 3).map(twinOf) }) })
+    assert.ok(marks(page) > 0, 'Alpha serum is marked')
+    await page.click(nextPage(page))
+    assert.ok(marks(page) > 0, 'Gamma toner is marked')
+    await page.click(previousPage(page))
+    assert.ok(marks(page) > 0, 'Alpha serum is still marked')
+  })
+
+  await check('an answer from before a products sync never replaces the newer one', async () => {
+    let late: (value: unknown) => void = () => {}
+    const { page } = await mountProducts({ twins: (_ids, call) => (call === 1 ? new Promise((resolve) => { late = resolve }) : Promise.resolve({ clusters: [] })) })
+    await sync(page, 'products')
+    await act(async () => { late({ clusters: [twinOf(1)] }) })
+    await page.settle()
+    assert.equal(marks(page), 0, 'the pair was merged before the sync')
+  })
+
+  await check('a stock-only sync (inventory/sales) never asks for the twins again', async () => {
     const { page, calls } = await mountProducts()
     await sync(page, 'inventory')
     await sync(page, 'sales')
-    assert.equal(calls.duplicates, 1)
+    assert.equal(calls.duplicates.length, 1)
   })
 
   await check('a refused fold (no Inventory view) falls back to the separate read for the visible ids', async () => {

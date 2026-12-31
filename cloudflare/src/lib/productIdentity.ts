@@ -491,7 +491,7 @@ export type PossiblySameProductCluster = {
 // real barcode -- 238 such products share barcode "0" in production. Any
 // barcode that short cannot identify a product, so it never forms a
 // cluster.
-const MIN_REAL_BARCODE_LENGTH = 4
+export const MIN_REAL_BARCODE_LENGTH = 4
 
 // The in-memory dismissal-lookup key: `<type><DELIM><value>`. The delimiter is
 // U+0001 (an ASCII control char that can never appear in a barcode or a
@@ -595,9 +595,9 @@ export async function findPossiblySameProductClusters(db: D1Compat, options: { i
       SELECT p.id, p.name, p.barcode, p.name_key
       FROM products p
       WHERE p.is_active = 1 AND COALESCE(p.is_group, 0) = 0
-      ORDER BY p.id ASC
     `).all<{ id: number; name: string | null; barcode: string | null; name_key: string | null }>({})
-    return found.map((row) => ({ ...row, cost_price_usd: null, cost_price_khr: null, selling_price_usd: null, stock_quantity: null, image_path: null }))
+    // Sorted here: D1 counts every row of its own sort as a second row read.
+    return found.sort((a, b) => a.id - b.id).map((row) => ({ ...row, cost_price_usd: null, cost_price_khr: null, selling_price_usd: null, stock_quantity: null, image_path: null }))
   }
   const [rows, dismissalRows] = await Promise.all([
     options.identityOnly ? readIdentity() : db.prepare(`
