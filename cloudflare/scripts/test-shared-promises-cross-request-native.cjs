@@ -33,6 +33,8 @@ import { getDb as __hgGetDb } from './lib/db'
 `
 const ANCHOR = 'installReviewAlerts()\n'
 const ROUTES = `
+// As a request comes in: \`app\` alone does not hold the file behind the address.
+const __hgAsk = async (request: Request, env: Env, ctx: any) => (await appFor(request)).fetch(request, env, ctx)
 const __hgSleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const __hgInA = new __hgALS<boolean>()
 const __hgSeen: string[] = []
@@ -90,7 +92,7 @@ const __hgProbeStatements = () => __hgSeen.filter((sql) => /pragma_table_info/.t
 
 app.get('/api/__hg/portal-fire', async (c) => {
   const started = __hgArm()
-  void app.fetch(new Request(new URL('/api/portal/catalog/products/search?query=' + __hgParam(c, 'query'), c.req.url)), __hgSlowProducts(c.env), c.executionCtx).catch(() => {})
+  void __hgAsk(new Request(new URL('/api/portal/catalog/products/search?query=' + __hgParam(c, 'query'), c.req.url)), __hgSlowProducts(c.env), c.executionCtx).catch(() => {})
   // settle=ms: a search that reaches no slow statement (it waits behind another request's build) is given that long instead.
   const settle = Number(__hgParam(c, 'settle') || 0)
   await Promise.race([settle ? __hgSleep(settle) : started, __hgSleep(5000)])
@@ -99,7 +101,7 @@ app.get('/api/__hg/portal-fire', async (c) => {
 // A storefront search that stays on its request until it is done, through a counting env: \`slow\` ms on its first statement that names products.
 app.get('/api/__hg/portal-run', async (c) => {
   const counted = __hgCounted(c.env, Number(__hgParam(c, 'slow') || 0), /products/)
-  const res = await app.fetch(new Request(new URL('/api/portal/catalog/products/search?query=' + __hgParam(c, 'query'), c.req.url)), counted.env, c.executionCtx)
+  const res = await __hgAsk(new Request(new URL('/api/portal/catalog/products/search?query=' + __hgParam(c, 'query'), c.req.url)), counted.env, c.executionCtx)
   const body: any = await res.json().catch(() => null)
   return c.json({ status: res.status, items: Array.isArray(body?.items) ? body.items.length : -1, ...counted.counter })
 })
