@@ -30,7 +30,7 @@ import {
   readAuditLogPage,
 } from '../../api/auditLogTransport.ts'
 import { AUDIT_EXPORT_MAX_ROWS, readAllAuditRows } from '../../utils/auditLogExport.ts'
-import type { ExportRequest } from '../../utils/exportSteps.ts'
+import { exportRangeText, type ExportRequest } from '../../utils/exportSteps.ts'
 import { buildAuditFieldDiff } from '../../utils/auditLogFieldDiff.ts'
 import { entityFieldLabel, entityFieldValue } from '../../utils/entityRecords.ts'
 import {
@@ -39,6 +39,7 @@ import {
   AUDIT_SECTION_IDS,
   AUDIT_TIME_PRESETS,
   auditFilterKey,
+  auditWindowFor,
   auditWindowWasCut,
   buildAuditRequestParams,
   initialAuditViewState,
@@ -627,6 +628,9 @@ export default function AuditLog() {
 
   // "Export <action>" saves every entry the filters match, not the entries the page has loaded: the window reads them all first.
   const [actionExport, setActionExport] = useState<{ view: AuditViewState; today: string } | null>(null)
+  const exportWindowOf = ({ view: asked, today: day }: { view: AuditViewState; today: string }) => ({
+    ...auditWindowFor(asked, day), startTime: asked.rangeStartTime || '', endTime: asked.rangeEndTime || '',
+  })
   const readActionExport = async ({ signal, onProgress }: ExportRequest) => {
     if (!actionExport) return { rows: [], total: 0, stopped: true }
     const answer = await readAllAuditRows<AuditLogRow>(async (cursor, stop) => await readAuditLogPage({
@@ -810,7 +814,16 @@ export default function AuditLog() {
             sources={[{
               id: 'matching',
               label: actionExport.view.action.split(',').map((action) => actionLabel(action)).join(', '),
-              detail: windowCut ? vocab('audit_window_clamped', 'Showing the newest 92 days') : undefined,
+              // Every filter in force, so the file of one day or one person never reads as the whole log.
+              detail: [
+                exportRangeText(exportWindowOf(actionExport)),
+                actionExport.view.search.trim() ? `"${actionExport.view.search.trim()}"` : '',
+                actionExport.view.scope === 'section' && actionExport.view.section !== 'all' ? actionExport.view.section.split(',').map(sectionLabel).join(', ') : '',
+                actionExport.view.scope === 'user' && actionExport.view.userId !== 'all'
+                  ? actionExport.view.userId.split(',').map((id) => userChips.find((chip) => chip.id === id)?.label || `#${id}`).join(', ') : '',
+                windowCut ? vocab('audit_window_clamped', 'Showing the newest 92 days') : '',
+              ].filter(Boolean).join(' · '),
+              fileRange: exportWindowOf(actionExport),
               load: readActionExport,
             }]}
             columns={AUDIT_EXPORT_COLUMNS}

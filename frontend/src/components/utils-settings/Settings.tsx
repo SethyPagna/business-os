@@ -443,6 +443,7 @@ function SwatchPicker({
   onAddCustomColor,
   onRemoveCustomColor,
 }: SwatchPickerProps) {
+  const colorBefore = useRef('')
   return (
     <div className="sm:col-span-2">
       <label htmlFor={fieldId} className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
@@ -473,7 +474,9 @@ function SwatchPicker({
           title={customColorTitle}
           className="w-8 h-8 rounded-lg border border-gray-300 cursor-pointer"
           style={{ padding: '1px' }}
-          onBlur={(event) => onAddCustomColor?.(event.target.value)}
+          // Only a colour that was picked joins the own list: stepping through the box changes nothing.
+          onFocus={(event) => { colorBefore.current = event.target.value }}
+          onBlur={(event) => { if (event.target.value !== colorBefore.current) onAddCustomColor?.(event.target.value) }}
         />
       </div>
       {customColors.length ? (
@@ -1125,12 +1128,16 @@ export default function Settings() {
 
   // Typed and not saved: listed with the other pages' unsaved work, so leaving, closing and "Restart now" ask first.
   const typedUnsaved = canEditSettings && formHydratedRef.current && (
-    Object.keys(diffSettings(withoutServerOwnedSettings(form), loadedSnapshotRef.current).changed).length > 0
+    // A box that never had a value, typed into and emptied again, holds nothing.
+    Object.entries(diffSettings(withoutServerOwnedSettings(form), loadedSnapshotRef.current).changed)
+      .some(([key, value]) => !(value === '' && loadedSnapshotRef.current[key] === undefined))
     || newPm.trim() !== ''
     || (renameDraft !== null && renameDraft.to !== renameDraft.from)
   )
   const discardTypedRef = useRef(() => {})
   discardTypedRef.current = () => {
+    // What is saved now: another person may have changed a box while the typed text held the form back.
+    if (settings && Object.keys(settings).length) loadedSnapshotRef.current = { ...settings }
     setForm({ ...loadedSnapshotRef.current })
     formDirtyRef.current = false
     setNewPm('')

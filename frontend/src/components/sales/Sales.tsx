@@ -20,7 +20,7 @@ import FilterMenu from '../shared/FilterMenu'
 import SearchInput from '../shared/SearchInput'
 import ScanSearchButton from '../shared/ScanSearchButton'
 import { useScannerWedge, type ScanOrigin } from '../shared/useScannerWedge.ts'
-import { loadSortSpec, saveSortSpec, type SortField, type SortSpec } from '../../utils/listSort'
+import { loadSortSpec, saveSortSpec, sortRecords, type SortField, type SortSpec } from '../../utils/listSort'
 import ActionHistoryBar from '../shared/ActionHistoryBar'
 import PaginationControls, { clampPage, DEFAULT_PAGE_SIZE } from '../shared/PaginationControls'
 import { ALL_STATUSES, getStatusBadgeLabel as getStatusLabel } from './StatusBadge'
@@ -2263,14 +2263,16 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
   }, [canExportSales, notify, t, translateOr])
 
   // The filtered exports save every sale the filters match, not the page on screen: the window reads them all first.
-  const [wholeExport, setWholeExport] = useState<{ baseName: string; filters: Record<string, string | number | undefined>; range: typeof salesDateRange; direction: SortDirection } | null>(null)
+  const [wholeExport, setWholeExport] = useState<{ baseName: string; filters: Record<string, string | number | undefined>; range: typeof salesDateRange; sort: SortSpec } | null>(null)
   const openWholeExport = (baseName: string) => {
     if (!canExportSales) return
-    setWholeExport({ baseName, filters: salesFilterParams, range: salesDateRange, direction: salesSortDirection })
+    setWholeExport({ baseName, filters: salesFilterParams, range: salesDateRange, sort: salesSortSpec })
   }
   const readWholeExport = async ({ signal, onProgress }: ExportRequest) => {
     if (!wholeExport) return { rows: [], total: 0, stopped: true }
-    const read = await getSalesExportList(wholeExport.filters, wholeExport.direction, { signal, onProgress })
+    const { sort } = wholeExport
+    const direction: SortDirection = sort.field === 'date' ? sort.direction : 'desc'
+    const read = await getSalesExportList(wholeExport.filters, direction, { signal, onProgress })
     const stillCurrent = () => {
       if (read.stillCurrent()) return true
       notify(translateOr('export_stopped', 'Export stopped. No file was saved.', 'ការនាំចេញបានឈប់។ មិនបានរក្សាទុកឯកសារទេ។'), 'error')
@@ -2279,7 +2281,9 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
     const answer = { ...read, stillCurrent }
     // A sale can be several rows of the file, so whether all arrived is judged on the sales, before they become rows.
     if (exportIsCut(answer)) return answer
-    const rows = buildSaleExportRows(normalizeSaleRows(answer.rows))
+    // Any other sort than by date orders the file as it orders the page (the date order stays between equals).
+    const sales = sortRecords(normalizeSaleRows(answer.rows), sort, sort.field === 'date' ? [] : SALES_SORT_FIELD_DEFS as unknown as ReadonlyArray<SortField<SaleRecord>>)
+    const rows = buildSaleExportRows(sales)
     return { ...answer, rows, total: rows.length }
   }
 
@@ -2792,7 +2796,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
     (stripRange.startDate || stripRange.endDate) ? { label: translateOr('export_filtered_time_range', 'Export filtered time range', 'នាំចេញតាមចន្លោះពេលដែលបានតម្រង'), onClick: () => openWholeExport('sales-filtered') } : null,
     'divider',
     { label: translateOr('export_detailed_sales_report', 'Detailed sales report', 'របាយការណ៍លម្អិតការលក់'), onClick: () => setShowExport(true), color: 'green' },
-  ].filter(Boolean) as Array<PortalMenuItem | null | false>) : [], [canExportSales, exportVisibleSales, filtered, handleExportSelected, stripRange.startDate, stripRange.endDate, selectedSales.length, statusFilter, t, translateOr, salesFilterParams, salesSortDirection])
+  ].filter(Boolean) as Array<PortalMenuItem | null | false>) : [], [canExportSales, exportVisibleSales, filtered, handleExportSelected, stripRange.startDate, stripRange.endDate, selectedSales.length, statusFilter, t, translateOr, salesFilterParams, salesSortSpec])
 
   const salesFilterSections = useMemo(() => ([
     {
@@ -3161,6 +3165,10 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
               detail: [
                 wholeExport.filters.status ? String(wholeExport.filters.status).split(',').map((status) => getStatusLabel(status, t)).join(', ') : '',
                 exportRangeText({ startDate: '', endDate: '', ...wholeExport.range }),
+                wholeExport.filters.userId ? String(wholeExport.filters.userId).split(',').map((id) => {
+                  const picked = userOptions.find((option) => String(option?.id) === id)
+                  return picked?.username || picked?.name || `${t('user') || 'User'} ${id}`
+                }).join(', ') : '',
                 wholeExport.filters.search ? `"${wholeExport.filters.search}"` : '',
               ].filter(Boolean).join(' · '),
               fileRange: { startDate: '', endDate: '', startTime: '', endTime: '', ...wholeExport.range },

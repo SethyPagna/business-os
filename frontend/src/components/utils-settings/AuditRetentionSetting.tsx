@@ -3,6 +3,7 @@ import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
 import { useEffect, useRef, useState } from 'react'
 import Save from 'lucide-react/dist/esm/icons/save.js'
 import { saveAuditLogRetention } from '../../api/settingsTransport'
+import { registerDirtyWork } from '../../utils/dirtyWork.ts'
 
 const MIN_DAYS = 21
 const MAX_DAYS = 3650
@@ -37,6 +38,17 @@ export default function AuditRetentionSetting({ t, notify, username, value, onSa
   const trimmed = days.trim()
   const changed = trimmed !== value.trim()
   const valid = /^\d{1,4}$/.test(trimmed) && Number(trimmed) >= MIN_DAYS && Number(trimmed) <= MAX_DAYS
+  // A typed number is unsaved work of the Settings page, so "Restart now" does not drop it.
+  useEffect(() => {
+    if (!changed) return undefined
+    return registerDirtyWork({
+      key: 'settings:audit-retention',
+      pageId: 'settings',
+      label: T('audit_log_retention_days', 'Keep audit logs for (days)'),
+      isDirty: () => true,
+      discard: () => { setDays(value); setCurrentPassword('') },
+    })
+  }, [changed, value])
 
   const save = async () => {
     if (!changed || saving) return
