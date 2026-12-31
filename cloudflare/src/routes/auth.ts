@@ -1251,10 +1251,10 @@ app.post('/otp/recover', requireAuth, async (c) => {
 
 // POST /api/auth/password-reset/otp is retired (security audit P2-a): an
 // identifier plus one authenticator code must not set a password. Recovery is
-// the emailed link or the administrator reset code (/password-reset/admin-request).
+// the emailed link or a new password set by an administrator (/password-reset/admin-request).
 app.post('/password-reset/otp', (c) => c.json({
   success: false,
-  error: 'Resetting a password with an authenticator code is no longer available. Ask an administrator for a reset code.',
+  error: 'Resetting a password with an authenticator code is no longer available. Ask an administrator to set a new password.',
   code: PASSWORD_RESET_OTP_RETIRED_CODE,
 }, 410))
 
