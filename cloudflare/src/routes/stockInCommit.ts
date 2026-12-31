@@ -127,7 +127,8 @@ export type StockInCommitSession = { supplierTotalUsd: number; paymentStatus: 'p
 function receiptLineFacts(line: StockInCommitLine): { qty: number; unitCost: number; paymentStatus: unknown } | null {
   const body = (line?.body ?? {}) as Record<string, unknown>
   if (line?.wire === 'receive') return { qty: Number(body.quantity) || 0, unitCost: Number(body.unit_cost_usd) || 0, paymentStatus: body.payment_status ?? null }
-  if (line?.wire === 'adjust' && body.type === 'add') return { qty: Number(body.quantity) || 0, unitCost: Number(body.unitCostUsd) || 0, paymentStatus: body.paymentStatus ?? null }
+  // Units added by count (attribution 'correction') are no receipt: nothing is paid for them.
+  if (line?.wire === 'adjust' && body.type === 'add' && body.attribution !== 'correction') return { qty: Number(body.quantity) || 0, unitCost: Number(body.unitCostUsd) || 0, paymentStatus: body.paymentStatus ?? null }
   return null
 }
 

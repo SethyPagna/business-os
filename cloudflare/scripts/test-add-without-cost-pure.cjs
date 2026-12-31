@@ -63,11 +63,11 @@ async function shop(backend) {
     for (const cost of COSTS) assert.ok(!answer.text.includes(cost), `the raw answer holds a cost: ${answer.text}`)
     return { status: answer.status, ...(answer.json.results?.[0] ?? answer.json) }
   }
-  return { world, picks, figures, money, movements, body, send, fixture, manager, employee, review }
+  return { world, picks, figures, money, movements, id, body, send, fixture, manager, employee, review }
 }
 
 async function adds(backend) {
-  const { world, picks, figures, money, movements, body, send, fixture, manager, employee, review } = await shop(backend)
+  const { world, picks, figures, money, movements, id, body, send, fixture, manager, employee, review } = await shop(backend)
   try {
     const [first] = picks
     const before = await figures(first), moneyBefore = await money(first)
@@ -89,6 +89,16 @@ async function adds(backend) {
     assert.equal(again.ok, true, JSON.stringify(again))
     assert.deepEqual(await figures(first), after)
     assert.equal((await movements(first)).length, 1)
+
+    // A session with the payment block holds a paid receipt and such a line: the line owes no payment, both are saved.
+    const [paid, counted] = [picks[6], picks[7]]
+    const [paidWas, countedWas] = [await figures(paid), await figures(counted)]
+    const mixedSession = await world.send('POST', COMMIT, { session: { supplierTotalUsd: 5, paymentStatus: 'paid' }, lines: [
+      { key: 'r', wire: 'receive', body: { client_request_id: id(), product_id: paid.product, branch_id: 1, quantity: 2, unit_cost_usd: 2.5, supplier_name: 'Supplier 4', payment_status: 'paid', reason: 'New arrival' } },
+      { key: 'q', wire: 'adjust', body: body(counted) },
+    ] })
+    assert.deepEqual(mixedSession.json.results?.map((result) => result.ok), [true, true], mixedSession.text.slice(0, 300))
+    assert.deepEqual([(await figures(paid)).branch, (await figures(counted)).branch], [paidWas.branch + 2, countedWas.branch + 5])
 
     const other = picks[1]
     const refused = async (over, code, cookie) => {
