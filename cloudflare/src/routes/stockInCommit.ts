@@ -3,6 +3,7 @@ import { acquisitionCostResponses } from '../lib/acquisitionCostAccess'
 import { requireAuth, type SessionUser } from '../lib/auth'
 import { hasPermission, isActionBlocked } from '../lib/permissions'
 import { getPlanLimits } from '../lib/planTier'
+import { oneBump } from '../lib/cache'
 import type { Env } from '../index'
 import { runAdjustAction, type InventoryContext } from './inventory'
 import { runReceiveBatchAction, type ReceiveBody } from './batches'
@@ -246,7 +247,7 @@ export async function runStockInCommit(c: InventoryContext, lines: StockInCommit
     const group = lines.slice(index, end)
     const settle = end < attempted
     const answers = together && group.length > 1
-      ? await together(group.map((line) => () => attempt(line, settle)))
+      ? await oneBump(c.env, () => together(group.map((line) => () => attempt(line, settle))))
       : [await attempt(group[0], settle)]
     for (const [position, result] of answers.entries()) {
       if (result.code === 'stock_request_query_budget_exceeded') {

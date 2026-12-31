@@ -138,6 +138,7 @@ async function settledBetweenGroups() {
     hono: { Hono }, './inventory': { runAdjustAction: kernel }, './batches': { runReceiveBatchAction: kernel },
     '../lib/permissions': { hasPermission: () => true, isActionBlocked: () => false },
     '../lib/planTier': { getPlanLimits: () => ({ stockInLinesPerRequest: 24, stockInLinesPerRequestByCalls: 24 }) },
+    '../lib/cache': { oneBump: (env, run) => run() },
   }
   const mod = { exports: {} }
   const text = sources[ROUTE] ?? fs.readFileSync(path.join(ROOT, 'src', ROUTE), 'utf8')
