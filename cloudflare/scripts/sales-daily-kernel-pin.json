@@ -1,6 +1,6 @@
 {
  "version": 17,
- "aggregate": "6a525847323d904ada49",
+ "aggregate": "b159ff36f96e2d459924",
  "history": [
   {
    "version": 1,
@@ -68,7 +68,7 @@
   },
   {
    "version": 17,
-   "aggregate": "6a525847323d904ada49"
+   "aggregate": "b159ff36f96e2d459924"
   }
  ],
  "files": {
@@ -591,7 +591,7 @@
     "function reportDashboardProjectionContextEligible": "5171bbbce0efd1e46d8f",
     "function reportEmptyGroups": "ccc0fa88dadd127a44c1",
     "function reportSnapshotFromPlan": "4575748b5f43a8365632",
-    "function buildSalesReportReadPlan": "f4a3189fff7ce747dc51",
+    "function buildSalesReportReadPlan": "c1c6ca70ba91467f8dc5",
     "function readSalesReportPass": "4d4310c20a2dd2208886",
     "const REPORT_TOTALS_POLICY": "01598576a4b91ab95f11",
     "const REPORT_TOTALS_FRAME_BYTES": "8b3375fece952a0edd06",
@@ -622,7 +622,7 @@
     "function validateReportReadOptions": "52794176ee6db099802d",
     "function readSalesReportSnapshotForPurpose": "8f32b6521700eea4886f",
     "function readSalesReportCapturedSnapshot": "60f0506743683d3d1237",
-    "function readSalesReportPassLegacy": "a0d46695d04a208a65e1",
+    "function readSalesReportPassLegacy": "82d57674075e7e9e93ff",
     "function readSalesReportSnapshotLegacy": "bb3eedb2b510d26ec31f",
     "function routeReportRead": "9137338e953ae2296fd4",
     "function reportPlainFilters": "affb5d2bcf22959995c8",
@@ -642,6 +642,7 @@
     "function reportStatus": "8ebddb6503e91b980b5a",
     "function reportAwaiting": "0fd868046de18e9f5bb3",
     "function reportHeaderAdjustment": "6370ae2729a00894b044",
+    "const reportNoDiscountAsNull": "b166dd46fd7dcd00b095",
     "const reportPriceBefore": "9c1ddc1ac8b64021bb63",
     "function reportLineDiscount": "ebaf030d6f190de5e54e",
     "function reportRestocked": "670f5b79e3ef3118e274",
@@ -722,8 +723,8 @@
     "function getProductSalesRanking": "79c11db645263e7ee17f",
     "function getBusinessSummaryPeriodRows": "69b2996d2562a784817d",
     "function getBusinessSummaryDayRows": "5b8c3e6ab5eb3342a197",
-    "ExportDeclaration #293": "4d271846e8df55814b4d",
-    "ExportDeclaration #294": "19aef09b15b02b2ac6ec"
+    "ExportDeclaration #294": "4d271846e8df55814b4d",
+    "ExportDeclaration #295": "19aef09b15b02b2ac6ec"
    }
   },
   "src/lib/salesDailyKernel.ts": {

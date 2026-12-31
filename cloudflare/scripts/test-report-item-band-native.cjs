@@ -79,7 +79,7 @@ const lib = load('src/lib/salesAnalytics.ts', {
 function referenceItems(f, scopeSql = '', scopeParams = {}) {
   const primary = lib.whereActiveSales('s', f)
   const where = scopeSql ? `(${primary.sql}) AND (${scopeSql})` : primary.sql
-  return sql.prepare(`SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,si.product_discount_usd,si.manual_discount_usd,NULL AS before_usd
+  return sql.prepare(`SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,NULLIF(si.product_discount_usd,0) AS product_discount_usd,NULLIF(si.manual_discount_usd,0) AS manual_discount_usd,NULL AS before_usd
     FROM sale_items si WHERE EXISTS(SELECT 1 FROM sales s WHERE s.id=si.sale_id AND ${where}) ORDER BY si.id`).all({ ...primary.params, ...scopeParams })
 }
 

@@ -34,7 +34,7 @@ const filters = { startDate: '2026-09-01', endDate: '2026-09-30', branchId: 2 }
 const headerKept = ['id','sale_status','status_before_return','subtotal_usd','discount_usd','membership_discount_usd','tax_usd','total_usd','delivery_fee_usd','delivery_fee_paid_by','delivery_actual_cost_usd','is_delivery','source_return_id','amount_paid_usd','amount_paid_khr','exchange_rate','delivery_has_linked_fee']
 const precisionKeys = ['money_precision_version','calculated_total_usd','rounding_adjustment_usd']
 const headerOmitted = ['created_at','branch_id','branch_name','cashier_id','cashier_name','customer_id','customer_name','customer_phone','receipt_number','payment_method','customer_is_anonymous','delivery_contact_id','delivery_contact_name']
-const itemKept = ['id','sale_id','quantity','total_usd','cost_price_usd','product_discount_usd','manual_discount_usd']
+const itemKept = ['id','sale_id','quantity','total_usd','cost_price_usd','product_discount_usd','manual_discount_usd','before_usd']
 function schema(precise = true) {
   const sql = new Database(':memory:'); opened.add(sql)
   sql.exec(`

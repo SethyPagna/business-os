@@ -1662,12 +1662,10 @@ async function buildSalesReportReadPlan(
     cashier_id: 's.cashier_id', cashier_name: 's.cashier_name', customer_id: 's.customer_id', customer_name: 's.customer_name',
     customer_phone: 's.customer_phone', payment_method: 's.payment_method', customer_is_anonymous: `${customerAnonymous} AS customer_is_anonymous`,
   }, purpose, REPORT_TOTALS_VOID_FIELDS, REPORT_DASHBOARD_OMITTED_HEADER_FIELDS)
-  const noDiscountAsNull = (name: string) => `${itemColumns.has(name) ? `NULLIF(si.${name},0)` : 'NULL'} AS ${name}`
   const itemSelect = reportSelectForPurpose({
     id: 'si.id', sale_id: 'si.sale_id', product_id: itemColumn('product_id', 'NULL'), product_name: itemColumn('product_name', "''"),
     quantity: 'si.quantity', total_usd: itemColumn('total_usd', '0'), cost_price_usd: 'si.cost_price_usd',
-    // No discount goes as NULL, which reads as 0: that keeps a long report small enough for one read.
-    product_discount_usd: noDiscountAsNull('product_discount_usd'), manual_discount_usd: noDiscountAsNull('manual_discount_usd'),
+    product_discount_usd: reportNoDiscountAsNull(itemColumns, 'product_discount_usd'), manual_discount_usd: reportNoDiscountAsNull(itemColumns, 'manual_discount_usd'),
     before_usd: reportPriceBefore(itemColumns),
   }, purpose, REPORT_TOTALS_ITEM_FIELDS)
   groups.push({ kind: 'sales', sql: `SELECT ${saleSelect.sql}
@@ -2191,7 +2189,7 @@ async function readSalesReportPassLegacy(
       ${customerAnonymous} AS customer_is_anonymous
     FROM sales s WHERE ${voids.sql}`, reportVoidIdExpr(scalarScope), voids.params, rowBudget)
   const items = options.headerOnly ? [] : await readReportSaleItems(db, f, primary, rowBudget, `SELECT si.id,si.sale_id,${itemColumn('product_id','NULL')},${itemColumn('product_name',"''")},si.quantity,
-      ${itemColumn('total_usd','0')},si.cost_price_usd,${itemColumn('product_discount_usd','0')},${itemColumn('manual_discount_usd','0')},
+      ${itemColumn('total_usd','0')},si.cost_price_usd,${reportNoDiscountAsNull(itemColumns,'product_discount_usd')},${reportNoDiscountAsNull(itemColumns,'manual_discount_usd')},
       ${reportPriceBefore(itemColumns)}
     FROM sale_items si NOT INDEXED CROSS JOIN sales s ON s.id=si.sale_id WHERE ${primary.sql}`)
   // The debt half of a refund (0260); absent columns read as a pre-0260 row.
@@ -2486,6 +2484,8 @@ function reportHeaderAdjustment(row: ReportScalarRow, version: 0 | 1): ReportExa
   if (version === 0 && row.calculated_total_usd == null) return ReportExactDecimal.zero()
   return reportMoney(row, 'rounding_adjustment_usd', version, false)
 }
+/** No discount goes as NULL, which reads as 0: that keeps a long report small enough for one read. */
+const reportNoDiscountAsNull = (columns: ReadonlySet<string>, name: string): string => `${columns.has(name) ? `NULLIF(si.${name},0)` : 'NULL'} AS ${name}`
 /** The price of one unit before the line's own discounts, sent only for a line that has one: the base price with the promotion put back, or the line price where no base price was kept. */
 const reportPriceBefore = (columns: ReadonlySet<string>): string => (['applied_price_usd', 'base_price_usd', 'product_discount_usd', 'manual_discount_usd'].every((name) => columns.has(name))
   ? `CASE WHEN COALESCE(si.product_discount_usd,0)+COALESCE(si.manual_discount_usd,0)>0
