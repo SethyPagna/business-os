@@ -46,7 +46,7 @@ const modal = fs.readFileSync(new URL('../src/components/inventory/FastStockInMo
 assert.equal((modal.match(/sessionLinesRefusal\(received, \{ supplierName: supplier\.supplierName, supplierHidden: !canViewSupplier\(user\) \}\)/g) || []).length, 1, 'one check knows the right')
 assert.equal((modal.match(/const linesRefusal = linesGate\(\)/g) || []).length, 3, 'and both Next and Complete ask it')
 assert.match(modal, /chosenLot\?\.source_known === false \? \{ lotSourceKnown: false \}/, 'the line remembers it')
-assert.match(modal, /showSupplier=\{mode === 'add' \|\| batchChoice === 'new' \|\| canViewSupplier\(user\)\}/, 'Remove and Set do not ask for a supplier that could narrow nothing; a new received date needs one')
+assert.match(modal, /showSupplier=\{!quantityOnly && \(mode === 'add' \|\| batchChoice === 'new' \|\| canViewSupplier\(user\)\)\}/, 'Remove and Set do not ask for a supplier that could narrow nothing; a new received date needs one')
 
 const read = (file: string) => fs.readFileSync(new URL(`../src/components/${file}`, import.meta.url), 'utf8')
 assert.match(read('inventory/ManageBatchesModal.tsx'), /batch\.supplier_name === undefined \? null/, 'a hidden supplier is not shown as "No supplier"')

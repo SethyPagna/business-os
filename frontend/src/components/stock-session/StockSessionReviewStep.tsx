@@ -35,7 +35,7 @@ export default function StockSessionReviewStep({ tr, usdSymbol, canViewCosts, su
       <div className="rounded-xl bg-gray-50 px-3 py-2 text-sm text-gray-700 dark:bg-gray-900/40 dark:text-gray-200">
         {summary.map((line) => <div key={line} className="break-words">{line}</div>)}
       </div>
-      {canViewCosts && reviews.some(review => review.mode === 'add') ? <p className="break-words text-[11px] text-gray-500">{tr('stock_cost_estimate_advisory', 'Estimate from current received lots. The saved cost may change before completion.')}</p> : null}
+      {canViewCosts && reviews.some(review => review.mode === 'add' && !review.quantityOnly) ? <p className="break-words text-[11px] text-gray-500">{tr('stock_cost_estimate_advisory', 'Estimate from current received lots. The saved cost may change before completion.')}</p> : null}
       <ul className="divide-y divide-gray-100 rounded-xl border border-gray-200 dark:divide-gray-700 dark:border-gray-700">
         {reviews.map((review) => {
           const lot = review.lotBefore != null && review.lotAfter != null
@@ -56,7 +56,7 @@ export default function StockSessionReviewStep({ tr, usdSymbol, canViewCosts, su
                   <>
                     {review.lotLabel ? <><span>{review.lotLabel}</span><span aria-hidden="true">·</span></> : null}
                     {stock}
-                    {canViewCosts ? <><span aria-hidden="true">·</span><span aria-live="polite"><Change label={tr('stock_cost_estimate', 'Cost estimate')} before={cost4(review.costBefore)} after={review.costPreview?.status === 'ready' ? cost4(review.costAfter) : review.costPreview?.status === 'calculating' ? tr('stock_cost_estimate_calculating', 'Calculating…') : tr('stock_cost_estimate_unavailable', 'Estimate unavailable')} /></span></> : null}
+                    {canViewCosts && !review.quantityOnly ? <><span aria-hidden="true">·</span><span aria-live="polite"><Change label={tr('stock_cost_estimate', 'Cost estimate')} before={cost4(review.costBefore)} after={review.costPreview?.status === 'ready' ? cost4(review.costAfter) : review.costPreview?.status === 'calculating' ? tr('stock_cost_estimate_calculating', 'Calculating…') : tr('stock_cost_estimate_unavailable', 'Estimate unavailable')} /></span></> : null}
                     {review.priceAfter != null ? <><span aria-hidden="true">·</span><Change label={tr('price', 'Price')} before={money2(review.priceBefore)} after={money2(review.priceAfter)} /></> : null}
                     {review.wholesaleAfter != null ? <><span aria-hidden="true">·</span><Change label={tr('wholesale_short', 'Wholesale')} before={money2(review.wholesaleBefore)} after={money2(review.wholesaleAfter)} /></> : null}
                     {review.tag ? <><span aria-hidden="true">·</span><span>{review.tag}</span></> : null}

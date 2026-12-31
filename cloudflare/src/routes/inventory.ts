@@ -1561,7 +1561,8 @@ export async function runAdjustAction(c: InventoryContext, body: Record<string, 
   // A direct Set is held while any count of that product at that branch waits for approval (owner rule), whatever the request says: EVERY Set asks (scoped, or the older branch-total Set that is converted to an add or a remove: lot-less Set-session lines and fast stock-in lines arrive that way), and a request that names its
   // count (icfix_..., Fix stock) is held for that count on any /adjust. The approval's own writes carry their approvalClaim and step over that approval only. Loaded only for such a request,
   // like the lot writer below, so every other /adjust stays byte-identical. Ahead of the receipt claim: a held request opens none.
-  const scopedSet = body.type === 'set'
+  // Units put on an existing date by count (no purchase) are held like a Set: the waiting count may already hold them.
+  const scopedSet = body.type === 'set' || (body.type === 'add' && body.attribution === 'correction' && body.batchId != null)
   const namesCount = typeof body.client_request_id === 'string' && body.client_request_id.startsWith('icfix_')
   // An approval's own variance line (a valid claim) is not asked: queue-first supersedes every older count of the product and refuses a newer one while an approval applies, so no other count of it
   // can wait, and the claim itself is checked inside the stock batch. That is one hold query fewer for every line of every approval.
@@ -1951,10 +1952,12 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
     return c.json({ error: 'A quantity-only correction cannot enter or change receipt prices.', code: 'correction_cost_input' }, 400)
   }
   const correctionLot = isSelectedLotCorrection
-    ? await db.prepare('SELECT id,variant_product_id,unit_cost_usd,batch_number,lot_code FROM product_batches WHERE id=@id AND variant_product_id=@productId')
-      .get<{ id: number; variant_product_id: number; unit_cost_usd: number | null; batch_number: number | null; lot_code: string | null }>({ id: explicitBatchId, productId })
+    ? await db.prepare('SELECT id,variant_product_id,unit_cost_usd,batch_number,lot_code,is_active FROM product_batches WHERE id=@id AND variant_product_id=@productId')
+      .get<{ id: number; variant_product_id: number; unit_cost_usd: number | null; batch_number: number | null; lot_code: string | null; is_active: number | null }>({ id: explicitBatchId, productId })
     : undefined
   if (isSelectedLotCorrection && !correctionLot) return c.json({ error: 'Selected received date does not belong to this product.', code: 'batch_mismatch' }, 409)
+  // An Add does not bring a removed date back; a Set (converted above) may.
+  if (originalType === 'add' && correctionLot && correctionLot.is_active !== 1) return c.json({ error: 'This received date was removed. Choose the received date again. ថ្ងៃចូលនេះត្រូវបានដកចេញ។ ជ្រើសរើសថ្ងៃចូលម្ដងទៀត។', code: 'stock_date_required' }, 409)
   const lotSupplierName = isReceipt && explicitBatchId
     ? (await db.prepare('SELECT supplier_name FROM product_batches WHERE id = @id').get<{ supplier_name: string | null }>({ id: explicitBatchId }))?.supplier_name ?? null
     : null
@@ -2392,7 +2395,7 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
       receivingBranchAssertion(branchId),
       { sql: `INSERT INTO stock_session_guards(guard_value) SELECT CASE WHEN EXISTS(
           SELECT 1 FROM product_batches WHERE id=@batchId AND variant_product_id=@productId
-            AND unit_cost_usd IS @unitCostUsd) THEN 1 ELSE 0 END`,
+            AND unit_cost_usd IS @unitCostUsd${originalType === 'add' ? ' AND is_active=1' : ''}) THEN 1 ELSE 0 END`,
         params: { batchId: correctionLot.id, productId: targetProductId, unitCostUsd: correctionLot.unit_cost_usd } },
       ...restoreBatchStockStatements(correctionLot.id, branchId, quantity),
       { sql: `INSERT INTO branch_stock(product_id,branch_id,quantity) VALUES(@productId,@branchId,@quantity)

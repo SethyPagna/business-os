@@ -54,6 +54,8 @@ export type StockSessionLine = {
   sellingPrice: string
   /** Add only: the wholesale price, by the same rule. A line queued before 30 Dec 2026 has none. */
   wholesalePrice?: string
+  /** Add by a person who may not edit costs: units put on an existing received date, saved as a count correction. No cost, price or payment. */
+  quantityOnly?: true
   /** v1 lines carried an explicit $0 declaration; kept so an old draft commits as queued. */
   freeGoods: boolean
   expiryDate: string
@@ -140,6 +142,7 @@ function normalizeLine(raw: unknown, mintRequestId: () => string): StockSessionL
     key: asString(line.key) || `${String(line.product.id)}-${mintRequestId()}`,
     requestId: asString(line.requestId) || mintRequestId(),
     ...(line.needsRemoval ? { needsRemoval: true } : {}),
+    ...(mode === 'add' && line.quantityOnly === true ? { quantityOnly: true as const } : {}),
     product: line.product as StockSessionProduct,
     productName: asString(line.productName) || String(line.product.name || `#${line.product.id}`),
     mode,
@@ -292,8 +295,10 @@ export function modeSwitchBlocked(lines: readonly unknown[]): boolean {
   return lines.length > 0
 }
 
-export function sessionSteps(mode: StockMode, lines: readonly Pick<StockSessionLine, 'mode'>[]): StockSessionStep[] {
-  return mode === 'add' || lines.some((line) => line.mode === 'add') ? ['items', 'payment', 'review'] : ['items', 'review']
+/** Payment is asked for received goods only: not for Remove, Set, or an Add that only puts units on an existing date. */
+export function sessionSteps(mode: StockMode, lines: readonly Pick<StockSessionLine, 'mode' | 'quantityOnly'>[]): StockSessionStep[] {
+  const adds = lines.filter((line) => line.mode === 'add')
+  return (adds.length ? adds.some((line) => !line.quantityOnly) : mode === 'add') ? ['items', 'payment', 'review'] : ['items', 'review']
 }
 
 const toNumber = (value: unknown): number => {
@@ -364,6 +369,8 @@ export type LineRequestContext = {
 
 /** What this line has to say about itself: Reason and Note, only the Note, or neither. Read from the same before and after as its review. */
 export function stockLineAsks(line: StockSessionLine, branchId: string): StockKindNoteAsks | null {
+  // Units put on a date without a receipt say why, as a higher Set does.
+  if (line.quantityOnly) return 'note'
   const { stockBefore, stockAfter } = reviewStockLine(line, branchId)
   return withServerAsk(stockKindNoteAsks({ mode: line.mode, from: stockBefore, to: stockAfter, conditionTag: line.conditionTag }), line.asked)
 }
@@ -401,6 +408,16 @@ export function buildStockLineRequest(line: StockSessionLine, ctx: LineRequestCo
         supplierId: ctx.supplier.supplierId, supplierName: ctx.supplier.supplierName.trim() || null,
         unitCostUsd: lineWireUnitCost(line), paymentStatus: 'paid',
       } : {}),
+      conditionTag: line.conditionTag || undefined,
+      sessionId: ctx.sessionId,
+      client_request_id: line.requestId,
+    } }
+  }
+  if (line.quantityOnly) {
+    return { key: line.key, wire: 'adjust', body: {
+      productId, type: 'add', quantity: line.quantity, attribution: 'correction',
+      ...kindNote, branchId,
+      batchId,
       conditionTag: line.conditionTag || undefined,
       sessionId: ctx.sessionId,
       client_request_id: line.requestId,
@@ -475,7 +492,7 @@ export function commitSessionBlock(input: {
   canViewCosts: boolean
 }): SessionBlock | null {
   if (!input.canViewCosts) return null
-  const pendingAdds = input.lines.filter((line) => line.status !== 'saved' && line.mode === 'add' && (line.quantity > 0 || line.freeQuantity > 0))
+  const pendingAdds = input.lines.filter((line) => line.status !== 'saved' && line.mode === 'add' && !line.quantityOnly && (line.quantity > 0 || line.freeQuantity > 0))
   if (!pendingAdds.length) return null
   const all = sessionItemsTotal(input.lines)
   const typed = String(input.paidAmount ?? '').trim()
@@ -490,7 +507,7 @@ export function commitSessionBlock(input: {
 
 /** The Add lines Payment may reprice: not yet saved, with paid units. */
 function repriceable(line: StockSessionLine): boolean {
-  return line.mode === 'add' && line.status !== 'saved' && line.quantity > 0
+  return line.mode === 'add' && !line.quantityOnly && line.status !== 'saved' && line.quantity > 0
 }
 
 const costText = (value: number): string => String(roundMoney4(value))
@@ -693,7 +710,11 @@ export function lineEntryRefusal(input: {
       : { key: 'product_cost_edit_required', fallback: 'Entering costs on received stock needs Edit product costs.', field: 'qty' }
   }
   if (!Number.isSafeInteger(qty) || qty < 0) return { key: 'fast_stockin_qty', fallback: 'Quantity must be at least 1', field: 'qty' }
-  if (!input.canEditCosts) return { key: 'product_cost_edit_required', fallback: 'Entering costs on received stock needs Edit product costs.', field: 'cost' }
+  // Without Edit product costs: units go on a received date that exists, which has its own cost. A new date is a receipt.
+  if (!input.canEditCosts) {
+    if (typeof input.lotChoice !== 'number' || !input.lot) return { key: 'stock_date_required', fallback: 'Choose the received date.', field: 'lot' }
+    return qty > 0 ? null : { key: 'fast_stockin_qty', fallback: 'Quantity must be at least 1', field: 'qty' }
+  }
   const lotSupplier = typeof input.lotChoice === 'number' ? String(input.lot?.supplier_name || '').trim() : ''
   // Qty 0: every unit of this item comes from its free row, which is the free declaration.
   // Without "View supplier" a date arrives with no supplier name: the Worker reads the date's own, unless the list says it has none.
@@ -739,7 +760,8 @@ export function askedLine(line: StockSessionLine, ask: StockRuleAsk, detail: str
  */
 export function kindNoteLinesRefusal(lines: readonly StockSessionLine[], branchId: string, wasSent: (key: string) => boolean): SessionLinesRefusal | null {
   for (const line of lines) {
-    if (line.status === 'saved' || line.mode === 'add' || wasSent(line.key)) continue
+    if (line.status === 'saved' || (line.mode === 'add' && !line.quantityOnly) || wasSent(line.key)) continue
+    if (line.quantityOnly && typeof line.batchChoice !== 'number') return { key: line.key, messageKey: 'stock_date_required', fallback: 'Choose the received date.', field: 'date' }
     const code = stockKindNoteRefusal({ reason: line.savedReason, note: line.reason }, stockLineAsks(line, branchId))
     if (code) return { key: line.key, messageKey: code, fallback: code === 'stock_reason_required' ? 'Choose a reason.' : 'Write a note.', field: 'words' }
     if (line.asked?.includes('date') && line.batchChoice === 'none') return { key: line.key, messageKey: 'stock_date_required', fallback: 'Choose the received date.', field: 'date' }
@@ -754,7 +776,7 @@ export function kindNoteLinesRefusal(lines: readonly StockSessionLine[], branchI
  */
 export function sessionLinesRefusal(lines: readonly StockSessionLine[], shared: { supplierName: string; supplierHidden?: boolean }): SessionLinesRefusal | null {
   // A Set with a new received date is a receipt of the units it adds, so it needs the shared Supplier too.
-  const pending = lines.filter((line) => line.status !== 'saved' && (line.mode === 'add' || (line.mode === 'set' && line.batchChoice === 'new')))
+  const pending = lines.filter((line) => line.status !== 'saved' && ((line.mode === 'add' && !line.quantityOnly) || (line.mode === 'set' && line.batchChoice === 'new')))
   const empty = pending.find((line) => line.mode === 'add' && !line.createPayload && line.quantity + line.freeQuantity <= 0)
   if (empty) return { key: empty.key, messageKey: 'fast_stockin_qty', fallback: 'Quantity must be at least 1', field: 'qty' }
   for (const line of pending) {
@@ -814,6 +836,8 @@ export type StockLineReview = {
   freeQuantity: number
   /** A Set that puts its units on a new received date (lotLabel): their unit cost. */
   newUnitCost: number | null
+  /** An Add that only puts units on an existing date: no cost or price to show. */
+  quantityOnly?: true
 }
 
 export type ReceivingCostEstimate =
@@ -834,6 +858,7 @@ export function reviewStockLine(line: StockSessionLine, branchId: string, costPr
     tag: line.conditionTag, savedReason: line.savedReason, reason: line.reason, freeQuantity: line.freeQuantity,
     costBefore: null, costAfter: null, priceBefore: null, priceAfter: null, wholesaleBefore: null, wholesaleAfter: null,
     newUnitCost: line.mode === 'set' && line.batchChoice === 'new' ? toNumber(line.unitCost) : null,
+    ...(line.quantityOnly ? { quantityOnly: true as const } : {}),
   }
   if (line.mode === 'add') {
     const added = Math.max(0, line.quantity) + Math.max(0, line.freeQuantity)

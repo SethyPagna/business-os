@@ -40,6 +40,6 @@ for (const path of ['products/StockChangeSection.tsx', 'products/StockInSessions
 }
 // Receipts need cost edit: the session refuses before composing any request.
 const float = read('inventory/FastStockInModal.tsx')
-assert.match(float, /if \(!canEditCosts && pending\.some\(\(line\) => line\.mode === 'add' && line\.quantity \+ line\.freeQuantity > 0\)\) \{\s*notify\(tr\('product_cost_edit_required'/,
+assert.match(float, /if \(!canEditCosts && pending\.some\(\(line\) => line\.mode === 'add' && !line\.quantityOnly && line\.quantity \+ line\.freeQuantity > 0\)\) \{\s*notify\(tr\('product_cost_edit_required'/,
   'the Stock Session refuses receipts requiring unauthorized cost input')
 console.log('PASS stock corrections omit unauthorized cost keys while permitted receipt inputs and cost-view guards remain separate')
