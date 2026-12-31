@@ -59,7 +59,7 @@ const KIND = {
 }
 
 // ---------------------------------------------------------------- the places: where a figure stands, and which of ours it is
-const range = (w) => `startDate=${w.from}&endDate=${w.to}`
+const range = (w) => `startDate=${w.from}&endDate=${w.to}${w.branch ? `&branchId=${PLACE[w.branch]}` : ''}${w.id ? `&userId=${w.id}` : ''}`
 /** The totals every report carries, by the name the answers use: [field, kind, our figure]. */
 const TOTALS = [
   ['tx_count', 'count', (f) => f.sales], ['pending_tx_count', 'count', (f) => f.notPaidSales], ['cancelled_tx_count', 'count', (f) => f.cancelled], ['delivery_sale_count', 'count', (f) => f.deliveries],
@@ -87,13 +87,13 @@ const SOLD = [101, 102, 103, 104, 105, 106]
 // four decimals (owner-answers-12-oct item 8) to the ten-thousandth. Our figure gets (figures of the window, the whole books, the window).
 const PLACES = [
   { url: () => '/api/sales/stats', windows: ['ever'], fields: [[['total_count'], 'count', (f) => f.sales + f.cancelled], [['revenue_count'], 'count', (f) => f.sales], [['revenue_usd'], 'cents', (f) => f.revenue], [['pending_revenue_usd'], 'cents', (f) => f.notPaidRevenue], [['revenue_without_not_paid_usd'], 'cents', (f) => f.revenue - f.notPaidRevenue], [['not_paid_owed_usd'], 'cents', (f) => f.owed]] },
-  { url: (w) => `/api/sales/stats?${range(w)}`, windows: ['days', 'spans'], fields: [[['revenue_count'], 'count', (f) => f.sales], [['revenue_usd'], 'cents', (f) => f.revenue], [['pending_revenue_usd'], 'cents', (f) => f.notPaidRevenue], [['not_paid_owed_usd'], 'cents', (f) => f.owed]] },
-  { url: (w) => `/api/reports/overview?${range(w)}`, windows: ['days', 'spans'], fields: [...at(['sales', 'totals'], 'cents', [...TOTALS, ...LOSSES]), ...at(['returns', 'totals'], 'cents', RETURNS), ...at(['expenses', 'totals'], 'cents', SPENT), ...wayRows(['sales', 'payment_methods'])] },
+  { url: (w) => `/api/sales/stats?${range(w)}`, windows: ['days', 'spans', 'corners', 'people'], fields: [[['revenue_count'], 'count', (f) => f.sales], [['revenue_usd'], 'cents', (f) => f.revenue], [['pending_revenue_usd'], 'cents', (f) => f.notPaidRevenue], [['not_paid_owed_usd'], 'cents', (f) => f.owed]] },
+  { url: (w) => `/api/reports/overview?${range(w)}`, windows: ['days', 'spans', 'corners'], fields: [...at(['sales', 'totals'], 'cents', [...TOTALS, ...LOSSES]), ...at(['returns', 'totals'], 'cents', RETURNS), ...at(['expenses', 'totals'], 'cents', SPENT), ...wayRows(['sales', 'payment_methods'])] },
   { url: (w) => `/api/sales/day-report?date=${w.from}`, windows: ['days'], fields: [...at(['totals'], 'cents', [...TOTALS, ...LOSSES]), ...wayRows(['payment_methods'])] },
   { url: (w) => `/api/sales/daily-report?${range(w)}`, windows: ['days'], fields: at(row(['days'], 'date', '$from'), 'exact', TOTALS.filter(([name]) => ['tx_count', 'cancelled_tx_count', 'gross_sales_usd', 'discount_usd', 'item_discount_usd', 'total_discount_usd', 'tax_usd', 'delivery_usd', 'refund_usd', 'revenue_usd', 'cost_usd', 'profit_usd'].includes(name))) },
-  { url: (w) => `/api/dashboard/startup?${range(w)}`, windows: ['days', 'spans'], fields: [...at(['analytics', 'totals'], 'cents', [...TOTALS, ...LOSSES]), [['summary', 'today_count'], 'count', (f) => f.sales], [['summary', 'today_total'], 'cents', (f) => f.charged],
+  { url: (w) => `/api/dashboard/startup?${range(w)}`, windows: ['days', 'spans', 'corners'], fields: [...at(['analytics', 'totals'], 'cents', [...TOTALS, ...LOSSES]), [['summary', 'today_count'], 'count', (f) => f.sales], [['summary', 'today_total'], 'cents', (f) => f.charged],
     [['analytics', 'periodReturns', 'return_count'], 'count', (f) => f.returns.count], [['analytics', 'periodReturns', 'refund_usd'], 'cents', (f) => f.returns.usd], [['analytics', 'periodReturns', 'items_returned'], 'count', (f) => f.returns.units], [['summary', 'stock_value_usd'], 'exact', (f, own) => own.stockValue().cost]] },
-  { url: (w) => `/api/sales/stats-strip?${range(w)}`, windows: ['days', 'spans'], fields: [...at(['totals'], 'cents', [...TOTALS, ...LOSSES]), ...wayRows(['by_payment']), [['returns', 'count'], 'count', (f) => f.returns.count], [['returns', 'refund_usd'], 'cents', (f) => f.returns.usd]] },
+  { url: (w) => `/api/sales/stats-strip?${range(w)}`, windows: ['days', 'spans', 'corners'], fields: [...at(['totals'], 'cents', [...TOTALS, ...LOSSES]), ...wayRows(['by_payment']), [['returns', 'count'], 'count', (f) => f.returns.count], [['returns', 'refund_usd'], 'cents', (f) => f.returns.usd]] },
   { url: (w) => `/api/reports/periods?${range(w)}`, windows: ['days'], fields: at(row(['rows'], 'period', '$from'), 'exact', [...TOTALS, ...LOSSES]) },
   { url: (w) => `/api/reports/grouped?by=cashier&${range(w)}`, windows: ['days', 'spans'], fields: each(['clerk', 'admin'], (who) => at(row(['rows'], 'label', who), 'exact', TOTALS.map(([name, kind, ours]) => [name, kind, (f, own, w) => ours(own.figures({ ...w, cashier: who }))]))) },
   { url: (w) => `/api/reports/grouped?by=customer&${range(w)}`, windows: ['whole'], fields: grouped([['id:701', { member: 701 }], ['id:702', { member: 702 }], ['general', { member: null }]]) },
@@ -102,8 +102,8 @@ const PLACES = [
   { url: (w) => `/api/reports/grouped?by=hour&${range(w)}`, windows: ['whole'], fields: grouped(['00', '06', '09', '23'].map((hour) => [hour, { hour }])) },
   { url: (w) => `/api/reports/grouped?by=product&${range(w)}`, windows: ['spans'], fields: each(SOLD, (id) => [['sale_count', 'count', (p) => p.sales], ['qty', 'count', (p) => p.sold], ['line_sales_usd', 'exact', (p) => p.goods], ['cost_usd', 'exact', (p) => p.cost], ['profit_usd', 'exact', (p) => p.goods - p.cost]]
     .map(([name, kind, ours]) => [[...row(['rows'], 'product_id', id), name], kind, (f) => (f.byProduct[id] ? ours(f.byProduct[id]) : 0)])) },
-  { url: (w) => `/api/fees/report?${range(w)}`, windows: ['days', 'spans'], fields: at(['totals'], 'cents', SPENT) },
-  { url: (w) => `/api/returns/report?${range(w)}`, windows: ['days', 'spans'], fields: at(['totals'], 'cents', RETURNS) },
+  { url: (w) => `/api/fees/report?${range(w)}`, windows: ['days', 'spans', 'corners'], fields: at(['totals'], 'cents', SPENT) },
+  { url: (w) => `/api/returns/report?${range(w)}`, windows: ['days', 'spans', 'corners'], fields: at(['totals'], 'cents', RETURNS) },
   { url: () => '/api/customers/points-summary', windows: ['ever'], fields: each([701, 702], (id) => [['points_earned', 'earned'], ['points_redeemed', 'used'], ['points_balance', 'balance']].map(([name, ours]) => [[...row([], 'id', id), name], 'points', (f, own) => own.points(id)[ours]])) },
   { url: () => '/api/inventory/stats', windows: ['ever'], fields: [[['item', 'stock_quantity'], 'count', (f, own) => own.stockValue().units], [['item', 'stock_value_usd'], 'exact', (f, own) => own.stockValue().cost]] },
   { url: (w) => `/api/shifts/${w.id}/history`, windows: ['shifts'], fields: [
@@ -119,10 +119,12 @@ const WINDOWS = {
   days: DAYS.map((day) => ({ name: day, from: day, to: day })),
   spans: [['December', '2026-12-01', '2026-12-31'], ['January', '2027-01-01', '2027-01-31'], ['30 and 31 December', '2026-12-30', '2026-12-31'], ['31 December and 1 January', '2026-12-31', '2027-01-01'], ['both months', '2026-12-01', '2027-01-31']].map(([name, from, to]) => ({ name, from, to })),
   whole: [{ name: 'both months', from: '2026-12-01', to: '2027-01-31' }],
+  corners: ['Shop', 'Warehouse'].flatMap((branch) => [['31 December', '2026-12-31', '2026-12-31'], ['both months', '2026-12-01', '2027-01-31']].map(([name, from, to]) => ({ name: `${branch}, ${name}`, from, to, branch }))),
+  people: ['clerk', 'admin'].map((cashier) => ({ name: `${cashier}, both months`, from: '2026-12-01', to: '2027-01-31', cashier })),
   shifts: [1, 2, 3, 4, 5, 6].map((n) => ({ name: `shift ${n}`, shift: `shift ${n}` })),
 }
-const asked = (shop, w) => (w.shift ? { ...w, id: shop.diary.shift.get(w.shift) } : w)
-const period = (w) => (w.shift ? { shift: w.shift } : w.from ? { from: w.from, to: w.to } : {})
+const asked = (shop, w) => (w.shift ? { ...w, id: shop.diary.shift.get(w.shift) } : w.cashier ? { ...w, id: shop.world.users[w.cashier] } : w)
+const period = (w) => (w.shift ? { shift: w.shift } : w.from ? { from: w.from, to: w.to, ...(w.branch ? { branch: w.branch } : {}), ...(w.cashier ? { cashier: w.cashier } : {}) } : {})
 function read(answer, path, w) {
   let value = answer
   for (const step of path) value = typeof step === 'object' ? value?.find?.((r) => r[step.name] === (step.value === '$from' ? w.from : step.value)) : value?.[step]
