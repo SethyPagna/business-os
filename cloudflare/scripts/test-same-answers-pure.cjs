@@ -55,9 +55,11 @@ async function main() {
     const sales = few.filter((q) => q.address === '/api/sales' && q.as === 'admin')
     const found = async (what, wanted, more) => { const lines = told(await askBoth({ ...same, questions: sales, again: false, ...more })); assert.ok(lines.some((line) => wanted.test(line)), `${what}: ${lines.join('; ') || 'nothing'}`) }
     const last = 'id=(SELECT MAX(id) FROM sales)'
-    await found('a wrong figure', /^value \/api\/sales .*\btotal_usd$/, { spoil: (world) => world.exec(`UPDATE sales SET total_usd=total_usd+0.01 WHERE ${last}`) })
-    await found('a missing row', /^row missing \/api\/sales /, { spoil: (world) => { world.exec('PRAGMA foreign_keys=OFF'); world.exec(`DELETE FROM sales WHERE ${last}`) } })
-    await found('a changed order', /^order \/api\/sales /, { spoil: (world) => world.exec("UPDATE sales SET created_at=datetime(created_at,'-1 day') WHERE id=(SELECT MAX(id) FROM sales WHERE sale_status='completed')") })
+    // The shop's own guards would refuse such rows, so the spoiled copy loses them first.
+    const spoiled = (sql) => (world) => { world.exec('PRAGMA foreign_keys=OFF'); for (const { name } of world.rows("SELECT name FROM sqlite_master WHERE type='trigger'")) world.exec(`DROP TRIGGER "${name}"`); world.exec(sql) }
+    await found('a wrong figure', /^value \/api\/sales .*\btotal_usd$/, { spoil: spoiled(`UPDATE sales SET total_usd=total_usd+0.01 WHERE ${last}`) })
+    await found('a missing row', /^row missing \/api\/sales /, { spoil: spoiled(`DELETE FROM sales WHERE ${last}`) })
+    await found('a changed order', /^order \/api\/sales /, { spoil: spoiled("UPDATE sales SET created_at=datetime(created_at,'-1 day') WHERE id=(SELECT MAX(id) FROM sales WHERE sale_status='completed')") })
     console.log(`PASS ${routes.length} addresses, ${few.length} of ${questions.length} questions: one version asked twice differs in nothing (moments: ${[...clean.between.moments].sort().join(', ') || 'none'}); a wrong figure, a missing row and a changed order are found`)
   } finally { forget(folder) }
 }

@@ -17,7 +17,7 @@ const { makeWalk, makeConditions, runWalk, shorten } = require('./harness/exact-
 const given = Object.fromEntries(process.argv.slice(2).map((arg) => arg.replace(/^--/, '').split('=')).map(([name, value]) => [name, value ?? true]))
 const number = (name, otherwise) => { const value = Number(given[name] ?? otherwise); assert.ok(Number.isFinite(value) && value >= 0, `--${name} needs a number`); return value }
 const byHand = Object.keys(given).length > 0
-const FROM = number('from', 1), WALKS = number('walks', 7), LENGTH = number('length', byHand ? 35 : 24), SECONDS = number('seconds', 0)
+const FROM = number('from', 6), WALKS = number('walks', 7), LENGTH = number('length', byHand ? 35 : 28), SECONDS = number('seconds', 0)
 
 // Each control spoils one figure behind the app's back (a trigger that lives as long as its walk) and names the rule that has to notice.
 const AFTER = (type, sql) => `CREATE TRIGGER exact_control AFTER INSERT ON inventory_movements WHEN NEW.movement_type='${type}' BEGIN ${sql}; END`
