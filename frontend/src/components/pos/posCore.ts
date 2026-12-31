@@ -615,7 +615,7 @@ export function quoteSaleCartLines(cart: readonly ProductRecord[], rules: readon
     const record = item as Record<string, unknown>
     const product = record.pricing_product && typeof record.pricing_product === 'object' ? record.pricing_product as Record<string, unknown> : record
     const explicit = record.selling_price_input_usd
-    const source: PricingSource = explicit != null ? 'manual' : record.price_mode === 'promotion' ? 'promotion' : record.price_mode === 'wholesale' ? 'wholesale' : 'selling'
+    const source: PricingSource = explicit != null ? 'manual' : record.price_mode === 'promotion' ? 'promotion' : record.price_mode === 'wholesale' && hasWholesalePrice(product as ProductRecord) ? 'wholesale' : 'selling'
     return { line_key: getCartLineId(item), source, product: { ...capturePricingProduct({ ...product, id: Number(record.id) }),
       selling_price_usd: sellingPriceCeilCent(Number(product.selling_price_usd)),
       wholesale_price_usd: product.wholesale_price_usd == null ? null : sellingPriceCeilCent(Number(product.wholesale_price_usd)) },
@@ -660,6 +660,8 @@ export function repricePromotionCartLines(
         manual_discount_usd: divideMoney4(quote.manual_discount_usd, qty),
         manual_discount_khr: multiplyMoney4(divideMoney4(quote.manual_discount_usd, qty), exchangeRate),
         total_usd: quote.total_usd, total_khr: quote.total_khr,
+        // Its wholesale price was taken away: the line shows what it is sold at.
+        ...(quote.pricing_source === 'selling' && item?.price_mode === 'wholesale' ? { price_mode: 'selling' } : {}),
       }
       if (Object.entries(fields).every(([key, value]) => Object.is((item as Record<string, unknown>)[key], value))) return item
       changed = true

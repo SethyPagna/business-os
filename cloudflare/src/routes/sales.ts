@@ -11,7 +11,7 @@ import { broadcast } from '../durable-objects/broadcastHub'
 import { getDb } from '../lib/db'
 import { ordinaryBusinessMaintenanceGuard, runOrdinaryBusinessWrite } from '../lib/businessMaintenanceGuard'
 import { hasColumn, tableColumnSet } from '../lib/schemaProbe'
-import { capturedPricingMetadata, capturePricingProduct, capturePricingRule, evaluateCapturedPricingPool, LIVE_RULES_SQL, liveRulesSince, MAX_PRICING_RULES, materializeCapturedPricingRow, parseSaleItemPricing, pricingRowsStatements, pricingSourceGuard, classifyPricingSourceConflict, SALE_STOCK_CHANGED_CODE, SALE_STOCK_CHANGED_ERROR, serializeSaleItemPricing, validateCapturedSaleBasket, SaleDiscountRefusedError, SaleItemPricingError, type CapturedPricingPool, type PricingSource } from '../lib/saleItemPricing'
+import { capturedPricingMetadata, capturePricingProduct, capturePricingRule, evaluateCapturedPricingPool, LIVE_RULES_SQL, liveRulesSince, MAX_PRICING_RULES, materializeCapturedPricingRow, parseSaleItemPricing, pricingRowsStatements, pricingSourceGuard, classifyPricingSourceConflict, SALE_STOCK_CHANGED_CODE, SALE_STOCK_CHANGED_ERROR, serializeSaleItemPricing, validateCapturedSaleBasket, SaleDiscountRefusedError, SaleItemPricingError, type CapturedPricingLine, type CapturedPricingPool, type ExactLinePricing, type PricingSource } from '../lib/saleItemPricing'
 import { planHistoricalSaleLine, recordedHistoricalLineTotal, HistoricalSalePricingError } from '../lib/historicalSalePricing'
 import { normalizePromotionRule } from '../lib/promotionRules'
 import { resolveProductMergeLineage, ProductMergeLineageError, findSaleItemsRequiringIdentityReview } from '../lib/productMergeLineage'
@@ -363,6 +363,12 @@ type SaleItemInput = {
   // this line -- the units come out of this damaged_stock_lots row
   // (quantity_remaining), not out of branch/batch stock.
   damaged_lot_id?: number | null
+}
+
+/** Do the amounts a page showed for a new line still stand? A wholesale price of 0 is no price, so nothing is sold at it: the prices are reviewed first. */
+function quoteStands(line: CapturedPricingLine, quote: SaleItemInput['pricing_quote'], exact: ExactLinePricing): boolean {
+  if (line.source === 'wholesale' && !(Number(line.product.wholesale_price_usd) > 0)) return false
+  return !!quote && (['gross_usd', 'product_discount_usd', 'manual_discount_usd', 'total_usd', 'total_khr'] as const).every((key) => quote[key] === exact[key])
 }
 
 type NormalizedItem = Omit<SaleItemInput, 'branch_id'> & { product_id: number; quantity: number; branch_id: number | null }
@@ -1183,11 +1189,8 @@ const recordSale = async (c: AmendmentContext): Promise<Response> => {
   // Every line of a new sale is new: a fixed discount over the price is refused (sale_discount_exceeds_price).
   const exactPricing=evaluateCapturedPricingPool(pricingPool,pricingQuantities,{refuseOversizedFixed:true})
   const capturedSourceGuard=pricingSourceGuard(products,pricingRuleRows,pricingRulesSince)
-  for (const item of normalized) {
-    const exact=exactPricing.get(item.client_line_key!)!
-    const quote=item.pricing_quote
-    if (!quote || ['gross_usd','product_discount_usd','manual_discount_usd','total_usd','total_khr'].some(name =>
-      quote[name as keyof typeof quote] !== exact[name as keyof typeof quote])) {
+  for (const [index,line] of pricingPool.lines.entries()) {
+    if (!quoteStands(line,normalized[index].pricing_quote,exactPricing.get(line.line_key)!)) {
       return c.json({error:'Pricing changed. Review the current quote before saving.',code:'sale_pricing_quote_conflict',
         pricing_quotes:normalized.map(line=>({client_line_key:line.client_line_key,...exactPricing.get(line.client_line_key!)}))},409)
     }
@@ -3867,8 +3870,7 @@ app.post('/:id/items', async (c) => {
   const existingPricing=Number(sale.money_precision_version)===1?validateCapturedSaleBasket(precisionBasket.lines,sale,precisionBasket.identityBindings):[]
   if (addedPool.lines.some(line=>existingPricing.some(old=>old.line_key===line.line_key))) throw new SaleMoneyContractError('money_precision_invalid_snapshot')
   for (const [index,line] of addedPool.lines.entries()) {
-    const quote=(rawItems[index] as SaleItemInput).pricing_quote, exact=addedPricing.get(line.line_key)!
-    if (!quote || ['gross_usd','product_discount_usd','manual_discount_usd','total_usd','total_khr'].some(k=>quote[k as keyof typeof quote]!==exact[k as keyof typeof quote]))
+    if (!quoteStands(line,(rawItems[index] as SaleItemInput).pricing_quote,addedPricing.get(line.line_key)!))
       return c.json({error:'Review the current added-item quote.',code:'sale_pricing_quote_conflict',pricing_quotes:[...addedPricing].map(([client_line_key,amounts])=>({client_line_key,...amounts}))},409)
   }
   const candidateLines = requested.map((item,index) => {
@@ -5406,8 +5408,7 @@ app.post('/:id/amendments', async (c) => {
     const replacementAmounts=evaluateCapturedPricingPool(replacementPool,replacementQuantities,{refuseOversizedFixed:true})
     const replacementPricing=replacementAmounts.get(replacement.client_line_key)!
     discountToCheck.add(replacement.client_line_key)
-    const quote=replacement.pricing_quote
-    if (!quote || (['gross_usd','product_discount_usd','manual_discount_usd','total_usd','total_khr'] as const).some(key=>quote[key]!==replacementPricing[key]))
+    if (!quoteStands(replacementPool.lines[0],replacement.pricing_quote,replacementPricing))
       return c.json({error:'Replacement pricing changed. Review the authoritative quote.',code:'sale_pricing_quote_conflict',quotes:{[replacement.client_line_key]:replacementPricing}},409)
     const replacementJson=serializeSaleItemPricing(replacementPool,replacementQuantities,replacement.client_line_key,{version:1,lines:[{line_key:replacement.client_line_key,amount:replacementPricing.total_usd}],discount_usd:0,membership_discount_usd:0,tax_usd:0})
     const unitPriceUsd = replacementPricing.applied_price_usd
