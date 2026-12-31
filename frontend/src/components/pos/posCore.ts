@@ -1,6 +1,6 @@
 import { normalizePriceValue, priceText } from '../../utils/pricing.ts'
 import { divideMoney4, multiplyMoney4, percentageMoney4, roundMoney2, roundMoney4, sellingPriceCeilCent, settlementRounding4, subtractMoney4, sumMoney4 } from '../../utils/moneyPrecision.ts'
-import { evaluatePromotionPricing, evaluateCartPromotionAdjustments, type PromotionRule } from '../../utils/promotionRules.ts'
+import { evaluatePromotionPricing, evaluateCartPromotionAdjustments, isProductPromoted, type PromotionRule } from '../../utils/promotionRules.ts'
 import { capturePricingProduct, capturePricingRule,evaluateCapturedPricingPool, SaleDiscountRefusedError, type CapturedPricingLine, type CapturedPricingPool, type ExactLinePricing, type PricingSource } from '../../utils/saleItemPricing.ts'
 import { buildProductGroups, compareProductsByNameBranchPriceBarcode } from '../../utils/productGrouping.ts'
 import type { ProductRecord as ProductGroupRecord } from '../../utils/productGrouping.ts'
@@ -626,13 +626,8 @@ export function quoteSaleCartLines(cart: readonly ProductRecord[], rules: readon
   const pool: CapturedPricingPool = { version: 1, pool_key: 'client-quote', evaluation_time: new Date(now instanceof Date ? now.getTime() : now).toISOString(), exchange_rate: exchangeRate, rules: rules.map(capturePricingRule), lines }
   // A new basket: a fixed discount over a line's price is refused here, as the Worker will on save.
   const quantities = Object.fromEntries(cart.map(item => [getCartLineId(item), Number((item as Record<string, unknown>).quantity)]))
-  // A wholesale price that was taken away: the line goes to the price of today's promotion, or to the selling price when none runs.
-  const withoutPrice = lines.filter(line => line.source === 'wholesale' && !hasWholesalePrice(line.product as ProductRecord))
-  if (withoutPrice.length) {
-    for (const line of withoutPrice) line.source = 'promotion'
-    const promoted = evaluateCapturedPricingPool(pool, quantities, { refuseOversizedFixed: true })
-    for (const line of withoutPrice) if (!promoted.get(line.line_key)!.product_discount_usd) line.source = 'selling'
-  }
+  // A wholesale price that was taken away: the line joins a promotion that runs for the product, also while it earns nothing itself; else it is at the selling price.
+  for (const line of lines) if (line.source === 'wholesale' && !hasWholesalePrice(line.product as ProductRecord)) line.source = isProductPromoted(line.product, rules, now) ? 'promotion' : 'selling'
   const amounts = evaluateCapturedPricingPool(pool, quantities, { refuseOversizedFixed: true })
   const offByHand = takenOffByHand(pool, quantities, amounts)
   return new Map(lines.map(line => {

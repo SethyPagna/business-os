@@ -125,6 +125,7 @@ import { customerIsGone, customerSetAside, typedCustomerPatch, withoutGoneCustom
 import { newSaleRequestId, ordersFromOtherTab, savedSaleIsSent, savedSalePaidOtherwise, type OtherTabNews } from './posOrderTabs.ts'
 import type { DiscountRequest } from '../../api/discountRequestTransport.ts'
 import { cartAtPrice, cartDiscountLines, typedPriceFields } from './discountRequest.ts'
+import { SaleDiscountRefusedError } from '../../utils/saleItemPricing.ts'
 import { DiscountAnswerMark, useDiscountApproval } from './useDiscountApproval.tsx'
 import { contactDisplayAddress, deliveryDisplayAddress } from '../contacts/contactOptionUtils.ts'
 import { filterSelectableCustomerRows, isAnonymousCustomerIdentity, isSelectableCustomerIdentity } from '../../utils/customerIdentity.ts'
@@ -3901,7 +3902,8 @@ export default function POS() {
         // branch intent remain exactly what the cashier chose.
         return { ...item, pricing_product: fresh }
       })
-      quoteSaleCartLines(cart, response.promotion_rules, rate)
+      // A discount given by hand may now be above the price: the opened order says so, and there it can be lowered.
+      try { quoteSaleCartLines(cart, response.promotion_rules, rate) } catch (error) { if (!(error instanceof SaleDiscountRefusedError)) throw error }
       const current = ordersRef.current.find(entry => entry.id === orderId)
       if (current?.checkoutRequestId !== requestId || current.checkoutReviewRequestId !== requestId) throw new SaleCheckoutRecoveryRequiredError()
       assertActorSessionDispatchAllowed(scope)
