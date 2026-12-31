@@ -6,6 +6,7 @@
 //   4. Every public password or account route of the Worker is on the list, the cookie name is lib/auth.ts's, the bindings are in both Worker settings files.
 //   5. Kinds do not touch each other: customers who use up the website or their own sign-in never stop the staff sign-in page or a till's sign-in, and the other way round.
 //   6. Two shops of one Cloudflare account that share a limiter number never share a count.
+//   7. With a session, no address of the app is counted but those of the sign-in page and of the website; the list of addresses is src/index.ts's own.
 //
 // Run: node scripts/test-edge-limit-pure.cjs
 'use strict'
@@ -137,6 +138,14 @@ async function main() {
     assert.equal((await send(method, `https://other-shop.example.test${url}`)).status, 200, 'another shop counts on its own')
   }
   console.log('ok  the website, customer sign-in, staff sign-in and the sign-in page are counted apart, and so are two shops')
+
+  // 7. a till with a session
+  const areas = [...source('src/index.ts').matchAll(/^late\('(\/api[^']*)', .*?\)(?:, (.*))?\)$/gm)].flatMap((m) => (m[1] === '/api' ? [...m[2].matchAll(/'([^']+)'/g)].map((word) => `/api/${word[1]}`) : [m[1]]))
+  assert.ok(areas.length >= 55, `areas of the app: ${areas.length}`)
+  const counted = areas.filter((area) => ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].some((method) => [area, `${area}/1`, `${area.toUpperCase()}/`].some((at) => lib.publicTryOf(method, at, true) !== null)))
+  assert.deepEqual([...new Set(counted)].sort(), ['/api/auth', '/api/auth/devices', '/api/organizations', '/api/portal'], 'a till that sells is not counted')
+  for (const area of areas) assert.notEqual(lib.publicTryOf('GET', `${area}/1`, false), null, `${area}: a stranger is counted`)
+  console.log(`ok  with a session none of the other ${new Set(areas).size - new Set(counted).size} areas of the app is counted; without one each is`)
   console.log('PASS test-edge-limit-pure')
 }
 

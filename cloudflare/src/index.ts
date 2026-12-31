@@ -14,6 +14,7 @@ import { productStockGuardError } from './lib/productStockGuard'
 import { broadcastHubStub } from './durable-objects/broadcastHub'
 import { originGuard } from './lib/originGuard'
 import { plainQueryNames } from './lib/plainQueryNames'
+import { publicEdgeLimit } from './lib/edgeLimit'
 import { getBuildStamp } from './lib/buildStamp'
 import { requestMetricsMiddleware, runBackground } from './lib/requestMetrics'
 import './lib/readBudgetCount'
@@ -320,6 +321,7 @@ app.onError((error, c) => {
 app.route('/', frontDoor)
 app.use('/api/*', originGuard) // F4: refuse cross-site writes before any body, seeding or DB work
 app.use('/api/*', plainQueryNames)
+app.use('/api/*', publicEdgeLimit) // a flood of strangers is refused before the session or any table is read
 // Only Telegram itself gets past (routes/portalTelegram.ts), before any DB work.
 app.use('/api/portal/telegram/webhook', async (c, next) => (await import('./routes/portalTelegram')).portalTelegramWebhookGate(c, next))
 

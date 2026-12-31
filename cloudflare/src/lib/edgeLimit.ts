@@ -11,12 +11,13 @@
 // so the website limit is far above what people do and only stops a program.
 //
 // The limits themselves are in wrangler.toml ([[ratelimits]]). A binding that is absent, or fails, admits: these are guards, not dependencies.
+// The Worker secret PUBLIC_LIMIT_OFF, with any value, takes the whole guard out within a minute and without a release.
 import type { Context, Next } from 'hono'
 import { getCookie } from 'hono/cookie'
 import type { Env } from '../index'
 import { getClientNetworkKey } from './rateLimit'
 
-export type EdgeLimitEnv = { SIGN_IN_LIMITER?: RateLimit; WEBSITE_LIMITER?: RateLimit }
+export type EdgeLimitEnv = { SIGN_IN_LIMITER?: RateLimit; WEBSITE_LIMITER?: RateLimit; PUBLIC_LIMIT_OFF?: string }
 type PublicTry = 'staff-sign-in' | 'customer-sign-in' | 'sign-in-page' | 'sign-in-page-with-cookie' | 'website'
 
 const STAFF_SESSION_COOKIE = 'bos_session' // lib/auth.ts SESSION_COOKIE_NAME; pinned by scripts/test-edge-limit-pure.cjs
@@ -41,6 +42,7 @@ export function publicTryOf(method: string, path: string, staffSession: boolean)
   return staffSession ? null : 'website'
 }
 
+// The staff's sign-in page knows the first code (utils/authErrorText.ts); every page, the website too, says the second in its language.
 const SIGN_IN_REFUSAL = { error: 'Too many login attempts from this network. Please try again later.', code: 'login_rate_limited_network' }
 const REFUSAL = { error: 'Too many requests. Please wait a moment and try again.', code: 'request_rate_limited' }
 const RETRY_AFTER_SECONDS = 60
@@ -58,12 +60,12 @@ async function admitted(limiter: RateLimit | undefined, key: string): Promise<bo
 /** Mounted on /api/* before anything that reads the database. */
 export async function publicEdgeLimit(c: Context<{ Bindings: Env }>, next: Next): Promise<Response | void> {
   const kind = publicTryOf(c.req.method, c.req.path, Boolean(getCookie(c, STAFF_SESSION_COOKIE)))
-  if (!kind) return next()
   const env = c.env as Env & EdgeLimitEnv
+  if (!kind || env.PUBLIC_LIMIT_OFF) return next()
   const signIn = kind === 'staff-sign-in' || kind === 'customer-sign-in'
   // The host is part of the key: two shops of one Cloudflare account that share a limiter number never share a count.
   const key = `${new URL(c.req.url).hostname}|${kind}|${getClientNetworkKey(c.req.raw)}`
   if (await admitted(signIn ? env.SIGN_IN_LIMITER : env.WEBSITE_LIMITER, key)) return next()
   c.header('Retry-After', String(RETRY_AFTER_SECONDS))
-  return c.json({ success: false, ...(signIn ? SIGN_IN_REFUSAL : REFUSAL), retryAfterSeconds: RETRY_AFTER_SECONDS }, 429)
+  return c.json({ success: false, ...(kind === 'staff-sign-in' ? SIGN_IN_REFUSAL : REFUSAL), retryAfterSeconds: RETRY_AFTER_SECONDS }, 429)
 }
