@@ -11,6 +11,8 @@ import {
   blurredValue, boxValue, carriedUndo,fieldCounts, fillChunks, itemMoves, keptSentence, mergeChoice, mergePlan, missingItems, nameGroups, nameItems, namesLeave, promoWarning, rowTicked, saveInChunks,
   shownFields, typedValue, undoRecords, validValue, type RowEdit,
 } from '../src/utils/productFillDetails.ts'
+import { buildAuditFieldDiff } from '../src/utils/auditLogFieldDiff.ts'
+import { entityFieldLabel } from '../src/utils/entityRecords.ts'
 import type { ProductFillItem, ProductMissingRow, ProductNameChange } from '../src/api/productWriteTransport.ts'
 
 const read = (rel: string) => fs.readFileSync(new URL(`../src/${rel}`, import.meta.url), 'utf8')
@@ -200,7 +202,10 @@ await runTest('an Undo that leaves some products says how many and which, on the
   assert.equal(keptSentence(['Hair gel'], t), '1 was changed meanwhile and stays: Hair gel')
   assert.equal(keptSentence(['A', 'B', 'C'], t), '3 were changed meanwhile and stay: A, B, C')
   assert.match(keptSentence(['A', 'B', 'C', 'D', 'E', 'F'], t), /^6 .*: A, B, C, D, E …$/)
-  for (const key of ['product_fill_kept', 'product_fill_kept_one']) assert.ok(en[key] && km[key] && km[key] !== en[key], key)
+  // Activity names every one of them, in the line of that Undo.
+  const six = JSON.stringify({ status: 'undone', kept: ['A', 'B', 'C', 'D', 'E', 'F'] })
+  for (const pack of [en, km]) assert.deepEqual(buildAuditFieldDiff(null, six, (key) => entityFieldLabel(key, (name, fallback) => pack[name] || fallback || name)).filter((row) => row.key === 'kept').map((row) => [row.label, row.after]), [[pack.audit_field_kept, 'A, B, C, D, E, F']])
+  for (const key of ['product_fill_kept', 'product_fill_kept_one', 'audit_field_kept']) assert.ok(en[key] && km[key] && km[key] !== en[key], key)
   assert.match(read('components/products/ProductFillStep.tsx'), /keptSentence\(kept, t\)/)
   assert.equal(read('utils/actionHistory.ts').match(/api\.keptNotice\(kept\)/g)?.length, 2)
 })

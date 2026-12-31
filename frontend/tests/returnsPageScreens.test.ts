@@ -252,7 +252,7 @@ test('a cancel that stopped half-way is marked in the list, said in the return, 
     await surface.call(target, 'onKeyDown', [{ key: 'Enter', target, currentTarget: target, preventDefault() {} }])
     await surface.waitFor(() => surface.text().includes('Toner'), 'the lines')
   }
-  const rows = [row(1, half), row(2, { ...half, cancel_unfinished: 0 })]
+  const rows = [row(1, { ...half, replacement_outstanding: null }), row(2, { ...half, cancel_unfinished: 0 }), row(3, { ...half, replacement_outstanding: { return_id: 3, lines: [{ quantity: 1 }] } })]
   const writes: Sent[] = []
   const { surface } = await openReturns({ rows, writes })
   const tags = surface.findAll((node) => node.getAttribute('data-tag') === 'cancel-unfinished').map((node) => node.textContent)
@@ -260,6 +260,10 @@ test('a cancel that stopped half-way is marked in the list, said in the return, 
   for (const line of surface.findAll((node) => node.tagName === 'TR' && node.textContent.includes('RET-2'))) assert.equal(line.textContent.includes(en.return_cancel_unfinished), false)
   await openRow(surface, 2)
   assert.equal(surface.findAll((node) => node.hasAttribute('data-return-cancel-unfinished')).length, 0, 'an exchange nobody cancels says nothing')
+  await surface.click(closeButtons(surface)[0])
+  await openRow(surface, 3)
+  const part = one(surface, 'data-return-cancel-unfinished').textContent
+  assert.ok(part.includes(en.return_cancel_unfinished_some) && !part.includes(en.return_cancel_unfinished_detail), 'some are still with the customer')
   await surface.click(closeButtons(surface)[0])
   await openRow(surface, 1)
   const notice = one(surface, 'data-return-cancel-unfinished')
@@ -278,7 +282,7 @@ test('a cancel that stopped half-way is marked in the list, said in the return, 
   await openRow(reader.surface, 1)
   const plain = one(reader.surface, 'data-return-cancel-unfinished')
   assert.equal(plain.querySelectorAll('button').length, 0, 'without the right it is said, not offered')
-  for (const key of ['return_cancel_unfinished', 'return_cancel_unfinished_detail', 'return_cancel_finish']) assert.match(km[key], /[ក-៿]/)
+  for (const key of ['return_cancel_unfinished', 'return_cancel_unfinished_detail', 'return_cancel_unfinished_some', 'return_cancel_finish']) assert.match(km[key], /[ក-៿]/)
 })
 
 // ---- the windows ----

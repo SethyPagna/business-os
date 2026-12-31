@@ -273,6 +273,8 @@ export const ENTITY_RECORDS_ADAPTER: RecordsAdapter = {
  */
 const ENTITY_FIELD_LABEL_KEYS: Record<string, [string, string]> = {
   name: ['name', 'Name'],
+  // Products an Undo or Redo left out, on its own line (cloudflare/src/routes/actionHistory.ts).
+  kept: ['audit_field_kept', 'Left as they were'],
   barcode: ['barcode', 'Barcode'],
   category: ['category', 'Category'],
   brand: ['brand', 'Brand'],

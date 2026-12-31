@@ -70,6 +70,7 @@ interface ReturnDetail {
   settlement_diff_khr?: number | string | null
   /** 1 while the cancel of this exchange stopped half-way: its new items are back, the return still stands. */
   cancel_unfinished?: number | boolean | null
+  replacement_outstanding?: unknown
 }
 
 interface ReturnDetailModalProps {
@@ -225,7 +226,9 @@ export default function ReturnDetailModal({ ret, onClose, onMinimize, onEdit, on
           <div role="alert" data-return-cancel-unfinished="" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-300 bg-red-50 p-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300">
             <span className="min-w-0">
               <span className="block font-semibold">{tr('return_cancel_unfinished', 'Cancel not finished')}</span>
-              {tr('return_cancel_unfinished_detail', 'Replacement items of this exchange are already returned.')}
+              {/* Null: none of them is with the customer any more. */}
+              {ret.replacement_outstanding === null ? tr('return_cancel_unfinished_detail', 'Replacement items of this exchange are already returned.')
+                : tr('return_cancel_unfinished_some', 'Some replacement items of this exchange are already returned.')}
             </span>
             {onFinishCancel ? <button type="button" className="btn-danger shrink-0 text-sm" onClick={onFinishCancel}>{tr('return_cancel_finish', 'Finish cancel')}</button> : null}
           </div>

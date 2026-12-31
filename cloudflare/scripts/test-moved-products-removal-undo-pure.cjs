@@ -9,6 +9,9 @@ const products = world.load('routes/products.ts').default
 const history = world.load('routes/actionHistory.ts').default
 const engine = world.load('lib/importEngine.ts')
 const { getDb } = world.load('lib/db.ts')
+// The world keeps no audit line of the History route: its details are read here.
+const told = []
+world.load('lib/audit.ts').audit = async (_env, _user, _name, action, _entity, _id, details) => { told.push([action, details]) }
 
 const IDS = Array.from({ length: 215 }, (_, i) => 5000 + i)
 function shop() {
@@ -110,7 +113,9 @@ function counted(db) {
     says(await step(db, second.id, 'redo'), [], total - 20, 'and again')
     says(await step(db, second.id, 'undo'), [], total, 'and back')
     // The first one's Redo finds products another clean-up brought back: they are not its own.
-    assert.deepEqual((await step(db, first.id, 'redo')).body.kept.length, 20); assert.equal(onSale(db), total - 215 + 20)
+    const partly = (await step(db, first.id, 'redo')).body.kept
+    assert.equal(partly.length, 20); assert.equal(onSale(db), total - 215 + 20)
+    assert.deepEqual([told.at(-1)[0], told.at(-1)[1].kept], ['action_redo', partly], 'its line in Activity names all of them')
     says(await step(db, first.id, 'undo'), [], total, 'its own come back')
     // A single removal, taken back, just before a clean-up.
     assert.equal((await W.call(products, db, 'DELETE', '/5001', { reason: 'mistake' })).status, 200)

@@ -726,7 +726,9 @@ async function completeServerHistoryTransition(c: Context<{ Bindings: Env; Varia
       }, user), ...effects.products })
     }
 
-    const transitionDetails = { actionHistoryId: existing.id, scope: existing.scope, label: existing.label, status: nextStatus, serverApplied: applied, appliedBy: applier?.name || null }
+    const transitionDetails = { actionHistoryId: existing.id, scope: existing.scope, label: existing.label, status: nextStatus, serverApplied: applied, appliedBy: applier?.name || null,
+      // The page's notice names the first of the products left out; this line names all of them.
+      ...(effects.kept?.length ? { kept: effects.kept } : {}) }
     if (applier) {
       // A server applier already replayed the reversal (and guards its own
       // repeats by generation/state); the flip records it, as before.
