@@ -65,6 +65,7 @@ async function lifecycleChecks() {
     '../lib/planTier': { getPlanLimits: () => ({ stockInLinesPerRequest: 24 }) },
     './inventory': { runAdjustAction: kernel }, './batches': { runReceiveBatchAction: kernel },
     '../lib/stockSessionMath': {},
+    '../lib/cache': { oneBump: (env, run) => run() },
   }
   const code = ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/routes/stockInCommit.ts'), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
