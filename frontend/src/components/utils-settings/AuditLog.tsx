@@ -29,7 +29,7 @@ import {
   getAuditLogs as getAuditLogsRequest,
 } from '../../api/auditLogTransport.ts'
 import { buildAuditFieldDiff } from '../../utils/auditLogFieldDiff.ts'
-import { entityFieldLabel } from '../../utils/entityRecords.ts'
+import { entityFieldLabel, entityFieldValue } from '../../utils/entityRecords.ts'
 import {
   AUDIT_SCOPES,
   AUDIT_SECTION_FALLBACKS,
@@ -48,6 +48,9 @@ import {
   type AuditViewState,
 } from '../../utils/auditLogView.ts'
 import AuditFieldDiffLine from './AuditFieldDiffLine.tsx'
+import FailedSignInLines from './FailedSignInLines.tsx'
+import { discountEntryText } from '../../utils/discountRequestText.ts'
+import { failedSignInSummary, parseFailedSignIn } from '../../utils/failedSignIn.ts'
 import { fmtDayFirst, fmtTimezoneLabel } from '../../utils/formatters.ts'
 import { BUSINESS_TIME_ZONE } from '../../constants.ts'
 import { todayStr } from '../../utils/dateHelpers.ts'
@@ -108,6 +111,7 @@ interface AppContextValue {
     username?: unknown
   } | null
   hasPermission?: (permission: string) => boolean
+  fmtUSD: (amount: number) => string
 }
 
 interface DetailRowProps {
@@ -145,6 +149,7 @@ const ACTION_COLOR_CLASS: Record<string, string> = {
   delete: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400',
   sale: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400',
   login: 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400',
+  login_failed: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400',
   logout: DEFAULT_ACTION_CLASS,
   stock_add: 'bg-cyan-100 text-cyan-700 dark:bg-cyan-900/30 dark:text-cyan-400',
   stock_remove: 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400',
@@ -201,12 +206,12 @@ function formatLogTime(log: AuditLogRow): string {
   return formatDateTime(log.client_time || log.created_at)
 }
 
-function auditDeviceLabel(log: AuditLogRow | null | undefined): string {
+function auditDeviceLabel(log: AuditLogRow | null | undefined, copy: (key: string, fallbackEn: string) => string): string {
   const captured = String(log?.device_name || '').trim()
   if (captured) return captured
   const action = String(log?.action || '').toLowerCase()
-  if (action.includes('login')) return 'Web login'
-  return 'Web session'
+  if (action.includes('login')) return copy('web_login', 'Web login')
+  return copy('web_session', 'Web session')
 }
 
 // The zone label printed beside each audit time names the zone that time is
@@ -274,7 +279,11 @@ function auditReason(log: AuditLogRow): string | null {
   return null
 }
 
-function readableSummary(log: AuditLogRow): string | null {
+function readableSummary(log: AuditLogRow, label: LabelFn, fmtUSD: (amount: number) => string): string | null {
+  const failedSignIn = parseFailedSignIn(log.action, log.details)
+  if (failedSignIn) return failedSignInSummary(failedSignIn, label)
+  const discount = discountEntryText(log, { t: (key) => label(key, ''), fmtUSD })
+  if (discount) return discount
   const parsed = parseLogJson(log.new_value)
   if (isRecord(parsed)) {
     const keys = ['name', 'receiptNumber', 'returnNumber', 'username', 'reason', 'status', 'branch', 'destinationDir', 'sourceDir', 'notes', 'platform', 'membershipNumber']
@@ -341,7 +350,7 @@ const AUDIT_SCOPE_LABELS: Record<AuditScope, [string, string]> = {
 }
 
 export default function AuditLog() {
-  const { t, user, language, hasPermission } = useApp()
+  const { t, user, language, hasPermission, fmtUSD } = useApp()
   // E3: renders inside Review & Logs now -- lifecycle keys on that page.
   const isActive = useIsPageActive('review')
   const isAdmin = isAdminControlUser(user)
@@ -443,7 +452,7 @@ export default function AuditLog() {
       if (loadWatchdogRef.current) window.clearTimeout(loadWatchdogRef.current)
       loadWatchdogRef.current = window.setTimeout(() => {
         if (!aliveRef.current || !isTrackedRequestCurrent(loadRequestRef, requestId) || loadedOnceRef.current) return
-        setError('Audit log is taking longer than expected. Tap Refresh to try again.')
+        setError(copy('audit_load_slow', 'The audit log is taking too long. Press Refresh.'))
       }, 20000)
     }
     try {
@@ -460,9 +469,9 @@ export default function AuditLog() {
         && rows.length === 0
       if (emptyLocalFallback) {
         if (!loadedOnceRef.current) {
-          setError('Audit log is still waiting for the server. No cached entries are available yet.')
+          setError(copy('audit_waiting_server', 'Still waiting for the server. Nothing is saved on this device yet.'))
         } else if (!silent) {
-          setError('Audit log could not refresh right now. Showing the latest loaded data.')
+          setError(copy('audit_refresh_failed', 'Could not refresh. This list is the last one loaded.'))
         }
         return
       }
@@ -481,9 +490,9 @@ export default function AuditLog() {
       if (!aliveRef.current || !isTrackedRequestCurrent(loadRequestRef, requestId)) return
       console.error('Failed to load audit logs:', err)
       if (!silent && !loadedOnceRef.current) {
-        setError(getErrorMessage(err, 'Failed to load audit logs.'))
+        setError(getErrorMessage(err, copy('audit_load_failed', 'The audit log did not load.')))
       } else if (!silent) {
-        setError('Audit log could not refresh right now. Showing the latest loaded data.')
+        setError(copy('audit_refresh_failed', 'Could not refresh. This list is the last one loaded.'))
       }
     } finally {
       if (!aliveRef.current || !isTrackedRequestCurrent(loadRequestRef, requestId)) return
@@ -519,7 +528,7 @@ export default function AuditLog() {
     } catch (err) {
       if (!aliveRef.current || !isTrackedRequestCurrent(loadRequestRef, requestId)) return
       console.error('Failed to load more audit logs:', err)
-      setError(getErrorMessage(err, 'Failed to load audit logs.'))
+      setError(getErrorMessage(err, copy('audit_load_failed', 'The audit log did not load.')))
     } finally {
       if (aliveRef.current && isTrackedRequestCurrent(loadRequestRef, requestId)) setLoadingMore(false)
     }
@@ -607,12 +616,12 @@ export default function AuditLog() {
         entity: formatEntityName(log, vocab),
         user: historyExportField(log.user_name),
         action: actionLabel(log.action),
-        device: auditDeviceLabel(log),
+        device: auditDeviceLabel(log, copy),
         timezone: auditTimezoneLabel(log),
-        summary: readableSummary(log) || '',
+        summary: readableSummary(log, vocab, fmtUSD) || '',
       })),
     })
-  }, [actionLabel, vocab])
+  }, [actionLabel, copy, vocab, fmtUSD])
 
   const handleRefresh = useCallback(() => {
     void load(false)
@@ -668,12 +677,14 @@ export default function AuditLog() {
     // history uses (entityRecords.ts), not Title-Cased English --
     // the Khmer pack read "Telegram Topic Shift" for a /settopic row.
     const fieldLabelFor = (key: string) => entityFieldLabel(key, vocab)
-    const fieldDiffRows = buildAuditFieldDiff(detailLog.old_value, detailLog.new_value, fieldLabelFor)
+    const fieldValueFor = (key: string, value: string) => entityFieldValue(key, value, vocab)
+    const fieldDiffRows = buildAuditFieldDiff(detailLog.old_value, detailLog.new_value, fieldLabelFor, fieldValueFor)
     // The recorded context: the payload the route wrote alongside the pair (a
     // rename's linked-sale counts, a profile save's mode, the operator's
     // reason). Same builder as the pair -- a details payload has no old side,
     // so its rows come back as context rows.
-    const contextRows = buildAuditFieldDiff(null, detailLog.details, fieldLabelFor)
+    const failedSignIn = parseFailedSignIn(detailLog.action, detailLog.details)
+    const contextRows = buildAuditFieldDiff(null, detailLog.details, fieldLabelFor, fieldValueFor)
     const hasRawData = Boolean(detailLog.old_value || detailLog.new_value)
     return (
       <div className="space-y-3 border-t border-gray-100 bg-gray-50/70 px-3 py-3 dark:border-gray-700/60 dark:bg-gray-900/30">
@@ -688,7 +699,7 @@ export default function AuditLog() {
           <div className="flex items-start gap-2">
             <MonitorSmartphone className="mt-0.5 h-4 w-4 shrink-0 text-blue-500" />
             <div className="min-w-0 space-y-2">
-              <DetailRow label={t('device') || 'Device'} value={auditDeviceLabel(detailLog)} />
+              <DetailRow label={t('device') || 'Device'} value={auditDeviceLabel(detailLog, copy)} />
               <DetailRow label={t('timezone') || 'Timezone'} value={auditTimezoneLabel(detailLog)} mono />
             </div>
           </div>
@@ -701,10 +712,12 @@ export default function AuditLog() {
               <DetailRow label={copy('audit_scope_section', 'Section')} value={detailLog.section ? sectionLabel(detailLog.section) : null} />
               <DetailRow label={copy('entry', 'Entry', 'លំដាប់')} value={`#${Number(detailLog.id || 0)}`} />
               <DetailRow label={t('reason') || 'Reason'} value={historyField(auditReason(detailLog))} />
-              <DetailRow label={t('summary') || 'Summary'} value={historyField(readableSummary(detailLog))} />
+              <DetailRow label={t('summary') || 'Summary'} value={historyField(readableSummary(detailLog, vocab, fmtUSD))} />
             </div>
           </div>
         </div>
+
+        {failedSignIn ? <FailedSignInLines record={failedSignIn} label={vocab} formatTime={formatDateTime} /> : null}
 
         {hasRawData && !fieldDiffRows.length ? (
           <div className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs leading-relaxed text-gray-500 dark:border-gray-700 dark:bg-gray-900/40 dark:text-gray-400">
@@ -733,7 +746,7 @@ export default function AuditLog() {
           </div>
         ) : null}
 
-        {contextRows.length ? (
+        {contextRows.length && !failedSignIn ? (
           <div>
             <div className="mb-1 text-xs font-semibold text-gray-500 dark:text-gray-400">
               {copy('recorded_context', 'Recorded context', 'ព័ត៌មានកត់ត្រាបន្ថែម')}
@@ -918,7 +931,7 @@ export default function AuditLog() {
                   {group.rows.map((log) => {
                     const rowId = String(log.id)
                     const open = expandedId === rowId
-                    const summary = readableSummary(log)
+                    const summary = readableSummary(log, vocab, fmtUSD)
                     return (
                       <li key={rowId}>
                         <button

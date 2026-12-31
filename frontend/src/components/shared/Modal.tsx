@@ -8,6 +8,7 @@ import type { DraftPreservingMinimize, UnsavedChangesDeclaration } from '../../u
 import { ModalCloseContext } from './modalCloseContext.ts'
 import UnsavedChangesPrompt from './UnsavedChangesPrompt.tsx'
 import { useDialogKeyboard } from './useDialogKeyboard.ts'
+import { useBesideWindow } from './besideWindow.ts'
 
 // Same cast UnsavedChangesPrompt.tsx uses next to this file -- Modal is
 // rendered from every admin surface, all of which sit under the one
@@ -40,6 +41,14 @@ type ModalProps = {
   closeDisabled?: boolean
   /** Opt in to the dialog keyboard contract (useDialogKeyboard): focus in/out, Tab trap, Escape through the guard. */
   keyboard?: boolean
+  /**
+   * A yes/no or which-way question: no X beside its own Cancel or Back, and
+   * Escape or a tap outside answer as `onClose`, ahead of the window under it.
+   */
+  question?: boolean
+  /** The details of a list's row: from 1024 px they stand beside the list and the page stays usable (styles/main.css, .window-beside).
+   *  'held': something is typed or running in it, so the page waits. */
+  beside?: boolean | 'held'
   wide?: boolean
   size?: ModalSize
   // Lets the operator drag the modal window around by its header -- added
@@ -73,7 +82,7 @@ type ModalProps = {
   unsavedChanges: UnsavedChangesDeclaration
 }
 
-export default function Modal({ title, onClose, children, wide, size, draggable, headerExtra, onMinimize, closeAffordance = 'visible', closeDisabled = false, keyboard = false, layer = 'default', bare = false, unsavedChanges }: ModalProps) {
+export default function Modal({ title, onClose, children, wide, size, draggable, headerExtra, onMinimize, closeAffordance = 'visible', closeDisabled = false, keyboard = false, question = false, beside = false, layer = 'default', bare = false, unsavedChanges }: ModalProps) {
   const titleId = useId()
   const { t } = useApp()
   const tr = (key: string, fallback: string): string => {
@@ -96,15 +105,24 @@ export default function Modal({ title, onClose, children, wide, size, draggable,
     'max-w-2xl'
 
   const [offset, setOffset] = useState({ x: 0, y: 0 })
-  // The X stands above the window's corner (owner, 27 Dec). A window that can be dragged keeps it inside: dragged to the top, it would leave the screen.
-  const closeAbove = closeAffordance === 'visible' && !draggable && !bare
+  // Typed work holds the page: a press on it asks first, as it does over a window in the middle.
+  const besideHeld = beside === 'held' || closeDisabled || !(unsavedChanges === 'read-only' || ('dirty' in unsavedChanges && !unsavedChanges.dirty))
+  const besideClass = !beside ? '' : besideHeld ? ' window-beside window-beside-held' : ' window-beside'
+  const pageFree = useBesideWindow(Boolean(beside), besideHeld, onClose)
+  // A window that opens beside a free page leaves the focus, and so Tab, with the list.
+  const [takesFocus] = useState(!pageFree)
+  // The X stands above the window's corner (owner, 27 Dec).
+  const closeAbove = closeAffordance === 'visible' && !question && !bare
+  const pressedOutsideRef = useRef(false)
   const dragRef = useRef<{ startX: number; startY: number; originX: number; originY: number } | null>(null)
   const panelRef = useRef<HTMLDivElement>(null)
-  useDialogKeyboard(panelRef, { enabled: keyboard, promptOpen: closeGuard.promptOpen, onEscape: requestClose, onPromptEscape: closeGuard.dismissPrompt })
+  useDialogKeyboard(panelRef, { enabled: keyboard || question, question, trap: keyboard && takesFocus, promptOpen: closeGuard.promptOpen, onEscape: requestClose, onPromptEscape: closeGuard.dismissPrompt })
   // Keep the whole panel inside the visible viewport whenever it fits. The
   // former 48px "still grabbable" rule allowed almost the entire analytics
   // dialog to be dragged beyond an iPhone edge.
   const DRAG_EDGE_MARGIN = 8
+  // A dragged window stops this far under the top edge, so its X stays on the screen.
+  const DRAG_TOP_MARGIN = closeAbove ? 56 : DRAG_EDGE_MARGIN
 
   const handlePointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (!draggable) return
@@ -135,12 +153,12 @@ export default function Modal({ title, onClose, children, wide, size, draggable,
       const viewportHeight = viewport?.height || window.innerHeight
       const minX = DRAG_EDGE_MARGIN - homeLeft
       const maxX = viewportWidth - DRAG_EDGE_MARGIN - homeLeft - rect.width
-      const minY = DRAG_EDGE_MARGIN - homeTop
+      const minY = DRAG_TOP_MARGIN - homeTop
       const maxY = viewportHeight - DRAG_EDGE_MARGIN - homeTop - rect.height
       nextX = rect.width <= viewportWidth - (DRAG_EDGE_MARGIN * 2)
         ? Math.min(Math.max(nextX, minX), maxX)
         : 0
-      nextY = rect.height <= viewportHeight - (DRAG_EDGE_MARGIN * 2)
+      nextY = rect.height <= viewportHeight - DRAG_TOP_MARGIN - DRAG_EDGE_MARGIN
         ? Math.min(Math.max(nextY, minY), maxY)
         : 0
     }
@@ -185,10 +203,16 @@ export default function Modal({ title, onClose, children, wide, size, draggable,
     // -- a toast confirming an action taken while a modal is open should
     // stay visible on top of it, not get hidden behind the backdrop.
     <div
-      className={`modal-viewport-safe ${closeAbove ? 'window-close-room' : ''} pointer-events-auto fixed inset-0 bg-black/50 flex items-start sm:items-center justify-center ${layer === 'top' ? 'z-[1090]' : layer === 'nested' ? 'z-[1070]' : 'z-[1050]'} overflow-y-auto sm:p-4`}
+      className={`modal-viewport-safe ${closeAbove ? 'window-close-room' : ''} pointer-events-auto fixed inset-0 bg-black/50 flex items-start sm:items-center justify-center ${layer === 'top' ? 'z-[1090]' : layer === 'nested' ? 'z-[1070]' : 'z-[1050]'} overflow-y-auto sm:p-4${besideClass}`}
       role="dialog"
-      aria-modal="true"
+      aria-modal={pageFree ? undefined : 'true'}
       aria-labelledby={titleId}
+      onPointerDown={question ? (event) => { pressedOutsideRef.current = event.target === event.currentTarget } : undefined}
+      onClick={question ? (event) => {
+        if (event.target !== event.currentTarget) return
+        event.stopPropagation()
+        if (pressedOutsideRef.current) requestClose()
+      } : undefined}
     >
       <div
         ref={panelRef}
@@ -204,26 +228,17 @@ export default function Modal({ title, onClose, children, wide, size, draggable,
           onPointerUp={handlePointerUp}
         >
           <h2 id={titleId} className="detail-scroll-text min-w-0 flex-1 text-base font-bold text-gray-900 dark:text-white sm:text-lg" title={typeof title === 'string' ? title : undefined}>{title}</h2>
-          {/* gap-2, not gap-1: the Close below reaches 6 px past its own box (-m-1.5) to be a 44 px target, so a 4 px gap
-              left its hit area 2 px over a neighbouring header control such as Minimize. 8 px clears it by 2 px. */}
           <div className="flex shrink-0 items-center gap-2">
           {headerExtra}
-          {closeAffordance === 'visible' ? (
+          {closeAbove ? (
             <button
               type="button"
               onClick={requestClose}
               disabled={closeDisabled}
               aria-label={tr('close', 'Close')}
               title={tr('close', 'Close')}
-              /* Z5: the ✕ was text-gray-400 (~2.5:1 on white, fails WCAG AA);
-                 gray-600/gray-300 gives a legible close affordance in both
-                 themes.
-                 The target is 44x44 px (a thumb), but the -m-1.5 bleed hands
-                 6 px back on every side, so the header keeps the 32 px
-                 footprint it always had: the same title position and dialog
-                 height, with the icon where it was. */
-              className={closeAbove ? 'window-close' : "-m-1.5 text-gray-600 hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-40 dark:text-gray-300 dark:hover:text-white w-11 h-11 flex items-center justify-center rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700"}
-            ><X className={closeAbove ? 'h-5 w-5' : 'h-4 w-4'} aria-hidden="true" /></button>
+              className="window-close"
+            ><X className="h-5 w-5" aria-hidden="true" /></button>
           ) : null}
           </div>
         </div>

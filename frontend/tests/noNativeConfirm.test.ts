@@ -147,12 +147,12 @@ function jsxAttribute(element: ts.JsxOpeningLikeElement, name: string): ts.JsxAt
 }
 
 /** {confirmDialog} expressions reachable from a closing backdrop without crossing a click-stopper. */
-function confirmDialogInsideClosingBackdrop(fileName: string, source: string): number {
+function confirmDialogInsideClosingBackdrop(fileName: string, source: string, dialog = 'confirmDialog'): number {
   const file = parseTsx(fileName, source)
   let hits = 0
   const collect = (node: ts.Node): void => {
     if (ts.isJsxElement(node) && /stopPropagation/.test(jsxAttribute(node.openingElement, 'onClick')?.getText(file) || '')) return
-    if (ts.isJsxExpression(node) && node.expression && ts.isIdentifier(node.expression) && node.expression.text === 'confirmDialog') hits += 1
+    if (ts.isJsxExpression(node) && node.expression && ts.isIdentifier(node.expression) && node.expression.text === dialog) hits += 1
     ts.forEachChild(node, collect)
   }
   const visit = (node: ts.Node): void => {
@@ -179,18 +179,32 @@ runTest('positive controls: a dropped ask and a dialog inside a closing backdrop
 })
 
 runTest('every useConfirmDialog host uses the answer, renders the dialog, and keeps it outside closing backdrops', () => {
-  const hosts = sourceFiles(srcRoot).filter((file) => !file.endsWith('useConfirmDialog.tsx') && /\buseConfirmDialog\(/.test(fs.readFileSync(file, 'utf8')))
+  const callersOf = (hook: string): string[] => sourceFiles(srcRoot).filter((file) => !new RegExp(`/${hook}\\.tsx?$`).test(file.split(path.sep).join('/')) && new RegExp(`\\b${hook}\\(`).test(fs.readFileSync(file, 'utf8')))
+  const hosts = callersOf('useConfirmDialog')
   assert.ok(hosts.length >= 25, `expected the replaced surfaces to use the hook, found ${hosts.length}`)
   const problems: string[] = []
+  let handedOn = 0
   for (const file of hosts) {
     const rel = path.relative(srcRoot, file).split(path.sep).join('/')
     const source = fs.readFileSync(file, 'utf8')
+    // A hook of its own (useOwnPassword) hands the dialog on under another name: then its callers must show it.
+    const renamed = /return \{[^}]*\b(\w+): confirmDialog\b/.exec(source)?.[1]
+    if (renamed && file.endsWith('.ts')) {
+      for (const caller of callersOf(path.basename(file, '.ts'))) {
+        const callerSource = fs.readFileSync(caller, 'utf8'), callerName = path.relative(srcRoot, caller).split(path.sep).join('/')
+        handedOn += 1
+        if (!callerSource.includes(`{${renamed}}`)) problems.push(`${callerName}: asks but never renders {${renamed}}`)
+        if (confirmDialogInsideClosingBackdrop(callerName, callerSource, renamed)) problems.push(`${callerName}: {${renamed}} sits inside a backdrop that closes on click`)
+      }
+      continue
+    }
     const dropped = unawaitedAsks(rel, source)
     if (dropped.length) problems.push(`${rel}: askToConfirm() answer not used at line ${dropped.join(', ')}`)
     if (!/\{confirmDialog\}/.test(source)) problems.push(`${rel}: asks but never renders {confirmDialog}`)
     if (confirmDialogInsideClosingBackdrop(rel, source)) problems.push(`${rel}: {confirmDialog} sits inside a backdrop that closes on click`)
   }
   assert.deepEqual(problems, [])
+  assert.equal(handedOn, 2, 'Users and My Profile show the own-password question that useOwnPassword hands on')
 })
 
 // Seven hosts call useConfirmDialog() with no translator (Inventory, stock
@@ -212,20 +226,22 @@ runTest('a host that passes no translator still gets a translated dialog', () =>
 // on open is opt-in on ConfirmDialog (`keyboard`), because a dialog carrying
 // its own required-reason input must keep focus and Enter in that field; the
 // hook turns it on since its asks carry no inputs.
-// Escape is the hook's, not the dialog's: ConfirmDialog falls in app-shared,
-// which the public catalog loads, and its listener there put the composed
-// catalog-products closure 24 bytes past tests/performanceBudgets.test.ts
-// (FX-ui3 F11). The hook has its own admin-only chunk.
+// Escape and a tap outside are the dialog's, through Modal's question mode, so every
+// yes/no question has them, not only the hook's (questionsAnswerCancel.test.ts).
 runTest('the hook keeps native confirm() semantics: Enter confirms, Escape and every dismissal cancel', () => {
   const hook = fs.readFileSync(path.join(srcRoot, 'components/shared/useConfirmDialog.tsx'), 'utf8')
   const dialog = fs.readFileSync(path.join(srcRoot, 'components/shared/ConfirmDialog.tsx'), 'utf8')
   const viteConfig = fs.readFileSync(path.join(here, '..', 'vite.config.ts'), 'utf8')
-  assert.match(hook, /<ConfirmDialog[\s\S]*?\bkeyboard\b[\s\S]*?onConfirm=\{\(\) => \{ if \(pending\.attempt\) void submitPassword\(\); else settle\(true\) \}\}[\s\S]*?onClose=\{\(\) => settle\(false\)\}/, 'Confirm resolves true; Cancel, the X and Escape resolve false')
+  assert.match(hook, /<ConfirmDialog[\s\S]*?\bkeyboard\b[\s\S]*?onConfirm=\{\(\) => \{ if \(pending\.attempt\) void submitPassword\(\); else settle\(true\) \}\}[\s\S]*?onClose=\{\(\) => \{ if \(!workingRef\.current\) settle\(false\) \}\}/, 'Confirm resolves true; Cancel, Escape and a tap outside resolve false')
   assert.match(hook, /function cancelPending\(pending: PendingConfirm \| null\) \{\s*pending\?\.resolve\(false\)\s*\}/, 'a cancelled ask resolves false')
   assert.match(hook, /cancelPending\(pendingRef\.current\)(?:\s*(?:passwordRef\.current = ''|setPassword\(''\)|setPasswordError\(''\)|setPasswordWorking\(false\)))*\s*const next = /, 'a superseded ask resolves false, never hangs')
   assert.match(hook, /useEffect\(\(\) => \(\) => \{\s*cancelPending\(pendingRef\.current\)/, 'unmounting the host resolves false')
   assert.match(dialog, /keyboard\?: boolean/, 'focus on open is an opt-in prop')
-  assert.match(hook, /const open = pending !== null\s+useEffect\(\(\) => \{\s*if \(!open\) return undefined\s+const onKeyDown = \(event: KeyboardEvent\) => \{\s*if \(event\.key !== 'Escape' \|\| event\.defaultPrevented\) return\s+event\.preventDefault\(\)\s+event\.stopPropagation\(\)\s+(?:\/\/[^\n]*\s+)?if \(workingRef\.current\) return\s+settle\(false\)\s*\}\s*document\.addEventListener\('keydown', onKeyDown, true\)\s*return \(\) => document\.removeEventListener\('keydown', onKeyDown, true\)\s*\}, \[open, settle\]\)/, 'Escape answers no, and only while a question is open')
+  assert.match(dialog, /\n\s+question\r?\n/, 'the dialog is a question: Escape and a tap outside answer through onClose')
+  // The hook answers Escape first: Modal listens on document, where the sale window, opened earlier, would hear it before the question.
+  // The key itself is pressed in confirmDialogPasswordRetry.test.ts (order of the listeners) and windowKeyboardBrowser.test.ts.
+  assert.match(hook, /const open = pending !== null\s+useEffect\(\(\) => \{\s*if \(!open\) return undefined\s+(?:\/\/[^\n]*\s+)?const answerNo = \(\) => \{ if \(!workingRef\.current\) settle\(false\) \}\s*openQuestions\.push\(answerNo\)\s*return \(\) => \{ openQuestions\.splice\(openQuestions\.indexOf\(answerNo\), 1\) \}\s*\}, \[open, settle\]\)/, 'Escape answers no, and only while a question is open')
+  assert.match(hook, /\n  window\.addEventListener\('keydown', \(event\) => \{\s*(?:\/\/[^\n]*\s+)?if \(event\.key === 'Escape' && event\.repeat\) \{ event\.stopImmediatePropagation\(\); return \}\s*const answerNo = openQuestions\.at\(-1\)[\s\S]*?event\.stopImmediatePropagation\(\)\s*answerNo\(\)\s*\}, true\)/, 'on window, on the way down, since the file was loaded')
   assert.doesNotMatch(dialog, /addEventListener|useEffect|'Escape'/, 'the dialog, in the storefront-loaded app-shared chunk, carries no keyboard listener')
   assert.match(viteConfig, /normalized\.includes\('\/src\/components\/shared\/useConfirmDialog\.tsx'\)\) return 'confirm-dialog-hook'/, 'the hook, and so its Escape listener, stays in its own admin-only chunk')
 })

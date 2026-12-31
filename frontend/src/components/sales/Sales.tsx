@@ -37,8 +37,11 @@ import { buildBulkSaleCancelInput, getSales as fetchSales, getSalesStats as fetc
 import { getSalesCustomerPicker, getDeliveryContacts } from '../../api/contactReadTransport.ts'
 import { customerRequestIsCurrent, saleCustomerMode } from '../../utils/saleCustomerMode.ts'
 import StatsStrip, { type StatCardDef } from '../shared/StatsStrip.tsx'
+import IncludeLossesSwitch from '../shared/IncludeLossesSwitch.tsx'
+import { lossCard, lossFiguresOf, lossLabels, useIncludeLosses } from '../../utils/lossView.ts'
 import ShiftHistoryModal from '../shifts/ShiftHistoryModal.tsx'
-import { EMPTY_DATE_TIME_RANGE, todayDateTimeRange, type DateTimeRange } from '../shared/DateTimeRangePicker.tsx'
+import { useTodayRange } from '../shared/useTodayRange.ts'
+import { EMPTY_DATE_TIME_RANGE } from '../shared/DateTimeRangePicker.tsx'
 import { getUsers as fetchUsers } from '../../api/userReadTransport.ts'
 import {
   beginTrackedRequest,
@@ -96,6 +99,7 @@ import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
 import { isAdminControlUser, saleAmendmentWindowAllows } from '../../utils/permissions.ts'
 import { advanceSaleSecurityScope, saleSecurityFingerprint } from './saleSettlementConfig.ts'
 import { activeSalesFocusId, salesHandoffState, useSettleSalesFocus, type SalesFocus } from './salesFocus.ts'
+import { NO_SALES_FOUND, useSearchedTotals } from './searchedTotals.ts'
 import { recoverSaleStatus, type SaleStatusRecoveryResult } from '../../utils/saleStatusRecovery.ts'
 import { PAID_SALE_STATUSES, salePaymentStatus, statusChangeNeedsPayment } from '../../utils/saleStatusResolution.ts'
 import { saleStatusDisplay, saleStatusWords } from '../../utils/saleStatusDisplay.ts'
@@ -183,6 +187,8 @@ interface SaleRecord extends Record<string, unknown> {
   customer_name?: string
   customer_membership_number?: string
   customer_phone?: string
+  customer_present_phone?: string | null
+  customer_present_address?: string | null
   customer_address?: string
   delivery_contact_id?: number | null
   delivery_contact_name?: string | null
@@ -263,7 +269,7 @@ interface SaleItemAddition {
 // it. A shape declared once cannot be updated in two places out of three.
 
 type SaleMutationReview = { client_request_id: string; expected_exchange_rate: number; expected_updated_at?: string; money_precision_version?: 1; expected_header_quote?: import('../../utils/saleMutationHeaderQuote.ts').SaleMutationHeaderQuote }
-type SaleMutationUiResult = boolean | { exchangeRateChanged: number; proven_uncommitted?: boolean } | { mutationError: string; code?: string; header_quote?: unknown; proven_uncommitted?: boolean } | { committed: true; response: unknown }
+type SaleMutationUiResult = boolean | { exchangeRateChanged: number; proven_uncommitted?: boolean } | { mutationError: string; code?: string; params?: unknown; header_quote?: unknown; proven_uncommitted?: boolean } | { committed: true; response: unknown }
 type SaleStatusUiResult = boolean | { exchangeRateChanged: number } | { settlementError: string } | { statusUpdatedAt: string }
 
 function statusReplayExtra(request: PreparedSaleStatusRequest): Record<string, unknown> | null {
@@ -323,12 +329,19 @@ function isWriteConflict(error: unknown): boolean {
   )
 }
 
-/** Refusals the sale add/amend routes return before any write, so the saved
- * request can be released. Everything else (5xx, 429, timeouts, idempotency
- * conflicts, money-contract errors) stays unproven. */
+/** The change to a sale's items was refused before any write, or never sent, so
+ * the saved request can be released: every 4xx of the add and amend routes comes
+ * before their one write (cloudflare/scripts/test-sale-line-answers-pure.cjs).
+ * No answer, 408, 425, 429 and 5xx keep it, and so do these, each with a way on:
+ *  - idempotency_conflict: the number belongs to another saved change; Discard asks and drops it.
+ *  - money_precision*: the receipt is read at once and settles it.
+ *  - a network layer's page in place of the server's answer: Retry. */
 export function saleLineRefusalProvesNoCommit(error: unknown): boolean {
-  const row = (error || {}) as { status?: unknown; code?: unknown }
-  return Number(row.status) === 403 || ['write_conflict', 'exchange_rate_changed', 'sale_header_quote_conflict', 'sale_discount_exceeds_price', 'sale_discount_exceeds_subtotal'].includes(String(row.code || ''))
+  const row = (error || {}) as { code?: unknown; reason?: unknown; outcome?: unknown; proven_uncommitted?: unknown }
+  const code = String(row.code || '')
+  if (row.outcome === 'unknown' || /^(edge_interference|cloudflare_access_required|request_(too_large|not_found|failed_page))$/.test(code)) return false
+  return row.proven_uncommitted === true || row.outcome === 'not_dispatched' || (code === 'write_requires_live_server' && row.reason === 'server_offline')
+    || (directMutationRefusedBeforeWrite(error) && !code.startsWith('money_precision'))
 }
 
 function normalizeFiniteIdsFrom<T = unknown>(items: T[] = [], getValue: (value: T) => unknown = (value) => value): number[] {
@@ -449,7 +462,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
   // stats strip AND the receipts list — there is no separate hidden Period
   // filter. Receipts initially show all time; quick ranges are chosen inside
   // the opened date/time picker rather than silently pre-filtering to Today.
-  const [stripRange, setStripRange] = useState<DateTimeRange>(() => todayDateTimeRange())
+  const [stripRange, setStripRange] = useTodayRange()
   // The exact sale a link named (salesFocus.ts): while the search box still holds its receipt and no dates are set, the list and totals read it by id.
   const [salesFocus, setSalesFocus] = useState<SalesFocus | null>(null)
   // An EntityLink elsewhere (the shift report's "changed after close" sales)
@@ -764,25 +777,32 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
   const focusSaleId = activeSalesFocusId(salesFocus, search, effectiveSalesSearch, salesDateRange)
   // Editing the search (past the debounce lag) or picking dates ends the focus for good: typing the same receipt again is then a fresh search.
   useSettleSalesFocus(salesFocus, setSalesFocus, search, effectiveSalesSearch, salesDateRange)
-  const salesStatsParams = useMemo(() => ({
+  const salesFilterParams = useMemo(() => ({
     ...(isAdmin && userFilter !== 'all' ? { userId: userFilter } : {}),
     ...(statusFilter !== 'all' ? { status: statusFilter } : {}),
     ...(focusSaleId ? { id: focusSaleId } : effectiveSalesSearch ? { search: effectiveSalesSearch } : {}),
     ...salesDateRange,
   }), [isAdmin, userFilter, statusFilter, effectiveSalesSearch, focusSaleId, salesDateRange])
   const salesReadAuthority = captureActorReadScope('sales').authority
-  const salesStatsScope = JSON.stringify([statusSecurityScope, salesReadAuthority, salesStatsParams])
-  const salesStatsScopeRef = useRef(salesStatsScope)
-  const salesStatsAbortRef = useRef<AbortController | null>(null)
-  salesStatsScopeRef.current = salesStatsScope
   const salesPageParams = useMemo(() => ({
-    ...salesStatsParams, page: salesPage, limit: salesPageSize,
+    ...salesFilterParams, page: salesPage, limit: salesPageSize,
     sortBy: salesSortSpec.field, sortDir: salesSortSpec.direction,
-  }), [salesStatsParams, salesPage, salesPageSize, salesSortSpec.field, salesSortSpec.direction])
+  }), [salesFilterParams, salesPage, salesPageSize, salesSortSpec.field, salesSortSpec.direction])
   const salesPageScope = JSON.stringify([statusSecurityScope, salesReadAuthority, salesPageParams])
   const salesPageRowsRef = useRef<{
     scope: string; count: number; readScope: ReturnType<typeof captureActorReadScope>
   } | null>(null)
+  const isPageShown = salesPageRowsRef.current?.scope === salesPageScope && isActorReadScopeCurrent(salesPageRowsRef.current.readScope, false)
+  const searched = useSearchedTotals({
+    filter: JSON.stringify([statusSecurityScope, salesReadAuthority, salesFilterParams]), isSearch: 'search' in salesFilterParams, page: salesPage, pageSize: salesPageSize,
+    rows: isPageShown ? sales : null, failed: Boolean(loadError),
+  })
+  // The sales that were found meet every filter already: their numbers alone say it all.
+  const salesStatsParams = useMemo(() => searched.ids ? { id: searched.ids } : salesFilterParams, [salesFilterParams, searched.ids])
+  const salesStatsScope = JSON.stringify([statusSecurityScope, salesReadAuthority, salesStatsParams])
+  const salesStatsScopeRef = useRef(salesStatsScope)
+  const salesStatsAbortRef = useRef<AbortController | null>(null)
+  salesStatsScopeRef.current = salesStatsScope
   const [salesStatsRead, setSalesStatsRead] = useState<{
     scope: string; readScope: ReturnType<typeof captureActorReadScope>
     status: 'loading' | 'ready' | 'error'; value: SalesStatsResult | null
@@ -841,6 +861,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
     const isLatestQuery = () => latestQueryKeyRef.current === queryKey
     const isOwnRequest = () => aliveRef.current && requestSecurity === statusSecurityRef.current && isTrackedRequestCurrent(loadRequestRef, requestId)
     const isCurrent = () => isOwnRequest() && isLatestQuery()
+    const cancelledElsewhere = (error: unknown) => (error as { name?: unknown } | null)?.name === 'AbortError'
     // The rows, and the ref the row-patch handlers read, change in the same step.
     const publishRows = (rows: SaleRecord[]) => {
       salesRef.current = rows
@@ -861,11 +882,15 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
         }
       }
       try {
-        const result = await withLoaderTimeout(
+        const readPage = () => withLoaderTimeout(
           () => fetchSales(params, { signal: controller.signal }),
           'Sales',
           SALES_LIST_REQUEST_TIMEOUT_MS,
         )
+        const result = await readPage().catch((error) => {
+          if (controller.signal.aborted || !cancelledElsewhere(error)) throw error
+          return readPage() // cancelled by a call that shared this read, not a failure: read once more, as the totals do
+        })
         if (!isCurrent()) { superseded = isOwnRequest(); return }
         const rows = normalizeSaleRows(result)
         if (rows.length || Array.isArray(result)) {
@@ -882,7 +907,8 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
         if (!isCurrent()) { superseded = isOwnRequest() && !isLatestQuery(); return }
         console.error('[Sales] load failed:', getErrorMessage(error, 'Unknown sales load error'))
         if (!silent && !loadedOnceRef.current) {
-          setLoadError(getErrorMessage(error, translateOr('sales_load_failed', 'Sales not loaded')))
+          const notLoaded = translateOr('sales_load_failed', 'Sales not loaded')
+          setLoadError(cancelledElsewhere(error) ? notLoaded : getErrorMessage(error, notLoaded))
         } else if (!silent) {
           setLoadError(translateOr('sales_refresh_failed', 'Sales could not refresh right now. Showing the latest loaded data.'))
         }
@@ -969,10 +995,10 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
   }, [loadSales, loadSalesStats])
 
   useEffect(() => {
-    let cancelled = false
-    void loadSalesStats().then(() => { if (cancelled) return })
-    return () => { cancelled = true }
-  }, [loadSalesStats])
+    if (searched.wait) return
+    if (searched.ids === '') setSalesStatsRead({ scope: salesStatsScope, readScope: captureActorReadScope('sales:stats'), status: 'ready', value: NO_SALES_FOUND })
+    else void loadSalesStats()
+  }, [loadSalesStats, salesStatsScope, searched.ids, searched.wait])
 
   // The foldable stats strip (shared StatsStrip): range-scoped figures with
   // per-card breakdowns. Only the period is shared with the list: search,
@@ -1089,7 +1115,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
     if (plan.userOptions) setUserOptionsLoaded(false)
     if (plan.rowsAndTotals) {
       void loadSales(true)
-      void loadSalesStats() // Z3a: the header totals reload in lockstep with the rows
+      if (searched.ids !== '') void loadSalesStats() // Z3a: the header totals reload in lockstep with the rows; a search that found nothing has totals again when the list finds something
     }
     if (plan.strip) void loadStatsStrip()
   }
@@ -1656,7 +1682,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
         await loadSales().catch(() => {})
         return { mutationError: `${(t('write_conflict_older_version') || '').replace('{entityLower}', t('sale') || 'sale')} ${t('sale_edit_redo_latest')}`, code: 'write_conflict', proven_uncommitted: true }
       }
-      return { mutationError: `${translateOr('sale_items_add_failed', 'Could not add the items')}: ${saleInvalidRateMessage(error) ?? getErrorMessage(error, String(error || 'Unknown error'))}`, ...(typeof (error as { code?: unknown } | null)?.code === 'string' ? { code: (error as { code: string }).code } : {}), ...(saleLineRefusalProvesNoCommit(error) ? { proven_uncommitted: true } : {}) }
+      return { mutationError: `${translateOr('sale_items_add_failed', 'Could not add the items')}: ${saleInvalidRateMessage(error) ?? getErrorMessage(error, String(error || 'Unknown error'))}`, ...(typeof (error as { code?: unknown } | null)?.code === 'string' ? { code: (error as { code: string }).code, params: (error as { params?: unknown }).params } : {}), ...(saleLineRefusalProvesNoCommit(error) ? { proven_uncommitted: true } : {}) }
     }
   }
 
@@ -1727,7 +1753,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
         await loadSales().catch(() => {})
         return { mutationError: `${(t('write_conflict_older_version') || '').replace('{entityLower}', t('sale') || 'sale')} ${t('sale_edit_redo_latest')}`, code: 'write_conflict', proven_uncommitted: true }
       }
-      return { mutationError: `${translateOr('sale_amend_failed', 'Could not update the sale')}: ${saleInvalidRateMessage(error) ?? getErrorMessage(error, String(error || 'Unknown error'))}`, ...(typeof (error as { code?: unknown } | null)?.code === 'string' ? { code: (error as { code: string }).code } : {}), ...(saleLineRefusalProvesNoCommit(error) ? { proven_uncommitted: true } : {}) }
+      return { mutationError: `${translateOr('sale_amend_failed', 'Could not update the sale')}: ${saleInvalidRateMessage(error) ?? getErrorMessage(error, String(error || 'Unknown error'))}`, ...(typeof (error as { code?: unknown } | null)?.code === 'string' ? { code: (error as { code: string }).code, params: (error as { params?: unknown }).params } : {}), ...(saleLineRefusalProvesNoCommit(error) ? { proven_uncommitted: true } : {}) }
     }
   }
 
@@ -1929,6 +1955,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
   }, [filteredIds.length, selectedIds.size])
 
   const stripHasTime = !!stripRange.startTime || !!stripRange.endTime
+  const includeLosses = useIncludeLosses()
   const stripCards = useMemo<StatCardDef[]>(() => {
     const totals = (stripData?.totals || {}) as Record<string, number>
     const byStatus = stripData?.by_status || []
@@ -1972,6 +1999,11 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
     const removalLossUsd = Number(totals.removal_loss_usd) || 0
     const revenueInclLosses = Number(totals.revenue_after_losses_usd ?? (revenueUsd - removalLossUsd))
     const profitInclLosses = Number(totals.profit_after_losses_usd ?? (profitUsd - removalLossUsd))
+    // Owner, 27 Dec 2026: one switch, shared with the Dashboard and Reports. On, the two cards show the figures with the losses taken off, under their own names.
+    const losses = costReader ? lossFiguresOf(totals) : null
+    const lossLabel = lossLabels(translateOr)
+    const withLosses = includeLosses && Boolean(losses)
+    const lossesCard = losses ? lossCard(losses, { revenueUsd: revenueInclLosses, profitUsd: profitInclLosses }, translateOr, fmtUSD) : null
     // Owner, 20 Oct 2026: the kernel's revenue and profit WITHOUT Not Paid sales, and what those still owe.
     // Printed only when Not Paid sales moved the figure; absent from an older Worker, never derived here.
     const revenuePaidOnly = typeof totals.revenue_without_not_paid_usd === 'number' && totals.revenue_without_not_paid_usd !== revenueUsd
@@ -2012,8 +2044,9 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
       },
       {
         key: 'revenue',
-        label: t('revenue') || 'Revenue',
-        value: fmtUSD(revenueUsd),
+        label: withLosses ? lossLabel.revenue : t('revenue') || 'Revenue',
+        value: fmtUSD(withLosses ? revenueInclLosses : revenueUsd),
+        sub: withLosses ? `${t('revenue') || 'Revenue'} ${fmtUSD(revenueUsd)}` : undefined,
         tone: 'accent',
         hint: `${translateOr('stats_revenue_hint', 'Revenue is net sales minus the refunds that reverse them, before tax and delivery. Collected = what actually changed hands, including tax and customer-paid delivery.')}
 
@@ -2056,10 +2089,10 @@ ${buildEquation({ key: 'revenue', fallback: 'Revenue', usd: revenueUsd }, revenu
       }] : []),
       ...(showProfit ? [{
         key: 'profit',
-        label: profitExclDelivery ? profitCardLabel : (t('gross_profit') || 'Gross Profit'),
-        value: fmtUSD(profitUsd),
-        tone: profitUsd < 0 ? ('crit' as const) : ('ok' as const),
-        sub: revenueUsd > 0 ? `${((profitUsd / revenueUsd) * 100).toFixed(1)}% ${translateOr('profit_margin_short', 'margin')}` : undefined,
+        label: withLosses ? lossLabel.profit : profitExclDelivery ? profitCardLabel : (t('gross_profit') || 'Gross Profit'),
+        value: fmtUSD(withLosses ? profitInclLosses : profitUsd),
+        tone: (withLosses ? profitInclLosses : profitUsd) < 0 ? ('crit' as const) : ('ok' as const),
+        sub: withLosses ? `${profitCardLabel} ${fmtUSD(profitUsd)}` : revenueUsd > 0 ? `${((profitUsd / revenueUsd) * 100).toFixed(1)}% ${translateOr('profit_margin_short', 'margin')}` : undefined,
         hint: `${profitExclDelivery
           ? translateOr('rpt_hint_profit_excl_delivery', 'Revenue − cost of goods sold. Delivery fees and actual delivery cost are not included. Includes Not Paid sales; operating expenses are separate.')
           : translateOr('stats_profit_hint', 'Profit = revenue − cost of goods sold + delivery fees charged − actual delivery cost. Includes Not Paid sales.', 'ចំណេញ = ចំណូល − ថ្លៃដើមទំនិញលក់ + ថ្លៃដឹកគិតពីអតិថិជន − ថ្លៃដឹកដើម។ រួមបញ្ចូលការលក់ជាប្រាក់ជំពាក់។')}
@@ -2085,6 +2118,15 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
           ] : []),
         ],
       }] : []),
+      ...(lossesCard ? [{
+        key: 'losses',
+        label: lossesCard.label,
+        value: lossesCard.value,
+        sub: lossesCard.sub,
+        tone: removalLossUsd > 0 ? ('warn' as const) : undefined,
+        hint: lossesCard.hint,
+        details: lossesCard.details,
+      }] : []),
       {
         key: 'payments',
         label: translateOr('stats_payments', 'Payments'),
@@ -2102,7 +2144,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
         value: String(returnCount),
         sub: returnCount > 0 ? fmtUSD(refundUsd) : undefined,
         tone: returnCount > 0 ? ('warn' as const) : undefined,
-        hint: translateOr('stats_returns_hint', 'Customer returns created in the range (cancelled returns excluded). Refunds here are not subtracted from the Revenue card — Revenue matches the Dashboard for the same range.'),
+        hint: translateOr('stats_returns_hint', 'Customer returns created in the range (cancelled returns and cancelled sales excluded). Refunds here are not subtracted from the Revenue card — Revenue matches the Dashboard for the same range.'),
         details: [
           { label: t('returns') || 'Returns', value: String(returnCount) },
           { label: translateOr('stats_refunded_by_return_date', 'Refunded (by return date)'), value: fmtUSD(refundUsd), tone: returnCount > 0 ? ('crit' as const) : undefined },
@@ -2132,7 +2174,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
       })
     }
     return stripStatus === 'ready' ? cards : cards.map(({ key, label, hint }) => ({ key, label, hint, value: '—' }))
-  }, [canViewFees, feeStripData, fmtKHR, fmtUSD, settings?.currency_usd_symbol, stripData, stripHasTime, stripStatus, t, translateOr, user])
+  }, [canViewFees, feeStripData, fmtKHR, fmtUSD, includeLosses, settings?.currency_usd_symbol, stripData, stripHasTime, stripStatus, t, translateOr, user])
 
   // A sale "counts" toward the headline figures only when it contributes to
   // the money shown (user, Aug 31: "count only what the money counts"), and
@@ -2674,7 +2716,9 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
       savePendingBulkFieldRequest(payload)
       const result = await updateSalesBulkField(payload)
       if (!current()) return false
-      if (result.changedCount === 0) {
+      // Choosing the same customer again brings today's phone and address; unchanged then means the sale already has them.
+      const sameCustomer = payload.action.kind === 'customer' && payload.action.source_id != null && payload.action.source_id === payload.action.target_id
+      if (result.changedCount === 0 && !sameCustomer) {
         savePendingBulkFieldRequest(null)
         setSaleCustomerPrompt(null)
         setSaleCustomerNameForm(null)
@@ -2853,6 +2897,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
         showTime
         iconOnly
         compactRange
+        cardsControl={canViewAcquisitionCosts(user) && lossFiguresOf(stripData?.totals) ? <IncludeLossesSwitch tr={translateOr} /> : null}
         // No `summary` beside the Stats chip on Sales: the outside "N sales ·
         // $revenue" duplicated the strip's own Sales + Revenue cards (user,
         // Aug 31: "the outside stats is redundant with the stat in the stat
@@ -3089,12 +3134,13 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
             key={`${statusSecurityScope}:${detailSale.id}`}
             sale={detailSale}
             lineRefreshRequired={lineRefreshGate?.security === statusSecurityScope && lineRefreshGate.saleId === Number(detailSale.id) && !mutationVersionAtLeast(detailSale.updated_at, lineRefreshGate.version)}
-            onRefreshLineReview={() => lineRefreshGate && refreshCommittedLineSale(lineRefreshGate.saleId, lineRefreshGate.version, lineRefreshGate.security)}
+            onRefreshLineReview={() => refreshCommittedLineSale(Number(detailSale.id), lineRefreshGate?.saleId === Number(detailSale.id) ? lineRefreshGate.version : '', statusSecurityScope)}
             pendingStatus={!directStatusSaving && activePendingDirectStatus?.entityId === String(detailSale.id)}
             statusRecoveryOwner={isActive && activePendingDirectStatus && pendingStatusProblemRef.current ? { actorId: activePendingDirectStatus.actorId, requestId: activePendingDirectStatus.body.client_request_id, problem: pendingStatusProblemRef.current } : null}
             onRetryStatus={canChangeSaleStatus ? retryPendingDirectStatusRequest : undefined}
             onDiscardStatus={discardPendingDirectStatus}
             settings={settings}
+            covered={Boolean(saleCustomerPrompt || saleCustomerProfile || saleCustomerNameForm || statusPrompt || cancelPrompt)}
             onClose={() => setDetailSale(null)}
             // View-only (Part 557): omit the write callbacks so the modal hides
             // its status buttons and membership form entirely.

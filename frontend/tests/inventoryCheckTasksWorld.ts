@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { createHarness } from './mountedComponentHarness.ts'
 import { APP_NAVIGATION_EVENT } from '../src/app/pathRouting.ts'
 import * as dirtyWork from '../src/utils/dirtyWork.ts'
+import { reasonsDouble } from './stockReasonPick.ts'
 
 // One world for the count-task page tests: the real Inventory page mounted on the harness, a Worker double that answers the task routes the way
 // docs/contracts/inventory-check-tasks-20261119.md says, and every request recorded in order. The page itself, the hook, the drafts and the store are real.
@@ -15,7 +16,7 @@ export const viewerUser = (viewer: Viewer) => viewer === 'admin' ? { id: 1, user
 
 export type BoardTask = { id: string; branch_id: number; title: string; status: 'open' | 'closed'; revision: number; issued_at: string; issued_by?: string; closed_at: string | null; total: number; done: number; at_close?: true; removed: number
   selection: { kind: 'ids' } | { kind: 'filters'; filters: Record<string, string> } | null; picked_up_by: string | null; picked_up_at: string | null; mine: boolean; pickup_session_id?: string; can_pickup: boolean; can_release: boolean; can_close: boolean
-  task_no?: number; approval_state?: 'waiting' | 'approved' | null; waiting_at?: string | null; can_approve?: boolean; approve_blocked?: 'own_count' }
+  task_no?: number; approval_state?: 'waiting' | 'approved' | null; waiting_at?: string | null; can_approve?: boolean; approve_blocked?: 'own_count'; can_recount?: boolean }
 export const task = (id: string, over: Partial<BoardTask> = {}): BoardTask => ({ id, branch_id: 1, title: '', status: 'open', revision: 0, issued_at: '2026-11-18T03:00:00.000Z', issued_by: 'boss', closed_at: null, total: 4, done: 0, removed: 0, selection: { kind: 'ids' },
   picked_up_by: null, picked_up_at: null, mine: false, can_pickup: true, can_release: false, can_close: false, ...over })
 
@@ -52,11 +53,24 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
     /** The products of each task, by task id. */
     taskProducts: new Map<string, number[]>(),
     /** What the server knows of each product's latest count: its time. */
-    checks: new Map<number, { at: string; state: 'done' | 'issue'; counted_quantity: number }>(),
+    checks: new Map<number, { at: string; state: 'done' | 'issue'; counted_quantity: number; /** A count waiting for approval, and the branch it was made at (the server names it when several branches are asked). */ approval?: 'waiting'; branch_id?: number }>(),
     failures: {} as Record<string, unknown>,
+    /** The counts made outside a task (`GET /sessions?view=outside`): the waiting and open ones, then the rest. */
+    outside: { active: [] as Array<Record<string, unknown>>, done: [] as Array<Record<string, unknown>> },
+    /** Set: the read of those counts waits for it. */
+    holdOutside: null as Promise<void> | null,
+    /** Holds the next list reads until it resolves: the page is then loading. */
+    holdList: null as Promise<void> | null,
+    /** True: that read fails, every time. */
+    outsideDown: false,
+    outsideMore: false,
+    /** Extra counts the list and overlay summaries carry (an approver's `waiting`). */
+    summaryExtra: {} as Record<string, number>,
     /** What a details read answers beyond the board row, by task id: the units that differ, the history, how it closed. */
     details: new Map<string, { stock_differences?: Array<Record<string, unknown>> | null; events?: Array<Record<string, unknown>>; closed?: Record<string, unknown> | null }>(),
     notices: [] as Array<{ text: string; tone: string }>,
+    /** What a count's history read answers. */
+    history: [] as Array<Record<string, unknown>>,
     guard: null as null | ReturnType<typeof dirtyWork.getDirtyWork>,
     user: viewerUser('employee') as ReturnType<typeof viewerUser>,
     language: 'en' as 'en' | 'km',
@@ -103,35 +117,54 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
   }
   const record = (route: string, params: Record<string, unknown> = {}) => { world.calls.push({ route, params: { ...params } }) }
   const rowOf = (id: number) => ({ id, name: `Product ${id}`, unit: 'pcs', barcode: `BC${1000 + id}`, stock_quantity: 8, branch_stock: world.branches.map(branch => ({ branch_id: branch.id, branch_name: branch.name, quantity: 8 })) })
-  const overlayEntry = (id: number) => { const check = world.checks.get(id); return { product_id: id, last_change_at: null, ...(check ? { check: { state: check.state, counted_quantity: check.counted_quantity, seen_quantity: 8, note: null, at: check.at, session_id: 's-x', by: 'alice' } } : {}) } }
+  const overlayEntry = (id: number) => { const check = world.checks.get(id); return { product_id: id, last_change_at: null, ...(check ? { check: { state: check.state, counted_quantity: check.counted_quantity, seen_quantity: 8, note: null, at: check.at, session_id: 's-x', by: 'alice', ...(check.approval ? { approval: check.approval, before_quantity: 8 } : {}), ...(check.branch_id ? { branch_id: check.branch_id } : {}) } } : {}) } }
   const fail = (key: string) => { const failure = world.failures[key]; if (failure) { delete world.failures[key]; throw failure } }
   const mark = (id: string, patch: Partial<BoardTask>) => { const row = world.board.find(candidate => candidate.id === id); if (row) Object.assign(row, patch) }
   const doubles = () => ({
+    ...reasonsDouble,
     'utils/dirtyWork.ts': dirtyWork,
     'api/actorReadScope.ts': { captureActorReadScope: () => ({ authority: 'test', channel: 'inventoryChecks', revision: '1' }), captureActorWriteIdentity: () => ({ owner: 'test', epoch: world.identityEpoch }), isActorReadScopeCurrent: () => true, isActorWriteIdentityCurrent: (identity?: { owner?: string; epoch?: number }) => identity?.owner !== 'test' || identity.epoch === world.identityEpoch },
     'api/productReadTransport.ts': { peekProductSearch: () => null, primeProductSearch: () => {}, getProductFilters: async () => ({ brands: ['Dior', 'Lancome'], categories: [] }) },
-    'api/branchTransport.ts': { getBranches: async () => { record('branches'); fail('branches'); return world.branches.map(branch => ({ ...branch, is_active: 1 })) } },
+    'api/branchTransport.ts': { getBranches: async () => { record('branches'); fail('branches'); return world.branches.map(branch => ({ is_active: 1, ...branch })) } },
     'api/inventoryChecksTransport.ts': {
       captureInventoryCheckWriteScope: (context: unknown, isCurrent: unknown) => ({ context, readScope: {}, writeIdentity: {}, isCurrent }),
       readInventoryCheckProducts: async (params: Record<string, unknown>) => { record('products-old', params); throw Object.assign(new Error('the older list must not be read'), { status: 500 }) },
       readInventoryCheckList: async (params: Record<string, unknown>) => {
         record('list', params); fail('list')
+        if (world.holdList) await world.holdList
         const ids = params.taskId ? world.taskProducts.get(String(params.taskId)) ?? [] : Array.from({ length: world.productCount }, (_v, index) => index + 1)
         const page = Number(params.page) || 1, pageSize = Number(params.pageSize) || 20
         return { wired: true, projected: false, items: ids.slice((page - 1) * pageSize, page * pageSize).map(rowOf), total: ids.length, page, pageSize, totalPages: Math.max(1, Math.ceil(ids.length / pageSize)), overlay_ids: 150,
-          ...(params.summary === 0 ? {} : { summary: { ok: 0, issue: 0, not_checked: ids.length, total: ids.length, days: [{ day: '2026-11-18', count: 3 }] } }), capabilities: { productsPerSubmission: world.productsPerSubmission },
+          ...(params.summary === 0 ? {} : { summary: { ok: 0, issue: 0, not_checked: ids.length, total: ids.length, days: [{ day: '2026-11-18', count: 3 }], ...world.summaryExtra } }), capabilities: { productsPerSubmission: world.productsPerSubmission },
           ...(params.taskId ? { task: { id: String(params.taskId), status: world.board.find(row => row.id === params.taskId)?.status ?? world.offBoardStatus, ...(world.omitTaskTotal ? {} : { total: ids.length }) } } : {}) }
       },
-      readInventoryCheckOverlay: async (params: { ids: number[]; summary?: boolean }) => { record('overlay', { ids: params.ids.join(','), summary: params.summary }); return { items: params.ids.map(overlayEntry), ...(params.summary === false ? {} : { summary: { ok: 0, issue: 0, not_checked: 1, total: 1, days: [{ day: '2026-11-18', count: 3 }] } }) } },
+      readInventoryCheckOverlay: async (params: { ids: number[]; branchId?: number | string; summary?: boolean }) => { record('overlay', { ids: params.ids.join(','), branchId: params.branchId, summary: params.summary }); return { items: params.ids.map(overlayEntry), ...(params.summary === false ? {} : { summary: { ok: 0, issue: 0, not_checked: 1, total: 1, days: [{ day: '2026-11-18', count: 3 }], ...world.summaryExtra } }) } },
       readInventoryCheckLots: async () => ({ lots: [] }),
       readInventoryCheckSessions: async (params: Record<string, unknown>) => { record('sessions', params); return { items: (world.failures.sessionItems as unknown[]) ?? [], total: ((world.failures.sessionItems as unknown[]) ?? []).length, page: 1, pageSize: 20 } },
-      readInventoryCheckTasks: async (branchId: string | number, _signal?: AbortSignal, closedPage = 1) => {
-        record('tasks', { branchId, closedPage })
+      readInventoryCheckOutsideCounts: async (params: { branchId: string; page: number; pageSize: number }) => {
+        record('outside', params)
+        if (world.holdOutside) await world.holdOutside
+        if (world.outsideDown) throw new Error('offline')
+        return JSON.parse(JSON.stringify({ view: 'outside', ...(world.outsideMore ? { activeMore: true } : {}), active: world.outside.active, items: world.outside.done, total: world.outside.done.length, page: params.page, pageSize: params.pageSize }))
+      },
+      readInventoryCheckSession: async (id: string) => {
+        record('session', { id }); fail('session')
+        const item = [...world.outside.active, ...world.outside.done].find(count => count.id === id)
+        if (!item) throw Object.assign(new Error('gone'), { status: 404, code: 'inventory_check_session_not_found' })
+        return JSON.parse(JSON.stringify({ item, items: [] }))
+      },
+      readInventoryCheckSessionUnitsAll: async () => ({ units: [] }),
+      readInventoryCheckHistory: async (id: string) => { record('history', { id }); return { items: world.history, total: world.history.length, page: 1, pageSize: 20 } },
+      readInventoryCheckTasks: async (branchId: string | number, _signal?: AbortSignal, closedPage = 1, filters: Record<string, unknown> = {}) => {
+        record('tasks', { branchId, closedPage, ...filters })
         if (world.boardStatus === 404) throw Object.assign(new Error('Not found'), { status: 404, code: 'not_found' })
         fail('board')
         if (world.hold) await world.hold
         const strip = ({ issued_by: _issuer, ...rest }: BoardTask) => rest
-        return JSON.parse(JSON.stringify({ branchId: Number(branchId), version: world.fixedVersion ?? `k${++world.versionSeq}`, items: world.board.map(row => world.hideIssuer ? strip(row) : row), closed: { page: closedPage, pageSize: 5, more: closedPage < world.closedPages }, capabilities: world.capabilities }))
+        // Several branches (a comma list): their rows together, and nothing can be issued across them.
+        const asked = String(branchId).split(',').map(Number), several = asked.length > 1
+        const rows = several ? world.board.filter(row => asked.includes(row.branch_id)) : world.board
+        return JSON.parse(JSON.stringify({ branchId: asked[0], ...(several ? { branchIds: asked } : {}), version: world.fixedVersion ?? `k${++world.versionSeq}`, items: rows.map(row => world.hideIssuer ? strip(row) : row), closed: { page: closedPage, pageSize: 5, more: closedPage < world.closedPages }, capabilities: several ? { ...world.capabilities, issue: false } : world.capabilities }))
       },
       issueInventoryCheckTask: async (_scope: unknown, input: Record<string, unknown>) => {
         record('issue', input as Record<string, unknown>); fail('issue')
@@ -144,6 +177,11 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
         record('pickup', { id, requestId }); fail('pickup')
         mark(id, { picked_up_by: world.user.username, mine: true, can_pickup: false, can_release: true, pickup_session_id: 'pickup-1' })
         return { item: { id: 'pickup-1' }, receipt: {}, created: true }
+      },
+      recountInventoryCheckTask: async (_scope: unknown, id: string, requestId: string, reason: string) => {
+        record('recount', { id, requestId, reason }); fail('recount')
+        mark(id, { approval_state: null, done: 0, can_approve: false, can_recount: false })
+        return { item: { id } }
       },
       releaseInventoryCheckTask: async (_scope: unknown, id: string, requestId: string) => {
         record('release', { id, requestId }); fail('release')
@@ -162,6 +200,10 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
         record('approve', { id, requestId }); fail('approve')
         mark(id, { status: 'closed', approval_state: 'approved', can_approve: false, can_pickup: false, can_release: false, can_close: false, closed_at: '2026-11-19T05:00:00.000Z' })
         return { item: { id }, approved: true }
+      },
+      approveInventoryCheckCount: async (_scope: unknown, sessionId: string, requestId: string, expectedRevision?: number | null) => {
+        record('approve-count', { sessionId, requestId, expectedRevision }); fail('approve-count')
+        return { item: { id: sessionId }, approved: true }
       },
       closeInventoryCheckTask: async (_scope: unknown, id: string, revision: number, requestId: string) => {
         record('close', { id, revision, requestId }); fail('close')
@@ -187,6 +229,7 @@ export type World = Awaited<ReturnType<typeof createTasksWorld>>
 export type Surface = Awaited<ReturnType<World['mount']>>
 export const rowOf = (surface: Surface, id: number) => surface.find(node => node.getAttribute('data-inventory-check-row') === String(id), `row ${id}`)
 export const countInput = (surface: Surface, id: number) => surface.find(node => node.getAttribute('data-check-count') !== null && rowOf(surface, id).contains(node), `count of ${id}`)
+export { isCauseNote, sayCauses } from './inventoryCheckCauseSteps.ts'
 export const taskRowOf = (surface: Surface, id: string) => surface.find(node => node.getAttribute('data-inventory-check-task') === id, `task ${id}`)
 export const actionIn = (_surface: Surface, scope: ReturnType<typeof taskRowOf>, action: string) => scope.querySelectorAll('[data-task-action]').filter(node => node.getAttribute('data-task-action') === action)[0] ?? null
 /** The sheet of one task (a bottom sheet on a phone, the shared dialog on a PC). */

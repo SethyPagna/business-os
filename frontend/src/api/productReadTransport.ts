@@ -161,9 +161,13 @@ export function peekProductSearch(query: string): unknown {
   return cacheGet(searchKey(query))
 }
 
+// searchFallback only labels the request for the server's metrics: two requests that differ in it are one read.
+const readKeyOf = (params: QueryParams): string => buildQueryString({ ...params, searchFallback: undefined })
+
 export function searchProducts(params: QueryParams = {}): Promise<unknown> {
-  const query = buildQueryString(canonicalizeSearchTerm(params))
-  const cacheKey = searchKey(query)
+  const canonical = canonicalizeSearchTerm(params)
+  const query = buildQueryString(canonical)
+  const cacheKey = searchKey(readKeyOf(canonical))
   // Fixed group name (not the per-query cacheKey above) -- every call to
   // searchProducts, regardless of which page called it or what the query
   // text is, shares this group, so typing a new character aborts whatever
@@ -190,17 +194,31 @@ export function getProductBootstrap(params: QueryParams = {}): Promise<unknown> 
   // Same canonicalization as searchProducts: /bootstrap runs the identical
   // buildSearchFilters term parsing, so a synonym key would silently return
   // the unfiltered catalog here too.
-  const query = buildQueryString(canonicalizeSearchTerm(params))
-  const cacheKey = `products:bootstrap:${query}`
+  const canonical = canonicalizeSearchTerm(params)
+  const query = buildQueryString(canonical)
+  const cacheKey = `products:bootstrap:${readKeyOf(canonical)}`
   return routeCachedProductQuery(cacheKey, appendQuery('/api/products/bootstrap', query), 'products:bootstrap')
 }
 
-export function getProductsByIds(ids: unknown[] = [], params: QueryParams = {}): Promise<unknown> {
-  const uniqueIds = normalizePositiveUniqueIds(ids, 100)
-  if (!uniqueIds.length) return Promise.resolve({ items: [], total: 0, page: 1, pageSize: 0 })
+// The server answers 100 ids at a time. A longer list is asked in parts, and a part that does not come fails the whole read.
+export async function getProductsByIds(ids: unknown[] = [], params: QueryParams = {}): Promise<unknown> {
+  const uniqueIds = normalizePositiveUniqueIds(ids, Number.MAX_SAFE_INTEGER)
+  if (!uniqueIds.length) return { items: [], total: 0, page: 1, pageSize: 0 }
+  if (uniqueIds.length <= 100) return readProductsPartByIds(uniqueIds, params)
+  const items: unknown[] = []
+  let last: Record<string, unknown> = {}
+  for (let at = 0; at < uniqueIds.length; at += 100) {
+    last = await readProductsPartByIds(uniqueIds.slice(at, at + 100), params) as Record<string, unknown>
+    if (!Array.isArray(last?.items)) throw new Error('Products could not be read.')
+    items.push(...last.items)
+  }
+  return { ...last, items }
+}
+
+function readProductsPartByIds(uniqueIds: number[], params: QueryParams): Promise<unknown> {
   const query = buildQueryString({
     page: 1,
-    pageSize: Math.min(Math.max(uniqueIds.length, 1), 100),
+    pageSize: uniqueIds.length,
     ids: uniqueIds.join(','),
     include: 'branch_stock,images,batches',
     ...params,
@@ -266,12 +284,13 @@ export function getProductDetailReport(productId: number | string, params: Query
 // sales of a product within one day/month, and the batches one supplier
 // delivered for this product. Fetched on demand when a row is opened, so kept
 // off the cached path like the report/ledger above.
-export function getProductSalesDetail(productId: number | string, period: string, mode: 'day' | 'month'): Promise<unknown> {
-  const query = buildQueryString({ period, mode })
+// `branchIds` is a comma-separated list; absent means every branch.
+export function getProductSalesDetail(productId: number | string, period: string, mode: 'day' | 'month', branchIds = ''): Promise<unknown> {
+  const query = buildQueryString({ period, mode, branchIds })
   return apiFetch('GET', appendQuery(`/api/products/${encodeURIComponent(String(productId))}/sales-detail`, query))
 }
-export function getProductSupplierPurchases(productId: number | string, supplierKey: string): Promise<unknown> {
-  const query = buildQueryString({ supplierKey })
+export function getProductSupplierPurchases(productId: number | string, supplierKey: string, branchIds = ''): Promise<unknown> {
+  const query = buildQueryString({ supplierKey, branchIds })
   return apiFetch('GET', appendQuery(`/api/products/${encodeURIComponent(String(productId))}/supplier-purchases`, query))
 }
 

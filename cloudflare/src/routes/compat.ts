@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { ACQUISITION_COST_TEXT_PATTERNS, acquisitionCostResponses, canViewAcquisitionCosts } from '../lib/acquisitionCostAccess'
 import { getDb } from '../lib/db'
+import { anyOfSql, filterIds } from '../lib/filterPicks'
 import { cacheIdentity } from '../lib/cacheKey'
 import { requireAuth } from '../lib/auth'
 import type { Env } from '../index'
@@ -20,10 +21,13 @@ import { searchableColumnSql } from '../lib/phoneSearchGuard'
 import { readAuditLogPage } from '../lib/auditLogPage'
 import { COURIER_COST_TEXT_PATTERN, canViewCourierCost, redactAuditRows } from '../lib/courierCostAccess'
 import { getGoogleLoginPublicConfig } from '../lib/googleOauth'
-import { BUCKET_MONEY_PLACES, DASHBOARD_TOP_ROWS, applyLiveProductNames, dashboardRankingRows, getSalesTotalsAndPeriodSeries, getSalesTotalsWithoutLosses, reportCustomerNameExpr, previousPeriodFilters, shiftWindowBound, shiftWindowWhere, type DashboardProductRow } from '../lib/salesAnalytics'
+import { BUCKET_MONEY_PLACES, DASHBOARD_TOP_ROWS, applyLiveProductNames, dashboardRankingRows, getSalesTotalsAndPeriodSeries, getSalesTotalsWithoutLosses, reportCustomerNameExpr, returnSaleCancelledSql, previousPeriodFilters, shiftWindowBound, shiftWindowWhere, type DashboardProductRow } from '../lib/salesAnalytics'
 import { DASHBOARD_RANKING_ROWS, openDashboardRankingsCache, type DashboardRankingsCacheContext } from '../lib/dashboardRankingsCache'
 import { getFamilyStockAlertPage, type FamilyStockAlertState } from '../lib/familyStockStats'
-import { dashboardExpiringProductsSql, loadDashboardStockOverview, type DashboardStockOverviewContext } from '../lib/dashboardStockOverview'
+import { loadDashboardStockOverview, type DashboardStockOverviewContext } from '../lib/dashboardStockOverview'
+import { readExpiringProducts } from '../lib/expiryAlerts'
+import { readSwitch } from '../lib/readSwitches'
+import { removedProductsWithStock } from '../lib/removedStock'
 import { loadLowStockConfig } from '../lib/lowStockSettings'
 import { localRangeClockError, isLocalRangeClock, businessToday, localDateAtOrAfter, localDateAtOrBefore, localDateRangeClause, localTimeRangeClause } from '../lib/businessDateWindow'
 import { continuousReadWindowSql, parseContinuousReadWindow } from '../lib/continuousReadWindow'
@@ -267,6 +271,7 @@ async function dashboardSummary(env: Env, query: Record<string, string>, overvie
       WHERE ${dashboardRangeClause('returns', range)}
         AND COALESCE(return_scope, 'customer') = 'customer'
         AND COALESCE(status, 'completed') <> 'cancelled'${saleBranchClause('returns')}
+        AND NOT ${returnSaleCancelledSql('returns')}
     `).get(params),
     loadDashboardStockOverview(env, overviewCtx),
     db.prepare(`
@@ -332,7 +337,7 @@ async function dashboardAnalytics(env: Env, query: Record<string, string>, user:
   // Opened first: the versions it keys on must not be newer than the snapshot the rankings come from.
   const rankingsCache = await openDashboardRankingsCache(env, rankingsContext, filters)
   const [
-    { totals, periodSeries: periodData, byPayment, byBranch, topCustomers: rankedCustomers = [], hourlyDist, topProducts: rankedProducts = [], topProductsQty: rankedProductsQty = [] },
+    { totals, periodSeries: periodData, lossPeriods, byPayment, byBranch, topCustomers: rankedCustomers = [], hourlyDist, topProducts: rankedProducts = [], topProductsQty: rankedProductsQty = [] },
     prevTotals,
     periodReturns,
     periodSupplierReturns,
@@ -358,6 +363,7 @@ async function dashboardAnalytics(env: Env, query: Record<string, string>, user:
         WHERE ${dashboardRangeClause('r', range)}
           AND COALESCE(r.return_scope, 'customer') = 'customer'
           AND COALESCE(r.status, 'completed') <> 'cancelled'${branchClause('r')}
+          AND NOT ${returnSaleCancelledSql('r')}
       )
       SELECT COUNT(*) AS return_count,
              COALESCE(SUM(total_refund_usd), 0) AS refund_usd,
@@ -397,6 +403,8 @@ async function dashboardAnalytics(env: Env, query: Record<string, string>, user:
     // the same gate (AL finding L4: they used to reach every dashboard caller
     // with cost, profit and the courier cost intact). 4-place bucket rows.
     periodData: (periodData || []).map((row) => gateTotals(row as unknown as Record<string, unknown>, isAdmin, canViewCosts, BUCKET_MONEY_PLACES, canViewCourier)),
+    // Broken, lost and not sorted per period, for the graph. Cost money: absent for everyone else, so that not even the day of a loss shows.
+    ...(canViewCosts && lossPeriods ? { lossPeriods } : {}),
     byPayment: byPayment || [],
     byBranch: byBranch || [],
     topProducts: topProducts || [],
@@ -441,8 +449,8 @@ async function dashboardInsightList(env: Env, query: Record<string, string>, kin
     // Same catalog-wide scope as the card -- not range/branch scoped, see
     // dashboardSummary's own comment on why the expiry alert is deliberately
     // the exception to the one-range-scopes-everything convention.
-    const rows = await db.prepare(dashboardExpiringProductsSql(DASHBOARD_INSIGHT_LIST_LIMIT)).all()
-    return { items: rows || [], truncated: (rows || []).length >= DASHBOARD_INSIGHT_LIST_LIMIT }
+    const { rows, total } = await readExpiringProducts(db, 'product', DASHBOARD_INSIGHT_LIST_LIMIT)
+    return { items: rows, truncated: total > rows.length }
   }
 
   // top_products / top_products_qty / top_customers: the same verified snapshot
@@ -503,12 +511,15 @@ app.get('/dashboard/stock-alerts', async (c) => {
     DASHBOARD_STOCK_ALERT_MAX_PAGE_SIZE,
     Math.max(1, Number.parseInt(c.req.query('pageSize') || String(DASHBOARD_STOCK_ALERT_PAGE_SIZE), 10) || DASHBOARD_STOCK_ALERT_PAGE_SIZE),
   )
+  const listWalk = await readSwitch(c.env, 'list_walk')
   const result = await getFamilyStockAlertPage({
     db: getDb(c.env),
     lowStock: await loadLowStockConfig(c.env),
     state: rawState as FamilyStockAlertState,
     page,
     pageSize,
+    listWalk,
+    removed: listWalk ? await removedProductsWithStock(c.env) : null,
   })
   return c.json(result)
 })
@@ -777,7 +788,8 @@ async function runIntegrationDoctor(c: any, deep: boolean) {
   if (denied) return denied
   let ok = true
 
-  const database: Record<string, unknown> = { ok: true, status: 'ok', message: 'Cloudflare D1 is reachable.' }
+  // Read here and not from lib/sql: many tests load this route with their own list of modules.
+  const database: Record<string, unknown> = { ok: true, status: 'ok', message: c.env.DB_BACKEND === 'libsql' ? 'The database is reachable.' : 'Cloudflare D1 is reachable.' }
   try {
     await c.env.DB.prepare('SELECT 1 AS ok').first()
   } catch (error) {
@@ -785,7 +797,7 @@ async function runIntegrationDoctor(c: any, deep: boolean) {
     database.ok = false
     database.status = 'needs_attention'
     console.error('[integration-doctor] D1 query failed', error)
-    database.message = 'D1 query failed'
+    database.message = c.env.DB_BACKEND === 'libsql' ? 'Database query failed' : 'D1 query failed'
   }
 
   const objectStorage: Record<string, unknown> = { driver: 'r2', ok: true, status: 'ok', message: 'R2 (ASSETS) bucket is bound.' }
@@ -842,7 +854,7 @@ async function runIntegrationDoctor(c: any, deep: boolean) {
   // DuckDB/Parquet has no equivalent in a Workers isolate (no native modules,
   // no filesystem) -- this deployment never uses it, so report that plainly
   // instead of the old Postgres-era pass/fail semantics.
-  const analytics = { ok: true, status: 'not_applicable', message: 'Not used on Cloudflare Workers; queries run directly against D1.' }
+  const analytics = { ok: true, status: 'not_applicable', message: c.env.DB_BACKEND === 'libsql' ? 'Not used on Cloudflare Workers; queries run directly against the database.' : 'Not used on Cloudflare Workers; queries run directly against D1.' }
 
   let googleDrive: Record<string, unknown>
   if (!planHasFeature(c.env, 'gdrive')) {
@@ -908,7 +920,7 @@ app.post('/system/browse-dir', requireAuth, (c) => c.json(NOT_APPLICABLE_CLOUD, 
 app.post('/system/open-path', requireAuth, (c) => c.json(NOT_APPLICABLE_CLOUD, 410))
 app.post('/system/pick-folder', requireAuth, (c) => c.json(NOT_APPLICABLE_CLOUD, 410))
 
-app.get('/system/data-path', (c) => c.json({ runtime: 'cloudflare-workers', dataPath: 'Cloudflare D1/R2' }))
+app.get('/system/data-path', (c) => c.json({ runtime: 'cloudflare-workers', dataPath: c.env.DB_BACKEND === 'libsql' ? 'Turso and Cloudflare R2' : 'Cloudflare D1/R2' }))
 app.get('/system/scale-migration/status', (c) => c.json({ item: null }))
 // Real Google Drive OAuth + one-way backup push -- see lib/googleDrive.ts
 // for exactly what's implemented (connect/disconnect/status + pushing the
@@ -1053,15 +1065,20 @@ app.post('/system/drive-sync/restore-stage/jobs', requireAuth, async (c) => {
   }
   const notInPlan = driveNotInPlan(c)
   if (notInPlan) return notInPlan
+  const body = await c.req.json<{ fileId?: unknown }>().catch(() => ({} as { fileId?: unknown }))
+  const fileId = String(body?.fileId ?? '').trim()
+  if (fileId && !/^[A-Za-z0-9_-]{1,200}$/.test(fileId)) return c.json({ error: 'Choose a copy from the list.', code: 'drive_copy_invalid' }, 400)
   try {
-    const job = await enqueueDriveRestoreStageJob(c.env)
+    const job = await enqueueDriveRestoreStageJob(c.env, fileId)
     await audit(c.env, Number(user?.id || 0), user?.username || null, 'create', 'backup', 'google-drive-restore-stage', {
       job_id: job.id,
+      ...(fileId ? { drive_file_id: fileId } : {}),
       destructive_restore: false,
     })
     return c.json({ job_id: job.id, item: job }, 202)
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Could not queue Google Drive restore staging.'
+    if ((error as { code?: string })?.code === 'drive_copy_busy') return c.json({ error: message, code: 'drive_copy_busy' }, 409)
     return c.json({ error: message }, 503)
   }
 })
@@ -1160,8 +1177,15 @@ app.get('/transfers', async (c) => {
     }
     if (!validDay(startDate) || !validDay(endDate) || (startDate && endDate && startDate > endDate)) return c.json({ error: 'Invalid transfer date range' }, 400)
   }
-  const fromBranchId = String(query.fromBranchId || query.from_branch_id || '').trim()
-  const toBranchId = String(query.toBranchId || query.to_branch_id || '').trim()
+  let fromBranchIds: number[] | null
+  let toBranchIds: number[] | null
+  try {
+    fromBranchIds = filterIds(query.fromBranchId || query.from_branch_id)
+    toBranchIds = filterIds(query.toBranchId || query.to_branch_id)
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error
+    return c.json({ error: error.message }, 400)
+  }
   const clauses: string[] = ['1=1']
   const bindings: Record<string, unknown> = {}
   if (!['1', 'true', 'yes'].includes(String(query.includeCutover || query.include_cutover || '').trim().toLowerCase())) {
@@ -1196,16 +1220,12 @@ app.get('/transfers', async (c) => {
     bindings.startTime = startTime
     bindings.endTime = endTime
   }
-  if (fromBranchId && /^\d+$/.test(fromBranchId)) {
-    clauses.push('st.from_branch_id = @fromBranchId')
-    bindings.fromBranchId = Number(fromBranchId)
-  }
-  if (toBranchId && /^\d+$/.test(toBranchId)) {
-    clauses.push('st.to_branch_id = @toBranchId')
-    bindings.toBranchId = Number(toBranchId)
-  }
-
-  const where = `WHERE ${clauses.join(' AND ')}`
+  const sides = [['st.from_branch_id', 'fromBranchId', fromBranchIds], ['st.to_branch_id', 'toBranchId', toBranchIds]] as const
+  // `inOrder`: several branches cannot be read in date order from a branch index, so the plus leaves the page on idx_stock_transfers_created,
+  // where it stops after its rows. The count reads every match either way and keeps the branch index.
+  const whereSql = (inOrder: boolean) => `WHERE ${[...clauses, ...sides.flatMap(([column, key, picks]) =>
+    picks ? [anyOfSql(inOrder && picks.length > 1 ? `+${column}` : column, key, picks, bindings)] : [])].join(' AND ')}`
+  const where = whereSql(true)
   const db = getDb(c.env)
   const hasPaging = Object.prototype.hasOwnProperty.call(query, 'page') || Object.prototype.hasOwnProperty.call(query, 'pageSize')
 
@@ -1228,7 +1248,7 @@ app.get('/transfers', async (c) => {
   const page = clampInt(query.page, 1, 1, 100000)
   const pageSize = clampInt(query.pageSize, 20, 1, 200)
   const offset = (page - 1) * pageSize
-  const countRow = await db.prepare(`SELECT COUNT(*) AS count FROM stock_transfers st ${where}`).get<{ count: number }>(bindings)
+  const countRow = await db.prepare(`SELECT COUNT(*) AS count FROM stock_transfers st ${whereSql(false)}`).get<{ count: number }>(bindings)
   const total = Number(countRow?.count || 0)
   const items = await db.prepare(`
     SELECT st.*, st.notes AS note, ${branchHistoryNameSql('st.from_branch_name', 'b1.name')} AS from_name, ${branchHistoryNameSql('st.to_branch_name', 'b2.name')} AS to_name

@@ -19,7 +19,7 @@
 import type { Env } from '../index'
 import { getBuildStamp, isUnstampedBuild, type BuildStamp } from './buildStamp'
 import { getPlanLimits } from './planTier'
-import { ensureCoreDataInvariantsForBuildOnce, ensureCoreDataInvariantsOnce } from './coreDataInvariants'
+import { ensureCoreDataInvariantsForBuildOnce, ensureCoreDataInvariantsOnce, isCoreDataHeld } from './coreDataInvariants'
 
 /** `revision:sourceHash` of a stamped build, or null when unstamped. */
 export function coreInvariantsBuildKey(stamp: BuildStamp = getBuildStamp()): string | null {
@@ -30,7 +30,7 @@ export function coreInvariantsBuildKey(stamp: BuildStamp = getBuildStamp()): str
 export async function ensureCoreDataInvariantsForRequest(env: Env): Promise<void> {
   const buildKey = coreInvariantsBuildKey()
   if (!buildKey) {
-    await ensureCoreDataInvariantsOnce(env)
+    try { await ensureCoreDataInvariantsOnce(env) } catch (error) { if (!isCoreDataHeld(error)) throw error }
     return
   }
   await ensureCoreDataInvariantsForBuildOnce(env, {

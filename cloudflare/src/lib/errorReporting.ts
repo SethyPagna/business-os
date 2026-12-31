@@ -228,6 +228,7 @@ export async function reportError(
       method: 'POST',
       headers: { 'Content-Type': 'application/x-sentry-envelope' },
       body: buildEnvelope(message, stack, context),
+      signal: AbortSignal.timeout(5_000),
     })
     // Drain the body so the connection can be reused rather than held open.
     await response.body?.cancel()

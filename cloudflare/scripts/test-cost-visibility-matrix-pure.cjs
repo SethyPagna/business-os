@@ -127,12 +127,16 @@ const PROJECTED = {
   'productCost.ts': [/canViewAcquisitionCosts/],
   'backups.ts': [/isAdminControlUser\(user\)/],
   'inventoryCheckProducts.ts': [/getInventoryCheckAccess\(actor\)/, /readInventoryCheckProducts\(db, actor, query,/, /currentInventoryCheckActor\(db, principal\)/],
+  // The old losses with their value: administrators only, asked before every answer of the file.
+  'lossSorting.ts': [/app\.use\('\*', async \(c, next\) => \{\s*if \(!isAdminControlUser\(c\.get\('user'\)\)\) return c\.json\(\{[^}]*code: 'forbidden' \}, 403\)/],
 }
 // route files that never put a cost-bearing field in a response (checked below)
 // salesDaily.ts (POST /api/system/sales-daily/rebuild) is admin-only and answers day COUNTS only (seeded, marked, backlog); it never reads or returns a stored payload. The stored
 // daily payload itself carries cost and profit running totals, but no route returns it in phase A; the phase B readers must go through the existing sales-stats / dashboard cost gates.
 const NO_COST = ['stockClear.ts', 'ai.ts','auth.ts', 'branchCutoverOperator.ts', 'devices.ts', 'fees.ts', 'feesCatalog.ts', 'files.ts', 'lookups.ts', 'notes.ts', 'notifications.ts', 'organizations.ts',
   'portal.ts', 'pos.ts', 'promotions.ts', 'runtime.ts', 'settings.ts', 'shifts.ts', 'sync.ts', 'system.ts', 'telegram.ts', 'users.ts', 'inventoryChecks.ts', 'salesDaily.ts',
+  // Website members: names, phones, sessions and the state of the sign-in bot; no product and no money.
+  'portalMembers.ts', 'portalTelegram.ts', 'portalTelegramSetup.ts',
   // Operator secret only, never a browser session; it answers table names, row counts and fixed codes, never a row (lib/dbCopy.ts copySummary).
   'dbCopyOperator.ts']
 const COST_FIELD = /\b(cost_price_(?:usd|khr)|purchase_price_(?:usd|khr)|received_cost_usd|cost_usd|cogs|total_cost_usd)\b/

@@ -37,7 +37,12 @@ const NOBRANCH_SRC = grab(/const row = await db\.prepare\(`(\s*WITH \$\{baseCtes
 function build(mutate = (s) => s) {
   const lotFilter = mutate(LOT_FILTER_SRC, 'lot')
   const fnJs = transpile(CTES_FN_SRC.replace(/^function stockInGroupCtes/, 'function stockInGroupCtes'))
-  const ctesFn = new Function('STOCK_IN_LOT_FILTER', 'clampInt', `${mutateText(fnJs, mutate)}; return stockInGroupCtes`)(lotFilter)
+  const picks = { exports: {} }
+  new Function('exports', 'module', transpile(fs.readFileSync(path.join(__dirname, '../src/lib/filterPicks.ts'), 'utf8')))(picks.exports, picks)
+  const branchSql = transpile(source.match(/function stockInBranchSql\([\s\S]*?\n}\n/)[0])
+  const { filterNames, filterIds, anyOfSql } = picks.exports
+  const stockInBranchSql = new Function('filterIds', 'anyOfSql', `${branchSql}; return stockInBranchSql`)(filterIds, anyOfSql)
+  const ctesFn = new Function('STOCK_IN_LOT_FILTER', 'stockInBranchSql', 'filterNames', 'anyOfSql', `${mutateText(fnJs, mutate)}; return stockInGroupCtes`)(lotFilter, stockInBranchSql, filterNames, anyOfSql)
   const fill = (template, vars) => new Function(...Object.keys(vars), 'branchHistoryNameSql', `return \`${mutate(template, 'stmt')}\``)(...Object.values(vars), branchHistoryNameSql)
   const options = new Function('STOCK_IN_LOT_FILTER', `return \`${mutate(OPTIONS_SRC, 'options')}\``)(lotFilter)
   return { ctesFn, fill, options }

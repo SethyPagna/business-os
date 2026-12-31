@@ -103,7 +103,7 @@ const renderPage = (page: string, language: 'en' | 'km') => {
   const copy = (key: string, fallback = '', fallbackKm = fallback) => resolveStorefrontCopy(language, (k: string) => k, key, fallback, fallbackKm)
   globals.window = { location: { search: `?legal=${page}`, pathname: '/' } }
   try {
-    return renderToStaticMarkup(React.createElement(PortalFooter, { copy, businessName: details.name, legalName: details.legalName, registrationNumber: details.registrationNumber, address: details.address, phone: details.phone, email: details.email }))
+    return renderToStaticMarkup(React.createElement(PortalFooter, { copy, businessName: details.name, legalName: details.legalName, registrationNumber: details.registrationNumber, address: details.address, phone: details.phone, email: details.email, recordsAt: 'turso' }))
   } finally { delete globals.window }
 }
 const SPAN = '<span translate="no" class="notranslate">'
@@ -168,7 +168,7 @@ runTest('KEEP-OFFICIAL: the Cookie type cell is not translated, the other type c
   const localCell = /<td\b([^>]*)>Local storage<\/td>/.exec(html)
   assert.ok(localCell && !/translate="no"/.test(localCell[1]), 'the Local storage cell stays translatable')
   const km = renderPage('cookies', 'km')
-  assert.equal([...km.matchAll(/<td\b[^>]*translate="no"[^>]*>ខូឃី<\/td>/g)].length, cookieCells.length, 'the Khmer Cookie cells are kept too')
+  assert.equal([...km.matchAll(/<td\b[^>]*translate="no"[^>]*>Cookie<\/td>/g)].length, cookieCells.length, 'the Khmer Cookie cells are kept too')
 })
 
 runTest('the legal module uses no regex look-behind', () => {

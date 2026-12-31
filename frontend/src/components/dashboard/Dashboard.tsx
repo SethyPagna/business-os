@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import type { ReactNode } from 'react'
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { loadErrorClass } from '../../api/readBudgetShed.ts'
-import { isBrokenLocalizedString as isBrokenLocalizedStringHook, useApp as useAppHook, useLowStockConfig, useSync as useSyncHook } from '../../AppContext.tsx'
+import { isBrokenLocalizedString as isBrokenLocalizedStringHook, useApp as useAppHook, useLowStockConfig } from '../../AppContext.tsx'
 import { effectiveLowStockThreshold } from '../../utils/lowStockSettings.ts'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
 import { formatUsd4 } from '../../utils/reportMoney.ts'
@@ -30,7 +30,7 @@ import { getDashboardInsightList, getDashboardStartup, getDashboardStockAlerts, 
 import { isInvalidSessionError } from '../../api/http.ts'
 import { listImportJobs } from '../../api/importJobsTransport.ts'
 import { IMPORT_JOBS_SHARED_LIMIT, onImportJobPush } from '../../utils/importJobRefresh.ts'
-import { FOREGROUND_RESUME_GAP_REASON } from '../../utils/permissionRefreshAccumulator.ts'
+import { useDashboardSync } from './dashboardSync.ts'
 import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle.js'
 import DollarSign from 'lucide-react/dist/esm/icons/dollar-sign.js'
 import FileText from 'lucide-react/dist/esm/icons/file-text.js'
@@ -38,6 +38,10 @@ import { getDashboardSaleLabel, getDashboardSaleTone } from './dashboardSaleStat
 import { finishDashboardStockAlertRequest, invalidateDashboardStockAlertRequest } from './dashboardStockAlertRequests.ts'
 import { dashboardRangeQuery, dashboardRangeLabel, type DashboardRangeQuery } from './dashboardRange.ts'
 import { stockAsOfText } from './stockAsOf.ts'
+import { chartPeriods } from './chartPeriods.ts'
+import { chartRowsWithLosses, lossCard, lossFiguresOf, lossLabels, profitChartLines, revenueChartLine, useIncludeLosses } from '../../utils/lossView.ts'
+import { unitsWithoutCost, withoutCostText } from '../../utils/lossUnits.ts'
+import IncludeLossesSwitch from '../shared/IncludeLossesSwitch.tsx'
 import { showsBranchComparison } from '../../utils/branchScope.ts'
 import { useBranchRows } from '../../utils/useBranchRows.ts'
 import { soleActiveBranch } from '../../utils/branchCollapse.ts'
@@ -85,14 +89,6 @@ interface AppContextValue {
   can: (permissionKey: string, actionKey: string) => boolean
 }
 
-interface SyncContextValue {
-  syncChannel?: {
-    channel?: string
-    reason?: string | null
-    ts?: string | number
-  } | null
-}
-
 interface DashboardProduct {
   id?: EntityId
   product_id?: EntityId
@@ -106,7 +102,8 @@ interface DashboardProduct {
   qty_sold?: number
   revenue_usd?: number
   expiry_date?: string
-  days_until_expiry?: number
+  /** null: the date cannot be read */
+  days_until_expiry?: number | null
   insightType?: string
   rank?: number
   [key: string]: unknown
@@ -233,6 +230,8 @@ interface DashboardAnalytics {
   periodReturns: DashboardMetricMap
   periodSupplierReturns: DashboardMetricMap
   periodData: DashboardPeriodRow[]
+  /** Stock losses per period, only for a person who may see cost. */
+  lossPeriods?: unknown
   byPayment: DashboardPaymentRow[]
   byBranch: DashboardBranchRow[]
   topProducts: DashboardProduct[]
@@ -282,7 +281,6 @@ interface DashboardApi {
 type DashboardExportModule = typeof import('./dashboardExport.ts')
 
 const useApp = useAppHook as () => AppContextValue
-const useSync = useSyncHook as () => SyncContextValue
 const isBrokenLocalizedString = isBrokenLocalizedStringHook as (value: unknown) => boolean
 
 // Summary and analytics are both halves of GET /api/dashboard/startup, which the Worker builds
@@ -302,7 +300,6 @@ function getErrorMessage(error: unknown, fallback: string): string {
 }
 
 const DASHBOARD_FILTER_STORAGE_PREFIX = 'bos_dashboard_filters:'
-const DASHBOARD_CHART_POINT_LIMIT = 180
 const DASHBOARD_SUMMARY_TIMEOUT_MS = 30000
 const DASHBOARD_ANALYTICS_TIMEOUT_MS = 30000
 const DASHBOARD_STARTUP_TIMEOUT_MS = 30000
@@ -476,17 +473,6 @@ function readDashboardFilterPrefs(storageKey: string): DashboardFilterPrefs {
   } catch {
     return todayDashboardFilterPrefs()
   }
-}
-
-function downsampleChartRows(rows: DashboardPeriodRow[] = [], limit = DASHBOARD_CHART_POINT_LIMIT): DashboardPeriodRow[] {
-  const list = Array.isArray(rows) ? rows.filter(Boolean) : []
-  if (list.length <= limit) return list
-  const step = Math.ceil(list.length / limit)
-  const sampled: DashboardPeriodRow[] = []
-  for (let index = 0; index < list.length; index += 1) {
-    if (index === 0 || index === list.length - 1 || index % step === 0) sampled.push(list[index])
-  }
-  return sampled
 }
 
 function normalizeDashboardRangeId(rangeId: unknown): DashboardRangeId | null {
@@ -663,6 +649,11 @@ function BranchPerformanceCard({ analytics, analyticsPending, analyticsUnavailab
   </div>
 }
 
+function ExpiryBadge({ item, translateOr }: { item: DashboardProduct; translateOr: (key: string, fallback: string, khmerFallback?: string) => string }) {
+  const days = item.days_until_expiry
+  return <span className={`shrink-0 ${Number(days || 0) < 0 ? 'badge-red' : 'badge-yellow'}`}>{days === null ? translateOr('check_this_date', 'Check this date', 'សូមពិនិត្យកាលបរិច្ឆេទនេះ') : item.expiry_date}</span>
+}
+
 function ExpiryAlertsCard({ summary, translateOr, onOpen, onViewMore }: {
   summary: DashboardSummary | null
   translateOr: (key: string, fallback: string, khmerFallback?: string) => string
@@ -672,7 +663,7 @@ function ExpiryAlertsCard({ summary, translateOr, onOpen, onViewMore }: {
   const items = summary?.expiring_products || []
   return <div className="card flex flex-col">
     <div className="flex items-center justify-between border-b border-gray-100 px-3 py-2.5 sm:px-4 dark:border-gray-700"><h2 className="font-semibold text-gray-900 dark:text-white">{translateOr('product_expiry_alerts', 'Expiry alerts', 'ការជូនដំណឹងផុតកំណត់')}</h2>{Number(summary?.expiring_count || 0) > 0 ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">{summary?.expiring_count}</span> : null}</div>
-    <div className={`divide-y divide-gray-100 dark:divide-gray-700 ${CARD_LIST_BODY}`}>{!items.length ? <p className="p-4 text-center text-sm text-gray-400">{translateOr('no_data', 'No data found', 'រកមិនឃើញទិន្នន័យ')}</p> : items.map((item) => <button key={item.id} type="button" onClick={() => onOpen(item)} className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition hover:bg-slate-50 dark:hover:bg-slate-800/50 sm:px-4"><p className="min-w-0 break-words text-[13px] leading-4 text-gray-700 dark:text-gray-300 sm:text-sm">{item.name}</p><span className={`shrink-0 ${Number(item.days_until_expiry || 0) < 0 ? 'badge-red' : 'badge-yellow'}`}>{item.expiry_date}</span></button>)}</div>
+    <div className={`divide-y divide-gray-100 dark:divide-gray-700 ${CARD_LIST_BODY}`}>{!items.length ? <p className="p-4 text-center text-sm text-gray-400">{translateOr('no_data', 'No data found', 'រកមិនឃើញទិន្នន័យ')}</p> : items.map((item) => <button key={item.id} type="button" onClick={() => onOpen(item)} className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition hover:bg-slate-50 dark:hover:bg-slate-800/50 sm:px-4"><p className="min-w-0 break-words text-[13px] leading-4 text-gray-700 dark:text-gray-300 sm:text-sm">{item.name}</p><ExpiryBadge item={item} translateOr={translateOr} /></button>)}</div>
     <DashboardViewMoreFooter show={items.length > 5} translateOr={translateOr} onClick={onViewMore} />
   </div>
 }
@@ -806,7 +797,6 @@ export default function Dashboard() {
   // Settings > Stock Alerts -- the number the low-stock card's rows were
   // judged by, shown in the drill panel and carried into the export.
   const lowStockConfig = useLowStockConfig()
-  const { syncChannel } = useSync()
   const isActive = useIsPageActive('dashboard')
   const isKhmer = /[\u1780-\u17FF]/.test(t('cancel') || '')
   const translateOr = useCallback((key: string, fallbackEn: string, fallbackKm = fallbackEn): string => {
@@ -914,6 +904,8 @@ export default function Dashboard() {
   const [mobileSection, setMobileSection] = useState<DashboardMobileSection>('overview')
   const summaryRequestRef = useRef(0)
   const analyticsRequestRef = useRef(0)
+  // How often a refresh has put figures on the page: the first reading, answered later than a refresh that began after it, holds older ones.
+  const refreshedRef = useRef({ summary: 0, analytics: 0 })
   const startupRequestRef = useRef(0)
   const refreshRequestRef = useRef(0)
   const lowStockRequestRef = useRef(0)
@@ -985,6 +977,7 @@ export default function Dashboard() {
     setLoading(true)
     setAnalyticsLoading(true)
     const query = getCurrentDashboardRange()
+    const before = { ...refreshedRef.current }
     try {
       const data = await withLoaderTimeout(
         () => getDashboardApi().getDashboardStartup(query),
@@ -1002,8 +995,8 @@ export default function Dashboard() {
       const normalizedSummary = normalizeDashboardSummaryPayload(payload.summary)
       const normalizedAnalytics = normalizeDashboardAnalyticsPayload(payload.analytics)
       if (!normalizedSummary || !normalizedAnalytics) throw new Error('Dashboard startup returned invalid data.')
-      setSummary({ scope: requestScope, data: normalizedSummary })
-      setAnalytics({ scope: requestScope, data: normalizedAnalytics })
+      if (refreshedRef.current.summary === before.summary) setSummary({ scope: requestScope, data: normalizedSummary })
+      if (refreshedRef.current.analytics === before.analytics) setAnalytics({ scope: requestScope, data: normalizedAnalytics })
       setSummaryError('')
       setAnalyticsError('')
       return data
@@ -1051,6 +1044,7 @@ export default function Dashboard() {
       }
       const normalized = normalizeDashboardSummaryPayload(data)
       if (!normalized) throw new Error('Dashboard summary returned invalid data.')
+      refreshedRef.current.summary += 1
       setSummary({ scope: requestScope, data: normalized })
       setSummaryError('')
       return data
@@ -1159,6 +1153,7 @@ export default function Dashboard() {
       }
       const normalized = normalizeDashboardAnalyticsPayload(data)
       if (!normalized) throw new Error('Dashboard analytics returned invalid data.')
+      refreshedRef.current.analytics += 1
       setAnalytics({ scope: requestScope, data: normalized })
       setAnalyticsError('')
       return data
@@ -1282,31 +1277,18 @@ export default function Dashboard() {
     })
   }, [isActive, loadAnalytics, setAnalyticsLoading])
 
-  useEffect(() => {
-    if (!isActive || !syncChannel?.channel) return
-    const ch = syncChannel.channel
-    // 'dashboard' itself is one of the channels a completed background
-    // import broadcasts (see importJobRefresh.ts's
-    // getImportCompletionRefreshChannels) -- it was missing from this list,
-    // so on the (common) case where 'dashboard' happened to be the last of
-    // several same-tick channel events to settle, the Dashboard would end
-    // up NOT refreshing even though earlier channels in the same batch
-    // (products/inventory/sales) usually did trigger a refresh moments
-    // before. Listing it explicitly closes that gap instead of relying on
-    // a sibling channel happening to still be "in flight".
-    if (ch === 'sales' || ch === 'products' || ch === 'returns' || ch === 'inventory' || ch === 'dashboard' || ch === 'settings') {
-      const refreshId = beginTrackedRequest(refreshRequestRef)
-      setSilentRefresh(true)
-      Promise.allSettled([
-        loadSummary({ label: 'Dashboard summary refresh' }),
-        loadAnalytics({ silent: true }),
-      ]).finally(() => {
-        if (isTrackedRequestCurrent(refreshRequestRef, refreshId)) {
-          setSilentRefresh(false)
-        }
-      })
-    }
-  }, [isActive, loadAnalytics, loadSummary, syncChannel?.channel, syncChannel?.ts])
+  const refreshFromSync = () => {
+    const refreshId = beginTrackedRequest(refreshRequestRef)
+    setSilentRefresh(true)
+    Promise.allSettled([
+      loadSummary({ label: 'Dashboard summary refresh' }),
+      loadAnalytics({ silent: true }),
+    ]).finally(() => {
+      if (isTrackedRequestCurrent(refreshRequestRef, refreshId)) {
+        setSilentRefresh(false)
+      }
+    })
+  }
 
   useEffect(() => () => {
     invalidateTrackedRequest(summaryRequestRef)
@@ -1341,18 +1323,18 @@ export default function Dashboard() {
     })) as ImportFileSummary[]
   }
 
+  // Only the newest reading is shown: one that began earlier may end later.
+  const importsReadRef = useRef(0)
+  const loadRecentImportFiles = useCallback(() => {
+    const read = ++importsReadRef.current
+    listImportJobs({ limit: IMPORT_JOBS_SHARED_LIMIT })
+      .then((result) => { if (read === importsReadRef.current) setRecentImportFiles(mapRecentImportJobs(result)) })
+      .catch(() => { /* non-critical widget -- silently leave the list as-is on failure, the card itself still renders with a no-data/error-tolerant state below */ })
+      .finally(() => { if (read === importsReadRef.current) setRecentImportFilesLoading(false) })
+  }, [])
+
   useEffect(() => {
     if (!isActive) return
-    let cancelled = false
-    const loadRecentImportFiles = () => {
-      listImportJobs({ limit: IMPORT_JOBS_SHARED_LIMIT })
-        .then((result) => {
-          if (cancelled) return
-          setRecentImportFiles(mapRecentImportJobs(result))
-        })
-        .catch(() => { /* non-critical widget -- silently leave the list as-is on failure, the card itself still renders with a no-data/error-tolerant state below */ })
-        .finally(() => { if (!cancelled) setRecentImportFilesLoading(false) })
-    }
     loadRecentImportFiles()
     const onActivity = () => loadRecentImportFiles()
     window.addEventListener('import-job:activity', onActivity)
@@ -1365,28 +1347,18 @@ export default function Dashboard() {
     // the same sync-channel signal the rest of the Dashboard reacts to
     // above (see the effect right below this one).
     return () => {
-      cancelled = true
+      importsReadRef.current += 1
       window.removeEventListener('import-job:activity', onActivity)
       stopPush()
     }
-  }, [isActive])
+  }, [isActive, loadRecentImportFiles])
 
   // Imports finished on another tab or device arrive as the Worker's
   // { action: 'import' } push (effect above). Re-reading on every products/
   // inventory/sales event re-read import jobs after each sale at a till
   // (G39 item 7), so the only other catch-up is a resume after a socket gap,
   // when a push may have been missed.
-  useEffect(() => {
-    if (!isActive || syncChannel?.channel !== 'dashboard' || syncChannel.reason !== FOREGROUND_RESUME_GAP_REASON) return
-    let cancelled = false
-    listImportJobs({ limit: IMPORT_JOBS_SHARED_LIMIT })
-      .then((result) => {
-        if (cancelled) return
-        setRecentImportFiles(mapRecentImportJobs(result))
-      })
-      .catch(() => { /* non-critical widget -- silently leave it as-is on failure */ })
-    return () => { cancelled = true }
-  }, [isActive, syncChannel?.channel, syncChannel?.reason, syncChannel?.ts])
+  useDashboardSync(isActive, refreshFromSync, loadRecentImportFiles)
 
   const summaryReady = isDashboardSummaryPayload(summary)
   const analyticsReady = isDashboardAnalyticsPayload(analytics)
@@ -1448,15 +1420,19 @@ export default function Dashboard() {
   const aSeesCost = canViewAcquisitionCosts(user)
   const aHasLosses = aSeesCost && typeof analytics?.totals?.removal_loss_usd === 'number'
   const aRemovalLoss = analytics?.totals?.removal_loss_usd || 0
-  // p5/losses (Sep 15 2026): removed rows the loss chain still could not
+  // p5/losses (Sep 15 2026): removed units the loss chain still could not
   // price at all -- the owner's own example ("i see the report says row
   // removed has 1 no cost price") -- must say so beside the figure rather
   // than silently reading as "every removal was accounted for".
-  const aRemovalUnvalued = Number(analytics?.totals?.removal_loss_unvalued_rows) || 0
+  const aRemovalUnvalued = unitsWithoutCost(analytics?.totals)
   const aRemovalLossLabel = aRemovalUnvalued > 0
-    ? `${fmtUSD(aRemovalLoss)} (${translateOr('rpt_note_removal_unvalued', '{count} removed row(s) had no recorded cost').replace('{count}', String(aRemovalUnvalued))})`
+    ? `${fmtUSD(aRemovalLoss)}, ${withoutCostText(aRemovalUnvalued, translateOr)}`
     : fmtUSD(aRemovalLoss)
   const aRevenueInclLosses = analytics?.totals?.revenue_after_losses_usd ?? (aRevenue - aRemovalLoss)
+  // Owner, 27 Dec 2026: one switch shows revenue and profit with the losses taken off, under their own names. The losses stand on their own either way.
+  const includeLosses = useIncludeLosses() && aHasLosses
+  const lossLabel = useMemo(() => lossLabels(translateOr), [translateOr])
+  const aLosses = useMemo(() => (aHasLosses ? lossFiguresOf(analytics?.totals) : null), [aHasLosses, analytics?.totals])
   const aPrevRevenue = analytics?.prevTotals?.revenue_usd || 0
   const aTxCount  = analytics?.totals?.tx_count || 0
   const aPrevTxCount = analytics?.prevTotals?.tx_count || 0
@@ -1514,10 +1490,10 @@ export default function Dashboard() {
   // Supplier loss is cost money: the Worker omits it for a non-admin, so the row shows the count, never a $0.00.
   const aHasSupplierLoss = aSeesCost && typeof analytics?.periodSupplierReturns?.loss_usd === 'number'
   const chartData = useMemo(
-    () => (analytics?.periodData || []).map((row) => normalizeDashboardGrossMetrics(row) as DashboardPeriodRow),
-    [analytics?.periodData],
+    () => chartRowsWithLosses((analytics?.periodData || []).map((row) => normalizeDashboardGrossMetrics(row) as DashboardPeriodRow), aSeesCost ? analytics?.lossPeriods : null, includeLosses),
+    [aSeesCost, analytics?.lossPeriods, analytics?.periodData, includeLosses],
   )
-  const chartRenderData = useMemo(() => downsampleChartRows(chartData), [chartData])
+  const chartRenderData = useMemo(() => chartPeriods(chartData), [chartData])
   const topList   = topMode === 'qty' ? (analytics?.topProductsQty || []) : (analytics?.topProducts || [])
   const dashboardBusyHours = useMemo(() => computeDashboardBusyHours(analytics), [analytics])
   const revenueFlowLabel = translateOr('revenue_flow', 'Revenue Flow')
@@ -1536,6 +1512,11 @@ export default function Dashboard() {
   const profitRevenueLabel = translateOr('revenue', 'Revenue', 'ចំណូល')
   const cogsLabel = translateOr('cogs', 'COGS', 'តម្លៃទំនិញដែលបានលក់')
   const estProfitLabel = translateOr('profit', 'Est. Profit', 'ប្រាក់ចំណេញ')
+  const profitLines = useMemo(
+    () => profitChartLines(chartData, includeLosses, { revenue: profitRevenueLabel, cogs: cogsLabel, profit: estProfitLabel }, translateOr),
+    [chartData, cogsLabel, estProfitLabel, includeLosses, profitRevenueLabel, translateOr],
+  )
+  const revenueLine = useMemo(() => revenueChartLine(chartData, includeLosses, netRevenueLabel, translateOr), [chartData, includeLosses, netRevenueLabel, translateOr])
   const stockValueFormulaText = translateOr('dashboard_formula_stock_value', 'Stock value = quantity on hand x unit cost')
   const revenueFormulaText = translateOr('dashboard_formula_revenue', 'Net revenue = Gross sales - Discounts - Refunds')
   const collectedFormulaText = translateOr('dashboard_formula_collected_total', 'Collected total = paid sales with tax and delivery + amounts paid on Not Paid sales − cash refunds')
@@ -1631,7 +1612,7 @@ export default function Dashboard() {
       details: [
         { label: t('category') || 'Category', value: item.category || '--' },
         { label: translateOr('expiry_date', 'Expiry date'), value: item.expiry_date || '--' },
-        Number.isFinite(days) ? { label: translateOr('days_until_expiry', 'Days until expiry'), value: days < 0 ? `${Math.abs(days)} ${translateOr('days_overdue', 'overdue')}` : days } : null,
+        item.days_until_expiry === null ? { label: translateOr('note', 'Note'), value: translateOr('check_this_date', 'Check this date', 'សូមពិនិត្យកាលបរិច្ឆេទនេះ') } : Number.isFinite(days) ? { label: translateOr('days_until_expiry', 'Days until expiry'), value: days < 0 ? `${Math.abs(days)} ${translateOr('days_overdue', 'overdue')}` : days } : null,
       ].filter(Boolean) as Array<{ label: ReactNode; value: ReactNode }>,
     })
   }, [t, translateOr])
@@ -1678,12 +1659,14 @@ export default function Dashboard() {
       info: `${translateOr('dash_info_revenue', "Money actually kept from sales in this period: gross sales, minus discounts and refunds.")}
 
 ${buildEquation({ key: 'revenue_short', fallback: 'Revenue', usd: aRevenue }, revenueTerms(aFormulaTotals), fmtUSD, translateOr)}`,
-      label: translateOr('revenue', 'Revenue'),
-      value: fmtUSD(aRevenue),
-      sub: aShowPaidOnly ? `${revenuePaidOnlyLabel} ${fmtUSD(aRevenuePaidOnly)}`
+      label: includeLosses ? lossLabel.revenue : translateOr('revenue', 'Revenue'),
+      value: fmtUSD(includeLosses ? aRevenueInclLosses : aRevenue),
+      sub: includeLosses ? `${translateOr('revenue', 'Revenue')} ${fmtUSD(aRevenue)}`
+        : aShowPaidOnly ? `${revenuePaidOnlyLabel} ${fmtUSD(aRevenuePaidOnly)}`
         : aGrossSales !== aRevenue ? `${grossShortLabel} ${fmtUSD(aGrossSales)}` : `${translateOr('net_revenue', 'Net revenue')} ${fmtUSD(aRevenue)}`,
       color: 'text-green-600',
-      trend: calcTrend(aRevenue, aPrevRevenue),
+      // The period before is read without its losses: no comparison while they are taken off here.
+      trend: includeLosses ? null : calcTrend(aRevenue, aPrevRevenue),
       // Slimmed (user, Aug 29 -- "too many folded stats inside, i want it
       // less"): the core money-in story only. COGS + Gross profit live in
       // the Profit card; the delivery lines moved to their own outer
@@ -1746,10 +1729,10 @@ ${buildEquation({ key: 'revenue_short', fallback: 'Revenue', usd: aRevenue }, re
 
 ${buildEquation(aProfitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback: 'Profit (excl. delivery)', usd: aProfit } : { key: 'gross_profit', fallback: 'Gross profit', usd: aProfit }, profitTerms({ ...aFormulaTotals, profit_excludes_delivery: aProfitExclDelivery }), fmtUSD, translateOr)}
 ${translateOr('profit_margin', 'Margin')} = ${translateOr('gross_profit', 'Profit')} ÷ ${translateOr('revenue_short', 'Revenue')} = ${aRevenue > 0 ? ((aProfit / aRevenue) * 100).toFixed(2) : '0.00'}%`,
-      label: aProfitExclDelivery ? translateOr('rpt_profit_excl_delivery', 'Profit (excl. delivery)') : translateOr('gross_profit', 'Gross Profit'),
-      value: fmtUSD(aProfit),
-      color: aProfit >= 0 ? 'text-blue-600' : 'text-red-600',
-      sub: aRevenue > 0 ? `${((aProfit / aRevenue) * 100).toFixed(1)}% ${marginShortLabel}` : '',
+      label: includeLosses ? lossLabel.profit : aProfitExclDelivery ? translateOr('rpt_profit_excl_delivery', 'Profit (excl. delivery)') : translateOr('gross_profit', 'Gross Profit'),
+      value: fmtUSD(includeLosses ? aProfitInclLosses : aProfit),
+      color: (includeLosses ? aProfitInclLosses : aProfit) >= 0 ? 'text-blue-600' : 'text-red-600',
+      sub: includeLosses ? `${aProfitExclDelivery ? translateOr('rpt_profit_excl_delivery', 'Profit (excl. delivery)') : translateOr('gross_profit', 'Gross profit')} ${fmtUSD(aProfit)}` : aRevenue > 0 ? `${((aProfit / aRevenue) * 100).toFixed(1)}% ${marginShortLabel}` : '',
       // Evened out (user, Aug 29): dropped the duplicate "Revenue" line (it
       // headlines its own card) -- the profit formula's own parts remain.
       details: [
@@ -1770,6 +1753,12 @@ ${translateOr('profit_margin', 'Margin')} = ${translateOr('gross_profit', 'Profi
         ] : []),
       ],
     }] : []),
+    ...(aLosses ? [lossCard(aLosses, { revenueUsd: aRevenueInclLosses, profitUsd: aProfitInclLosses }, translateOr, fmtUSD)].map(({ hint, ...card }) => ({
+      id: 'losses',
+      info: hint,
+      color: aLosses.usd > 0 ? 'text-amber-600' : 'text-gray-500',
+      ...card,
+    })) : []),
     {
       id: 'transactions',
       info: translateOr('dash_info_transactions', "How many completed sales happened in this period."),
@@ -1856,6 +1845,13 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
     aDiscountRate,
     aAvgStockValue,
     aHasStockValue,
+    aLosses,
+    aHasLosses,
+    aRemovalLossLabel,
+    aRevenueInclLosses,
+    aProfitInclLosses,
+    includeLosses,
+    lossLabel,
     aCost,
     aDelivery,
     aDiscounts,
@@ -1932,10 +1928,12 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
     periodKpis,
     periodShort,
     profitLabel: t('profit') || 'Profit',
+    profitLines,
     rangeLabel,
     refundsLabel,
     revenueExampleText,
     revenueFormulaText,
+    revenueLine,
     summary,
     topList,
     topMode,
@@ -1955,10 +1953,12 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
     outOfStockCount,
     periodKpis,
     periodShort,
+    profitLines,
     rangeLabel,
     refundsLabel,
     revenueExampleText,
     revenueFormulaText,
+    revenueLine,
     summary,
     t,
     topList,
@@ -2101,6 +2101,7 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
           continuous
           loading={analyticsPending}
           summary={stockAsOfLine}
+          cardsControl={aHasLosses ? <IncludeLossesSwitch tr={translateOr} /> : null}
           rangeActions={hasPermission('dashboard_export') ? (
             <button
               type="button"
@@ -2169,6 +2170,7 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
                 </RailChip>
               ))}
             </ChipRail>
+            {aHasLosses && chartMode !== 'volume' ? <IncludeLossesSwitch tr={translateOr} className="self-end sm:self-auto" /> : null}
           </div>
           {/* P11-15: this wrapper (and each branch's chart sub-wrapper below)
               is flex-1 so the plot grows to fill whatever height the
@@ -2187,27 +2189,27 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
                   <LineChart data={chartRenderData} lines={[
                     { key:'gross_sales_usd', color:'#0891b2', label: grossSalesLabel },
                     { key:'refund_usd', color:'#f97316', label: refundsLabel },
-                    { key:'revenue_usd', color:'#2563eb', label: netRevenueLabel },
+                    revenueLine,
                   ]} />
                 </Suspense>
               </div>
               <div className="compact-analytics-legend mt-1.5 flex flex-nowrap items-center gap-1 overflow-x-auto">
                 <div className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-50 px-1.5 py-0.5 dark:bg-slate-800/70"><div className="h-1.5 w-2.5 shrink-0 rounded-full bg-cyan-600"/><span className="whitespace-nowrap text-[10px] font-semibold leading-tight text-slate-600 dark:text-slate-200">{grossSalesLabel}</span></div>
                 <div className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-50 px-1.5 py-0.5 dark:bg-slate-800/70"><div className="h-1.5 w-2.5 shrink-0 rounded-full bg-orange-500"/><span className="whitespace-nowrap text-[10px] font-semibold leading-tight text-slate-600 dark:text-slate-200">{refundsLabel}</span></div>
-                <div className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-50 px-1.5 py-0.5 dark:bg-slate-800/70"><div className="h-1.5 w-2.5 shrink-0 rounded-full bg-blue-600"/><span className="whitespace-nowrap text-[10px] font-semibold leading-tight text-slate-600 dark:text-slate-200">{netRevenueLabel}</span></div>
+                <div className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-50 px-1.5 py-0.5 dark:bg-slate-800/70"><div className="h-1.5 w-2.5 shrink-0 rounded-full bg-blue-600"/><span className="whitespace-nowrap text-[10px] font-semibold leading-tight text-slate-600 dark:text-slate-200">{revenueLine.label}</span></div>
               </div>
             </>
           ) : chartMode === 'profit' ? (
             <>
               <div className="flex-1 min-h-[13rem]">
                 <Suspense fallback={<ChartFallback />}>
-                  <LineChart data={chartRenderData} lines={[{ key:'revenue_usd', color:'#2563eb', label: profitRevenueLabel },{ key:'cost_usd', color:'#dc2626', label: cogsLabel },{ key:'profit_usd', color:'#16a34a', label: estProfitLabel }]} />
+                  <LineChart data={chartRenderData} lines={profitLines} />
                 </Suspense>
               </div>
               <div className="compact-analytics-legend mt-1.5 flex flex-nowrap items-center gap-1 overflow-x-auto">
-                <div className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-50 px-1.5 py-0.5 dark:bg-slate-800/70"><div className="h-1.5 w-2.5 shrink-0 rounded-full bg-blue-600"/><span className="whitespace-nowrap text-[10px] font-semibold leading-tight text-slate-600 dark:text-slate-200">{profitRevenueLabel}</span></div>
-                <div className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-50 px-1.5 py-0.5 dark:bg-slate-800/70"><div className="h-1.5 w-2.5 shrink-0 rounded-full bg-red-600"/><span className="whitespace-nowrap text-[10px] font-semibold leading-tight text-slate-600 dark:text-slate-200">{cogsLabel}</span></div>
-                <div className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-50 px-1.5 py-0.5 dark:bg-slate-800/70"><div className="h-1.5 w-2.5 shrink-0 rounded-full bg-green-600"/><span className="whitespace-nowrap text-[10px] font-semibold leading-tight text-slate-600 dark:text-slate-200">{estProfitLabel}</span></div>
+                {profitLines.map((line) => (
+                  <div key={line.key} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-50 px-1.5 py-0.5 dark:bg-slate-800/70"><div className="h-1.5 w-2.5 shrink-0 rounded-full" style={{ background: line.color }} /><span className="whitespace-nowrap text-[10px] font-semibold leading-tight text-slate-600 dark:text-slate-200">{line.label}</span></div>
+                ))}
               </div>
             </>
           ) : (
@@ -2679,7 +2681,7 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
               onClick={() => { setExpiryAlertsListOpen(false); openExpiryDetail(item) }}
             >
               <div className="min-w-0 break-words text-sm text-gray-700 dark:text-gray-300">{item.name}</div>
-              <span className={`shrink-0 ${Number(item.days_until_expiry || 0) < 0 ? 'badge-red' : 'badge-yellow'}`}>{item.expiry_date}</span>
+              <ExpiryBadge item={item} translateOr={translateOr} />
             </button>
           )}
         />

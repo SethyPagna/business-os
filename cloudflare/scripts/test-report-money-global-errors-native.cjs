@@ -95,6 +95,9 @@ Module._load = function(request, parent, isMain) {
   // The F4 origin guard is /api middleware: a harmless proxy returns
   // undefined without calling next(), so every request would die unfinalized.
   if (request === './lib/originGuard') return originalLoad.call(this, path.join(root, 'src', 'lib', 'originGuard.ts'), parent, isMain)
+  // The error report names the running build.
+  if (request === './lib/buildStamp') return originalLoad.call(this, path.join(root, 'src', 'lib', 'buildStamp.ts'), parent, isMain)
+  if (request === './lib/plainQueryNames') return originalLoad.call(this, path.join(root, 'src', 'lib', 'plainQueryNames.ts'), parent, isMain)
   // A0's per-request metrics middleware is mounted first on /api/*: same
   // reason as the origin guard, the real module (it calls next()).
   if (request === './lib/requestMetrics') return originalLoad.call(this, path.join(root, 'src', 'lib', 'requestMetrics.ts'), parent, isMain)
@@ -120,6 +123,8 @@ Module._load = function(request, parent, isMain) {
   if (request === './lib/coreInvariantsGate') return { ensureCoreDataInvariantsForRequest: async () => {} }
   if (request === './lib/maintenance') return { getMaintenance: async () => null, isMaintenanceGatedRequest: () => false }
   if (request === './lib/errorReporting') return { reportError: async () => {} }
+  // The gate of the sign-in bot's address is middleware too and must call next().
+  if (request === './routes/portalTelegram') return { __esModule: true, default: harmless, PORTAL_TELEGRAM_WEBHOOK_PATH: '/api/portal/telegram/webhook', portalTelegramWebhookGate: async (_c, next) => next() }
   if (request.startsWith('./queue')) return new Proxy({}, { get: () => harmless })
   if (request.startsWith('./lib/') || request.startsWith('./routes/')) {
     if (request === './lib/reportMoneyPrecision' || request === './lib/moneyPrecision') {

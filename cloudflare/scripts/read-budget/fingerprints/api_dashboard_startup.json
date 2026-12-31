@@ -9,12 +9,16 @@
    "SELECT COUNT(*) AS count, COALESCE(SUM(total_usd), 0) AS total_usd, COALESCE(SUM(total_khr), 0) AS total_khr F"
   ],
   [
-   "eb57865c4531",
+   "cbc31898f3f1",
    "SELECT COUNT(*) AS count, COALESCE(SUM(total_refund_usd), 0) AS total_usd FROM returns WHERE date(returns.crea"
   ],
   [
    "ce5cf8ec256f",
    "SELECT id, receipt_number, created_at, sale_status, status_before_return, return_state, delivery_pending, bran"
+  ],
+  [
+   "603e70996cd2",
+   "SELECT key, value FROM settings WHERE key IN (?,?,?)"
   ],
   [
    "9e860b96b0ef",
@@ -25,11 +29,7 @@
    "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?)"
   ],
   [
-   "603e70996cd2",
-   "SELECT key, value FROM settings WHERE key IN (?,?,?)"
-  ],
-  [
-   "30a136f2a95e",
+   "780cce7dd60a",
    "WITH matching_returns AS ( SELECT r.id, r.total_refund_usd FROM returns r WHERE date(r.created_at, '+7 hours')"
   ],
   [
@@ -37,7 +37,7 @@
    "SELECT COUNT(*) AS return_count, COALESCE(SUM(r.supplier_compensation_usd), 0) AS supplier_compensation_usd, C"
   ],
   [
-   "3c26374fe4ff",
+   "07bdf9ac0b23",
    "SELECT m.id AS id, m.created_at AS created_at, m.quantity AS quantity, m.unit_cost_usd AS unit_cost_usd, m.tot"
   ],
   [
@@ -81,12 +81,12 @@
    "SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity, si.total_usd,si.cost_price_usd,si.product_d"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "0c312ffc2b25",
@@ -137,12 +137,12 @@
    "SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity, si.total_usd,si.cost_price_usd,si.product_d"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "0c312ffc2b25",
@@ -175,12 +175,16 @@
    "SELECT COUNT(*) AS count, COALESCE(SUM(total_usd), 0) AS total_usd, COALESCE(SUM(total_khr), 0) AS total_khr F"
   ],
   [
-   "eb57865c4531",
+   "cbc31898f3f1",
    "SELECT COUNT(*) AS count, COALESCE(SUM(total_refund_usd), 0) AS total_usd FROM returns WHERE date(returns.crea"
   ],
   [
    "ce5cf8ec256f",
    "SELECT id, receipt_number, created_at, sale_status, status_before_return, return_state, delivery_pending, bran"
+  ],
+  [
+   "603e70996cd2",
+   "SELECT key, value FROM settings WHERE key IN (?,?,?)"
   ],
   [
    "9e860b96b0ef",
@@ -191,11 +195,7 @@
    "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?)"
   ],
   [
-   "603e70996cd2",
-   "SELECT key, value FROM settings WHERE key IN (?,?,?)"
-  ],
-  [
-   "30a136f2a95e",
+   "780cce7dd60a",
    "WITH matching_returns AS ( SELECT r.id, r.total_refund_usd FROM returns r WHERE date(r.created_at, '+7 hours')"
   ],
   [
@@ -203,7 +203,7 @@
    "SELECT COUNT(*) AS return_count, COALESCE(SUM(r.supplier_compensation_usd), 0) AS supplier_compensation_usd, C"
   ],
   [
-   "3c26374fe4ff",
+   "07bdf9ac0b23",
    "SELECT m.id AS id, m.created_at AS created_at, m.quantity AS quantity, m.unit_cost_usd AS unit_cost_usd, m.tot"
   ],
   [
@@ -247,12 +247,12 @@
    "SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity, si.total_usd,si.cost_price_usd,si.product_d"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "0c312ffc2b25",
@@ -303,12 +303,12 @@
    "SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity, si.total_usd,si.cost_price_usd,si.product_d"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "0c312ffc2b25",
@@ -341,12 +341,16 @@
    "SELECT COUNT(*) AS count, COALESCE(SUM(total_usd), 0) AS total_usd, COALESCE(SUM(total_khr), 0) AS total_khr F"
   ],
   [
-   "eb57865c4531",
+   "cbc31898f3f1",
    "SELECT COUNT(*) AS count, COALESCE(SUM(total_refund_usd), 0) AS total_usd FROM returns WHERE date(returns.crea"
   ],
   [
    "ce5cf8ec256f",
    "SELECT id, receipt_number, created_at, sale_status, status_before_return, return_state, delivery_pending, bran"
+  ],
+  [
+   "603e70996cd2",
+   "SELECT key, value FROM settings WHERE key IN (?,?,?)"
   ],
   [
    "9e860b96b0ef",
@@ -357,11 +361,7 @@
    "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?)"
   ],
   [
-   "603e70996cd2",
-   "SELECT key, value FROM settings WHERE key IN (?,?,?)"
-  ],
-  [
-   "30a136f2a95e",
+   "780cce7dd60a",
    "WITH matching_returns AS ( SELECT r.id, r.total_refund_usd FROM returns r WHERE date(r.created_at, '+7 hours')"
   ],
   [
@@ -369,7 +369,7 @@
    "SELECT COUNT(*) AS return_count, COALESCE(SUM(r.supplier_compensation_usd), 0) AS supplier_compensation_usd, C"
   ],
   [
-   "3c26374fe4ff",
+   "07bdf9ac0b23",
    "SELECT m.id AS id, m.created_at AS created_at, m.quantity AS quantity, m.unit_cost_usd AS unit_cost_usd, m.tot"
   ],
   [
@@ -421,12 +421,12 @@
    "SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity, si.total_usd,si.cost_price_usd,si.product_d"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "0c312ffc2b25",
@@ -485,12 +485,12 @@
    "SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity, si.total_usd,si.cost_price_usd,si.product_d"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "0c312ffc2b25",
@@ -523,12 +523,16 @@
    "SELECT COUNT(*) AS count, COALESCE(SUM(total_usd), 0) AS total_usd, COALESCE(SUM(total_khr), 0) AS total_khr F"
   ],
   [
-   "eb57865c4531",
+   "cbc31898f3f1",
    "SELECT COUNT(*) AS count, COALESCE(SUM(total_refund_usd), 0) AS total_usd FROM returns WHERE date(returns.crea"
   ],
   [
    "ce5cf8ec256f",
    "SELECT id, receipt_number, created_at, sale_status, status_before_return, return_state, delivery_pending, bran"
+  ],
+  [
+   "603e70996cd2",
+   "SELECT key, value FROM settings WHERE key IN (?,?,?)"
   ],
   [
    "9e860b96b0ef",
@@ -539,11 +543,7 @@
    "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?)"
   ],
   [
-   "603e70996cd2",
-   "SELECT key, value FROM settings WHERE key IN (?,?,?)"
-  ],
-  [
-   "30a136f2a95e",
+   "780cce7dd60a",
    "WITH matching_returns AS ( SELECT r.id, r.total_refund_usd FROM returns r WHERE date(r.created_at, '+7 hours')"
   ],
   [
@@ -551,7 +551,7 @@
    "SELECT COUNT(*) AS return_count, COALESCE(SUM(r.supplier_compensation_usd), 0) AS supplier_compensation_usd, C"
   ],
   [
-   "3c26374fe4ff",
+   "07bdf9ac0b23",
    "SELECT m.id AS id, m.created_at AS created_at, m.quantity AS quantity, m.unit_cost_usd AS unit_cost_usd, m.tot"
   ],
   [
@@ -591,8 +591,8 @@
    "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "4d4e8ebbbf06",
@@ -639,8 +639,8 @@
    "SELECT MIN(si.id) AS lo, MAX(si.id) AS hi FROM sale_items si WHERE si.sale_id IN (SELECT s.id FROM sales s WHE"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "98f3f1d6544a",
@@ -727,8 +727,8 @@
    "SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity, si.total_usd,si.cost_price_usd,si.product_d"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "0c312ffc2b25",
@@ -855,8 +855,8 @@
    "SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity, si.total_usd,si.cost_price_usd,si.product_d"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "0c312ffc2b25",
@@ -881,12 +881,16 @@
    "SELECT COUNT(*) AS count, COALESCE(SUM(total_usd), 0) AS total_usd, COALESCE(SUM(total_khr), 0) AS total_khr F"
   ],
   [
-   "eb57865c4531",
+   "cbc31898f3f1",
    "SELECT COUNT(*) AS count, COALESCE(SUM(total_refund_usd), 0) AS total_usd FROM returns WHERE date(returns.crea"
   ],
   [
    "ce5cf8ec256f",
    "SELECT id, receipt_number, created_at, sale_status, status_before_return, return_state, delivery_pending, bran"
+  ],
+  [
+   "603e70996cd2",
+   "SELECT key, value FROM settings WHERE key IN (?,?,?)"
   ],
   [
    "9e860b96b0ef",
@@ -897,11 +901,7 @@
    "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?)"
   ],
   [
-   "603e70996cd2",
-   "SELECT key, value FROM settings WHERE key IN (?,?,?)"
-  ],
-  [
-   "30a136f2a95e",
+   "780cce7dd60a",
    "WITH matching_returns AS ( SELECT r.id, r.total_refund_usd FROM returns r WHERE date(r.created_at, '+7 hours')"
   ],
   [
@@ -909,7 +909,7 @@
    "SELECT COUNT(*) AS return_count, COALESCE(SUM(r.supplier_compensation_usd), 0) AS supplier_compensation_usd, C"
   ],
   [
-   "3c26374fe4ff",
+   "07bdf9ac0b23",
    "SELECT m.id AS id, m.created_at AS created_at, m.quantity AS quantity, m.unit_cost_usd AS unit_cost_usd, m.tot"
   ],
   [
@@ -953,12 +953,12 @@
    "SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity, si.total_usd,si.cost_price_usd,si.product_d"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "0c312ffc2b25",
@@ -1009,12 +1009,12 @@
    "SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity, si.total_usd,si.cost_price_usd,si.product_d"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
-   "93bb331a8b50",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "ad491d8af8d0",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "0c312ffc2b25",

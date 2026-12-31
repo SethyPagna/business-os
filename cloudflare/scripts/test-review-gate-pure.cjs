@@ -206,6 +206,7 @@ const branchWrites = loadReal('lib/branchWrites.ts', {
 const branchRoleGuards = loadReal('lib/branchRoleGuards.ts', { './branchRoles': branchRoles })
 const schemaProbeReal = loadReal('lib/schemaProbe.ts')
 const productWrites = loadReal('lib/productWrites.ts', { './schemaProbe': schemaProbeReal,
+  './conflictControl': loadReal('lib/conflictControl.ts'),
   './stockMutationReceipt': loadReal('lib/stockMutationReceipt.ts', { './schemaObjectProbe': require('./harness/schema_object_probe.cjs') }),
   './receivingBranch': loadReal('lib/receivingBranch.ts'),
   './branchRedirectWrite': require('./harness/branch_redirect_write.cjs'), // CUTOVER-LR
@@ -229,6 +230,7 @@ const productWrites = loadReal('lib/productWrites.ts', { './schemaProbe': schema
   '../index': {},
 })
 const reviewApply = loadReal('lib/reviewApply.ts', {
+  './stockReason': loadReal('lib/stockReason.ts'),
   // Real module: an approved plan-less cost edit records its typed-cost entry (U-cost).
   './catalogCostRecompute': loadReal('lib/catalogCostRecompute.ts', { './moneyPrecision': loadReal('lib/moneyPrecision.ts') }),
   ...dbStub,
@@ -255,6 +257,7 @@ const reviewApply = loadReal('lib/reviewApply.ts', {
 })
 
 const feesRoute = loadReal('routes/fees.ts', { '../lib/schemaObjectProbe': require('./harness/schema_object_probe.cjs'),
+  '../lib/filterPicks': loadReal('lib/filterPicks.ts'),
   // CUTOVER-LR: fees.ts resolves a disabled-branch redirect through the real branchEffect module.
   '../lib/branchEffect': loadReal('lib/branchEffect.ts', { './branchRoles': branchRoles, './sqlBinding': loadReal('lib/sqlBinding.ts') }),
   '../lib/moneyPrecision': loadReal('lib/moneyPrecision.ts'),

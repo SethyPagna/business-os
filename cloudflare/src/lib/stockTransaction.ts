@@ -42,6 +42,13 @@ export function stockTransactionRefusal(error: unknown) {
   return null
 }
 
+/**
+ * The last statement of a write whose price still needs somebody's OK (lib/discountLimit.ts): it undoes the whole write. So the answer about a price is the last one a write can
+ * get: whatever else stands in its way is answered first, and the same for every price.
+ */
+export const PRICE_NEEDS_OK = { sql: "SELECT json_extract('[1]','$[price_needs_ok]')", params: {} }
+export const stoppedForPrice = (error: unknown): boolean => (error instanceof Error ? error.message : String(error)).includes('$[price_needs_ok]')
+
 export function stockTransactionStatementCount(businessStatements: number): number {
   return businessStatements + 2
 }
@@ -78,7 +85,7 @@ function restorePermit(authority: RestoreStockAuthority): { sql: string; values:
   if (!state || Array.isArray(state) || state.mode !== 'restore'
     || !authority.token?.trim() || !authority.backupKey?.trim()
     || state.token !== authority.token || state.backupKey !== authority.backupKey
-    || !['deleting','inserting','assets','failed'].includes(String(state.phase))
+    || !['saving','deleting','inserting','assets','failed'].includes(String(state.phase))
     || !['startedAt','startedBy','updatedAt'].every(key => typeof state[key] === 'string' && String(state[key]).trim())
     || !Number.isFinite(Date.parse(String(state.startedAt))) || !Number.isFinite(Date.parse(String(state.updatedAt)))
     || (state.table !== undefined && typeof state.table !== 'string')

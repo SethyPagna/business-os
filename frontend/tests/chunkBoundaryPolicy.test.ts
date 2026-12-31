@@ -40,22 +40,27 @@ const boundaries: Array<[string, string]> = [
   ['api/serverSignals.ts', 'api-http-core'],
   ['api/dataEpoch.ts', 'api-http-core'],
   ['api/readBudgetShed.ts', 'api-http-core'],
+  ['api/productNotes.ts', 'api-http-core'],
   ['utils/uploadUrlKernel.ts', 'api-http-state'],
   ['components/catalog/catalogPagination.tsx', 'catalog-public-utils'],
   ['components/catalog/PortalFilterCombobox.tsx', 'catalog-public-controls'],
   ['components/catalog/PortalPromoStrip.tsx', 'catalog-public-controls'],
+  ['components/catalog/portalTillPrice.ts', 'catalog-public-core'],
   ['components/catalog/portalContrast.ts', 'catalog-public-utils'],
   ['components/catalog/portalAccount.ts', 'catalog-account-core'],
   ['components/catalog/portalSignedInMarker.ts', 'catalog-account-core'],
   ['components/catalog/portalBucket.ts', 'catalog-account-core'],
   ['components/catalog/legal/LegalPages.tsx', 'catalog-legal'],
   ['components/shared/modalCloseContext.ts', 'shared-modal'],
+  ['components/shared/besideWindow.ts', 'shared-modal'],
   ['components/shared/UnsavedChangesPrompt.tsx', 'shared-modal'],
   ['components/shared/useDialogKeyboard.ts', 'shared-ui'],
+  ['utils/useViewport.ts', 'shared-ui'],
   // The G37 client search index is admin-only; in app-api-methods it rode the storefront's boot closure.
   ['api/productSearchIndex.ts', 'product-search-index'],
   ['utils/searchCore.ts', 'product-search-index'],
   ['utils/rowSearch.ts', 'product-search-index'],
+  ['utils/filterPicks.ts', 'admin-shared-utils'],
   // The phone Draft chip body stays off app-shared so the public catalog budget holds (DRAFT-CHIP).
   ['components/shared/DraftChipFloat.tsx', 'draft-chip-float'],
   // The Resolve grid and modal open only from the two Duplicates tabs (lazy
@@ -86,9 +91,20 @@ const boundaries: Array<[string, string]> = [
   ['components/shared/notificationAlerts.ts', 'notification-center'],
   ['components/shared/notificationCopy.ts', 'notification-center'],
   ['components/shared/toastChannel.ts', 'app-shared'],
+  // The reason and note of a stock change, and the window that manages the reasons, use app-shared: whatever app-shared needs as well must not join them.
+  ['components/inventory/StockKindNote.tsx', 'stock-kind-note'],
+  ['components/shared/StockReasonsManagerModal.tsx', 'stock-reasons-manager'],
+  ['utils/imeComposition.ts', 'shared-ui'],
+  ['utils/scannerWedge.ts', 'shared-ui'],
+  ['utils/pendingReviewTargets.ts', 'app-shared'],
   ['components/navigation/Sidebar.tsx', 'Sidebar'],
   ['utils/useDebouncedValue.ts', 'shared-ui'],
   ['utils/visibilityPolling.ts', 'admin-shared-utils'],
+  ['components/pos/businessDayWatch.ts', 'admin-shared-utils'],
+  ['components/shared/useTodayRange.ts', 'staff-rows'],
+  ['components/shared/ExportStepsDialog.tsx', 'export-steps'],
+  ['utils/exportSteps.ts', 'staff-rows'],
+  ['utils/dateHelpers.ts', 'catalog-account-core'],
   ['utils/filePicker.ts', 'admin-shared-utils'],
   ['components/catalog/productDetailSections.ts', 'catalog-public-utils'],
   ['components/shared/MinimizedWorkTray.tsx', 'Sidebar'],
@@ -104,7 +120,7 @@ for (const [relative, expected] of boundaries) {
   assert.equal(chunkFor(id), expected, relative)
   assert.equal(chunkFor(id.replace(/\//g, '\\')), expected, `Windows: ${relative}`)
 }
-for (const icon of ['loader-2', 'arrow-left', 'shield-check', 'download', 'copy', 'minus', 'grip-vertical', 'heart', 'user', 'sliders-horizontal', 'rotate-cw', 'tags', 'layers', 'list', 'arrow-down-wide-narrow']) {
+for (const icon of ['loader-2', 'arrow-left', 'shield-check', 'download', 'copy', 'minus', 'grip-vertical', 'heart', 'user', 'lock', 'square', 'check-square', 'arrow-right-left', 'play', 'repeat', 'sliders-horizontal', 'rotate-cw', 'tags', 'layers', 'list', 'arrow-down-wide-narrow']) {
   assert.equal(chunkFor(`/fixture/node_modules/lucide-react/dist/esm/icons/${icon}.js`), 'shared-ui', icon)
 }
 // The pop-up stack hook is drawn by App.tsx alone: natural placement (App.tsx's chunk), never the storefront-preloaded app-shell catch-all.
@@ -116,6 +132,7 @@ assert.equal(neutralPrimitiveChunk('/fixture/node_modules/example/src/utils/work
 assert.equal(chunkFor('/fixture/src/components/catalog/CatalogProductsSection.tsx'), 'catalog-products')
 assert.equal(chunkFor('/fixture/src/components/auth/Login.tsx'), 'auth-login')
 assert.equal(chunkFor('/fixture/src/utils/lazyImport.ts'), 'lazy-import-utils')
+assert.equal(chunkFor('/fixture/src/utils/useVisualViewportInset.ts'), 'lazy-import-utils', 'the public account sheet asks for the keyboard height: a chunk the storefront already loads')
 assert.equal(chunkFor('\0vite/preload-helper.js'), 'app-routing')
 assert.equal(chunkFor('/fixture/node_modules/@fontsource/noto-sans-khmer/400.css'), undefined)
 assert.equal(chunkFor('/fixture/node_modules/qrcode/lib/browser.js'), 'vendor')
@@ -177,6 +194,22 @@ for (const relative of [
   assert.equal(closure.has(path.join(frontend, 'src/AppContext.tsx')), false, `${relative} must not import admin startup`)
   assert.equal([...closure].some(file => /(?:PublicCatalogPage|CatalogPage|BackgroundImportTracker)\.tsx$/.test(file)), false)
 }
+// The website reaches nothing filed in the admin 'catalog' chunk. A new file under components/catalog/ falls there by itself, and only the check of a
+// finished build noticed it: this reads the source, so it is red without a build.
+for (const relative of ['components/catalog/PublicCatalogPage.tsx', 'components/catalog/CatalogProductsSection.tsx']) {
+  assert.deepEqual([...sourceClosure(relative)].filter(file => chunkFor(file) === 'catalog').map(file => path.basename(file)), [],
+    `${relative} reaches a file of the admin 'catalog' chunk: give that file a chunk in vite.config.ts`)
+}
+// The chunk of rows and date ranges imports the shared chunk. A shared file that imports one of its files closes the circle (useTodayRange.ts did, 28 Dec 2026),
+// and only a finished build noticed it: this reads the source, so it is red without a build.
+{
+  const files = fs.readdirSync(path.join(frontend, 'src'), { recursive: true }).map(name => path.join(frontend, 'src', String(name))).filter(file => /\.tsx?$/.test(file) && !file.endsWith('.d.ts'))
+  const shared = files.filter(file => chunkFor(file) === 'app-shared')
+  assert.ok(shared.length > 20 && files.filter(file => chunkFor(file) === 'staff-rows').length > 8, `control: both chunks have their files (${shared.length})`)
+  const directly = (file: string) => staticImports(file).filter(value => value.startsWith('.')).map(value => path.resolve(path.dirname(file), value)).flatMap(base => [base, `${base}.ts`, `${base}.tsx`, path.join(base, 'index.ts')])
+  assert.deepEqual(shared.filter(file => directly(file).some(target => chunkFor(target) === 'staff-rows' && fs.existsSync(target))).map(file => path.basename(file)), [],
+    "these shared files import the chunk 'staff-rows', which imports them back: name them in build/chunkBoundaries.ts")
+}
 // API transports ride the boot path (returnsReadTransport and the other transports without a chunk of their own are bundled into app-api-methods;
 // feesTransport has its own 'fees-api' chunk and reaches the storefront through neither). Importing the Reports model from one of them hoists the
 // whole model into a manual API chunk that the storefront then fetches before
@@ -202,6 +235,10 @@ for (const relative of ['api/shiftTransport.ts', 'api/saleSubmitErrors.ts', 'com
   for (const money of MONEY_CORE_SOURCES) {
     assert.equal(closure.has(path.join(frontend, 'src', money)), false, `${relative} must not import ${money}: it would put money-core on the storefront and index boot paths`)
   }
+}
+// One icon taken from the package itself brings all of them along, into the chunk of the file that asks (50 KB in app-shared, which the storefront loads). A type costs nothing.
+for (const file of fs.readdirSync(path.join(frontend, 'src'), { recursive: true, encoding: 'utf8' }).filter(name => /\.tsx?$/.test(name))) {
+  assert.doesNotMatch(fs.readFileSync(path.join(frontend, 'src', file), 'utf8'), /^import (?!type )[^\n]*from 'lucide-react'/m, `${file}: import the icon from lucide-react/dist/esm/icons/<name>.js`)
 }
 console.log('PASS neutral chunk policy, real config ordering, and source dependency boundaries')
 
@@ -330,6 +367,21 @@ if (process.argv.includes('--bundle')) {
     assert.equal([...closureOf([entry])].some(file => checksApi.includes(file)), false, `${name} must not statically load inventory-checks-api`)
   }
   console.log('PASS inventory-checks-api is loaded by no storefront, till, dashboard, Sales or Returns closure')
+  // The file picker is a window: a page loads it when somebody opens it, so a picker that cannot be loaded never keeps a page closed
+  // (e2e/product-image-upload.spec.ts). Only the two import windows draw it themselves.
+  const picker = files.filter(file => /^file-picker-modal-[\w-]{8}\.js$/.test(file))
+  assert.equal(picker.length, 1, 'exactly one file-picker-modal chunk')
+  assert.deepEqual(files.filter(file => graph.get(file)?.includes(picker[0]) && !/^(ContactImportModal|BulkImportModal)-[\w-]{8}\.js$/.test(file)), [], 'only the import windows may load the file picker up front')
+  console.log('PASS the file picker window is loaded by no page up front')
+  // The profile window brings the shift screens with it (some 150 KB); one unpinned icon was enough to load it with these pages.
+  const profile = files.filter(file => /^user-profile-modal-[\w-]{8}\.js$/.test(file))
+  assert.equal(profile.length, 1, 'exactly one user-profile-modal chunk')
+  for (const name of ['Products', 'Inventory', 'Branches', 'Contacts']) {
+    const entry = files.find(file => new RegExp(`^${name}-[\\w-]{8}\\.js$`).test(file))
+    assert.ok(entry, `missing exact ${name} chunk`)
+    assert.equal([...closureOf([entry])].some(file => profile.includes(file)), false, `${name} must not load the profile window up front`)
+  }
+  console.log('PASS Products, Inventory, Branches and Contacts load no profile window up front')
   const css = fs.readdirSync(assets).filter(file => file.endsWith('.css'))
     .map(file => fs.readFileSync(path.join(assets, file), 'utf8')).join('\n')
   const khmerFaces = (css.match(/@font-face\s*\{[^}]*\}/g) || [])

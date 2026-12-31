@@ -187,7 +187,7 @@ function blockedBody() {
   const daily = new Error("D1_ERROR: Your account has exceeded D1's free tier daily row read limit.")
   assert.equal(limit.databaseBlockedBody(daily), null)
   assert.equal(limit.d1DailyLimitBody(daily)?.limit, 'read')
-  assert.match(source('index.ts'), /const blocked = databaseBlockedBody\(error\)\s*\n\s*if \(blocked\) return c\.json\(blocked, 503\)/, 'app.onError answers it')
+  assert.match(source('index.ts'), /const blocked = databaseBlockedBody\(error\)\s*\n\s*if \(blocked\) \{\s*\n\s*announceDatabaseLimit\(c, false\)\s*\n\s*return c\.json\(blocked, 503\)/, 'app.onError answers it')
 }
 
 /** F3: a SqlError has a lowercase code like an application refusal, but its text is the database's: it is never stored or shown as one. */

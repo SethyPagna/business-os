@@ -272,6 +272,9 @@ interface ProductDetailSheetProps {
   portal?: boolean
 }
 
+// Several facts to a row where the sheet only chooses: the choice stays on the first screen of a phone.
+const PICK_FACTS = 'flex flex-wrap items-baseline gap-x-4 gap-y-1 [&>div]:gap-1.5 [&>div>span:first-child]:w-auto'
+
 export default function ProductDetailSheet({
   posPresentation = false,
   product,
@@ -808,6 +811,9 @@ export default function ProductDetailSheet({
     return () => document.removeEventListener('keydown', onKeyDown, true)
   }, [portal, onClose])
 
+  // A host that picks reads about the option chosen below, not about the first of its name.
+  const facts = onPick && groupProduct && effectiveVariant ? effectiveVariant : product
+
   const sheet = (
     <>
     <div className={`modal-viewport-safe window-close-room fixed inset-0 bg-black/50 ${portal ? 'z-[1080]' : 'z-50'} flex items-end sm:items-center justify-center p-0 sm:p-4`} onClick={onClose}>
@@ -833,11 +839,12 @@ export default function ProductDetailSheet({
           </button>
         </div>
         <div className="flex-1 overflow-auto p-4 space-y-2 text-sm">
+          <div className={onPick ? PICK_FACTS : 'space-y-2'}>
           {([
-            [t('label_category') || 'Category', product.category],
-            [t('label_supplier') || 'Supplier', canViewSupplier(user) ? supplierDisplay(product.supplier, (key, fallback) => t(key) || fallback) : ''],
-            [t('label_barcode') || 'Barcode', product.barcode],
-            [t('label_description') || 'Description', product.description],
+            [t('label_category') || 'Category', facts.category],
+            [t('label_supplier') || 'Supplier', canViewSupplier(user) ? supplierDisplay(facts.supplier, (key, fallback) => t(key) || fallback) : ''],
+            [t('label_barcode') || 'Barcode', facts.barcode],
+            [t('label_description') || 'Description', facts.description],
           ] as Array<[string, string | number | undefined]>).map(([label, val]) => val ? (
             <div key={label} className="flex gap-3"><span className="text-xs text-gray-400 w-24 flex-shrink-0 pt-0.5">{label}</span><span className="text-sm text-gray-800 dark:text-gray-200">{String(val)}</span></div>
           ) : null)}
@@ -850,9 +857,9 @@ export default function ProductDetailSheet({
           <div className="flex gap-3">
             <span className="text-xs text-gray-400 w-24 flex-shrink-0 pt-0.5">{t('selling_price') || 'Selling'}</span>
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-              <span><span className="font-bold text-blue-600">{priceText(fmtUSD, asNumber(product.selling_price_usd))}</span>{!posPresentation && asNumber(product.selling_price_khr) > 0 ? <span className="text-xs text-gray-400 ml-1">{priceText(fmtKHR, asNumber(product.selling_price_khr))}</span> : null}</span>
-              {asNumber(product.wholesale_price_usd) > 0 || asNumber(product.wholesale_price_khr) > 0 ? (
-                <span><span className="text-xs text-gray-400 mr-1">{t('wholesale_price') || 'Wholesale price'}</span><span className="font-bold text-indigo-600">{priceText(fmtUSD, asNumber(product.wholesale_price_usd || 0))}</span>{!posPresentation && asNumber(product.wholesale_price_khr || 0) > 0 ? <span className="text-xs text-gray-400 ml-1">{priceText(fmtKHR, asNumber(product.wholesale_price_khr || 0))}</span> : null}</span>
+              <span><span className="font-bold text-blue-600">{priceText(fmtUSD, asNumber(facts.selling_price_usd))}</span>{!posPresentation && asNumber(facts.selling_price_khr) > 0 ? <span className="text-xs text-gray-400 ml-1">{priceText(fmtKHR, asNumber(facts.selling_price_khr))}</span> : null}</span>
+              {asNumber(facts.wholesale_price_usd) > 0 ? (
+                <span><span className="text-xs text-gray-400 mr-1">{t('wholesale_price') || 'Wholesale price'}</span><span className="font-bold text-indigo-600">{priceText(fmtUSD, asNumber(facts.wholesale_price_usd || 0))}</span>{!posPresentation && asNumber(facts.wholesale_price_khr || 0) > 0 ? <span className="text-xs text-gray-400 ml-1">{priceText(fmtKHR, asNumber(facts.wholesale_price_khr || 0))}</span> : null}</span>
               ) : null}
               {/* P10-11 (owner ruling, 2026-09-17): the POS sheet never showed
                   cost at all -- gated to the same products-OR-inventory view
@@ -864,11 +871,11 @@ export default function ProductDetailSheet({
                   type="button"
                   className="text-left"
                   title={t('cost_breakdown_title') || 'Calculated cost price'}
-                  onClick={() => setCostFloatTarget({ id: product.id as number | string, name: String(displayName) })}
+                  onClick={() => setCostFloatTarget({ id: facts.id as number | string, name: String(displayName) })}
                 >
                   <span className="text-xs text-gray-400 mr-1">{t('cost_price') || 'Cost price'}</span>
-                  <span className="font-bold text-red-700 decoration-dotted underline-offset-2 hover:underline dark:text-red-400"><CostValue value={product.cost_price_usd} fmt={fmtUSD} t={t} /></span>
-                  {asNumber(product.cost_price_khr || 0) > 0 ? <span className="text-xs text-gray-400 ml-1">{fmtKHR(asNumber(product.cost_price_khr || 0))}</span> : null}
+                  <span className="font-bold text-red-700 decoration-dotted underline-offset-2 hover:underline dark:text-red-400"><CostValue value={facts.cost_price_usd} fmt={fmtUSD} t={t} /></span>
+                  {asNumber(facts.cost_price_khr || 0) > 0 ? <span className="text-xs text-gray-400 ml-1">{fmtKHR(asNumber(facts.cost_price_khr || 0))}</span> : null}
                 </button>
               ) : null}
             </div>
@@ -882,7 +889,7 @@ export default function ProductDetailSheet({
               a product-level number that could be scoped to a DIFFERENT branch than
               the one on screen, which is what "display shows different data than the
               actual stock in the options" was describing. */}
-          <div className="flex gap-3"><span className="text-xs text-gray-400 w-24 flex-shrink-0 pt-0.5">{t('label_stock') || 'Stock'}</span><span className={`font-bold ${displayedStock <= 0 ? 'text-red-600' : displayedStock <= effectiveLowStockThreshold(lowStockConfig, product.low_stock_threshold) ? 'text-yellow-600' : 'text-green-600'}`}>{displayedStock} {product.unit}</span></div>
+          <div className="flex gap-3"><span className="text-xs text-gray-400 w-24 flex-shrink-0 pt-0.5">{t('label_stock') || 'Stock'}</span><span className={`font-bold ${displayedStock <= 0 ? 'text-red-600' : displayedStock <= effectiveLowStockThreshold(lowStockConfig, facts.low_stock_threshold) ? 'text-yellow-600' : 'text-green-600'}`}>{displayedStock} {facts.unit}</span></div>
           {/* "Warehouse: n · Shop: n", ALWAYS -- grouped or standalone, in
               stock or out. The Stock row above is one branch-resolved
               number, so on its own it never said whether the rest of the
@@ -907,16 +914,17 @@ export default function ProductDetailSheet({
               product isn't batch-tracked (a batch-tracked product's real
               expiry lives on the lot picked below, not here) and isn't a
               group (no single expiry applies to every variant). */}
-          {!groupProduct && !batchSelectionRequired && product.expiry_date ? (
+          {!groupProduct && !batchSelectionRequired && facts.expiry_date ? (
             <div className="flex gap-3">
               <span className="text-xs text-gray-400 w-24 flex-shrink-0 pt-0.5">{t('product_expiry_date') || 'Expiry date'}</span>
               <span className={`font-bold ${expiryInfo?.status === 'expired' ? 'text-red-600' : expiryInfo?.status === 'expiring' ? 'text-yellow-600' : 'text-gray-800 dark:text-gray-200'}`}>
-                {product.expiry_date}
+                {facts.expiry_date}
                 {expiryInfo?.status === 'expired' ? ` (${t('expired') || 'Expired'})` : null}
                 {expiryInfo?.status === 'expiring' ? ` (${t('expiring_soon') || 'Expiring soon'})` : null}
               </span>
             </div>
           ) : null}
+          </div>
           {branchStep}
           {groupProduct ? (
             <div className="rounded-xl border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-900/40">
@@ -977,12 +985,12 @@ export default function ProductDetailSheet({
 
               {effectiveVariant ? (
                 <div className="rounded-lg border border-gray-200 bg-white p-3 dark:border-gray-700 dark:bg-gray-800">
-                  <div className="mb-2 flex items-center justify-between gap-2">
+                  {onPick && effectiveVariant.name === displayName ? null : <div className="mb-2 flex items-center justify-between gap-2">
                     <div {...getKhmerTextProps(effectiveVariant.name, 'min-w-0 flex-1 break-words text-sm font-semibold text-gray-900 dark:text-white')}>{effectiveVariant.name}</div>
                     <span className={`flex-shrink-0 text-xs font-bold ${effectiveVariantStock <= 0 ? 'text-red-600' : effectiveVariantStock <= effectiveLowStockThreshold(lowStockConfig, effectiveVariant.low_stock_threshold) ? 'text-yellow-600' : 'text-green-600'}`}>
                       {effectiveVariantStock} {effectiveVariant.unit}
                     </span>
-                  </div>
+                  </div>}
                   {effectiveVariant.expiry_date ? (
                     <div className={`mb-2 text-[11px] font-medium ${effectiveVariantExpiry?.status === 'expired' ? 'text-red-600' : effectiveVariantExpiry?.status === 'expiring' ? 'text-yellow-600' : 'text-gray-400'}`}>
                       {t('product_expiry_date') || 'Expiry date'}: {effectiveVariant.expiry_date}
@@ -993,7 +1001,7 @@ export default function ProductDetailSheet({
                   {/* P10-11: the variant's own cost, same read gate and
                       float as the product-level row above -- a grouped
                       product's variants can carry different costs. */}
-                  {canReadCost ? (
+                  {canReadCost && !onPick ? (
                     <button
                       type="button"
                       className="mb-2 block text-left"
@@ -1092,7 +1100,7 @@ export default function ProductDetailSheet({
                     {/* The variant's VIP add-to-cart button is deleted by the
                         2026-09-04 ruling; the Wholesale button beside it now
                         carries the same numbers (migration 0111 moved them). */}
-                    {!onPick && (asNumber(effectiveVariant.wholesale_price_usd) > 0 || asNumber(effectiveVariant.wholesale_price_khr) > 0) ? (
+                    {!onPick && (asNumber(effectiveVariant.wholesale_price_usd) > 0) ? (
                       <button
                         className="btn-secondary flex-1 text-xs border-indigo-200 text-indigo-700 dark:border-indigo-800 dark:text-indigo-200"
                         disabled={!effectiveVariantInStock || !batchReadyToSell}
@@ -1206,7 +1214,7 @@ export default function ProductDetailSheet({
               ) : null}
               {/* The product's VIP add-to-cart button is deleted by the
                   2026-09-04 ruling -- same as the variant twin above. */}
-              {!onPick && (asNumber(product.wholesale_price_usd) > 0 || asNumber(product.wholesale_price_khr) > 0) ? (
+              {!onPick && (asNumber(product.wholesale_price_usd) > 0) ? (
                 <button
                   className="btn-secondary flex-1 border-indigo-200 text-indigo-700 dark:border-indigo-800 dark:text-indigo-200"
                   disabled={displayedStock <= asNumber(product.out_of_stock_threshold) || !batchReadyToSell}

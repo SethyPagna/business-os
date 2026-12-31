@@ -25,13 +25,15 @@ const subAll = (needle, replacement) => (source) => {
   if (!source.includes(needle)) throw new Error(`mutant anchor missing: ${needle}`)
   return source.split(needle).join(replacement)
 }
+// A sale and a return are found by the name and number they were made with and by the customer's present ones: a mutant closes both.
+const both = (...steps) => (source) => steps.reduce((text, step) => step(text), source)
 const MUTANTS = {
   'sales digit words read the phone': ['routes/sales.ts', sub('restricted ? restrictedWordHaystacks(word, RESTRICTED_HAYSTACK) : [flatHaystack]', '[flatHaystack]')],
   'sales digit words guarded only for a raw all-digit search': ['routes/sales.ts', sub('const restricted = !access.fullPhone && hasDigit(word)', `const restricted = !access.fullPhone && ${RAW_DIGITS}.test(raw) && hasDigit(word)`)],
-  'sales customer name closed again without the grant': ['routes/sales.ts', sub("customerNameLookupSql('s.customer_name')", "restrictedColumnSql('s.customer_name')")],
+  'sales customer name closed again without the grant': ['routes/sales.ts', both(sub("customerNameLookupSql('s.customer_name')", "restrictedColumnSql('s.customer_name')"), sub("customerNameLookupSql('c.name')", "restrictedColumnSql('c.name')"))],
   'sales customer phone not read without the grant': ['routes/sales.ts', sub("customerPhoneLookupSql('s.customer_phone')", '"\'\'"')],
-  'sales customer phone digits not read stripped': ['routes/sales.ts', sub("customerPhoneLookupSql('s.customer_phone')", '"COALESCE(s.customer_phone, \'\')"')],
-  'returns customer name closed again without the grant': ['routes/returns.ts', sub("concat(customerNameLookupSql('r.customer_name'))", 'concat("\'\'")')],
+  'sales customer phone digits not read stripped': ['routes/sales.ts', both(sub("customerPhoneLookupSql('s.customer_phone')", '"COALESCE(s.customer_phone, \'\')"'), sub("customerPhoneLookupSql('c.phone')", '"COALESCE(c.phone, \'\')"'))],
+  'returns customer name closed again without the grant': ['routes/returns.ts', sub("concat(customerNameLookupSql('r.customer_name'), presentCustomerName)", 'concat("\'\'")')],
   'delivery picker ignores the phone': ['routes/sales.ts', sub("OR lower(COALESCE(phone,'')) LIKE @pattern ESCAPE '\\\\'", 'OR 0')],
   'contacts digit run dropped (a fragment across separators is lost)': ['lib/contactSearch.ts', sub('if (forms) {', 'if (false) {')],
   'display: responses are not projected': ['lib/phoneMaskMiddleware.ts', sub('args[0] = projectPhones(args[0], actor) as typeof args[0]', 'args[0] = args[0]')],
@@ -41,8 +43,8 @@ const MUTANTS = {
   'returns digit words guarded only for a raw all-digit search': ['routes/returns.ts', sub('const guardDigitWords = !access.fullPhone', `const guardDigitWords = !access.fullPhone && ${RAW_DIGITS}.test(search)`)],
   'audit search reads phone text': ['routes/compat.ts', sub('phoneTextBlocked: !canSeeFullPhones(user),', 'phoneTextBlocked: false,')],
   'sales stats cache shared across grants': ['routes/sales.ts', sub('}, cacheIdentity(c, { scope: phoneCacheVariant(user) }))', '}, cacheIdentity(c))')],
-  'reports sales list matches the phone by substring': ['routes/reports.ts', sub('rows = rows.filter(salesReportSearchMatcher(search, phoneSearchAccessOf(user)))', 'rows = rows.filter(salesReportSearchMatcher(search, { fullPhone: true }))')],
-  'reports sales export matches the phone by substring': ['routes/reports.ts', sub('const cohort = salesExportCohort(snapshot, search, phoneSearchAccessOf(user))', 'const cohort = salesExportCohort(snapshot, search, { fullPhone: true })')],
+  'reports sales list matches the phone by substring': ['routes/reports.ts', sub('rows = rows.filter(salesReportSearchMatcher(search, phoneSearchAccessOf(user),', 'rows = rows.filter(salesReportSearchMatcher(search, { fullPhone: true },')],
+  'reports sales export matches the phone by substring': ['routes/reports.ts', sub('const cohort = salesExportCohort(snapshot, search, phoneSearchAccessOf(user),', 'const cohort = salesExportCohort(snapshot, search, { fullPhone: true },')],
   'non-ASCII digits are not folded': ['lib/phoneMask.ts', sub('code > 0x7f && DECIMAL_DIGIT.test(char)', 'false')],
   // P2.8-F: the 0-to-o retry of a word that mixes letters and digits must read the raw non-phone text and nothing else.
   'sales zero-to-o retry reaches the phone column': ['routes/sales.ts', sub('restrictedWordHaystacks(word, RESTRICTED_HAYSTACK)', '[RESTRICTED_HAYSTACK, ...restrictedWordHaystacks(word, flatHaystack).slice(1)]')],
@@ -77,8 +79,8 @@ async function main() {
     world.ids.customerPhoneName, PHONES.phoneAsName, world.ids.sale2,
   )
 
-  // The sale of the customer saved under a number carries that number only as the customer's name (no phone column), so the name is what a search must read.
-  await world.run("UPDATE sales SET customer_phone = '' WHERE receipt_number = 'P28-0003'")
+  // The sale of the customer saved under a number carries that number only as the customer's name (no phone, no link to a customer), so the name is what a search must read.
+  await world.run("UPDATE sales SET customer_phone = '', customer_id = NULL WHERE receipt_number = 'P28-0003'")
 
   // A customer whose phone was saved glued to letters (a legacy import): the digits are still a phone.
   await world.run("INSERT INTO customers (id, name, phone, phone_normalized, membership_number) VALUES (9301, 'Fixture Legacy', 'Tel099456789', '099456789', 'LC-P28-9301')")
@@ -566,7 +568,7 @@ async function main() {
     t.eq('contacts.ts passes no access to buildContactMatchClause', argued('routes/contacts.ts', /buildContactMatchClause\([^)]*phoneSearchAccessOf\(/g), 0)
     t.eq('contacts.ts passes no access to buildSalesCustomerMatchClause', argued('routes/contacts.ts', /buildSalesCustomerMatchClause\([^)]*phoneSearchAccessOf\(/g), 0)
     t.ok('contacts.ts has the calls', callsOf('routes/contacts.ts', 'buildContactMatchClause') >= 2 && callsOf('routes/contacts.ts', 'buildSalesCustomerMatchClause') >= 1)
-    t.eq('sales.ts buildSalesSearchWhere calls carry the access', argued('routes/sales.ts', /buildSalesSearchWhere\(query, params, phoneSearchAccessOf\(/g), callsOf('routes/sales.ts', 'buildSalesSearchWhere'))
+    t.eq('sales.ts buildSalesSearchWhere calls carry the access', argued('routes/sales.ts', /buildSalesSearchWhere\(query, (?:params|values), phoneSearchAccessOf\(/g), callsOf('routes/sales.ts', 'buildSalesSearchWhere'))
     t.eq('returns.ts returnsFilter calls carry the access', argued('routes/returns.ts', /returnsFilter\([\s\S]*?phoneSearchAccessOf\(/g), callsOf('routes/returns.ts', 'returnsFilter'))
   })
 

@@ -34,8 +34,8 @@
 // NOT COUNTED: code that calls env.DB.prepare()/batch() directly instead of
 // going through D1Compat (lib/maintenance.ts, lib/productWrites.ts,
 // lib/backup.ts and a handful of route sites). Those statements are invisible
-// here until they move onto D1Compat. The queue() consumers in index.ts run
-// outside any scope and are not counted either.
+// here until they move onto D1Compat. Of the queue() consumers in index.ts only
+// the import one runs in a scope (runBackground).
 // The separate invocation budget includes getMaintenance's raw dispatch and
 // attached background/late attempts. It is shared only by work belonging to
 // this invocation; it does not make other uninstrumented raw routes complete.
@@ -117,6 +117,8 @@ export type RequestMetrics = {
   flags: Record<string, FlagState>
   sealed: boolean
   late: number
+  // 'METHOD template' as registered in code ('BG bg:label' for a job), on the accumulator before it is sealed to its listeners; never a raw path.
+  route?: string
 }
 
 export const REQUEST_METRICS_HOOK_KEY = 'business-os.request-metrics.v1'
@@ -208,7 +210,9 @@ const idCount = (value: string | undefined): number => (value ? value.split(',')
 
 // Query parameters that page, sort, shape the payload or ride along with a search: they never make a request a filtered one.
 const STRUCTURAL_QUERY_NAMES = new Set(['page', 'pagesize', 'page_size', 'limit', 'offset', 'cursor', 'sort', 'sortby', 'order', 'include', 'metadata', 'surface', 'branchid',
-  'branch_id', 'fields', 'v', '_', 'ranktiers', 'searchmode', 'search_mode', 'searchfields', 'search_fields'])
+  'branch_id', 'fields', 'v', '_', 'ranktiers', 'searchmode', 'search_mode', 'searchfields', 'search_fields', 'searchfallback'])
+// Why the till asked the server for a typed text (frontend api/productSearchIndex.ts): its own index found nothing, or was not ready.
+const SEARCH_FALLBACK_SHAPES: Readonly<Record<string, string>> = Object.freeze({ empty: 'text_empty', unready: 'text_unready' })
 const SEARCH_TEXT_NAMES = ['query', 'q', 'search']
 const BARCODE_TEXT = /^[0-9]{6,}$/
 
@@ -225,7 +229,11 @@ export function productsSearchShape(query: RequestQuery): string {
   if (present(query.rankIds)) return rankedShape(idCount(query.rankIds))
   if (present(query.ids) || present(query.id)) return 'ids'
   const text = searchTextOf(query)
-  if (text) return BARCODE_TEXT.test(text) ? 'barcode' : 'text'
+  if (text) {
+    if (BARCODE_TEXT.test(text)) return 'barcode'
+    const why = String(query.searchFallback ?? '')
+    return Object.prototype.hasOwnProperty.call(SEARCH_FALLBACK_SHAPES, why) ? SEARCH_FALLBACK_SHAPES[why] : 'text'
+  }
   const filtered = Object.keys(query).some((name) => !STRUCTURAL_QUERY_NAMES.has(name.toLowerCase()) && present(query[name]))
   return filtered ? 'filter' : 'default'
 }
@@ -411,6 +419,7 @@ export function createRequestMetricsMiddleware(options: RequestMetricsOptions = 
     try { c.set(CONTEXT_KEY, acc) } catch { /* the accumulator still works through the store */ }
     await store.run(acc, () => next())
     acc.sealed = true
+    try { acc.route = `${String(c.req.method || '').toUpperCase().slice(0, 8)} ${sanitizeTemplate(c.req.routePath)}` } catch { /* no route: no line of its own */ }
     notifySealed(acc, c.env, waitUntilOf(c))
     try {
       const state = cacheStateOf(acc)
@@ -458,10 +467,15 @@ export async function runBackground<T>(env: Env | undefined, label: string, fn: 
     throw error
   } finally {
     acc.sealed = true
-    notifySealed(acc, env)
+    const template = `bg:${String(label).replace(/[^a-z0-9:_-]/gi, '_').slice(0, 80)}`
+    acc.route = `BG ${template}`
+    // A job has no waitUntil: what its seal starts is awaited here, and never fails the job.
+    const started: Promise<unknown>[] = []
+    notifySealed(acc, env, (promise) => { started.push(promise) })
+    await Promise.allSettled(started)
     writeDatapoint(env, {
       kind: 'bg',
-      template: `bg:${String(label).replace(/[^a-z0-9:_-]/gi, '_').slice(0, 80)}`,
+      template,
       method: 'BG',
       status,
       cache: 'bypass',

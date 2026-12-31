@@ -23,7 +23,7 @@ assert.ok(!/<ClipboardList/.test(entry), 'and not the Count sessions clipboard')
 
 // 3. `reopened` lives on the transport type; no local cast remains.
 const task = transport.slice(transport.indexOf('export type InventoryCheckTask = {'), transport.indexOf('export type InventoryCheckTasksAnswer'))
-assert.match(task, /reopened\?: \{ at: string; reason: string; by\?: string \}/, 'InventoryCheckTask carries reopened')
+assert.match(task, /reopened\?: \{ at: string; reason: string; note\?: string; by\?: string \}/, 'InventoryCheckTask carries reopened')
 assert.ok(!/task as InventoryCheckTask &/.test(list), 'the list no longer casts the task')
 
 // 4. A missing total never draws "Products: " with nothing after it (asserted mounted by inventoryCheckTaskOffBoard).

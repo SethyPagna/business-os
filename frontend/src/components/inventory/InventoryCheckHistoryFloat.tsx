@@ -5,6 +5,7 @@ import Modal from '../shared/Modal.tsx'
 import PaginationControls, { TopPager } from '../shared/PaginationControls.tsx'
 import type { InventoryCheckHistoryEvent } from '../../api/inventoryChecksTransport.ts'
 import { fmtDateTime24 } from '../../utils/formatters.ts'
+import { countReasonWords } from './inventoryCheckStatus.ts'
 import { toolbarIconButtonClassName } from '../shared/toolbarButtonStyles.ts'
 
 type Translator = (key: string) => string | undefined
@@ -33,11 +34,16 @@ export const historyStateLabel = (t: Translator, state: unknown): string | null 
 
 function HistoryRow({ event, t }: { event: InventoryCheckHistoryEvent; t: Translator }) {
   const before = historyStateLabel(t, event.before?.state), after = historyStateLabel(t, event.after?.state)
-  const reason = typeof event.after?.reason === 'string' && event.after.reason ? event.after.reason : null
+  // A line a hand back returned to "not counted": the figure and reason it held are what the reader wants, so they stand in place of the state change.
+  const handedBack = event.product_id !== null && event.after?.cause === 'recount'
+  const told = handedBack ? event.before?.reason : event.after?.reason
+  const reason = typeof told === 'string' ? countReasonWords(told, (key, fallback) => label(t, key, fallback)) : ''
+  const figure = handedBack && typeof event.before?.counted_quantity === 'number' ? label(t, 'inventory_check_task_counted_line', 'counted {count}').replace('{count}', String(event.before.counted_quantity)) : ''
   // dd/mm/yyyy HH:mm · @user · product · Not started → Issue · reason. A session-level event (create/close/resume) names the action instead of a state change.
-  const change = event.product_id === null || !after
-    ? historyActionLabel(t, event.action)
-    : <span>{before ? <>{before}{' '}<span aria-hidden="true">→</span>{' '}</> : null}<strong>{after}</strong></span>
+  const change = handedBack ? <span><strong>{label(t, 'inventory_check_event_handed_back', 'Handed back')}</strong>{figure ? ` · ${figure}` : ''}</span>
+    : event.product_id === null || !after
+      ? historyActionLabel(t, event.action)
+      : <span>{before ? <>{before}{' '}<span aria-hidden="true">→</span>{' '}</> : null}<strong>{after}</strong></span>
   const parts: ReactNode[] = [fmtDateTime24(event.created_at)]
   if (event.actor_name) parts.push(`@${event.actor_name}`)
   if (event.product_name) parts.push(<strong key="product">{event.product_name}</strong>)

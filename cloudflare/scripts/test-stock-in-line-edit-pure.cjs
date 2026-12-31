@@ -105,6 +105,9 @@ async function receiveFree(f, requestId, date = '2026-09-05') {
 const edit = (f, movementId, body, headers) => send(f, 'POST', `/api/inventory/stock-in-lines/${movementId}/edit`,
   { client_request_id: body.client_request_id || `edit-request-${++requestCounter}`, expected_batch_revision: lineRevision(f, movementId), ...body }, headers)
 
+// A lowered line corrects what was received: a count, and it needs a Note (lib/stockKindRule.ts).
+const COUNTED = { reason: 'Counted again' }
+
 // Existing transition fixtures open a fresh review for each edit. Tests of
 // stale requests and retries pass the captured revision explicitly instead.
 function lineRevision(f, movementId) {
@@ -256,7 +259,7 @@ async function main() {
     assert.equal(JSON.parse(receipt.request_json).expectedBatchRevision, body.expected_batch_revision)
     assert.equal(receipt.request_digest, require('node:crypto').createHash('sha256').update(receipt.request_json).digest('hex'))
     // The next actual operation uses the fresh revision, including removal.
-    const removed = await edit(f, movementId, { quantity: 0, expected_quantity: 12, expected_batch_id: batchId, expected_batch_revision: lineRevision(f, movementId) })
+    const removed = await edit(f, movementId, { ...COUNTED, quantity: 0, expected_quantity: 12, expected_batch_id: batchId, expected_batch_revision: lineRevision(f, movementId) })
     assert.equal(removed.status, 200, JSON.stringify(removed.json))
     assert.deepEqual(totals(f), { branch: 0, product: 0, lots: 0 })
   })
@@ -373,33 +376,65 @@ async function main() {
   await check('decrease: a correction with a NEGATIVE remove row, not a loss (session-undo precedent); undo restores exactly', async () => {
     const f = fresh()
     const { movementId, batchId } = await receive(f, { requestId: 'session-dec-0001', quantity: 10 })
-    const res = await edit(f, movementId, { quantity: 7, expected_quantity: 10, expected_batch_id: batchId })
+    const body = { quantity: 7, expected_quantity: 10, expected_batch_id: batchId }, untouched = writeSnapshot(f)
+    const refused = await edit(f, movementId, body)
+    assert.deepEqual([refused.status, refused.json.code], [400, 'stock_note_required'])
+    assert.equal(writeSnapshot(f), untouched, 'a refused edit writes nothing')
+    const res = await edit(f, movementId, { ...body, reason: 'Three fewer in the box' })
     assert.equal(res.status, 200, JSON.stringify(res.json))
+    const kinds = () => f.sql.prepare("SELECT removal_kind k FROM inventory_movements WHERE reference_id LIKE 'stock-in-edit%' ORDER BY id").all().map((row) => row.k)
+    assert.deepEqual(kinds(), ['count'])
     assert.deepEqual(totals(f), { branch: 7, product: 7, lots: 7 })
     const a = lot(f, batchId)
     assert.equal(a.received_quantity, 7); assert.equal(a.received_cost_usd, 14)
     assert.deepEqual(editRows(f, movementId).map((r) => [r.movement_type, r.quantity, r.total_cost_usd]), [['remove', -3, -6]])
-    assert.deepEqual(loss(f), { removal_loss_usd: 0, removal_loss_qty: 0, removal_loss_unvalued_rows: 0 })
+    assert.deepEqual(loss(f), losses.EMPTY_REMOVAL_LOSS)
     assert.equal(sessionList(f)[0].quantity, 7); assert.equal(sessionList(f)[0].movement_cost_usd, 14)
     const history = historyOf(f, res.json.operation_id)
     assert.equal((await undo(f, history.id, 0)).status, 200)
     assert.deepEqual(totals(f), { branch: 10, product: 10, lots: 10 })
     assert.equal(lot(f, batchId).received_cost_usd, 20)
     assert.deepEqual(loss(f).removal_loss_qty, 0)
+    assert.equal((await redo(f, history.id, 1)).status, 200)
+    assert.deepEqual(kinds(), ['count', null, 'count'], 'the Undo row has no Operation, the Redo repeats it')
+  })
+
+  await check('Revert of a line that was edited before takes it back whole and asks for nothing; it is no way to lower a line without a Note', async () => {
+    const f = fresh()
+    const { movementId, batchId } = await receive(f, { requestId: 'session-rev-0001', quantity: 10 })
+    assert.equal((await edit(f, movementId, { quantity: 12, expected_quantity: 10, expected_batch_id: batchId })).status, 200, 'a raised line asks for no Note')
+    const body = { expected_quantity: 12, expected_batch_id: batchId }, edited = writeSnapshot(f)
+    for (const [extra, code] of [[{ quantity: 5, revert: true }, 'invalid_request'], [{ quantity: 0 }, 'stock_note_required'], [{ quantity: 0, revert: 'yes' }, 'stock_note_required']]) {
+      const refused = await edit(f, movementId, { ...body, ...extra })
+      assert.deepEqual([refused.status, refused.json.code], [400, code])
+    }
+    assert.equal(writeSnapshot(f), edited, 'a refused edit writes nothing')
+    const res = await edit(f, movementId, { ...body, quantity: 0, revert: true })
+    assert.equal(res.status, 200, JSON.stringify(res.json))
+    assert.deepEqual(totals(f), { branch: 0, product: 0, lots: 0 })
+    assert.deepEqual(loss(f), losses.EMPTY_REMOVAL_LOSS)
+    const kinds = () => f.sql.prepare("SELECT removal_kind k FROM inventory_movements WHERE reference_id LIKE 'stock-in-edit%' ORDER BY id").all().map((row) => row.k)
+    assert.deepEqual(kinds(), [null, null])
+    const history = historyOf(f, res.json.operation_id)
+    assert.equal((await undo(f, history.id, 0)).status, 200)
+    assert.deepEqual(totals(f), { branch: 12, product: 12, lots: 12 })
+    assert.equal((await redo(f, history.id, 1)).status, 200)
+    assert.deepEqual(totals(f), { branch: 0, product: 0, lots: 0 })
+    assert.deepEqual(kinds(), [null, null, null, null])
   })
 
   await check('decrease below what was already sold is refused with the lowest allowed quantity; nothing moves', async () => {
     const f = fresh()
     const { movementId, batchId } = await receive(f, { requestId: 'session-sold-001', quantity: 10 })
     sell(f, batchId, 6)
-    const refused = await edit(f, movementId, { quantity: 3 })
+    const refused = await edit(f, movementId, { ...COUNTED, quantity: 3 })
     assert.equal(refused.status, 409); assert.equal(refused.json.code, 'below_consumed'); assert.equal(refused.json.minimum, 6)
     assert.match(refused.json.error, /already sold or moved out/)
     assert.deepEqual(totals(f), { branch: 4, product: 4, lots: 4 })
     assert.equal(lot(f, batchId).received_quantity, 10)
     assert.equal(editRows(f, movementId).length, 0)
     assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM stock_lot_adjustment_operations').get().n, 0)
-    const allowed = await edit(f, movementId, { quantity: 6 })
+    const allowed = await edit(f, movementId, { ...COUNTED, quantity: 6 })
     assert.equal(allowed.status, 200, JSON.stringify(allowed.json))
     assert.deepEqual(totals(f), { branch: 0, product: 0, lots: 0 })
     assert.equal(lot(f, batchId).received_quantity, 6)
@@ -438,6 +473,16 @@ async function main() {
     assert.equal(supplier.status, 409); assert.equal(supplier.json.code, 'shared_lot')
     assert.equal(lot(f, first.batchId).unit_cost_usd, 2)
     assert.equal(lot(f, first.batchId).supplier_name, 'Fixture Supplier')
+  })
+
+  await check('received date after today is refused and nothing is written', async () => {
+    const f = fresh()
+    const { movementId } = await receive(f, { requestId: 'session-date-ahead-001', quantity: 10 })
+    const before = writeSnapshot(f)
+    const res = await edit(f, movementId, { quantity: 10, received_date: '2099-01-01' })
+    assert.equal(res.status, 400, JSON.stringify(res.json))
+    assert.equal(res.json.code, 'date_in_future')
+    assert.equal(writeSnapshot(f), before)
   })
 
   await check('received date, lot held by this line alone: changed in place on the same lot (sold units stay attributed)', async () => {
@@ -644,7 +689,7 @@ async function main() {
     assert.equal(row.entity, 'product'); assert.equal(row.entity_id, '1')
     assert.deepEqual(JSON.parse(row.old_value), { quantity: 10, unit_cost_usd: 2, received_date: '2026-09-05', supplier_name: 'Fixture Supplier' })
     assert.deepEqual(JSON.parse(row.new_value), { quantity: 8, unit_cost_usd: 2, received_date: '2026-09-05', supplier_name: 'Fixture Supplier' })
-    assert.equal(JSON.parse(row.details).reason, 'Typo on the invoice')
+    assert.deepEqual([JSON.parse(row.details).reason, JSON.parse(row.details).removal_kind], ['Typo on the invoice', 'count'])
     await undo(f, historyOf(f, res.json.operation_id).id, 0)
     const undone = f.sql.prepare("SELECT * FROM audit_logs WHERE action='action_undo' AND entity='product'").get()
     assert.equal(JSON.parse(undone.old_value).quantity, 8); assert.equal(JSON.parse(undone.new_value).quantity, 10)
@@ -693,7 +738,7 @@ async function main() {
     const stale = await edit(f, movementId, { quantity: 9, expected_quantity: 10, expected_batch_id: batchId })
     assert.equal(stale.status, 409); assert.equal(stale.json.code, 'stale_line')
     // Quantity 0 is how an edited line is removed: a correction, not a loss.
-    const zero = await edit(f, movementId, { quantity: 0, expected_quantity: 12, expected_batch_id: batchId })
+    const zero = await edit(f, movementId, { ...COUNTED, quantity: 0, expected_quantity: 12, expected_batch_id: batchId })
     assert.equal(zero.status, 200)
     assert.deepEqual(totals(f), { branch: 0, product: 0, lots: 0 })
     assert.equal(loss(f).removal_loss_qty, 0)

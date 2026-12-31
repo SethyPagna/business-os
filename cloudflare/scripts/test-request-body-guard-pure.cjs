@@ -150,8 +150,9 @@ async function main() {
     '../lib/portalImagePrivacy': portalImagePrivacy,
     '../lib/safeLinkUrl': load('lib/safeLinkUrl.ts'),
     '../lib/portalText': load('lib/portalText.ts'),
+    '../lib/portalSocialAccountsStore': load('lib/portalSocialAccountsStore.ts', { './portalSocialAccounts': load('lib/portalSocialAccounts.ts') }),
     '../lib/portalSession': {
-      createPortalSession: async () => ({ token: '', expiresAt: '' }),
+      createPortalSessionReplacingPresented: async () => ({ token: '', expiresAt: '' }), createPortalSession: async () => ({ token: '', expiresAt: '' }),
       setPortalCookie: () => {}, clearPortalCookie: () => {}, revokePortalSession: async () => {},
       getPortalAccountState: async () => ({ status: 'unauthenticated', account: null }),
     },
@@ -200,6 +201,7 @@ async function main() {
     './routes/auth': { __esModule: true, default: authRoutes },
     './routes/system': { __esModule: true, default: system },
     './routes/sync': { createSyncRoute: () => new Hono() },
+    './routes/portalTelegram': { __esModule: true, default: new Hono(), PORTAL_TELEGRAM_WEBHOOK_PATH: '/api/portal/telegram/webhook', portalTelegramWebhookGate: (_c, next) => next() },
     // Real module, not a stub: index.ts iterates APP_DOCUMENT_ROUTES at module
     // scope to register the admin-host document handler, and the poisoned proxy
     // is not iterable.
@@ -207,6 +209,7 @@ async function main() {
     // Real module too: the poisoned proxy would throw as middleware on every
     // /api request (F4 origin guard, mounted ahead of body admission).
     './lib/originGuard': load('lib/originGuard.ts'),
+    './lib/plainQueryNames': load('lib/plainQueryNames.ts'),
     // Real module too: G38 P0's storefront-host gate runs ahead of everything.
     './lib/publicHostGate': load('lib/publicHostGate.ts'),
     // Real module too, for the same reason: A0's per-request metrics

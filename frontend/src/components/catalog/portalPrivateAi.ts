@@ -58,10 +58,12 @@ export function applyPrivateAiRead(state: PrivateAiState, settings: unknown): Pr
   return { status: 'loaded', values, edits: state.edits }
 }
 
-// A value the editor has not seen cannot be edited.
+// A value the editor has not seen cannot be edited. One typed back to the stored value is no edit: a later read may bring a newer one.
 export function editPrivateAi(state: PrivateAiState, key: PrivateAiKey, value: unknown): PrivateAiState {
   if (state.status !== 'loaded') return state
-  return { ...state, edits: { ...state.edits, [key]: String(value ?? '') } }
+  const edits = { ...state.edits, [key]: String(value ?? '') }
+  if (edits[key] === state.values[key]) delete edits[key]
+  return { ...state, edits }
 }
 
 export function privateAiFormValues(state: PrivateAiState): PrivateAiValues {

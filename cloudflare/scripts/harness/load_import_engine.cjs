@@ -73,7 +73,7 @@ function loadPureLib(name) {
 const PURE_LIB_SPECIFIERS = [
   './salesStatus', './productBatches', './batchCode', './searchMatch',
   './productDetailRule', './productDescriptionSections', './sqlBinding',
-  './membershipNumber', './permissions', './media', './productImagePermission',
+  './membershipNumber', './permissions', './media', './productImagePermission', './importQuantities', './importDates',
   // planTier.ts is the free-vs-paid limit table. It must be loaded REAL, not
   // stubbed: importEngine's chunk/unit ceilings read getPlanLimits(env), and a
   // {} stub would make them read undefined and silently classify zero rows.
@@ -94,7 +94,7 @@ function getPureLib(specifier) {
 const stubbable = new Set([
   '../index', './db', './importCsv', './contactOptions', './cache',
   './stockActionCatalog', './stockActionSeal', './stockActionCommit',
-  './stockActionResolver', './stockActionImport', './salesImportCommit',
+  './stockActionResolver', './stockActionImport', './stockSheetWritten', './importRowsWritten', './salesImportPresent', './salesImportCommit',
   '../durable-objects/broadcastHub',
 ])
 const originalLoad = Module._load

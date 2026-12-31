@@ -5,6 +5,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import ts from 'typescript'
 import { canViewAcquisitionCosts } from '../src/utils/acquisitionCostAccess.ts'
+import { picksParam, togglePick } from '../src/utils/filterPicks.ts'
 
 const require = createRequire(import.meta.url)
 let user: any = { id: 4, role: 'staff', permissions: { contacts_suppliers: true, product_cost_view: true } }
@@ -48,7 +49,7 @@ function load(name: string, state: Record<string, unknown> = {}): any {
     if (id === 'react') return { ...React, useState: (initial: any) => [typeof initial === 'function' ? initial() : initial, noop], useEffect: noop, useMemo: (fn: any) => fn(), useCallback: (fn: any) => fn, useRef: (current: any) => ({ current }) }
     if (id === 'react/jsx-runtime') return require(id)
     if (id.includes('CostValue')) return CostValue
-    if (id.includes('AppContext')) return { useApp: () => ({ user }) }
+    if (id.includes('AppContext')) return { useApp: () => ({ user, can: () => true, fmtUSD: (value: unknown) => `$${Number(value).toFixed(2)}` }) }
     if (id.includes('acquisitionCostAccess')) return { canViewAcquisitionCosts }
     if (id.includes('useStockInInvoiceReport')) {
       // Execute the real scoped hook, supplying already-loaded state just as
@@ -73,6 +74,12 @@ function load(name: string, state: Record<string, unknown> = {}): any {
     if (id.includes('useBranchRows')) return { useBranchRows: () => [] }
     if (id.includes('stockInInvoiceBranches')) return { stockInInvoiceBranchNames: () => 'Shop', stockInReportBranchOptions: () => [] }
     if (id.includes('PaginationControls')) return { default: Pass, TopPager: Pass, DEFAULT_PAGE_SIZE: 25, clampPage: (page: number) => page }
+    if (id.includes('filterPicks')) return { picksParam, togglePick }
+    // The name choices live inside the closed Filters panel; they carry names only, never a cost.
+    if (id.includes('StockInSupplierSet')) return { mayAttributeLots: () => false, supplierMissing: () => false, useLotSupplier: () => ({ reset: () => {} }), LotSupplierBar: () => null }
+    if (id.includes('useConfirmDialog')) return { useConfirmDialog: () => ({ askToConfirm: async () => false, confirmDialog: null }) }
+    if (id.includes('NamePickList')) return { nameFilterSection: () => null, useNameLabels: () => new Map() }
+    if (id.includes('useContactColumns')) return { useContactColumns: () => ({ rowRef: null, tableClass: '', style: () => undefined, grip: () => null }) }
     return { default: Pass }
   }
   new Function('require', 'module', 'exports', 'testState', compiled)(mockedRequire, module, module.exports, state)

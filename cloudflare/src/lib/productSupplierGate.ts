@@ -57,3 +57,77 @@ export function lotSupplierChanged(stored: { supplier_id: number | null; supplie
   }
   return false
 }
+
+// A received date (alias b) that @supplierId may take: its id is no supplier's any more, or it has no id and its name is not another supplier's, whose
+// purchases the reports already count it in. Several suppliers of one name count as the first of them, as in STOCK_IN_REPORT_SOURCE. The names are read once, not once per date.
+export const COUNTS_FOR_NO_OTHER_SQL = `CASE WHEN b.supplier_id IS NOT NULL THEN NOT EXISTS (SELECT 1 FROM suppliers s WHERE s.id = b.supplier_id)
+  ELSE lower(trim(COALESCE(b.supplier_name, ''))) NOT IN (SELECT lower(trim(s.name)) FROM suppliers s WHERE trim(COALESCE(s.name, '')) <> ''
+    GROUP BY 1 HAVING MIN(s.id) <> @supplierId) END`
+
+/** A received date as it was read before the write. */
+export interface SupplierDate { id: number; variant_product_id: number; supplier_id: number | null; supplier_name: string | null }
+
+export const SUPPLIER_DATES_REFUSALS = {
+  supplier_gone: [{ error: 'Supplier not found' }, 404],
+  date_gone: [{ error: 'Some received dates are no longer in use. Nothing was saved.', code: 'received_date_gone' }, 409],
+  date_taken: [{ error: 'Some received dates already have a supplier. Reload the list.', code: 'supplier_already_set' }, 409],
+} as const
+
+/**
+ * Puts one supplier on all of these received dates, with the Undo snapshot, its history line and the audit row, or on none of them. The first
+ * statement stops the batch when a date or the supplier is no longer as it was read. The database helper repeats a batch whose answer was lost,
+ * and that repeat meets the result of the first: so after a stop the dates are read again, and when all of them have this supplier they are saved.
+ */
+export async function writeSupplierOnDates(db: D1Compat, input: {
+  supplier: { id: number; name: string }; dates: SupplierDate[]; scope: 'global' | 'products'
+  by: { id: number | null; name: string | null }; audit: { sql: string; params: Record<string, unknown> }
+}): Promise<{ saved: true; historyId: number | null } | { saved: false; reason: keyof typeof SUPPLIER_DATES_REFUSALS }> {
+  const { supplier, dates, scope, by } = input
+  const ids = JSON.stringify(dates.map((date) => Number(date.id)))
+  const lots = dates.map((date) => ({ id: Number(date.id), prevSupplierId: date.supplier_id == null ? null : Number(date.supplier_id), prevSupplierName: date.supplier_name ?? null }))
+  const productIds = [...new Set(dates.map((date) => Number(date.variant_product_id)))]
+  const oneProduct = productIds.length === 1 ? productIds[0] : null
+  const noun = lots.length === 1 ? 'lot' : 'lots'
+  try {
+    const results = await db.batch([
+      {
+        sql: `SELECT CASE WHEN (SELECT COUNT(*) FROM json_each(@dates) l JOIN product_batches b ON b.id = json_extract(l.value, '$.id')
+            WHERE b.is_active = 1 AND b.variant_product_id = json_extract(l.value, '$.variant_product_id') AND b.supplier_id IS json_extract(l.value, '$.supplier_id')
+              AND b.supplier_name IS json_extract(l.value, '$.supplier_name') AND ${COUNTS_FOR_NO_OTHER_SQL}) = json_array_length(@dates)
+          AND EXISTS (SELECT 1 FROM suppliers WHERE id = @supplierId)
+          THEN 1 ELSE json_extract('[1]', '$[supplier_attribute_lot_changed]') END AS supplier_attribute_guard`,
+        params: { dates: JSON.stringify(dates.map(({ id, variant_product_id, supplier_id, supplier_name }) => ({ id, variant_product_id, supplier_id, supplier_name }))), supplierId: supplier.id },
+      },
+      {
+        sql: `UPDATE product_batches SET supplier_id = @supplierId, supplier_name = @name, updated_at = CURRENT_TIMESTAMP
+          WHERE id IN (SELECT value FROM json_each(@ids))`,
+        params: { supplierId: supplier.id, name: supplier.name, ids },
+      },
+      // The applier restores by received date and only writes productId into its audit row, so it is null when there are several.
+      {
+        sql: `INSERT INTO undo_snapshots (kind, status, payload_json, created_by_id, created_by_name)
+          VALUES ('supplier.backfill', 'applied', @payload, @byId, @byName)`,
+        params: { payload: JSON.stringify({ productId: oneProduct, productIds, supplierId: supplier.id, supplierName: supplier.name, lots }), byId: by.id, byName: by.name },
+      },
+      // The scope is the history bar of the page where this is done; entity 'product' keeps the products gate.
+      {
+        sql: `INSERT INTO action_history (scope, entity, entity_id, label, undo_label, redo_label, reversible, status, undo_payload, redo_payload, created_by_id, created_by_name)
+          VALUES (@scope, 'product', @entityId, @label, @undoLabel, @redoLabel, 1, 'undoable',
+            json_object('applier', 'supplier.backfill', 'snapshot_id', last_insert_rowid()), json_object('applier', 'supplier.backfill', 'snapshot_id', last_insert_rowid()), @byId, @byName)`,
+        params: {
+          scope, entityId: oneProduct == null ? null : String(oneProduct), label: `Attributed ${lots.length} ${noun} to "${supplier.name}"`,
+          undoLabel: `Undo supplier attribution of ${lots.length} ${noun}`, redoLabel: `Redo supplier attribution of ${lots.length} ${noun}`, byId: by.id, byName: by.name,
+        },
+      },
+      input.audit,
+    ]) as unknown as Array<{ meta?: { last_row_id?: number }; lastInsertRowid?: number }>
+    return { saved: true, historyId: Number(results[3]?.meta?.last_row_id ?? results[3]?.lastInsertRowid ?? 0) || null }
+  } catch (error) {
+    if (!/JSON path error|supplier_attribute_lot_changed/i.test(String((error as Error)?.message ?? error))) throw error
+  }
+  const now = await db.prepare(`SELECT (SELECT COUNT(*) FROM suppliers WHERE id = @supplierId) AS supplier, COALESCE(SUM(b.is_active = 1), 0) AS in_use, COALESCE(SUM(b.supplier_id = @supplierId), 0) AS own
+    FROM product_batches b WHERE b.id IN (SELECT value FROM json_each(@ids))`).get<{ supplier: number; in_use: number; own: number }>({ supplierId: supplier.id, ids })
+  if (Number(now?.own) === dates.length) return { saved: true, historyId: null }
+  if (!Number(now?.supplier)) return { saved: false, reason: 'supplier_gone' }
+  return { saved: false, reason: Number(now?.in_use) === dates.length ? 'date_taken' : 'date_gone' }
+}

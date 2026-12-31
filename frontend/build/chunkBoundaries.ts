@@ -33,6 +33,9 @@ const neutralChunks: ReadonlyArray<readonly [string, string]> = [
   ['/src/api/serverSignals.ts', 'api-http-core'],
   ['/src/api/dataEpoch.ts', 'api-http-core'],
   ['/src/api/readBudgetShed.ts', 'api-http-core'],
+  ['/src/api/productNotes.ts', 'api-http-core'],
+  // A leaf that AppContext.tsx and the transports read alike. In app-auth, next to AppContext.tsx, app-api-methods would import app-auth back: a static chunk cycle.
+  ['/src/utils/permissionRefreshAccumulator.ts', 'permissions-core'],
   ['/src/components/catalog/catalogPagination.tsx', 'catalog-public-utils'],
   ['/src/components/catalog/portalContrast.ts', 'catalog-public-utils'],
   // The one primary-button recipe and the category/brand name parser are read by the storefront surfaces, the page and the Products chunk alike.
@@ -48,9 +51,15 @@ const neutralChunks: ReadonlyArray<readonly [string, string]> = [
   ['/src/components/shared/kit/railFold.ts', 'staff-rows'],
   ['/src/components/shared/kit/RailMore.tsx', 'staff-rows'],
   ['/src/components/shared/DateTimeRangePicker.tsx', 'staff-rows'],
+  ['/src/components/shared/useTodayRange.ts', 'staff-rows'],
   ['/src/components/shared/StatsRangeRow.tsx', 'staff-rows'],
   ['/src/components/shared/StatsStrip.tsx', 'staff-rows'],
   ['/src/components/shared/ExportRangeDialog.tsx', 'staff-rows'],
+  // The export window draws the date rows too. It loads when somebody exports; only the text of a range is read by the pages themselves.
+  ['/src/components/shared/ExportStepsDialog.tsx', 'export-steps'],
+  ['/src/utils/exportSteps.ts', 'staff-rows'],
+  // The storefront reads the shop's day too. Unpinned it could follow exportSteps.ts, and the public site would load the staff chunk.
+  ['/src/utils/dateHelpers.ts', 'catalog-account-core'],
   ['/src/components/shared/HubSectionNav.tsx', 'staff-rows'],
   ['/src/components/shared/SectionSwitcher.tsx', 'staff-rows'],
   ['/src/components/receipt/ActionListMenu.tsx', 'staff-rows'],
@@ -59,16 +68,27 @@ const neutralChunks: ReadonlyArray<readonly [string, string]> = [
   ['/src/components/shared/UnsavedChangesPrompt.tsx', 'shared-modal'],
   ['/src/components/shared/MinimizeButton.tsx', 'shared-modal'],
   ['/src/components/shared/modalCloseContext.ts', 'shared-modal'],
+  ['/src/components/shared/besideWindow.ts', 'shared-modal'],
   // Modal and lazy recovery share this React-only hook. Keep recovery from
   // importing the modal implementation back through its keyboard contract.
   ['/src/components/shared/useDialogKeyboard.ts', 'shared-ui'],
+  // Used by AppSelect and by the text fields with suggestions, which are a chunk of their own.
+  ['/src/components/shared/listPlacement.ts', 'shared-ui'],
   // Unpinned, Rollup filed this 5-line hook inside the storefront page chunk (catalog-public), so POS, Sales,
   // Products, Inventory, Customers, Returns and Reports statically loaded the storefront and its legal pages.
   ['/src/utils/useDebouncedValue.ts', 'shared-ui'],
+  ['/src/utils/productSearchDelay.ts', 'shared-ui'],
+  // Modal reads the width through it; in 'app-shared', which imports Modal, that closes a cycle.
+  ['/src/utils/useViewport.ts', 'shared-ui'],
   // Dependency-free helpers shared by POS, Sales, Settings, Backup, the bell and the page host: unpinned, Rollup filed them in
   // the website editor chunk (catalog), which then loaded with the till and the sales page.
   ['/src/utils/visibilityPolling.ts', 'admin-shared-utils'],
+  // Read by the till's shift gate and by every page with a date range.
+  ['/src/components/pos/businessDayWatch.ts', 'admin-shared-utils'],
   ['/src/utils/filePicker.ts', 'admin-shared-utils'],
+  // The choices of a filter that allows several. Unpinned, Rollup filed them (and the icons lock, square and check-square) in the file picker's
+  // window, and some 45 screens then loaded that window with the page.
+  ['/src/utils/filterPicks.ts', 'admin-shared-utils'],
   // The product card and the promo strip read the one name rule at render, so it travels with the storefront utilities the Products page already loads;
   // in 'admin-shared-utils' it cost that page one more chunk (performanceBudgets).
   ['/src/components/catalog/productDetailSections.ts', 'catalog-public-utils'],
@@ -110,8 +130,8 @@ const neutralChunks: ReadonlyArray<readonly [string, string]> = [
 // These icons have consumers on both sides of a route boundary. Pinning them
 // to Login, the storefront or the import tracker creates reverse route imports.
 const crossRouteIcons = new Set([
-  'arrow-left', 'copy', 'download', 'grip-vertical', 'heart',
-  'loader-2', 'minus', 'shield-check', 'user',
+  'arrow-left', 'arrow-right-left', 'check-square', 'copy', 'download', 'grip-vertical', 'heart',
+  'loader-2', 'lock', 'minus', 'play', 'repeat', 'shield-check', 'square', 'user',
 ])
 
 export function neutralPrimitiveChunk(id: string): string | undefined {

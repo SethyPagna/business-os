@@ -122,14 +122,23 @@ check('RECONCILE infers ADD when the target total is above current', () => {
   assert.deepStrictEqual(plan.branchActions[0], { branchId: SHOP, direction: 'add', quantity: 4 })
 })
 
-check('RECONCILE infers SALE when the target total is below current', () => {
-  const plan = resolveRowStockAction(
-    { rowNumber: 6, date: '2026-08-26', action: '', branchValues: [{ branchId: WAREHOUSE, value: 3 }] },
+check('RECONCILE below current is a correction; only the word sale makes a sale (owner, 27 Dec 2026)', () => {
+  const below = (action) => resolveRowStockAction(
+    { rowNumber: 6, date: '2026-08-26', action, branchValues: [{ branchId: WAREHOUSE, value: 3 }] },
     new Map([[WAREHOUSE, 10]]),
     'reconcile',
   )
-  assert.strictEqual(plan.kind, 'sale')
-  assert.deepStrictEqual(plan.branchActions[0], { branchId: WAREHOUSE, direction: 'sale', quantity: 7 })
+  for (const action of ['', 'auto', 'count', 'lost']) {
+    const plan = below(action)
+    assert.deepStrictEqual([plan.kind, plan.saleGroupKey, plan.branchActions, plan.conflicts], ['lower', null, [{ branchId: WAREHOUSE, direction: 'lower', quantity: 7 }], []], action)
+  }
+  const add = below('add')
+  assert.strictEqual(add.kind, 'lower')
+  assert.ok(add.conflicts.some((c) => /count dropped/.test(c)), 'a row that says add and drops is held for the person')
+  for (const [action, group] of [['sale', '2026-08-26'], ['Sale 2', '2026-08-26#2']]) {
+    const plan = below(action)
+    assert.deepStrictEqual([plan.kind, plan.saleGroupKey, plan.branchActions], ['sale', group, [{ branchId: WAREHOUSE, direction: 'sale', quantity: 7 }]], action)
+  }
 })
 
 check('RECONCILE with no change is a noop', () => {

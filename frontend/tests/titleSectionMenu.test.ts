@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { createServer, transformWithEsbuild } from 'vite'
+import { createServer, transformWithEsbuild } from './viteTestServer.ts'
 import { closeBrowserFixture, closeCdpBrowser, removeBrowserProfile, waitForBrowser } from './browserProfileTeardown.ts'
 
 // The real Sidebar in headless Chrome at 360x740: the mobile title is a button that opens a compact dropdown of the page's
@@ -166,7 +166,7 @@ const pages: Array<[string, string, string[], string]> = [
   ['products', 'hub:products:products', ['products', 'stock_changes', 'stock_in_sessions', 'duplicates'], 'products'],
   ['products', 'hub:products:stock_changes', ['products', 'stock_changes', 'stock_in_sessions', 'duplicates'], 'stock-changes'],
   ['sales', 'hub:sales:returns', ['sales', 'returns', 'fees', 'reports'], 'sales'],
-  ['inventory', 'hub:inventory:sessions', ['products', 'sessions', 'tasks'], 'inventory'],
+  ['inventory', 'hub:inventory:tasks', ['products', 'tasks'], 'inventory'],
 ]
 
 async function openPage(page: string, anchor: string): Promise<void> {

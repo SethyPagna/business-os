@@ -346,8 +346,8 @@ export async function applyDatedStockCountPlan(
     const addressed = movement.addressedBranchName != null
     if (addressed) params.addressedBranchName = movement.addressedBranchName
     statements.push({
-      sql: `INSERT INTO inventory_movements (product_id, product_name, branch_id, branch_name${addressed ? ', addressed_branch_name' : ''}, movement_type, quantity, unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, user_id, user_name, created_at, batch_id)
-            VALUES (@productId, @productName, @branchId, @branchName${addressed ? ', @addressedBranchName' : ''}, @movementType, @quantity, ${lotCostSql}, NULL, ROUND(${lotCostSql} * ABS(@quantity), 4), NULL, @reason, @userId, @userName, @createdAt, ${batchIdSql})`,
+      sql: `INSERT INTO inventory_movements (product_id, product_name, branch_id, branch_name${addressed ? ', addressed_branch_name' : ''}, movement_type, quantity, unit_cost_usd, unit_cost_khr, total_cost_usd, total_cost_khr, reason, user_id, user_name, created_at, batch_id, removal_kind)
+            VALUES (@productId, @productName, @branchId, @branchName${addressed ? ', @addressedBranchName' : ''}, @movementType, @quantity, ${lotCostSql}, NULL, ROUND(${lotCostSql} * ABS(@quantity), 4), NULL, @reason, @userId, @userName, @createdAt, ${batchIdSql}, ${movement.movementType === 'remove' ? "'count'" : 'NULL'})`,
       params,
     })
     movement.batchActions.forEach((action, index) => {

@@ -29,7 +29,7 @@ export const AUDIT_OTHER_SECTION = 'other'
 export const AUDIT_SECTION_ENTITIES: Record<AuditSectionId, readonly string[]> = {
   sales: [
     'sale', 'sale_creation', 'sale_item', 'sales', 'payment_method', 'pos_address_presets',
-    'promotion', 'promotion_rule', 'promotions', 'shift_session', 'shift',
+    'promotion', 'promotion_rule', 'promotions', 'shift_session', 'shift', 'discount_request',
   ],
   products: [
     'product', 'products', 'product_group', 'product_batch', 'product_image', 'brand', 'category', 'unit',
@@ -47,7 +47,7 @@ export const AUDIT_SECTION_ENTITIES: Record<AuditSectionId, readonly string[]> =
   returns: [
     'return', 'returns', 'return_create', 'return_reason', 'return_reason_presets', 'supplier_return',
   ],
-  website: ['website', 'portal_submission', 'portal_account', 'customer_portal'],
+  website: ['website', 'portal_submission', 'portal_account', 'portal_telegram', 'customer_portal'],
   system: [
     'system', 'backup', 'file', 'note', 'audit_log', 'data-integrity', 'pending_action', 'action_history', 'read_switch',
   ],

@@ -41,7 +41,8 @@ import { withLoaderTimeout } from './utils/loaders.ts'
 import { refreshAppData } from './utils/appRefresh.ts'
 import { normalizeSettingsWriteOptions } from './utils/settingsWriteOptions.ts'
 import { isOwnSettingsWrite, sendChangedSettings } from './utils/settingsSave.ts'
-import { clearToasts, emitToast, getNotificationDuration, userChangeClearsToasts } from './components/shared/toastChannel.ts'
+import { clearToasts, emitToast, getNotificationDuration, NOTIFICATION_ALERT_MS, userChangeClearsToasts } from './components/shared/toastChannel.ts'
+import { PRODUCT_NOTES_EVENT, productNoteSentences } from './api/productNotes.ts'
 import { presentWriteError, type WriteErrorDetail } from './utils/writeErrorPresentation.ts'
 import { changeSessionDuration as applySessionDurationChange, normalizeSessionDuration, sessionDurationRefusalMessage, type SessionDurationOutcome } from './utils/sessionDurationChange.ts'
 import type { SettingsWriteOptions } from './types/settingsContracts.ts'
@@ -65,6 +66,7 @@ import {
   type AppContextCoreValue,
   type SyncContextCoreValue,
 } from './app/AppContextCore.tsx'
+import { askAgain } from './app/askAgain.ts'
 
 import { planAllowsFeature, readProductPlan, type ProductPlanSummary } from './utils/productPlan.ts'
 
@@ -202,7 +204,7 @@ type AuthResult = AppRecord & {
 type AppRuntimeApi = {
   completeGoogleOauth?: (payload: AppRecord) => Promise<AuthResult>
   getAppBootstrap?: () => Promise<BootstrapPayload>
-  getSettings?: (options?: { force?: boolean }) => Promise<AppSettings>
+  getSettings?: (options?: { force?: boolean; serverOnly?: boolean }) => Promise<AppSettings>
   login?: (payload: AppRecord) => Promise<AuthResult>
   logout?: () => Promise<unknown>
   saveSettings?: (settings: AppSettings, options: Required<SettingsWriteOptions>) => Promise<WriteConflictDetail | { success?: boolean }>
@@ -768,6 +770,16 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
   const writeBlockedNoticeAtRef = useRef(0)
   const lastNotificationRef = useRef<{ message: string; type: string; at: number }>({ message: '', type: '', at: 0 })
   const syncErrorLogAtRef = useRef<Record<string, number>>({})
+  /** Above 0: a start or sign-in ended without the shop's settings, or another device changed them. Each call asks anew; only the server's own answer ends it. */
+  const [settingsOwed, setSettingsOwed] = useState(0)
+  /** Counts what is newer than any read already under way: the shop's answer, a save here, a change elsewhere. Such a read is old when it ends and is dropped. */
+  const settingsNews = useRef(0)
+  /** The settings may have changed elsewhere: every read under way is old now, and the server is asked. */
+  const askForSettings = useCallback(() => {
+    settingsNews.current += 1
+    setSettingsOwed((count) => count + 1)
+  }, [])
+  const connectionDropped = useRef(false)
   const [authReady, setAuthReady] = useState(() => {
     if (publicMode) return true
     const hasStoredSession = !!getStoredUserPayload()
@@ -862,15 +874,20 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
   const readAppBootstrap = useCallback((label = 'App bootstrap'): Promise<BootstrapPayload | null> => {
     const api = getAppApi()
     if (typeof api.getAppBootstrap !== 'function') return Promise.resolve(null)
+    const asked = settingsNews.current
     return withLoaderTimeout(
       () => api.getAppBootstrap?.(),
       label,
       APP_BOOTSTRAP_TIMEOUT_MS,
-    ).then((payload) => payload || null).catch(() => null)
+    ).then((payload) => {
+      // Its settings are older than what came in the meantime.
+      if (asked !== settingsNews.current) askForSettings()
+      return payload || null
+    }).catch(() => null)
   }, [])
 
   // Settings (defined before any useEffect that uses it).
-  const loadSettings = useCallback(async (options: { force?: boolean } = {}): Promise<AppSettings> => {
+  const loadSettings = useCallback(async (options: { force?: boolean; serverOnly?: boolean } = {}): Promise<AppSettings> => {
     try {
       const hasAuthSession = !!getStoredUserPayload()
       if (!hasAuthSession) {
@@ -884,15 +901,22 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
         return fallbackSettings
       }
       const api = getAppApi()
+      const asked = settingsNews.current
       const serverSettings = await withLoaderTimeout(
-        () => api.getSettings?.({ force: options?.force === true }),
+        () => api.getSettings?.({ force: options?.force === true, serverOnly: options?.serverOnly === true }),
         'App settings',
         APP_SETTINGS_LOAD_TIMEOUT_MS,
       )
+      // Whoever presses for the newest values gets them; the page itself waits for the asking.
+      if (asked !== settingsNews.current) return options?.force && serverSettings && Object.keys(serverSettings).length ? mergeSettingsWithDeviceOverrides(serverSettings) : settingsRef.current
       // A transient mirrored/offline read can legitimately resolve to an
       // empty object before its local cache is hydrated. Do not replace an
       // already-rendered settings form with that empty payload: it makes the
       // Settings page appear to reset until the user manually refreshes.
+      if (options?.serverOnly && serverSettings && Object.keys(serverSettings).length) {
+        settingsNews.current += 1
+        setSettingsOwed(0)
+      }
       const currentSettings = settingsRef.current && typeof settingsRef.current === 'object' ? settingsRef.current : {}
       const sourceSettings = serverSettings && Object.keys(serverSettings).length
         ? serverSettings
@@ -919,6 +943,19 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
       return fallbackSettings
     }
   }, [])
+
+  // A start the database missed leaves this device's old copy or the built-in values: another rate, no tax, other payment methods. Nothing
+  // may be sold with them for longer than it takes to ask again.
+  const signedIn = !!user
+  useEffect(() => {
+    if (!settingsOwed || !signedIn) return undefined
+    return askAgain(() => loadSettings({ serverOnly: true }))
+  }, [loadSettings, settingsOwed, signedIn])
+  // The device's copy first and to its end: an old copy that comes late must not cover the answer of the asking.
+  const startWithoutSettings = useCallback(async () => {
+    await loadSettings()
+    setSettingsOwed((count) => count + 1)
+  }, [loadSettings])
 
   type LocalBusinessStateResetOptions = {
     clearAuth?: boolean
@@ -1042,6 +1079,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
     )
 
     setSettings(mergedSettings)
+    if (Object.keys(payloadSettings).length) settingsNews.current += 1
     // The offline, invalid-session and recovery fallbacks carry no system block: keep the plan already known rather than reading it as "everything allowed".
     const bootstrapPlan = readProductPlan(safePayload?.system)
     if (bootstrapPlan) setProductPlan(bootstrapPlan)
@@ -1312,12 +1350,15 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
       if (notePermissionRefreshIntent(permissionRefreshRef.current, detail, { userId: user?.id, roleId })) {
         schedulePermissionRefresh()
       }
+      // Settings changes from other devices apply immediately; no reload needed.
+      // A resume with the socket open throughout missed no settings push.
+      // A save made in this tab is not re-read: its answer already carried the
+      // saved values (see saveSettings). A timer of its own: the scheduler below
+      // keeps only the newest event of a channel, and a change must not be lost.
+      if (channel === 'settings' && detail.reason !== FOREGROUND_RESUME_REASON && !detail.ownSettingsWrite) {
+        window.setTimeout(() => { if (!isOwnSettingsWrite(detail.payload)) askForSettings() }, SYNC.EVENT_DEBOUNCE_MS)
+      }
       syncScheduler.schedule(channel, isRemoteSyncUpdate(detail), detail.source || null, (source) => {
-        // Settings changes from other devices apply immediately; no reload needed.
-        // A resume with the socket open throughout missed no settings push.
-        // A save made in this tab is not re-read: its answer already carried the
-        // saved values (see saveSettings).
-        if (channel === 'settings' && detail.reason !== FOREGROUND_RESUME_REASON && !detail.ownSettingsWrite && !isOwnSettingsWrite(detail.payload)) loadSettings().catch(() => {})
         setSyncChannel({
           channel,
           ts: Date.now(),
@@ -1330,7 +1371,13 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
     const onStatus = (e: Event) => {
       const detail = eventDetail<{ connected?: boolean }>(e)
       setSyncConnected(detail.connected === true)
-      if (detail.connected === true) setSyncServerUnreachable(false)
+      if (detail.connected !== true) connectionDropped.current = true
+      else {
+        setSyncServerUnreachable(false)
+        // A change made while the connection was down was never told.
+        if (connectionDropped.current) askForSettings()
+        connectionDropped.current = false
+      }
     }
     // websocket.ts announces every open and close as sync:status (onStatus
     // above). Until F2 this also polled isWSConnected() every 500 ms and then
@@ -1421,6 +1468,9 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
         id: noticeId,
       })
     }
+    const onProductNotes = (e: Event) => {
+      for (const message of productNoteSentences(eventDetail(e), t)) emitToast({ message, type: 'info', duration: NOTIFICATION_ALERT_MS })
+    }
     const onUnauthorized = (e: Event) => {
       const detail = eventDetail<{ error?: string }>(e)
       const message = detail.error || 'Please sign in again to continue.'
@@ -1480,6 +1530,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
     window.addEventListener('runtime:version-mismatch', onRuntimeMismatch)
     window.addEventListener('sync:conflict', onConflict)
     window.addEventListener('auth:unauthorized', onUnauthorized)
+    window.addEventListener(PRODUCT_NOTES_EVENT, onProductNotes)
     return () => {
       disposed = true
       if (permissionRefreshTimerRef.current != null) {
@@ -1497,6 +1548,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
       window.removeEventListener('runtime:version-mismatch', onRuntimeMismatch)
       window.removeEventListener('sync:conflict', onConflict)
       window.removeEventListener('auth:unauthorized', onUnauthorized)
+      window.removeEventListener(PRODUCT_NOTES_EVENT, onProductNotes)
       syncScheduler.dispose()
     }
   }, [applyBootstrapPayload, handleUnauthorizedSession, loadSettings, publicMode, readAppBootstrap, t, user])
@@ -1535,11 +1587,11 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
       if (!isActorReadScopeCurrent(otpScope, false)) return
       if (bootstrap?.unauthorized) {
         await handleUnauthorizedSession(bootstrap.authError || 'Please sign in again to continue.')
-      } else if (bootstrap) {
+      } else if (bootstrap && !bootstrap.offline) {
         await applyBootstrapPayload(bootstrap, { fallbackUser: safeUser })
       } else {
         setUser(safeUser)
-        await loadSettings()
+        await startWithoutSettings()
       }
       if (isActorSessionQuarantined() || otpMarker !== actorSessionReconciliationMarker()) return
       setAuthReady(true)
@@ -1552,7 +1604,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
     }
     window.addEventListener('otp:login', handleOtpLogin)
     return () => window.removeEventListener('otp:login', handleOtpLogin)
-  }, [applyBootstrapPayload, handleUnauthorizedSession, loadSettings, readAppBootstrap])
+  }, [applyBootstrapPayload, handleUnauthorizedSession, readAppBootstrap, startWithoutSettings])
 
   // S-auth4b owner requirement (27 Sep 2026): whichever way this account got
   // here -- a sign-in payload without the flag, a session from before it, or
@@ -1686,10 +1738,12 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
               .then(async (bootstrap) => {
                 if (!bootstrap) {
                   runStartupHealthProbe()
+                  void startWithoutSettings()
                   return
                 }
                 if (bootstrap?.offline) {
                   setSyncServerUnreachable(true)
+                  void startWithoutSettings()
                   return
                 }
                 if (bootstrap?.unauthorized) {
@@ -1737,7 +1791,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
     
     // Start discovery in background (no await, doesn't block UI render)
     discoverSyncUrl()
-  }, [applyBootstrapPayload, handleUnauthorizedSession, publicMode, readAppBootstrap, syncUrl, loadSettings])
+  }, [applyBootstrapPayload, handleUnauthorizedSession, publicMode, readAppBootstrap, startWithoutSettings, syncUrl, loadSettings])
 
   // Theme and CSS variables.
   useEffect(() => {
@@ -1900,6 +1954,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
         'nav.fixed',
         'nav[class*="fixed bottom"]',
         'nav[class*="bottom-0"]',
+        '.top-edge', // index.html: the strip whose colour an installed iPhone or iPad reads for the top of the page
       ]
       const allSidebarSels = [
         ...sidebarSels,
@@ -1984,10 +2039,10 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
     if (!isActorReadScopeCurrent(loginScope, false)) return
     if (bootstrap?.unauthorized) {
       await handleUnauthorizedSession(bootstrap.authError || 'Please sign in again to continue.')
-    } else if (bootstrap) {
+    } else if (bootstrap && !bootstrap.offline) {
       await applyBootstrapPayload(bootstrap, { fallbackUser: nextUser })
     } else {
-      await loadSettings()
+      await startWithoutSettings()
     }
     if (isActorSessionQuarantined() || loginMarker !== actorSessionReconciliationMarker()) return
     setAuthReady(true)
@@ -1995,7 +2050,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
     // not the settings state var, to pick up what was just loaded.
     setSignInEpoch((epoch) => epoch + 1)
     setPage(resolveAdminLandingPage(settingsRef.current.default_landing_page))
-  }, [applyBootstrapPayload, handleUnauthorizedSession, loadSettings, readAppBootstrap])
+  }, [applyBootstrapPayload, handleUnauthorizedSession, readAppBootstrap, startWithoutSettings])
 
   const login = useCallback(async (username: string, password: string, sessionDuration = 'session', organization = ''): Promise<AuthResult> => {
     try {
@@ -2369,6 +2424,7 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
         // here, in the ref at once (a save made before the next render must diff
         // against them) and in state, so nothing is re-read from the server.
         const adopted = { ...serverUpdates, ...workerNormalised }
+        settingsNews.current += 1
         settingsRef.current = { ...settingsRef.current, ...adopted }
         setSettings((prev) => ({ ...prev, ...adopted }))
       }

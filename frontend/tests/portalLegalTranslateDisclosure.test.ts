@@ -35,14 +35,14 @@ for (const fact of [/ចិនសាមញ្ញ/, /ចិនប្រពៃណ�
 assert.equal(PORTAL_LEGAL_EN.portal_legal_privacy_translate_h, 'Translation')
 // Nobody has verified in a browser who writes googtrans: this site does, and Google's widget sets it too. The text must say both and neither alone.
 const EN_POLICY_WRITERS = /This site and the Google translation script set the googtrans cookie to remember that choice\. This site deletes that cookie when you go back to Khmer or English, or when translation is paused\./
-const KM_POLICY_WRITERS = /គេហទំព័រនេះ និងស្គ្រីបបកប្រែរបស់ Google កំណត់ខូឃី googtrans ដើម្បីចងចាំជម្រើសនោះ។ គេហទំព័រនេះលុបខូឃីនោះ ពេលអ្នកត្រឡប់ទៅភាសាខ្មែរ ឬអង់គ្លេស ឬពេលការបកប្រែត្រូវបានផ្អាក។/
+const KM_POLICY_WRITERS = /គេហទំព័រនេះ និងស្គ្រីបបកប្រែរបស់ Google កំណត់ Cookie googtrans ដើម្បីចងចាំជម្រើសនោះ។ គេហទំព័រនេះលុប Cookie នោះ ពេលអ្នកត្រឡប់ទៅភាសាខ្មែរ ឬអង់គ្លេស ឬពេលការបកប្រែត្រូវបានផ្អាក។/
 assert.match(PORTAL_LEGAL_EN.portal_legal_cookies_third_b, EN_POLICY_WRITERS)
 assert.doesNotMatch(PORTAL_LEGAL_EN.portal_legal_cookies_third_b, /Google's script reads it/, 'nobody verified that Google only reads it')
 assert.doesNotMatch(PORTAL_LEGAL_EN.portal_legal_cookies_third_b, /which sets the googtrans cookie/, 'Google alone does not set googtrans')
 assert.doesNotMatch(PORTAL_LEGAL_EN.portal_legal_cookies_third_b, /This site (?:itself )?writes the googtrans/, 'the site is not the only writer')
 assert.match(PORTAL_LEGAL_KM.portal_legal_cookies_third_b, KM_POLICY_WRITERS)
-assert.doesNotMatch(PORTAL_LEGAL_KM.portal_legal_cookies_third_b, /ដែលកំណត់ខូឃី googtrans/)
-assert.doesNotMatch(PORTAL_LEGAL_KM.portal_legal_cookies_third_b, /គេហទំព័រនេះ(?:ផ្ទាល់)?សរសេរខូឃី googtrans/, 'the site is not the only writer')
+assert.doesNotMatch(PORTAL_LEGAL_KM.portal_legal_cookies_third_b, /ដែលកំណត់ Cookie googtrans/)
+assert.doesNotMatch(PORTAL_LEGAL_KM.portal_legal_cookies_third_b, /គេហទំព័រនេះ(?:ផ្ទាល់)?សរសេរ Cookie googtrans/, 'the site is not the only writer')
 // The writers sentence is one sentence of the paragraph: exactly one sentence may mention googtrans, so a second one cannot be added unnoticed.
 const EN_SENTENCES = (text: string) => text.split(/\.\s+|\.$|;/).filter(Boolean)
 const KM_SENTENCES = (text: string) => text.split(/។|;/).map((part) => part.trim()).filter(Boolean)
@@ -69,8 +69,8 @@ assert.notEqual(policyClauseKm, PORTAL_LEGAL_KM.portal_legal_cookies_third_b, 'c
 assert.doesNotMatch(policyClauseKm, KM_POLICY_WRITERS, 'control: a contradicting clause inside the Khmer policy sentence is rejected')
 const siteAloneEn = PORTAL_LEGAL_EN.portal_legal_cookies_third_b.replace('This site and the Google translation script set the googtrans cookie', 'This site writes the googtrans cookie')
 const googleAloneEn = PORTAL_LEGAL_EN.portal_legal_cookies_third_b.replace('This site and the Google translation script set the googtrans cookie', 'The Google translation script sets the googtrans cookie')
-const siteAloneKm = PORTAL_LEGAL_KM.portal_legal_cookies_third_b.replace('គេហទំព័រនេះ និងស្គ្រីបបកប្រែរបស់ Google កំណត់ខូឃី', 'គេហទំព័រនេះសរសេរខូឃី')
-const googleAloneKm = PORTAL_LEGAL_KM.portal_legal_cookies_third_b.replace('គេហទំព័រនេះ និងស្គ្រីបបកប្រែរបស់ Google កំណត់ខូឃី', 'ស្គ្រីបបកប្រែរបស់ Google កំណត់ខូឃី')
+const siteAloneKm = PORTAL_LEGAL_KM.portal_legal_cookies_third_b.replace('គេហទំព័រនេះ និងស្គ្រីបបកប្រែរបស់ Google កំណត់ Cookie', 'គេហទំព័រនេះសរសេរ Cookie')
+const googleAloneKm = PORTAL_LEGAL_KM.portal_legal_cookies_third_b.replace('គេហទំព័រនេះ និងស្គ្រីបបកប្រែរបស់ Google កំណត់ Cookie', 'ស្គ្រីបបកប្រែរបស់ Google កំណត់ Cookie')
 assert.notEqual(siteAloneEn, PORTAL_LEGAL_EN.portal_legal_cookies_third_b, 'control: the site-alone EN replacement changed the text')
 assert.notEqual(googleAloneEn, PORTAL_LEGAL_EN.portal_legal_cookies_third_b, 'control: the Google-alone EN replacement changed the text')
 assert.notEqual(siteAloneKm, PORTAL_LEGAL_KM.portal_legal_cookies_third_b, 'control: the site-alone KM replacement changed the text')
@@ -189,7 +189,7 @@ for (const file of storefrontModules()) {
     assert.ok(retiredKeyUseProblems(withExtra(extra)).length > 0, `control: a first-paint file that ${label} is reported, so the removal-only exemption would not apply`)
   }
 }
-const CODE_FREE_ROWS = new Set(['bos_portal', 'googtrans', 'App-shell/static caches', 'businessos_device_settings', 'businessos_public_asset_base_url'])
+const CODE_FREE_ROWS = new Set(['bos_portal', 'bos_portal_tg', 'googtrans', 'App-shell/static caches', 'businessos_device_settings', 'businessos_public_asset_base_url'])
 const everyKeyInSrc = new Set(keysInCode.keys())
 for (const row of LEGAL_STORAGE_ROWS) {
   if (CODE_FREE_ROWS.has(row.name)) continue

@@ -33,6 +33,8 @@ export interface ReceiptBlock {
    */
   body?: ReactNode
   onClick?: (el: HTMLElement) => void
+  /** The card holds links, so it is pressed as a block and not as a button around them. */
+  linked?: boolean
   selected?: boolean
   /**
    * Set a memo block apart from arithmetic totals. Credit is already included
@@ -260,6 +262,18 @@ export default function ReceiptSheet({ blocks, centered = false, className = '' 
         const stateProps = {
           'data-segment-selected': block.selected ? 'true' : undefined,
           'data-segment-highlight': block.highlight ? 'true' : undefined,
+        }
+        if (clickable && block.linked) {
+          return (
+            <div key={block.key} role="button" tabIndex={0} className={cls} {...stateProps} onClick={(e) => block.onClick?.(e.currentTarget)}
+              onKeyDown={(e) => {
+                if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
+                e.preventDefault()
+                block.onClick?.(e.currentTarget)
+              }}>
+              {body}
+            </div>
+          )
         }
         return clickable ? (
           <button key={block.key} type="button" className={cls} {...stateProps} onClick={(e) => block.onClick?.(e.currentTarget)}>

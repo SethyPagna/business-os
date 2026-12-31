@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import BulkFieldChangeDialog from '../shared/BulkFieldChangeDialog.tsx'
 import ReplacementChoiceList from './ReplacementChoiceList.tsx'
 import { beginSingleAction, finishSingleAction } from '../../utils/actionGuards.ts'
+import { formatMoneyNumber } from '../../utils/displayMoney.ts'
 import {
   buildReturnBulkPayload,
   countConditionalMatches,
@@ -142,7 +143,7 @@ export default function ReturnsBulkActionModal({ rows, scope, tr, fmtUSD, loadOu
     return tr(`return_type_${value}`, fallback)
   }
   const pick = (apply: (value: string) => void) => (value: string) => { setTouched(true); apply(value) }
-  const money = fmtUSD || ((value: number) => `$${value.toFixed(2)}`)
+  const money = fmtUSD || ((value: number) => `$${formatMoneyNumber(value)}`)
   const canApply = !saving && !!matches && !!source && !!target && source !== target && rows.length <= RETURN_BULK_LIMIT && lookup !== 'loading' && answersReady
 
   return (

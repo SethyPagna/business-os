@@ -133,11 +133,11 @@ test('data pages render the ONE shared StatsStrip and use their intended initial
   for (const [label, rel] of pages) {
     const src = read(rel)
     assert.ok(src.includes('<StatsStrip'), `${label} must render the shared strip`)
-    assert.match(src, /useState<DateTimeRange>\(\(\) => (?:todayDateTimeRange\(\)|statsPresetRange\('today'\))\)/, `${label} starts on the current business Today`)
+    assert.match(src, /= useTodayRange\(\)/, `${label} starts on the current business Today`)
   }
   const reports = read('src/components/sales/ReportsHub.tsx')
-  assert.ok(reports.includes('todayDateTimeRange'), 'Reports hub imports the shared business-day range helper')
-  assert.ok(reports.includes('useState<DateTimeRange>(() => todayDateTimeRange())'), 'Reports hub starts on an actionable Today range')
+  assert.ok(reports.includes('const [range, setRange] = useTodayRange()'), 'Reports hub starts on an actionable Today range')
+  assert.match(read('src/components/shared/useTodayRange.ts'), /useState<DateTimeRange>\(\(\) => todayDateTimeRange\(\)\)/, 'the shared hook opens on the business-day Today')
   // Dashboard keeps its own range card, so it passes cards only -- but it
   // must still be the SAME component, not the old MiniStat grid or the
   // KPI portal sheet for period cards.
@@ -300,7 +300,8 @@ test('Part 564: the top date range drives the LIST too on Sales/Returns/Fees (on
   assert.ok(!/const \[fromDate/.test(fees) && !/const \[toDate/.test(fees), 'Fees no longer keeps from/to date state')
   assert.match(fees, /getFeesRequest\(\{[^}]*\.\.\.feeRangeParams\(stripRange\)/, 'the Fees list uses the shared date/time scope')
   assert.match(fees, /getFeesReport\(\{[^}]*\.\.\.feeRangeParams\(stripRange\)/, 'the Fees statistics use the same date/time scope')
-  assert.match(fees, /getAllFeesForExport\(scope === 'filtered' \? \{[^}]*\.\.\.feeRangeParams\(stripRange\)/, 'the filtered Fees export uses the same date/time scope')
+  assert.match(fees, /pageRange=\{stripRange\}/, 'the Fees export starts at the same dates')
+  assert.match(fees, /bounds = feeRangeParams\(range\)/, 'and reads them the same way')
 })
 
 test('Sales statistics keep COGS, gross profit, and permitted expenses visible', () => {
@@ -342,6 +343,15 @@ test('Part 564: headline + day-group counts count only what the money counts', (
   assert.ok(/section\.items\.filter\(isCountedSale\)/.test(salesSurface), 'Sales day headers show the money-counting count')
   const returnsSurface = read('src/components/returns/ReturnsListSurface.tsx')
   assert.ok(/section\.items\.filter\(isCountedReturn\)/.test(returnsSurface), 'Returns day headers exclude cancelled from the count')
+
+  const returnsPage = read('src/components/returns/Returns.tsx')
+  const counted = returnsPage.match(/const isCountedReturn = useCallback\(\(ret: ReturnRow\) => (.+), \[\]\)/)
+  assert.ok(counted, 'the page says which returns count')
+  const counts = new Function('ret', `return ${counted[1].replace(/\(ret as \{ status\?: string \}\)/, 'ret')}`) as (ret: object) => boolean
+  assert.deepEqual([{}, { status: 'completed', sale_cancelled: 0 }, { status: 'cancelled' }, { status: 'completed', sale_cancelled: 1 }].map((ret) => counts(ret)), [true, true, false, false],
+    'a day counts neither a cancelled return nor a return whose sale was cancelled, as the totals do')
+  assert.equal((returnsSurface.match(/<SaleCancelledTag ret=\{ret\} tr=\{tr\} \/>/g) || []).length, 2, 'the row says so, on a phone and on a computer')
+  assert.match(returnsPage, /syncChannel\.channel === 'returns' \|\| syncChannel\.channel === 'sales'\) void loadStatsStrip\(\)/, 'cancelling a sale reloads the totals of the Returns page')
 })
 
 test('Part 552: report headers keep exactly four controls; hub tabs fit; branch merges', () => {
@@ -367,9 +377,9 @@ test('Part 552: report headers keep exactly four controls; hub tabs fit; branch 
   // are in the one filter menu at every width (user: "the various options
   // into filtermenu"), which is what gave the search box back its room. The
   // invariant that still matters is that they reach the user through the
-  // shared ControlRow's menu rather than being dropped; reportsHub.test.ts
+  // control row's menu rather than being dropped; reportsHub.test.ts
   // pins the "nothing is dropped at any tier" side of it.
-  assert.ok(hub.includes('<ControlRow'), 'the hub renders the shared ControlRow')
+  assert.ok(hub.includes('reports-desktop-controls'), 'the hub renders its control row')
   assert.ok(/rows=\{filterRows\}/.test(hub), 'the branch/status/method choices reach the user through the filter menu')
 
   // The hub tab row fits one row on phones: equal grid cells with complete,

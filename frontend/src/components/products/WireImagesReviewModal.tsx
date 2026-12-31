@@ -3,8 +3,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import ImagePlus from 'lucide-react/dist/esm/icons/image-plus.js'
 import Loader2 from 'lucide-react/dist/esm/icons/loader-2.js'
 import AlertCircle from 'lucide-react/dist/esm/icons/alert-circle.js'
-import Unlink from 'lucide-react/dist/esm/icons/unlink.js'
+import Undo2 from 'lucide-react/dist/esm/icons/undo-2.js'
 import Modal from '../shared/Modal'
+import { photosBeforeRun } from './wireImagesUndo.ts'
 
 type Translate = (key: string, fallback?: string) => string | undefined
 
@@ -36,6 +37,7 @@ export type WireImagesPreview = {
 
 type ApplyResult = { success?: boolean; error?: string; updated?: number; imagesAttached?: number }
 type UnwireResult = { success?: boolean; error?: string; cleared?: number }
+type UndoResult = { success: true; error?: string; undone: number }
 
 interface WireImagesReviewModalProps {
   t?: Translate
@@ -83,8 +85,8 @@ export default function WireImagesReviewModal({
   const [preview, setPreview] = useState<WireImagesPreview | null>(null)
   const [excludedIds, setExcludedIds] = useState<Set<number>>(new Set())
   const [acknowledged, setAcknowledged] = useState(false)
-  const [result, setResult] = useState<ApplyResult | UnwireResult | null>(null)
-  const [showUnwire, setShowUnwire] = useState(false)
+  const [result, setResult] = useState<ApplyResult | UndoResult | null>(null)
+  const [lastRun, setLastRun] = useState<WireImageChange[]>([])
   const mountedRef = useRef(true)
   const firstLoadRef = useRef(true)
 
@@ -139,24 +141,22 @@ export default function WireImagesReviewModal({
     setResult(applied || null)
     // Re-scan after a real write so the list reflects what is now stored
     // rather than what was pending a moment ago.
-    if (applied?.success !== false && (applied?.updated || 0) > 0) runPreview()
+    if (applied?.success !== false && (applied?.updated || 0) > 0) {
+      setLastRun(selectedChanges)
+      runPreview()
+    }
   }
 
-  // Unwire is intentionally scoped to the rows ON SCREEN -- the ones this
-  // preview just showed as wired-or-changing. A "detach everything in the
-  // catalog" button one click away from a review list is how someone
-  // clears photos they never meant to touch.
-  const wiredProductIds = useMemo(
-    () => changes.filter((change) => change.replaces).map((change) => change.productId),
-    [changes],
-  )
-
-  const handleUnwire = async () => {
+  // Works on the rows of the run, which the list above no longer holds. A step that failed stays open for one more press.
+  const handleUndoRun = async () => {
     setResult(null)
-    const cleared = await onUnwire(selectedChanges.map((change) => change.productId))
+    const { restore, detach } = photosBeforeRun(lastRun)
+    const restored = !restore.length || (await onConfirmWire(restore))?.success === true
+    const detached = restored && (!detach.length || (await onUnwire(detach))?.success === true)
     if (!mountedRef.current) return
-    setResult(cleared || null)
-    if (cleared?.success !== false) runPreview()
+    if (detached) setResult({ success: true, undone: lastRun.length })
+    setLastRun(detached ? [] : restored ? lastRun.filter((change) => detach.includes(change.productId)) : lastRun)
+    if (restored) runPreview()
   }
 
   const counts = preview?.counts
@@ -165,7 +165,7 @@ export default function WireImagesReviewModal({
   ))
 
   return (
-    <Modal title={T('wire_images_title', 'Wire images to products')} onClose={onClose} size="lg" unsavedChanges="read-only">
+    <Modal title={T('wire_images_title', 'Wire images to products')} onClose={onClose} size="lg" unsavedChanges="read-only" closeDisabled={working}>
       <div className="space-y-4 text-sm text-gray-700 dark:text-gray-300">
         <div className="flex items-start gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-900/50 dark:bg-blue-950/20">
           <ImagePlus className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
@@ -310,9 +310,8 @@ export default function WireImagesReviewModal({
             <p>
               {result.success === false
                 ? result.error || T('failed', 'Failed')
-                : 'cleared' in result
-                  ? T('wire_images_unwired_summary', 'Detached photos from {count} product(s). The files are still in your Library.')
-                    .replace('{count}', String((result as UnwireResult).cleared || 0))
+                : 'undone' in result
+                  ? T('wire_images_undone', '{count} product(s) have the photos they had before.').replace('{count}', String(result.undone))
                   : T('wire_images_applied_summary', 'Attached {images} photo(s) to {products} product(s).')
                     .replace('{images}', String((result as ApplyResult).imagesAttached || 0))
                     .replace('{products}', String((result as ApplyResult).updated || 0))}
@@ -343,40 +342,21 @@ export default function WireImagesReviewModal({
           </span>
         </label>
 
-        {/* Detach is behind its own disclosure rather than sitting next to
-            Confirm. It is the undo for this feature -- needed, because
-            wiring applies across the whole catalog at once and undoing it
-            product by product is not realistic -- but it is destructive to
-            what is on screen, so it should not be a neighbour of the
-            primary button. */}
-        {wiredProductIds.length > 0 && (
-          <details
-            className="rounded-lg border border-gray-200 p-3 dark:border-gray-700"
-            onToggle={(event) => setShowUnwire((event.currentTarget as HTMLDetailsElement).open)}
-          >
-            <summary className="cursor-pointer text-xs font-medium text-gray-600 dark:text-gray-400">
-              {T('wire_images_unwire_toggle', 'Detach photos instead')}
-            </summary>
-            {showUnwire && (
-              <div className="mt-2 space-y-2">
-                <p className="text-xs text-gray-500 dark:text-gray-400">
-                  <Sentences text={T(
-                    'wire_images_unwire_hint',
-                    'Removes the link between the checked products and their photos. The files stay in your Library, so you can fix the filenames and wire them again.',
-                  )} />
-                </p>
-                <button
-                  type="button"
-                  onClick={handleUnwire}
-                  disabled={!selectedChanges.length || working}
-                  className="flex items-center gap-2 rounded-lg border border-red-300 px-3 py-1.5 text-sm text-red-700 hover:bg-red-50 disabled:opacity-40 dark:border-red-900/50 dark:text-red-300 dark:hover:bg-red-950/30"
-                >
-                  <Unlink className="h-4 w-4" />
-                  {T('wire_images_unwire_confirm', 'Detach photos from {count} product(s)').replace('{count}', String(selectedChanges.length))}
-                </button>
-              </div>
-            )}
-          </details>
+        {lastRun.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-200 p-3 dark:border-gray-700">
+            <p className="min-w-0 flex-1 basis-48 text-xs text-gray-500 dark:text-gray-400">
+              {T('wire_images_undo_hint', 'Undo gives these products the photos they had before. No file is deleted.')}
+            </p>
+            <button
+              type="button"
+              onClick={handleUndoRun}
+              disabled={working}
+              className="flex items-center gap-2 rounded-lg border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-40 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
+            >
+              <Undo2 className="h-4 w-4" />
+              {T('wire_images_undo_run', 'Undo: {count} product(s)').replace('{count}', String(lastRun.length))}
+            </button>
+          </div>
         )}
 
         {/* Sticky footer, same pattern as ZeroQuantityCleanupModal's. */}
@@ -391,13 +371,6 @@ export default function WireImagesReviewModal({
               : T('wire_images_confirm_count', 'Attach {images} photo(s) to {products} product(s)')
                 .replace('{images}', String(selectedImageCount))
                 .replace('{products}', String(selectedChanges.length))}
-          </button>
-          <button
-            onClick={onClose}
-            disabled={working}
-            className="rounded-lg border border-gray-300 px-4 py-2 text-sm text-gray-600 disabled:opacity-40 dark:border-gray-600 dark:text-gray-300"
-          >
-            {T('cancel', 'Cancel')}
           </button>
         </div>
       </div>

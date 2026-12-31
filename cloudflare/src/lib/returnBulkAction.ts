@@ -1,9 +1,10 @@
-import { executeStockTransaction, stockTransactionStatementCount } from './stockTransaction'
+import { PRICE_NEEDS_OK, stockTransactionStatementCount, stoppedForPrice } from './stockTransaction'
+import { executeGoodsMove, goodsOrigins, type GoodsOrigin, type ProductNotes } from './removedProducts'
 import { productStockGuardStatement, productStockGuardError } from './productStockGuard'
 import { getDb, type D1Compat } from './db'
 import type { Env } from '../index'
 import type { SessionUser } from './auth'
-import { getActionTier } from './permissions'
+import { getActionTier, isAdminControlUser } from './permissions'
 import { getPlanLimits } from './planTier'
 import { bumpVersions } from './cache'
 import { RETURN_WRITE_CACHE_NAMESPACES } from './returnCacheVersions'
@@ -14,13 +15,17 @@ import { parseSaleItemPricing } from './saleItemPricing'
 import { validateCustomerReturnRestorationCohortV1, validateCustomerReturnRestorationMemberV1,
   type CustomerReturnRestorationV1 } from './customerReturnEntitlement'
 import { multiplyMoney4, sellingPriceCeilCent, subtractDecimalSum } from './moneyPrecision'
-import { canSetSalePrice, firstDisallowedReplacementPrice, RETURN_REPLACEMENT_PRICE_REFUSAL, type ReplacementPriceLine } from './returnReplacementPrice'
+import { knownCostUsd } from './discountLimit'
+import { judgeReplacementPrices, RETURN_REPLACEMENT_PRICE_REFUSAL, type ReplacementPriceLine } from './returnReplacementPrice'
 import {
   assertReturnCreateCapacity, ReturnCapacityError, type ReturnCapacityParams,
 } from './returnCreateAction'
-import { importedReturnLines } from './saleTransitions'
+import { DAMAGED_STOCK_NO_ROOM, datesStillOut, importedReturnLines, soldDamagedLotRefusal, soldDamagedLotStatements, soldDateColumnsSql, type SoldDateRow } from './saleTransitions'
+import { wentBackToDamagedStock, type ReturnLotSplit } from './returnsStock'
+import { type RefundColumns, REFUND_COLUMNS, RefundPartsError, requestedRefund, storedRefund } from './refundParts'
+import { refundPaymentsKey, type RefundPartInput, ReturnExchangeError } from './returnExchangeIntent'
 import {
-  carriesRetiredReturnLabel, planReturnMoney, readSalesReturnMoney, saleReturnMoney, saleReturnMoneySql, type SaleReturnMoney, RETURN_REOPENS_PAID_SALE_DEBT, RETURN_REOPENS_PAID_SALE_DEBT_ERROR, ReturnMoneyError,
+  carriesRetiredReturnLabel, planReturnMoney, readSalesReturnMoney, refundCashUsd, saleReturnMoney, saleReturnMoneySql, type SaleReturnMoney, RETURN_REOPENS_PAID_SALE_DEBT, RETURN_REOPENS_PAID_SALE_DEBT_ERROR, ReturnMoneyError,
   saleReturnRecordWord, saleReturnStateSql, saleReturnTagStatement,
 } from './returnRefundSplit'
 import { paymentCoversSaleTotal, saleStoredState, type SaleReturnState } from './saleStatusResolution'
@@ -40,6 +45,8 @@ export const RETURN_BULK_LIMIT = 25
 // callCounting: statementsUsed is in D1 calls and the whole batch is one call (lib/callCounting.ts); absent or false is the statement count.
 export type ReturnBulkQueryBudget = { statementsUsed(): number; reserveStatements: number; callCounting?: boolean }
 const RETURN_BULK_MOVEMENT_LIMIT = 256
+// The column default of sales and returns (0001_init.sql), as in routes/returns.ts: only for a sale and a return that both carry no rate.
+const DEFAULT_EXCHANGE_RATE = 4100
 
 type Row = Record<string, unknown>
 type Statement = { sql: string; params: Record<string, unknown> }
@@ -59,6 +66,8 @@ type BulkRequest = {
     // Cancelling a return that has replacement units still with the customer (6.0.958): the returns the till made to take those units back,
     // [] when the replacement stays. Sorted and unique. Absent on every other request.
     replacement?: ReplacementChoice
+    // Bringing a return back that now pays back another amount (planStatusMoney): how it is paid. Absent on every other request.
+    refund_payments?: RefundPartInput[]
   }>
   // A check that writes nothing (6.0.964): the cancel is planned, validated and sized exactly as it would be applied, then answered without a write.
   dry_run?: true
@@ -82,11 +91,16 @@ type ReturnItem = Row & {
   cost_price_khr: number | null
   return_to_stock: number | null
   stock_action: string | null
+  /** Set only on a line whose units went back into the held lot they were sold from. */
+  sold_damaged_lot_id: number | null
 }
 
 type Allocation = {
   id: number
   return_item_id: number
+  sale_item_id: number | null
+  /** How many received dates the sold line drew from; read only when a return comes back. */
+  line_dates?: number
   batch_id: number
   branch_id: number | null
   quantity: number
@@ -101,6 +115,7 @@ type DamagedLot = Row & {
   batch_id: number | null
   quantity: number
   quantity_remaining: number
+  write_offs: string | null
 }
 
 // A recorded cost, or null when none was recorded. Zero is a real cost.
@@ -136,6 +151,10 @@ type StockDelta = {
   // really moved at, and the label the return was made under.
   branchName?: string | null
   addressed?: string | null
+  // damagedLotId is the held lot the line was SOLD from (returnsStock.ts wentBackToDamagedStock), not one this return made.
+  soldFrom?: true
+  // The return itself wrote these units off: the movement that did (writtenOffLotStatements). Nothing stands in the lot before or after.
+  writeOff?: number
 }
 
 type Member = {
@@ -163,11 +182,14 @@ type Member = {
   // the sale's payments and the sale owes it again. Both sides are the exact stored columns, so undo and redo put back precisely what was there.
   // Absent on every other member and on snapshots written before 6.0.963.
   credit?: { saleId: number; usd: number; before: SaleCreditState; after: SaleCreditState }
+  // Lines of a restored return whose units go to other received dates than it recorded (datesForRestoredLine). Absent on every other member.
+  redated?: Array<{ item: number; saleItem: number; branch: number; before: ReturnLotSplit[]; after: ReturnLotSplit[] }>
 }
 
 type SaleCreditState = { payment_method: string | null; payment_details: string | null; amount_paid_usd: number; amount_paid_khr: number; sale_status: string }
 
-type ReturnMoneyState = { owed_reduction_usd: number; refund_currency: string | null }
+// refund: how it was paid back, on both sides and only where that changes (null = no methods named). Absent on snapshots from before 6.0.4267.
+type ReturnMoneyState = { owed_reduction_usd: number; refund_currency: string | null; refund?: RefundColumns | null }
 // before/after: the sale's Records status word on each side (saleReturnRecordWord:
 // the return tag, else the payment state). payment*: written by 6.0.884 only,
 // when a return still moved the payment state; read for Records, never replayed.
@@ -190,6 +212,40 @@ export class ReturnBulkError extends Error {
 
 function fail(message: string, status: 400 | 403 | 409 = 409, code?: string, params?: ReturnCapacityParams, extra?: Record<string, unknown>): never {
   throw new ReturnBulkError(message, status, code, params, extra)
+}
+
+/**
+ * A cancelled return that comes back puts its units on the dates it recorded, unless another return of the same sold line
+ * has filled one of them since: those units go to the last-drawn date that still has units out. null = as recorded.
+ * What is placed is taken off `dates`, for the next return of the same group.
+ */
+function datesForRestoredLine(dates: Array<{ batch_id: number; outstanding: number }> | undefined, recorded: readonly Allocation[]): ReturnLotSplit[] | null {
+  if (!dates) return null
+  const placed = new Map<number, number>()
+  const place = (batchId: number, quantity: number): void => { if (quantity > 0) placed.set(batchId, roundQuantity((placed.get(batchId) ?? 0) + quantity)) }
+  let homeless = 0
+  for (const row of recorded) {
+    const date = dates.find((candidate) => candidate.batch_id === Number(row.batch_id))
+    const fits = date ? Math.min(date.outstanding, Number(row.quantity)) : Number(row.quantity)
+    if (date) date.outstanding = roundQuantity(date.outstanding - fits)
+    place(Number(row.batch_id), fits)
+    homeless = roundQuantity(homeless + Number(row.quantity) - fits)
+  }
+  if (!homeless) return null
+  for (const date of [...dates].reverse()) {
+    const fits = Math.min(date.outstanding, homeless)
+    date.outstanding = roundQuantity(date.outstanding - fits)
+    place(date.batch_id, fits)
+    homeless = roundQuantity(homeless - fits)
+  }
+  place(Number(recorded[0].batch_id), homeless)
+  return [...placed].map(([batchId, quantity]) => ({ batchId, quantity }))
+}
+
+// Units that went back into the held lot they were sold from, and that lot can no longer give or take them: its own sentence.
+function refuseDamagedStock(error: unknown): void {
+  const refusal = soldDamagedLotRefusal(error)
+  if (refusal) fail(refusal.error, 409, refusal.code)
 }
 
 function normalize(value: unknown, fallback = ''): string {
@@ -257,7 +313,7 @@ function parseRequest(raw: Row): BulkRequest {
     const item = candidate as Row
     const keys = Object.keys(item || {})
     const id = Number(item?.id)
-    if (!item || typeof item !== 'object' || keys.some((key) => !['id', 'expected_status', 'expected_method', 'expected_updated_at', 'replacement'].includes(key))
+    if (!item || typeof item !== 'object' || keys.some((key) => !['id', 'expected_status', 'expected_method', 'expected_updated_at', 'replacement', 'refund_payments'].includes(key))
       || !Number.isSafeInteger(id) || id <= 0 || ids.has(id)
       || typeof item.expected_status !== 'string' || typeof item.expected_method !== 'string'
       || !(typeof item.expected_updated_at === 'string' || item.expected_updated_at === null)) {
@@ -265,12 +321,19 @@ function parseRequest(raw: Row): BulkRequest {
     }
     ids.add(id)
     const replacement = parseReplacementChoice(item.replacement, field, target, dryRun)
+    if (item.refund_payments !== undefined && !(field === 'status' && target === 'completed')) fail('Refund methods only apply when a return is brought back.', 400, 'return_refund_parts_invalid')
+    let refund: ReturnType<typeof refundPaymentsKey>
+    try { refund = refundPaymentsKey(item) } catch (error) {
+      if (error instanceof ReturnExchangeError) fail(error.message, 400, error.code)
+      throw error
+    }
     return {
       id,
       expected_status: normalize(item.expected_status, 'completed'),
       expected_method: normalize(item.expected_method),
       expected_updated_at: item.expected_updated_at as string | null,
       ...(replacement ? { replacement } : {}),
+      ...refund,
     }
   }).sort((left, right) => left.id - right.id)
   return { client_request_id: raw.client_request_id, field, source, target, items, ...(dryRun ? { dry_run: true as const } : {}) }
@@ -320,6 +383,39 @@ function statusMovementType(scope: Member['scope'], quantity: number): string {
 const roundQuantity = (value: number): number => Math.round(value * 1e9) / 1e9
 const j = (path: string, alias = 'x'): string => `json_extract(${alias}.value,'$.${path}')`
 
+/**
+ * A line returned as "Remove entirely" put its units into a held lot and wrote them off in the same batch (returnsStock.ts planDamagedReturnLine). Taking the
+ * return back takes both back and leaves the lot empty; bringing it back books both again. Each step reverses the last one of the write-off's own chain
+ * ('revert:<movement>'), which is how the loss report knows whether the loss stands (removalLosses.ts), and copies the write-off's cost, date and branch (and its Operation when it is booked again).
+ */
+function writtenOffLotStatements(lotId: number, writeOff: number, returnId: number, quantity: number, reason: string, user: SessionUser): Statement[] {
+  const chain = `WITH RECURSIVE chain(id) AS (SELECT CAST(@writeOff AS INTEGER) UNION ALL
+    SELECT m.id FROM inventory_movements m JOIN chain ON m.reference_id='revert:' || chain.id WHERE m.id>chain.id)`
+  const takenBack = quantity < 0
+  const move = (type: string, moved: number, reference: string): Statement => ({
+    sql: `INSERT INTO inventory_movements(product_id,product_name,branch_id,branch_name,addressed_branch_name,movement_type,quantity,unit_cost_usd,unit_cost_khr,total_cost_usd,total_cost_khr,reason,reference_id,user_id,user_name,batch_id,removal_kind)
+      SELECT product_id,product_name,branch_id,branch_name,addressed_branch_name,@type,@moved,unit_cost_usd,unit_cost_khr,total_cost_usd,total_cost_khr,@reason,${reference},@userId,@userName,batch_id,
+        CASE WHEN @type='write_off' THEN removal_kind END FROM inventory_movements WHERE id=@writeOff`,
+    params: { type, moved, reason, userId: user.id ?? null, userName: actorSnapshot(user), writeOff, ...(reference === '@returnId' ? { returnId } : {}) },
+  })
+  const last = `(${chain} SELECT 'revert:' || MAX(id) FROM chain)`
+  return [
+    guard(`EXISTS(SELECT 1 FROM damaged_stock_lots WHERE id=@lot AND return_id=@returnId AND quantity=@units AND quantity_remaining=0)
+      AND EXISTS(SELECT 1 FROM inventory_movements WHERE id=@writeOff AND movement_type='write_off' AND reference_id=@returnId AND quantity=@units)
+      AND (${chain} SELECT COUNT(*) FROM chain)%2=@standing`, { lot: lotId, returnId, units: Math.abs(quantity), writeOff, standing: takenBack ? 1 : 0 }),
+    ...(takenBack
+      ? [move('damage_in', -quantity, last), move('damage_reversal', quantity, '@returnId')]
+      : [move('damage_in', quantity, '@returnId'), move('write_off', quantity, last)]),
+  ]
+}
+
+/** What the members give to and take from the shelf and the held lots; units the return threw away itself stand nowhere. */
+function goodsMoved(members: readonly Member[], direction: 1 | -1): { back: GoodsOrigin[]; away: GoodsOrigin[] } {
+  const sides = members.map((member) => goodsOrigins(`return:${member.id}`, member.returnNumber, member.stock.filter((delta) => !delta.writeOff)
+    .map((delta) => ({ product: delta.productId, date: delta.batchId, quantity: delta.quantity * direction }))))
+  return { back: sides.flatMap((side) => side.back), away: sides.flatMap((side) => side.away) }
+}
+
 function stockStatements(members: readonly Member[], direction: 1 | -1, user: SessionUser, stamp: string): Statement[] {
   type Plain = { product: number; name: string | null; branch: number; branchName: string | null; addressed: string | null; batch: number | null; q: number; usd: number | null; khr: number | null; type: string; returnId: number }
   const plain: Plain[] = []
@@ -334,7 +430,7 @@ function stockStatements(members: readonly Member[], direction: 1 | -1, user: Se
   }
   const positive = new Set<number>()
   for (const row of plain) if (row.q > 0) positive.add(row.product)
-  for (const lot of lots) if (lot.quantity > 0) positive.add(Number(lot.delta.productId))
+  for (const lot of lots) if (lot.quantity > 0 && !lot.delta.soldFrom && !lot.delta.writeOff) positive.add(Number(lot.delta.productId))
   const out: Statement[] = []
   if (positive.size) out.push(productStockGuardStatement([...positive], 'active'))
   if (plain.length) {
@@ -399,6 +495,18 @@ function stockStatements(members: readonly Member[], direction: 1 | -1, user: Se
     })
   }
   for (const { member, delta, quantity } of lots) {
+    if (delta.soldFrom) {
+      out.push(...soldDamagedLotStatements({
+        lotId: Number(delta.damagedLotId), productId: delta.productId, productName: delta.productName, branchId: delta.branchId, quantity, reversesReturn: true,
+        reason: `${direction > 0 ? 'Apply' : 'Undo'} grouped return status`, reference: member.id, userId: user.id ?? null, userName: actorSnapshot(user),
+        ...(delta.addressed ? { effect: { branchName: delta.branchName ?? null, addressedName: delta.addressed } } : {}),
+      }) as Statement[])
+      continue
+    }
+    if (delta.writeOff) {
+      out.push(...writtenOffLotStatements(Number(delta.damagedLotId), delta.writeOff, member.id, quantity, `${direction > 0 ? 'Apply' : 'Undo'} grouped return status`, user))
+      continue
+    }
     const params = { product: delta.productId, branch: delta.branchId, batch: delta.batchId, lot: delta.damagedLotId, quantity, stamp }
     out.push(guard('EXISTS(SELECT 1 FROM damaged_stock_lots WHERE id=@lot AND return_id=@returnId AND product_id=@product AND branch_id IS @branch AND (batch_id IS NULL OR EXISTS(SELECT 1 FROM product_batches WHERE id=damaged_stock_lots.batch_id AND variant_product_id=@product)) AND quantity_remaining+@quantity BETWEEN 0 AND quantity)', { ...params, returnId: member.id }))
     out.push({ sql: 'UPDATE damaged_stock_lots SET quantity_remaining=quantity_remaining+@quantity, updated_at=@stamp WHERE id=@lot', params })
@@ -462,17 +570,29 @@ function creditStatements(members: readonly Member[], direction: 1 | -1, stamp: 
 function memberGroupStatements(members: readonly Member[], direction: 1 | -1, user: SessionUser, stamp: string, applying = false): Statement[] {
   const written = members.filter((member) => member.changed && !(applying && member.linked))
   const out: Statement[] = [...stockStatements(written, direction, user, stamp)]
+  const redated = written.flatMap((member) => (member.redated ?? []).flatMap((line) => (direction > 0 ? line.after : line.before)
+    .map((split) => ({ item: line.item, saleItem: line.saleItem, branch: line.branch, batch: split.batchId, q: split.quantity }))))
+  if (redated.length) {
+    const params = { dates: JSON.stringify(redated) }
+    out.push({ sql: `DELETE FROM return_item_batch_allocations WHERE return_item_id IN (SELECT ${j('item')} FROM json_each(@dates) x)`, params })
+    out.push({ sql: `INSERT INTO return_item_batch_allocations(return_item_id,sale_item_id,batch_id,branch_id,quantity)
+      SELECT ${j('item')},${j('saleItem')},${j('batch')},${j('branch')},${j('q')} FROM json_each(@dates) x ORDER BY CAST(x.key AS INTEGER)`, params })
+    out.push({ sql: `UPDATE return_items SET batch_id=(SELECT CASE WHEN COUNT(*)=1 THEN MAX(${j('batch')}) END FROM json_each(@dates) x WHERE ${j('item')}=return_items.id)
+      WHERE id IN (SELECT ${j('item')} FROM json_each(@dates) x)`, params })
+  }
   out.push(...creditStatements(written, direction, stamp))
-  type ReturnRow = { id: number; full: 0 | 1; status?: string; returnType?: string; settlement?: string; money: 0 | 1; owed: number | null; currency: string | null }
+  type ReturnRow = { id: number; full: 0 | 1; status?: string; returnType?: string; settlement?: string; money: 0 | 1; owed: number | null; currency: string | null; parts?: 1 } & Partial<RefundColumns>
   const rows = members.filter((member) => member.changed).flatMap((member): ReturnRow[] => {
     if (applying && member.linked) {
       return member.money ? [{ id: member.id, full: 0, money: 1, owed: member.money.after.owed_reduction_usd, currency: member.money.after.refund_currency }] : []
     }
     const target = direction > 0 ? member.after : member.before
     const money = member.money ? (direction > 0 ? member.money.after : member.money.before) : null
-    return [{ id: member.id, full: 1, status: target.status, returnType: target.return_type, settlement: target.supplier_settlement, money: money ? 1 : 0, owed: money?.owed_reduction_usd ?? null, currency: money?.refund_currency ?? null }]
+    return [{ id: member.id, full: 1, status: target.status, returnType: target.return_type, settlement: target.supplier_settlement, money: money ? 1 : 0, owed: money?.owed_reduction_usd ?? null, currency: money?.refund_currency ?? null,
+      ...(money?.refund !== undefined ? { parts: 1 as const, ...money.refund } : {}) }]
   })
   if (rows.length) {
+    const withParts = rows.some((row) => row.parts)
     const pick = (path: string) => `(SELECT json_extract(u.value,'$.${path}') FROM json_each(@rows) u WHERE json_extract(u.value,'$.id')=returns.id)`
     out.push({
       sql: `UPDATE returns SET
@@ -480,7 +600,8 @@ function memberGroupStatements(members: readonly Member[], direction: 1 | -1, us
           return_type=CASE WHEN ${pick('full')}=1 THEN ${pick('returnType')} ELSE return_type END,
           supplier_settlement=CASE WHEN ${pick('full')}=1 THEN ${pick('settlement')} ELSE supplier_settlement END,
           owed_reduction_usd=CASE WHEN ${pick('money')}=1 THEN ${pick('owed')} ELSE owed_reduction_usd END,
-          refund_currency=CASE WHEN ${pick('money')}=1 THEN ${pick('currency')} ELSE refund_currency END,
+          refund_currency=CASE WHEN ${pick('money')}=1 THEN ${pick('currency')} ELSE refund_currency END,${withParts
+            ? REFUND_COLUMNS.map((column) => `\n          ${column}=CASE WHEN ${pick('parts')}=1 THEN ${pick(column)} ELSE ${column} END,`).join('') : ''}
           updated_at=@stamp
         WHERE id IN (SELECT json_extract(u.value,'$.id') FROM json_each(@rows) u)`,
       params: { rows: JSON.stringify(rows), stamp },
@@ -520,19 +641,30 @@ function mergeGuards(statements: readonly Statement[]): Statement[] {
  * splits its refund again into debt lowered and cash (lib/returnRefundSplit.ts
  * planReturnMoney) and sets member.money. A return never moves the payment
  * state (owner, 20 Oct 2026), so a change that would leave a paid sale owing
- * again is refused instead.
+ * again is refused instead. A return that comes back as it was keeps the
+ * methods it names; if it now pays back another amount it is refused with that
+ * amount until the request says how it is paid (owner, 27 Dec 2026). A return
+ * that names none is split again without a question.
  */
-async function planStatusMoney(db: D1Compat, members: Member[]): Promise<void> {
+async function planStatusMoney(db: D1Compat, members: Member[], rows: readonly Row[], request: BulkRequest): Promise<void> {
+  const settings = request.items.some(item => item.refund_payments)
+    ? await db.prepare("SELECT (SELECT value FROM settings WHERE key='pos_payment_methods') AS methods,(SELECT value FROM settings WHERE key='pos_payment_method_kinds') AS kinds").get<{ methods: string | null; kinds: string | null }>()
+    : undefined
+  const asked: Array<{ id: number; return_number: string; due_usd: number; was_usd: number; exchange_rate: number }> = []
   const touched = members.filter(member => member.changed && member.updateSale && member.saleId && member.scope === 'customer' && !member.linked)
+  // Methods are stored with a customer's return of a sale; for any other return that comes back they would be dropped in silence.
+  if (request.items.some(item => item.refund_payments && members.some(member => member.id === item.id && member.changed && !touched.includes(member)))) {
+    fail('Refund methods only apply to a customer return that belongs to a sale.', 400, 'return_refund_parts_invalid')
+  }
   for (const [saleId, money] of await readSalesReturnMoney(db, [...new Set(touched.map(member => member.saleId!))])) {
     const own = touched.filter(member => member.saleId === saleId)
     const status = new Map(own.map(member => [member.id, member.after.status]))
     const restored = own.filter(member => member.after.status === 'completed').map(member => member.id).sort((a, b) => a - b)
-    const rows = money.returns.map(row => ({ id: Number(row.id), active: (status.get(Number(row.id)) ?? row.status) !== 'cancelled',
+    const returns = money.returns.map(row => ({ id: Number(row.id), active: (status.get(Number(row.id)) ?? row.status) !== 'cancelled',
       refundUsd: row.total_refund_usd, owedReductionUsd: row.owed_reduction_usd,
       currency: restored.includes(Number(row.id)) ? row.refund_currency ?? 'USD' : row.refund_currency }))
     let plan: ReturnType<typeof planReturnMoney>
-    try { plan = planReturnMoney({ sale: money.sale, returns: rows, recompute: restored }) } catch (error) {
+    try { plan = planReturnMoney({ sale: money.sale, returns, recompute: restored }) } catch (error) {
       if (error instanceof ReturnMoneyError) fail(error.message, 409, error.code)
       throw error
     }
@@ -541,12 +673,27 @@ async function planStatusMoney(db: D1Compat, members: Member[]): Promise<void> {
       const stored = money.returns.find(row => Number(row.id) === id)
       if (!stored || !plan.owedReductionUsd.has(id)) continue
       const currency = stored.refund_currency == null ? null : String(stored.refund_currency)
+      const lowered = { before: Number(stored.owed_reduction_usd) || 0, after: plan.owedReductionUsd.get(id)! }
+      const due = refundCashUsd(stored.total_refund_usd, lowered.after), was = refundCashUsd(stored.total_refund_usd, lowered.before)
+      const row = rows.find(candidate => Number(candidate.id) === id) ?? {}
+      const rate = [money.sale.exchange_rate, row.exchange_rate].map(Number).find(value => value > 0) ?? DEFAULT_EXCHANGE_RATE
+      let refund: ReturnType<typeof requestedRefund> = null
+      try {
+        refund = requestedRefund(request.items.find(item => item.id === id) ?? {}, { dueUsd: due, rate, methods: settings?.methods, kinds: settings?.kinds })
+      } catch (error) {
+        if (error instanceof RefundPartsError) fail(error.message, 400, error.code, undefined, { params: error.params })
+        throw error
+      }
+      if (!refund && storedRefund(row) && due !== was) asked.push({ id, return_number: String(row.return_number || `#${id}`), due_usd: due, was_usd: was, exchange_rate: rate })
       own.find(member => member.id === id)!.money = {
-        before: { owed_reduction_usd: Number(stored.owed_reduction_usd) || 0, refund_currency: currency },
-        after: { owed_reduction_usd: plan.owedReductionUsd.get(id)!, refund_currency: currency ?? 'USD' },
+        before: { owed_reduction_usd: lowered.before, refund_currency: currency, ...(refund ? { refund: storedRefund(row) } : {}) },
+        after: { owed_reduction_usd: lowered.after, refund_currency: refund?.currency ?? currency ?? 'USD', ...(refund ? { refund: refund.columns } : {}) },
       }
     }
   }
+  if (!asked.length) return
+  const names = asked.map(row => `${row.return_number}: $${row.due_usd.toFixed(2)} (before: $${row.was_usd.toFixed(2)})`).join(', ')
+  fail(`Bringing this back changes what is paid back. ${names}. Say how it is paid.`, 409, 'return_refund_amount_changed', undefined, { params: { returns: names }, refunds: asked })
 }
 
 function auditStatement(user: SessionUser, operationId: string, action: string, count: number): Statement {
@@ -622,51 +769,35 @@ function permission(user: SessionUser): void {
   if (getActionTier(user, 'returns', 'bulk') !== 'full') fail('Bulk Returns access is required.', 403)
 }
 
-const ENTITLEMENT_GRAPH_MAX_BYTES = 1_500_000
-function entitlementGraphExpression(): string {
-  return `json_object(
-    'returns',COALESCE((SELECT json_group_array(json_object(
-      'id',id,'sale_id',sale_id,'status',status,'updated_at',updated_at,
-      'money_precision_version',money_precision_version,'calculated_refund_usd',calculated_refund_usd,
-      'rounding_adjustment_usd',rounding_adjustment_usd,'total_refund_usd',total_refund_usd,'total_refund_khr',total_refund_khr
-    )) FROM (SELECT id,sale_id,status,updated_at,money_precision_version,calculated_refund_usd,
-      rounding_adjustment_usd,total_refund_usd,total_refund_khr FROM returns
-      WHERE COALESCE(return_scope,'customer')='customer'
-        AND EXISTS(SELECT 1 FROM json_each(@entitlementSaleIds) ids WHERE CAST(ids.value AS INTEGER)=sale_id)
-      ORDER BY id)),json('[]')),
-    'items',COALESCE((SELECT json_group_array(json_object(
-      'id',id,'return_id',return_id,'sale_item_id',sale_item_id,'product_id',product_id,'quantity',quantity,
-      'total_usd',total_usd,'refund_snapshot_json',refund_snapshot_json
-    )) FROM (SELECT ri.id,ri.return_id,ri.sale_item_id,ri.product_id,ri.quantity,ri.total_usd,ri.refund_snapshot_json
-      FROM return_items ri JOIN returns r ON r.id=ri.return_id
-      WHERE COALESCE(r.return_scope,'customer')='customer'
-        AND EXISTS(SELECT 1 FROM json_each(@entitlementSaleIds) ids WHERE CAST(ids.value AS INTEGER)=r.sale_id)
-      ORDER BY ri.id)),json('[]'))
-  )`
+/**
+ * Every customer return of these sales, with the lines of the ones that stand and of the ones being changed. Plain rows found by the sale: a long history
+ * is neither refused nor read in full, and no figure passes through JSON built in SQL (from SQLite 3.54 a subquery hands that on as text). A write to any of
+ * these rows moves the sale's revision, which the caller's guards hold. The + keeps the scope out of the index choice: its index is every customer return.
+ */
+async function returnsOfSales(db: D1Compat, saleIds: string, changedIds: string): Promise<{ returns: Row[]; items: Row[] }> {
+  const rows = await db.prepare(`SELECT r.id,r.sale_id,r.status,r.money_precision_version,r.calculated_refund_usd,r.rounding_adjustment_usd,r.total_refund_usd,r.total_refund_khr,
+      ri.id AS item_id,ri.sale_item_id,ri.product_id,ri.quantity,ri.total_usd,ri.refund_snapshot_json
+    FROM returns r LEFT JOIN return_items ri ON ri.return_id=r.id
+      AND (COALESCE(r.status,'completed')<>'cancelled' OR r.id IN (SELECT CAST(value AS INTEGER) FROM json_each(@changedIds)))
+    WHERE r.sale_id IN (SELECT CAST(value AS INTEGER) FROM json_each(@saleIds)) AND +COALESCE(r.return_scope,'customer')='customer'
+    ORDER BY r.id,ri.id`).all<Row>({ saleIds, changedIds })
+  const returns = new Map<number, Row>()
+  for (const row of rows) if (!returns.has(Number(row.id))) returns.set(Number(row.id), row)
+  return { returns: [...returns.values()], items: rows.filter(row => row.item_id != null).map(row => ({ ...row, id: row.item_id, return_id: row.id })) }
 }
+/** A stored amount without the last bits a sum of REALs leaves behind (64400.00000000001). */
+const storedAmount = (value: unknown): number => Number(Number(value).toPrecision(15))
 
-async function v1EntitlementGuards(db: D1Compat, members: Member[], target: 'before' | 'after'): Promise<{
-  guards: Statement[]; exactTags: Map<number, SaleReturnState | null>
-}> {
+async function v1ExactTags(db: D1Compat, members: Member[], target: 'before' | 'after'): Promise<Map<number, SaleReturnState | null>> {
   const changed = members.filter(member => member.changed && member.scope === 'customer'
     && member.saleId && member.before.status !== member.after.status)
   const saleIds = [...new Set(changed.map(member => member.saleId!))]
-  if (!saleIds.length) return { guards: [], exactTags: new Map() }
-  const entitlementSaleIds = JSON.stringify(saleIds)
-  const graph = await db.prepare(`SELECT ${entitlementGraphExpression()} AS value`).get<{ value: string }>({ entitlementSaleIds })
-  const authorityJson = String(graph?.value || '')
-  if (!authorityJson || new TextEncoder().encode(authorityJson).byteLength > ENTITLEMENT_GRAPH_MAX_BYTES) {
-    fail('The exact refund history is too large to restore safely.', 400)
-  }
-  const parsed = JSON.parse(authorityJson) as { returns: Row[]; items: Row[] }
-  if (!Array.isArray(parsed.returns) || !Array.isArray(parsed.items) || parsed.items.length > 1_000) {
-    fail('The exact refund history is too large to restore safely.', 400)
-  }
+  if (!saleIds.length) return new Map()
+  const saleIdsJson = JSON.stringify(saleIds)
+  const parsed = await returnsOfSales(db, saleIdsJson, JSON.stringify(changed.map(member => member.id)))
   const override = new Map(changed.map(member => [member.id, member[target].status]))
-  const saleLines = await db.prepare(`SELECT s.id AS sale_id,
-    si.id AS sale_item_id,si.product_id,si.product_name,si.quantity,si.returned_quantity FROM sales s JOIN sale_items si ON si.sale_id=s.id
-    WHERE EXISTS(SELECT 1 FROM json_each(@saleIds) ids WHERE CAST(ids.value AS INTEGER)=s.id)
-    ORDER BY s.id,si.id`).all<Row>({ saleIds: entitlementSaleIds })
+  const saleLines = await db.prepare(`SELECT si.sale_id,si.id AS sale_item_id,si.product_id,si.product_name,si.quantity,si.returned_quantity
+    FROM sale_items si WHERE si.sale_id IN (SELECT CAST(value AS INTEGER) FROM json_each(@saleIds)) ORDER BY si.sale_id,si.id`).all<Row>({ saleIds: saleIdsJson })
   const exactTags = new Map<number, SaleReturnState | null>()
   for (const saleId of saleIds) {
     const headers = parsed.returns.filter(row => Number(row.sale_id) === saleId)
@@ -684,7 +815,7 @@ async function v1EntitlementGuards(db: D1Compat, members: Member[], target: 'bef
         const activeLines = parsed.items.filter(item => activeIds.has(Number(item.return_id))).map(item => ({
           sale_item_id: item.sale_item_id == null ? null : Number(item.sale_item_id),
           product_id: item.product_id == null ? null : Number(item.product_id),
-          quantity: Number(item.quantity),
+          quantity: storedAmount(item.quantity),
         }))
         const soldLines = saleLines.filter(row => Number(row.sale_id) === saleId).map(row => ({
           id: Number(row.sale_item_id), product_id: row.product_id == null ? null : Number(row.product_id),
@@ -707,11 +838,11 @@ async function v1EntitlementGuards(db: D1Compat, members: Member[], target: 'bef
     }
     const materialize = (rows: Row[]) => rows.map(row => ({
       id: Number(row.id), sale_id: saleId, money_precision_version: Number(row.money_precision_version) as 1,
-      calculated_refund_usd: Number(row.calculated_refund_usd), rounding_adjustment_usd: Number(row.rounding_adjustment_usd),
-      total_refund_usd: Number(row.total_refund_usd), total_refund_khr: Number(row.total_refund_khr),
+      calculated_refund_usd: storedAmount(row.calculated_refund_usd), rounding_adjustment_usd: storedAmount(row.rounding_adjustment_usd),
+      total_refund_usd: storedAmount(row.total_refund_usd), total_refund_khr: storedAmount(row.total_refund_khr),
       items: parsed.items.filter(item => Number(item.return_id) === Number(row.id)).map(item => ({
-        sale_item_id: item.sale_item_id == null ? null : Number(item.sale_item_id), quantity: Number(item.quantity),
-        total_usd: Number(item.total_usd), refund_snapshot_json: item.refund_snapshot_json == null ? null : String(item.refund_snapshot_json),
+        sale_item_id: item.sale_item_id == null ? null : Number(item.sale_item_id), quantity: storedAmount(item.quantity),
+        total_usd: storedAmount(item.total_usd), refund_snapshot_json: item.refund_snapshot_json == null ? null : String(item.refund_snapshot_json),
       })),
     })) as CustomerReturnRestorationV1[]
     const cohort = (projected: boolean) => materialize(headers.filter(row => {
@@ -752,7 +883,7 @@ async function v1EntitlementGuards(db: D1Compat, members: Member[], target: 'bef
       const line = linesById.get(id)
       if (!line || line.product_id !== item.product_id) fail('The exact refund entitlement changed. Review the return history before restoring it.', 409)
       const quantities = returned.get(id) || []
-      quantities.push(Number(item.quantity)); returned.set(id, quantities)
+      quantities.push(storedAmount(item.quantity)); returned.set(id, quantities)
     }
     if (!lines.length) fail('The exact refund entitlement changed. Review the return history before restoring it.', 409)
     let fullyReturned = projected.length > 0
@@ -765,8 +896,7 @@ async function v1EntitlementGuards(db: D1Compat, members: Member[], target: 'bef
     } catch { fail('The exact refund entitlement changed. Review the return history before restoring it.', 409) }
     exactTags.set(saleId, !projected.length ? null : fullyReturned ? 'full' : 'partial')
   }
-  return { guards: [guard(`${entitlementGraphExpression()}=@entitlementAuthorityJson`, { entitlementSaleIds, entitlementAuthorityJson: authorityJson })],
-    exactTags }
+  return exactTags
 }
 
 // ---- the replacement left with the customer (6.0.958) ------------------------------------------------------------------------------------------
@@ -801,7 +931,7 @@ type ExchangeSaleMoney = {
   // The sale's own money and every return on it, read by the same statement (no extra D1 query): what a take-back's debt/cash split is planned against.
   stored: SaleReturnMoney
 }
-type ReplacementInfo = Omit<ReplacementOutstanding, 'lines'> & { lines: Array<ReplacementOutstandingLine & { catalog_usd: number | null }>; money: ExchangeSaleMoney }
+type ReplacementInfo = Omit<ReplacementOutstanding, 'lines'> & { lines: Array<ReplacementOutstandingLine & { catalog_usd: number | null; cost_usd: number | null }>; money: ExchangeSaleMoney }
 
 function recordedCatalog(itemsJson: unknown, index: number): number | null {
   if (typeof itemsJson !== 'string' || itemsJson.length > 200_000) return null
@@ -821,7 +951,8 @@ async function readReplacementInfo(db: D1Compat, returnIds: number[]): Promise<M
       COALESCE(si.applied_price_usd,rri.applied_price_usd) AS applied_price_usd,COALESCE(si.applied_price_khr,rri.applied_price_khr) AS applied_price_khr,
       MAX(COALESCE(si.returned_quantity,0),0)+COALESCE((SELECT SUM(ri.quantity) FROM return_items ri JOIN returns r2 ON r2.id=ri.return_id
         WHERE ri.sale_item_id=rri.sale_item_id AND COALESCE(r2.status,'completed')<>'cancelled'),0) AS returned_quantity,
-      s.id AS sale_id,s.sale_status,s.receipt_number,s.exchange_rate,s.money_precision_version,p.selling_price_usd,s.items AS sale_items_json,
+      s.id AS sale_id,s.sale_status,s.receipt_number,s.exchange_rate,s.money_precision_version,CASE WHEN p.id IS NOT NULL THEN COALESCE(p.selling_price_usd,0) END AS selling_price_usd,
+      COALESCE(NULLIF(si.cost_price_usd,0),p.cost_price_usd) AS cost_price_usd,COALESCE(NULLIF(si.cost_price_khr,0),p.cost_price_khr) AS cost_price_khr,s.items AS sale_items_json,
       s.source_return_id,s.return_state,s.payment_method,s.payment_details,s.amount_paid_usd,s.amount_paid_khr,s.total_usd,s.change_usd,s.change_khr,
       r.total_refund_usd AS refund_usd,r.owed_reduction_usd AS refund_owed_usd,s.calculated_total_usd,s.status_before_return,
       ${saleReturnMoneySql('s')}
@@ -858,6 +989,7 @@ async function readReplacementInfo(db: D1Compat, returnIds: number[]): Promise<M
       // The catalog price the line was sold against, recorded on the sale when the exchange was made (release review P2-2: a catalog that moved since is not what
       // the floor holds the units to); today's catalog only for a sale that recorded none.
       catalog_usd: recordedCatalog(row.sale_items_json, info.lines.length) ?? (row.selling_price_usd == null ? null : Number(row.selling_price_usd)),
+      cost_usd: knownCostUsd(row, info.exchange_rate),
     })
     infos.set(returnId, info)
   }
@@ -871,7 +1003,7 @@ async function readReplacementInfo(db: D1Compat, returnIds: number[]): Promise<M
 export async function readReplacementOutstanding(db: D1Compat, returnIds: number[]): Promise<ReplacementOutstanding[]> {
   const infos = await readReplacementInfo(db, returnIds)
   return [...infos.values()].flatMap(({ lines, money: _money, ...info }) => {
-    const left = lines.filter((line) => line.quantity > 0).map(({ catalog_usd: _catalog, ...line }) => line)
+    const left = lines.filter((line) => line.quantity > 0).map(({ catalog_usd: _catalog, cost_usd: _cost, ...line }) => line)
     return left.length ? [{ ...info, lines: left }] : []
   })
 }
@@ -917,7 +1049,7 @@ async function withFoundTakeBacks(db: D1Compat, request: BulkRequest): Promise<B
   return { ...request, items }
 }
 
-async function planReplacementChoices(db: D1Compat, request: BulkRequest, returns: Row[], user: SessionUser | undefined): Promise<Map<number, ReplacementInfo>> {
+async function planReplacementChoices(db: D1Compat, request: BulkRequest, returns: Row[], user: SessionUser | undefined): Promise<{ infos: Map<number, ReplacementInfo>; belowCost: number | null }> {
   const cancelling = request.items.filter((item) => {
     const row = returns.find((candidate) => Number(candidate.id) === item.id)
     return !!row && normalize(row.status, 'completed') === request.source && normalize(row.return_scope, 'customer') !== 'supplier' && Number(row.replacement_sale_id) > 0
@@ -943,12 +1075,13 @@ async function planReplacementChoices(db: D1Compat, request: BulkRequest, return
     fail('A return being cancelled has replacement items still with the customer. Say whether they are cancelled too.', 409, 'return_cancel_replacement_choice_required', undefined, {
       replacements: undecided.map(({ info, kept }) => ({
         return_id: info.return_id, sale_id: info.sale_id, receipt_number: info.receipt_number, money_precision_version: info.money_precision_version, exchange_rate: info.exchange_rate,
-        lines: kept.map(({ catalog_usd: _catalog, ...line }) => line),
+        lines: kept.map(({ catalog_usd: _catalog, cost_usd: _cost, ...line }) => line),
       })),
     })
   }
-  // The units that stay behind a cancelled return: priced like a sale of their own for a caller who may not set prices.
-  if (user && !canSetSalePrice(user)) {
+  // The units that stay behind a cancelled return: priced like a sale of their own. A price below cost is not answered here but last (PRICE_NEEDS_OK).
+  let belowCostId: number | null = null
+  if (user && !isAdminControlUser(user)) {
     for (const item of request.items) {
       const info = infos.get(item.id)
       const stay = info ? info.lines.filter((line) => line.quantity > 0 && line.product_id != null) : []
@@ -957,14 +1090,19 @@ async function planReplacementChoices(db: D1Compat, request: BulkRequest, return
         const catalogUsd = sellingPriceCeilCent(line.catalog_usd ?? line.applied_price_usd)
         return {
           productId: line.product_id!, quantity: line.quantity, priceUsd: line.applied_price_usd, priceKhr: line.applied_price_khr,
-          catalogUsd, catalogKhr: multiplyMoney4(catalogUsd, info.exchange_rate), returned: [],
+          catalogUsd, catalogKhr: multiplyMoney4(catalogUsd, info.exchange_rate), returned: [], costUsd: line.cost_usd,
         }
       })
-      const offender = await firstDisallowedReplacementPrice(db, lines, info.exchange_rate)
-      if (offender) fail(RETURN_REPLACEMENT_PRICE_REFUSAL.error, 403, RETURN_REPLACEMENT_PRICE_REFUSAL.code, undefined, { product_id: offender.productId })
+      const { refused, belowCost } = await judgeReplacementPrices(db, user, lines, info.exchange_rate)
+      if (refused) refuseReplacementPrice(refused.productId)
+      belowCostId ??= belowCost?.productId ?? null
     }
   }
-  return infos
+  return { infos, belowCost: belowCostId }
+}
+
+function refuseReplacementPrice(productId: number): never {
+  fail(RETURN_REPLACEMENT_PRICE_REFUSAL.error, 403, RETURN_REPLACEMENT_PRICE_REFUSAL.code, undefined, { product_id: productId })
 }
 
 // ---- the refund credit of a cancelled exchange (6.0.963) -----------------------------------------------------------------------------------------
@@ -1146,7 +1284,7 @@ function reactivatedIds(members: Member[], toward: 'before' | 'after', applying:
     && member[toward].status === 'completed' && member[from].status === 'cancelled').map((member) => member.id)
 }
 
-async function buildMembers(db: D1Compat, sent: BulkRequest,redirectTarget: number | null = null, user?: SessionUser): Promise<{ members: Member[]; guards: Statement[]; replacement: Map<number, ReplacementInfo>; memberGuards: Map<number, Statement> }> {
+async function buildMembers(db: D1Compat, sent: BulkRequest,redirectTarget: number | null = null, user?: SessionUser): Promise<{ members: Member[]; guards: Statement[]; replacement: Map<number, ReplacementInfo>; replacementBelowCost: number | null; memberGuards: Map<number, Statement>; returns: Row[] }> {
   const request = await withFoundTakeBacks(db, sent)
   const ids = request.items.map((item) => item.id)
   // The returns the till made to take replacement units back are read, guarded and stocked together with the selected ones.
@@ -1155,9 +1293,9 @@ async function buildMembers(db: D1Compat, sent: BulkRequest,redirectTarget: numb
   if (ids.length + linkedIds.length > RETURN_BULK_LIMIT) fail(`Select between 1 and ${RETURN_BULK_LIMIT} returns including their replacement returns.`, 400)
   const returns = await rowsForIds<Row>(db, [...ids, ...linkedIds], (marks) => `SELECT r.*,COALESCE(v.revision,0) AS write_revision,${movementFingerprint('r.id')} AS movement_fingerprint FROM returns r LEFT JOIN return_write_revisions v ON v.return_id=r.id WHERE r.id IN (${marks})`)
   await refuseRestoreWithoutCredit(db, request, returns)
-  const replacement = request.field === 'status' && request.target === 'cancelled'
+  const { infos: replacement, belowCost: replacementBelowCost } = request.field === 'status' && request.target === 'cancelled'
     ? await planReplacementChoices(db, request, returns, user)
-    : new Map<number, ReplacementInfo>()
+    : { infos: new Map<number, ReplacementInfo>(), belowCost: null }
   for (const id of linkedIds) {
     if (!returns.some((candidate) => Number(candidate.id) === id)) fail(`Return ${id} changed. The entire group was rejected; refresh before retrying.`)
   }
@@ -1170,12 +1308,28 @@ async function buildMembers(db: D1Compat, sent: BulkRequest,redirectTarget: numb
   })
   const matchingIds = [...requestedMatching, ...linkedIds]
   if (returns.some((row) => matchingIds.includes(Number(row.id)) && row.movement_fingerprint === null)) fail(`A matching return exceeds ${RETURN_BULK_MOVEMENT_LIMIT} stock movements.`, 400)
-  const items = await rowsForIds<ReturnItem>(db, matchingIds, (marks) => `SELECT ri.* FROM return_items ri WHERE ri.return_id IN (${marks}) ORDER BY ri.id LIMIT 301`)
+  const items = await rowsForIds<ReturnItem>(db, matchingIds, (marks) => `SELECT ri.*,CASE WHEN ri.return_to_stock=0 AND ri.stock_action='restock' THEN (SELECT damaged_lot_id FROM sale_items WHERE id=ri.sale_item_id) END AS sold_damaged_lot_id
+    FROM return_items ri WHERE ri.return_id IN (${marks}) ORDER BY ri.id LIMIT 301`)
   if (items.length > 300) fail('Select fewer return lines (maximum 300).', 400)
-  const allocations = await rowsForIds<Allocation>(db, matchingIds, (marks) => `SELECT a.* FROM return_item_batch_allocations a JOIN return_items ri ON ri.id=a.return_item_id WHERE ri.return_id IN (${marks}) ORDER BY a.id LIMIT 401`)
+  const bringsBack = request.field === 'status' && request.target === 'completed'
+  const allocations = await rowsForIds<Allocation>(db, matchingIds, (marks) => `SELECT a.*${bringsBack ? ',(SELECT COUNT(*) FROM sale_item_batch_allocations s WHERE s.sale_item_id=a.sale_item_id) AS line_dates' : ''}
+    FROM return_item_batch_allocations a JOIN return_items ri ON ri.id=a.return_item_id WHERE ri.return_id IN (${marks}) ORDER BY a.id LIMIT 401`)
   if (allocations.length > 400) fail('Select fewer received-date allocations to return (maximum 400).', 400)
-  const damaged = await rowsForIds<DamagedLot>(db, matchingIds, (marks) => `SELECT * FROM damaged_stock_lots WHERE return_id IN (${marks}) ORDER BY id LIMIT 301`)
+  // A line sold from one date can only go back to it; only the others need to be asked what each date still has out.
+  const datedLines = [...new Set(allocations.filter((row) => Number(row.line_dates) > 1).map((row) => Number(row.sale_item_id)))]
+  const stillOut = datesStillOut(datedLines.length ? await db.prepare(`SELECT ${soldDateColumnsSql('a')}
+    FROM sale_item_batch_allocations a WHERE a.sale_item_id IN (SELECT value FROM json_each(?)) ORDER BY a.id`).all<SoldDateRow>([JSON.stringify(datedLines)]) : [])
+  const damaged = await rowsForIds<DamagedLot>(db, matchingIds, (marks) => `SELECT d.*,CASE WHEN d.quantity_remaining=0 THEN (SELECT json_group_array(m.id) FROM inventory_movements m
+      WHERE m.reference_id=d.return_id AND m.movement_type='write_off' AND m.product_id=d.product_id AND m.quantity=d.quantity) END AS write_offs
+    FROM damaged_stock_lots d WHERE d.return_id IN (${marks}) ORDER BY d.id LIMIT 301`)
   if (damaged.length > 300) fail('Select fewer damaged-stock rows.', 400)
+  // The lots a return emptied itself, each with its own write-off. One emptied later (sold, thrown away, put back) has none under the return's number.
+  const writtenOff = new Map<number, number>()
+  const writeOffsUsed = new Set<number>()
+  for (const lot of damaged) {
+    const own = (JSON.parse(lot.write_offs || '[]') as number[]).sort((a, b) => a - b).find((id) => !writeOffsUsed.has(id))
+    if (own) { writeOffsUsed.add(own); writtenOff.set(Number(lot.id), own) }
+  }
   const trackedProducts = new Set<number>()
   if (matchingIds.length) {
     const tracked = await rowsForIds<{ id: number }>(db, matchingIds, (marks) => `SELECT DISTINCT pb.variant_product_id AS id FROM product_batches pb JOIN return_items ri ON ri.product_id=pb.variant_product_id WHERE ri.return_id IN (${marks})`)
@@ -1290,7 +1444,8 @@ async function buildMembers(db: D1Compat, sent: BulkRequest,redirectTarget: numb
         const branchId = landing?.redirected ? landing.effectBranchId : recordedBranchId
         if (landing?.redirected) {
           // Held (damaged) units still at the retired branch refuse; units the cutover moved to the successor are found at the landing branch below.
-          if (scope === 'customer' && stockAction === 'damaged' && !damaged.some((lot) => Number(lot.return_id) === expected.id && Number(lot.product_id) === productId && Number(lot.branch_id) === branchId)) fail(BRANCH_RETIRED_DAMAGED_ERROR, 409, BRANCH_RETIRED_DAMAGED_CODE)
+          if (scope === 'customer' && stockAction === 'damaged' && !damaged.some((lot) => Number(lot.return_id) === expected.id && Number(lot.product_id) === productId
+            && (Number(lot.branch_id) === branchId || (writtenOff.has(Number(lot.id)) && Number(lot.branch_id) === recordedBranchId)))) fail(BRANCH_RETIRED_DAMAGED_ERROR, 409, BRANCH_RETIRED_DAMAGED_CODE)
           const ownLabel = Number(row.branch_id) === landing.addressedBranchId && typeof row.branch_name === 'string' && row.branch_name ? row.branch_name : null
           landings.set(branchId, { effectName: landing.effectName, label: ownLabel ?? landing.addressedName ?? landing.effectName })
         }
@@ -1301,14 +1456,29 @@ async function buildMembers(db: D1Compat, sent: BulkRequest,redirectTarget: numb
           const groupedItems = ownItems.filter((candidate) => Number(candidate.product_id) === productId
             && (resolver.effectId(Number(candidate.branch_id || row.branch_id)) ?? Number(candidate.branch_id || row.branch_id)) === branchId
             && normalize(candidate.stock_action, Number(candidate.return_to_stock) === 1 ? 'restock' : 'none') === 'damaged')
-          const lots = damaged.filter((lot) => Number(lot.return_id) === expected.id && Number(lot.product_id) === productId && Number(lot.branch_id) === branchId)
+          // An empty lot stayed at the branch it was recorded at when that branch was retired; held units moved with it.
+          const recordedAt = new Set(groupedItems.map((candidate) => Number(candidate.branch_id || row.branch_id)))
+          const lots = damaged.filter((lot) => Number(lot.return_id) === expected.id && Number(lot.product_id) === productId
+            && (Number(lot.branch_id) === branchId || (writtenOff.has(Number(lot.id)) && recordedAt.has(Number(lot.branch_id)))))
           if (!lots.length) fail(`Return ${expected.id} has no damaged-stock provenance and cannot change status safely.`, 400)
           const itemQuantity = groupedItems.reduce((sum, candidate) => sum + (Number(candidate.quantity) || 0), 0)
           const lotQuantity = lots.reduce((sum, lot) => sum + (Number(lot.quantity) || 0), 0)
           if (Math.abs(itemQuantity - lotQuantity) > 0.000001) fail(`Return ${expected.id} has incomplete damaged-stock provenance.`, 400)
+          // A held lot keeps its date, so a date another return has filled since cannot take these units again.
+          for (const row of restoring ? allocations.filter((allocation) => groupedItems.some((candidate) => candidate.id === allocation.return_item_id)) : []) {
+            const date = stillOut.get(Number(row.sale_item_id))?.find((candidate) => candidate.batch_id === Number(row.batch_id))
+            if (!date) continue
+            if (date.outstanding < Number(row.quantity)) fail(DAMAGED_STOCK_NO_ROOM.error, 409, DAMAGED_STOCK_NO_ROOM.code)
+            date.outstanding = roundQuantity(date.outstanding - Number(row.quantity))
+          }
           const costUsd = groupedRecordedCost(groupedItems, 'cost_price_usd', itemQuantity)
           const costKhr = groupedRecordedCost(groupedItems, 'cost_price_khr', itemQuantity)
           for (const lot of lots) {
+            const writeOff = writtenOff.get(Number(lot.id))
+            if (writeOff) {
+              member.stock.push({ productId, productName: item.product_name, branchId: Number(lot.branch_id), batchId: lot.batch_id, damagedLotId: lot.id, writeOff, quantity: cancelling ? -Number(lot.quantity) : Number(lot.quantity), costUsd: null, costKhr: null, movementType: '' })
+              continue
+            }
             if ((cancelling || linked) && Number(lot.quantity_remaining) !== Number(lot.quantity)) fail(`Damaged stock from return ${expected.id} has already been consumed.`, 409)
             if (restoring && !linked && Number(lot.quantity_remaining) !== 0) fail(`Damaged stock from return ${expected.id} is not fully cancelled.`, 409)
             member.stock.push({ productId, productName: item.product_name, branchId, batchId: lot.batch_id, damagedLotId: lot.id, quantity: cancelling ? -Number(lot.quantity) : Number(lot.quantity), costUsd, costKhr, movementType: '' })
@@ -1316,12 +1486,17 @@ async function buildMembers(db: D1Compat, sent: BulkRequest,redirectTarget: numb
           continue
         }
         const ownAllocations = allocations.filter((allocation) => allocation.return_item_id === item.id)
-        if (ownAllocations.length) {
+        if (scope === 'customer' && item.sold_damaged_lot_id && wentBackToDamagedStock(item)) {
+          member.stock.push({ productId, productName: item.product_name, branchId, batchId: null, damagedLotId: Number(item.sold_damaged_lot_id), soldFrom: true, quantity: cancelling ? -quantity : quantity, costUsd: null, costKhr: null, movementType: '' })
+        } else if (ownAllocations.length) {
           const allocated = ownAllocations.reduce((sum, allocation) => sum + Number(allocation.quantity || 0), 0)
           if (Math.abs(allocated - quantity) > 0.000001) fail(`Return ${expected.id} has incomplete received-date provenance.`, 400)
-          for (const allocation of ownAllocations) {
-            if (Number(allocation.branch_id) !== recordedBranchId) fail(`Return ${expected.id} has a lot allocation for a different branch.`, 400)
-            member.stock.push({ productId, productName: item.product_name, branchId, batchId: Number(allocation.batch_id), damagedLotId: null, quantity: (scope === 'customer' ? (cancelling ? -1 : 1) : (cancelling ? 1 : -1)) * Number(allocation.quantity), costUsd: recordedCost(item.cost_price_usd), costKhr: recordedCost(item.cost_price_khr), movementType: '' })
+          if (ownAllocations.some((allocation) => Number(allocation.branch_id) !== recordedBranchId)) fail(`Return ${expected.id} has a lot allocation for a different branch.`, 400)
+          const recorded = ownAllocations.map((allocation): ReturnLotSplit => ({ batchId: Number(allocation.batch_id), quantity: Number(allocation.quantity) }))
+          const otherDates = restoring && scope === 'customer' ? datesForRestoredLine(stillOut.get(Number(item.sale_item_id)), ownAllocations) : null
+          if (otherDates) (member.redated ??= []).push({ item: item.id, saleItem: Number(item.sale_item_id), branch: recordedBranchId, before: recorded, after: otherDates })
+          for (const split of otherDates ?? recorded) {
+            member.stock.push({ productId, productName: item.product_name, branchId, batchId: split.batchId, damagedLotId: null, quantity: (scope === 'customer' ? (cancelling ? -1 : 1) : (cancelling ? 1 : -1)) * split.quantity, costUsd: recordedCost(item.cost_price_usd), costKhr: recordedCost(item.cost_price_khr), movementType: '' })
           }
         } else if (item.batch_id) {
           member.stock.push({ productId, productName: item.product_name, branchId, batchId: Number(item.batch_id), damagedLotId: null, quantity: (scope === 'customer' ? (cancelling ? -1 : 1) : (cancelling ? 1 : -1)) * quantity, costUsd: recordedCost(item.cost_price_usd), costKhr: recordedCost(item.cost_price_khr), movementType: '' })
@@ -1345,7 +1520,7 @@ async function buildMembers(db: D1Compat, sent: BulkRequest,redirectTarget: numb
   }
   const effectGuards = resolver.guards()
   if (effectGuards.length) guards.push(guard(branchEffectGuardPredicate('@effects'), { effects: JSON.stringify(effectGuards) }))
-  return { members, guards, replacement, memberGuards }
+  return { members, guards, replacement, replacementBelowCost, memberGuards, returns }
 }
 
 // A route awaits the bump before its response and hands the announce to waitUntil afterwards (W3 Slice A); notifyReturnBulkAction keeps both for the History replay.
@@ -1417,16 +1592,15 @@ export async function applyReturnBulkActionOutcome(env: Env, user: SessionUser, 
     if (previous.request_json !== canonical) fail('Request id was already used with different data.')
     return { receipt: JSON.parse(String(previous.receipt_json)) as Row, wrote: false }
   }
-  const { members, guards, replacement, memberGuards } = await buildMembers(db, request, redirectTarget, user)
+  const { members, guards, replacement, replacementBelowCost, memberGuards, returns } = await buildMembers(db, request, redirectTarget, user)
   if (request.field === 'status') await refuseReactivationAfterReprice(db, reactivatedIds(members, 'after', true))
   // What the operator selected is what the receipt, the counts and the Telegram alert speak of; the linked replacement returns ride in the snapshot.
   const selected = members.filter((member) => !member.linked)
-  const entitlement = await v1EntitlementGuards(db, members, 'after')
-  guards.push(...entitlement.guards)
+  const exactTags = await v1ExactTags(db, members, 'after')
   const operationId = crypto.randomUUID()
   const stamp = new Date().toISOString()
   const saleRows = request.field === 'status' ? await saleTagRows(db, selected, 'after') : []
-  if (request.field === 'status') await planStatusMoney(db, members)
+  if (request.field === 'status') await planStatusMoney(db, members, returns, request)
   const creditEvents = await planCreditReversals(request, members, replacement)
   for (const member of members) {
     if (!member.credit) continue
@@ -1436,7 +1610,7 @@ export async function applyReturnBulkActionOutcome(env: Env, user: SessionUser, 
   const snapshot: Snapshot = { version: 1, operationId, field: request.field, members, tagged: true,
     saleStatuses: saleRows.map(row => {
       const stored = saleStoredState(row)
-      const tag = entitlement.exactTags.has(row.saleId) ? entitlement.exactTags.get(row.saleId)! : row.tagAfter
+      const tag = exactTags.has(row.saleId) ? exactTags.get(row.saleId)! : row.tagAfter
       return { saleId: row.saleId, before: saleReturnRecordWord(stored), after: saleReturnRecordWord({ ...stored, returnState: tag }) }
     }).concat(creditEvents) }
   const changedIds = selected.filter((member) => member.changed).map((member) => member.id)
@@ -1462,7 +1636,7 @@ export async function applyReturnBulkActionOutcome(env: Env, user: SessionUser, 
     { sql: 'INSERT INTO return_bulk_operations(id,actor_id,request_id,request_json,receipt_json) VALUES(@id,@actor,@request,@canonical,@receipt)', params: { id: operationId, actor: user.id, request: request.client_request_id, canonical, receipt: JSON.stringify(receipt) } },
   ]
   statements.push(...memberGroupStatements(members, 1, user, stamp, true))
-  for (const row of saleRows) statements.push(saleTagStatement(row, stamp, entitlement.exactTags))
+  for (const row of saleRows) statements.push(saleTagStatement(row, stamp, exactTags))
   const recordEvents = returnSaleRecordEvents(snapshot, 0, 'apply', user, stamp)
   if (recordEvents) statements.push(recordEvents.statement)
   statements.push({ sql: 'INSERT INTO undo_snapshots(kind,payload_json,created_by_id,created_by_name) VALUES(@kind,@payload,@actor,@name)', params: { kind: RETURN_BULK_ACTION_KIND, payload: JSON.stringify(snapshot), actor: user.id, name: actorSnapshot(user) } })
@@ -1493,13 +1667,17 @@ export async function applyReturnBulkActionOutcome(env: Env, user: SessionUser, 
     // A take-back the till announces becomes a linked member of this action: its guard, its split update and its membership row ride in the statements above.
     const announced = request.items.filter((item) => item.replacement?.planned?.length).length
     if (queryBudget) assertReturnBulkBudget(env, queryBudget.statementsUsed(), queryBudget.callCounting ? 1 : members.some(member => member.stock.length > 0) ? stockTransactionStatementCount(statements.length + announced) : statements.length + announced, queryBudget.reserveStatements)
+    if (replacementBelowCost !== null) refuseReplacementPrice(replacementBelowCost)
     // takeBackPerLine tells the till how to make the take-backs it announced: one return per line on a plan this small, one return for all the lines otherwise.
     return { receipt: { dryRun: true, ok: true, statements: statements.length + announced, takeBackPerLine: takeBackPerLine(env, queryBudget?.callCounting === true, longestReplacement(request)) }, wrote: false }
   }
   if (queryBudget) assertReturnBulkBudget(env, queryBudget.statementsUsed(), queryBudget.callCounting ? 1 : members.some(member => member.stock.length > 0) ? stockTransactionStatementCount(statements.length) : statements.length, queryBudget.reserveStatements)
+  const affordable = (count: number) => { if (queryBudget) assertReturnBulkBudget(env, queryBudget.statementsUsed(), queryBudget.callCounting ? 1 : stockTransactionStatementCount(count), queryBudget.reserveStatements) }
+  if (replacementBelowCost !== null) statements.push(PRICE_NEEDS_OK)
   try {
-    const results = await (members.some(member => member.stock.length > 0) ? executeStockTransaction(db, statements, 'retry') : db.batch(statements))
-    return { receipt: { ...receipt, actionHistoryId: Number(results[historyIndex].meta.last_row_id) }, wrote: true }
+    const { results, notes } = members.some(member => member.stock.length > 0)
+      ? await executeGoodsMove(db, statements, { user, policy: 'retry', ...goodsMoved(members, 1), again: affordable }) : { results: await db.batch(statements), notes: {} }
+    return { receipt: { ...receipt, actionHistoryId: Number(results[historyIndex].meta.last_row_id), ...notes }, wrote: true }
   } catch (error) {
     const retry = await db.prepare('SELECT request_json,receipt_json FROM return_bulk_operations WHERE actor_id=@actor AND request_id=@request').get<Row>({ actor: user.id, request: request.client_request_id })
     if (retry?.request_json === canonical) {
@@ -1509,16 +1687,18 @@ export async function applyReturnBulkActionOutcome(env: Env, user: SessionUser, 
       // Any other receipt was written by a concurrent call with the same id.
       return { receipt: stored, wrote: stored.operationId === operationId }
     }
+    if (replacementBelowCost !== null && stoppedForPrice(error)) refuseReplacementPrice(replacementBelowCost)
     const activeGuard = productStockGuardError(error)
 
     if (activeGuard) throw activeGuard
 
+    refuseDamagedStock(error)
     if (/constraint/i.test(String(error))) fail('A return or its stock changed. Nothing in the group was applied.')
     throw error
   }
 }
 
-export async function replayReturnBulkAction(env: Env, user: SessionUser, direction: 'undo' | 'redo', historyId: number, generation: unknown, payload: Row, queryBudget?: ReturnBulkQueryBudget): Promise<void> {
+export async function replayReturnBulkAction(env: Env, user: SessionUser, direction: 'undo' | 'redo', historyId: number, generation: unknown, payload: Row, queryBudget?: ReturnBulkQueryBudget): Promise<ProductNotes> {
   permission(user)
   if (!Number.isSafeInteger(generation) || Number(generation) < 0) fail('Refresh history before replaying this group.')
   const db = getDb(env)
@@ -1534,8 +1714,7 @@ export async function replayReturnBulkAction(env: Env, user: SessionUser, direct
   const statements: Statement[] = [guard("NOT EXISTS(SELECT 1 FROM system_flags WHERE key='maintenance') AND EXISTS(SELECT 1 FROM return_bulk_operations o JOIN action_history h ON h.id=o.history_id JOIN undo_snapshots s ON s.id=o.snapshot_id WHERE o.id=@operation AND o.generation=@generation AND h.id=@history AND h.status=@expectedStatus AND s.kind=@kind AND s.status=@snapshotStatus AND s.payload_json=@snapshot)", { operation: operation.id, generation, history: historyId, expectedStatus, kind: RETURN_BULK_ACTION_KIND, snapshotStatus, snapshot: operation.payload_json })]
   // Undo of a cancel and Redo of a restore both bring a cancelled return back: refused the same way as the list restore once the sale was repriced.
   await refuseReactivationAfterReprice(db, reactivatedIds(snapshot.members, direction === 'undo' ? 'before' : 'after', false))
-  const replayEntitlement = await v1EntitlementGuards(db, snapshot.members, direction === 'undo' ? 'before' : 'after')
-  statements.push(...replayEntitlement.guards)
+  const exactTags = await v1ExactTags(db, snapshot.members, direction === 'undo' ? 'before' : 'after')
   const replayGuards: Statement[] = []
   for (const member of snapshot.members.filter((candidate) => candidate.changed)) {
     const replayGuard = guard(`EXISTS(SELECT 1 FROM returns r JOIN return_bulk_members m ON m.return_id=r.id WHERE m.operation_id=@operation AND r.id=@id AND m.revision=COALESCE((SELECT revision FROM return_write_revisions WHERE return_id=r.id),0) AND m.stock_fingerprint=${movementFingerprint('r.id')} AND (m.sale_id IS NULL OR (EXISTS(SELECT 1 FROM sales WHERE id=m.sale_id) AND m.sale_revision=COALESCE((SELECT revision FROM sale_write_revisions WHERE sale_id=m.sale_id),0))))`, { operation: operation.id, id: member.id })
@@ -1553,7 +1732,7 @@ export async function replayReturnBulkAction(env: Env, user: SessionUser, direct
     ? [...new Set(snapshot.members.filter((member) => member.changed && member.updateSale && member.saleId).map((member) => member.saleId!))]
       .map((saleId): SaleTagRow => ({ saleId, sale_status: null, status_before_return: null, return_state: null, delivery_pending: null, tagAfter: null }))
     : await saleTagRows(db, snapshot.members, direction === 'undo' ? 'before' : 'after')
-  for (const row of replaySales) statements.push(saleTagStatement(row, stamp, replayEntitlement.exactTags))
+  for (const row of replaySales) statements.push(saleTagStatement(row, stamp, exactTags))
   const nextGeneration = Number(generation) + 1
   const recordEvents = returnSaleRecordEvents(snapshot, nextGeneration, direction, user, stamp)
   if (recordEvents) statements.push(recordEvents.statement)
@@ -1567,12 +1746,18 @@ export async function replayReturnBulkAction(env: Env, user: SessionUser, direct
   assertBounded(statements, snapshot, recordEvents?.eventsBytes || 0)
   if (queryBudget) assertReturnBulkBudget(env, queryBudget.statementsUsed(), queryBudget.callCounting ? 1 : snapshot.members.some(member => member.stock.length > 0) ? stockTransactionStatementCount(statements.length) : statements.length, queryBudget.reserveStatements)
   try {
-    await (snapshot.members.some(member => member.stock.length > 0) ? executeStockTransaction(db, statements, 'retry') : db.batch(statements))
+    if (snapshot.members.some(member => member.stock.length > 0)) {
+      return (await executeGoodsMove(db, statements, { user, policy: 'retry', ...goodsMoved(snapshot.members, directionSign),
+        again: (count) => { if (queryBudget) assertReturnBulkBudget(env, queryBudget.statementsUsed(), queryBudget.callCounting ? 1 : stockTransactionStatementCount(count), queryBudget.reserveStatements) } })).notes
+    }
+    await db.batch(statements)
+    return {}
   } catch (error) {
     const activeGuard = productStockGuardError(error)
 
     if (activeGuard) throw activeGuard
 
+    refuseDamagedStock(error)
     if (/constraint/i.test(String(error))) fail('A return, its stock, or this replay changed. Nothing in the group was applied.')
     throw error
   }

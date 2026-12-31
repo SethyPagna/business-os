@@ -106,7 +106,7 @@ async function main() {
     // ---- 1c. one returned line is damaged (its own disposal statements) ----------------------------------------------------------------------
     {
       const sale = await sellLines([9620, 9621])
-      const result = await exchange(sale, [0, 1], [9612, 9613], 'exchange 2 back (1 damaged) + 2 out', { damagedCount: 1, payment: { details: [{ method: 'Cash', amount_usd: 2, amount_khr: 0 }], change_currency: 'USD' } })
+      const result = await exchange(sale, [0, 1], [9612, 9613], 'exchange 2 back (1 damaged) + 2 out', { damagedCount: 1, payment: { details: [], change_currency: 'USD' } })
       const createN = statementsOf(result, 'create')
       report.push(['2 back (1 damaged) + 2 out', statementsOf(result, 'quote'), createN])
       r.check(`a damaged line still fits Free (${result.created?.status}); create ${createN} statements`, () => {

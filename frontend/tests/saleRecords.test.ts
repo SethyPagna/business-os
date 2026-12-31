@@ -47,7 +47,7 @@ test('browser kind vocabulary is the frozen v2 contract and every label is local
   assert.deepEqual(SALE_RECORD_KINDS, [
     'sale_created', 'driver_changed', 'delivery_cost_changed', 'delivery_fee_changed', 'delivery_added',
     'item_added', 'item_removed', 'item_quantity_changed', 'item_price_changed', 'items_replaced', 'customer_changed',
-    'membership_changed', 'status_changed', 'payment_changed', 'payment_settled', 'cancelled', 'sale_items_recovered', 'sale_stock_corrected', 'legacy_sale_change',
+    'membership_changed', 'status_changed', 'payment_changed', 'payment_settled', 'cancelled', 'sale_items_recovered', 'sale_stock_corrected', 'discount_approved', 'legacy_sale_change',
   ])
   const en = JSON.parse(read('../src/lang/en.json')) as Record<string, string>
   const km = JSON.parse(read('../src/lang/km.json')) as Record<string, string>

@@ -206,7 +206,7 @@ async function testAppliedTransferMerges() {
   raw.close()
 }
 
-async function testReversedTransferStillRefuses() {
+async function testReversedTransferMerges() {
   const { raw, d1 } = seedTransferPair({ dupId: 1716, keeperId: 7261, receiptId: 8, replayState: 'reversed' })
   const app = loadRoute(adapter(d1))
   const preview = app.routes.find((route) => route.method === 'GET' && route.path === '/merge-duplicates/preview').handler
@@ -218,17 +218,16 @@ async function testReversedTransferStillRefuses() {
 
   const result = await apply(context({ body: { ...previewed.body.applyManifest, client_request_id: 'transfer-aware-reversed' } }))
   assert.equal(result.status, 200, JSON.stringify(result.body))
-  assert.equal(result.body.mergedProducts, 0, 'a REVERSED transfer still refuses the merge -- the carve-out that stays')
-  assert.ok(result.body.refusals.some((refusal) => refusal.code === 'merge_state_conflict'),
-    'refusal is surfaced with the standard conflict code, not a silent drop')
-  assert.equal(raw.prepare('SELECT COUNT(*) AS n FROM products WHERE id IN (1716,7261) AND is_active=1').get().n, 2,
-    'both rows remain active -- nothing was merged')
+  // 6.0.4481: an undone transfer no longer closes its products to a merge (its Redo then says they were merged).
+  assert.equal(result.body.mergedProducts, 1, JSON.stringify(result.body))
+  assert.equal(raw.prepare('SELECT COUNT(*) AS n FROM products WHERE id IN (1716,7261) AND is_active=1').get().n, 1,
+    'one row remains active')
   raw.close()
 }
 
 async function main() {
   await testAppliedTransferMerges()
-  await testReversedTransferStillRefuses()
+  await testReversedTransferMerges()
   console.log('OK test-merge-transfer-aware-native.cjs')
 }
 

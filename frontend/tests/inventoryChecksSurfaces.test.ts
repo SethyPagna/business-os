@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createHarness, type MemoryNode } from './mountedComponentHarness.ts'
+import { sayCauses } from './inventoryCheckCauseSteps.ts'
+import { reasonsDouble } from './stockReasonPick.ts'
 import type { InventoryCheckSession, InventoryCheckSessionItem } from '../src/api/inventoryChecksTransport.ts'
 import { APP_NAVIGATION_EVENT } from '../src/app/pathRouting.ts'
 import * as dirtyWork from '../src/utils/dirtyWork.ts'
@@ -62,6 +64,7 @@ const app = {
   },
 }
 const doubles = {
+  ...reasonsDouble,
   // The Tasks board has no list to learn the branches from, so it reads the branch list itself; this shop has two, so a cold open must ask for one. (A failed read has its own test: inventoryCheckTasksRefusedMounted.)
   'api/branchTransport.ts': { getBranches: async () => [{ id: 1, name: 'Main', is_active: 1 }, { id: 2, name: 'Second', is_active: 1 }] },
   'utils/dirtyWork.ts': dirtyWork,
@@ -79,7 +82,8 @@ const doubles = {
       if (productGate) await productGate
       return productsBody(params)
     },
-    readInventoryCheckTasks: async () => ({ branchId: 1, version: 'k1:1', items: [], capabilities: { issue: false, work: true, maxProducts: 300, maxOpenTasks: 30 } }),
+    readInventoryCheckTasks: async (asked: string | number) => { const ids = String(asked).split(',').map(Number); return { branchId: ids[0], ...(ids.length > 1 ? { branchIds: ids } : {}), version: 'k1:1', items: [], capabilities: { issue: false, work: true, maxProducts: 300, maxOpenTasks: 30 } } },
+    readInventoryCheckOutsideCounts: async () => ({ view: 'outside', active: [], items: [], total: 0, page: 1, pageSize: 20 }),
     readInventoryCheckSessions: async (params: Record<string, unknown>) => { sessionReads.push(params); return { items: sessionList, total: sessionTotal || sessionList.length, page: Number(params.page) || 1, pageSize: 20, ...(sessionApprovals ? { approvals: true } : {}) } },
     readInventoryCheckSession: async () => ({ item: selected, items: members }),
     readInventoryCheckHistory: async () => {
@@ -111,6 +115,9 @@ const pinned = (surface: Surface) => surface.find(node => node.getAttribute('dat
 const visibleText = (node: MemoryNode) => node.textContent.replace(/[\s ]+/g, ' ').trim()
 
 try {
+  // The older list (ic_wired off) is learned from the first list read: an old server's viewer has it before opening Count sessions.
+  goTo('products')
+  await (await mount()).unmount()
   for (const language of ['en', 'km']) {
     const pack = useLanguage(language)
     goTo('sessions')
@@ -226,12 +233,12 @@ try {
     await noProducts.click(emptyClear(noProducts, pack.clear)[0])
     assert.equal(productReads.at(-1)?.brand, '', `${language}: Clear resets the chosen brand`)
     await noProducts.unmount()
-    // The third section is Tasks (the Issues list is gone). With no branch chosen the board says so, in both languages; an old Issues link lands there.
+    // The third section is Tasks (the Issues list is gone). With no branch chosen the board looks at all of them (A240), in both languages; an old Issues link lands there.
     products = [product(12, 'Row twelve', { barcode: '885000111', brand: 'Brand B' }), product(13, 'Row thirteen')]
     goTo('issues')
     const tasksCold = await mount()
     assert.equal(tasksCold.button(pack.inventory_check_tasks).getAttribute('aria-pressed'), 'true', `${language}: the old Issues link selects Tasks`)
-    assert.ok(tasksCold.text().includes(pack.inventory_check_count_blocked_branch), `${language}: the Tasks board with no branch chosen says so`)
+    assert.ok(tasksCold.text().includes(pack.all_branches), `${language}: the board with no branch chosen looks at all of them`)
     assert.equal(tasksCold.findAll(node => node.getAttribute('data-inventory-check-row') !== null).length, 0, `${language}: the board draws no product rows`)
     await tasksCold.unmount()
   }
@@ -282,7 +289,7 @@ try {
     await counting.type(countOf(13), '7')
     assert.equal(submitButton().getAttribute('aria-disabled'), null, `${language}: Submit is live once every picked row has a count`)
     assert.equal(submitButton().getAttribute('title'), pack.inventory_check_submit)
-    for (const field of counting.findAll(node => node.getAttribute('data-check-reason') !== null)) await counting.type(field, 'Counted again')
+    await sayCauses(counting)
     await counting.click(submitButton())
     const review = counting.find(node => node.tagName === 'DL', 'submit review').textContent
     assert.ok(review.includes(pack.products) && review.includes('2') && review.includes('Second') && review.includes(pack.inventory_check_differences + '1'), `${language}: the review shows 2 products, the branch and how many differ: ${review}`)

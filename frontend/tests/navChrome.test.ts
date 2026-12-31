@@ -185,7 +185,7 @@ runTest('the chrome no longer guesses the last-visited section the body is not s
   // Same input, same answer, for every hub the layer offers.
   for (const [page, ids] of [
     ['sales', ['sales', 'returns', 'fees', 'reports']],
-    ['branches', ['overview', 'products', 'transfers', 'rfid']],
+    ['branches', ['overview', 'rfid']],
     ['contacts', ['customers', 'suppliers', 'delivery', 'duplicates']],
     ['promotions', ['rules', 'discounts', 'loyalty']],
     ['settings', ['settings', 'users', 'backup']],
@@ -196,6 +196,7 @@ runTest('the chrome no longer guesses the last-visited section the body is not s
       assert.equal(resolveChromeSection(page, `/${page}`, `#hub:${page}:${id}`, ids), id, `${page}:${id} follows the route`)
     }
   }
+  assert.equal(resolveChromeSection('branches', '/branches', '#hub:branches:transfers', ['overview', 'rfid']), 'overview', 'the old Transfer address marks the overview')
 })
 
 runTest('Back opens the layer without navigating, so the section it marks is the one you are in', () => {
@@ -397,7 +398,7 @@ runTest('compact density and touch targets survive the restyle', () => {
 })
 
 runTest('large screens keep the merged single row -- the earlier rule is not regressed', () => {
-  assert.match(sidebar, /<aside className={`sticky top-0 hidden h-full w-\[220px\]/, 'the desktop rail is unchanged')
+  assert.match(sidebar, /<aside className={`sticky top-0 hidden h-full w-\[calc\(220px\+env\(safe-area-inset-left\)\)\]/, 'the desktop rail is unchanged')
   assert.match(sidebar, /md:hidden/, 'the mobile chrome stays mobile-only')
   const header = sidebar.slice(sidebar.indexOf('data-bos-mobile-header'), sidebar.indexOf('{!inline ? ('))
   assert.ok(header.includes('md:hidden'), 'the top bar never appears at md+')
@@ -435,9 +436,9 @@ runTest('every hub reaches the chip row through the one shared component', () =>
   }
   // Two call sites of one row is the standing exception, and both are the shared ChipRail (kit/ChipRail.tsx):
   // the chips, the scrolling and the selected state come from one rule set, not a fork.
-  assert.match(products, /<ChipRail label=\{tr\('product_sections', 'Product sections'\)\} className="hub-section-pills chip-rail-tall">/,
+  assert.match(products, /<ChipRail label=\{tr\('product_sections', 'Product sections'\)\} oneLine className="hub-section-pills chip-rail-tall">/,
     'the Products copy is the same row')
-  assert.match(hubNav, /<ChipRail label=\{[^\n]*\} className="hub-section-pills chip-rail-tall">/,
+  assert.match(hubNav, /<ChipRail label=\{[^\n]*\} oneLine className="hub-section-pills chip-rail-tall">/,
     'so is the shared one')
 })
 

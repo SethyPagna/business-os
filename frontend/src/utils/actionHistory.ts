@@ -268,20 +268,44 @@ export function writeCachedServerItems(scope: string, items: ServerHistoryItem[]
   }
 }
 
+// The page behind a history list, as the change messages name it.
+const PAGE_CHANNEL: Readonly<Record<string, string>> = { 'product-brands': 'products', 'product-categories': 'categories', 'product-units': 'units' }
+const PUSH_WAIT_MS = 1200
+
+/** The server tells every open page what an Undo changed. This page asks for itself when that message does not come: a tablet's line is often down. */
+function refreshPageUnlessTold(scope: string): void {
+  const channel = PAGE_CHANNEL[scope] || scope
+  let told = false
+  const listen = (event: Event) => { if ((event as CustomEvent<{ channel?: string } | null>).detail?.channel === channel) told = true }
+  window.addEventListener('sync:update', listen)
+  window.setTimeout(() => {
+    window.removeEventListener('sync:update', listen)
+    if (!told) window.dispatchEvent(new CustomEvent('sync:update', { detail: { channel, ts: Date.now() } }))
+  }, PUSH_WAIT_MS)
+}
+
 export function useActionHistory({ limit = 10, notify, scope = 'global', enabled = true, user = null }: ActionHistoryOptions = {}) {
   const readScope = captureActorReadScope('actionHistory')
-  const actorScope = actorReadStorageKey(`${scopedWorkDraftKey(`history_${scope}`)}:${JSON.stringify(effectivePermissions(user))}:${enabled}`, readScope)
+  const ownerKey = `${scopedWorkDraftKey(`history_${scope}`)}:${JSON.stringify(effectivePermissions(user))}`
+  const actorScope = actorReadStorageKey(`${ownerKey}:${enabled}`, readScope)
+  // Whose Undo it is. The read scope also moves with every write, the entry's own record and the Undo itself included: tied to it, the list was
+  // emptied the moment it was filled, and an Undo stopped after the server's half.
+  const owner = `${ownerKey}:${readScope.authority}`
+  const ownerRef = useRef(owner)
+  ownerRef.current = owner
   const actorScopeRef = useRef(actorScope)
   actorScopeRef.current = actorScope
   const [undoStack, setUndoStack] = useState<ActionHistoryEntry[]>([])
   const [redoStack, setRedoStack] = useState<ActionHistoryEntry[]>([])
   const [serverItems, setServerItems] = useState<ServerHistoryItem[]>(() => enabled ? readCachedServerItems(actorScope, readScope) : [])
   const cachedScopeRef = useRef(actorScope)
+  const cachedOwnerRef = useRef(owner)
   const [busy, setBusy] = useState<ActionDirection | ''>('')
   const [userFilter, setUserFilter] = useState('all')
   const [userOptions, setUserOptions] = useState<UserOption[]>([])
   const historyRequestRef = useRef(0)
   const usersRequestRef = useRef(0)
+  const usersOwnerRef = useRef('')
   const isAdmin = useMemo(() => effectivePermissions(user).isAdmin, [user])
   // G39 item 7: nothing on a page shows the recorded list until the History
   // control is hovered, focused or opened, so the two reads
@@ -333,6 +357,11 @@ export function useActionHistory({ limit = 10, notify, scope = 'global', enabled
   useEffect(() => {
     if (cachedScopeRef.current === actorScope) return
     cachedScopeRef.current = actorScope
+    if (cachedOwnerRef.current === owner) {
+      if (enabled) setServerItems((current) => current.length ? current : readCachedServerItems(actorScope, readScope))
+      return
+    }
+    cachedOwnerRef.current = owner
     setUndoStack([])
     setRedoStack([])
     setBusy('')
@@ -340,7 +369,7 @@ export function useActionHistory({ limit = 10, notify, scope = 'global', enabled
     setUserOptions([])
     setUserFilter('all')
     setServerItemsRequested(false)
-  }, [actorScope, scope])
+  }, [actorScope, owner, scope])
 
   useEffect(() => {
     if (!enabled || !serverItemsRequested) return
@@ -349,7 +378,7 @@ export function useActionHistory({ limit = 10, notify, scope = 'global', enabled
 
   useEffect(() => {
     if (!enabled || !serverItemsRequested) return
-    if (!isAdmin) return
+    if (!isAdmin || usersOwnerRef.current === owner) return
     const authority = readScope
     if (actorScopeRef.current !== actorScope || !isActorReadScopeCurrent(authority)) return
     const requestId = beginTrackedRequest(usersRequestRef)
@@ -364,6 +393,7 @@ export function useActionHistory({ limit = 10, notify, scope = 'global', enabled
     )
       .then((rows) => {
         if (actorScopeRef.current !== actorScope || !isActorReadScopeCurrent(authority) || !isTrackedRequestCurrent(usersRequestRef, requestId)) return
+        usersOwnerRef.current = owner
         setUserOptions(Array.isArray(rows) ? rows : [])
       })
       .catch((error: unknown) => {
@@ -372,7 +402,7 @@ export function useActionHistory({ limit = 10, notify, scope = 'global', enabled
     return () => {
       invalidateTrackedRequest(usersRequestRef)
     }
-  }, [actorScope, enabled, isAdmin, serverItemsRequested])
+  }, [actorScope, enabled, isAdmin, owner, serverItemsRequested])
 
   useEffect(() => () => {
     invalidateTrackedRequest(historyRequestRef)
@@ -406,8 +436,8 @@ export function useActionHistory({ limit = 10, notify, scope = 'global', enabled
   }, [limit, refreshServerItems, scope])
 
   const runEntry = useCallback(async (direction: ActionDirection, entryId: string | number | null = null): Promise<boolean> => {
-    const requestScope = actorScope
-    if (actorScopeRef.current !== requestScope || !isActorReadScopeCurrent(readScope)) return false
+    const requestOwner = owner
+    if (ownerRef.current !== requestOwner || !isActorReadScopeCurrent(readScope, false)) return false
     const source = direction === 'undo' ? undoStack : redoStack
     const entry = entryId ? source.find((item) => String(item.id) === String(entryId)) : source[source.length - 1]
     if (!entry || busy) return false
@@ -430,21 +460,23 @@ export function useActionHistory({ limit = 10, notify, scope = 'global', enabled
     try {
       if (entry.serverId) {
         const api = await loadActionHistoryTransport()
-        if (actorScopeRef.current !== requestScope || !isActorReadScopeCurrent(readScope)) return false
+        if (ownerRef.current !== requestOwner || !isActorReadScopeCurrent(readScope, false)) return false
         const response = direction === 'undo'
           ? await api.undoActionHistory(entry.serverId)
           : await api.redoActionHistory(entry.serverId)
-        if (actorScopeRef.current !== requestScope || !isActorReadScopeCurrent(readScope)) return false
+        if (ownerRef.current !== requestOwner || !isActorReadScopeCurrent(readScope, false)) return false
         serverTransitioned = true
         // applied:true means the Worker replayed the reversal itself (K1) --
         // the closure must not mutate again; a refresh-only callback (if the
         // consumer supplied one) re-pulls the page instead.
         serverApplied = !!(response && typeof response === 'object' && (response as { applied?: unknown }).applied)
+        const kept = (response as { kept?: string[] } | null)?.kept
+        if (kept?.length) notify?.(await api.keptNotice(kept), 'warning')
         refreshServerItems()
       }
       const replay = resolveReplayAction({ serverApplied, refresh: entry.refresh, action })
       await Promise.resolve(replay ? replay() : undefined)
-      if (actorScopeRef.current !== requestScope || !isActorReadScopeCurrent(readScope)) return false
+      if (ownerRef.current !== requestOwner || !isActorReadScopeCurrent(readScope, false)) return false
       if (direction === 'undo') {
         setUndoStack((current) => current.filter((item) => item.id !== entry.id))
         setRedoStack((current) => [...current.slice(-(Math.max(1, limit) - 1)), entry])
@@ -456,7 +488,7 @@ export function useActionHistory({ limit = 10, notify, scope = 'global', enabled
       }
       return true
     } catch (error) {
-      if (actorScopeRef.current !== requestScope || !isActorReadScopeCurrent(readScope)) return false
+      if (ownerRef.current !== requestOwner || !isActorReadScopeCurrent(readScope, false)) return false
       const committed = direction === 'redo' ? committedGroupRedo(error, entry.serverId) : null
       if (direction === 'redo' && isCommittedGroupRedo(error)) {
         setUndoStack(current => current.filter(item => item.id !== entry.id))
@@ -490,9 +522,9 @@ export function useActionHistory({ limit = 10, notify, scope = 'global', enabled
       notify?.(getErrorMessage(error, `Unable to ${direction} that action right now.`), 'error')
       return false
     } finally {
-      if (actorScopeRef.current === requestScope && isActorReadScopeCurrent(readScope)) setBusy('')
+      if (ownerRef.current === requestOwner && isActorReadScopeCurrent(readScope, false)) setBusy('')
     }
-  }, [actorScope, busy, limit, notify, redoStack, refreshServerItems, undoStack])
+  }, [busy, limit, notify, redoStack, owner, refreshServerItems, undoStack])
 
   const undo = useCallback((entryId: string | number | null = null) => runEntry('undo', entryId), [runEntry])
   const redo = useCallback((entryId: string | number | null = null) => runEntry('redo', entryId), [runEntry])
@@ -507,11 +539,11 @@ export function useActionHistory({ limit = 10, notify, scope = 'global', enabled
   // closure is needed (there is none to have -- that's the point).
   const runServerEntry = useCallback(async (direction: ActionDirection, serverId: ActionHistoryId, label = '', receiptOnly = false): Promise<boolean> => {
     if (!serverId || busy) return false
-    const requestScope = actorScope
+    const requestOwner = owner
     setBusy(direction)
     try {
       const api = await loadActionHistoryTransport()
-      if (actorScopeRef.current !== requestScope || !isActorReadScopeCurrent(readScope)) return false
+      if (ownerRef.current !== requestOwner || !isActorReadScopeCurrent(readScope, false)) return false
       if (navigator.onLine === false && !(await api.confirmServerReachable())) throw new Error('Connect to the server to replay history.')
       const item = serverItems.find(item => String(item.id) === String(serverId))
       const pending = pendingGroupRedo(item?.pending_redo, serverId)
@@ -519,7 +551,7 @@ export function useActionHistory({ limit = 10, notify, scope = 'global', enabled
       const payload = item?.[direction === 'undo' ? 'undo_payload' : 'redo_payload'] as Record<string, unknown> | undefined
       const replayRequest = buildServerReplayRequest(payload)
       if (receiptOnly && pending) replayRequest.expected_generation = pending.expected_generation
-      if (actorScopeRef.current !== requestScope || !isActorReadScopeCurrent(readScope)) return false
+      if (ownerRef.current !== requestOwner || !isActorReadScopeCurrent(readScope, false)) return false
       const response = payload?.applier === 'stock.transfer'
         ? await executeTransferReplay(window.sessionStorage, scopedWorkDraftKey('transfer_history_pending'), {
           serverId, direction, operationId: String(payload.operation_id || ''), generation: Number(payload.generation),
@@ -529,7 +561,7 @@ export function useActionHistory({ limit = 10, notify, scope = 'global', enabled
           ? await api.undoActionHistory(serverId, replayRequest)
           : await api.redoActionHistory(serverId, replayRequest)
       const applied = !!(response && typeof response === 'object' && (response as { applied?: unknown }).applied)
-      if (actorScopeRef.current !== requestScope || !isActorReadScopeCurrent(readScope)) return false
+      if (ownerRef.current !== requestOwner || !isActorReadScopeCurrent(readScope, false)) return false
       if (!applied || (receiptOnly && (response as { processed_children?: unknown }).processed_children !== 0)) {
         notify?.(`Unable to ${direction} that action right now.`, 'error')
         return false
@@ -537,10 +569,13 @@ export function useActionHistory({ limit = 10, notify, scope = 'global', enabled
       const updated = (response as { item?: ServerHistoryItem }).item
       if (updated) setServerItems((current) => current.map((row) => String(row.id) === String(updated.id) ? updated : row))
       refreshServerItems()
-      if (label) notify?.(label)
+      refreshPageUnlessTold(scope)
+      const kept = (response as { kept?: string[] }).kept
+      if (kept?.length) notify?.(await api.keptNotice(kept), 'warning')
+      else if (label) notify?.(label)
       return true
     } catch (error) {
-      if (actorScopeRef.current !== requestScope || !isActorReadScopeCurrent(readScope)) return false
+      if (ownerRef.current !== requestOwner || !isActorReadScopeCurrent(readScope, false)) return false
       const committed = direction === 'redo' ? committedGroupRedo(error, serverId) : null
       if (committed) {
         setServerItems(current => current.map(item => String(item.id) === String(serverId) ? { ...item, pending_redo: committed } : item))
@@ -552,9 +587,9 @@ export function useActionHistory({ limit = 10, notify, scope = 'global', enabled
       notify?.(getErrorMessage(error, `Unable to ${direction} that action right now.`), 'error')
       return false
     } finally {
-      if (actorScopeRef.current === requestScope && isActorReadScopeCurrent(readScope)) setBusy('')
+      if (ownerRef.current === requestOwner && isActorReadScopeCurrent(readScope, false)) setBusy('')
     }
-  }, [actorScope, busy, notify, refreshServerItems, serverItems])
+  }, [busy, notify, owner, refreshServerItems, scope, serverItems])
 
   const undoServer = useCallback((serverId: ActionHistoryId, label = '') => runServerEntry('undo', serverId, label), [runServerEntry])
   const redoServer = useCallback((serverId: ActionHistoryId, label = '') => runServerEntry('redo', serverId, label), [runServerEntry])

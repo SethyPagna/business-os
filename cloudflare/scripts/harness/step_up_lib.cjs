@@ -13,6 +13,7 @@ const LIB_REQUESTS = {
   './audit': '../lib/audit',
   './actorSnapshot': '../lib/actorSnapshot',
   './currentPasswordGuard': '../lib/currentPasswordGuard',
+  './permissions': '../lib/permissions',
 }
 
 function loadStepUp(resolveStub) {
@@ -29,6 +30,8 @@ function loadStepUp(resolveStub) {
 
 function withStepUp(loader, relPath, overrides) {
   const map = { ...overrides }
+  // These shops are small: the size check of a reset (lib/backup.ts, measured by test-reset-run-limit-pure.cjs) passes unless a test says otherwise.
+  if (map['../lib/backup']) map['../lib/backup'] = { resetCanBeRestored: async () => true, ...map['../lib/backup'] }
   map['../lib/destructiveStepUp'] = loadStepUp((name) => map[name])
   return loader(relPath, map)
 }

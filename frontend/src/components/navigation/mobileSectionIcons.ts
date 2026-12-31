@@ -1,5 +1,4 @@
 import type { LucideIcon } from 'lucide-react'
-import ArrowRightLeft from 'lucide-react/dist/esm/icons/arrow-right-left.js'
 import BadgeDollarSign from 'lucide-react/dist/esm/icons/badge-dollar-sign.js'
 import BadgePercent from 'lucide-react/dist/esm/icons/badge-percent.js'
 import BarChart3 from 'lucide-react/dist/esm/icons/bar-chart-3.js'
@@ -22,6 +21,7 @@ import Store from 'lucide-react/dist/esm/icons/store.js'
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
 import Truck from 'lucide-react/dist/esm/icons/truck.js'
 import Undo2 from 'lucide-react/dist/esm/icons/undo-2.js'
+import UserCheck from 'lucide-react/dist/esm/icons/user-check.js'
 import UserCog from 'lucide-react/dist/esm/icons/user-cog.js'
 import Users from 'lucide-react/dist/esm/icons/users.js'
 import { ConflictIcon } from '../shared/ConflictIcon.ts'
@@ -31,7 +31,6 @@ const ICONS_BY_SECTION: Record<string, LucideIcon> = {
   'inventory:products': PackageSearch,
   'inventory:sessions': ClipboardList,
   'inventory:tasks': ListTodo,
-  'branches:transfers': ArrowRightLeft,
   'branches:rfid': Radio,
   'sales:sales': BadgeDollarSign,
   'sales:returns': Undo2,
@@ -40,6 +39,7 @@ const ICONS_BY_SECTION: Record<string, LucideIcon> = {
   'contacts:customers': Users,
   'contacts:suppliers': Factory,
   'contacts:delivery': Truck,
+  'contacts:members': UserCheck,
   'contacts:duplicates': ConflictIcon,
   'promotions:rules': ListChecks,
   'promotions:discounts': BadgePercent,

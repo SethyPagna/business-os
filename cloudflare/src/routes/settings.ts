@@ -5,6 +5,7 @@ import { requireAuth, type SessionUser } from '../lib/auth'
 import { audit, changedFields, auditChangeColumns, isSecretShapedAuditKey, requestDeviceColumnSql, requestDeviceParams } from '../lib/audit'
 import { getPermissionTier, hasPermission, isAdminControlUser } from '../lib/permissions'
 import { firstChangedAdminOnlySettingKey } from '../lib/settingsAdminKeys'
+import { DISCOUNT_LIMIT_SETTING } from '../lib/discountLimit'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { bumpVersion, bumpVersions } from '../lib/cache'
 import { assertUpdatedAtMatch, getExpectedUpdatedAt, writeConflictResponse, WriteConflictError } from '../lib/conflictControl'
@@ -40,6 +41,8 @@ import { actorSnapshot } from '../lib/actorSnapshot'
 import { POS_ADDRESS_PRESETS_KEY } from '../lib/addressPresets'
 import { planGate } from '../lib/planGuard'
 import { normalizePortalUploadPath } from '../lib/safeLinkUrl'
+import { parseSocialAccounts, SOCIAL_ACCOUNTS_KEY } from '../lib/portalSocialAccounts'
+import { ACCOUNT_ROW_KEYS, accountsChangedRefusal, isOldAccountKey, keepHiddenContactValues, oldAccountFieldsRefusal, planSocialAccountsWrite } from '../lib/portalSocialAccountsStore'
 import { AUTOMATIC_PORTAL_LANGUAGE, invalidPortalStockLevelKey, normalizePortalImageAlt, PORTAL_ANNOUNCEMENT_KEYS, portalLanguageSetting, privateTranslationKey, validatePortalAnnouncementWrite, withoutOtherLanguageTranslations } from '../lib/portalText'
 
 const app = new Hono<{ Bindings: Env; Variables: { user: SessionUser } }>()
@@ -168,7 +171,7 @@ app.get('/meta', async (c) => {
 // the body except expectedUpdatedAt/expected_updated_at/updatedAt is
 // treated as a setting to write.
 const METADATA_KEYS = new Set(['expectedUpdatedAt', 'expected_updated_at', 'updatedAt', 'updated_at', 'clearKeys'])
-const DEDICATED_ENDPOINT_SETTING_KEYS = new Set([POS_ADDRESS_PRESETS_KEY.toLowerCase()])
+const DEDICATED_ENDPOINT_SETTING_KEYS = new Set([POS_ADDRESS_PRESETS_KEY.toLowerCase(), 'session_idle_days'])
 const AUDIT_LOG_RETENTION_KEY = 'audit_log_retention_days'
 
 // The website assistant's prompt and provider (FX-sec2, refuter R-sec F2).
@@ -234,6 +237,7 @@ const BUSINESS_IDENTITY_KEYS = new Set([
   'business_address',
   'business_email',
   'tax_id',
+  'license_number',
   'business_website',
   'ui_app_favicon_image',
   'ui_app_favicon_fit',
@@ -289,6 +293,8 @@ const SALES_POLICY_KEYS = new Set([
   // accrue, so a shop can hand someone sales policy without handing them the
   // whole settings table.
   'loyalty_points_enabled',
+  // From which discount at the till an administrator must confirm (lib/discountLimit.ts); only an administrator changes it.
+  'pos_discount_admin_percent',
 ])
 
 type PaymentMethodContext = Context<{ Bindings: Env; Variables: { user: SessionUser } }>
@@ -1122,6 +1128,10 @@ app.post('/', async (c) => {
   }
   // The one read every check below shares (see loadStoredSettingRows).
   const stored = await loadStoredSettingRows(c.env, attemptedKeys)
+  await keepHiddenContactValues(body, (key) => stored.get(key)?.value, async (keys) => {
+    const switches = await loadStoredSettingRows(c.env, keys)
+    return (key) => switches.get(key)?.value
+  })
 
   // The website assistant's settings are not part of every plan. A form sends everything it loaded, so only a
   // CHANGED value is refused.
@@ -1159,6 +1169,33 @@ app.post('/', async (c) => {
       error: `"${retentionKey}" must be changed through its dedicated endpoint.`,
       code: 'dedicated_setting_endpoint_required',
     }, 400)
+  }
+
+  if (attemptedKeys.includes(DISCOUNT_LIMIT_SETTING)) {
+    const text = sentAsText[DISCOUNT_LIMIT_SETTING].trim()
+    if (text !== '' && !(Number(text) >= 0 && Number(text) <= 100)) {
+      return c.json({ error: 'Enter a discount from 0 to 100 percent.', code: 'invalid_discount_limit' }, 400)
+    }
+  }
+
+  // The website's accounts are one list. A changed list is checked and brings the older one-account fields along; a page from before the list
+  // that changes one of those fields on its own is refused once a list exists (lib/portalSocialAccountsStore.ts).
+  const accountsBefore = stored.get(SOCIAL_ACCOUNTS_KEY)?.value
+  let accountRows: Record<string, string> | null = null
+  let accountRowsBefore: Map<string, StoredSettingRow> | null = null
+  if (attemptedKeys.includes(SOCIAL_ACCOUNTS_KEY)) {
+    accountRowsBefore = new Map([...await loadStoredSettingRows(c.env, ACCOUNT_ROW_KEYS.filter((key) => !attemptedKeys.includes(key))), ...stored])
+    const plan = planSocialAccountsWrite(body[SOCIAL_ACCOUNTS_KEY], (key) => accountRowsBefore?.get(key)?.value)
+    if (plan.refusal) return c.json(plan.refusal.body, plan.refusal.status)
+    accountRows = plan.values
+    if (accountRows) Object.assign(body, accountRows)
+    else body[SOCIAL_ACCOUNTS_KEY] = accountsBefore
+  }
+  const changedOldAccountKeys = accountRows ? [] : attemptedKeys.filter((key) => isOldAccountKey(key) && stored.get(key)?.value !== sentAsText[key] && stored.get(key)?.value !== body[key])
+  if (changedOldAccountKeys.length) {
+    const listIsStored = parseSocialAccounts((await loadStoredSettingRows(c.env, [SOCIAL_ACCOUNTS_KEY])).get(SOCIAL_ACCOUNTS_KEY)?.value) !== null
+    const refusal = oldAccountFieldsRefusal(Object.fromEntries(changedOldAccountKeys.map((key) => [key, body[key]])), listIsStored)
+    if (refusal) return c.json(refusal.body, refusal.status)
   }
 
   // Registered seller identity is displayed by the public portal only after
@@ -1262,6 +1299,16 @@ app.post('/', async (c) => {
     body.sale_amendment_window_minutes = String(parsedWindow)
   }
 
+  // Riel for one dollar: a whole number above 0. An empty change rate means the main one (frontend utils/exchangeRate.ts).
+  for (const key of ['exchange_rate', 'change_exchange_rate']) {
+    if (!attemptedKeys.includes(key)) continue
+    const raw = String(body[key] ?? '').trim()
+    if (!raw && key === 'change_exchange_rate') continue
+    if (!/^\d+(\.0+)?$/.test(raw) || !(Number(raw) > 0)) {
+      return c.json({ error: 'The exchange rate must be a whole number above 0. អត្រាប្តូរប្រាក់ត្រូវតែជាចំនួនគត់ធំជាង 0។', code: 'invalid_exchange_rate' }, 400)
+    }
+  }
+
   // A Telegram forum topic id: a positive whole number, or empty (General).
   // Rejected rather than silently dropped, so a mistyped topic id does not
   // quietly start sending to the wrong topic -- or nowhere, if Telegram
@@ -1344,7 +1391,13 @@ app.post('/', async (c) => {
   // would store, after the sanitising above.
   const settingsAfter: Record<string, unknown> = {}
   const changedKeys: string[] = []
-  for (const key of attemptedKeys) {
+  // Added after the conflict check above, which compares only the keys this save named.
+  const unsentAccountKeys = Object.keys(accountRows ?? {}).filter((key) => !attemptedKeys.includes(key))
+  for (const key of unsentAccountKeys) {
+    const row = accountRowsBefore?.get(key)
+    if (row) stored.set(key, row)
+  }
+  for (const key of [...attemptedKeys, ...unsentAccountKeys]) {
     const raw = body[key]
     const value = key === 'receipt_template' ? sanitizeReceiptTemplateValue(raw)
       : key === 'receipt_print_settings' ? sanitizeReceiptPrintSettingsValue(raw)
@@ -1365,19 +1418,20 @@ app.post('/', async (c) => {
           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP`,
     params: { key, value: settingsAfter[key] },
   }))
-  if (paymentMethodsRawBefore !== undefined && changedKeys.includes('pos_payment_methods')) {
+  // Two people may save the same list at the same moment: the batch is stopped when a row is no longer the one this save was checked against.
+  const checkedRows: Record<string, string | null> = {}
+  if (changedKeys.includes('pos_payment_methods')) checkedRows.pos_payment_methods = paymentMethodsRawBefore ?? null
+  if (accountRows) for (const key of ACCOUNT_ROW_KEYS) checkedRows[key] = accountRowsBefore?.get(key)?.value ?? null
+  if (Object.keys(checkedRows).length) {
     statements.unshift(
       { sql: 'DELETE FROM sale_mutation_guards', params: {} },
       {
         sql: `INSERT INTO sale_mutation_guards(id,guard_value)
-              SELECT 1,CASE WHEN (
-                (@expectedMissing=1 AND NOT EXISTS(SELECT 1 FROM settings WHERE key='pos_payment_methods'))
-                OR (@expectedMissing=0 AND EXISTS(SELECT 1 FROM settings WHERE key='pos_payment_methods' AND value=@expectedRaw))
-              ) THEN 1 ELSE 0 END`,
-        params: {
-          expectedMissing: paymentMethodsRawBefore === null ? 1 : 0,
-          expectedRaw: paymentMethodsRawBefore ?? '',
-        },
+              SELECT 1,CASE WHEN EXISTS(
+                SELECT 1 FROM json_each(@checkedRows) AS checked LEFT JOIN settings ON settings.key=checked.key
+                WHERE settings.value IS NOT checked.value
+              ) THEN 0 ELSE 1 END`,
+        params: { checkedRows: JSON.stringify(checkedRows) },
       },
     )
     statements.push({ sql: 'DELETE FROM sale_mutation_guards', params: {} })
@@ -1386,6 +1440,11 @@ app.post('/', async (c) => {
     await db.batch(statements)
   } catch (error) {
     if (/guard_value/i.test(String(error))) {
+      const accountsNow = accountRows ? await loadStoredSettingRows(c.env, [...ACCOUNT_ROW_KEYS]) : null
+      if (accountsNow && ACCOUNT_ROW_KEYS.some((key) => accountsNow.get(key)?.value !== accountRowsBefore?.get(key)?.value)) {
+        const refusal = accountsChangedRefusal((key) => accountsNow.get(key)?.value)
+        return c.json(refusal.body, refusal.status)
+      }
       return c.json({ error: 'Payment methods changed while this save was being prepared. Refresh and try again.', code: 'write_conflict', conflict: true }, 409)
     }
     throw error

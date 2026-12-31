@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { countInput, createTasksWorld, open, openTask, pack, rowOf, task, viewerUser, type Surface } from './inventoryCheckTasksWorld.ts'
+import { countInput, createTasksWorld, open, openTask, pack, rowOf, sayCauses, task, viewerUser, type Surface } from './inventoryCheckTasksWorld.ts'
 import { forgetDeviceDrafts } from './inventoryCheckDeviceDrafts.ts'
 import * as dirtyWork from '../src/utils/dirtyWork.ts'
 
@@ -26,7 +26,7 @@ assert.equal(draftOf('1_list')?.entries['3'].count, '9'); assert.equal(draftOf('
 assert.equal(world.calls.filter(call => ['submissions', 'issue', 'pickup'].includes(call.route)).length, 0, 'nothing is sent to the server')
 
 // ---- the guard: every entry offers Save; Stay keeps everything; Save & Leave writes, leaves and says so; Discard & Leave clears the store ----
-await surface.click(surface.button(words.inventory_check_sessions))
+await surface.click(surface.button(words.inventory_check_tasks))
 assert.ok(world.guard && world.guard.length === 1 && world.guard.every(entry => typeof entry.save === 'function'), 'the guard is raised, and Save & Leave is offered (every dirty entry has save)')
 assert.equal(world.guard![0].label, words.inventory_check_counts_in_progress)
 assert.equal(value(surface, 3), '9', 'Stay: nothing changed'); assert.equal(dirtyWork.getDirtyWork().length, 1)
@@ -42,7 +42,7 @@ world.notices.length = 0
 surface = await mountList()
 assert.equal(value(surface, 3), '9', 'the typed count is back'); assert.ok(world.notices.some(notice => notice.text === words.inventory_check_draft_restored && notice.tone === 'info'), 'with "Counts restored from this device."')
 // Discard & Leave clears the store
-await surface.click(surface.button(words.inventory_check_sessions))
+await surface.click(surface.button(words.inventory_check_tasks))
 world.guard![0].discard!()
 await surface.settle()
 assert.deepEqual(keys(), [], 'Discard & Leave leaves nothing on the device')
@@ -92,7 +92,7 @@ reset()
 surface = await mountList()
 await surface.type(countInput(surface, 3), '9'); await surface.type(countInput(surface, 5), '7')
 world.failures.submit = Object.assign(new Error('answer lost'), { outcome: 'unknown' })
-for (const field of surface.findAll(node => node.getAttribute('data-check-reason') !== null)) if (!(field as unknown as { value: string }).value) await surface.type(field, 'Counted again')
+await sayCauses(surface)
 await surface.click(surface.find(node => node.getAttribute('data-selection-action') === 'submit', 'Submit')); await confirm(surface, words.inventory_check_submit)
 const first = world.ofRoute('submissions')[0].params.requestId as string
 assert.ok(first, 'the first send carries a request id')

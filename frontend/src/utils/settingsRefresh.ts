@@ -27,7 +27,7 @@ const SETTINGS_CHANNEL_RULES: SettingsChannelRule[] = [
     // Without a 'pos' channel here, turning the wholesale automation on would
     // not reach an already-open till until it was reloaded -- the cashier
     // would tick the box and watch nothing happen.
-    keys: ['pos_wholesale_auto_enabled', 'pos_wholesale_auto_min_qty'],
+    keys: ['pos_wholesale_auto_enabled', 'pos_wholesale_auto_min_qty', 'pos_discount_admin_percent'],
     channels: ['settings', 'pos'],
   },
   {
@@ -37,6 +37,7 @@ const SETTINGS_CHANNEL_RULES: SettingsChannelRule[] = [
       'business_email',
       'business_address',
       'tax_id',
+      'license_number',
       'customer_portal_logo_image',
       'ui_app_favicon_image',
       'currency_usd_symbol',

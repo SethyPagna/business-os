@@ -1,7 +1,7 @@
 'use strict'
 // The whole Worker (src/index.ts: every middleware, route and lib, bundled with esbuild) running inside this Node process on an in-memory SQLite that carries every
 // migration. Nothing in src/ is replaced: sign-in, rights, the D1 adapter, the caches and the audit trail are the shipped code. Only the platform is a stand-in: D1 over
-// node:sqlite, KV, R2, the Cache API and the Durable Object stubs live in memory, and no request can leave the process (fetch refuses).
+// node:sqlite, KV, R2, the Cache API and the Durable Object stubs live in memory, and no request can leave the process (fetch refuses, unless a test answers it itself: world.answerOutside).
 //
 // One database serves many runs: `run(fn)` opens a transaction, gives `fn` a fresh Worker instance on it, and rolls everything back, so a run costs milliseconds.
 const assert = require('node:assert/strict')
@@ -115,11 +115,11 @@ function memoryR2() {
   const store = new Map()
   const head = (key) => (store.has(key) ? { key, size: store.get(key).length, etag: 'e', httpEtag: '"e"', uploaded: new Date(), httpMetadata: {}, customMetadata: {} } : null)
   // A part of a file, as R2 gives it; `size` stays the size of the whole file.
-  const slice = (bytes, range) => (!range ? bytes : range.suffix ? bytes.subarray(-range.suffix) : bytes.subarray(range.offset ?? 0, range.length == null ? undefined : (range.offset ?? 0) + range.length))
   return {
     store,
     head: async (key) => head(key),
-    get: async (key, options) => { const h = head(key); if (!h) return null; const bytes = slice(store.get(key), options?.range); return { ...h, body: new Blob([bytes]).stream(), arrayBuffer: async () => bytes.slice().buffer, text: async () => Buffer.from(bytes).toString('utf8'), json: async () => JSON.parse(Buffer.from(bytes).toString('utf8')), writeHttpMetadata() {} } },
+    // A byte range is answered with that range: a long file is read in parts, and a store that ignores the range hands out its first lines again.
+    get: async (key, options) => { const h = head(key); if (!h) return null; const { offset, length, suffix } = options?.range ?? {}; const from = suffix === undefined ? offset ?? 0 : Math.max(0, h.size - suffix); const bytes = store.get(key).slice(from, length === undefined ? undefined : from + length); return { ...h, ...(options?.range ? { range: { offset: from, length: bytes.length } } : {}), body: new Blob([bytes]).stream(), arrayBuffer: async () => bytes.buffer, text: async () => Buffer.from(bytes).toString('utf8'), json: async () => JSON.parse(Buffer.from(bytes).toString('utf8')), writeHttpMetadata() {} } },
     put: async (key, value) => { store.set(key, new Uint8Array(await new Response(value).arrayBuffer())); return head(key) },
     delete: async (keys) => { for (const key of [].concat(keys)) store.delete(key) },
     list: async ({ prefix = '' } = {}) => ({ objects: [...store.keys()].filter((k) => k.startsWith(prefix)).map(head), truncated: false, delimitedPrefixes: [] }),
@@ -165,7 +165,7 @@ async function createExactWorld({ seed, accounts = {}, sourceEdits, bindings = {
   function instance() {
     const caches = memoryCaches()
     const mod = { exports: {} }
-    const refuseFetch = async (input) => { outside.push(String(input?.url ?? input)); throw new TypeError('fetch failed: the exact world has no network') }
+    const refuseFetch = async (input, init) => { const url = String(input?.url ?? input); outside.push(url); const answer = world.answerOutside?.(url, init); if (answer) return answer; throw new TypeError('fetch failed: the exact world has no network') }
     // Back-off sleeps only slow a test down; the order of events stays the same.
     const quickTimeout = (fn, ms, ...args) => setTimeout(fn, ms > 1000 ? ms : 0, ...args)
     script.runInThisContext()(mod.exports, require, mod, quickTimeout, caches, refuseFetch, sink, WorldDate)

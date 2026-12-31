@@ -114,8 +114,8 @@ const typeCount = async () => {
     await browser.send('Input.insertText', { text })
     await browser.pause(100)
   }
-  // A Set of a count that differs asks only with its reason, which stands under the count.
-  await browser.evaluate(`(() => { const el = ${q('[data-inventory-check-popover] [data-check-reason]')}; el.focus(); el.select(); return true })()`)
+  // This count is above stock, so what stands under it is the Note alone.
+  await browser.evaluate(`(() => { const el = ${q('[data-inventory-check-popover] [data-check-cause] input[type="text"]')}; el.focus(); el.select(); return true })()`)
   await browser.send('Input.insertText', { text: 'Counted again' })
   await browser.pause(200)
 }

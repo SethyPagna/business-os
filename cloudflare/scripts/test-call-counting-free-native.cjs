@@ -12,7 +12,7 @@
 
 const assert = require('node:assert/strict')
 const { bootWorld } = require('./read-budget/world.cjs')
-const { writeShapes, measureWrite, resetSequence, returnOf } = require('./read-budget/writes.cjs')
+const { writeShapes, measureWrite, readsSwitches, routeStatements, resetSequence, returnOf } = require('./read-budget/writes.cjs')
 
 const LIMIT = 50
 const ID = {
@@ -21,8 +21,7 @@ const ID = {
 }
 
 async function switchReads(world) {
-  const stmts = ((await world.last()).stmts || [])
-  return stmts.filter((s) => /system_flags/i.test(s.raw) && JSON.stringify(s.values || []).includes('read_switches')).length
+  return routeStatements((await world.last()).stmts || []).filter(readsSwitches).length
 }
 
 async function measureAll(world, ids) {

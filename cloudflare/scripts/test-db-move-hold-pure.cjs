@@ -257,15 +257,16 @@ async function background(sources) {
 // Today's production has neither setting. [answer status, database calls] of each guarded path there.
 const SWITCHED_OFF = {
   'staff sign-in': [200, 13],
-  'staff sign-in, wrong password': [401, 12],
-  'staff sign-in, unknown name': [401, 7],
+  // Two calls of these two are the line in the history about the failed sign-in (lib/signInFailureLog.ts).
+  'staff sign-in, wrong password': [401, 14],
+  'staff sign-in, unknown name': [401, 9],
   'customer sign-in': [401, 6],
   'admin reset request': [200, 5],
   'email reset': [200, 1],
   'reset complete': [400, 1],
   'device adoption': [200, 2],
   'staff write': [200, 5],
-  'member code': [200, 6],
+  'member code': [200, 4], // 6 until a customer's session cost one call instead of three (portalSession.ts)
   'telegram overview': [null, 4],
   'telegram report': [null, 3],
   'image step': [null, 1],

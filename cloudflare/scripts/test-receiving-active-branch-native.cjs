@@ -121,6 +121,7 @@ const inventoryMod = loadReal('routes/inventory.ts', {
   // routes/inventory.ts folds Khmer-layout scanner digits in an edited barcode (lane 6.0.938): the REAL fold, every other export still unwired.
   '../lib/searchMatch': new Proxy(autoStub(), { get: (target, prop) => (prop === 'foldNativeDigits' ? loadReal('lib/searchMatch.ts').foldNativeDigits : target[prop]) }),
   '../lib/receivingBranch': receivingBranchMod,
+  '../lib/businessDateWindow': loadReal('lib/businessDateWindow.ts'),
   '../lib/branchRedirectWrite': require('./harness/branch_redirect_write.cjs'),
   '../lib/acquisitionCostAccess': acquisitionMod,
   '../lib/catalogCostRecompute': costMod,
@@ -131,6 +132,7 @@ const inventoryMod = loadReal('routes/inventory.ts', {
   '../lib/audit': auditStub,
   '../lib/permissions': permissionsMod,
   '../lib/stockReason': stockReasonMod,
+  '../lib/stockKindRule': require('./harness/stock-kind-rule.cjs'),
   '../lib/cache': cacheStub,
   '../lib/telegram': { formatStockChangeTelegramLines: () => [], sendTelegramEvent: async () => {} },
   '../durable-objects/broadcastHub': broadcastStub,
@@ -147,6 +149,7 @@ const inventoryMod = loadReal('routes/inventory.ts', {
 
 const batchesMod = loadReal('routes/batches.ts', {
   '../lib/receivingBranch': receivingBranchMod,
+  '../lib/businessDateWindow': loadReal('lib/businessDateWindow.ts'),
   '../lib/branchRedirectWrite': require('./harness/branch_redirect_write.cjs'),
   '../lib/acquisitionCostAccess': acquisitionMod,
   '../lib/catalogCostRecompute': costMod,
@@ -163,6 +166,7 @@ const batchesMod = loadReal('routes/batches.ts', {
   '../lib/batchCode': batchCodeMod,
   '../lib/stockReceiptGate': stockReceiptGateMod,
   '../lib/stockReason': stockReasonMod,
+  '../lib/stockKindRule': require('./harness/stock-kind-rule.cjs'),
   '../lib/actorSnapshot': actorSnapshotMod,
   '../lib/stockMutationReceipt': stockMutationReceiptMod,
   '../lib/moneyPrecision': moneyMod,
@@ -350,7 +354,7 @@ async function run() {
   {
     const db=freshDb(), c=makeContext(db,ADMIN_USER)
     await successful(await batchesMod.runReceiveBatchAction(c,receiveBody))
-    await successful(await runAdjustAction(c,{productId:1,branchId:1,type:'remove',quantity:2,reason:'count correction'}))
+    await successful(await runAdjustAction(c,{productId:1,branchId:1,type:'remove',quantity:2,reason:'count correction',stock_reason:'Correction'}))
     const movement=db.prepare("SELECT * FROM inventory_movements WHERE movement_type='remove' ORDER BY id DESC LIMIT 1").get()
     assert.ok(movement)
     db.raw.exec('UPDATE branches SET is_active=0 WHERE id=1')

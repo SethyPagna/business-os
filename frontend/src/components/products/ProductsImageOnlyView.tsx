@@ -36,6 +36,7 @@ import Modal from '../shared/Modal'
 import { ProductImg, ProductImagePlaceholder } from './shared/primitives'
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { useDebouncedValue } from '../../utils/useDebouncedValue.ts'
+import { productSearchDelay } from '../../utils/productSearchDelay.ts'
 import { classifyScanMiss } from '../../utils/scanMiss.ts'
 import { fmtDateOnly } from '../../utils/formatters'
 import { batchDisplayLabel } from '../../utils/batchLabel.ts'
@@ -191,7 +192,7 @@ export default function ProductsImageOnlyView() {
   // keystroke used to send its own request (G39 5.1). G37 made the same fix
   // independently: one request per settled query, and the shared
   // products:search abort group drops a superseded one in flight.
-  const debouncedSearch = useDebouncedValue(search, 180)
+  const debouncedSearch = useDebouncedValue(search, productSearchDelay(search, 180))
   // Default scope: all time, every stock state, name A-Z. Nothing but the page is sent for it, so the unfiltered
   // list is the same request it always was.
   const [range, setRange] = useState<DateTimeRange>(() => statsPresetRange('all'))
@@ -794,7 +795,7 @@ export default function ProductsImageOnlyView() {
                               code ("08242026") next to real dd/mm/yyyy dates --
                               exactly what batchDisplayLabel exists to prevent. */}
                           {batchDisplayLabel({ id: batch.id, lot_code: batch.lotCode, received_at: batch.receivedAt, batch_number: batch.batchNumber }, t('batch') || 'Received date')}
-                          {batch.expiryDate ? <span className="ml-1 text-gray-400">exp {fmtDateOnly(batch.expiryDate)}</span> : null}
+                          {batch.expiryDate ? <span className="ml-1 text-gray-400">{t('expiry_date') || 'Expiry date'} {fmtDateOnly(batch.expiryDate)}</span> : null}
                         </span>
                         <span className="flex-shrink-0 text-gray-500 dark:text-gray-400">{batch.branchName}: {Number(batch.quantity || 0)}</span>
                       </div>
@@ -803,11 +804,6 @@ export default function ProductsImageOnlyView() {
                 )}
               </div>
             ) : null}
-            <div className="flex justify-end">
-              <button type="button" className="btn-secondary text-sm" onClick={() => setDetailsProduct(null)}>
-                {t('close') || 'Close'}
-              </button>
-            </div>
           </div>
         </Modal>
       ) : null}

@@ -151,6 +151,7 @@ const undoAppliers = loadModule('lib/undoAppliers.ts', (id) => {
     SINGLE_CUSTOMER_UPDATE_KIND: 'sale.customer.single',
     SINGLE_DELIVERY_UPDATE_KIND: 'sale.delivery.single',
     replaySaleBulkUpdate: async () => { throw new Error('Use the dedicated bulk fixture') },
+    closedSaleEditWindow: async () => null,
   }
   if (id === './returnBulkAction') return {
     RETURN_BULK_ACTION_KIND: 'return.fields.bulk',
@@ -292,11 +293,11 @@ function atomicSaleItemsFixture() {
     CREATE TABLE branch_batch_stock(batch_id INTEGER,branch_id INTEGER,quantity REAL);
     CREATE TABLE system_flags(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT);
     INSERT INTO system_flags(key,value) VALUES('stock_schema_epoch','legacy-separate-pool-v1');
-    CREATE TABLE sales(id INTEGER PRIMARY KEY,sale_status TEXT,total_usd REAL);
+    CREATE TABLE sales(id INTEGER PRIMARY KEY,sale_status TEXT,total_usd REAL,receipt_number TEXT,created_at TEXT);
     CREATE TABLE sale_items(id INTEGER PRIMARY KEY AUTOINCREMENT,sale_id INTEGER,product_id INTEGER,product_name TEXT,quantity REAL,total_usd REAL);
     CREATE TABLE sale_item_batch_allocations(id INTEGER PRIMARY KEY AUTOINCREMENT,sale_item_id INTEGER,quantity REAL CHECK(quantity>0));
     CREATE TABLE sale_write_revisions(sale_id INTEGER PRIMARY KEY,revision INTEGER NOT NULL);
-    CREATE TABLE undo_snapshots(id INTEGER PRIMARY KEY,kind TEXT,status TEXT,payload_json TEXT,updated_at TEXT);
+    CREATE TABLE undo_snapshots(id INTEGER PRIMARY KEY,kind TEXT,status TEXT,payload_json TEXT,created_by_id INTEGER,updated_at TEXT);
     CREATE TABLE action_history(id INTEGER PRIMARY KEY,status TEXT,undo_payload TEXT,redo_payload TEXT,last_error TEXT,updated_at TEXT);
     CREATE TABLE sale_mutation_receipts(id TEXT PRIMARY KEY,sale_id INTEGER,history_id INTEGER,mutation_kind TEXT,generation INTEGER,sale_revision INTEGER,updated_at TEXT);
     CREATE TABLE sale_mutation_members(operation_id TEXT,entity_kind TEXT,entity_id INTEGER,ordinal INTEGER,PRIMARY KEY(operation_id,entity_kind,ordinal));

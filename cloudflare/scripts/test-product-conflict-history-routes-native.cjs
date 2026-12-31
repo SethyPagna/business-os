@@ -128,7 +128,7 @@ async function main() {
     assert.ok(marks().includes('4:zero_cost_confirmed'))
     const refused = await call(withoutCostEdit, zeroId, 'undo')
     assert.equal(refused.status, 409)
-    assert.equal(refused.json.code, 'undo_refused')
+    assert.equal(refused.json.code, 'zero_cost_rights_required')
     assert.ok(marks().includes('4:zero_cost_confirmed'))
     const barcodeId = await decide(5, 'no_barcode', actorStaff)
     assert.equal((await call(withoutCostEdit, barcodeId, 'undo')).status, 200)
@@ -146,7 +146,7 @@ async function main() {
   })
 
   await check('a filled brand is undone and redone by History, and needs manage_lookups', async () => {
-    const made = await fill.fillProductDetails(db, actorStaff, 'brand', [{ id: 1, value: 'Invented', updated_at: raw.prepare('SELECT updated_at u FROM products WHERE id = 1').get().u }])
+    const made = await fill.fillProductDetails(db, actorStaff, [{ id: 1, values: { brand: 'Invented' }, updated_at: raw.prepare('SELECT updated_at u FROM products WHERE id = 1').get().u }])
     assert.equal(made.filled, 1)
     const brand = () => raw.prepare('SELECT brand FROM products WHERE id = 1').get().brand
     const refused = await call(role({ ...CONFLICTS, 'products:manage_lookups': false }), made.action_history_id, 'undo')

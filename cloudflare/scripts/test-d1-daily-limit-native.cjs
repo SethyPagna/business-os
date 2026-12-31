@@ -52,6 +52,14 @@ async function main() {
   const failures = async () => (await world.api('GET', '/api/__cap_failures')).json.failures
 
   try {
+    await check('the first answer of a capped day also tries once to tell the shop, after the answer, and then leaves the database alone', async (t) => {
+      const before = await failures()
+      await world.api('GET', '/api/customers', undefined, as('read'))
+      let tried = 0
+      for (let i = 0; i < 40 && tried < 2; i += 1) { await new Promise((done) => setTimeout(done, 250)); tried = (await failures()) - before }
+      t.eq('the request and one alarm (lib/systemAlarm.ts)', tried, 2)
+    })
+
     await check('a READ over the cap: one stable 503 with the reset time, Retry-After to it, the raw text nowhere, no retry', async (t) => {
       const before = await failures()
       const at = new Date()

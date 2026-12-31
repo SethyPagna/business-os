@@ -16,6 +16,15 @@ import type { Env } from '../index'
 
 export type PendingActionStatus = 'open' | 'approved' | 'rejected'
 
+/** A request for an OK to a discount (lib/discountApproval.ts): how many minutes it waits for an answer, and how many a yes can be used after it was given. */
+export const DISCOUNT_REQUEST_MINUTES = 60
+const inTime = (at: string | null): boolean => Date.now() - Date.parse(`${String(at).replace(' ', 'T')}Z`) < DISCOUNT_REQUEST_MINUTES * 60_000
+
+/** A discount request is also 'ended': withdrawn by the cashier, replaced by a newer one of the same order, or out of time. */
+export function discountRequestStatus(row: Pick<PendingActionRow, 'status' | 'created_at' | 'reviewed_at'>): PendingActionStatus | 'ended' {
+  return (row.status === 'open' && !inTime(row.created_at)) || (row.status === 'approved' && !inTime(row.reviewed_at)) ? 'ended' : row.status
+}
+
 export interface PendingActionRow {
   id: number
   section: string
@@ -25,7 +34,7 @@ export interface PendingActionRow {
   payload_json: string
   expected_entity_state_json?: string | null
   summary: string | null
-  status: PendingActionStatus
+  status: PendingActionStatus | 'ended'
   requested_by: number | null
   requested_by_name: string | null
   reviewed_by: number | null
@@ -189,7 +198,18 @@ export interface ListPendingActionsOptions {
    * request itself says a product costs $0, so it is hidden from that reader's lists, counts and badges (owner rule: cost stays private).
    */
   excludeCostMarks?: boolean
+  /** Leaves out what waits for a yes to a discount: for a reviewer who may not answer one (lib/discountApproval.ts canApproveDiscount). */
+  excludeDiscounts?: boolean
+  /** Only what waits for this user: open, asked by somebody else, a discount still in time. */
+  waitingFor?: number
+  /**
+   * One page, newest first, plus one row that says whether there is a next one. It reads by id, which follows created_at, so
+   * it walks the key or the status / requested_by index and stops, with no sort.
+   */
+  page?: number
 }
+
+export const MESSAGES_PAGE_SIZE = 30
 
 /** What the pending-review tag needs to point at a record: no payload, expected state, summary or reason. */
 export type PendingActionTarget = Pick<PendingActionRow,
@@ -209,11 +229,29 @@ export function listPendingActionTargets(env: Env, options: ListPendingActionsOp
   return selectPendingActions<PendingActionTarget>(env, options, TARGET_COLUMNS)
 }
 
+// A discount waits for the person it was sent to, or for everybody who may answer, and only while it is in time (lib/discountApproval.ts waitingDiscounts).
+const WAITING_SQL = `status = 'open' AND requested_by IS NOT @waitingFor
+  AND CASE WHEN section = 'pos' AND action_type = 'discount'
+    THEN created_at > datetime('now', '-${DISCOUNT_REQUEST_MINUTES} minutes') AND COALESCE(json_extract(payload_json, '$.send_to'), @waitingFor) = @waitingFor
+    ELSE 1 END`
+
+const NOT_DISCOUNT_SQL = "NOT (section = 'pos' AND action_type = 'discount')"
+
+export async function countWaitingPendingActions(env: Env, waitingFor: number, leave: Pick<ListPendingActionsOptions, 'excludeCostMarks' | 'excludeDiscounts'>): Promise<number> {
+  const row = await getDb(env).prepare(`SELECT COUNT(*) AS n FROM pending_actions WHERE ${WAITING_SQL}${leave.excludeCostMarks ? ` AND ${NOT_COST_MARK_SQL}` : ''}${leave.excludeDiscounts ? ` AND ${NOT_DISCOUNT_SQL}` : ''}`)
+    .get<{ n: number }>({ waitingFor })
+  return row?.n ?? 0
+}
+
 async function selectPendingActions<Row>(env: Env, options: ListPendingActionsOptions, columns: string): Promise<Row[]> {
   const db = getDb(env)
-  const status = options.status ?? 'open'
+  const status = options.waitingFor != null ? 'all' : options.status ?? 'open'
   const clauses: string[] = []
   const params: Record<string, unknown> = {}
+  if (options.waitingFor != null) {
+    clauses.push(WAITING_SQL)
+    params.waitingFor = options.waitingFor
+  }
   if (status !== 'all') {
     clauses.push('status = @status')
     params.status = status
@@ -227,9 +265,12 @@ async function selectPendingActions<Row>(env: Env, options: ListPendingActionsOp
     params.requestedBy = options.requestedBy
   }
   if (options.excludeCostMarks) clauses.push(NOT_COST_MARK_SQL)
+  if (options.excludeDiscounts) clauses.push(NOT_DISCOUNT_SQL)
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''
+  const order = options.page == null ? 'ORDER BY created_at DESC, id DESC'
+    : `ORDER BY id DESC LIMIT ${MESSAGES_PAGE_SIZE + 1} OFFSET ${(options.page - 1) * MESSAGES_PAGE_SIZE}`
   const rows = await db.prepare(`
-    SELECT ${columns} FROM pending_actions ${where} ORDER BY created_at DESC, id DESC
+    SELECT ${columns} FROM pending_actions ${where} ${order}
   `).all<Row>(params)
   return rows ?? []
 }
@@ -324,7 +365,8 @@ export async function countOpenPendingActions(env: Env): Promise<number> {
  * Guarded on BOTH `id` and `requested_by` in the UPDATE itself, not by a
  * read-then-write check, so one person can never reopen another's rejected
  * request even by guessing an id -- and only from 'rejected', so this can
- * never resurrect something already approved and applied.
+ * never resurrect something already approved and applied. A discount request
+ * is not reopened: its figures are the server's, so the till asks anew.
  */
 export async function resubmitPendingAction(
   env: Env,
@@ -342,7 +384,7 @@ export async function resubmitPendingAction(
         payload_json = COALESCE(@payload_json, payload_json),
         summary = COALESCE(@summary, summary),
         updated_at = CURRENT_TIMESTAMP
-    WHERE id = @id AND requested_by = @requested_by AND status = 'rejected'
+    WHERE id = @id AND requested_by = @requested_by AND status = 'rejected' AND section <> 'pos'
   `).run({
     id,
     requested_by: input.requestedBy,

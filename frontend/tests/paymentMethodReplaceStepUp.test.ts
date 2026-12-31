@@ -44,9 +44,9 @@ runTest('the browser sends the password under the key the Worker reads, only for
 
 runTest('the shared dialog hook offers a password field that gates Confirm and resolves null on every other outcome', () => {
   assert.match(hook, /askForPassword = useCallback/)
-  assert.match(hook, /confirmDisabled=\{pending\.attempt \? !password : false\}/)
+  assert.match(hook, /confirmDisabled=\{pending\.attempt \? !password \|\| nameMissing : false\}/)
   assert.match(hook, /type="password"/)
-  assert.match(hook, /autoComplete="current-password"/)
+  assert.match(hook, /autoComplete=\{pending\.otherAccount \? 'off' : 'current-password'\}/, 'the own password may be filled in by the browser; an administrator\'s is not offered to the cashier\'s')
   assert.match(hook, /askForPassword = useCallback\(\(request: ConfirmRequest, attempt: PasswordAttempt\)/)
   assert.match(hook, /<p role="alert"/)
 })

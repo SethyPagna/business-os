@@ -30,8 +30,10 @@ async function createReview(app, groups, requestId) {
 async function main() {
   let scaleEvidence = null
   const { d1, groups } = seed(2)
-  // Lots meet by RECEIVED DATE (16 Nov 2026): 99002 now arrived the same day as the keeper's lot 99001 (the key is kept too, as before).
-  d1.db.prepare("UPDATE product_batches SET batch_key='receipt-a', received_at='2026-09-01' WHERE id=99002").run()
+  // Lots join when they are one purchase: the same received date, supplier, payment and due date (27 Dec 2026). So 99002 becomes part of the
+  // keeper's lot 99001 here (the key is kept too, as before). It keeps the supplier's older name: the plan must show the source lot's own.
+  d1.db.prepare(`UPDATE product_batches SET batch_key='receipt-a', received_at='2026-09-01', supplier_id=41, payment_status='paid', credit_due_date=NULL
+    WHERE id=99002`).run()
   const { app, controls } = loadRoute(d1)
   const review = await createReview(app, groups, 'finalize_review_001')
   const request = {

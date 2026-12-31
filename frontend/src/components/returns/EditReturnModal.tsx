@@ -1,4 +1,5 @@
 import Sentences from '../shared/Sentences.tsx'
+import { useNoApprovalPopups } from '../shared/waitingApprovals.ts'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import Minus from 'lucide-react/dist/esm/icons/minus.js'
 import Plus from 'lucide-react/dist/esm/icons/plus.js'
@@ -12,7 +13,7 @@ import { useApp as useAppHook } from '../../AppContext.tsx'
 import AppSelect from '../shared/AppSelect.tsx'
 import { beginSingleAction, finishSingleAction } from '../../utils/actionGuards.ts'
 import { getLoaderErrorMessage, withLoaderTimeout } from '../../utils/loaders.ts'
-import { STOCK_ACTION_OPTIONS, normalizeStockAction, type ReturnStockAction, type DamagedDisposition } from './helpers/returnOptions.ts'
+import { normalizeStockAction, stockActionOptions, wentBackToDamagedStock, type ReturnStockAction, type DamagedDisposition } from './helpers/returnOptions.ts'
 import StockConditionTagRow from '../inventory/StockConditionTagRow.tsx'
 import { DEFAULT_STOCK_CONDITION_TAG } from '../../utils/stockCondition.ts'
 import { normalizeReturnReasonList } from './helpers/returnReasonPresets.ts'
@@ -30,6 +31,7 @@ import {
   savePendingDirectMutation,
 } from '../../utils/directMutationRequest.ts'
 import UnsavedChangesPrompt from '../shared/UnsavedChangesPrompt.tsx'
+import Modal from '../shared/Modal.tsx'
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import { ReturnLegacyLockPanel } from './ReturnLegacyConvert.tsx'
 import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
@@ -169,6 +171,7 @@ function isWriteConflict(error: unknown): boolean {
 
 export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLatest, onLegacyConverted, fmtUSD, notify }: EditReturnModalProps) {
   const { user, t } = useApp()
+  useNoApprovalPopups()
   const editLock = returnEditLock(ret)
   const T = (key: string, fallback: string): string => {
     const value = typeof t === 'function' ? t(key) : undefined
@@ -355,20 +358,16 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
   // below only ever shows the exact-return lock.
   if (editLock === 'legacy_return_on_exact_sale') return <ReturnLegacyLockPanel ret={ret} onClose={onClose} fmtUSD={fmtUSD} notify={notify} onConverted={onLegacyConverted} />
 
-  // The backdrop, the ✕ and Cancel all land here.
+  // The backdrop and the ✕ both land here.
   const closeIfIdle = () => {
     if (!submitting) closeGuard.requestClose()
   }
 
-  if (editLock) return createPortal(
-    <div className="modal-viewport-safe fixed inset-0 z-[1050] flex items-end justify-center bg-black/50 sm:items-center sm:p-4">
-      <div role="dialog" aria-modal="true" aria-label={T('edit_return', 'Edit Return')} className="modal-panel-safe w-full rounded-t-2xl bg-white p-4 dark:bg-gray-800 sm:max-w-lg sm:rounded-2xl">
-        <h2 className="text-lg font-bold">{T('edit_return', 'Edit Return')}</h2>
-        <p className="my-4 text-sm leading-relaxed" role="status" data-return-edit-lock={editLock}><Sentences text={T('return_v1_edit_unavailable', 'This net-refund return cannot be edited in this version. Its saved refund remains unchanged.')} /></p>
-        <div className="mb-4 flex justify-between"><span>{T('refund', 'Refund')}</span><span>{fmtUSD(toNumber(ret.total_refund_usd))}</span></div>
-        <button type="button" className="btn-secondary w-full" onClick={onClose}>{T('close', 'Close')}</button>
-      </div>
-    </div>, document.body,
+  if (editLock) return (
+    <Modal title={T('edit_return', 'Edit Return')} onClose={onClose} size="sm" unsavedChanges="read-only">
+      <p className="mb-4 text-sm leading-relaxed" role="status" data-return-edit-lock={editLock}><Sentences text={T('return_v1_edit_unavailable', 'This net-refund return cannot be edited in this version. Its saved refund remains unchanged.')} /></p>
+      <div className="flex justify-between"><span>{T('refund', 'Refund')}</span><span>{fmtUSD(toNumber(ret.total_refund_usd))}</span></div>
+    </Modal>
   )
 
   return createPortal(
@@ -462,7 +461,7 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
                         <div className="mt-2 flex items-center justify-between gap-2">
                           {/* 11.13: the same ONE chooser the create flow uses */}
                           <div className="flex flex-wrap gap-1">
-                            {STOCK_ACTION_OPTIONS.map((option) => (
+                            {stockActionOptions(wentBackToDamagedStock(existingItems[idx] ?? {})).map((option) => (
                               <button key={option.value} type="button"
                                 onClick={() => updateAction(idx, option.value)}
                                 title={T(option.descKey, option.descEn)}
@@ -554,9 +553,6 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
             Outside .modal-scroll, so they are the last thing in the panel
             without being the last thing behind a scroll. */}
         <div className="flex flex-shrink-0 gap-2 border-t border-gray-200 p-4 dark:border-gray-700">
-          <button onClick={closeIfIdle} disabled={submitting} className="btn-secondary text-sm flex-1 disabled:opacity-50">
-            {T('cancel','Cancel')}
-          </button>
           {activePendingRequest ? (
             <>
               <button onClick={handleSubmit} disabled={submitting} className="btn-primary text-sm flex-1 disabled:opacity-50">

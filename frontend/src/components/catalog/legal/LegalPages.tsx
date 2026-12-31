@@ -15,15 +15,19 @@ import type { ReactNode } from 'react'
 import Globe from 'lucide-react/dist/esm/icons/globe.js'
 import ShieldCheck from 'lucide-react/dist/esm/icons/shield-check.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
-import { PORTAL_SOCIAL_ICONS, PortalSocialText } from '../PortalSocialRow.tsx'
+import { PORTAL_SOCIAL_ICONS, PortalAppGroup, PortalSocialText } from '../PortalSocialRow.tsx'
+import { groupByPlatform } from '../portalSocialLinks.ts'
 import type { SocialPlatform } from '../../../utils/socialHandles.ts'
 import { contactHref } from '../../../utils/socialLinks.ts'
 import {
+  LEGAL_TURSO_BODY,
+  LEGAL_TURSO_ISO,
   LEGAL_PAGE_ORDER,
   LEGAL_PAGE_SECTIONS,
   LEGAL_PAGE_TITLE_KEY,
   LEGAL_KEEP_OFFICIAL_KEYS,
   LEGAL_STORAGE_ROWS,
+  PORTAL_LEGAL_LAST_UPDATED_ISO,
   formatLegalLastUpdated,
   interpolateLegal,
   isLegalPageKey,
@@ -97,13 +101,15 @@ type CopyFn = (key: string, fallback?: string, fallbackKm?: string) => string
 /** A storefront section the footer can jump to (the nav's own tabs). */
 export type PortalFooterQuickLink = { key: string; label: string; onSelect: () => void }
 /** An already-normalised external profile link (website/facebook/...). */
-export type PortalFooterSocialLink = { key: string; label: string; value: string; platform?: string; accessibleName?: string; latin?: boolean }
+export type PortalFooterSocialLink = { key: string; label: string; value: string; platform?: string; platformName?: string; accessibleName?: string; latin?: boolean }
 
 export type PortalFooterProps = {
   copy: CopyFn
   businessName?: string
   legalName?: string
   registrationNumber?: string
+  // Where the shop's records are kept (GET /api/portal/config).
+  recordsAt?: string
   address?: string
   phone?: string
   email?: string
@@ -121,6 +127,17 @@ const FOOTER_LINK_CLASS = 'inline-flex min-h-10 items-center text-sm leading-6 t
 function SocialIcon({ kind }: { kind: string }) {
   const Icon = PORTAL_SOCIAL_ICONS[kind as SocialPlatform] || Globe
   return <Icon className="h-4 w-4 shrink-0" />
+}
+
+function footerAccount(link: PortalFooterSocialLink, withIcon: boolean) {
+  return (
+    <li key={link.key}>
+      <a className={`${FOOTER_LINK_CLASS} gap-2`} href={link.value} target="_blank" rel="noreferrer" aria-label={link.accessibleName}>
+        {withIcon ? <SocialIcon kind={link.platform ?? link.key} /> : null}
+        <span className="notranslate" translate="no"><PortalSocialText text={link.label} latin={link.latin ?? true} /></span>
+      </a>
+    </li>
+  )
 }
 
 /**
@@ -164,6 +181,7 @@ export default function PortalFooter({
   businessName,
   legalName,
   registrationNumber,
+  recordsAt,
   address,
   phone,
   email,
@@ -387,14 +405,13 @@ export default function PortalFooter({
             <div className="min-w-0" data-portal-footer-social="true">
               <div className={FOOTER_HEADING_CLASS}>{text('portal_legal_footer_contact')}</div>
               <ul className="flex flex-col">
-                {socialLinks.map((link) => (
-                  <li key={link.key}>
-                    <a className={`${FOOTER_LINK_CLASS} gap-2`} href={link.value} target="_blank" rel="noreferrer" aria-label={link.accessibleName}>
-                      <SocialIcon kind={link.platform ?? link.key} />
-                      <span className="notranslate" translate="no"><PortalSocialText text={link.label} latin={link.latin ?? true} /></span>
-                    </a>
+                {groupByPlatform(socialLinks.map((link) => ({ ...link, platform: link.platform ?? link.key }))).map((group) => (group.length === 1 ? footerAccount(group[0], true) : (
+                  <li key={group[0].platform}>
+                    <PortalAppGroup platform={group[0].platform as SocialPlatform} platformName={group[0].platformName ?? group[0].label} count={group.length} rowClass={`${FOOTER_LINK_CLASS} gap-2`} iconClass="h-4 w-4 shrink-0">
+                      {group.map((link) => footerAccount(link, false))}
+                    </PortalAppGroup>
                   </li>
-                ))}
+                )))}
               </ul>
             </div>
           ) : null}
@@ -444,7 +461,7 @@ export default function PortalFooter({
       </footer>
 
       {activePage ? (
-        <LegalReader page={activePage} text={text} fill={fill} details={details} literals={factLiterals} onClose={closePage} onNavigate={openPage} aiState={aiState} pick={pick} />
+        <LegalReader page={activePage} text={text} fill={fill} details={details} literals={factLiterals} onClose={closePage} onNavigate={openPage} aiState={aiState} pick={pick} atTurso={recordsAt === 'turso'} />
       ) : null}
     </>
   )
@@ -460,6 +477,7 @@ function LegalReader({
   onNavigate,
   aiState,
   pick,
+  atTurso,
 }: {
   page: LegalPageKey
   text: (key: string) => string
@@ -470,7 +488,9 @@ function LegalReader({
   onNavigate: (page: LegalPageKey) => void
   aiState: AiProviderState
   pick: (en: string, km: string) => string
+  atTurso: boolean
 }) {
+  const updated = formatLegalLastUpdated(atTurso && LEGAL_TURSO_ISO > PORTAL_LEGAL_LAST_UPDATED_ISO ? LEGAL_TURSO_ISO : PORTAL_LEGAL_LAST_UPDATED_ISO)
   const closeRef = useRef<HTMLButtonElement | null>(null)
   const dialogRef = useRef<HTMLDivElement | null>(null)
 
@@ -562,10 +582,10 @@ function LegalReader({
 
       <div className="mx-auto max-w-3xl px-4 pb-16 pt-5 text-sm leading-7">
         <p data-portal-legal-last-updated="true" className="text-xs leading-6 text-slate-500 dark:text-neutral-500">
-          <ProtectedText text={text('portal_legal_last_updated').replace('{date}', formatLegalLastUpdated())} />
+          <ProtectedText text={text('portal_legal_last_updated').replace('{date}', updated)} />
         </p>
         <p data-portal-legal-updated="true" className="mt-1 text-xs leading-6 text-slate-600 dark:text-neutral-400">
-          <ProtectedText text={fill('portal_legal_updated_notice')} />
+          <ProtectedText text={text('portal_legal_updated_notice').replace('{date}', updated)} />
         </p>
         <p data-portal-legal-official-notice="true" className="mt-1 text-xs font-medium leading-6 text-slate-700 dark:text-neutral-300">
           <ProtectedText text={text('portal_legal_official_notice')} />
@@ -576,7 +596,7 @@ function LegalReader({
         {LEGAL_PAGE_SECTIONS[page].map((section) => (
           <section key={section.heading} className="mt-6">
             <h2 className="text-sm font-semibold text-slate-900 dark:text-neutral-100"><ProtectedText text={fill(section.heading)} literals={literals} /></h2>
-            {section.bodies.map((body) => (
+            {section.bodies.filter((body) => body !== LEGAL_TURSO_BODY || atTurso).map((body) => (
               body === 'portal_legal_privacy_ai_b'
                 ? <AiProviderParagraphs key={body} body={body} state={aiState} text={text} fill={fill} pick={pick} literals={literals} />
                 : <p key={body} className="mt-2 whitespace-pre-line"><ProtectedText text={fill(body)} literals={literals} /></p>

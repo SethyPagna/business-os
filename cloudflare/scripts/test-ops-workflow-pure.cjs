@@ -241,12 +241,13 @@ function strings(node, at = [], out = []) {
 // ------------------------------------------------------ what ops.yml must be
 
 const CUTOVER_TOKEN_ENV = { BRANCH_CUTOVER_OPERATOR_TOKEN: '${{ secrets.BRANCH_CUTOVER_OPERATOR_TOKEN }}' }
-const TASKS = ['d1-export', 'r2-apac-copy', 'r2-inventory', 'r2-old-retire', 'secret-names', 'settings-upsert', 'read-switch', 'branch-cutover', 'd1-physical-export', 'consistency']
+const COPY_TOKEN_ENV = { DATABASE_COPY_OPERATOR_TOKEN: '${{ secrets.DATABASE_COPY_OPERATOR_TOKEN }}' }
+const TASKS = ['d1-export', 'r2-apac-copy', 'r2-inventory', 'r2-old-retire', 'secret-names', 'settings-upsert', 'read-switch', 'admin-way-back', 'branch-cutover', 'd1-physical-export', 'consistency', 'database-copy']
 const OUT_DIR = '${{ runner.temp }}/ops-out'
 const UPLOAD_PATH = '${{ runner.temp }}/ops-out/*.enc.json'
-// The only job allowed to run from any ref other than main is none: d1-physical-export reads production wholesale and
-// branch-cutover moves stock, so both run only from refs/heads/main (their job `if`, repeated by the script).
-const MAIN_ONLY = new Set(['branch-cutover', 'd1-physical-export', 'r2-old-retire'])
+// The only job allowed to run from any ref other than main is none: d1-physical-export reads production wholesale,
+// branch-cutover moves stock and database-copy moves the database, so they run only from refs/heads/main (their job `if`, repeated by the script).
+const MAIN_ONLY = new Set(['branch-cutover', 'd1-physical-export', 'r2-old-retire', 'database-copy'])
 const jobCondition = (task) => (MAIN_ONLY.has(task) ? `inputs.task == '${task}' && github.ref == 'refs/heads/main'` : `inputs.task == '${task}'`)
 const AFTER_CHECKOUT = "always() && steps.checkout.outcome == 'success'"
 const SECRET_ENV = {
@@ -273,6 +274,11 @@ const confirmScript = (task) => [
 
 const scriptStep = (run, env = {}, extra = {}) => ({ kind: 'script', run, env: { ...SECRET_ENV, OPS_OUT_DIR: OUT_DIR, ...env }, ...extra })
 const PRELUDE = [{ kind: 'confirm' }, { kind: 'checkout' }, { kind: 'setup-node' }, { kind: 'npm-ci' }]
+// The database tasks also get the Turso keys (used only once the config says Turso): a check task never the one that can write.
+const secretExpression = (name) => [name, `\${{ secrets.${name} }}`]
+const TURSO_CHECK = Object.fromEntries(['TURSO_DB_URL', 'TURSO_CHECK_TOKEN'].map(secretExpression))
+const TURSO_WRITE = { ...TURSO_CHECK, ...Object.fromEntries([secretExpression('TURSO_MIGRATE_TOKEN')]) }
+const databaseStep = (turso, run, env = {}, extra = {}) => scriptStep(run, { ...turso, ...env }, { ...extra, secrets: Object.keys(turso) })
 
 // Each task job, step by step. The delete step and the uploads carry
 // AFTER_CHECKOUT; everything else has no `if`, so it runs only while every
@@ -280,7 +286,7 @@ const PRELUDE = [{ kind: 'confirm' }, { kind: 'checkout' }, { kind: 'setup-node'
 const TASK_STEPS = {
   'd1-export': [
     ...PRELUDE,
-    scriptStep('node ops/scripts/ops-d1-export.mjs', { OPS_QUERY: '${{ inputs.query }}' }),
+    databaseStep(TURSO_CHECK, 'node ops/scripts/ops-d1-export.mjs', { OPS_QUERY: '${{ inputs.query }}' }),
     { kind: 'upload' },
   ],
   'r2-apac-copy': [
@@ -316,13 +322,19 @@ const TASK_STEPS = {
   // task-specific expression is the apply flag.
   'settings-upsert': [
     ...PRELUDE,
-    scriptStep('node ops/scripts/ops-settings-upsert.mjs', { OPS_APPLY: '${{ inputs.apply }}' }),
+    databaseStep(TURSO_WRITE, 'node ops/scripts/ops-settings-upsert.mjs', { OPS_APPLY: '${{ inputs.apply }}' }),
     { kind: 'upload' },
   ],
   // Same shape: the switch input is read from the event payload file, so the job's only task-specific expression is the apply flag.
   'read-switch': [
     ...PRELUDE,
-    scriptStep('node ops/scripts/ops-read-switch.mjs', { OPS_APPLY: '${{ inputs.apply }}' }),
+    databaseStep(TURSO_WRITE, 'node ops/scripts/ops-read-switch.mjs', { OPS_APPLY: '${{ inputs.apply }}' }),
+    { kind: 'upload' },
+  ],
+  // Same shape: the fingerprint, the administrator id and the two-step choice are read from the event payload file.
+  'admin-way-back': [
+    ...PRELUDE,
+    databaseStep(TURSO_WRITE, 'node ops/scripts/ops-admin-way-back.mjs', { OPS_APPLY: '${{ inputs.apply }}' }),
     { kind: 'upload' },
   ],
   // One mode per run. The operator token is the only secret beyond the Cloudflare pair, and the job runs only from main.
@@ -338,19 +350,28 @@ const TASK_STEPS = {
   // 30 minutes before the job (stepTimeout) so the upload still runs after a timeout.
   'd1-physical-export': [
     ...PRELUDE,
-    scriptStep('node ops/scripts/ops-d1-physical-export.mjs', {}, { stepTimeout: true }),
+    databaseStep(TURSO_CHECK, 'node ops/scripts/ops-d1-physical-export.mjs', {}, { stepTimeout: true }),
     { kind: 'upload', retention: '1' },
   ],
   // One pack of guarded read-only queries per run; the pack is the only task-specific input. The step stops 30 minutes before the job.
   consistency: [
     ...PRELUDE,
-    scriptStep('node ops/scripts/ops-consistency.mjs', { OPS_PACK: '${{ inputs.pack }}' }, { stepTimeout: true }),
+    databaseStep(TURSO_CHECK, 'node ops/scripts/ops-consistency.mjs', { OPS_PACK: '${{ inputs.pack }}' }, { stepTimeout: true }),
+    { kind: 'upload' },
+  ],
+  // No Turso key: the Worker moves the data itself, and open-old writes D1 only.
+  'database-copy': [
+    ...PRELUDE,
+    scriptStep('node ops/scripts/ops-database-copy.mjs', {
+      ...COPY_TOKEN_ENV, OPS_COPY_MODE: '${{ inputs.copy_mode }}', OPS_COPY_DIRECTION: '${{ inputs.direction }}', OPS_COPY_JOB_ID: '${{ inputs.job_id }}',
+      OPS_ACTOR_USER_ID: '${{ inputs.actor_user_id }}', OPS_APPLY: '${{ inputs.apply }}', WRANGLER_WRITE_LOGS: 'false',
+    }, { stepTimeout: true, secrets: Object.keys(COPY_TOKEN_ENV) }),
     { kind: 'upload' },
   ],
 }
 
 // The scripts the workflow runs, and everything they import.
-const ENTRY_SCRIPTS = ['ops/scripts/ops-d1-export.mjs', 'ops/scripts/ops-r2.mjs', 'ops/scripts/ops-r2-inventory.mjs', 'ops/scripts/ops-r2-retire.mjs', 'ops/scripts/ops-secret-names.mjs', 'ops/scripts/ops-settings-upsert.mjs', 'ops/scripts/ops-read-switch.mjs', 'ops/scripts/ops-branch-cutover.mjs', 'ops/scripts/ops-d1-physical-export.mjs', 'ops/scripts/ops-consistency.mjs']
+const ENTRY_SCRIPTS = ['ops/scripts/ops-d1-export.mjs', 'ops/scripts/ops-r2.mjs', 'ops/scripts/ops-r2-inventory.mjs', 'ops/scripts/ops-r2-retire.mjs', 'ops/scripts/ops-secret-names.mjs', 'ops/scripts/ops-settings-upsert.mjs', 'ops/scripts/ops-read-switch.mjs', 'ops/scripts/ops-admin-way-back.mjs', 'ops/scripts/ops-branch-cutover.mjs', 'ops/scripts/ops-d1-physical-export.mjs', 'ops/scripts/ops-consistency.mjs', 'ops/scripts/ops-database-copy.mjs']
 const RUNNER_SCRIPTS = [
   'ops/scripts/ops-common.mjs',
   'ops/scripts/ops-crypto.mjs',
@@ -365,10 +386,13 @@ const RUNNER_SCRIPTS = [
   'ops/scripts/ops-secret-names.mjs',
   'ops/scripts/ops-settings-upsert.mjs',
   'ops/scripts/ops-read-switch.mjs',
+  'ops/scripts/ops-admin-way-back.mjs',
   'ops/scripts/ops-branch-cutover.mjs',
   'ops/scripts/branch-cutover-loop.mjs',
   'ops/scripts/ops-consistency.mjs',
+  'ops/scripts/ops-database-copy.mjs',
   'ops/scripts/metrics/storage-alarm.mjs',
+  'ops/scripts/deploy-kit/libsql.cjs',
 ]
 const WORKER_SCRIPTS = ['ops/r2-copy-worker/src/index.mjs', 'ops/r2-copy-worker/src/core.mjs']
 const BUILTINS = new Set(['node:crypto', 'node:fs', 'node:path', 'node:os', 'node:child_process', 'node:url'])
@@ -484,6 +508,7 @@ async function main() {
   const secretNames = await load('ops', 'scripts', 'ops-secret-names.mjs')
   const cutover = await load('ops', 'scripts', 'ops-branch-cutover.mjs')
   const consistency = await load('ops', 'scripts', 'ops-consistency.mjs')
+  const copy = await load('ops', 'scripts', 'ops-database-copy.mjs')
 
   const WF_TEXT = read('.github', 'workflows', 'ops.yml')
   let WF = null
@@ -524,7 +549,20 @@ async function main() {
 
   await check('ops.yml: the task choices are the task jobs; confirm is required and has no default', () => {
     const inputs = WF.on.workflow_dispatch.inputs
-    assert.deepStrictEqual(Object.keys(inputs).sort(), ['actor_user_id', 'apply', 'approved_folds', 'confirm', 'cutover_mode', 'mode', 'operation_id', 'pack', 'query', 'settings', 'switch', 'task'])
+    assert.deepStrictEqual(Object.keys(inputs).sort(), ['actor_user_id', 'admin_id', 'apply', 'approved_folds', 'confirm', 'copy_mode', 'cutover_mode', 'direction', 'fingerprint', 'job_id', 'mode', 'operation_id', 'pack', 'query', 'settings', 'switch', 'task', 'two_step'])
+    assert.deepStrictEqual(inputs.copy_mode.options, copy.MODES, 'the workflow offers exactly the modes the script runs')
+    assert.strictEqual(inputs.copy_mode.default, 'status', 'the default mode only reads')
+    assert.deepStrictEqual(inputs.direction.options, copy.DIRECTIONS)
+    assert.strictEqual(inputs.direction.default, 'to-turso')
+    assert.strictEqual(inputs.job_id.default, '')
+    for (const name of ['fingerprint', 'admin_id']) {
+      assert.strictEqual(inputs[name].type, 'string')
+      assert.strictEqual(inputs[name].required, 'false')
+      assert.strictEqual(inputs[name].default, '')
+    }
+    assert.strictEqual(inputs.two_step.type, 'choice')
+    assert.deepStrictEqual(inputs.two_step.options, ['keep', 'turn-off'])
+    assert.strictEqual(inputs.two_step.default, 'keep', 'two-step sign-in is cleared only when asked for')
     assert.strictEqual(inputs.cutover_mode.type, 'choice')
     assert.deepStrictEqual(inputs.cutover_mode.options, cutover.MODES, 'the workflow offers exactly the modes the script runs, in runbook order')
     assert.strictEqual(inputs.cutover_mode.default, 'inspect', 'the default mode only reads')
@@ -708,7 +746,7 @@ async function main() {
     for (const [n, line] of WF_TEXT.split('\n').entries()) {
       if (/^\s*#/.test(line)) continue
       if (/secrets/.test(line)) {
-        assert.ok(/^\s+(CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID|BRANCH_CUTOVER_OPERATOR_TOKEN): \$\{\{ secrets\.\1 \}\}$/.test(line), `line ${n + 1}: secrets only as env, named after themselves: ${line.trim()}`)
+        assert.ok(/^\s+(CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID|BRANCH_CUTOVER_OPERATOR_TOKEN|DATABASE_COPY_OPERATOR_TOKEN|TURSO_DB_URL|TURSO_CHECK_TOKEN|TURSO_MIGRATE_TOKEN): \$\{\{ secrets\.\1 \}\}$/.test(line), `line ${n + 1}: secrets only as env, named after themselves: ${line.trim()}`)
       }
       assert.ok(!/github\.token|GITHUB_TOKEN|ACTIONS_(STEP|RUNNER)_DEBUG|Set-PSDebug|set -x|DebugPreference|VerbosePreference|add-mask|GITHUB_ENV|GITHUB_OUTPUT|GITHUB_PATH|toJSON/i.test(line), `line ${n + 1}: ${line.trim()}`)
     }
@@ -726,7 +764,8 @@ async function main() {
     const allowed = new Set([
       '${{ inputs.task }}', '${{ inputs.confirm }}', '${{ inputs.query }}', '${{ inputs.mode }}', '${{ inputs.apply }}',
       '${{ inputs.pack }}', '${{ inputs.cutover_mode }}', '${{ inputs.operation_id }}', '${{ inputs.actor_user_id }}', '${{ inputs.approved_folds }}', CUTOVER_TOKEN_ENV.BRANCH_CUTOVER_OPERATOR_TOKEN,
-      SECRET_ENV.CLOUDFLARE_API_TOKEN, SECRET_ENV.CLOUDFLARE_ACCOUNT_ID, OUT_DIR, UPLOAD_PATH,
+      SECRET_ENV.CLOUDFLARE_API_TOKEN, SECRET_ENV.CLOUDFLARE_ACCOUNT_ID, OUT_DIR, UPLOAD_PATH, ...Object.values(TURSO_WRITE),
+      '${{ inputs.copy_mode }}', '${{ inputs.direction }}', '${{ inputs.job_id }}', COPY_TOKEN_ENV.DATABASE_COPY_OPERATOR_TOKEN,
     ])
     for (const [where, value] of strings(WF)) {
       if (!value.includes('${{')) continue
@@ -739,16 +778,17 @@ async function main() {
     assert.deepStrictEqual(where('${{ inputs.confirm }}'), ['jobs.gate.steps.N.env.CONFIRM', ...TASKS.flatMap((t) => (t === 'r2-old-retire' ? [`jobs.${t}.steps.N.env.CONFIRM`, `jobs.${t}.steps.N.env.CONFIRM`] : [`jobs.${t}.steps.N.env.CONFIRM`]))])
     assert.deepStrictEqual(where('${{ inputs.query }}'), ['jobs.d1-export.steps.N.env.OPS_QUERY'])
     assert.deepStrictEqual(where('${{ inputs.mode }}'), ['jobs.r2-apac-copy.steps.N.env.OPS_R2_MODE', 'jobs.r2-apac-copy.steps.N.env.OPS_R2_MODE', 'jobs.r2-apac-copy.steps.N.env.OPS_R2_MODE', 'jobs.r2-old-retire.steps.N.env.OPS_R2_RETIRE_MODE'])
-    assert.deepStrictEqual(where('${{ inputs.apply }}'), ['jobs.settings-upsert.steps.N.env.OPS_APPLY', 'jobs.read-switch.steps.N.env.OPS_APPLY'])
+    assert.deepStrictEqual(where('${{ inputs.apply }}'), ['jobs.settings-upsert.steps.N.env.OPS_APPLY', 'jobs.read-switch.steps.N.env.OPS_APPLY', 'jobs.admin-way-back.steps.N.env.OPS_APPLY', 'jobs.database-copy.steps.N.env.OPS_APPLY'])
+    assert.deepStrictEqual(where(COPY_TOKEN_ENV.DATABASE_COPY_OPERATOR_TOKEN), ['jobs.database-copy.steps.N.env.DATABASE_COPY_OPERATOR_TOKEN'], 'the copy key reaches one step only')
     assert.deepStrictEqual(where('${{ inputs.pack }}'), ['jobs.consistency.steps.N.env.OPS_PACK'])
     assert.deepStrictEqual(where('${{ inputs.cutover_mode }}'), ['jobs.branch-cutover.steps.N.env.OPS_CUTOVER_MODE'])
     assert.deepStrictEqual(where('${{ inputs.operation_id }}'), ['jobs.branch-cutover.steps.N.env.OPS_OPERATION_ID'])
-    assert.deepStrictEqual(where('${{ inputs.actor_user_id }}'), ['jobs.branch-cutover.steps.N.env.OPS_ACTOR_USER_ID'])
+    assert.deepStrictEqual(where('${{ inputs.actor_user_id }}'), ['jobs.branch-cutover.steps.N.env.OPS_ACTOR_USER_ID', 'jobs.database-copy.steps.N.env.OPS_ACTOR_USER_ID'])
     assert.deepStrictEqual(where('${{ inputs.approved_folds }}'), ['jobs.branch-cutover.steps.N.env.OPS_APPROVED_FOLDS'])
     assert.deepStrictEqual(where(CUTOVER_TOKEN_ENV.BRANCH_CUTOVER_OPERATOR_TOKEN), ['jobs.branch-cutover.steps.N.env.BRANCH_CUTOVER_OPERATOR_TOKEN'], 'the operator token reaches one step only')
     // The topic ids never pass through an expression or a step env (whose
     // values the public log prints): the script reads the event payload file.
-    assert.deepStrictEqual(strings(WF).filter(([, v]) => /inputs\.settings|inputs\.switch|github\.event|OPS_SETTINGS|OPS_SWITCH/.test(v)).map(([w]) => w), [])
+    assert.deepStrictEqual(strings(WF).filter(([, v]) => /inputs\.settings|inputs\.switch|inputs\.fingerprint|inputs\.admin_id|inputs\.two_step|github\.event|OPS_SETTINGS|OPS_SWITCH|OPS_FINGERPRINT|OPS_ADMIN_ID|OPS_TWO_STEP/.test(v)).map(([w]) => w), [])
     const r2 = code['ops/scripts/ops-r2.mjs']
     assert.ok(r2.includes("  if (mode === 'copy' && !out.problems.length && !dest.present && dest.missing) {\n    const r = await create()") && count(r2, /\bcreate\(\)/g) === 1, 'only copy mode may create the destination bucket')
     assert.strictEqual(count(r2, /const mode = String\(process\.env\.OPS_R2_MODE \|\| 'copy'\)\.trim\(\)/g), 2, 'buckets and run both take the mode from the workflow input')
@@ -802,7 +842,7 @@ async function main() {
     const packExpression = "${{ inputs.pack || (github.event.schedule == '0 23 * * 0' && 'full' || 'recent') }}"
     const specs = [
       { kind: 'checkout' }, { kind: 'setup-node' }, { kind: 'npm-ci' },
-      scriptStep('node ops/scripts/ops-consistency.mjs', { OPS_PACK: packExpression }, { stepTimeout: true }),
+      databaseStep(TURSO_CHECK, 'node ops/scripts/ops-consistency.mjs', { OPS_PACK: packExpression }, { stepTimeout: true }),
       { kind: 'upload' },
     ]
     assert.strictEqual(job.steps.length, specs.length + 1)
@@ -810,10 +850,10 @@ async function main() {
     for (const step of job.steps.slice(1)) if ('if' in step) assert.strictEqual(step.if, AFTER_CHECKOUT)
     for (const [n, line] of text.split('\n').entries()) {
       if (/^\s*#/.test(line)) continue
-      if (/secrets/.test(line)) assert.ok(/^\s+(CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID): \$\{\{ secrets\.\1 \}\}$/.test(line), `line ${n + 1}: secrets only as env, named after themselves`)
+      if (/secrets/.test(line)) assert.ok(/^\s+(CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID|TURSO_DB_URL|TURSO_CHECK_TOKEN): \$\{\{ secrets\.\1 \}\}$/.test(line), `line ${n + 1}: secrets only as env, named after themselves`)
       assert.ok(!/github\.token|GITHUB_TOKEN|add-mask|GITHUB_ENV|GITHUB_OUTPUT|toJSON/i.test(line), `line ${n + 1}: ${line.trim()}`)
     }
-    const allowedExpressions = new Set(['${{ inputs.confirm }}', SECRET_ENV.CLOUDFLARE_API_TOKEN, SECRET_ENV.CLOUDFLARE_ACCOUNT_ID, OUT_DIR, UPLOAD_PATH, packExpression])
+    const allowedExpressions = new Set(['${{ inputs.confirm }}', SECRET_ENV.CLOUDFLARE_API_TOKEN, SECRET_ENV.CLOUDFLARE_ACCOUNT_ID, OUT_DIR, UPLOAD_PATH, packExpression, ...Object.values(TURSO_CHECK)])
     for (const [where, value] of strings(wf)) {
       if (!value.includes('${{')) continue
       assert.ok(!/\.run$/.test(where), `${where}: no expression inside a run script`)
@@ -856,7 +896,9 @@ async function main() {
       assert.strictEqual(count(text, /process\.stdout\.write\(/g), file === 'ops/scripts/ops-common.mjs' ? 2 : 0, `${file}: stdout`)
       assert.strictEqual(count(text, /inherit/g), 0, `${file}: an inherited stdio`)
       // (a RegExp's .exec() is not child_process.exec)
-      assert.strictEqual(count(text, /(?<![.\w])(execSync|spawnSync|execFileSync|execFile|fork|exec|import|require)\s*\(/g), 0, `${file}: another way to run or load code`)
+      // libsql.cjs is CommonJS (the release kit requires it): exactly its two node built-ins may be required.
+      const loads = file === 'ops/scripts/deploy-kit/libsql.cjs' ? text.replace(/^const (fs|path) = require\('\1'\)$/gm, '') : text
+      assert.strictEqual(count(loads, /(?<![.\w])(execSync|spawnSync|execFileSync|execFile|fork|exec|import|require)\s*\(/g), 0, `${file}: another way to run or load code`)
       assert.strictEqual(count(text, /\bspawn\s*\(/g), file === 'ops/scripts/ops-common.mjs' ? 1 : 0, `${file}: spawn`)
       for (const m of text.matchAll(/\b(say|summary|formatPublic)\(/g)) {
         const rest = text.slice(m.index + m[0].length)
@@ -891,6 +933,7 @@ async function main() {
       'ops/scripts/ops-d1-export.mjs: codesText(errorCodes)',
       'ops/scripts/ops-d1-export.mjs: name',
       'ops/scripts/ops-d1-physical-export.mjs: codesText(errorCodes)',
+      'ops/scripts/ops-database-copy.mjs: shown',
       "ops/scripts/ops-read-switch.mjs: String(value).replace(':', '-')",
     ], 'publicToken() only for the query FILE name and Cloudflare error-code numbers')
     // secret-names prints counts only: no secret's name, not even an expected one.
@@ -945,9 +988,11 @@ async function main() {
       'ops/scripts/ops-consistency.mjs: wranglerArgs(sql)',
       'ops/scripts/ops-d1-export.mjs: wranglerArgs(query.sql)',
       'ops/scripts/ops-d1-physical-export.mjs: wranglerArgs(canonical)',
+      'ops/scripts/ops-database-copy.mjs: wranglerArgs(sql)',
       "ops/scripts/ops-r2.mjs: ['deploy', ...config]",
       "ops/scripts/ops-r2.mjs: ['r2', 'bucket', 'create', DEST_BUCKET, '--location', DEST_LOCATION]",
       "ops/scripts/ops-r2.mjs: ['secret', 'put', 'COPY_TOKEN', ...config]",
+      'ops/scripts/ops-admin-way-back.mjs: wranglerArgs(sql)',
       'ops/scripts/ops-read-switch.mjs: wranglerArgs(sql)',
       'ops/scripts/ops-settings-upsert.mjs: wranglerArgs(sql)',
     ].sort())
@@ -1049,7 +1094,7 @@ async function main() {
         required.set(file, [...(required.get(file) || []), m[1].slice(1, -1)])
       }
     }
-    assert.deepStrictEqual([...dotted].sort(), ['CLOUDFLARE_API_TOKEN', 'CONFIRM', 'GITHUB_EVENT_PATH', 'GITHUB_REF', 'GITHUB_RUN_ID', 'GITHUB_SHA', 'GITHUB_STEP_SUMMARY', 'OPS_CUTOVER_BASE_URL', 'OPS_R2_MODE', 'OPS_R2_RETIRE_BUCKET', 'OPS_R2_RETIRE_MODE'])
+    assert.deepStrictEqual([...dotted].sort(), ['CLOUDFLARE_API_TOKEN', 'CONFIRM', 'GITHUB_EVENT_PATH', 'GITHUB_REF', 'GITHUB_RUN_ATTEMPT', 'GITHUB_RUN_ID', 'GITHUB_SHA', 'GITHUB_STEP_SUMMARY', 'OPS_CUTOVER_BASE_URL', 'OPS_R2_MODE', 'OPS_R2_RETIRE_BUCKET', 'OPS_R2_RETIRE_MODE'])
     assert.strictEqual(indexed, 1, 'process.env[name] only in requireEnv')
     assert.strictEqual(spread, 1, 'the environment is passed on only to wrangler')
     // Every step gives its script what the script requires.

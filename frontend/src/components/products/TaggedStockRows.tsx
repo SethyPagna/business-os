@@ -1,5 +1,7 @@
 import { memo, useState } from 'react'
 import Modal from '../shared/Modal'
+import StockKindNote from '../inventory/StockKindNote.tsx'
+import { stockKindNoteRefusal } from '../../utils/stockKindNote.ts'
 import { stockConditionLabel } from '../../utils/stockCondition.ts'
 import { disposeTaggedLot, restoreTaggedLot, type TaggedLotGroup } from '../../api/damagedLotsTransport.ts'
 import { createClientRequestId } from '../../api/requestIds.ts'
@@ -163,6 +165,7 @@ export function TaggedStockActionModal({ action, tr, notify, onClose, onDone }: 
   const held = Math.max(0, Number(row.quantity) || 0)
   const [quantity, setQuantity] = useState(String(held))
   const [reason, setReason] = useState('')
+  const [noteRefusals, setNoteRefusals] = useState(0)
   const [saving, setSaving] = useState(false)
   // SCAN1 STK-D: ONE id for this dialog, minted when it opens -- every retry
   // click below reuses it, so a Restore / Dispose whose reply was lost
@@ -182,7 +185,7 @@ export function TaggedStockActionModal({ action, tr, notify, onClose, onDone }: 
       notify(tr('fast_stockin_qty', 'Quantity must be at least 1'), 'error'); return
     }
     if (qty > held) { notify(tr('stock_tagged_quantity_over', 'More than the held quantity', 'លើសពីបរិមាណដែលរក្សាទុក'), 'error'); return }
-    if (!reason.trim()) { notify(tr('reason_required', 'A reason is required'), 'error'); return }
+    if (stockKindNoteRefusal({ reason: '', note: reason }, 'note')) { setNoteRefusals((count) => count + 1); return }
     setSaving(true)
     try {
       const payload = {
@@ -220,6 +223,7 @@ export function TaggedStockActionModal({ action, tr, notify, onClose, onDone }: 
       title={`${title} — ${tag}`}
       onClose={onClose}
       size="sm"
+      closeDisabled={saving}
       // Only the typed reason can be lost, and it cannot outlive this dialog.
       unsavedChanges={{ dirty: reason.trim().length > 0 }}
     >
@@ -241,22 +245,12 @@ export function TaggedStockActionModal({ action, tr, notify, onClose, onDone }: 
             onChange={(event) => setQuantity(event.target.value)}
           />
         </label>
-        <label className="block">
-          <span className="mb-1 block text-[11px] font-medium text-gray-600 dark:text-gray-400">{tr('reason', 'Reason')} *</span>
-          <input
-            type="text"
-            className="input text-sm"
-            value={reason}
-            onChange={(event) => setReason(event.target.value)}
-          />
-        </label>
+        {/* Damaged stock that goes is always Broken, so only the Note is asked. */}
+        <StockKindNote asks="note" value={{ reason: '', note: reason }} onChange={(next) => setReason(next.note)} tr={tr} refusals={noteRefusals} disabled={saving} onEnter={() => { void submit() }} />
         <p className="text-[11px] text-gray-500 dark:text-gray-400">
           {tr('stock_tagged_excluded_hint', 'Held stock: counted here but never in the group stock total, and never offered to a sale.', 'ស្តុករក្សាទុក៖ រាប់នៅទីនេះ ប៉ុន្តែមិនរាប់ក្នុងស្តុកសរុបរបស់ក្រុម និងមិនអាចលក់បានទេ។')}
         </p>
         <div className="flex justify-end gap-2">
-          <button type="button" className="btn-secondary px-3 text-xs" disabled={saving} onClick={onClose}>
-            {tr('cancel', 'Cancel')}
-          </button>
           <button
             type="button"
             className={`${kind === 'dispose' ? 'btn-danger' : 'btn-primary'} px-3 text-xs`}

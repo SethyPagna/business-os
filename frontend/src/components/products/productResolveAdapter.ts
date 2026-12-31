@@ -1,6 +1,6 @@
 import { formatMergeCost } from '../../utils/mergeCostPreview.ts'
 import type { ReactNode } from 'react'
-import { getMergePreview, getMergeCostPreview, type MergeCostAuthority, type MergeCostQuotation, type MergeCostReview, type MergeCostPreviewPlan, mergePossiblySameProducts, type ProductResolveChoices } from '../../api/productWriteTransport.ts'
+import { getMergePreview, getMergeCostPreview, type MergeCostAuthority, type MergeCostQuotation, type MergeCostReview, type MergeCostPreviewPlan, type MergeRemovalWords, mergePossiblySameProducts, type ProductResolveChoices } from '../../api/productWriteTransport.ts'
 import { createClientRequestId } from '../../api/requestIds.ts'
 import { isRetryableFailure } from '../../utils/retryableFailure.ts'
 import { roundMoney4 } from '../../utils/moneyPrecision.ts'
@@ -8,7 +8,8 @@ import { formatCostOrUnknown, knownCost } from '../../utils/costDisplay.ts'
 import { identityBarcodeKey, isRealBarcode } from '../../utils/productDetailRule.ts'
 import type { ProductConflictCluster, ProductConflictProduct } from '../../utils/selectedConflictMerge.ts'
 import type { ResolveCell, ResolveChoice, ResolveColumn, ResolveOption, ResolveRow } from '../shared/ResolveGrid.tsx'
-import type { ResolveAdapter, ResolveAfterItem, ResolveChange, ResolveDraft } from '../shared/ResolveModal.tsx'
+import type { ResolveAdapter, ResolveAfterItem, ResolveChange, ResolveDraft, ResolveQuestion } from '../shared/ResolveModal.tsx'
+import { EMPTY_STOCK_KIND_NOTE, stockKindNoteRefusal, stockKindNoteWire, type StockKindNoteValue } from '../../utils/stockKindNote.ts'
 
 export type { ProductResolveChoices } from '../../api/productWriteTransport.ts'
 
@@ -68,6 +69,8 @@ export type ProductResolveToken = {
   steps: Array<{ mergeId: number; name: string; stock?: 'merge' | 'write_off' }>
   /** The Final column, sent on every step and every retry of the request. */
   choices: ProductResolveChoices | null
+  /** Reason and Note for the stock that is written off, one answer for all of it. */
+  removal?: MergeRemovalWords
 }
 
 type MergeKeep = {
@@ -79,7 +82,7 @@ export type ProductResolveApi = {
   costPreview?: (plan: MergeCostPreviewPlan, signal?: AbortSignal) => Promise<MergeCostQuotation>
 
   preview: (keepId: number, mergeId: number, options: { keep: true; groupIds: number[]; signal?: AbortSignal }) => Promise<unknown>
-  merge: (keepId: number, mergeId: number, stock: 'merge' | 'write_off' | undefined, keep: MergeKeep, costReview?: MergeCostReview) => Promise<unknown>
+  merge: (keepId: number, mergeId: number, stock: 'merge' | 'write_off' | undefined, keep: MergeKeep, costReview?: MergeCostReview, removal?: MergeRemovalWords) => Promise<unknown>
 }
 
 export type ProductResolveOptions = {
@@ -100,13 +103,15 @@ export type ProductResolveOptions = {
   onWritten?: () => void
   /** The picture for an image cell (the host renders the thumbnail). */
   imageDisplay?: (path: string) => ReactNode
+  /** Reason and Note beside the review of a merge that writes stock off (the host renders the shared fields, with lossOnly). */
+  removalFields?: (props: { value: StockKindNoteValue; onChange: (next: StockKindNoteValue) => void; refusals: number }) => ReactNode
   api?: ProductResolveApi
 }
 
 const DEFAULT_API: ProductResolveApi = {
   costPreview: getMergeCostPreview,
   preview: (keepId, mergeId, options) => getMergePreview(keepId, mergeId, options),
-  merge: (keepId, mergeId, stock, keep, costReview) => mergePossiblySameProducts(keepId, mergeId, stock, keep, costReview),
+  merge: (keepId, mergeId, stock, keep, costReview, removal) => mergePossiblySameProducts(keepId, mergeId, stock, keep, costReview, removal),
 }
 
 const MAX_GROUP = 12
@@ -746,6 +751,12 @@ export function createProductResolveAdapter(options: ProductResolveOptions): Res
         message: fill(tr(t, 'resolve_product_confirm', 'Merge {products} into {name}.'), { products: ctx.merged.map(name).join(', '), name: productLabel({ name: finalName }, keepId) }),
         changes,
         warnings,
+        ...(steps.some((step) => step.stock === 'write_off') ? { question: {
+          initial: EMPTY_STOCK_KIND_NOTE,
+          missing: (value) => stockKindNoteRefusal(value as StockKindNoteValue, 'reason-note') !== null,
+          answered: (token, value) => ({ ...token, removal: stockKindNoteWire(value as StockKindNoteValue, 'reason-note') }),
+          render: (props) => options.removalFields?.({ ...props, value: props.value as StockKindNoteValue }),
+        } satisfies ResolveQuestion<ProductResolveToken> } : {}),
         token: { keepId, steps, ...(options.canViewCosts ? {costReview:data.costReview ? {...data.costReview} : undefined} : {}), choices, requestId: createClientRequestId('resolve'), reviewedDigest: data.reviewedDigest },
         undoable: true,
       }
@@ -763,7 +774,7 @@ export function createProductResolveAdapter(options: ProductResolveOptions): Res
         }
         let response: { keeper?: Record<string, unknown> | null } | null
         try {
-          response = await api.merge(token.keepId, step.mergeId, step.stock, keep, token.costReview) as typeof response
+          response = await api.merge(token.keepId, step.mergeId, step.stock, keep, token.costReview, step.stock === 'write_off' ? token.removal : undefined) as typeof response
         } catch (error) {
           throw localizedRefusal(error, t, state.index > 0)
         }

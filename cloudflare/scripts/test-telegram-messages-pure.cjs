@@ -67,7 +67,7 @@ const lowStockRule = loadReal('lib/lowStockSettings.ts', { './db': { getDb: () =
 const lowStockStub = { ...lowStockRule, loadLowStockConfig: async () => lowStockRule.DEFAULT_LOW_STOCK_CONFIG }
 
 // The shift drawer arithmetic is shared with the close routes and the app.
-const shiftReconciliation = loadReal('lib/shiftReconciliation.ts', { './db': { getDb: () => { throw new Error('no DB in this test') } }, './salesAnalytics': salesAnalytics, './nativeSaleChange': nativeSaleChange, './paymentMethodRegistry': loadReal('lib/paymentMethodRegistry.ts') })
+const shiftReconciliation = loadReal('lib/shiftReconciliation.ts', { './saleStatusResolution': require('./harness/sale_status_resolution.cjs'), './db': { getDb: () => { throw new Error('no DB in this test') } }, './salesAnalytics': salesAnalytics, './nativeSaleChange': nativeSaleChange, './paymentMethodRegistry': loadReal('lib/paymentMethodRegistry.ts') })
 const telegram = loadReal('lib/telegram.ts', { './schemaObjectProbe': require('./harness/schema_object_probe.cjs'), './lowStockSettings': lowStockStub, './db': { getDb: () => { throw new Error('no DB in this test') } }, './businessDateWindow': businessDateWindow, './telegramLang': telegramLang, './salesAnalytics': salesAnalytics, './saleTotals': saleTotals, './nativeSaleChange': nativeSaleChange, './shiftReconciliation': shiftReconciliation })
 
 // --- date: UTC -> business zone, dd/mm/yyyy HH:mm, both timestamp shapes ---
@@ -559,6 +559,25 @@ assert.deepEqual(telegram.formatReturnTelegramLines({
   'Refund: $10.25',
   'By: Za',
 ])
+// A refund names how it was paid back (owner, 27 Dec 2026): each method with its own amount, dollars and riel never added up.
+const refundOf = (refundParts, extra = {}) => telegram.formatReturnTelegramLines({ kind: 'customer', returnNumber: 'RET-3', items: [{ product: 'A', quantity: 1 }], refundUsd: 10, refundKhr: 20500, refundParts, ...extra })
+  .filter((line) => line.startsWith('Refund:'))
+const aba = { method: 'ABA', amount_usd: 10, amount_khr: 0, cash: 0 }, cash = { method: 'Cash', amount_usd: 0, amount_khr: 20500, cash: 1 }
+assert.deepEqual(refundOf([aba]), ['Refund: $10.00 (ABA)'])
+assert.deepEqual(refundOf([aba, cash]), ['Refund: $10.00 (ABA) + 20,500៛ (Cash)'])
+assert.deepEqual(refundOf([{ method: 'Cash', amount_usd: 5, amount_khr: 20500, cash: 1 }]), ['Refund: $5.00 · 20,500៛ (Cash)'], 'one method, both currencies')
+assert.deepEqual(refundOf([{ ...aba, amount_usd: 12, credit: 1 }, cash]), ['Refund: 20,500៛ (Cash)'], 'what paid for the new goods of an exchange was not given back')
+assert.deepEqual(refundOf([{ ...aba, credit: 1 }]), [], 'an exchange of equal value gave nothing back, whatever the return is worth')
+assert.deepEqual(refundOf([], { refundUsd: 0, refundKhr: 0, debtLoweredUsd: 5 }), [], 'only the debt went down: no refund line')
+assert.deepEqual(refundOf(undefined), ['Refund: $10.00 · 20,500៛'], 'a return from before the methods were asked reads as it always did')
+assert.deepEqual(refundOf([{ ...aba, method: 'ABA\nBy: somebody else' }]).length, 1, 'a method name cannot start a line of its own')
+// Cancelled or brought back: a refund by bank touches no drawer (refundUsd and refundKhr are 0), and the message still names it.
+const moved = (returns) => telegram.formatReturnStatusTelegramLines({ kind: 'customer', returns, nowMs: 0 })
+assert.ok(moved([{ returnNumber: 'RET-3', refundUsd: 0, refundKhr: 0, refundParts: [aba] }]).includes('Refund: $10.00 (ABA)'))
+assert.ok(!moved([{ returnNumber: 'RET-3', refundUsd: 12, refundKhr: 0, refundParts: [{ ...aba, amount_usd: 12, credit: 1 }] }]).some((line) => line.startsWith('Refund')))
+assert.ok(moved([{ returnNumber: 'RET-3', refundUsd: 0, refundKhr: 20500, refundParts: [aba, cash] }, { returnNumber: 'RET-4', refundUsd: 3, refundKhr: 0 }]).join(' ')
+  .replace(/\s+/g, ' ').includes('RET-3 $10.00 (ABA) + 20,500៛ (Cash) • RET-4 $3.00'), 'a group: each return with its own methods, an older one with its amount')
+
 // A replacement-only return has no money. It used to say "Refund: none";
 // since Sep 6 2026 a line with nothing in it is not sent at all -- the same
 // zero-value rule the reports follow.
@@ -629,6 +648,27 @@ const zeroShift = telegram.formatShiftReport('Shop', closedThenCancelled, { ...c
 assert.equal(zeroShift.find((line) => line.startsWith('· Revenue')), '· Revenue/ចំណូល: $0.00')
 assert.equal(zeroShift.find((line) => line.startsWith('· Profit')), '· Profit/ចំណេញ: $0.00')
 assert.ok(!zeroShift.some((line) => /^· (Revenue|Profit)/.test(line) && line.includes('៛')), 'no empty riel figure rides along on a zero row')
+
+// Owner, 27 Dec 2026: the parts of the loss under it, then revenue and profit with it taken off. A part without a loss prints nothing; without the kernel's parts the row stands alone.
+const partsOf = (parts, language) => telegram.formatShiftReport('Shop', closedThenCancelled, { ...lossFigures, removalLossParts: parts }, Date.parse('2026-09-05T12:00:00.000Z'), language).split('\n').slice(lossAt, lossAt + 6)
+assert.deepEqual(partsOf({ broken: 18, lost: 12, unsorted: 0, revenueInclUsd: -5, profitInclUsd: -15 }).slice(0, 5), [
+  '· Loss/ខាតបង់: $30.00', '· Broken/ខូច: $18.00', '· Lost/បាត់: $12.00', '· Revenue incl. losses/ចំណូលរួមខាតបង់: $-5.00', '· Profit incl. losses/ចំណេញរួមខាតបង់: $-15.00',
+])
+assert.ok(partsOf({ broken: 0, lost: 0, unsorted: 30 })[1].startsWith('· Loss, not sorted/'), partsOf({ broken: 0, lost: 0, unsorted: 30 }).join('\n'))
+assert.ok(!/Broken|Lost|incl\. losses/.test(partsOf(undefined).join('\n')))
+assert.equal((telegramSource.match(/removalLossParts: removalLossPartsOf\(totals\)/g) || []).length, 3, 'the day report, the shift report and the overview after it')
+assert.equal((telegramSource.match(/sales\.push\(\.\.\.removalLossRows\(/g) || []).length, 3)
+assert.equal((telegramSource.match(/removalLossUnvaluedUnits: totals\.removal_loss_unvalued_qty/g) || []).length, 3, 'all three carry the units without a cost under the name the text reads')
+
+// Broken goods from returns: a row of their own, also on a day without any other loss. Profit already carries them, so the sum and the two figures stay.
+const returnedOnly = telegram.formatShiftReport('Shop', closedThenCancelled, { ...lossFigures, removalLossUsd: 0, removalLossParts: { broken: 0, lost: 0, unsorted: 0, returned: 6, revenueInclUsd: 25, profitInclUsd: 15 } }, Date.parse('2026-09-05T12:00:00.000Z')).split('\n')
+assert.deepEqual(returnedOnly.filter((line) => /Loss|loss|Broken/.test(line)), ['· Broken goods from returns, already counted in profit/ទំនិញខូចពីការប្រគល់មកវិញ គិតក្នុងចំណេញរួចហើយ: $6.00'])
+assert.equal(partsOf({ broken: 30, lost: 0, unsorted: 0, returned: 6 }).filter((line) => /^· (Loss|Broken)/.test(line)).length, 3)
+
+// Stock that left without a recorded cost is no money, but it is said how many units it was.
+const uncosted = telegram.formatShiftReport('Shop', closedThenCancelled, { ...lossFigures, removalLossUsd: 0, removalLossUnvaluedUnits: 3, removalLossParts: { broken: 0, lost: 0, unsorted: 0, revenueInclUsd: 25, profitInclUsd: 15 } }, Date.parse('2026-09-05T12:00:00.000Z')).split('\n')
+assert.deepEqual(uncosted.filter((line) => /Loss|loss/.test(line)), ['· Loss/ខាតបង់: $0.00, 3 pcs without a cost/3 ឯកតាគ្មានថ្លៃដើម'])
+for (const [units, words] of [[1, '1 pc without a cost'], [2.5, '2.5 pcs without a cost']]) assert.match(telegram.formatShiftReport('Shop', closedThenCancelled, { ...lossFigures, removalLossUsd: 12, removalLossUnvaluedUnits: units }, Date.parse('2026-09-05T12:00:00.000Z')), new RegExp(`: \\$12\\.00, ${words.replace('.', '\\.')}/`))
 
 // Zero, and ABSENT, both print nothing: a $0.00 Loss row would assert that
 // nothing was destroyed, and the kernel omits the key entirely when it could

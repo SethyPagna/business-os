@@ -261,8 +261,10 @@ function ledgerSnapshot(db, schemaDb = db) {
       const extras = db.prepare('SELECT name FROM pragma_table_info(?) ORDER BY cid').all(table).map(row => row.name).filter(column => !columns.includes(column))
       // 0263 (lane 6.0.890): the sale tags are current metadata; these sales carry none. 0271 (lane 6.0.972): payments_version and added_operation_id likewise.
       const saleTags = ['return_state', 'return_review_state', 'return_reviewed_at', 'return_reviewed_by_id', 'return_reviewed_by_name', 'delivery_pending']
-      assert.deepEqual(extras, table === 'products' ? ['cost_review_key'] : table === 'sales' ? [...saleTags, 'payments_version'] : table === 'sale_items' ? ['added_operation_id'] : [], `${table}: only declared current metadata is outside the historical projection`)
+      assert.deepEqual(extras, table === 'products' ? ['cost_review_key'] : table === 'sales' ? [...saleTags, 'payments_version'] : table === 'sale_items' ? ['added_operation_id'] : table === 'inventory_movements' ? ['removal_kind'] : [], `${table}: only declared current metadata is outside the historical projection`)
       if (table === 'products') assert.equal(db.prepare('SELECT COUNT(*) AS n FROM products WHERE cost_review_key IS NOT NULL').get().n, 0)
+      // 0343: only a removal a person makes has an Operation; a sale and its cancellation have none.
+      if (table === 'inventory_movements') assert.equal(db.prepare('SELECT COUNT(*) AS n FROM inventory_movements WHERE removal_kind IS NOT NULL').get().n, 0)
       if (table === 'sales') assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sales WHERE return_state IS NOT NULL OR return_review_state IS NOT NULL OR return_reviewed_at IS NOT NULL OR return_reviewed_by_id IS NOT NULL OR return_reviewed_by_name IS NOT NULL OR delivery_pending <> 0').get().n, 0)
     }
     return [table, db.prepare(`SELECT ${columns.map(column => '"' + column + '"').join(',')} FROM ${table} ORDER BY rowid`).all()]
@@ -636,7 +638,15 @@ async function amend(world, w, body, redirect = null) {
       let at = 0
       while (at < ledgerA.length && ledgerA[at] === ledgerB[at]) at++
       assert.equal(ledgerA === ledgerB, true, `${name}: identical historical resulting ledgers; first difference near: ${ledgerA.slice(Math.max(0, at - 100), at + 100)} <> ${ledgerB.slice(Math.max(0, at - 100), at + 100)}`)
-      assert.equal(legacyCostLedger(scrub(ledgerSnapshot(a.db, historical.db))), ledgerA, `${name}: current route preserves the historical business ledger`)
+      let expectedLedger = ledgerA
+      if (name === 'bulk cancel with expense') {
+        // Declared difference (6.0.3953): the group cancel books its lost fee on the Cambodia day and names the reason in words, as the single cancel always did.
+        const day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10)
+        const fees = historical.db.prepare("UPDATE fees SET fee_date=?,notes='Fee lost to cancellation (Mistake)' WHERE notes='Fee lost to cancellation (mistake)'").run(day)
+        assert.ok(fees.changes > 0, `${name}: the historical fee is the one that differs`)
+        expectedLedger = legacyCostLedger(scrub(ledgerSnapshot(historical.db)))
+      }
+      assert.equal(legacyCostLedger(scrub(ledgerSnapshot(a.db, historical.db))), expectedLedger, `${name}: current route preserves the historical business ledger`)
       assert.equal(a.db.prepare("SELECT COUNT(*) n FROM inventory_movements WHERE addressed_branch_name IS NOT NULL").get().n, 0, `${name}: no provenance column is written`)
     }
   }

@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { createServer, transformWithEsbuild } from 'vite'
+import { createServer, transformWithEsbuild } from './viteTestServer.ts'
 import { closeBrowserFixture, closeCdpBrowser, removeBrowserProfile, waitForBrowser } from './browserProfileTeardown.ts'
 
 const root = path.resolve(import.meta.dirname, '..')
@@ -126,7 +126,7 @@ const browser = spawn(browserPath, [
 const browserExit = new Promise<void>((resolve) => browser.once('exit', resolve))
 
 type CdpReply = { id?: number; result?: unknown; error?: { message?: string }; method?: string; params?: any }
-const COLD_START_TIMEOUT_MS = 60_000
+const COLD_START_TIMEOUT_MS = 240_000 // the packages are prepared anew for every run (viteTestServer.ts)
 let socket: WebSocket | null = null
 let nextId = 0
 const pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>()

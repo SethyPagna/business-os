@@ -10,6 +10,8 @@ import { broadcast } from '../durable-objects/broadcastHub'
 import {
   listPendingActions,
   listPendingActionTargets,
+  countWaitingPendingActions,
+  MESSAGES_PAGE_SIZE,
   type ListPendingActionsOptions,
   getPendingAction,
   type PendingActionRow,
@@ -101,13 +103,32 @@ function readFieldsParam(values: string[] | undefined): 'targets' | undefined | 
   if (values === undefined) return undefined
   return values.length === 1 && values[0] === 'targets' ? 'targets' : 'invalid'
 }
+// Notes > Messages reads a page at a time; without ?page= a list is whole, as the Review page reads it.
+function readPage(value: string | undefined): number | undefined {
+  return value === undefined ? undefined : Math.min(10_000, Math.max(1, Math.floor(Number(value)) || 1))
+}
+const pageBody = <Row>(rows: Row[], page: number | undefined) =>
+  page === undefined ? { success: true, data: rows } : { success: true, data: rows.slice(0, MESSAGES_PAGE_SIZE), has_more: rows.length > MESSAGES_PAGE_SIZE }
+
 // A "Confirm $0 cost" request is cost data: a reader without product_cost_view neither lists, counts, opens, approves nor rejects it.
 // Same test as pendingActions.ts NOT_COST_MARK_SQL, for one row; an unreadable payload counts as one.
 function isCostMarkRequest(row: PendingActionRow): boolean {
   if (row.section !== 'products' || row.action_type !== 'conflict_mark' || row.entity_type !== 'product') return false
   try { return (JSON.parse(row.payload_json || '{}') as { mark?: unknown }).mark === 'zero_cost_confirmed' } catch { return true }
 }
+const mayAnswerDiscounts = async (user: SessionUser): Promise<boolean> => (await import('../lib/discountApproval')).canApproveDiscount(user)
 const costMarkHiddenFrom = (user: SessionUser, row: PendingActionRow): boolean => !canViewAcquisitionCosts(user) && isCostMarkRequest(row)
+
+// A discount asked at the till is answered here like any other request, but it is stored, shown and recorded by its own module, which is only loaded for such a row: many tests
+// load this route with hand-written require tables.
+const isDiscountRow = (row: PendingActionRow): boolean => row.section === 'pos' && row.action_type === 'discount' && row.entity_type === 'sale'
+async function rowsShown(rows: PendingActionRow[], user: SessionUser): Promise<PendingActionRow[]> {
+  if (!rows.some(isDiscountRow)) return rows
+  const { reviewRowShown } = await import('../lib/discountApproval')
+  return rows.map((row) => reviewRowShown(row, user))
+}
+/** Only a request of the till ends without an answer. */
+const REQUEST_ENDED_BODY = { error: 'This request has ended. The cashier can ask again.', code: 'discount_request_ended' }
 
 const app = new Hono<{ Bindings: Env; Variables: { user: SessionUser } }>()
 app.use('*', requireAuth)
@@ -138,9 +159,10 @@ app.get('/mine', async (c) => {
   // exactly the rows they most need to see.
   const fields = readFieldsParam(c.req.queries('fields'))
   if (fields === 'invalid') return c.json(INVALID_FIELDS_BODY, 400)
-  const options: ListPendingActionsOptions = { status, requestedBy: Number(user.id), excludeCostMarks: !canViewAcquisitionCosts(user) }
-  const rows = fields === 'targets' ? await listPendingActionTargets(c.env, options) : await listPendingActions(c.env, options)
-  return c.json({ success: true, data: rows })
+  const page = readPage(c.req.query('page'))
+  const options: ListPendingActionsOptions = { status, requestedBy: Number(user.id), excludeCostMarks: !canViewAcquisitionCosts(user), page }
+  const rows = fields === 'targets' ? await listPendingActionTargets(c.env, options) : await rowsShown(await listPendingActions(c.env, options), user)
+  return c.json(pageBody(rows, page))
 })
 
 app.post('/:id/resubmit', async (c) => {
@@ -256,9 +278,20 @@ app.get('/', async (c) => {
   const section = c.req.query('section') || null
   const fields = readFieldsParam(c.req.queries('fields'))
   if (fields === 'invalid') return c.json(INVALID_FIELDS_BODY, 400)
-  const options: ListPendingActionsOptions = { status, section, excludeCostMarks: !canViewAcquisitionCosts(c.get('user')) }
-  const rows = fields === 'targets' ? await listPendingActionTargets(c.env, options) : await listPendingActions(c.env, options)
-  return c.json({ success: true, data: rows })
+  const page = readPage(c.req.query('page'))
+  const user = c.get('user')
+  const forMe = c.req.query('scope') === 'for_me'
+  if (forMe && !hasPermission(user, 'review')) return c.json(pageBody([], page))
+  const options: ListPendingActionsOptions = { status, section, excludeCostMarks: !canViewAcquisitionCosts(user), page, ...(forMe ? { waitingFor: Number(user.id), excludeDiscounts: !(await mayAnswerDiscounts(user)) } : {}) }
+  const rows = fields === 'targets' ? await listPendingActionTargets(c.env, options) : await rowsShown(await listPendingActions(c.env, options), user)
+  return c.json(pageBody(rows, page))
+})
+
+// The number on the Messages tab: what this reviewer may answer and did not ask.
+app.get('/waiting-count', async (c) => {
+  const user = c.get('user')
+  const count = hasPermission(user, 'review') ? await countWaitingPendingActions(c.env, Number(user.id), { excludeCostMarks: !canViewAcquisitionCosts(user), excludeDiscounts: !(await mayAnswerDiscounts(user)) }) : 0
+  return c.json({ success: true, count })
 })
 
 app.get('/:id', async (c) => {
@@ -266,7 +299,7 @@ app.get('/:id', async (c) => {
   if (!Number.isFinite(id)) return c.json({ error: 'Invalid id' }, 400)
   const row = await getPendingAction(c.env, id)
   if (!row || costMarkHiddenFrom(c.get('user'), row)) return c.json({ error: 'Not found' }, 404)
-  return c.json({ success: true, data: row })
+  return c.json({ success: true, data: (await rowsShown([row], c.get('user')))[0] })
 })
 
 app.post('/:id/approve', async (c) => {
@@ -317,7 +350,7 @@ app.post('/:id/approve', async (c) => {
       if (productRemoveApproval && row.status === 'approved') {
         return c.json({ success: true, data: row, replayed: true })
       }
-      return c.json({ error: 'Already reviewed' }, 409)
+      return c.json(row.status === 'ended' ? REQUEST_ENDED_BODY : { error: 'Already reviewed' }, 409)
     }
 
     recordNameBefore = await reviewNameBeforeChange(c.env, row)
@@ -338,6 +371,13 @@ app.post('/:id/approve', async (c) => {
     const outcome = await applyApprovedPendingAction(c.env, row, reviewer, user, (promise) => c.executionCtx.waitUntil(promise))
     if (outcome.replayedBranchAction) return c.json({ success: true, data: outcome.replayedBranchAction, replayed: true })
     pendingActionMarkedAtomically = outcome.pendingActionMarkedAtomically
+    if (isDiscountRow(row)) {
+      const { price_usd, note } = (confirmBody ?? {}) as { price_usd?: unknown; note?: unknown }
+      const answered = await (await import('../lib/discountApproval')).answerDiscountRequest(getDb(c.env), row, user, { price_usd, note })
+      if (typeof answered !== 'boolean') return c.json(answered.refusal, 400)
+      if (!answered) throw new ReviewDecisionConflictError()
+      pendingActionMarkedAtomically = true
+    }
     mergedInto = (outcome as { mergedInto?: ReviewMergedInto }).mergedInto
     restUnapplied = outcome.restUnapplied ?? []
   } catch (err) {
@@ -391,14 +431,14 @@ app.post('/:id/approve', async (c) => {
     if (!ok) return c.json({ error: 'Already reviewed or not found' }, 409)
   }
   const updatedRow = await getPendingAction(c.env, id)
-  await audit(c.env, user.id, actorSnapshot(user), 'approve', 'pending_action', id, updatedRow)
+  if (!isDiscountRow(row)) await audit(c.env, user.id, actorSnapshot(user), 'approve', 'pending_action', id, updatedRow)
   c.executionCtx.waitUntil(broadcast(c.env, 'pendingActions', { id, status: 'approved' }))
   // Only the request whose approval committed gets here: the loser of a race, and every replay, returned above.
   await announceReview(c.env, {
     kind: 'approved', row: updatedRow ?? row, by: actorSnapshot(user), recordName: recordNameBefore,
     merged: mergedInto ? { retired: mergedInto.mergedName, kept: mergedInto.survivorName } : null,
   })
-  return c.json({ success: true, data: updatedRow,
+  return c.json({ success: true, data: updatedRow && (await rowsShown([updatedRow], user))[0],
     ...(mergedInto ? { merged_into: { id: mergedInto.survivorId ?? null, name: mergedInto.survivorName ?? null }, rest_unapplied: restUnapplied } : {}) })
 })
 
@@ -424,18 +464,19 @@ app.post('/:id/reject', async (c) => {
   }
   const existingRow = await getPendingAction(c.env, id)
   if (existingRow && costMarkHiddenFrom(user, existingRow)) return c.json({ error: 'Not found' }, 404)
-  const ok = await markPendingActionRejected(c.env, id, {
+  const discount = existingRow && isDiscountRow(existingRow)
+  const ok = discount ? await (await import('../lib/discountApproval')).answerDiscountRequest(getDb(c.env), existingRow, user, { rejected: reason }) === true : await markPendingActionRejected(c.env, id, {
     reviewedBy: user.id,
     reviewedByName: actorSnapshot(user),
     rejectReason: reason,
   })
-  if (!ok) return c.json({ error: 'Already reviewed or not found' }, 409)
+  if (!ok) return c.json(existingRow?.status === 'ended' ? REQUEST_ENDED_BODY : { error: 'Already reviewed or not found' }, 409)
   const row = await getPendingAction(c.env, id)
-  await audit(c.env, user.id, actorSnapshot(user), 'reject', 'pending_action', id, row)
+  if (!discount) await audit(c.env, user.id, actorSnapshot(user), 'reject', 'pending_action', id, row)
   c.executionCtx.waitUntil(broadcast(c.env, 'pendingActions', { id, status: 'rejected' }))
   // markPendingActionRejected only changes a row that is still 'open', so only the winner gets here.
   if (row) await announceReview(c.env, { kind: 'rejected', row, by: actorSnapshot(user), reason })
-  return c.json({ success: true, data: row })
+  return c.json({ success: true, data: row && (await rowsShown([row], user))[0] })
 })
 
 export default app

@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { acquisitionCostResponses, canViewAcquisitionCosts, canEditAcquisitionCosts, isAcquisitionCostImport } from '../lib/acquisitionCostAccess'
 import { enqueueImageNormalization } from '../lib/imageAudit'
-import { getDb } from '../lib/db'
+import { getDb, type D1Compat } from '../lib/db'
 import { countRawRows } from '../lib/stockTransaction'
 import { getImportFencedDb, isImportMaintenanceFenceError } from '../lib/importMaintenanceFence'
 import { requireAuth, type SessionUser } from '../lib/auth'
@@ -9,8 +9,13 @@ import { hasPermission, hasAnyPermission, isActionBlocked, getActionTier } from 
 import { audit } from '../lib/audit'
 import { sanitizeOriginalFileName, buildUniqueStoredName, getMediaType } from '../lib/fileAssets'
 import { classifyImportUpload, validateUploadedBuffer, EMBEDDED_MARKUP_MESSAGE, MISMATCHED_UPLOAD_MESSAGE, UNSUPPORTED_IMAGE_MESSAGE, UNSUPPORTED_UPLOAD_MESSAGE } from '../lib/uploadSecurity'
-import { runImportAnalyze, runImportApply, buildErrorsCsv, loadAndClassify, resetMaterializeState, productImportChangesImages, productImportChangesSupplier, productImportChangesPrice, productImportChangesStock, isStockAdjustImportType, PRODUCT_IMPORT_STOCK_REFUSAL, summarizeImportWarnings, countRowsWithWarningKinds, runD1BatchInChunks, importBranchRedirectGate, missingDestructiveImportPermission, isImportApplyAuthorizationError, IMPORT_FILE_SKIPPED_ERROR_CODE, SERIOUS_IMPORT_WARNING_KINDS, IMPORT_WARNING_LABELS, type ImportBranchRedirectGate, type ImportRowResult, type RowAction } from '../lib/importEngine'
+import { refusedRowNumbers } from '../lib/importNumbers'
+import { keepImportInHistory, noOtherSheetWriting, otherSheetWriting } from '../lib/stockSheetWritten'
+import { IMPORT_SAME_FILE_POLICY_KEYS, lastUseOfFile, importFileHash, noNewerImportOfFile, sameFileRefusal, type EarlierImport } from '../lib/importSameFile'
+import { stockSheetLinesRaisingPrice, runImportAnalyze, runImportApply, buildErrorsCsv, contactValuesToEmpty, loadAndClassify, judgeChosenRows, resetMaterializeState, productImportChangesImages, productImportChangesSupplier, productImportChangesPrice, productImportChangesStock, isStockAdjustImportType, PRODUCT_IMPORT_STOCK_REFUSAL, summarizeImportWarnings, previewProductReplacement, countRowsWithWarningKinds, runD1BatchInChunks, importBranchRedirectGate, missingDestructiveImportPermission, isImportApplyAuthorizationError, IMPORT_FILE_SKIPPED_ERROR_CODE, SERIOUS_IMPORT_WARNING_KINDS, IMPORT_WARNING_LABELS, type ImportBranchRedirectGate, type ImportRowResult, type RowAction } from '../lib/importEngine'
 import { IMPORT_BRANCH_REDIRECT_POLICY_KEY } from '../lib/importBranchAuthority'
+import { writeAgainOf } from '../lib/importRowsWritten'
+import { contactDatesNotUsed, IMPORT_READ_AGAIN, IMPORT_ROWS_AGAIN, importAnalysisIsOld, importsOfKnownRows, planImport, planImportStock, refusedContactRows, stockToZeroRefusal, type ToldRows } from '../lib/importStockPlan'
 import { branchRedirectTarget } from '../lib/branchEffect'
 import { readCentralDirectory, extractZipEntry, ZipFormatError, type ZipEntry } from '../lib/zipReader'
 import { MAX_IMAGES_PER_PRODUCT, buildImageDisplayName } from '../lib/importImageMatch'
@@ -21,7 +26,7 @@ import { importJobFullDeleteStatements, importJobStagingDeleteStatements } from 
 import { importSourceUnavailableForRetry, purgeImportIncomingFiles, IMPORT_FILE_PURGED_STATUS } from '../lib/importIncomingFiles'
 import { canSeeFullPhones } from '../lib/phoneAccess'
 import { maskQuotedPhones } from '../lib/phoneMask'
-import { buildImportReviewOrder, buildImportReviewWhere, buildUnresolvedContactReviewWhere, buildUnresolvedProductReviewWhere } from '../lib/importReviewQuery'
+import { buildImportReviewOrder, buildImportReviewWhere, buildUnresolvedContactReviewWhere, buildUnresolvedProductReviewWhere, CONTACT_REVIEW_WARNING_KINDS } from '../lib/importReviewQuery'
 import type { Env } from '../index'
 import { actorSnapshot } from '../lib/actorSnapshot'
 import { getPlanLimits, resolvePlanTier } from '../lib/planTier'
@@ -241,6 +246,15 @@ function permittedTypes(user: SessionUser): string[] {
     && (!isAcquisitionCostImport(type) || canViewAcquisitionCosts(user)))
 }
 
+/** What the empty cells of a contact file would empty now, or null. Its reading noted whether there is anything to look for. */
+const valuesToEmpty = (db: D1Compat, job: Record<string, unknown>, decisions: unknown) =>
+  Number(safeJsonParse<Record<string, unknown>>(job.summary_json as string, {}).emptied_values) > 0 ? contactValuesToEmpty(db, String(job.id), decisions) : null
+/** The person's answer about the list that was on the screen (`empty_list`). Another list needs another answer. */
+function noteEmptyCellsAnswer(policy: Record<string, any>, body: Record<string, any> | null, userId: unknown) {
+  if (!['keep', 'empty'].includes(body?.empty_cells)) return
+  policy.empty_cells = { answer: body!.empty_cells, list: String(body!.empty_list ?? '').slice(0, 64), by: userId ?? null, at: new Date().toISOString() }
+}
+
 async function getJob(env: Env, id: string) {
   return getDb(env).prepare(`SELECT * FROM import_jobs WHERE id = @id`).get<Record<string, unknown>>({ id })
 }
@@ -307,8 +321,15 @@ async function requireChangedProductImportSupplierAction(c: any, job: Record<str
 
 // Owner, 19 Oct 2026: a file that changes a matched product's price or discount (or creates a discounted product)
 // needs products:price, refused whole with the PUT route's code. Cost is covered by the cost-entry gate on every products import.
+// A stock sheet raises the price of what it adds to: the same right, and the refusal names the lines.
 async function requireChangedProductImportPriceAction(c: any, job: Record<string, unknown>) {
-  if (String(job.type || '') !== 'products' || getActionTier(c.get('user'), 'products', 'price') !== 'none') return null
+  const type = String(job.type || '')
+  if (!['products', 'stock_actions'].includes(type) || getActionTier(c.get('user'), 'products', 'price') !== 'none') return null
+  if (type === 'stock_actions') {
+    const lines = await stockSheetLinesRaisingPrice(c.env, job as any)
+    if (!lines.length) return null
+    return c.json({ success: false, ...PRODUCT_DISCOUNT_PRICE_REFUSAL, params: refusedRowNumbers(lines) }, 403)
+  }
   if (!(await productImportChangesPrice(c.env, job as any))) return null
   return c.json({ success: false, ...PRODUCT_DISCOUNT_PRICE_REFUSAL }, 403)
 }
@@ -319,6 +340,29 @@ async function requireChangedProductImportStockAction(c: any, job: Record<string
   if (!isStockAdjustImportType(String(job.type || '')) || getActionTier(c.get('user'), 'inventory', 'adjust') === 'full') return null
   if (!(await productImportChangesStock(c.env, job as any))) return null
   return c.json({ success: false, ...PRODUCT_IMPORT_STOCK_REFUSAL }, 403)
+}
+
+/**
+ * The import that already applied this same file (`seen`), and whether the person has to answer for it (`earlier`): applying the
+ * file again would move stock or book sales again, and its rows are not known one by one. `harmless`: nothing would be written twice.
+ */
+async function sameFileBefore(c: any, job: Record<string, unknown>): Promise<{ earlier: EarlierImport | null; seen: EarlierImport | null; harmless: boolean }> {
+  const sales = job.type === 'sales'
+  if (!sales && !isStockAdjustImportType(String(job.type || ''))) return { earlier: null, seen: null, harmless: true }
+  const db = getDb(c.env)
+  const policy = safeJsonParse<Record<string, unknown>>(job.policy_json as string, {})
+  const seen = await lastUseOfFile(db, { id: String(job.id), type: String(job.type) }, policy)
+  if (!seen) return { earlier: null, seen, harmless: false }
+  if (seen.counted) return { earlier: seen.running ? seen : null, seen, harmless: false }
+  if (sales) {
+    // Receipts with a number are known by it (salesImportPresent.ts); the question is for the sales that have none.
+    const books = await db.staging.prepare("SELECT 1 AS hit FROM import_job_rows WHERE job_id=@id AND phase='analyze' AND action='create' LIMIT 1").get({ id: job.id })
+    return books ? { earlier: { ...seen, sales: true }, seen, harmless: false } : { earlier: null, seen, harmless: true }
+  }
+  if (!(await productImportChangesStock(c.env, job as any))) return { earlier: null, seen, harmless: true }
+  // Once its rows are known one by one, or the person has them written again, the question about the whole file says nothing more.
+  const answered = writeAgainOf(policy).length > 0 || (await importsOfKnownRows(db, String(job.id))).length > 0
+  return { earlier: answered ? null : seen, seen, harmless: false }
 }
 
 function serializeJob(job: Record<string, unknown>) {
@@ -446,14 +490,21 @@ export async function reapStalledImportJobs(env: Env): Promise<void> {
   // query run and report its own result/error instead of masking list data.
   if (!candidates) return
 
+  let closed = 0
   if (Number(candidates.active_stale || 0) > 0) {
-    await db.prepare(`
+    const reaped = await db.prepare(`
       UPDATE import_jobs
       SET status = 'failed', phase = 'failed', finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP,
           last_error = 'Stalled: no progress update received for over ${STALLED_IMPORT_JOB_REAP_MINUTES} minutes (the background worker likely crashed or was reset mid-import). Safe to retry.'
       WHERE status IN ('queued', 'analyzing', 'running', 'applying', 'approved')
         AND updated_at < datetime('now', '-${STALLED_IMPORT_JOB_REAP_MINUTES} minutes')
-    `).run().catch(() => { /* best-effort housekeeping -- a failed reap shouldn't break the list endpoint */ })
+    `).run().catch(() => null) // best-effort housekeeping -- a failed reap shouldn't break the list endpoint
+    // A stalled import died without a word (cut off, so its queue message ended without a dead-letter visit): this is the first code that knows.
+    if (Number(reaped?.changes ?? 0) > 0) {
+      closed += Number(reaped?.changes)
+      const { raiseSystemAlarmLater } = await import('../lib/systemAlarm')
+      await raiseSystemAlarmLater(env, { kind: 'job', job: 'import' })
+    }
   }
   if (Number(candidates.never_started_stale || 0) > 0) {
     await db.prepare(`
@@ -465,14 +516,17 @@ export async function reapStalledImportJobs(env: Env): Promise<void> {
     `).run().catch(() => {})
   }
   if (Number(candidates.cancelling_stale || 0) > 0) {
-    await db.prepare(`
+    const cancelled = await db.prepare(`
       UPDATE import_jobs
       SET status = 'cancelled', phase = 'cancelled', finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP,
           last_error = COALESCE(NULLIF(last_error, ''), 'Cancel never confirmed by the worker -- treated as cancelled after a long timeout.')
       WHERE status = 'cancelling'
         AND updated_at < datetime('now', '-${STALLED_IMPORT_JOB_REAP_MINUTES} minutes')
-    `).run().catch(() => {})
+    `).run().catch(() => null)
+    closed += Number(cancelled?.changes ?? 0)
   }
+  // What such a job saved before it stopped may never have been announced: the kept product lists follow this version. Only when one was closed: this runs at every read of the list.
+  if (closed > 0) await bumpVersion(env, 'products')
 }
 
 app.get('/', async (c) => {
@@ -528,7 +582,7 @@ app.post('/', async (c) => {
   // The confirmed redirect landing is recorded only by /approve and /retry, from the operator's own confirmation.
   const requestedPolicy = body?.policy || {}
   if (requestedPolicy && typeof requestedPolicy === 'object') {
-    for (const key of BRANCH_REDIRECT_POLICY_KEYS) if (key in requestedPolicy) delete (requestedPolicy as Record<string, unknown>)[key]
+    for (const key of [...BRANCH_REDIRECT_POLICY_KEYS, ...IMPORT_SAME_FILE_POLICY_KEYS, 'zero_stock_confirmed', 'empty_cells']) if (key in requestedPolicy) delete (requestedPolicy as Record<string, unknown>)[key]
   }
   await db.prepare(`
     INSERT INTO import_jobs (id, type, status, phase, queue_driver, policy_json, created_by_id, created_by_name)
@@ -634,7 +688,16 @@ app.get('/:id/review', async (c) => {
 
   const contactJob = ['customers', 'suppliers', 'delivery_contacts'].includes(String(job.type || ''))
   let unresolvedContactConflicts = 0
+  let emptied: (Awaited<ReturnType<typeof contactValuesToEmpty>> & { answer?: string | null }) | null = null
+  let refused: ToldRows | null = null
+  let unusedDates: ToldRows | null = null
   if (contactJob) {
+    const summary = safeJsonParse<Record<string, unknown>>(job.summary_json as string, {})
+    if (Number(summary.errored) > 0) refused = await refusedContactRows(db, id, CONTACT_REVIEW_WARNING_KINDS)
+    if (Number(summary.unused_dates) > 0) unusedDates = await contactDatesNotUsed(db, id)
+    emptied = await valuesToEmpty(db, job, decisionsByRowNumber)
+    const { answer = null, list } = policyForDecisions.empty_cells ?? {}
+    if (emptied) emptied.answer = answer === 'keep' || list === emptied.list ? answer : null
     const unresolvedWhere = buildUnresolvedContactReviewWhere(id, JSON.stringify(decisionsByRowNumber))
     const unresolvedRow = await db.staging.prepare(`SELECT COUNT(*) AS n FROM import_job_rows WHERE ${unresolvedWhere.sql}`)
       .get<{ n: number }>(unresolvedWhere.params)
@@ -664,7 +727,26 @@ app.get('/:id/review', async (c) => {
   // doesn't have to re-derive this client-side from raw per-row messages.
   const warningSummary = summarizeImportWarnings(pageResults)
 
-  return c.json({ success: true, rows: pageResultsWithDecisions, page, pageSize, total, counts, warned: warnedRow?.n || 0, warningSummary, unresolvedContactConflicts, unresolvedProductConflicts })
+  return c.json({ success: true, rows: pageResultsWithDecisions, page, pageSize, total, counts, warned: warnedRow?.n || 0, warningSummary, unresolvedContactConflicts, unresolvedProductConflicts,
+    replacement: await previewProductReplacement(db, job), ...(emptied ? { emptied } : {}), ...(refused?.count ? { refused } : {}), ...(unusedDates?.count ? { unusedDates } : {}) })
+})
+
+// GET /:id/stock-plan -- the step before applying: stock from and to, the products a count sets to 0, each product field from
+// and to, and the refused rows (lib/importStockPlan.ts). Read-only.
+app.get('/:id/stock-plan', async (c) => {
+  const id = c.req.param('id')
+  const job = await getJob(c.env, id)
+  if (!job) return c.json({ success: false, error: 'Import job not found' }, 404)
+  const denied = await requireImportPermission(c as any, job)
+  if (denied) return denied
+  if (String(job.status || '').toLowerCase() !== 'awaiting_review') return c.json({ success: false, error: 'This import is not waiting for review.', code: 'import_not_in_review' }, 409)
+  // Read by an older version: /approve reads the file again, so there is nothing to show from the old rows.
+  if (importAnalysisIsOld(safeJsonParse<Record<string, unknown>>(job.summary_json as string, {}))) return c.json({ success: true, plan: null })
+  const policy = job.policy_json as string | null
+  const chosen = job.type === 'products' ? await judgeChosenRows(getDb(c.env), id, policy) : []
+  const plan = await planImport(getDb(c.env), { id, type: String(job.type || ''), policy_json: policy }, chosen)
+  const { earlier: sameFile } = await sameFileBefore(c, job)
+  return c.json({ success: true, plan: sameFile ? { ...plan, sameFile } : plan })
 })
 
 // GET /:id/report -- the full import report for a finished (or in-progress)
@@ -766,11 +848,15 @@ app.patch('/:id/decisions', async (c) => {
       validated[rowNumber] = decision
     }
     incoming = validated
+  } else if (Object.values(incoming).some((decision) => Object.keys(decision?.field_overrides || {}).some((field) => field !== '_action'))) {
+    // The step before applying was made from the file. Another figure needs another file, not a decision on the row.
+    return c.json({ success: false, error: 'A decision can only leave a row out or choose how it is applied. Correct the file and upload it again.', code: 'import_decision_not_allowed' }, 400)
   }
   const db = await getImportFencedDb(c.env)
   const policy = safeJsonParse<Record<string, any>>(job.policy_json as string, {})
   const current = policy.decisionsByRowNumber && typeof policy.decisionsByRowNumber === 'object' ? policy.decisionsByRowNumber : {}
   policy.decisionsByRowNumber = { ...current, ...incoming }
+  noteEmptyCellsAnswer(policy, body, c.get('user')?.id)
   await db.prepare(`UPDATE import_jobs SET policy_json = @policy_json, updated_at = CURRENT_TIMESTAMP WHERE id = @id`).run({ id, policy_json: JSON.stringify(policy) })
   const updated = await getJob(c.env, id)
   await auditImportEvent(c, 'import_job_decisions', id, job, updated || null, { source: body?.source || 'api', mode: 'review' })
@@ -1164,6 +1250,8 @@ app.post('/:id/csv', async (c) => {
   if (file.size > MAX_CSV_BYTES) return c.json({ success: false, error: `CSV is too large (max ${Math.floor(MAX_CSV_BYTES / (1024 * 1024))}MB)` }, 400)
   try {
     const stored = await storeUpload(c, id, 'csv', file)
+    await (await getImportFencedDb(c.env)).prepare(`UPDATE import_jobs SET policy_json = json_set(COALESCE(policy_json, '{}'), '$.file_hash', @hash) WHERE id = @id`)
+      .run({ id, hash: await importFileHash(file) })
     // A new CSV invalidates any previously materialized import_job_source_rows
     // for this job -- fetchCsvText always reads the LATEST uploaded file, so
     // without this a re-upload would silently keep classifying/applying the
@@ -1513,6 +1601,21 @@ app.post('/:id/approve', async (c) => {
   const body = await c.req.json().catch(() => ({}))
   const summary = safeJsonParse<Record<string, unknown>>(job.summary_json as string, {})
   const policy = safeJsonParse<Record<string, any>>(job.policy_json as string, {})
+  const again = body?.write_again === true ? await importsOfKnownRows(getDb(c.env), id) : []
+  if (again.length || (isStockAdjustImportType(String(job.type || '')) && importAnalysisIsOld(summary))) {
+    if (again.length) policy.write_again = [...new Set([...writeAgainOf(policy), ...again])]
+    const requeued = await (await getImportFencedDb(c.env)).prepare(`
+      UPDATE import_jobs SET status = 'queued', phase = 'queued', policy_json = @policy, processed_rows = 0, failed_rows = 0, last_error = NULL, updated_at = CURRENT_TIMESTAMP
+      WHERE id = @id AND status = 'awaiting_review'
+    `).run({ id, policy: JSON.stringify(policy) })
+    if (Number(requeued.changes ?? 0) > 0) await dispatchImportWork(c.env, { jobId: id, kind: 'analyze' })
+    return c.json({ success: false, ...(again.length ? IMPORT_ROWS_AGAIN : IMPORT_READ_AGAIN) }, 409)
+  }
+  // Pressed twice, or on an older page: the rows are in the step already, and that step was not confirmed yet.
+  if (body?.write_again === true) return c.json({ success: false, ...IMPORT_ROWS_AGAIN }, 409)
+  const isSheet = job.type === 'stock_actions'
+  const sheetWaits = isSheet ? await otherSheetWriting(getDb(c.env), id, STALLED_IMPORT_JOB_REAP_MINUTES) : null
+  if (sheetWaits) return c.json({ success: false, ...sheetWaits }, 409)
   if (['customers', 'suppliers', 'delivery_contacts'].includes(String(job.type || ''))) {
     const decisions = policy.decisionsByRowNumber && typeof policy.decisionsByRowNumber === 'object'
       ? policy.decisionsByRowNumber
@@ -1529,6 +1632,18 @@ app.post('/:id/approve', async (c) => {
         error: `Review every contact conflict before applying this import. ${Number(unresolved?.n || 0)} remain unresolved.`,
         code: 'contact_conflicts_unresolved',
         unresolvedRows: Number(unresolved?.n || 0),
+      }, 409)
+    }
+    const emptied = await valuesToEmpty(getDb(c.env), job, decisions)
+    noteEmptyCellsAnswer(policy, body, c.get('user')?.id)
+    const { answer, list } = (policy.empty_cells ?? {}) as { answer?: string; list?: string }
+    if (emptied && answer !== 'keep' && !(answer === 'empty' && list === emptied.list)) {
+      const params = { values: emptied.values, contacts: emptied.contacts }
+      const figure = `${params.values} saved ${params.values === 1 ? 'value' : 'values'} of ${params.contacts} ${params.contacts === 1 ? 'contact' : 'contacts'}`
+      return c.json({
+        success: false, code: 'import_contacts_emptied', params,
+        error: `This file would empty ${figure}. Nothing was changed. Reload the page, open the import again and choose whether they stay.`,
+        confirm: { empty_cells: 'empty', empty_list: emptied.list },
       }, 409)
     }
   }
@@ -1564,6 +1679,21 @@ app.post('/:id/approve', async (c) => {
     }, 409)
   }
 
+  // A count that empties products needs a yes for exactly those products, whoever asks: the page, an older page or a script.
+  const zeroRefusal = isStockAdjustImportType(String(job.type || ''))
+    ? stockToZeroRefusal((await planImportStock(getDb(c.env), { id, type: String(job.type), policy_json: job.policy_json as string | null })).zero, body?.confirm_zero_key) : null
+  if (zeroRefusal) return c.json({ success: false, ...zeroRefusal }, 409)
+  if (body?.confirm_zero_key) policy.zero_stock_confirmed = { key: String(body.confirm_zero_key), by: c.get('user')?.id ?? null, at: new Date().toISOString() }
+
+  // The same file with the same action: a yes counts for the import the person was shown, not for one confirmed since.
+  const { earlier: sameFile, seen, harmless } = await sameFileBefore(c, job)
+  if (sameFile && (sameFile.running || body?.confirm_same_file !== sameFile.id)) return c.json({ success: false, ...sameFileRefusal(sameFile) }, 409)
+  if (sameFile) {
+    policy.same_file_confirmed = { id: sameFile.id, by: c.get('user')?.id ?? null, at: new Date().toISOString() }
+    // The step showed these rows as written; a mark that came since must not take them out again.
+    policy.write_again = [...new Set([...writeAgainOf(policy), sameFile.id])]
+  }
+
   const db = await getImportFencedDb(c.env)
   // CUTOVER-LR: rows addressed to a disabled branch go nowhere until this request names the active branch the
   // operator confirmed (X-Branch-Redirect). Refused before anything is written or queued.
@@ -1577,11 +1707,17 @@ app.post('/:id/approve', async (c) => {
     policy.stock_action_confirmed_by = c.get('user')?.id ?? null
     policy.stock_action_confirmed_at = new Date().toISOString()
   }
+  // Two people with the same file, or with two stock sheets, at one moment: the second UPDATE sees the first one's import.
+  const noNewer = harmless ? null : noNewerImportOfFile({ id, type: String(job.type) }, policy, seen)
   const approval = await db.prepare(`
     UPDATE import_jobs SET status = 'approved', phase = 'approved', policy_json = @policy, updated_at = CURRENT_TIMESTAMP
-    WHERE id = @id AND status = 'awaiting_review'
-  `).run({ id, policy: JSON.stringify(policy) })
+    WHERE id = @id AND status = 'awaiting_review'${noNewer ? ` AND ${noNewer.sql}` : ''}${isSheet ? ` AND ${noOtherSheetWriting(STALLED_IMPORT_JOB_REAP_MINUTES)}` : ''}
+  `).run({ ...(noNewer?.params ?? {}), id, policy: JSON.stringify(policy) })
   if (!(Number(approval.changes ?? 0) > 0)) {
+    const first = isSheet ? await otherSheetWriting(getDb(c.env), id, STALLED_IMPORT_JOB_REAP_MINUTES) : null
+    if (first) return c.json({ success: false, ...first }, 409)
+    const { seen: newer } = await sameFileBefore(c, job)
+    if (newer && newer.id !== seen?.id) return c.json({ success: false, ...sameFileRefusal(newer) }, 409)
     return c.json({ success: false, error: 'Import status changed before approval. Refresh and review it again.' }, 409)
   }
   await dispatchImportWork(c.env, { jobId: id, kind: 'apply' })
@@ -1637,7 +1773,7 @@ app.post('/:id/cancel', async (c) => {
   return c.json({ success: true, job: serializeJob(cancelled || job) })
 })
 
-async function deleteJobData(c: any, id: string) {
+async function deleteJobData(c: any, id: string, type: string) {
   const db = await getImportFencedDb(c.env)
   const files = await db.prepare(`SELECT stored_path, file_asset_id FROM import_job_files WHERE job_id = @id`).all<{ stored_path: string; file_asset_id: number | null }>({ id })
   for (const file of files) {
@@ -1659,6 +1795,7 @@ async function deleteJobData(c: any, id: string) {
   // between them) would strand the staging rows with no parent -- an orphan no
   // automatic sweep reaches. Staging-first means a mid-failure leaves the job
   // reachable, and retention re-cleans it (a staging re-delete is a no-op).
+  await keepImportInHistory(db, id, type)
   await db.staging.batch(importJobStagingDeleteStatements(id))
   await db.batch(importJobFullDeleteStatements(id))
 }
@@ -1676,7 +1813,7 @@ async function handleDelete(c: any) {
   if (!force && ['analyzing', 'applying', 'cancelling'].includes(status)) {
     return c.json({ success: false, error: 'Import is still stopping. Wait for it to settle or pass force=true.', code: 'import_still_stopping' }, 409)
   }
-  await deleteJobData(c, id)
+  await deleteJobData(c, id, String(job.type || ''))
   await auditImportEvent(c, 'import_job_delete', id, job, null, { source: 'api' })
   await bumpVersion(c.env, 'products') // the job leaves the bell's imports section (stamped with this version)
   return c.json({ success: true, deleted: true, id })
@@ -1737,12 +1874,16 @@ app.post('/:id/retry', async (c) => {
     policy.apply_authorized_at = new Date().toISOString()
     applyBranchRedirectToPolicy(c, policy, branchRedirect)
   }
+  // The file is read again: what its empty cells would empty is a new list, and a new question.
+  const newQuestion = mode !== 'apply' && 'empty_cells' in policy
+  if (newQuestion) delete policy.empty_cells
   await db.prepare(`
     UPDATE import_jobs SET status = 'queued', phase = 'queued', cancel_requested = 0,
       processed_rows = 0, failed_rows = 0, last_error = NULL,
-      policy_json = COALESCE(@policy, policy_json), updated_at = CURRENT_TIMESTAMP
+      policy_json = CASE WHEN processed_rows > 0 AND json_extract(policy_json, '$.apply_authorized_at') IS NOT NULL
+        THEN json_set(COALESCE(@policy, policy_json), '$.wrote_before', 1) ELSE COALESCE(@policy, policy_json) END, updated_at = CURRENT_TIMESTAMP
     WHERE id = @id
-  `).run({ id, policy: mode === 'apply' ? JSON.stringify(policy) : null })
+  `).run({ id, policy: mode === 'apply' || newQuestion ? JSON.stringify(policy) : null })
   await dispatchImportWork(c.env, { jobId: id, kind: mode })
   const queued = await getJob(c.env, id)
   await auditImportEvent(c, 'import_job_retry', id, job, queued || null, { source: 'api', mode })

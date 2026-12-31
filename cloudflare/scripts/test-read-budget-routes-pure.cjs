@@ -53,7 +53,7 @@ check('the three lists do not overlap and each key is written once', () => {
 
 check('owner stage 95: selling, payments, returns, shifts, sign-in, receipts, POS lookups and receiving stock are P', () => {
   const must = [
-    'POST /api/sales', 'PATCH /api/sales/:id/status', 'POST /api/sales/:id/amendments', 'POST /api/sales/:id/status-receipt', 'GET /api/sales/create-receipt',
+    'POST /api/sales', 'POST /api/sales/discount-requests', 'GET /api/sales/discount-requests/:id', 'PATCH /api/sales/:id/status', 'POST /api/sales/:id/amendments', 'POST /api/sales/:id/status-receipt', 'GET /api/sales/create-receipt',
     'POST /api/returns', 'POST /api/returns/quote', 'POST /api/shifts/open', 'POST /api/shifts/close', 'GET /api/shifts/current',
     'POST /api/auth/login', 'GET /api/auth/me', 'GET /api/auth/bootstrap', 'POST /api/auth/logout',
     'GET /api/products/search', 'GET /api/products/bootstrap', 'GET /api/customers', 'POST /api/customers', 'GET /api/batches/picker-lots',
@@ -66,13 +66,13 @@ check('owner stage 95: selling, payments, returns, shifts, sign-in, receipts, PO
 check('owner stage 85: big reports, exports and the check stock sort are H; the ordinary lists are N', () => {
   const heavy = ['GET /api/dashboard/startup', 'GET /api/reports/overview', 'GET /api/sales/daily-report', 'GET /api/sales/export', 'GET /api/returns/export', 'GET /api/suppliers/reports/ap-invoices', 'GET /api/inventory/summary', 'GET /api/notifications/summary']
   for (const key of heavy) assert.equal(routes.ROUTE_READ_CLASS[key], 'H', key)
-  for (const key of ['GET /api/users', 'POST /api/products/bulk-import', 'GET /api/sales', 'GET /api/inventory-checks/products']) assert.equal(routes.ROUTE_READ_CLASS[key], 'N', key)
+  for (const key of ['GET /api/files', 'POST /api/products/bulk-import', 'GET /api/sales', 'GET /api/inventory-checks/products']) assert.equal(routes.ROUTE_READ_CLASS[key], 'N', key)
 })
 
 check('a request is H when its date range is missing, half open, unreadable or longer than the plan; the 31st day is still short', () => {
   const sales = (query) => routes.routeClassOf('GET', '/api/sales', query, PLAN)
-  assert.equal(sales({ startDate: '2026-12-01', endDate: '2026-12-01' }), 'N')
-  assert.equal(sales({ startDate: '2026-12-01', endDate: '2026-12-31' }), 'N', '31 days')
+  assert.equal(sales({ startDate: '2026-12-01', endDate: '2026-12-01' }), 'P', 'the unpaid sale has to be found before it can be paid')
+  assert.equal(sales({ startDate: '2026-12-01', endDate: '2026-12-31' }), 'P', '31 days')
   assert.equal(sales({ startDate: '2026-12-01', endDate: '2027-01-01' }), 'H', '32 days')
   assert.equal(sales({}), 'H', 'no range')
   assert.equal(sales({ startDate: '2026-12-01' }), 'H', 'open end')
@@ -92,9 +92,22 @@ check('a sale read by id (the Sales page confirming a payment or status change) 
   assert.equal(sales({ id: 'x,y' }), 'H')
   assert.equal(sales({ id: 'x,7' }), 'P', 'one numeric id survives')
   assert.equal(sales({ id: '7, 8' }), 'P')
-  assert.equal(sales({ id: 'x', startDate: '2026-12-01', endDate: '2026-12-01' }), 'N', 'a short range with a dropped id is the ordinary listing')
+  assert.equal(sales({ id: 'x', startDate: '2026-12-01', endDate: '2026-12-01' }), 'P', 'a short range with a dropped id is the short listing')
   assert.equal(sales({}), 'H')
   assert.equal(routes.routeClassOf('GET', '/api/returns', { id: '7' }, PLAN), 'H', 'only the Sales read is a lookup')
+})
+
+check('what a payment or a return reads first is protected: the unpaid sales of any age, the returns of one sale, a short list of either', () => {
+  const of = (path, query) => routes.routeClassOf('GET', path, query, PLAN)
+  assert.equal(of('/api/sales', { status: 'awaiting_payment' }), 'P')
+  assert.equal(of('/api/sales', { status: 'awaiting_payment', startDate: '2026-01-01', endDate: '2026-12-31' }), 'P')
+  assert.equal(of('/api/sales', { status: 'completed' }), 'H')
+  assert.equal(of('/api/sales', { search: 'cream' }), 'H', 'a text search over every sale is the dearest list there is')
+  assert.equal(of('/api/returns', { saleId: '77' }), 'P')
+  assert.equal(of('/api/returns', { saleId: ' ' }), 'H')
+  assert.equal(of('/api/returns', { startDate: '2026-12-01', endDate: '2026-12-31' }), 'P')
+  assert.equal(of('/api/returns', { startDate: '2026-12-01', endDate: '2027-01-01' }), 'H')
+  assert.equal(of('/api/sales/stats', { saleId: '77', status: 'awaiting_payment' }), 'H', 'the totals are no list')
 })
 
 check('a movements request with createdFrom and createdTo is classed by its real span, not as a long range by default', () => {
@@ -123,7 +136,7 @@ check('U5 from and to are read by no long-range route, and start_date/end_date b
   for (const route of ['/api/sales', '/api/sales/stats', '/api/sales/stats-strip', '/api/returns', '/api/products/stock-ledger', '/api/products/7/detail-report']) {
     assert.equal(routes.routeClassOf('GET', route, { from: '2026-12-01', to: '2026-12-01' }, PLAN), 'H', `${route}: from/to`)
     assert.equal(routes.routeClassOf('GET', route, { start_date: '2026-12-01', end_date: '2026-12-01' }, PLAN), 'H', `${route}: start_date/end_date`)
-    assert.equal(routes.routeClassOf('GET', route, { startDate: '2026-12-01', endDate: '2026-12-01' }, PLAN), 'N', `${route}: startDate/endDate`)
+    assert.equal(routes.routeClassOf('GET', route, { startDate: '2026-12-01', endDate: '2026-12-01' }, PLAN), route === '/api/sales' || route === '/api/returns' ? 'P' : 'N', `${route}: startDate/endDate`)
   }
   assert.equal(routes.routeClassOf('GET', '/api/inventory/movements', { from: '2026-12-01', to: '2026-12-01' }, PLAN), 'H', 'nor movements')
 })
@@ -147,10 +160,10 @@ check('the stage rule: green and amber refuse nothing, red pauses H, black pause
   for (const zone of ['green', 'amber']) for (const cls of ['P', 'N', 'H']) assert.deepEqual(routes.admissionOf(cls, zone), serve, `${zone} ${cls}`)
   assert.deepEqual(routes.admissionOf('P', 'red'), serve)
   assert.deepEqual(routes.admissionOf('N', 'red'), serve)
-  assert.deepEqual(routes.admissionOf('H', 'red'), { serve: false, code: 'daily_limit_reports_paused' })
+  assert.deepEqual(routes.admissionOf('H', 'red'), { serve: false, code: 'read_budget_shed' })
   assert.deepEqual(routes.admissionOf('P', 'black'), serve)
-  assert.deepEqual(routes.admissionOf('N', 'black'), { serve: false, code: 'daily_limit_sales_only' })
-  assert.deepEqual(routes.admissionOf('H', 'black'), { serve: false, code: 'daily_limit_sales_only' })
+  assert.deepEqual(routes.admissionOf('N', 'black'), { serve: false, code: 'read_budget_reserved' })
+  assert.deepEqual(routes.admissionOf('H', 'black'), { serve: false, code: 'read_budget_reserved' })
 })
 
 ;(async () => {

@@ -12,7 +12,7 @@
 //
 // Options (PowerShell or GNU spelling):
 //   -DryRun / --dry-run   print every command instead of running it
-//   -Ref <branch|sha>     what to release (default claude/urgent-20260925)
+//   -Ref <branch|sha>     what to release (default main)
 //   -Plan paid|free       Cloudflare plan config (default paid)
 //   -UseCert              skip the tests when a Claude certificate for the
 //                         exact commit exists (see DEPLOY.md)
@@ -24,6 +24,7 @@
 //   -Retries <n>          extra tries for a red test file (default 2)
 //   rollback: -Target worker|database  -VersionId <id>  -PreviousSha <40-hex sha being returned to (worker)>  -Db <name>  -Bookmark <b>
 //   CI only: -CI -ReleaseDir <checkout> -NoApply
+//   -AllowOlder           go back on purpose to a version that lacks something live (refused without it)
 //   Row counts: -Counts full (default; every table counted) or -Counts auto (opt-in; quick highest-row-id counts when no database update is waiting. A high-water mark does not see deleted rows, see lib.cjs)
 //
 // <home> is BUSINESS_OS_HOME, else the folder holding the main git checkout.
@@ -33,6 +34,7 @@ const path = require('path')
 const crypto = require('crypto')
 const lib = require('./lib.cjs')
 const ex = require('./exec.cjs')
+const libsql = require('./libsql.cjs')
 
 const { log } = ex
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..')
@@ -487,7 +489,11 @@ async function stepSnapshot(ctx) {
   const approval = await ex.confirm(ctx, 'confirm', 'Read production to save a restore point and row counts? (This changes nothing.)')
   if (!approval.ok) { log.say('Stopped.'); return false }
   const bookmarks = {}
-  for (const db of lib.DATABASES) {
+  // Turso restores by time into a new database; D1 Time Travel would restore the old copy the shop moved from.
+  const onTurso = ex.releaseBackend(ctx) === 'libsql'
+  const tursoRestorePoint = onTurso ? new Date().toISOString() : ''
+  if (onTurso) log.say(`  restore point business-os (Turso): ${tursoRestorePoint}`)
+  for (const db of lib.DATABASES.filter((one) => !(onTurso && one.name === 'business-os'))) {
     const r = await readProduction(ctx, lib.commandCatalog.timeTravelInfo(db.name), approval)
     if (r.dry) continue
     const bm = lib.findKey(r.json, 'bookmark')
@@ -513,12 +519,16 @@ async function stepSnapshot(ctx) {
   const c = await readCounts(ctx, approval, countsMode)
   if (!c.ok) { log.say('STOP: could not read the row counts.'); return false }
   if (c.counts) log.say(lib.countsLines(lib.KEY_TABLES.map((t) => ({ table: t, pre: c.counts[t] })), { ci: ctx.ci }))
-  ctx.state.snapshot = { at: new Date().toISOString(), bookmarks, previousVersionId, preCounts: c.counts, countsMode }
+  ctx.state.snapshot = { at: new Date().toISOString(), bookmarks, previousVersionId, preCounts: c.counts, countsMode, ...(onTurso ? { tursoRestorePoint } : {}) }
   saveState(ctx)
   writeRecord(ctx, 'snapshot.json', ctx.state.snapshot)
   log.say('')
   log.say('If the release goes wrong, the database can be put back to this moment with (menu: Undo a release):')
   for (const db of lib.DATABASES) {
+    if (onTurso && db.name === 'business-os') {
+      log.say(`    business-os is on Turso: ask for a new database restored to ${tursoRestorePoint}. Never restore the old D1 database.`)
+      continue
+    }
     const spec = lib.commandCatalog.restoreDatabase(db.name, bookmarks[db.name] || '<bookmark>')
     const inv = ex.specInvocation(spec, ctx)
     log.say(`    ${ex.displayCommand(inv.cmd, inv.args)}`)
@@ -526,7 +536,7 @@ async function stepSnapshot(ctx) {
   log.say('  WARNING: a restore also removes every sale and change made after this moment.')
   summary(ctx, [
     '### Safety snapshot', '',
-    ...lib.DATABASES.map((d) => `- Restore point \`${d.name}\`: \`${bookmarks[d.name] || '-'}\``),
+    ...lib.DATABASES.map((d) => `- Restore point \`${d.name}\`: \`${bookmarks[d.name] || (onTurso && d.name === 'business-os' ? tursoRestorePoint : '-')}\``),
     `- Worker version before: \`${previousVersionId || '-'}\``, '',
     ...(ctx.ci
       ? [`Row counts read for ${lib.KEY_TABLES.length} tables, ${countsMode === 'rowid' ? 'quick: highest row id' : 'full'} (numbers kept out of this public summary).`]
@@ -569,8 +579,17 @@ async function stepMigrations(ctx) {
       log.say(`   - ${name}${sql ? `  -- ${lib.firstCommentLine(sql) || '(no comment)'}` : '  (FILE NOT IN THIS COMMIT)'}`)
     }
   }
-  ctx.state.migrations = { pending, touchedTables: [...touched] }
+  const before = ctx.state.migrations
+  ctx.state.migrations = { pending, touchedTables: [...touched], ...(before?.unknown ? { failed: before.failed, unknown: true } : {}) }
   saveState(ctx)
+  // An update with no sure answer: reading the list is not yet checking it, so the stop on Publish ends only on a yes.
+  if (before?.unknown && pending['business-os']) {
+    const checked = await ex.confirm(ctx, 'confirm', `The last database update was not confirmed. The list above shows ${pending['business-os'].length} update(s) waiting on business-os. Have you checked it? Yes ends the stop on Publish.`)
+    if (!checked.ok) { log.say('Stopped. Publish stays stopped until the list is checked.'); return false }
+    delete ctx.state.migrations.unknown
+    delete ctx.state.migrations.failed
+    saveState(ctx)
+  }
   let guardFiles, guardExpected, config
   try {
     config = fs.readFileSync(path.join(ctx.releaseDir, 'cloudflare', 'wrangler.toml'), 'utf8')
@@ -589,6 +608,9 @@ async function stepMigrations(ctx) {
       const candidate = fs.readdirSync(path.join(ctx.releaseDir, 'cloudflare', 'migrations')).filter(name => name.endsWith('.sql')).sort()
       const actualPending = candidate.filter(name => !state.applied.includes(name))
       if (JSON.stringify(actualPending) !== JSON.stringify([...pending['business-os']].sort())) throw Error('Pending migration list does not match exact candidate/ledger')
+      const gone = state.applied.filter(name => !candidate.includes(name))
+      const lost = gone.length ? [`production already has ${gone.length} database update(s) that this version does not contain: ${gone.slice(0, 10).join(', ')}`] : []
+      if (!goesOnWith(ctx, [...lost, ...await lostWithThisVersion(ctx, approval)])) return false
     }
   } catch (error) { log.say(`STOP: ${error.message}`); return false }
   const total = Object.values(pending).reduce((n, list) => n + (list ? list.length : 0), 0)
@@ -614,6 +636,21 @@ async function stepMigrations(ctx) {
     if (pending[db.name] && pending[db.name].length === 0) continue
     const r = await ex.runSpec(lib.commandCatalog.migrationsApply(db.name), ctx, write)
     if (r.code !== 0) {
+      // Turso only: the update may or may not have been saved.
+      if (r.unknown) {
+        const unknownNote = [
+          `Database update on ${db.name} at ${new Date().toISOString()}: whether it was saved is UNKNOWN.`,
+          r.out,
+          'Read the update ledger first (menu: Database updates lists what is still waiting).',
+          'Do NOT publish until it has been read. Send this log to Claude.',
+        ].join('\n')
+        writeRecord(ctx, 'migration-error.txt', `${unknownNote}\n`)
+        log.say(unknownNote)
+        Object.assign(ctx.state.migrations, { failed: db.name, unknown: true })
+        saveState(ctx)
+        summary(ctx, `**Migration result on ${db.name} is UNKNOWN. Read the ledger first.** Nothing was deployed.`)
+        return false
+      }
       const note = [
         `Database update FAILED on ${db.name} at ${new Date().toISOString()}.`,
         'What this means: updates listed before the failing one are applied; the failing one and the ones after it are not.',
@@ -632,6 +669,75 @@ async function stepMigrations(ctx) {
   saveState(ctx)
   done(ctx, 'Database updates applied.')
   return true
+}
+
+// The build stamps of the live Worker ("<commit>" or "<commit>-dirty"), one for each version that serves people. The site says its own;
+// when it challenges this computer (it does so to GitHub's), the tag the last release left on the version says it.
+async function liveStamps(ctx, approval) {
+  const status = await readProduction(ctx, lib.commandCatalog.deploymentStatus(), approval)
+  const serving = status.ok ? lib.servingVersionIds(status.json) : []
+  const stamps = new Set()
+  if (serving.length < 2) {
+    const res = await ex.httpGet(`${ctx.site}/api/runtime/version`, ctx)
+    if (lib.classifyResponse(res) === 'ok') {
+      try { stamps.add(JSON.parse(res.body).revision) } catch { /* another page */ }
+    }
+    if ([...stamps].some((stamp) => lib.commitOf(stamp))) return { stamps: [...stamps], unread: 0 }
+    stamps.clear()
+  }
+  let unread = serving.length ? 0 : 1
+  for (const id of serving) {
+    const version = await readProduction(ctx, lib.commandCatalog.versionView(id), approval)
+    const notes = version.ok ? lib.findKey(version.json, 'annotations') : null
+    let tag = notes && notes['workers/tag']
+    if (!lib.commitOf(tag)) {
+      const list = await readProduction(ctx, lib.commandCatalog.versionsList(), approval)
+      tag = list.ok ? lib.tagInList(list.json, id) : ''
+    }
+    if (lib.commitOf(tag)) stamps.add(tag)
+    else unread += 1
+  }
+  return { stamps: [...stamps], unread }
+}
+
+// What the shop would lose. On 3 Sep 2026 a clean, tested version replaced a newer live one and took 24 commits off the shop: its
+// own tests cannot see that. Asked before the database updates and again right before publishing, for hours can lie between.
+async function lostWithThisVersion(ctx, approval) {
+  const lost = []
+  const git = (...args) => ex.gitRead(args, ctx.releaseDir)
+  const { stamps, unread } = await liveStamps(ctx, approval)
+  if (unread) {
+    log.say('  WARNING: could not read which version is live, so this version was not compared with it.')
+    summary(ctx, '### WARNING: the live version could not be read\n\nThis version was not compared with it. Before you go on, make sure that this version contains everything that is live.')
+  }
+  for (const stamp of stamps) {
+    const live = lib.commitOf(stamp)
+    if (stamp !== live) lost.push(`the live version ${stamp} was made from files that were changed by hand; those changes are in no commit`)
+    if (!git('rev-parse', '--verify', '--quiet', `${live}^{commit}`)) {
+      lost.push(`the live version ${live} is not in this repository, so the two cannot be compared`)
+      continue
+    }
+    if (git('rev-list', '--count', live, `^${ctx.sha}`) === '0') {
+      if (stamp === live) log.say(`  this version contains the live one (${live})`)
+      continue
+    }
+    // A fix that was brought over by cherry-pick has another number and the same change: it is not lost.
+    const missing = ['--cherry-pick', '--right-only', `${ctx.sha}...${live}`]
+    const count = git('rev-list', '--count', ...missing)
+    if (count !== '0') lost.push(`the live version ${live} has ${count || 'an unknown number of'} commit(s) that this version does not contain:\n${git('log', '-10', '--format=      %h %s', ...missing)}`)
+    else log.say(`  this version contains every change of the live one (${live})`)
+  }
+  return lost
+}
+
+function goesOnWith(ctx, lost) {
+  if (!lost.length) return true
+  const back = !!ctx.args.allowOlder
+  log.say(back ? 'Going back on purpose. What is lost:' : 'STOP: this would put an older version live. Nothing was changed.')
+  for (const line of lost) log.say(`  - ${line}`)
+  if (!back) log.say('Get the newest version first (git fetch) and release that. To go back on purpose, start again with "Go back to an older version" ticked (on a PC: -AllowOlder).')
+  summary(ctx, `### ${back ? 'Going back to an older version, on purpose' : 'STOPPED: this version is older than the live one'}\n\n${lost.map((line) => `- ${line}`).join('\n')}`)
+  return back
 }
 
 async function readGuardState(ctx, approval, expected, complete = false) {
@@ -683,6 +789,7 @@ async function applyGuardStage(ctx, write, read, config, files, expected) {
 async function stepDeploy(ctx) {
   heading('Publish the new version (deploy)')
   if (!needSha(ctx)) return false
+  if (ctx.state.migrations?.unknown) { log.say('STOP: whether the last database update was saved is unknown; read the ledger first (menu: Database updates).'); return false }
   if (!(await checkClean(ctx))) return false
   const fe = path.join(ctx.releaseDir, 'frontend')
   if (ctx.state.frontendBuiltFor !== ctx.sha || !fs.existsSync(path.join(fe, 'dist'))) {
@@ -696,6 +803,7 @@ async function stepDeploy(ctx) {
   if (!['paid', 'free'].includes(plan)) { log.say('STOP: type paid or free.'); return false }
   const approval = await ex.confirm(ctx, 'typeYES', `Publish ${ctx.sha.slice(0, 12)} "${ctx.subject}" to PRODUCTION on the ${plan} plan?`)
   if (!approval.ok) { log.say('Stopped. Nothing was published.'); return false }
+  if (!ctx.dryRun && !goesOnWith(ctx, await lostWithThisVersion(ctx, approval))) return false
   // tee, not plain: the version id below is parsed from this output, and an
   // uncaptured run returns none, so no release ever recorded what it published.
   const r = await ex.runSpec(lib.commandCatalog.deploy(plan), ctx, approval, { tee: true })
@@ -841,6 +949,14 @@ async function stepRollback(ctx) {
           try { current[f] = fs.readFileSync(path.join(ctx.releaseDir, 'cloudflare', f), 'utf8') } catch { current[f] = '' }
           targetToml[f] = ex.gitRead(['show', `${prev}:cloudflare/${f}`], ctx.releaseDir)
         }
+        // A version from before or after a database move would write to the other database.
+        const backendName = (tomls) => { try { return libsql.backendOf((name) => tomls[name]) } catch { return 'unclear' } }
+        const [now, then] = [backendName(current), backendName(targetToml)]
+        if (now !== then || now === 'unclear') {
+          log.say(`STOP: refusing the version rollback: the current release uses ${now} and the target ${then} for the database.`)
+          ok = false
+          continue
+        }
         const guard = lib.cronRollbackCheck(current, targetToml)
         if (!guard.ok) {
           for (const p of guard.problems) log.say(`  PROBLEM: ${p}`)
@@ -858,6 +974,11 @@ async function stepRollback(ctx) {
       if (r.code === 0) done(ctx, 'Website rolled back.'); else log.say('Rollback FAILED. Send the log to Claude.')
     } else if (t === 'database') {
       const db = ctx.args.db || (ctx.dryRun || ctx.ci ? 'business-os' : await ex.askDefault(ctx, 'Which database (business-os or business-os-import)? ', 'business-os'))
+      if (db === 'business-os' && ex.releaseBackend(ctx) === 'libsql') {
+        log.say('STOP: business-os is on Turso. A D1 restore would act on the old database. A Turso restore makes a new database; ask for it.')
+        ok = false
+        continue
+      }
       const bookmark = ctx.args.bookmark || (snap.bookmarks && snap.bookmarks[db]) || (ctx.dryRun ? '<bookmark from snapshot.json>' : '')
       if (!bookmark) { log.say(`STOP: no saved restore point for ${db}. Give one with -Bookmark.`); ok = false; continue }
       if (!lib.DATABASES.some((d) => d.name === db)) { log.say(`STOP: unknown database ${db}.`); ok = false; continue }
@@ -930,6 +1051,10 @@ async function stepBat(ctx, name) {
     return r.code === 0
   }
   heading('Old one-click release (full-automation.bat)')
+  if (ex.releaseBackend({ ...ctx, releaseDir: REPO_ROOT }) === 'libsql') {
+    log.say('STOP: business-os is on Turso and the old one-click release updates the D1 database. Use FULL RELEASE.')
+    return false
+  }
   log.say(`WARNING: this publishes whatever is in ${REPO_ROOT} right now (not the clean release folder),`)
   log.say('also pushes secrets, and takes no restore point. Prefer "FULL RELEASE" in this menu.')
   const approval = await ex.confirm(ctx, 'typeYES', 'Run the old one-click release anyway?')

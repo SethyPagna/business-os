@@ -104,7 +104,7 @@ const lowStockRule = loadReal('lib/lowStockSettings.ts', { './db': noDb })
 const lowStockStub = { ...lowStockRule, loadLowStockConfig: async () => lowStockRule.DEFAULT_LOW_STOCK_CONFIG }
 // The drawer arithmetic is the REAL shared one (lib/shiftReconciliation.ts):
 // the report must not grow a private second formula for the Difference line.
-const shiftReconciliation = loadReal('lib/shiftReconciliation.ts', {
+const shiftReconciliation = loadReal('lib/shiftReconciliation.ts', { './saleStatusResolution': require('./harness/sale_status_resolution.cjs'),
   './db': noDb, './salesAnalytics': salesAnalytics, './nativeSaleChange': nativeSaleChange,
   './paymentMethodRegistry': loadReal('lib/paymentMethodRegistry.ts'),
 })
@@ -608,13 +608,13 @@ check('a courier with no recorded payout shows no $0.00 cost tail',
 // unvalued-count suffix must survive into the KHMER rendering too, not just
 // the English one -- a regression that stripped it on one language path would
 // slip through a check that only ever read the English text.
-const lossFigures = { ...figures, removalLossUsd: 12.5, removalLossUnvaluedRows: 1 }
+const lossFigures = { ...figures, removalLossUsd: 12.5, removalLossUnvaluedUnits: 1 }
 const lossEn = render('en', () => telegram.formatShiftReport('Sunrise Mart', shift, lossFigures, NOW))
 const lossKm = render('km', () => telegram.formatShiftReport('Sunrise Mart', shift, lossFigures, NOW))
-check('the shift report Loss line carries the unvalued-count suffix in English',
-  lossEn.split('\n').includes('· Loss: $12.50 (1?)'), lossEn)
-check('...and the SAME suffix survives in the Khmer rendering of the same line',
-  lossKm.split('\n').includes('· ខាតបង់: $12.50 (1?)'), lossKm)
+check('the shift report Loss line says how many pieces have no cost, in English',
+  lossEn.split('\n').includes('· Loss: $12.50, 1 pc without a cost'), lossEn)
+check('...and the same words stand in the Khmer rendering of the same line',
+  lossKm.split('\n').includes('· ខាតបង់: $12.50, 1 ឯកតាគ្មានថ្លៃដើម'), lossKm)
 // Loss sits directly below Not Paid, the owner's "also add one row below
 // unpaid in reports as well".
 const lossBoth = render('both', () => telegram.formatShiftReport('Sunrise Mart', shift, lossFigures, NOW)).split('\n')

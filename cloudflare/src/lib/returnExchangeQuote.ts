@@ -11,7 +11,8 @@ import {
 } from './returnExchange'
 import type { ExchangeCatalogProduct } from './returnExchangeContext'
 import { planReturnMoney, ReturnMoneyError, saleReturnMoney } from './returnRefundSplit'
-import { canSetSalePrice, firstDisallowedReplacementPrice, RETURN_REPLACEMENT_PRICE_REFUSAL } from './returnReplacementPrice'
+import { knownCostUsd } from './discountLimit'
+import { judgeReplacementPrices, RETURN_REPLACEMENT_PRICE_REFUSAL } from './returnReplacementPrice'
 import { recordedSoldLinesForReplacement } from './returnsStock'
 
 // The replacement side of an exchange, priced and quoted from what the refund quote already read. The quote route and the create call this
@@ -50,6 +51,8 @@ export type ExchangeQuoteResult =
     refundKhr: number
     owedReductionUsd: number
     notPaid: boolean
+    /** A product priced below its cost by somebody who may not do that. The save refuses it as its last answer; the quote must not say it (lib/returnReplacementPrice.ts). */
+    belowCostProductId: number | null
   }
   | { ok: false; status: 400 | 403 | 409; body: Record<string, unknown> }
 
@@ -122,16 +125,14 @@ export async function priceAndQuoteExchange(input: ExchangeQuoteInputs): Promise
   // A replacement is an exchange plus an optional extra purchase with no cap on its quantity. Only a caller who may set a price on a sale
   // may price it under the catalog / promotion price; the units a returned unit of the same product covers may sell down to the price the
   // original sale recorded, each returned unit at the sale line it came from (lib/returnReplacementPrice.ts, 6.0.960). v1 prices are dollars, with riel derived at the sale's rate on both sides.
-  if (!canSetSalePrice(input.user)) {
-    const offender = await firstDisallowedReplacementPrice(input.db, priced.lines.map((line) => {
-      return {
-        productId: line.product_id, quantity: line.quantity, priceUsd: line.unit_price_usd, priceKhr: line.unit_price_khr,
-        catalogUsd: line.catalog_usd, catalogKhr: multiplyMoney4(line.catalog_usd, rate),
-        returned: recordedSoldLinesForReplacement(soldLines as never, input.returnedLines, line.product_id, rate),
-      }
-    }), rate)
-    if (offender) return fail(403, { ...RETURN_REPLACEMENT_PRICE_REFUSAL, product_id: offender.productId })
-  }
+  const { refused, belowCost } = await judgeReplacementPrices(input.db, input.user, priced.lines.map((line) => {
+    return {
+      productId: line.product_id, quantity: line.quantity, priceUsd: line.unit_price_usd, priceKhr: line.unit_price_khr,
+      catalogUsd: line.catalog_usd, catalogKhr: multiplyMoney4(line.catalog_usd, rate), costUsd: knownCostUsd(line, rate),
+      returned: recordedSoldLinesForReplacement(soldLines as never, input.returnedLines, line.product_id, rate),
+    }
+  }), rate)
+  if (refused) return fail(403, { ...RETURN_REPLACEMENT_PRICE_REFUSAL, product_id: refused.productId })
 
   const refundUsd = input.plan.quote.total_refund_usd
   const refundKhr = input.plan.quote.total_refund_khr
@@ -155,6 +156,6 @@ export async function priceAndQuoteExchange(input: ExchangeQuoteInputs): Promise
   return {
     ok: true, rate, headerEffect, recordedBranchId, branchId, branchRow, replacementIntents, priced,
     quote: buildExchangeQuoteV1({ saleId: input.saleId, exchangeRate: rate, changeRateSetting: input.changeRateSetting, pricing: priced, refundUsd, owedReductionUsd, notPaid }),
-    refundUsd, refundKhr, owedReductionUsd, notPaid,
+    refundUsd, refundKhr, owedReductionUsd, notPaid, belowCostProductId: belowCost?.productId ?? null,
   }
 }

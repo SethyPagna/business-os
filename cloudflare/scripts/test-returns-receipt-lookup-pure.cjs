@@ -150,9 +150,10 @@ const returnsRoute = loadReal('routes/returns.ts', {
   // 6.0.925's failure text (it imports nothing): the route's two fixed-text 500s, a failed supplier return and a failed return edit, answer through it.
   '../lib/failureText': loadReal('lib/failureText.ts'),
   // Security follow-up B: the replacement-price floor and the supplier-return receipt the route now imports, REAL over the same kernels.
+  '../lib/discountLimit': loadReal('lib/discountLimit.ts'),
   '../lib/returnReplacementPrice': loadReal('lib/returnReplacementPrice.ts', {
     './permissions': permissions, './moneyPrecision': moneyPrecision, './promotionRules': promotionRules,
-    './saleItemPricing': saleItemPricing, './sqlBinding': sqlBinding,
+    './saleItemPricing': saleItemPricing, './sqlBinding': sqlBinding, './discountLimit': loadReal('lib/discountLimit.ts'),
   }),
   '../lib/supplierReturnReceipt': loadReal('lib/supplierReturnReceipt.ts', { './saleRecordEvents': { sha256Hex: async () => '' } }),
   // routes/returns.ts counts imported returned units through saleTransitions (N1 / finding C).
@@ -164,6 +165,7 @@ const returnsRoute = loadReal('routes/returns.ts', {
   // and its report sums drawer cash with the shift kernel's own SQL.
   '../lib/returnRefundSplit': bundledKernel('lib/returnRefundSplit.ts'),
   '../lib/shiftReconciliation': bundledKernel('lib/shiftReconciliation.ts'),
+  '../lib/salesAnalytics': bundledKernel('lib/salesAnalytics.ts'),
   // N21: the display-address kernel routes/returns.ts snapshots through, REAL
   // (it has no imports of its own; a stub would leave it undefined).
   '../lib/contactOptions': loadReal('lib/contactOptions.ts'),

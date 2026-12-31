@@ -24,6 +24,7 @@ import type { StockMode } from '../inventory/FastStockInModal'
 // exports").
 const ExportRangeDialog = lazy(() => import('../shared/ExportRangeDialog'))
 import { movementColorClass, translateMovementRowType, translateMovementType } from '../inventory/movementGroups.ts'
+import { movementImportId, movementReasonWords } from '../../utils/movementWords.ts'
 // U-records: a ledger row's float shows the SAME balance block, from the SAME
 // walk, as the Movements tab's record float -- branch line, then total.
 import { MovementBalance } from '../inventory/MovementDetailFloat.tsx'
@@ -60,7 +61,7 @@ import {
   type MinimizedWorkEntry,
 } from '../../utils/minimizedWork.ts'
 import { scopedWorkDraftKey } from '../../utils/workDrafts.ts'
-import { stockSessionHasItems } from '../../utils/stockSessionBusy.ts'
+import { stockSessionHasItems, stockSessionParkedMode } from '../../utils/stockSessionBusy.ts'
 import { fmtDate, fmtClock24, fmtDateTime24 } from '../../utils/formatters'
 import { batchDisplayLabel } from '../../utils/batchLabel.ts'
 import { branchHistoryLabel } from '../../utils/branchScope.ts'
@@ -377,7 +378,7 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
     }
     if (restoringFastStockInRef.current?.key === entry.key) return
     restoringFastStockInRef.current = entry
-    openFastStockIn('add')
+    openFastStockIn(stockSessionParkedMode())
   }, [app, canAdjust, openFastStockIn, t])
 
   useEffect(() => {
@@ -599,7 +600,7 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
       // stays as the raw stored id beside it, for the rows whose reference is
       // a stock-in session token rather than a receipt.
       receipt: historyExportField(referenceText(row)),
-      reason: historyExportField(revertDisplayReason(row)),
+      reason: historyExportField(movementReasonWords(revertDisplayReason(row), t)),
       // A Revert names the row it reverts as "#N", never the raw revert:N token.
       reference: revertsMovementId(row) != null ? `#${revertsMovementId(row)}` : row.reference_id ?? '',
       reverted_by: row.reverted_by_movement_id ? `#${row.reverted_by_movement_id}` : '',
@@ -892,7 +893,7 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
             </span>
           ) : null}
           <span className="shrink-0" title={`${tr(t, 'branch', 'Branch')}: ${model.branch}`}>· {model.branch}</span>
-          <span data-stock-mobile-reason="true" className="shrink-0 text-gray-400" title={`${tr(t, 'reason', 'Reason')}: ${model.reason}`}>· {model.reason}</span>
+          <span data-stock-mobile-reason="true" className="shrink-0 text-gray-400" title={`${tr(t, 'reason', 'Reason')}: ${movementReasonWords(model.reason, t)}`}>· {movementReasonWords(model.reason, t)}</span>
         </div>
       </button>
     )
@@ -1048,7 +1049,7 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
                       {/* The free-text reason is a per-record value too: it scrolls
                           rather than losing its tail, matching the mobile card
                           below and the Returns/Stock-in reason cells. */}
-                      <span className={`detail-scroll-text ${model.reference.label ? 'leading-[0.85rem] text-[0.68rem] text-gray-400' : 'text-gray-500'}`}>{model.reason}</span>
+                      <span className={`detail-scroll-text ${model.reference.label ? 'leading-[0.85rem] text-[0.68rem] text-gray-400' : 'text-gray-500'}`}>{movementReasonWords(model.reason, t)}</span>
                     </td>
                   </tr>
                 )
@@ -1305,7 +1306,7 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
       </div>
 
       {detail ? (
-        <Modal title={`${detail.product_name}`} onClose={closeDetail} closeDisabled={rowBusy && revertInFlightRef.current} unsavedChanges="read-only">
+        <Modal title={`${detail.product_name}`} onClose={closeDetail} beside={editingReason !== null || confirmRevert || reasonReview || rowBusy ? 'held' : true} closeDisabled={rowBusy && revertInFlightRef.current} unsavedChanges="read-only">
           <div className="space-y-3">
             {/* Identity belongs with the title. It is deliberately not another
                 fact card competing with the action summary below. */}
@@ -1390,7 +1391,8 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
             {revertDisplayReason(detail) ? (
               <p className="rounded-xl bg-gray-50 px-3 py-2 text-sm text-gray-600 dark:bg-gray-800/60 dark:text-gray-300">
                 <span className="text-[11px] uppercase tracking-wide text-gray-400">{tr(t, 'reason', 'Reason')}: </span>
-                {revertDisplayReason(detail)}
+                {movementReasonWords(revertDisplayReason(detail), t)}
+                {movementImportId(detail.reason) ? <span data-import-id="" className="block break-all text-[10px] text-gray-400">{movementImportId(detail.reason)}</span> : null}
               </p>
             ) : null}
             {/* These are costs recorded on THIS movement. A zero is real; a

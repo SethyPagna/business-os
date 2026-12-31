@@ -14,10 +14,12 @@ const branchQty = (w) => w.row('SELECT quantity FROM branch_stock WHERE product_
 const dates = (w) => w.rows('SELECT b.id AS batchId, s.quantity AS quantity FROM product_batches b JOIN branch_batch_stock s ON s.batch_id=b.id AND s.branch_id=? WHERE b.variant_product_id=? ORDER BY b.id', BRANCH, PRODUCT).map((r) => ({ ...r, receivedAt: null }))
 const productOf = (w) => ({ id: PRODUCT, name: 'Lotted 130', quantity: branchQty(w), lot_rows: dates(w).filter((d) => d.quantity > 0), empty_lot_rows: dates(w).filter((d) => d.quantity <= 0) })
 const askSet = (w, who, total) => ic(w, who, 'GET', `/lots?productId=${PRODUCT}&branchId=${BRANCH}&total=${total}`)
-const post = (w, units) => w.call('admin', 'POST', '/api/inventory/adjust', page.rowSetBody(units, BRANCH, 'Inventory check', w.rid('inventory_set')))
+// Below stock the page sends the reason the person chose.
+const reasonOf = (units) => units.reduce((sum, unit) => sum + unit.counted - unit.stock_now, 0) < 0 ? 'Correction' : undefined
+const post = (w, units) => w.call('admin', 'POST', '/api/inventory/adjust', page.rowSetBody(units, BRANCH, 'Inventory check', w.rid('inventory_set'), reasonOf(units)))
 const submitAfter = async (w, draft, taskId) => {
   const lots = lotsRules.lotLines(draft.lots)
-  const answer = await ic(w, 'emp1', 'POST', '/submissions', { branchId: BRANCH, requestId: w.rid('sub'), ...(taskId ? { taskId } : {}), lines: [{ productId: PRODUCT, countedQuantity: Number(draft.count), seenQuantity: draft.seen, checked: false, ...(draft.note ? { note: draft.note } : {}), ...(lots.length ? { lots } : {}) }] })
+  const answer = await ic(w, 'emp1', 'POST', '/submissions', { branchId: BRANCH, requestId: w.rid('sub'), ...(taskId ? { taskId } : {}), lines: [{ productId: PRODUCT, countedQuantity: Number(draft.count), seenQuantity: draft.seen, checked: false, ...(draft.note ? { note: draft.note, ...(Number(draft.count) < draft.seen ? { stock_reason: 'Correction' } : {}) } : {}), ...(lots.length ? { lots } : {}) }] })
   assert.equal(answer.status, 201, JSON.stringify(answer.json))
 }
 const afterSet = (w, draft) => page.draftAfterSet(draft, branchQty(w), new Map(dates(w).map((d) => [d.batchId, d.quantity])))

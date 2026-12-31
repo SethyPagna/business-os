@@ -21,7 +21,7 @@
    "SELECT s.id AS sale_id, (SELECT COUNT(*) FROM sale_amendments sa WHERE sa.sale_id = s.id AND NOT ( sa.group_id"
   ],
   [
-   "fd0fe8effab1",
+   "c65058fdffe6",
    "SELECT id,sale_id,total_refund_usd,total_refund_khr,(CASE WHEN returns.refund_currency IS NULL THEN CASE WHEN "
   ]
  ],
@@ -47,7 +47,7 @@
    "SELECT s.id AS sale_id, (SELECT COUNT(*) FROM sale_amendments sa WHERE sa.sale_id = s.id AND NOT ( sa.group_id"
   ],
   [
-   "fd0fe8effab1",
+   "c65058fdffe6",
    "SELECT id,sale_id,total_refund_usd,total_refund_khr,(CASE WHEN returns.refund_currency IS NULL THEN CASE WHEN "
   ]
  ],
@@ -73,7 +73,7 @@
    "SELECT s.id AS sale_id, (SELECT COUNT(*) FROM sale_amendments sa WHERE sa.sale_id = s.id AND NOT ( sa.group_id"
   ],
   [
-   "fd0fe8effab1",
+   "c65058fdffe6",
    "SELECT id,sale_id,total_refund_usd,total_refund_khr,(CASE WHEN returns.refund_currency IS NULL THEN CASE WHEN "
   ]
  ],
@@ -87,7 +87,7 @@
    "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
   ],
   [
-   "bc711be04e31",
+   "f432f8b43205",
    "SELECT s.*, CASE WHEN COALESCE(c.is_anonymous,0)=1 THEN NULL ELSE c.membership_number END AS customer_membersh"
   ],
   [
@@ -99,7 +99,7 @@
    "SELECT s.id AS sale_id, (SELECT COUNT(*) FROM sale_amendments sa WHERE sa.sale_id = s.id AND NOT ( sa.group_id"
   ],
   [
-   "fd0fe8effab1",
+   "c65058fdffe6",
    "SELECT id,sale_id,total_refund_usd,total_refund_khr,(CASE WHEN returns.refund_currency IS NULL THEN CASE WHEN "
   ]
  ],
@@ -109,27 +109,15 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "e7fc997dccb2",
-   "SELECT version FROM cache_versions WHERE namespace = ?1"
+   "9d58aa10b960",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
   ],
   [
-   "e7fc997dccb2",
-   "SELECT version FROM cache_versions WHERE namespace = ?1"
+   "d34434daade2",
+   "SELECT s.*, CASE WHEN COALESCE(c.is_anonymous,0)=1 THEN NULL ELSE c.membership_number END AS customer_membersh"
   ],
   [
-   "e7fc997dccb2",
-   "SELECT version FROM cache_versions WHERE namespace = ?1"
-  ],
-  [
-   "e7fc997dccb2",
-   "SELECT version FROM cache_versions WHERE namespace = ?1"
-  ],
-  [
-   "e7fc997dccb2",
-   "SELECT version FROM cache_versions WHERE namespace = ?1"
-  ],
-  [
-   "0d24c9814d6f",
+   "7fde6f53c7cd",
    "SELECT s.*, CASE WHEN COALESCE(c.is_anonymous,0)=1 THEN NULL ELSE c.membership_number END AS customer_membersh"
   ],
   [
@@ -137,11 +125,11 @@
    "SELECT si.*, CASE WHEN trim(COALESCE(CASE WHEN si.branch_id IS ss.branch_id THEN ss.branch_name END,''),char(9"
   ],
   [
-   "75ec70f62d85",
+   "cf21095e552b",
    "SELECT s.id AS sale_id, (SELECT COUNT(*) FROM sale_amendments sa WHERE sa.sale_id = s.id AND NOT ( sa.group_id"
   ],
   [
-   "92c318eaee86",
+   "5c634e6c0d30",
    "SELECT id,sale_id,total_refund_usd,total_refund_khr,(CASE WHEN returns.refund_currency IS NULL THEN CASE WHEN "
   ]
  ],

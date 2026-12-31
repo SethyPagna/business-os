@@ -10,6 +10,55 @@ world.user = viewerUser('admin')
 const occurrences = (text: string, figure: string) => text.split(figure).length - 1
 const reset = () => { forgetDeviceDrafts(); world.calls.length = 0; world.notices.length = 0; world.failures = {}; world.board = []; world.taskProducts.clear() }
 
+// ---- each row of the list is one card (owner, 29 Dec 2026: "box card pill or line division ... for better distinction"), tasks and counts alike ----
+{
+  const red: string[] = []
+  const check = (what: string, run: () => void) => { try { run() } catch (error) { red.push(`${what}: ${(error as Error).message.split('\n')[0]}`) } }
+  const tokens = (node: { getAttribute: (name: string) => string | null }) => (node.getAttribute('class') ?? '').split(/\s+/)
+  const count = (id: string, over: Record<string, unknown> = {}) => ({ id, branch_id: 1, created_by: 7, title: '', status: 'closed', revision: 1, started_at: '2026-11-20T02:00:00.000Z', updated_at: '2026-11-20T03:00:00.000Z', closed_at: '2026-11-20T03:00:00.000Z',
+    scope: { membership: 'submission' }, branch_name: 'Main', creator_name: 'sok', progress: { total: 4, done: 3, issue: 1, unstarted: 0 }, ...over })
+  // The amber of a waiting card must beat the card's own background and border. In the dark theme main.css sets both with !important.
+  assert.match(readFileSync(new URL('../src/styles/main.css', import.meta.url), 'utf8'), /\.dark \.card\s*\{ background-color:[^;]*!important; border-color:[^;]*!important;/)
+  for (const language of ['en', 'km'] as const) {
+    world.language = language; reset()
+    world.board = [task('open', { task_no: 1 }), task('waits', { task_no: 2, done: 4, approval_state: 'waiting' }), task('closed', { task_no: 3, done: 4, status: 'closed', closed_at: '2026-11-18T09:00:00.000Z' })]
+    world.outside = { active: [count('c-waits', { review: { state: 'waiting', waiting_at: '2026-11-20T03:00:00.000Z', approved_at: null, can_approve: true } }), count('c-open', { status: 'open', closed_at: null })], done: [count('c-done')] }
+    open('tasks')
+    const surface = await world.mount()
+    const rows = surface.findAll(node => node.getAttribute('data-inventory-check-task') !== null || node.getAttribute('data-inventory-check-count') !== null)
+    const nameOf = (row: (typeof rows)[number]) => row.getAttribute('data-inventory-check-task') ?? row.getAttribute('data-inventory-check-count')!
+    assert.deepEqual(rows.map(nameOf), ['open', 'waits', 'c-waits', 'c-open', 'closed', 'c-done'], `${language}: tasks and counts are both listed`)
+    const opener = (row: (typeof rows)[number]) => row.querySelector('[data-task-open]')!
+    const waiting = (row: (typeof rows)[number]) => ['waits', 'c-waits'].includes(nameOf(row))
+    check(`${language}: every row is a card`, () => {
+      // The density setting pads every .card: the list's cards keep their own padding, or a row grows and the columns move.
+      for (const row of rows) assert.ok(tokens(row).includes('card') && tokens(row).includes('[&.card.card]:!p-0'), `${nameOf(row)} is not a card (${row.getAttribute('class')})`)
+    })
+    check(`${language}: cards are apart, not ruled`, () => {
+      const list = surface.find(node => node.getAttribute('data-inventory-check-tasks') !== null, 'list')
+      assert.ok(tokens(list).includes('space-y-2') && !tokens(list).includes('divide-y'), `a gap between cards (${list.getAttribute('class')})`)
+    })
+    check(`${language}: a card is no taller than the row was`, () => {
+      // 1 px border and 3 px room above and below: the 4 px of the old py-1. The row stays the card's own child.
+      for (const row of rows) assert.ok(opener(row).parentNode === row && tokens(opener(row)).includes('py-[3px]') && !tokens(opener(row)).includes('py-1'), `${nameOf(row)}: ${opener(row).getAttribute('class')}`)
+    })
+    check(`${language}: a waiting card keeps its amber edge and tint in both themes`, () => {
+      for (const row of rows) {
+        const amber = ['border-l-4', 'border-l-amber-400', 'bg-amber-50', 'dark:!border-l-amber-500', 'dark:!bg-amber-950/30']
+        if (waiting(row)) for (const token of amber) assert.ok(tokens(row).includes(token), `${nameOf(row)}: ${token} is missing (${row.getAttribute('class')})`)
+        else assert.ok(!/amber|border-l/.test(row.getAttribute('class') ?? ''), `${nameOf(row)}: a plain card (${row.getAttribute('class')})`)
+      }
+    })
+    check(`${language}: every card starts its content at the same place`, () => {
+      // 4 px edge + 8 px on a waiting card, 1 px border + 11 px on the rest: the columns from xl stay in line.
+      for (const row of rows) assert.ok(tokens(opener(row)).includes(waiting(row) ? 'pl-2' : 'pl-[11px]') && tokens(opener(row)).includes('pr-1'), `${nameOf(row)}: ${opener(row).getAttribute('class')}`)
+    })
+    await surface.unmount()
+  }
+  world.language = 'en'; world.outside = { active: [], done: [] }
+  assert.deepEqual(red, [], `one card per row:\n${red.join('\n')}`)
+}
+
 // ---- the board row: one figure, a named button, a tap anywhere opens the sheet ----
 for (const language of ['en', 'km'] as const) {
   const words = pack(language)
@@ -77,15 +126,16 @@ for (const language of ['en', 'km'] as const) {
   await again.unmount()
 }
 
-// ---- Count sessions: a pickup row writes its progress once too ----
+// ---- Count sessions (the older list, still used where there are no tasks): a pickup row writes its progress once too ----
 world.language = 'en'; reset()
+const english = pack('en')
+const mountSessions = () => world.harness.mount({ component: 'components/inventory/InventoryCheckSessionsList.tsx', app: {}, doubles: {}, props: { items: world.failures.sessionItems, t: (key: string) => english[key] ?? key, onOpen() {}, onOpenTask() {} } })
 world.failures.sessionItems = [{ id: 'p1', branch_id: 1, created_by: 7, title: '', status: 'open', revision: 0, started_at: '2026-11-19T02:00:00.000Z', updated_at: '2026-11-19T02:00:00.000Z', scope: { membership: 'pickup', task: 't1' }, branch_name: 'Main',
   task: { id: 't1', title: '', status: 'open', total: 4, done: 1 }, progress: { total: 0, done: 0, issue: 0, unstarted: 0 } },
 { id: 's2', branch_id: 1, created_by: 7, title: '', status: 'open', revision: 0, started_at: '2026-11-19T01:00:00.000Z', updated_at: '2026-11-19T01:00:00.000Z', scope: {}, branch_name: 'Main', progress: { total: 5, done: 2, issue: 1, unstarted: 2 } }]
-open('sessions')
 {
-  const surface = await world.mount()
-  const pickup = surface.find(node => node.getAttribute('data-inventory-check-task-group') === 't1', 'task row (the pickup folds into its task)')
+  const surface = await mountSessions()
+  const pickup =surface.find(node => node.getAttribute('data-inventory-check-task-group') === 't1', 'task row (the pickup folds into its task)')
   assert.equal(occurrences(pickup.textContent, '1/4'), 1, 'a pickup row writes "1/4 counted" once')
   const own = surface.find(node => node.getAttribute('data-inventory-check-session') === 's2', 'session row')
   assert.equal(occurrences(own.textContent, '3/5'), 1, 'a plain session keeps its ring figure (the default is unchanged)')
@@ -97,7 +147,7 @@ delete world.failures.sessionItems
 world.failures.sessionItems = [{ id: 'c1', branch_id: 1, created_by: 7, title: '', status: 'closed', revision: 0, started_at: '2026-11-19T02:00:00.000Z', updated_at: '2026-11-19T02:00:00.000Z', closed_at: '2026-11-19T03:00:00.000Z', scope: { membership: 'submission', task: 't1' }, branch_name: 'Main', creator_name: 'sok',
   task: { id: 't1', title: 'Shelf A' }, progress: { total: 6, done: 4, issue: 2, unstarted: 0 } }]
 {
-  const surface = await world.mount()
+  const surface = await mountSessions()
   const group = surface.find(node => node.getAttribute('data-inventory-check-task-group') === 't1', 'task row')
   await surface.click(surface.find(node => node.getAttribute('data-task-group-toggle') !== null && group.contains(node), 'chevron'))
   const child = surface.find(node => node.getAttribute('data-inventory-check-session') === 'c1', 'folded count row')

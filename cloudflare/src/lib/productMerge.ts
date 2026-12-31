@@ -20,7 +20,12 @@ export const MERGE_PRICE_FIELDS = [
 export const MERGE_PRICE_EDIT_CODE = 'product_edit_permission_required'
 export const MERGE_PRICE_EDIT_MESSAGE = 'Choosing a price other than the merge rule (the highest of the merged products) needs the permission to edit product prices. Nothing was changed.'
 
-export const MERGE_PRICE_OVERRIDE_FIELDS = ['selling_price_usd', 'wholesale_price_usd'] as const
+// "Remove the stock" takes units off, so it asks the right of a direct removal (inventory adjust, Full). Undo only puts
+// stock back and stays with the merge right.
+export const MERGE_REMOVE_STOCK_CODE = 'stock_remove_not_allowed'
+export const MERGE_REMOVE_STOCK_MESSAGE = 'Removing stock needs the Inventory right. You can move the stock instead. ការដកស្តុកចេញត្រូវការសិទ្ធិស្តុក។ អ្នកអាចផ្ទេរស្តុកជំនួសវិញ។'
+
+export const MERGE_PRICE_OVERRIDE_FIELDS =['selling_price_usd', 'wholesale_price_usd'] as const
 export type MergePriceOverride = { field: typeof MERGE_PRICE_OVERRIDE_FIELDS[number]; rule: number; chosen: number }
 
 /**
@@ -65,6 +70,12 @@ export type ProductMergeEconomics = {
   merged: Partial<Record<MergeMoneyField, number | null>>
   distinctCosts: Partial<Record<typeof MERGE_COST_FIELDS[number], number[]>>
   issues: ProductMergeNumericIssue[]
+  /** Prices typed in the edit that merged: laid over the computed ones, inside the merge's own batch and record. */
+  typed?: Partial<Record<MergeMoneyField, number>>
+  /** The edited row's own name and barcode, when an edit of them made it merge: Undo gives them back. */
+  editedFrom?: { name: string | null; barcode: string | null }
+  /** A Redo of such a merge: the returned row has its own name and barcode again, so the two need not match. */
+  redo?: true
 }
 
 type NumericValue = { kind: 'missing' } | { kind: 'value'; value: number } | { kind: 'invalid'; code: 'negative' | 'malformed' }

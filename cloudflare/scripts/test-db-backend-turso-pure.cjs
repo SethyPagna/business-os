@@ -1,5 +1,5 @@
 // With Turso selected, nothing reaches the D1 binding (scripts/harness/db_backend_world.cjs: env.DB is poisoned, the fake
-// Hrana server answers the global fetch over the same seeded data). Nothing here has met a real Turso.
+// Hrana server answers the global fetch over the same seeded data).
 //
 // Checks, and the wrong implementation each rejects:
 //  1. The route set, the queue consumer, a cron tick and the upload Durable Object finish through Turso; the D1 binding is never
@@ -40,6 +40,8 @@ async function entryPoints(sources) {
   const world = await bootBackendWorld({ backend: 'turso', sources })
   try {
     const answers = await routeSet(world)
+    const doctor = await world.send('GET', '/api/system/integration-doctor')
+    assert.ok(doctor.status === 200 && doctor.text.includes('The database is reachable.') && !doctor.text.includes('D1'), `the integration check names no other database: ${doctor.status} ${doctor.text.slice(0, 300)}`)
     const before = world.server.stats.pipelines
     await world.cron('*/5 * * * *')
     assert.ok(world.server.stats.pipelines > before, 'the cron tick read Turso')
@@ -523,7 +525,8 @@ async function lostAnswerInUpload() {
 /** The job writers outside a request: a lost answer is thrown back to the queue, never recorded as the job's failure. */
 function lostAnswerInImportJobs() {
   const engine = source('lib/importEngine.ts')
-  const writers = [...engine.matchAll(/await markJobFailed\(db, jobId/g)].map((match) => engine.slice(0, match.index).split('} catch (error) {').at(-1))
+  // A file with too many rows is refused before anything is written: no answer of the database is lost there.
+  const writers = [...engine.matchAll(/await markJobFailed\(db, jobId, (?!IMPORT_FILE_TOO_LONG\))/g)].map((match) => engine.slice(0, match.index).split('} catch (error) {').at(-1))
   assert.ok(writers.length >= 2, `${writers.length} job writers`)
   for (const guard of writers) assert.match(guard, /if \([^\n]*\.code === 'outcome_unknown'[^\n]*\) throw error/, 'an import job is not failed on a lost answer')
 }

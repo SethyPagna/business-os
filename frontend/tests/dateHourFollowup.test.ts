@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import test from 'node:test'
 import { transformSync } from 'esbuild'
 import { continuousRangeParams } from '../src/utils/continuousRangeParams.ts'
+import { picksParam } from '../src/utils/filterPicks.ts'
 import { buildQueryString, appendQuery } from '../src/api/query.ts'
 
 const read = (file: string) => fs.readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8').replaceAll('\r\n', '\n')
@@ -46,8 +47,9 @@ test('Branch hub retains continuous endpoints for Overview and Transfers without
   assert.deepEqual(continuousRangeParams({ ...range, endDate: '2026-09-06' }), { startDate: '2026-09-05', endDate: '2026-09-06', createdFrom: '2026-09-05 15:00:00', createdTo: '2026-09-05 19:01:00' })
   assert.equal(range.endDate, '2026-09-05')
   const hub = read('components/branches/BranchesHubPage.tsx')
-  assert.equal((hub.match(/dateRange=\{sharedDateRange\}/g) || []).length, 2)
-  assert.equal((hub.match(/onDateRangeChange=\{setSharedDateRange\}/g) || []).length, 2)
+  // One overview holds both sections, so the one range serves both.
+  assert.equal((hub.match(/dateRange=\{sharedDateRange\}/g) || []).length, 1)
+  assert.equal((hub.match(/onDateRangeChange=\{setSharedDateRange\}/g) || []).length, 1)
 })
 
 test('actual movement export fetches changed hours with identical dates instead of exporting stale visible groups', async () => {
@@ -75,7 +77,7 @@ test('actual Branch loader dispatches changed endpoints while pending and preven
   const state = { rows: [{ id: 7 }, { id: 8 }] }
   const shared = {
     useCallback: (fn: unknown) => fn, continuousRangeParams, loadedOnceRef: { current: true }, loadPromiseRef: { current: null }, loadPromiseModeRef: { current: '' }, loadPromiseKeyRef: { current: '' }, loadRequestRef: { current: 0 }, loadWatchdogRef: { current: null },
-    tab: 'transfers', transferFromFilter: 'all', transferToFilter: 'all', showConsolidationTransfers: false, transferPage: 1, transferPageSize: 20, BRANCHES_LIST_TIMEOUT_MS: 1000, BRANCH_TRANSFERS_TIMEOUT_MS: 1000,
+    tab: 'transfers', transferFromFilter: [], transferToFilter: [], picksParam, showConsolidationTransfers: false, transferPage: 1, transferPageSize: 20, BRANCHES_LIST_TIMEOUT_MS: 1000, BRANCH_TRANSFERS_TIMEOUT_MS: 1000,
     window: { clearTimeout() {}, setTimeout() { return 1 } }, tr: (_: string, fallback: string) => fallback, notify() {}, setLoading() {}, setLoadError() {}, setBranches() {}, setTransfers: (rows: any[]) => { state.rows = rows }, setTransferTotal() {}, isBranchRecord: () => true, isTransferRecord: () => true,
     beginTrackedRequest: (ref: any) => ++ref.current, isTrackedRequestCurrent: (ref: any, id: number) => ref.current === id, withLoaderTimeout: (fn: () => unknown) => fn(), getFirstLoaderError: () => '', getErrorMessage: String,
     settleLoaderMap: async (tasks: Record<string, () => unknown>) => ({ values: Object.fromEntries(await Promise.all(Object.entries(tasks).map(async ([key, fn]) => [key, await fn()]))), hasAnySuccess: true, errors: [] }),

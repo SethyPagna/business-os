@@ -31,6 +31,8 @@ export function getReceivingCostPreview(lines: ReceivingCostPreviewLine[], signa
 
 export type ProductBatch = {
   id: number
+  /** False: the date names no supplier. Sent to everyone, the name only to those who may see it. */
+  source_known?: boolean
   lot_code: string | null
   expiry_date: string | null
   received_at: string | null
@@ -48,7 +50,11 @@ export type ProductBatch = {
   // a stale write (see updateBatch). Optional because older cached list
   // payloads predate the field.
   updated_at?: string | null
+  // Sent only for a read over several branches: what each of them holds; `quantity` is their sum.
+  branches?: ProductBatchBranch[]
 }
+
+export type ProductBatchBranch = { branch_id: number; branch_name: string; quantity: number }
 
 export type ProductBatchListResponse = {
   batches: ProductBatch[]
@@ -90,6 +96,8 @@ export type ReceiveBatchPayload = {
   freeQuantity?: number
   /** Stock Session: the product's new selling price, only when the line changes it. */
   sellingPriceUsd?: number
+  /** The same for its wholesale price. */
+  wholesalePriceUsd?: number
 }
 
 // The lot a cashier picked at checkout for a batch-tracked product -- see
@@ -173,6 +181,20 @@ export function getProductBatches(productId: number | string, branchId: number |
   )
 }
 
+// GET /api/batches?productId=&branchIds= -- each received date once, over the
+// chosen branches (none chosen: all of them), with what each branch holds. A
+// server from before this answers 400, and the caller reads branch by branch.
+export function getProductBatchesForBranches(productId: number | string, branchIds: number[] = []): Promise<ProductBatchListResponse> {
+  const params = new URLSearchParams({ productId: String(productId) })
+  if (branchIds.length) params.set('branchIds', branchIds.join(','))
+  return route(
+    `batches:list:${productId}:[${branchIds.join(',')}]`,
+    () => apiFetch('GET', `/api/batches?${params.toString()}`),
+    undefined,
+    { raceLocalFallback: false },
+  )
+}
+
 // The camelCase ReceiveBatchPayload -> snake_case POST /api/batches wire
 // body, pulled out (P4-B) so FastStockInModal.tsx's batched commit
 // (inventoryWriteTransport.ts's commitFastStockIn) can build the exact same
@@ -201,6 +223,7 @@ export function receiveBatchWireBody(payload: ReceiveBatchPayload): Record<strin
     // Absent rather than 0/null so a retried older line keeps its 0192 fingerprint.
     ...(Number(payload.freeQuantity) > 0 ? { free_quantity: Number(payload.freeQuantity) } : {}),
     ...(payload.sellingPriceUsd != null ? { selling_price_usd: payload.sellingPriceUsd } : {}),
+    ...(payload.wholesalePriceUsd != null ? { wholesale_price_usd: payload.wholesalePriceUsd } : {}),
   }
 }
 
@@ -246,16 +269,14 @@ export function updateBatch(id: number | string, patch: { expiryDate?: string | 
 // PATCH /api/batches/:id/branches/:branchId -- corrects one batch's
 // on-hand quantity at one branch (a stock-take SET, not a delta; the
 // server computes and applies the delta to branch_stock/stock_quantity
-// itself). Existed server-side with nothing calling it -- this is what
-// lets a stock change be scoped to a single batch/lot instead of the
-// product's overall quantity, per the "apply stock changes... to a
-// specific batch" request.
-// Since 0193 this is the lot-scope Set (cloudflare lib/stockLotAdjustment.ts):
+// itself). The lot-scope Set (cloudflare lib/stockLotAdjustment.ts):
 // the lot figure it was read at rides along as a 409 guard, and one request id
 // per call makes a retried PATCH replay instead of setting stock twice.
-export function updateBatchBranchQuantity(id: number | string, branchId: number | string, quantity: number, expectedLotQuantity?: number): Promise<{ success: boolean }> {
+// `words`: Reason and Note of the change (utils/stockKindNote.ts stockKindNoteWire).
+export function updateBatchBranchQuantity(id: number | string, branchId: number | string, quantity: number, expectedLotQuantity?: number, words: { reason?: string; stock_reason?: string } = {}): Promise<{ success: boolean }> {
   const body = {
     quantity,
+    ...words,
     ...(Number.isFinite(expectedLotQuantity) ? { expectedLotQuantity } : {}),
     client_request_id: createClientRequestId('lot-set'),
   }

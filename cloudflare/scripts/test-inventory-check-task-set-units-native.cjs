@@ -16,7 +16,7 @@ const ic = (w, who, method, url, body) => w.call(who, method, `/api/inventory-ch
 const BRANCH = 1
 /** The request body the screen builds from one unit (section 11): the rule, written once. */
 const bodyOf = (w, unit, branchId) => ({ type: 'set', setScope: unit.scope, productId: unit.product_id, branchId, batchId: unit.batch_id, quantity: unit.counted,
-  ...(unit.scope === 'lot' ? { expectedLotQuantity: unit.stock_now } : { expectedBranchQuantity: unit.stock_now }), reason: 'Count approved', client_request_id: w.rid('inventory_set') })
+  ...(unit.scope === 'lot' ? { expectedLotQuantity: unit.stock_now } : { expectedBranchQuantity: unit.stock_now }), reason: 'Count approved', stock_reason: 'Correction', client_request_id: w.rid('inventory_set') })
 const stockOf = (w) => ({ branch: w.rows('SELECT product_id,branch_id,quantity FROM branch_stock ORDER BY product_id,branch_id'), lots: w.rows('SELECT batch_id,branch_id,quantity FROM branch_batch_stock ORDER BY batch_id,branch_id') })
 const lotQty = (w, batch) => w.row('SELECT quantity FROM branch_batch_stock WHERE batch_id=? AND branch_id=?', batch, BRANCH).quantity
 const branchQty = (w, product) => w.row('SELECT quantity FROM branch_stock WHERE product_id=? AND branch_id=?', product, BRANCH).quantity
@@ -54,14 +54,16 @@ async function setUnits(w) {
   const read = (await ic(w, 'admin', 'GET', `/tasks/${task}`)).json
   assert.equal(read.task.branch_id, BRANCH)
   const units = read.stock_differences
+  // What the counter said goes with the line: a reason and a note below stock, a note alone above it (harness/explained-counts.cjs).
+  const above = { note: 'Count differs from stock' }, below = { stock_reason: 'Correction', ...above }
   const strip = ({ spread: _spread, ...u }) => ({ ...u, counted_at: typeof u.counted_at })
   assert.deepEqual(units.map(strip), [
-    { product_id: 100, name: 'Item 100', scope: 'branch', batch_id: null, received_at: null, counted: 6, stock_now: 10, seen: 10, counted_at: 'string', moved_since_count: false },
-    { product_id: 130, name: 'Lotted 130', scope: 'lot', batch_id: 1301, received_at: '2026-09-02', counted: 2, stock_now: 3, branch_now: 10, seen: 3, counted_at: 'string', moved_since_count: false },
-    { product_id: 130, name: 'Lotted 130', scope: 'lot', batch_id: 1302, received_at: '2026-09-09', counted: 9, stock_now: 7, branch_now: 10, seen: 7, counted_at: 'string', moved_since_count: false },
-    { product_id: 131, name: 'Lotted 131', scope: 'branch', batch_id: units[3].batch_id, received_at: '2026-09-02', counted: 8, stock_now: 10, seen: 10, counted_at: 'string', moved_since_count: false },
-    { product_id: 132, name: 'Lotted 132', scope: 'branch', batch_id: units[4].batch_id, received_at: units[4].received_at, counted: 7, stock_now: 11, seen: 10, counted_at: 'string', moved_since_count: true },
-    { product_id: 133, name: 'Lotted 133', scope: 'branch', batch_id: units[5].batch_id, received_at: units[5].received_at, counted: 12, stock_now: 10, seen: 10, counted_at: 'string', moved_since_count: false },
+    { ...below, product_id: 100, name: 'Item 100', scope: 'branch', batch_id: null, received_at: null, counted: 6, stock_now: 10, seen: 10, counted_at: 'string', moved_since_count: false },
+    { ...above, product_id: 130, name: 'Lotted 130', scope: 'lot', batch_id: 1301, received_at: '2026-09-02', counted: 2, stock_now: 3, branch_now: 10, seen: 3, counted_at: 'string', moved_since_count: false },
+    { ...above, product_id: 130, name: 'Lotted 130', scope: 'lot', batch_id: 1302, received_at: '2026-09-09', counted: 9, stock_now: 7, branch_now: 10, seen: 7, counted_at: 'string', moved_since_count: false },
+    { ...below, product_id: 131, name: 'Lotted 131', scope: 'branch', batch_id: units[3].batch_id, received_at: '2026-09-02', counted: 8, stock_now: 10, seen: 10, counted_at: 'string', moved_since_count: false },
+    { ...below, product_id: 132, name: 'Lotted 132', scope: 'branch', batch_id: units[4].batch_id, received_at: units[4].received_at, counted: 7, stock_now: 11, seen: 10, counted_at: 'string', moved_since_count: true },
+    { ...above, product_id: 133, name: 'Lotted 133', scope: 'branch', batch_id: units[5].batch_id, received_at: units[5].received_at, counted: 12, stock_now: 10, seen: 10, counted_at: 'string', moved_since_count: false },
   ], 'one unit per received-date line, one total unit per plain count, the lot of a total the approval plan chooses')
   assert.ok([1311, 1312].includes(units[3].batch_id), 'a branch total lands on a lot of the product')
   assert.equal(units[3].batch_id, 1311, 'a total lands on the oldest lot holding stock first, as the till takes (owner A203)')
@@ -239,7 +241,7 @@ async function countedTwoDates(w, { a = 15, b = 0, branch = 16 } = {}) {
   await sleep(4)
   const units = (await ic(w, 'admin', 'GET', `/tasks/${task}`)).json.stock_differences
   return { task, units, body: { type: 'set', setScope: 'lot', productId: 130, branchId: BRANCH, lots: units.map((u) => ({ batchId: u.batch_id, quantity: u.counted, expectedLotQuantity: u.stock_now })),
-    expectedBranchQuantity: units[0].branch_now, reason: 'Count approved', client_request_id: w.rid('inventory_set') } }
+    expectedBranchQuantity: units[0].branch_now, reason: 'Count approved', stock_reason: 'Correction', client_request_id: w.rid('inventory_set') } }
 }
 const written = (w) => ({ ...stockOf(w), product: w.row('SELECT stock_quantity FROM products WHERE id=130').stock_quantity, movements: w.row('SELECT COUNT(*) AS n FROM inventory_movements WHERE product_id=130').n,
   operations: w.row('SELECT COUNT(*) AS n FROM stock_lot_adjustment_operations').n, history: w.row("SELECT COUNT(*) AS n FROM action_history WHERE entity='stock_quantity_set'").n })
@@ -330,7 +332,7 @@ async function undoRefusedWhole(w) {
 async function datesKeepTheRest(w) {
   holdsOnDates(w, 6, 10, 21); addDate(w, 1303, 130, BRANCH, 5)
   const answered = await post(w, { type: 'set', setScope: 'lot', productId: 130, branchId: BRANCH, lots: [{ batchId: 1301, quantity: 15, expectedLotQuantity: 6 }, { batchId: 1302, quantity: 0, expectedLotQuantity: 10 }],
-    expectedBranchQuantity: 21, reason: 'Count approved', client_request_id: w.rid('inventory_set') })
+    expectedBranchQuantity: 21, reason: 'Count approved', stock_reason: 'Correction', client_request_id: w.rid('inventory_set') })
   assert.equal(answered.status, 200, JSON.stringify(answered.json))
   assert.deepEqual(held(w), [15, 0, 20]); assert.equal(branchQty(w, 130), 15 + 0 + lotQty(w, 1303))
 }
@@ -338,7 +340,7 @@ async function datesKeepTheRest(w) {
 async function datesDecimals(w) {
   holdsOnDates(w, 0.3, 0.3, 0.6)
   const answered = await post(w, { type: 'set', setScope: 'lot', productId: 130, branchId: BRANCH, lots: [{ batchId: 1301, quantity: 0.1, expectedLotQuantity: 0.3 }, { batchId: 1302, quantity: 0.2, expectedLotQuantity: 0.3 }],
-    expectedBranchQuantity: 0.6, reason: 'Count approved', client_request_id: w.rid('inventory_set') })
+    expectedBranchQuantity: 0.6, reason: 'Count approved', stock_reason: 'Correction', client_request_id: w.rid('inventory_set') })
   assert.equal(answered.status, 200, JSON.stringify(answered.json))
   assert.deepEqual(held(w), [0.1, 0.2, 0.3])
 }
@@ -382,7 +384,7 @@ async function datesStatements(w) {
     for (let i = 0; i < extra; i++) { addDate(fresh, 2000 + i, 130, BRANCH, 1); lots.push({ batchId: 2000 + i, quantity: 2, expectedLotQuantity: 1 }) }
     const db = fresh.app.env.DB, original = db.batchOnce
     db.batchOnce = async function (list) { sizes.push(list.length); return original.apply(db, [list]) }
-    const answered = await post(fresh, { type: 'set', setScope: 'lot', productId: 130, branchId: BRANCH, lots, expectedBranchQuantity: 16 + extra, reason: 'Count approved', client_request_id: fresh.rid('inventory_set') })
+    const answered = await post(fresh, { type: 'set', setScope: 'lot', productId: 130, branchId: BRANCH, lots, expectedBranchQuantity: 16 + extra, reason: 'Count approved', stock_reason: 'Correction', client_request_id: fresh.rid('inventory_set') })
     assert.equal(answered.status, 200, JSON.stringify(answered.json)); assert.equal(branchQty(fresh, 130), 15 + extra * 2)
   }
   console.log(`     statements in the one batch: ${sizes[0]} for 2 dates, ${sizes[1]} for 50 dates`)
@@ -430,7 +432,7 @@ async function datesDust(w) {
   const dust = 0.1 + 0.2
   holdsOnDates(w, dust, 1, dust + 1)
   const answered = await post(w, { type: 'set', setScope: 'lot', productId: 130, branchId: BRANCH, lots: [{ batchId: 1301, quantity: 0, expectedLotQuantity: lotQty(w, 1301) }, { batchId: 1302, quantity: 2, expectedLotQuantity: 1 }],
-    expectedBranchQuantity: branchQty(w, 130), reason: 'Count approved', client_request_id: w.rid('inventory_set') })
+    expectedBranchQuantity: branchQty(w, 130), reason: 'Count approved', stock_reason: 'Correction', client_request_id: w.rid('inventory_set') })
   assert.equal(answered.status, 200, JSON.stringify(answered.json)); assert.deepEqual(held(w), [0, 2, 2])
 }
 /** A date that no longer belongs to the product: the Undo says the stock changed, not that a negative number is needed. */
@@ -478,7 +480,8 @@ async function countedTotal(w, total, seen = 16) {
 }
 // Parity: the body is the one the page's own builder makes from the unit, posted to the real handler.
 let pageApproval
-const spreadBody = (w, unit) => pageApproval.stockSetBody(unit, BRANCH, 'Count approved', w.rid('inventory_set'))
+// Below stock the page sends the reason the person chose.
+const spreadBody = (w, unit) => pageApproval.stockSetBody(unit, BRANCH, 'Count approved', w.rid('inventory_set'), unit.counted < unit.stock_now ? 'Correction' : '')
 const onShelf = (w) => [lotQty(w, 1301), lotQty(w, 1302), lotQty(w, C_DATE), branchQty(w, 130)]
 const moves = (w) => w.rows('SELECT batch_id,movement_type,quantity,total_cost_usd FROM inventory_movements WHERE product_id=130 ORDER BY batch_id').map((r) => [r.batch_id, r.movement_type, r.quantity, r.total_cost_usd])
 async function setTotal(w, total) {

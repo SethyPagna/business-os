@@ -1,11 +1,12 @@
 import { expect, test, type Browser, type Locator, type Page, type Route, type TestInfo } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { ADMIN_ORIGIN, seedDeviceSettings } from './support/harness'
+import { answerReasons, sayCauses } from './support/countCauses'
 import { shown } from './support/shown'
 import { ROLES, type RoleDef } from './support/roleMatrix'
 import { openAsRole, type RoleSession } from './support/roleSession'
 
-// Every submitted count waits for approval (a124): an employee submits a plain count (no task), is told it waits; an approver finds it in Count sessions,
+// Every submitted count waits for approval (a124): an employee submits a plain count (no task), is told it waits; an approver finds it on the Tasks page,
 // opens it, sees every counted figure (the differing line first) in the Approve dialog, approves, is asked AGAIN to set stock for the differing line, and sets it.
 // A count whose lines all match ends with one toast and no second dialog. The /api answers are page.route() handlers that follow the Worker's contract
 // (docs in HANDOVER-a124): this proves what the screen shows and sends, not the Worker.
@@ -59,12 +60,15 @@ class World {
     })
   }
   units(all = false) {
-    const unit = (id: number) => { const counted = id === 12 ? this.counted12 : STOCK; const lands = counted !== STOCK; return { product_id: id, name: `Count product ${id}`, scope: 'branch', batch_id: lands ? 900 + id : null, received_at: lands ? '2026-11-01' : null, counted, stock_now: STOCK, seen: STOCK, counted_at: NOW, moved_since_count: false, differs: counted !== STOCK } }
+    // What the counter said of a line travels with its unit, as the server sends it.
+    const said = (id: number) => { const line = (this.submissions.at(-1)?.lines as Array<{ productId: number; stock_reason?: string; note?: string }> | undefined)?.find(row => row.productId === id); return line?.stock_reason ? { stock_reason: line.stock_reason, note: line.note } : {} }
+    const unit = (id: number) => { const counted = id === 12 ? this.counted12 : STOCK; const lands = counted !== STOCK; return { product_id: id, name: `Count product ${id}`, scope: 'branch', batch_id: lands ? 900 + id : null, received_at: lands ? '2026-11-01' : null, counted, stock_now: STOCK, seen: STOCK, counted_at: NOW, moved_since_count: false, differs: counted !== STOCK, ...said(id) } }
     return PRODUCTS.map(unit).filter(row => all || row.differs)
   }
 }
 
 async function attach(page: Page, world: World, approver: boolean): Promise<void> {
+  await answerReasons(page)
   await page.route('**/api/branches**', route => route.request().method() === 'GET' ? route.fulfill({ json: [{ id: 1, name: 'Main shop', is_active: 1 }] }) : route.fallback())
   await page.route('**/api/inventory/adjust', async (route: Route) => { world.sets.push(route.request().postDataJSON() as Record<string, any>); world.stock12 = Number((route.request().postDataJSON() as Record<string, any>).quantity); return route.fulfill({ json: { success: true } }) })
   await page.route('**/api/inventory-checks/**', async (route: Route) => {
@@ -88,11 +92,18 @@ async function attach(page: Page, world: World, approver: boolean): Promise<void
     }
     if (method === 'GET' && path === '/sessions/sub-1/units') return route.fulfill({ json: { units: world.units(url.searchParams.get('all') === '1') } })
     if (method === 'GET' && path === '/sessions/sub-1') return route.fulfill({ json: { item: world.session(), items: world.items() } })
+    if (method === 'GET' && path === '/sessions' && url.searchParams.get('view') === 'outside') {
+      const count = world.submissions.length ? [world.session()] : []
+      const waiting = world.state === 'waiting'
+      return route.fulfill({ json: { view: 'outside', active: waiting ? count : [], items: waiting ? [] : count, total: waiting ? 0 : count.length, page: 1, pageSize: 20 } })
+    }
     if (method === 'GET' && path === '/sessions') {
       const items = [world.session()]
       return route.fulfill({ json: { items, total: items.length, page: 1, pageSize: 20, totalPages: 1, ...(approver ? { count_approval: true } : {}) } })
     }
-    if (method === 'GET' && path === '/tasks') return route.fulfill({ json: { branchId: 1, version: 'v1', items: [], closed: { page: 1, pageSize: 5, more: false }, capabilities: { issue: false, work: true, approve: false, maxProducts: 500, maxOpenTasks: 30 } } })
+    // Like the Worker: several branches asked, several named in the answer. The page asks for all of them when it is opened before the list has chosen one.
+    const asked = (url.searchParams.get('branchId') || '1').split(',').map(Number)
+    if (method === 'GET' && path === '/tasks') return route.fulfill({ json: { branchId: asked[0], ...(asked.length > 1 ? { branchIds: asked } : {}), version: 'v1', items: [], closed: { page: 1, pageSize: 5, more: false }, capabilities: { issue: false, work: true, approve: false, maxProducts: 500, maxOpenTasks: 30 } } })
     if (method === 'GET' && (path === '/list' || path === '/products')) {
       if (path === '/products' && url.searchParams.get('sessionId')) {
         const items = PRODUCTS.map(id => ({ id, name: `Count product ${id}`, quantity: STOCK, check_status: 'checked' }))
@@ -134,13 +145,14 @@ async function openInventory(page: Page): Promise<void> {
   }
   await expect(page).toHaveURL(/\/inventory/)
 }
-async function openSessions(page: Page, sessionsLabel: string = EN.inventory_check_sessions, alreadyInInventory = false): Promise<void> {
+/** The Tasks page lists the counts too. */
+async function openCounts(page: Page, tasksLabel: string = EN.inventory_check_tasks, alreadyInInventory = false): Promise<void> {
   if (!alreadyInInventory) await openInventory(page)
   if (phoneNow(page)) {
     await page.locator('button[aria-controls="mobile-nav-layer"]').click()
-    await page.locator('#mobile-nav-layer [data-bos-section="inventory:sessions"]').click()
+    await page.locator('#mobile-nav-layer [data-bos-section="inventory:tasks"]').click()
   } else {
-    await page.getByRole('main').getByRole('button', { name: new RegExp(`^${sessionsLabel}$`) }).first().click()
+    await page.getByRole('main').getByRole('button', { name: new RegExp(`^${tasksLabel}$`) }).first().click()
   }
   const branchChip = page.getByRole('button', { name: 'Shop', exact: true })
   if (await branchChip.first().waitFor({ state: 'visible', timeout: 3000 }).then(() => true, () => false)) await branchChip.first().click()
@@ -156,7 +168,7 @@ async function employeeSubmits(browser: Browser, testInfo: TestInfo, world: Worl
   await expect(row(page, 11)).toBeVisible({ timeout: 30_000 })
   await row(page, 11).locator('[data-check-count]').fill(String(STOCK))
   await row(page, 12).locator('[data-check-count]').fill(String(world.counted12))
-  for (const reason of await page.locator('[data-check-reason]').all()) await reason.fill('Counted again')
+  await sayCauses(page)
   await page.locator('[data-selection-action="submit"]').click()
   await confirm(page, EN.inventory_check_submit)
   await expect.poll(() => world.submissions.length).toBe(1)
@@ -165,12 +177,18 @@ async function employeeSubmits(browser: Browser, testInfo: TestInfo, world: Worl
   await session.close()
 }
 
+/** The count's row opens its sheet; Details opens the count itself. */
+async function openCount(page: Page): Promise<void> {
+  await page.locator('[data-inventory-check-count="sub-1"] [data-task-action="more"]').click()
+  await page.locator('[data-count-details="sub-1"] [data-task-action="details"]').click()
+}
+
 async function approverOpensCount(browser: Browser, testInfo: TestInfo, world: World): Promise<Opened> {
   const opened = await openAs(browser, testInfo, ADMIN, world, true)
-  await openSessions(opened.page)
-  const item = opened.page.locator('[data-inventory-check-session="sub-1"]')
-  await expect(item.locator('[data-approval-status="pending"]'), 'the waiting count wears the waiting chip').toBeVisible({ timeout: 30_000 })
-  await item.locator('button').first().click()
+  await openCounts(opened.page)
+  const item = opened.page.locator('[data-inventory-check-count="sub-1"]')
+  await expect(item.locator('[data-task-waiting]'), 'the waiting count wears the waiting chip').toBeVisible({ timeout: 30_000 })
+  await openCount(opened.page)
   await expect(opened.page.locator('[data-count-approval="waiting"]')).toBeVisible()
   return opened
 }
@@ -191,7 +209,7 @@ test.describe('Count approval', () => {
     expect(world.sets, 'approving alone sets no stock').toHaveLength(0)
     await confirm(page, EN.inventory_check_set)
     await expect.poll(() => world.sets.length).toBe(1)
-    expect(world.sets[0]).toMatchObject({ type: 'set', productId: 12, branchId: 1, batchId: 912, quantity: 3, expectedBranchQuantity: STOCK })
+    expect(world.sets[0]).toMatchObject({ type: 'set', productId: 12, branchId: 1, batchId: 912, quantity: 3, expectedBranchQuantity: STOCK, stock_reason: 'Correction', reason: `${EN.inventory_check_fix_stock_reason}: Counted again` })
     await session.close()
   })
 
@@ -234,9 +252,9 @@ test.describe('Count approval', () => {
         expect(await row(page, id).getAttribute('aria-label')).not.toContain(L.inventory_check_status_ok)
       }
       await expect(page.locator('[data-inventory-check-sheet-header]')).not.toContainText(L.inventory_check_status_ok)
-      // The approver approves in Count sessions and sets the differing line.
-      await openSessions(page, L.inventory_check_sessions, true)
-      await page.locator('[data-inventory-check-session="sub-1"]').locator('button').first().click()
+      // The approver approves the count from the Tasks page and sets the differing line.
+      await openCounts(page, L.inventory_check_tasks, true)
+      await openCount(page)
       await page.locator('[data-count-approval="waiting"]').getByRole('button', { name: L.inventory_check_task_approve, exact: true }).click()
       await confirm(page, L.inventory_check_task_approve)
       await expect.poll(() => world.approves.length).toBe(1)

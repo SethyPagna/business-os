@@ -46,7 +46,7 @@ assert.match(sheet, /current\.can_close \|\| \(blocked && canIssue\)[\s\S]{0,300
 assert.match(sheet, /readInventoryCheckTaskDetails\(task\.id/, 'the sheet reads the details route')
 assert.match(sheet, /current\.can_approve === true \|\| blocked \? button\('approve'/, 'Approve in the sheet follows the Worker flag, not the permission alone')
 const page = fs.readFileSync(new URL('../src/components/inventory/InventoryChecksPage.tsx', import.meta.url), 'utf8')
-assert.match(page, /onDetails=\{task => setDetailsId\(task\.id\)\}/, 'the board row opens the sheet'); assert.match(page, /onMore=\{\(\) => setDetailsId\(taskRow\.id\)\}/, 'and so does the "..." of the task bar')
+assert.match(page, /onDetails=\{task => openSheet\('task', task\.id\)\}/, 'the board row opens the sheet'); assert.match(page, /setDetailsId\(kind === 'task' \? id : ''\); setCountId\(kind === 'count' \? id : ''\)/, 'one sheet at a time beside the list'); assert.match(page, /onMore=\{\(\) => setDetailsId\(taskRow\.id\)\}/, 'and so does the "..." of the task bar')
 { // one person completed the count and approved it: one line and one name (owner, 25 Dec)
   const events = [
     { at: '2026-12-03T04:00:00Z', code: 'approved', by: 'boss' }, { at: '2026-12-03T03:00:00Z', code: 'waiting_for_approval', by: 'boss' },

@@ -30,7 +30,8 @@ new Function('exports', 'require', 'module', ts.transpileModule(source, { compil
       paths.push(path)
       const url = new URL(path, 'https://test.invalid')
       const count = url.searchParams.get('limit') === '500' ? (url.searchParams.get('offset') === '0' ? 500 : 1) : 1
-      return { fees: Array.from({ length: count }, (_, id) => ({ id })), total: 501, summary: [] }
+      const first = Number(url.searchParams.get('offset') || 0)
+      return { fees: Array.from({ length: count }, (_, id) => ({ id: first + id })), total: 501, summary: [] }
     },
   }
   if (id === './query.ts') return require('../src/api/query.ts')
@@ -47,8 +48,9 @@ await module.exports.getFees({ ...exact, createdFrom: '2026-09-20 16:00:00', lim
 await module.exports.getFeesReport(exact)
 assert.notEqual(channels[0], channels[1], 'time-only change changes the cache and in-flight key')
 assert.ok(channels.every(channel => channel.includes('createdFrom=') && channel.includes('createdTo=')))
-const rows = await module.exports.getAllFeesForExport(exact)
-assert.equal(rows.length, 501)
+const answer = await module.exports.getAllFeesForExport(exact)
+assert.equal(answer.rows.length, 501)
+assert.equal(answer.stopped, false)
 for (const path of paths.slice(-2)) {
   const query = new URL(path, 'https://test.invalid').searchParams
   assert.equal(query.get('createdFrom'), exact.createdFrom)
@@ -56,7 +58,8 @@ for (const path of paths.slice(-2)) {
 }
 assert.deepEqual(paths.slice(-2).map(path => new URL(path, 'https://test.invalid').searchParams.get('offset')), ['0', '500'])
 const page = fs.readFileSync(new URL('../src/components/fees/FeesPage.tsx', import.meta.url), 'utf8')
-assert.equal((page.match(/\.\.\.feeRangeParams\(stripRange\)/g) || []).length, 3, 'list, statistics, and filtered export share one range')
-assert.equal((page.match(/\}, \[[^\n]*stripRange\.startTime[^\n]*stripRange\.endTime/g) || []).length, 4, 'list, statistics, reset-page, and export callbacks react to both times')
+assert.equal((page.match(/\.\.\.feeRangeParams\(stripRange\)/g) || []).length, 2, 'list and statistics share one range')
+assert.match(page, /bounds = feeRangeParams\(range\)/, 'the export reads its dates the same way')
+assert.equal((page.match(/\}, \[[^\n]*stripRange\.startTime[^\n]*stripRange\.endTime/g) || []).length, 3, 'list, statistics and reset-page callbacks react to both times')
 assert.match(page, /range=\{stripRange\}\s+showTime/)
 console.log('PASS expense timed ranges: Reports parity, UTC+7, inclusive end minute, cache keys, pagination and filtered export')

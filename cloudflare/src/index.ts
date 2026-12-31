@@ -3,6 +3,9 @@ import settingsRoute from './routes/settings'
 import productsRoute from './routes/products'
 import productCostRoute from './routes/productCost'
 import portalRoute from './routes/portal'
+import portalMembersRoute from './routes/portalMembers'
+import portalTelegramRoute, { PORTAL_TELEGRAM_WEBHOOK_PATH, portalTelegramWebhookGate } from './routes/portalTelegram'
+import portalTelegramSetupRoute from './routes/portalTelegramSetup'
 import salesRoute from './routes/sales'
 import authRoute from './routes/auth'
 import filesRoute from './routes/files'
@@ -16,6 +19,7 @@ import inventoryChecksRoute from './routes/inventoryChecks'
 import inventoryCheckProductsRoute from './routes/inventoryCheckProducts'
 import stockInCommitRoute from './routes/stockInCommit'
 import stockClearRoute from './routes/stockClear'
+import lossSortingRoute from './routes/lossSorting'
 import compatRoute from './routes/compat'
 import aiRoute from './routes/ai'
 import importJobsRoute from './routes/importJobs'
@@ -38,7 +42,7 @@ import telegramRoute from './routes/telegram'
 import reviewQueueRoute from './routes/reviewQueue'
 import posRoute from './routes/pos'
 import { createSyncRoute } from './routes/sync'
-import { getSessionUser } from './lib/auth'
+import { getSessionUser, liveTags } from './lib/auth'
 import { hasPermission, isAdminControlUser } from './lib/permissions'
 import { admitRequestBody, SMALL_BODY_BYTES, MIGRATION_FINALIZE_BODY_BYTES, smallBodyAccess } from './lib/requestBodyGuard'
 import { ensureCoreDataInvariantsForRequest } from './lib/coreInvariantsGate'
@@ -70,6 +74,8 @@ import { ADMIN_DOCUMENT_REWRITES, APP_DOCUMENT_ROUTES, shouldRewriteAdminDocumen
 import { robotsTxt, sitemapXml } from './lib/publicSeo'
 import { broadcastHubStub } from './durable-objects/broadcastHub'
 import { originGuard } from './lib/originGuard'
+import { plainQueryNames } from './lib/plainQueryNames'
+import { getBuildStamp } from './lib/buildStamp'
 import { isBlockedOnStorefrontHost } from './lib/publicHostGate'
 import { requestMetricsMiddleware, runBackground } from './lib/requestMetrics'
 import './lib/readBudgetCount'
@@ -79,19 +85,21 @@ import { readDataEpoch, readSwitchHeader } from './lib/readSwitches'
 import { loadPlanGrant, primePlan } from './lib/planPrime'
 import { callCountingMiddleware } from './lib/callCounting'
 import { phoneMaskResponses } from './lib/phoneMaskMiddleware'
-import { UNGATED_STEP_MIN_INTERVAL_MS } from './lib/cronRotation'
+import { CRON_HEAVY, CRON_ROTATION, CRON_STATE_KEY, CRON_TELEGRAM, UNGATED_STEP_MIN_INTERVAL_MS } from './lib/cronRotation'
 import type { RotationStep } from './lib/cronRotation'
 import { runScheduledDriveSyncStep } from './lib/driveSyncCron'
 import { dispatchCron } from './lib/cronDispatch'
 import { settingsRotationStore } from './lib/cronRotationStore'
-import { runWithRequestDefer } from './lib/requestDefer'
+import { deferRequestWork, runWithRequestDefer } from './lib/requestDefer'
+import { alarmForBackupVisit, alarmForCronVisit, alarmForDailyLimit, alarmForMonth, DAILY_JOB_QUIET_MINUTES, noteDatabaseUnreachable, noteServerError, raiseSystemAlarm, refreshAlarmTarget } from './lib/systemAlarm'
+import { sendReadsLine } from './lib/readsLine'
 // Installs the hook the storefront, Dashboard, core-data and stock-session code reach through (lib/buildShare.ts); nothing is imported from it.
 import './lib/buildShare'
 import { installReviewAlerts } from './lib/reviewAlert'
 import { PendingActionIdempotencyError } from './lib/pendingActions'
 import { d1DailyLimitBody } from './lib/d1DailyLimit'
-import { databaseBlockedBody } from './lib/d1DailyLimit'
-import { guardEnvDatabases } from './lib/db'
+import { databaseBlockedBody, databaseUnreachableBody } from './lib/d1DailyLimit'
+import { getDb, guardEnvDatabases } from './lib/db'
 // Also registers the DB_BACKEND selector that lib/db.ts reads.
 import { databaseBackendRefusal } from './lib/sql/selectBackend'
 import { hideDatabaseText } from './lib/sql/databaseText'
@@ -285,6 +293,11 @@ app.use('/api/*', async (c, next) => {
   if (!waitUntil) return next()
   return runWithRequestDefer(waitUntil, () => next())
 })
+// A 500, thrown or returned by a route: the fifth of one part of the app is one Telegram message (lib/systemAlarm.ts). After the answer, never part of it.
+app.use('/api/*', async (c, next) => {
+  await next()
+  if (c.res.status === 500) await deferRequestWork(() => noteServerError(c.env, c.req.path))
+})
 installReviewAlerts()
 
 // Global safety net: most routes in this Worker (compat.ts, auth.ts, etc.)
@@ -297,6 +310,14 @@ installReviewAlerts()
 // added later without its own try/catch -- returns a consistent JSON body
 // the frontend can actually parse and show a sane message for, instead of
 // a bare string.
+//
+// A database that refuses is announced from here on every road, /ws included, so it asks the context itself for waitUntil:
+// the scope above covers /api only, and work nobody waits for ends with the answer.
+function announceDatabaseLimit(c: Context<{ Bindings: Env }>, daily: boolean): void {
+  const announced = raiseSystemAlarm(c.env, { kind: 'database-limit', daily })
+  try { c.executionCtx.waitUntil(announced) } catch { /* no ExecutionContext (a test) */ }
+}
+
 app.onError((error, c) => {
   const transactionRefusal = stockTransactionRefusal(error)
   if (transactionRefusal) return c.json({ success: false, ...transactionRefusal }, 503)
@@ -304,12 +325,24 @@ app.onError((error, c) => {
   const dailyLimit = d1DailyLimitBody(error)
   if (dailyLimit) {
     console.warn('[worker] D1 daily limit reached', dailyLimit.limit, c.req.method, c.req.path)
+    announceDatabaseLimit(c, true)
     return c.json({ ...dailyLimit, error: 'The daily database limit was reached. It resets at 00:00 UTC.' }, 503, {
       'Retry-After': String(Math.max(1, Math.ceil((Date.parse(dailyLimit.resetsAt) - Date.now()) / 1000))),
     })
   }
   const blocked = databaseBlockedBody(error)
-  if (blocked) return c.json(blocked, 503)
+  if (blocked) {
+    announceDatabaseLimit(c, false)
+    return c.json(blocked, 503)
+  }
+  // A read the database did not answer. A write keeps the answer below: what it saved is not known.
+  const unreachable = databaseUnreachableBody(error, c.req.method)
+  if (unreachable) {
+    console.warn('[worker] the database did not answer', c.req.method, c.req.path)
+    const noted = noteDatabaseUnreachable(c.env)
+    try { c.executionCtx.waitUntil(noted) } catch { /* no ExecutionContext (a test) */ }
+    return c.json(unreachable, 503)
+  }
   const stockRefusal = productStockGuardError(error)
   if (stockRefusal) return c.json({ success: false, error: stockRefusal.message, code: stockRefusal.code }, 409)
   if (error instanceof PendingActionIdempotencyError) return c.json({ success: false, error: error.message, code: error.code }, 409)
@@ -333,11 +366,9 @@ app.onError((error, c) => {
     source: 'worker',
     location: c.req.path,
     method: c.req.method,
-    // No release/role here on purpose: this handler's Hono context has no
-    // typed Variables, so `user` is genuinely unavailable at this point,
-    // and there is no build-revision var to read. Reporting a real null
-    // beats inventing a field that would silently always be empty.
-    release: null,
+    release: getBuildStamp().revision,
+    // This handler's Hono context has no typed Variables, so `user` is
+    // genuinely unavailable at this point.
     role: null,
   }))
   return c.json({
@@ -379,7 +410,7 @@ app.use('*', async (c, next) => {
   c.header('X-Frame-Options', 'SAMEORIGIN')
   c.header('Referrer-Policy', 'strict-origin-when-cross-origin')
   c.header('Permissions-Policy', 'geolocation=(), microphone=(), camera=(self), payment=(), usb=()')
-  c.header('Strict-Transport-Security', 'max-age=15552000; includeSubDomains')
+  c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
 })
 // G38 P0: the public site never shows admin -- on the shop host only the
 // storefront's own API answers; staff endpoints and the live-update socket are
@@ -389,6 +420,8 @@ app.use('*', async (c, next) => {
   return next()
 })
 app.use('/api/*', originGuard) // F4: refuse cross-site writes before any body, seeding or DB work
+app.use('/api/*', plainQueryNames)
+app.use(PORTAL_TELEGRAM_WEBHOOK_PATH, portalTelegramWebhookGate) // only Telegram itself gets past, before any DB work
 
 // G4: the app document itself, for the SPA routes wrangler.toml's
 // run_worker_first sends here.
@@ -626,6 +659,42 @@ app.use('/api/*', async (c, next) => {
 
 app.get('/health', (c) => c.json({ status: 'ok', version: 'cloudflare-portal-bootstrap-20260728', time: new Date().toISOString() }))
 
+// For a watcher outside: /health answers without the database, this one does not. One primary-key read of the row the
+// 15-minute cron writes on every visit, so its age says that the database answers and that the timed jobs run.
+// Public, so only yes or no leaves it, and each isolate reads at most twice a minute. The ANSWER is kept, never the
+// pending read: a promise belongs to the request that made it (6.0.1048 review B1).
+const READY_KEEP_MS = 30_000
+const READY_WAIT_MS = 5_000
+let readiness: { at: number; ready: boolean } | null = null
+
+async function readReadiness(env: Env): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const read = async () => {
+    const row = await getDb(env).prepare("SELECT updated_at >= datetime('now', '-30 minutes') AS fresh FROM settings WHERE key = @key").get<{ fresh: number }>({ key: CRON_STATE_KEY })
+    return Number(row?.fresh) === 1
+  }
+  const tooLate = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), READY_WAIT_MS) })
+  try {
+    return await Promise.race([read(), tooLate])
+  } catch {
+    return false
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+app.get('/health/ready', async (c) => {
+  const now = Date.now()
+  let ready = readiness?.ready
+  if (ready === undefined || now - readiness!.at >= READY_KEEP_MS) {
+    // Claimed before the read, so callers that come meanwhile answer with the last result instead of reading too.
+    if (readiness) readiness.at = now
+    ready = await readReadiness(c.env)
+    readiness = { at: now, ready }
+  }
+  return c.json({ status: ready ? 'ready' : 'not ready' }, ready ? 200 : 503, { 'Cache-Control': 'no-store' })
+})
+
 // A full phone number leaves the Worker only for a signed-in staff session (lib/phoneAccess.ts canSeeFullPhones). Last of
 // the /api/* middleware and ahead of every route, so each c.json below is projected, cache hits and errors included.
 app.use('/api/*', phoneMaskResponses)
@@ -658,7 +727,8 @@ app.get('/ws', async (c) => {
     server.close(4001, 'invalid_session')
     return new Response(null, { status: 101, webSocket: pair[0] })
   }
-  return broadcastHubStub(c.env).fetch(c.req.raw)
+  const tags = new URLSearchParams((await liveTags(c, user.id)).map((tag) => ['tag', tag]))
+  return broadcastHubStub(c.env).fetch(new Request(`https://broadcast-hub.internal/ws?${tags}`, c.req.raw))
 })
 
 // Public: serves uploaded files straight from R2. Unauthenticated by design
@@ -681,6 +751,9 @@ app.route('/api/settings', settingsRoute)
 app.route('/api/products', productsRoute)
 app.route('/api/products', productCostRoute)
 app.route('/api/portal', portalRoute)
+app.route('/api/portal', portalTelegramRoute) // after portalRoute: its credential guard and no-store rule run first
+app.route('/api/portal-members', portalMembersRoute)
+app.route('/api/portal-telegram', portalTelegramSetupRoute)
 app.route('/api/sales', salesRoute)
 app.route('/api/auth', authRoute)
 app.route('/api/auth/devices', devicesRoute)
@@ -695,6 +768,7 @@ app.route('/api/inventory-checks/products', inventoryCheckProductsRoute)
 app.route('/api/inventory-checks', inventoryChecksRoute)
 app.route('/api/inventory/fast-stock-in', stockInCommitRoute)
 app.route('/api/inventory/clear', stockClearRoute)
+app.route('/api/inventory/unsorted-losses', lossSortingRoute)
 app.route('/api/ai', aiRoute)
 app.route('/api/import-jobs', importJobsRoute)
 app.route('/api/returns', returnsRoute)
@@ -737,7 +811,10 @@ export function cronRotationSteps(env: Env, label: (name: string, step: () => Pr
       scheduleDue: () => driveSyncScheduleDue(env),
       hasNewBackup: () => driveSyncHasNewBackup(env),
       authorize: () => checkDriveSyncAuthorizer(env),
-      recordError: (message) => recordDriveSyncError(env, message),
+      recordError: async (message) => {
+        await recordDriveSyncError(env, message)
+        await raiseSystemAlarm(env, { kind: 'job', job: 'drive-copy' }, { quietMinutes: DAILY_JOB_QUIET_MINUTES })
+      },
       enqueue: () => enqueueDriveSyncJob(env, 'scheduled'),
     })),
     step('audit-log-retention', () => maybeRunScheduledAuditLogRetention(env)),
@@ -776,12 +853,18 @@ export function cronHeavySteps(env: Env, label: (name: string, step: () => Promi
   const step = (id: string, run: () => Promise<unknown>, minIntervalMs?: number): RotationStep => ({ id, run: label(id, run), ...(minIntervalMs ? { minIntervalMs } : {}) })
   // Failed or killed visits already counted tonight, handed to the backup so it can add the failed sets it sees in R2.
   let priorFailuresTonight = 0
+  const backup = step('backup', () => maybeRunScheduledBackup(env, Date.now(), undefined, priorFailuresTonight))
   return [
     // maybeRunScheduledBackup answers `incomplete: true` while tonight's set is still copying (or ended failed/partial):
     // runRotationTick then keeps the visit healthy but does not record okAt, so the lane re-selects the backup step on the
     // next heavy tick, which retries only if R2 shows no finalized set.
     {
-      ...step('backup', () => maybeRunScheduledBackup(env, Date.now(), undefined, priorFailuresTonight)),
+      ...backup,
+      run: async () => {
+        const result = await backup.run()
+        await alarmForBackupVisit(env, result)
+        return result
+      },
       attemptWindow: (nowMs) => scheduledBackupNightOf(nowMs, getPlanLimits(env).scheduledBackupAfterHourLocal),
       onClaim: (info) => { priorFailuresTonight = info.windowFailures },
       requiresState: true,
@@ -808,8 +891,9 @@ export default {
       return
     }
     await loadPlanGrant(env)
+    // Counted like a timed job (lib/requestMetrics.ts): an import writes more rows than a day of selling.
     if (batch.queue === 'business-os-import') {
-      await handleImportQueue(batch as MessageBatch<{ jobId: string; kind: 'analyze' | 'apply' | 'bulk-delete' }>, env)
+      await runBackground(env, 'queue:import', () => handleImportQueue(batch as MessageBatch<{ jobId: string; kind: 'analyze' | 'apply' | 'bulk-delete' }>, env))
     } else if (batch.queue === 'business-os-import-dlq') {
       await handleImportDeadLetterQueue(batch as MessageBatch<{ jobId: string; kind: 'analyze' | 'apply' | 'bulk-delete' }>, env)
     } else if (batch.queue === 'business-os-media') {
@@ -891,7 +975,13 @@ export default {
           throw error
         }
       }
-      await dispatchCron(controller?.cron, controller?.scheduledTime ?? Date.now(), {
+      // Where to send an alarm on the day the database does not answer. Before the heavy step, which may be cut off.
+      if (controller?.cron === CRON_HEAVY) await refreshAlarmTarget(env)
+      if (controller?.cron === CRON_ROTATION) await alarmForDailyLimit(env)
+      // The visit that tries the daily line does nothing else (Free: 50 database calls a visit); a shift overview that is due waits for the next one, 5 minutes later.
+      if (controller?.cron === CRON_TELEGRAM && await sendReadsLine(env, controller.scheduledTime ?? Date.now())) return
+      if (controller?.cron === CRON_TELEGRAM) await alarmForMonth(env, controller.scheduledTime ?? Date.now())
+      const visit = await dispatchCron(controller?.cron, controller?.scheduledTime ?? Date.now(), {
         // The backstop for a shift overview nothing else has sent (the request
         // path drains too, but only while someone is using the app).
         drainTelegram: label('telegram-shift-overview', () => drainDueTelegramShiftOverviews(env, Date.now(), { limit: 10, sweepStale: true })),
@@ -900,6 +990,7 @@ export default {
         rotationSteps: () => cronRotationSteps(env, label),
         storeFor: (key) => settingsRotationStore(env, key),
       })
+      await alarmForCronVisit(env, visit)
     })())
   },
 }

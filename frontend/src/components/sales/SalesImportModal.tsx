@@ -337,12 +337,9 @@ export default function SalesImportModal({ onClose, onDone }: ImportModalProps) 
             ) : null}
           </div>
         ) : null}
-        <div className="flex gap-2">
-          <button type="button" className="btn-secondary flex-1" onClick={onClose} disabled={loading}>{t('close') || 'Close'}</button>
-          <button type="button" className="btn-primary flex-1" disabled={loading || analyzingCsv || readingFile || !String(csvText || '').trim()} onClick={handleImport}>
-            {loading ? tr('importing', 'Importing...', 'កំពុងនាំចូល...') : readingFile ? tr('import_reading_file', 'Reading file...', 'កំពុងអានឯកសារ...') : tr('import_sales_button', 'Import sales', 'នាំចូលការលក់')}
-          </button>
-        </div>
+        <button type="button" className="btn-primary w-full" disabled={loading || analyzingCsv || readingFile || !String(csvText || '').trim()} onClick={handleImport}>
+          {loading ? tr('importing', 'Importing...', 'កំពុងនាំចូល...') : readingFile ? tr('import_reading_file', 'Reading file...', 'កំពុងអានឯកសារ...') : tr('import_sales_button', 'Import sales', 'នាំចូលការលក់')}
+        </button>
       </div>}
     </Modal>
   )

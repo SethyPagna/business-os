@@ -118,13 +118,17 @@ export type InventoryCheckTask = {
   mine: boolean
   pickup_session_id?: string
   /** The Worker's note on a task reopened because a count it relied on was taken back (absent from a Worker that does not send it; `by` only for a viewer who may see staff identity). */
-  reopened?: { at: string; reason: string; by?: string }
+  reopened?: { at: string; reason: string; note?: string; by?: string }
   can_pickup: boolean
   can_release: boolean
+  /** A sent count may be handed back for a recount (the viewer may approve or issue tasks). Absent from a Worker that does not send it. */
+  can_recount?: boolean
   can_close: boolean
 }
 export type InventoryCheckTasksAnswer = {
   branchId: number
+  /** Several branches asked together (for looking only); `branchId` is then the first of them. */
+  branchIds?: number[]
   version: string
   items: InventoryCheckTask[]
   /** Closed tasks come by page (newest closed first); absent from an older Worker, which sends its few latest. */
@@ -144,6 +148,15 @@ export type InventoryCheckSessionsParams = QueryParams & {
   endDate?: string
   page?: number
   pageSize?: number
+}
+
+/** The counts no task row stands for (`view=outside`): the waiting and open ones whole, the rest a page at a time. */
+export type InventoryCheckOutsideCounts = { view: 'outside'; active: InventoryCheckSession[]; activeMore?: boolean; items: InventoryCheckSession[]; total: number; page: number; pageSize: number }
+
+/** What narrows the Tasks list at the server: business days (the day a task was issued or a count was started) and only the viewer's own. */
+export type InventoryCheckListScope = { startDate?: string; endDate?: string; mine?: 1 }
+export function readInventoryCheckOutsideCounts(params: { branchId: string; page: number; pageSize: number } & InventoryCheckListScope, signal?: AbortSignal): Promise<InventoryCheckOutsideCounts> {
+  return apiFetch('GET', appendQuery(`${base}/sessions`, buildQueryString({ view: 'outside', ...params })), undefined, undefined, { signal })
 }
 export type InventoryCheckHistoryEvent = {
   id: number
@@ -279,7 +292,7 @@ export type InventoryCheckSubmission = {
   /** Names the session in History (a count recorded after a Set from the row says so). */
   title?: string
   /** A line is a product's one total, with (ic_lot_counts) the counts typed per received date, each with the figure it showed; they add up to the total. */
-  lines: Array<{ productId: number; countedQuantity: number; seenQuantity: number | null; checked: boolean; note?: string; lots?: Array<{ batchId: number; scope: 'lot' | 'branch'; counted: number; seen: number | null }> }>
+  lines: Array<{ productId: number; countedQuantity: number; seenQuantity: number | null; checked: boolean; /** Only on a total below the figure seen: the saved reason and the counter's own words. */ stock_reason?: string; note?: string; lots?: Array<{ batchId: number; scope: 'lot' | 'branch'; counted: number; seen: number | null }> }>
 }
 export function submitInventoryCheckCounts(scope: InventoryCheckWriteScope, input: InventoryCheckSubmission): Promise<{ item: InventoryCheckSession; receipt: InventoryCheckReceipt; created: boolean; /** Present when the submission named a task: `closed` is always false from a count; `waiting` is true only when this write completed the task and it now waits for approval. */ task?: { id: string; closed: boolean; waiting: boolean }; closedTasks?: string[] }> {
   if (scope.context.sessionId) throw new Error('Counts are submitted from the list, not from inside a session.')
@@ -288,7 +301,9 @@ export function submitInventoryCheckCounts(scope: InventoryCheckWriteScope, inpu
 }
 
 /** Approve, reject or close the open session's submitted count. Approving is repeated with the SAME requestId until the answer says done; closing ends an approval that cannot be finished (no stock moves). */
-export function decideInventoryCheckApproval(scope: InventoryCheckWriteScope, input: { decision: 'approve' | 'reject' | 'close'; requestId: string; /** Approve only: accept these lines and leave the rest open. */ productIds?: number[] }): Promise<InventoryCheckApprovalDecision> {
+/** What the approver says of one line: it stands over the counter's own. */
+export type InventoryCheckLineChoice = { productId: number; stock_reason?: string; found_batch_id?: number; note?: string }
+export function decideInventoryCheckApproval(scope: InventoryCheckWriteScope, input: { decision: 'approve' | 'reject' | 'close'; requestId: string; /** Approve only: accept these lines and leave the rest open. */ productIds?: number[]; /** Approve only. */ choices?: InventoryCheckLineChoice[] }): Promise<InventoryCheckApprovalDecision> {
   if (!scope.context.sessionId) throw new Error('An Inventory session is required.')
   return write(scope, `${sessionPath(scope.context.sessionId)}/approval`, 'POST', input)
 }
@@ -305,18 +320,18 @@ export function changeInventoryCheckSession(scope: InventoryCheckWriteScope, act
 }
 
 /** The branch's count tasks: every open one, then the latest closed ones. 404 while the list switch is off (the page then shows no Tasks). */
-export function readInventoryCheckTasks(branchId: string | number, signal?: AbortSignal, closedPage = 1): Promise<InventoryCheckTasksAnswer> {
-  return apiFetch('GET', appendQuery(`${base}/tasks`, buildQueryString({ branchId, ...(closedPage > 1 ? { closedPage } : {}) })), undefined, undefined, { signal })
+export function readInventoryCheckTasks(branchId: string | number, signal?: AbortSignal, closedPage = 1, scope: InventoryCheckListScope = {}): Promise<InventoryCheckTasksAnswer> {
+  return apiFetch('GET', appendQuery(`${base}/tasks`, buildQueryString({ branchId, ...(closedPage > 1 ? { closedPage } : {}), ...scope })), undefined, undefined, { signal })
 }
 
 /** One event of a task's history (details read). `reason` only on a reopen. */
-export type InventoryCheckTaskEvent = { at: string; code: 'issued' | 'picked_up' | 'handed_back' | 'reopened' | 'waiting_for_approval' | 'approved' | 'closed' | 'closed_without_approval'; by: string | null; reason?: string }
+export type InventoryCheckTaskEvent = { at: string; code: 'issued' | 'picked_up' | 'handed_back' | 'reopened' | 'waiting_for_approval' | 'approved' | 'closed' | 'closed_without_approval'; by: string | null; reason?: string; note?: string; counts?: string[] }
 /**
  * One SET UNIT of a product whose newest count differs from the stock now; sent only to a viewer who may see stock. A 'lot' unit is one received date
  * counted by dates, a 'branch' unit a branch total landing on a lot the Worker chose; `batch_id: null` means no received date (cannot be set here).
  * An older Worker sends no `scope`: such an item is information only.
  */
-export type InventoryCheckStockDifference = { product_id: number; name: string; scope?: 'lot' | 'branch'; batch_id?: number | null; received_at?: string | null; counted: number; stock_now: number; /** A received-date unit: the branch quantity at the read; the one Set of all the product's dates is guarded by it. */ branch_now?: number; seen: number | null; counted_at: string | null;/** Stock moved after the count (or the figure seen is unknown): never set from this count. */ moved_since_count: boolean; /** A branch-total unit that differs: the date figures its Set writes, oldest first. Absent: the Set writes one line on `batch_id`. */ spread?: Array<{ batch_id: number; received_at: string | null; expiry_date: string | null; from: number; to: number }> }
+export type InventoryCheckStockDifference = { product_id: number; name: string; scope?: 'lot' | 'branch'; batch_id?: number | null; received_at?: string | null; counted: number; stock_now: number; /** A received-date unit: the branch quantity at the read; the one Set of all the product's dates is guarded by it. */ branch_now?: number; seen: number | null; counted_at: string | null; /** What the counter said of a lower count: the saved reason (null when the list no longer has it) and the note alone. */ stock_reason?: string | null; note?: string | null; /** Stock moved after the count (or the figure seen is unknown): never set from this count. */ moved_since_count: boolean; /** A branch-total unit that differs: the date figures its Set writes, oldest first. Absent: the Set writes one line on `batch_id`. */ spread?: Array<{ batch_id: number; received_at: string | null; expiry_date: string | null; from: number; to: number }> }
 export type InventoryCheckTaskDetails = {
   task: InventoryCheckTask
   issued: { by: string | null; at: string }
@@ -350,6 +365,11 @@ export function pickupInventoryCheckTask(scope: InventoryCheckWriteScope, taskId
 
 export function releaseInventoryCheckTask(scope: InventoryCheckWriteScope, taskId: string, requestId: string): Promise<{ item: InventoryCheckSession; receipt: InventoryCheckReceipt; released: boolean }> {
   return write(scope, `${taskPath(taskId)}/release`, 'POST', { requestId })
+}
+
+/** Hand a sent count back for a recount, with why: the sent numbers are not used and no stock moves. */
+export function recountInventoryCheckTask(scope: InventoryCheckWriteScope, taskId: string, requestId: string, reason: string): Promise<{ item: InventoryCheckTask; replayed?: boolean }> {
+  return write(scope, `${taskPath(taskId)}/recount`, 'POST', { requestId, reason })
 }
 
 /** Approve a task that waits for approval: it closes; no stock moves. */

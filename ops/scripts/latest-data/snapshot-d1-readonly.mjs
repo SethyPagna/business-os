@@ -239,7 +239,8 @@ export const PII_COLUMNS = Object.freeze({
   delivery_contacts: ['name', 'phone', 'address', 'notes'],
   suppliers: ['phone', 'email', 'address', 'contact_person', 'notes'],
   users: ['username', 'name', 'phone', 'phone_lookup', 'email', 'google_email', 'google_subject'],
-  portal_accounts: ['name', 'phone', 'email'],
+  portal_accounts: ['name', 'phone', 'email', 'telegram_user_id'],
+  portal_member_events: ['user_name', 'note'],
   branches: ['manager'],
   // auth ephemera: destinations, IPs, device names/ids, user agents, lockout keys
   verification_codes: ['target', 'requester_ip'],
@@ -270,6 +271,7 @@ export const PII_COLUMNS = Object.freeze({
   fees: ['created_by_name'],
   file_assets: ['created_by_name'],
   import_jobs: ['created_by_name'],
+  inventory_check_sessions: ['approved_by_name'],
   inventory_movements: ['user_name'],
   loyalty_point_adjustments: ['created_by_name'],
   pending_actions: ['requested_by_name', 'reviewed_by_name'],
@@ -295,6 +297,7 @@ export const PII_COLUMNS = Object.freeze({
   fee_types: ['created_by_name'],
   inventory_check_approvals: ['decided_by_name'],
   inventory_check_events: ['actor_name'],
+  inventory_check_sessions: ['approved_by_name'],
   password_reset_requests: ['device_name'],
   sale_payment_events: ['cashier_name'],
 })
@@ -308,10 +311,15 @@ export const SECRET_COLUMNS = Object.freeze({
   verification_codes: ['code_hash'],
   user_sessions: ['token_hash'],
   portal_sessions: ['token_hash'],
+  portal_telegram_pending: ['ticket_hash'],
   portal_password_resets: ['token_hash'],
   ai_provider_configs: ['api_key_encrypted'],
   google_drive_sync_entries: ['upload_session_url'], // resumable-upload URL is a bearer capability
 })
+
+// Tables whose integer id is itself a person's id (portal_telegram_pending.id is the Telegram user id). The id becomes the
+// row's ordinal in a masked copy: a text token does not fit an INTEGER PRIMARY KEY.
+export const PERSONAL_ID_TABLES = Object.freeze(['portal_telegram_pending'])
 
 // Columns the name-based classifier flags that were reviewed and deliberately
 // kept. (Not flagged, so not listed, but also deliberately kept: branches.name,
@@ -463,6 +471,10 @@ export function createRedactor({ includePii = false, salt = crypto.randomBytes(3
         }
       }
       out[column] = value
+    }
+    if (!includePii && PERSONAL_ID_TABLES.includes(table)) {
+      out.id = ordinal
+      bump(stats.masked, table, 'id')
     }
     return out
   }
@@ -808,6 +820,9 @@ export function buildSqlite(outDir, dumpTables, manifest, { log = console, openD
   // verification effort exists to find. Disable enforcement for the rebuild,
   // then check (informationally) after all rows are in.
   db.exec('PRAGMA foreign_keys = OFF')
+  // The redacted values (a masked Telegram id, a dropped ticket hash) are refused by the table CHECKs that
+  // the captured DDL carries, so CHECKs are off for this local reconstruction too.
+  db.exec('PRAGMA ignore_check_constraints = ON')
 
   for (const t of dumpTables) {
     if (!t.sql) continue

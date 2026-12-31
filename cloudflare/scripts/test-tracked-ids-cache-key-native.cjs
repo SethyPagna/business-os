@@ -92,11 +92,11 @@ const writers = [
   { name: 'stock received into a new lot (batches.ts bumps products)', run: async () => { permit("INSERT INTO product_batches(id,variant_product_id,batch_key,lot_code,received_at,batch_number,unit_cost_usd,is_active) VALUES(50,4,'E','E','2026-10-01',2,3,1); INSERT INTO branch_batch_stock(batch_id,branch_id,quantity) VALUES(50,1,6)"); await cacheOverride.bumpVersion(null, 'products') } },
   { name: 'transfer moves lot A out of branch 1 and into branch 2 (transferOperation.ts bumps products)', run: async () => { permit('UPDATE branch_batch_stock SET quantity=0 WHERE batch_id=10 AND branch_id=1; UPDATE branch_batch_stock SET quantity=10 WHERE batch_id=10 AND branch_id=2'); await cacheOverride.bumpVersion(null, 'products') } },
   { name: 'reset-data / factory reset (system.ts bumps products + inventory)', run: async () => { permit('DELETE FROM branch_batch_stock WHERE batch_id IN (10,20)'); await cacheOverride.bumpVersions(null, ['products', 'inventory']) } },
-  { name: 'real POST /api/inventory/adjust Set lot A 7 -> 0, narrow switch OFF', switchState: 'off', run: () => send(inventory, 'POST', '/adjust', { type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId: 10, quantity: 0, expectedLotQuantity: 7, reason: 'Physical count', client_request_id: 'ck-off-0000001' }) },
-  { name: 'real POST /api/inventory/adjust Set lot A 7 -> 0, narrow switch ON (stock only)', switchState: 'on', declared: true, run: () => send(inventory, 'POST', '/adjust', { type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId: 10, quantity: 0, expectedLotQuantity: 7, reason: 'Physical count', client_request_id: 'ck-on-00000001' }) },
+  { name: 'real POST /api/inventory/adjust Set lot A 7 -> 0, narrow switch OFF', switchState: 'off', run: () => send(inventory, 'POST', '/adjust', { type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId: 10, quantity: 0, expectedLotQuantity: 7, reason: 'Physical count', stock_reason: 'Correction', client_request_id: 'ck-off-0000001' }) },
+  { name: 'real POST /api/inventory/adjust Set lot A 7 -> 0, narrow switch ON (stock only)', switchState: 'on', declared: true, run: () => send(inventory, 'POST', '/adjust', { type: 'set', setScope: 'lot', productId: 1, branchId: 1, batchId: 10, quantity: 0, expectedLotQuantity: 7, reason: 'Physical count', stock_reason: 'Correction', client_request_id: 'ck-on-00000001' }) },
   { name: 'real POST /api/inventory/adjust Set empty lot C 0 -> 5 (a row exists), narrow switch ON (stock only)', switchState: 'on', declared: true, run: () => send(inventory, 'POST', '/adjust', { type: 'set', setScope: 'lot', productId: 3, branchId: 1, batchId: 30, quantity: 5, expectedLotQuantity: 0, reason: 'Physical count', client_request_id: 'ck-on-00000002' }) },
-  { name: 'real PATCH /api/batches/20/branches/1 Set lot B 4 -> 0, narrow switch OFF', switchState: 'off', run: () => send(batches, 'PATCH', '/20/branches/1', { quantity: 0, expectedLotQuantity: 4, reason: 'Physical count', client_request_id: 'ck-patch-off-1' }) },
-  { name: 'real PATCH /api/batches/20/branches/1 Set lot B 4 -> 0, narrow switch ON (stock only)', switchState: 'on', declared: true, run: () => send(batches, 'PATCH', '/20/branches/1', { quantity: 0, expectedLotQuantity: 4, reason: 'Physical count', client_request_id: 'ck-patch-on-01' }) },
+  { name: 'real PATCH /api/batches/20/branches/1 Set lot B 4 -> 0, narrow switch OFF', switchState: 'off', run: () => send(batches, 'PATCH', '/20/branches/1', { quantity: 0, expectedLotQuantity: 4, reason: 'Physical count', stock_reason: 'Correction', client_request_id: 'ck-patch-off-1' }) },
+  { name: 'real PATCH /api/batches/20/branches/1 Set lot B 4 -> 0, narrow switch ON (stock only)', switchState: 'on', declared: true, run: () => send(batches, 'PATCH', '/20/branches/1', { quantity: 0, expectedLotQuantity: 4, reason: 'Physical count', stock_reason: 'Correction', client_request_id: 'ck-patch-on-01' }) },
 ]
 
 // Runs every writer against a given key rule. Returns one row per writer: did the answer change, did the cache serve the previous list, which versions moved.
@@ -171,8 +171,9 @@ async function main() {
   // 2. the complete literal stock-only writer set, pinned by a scan of every bump call site
   const stockOnly = staticCallSiteScan()
   assert.deepEqual(stockOnly, [
-    "lib/saleBulkStatus.ts: ['sales', 'stock']",
-    "routes/sales.ts: ['stock', 'sales']",
+    "lib/saleBulkStatus.ts: ['sales', 'stock', ...productListVersions(moved)]", // stock-only unless a removed product came back or went again
+    "routes/lossSorting.ts: 'stock'", // writes only the group of an old loss: no quantity, no received date, so no answer of this route changes
+    "routes/sales.ts: ['stock', 'sales', ...productListVersions(productNotes)]", // the cancel of one sale: the same
     "routes/sales.ts: ['stock', 'sales']",
     "routes/sales.ts: ['stock', 'sales']",
     "routes/sales.ts: ['stock', 'sales']",
@@ -180,7 +181,7 @@ async function main() {
   // `inventory` is only ever bumped together with `products` (system reset), so a key that dropped it would be observationally equal today: the one equivalent mutant, shown by this scan, not by a row.
   const inventorySites = bumpCallSites((list) => /'inventory'/.test(list))
   assert.ok(inventorySites.length >= 1 && inventorySites.every((site) => /'products'/.test(site)), `every bump of 'inventory' also bumps 'products': ${inventorySites}`)
-  console.log(`PASS call-site scan: ${stockOnly.length} literal stock-only bump sites, all sale writes; ${inventorySites.length} 'inventory' bump sites, every one with 'products'`)
+  console.log(`PASS call-site scan: ${stockOnly.length} literal stock-only bump sites, all sale writes but the sorting of old losses; ${inventorySites.length} 'inventory' bump sites, every one with 'products'`)
 
   // 3. mutants: a key that drops a component that matters must be caught
   const mutants = [

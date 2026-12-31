@@ -1,7 +1,7 @@
 import { normalizePriceValue, priceText } from '../../utils/pricing.ts'
 import { divideMoney4, multiplyMoney4, percentageMoney4, roundMoney2, roundMoney4, sellingPriceCeilCent, settlementRounding4, subtractMoney4, sumMoney4 } from '../../utils/moneyPrecision.ts'
 import { evaluatePromotionPricing, evaluateCartPromotionAdjustments, type PromotionRule } from '../../utils/promotionRules.ts'
-import { capturePricingProduct, capturePricingRule,evaluateCapturedPricingPool, SaleDiscountRefusedError, type CapturedPricingPool, type ExactLinePricing, type PricingSource } from '../../utils/saleItemPricing.ts'
+import { capturePricingProduct, capturePricingRule,evaluateCapturedPricingPool, SaleDiscountRefusedError, type CapturedPricingLine, type CapturedPricingPool, type ExactLinePricing, type PricingSource } from '../../utils/saleItemPricing.ts'
 import { buildProductGroups, compareProductsByNameBranchPriceBarcode } from '../../utils/productGrouping.ts'
 import type { ProductRecord as ProductGroupRecord } from '../../utils/productGrouping.ts'
 import { aggregateInitialOptions } from '../../utils/initials.ts'
@@ -24,6 +24,14 @@ export function posV1Tender(rows: readonly { method: string; usd: string; khr: s
     return { method: row.method.trim(), amount_usd: roundMoney2(row.usd.trim() || '0'), amount_khr: Math.round(Number(row.khr.trim() || '0')) }
   })
   return { details, paidUsd: sumMoney4(details.map(row => row.amount_usd)), paidKhr: sumMoney4(details.map(row => row.amount_khr)) }
+}
+
+/** The payment rows of a sale already sent, as the till shows them; null when the stored request carries none to read. */
+export function sentPaymentRows(body: Record<string, unknown> | undefined) {
+  if (!Array.isArray(body?.payment_details)) return null
+  const text = (value: unknown) => Number(value) > 0 ? String(value) : ''
+  const rows = (body.payment_details as Record<string, unknown>[]).map((row, index) => ({ id: `sent-${index}`, method: String(row?.method ?? ''), usd: text(row?.amount_usd), khr: text(row?.amount_khr) }))
+  return rows.length ? rows : [{ id: 'sent-0', method: '', usd: '', khr: '' }]
 }
 
 /** New-cart preview only. A saved/frozen checkout never enters this helper. */
@@ -500,7 +508,7 @@ export function resolveCartPriceValues(
         product_discount_khr: Math.max(0, subtractMoney4(sellingKhr, evaluated.unit_price_khr)),
       }
     }
-    const wholesale = priceMode === 'wholesale' && (Number(product?.wholesale_price_usd) > 0 || Number(product?.wholesale_price_khr) > 0)
+    const wholesale = priceMode === 'wholesale' && Number(product?.wholesale_price_usd) > 0
     const usd = wholesale ? sellingPriceCeilCent(Number(product?.wholesale_price_usd ?? sellingUsd)) : sellingUsd
     const khr = wholesale ? roundMoney4(Number(product?.wholesale_price_khr ?? multiplyMoney4(usd, exchangeRate))) : sellingKhr
     return { applied_price_usd: usd, applied_price_khr: khr, base_price_usd: usd, base_price_khr: khr, price_mode: wholesale ? 'wholesale' : 'selling' }
@@ -544,7 +552,7 @@ export function resolveCartPriceValues(
   // (a till tab cached from before the deploy) falls through to selling
   // rather than pricing off a column that is now zero everywhere -- which
   // is the honest outcome: it charges full price instead of charging $0.
-  const useWholesale = priceMode === 'wholesale' && (normalizeNumber(product?.wholesale_price_usd) > 0 || normalizeNumber(product?.wholesale_price_khr) > 0)
+  const useWholesale = priceMode === 'wholesale' && normalizeNumber(product?.wholesale_price_usd) > 0
   if (useWholesale) {
     const appliedUsd = normalizePriceValue(product?.wholesale_price_usd ?? product?.selling_price_usd ?? 0, 0)
     const appliedKhr = normalizePriceValue(product?.wholesale_price_khr ?? product?.selling_price_khr ?? usdToKhr(appliedUsd, exchangeRate), 0)
@@ -581,7 +589,22 @@ export type SaleCartLineQuote = ExactLinePricing & {
   pricing_source: PricingSource
   display_price_mode?: 'selling' | 'wholesale'
   selling_price_input_usd?: number
+  /** Taken off by the cashier: the discount, and what a typed price lacks to the shown one (utils/discountLimit.ts). */
+  off_by_hand_usd: number
   pricing_quote: Pick<ExactLinePricing, 'gross_usd' | 'product_discount_usd' | 'manual_discount_usd' | 'total_usd' | 'total_khr'>
+}
+
+/** What was taken off each line by hand: its discount, and for a typed price what is missing to the price that line would show, which is the wholesale price on a
+ * wholesale line and the promotion price while one runs. A typed price above it takes nothing off. A wholesale price of 0 is no price: such a product is sold at its selling price. */
+export function takenOffByHand(pool: CapturedPricingPool, quantities: Record<string, number>, priced: ReadonlyMap<string, ExactLinePricing>): Map<string, { off_by_hand_usd: number; no_shop_price: boolean }> {
+  const hasWholesalePrice = (line: CapturedPricingLine) => Number(line.product.wholesale_price_usd) > 0
+  const isOwnPrice = (line: CapturedPricingLine) => line.selling_price_input_usd != null || (line.source === 'wholesale' && !hasWholesalePrice(line))
+  const shown = pool.lines.some(isOwnPrice) ? evaluateCapturedPricingPool({ ...pool, lines: pool.lines.map((line) => !isOwnPrice(line) ? line : {
+    ...line, selling_price_input_usd: null, manual: { type: 'none', value: 0 }, source: line.display_price_mode === 'wholesale' && hasWholesalePrice(line) ? 'wholesale' : 'promotion' }) }, quantities) : null
+  return new Map(pool.lines.map((line) => {
+    const amounts = priced.get(line.line_key)!, shop = isOwnPrice(line) ? shown!.get(line.line_key)! : null
+    return [line.line_key, shop ? { off_by_hand_usd: Math.max(0, subtractMoney4(shop.total_usd, amounts.total_usd)), no_shop_price: !(shop.gross_usd > 0) } : { off_by_hand_usd: amounts.manual_discount_usd, no_shop_price: false }]
+  }))
 }
 
 /** A client quote is expectation only. The server captures its own authorized
@@ -602,10 +625,12 @@ export function quoteSaleCartLines(cart: readonly ProductRecord[], rules: readon
   })
   const pool: CapturedPricingPool = { version: 1, pool_key: 'client-quote', evaluation_time: new Date(now instanceof Date ? now.getTime() : now).toISOString(), exchange_rate: exchangeRate, rules: rules.map(capturePricingRule), lines }
   // A new basket: a fixed discount over a line's price is refused here, as the Worker will on save.
-  const amounts = evaluateCapturedPricingPool(pool, Object.fromEntries(cart.map(item => [getCartLineId(item), Number((item as Record<string, unknown>).quantity)])), { refuseOversizedFixed: true })
+  const quantities = Object.fromEntries(cart.map(item => [getCartLineId(item), Number((item as Record<string, unknown>).quantity)]))
+  const amounts = evaluateCapturedPricingPool(pool, quantities, { refuseOversizedFixed: true })
+  const offByHand = takenOffByHand(pool, quantities, amounts)
   return new Map(lines.map(line => {
     const amount = amounts.get(line.line_key)!
-    return [line.line_key, { ...amount, client_line_key: line.line_key, pricing_source: line.source,
+    return [line.line_key, { ...amount, client_line_key: line.line_key, pricing_source: line.source, off_by_hand_usd: offByHand.get(line.line_key)!.off_by_hand_usd,
       ...(line.display_price_mode === 'selling' || line.display_price_mode === 'wholesale' ? { display_price_mode: line.display_price_mode } : {}),
       ...(line.selling_price_input_usd == null ? {} : { selling_price_input_usd: line.selling_price_input_usd }),
       pricing_quote: { gross_usd: amount.gross_usd, product_discount_usd: amount.product_discount_usd, manual_discount_usd: amount.manual_discount_usd, total_usd: amount.total_usd, total_khr: amount.total_khr } }]
@@ -739,7 +764,8 @@ export function resolveWholesaleAutoRule(settings: Record<string, unknown> | nul
 
 /** True when this product actually has a wholesale price to fall back on. */
 function hasWholesalePrice(item: ProductRecord | null | undefined): boolean {
-  return normalizeNumber(item?.wholesale_price_usd) > 0 || normalizeNumber(item?.wholesale_price_khr) > 0
+  // A riel figure alone would ring the line up at $0: it is no wholesale price.
+  return normalizeNumber(item?.wholesale_price_usd) > 0
 }
 
 /**
@@ -998,4 +1024,9 @@ export function findCheckoutBlocker(
 export function resolveChangeExchangeRate(rawSetting: unknown, mainRate: number): number {
   const parsed = parseFloat(String(rawSetting ?? '').trim())
   return Number.isFinite(parsed) && parsed > 0 ? parsed : mainRate
+}
+
+/** A line that went in at $0 because the product has a riel price and no dollar price. */
+export function addsNothingForWantOfDollars(product: ProductRecord | null | undefined, appliedUsd: unknown): boolean {
+  return !(Number(appliedUsd) > 0) && !(Number(product?.selling_price_usd) > 0) && Number(product?.selling_price_khr) > 0
 }

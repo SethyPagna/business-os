@@ -1,4 +1,4 @@
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { getDb } from '../lib/db'
 import { hashPassword, spendFailedSignInFloor, upgradePasswordHash, verifyPassword, verifySignInPassword } from '../lib/passwordHash'
 import { failedSignInFloor, noteLegacyBcryptSeen, noteLegacyBcryptUpgraded } from '../lib/failedSignInCost'
@@ -7,7 +7,7 @@ import type { SessionUser } from '../lib/auth'
 import { issuePasswordResetLink, consumePasswordResetLink, normalizeEmail, isEmailConfigured } from '../lib/verification'
 import { audit } from '../lib/audit'
 import { storedOrganizationStillOwns } from '../lib/offlineSaleOwnership'
-import { encryptSecret, decryptSecret, MissingEncryptionKeyError } from '../lib/secretCrypto'
+import { encryptSecret, decryptSecret, upgradeLegacySecret, MissingEncryptionKeyError } from '../lib/secretCrypto'
 import { generateTotpSecret, verifyTotpStep } from '../lib/totp'
 import { isOtpStepReplayed, markOtpStepUsed } from '../lib/otpReplay'
 import { isAdminControlUser } from '../lib/permissions'
@@ -21,7 +21,8 @@ import { requireJsonSameOriginCredentialPost } from '../lib/requestBodyGuard'
 // The OTP login-challenge binding -- see lib/otpChallenge.ts's comment for
 // the Part-77 finding it closes.
 import { issueOtpChallenge, isLiveOtpChallenge, consumeOtpChallenge } from '../lib/otpChallenge'
-import { recordFailedLogin, getLoginLockoutState, clearLoginLockout, otpLockoutKey, userIdLockoutKey, worstLockoutState, perNetworkLockoutKey } from '../lib/loginLockout'
+import { recordFailedLogin, getLoginLockoutState, clearLoginLockout, otpLockoutKey, userIdLockoutKey, worstLockoutState, perNetworkLockoutKey, typedNameKey } from '../lib/loginLockout'
+import { recordFailedSignIn, type FailedSignIn } from '../lib/signInFailureLog'
 import { requiresDeviceApproval, checkDeviceTrust, type DeviceTrustWaitUntil } from '../lib/deviceTrust'
 import { adoptSessionDeviceCookie, isCookieVerifiedDevice, issueDeviceTicket, pinDeviceAfterGate, readDeviceTicket, resolveDeviceId } from '../lib/deviceCookie'
 import {
@@ -43,6 +44,19 @@ import type { Env } from '../index'
 // The request's waitUntil for work the response must not wait on; undefined where no ExecutionContext exists (tests).
 function requestWaitUntil(c: { executionCtx: { waitUntil(work: Promise<unknown>): void } }): DeviceTrustWaitUntil | undefined {
   try { const ctx = c.executionCtx; return (work) => ctx.waitUntil(work) } catch { return undefined }
+}
+
+// One failed sign-in into the history (lib/signInFailureLog.ts), after the answer: its time never shows whether an account exists.
+async function noteFailedSignIn(c: Context<{ Bindings: Env; Variables: { user: SessionUser } }>, failure: Pick<FailedSignIn, 'step' | 'account' | 'deviceName' | 'deviceTz'>): Promise<void> {
+  const work = recordFailedSignIn(c.env, {
+    ...failure,
+    ip: c.req.header('cf-connecting-ip'),
+    country: c.req.header('cf-ipcountry'),
+    userAgent: c.req.header('user-agent'),
+  })
+  const later = requestWaitUntil(c)
+  if (later) later(work)
+  else await work
 }
 
 const app = new Hono<{ Bindings: Env; Variables: { user: SessionUser } }>()
@@ -206,9 +220,15 @@ app.use('/password-reset/*', requireJsonSameOriginCredentialPost)
 app.use('/oauth/start', requireJsonSameOriginCredentialPost)
 app.use('/device-status', requireJsonSameOriginCredentialPost)
 
+// The cookie of the new sign-in takes the place of the one this browser had. Nobody can sign that one out any more, so it ends
+// here. The new sign-in never fails because of it.
+async function endReplacedSignIn(c: Context<{ Bindings: Env; Variables: { user: SessionUser } }>): Promise<void> {
+  try { await revokeSession(c) } catch (error) { console.warn('[auth] the replaced sign-in was not ended', error) }
+}
+
 app.post('/login', async (c) => {
-  const body = await c.req.json<{ username: string; password: string; sessionDuration?: string; deviceName?: string; deviceId?: string; deviceTz?: string }>()
-  if (!body.username || !body.password) {
+  const body = await c.req.json<{ username: string; password: string; sessionDuration?: string; deviceName?: string; deviceId?: string; deviceTz?: string }>().catch(() => null)
+  if (typeof body?.username !== 'string' || typeof body.password !== 'string' || !body.username || !body.password) {
     return c.json({ error: 'Username and password are required', code: 'credentials_required' }, 400)
   }
 
@@ -229,7 +249,8 @@ app.post('/login', async (c) => {
   // since that window resets on its own and doesn't escalate the wait.
   // Checked before the DB credential lookup for the same reason as the IP
   // limit above -- a locked account shouldn't get a password compare at all.
-  const typedLockoutKey = perNetworkLockoutKey(body.username, ip)
+  const typedKey = await typedNameKey(c.env, body.username)
+  const typedLockoutKey = perNetworkLockoutKey(typedKey, ip)
   const lockoutState = await getLoginLockoutState(c.env, typedLockoutKey)
   // Before any account is looked up or written: every identifier gets the same answer.
   if (lockoutState.moving) return c.json(MOVE_REFUSAL, 503)
@@ -300,7 +321,7 @@ app.post('/login', async (c) => {
     if (candidates && candidates.length === 1) user = candidates[0]
   }
 
-  const userLimitKey = `user:${body.username.trim().toLowerCase()}@${network}`
+  const userLimitKey = `user:${typedKey}@${network}`
   const userLimit = await peekRateLimit(c.env, 'auth:login_user', userLimitKey, LOGIN_USER_LIMIT_MAX, LOGIN_USER_LIMIT_WINDOW_MS)
   if (!userLimit.allowed) {
     return c.json({ error: 'Too many login attempts for this account. Please try again later.', code: 'login_rate_limited_account' }, 429)
@@ -353,6 +374,7 @@ app.post('/login', async (c) => {
     const failure = resolvedLockoutKey
       ? worstLockoutState(typedFailure, await recordFailedLogin(c.env, resolvedLockoutKey))
       : typedFailure
+    await noteFailedSignIn(c, { step: 'password', account: user ?? null, deviceName: body.deviceName, deviceTz: body.deviceTz })
     if (failure.locked) {
       return c.json({
         error: `Too many failed login attempts. Please wait ${failure.retryAfterSeconds} seconds and try again.`,
@@ -425,6 +447,7 @@ app.post('/login', async (c) => {
     deviceId = (await resolveDeviceId(c, user.id, body.deviceId)) || body.deviceId
     echoedDeviceId = deviceId
     const trustCheck = await checkDeviceTrust(c.env, user.id, deviceId, {
+      userName: user.username,
       deviceName: body.deviceName,
       userAgent: c.req.header('user-agent'),
       ip,
@@ -491,6 +514,7 @@ app.post('/login', async (c) => {
     userAgent: c.req.header('user-agent'),
     ip: c.req.header('cf-connecting-ip') || undefined,
   })
+  await endReplacedSignIn(c)
   setSessionCookie(c, session.token, session.expiresAt)
 
   return c.json({
@@ -687,9 +711,13 @@ app.post('/password-reset/email', async (c) => {
   const connectingIp = c.req.header('cf-connecting-ip')
   const requesterIp = connectingIp ? clientNetworkKey(connectingIp) : null
   if (user?.email) {
-    await issuePasswordResetLink(c.env, user.id, normalizeEmail(user.email), String(body.redirectTo || ''), requesterIp)
-    // Deliberately not branching on { issued, sent } here -- see comment
-    // above on why the response can't vary with account/rate-limit state.
+    // Not branching on { issued, sent } -- see above -- and not waited for either: only a real account
+    // has an email to send, so an answer that waits for it tells by its time that the account exists.
+    const sending = issuePasswordResetLink(c.env, user.id, normalizeEmail(user.email), String(body.redirectTo || ''), requesterIp)
+      .then(() => {}, (error) => { console.error('[auth] the reset link could not be made', (error as Error)?.name || 'error') })
+    const waitUntil = requestWaitUntil(c)
+    if (waitUntil) waitUntil(sending)
+    else await sending
   }
 
   return c.json(GENERIC_RESET_REQUEST_RESPONSE)
@@ -725,7 +753,7 @@ app.post('/password-reset/admin-request', async (c) => {
   const ip = getClientIp(c.req.raw)
   const ipLimit = await checkRateLimit(c.env, 'auth:password_reset_admin_ip', clientNetworkKey(ip), ADMIN_RESET_REQUEST_IP_MAX, ADMIN_RESET_REQUEST_WINDOW_MS)
   if (!ipLimit.allowed) return c.json(ADMIN_RESET_REQUEST_RESPONSE)
-  const identifierLimit = await checkRateLimit(c.env, 'auth:password_reset_admin_identifier', identifier.toLowerCase(), ADMIN_RESET_REQUEST_IDENTIFIER_MAX, ADMIN_RESET_REQUEST_WINDOW_MS)
+  const identifierLimit = await checkRateLimit(c.env, 'auth:password_reset_admin_identifier', await typedNameKey(c.env, identifier), ADMIN_RESET_REQUEST_IDENTIFIER_MAX, ADMIN_RESET_REQUEST_WINDOW_MS)
   if (!identifierLimit.allowed) return c.json(ADMIN_RESET_REQUEST_RESPONSE)
 
   const db = getDb(c.env)
@@ -790,11 +818,10 @@ app.post('/password-reset/complete', async (c) => {
   if (!user) return c.json({ success: false, error: 'Account no longer available' }, 400)
 
   const passwordHash = await hashPassword(newPassword, c.env)
-  await db.prepare('UPDATE users SET password = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run([passwordHash, user.id])
-  await setPasswordMustChange(db, user.id, false)
   // Reset means "I may have lost control of this account" -- every
   // existing session (including any an attacker holds) should stop working.
-  await db.prepare('UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP WHERE user_id = ? AND revoked_at IS NULL').run([user.id])
+  await revokeUserSessions(c.env, user.id, { change: [{ sql: 'UPDATE users SET password = @password, updated_at = CURRENT_TIMESTAMP WHERE id = @id', params: { password: passwordHash, id: user.id } }] })
+  await setPasswordMustChange(db, user.id, false)
   await audit(c.env, user.id, user.name, 'password_reset', 'user', user.id, { via: 'email_link' })
 
   return c.json({ success: true, username: user.username, name: user.name })
@@ -830,6 +857,15 @@ app.get('/otp/status/:id', requireAuth, async (c) => {
   if (!canManageOtpTarget(actor, target)) return c.json({ error: 'No permission' }, 403)
   return c.json({ otpEnabled: !!target.otp_enabled })
 })
+
+// A two-step secret stored before the shop had its encryption key is readable in the database. The first right code encrypts it;
+// the sign-in never waits on that or fails with it.
+async function lockLegacyOtpSecret(env: Env, userId: number, stored: string): Promise<void> {
+  try {
+    const locked = await upgradeLegacySecret(stored, env.APP_ENCRYPTION_KEY)
+    if (locked) await getDb(env).prepare('UPDATE users SET otp_secret = @locked WHERE id = @id AND otp_secret = @stored').run({ locked, id: userId, stored })
+  } catch (error) { console.warn('[auth] a two-step secret stays as it was', String((error as Error)?.message || error).slice(0, 160)) }
+}
 
 // POST /api/auth/otp/verify -- second step of login for OTP-enabled
 // accounts. Public (no session yet), so it's rate-limited both per-IP and
@@ -877,7 +913,7 @@ app.post('/otp/verify', async (c) => {
   // counts like a wrong password, and a locked account waits here too. Also
   // keyed on the account id (P2-1), the key every sign-in alias shares. Both
   // are scoped to this network like /login (S-auth4d).
-  const usernameLockoutKey = perNetworkLockoutKey(user.username, ip)
+  const usernameLockoutKey = perNetworkLockoutKey(await typedNameKey(c.env, user.username), ip)
   const accountLockoutKey = perNetworkLockoutKey(userIdLockoutKey(user.id), ip)
   // A right password clears the two above; the codes keep a count that only a finished sign-in clears.
   const codeLockoutKey = perNetworkLockoutKey(otpLockoutKey(user.id), ip)
@@ -909,6 +945,7 @@ app.post('/otp/verify', async (c) => {
       await recordFailedLogin(c.env, accountLockoutKey),
       await recordFailedLogin(c.env, codeLockoutKey),
     )
+    await noteFailedSignIn(c, { step: 'code', account: user, deviceName: body.deviceName, deviceTz: body.deviceTz })
     if (failure.locked) {
       return c.json({
         error: `Too many failed login attempts. Please wait ${failure.retryAfterSeconds} seconds and try again.`,
@@ -930,6 +967,7 @@ app.post('/otp/verify', async (c) => {
     deviceId = (await resolveDeviceId(c, user.id, body.deviceId)) || body.deviceId
     echoedDeviceId = deviceId
     const trustCheck = await checkDeviceTrust(c.env, user.id, deviceId, {
+      userName: user.username,
       deviceName: body.deviceName,
       userAgent: c.req.header('user-agent'),
       ip,
@@ -961,6 +999,7 @@ app.post('/otp/verify', async (c) => {
   await clearLoginLockout(c.env, codeLockoutKey)
   await markOtpStepUsed(c.env, user.id, matchedStep as number)
   await consumeOtpChallenge(c.env, body.otpChallenge)
+  await lockLegacyOtpSecret(c.env, user.id, user.otp_secret)
   await audit(c.env, user.id, user.username, 'login', 'user', user.id, { username: user.username, method: 'otp' })
 
   const session = await createSession(c.env, user.id, {
@@ -972,6 +1011,7 @@ app.post('/otp/verify', async (c) => {
     userAgent: c.req.header('user-agent'),
     ip: c.req.header('cf-connecting-ip') || undefined,
   })
+  await endReplacedSignIn(c)
   setSessionCookie(c, session.token, session.expiresAt)
   // role_code/role_permissions ride along for the same self-sufficiency
   // reason POST /login returns them (see its comment): most accounts hold
@@ -1193,15 +1233,14 @@ app.post('/otp/recover', requireAuth, async (c) => {
   const target = await getOtpTargetUser(c.env, targetId)
   if (!target) return c.json({ error: 'User not found' }, 404)
 
-  const db = getDb(c.env)
-  await db.prepare(`
-    UPDATE users
-    SET otp_enabled = 0, otp_secret = NULL, otp_pending_secret = NULL, otp_pending_created_at = NULL, updated_at = CURRENT_TIMESTAMP
-    WHERE id = ?
-  `).run([target.id])
   // Revoke ALL, no keep: the target is always another user (self is refused
   // above), and a lost second factor makes every open session suspect.
-  await revokeUserSessions(c.env, target.id)
+  await revokeUserSessions(c.env, target.id, { change: [{
+    sql: `UPDATE users
+    SET otp_enabled = 0, otp_secret = NULL, otp_pending_secret = NULL, otp_pending_created_at = NULL, updated_at = CURRENT_TIMESTAMP
+    WHERE id = @id`,
+    params: { id: target.id },
+  }] })
   await audit(c.env, actor.id, actor.username, 'otp_recovery_reset', 'user', target.id, {
     target_user: target.username,
     target_was_otp_enabled: !!target.otp_enabled,
@@ -1372,7 +1411,7 @@ async function updateLocalUserGoogleIdentity(env: Env, userId: number, googleUse
 // cannot link at all -- this route is not behind requireAuth, so that gate
 // is repeated here and at the callback.
 app.post('/oauth/start', async (c) => {
-  const body = await c.req.json<{ provider?: string; mode?: string; organization?: string; redirectTo?: string; deviceId?: string; deviceName?: string; currentPassword?: string }>().catch(() => ({} as Record<string, string>))
+  const body = await c.req.json<{ provider?: string; mode?: string; organization?: string; redirectTo?: string; deviceId?: string; deviceName?: string; sessionDuration?: string; currentPassword?: string }>().catch(() => ({} as Record<string, string>))
   if (trim(body.provider || 'google').toLowerCase() !== 'google') {
     return c.json({ error: 'Only Google login is supported.' }, 400)
   }
@@ -1413,6 +1452,7 @@ app.post('/oauth/start', async (c) => {
     // from any unrecognized device/browser with no approval step.
     deviceId: body.deviceId,
     deviceName: body.deviceName,
+    sessionDuration: body.sessionDuration,
   })
   if (!result.success) return c.json({ error: result.error || 'Failed to start OAuth flow' }, 400)
   // The PKCE verifier stays with this browser (HttpOnly cookie), never in `state`.
@@ -1572,6 +1612,7 @@ app.get('/oauth/callback', async (c) => {
       if (localUser && requiresDeviceApproval(localUser)) {
         oauthDeviceId = (await resolveDeviceId(c, localUser.id, statePayload.deviceId)) || statePayload.deviceId
         const trustCheck = await checkDeviceTrust(c.env, localUser.id, oauthDeviceId, {
+          userName: localUser.username,
           deviceName: statePayload.deviceName || 'Google OAuth',
           userAgent: c.req.header('user-agent'),
           ip: c.req.header('cf-connecting-ip') || undefined,
@@ -1612,6 +1653,7 @@ app.get('/oauth/callback', async (c) => {
       }
 
       if (!localUser) {
+        await noteFailedSignIn(c, { step: 'google', account: null, deviceName: statePayload.deviceName })
         callbackPayload = { success: false, error: 'No active local account is linked to this Google account yet. Sign in with your password first, then link Google from My Profile.' }
       } else if (deviceGate.blocked) {
         callbackPayload = deviceGate.payload
@@ -1637,7 +1679,8 @@ app.get('/oauth/callback', async (c) => {
       } else {
         const synced = await updateLocalUserGoogleIdentity(c.env, localUser.id, googleUser)
         await audit(c.env, synced.id, synced.username, 'login', 'user', synced.id, { method: 'google', email: googleUser.email, google_subject: googleSubject })
-        const session = await createSession(c.env, synced.id, { deviceName: statePayload.deviceName || 'Google OAuth', deviceId: oauthDeviceId, shopDeviceId: oauthShopDeviceId, userAgent: c.req.header('user-agent') || undefined, ip: c.req.header('cf-connecting-ip') || undefined })
+        const session = await createSession(c.env, synced.id, { sessionDuration: statePayload.sessionDuration || undefined, deviceName: statePayload.deviceName || 'Google OAuth', deviceId: oauthDeviceId, shopDeviceId: oauthShopDeviceId, userAgent: c.req.header('user-agent') || undefined, ip: c.req.header('cf-connecting-ip') || undefined })
+        await endReplacedSignIn(c)
         setSessionCookie(c, session.token, session.expiresAt)
         callbackPayload = { success: true, provider: 'google', user: { ...buildUserPayload(synced), must_change_password: (await accountMustChangePassword(c.env, synced.id)) ? 1 : 0 }, sessionExpiresAt: session.expiresAt, authMode: 'cookie', ...(requiresDeviceApproval(localUser) ? { deviceId: oauthDeviceId } : {}) }
       }

@@ -4,6 +4,7 @@ import { knownCost } from '../../../utils/costDisplay.ts'
 import { normalizeProductGallery } from './productGalleryHelpers.ts'
 import { branchRuleErrorKey } from '../../../api/branchRuleErrors.ts'
 import { stockFailureText } from '../../../utils/stockAdjustOutcome.ts'
+import { runConcurrentTasks } from '../../../utils/bulkOps.ts'
 
 type StockAdjustmentType = 'add' | 'remove'
 
@@ -208,32 +209,151 @@ export function stripProductStockFields<T extends Record<string, unknown>>(paylo
   return next
 }
 
+// The values the person saw, for the fields an edit sends. The server judges those fields one by one instead of the
+// row's time stamp (every sale moves it), and refuses only when one of them really changed meanwhile.
+export function withSeen(payload: ProductUpdates, opened: object | null | undefined): ProductUpdates {
+  if (!opened) return payload
+  return { ...payload, seen: Object.fromEntries(Object.keys(payload).filter((key) => Object.prototype.hasOwnProperty.call(opened, key)).map((key) => [key, (opened as ProductUpdates)[key]])) }
+}
+
+export interface ProductClash { field: string; mine: unknown; theirs: unknown }
+
+// Saves an edit; when the server says somebody else changed a field it writes, the person sees both values and chooses:
+// theirs stay and the rest is saved, or theirs are replaced by theirs own choice. Answers with what was finally sent.
+export async function saveResolvingClashes<T, R extends object>(
+  payload: ProductUpdates,
+  opened: R | null,
+  deps: {
+    send: (body: ProductUpdates) => Promise<T>
+    latest: () => Promise<ProductRecord | null | undefined>
+    choose: (clashes: ProductClash[], keep: 'mine' | 'theirs') => Promise<boolean>
+  },
+): Promise<{ response: T; body: ProductUpdates; seen: R | null }> {
+  let body = payload
+  let seen = opened
+  for (let round = 0; ; round++) {
+    try {
+      return { response: await deps.send(withSeen(body, seen)), body, seen }
+    } catch (error) {
+      const refusal = error as { changed?: Array<{ field: string }> | null; code?: string } | null
+      if (!seen || round >= 3 || (!refusal?.changed?.length && refusal?.code !== 'write_conflict')) throw error
+      const current = await deps.latest() as ProductUpdates | null | undefined
+      if (!current) throw error
+      // A refusal by the time stamp names no field: compare the newest row with the one the form opened with.
+      const opening = seen as ProductUpdates
+      const changed = refusal?.changed?.length ? refusal.changed : Object.keys(body)
+        .filter((field) => !['updated_at', 'stock_quantity', 'expectedUpdatedAt'].includes(field) && Object.prototype.hasOwnProperty.call(opening, field) && Object.prototype.hasOwnProperty.call(current, field)
+          && JSON.stringify(current[field] ?? '') !== JSON.stringify(opening[field] ?? ''))
+        .map((field) => ({ field }))
+      if ('expectedUpdatedAt' in body) body = { ...body, expectedUpdatedAt: current.updated_at }
+      // Nothing the form writes differs (a sale moved the stamp): send again, asking nothing.
+      if (!changed.length) continue
+      const clashes = changed.map(({ field }) => ({ field, mine: body[field], theirs: current[field] }))
+      const theirs = Object.fromEntries(changed.map(({ field }) => [field, current[field]]))
+      if (changed.some(({ field }) => field === 'image_gallery')) theirs.image_path = current.image_path
+      if (await deps.choose(clashes, 'mine')) seen = { ...seen, ...theirs }
+      else if (await deps.choose(clashes, 'theirs')) {
+        seen = { ...seen, ...theirs }
+        body = { ...body, ...theirs }
+      } else throw error
+    }
+  }
+}
+
+// The row as a bulk action left it: the fields it sent (the server keeps a cost and its purchase twin as one figure).
+export function withUpdates<T extends object>(snapshot: T, updates: ProductUpdates): T {
+  const next: ProductUpdates = { ...(snapshot as ProductUpdates), ...updates }
+  for (const currency of ['usd', 'khr']) if (`cost_price_${currency}` in updates) next[`purchase_price_${currency}`] = updates[`cost_price_${currency}`]
+  return next as T
+}
+
+// Restorable fields buildProductWritePayload does not carry: without them an Undo left a discount or expiry on.
+const RESTORE_EXTRA_FIELDS = ['discount_enabled', 'discount_type', 'discount_percent', 'discount_amount_usd', 'discount_amount_khr', 'discount_label', 'discount_badge_color', 'discount_starts_at', 'discount_ends_at', 'expiry_date', 'expiry_alert_days']
+
+// The other products a carried rename renamed, as the server listed them with the names they had: Undo gives each its own
+// back, only while it still holds the new one. Null when the server listed none, so no Undo can put them all back.
+export function carriedRenameSnapshots(rows: unknown, editedId: number, newName: unknown): { before: Array<{ id: number; name: string }>; after: Array<{ id: number; name: string }> } | null {
+  if (!Array.isArray(rows)) return null
+  const others = (rows as Array<{ id?: unknown; name?: unknown }>).filter((row) => Number(row?.id) > 0 && Number(row.id) !== editedId)
+  return {
+    before: others.map((row) => ({ id: Number(row.id), name: String(row.name ?? '') })),
+    after: others.map((row) => ({ id: Number(row.id), name: String(newName ?? '') })),
+  }
+}
+
+// One Undo or Redo of one product: only what the action changed (`only` narrows it to the fields the action sent), the
+// values to put back, and in `seen` the values the action wrote. Null when there is nothing to put back.
+export function buildProductRestorePayload(
+  target: ProductRecord,
+  written: ProductRecord,
+  build: (snapshot: ProductRecord) => ProductUpdates,
+  only?: string[],
+): ProductUpdates | null {
+  const read = (snapshot: ProductRecord) => stripProductStockFields({
+    ...Object.fromEntries(RESTORE_EXTRA_FIELDS.map((key) => [key, (snapshot as ProductUpdates)[key]]).filter(([, value]) => value !== undefined)),
+    ...build(snapshot),
+  })
+  const back = read(target)
+  const wrote = read(written)
+  const wanted = only && new Set(only.flatMap((key) => [key, key.replace(/^cost_price_/, 'purchase_price_'), key.replace(/^purchase_price_/, 'cost_price_'), key === 'image_path' ? 'image_gallery' : key]))
+  const changed = Object.keys(back).filter((key) => key !== 'userId' && key !== 'userName' && (!wanted || wanted.has(key))
+    && JSON.stringify(back[key] ?? null) !== JSON.stringify(wrote[key] ?? null))
+  if (!changed.length) return null
+  if (changed.includes('image_gallery') && !changed.includes('image_path')) changed.push('image_path')
+  return {
+    ...Object.fromEntries(changed.map((key) => [key, back[key]])),
+    seen: Object.fromEntries(changed.map((key) => [key, wrote[key] ?? null])),
+    restore: true,
+    userId: back.userId,
+    userName: back.userName,
+  }
+}
+
+export interface ProductRestoreKept {
+  id: number
+  name: string
+  changes: Array<{ field: string; to?: unknown }>
+}
+
 export interface ProductSnapshotFieldRestoreDeps {
   fetchProductsByIds: (ids: number[]) => Promise<ProductRecord[] | null | undefined>
-  buildPayload: (snapshot: ProductRecord) => Promise<Record<string, unknown>> | Record<string, unknown>
+  buildPayload: (snapshot: ProductRecord) => ProductUpdates
   updateProduct: (productId: number, payload: Record<string, unknown>) => Promise<unknown>
 }
 
-// Writes each snapshot's product fields back, against the version read just
-// now, and nothing else. Returns how many products were written; throws the
-// first failure after every product has been tried.
-export async function restoreProductSnapshotFields(snapshots: ProductRecord[] = [], deps: ProductSnapshotFieldRestoreDeps): Promise<number> {
-  const ids = [...new Set(snapshots.map((snapshot) => Number(snapshot?.id || 0)).filter((id) => Number.isInteger(id) && id > 0))]
-  if (!ids.length) return 0
-  const latest = await deps.fetchProductsByIds(ids)
-  const latestById = new Map((latest || []).map((product) => [Number(product?.id || 0), product]))
-  const results = await Promise.allSettled(snapshots.map(async (snapshot) => {
-    const productId = Number(snapshot?.id || 0)
-    const current = latestById.get(productId)
-    if (!current) return 0
-    const payload = stripProductStockFields(await deps.buildPayload(snapshot))
-    payload.expectedUpdatedAt = current.updated_at || undefined
-    await deps.updateProduct(productId, payload)
-    return 1
-  }))
-  const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
-  if (failure) throw (failure.reason || new Error('Failed to restore products'))
-  return results.reduce((sum, result) => sum + (result.status === 'fulfilled' ? result.value : 0), 0)
+// Undo (targets = before, written = after) or Redo (the two the other way round). The server writes a field only where the
+// product still holds what the action wrote, and answers with what it kept. Returns how many products were put back and
+// what stayed; throws the first failure after every product has been tried, with `notRestored`, `restored` and `kept` on it.
+export async function restoreProductSnapshotFields(
+  targets: ProductRecord[],
+  written: ProductRecord[],
+  deps: ProductSnapshotFieldRestoreDeps,
+  only?: (productId: number) => string[] | undefined,
+): Promise<{ restored: number; kept: ProductRestoreKept[] }> {
+  const ids = [...new Set(targets.map((snapshot) => Number(snapshot?.id || 0)).filter((id) => Number.isInteger(id) && id > 0))]
+  const kept: ProductRestoreKept[] = []
+  if (!ids.length) return { restored: 0, kept }
+  const present = new Set((await deps.fetchProductsByIds(ids) || []).map((product) => Number(product?.id || 0)))
+  const writtenById = new Map(written.map((snapshot) => [Number(snapshot?.id || 0), snapshot]))
+  // A few at a time: hundreds sent together wait past their own time limit.
+  const run = await runConcurrentTasks(targets, async (target: ProductRecord) => {
+    const productId = Number(target?.id || 0)
+    const after = writtenById.get(productId)
+    if (!after) return 0
+    if (!present.has(productId)) {
+      kept.push({ id: productId, name: String((target as ProductUpdates).name || `#${productId}`), changes: [{ field: 'removed' }] })
+      return 0
+    }
+    const payload = buildProductRestorePayload(target, after, deps.buildPayload, only?.(productId))
+    if (!payload) return 0
+    const response = await deps.updateProduct(productId, payload) as { success?: boolean; error?: string; unchanged?: boolean; kept?: ProductRestoreKept['changes'] } | undefined
+    if (response?.success === false) throw new Error(response.error || 'Failed to restore product')
+    if (response?.kept?.length) kept.push({ id: productId, name: String((target as ProductUpdates).name || `#${productId}`), changes: response.kept })
+    return response?.unchanged ? 0 : 1
+  })
+  const restored = run.successes.reduce((sum, result) => sum + Number(result.value), 0)
+  if (run.failures.length) throw Object.assign((run.failures[0].error || new Error('Failed to restore products')) as Error, { notRestored: run.failures.length, restored, kept })
+  return { restored, kept }
 }
 
 export function buildProductBranchStockAdjustments(snapshot: ProductRecord = {}, currentProduct: ProductRecord = {}): BranchStockAdjustment[] {
@@ -513,6 +633,18 @@ export function buildProductBulkPriceAdjustments(
   return results
 }
 
+/** Products a cut would leave with a selling or wholesale price of 0: the cut is refused, as on the whole catalogue (routes/products.ts). */
+export function countPricesCutToZero(products: ProductRecord[] = [], adjustment: BulkPriceAdjustment): number {
+  if (adjustment?.direction !== 'decrease') return 0
+  const magnitude = Math.abs(toFiniteNumber(adjustment.amount, 0))
+  if (!magnitude) return 0
+  return products.filter((product) => (adjustment.fields || []).some((field) => {
+    if (isPurchasePriceField(field)) return false
+    const current = toFiniteNumber(product?.[field], 0)
+    return current > 0 && roundCatalogPrice(current - magnitude, field) <= 0
+  })).length
+}
+
 /** How many products a given adjustment would actually change. For preview text. */
 export function countProductBulkPriceAdjustments(
   products: ProductRecord[] = [],
@@ -553,4 +685,35 @@ export function resolveRestoredProductParentId(
   if (!deletedIdSet.has(originalParentId)) return originalParentId
   const restoredParentId = Number(restoredIdMap.get(originalParentId) || 0)
   return Number.isFinite(restoredParentId) && restoredParentId > 0 ? restoredParentId : 0
+}
+
+// What the form writes for a figure the row does not hold: not a change of the person's.
+const FORM_EMPTY: Record<string, unknown> = { discount_enabled: 0, discount_type: 'percent', discount_percent: 0, discount_amount_usd: 0,
+  discount_amount_khr: 0, discount_badge_color: '#e11d48', low_stock_threshold: 10, out_of_stock_threshold: 0, expiry_alert_days: 30 }
+// Each is one thing: one part changed by the person keeps all of theirs, so a clash is asked and never mixed.
+const ONE_THING = [['discount_enabled', 'discount_type', 'discount_percent', 'discount_amount_usd', 'discount_amount_khr', 'discount_label', 'discount_badge_color', 'discount_starts_at', 'discount_ends_at'], ['image_path', 'image_gallery'], ['selling_price_usd', 'selling_price_khr'], ['wholesale_price_usd', 'wholesale_price_khr']]
+// Not the row's figures: stock has its own writers, the rest only steers the save.
+const NEVER_TAKEN = new Set(['id', 'stock_quantity', 'updated_at', 'expectedUpdatedAt', 'client_request_id', 'userId', 'userName'])
+
+function leftAsOpened(typed: unknown, was: unknown, field: string): boolean {
+  // A sale price left empty reads 0. A cost does not: unknown and free differ.
+  if (/^(selling|wholesale)_price_/.test(field)) return (Number(typed) || 0) === (Number(was) || 0)
+  const plain = (value: unknown) => value === undefined || value === null || value === '' ? FORM_EMPTY[field] ?? '' : value
+  const [a, b] = [plain(typed), plain(was)]
+  if (typeof a === 'object' || typeof b === 'object') return JSON.stringify(a) === JSON.stringify(b)
+  return String(a) === String(b) || (a !== '' && b !== '' && Number(a) === Number(b))
+}
+
+/** A field the person left as the form opened it takes the row's present value, so a change somebody else saved meanwhile is not written over. */
+export function keepNewerUntouched<F extends object>(form: F, opened: object | null | undefined, current: object | null | undefined): F {
+  const was = opened as Record<string, unknown> | null | undefined
+  const now = current as Record<string, unknown> | null | undefined
+  if (!was?.id || !now || Number(was.id) !== Number(now.id)) return form
+  const out = { ...form } as Record<string, unknown>
+  const touched = new Set(Object.keys(out).filter((field) => !leftAsOpened(out[field], was[field], field)))
+  for (const group of ONE_THING) if (group.some((field) => touched.has(field))) for (const field of group) touched.add(field)
+  for (const field of Object.keys(out)) {
+    if (field in now && !touched.has(field) && !NEVER_TAKEN.has(field) && !field.startsWith('__')) out[field] = now[field]
+  }
+  return out as F
 }

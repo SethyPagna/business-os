@@ -8,6 +8,7 @@ import { useMobileSectionNavMode } from '../../utils/sectionNavPreference.ts'
 import { useIsCompactViewport } from '../../utils/useViewport.ts'
 import { APP_NAVIGATION_EVENT, isAdminHostname } from '../../app/pathRouting.ts'
 import { Suspense, type ComponentType, type CSSProperties, type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { createPortal } from 'react-dom'
 import { getRegisteredWork, subscribeDirtyWork } from '../../utils/dirtyWork.ts'
 import { restartIntoLatestApp } from '../../utils/appUpdate.ts'
 import { installMenuRoute, promptAppInstall, subscribeInstallOffer } from '../../utils/standaloneNavigation.ts'
@@ -113,6 +114,7 @@ interface SidebarSettings {
   business_name?: string | null
   ui_sidebar_color?: string | null
   ui_sidebar_text_color?: string | null
+  customer_portal_telegram_signin_enabled?: unknown
 }
 
 interface SidebarAppContext {
@@ -277,7 +279,7 @@ export default function Sidebar({ notificationSlot = null, desktopNotificationSl
     return () => window.removeEventListener(APP_NAVIGATION_EVENT, committed)
   }, [])
   useEffect(() => { setMoreOpen(false); setExpandedGroup(null) }, [inline])
-  const destinations = (id: string) => canAccessPage(id) ? getHubDestinations(id, { getPermissionTier, hasPermission, can, canAccessPage }) : []
+  const destinations = (id: string) => canAccessPage(id) ? getHubDestinations(id, { getPermissionTier, hasPermission, can, canAccessPage, settings }) : []
   const currentSections = destinations(page)
   // Chrome follows the COMMITTED route, and shows page level when the route
   // names no section. It must not fall back to `bos:hub:<page>:active` (the
@@ -496,8 +498,9 @@ export default function Sidebar({ notificationSlot = null, desktopNotificationSl
           most, that gap showed up as a solid dark strip of empty space
           below the sidebar's own last item once the two heights diverged.
           h-full inherits the parent's real, already-correct height instead
-          of re-deriving a competing one, so there's nothing left to drift. */}
-      <aside className={`sticky top-0 hidden h-full w-[220px] flex-shrink-0 flex-col border-r min-h-0 md:flex ${!sidebarBg ? 'border-gray-200 bg-white dark:border-slate-800 dark:bg-slate-900' : 'border-transparent'}`}>
+          of re-deriving a competing one, so there's nothing left to drift.
+          An iPhone held sideways gets this menu too: the room for its island (0 elsewhere) is inside the menu, in the menu's own colour. */}
+      <aside className={`sticky top-0 hidden h-full w-[calc(220px+env(safe-area-inset-left))] pl-[env(safe-area-inset-left)] flex-shrink-0 flex-col border-r min-h-0 md:flex ${!sidebarBg ? 'border-gray-200 bg-white dark:border-slate-800 dark:bg-slate-900' : 'border-transparent'}`}>
         {/* Desktop no longer gets its own top bar (App.tsx used to render a
             separate h-14 row above the whole layout with the logo, brand
             name, notification bell, and theme/language toggles) -- per the
@@ -688,7 +691,9 @@ export default function Sidebar({ notificationSlot = null, desktopNotificationSl
             </button>
             {accountOpen ? (
               <>
+                {/* The bar has a transform, so this layer covers the bar only; the page below needs one of its own, just under the bar. */}
                 <div className="fixed inset-0 z-40" onClick={() => setAccountOpen(false)} />
+                {createPortal(<div className="fixed inset-0 z-[45] md:hidden" onClick={() => setAccountOpen(false)} />, document.body)}
                 <div className="absolute right-0 top-full z-50 mt-2 w-56 overflow-hidden rounded-xl border border-gray-200 bg-white p-1 shadow-xl dark:border-gray-700 dark:bg-gray-800">
                   {renderAccountProfile()}
                   {accountActions.map(renderAccountAction)}

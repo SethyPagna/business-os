@@ -39,6 +39,8 @@ import { ACCOUNT_NAV_IDS, DEFAULT_MOBILE_PINNED, NAV_ITEMS, orderNavItems, parse
 import SectionSwitcher from '../shared/SectionSwitcher'
 import ConfirmDialog from '../shared/ConfirmDialog.tsx'
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
+import { INVALID_INPUT_CLASS } from '../shared/fieldMarks.tsx'
+import { RATE_KEYS, rateJumps, rateValid } from '../../utils/exchangeRate.ts'
 import LoadingWatchdog from '../shared/LoadingWatchdog'
 import AppSelect from '../shared/AppSelect.tsx'
 import InfoHint from '../shared/InfoHint.tsx'
@@ -136,6 +138,7 @@ interface SwatchPickerProps {
   title: string
   hint: string
   resetLabel: string
+  removeLabel: string
   autoLabel: string
   customColorTitle: string
   fieldId: string
@@ -431,6 +434,7 @@ function SwatchPicker({
   title,
   hint,
   resetLabel,
+  removeLabel,
   autoLabel,
   customColorTitle,
   fieldId,
@@ -488,7 +492,7 @@ function SwatchPicker({
                 type="button"
                 className="text-gray-400 hover:text-red-500"
                 onClick={() => onRemoveCustomColor?.(color)}
-                aria-label={`Remove ${color}`}
+                aria-label={removeLabel.replace('{color}', color)}
                 title={resetLabel}
               >
                 <Trash2 className="h-3 w-3" />
@@ -806,13 +810,15 @@ export default function Settings() {
     setValue('default_landing_page', '')
   }
 
+  const [refusedRates, setRefusedRates] = useState<string[]>([])
   const field = (key: string, label: string, type = 'text', placeholder = '') => (
     <div>
       <label htmlFor={`settings-${key}`} className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">{label}</label>
       <input
         id={`settings-${key}`}
         name={key}
-        className="input"
+        className={`input ${refusedRates.includes(key) ? INVALID_INPUT_CLASS : ''}`}
+        aria-invalid={refusedRates.includes(key) || undefined}
         type={type}
         autoComplete={
           key === 'business_name' ? 'organization' :
@@ -824,8 +830,9 @@ export default function Settings() {
         }
         placeholder={placeholder}
         value={form[key] || ''}
-        onChange={(event) => setValue(key, event.target.value)}
+        onChange={(event) => { setValue(key, event.target.value); setRefusedRates((current) => current.filter((entry) => entry !== key)) }}
       />
+      {refusedRates.includes(key) ? <p role="alert" className="mt-1 text-xs font-medium text-red-600 dark:text-red-400">{t('rate_invalid')}</p> : null}
     </div>
   )
 
@@ -847,10 +854,10 @@ export default function Settings() {
         return false
       }
       setPmList(normalized)
-      notify('Payment methods saved.', 'success')
+      notify(copy('payment_methods_saved', 'Payment methods saved.'), 'success')
       return true
     } catch (error) {
-      notify(error instanceof Error ? error.message : 'Failed to save payment methods', 'error')
+      notify(error instanceof Error ? error.message : copy('payment_methods_save_failed', 'Payment methods were not saved.'), 'error')
       return false
     }
   }
@@ -887,12 +894,12 @@ export default function Settings() {
       await loadSettings({ force: true })
       notify(
         added.length
-          ? `Added ${added.length} payment method${added.length === 1 ? '' : 's'} already used on sales.`
-          : 'Every method used on a sale was already in the list.',
+          ? copy('payment_methods_added', 'Added from sales: {count}').replace('{count}', String(added.length))
+          : copy('payment_methods_none_missing', 'Every method used on a sale is already in the list.'),
         'success',
       )
     } catch (error) {
-      notify(error instanceof Error ? error.message : 'Failed to add the payment methods used on sales', 'error')
+      notify(error instanceof Error ? error.message : copy('payment_methods_add_failed', 'The methods used on sales were not added.'), 'error')
     } finally {
       setPmBackfilling(false)
     }
@@ -951,9 +958,9 @@ export default function Settings() {
       if (!result) return
       setPmList(normalizePaymentMethods(result.methods))
       await loadSettings({ force: true })
-      notify(scope === 'linked' ? 'Payment method and linked records updated.' : 'Payment method option updated; existing sales were preserved.', 'success')
+      notify(scope === 'linked' ? copy('payment_method_renamed_linked', 'Payment method and linked records updated.') : copy('payment_method_renamed_option', 'Payment method updated. Past sales are unchanged.'), 'success')
     } catch (error) {
-      notify(stepUpRefusalText(error, t) || (error instanceof Error ? error.message : 'Failed to rename payment method'), 'error')
+      notify(stepUpRefusalText(error, t) || (error instanceof Error ? error.message : copy('payment_method_rename_failed', 'The payment method was not renamed.')), 'error')
     }
   }
 
@@ -998,7 +1005,7 @@ export default function Settings() {
         signal: controller.signal,
         onProgress: ({ percent }) => updateUploadState(key, { type: 'progress', progress: percent }),
       })
-      if (!uploaded?.public_path) throw new Error(uploaded?.error || 'Image upload failed')
+      if (!uploaded?.public_path) throw new Error(uploaded?.error || copy('image_upload_failed', 'Image upload failed'))
       if (!aliveRef.current) return
       const { buildCacheBustedMediaPath } = await import('../../utils/mediaUpload.ts')
       const nextPath = buildCacheBustedMediaPath(uploaded.public_path, uploaded.cache_version)
@@ -1012,7 +1019,7 @@ export default function Settings() {
       })
     } catch (error) {
       if (aliveRef.current) {
-        const errorMessage = getErrorMessage(error, 'Image upload failed')
+        const errorMessage = getErrorMessage(error, copy('image_upload_failed', 'Image upload failed'))
         const cancelled = /cancelled|canceled|aborted/i.test(errorMessage)
         const previousValue = uploadOriginalValuesRef.current.get(key)
         setValue(key, previousValue || '')
@@ -1068,6 +1075,16 @@ export default function Settings() {
     // Only the fields the person changed leave the page.
     const { changed } = diffSettings(sanitizedForm, loadedSnapshotRef.current)
     try {
+      const refused = RATE_KEYS.filter((key) => key in changed && !rateValid(key, (changed as Record<string, unknown>)[key]))
+      setRefusedRates(refused)
+      if (refused.length) {
+        notify(t('rate_invalid'), 'error')
+        return
+      }
+      for (const jump of rateJumps(changed as Record<string, unknown>, loadedSnapshotRef.current as Record<string, unknown>)) {
+        const question = t('rate_jump_question').replace('{from}', jump.from.toLocaleString('en-US')).replace('{to}', jump.to.toLocaleString('en-US'))
+        if (!await askToConfirm({ title: question, confirmLabel: t('save') })) return
+      }
       const result = await saveSettings(changed, {
         reason: 'settings-saved',
         source: 'settings:form-save',
@@ -1272,7 +1289,7 @@ export default function Settings() {
               <div className="divide-y divide-amber-100 dark:divide-amber-900/40">
                 {conflictFieldRows.length ? conflictFieldRows.map((row) => (
                   <div key={row.key} className="grid gap-3 px-3 py-3 md:grid-cols-[11rem_minmax(0,1fr)_minmax(0,1fr)]">
-                    <div className="text-xs font-semibold uppercase tracking-wide text-amber-800 dark:text-amber-200">{row.key.replace(/_/g, ' ')}</div>
+                    <div className="text-xs font-semibold uppercase tracking-wide text-amber-800 dark:text-amber-200">{t(row.key) && t(row.key) !== row.key ? t(row.key) : row.key.replace(/_/g, ' ')}</div>
                     <div>
                       <div className="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-400">{uiLanguage === 'km' ? 'របស់អ្នក' : 'Your draft'}</div>
                       <div className="mt-1 break-words text-sm text-gray-900 dark:text-white">{String(row.localValue ?? '') || '—'}</div>
@@ -1321,6 +1338,7 @@ export default function Settings() {
             {field('business_address', t('address'), 'text', '123 Main St')}
             {field('business_email', t('email'), 'email', 'info@biz.com')}
             {field('tax_id', t('tax_id'), 'text', 'TAX-000')}
+            {field('license_number', t('license_number'), 'text')}
             {field('business_website', t('business_website') || 'Public website', 'url', 'https://yourshop.example.com')}
           </div>
 
@@ -1445,6 +1463,22 @@ export default function Settings() {
             <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
               <Sentences text={t('sale_amendment_window_minutes_desc') || '0 keeps employee sale edits open at all times. A positive value limits edits to that many minutes after the sale.'} />
             </p>
+          </div>
+          <div className="mt-3 max-w-md">
+            <label htmlFor="settings-pos-discount-admin-percent" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{t('pos_discount_admin_percent')}</label>
+            <input
+              id="settings-pos-discount-admin-percent"
+              name="pos_discount_admin_percent"
+              className="input max-w-xs"
+              type="number"
+              min="0"
+              max="100"
+              step="any"
+              disabled={!isAdmin}
+              value={form.pos_discount_admin_percent ?? ''}
+              onChange={(event) => setValue('pos_discount_admin_percent', event.target.value)}
+            />
+            <p className="mt-1 text-xs text-gray-500 dark:text-gray-400"><Sentences text={t('pos_discount_admin_percent_desc')} /></p>
           </div>
           {/* The "wholesale only > N" automation deferred by migration 0093.
               Note the ?? 'false' default -- every other toggle on this page
@@ -1782,7 +1816,7 @@ export default function Settings() {
                       type="button"
                       className="inline-flex items-center gap-1 rounded-full border border-gray-200 bg-white px-2 py-1 text-[11px] text-gray-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
                       onClick={() => removeStoredColor('ui_custom_accent_colors', color)}
-                      title={`Remove ${color}`}
+                      title={copy('remove_color', 'Remove {color}').replace('{color}', color)}
                     >
                       <span className="h-3 w-3 rounded-full border border-gray-200" style={{ background: color }} />
                       <span>{color}</span>
@@ -1802,6 +1836,7 @@ export default function Settings() {
               title={copy('sidebarColorTitle', 'Sidebar Color')}
               hint={copy('sidebarColorHint', 'Navigation background')}
               resetLabel={copy('resetToDefault', 'Reset to default')}
+              removeLabel={copy('remove_color', 'Remove {color}')}
               autoLabel={copy('autoLabel', 'auto')}
               customColorTitle={copy('customColor', 'Custom color')}
               customColors={customSidebarColors}
@@ -1818,6 +1853,7 @@ export default function Settings() {
               title={copy('pageBgTitle', 'Page Background')}
               hint={copy('pageBgHint', 'Main content area')}
               resetLabel={copy('resetToDefault', 'Reset to default')}
+              removeLabel={copy('remove_color', 'Remove {color}')}
               autoLabel={copy('autoLabel', 'auto')}
               customColorTitle={copy('customColor', 'Custom color')}
               customColors={customPageBgColors}
@@ -1834,6 +1870,7 @@ export default function Settings() {
               title={copy('sidebarTextColorTitle', 'Sidebar Text & Icon Color')}
               hint={copy('sidebarTextColorHint', 'Overrides page names, section text, and icons on the sidebar/mobile nav')}
               resetLabel={copy('resetToDefault', 'Reset to default')}
+              removeLabel={copy('remove_color', 'Remove {color}')}
               autoLabel={copy('autoLabel', 'auto')}
               customColorTitle={copy('customColor', 'Custom color')}
               customColors={customSidebarTextColors}
@@ -1850,7 +1887,7 @@ export default function Settings() {
             <div>
               <div className="text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{t('display_timezone')}</div>
               <div className="flex h-10 items-center rounded-lg border border-gray-200 bg-gray-50 px-3 text-sm font-medium text-gray-800 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100">{BUSINESS_TIME_ZONE.replace(/_/g, ' ')}</div>
-              <p className="mt-1 text-xs text-gray-500">All business timestamps use Phnom Penh time, regardless of this device.</p>
+              <p className="mt-1 text-xs text-gray-500">{copy('timezone_note', 'All times are Phnom Penh time, on every device.')}</p>
             </div>
 
             <div className="bg-primary-50 dark:bg-primary-900/20 rounded-xl p-3 text-xs">
@@ -2384,6 +2421,7 @@ export default function Settings() {
                     ['telegram_topic_stock', t('telegram_topic_stock_label') || 'Stock in/out'],
                     ['telegram_topic_reports', t('telegram_topic_reports_label') || "Day's summary"],
                     ['telegram_topic_alerts', t('telegram_topic_alerts_label') || 'Test & alerts'],
+                    ['telegram_topic_system', t('telegram_topic_system_label') || 'System alarms'],
                   ].map(([key, label]) => (
                     <div key={key}>
                       <label htmlFor={`settings-${key.replace(/_/g, '-')}`} className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">{label}</label>
@@ -2393,7 +2431,7 @@ export default function Settings() {
                         className="input w-full"
                         inputMode="numeric"
                         autoComplete="off"
-                        placeholder={t('telegram_topic_placeholder') || 'Empty = Group (General)'}
+                        placeholder={key === 'telegram_topic_system' ? t('telegram_topic_system_placeholder') || "Empty = Day's summary topic" : t('telegram_topic_placeholder') || 'Empty = Group (General)'}
                         value={form[key] || ''}
                         onChange={(event) => setValue(key, event.target.value)}
                         disabled={!canEditSettings}

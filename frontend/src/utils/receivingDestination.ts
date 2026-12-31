@@ -94,6 +94,11 @@ export function captureReceivingRequest(state: ReceivingSubmissions, line: Stock
   return copy(state.requests[line.key])
 }
 
+/** Only for a request the server refused before its first write (stockRuleAsk): nothing holds its id, so the line may be changed and sent again under it. */
+export function releaseReceivingRequest(state: ReceivingSubmissions, key: string): void {
+  delete state.requests[key]
+}
+
 export function retainReceivingSubmissions(state: ReceivingSubmissions, lines: readonly StockSessionLine[]): ReceivingSubmissions {
   const keys = new Set(lines.map(line => line.key))
   return {

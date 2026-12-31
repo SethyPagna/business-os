@@ -110,7 +110,7 @@ runTest('no selling / wholesale / promotion / unit price reaches fmtUSD or fmtKH
 runTest('every surface that shows a price calls priceText: card, sheets, product lists, promotions, returns, receipt, records, variant pills', () => {
   const must: Array<[string, RegExp]> = [
     ['components/pos/ProductCard.tsx', /priceText\(fmtUSD, groupProduct \?/],
-    ['components/pos/ProductDetailSheet.tsx', /priceText\(fmtUSD, asNumber\(product\.selling_price_usd\)\)/],
+    ['components/pos/ProductDetailSheet.tsx', /priceText\(fmtUSD, asNumber\(facts\.selling_price_usd\)\)/],
     // shownPrice prints through priceText; a price kept in riel only is shown in riel.
     ['components/products/Products.tsx', /shownPrice\(fmtUSD, fmtKHR, sellingUsd, /],
     ['components/products/ProductsImageOnlyView.tsx', /priceText\(fmtUSD, product\.selling_price_usd\)/],
@@ -123,8 +123,9 @@ runTest('every surface that shows a price calls priceText: card, sheets, product
     ['components/sales/saleRecordValue.ts', /priceText\(fmtUSD, unitPrice\)/],
     ['components/sales/SaleDetailModal.tsx', /priceText\(fmtUSD, line\.unitPriceUsd\)/],
     ['components/pos/posCore.ts', /label = priceText\(formatPrice, price\)/],
-    ['components/catalog/CatalogPage.tsx', /const usdValue = normalizePriceValue\(usd \|\| 0\)/],
-    ['components/catalog/CatalogSecondaryTabs.tsx', /normalizePriceValue\(servedPrice\)\.toFixed\(2\)/],
+    // The public shop and its editor preview share one formatter.
+    ['components/catalog/portalCatalogDisplay.ts', /const usdValue = normalizePriceValue\(usd \|\| 0\)/],
+    ['components/catalog/CatalogSecondaryTabs.tsx', /formatPortalPrice\(servedPrice, item\.selling_price_khr, previewConfig\)/],
     ['components/products/forms/ProductForm.tsx', /normalizePriceValue\(Number\(form\.selling_price_usd \|\| 0\)\)\.toFixed\(2\)/],
     ['components/products/MergeStockChoiceDialog.tsx', /normalizePriceValue\(amount\)\.toFixed\(2\)/],
   ]

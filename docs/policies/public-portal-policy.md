@@ -4,6 +4,12 @@ This implementation provides bilingual English and Khmer privacy, terms, cookie,
 
 Wording revised 20 Nov 2026: Translation section in the Privacy Policy, four new Cookie Policy rows, shorter Cookie Policy text. The on-site "Last updated" date moved to 20 Nov 2026 (`PORTAL_LEGAL_LAST_UPDATED_ISO = '2026-11-20'`); the consent version did not move and stays `portal-legal-2026-10-20` (`PORTAL_LEGAL_CONSENT_VERSION`), both in `legalContent.ts`. The wording was clarified and nothing new is collected, so existing accounts are not asked to agree again.
 
+Wording revised 27 Dec 2026: the owner's Khmer corrections, with "Cookie" written in Latin letters. The "Last updated" date is now 27 Dec 2026 (`PORTAL_LEGAL_LAST_UPDATED_ISO = '2026-12-27'`); the consent version did not move.
+
+Wording revised 28 Dec 2026: "How long we keep it" says that an earlier name, phone number or address stays in the record of changes and on past purchases. The "Last updated" date is now 28 Dec 2026 (`PORTAL_LEGAL_LAST_UPDATED_ISO = '2026-12-28'`); the consent version did not move.
+
+Wording revised for signing in with Telegram (owner's approval 28 Dec 2026, shown from its release on): what is kept, why, for how long and who carries it, the cookie `bos_portal_tg`, and what happens when an account is closed. The consent version moved with it, so an account that agreed to an earlier text agrees once more.
+
 ## Confirmed seller details
 
 The read-only production settings check on 7 September 2026 confirmed the trade name **Leang Cosmetics**, address **136 St 215, Phnom Penh**, and phone **017 611 168**. The business email is blank. No verified registered legal name or registration number was found in the queried settings. The trade name is not substituted for a registered identity.

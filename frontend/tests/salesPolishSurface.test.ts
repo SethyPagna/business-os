@@ -44,7 +44,7 @@ const customerCard = detail.slice(detail.indexOf("<SectionCard title={t('custome
 assert.match(customerCard, /<DetailRow label=\{t\('customer_name'\)/, 'Customer name remains in the Customer section at every width')
 assert.match(customerCard, /<DetailRow label=\{t\('phone'\)/, 'Customer phone remains in the Customer section at every width')
 assert.doesNotMatch(customerCard, /hidden sm:block/, 'mobile must receive the same compact Customer rows as desktop')
-assert.match(reports, /useState<DateTimeRange>\(\(\) => todayDateTimeRange\(\)\)/)
+assert.match(reports, /const \[range, setRange\] = useTodayRange\(\)/)
 assert.match(salesSurface, /list-table w-full text-xs/)
 assert.match(salesSurface, /setDetailSale\(sale\)/)
 assert.match(salesSurface, /flex flex-nowrap items-center justify-end/)
@@ -92,7 +92,7 @@ assert.match(salesPagerRow, /trailing=\{<ActionHistoryBar[\s\S]*?align="right"[\
 assert.doesNotMatch(salesPagerRow, /<SectionExportAction|translateOr\('manage'/, 'Export and Manage stay with the date range instead of crowding the pager')
 
 assert.match(contactsShared, /list-table w-full text-xs/)
-assert.match(contactsShared, /space-y-2 md:hidden/, 'contact mobile cards remain separate from the dense desktop table')
+assert.match(contactsShared, /space-y-1\.5 md:hidden/, 'contact mobile cards remain separate from the dense desktop table')
 for (const source of [customers, suppliers, delivery]) {
   assert.match(source, /handleContactCellClick/, 'desktop contact cells keep click-to-detail behavior')
   assert.match(source, /px-3 py-1\.5/, 'desktop contact rows use the compact cell rhythm')

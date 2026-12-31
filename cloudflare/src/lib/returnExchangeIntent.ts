@@ -26,7 +26,7 @@ export type ExchangeQuoteV1 = {
   version: 1
   sale_id: number
   exchange_rate: number
-  /** The rate a give-back or an overpayment in riel is figured at: the shop's change rate setting, else the sale's rate. What the screen shows is what the Worker records (6.0.964). */
+  /** The riel rate of what goes back: money given back (net < 0) at the sale's rate, change on an overpayment at the shop's change rate. What the screen shows is what the Worker records (6.0.964). */
   change_exchange_rate: number
   /** The original sale reads Not Paid: no cash is netted across a debt; a shortfall leaves the replacement Not Paid. */
   not_paid: boolean
@@ -97,6 +97,20 @@ export function canonicalExchangeExpected(value: unknown): ExchangeQuoteV1 {
 // `refund_credit` marks the one row that is the exchange's refund credit (not money the customer handed over): receipts name it, and cancelling the return reverses it.
 export type ExchangeTenderRow = { method: string; amount_usd: number; amount_khr: number; refund_credit?: true }
 export type ExchangePaymentIntent = { details: ExchangeTenderRow[]; change_currency: 'USD' | 'KHR' }
+
+/** One part of a refund as the page sends it: the method and what was handed back by it (lib/refundParts.ts checks the sum). */
+export type RefundPartInput = { method: string; amount_usd: number; amount_khr: number }
+
+/** `{}` for a page that names no methods (its request keeps the digest it always had), else the parts in their one shape. An empty list says nothing is paid back. */
+export function refundPaymentsKey(body: Record<string, unknown>): { refund_payments?: RefundPartInput[] } {
+  if (body.refund_payments === undefined) return {}
+  if (!Array.isArray(body.refund_payments)) throw new ReturnExchangeError('return_refund_parts_invalid', 'The refund methods are invalid.')
+  try {
+    return { refund_payments: canonicalExchangePayment({ details: body.refund_payments }).details.map(({ method, amount_usd, amount_khr }) => ({ method, amount_usd, amount_khr })) }
+  } catch (error) {
+    throw error instanceof ReturnExchangeError ? new ReturnExchangeError('return_refund_parts_invalid', error.message) : error
+  }
+}
 
 const METHOD_MAX = 80
 

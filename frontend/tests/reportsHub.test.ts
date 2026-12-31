@@ -47,6 +47,7 @@ import {
   round2,
   rowsToCsvObjects,
   sortRows,
+  statementNoteText,
   sumTotals,
   toggleSort,
   visibleReportViews,
@@ -483,9 +484,20 @@ test('buildIncomeStatement: Not Paid is one positive memo below business totals'
   )
 })
 
+test('pieces without a cost: pieces and not rows, parts of a piece as they are, and days add up in pieces', () => {
+  const note = (totals: Record<string, unknown>) => {
+    const line = buildIncomeStatement({ sales: normalizeTotals({ ...adminTotals, removal_loss_usd: 12.5, removal_loss_qty: 5, revenue_after_losses_usd: 87.5, profit_after_losses_usd: -2.5, ...totals }), profitMode: 'gross', khrToUsd }).find((l) => l.key === 'removal_loss')
+    return line?.note ? statementNoteText(line.note, (_key, fallback) => fallback) : ''
+  }
+  assert.deepEqual([[3, 1], [2.5, 1], [0.4, 1], [1, 1], [0, 0]].map(([qty, rows]) => note({ removal_loss_unvalued_qty: qty, removal_loss_unvalued_rows: rows })),
+    ['3 pcs without a cost', '2.5 pcs without a cost', '0.4 pcs without a cost', '1 pc without a cost', ''])
+  const day = (qty: number) => normalizeTotals({ ...adminTotals, removal_loss_usd: 1, removal_loss_qty: qty, removal_loss_unvalued_qty: qty, removal_loss_unvalued_rows: 1, revenue_after_losses_usd: 1, profit_after_losses_usd: 1 })!
+  assert.equal(sumTotals([day(3), day(2)]).removal_loss_unvalued_qty, 5)
+})
+
 test('removal losses render as their own memo block below unpaid, and only when the server sent them', () => {
   const withLosses = buildIncomeStatement({
-    sales: normalizeTotals({ ...adminTotals, removal_loss_usd: 12.5, removal_loss_qty: 3, removal_loss_unvalued_rows: 1, revenue_after_losses_usd: 87.5, profit_after_losses_usd: -2.5 }),
+    sales: normalizeTotals({ ...adminTotals, removal_loss_usd: 12.5, removal_loss_qty: 3, removal_loss_unvalued_qty: 1, revenue_after_losses_usd: 87.5, profit_after_losses_usd: -2.5 }),
     profitMode: 'gross',
     khrToUsd,
   })
@@ -512,7 +524,7 @@ test('removal losses render as their own memo block below unpaid, and only when 
   // real negative revenue-incl.-losses figure, styled red like profit's own
   // negative case -- never left unstyled at the same sign.
   const deepLoss = buildIncomeStatement({
-    sales: normalizeTotals({ ...adminTotals, removal_loss_usd: 300, removal_loss_qty: 40, removal_loss_unvalued_rows: 0, revenue_after_losses_usd: -45, profit_after_losses_usd: -270 }),
+    sales: normalizeTotals({ ...adminTotals, removal_loss_usd: 300, removal_loss_qty: 40, removal_loss_unvalued_qty: 0, revenue_after_losses_usd: -45, profit_after_losses_usd: -270 }),
     profitMode: 'gross',
     khrToUsd,
   })
@@ -728,7 +740,8 @@ test('the hub persists view / style / options under the model\'s storage keys an
   const hub = read(HUB)
   assert.ok(hub.includes('REPORT_STORAGE_KEYS.view') && hub.includes('REPORT_STORAGE_KEYS.style') && hub.includes('REPORT_STORAGE_KEYS.options'))
   assert.ok(hub.includes('styleChoice ?? defaultReportStyle(compact)'), 'unset style follows the viewport (receipt on phones, excel wider)')
-  assert.ok(hub.includes('<ControlRow') && hub.includes('sticky'), 'one shared sticky control row')
+  assert.match(hub, /reports-desktop-controls report-segment/, 'one control row')
+  assert.match(read('src/components/sales/reports/reports-surface.css'), /\.reports-desktop-controls \{ position: sticky; top: 0;/, 'and it stays in sight')
   assert.ok(hub.includes('<ReportOptionsFold'), 'the filter menu is wired')
   // The business-summary workbook belongs to the business-workbook lane and
   // its endpoints are not on this line, so the hub deliberately ships without
@@ -766,7 +779,7 @@ test('the control row keeps every control at each width: nothing is dropped, not
   // cannot squeeze it to nothing at the 768-1023 tier.
   assert.ok(hub.includes('type="search"'), 'the search input is present')
   assert.ok(hub.includes('<SearchIcon'), 'the search box reads as a search box')
-  assert.ok(/min-w-\[9rem\] flex-1/.test(hub), 'the search box keeps a width floor and takes the free space')
+  assert.match(read('src/components/sales/reports/reports-surface.css'), /\.reports-desktop-search \{ min-width: 6rem; flex: 1 1 9rem;/, 'the search box keeps a width floor and shares the free space')
 
   // The menu owns filters, display style and currency. Reset clears all three.
   assert.ok(/rows=\{filterRows\}/.test(hub), 'the filter rows are passed into the menu')
@@ -804,7 +817,7 @@ test('compact report filters match the stacked mobile control contract', () => {
   assert.ok(hub.includes('selected={selectedMobilePreset === preset.id}'), 'quick ranges expose their selected state (RailChip renders aria-pressed from it)')
   assert.ok(hub.includes("trh('show', 'Show')"), 'compact controls have a primary Show action')
   assert.match(css, /\.reports-mobile-controls\s*\{[\s\S]*display:\s*grid/, 'mobile controls stack in a scoped grid')
-  assert.match(hub, /<ChipRail label=\{trh\('quick_range', 'Quick range'\)\} data-reports-presets="">/,'quick ranges stay in one horizontal scrolling rail (the shared ChipRail)')
+  assert.match(hub, /<ChipRail label=\{trh\('quick_range', 'Quick range'\)\} oneLine=\{!compact\} data-reports-presets="">/,'quick ranges stay in one horizontal scrolling rail (the shared ChipRail)')
   assert.match(css, /\.reports-mobile-range\s*\{[^}]*\bmin-height:\s*44px\s*;/, 'the combined date/calendar target is at least 44px, regardless of declaration order')
   assert.match(css, /\.reports-show-action\s*\{[^}]*min-height:\s*40px[^}]*height:\s*40px/, 'Show follows the compact action-height contract')
   assert.match(css, /\.reports-filter-trigger\s*\{[^}]*min-height:\s*40px[^}]*height:\s*40px/, 'Filters follows the shared Manage-aligned 40px control height')

@@ -50,6 +50,7 @@ import {
 import type { Env } from '../index'
 import { RIEL_CASH_NOT_HUNDREDS, rielCashAmountValid } from '../lib/saleStatusResolution'
 import { schemaObjectsPresent, type SchemaObject } from '../lib/schemaObjectProbe'
+import { anyOfSql, filterIds, filterNames } from '../lib/filterPicks'
 
 // Historical label (owner rule: old records are never relabelled): the row's own branch-name snapshot
 // when it has a non-blank one, else the live directory name. The SAME expression as
@@ -169,6 +170,10 @@ function toNumber(value: unknown, fallback = 0): number {
 // that have not reached the server yet. It is not a fresh-input admission proof.
 const FEE_RIEL_CASH_REFUSAL = { error: 'Riel paid in cash must be whole 100 riel notes.', code: RIEL_CASH_NOT_HUNDREDS }
 
+// An expense has been paid, so its date is never ahead: one day is allowed for a device whose clock runs fast.
+const FEE_FUTURE_DATE_REFUSAL = { error: 'The date cannot be after today. កាលបរិច្ឆេទមិនអាចនៅក្រោយថ្ងៃនេះទេ។', code: 'date_in_future' }
+const feeDateAhead = (date: string): boolean => Date.parse(date) - Date.parse(businessToday()) > 86_400_000
+
 function feeMoneyVersion(body: Record<string, unknown>): 1 | undefined {
   if (!Object.prototype.hasOwnProperty.call(body, 'fee_money_version')) return undefined
   if (body.fee_money_version !== 1) throw new Error('invalid_fee_money_version')
@@ -261,6 +266,24 @@ export async function resolveFeeTypeFilter(db: ReturnType<typeof getDb>, value: 
   const text = String(value ?? '').trim()
   if (builtin !== 'other' || !text || text.toLowerCase() === 'other') return builtin
   return (await findCustomFeeType(db, text))?.name ?? (text as FeeType)
+}
+
+/** resolveFeeTypeFilter for a list: one choice reads as before, several custom names share one catalog statement. A blank choice names no type (not 'other'). */
+async function resolveFeeTypeFilters(db: ReturnType<typeof getDb>, choices: string[]): Promise<string[]> {
+  const names = choices.filter((name) => name.trim())
+  if (names.length === 1) return [await resolveFeeTypeFilter(db, names[0])]
+  const custom = new Set(names.filter((name) => normalizeFeeType(name) === 'other' && name.toLowerCase() !== 'other'))
+  const stored = new Map<string, string>()
+  if (custom.size) {
+    try {
+      const rows = await db.prepare('SELECT name, name_key FROM fee_types WHERE name_key IN (SELECT value FROM json_each(@keys))')
+        .all<{ name: string; name_key: string }>({ keys: JSON.stringify([...custom].map(feeNameKey)) })
+      for (const row of rows || []) stored.set(row.name_key, row.name)
+    } catch (error) {
+      if (!/no such table/i.test(String((error as Error)?.message || ''))) throw error
+    }
+  }
+  return [...new Set(names.map((name) => (custom.has(name) ? stored.get(feeNameKey(name)) ?? name : normalizeFeeType(name))))]
 }
 
 function normalizeText(value: unknown, maxLength = 500): string | null {
@@ -432,11 +455,14 @@ export function feeRangePredicate(query: Record<string, string>): { sql: string;
  * index reads just the branch, so the plain equality stays and the planner chooses.
  */
 function feeBranchClause(raw: unknown, params: Record<string, unknown>, windowed = true): string {
-  const text = String(raw ?? '').trim()
-  const id = /^\d+$/.test(text) ? Number(text) : Number.NaN
-  if (!Number.isSafeInteger(id)) return '1 = 0'
-  params.branchId = id
-  return windowed ? '+f.branch_id = @branchId' : 'f.branch_id = @branchId'
+  const ids = branchIdPicks(raw)
+  if (!ids.length) return '1 = 0'
+  return anyOfSql(windowed ? '+f.branch_id' : 'f.branch_id', 'branchId', ids, params)
+}
+
+/** The readable ids of a branch choice; a word that is not decimal digits adds nothing. Throws RangeError above the limit. */
+export function branchIdPicks(raw: unknown): number[] {
+  return [...new Set(filterIds(raw) ?? [])]
 }
 
 export type FeeListPage = {
@@ -483,9 +509,11 @@ export async function queryFeeList(db: ReturnType<typeof getDb>, query: Record<s
     conditions.push(`(${searchableColumnSql('f.label', access)} LIKE @search OR ${searchableColumnSql('f.notes', access)} LIKE @search OR f.fee_type LIKE @search)`)
     params.search = `%${search.trim()}%`
   }
-  if (feeType && feeType.trim() && feeType !== 'all') {
-    conditions.push('f.fee_type = @feeType')
-    params.feeType = await resolveFeeTypeFilter(db, feeType)
+  const types = filterNames(feeType)
+  if (types.length) {
+    // With dates the walk stays on idx_fees_fee_date: a type such as delivery holds years of expenses, and several types hold more.
+    const column = params.startDate || params.endDate ? '+f.fee_type' : 'f.fee_type'
+    conditions.push(anyOfSql(column, 'feeType', await resolveFeeTypeFilters(db, types), params))
   }
   if (saleId && saleId.trim()) {
     conditions.push('f.sale_id = @saleId')
@@ -593,7 +621,7 @@ app.get('/report', async (c) => {
   try { range = feeRangePredicate(query) } catch (error) { return c.json({ error: (error as Error).message }, 400) }
   const clauses: string[] = [range.sql]
   const params: Record<string, unknown> = { ...range.params }
-  if (query.branchId) clauses.push(feeBranchClause(query.branchId, params, range.sql !== '1=1'))
+  try { if (query.branchId) clauses.push(feeBranchClause(query.branchId, params, range.sql !== '1=1')) } catch (error) { return c.json({ error: (error as Error).message }, 400) }
   const where = clauses.length ? clauses.join(' AND ') : '1=1'
   // Sum BOTH currencies. Fees are recorded in EITHER USD or KHR (never both
   // on one row -- confirmed in data: 186 USD-only vs 4,054 KHR-only), so a
@@ -684,6 +712,7 @@ app.post('/', async (c) => {
     return c.json({ error: 'Invalid expense money or policy version.', code: 'invalid_fee_money' }, 400)
   }
   const feeDate = normalizeDate(body.fee_date ?? body.feeDate)
+  if (feeDateAhead(feeDate)) return c.json(FEE_FUTURE_DATE_REFUSAL, 400)
   const requestedSaleId = optionalPositiveId(body.sale_id)
   const requestedBranchId = optionalPositiveId(body.branch_id)
   // Preserve an explicit snake_case null from the normal frontend. Using
@@ -868,6 +897,8 @@ app.put('/:id', async (c) => {
   // Only a riel amount this edit changes is asked; one stored before the rule is kept as it is.
   if (amountKhr !== Number(existing.amount_khr) && !rielCashAmountValid(amountKhr)) return c.json(FEE_RIEL_CASH_REFUSAL, 400)
   const feeDate = body.fee_date !== undefined || body.feeDate !== undefined ? normalizeDate(body.fee_date ?? body.feeDate) : existing.fee_date
+  // A date stored before the rule is kept as it is: only a changed one is asked.
+  if (feeDate !== existing.fee_date && feeDateAhead(feeDate)) return c.json(FEE_FUTURE_DATE_REFUSAL, 400)
   let saleId: number | null
   let branchId: number
   let editRedirect: FeeLink['redirect']

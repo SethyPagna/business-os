@@ -58,6 +58,7 @@ const expectedConsumers = [
   'src/components/pos/POS.tsx',
   'src/components/products/MergeDuplicatesReviewModal.tsx',
   // Conflicts -> unknown cost / no barcode / barcode 0: Previous/Next over a keyset cursor stack (utils/productDataGapsPager.ts).
+  'src/components/products/ProductCategoryNames.tsx',
   'src/components/products/ProductDataGapsSection.tsx',
   // Conflicts -> no brand / no category: the whole list arrives in one read and is paged on screen.
   'src/components/products/ProductFillDetailsList.tsx',
@@ -70,6 +71,8 @@ const expectedConsumers = [
   'src/components/products/import/ProductServerImportReviewScreen.tsx',
   'src/components/returns/Returns.tsx',
   'src/components/review/LegacyDeletedSalesSection.tsx',
+  // Notes > Messages: no total is counted, the server says whether more follow; a page left empty by an answer steps back.
+  'src/components/review/ReviewQueue.tsx',
   'src/components/sales/Sales.tsx',
   // Only the shift-selection list is paged, not the report document.
   'src/components/sales/reports/ShiftReport.tsx',
@@ -82,7 +85,7 @@ check('every audited paginated consumer is inventoried', () => {
   assert.deepStrictEqual(pagerConsumers, expectedConsumers)
   for (const file of pagerConsumers) {
     const source = read(`frontend/${file}`)
-    assert.match(source, /<PaginationControls\b[\s\S]*?totalItems=\{/, `${file} must use an authoritative total`)
+    assert.match(source, /<PaginationControls\b[\s\S]*?(?:totalItems=\{|totalItemsKnown=\{false\}[\s\S]*?hasNext=\{)/, `${file} must use an authoritative total, or the server's own word that more follow`)
     assert.match(source, /<PaginationControls\b[\s\S]*?onPageChange=\{/, `${file} must wire page changes`)
   }
 })
@@ -223,6 +226,7 @@ check('no page-local Previous/Next or Page x of y paginator remains', () => {
   const allowed = new Map<string, string>([
     ['src/components/products/Products.tsx', 'image-lightbox navigation, not row pagination'],
     ['src/components/shared/PaginationControls.tsx', 'the shared pager itself'],
+    ['src/components/shared/ExportStepsDialog.tsx', 'Back and Next between the steps of the export window, not row pagination'],
     ['src/components/pos/ProductDetailSheet.tsx', 'PillPager: Back, dots, Next over the branch pills of one product (a picker of a handful of branches, not a list of rows)'],
   ])
   const offenders = componentFiles

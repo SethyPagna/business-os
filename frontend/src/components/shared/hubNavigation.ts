@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { APP_NAVIGATION_EVENT, getAdminPageFromPath } from '../../app/pathRouting.ts'
 
+type PortalMembersSetting = { customer_portal_telegram_signin_enabled?: unknown }
 export type HubAccess = {
   getPermissionTier: (key: string) => string
   hasPermission: (key: string) => boolean
@@ -11,7 +12,11 @@ export type HubAccess = {
    *  offering a section the page will then refuse to render is worse than
    *  not offering it. Pages with no action-gated section never read it. */
   can?: (permissionKey: string, actionKey: string) => boolean
+  /** The shop's settings, for a section that a setting brings (Contacts > Members). */
+  settings?: PortalMembersSetting | null
 }
+/** Members exist once an administrator has used the switch of "Continue with Telegram", on or off; the Worker answers by the same rule. */
+export const hasPortalMembers = (settings: PortalMembersSetting | null | undefined): boolean => settings?.customer_portal_telegram_signin_enabled !== undefined
 export type HubDestination = { id: string; key: string; label: string }
 
 /** These are the existing host section ids, not additional page routes. */
@@ -21,11 +26,10 @@ export function getHubDestinations(page: string, access: HubAccess): HubDestinat
   const inventoryChecks = access.canAccessPage ? access.canAccessPage('inventory') : can('inventory_checks')
   const rows: Array<[string, string, string, boolean]> = page === 'branches' ? [
     ['overview', 'overview', 'Overview', can('branches')],
-    ['transfers', 'transfer', 'Transfer', can('branches')],
     ['rfid', 'rfid', 'RFID', can('inventory')],
   ] : page === 'inventory' ? [
     ['products', 'inventory', 'Inventory', inventoryChecks],
-    ['sessions', 'inventory_check_sessions', 'Sessions', inventoryChecks],
+    // Tasks lists the counts too (owner, 25 Dec 2026), so it has no separate "Sessions" entry.
     // Tasks: every account that can view the Inventory page sees the board (owner, 4 Dec 2026); the action buttons stay behind their own grants.
     ['tasks', 'inventory_check_tasks', 'Tasks', inventoryChecks],
   ] : page === 'sales' ? [
@@ -37,6 +41,7 @@ export function getHubDestinations(page: string, access: HubAccess): HubDestinat
     ['customers', 'customers', 'Customers', can('contacts')],
     ['suppliers', 'suppliers', 'Suppliers', can('contacts') && access.hasPermission('contacts_suppliers')],
     ['delivery', 'pos_delivery', 'Delivery', can('contacts')],
+    ['members', 'members', 'Members', can('contacts') && hasPortalMembers(access.settings)],
     ['duplicates', 'possible_duplicates', 'Conflicts', can('contacts')],
   ] : page === 'promotions' ? [
     ['rules', 'promo_tab_rules', 'Rules', can('promotions')],
@@ -60,6 +65,10 @@ export function getHubDestinations(page: string, access: HubAccess): HubDestinat
     ['stock_changes', 'stock_change_ledger', 'Stock Changes', can('products') && act('products', 'history')],
     ['stock_in_sessions', 'stock_in_sessions', 'Stock-in Sessions', can('products') && act('products', 'history') && act('inventory', 'adjust')],
     ['duplicates', 'product_duplicates_section', 'Conflicts', can('products') && act('products', 'merge_duplicates')],
+  ] : page === 'notes' ? [
+    // Messages holds the requests a person asked, and those they may answer (30 Dec 2026).
+    ['notes', 'notes', 'Notes', true],
+    ['messages', 'notes_messages', 'Messages', true],
   ] : page === 'review' ? [
     ['review', 'review_queue', 'Review queue', can('review')],
     ['audit', 'audit_log', 'Audit Log', can('audit_log')],
@@ -74,7 +83,7 @@ export const hubAnchor = (page: string, section: string): string => `hub:${page}
 export function getHubPageFromLocation(pathname: string, hash: string): string {
   const page = getAdminPageFromPath(pathname)
   if (page) return page
-  return pathname === '/' ? (hash.match(/^#hub:(branches|inventory|sales|contacts|promotions|settings|review):/)?.[1] || '') : ''
+  return pathname === '/' ? (hash.match(/^#hub:(branches|inventory|sales|contacts|promotions|settings|review|notes):/)?.[1] || '') : ''
 }
 
 /** The root landing page has no route identity until its visible host publishes
@@ -119,13 +128,16 @@ const LEGACY_SECTION_PATHS: Record<string, string> = {
  * guess. The host publishes its choice a tick later (useHubSection's
  * `publish`) and the chrome follows the committed route from then on.
  */
-/** A section that was renamed: the old anchor still opens it (a bookmark, an old link). Inventory's Issues became Tasks (issuing count tasks); the old Issues list is gone. */
+/** A section that was renamed or moved: the old anchor still opens it (a bookmark, an old link). Inventory's Issues became Tasks (issuing count tasks); the old Issues list is gone. */
 export const LEGACY_SECTION_ANCHORS: Record<string, string> = { 'inventory:issues': 'tasks' }
+
+/** A view inside a section with an address of its own, which is kept: Branches' Transfer records are part of its overview. */
+export const SECTION_VIEW_ANCHORS: Record<string, string> = { 'branches:transfers': 'overview' }
 
 export function resolveChromeSection(page: string, pathname: string, hash: string, allowed: readonly string[]): string {
   const prefix = `#hub:${page}:`
   const typed = hash.startsWith(prefix) ? hash.slice(prefix.length) : ''
-  const requested = LEGACY_SECTION_ANCHORS[`${page}:${typed}`] ?? typed
+  const requested = LEGACY_SECTION_ANCHORS[`${page}:${typed}`] ?? SECTION_VIEW_ANCHORS[`${page}:${typed}`] ?? typed
   if (allowed.includes(requested)) return requested
   const oldSection = LEGACY_SECTION_PATHS[pathname.toLowerCase().replace(/\/$/, '')]
   return oldSection && allowed.includes(oldSection) ? oldSection : ''
@@ -172,6 +184,7 @@ export function useHubSection<S extends string>(page: string, initial: S | (() =
       if (window.location.hash && !window.location.hash.startsWith('#hub:')) return
       const anchor = hubAnchor(page, id)
       if (window.location.hash === `#${anchor}`) return
+      if (SECTION_VIEW_ANCHORS[window.location.hash.replace(/^#hub:/, '')] === id) return
       window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}#${anchor}`)
       window.dispatchEvent(new CustomEvent(APP_NAVIGATION_EVENT, {
         detail: { page, path: window.location.pathname, anchor },

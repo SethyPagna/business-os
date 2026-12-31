@@ -7,6 +7,7 @@ import InfoHint from '../shared/InfoHint.tsx'
 import Modal from '../shared/Modal'
 import DateTimeRangePicker, { todayDateTimeRange, type DateTimeRange } from '../shared/DateTimeRangePicker.tsx'
 import StatusBadge from './StatusBadge'
+import { ProductLink } from './reports/reportLinks.tsx'
 import { withLoaderTimeout } from '../../utils/loaders.ts'
 import { fmtDateOnly } from '../../utils/formatters.ts'
 import { buildSalesExportCsv } from '../../utils/salesImportContract.ts'
@@ -322,7 +323,7 @@ export default function ExportModal({ onClose, t, fmtUSD }: ExportModalProps) {
                 <div className="space-y-1">
                   {preview.by_product.slice(0, 8).map((row, index) => (
                     <div key={`${row.product_id || row.product_name}-${index}`} className="flex items-center justify-between border-b border-gray-100 py-1 text-sm dark:border-gray-700">
-                      <span className="mr-2 min-w-0 flex-1 detail-scroll-text text-gray-700 dark:text-gray-300">{row.product_name}</span>
+                      <span className="mr-2 min-w-0 flex-1 detail-scroll-text text-gray-700 dark:text-gray-300"><ProductLink name={String(row.product_name || '')} onLeave={closeModal} /></span>
                       <span className="shrink-0 text-gray-500">{tr('export_product_qty_sold', '{count} sold').replace('{count}', String(row.qty_sold ?? 0))} · {fmtSplitUsd(row.revenue_usd || 0)}</span>
                     </div>
                   ))}

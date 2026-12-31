@@ -9,6 +9,7 @@ import Download from 'lucide-react/dist/esm/icons/download.js'
 import FolderOpen from 'lucide-react/dist/esm/icons/folder-open.js'
 import History from 'lucide-react/dist/esm/icons/history.js'
 import ImagePlus from 'lucide-react/dist/esm/icons/image-plus.js'
+import MoreHorizontal from 'lucide-react/dist/esm/icons/more-horizontal.js'
 import KeyRound from 'lucide-react/dist/esm/icons/key-round.js'
 import Lock from 'lucide-react/dist/esm/icons/lock.js'
 import LockOpen from 'lucide-react/dist/esm/icons/unlock.js'
@@ -21,9 +22,14 @@ import PageHeader from '../shared/PageHeader'
 import Modal from '../shared/Modal'
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import ActionHistoryBar from '../shared/ActionHistoryBar'
-import RailMore from '../shared/kit/RailMore.tsx'
-import { useRailFold } from '../shared/kit/railFold.ts'
+import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
 import FilterMenu from '../shared/FilterMenu'
+import ButtonGuidePopover from '../shared/ButtonGuidePopover'
+import EntityLink from '../shared/EntityLink.tsx'
+import LazyPortalMenu from '../shared/LazyPortalMenu'
+import SearchInput from '../shared/SearchInput'
+import FileTile, { FILE_GRID_CLASS, FileTileSkeleton, TILE_CONTROL_CLASS, TILE_CORNER_CLASS, fileUrl, formatFileSize } from './FileTile.tsx'
+import { picksParam, togglePick } from '../../utils/filterPicks.ts'
 import PaginationControls, { TopPager } from '../shared/PaginationControls'
 import { useIsPageActive } from '../shared/pageActivity'
 import { useActionHistory } from '../../utils/actionHistory.ts'
@@ -67,6 +73,7 @@ const FilesResponsesTab = lazyRetry(loadFilesResponsesTab as () => Promise<{ def
 const FILES_LIBRARY_LOAD_TIMEOUT_MS = 10000
 const AI_PROVIDERS_LOAD_TIMEOUT_MS = 8000
 const AI_RESPONSES_LOAD_TIMEOUT_MS = 8000
+const AI_RESPONSES_LIMIT = 80
 const AI_PROVIDER_MUTATION_TIMEOUT_MS = 12000
 const AI_PROVIDER_TEST_TIMEOUT_MS = 30000
 const FILES_ASSET_DELETE_TIMEOUT_MS = 12000
@@ -89,6 +96,7 @@ interface AppContextValue {
   hasPermission: (key: string) => boolean
   hasFeature: (key: string) => boolean
   getPermissionTier: (key: string) => 'full' | 'review' | 'none'
+  navigateTo?: (page: string, anchor?: string) => void
   /** Per-action gate -- see AppContext's own can() comment. */
   can: (permissionKey: string, actionKey: string) => boolean
 }
@@ -249,6 +257,7 @@ type FilesResponsesTabProps = {
   tr: TranslateWithFallback
   loadResponses: () => void
   loadingResponses: boolean
+  limit: number
   responses: AiResponseEntry[]
   expandedResponseId: AiResponseEntry['id'] | null
   setExpandedResponseId: (updater: (current: AiResponseEntry['id'] | null) => AiResponseEntry['id'] | null) => void
@@ -271,11 +280,6 @@ interface FilesApi {
   updateAiProvider: (id: string | number, payload: ProviderPayload) => Promise<ProviderMutationResult>
   deleteAiProvider: (id: string | number, options: { userId?: string | number; userName?: string; expectedUpdatedAt?: string }) => Promise<ProviderMutationResult>
   testAiProvider: (id: string | number, options: { userId?: string | number; userName?: string }) => Promise<ProviderTestResult>
-}
-
-interface AssetPreviewProps {
-  asset: FileAsset | null | undefined
-  onOpenPreview?: (asset: FileAsset) => void
 }
 
 type ActionHistoryProp = ComponentProps<typeof ActionHistoryBar>['history']
@@ -316,47 +320,9 @@ function sanitizeFallback(value: string): string {
   return hasMojibake(value) ? '' : value
 }
 
-// Clicking an image thumbnail opens the full-size lightbox (onOpenPreview,
-// wired up by the grid below) -- previously these thumbnails were purely
-// decorative with no way to see the asset any larger than the grid card
-// itself. Video keeps its own inline controls (play/scrub/fullscreen
-// already cover "see it properly" for video, and a click there is a
-// play/pause gesture, not a preview-open one) and non-media files have
-// nothing to preview, so neither gets the click handler.
-function AssetPreview({ asset, onOpenPreview }: AssetPreviewProps) {
-  const previewUrl = resolvePublicAssetUrl(asset?.public_path) || asset?.browser_public_path || asset?.public_path
-  if (asset?.media_type === 'image') {
-    return (
-      <button
-        type="button"
-        onClick={() => asset && onOpenPreview?.(asset)}
-        className="block aspect-[4/3] w-full cursor-zoom-in overflow-hidden rounded-2xl bg-slate-100 transition hover:opacity-90"
-        aria-label={logicalAssetDisplayName(asset)}
-      >
-        <img src={previewUrl || ''} alt={logicalAssetDisplayName(asset)} className="h-full w-full object-cover" loading="lazy" decoding="async" />
-      </button>
-    )
-  }
-  if (asset?.media_type === 'video') {
-    return (
-      <div className="aspect-[4/3] w-full overflow-hidden rounded-2xl bg-slate-100">
-        <video src={previewUrl || ''} className="h-full w-full object-cover" controls preload="none" />
-      </div>
-    )
-  }
-  return (
-    <div className="flex aspect-[4/3] w-full items-center justify-center rounded-2xl bg-slate-100 px-3 text-center text-xs text-slate-500">
-      {asset?.mime_type || 'File'}
-    </div>
-  )
-}
-
-// 8.1 (Part 418): clicking an image opens DETAILS -- the full preview plus
-// what is actually USING this asset (named products/gallery rows/avatars/
-// promotions/settings keys, the drill-in behind the card's usage counts) and, for
-// Full Access, a rewire flow that repoints every product/avatar reference
-// to another library image. Rename/delete stay on the card.
-function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewired, tr }: {
+// Pressing a tile opens DETAILS: the full picture or the player, the file's facts, what is using it (each use a link where
+// one exists) and, for Full Access, a rewire that repoints every product/avatar reference to another library image.
+function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewired, tr, nameField, onCopy, navigate }: {
   asset: FileAsset
   onClose: () => void
   canManage: boolean
@@ -364,13 +330,22 @@ function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewi
   filesApi: FilesApi
   onRewired: () => void
   tr: TranslateWithFallback
+  nameField: ReactNode
+  onCopy: (url: string) => void
+  navigate?: (page: string, anchor?: string) => void
 }) {
-  const previewUrl = resolvePublicAssetUrl(asset.public_path) || asset.browser_public_path || asset.public_path
+  const assetUrl = fileUrl(asset)
+  // A link leaves this page, so the window goes with it.
+  const goTo = navigate ? (page: string, anchor?: string) => { onClose(); navigate(page, anchor) } : undefined
+  const productLink = (name: string) => (
+    <EntityLink page="products" anchor="hub:products:products" search={name} navigate={goTo}>{name}</EntityLink>
+  )
   const [usage, setUsage] = useState<FileUsageDetail | null>(null)
   const [usageError, setUsageError] = useState('')
   const [rewireOpen, setRewireOpen] = useState(false)
   const [rewireSearch, setRewireSearch] = useState('')
   const [rewireCandidates, setRewireCandidates] = useState<FileAsset[]>([])
+  const [rewireHasMore, setRewireHasMore] = useState(false)
   const [rewireTargetId, setRewireTargetId] = useState<string | number | null>(null)
   const [rewiring, setRewiring] = useState(false)
 
@@ -381,7 +356,7 @@ function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewi
     filesApi.getFileUsage(asset.id).then((detail) => {
       if (!cancelled) setUsage(detail)
     }).catch((error) => {
-      if (!cancelled) setUsageError(getErrorMessage(error, 'Could not load usage'))
+      if (!cancelled) setUsageError(getErrorMessage(error, tr('files_usage_failed', 'Could not load where it is used', 'មិនអាចផ្ទុកកន្លែងប្រើបានទេ')))
     })
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -398,13 +373,15 @@ function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewi
         // physical rows only, minus this asset itself -- a rewire targets a
         // FILE, and offering the same file is a no-op the server refuses
         const seen = new Set<string>()
-        setRewireCandidates((items as FileAsset[]).filter((row) => {
+        const others = (items as FileAsset[]).filter((row) => {
           if (String(row.id) === String(asset.id)) return false
           if (seen.has(String(row.id))) return false
           seen.add(String(row.id))
           return true
-        }))
-      } catch { if (!cancelled) setRewireCandidates([]) }
+        })
+        setRewireCandidates(others)
+        setRewireHasMore((Number((response as { total?: unknown })?.total) || 0) > items.length)
+      } catch { if (!cancelled) { setRewireCandidates([]); setRewireHasMore(false) } }
     }, 250)
     return () => { cancelled = true; window.clearTimeout(timer) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -422,61 +399,86 @@ function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewi
       const result = await filesApi.rewireFileAsset(asset.id, rewireTargetId)
       const rewired = result?.rewired || {}
       const moved = Number(rewired.products || 0) + Number(rewired.gallery || 0) + Number(rewired.avatars || 0)
-      notify(`Rewired ${moved} reference${moved === 1 ? '' : 's'}${result?.settingsSkipped ? ' (settings references left for the Settings page)' : ''}`, 'success')
+      const kept = result?.settingsSkipped ? ` ${tr('files_settings_kept', 'Change settings on the Settings page.', 'ប្តូរការកំណត់នៅទំព័រការកំណត់។')}` : ''
+      notify(`${tr('files_repointed', 'Changed: {count}.', 'បានប្តូរ៖ {count}។').replace('{count}', String(moved))}${kept}`, 'success')
       setRewireOpen(false)
       setRewireTargetId(null)
       onRewired()
       onClose()
     } catch (error) {
-      notify(getErrorMessage(error, 'Rewire failed'), 'error')
+      notify(getErrorMessage(error, tr('files_repoint_failed', 'Could not change the image', 'មិនអាចប្តូររូបភាពបានទេ')), 'error')
     } finally {
       setRewiring(false)
     }
   }
 
   return (
-    <Modal title={sanitizeFallback(logicalAssetDisplayName(asset)) || 'Details'} onClose={onClose} size="xl" unsavedChanges="read-only">
-      <div className="space-y-4">
+    <Modal title={sanitizeFallback(logicalAssetDisplayName(asset)) || tr('files_details', 'Details', 'ព័ត៌មានលម្អិត')} onClose={onClose} size="xl" unsavedChanges="read-only">
+      <div className="space-y-3">
         <div className="flex max-h-[calc(55*var(--app-vh))] w-full items-center justify-center overflow-hidden rounded-xl bg-slate-100 dark:bg-slate-800">
-          <img src={previewUrl || ''} alt={logicalAssetDisplayName(asset)} className="max-h-[calc(55*var(--app-vh))] w-full object-contain" />
+          {asset.media_type === 'video' ? (
+            <video src={assetUrl} className="max-h-[calc(55*var(--app-vh))] w-full" controls preload="metadata" />
+          ) : asset.media_type === 'image' ? (
+            <img src={assetUrl} alt={logicalAssetDisplayName(asset)} className="max-h-[calc(55*var(--app-vh))] w-full object-contain" />
+          ) : (
+            <span className="px-3 py-8 text-sm text-slate-500">{asset.mime_type || 'File'}</span>
+          )}
         </div>
 
+        {nameField}
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="detail-scroll-text flex-1 text-xs text-slate-500" title={assetUrl}>{assetUrl}</div>
+          <button type="button" className="btn-secondary inline-flex h-10 w-10 shrink-0 items-center justify-center !p-0" onClick={() => onCopy(assetUrl)} aria-label={tr('files_copy_link', 'Copy link', 'ចម្លងតំណ')} title={tr('files_copy_link', 'Copy link', 'ចម្លងតំណ')}>
+            <Copy className="h-4 w-4" />
+          </button>
+        </div>
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+          <dt className="text-slate-500">{tr('type', 'Type', 'ប្រភេទ')}</dt><dd className="detail-scroll-text">{asset.mime_type || asset.media_type || '-'}</dd>
+          <dt className="text-slate-500">{tr('size', 'Size', 'ទំហំ')}</dt><dd>{formatFileSize(asset.byte_size)}</dd>
+          <dt className="text-slate-500">{tr('files_added', 'Added', 'បានបន្ថែម')}</dt><dd>{formatDateTime(asset.created_at)}</dd>
+          {asset.referenceProduct ? (
+            <>
+              <dt className="text-slate-500">{tr('files_stored_file', 'Stored file', 'ឯកសាររក្សាទុក')}</dt><dd className="detail-scroll-text">{asset.physical_original_name || asset.original_name || '-'}</dd>
+            </>
+          ) : null}
+        </dl>
+
         <div className="rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700">
-          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Used by</div>
+          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">{tr('used_by', 'Used by', 'ប្រើដោយ')}</div>
           {usageError ? (
             <div className="ui-error-field"><Sentences text={usageError} /></div>
           ) : !usage ? (
-            <div className="text-xs text-slate-400">Loading usage…</div>
+            <div className="text-xs text-slate-400">{tr('loading', 'Loading...', 'កំពុងផ្ទុក...')}</div>
           ) : referenceCount === 0 && promotionReferences.length === 0 && usage.settings.length === 0 ? (
-            <div className="text-xs text-slate-400">Not used anywhere — safe to delete from the card.</div>
+            <div className="text-xs text-slate-400">{tr('files_not_used', 'Not used', 'មិនទាន់ប្រើ')}</div>
           ) : (
             <div className="space-y-2">
               {usage.covers.length > 0 ? (
                 <div>
-                  <div className="text-xs font-medium text-slate-600 dark:text-slate-300">Product cover ({usage.covers.length})</div>
+                  <div className="text-xs font-medium text-slate-600 dark:text-slate-300">{tr('files_use_cover', 'Product cover', 'រូបមុខផលិតផល')} ({usage.covers.length})</div>
                   <ul className="mt-0.5 space-y-0.5 text-xs text-slate-500 dark:text-slate-400">
                     {usage.covers.map((row) => (
-                      <li key={`cover-${row.id}`} className="detail-scroll-text">{row.name || `product #${row.id}`}{row.barcode ? ` · ${row.barcode}` : ''}</li>
+                      <li key={`cover-${row.id}`} className="detail-scroll-text py-1">{row.name ? productLink(row.name) : `#${row.id}`}{row.barcode ? ` · ${row.barcode}` : ''}</li>
                     ))}
                   </ul>
                 </div>
               ) : null}
               {usage.gallery.length > 0 ? (
                 <div>
-                  <div className="text-xs font-medium text-slate-600 dark:text-slate-300">Product gallery ({usage.gallery.length})</div>
+                  <div className="text-xs font-medium text-slate-600 dark:text-slate-300">{tr('files_use_gallery', 'Product gallery', 'រូបផលិតផល')} ({usage.gallery.length})</div>
                   <ul className="mt-0.5 space-y-0.5 text-xs text-slate-500 dark:text-slate-400">
                     {usage.gallery.map((row, index) => (
-                      <li key={`gallery-${row.product_id}-${index}`} className="detail-scroll-text">{row.name || `product #${row.product_id}`}{row.sort_order != null ? ` · image ${Number(row.sort_order) + 1}` : ''}</li>
+                      <li key={`gallery-${row.product_id}-${index}`} className="detail-scroll-text py-1">{row.name ? productLink(row.name) : `#${row.product_id}`}{row.sort_order != null ? ` · ${tr('files_image_n', 'image {count}', 'រូបទី {count}').replace('{count}', String(Number(row.sort_order) + 1))}` : ''}</li>
                     ))}
                   </ul>
                 </div>
               ) : null}
               {usage.avatars.length > 0 ? (
                 <div>
-                  <div className="text-xs font-medium text-slate-600 dark:text-slate-300">User avatar ({usage.avatars.length})</div>
+                  <div className="text-xs font-medium text-slate-600 dark:text-slate-300">{tr('files_use_avatar', 'User photo', 'រូបអ្នកប្រើ')} ({usage.avatars.length})</div>
                   <ul className="mt-0.5 space-y-0.5 text-xs text-slate-500 dark:text-slate-400">
                     {usage.avatars.map((row) => (
-                      <li key={`avatar-${row.id}`} className="detail-scroll-text">{row.name || row.username || `user #${row.id}`}</li>
+                      <li key={`avatar-${row.id}`} className="detail-scroll-text">{row.name || row.username || `#${row.id}`}</li>
                     ))}
                   </ul>
                 </div>
@@ -486,8 +488,8 @@ function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewi
                   <div className="text-xs font-medium text-slate-600 dark:text-slate-300">{tr('promotions', 'Promotions', 'ប្រូម៉ូសិន')} ({promotionReferences.length})</div>
                   <ul className="mt-0.5 space-y-0.5 text-xs text-slate-500 dark:text-slate-400">
                     {promotionReferences.map((row) => (
-                      <li key={`promotion-${row.id}`} className="detail-scroll-text">
-                        {row.title || `${tr('promotion', 'promotion', 'ប្រូម៉ូសិន')} #${row.id}`}
+                      <li key={`promotion-${row.id}`} className="detail-scroll-text py-1">
+                        <EntityLink page="promotions" search={row.title || ''} navigate={goTo}>{row.title || `${tr('promotion', 'promotion', 'ប្រូម៉ូសិន')} #${row.id}`}</EntityLink>
                         {' · '}{Number(row.is_active) === 0 ? tr('inactive', 'Inactive', 'អសកម្ម') : tr('active', 'Active', 'សកម្ម')}
                       </li>
                     ))}
@@ -496,7 +498,7 @@ function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewi
               ) : null}
               {usage.settings.length > 0 ? (
                 <div className="text-xs text-slate-500 dark:text-slate-400">
-                  Settings: {usage.settings.join(', ')} <span className="text-slate-400">(managed on the Settings page — rewire skips these)</span>
+                  <EntityLink page="settings" anchor="hub:settings:settings" navigate={goTo}>{tr('settings', 'Settings', 'ការកំណត់')}</EntityLink>: {usage.settings.join(', ')}
                 </div>
               ) : null}
             </div>
@@ -510,17 +512,16 @@ function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewi
                 type="button"
                 className="btn-secondary text-xs"
                 disabled={!usage || referenceCount === 0}
-                title={referenceCount === 0 ? 'Nothing references this image' : undefined}
                 onClick={() => setRewireOpen(true)}
               >
-                🔀 Rewire {referenceCount} reference{referenceCount === 1 ? '' : 's'} to another image…
+                {tr('files_repoint_open', 'Use another image ({count})', 'ប្រើរូបភាពផ្សេង ({count})').replace('{count}', String(referenceCount))}
               </button>
             ) : (
               <div className="space-y-2">
-                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Pick the image these references should point to</div>
+                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">{tr('files_pick_image', 'Pick the new image', 'ជ្រើសរូបភាពថ្មី')}</div>
                 <input
                   className="input w-full text-sm"
-                  placeholder="Search library images…"
+                  placeholder={tr('files_search_images', 'Search images', 'ស្វែងរករូបភាព')}
                   value={rewireSearch}
                   onChange={(event) => setRewireSearch(event.target.value)}
                 />
@@ -541,18 +542,21 @@ function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewi
                     )
                   })}
                   {rewireCandidates.length === 0 ? (
-                    <div className="col-span-full py-4 text-center text-xs text-slate-400">No other images found</div>
+                    <div className="col-span-full py-4 text-center text-xs text-slate-400">{tr('files_no_other_images', 'No other images.', 'គ្មានរូបភាពផ្សេងទេ។')}</div>
                   ) : null}
                 </div>
+                {rewireHasMore ? (
+                  <div className="text-xs text-slate-500 dark:text-slate-400">{tr('files_first_n', 'First {count}', '{count} ដំបូង').replace('{count}', String(rewireCandidates.length))}</div>
+                ) : null}
                 <div className="flex gap-2">
-                  <button type="button" className="btn-secondary flex-1 text-xs" onClick={() => { setRewireOpen(false); setRewireTargetId(null) }}>Cancel</button>
+                  <button type="button" className="btn-secondary flex-1 text-xs" onClick={() => { setRewireOpen(false); setRewireTargetId(null) }}>{tr('cancel', 'Cancel', 'បោះបង់')}</button>
                   <button
                     type="button"
                     className="btn-primary flex-1 text-xs disabled:opacity-50"
                     disabled={rewireTargetId == null || rewiring}
                     onClick={() => void handleRewire()}
                   >
-                    {rewiring ? '⏳ Rewiring…' : `Repoint ${referenceCount} reference${referenceCount === 1 ? '' : 's'}`}
+                    {rewiring ? tr('saving', 'Saving...', 'កំពុងរក្សាទុក...') : tr('files_repoint_go', 'Change ({count})', 'ប្តូរ ({count})').replace('{count}', String(referenceCount))}
                   </button>
                 </div>
               </div>
@@ -564,45 +568,11 @@ function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewi
   )
 }
 
-function AssetCardSkeleton() {
-  return (
-    <div className="card min-w-0 overflow-hidden p-3 sm:p-4">
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <div className="h-6 w-24 animate-pulse rounded-full bg-slate-200 dark:bg-slate-800" />
-        <div className="h-5 w-20 animate-pulse rounded-full bg-slate-200 dark:bg-slate-800" />
-      </div>
-      <div className="aspect-[4/3] w-full animate-pulse rounded-2xl bg-slate-200 dark:bg-slate-800" />
-      <div className="mt-3 space-y-2">
-        <div className="h-4 w-3/4 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
-        <div className="h-7 w-full animate-pulse rounded-xl bg-slate-100 dark:bg-slate-900/70" />
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2">
-          <div className="h-3 w-16 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
-          <div className="h-3 w-14 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
-          <div className="h-3 w-20 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
-          <div className="h-3 w-24 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
-        </div>
-      </div>
-      <div className="mt-4 grid grid-cols-2 gap-2">
-        <div className="h-10 animate-pulse rounded-xl bg-slate-200 dark:bg-slate-800" />
-        <div className="h-10 animate-pulse rounded-xl bg-slate-200 dark:bg-slate-800" />
-      </div>
-    </div>
-  )
-}
-
 function formatDateTime(value: string | number | Date | null | undefined): string {
   if (!value) return '-'
   // A stamp with no offset is UTC (parseServerTimestampMs); shown as dd/mm/yyyy 24-hour Phnom Penh.
   const ms = parseServerTimestampMs(value)
   return Number.isNaN(ms) ? String(value) : fmtDateTime24(ms)
-}
-
-function formatFileSize(bytes: number | string | null | undefined): string {
-  const size = Number(bytes || 0)
-  if (!Number.isFinite(size) || size <= 0) return '-'
-  if (size >= 1024 * 1024) return `${(size / (1024 * 1024)).toFixed(2)} MB`
-  if (size >= 1024) return `${(size / 1024).toFixed(1)} KB`
-  return `${size} B`
 }
 
 function emptyProviderForm(): ProviderFormState {
@@ -628,15 +598,7 @@ function emptyProviderForm(): ProviderFormState {
   }
 }
 
-function compactTabLabel(label: string): string {
-  if (label === 'AI Providers') return 'Providers'
-  if (label === 'AI Responses') return 'Responses'
-  return label
-}
-
-function getDefaultFilesPageSize(): number {
-  return 50
-}
+const FILES_PAGE_SIZE = 50
 
 function downloadAssetFile(asset: FileAsset) {
   if (!asset?.id || typeof document === 'undefined') return
@@ -660,7 +622,7 @@ const LazyWireImagesReviewModal = lazyRetry(async () => {
 }, 'WireImagesReviewModal')
 
 export default function FilesPage() {
-  const { notify, user, t, can, hasPermission, hasFeature, getPermissionTier } = useApp()
+  const { notify, user, t, can, hasPermission, hasFeature, getPermissionTier, navigateTo } = useApp()
   const { askToConfirm, confirmDialog } = useConfirmDialog(t)
   // Library view/manage split (see cloudflare/src/routes/files.ts's own
   // top-of-file comment for the full backend-side rule this mirrors):
@@ -684,19 +646,20 @@ export default function FilesPage() {
   const filesApi = useMemo(() => getFilesApi(), [])
   const [activeTabState, setActiveTab] = useState<FilesTab>('assets')
   const activeTab: FilesTab = canUseAiProviders ? activeTabState : 'assets'
-  const tabRow = useRailFold('')
   const [wireImagesOpen, setWireImagesOpen] = useState(false)
   const [wireImagesBusy, setWireImagesBusy] = useState(false)
 
   const [files, setFiles] = useState<FileAsset[]>([])
   const [search, setSearch] = useState('')
-  const [mediaType, setMediaType] = useState<MediaTypeFilter>('all')
+  // Several types at once; none ticked is All.
+  const [typePicks, setTypePicks] = useState<string[]>([])
+  const mediaType: MediaTypeFilter = picksParam(typePicks) ?? 'all'
   // Keep typing immediate while waiting for a real trailing pause before
   // issuing the expensive logical-library search. The transport's scoped
   // group then aborts an already-started assets-page request only.
   const deferredSearch = useDebouncedValue(search, 180)
   const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(() => getDefaultFilesPageSize())
+  const pageSize = FILES_PAGE_SIZE
   const [totalFiles, setTotalFiles] = useState(0)
   const [physicalStorage, setPhysicalStorage] = useState<NonNullable<FilesResponse['physicalStorage']> | null>(null)
   const [loadingFiles, setLoadingFiles] = useState(true)
@@ -720,7 +683,8 @@ export default function FilesPage() {
   // delete does, so no shared in-flight ref is needed here).
   const [renamingAssetId, setRenamingAssetId] = useState<string | number | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
-  const [previewAsset, setPreviewAsset] = useState<FileAsset | null>(null)
+  // The details window reads its row from the list, so a new name shows at once.
+  const [previewKey, setPreviewKey] = useState('')
   const [renameSavingId, setRenameSavingId] = useState<string | number | null>(null)
   const [selectedAssetIds, setSelectedAssetIds] = useState<Set<string>>(() => new Set())
   // User-reported gap: single-file delete used a plain window.confirm() and
@@ -748,6 +712,7 @@ export default function FilesPage() {
   const [providers, setProviders] = useState<AiProvider[]>([])
   const [providerMeta, setProviderMeta] = useState<ProviderMetaMap>({})
   const [providerForm, setProviderForm] = useState(() => emptyProviderForm())
+  const [providerTried, setProviderTried] = useState(false)
   const [loadingProviders, setLoadingProviders] = useState(false)
   const [savingProvider, setSavingProvider] = useState(false)
   const [testingProviderId, setTestingProviderId] = useState<string | number | null>(null)
@@ -781,10 +746,10 @@ export default function FilesPage() {
     type: tr('type', 'Type', 'ប្រភេទ'),
     accountEmail: tr('account_email', 'Account email', 'អ៊ីមែលគណនី'),
     projectWorkspace: tr('project_workspace', 'Project / workspace', 'គម្រោង / កន្លែងការងារ'),
-    apiKey: tr('api_key', 'API key', 'សោ API'),
-    apiKeyHint: tr('api_key_hint', 'Keys are encrypted before they are stored and only shown later in masked form.', 'សោត្រូវបានអ៊ិនគ្រីបមុនពេលរក្សាទុក ហើយពេលក្រោយនឹងបង្ហាញតែជាទម្រង់លាក់ប៉ុណ្ណោះ។'),
+    apiKey: tr('api_key', 'API key', 'កូនសោ API'),
+    apiKeyHint: tr('api_key_hint', 'Keys are encrypted before they are stored and only shown later in masked form.', 'កូនសោត្រូវបានអ៊ិនគ្រីបមុនពេលរក្សាទុក ហើយពេលក្រោយនឹងបង្ហាញតែជាទម្រង់លាក់ប៉ុណ្ណោះ។'),
     defaultModel: tr('default_model', 'Default model', 'ម៉ូឌែលលំនាំដើម'),
-    endpointOverride: tr('endpoint_override', 'Endpoint override', 'ប្ដូរ endpoint'),
+    endpointOverride: tr('files_endpoint', 'Other API address', 'អាសយដ្ឋាន API ផ្សេង'),
     priority: tr('priority', 'Priority', 'អាទិភាព'),
     priorityHint: tr('priority_hint', 'Lower numbers are tried first.', 'លេខតូចជាង នឹងត្រូវសាកមុន។'),
     rpm: tr('requests_per_minute', 'Requests / minute', 'សំណើ / នាទី'),
@@ -795,8 +760,8 @@ export default function FilesPage() {
     supportedModels: tr('supported_models', 'Supported models', 'ម៉ូឌែលដែលគាំទ្រ'),
     notes: tr('notes', 'Notes', 'កំណត់ចំណាំ'),
     enabled: tr('enabled', 'Enabled', 'បើក'),
-    saveProvider: tr('save_provider', 'Save provider', 'រក្សាទុក provider'),
-    addProvider: tr('add_provider', 'Add provider', 'បន្ថែម provider'),
+    saveProvider: tr('files_save_key', 'Save key', 'រក្សាទុកកូនសោ'),
+    addProvider: tr('files_add_key', 'Add key', 'បន្ថែមកូនសោ'),
     saving: tr('saving', 'Saving...', 'កំពុងរក្សាទុក...'),
   }
 
@@ -806,8 +771,6 @@ export default function FilesPage() {
     () => Math.max(1, Math.ceil(Math.max(0, totalFiles) / Math.max(1, pageSize))),
     [pageSize, totalFiles],
   )
-  const pageStart = files.length ? ((page - 1) * pageSize) + 1 : 0
-  const pageEnd = files.length ? pageStart + files.length - 1 : 0
   const selectableFileIds = useMemo(
     () => files.map(logicalAssetKey),
     [files],
@@ -821,6 +784,14 @@ export default function FilesPage() {
     () => selectedAssets.filter((asset) => asset?.canDelete),
     [selectedAssets],
   )
+  // The file whose details are open, or whose name is being typed, stays when a new list no longer holds it.
+  const openRowRef = useRef<FileAsset | null>(null)
+  const isOpenRow = (asset: FileAsset) => (previewKey ? logicalAssetKey(asset) === previewKey : asset.id === renamingAssetId)
+  const listedOpenRow = previewKey || renamingAssetId != null ? files.find(isOpenRow) : undefined
+  if (listedOpenRow) openRowRef.current = listedOpenRow
+  const openRow = listedOpenRow || (openRowRef.current && isOpenRow(openRowRef.current) ? openRowRef.current : null)
+  const previewAsset = previewKey ? openRow : null
+  const shownFiles = !previewKey && openRow && !listedOpenRow ? [openRow, ...files] : files
 
   const buildProviderPayload = useCallback((provider: Partial<AiProvider> = {}, overrides: Partial<ProviderFormState> & { supported_models?: string[] } = {}): ProviderPayload => ({
     name: String(overrides.name ?? provider.name ?? '').trim(),
@@ -934,7 +905,7 @@ export default function FilesPage() {
       // guard also protects the UI against a proxy or stale runtime that
       // resolves without the expected payload shape.
       if (!result || !Array.isArray(result.items)) {
-        throw new Error('Files library returned an invalid response')
+        throw new Error(tr('files_load_failed', 'Failed to load files', 'មិនអាចផ្ទុកឯកសារបានទេ'))
       }
       const nextFiles = result.items
       setFiles(nextFiles)
@@ -950,7 +921,7 @@ export default function FilesPage() {
       })
     } catch (error) {
       if (!isTrackedRequestCurrent(fileLoadRequestRef, requestId)) return
-      notify(getErrorMessage(error, 'Failed to load files'), 'error')
+      notify(getErrorMessage(error, tr('files_load_failed', 'Failed to load files', 'មិនអាចផ្ទុកឯកសារបានទេ')), 'error')
     } finally {
       if (isTrackedRequestCurrent(fileLoadRequestRef, requestId)) setLoadingFiles(false)
     }
@@ -997,7 +968,7 @@ export default function FilesPage() {
       return result
     } catch (error) {
       if (!isTrackedRequestCurrent(providerLoadRequestRef, requestId)) return null
-      notify(getErrorMessage(error, 'Failed to load AI providers'), 'error')
+      notify(getErrorMessage(error, tr('files_keys_load_failed', 'Failed to load AI keys', 'មិនអាចផ្ទុកកូនសោ AI បានទេ')), 'error')
       return null
     } finally {
       if (isTrackedRequestCurrent(providerLoadRequestRef, requestId)) {
@@ -1010,13 +981,13 @@ export default function FilesPage() {
     const requestId = beginTrackedRequest(responseLoadRequestRef)
     setLoadingResponses(true)
     try {
-      const result = await withLoaderTimeout(() => filesApi.getAiResponses(80), label, AI_RESPONSES_LOAD_TIMEOUT_MS)
+      const result = await withLoaderTimeout(() => filesApi.getAiResponses(AI_RESPONSES_LIMIT), label, AI_RESPONSES_LOAD_TIMEOUT_MS)
       if (!isTrackedRequestCurrent(responseLoadRequestRef, requestId)) return null
       setResponses(Array.isArray(result?.items) ? result.items : [])
       return result
     } catch (error) {
       if (!isTrackedRequestCurrent(responseLoadRequestRef, requestId)) return null
-      notify(getErrorMessage(error, 'Failed to load AI responses'), 'error')
+      notify(getErrorMessage(error, tr('files_answers_load_failed', 'Failed to load AI answers', 'មិនអាចផ្ទុកចម្លើយ AI បានទេ')), 'error')
       return null
     } finally {
       if (isTrackedRequestCurrent(responseLoadRequestRef, requestId)) {
@@ -1126,7 +1097,7 @@ export default function FilesPage() {
       notify(tr('upload_complete', 'Upload complete'), 'success')
       await loadFiles({ refreshMeta: true })
     } catch (error) {
-      if (!controller.signal.aborted) notify(getErrorMessage(error, 'Upload failed'), 'error')
+      if (!controller.signal.aborted) notify(getErrorMessage(error, tr('files_upload_failed', 'Upload failed', 'បង្ហោះមិនបានសម្រេច')), 'error')
     } finally {
       if (uploadAbortRef.current === controller) uploadAbortRef.current = null
       uploadInFlightRef.current = false
@@ -1170,6 +1141,7 @@ export default function FilesPage() {
       setDeleteConfirmAsset(null)
       setDeleteConfirmText('')
       setDeleteUnlockChecked(false)
+      openRowRef.current = null
       await loadFiles({ refreshMeta: true })
     } catch (error) {
       const refusal = error as { status?: number; forceable?: boolean; usage?: FileAsset['usage'] | null }
@@ -1182,7 +1154,7 @@ export default function FilesPage() {
         setDeleteUnlockChecked(false)
         notify(tr('file_in_use', 'This file is still in use.'), 'error')
       } else {
-        notify(getErrorMessage(error, 'Delete failed'), 'error')
+        notify(getErrorMessage(error, tr('files_delete_failed', 'Delete failed', 'លុបមិនបានសម្រេច')), 'error')
       }
     } finally {
       deleteInFlightRef.current = false
@@ -1196,12 +1168,13 @@ export default function FilesPage() {
   function describeAssetUsage(asset: FileAsset): string {
     const usage = asset.usage || {}
     const parts: string[] = []
-    if (usage.products) parts.push(`${usage.products} product${usage.products === 1 ? '' : 's'}`)
-    if (usage.gallery) parts.push(`${usage.gallery} product image${usage.gallery === 1 ? '' : 's'}`)
-    if (usage.avatars) parts.push(`${usage.avatars} user avatar${usage.avatars === 1 ? '' : 's'}`)
-    if (usage.promotions) parts.push(`${usage.promotions} ${tr(usage.promotions === 1 ? 'promotion' : 'promotions', usage.promotions === 1 ? 'promotion' : 'promotions', 'ប្រូម៉ូសិន')}`)
-    if (usage.settings) parts.push('a business/portal setting')
-    if (!parts.length) return tr('file_in_use', 'This file is still in use.')
+    const counted = (text: string, count: number) => text.replace('{count}', String(count))
+    if (usage.products) parts.push(counted(tr('files_n_products', 'Products: {count}', 'ផលិតផល៖ {count}'), usage.products))
+    if (usage.gallery) parts.push(counted(tr('files_n_gallery', 'Product images: {count}', 'រូបផលិតផល៖ {count}'), usage.gallery))
+    if (usage.avatars) parts.push(counted(tr('files_n_avatars', 'User photos: {count}', 'រូបអ្នកប្រើ៖ {count}'), usage.avatars))
+    if (usage.promotions) parts.push(counted(tr('files_n_promotions', 'Promotions: {count}', 'ប្រូម៉ូសិន៖ {count}'), usage.promotions))
+    if (usage.settings) parts.push(tr('files_in_settings', 'Settings', 'ការកំណត់'))
+    if (!parts.length) return tr('file_in_use', 'This file is still in use and cannot be deleted.', 'ឯកសារនេះកំពុងត្រូវបានប្រើ ហើយមិនអាចលុបបានទេ។')
     return `${tr('used_by', 'Used by')} ${parts.join(', ')}`
   }
 
@@ -1237,12 +1210,90 @@ export default function FilesPage() {
       notify(tr('file_renamed', 'File renamed'), 'success')
       setRenamingAssetId(null)
       setRenameDraft('')
+      if (openRowRef.current?.id === asset.id) openRowRef.current = { ...openRowRef.current, original_name: nextName, logical_name: nextName }
       await loadFiles({ refreshMeta: true })
     } catch (error) {
-      notify(getErrorMessage(error, 'Rename failed'), 'error')
+      notify(getErrorMessage(error, tr('files_rename_failed', 'Rename failed', 'ប្តូរឈ្មោះមិនបានសម្រេច')), 'error')
     } finally {
       setRenameSavingId(null)
     }
+  }
+
+  async function copyLink(url: string) {
+    try {
+      await navigator.clipboard?.writeText(url)
+      notify(tr('copied', 'Copied'), 'success')
+    } catch {
+      notify(tr('copy_failed', 'Copy failed'), 'error')
+    }
+  }
+
+  function renameInput(asset: FileAsset) {
+    return (
+      <input
+        type="text"
+        className="input min-h-10 min-w-0 flex-1 py-1 text-sm"
+        value={renameDraft}
+        autoFocus
+        disabled={renameSavingId === asset.id}
+        onChange={(event) => setRenameDraft(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') { event.preventDefault(); void commitRenameAsset(asset) }
+          if (event.key === 'Escape') { event.preventDefault(); cancelRenameAsset() }
+        }}
+        onBlur={() => void commitRenameAsset(asset)}
+        aria-label={tr('rename_file', 'Rename file')}
+      />
+    )
+  }
+
+  function renderTile(asset: FileAsset) {
+    const rowKey = logicalAssetKey(asset)
+    const selected = selectedAssetIds.has(rowKey)
+    const name = logicalAssetDisplayName(asset)
+    const assetUrl = fileUrl(asset)
+    const renamable = canManageLibrary && !asset.referenceProduct
+    const locked = !asset.canDelete
+    const menuItems = [
+      { label: tr('files_copy_link', 'Copy link', 'ចម្លងតំណ'), icon: <Copy className="h-4 w-4" />, onClick: () => void copyLink(assetUrl) },
+      ...(renamable ? [{ label: tr('rename', 'Rename'), icon: <PencilLine className="h-4 w-4" />, disabled: renameSavingId != null, onClick: () => startRenameAsset(asset) }] : []),
+      ...(canManageLibrary ? [{
+        label: locked ? `${tr('delete', 'Delete')} (${describeAssetUsage(asset)})` : tr('delete', 'Delete'),
+        icon: locked ? <Lock className="h-4 w-4" /> : <Trash2 className="h-4 w-4" />,
+        color: 'red' as const,
+        disabled: deletingAssetId != null,
+        onClick: () => handleDeleteAsset(asset),
+      }] : []),
+    ]
+    return (
+      <FileTile
+        key={rowKey}
+        asset={asset}
+        name={name}
+        size={asset.byte_size}
+        selected={selected}
+        openLabel={name}
+        onOpen={() => setPreviewKey(rowKey)}
+        tick={(
+          <button type="button" data-file-tick="" className={TILE_CORNER_CLASS} onClick={() => toggleAssetSelection(asset)} aria-pressed={selected} aria-label={`${tr('select', 'Select')} ${name}`}>
+            <span className={TILE_CONTROL_CLASS}>{selected ? <CheckSquare className="h-4 w-4 text-blue-600" /> : <Square className="h-4 w-4" />}</span>
+          </button>
+        )}
+        menu={(
+          <LazyPortalMenu
+            align="auto"
+            items={menuItems}
+            trigger={(
+              <button type="button" data-file-menu="" className={TILE_CORNER_CLASS} aria-label={`${tr('more', 'More')} ${name}`}>
+                <span className={TILE_CONTROL_CLASS}><MoreHorizontal className="h-4 w-4" /></span>
+              </button>
+            )}
+          />
+        )}
+        badge={asset.usageCount ? null : tr('files_not_used', 'Not used', 'មិនទាន់ប្រើ')}
+        nameField={renamable && !previewKey && renamingAssetId === asset.id ? renameInput(asset) : null}
+      />
+    )
   }
 
   function toggleAssetSelection(asset: FileAsset) {
@@ -1310,20 +1361,14 @@ export default function FilesPage() {
           FILES_ASSET_DELETE_TIMEOUT_MS,
         )
       }
-      notify(
-        tr(
-          'selected_files_deleted',
-          `${bulkDeletableAssets.length} file(s) deleted`,
-          `បានលុបឯកសារ ${bulkDeletableAssets.length}`,
-        ),
-        'success',
-      )
+      notify(tr('selected_files_deleted', '{count} file(s) deleted', 'បានលុបឯកសារ {count}').replace('{count}', String(bulkDeletableAssets.length)), 'success')
       setSelectedAssetIds(new Set())
       setBulkDeleteConfirmOpen(false)
       setBulkDeleteConfirmText('')
+      openRowRef.current = null
       await loadFiles({ refreshMeta: true })
     } catch (error) {
-      notify(getErrorMessage(error, 'Bulk delete failed'), 'error')
+      notify(getErrorMessage(error, tr('files_delete_failed', 'Delete failed', 'លុបមិនបានសម្រេច')), 'error')
     } finally {
       deleteInFlightRef.current = false
       setDeletingAssetId(null)
@@ -1331,6 +1376,7 @@ export default function FilesPage() {
   }
 
   function startCreateProvider() {
+    setProviderTried(false)
     setProviderForm({
       ...emptyProviderForm(),
       provider: providerOptions[0]?.[0] || 'groq',
@@ -1347,6 +1393,7 @@ export default function FilesPage() {
   }
 
   function startEditProvider(provider: AiProvider) {
+    setProviderTried(false)
     setProviderForm({
       id: provider.id,
       updated_at: provider.updated_at || '',
@@ -1391,16 +1438,17 @@ export default function FilesPage() {
       userName: user?.name,
       expectedUpdatedAt: providerForm.updated_at || undefined,
     }
-    if (!payload.name.trim()) {
-      notify('Provider name is required', 'error')
+    // An empty needed field is marked on the form itself, and the screen moves to the first one.
+    const emptyField = !payload.name.trim() ? 'provider-form-name' : (!providerForm.id && !payload.api_key.trim() ? 'provider-form-api-key' : '')
+    if (emptyField) {
+      setProviderTried(true)
+      const input = document.getElementById(emptyField)
+      input?.scrollIntoView({ block: 'center' })
+      input?.focus()
       return
     }
     if (!payload.provider) {
-      notify('Choose a provider', 'error')
-      return
-    }
-    if (!providerForm.id && !payload.api_key.trim()) {
-      notify('API key is required for a new provider', 'error')
+      notify(tr('files_choose_service', 'Choose an AI service', 'សូមជ្រើសសេវា AI'), 'error')
       return
     }
 
@@ -1412,20 +1460,20 @@ export default function FilesPage() {
         ? await runProviderMutation(() => filesApi.updateAiProvider(providerForm.id as string | number, payload), 'Update AI provider')
         : await runProviderMutation(() => filesApi.createAiProvider(payload), 'Create AI provider')
       const savedProvider = cloneHistorySnapshot(result?.item || { ...payload, id: providerForm.id || extractHistoryResultId(result) })
-      notify(providerForm.id ? 'Provider updated' : 'Provider added', 'success')
+      notify(providerForm.id ? tr('files_key_saved', 'Key saved', 'បានរក្សាទុកកូនសោ') : tr('files_key_added', 'Key added', 'បានបន្ថែមកូនសោ'), 'success')
       startCreateProvider()
       await loadProviders()
       if (previousSnapshot?.id && !String(payload.api_key || '').trim()) {
         actionHistory.pushAction({
-          label: `Edit provider ${previousSnapshot.name || savedProvider.name || ''}`.trim(),
+          label: `${tr('files_edit_key', 'Edit key', 'កែកូនសោ')} ${previousSnapshot.name || savedProvider.name || ''}`.trim(),
           undo: async () => {
             const undoResult = await runProviderMutation(() => filesApi.updateAiProvider(previousSnapshot.id, buildProviderPayload(previousSnapshot)), 'Undo provider update')
-            if (undoResult?.success === false) throw new Error(undoResult.error || 'Failed to restore provider')
+            if (undoResult?.success === false) throw new Error(undoResult.error || tr('files_undo_failed', 'Could not undo', 'មិនអាចត្រឡប់វិញបានទេ'))
             await loadProviders()
           },
           redo: async () => {
             const redoResult = await runProviderMutation(() => filesApi.updateAiProvider(savedProvider.id, buildProviderPayload(savedProvider)), 'Redo provider update')
-            if (redoResult?.success === false) throw new Error(redoResult.error || 'Failed to reapply provider changes')
+            if (redoResult?.success === false) throw new Error(redoResult.error || tr('files_redo_failed', 'Could not redo', 'មិនអាចធ្វើឡើងវិញបានទេ'))
             await loadProviders()
           },
         })
@@ -1433,22 +1481,22 @@ export default function FilesPage() {
         let createdProviderId = Number(savedProvider.id || 0)
         const createdProviderPayload = buildProviderPayload(savedProvider, { api_key: payload.api_key })
         actionHistory.pushAction({
-          label: `Add provider ${savedProvider.name || ''}`.trim(),
+          label: `${tr('files_add_key', 'Add key', 'បន្ថែមកូនសោ')} ${savedProvider.name || ''}`.trim(),
           undo: async () => {
             const undoResult = await runProviderMutation(() => filesApi.deleteAiProvider(createdProviderId, { userId: user?.id, userName: user?.name, expectedUpdatedAt: savedProvider.updated_at || undefined }), 'Undo provider creation')
-            if (undoResult?.success === false) throw new Error(undoResult.error || 'Failed to undo provider creation')
+            if (undoResult?.success === false) throw new Error(undoResult.error || tr('files_undo_failed', 'Could not undo', 'មិនអាចត្រឡប់វិញបានទេ'))
             await loadProviders()
           },
           redo: async () => {
             const redoResult = await runProviderMutation(() => filesApi.createAiProvider(createdProviderPayload), 'Redo provider creation')
-            if (redoResult?.success === false) throw new Error(redoResult.error || 'Failed to recreate provider')
+            if (redoResult?.success === false) throw new Error(redoResult.error || tr('files_redo_failed', 'Could not redo', 'មិនអាចធ្វើឡើងវិញបានទេ'))
             createdProviderId = extractHistoryResultId(redoResult)
             await loadProviders()
           },
         })
       }
     } catch (error) {
-      notify(getErrorMessage(error, 'Failed to save provider'), 'error')
+      notify(getErrorMessage(error, tr('files_key_save_failed', 'Could not save the key', 'មិនអាចរក្សាទុកកូនសោបានទេ')), 'error')
     } finally {
       finishSingleAction(saveProviderInFlightRef)
       setSavingProvider(false)
@@ -1462,13 +1510,13 @@ export default function FilesPage() {
     try {
       const result = await runProviderTest(() => filesApi.testAiProvider(providerId, { userId: user?.id, userName: user?.name }), 'Test AI provider')
       if (result?.passed === false) {
-        notify(result?.message || 'Provider test failed', 'error')
+        notify(result?.message || tr('files_test_failed', 'Test failed', 'ការសាកមិនបានសម្រេច'), 'error')
       } else {
-        notify(result?.message || 'Provider test passed', 'success')
+        notify(result?.message || tr('files_test_passed', 'Test passed', 'ការសាកបានសម្រេច'), 'success')
       }
       await loadProviders()
     } catch (error) {
-      notify(getErrorMessage(error, 'Provider test failed'), 'error')
+      notify(getErrorMessage(error, tr('files_test_failed', 'Test failed', 'ការសាកមិនបានសម្រេច')), 'error')
       await loadProviders()
     } finally {
       finishSingleAction(testProviderInFlightRef)
@@ -1491,11 +1539,11 @@ export default function FilesPage() {
     setDeletingProviderId(provider.id)
     try {
       await runProviderMutation(() => filesApi.deleteAiProvider(provider.id, { userId: user?.id, userName: user?.name, expectedUpdatedAt: provider.updated_at || undefined }), 'Delete AI provider')
-      notify('Provider deleted', 'success')
+      notify(tr('files_key_deleted', 'Key deleted', 'បានលុបកូនសោ'), 'success')
       if (providerForm.id === provider.id) startCreateProvider()
       await loadProviders()
     } catch (error) {
-      notify(getErrorMessage(error, 'Failed to delete provider'), 'error')
+      notify(getErrorMessage(error, tr('files_delete_failed', 'Delete failed', 'លុបមិនបានសម្រេច')), 'error')
     } finally {
       finishSingleAction(deleteProviderInFlightRef)
       setDeletingProviderId(null)
@@ -1503,44 +1551,62 @@ export default function FilesPage() {
   }
 
   const tabButton = (id: FilesTab, label: string, Icon: ComponentType<{ className?: string }>): ReactNode => (
-    <button
-      type="button"
-      onClick={() => setActiveTab(id)}
-      aria-pressed={activeTab === id}
-      className={`inline-flex min-h-10 min-w-0 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-1.5 text-[11px] font-semibold transition sm:text-sm lg:min-h-0 lg:shrink ${activeTab === id ? 'bg-slate-950 text-white shadow-sm dark:bg-white dark:text-slate-950' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'}`}
-    >
-      <Icon className="h-4 w-4" />
-      <span className="truncate">{compactTabLabel(label)}</span>
-    </button>
+    <RailChip selected={activeTab === id} onClick={() => setActiveTab(id)} icon={<Icon className="h-4 w-4" />}>{label}</RailChip>
   )
 
   const pager = (
-    <PaginationControls compact rangeAsPageSize page={page} pageSize={pageSize} totalItems={totalFiles} label={tr('files', 'files')} t={(key) => tr(key, key)} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1) }} />
+    <PaginationControls compact rangeAsPageSize page={page} pageSize={pageSize} totalItems={totalFiles} label={tr('files', 'Files', 'ឯកសារ')} t={(key) => tr(key, key)} onPageChange={setPage} />
   )
+
+  const uploadHint = tr('library_upload_media_hint', 'Images (JPEG, PNG, WebP, GIF, AVIF) and videos (MP4, MOV, WebM) only. Up to {mb} MB each.').replace('{mb}', String(MAX_UPLOAD_MEGABYTES))
+  const storageLine = physicalStorage
+    ? [
+        [tr('images', 'Images'), physicalStorage.countsByType.image],
+        [tr('videos', 'Videos'), physicalStorage.countsByType.video],
+        [tr('documents', 'Documents'), physicalStorage.countsByType.document],
+        [tr('other', 'Other'), physicalStorage.countsByType.file],
+      ].filter(([, count]) => count).map(([label, count]) => `${label} ${count}`).join(' · ')
+    : ''
+  const guideEntries = [
+    { label: tr('files', 'Files', 'ឯកសារ'), description: canManageLibrary ? uploadHint : tr('library_view_only_hint', 'You can browse and preview the library. Uploading, downloading, renaming, and deleting need Full Access to Library.') },
+    ...(physicalStorage ? [{ label: tr('files_storage', 'Storage', 'ទំហំផ្ទុក'), description: [formatFileSize(physicalStorage.totalBytes), storageLine].filter(Boolean).join(' · ') }] : []),
+  ]
+  const attachLabel = tr('files_attach', 'Attach', 'ភ្ជាប់រូប')
   return (
-    <div className="page-scroll flex flex-col gap-4 p-3 sm:p-6">
+    <div className="page-scroll flex flex-col gap-3 p-3 sm:p-6">
       <PageHeader
         icon={FolderOpen}
         tone="blue"
-        title={tr('library', 'Library')}
-        subtitle={tr('library_page_hint', 'Manage uploaded assets, AI providers, and saved AI research from one place.', 'គ្រប់គ្រងឯកសារ AI providers និងចម្លើយ AI ដែលបានរក្សាទុក នៅកន្លែងតែមួយ។')}
-        // Guide icon before History -- same historySlot treatment
-        // Backup.tsx got in Part 212, per the same explicit user
-        // direction. Kept scoped to the assets tab exactly like the old
-        // inline placement was (activeTab === 'assets' below) -- this is
-        // a pure relocation, not a fix to whether History should also be
-        // visible on the providers/responses tabs (a separate, unasked
-        // question; History does track provider add/edit actions too,
-        // see actionHistory.pushAction calls in the provider handlers
-        // above, but that's an existing mis-scoping this move
-        // deliberately leaves untouched).
-        historySlot={activeTab === 'assets' ? <ActionHistoryBar history={actionHistory as unknown as ActionHistoryProp} t={t} /> : null}
+        title={tr('files', 'Files', 'ឯកសារ')}
         actions={(
-          <div ref={tabRow.rowRef} className="flex min-w-0 items-center gap-1 rounded-2xl border border-slate-200 bg-white p-1 shadow-sm dark:border-slate-700 dark:bg-slate-900">
-          {tabButton('assets', tr('library_assets', 'Assets'), FolderOpen)}
-          {canUseAiProviders ? tabButton('providers', tr('library_ai_providers', 'AI Providers', 'AI Providers'), KeyRound) : null}
-          {canUseAiProviders ? tabButton('responses', tr('library_ai_responses', 'AI Responses', 'ចម្លើយ AI'), History) : null}
-          {tabRow.folds ? <RailMore moreRef={tabRow.moreRef} hidden={tabRow.hidden} rowLabel={tr('library', 'Library')} className="inline-flex h-10 min-w-10 items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800" /> : null}
+          <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5">
+            {canUseAiProviders ? (
+              // Room for the open tab and "...": on the narrowest phones the buttons go under the tabs instead of over them.
+              <ChipRail label={tr('files', 'Files', 'ឯកសារ')} className="min-w-[8rem] flex-1">
+                {tabButton('assets', tr('files', 'Files', 'ឯកសារ'), FolderOpen)}
+                {tabButton('providers', tr('files_ai_keys', 'AI keys', 'កូនសោ AI'), KeyRound)}
+                {tabButton('responses', tr('files_ai_answers', 'AI answers', 'ចម្លើយ AI'), History)}
+              </ChipRail>
+            ) : null}
+            <div className="ml-auto flex shrink-0 items-center gap-1.5">
+              <ButtonGuidePopover title={tr('more_info', 'More Info', 'ព័ត៌មានបន្ថែម')} entries={guideEntries} />
+              {activeTab === 'assets' ? <ActionHistoryBar history={actionHistory as unknown as ActionHistoryProp} t={t} /> : null}
+              {/* Attaching named photos to products starts here, where the photos are. */}
+              {activeTab === 'assets' && canManageLibrary && canWireImages ? (
+                <button type="button" onClick={() => setWireImagesOpen(true)} className="btn-secondary inline-flex h-10 min-w-10 items-center justify-center gap-1.5 whitespace-nowrap px-2 text-sm sm:px-3" aria-label={attachLabel} title={tr('wire_images_title', 'Wire images to products')}>
+                  <ImagePlus className="h-4 w-4" />
+                  <span className="hidden sm:inline">{attachLabel}</span>
+                </button>
+              ) : null}
+              {activeTab === 'assets' && canManageLibrary ? (
+                <label htmlFor="library-upload-file" className="btn-primary inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap px-2 text-sm sm:px-3">
+                  <Upload className="h-4 w-4" />
+                  {uploading ? tr('files_uploading', 'Uploading', 'កំពុងបង្ហោះ') : tr('files_upload', 'Upload', 'បង្ហោះ')}
+                  {/* The Library stores only images and videos; the Worker refuses documents (lib/uploadSecurity.ts). */}
+                  <input id="library-upload-file" name="library_upload_file" type="file" accept="image/*,video/mp4,video/quicktime,video/webm" className="hidden" onChange={handleUpload} disabled={uploading || deletingAssetId != null} />
+                </label>
+              ) : null}
+            </div>
           </div>
         )}
       />
@@ -1568,283 +1634,96 @@ export default function FilesPage() {
               </ul>
             </div>
           ) : null}
-          {/* Upload button gets the row to itself now that History sits in
-              PageHeader's own row above (next to the page-guide icon, per
-              Part 212's historySlot convention) instead of sharing this
-              row with it. */}
-          {canManageLibrary ? (
-            <div className="mb-2 flex flex-wrap items-center gap-1.5">
-              {/* Reaches the same review modal the Products page's Manage
-                  menu opens. Here because this is where the photos are:
-                  after uploading a batch of files named after products,
-                  the next thing wanted is attaching them, and sending
-                  someone to another page to do it is the long way round. */}
-              {canWireImages ? (
-                <button
-                  type="button"
-                  onClick={() => setWireImagesOpen(true)}
-                  className="ml-auto inline-flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                >
-                  <ImagePlus className="h-4 w-4" />
-                  {tr('wire_images_title', 'Wire images to products')}
-                </button>
-              ) : null}
-              <label htmlFor="library-upload-file" className={`btn-primary inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap px-4 text-sm${canWireImages ? '' : ' ml-auto'}`}>
-                <Upload className="h-4 w-4" />
-                {uploading ? tr('uploading', 'Uploading...') : tr('upload_file', 'Upload file')}
-                {/* Owner ruling 2026-09-26: the Library stores only images and
-                    videos; the Worker refuses documents (lib/uploadSecurity.ts). */}
-                <input id="library-upload-file" name="library_upload_file" type="file" accept="image/*,video/mp4,video/quicktime,video/webm" className="hidden" onChange={handleUpload} disabled={uploading || deletingAssetId != null} />
-              </label>
-              <p className="basis-full text-right text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                <Sentences text={tr('library_upload_media_hint', 'Images (JPEG, PNG, WebP, GIF, AVIF) and videos (MP4, MOV, WebM) only. Up to {mb} MB each.').replace('{mb}', String(MAX_UPLOAD_MEGABYTES))} />
-              </p>
-            </div>
-          ) : (
-            <div className="mb-2 rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-400">
-              <Sentences text={tr('library_view_only_hint', 'You can browse and preview the library. Uploading, downloading, renaming, and deleting need Full Access to Library.')} />
-            </div>
-          )}
-
-          {physicalStorage ? (
-            <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-              <span className="font-semibold text-slate-800 dark:text-slate-100">
-                {tr('physical_storage', 'Physical storage', 'ទំហំផ្ទុកជាក់ស្តែង')}: {formatFileSize(physicalStorage.totalBytes)}
-              </span>
-              <span>{physicalStorage.fileCount} {tr('stored_files', 'stored files', 'ឯកសារដែលបានរក្សាទុក')}</span>
-              <span>{physicalStorage.countsByType.image} {tr('images', 'images')}</span>
-              <span>{physicalStorage.countsByType.video} {tr('videos', 'videos')}</span>
-              <span>{physicalStorage.countsByType.document} {tr('documents', 'documents')}</span>
-              <span>{physicalStorage.countsByType.file} {tr('other', 'other')}</span>
-            </div>
-          ) : null}
-
-          {/* Search row, select-all summary, and bulk-action bar all pin to
-              the top of the page's scroll container while scrolling (Aug 11
-              2026 UI-polish request, same treatment as
-              Products.tsx/Inventory.tsx/Sales.tsx/Returns.tsx/Branches.tsx/
-              contacts tabs/AuditLog.tsx). Grouped into ONE sticky wrapper,
-              rather than independently-sticky siblings, so there's no need
-              to hand-compute a per-element `top` offset to stack them
-              without overlapping. The original "card" box that used to wrap
-              search+upload+select-all+bulk-bar together now wraps only the
-              sticky portion -- Upload moved out above, everything else
-              keeps its existing look/padding unchanged. */}
-          {/* De-carded (Aug 30 2026 "double cards" sweep, same treatment as
-              Products.tsx): the sticky wrapper's translucent page-colored
-              backdrop replaces the old card box, so the self-bordered search
-              input / filter chip aren't boxed twice. Only the bulk-action
-              row below keeps card chrome, and only while a selection is
-              active. */}
-          <div className="sticky top-0 z-30 -mx-1 bg-gray-50 pb-2 pt-2 dark:bg-gray-900 sm:mx-0">
-            {/* Search row: media type + rows-per-page are now one icon-only
-                Filter trigger instead of two separate dropdowns. */}
-            <div className="flex min-w-0 flex-wrap items-center gap-2 px-0.5">
-              <label htmlFor="library-search" className="sr-only">{tr('search_files', 'Search files')}</label>
-              <input
+          {/* One tool row, pinned while the tiles scroll. The bulk buttons take the place of the count and the pager, so picking
+              a file never moves the tile under the finger. */}
+          <div className="sticky top-0 z-30 -mx-1 bg-gray-50 pb-1 pt-1 dark:bg-gray-900 sm:mx-0">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5 px-0.5 md:flex-nowrap">
+              <button type="button" className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800" onClick={toggleSelectAllAssets} disabled={!files.length} aria-pressed={allFilesSelected} aria-label={tr('select_all', 'Select all')} title={tr('select_all', 'Select all')}>
+                {allFilesSelected ? <CheckSquare className="h-4 w-4 text-blue-600" /> : <Square className="h-4 w-4 text-slate-500" />}
+              </button>
+              <SearchInput
                 id="library-search"
                 name="library_search"
-                className="input h-10 min-w-0 flex-1 rounded-xl text-sm"
                 value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                onChange={setSearch}
                 placeholder={tr('search_files', 'Search files')}
+                className="min-w-0 flex-1"
               />
               <FilterMenu
                 label={tr('filters', 'Filters')}
-                activeCount={(mediaType !== 'all' ? 1 : 0) + (pageSize !== getDefaultFilesPageSize() ? 1 : 0)}
-                mobileIconOnly
-                onClear={() => {
-                  setMediaType('all')
-                  setPageSize(getDefaultFilesPageSize())
-                }}
+                activeCount={typePicks.length ? 1 : 0}
+                compact
+                onClear={() => setTypePicks([])}
                 sections={[
                   {
                     id: 'type',
-                    label: tr('filter_media_type', 'Filter by media type'),
+                    label: tr('type', 'Type', 'ប្រភេទ'),
+                    multiple: true,
                     options: [
-                      { id: 'all', label: tr('all', 'All'), active: mediaType === 'all', onClick: () => setMediaType('all') },
-                      { id: 'image', label: tr('images', 'Images'), active: mediaType === 'image', onClick: () => setMediaType('image') },
-                      { id: 'video', label: tr('videos', 'Videos'), active: mediaType === 'video', onClick: () => setMediaType('video') },
-                      { id: 'document', label: tr('documents', 'Documents'), active: mediaType === 'document', onClick: () => setMediaType('document') },
+                      { id: 'all', label: tr('all', 'All'), active: !typePicks.length, onClick: () => setTypePicks([]) },
+                      ...([['image', tr('images', 'Images')], ['video', tr('videos', 'Videos')], ['document', tr('documents', 'Documents')]] as Array<[string, string]>)
+                        .map(([id, label]) => ({ id, label, active: typePicks.includes(id), onClick: () => setTypePicks((current) => togglePick(current, id)) })),
                     ],
-                  },
-                  {
-                    id: 'rows',
-                    label: tr('rows_per_page', 'Rows per page'),
-                    options: [12, 24, 48].map((nextPageSize) => ({
-                      id: nextPageSize,
-                      label: String(nextPageSize),
-                      active: pageSize === nextPageSize,
-                      onClick: () => setPageSize(nextPageSize),
-                    })),
                   },
                 ]}
               />
+              <div className="flex min-h-10 w-full min-w-0 items-center justify-center gap-1.5 md:w-auto md:justify-end">
+                {selectedAssets.length ? (
+                  <div data-files-bulk="" className="flex min-w-0 flex-wrap items-center justify-center gap-1.5 text-xs">
+                    <span className="whitespace-nowrap font-semibold">{selectedAssets.length} {tr('selected', 'selected')}</span>
+                    {canManageLibrary && bulkDeletableAssets.length !== selectedAssets.length ? (
+                      <span className="whitespace-nowrap text-amber-700 dark:text-amber-300">
+                        {tr('some_files_in_use', '{count} in use', '{count} កំពុងប្រើ').replace('{count}', String(selectedAssets.length - bulkDeletableAssets.length))}
+                      </span>
+                    ) : null}
+                    <button type="button" className="btn-secondary inline-flex h-10 w-10 items-center justify-center !p-0" onClick={handleCopySelectedPaths} aria-label={tr('copy_links', 'Copy links', 'ចម្លងតំណ')} title={tr('copy_links', 'Copy links', 'ចម្លងតំណ')}>
+                      <Copy className="h-4 w-4" />
+                    </button>
+                    {canManageLibrary ? (
+                      <button type="button" className="btn-secondary h-10 min-w-10 px-2 text-xs" onClick={handleDownloadSelected} aria-label={tr('download', 'Download', 'ទាញយក')} title={tr('download', 'Download', 'ទាញយក')}>
+                        <Download className="mr-1.5 inline h-3.5 w-3.5" />
+                        <span className="hidden xl:inline">{tr('download', 'Download', 'ទាញយក')}</span>
+                      </button>
+                    ) : null}
+                    {canManageLibrary ? (
+                      <button
+                        type="button"
+                        className="btn-danger h-10 px-3 text-xs"
+                        onClick={handleDeleteSelectedAssets}
+                        disabled={!bulkDeletableAssets.length || deletingAssetId != null}
+                      >
+                        <Trash2 className="mr-1.5 inline h-3.5 w-3.5" />
+                        {deletingAssetId === 'bulk' ? tr('deleting', 'Deleting...') : tr('delete', 'Delete')}
+                      </button>
+                    ) : null}
+                  </div>
+                ) : (
+                  <>
+                    {totalFiles ? (
+                      <span data-files-count="" className={`whitespace-nowrap text-xs text-slate-500 xl:inline ${totalPages > 1 ? 'hidden' : 'inline md:hidden'}`}>
+                        {tr('files_count', 'Files: {count}', 'ឯកសារ៖ {count}').replace('{count}', totalFiles.toLocaleString())}
+                        {physicalStorage ? ` · ${formatFileSize(physicalStorage.totalBytes)}` : ''}
+                      </span>
+                    ) : null}
+                    <TopPager>{pager}</TopPager>
+                  </>
+                )}
+              </div>
             </div>
-            {files.length || totalFiles ? (
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-500">
-                <div className="flex items-center gap-2">
-                  <button type="button" className="inline-flex items-center gap-1 rounded-full px-2 py-1 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={toggleSelectAllAssets}>
-                    {allFilesSelected ? <CheckSquare className="h-3.5 w-3.5 text-blue-600" /> : <Square className="h-3.5 w-3.5" />}
-                    <span>{tr('select_all', 'Select all')}</span>
-                  </button>
-                  <span>{selectedAssetIds.size} {tr('selected', 'selected')}</span>
-                </div>
-                <div>{pageStart && pageEnd ? `${pageStart}-${pageEnd}` : '0'} / {totalFiles} {tr('files', 'files')}</div>
-              </div>
-            ) : null}
-            {selectedAssets.length ? (
-              <div className="bulk-toolbar mt-2 flex flex-wrap items-center gap-2 rounded-2xl border p-2 shadow-sm sm:rounded-xl">
-                <button type="button" className="btn-secondary px-3 py-1.5 text-xs sm:text-sm" onClick={handleCopySelectedPaths}>
-                  <Copy className="mr-1.5 inline h-3.5 w-3.5" />
-                  {tr('copy_links', 'Copy links', 'ចម្លងតំណ')}
-                </button>
-                {canManageLibrary ? (
-                  <button type="button" className="btn-secondary px-3 py-1.5 text-xs sm:text-sm" onClick={handleDownloadSelected}>
-                    <Download className="mr-1.5 inline h-3.5 w-3.5" />
-                    {tr('download', 'Download', 'ទាញយក')}
-                  </button>
-                ) : null}
-                {canManageLibrary ? (
-                  <button
-                    type="button"
-                    className="btn-danger px-3 py-1.5 text-xs sm:text-sm"
-                    onClick={handleDeleteSelectedAssets}
-                    disabled={!bulkDeletableAssets.length || deletingAssetId != null}
-                  >
-                    <Trash2 className="mr-1.5 inline h-3.5 w-3.5" />
-                    {deletingAssetId === 'bulk'
-                      ? tr('deleting', 'Deleting...')
-                      : tr('delete_selected', 'Delete selected', 'លុបដែលបានជ្រើស')}
-                  </button>
-                ) : null}
-                {canManageLibrary && bulkDeletableAssets.length !== selectedAssets.length ? (
-                  <span className="text-[11px] text-amber-600 dark:text-amber-300">
-                    {tr(
-                      'some_files_in_use',
-                      `${selectedAssets.length - bulkDeletableAssets.length} in use`,
-                      `${selectedAssets.length - bulkDeletableAssets.length} កំពុងប្រើ`,
-                    )}
-                  </span>
-                ) : null}
-              </div>
-            ) : null}
           </div>
 
-          {!loadingFiles ? <div className="flex justify-center"><TopPager>{pager}</TopPager></div> : null}
-          {loadingFiles && !files.length ? (
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4" aria-hidden="true">
-              {Array.from({ length: 8 }).map((_, index) => (
-                <AssetCardSkeleton key={`files-skeleton-${index}`} />
+          {loadingFiles && !shownFiles.length ? (
+            <div className={FILE_GRID_CLASS} aria-hidden="true">
+              {Array.from({ length: 14 }).map((_, index) => (
+                <FileTileSkeleton key={`files-skeleton-${index}`} />
               ))}
             </div>
           ) : null}
-          {!loadingFiles && !files.length ? <div className="card px-4 py-10 text-center text-sm text-slate-500">{tr('no_files_yet', 'No files yet.')}</div> : null}
+          {!loadingFiles && !shownFiles.length ? <div className="card px-4 py-10 text-center text-sm text-slate-500">{tr('no_files_yet', 'No files yet.')}</div> : null}
 
-          {files.length ? (
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-              {files.map((asset) => {
-                const rowKey = logicalAssetKey(asset)
-                const selected = selectedAssetIds.has(rowKey)
-                const assetUrl = resolvePublicAssetUrl(asset.public_path) || asset.browser_public_path || asset.public_path || ''
-                return (
-                  <div key={rowKey} className="card min-w-0 overflow-hidden p-3 sm:p-4">
-                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        className="inline-flex min-w-0 items-center gap-2 rounded-full px-2 py-1 text-xs font-medium text-slate-500 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-                        onClick={() => toggleAssetSelection(asset)}
-                      >
-                        {selected ? <CheckSquare className="h-4 w-4 text-blue-600" /> : <Square className="h-4 w-4" />}
-                        <span>{tr('select', 'Select')}</span>
-                      </button>
-                      <span
-                        className={`max-w-full rounded-full px-2 py-1 text-[10px] font-semibold ${asset.usageCount ? 'bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-200' : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-200'}`}
-                        title={asset.usageCount ? describeAssetUsage(asset) : undefined}
-                      >
-                        {asset.usageCount ? `${asset.usageCount} use(s)` : tr('unused', 'Unused')}
-                      </span>
-                    </div>
-                    <AssetPreview asset={asset} onOpenPreview={setPreviewAsset} />
-                    <div className="mt-3 min-w-0">
-                      {!asset.referenceProduct && canManageLibrary && renamingAssetId === asset.id ? (
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="text"
-                            className="input min-w-0 flex-1 py-1 text-sm"
-                            value={renameDraft}
-                            autoFocus
-                            disabled={renameSavingId === asset.id}
-                            onChange={(event) => setRenameDraft(event.target.value)}
-                            onKeyDown={(event) => {
-                              if (event.key === 'Enter') { event.preventDefault(); void commitRenameAsset(asset) }
-                              if (event.key === 'Escape') { event.preventDefault(); cancelRenameAsset() }
-                            }}
-                            onBlur={() => void commitRenameAsset(asset)}
-                            aria-label={tr('rename_file', 'Rename file')}
-                          />
-                        </div>
-                      ) : !asset.referenceProduct && canManageLibrary ? (
-                        <button
-                          type="button"
-                          className="block w-full detail-scroll-text rounded px-0.5 text-left text-sm font-semibold leading-5 text-slate-900 hover:bg-slate-100 dark:text-white dark:hover:bg-slate-800"
-                          title={tr('rename_file_hint', 'Click to rename')}
-                          onClick={() => startRenameAsset(asset)}
-                        >
-                          {logicalAssetDisplayName(asset)}
-                        </button>
-                      ) : (
-                        <div className="block w-full detail-scroll-text px-0.5 text-sm font-semibold leading-5 text-slate-900 dark:text-white" title={logicalAssetDisplayName(asset)}>
-                          {logicalAssetDisplayName(asset)}
-                        </div>
-                      )}
-                      {asset.referenceProduct ? (
-                        <div className="mt-1 detail-scroll-text px-0.5 text-[10px] text-slate-500" title={asset.physical_original_name || asset.original_name || ''}>
-                          {tr('one_stored_file', 'One stored file')}: {asset.physical_original_name || asset.original_name || '-'}
-                        </div>
-                      ) : null}
-                      <div className="mt-1 detail-scroll-text rounded-xl bg-slate-50 px-2 py-1 text-[10px] leading-4 text-slate-500 dark:bg-slate-800/60" title={assetUrl}>{assetUrl}</div>
-                      <div className="mt-2 grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-[11px] text-slate-500">
-                        <span>{asset.media_type || 'file'}</span>
-                        <span className="text-right">{formatFileSize(asset.byte_size)}</span>
-                        <span>{tr('date_added', 'Date added')}</span>
-                        <span className="text-right">{formatDateTime(asset.created_at)}</span>
-                      </div>
-                    </div>
-                    <div className={`mt-4 grid gap-2 ${canManageLibrary ? (asset.referenceProduct ? 'grid-cols-2' : 'grid-cols-3') : 'grid-cols-1'}`}>
-                      <button type="button" className="btn-secondary min-w-0 justify-center px-2.5 text-sm sm:px-3" onClick={() => navigator.clipboard?.writeText(assetUrl).catch(() => {})} title={tr('copy', 'Copy')}>
-                        <Copy className="inline h-4 w-4 sm:mr-2" />
-                        <span className="hidden sm:inline">{tr('copy', 'Copy')}</span>
-                      </button>
-                      {canManageLibrary && !asset.referenceProduct ? (
-                        <button
-                          type="button"
-                          className="btn-secondary min-w-0 justify-center px-2.5 text-sm sm:px-3"
-                          onClick={() => startRenameAsset(asset)}
-                          disabled={renameSavingId != null}
-                          title={tr('rename', 'Rename')}
-                        >
-                          <PencilLine className="inline h-4 w-4 sm:mr-2" />
-                          <span className="hidden sm:inline">{tr('rename', 'Rename')}</span>
-                        </button>
-                      ) : null}
-                      {canManageLibrary ? (
-                        <button
-                          type="button"
-                          className="btn-secondary min-w-0 justify-center px-2.5 text-sm sm:px-3"
-                          onClick={() => handleDeleteAsset(asset)}
-                          disabled={deletingAssetId != null}
-                          title={asset.canDelete ? tr('delete', 'Delete') : describeAssetUsage(asset)}
-                        >
-                          {asset.canDelete ? <Trash2 className="inline h-4 w-4 sm:mr-2" /> : <Lock className="inline h-4 w-4 sm:mr-2" />}
-                          <span className="hidden sm:inline">{deletingAssetId === asset.id ? tr('deleting', 'Deleting...') : tr('delete', 'Delete')}</span>
-                          <span className="sm:hidden">{deletingAssetId === asset.id ? '...' : null}</span>
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                )
-              })}
+          {shownFiles.length ? (
+            <div className={FILE_GRID_CLASS}>
+              {shownFiles.map(renderTile)}
             </div>
           ) : null}
           {!loadingFiles ? <div className="flex justify-center">{pager}</div> : null}
@@ -1852,7 +1731,7 @@ export default function FilesPage() {
       ) : null}
 
       {activeTab === 'providers' ? (
-        <Suspense fallback={<section className="card p-4 text-sm text-slate-500 sm:p-5">{tr('loading_providers', 'Loading providers...')}</section>}>
+        <Suspense fallback={<section className="card p-4 text-sm text-slate-500 sm:p-5">{tr('loading', 'Loading...', 'កំពុងផ្ទុក...')}</section>}>
           <FilesProvidersTab
             tr={tr}
             loadingProviders={loadingProviders}
@@ -1869,7 +1748,7 @@ export default function FilesPage() {
             selectedProviderMeta={selectedProviderMeta}
             setProviderForm={setProviderForm}
             providerText={providerText}
-            isKhmer={isKhmer}
+            missing={{ name: providerTried && !providerForm.name.trim(), apiKey: providerTried && !providerForm.id && !providerForm.api_key.trim() }}
             startCreateProvider={startCreateProvider}
             saveProvider={saveProvider}
             savingProvider={savingProvider}
@@ -1878,8 +1757,9 @@ export default function FilesPage() {
       ) : null}
 
       {activeTab === 'responses' ? (
-        <Suspense fallback={<section className="card p-4 text-sm text-slate-500 sm:p-5">{tr('loading_ai_responses', 'Loading AI responses...')}</section>}>
+        <Suspense fallback={<section className="card p-4 text-sm text-slate-500 sm:p-5">{tr('loading', 'Loading...', 'កំពុងផ្ទុក...')}</section>}>
           <FilesResponsesTab
+            limit={AI_RESPONSES_LIMIT}
             tr={tr}
             loadResponses={loadResponses}
             loadingResponses={loadingResponses}
@@ -1907,12 +1787,29 @@ export default function FilesPage() {
       {previewAsset ? (
         <AssetPreviewModal
           asset={previewAsset}
-          onClose={() => setPreviewAsset(null)}
+          onClose={() => setPreviewKey('')}
           canManage={canManageLibrary}
           notify={notify}
           filesApi={filesApi}
           onRewired={() => { void loadFiles({ refreshMeta: true }) }}
           tr={tr}
+          onCopy={(url) => void copyLink(url)}
+          navigate={navigateTo}
+          nameField={(
+            <div className="flex min-w-0 items-center gap-2">
+              {canManageLibrary && !previewAsset.referenceProduct && renamingAssetId === previewAsset.id ? renameInput(previewAsset) : (
+                <>
+                  <div className="detail-scroll-text flex-1 text-sm font-semibold text-slate-900 dark:text-white">{logicalAssetDisplayName(previewAsset)}</div>
+                  {canManageLibrary && !previewAsset.referenceProduct ? (
+                    <button type="button" className="btn-secondary inline-flex h-10 shrink-0 items-center gap-1.5 text-xs" onClick={() => startRenameAsset(previewAsset)} disabled={renameSavingId != null}>
+                      <PencilLine className="h-4 w-4" />
+                      {tr('rename', 'Rename')}
+                    </button>
+                  ) : null}
+                </>
+              )}
+            </div>
+          )}
         />
       ) : null}
 
@@ -1959,9 +1856,6 @@ export default function FilesPage() {
               />
             </div>
             <div className="flex justify-end gap-2">
-              <button type="button" className="btn-secondary text-sm" onClick={closeDeleteConfirm} disabled={deletingAssetId != null}>
-                {tr('cancel', 'Cancel')}
-              </button>
               <button
                 type="button"
                 className="btn-danger text-sm"
@@ -1983,17 +1877,11 @@ export default function FilesPage() {
         <Modal title={tr('delete_files', 'Delete files')} onClose={closeBulkDeleteConfirm} size="sm" unsavedChanges="read-only">
           <div className="flex flex-col gap-4">
             <p className="text-sm text-slate-700 dark:text-slate-200">
-              <Sentences text={selectedAssets.length - bulkDeletableAssets.length > 0
-                ? tr(
-                  'delete_selected_partial_confirm',
-                  `Delete ${bulkDeletableAssets.length} selected files? ${selectedAssets.length - bulkDeletableAssets.length} file(s) are still in use and will be skipped.`,
-                  `លុបឯកសារដែលបានជ្រើស ${bulkDeletableAssets.length} មែនទេ? មាន ${selectedAssets.length - bulkDeletableAssets.length} ឯកសារកំពុងត្រូវបានប្រើ ហើយនឹងត្រូវរំលង។`,
-                )
-                : tr(
-                  'delete_selected_confirm',
-                  `Delete ${bulkDeletableAssets.length} selected file(s)?`,
-                  `លុបឯកសារដែលបានជ្រើស ${bulkDeletableAssets.length} មែនទេ?`,
-                )} />
+              <Sentences text={(selectedAssets.length - bulkDeletableAssets.length > 0
+                ? tr('delete_selected_partial_confirm', 'Delete {count} selected files? {blocked} file(s) are still in use and will be skipped.', 'លុបឯកសារដែលបានជ្រើស {count} មែនទេ? មាន {blocked} ឯកសារកំពុងត្រូវបានប្រើ ហើយនឹងត្រូវរំលង។')
+                : tr('delete_selected_confirm', 'Delete {count} selected file(s)?', 'លុបឯកសារដែលបានជ្រើស {count} មែនទេ?'))
+                .replace('{count}', String(bulkDeletableAssets.length))
+                .replace('{blocked}', String(selectedAssets.length - bulkDeletableAssets.length))} />
             </p>
             <div>
               <label className="mb-1 block text-sm text-slate-600 dark:text-slate-300">
@@ -2009,9 +1897,6 @@ export default function FilesPage() {
               />
             </div>
             <div className="flex justify-end gap-2">
-              <button type="button" className="btn-secondary text-sm" onClick={closeBulkDeleteConfirm} disabled={deletingAssetId != null}>
-                {tr('cancel', 'Cancel')}
-              </button>
               <button
                 type="button"
                 className="btn-danger text-sm"

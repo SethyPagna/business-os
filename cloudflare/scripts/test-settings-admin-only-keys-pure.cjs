@@ -121,6 +121,16 @@ async function main() {
     assert.equal(stored('audit_log_retention_days'), '21')
   })
 
+  await check('nobody changes when unused sign-ins end from here, under any spelling', async () => {
+    for (const actor of [SETTINGS_USER, ADMIN]) {
+      for (const key of ['session_idle_days', ' Session_Idle_Days ']) {
+        const res = await save(actor, { [key]: '90' })
+        assert.deepEqual([res.status, res.body.code], [400, 'dedicated_setting_endpoint_required'], JSON.stringify(key))
+        assert.equal(stored(key), null)
+      }
+    }
+  })
+
   await check('source lock: the Settings form never resends Worker-owned drive_sync_* rows', () => {
     const settingsTsx = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'src', 'components', 'utils-settings', 'Settings.tsx'), 'utf8')
     assert.match(settingsTsx, /const SERVER_OWNED_SETTING_PREFIXES = \['drive_sync_'\]/)

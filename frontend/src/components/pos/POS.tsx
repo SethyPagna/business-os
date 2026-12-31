@@ -17,8 +17,10 @@
 
 import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { flushSync } from 'react-dom'
 import { useSavingGate } from '../../utils/useSavingGate.ts'
 import SavingBlockedNote from '../shared/SavingBlockedNote.tsx'
+import KeyboardRoom from '../shared/KeyboardRoom.tsx'
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { restoreUnresolvedPosCheckouts } from '../../utils/posUnresolvedCheckout.ts'
 import { announceNewerRecord } from '../../utils/persistedRecordSchema.ts'
@@ -52,13 +54,14 @@ import { useScannerWedge, type ScanOrigin } from '../shared/useScannerWedge.ts'
 import { useScannedQuery } from '../shared/useScannedQuery.ts'
 import ScanMissNotice from '../shared/ScanMissNotice'
 import InfoHint from '../shared/InfoHint'
+import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import { useIsPageActive } from '../shared/pageActivity'
 import {
   buildProductsById,
   buildVariantChildrenByParentId,
   buildVisibleProductCards,
   getVariantChoices as getVariantChoicesForProduct,
-  resolveCartPriceValues,
+  resolveCartPriceValues, addsNothingForWantOfDollars,
   getCartLineId,
   findMatchingCartLineIndex,
   applyManualDiscount,
@@ -68,6 +71,7 @@ import {
   parsePosInternalAmount,
   posV1Tender,
   frozenPosPreview,
+  sentPaymentRows,
   resolveWholesaleAutoRule,
   applyWholesaleAutoPricing,
   isSaleRecorded,
@@ -106,6 +110,7 @@ import { classifyScanMiss } from '../../utils/scanMiss.ts'
 import { posCustomerSearchRequest } from './posCustomerSearch.ts'
 import { catalogHasBarcode, isProductSearchTooShort, productSearchRequest, useProductSearchIndex } from '../../api/productSearchIndex.ts'
 import { cartTotalQuantity } from '../../utils/addressPresets.ts'
+import { isAdminControlUser } from '../../utils/permissions.ts'
 import { toggleMultiValue, toggleMultiValues, matchesMulti, parseMultiValues } from '../../utils/multiSelect.ts'
 import { buildProductBrandOptions } from '../products/helpers/productDisplayHelpers.ts'
 import { buildProductSupplierOptions } from '../products/helpers/productSupplierOptions.ts'
@@ -115,11 +120,19 @@ import { branchCanSellNow } from '../../utils/branchRoles.ts'
 import { localizeBranchRuleError } from '../../api/branchRuleErrors.ts'
 import { saleSubmitRefusalText } from '../../api/saleSubmitErrors.ts'
 import { cashShiftRefusalOutcome, saleRefusalReleaseKind } from './cashShiftRefusalRelease.ts'
+import { changeWasTyped, typedChangeAmounts, typedChangeProblem } from './posActualChange.ts'
+import { customerIsGone, customerSetAside, typedCustomerPatch, withoutGoneCustomer, type SetAsideCustomer } from './posOrderCustomer.ts'
+import { newSaleRequestId, ordersFromOtherTab, savedSaleIsSent, savedSalePaidOtherwise, type OtherTabNews } from './posOrderTabs.ts'
+import type { DiscountRequest } from '../../api/discountRequestTransport.ts'
+import { cartAtPrice, cartDiscountLines, typedPriceFields } from './discountRequest.ts'
+import { DiscountAnswerMark, useDiscountApproval } from './useDiscountApproval.tsx'
 import { contactDisplayAddress, deliveryDisplayAddress } from '../contacts/contactOptionUtils.ts'
-import { filterSelectableCustomerRows, isAnonymousCustomerIdentity, isSelectableCustomerIdentity, resolveSelectableCustomerById } from '../../utils/customerIdentity.ts'
+import { filterSelectableCustomerRows, isAnonymousCustomerIdentity, isSelectableCustomerIdentity } from '../../utils/customerIdentity.ts'
 import type { BatchSelection } from '../../api/batchesTransport.ts'
 import { captureActorReadScope, isActorReadScopeCurrent, assertActorSessionDispatchAllowed } from '../../api/actorReadScope.ts'
-import { captureOfflineSaleOwner, frozenSaleOwnerStillCurrent, normalizeOfflineSaleOwner, organizationAssignedSince, stampOfflineSaleOwner, OFFLINE_OWNER_REVIEW_MESSAGE } from '../../api/offlineQueueOwnership.ts'
+import { authenticatedOrganizationId, captureOfflineSaleOwner, frozenSaleOwnerStillCurrent, normalizeOfflineSaleOwner, organizationAssignedSince, stampOfflineSaleOwner, OFFLINE_OWNER_REVIEW_MESSAGE } from '../../api/offlineQueueOwnership.ts'
+import { getStatusBadgeLabel } from '../sales/StatusBadge.tsx'
+import { saleStatusDisplay } from '../../utils/saleStatusDisplay.ts'
 import { useSaleMoneyCapability } from '../sales/useSaleMoneyCapability.ts'
 import { saleSecurityFingerprint } from '../sales/saleSettlementConfig.ts'
 import { canonicalSaleReceipt, frozenSaleCheckoutBody, SaleCheckoutRecoveryRequiredError } from '../../utils/saleMoneyV1.ts'
@@ -396,6 +409,14 @@ type PosOrder = Record<string, unknown> & {
   money_precision_version?: 0 | 1
   checkoutPayload?: Record<string, unknown>
   checkoutReviewRequestId?: string
+  // The shop's exchange rate, when the refused sale quoted another one.
+  checkoutReviewRate?: number
+  /** The receipt an earlier press of this order saved before the order was changed. */
+  earlierReceipt?: string
+  /** The name of a customer who was taken off this order because they are no longer in Customers. */
+  goneCustomer?: string
+  /** The OK that was asked for this order's prices, and its answer. */
+  discountRequest?: DiscountRequest
   customPayment?: boolean
   customer: CustomerRecord & {
     _baseCustomer?: CustomerRecord
@@ -598,6 +619,12 @@ async function searchPosCustomers(search: string): Promise<CustomerRecord[]> {
   return toPosCustomerRows(data)
 }
 
+/** The answer as it came. With requireFresh a list kept on the device never stands in for the server's own answer. */
+async function readPosCustomersByIds(ids: string[], options: { requireFresh?: boolean } = {}): Promise<unknown> {
+  const { getSalesCustomerPicker } = await getContactReadTransport()
+  return getSalesCustomerPicker({ ids: ids.join(',') }, options)
+}
+
 // One bounded read for contacts already known by id -- the customer just
 // created, or the existing owner of a phone number the till collided with.
 // Backed by routes/contacts.ts's `ids=` filter (lib/contactIds.ts).
@@ -613,8 +640,7 @@ async function searchPosCustomers(search: string): Promise<CustomerRecord[]> {
 async function loadPosCustomersByIds(ids: Array<string | number>): Promise<CustomerRecord[]> {
   const wanted = ids.map((id) => String(id ?? '').trim()).filter(Boolean)
   if (!wanted.length) return []
-  const { getSalesCustomerPicker } = await getContactReadTransport()
-  const rows = toPosCustomerRows(await getSalesCustomerPicker({ ids: wanted.join(',') }))
+  const rows = toPosCustomerRows(await readPosCustomersByIds(wanted))
   const wantedSet = new Set(wanted)
   return rows.filter((row) => wantedSet.has(String(row?.id ?? '').trim()))
 }
@@ -667,7 +693,8 @@ async function createPosSale(payload: Record<string, unknown>, scope = captureAc
 
 function assertPosCheckoutOwner(payload: Record<string, unknown> | undefined, user: AppContextValue['user']): void {
   const owner = normalizeOfflineSaleOwner(payload?.offline_owner)
-  if (!owner || owner.actor_id !== Number(user?.id) || !organizationAssignedSince(owner.organization_id, user?.organization_id ?? null)
+  // Read the way the owner was: a person who has just signed in carries organizationId until the first server answer brings organization_id.
+  if (!owner || owner.actor_id !== Number(user?.id) || !organizationAssignedSince(owner.organization_id, authenticatedOrganizationId(user ?? {}))
     || !frozenSaleOwnerStillCurrent(owner, captureOfflineSaleOwner())) throw new Error(OFFLINE_OWNER_REVIEW_MESSAGE)
 }
 
@@ -696,6 +723,11 @@ function normalizeOrder(order: Partial<PosOrder> = {}, fallbackIndex = 1): PosOr
     paymentDetails,
     selectedDelivery: order.selectedDelivery || null,
   }
+}
+
+/** All an order holds, to tell whether another tab changed it. Its name is left out: the orders are numbered again whenever one is closed. */
+function orderText(order: PosOrder): string {
+  return JSON.stringify({ ...normalizeOrder(JSON.parse(JSON.stringify(order)) as Partial<PosOrder>), label: '' })
 }
 
 function getErrorMessage(error: unknown, fallback = 'Failed'): string {
@@ -765,6 +797,7 @@ const POS_CHECKOUT_SYNC_SOURCE = 'pos-checkout'
 export default function POS() {
   const { t, user, authReady, notify, settings, fmtUSD, fmtKHR, usdSymbol, khrSymbol, exchangeRate: currentExchangeRate, can, loadSettings } = useApp() as AppContextValue
   const { blocked: savingBlocked, reason: savingBlockedText } = useSavingGate()
+  const { askToConfirm, askForPassword, confirmDialog } = useConfirmDialog(t)
   const canAddCustomer = can('contacts', 'add')
   const canEditCustomer = can('contacts', 'edit')
   // Delivery contacts live in the same contacts section, so the same Add switch governs the rider quick-add.
@@ -791,6 +824,9 @@ export default function POS() {
   const posOrdersStorageKey = `businessos_pos_orders_${posStorageScope}`
   const posActiveStorageKey = `businessos_pos_active_${posStorageScope}`
   const posCounterStorageKey = `businessos_pos_counter_${posStorageScope}`
+  // The saved orders as this tab last read or wrote them: anything else found there came from another tab.
+  const seenOrdersRef = useRef<string | null>(null)
+  const ordersTakenRef = useRef(false)
   const readPosDraft = (key: string, legacyKey: string): string | null => (
     readPosStorage('local', key) || readPosStorage('session', key) || readPosStorage('session', legacyKey)
   )
@@ -807,6 +843,7 @@ export default function POS() {
     const { local, session } = posDraftTargets(key)
     if (local) writePosStorage('local', key, value)
     if (session) writePosStorage('session', key, value)
+    if (key === posOrdersStorageKey) seenOrdersRef.current = readPosStorage('local', key)
   }
 
 // Remote data shared across all orders
@@ -942,6 +979,9 @@ export default function POS() {
   catalogMoneyVersionRef.current = catalogMoneyVersion
   const ordersRef = useRef(orders)
   ordersRef.current = orders
+  // The order open now, for work that ends later than the render it started in (a sale confirmed while another order is being served).
+  const openOrderIdRef = useRef(resolvedActiveId)
+  openOrderIdRef.current = resolvedActiveId
   const branchBatchValidationRef = useRef(new Map<string, number>())
   const loyaltyAccrual = resolveOrderLoyaltyAccrual(active.loyaltyAccrual, settings.loyalty_points_enabled)
 
@@ -989,7 +1029,53 @@ export default function POS() {
     setActiveId(readPosDraft(posActiveStorageKey, 'bos_pos_active'))
     setOrderCounter(parseInt(readPosDraft(posCounterStorageKey, 'bos_pos_counter') || '2', 10) || 2)
   }, [posStorageScope]) // eslint-disable-line react-hooks/exhaustive-deps
+  // The till open twice: takes over what another tab has saved since, and answers what that did to the order open here ('' when there was nothing new).
+  const takeOrdersFromOtherTab = (): OtherTabNews => {
+    const raw = loadedDraftScopeRef.current === posStorageScope ? readPosStorage('local', posOrdersStorageKey) : null
+    if (!raw || raw === seenOrdersRef.current) return ''
+    seenOrdersRef.current = raw
+    const shown = ordersRef.current.find(order => order.id === openOrderIdRef.current)
+    try {
+      const parsed = JSON.parse(pickReadablePosOrders([raw]).raw || 'null') as unknown
+      if (!Array.isArray(parsed) || !parsed.length) return ''
+      ordersRef.current = ordersFromOtherTab(ordersRef.current, parsed.map((order, index) => normalizeOrder(order as Partial<PosOrder>, index + 1)), checkoutInFlightRef.current)
+    } catch { return '' }
+    // An order the other tab opened again no longer waits for the answer this tab missed.
+    for (const order of ordersRef.current) if (!order.checkoutRequestId) checkoutRequestIdsRef.current.delete(String(order.id))
+    ordersTakenRef.current = true
+    setOrders(ordersRef.current)
+    if (!shown?.cart.length) return 'other'
+    const saved = ordersRef.current.find(order => order.id === shown.id)
+    if (!saved) return 'pos_order_finished_elsewhere'
+    return orderText(saved) === orderText(shown) ? 'other' : 'pos_order_changed_elsewhere'
+  }
+  // What another tab did to the order open here, until the person in this tab has been told.
+  const untoldNewsRef = useRef<OtherTabNews>('')
+  const lookAtOtherTab = () => {
+    const news = takeOrdersFromOtherTab()
+    // The status window was opened for the order as it was: it must not record another order, nor this one as it is now.
+    if (news === 'pos_order_finished_elsewhere' || (news === 'pos_order_changed_elsewhere' && showStatusPicker)) {
+      setStatusPickerFor(null)
+      if (untoldNewsRef.current !== 'pos_order_finished_elsewhere') untoldNewsRef.current = news
+    }
+    if (!untoldNewsRef.current || !document.hasFocus()) return
+    notify(t(untoldNewsRef.current), 'info')
+    untoldNewsRef.current = ''
+  }
+  const lookRef = useRef(lookAtOtherTab)
+  lookRef.current = lookAtOtherTab
   useEffect(() => {
+    // A sleeping tab hears no storage event, so it looks again when a person comes back to it.
+    const look = (event: Event) => { if (event.type !== 'storage' || (event as StorageEvent).key === posOrdersStorageKey) lookRef.current() }
+    window.addEventListener('storage', look)
+    window.addEventListener('focus', look)
+    document.addEventListener('visibilitychange', look)
+    return () => { window.removeEventListener('storage', look); window.removeEventListener('focus', look); document.removeEventListener('visibilitychange', look) }
+  }, [posOrdersStorageKey])
+  useEffect(() => {
+    // Orders taken over are written back only from the tab a person is in: two tabs with different prices loaded would otherwise rewrite each other for ever.
+    if (ordersTakenRef.current && !document.hasFocus()) return
+    ordersTakenRef.current = false
     if (draftScopeChanged) return
     writePosDraft(posOrdersStorageKey, JSON.stringify(orders))
   }, [orders, posOrdersStorageKey]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -1054,7 +1140,8 @@ export default function POS() {
       nextOrders = currentOrders.filter(o => o.id !== orderId).map((o, i) => ({ ...o, label: `Order ${i + 1}` }))
       // Closing the tab that is open moves focus to its left neighbour;
       // closing any other tab leaves the open one exactly where it was.
-      nextActiveId = String(resolvedActiveId === orderId ? nextOrders[Math.max(0, idx - 1)].id : (resolvedActiveId || nextOrders[0].id))
+      const openId = openOrderIdRef.current
+      nextActiveId = String(openId === orderId ? nextOrders[Math.max(0, idx - 1)].id : (openId || nextOrders[0].id))
       nextCounter = nextOrders.length + 1
     }
     // A COMMITTED close (the sale is recorded on the server) must be durable
@@ -1077,6 +1164,25 @@ export default function POS() {
     setOrders(nextOrders)
     setOrderCounter(nextCounter)
     setActiveId(nextActiveId)
+  }
+
+  /** The x of an order and Clear ask once when the order holds products. An order waiting for the answer to its sale is refused with its reason instead. */
+  const askToEmptyOrder = async (orderId: string, action: 'close' | 'clear') => {
+    const index = ordersRef.current.findIndex(order => order.id === orderId)
+    const order = ordersRef.current[index]
+    if (!order) return
+    if (order.checkoutRequestId) return notify(t('money_checkout_recovery_required'), 'error')
+    if (order.cart.length > 0) {
+      const name = t('pos_order_n').replace('{n}', String(index + 1))
+      const confirmed = await askToConfirm({
+        title: t(action === 'close' ? 'pos_ask_remove_order' : 'pos_ask_clear_order').replace('{order}', name),
+        message: t(order.cart.length === 1 ? 'pos_item_line' : 'pos_item_lines').replace('{count}', String(order.cart.length)),
+        confirmLabel: t('remove'), danger: true,
+      })
+      if (!confirmed) return
+    }
+    if (action === 'close') closeOrder(orderId)
+    else setOrders(previous => previous.map(entry => entry.id === orderId && !entry.checkoutRequestId ? { ...entry, cart: [] } : entry))
   }
 
 // Collapsible section visibility
@@ -1315,7 +1421,11 @@ export default function POS() {
   const [contactOptionsReady, setContactOptionsReady] = useState(false)
   const [filterMetaReady, setFilterMetaReady] = useState(false)
   const [categoryOptionsReady, setCategoryOptionsReady] = useState(false)
-  const [showStatusPicker, setShowStatusPicker] = useState(false)
+  // The status window belongs to the order it was opened for; it closes when another order is the open one.
+  const [statusPickerFor, setStatusPickerFor] = useState<string | null>(null)
+  const showStatusPicker = statusPickerFor !== null && statusPickerFor === resolvedActiveId
+  // The texts of the two change boxes when one was last left or Complete was pressed: only then is a wrong change marked.
+  const [changeCheckedText, setChangeCheckedText] = useState('')
   const [membershipInfo,   setMembershipInfo]   = useState<MembershipInfo | null>(null)
   const [membershipLoading, setMembershipLoading] = useState(false)
   const [membershipError,  setMembershipError]  = useState('')
@@ -1393,10 +1503,14 @@ export default function POS() {
   const searchIndexGeneration = useProductSearchIndex(isActive)
   const searchTooShort = isProductSearchTooShort(debouncedProductSearch)
   const lastSearchParamsKeyRef = useRef('{}')
+  // The metrics label of the text search; kept out of the key so the index finishing its load sends nothing again.
+  const searchLabelRef = useRef<Record<string, string>>({})
   const productSearchParamsKey = useMemo(
     () => {
       if (isProductSearchTooShort(debouncedProductSearch)) return lastSearchParamsKeyRef.current
-      const key = JSON.stringify(productSearchRequest(debouncedProductSearch, { mode: searchMode }).params)
+      const request = productSearchRequest(debouncedProductSearch, { mode: searchMode })
+      searchLabelRef.current = request.label
+      const key = JSON.stringify(request.params)
       lastSearchParamsKeyRef.current = key
       return key
     },
@@ -1526,6 +1640,7 @@ export default function POS() {
           page: productPage,
           pageSize: productPageSize,
           ...(JSON.parse(productSearchParamsKey) as Record<string, string>),
+          ...searchLabelRef.current,
           searchMode,
           category: categoryFilter === 'all' ? '' : categoryFilter,
           brand: brandFilter === 'all' ? '' : brandFilter,
@@ -1904,25 +2019,16 @@ export default function POS() {
         await invalidatePosCustomerReads()
         const selected = ordersRef.current.find((order) => order.id === resolvedActiveId)?.customer
         if (selected?.id != null) {
-          const rows = await withLoaderTimeout(
-            () => loadPosCustomersByIds([selected.id as string | number]),
+          // A read that fails or takes too long answers null, which says nothing about the customer: the order keeps it.
+          const answer = await withLoaderTimeout(
+            () => readPosCustomersByIds([String(selected.id)], { requireFresh: true }),
             'POS selected customer refresh',
             POS_CONTACT_OPTIONS_TIMEOUT_MS,
-          ).catch(() => [])
-          const current = resolveSelectableCustomerById(rows, selected.id)
-          if (!current) {
-            setOrders((previous) => previous.map((order) => (
-              order.id === resolvedActiveId && String(order.customer?.id ?? '') === String(selected.id)
-                ? {
-                    ...order,
-                    customer: { ...EMPTY_CUSTOMER },
-                    customerSearch: '',
-                    membershipDiscountUsd: '',
-                    membershipDiscountKhr: '',
-                    membershipRedeemUnits: '',
-                  }
-                : order
-            )))
+          ).catch(() => null)
+          const order = ordersRef.current.find((entry) => entry.id === resolvedActiveId)
+          if (order && customerIsGone(answer, selected.id) && withoutGoneCustomer(order, selected.id)) {
+            setOrders((previous) => previous.map((entry) => (entry.id === order.id && withoutGoneCustomer(entry, selected.id)) || entry))
+            sayCustomerGone(order.customer.name)
           }
         }
         const openSearch = posCustomerSearchRequest(customerSearchRef.current, customerPickerOpenRef.current)
@@ -1950,13 +2056,23 @@ export default function POS() {
     setCustomerSuggestions(authoritativePosCustomerSuggestions(customers, customerResultsQuery, active?.customerSearch || ''))
   }, [active?.customerSearch, customerResultsQuery, customers])
 
+  // Said until another customer is chosen or typed.
+  const customerGoneHere = Boolean(active.goneCustomer && active.customer.id == null && !active.customerSearch)
+  const customerSectionRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (customerGoneHere) customerSectionRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [customerGoneHere])
+  const customerAsideRef = useRef<SetAsideCustomer | null>(null)
   const changeCustomerSearch = (value: string): void => {
     // Invalidate before the debounce starts the next request. Otherwise the
     // preceding query's row remains selectable during the debounce/network gap.
     invalidateTrackedRequest(customerRequestRef)
     setCustomerResultsQuery('')
     setCustomerSuggestions([])
-    patchActive({ customerSearch: value, customer: { ...active.customer, name: value } })
+    customerAsideRef.current = customerSetAside(active, value, customerAsideRef.current)
+    const patch = typedCustomerPatch(active, value, customerAsideRef.current)
+    patchActive(patch as Partial<PosOrder>)
+    if (patch.customer && patch.customer.id == null) { setShowOptionPicker(false); setCustomerOptionsList([]) }
     setShowCustomerDrop(true)
   }
 
@@ -2320,7 +2436,7 @@ export default function POS() {
 
   const updatePaymentDetails = useCallback((updater: (details: PaymentDetail[]) => PaymentDetail[]) => {
     setOrders((previous) => previous.map((order) => {
-      if (order.id !== resolvedActiveId) return order
+      if (order.id !== resolvedActiveId || order.checkoutRequestId) return order
       const details = updater(order.paymentDetails)
       return {
         ...order,
@@ -2787,7 +2903,9 @@ export default function POS() {
         } : {}),
       } as CartLineRecord]
     }
-    patchActive({ cart: newCart, money_precision_version: version })
+    // Said only when the line went in and it really adds nothing.
+    if (addsNothingForWantOfDollars(product, priceValues.applied_price_usd)) notify(t('pos_no_usd_price'), 'warning')
+    patchActive({ cart: newCart, money_precision_version: version, ...(active.cart.length > 0 ? {} : { earlierReceipt: undefined, goneCustomer: undefined, discountRequest: undefined }), saleRequestId: (active.cart.length > 0 && active.saleRequestId) || newSaleRequestId() })
     // Clear + refocus the search only on desktop -- both exist for the
     // barcode-scanner workflow (scan -> item added -> search cleared ->
     // ready for the next scan without touching the keyboard). On mobile
@@ -2804,6 +2922,8 @@ export default function POS() {
     }
   }
 
+  // Why the last typed quantity was not taken: the word to say, 'said' when the page has said it, '' when it was taken.
+  const quantityRefusedRef = useRef('')
   const updateQty = (cartLineId: string | number, qty: number) => {
     if (qty <= 0) { patchActive({ cart: active.cart.filter((item) => getCartLineId(item) !== cartLineId) }); return }
     const cartItem = active.cart.find((item) => getCartLineId(item) === cartLineId)
@@ -2814,19 +2934,57 @@ export default function POS() {
     const stockCeiling = cartItem?.damaged_lot_id
       ? (cartItem.damaged_available_quantity ?? 0)
       : cartItem?.batch_id ? (cartItem.batch_available_quantity ?? 0) : cartItem?.unlotted_stock ? (cartItem.unlotted_available_quantity ?? 0) : getDisplayStock(product, cartItem)
-    if (qty > stockCeiling) { notify(t('not_enough_stock'), 'error'); return }
+    if (qty > stockCeiling) { quantityRefusedRef.current = 'said'; notify(t('not_enough_stock'), 'error'); return }
     patchActive({ cart: active.cart.map((item) => getCartLineId(item) === cartLineId ? { ...item, quantity: qty } : item) })
   }
+
+  // On a tablet a touched button does not leave the box being typed in, and a line that goes away with its order or page takes the half-typed number along.
+  // So every press first takes what is typed in a line, drawn before the button does its work, as it goes with a mouse.
+  // A press that ended a refused number does nothing else in that line: it would count from the old number, and at 1 the minus takes the product off the order.
+  useEffect(() => {
+    if (!isActive) return
+    let line: Element | null = null
+    const startPress = () => {
+      line = document.activeElement?.closest('[data-pos-line]') ?? null
+      quantityRefusedRef.current = ''
+    }
+    const takeTypedLine = (event: MouseEvent) => {
+      const typing = document.activeElement, target = event.target as Node
+      // Complete takes it itself: it has to know whether the number was refused.
+      if (completeSaleRef.current?.contains(target)) return
+      if (typing instanceof HTMLInputElement && typing !== target && typing.closest('[data-pos-line]')) {
+        startPress()
+        flushSync(() => typing.blur())
+      } else if (!event.detail) return // Pressed without a pointer: the box was left before this press.
+      const refused = quantityRefusedRef.current
+      quantityRefusedRef.current = ''
+      if (!refused || !line?.contains(target)) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (refused !== 'said') notify(t(refused), 'error')
+    }
+    // A mouse leaves the box between these two.
+    document.addEventListener('pointerdown', startPress, true)
+    document.addEventListener('click', takeTypedLine, true)
+    return () => {
+      document.removeEventListener('pointerdown', startPress, true)
+      document.removeEventListener('click', takeTypedLine, true)
+    }
+  }, [isActive, notify, t])
 
   // G1: "buy >= X save Y" rules depend on the line's QUANTITY, so every
   // cart change re-evaluates 'promotion'-mode lines through the shared
   // kernel (repricePromotionCartLines is pure and returns changed=false
   // when prices already agree, so this settles immediately).
-  useEffect(() => {
-    if (active.checkoutRequestId) return
-    if (moneyVersion === 1 && promotionReadVersion !== 1) return
+  const repricePromotions = (): boolean => {
+    if (active.checkoutRequestId) return false
+    if (moneyVersion === 1 && promotionReadVersion !== 1) return false
     const { cart, changed } = repricePromotionCartLines(active.cart, promotionRules, exchangeRate, moneyVersion)
     if (changed) patchActive({ cart: cart as CartLineRecord[] })
+    return changed
+  }
+  useEffect(() => {
+    repricePromotions()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active.cart, promotionRules, exchangeRate, moneyVersion, promotionReadVersion])
 
@@ -2839,10 +2997,14 @@ export default function POS() {
   // this settles in one pass and cannot loop. It only moves lines it is
   // allowed to move (plain 'selling', no manual price edit) and only reverses
   // its own work, so it never fights the promotion pass or the cashier.
-  useEffect(() => {
-    if (active.checkoutRequestId) return
+  const repriceWholesale = (): boolean => {
+    if (active.checkoutRequestId) return false
     const { cart, changed } = applyWholesaleAutoPricing(active.cart, wholesaleAutoRule, exchangeRate, {}, moneyVersion)
     if (changed) patchActive({ cart: cart as CartLineRecord[] })
+    return changed
+  }
+  useEffect(() => {
+    repriceWholesale()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active.cart, wholesaleAutoRule, exchangeRate])
 
@@ -2883,7 +3045,7 @@ export default function POS() {
         catch (error) { refusal = error; return item }
         return {
           ...item,
-          ...(moneyVersion === 1 ? { selling_price_input_usd: sellingInputUsd, price_mode: 'selling', wholesale_auto_optout: true, product_discount_usd: 0, product_discount_khr: 0, product_discount_label: '' } : {}),
+          ...(moneyVersion === 1 ? { selling_price_input_usd: sellingInputUsd, price_mode: 'selling', ...(item.price_mode === 'wholesale' && !item.display_price_mode ? { display_price_mode: 'wholesale' as const } : {}), wholesale_auto_optout: true, product_discount_usd: 0, product_discount_khr: 0, product_discount_label: '' } : {}),
           base_price_usd: newBaseUsd,
           base_price_khr: newBaseKhr,
           applied_price_usd: result.applied_price_usd,
@@ -3131,6 +3293,13 @@ export default function POS() {
   const discKhr = moneyVersion === 1 ? v1Basket.totals?.discKhr ?? 0 : active.discountType === 'percent'
     ? normalizePriceValue(subtotalKhr * (discountPercentValue / 100), 0)
     : Math.round(parseFloat(active.discountKhr) || CURRENCY.usdToKhr(discUsd, exchangeRate))
+  const discountLines = useMemo(() => cartDiscountLines(active.cart, pricedCart.quotes, getCartLineId), [active.cart, pricedCart.quotes])
+  const discountApproval = useDiscountApproval({
+    orders, order: active, lines: discountLines, quotes: pricedCart.quotes, keyOf: getCartLineId, customerId: isSelectableCustomerIdentity(active.customer) ? active.customer.id || null : null,
+    saleDiscountUsd: discUsd, setting: settings.pos_discount_admin_percent, branchId: cartTotals.branchIds.length === 1 ? cartTotals.branchIds[0] : null, exchangeRate, isAdmin: isAdminControlUser(user),
+    patchOrder: (id, patch) => setOrders((previous) => previous.map((order) => order.id === id ? { ...order, ...patch } : order)), updatePrices: (id) => updateOrderPrices(id), rereadLimit: () => { void loadSettings({ force: true }).catch(() => {}) }, askForPassword, notify, fmtUSD, t,
+    setPrice: (lineKey, usd) => lineKey === null ? handleDiscountUsd(usd === null ? '' : String(usd)) : patchActive({ cart: cartAtPrice(active.cart, lineKey, usd, promotionRules, exchangeRate) }),
+  })
   const membershipDiscUsd = moneyVersion === 1 ? v1Basket.totals?.membershipDiscUsd ?? 0 : parseFloat(active.membershipDiscountUsd) || 0
   const membershipDiscKhr = moneyVersion === 1 ? v1Basket.totals?.membershipDiscKhr ?? 0 : Math.round(parseFloat(active.membershipDiscountKhr) || CURRENCY.usdToKhr(membershipDiscUsd, exchangeRate))
   const membershipRedeemUnits = Math.max(0, parseInt(active.membershipRedeemUnits || '0', 10) || 0)
@@ -3164,10 +3333,20 @@ export default function POS() {
   const basketRounding = moneyVersion === 1 ? v1Basket.totals?.rounding ?? null : null
   const totalUsd     = basketRounding?.payableTotal2 ?? calculatedTotalUsd
   const totalKhr     = moneyVersion === 1 ? v1Basket.totals?.totalKhr ?? 0 : Math.round(afterDiscKhr + taxKhr + customerFeeKhr)
+  // The promotion and wholesale prices follow a typed quantity one drawing later, so Exact waits until neither changes a price any more, and pays the total
+  // of that drawing.
+  const [exactDue, setExactDue] = useState<'usd' | 'khr' | null>(null)
+  useEffect(() => {
+    if (!exactDue || repricePromotions() || repriceWholesale()) return
+    setExactDue(null)
+    setExactPayment(exactDue, exactDue === 'usd' ? totalUsd : totalKhr)
+  })
 
-  const activePaymentDetails = active.paymentDetails.length
+  // An order waiting for its answer shows the payment that was sent, which is the one that will be recorded.
+  const sentPayment = active.checkoutRequestId ? sentPaymentRows(active.checkoutPayload) : null
+  const activePaymentDetails = sentPayment ?? (active.paymentDetails.length
     ? active.paymentDetails
-    : [{ id: 'legacy-payment', method: active.paymentMethod || 'Cash', usd: active.paidUsd, khr: active.paidKhr }]
+    : [{ id: 'legacy-payment', method: active.paymentMethod || 'Cash', usd: active.paidUsd, khr: active.paidKhr }])
   // Riel paid in cash is whole 100៛ notes (owner, 27 Oct 2026); POST /sales refuses the rest (riel_cash_not_hundreds).
   const posMethodKinds = parsePaymentMethodKinds(settings.pos_payment_method_kinds)
   const rielCashInvalidIds = new Set(posRielCashRowIds(activePaymentDetails, posMethodKinds))
@@ -3232,6 +3411,26 @@ export default function POS() {
   const cashCollectKhr = cashierCollectKhr(totalKhr, { isCashPayment, isWalkIn: isWalkInSale })
   const cashChangeKhr = cashierChangeKhr(changeKhr)
 
+  // A change typed by hand counts while its boxes are on the screen (the sale is paid) and hold text. It is compared with what is owed here, before
+  // the order is sent: the Worker refuses the same amounts. The box says so once it is left or Complete is pressed, not while the cashier types.
+  const changeTyped = !active.checkoutRequestId && posTenderCovers && (paidUsdNum > 0 || paidKhrNum > 0) && changeWasTyped(active)
+  const changeProblem = changeTyped ? typedChangeProblem(active, { paidUsd: paidUsdNum, paidKhr: paidKhrNum, totalUsd, exchangeRate, changeExchangeRate }, { usd: changeUsd, khr: cashChangeKhr }, { t, fmtUSD, fmtKHR }) : null
+  const changeBoxesText = (khr = active.changeGivenKhr) => JSON.stringify([active.id, active.changeGivenUsd, khr])
+  const changeProblemShown = changeProblem !== null && changeCheckedText === changeBoxesText()
+  const leaveChangeBox = () => {
+    const typedKhr = parseFloat(active.changeGivenKhr)
+    const changeGivenKhr = Number.isFinite(typedKhr) ? String(cashierChangeKhr(typedKhr)) : active.changeGivenKhr
+    if (changeGivenKhr !== active.changeGivenKhr) patchActive({ changeGivenKhr })
+    setChangeCheckedText(changeBoxesText(changeGivenKhr))
+  }
+  const refuseTypedChange = () => {
+    setChangeCheckedText(changeBoxesText())
+    document.getElementById(active.changeGivenUsd.trim() ? 'pos-change-given-usd' : 'pos-change-given-khr')?.focus()
+    // The sentence under the boxes is drawn next and would sit behind the Complete bar.
+    setTimeout(() => document.querySelector('[data-change-error]')?.scrollIntoView({ block: 'nearest' }))
+    notify(changeProblem || t('invalid_actual_change_total'), 'error')
+  }
+
   const handleDiscountUsd = (v: string) => {
     if (moneyVersion !== 1) return patchActive({ discountType: 'fixed', discountUsd: v, discountKhr: String(CURRENCY.usdToKhr(parseFloat(v) || 0, exchangeRate)) })
     let khr = ''
@@ -3264,20 +3463,31 @@ export default function POS() {
   }
 
   useEffect(() => {
-    if (membershipRedeemUnits > maxMembershipUnits) {
+    // Before the member's points have been read there is no limit to hold the discount to.
+    if (membershipInfo && membershipRedeemUnits > maxMembershipUnits) {
       handleMembershipUnits(String(maxMembershipUnits))
     }
-  }, [membershipRedeemUnits, maxMembershipUnits]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [membershipInfo, membershipRedeemUnits, maxMembershipUnits]) // eslint-disable-line react-hooks/exhaustive-deps
 
 // Checkout
-  const openStatusPicker = useCallback(() => {
+  const openStatusPicker = () => {
     if (loading || checkoutInFlightRef.current || active.cart.length === 0 || savingBlocked) return
-    setShowStatusPicker(true)
-  }, [active.cart.length, loading, savingBlocked])
+    if (changeProblem) return refuseTypedChange()
+    // A quantity or price still being typed is taken when its box is left. Leave it here, so that the status window opens on the numbers the cashier sees.
+    const typing = document.activeElement as HTMLElement | null
+    quantityRefusedRef.current = ''
+    if (typing?.tagName === 'INPUT') typing.blur()
+    // The line shows its old quantity again: the cashier looks before the sale goes on.
+    const refused = quantityRefusedRef.current
+    if (refused) { if (refused !== 'said') notify(t(refused), 'error'); return }
+    // A sale already sent keeps the status it was sent with: Complete asks the server about it and has nothing to choose.
+    if (active.checkoutRequestId) { void handleCheckout(); return }
+    setStatusPickerFor(resolvedActiveId)
+  }
 
   const closeStatusPicker = useCallback(() => {
     if (loading || checkoutInFlightRef.current) return
-    setShowStatusPicker(false)
+    setStatusPickerFor(null)
   }, [loading])
 
   const closeAddCustomerModal = useCallback(() => {
@@ -3295,18 +3505,47 @@ export default function POS() {
     setNewDeliveryForm({ name: '', phone: '', area: '' })
   }, [])
 
-  const handleCheckout = async (saleStatus = 'completed') => {
+  /** The server answers a number it knows with the sale it saved under it. When that is not what was sent now, an earlier press landed after the order had been
+   *  opened again and changed: the order stays open under a number of its own, and says which receipt to look at. */
+  const keepChangedOrder = (orderId: string, result: unknown, saved: Record<string, unknown>, sent: Record<string, unknown> | undefined): boolean => {
+    if (!sent || (result as { duplicate?: unknown } | null)?.duplicate !== true || savedSaleIsSent(saved, sent)) return false
+    const earlierReceipt = String(saved.receipt_number || saved.id || ''), saleRequestId = newSaleRequestId()
+    checkoutRequestIdsRef.current.delete(orderId)
+    setOrders(previous => previous.map(order => order.id === orderId ? { ...order, saleRequestId, earlierReceipt, discountRequest: undefined, checkoutRequestId: '', checkoutPayload: undefined, checkoutReviewRequestId: undefined, checkoutReviewRate: undefined } : order))
+    notify(t('pos_earlier_press_saved').replace('{number}', earlierReceipt), 'error')
+    return true
+  }
+
+  /** The same sale, saved by an earlier press with another total, payment, status, change or delivery than this press sent: it is not sold again, and the page and
+   *  its receipt say how it was saved, or the drawer would be wrong and nobody would know. */
+  const notedReceipt = (result: unknown, saved: Record<string, unknown>, sent: Record<string, unknown> | undefined): Record<string, unknown> => {
+    if (!sent || (result as { duplicate?: unknown } | null)?.duplicate !== true || !savedSaleIsSent(saved, sent)) return saved
+    const otherwise = savedSalePaidOtherwise(saved, sent, { status: sale => getStatusBadgeLabel(saleStatusDisplay(sale).status, t), change: t('change'),
+      delivery: t('delivery'), noDelivery: t('pos_no_delivery'), storePays: t('store_pays'), usd: fmtUSD, khr: fmtKHR })
+    if (!otherwise) return saved
+    const note = t('pos_saved_otherwise').replace('{saved}', () => otherwise.saved).replace('{sent}', () => otherwise.sent)
+    notify(note, 'warning')
+    return { ...saved, till_note: note }
+  }
+
+  /** `orderId` is the order the press was made for: only that one is ever sent. */
+  const handleCheckout = async (saleStatus = 'completed', orderId: string | null | undefined = resolvedActiveId) => {
     if (loading || checkoutInFlightRef.current) return
     if (savingBlocked) return notify(savingBlockedText, 'error')
+    // Another tab may have finished or changed this order since it was drawn here: say so and send nothing.
+    takeOrdersFromOtherTab()
+    const saved = ordersRef.current.find(order => order.id === orderId)
+    if (!saved || orderId !== resolvedActiveId || (saved !== active && orderText(saved) !== orderText(active))) return notify(t(saved ? 'pos_order_changed_elsewhere' : 'pos_order_finished_elsewhere'), 'error')
     const checkoutScope = captureActorReadScope('pos-checkout')
     const orderKey = String(resolvedActiveId || 'pos-order')
+    let sentBody = active.checkoutPayload
     const finishRecorded = (result: unknown) => {
       if (!isActorReadScopeCurrent(checkoutScope)) return
       try {
-        const receipt = canonicalSaleReceipt(result)
+        const receipt = notedReceipt(result, canonicalSaleReceipt(result), sentBody)
         setReceiptQueue(queue => [...queue, receipt])
         checkoutRequestIdsRef.current.delete(orderKey)
-        if (resolvedActiveId) closeOrder(resolvedActiveId, true)
+        if (resolvedActiveId && !keepChangedOrder(resolvedActiveId, result, receipt, sentBody)) closeOrder(resolvedActiveId, true)
         // Announce first so read caches drop before the one authoritative reload;
         // POS skips its own echo (POS_CHECKOUT_SYNC_SOURCE), other pages hear it.
         window.dispatchEvent(new CustomEvent('sync:update', { detail: { channel: 'inventory', source: POS_CHECKOUT_SYNC_SOURCE } }))
@@ -3341,9 +3580,10 @@ export default function POS() {
         else notify(saleSubmitRefusalText(result, t) ?? (localizeBranchRuleError(result.error, t) || t('error')), 'error')
       } catch (error) {
         if (isActorReadScopeCurrent(checkoutScope)) {
-          if ((error as { code?: string })?.code === 'sale_pricing_quote_conflict') setOrders(previous => previous.map(order => order.id === resolvedActiveId && order.checkoutRequestId === pendingId ? { ...order, checkoutReviewRequestId: pendingId } : order))
+          if ((error as { code?: string })?.code === 'sale_pricing_quote_conflict') setOrders(previous => previous.map(order => order.id === resolvedActiveId && order.checkoutRequestId === pendingId ? { ...order, checkoutReviewRequestId: pendingId, checkoutReviewRate: Number((error as { params?: { exchange_rate?: unknown } }).params?.exchange_rate) || undefined } : order))
           const releaseKind = saleRefusalReleaseKind(error)
-          if (releaseKind !== 'none') { if (await releaseCashShiftRefusal(pendingId, checkoutScope, finishRecorded, releaseKind === 'shift')) return }
+          if (releaseKind !== 'none') { if (await releaseCashShiftRefusal(pendingId, checkoutScope, finishRecorded, releaseKind)) return }
+          if (discountApproval.refused(error)) return
           notify(saleSubmitRefusalText(error, t) ?? (getErrorMessage(error) === 'money_checkout_recovery_required' ? t('money_checkout_recovery_required') : getErrorMessage(error, t('error'))), 'error')
         }
       } finally { checkoutInFlightRef.current = false; setLoading(false) }
@@ -3367,6 +3607,8 @@ export default function POS() {
           : t('pos_cart_invalid_total')
       return notify(blockerMessage, 'error')
     }
+    // A price above the cashier's limit is agreed before the customer pays: the window asks for the OK, and nothing is stored or sent.
+    if (discountApproval.stopsSale()) return
     // Y10: an awaiting-payment sale is exactly the "decide the payment
     // later on the Sales page" flow -- requiring the full amount (and with
     // it a payment method) up front defeated it. Paid statuses keep the
@@ -3376,6 +3618,7 @@ export default function POS() {
     // The row says it inline; nothing is sent, and the cashier is told why.
     if (rielCashInvalidIds.size) return notify(t('riel_cash_not_hundreds'), 'error')
     if (saleStatus !== 'awaiting_payment' && !posTenderCovers) return notify(t('insufficient_amount'), 'error')
+    if (changeProblem) return refuseTypedChange()
     // S4-41: the cashier could tender the full amount and still pick
     // "Not Paid", recording a settled sale as a debt. Resolve it here, with
     // the same shared kernel the Worker runs on POST /sales, so the body
@@ -3417,9 +3660,7 @@ export default function POS() {
     // potential duplicate sale.
     let clientRequestId = String(active.checkoutRequestId || '').trim() || checkoutRequestIdsRef.current.get(orderKey)
     if (!clientRequestId) {
-      clientRequestId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? `sale_${crypto.randomUUID()}`
-        : `sale_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+      clientRequestId = String(active.saleRequestId || '').trim() || newSaleRequestId()
       // Persist before the network request starts. If iOS kills the process
       // after the server commits but before the response arrives, relaunching
       // and retrying the restored order reuses this exact idempotency key.
@@ -3429,12 +3670,7 @@ export default function POS() {
     // payment method -- "Cash" here would be a fabrication; the method is
     // chosen later when the sale is completed on the Sales page.
     const hasPaymentInput = paidUsdNum > 0 || paidKhrNum > 0
-    if (active.changeIsActual === true) {
-      // Validate the original text before denomination rounding can erase a
-      // sub-tick negative. Saved/frozen requests bypass this new-input path.
-      parsePosInternalAmount(active.changeGivenUsd)
-      parsePosInternalAmount(active.changeGivenKhr)
-    }
+    const actualChange = changeTyped ? typedChangeAmounts(active) : null
 
     const device = getClientDeviceInfo()
     const checkoutCustomer: CustomerRecord = isSelectableCustomerIdentity(active.customer)
@@ -3472,7 +3708,7 @@ export default function POS() {
         product_discount_khr: i.product_discount_khr || 0,
         base_price_usd:    i.base_price_usd ?? i.applied_price_usd,
         base_price_khr:    i.base_price_khr ?? i.applied_price_khr,
-        ...(i.selling_price_input_usd !== undefined ? { selling_price_input_usd: i.selling_price_input_usd } : {}),
+        ...typedPriceFields(i),
         manual_discount_type:  i.manual_discount_type  || null,
         manual_discount_value: i.manual_discount_value || 0,
         manual_discount_usd:   i.manual_discount_usd   || 0,
@@ -3508,16 +3744,12 @@ export default function POS() {
       payment_currency: (paidUsdNum > 0 && paidKhrNum > 0) ? 'MIXED' : paidKhrNum > 0 ? 'KHR' : 'USD',
       amount_paid_usd: paidUsdNum,
       amount_paid_khr: paidKhrNum,
-      // Only a direct edit marks these as the actual native amounts handed
-      // back. Explicit zero counts; the computed-fill shortcut keeps the
-      // canonical dual fallback and deliberately sends no intent marker.
-      change_usd: active.changeIsActual === true
-        ? roundMoney2(active.changeGivenUsd.trim() || '0')
-        : Math.max(0, changeUsd),
-      change_khr: active.changeIsActual === true
-        ? Math.max(0, cashierChangeKhr(parseFloat(active.changeGivenKhr) || 0))
-        : Math.max(0, changeKhr),
-      ...(active.changeIsActual === true ? { change_is_actual: true } : {}),
+      // Only typed text marks these as the actual native amounts handed back.
+      // Explicit zero counts; an emptied box and the computed-fill shortcut
+      // keep the canonical dual fallback and send no intent marker.
+      change_usd: actualChange ? actualChange.usd : Math.max(0, changeUsd),
+      change_khr: actualChange ? actualChange.khr : Math.max(0, changeKhr),
+      ...(actualChange ? { change_is_actual: true } : {}),
       exchange_rate: exchangeRate,
       is_delivery:               active.isDelivery ? 1 : 0,
       delivery_contact_id:       active.selectedDelivery?.id      || null,
@@ -3531,6 +3763,7 @@ export default function POS() {
       // the sale so stats can tell "not recorded" from "cost 0".
       delivery_actual_cost_usd:  active.isDelivery && String(active.deliveryActualCostUsd || '').trim() !== '' ? (parseFloat(active.deliveryActualCostUsd) || 0) : undefined,
       sale_status: recordedSaleStatus,
+      discount_request_id: active.discountRequest?.id,
       client_time: device.clientTime,
       device_tz: device.deviceTz || '',
       device_name: device.deviceName || null,
@@ -3540,8 +3773,11 @@ export default function POS() {
       assertActorSessionDispatchAllowed(checkoutScope)
       const frozen = frozenSaleCheckoutBody(clientRequestId, undefined, () => stampOfflineSaleOwner(saleData))
       assertPosCheckoutOwner(frozen, user)
+      sentBody = frozen
       submittedRequestId = clientRequestId
-      const durableOrders = ordersRef.current.map(order => order.id === resolvedActiveId ? { ...order, checkoutRequestId: clientRequestId, checkoutPayload: frozen } : order)
+      // The order keeps this number when it is refused and opened again: a refused number was never recorded, and two tabs that press the order in the same
+      // moment then send the same one, so that the server answers the second with the first sale.
+      const durableOrders = ordersRef.current.map(order => order.id === resolvedActiveId ? { ...order, saleRequestId: clientRequestId, checkoutRequestId: clientRequestId, checkoutPayload: frozen } : order)
       const serialized = JSON.stringify(durableOrders)
       writePosDraft(posOrdersStorageKey, serialized)
       if (readPosStorage('local', posOrdersStorageKey) !== serialized && readPosStorage('session', posOrdersStorageKey) !== serialized) throw new SaleCheckoutRecoveryRequiredError()
@@ -3571,8 +3807,9 @@ export default function POS() {
     } catch (e) {
       if (!isActorReadScopeCurrent(checkoutScope)) return
       const releaseKind = submittedRequestId ? saleRefusalReleaseKind(e) : 'none'
-      if (submittedRequestId && releaseKind !== 'none') { if (await releaseCashShiftRefusal(submittedRequestId, checkoutScope, finishRecorded, releaseKind === 'shift')) return }
-      if (submittedRequestId && (e as { code?: string })?.code === 'sale_pricing_quote_conflict') setOrders(previous => previous.map(order => order.id === resolvedActiveId && order.checkoutRequestId === submittedRequestId ? { ...order, checkoutReviewRequestId: submittedRequestId! } : order))
+      if (submittedRequestId && releaseKind !== 'none') { if (await releaseCashShiftRefusal(submittedRequestId, checkoutScope, finishRecorded, releaseKind)) return }
+      if (discountApproval.refused(e)) return
+      if (submittedRequestId && (e as { code?: string })?.code === 'sale_pricing_quote_conflict') setOrders(previous => previous.map(order => order.id === resolvedActiveId && order.checkoutRequestId === submittedRequestId ? { ...order, checkoutReviewRequestId: submittedRequestId!, checkoutReviewRate: Number((e as { params?: { exchange_rate?: unknown } }).params?.exchange_rate) || undefined } : order))
       // Y2: a timeout is NOT a confirmed failure -- the request keeps
       // running server-side and may commit. Say so, and say that retrying
       // is safe (the stable client_request_id makes the retry return the
@@ -3591,9 +3828,16 @@ export default function POS() {
     }
   }
 
+  /** The customer box opens, where the line about the customer stays until another one is chosen. */
+  const sayCustomerGone = (name: unknown): void => {
+    setShowCustomer(true)
+    if (cartViewMode === 'products') setPersistedCartViewMode('all')
+    notify(t('pos_customer_gone').replace('{name}', () => String(name || '')), 'error')
+  }
+
   // R40: the Worker refused cash for want of an open shift BEFORE writing anything (and after its duplicate lookup, so this request never committed): the
   // frozen checkout is released so the cart stays editable and the tender can change, and the shift gate re-reads the till's shift (opening prompt or closed state).
-  const releaseCashShiftRefusal = async (requestId: string, scope: ReturnType<typeof captureActorReadScope>, finishRecorded: (result: unknown) => void, rereadShift = true): Promise<boolean> => {
+  const releaseCashShiftRefusal = async (requestId: string, scope: ReturnType<typeof captureActorReadScope>, finishRecorded: (result: unknown) => void, releaseKind: ReturnType<typeof saleRefusalReleaseKind>): Promise<boolean> => {
     const orderId = resolvedActiveId
     const transport = await getSaleWriteTransport().catch(() => null)
     const outcome = transport ? await cashShiftRefusalOutcome((id) => transport.recoverSaleCreateReceipt(id), requestId) : { kind: 'keep' as const }
@@ -3602,9 +3846,16 @@ export default function POS() {
     if (outcome.kind !== 'release') return false
     const orderKey = String(orderId || 'pos-order')
     if (checkoutRequestIdsRef.current.get(orderKey) === requestId) checkoutRequestIdsRef.current.delete(orderKey)
-    setOrders(previous => previous.map(order => order.id === orderId && order.checkoutRequestId === requestId ? { ...order, checkoutRequestId: '', checkoutPayload: undefined, checkoutReviewRequestId: undefined } : order))
-    if (rereadShift) window.dispatchEvent(new Event(SHIFT_STATE_CHANGED_EVENT))
-    return false
+    const goneCustomer = releaseKind === 'customer' ? ordersRef.current.find(order => order.id === orderId)?.customer : null
+    setOrders(previous => previous.map(order => {
+      if (order.id !== orderId || order.checkoutRequestId !== requestId) return order
+      const freed = { ...order, checkoutRequestId: '', checkoutPayload: undefined, checkoutReviewRequestId: undefined }
+      return (goneCustomer && withoutGoneCustomer(freed, goneCustomer.id)) || freed
+    }))
+    if (releaseKind === 'shift') window.dispatchEvent(new Event(SHIFT_STATE_CHANGED_EVENT))
+    if (goneCustomer?.id == null) return false
+    sayCustomerGone(goneCustomer.name)
+    return true
   }
 
   const reviewCheckoutPrices = async () => {
@@ -3620,18 +3871,25 @@ export default function POS() {
       const proof = await transport.recoverSaleCreateReceipt(requestId) as { committed?: boolean; response?: unknown }
       if (!isActorReadScopeCurrent(scope)) return
       if (proof.committed === true) {
-        const receipt = canonicalSaleReceipt(proof.response)
+        const receipt = notedReceipt(proof.response, canonicalSaleReceipt(proof.response), order.checkoutPayload)
         setReceiptQueue(previous => [...previous, receipt as SaleResult])
-        closeOrder(orderId, true)
+        if (!keepChangedOrder(orderId, proof.response, receipt, order.checkoutPayload)) closeOrder(orderId, true)
         return
       }
       if (proof.committed !== false) throw new SaleCheckoutRecoveryRequiredError()
       const { getProductsByIds } = await import('../../api/productReadTransport.ts')
       assertActorSessionDispatchAllowed(scope)
       moneyCapability.assertReady()
-      // The shop's rate may be what changed: the cart is quoted at the one read now.
-      await loadSettings({ force: true })
+      // The shop's rate may be what changed: the cart opens at the one read now.
+      const rate = parseFloat(String((await loadSettings({ force: true }) as { exchange_rate?: unknown }).exchange_rate || '4100'))
       if (!isActorReadScopeCurrent(scope)) return
+      // A read that failed, or that is still behind, answers the settings on the screen: at that rate the sale would be refused again.
+      if (order.checkoutReviewRate && rate !== order.checkoutReviewRate) {
+        // Not the rate the sale was quoted at either: the shop may have changed it once more. The same answer to the next press settles it.
+        if (rate !== order.checkoutPayload?.exchange_rate) setOrders(previous => previous.map(entry => entry.id === orderId && entry.checkoutRequestId === requestId ? { ...entry, checkoutReviewRate: rate } : entry))
+        notify(t('pos_rate_not_read'), 'error')
+        return
+      }
       const response = await getProductsByIds(order.cart.map(item => item.id), { surface: 'pos', money_precision_version: 1, metadata: '1', pricing_review: Date.now() }) as { items?: ProductRecord[]; promotion_rules?: PromotionRule[] }
       if (!isActorReadScopeCurrent(scope)) return
       if (!Array.isArray(response.items) || !Array.isArray(response.promotion_rules)) throw new Error('money_precision_unavailable')
@@ -3643,11 +3901,11 @@ export default function POS() {
         // branch intent remain exactly what the cashier chose.
         return { ...item, pricing_product: fresh }
       })
-      quoteSaleCartLines(cart, response.promotion_rules, exchangeRate)
+      quoteSaleCartLines(cart, response.promotion_rules, rate)
       const current = ordersRef.current.find(entry => entry.id === orderId)
       if (current?.checkoutRequestId !== requestId || current.checkoutReviewRequestId !== requestId) throw new SaleCheckoutRecoveryRequiredError()
       assertActorSessionDispatchAllowed(scope)
-      const next = ordersRef.current.map(entry => entry.id === orderId ? { ...entry, cart, checkoutRequestId: '', checkoutPayload: undefined, checkoutReviewRequestId: undefined } : entry)
+      const next = ordersRef.current.map(entry => entry.id === orderId ? { ...entry, cart, checkoutRequestId: '', checkoutPayload: undefined, checkoutReviewRequestId: undefined, checkoutReviewRate: undefined } : entry)
       const serialized = JSON.stringify(next)
       writePosDraft(posOrdersStorageKey, serialized)
       if (readPosStorage('local', posOrdersStorageKey) !== serialized && readPosStorage('session', posOrdersStorageKey) !== serialized) throw new SaleCheckoutRecoveryRequiredError()
@@ -3663,6 +3921,23 @@ export default function POS() {
       checkoutInFlightRef.current = false
       setLoading(false)
     }
+  }
+
+  /** The current prices, promotions and exchange rate for an order that was not sent: what the review step above does for one that was. */
+  const updateOrderPrices = async (orderId: string) => {
+    const order = ordersRef.current.find(entry => entry.id === orderId)
+    if (!order) return
+    const { getProductsByIds } = await import('../../api/productReadTransport.ts')
+    const [response] = await Promise.all([
+      getProductsByIds(order.cart.map(item => item.id), { surface: 'pos', money_precision_version: 1, metadata: '1', pricing_review: Date.now() }) as Promise<{ items?: ProductRecord[]; promotion_rules?: PromotionRule[] }>,
+      loadSettings({ force: true }),
+    ])
+    if (!Array.isArray(response.items) || !Array.isArray(response.promotion_rules)) return
+    const byId = new Map(response.items.map(item => [Number(item.id), item]))
+    setPromotionRules(response.promotion_rules)
+    setPromotionReadVersion(1)
+    setOrders(previous => previous.map(entry => entry.id === orderId && !entry.checkoutRequestId
+      ? { ...entry, cart: entry.cart.map(item => ({ ...item, pricing_product: byId.get(Number(item.id)) ?? item.pricing_product })) } : entry))
   }
 
 // Render
@@ -3923,12 +4198,14 @@ export default function POS() {
                 {order.cart.length > 0 && (
                   <span className={`w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-bold flex-shrink-0 ${resolvedActiveId === order.id ? 'bg-white/30 text-white' : 'bg-blue-600 text-white'}`}>{order.cart.length}</span>
                 )}
+                {resolvedActiveId === order.id ? null : <DiscountAnswerMark request={order.discountRequest} t={t} />}
                 {orders.length > 1 && (
                   <button
                     type="button"
                     aria-label={t('close') || 'Close'}
-                    className="flex h-4 w-4 flex-shrink-0 items-center justify-center rounded text-[11px] leading-none opacity-60 hover:opacity-100 hover:bg-black/10"
-                    onClick={e => { e.stopPropagation(); closeOrder(order.id) }}
+                    // On a touch screen only the open order has its x, so that a touch meant to open an order cannot remove it.
+                    className={`flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-sm leading-none opacity-60 [--hit-x:-0.375rem] hover:opacity-100 hover:bg-black/10 ${resolvedActiveId === order.id ? '' : '[@media(pointer:coarse)]:hidden'}`}
+                    onClick={e => { e.stopPropagation(); void askToEmptyOrder(order.id, 'close') }}
                   >
                     x
                   </button>
@@ -3994,17 +4271,18 @@ export default function POS() {
               ) : (
                 <>
                   {active.checkoutRequestId ? <div role="status" className="px-3 py-2 text-xs text-amber-800 dark:text-amber-300"><p><Sentences text={t('money_checkout_recovery_required')} /></p>{active.checkoutReviewRequestId === active.checkoutRequestId ? <button type="button" className="btn-secondary mt-2" disabled={loading} onClick={reviewCheckoutPrices}>{posCopy('Review prices', 'ពិនិត្យតម្លៃ')}</button> : null}</div> : null}
+                  {active.earlierReceipt ? <div role="status" className="px-3 py-2 text-xs text-amber-800 dark:text-amber-300"><Sentences text={t('pos_earlier_press_saved').replace('{number}', active.earlierReceipt)} /></div> : null}
                   <div className="flex items-center justify-between px-3 pt-2 pb-1">
                     <span className="text-xs text-gray-400 font-medium">
                       {(active.cart.length === 1 ? (t('pos_item_line') || '{count} item') : (t('pos_item_lines') || '{count} items')).replace('{count}', String(active.cart.length))}
                       <span aria-hidden="true"> · </span>
                       {(t('pos_total_quantity') || 'Total quantity: {quantity}').replace('{quantity}', cartTotalQuantity(active.cart).toLocaleString())}
                     </span>
-                    <button onClick={() => patchActive({ cart: [] })} className="text-xs text-red-500 hover:underline">{t('clear_cart')}</button>
+                    <button onClick={() => { void askToEmptyOrder(active.id, 'clear') }} className="text-xs text-red-500 hover:underline">{t('clear_cart')}</button>
                   </div>
                   {active.cart.map(item => (
                     <CartItem key={item.cart_line_id || `${item.id}-${item.price_mode || 'selling'}-${item.branch_id || 'none'}`} item={item} branches={branches} t={t} moneyPrecisionVersion={moneyVersion} pricingQuote={(active.checkoutRequestId ? pendingPreview?.lines : pricedCart.quotes)?.get(getCartLineId(item))}
-                      onQtyChange={updateQty} onPriceChange={updatePrice} onDiscountChange={updateDiscount}
+                      onQtyChange={updateQty} onQtyRefused={() => { quantityRefusedRef.current = 'quantity_must_be_positive' }} onPriceChange={updatePrice} onDiscountChange={updateDiscount}
                       onBranchChange={updateItemBranch} onToggleTierTag={toggleTierTag}
                       onRemove={id => patchActive({ cart: active.cart.filter(i => getCartLineId(i) !== id) })}
                       onShowDetails={() => { const p = productsById.get(Number(item.id)); if (p) setDetailProduct(p) }}
@@ -4048,7 +4326,7 @@ export default function POS() {
           >
 
             {/* Customer section (collapsible) */}
-            <div className="border-t border-gray-200 dark:border-gray-700">
+            <div ref={customerSectionRef} className="border-t border-gray-200 dark:border-gray-700">
               <div className="flex items-center justify-between px-3 py-2">
                 <button className="flex-1 text-left flex items-center gap-2 text-xs font-medium text-gray-600 dark:text-gray-400" onClick={() => setShowCustomer(v => !v)}>
                   <span>{t('pos_customer')||t('customer')||'Customer'}</span>
@@ -4064,11 +4342,12 @@ export default function POS() {
                 ) : null}
                 {canAddCustomer ? <button onClick={() => { resetQuickCustomerAddressPreset(); setCustomerGenderRefused(false); setShowAddCustomer(true) }} className="ml-2 text-xs text-blue-500 hover:text-blue-700 font-medium whitespace-nowrap">{t('add_new')||'+ New'}</button> : null}
               </div>
+              {customerGoneHere ? <p role="status" className="px-3 pb-2 text-xs text-red-600 dark:text-red-400">{t('pos_customer_gone').replace('{name}', () => active.goneCustomer ?? '')}</p> : null}
               {showCustomer && (
                 <div className="px-3 pb-3 space-y-2">
                   <div className="relative">
                     <label htmlFor="pos-customer-search" className="sr-only">{t('search_customer')}</label>
-                    <input id="pos-customer-search" name="pos_customer_search" autoComplete="name" className="input text-xs py-1.5 pr-8" placeholder={t('search_customer')} value={active.customerSearch || ''}
+                    <input id="pos-customer-search" name="pos_customer_search" autoComplete="name" aria-invalid={customerGoneHere || undefined} className="input text-xs py-1.5 pr-8" placeholder={t('search_customer')} value={active.customerSearch || ''}
                       onChange={e => changeCustomerSearch(e.target.value)}
                       onFocus={() => setShowCustomerDrop(true)} />
                     {active.customerSearch && <button className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-red-500" onClick={clearCustomer}>{t('clear')||'Clear'}</button>}
@@ -4371,7 +4650,7 @@ export default function POS() {
               </div>
 
               {/* Payment method */}
-              <div>
+              <fieldset disabled={Boolean(active.checkoutRequestId)} className="min-w-0 disabled:opacity-70" data-pos-payment>
                 <div className="flex items-center justify-between gap-2">
                   <div className="text-xs text-gray-500 font-medium">{t('payment_methods') || 'Payment methods'}</div>
                   <button type="button" className="whitespace-nowrap text-xs text-blue-600 hover:underline" onClick={addPaymentDetail}>+ {t('add_payment_method') || 'Add payment method'}</button>
@@ -4406,9 +4685,9 @@ export default function POS() {
                   ))}
                 </div>
                 <div className="flex gap-2 mt-1">
-                  <button className="text-xs text-blue-500 hover:underline" onClick={() => setExactPayment('usd', totalUsd)}>{t('pos_exact_amount')} {usdSymbol}</button>
+                  <button className="text-xs text-blue-500 hover:underline" onClick={() => setExactDue('usd')}>{t('pos_exact_amount')} {usdSymbol}</button>
                   <span className="text-gray-300">|</span>
-                  <button className="text-xs text-blue-500 hover:underline" onClick={() => setExactPayment('khr', totalKhr)}>{t('pos_exact_amount')} {khrSymbol}</button>
+                  <button className="text-xs text-blue-500 hover:underline" onClick={() => setExactDue('khr')}>{t('pos_exact_amount')} {khrSymbol}</button>
                 </div>
                 {(paidUsdNum > 0 || paidKhrNum > 0) && (
                   <div className={`mt-1.5 p-2 rounded-lg text-xs ${posTenderCovers ? 'bg-green-50 dark:bg-green-900/20' : 'bg-red-50 dark:bg-red-900/20'}`}>
@@ -4456,6 +4735,8 @@ export default function POS() {
                               placeholder={changeUsd > 0 ? changeUsd.toFixed(2) : '0.00'}
                               value={active.changeGivenUsd}
                               onChange={e => patchActive({ changeGivenUsd: e.target.value, changeIsActual: true })}
+                              onBlur={leaveChangeBox}
+                              aria-invalid={changeProblemShown || undefined}
                               autoComplete="off"
                             />
                           </div>
@@ -4469,11 +4750,13 @@ export default function POS() {
                               placeholder="0"
                               value={active.changeGivenKhr}
                               onChange={e => patchActive({ changeGivenKhr: e.target.value, changeIsActual: true })}
-                              onBlur={() => patchActive({ changeGivenKhr: String(cashierChangeKhr(parseFloat(active.changeGivenKhr) || 0)), changeIsActual: true })}
+                              onBlur={leaveChangeBox}
+                              aria-invalid={changeProblemShown || undefined}
                               autoComplete="off"
                             />
                           </div>
                         </div>
+                        {changeProblemShown ? <p className="ui-error-field" role="alert" data-change-error>{changeProblem}</p> : null}
                       </div>
                     ) : (
                       <div className="flex justify-between">
@@ -4483,7 +4766,7 @@ export default function POS() {
                     )}
                   </div>
                 )}
-              </div>
+              </fieldset>
 
             </div>{/* end scroll area content */}
           </div>{/* end summary/payment scroll region */}
@@ -4506,8 +4789,10 @@ export default function POS() {
                 ].join('\n\n')}
               />
             </div>
+            {discountApproval.line}
             <CashShiftNote gate={posCashGate} state={posShift.state} branchId={primaryBranchFilterId} branchName={primaryBranchName} canOpenHere={false} className="mb-1.5 max-md:ml-8" />
-            <button ref={completeSaleRef} className="btn-success w-full py-3 text-sm font-bold" onClick={openStatusPicker} disabled={loading || showStatusPicker || active.cart.length === 0 || savingBlocked} aria-describedby={savingBlocked ? 'pos-saving-blocked' : undefined}>
+            {/* A mouse leaves the quantity box before its click arrives. The box stays open until the click, which can then tell whether the number was taken. */}
+            <button ref={completeSaleRef} className="btn-success w-full py-3 text-sm font-bold" onClick={openStatusPicker} onMouseDown={(event) => { if (document.activeElement?.hasAttribute('data-pos-quantity')) event.preventDefault() }} disabled={loading || showStatusPicker || active.cart.length === 0 || savingBlocked} aria-describedby={savingBlocked ? 'pos-saving-blocked' : undefined}>
               {loading ? t('loading') : (t('complete_sale') || 'Complete Sale')}
             </button>
             {savingBlocked ? <SavingBlockedNote id="pos-saving-blocked" text={savingBlockedText} className="mt-1.5" textClassName="text-center" /> : null}
@@ -4518,13 +4803,15 @@ export default function POS() {
 
           {/* Sale status picker shown when Done is tapped */}
       {showStatusPicker && (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white dark:bg-gray-800 rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-sm fade-in">
-            <div className="flex items-center justify-between p-4 border-b border-gray-200 dark:border-gray-700">
+        <div className="modal-viewport-safe fixed inset-0 bg-black/60 z-50 flex items-end sm:items-center justify-center">
+          <KeyboardRoom />
+          {/* A low screen or a long notice: the choices scroll, the head with Close stays. */}
+          <div className="modal-panel-safe flex flex-col bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full sm:max-w-sm fade-in">
+            <div className="flex flex-shrink-0 items-center justify-between p-4 border-b border-gray-200 dark:border-gray-700">
               <h3 className="font-bold text-gray-900 dark:text-white">{t('record_sale_as')||'Record Sale As'}</h3>
               <button onClick={closeStatusPicker} disabled={loading} className="text-gray-400 hover:text-gray-600 text-sm leading-none w-8 h-8 flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed">{t('close')||'Close'}</button>
             </div>
-            <div className="p-4 space-y-2">
+            <div className="modal-scroll p-4 space-y-2">
               <p className="text-xs text-gray-500 dark:text-gray-400 mb-3"><Sentences text={t('pos_status_choose_desc')||'Choose how this sale is being processed. This will appear in Sales history.'} /></p>
               {savingBlocked ? <SavingBlockedNote text={savingBlockedText} className="mb-3" /> : null}
               <CashShiftNote gate={posCashGate} state={posShift.state} branchId={primaryBranchFilterId} branchName={primaryBranchName} canOpenHere={false} className="mb-3" />
@@ -4547,7 +4834,7 @@ export default function POS() {
                 const unavailable = paidInFull || shiftBlocked || (status !== 'awaiting_payment' && !posTenderCovers)
                 return (
                 <button key={status}
-                  onClick={() => { if (posCashGate.kind === 'block') return notify(cashShiftNoteText(posCashGate, 'in', t), 'error'); closeStatusPicker(); void handleCheckout(status) }}
+                  onClick={() => { if (posCashGate.kind === 'block') return notify(cashShiftNoteText(posCashGate, 'in', t), 'error'); closeStatusPicker(); void handleCheckout(status, statusPickerFor) }}
                   disabled={loading || unavailable || savingBlocked}
                   data-pos-status-option={status}
                   data-pos-status-records={resolved}
@@ -4695,11 +4982,14 @@ export default function POS() {
             />
           ) : null}
           {receiptQueue.length > 0 ? (
-            <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4">
+            <div role="dialog" aria-modal="true" aria-label={t('receipt')} className="fixed inset-0 bg-black/70 z-[210] flex items-center justify-center p-4">{/* above the red bar of an unanswered save (200, App.tsx) */}
               <div className="relative w-full max-w-md max-h-modal-90 flex flex-col bg-white dark:bg-gray-800 rounded-2xl overflow-hidden shadow-2xl">
                 {receiptQueue.length > 1 && (
                   <div className="flex-shrink-0 bg-blue-600 text-white text-xs text-center py-1 px-3">{t('pos_receipts_waiting').replace('{count}', String(receiptQueue.length))}</div>
                 )}
+                {receiptQueue[0].till_note ? (
+                  <div role="status" className="flex-shrink-0 border-b border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-900/30 dark:text-amber-200"><Sentences text={String(receiptQueue[0].till_note)} /></div>
+                ) : null}
                 <Receipt
                   sale={receiptQueue[0]}
                   settings={settings}
@@ -4711,6 +5001,8 @@ export default function POS() {
         </Suspense>
       ) : null}
 
+      {discountApproval.window}
+      {confirmDialog}
     </div>
   )
 }

@@ -69,7 +69,7 @@ assert.match(returnManager, /tr\('return_reason_remove_confirm'[\s\S]*?deleteCon
 assert.doesNotMatch(expenseManager, /expense_labels_help/, 'no helper paragraph above the list')
 const returnsPage = read('components/returns/Returns.tsx')
 const feesPage = read('components/fees/FeesPage.tsx')
-assert.match(returnsPage, /className=\{toolbarIconButtonClassName\} onClick=\{\(\) => setShowReasonManager\(true\)\}[^>]*>\s*<Tags className="h-4 w-4" \/>/, 'Returns opens its reasons with the same icon button as Expenses')
+assert.match(returnsPage, /onClick=\{\(\) => setShowReasonManager\(true\)\}[^>]*>\s*<Tags className="h-4 w-4 shrink-0"[^>]*\/>\s*<span className="max-\[389px\]:hidden">\{tr\('reasons', 'Reasons'\)\}<\/span>/, 'Returns opens its reasons with the Tags icon of Expenses and its word')
 assert.doesNotMatch(returnsPage, /settings-2/, 'the odd Settings2 h-8 button is gone')
 assert.match(feesPage, /className=\{toolbarIconButtonClassName\}\s*onClick=\{openLabelManager\}[\s\S]{0,200}<Tags className="h-4 w-4" \/>/, 'Expenses keeps the toolbar icon button with Tags')
 console.log('PASS the stock, return and expense managers share one editor')
@@ -115,7 +115,7 @@ const fixtureSource = String.raw`
 
 const browser = await launchResolveFixture('reason-list-editor', fixtureSource)
 const { evaluate, pause, open, press, khmerRoom } = browser
-const labels = () => evaluate<string[]>(`[...document.querySelectorAll('[data-reason-row] .detail-scroll-text')].map((node) => node.textContent)`)
+const labels = () => evaluate<string[]>(`[...document.querySelectorAll('[data-reason-row] [data-reason-label]')].map((node) => node.textContent)`)
 const typeInto = async (selector: string, text: string) => {
   await evaluate(`(() => { const input = document.querySelector(${JSON.stringify(selector)}); input.focus(); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(input, ${JSON.stringify(text)}); input.dispatchEvent(new Event('input', { bubbles: true })); return true })()`)
   await pause(40)

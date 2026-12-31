@@ -16,17 +16,16 @@ function ruleBody(selector: string, start = 0): string {
 }
 
 const hubBase = ruleBody('\n[data-reports-hub] {')
-assert.match(hubBase, /padding-inline:\s*max\(12px, env\(safe-area-inset-left, 0px\)\)\s+max\(12px, env\(safe-area-inset-right, 0px\)\)/)
+// Only the gutter: the shell leaves the room for an iPhone's island (sideInsets.test.ts), so here it would be left twice.
+assert.match(hubBase, /padding-inline:\s*12px;/)
 for (const [media, gutter] of [
   ['@media (min-width: 768px)', 'clamp(12px, 2vw, 24px)'],
-  ['@media (min-width: 1024px)', 'clamp(28px, 3.5vw, 56px)'],
+  ['@media (min-width: 1024px)', '12px'],
   ['@media (min-width: 1280px)', 'clamp(40px, 4vw, 64px)'],
   ['@media (min-width: 1536px)', 'clamp(56px, 4vw, 80px)'],
 ] as const) {
   const body = ruleBody('\n  [data-reports-hub] {', css.indexOf(media))
-  assert.ok(body.includes(gutter), `${media} keeps its centered gutter`)
-  assert.match(body, /env\(safe-area-inset-left, 0px\)/)
-  assert.match(body, /env\(safe-area-inset-right, 0px\)/)
+  assert.ok(body.includes(`padding-inline: ${gutter};`), `${media} keeps its centered gutter`)
 }
 
 const desktop = ruleBody('\n  [data-reports-hub] {', css.indexOf('@media (min-width: 1024px)'))
@@ -34,7 +33,7 @@ assert.match(desktop, /max-width:\s*74rem/)
 assert.match(desktop, /margin-inline:\s*auto/)
 
 const segment = ruleBody('.report-segment')
-assert.match(segment, /border:\s*1px solid var\(--ui-line\)/)
+assert.match(segment, /border:\s*1px solid var\(--ui-line-2\)/, 'a clear outline (owner, 30 Dec)')
 assert.match(segment, /padding:\s*5px 7px/)
 assert.match(frame, /report-segment min-w-0/)
 assert.match(hub, /reports-desktop-controls report-segment/)

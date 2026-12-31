@@ -51,7 +51,7 @@ const actual = new Set(['stockTransaction','loyaltyEligibility','businessDateWin
   'productMergeLineage', 'saleMutationHeaderQuote', 'reportMoneyPrecision',
   // Shared per-isolate PRAGMA table_info() memoization saleMoneySchemaReady
   // now delegates to; no imports of its own, so it is loaded for real.
-  'schemaProbe', 'pointsRedemptionRule',
+  'schemaProbe', 'pointsRedemptionRule', 'discountApproval', 'discountLimit',
 ])
 function load(rel) {
   if (cache.has(rel)) return cache.get(rel).exports
@@ -295,6 +295,22 @@ async function run() {
     { customer_id: 1, customer_name: 'General' },
     'a normal customer named General must remain linked unless the server marker says anonymous',
   )
+
+  // A picked customer who was deleted or merged away elsewhere: the sale is not saved without them.
+  const gone = fixture()
+  for (const [id, picked] of [['gone-id', { customer_id: 999 }], ['gone-number', { customer_membership_number: 'NO-SUCH' }]]) {
+    const refused = await gone.call('/', {
+      items: [{ product_id: 1, quantity: 1, applied_price_usd: 5, branch_id: 1 }],
+      branch_id: 1, ...picked, customer_name: 'Sok Dara',
+      payment_details: [{ method: 'Cash', amount_usd: 5, amount_khr: 0 }],
+      payment_currency: 'USD', amount_paid_usd: 5, amount_paid_khr: 0, exchange_rate: 4200,
+      client_request_id: id,
+    }, 'POST')
+    assert.equal(refused.status, 409, JSON.stringify(refused))
+    assert.equal(refused.body.code, 'customer_state_conflict')
+    assert.equal(gone.sql.prepare('SELECT COUNT(*) AS n FROM sales WHERE client_request_id=?').get(id).n, 0)
+  }
+  console.log('PASS a sale for a customer who is gone is refused, not saved without them')
 
   const racedAnonymous = fixture({
     beforeSaleInsert(sql) {

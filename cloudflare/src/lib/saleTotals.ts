@@ -296,3 +296,11 @@ export function resolveChangeExchangeRate(rawSetting: unknown, mainRate: number)
   const parsed = parseFloat(String(rawSetting ?? '').trim())
   return Number.isFinite(parsed) && parsed > 0 ? parsed : mainRate
 }
+
+/**
+ * The riel rate of what goes back to the customer. Owner, 28 Dec 2026: money given back for goods (the new goods cost less than
+ * what came back) is counted at the rate of the original sale; change on money handed over too much stays at the shop's change rate.
+ * A later correction of that payment reads the same rule (planSaleSettlement).
+ */
+export const giveBackRate = (totalUsd: number, creditUsd: number, changeRateSetting: unknown, saleRate: number): number =>
+  creditUsd > totalUsd ? saleRate : resolveChangeExchangeRate(changeRateSetting, saleRate)

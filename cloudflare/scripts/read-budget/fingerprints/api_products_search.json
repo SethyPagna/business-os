@@ -1380,5 +1380,325 @@
    "99bc9bd47ada",
    "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
   ]
+ ],
+ "products-search-pictures-only-nothing-typed": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "603e70996cd2",
+   "SELECT key, value FROM settings WHERE key IN (?,?,?)"
+  ],
+  [
+   "c445c864fa26",
+   "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
+  ],
+  [
+   "07831119a65e",
+   "SELECT id, name, role, is_active FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+  ],
+  [
+   "009e6022ec5f",
+   "SELECT product_id, image_path FROM product_images WHERE product_id IN (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10"
+  ],
+  [
+   "41e0c4fa2292",
+   "SELECT pb.variant_product_id AS product_id, COUNT(DISTINCT pb.id) AS batch_count FROM product_batches pb JOIN "
+  ],
+  [
+   "8586539194e6",
+   "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
+  ],
+  [
+   "9e860b96b0ef",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?)"
+  ],
+  [
+   "cd20fda2155a",
+   "B| SELECT MIN(trim(p.brand)) AS value FROM products p WHERE p.is_active = 1 AND trim(COALESCE(p.brand, '')) <>"
+  ],
+  [
+   "56af9d012519",
+   "B| SELECT MIN(trim(p.category)) AS value FROM products p WHERE p.is_active = 1 AND trim(COALESCE(p.category, '"
+  ]
+ ],
+ "products-search-pictures-only-typed-cream": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "603e70996cd2",
+   "SELECT key, value FROM settings WHERE key IN (?,?,?)"
+  ],
+  [
+   "5e785b13e12f",
+   "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
+  ],
+  [
+   "afb8f50bbe0e",
+   "SELECT p.id, p.name, p.sku, p.barcode, p.category, p.brand, p.unit, p.description, p.selling_price_usd, p.sell"
+  ],
+  [
+   "07831119a65e",
+   "SELECT id, name, role, is_active FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+  ],
+  [
+   "dbc910feadcc",
+   "SELECT product_id, image_path FROM product_images WHERE product_id IN (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10"
+  ],
+  [
+   "7fc3f09cba50",
+   "SELECT pb.variant_product_id AS product_id, COUNT(DISTINCT pb.id) AS batch_count FROM product_batches pb JOIN "
+  ],
+  [
+   "8e84d61d1458",
+   "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
+  ],
+  [
+   "9e860b96b0ef",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?)"
+  ],
+  [
+   "cd20fda2155a",
+   "B| SELECT MIN(trim(p.brand)) AS value FROM products p WHERE p.is_active = 1 AND trim(COALESCE(p.brand, '')) <>"
+  ],
+  [
+   "56af9d012519",
+   "B| SELECT MIN(trim(p.category)) AS value FROM products p WHERE p.is_active = 1 AND trim(COALESCE(p.category, '"
+  ]
+ ],
+ "products-search-pictures-only-nothing-typed-list-walk-on": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "a49c8702fc68",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?)"
+  ],
+  [
+   "603e70996cd2",
+   "SELECT key, value FROM settings WHERE key IN (?,?,?)"
+  ],
+  [
+   "7889102b9de1",
+   "B| SELECT name_key AS k FROM products INDEXED BY idx_products_list_order WHERE is_active = 1 AND parent_id IS "
+  ],
+  [
+   "1f4bd0395d6c",
+   "B| SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent.id, p.id)) AS k"
+  ],
+  [
+   "e2318c4f18ee",
+   "B| SELECT value AS proof FROM system_flags WHERE key = 'product_list_stamp' AND NOT EXISTS (SELECT 1 FROM syst"
+  ],
+  [
+   "71af9c3c1d3f",
+   "WITH page_families AS MATERIALIZED (SELECT value AS family_root_id, key AS family_pos FROM json_each(?1)), pag"
+  ],
+  [
+   "07831119a65e",
+   "SELECT id, name, role, is_active FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+  ],
+  [
+   "009e6022ec5f",
+   "SELECT product_id, image_path FROM product_images WHERE product_id IN (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10"
+  ],
+  [
+   "41e0c4fa2292",
+   "SELECT pb.variant_product_id AS product_id, COUNT(DISTINCT pb.id) AS batch_count FROM product_batches pb JOIN "
+  ],
+  [
+   "8586539194e6",
+   "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
+  ],
+  [
+   "9e860b96b0ef",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?)"
+  ],
+  [
+   "cd20fda2155a",
+   "B| SELECT MIN(trim(p.brand)) AS value FROM products p WHERE p.is_active = 1 AND trim(COALESCE(p.brand, '')) <>"
+  ],
+  [
+   "56af9d012519",
+   "B| SELECT MIN(trim(p.category)) AS value FROM products p WHERE p.is_active = 1 AND trim(COALESCE(p.category, '"
+  ]
+ ],
+ "products-search-products-default-list-walk-on": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "1b6449cc3af3",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?)"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "603e70996cd2",
+   "SELECT key, value FROM settings WHERE key IN (?,?,?)"
+  ],
+  [
+   "557ef149cab7",
+   "B| SELECT name_key AS k, MAX(created_at) AS c FROM products INDEXED BY idx_products_list_order WHERE is_active"
+  ],
+  [
+   "1f4bd0395d6c",
+   "B| SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent.id, p.id)) AS k"
+  ],
+  [
+   "9025af147086",
+   "B| SELECT DISTINCT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent.id, p."
+  ],
+  [
+   "e2318c4f18ee",
+   "B| SELECT value AS proof FROM system_flags WHERE key = 'product_list_stamp' AND NOT EXISTS (SELECT 1 FROM syst"
+  ],
+  [
+   "f903cb0407c6",
+   "SELECT MIN(CASE WHEN CASE WHEN trim(discount_starts_at) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' THEN"
+  ],
+  [
+   "5185615014a3",
+   "SELECT MIN(CASE WHEN CASE WHEN trim(starts_at) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' THEN datetime"
+  ],
+  [
+   "25bb78cbcfce",
+   "WITH page_families AS MATERIALIZED (SELECT value AS family_root_id, key AS family_pos FROM json_each(?1)), pag"
+  ],
+  [
+   "07831119a65e",
+   "SELECT id, name, role, is_active FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+  ],
+  [
+   "42b59cc4a469",
+   "SELECT product_id, image_path FROM product_images WHERE product_id IN (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10"
+  ],
+  [
+   "da931771c9cd",
+   "SELECT pb.variant_product_id AS product_id, COUNT(DISTINCT pb.id) AS batch_count FROM product_batches pb JOIN "
+  ],
+  [
+   "871253f74a1f",
+   "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
+  ],
+  [
+   "40eca645009a",
+   "SELECT d.product_id AS product_id, d.product_name AS product_name, d.branch_id AS branch_id, b.name AS branch_"
+  ]
+ ],
+ "products-search-pos-page-list-walk-on": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "1b6449cc3af3",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?)"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "603e70996cd2",
+   "SELECT key, value FROM settings WHERE key IN (?,?,?)"
+  ],
+  [
+   "7889102b9de1",
+   "B| SELECT name_key AS k FROM products INDEXED BY idx_products_list_order WHERE is_active = 1 AND parent_id IS "
+  ],
+  [
+   "1f4bd0395d6c",
+   "B| SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent.id, p.id)) AS k"
+  ],
+  [
+   "9025af147086",
+   "B| SELECT DISTINCT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent.id, p."
+  ],
+  [
+   "e2318c4f18ee",
+   "B| SELECT value AS proof FROM system_flags WHERE key = 'product_list_stamp' AND NOT EXISTS (SELECT 1 FROM syst"
+  ],
+  [
+   "f903cb0407c6",
+   "SELECT MIN(CASE WHEN CASE WHEN trim(discount_starts_at) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' THEN"
+  ],
+  [
+   "5185615014a3",
+   "SELECT MIN(CASE WHEN CASE WHEN trim(starts_at) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' THEN datetime"
+  ],
+  [
+   "71af9c3c1d3f",
+   "WITH page_families AS MATERIALIZED (SELECT value AS family_root_id, key AS family_pos FROM json_each(?1)), pag"
+  ],
+  [
+   "07831119a65e",
+   "SELECT id, name, role, is_active FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+  ],
+  [
+   "9b9cb7044aa3",
+   "SELECT product_id, image_path FROM product_images WHERE product_id IN (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10"
+  ],
+  [
+   "5bb8c2fa4a5d",
+   "SELECT pb.variant_product_id AS product_id, COUNT(DISTINCT pb.id) AS batch_count FROM product_batches pb JOIN "
+  ],
+  [
+   "334d88ac638e",
+   "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
+  ]
+ ],
+ "products-search-pos-text-text-order-js-on": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "e7fc997dccb2",
+   "SELECT version FROM cache_versions WHERE namespace = ?1"
+  ],
+  [
+   "5ade221b0a2e",
+   "SELECT * FROM promotion_rules WHERE is_active = 1 ORDER BY id ASC"
+  ],
+  [
+   "603e70996cd2",
+   "SELECT key, value FROM settings WHERE key IN (?,?,?)"
+  ],
+  [
+   "fbd7c2d40f04",
+   "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
+  ],
+  [
+   "71af9c3c1d3f",
+   "WITH page_families AS MATERIALIZED (SELECT value AS family_root_id, key AS family_pos FROM json_each(?1)), pag"
+  ],
+  [
+   "ea085b840321",
+   "SELECT p.id, p.name, p.sku, p.barcode, p.category, p.brand, p.unit, p.description, p.selling_price_usd, p.sell"
+  ],
+  [
+   "07831119a65e",
+   "SELECT id, name, role, is_active FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC"
+  ],
+  [
+   "19fad82b1ff5",
+   "SELECT product_id, image_path FROM product_images WHERE product_id IN (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10"
+  ],
+  [
+   "fae2645cba80",
+   "SELECT pb.variant_product_id AS product_id, COUNT(DISTINCT pb.id) AS batch_count FROM product_batches pb JOIN "
+  ],
+  [
+   "f85be0d82056",
+   "SELECT product_id, branch_id, COALESCE(quantity, 0) AS quantity FROM branch_stock WHERE product_id IN (?1, ?2,"
+  ]
  ]
 }

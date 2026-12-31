@@ -90,6 +90,8 @@ const NOT_A_REFERENCE = new Set([
   // expired or revoked sessions, so the sign-in row can be gone while a session
   // re-issued from it is still live -- a plain orphan join would report that.
   'limit_family',
+  // portal_accounts.telegram_user_id (migration 0342) is a Telegram user id: it names no row in this database.
+  'telegram_user',
 ])
 /**
  * Columns that record an id a row ONCE had, deliberately outliving the row.
@@ -139,6 +141,7 @@ const QUALIFIER = new Set(['from', 'to', 'source', 'destination', 'expected', 's
 const CHILD_SCOPED = {
   'portal_sessions.account_id': 'portal_accounts',
   'portal_password_resets.account_id': 'portal_accounts',
+  'portal_member_events.account_id': 'portal_accounts',
   'rfid_tags.last_seen_session_id': 'rfid_scan_sessions',
   'rfid_session_items.session_id': 'rfid_scan_sessions',
   'rfid_events.session_id': 'rfid_scan_sessions',
@@ -163,6 +166,8 @@ const CHILD_SCOPED = {
   // existing imported row; it never deletes one). Pinned by
   // test-migration-0181-receivables-paid-repair-pure.cjs.
   'customer_receivables_paid_multiple_repair.receivable_id': 'customer_receivables',
+  // 0343: the received date a counter names for units found above the figure. Received dates are switched off, never deleted.
+  'inventory_check_items.found_batch_id': 'product_batches',
 }
 
 function resolveOwner(base, known) {

@@ -14,6 +14,7 @@ import Receipt from 'lucide-react/dist/esm/icons/receipt.js'
 import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.js'
 import History from 'lucide-react/dist/esm/icons/history.js'
 import HandCoins from 'lucide-react/dist/esm/icons/hand-coins.js'
+import Download from 'lucide-react/dist/esm/icons/download.js'
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
 import Tags from 'lucide-react/dist/esm/icons/tags.js'
 import { useApp as useAppHook, useSync as useSyncHook } from '../../AppContext.tsx'
@@ -24,7 +25,7 @@ import MinimizeButton from '../shared/MinimizeButton.tsx'
 import SearchInput from '../shared/SearchInput'
 import FilterMenu, { type FilterOption } from '../shared/FilterMenu'
 import PaginationControls, { DEFAULT_PAGE_SIZE, clampPage, TopPager } from '../shared/PaginationControls'
-import PagerActionRow from '../shared/PagerActionRow.tsx'
+import ToolbarPagerRow from '../shared/ToolbarPagerRow.tsx'
 import { useIsPageActive } from '../shared/pageActivity'
 import PendingReviewSync from '../shared/PendingReviewSync'
 import PendingReviewTag from '../shared/PendingReviewTag'
@@ -52,20 +53,19 @@ import {
   type FeeListResult,
   type FeePayload,
   type FeeRecord,
-  type FeeType,
   type FeeTypeEntry,
 } from '../../api/feesTransport.ts'
 import FeeForm, { feeFormDraftBaseKey, feeFormWorkKey, feeTypeDisplayName } from './FeeForm.tsx'
 import EntityLink from '../shared/EntityLink.tsx'
-import { catalogRefusalText } from './expenseCatalogErrors.ts'
+import { catalogRefusalText, feeRefusalField } from './expenseCatalogErrors.ts'
 import StatsStrip, { type StatCardDef } from '../shared/StatsStrip.tsx'
 import ShiftHistoryModal from '../shifts/ShiftHistoryModal.tsx'
-import ExportMenu from '../shared/ExportMenu.tsx'
+import type { ExportSource } from '../shared/ExportStepsDialog.tsx'
+import type { ExportRequest } from '../../utils/exportSteps.ts'
 import SectionExportAction from '../shared/SectionExportAction.tsx'
 import { makeReportMoneyFormatter } from '../../utils/reportMoney.ts'
-import { todayDateTimeRange, type DateTimeRange } from '../shared/DateTimeRangePicker'
-import { fmtClock24 } from '../../utils/formatters.ts'
-import { columnsFromRows } from '../../utils/exportOptions.ts'
+import { useTodayRange } from '../shared/useTodayRange.ts'
+import { fmtClock24, fmtDateOnly, fmtDateTime24 } from '../../utils/formatters.ts'
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { toolbarIconButtonClassName } from '../shared/toolbarButtonStyles.ts'
 import { branchHistoryLabel, showsBranchHistoryFilter } from '../../utils/branchScope.ts'
@@ -81,10 +81,11 @@ import { clearWorkDraft, flushPendingWorkDraft } from '../../utils/workDrafts.ts
 import { draftAuthorityChangedText, isDraftAuthorityCurrent } from '../../utils/draftAuthority.ts'
 import { useFrozenDraftAuthority } from '../../utils/useFrozenDraftAuthority.ts'
 import { saleLinkTarget } from '../sales/salesFocus.ts'
+import { picksParam, togglePick } from '../../utils/filterPicks.ts'
 import ColumnResizeHandle from '../shared/ColumnResizeHandle.tsx'
 import { useColumnWidths } from '../shared/useColumnWidths.ts'
 
-const ExportOptionsDialog = lazyRetry(() => import('../shared/ExportOptionsDialog'), 'fees-export-options')
+const ExportStepsDialog = lazyRetry(() => import('../shared/ExportStepsDialog.tsx'), 'fees-export-steps')
 const ExpenseLabelManagerModal = lazyRetry(() => import('./ExpenseLabelManagerModal'), 'expense-label-manager-modal')
 
 type TranslateFn = (key: string) => string | undefined
@@ -132,7 +133,6 @@ const FEES_LOAD_TIMEOUT_MS = 12000
 const FEES_MUTATION_TIMEOUT_MS = 12000
 
 type FeeModal = 'detail' | 'form' | null
-type FeeTypeFilter = FeeType | 'all'
 
 type ExpenseDeleteOperation = {
   canDelete: () => boolean
@@ -207,6 +207,21 @@ export function feeTypeToneClass(type: string): string {
 
 const EMPTY_RESULT: FeeListResult = { fees: [], total: 0, limit: DEFAULT_PAGE_SIZE, offset: 0, summary: [] }
 
+// Who the row shows: who entered a stored expense, or who made the sale a courier row comes from.
+export const feePerson = (fee: Pick<FeeRecord, 'kind' | 'created_by_name' | 'cashier_name'>): string | null | undefined =>
+  fee.kind === 'sale_delivery' ? fee.cashier_name : fee.created_by_name
+
+// The receipt number alone; the sale's inner number only when there is none.
+export function expenseReceiptId(receipt: string | null | undefined, saleId: number | null | undefined, saleLabel: string): string {
+  return String(receipt || '').trim() || expenseSaleLabel(null, saleId, saleLabel)
+}
+
+// Money going out.
+const MONEY_OUT = 'text-red-600 dark:text-red-400'
+
+// One small unbroken line on a narrow phone; it scrolls, so all of it can still be read.
+const RECEIPT_ID_CLASS = 'detail-scroll-text !text-[11px]'
+
 // Rows that carry a courier cost recorded on a sale add a `source` column (every row then says where it comes from); a list of stored expenses only keeps the original columns.
 export function buildFeeExportRows(rows: FeeRecord[], feeTypeLabel: (type: string) => string, sourceLabels?: { recorded: string; sale: string }): Array<Record<string, unknown>> {
   const withSource = Boolean(sourceLabels) && rows.some((fee) => fee.kind === 'sale_delivery')
@@ -219,17 +234,25 @@ export function buildFeeExportRows(rows: FeeRecord[], feeTypeLabel: (type: strin
     sale_receipt: fee.sale_receipt_number || '',
     branch: fee.branch_name || '',
     notes: fee.notes || '',
-    created_by: fee.created_by_name || '',
+    created_by: (fee.kind === 'sale_delivery' ? fee.cashier_name : fee.created_by_name) || '',
     created_at: fee.created_at || '',
     ...(withSource ? { source: fee.kind === 'sale_delivery' ? sourceLabels!.sale : sourceLabels!.recorded } : {}),
   }))
 }
 
+// The columns of the file, in order: the row's key, then the pack's word for it.
+const FEE_EXPORT_COLUMNS = [
+  ['date', 'date', 'Date'], ['type', 'type', 'Type'], ['label', 'fee_label', 'Label'], ['amount_usd', 'amount_usd', 'Amount (USD)'], ['amount_khr', 'amount_khr', 'Amount (KHR)'],
+  ['sale_receipt', 'receipt_id', 'Receipt ID'], ['branch', 'branch', 'Branch'], ['notes', 'notes', 'Notes'], ['created_by', 'recorded_by', 'Recorded By'],
+  ['created_at', 'created_at', 'Created At'], ['source', 'source', 'Source'],
+] as const
+
 // An expense id and a sale id are different numbers: a list row is keyed by both.
 export const feeRowKey = (fee: Pick<FeeRecord, 'id' | 'kind'>): string => `${fee.kind === 'sale_delivery' ? 's' : 'e'}${fee.id}`
 
 // Details takes the spare width. Category is the shorter one below 1280px.
-const FEE_COLUMN_CLASS = { time: 'w-[5.5rem]', type: 'w-[8rem]', category: 'w-[11rem] xl:w-[12rem]', amount: 'w-[9rem]' } as const
+// On a small tablet beside the menu (about 498 px) the amount must still be in view.
+const FEE_COLUMN_CLASS = { time: 'w-[4.5rem] lg:w-[5.5rem]', type: 'w-[8rem]', category: 'w-[9rem] lg:w-[11rem] xl:w-[12rem]', amount: 'w-[9rem]' } as const
 type FeeColumn = keyof typeof FEE_COLUMN_CLASS
 const FEE_COLUMNS = Object.keys(FEE_COLUMN_CLASS) as FeeColumn[]
 
@@ -280,14 +303,17 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
   const [loadError, setLoadError] = useState<string | null>(null)
 
   const [search, setSearch] = useState('')
-  const [typeFilter, setTypeFilter] = useState<FeeTypeFilter>('all')
+  // Several types and branches at once; an empty list is All.
+  const [typeFilter, setTypeFilter] = useState<string[]>([])
   // ONE date scope for the whole page (user, Aug 31: "drive list + stats
   // together"): the Start→End range row above the search bar drives BOTH the
   // stats strip AND the expenses list — there is no separate Filters-menu date
   // range that could disagree with it. Presets live in the shared external
   // scroll row; times remain inside the picker. Strip data is declared below.
-  const [stripRange, setStripRange] = useState<DateTimeRange>(() => todayDateTimeRange())
-  const [branchFilter, setBranchFilter] = useState('')
+  const [stripRange, setStripRange] = useTodayRange()
+  const [branchFilter, setBranchFilter] = useState<string[]>([])
+  const typeParam = picksParam(typeFilter)
+  const branchParam = picksParam(branchFilter)
   const [branches, setBranches] = useState<FeeBranchOption[]>([])
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE)
@@ -296,17 +322,17 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
   const [selected, setSelected] = useState<FeeRecord | null>(null)
   const [feeFormLocked, setFeeFormLocked] = useState(false)
   const [deletingId, setDeletingId] = useState<number | null>(null)
-  const [exportDialog, setExportDialog] = useState<{ rows: Array<Record<string, unknown>>; baseName: string } | null>(null)
+  const [exportOpen, setExportOpen] = useState(false)
   const [showLabelManager, setShowLabelManager] = useState(false)
 
   const loadRequestRef = useRef(0)
   const deleteActionRef = useRef<Set<string>>(new Set())
-  const exportInFlightRef = useRef(false)
 
   useEffect(() => {
-    if (!canExportFee) setExportDialog(null)
     if (!canEditFee) setShowLabelManager(false)
-  }, [canEditFee, canExportFee])
+  }, [canEditFee])
+  // A window opened by one account, or with a right that is gone, closes.
+  useEffect(() => { setExportOpen(false) }, [canExportFee, user?.id])
 
   const load = useCallback(async (silent = false) => {
     const requestId = beginTrackedRequest(loadRequestRef)
@@ -317,9 +343,9 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
         () => getFeesRequest({
           search: search.trim() || undefined,
           source: 'all',
-          fee_type: typeFilter !== 'all' ? typeFilter : undefined,
+          fee_type: typeParam,
           ...feeRangeParams(stripRange),
-          branch_id: branchFilter || undefined,
+          branch_id: branchParam,
           limit: pageSize,
           offset: (page - 1) * pageSize,
         }),
@@ -346,7 +372,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
         setHasLoadedOnce(true)
       }
     }
-  }, [search, typeFilter, stripRange.startDate, stripRange.endDate, stripRange.startTime, stripRange.endTime, branchFilter, page, pageSize])
+  }, [search, typeParam, stripRange.startDate, stripRange.endDate, stripRange.startTime, stripRange.endTime, branchParam, page, pageSize])
 
   useEffect(() => {
     if (!isActive) return
@@ -358,7 +384,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
   // page.
   useEffect(() => {
     setPage(1)
-  }, [search, typeFilter, stripRange.startDate, stripRange.endDate, stripRange.startTime, stripRange.endTime, branchFilter])
+  }, [search, typeParam, stripRange.startDate, stripRange.endDate, stripRange.startTime, stripRange.endTime, branchParam])
 
   // Branch list for the filter dropdown -- loaded once, independent of
   // isActive/load() so the filter menu has options even before the fees
@@ -417,7 +443,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
     try {
       const result = await getFeesReport({
         ...feeRangeParams(stripRange),
-        ...(branchFilter ? { branchId: branchFilter } : {}),
+        ...(branchParam ? { branchId: branchParam } : {}),
         include: 'sales',
       })
       if (stripRequestRef.current !== requestId) return
@@ -428,7 +454,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
     } finally {
       if (stripRequestRef.current === requestId) setStripLoading(false)
     }
-  }, [branchFilter, isActive, stripRange.endDate, stripRange.startDate, stripRange.startTime, stripRange.endTime])
+  }, [branchParam, isActive, stripRange.endDate, stripRange.startDate, stripRange.startTime, stripRange.endTime])
   useEffect(() => { void loadStatsStrip() }, [loadStatsStrip])
   useEffect(() => {
     if (!isActive || !syncChannel?.channel) return
@@ -471,10 +497,10 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
         label: tr('expense_categories', 'Categories'),
         value: String(byCategory.length),
         hint: tr('expense_categories_hint', 'Saved expense labels in this range, grouped without changing their source wording.'),
-        details: byCategory.slice(0, 12).map((row) => ({
+        details: [...byCategory.slice(0, 12).map((row) => ({
           label: row.label || tr('unlabeled', 'Unlabeled'),
           value: `${Number(row.count) || 0} · ${fmtMoney(Number(row.amount_usd) || 0, Number(row.amount_khr) || 0)}`,
-        })),
+        })), ...(byCategory.length > 12 ? [{ label: tr('search_results_shown', '{shown} of {total}').replace('{shown}', '12').replace('{total}', String(byCategory.length)), value: '' }] : [])],
       },
       // Three figures, each named for what it is and equal to one counterpart: Recorded expenses = the Reports overview expenses line,
       // Courier cost = what the reports add for delivery the shop paid, Total = the Telegram report's Expenses. Shown only when the viewer may read
@@ -527,44 +553,47 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
 
   const feeTypeLabel = useCallback((type: string): string => feeTypeDisplayName(type, t), [t])
 
-  const openFeeExport = useCallback(async (
-    scope: 'visible' | 'filtered' | 'all',
-  ): Promise<void> => {
-    if (!canExportFeeRef.current || exportInFlightRef.current) return
-    exportInFlightRef.current = true
-    try {
-      const sourceRows = scope === 'visible'
-        ? fees
-        : await getAllFeesForExport(scope === 'filtered' ? {
-          source: 'all',
-          search: search.trim() || undefined,
-          fee_type: typeFilter !== 'all' ? typeFilter : undefined,
-          ...feeRangeParams(stripRange),
-          branch_id: branchFilter || undefined,
-        } : { source: 'all' })
-      // A fetch begun while allowed must not open an export result after the
-      // permission is revoked. The live ref also protects a stale menu callback.
-      if (!canExportFeeRef.current) return
-      if (!sourceRows.length) {
-        notify(tr('no_data_to_export', 'No data to export'), 'error')
-        return
+  const readExpenses = (filters: Parameters<typeof getAllFeesForExport>[0]) => async ({ range, signal, onProgress }: ExportRequest) => {
+    let bounds = {}
+    if (range) {
+      try {
+        bounds = feeRangeParams(range)
+      } catch {
+        throw new Error(tr('export_range_invalid', 'Check the dates and times.'))
       }
-      setExportDialog({
-        rows: buildFeeExportRows(sourceRows, feeTypeLabel, { recorded: tr('expense', 'Expense'), sale: tr('expense_courier_cost', 'Courier cost') }),
-        baseName: scope === 'all' ? 'expenses-all' : scope === 'filtered' ? 'expenses-filtered' : 'expenses-visible',
-      })
-    } catch (error) {
-      if (canExportFeeRef.current) notify(error instanceof Error ? error.message : String(error || ''), 'error')
-    } finally {
-      exportInFlightRef.current = false
     }
-  }, [branchFilter, feeTypeLabel, fees, notify, search, stripRange.endDate, stripRange.startDate, stripRange.startTime, stripRange.endTime, tr, typeFilter])
+    const answer = await getAllFeesForExport({ source: 'all', ...filters, ...bounds }, { signal, onProgress })
+    const recorded = tr('expense', 'Expense')
+    const rows = buildFeeExportRows(answer.rows, feeTypeLabel, { recorded, sale: tr('expense_courier_cost', 'Courier cost') }).map((row) => ({
+      ...row,
+      date: row.date ? fmtDateOnly(row.date as string) : '',
+      created_at: row.created_at ? fmtDateTime24(row.created_at as string) : '',
+      source: row.source ?? recorded,
+    }))
+    return { rows, total: answer.total, stopped: answer.stopped }
+  }
 
-  const exportItems = useMemo(() => ([
-    { label: tr('export_visible', 'Export visible page'), onClick: () => { void openFeeExport('visible') } },
-    { label: tr('export_filtered_time_range', 'Export all matching filters'), onClick: () => { void openFeeExport('filtered') } },
-    { label: tr('export_all', 'Export all expenses'), onClick: () => { void openFeeExport('all') } },
-  ]), [openFeeExport, tr])
+  const exportSources = (): ExportSource[] => {
+    const searched = search.trim()
+    const picked = [
+      searched ? `"${searched}"` : '',
+      typeFilter.map((value) => feeTypeDisplayName(value, t)).join(', '),
+      branchFilter.map((id) => branches.find((branch) => String(branch.id) === id)?.name || id).join(', '),
+    ].filter(Boolean)
+    return [
+      {
+        id: 'matching',
+        label: tr('export_all_matching', 'All matching'),
+        dated: true,
+        count: loading || loadError ? null : result.total,
+        detail: picked.join(' · '),
+        fileName: picked.length ? 'expenses-filtered' : 'expenses',
+        load: readExpenses({ search: searched || undefined, fee_type: typeParam, branch_id: branchParam }),
+      },
+      // No dates step: this choice holds every date, whatever the page shows.
+      { id: 'all', label: tr('expenses_all', 'All expenses'), fileName: 'expenses', fileRange: { startDate: '', endDate: '' }, load: readExpenses({}) },
+    ]
+  }
 
   const openAdd = () => { if (canAddFee) { setFeeFormLocked(false); setSelected(null); setModal('form') } }
   const openDetail = (fee: FeeRecord) => { setSelected(fee); setModal('detail') }
@@ -681,7 +710,8 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
       if (isWriteConflictError(error) || String((error as { code?: unknown } | null)?.code || '') === 'idempotency_conflict') {
         if (selected && isWriteConflictError(error)) setFeeConflictId(selected.id)
         await load(true)
-      } else {
+      } else if (!feeRefusalField(error)) {
+        // A refusal of one field is shown at that field, by the form.
         notify(catalogRefusalText(error, tr) ?? (error instanceof Error ? error.message : String(error || '')), 'error')
       }
       throw error
@@ -741,7 +771,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
         message: tr('delete_fee_confirm', 'Delete this expense record? This cannot be undone.'),
         items: [
           { label: tr('fee_label', 'Label'), value: fee.label || `#${fee.id}` },
-          { label: tr('fee_date', 'Date'), value: fee.fee_date },
+          { label: tr('fee_date', 'Date'), value: fmtDateOnly(fee.fee_date) },
           { label: tr('amount', 'Amount'), value: fmtUSD(fee.amount_usd) },
         ],
         confirmLabel: tr('delete', 'Delete'),
@@ -785,7 +815,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
   }
 
   const activeFilterCount = useMemo(
-    () => [typeFilter !== 'all', !!branchFilter].filter(Boolean).length,
+    () => [typeFilter.length > 0, branchFilter.length > 0].filter(Boolean).length,
     [typeFilter, branchFilter],
   )
 
@@ -793,7 +823,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
   const typeFilterValues = useMemo(() => {
     const values: string[] = [...BUILTIN_FEE_TYPES]
     for (const entry of feeTypes) if (!entry.builtin && !values.some((value) => value.toLowerCase() === entry.value.toLowerCase())) values.push(entry.value)
-    if (typeFilter !== 'all' && !values.includes(typeFilter)) values.push(typeFilter)
+    for (const picked of typeFilter) if (!values.includes(picked)) values.push(picked)
     return values
   }, [feeTypes, typeFilter])
 
@@ -801,13 +831,14 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
     {
       id: 'type',
       label: tr('fee_type', 'Type'),
+      multiple: true,
       options: [
-        { id: 'all', label: tr('all_types', 'All Types'), active: typeFilter === 'all', onClick: () => setTypeFilter('all') },
+        { id: 'all', label: tr('all_types', 'All Types'), active: typeFilter.length === 0, onClick: () => setTypeFilter([]) },
         ...typeFilterValues.map((value): FilterOption => ({
           id: value,
           label: feeTypeDisplayName(value, t),
-          active: typeFilter === value,
-          onClick: () => setTypeFilter(value),
+          active: typeFilter.includes(value),
+          onClick: () => setTypeFilter((current) => togglePick(current, value)),
         })),
       ],
     },
@@ -819,17 +850,21 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
     ...(showsBranchHistoryFilter(branches) ? [{
       id: 'branch',
       label: tr('branch', 'Branch'),
+      multiple: true,
       options: [
-        { id: '', label: tr('all_branches', 'All Branches'), active: branchFilter === '', onClick: () => setBranchFilter('') },
+        { id: '', label: tr('all_branches', 'All Branches'), active: branchFilter.length === 0, onClick: () => setBranchFilter([]) },
         ...branches.map((branch): FilterOption => ({
           id: String(branch.id),
           label: branchHistoryLabel({ name: branch.name || String(branch.id), is_active: branch.is_active }, tr('inactive', 'Inactive')),
-          active: branchFilter === String(branch.id),
-          onClick: () => setBranchFilter(String(branch.id)),
+          active: branchFilter.includes(String(branch.id)),
+          onClick: () => setBranchFilter((current) => togglePick(current, String(branch.id))),
         })),
       ],
     }] : []),
   ]), [tr, t, typeFilter, typeFilterValues, branchFilter, branches])
+
+  // The phone's day headings pin just under the sticky search block, which is one button row (2.75rem) taller below 390px.
+  const dayHeadingTop = canEditFee || canAddFee ? 'top-[10rem] min-[390px]:top-[7.25rem]' : 'top-[7.25rem]'
 
   const pager = (
     <PaginationControls
@@ -867,49 +902,44 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
         rangeActions={(
           <>
             {canExportFee ? <SectionExportAction>
-              <ExportMenu
-                label={tr('export', 'Export')}
-                items={exportItems}
-                iconOnly
-                triggerClassName={`${toolbarIconButtonClassName} !h-10 !min-h-10 !w-10 !rounded-full !border-0 !bg-transparent !p-0`}
-              />
+              <button
+                type="button"
+                className={`${toolbarIconButtonClassName} !h-10 !min-h-10 !w-10 !rounded-full !border-0 !bg-transparent !p-0`}
+                onClick={() => { if (canExportFeeRef.current) setExportOpen(true) }}
+                aria-haspopup="dialog"
+                aria-label={tr('export', 'Export')}
+                title={tr('export', 'Export')}
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+              </button>
             </SectionExportAction> : null}
+            <ShiftHistoryModal
+              label={<><History className="h-4 w-4" aria-hidden="true" /><span className="sr-only">{tr('shift_history', 'Shift history')}</span></>}
+              buttonClassName={toolbarIconButtonClassName}
+            />
           </>
         )}
-        actions={canAddFee ? (
-          // Fit-to-content, not the wide toolbar-width button ("the add
-          // button for fees are too wide, can make fit") — and it shares
-          // the range row to save a row. The icon alone below sm; from sm up
-          // it is the screen's one main action, so it names itself like the
-          // Returns Add does.
-          <button
-            type="button"
-            className="inline-flex h-10 min-h-10 w-10 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-blue-600 bg-blue-600 text-white hover:border-blue-700 hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-blue-500 dark:bg-blue-600 dark:text-white dark:hover:bg-blue-500 sm:w-auto sm:px-3 sm:text-sm sm:font-semibold"
-            onClick={openAdd}
-            aria-label={tr('add_fee', 'Add Expense')}
-            title={tr('add_fee', 'Add Expense')}
-          >
-            <Plus className="h-5 w-5 sm:h-4 sm:w-4" />
-            <span className="hidden sm:inline">{tr('add', 'Add')}</span>
-          </button>
-        ) : null}
         range={stripRange}
         showTime
         continuous
         onRangeChange={setStripRange}
       />
 
-      {exportDialog && canExportFee ? (
+      {exportOpen && canExportFee ? (
         <Suspense fallback={null}>
-          <ExportOptionsDialog
+          <ExportStepsDialog
             title={tr('export_options_title', 'Export options')}
-            fileBaseName={exportDialog.baseName}
-            columns={columnsFromRows(exportDialog.rows)}
-            rows={exportDialog.rows}
+            fileBaseName="expenses"
+            sources={exportSources()}
+            columns={FEE_EXPORT_COLUMNS.map(([key, word, fallback]) => ({ key, label: tr(word, fallback) }))}
             rememberKey="expenses"
+            pageRange={stripRange}
+            showTime
+            continuous
+            canExport={() => canExportFeeRef.current}
             t={t}
             notify={notify}
-            onClose={() => setExportDialog(null)}
+            onClose={() => setExportOpen(false)}
           />
         </Suspense>
       ) : null}
@@ -928,19 +958,13 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
             label={tr('filters', 'Filters')}
             activeCount={activeFilterCount}
             sections={filterSections}
-            onClear={() => { setTypeFilter('all'); setBranchFilter('') }}
+            onClear={() => { setTypeFilter([]); setBranchFilter([]) }}
             compact
           />
-          {/* Add Fee lives in the stats strip's shared range/action row. */}
         </div>
-        <PagerActionRow
-          leading={(
-            <ShiftHistoryModal
-              label={<><History className="h-4 w-4" aria-hidden="true" /><span className="sr-only">{tr('shift_code', 'Shift')}</span></>}
-              buttonClassName="btn-secondary inline-flex h-10 w-10 min-w-10 items-center justify-center p-0"
-            />
-          )}
-          trailing={canEditFee ? (
+        <ToolbarPagerRow
+          oneLineFrom="phone"
+          leading={canEditFee ? (
             <button
               type="button"
               className={toolbarIconButtonClassName}
@@ -951,9 +975,21 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
               <Tags className="h-4 w-4" />
             </button>
           ) : null}
+          trailing={canAddFee ? (
+            <button
+              type="button"
+              className="inline-flex h-10 min-h-10 shrink-0 items-center justify-center gap-1 rounded-lg border border-blue-600 bg-blue-600 text-white px-2 text-xs font-semibold hover:border-blue-700 hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-blue-500 dark:bg-blue-600 dark:text-white dark:hover:bg-blue-500 sm:gap-1.5 sm:px-3 sm:text-sm"
+              onClick={openAdd}
+              aria-label={tr('add_fee', 'Add Expense')}
+              title={tr('add_fee', 'Add Expense')}
+            >
+              <Plus className="h-4 w-4" />
+              <span className="whitespace-nowrap">{tr('add', 'Add')}</span>
+            </button>
+          ) : null}
         >
           <TopPager>{pager}</TopPager>
-        </PagerActionRow>
+        </ToolbarPagerRow>
       </div>
 
       {loadError ? (
@@ -988,7 +1024,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
                   <th aria-label={tr('time', 'Time')} className="relative">{tr('time', 'Time')}{columnHandle('time', tr('time', 'Time'))}</th>
                   <th aria-label={tr('type', 'Type')} data-tone="violet" className="relative">{tr('type', 'Type')}{columnHandle('type', tr('type', 'Type'))}</th>
                   <th aria-label={tr('expense_category', 'Category')} data-tone="blue" className="relative">{tr('expense_category', 'Category')}{columnHandle('category', tr('expense_category', 'Category'))}</th>
-                  <th aria-label={tr('amount', 'Amount')} data-tone="emerald" className="relative text-right">{tr('amount', 'Amount')}{columnHandle('amount', tr('amount', 'Amount'))}</th>
+                  <th aria-label={tr('amount', 'Amount')} className="relative !text-right">{tr('amount', 'Amount')}{columnHandle('amount', tr('amount', 'Amount'))}</th>
                   <th>{tr('details', 'Details')}</th>
                 </tr>
               </thead>
@@ -998,16 +1034,16 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
                     <td colSpan={5} className="!py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-200">{formatFeeDate(group.date)}</td>
                   </tr>
                   {group.rows.map((fee) => (
-                  <tr key={feeRowKey(fee)} data-clickable="true" tabIndex={0} onClick={() => openDetail(fee)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openDetail(fee) } }}>
+                  <tr key={feeRowKey(fee)} data-clickable="true" tabIndex={0} onClick={() => openDetail(fee)} onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openDetail(fee) } }}>
                     <td className="relative whitespace-nowrap text-slate-500 dark:text-slate-400"><PendingReviewTag section="fees" entityType="fee" ids={[fee.id]} className="-left-px top-1" />{fmtClock24(fee.created_at)}</td>
                     <td className="whitespace-nowrap">
-                      <span className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[11px] font-semibold ${feeTypeToneClass(fee.fee_type)}`} title={fee.kind === 'sale_delivery' ? tr('expense_from_sale', 'From a sale') : undefined}>
+                      <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${feeTypeToneClass(fee.fee_type)}`} title={fee.kind === 'sale_delivery' ? tr('expense_from_sale', 'From a sale') : undefined}>
                         {fee.kind === 'sale_delivery' ? <Receipt className="h-3 w-3" aria-label={tr('expense_from_sale', 'From a sale')} /> : null}
                         {feeTypeLabel(fee.fee_type)}
                       </span>
                     </td>
                     <td><span className="detail-scroll-text font-medium text-blue-700 dark:text-blue-300">{fee.label || ''}</span></td>
-                    <td className="whitespace-nowrap text-right font-semibold text-emerald-700 dark:text-emerald-300">
+                    <td data-expense-amount-cell="" className="bg-red-500/5 text-right font-semibold !text-red-600 dark:!text-red-400">
                       {fmtMoney(Number(fee.amount_usd) || 0, Number(fee.amount_khr) || 0)}
                     </td>
                     <td>
@@ -1015,11 +1051,20 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
                         {fee.sale_receipt_number || fee.sale_id ? (
                           <span className="inline-flex min-w-0 items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                             <Receipt className="h-3 w-3 shrink-0" />
-                            <span className="detail-scroll-text">{expenseSaleLabel(fee.sale_receipt_number, fee.sale_id, tr('sale', 'Sale'))}</span>
+                            {canViewSales && navigateTo && fee.sale_id ? (
+                              // A press on the link is the link's alone, also with a modifier key (a new tab).
+                              <span className="min-w-0" onClick={(event) => event.stopPropagation()}>
+                                <EntityLink page="sales" anchor="hub:sales:sales" {...saleLinkTarget(fee.sale_id, fee.sale_receipt_number)} navigate={navigateTo} className="detail-scroll-text">
+                                  {expenseSaleLabel(fee.sale_receipt_number, fee.sale_id, tr('sale', 'Sale'))}
+                                </EntityLink>
+                              </span>
+                            ) : (
+                              <span className="detail-scroll-text">{expenseSaleLabel(fee.sale_receipt_number, fee.sale_id, tr('sale', 'Sale'))}</span>
+                            )}
                           </span>
                         ) : null}
-                        {fee.created_by_name ? (
-                          <span className="detail-scroll-text text-[11px] text-slate-400">{fee.created_by_name}</span>
+                        {feePerson(fee) ? (
+                          <span className="detail-scroll-text text-[11px] text-slate-400">{feePerson(fee)}</span>
                         ) : null}
                         {fee.branch_name ? (
                           <span className="detail-scroll-text text-[11px] text-slate-400">{fee.branch_name}</span>
@@ -1042,26 +1087,26 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
           <div className="space-y-3 md:hidden">
             {feeDayGroups.map((group) => (
               <section key={group.date || 'unknown'} className="space-y-1.5" aria-label={formatFeeDate(group.date)}>
-                <div className="sticky top-[7.25rem] z-10 rounded-md bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-200">
+                <div data-expense-day="" className={`sticky z-10 rounded-md bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-200 ${dayHeadingTop}`}>
                   {formatFeeDate(group.date)}
                 </div>
                 {group.rows.map((fee) => (
               <button type="button" key={feeRowKey(fee)} data-expense-card="" onClick={() => openDetail(fee)} className="relative block w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-left shadow-sm transition hover:border-blue-300 hover:bg-blue-50/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:hover:border-blue-700 dark:hover:bg-blue-950/20">
                 <PendingReviewTag section="fees" entityType="fee" ids={[fee.id]} className="left-0 top-1" />
-                <div data-expense-line="primary" className="flex min-w-0 items-center gap-1.5">
+                <div data-expense-line="primary" className="flex min-w-0 flex-wrap items-center gap-x-1.5">
                   <span className="shrink-0 text-xs text-slate-400">{fmtClock24(fee.created_at)}</span>
-                  <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-xs font-semibold ${feeTypeToneClass(fee.fee_type)}`} title={fee.kind === 'sale_delivery' ? tr('expense_from_sale', 'From a sale') : undefined}>
-                    {fee.kind === 'sale_delivery' ? <Receipt className="h-3 w-3" aria-label={tr('expense_from_sale', 'From a sale')} /> : null}
-                    {feeTypeLabel(fee.fee_type)}
+                  <span className={`inline-flex max-w-[9rem] shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-semibold ${feeTypeToneClass(fee.fee_type)}`} title={fee.kind === 'sale_delivery' ? tr('expense_from_sale', 'From a sale') : undefined}>
+                    {fee.kind === 'sale_delivery' ? <Receipt className="h-3 w-3 shrink-0" aria-label={tr('expense_from_sale', 'From a sale')} /> : null}
+                    <span className="detail-scroll-text">{feeTypeLabel(fee.fee_type)}</span>
                   </span>
                   <span className="min-w-0 flex-1 detail-scroll-text text-sm font-medium text-slate-700 dark:text-slate-200">{fee.label || ''}</span>
-                  <span className="ml-auto shrink-0 text-sm font-semibold text-emerald-700 dark:text-emerald-300">
+                  <span data-expense-amount="" className={`ml-auto shrink-0 text-sm font-semibold ${MONEY_OUT}`}>
                     {fmtMoney(Number(fee.amount_usd) || 0, Number(fee.amount_khr) || 0)}
                   </span>
                 </div>
                 <div data-expense-line="secondary" className="mt-1 flex min-w-0 flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain whitespace-nowrap text-sm font-normal text-slate-700 dark:text-slate-200 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                  {fee.created_by_name ? <span className="shrink-0" aria-label={`${tr('cashier', 'Cashier')}: ${fee.created_by_name}`}>{fee.created_by_name}</span> : null}
-                  {fee.created_by_name && fee.branch_name ? <span aria-hidden="true" className="shrink-0">·</span> : null}
+                  {feePerson(fee) ? <span className="shrink-0" aria-label={`${tr('cashier', 'Cashier')}: ${feePerson(fee)}`}>{feePerson(fee)}</span> : null}
+                  {feePerson(fee) && fee.branch_name ? <span aria-hidden="true" className="shrink-0">·</span> : null}
                   {fee.branch_name ? <span className="shrink-0" aria-label={`${tr('branch', 'Branch')}: ${fee.branch_name}`}>{fee.branch_name}</span> : null}
                 </div>
               </button>
@@ -1081,15 +1126,16 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
           title={tr('details', 'Details')}
           onClose={closeModal}
           size="sm"
+          beside
           closeDisabled={deletingId === selected.id}
           unsavedChanges="read-only"
         >
           <div data-expense-detail="" className="space-y-4">
             <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-700 dark:bg-slate-900/50">
-              <div className="flex min-w-0 items-start justify-between gap-3">
-                <div className="min-w-0">
+              <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-3">
+                <div className="min-w-0 flex-1 basis-40">
                   <div className="flex min-w-0 items-center gap-2">
-                    <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-xs font-semibold ${feeTypeToneClass(selected.fee_type)}`}>
+                    <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-xs font-semibold ${feeTypeToneClass(selected.fee_type)}`}>
                       {feeTypeLabel(selected.fee_type)}
                     </span>
                     <span className="min-w-0 break-words text-sm font-semibold text-slate-800 dark:text-slate-100">{selected.label || '—'}</span>
@@ -1098,7 +1144,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
                     {formatFeeDate(selected.fee_date)} · {fmtClock24(selected.created_at)}
                   </p>
                 </div>
-                <span className="shrink-0 text-base font-bold text-emerald-700 dark:text-emerald-300">
+                <span data-expense-detail-amount="" className={`ml-auto shrink-0 text-base font-bold ${MONEY_OUT}`}>
                   {fmtMoney(Number(selected.amount_usd) || 0, Number(selected.amount_khr) || 0)}
                 </span>
               </div>
@@ -1107,7 +1153,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
             <DetailRowGroup>
               <DetailRow label={tr('cashier', 'Cashier')} value={selected.created_by_name} />
               <DetailRow label={tr('branch', 'Branch')} value={selected.branch_name} />
-              <DetailRow label={tr('receipt', 'Receipt')} mono valueClassName="break-all" value={expenseSaleLabel(selected.sale_receipt_number, selected.sale_id, tr('sale', 'Sale'))} />
+              <DetailRow label={tr('receipt_id', 'Receipt ID')} mono valueClassName={RECEIPT_ID_CLASS} value={expenseReceiptId(selected.sale_receipt_number, selected.sale_id, tr('sale', 'Sale'))} />
               <DetailRow label={tr('delivery', 'Delivery')} value={selected.delivery_contact_name} />
               <DetailRow label={tr('notes', 'Notes')} valueClassName="whitespace-pre-wrap" value={selected.notes} />
             </DetailRowGroup>
@@ -1162,13 +1208,13 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
 
       {/* A courier cost recorded on a sale opens its own read-only surface: nothing there can be edited or deleted. */}
       {selected?.kind === 'sale_delivery' && modal === 'detail' ? (
-        <Modal title={tr('details', 'Details')} onClose={closeModal} size="sm" unsavedChanges="read-only">
+        <Modal title={tr('details', 'Details')} onClose={closeModal} size="sm" beside unsavedChanges="read-only">
           <div data-expense-sale-detail="" className="space-y-4">
             <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-700 dark:bg-slate-900/50">
-              <div className="flex min-w-0 items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-xs font-semibold ${feeTypeToneClass(selected.fee_type)}`}>
+              <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-3">
+                <div className="min-w-0 flex-1 basis-40">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-semibold ${feeTypeToneClass(selected.fee_type)}`}>
                       <Receipt className="h-3 w-3" aria-hidden="true" />
                       {tr('expense_from_sale', 'From a sale')}
                     </span>
@@ -1176,13 +1222,14 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
                   </div>
                   <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{formatFeeDate(selected.fee_date)}</p>
                 </div>
-                <span className="shrink-0 text-base font-bold text-emerald-700 dark:text-emerald-300">
+                <span data-expense-detail-amount="" className={`ml-auto shrink-0 text-base font-bold ${MONEY_OUT}`}>
                   {fmtMoney(Number(selected.amount_usd) || 0, Number(selected.amount_khr) || 0)}
                 </span>
               </div>
             </div>
             <DetailRowGroup>
-              <DetailRow label={tr('receipt', 'Receipt')} mono valueClassName="break-all" value={expenseSaleLabel(selected.sale_receipt_number, selected.sale_id, tr('sale', 'Sale'))} />
+              <DetailRow label={tr('receipt_id', 'Receipt ID')} mono valueClassName={RECEIPT_ID_CLASS} value={expenseReceiptId(selected.sale_receipt_number, selected.sale_id, tr('sale', 'Sale'))} />
+              <DetailRow label={tr('cashier', 'Cashier')} value={selected.cashier_name} />
               <DetailRow label={tr('courier', 'Courier')} value={selected.delivery_contact_name} />
               <DetailRow label={tr('branch', 'Branch')} value={selected.branch_name} />
             </DetailRowGroup>

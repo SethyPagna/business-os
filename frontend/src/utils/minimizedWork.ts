@@ -132,7 +132,7 @@ export const INVENTORY_TRANSFER_RESTORE_HOST = { pageId: 'branches', anchor: 'hu
 export function parkTransferDraft(kind: TransferDraftKind, actorId: unknown, key: string, label: string): void {
   if (key !== transferDraftKey(kind)) return
   minimizeWork({ key, kind, draftKey: key, label,
-    ...(kind === 'branch_transfer' ? { pageId: 'branches', anchor: 'hub:branches:transfers' } : INVENTORY_TRANSFER_RESTORE_HOST),
+    ...(kind === 'branch_transfer' ? { pageId: 'branches', anchor: 'hub:branches:overview' } : INVENTORY_TRANSFER_RESTORE_HOST),
     payload: { actorId: String(actorId) },
     requiredPermission: FALLBACK_PERMISSION_BY_KIND[kind],
   })

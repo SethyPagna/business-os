@@ -56,7 +56,7 @@ function compile(file, stubs = {}) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText
   const moduleObj = { exports: {} }
-  const localRequire = (request) => request.endsWith('/productStockGuard') ? productStockGuard : Object.prototype.hasOwnProperty.call(stubs, request) ? stubs[request] : require(request)
+  const localRequire = (request) => request.endsWith('/productStockGuard') ? productStockGuard : request.endsWith('/removedProducts') ? productStockGuard.removedProducts : Object.prototype.hasOwnProperty.call(stubs, request) ? stubs[request] : require(request)
   new Function('exports', 'require', 'module', output)(moduleObj.exports, localRequire, moduleObj)
   return moduleObj.exports
 }
@@ -111,6 +111,7 @@ const saleStatusResolution = compile('saleStatusResolution.ts', { './financialPr
 // saleBulkStatus imports returnDebtLoweredSql from the returns-money kernel (lane 884).
 const returnRefundSplit = compile('returnRefundSplit.ts', { './db': {}, './moneyPrecision': moneyPrecision, './saleStatusResolution': saleStatusResolution, './salesStatus': salesStatus, './saleTransitions': saleTransitions })
 const saleBulkStatus = compile('saleBulkStatus.ts', {
+  './businessDateWindow': windowRules,
   './stockTransaction': stockTransaction,
   './db': {},
   '../index': {},

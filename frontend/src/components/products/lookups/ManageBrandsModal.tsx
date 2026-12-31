@@ -116,6 +116,10 @@ const BRAND_REVIEW_RULES: Record<string, BrandReviewRule> = {
 
 const useApp = useAppHook as () => AppContextValue
 
+// The server records a brand rename, merge or delete with both brand columns; Undo and Redo replay that record.
+const historyTransport = () => import('../../../api/actionHistoryTransport.ts')
+const recordedId = (result: unknown): number => Number((result as { action_history_id?: unknown } | null | undefined)?.action_history_id || 0)
+
 function getBrandApi(): BrandApi {
   return (window as unknown as { api: BrandApi }).api
 }
@@ -334,6 +338,7 @@ export default function ManageBrandsModal({
       field,
       snapshots,
       label: 'Brand product restore',
+      say: { t, notify },
       timeoutMs: PRODUCT_BRAND_PRODUCTS_TIMEOUT_MS,
       extraUpdateFields: {
         userId: user?.id,
@@ -429,13 +434,13 @@ export default function ManageBrandsModal({
         label: 'Brand product snapshots',
         timeoutMs: PRODUCT_BRAND_PRODUCTS_TIMEOUT_MS,
       })
-      await runBrandMutation(() => getBrandApi().replaceProductLookupValues({
+      const historyId = recordedId(await runBrandMutation(() => getBrandApi().replaceProductLookupValues({
         type: 'brand',
         from: [from, to],
         to,
         userId: user?.id,
         userName: user?.name,
-      }), 'Replace product brand values')
+      }), 'Replace product brand values'))
 
       const nextLibrary = [...libraryBrands, to]
         .map((entry) => {
@@ -461,11 +466,13 @@ export default function ManageBrandsModal({
             product_brand_options: JSON.stringify(previousLibrary),
             product_brand_color_map: JSON.stringify(previousColorMap),
           }), 'Undo brand library rename')
-          await restoreProductFieldSnapshots('brand', productSnapshots)
+          if (historyId) await (await historyTransport()).undoActionHistory(historyId, { require_applied: true })
+          else await restoreProductFieldSnapshots('brand', productSnapshots)
           await reloadUsageSummary()
         },
         redo: async () => {
-          await runBrandMutation(() => getBrandApi().replaceProductLookupValues({
+          if (historyId) await (await historyTransport()).redoActionHistory(historyId, { require_applied: true })
+          else await runBrandMutation(() => getBrandApi().replaceProductLookupValues({
             type: 'brand',
             from: [from, to],
             to,
@@ -529,13 +536,13 @@ export default function ManageBrandsModal({
       })
       const previousLibrary = [...libraryBrands]
       const previousColorMap = { ...brandColorMap }
-      await runBrandMutation(() => getBrandApi().replaceProductLookupValues({
+      const historyId = recordedId(await runBrandMutation(() => getBrandApi().replaceProductLookupValues({
         type: 'brand',
         from: brandNames,
         to: null,
         userId: user?.id,
         userName: user?.name,
-      }), 'Clear deleted product brands')
+      }), 'Clear deleted product brands'))
 
       const nextLibrary = libraryBrands.filter((entry) => !lookups.has(normalizeLookup(entry)))
       const nextLibraryState = buildSavedLibrary(nextLibrary, {}, brandColorMap)
@@ -551,11 +558,13 @@ export default function ManageBrandsModal({
             product_brand_options: JSON.stringify(previousLibrary),
             product_brand_color_map: JSON.stringify(previousColorMap),
           }), 'Undo brand deletion')
-          await restoreProductFieldSnapshots('brand', productSnapshots)
+          if (historyId) await (await historyTransport()).undoActionHistory(historyId, { require_applied: true })
+          else await restoreProductFieldSnapshots('brand', productSnapshots)
           await reloadUsageSummary()
         },
         redo: async () => {
-          await runBrandMutation(() => getBrandApi().replaceProductLookupValues({
+          if (historyId) await (await historyTransport()).redoActionHistory(historyId, { require_applied: true })
+          else await runBrandMutation(() => getBrandApi().replaceProductLookupValues({
             type: 'brand',
             from: brandNames,
             to: null,

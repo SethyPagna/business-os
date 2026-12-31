@@ -50,7 +50,7 @@ function seedWorld({ through, lots, extra = '' }) {
     sql += NEW_PRODUCT(id, i === 0 ? 'Keeper' : i === 1 ? 'Alternate A' : 'Third B', ['0700000', '700000', '000700000'][i], qty, cost)
     sql += `
       INSERT INTO product_batches (id,variant_product_id,batch_key,lot_code,expiry_date,received_at,is_active,notes,batch_number,supplier_id,supplier_name,unit_cost_usd,payment_status,credit_due_date,received_quantity,received_branch_id,received_cost_usd)
-        VALUES (${lotIds[i]},${id},'receipt-${i}','LOT-${i}','2027-0${i + 1}-01','${lots[i].date}',1,'receipt ${i}',1,${41 + i},'Supplier ${i}',${cost},'paid',NULL,${qty},1,${qty * cost});
+        VALUES (${lotIds[i]},${id},'receipt-${i}','LOT-${i}','2027-0${i + 1}-01','${lots[i].date}',1,'receipt ${i}',1,41,'Supplier',${cost},'paid',NULL,${qty},1,${qty * cost});
       INSERT INTO branch_batch_stock (batch_id,branch_id,quantity) VALUES (${lotIds[i]},1,${qty});`
   })
   seedStockFixture(d1.db, () => d1.db.exec(sql + extra))

@@ -424,10 +424,11 @@ export function previewDatedStockCount(entries: unknown[] = []): Promise<unknown
   )
 }
 
-export function applyDatedStockCount(entries: unknown[] = []): Promise<unknown> {
+// `confirmZeroKey`: the yes to exactly the products the preview listed as going to 0.
+export function applyDatedStockCount(entries: unknown[] = [], confirmZeroKey = ''): Promise<unknown> {
   return route(
     'inventory:datedStockCount:apply',
-    () => apiFetch('POST', '/api/inventory/dated-stock-count/apply', { ...getDevicePayload(), entries }),
+    () => apiFetch('POST', '/api/inventory/dated-stock-count/apply', { ...getDevicePayload(), entries, ...(confirmZeroKey ? { confirm_zero_key: confirmZeroKey } : {}) }),
     null,
     true,
   )

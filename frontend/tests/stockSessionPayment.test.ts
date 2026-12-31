@@ -35,7 +35,7 @@ function line(key: string, quantity: number, unitCost: string, overrides: Partia
   return {
     key, requestId: `r-${key}`, product: { id: key.length, name: key }, productName: key, mode: 'add',
     quantity, freeQuantity: 0, unitCost, sellingPrice: '', freeGoods: false, expiryDate: '', batchChoice: 'new',
-    batchLabel: '', reason: '', conditionTag: '', createdProduct: false, status: 'queued', detail: '', ...overrides,
+    batchLabel: '', savedReason: '', reason: '', conditionTag: '', createdProduct: false, status: 'queued', detail: '', ...overrides,
   }
 }
 

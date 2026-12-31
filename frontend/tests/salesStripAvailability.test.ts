@@ -8,6 +8,8 @@ import { buildEquation, revenueTerms, profitTerms, equationResidual } from '../s
 import { formatUsd4 } from '../src/utils/reportMoney.ts'
 // The REAL client mirror of the Worker's cost gate, injected like the formulas above.
 import { canViewAcquisitionCosts } from '../src/utils/acquisitionCostAccess.ts'
+// The REAL words and figures of the losses; only the switch itself is a property of the test.
+import { lossCard, lossFiguresOf, lossLabels } from '../src/utils/lossView.ts'
 
 const source = readFileSync(new URL('../src/components/sales/Sales.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 const lifecycleStart = source.indexOf('  type SalesStripPayload =')
@@ -25,7 +27,8 @@ function render(hooks: any, props: any, api: any, helpers: any) {
   const { useState, useRef, useMemo, useCallback, useEffect } = hooks
   const { stripRange, isActive, user, canViewSales, canViewFees, getPermissionTier } = props
   const { getSalesStatsStrip, getFeesReport } = api
-  const { beginTrackedRequest, invalidateTrackedRequest, isTrackedRequestCurrent, buildEquation, revenueTerms, profitTerms, formatUsd4, canViewAcquisitionCosts } = helpers
+  const { beginTrackedRequest, invalidateTrackedRequest, isTrackedRequestCurrent, buildEquation, revenueTerms, profitTerms, formatUsd4, canViewAcquisitionCosts, lossCard, lossFiguresOf, lossLabels } = helpers
+  const useIncludeLosses = () => props.includeLosses === true
   const settings = props.settings
   const withLoaderTimeout = (load: () => unknown) => load()
   const t = (key: string) => key
@@ -64,7 +67,7 @@ function harness() {
   const props = {
     stripRange: { ...range }, isActive: true,
     user: { id: 1, username: 'staff', role_code: 'admin', permissions: { sales: 'full', product_cost_view: true } } as Record<string, unknown> | null,
-    canViewSales: true, canViewFees: true, getPermissionTier: (_key: string) => 'full', language: 'en',
+    canViewSales: true, canViewFees: true, getPermissionTier: (_key: string) => 'full', language: 'en', includeLosses: false,
     search: '', statusFilter: 'all', userFilter: 'all',
   }
   let cursor = 0
@@ -95,7 +98,7 @@ function harness() {
   const enqueue = (queue: Pending[], params: Record<string, unknown>) => new Promise((resolve, reject) => queue.push({ params, resolve, reject }))
   const api = { getSalesStatsStrip: (params: Record<string, unknown>) => enqueue(requests.sales, params), getFeesReport: (params: Record<string, unknown>) => enqueue(requests.fees, params) }
   let view: View
-  const render = () => { cursor = 0; dirty = false; view = run(hooks, props, api, { beginTrackedRequest, invalidateTrackedRequest, isTrackedRequestCurrent, buildEquation, revenueTerms, profitTerms, formatUsd4, canViewAcquisitionCosts }); return view }
+  const render = () => { cursor = 0; dirty = false; view = run(hooks, props, api, { beginTrackedRequest, invalidateTrackedRequest, isTrackedRequestCurrent, buildEquation, revenueTerms, profitTerms, formatUsd4, canViewAcquisitionCosts, lossCard, lossFiguresOf, lossLabels }); return view }
   const commit = () => {
     for (const [index, effect] of effects) { slots[index].cleanup?.(); slots[index].cleanup = effect() || undefined }
     effects.clear()
@@ -289,6 +292,21 @@ await test('availability and touch-safe retry use bilingual local fallbacks with
   assert.match(source, /stripStatus === 'error' \? \([\s\S]{0,200}min-h-\[44px\][\s\S]{0,120}onClick=\{\(\) => \{ void loadStatsStrip\(\)/)
   assert.match(source, /loading=\{stripLoading\}/)
   assert.match(lifecycle, /withLoaderTimeout\(/, 'a stalled request must reach the retryable error state')
+})
+
+await test('the losses switch changes Revenue and Profit to the figures with the losses taken off, under their own names, and only with losses from the server', async () => {
+  const h = harness(); h.render(); h.commit()
+  const answer = sales()
+  Object.assign(answer.totals, { removal_loss_usd: 5, removal_loss_qty: 3, removal_loss_broken_usd: 3, removal_loss_lost_usd: 2, removal_loss_unsorted_usd: 0, removal_loss_unvalued_qty: 0, revenue_after_losses_usd: 37, profit_after_losses_usd: 23 })
+  h.requests.sales[0].resolve(answer); h.requests.fees[0].resolve(fees); await h.flush()
+  const off = h.render(), revenue = card(off, 'revenue'), profit = card(off, 'profit')
+  assert.deepEqual([revenue.value, profit.value, card(off, 'losses').value], ['$42.00', '$28.00', '$5.00'])
+  h.props.includeLosses = true
+  const on = h.render()
+  assert.deepEqual([card(on, 'revenue').label, card(on, 'revenue').value, card(on, 'profit').label, card(on, 'profit').value], ['Revenue incl. losses', '$37.00', 'Profit incl. losses', '$23.00'])
+  assert.ok(card(on, 'revenue').sub!.includes('$42.00') && card(on, 'profit').sub!.includes('$28.00'), 'the figures as sold stay in sight')
+  const plain = harness(); plain.props.includeLosses = true; plain.render(); plain.commit(); await plain.succeed(0)
+  assert.deepEqual([card(plain.render(), 'revenue').value, plain.render().cards.some((one) => one.key === 'losses')], ['$42.00', false], 'without losses from the server the switch changes nothing')
 })
 
 console.log(`${passed} sales strip availability tests passed`)

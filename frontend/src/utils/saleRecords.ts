@@ -48,6 +48,7 @@ export const SALE_RECORD_KINDS = [
   'cancelled',
   'sale_items_recovered',
   'sale_stock_corrected',
+  'discount_approved',
   'legacy_sale_change',
 ] as const
 
@@ -97,6 +98,7 @@ export const SALE_RECORD_KIND_KEYS: Record<SaleRecordKind, string> = {
   cancelled: 'record_kind_cancelled',
   sale_items_recovered: 'record_kind_sale_items_recovered',
   sale_stock_corrected: 'record_kind_sale_stock_corrected',
+  discount_approved: 'record_kind_discount_approved',
   legacy_sale_change: 'record_kind_legacy_sale_change',
 }
 
@@ -136,6 +138,7 @@ export const SALE_RECORD_FIELD_RULES: Record<string, { key: string; format: Sale
   receipt_number: { key: 'receipt_number', format: 'text' },
   cancel_reason: { key: 'reason', format: 'text' },
   cancel_note: { key: 'note', format: 'text' },
+  notes: { key: 'notes', format: 'text' },
   payment_method: { key: 'payment_method', format: 'text' },
   payment_details: { key: 'payment_details', format: 'text' },
   // sale_created carries the immutable payment and delivery snapshots as
@@ -158,6 +161,13 @@ export const SALE_RECORD_FIELD_RULES: Record<string, { key: string; format: Sale
   item_count: { key: 'product_lines', format: 'quantity' },
   held_units: { key: 'held_units', format: 'quantity' },
   stock_effect: { key: 'recovery_stock_action', format: 'text' },
+  discount_product: { key: 'product', format: 'text' },
+  discount_price_usd: { key: 'price', format: 'money' },
+  discount_percent: { key: 'record_discount_percent', format: 'quantity' },
+  discount_reason: { key: 'reason', format: 'text' },
+  discount_note: { key: 'note', format: 'text' },
+  approved_by: { key: 'record_approved_by', format: 'text' },
+  discount_request: { key: 'audit_request_number', format: 'text' },
 }
 
 /** Recovery records are intentionally narrow: operational metadata is not a sale detail. */

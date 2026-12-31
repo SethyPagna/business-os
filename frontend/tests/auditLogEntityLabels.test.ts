@@ -26,8 +26,9 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { AUDIT_ENTITY_LABELS, auditActionLabel, auditEntityLabel, titleCaseIdentifier } from '../src/utils/auditVocabulary.ts'
-import { ENTITY_RECORDS_ADAPTER, auditRowsToRecords, entityFieldLabel } from '../src/utils/entityRecords.ts'
+import { ENTITY_RECORDS_ADAPTER, auditRowsToRecords, entityFieldLabel, entityFieldValue } from '../src/utils/entityRecords.ts'
 import { buildAuditFieldDiff } from '../src/utils/auditLogFieldDiff.ts'
+import { markHistory } from '../../cloudflare/src/lib/stockReason.ts'
 
 const read = (relative: string): string => readFileSync(new URL(relative, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 const en = JSON.parse(read('../src/lang/en.json')) as Record<string, string>
@@ -98,6 +99,8 @@ const BEFORE_AFTER: Array<{
   // A stock receipt's selling price is audited as a product edit (source stock_receipt).
   { entity: 'product', writtenBy: 'batches.ts', before: { selling_price_usd: 3 }, after: { selling_price_usd: 4 }, expects: en.label_selling_price },
   { entity: 'product', writtenBy: 'inventory.ts', before: { selling_price_usd: 3 }, after: { selling_price_usd: 4 }, expects: en.label_selling_price },
+  // What a products file changed (source import), in the product's own Records.
+  { entity: 'product', writtenBy: 'importEngine.ts', dir: 'lib', before: { selling_price_usd: 3 }, after: { selling_price_usd: 4 }, expects: en.label_selling_price },
   { entity: 'customer', writtenBy: 'contacts.ts', before: { phone: '012' }, after: { phone: '011' }, expects: en.phone },
   { entity: 'supplier', writtenBy: 'contacts.ts', before: { address: 'Zone A' }, after: { address: 'Zone B' }, expects: en.address },
   { entity: 'delivery_contact', writtenBy: 'contacts.ts', before: { name: 'Dara' }, after: { name: 'Dara S' }, expects: en.name },
@@ -113,6 +116,7 @@ const BEFORE_AFTER: Array<{
   // A topic id set by /settopic, from nothing (General) to topic 12. The words
   // are the Settings screen's own, heading first: "Shift reports" alone would
   // not say it is WHERE shift reports go.
+  { entity: 'settings', writtenBy: 'devices.ts', before: { session_idle_days: 30 }, after: { session_idle_days: 14 }, expects: en.session_idle_label },
   { entity: 'settings', writtenBy: 'telegramTopicSetting.ts', dir: 'lib', before: { telegram_topic_shift: '' }, after: { telegram_topic_shift: '12' }, expects: `${en.telegram_topics_title} - ${en.telegram_topic_shift_label}` },
   { entity: 'fee', writtenBy: 'fees.ts', before: { amount_usd: 5 }, after: { amount_usd: 6 }, expects: en.amount_usd },
   // A reviewer approving a queued expense delete writes the removed expense (FEE_DELETE_AUDIT_COLUMNS).
@@ -120,6 +124,13 @@ const BEFORE_AFTER: Array<{
   // A kill-switch flip (PUT /read-switches) audits the new state and the switch version in the same batch as the swap.
   { entity: 'read_switch', writtenBy: 'runtime.ts', before: { state: 'off', epoch: 3 }, after: { state: 'on', epoch: 4 }, expects: en.status },
   { entity: 'return', writtenBy: 'returns.ts', before: { reason: 'Damaged box' }, after: { reason: 'Wrong item' }, expects: en.reason },
+  // An administrator sorts old losses text by text; the row was empty before.
+  { entity: 'inventory', writtenBy: 'lossSorting.ts', dir: 'lib', before: { removal_kind: null }, after: { removal_kind: 'lost' }, expects: en.stock_reason_counts_as },
+  // A second review of a customer's photo replaces the points and the note of the first.
+  { entity: 'portal_submission', writtenBy: 'portal.ts', before: { reward_points: 5 }, after: { reward_points: 10 }, expects: en.points_reward },
+  { entity: 'portal_submission', writtenBy: 'portal.ts', before: { review_note: 'Blurry' }, after: { review_note: 'Clear' }, expects: en.note },
+  // A contact file import records what it replaced, like an edit by hand.
+  { entity: 'customer', writtenBy: 'importEngine.ts', dir: 'lib', before: { notes: 'VIP' }, after: { notes: 'Pays late' }, expects: en.notes },
 ]
 
 /**
@@ -134,7 +145,7 @@ const NAMED_ONLY = ['sale', 'sale_item', 'stock', 'stock_transfer', 'stock_sessi
 test('every entity with a before/after pair is written by the Worker file it claims', () => {
   for (const item of BEFORE_AFTER) {
     const source = read(`../../cloudflare/src/${item.dir ?? 'routes'}/${item.writtenBy}`)
-    const writesEntity = item.entity === 'customer' || item.entity === 'supplier' || item.entity === 'delivery_contact'
+    const writesEntity = item.writtenBy === 'contacts.ts'
       // contacts.ts audits under config.entity; the three configs declare it.
       ? source.includes(`entity: '${item.entity}'`)
       : source.includes(`'${item.entity}'`)
@@ -165,6 +176,16 @@ test('a read-switch flip names its action and its record type in both packs, nev
   assert.notEqual(auditEntityLabel('read_switch', labelKm), 'Read Switch')
   // The control: an action nobody named still falls back to Title Case, so the equalities above are not a constant answer.
   assert.equal(auditActionLabel('read_switch_unlisted', labelKm), 'Read Switch Unlisted')
+})
+
+test('a product that comes back with its goods, and its removal again, have words in both packs', () => {
+  for (const [action, key, raw] of [['product_removal_undo', 'audit_product_back', 'Product Removal Undo'], ['product_removal_redo', 'audit_product_removed_again', 'Product Removal Redo']]) {
+    assert.equal(typeof en[key], 'string')
+    assert.notEqual(km[key], en[key])
+    assert.equal(auditActionLabel(action, label), en[key])
+    assert.equal(auditActionLabel(action, labelKm), km[key])
+    assert.notEqual(auditActionLabel(action, label), raw)
+  }
 })
 
 test('POSITIVE CONTROL: an unnamed entity reads as Title Case, never blank or raw', () => {
@@ -258,11 +279,24 @@ test('the Audit Log page labels its own Field | Before | After rows with the sam
   // cases above prove the vocabulary is what named them.
   assert.equal(buildAuditFieldDiff(JSON.stringify({ exchange_rate: 1 }), JSON.stringify({ exchange_rate: 2 }))[0].label, 'Exchange Rate')
 
+  // A column that stores a word of a fixed list is read in the pack's words too: the Operation of a removal is stored as count, broken or lost.
+  const [sorted] = buildAuditFieldDiff(JSON.stringify({ removal_kind: null }), JSON.stringify({ removal_kind: 'lost' }), kmField, (key, value) => entityFieldValue(key, value, labelKm))
+  assert.deepEqual([sorted.label, sorted.before, sorted.after], [km.stock_reason_counts_as, null, km.stock_kind_lost])
+  const [record] = auditRowsToRecords([{ id: 9, action: 'loss_sort', entity: 'inventory', created_at: '2026-12-28 03:00:00', old_value: JSON.stringify({ removal_kind: 'count' }), new_value: JSON.stringify({ removal_kind: 'broken' }) }] as never)
+  const [operation] = ENTITY_RECORDS_ADAPTER.fieldRows(record, { ...ctx, label: labelKm })
+  assert.deepEqual([operation.before, operation.after], [km.stock_reason_no_loss, km.stock_kind_broken])
+  assert.equal(entityFieldValue('reason', 'lost', labelKm), 'lost', 'control: the same word in a text a person wrote stays as written')
+  // An administrator said what a reason counts as: the server's own line, read in the pack's words, the shop's reasons as they are.
+  const { marks = '' } = markHistory([{ type: 'adjust', label: 'Expired', counts_as: 'broken' }, { type: 'adjust', label: 'lost in van', counts_as: null }], [{ type: 'adjust', label: 'lost in van', counts_as: 'lost' }, { type: 'adjust', label: 'Sample', counts_as: 'none' }])
+  assert.deepEqual([entityFieldLabel('marks', labelKm), entityFieldValue('marks', marks, labelKm)], [km.stock_reason_counts_as,
+    `Expired: ${km.stock_kind_broken} → ${km.deleted}; lost in van: ${km.stock_reason_not_set} → ${km.stock_kind_lost}; Sample: ${km.stock_reason_not_set} → ${km.stock_reason_no_loss}`])
+
   // And the page hands its pack to both blocks: the pair and the context.
   const page = read('../src/components/utils-settings/AuditLog.tsx')
   assert.match(page, /const fieldLabelFor = \(key: string\) => entityFieldLabel\(key, vocab\)/)
-  assert.match(page, /const fieldDiffRows = buildAuditFieldDiff\(detailLog\.old_value, detailLog\.new_value, fieldLabelFor\)/)
-  assert.match(page, /const contextRows = buildAuditFieldDiff\(null, detailLog\.details, fieldLabelFor\)/)
+  assert.match(page, /const fieldValueFor = \(key: string, value: string\) => entityFieldValue\(key, value, vocab\)/)
+  assert.match(page, /const fieldDiffRows = buildAuditFieldDiff\(detailLog\.old_value, detailLog\.new_value, fieldLabelFor, fieldValueFor\)/)
+  assert.match(page, /const contextRows = buildAuditFieldDiff\(null, detailLog\.details, fieldLabelFor, fieldValueFor\)/)
 })
 
 test('a record type with no pair still renders: the row, and no change table', () => {

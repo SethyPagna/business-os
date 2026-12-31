@@ -47,6 +47,8 @@ const route = loadReal('routes/pos.ts', {
 }).default
 route.onError((_error, c) => c.json({ error: 'Internal Server Error' }, 500))
 const settingsRoute = loadReal('routes/settings.ts', {
+  '../lib/portalSocialAccounts': loadReal('lib/portalSocialAccounts.ts'),
+  '../lib/portalSocialAccountsStore': loadReal('lib/portalSocialAccountsStore.ts', { './portalSocialAccounts': loadReal('lib/portalSocialAccounts.ts') }),
   '../lib/addressPresets': addressPresets,
   '../lib/auditRetentionPolicy': loadReal('lib/auditRetentionPolicy.ts'),
   '../lib/actorSnapshot': { actorSnapshot: (actor) => actor?.username || null },
@@ -70,6 +72,7 @@ const settingsRoute = loadReal('routes/settings.ts', {
   '../lib/planGuard': loadReal('lib/planGuard.ts', { './productPlan': loadReal('lib/productPlan.ts', { './planDefinition.generated': loadReal('lib/planDefinition.generated.ts'), './planGuardMap': loadReal('lib/planGuardMap.ts'), './planGrant': loadReal('lib/planGrant.ts') }) }),
   // The real P1-3 admin-only-key guard (pure, no imports of its own).
   '../lib/settingsAdminKeys': loadReal('lib/settingsAdminKeys.ts'),
+  '../lib/discountLimit': loadReal('lib/discountLimit.ts'),
   '../lib/safeLinkUrl': loadReal('lib/safeLinkUrl.ts'),
   '../lib/settingsVisibility': loadReal('lib/settingsVisibility.ts', { './permissions': permissions, './settingsSensitive': loadReal('lib/settingsSensitive.ts') }),
   '../lib/portalText': loadReal('lib/portalText.ts'),

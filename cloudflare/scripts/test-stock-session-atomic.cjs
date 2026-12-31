@@ -34,7 +34,7 @@ function loadStockSession(entry = 'lib/stockSession.ts', actor = user) {
       // exactly as a production request does. N13: every adjust now carries a
       // client_request_id, so the guard CLAIMS it first -- which needs the real
       // getDb over the fixture's SQLite-backed env.DB (lib/db.ts).
-      if (normalized === 'routes/inventory.ts' && name.startsWith('../') && !['../lib/continuousReadWindow', '../lib/acquisitionCostAccess', '../lib/stockSession', '../lib/permissions', '../lib/stockReason', '../lib/stockCondition', '../lib/stockMutationReceipt', '../lib/db'].includes(name)) return {}
+      if (normalized === 'routes/inventory.ts' && name.startsWith('../') && !['../lib/continuousReadWindow', '../lib/acquisitionCostAccess', '../lib/stockSession', '../lib/permissions', '../lib/stockReason', '../lib/stockKindRule', '../lib/stockCondition', '../lib/stockMutationReceipt', '../lib/db'].includes(name)) return {}
       if (name === './cache' || name === '../lib/cache') return { bumpVersion: async () => {}, bumpVersions: async () => {} }
       if (name === '../durable-objects/broadcastHub') return { broadcast: async () => {} }
       if (name.startsWith('./')) return load(`lib/${name.slice(2)}.ts`)
@@ -90,9 +90,10 @@ function fixture() {
       throw new Error('injected failure after batch metadata')
     }
     let result
-    try { result = sqliteD1Call(sql.prepare(statement.text), 'run', statement.params) }
+    const reads = /^\s*SELECT\b/i.test(statement.text)
+    try { result = sqliteD1Call(sql.prepare(statement.text), reads ? 'all' : 'run', statement.params) }
     catch (error) { if (process.env.STOCK_TEST_DEBUG) console.error('FAILED SQL', statement.text, statement.params); throw error }
-    return { meta: { changes: result.changes, last_row_id: Number(result.lastInsertRowid) } }
+    return reads ? { results: result, meta: { changes: 0 } } : { meta: { changes: result.changes, last_row_id: Number(result.lastInsertRowid) } }
   }))()
   const envDb = {
     prepare(text) {

@@ -29,6 +29,8 @@ export const WRITE_FAMILY_INVALIDATES: Readonly<Record<string, readonly string[]
   transfers: [...STOCK_READS, 'dashboard', 'analytics'],
   inventoryChecks: STOCK_READS,
   customers: ['sales', 'returns', 'dashboard', 'analytics'],
+  portalMembers: ['customers'], // a customer row shows whether a website member belongs to it
+  portalTelegram: ['settings'], // Connect stores the bot's name
   fees: ['fees', 'dashboard', 'analytics', 'shifts'],
   shifts: ['shifts', 'dashboard', 'analytics'],
   // A promotion rule sets the promotion price every product row and the till grid show: clear those reads, not only its own.

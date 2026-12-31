@@ -354,6 +354,20 @@ async function main() {
       assert.equal(w.sql.prepare('SELECT quantity FROM branch_stock WHERE product_id=10 AND branch_id=2').get().quantity, 4)
     })
   }
+  // A delivery's expiry is what its own row says: an empty cell never gives new goods the product's old date.
+  await check('products: an empty expiry cell leaves the new delivery without an expiry', async () => {
+    const w = await world('before')
+    w.sql.prepare("UPDATE products SET expiry_date='2026-12-30' WHERE id=10").run()
+    const csv = CSV.products
+    CSV.products = 'name,barcode,branch,stock_quantity,cost_price_usd,selling_price_usd,expiry_date,_action\nSerum,ABC,shop,7,4,12,,merge_stock\n'
+    try { await analysed(w, 'products', 'job-blank-expiry') } finally { CSV.products = csv }
+    const approved = await w.request('POST', '/job-blank-expiry/approve', {})
+    assert.equal(approved.status, 200, JSON.stringify(approved.body))
+    await w.drain()
+    const lots = w.sql.prepare('SELECT expiry_date,received_quantity FROM product_batches WHERE variant_product_id=10 AND id>600 AND id<>700').all()
+    assert.deepEqual(lots.map((row) => [row.expiry_date, row.received_quantity]), [[null, 7]], JSON.stringify(w.sql.prepare('SELECT status,last_error FROM import_jobs').all()))
+  })
+
   const TYPES = ['products', 'inventory', 'sales', 'stock_actions']
 
   for (const type of TYPES) {
@@ -431,9 +445,11 @@ async function main() {
               ...old.rows,
               // Owner, 20 Oct 2026: the CSV's partial_return is stored as the return tag of a Completed sale.
               sales: old.rows.sales.map((row) => Object.fromEntries(Object.entries(row).map(([key, value]) => [key, typeof value === 'string'
-                ? value.replace(/"cost_price_usd":[^,]*,"cost_price_khr":[^,}]*/g, '"cost_price_usd":null,"cost_price_khr":null').replace(/"sale_status":"partial_return"/g, '"sale_status":"completed"') : value])))
-                .map((row) => row.sale_status === 'partial_return' ? { ...row, sale_status: 'completed', return_state: 'partial' } : row),
-              sale_items: old.rows.sale_items.map((row) => ({ ...row, cost_price_usd: null, cost_price_khr: null })),
+                ? value.replace(/"cost_price_usd":[^,]*,"cost_price_khr":[^,}]*/g, '"cost_price_usd":null,"cost_price_khr":null').replace(/"sale_status":"partial_return"/g, '"sale_status":"completed"')
+                  // 27 Dec 2026: a sheet without a riel price gives the dollar price at the sale's rate, as the till does (the oracle wrote 0).
+                  .replace(/"(applied_price|base_price)_khr":0/g, '"$1_khr":49200').replace(/"total_khr":0/g, '"total_khr":98400') : value])))
+                .map((row) => row.sale_status === 'partial_return' ? { ...row, sale_status: 'completed', return_state: 'partial', subtotal_khr: 98400 } : row),
+              sale_items: old.rows.sale_items.map((row) => ({ ...row, cost_price_usd: null, cost_price_khr: null, applied_price_khr: 49200, base_price_khr: 49200, total_khr: 98400 })),
               inventory_movements: old.rows.inventory_movements.map((row) => ({ ...row, unit_cost_usd: null, unit_cost_khr: null, total_cost_usd: null, total_cost_khr: null })),
             }
             : old.rows
@@ -450,7 +466,15 @@ async function main() {
         // every bound parameter the oracle had; every other statement is still byte-identical.
         const S5_REWRITTEN = /INSERT INTO inventory_movements|received_cost_usd = /
         const now = withoutProductAdmission(fresh.writes).map((batch) => batch.filter((text) => !isLandingGuard(text)))
-        const then = withoutProductAdmission(old.writes)
+        // 6.0.4423: a row that does not raise the stored prices (12 and 0) binds none; the oracle wrote the stored ones once more.
+        const withoutStoredPrices = (text) => {
+          const statement = JSON.parse(text)
+          if (!/ELSE MAX\(COALESCE\(selling_price_usd, 0\), \?2\) END/.test(statement.sql)) return text
+          assert.deepEqual(statement.params.slice(1, 3), [12, 0], `${type}: the oracle bound the stored prices`)
+          statement.params.splice(1, 2, null, null)
+          return JSON.stringify(statement)
+        }
+        const then = withoutProductAdmission(old.writes).map((batch) => batch.map(withoutStoredPrices))
         assert.equal(now.length, then.length, `${type}: same batches`)
         now.forEach((batch, b) => {
           assert.equal(batch.length, then[b].length, `${type}: batch ${b} has the same statements`)
@@ -479,7 +503,19 @@ async function main() {
         }
         const oldLotMoney = (text) => text.replace('COALESCE(?9, 0)', '?9')
         // The opening movement reads the job's approver from import_jobs, so businessWrites leaves it out; its row is pinned above.
-        const now = withoutProductAdmission(fresh.writes)
+        // A file without a choice also marks, in the batch that brings it, the stock it brought itself (its table is no business table).
+        const isOwnMark = (text) => /^{"sql":"INSERT OR IGNORE INTO import_stock_action_guards /.test(text) && /"own:\d+:\d+"/.test(text)
+        assert.ok(fresh.writes.some((batch) => batch.some(isOwnMark)), 'the mark is written with the stock')
+        // 28 Dec 2026: an opening received date takes the expiry the file brought (none here), where the oracle wrote NULL.
+        const withoutExpiry = (text) => {
+          const statement = JSON.parse(text)
+          if (!statement.sql.includes('date(?5)')) return text
+          assert.equal(statement.params[4], null)
+          statement.params.splice(4, 1)
+          statement.sql = statement.sql.replace('date(?5)', 'NULL').replace(/\?(\d+)/g, (mark, n) => (Number(n) > 5 ? `?${Number(n) - 1}` : mark))
+          return JSON.stringify(statement)
+        }
+        const now = withoutProductAdmission(fresh.writes).map((batch) => batch.filter((text) => !isOwnMark(text)).map(withoutExpiry))
         const then = withoutProductAdmission(old.writes).map((batch) => batch.map((text) => oldLotMoney(asOracleWrote(text))))
         assert.deepEqual(now, then, `${type}: byte-identical business statements apart from the S8 unknown-cost rewrites`)
       } else if (type === 'sales') {
@@ -488,7 +524,15 @@ async function main() {
         // byte-identical, in the same order.
         const costBound = /^{"sql":"INSERT INTO (sales|sale_items|inventory_movements)/
         const withoutDriverGuard = (text) => text.replace(/(.*)AND \(1=1\) AND \(1=1\)/s, '$1AND (1=1)')
-        const now = withoutProductAdmission(fresh.writes).map((batch) => batch.map(withoutDriverGuard))
+        // 28 Dec 2026: the first statement also proves that the shop has no sale under the number the file names (one more bound value).
+        const withoutNumberGuard = (text) => {
+          const statement = JSON.parse(text)
+          const sql = statement.sql.replace(/ AND NOT \(EXISTS \(SELECT 1 FROM sales WHERE receipt_number = \?6[\s\S]*?legacy_receipt_number = \?6 AND client_request_id IS NOT \?5\)\)/, '')
+          if (sql === statement.sql) return text
+          assert.equal(statement.params.splice(5, 1)[0], 'R-100')
+          return JSON.stringify({ ...statement, sql: sql.replace(/\?(\d+)/g, (mark, n) => Number(n) > 6 ? `?${n - 1}` : mark) })
+        }
+        const now = withoutProductAdmission(fresh.writes).map((batch) => batch.map(withoutDriverGuard).map(withoutNumberGuard))
         const then = withoutProductAdmission(old.writes)
         assert.equal(now.length, then.length, `${type}: same batches`)
         now.forEach((batch, b) => {

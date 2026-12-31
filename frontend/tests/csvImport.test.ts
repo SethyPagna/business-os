@@ -39,6 +39,12 @@ await runTest('normalizeCsvKey lowercases and trims values', () => {
 await runTest('parseCsvNumber falls back for invalid numbers', () => {
   assert.equal(parseCsvNumber('12.5', 0), 12.5)
   assert.equal(parseCsvNumber('oops', 7), 7)
+  // Riel in millions; a grouping that is none stays unread.
+  for (const [text, number] of [['1,250,000', 1250000], ['1,250,000 ៛', 1250000], ['-12,345,678', -12345678], ['1,250,000.50', 1250000.5], ['1,500', 1500], ['1,25,000', 7], ['1234,567,890', 7]] as const) assert.equal(parseCsvNumber(text, 7), number, text)
+  // The server's twin reads the same (cloudflare/src/lib/importNumbers.ts).
+  const rule = /const looksLikeThousands = .*/g
+  const twin = (file: string) => fs.readFileSync(new URL(file, import.meta.url), 'utf8').match(rule)
+  assert.deepEqual(twin('../src/utils/csvImport.ts'), twin('../../cloudflare/src/lib/importNumbers.ts'))
 })
 
 await runTest('parseCsvRows preserves Khmer text and TSV delimiter input', () => {
@@ -127,7 +133,7 @@ await runTest('contact/sales list exports use XLSX (barcode-as-text safe), not p
     // barcode-safety decision this test protects) with CSV behind an
     // explicit Excel-breaks-barcodes warning. The pin follows the intent:
     // the dialog is the only export path, the old direct CSV call is gone.
-    assert.match(source, /ExportOptionsDialog/, `${file} should export through the shared ExportOptionsDialog`)
+    assert.match(source, /ExportStepsDialog/, `${file} should export through the shared export window`)
     assert.doesNotMatch(source, /downloadCSV\(`[^`]+\.csv`/, `${file} should not still call the old downloadCSV export path`)
   }
   const salesSource = fs.readFileSync(new URL('../src/components/sales/Sales.tsx', import.meta.url), 'utf8')

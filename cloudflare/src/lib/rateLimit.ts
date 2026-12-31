@@ -77,9 +77,9 @@ export async function releaseRateLimitSlot(env: Env, bucket: string, clientKey: 
 // spend the same allowance as a guess. peekRateLimit only reads the window;
 // recordRateLimitEvent spends a slot, called by the route on a failure.
 // Peek + record is NOT atomic: parallel failures can all pass a peek before
-// any is recorded. Its one caller is POST /login's per-account ceiling,
-// where the escalating lockout (lib/loginLockout) is the backstop -- that
-// lockout applies to sign-in ONLY. Anything else that needs a hard,
+// any is recorded. POST /login's per-account ceiling relies on it, where the
+// escalating lockout (lib/loginLockout) is the backstop -- that lockout
+// applies to sign-in ONLY. Anything else that needs a hard,
 // failure-only ceiling reserves with checkRateLimit and gives the slot back
 // on success with releaseRateLimitSlot (see lib/currentPasswordGuard.ts).
 export async function peekRateLimit(

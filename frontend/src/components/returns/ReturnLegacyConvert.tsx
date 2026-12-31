@@ -13,6 +13,7 @@ import Modal from '../shared/Modal.tsx'
 import { useApp as useAppHook } from '../../AppContext.tsx'
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import { businessDateTimeId } from '../../utils/timestampId.ts'
+import { formatMoneyNumber } from '../../utils/displayMoney.ts'
 import { apiFetch, confirmServerReachable } from '../../api/http.ts'
 import {
   legacyConvertAccess,
@@ -62,8 +63,8 @@ export function useLegacyReturnConvert({ notify, onConverted }: { notify: Notify
   const { askToConfirm, confirmDialog } = useConfirmDialog(t as never)
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
-  const usd = (value: number) => (fmtUSD ? fmtUSD(value) : `$${value.toFixed(2)}`)
-  const khr = (value: number) => (fmtKHR ? fmtKHR(value) : `${Math.round(value)} ៛`)
+  const usd = (value: number) => (fmtUSD ? fmtUSD(value) : `$${formatMoneyNumber(value)}`)
+  const khr = (value: number) => (fmtKHR ? fmtKHR(value) : `${formatMoneyNumber(value)}៛`)
 
   /** Resolves to the refusal text when nothing could be converted, null otherwise (converted, cancelled or failed). */
   const startConvert = useCallback(async (ids: number[]): Promise<string | null> => {

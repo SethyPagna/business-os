@@ -131,6 +131,7 @@ const undoAppliers = load('lib/undoAppliers.ts', {
 })
 const productModule = load('routes/products.ts', {
   '../lib/stockTransaction': stockTransaction,
+  '../lib/stockKindRule': require('./harness/stock-kind-rule.cjs'),
   // U-cost: the merge fold re-derives the keeper's catalog cost too.
   '../lib/catalogCostRecompute': catalogCost,
   '../lib/productCostReview': costReview,

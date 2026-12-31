@@ -63,7 +63,7 @@ async function variantPageBody(fields) {
     runVariantMutation: (loader) => loader(), getProductVariantApi: () => ({ createProductVariant: async (body) => { sent = body; return { success: true, id: 1 } } }),
     omitUnauthorizedCatalogCosts: (value) => value, normalizePriceValue: (value) => value, parseNumericInput: Number,
     costInputToPayload: (value) => (value === '' ? null : Number(value)), notify: () => {}, onDone: () => {}, extractHistoryResultId: () => 1,
-    getErrorMessage: (error) => String(error),
+    getErrorMessage: (error) => String(error), rielFor: () => 0, wholesaleRiel: () => 0,
   }
   await new Function(...Object.keys(scope), js)(...Object.values(scope))()
   assert.ok(sent, 'the form sent a request')
@@ -202,7 +202,7 @@ async function main() {
 
     // A product with stock cannot be removed, so the stock is taken out first; the guard triggers then need the permit.
     const removeProduct = async (id) => {
-      const emptied = await world.api('POST', '/api/inventory/adjust', { productId: id, type: 'remove', quantity: await stockOfId(id), branchId: main_, reason: 'repeat test', client_request_id: `empty_${id}_request` })
+      const emptied = await world.api('POST', '/api/inventory/adjust', { productId: id, type: 'remove', quantity: await stockOfId(id), branchId: main_, reason: 'repeat test', stock_reason: 'Missing', client_request_id: `empty_${id}_request` })
       assert.equal(emptied.status, 200, emptied.text.slice(0, 200))
       await world.run("INSERT INTO system_flags(key,value) VALUES('stock_transaction_permit','legacy-separate-pool-v1')")
       try { await world.run('UPDATE products SET is_active = 0 WHERE id = ?', id) }
@@ -387,7 +387,7 @@ async function main() {
       t.eq('first', (await move(body)).status, 200)
       const changed = await move({ ...body, quantity: 3 })
       t.eq('other quantity', [changed.status, changed.json?.code], [409, 'idempotency_conflict'])
-      const adjust = { productId: body.sourceProductId, type: 'remove', quantity: 1, branchId: main_, reason: 'repeat test', client_request_id: 'move_other_request' }
+      const adjust = { productId: body.sourceProductId, type: 'remove', quantity: 1, branchId: main_, reason: 'repeat test', stock_reason: 'Missing', client_request_id: 'move_other_request' }
       const asAdjust = await world.api('POST', '/api/inventory/adjust', adjust)
       t.eq('a move id used for an adjustment', [asAdjust.status, asAdjust.json?.code], [409, 'idempotency_conflict'])
       t.eq('adjust', (await world.api('POST', '/api/inventory/adjust', { ...adjust, client_request_id: 'adjust_first_request' })).status, 200)

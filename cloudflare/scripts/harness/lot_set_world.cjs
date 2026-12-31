@@ -139,7 +139,7 @@ function createLotSetWorld(options = {}) {
     f.raw.prepare(`INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,revision,scope_json,started_at,updated_at,closed_at)
       VALUES(?,NULL,?,?,'','closed',0,'{}','2026-11-09T01:00:00.000Z','2026-11-09T01:00:00.000Z','2026-11-09T01:00:00.000Z')`).run(session, branchId, submittedBy)
     f.raw.prepare(`INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,reason,revision,updated_by,updated_at)
-      VALUES(?,?,?,'{}',?,'{}','issue',?,'Count differs from stock',1,?,'2026-11-09T01:00:00.000Z')`).run(session, productId, branchId, seen, counted, submittedBy)
+      VALUES(?,?,?,'{}',?,'{}','issue',?,?,1,?,'2026-11-09T01:00:00.000Z')`).run(session, productId, branchId, seen, counted, counted < seen ? 'Correction: Count differs from stock' : 'Count differs from stock', submittedBy)
     for (const [batchId, lineCounted, lineSeen] of lines) {
       f.raw.prepare(`INSERT INTO inventory_check_lot_lines(session_id,product_id,branch_id,batch_id,scope,seen_quantity,counted_quantity,seen_source,created_at)
         VALUES(?,?,?,?,?,?,?,'screen','2026-11-09T01:00:00.000Z')`).run(session, productId, branchId, batchId, batchId === 0 ? 'branch' : 'lot', lineSeen, lineCounted)

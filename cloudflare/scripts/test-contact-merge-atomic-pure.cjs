@@ -215,11 +215,11 @@ async function threeRecordsOneStatementList() {
   assert.equal(keeper.phone, '012 222 222', 'the chosen phone applies')
   assert.equal(keeper.phone_normalized, '012222222', 'the storefront phone key follows the chosen phone')
   assert.deepEqual(db.prepare('SELECT id, customer_id, customer_name, customer_phone FROM sales ORDER BY id').all().map((sale) => ({ ...sale })), [
-    { id: 1, customer_id: 1, customer_name: 'Sokha', customer_phone: '012 222 222' },
-    { id: 2, customer_id: 1, customer_name: 'Sokha', customer_phone: '012 222 222' },
-    { id: 3, customer_id: 1, customer_name: 'Sokha', customer_phone: '012 222 222' },
-  ])
-  assert.equal(db.prepare('SELECT customer_id FROM returns WHERE id=1').get().customer_id, 1)
+    { id: 1, customer_id: 1, customer_name: 'Sokha Chan', customer_phone: null },
+    { id: 2, customer_id: 1, customer_name: 'sokha', customer_phone: null },
+    { id: 3, customer_id: 1, customer_name: 'Sokha', customer_phone: null },
+  ], 'every sale moves to the kept record with the name and phone it was made with')
+  assert.deepEqual({ ...db.prepare('SELECT customer_id, customer_name FROM returns WHERE id=1').get() }, { customer_id: 1, customer_name: 'sokha' }, 'so does a return')
   assert.equal(db.prepare('SELECT customer_id FROM customer_share_submissions WHERE id=1').get().customer_id, 1)
   assert.deepEqual(db.prepare('SELECT customer_id FROM loyalty_point_adjustments ORDER BY id').all().map((adjustment) => adjustment.customer_id), [1, 1])
   assert.deepEqual(db.prepare('SELECT customer_id, customer_name FROM customer_receivables ORDER BY id').all().map((receivable) => ({ ...receivable })), [

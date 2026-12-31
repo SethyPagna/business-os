@@ -98,7 +98,9 @@ runTest('F2: Add queues editable lines; completion writes through the one D4 ker
   assert.equal((modalSource.match(/detail: describeLineResult\(line, result/g) || []).length, 3, 'the batched-result branch, the sequential fallback and answers kept after an owner change all report through the same function')
   // every failure detail goes through one helper (a guard refusal is a translated sentence)
   assert.match(modalSource, /const failureText = \(error: unknown, fallback: string\): string => \{[^]*?stockFailureText\(error, tr, fallback\)/)
-  assert.ok((modalSource.match(/detail: failureText\(/g) || []).length >= 3, 'sequential, batched and creation failures all report through one helper')
+  assert.match(modalSource, /const refusedLine = [^\n]*\n\s*const detail = failureText\(failure, /, 'a refused line takes its text from it')
+  assert.deepEqual(modalSource.match(/lines = refusedLine\(lines, line\.key, \w+\)/g), ['lines = refusedLine(lines, line.key, error)', 'lines = refusedLine(lines, line.key, result)'], 'sequential and batched failures')
+  assert.match(modalSource, /detail: failureText\(error, tr\('error', 'Error'\)\), \.\.\.\(reviewPending/, 'and creation failures')
   // Add clears the line and refocuses for the next product
   assert.match(modalSource, /const resetLine = \(\) => \{/)
   assert.match(modalSource, /searchInputRef\.current\?\.focus\(\)/)
@@ -284,7 +286,7 @@ runTest('completing reviews in the session itself, and placeholders are filled',
   assert.match(modalSource, /\.replace\('\{count\}', String\(saved\)\)/, 'the completion toast fills its count')
   assert.match(modalSource, /\.replace\('\{n\}', String\(failed\)\)/, 'the partial toast fills its count')
   // A failure keeps the session and the draft, and the reason stays readable.
-  assert.match(itemsSource, /line\.status === 'error' && line\.detail \? <span className="ui-error-field block break-words">\{line\.detail\}<\/span>/, 'a long server reason wraps rather than being squeezed out')
+  assert.match(itemsSource, /\(line\.status === 'error' \|\| line\.asked\?\.length\) && line\.detail \? <span className="ui-error-field block break-words[^"]*">\{line\.detail\}<\/span>/, 'a long server reason wraps rather than being squeezed out')
   // The shared error look must not take the wrapping away again.
   const css = readFileSync(new URL('../src/styles/main.css', import.meta.url), 'utf8')
   assert.match(css, /\.ui-error, \.ui-error-field \{[^}]*overflow-wrap: anywhere;/, 'an unbroken server reason breaks inside the row')

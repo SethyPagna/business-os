@@ -78,7 +78,8 @@ function countRoundTrips(body) {
 }
 
 check('POST /sales (sale create) stays at or below its round-trip ceiling', () => {
-  const body = extractHandler(read('sales.ts'), 'post', '/')
+  // One function answers a sale and the request for a discount in it, so it is found by its name.
+  const body = extractHandlerLiteral(read('sales.ts'), 'const recordSale = async (c: AmendmentContext): Promise<Response> => {')
   const n = countRoundTrips(body)
   assert.ok(n <= 15, `POST /sales issues ${n} sequential D1 round trips (ceiling 15, current 13) -- Program 4 folded audit() to one hop; a new per-line query would regress iOS lag`)
 })

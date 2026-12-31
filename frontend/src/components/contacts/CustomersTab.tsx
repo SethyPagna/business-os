@@ -1,18 +1,18 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { consumeLongPressClick, createLongPressHandlers } from '../../utils/longPress.ts'
-import { columnsFromRows } from '../../utils/exportOptions.ts'
+import type { ExportSource } from '../shared/ExportStepsDialog.tsx'
+import type { ExportRequest } from '../../utils/exportSteps.ts'
 import type { ComponentProps } from 'react'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js'
 import Upload from 'lucide-react/dist/esm/icons/upload.js'
-import Plus from 'lucide-react/dist/esm/icons/plus.js'
 import Download from 'lucide-react/dist/esm/icons/download.js'
 import Settings2 from 'lucide-react/dist/esm/icons/settings-2.js'
 import Phone from 'lucide-react/dist/esm/icons/phone.js'
 import List from 'lucide-react/dist/esm/icons/list.js'
 import Receipt from 'lucide-react/dist/esm/icons/receipt.js'
-import LazyPortalMenu from '../shared/LazyPortalMenu'
+import ContactToolbar, { contactPageActions } from './ContactToolbar.tsx'
 import { DEFAULT_PAGE_SIZE } from '../shared/PaginationControls'
 import type { PortalMenuItem } from '../shared/PortalMenu'
 import { isBrokenLocalizedString as isBrokenLocalizedStringHook, useApp as useAppHook, useSync as useSyncHook } from '../../AppContext.tsx'
@@ -26,7 +26,7 @@ import SearchInput from '../shared/SearchInput'
 import { loadSortSpec, saveSortSpec, type SortField, type SortSpec } from '../../utils/listSort'
 import ActionHistoryBar from '../shared/ActionHistoryBar'
 import RenameCascadeModal, { type RenameCascadeChoice, type RenameCascadeRequest } from '../shared/RenameCascadeModal.tsx'
-import { ThreeDotMenu, DetailModal, ContactTable, buildSelectedSnapshots, countActiveFlags, useContactSelection } from './shared'
+import { ThreeDotMenu, DetailModal, ContactTable, buildSelectedSnapshots, countActiveFlags, useContactSelection, useLinkedSearch } from './shared'
 import { withLoaderTimeout } from '../../utils/loaders.ts'
 import { beginTrackedRequest, invalidateTrackedRequest, isTrackedRequestCurrent } from '../../utils/loaders.ts'
 import { beginSingleAction, finishSingleAction } from '../../utils/actionGuards.ts'
@@ -50,6 +50,7 @@ import { contactWriteAccess, isContactFormAllowed } from './contactWriteAccess.t
 import { contactBulkKeptMessage, customerRowShowsHistory, isContactHistoryRefusal, localizeContactHistoryRefusal } from './deliveryRefusal'
 import { effectivePermissions, type PermissionUser } from '../../utils/permissions.ts'
 import { useSavingGate } from '../../utils/useSavingGate.ts'
+import { picksParam, togglePick } from '../../utils/filterPicks.ts'
 
 type TranslateFn = (key: string) => string | undefined
 type NotifyFn = (message: string, tone?: string) => void
@@ -104,6 +105,7 @@ interface AppContextValue {
   getPermissionTier: (key: string) => string
   fmtUSD: (value: unknown) => string
   fmtKHR: (value: unknown) => string
+  navigateTo: (pageId: string, anchor?: string) => void
   user?: AppUser | null
 }
 
@@ -118,6 +120,8 @@ interface CustomersTabProps {
   t: TranslateFn
   notify: NotifyFn
   active?: boolean
+  /** The place in the page's tab row for Manage and Add, when it has one. */
+  actionHost?: HTMLElement | null
   // Set by Contacts.tsx when the operator clicks "Resolve" on a cluster in
   // the Possible Duplicates tab -- seeds this tab's own search box with
   // the contact's name so the two/more records land side by side in the
@@ -126,6 +130,7 @@ interface CustomersTabProps {
   // below), so typing something else afterwards isn't repeatedly
   // stomped on.
   initialSearch?: string
+  onLinkTaken?: () => void
 }
 
 interface CustomerRow extends Record<string, unknown> {
@@ -291,7 +296,13 @@ const ContactImportModal = lazyRetry(() => import('./ContactImportModal'), 'cust
 const CustomerGenderRestorationModal = lazyRetry(() => import('./CustomerGenderRestorationModal'), 'customers-gender-restoration')
 const CustomerFormModal = lazyRetry(() => import('./CustomerFormModal'), 'customers-form-modal')
 const CustomerPurchasesReportModal = lazyRetry(() => import('./CustomerPurchasesReportModal'), 'customers-purchases-report')
-const ExportOptionsDialog = lazyRetry(() => import('../shared/ExportOptionsDialog'), 'customers-export-options')
+const ExportStepsDialog = lazyRetry(() => import('../shared/ExportStepsDialog.tsx'), 'customers-export-steps')
+
+// The columns of the file, in order: the row's key, then the pack's word for it.
+const CUSTOMER_EXPORT_COLUMNS = [
+  ['Name', 'name', 'Name'], ['Membership_Number', 'membership_number', 'Membership number'], ['Phone', 'phone', 'Phone'], ['Email', 'email', 'Email'],
+  ['Gender', 'gender', 'Gender'], ['Options', 'contact_options_title', 'Contact options'], ['Notes', 'notes', 'Notes'], ['Created', 'col_added', 'Added'],
+] as const
 // Loaded on open like every other modal here: the field history is a rare
 // read, and its float pulls the shared change table with it.
 const EntityRecordsFloat = lazyRetry(() => import('../shared/EntityRecordsFloat.tsx'), 'customers-records-float')
@@ -309,8 +320,9 @@ const CUSTOMER_MUTATION_TIMEOUT_MS = 12000
 // matching the Suppliers tab's Directory / Invoices chips.
 type CustomerSection = 'directory' | 'invoices'
 
-function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabProps) {
-  const { can, user, getPermissionTier, fmtUSD, fmtKHR, language, settings } = useApp()
+function CustomersTab({ t, notify, active = true, initialSearch, onLinkTaken, actionHost }: CustomersTabProps) {
+  const [pagerHost, setPagerHost] = useState<HTMLDivElement | null>(null)
+  const { can, user, getPermissionTier, fmtUSD, fmtKHR, language, settings, navigateTo } = useApp()
   // Off: the membership id stays, balances are not shown (the Worker answers zeros without reading the ledgers).
   const pointsOn = isLoyaltyPointsOn(settings?.loyalty_points_enabled)
   const savingGate = useSavingGate()
@@ -339,6 +351,9 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
   // Client-side export gated by the modeled 'contacts:export' action, matching
   // the Suppliers/Delivery tabs and the Products precedent.
   const canExportContacts = can('contacts', 'export')
+  const canRef = useRef(can)
+  canRef.current = can
+  const mayExport = () => canRef.current('contacts', 'export')
   const canViewFinancialHistory = can('contacts', 'financial_history')
   // See the note on the records float at the bottom of this file.
   const canReadFieldHistory = getPermissionTier('audit_log') === 'full'
@@ -364,12 +379,8 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
   const [section, setSection] = useState<CustomerSection>('directory')
   const [customers, setCustomers] = useState<CustomerRow[]>([])
   const [search, setSearch] = useState('')
-  const appliedInitialSearchRef = useRef<string | undefined>(undefined)
-  useEffect(() => {
-    if (!initialSearch || initialSearch === appliedInitialSearchRef.current) return
-    appliedInitialSearchRef.current = initialSearch
-    setSearch(initialSearch)
-  }, [initialSearch])
+  const showOnly = (name: string) => { setSection('directory'); setSearch(name); setYearFilter('all'); setMonthFilter('all'); setGenderPicks([]) }
+  useLinkedSearch(initialSearch, onLinkTaken, showOnly)
   const [modal, setModal] = useState<ContactModal>(null)
   useEffect(() => {
     if (canViewFinancialHistory) return
@@ -412,7 +423,7 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
   const [availableYears, setAvailableYears] = useState<string[]>([])
   const [yearFilter, setYearFilter] = useState('all')
   const [monthFilter, setMonthFilter] = useState('all')
-  const [genderFilter, setGenderFilter] = useState('all')
+  const [genderPicks, setGenderPicks] = useState<string[]>([])
   // Unified sort (listSort.ts spec, now driven from the filter menu -- Part
   // 567 moved the "arrange by" controls off the visible SortChip and into the
   // FilterMenu Sort/Group sections). The spec drives BOTH the server query's
@@ -439,11 +450,11 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
     search: deferredSearch.trim() || undefined,
     year: yearFilter !== 'all' ? yearFilter : undefined,
     month: yearFilter !== 'all' && monthFilter !== 'all' ? monthFilter : undefined,
-    gender: genderFilter !== 'all' ? genderFilter : undefined,
+    gender: picksParam(genderPicks),
     // Server-side ORDER BY (see CUSTOMER_SORT_FIELD_DEFS' comment).
     sort: customerSortSpec.field === 'date' ? 'created' : 'name',
     dir: customerSortSpec.direction,
-  }), [customerSortSpec, deferredSearch, genderFilter, monthFilter, yearFilter])
+  }), [customerSortSpec, deferredSearch, genderPicks, monthFilter, yearFilter])
   // A sort change re-orders the whole result set -- start back at page 1.
   useEffect(() => { setCustomerPage(1) }, [customerSortSpec])
   const customerQuery = useMemo(() => ({
@@ -537,8 +548,8 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
     setSelectedIds((current) => current.size ? new Set<number>() : current)
     setModal((current) => current === 'import' ? null : current)
   }, [canImportContacts, setSelectedIds])
-  // H1+X5 (Part 402): exports go through the shared options dialog.
-  const [exportDialog, setExportDialog] = useState<{ rows: Array<Record<string, unknown>>; baseName: string } | null>(null)
+  const [exportOpen, setExportOpen] = useState(false)
+  useEffect(() => { setExportOpen(false) }, [canExportContacts, user?.id])
   // 11.1/11.2 (B6): in select mode a cell click toggles the row; out of it
   // the cell keeps opening the detail panel (long-press enters the mode).
   const handleContactCellClick = (customer: CustomerRow) => {
@@ -559,7 +570,7 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
   // column set, search, form payload, and XLSX export. Suppliers keep
   // their own Company field (SuppliersTab.tsx) -- that form does expose
   // it and a business identity genuinely applies there.
-  const customerColumns = [tr(t, 'name', 'Name'), 'Membership', ...(pointsOn ? [tr(t, 'loyalty_points', 'Points')] : []), tr(t, 'phone', 'Phone'), tr(t, 'email', 'Email'), tr(t, 'gender', 'Gender'), tr(t, 'col_added', 'Added'), 'Options']
+  const customerColumns = [tr(t, 'name', 'Name'), tr(t, 'membership', 'Membership'), ...(pointsOn ? [tr(t, 'loyalty_points', 'Points')] : []), tr(t, 'phone', 'Phone'), tr(t, 'email', 'Email'), tr(t, 'gender', 'Gender'), tr(t, 'col_added', 'Added'), tr(t, 'options', 'Options')]
 
   const contactFilterSections = useMemo(() => ([
     // Part 567: the "arrange by" controls moved OFF the visible SortChip and
@@ -598,16 +609,17 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
     {
       id: 'gender',
       label: tr(t, 'gender', 'Gender'),
+      multiple: true,
       options: [
-        { id: 'gender-all', label: tr(t, 'all', 'All'), active: genderFilter === 'all', onClick: () => setGenderFilter('all') },
-        { id: 'gender-male', label: tr(t, 'male', 'Male'), active: genderFilter === 'male', onClick: () => setGenderFilter('male') },
-        { id: 'gender-female', label: tr(t, 'female', 'Female'), active: genderFilter === 'female', onClick: () => setGenderFilter('female') },
-        { id: 'gender-other', label: tr(t, 'other', 'Other'), active: genderFilter === 'other', onClick: () => setGenderFilter('other') },
-        { id: 'gender-unspecified', label: tr(t, 'no_gender', 'No gender'), active: genderFilter === 'unspecified', onClick: () => setGenderFilter('unspecified') },
+        { id: 'gender-all', label: tr(t, 'all', 'All'), active: !genderPicks.length, onClick: () => setGenderPicks([]) },
+        ...([['male', 'Male'], ['female', 'Female'], ['other', 'Other']] as const).map(([value, fallback]) => (
+          { id: `gender-${value}`, label: tr(t, value, fallback), active: genderPicks.includes(value), onClick: () => setGenderPicks((current) => togglePick(current, value)) }
+        )),
+        { id: 'gender-unspecified', label: tr(t, 'no_gender', 'No gender'), active: genderPicks.includes('unspecified'), onClick: () => setGenderPicks((current) => togglePick(current, 'unspecified')) },
       ],
     },
 
-  ]), [availableYears, customerSortSpec, genderFilter, language, monthFilter, t, yearFilter])
+  ]), [availableYears, customerSortSpec, genderPicks, language, monthFilter, t, yearFilter])
   const displayContactFilterSections = useMemo(() => (
     contactFilterSections.map((section) => {
       if (section.id !== 'group') return section
@@ -621,7 +633,7 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
       }
     })
   ), [contactFilterSections, t])
-  const activeFilterCount = countActiveFlags([yearFilter !== 'all', monthFilter !== 'all', genderFilter !== 'all', customerSortSpec.direction !== 'desc', customerSortSpec.field !== 'date'])
+  const activeFilterCount = countActiveFlags([yearFilter !== 'all', monthFilter !== 'all', genderPicks.length > 0, customerSortSpec.direction !== 'desc', customerSortSpec.field !== 'date'])
   const hasActiveCustomerSearchOrFilters = deferredSearch.trim().length > 0 || activeFilterCount > 0
   const toggleSectionCollapsed = (sectionId: string) => setCollapsedSections((current) => {
     const next = new Set(current)
@@ -693,7 +705,7 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
         setLoadError('')
         loadWatchdogRef.current = window.setTimeout(() => {
           if (!isTrackedRequestCurrent(loadRequestRef, requestId)) return
-          setLoadError(tr(t, 'customers_load_slow', 'Customers are taking longer than expected. Tap Retry or revisit the page in a moment.'))
+          setLoadError(tr(t, 'customers_load_slow', 'Customers are slow to load. Tap Retry.'))
         }, 15000)
       }
       try {
@@ -723,7 +735,7 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
           setLoadError(message)
           notify(message, 'error')
         } else {
-          const refreshMessage = tr(t, 'customers_refresh_failed', 'Unable to refresh customers right now. Showing the latest loaded data.')
+          const refreshMessage = tr(t, 'customers_refresh_failed', 'Not refreshed. Showing the last list loaded.')
           setLoadError((current) => current || refreshMessage)
           notify(refreshMessage, 'warning')
         }
@@ -804,7 +816,7 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
       if (selected && oldName && oldName.toLowerCase() !== newName.toLowerCase()) {
         const impact = await getCustomerApi().getCustomerRenameImpact(selected.id, newName)
         if (impact.target_exists) {
-          notify(`"${newName}" already exists. Use Conflicts to choose which customer to keep.`, 'warning')
+          notify(tr(t, 'contact_name_exists', '"{name}" already exists. Choose in Conflicts which to keep.').replace('{name}', () => newName), 'warning')
           return
         }
         const choice = await askRenameChoice({ kind: 'customer', from: oldName, to: newName, impact, choices: ['carry', 'only'] })
@@ -1042,7 +1054,7 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
       if (keptNames.length) {
         notify(contactBulkKeptMessage((key, fallback) => tr(t, key, fallback), deletedCount, failedIds.length, keptNames), 'warning')
       } else if (failedIds.length) {
-        notify(`Deleted ${deletedCount} customer(s), ${failedIds.length} failed`, 'warning')
+        notify(tr(t, 'delivery_contacts_bulk_partial', 'Deleted {deleted}, {failed} not deleted.').replace('{deleted}', String(deletedCount)).replace('{failed}', String(failedIds.length)), 'warning')
       } else {
         notify(`${deletedCount} ${tr(t, 'deleted', 'deleted')}`)
       }
@@ -1052,59 +1064,91 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
     }
   }
 
+  const customerExportRows = (rows: CustomerRow[]) => rows.map((customer) => {
+    const gender = String(customer.gender || '').toLowerCase()
+    return {
+      Name: customer.name || '',
+      Membership_Number: customer.membership_number || '',
+      Phone: customer.phone || '',
+      Email: customer.email || '',
+      Gender: ['male', 'female', 'other'].includes(gender) ? tr(t, gender, gender) : customer.gender || '',
+      Options: parseContactOptions(customer.address).map((option) => `[${option.label || tr(t, 'option', 'Option')}] ${[option.name, option.phone, option.email, option.address].filter(Boolean).join(' | ')}`).join(' || '),
+      Notes: customer.notes || '',
+      Created: customer.created_at ? fmtDateTime24(customer.created_at) : '',
+    }
+  })
+
+  const readCustomerExport = async ({ signal, onProgress }: ExportRequest) => {
+    try {
+      const { sort, dir, ...filters } = customerFilters
+      const answer = await (await loadContactReadTransportModule()).getContactExport('customers', filters, { sort, dir }, { signal, onProgress })
+      return {
+        ...answer,
+        rows: customerExportRows(answer.rows as CustomerRow[]),
+        stillCurrent: () => {
+          if (answer.stillCurrent()) return true
+          notify(tr(t, 'export_stopped', 'Export stopped. No file was saved.'), 'error')
+          return false
+        },
+      }
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code === 'export_unavailable') throw new Error(tr(t, 'export_not_available', 'Export is not available yet.'))
+      if ((error as { name?: unknown } | null)?.name === 'AbortError') throw new Error('')
+      throw error
+    }
+  }
+
+  const exportSources = (): ExportSource[] => {
+    const searched = deferredSearch.trim()
+    const picked = [
+      searched ? `"${searched}"` : '',
+      genderPicks.map((value) => (value === 'unspecified' ? tr(t, 'no_gender', 'No gender') : tr(t, value, value))).join(', '),
+      yearFilter === 'all' ? '' : monthFilter === 'all' ? yearFilter : `${monthFilter.padStart(2, '0')}/${yearFilter}`,
+    ].filter(Boolean)
+    const ticked = customers.filter((customer) => selectedIds.has(Number(customer.id)))
+    return [
+      {
+        id: 'matching',
+        label: tr(t, 'export_all_matching', 'All matching'),
+        detail: picked.join(' · '),
+        count: refreshing || loadError || search !== deferredSearch ? null : customerTotal,
+        fileName: picked.length ? 'customers-filtered' : 'customers',
+        load: readCustomerExport,
+      },
+      // A ticked row this page does not hold cannot be written, so the file is refused rather than cut.
+      ...(selectedIds.size ? [{
+        id: 'selected',
+        label: tr(t, 'selected', 'Selected'),
+        count: ticked.length,
+        fileName: 'customers-selected',
+        load: async () => ({ rows: customerExportRows(ticked), total: selectedIds.size, stopped: ticked.length < selectedIds.size }),
+      }] : []),
+    ]
+  }
+
   const sectionChips: Array<{ key: CustomerSection; label: string; icon: typeof List }> = [
     { key: 'directory', label: tr(t, 'customer_directory', 'Directory'), icon: List },
     ...(canViewFinancialHistory ? [{ key: 'invoices' as const, label: tr(t, 'invoices', 'Invoices'), icon: Receipt }] : []),
   ]
 
-  return (
-    <div className="flex flex-col gap-3">
-      {/* Top-level section chips: the customer Directory (rows) OR the
-          receivables ledger, one shown at a time -- the same compact one-row
-          chip shape the Suppliers tab uses for Directory / Invoices, so the
-          two contact tabs read the same way. */}
-      <ChipRail label={tr(t, 'sections', 'Sections')}>
-        {sectionChips.map((chip) => {
-          const Icon = chip.icon
-          return (
-            <RailChip key={chip.key} selected={section === chip.key} onClick={() => setSection(chip.key)} icon={<Icon className="h-3.5 w-3.5" />}>
-              {chip.label}
-            </RailChip>
-          )
-        })}
-      </ChipRail>
+  const sectionTabs = (
+    <ChipRail label={tr(t, 'sections', 'Sections')} data-sub-sections="">
+      {sectionChips.map((chip) => {
+        const Icon = chip.icon
+        return (
+          <RailChip key={chip.key} selected={section === chip.key} onClick={() => setSection(chip.key)} icon={<Icon className="h-3.5 w-3.5" />}>
+            {chip.label}
+          </RailChip>
+        )
+      })}
+    </ChipRail>
+  )
 
-      {canViewFinancialHistory && section === 'invoices' ? (
-        <Suspense fallback={<div className="py-6 text-center text-sm text-gray-400">{tr(t, 'loading', 'Loading...')}</div>}>
-          <ArInvoicesSection t={t} />
-        </Suspense>
-      ) : (
-      <>
-      {/* Manage (Import + Export folded into one dropdown, same pattern
-          Products.tsx uses) / History / Add Customer -- History before
-          Manage per the ordering used on Products. Used to be four equal-
-          width buttons (Import, Export, Add, History); folding Import/
-          Export into one Manage menu leaves more room for each remaining
-          button's label at narrow widths. */}
-      <div className="flex min-w-0 items-stretch gap-1.5 overflow-x-auto pb-1">
-        <ActionHistoryBar history={actionHistory as unknown as ActionHistoryBarHistory} summaryMode="compact" t={t} className="shrink-0 sm:min-w-0 sm:flex-1" showLabel dense />
-        {(canImportContacts || canExportContacts || canRestoreCustomerGender) ? (
-        <LazyPortalMenu
-          align="auto"
-          triggerWrapperClassName="min-w-0 flex-1"
-          trigger={(
-            <button
-              type="button"
-              className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 shadow-sm transition-colors hover:border-blue-400 hover:bg-blue-50/60 hover:text-blue-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-blue-500 dark:hover:bg-slate-700/80 dark:hover:text-blue-300 sm:text-sm"
-              aria-haspopup="true"
-              aria-label={tr(t, 'manage', 'Manage')}
-              title={tr(t, 'manage', 'Manage')}
-            >
-              <Settings2 className="h-4 w-4 shrink-0" />
-              <span className="truncate">{tr(t, 'manage', 'Manage')}</span>
-            </button>
-          )}
-          items={([
+  const showInvoices = canViewFinancialHistory && section === 'invoices'
+  const pageActions = contactPageActions({
+    manageLabel: tr(t, 'manage', 'Manage'),
+    add: canAddContact ? { label: tr(t, 'add_customer', 'Add Customer'), short: tr(t, 'add', 'Add'), onClick: () => { setSelected(null); setModal('form') } } : null,
+    manageItems: ([
             ...(canImportContacts ? [{ label: tr(t, 'import_contacts', 'Import'), onClick: () => { if (!canImportContactsRef.current) return; setModal('import') }, color: 'blue' as const, icon: <Download className="h-4 w-4 shrink-0" /> }] : []),
             ...(canRestoreCustomerGender ? [{
               label: tr(t, 'customer_gender_restore', 'Restore customer gender'),
@@ -1116,65 +1160,36 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
               label: tr(t, 'export', 'Export'),
               color: 'green',
               icon: <Upload className="h-4 w-4 shrink-0" />,
-              // H1+X5 (Part 402): opens the shared options dialog (column
-              // chooser + CSV/Excel/PDF) with the same readable rows the
-              // old direct xlsx download built.
-              onClick: () => {
-                const rows = visibleCustomers.map((customer) => {
-                  const options = parseContactOptions(customer.address)
-                  return {
-                    Name: customer.name || '',
-                    Membership_Number: customer.membership_number || '',
-                    Phone: customer.phone || '',
-                    Email: customer.email || '',
-                    Gender: customer.gender || '',
-                    Options: options.map((option) => `[${option.label || 'Option'}] ${[option.name, option.phone, option.email, option.address].filter(Boolean).join(' | ')}`).join(' || '),
-                    Notes: customer.notes || '',
-                    Created: customer.created_at || '',
-                  }
-                })
-                setExportDialog({ rows, baseName: 'customers' })
-              },
+              onClick: () => { if (mayExport()) setExportOpen(true) },
             }] : []),
-          ] as PortalMenuItem[])}
-        />
-        ) : null}
-        {canAddContact ? (
-        <button
-          className="inline-flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl border border-blue-700 bg-blue-600 px-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 hover:border-blue-800 sm:text-sm"
-          onClick={() => { setSelected(null); setModal('form') }}
-          title={tr(t, 'add_customer', 'Add Customer')}
-          aria-label={tr(t, 'add_customer', 'Add Customer')}
-        >
-          <Plus className="h-4 w-4 shrink-0" />
-          <span className="sm:hidden">{tr(t, 'add', 'Add')}</span>
-          <span className="hidden truncate sm:inline">{tr(t, 'add_customer', 'Add Customer')}</span>
-        </button>
-        ) : null}
-      </div>
+          ] as PortalMenuItem[]),
+  })
 
-      {/* Search + filter pin to the top of the page's scroll container while
-          scrolling -- same `sticky top-2` treatment as Products/Inventory/
-          Sales/Returns/Branches (Aug 11 2026 UI-polish request). This tab
-          renders under Contacts.tsx's own Customers/Suppliers/Delivery tab
-          bar, which is NOT sticky and scrolls away like the rest of that
-          page's chrome -- only this row (the thing actually reached for
-          while scrolling a long list) pins. No separate select-all row to
-          include here: ContactTable renders its own selectAll control
-          inside the table header via the `selectAll` prop below. */}
-      <div className="sticky top-2 z-30 -mx-1 flex min-w-0 items-center gap-2 bg-gray-50 pb-2 pt-1 dark:bg-gray-900 sm:mx-0">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+  return (
+    <div className="flex flex-col gap-3">
+      {showInvoices ? (
+        <Suspense fallback={<>{sectionTabs}<div className="py-6 text-center text-sm text-gray-400">{tr(t, 'loading', 'Loading...')}</div></>}>
+          <ArInvoicesSection t={t} leading={sectionTabs} onCustomer={showOnly} />
+        </Suspense>
+      ) : (
+      <>
+      <ContactToolbar
+        tabs={sectionTabs}
+        history={<ActionHistoryBar history={actionHistory as unknown as ActionHistoryBarHistory} summaryMode="compact" t={t} className="shrink-0" showLabel />}
+        actions={pageActions}
+        actionHost={actionHost}
+        pagerRef={setPagerHost}
+        search={(
           <SearchInput
             id="customer-search"
             name="customer_search"
             value={search}
             onChange={setSearch}
             placeholder={tr(t, 'search_customers_placeholder', `${tr(t, 'search', 'Search')} customers`)}
-            className="min-w-0 max-w-xs flex-1"
+            className="block w-full"
           />
-        </div>
-
-        <div className="flex flex-shrink-0 flex-nowrap items-center gap-1.5 overflow-x-auto">
+        )}
+      >
           {loadError ? (
             <button
               type="button"
@@ -1201,13 +1216,12 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
               setYearFilter('all')
               setMonthFilter('all')
               setCustomerSortSpec({ field: 'date', direction: 'desc' })
-              setGenderFilter('all')
+              setGenderPicks([])
             }}
             compact
             mobileIconOnly
           />
-        </div>
-      </div>
+      </ContactToolbar>
 
       {loadError ? (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900/60 dark:bg-amber-900/20 dark:text-amber-200">
@@ -1227,6 +1241,8 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
         }
         compactEmptyState={hasActiveCustomerSearchOrFilters}
         columns={customerColumns}
+        widthTable="contacts_customers"
+        columnKeys={['name', 'membership', ...(pointsOn ? ['points'] : []), 'phone', 'email', 'gender', 'added', 'options']}
         selectAll={selectAllProp}
         selectionModeActive={selectionModeActive}
         totalCount={customerTotal || visibleCustomers.length}
@@ -1312,11 +1328,11 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
                 </>
                 ) : null}
               </td>
-              <td className="max-w-[13rem] cursor-pointer px-3 py-1.5 font-medium text-gray-900 dark:text-white" onClick={() => handleContactCellClick(customerRow)}>
-                <span className="inline-flex items-center gap-1.5">
-                  {customerRow.name}
+              <td className="max-w-[10rem] cursor-pointer px-3 py-1.5 font-medium text-gray-900 xl:max-w-[13rem] dark:text-white" onClick={() => handleContactCellClick(customerRow)}>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="detail-scroll-text">{customerRow.name}</span>
                   {customerRow.portal_account ? (
-                    <span className="inline-flex items-center rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300" title={tr(t, 'portal_account_flag_title', 'Has a storefront account')}>
+                    <span className="inline-flex shrink-0 items-center rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300" title={tr(t, 'portal_account_flag_title', 'Has a storefront account')}>
                       {tr(t, 'portal_account_flag', 'Account')}
                     </span>
                   ) : null}
@@ -1338,7 +1354,7 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
                 ) : (
                   <div className="flex flex-wrap items-center gap-1">
                     {options.slice(0, 2).map((option, index) => (
-                      <span key={index} className="badge-blue max-w-[90px] detail-scroll-text text-xs">{option.label || `Opt ${index + 1}`}</span>
+                      <span key={index} className="badge-blue max-w-[90px] detail-scroll-text text-xs">{option.label || `${tr(t, 'option', 'Option')} ${index + 1}`}</span>
                     ))}
                     {options.length > 2 ? <span className="text-xs text-gray-400">+{options.length - 2}</span> : null}
                   </div>
@@ -1408,7 +1424,7 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
           return (
             <div
               key={customerRow.id}
-              className={`card flex cursor-pointer select-none items-center gap-3 p-3 ${selectedIds.has(Number(customerRow.id)) ? 'bg-blue-50 ring-2 ring-blue-400 dark:bg-blue-900/20' : ''}`}
+              className={`card flex min-h-11 cursor-pointer select-none items-center gap-2 px-3 py-2 ${selectedIds.has(Number(customerRow.id)) ? 'bg-blue-50 ring-2 ring-blue-400 dark:bg-blue-900/20' : ''}`}
               onClick={() => handleContactCellClick(customerRow)}
               {...(canBulkContacts && !selectionModeActive ? cardLongPress : {})}
               onClickCapture={(event) => {
@@ -1424,31 +1440,31 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
                 <input id={`customer-card-select-${customerRow.id}`} name={`customer_card_select_${customerRow.id}`} type="checkbox" className="h-5 w-5 cursor-pointer rounded" checked={selectedIds.has(Number(customerRow.id))} onChange={() => toggleOne(customerRow.id)} />
               </div>
               ) : null}
-              <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-blue-100 text-sm font-bold text-blue-600 dark:bg-blue-900/40">{customerRow.name?.[0]?.toUpperCase()}</div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
                   <span className="detail-scroll-text text-sm font-semibold text-gray-900 dark:text-white">{customerRow.name}</span>
                   {contactCount > 0 ? (
-                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-blue-100 px-1.5 py-0.5 text-[10px] font-semibold text-blue-600 dark:bg-blue-900/40 dark:text-blue-300" title={`${contactCount} ${tr(t, 'contact_options', 'contact options')}`}>
+                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-semibold text-blue-600 dark:bg-blue-900/40 dark:text-blue-300" title={`${contactCount} ${tr(t, 'contact_options', 'contact options')}`}>
                       <Phone className="h-2.5 w-2.5" />{contactCount}
                     </span>
                   ) : null}
                   {customerRow.portal_account ? (
-                    <span className="inline-flex shrink-0 items-center rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300" title={tr(t, 'portal_account_flag_title', 'Has a storefront account')}>
+                    <span className="inline-flex shrink-0 items-center rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300" title={tr(t, 'portal_account_flag_title', 'Has a storefront account')}>
                       {tr(t, 'portal_account_flag', 'Account')}
                     </span>
                   ) : null}
                 </div>
-                <div className="mt-0.5 detail-scroll-text text-[11px] text-gray-500">
+                <div className="detail-scroll-text text-[11px] text-gray-500">
+                  {cardPhone ? <span className="mr-2">{cardPhone}</span> : null}
                   {customerRow.membership_number ? <span className="font-mono text-blue-500">{customerRow.membership_number}</span> : null}
                   {pointsOn && customerRow.membership_number ? <span className="mx-1 text-gray-300 dark:text-gray-600">·</span> : null}
                   {pointsOn ? <span className="font-semibold text-blue-600 dark:text-blue-300">{formatPoints(customerRow.points_balance)} {tr(t, 'points_short', 'pts')}</span> : null}
                 </div>
-                {cardPhone ? <div className="detail-scroll-text text-[11px] text-gray-500">{cardPhone}</div> : null}
               </div>
             </div>
           )
         }}
+        pagerHost={pagerHost}
       />
       </>
       )}
@@ -1488,7 +1504,7 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
           item={selected}
           fields={[
             [tr(t, 'name', 'Name'), selected.name],
-            ['Membership', selected.membership_number],
+            [tr(t, 'membership', 'Membership'), selected.membership_number],
             ...(pointsOn ? [
               [tr(t, 'loyalty_points', 'Points'), Number(selected.points_balance || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })],
               [tr(t, 'points_earned', 'Points earned'), Number(selected.points_earned || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })],
@@ -1499,7 +1515,7 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
             [tr(t, 'phone', 'Phone'), selected.phone],
             [tr(t, 'email', 'Email'), selected.email],
             [tr(t, 'gender', 'Gender'), selected.gender ? tr(t, selected.gender, selected.gender) : tr(t, 'unspecified', 'Unspecified')],
-            ['Contact Options', buildContactOptionSummary(parseContactOptions(selected.address))],
+            [tr(t, 'contact_options_title', 'Contact options'), buildContactOptionSummary(parseContactOptions(selected.address))],
             [tr(t, 'notes', 'Notes'), selected.notes],
             [tr(t, 'col_added', 'Added'), fmtDateTime24(selected.created_at)],
           ]}
@@ -1534,17 +1550,18 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
           />
         </Suspense>
       ) : null}
-      {exportDialog ? (
+      {exportOpen && canExportContacts ? (
         <Suspense fallback={null}>
-          <ExportOptionsDialog
+          <ExportStepsDialog
             title={t('export_options_title') || 'Export options'}
-            fileBaseName={exportDialog.baseName}
-            columns={columnsFromRows(exportDialog.rows)}
-            rows={exportDialog.rows}
+            fileBaseName="customers"
+            sources={exportSources()}
+            columns={CUSTOMER_EXPORT_COLUMNS.map(([key, word, fallback]) => ({ key, label: tr(t, word, fallback) }))}
             rememberKey="contacts-customers"
+            canExport={mayExport}
             t={t}
             notify={notify}
-            onClose={() => setExportDialog(null)}
+            onClose={() => setExportOpen(false)}
           />
         </Suspense>
       ) : null}
@@ -1557,6 +1574,7 @@ function CustomersTab({ t, notify, active = true, initialSearch }: CustomersTabP
             customerName={String(selected.name || '')}
             t={t}
             onClose={() => setModal('detail')}
+            navigate={can('sales', 'view') ? (page, anchor) => { setModal(null); navigateTo(page, anchor) } : undefined}
           />
         </Suspense>
       ) : null}

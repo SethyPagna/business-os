@@ -73,7 +73,7 @@ CREATE TABLE sale_payment_events(id INTEGER PRIMARY KEY AUTOINCREMENT, sale_id I
     total_usd REAL, branch_id INTEGER, product_id INTEGER, product_name TEXT,
     applied_price_usd REAL, applied_price_khr REAL,
     product_discount_usd REAL DEFAULT 0, manual_discount_usd REAL DEFAULT 0);
-  CREATE TABLE returns (id INTEGER PRIMARY KEY, sale_id INTEGER, total_refund_usd REAL, total_refund_khr REAL, owed_reduction_usd REAL NOT NULL DEFAULT 0, refund_currency TEXT,
+  CREATE TABLE returns (id INTEGER PRIMARY KEY, sale_id INTEGER, total_refund_usd REAL, total_refund_khr REAL, owed_reduction_usd REAL NOT NULL DEFAULT 0, refund_currency TEXT, refund_payments TEXT, refund_rate REAL, refund_cash_usd REAL, refund_cash_khr REAL,
     status TEXT, return_scope TEXT, created_at TEXT, branch_id INTEGER, cashier_id INTEGER,
     supplier_compensation_usd REAL, supplier_loss_usd REAL, reason TEXT);
   CREATE TABLE return_items (id INTEGER PRIMARY KEY, return_id INTEGER, quantity REAL, cost_price_usd REAL,
@@ -149,7 +149,7 @@ const analytics = loadReal('lib/salesAnalytics.ts', { './saleStatusResolution': 
   './businessDateWindow': businessDateWindow, ...analyticsPrecision,
 })
 const lowStockRule = loadReal('lib/lowStockSettings.ts', { './db': dbShim })
-const shiftReconciliation = loadReal('lib/shiftReconciliation.ts', {
+const shiftReconciliation = loadReal('lib/shiftReconciliation.ts', { './saleStatusResolution': require('./harness/sale_status_resolution.cjs'),
   './db': dbShim, './salesAnalytics': analytics, './nativeSaleChange': nativeSaleChange,
   './paymentMethodRegistry': loadReal('lib/paymentMethodRegistry.ts'),
 })

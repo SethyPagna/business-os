@@ -845,9 +845,9 @@ export const previewDatedStockCount = async (entries: unknown[] = []) => {
   const module = await loadInventoryWriteTransport()
   return module.previewDatedStockCount(entries)
 }
-export const applyDatedStockCount = async (entries: unknown[] = []) => {
+export const applyDatedStockCount = async (entries: unknown[] = [], confirmZeroKey = '') => {
   const module = await loadInventoryWriteTransport()
-  return module.applyDatedStockCount(entries)
+  return module.applyDatedStockCount(entries, confirmZeroKey)
 }
 
 export const getRfidStatus = async (params = {}) => {
@@ -1064,9 +1064,9 @@ export const queueGoogleDriveSyncNow = async () => {
   return queueGoogleDriveSyncNowRequest()
 }
 
-export const queueGoogleDriveRestoreStage = async () => {
+export const queueGoogleDriveRestoreStage = async (fileId?: string) => {
   const { queueGoogleDriveRestoreStage: queueGoogleDriveRestoreStageRequest } = await loadDriveSyncTransport()
-  return queueGoogleDriveRestoreStageRequest()
+  return queueGoogleDriveRestoreStageRequest(fileId)
 }
 
 export const syncGoogleDriveNow = async () => {

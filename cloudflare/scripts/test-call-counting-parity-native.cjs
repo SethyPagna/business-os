@@ -12,7 +12,7 @@
 const assert = require('node:assert/strict')
 const crypto = require('node:crypto')
 const { bootWorld } = require('./read-budget/world.cjs')
-const { writeShapes, measureWrite, resetSequence, lots } = require('./read-budget/writes.cjs')
+const { writeShapes, measureWrite, readsSwitches, routeStatements, resetSequence, lots } = require('./read-budget/writes.cjs')
 
 // A 2-line fast stock-in: the Free call-counted cap is 2 (lib/planTier.ts), so both lines are carried on Free(ON) and on Paid. A 3-line request
 // differs BY DESIGN (Free saves 2 and defers 1, Paid saves 3), so it is measured in test-call-counting-free-native.cjs, not compared here.
@@ -95,7 +95,7 @@ async function runAll(world) {
     assert.ok(shape, `unknown shape ${id}`)
     const m = await measureWrite(world, shape)
     results[id] = { status: m.status, code: m.code, calls: m.calls, bgError: m.bgError, tables: await snapshotDelta(world, previous), changed: m.changed,
-      switchReads: ((await world.last()).stmts || []).filter((s) => /system_flags/i.test(s.raw) && JSON.stringify(s.values || []).includes('read_switches')).length }
+      switchReads: routeStatements((await world.last()).stmts || []).filter(readsSwitches).length }
   }
   return results
 }

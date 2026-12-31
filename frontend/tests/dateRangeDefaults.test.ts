@@ -12,6 +12,7 @@ import { returnRangeParams } from '../src/api/returnsReadTransport.ts'
 import { buildAuditRequestParams, initialAuditViewState } from '../src/utils/auditLogView.ts'
 import { continuousRangeParams } from '../src/utils/continuousRangeParams.ts'
 import { invoiceRangeParams } from '../src/utils/invoiceRangeParams.ts'
+import { picksParam } from '../src/utils/filterPicks.ts'
 
 // Execute the production initializers, preference functions and request
 // expressions. No duplicate date-policy implementation lives in the fixture.
@@ -173,7 +174,7 @@ for (const [file, stateName] of pages) {
   now = new Date(2026, 8, 11, 12)
   let current: any
   const useState = (init: () => unknown) => { current = init(); return [current, (next: unknown) => { current = next }] }
-  const [, select] = evaluate(variable(read(file), stateName), { useState, todayDateTimeRange: () => preset('today'), statsPresetRange: preset })
+  const [, select] = evaluate(variable(read(file), stateName), { useTodayRange: () => useState(() => preset('today')) })
   expectDates(current, day1)
   select(preset('all'))
   expectDates(current, '')
@@ -183,7 +184,7 @@ for (const [file, stateName] of pages) {
 // state. URL serialization proves All time drops both bounds in list APIs.
 const common = { search: '', debouncedSearch: '', typeFilter: 'all', scope: 'customer', branchFilter: '',
   page: 1, pageSize: 20, exportPage: 1, exportPageSize: 500, transferPage: 1, transferPageSize: 20, transferFromFilter: 'all', transferToFilter: 'all', showConsolidationTransfers: false,
-  deferredSearch: '', searchMode: 'auto', productsPage: 1, productsPageSize: 20 }
+  deferredSearch: '', searchMode: 'auto', productsPage: 1, productsPageSize: 20, typeParam: undefined, branchParam: undefined }
 
 // Secondary list/report surfaces execute the same Today policy on first
 // render. Each request expression below is production code evaluated with a
@@ -216,7 +217,7 @@ const productQuery = evaluate(variable(products, 'productQuery'), {
   issueFilter: 'all', promoFilter: 'all', mergedFilter: 'all', productSortDirection: 'name_asc',
   // G37: the search part of the request comes from productSearchRequest();
   // an empty search yields no params at all.
-  productSearchParamsKey: '{}',
+  productSearchParamsKey: '{}', searchLabelRef: { current: {} },
 })
 // The same request with a ranked search swaps the text for ranked ids and
 // still carries no date window.
@@ -225,7 +226,7 @@ const rankedProductQuery = evaluate(variable(products, 'productQuery'), {
   catFilter: new Set(), brandFilter: new Set(), supplierFilter: new Set(), unitFilter: '',
   branchFilter: 'all', effectiveStockState: 'all', groupFilter: 'all', initialFilter: 'all',
   issueFilter: 'all', promoFilter: 'all', mergedFilter: 'all', productSortDirection: 'name_asc',
-  productSearchParamsKey: JSON.stringify({ rankIds: '7,3', rankTiers: '0,1' }),
+  productSearchParamsKey: JSON.stringify({ rankIds: '7,3', rankTiers: '0,1' }), searchLabelRef: { current: {} },
 })
 assert.equal(rankedProductQuery.rankIds, '7,3', 'a ranked Products search sends the ranked ids')
 assert.ok(!('query' in rankedProductQuery), 'a ranked Products search does not also send the text')
@@ -264,8 +265,8 @@ for (const surface of todayInvoiceSurfaces) {
 // contactReadTransport's buildQueryString drops from the URL, so the Worker's
 // invoice_date conditions never get added and the whole ledger comes back.
 const allTimeInvoiceSurfaces = [
-  { file: 'contacts/ArInvoicesSection.tsx', endpoint: 'getCustomerReceivables', context: { customer: 'all', status: 'all' } },
-  { file: 'contacts/ApInvoicesSection.tsx', endpoint: 'getSupplierApInvoices', context: { branch: 'all', supplier: 'all', status: 'all' } },
+  { file: 'contacts/ArInvoicesSection.tsx', endpoint: 'getCustomerReceivables', context: { customerPicks: [], statusPicks: [], picksParam } },
+  { file: 'contacts/ApInvoicesSection.tsx', endpoint: 'getSupplierApInvoices', context: { branchPicks: [], supplierPicks: [], statusPicks: [], picksParam } },
 ] as const
 for (const surface of allTimeInvoiceSurfaces) {
   const source = read(surface.file)
@@ -452,7 +453,7 @@ for (const range of [preset('today'), preset('all')]) {
     assert.equal(evaluated.createdTo, undefined)
   }
   for (const params of requestArgs(read('branches/Branches.tsx'), 'getTransfers')) {
-    const evaluated = evaluate(params, { ...common, continuousRangeParams, branchDateRange: range, pageSize: 500 })
+    const evaluated = evaluate(params, { ...common, continuousRangeParams, picksParam, transferFromFilter: ['1', '2'], transferToFilter: [], branchDateRange: range, pageSize: 500 })
     checkWire(evaluated)
     assert.equal(evaluated.createdFrom, bounded ? '2026-09-10 17:00:00' : undefined)
     assert.equal(evaluated.createdTo, bounded ? '2026-09-11 17:00:00' : undefined)

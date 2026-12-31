@@ -239,11 +239,6 @@ const DYNAMIC_SITES = [
       return [...kinds[1].matchAll(/'([a-z_]+)'/g)].map((m) => `${m[1] === 'expenses' ? 'fees' : m[1]}:export`)
     },
   },
-  {
-    file: 'routes/sales.ts',
-    needle: "getActionTier(user, 'sales', kind === 'add_items' ? 'add_items' : 'amend')",
-    reach: () => ['sales:add_items', 'sales:amend'],
-  },
 ]
 
 const workerActions = new Map()
@@ -397,16 +392,13 @@ const ALWAYS_REFUSED = {
   'branches:delete': 'Shop and Warehouse are fixed: the route checks the switch and then always answers 409, so there is nothing to grant.',
 }
 const SECTION_LEVEL = {
+  'pos:discount': 'POS is one switch, on or off. Whoever has it together with Review and seeing costs may approve a discount (owner, 28 Dec 2026: no new right), so there is no row of its own.',
   'audit_log:view': 'The section tier is the switch (None / View = own entries / Full = everyone), so a separate row would say the same thing twice.',
   'promotions:view': 'The section tier is the switch (None / View / Full), so a separate row would say the same thing twice.',
 }
 const BROWSER_ONLY = {
   dashboard_export: { gates: [['frontend/src/components/dashboard/Dashboard.tsx', /hasPermission\('dashboard_export'\)/]], why: 'The export file is built in the browser from data already loaded.' },
   'products:export': { gates: [['frontend/src/components/products/Products.tsx', /can\('products',\s*'export'\)/]], why: 'The export file is built from rows the page already loaded.' },
-  'contacts:export': {
-    gates: ['CustomersTab', 'SuppliersTab', 'DeliveryTab'].map((tab) => [`frontend/src/components/contacts/${tab}.tsx`, /can\('contacts',\s*'export'\)/]),
-    why: 'The export file is built from rows the page already loaded, on each of the three contact tabs.',
-  },
   'branches:export': { gates: [['frontend/src/components/branches/Branches.tsx', /can\('branches',\s*'export'\)/]], why: 'The export file is built from rows the page already loaded.' },
 }
 const PENDING_OWNER = {
@@ -552,6 +544,7 @@ const VARIABLE_KEY_SITES = [
 const DIRECT_READS = {
   'lib/inventoryCheckAccess.ts': { keys: [], why: 'Reads the merged map once; exact inventory_check_show_ fields are enumerated and checked by workerChecksKey, and the dedicated page key is checked through getActionTier.' },
   'lib/acquisitionCostAccess.ts': { keys: ['product_cost_view', 'product_cost_edit'], why: 'The two cost grants are separate keys read off the merged map.' },
+  'lib/undoAppliers.ts': { keys: ['product_supplier_view'], why: 'Undo and redo of a supplier change ask canViewSupplier (lib/acquisitionCostAccess.ts), as the change itself does.' },
   'routes/products.ts': { keys: [], why: 'Hands the merged map to restrictToImageOnlyFields (lib/productWrites.ts), which reads the products_image_only keys.' },
 }
 // Branch reads that do not check branches:view.
@@ -574,7 +567,7 @@ const COST_GATES = [
   { text: 'Submitting return cost overrides needs Edit product costs', how: 'input' },
   { text: 'Submitting cost changes needs Edit product costs', how: 'input' },
   { text: 'Changing the cost needs Edit product costs', how: 'input' },
-  { text: 'Confirming or reversing a $0 cost needs Edit product costs', how: 'input' },
+  { text: 'Confirming or reversing a $0 cost needs View product costs and Edit product costs', how: 'input' },
   { text: 'Recording supplier return costs and settlement needs Edit product costs', how: 'control', why: 'Shown as the Supplier returns control after Add (returns:supplier), which needs Edit and View product costs (owner, 17 Nov 2026).' },
   { text: 'Reviewing supplier return compensation and settlement needs View product costs', how: 'control', why: 'The same control: POST /returns/supplier.' },
   { text: 'Only an administrator can export an unredacted database backup', how: 'unmodelled', why: 'The Backup row has no action chips; its description says exporting and restoring need an administrator whatever the cost grants say (owner, 17 Nov 2026).' },
@@ -802,7 +795,7 @@ check('a listed exception is still true (no stale listing)', () => {
     const [section] = pair.split(':')
     if (!workerActions.has(pair)) problems.push(`${pair} is listed as section-level but the Worker no longer checks it`)
     if (editorRows.has(pair)) problems.push(`${pair} now has an editor row; remove it from SECTION_LEVEL`)
-    if (!definitionByKey.get(section)?.tier) problems.push(`${pair} is section-level but ${section} is not a tiered editor key`)
+    if (!definitionByKey.has(section)) problems.push(`${pair} is section-level but ${section} is not an editor key`)
   }
   for (const [name, entry] of Object.entries(BROWSER_ONLY)) {
     const isAction = name.includes(':')

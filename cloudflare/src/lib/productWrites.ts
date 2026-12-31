@@ -11,9 +11,10 @@ import { assertProductStatusInput, assertProductsActive, productStockGuardError,
 // to change its import path.
 
 import { getDb } from './db'
+import { getExpectedUpdatedAt } from './conflictControl'
 import { tableColumnSet } from './schemaProbe'
 import { sanitizeMediaList } from './media'
-import { dateToBatchCode } from './batchCode'
+import { dateToBatchCode, typedDateForStorage } from './batchCode'
 import { businessToday } from './businessDateWindow'
 import { normalizeSearchText, compactSearchText, foldNativeDigits } from './searchMatch'
 import { MAX_IMAGES_PER_PRODUCT } from './importImageMatch'
@@ -135,12 +136,12 @@ export function readProductMoneyPlan(body: Record<string, unknown>): MoneyPlan |
     if (raw.kind !== 'update' || !isRecord(group) || Object.keys(group).sort().join(',') !== 'from,members,target_members,to'
       || typeof group.from !== 'string' || !group.from || typeof group.to !== 'string' || !group.to
       || group.from !== String((raw.before as MoneyBefore).name || '').trim()
-      || group.to !== String(body.name || '').trim() || group.from.toLowerCase() === group.to.toLowerCase()
+      || group.to !== String(body.name || '').trim() || asStoredKey(group.from) === asStoredKey(group.to)
       || Object.keys(raw.after).length) return invalidMoneyPlan()
     if (!Array.isArray(group.members) || !group.members.length || !Array.isArray(group.target_members)
       || group.members.length + group.target_members.length > 500 || groupSnapshotBytes(group.members, group.target_members) > 500_000) return invalidMoneyPlan()
     const ids = new Set<number>()
-    for (const [members, key] of [[group.members, group.from.toLowerCase()], [group.target_members, group.to.toLowerCase()]] as const) for (const member of members) {
+    for (const [members, key] of [[group.members, asStoredKey(group.from)], [group.target_members, asStoredKey(group.to)]] as const) for (const member of members) {
       if (!isRecord(member) || !Number.isSafeInteger(member.id) || Number(member.id) <= 0 || ids.has(Number(member.id))
         || member.is_active !== 1 || member.name_key !== key
         || Object.entries(member).some(([key, value]) => !/^[a-z_][a-z_0-9]*$/i.test(key)
@@ -161,6 +162,9 @@ export function readProductMoneyPlan(body: Record<string, unknown>): MoneyPlan |
   }
   return raw as unknown as MoneyPlan
 }
+// As SQLite makes products.name_key, lower(trim(name)): only A to Z are folded, so "Ô" stays as it is.
+const asStoredKey = (value: unknown) => String(value).trim().replace(/[A-Z]/g, (letter) => letter.toLowerCase())
+
 /** New HTTP requests only. Never call this when replaying an old queued plan. */
 export async function prepareProductMoneyWrite(env: Env, body: Record<string, unknown>, productId: number | null, expectedUpdatedAt?: string | null): Promise<void> {
   if (!isRecord(body)) throw new ProductMoneyWriteError('product_money_version_invalid', 'A product edit must be an object.', 400)
@@ -178,10 +182,19 @@ export async function prepareProductMoneyWrite(env: Env, body: Record<string, un
     if (expectedUpdatedAt && String(current.updated_at || '').trim() !== expectedUpdatedAt) {
       throw new ProductMoneyWriteError('product_money_state_conflict', 'The product changed after the editor loaded. Refresh and submit a new edit.')
     }
-    groupRename = body.__rename_scope === 'group' && body.name !== undefined && String(name || '').trim().toLowerCase() !== String(body.name).trim().toLowerCase()
+    groupRename = body.__rename_scope === 'group' && body.name !== undefined && asStoredKey(name || '') !== asStoredKey(body.name)
   }
   const after: MoneyPlan['after'] = {}
   for (const field of fields) after[field] = nextMoney(field, body[field], before?.[field])
+  // The till adds dollars: a riel price with no dollar price would sell for $0. A price already stored that way stays editable,
+  // and Undo may put it back.
+  for (const kind of body.restore_prices === true ? [] : ['selling', 'wholesale'] as const) {
+    const pair = [`${kind}_price_usd`, `${kind}_price_khr`] as const
+    const [usd, khr] = pair.map((field) => Number(field in after ? after[field] : before?.[field]) || 0)
+    if (khr > 0 && usd <= 0 && pair.some((field) => field in after && (Number(after[field]) || 0) !== (Number(before?.[field]) || 0))) {
+      throw new ProductMoneyWriteError('product_price_needs_usd', 'Enter a dollar price too. A riel price alone sells for $0. សូមបញ្ចូលតម្លៃដុល្លារផងដែរ។ បើមានតែតម្លៃរៀល នឹងលក់បាន $0។', 400)
+    }
+  }
   if (groupRename) {
     if (fields.some(field => after[field] !== before![field])) {
       throw new ProductMoneyWriteError('product_money_group_rename_requires_separate_save', 'Save changed prices separately from a product-group rename.', 400)
@@ -193,8 +206,8 @@ export async function prepareProductMoneyWrite(env: Env, body: Record<string, un
   if (groupRename) {
     const from = String(before!.name || '').trim()
     const to = String(body.name).trim()
-    const members = await getDb(env).prepare('SELECT * FROM products WHERE name_key=@key AND is_active=1 ORDER BY id LIMIT 501').all<Record<string, unknown>>({ key: from.toLowerCase() })
-    const target_members = await getDb(env).prepare('SELECT * FROM products WHERE name_key=@key AND is_active=1 ORDER BY id LIMIT 501').all<Record<string, unknown>>({ key: to.toLowerCase() })
+    const members = await getDb(env).prepare('SELECT * FROM products WHERE name_key=@key AND is_active=1 ORDER BY id LIMIT 501').all<Record<string, unknown>>({ key: asStoredKey(from) })
+    const target_members = await getDb(env).prepare('SELECT * FROM products WHERE name_key=@key AND is_active=1 ORDER BY id LIMIT 501').all<Record<string, unknown>>({ key: asStoredKey(to) })
     if (members.length + target_members.length > 500 || groupSnapshotBytes(members, target_members) > 500_000) throw new ProductMoneyWriteError('product_group_plan_too_large', 'The product group is too large for a guarded rename.', 400)
     group = { from, to, members, target_members }
   }
@@ -208,10 +221,168 @@ export function hasProductMoneyPolicy(body: unknown): boolean {
   return isRecord(body) && (owns(body, PRODUCT_MONEY_VERSION) || owns(body, PRODUCT_MONEY_PLAN))
 }
 
+// An edit is judged by the FIELDS the person saw and is changing, never by the row's time stamp: every sale moves updated_at.
+// `seen` = the value each field had when the person opened the product.
+export type ProductFieldChange = { field: string; from: unknown; to: unknown }
+// Fields that are one thing: one of a group changed keeps all of it, and an Undo puts back all of it or none.
+export const PRODUCT_EDIT_PAIRS = [['category', 'categories'], ['brand', 'brands'], ['image_path', 'image_gallery'],
+  ['discount_enabled', 'discount_type', 'discount_percent', 'discount_amount_usd', 'discount_amount_khr', 'discount_starts_at', 'discount_ends_at'],
+  ['selling_price_usd', 'selling_price_khr'], ['wholesale_price_usd', 'wholesale_price_khr'],
+  ['cost_price_usd', 'purchase_price_usd'], ['cost_price_khr', 'purchase_price_khr']]
+const blankFree = (value: unknown) => value === undefined || value === null ? '' : typeof value === 'boolean' ? Number(value) : typeof value === 'object' ? JSON.stringify(value) : value
+// As the form states the figure: a sale price is whole cents (rounded up) and empty reads 0; a cost keeps four places, and
+// there empty (unknown) is not 0.
+function asTyped(value: unknown, field: string): unknown {
+  const plain = blankFree(value)
+  if (/^(selling|wholesale)_price_/.test(field)) return Math.ceil(Number(plain || 0) * 100 - 1e-7) / 100
+  if (/^(cost|purchase)_price_/.test(field) && plain !== '' && Number.isFinite(Number(plain))) return Math.round(Number(plain) * 10000) / 10000
+  return plain
+}
+export function sameProductValue(left: unknown, right: unknown, field = ''): boolean {
+  const a = asTyped(left, field)
+  const b = asTyped(right, field)
+  if (a === b) return true
+  // A number against its text; two texts (barcodes with a leading zero) stay as typed.
+  return a !== '' && b !== '' && (typeof a === 'number' || typeof b === 'number') && Number(a) === Number(b)
+}
+
+/** Drops from `body` what the person did not change, and leaves in body.seen the seen values of what stays. */
+export function keepProductEditChanges(body: Record<string, unknown>, seen: Record<string, unknown>): void {
+  const untouched = (field: string) => !owns(body, field) || (owns(seen, field) && sameProductValue(body[field], seen[field], field))
+  const paired = new Set(PRODUCT_EDIT_PAIRS.filter((pair) => !pair.every(untouched)).flat())
+  const kept: Record<string, unknown> = {}
+  for (const field of Object.keys(seen)) {
+    if (!owns(body, field)) continue
+    if (untouched(field) && !paired.has(field)) delete body[field]
+    else kept[field] = seen[field]
+  }
+  // The row version the person SAW: a page that picked up a newer one after a refusal still shows the old values.
+  if (owns(seen, 'updated_at')) kept.updated_at = seen.updated_at
+  body.seen = kept
+}
+
+const isJudgedField = (field: string) => field !== 'updated_at' && field !== 'stock_quantity'
+
+/** True when every column the edit writes has a before-value; otherwise it is judged by the row's time stamp. */
+export async function productEditIsCovered(env: Env, body: Record<string, unknown>, seen: Record<string, unknown>): Promise<boolean> {
+  const columns = await tableColumns(env, 'products')
+  return Object.keys(body).every((field) => !columns.has(field) || !isJudgedField(field) || owns(seen, field))
+}
+async function storedProductValues(env: Env, id: number, fields: string[]): Promise<Record<string, unknown> | null> {
+  if (!fields.length) return null
+  return await getDb(env).prepare(`SELECT ${fields.map((field) => `"${field}"`).join(', ')} FROM products WHERE id = @id`).get<Record<string, unknown>>({ id }) ?? null
+}
+
+/**
+ * The fields this edit writes that somebody else changed since they were seen (from = seen, to = stored now), and the stored
+ * values of the rest: updateRow writes only while they still hold (body.guard).
+ */
+export async function productFieldClashes(env: Env, id: number, body: Record<string, unknown>, seen: Record<string, unknown>): Promise<{ clashes: ProductFieldChange[]; stored: Record<string, unknown> }> {
+  const columns = await tableColumns(env, 'products')
+  const fields = Object.keys(seen).filter((field) => owns(body, field) && columns.has(field) && isJudgedField(field))
+  const current = await storedProductValues(env, id, fields)
+  if (!current) return { clashes: [], stored: {} }
+  const clashes = fields.filter((field) => field !== 'image_path' && !sameProductValue(current[field], seen[field], field) && !sameProductValue(current[field], body[field], field))
+    .map((field) => ({ field, from: seen[field], to: current[field] }))
+  return { clashes: await withoutCostsMovedByStock(env, id, body, clashes), stored: current }
+}
+
+// A sale moves the average cost by itself: a cost that changed is somebody's only when one was typed or received since the
+// product was opened.
+async function withoutCostsMovedByStock(env: Env, id: number, body: Record<string, unknown>, changes: ProductFieldChange[]): Promise<ProductFieldChange[]> {
+  const known = (value: unknown) => blankFree(value) !== ''
+  const moved = changes.filter((change) => /^(cost|purchase)_price_/.test(change.field) && known(change.from) && known(change.to))
+  const since = (isRecord(body.seen) && String(body.seen.updated_at ?? '')) || getExpectedUpdatedAt(body)
+  if (!moved.length || !since) return changes
+  // Typed, received or corrected at a cost (a sale moves no received date's own stamp), or merged into.
+  const typed = await getDb(env).prepare(`SELECT 1 AS found
+    WHERE EXISTS (SELECT 1 FROM product_cost_entries WHERE product_id = @id AND datetime(created_at) >= datetime(@since))
+       OR EXISTS (SELECT 1 FROM product_batches WHERE variant_product_id = @id AND unit_cost_usd IS NOT NULL
+         AND (datetime(created_at) >= datetime(@since) OR datetime(updated_at) >= datetime(@since)))
+       OR EXISTS (SELECT 1 FROM inventory_movements WHERE product_id = @id AND datetime(created_at) >= datetime(@since)
+         AND movement_type = 'adjustment' AND reason LIKE '%) into this product --%')`)
+    .get<{ found: number }>({ id, since })
+  return typed ? changes : changes.filter((change) => !moved.includes(change))
+}
+
+/**
+ * Undo / Redo. `body` holds the values to put back, `seen` the values the undone action wrote: a field is written only where the
+ * product still holds what the action wrote. What changed since stays, and is returned as `kept`; a field without a `seen`
+ * value is never written.
+ */
+export async function keepRestorableProductFields(env: Env, id: number, body: Record<string, unknown>, seen: Record<string, unknown>): Promise<{ kept: ProductFieldChange[]; stored: Record<string, unknown> }> {
+  const columns = await tableColumns(env, 'products')
+  const fields = Object.keys(body).filter((field) => columns.has(field) && isJudgedField(field))
+  const current = await storedProductValues(env, id, fields.filter((field) => owns(seen, field)))
+  const kept: ProductFieldChange[] = []
+  const stored: Record<string, unknown> = {}
+  for (const field of fields) {
+    if (!current || !owns(seen, field)) delete body[field]
+    else if (sameProductValue(current[field], body[field], field)) delete body[field]
+    else if (!sameProductValue(current[field], seen[field], field)) {
+      kept.push({ field, from: seen[field], to: current[field] })
+      delete body[field]
+    } else stored[field] = current[field]
+  }
+  for (const group of PRODUCT_EDIT_PAIRS) {
+    if (kept.some((change) => group.includes(change.field))) for (const field of group) { delete body[field]; delete stored[field] }
+  }
+  if (!owns(seen, 'image_gallery')) delete body.image_gallery
+  return { kept, stored }
+}
+
+/**
+ * An older page's Undo / Redo sends the whole old row and no `seen`. What the action changed is taken from this person's
+ * newest edit record of the product: a field goes back only if the request carries that record's old value. Costs are not in
+ * the record, so such a request never writes one.
+ */
+export async function seenFromOwnLastEdit(env: Env, id: number, actorId: number, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const row = await getDb(env).prepare(`SELECT old_value, new_value FROM audit_logs
+    WHERE entity = 'product' AND entity_id = @entityId AND action = 'update' AND user_id = @actorId ORDER BY id DESC LIMIT 1`)
+    .get<{ old_value: string | null; new_value: string | null }>({ entityId: String(id), actorId })
+  const read = (text: string | null | undefined): Record<string, unknown> => {
+    try { const value = JSON.parse(text || '') as unknown; return isRecord(value) ? value : {} } catch { return {} }
+  }
+  const before = read(row?.old_value)
+  const after = read(row?.new_value)
+  return Object.fromEntries(Object.keys(after).filter((field) => owns(body, field) && owns(before, field) && sameProductValue(body[field], before[field])).map((field) => [field, after[field]]))
+}
+
+/** One sentence naming each clash; cost figures are named, never printed. */
+export function productClashSentence(changes: ProductFieldChange[]): string {
+  const shown = (value: unknown) => String(blankFree(value)) === '' ? 'empty' : `"${String(blankFree(value)).slice(0, 80)}"`
+  return changes.map(({ field, from, to }) => `${field.replace(/_(usd|khr)$/, (_m, c: string) => ` (${c.toUpperCase()})`).replace(/_/g, ' ')}${/cost|purchase/.test(field) || (from === undefined && to === undefined) ? '' : ` from ${shown(from)} to ${shown(to)}`}`).join(', ')
+}
+
+/** A queued edit at approval time: the price plan's own before-image (the fields updateRow's guard compares) and the other seen fields. */
+export async function queuedProductEditClashes(env: Env, id: number, body: Record<string, unknown>): Promise<{ clashes: ProductFieldChange[]; stored: Record<string, unknown> }> {
+  const plan = readProductMoneyPlan(body)
+  let priced: ProductFieldChange[] = []
+  if (plan?.kind === 'update') {
+    const fields = [...moneyFields(plan.version), 'name'] as const
+    const current = await getDb(env).prepare(`SELECT ${fields.join(', ')} FROM products WHERE id = @id`).get<Record<string, unknown>>({ id })
+    const before = plan.before as Record<string, unknown>
+    // With before-values only what the edit writes is compared: a received date moves the cost under every waiting edit.
+    if (current) for (const field of fields) if ((!isRecord(body.seen) || owns(body, field) || plan.group_rename) && current[field] !== before[field]) priced.push({ field, from: before[field], to: current[field] })
+    const kept = await withoutCostsMovedByStock(env, id, body, priced)
+    // The write's own guard compares the price plan's before-image: an excused cost is expected as it now stands.
+    for (const change of priced) if (!kept.includes(change)) {
+      before[change.field] = change.to
+      // The purchase twin is written and compared with the cost, so it is expected as it now stands too.
+      const twin = change.field.replace(/^cost_price_/, 'purchase_price_')
+      if (current && twin !== change.field && twin in current) before[twin] = current[twin]
+    }
+    priced = kept
+  }
+  const seen = isRecord(body.seen) ? body.seen : {}
+  const { clashes: others, stored } = await productFieldClashes(env, id, body, seen)
+  return { clashes: [...priced, ...others.filter((change) => !priced.some((price) => price.field === change.field))], stored }
+}
+
 export const PRODUCT_SKIP_KEYS = new Set([
   'cost_review_key',
   'id', 'expectedUpdatedAt', 'expected_updated_at', 'updatedAt', 'updated_at',
-  'client_request_id', 'device_name', 'device_tz', 'client_time',
+  'restore_prices', 'client_request_id', 'device_name', 'device_tz', 'client_time',
   PRODUCT_MONEY_VERSION, PRODUCT_MONEY_PLAN,
 ])
 
@@ -482,6 +653,7 @@ export async function createProductWithInitialStock(
   actor?: { id: number | null; name: string | null },
 ): Promise<{ item: Record<string, unknown>; id: number; replayed?: Record<string, unknown> }> {
   const db = getDb(env)
+  if (body.expiry_date) body = { ...body, expiry_date: typedDateForStorage(body.expiry_date) }
   const { branchId, quantity, landing } = await productCreateDestination(env, body, redirectTarget)
   const gallery = 'image_gallery' in body ? validateProductImageGallery(body.image_gallery, maxImages) : null
   // With the caller's request id the key repeats, and products.client_request_id is unique: a second attempt of the same
@@ -499,8 +671,8 @@ export async function createProductWithInitialStock(
     { sql: `INSERT INTO branch_stock(product_id,branch_id,quantity)
       SELECT p.id,b.id,CASE WHEN b.id=@branchId THEN @quantity ELSE 0 END
       FROM products p CROSS JOIN branches b WHERE p.client_request_id=@key AND p.client_request_id<>'' AND b.is_active=1`, params },
-    { sql: `INSERT INTO product_batches(variant_product_id,batch_key,lot_code,received_at,is_active,notes,batch_number)
-      SELECT id,'initial:'||id,@lotCode,datetime('now'),1,'Default received date created with product',1
+    { sql: `INSERT INTO product_batches(variant_product_id,batch_key,lot_code,expiry_date,received_at,is_active,notes,batch_number)
+      SELECT id,'initial:'||id,@lotCode,date(expiry_date),datetime('now'),1,'Default received date created with product',1
       FROM products WHERE client_request_id=@key AND client_request_id<>''`, params },
   ]
   if (branchId != null) statements.push({ sql: `INSERT INTO branch_batch_stock(batch_id,branch_id,quantity)
@@ -603,13 +775,20 @@ export async function updateRow(env: Env, table: string, id: string | number, bo
   const keys = Object.keys(payload).filter((key) => columns.has(key))
   if (!keys.length) return 0
   const assignments = keys.map((key) => `"${key}" = ?`).join(', ')
-  const beforeKeys = moneyPlan ? [...moneyFields(moneyPlan.version), 'updated_at', 'name'] as const : []
+  // body.guard is the server's own (never a client's): every written field has a before-value, so the row's time stamp is not
+  // compared (a sale moves it). Without before-values (an older page) the stamp stays the guard.
+  const judged = table === 'products' && isRecord(body.guard)
+  const beforeKeys = moneyPlan ? ([...moneyFields(moneyPlan.version), 'name', ...(judged ? [] : ['updated_at' as const])] as const)
+    .filter((field) => !judged || moneyPlan.group_rename || keys.includes(field)) : []
   if (legacyCostWrite && (table !== 'products' || moneyPlan || costOverrideActor)) invalidMoneyPlan()
   const legacyGuardKeys = ['cost_price_usd', 'cost_price_khr', 'updated_at'] as const
   const legacyGuard = legacyCostWrite ? legacyGuardKeys.map(field => ` AND "${field}" IS ?`).join('') : ''
   const guard = moneyPlan ? beforeKeys.map(field => ` AND "${field}" IS ?`).join('') : ''
-  const updateSql = `UPDATE "${table}" SET ${assignments} WHERE id = ?${guard}${legacyGuard}`
-  const updateParams = [...keys.map((key) => payload[key]), id, ...(moneyPlan ? beforeKeys.map(field => moneyPlan.before![field]) : []), ...(legacyCostWrite ? legacyGuardKeys.map(field => legacyCostWrite.before[field]) : [])]
+  // The stored values the edit was judged against, still required at the write.
+  const held = judged ? Object.entries(body.guard as Record<string, unknown>).filter(([field]) => columns.has(field)) : []
+  const heldGuard = held.map(([field]) => ` AND "${field}" IS ?`).join('')
+  const updateSql = `UPDATE "${table}" SET ${assignments} WHERE id = ?${guard}${legacyGuard}${heldGuard}`
+  const updateParams = [...keys.map((key) => payload[key]), id, ...(moneyPlan ? beforeKeys.map(field => moneyPlan.before![field]) : []), ...(legacyCostWrite ? legacyGuardKeys.map(field => legacyCostWrite.before[field]) : []), ...held.map(([, value]) => value)]
   const statement = env.DB.prepare(updateSql).bind(...updateParams)
   const writesAcquisitionCost = table === 'products' && keys.some(key => ['cost_price_usd', 'cost_price_khr', 'purchase_price_usd', 'purchase_price_khr'].includes(key))
   const dispatch = (statements: D1PreparedStatement[]) => writesAcquisitionCost
@@ -632,9 +811,9 @@ export async function updateRow(env: Env, table: string, id: string | number, bo
     const guardGroup = (name: string, members: Record<string, unknown>[]) => env.DB.prepare(`SELECT CASE WHEN
       (SELECT COUNT(*) FROM products WHERE name_key=? AND is_active=1)=?
       AND NOT EXISTS (SELECT 1 FROM json_each(?) expected WHERE NOT EXISTS (
-        SELECT 1 FROM products p WHERE ${joinBalanced(groupColumns.map(key => `p."${key}" IS json_extract(expected.value,'$.${key}')`))}
+        SELECT 1 FROM products p WHERE ${joinBalanced(groupColumns.filter(key => !judged || (key !== 'updated_at' && key !== 'stock_quantity')).map(key => `p."${key}" IS json_extract(expected.value,'$.${key}')`))}
       )) THEN 1 ELSE json('product_money_state_conflict') END`)
-      .bind(name.toLowerCase(), members.length, JSON.stringify(members))
+      .bind(asStoredKey(name), members.length, JSON.stringify(members))
     try {
       const results = await dispatch([
         ...(nativeStockGuard ? [nativeStockGuard] : []),
@@ -643,7 +822,7 @@ export async function updateRow(env: Env, table: string, id: string | number, bo
         statement,
         env.DB.prepare(`SELECT CASE WHEN changes() > 0 THEN 1 ELSE json('product_money_state_conflict') END`),
         env.DB.prepare(`UPDATE products SET name = ?, updated_at = ? WHERE name_key = ? AND is_active = 1 AND id != ?`)
-          .bind(group.to, payload.updated_at, group.from.toLowerCase(), id),
+          .bind(group.to, payload.updated_at, asStoredKey(group.from), id),
       ])
       result = results[nativeStockGuard ? 3 : 2]
     } catch (error) {
@@ -754,6 +933,20 @@ export function normalizeMultiValue(primary: unknown, rawMulti: unknown): string
   return deduped.join('||')
 }
 
+
+// An edit form sends the first category or brand only. Unchanged, the stored list stays; changed, that one member is
+// replaced and the others stay. Undefined means: leave the list alone.
+export function replaceFirstMultiValue(sent: unknown, storedFirst: unknown, storedList: unknown): string | null | undefined {
+  const next = String(sent ?? '').trim(), first = String(storedFirst ?? '').trim()
+  if (next === first) return undefined
+  const key = first.toLowerCase()
+  const members = String(storedList ?? '').split('||').map((v) => v.trim()).filter(Boolean)
+  const at = members.findIndex((member) => member.toLowerCase() === key)
+  if (at >= 0) members.splice(at, 1, next)
+  else members.unshift(next)
+  const kept = members.filter(Boolean)
+  return kept.length ? normalizeMultiValue(undefined, kept) : null
+}
 
 export class ProductImageLimitError extends Error {
   readonly code = 'product_image_limit_exceeded'
@@ -884,8 +1077,8 @@ export async function seedInitialBatchForNewProduct(
     quantity: Math.max(0, Number(chosenBranchQty) || 0),
   }
   const statements = [{
-    sql: `INSERT INTO product_batches (variant_product_id, batch_key, lot_code, received_at, is_active, notes, batch_number)
-      VALUES (@productId, @batchKey, @lotCode, datetime('now'), 1, @notes, 1)
+    sql: `INSERT INTO product_batches (variant_product_id, batch_key, lot_code, expiry_date, received_at, is_active, notes, batch_number)
+      VALUES (@productId, @batchKey, @lotCode, (SELECT date(expiry_date) FROM products WHERE id = @productId), datetime('now'), 1, @notes, 1)
       ON CONFLICT(variant_product_id, batch_key) DO UPDATE SET is_active = 1`,
     params,
   }]

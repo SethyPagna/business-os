@@ -27,6 +27,7 @@ for (const entry of entries) {
   if (!/[A-Za-z]/.test(english.replace(PLACEHOLDER, ''))) continue
   const khmer = resolveStorefrontCopy('km', STOREFRONT_T, entry.key, entry.en, entry.km)
   if (khmer.trim() && khmer !== english && KHMER_SCRIPT.test(khmer)) continue
+  if (entry.key === 'portal_legal_kind_cookie' && khmer === 'Cookie') continue
   const gap = gaps.get(entry.key) || { english, khmer, sites: new Set<string>() }
   gap.sites.add(entry.site)
   gaps.set(entry.key, gap)
@@ -48,7 +49,7 @@ assert.deepEqual(report, [], `${report.length} storefront string(s) render Engli
     aiTitle: workerDefault(/aiTitle: settings\.customer_portal_ai_title \|\| '([^']+)'/),
     aiDisclaimer: workerDefault(/aiDisclaimer: settings\.customer_portal_ai_disclaimer\s*\|\| '([^']+)'/),
   }
-  const website = workerDefault(/website: settings\.customer_portal_website_label \|\| '([^']+)'/)
+  const website = workerDefault(/website: own\.customer_portal_website_label \|\| '([^']+)'/)
   const config = { ...workerDefaults, linkLabels: { website, facebook: 'Facebook' } }
 
   const khmer = localizeDefaultConfigCopy(config, 'km')

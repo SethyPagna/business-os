@@ -108,7 +108,7 @@ function getEntries(ctx) {
     ['inventory/bootstrap', '/api/inventory/bootstrap'], ['inventory/summary', '/api/inventory/summary'], ['inventory/stats', '/api/inventory/stats'],
     ['inventory/movements default', `/api/inventory/movements?${P}`], ['inventory/movements 30d', `/api/inventory/movements?${P}&${R(M, T)}`], ['inventory/movements search', `/api/inventory/movements?${P}&search=product`],
     ['inventory/movements/:id/balance', '/api/inventory/movements/1/balance'], ['inventory/products/:id/sales-figures (details window)', `/api/inventory/products/${PID}/sales-figures`],['inventory/reasons', '/api/inventory/reasons'], ['inventory/reasons/impact', '/api/inventory/reasons/impact?reason=seed'],
-    ['inventory/tagged-lots', '/api/inventory/tagged-lots'], ['inventory/rfid/status', '/api/inventory/rfid/status'], ['inventory/rfid/tags/search', '/api/inventory/rfid/tags/search?q=x'],
+    ['inventory/tagged-lots', '/api/inventory/tagged-lots'], ['inventory/unsorted-losses', '/api/inventory/unsorted-losses'], ['inventory/rfid/status', '/api/inventory/rfid/status'], ['inventory/rfid/tags/search', '/api/inventory/rfid/tags/search?q=x'],
     ['inventory/rfid/sessions/:id/review', '/api/inventory/rfid/sessions/1/review'], ['transfers', `/api/transfers?${P}`],
     // inventory checks. A shape with { without: ['ic_simple'] } uses the OLD query words (a date window, customerRanking, state=): ic_simple, which production runs with, refuses them with 400
     // (lib/inventoryCheckAccess.ts SIMPLE_QUERY_KEYS), so the live pass measures those shapes with ic_simple taken out of the pass's switches (A1) and they answer 200 there.
@@ -148,6 +148,8 @@ function getEntries(ctx) {
     ['suppliers/reports/stock-in-invoices', `/api/suppliers/reports/stock-in-invoices?from=${Y}&to=${T}`], ['suppliers/reports/stock-in-invoices all-time', '/api/suppliers/reports/stock-in-invoices'],['suppliers/reports/stock-in-invoice-lines', `/api/suppliers/reports/stock-in-invoice-lines?${R(Y, T)}`],
     ['suppliers/reports/ap-invoices', `/api/suppliers/reports/ap-invoices?${R(Y, T)}`],
     ['delivery-contacts list', '/api/delivery-contacts?page=1&pageSize=50'], ['delivery-contacts/duplicates', '/api/delivery-contacts/duplicates'],
+    // The export walks the list 500 at a time; only its first part counts them all.
+    ['customers/export', '/api/customers/export'], ['customers/export next part', '/api/customers/export?after=1000'], ['suppliers/export', '/api/suppliers/export'], ['delivery-contacts/export', '/api/delivery-contacts/export'],
     // dashboard / reports / notifications
     ['dashboard/startup today', `/api/dashboard/startup?${R(T, T)}&granularity=day`], ['dashboard/startup 7d', `/api/dashboard/startup?${R(W, T)}&granularity=day`],
     ['dashboard/startup 30d', `/api/dashboard/startup?${R(M, T)}&granularity=day`], ['dashboard/startup 365d', `/api/dashboard/startup?${R(Y, T)}&granularity=month`],
@@ -187,8 +189,9 @@ function getEntries(ctx) {
     ['backups', '/api/backups'], ['backups/maintenance', '/api/backups/maintenance'],
     // imports / review / audit / history
     ['import-jobs/queue/status', '/api/import-jobs/queue/status'], ['import-jobs', '/api/import-jobs'], ['import-jobs/:id', '/api/import-jobs/1'], ['import-jobs/:id/review', '/api/import-jobs/1/review'],
-    ['import-jobs/:id/report', '/api/import-jobs/1/report'], ['import-jobs/:id/errors.csv', '/api/import-jobs/1/errors.csv'],
+    ['import-jobs/:id/stock-plan', '/api/import-jobs/1/stock-plan'], ['import-jobs/:id/report', '/api/import-jobs/1/report'], ['import-jobs/:id/errors.csv', '/api/import-jobs/1/errors.csv'],
     ['review/mine', '/api/review/mine'], ['review', '/api/review?status=pending'], ['review/:id', '/api/review/1'],
+    ['review for me, a page', '/api/review?scope=for_me&page=1'], ['review/mine a page', '/api/review/mine?page=1'], ['review/waiting-count', '/api/review/waiting-count'], ['sales/discount-approvers', '/api/sales/discount-approvers'],
     ['action-history', '/api/action-history?page=1&pageSize=20'], ['action-history/movements/:id/revert-preview', '/api/action-history/movements/1/revert-preview'], ['action-history/:id/details', '/api/action-history/1/details'],
     ['system/audit-logs (Records)', '/api/system/audit-logs?page=1&pageSize=50'], ['system/audit-logs entity filter', '/api/system/audit-logs?page=1&pageSize=50&entity=sale&entityId=100005'],
     ['system/legacy-deleted-sales', '/api/system/legacy-deleted-sales'], ['system/integration-doctor', '/api/system/integration-doctor'], ['system/data-path', '/api/system/data-path'],
@@ -230,6 +233,7 @@ function getEntries(ctx) {
     ['portal/catalog/products/search q one word every product matches', '/api/portal/catalog/products/search?q=product&page=1&pageSize=24', { anon: true }],
     ['portal/catalog/products/search q two words every product matches', '/api/portal/catalog/products/search?q=product%20brand&page=1&pageSize=24', { anon: true }], ['portal/catalog/products/search q one letter', '/api/portal/catalog/products/search?q=m&page=1&pageSize=24', { anon: true }], ['portal/catalog/products/search q two letters', '/api/portal/catalog/products/search?q=ml&page=1&pageSize=24', { anon: true }],
     ['portal/ai/status', '/api/portal/ai/status', { anon: true }], ['portal/auth/me', '/api/portal/auth/me', { anon: true }], ['portal/account/cart', '/api/portal/account/cart', { anon: true }],
+    ['portal/account/devices', '/api/portal/account/devices', { anon: true }],
     ['portal/account/wishlist', '/api/portal/account/wishlist', { anon: true }], ['portal/membership/:n', '/api/portal/membership/1', { anon: true }],
     ['portal/submissions/review', '/api/portal/submissions/review'], ['portal/submissions/:id/screenshot/:i', '/api/portal/submissions/1/screenshot/0'],
     ['inventory-checks/products all-time name page, page 2', `/api/inventory-checks/products?branchId=1&sortBy=name&sortDirection=asc&page=2&pageSize=20`],
@@ -329,6 +333,16 @@ function getEntries(ctx) {
     ['inventory/products/search text (inventory_seek ON, sales figures on)', `/api/inventory/products/search?${P}&query=balm&salesFigures=1`, { switches: ['inventory_seek'] }],
     ['inventory/bootstrap (inventory_seek ON, sales figures on)', '/api/inventory/bootstrap?salesFigures=1', { switches: ['inventory_seek'] }],
     ['branches/:id/stock (inventory_seek ON)', '/api/branches/1/stock?page=1&pageSize=50', { switches: ['inventory_seek'] }],
+    // Products as a person who may see only pictures (runner.cjs picturesOnly): nothing typed, and a typed word.
+    ['products/search pictures only, nothing typed', `/api/products/search?${P}&sort=name_asc&surface=products`, { role: 'pictures-only' }],
+    ['products/search pictures only, typed cream', `/api/products/search?${P}&sort=name_asc&surface=products&query=cream`, { role: 'pictures-only' }],
+    ['products/search pictures only, nothing typed (list_walk ON)', `/api/products/search?${P}&sort=name_asc&surface=products`, { role: 'pictures-only', switches: ['list_walk'] }],
+    // The lists that take their order from an index (list_walk) or from the Worker (text_order_js), measured the way they run once the switch is on.
+    ['products/search Products default (list_walk ON)', `/api/products/search?${P}&searchMode=smart&sort=created_desc&include=branch_stock,images,batches,tagged_lots`, { switches: ['list_walk', 'catalog_ranked_scope'] }],
+    ['products/search POS page (list_walk ON)', '/api/products/search?page=1&pageSize=48&sort=name_asc&include=branch_stock,images,family&metadata=0&surface=pos&branchId=1', { switches: ['list_walk', 'catalog_ranked_scope'] }],
+    ['dashboard/stock-alerts (list_walk ON)', '/api/dashboard/stock-alerts?state=low&page=1&pageSize=10', { switches: ['list_walk'] }],
+    ['products/search POS text (text_order_js ON)', '/api/products/search?page=1&pageSize=48&query=cream&sort=name_asc&include=branch_stock,images,family&metadata=0&surface=pos&branchId=1', { switches: ['text_order_js'] }],
+    ['reports/overview all-time', '/api/reports/overview'],
   ]
 }
 
@@ -341,7 +355,7 @@ function getShapes(ctx) {
     let id = slug(label)
     if (seen.has(id)) id += '-' + [...seen].filter((x) => x.startsWith(id)).length
     seen.add(id)
-    return { id, kind: 'get', method: 'GET', label, url, anon: Boolean(opt.anon), longRange: LONG_RANGE.test(label), ...(opt.switches ? { switches: opt.switches } : {}), ...(opt.without ? { without: opt.without } : {}), ...(opt.salesDays ? { salesDays: true } : {}), ...(opt.dirtyDays ? { dirtyDays: opt.dirtyDays } : {}), ...(opt.needsWaiting ? { needsWaiting: true } : {}) }
+    return { id, kind: 'get', method: 'GET', label, url, anon: Boolean(opt.anon), longRange: LONG_RANGE.test(label), ...(opt.switches ? { switches: opt.switches } : {}), ...(opt.without ? { without: opt.without } : {}), ...(opt.salesDays ? { salesDays: true } : {}), ...(opt.dirtyDays ? { dirtyDays: opt.dirtyDays } : {}), ...(opt.needsWaiting ? { needsWaiting: true } : {}), ...(opt.role ? { role: opt.role } : {}) }
   })
 }
 

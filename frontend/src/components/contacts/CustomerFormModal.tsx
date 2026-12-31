@@ -129,8 +129,6 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
     }
     : { name: '', membership_number: '', phone: '', email: '', notes: '', gender: '' }
   const [form, setForm] = useState<CustomerFormState>(initial)
-  // S4-21: dismissing this modal with edits raises the discard prompt.
-  const { dirty: formDirty } = useFormDirty(form, String(customer?.id ?? 'new'))
   // A new customer starts with no gender chosen; "Not known" and nothing chosen both store ''.
   const [genderChosen, setGenderChosen] = useState(Boolean(customer))
   // The Contact Options as the form first showed them: a save that leaves them alone does not send them (contactPhoneFields.ts).
@@ -139,6 +137,8 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
     return parsed.length ? parsed : [createContactOption()]
   })
   const [options, setOptions] = useState(initialOptions)
+  // S4-21: dismissing this modal with edits raises the discard prompt. The Contact Options count as they would be saved: a blank one is nothing.
+  const { dirty: formDirty } = useFormDirty([form, serializeContactOptions(options)], String(customer?.id ?? 'new'))
   const [saving, setSaving] = useState(false)
   const [localError, setLocalError] = useState('')
   // Part 563: the review dialog is open (handleSubmit validated + opened it;
@@ -316,11 +316,11 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
         <div>
           <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <label className="text-sm font-medium text-gray-700 dark:text-gray-300">
-              Contact Options
-              <span className="ml-1.5 text-xs font-normal text-gray-400">Up to {CONTACT_OPTION_LIMIT} names, phones, emails, or addresses</span>
+              {tr(t, 'contact_options_title', 'Contact options')}
+              <span className="ml-1.5 text-xs font-normal text-gray-400">{tr(t, 'contact_options_limit', 'Up to {limit}.').replace('{limit}', String(CONTACT_OPTION_LIMIT))}</span>
             </label>
             <button type="button" onClick={addOption} disabled={options.length >= CONTACT_OPTION_LIMIT} className="rounded-lg px-2 py-1 text-xs font-medium text-blue-500 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-blue-900/20">
-              + Add Option
+              + {tr(t, 'add_address_option', 'Add option')}
             </button>
           </div>
           <div className="max-h-64 space-y-2 overflow-y-auto pr-0.5">
@@ -353,12 +353,10 @@ export default function CustomerFormModal({ customer, onSave, onUseExisting, onC
 
         {/* Sticky footer, same reasoning/pattern as ProductForm.tsx and
             FeeForm.tsx's own fix (see their comments): pinned to the
-            bottom of Modal.tsx's scrollable area so Save/Cancel stay
+            bottom of Modal.tsx's scrollable area so Save stays
             reachable without scrolling to the end of a long form. */}
         <div className="sticky bottom-0 -mx-5 -mb-5 flex flex-col gap-3 border-t border-gray-200 bg-white px-5 pb-5 pt-4 dark:border-gray-700 dark:bg-gray-800 sm:flex-row">
-          <button className="btn-primary flex-1" onClick={handleSubmit} disabled={saving || !!savingBlockedText} aria-describedby={savingBlockedText ? 'customer-saving-blocked' : undefined}>{saving ? tr(t, 'saving', 'Saving...') : tr(t, 'save', 'Save')}</button>
-          <button className="btn-secondary" onClick={onClose} disabled={saving}>{tr(t, 'cancel', 'Cancel')}</button>
-        </div>
+          <button className="btn-primary flex-1" onClick={handleSubmit} disabled={saving || !!savingBlockedText} aria-describedby={savingBlockedText ? 'customer-saving-blocked' : undefined}>{saving ? tr(t, 'saving', 'Saving...') : tr(t, 'save', 'Save')}</button>        </div>
       </div>
       {confirmOpen ? (
         <ConfirmDialog

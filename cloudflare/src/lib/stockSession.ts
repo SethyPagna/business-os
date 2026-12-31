@@ -8,9 +8,13 @@ import { getActionTier, isAdminControlUser } from './permissions'
 import { productDiscountChanged } from './productDiscountGate'
 import { DATE_WINDOW_REVERSED_CODE, DATE_WINDOW_REVERSED_MESSAGE, dateWindowReversed } from './productDiscountGate'
 import { hasAcquisitionCostInput } from './acquisitionCostAccess'
+import { businessToday } from './businessDateWindow'
 import { dateToBatchCode, normalizeTypedDate } from './batchCode'
 import { identityBarcodeKey, barcodeIdentityMatches, isRealBarcode, normalizeLeadingZeroBarcodeForCleanup, normalizeProductGroupName } from './productDetailRule'
-import { identityBarcodeMatchSql } from './productIdentity'
+import { comparableName, identityBarcodeMatchSql, nameSpellings } from './productIdentity'
+
+// The name as SQLite's LOWER sees it in the statements below (A to Z only), runs of spaces as one.
+const asStoredName = (value: unknown) => String(value ?? '').trim().replace(/\s+/g, ' ').replace(/[A-Z]/g, (letter) => letter.toLowerCase())
 import { barcodeKeysMatch } from './searchMatch'
 import { planReceiveBatchStock, resolveReceiptLotTarget, type ReceiptLotCandidate, type ReceiptLotTarget, type StockWriteStatement } from './productBatches'
 import { appendReceiptNotes, FREE_GOODS_REASON_NOTE, stockReceiptGateCode, stockReceiptGateMessage } from './stockReceiptGate'
@@ -167,6 +171,14 @@ function stockSessionChangesProductImages(request: StockSessionRequest): boolean
   ))
 }
 
+/** Owner, 6 Oct 2026: a discount on a new product is a price, so it needs the price action (lib/productDiscountGate.ts). */
+function refuseDiscountWithoutPrice(user: SessionUser, request: StockSessionRequest): void {
+  if (getActionTier(user, 'products', 'price') === 'none'
+    && request.items.some((line) => line.kind === 'create_receive' && line.product && productDiscountChanged(null, line.product as unknown as Row))) {
+    fail('A product discount needs the product price permission.', 403, 'product_price_edit_required')
+  }
+}
+
 function fail(message: string, status: 400 | 403 | 404 | 409 = 409, code = 'stock_session_rejected', details?: Row): never {
   throw new StockSessionError(message, status, code, details)
 }
@@ -305,6 +317,7 @@ function parseRequest(rawValue: unknown, maxImages: number): StockSessionRequest
     const branchId = integer(expanded('branch_id'), 'branch_id') as number
     const quantity = finite(line.quantity, 'quantity', false) as number
     const receivedDate = date(expanded('received_date'), 'received_date', false) as string
+    if (Date.parse(receivedDate) - Date.parse(businessToday()) > 86_400_000) fail('The date cannot be after today. កាលបរិច្ឆេទមិនអាចនៅក្រោយថ្ងៃនេះទេ។', 400, 'date_in_future')
     const payment = expanded('payment_status')
     if (payment != null && payment !== '' && payment !== 'paid' && payment !== 'credit') fail('payment_status must be paid or credit.', 400, 'invalid_request')
     const paymentStatus = payment === 'paid' || payment === 'credit' ? payment : null
@@ -736,11 +749,7 @@ export async function commitStockSession(env: Env, user: SessionUser, raw: unkno
   if (request.items.some((line) => line.kind === 'create_receive') && getActionTier(user, 'products', 'add') !== 'full') {
     fail('create_receive requires full product-add permission.', 403, 'permission_denied')
   }
-  // Owner, 6 Oct 2026: a discount on a new product is a price, so it needs the price action (lib/productDiscountGate.ts).
-  if (getActionTier(user, 'products', 'price') === 'none'
-    && request.items.some((line) => line.kind === 'create_receive' && line.product && productDiscountChanged(null, line.product as unknown as Row))) {
-    fail('A product discount needs the product price permission.', 403, 'product_price_edit_required')
-  }
+  refuseDiscountWithoutPrice(user, request)
   if (requiresProductImage && getActionTier(user, 'products', 'image') !== 'full') {
     fail('create_receive with images requires full product-image permission.', 403, 'permission_denied')
   }
@@ -793,12 +802,12 @@ export async function commitStockSession(env: Env, user: SessionUser, raw: unkno
   {
     const createLinesForFold = request.items.filter((line) => line.kind === 'create_receive' && line.product)
     if (createLinesForFold.length) {
-      const nameClause = buildInClause('name', [...new Set(createLinesForFold.map((line) => normalizeProductGroupName(line.product?.name)))])
-      const candidates = await db.prepare(`SELECT id,name,barcode FROM products WHERE is_active=1 AND LOWER(TRIM(REPLACE(REPLACE(REPLACE(name,'  ',' '),'  ',' '),'  ',' '))) IN (${nameClause.sql})`).all<Row>(nameClause.params)
+      const candidates = await db.prepare(`SELECT id,name,barcode FROM products WHERE is_active=1 AND LOWER(TRIM(REPLACE(REPLACE(REPLACE(name,'  ',' '),'  ',' '),'  ',' '))) IN (SELECT value FROM json_each(@names))`)
+        .all<Row>({ names: JSON.stringify(createLinesForFold.flatMap((line) => nameSpellings(line.product?.name))) })
       for (const line of createLinesForFold) {
         const product = line.product as CanonicalProduct
         const duplicate = candidates.find((row) =>
-          normalizeProductGroupName(String(row.name)) === normalizeProductGroupName(String(product.name))
+          comparableName(row.name) === comparableName(product.name)
           && barcodeIdentityMatches(row.barcode, product.barcode))
         if (duplicate) createFolds.set(line.line_id, {
           id: Number(duplicate.id), name: String(duplicate.name), barcode: String(duplicate.barcode ?? ''),
@@ -870,6 +879,9 @@ export async function commitStockSession(env: Env, user: SessionUser, raw: unkno
     if (line.batch_id != null) {
       const batch = explicitBatchMap.get(line.batch_id)
       if (!batch || Number(batch.variant_product_id) !== line.product_id) fail(`Received stock ${line.batch_id} does not belong to product ${line.product_id}.`, 409, 'batch_mismatch')
+      // The parser could only defer the supplier: here the date is loaded. A date that names none asks for one, as /adjust and /api/batches do.
+      const gate = stockReceiptGateCode({ isStockIn: line.quantity > 0, supplierName: line.supplier_name, lotSupplierName: batch.supplier_name as string | null, unitCostUsd: line.unit_cost_usd, freeGoods: line.free_goods })
+      if (gate) fail(stockReceiptGateMessage(gate) as string, 400, gate)
     }
   }
 
@@ -897,8 +909,8 @@ export async function commitStockSession(env: Env, user: SessionUser, raw: unkno
   const dateBatchLines = request.items.filter((line) => line.kind === 'receive' && line.batch_id == null)
   const createLines = request.items.filter((line) => line.kind === 'create_receive')
   const stockCreateLines = createLines.filter((line) => line.quantity > 0)
-  const duplicateNameClause = createLines.length
-    ? buildInClause('name', [...new Set(createLines.map((line) => normalizeProductGroupName(line.product?.name)))])
+  const duplicateNames = createLines.length
+    ? JSON.stringify([...new Set(createLines.flatMap((line) => nameSpellings(line.product?.name)))])
     : null
   const imagePaths = [...new Set(createLines.flatMap((line) => {
     const gallery = (line.product?.image_gallery as string[] | undefined) || []
@@ -916,8 +928,8 @@ export async function commitStockSession(env: Env, user: SessionUser, raw: unkno
     Promise.resolve(facts.batches.filter(row => dateBatchLines.some(line => line.product_id === Number(row.variant_product_id)))),
     createLines.length ? sessionColumns(env, db).then(columns => columns.get('products') as Set<string>) : Promise.resolve(new Set<string>()),
     stockCreateLines.length ? db.prepare('SELECT id FROM branches WHERE is_active=1 ORDER BY id').all<Row>() : Promise.resolve([] as Row[]),
-    duplicateNameClause
-      ? db.prepare(`SELECT id,name,barcode,cost_price_usd,cost_price_khr FROM products WHERE is_active=1 AND LOWER(TRIM(REPLACE(REPLACE(REPLACE(name,'  ',' '),'  ',' '),'  ',' '))) IN (${duplicateNameClause.sql})`).all<Row>(duplicateNameClause.params)
+    duplicateNames
+      ? db.prepare(`SELECT id,name,barcode,cost_price_usd,cost_price_khr FROM products WHERE is_active=1 AND LOWER(TRIM(REPLACE(REPLACE(REPLACE(name,'  ',' '),'  ',' '),'  ',' '))) IN (SELECT value FROM json_each(@names))`).all<Row>({ names: duplicateNames })
       : Promise.resolve([] as Row[]),
     rowsIn<Row>(db, imagePaths, 'public_path', 'SELECT id,public_path FROM file_assets'),
     Promise.resolve(facts.baselines),
@@ -960,7 +972,7 @@ export async function commitStockSession(env: Env, user: SessionUser, raw: unkno
   for (const line of createLines) {
     if (createFolds.has(line.line_id)) continue
     const product = line.product as CanonicalProduct
-    const key = `${normalizeProductGroupName(product.name)}${identityBarcodeKey(product.barcode)}`
+    const key = `${comparableName(product.name)}${identityBarcodeKey(product.barcode)}`
     if (identityKeys.has(key)) fail('Two create_receive lines describe the same product identity.', 409, 'duplicate_product')
     identityKeys.add(key)
   }
@@ -978,7 +990,7 @@ export async function commitStockSession(env: Env, user: SessionUser, raw: unkno
       // row), mirroring pickSameIdentityRow. Same rule, same answer as the
       // manual product form and the CSV import.
       const duplicate = duplicateCandidates.find((row) =>
-        normalizeProductGroupName(row.name) === normalizeProductGroupName(product.name)
+        comparableName(row.name) === comparableName(product.name)
         && barcodeIdentityMatches(row.barcode, product.barcode))
       if (duplicate) fail(`"${duplicate.name}" already exists with this barcode.`, 409, 'duplicate_product', { duplicate })
     }
@@ -1106,7 +1118,7 @@ export async function commitStockSession(env: Env, user: SessionUser, raw: unkno
       statements.push(assertion(`NOT EXISTS(SELECT 1 FROM products WHERE is_active=1
         ${barcodeMatch ? `AND ${barcodeMatch.sql}` : ''}
         AND LOWER(TRIM(REPLACE(REPLACE(REPLACE(name,'  ',' '),'  ',' '),'  ',' ')))=@nameKey)`, {
-        ...(barcodeMatch?.params || {}), nameKey: normalizeProductGroupName(product.name),
+        ...(barcodeMatch?.params || {}), nameKey: asStoredName(product.name),
       }))
     }
   }
@@ -1189,7 +1201,7 @@ export async function commitStockSession(env: Env, user: SessionUser, raw: unkno
     const plan = planReceiveBatchStock({
       productId: line.product_id, productClientRequestId: productRequestId, branchId: line.branch_id,
       quantity: line.quantity, expiryDate: line.expiry_date, receivedDate: line.received_date,
-      notes: line.notes, batchId: line.batch_id, supplierId: line.supplier_id,
+      notes: line.notes, noteActor: { id: user.id, name: actorSnapshot(user) }, batchId: line.batch_id, supplierId: line.supplier_id,
       supplierName: line.supplier_name, unitCostUsd: line.unit_cost_usd,
       paymentStatus: line.payment_status, creditDueDate: line.credit_due_date,
       receiptLotTarget: receiptTargets.get(line.line_id),
@@ -1256,7 +1268,7 @@ export async function commitStockSession(env: Env, user: SessionUser, raw: unkno
     SELECT @actor,@name,'stock_session_create','stock_session',id,receipt_json,'stock_session_operations',id,receipt_json
     FROM stock_session_operations WHERE id=@id`, params: { actor: user.id, name: actorSnapshot(user), id: operationId } })
   statements.push({ sql: 'DELETE FROM stock_session_guards', params: {} })
-  const replayStateSql = await stockReplayStateSql(env, true, db)
+  const replayStateSql = await stockReplayStateSql(env, null, db)
   statements.push(...captureReplayState(operationId, replayStateSql, true))
   checkBounds(statements, snapshot)
   try {
@@ -1354,12 +1366,17 @@ const REPLAY_EXPECTED_SQL = `(SELECT json_set(json_extract(payload_json,'$.expec
     WHERE json_extract(rev.value,'$.entity_type') NOT IN (${REPLAY_UNCOMPARED_REVISION_SQL}))))
   FROM undo_snapshots WHERE id=@snapshotId)`
 
-async function stockReplayStateSql(env: Env, memberBranchNamesCaptured = true, db = getDb(env)): Promise<string> {
+// The rows a replay compares whole (pinnedReplayState). `saved` is the postimage they are compared with: a column added to one of these tables since it was
+// saved is no later change of the session, so only the columns the saved rows know are read. scripts/test-saved-rows-and-new-columns-pure.cjs names the tables.
+const REPLAY_WHOLE_ROW_KEYS = ['images', 'members', 'movements'] as const
+
+async function stockReplayStateSql(env: Env, saved: Record<string, Row[]> | null, db = getDb(env)): Promise<string> {
   const fields: string[] = []
   for (const [key, [table, where]] of Object.entries(REPLAY_TABLES)) {
     const displayOnly = REPLAY_DISPLAY_ONLY_COLUMNS[key] ?? []
+    const savedRow = (REPLAY_WHOLE_ROW_KEYS as readonly string[]).includes(key) ? saved?.[key]?.[0] : undefined
     const columns = [...((await sessionColumns(env, db)).get(table) as Set<string>)]
-      .filter(column => memberBranchNamesCaptured || key !== 'members' || column !== 'branch_name')
+      .filter(column => !savedRow || Object.prototype.hasOwnProperty.call(savedRow, column))
       .filter(column => !displayOnly.includes(column)).sort()
     // Keep each json_object below SQLite's older function-argument ceiling.
     let row = "json('{}')"
@@ -1503,6 +1520,12 @@ export async function replayStockSession(env: Env, user: SessionUser, direction:
   if (request.items.some(line => line.quantity > 0) && getActionTier(user, 'inventory', 'adjust') !== 'full') fail('Inventory adjust permission is required.', 403)
   if (request.items.some(line => line.kind === 'create_receive') && getActionTier(user, 'products', 'add') !== 'full') fail('Product add permission is required to reverse this session.', 403)
   if (stockSessionChangesProductImages(request) && getActionTier(user, 'products', 'image') !== 'full') fail('Product image permission is required to reverse this session.', 403)
+  // A redo receives again: a cost or a discount in the session needs the right that entering it needed. An unset cost is not an entered one.
+  if (direction === 'redo') {
+    const entered = request.items.map(({ unit_cost_usd: cost, ...line }) => (cost == null ? line : { ...line, unit_cost_usd: cost }))
+    if (hasAcquisitionCostInput({ items: entered }, user)) fail('Entering receipt costs needs Edit product costs.', 403, 'product_cost_edit_required')
+    refuseDiscountWithoutPrice(user, request)
+  }
   const targetStatus = direction === 'undo' ? 'redoable' : 'undoable'
   const expectedStatus = direction === 'undo' ? 'undoable' : 'redoable'
   if (Number(op.generation) === generation + 1 && op.status === targetStatus) return
@@ -1517,8 +1540,7 @@ export async function replayStockSession(env: Env, user: SessionUser, direction:
   if (!Array.isArray(expectedMembers) || expectedMembers.length !== members.length) fail('Stock session member postimages are incomplete.')
   const memberBranchNamesCaptured = expectedMembers.some(row => Object.prototype.hasOwnProperty.call(row, 'branch_name'))
   if (memberBranchNamesCaptured && expectedMembers.some(row => !Object.prototype.hasOwnProperty.call(row, 'branch_name'))) fail('Stock session member postimages have inconsistent branch labels.')
-  // Pre-0226 postimages omit this display field; replay never rewrites member labels.
-  const stateSql = await stockReplayStateSql(env, memberBranchNamesCaptured, db)
+  const stateSql = await stockReplayStateSql(env, snapshot.expected as Record<string, Row[]>, db)
   // REVERT-SET (owner, 6 Oct 2026: "Revert should fully revert, never leaves a
   // stock effect behind"; lead: an Undo is refused only when later movements
   // took the units it needs, never by exact quantity). The session's recorded
@@ -1544,9 +1566,17 @@ export async function replayStockSession(env: Env, user: SessionUser, direction:
   // The stock rows the session moved, and by how much this replay moves them back or again.
   type StockChange = { key: 'branchStock' | 'branchBatchStock'; row: Row; original: Row | undefined; change: number }
   const stockChanges: StockChange[] = []
+  // The postimage holds these products' and dates' rows at EVERY branch, the preimage only those the lines
+  // name. A row no line of this session named is another branch's own stock, not one the session created:
+  // it is left alone, whatever the two images say. A product the session created is its own at every branch
+  // (its empty rows were seeded with it).
+  const place = (key: 'branchBatchStock' | 'branchStock', row: Row) => `${key}:${num(key === 'branchStock' ? row.product_id : row.batch_id)}:${num(row.branch_id)}`
+  const named = new Set(expectedMembers.flatMap(member => [place('branchStock', member), place('branchBatchStock', member)]))
+  const createdHere = new Set(expectedMembers.filter(member => num(member.product_created) === 1).map(member => num(member.product_id)))
   // Lots first, so a shortage names the received date before the branch total.
   for (const key of ['branchBatchStock', 'branchStock'] as const) {
     for (const row of after[key] || []) {
+      if (!named.has(place(key, row)) && !(key === 'branchStock' && createdHere.has(num(row.product_id)))) continue
       const original = originalOf(key, row)
       const delta = num(row.quantity) - num(original?.quantity)
       if (Math.abs(delta) < 1e-9 && original) continue
@@ -1625,7 +1655,7 @@ export async function replayStockSession(env: Env, user: SessionUser, direction:
           statements.push(assertion(`NOT EXISTS(SELECT 1 FROM products WHERE id<>@product AND is_active=1
             ${barcodeMatch ? `AND ${barcodeMatch.sql}` : ''}
             AND LOWER(TRIM(REPLACE(REPLACE(REPLACE(name,'  ',' '),'  ',' '),'  ',' ')))=@nameKey)`, {
-            ...(barcodeMatch?.params || {}), product: row.id, nameKey: normalizeProductGroupName(row.name),
+            ...(barcodeMatch?.params || {}), product: row.id, nameKey: asStoredName(row.name),
           }))
         }
         const written = sessionWrittenColumns(key, row, original)

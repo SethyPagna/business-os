@@ -52,6 +52,7 @@ const dbLib = loadTs('lib/db.ts', { './importMaintenanceFence': {
     ImportMaintenanceFenceError: class ImportMaintenanceFenceError extends Error {},
   } })
 const realProductWrites = loadTs('lib/productWrites.ts', {
+  './conflictControl': loadTs('lib/conflictControl.ts'),
   './stockMutationReceipt': loadTs('lib/stockMutationReceipt.ts', { './schemaObjectProbe': require('./harness/schema_object_probe.cjs') }),
   './catalogCostRecompute': loadTs('lib/catalogCostRecompute.ts', { './moneyPrecision': loadTs('lib/moneyPrecision.ts') }),
   './db': dbLib,
@@ -166,6 +167,9 @@ function loadReviewApply(state, updateChanges = 1) {
   }
   const productWrites = {
     readProductMoneyPlan: realProductWrites.readProductMoneyPlan,
+    // Field clashes are proved on the real routes by test-product-edit-clash-pure.cjs; no case here queues one.
+    queuedProductEditClashes: async () => ({ clashes: [], stored: {} }),
+    productClashSentence: () => '',
     createProductWithInitialStock: async (_env, body, required, maxImages, approval) => runNativeCreate(state, body, required, maxImages, approval),
     updateRow: async (_env, _table, _id, body) => { state.updated.push({ ...body }); return updateChanges },
     defaultBranchId: async () => 1,
@@ -175,6 +179,7 @@ function loadReviewApply(state, updateChanges = 1) {
     foldBarcodeInput: () => {}, // the barcode fold is proved by test-barcode-write-fold-pure.cjs; no case here carries a barcode
   }
   return loadTs('lib/reviewApply.ts', {
+    './stockReason': loadTs('lib/stockReason.ts'),
     // Real module: an approved plan-less cost edit records its typed-cost entry (U-cost).
     './catalogCostRecompute': loadTs('lib/catalogCostRecompute.ts', { './moneyPrecision': loadTs('lib/moneyPrecision.ts') }),
     './db': { ...dbLib, getDb: () => db },

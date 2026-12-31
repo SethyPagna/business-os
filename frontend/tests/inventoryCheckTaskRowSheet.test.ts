@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { actionIn, createTasksWorld, open, openSheet, pack, sheetOf, sheetOpen, task, taskRowOf, viewerUser, type BoardTask, type Surface } from './inventoryCheckTasksWorld.ts'
 import { forgetDeviceDrafts } from './inventoryCheckDeviceDrafts.ts'
 
-// The count tasks page (owner A195 and A198, 25 Dec 2026): one short row per task (number, state, the one main button, one "..."), one sheet for a press anywhere on the row
-// (a bottom sheet on a phone, the shared dialog on a PC), the reason when Approve is greyed, and inside a task Back and "..." before the search.
+// The count tasks page (owner A195 and A198, 25 Dec 2026): one short row per task (number, state, the one main button, Hand back since 29 Dec, one "..."), one sheet for a press
+// anywhere on the row (a bottom sheet on a phone, the shared dialog on a PC), the reason when Approve is greyed, and inside a task Back and "..." before the search.
 const world = await createTasksWorld()
 const fill = (text: string, values: Record<string, string | number>) => Object.entries(values).reduce((out, [key, value]) => out.replace(`{${key}}`, String(value)), text)
 const classOf = (node: { getAttribute: (name: string) => string | null }) => node.getAttribute('class') ?? ''
@@ -13,8 +13,8 @@ const order = (surface: Surface) => surface.findAll(() => true)
 const indexOf = (surface: Surface, node: unknown) => order(surface).indexOf(node as never)
 
 const board = (): BoardTask[] => [
-  task('wait', { task_no: 5, total: 20, done: 20, approval_state: 'waiting', can_approve: true, picked_up_by: 'sok', can_pickup: false, can_release: true, can_close: true }),
-  task('own', { task_no: 4, total: 20, done: 20, approval_state: 'waiting', can_approve: false, approve_blocked: 'own_count', picked_up_by: 'dara', can_pickup: false, can_release: true, can_close: false }),
+  task('wait', { task_no: 5, total: 20, done: 20, approval_state: 'waiting', can_approve: true, picked_up_by: 'sok', can_pickup: false, can_release: true, can_recount: true, can_close: true }),
+  task('own', { task_no: 4, total: 20, done: 20, approval_state: 'waiting', can_approve: false, approve_blocked: 'own_count', picked_up_by: 'dara', can_pickup: false, can_release: true, can_recount: true, can_close: false }),
   task('free', { task_no: 6, total: 4, done: 0, can_close: true }),
   task('held', { task_no: 7, total: 4, done: 2, picked_up_by: 'dara', can_pickup: false, can_release: true, can_close: true }),
   task('done', { task_no: 3, total: 4, done: 4, status: 'closed', closed_at: '2026-11-18T09:00:00.000Z', can_pickup: false, at_close: true }),
@@ -40,15 +40,64 @@ const shapeOf = (node: ReturnType<typeof sheetOf>) => {
 
 world.user = viewerUser('admin')
 
-// ---- the row: number then state, the one main button and one "...", nothing else; the amber row is the one that needs approval ----
+// ---- Hand back is on the row (owner, 29 Dec 2026): beside "...", when the Worker lets this viewer hand the task back and it is not waiting for approval; it asks what the sheet's button asks ----
+{
+  const red: string[] = []
+  const check = async (what: string, run: () => unknown) => { try { await run() } catch (error) { red.push(`${what}: ${(error as Error).message.split('\n')[0]}`) } }
+  for (const language of ['en', 'km'] as const) {
+    const words = pack(language)
+    world.language = language; reset()
+    world.board = [...board(),
+      task('theirs', { task_no: 8, picked_up_by: 'dara', can_pickup: false, can_release: false }),
+      task('sent', { task_no: 9, done: 4, approval_state: 'waiting', picked_up_by: 'boss', mine: true, can_pickup: false, can_release: true }),
+    ]
+    open('tasks')
+    const surface = await world.mount()
+    const handBack = (id: string) => actionIn(surface, taskRowOf(surface, id), 'release')
+    await check(`${language}: Hand back is on the row of a held task`, () => {
+      assert.deepEqual(actionsIn(taskRowOf(surface, 'held')), ['release', 'more'])
+      const button = handBack('held')!
+      assert.equal(button.tagName, 'BUTTON')
+      assert.equal(button.textContent, words.inventory_check_task_release, 'with the word')
+      assert.equal(button.getAttribute('aria-label'), words.inventory_check_task_release); assert.equal(button.getAttribute('title'), words.inventory_check_task_release)
+      assert.ok(button.querySelectorAll('svg').length === 1 && /\blucide-undo-?2\b/.test(classOf(button.querySelectorAll('svg')[0])), 'and the Undo2 icon')
+      for (const token of ['btn-secondary', 'min-h-11', 'lg:min-h-10']) assert.ok(classOf(button).split(/\s+/).includes(token), `a small secondary button, as tall as its neighbours: ${token}`)
+    })
+    await check(`${language}: no Hand back where the Worker does not allow it`, () => {
+      assert.ok(handBack('held'), 'positive control: a task that may be handed back has it')
+      for (const id of ['theirs', 'free', 'done']) assert.equal(handBack(id), null, `${id}: can_release is false`)
+    })
+    await check(`${language}: no Hand back on a task that waits for approval`, () => {
+      assert.ok(handBack('held'), 'positive control: a task that does not wait has it')
+      for (const id of ['wait', 'own', 'sent']) assert.equal(handBack(id), null, `${id}: waits, though can_release is true`)
+    })
+    await check(`${language}: Hand back asks its review, not the sheet, and the confirmation releases that task`, async () => {
+      const button = handBack('held')
+      assert.ok(button, 'Hand back is on the row')
+      await surface.click(button)
+      assert.equal(sheetOpen(surface), false, 'the row\'s sheet does not open')
+      assert.ok(surface.text().includes(words.inventory_check_task_release_review_title), 'the review of the sheet\'s Hand back')
+      assert.equal(world.count('release'), 0, 'nothing is sent before the answer')
+      await surface.click(surface.findAll(node => node.tagName === 'BUTTON' && node.textContent === words.inventory_check_task_release).at(-1)!)
+      assert.deepEqual(world.ofRoute('release').map(call => call.params.id), ['held'])
+      assert.equal(sheetOpen(surface), false)
+      assert.deepEqual(actionsIn(taskRowOf(surface, 'held')), ['pickup', 'more'], 'the task is free again')
+    })
+    await surface.unmount()
+  }
+  world.language = 'en'
+  assert.deepEqual(red, [], `Hand back on the row:\n${red.join('\n')}`)
+}
+
+// ---- the row: number then state, its buttons and one "...", nothing else; the amber row is the one that needs approval ----
 for (const language of ['en', 'km'] as const) {
   const words = pack(language)
   world.language = language; reset(); open('tasks')
   const surface = await world.mount()
-  assert.deepEqual(actionsIn(taskRowOf(surface, 'wait')), ['approve', 'more'], `${language}: a task that waits: Approve and "...", nothing else`)
-  assert.deepEqual(actionsIn(taskRowOf(surface, 'own')), ['approve', 'more'], `${language}: own count: Approve is drawn, greyed`)
+  assert.deepEqual(actionsIn(taskRowOf(surface, 'wait')), ['approve', 'recount', 'more'], `${language}: a task that waits: Approve, Hand back for a recount and "..."`)
+  assert.deepEqual(actionsIn(taskRowOf(surface, 'own')), ['approve', 'recount', 'more'], `${language}: own count: Approve is drawn, greyed`)
   assert.deepEqual(actionsIn(taskRowOf(surface, 'free')), ['pickup', 'more'], `${language}: nobody holds it: Pick up and "..."`)
-  assert.deepEqual(actionsIn(taskRowOf(surface, 'held')), ['more'], `${language}: someone holds it: only "..."`)
+  assert.deepEqual(actionsIn(taskRowOf(surface, 'held')), ['release', 'more'], `${language}: someone holds it: Hand back and "..."`)
   assert.deepEqual(actionsIn(taskRowOf(surface, 'done')), ['more'], `${language}: a closed task: only "..."`)
   assert.equal(actionIn(surface, taskRowOf(surface, 'own'), 'approve')!.getAttribute('aria-disabled'), 'true', `${language}: the greyed Approve says it is off`)
   assert.equal(actionIn(surface, taskRowOf(surface, 'wait'), 'approve')!.getAttribute('aria-disabled'), null)
@@ -68,7 +117,7 @@ for (const language of ['en', 'km'] as const) {
   for (const id of ['wait', 'own']) {
     const row = taskRowOf(surface, id)
     assert.equal(row.getAttribute('data-task-attention'), '', `${language} ${id}: marked for attention`)
-    assert.ok(/\bbg-amber-50\b/.test(classOf(row)) && /\bborder-l-4\b/.test(classOf(row)) && /\bborder-amber-400\b/.test(classOf(row)), `${language} ${id}: amber tint and amber left edge`)
+    assert.ok(/\bbg-amber-50\b/.test(classOf(row)) && /\bborder-l-4\b/.test(classOf(row)) && /\bborder-l-amber-400\b/.test(classOf(row)), `${language} ${id}: amber tint and amber left edge`)
     assert.equal(row.querySelector('[data-task-waiting]')!.textContent, words.inventory_check_task_waiting, `${language} ${id}: the one word for the state`)
   }
   for (const id of ['free', 'held', 'done']) {
@@ -119,8 +168,8 @@ phone(false)
   reset(); open('tasks')
   const surface = await world.mount()
   const buttonsFor = async (id: string) => { const sheet = await openSheet(surface, id); const found = actionsIn(sheet); await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === en.close, 'close')); return found }
-  assert.deepEqual(await buttonsFor('wait'), ['approve', 'details', 'release', 'close', 'history'])
-  assert.deepEqual(await buttonsFor('own'), ['approve', 'details', 'release', 'close', 'history'], 'the two the rule greys stay in place')
+  assert.deepEqual(await buttonsFor('wait'), ['approve', 'details', 'recount', 'close', 'history'], 'a sent count is handed back for a recount, not merely let go of')
+  assert.deepEqual(await buttonsFor('own'), ['approve', 'details', 'recount', 'close', 'history'], 'the two the rule greys stay in place')
   assert.deepEqual(await buttonsFor('free'), ['pickup', 'details', 'close', 'history'])
   assert.deepEqual(await buttonsFor('held'), ['details', 'release', 'close', 'history'])
   assert.deepEqual(await buttonsFor('done'), ['details', 'history'])
@@ -142,6 +191,8 @@ phone(false)
   world.details.set('held', { stock_differences: [{ product_id: 6, name: 'Soap', moved_since_count: false }, { product_id: 6, name: 'Soap', moved_since_count: false }, { product_id: 8, name: 'Oil', moved_since_count: true }] })
   open('tasks')
   const surface = await world.mount()
+  // The waiting rows read their own details once on arrival (the "Stock changed" line); what follows counts the sheet's reads.
+  await surface.settle(); world.reset()
   const sheet = await openSheet(surface, 'held')
   const row = sheet.querySelectorAll('[data-task-detail-row]').find(node => node.getAttribute('data-task-detail-row') === 'differences')!
   assert.equal(row.textContent, `${en.inventory_check_issue}1`, 'one product differs (a moved one needs a new count, not a difference)')
@@ -160,6 +211,7 @@ phone(false)
   world.details.set('free', { events: [{ at: '2026-11-18T03:00:00.000Z', code: 'issued', by: 'boss' }] })
   open('tasks')
   const surface = await world.mount()
+  await surface.settle(); world.reset()
   await openSheet(surface, 'free')
   assert.equal(sheetOf(surface, 'free').querySelectorAll('[data-task-event]').length, 0, 'no history until it is asked for')
   await surface.click(actionIn(surface, sheetOf(surface, 'free'), 'history')!)

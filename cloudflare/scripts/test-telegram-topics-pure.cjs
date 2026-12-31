@@ -71,7 +71,7 @@ const dbProxy = { getDb: (env) => dbHolder.current.getDb(env) }
 const salesAnalytics = loadReal('lib/salesAnalytics.ts', { './saleStatusResolution': require('./harness/sale_status_resolution.cjs'), './schemaProbe': schemaProbeReal, './db': dbProxy, './removalLosses': loadReal('lib/removalLosses.ts'), './businessDateWindow': businessDateWindow, ...analyticsPrecision })
 const lowStockRule = loadReal('lib/lowStockSettings.ts', { './db': dbProxy })
 const lowStockStub = { ...lowStockRule, loadLowStockConfig: async () => lowStockRule.DEFAULT_LOW_STOCK_CONFIG }
-const shiftReconciliation = loadReal('lib/shiftReconciliation.ts', { './db': dbProxy, './salesAnalytics': salesAnalytics, './nativeSaleChange': nativeSaleChange, './paymentMethodRegistry': loadReal('lib/paymentMethodRegistry.ts') })
+const shiftReconciliation = loadReal('lib/shiftReconciliation.ts', { './saleStatusResolution': require('./harness/sale_status_resolution.cjs'), './db': dbProxy, './salesAnalytics': salesAnalytics, './nativeSaleChange': nativeSaleChange, './paymentMethodRegistry': loadReal('lib/paymentMethodRegistry.ts') })
 
 // A minimal real SQLite db: empty sales/fees/inventory tables so dayStats and
 // getSalesTotals run their real SQL (COALESCE handles the zero rows) plus a
@@ -158,9 +158,9 @@ const baseSettings = [
   // (returns joined 27 Sep 2026: customer returns got their own family)
   assert.deepEqual([...bare.TELEGRAM_TOPIC_KEYS].sort(), [
     'telegram_topic_alerts', 'telegram_topic_expenses', 'telegram_topic_reports', 'telegram_topic_returns',
-    'telegram_topic_sales', 'telegram_topic_shift', 'telegram_topic_stock', 'telegram_topic_status',
+    'telegram_topic_sales', 'telegram_topic_shift', 'telegram_topic_stock', 'telegram_topic_status', 'telegram_topic_system',
   ].sort())
-  console.log('PASS TELEGRAM_TOPIC_KEYS: the eight settings keys the UI, backend validation, and config reader all share')
+  console.log('PASS TELEGRAM_TOPIC_KEYS: the nine settings keys the UI, backend validation, and config reader all share')
 
   // ---- 3-5. every outbound send path carries the right topic, or none -----
   const realFetch = globalThis.fetch
@@ -337,7 +337,7 @@ const baseSettings = [
     assert.equal(attempts[0].body.chat_id, '-100888', 'and so does the chat')
     await run(baseSettings.filter((row) => row.key !== 'telegram_topic_alerts'))
     assert.ok(!('message_thread_id' in attempts[0]), 'no Alerts topic configured: General, no thread key at all')
-    assert.ok(!attempts[0].hasSignal, 'a plain send carries no timeout signal')
+    assert.ok(attempts[0].hasSignal, 'a plain send gives up after a while too')
 
     // -- the switch: on when unset, off only when set to false -----------------------
     for (const [value, expected] of [[undefined, true], ['true', true], ['', true], ['false', false], ['FALSE', false], [' false ', false]]) {
@@ -401,16 +401,15 @@ const baseSettings = [
     // An AMBIGUOUS failure -- Telegram may already have taken the message -- is never retried.
     await assert.rejects(() => run(baseSettings, retry, [new TypeError('Network connection lost')]), /Network connection lost/)
     assert.equal(attempts.length, 1, 'a network error is not retried')
-    await assert.rejects(() => run(baseSettings, retry, [Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' })]), /timeout/)
+    await assert.rejects(() => run(baseSettings, retry, [Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' })]), (error) => error.code === 'telegram_no_answer' && /may still arrive/.test(error.message))
     assert.equal(attempts.length, 1, 'a timeout is not retried')
     await assert.rejects(() => run(baseSettings, retry, [answer(400, '{"description":"Bad Request: chat not found"}')]), /\(400\)/)
     assert.equal(attempts.length, 1, 'a 400 is not retried')
-    // The default is unchanged: no flag, no retry, no signal.
+    // Without the flag there is no retry.
     await assert.rejects(() => run(baseSettings, {}, [answer(429, '{"parameters":{"retry_after":0}}')]), /\(429\)/)
     assert.equal(attempts.length, 1, 'without retryOnce a 429 is final, as before')
     await assert.rejects(() => run(baseSettings, undefined, [answer(500)]), /\(500\)/)
     assert.equal(attempts.length, 1, 'without retryOnce a 500 is final, as before')
-    assert.ok(!attempts[0].hasSignal)
     // The deleted-topic fallback still works for a retrying send, and a retry is not spent on it.
     assert.equal(await run(baseSettings, retry, [answer(400, '{"description":"Bad Request: message thread not found"}')]), true)
     assert.equal(attempts.length, 2)

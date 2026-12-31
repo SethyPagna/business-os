@@ -1,6 +1,6 @@
 'use strict'
 // S10 (11 Nov D1 audit): GET /api/categories and /api/units built their list from a GROUP BY over every product (about 17k rows) on every call. They are now cached
-// under the products and lookups versions for getPlanLimits(env).productListCacheSeconds, and every writer of a lookup row advances the lookups version
+// under the products and lookups versions for getPlanLimits(env).catalogVocabularyCacheSeconds, and every writer of a lookup row advances the lookups version
 // (create, the rename "copy" path, rename/merge, delete). Product writers that can introduce or retire a category or unit already advance `products`.
 //
 // End to end on the real Worker (Miniflare, every migration applied, real session): after EVERY writer the next read equals what a fresh computation returns

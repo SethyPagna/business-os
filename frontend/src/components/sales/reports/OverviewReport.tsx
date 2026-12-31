@@ -26,6 +26,7 @@ import ReceiptSheet, { type ReceiptBlock } from './ReceiptSheet.tsx'
 import ReportFrame, { useReportData } from './ReportFrame.tsx'
 import {
   buildIncomeStatement,
+  hasRemovalLosses,
   delta,
   formatSignedPct,
   normalizeTotals,
@@ -42,6 +43,8 @@ import {
   type StatementLine,
 } from './reportModel.ts'
 import { exportMenuItems, rangeSubtitle, type ReportViewProps } from './reportTypes.ts'
+import { useIncludeLosses } from '../../../utils/lossView.ts'
+import IncludeLossesSwitch from '../../shared/IncludeLossesSwitch.tsx'
 
 interface ReturnsTotals { count: number; refund_usd: number }
 interface ExpenseTotals { count: number; amount_usd: number; amount_khr: number }
@@ -70,6 +73,7 @@ export default function OverviewReport(p: ReportViewProps) {
   const expenses = data?.expenses?.totals || null
   const prevExpenses = compare ? data?.expenses?.previous || null : null
 
+  const includeLosses = useIncludeLosses()
   const lines = useMemo(
     () =>
       buildIncomeStatement({
@@ -78,9 +82,10 @@ export default function OverviewReport(p: ReportViewProps) {
         expenses: expenses ? { usd: num(expenses.amount_usd), khr: num(expenses.amount_khr) } : null,
         prevExpenses: prevExpenses ? { usd: num(prevExpenses.amount_usd), khr: num(prevExpenses.amount_khr) } : null,
         profitMode: options.profitMode,
+        includeLosses,
         khrToUsd: p.khrToUsd,
       }),
-    [sales, prevSales, expenses, prevExpenses, options.profitMode, p.khrToUsd],
+    [sales, prevSales, expenses, prevExpenses, options.profitMode, includeLosses, p.khrToUsd],
   )
 
   const groupLabel = (g: StatementGroup) => statementGroupLabel(g, tr)
@@ -248,6 +253,8 @@ export default function OverviewReport(p: ReportViewProps) {
           text: tr('rpt_hint_overview', 'Revenue = net sales of recognized sales minus refunds; tax and delivery are excluded. Cost and profit need View product costs.'),
         }}
         menuAction={p.canExport() ? <ReportExportMenu label={tr('export', 'Export')} items={exportMenuItems(tr, p.canExport, exportCsv, exportPrint, { csv: <Download className="h-3.5 w-3.5" />, print: <Printer className="h-3.5 w-3.5" /> })} /> : null}
+        secondaryLabel={tr(view.labelKey, view.fallback)}
+        secondaryActions={hasRemovalLosses(sales) ? <IncludeLossesSwitch tr={tr} /> : null}
         error={state.error}
         onRetry={state.reload}
         retryLabel={tr('retry', 'Retry')}

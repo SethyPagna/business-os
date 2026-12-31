@@ -34,6 +34,7 @@ const portal = load('routes/portal.ts', {
   '../lib/anonymousCustomer': anonymousCustomer,
   '../lib/safeLinkUrl': load('lib/safeLinkUrl.ts'),
   '../lib/portalText': load('lib/portalText.ts'),
+  '../lib/portalSocialAccountsStore': load('lib/portalSocialAccountsStore.ts', { './portalSocialAccounts': load('lib/portalSocialAccounts.ts') }),
   '../lib/productPlan': { planHasFeature: () => true },
 })
 const permissionsModule = load('lib/permissions.ts')
@@ -67,11 +68,12 @@ const contactsWrite = load('routes/contacts.ts', {
   '../lib/conflictControl': load('lib/conflictControl.ts'),
   '../lib/contactDuplicates': contactDuplicates,
   '../lib/phone': phone,
-  '../lib/audit': { changedFields: () => null, auditChangeColumns: () => ({ old_value: null, new_value: null }), isSecretShapedAuditKey: () => false, audit: async () => {} },
+  '../lib/audit': { changedFields: () => null, auditChangeColumns: () => ({ old_value: null, new_value: null }), isSecretShapedAuditKey: () => false, audit: async () => {}, buildAuditStatement: () => ({ sql: 'SELECT 1', params: {} }) },
   '../lib/cache': { bumpVersion: async () => {}, bumpVersions: async () => {} },
   '../durable-objects/broadcastHub': { broadcast: async () => {} },
   '../lib/actorSnapshot': { actorSnapshot: () => ({}) },
 }).default
+const batchCode = load('lib/batchCode.ts')
 const imports = load('lib/importEngine.ts', {
   './phoneWriteGuard': require('./harness/phone_real_modules.cjs').phoneModule('./phoneWriteGuard'),
   './phoneAccess': require('./harness/phone_real_modules.cjs').phoneModule('./phoneAccess'),
@@ -79,7 +81,8 @@ const imports = load('lib/importEngine.ts', {
   './contactOptions': contactOptions,
   './contactDuplicates': contactDuplicates,
   './phone': phone,
-  './batchCode': load('lib/batchCode.ts'),
+  './batchCode': batchCode,
+  './importDates': load('lib/importDates.ts', { './batchCode': batchCode, './importQuantities': load('lib/importQuantities.ts') }),
   './searchMatch': load('lib/searchMatch.ts'),
 })
 async function main() {
@@ -179,8 +182,9 @@ async function main() {
   const code = ts.transpileModule(applyBody, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
   const statements = []
   const guardedGroups = []
-  new Function('job', 'actionable', 'statements', 'guardedGroups', 'nowIso', 'contactDuplicateWriteGuardStatement', 'collectContactPhones', 'CONTACT_IMPORT_COLUMNS', code)(
-    { type: 'customers' }, [{ action: 'update', existingId: 1, expectedUpdatedAt: updated[0].expectedUpdatedAt, data: { name: 'Member updated', phone: '012 345 678', phone_normalized: '012345678', address: null, notes: null, email: null, membership_number: 'REPLACE2', gender: null } }], statements, guardedGroups, '2026-09-05 12:00:00', contactDuplicates.contactDuplicateWriteGuardStatement, contactDuplicates.collectContactPhones, imports.CONTACT_IMPORT_COLUMNS,
+  new Function('job', 'actionable', 'statements', 'guardedGroups', 'nowIso', 'contactDuplicateWriteGuardStatement', 'collectContactPhones', 'collectAllContactPhones', 'CONTACT_IMPORT_COLUMNS', 'contactImportHistoryStatement', 'importCostActor', 'jobId', code)(
+    { type: 'customers' }, [{ action: 'update', existingId: 1, expectedUpdatedAt: updated[0].expectedUpdatedAt, data: { name: 'Member updated', phone: '012 345 678', phone_normalized: '012345678', address: null, notes: null, email: null, membership_number: 'REPLACE2', gender: null } }], statements, guardedGroups, '2026-09-05 12:00:00', contactDuplicates.contactDuplicateWriteGuardStatement, contactDuplicates.collectContactPhones, contactDuplicates.collectAllContactPhones, imports.CONTACT_IMPORT_COLUMNS,
+    () => null, { id: null, name: null }, 'job', // the history row has its own test: test-notes-kept-contact-import-pure.cjs
   )
   for (const statement of statements) await db.prepare(statement.sql).run(statement.params)
   for (const group of guardedGroups) for (const statement of group) await db.prepare(statement.sql).run(statement.params)
@@ -193,8 +197,9 @@ async function main() {
   raw.prepare("INSERT INTO customers (id,name,updated_at) VALUES (9901,'Import Before','2026-09-08 00:00:00')").run()
   const staleImport = await imports.classifyContacts(db, 'customers', [{ name: 'Import Before', notes: 'stale overwrite' }])
   const staleGroups = []
-  new Function('job', 'actionable', 'statements', 'guardedGroups', 'nowIso', 'contactDuplicateWriteGuardStatement', 'collectContactPhones', 'CONTACT_IMPORT_COLUMNS', code)(
-    { type: 'customers' }, staleImport, [], staleGroups, '2026-09-08 00:00:02', contactDuplicates.contactDuplicateWriteGuardStatement, contactDuplicates.collectContactPhones, imports.CONTACT_IMPORT_COLUMNS,
+  new Function('job', 'actionable', 'statements', 'guardedGroups', 'nowIso', 'contactDuplicateWriteGuardStatement', 'collectContactPhones', 'collectAllContactPhones', 'CONTACT_IMPORT_COLUMNS', 'contactImportHistoryStatement', 'importCostActor', 'jobId', code)(
+    { type: 'customers' }, staleImport, [], staleGroups, '2026-09-08 00:00:02', contactDuplicates.contactDuplicateWriteGuardStatement, contactDuplicates.collectContactPhones, contactDuplicates.collectAllContactPhones, imports.CONTACT_IMPORT_COLUMNS,
+    () => null, { id: null, name: null }, 'job', // the history row has its own test: test-notes-kept-contact-import-pure.cjs
   )
   raw.prepare("UPDATE customers SET name='Import Concurrent', updated_at='2026-09-08 00:00:01' WHERE id=9901").run()
   await assert.rejects(() => db.batch(staleGroups[0]), /malformed JSON/, 'a contact import update aborts if its freshly classified row changes before apply')

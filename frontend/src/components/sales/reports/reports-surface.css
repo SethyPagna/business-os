@@ -148,19 +148,12 @@
      -- the only mount point in the app -- always passes `embedded`. The
      padded branch was dead code, so below 768px (where the first
      `padding-inline` media query starts) the hub had NO horizontal padding
-     at all. The app shell's `<main>` pads by `env(safe-area-inset-left)`,
-     but that inset is 0px in portrait, which is exactly how a phone holds a
-     PWA -- so on an iPhone in standalone mode nothing stood between the
-     report and the rounded display edge. The fork is gone from the TSX; the
-     gutter lives here, where it can also carry the inset.
+     at all. The fork is gone from the TSX; the gutter lives here.
 
-     `max()`, not `+`: <main> already pads by the physical inset below md, so
-     adding it again would double it in landscape. This is a FLOOR -- 12px of
-     design gutter normally, the notch inset if that is ever larger (e.g. if
-     this surface is ever hosted outside that shell). The 0px fallbacks
-     matter: a bare `env()` is invalid on a browser without the feature and
-     would drop the whole declaration, reproducing the bug on desktop. */
-  padding-inline: max(12px, env(safe-area-inset-left, 0px)) max(12px, env(safe-area-inset-right, 0px));
+     Only the gutter: the room for an iPhone's island is left by the shell
+     (the menu at the left, App.tsx's <main> at the right) at every width, so
+     adding it here would leave it twice (tests/sideInsets.test.ts). */
+  padding-inline: 12px;
   padding-block: 8px;
 }
 
@@ -235,7 +228,7 @@
    size, per the same message. */
 .report-segment {
   min-width: 0;
-  border: 1px solid var(--ui-line);
+  border: 1px solid var(--ui-line-2);
   border-radius: var(--ui-radius-lg);
   background: var(--ui-surface);
   padding: 5px 7px;
@@ -516,31 +509,20 @@
 .reports-mobile-actions > span > button { width: 44px; min-width: 44px; height: 44px; }
 .reports-mobile-show { width: auto; min-width: 5.5rem; min-height: 44px; padding-inline: 16px; }
 
-.reports-desktop-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.reports-desktop-primary { flex-direction: row; flex-wrap: wrap; max-width: 100%; }
-.reports-desktop-primary > :first-child { flex: 0 1 auto; }
-/* The date box and the presets share a row where both fit; the presets scroll in what is left. */
-.reports-desktop-controls > .chip-rail { min-width: 0; flex: 1 1 14rem; }
+/* Search, dates and quick ranges are one short row (owner, 30 Dec: more room for the report); the ranges that do not fit are behind "...". */
+.reports-desktop-controls { position: sticky; top: 0; z-index: var(--z-sticky); display: flex; align-items: center; gap: 8px; }
+.reports-desktop-search { min-width: 6rem; flex: 1 1 9rem; max-width: 16rem; }
+.reports-desktop-controls > .chip-rail { min-width: 0; flex: 2 1 8rem; }
 
 @media (max-width: 359px) {
   .reports-mobile-range { font-size: 12px; gap: 4px; padding-inline: 8px; }
 }
 
 /* Embedded reports need a gutter beside the sidebar at tablet widths too.
-   Keep phone density unchanged; wider desktops retain the larger gutter below.
-
-   EVERY tier repeats the `max(..., env(...))` floor, and that repetition is
-   load-bearing rather than defensive. `padding-inline` is a single property:
-   a tier that re-states it as a bare `clamp()` REPLACES the base rule's
-   floored value, so the safe-area inset would be paid below 768px and dropped
-   above it. And 768px is exactly where <main> stops paying it too
-   (App.tsx:1943 `pl-[env(safe-area-inset-left)] ... md:pl-0 md:pr-0`), while
-   the only orientation with a non-zero left/right inset -- landscape -- puts
-   every modern iPhone at >=812px. Bare clamps here reproduced the
-   "very left edged" report one media query higher up. */
+   Keep phone density unchanged; wider desktops retain the larger gutter below. */
 @media (min-width: 768px) {
   [data-reports-hub] {
-    padding-inline: max(clamp(12px, 2vw, 24px), env(safe-area-inset-left, 0px)) max(clamp(12px, 2vw, 24px), env(safe-area-inset-right, 0px));
+    padding-inline: clamp(12px, 2vw, 24px);
   }
 }
 
@@ -569,11 +551,8 @@
   }
 
   [data-reports-hub] {
-    /* O9 names >=1024 too: the old clamp(20px, 3vw, 48px) gave 30.7px at
-       1024, indistinguishable from the tablet gutter. 3.5vw with a 28px floor
-       reads as a real margin from 1024 and hands over smoothly to the 1280
-       tier (44.8px at 1279 -> 51.2px at 1280). */
-    padding-inline: max(clamp(28px, 3.5vw, 56px), env(safe-area-inset-left, 0px)) max(clamp(28px, 3.5vw, 56px), env(safe-area-inset-right, 0px));
+    /* The same small gutter as the two sides from 1280 px (owner, 24 and 30 Dec: fewer margins, more room for the report). */
+    padding-inline: 12px;
     /* THE CENTRED DOCUMENT COLUMN (owner, Sep 6: "in small and large screens
        move them more to the center...compact them").
 
@@ -608,7 +587,7 @@
    fix, so tablet and the existing desktop floor are unchanged. */
 @media (min-width: 1280px) {
   [data-reports-hub] {
-    padding-inline: max(clamp(40px, 4vw, 64px), env(safe-area-inset-left, 0px)) max(clamp(40px, 4vw, 64px), env(safe-area-inset-right, 0px));
+    padding-inline: clamp(40px, 4vw, 64px);
   }
 }
 
@@ -620,7 +599,7 @@
        tier already establishes. What still belongs at this tier is the
        gutter: the last of the padding ladder, so the widest monitors keep a
        visible inset between the centred column's border and its own edge. */
-    padding-inline: max(clamp(56px, 4vw, 80px), env(safe-area-inset-left, 0px)) max(clamp(56px, 4vw, 80px), env(safe-area-inset-right, 0px));
+    padding-inline: clamp(56px, 4vw, 80px);
   }
 }
 

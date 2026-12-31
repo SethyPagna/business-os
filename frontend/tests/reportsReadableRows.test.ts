@@ -197,9 +197,9 @@ check('no Fold effect is keyed on the caller\'s inline onClose', () => {
 export function clampsToViewport(source: string): { top: boolean; bottom: boolean; height: boolean } {
   const code = stripComments(source)
   return {
-    top: /const top = Math\.min\(Math\.max\(margin, rect\.bottom \+ gap\)/.test(code),
+    top: /const top = Math\.min\(Math\.max\((?:margin|FOLD_TOP_MARGIN), rect\.bottom \+ gap\)/.test(code),
     bottom: /const bottom = Math\.min\(Math\.max\(margin, viewportHeight - rect\.top \+ gap\)/.test(code),
-    height: /Math\.max\(margin, viewportHeight - margin - maxHeight\)/.test(code),
+    height: /Math\.max\(margin, viewportHeight - (?:margin|FOLD_TOP_MARGIN) - maxHeight\)/.test(code),
   }
 }
 
@@ -224,7 +224,7 @@ check('the anchored panel re-measures when the open row changes', () => {
   // 275px while the newly-opened row sat at 542px). The row's identity is
   // passed in as `anchorKey` and keyed into the placement effect.
   assert.match(fold, /anchorKey\?: string \| number/, 'the kit takes the anchor identity as a prop')
-  assert.match(fold, /\}, \[open, isMobile, anchorRef, anchorKey\]\)/, 'the placement effect re-measures when the open row changes')
+  assert.match(fold, /\}, \[open, isMobile, docked, anchorRef, anchorKey\]\)/, 'the placement effect re-measures when the open row changes')
   // The history effect deliberately stays keyed on `open` alone: re-arming it
   // on every row change would push a second entry per row (Part 143767f4).
   assert.doesNotMatch(fold, /\}, \[open, anchorKey\]\)/, 'the history entry is not re-armed per row')

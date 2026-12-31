@@ -173,7 +173,7 @@ const { hasPermission, hasAnyPermission, isAdminControlUser, getActionTier, getP
   // Anchored to the POST '/' handler's own slice. Matched against the whole
   // file this assertion is vacuous -- a dozen other handlers already bind the
   // session that way, so it would stay green if POST / stopped doing it.
-  const postSaleStart = salesSrc.indexOf("app.post('/', async (c)")
+  const postSaleStart = salesSrc.indexOf('const recordSale = async (c')
   assert.ok(postSaleStart > 0, "sales.ts no longer declares a POST '/' handler under that signature")
   const afterPostSale = salesSrc.slice(postSaleStart + 1).search(/\napp\.(get|post|put|patch|delete)\(/)
   assert.ok(afterPostSale > 0, "could not find the end of the POST '/' handler slice")
@@ -395,7 +395,9 @@ const { hasPermission, hasAnyPermission, isAdminControlUser, getActionTier, getP
   const contactsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'contacts.ts'), 'utf8')
   assert.match(contactsSrc, /isAdminControlUser\(user\) \|\| hasPermission\(user, 'contacts_suppliers'\)/, 'contacts.ts must gate suppliers on admin-control OR contacts_suppliers')
   assert.match(contactsSrc, /app\.use\('\/suppliers', requireSupplierAccess\)\s*\n\s*app\.use\('\/suppliers\/\*', requireSupplierAccess\)/, 'the supplier gate must cover both /suppliers and /suppliers/*')
-  assert.match(contactsSrc, /c\.req\.query\('fields'\) \|\| ''\) === 'names'\) return next\(\)/, 'the fields=names carve-out must exist for the name-only pickers')
+  assert.match(contactsSrc, /requestedFields\(c\) === 'names'\) return next\(\)/, 'the fields=names carve-out must exist for the name-only pickers')
+  assert.match(contactsSrc, /function requestedFields\(c: Context\): string \{\s*return String\(c\.req\.query\(\)\.fields \|\| ''\)/, 'the gates read fields from the whole parsed query, as the handlers do')
+  assert.doesNotMatch(contactsSrc, /req\.query\('fields'\)/, 'no gate or handler reads fields a second way')
   assert.match(contactsSrc, /SELECT id, name FROM \$\{config\.table\} \$\{config\.table === 'customers' \? `WHERE \$\{customerIsProfileSql\(\)\}` : ''\} ORDER BY lower\(name\) ASC/, 'the fields=names list must select id + name only and exclude the reserved anonymous customer inside the query')
 
   const notificationsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'notifications.ts'), 'utf8')

@@ -1,4 +1,5 @@
 import Sentences from '../shared/Sentences.tsx'
+import { RequiredMark } from '../shared/fieldMarks.tsx'
 import { useEffect, useRef, useState } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle.js'
@@ -14,8 +15,7 @@ import { useApp as useAppFromContext } from '../../AppContext.tsx'
 import { beginSingleAction, finishSingleAction } from '../../utils/actionGuards.ts'
 import { refreshAppData } from '../../utils/appRefresh'
 import { withLoaderTimeout } from '../../utils/loaders.ts'
-import type { PermissionUser } from '../../utils/permissions.ts'
-import { isBuiltInAdmin } from '../../utils/builtInAdmin.ts'
+import { isAdminControlUser, type PermissionUser } from '../../utils/permissions.ts'
 import LegacySubtotalRepair from './LegacySubtotalRepair.tsx'
 import GeneralCustomerRepair from './GeneralCustomerRepair.tsx'
 import GeneralCustomerMembershipRepair from './GeneralCustomerMembershipRepair.tsx'
@@ -199,7 +199,7 @@ function ConfirmReset({
       </div>
 
       {whatKept ? <p className="mb-4 text-xs text-gray-400 dark:text-gray-500">{T('reset_kept', 'Kept')}: {whatKept}</p> : null}
-      {!allowed ? <p className="mb-3 text-sm text-red-700 dark:text-red-400">{T('reset_builtin_admin_only', 'Only the built-in admin account can reset business data.')}</p> : null}
+      {!allowed ? <p className="mb-3 text-sm text-red-700 dark:text-red-400"><Sentences text={T('reset_builtin_admin_only', 'Resetting data needs the Backup restore and reset permission. No data was changed.')} /></p> : null}
 
       {step === 0 ? (
         <button onClick={() => setStep(1)} disabled={!allowed} className={`rounded-lg px-4 py-2 text-sm text-white ${btnCls} disabled:opacity-40`}>{buttonLabel}</button>
@@ -226,14 +226,14 @@ function ConfirmReset({
           <p className="text-sm text-gray-700 dark:text-gray-300">
             {T('reset_type_to_confirm', 'Type {word} to confirm').split('{word}')[0]}
             <code className="mx-1 rounded bg-red-100 px-1 py-0.5 font-mono font-bold text-red-700 dark:bg-red-900/30 dark:text-red-400">{confirmWord}</code>
-            {T('reset_type_to_confirm', 'Type {word} to confirm').split('{word}')[1]}
+            {T('reset_type_to_confirm', 'Type {word} to confirm').split('{word}')[1]}<RequiredMark />
           </p>
           <input autoFocus disabled={working} className="input font-mono text-sm disabled:opacity-60" placeholder={confirmWord} value={typed} onChange={(event) => setTyped(event.target.value)} />
           {requirePassword ? (
             <>
               <input type="text" name="username" autoComplete="username" value={username} readOnly className="sr-only" tabIndex={-1} aria-hidden="true" />
               <label className="block text-sm text-gray-700 dark:text-gray-300">
-                {T('current_password', 'Current password')}
+                <span>{T('current_password', 'Current password')}<RequiredMark /></span>
                 <input
                   type="password"
                   name="current_password"
@@ -392,8 +392,8 @@ function ResetData({ actionHistory = null }: ResetPanelProps) {
       id: 'all',
       label: T('reset_all_label', 'Full Data Reset'),
       desc: T('reset_all_desc', 'Deletes everything: sales, returns, products, customers, suppliers, stock movements. Settings, users, and branches are kept.'),
-      deleted: T('reset_all_deleted', 'All sales, returns, products, stock, customers, suppliers, delivery contacts, inventory movements'),
-      kept: T('reset_all_kept', 'Users, roles, branches, categories, units, settings'),
+      deleted: T('reset_all_deleted', 'All sales, returns, products, stock, stock counts, customers, suppliers, customer debts, supplier invoices, delivery contacts, inventory movements'),
+      kept: T('reset_all_kept', 'Users, roles, branches, categories, units, settings, expenses, shifts, notes, promotions, website members'),
       word: 'DELETE ALL DATA',
       icon: Trash2,
     },
@@ -402,10 +402,9 @@ function ResetData({ actionHistory = null }: ResetPanelProps) {
   const selected = MODES.find((entry) => entry.id === mode) || MODES[0]
 
   const doReset = async (confirmation: ResetSubmission) => {
-    if (!isBuiltInAdmin(user)) return notify(T('reset_builtin_admin_only', 'Only the built-in admin account can reset business data.'), 'error')
+    if (!hasPermission('backup_restore')) return notify(T('reset_builtin_admin_only', 'Resetting data needs the Backup restore and reset permission. No data was changed.'), 'error')
     const { currentPassword } = confirmation
     if (confirmation?.acknowledged !== true || confirmation?.confirm !== selected.word || !currentPassword) return
-    if (!hasPermission('backup_restore')) return notify(T('access_denied', 'No permission'), 'error')
     if (!beginSingleAction(resetInFlightRef, { blocked: working })) return
     setWorking(true)
     try {
@@ -477,7 +476,7 @@ function ResetData({ actionHistory = null }: ResetPanelProps) {
 
       <ConfirmReset
         key={selected.id}
-        allowed={isBuiltInAdmin(user)}
+        allowed={hasPermission('backup_restore')}
         title={selected.label}
         description={selected.desc}
         whatDeleted={selected.deleted}
@@ -609,7 +608,7 @@ function SectionReset({ actionHistory = null }: ResetPanelProps) {
   const whatKept = isProducts ? keptParts.join(', ') : selected.kept
 
   const doReset = async (confirmation: ResetSubmission) => {
-    if (isProducts && !isBuiltInAdmin(user)) return notify(T('reset_builtin_admin_only', 'Only the built-in admin account can reset business data.'), 'error')
+    if (isProducts && !hasPermission('backup_restore')) return notify(T('reset_builtin_admin_only', 'Resetting data needs the Backup restore and reset permission. No data was changed.'), 'error')
     const { currentPassword } = confirmation
     if (!currentPassword) return
     if (confirmation?.acknowledged !== true || confirmation?.confirm !== selected.word) return
@@ -681,7 +680,7 @@ function SectionReset({ actionHistory = null }: ResetPanelProps) {
 
       <ConfirmReset
         key={`${selected.id}:${isProducts ? JSON.stringify(productToggles) : ''}`}
-        allowed={!isProducts || isBuiltInAdmin(user)}
+        allowed={!isProducts || hasPermission('backup_restore')}
         title={selected.label}
         description={selected.desc}
         whatDeleted={whatDeleted}
@@ -709,14 +708,14 @@ function FactoryReset({ actionHistory = null }: ResetPanelProps) {
   const [acknowledged, setAcknowledged] = useState(false)
   const [currentPassword, setCurrentPassword] = useState('')
   const [working, setWorking] = useState(false)
-  const canFactoryReset = isBuiltInAdmin(user) && hasPermission('backup_restore')
+  const canFactoryReset = isAdminControlUser(user) && hasPermission('backup_restore')
   const elapsedSeconds = useElapsedSeconds(working)
   const showSlowHint = working && elapsedSeconds * 1000 >= SLOW_ACTION_HINT_AFTER_MS
   const factoryResetInFlightRef = useRef(false)
   const CONFIRM_WORD = 'FACTORY RESET'
 
   async function doFactoryReset() {
-    if (!canFactoryReset) return notify(T('access_denied', 'No permission'), 'error')
+    if (!canFactoryReset) return notify(T('factory_reset_admin_only', 'Only an administrator can run a factory reset.'), 'error')
     if (!acknowledged || typed !== CONFIRM_WORD || !currentPassword) return
     if (!beginSingleAction(factoryResetInFlightRef, { blocked: working })) return
     setWorking(true)
@@ -762,13 +761,13 @@ function FactoryReset({ actionHistory = null }: ResetPanelProps) {
         </div>
         <div>
           <h2 className="mb-1 text-base font-semibold text-red-800 dark:text-red-300">{T('factory_reset_label', 'Factory Reset')}</h2>
-          <p className="text-sm text-red-700 dark:text-red-400"><Sentences text={T('factory_reset_desc', 'Deletes everything: all data including returns, all uploaded images, all users except the primary admin, all roles, all settings. Returns the app to factory defaults.')} /></p>
+          <p className="text-sm text-red-700 dark:text-red-400"><Sentences text={T('factory_reset_desc', 'Wipes everything including users, roles, settings, and branches. The database is fully reset to its initial empty state.')} /></p>
           <p className="mt-1 text-xs font-bold text-red-600 dark:text-red-400">{T('cannot_be_undone', 'This cannot be undone.')}</p>
         </div>
       </div>
 
       {step === 0 && !canFactoryReset ? (
-        <p className="text-sm text-red-700 dark:text-red-400">{T('reset_builtin_admin_only', 'Only the built-in admin account can reset business data.')}</p>
+        <p className="text-sm text-red-700 dark:text-red-400">{T('factory_reset_admin_only', 'Only an administrator can run a factory reset.')}</p>
       ) : null}
 
       {step === 0 && canFactoryReset ? (
@@ -805,12 +804,12 @@ function FactoryReset({ actionHistory = null }: ResetPanelProps) {
           <p className="text-sm font-medium text-red-700 dark:text-red-300">
             {T('reset_type_to_confirm', 'Type {word} to confirm').split('{word}')[0]}
             <code className="mx-1 rounded bg-red-200 px-1 py-0.5 font-mono font-bold text-red-800 dark:bg-red-900/40 dark:text-red-300">{CONFIRM_WORD}</code>
-            {T('reset_type_to_confirm', 'Type {word} to confirm').split('{word}')[1]}
+            {T('reset_type_to_confirm', 'Type {word} to confirm').split('{word}')[1]}<RequiredMark />
           </p>
           <input autoFocus name="reset_confirm_word" autoComplete="off" disabled={working} className="input border-red-400 font-mono text-sm focus:ring-red-500 disabled:opacity-60 dark:border-red-700" placeholder={CONFIRM_WORD} value={typed} onChange={(event) => setTyped(event.target.value)} />
           <input type="text" name="username" autoComplete="username" value={String(user?.username || '')} readOnly className="sr-only" tabIndex={-1} aria-hidden="true" />
           <label className="block text-sm font-medium text-red-700 dark:text-red-300">
-            {T('current_password', 'Current password')}
+            <span>{T('current_password', 'Current password')}<RequiredMark /></span>
             <input
               type="password"
               name="current_password"

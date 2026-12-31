@@ -9,6 +9,9 @@ import CopyableId from '../shared/CopyableId.tsx'
 import { useColumnPreferences } from '../shared/useColumnPreferences.ts'
 import type { TableColumnDef } from '../shared/columnPreferences.ts'
 import { ReturnLegacyLockTag } from './ReturnLegacyConvert.tsx'
+import { ReturnPartyLink, ReturnReceiptLink } from './ReturnLinks.tsx'
+import { returnTypeName } from './returnNames.ts'
+import Repeat from 'lucide-react/dist/esm/icons/repeat.js'
 
 // Optional (toggleable) large-screen columns for the returns list. Stable
 // module-level identity so useColumnPreferences doesn't churn; labels are
@@ -40,6 +43,9 @@ interface ReturnRecord {
   return_number?: string
   created_at?: string
   receipt_number?: string
+  sale_id?: number | string | null
+  replacement_sale_id?: number | string | null
+  replacement_receipt_number?: string | null
   return_scope?: string
   supplier_settlement?: string
   return_type?: string
@@ -48,6 +54,7 @@ interface ReturnRecord {
   customer_is_anonymous?: number | boolean
   reason?: string
   status?: string
+  sale_cancelled?: number | boolean | null
   cashier_name?: string
   branch_name?: string | null
   // Counted by the list read itself (routes/returns.ts DAMAGED_ITEM_COUNT_SQL)
@@ -57,6 +64,16 @@ interface ReturnRecord {
   // 6.0.992: the old-format lock (a v0 return on a v1 sale) -- GET /api/returns carries the sale's version.
   money_precision_version?: number | string | null
   sale_money_precision_version?: number | string | null
+}
+
+/** The sale was cancelled after this return, so the return is listed but in no total. */
+function SaleCancelledTag({ ret, tr }: { ret: ReturnRecord; tr: TranslateFn }) {
+  if (!Number(ret.sale_cancelled)) return null
+  return (
+    <span data-tag="sale-cancelled" className="ml-1 inline-flex items-center whitespace-nowrap rounded border border-gray-300 bg-gray-100 px-1.5 py-0.5 text-[10px] font-semibold text-gray-600 dark:border-zinc-600 dark:bg-zinc-700 dark:text-gray-300">
+      {tr('record_kind_cancelled', 'Sale cancelled')}
+    </span>
+  )
 }
 
 interface ReturnGroup {
@@ -226,16 +243,16 @@ export default function ReturnsListSurface({
                     />
                   ) : null}
                 </th>
-                <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('return_number', 'Return #')}</th>
-                <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('time', 'Time')}</th>
+                <th className="w-[6.5rem] xl:w-[10.5rem] px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('return_number', 'Return #')}</th>
+                <th className="w-14 px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('time', 'Time')}</th>
                 <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('reference', 'Reference')}</th>
                 <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{scope === SUPPLIER_SCOPE ? tr('supplier', 'Supplier') : tr('customer', 'Customer')}</th>
                 <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('reason', 'Reason')}</th>
                 <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('type', 'Type')}</th>
-                {cols.isVisible('status') ? <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('status', 'Status')}</th> : null}
+                {cols.isVisible('status') ? <th className="w-24 px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('status', 'Status')}</th> : null}
                 {cols.isVisible('branch') ? <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('branch', 'Branch')}</th> : null}
                 {cols.isVisible('cashier') ? <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('cashier', 'Cashier')}</th> : null}
-                <th className="px-4 py-3 text-right font-semibold text-gray-600 dark:text-gray-400">{tr('amount', 'Amount')}</th>
+                <th className="w-24 px-4 py-3 !text-right font-semibold text-gray-600 dark:text-gray-400">{tr('amount', 'Amount')}</th>
                 <th className="w-10 px-2 py-2 text-right"><ColumnChooser columns={chooserColumns} isVisible={cols.isVisible} toggle={cols.toggle} reset={cols.reset} label={tr('columns', 'Columns')} resetLabel={tr('reset', 'Reset')} /></th>
               </tr>
             </thead>
@@ -298,9 +315,7 @@ export default function ReturnsListSurface({
                           const desktopRowIndex = desktopRenderedRowCount
                           desktopRenderedRowCount += 1
                           const retScope = normalizeScope(ret.return_scope)
-                          const typeLabel = retScope === SUPPLIER_SCOPE
-                            ? (ret.supplier_settlement || tr('settlement_refund', 'refund'))
-                            : (ret.return_type || tr('manual_return', 'manual'))
+                          const typeLabel = returnTypeName(ret, tr)
                           const rowSelected = selectedIds.has(Number(ret.id))
                           // Same long-press-to-select-mode pattern as Products/
                           // Inventory/Sales rows.
@@ -323,6 +338,8 @@ export default function ReturnsListSurface({
                               style={desktopRowIndex >= 12 ? deferredDesktopRowStyle : undefined}
                               onClick={selectionModeActive ? handleRowClick : undefined}
                               onKeyDown={(event) => {
+                                // A link or a copy target inside the row answers its own keys.
+                                if (event.target !== event.currentTarget) return
                                 if (event.key !== 'Enter' && event.key !== ' ') return
                                 event.preventDefault()
                                 if (selectionModeActive) handleRowClick()
@@ -341,44 +358,47 @@ export default function ReturnsListSurface({
                                 />
                                 ) : null}
                               </td>
-                              <td className="dense-id whitespace-nowrap font-medium text-gray-900 dark:text-white">
+                              <td className="dense-id font-medium text-gray-900 dark:text-white">
                                 <CopyableId
                                   value={ret.return_number || ''}
                                   copyLabel={tr('copy_return_id', 'Copy return ID')}
                                   copiedLabel={tr('copied', 'Copied')}
-                                  valueClassName="font-mono text-sm font-semibold text-gray-900 dark:text-white"
+                                  valueClassName="font-mono text-xs font-semibold text-gray-900 xl:text-sm dark:text-white"
                                 />
                                 {(ret.damaged_item_count || 0) > 0 ? (
                                   <span
                                     data-tag="damaged"
                                     title={tr('stock_action_damaged_hint', 'Tracked as damaged stock tied to this return — kept out of sellable stock.')}
-                                    className="ml-1 inline-flex items-center rounded-full border border-orange-300 bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-orange-700 dark:border-orange-700 dark:bg-orange-900/40 dark:text-orange-300"
+                                    className="ml-1 inline-flex items-center rounded-md border border-orange-300 bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-orange-700 dark:border-orange-700 dark:bg-orange-900/40 dark:text-orange-300"
                                   >
                                     {ret.damaged_item_count} {tr('damaged_items_tag', 'damaged')}
                                   </span>
                                 ) : null}
+                                <SaleCancelledTag ret={ret} tr={tr} />
                                 <ReturnLegacyLockTag ret={ret} onConvert={onConvertLegacy} />
                               </td>
                               <td className="whitespace-nowrap text-gray-500">{fmtTime(ret.created_at)}</td>
                               <td>
-                                {ret.receipt_number
-                                  ? <CopyableId
-                                      value={ret.receipt_number}
-                                      copyLabel={tr('copy_receipt_number', 'Copy receipt number')}
-                                      copiedLabel={tr('copied', 'Copied')}
-                                      className="dense-cell-truncate dense-id"
-                                      valueClassName="font-mono text-gray-700 dark:text-gray-300"
-                                    />
-                                  : <span className="text-xs text-gray-400">{tr('manual_return', 'Manual')}</span>}
+                                <div className="detail-scroll-text dense-id">
+                                  {ret.receipt_number
+                                    ? <ReturnReceiptLink saleId={ret.sale_id} receipt={ret.receipt_number} tr={tr} plain={selectionModeActive} />
+                                    : <span className="text-xs text-gray-400">{tr('manual_return', 'Manual')}</span>}
+                                </div>
+                                {ret.replacement_receipt_number ? (
+                                  <div className="detail-scroll-text dense-id flex items-center gap-1" title={tr('replacement_sale_receipt', 'Replacement Sale Receipt')}>
+                                    <Repeat className="h-3 w-3 shrink-0 text-emerald-600" aria-hidden="true" />
+                                    <ReturnReceiptLink saleId={ret.replacement_sale_id} receipt={ret.replacement_receipt_number} tr={tr} plain={selectionModeActive} />
+                                  </div>
+                                ) : null}
                               </td>
-                              <td className="text-gray-700 dark:text-gray-300"><span className="detail-scroll-text">{retScope === SUPPLIER_SCOPE ? supplierDisplay(ret.supplier_name, tr) : customerDisplayName(ret, tr('walk_in', 'General'))}</span></td>
+                              <td className="text-gray-700 dark:text-gray-300"><span className="detail-scroll-text"><ReturnPartyLink ret={ret} supplier={retScope === SUPPLIER_SCOPE} tr={tr} plain={selectionModeActive} /></span></td>
                               <td className="text-gray-700 dark:text-gray-300"><span className="detail-scroll-text">{ret.reason || '-'}</span></td>
                               <td>
-                                <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700 dark:bg-zinc-700 dark:text-gray-200">{typeLabel}</span>
+                                <span className="detail-scroll-text !w-fit rounded-md bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700 dark:bg-zinc-700 dark:text-gray-200">{typeLabel}</span>
                               </td>
                               {cols.isVisible('status') ? (
                                 <td>
-                                  <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${(ret.status || 'completed') === 'cancelled' ? 'bg-gray-100 text-gray-500 dark:bg-zinc-700 dark:text-gray-400' : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'}`}>{tr(`status_${ret.status || 'completed'}`, ret.status || 'completed')}</span>
+                                  <span className={`detail-scroll-text !w-fit rounded-md px-2 py-0.5 text-xs font-medium ${(ret.status || 'completed') === 'cancelled' ? 'bg-gray-100 text-gray-500 dark:bg-zinc-700 dark:text-gray-400' : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'}`}>{tr(`status_${ret.status || 'completed'}`, ret.status || 'completed')}</span>
                                 </td>
                               ) : null}
                               {cols.isVisible('branch') ? (
@@ -503,32 +523,34 @@ export default function ReturnsListSurface({
                                 <span
                                   data-tag="damaged"
                                     title={tr('stock_action_damaged_hint', 'Tracked as damaged stock tied to this return — kept out of sellable stock.')}
-                                  className="inline-flex items-center rounded-full border border-orange-300 bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-orange-700 dark:border-orange-700 dark:bg-orange-900/40 dark:text-orange-300"
+                                  className="inline-flex items-center rounded-md border border-orange-300 bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-orange-700 dark:border-orange-700 dark:bg-orange-900/40 dark:text-orange-300"
                                 >
                                   {ret.damaged_item_count} {tr('damaged_items_tag', 'damaged')}
                                 </span>
                               ) : null}
+                              <SaleCancelledTag ret={ret} tr={tr} />
                               <ReturnLegacyLockTag ret={ret} onConvert={onConvertLegacy} />
                             {renderAmount(ret)}
                           </div>
                         </div>
-                        {ret.receipt_number ? (
-                          <div data-return-receipt-meta className="mt-1 flex min-w-0 flex-nowrap items-center overflow-x-auto overscroll-x-contain whitespace-nowrap text-xs text-gray-500 dark:text-gray-400 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                            <CopyableId
-                              value={ret.receipt_number}
-                              copyLabel={tr('copy_receipt_number', 'Copy receipt number')}
-                              copiedLabel={tr('copied', 'Copied')}
-                              className="shrink-0"
-                              valueClassName="font-mono text-gray-700 dark:text-gray-300"
-                            />
+                        {ret.receipt_number || ret.replacement_receipt_number ? (
+                          <div data-return-receipt-meta className="relative mt-1 flex min-w-0 flex-nowrap items-center gap-2 overflow-x-auto overscroll-x-contain whitespace-nowrap text-xs text-gray-500 dark:text-gray-400 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                            <span className="shrink-0"><ReturnReceiptLink saleId={ret.sale_id} receipt={ret.receipt_number} tr={tr} className="inline-block py-2" plain={selectionModeActive} /></span>
+                            {ret.replacement_receipt_number ? (
+                              <span className="flex shrink-0 items-center gap-1" title={tr('replacement_sale_receipt', 'Replacement Sale Receipt')}>
+                                <Repeat className="h-3 w-3 shrink-0 text-emerald-600" aria-hidden="true" />
+                                <ReturnReceiptLink saleId={ret.replacement_sale_id} receipt={ret.replacement_receipt_number} tr={tr} className="inline-block py-2" plain={selectionModeActive} />
+                              </span>
+                            ) : null}
                           </div>
                         ) : null}
-                        <div data-return-secondary-meta className="mt-1 flex min-w-0 flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain whitespace-nowrap text-xs text-gray-500 dark:text-gray-400 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                        {/* The padding gives the name a 40px touch height; the margins take it back, so the card is no taller. */}
+                        <div data-return-secondary-meta className="-mb-3 -mt-2 py-3 flex min-w-0 flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain whitespace-nowrap text-xs text-gray-500 dark:text-gray-400 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                           <span className="shrink-0" aria-label={`${tr('cashier', 'Cashier')}: ${ret.cashier_name || '-'}`}>{ret.cashier_name || '-'}</span>
                           <span aria-hidden="true" className="shrink-0">·</span>
                           <span className="shrink-0" aria-label={`${tr('branch', 'Branch')}: ${ret.branch_name || '-'}`}>{ret.branch_name || '-'}</span>
                           <span aria-hidden="true" className="shrink-0">·</span>
-                          <span className="shrink-0" aria-label={`${retScope === SUPPLIER_SCOPE ? tr('supplier', 'Supplier') : tr('customer', 'Customer')}: ${retScope === SUPPLIER_SCOPE ? supplierDisplay(ret.supplier_name, tr) : customerDisplayName(ret, tr('walk_in', 'General'))}`}>{retScope === SUPPLIER_SCOPE ? supplierDisplay(ret.supplier_name, tr) : customerDisplayName(ret, tr('walk_in', 'General'))}</span>
+                          <span className="shrink-0" aria-label={`${retScope === SUPPLIER_SCOPE ? tr('supplier', 'Supplier') : tr('customer', 'Customer')}: ${retScope === SUPPLIER_SCOPE ? supplierDisplay(ret.supplier_name, tr) : customerDisplayName(ret, tr('walk_in', 'General'))}`}><ReturnPartyLink ret={ret} supplier={retScope === SUPPLIER_SCOPE} tr={tr} plain={selectionModeActive} className="py-3" /></span>
                           <span aria-hidden="true" className="shrink-0">·</span>
                           <span className="shrink-0" aria-label={`${tr('reason', 'Reason')}: ${ret.reason || '-'}`}>{ret.reason || '-'}</span>
                         </div>

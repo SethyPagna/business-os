@@ -17,6 +17,8 @@ const assert = require('assert')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+// Before child_process is taken apart below, and before the kit is loaded.
+const guard = require('./harness/no_real_tools_guard.cjs')
 const { spawnSync } = require('child_process')
 
 const ROOT = path.resolve(__dirname, '..', '..')
@@ -128,14 +130,38 @@ check('the key tables exist in the migrations', () => {
   for (const t of lib.KEY_TABLES) assert.ok(new RegExp(`CREATE TABLE (IF NOT EXISTS )?${t}\\b`).test(init), `no table ${t}`)
 })
 
-check('every wrangler sub-command the kit calls exists (local --help, offline)', () => {
-  const bin = path.join(ROOT, 'cloudflare', 'node_modules', 'wrangler', 'bin', 'wrangler.js')
-  if (!fs.existsSync(bin)) { console.log('  (wrangler not installed here; sub-command check skipped)'); return }
-  for (const sub of lib.WRANGLER_SUBCOMMANDS_USED) {
-    const r = spawnSync(process.execPath, [bin, ...sub, '--help'], { encoding: 'utf8', timeout: 60000, env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } })
-    assert.strictEqual(r.status, 0, `wrangler ${sub.join(' ')} --help failed`)
-    assert.ok(!/Unknown (argument|command)/i.test(r.stdout + r.stderr), `wrangler ${sub.join(' ')} unknown`)
-  }
+check('the guard stops a process that would start the installed wrangler, npm, npx, gh or turso', () => {
+  // A folder that does not exist: were the guard broken, nothing would be there to run.
+  const nowhere = path.join(ROOT, 'no-such-folder', 'node_modules', 'wrangler', 'bin', 'wrangler.js')
+  for (const words of [[process.execPath, [nowhere, '--help']], ['no-such-folder/npx', ['x']], ['no-such-folder/gh.exe', []]]) assert.throws(() => spawnSync(...words), /may not start this here/)
+  assert.throws(() => require('child_process').execSync('no-such-folder && npm run x'), /may not start this here/)
+  assert.strictEqual(guard.blocked.splice(0).length, 4)
+})
+
+check('the guard also stops npm-cli.js, a command string given to a shell, and fork', () => {
+  const childProcess = require('child_process')
+  const cli = (name) => path.join(ROOT, 'no-such-folder', 'node_modules', 'npm', 'bin', name)
+  // Were the guard broken: a missing script, or an `echo` of the words. Nothing real starts.
+  const starts = [
+    () => spawnSync(process.execPath, [cli('npm-cli.js'), 'run', 'build']),
+    () => spawnSync(process.execPath, [cli('npx-cli.js')]),
+    () => spawnSync('echo npm run build', { shell: true }),
+    () => childProcess.execFileSync('echo npx wrangler', { shell: true }),
+    () => spawnSync('cmd.exe', ['/c', 'echo npx wrangler']),
+    () => childProcess.fork(cli('npm-cli.js'), { silent: true }),
+  ]
+  for (const start of starts) assert.throws(start, /may not start this here/, String(start))
+  assert.strictEqual(guard.blocked.splice(0).length, starts.length)
+})
+
+// The names are read from the installed package's own command registry; nothing is started.
+check('every wrangler sub-command the kit calls exists in the installed package', () => {
+  const cli = path.join(ROOT, 'cloudflare', 'node_modules', 'wrangler', 'wrangler-dist', 'cli.js')
+  if (!fs.existsSync(cli)) { console.log('  (wrangler not installed here; sub-command check skipped)'); return }
+  const registered = new Set([...fs.readFileSync(cli, 'utf8').matchAll(/command: "wrangler ([a-z0-9 -]+)"/g)].map((m) => m[1]))
+  assert.ok(registered.size > 50, `the command registry was not found (${registered.size} names)`)
+  assert.ok(!registered.has('d1 no-such-command'))
+  for (const sub of lib.WRANGLER_SUBCOMMANDS_USED) assert.ok(registered.has(sub.join(' ')), `wrangler ${sub.join(' ')} unknown`)
 })
 
 // -------------------------------------------------------------- 2. gates
@@ -289,9 +315,9 @@ for (const [file, word] of [['deploy.yml', 'DEPLOY'], ['deploy-rollback.yml', 'R
     assert.ok(!/\s-[ci]?(ne|eq|like|notlike|match|notmatch)\b/i.test(confirmLines), `no culture-aware comparison operator on the confirm word: ${confirmLines}`)
     for (const [i, line] of y.split('\n').entries()) {
       if (/secrets\./.test(line)) {
-        assert.ok(/^\s+[A-Z_]+: \$\{\{ secrets\.(CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID) \}\}$/.test(line), `line ${i + 1}: secrets only via env: (${line.trim()})`)
+        assert.ok(/^\s+[A-Z_]+: \$\{\{ secrets\.(CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID|TURSO_DB_URL|TURSO_CHECK_TOKEN|TURSO_MIGRATE_TOKEN) \}\}$/.test(line), `line ${i + 1}: secrets only via env: (${line.trim()})`)
       }
-      assert.ok(!/(echo|Write-(Output|Host)|\bprint)\b.*(CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID|secrets\.)/i.test(line), `line ${i + 1} echoes a secret`)
+      assert.ok(!/(echo|Write-(Output|Host)|\bprint)\b.*(CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID|TURSO_\w+|secrets\.)/i.test(line), `line ${i + 1} echoes a secret`)
     }
     // Inputs reach shell commands only through env: (no ${{ inputs.x }} inside run: bodies).
     for (const block of y.split(/\n\s+- name: /).slice(1)) {
@@ -565,15 +591,27 @@ async function runGuardMigrationProbe(options = {}) {
   const calls = []
   let installed = false
   const before = options.allApplied ? guardState([...guardFiles.map(file => file.name), ...later]) : options.before || guardState([])
-  const ctx = { sha: SHA, args: { noApply: !!options.noApply }, ci: true, dryRun: false,
+  // siteLive: the commit the site reports ('' = it answers with a challenge); tag: the one on the live version; lost: its commits this version lacks;
+  // changed: those of them whose change this version lacks too; serving and versions: what Cloudflare lists.
+  const { siteLive = SHA.slice(0, 12), tag = '', lost = '0', changed = lost, known = true, serving = [{ version_id: V_BEFORE, percentage: 100 }], versions = [] } = options
+  const ctx = { sha: SHA, args: { noApply: !!options.noApply, allowOlder: !!options.allowOlder }, ci: true, dryRun: false, site: 'https://site.invalid',
     releaseDir: tmp, recordDir: tmp, state: {} }
   try {
     const result = await withStubs({
-      gitRead: args => args[0] === 'rev-parse' ? SHA : '',
+      gitRead: args => args[0] === 'rev-parse' ? (args.at(-1).includes('^{commit}') && !known ? '' : SHA) : args[0] === 'rev-list' ? (args.includes('--cherry-pick') ? changed : lost) : args[0] === 'log' ? '      1234567 6.0.1 a newer fix' : '',
+      httpGet: async () => siteLive ? { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ revision: siteLive }) } : CHALLENGE,
       confirm: async (_ctx, gate) => ({ ok: true, gate }),
       runSpec: async (spec, _ctx, approval) => {
         lib.assertApproved(spec, approval)
         calls.push(spec.id)
+        if (spec.id === 'deployments-status') return { code: 0, out: JSON.stringify({ id: V_OTHER, versions: serving }) }
+        if (spec.id === 'version-view') {
+          assert.deepEqual(spec.args.slice(0, 2), ['versions', 'view'])
+          assert.ok(serving.some(version => version.version_id === spec.args[2]))
+          const own = spec.args[2] === V_BEFORE ? tag : options.otherTag
+          return { code: 0, out: JSON.stringify({ id: spec.args[2], ...(own ? { annotations: { 'workers/tag': own } } : {}) }) }
+        }
+        if (spec.id === 'versions-list') return { code: 0, out: JSON.stringify(versions) }
         if (spec.id === 'migrations-list:business-os') {
           const remaining = [...guardFiles.map(file => file.name), ...later].filter(name => !before.applied.includes(name))
           return { code: 0, out: remaining.length ? 'Migrations to be applied:\n' + remaining.map(name => `│ ${name} │`).join('\n') : '✅ No migrations to apply!' }
@@ -697,6 +735,91 @@ function assertImportRefused(result) {
     assert.ok(result.calls.includes('stock-guard-state'))
     assert.ok(!result.calls.includes('stock-guard-stage'))
     assert.ok(!result.calls.some(id => id.startsWith('migrations-apply:')))
+  })
+  await checkAsync('an older version never replaces the live one: refused before any write, with the reason', async () => {
+    const newer = { before: { ...guardState(), applied: [...guardFiles.map(file => file.name), '0999_newer_rule.sql'] } }
+    for (const [options, reason] of [
+      [newer, /does not contain: 0999_newer_rule\.sql/],
+      [{ lost: '24' }, /has 24 commit\(s\) that this version does not contain:\n {6}1234567 6\.0\.1 a newer fix/],
+      [{ lost: '' }, /an unknown number of commit/],
+      [{ known: false }, /is not in this repository/],
+      [{ siteLive: '', tag: 'aaaaaaaaaaaa', lost: '3' }, /aaaaaaaaaaaa has 3 commit/],
+      [{ siteLive: 'aaaaaaaaaaaa-dirty', lost: '3' }, /aaaaaaaaaaaa has 3 commit/],
+      [{ siteLive: 'aaaaaaaaaaaa-dirty' }, /aaaaaaaaaaaa-dirty was made from files that were changed by hand/],
+      [{ siteLive: '', tag: 'aaaaaaaaaaaa-dirty' }, /changed by hand/],
+      [{ lost: '3', changed: '' }, /an unknown number of commit/],
+      [{ serving: [{ version_id: V_BEFORE, percentage: 90 }, { version_id: V_OTHER, percentage: 10 }], tag: SHA.slice(0, 12), otherTag: 'bbbbbbbbbbbb-dirty' }, /bbbbbbbbbbbb-dirty was made/],
+    ]) {
+      for (const noApply of [false, true]) {
+        const result = await runGuardMigrationProbe({ ...options, noApply })
+        assert.equal(result.result, false, result.text)
+        assert.match(result.text, /STOP: this would put an older version live\. Nothing was changed\./)
+        assert.match(result.text, reason)
+        assert.match(result.summary, /STOPPED: this version is older/)
+        assert.ok(!result.calls.some(id => id === 'stock-guard-stage' || id.startsWith('migrations-apply:')), result.calls.join())
+      }
+      const back = await runGuardMigrationProbe({ ...options, allowOlder: true, noApply: true })
+      assert.equal(back.result, true, back.text)
+      assert.match(back.text, /Going back on purpose\. What is lost:/)
+      assert.match(back.text, reason)
+    }
+  })
+  await checkAsync('a version that contains the live one goes on; what is live is read from the site, else from its tag, and an unknown one is said', async () => {
+    const bySite = await runGuardMigrationProbe({ allApplied: true })
+    assert.match(bySite.text, /contains the live one \(c64eced5c231\)/)
+    assert.ok(!bySite.calls.includes('version-view'))
+    const byTag = await runGuardMigrationProbe({ allApplied: true, siteLive: '', tag: 'aaaaaaaaaaaa' })
+    assert.equal(byTag.result, true)
+    assert.match(byTag.text, /contains the live one \(aaaaaaaaaaaa\)/)
+    const unknown = await runGuardMigrationProbe({ allApplied: true, siteLive: '' })
+    assert.equal(unknown.result, true)
+    assert.match(unknown.text, /WARNING: could not read which version is live/)
+    assert.match(unknown.summary, /WARNING: the live version could not be read/, 'the page the owner approves from says it too')
+    const brought = await runGuardMigrationProbe({ allApplied: true, lost: '2', changed: '0' })
+    assert.equal(brought.result, true, 'a fix that was brought over by cherry-pick is not lost')
+    assert.match(brought.text, /contains every change of the live one/)
+    // A secret saved at Cloudflare publishes the same code as a new version without a tag.
+    const secret = { 'workers/triggered_by': 'secret' }, list = notes => notes.map((annotations, index) => ({ id: index ? `v${index}` : V_BEFORE, number: 90 - index, annotations }))
+    const afterSecret = await runGuardMigrationProbe({ allApplied: true, siteLive: '', versions: list([secret, secret, { 'workers/tag': 'aaaaaaaaaaaa' }]) })
+    assert.match(afterSecret.text, /contains the live one \(aaaaaaaaaaaa\)/)
+    const byHand = await runGuardMigrationProbe({ allApplied: true, siteLive: '', versions: list([secret, { 'workers/triggered_by': 'upload' }, { 'workers/tag': 'aaaaaaaaaaaa' }]) })
+    assert.match(byHand.text, /WARNING: could not read which version is live/, 'an upload without a tag is other code')
+  })
+  await checkAsync('the publish step on its own refuses an older version too', async () => {
+    const releaseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'deploy-kit-publish-'))
+    fs.mkdirSync(path.join(releaseDir, '.git'))
+    fs.mkdirSync(path.join(releaseDir, 'frontend', 'dist'), { recursive: true })
+    try {
+      for (const [lost, allowOlder, published] of [['24', false, false], ['24', true, true], ['0', false, true]]) {
+        const calls = []
+        const ctx = { sha: SHA, subject: '6.0.1 a version', args: { allowOlder }, plan: 'paid', ci: true, dryRun: false, site: 'https://site.invalid', releaseDir, recordDir: releaseDir, state: { frontendBuiltFor: SHA } }
+        const run = await withStubs({
+          gitRead: args => args[0] === 'rev-parse' ? SHA : args[0] === 'rev-list' ? lost : args[0] === 'log' ? '      1234567 6.0.1 a newer fix' : '',
+          httpGet: async () => ({ status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ revision: 'aaaaaaaaaaaa' }) }),
+          confirm: async (_ctx, gate) => ({ ok: true, gate }),
+          runSpec: async (spec, _ctx, approval) => {
+            lib.assertApproved(spec, approval)
+            calls.push(spec.id)
+            return { code: 0, out: spec.id === 'deployments-status' ? JSON.stringify({ versions: [{ version_id: V_BEFORE, percentage: 100 }] }) : `Current Version ID: ${V_PUBLISHED}` }
+          },
+        }, () => COMMANDS.deploy(ctx))
+        assert.equal(run.result, published, run.text)
+        assert.equal(calls.some(id => id.startsWith('deploy')  && id !== 'deployments-status'), published, calls.join())
+      }
+    } finally { fs.rmSync(releaseDir, { recursive: true, force: true }) }
+  })
+  check('deploy.yml: no version is filled in, and going back needs its own tick', () => {
+    const y = read('.github', 'workflows', 'deploy.yml')
+    assert.doesNotMatch(/\n {6}ref:\n([\s\S]*?)\n {6}plan:/.exec(y)[1], /default:/)
+    assert.match(y, /\n {6}older_version:\n(?: {8}.*\n)*? {8}default: false\n/)
+    // The two steps that can put another version live; an answer is passed, never left out.
+    assert.equal(y.split(' "--allow-older=$env:OLDER_VERSION"\n').length, 3)
+    assert.equal(y.split('OLDER_VERSION: ${{ inputs.older_version }}').length, 3)
+    assert.equal(lib.parseArgs(['deploy', '--allow-older=false']).allowOlder, false)
+    assert.equal(lib.parseArgs(['deploy', '--allow-older=true']).allowOlder, true)
+    assert.equal(lib.parseArgs(['deploy', '--allow-older=']).allowOlder, false, 'an empty answer is no')
+    assert.equal(lib.parseArgs(['migrations', '-CI', '-AllowOlder']).allowOlder, true)
+    assert.equal(lib.parseArgs(['migrations', '-CI']).allowOlder, undefined)
   })
   await checkAsync('fully applied main and exact import ledgers resume without any migration writes', async () => {
     const result = await runGuardMigrationProbe({ allApplied: true })
@@ -965,6 +1088,9 @@ function assertImportRefused(result) {
     assert.deepStrictEqual([forced.seen, forced.snapshot.countsMode], [['full'], 'full'], '-Counts full ignores the ledger')
     assert.ok(!forced.asked.includes('migration-names'))
   })
+
+  // The kit reports some failed starts as a plain step failure, so the guard's own list is checked too.
+  check('nothing above tried to start a real tool', () => assert.deepStrictEqual(guard.blocked, []))
 
   if (process.exitCode) {
     console.error(`test-deploy-kit-pure: FAILED (${passed} passed)`)

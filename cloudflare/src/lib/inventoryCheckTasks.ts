@@ -1,3 +1,5 @@
+import { readReasons, splitCountReason } from './stockReason'
+import { localDateExpr } from './businessDateWindow'
 import type { D1Compat } from './db'
 import { catalogProductSql, stockVisibleProductSql } from './productStockGuard'
 import { spreadTotal } from './countSpread'
@@ -237,17 +239,28 @@ export type TaskRow = {
   selection: unknown; total: number; done: number; removed: number
   /** True only for a closed task whose figures come from its close event; absent for open, reopened and legacy-closed tasks (their figures are live). */
   atClose?: true; pickup_id: string | null; picked_by: number | null; picker: string | null; picked_at: string | null
-  /** An OPEN task whose newest event is its reopen (a count it relied on was taken back): when, why, and the account that took it back (the route shows the name only to a viewer who may see staff identity). */
-  reopened: { at: string; cause: 'resumed' | 'set_undone'; by: number | null; name: string | null } | null
+  /** An OPEN task whose newest event is its reopen (a count it relied on was taken back, or it was handed back for a recount with `note`): when, why, and the account that did it (the route shows the name only to a viewer who may see staff identity). */
+  reopened: { at: string; cause: 'resumed' | 'set_undone' | 'recount'; note: string | null; by: number | null; name: string | null } | null
 }
 
-const BOARD_HEADS = `open_t AS (SELECT s.* FROM ${S} s INDEXED BY inventory_check_sessions_open_task WHERE s.organization_id IS @org AND ${kindOf('s')}='${TASK_MEMBERSHIP}' AND s.branch_id=@branchId AND s.status='open'
+/** The Tasks page's filters: the task's issue day (a Cambodia business day) and "mine". */
+export type TaskBoardFilter = { mine: boolean; startDate: string | null; endDate: string | null }
+// The conditions the filters add on one task row `t`, none without a filter (the plain board's statement is then what it was). "Mine": issued by me, or picked up by me (an open task: the pickup that holds it;
+// a closed one: any pickup of it).
+const narrowSql = (t: string, filter: TaskBoardFilter | null): string => !filter ? '' : [
+  filter.startDate ? ` AND ${localDateExpr(`${t}.started_at`)}>=@startDate` : '',
+  filter.endDate ? ` AND ${localDateExpr(`${t}.started_at`)}<=@endDate` : '',
+  filter.mine ? ` AND (${t}.created_by=@actor OR EXISTS(SELECT 1 FROM ${S} mine INDEXED BY inventory_check_sessions_kind_task WHERE mine.organization_id IS @org AND ${kindOf('mine')}='${PICKUP_MEMBERSHIP}' AND ${taskOf('mine')}=${t}.id AND mine.created_by=@actor AND (mine.status='open' OR ${t}.status='closed')))` : '',
+].join('')
+// A closed task was closed after it was issued, so a start date also ends the walk of the closed index early.
+const closedNarrowSql = (t: string, filter: TaskBoardFilter | null): string => `${narrowSql(t, filter)}${filter?.startDate ? ` AND ${t}.closed_at>=date(@startDate,'-1 day')` : ''}`
+const boardHeads = (filter: TaskBoardFilter | null): string => `open_t AS (SELECT s.* FROM ${S} s INDEXED BY inventory_check_sessions_open_task WHERE s.organization_id IS @org AND ${kindOf('s')}='${TASK_MEMBERSHIP}' AND s.branch_id=@branchId AND s.status='open'${narrowSql('s', filter)}
       ORDER BY s.started_at DESC, s.id DESC),
-    closed_t AS (SELECT s.* FROM ${S} s INDEXED BY inventory_check_sessions_task_board WHERE s.organization_id IS @org AND ${kindOf('s')}='${TASK_MEMBERSHIP}' AND s.branch_id=@branchId AND s.status='closed'
+    closed_t AS (SELECT s.* FROM ${S} s INDEXED BY inventory_check_sessions_task_board WHERE s.organization_id IS @org AND ${kindOf('s')}='${TASK_MEMBERSHIP}' AND s.branch_id=@branchId AND s.status='closed'${closedNarrowSql('s', filter)}
       ORDER BY s.closed_at DESC, s.id DESC LIMIT @closedShown OFFSET @closedOffset),
     page_t AS (SELECT * FROM open_t UNION ALL SELECT * FROM closed_t),`
 /** Whether a closed task exists beyond the requested page (one seek past its end of the 0319 task index). */
-const BOARD_MORE = `EXISTS(SELECT 1 FROM ${S} m INDEXED BY inventory_check_sessions_task_board WHERE m.organization_id IS @org AND ${kindOf('m')}='${TASK_MEMBERSHIP}' AND m.branch_id=@branchId AND m.status='closed' ORDER BY m.closed_at DESC, m.id DESC LIMIT 1 OFFSET @closedEnd)`
+const boardMore = (filter: TaskBoardFilter | null): string => `EXISTS(SELECT 1 FROM ${S} m INDEXED BY inventory_check_sessions_task_board WHERE m.organization_id IS @org AND ${kindOf('m')}='${TASK_MEMBERSHIP}' AND m.branch_id=@branchId AND m.status='closed'${closedNarrowSql('m', filter)} ORDER BY m.closed_at DESC, m.id DESC LIMIT 1 OFFSET @closedEnd)`
 const taskRowsSql = (heads: string, more: string): string => `WITH ${heads}
     page AS MATERIALIZED (SELECT page.*, CASE WHEN page.status='closed' THEN ${frozenFiguresSql()} END AS frozen FROM page_t page)
     SELECT page.id AS id, page.branch_id AS branch_id, page.title AS title, page.status AS status, page.revision AS revision, page.started_at AS started_at, page.closed_at AS closed_at, page.created_by AS created_by,
@@ -256,7 +269,7 @@ const taskRowsSql = (heads: string, more: string): string => `WITH ${heads}
       iu.username AS issuer, json_extract(page.scope_json,'$.selection') AS selection,
       CASE WHEN page.status='closed' THEN COALESCE(page.frozen,${liveFiguresSql()}) ELSE ${liveFiguresSql()} END AS figures, page.frozen IS NOT NULL AS at_close,
       pk.id AS pickup_id, pk.created_by AS picked_by, pu.username AS picker, pk.started_at AS picked_at,
-      CASE WHEN page.status='open' THEN (SELECT CASE WHEN e.action='resume' AND json_extract(e.after_json,'$.reopened')=1 THEN json_object('at',e.created_at,'cause',json_extract(e.after_json,'$.cause'),'by',e.actor_id,'name',(SELECT ru.username FROM users ru WHERE ru.id=e.actor_id)) END
+      CASE WHEN page.status='open' THEN (SELECT CASE WHEN e.action='resume' AND json_extract(e.after_json,'$.reopened')=1 THEN json_object('at',e.created_at,'cause',json_extract(e.after_json,'$.cause'),'note',json_extract(e.after_json,'$.note'),'by',e.actor_id,'name',(SELECT ru.username FROM users ru WHERE ru.id=e.actor_id)) END
         FROM inventory_check_events e WHERE e.session_id=page.id ORDER BY e.id DESC LIMIT 1) END AS reopened
     FROM page LEFT JOIN users iu ON iu.id=page.created_by
       LEFT JOIN ${S} pk INDEXED BY inventory_check_sessions_kind_task ON pk.organization_id IS @org AND ${kindOf('pk')}='${PICKUP_MEMBERSHIP}' AND ${taskOf('pk')}=+page.id AND pk.status='open'
@@ -273,9 +286,11 @@ type TaskSqlRow = Omit<TaskRow, 'selection' | 'reopened' | 'total' | 'done' | 'r
 const withWaiting = (row: TaskRow): TaskRow => row.status === 'open' && row.approval_state == null && row.total > 0 && row.done >= row.total ? { ...row, approval_state: 'waiting' } : row
 const shapeRows = (rows: TaskSqlRow[]): TaskRow[] => rows.map(({ figures, at_close, more: _more, ...row }) => withWaiting({ ...row, ...(Number(at_close) === 1 ? { atClose: true as const } : {}), revision: Number(row.revision), ...decodeTaskFigures(figures), selection: parseSelection(row.selection), reopened: parseReopened(row.reopened) }))
 export type TaskBoardRows = { rows: TaskRow[]; more: boolean }
-export async function readTaskRows(db: D1Compat, args: { organization: number | null; branchId: number; closedShown: number; closedPage?: number }): Promise<TaskBoardRows> {
-  const rows = await db.prepare(taskRowsSql(BOARD_HEADS, BOARD_MORE))
-    .all<TaskSqlRow>({ org: args.organization, branchId: args.branchId, closedShown: args.closedShown, closedOffset: ((args.closedPage ?? 1) - 1) * args.closedShown, closedEnd: (args.closedPage ?? 1) * args.closedShown })
+export async function readTaskRows(db: D1Compat, args: { organization: number | null; branchId: number; closedShown: number; closedPage?: number; filter?: TaskBoardFilter | null; actorId?: number }): Promise<TaskBoardRows> {
+  const filter = args.filter ?? null
+  const rows = await db.prepare(taskRowsSql(boardHeads(filter), boardMore(filter)))
+    .all<TaskSqlRow>({ org: args.organization, branchId: args.branchId, closedShown: args.closedShown, closedOffset: ((args.closedPage ?? 1) - 1) * args.closedShown, closedEnd: (args.closedPage ?? 1) * args.closedShown,
+      ...(filter?.startDate ? { startDate: filter.startDate } : {}), ...(filter?.endDate ? { endDate: filter.endDate } : {}), ...(filter?.mine ? { actor: args.actorId } : {}) })
   return { more: rows.some((row) => Number(row.more) === 1), rows: shapeRows(rows) }
 }
 /** One task as a board row, whatever its state (the details read and the approve answer): null when the id is not a task of the organization. */
@@ -286,7 +301,8 @@ export async function readTaskRow(db: D1Compat, args: { organization: number | n
 }
 
 export type TaskEventCode = 'issued' | 'picked_up' | 'handed_back' | 'reopened' | 'waiting_for_approval' | 'approved' | 'closed' | 'closed_without_approval'
-export type TaskEvent = { at: string; code: TaskEventCode; by: string | null; reason?: 'count_reopened' | 'set_undone' }
+/** `counts`: the count sessions a recount took the numbers of; their history holds the old figures. */
+export type TaskEvent = { at: string; code: TaskEventCode; by: string | null; reason?: 'count_reopened' | 'set_undone' | 'recount'; note?: string; counts?: string[] }
 export type TaskDetails = { events: TaskEvent[]; closedHow: 'hand' | 'approval' | 'auto' | 'unapproved' | 'unknown' | null; closedBy: string | null }
 type EventSqlRow = { id: number; session_id: string; action: string; actor_name: string | null; request_id: string; after_json: string | null; created_at: string }
 const EVENT_COLUMNS = 'e.id,e.session_id,e.action,e.actor_name,e.request_id,e.after_json,e.created_at'
@@ -306,7 +322,9 @@ export async function readTaskDetails(db: D1Compat, args: { organization: number
     const after = parse(row.after_json), own = row.session_id === args.id
     if (own && row.action === 'create') events.push({ id: row.id, at: row.created_at, code: 'issued', by: row.actor_name })
     else if (own && row.action === 'observe' && after.waiting === 1) events.push({ id: row.id, at: row.created_at, code: 'waiting_for_approval', by: row.actor_name })
-    else if (own && row.action === 'resume' && after.reopened === 1) events.push({ id: row.id, at: row.created_at, code: 'reopened', by: row.actor_name, reason: after.cause === 'set_undone' ? 'set_undone' : 'count_reopened' })
+    else if (own && row.action === 'resume' && after.reopened === 1) events.push({ id: row.id, at: row.created_at, code: 'reopened', by: row.actor_name,
+      reason: after.cause === 'set_undone' || after.cause === 'recount' ? after.cause : 'count_reopened', ...(after.cause === 'recount' && typeof after.note === 'string' ? { note: after.note } : {}),
+      ...(after.cause === 'recount' && Array.isArray(after.counts) ? { counts: after.counts.filter((id): id is string => typeof id === 'string') } : {}) })
     else if (own && row.action === 'close') {
       const how = after.approved === 1 ? 'approval' : after.auto === 1 ? 'auto' : after.waitingClosed === 1 ? 'unapproved' : 'hand'
       events.push({ id: row.id, at: row.created_at, code: how === 'approval' ? 'approved' : how === 'unapproved' ? 'closed_without_approval' : 'closed', by: how === 'auto' ? null : row.actor_name })
@@ -318,8 +336,8 @@ export async function readTaskDetails(db: D1Compat, args: { organization: number
   return { events: events.slice(0, args.limit).map(({ id: _id, ...event }) => event), closedHow: close ? close.how : null, closedBy: close ? close.by : null }
 }
 
-export type TaskStockDifference = { product_id: number; name: string; scope: 'lot' | 'branch'; batch_id: number | null; received_at: string | null; counted: number; stock_now: number; /** A received-date unit only: the branch quantity now, which the one Set of all the product's dates is guarded by. */ branch_now?: number; seen: number | null; counted_at: string; moved_since_count: boolean; /** A branch-total unit that differs: the date figures its Set writes, oldest first. */ spread?: Array<{ batch_id: number; received_at: string | null; expiry_date: string | null; from: number; to: number }> }
-type CountedRow = { product_id: number; name: string; branch_id: number; stock_now: number; counted: number | null; seen: number | null; counted_at: string | null; session_id: string | null; lot_lined: number; moved: number }
+export type TaskStockDifference = { /** What the counter said of a count that differs (saved reason and note): the Set after the approval writes it. */ stock_reason?: string; note?: string; product_id: number; name: string; scope: 'lot' | 'branch'; batch_id: number | null; received_at: string | null; counted: number; stock_now: number; /** A received-date unit only: the branch quantity now, which the one Set of all the product's dates is guarded by. */ branch_now?: number; seen: number | null; counted_at: string; moved_since_count: boolean; /** A branch-total unit that differs: the date figures its Set writes, oldest first. */ spread?: Array<{ batch_id: number; received_at: string | null; expiry_date: string | null; from: number; to: number }> }
+type CountedRow = { product_id: number; name: string; branch_id: number; stock_now: number; counted: number | null; seen: number | null; counted_at: string | null; session_id: string | null; lot_lined: number; moved: number; reason?: string | null }
 type LotLineRow = { product_id: number; batch_id: number; seen: number | null; counted: number; received_at: string | null; lot_quantity: number }
 /**
  * The SET UNITS of a task (contract section 11): what a Set after the approval writes, the same units the approval plan writes. For each product whose newest final count since the issue exists, one unit per received-date
@@ -336,7 +354,7 @@ const MOVED_SQL = `EXISTS(SELECT 1 FROM inventory_movements m WHERE m.product_id
         AND (length(m.created_at)<=10 OR COALESCE(CAST(strftime('%s',m.created_at) AS INTEGER)>=CAST(strftime('%s',c.updated_at) AS INTEGER),1)))`
 /** Every counted product of a task, matching or not (the approve dialog lists them all); the units that differ are what a Set writes. */
 export async function readTaskCountedUnits(db: D1Compat, args: { organization: number | null; id: string; limit: number }): Promise<StockUnit[]> {
-  const rows = await db.prepare(`SELECT n.product_id AS product_id, p.name AS name, t.branch_id AS branch_id, COALESCE(bs.quantity,0) AS stock_now, c.counted_quantity AS counted, c.baseline_quantity AS seen, c.updated_at AS counted_at, c.session_id AS session_id,
+  const rows = await db.prepare(`SELECT n.product_id AS product_id, p.name AS name, t.branch_id AS branch_id, COALESCE(bs.quantity,0) AS stock_now, c.counted_quantity AS counted, c.baseline_quantity AS seen, c.updated_at AS counted_at, c.session_id AS session_id, c.reason AS reason,
       EXISTS(SELECT 1 FROM inventory_check_lot_lines l WHERE l.session_id=c.session_id AND l.product_id=n.product_id AND l.scope='lot') AS lot_lined,
       ${MOVED_SQL.replace('BRANCH', 't.branch_id')} AS moved
     FROM ${S} t CROSS JOIN ${I} n ON n.session_id=t.id CROSS JOIN products p ON p.id=n.product_id LEFT JOIN branch_stock bs ON bs.product_id=n.product_id AND bs.branch_id=t.branch_id
@@ -358,7 +376,7 @@ export const newerCountSql = (i: string, org: string): string => `EXISTS(SELECT 
  * product at the branch (newerCountSql). A line a newer count replaced is not here: it can never offer a Set over the newer count. `all` also returns the units that match stock.
  */
 export async function readSessionCountedUnits(db: D1Compat, args: { organization: number | null; id: string; limit: number }): Promise<StockUnit[]> {
-  const rows = await db.prepare(`SELECT n.product_id AS product_id, p.name AS name, s.branch_id AS branch_id, COALESCE(bs.quantity,0) AS stock_now, n.counted_quantity AS counted, n.baseline_quantity AS seen, n.updated_at AS counted_at, n.session_id AS session_id,
+  const rows = await db.prepare(`SELECT n.product_id AS product_id, p.name AS name, s.branch_id AS branch_id, COALESCE(bs.quantity,0) AS stock_now, n.counted_quantity AS counted, n.baseline_quantity AS seen, n.updated_at AS counted_at, n.session_id AS session_id, n.reason AS reason,
       EXISTS(SELECT 1 FROM inventory_check_lot_lines l WHERE l.session_id=n.session_id AND l.product_id=n.product_id AND l.scope='lot') AS lot_lined,
       ${MOVED_SQL.replace('BRANCH', 's.branch_id').replace(/c\.updated_at/g, 'n.updated_at')} AS moved
     FROM ${S} s CROSS JOIN ${I} n ON n.session_id=s.id CROSS JOIN products p ON p.id=n.product_id LEFT JOIN branch_stock bs ON bs.product_id=n.product_id AND bs.branch_id=s.branch_id
@@ -403,9 +421,11 @@ async function stockUnits(db: D1Compat, organization: number | null, rows: Count
       if (made.length === 1) landing.set(Number(row.product_id), { batch_id: made[0].batch_id, received_at: made[0].received_at })
     }
   }
+  const reasons = counted.some((row) => row.reason) ? await readReasons(db) : []
   const units: StockUnit[] = []
   for (const row of counted) {
-    const own = { product_id: Number(row.product_id), name: row.name, counted_at: String(row.counted_at) }, movedAfter = Number(row.moved) === 1
+    const said = splitCountReason(reasons, row.reason)
+    const own = { product_id: Number(row.product_id), name: row.name, counted_at: String(row.counted_at), ...(said.stock_reason ? { stock_reason: said.stock_reason } : {}), ...(said.note ? { note: said.note } : {}) }, movedAfter = Number(row.moved) === 1
     const unit = (scope: 'lot' | 'branch', batch: number | null, receivedAt: string | null, countedFigure: number, stockNow: number, seen: number | null): StockUnit =>
       ({ ...own, scope, batch_id: batch, received_at: receivedAt, counted: countedFigure, stock_now: stockNow, ...(scope === 'lot' ? { branch_now: Number(row.stock_now) } : {}), seen, moved_since_count: movedAfter || seen === null || Math.abs(seen - stockNow) > 1e-9, differs: countedFigure !== stockNow })
     const made = Number(row.lot_lined) === 1
@@ -422,9 +442,10 @@ async function stockUnits(db: D1Compat, organization: number | null, rows: Count
 function parseReopened(value: string | null | undefined): TaskRow['reopened'] {
   if (value == null) return null
   try {
-    const parsed = JSON.parse(value) as { at?: unknown; cause?: unknown; by?: unknown; name?: unknown }
+    const parsed = JSON.parse(value) as { at?: unknown; cause?: unknown; note?: unknown; by?: unknown; name?: unknown }
     if (typeof parsed.at !== 'string') return null
-    return { at: parsed.at, cause: parsed.cause === 'set_undone' ? 'set_undone' : 'resumed', by: typeof parsed.by === 'number' ? parsed.by : null, name: typeof parsed.name === 'string' ? parsed.name : null }
+    return { at: parsed.at, cause: parsed.cause === 'set_undone' || parsed.cause === 'recount' ? parsed.cause : 'resumed', note: typeof parsed.note === 'string' ? parsed.note : null,
+      by: typeof parsed.by === 'number' ? parsed.by : null, name: typeof parsed.name === 'string' ? parsed.name : null }
   } catch { return null }
 }
 

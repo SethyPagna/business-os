@@ -1,6 +1,7 @@
 import { useMobileSectionNavMode } from './utils/sectionNavPreference.ts'
 import { getAuthStorage } from './utils/authStorage.ts'
 import { getHubPageFromLocation } from './components/shared/hubNavigation.ts'
+import { PageSlotId } from './components/shared/pageActivity.ts'
 import type { CSSProperties, FocusEvent, MouseEvent } from 'react'
 import { Component, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ComponentType, ErrorInfo, ReactNode } from 'react'
@@ -20,6 +21,7 @@ import { NotesProvider } from './components/notes/NotesContext.tsx'
 import { limitForDialog, releaseHeldToasts, useDialogOpen, useNarrowViewport, useToastStack } from './app/useToastStack.ts'
 import type { Toast as ToastEntry } from './app/useToastStack.ts'
 import { toastStackTop } from './utils/mobileNavChrome.ts'
+import { keepDocumentAtTop } from './utils/keepDocumentAtTop.ts'
 import { APP_NAVIGATION_EVENT, APP_PAGE_INTENT_EVENT, getAdminPageFromPath, getMountedPageLimit, getNotificationColor, getNotificationKind, isPublicCatalogPath, MAX_MOUNTED_PAGES, resolveAdminLandingPage, updateMountedPages } from './app/appShellUtils.ts'
 import type { NotificationVariant } from './app/appShellUtils.ts'
 import { isPublicDomMutationError, shouldAttemptPublicDomRecovery } from './app/publicErrorRecovery.ts'
@@ -27,6 +29,7 @@ import { getScrollTarget, getScrollToPosition } from './components/shared/global
 import { NAV_ITEMS } from './components/shared/navigationConfig.ts'
 import { resolveRootLandingState } from './app/landingPage.ts'
 import { effectivePermissions } from './utils/permissions.ts'
+import { answersDiscounts } from './utils/discountApprover.ts'
 import { ensureTextAffordances } from './components/shared/textAffordances.ts'
 import IosInstallHint from './components/shared/IosInstallHint.tsx'
 import D1LimitBanner from './components/server/D1LimitBanner.tsx'
@@ -115,6 +118,7 @@ interface AppSettings {
   ui_app_favicon_position_x?: string | number
   ui_app_favicon_position_y?: string | number
   default_landing_page?: string
+  pos_discount_admin_percent?: unknown
 }
 
 interface AppNotification {
@@ -251,7 +255,7 @@ const useApp = useAppHook as () => AppContextValue
 const BOTTOM_STACK_CLEARS_NAV_CLASS = 'bottom-[calc(3.55rem+env(safe-area-inset-bottom))]'
 /** Pages-mode compact navigation has no bottom nav: only the safe area. */
 const BOTTOM_STACK_CLEARS_SAFE_AREA_CLASS = 'bottom-[env(safe-area-inset-bottom)]'
-const bottomStackClass = (clearance: string) => `pointer-events-none fixed inset-x-2 z-[1020] flex flex-col gap-2 ${clearance} md:inset-x-auto md:bottom-4 md:right-4 md:w-[24rem]`
+const bottomStackClass = (clearance: string) => `pointer-events-none fixed inset-x-2 z-[1020] flex flex-col gap-2 ${clearance} md:inset-x-auto md:bottom-4 md:right-[calc(1rem+env(safe-area-inset-right))] md:w-[24rem]`
 
 function asPageModule(importer: () => Promise<unknown>): ChunkImporter {
   return () => importer() as Promise<{ default: ComponentType<Record<string, unknown>> }>
@@ -540,6 +544,7 @@ const ServerPage = lazyWithRetry(PAGE_IMPORTERS.server, 'server')
 const Login = lazyWithRetry(asPageModule(() => import('./components/auth/Login')), 'auth-login')
 const ForcedPasswordChange = lazyWithRetry(asPageModule(() => import('./components/auth/ForcedPasswordChange.tsx')), 'auth-forced-password-change')
 const NotificationCenter = lazyWithRetry(asPageModule(() => import('./components/shared/NotificationCenter')), 'notification-center')
+const ApprovalPopups = lazyWithRetry(asPageModule(() => import('./components/shared/ApprovalPopups.tsx')), 'approval-popups')
 const BackgroundImportTracker = lazyWithRetry(asPageModule(() => import('./components/shared/BackgroundImportTracker')), 'background-import-tracker')
 const NotesWidget = lazyWithRetry(asPageModule(() => import('./components/shared/NotesWidget')), 'notes-widget')
 const WriteConflictModal = lazyWithRetry(asPageModule(() => import('./components/shared/WriteConflictModal')), 'write-conflict-modal')
@@ -1189,7 +1194,7 @@ function Notification({ notification, onDismiss, appUpdateVisible = false, heade
         <div
           ref={stackRef}
           style={{ '--toast-top': top.phone, '--toast-top-sm': top.sm, '--toast-top-md': top.tablet, '--toast-top-lg': top.desktop } as CSSProperties}
-          className="fixed right-3 top-[var(--toast-top)] sm:top-[var(--toast-top-sm)] md:right-5 md:top-[var(--toast-top-md)] lg:top-[var(--toast-top-lg)] z-[1100] pointer-events-none flex w-[min(24rem,92vw)] flex-col gap-2"
+          className="fixed right-3 top-[var(--toast-top)] sm:top-[var(--toast-top-sm)] md:right-[calc(1.25rem+env(safe-area-inset-right))] md:top-[var(--toast-top-md)] lg:top-[var(--toast-top-lg)] z-[1100] pointer-events-none flex w-[min(24rem,92vw)] flex-col gap-2"
         >
           {shown.map((toast) => {
             const kind = getNotificationKind(toast.type)
@@ -1332,7 +1337,7 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
       {raised ? createPortal(
         <div ref={(node) => { if (node) setBarHeight(node.offsetHeight) }} className="pointer-events-auto fixed inset-x-0 top-0 z-[1500] bg-white pt-[env(safe-area-inset-top)] dark:bg-gray-900">
           {bar}
-          <style>{`body .fixed.inset-0 { top: ${barHeight}px; } body .modal-panel-safe { max-height: calc(100 * var(--app-vh) - 1.5rem - ${barHeight}px - env(safe-area-inset-bottom, 0px) - var(--kb-inset, 0px)); }`}</style>
+          <style>{`body { --old-app-bar: ${barHeight}px; } body .fixed.inset-0 { top: ${barHeight}px; } body .modal-panel-safe { max-height: calc(100 * var(--app-vh) - 1.5rem - ${barHeight}px - env(safe-area-inset-bottom, 0px) - var(--kb-inset, 0px)); }`}</style>
         </div>,
         document.body,
       ) : bar}
@@ -1629,7 +1634,7 @@ function PageSlot({ accessDenied, activePageId, canAccessPage, pageId }: PageSlo
     >
       <PageErrorBoundary key={`${pageId}-boundary`} pageId={pageId}>
         <Suspense fallback={<PageLoader />}>
-          {canAccessPage(pageId) ? <PageComponent /> : accessDenied}
+          <PageSlotId.Provider value={pageId}>{canAccessPage(pageId) ? <PageComponent /> : accessDenied}</PageSlotId.Provider>
         </Suspense>
       </PageErrorBoundary>
     </div>
@@ -1729,7 +1734,7 @@ export function installActorSessionQuarantineDom(): () => void {
       reload.hidden = signingOut
       message.textContent = status === 'signout-different-account' ? 'Another account is signed in. This request did not sign that account out. Resolve the account change before retrying. / គណនីផ្សេងបានចូល។ សំណើនេះមិនបានឱ្យគណនីនោះចាកចេញទេ។ សូមដោះស្រាយការផ្លាស់ប្ដូរគណនី មុនព្យាយាមម្ដងទៀត។'
         : signingOut && status !== 'signout-storage-unavailable' ? 'Sign-out is not yet confirmed. Reconnect and finish signing out before handing over this device. Drafts and retained work stay locked here; nothing is submitted automatically. / ការចាកចេញមិនទាន់បានបញ្ជាក់ទេ។ សូមភ្ជាប់អ៊ីនធឺណិត ហើយបញ្ចប់ការចាកចេញ មុនប្រគល់ឧបករណ៍នេះ។ សេចក្ដីព្រាងនៅតែរក្សាទុក ហើយមិនមានអ្វីត្រូវបានផ្ញើដោយស្វ័យប្រវត្តិទេ។'
-        : status === 'storage-unavailable' || status === 'signout-storage-unavailable' ? 'This site’s data is blocked or unavailable. Enable cookies and site data for this site in your browser, then retry. This screen stays locked until the session can be checked safely. / ទិន្នន័យគេហទំព័រនេះត្រូវបានរារាំង ឬមិនអាចប្រើបាន។ សូមអនុញ្ញាតខូឃី និងទិន្នន័យគេហទំព័រនេះនៅក្នុងកម្មវិធីរុករក រួចព្យាយាមម្ដងទៀត។ អេក្រង់នេះនៅតែចាក់សោ រហូតដល់អាចពិនិត្យវគ្គចូលគណនីដោយសុវត្ថិភាព។'
+        : status === 'storage-unavailable' || status === 'signout-storage-unavailable' ? 'This site’s data is blocked or unavailable. Enable cookies and site data for this site in your browser, then retry. This screen stays locked until the session can be checked safely. / ទិន្នន័យគេហទំព័រនេះត្រូវបានរារាំង ឬមិនអាចប្រើបាន។ សូមអនុញ្ញាត Cookie និងទិន្នន័យគេហទំព័រនេះនៅក្នុងកម្មវិធីរុករក រួចព្យាយាមម្ដងទៀត។ អេក្រង់នេះនៅតែចាក់សោ រហូតដល់អាចពិនិត្យវគ្គចូលគណនីដោយសុវត្ថិភាព។'
         : status === 'authentication-pending' ? 'Sign-in is still in progress in another tab. Finish it there, then retry. / ការចូលគណនីនៅកំពុងដំណើរការក្នុងផ្ទាំងផ្សេង។ សូមបញ្ចប់នៅទីនោះ រួចព្យាយាមម្ដងទៀត។'
         : status === 'checking' ? 'Checking the current session… / កំពុងពិនិត្យវគ្គចូលគណនីបច្ចុប្បន្ន…'
           : status === 'different-account' ? 'Another account is signed in. Sign back into the original account in the other tab, then retry. Reload only when no unfinished editor work remains. / គណនីផ្សេងបានចូល។ សូមចូលគណនីដើមវិញក្នុងផ្ទាំងផ្សេង រួចព្យាយាមម្ដងទៀត។ ផ្ទុកឡើងវិញតែពេលគ្មានការកែប្រែមិនទាន់បញ្ចប់។'
@@ -1858,6 +1863,7 @@ export default function App() {
   const page = (atRoot && user && rootLanding.pending ? rootLanding.shown : statePage) as AdminPageId
   const mountedPages = useMountedPages(page)
   const mobileHeaderVisible = useMobileHeaderAutoHide(page)
+  useEffect(() => keepDocumentAtTop(window), [])
   const inlineMobileNavigation = useMobileSectionNavMode(settings?.ui_mobile_section_nav) === 'pages'
   const mainRef = useRef<HTMLElement | null>(null)
   // Swipe-down-to-refresh: listens on the shell's <main> (an ancestor of
@@ -2137,7 +2143,7 @@ export default function App() {
 
           <main
             ref={mainRef}
-            className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${inlineMobileNavigation ? 'pb-[env(safe-area-inset-bottom)]' : 'pb-[calc(3.55rem+env(safe-area-inset-bottom))]'} pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] transition-[padding-top] duration-300 ease-in-out md:pb-0 md:pl-0 md:pr-0 md:pt-0 ${mobileHeaderVisible ? (appUpdate ? 'pt-16' : 'pt-[calc(4rem+env(safe-area-inset-top))]') : (appUpdate ? 'pt-0' : 'pt-[env(safe-area-inset-top)]')}`}
+            className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${inlineMobileNavigation ? 'pb-[env(safe-area-inset-bottom)]' : 'pb-[calc(3.55rem+env(safe-area-inset-bottom))]'} pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] transition-[padding-top] duration-300 ease-in-out md:pb-0 md:pl-0 md:pt-0 ${mobileHeaderVisible ? (appUpdate ? 'pt-16' : 'pt-[calc(4rem+env(safe-area-inset-top))]') : (appUpdate ? 'pt-0' : 'pt-[env(safe-area-inset-top)]')}`}
           >
             <D1LimitBanner />
             <ReadBudgetBanner />
@@ -2205,6 +2211,11 @@ export default function App() {
         accountKey={authReady && user ? `${user.id}:${signInEpoch}` : ''}
         enabled={Boolean(authReady && user) && ['products', 'inventory', 'branches', 'pos'].some((id) => canAccessPage(id))}
       />
+      {authReady && user && answersDiscounts(user, settings.pos_discount_admin_percent) ? (
+        <Suspense fallback={null}>
+          <ApprovalPopups key={`${user.id}:${signInEpoch}`} />
+        </Suspense>
+      ) : null}
       {branchRedirect ? (
         <Suspense fallback={null}>
           <BranchRedirectHost key={JSON.stringify(branchRedirect.request)} request={branchRedirect.request} onAnswer={branchRedirect.answer} />

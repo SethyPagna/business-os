@@ -1,4 +1,5 @@
 import CostValue from '../shared/CostValue.tsx'
+import { useNoApprovalPopups } from '../shared/waitingApprovals.ts'
 import { knownCost, costTotal } from '../../utils/costDisplay.ts'
 import { canViewAcquisitionCosts, canEditAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
 import Check from 'lucide-react/dist/esm/icons/check.js'
@@ -26,7 +27,7 @@ import { useScannerWedge, type ScanOrigin } from '../shared/useScannerWedge.ts'
 import SearchInput from '../shared/SearchInput.tsx'
 import { Skeleton } from '../shared/kit'
 import ContactPicker from '../contacts/ContactPicker.tsx'
-import { INVALID_INPUT_CLASS } from '../shared/fieldMarks.tsx'
+import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
 import { useReturnReasonPresets } from './helpers/useReturnReasonPresets.ts'
 import { filterAndRankSupplierReturnProducts } from './supplierReturnSearch.ts'
 import { branchChoiceSettled } from '../../utils/branchScope.ts'
@@ -183,6 +184,7 @@ async function createSupplierReturnRequest(payload: SupplierReturnPayload): Prom
 
 export default function NewSupplierReturnModal({ onClose, onSuccess, notify, fmtUSD, fmtKHR }: NewSupplierReturnModalProps) {
   const { user, t } = useApp()
+  useNoApprovalPopups()
   const canViewCosts = canViewAcquisitionCosts(user)
   const canPriceReturn = canViewCosts && canEditAcquisitionCosts(user)
   const canViewInventory = effectivePermissions(user).can('inventory', 'view')
@@ -484,18 +486,21 @@ export default function NewSupplierReturnModal({ onClose, onSuccess, notify, fmt
               options={branchOptions}
               onChange={setBranchId}
               ariaLabel={tr('branch', 'Branch')}
-              prefix={`${tr('branch', 'Branch')}${branchId ? '' : ' *'}`}
+              prefix={<>{tr('branch', 'Branch')}<RequiredMark show={!branchId} /></>}
             />
           )}
-          <ContactPicker
-            id="supplier-return-supplier"
-            className="min-w-0"
-            contacts={suppliers}
-            value={supplierId}
-            onChange={setSupplierId}
-            placeholder={`${tr('supplier', 'Supplier')} *`}
-            ariaLabel={tr('supplier', 'Supplier')}
-          />
+          <div className="flex min-w-0 items-center gap-0.5">
+            <ContactPicker
+              id="supplier-return-supplier"
+              className="min-w-0 flex-1"
+              contacts={suppliers}
+              value={supplierId}
+              onChange={setSupplierId}
+              placeholder={tr('supplier', 'Supplier')}
+              ariaLabel={tr('supplier', 'Supplier')}
+            />
+            <RequiredMark />
+          </div>
           <AppSelect
             id="supplier-return-settlement"
             className="min-w-0"
@@ -511,7 +516,8 @@ export default function NewSupplierReturnModal({ onClose, onSuccess, notify, fmt
             prefix={tr('settlement_method', 'Settlement')}
           />
           <div className="flex min-w-0 items-center gap-1">
-            <input id="supplier-return-reason" list="supplier-return-reason-presets" className={`input min-w-0 flex-1 text-sm ${reasonRefused && !reason.trim() ? INVALID_INPUT_CLASS : ''}`} aria-required="true" aria-invalid={(reasonRefused && !reason.trim()) || undefined} value={reason} onChange={(event) => setReason(event.target.value)} placeholder={`${tr('reason', 'Reason')} *`} aria-label={tr('reason', 'Reason')} />
+            <input id="supplier-return-reason" list="supplier-return-reason-presets" className={`input min-w-0 flex-1 text-sm ${reasonRefused && !reason.trim() ? INVALID_INPUT_CLASS : ''}`} aria-required="true" aria-invalid={(reasonRefused && !reason.trim()) || undefined} value={reason} onChange={(event) => setReason(event.target.value)} placeholder={tr('reason', 'Reason')} aria-label={tr('reason', 'Reason')} />
+            <RequiredMark />
             <InfoHint label={tr('reason', 'Reason')} text={tr('return_reason_placeholder', 'Choose a saved reason or type your own')} />
             <datalist id="supplier-return-reason-presets">
               {returnReasonPresets.supplier.map((savedReason) => <option key={savedReason.toLocaleLowerCase()} value={savedReason} />)}

@@ -18,6 +18,7 @@ import { Button, Fold } from '../../shared/kit'
 import ReportExportMenu from './ReportExportMenu.tsx'
 import { RailChip } from '../../shared/kit/ChipRail.tsx'
 import ReceiptSheet from './ReceiptSheet.tsx'
+import { ReceiptLink } from './reportLinks.tsx'
 import ReportFrame, { useReportData } from './ReportFrame.tsx'
 import ReportTable, { csvColumnsFor, type ReportColumn } from './ReportTable.tsx'
 import { fmtInt, joinSummary, num, pct, reportQueryParams, round2, rowsToCsvObjects, type SortState, countLabel, REPORT_NOUNS } from './reportModel.ts'
@@ -35,12 +36,15 @@ export interface ReturnRow {
   date: string
   business_date: string
   sale_receipt_number: string
+  sale_id?: number | null
   party: string
   scope: string
   type: string
   reason: string
   status: string
   refund_usd: number
+  /** The sale it belongs to was cancelled: listed, but in no total. */
+  sale_cancelled: boolean
 }
 type Mode = 'days' | 'reasons' | 'types' | 'each'
 
@@ -63,12 +67,14 @@ export function mapReturnRow(raw: unknown, index: number): ReturnRow {
     date: String(r.date || ''),
     business_date: String(r.business_date || ''),
     sale_receipt_number: String(r.sale_receipt_number || ''),
+    sale_id: num(r.sale_id) || null,
     party: String(r.party || ''),
     scope: String(r.scope || 'customer'),
     type: String(r.type || ''),
     reason: String(r.reason || ''),
     status: String(r.status || ''),
     refund_usd: num(r.refund_usd),
+    sale_cancelled: num(r.sale_cancelled) !== 0,
   }
 }
 /** Raw enum-ish values ("store_credit") read as words; unknown values stay as stored. */
@@ -125,8 +131,9 @@ export default function ReturnsReport(p: ReportViewProps) {
   const types = useMemo<TypeRow[]>(() => (state.data?.by_type || []).map((d) => ({ ...money(d), return_type: String(d.return_type || '') })).filter((d) => matches(humanize(d.return_type), search)), [state.data, search])
   const each = useMemo(() => paged.rows.filter((r) => matches(`${r.return_number} ${r.sale_receipt_number} ${r.party} ${r.reason} ${humanize(r.type)}`, search)), [paged.rows, search])
 
+  const counted = each.filter((r) => !r.sale_cancelled)
   const totals: Money = mode === 'each'
-    ? { count: each.length, refund_usd: round2(each.reduce((s, r) => s + r.refund_usd, 0)) }
+    ? { count: counted.length, refund_usd: round2(counted.reduce((s, r) => s + r.refund_usd, 0)) }
     : mode === 'days' ? sumMoney(days) : mode === 'reasons' ? sumMoney(reasons) : sumMoney(types)
   const serverTotals = state.data?.totals ? money(state.data.totals) : null
   const summary = joinSummary([
@@ -148,9 +155,11 @@ export default function ReturnsReport(p: ReportViewProps) {
     ...moneyColumns<TypeRow>(tr, totals.refund_usd),
   ]
   const eachColumns: Array<ReportColumn<ReturnRow>> = [
-    { key: 'return_number', label: tr('rpt_return_no', 'Return #'), primary: true, value: (r) => r.return_number },
+    { key: 'return_number', label: tr('rpt_return_no', 'Return #'), primary: true,
+      // The mark is part of the cell, so a printed or saved list also shows why this amount is not in its total.
+      value: (r) => (r.sale_cancelled ? `${r.return_number} · ${tr('record_kind_cancelled', 'Sale cancelled')}` : r.return_number) },
     { key: 'date', label: tr('date', 'Date'), kind: 'datetime', value: (r) => r.date, sortDir: 'desc' },
-    { key: 'sale_receipt_number', label: tr('receipt', 'Receipt'), value: (r) => r.sale_receipt_number },
+    { key: 'sale_receipt_number', label: tr('receipt', 'Receipt'), value: (r) => r.sale_receipt_number, linked: true, render: (r) => <ReceiptLink saleId={r.sale_id} receipt={r.sale_receipt_number} /> },
     { key: 'party', label: tr('customer', 'Customer'), value: (r) => r.party || tr('walk_in', 'General') },
     { key: 'type', label: tr('type', 'Type'), value: (r) => humanize(r.type) },
     { key: 'reason', label: tr('reason', 'Reason'), value: (r) => r.reason },
@@ -241,11 +250,11 @@ export default function ReturnsReport(p: ReportViewProps) {
                 summary: true,
                 lines: [
                   { label: tr('date', 'Date'), value: fmtDateTime24(openRow.date), kind: 'info' },
-                  { label: tr('receipt', 'Receipt'), value: openRow.sale_receipt_number || '—', kind: 'info' },
+                  { label: tr('receipt', 'Receipt'), value: <ReceiptLink saleId={openRow.sale_id} receipt={openRow.sale_receipt_number} />, kind: 'info' },
                   { label: tr('customer', 'Customer'), value: openRow.party || tr('walk_in', 'General'), kind: 'info' },
                   { label: tr('type', 'Type'), value: humanize(openRow.type), kind: 'info' },
                   { label: tr('reason', 'Reason'), value: openRow.reason || '—', kind: 'info' },
-                  { label: tr('status', 'Status'), value: humanize(openRow.status), kind: 'info' },
+                  { label: tr('status', 'Status'), value: openRow.sale_cancelled ? `${humanize(openRow.status)} · ${tr('record_kind_cancelled', 'Sale cancelled')}` : humanize(openRow.status), kind: 'info' },
                   { label: tr('refunds', 'Refunds'), value: fmtMoney(openRow.refund_usd), kind: 'total' },
                 ],
               }]}

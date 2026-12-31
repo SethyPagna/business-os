@@ -31,11 +31,11 @@ const EN = readPack('en')
 const KM = readPack('km')
 
 // The Worker's codes, read from its source rather than restated here.
-const workerSource = ['undoAppliers.ts', 'branchCutoverHistory.ts', 'stockSession.ts']
+const workerSource = ['undoAppliers.ts', 'branchCutoverHistory.ts', 'stockSession.ts', 'saleBulkUpdate.ts']
   .map((file) => fs.readFileSync(path.join(WORKER, 'src', 'lib', file), 'utf8')).join('\n')
 function workerCode(name: string): string {
   const match = workerSource.match(new RegExp(`export const ${name} = '([a-z_]+)'`))
-  assert.ok(match, `cloudflare/src/lib/undoAppliers.ts, branchCutoverHistory.ts and stockSession.ts no longer export ${name}`)
+  assert.ok(match, `cloudflare/src/lib/undoAppliers.ts, branchCutoverHistory.ts, stockSession.ts and saleBulkUpdate.ts no longer export ${name}`)
   return match[1]
 }
 
@@ -56,6 +56,7 @@ const KEYS = {
   closedBranchCutoverProductMoved: { undo: 'undo_refused_closed_branch_cutover_product_moved', redo: 'redo_refused_closed_branch_cutover_product_moved' },
   // Stock moved on a product while a merge redo was being saved; nothing was written.
   mergeConflictRetry: { undo: 'undo_refused_merge_conflict_retry', redo: 'redo_refused_merge_conflict_retry' },
+  saleWindowClosed: { undo: 'undo_refused_sale_window_closed', redo: 'redo_refused_sale_window_closed' },
   generic: { undo: 'undo_refused_generic', redo: 'redo_refused_generic' },
 } as const
 // Worker constant -> the pack keys the transport must restate it with.
@@ -63,6 +64,7 @@ const CODE_KEYS = [
   ['UNDO_RECORD_CHANGED_CODE', KEYS.recordChanged],
   ['UNDO_NO_DEFAULT_BRANCH_CODE', KEYS.noDefaultBranch],
   ['UNDO_HISTORY_STALE_CODE', KEYS.historyStale],
+  ['UNDO_RECORD_GREW_CODE', KEYS.historyStale],
   ['UNDO_ALREADY_DONE_CODE', KEYS.alreadyDone],
   ['UNDO_HISTORY_UNUSABLE_CODE', KEYS.historyUnusable],
   ['UNDO_NEEDS_ORIGINAL_TAB_CODE', KEYS.needsOriginalTab],
@@ -71,6 +73,7 @@ const CODE_KEYS = [
   ['UNDO_CLOSED_BRANCH_CUTOVER_MOVE_CODE', KEYS.closedBranchCutoverMove],
   ['BRANCH_CUTOVER_PRODUCT_MOVED_CODE', KEYS.closedBranchCutoverProductMoved],
   ['UNDO_MERGE_CONFLICT_RETRY_CODE', KEYS.mergeConflictRetry],
+  ['UNDO_SALE_WINDOW_CLOSED_CODE', KEYS.saleWindowClosed],
   ['UNDO_REFUSED_CODE', KEYS.generic],
 ] as const
 
@@ -223,6 +226,17 @@ for (const language of ['en', 'km'] as const) {
         assert.equal(error.code, code)
       }
     }
+  })
+}
+
+for (const language of ['en', 'km'] as const) {
+  await runCase(`${language}: a redo that needs Edit product costs says so in the page's language`, async () => {
+    assert.match(fs.readFileSync(path.join(WORKER, 'src', 'lib', 'stockSession.ts'), 'utf8'), /403, 'product_cost_edit_required'\)/, 'the Worker refuses with this code')
+    uiLanguage = language
+    nextRefusal = { status: 403, error: 'Entering receipt costs needs Edit product costs.', code: 'product_cost_edit_required' }
+    const error = await rejection(transport.redoActionHistory(9))
+    assert.equal(error.message, (language === 'km' ? KM : EN).product_cost_edit_required)
+    assert.deepEqual([error.status, error.code], [403, 'product_cost_edit_required'])
   })
 }
 

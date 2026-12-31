@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import ts from 'typescript'
 import { hasFinePointer } from '../src/utils/pointerFocus.ts'
 import { createHarness, propsOf, type MemoryNode, type MountedSurface } from './mountedComponentHarness.ts'
+import { chooseReason, reasonsDouble } from './stockReasonPick.ts'
 
 // Daily-use A item 2. A phone or tablet raises the on-screen keyboard whenever
 // script focuses a text field. The Stock Session float gated its OPENING focus
@@ -36,9 +37,11 @@ const realMatchMedia = memoryWindow.matchMedia
 }
 
 const product = { id: 41, name: 'Synthetic serum', barcode: 'TEST-41', brand: 'Probe', selling_price_usd: 5, stock_quantity: 9, branch_stock: [{ branch_id: 1, branch_name: 'Synthetic branch', quantity: 9 }] }
+let found = [product]
 const doubles = {
+  ...reasonsDouble,
   'api/batchesTransport.ts': { getProductBatches: async () => ({ batches: [] }) },
-  'api/methods.ts': { getProductFilters: async () => ({ brands: [] }), searchProducts: async () => ({ items: [product], total: 1 }) },
+  'api/methods.ts': { getProductFilters: async () => ({ brands: [] }), searchProducts: async () => ({ items: found, total: found.length }) },
   'api/productSearchIndex.ts': { useProductSearchIndex: () => 0 },
   'api/inventoryWriteTransport.ts': { getInventoryReasons: async () => ({}) },
 }
@@ -69,11 +72,23 @@ try {
 
     const afterAdd = await mountFloat(kind, { initialProduct: product })
     await afterAdd.type(field(afterAdd, 'Set to'), '5')
+    await chooseReason(afterAdd, 'Missing')
+    await afterAdd.type(afterAdd.find((node) => node.tagName === 'INPUT' && node.getAttribute('placeholder') === 'What happened?', 'the Note'), 'Counted again')
     await afterAdd.click(afterAdd.find((node) => node.tagName === 'BUTTON' && node.textContent === 'Add' && node.className.includes('btn-primary'), 'the Add button'))
     assert.ok(afterAdd.text().includes('Items 1'), `${kind}: the line was added`)
     assert.equal(focusedIn(afterAdd), wantFocus, `${kind}: after Add the search box ${wantFocus ? 'is refocused for the next product' : 'is NOT refocused, so the keyboard stays down'}`)
     await afterAdd.unmount()
 
+    const afterWindow = await mountFloat(kind)
+    await afterWindow.type(searchBox(afterWindow), 'Synthetic')
+    await afterWindow.click(afterWindow.find((node) => node.getAttribute('role') === 'option', 'a search result'))
+    assert.equal(afterWindow.findAll((node) => node.hasAttribute('data-stock-session-line')).length, 1, 'one product under the name: its window opens at once')
+    ;(document as unknown as { activeElement: unknown }).activeElement = document.body
+    await afterWindow.click(afterWindow.findAll((node) => node.tagName === 'BUTTON' && /^close$/i.test(String(node.getAttribute('aria-label')))).at(-1)!)
+    assert.equal(focusedIn(afterWindow), wantFocus, `${kind}: after the window of a product closes the search box ${wantFocus ? 'is refocused' : 'is NOT refocused'}`)
+    await afterWindow.unmount()
+
+    found = [product, { ...product, id: 42, barcode: 'TEST-42' }]
     const afterSheet = await mountFloat(kind)
     await afterSheet.type(searchBox(afterSheet), 'Synthetic')
     await afterSheet.click(afterSheet.find((node) => node.getAttribute('role') === 'option', 'a search result'))
@@ -81,16 +96,17 @@ try {
     await afterSheet.click(afterSheet.find((node) => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === 'close', 'the option sheet close button'))
     assert.equal(focusedIn(afterSheet), wantFocus, `${kind}: after the option sheet closes the search box ${wantFocus ? 'is refocused' : 'is NOT refocused'}`)
     await afterSheet.unmount()
+    found = [product]
   }
   console.log('PASS the Stock Session float refocuses the search box only on a fine pointer: opening, after Add, after the option sheet')
 
   const numberFields: Record<string, Array<[string, string]>> = {
-    add: [['Qty', 'numeric'], ['Cost', 'decimal'], ['Price', 'decimal']],
+    add: [['Qty', 'numeric'], ['Cost', 'decimal'], ['Price', 'decimal'], ['Wholesale', 'decimal']],
     remove: [['Qty', 'numeric']],
     set: [['Set to', 'numeric']],
   }
   for (const [mode, expected] of Object.entries(numberFields)) {
-    const surface = await mountFloat('coarse', { initialMode: mode })
+    const surface = await mountFloat('coarse', { initialMode: mode, initialProduct: product })
     for (const [label, inputMode] of expected) {
       const input = field(surface, label)
       assert.equal(propsOf(input).inputMode, inputMode, `${mode}: the ${label} field asks for the ${inputMode} keypad`)

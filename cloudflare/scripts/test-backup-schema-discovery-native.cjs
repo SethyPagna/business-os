@@ -24,13 +24,13 @@ async function main() {
       const env = {DB:{prepare(sql){calls.push(sql);events.push(sql);return raw.prepare(sql)},batch:items=>raw.batch(items)}};
       if(input.mode === 'graph' || input.mode === 'small-graph') {
         const schema = await discoverRestoreSchema(env);
-        return Response.json({tables:[...schema.tables],references:schema.references,hasCostReview:schema.hasCostReview,calls,backupTables:BACKUP_TABLES,bundle:SALE_REPLAY_RESTORE_BUNDLE,
+        return Response.json({tables:[...schema.tables],references:schema.references,calls,backupTables:BACKUP_TABLES,bundle:SALE_REPLAY_RESTORE_BUNDLE,
           decisions:input.documents.map(names=>restoreDependencyError(schema,new Set(names)))});
       }
       const key='backups/cloudflare/probe.json';
       let document=JSON.stringify({format:'business-os-cloudflare-backup',formatVersion:1,
         createdAt:'2026-09-20T00:00:00Z',source:'manual',runtime:'cloudflare-workers',tables:input.tables,
-        r2:{assets:[],copiedKeys:[]},summary:{schemaMigration:input.migration||null}});
+        r2:{assets:[],copiedKeys:[]},summary:{tableCount:Object.keys(input.tables).length,rowCount:Object.values(input.tables).reduce((n,t)=>n+t.rows.length,0),schemaMigration:input.migration||null}});
       if(input.mode==='duplicate')document=document.replace('"tables":{','"tables":{"settings":{"columns":["key","value"],"rows":[]},');
       await bindings.ASSETS.put(key,document);
       let reads=0;
@@ -93,9 +93,7 @@ async function main() {
     const documents = [[], ['settings'], ['customers'], ['fees'], ['products'], names]
     const graph = await request({ mode: 'graph', documents })
     assert.deepEqual(graph.tables.slice().sort(), names.slice().sort(), 'complete relevant live set, including no-FK and custom_tables metadata')
-    assert.deepEqual(sort(graph.references.map(({has_cost_review, ...reference}) => reference)), sort(oldRows), 'exact old per-table graph including composite FK components')
-    assert.equal(graph.hasCostReview, true)
-    assert(graph.references.every(row => row.has_cost_review === 1))
+    assert.deepEqual(sort(graph.references), sort(oldRows), 'exact old per-table graph including composite FK components')
     assert(graph.references.some(r => r.fk_seq > 0), 'fully migrated schema exercises a real composite FK')
     assert(!graph.tables.includes('ct_child'), 'custom namespace and internal tables are never restore targets')
     assert.equal(graph.calls.length, 1)
@@ -105,7 +103,7 @@ async function main() {
       if (restored.size === live.size) return null
       if (graph.bundle.some(t => restored.has(t))) for (const t of graph.bundle) if (live.has(t) && !restored.has(t)) missing.add(t)
       for (const row of oldRows) if (live.has(row.table_name) && live.has(row.parent_table) && restored.has(row.table_name) !== restored.has(row.parent_table)) missing.add(restored.has(row.table_name) ? row.parent_table : row.table_name)
-      return missing.size ? 'Cannot restore this backup: missing dependency tables: ' + [...missing].sort().join(', ') + '. Choose a complete backup containing the related sales, stock and replay history, or recover this older backup in a separate compatible database. No database rows have been changed; unbacked live history will not be discarded.' : null
+      return missing.size ? 'missing dependency tables: ' + [...missing].sort().join(', ') : null
     }
     assert.deepEqual(graph.decisions, documents.map(oldDecision))
     const overflow = await request({ mode: 'overflow' })
@@ -116,9 +114,6 @@ async function main() {
       for (const name of ['fees','custom_tables','settings','d1_migrations','ct_ignore']) await small.prepare('DROP TABLE IF EXISTS "' + name + '"').run()
       await small.prepare('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)').run()
       await small.prepare("INSERT INTO settings VALUES('proof','LIVE')").run()
-      const oldSchema = await request({ mode: 'small-graph', documents: [] })
-      assert.equal(oldSchema.hasCostReview, false)
-      assert(oldSchema.references.every(row => row.has_cost_review === 0))
       let tables = { settings: { columns: ['key','value'], rows: [{ key: 'proof', value: 'RESTORED' }] } }
       if (mode === 'unknown') {
         await small.prepare('CREATE TABLE ct_ignore(id INTEGER PRIMARY KEY)').run()
@@ -139,21 +134,22 @@ async function main() {
       }
       const output = await request({ mode, tables, migration: mode === 'migration' ? '9999_newer.sql' : null })
       const discoveries = output.calls.filter(sql => sql.includes('pragma_foreign_key_list(m.name)'))
-      assert.equal(discoveries.length, mode === 'custom-invalid' ? 0 : 1, mode)
+      const refusedWhileReading = ['custom-invalid', 'duplicate', 'migration'].includes(mode)
+      assert.equal(discoveries.length, refusedWhileReading ? 0 : 1, mode)
       assert(!output.calls.some(sql => sql === 'SELECT name FROM sqlite_master WHERE type = ? AND name = ?'), 'no per-table existence queries')
       assert.equal(output.calls.filter(sql => sql.includes('FROM d1_migrations')).length, mode === 'migration' ? 1 : 0)
-      if (mode !== 'custom-invalid') assert(output.events.indexOf('pass-one-end') < output.events.indexOf(discoveries[0]), 'discover only after full pass one')
-      if (['settings', 'duplicate', 'unknown'].includes(mode)) {
+      if (!refusedWhileReading) assert(output.events.indexOf('pass-one-end') < output.events.indexOf(discoveries[0]), 'discover only after full pass one')
+      if (['settings', 'unknown'].includes(mode)) {
         assert.equal(output.error, null)
         assert.equal((await small.prepare("SELECT value FROM settings WHERE key='proof'").first()).value, 'RESTORED')
         assert(output.events.indexOf(discoveries[0]) < output.events.indexOf('progress-deleting'))
         assert(output.events.indexOf('source-read-2') < output.events.indexOf('progress-deleting'), 'source pin preserved')
-        assert.equal(output.result.tables, 1, 'unknown and duplicate headers must not expand restore targets')
+        assert.equal(output.result.tables, 1, 'unknown headers must not expand restore targets')
         assert.equal(output.calls.filter(sql => sql.startsWith('DELETE') && !sql.includes('system_flags')).length, 1)
         assert.equal((await small.prepare("SELECT COUNT(*) n FROM system_flags WHERE key='stock_transaction_permit'").first()).n, 0)
         if (mode === 'unknown') assert.equal((await small.prepare('SELECT id FROM ct_ignore').first()).id, 7)
       } else {
-        assert.match(output.error, mode === 'migration' ? /newer database schema/ : mode === 'custom-invalid' ? /Invalid custom table metadata/ : /missing dependency/)
+        assert.match(output.error, mode === 'migration' ? /newer version of the system/ : mode === 'custom-invalid' ? /Invalid custom table metadata/ : mode === 'duplicate' ? /a table appears twice/ : /missing dependency/)
         assert(!output.calls.some(sql => /^(DELETE|INSERT)/.test(sql)), 'refusal before destructive writes')
         assert.equal((await small.prepare("SELECT value FROM settings WHERE key='proof'").first()).value, 'LIVE')
       }

@@ -59,7 +59,7 @@ assert.ok(sales.includes('salesHandoffState(JSON.parse(raw))') && sales.includes
 assert.match(sales, /\.\.\.\(focusSaleId \? \{ id: focusSaleId \} : effectiveSalesSearch \? \{ search: effectiveSalesSearch \} : \{\}\)/, 'with a focus the requests carry id and NOT the receipt as a search')
 assert.match(sales, /activeSalesFocusId\(salesFocus, search, effectiveSalesSearch, salesDateRange\)/)
 // the same params feed the list and the totals, so one id filter reaches both endpoints
-assert.match(sales, /const salesPageParams = useMemo\(\(\) => \(\{\n    \.\.\.salesStatsParams,/)
+assert.match(sales, /const salesPageParams = useMemo\(\(\) => \(\{\n    \.\.\.salesFilterParams,/)
 
 // --- the handoff storage contract: id and receipt travel together
 const stored = new Map<string, string>()

@@ -75,22 +75,24 @@ const runIdsFilter = new Function('query', `
   return { where, params }
 `)
 
+const BY_IDS = 'p.id IN (SELECT value FROM json_each(@byIds))'
+
 check('a single id becomes a bound p.id IN clause, not a dropped filter', () => {
   const { where, params } = runIdsFilter({ ids: '7231' })
-  assert.deepEqual(where, ['p.id IN (@byId0)'])
-  assert.deepEqual(params, { byId0: 7231 })
+  assert.deepEqual(where, [BY_IDS])
+  assert.deepEqual(params, { byIds: '[7231]' })
 })
 
 check('`id` is accepted as an alias for `ids`', () => {
   const { where, params } = runIdsFilter({ id: '42' })
-  assert.deepEqual(where, ['p.id IN (@byId0)'])
-  assert.deepEqual(params, { byId0: 42 })
+  assert.deepEqual(where, [BY_IDS])
+  assert.deepEqual(params, { byIds: '[42]' })
 })
 
 check('a comma list is parsed, trimmed and deduped', () => {
   const { where, params } = runIdsFilter({ ids: ' 7231 , 1, 7231 ,  42 ' })
-  assert.deepEqual(where, ['p.id IN (@byId0, @byId1, @byId2)'])
-  assert.deepEqual(params, { byId0: 7231, byId1: 1, byId2: 42 })
+  assert.deepEqual(where, [BY_IDS])
+  assert.deepEqual(params, { byIds: '[7231,1,42]' })
 })
 
 check('present-but-unusable ids resolve to NO rows, never to the whole catalog', () => {
@@ -111,12 +113,11 @@ check('an absent or blank ids parameter leaves the query untouched', () => {
   }
 })
 
-check('the id list is clamped so a caller cannot blow the SQL variable limit', () => {
+check('the id list is clamped and costs one bound value whatever its length', () => {
   const many = Array.from({ length: 250 }, (_, i) => i + 1).join(',')
-  const { where, params } = runIdsFilter({ ids: many })
-  assert.equal(Object.keys(params).length, 100)
-  assert.ok(where[0].startsWith('p.id IN (@byId0, @byId1'))
-  assert.ok(where[0].endsWith('@byId99)'))
+  const { params } = runIdsFilter({ ids: many })
+  assert.deepEqual(Object.keys(params), ['byIds'])
+  assert.equal(JSON.parse(params.byIds).length, 100)
 })
 
 // --- the free-text alias half ------------------------------------------

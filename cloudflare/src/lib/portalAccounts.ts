@@ -42,10 +42,11 @@ import type { Env } from '../index'
 // frontend/src/components/catalog/legal/legalContent.ts, which is the version
 // of the text actually shown; scripts/test-portal-legal-consent-pure.cjs pins
 // the two together so they cannot drift apart.
-export const PORTAL_CONSENT_VERSION = 'portal-legal-2026-10-20'
+export const PORTAL_CONSENT_VERSION = 'portal-legal-2026-12-30'
 
 // Owner, 20 Oct 2026: every account agrees again to the age-16 wording, so no
 // earlier version is accepted (the 30 Sep rewrite had accepted 2026-09-07).
+// Owner, 28 Dec 2026: one step further for the sentences about Telegram.
 // An account is current only with this exact version AND a stored age
 // confirmation; scripts/test-portal-consent-version-accepted-pure.cjs pins it.
 export function portalConsentVersionAccepted(version: unknown): boolean {

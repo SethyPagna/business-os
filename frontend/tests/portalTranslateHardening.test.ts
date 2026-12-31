@@ -197,7 +197,8 @@ await check('the guard adds no request site: getPortalAccountMe, api() and call 
   const folder = path.join(frontend, 'src/components/catalog')
   const catalogFiles = fs.readdirSync(folder).filter((name) => /\.(ts|tsx)$/.test(name))
   const mentions = catalogFiles.reduce((total, name) => total + countOf(read(`src/components/catalog/${name}`), /getPortalAccountMe/g), 0)
-  assert.equal(mentions, 3, 'getPortalAccountMe mentions in components/catalog (base 3)')
+  // Three more since "Continue with Telegram": adoptSession reads the account once after that sign-in, never on the guard's path.
+  assert.equal(mentions, 6, 'getPortalAccountMe mentions in components/catalog (base 3, adoptSession 3)')
   assert.equal(countOf(hook, /api\(\)/g), 8, 'api() lookups in portalAccount.ts (base 8)')
   assert.equal(countOf(hook, /await fn\(|\ba\.[a-zA-Z]+\(/g), 7, 'API call sites in portalAccount.ts (base 7)')
   for (const name of ['portalTranslateController.ts', 'PublicCatalogPage.tsx', 'portalAccount.ts', 'portalLanguageOptions.ts']) {

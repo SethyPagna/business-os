@@ -7,14 +7,14 @@ import { contactWriteAccess, isContactFormAllowed } from './contactWriteAccess.t
 import { supplierFoldNotice } from './supplierFoldNotice.ts'
 import { contactBulkKeptMessage, isContactHistoryRefusal, localizeContactHistoryRefusal } from './deliveryRefusal'
 import { consumeLongPressClick, createLongPressHandlers } from '../../utils/longPress.ts'
-import { columnsFromRows } from '../../utils/exportOptions.ts'
+import type { ExportSource } from '../shared/ExportStepsDialog.tsx'
+import type { ExportRequest } from '../../utils/exportSteps.ts'
 import type { ComponentProps } from 'react'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js'
 import Upload from 'lucide-react/dist/esm/icons/upload.js'
-import Plus from 'lucide-react/dist/esm/icons/plus.js'
+import PackageOpen from 'lucide-react/dist/esm/icons/package-open.js'
 import Download from 'lucide-react/dist/esm/icons/download.js'
-import Settings2 from 'lucide-react/dist/esm/icons/settings-2.js'
 import Phone from 'lucide-react/dist/esm/icons/phone.js'
 import List from 'lucide-react/dist/esm/icons/list.js'
 import Receipt from 'lucide-react/dist/esm/icons/receipt.js'
@@ -33,9 +33,9 @@ import FilterMenu from '../shared/FilterMenu'
 import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
 import SearchInput from '../shared/SearchInput'
 import ActionHistoryBar from '../shared/ActionHistoryBar'
-import LazyPortalMenu from '../shared/LazyPortalMenu'
+import ContactToolbar, { contactPageActions } from './ContactToolbar.tsx'
 import type { PortalMenuItem } from '../shared/PortalMenu'
-import { ThreeDotMenu, DetailModal, ContactTable, buildSelectedSnapshots, countActiveFlags, useContactSelection } from './shared'
+import { ThreeDotMenu, DetailModal, ContactTable, buildSelectedSnapshots, countActiveFlags, useContactSelection, useLinkedSearch } from './shared'
 import { DEFAULT_PAGE_SIZE } from '../shared/PaginationControls'
 import { useContactDuplicateFlag } from './useContactDuplicateFlag'
 import DuplicateFlagBanner from './DuplicateFlagBanner'
@@ -60,6 +60,7 @@ import {
 import type { ContactOption } from './contactOptionUtils'
 import { ALL_PHONE_FIELDS_SENT, UNDO_PHONE_HIDDEN_FALLBACK, undoNeedsHiddenPhone, untouchedPhoneFields, withoutUntouchedPhoneFields, type UntouchedPhoneFields } from './contactPhoneFields.ts'
 import { undoNeedsHiddenValue } from '../../utils/hiddenValueUndo.ts'
+import { picksParam, togglePick } from '../../utils/filterPicks.ts'
 
 const ContactImportModal = lazyRetry(() => import('./ContactImportModal'), 'suppliers-contact-import')
 const SupplierPurchasesModal = lazyRetry(() => import('./SupplierPurchasesModal'), 'suppliers-purchases-modal')
@@ -67,7 +68,13 @@ const SupplierPurchasesModal = lazyRetry(() => import('./SupplierPurchasesModal'
 // chunk, which in turn lazy-loads each report). Only fetched when the
 // Invoices section is opened.
 const SupplierInvoicesSection = lazyRetry(() => import('./SupplierInvoicesSection'), 'suppliers-invoices-section')
-const ExportOptionsDialog = lazyRetry(() => import('../shared/ExportOptionsDialog'), 'suppliers-export-options')
+const ExportStepsDialog = lazyRetry(() => import('../shared/ExportStepsDialog.tsx'), 'suppliers-export-steps')
+
+// The columns of the file, in order: the row's key, then the pack's word for it.
+const SUPPLIER_EXPORT_COLUMNS = [
+  ['Name', 'name', 'Name'], ['Phone', 'phone', 'Phone'], ['Email', 'email', 'Email'], ['Company', 'company', 'Company'], ['ContactPerson', 'contact_person', 'Contact Person'],
+  ['Address', 'address', 'Address'], ['ContactOptions', 'contact_options_title', 'Contact options'], ['Gender', 'gender', 'Gender'], ['Notes', 'notes', 'Notes'], ['Created', 'col_added', 'Added'],
+] as const
 // Loaded on open like every other modal here: the field history is a rare
 // read, and its float pulls the shared change table with it.
 const EntityRecordsFloat = lazyRetry(() => import('../shared/EntityRecordsFloat.tsx'), 'suppliers-records-float')
@@ -81,7 +88,7 @@ type SupplierGroupMode = 'time' | 'alphabet'
 // Top-level section of the Suppliers tab: the supplier directory (rows) OR
 // the merged invoice ledgers -- one shown at a time, never stacked in the
 // same scroll (per the app's section-chip layout convention).
-type SupplierSection = 'directory' | 'invoices'
+type SupplierSection = 'directory' | 'stock_in' | 'ap'
 
 interface AppUser {
   id?: string | number | null
@@ -101,6 +108,7 @@ interface AppContextValue {
   getPermissionTier: (key: string) => string
   fmtUSD: (value: unknown) => string
   fmtKHR: (value: unknown) => string
+  navigateTo: (pageId: string, anchor?: string) => void
   user?: AppUser | null
 }
 
@@ -117,6 +125,9 @@ interface SuppliersTabProps {
   active?: boolean
   // See CustomersTab.tsx's identical prop for why this exists.
   initialSearch?: string
+  onLinkTaken?: () => void
+  /** The place in the page's tab row for Manage and Add, when it has one. */
+  actionHost?: HTMLElement | null
 }
 
 interface SupplierRow extends Record<string, unknown> {
@@ -270,8 +281,6 @@ function SupplierForm({ supplier, onSave, onUseExisting, onClose, t }: SupplierF
     ? { ...supplier }
     : { name: '', phone: '', email: '', company: '', contact_person: '', address: '', notes: '', gender: '' }
   const [form, setForm] = useState<SupplierPayload>(init)
-  // S4-21: dismissing this modal with edits raises the discard prompt.
-  const { dirty: formDirty } = useFormDirty(form, String(supplier?.id ?? 'new'))
   // The Contact Options as the form first showed them: a save that leaves them alone does not send them (contactPhoneFields.ts).
   const [initialOptions] = useState<ContactOption[]>(() => {
     const parsed = parseStoredContactOptions(init.address, { legacyField: 'address' })
@@ -284,6 +293,8 @@ function SupplierForm({ supplier, onSave, onUseExisting, onClose, t }: SupplierF
     })]
   })
   const [options, setOptions] = useState<ContactOption[]>(initialOptions)
+  // S4-21: dismissing this modal with edits raises the discard prompt. The Contact Options count as they would be saved: a blank one is nothing.
+  const { dirty: formDirty } = useFormDirty([form, serializeContactOptions(options)], String(supplier?.id ?? 'new'))
   const [saving, setSaving] = useState(false)
   const [localError, setLocalError] = useState('')
   const [confirmOpen, setConfirmOpen] = useState(false)
@@ -404,11 +415,11 @@ function SupplierForm({ supplier, onSave, onUseExisting, onClose, t }: SupplierF
         <div>
           <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <label className="text-sm font-medium text-gray-700 dark:text-gray-300">
-              Contact Options
-              <span className="ml-1.5 text-xs font-normal text-gray-400">Up to {CONTACT_OPTION_LIMIT} supplier contacts</span>
+              {t('contact_options_title') || 'Contact options'}
+              <span className="ml-1.5 text-xs font-normal text-gray-400">{(t('contact_options_limit') || 'Up to {limit}.').replace('{limit}', String(CONTACT_OPTION_LIMIT))}</span>
             </label>
             <button type="button" onClick={addOption} disabled={options.length >= CONTACT_OPTION_LIMIT} className="rounded-lg px-2 py-1 text-xs font-medium text-blue-500 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-blue-900/20">
-              + Add Option
+              + {t('add_address_option') || 'Add option'}
             </button>
           </div>
           <div className="max-h-64 space-y-2 overflow-y-auto pr-0.5">
@@ -484,7 +495,6 @@ function SupplierForm({ supplier, onSave, onUseExisting, onClose, t }: SupplierF
             CustomerFormModal.tsx's own fix. */}
         <div className="sticky bottom-0 -mx-5 -mb-5 flex gap-3 border-t border-gray-200 bg-white px-5 pb-5 pt-4 dark:border-gray-700 dark:bg-gray-800">
           <button className="btn-primary flex-1" onClick={handleSubmit} disabled={saving}>{saving ? (t('saving') || 'Saving...') : t('save')}</button>
-          <button className="btn-secondary" onClick={onClose} disabled={saving}>{t('cancel')}</button>
         </div>
       </div>
       {confirmOpen ? (
@@ -511,8 +521,9 @@ function SupplierForm({ supplier, onSave, onUseExisting, onClose, t }: SupplierF
   )
 }
 
-function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabProps) {
-  const { can, user, getPermissionTier, fmtUSD, fmtKHR, language } = useApp()
+function SuppliersTab({ t, notify, active = true, initialSearch, onLinkTaken, actionHost }: SuppliersTabProps) {
+  const [pagerHost, setPagerHost] = useState<HTMLDivElement | null>(null)
+  const { can, user, getPermissionTier, fmtUSD, fmtKHR, language, navigateTo } = useApp()
   // routes/contacts.ts 403s DELETE and POST /bulk-delete-jobs outright for
   // the Review Required tier rather than queueing them, so those controls
   // are withheld instead of rendered and then failing on click. Add stays
@@ -538,6 +549,9 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
   // enforces the stated policy (review-tier cannot export) and matches the
   // modeled 'contacts:export' action + the Products/Customers/Delivery tabs.
   const canExportContacts = can('contacts', 'export')
+  const canRef = useRef(can)
+  canRef.current = can
+  const mayExport = () => canRef.current('contacts', 'export')
 
   const { syncChannel } = useSync()
   const loadRequestRef = useRef(0)
@@ -571,12 +585,8 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
   const { askToConfirm, confirmDialog } = useConfirmDialog(t)
   const [suppliers, setSuppliers] = useState<SupplierRow[]>([])
   const [search, setSearch] = useState('')
-  const appliedInitialSearchRef = useRef<string | undefined>(undefined)
-  useEffect(() => {
-    if (!initialSearch || initialSearch === appliedInitialSearchRef.current) return
-    appliedInitialSearchRef.current = initialSearch
-    setSearch(initialSearch)
-  }, [initialSearch])
+  const showOnly = (name: string) => { setSection('directory'); setSearch(name); setYearFilter('all'); setMonthFilter('all'); setGenderPicks([]) }
+  useLinkedSearch(initialSearch, onLinkTaken, showOnly)
   const [modal, setModal] = useState<ContactModal>(null)
   const [section, setSection] = useState<SupplierSection>('directory')
   const [selected, setSelected] = useState<SupplierRow | null>(null)
@@ -597,7 +607,7 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
   const [bulkActionBusy, setBulkActionBusy] = useState(false)
   const [yearFilter, setYearFilter] = useState('all')
   const [monthFilter, setMonthFilter] = useState('all')
-  const [genderFilter, setGenderFilter] = useState('all')
+  const [genderPicks, setGenderPicks] = useState<string[]>([])
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc')
   const [groupMode, setGroupMode] = useState<SupplierGroupMode>('time')
   // Server paging state -- see supplierQuery below (Part-77 parity finding).
@@ -617,7 +627,7 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
     search: deferredSearch.trim() || undefined,
     year: yearFilter !== 'all' ? yearFilter : undefined,
     month: yearFilter !== 'all' && monthFilter !== 'all' ? monthFilter : undefined,
-    gender: genderFilter !== 'all' ? genderFilter : undefined,
+    gender: picksParam(genderPicks),
     // Server-side ORDER BY + paging (Part-77 parity finding): the shared
     // contacts list handler has supported sort/dir/page/pageSize since the
     // CustomersTab wiring; this tab used to fetch every row unpaged and
@@ -628,12 +638,12 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
     dir: groupMode === 'alphabet' ? 'asc' : sortDirection,
     page: supplierPage,
     pageSize: supplierPageSize,
-  }), [deferredSearch, genderFilter, groupMode, monthFilter, sortDirection, supplierPage, supplierPageSize, yearFilter])
+  }), [deferredSearch, genderPicks, groupMode, monthFilter, sortDirection, supplierPage, supplierPageSize, yearFilter])
   // A search/filter/sort change re-scopes the whole result set -- start
   // back at page 1 (the sibling resets on sort; filters are included here
   // deliberately so a filter applied from page 3 can't land on an empty
   // page).
-  useEffect(() => { setSupplierPage(1) }, [deferredSearch, genderFilter, groupMode, monthFilter, sortDirection, yearFilter])
+  useEffect(() => { setSupplierPage(1) }, [deferredSearch, genderPicks, groupMode, monthFilter, sortDirection, yearFilter])
   const supplierTotalPages = Math.max(1, Math.ceil(Math.max(0, Number(supplierTotal || 0)) / Math.max(1, Number(supplierPageSize || 1))))
   // Same self-heal as CustomersTab/Products/Inventory (see the CustomersTab
   // comment): the server clamps `page` to [1, 100000], not to the query's
@@ -704,8 +714,8 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
     setSelectedIds((current) => current.size ? new Set<number>() : current)
     setModal((current) => current === 'import' ? null : current)
   }, [canImportContacts, setSelectedIds])
-  // H1+X5 (Part 402): exports go through the shared options dialog.
-  const [exportDialog, setExportDialog] = useState<{ rows: Array<Record<string, unknown>>; baseName: string } | null>(null)
+  const [exportOpen, setExportOpen] = useState(false)
+  useEffect(() => { setExportOpen(false) }, [canExportContacts, user?.id])
   // 11.1/11.2 (B6): in select mode a cell click toggles the row; out of it
   // the cell keeps opening the detail panel (long-press enters the mode).
   const handleContactCellClick = (supplier: SupplierRow) => {
@@ -746,17 +756,17 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
     {
       id: 'gender',
       label: tr('gender', 'Gender'),
+      multiple: true,
       options: [
-        { id: 'gender-all', label: tr('all', 'All'), active: genderFilter === 'all', onClick: () => setGenderFilter('all') },
-        { id: 'gender-male', label: tr('male', 'Male'), active: genderFilter === 'male', onClick: () => setGenderFilter('male') },
-        { id: 'gender-female', label: tr('female', 'Female'), active: genderFilter === 'female', onClick: () => setGenderFilter('female') },
-        { id: 'gender-other', label: tr('other', 'Other'), active: genderFilter === 'other', onClick: () => setGenderFilter('other') },
-        { id: 'gender-unspecified', label: tr('unspecified', 'Unspecified'), active: genderFilter === 'unspecified', onClick: () => setGenderFilter('unspecified') },
+        { id: 'gender-all', label: tr('all', 'All'), active: !genderPicks.length, onClick: () => setGenderPicks([]) },
+        ...([['male', 'Male'], ['female', 'Female'], ['other', 'Other'], ['unspecified', 'Unspecified']] as const).map(([value, fallback]) => (
+          { id: `gender-${value}`, label: tr(value, fallback), active: genderPicks.includes(value), onClick: () => setGenderPicks((current) => togglePick(current, value)) }
+        )),
       ],
     },
 
-  ]), [availableYears, genderFilter, groupMode, language, monthFilter, sortDirection, tr, yearFilter])
-  const activeFilterCount = countActiveFlags([yearFilter !== 'all', monthFilter !== 'all', sortDirection !== 'desc', groupMode !== 'time', genderFilter !== 'all'])
+  ]), [availableYears, genderPicks, groupMode, language, monthFilter, sortDirection, tr, yearFilter])
+  const activeFilterCount = countActiveFlags([yearFilter !== 'all', monthFilter !== 'all', sortDirection !== 'desc', groupMode !== 'time', genderPicks.length > 0])
   const toggleSectionCollapsed = (sectionId: string) => setCollapsedSections((current) => {
     const next = new Set(current)
     if (next.has(sectionId)) next.delete(sectionId)
@@ -918,7 +928,7 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
         try {
           const impact = await getRenameImpact('supplier', oldSupplierName, newSupplierName)
           if (impact.target_exists) {
-            notify(`"${newSupplierName}" already exists. Use Conflicts to choose which supplier to keep.`, 'warning')
+            notify(tr('contact_name_exists', '"{name}" already exists. Choose in Conflicts which to keep.', '«{name}» មានរួចហើយ។ ជ្រើសក្នុងទំនាស់ទិន្នន័យ ថាត្រូវទុកមួយណា។').replace('{name}', () => newSupplierName), 'warning')
             return
           }
           const choice = await askRenameChoice({ kind: 'supplier', from: oldSupplierName, to: newSupplierName, impact, choices: ['carry', 'only', 'copy'] })
@@ -1162,7 +1172,7 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
       if (keptNames.length) {
         notify(contactBulkKeptMessage((key, fallback) => tr(key, fallback), deletedCount, failedIds.length, keptNames), 'warning')
       } else if (failedIds.length) {
-        notify(`Deleted ${deletedCount} supplier(s), ${failedIds.length} failed`, 'warning')
+        notify(tr('delivery_contacts_bulk_partial', 'Deleted {deleted}, {failed} not deleted.').replace('{deleted}', String(deletedCount)).replace('{failed}', String(failedIds.length)), 'warning')
       } else {
         notify(`${deletedCount} ${t('deleted') || 'deleted'}`)
       }
@@ -1172,134 +1182,131 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
     }
   }
 
+  // Three sections on one level: the directory and the two supplier ledgers.
   const sectionChips: Array<{ key: SupplierSection; label: string; icon: typeof List }> = [
     { key: 'directory', label: tr('supplier_directory', 'Directory', 'បញ្ជីអ្នកផ្គត់ផ្គង់'), icon: List },
-    { key: 'invoices', label: tr('invoices', 'Invoices', 'វិក្កយបត្រ'), icon: Receipt },
+    { key: 'stock_in', label: tr('stock_in_invoices', 'Stock-In Invoices', 'វិក្កយបត្រស្តុកចូល'), icon: PackageOpen },
+    { key: 'ap', label: tr('supplier_bills', 'Supplier bills', 'វិក្កយបត្រជំពាក់'), icon: Receipt },
   ]
+  const sectionTabs = (
+    <ChipRail label={tr('sections', 'Sections')} data-sub-sections="">
+      {sectionChips.map((chip) => {
+        const Icon = chip.icon
+        return (
+          <RailChip key={chip.key} selected={section === chip.key} onClick={() => setSection(chip.key)} icon={<Icon className="h-3.5 w-3.5" />}>
+            {chip.label}
+          </RailChip>
+        )
+      })}
+    </ChipRail>
+  )
+  const supplierExportRows = (rows: SupplierRow[]) => rows.map((supplier) => {
+    const gender = String(supplier.gender || '').toLowerCase()
+    const options = parseStoredContactOptions(supplier.address, { legacyField: 'address' })
+    const primaryOption = getPrimaryContactOption(options, {
+      fallback: { name: supplier.contact_person || '', phone: supplier.phone || '', email: supplier.email || '', address: '' },
+    })
+    return {
+      Name: supplier.name || '',
+      Phone: primaryOption.phone || supplier.phone || '',
+      Email: primaryOption.email || supplier.email || '',
+      Company: supplier.company || '',
+      ContactPerson: primaryOption.name || supplier.contact_person || '',
+      Address: primaryOption.address || '',
+      ContactOptions: buildContactOptionSummary(options),
+      Gender: ['male', 'female', 'other'].includes(gender) ? tr(gender, gender) : supplier.gender || '',
+      Notes: supplier.notes || '',
+      Created: supplier.created_at ? fmtDateTime24(supplier.created_at) : '',
+    }
+  })
 
-  return (
-    <div className="flex flex-col gap-3">
-      {/* Top-level section chips: the supplier Directory (rows) OR the merged
-          invoice ledgers, one shown at a time. The invoice reports used to be
-          two folded cards stacked below the supplier rows in this same scroll;
-          the user asked for them pulled out into their own section, so this
-          chip row swaps the whole view instead of stacking. */}
-      {/* Compact one-row "mini section" chips (user, Part 567: "for sections
-          make them one row, mini sections") -- tighter padding + text than the
-          old px-3/py-1.5/text-sm pills, kept on a single scrollable line. */}
-      <ChipRail label={tr('sections', 'Sections')}>
-        {sectionChips.map((chip) => {
-          const Icon = chip.icon
-          return (
-            <RailChip key={chip.key} selected={section === chip.key} onClick={() => setSection(chip.key)} icon={<Icon className="h-3.5 w-3.5" />}>
-              {chip.label}
-            </RailChip>
-          )
-        })}
-      </ChipRail>
+  const readSupplierExport = async ({ signal, onProgress }: ExportRequest) => {
+    try {
+      const { sort, dir, page, pageSize, ...filters } = supplierQuery
+      const answer = await (await loadContactReadTransportModule()).getContactExport('suppliers', filters, { sort, dir }, { signal, onProgress })
+      return {
+        ...answer,
+        rows: supplierExportRows(answer.rows as SupplierRow[]),
+        stillCurrent: () => {
+          if (answer.stillCurrent()) return true
+          notify(tr('export_stopped', 'Export stopped. No file was saved.'), 'error')
+          return false
+        },
+      }
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code === 'export_unavailable') throw new Error(tr('export_not_available', 'Export is not available yet.'))
+      if ((error as { name?: unknown } | null)?.name === 'AbortError') throw new Error('')
+      throw error
+    }
+  }
 
-      {section === 'invoices' ? (
-        <Suspense fallback={<div className="py-6 text-center text-sm text-gray-400">{tr('loading', 'Loading...', 'កំពុងផ្ទុក...')}</div>}>
-          <SupplierInvoicesSection t={t} />
-        </Suspense>
-      ) : (
-      <>
-      {/* Manage (Import + Export folded into one dropdown, same pattern
-          Products/Delivery/Customers use) / History / Add Supplier --
-          History before Manage per the ordering used on those tabs. */}
-      <div className="flex min-w-0 items-stretch gap-1.5 overflow-x-auto pb-1">
-        <ActionHistoryBar history={actionHistory as unknown as ActionHistoryBarHistory} t={t} className="shrink-0 sm:min-w-0 sm:flex-1" showLabel dense />
-        {(canImportContacts || canExportContacts) ? (
-        <LazyPortalMenu
-          align="auto"
-          triggerWrapperClassName="min-w-0 flex-1"
-          trigger={(
-            <button
-              type="button"
-              className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 shadow-sm transition-colors hover:border-blue-400 hover:bg-blue-50/60 hover:text-blue-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-blue-500 dark:hover:bg-slate-700/80 dark:hover:text-blue-300 sm:text-sm"
-              aria-haspopup="true"
-              aria-label={tr('manage', 'Manage', 'គ្រប់គ្រង')}
-              title={tr('manage', 'Manage', 'គ្រប់គ្រង')}
-            >
-              <Settings2 className="h-4 w-4 shrink-0" />
-              <span className="truncate">{tr('manage', 'Manage', 'គ្រប់គ្រង')}</span>
-            </button>
-          )}
-          items={([
+  const exportSources = (): ExportSource[] => {
+    const searched = deferredSearch.trim()
+    const picked = [
+      searched ? `"${searched}"` : '',
+      genderPicks.map((value) => (value === 'unspecified' ? tr('no_gender', 'No gender') : tr(value, value))).join(', '),
+      yearFilter === 'all' ? '' : monthFilter === 'all' ? yearFilter : `${monthFilter.padStart(2, '0')}/${yearFilter}`,
+    ].filter(Boolean)
+    const ticked = suppliers.filter((supplier) => selectedIds.has(Number(supplier.id)))
+    return [
+      {
+        id: 'matching',
+        label: tr('export_all_matching', 'All matching'),
+        detail: picked.join(' · '),
+        count: refreshing || loadError || search !== deferredSearch ? null : supplierTotal,
+        fileName: picked.length ? 'suppliers-filtered' : 'suppliers',
+        load: readSupplierExport,
+      },
+      // A ticked row this page does not hold cannot be written, so the file is refused rather than cut.
+      ...(selectedIds.size ? [{
+        id: 'selected',
+        label: tr('selected', 'Selected'),
+        count: ticked.length,
+        fileName: 'suppliers-selected',
+        load: async () => ({ rows: supplierExportRows(ticked), total: selectedIds.size, stopped: ticked.length < selectedIds.size }),
+      }] : []),
+    ]
+  }
+
+  const pageActions = contactPageActions({
+    manageLabel: tr('manage', 'Manage', 'គ្រប់គ្រង'),
+    add: canAddContact ? { label: tr('add_supplier', 'Add Supplier', 'បន្ថែមអ្នកផ្គត់ផ្គង់'), short: tr('add', 'Add', 'បន្ថែម'), onClick: () => { setSelected(null); setModal('form') } } : null,
+    manageItems: ([
             ...(canImportContacts ? [{ label: tr('import_contacts', 'Import', 'នាំចូល'), onClick: () => { if (!canImportContactsRef.current) return; setModal('import') }, color: 'blue' as const, icon: <Download className="h-4 w-4 shrink-0" /> }] : []),
             ...(canExportContacts ? [{
               label: tr('export', 'Export', 'នាំចេញ'),
               color: 'green',
               icon: <Upload className="h-4 w-4 shrink-0" />,
-              onClick: async () => {
-                const rows = visibleSuppliers.map((supplier) => ({
-                  ...(() => {
-                    const options = parseStoredContactOptions(supplier.address, { legacyField: 'address' })
-                    const primaryOption = getPrimaryContactOption(options, {
-                      fallback: {
-                        name: supplier.contact_person || '',
-                        phone: supplier.phone || '',
-                        email: supplier.email || '',
-                        address: '',
-                      },
-                    })
-                    return {
-                  Name: supplier.name || '',
-                  Phone: primaryOption.phone || supplier.phone || '',
-                  Email: primaryOption.email || supplier.email || '',
-                  Company: supplier.company || '',
-                  ContactPerson: primaryOption.name || supplier.contact_person || '',
-                  Address: primaryOption.address || '',
-                  ContactOptions: buildContactOptionSummary(options),
-                  Gender: supplier.gender || '',
-                  Notes: supplier.notes || '',
-                  Created: supplier.created_at || '',
-                    }
-                  })(),
-                }))
-                // H1+X5 (Part 402): shared options dialog instead of a
-                // fixed xlsx download.
-                setExportDialog({ rows, baseName: 'suppliers' })
-              },
+              onClick: () => { if (mayExport()) setExportOpen(true) },
             }] : []),
-          ] as PortalMenuItem[])}
-        />
-        ) : null}
-        {canAddContact ? (
-        <button
-          className="inline-flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl border border-blue-700 bg-blue-600 px-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 hover:border-blue-800 sm:text-sm"
-          onClick={() => { setSelected(null); setModal('form') }}
-          title={tr('add_supplier', 'Add Supplier', 'បន្ថែមអ្នកផ្គត់ផ្គង់')}
-          aria-label={tr('add_supplier', 'Add Supplier', 'បន្ថែមអ្នកផ្គត់ផ្គង់')}
-        >
-          <Plus className="h-4 w-4 shrink-0" />
-          <span className="sm:hidden">{tr('add', 'Add', 'បន្ថែម')}</span>
-          <span className="hidden truncate sm:inline">{tr('add_supplier', 'Add Supplier', 'បន្ថែមអ្នកផ្គត់ផ្គង់')}</span>
-        </button>
-        ) : null}
-      </div>
+          ] as PortalMenuItem[]),
+  })
 
-      {/* Search + filter pin to the top of the page's scroll container while
-          scrolling -- same `sticky top-2` treatment as Products/Inventory/
-          Sales/Returns/Branches/CustomersTab (Aug 11 2026 UI-polish
-          request). This tab renders under Contacts.tsx's own Customers/
-          Suppliers/Delivery tab bar, which is NOT sticky and scrolls away
-          like the rest of that page's chrome -- only this row pins. No
-          separate select-all row here: ContactTable renders its own
-          selectAll control inside the table header via the `selectAll`
-          prop below. */}
-      <div className="sticky top-2 z-30 -mx-1 flex min-w-0 items-center gap-2 bg-gray-50 pb-2 pt-1 dark:bg-gray-900 sm:mx-0">
-        <div className="flex flex-1 min-w-0 items-center gap-2">
+  return (
+    <div className="flex flex-col gap-3">
+      {section !== 'directory' ? (
+        <Suspense fallback={<>{sectionTabs}<div className="py-6 text-center text-sm text-gray-400">{tr('loading', 'Loading...', 'កំពុងផ្ទុក...')}</div></>}>
+          <SupplierInvoicesSection t={t} view={section} leading={sectionTabs} onSupplier={showOnly} />
+        </Suspense>
+      ) : (
+      <>
+      <ContactToolbar
+        tabs={sectionTabs}
+        history={<ActionHistoryBar history={actionHistory as unknown as ActionHistoryBarHistory} t={t} className="shrink-0" showLabel />}
+        actions={pageActions}
+        actionHost={actionHost}
+        pagerRef={setPagerHost}
+        search={(
           <SearchInput
             id="supplier-search"
             name="supplier_search"
             value={search}
             onChange={setSearch}
             placeholder={t('search_suppliers_placeholder') || `${t('search') || 'Search'} suppliers`}
-            className="min-w-0 max-w-xs flex-1"
+            className="block w-full"
           />
-        </div>
-        <div className="flex flex-shrink-0 flex-nowrap items-center gap-1.5 overflow-x-auto">
+        )}
+      >
           {loadError ? (
             <button
               type="button"
@@ -1327,13 +1334,12 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
               setMonthFilter('all')
               setSortDirection('desc')
               setGroupMode('time')
-              setGenderFilter('all')
+              setGenderPicks([])
             }}
             compact
             mobileIconOnly
           />
-        </div>
-      </div>
+      </ContactToolbar>
 
       {loadError ? (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900/60 dark:bg-amber-900/20 dark:text-amber-200">
@@ -1354,6 +1360,8 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
         rows={visibleSuppliers}
         emptyLabel={refreshing ? (t('searching') || 'Searching...') : (t('no_suppliers') || 'No suppliers')}
         columns={supplierColumns}
+        widthTable="contacts_suppliers"
+        columnKeys={['name', 'phone', 'email', 'contact', 'gender', 'added']}
         selectAll={selectAllProp}
         selectionModeActive={selectionModeActive}
         totalCount={supplierTotal || visibleSuppliers.length}
@@ -1512,7 +1520,7 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
             role="button"
             tabIndex={0}
             aria-label={`${tr('details', 'Details')}: ${supplier.name || ''}`}
-            className={`card flex min-h-11 cursor-pointer select-none items-center gap-3 p-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${selectedIds.has(Number(supplier.id)) ? 'bg-blue-50 ring-2 ring-blue-400 dark:bg-blue-900/20' : ''}`}
+            className={`card flex min-h-11 cursor-pointer select-none items-center gap-2 px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${selectedIds.has(Number(supplier.id)) ? 'bg-blue-50 ring-2 ring-blue-400 dark:bg-blue-900/20' : ''}`}
             onClick={() => handleContactCellClick(supplier)}
             onKeyDown={(event) => {
               if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
@@ -1533,23 +1541,21 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
               <input id={`supplier-card-select-${supplier.id}`} name={`supplier_card_select_${supplier.id}`} type="checkbox" className="h-5 w-5 cursor-pointer rounded" checked={selectedIds.has(Number(supplier.id))} onChange={() => toggleOne(supplier.id)} />
             </div>
             ) : null}
-            <div className="h-9 w-9 flex-shrink-0 rounded-full bg-orange-100 text-center text-sm font-bold leading-9 text-orange-600 dark:bg-orange-900/40">
-              {supplier.name?.[0]?.toUpperCase()}
-            </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
                 <span className="detail-scroll-text text-sm font-semibold text-gray-900 dark:text-white">{supplier.name}</span>
                 {contactCount > 0 ? (
-                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold text-orange-600 dark:bg-orange-900/40 dark:text-orange-300" title={`${contactCount} ${tr('contact_options', 'contact options')}`}>
+                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold text-orange-600 dark:bg-orange-900/40 dark:text-orange-300" title={`${contactCount} ${tr('contact_options', 'contact options')}`}>
                     <Phone className="h-2.5 w-2.5" />{contactCount}
                   </span>
                 ) : null}
               </div>
-              {cardMetaPrimary ? <div className="mt-0.5 detail-scroll-text text-[11px] text-gray-500">{cardMetaPrimary}</div> : null}
+              {cardMetaPrimary ? <div className="detail-scroll-text text-[11px] text-gray-500">{cardMetaPrimary}</div> : null}
             </div>
           </div>
           )
         }}
+        pagerHost={pagerHost}
       />
       </>
       )}
@@ -1618,17 +1624,18 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
           />
         </Suspense>
       ) : null}
-      {exportDialog ? (
+      {exportOpen && canExportContacts ? (
         <Suspense fallback={null}>
-          <ExportOptionsDialog
+          <ExportStepsDialog
             title={t('export_options_title') || 'Export options'}
-            fileBaseName={exportDialog.baseName}
-            columns={columnsFromRows(exportDialog.rows)}
-            rows={exportDialog.rows}
+            fileBaseName="suppliers"
+            sources={exportSources()}
+            columns={SUPPLIER_EXPORT_COLUMNS.map(([key, word, fallback]) => ({ key, label: tr(word, fallback) }))}
             rememberKey="contacts-suppliers"
+            canExport={mayExport}
             t={t}
             notify={notify}
-            onClose={() => setExportDialog(null)}
+            onClose={() => setExportOpen(false)}
           />
         </Suspense>
       ) : null}
@@ -1640,6 +1647,7 @@ function SuppliersTab({ t, notify, active = true, initialSearch }: SuppliersTabP
             fetchPurchases={async (id, params) => (await loadContactReadTransportModule()).getSupplierPurchases(id, params)}
             onClose={() => setModal('detail')}
             t={t}
+            navigate={can('products', 'view') ? (page, anchor) => { setModal(null); navigateTo(page, anchor) } : undefined}
           />
         </Suspense>
       ) : null}

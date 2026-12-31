@@ -13,7 +13,7 @@ import {
   parsePaymentMethodKinds,
   paymentMethodKey,
 } from './paymentMethodRegistry'
-import { resolveChangeExchangeRate } from './saleTotals'
+import { giveBackRate } from './saleTotals'
 import { nativeChangeAmounts } from './moneyPrecision'
 import { paymentCoversSaleTotalUnits, RIEL_CASH_NOT_HUNDREDS, rielCashAmountValid } from './saleStatusResolution'
 
@@ -387,7 +387,8 @@ export function planSaleSettlement(input: {
     fail('The payment does not cover the sale balance.', 'insufficient_payment')
   }
   const overpayExactUsd = Math.max(0, paidCombinedUsd - totalUsd)
-  const changeRate = resolveChangeExchangeRate(input.changeExchangeRateRaw, rate)
+  const creditUsd = paymentDetails.reduce((sum, row) => row.refund_credit === true ? sum + row.amount_usd + row.amount_khr / rate : sum, 0)
+  const changeRate = giveBackRate(totalUsd, creditUsd, input.changeExchangeRateRaw, rate)
   let nativeChange: ReturnType<typeof nativeChangeAmounts> | null = null
   try {
     if (input.moneyPrecisionVersion === 1) nativeChange = nativeChangeAmounts({

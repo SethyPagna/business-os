@@ -69,7 +69,7 @@ function pairs(shift: Shift, lang: Record<string, string> = en): Map<string, str
   try {
     const html = renderToStaticMarkup(React.createElement(ShiftSummary, { shift, detail: true }))
     const found = new Map<string, string[]>()
-    for (const match of html.matchAll(/<dt[^>]*>([^<]*)<\/dt><dd[^>]*>([^<]*)<\/dd>/g)) found.set(match[1], [...(found.get(match[1]) ?? []), match[2]])
+    for (const match of html.matchAll(/<dt[^>]*>([^<]*)<\/dt><dd[^>]*>(?:<span class="whitespace-nowrap">)?([^<]*)(?:<\/span>)?<\/dd>/g)) found.set(match[1], [...(found.get(match[1]) ?? []), match[2]])
     // The registered block (OPEN, Cash used, END) is spans, not a dl.
     for (const match of html.matchAll(/<span class="shrink-0[^"]*">([^<]*)<\/span><span class="min-w-0[^"]*">([^<]*)<\/span>/g)) found.set(match[1], [...(found.get(match[1]) ?? []), match[2]])
     return found

@@ -56,10 +56,14 @@ type ConfirmDialogProps = {
    * Enter or a scanner's trailing Enter cannot confirm a delete. Opt-in
    * because a dialog that carries its own input (a required reason) must keep
    * focus and Enter in that field.
-   * useConfirmDialog turns it on and answers Escape itself: this file sits in
-   * app-shared, which the public catalog loads.
+   * useConfirmDialog turns it on.
    */
   keyboard?: boolean
+  /**
+   * Given by a dialog with fields of its own (a required note): true once something is typed. It then holds focus,
+   * Tab and Escape like a form window, and closing asks before the typed words are lost.
+   */
+  typed?: boolean
   onConfirm: () => void
   onClose: () => void
   t?: Translate
@@ -79,6 +83,7 @@ export default function ConfirmDialog({
   confirmDisabled = false,
   layer,
   keyboard = false,
+  typed,
   onConfirm,
   onClose,
   t,
@@ -101,7 +106,9 @@ export default function ConfirmDialog({
       size="sm"
       layer={resolvedLayer}
       closeDisabled={working}
-      unsavedChanges="read-only">
+      question
+      keyboard={typed !== undefined}
+      unsavedChanges={typed === undefined ? 'read-only' : { dirty: typed }}>
       <div className="space-y-4 text-sm text-gray-700 dark:text-gray-300">
         {danger ? (
           <div className="ui-error flex items-start gap-2">

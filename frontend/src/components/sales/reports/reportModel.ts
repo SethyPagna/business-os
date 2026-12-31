@@ -8,6 +8,7 @@
 
 import { actualUsdValue, financialCalculationValue } from '../../../utils/financialPrecision.ts'
 import { reportUtcBound } from '../../../utils/businessTimeBounds.ts'
+import { unitsWithoutCost } from '../../../utils/lossUnits.ts'
 
 export type ReportArea = 'sales' | 'returns' | 'fees'
 export type ReportViewId =
@@ -468,7 +469,15 @@ export interface ReportTotals {
   // print "nothing was lost" for a question that was never asked.
   removal_loss_usd?: number
   removal_loss_qty?: number
+  removal_loss_unvalued_qty?: number
   removal_loss_unvalued_rows?: number
+  /** Its parts (owner, 27 Dec 2026); they add up to removal_loss_usd. Absent from an older server. */
+  removal_loss_broken_usd?: number
+  removal_loss_lost_usd?: number
+  removal_loss_unsorted_usd?: number
+  /** Broken goods from returns: profit already carries their cost. Beside the sum, never in it. */
+  removal_loss_returned_usd?: number
+  removal_loss_returned_unvalued_rows?: number
   revenue_after_losses_usd?: number
   profit_after_losses_usd?: number
   // ---- AL finding L4 (13 Oct 2026) ----------------------------------------
@@ -538,11 +547,16 @@ export function normalizeTotals(raw: unknown): ReportTotals | null {
     out.removal_loss_usd = round4(num(r.removal_loss_usd))
     out.removal_loss_qty = num(r.removal_loss_qty)
     out.removal_loss_unvalued_rows = num(r.removal_loss_unvalued_rows)
+    out.removal_loss_unvalued_qty = unitsWithoutCost(r)
+    for (const k of LOSS_GROUP_KEYS) if (typeof r[k] === 'number') out[k] = round4(num(r[k]))
+    if (r.removal_loss_returned_unvalued_rows) out.removal_loss_returned_unvalued_rows = num(r.removal_loss_returned_unvalued_rows)
     out.revenue_after_losses_usd = round4(num(r.revenue_after_losses_usd))
     out.profit_after_losses_usd = round4(num(r.profit_after_losses_usd))
   }
   return out
 }
+
+const LOSS_GROUP_KEYS = ['removal_loss_broken_usd', 'removal_loss_lost_usd', 'removal_loss_unsorted_usd', 'removal_loss_returned_usd'] as const
 
 export function hasProfit(t: ReportTotals | null | undefined): t is ReportTotals & { profit_usd: number; cost_usd: number } {
   return !!t && typeof t.profit_usd === 'number'
@@ -570,7 +584,7 @@ export function basisValue(t: ReportTotals | null | undefined, basis: ReportBasi
 
 export const BASIS_LABELS: Record<ReportBasis, { key: string; fallback: string }> = {
   revenue: { key: 'revenue', fallback: 'Revenue' },
-  gross: { key: 'gross_sales', fallback: 'Gross sales' },
+  gross: { key: 'rpt_total_sales', fallback: 'Total sales' },
   collected: { key: 'collected_total', fallback: 'Collected total' },
 }
 
@@ -599,6 +613,7 @@ export function sumTotals(rows: ReportTotals[]): ReportTotals {
   let removalLoss = 0
   let removalQty = 0
   let removalUnvalued = 0
+  let removalUnvaluedQty = 0
   for (const r of rows) {
     for (const k of TOTAL_KEYS) {
       if (k === 'avg_order_usd') continue
@@ -617,6 +632,7 @@ export function sumTotals(rows: ReportTotals[]): ReportTotals {
       removalLoss += num(r.removal_loss_usd)
       removalQty += num(r.removal_loss_qty)
       removalUnvalued += num(r.removal_loss_unvalued_rows)
+      removalUnvaluedQty += unitsWithoutCost(r)
     }
   }
   for (const k of TOTAL_KEYS) {
@@ -642,6 +658,8 @@ export function sumTotals(rows: ReportTotals[]): ReportTotals {
     out.removal_loss_usd = round4(removalLoss)
     out.removal_loss_qty = round2(removalQty)
     out.removal_loss_unvalued_rows = removalUnvalued
+    out.removal_loss_unvalued_qty = round2(removalUnvaluedQty)
+    for (const k of LOSS_GROUP_KEYS) if (rows.every((r) => typeof r[k] === 'number')) out[k] = round4(rows.reduce((sum, r) => sum + num(r[k]), 0))
     // Re-derived from THIS object's revenue/profit, never summed from the
     // rows': the summed totals are rounded independently, and re-deriving is
     // what keeps `revenue - losses` on screen equal to the line above it.
@@ -718,6 +736,8 @@ export interface StatementInput {
   expenses?: MoneyPair | null
   prevExpenses?: MoneyPair | null
   profitMode: ReportProfitMode
+  /** Owner, 27 Dec 2026: the switch "Include losses". On, revenue and profit with the losses taken off are the totals the statement leads with. */
+  includeLosses?: boolean
   khrToUsd: (khr: number) => number
 }
 
@@ -778,6 +798,7 @@ function statementFigures(t: ReportTotals): Record<string, number> {
     // revenue and profit stay exactly what they were, and these say what the
     // same window looks like once the destroyed stock is taken off.
     fig.removal_loss = t.removal_loss_usd
+    for (const k of LOSS_GROUP_KEYS) if (typeof t[k] === 'number') fig[k] = num(t[k])
     fig.revenue_after_losses = t.revenue_after_losses_usd
     if (typeof t.profit_after_losses_usd === 'number') fig.profit_after_losses = t.profit_after_losses_usd
   }
@@ -850,6 +871,7 @@ function statementFigures(t: ReportTotals): Record<string, number> {
 export function buildIncomeStatement(input: StatementInput): StatementLine[] {
   const { sales, prevSales, expenses, prevExpenses, profitMode, khrToUsd } = input
   if (!sales) return []
+  const withLosses = input.includeLosses === true && hasRemovalLosses(sales)
   const cur = statementFigures(sales)
   const prev = prevSales ? statementFigures(prevSales) : null
   const line = (key: string, labelKey: string, fallback: string, kind: StatementKind, group: StatementGroup, hint?: [string, string], note?: StatementNote): StatementLine => ({
@@ -901,7 +923,7 @@ export function buildIncomeStatement(input: StatementInput): StatementLine[] {
     const totalProfit = goodsOnly
       ? line('gross_profit', 'rpt_profit_excl_delivery', 'Profit (excl. delivery)', 'total', 'profit', ['rpt_hint_profit_excl_delivery', 'Revenue − cost of goods sold. Delivery fees and actual delivery cost are not included. Includes Not Paid sales; operating expenses are separate.'])
       : line('gross_profit', 'rpt_gross_profit', 'Total profit', 'total', 'profit', ['rpt_hint_gross_profit', 'Revenue minus cost of goods sold, plus delivery fees charged, minus actual delivery cost. Includes Not Paid sales.'])
-    lines.push({ ...totalProfit, headline: profitMode === 'gross', tone: totalProfit.usd > 0 ? 'positive' : totalProfit.usd < 0 ? 'negative' : undefined })
+    lines.push({ ...totalProfit, headline: profitMode === 'gross' && !withLosses, tone: totalProfit.usd > 0 ? 'positive' : totalProfit.usd < 0 ? 'negative' : undefined })
     // Expenses and the net result are no longer gated on the profit mode --
     // only on whether the caller may read expenses at all. `expenses` is null
     // exactly when the server withheld the block.
@@ -937,7 +959,7 @@ export function buildIncomeStatement(input: StatementInput): StatementLine[] {
   }
   lines.push(...deliveryReconciliationLines(sales, line))
   lines.push(...pendingLines(sales, line))
-  lines.push(...removalLossLines(sales, line))
+  lines.push(...removalLossLines(sales, line, withLosses, profitMode === 'gross'))
   return lines
 }
 
@@ -1021,11 +1043,15 @@ function pendingLines(t: ReportTotals, line: LineFactory): StatementLine[] {
  * when the server did not send it at all (not admin, or a window that cannot
  * be matched to stock movements).
  */
-function removalLossLines(t: ReportTotals, line: LineFactory): StatementLine[] {
+function removalLossLines(t: ReportTotals, line: LineFactory, lead: boolean, headline: boolean): StatementLine[] {
   if (!hasRemovalLosses(t)) return []
-  const revenue = line('revenue_after_losses', 'rpt_revenue_after_losses', 'Revenue incl. losses', 'memo', 'losses')
+  const kind: StatementKind = lead ? 'total' : 'memo'
+  const revenue = line('revenue_after_losses', 'rpt_revenue_after_losses', 'Revenue incl. losses', kind, 'losses')
   const lines = [
     line('removal_loss', 'rpt_removal_loss', 'Losses (stock removed)', 'memo', 'losses', ['rpt_hint_removal_loss', 'Stock removed entirely from inventory -- direct removals and disposed tagged (broken, damaged, expired ...) stock, including from a deleted product -- valued at its cost price. It is not a sale, so it never reduced the revenue and profit above; the two lines below show the same period with it taken off. A reverted removal is taken out of the period it was made in.'], removalLossNote(t)),
+    ...(typeof t.removal_loss_broken_usd === 'number' ? [line('removal_loss_broken_usd', 'loss_broken', 'Broken', 'memo', 'losses'), line('removal_loss_lost_usd', 'loss_lost', 'Lost', 'memo', 'losses')] : []),
+    ...(t.removal_loss_unsorted_usd ? [line('removal_loss_unsorted_usd', 'loss_unsorted', 'Loss, not sorted', 'memo', 'losses')] : []),
+    ...(t.removal_loss_returned_usd ? [line('removal_loss_returned_usd', 'loss_returned', 'Broken goods from returns, already counted in profit', 'memo', 'losses')] : []),
     // Same tone rule as profit_after_losses just below: a period that lost
     // more stock than it made revenue prints negative here (unclamped, by
     // design), and it must never print unstyled (F4, Sep 15 2026 -- this
@@ -1034,19 +1060,19 @@ function removalLossLines(t: ReportTotals, line: LineFactory): StatementLine[] {
     { ...revenue, tone: revenue.usd > 0 ? 'positive' as const : revenue.usd < 0 ? 'negative' as const : undefined },
   ]
   if (typeof t.profit_after_losses_usd === 'number') {
-    const profit = line('profit_after_losses', 'rpt_profit_after_losses', 'Profit incl. losses', 'memo', 'losses')
-    lines.push({ ...profit, tone: profit.usd > 0 ? 'positive' : profit.usd < 0 ? 'negative' : undefined })
+    const profit = line('profit_after_losses', 'rpt_profit_after_losses', 'Profit incl. losses', kind, 'losses')
+    lines.push({ ...profit, ...(lead ? { headline } : {}), tone: profit.usd > 0 ? 'positive' : profit.usd < 0 ? 'negative' : undefined })
   }
   return lines
 }
 
-/** Removal rows that carried no cost anywhere: the loss is understated by
+/** Removed units that carried no cost anywhere: the loss is understated by
  *  whatever they were worth, and the report says so rather than implying the
  *  figure is complete. */
 function removalLossNote(t: ReportTotals): StatementNote | undefined {
-  const unvalued = num(t.removal_loss_unvalued_rows)
+  const unvalued = unitsWithoutCost(t)
   if (unvalued <= 0) return undefined
-  return { key: 'rpt_note_removal_unvalued', fallback: '{count} removed row(s) had no recorded cost', count: unvalued }
+  return unvalued === 1 ? { key: 'rpt_note_removal_unvalued_one', fallback: '1 pc without a cost', count: 1 } : { key: 'rpt_note_removal_unvalued', fallback: '{count} pcs without a cost', count: unvalued }
 }
 
 /**
@@ -1102,7 +1128,7 @@ export function statementOperator(kind: StatementKind): string {
 /** Substitute a note's {count} / {total} -- tr() itself never interpolates. */
 export function statementNoteText(note: StatementNote, tr: (key: string, fallback: string) => string): string {
   return tr(note.key, note.fallback)
-    .replace('{count}', fmtInt(num(note.count)))
+    .replace('{count}', fmtQty(num(note.count)))
     .replace('{total}', fmtInt(num(note.total)))
 }
 

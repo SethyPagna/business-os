@@ -65,6 +65,15 @@ async function stockUpSale(world, id) {
   await world.db.prepare("DELETE FROM system_flags WHERE key = 'stock_transaction_permit'").run()
 }
 
+// Removals from before migration 0343 whose words name no group: 40 with the text that is sorted, 40 with other words that wait on.
+async function oldRemovals(world) {
+  await world.db.prepare("INSERT OR REPLACE INTO system_flags(key, value) VALUES('stock_transaction_permit', 'legacy-separate-pool-v1')").run()
+  await world.db.prepare(`WITH RECURSIVE n(k) AS (SELECT 0 UNION ALL SELECT k+1 FROM n WHERE k<79)
+    INSERT INTO inventory_movements(product_id,product_name,branch_id,branch_name,movement_type,quantity,unit_cost_usd,total_cost_usd,reason,user_id,user_name,created_at)
+    SELECT 1000+k,'Product',1,'Main Shop','remove',1,2,2,CASE WHEN k%2=0 THEN 'Budget shelf' ELSE 'Budget text '||k END,901,'Budget Admin',datetime(?,'-'||k||' days') FROM n`).bind(world.ctx.anchor).run()
+  await world.db.prepare("DELETE FROM system_flags WHERE key = 'stock_transaction_permit'").run()
+}
+
 const saleId = (r) => r?.json && (r.json.id || r.json.sale_id || r.json.sale?.id)
 async function createSale(world, label, rows, opts) {
   const body = await saleRequest(world, label, rows, opts)
@@ -225,7 +234,7 @@ async function closingSet(world, offset) {
   if (rejected.status !== 200) throw new Error('set fixture: the rejection answered ' + rejected.status + ' ' + rejected.text.slice(0, 200))
   const task = await world.send('POST', '/api/inventory-checks/tasks', { branchId: 1, requestId: key('task'), title: 'Budget task', productIds: [row.pid] })
   if (task.status !== 201) throw new Error('set fixture: the issue answered ' + task.status + ' ' + task.text.slice(0, 200))
-  const set = await world.send('POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: row.pid, branchId: 1, batchId: row.batch, quantity: seen - 1, expectedLotQuantity: seen, reason: 'Physical count', client_request_id: key('set') })
+  const set = await world.send('POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: row.pid, branchId: 1, batchId: row.batch, quantity: seen - 1, expectedLotQuantity: seen, reason: 'Physical count', stock_reason: 'Correction', client_request_id: key('set') })
   if (set.status !== 200 || set.json.issue_closed !== true || !(set.json.closed_tasks || []).includes(task.json.item.id)) throw new Error('set fixture: the Set did not close the difference and the task: ' + set.status + ' ' + set.text.slice(0, 300))
   return { history: set.json.action_history_id, task: task.json.item.id }
 }
@@ -251,6 +260,46 @@ function setRedo() {
       try { return await send('POST', '/api/action-history/' + f.history + '/redo', {}) }
       finally { await world.restoreSwitches() }
     } }
+}
+
+// A discount above the shop's limit, asked at the till. Only while one of these shapes runs does the shop have a limit, and is the signed-in person a
+// cashier: an administrator does not ask, and the request would be answered without being stored.
+async function discountAsk(world, label, n, offset) {
+  await world.db.prepare("INSERT OR IGNORE INTO roles(id,name,code,permissions) VALUES(904,'Budget Cashier','cashier','{\"pos\":true,\"sales\":true}')").run()
+  await world.db.prepare('UPDATE users SET role_id=904 WHERE id=901').run()
+  await world.restart()
+  await world.db.prepare("INSERT OR REPLACE INTO settings(key,value,updated_at) VALUES('pos_discount_admin_percent','20',CURRENT_TIMESTAMP)").run()
+  const body = { ...await saleRequest(world, label, await lots(world, n, offset), { paid: false }), discount_reason: 'Regular customer' }
+  for (const item of body.items) Object.assign(item, { manual_discount_type: 'percent', manual_discount_value: 50 })
+  const probe = await world.send('POST', '/api/sales/discount-requests', body)
+  if (probe.status !== 409 || probe.json?.code !== 'sale_pricing_quote_conflict') throw new Error(`${label}: discount probe answered ${probe.status} ${probe.text.slice(0, 200)}`)
+  const quotes = new Map(probe.json.pricing_quotes.map((x) => [x.client_line_key, x]))
+  for (const item of body.items) item.pricing_quote = Object.fromEntries(QUOTE_KEYS.map((q) => [q, quotes.get(item.client_line_key)[q]]))
+  return body
+}
+async function askedDiscount(world, label, offset) {
+  const answer = await world.send('POST', '/api/sales/discount-requests', await discountAsk(world, label, 1, offset))
+  if (answer.status >= 300 || !answer.json.request) throw new Error(`${label}: the request answered ${answer.status} ${answer.text.slice(0, 200)}`)
+  return answer.json.request.id
+}
+const noDiscountLimit = (world) => world.db.batch([world.db.prepare("DELETE FROM settings WHERE key='pos_discount_admin_percent'"), world.db.prepare('UPDATE users SET role_id=901 WHERE id=901')])
+const discountShape = (id, label, method, url, prepare, run) => ({ id, label, method, url, prepare,
+  run: async (world, send, given) => { try { return await run(send, given) } finally { await noDiscountLimit(world) } } })
+function discountShapes() {
+  return [
+    discountShape('w-discount-ask-3-lines', 'POST /api/sales/discount-requests 3 lines', 'POST', '/api/sales/discount-requests',
+      (world) => discountAsk(world, 'ask', 3, 420), async (send, body) => {
+        const answer = await send('POST', '/api/sales/discount-requests', body)
+        if (!answer.json?.request) throw new Error('the request was not stored: ' + answer.text.slice(0, 200))
+        return answer
+      }),
+    discountShape('w-discount-request-read', 'GET /api/sales/discount-requests/:id one that waits', 'GET', '/api/sales/discount-requests/:id',
+      (world) => askedDiscount(world, 'askread', 430), (send, id) => send('GET', `/api/sales/discount-requests/${id}`)),
+    discountShape('w-discount-requests-waiting', 'GET /api/sales/discount-requests with requests that wait', 'GET', '/api/sales/discount-requests',
+      (world) => askedDiscount(world, 'askwait', 440), (send) => send('GET', '/api/sales/discount-requests')),
+    discountShape('w-discount-request-end', 'POST /api/sales/discount-requests/:id/end', 'POST', '/api/sales/discount-requests/:id/end',
+      (world) => askedDiscount(world, 'askend', 450), (send, id) => send('POST', `/api/sales/discount-requests/${id}/end`, {})),
+  ]
 }
 
 function writeShapes() {
@@ -302,17 +351,19 @@ function writeShapes() {
     shiftClose(),
     { id: 'w-adjust', label: 'POST /api/inventory/adjust (remove 1)', method: 'POST', url: '/api/inventory/adjust',
       prepare: async (world) => (await lots(world, 1, 900))[0],
-      run: async (world, send, r) => send('POST', '/api/inventory/adjust', { productId: r.pid, branchId: 1, quantity: 1, type: 'remove', reason: 'damaged', client_request_id: key('adjust') }) },
+      run: async (world, send, r) => send('POST', '/api/inventory/adjust', { productId: r.pid, branchId: 1, quantity: 1, type: 'remove', reason: 'damaged', stock_reason: 'Broken', client_request_id: key('adjust') }) },
     { id: 'w-stock-clear-3-products', label: 'POST /api/inventory/clear (Set Out of Stock, 3 products)', method: 'POST', url: '/api/inventory/clear',
       prepare: async (world) => { const rows = await lots(world, 3, 1200); return Promise.all(rows.map(async (r) => ({ productId: r.pid, shown: Number((await world.all('SELECT stock_quantity AS q FROM products WHERE id = ?', r.pid))[0].q) }))) },
-      run: async (world, send, products) => send('POST', '/api/inventory/clear', { client_request_id: key('clear'), reason: 'Bulk set out of stock', products }) },
-    // ---- INV-A S2: the surgical Set (Inventory count / Products received-date edit). Self-contained block: the lead unions it with builder B's shapes. ----
+      run: async (world, send, products) => send('POST', '/api/inventory/clear', { client_request_id: key('clear'), reason: 'Bulk set out of stock', stock_reason: 'Missing', products }) },
+    { id: 'w-unsorted-losses-40-rows', label: 'POST /api/inventory/unsorted-losses one text with 40 rows, 80 rows wait', method: 'POST', url: '/api/inventory/unsorted-losses',
+      prepare: oldRemovals, run: async (world, send) => send('POST', '/api/inventory/unsorted-losses', { text: 'Budget shelf', removal_kind: 'lost' }) },
+    // ---- INV-A S2: the surgical Set(Inventory count / Products received-date edit). Self-contained block: the lead unions it with builder B's shapes. ----
     { id: 'w-adjust-set-lot', label: 'POST /api/inventory/adjust Set one received date (expectedLotQuantity)', method: 'POST', url: '/api/inventory/adjust',
       prepare: async (world) => { const r = (await lots(world, 1, 1100))[0]; const q = await world.all('SELECT quantity FROM branch_batch_stock WHERE batch_id = ? AND branch_id = 1', r.batch); return { ...r, was: Number(q[0].quantity) } },
-      run: async (world, send, r) => send('POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: r.pid, branchId: 1, batchId: r.batch, quantity: r.was - 1, expectedLotQuantity: r.was, reason: 'Physical count', client_request_id: key('set-lot') }) },
+      run: async (world, send, r) => send('POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: r.pid, branchId: 1, batchId: r.batch, quantity: r.was - 1, expectedLotQuantity: r.was, reason: 'Physical count', stock_reason: 'Correction', client_request_id: key('set-lot') }) },
     { id: 'w-batch-branch-set', label: 'PATCH /api/batches/:id/branches/:branchId Set one received date at a branch', method: 'PATCH', url: '/api/batches/:id/branches/1',
       prepare: async (world) => { const r = (await lots(world, 1, 1110))[0]; const q = await world.all('SELECT quantity FROM branch_batch_stock WHERE batch_id = ? AND branch_id = 1', r.batch); return { ...r, was: Number(q[0].quantity) } },
-      run: async (world, send, r) => send('PATCH', `/api/batches/${r.batch}/branches/1`, { quantity: r.was - 1, expectedLotQuantity: r.was, reason: 'Physical count', client_request_id: key('batch-set') }) },
+      run: async (world, send, r) => send('PATCH', `/api/batches/${r.batch}/branches/1`, { quantity: r.was - 1, expectedLotQuantity: r.was, reason: 'Physical count', stock_reason: 'Correction', client_request_id: key('batch-set') }) },
     // ---- end INV-A S2 ----
     { id: 'w-fast-stock-in-1-line', label: 'POST /api/inventory/fast-stock-in/commit 1 line', method: 'POST', url: '/api/inventory/fast-stock-in/commit',
       prepare: async (world) => lots(world, 1, 910), run: async (world, send, rows) => send('POST', '/api/inventory/fast-stock-in/commit', fastStockIn(rows)) },
@@ -355,7 +406,7 @@ function writeShapes() {
         return { ...r, was: Number(q[0].quantity) }
       },
       run: async (world, send, r) => {
-        try { return await send('POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: r.pid, branchId: 1, batchId: r.batch, quantity: r.was - 1, expectedLotQuantity: r.was, reason: 'Inventory check', client_request_id: `icfix_rbsession_${r.pid}_${key('rowset').replace(/[^A-Za-z0-9]/g, '')}` }) }
+        try { return await send('POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: r.pid, branchId: 1, batchId: r.batch, quantity: r.was - 1, expectedLotQuantity: r.was, reason: 'Inventory check', stock_reason: 'Correction', client_request_id: `icfix_rbsession_${r.pid}_${key('rowset').replace(/[^A-Za-z0-9]/g, '')}` }) }
         finally { await world.restoreSwitches() }
       } },
     // ---- end INV-B S5 ----
@@ -397,6 +448,15 @@ function writeShapes() {
       run: async (world, send, epoch) => send('PUT', '/api/runtime/read-switches', { name: 'probe', state: 'on', expectedEpoch: epoch }) },
     // the take-back shapes run last: their fixtures turn read switches on and leave history rows that would move the shapes before them
     taskResume(), setUndo(), setRedo(),
+    // The most received dates one request takes (Contacts, stock-in lines without a supplier).
+    { id: 'w-supplier-many-dates-200', label: 'POST /api/suppliers/attribute-lots 200 received dates', method: 'POST', url: '/api/suppliers/attribute-lots',
+      prepare: async (world) => {
+        const ids = (await world.all('SELECT id FROM product_batches WHERE is_active = 1 ORDER BY id LIMIT 200 OFFSET 20000')).map((r) => r.id)
+        await world.db.prepare('UPDATE product_batches SET supplier_id = NULL, supplier_name = NULL WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(ids)).run()
+        return ids
+      },
+      run: async (world, send, ids) => send('POST', '/api/suppliers/attribute-lots', { supplier_id: 3, batch_ids: ids }) },
+    ...discountShapes(),
     { id: 'w-logout', label: 'POST /api/auth/logout', method: 'POST', url: '/api/auth/logout', body: {} },
   ]
   return shapes.map((s) => ({ kind: 'write', variant: 'base', ...s }))
@@ -452,6 +512,15 @@ function fastStockIn(rows) {
 }
 
 // One shape, cold: rows read and written, D1 calls, and which tables changed in the measured request alone.
+// What the row counter does after the answer is no part of the route (lib/readBudgetCount.ts): a new isolate that has met 5,000 rows, read and written together, learns the
+// switches with one statement and then writes its row with another. A request that lies near that line has it in one run and not in the next.
+const readsSwitches = (s) => /system_flags/i.test(s.raw) && JSON.stringify(s.values || []).includes('read_switches')
+function routeStatements(stmts) {
+  let end = stmts.length
+  while (end > 0 && (readsSwitches(stmts[end - 1]) || /quota_usage/.test(stmts[end - 1].raw))) end -= 1
+  return stmts.slice(0, end)
+}
+
 async function measureWrite(world, shape, { fingerprints = false } = {}) {
   const out = await runShape(world, shape, { cold: true, cacheMiss: false, counts: rowCounts, fingerprints })
   return { ...out, changed: changedTables(out.countsBefore || {}, out.countsAfter || {}) }
@@ -460,4 +529,4 @@ async function measureWrite(world, shape, { fingerprints = false } = {}) {
 // Request ids come from one counter, so two worlds that run the same shapes in the same order send the same ids.
 const resetSequence = () => { sequence = 0 }
 
-module.exports = { shiftCloseInstant, writeShapes, measureWrite, rowCounts, lots, resetSequence, returnOf, waitingCount }
+module.exports = { shiftCloseInstant, writeShapes, measureWrite, readsSwitches, routeStatements, rowCounts, lots, resetSequence, returnOf, waitingCount }

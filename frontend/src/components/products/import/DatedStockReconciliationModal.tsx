@@ -44,6 +44,8 @@ import {
   applyDatedStockCount as apiApply,
 } from '../../../api/methods.ts'
 import { datedStockCountApplyErrorText } from '../../../utils/datedStockCountApplyError.ts'
+import ImportStockPlan from '../../imports/ImportStockPlan.tsx'
+import { readImportPlan, type ImportPlan } from '../../imports/importPlan.ts'
 
 type TranslateFn = (key: string, fallback?: string, km?: string) => string
 type EntityId = string | number
@@ -76,9 +78,9 @@ interface RawRowForApi {
   sku?: string | null
   barcode?: string | null
   productName?: string | null
-  count: number
-  sellingPriceUsd?: number | null
-  sellingPriceKhr?: number | null
+  count: number | string
+  sellingPriceUsd?: number | string | null
+  sellingPriceKhr?: number | string | null
 }
 
 interface PriceConflict {
@@ -135,8 +137,11 @@ interface PlanMovement {
 // suggestion banner in BulkImportModal.tsx was wired to it.
 const REASON_LABEL: Record<string, { key: string; en: string }> = {
   invalid_date: { key: 'dated_count_reason_invalid_date', en: 'Invalid or missing date' },
-  invalid_count: { key: 'dated_count_reason_invalid_count', en: 'Invalid or missing count' },
+  invalid_count: { key: 'dated_count_reason_invalid_count', en: 'The count is not a clear number' },
+  blank_count: { key: 'dated_count_reason_blank_count', en: 'No count: the stock stays as it is' },
+  invalid_price: { key: 'dated_count_reason_invalid_price', en: 'The price is not a clear number' },
   missing_branch: { key: 'dated_count_reason_missing_branch', en: 'Missing branch' },
+  branch_not_found: { key: 'dated_count_reason_branch_not_found', en: 'No such branch' },
   missing_identifier: { key: 'dated_count_reason_missing_identifier', en: 'No product name, SKU, or barcode given' },
   product_not_found: { key: 'dated_count_reason_product_not_found', en: 'No matching product found' },
   ambiguous_barcode: { key: 'dated_count_reason_ambiguous_barcode', en: 'Multiple products share this barcode' },
@@ -202,6 +207,10 @@ export default function DatedStockReconciliationModal({ onClose, onDone, t, prod
   const [combinedResolved, setCombinedResolved] = useState<ResolvedRow[]>([])
   const [applyErrors, setApplyErrors] = useState<{ rowNumber: number; error: string }[]>([])
   const [plan, setPlan] = useState<{ movementsToCreate: PlanMovement[] } | null>(null)
+  // Stock from and to; a count that empties products waits for a yes to exactly those (components/imports/ImportStockPlan.tsx).
+  const [stock, setStock] = useState<ImportPlan | null>(null)
+  const [zeroConfirmed, setZeroConfirmed] = useState('')
+  const zeroOpen = Boolean(stock?.zero.count && zeroConfirmed !== stock.zero.key)
   const [working, setWorking] = useState(false)
 
   async function pickFile(): Promise<void> {
@@ -262,17 +271,16 @@ export default function DatedStockReconciliationModal({ onClose, onDone, t, prod
     setStep('resolving')
     try {
       const rows: RawRowForApi[] = mappingRows.map((row, index) => ({
-        rowNumber: index + 1,
+        rowNumber: Number(row._rowNumber) || index + 2,
         date: String(mapping.date ? row[mapping.date] ?? '' : ''),
         branchName: String(mapping.branchName ? row[mapping.branchName] ?? '' : ''),
         sku: mapping.sku ? String(row[mapping.sku] ?? '').trim() || null : null,
         barcode: mapping.barcode ? String(row[mapping.barcode] ?? '').trim() || null : null,
         productName: mapping.productName ? String(row[mapping.productName] ?? '').trim() || null : null,
-        count: Number(mapping.count ? row[mapping.count] : NaN),
-        sellingPriceUsd: mapping.sellingPriceUsd && String(row[mapping.sellingPriceUsd] ?? '').trim() !== ''
-          ? Number(row[mapping.sellingPriceUsd]) : undefined,
-        sellingPriceKhr: mapping.sellingPriceKhr && String(row[mapping.sellingPriceKhr] ?? '').trim() !== ''
-          ? Number(row[mapping.sellingPriceKhr]) : undefined,
+        // The cells go as typed: an empty count is no count, and only the server says what a cell means.
+        count: String(mapping.count ? row[mapping.count] ?? '' : ''),
+        sellingPriceUsd: mapping.sellingPriceUsd ? String(row[mapping.sellingPriceUsd] ?? '') : undefined,
+        sellingPriceKhr: mapping.sellingPriceKhr ? String(row[mapping.sellingPriceKhr] ?? '') : undefined,
       }))
       const result = await apiResolveRows(rows) as {
         success?: boolean; error?: string
@@ -357,16 +365,18 @@ export default function DatedStockReconciliationModal({ onClose, onDone, t, prod
         return
       }
       const entries = (result.resolved || []).map((row) => ({ date: row.date, productId: row.productId, branchId: row.branchId, count: row.count }))
-      const previewResult = await apiPreview(entries) as { success?: boolean; error?: string; plan?: { movementsToCreate: PlanMovement[] } } | null
+      const previewResult = await apiPreview(entries) as { success?: boolean; error?: string; plan?: { movementsToCreate: PlanMovement[] }; stock?: ImportPlan } | null
       if (!previewResult || previewResult.success === false || !previewResult.plan) {
         setError(previewResult?.error || T('dated_count_preview_failed', 'Could not build a preview for this import.'))
         setStep('review')
         return
       }
       setPlan(previewResult.plan)
+      setStock(readImportPlan({ plan: previewResult.stock }))
+      setZeroConfirmed('')
       setStep('plan')
     } catch (e) {
-      setError(e instanceof Error ? e.message : T('dated_count_apply_decisions_failed', 'Could not apply those decisions.'))
+      setError(datedStockCountApplyErrorText(e, T))
       setStep('review')
     } finally {
       setWorking(false)
@@ -379,7 +389,7 @@ export default function DatedStockReconciliationModal({ onClose, onDone, t, prod
     setStep('applying')
     try {
       const entries = combinedResolved.map((row) => ({ date: row.date, productId: row.productId, branchId: row.branchId, count: row.count }))
-      const result = await apiApply(entries) as { success?: boolean; error?: string; code?: string } | null
+      const result = await apiApply(entries, zeroConfirmed) as { success?: boolean; error?: string; code?: string } | null
       if (!result || result.success === false) {
         setError(datedStockCountApplyErrorText(result, T))
         setStep('plan')
@@ -400,7 +410,7 @@ export default function DatedStockReconciliationModal({ onClose, onDone, t, prod
   }
 
   return (
-    <Modal title={T('dated_stock_reconciliation_title', 'Dated Stock Reconciliation')} onClose={onClose} size="lg" draggable unsavedChanges={{ dirty: Boolean(csvText) }}>
+    <Modal title={T('dated_stock_reconciliation_title', 'Dated Stock Reconciliation')} onClose={onClose} size="lg" draggable closeDisabled={working} unsavedChanges={{ dirty: Boolean(csvText) }}>
       {error ? (
         <div className="ui-error mb-4 flex items-start gap-2">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -545,7 +555,7 @@ export default function DatedStockReconciliationModal({ onClose, onDone, t, prod
                         {T('dated_count_row', 'Row')} {row.rowNumber}: {row.raw.productName || row.raw.sku || row.raw.barcode || T('dated_count_unnamed_row', '(unnamed)')}
                       </div>
                       <div className="mb-2 text-slate-500 dark:text-slate-400">{reasonLabel(row.reason)}</div>
-                      {noAction ? (
+                      {row.reason === 'blank_count' ? null : noAction ? (
                         <div className="ui-error-field flex items-center gap-1.5">
                           <AlertTriangle className="h-3.5 w-3.5" />
                           {T('dated_count_fix_source_data', 'This row needs the source data fixed and re-uploaded -- it will show as an error.')}
@@ -598,13 +608,14 @@ export default function DatedStockReconciliationModal({ onClose, onDone, t, prod
         <div className="max-h-[calc(60*var(--app-vh))] space-y-3 overflow-y-auto pr-1">
           {applyErrors.length > 0 ? (
             <div className="rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/20 dark:text-amber-300">
-              {T('dated_count_rows_skipped_as_errors', '{n} row(s) could not be applied and were skipped as errors.').replace('{n}', String(applyErrors.length))}
+              {T('dated_count_rows_skipped_as_errors', '{n} row(s) could not be applied and were skipped as errors.').replace('{n}', String(applyErrors.length))} ({T('dated_count_row', 'Row')} {applyErrors.map((row) => row.rowNumber).join(', ')})
             </div>
           ) : null}
           <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
             <CheckCircle2 className="h-4 w-4 text-green-600 dark:text-green-400" />
             {T('dated_count_plan_summary', '{n} stock movement(s) will be created.').replace('{n}', String(plan.movementsToCreate.length))}
           </div>
+          {stock ? <ImportStockPlan plan={stock} t={(key) => T(key, key)} disabled={working} zeroConfirmed={!zeroOpen} onZeroConfirmed={(yes) => setZeroConfirmed(yes ? stock.zero.key : '')} /> : null}
           <div className="max-h-72 overflow-auto rounded-xl border border-gray-200 dark:border-gray-700">
             <table className="w-full text-left text-xs">
               <thead className="sticky top-0 bg-slate-50 dark:bg-slate-800">
@@ -642,22 +653,21 @@ export default function DatedStockReconciliationModal({ onClose, onDone, t, prod
       {/* N4: Back facing a long step label ("Apply Decisions & Preview") in a
           no-wrap row overflowed at 320 in English and in Khmer at 375. The
           row wraps and both buttons may shrink. */}
+      {/* Upload and done have only the window's X. */}
+      {step === 'upload' || step === 'done' ? null : (
       <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
-        {step !== 'done' ? (
-          <button
-            type="button"
-            onClick={() => {
-              if (step === 'upload') onClose()
-              else if (step === 'mapping' || step === 'review') restartUpload()
-              else if (step === 'plan') setStep('review')
-            }}
-            disabled={working || step === 'resolving' || step === 'applying_decisions' || step === 'applying'}
-            className="inline-flex min-w-0 items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            {step === 'upload' ? T('cancel', 'Cancel') : T('back', 'Back')}
-          </button>
-        ) : <span />}
+        <button
+          type="button"
+          onClick={() => {
+            if (step === 'mapping' || step === 'review') restartUpload()
+            else if (step === 'plan') setStep('review')
+          }}
+          disabled={working || step === 'resolving' || step === 'applying_decisions' || step === 'applying'}
+          className="inline-flex min-w-0 items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          {T('back', 'Back')}
+        </button>
         {step === 'mapping' ? (
           <button type="button" onClick={() => void runResolve()} disabled={!mappingComplete} className="inline-flex min-w-0 items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40">
             {T('continue', 'Continue')}
@@ -671,17 +681,13 @@ export default function DatedStockReconciliationModal({ onClose, onDone, t, prod
           </button>
         ) : null}
         {step === 'plan' ? (
-          <button type="button" onClick={() => void runApply()} disabled={working} className="inline-flex min-w-0 items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:opacity-40">
+          <button type="button" onClick={() => void runApply()} disabled={working || zeroOpen} className="inline-flex min-w-0 items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:opacity-40">
             {T('dated_count_confirm_import', 'Confirm Import')}
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
         ) : null}
-        {step === 'done' ? (
-          <button type="button" onClick={onClose} className="inline-flex min-w-0 items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-blue-700">
-            {T('done', 'Done')}
-          </button>
-        ) : null}
       </div>
+      )}
     </Modal>
   )
 }

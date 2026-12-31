@@ -71,7 +71,10 @@ const familyStockStats = fs.readFileSync(new URL('../../cloudflare/src/lib/famil
 const overviewFn = familyStockStats.slice(familyStockStats.indexOf('export function familyStockOverviewSql'))
 assert.match(overviewFn, /FROM products p\s+LEFT JOIN products parent ON parent\.id = p\.parent_id\s+WHERE \$\{stockVisibleProductSql\(\)\}\s+GROUP BY 1/, 'dashboard stock stats must stay catalog-wide so the card badges match their lists')
 assert.doesNotMatch(overviewFn, /@startDate|@endDate|@branchId|sale_items/, 'dashboard stock stats must not be scoped by the selected range, branch or sales')
-assert.match(stockOverview, /DASHBOARD_EXPIRY_WHERE_SQL = `p\.is_active = 1 AND /, 'dashboard expiry alerts must stay catalog-wide')
+// The expiry alerts are one reader for the Dashboard and the bell; it takes how far ahead to look and nothing else.
+assert.match(stockOverview, /readExpiringProducts\(db, 'product', \w+\)/, 'dashboard expiry alerts must come from the shared reader')
+const expiryAlerts = fs.readFileSync(new URL('../../cloudflare/src/lib/expiryAlerts.ts', import.meta.url), 'utf8')
+assert.doesNotMatch(expiryAlerts, /@startDate|@endDate|@branchId|branch_id|sale_items/, 'dashboard expiry alerts must stay catalog-wide')
 assert.match(dashboard, /getDashboardSaleItemCount/, 'dashboard sale details should expose a total item count')
 assert.match(dashboard, /t\('cashier'\)[\s\S]{0,220}getDashboardSaleItemCount\(recentSaleDetail\)/, 'dashboard sale details should include Cashier and Items')
 assert.match(dashboard, /modal-scroll grid grid-cols-2 gap-2 p-4/, 'dashboard sale details should use compact two-per-row facts')
@@ -124,9 +127,9 @@ assert.match(dashboard, /\.\.\.\(aHasProfit \? \[\{\s*\n\s*id: 'profit'/,
 // count (which would read as "an unpriced row exists" when none does) and
 // never silently skipped when the count IS positive (which would hide the
 // exact defect the owner reported).
-assert.match(dashboard, /const aRemovalUnvalued = Number\(analytics\?\.totals\?\.removal_loss_unvalued_rows\) \|\| 0/,
-  'the unvalued-rows count must come from removal_loss_unvalued_rows, defaulted to 0 (never undefined) so the > 0 gate below is well-defined')
-assert.match(dashboard, /const aRemovalLossLabel = aRemovalUnvalued > 0\s*\n\s*\? `\$\{fmtUSD\(aRemovalLoss\)\} \(\$\{translateOr\('rpt_note_removal_unvalued'/,
+assert.match(dashboard, /const aRemovalUnvalued = unitsWithoutCost\(analytics\?\.totals\)/,
+  'the units without a cost come from the one reader (0 when there are none), so the > 0 gate below is well-defined')
+assert.match(dashboard, /const aRemovalLossLabel = aRemovalUnvalued > 0\s*\n\s*\? `\$\{fmtUSD\(aRemovalLoss\)\}, \$\{withoutCostText\(aRemovalUnvalued, translateOr\)\}`/,
   'rpt_note_removal_unvalued must only be appended to the loss label when aRemovalUnvalued > 0')
 
 console.log('PASS dashboard data reliability guards')

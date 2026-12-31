@@ -1,4 +1,6 @@
-import type { InventoryCheckApproval, InventoryCheckApprovalDecision, InventoryCheckLineAnswer, InventoryCheckSessionItem } from '../../api/inventoryChecksTransport.ts'
+import type { InventoryCheckApproval, InventoryCheckApprovalDecision, InventoryCheckLineAnswer, InventoryCheckLineChoice, InventoryCheckSessionItem } from '../../api/inventoryChecksTransport.ts'
+import { stockReasonWords } from '../../utils/stockKindNote.ts'
+import { lineMoves } from './inventoryCheckApprovalChoices.ts'
 import { createClientRequestId } from '../../api/requestIds.ts'
 import type { ConfirmRequest } from '../shared/useConfirmDialog.tsx'
 import { approvalRequestBound, runApprovalFlow } from './inventoryCheckApprovalFlow.ts'
@@ -42,7 +44,7 @@ export type ApprovalDeps = {
   approvalAttempt: Cell<ApprovalAttempt | null>
   lineAttempt: Cell<ApprovalAttempt | null>
   send: {
-    approval: (input: { decision: ApprovalAction; requestId: string; productIds?: number[] }) => Promise<InventoryCheckApprovalDecision>
+    approval: (input: { decision: ApprovalAction; requestId: string; productIds?: number[]; choices?: InventoryCheckLineChoice[] }) => Promise<InventoryCheckApprovalDecision>
     line: (input: Record<string, unknown>) => Promise<InventoryCheckLineAnswer>
   }
   newRequestId?: (prefix: string) => string
@@ -63,15 +65,17 @@ export function createApprovalActions(deps: ApprovalDeps) {
   const withCloseHint = (text: string) => deps.approval && (deps.approval.applying || deps.approval.applied > 0) ? `${text} ${tr('inventory_check_close_hint', 'Part of it was already applied, so close the remaining lines instead.')}` : text
 
   /** Approve all (no ids), accept the named lines (productIds), reject or close the whole count. Approving repeats the same request until the server says done. */
-  async function decideApproval(decision: ApprovalAction, productIds?: number[]): Promise<void> {
+  async function decideApproval(decision: ApprovalAction, productIds?: number[], choices?: InventoryCheckLineChoice[]): Promise<void> {
     const approval = deps.approval
     if (!deps.current() || !deps.sessionId || !approval || approval.status !== 'pending' || deps.inFlight.current) return
-    const key = `${deps.sessionId}:${decision}:${productIds ? [...productIds].sort((a, b) => a - b).join(',') : ''}`
+    // The Reason, Note and date the approver set are part of the decision: changed ones are reviewed again, under a fresh request id.
+    const chosen = decision === 'approve' && choices?.length ? choices : undefined
+    const key = `${deps.sessionId}:${decision}:${productIds ? [...productIds].sort((a, b) => a - b).join(',') : ''}${chosen ? `:${JSON.stringify(chosen)}` : ''}`
     if (!deps.approvalAttempt.current || deps.approvalAttempt.current.key !== key) {
       // Approving moves stock and a close or reject ends the count: every one shows what it will do first. A repeat of the same decision (a lost answer) is not asked again.
       const open = openLinesOf(deps.items, approval)
       const accepted = productIds ? deps.items.filter(item => productIds.includes(Number(item.product_id))) : []
-      const review = productIds ? acceptReview(accepted) : decision === 'approve' ? approveAllReview(open) : wholeReview(decision, open.length)
+      const review = productIds ? acceptReview(accepted, chosen) : decision === 'approve' ? approveAllReview(open, chosen) : wholeReview(decision, open.length)
       const confirmed = await deps.askToConfirm(review)
       if (!confirmed || !deps.current() || deps.inFlight.current) return
       // An approval that already started under a request id (this approver's own earlier attempt) continues under it: that id is what the stock writers replay.
@@ -83,7 +87,7 @@ export function createApprovalActions(deps: ApprovalDeps) {
     let seen = deps.approval?.applied_lines ?? {}
     try {
       const flow = await runApprovalFlow({
-        send: () => deps.send.approval({ decision, requestId: attempt.requestId, ...(productIds ? { productIds } : {}) }),
+        send: () => deps.send.approval({ decision, requestId: attempt.requestId, ...(productIds ? { productIds } : {}), ...(chosen ? { choices: chosen } : {}) }),
         onProgress: result => {
           if (!deps.current()) return
           // The stock of a line this request applied is now the figure it wrote: the screen shows it without a second read. A line this page had not seen that this request did not apply (another tab applied it,
@@ -129,19 +133,23 @@ export function createApprovalActions(deps: ApprovalDeps) {
 
   /** What approving leaves per product, as the dialog shows it: a line counted as one figure reads `Now X → Set to Y` (the approver's modified figure when there is one); a line counted by received date is
    * shown date by date (what the counter saw → the figure applied), as the panel shows it, because each date is applied from what it held at approval, which this page does not read. */
-  function lineRows(item: InventoryCheckSessionItem, approval: InventoryCheckApproval): Array<{ label: string; value: string }> {
+  function lineRows(item: InventoryCheckSessionItem, approval: InventoryCheckApproval, choices?: InventoryCheckLineChoice[]): Array<{ label: string; value: string }> {
     const name = nameOf(item, item.product_id)
+    // Why units are gone is said on the line it is approved with.
+    const { lowers } = lineMoves(item, approval)
+    const reason = choices?.find(choice => choice.productId === Number(item.product_id))?.stock_reason ?? item.stock_reason
+    const gone = lowers > 0 && reason ? `${stockReasonWords(reason, tr)} ${lowers}` : ''
     if (item.lot_lines?.length) {
-      return item.lot_lines.map(line => ({
+      return [...item.lot_lines.map(line => ({
         label: `${name} · ${dateLabel(line)}`,
         value: `${finite(line.seen) ? line.seen : '—'} → ${effectiveLotCounted(item, approval, line)}`,
-      }))
+      })), ...(gone ? [{ label: name, value: gone }] : [])]
     }
-    return [{ label: name, value: `${tr('inventory_check_approval_now', 'Now')} ${item.current_quantity ?? '—'} → ${tr('inventory_check_approval_set_to', 'Set to')} ${approvalResult(item, approval) ?? '—'}` }]
+    return [{ label: name, value: `${tr('inventory_check_approval_now', 'Now')} ${item.current_quantity ?? '—'} → ${tr('inventory_check_approval_set_to', 'Set to')} ${approvalResult(item, approval) ?? '—'}${gone ? ` · ${gone}` : ''}` }]
   }
-  function approveAllReview(open: InventoryCheckSessionItem[]): ConfirmRequest {
+  function approveAllReview(open: InventoryCheckSessionItem[], choices?: InventoryCheckLineChoice[]): ConfirmRequest {
     const approval = deps.approval as InventoryCheckApproval
-    const rows = open.flatMap(item => lineRows(item, approval)), shown = rows.slice(0, REVIEW_LINES)
+    const rows = open.flatMap(item => lineRows(item, approval, choices)), shown = rows.slice(0, REVIEW_LINES)
     return {
       title: tr('inventory_check_approve_title', 'Approve these counts?'),
       message: tr('inventory_check_approve_all_confirm', 'Every open line is applied. A modified line uses your figure; rejected lines are left out.'),
@@ -155,13 +163,13 @@ export function createApprovalActions(deps: ApprovalDeps) {
     }
   }
   /** Accepting one line moves stock, so it is reviewed like the whole count: the line's name, the stock now and what it will be set to. */
-  function acceptReview(lines: InventoryCheckSessionItem[]): ConfirmRequest {
+  function acceptReview(lines: InventoryCheckSessionItem[], choices?: InventoryCheckLineChoice[]): ConfirmRequest {
     const approval = deps.approval as InventoryCheckApproval
     return {
       title: tr('inventory_check_line_accept_title', 'Approve this line?'),
       message: tr('inventory_check_line_accept_confirm', 'The line is applied. A modified line uses your figure.'),
       note: tr('inventory_check_approve_message', 'Stock changes by what each count found. Sales since the count are kept.'),
-      items: lines.flatMap(item => lineRows(item, approval)),
+      items: lines.flatMap(item => lineRows(item, approval, choices)),
       confirmLabel: tr('inventory_check_approve', 'Approve'),
     }
   }

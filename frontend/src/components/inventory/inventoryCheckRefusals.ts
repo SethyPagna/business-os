@@ -1,5 +1,8 @@
 // What a definite server refusal says, by its code. Cold: it is read only after a write was refused, so it is its own chunk.
 export const REFUSAL_MESSAGES: Record<string, { key: string; fallback: string }> = {
+  stock_reason_required: { key: 'stock_reason_required', fallback: 'Choose a reason.' },
+  stock_note_required: { key: 'stock_note_required', fallback: 'Write a note.' },
+  stock_date_required: { key: 'stock_date_required', fallback: 'Choose the received date.' },
   inventory_check_count_requires_issue: { key: 'inventory_check_error_count_requires_issue', fallback: 'Counted quantity differs from stock. Record it as a difference.' },
   inventory_check_lot_counts_off: { key: 'inventory_check_error_lot_counts_off', fallback: 'Counting by received date was turned off. The page was reloaded: count again.' },
   branch_redirect_required: { key: 'branch_redirect_required', fallback: 'This change is addressed to a disabled branch. Choose the active branch it should go to. Nothing was changed.' },
@@ -79,4 +82,9 @@ export const REFUSAL_MESSAGES: Record<string, { key: string; fallback: string }>
   inventory_check_task_limit: { key: 'inventory_check_error_task_limit', fallback: 'This branch has reached its limit of open tasks. Close one first.' },
   inventory_check_task_not_countable: { key: 'inventory_check_error_task_not_countable', fallback: 'A task is counted from the list, not by editing its lines.' },
   inventory_check_release_forbidden: { key: 'inventory_check_error_release_forbidden', fallback: 'Only the person who picked this task up, or someone who can issue tasks, can hand it back.' },
+  inventory_check_recount_forbidden: { key: 'inventory_check_error_recount_forbidden', fallback: 'Only someone who can approve or issue tasks can hand a sent count back.' },
+  inventory_check_recount_nothing: { key: 'inventory_check_error_recount_nothing', fallback: 'Nothing to count again: other counts already cover every product.' },
+  inventory_check_recount_set: { key: 'inventory_check_error_recount_set', fallback: 'Stock was already set from this count. Approve the task to finish it.' },
+  inventory_check_recount_no_count: { key: 'inventory_check_error_recount_no_count', fallback: 'This task has no sent count to hand back.' },
+  inventory_check_recount_closed: { key: 'inventory_check_error_recount_closed', fallback: 'This task was approved or closed meanwhile.' },
 }

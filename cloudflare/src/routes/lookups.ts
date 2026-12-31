@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono'
 import { getDb } from '../lib/db'
 import { requireAuth, type SessionUser } from '../lib/auth'
 import { audit } from '../lib/audit'
-import { buildLiveLookupMutationPlan } from '../lib/renameCascade'
+import { buildLiveLookupMutationPlan, computeRenameImpact } from '../lib/renameCascade'
 import { assertUpdatedAtMatch, getExpectedUpdatedAt, writeConflictResponse, WriteConflictError } from '../lib/conflictControl'
 import { getActionTier } from '../lib/permissions'
 import { assertCatalogTextIntegrity, normalizeCatalogText } from '../lib/catalogText'
@@ -132,7 +132,7 @@ function registerLookupRoutes(kind: LookupKind, table: 'categories' | 'units') {
   }
 
   // The used-values half is a GROUP BY over every product row (about 17k reads), so the list is cached under the lookup and products versions for the plan's
-  // list lifetime. A version that cannot be read computes the list uncached rather than serving a body nothing can invalidate.
+  // vocabulary lifetime. A version that cannot be read computes the list uncached rather than serving a body nothing can invalidate.
   app.get(`/${table}`, async (c) => {
     let version: string | null = null
     try {
@@ -142,7 +142,7 @@ function registerLookupRoutes(kind: LookupKind, table: 'categories' | 'units') {
     if (!version) return c.json(await readList(c.env))
     const keyed = new URL(c.req.url)
     keyed.search = ''
-    return c.json(await cachedJsonResponse(new Request(keyed.toString(), { method: 'GET' }), c.executionCtx, version, getPlanLimits(c.env).productListCacheSeconds,
+    return c.json(await cachedJsonResponse(new Request(keyed.toString(), { method: 'GET' }), c.executionCtx, version, getPlanLimits(c.env).catalogVocabularyCacheSeconds,
       () => readList(c.env), cacheIdentity(c)))
   })
 
@@ -239,6 +239,14 @@ function registerLookupRoutes(kind: LookupKind, table: 'categories' | 'units') {
     let responseRow: Record<string, unknown> | undefined
     let mergedIntoId: number | null = null
 
+    // Products may already carry the new name though the list does not hold it: the rename then joins them, and renaming
+    // back would take them along, so the page offers no Undo.
+    let targetInUse = false
+    if (renamed && !duplicate) {
+      const held = await computeRenameImpact(db, kind, name, name)
+      targetInUse = held.products_primary + held.products_secondary > 0
+    }
+
     const aliases = [String(current.name || '')]
     if (duplicate) aliases.push(String(duplicate.name || ''))
     const carry = await buildLiveLookupMutationPlan(db, kind, aliases, name, new Date().toISOString())
@@ -273,7 +281,7 @@ function registerLookupRoutes(kind: LookupKind, table: 'categories' | 'units') {
     await bumpVersions(c.env, ['products', LOOKUP_CACHE_NAMESPACE])
     c.executionCtx.waitUntil(broadcast(c.env, table, { action: duplicate ? 'merge' : 'update', id: mergedIntoId || id }))
     c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: `${kind}_ripple`, id: mergedIntoId || id }))
-    return c.json({ ...responseRow, merged: !!duplicate, merged_from_id: duplicate ? id : null })
+    return c.json({ ...responseRow, merged: !!duplicate, merged_from_id: duplicate ? id : null, target_in_use: targetInUse })
   }
 
   app.put(`/${table}/:id`, updateHandler)

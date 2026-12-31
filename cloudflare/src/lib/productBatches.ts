@@ -33,7 +33,7 @@
 //   routes/inventory.ts's disclosure comment.
 import type { D1Compat } from './db'
 import { receivingBranchAssertion } from './receivingBranch'
-import { dateToBatchCode, normalizeTypedDate } from './batchCode'
+import { dateToBatchCode, isStorableDate, normalizeTypedDate } from './batchCode'
 import { businessToday } from './businessDateWindow'
 import { addMoney4, multiplyMoney4, nullableMoney4, roundMoney4, sellingPriceCeilCent } from './moneyPrecision'
 import { buildInClause, selectInChunks } from './sqlBinding'
@@ -208,6 +208,8 @@ export type ReceiveBatchPlanInput = {
   expiryDate?: string | null
   receivedDate?: string | null
   notes?: string | null
+  /** Who gives `notes`: named in the history row of a note this delivery replaces. */
+  noteActor?: { id: number | null; name: string | null }
   batchId?: number | null
   supplierId?: number | null
   supplierName?: string | null
@@ -385,6 +387,18 @@ export function planReceiveBatchStock(input: ReceiveBatchPlanInput): ReceiveBatc
   const batchIdSql = explicitBatch
     ? '@batchId'
     : `(SELECT id FROM product_batches WHERE variant_product_id = ${productIdSql} AND batch_key = @batchKey)`
+  // The note this delivery replaces stays in the received date's history, read in the same save just before it is overwritten.
+  // Only sent when there is a new note and the received date can already exist: a new one costs nothing extra.
+  const mayReplaceNote = params.notesProvided === 1 && (explicitBatch || !input.receiptLotTarget || input.receiptLotTarget.existingBatchId != null)
+  const replacedNote: StockWriteStatement[] = !mayReplaceNote ? [] : [{
+    sql: `INSERT INTO audit_logs(user_id,user_name,action,entity,entity_id,details,table_name,record_id,old_value,new_value)
+      SELECT @noteActorId,@noteActorName,'batch_update','product_batch',CAST(lot.id AS TEXT),
+        json_object('source','receipt','product_id',lot.variant_product_id,'lot_code',lot.lot_code),
+        'product_batch',CAST(lot.id AS TEXT),json_object('notes',lot.notes),json_object('notes',@notes)
+      FROM product_batches lot WHERE lot.variant_product_id=${productIdSql} AND ${explicitBatch ? 'lot.id=@batchId' : 'lot.batch_key=@batchKey'}
+        AND TRIM(COALESCE(lot.notes,''))<>'' AND lot.notes IS NOT @notes`,
+    params: { ...params, noteActorId: input.noteActor?.id ?? null, noteActorName: input.noteActor?.name ?? null },
+  }]
   return {
     productIdSql,
     batchIdSql,
@@ -424,6 +438,7 @@ export function planReceiveBatchStock(input: ReceiveBatchPlanInput): ReceiveBatc
           ) END`,
         params,
       }]),
+      ...replacedNote,
       metadata,
       {
         sql: `INSERT INTO branch_batch_stock (batch_id, branch_id, quantity)
@@ -538,11 +553,11 @@ export function planReconcileBranchSnapshot(input: {
   // FIRST, so it reads the branch before anything below changes it. No movement when the figure is the same, which is also what a redelivered row finds.
   const actorSql = `(SELECT COALESCE(json_extract(policy_json,'$.apply_authorized_by_id'),created_by_id) FROM import_jobs WHERE id=@jobId)`
   const figure = (value: string) => `RTRIM(RTRIM(printf('%.6f',${value}),'0'),'.')`
-  const movement: StockWriteStatement[] = input.source ? [{ sql: `INSERT INTO inventory_movements(product_id,product_name,branch_id,branch_name,movement_type,quantity,unit_cost_usd,unit_cost_khr,total_cost_usd,total_cost_khr,reason,reference_id,user_id,user_name,created_at)
+  const movement: StockWriteStatement[] = input.source ? [{ sql: `INSERT INTO inventory_movements(product_id,product_name,branch_id,branch_name,movement_type,quantity,unit_cost_usd,unit_cost_khr,total_cost_usd,total_cost_khr,reason,reference_id,user_id,user_name,created_at,removal_kind)
       SELECT @productId,(SELECT name FROM products WHERE id=@productId),@branchId,(SELECT name FROM branches WHERE id=@branchId),
         CASE WHEN @quantity > held.q THEN 'in' ELSE 'out' END,ABS(@quantity-held.q),NULL,NULL,NULL,NULL,
         'Product import ' || @jobId || ', row ' || CAST(@rowNumber AS INTEGER) || ' (stock from ' || ${figure('held.q')} || ' to ' || ${figure('@quantity')} || ')',
-        'product-import:' || @jobId || ':' || CAST(@rowNumber AS INTEGER),${actorSql},(SELECT COALESCE(name,username) FROM users WHERE id=${actorSql}),CURRENT_TIMESTAMP
+        'product-import:' || @jobId || ':' || CAST(@rowNumber AS INTEGER),${actorSql},(SELECT COALESCE(name,username) FROM users WHERE id=${actorSql}),CURRENT_TIMESTAMP,CASE WHEN @quantity < held.q THEN 'count' END
       FROM (SELECT COALESCE((SELECT quantity FROM branch_stock WHERE product_id=@productId AND branch_id=@branchId),0) AS q) held WHERE @quantity <> held.q`,
     params: { productId: input.productId, branchId: input.branchId, quantity: input.quantity, jobId: input.source.jobId, rowNumber: input.source.rowNumber } }] : []
   return [
@@ -612,6 +627,59 @@ export async function listBatchesForProduct(
   return rows.map((row) => ({ ...row, quantity: Number(row.quantity) || 0 }))
 }
 
+// The product details window's branch choice. Ids travel as ONE bound JSON value, whatever their number.
+export const MAX_BRANCH_IDS = 50
+export const BRANCH_ID_LIST_SQL = '(SELECT CAST(value AS INTEGER) FROM json_each(@branchIds))'
+export const BRANCH_IDS_REFUSAL = { error: `branchIds must be a comma-separated list of at most ${MAX_BRANCH_IDS} branch ids` }
+
+/** null = all branches (absent or empty); false = refused. */
+export function parseBranchIds(raw: string | undefined): number[] | null | false {
+  if (raw === undefined || raw === '') return null
+  const parts = raw.split(',')
+  if (parts.length > MAX_BRANCH_IDS || !parts.every((part) => /^[1-9]\d*$/.test(part) && Number.isSafeInteger(Number(part)))) return false
+  return [...new Set(parts.map(Number))]
+}
+
+export type BranchQuantity = { branch_id: number; branch_name: string | null; quantity: number }
+
+/**
+ * listBatchesForProduct for several branches, or all (branchIds null): each received date once, `quantity` summed over them and split in
+ * `branches`. With chosen branches a date is listed when it has a stock row at one of them or was received there. known_positive_quantity
+ * covers inactive dates too, as the single-branch answer does, so one statement reads them and drops them here.
+ */
+export async function listBatchesAcrossBranches(
+  db: D1Compat,
+  productId: number,
+  branchIds: number[] | null,
+  options: { onlyAvailable?: boolean } = {},
+): Promise<{ batches: Array<ProductBatchRow & { branches: BranchQuantity[] }>; knownPositiveQuantity: number }> {
+  const rows = await db.prepare(`
+    SELECT pb.id AS id, pb.lot_code AS lot_code, pb.expiry_date AS expiry_date, pb.received_at AS received_at, pb.notes AS notes,
+      pb.is_active AS is_active, pb.batch_number AS batch_number, pb.supplier_id AS supplier_id, pb.supplier_name AS supplier_name,
+      pb.updated_at AS updated_at, bbs.branch_id AS branch_id, b.name AS branch_name, bbs.quantity AS quantity
+    FROM product_batches pb
+    LEFT JOIN branch_batch_stock bbs ON bbs.batch_id = pb.id${branchIds ? ` AND +bbs.branch_id IN ${BRANCH_ID_LIST_SQL}` : ''}
+    LEFT JOIN branches b ON b.id = bbs.branch_id
+    WHERE pb.variant_product_id = @productId${branchIds ? ` AND (bbs.batch_id IS NOT NULL OR pb.received_branch_id IN ${BRANCH_ID_LIST_SQL})` : ''}
+    ORDER BY (pb.expiry_date IS NULL), pb.expiry_date ASC, pb.received_at ASC, pb.id ASC, bbs.branch_id ASC
+  `).all<ProductBatchRow & { branch_id: number | null; branch_name: string | null }>(
+    branchIds ? { productId, branchIds: JSON.stringify(branchIds) } : { productId })
+  const lots = new Map<number, ProductBatchRow & { branches: BranchQuantity[] }>()
+  let knownPositiveQuantity = 0
+  for (const { branch_id, branch_name, quantity, ...lot } of rows) {
+    const held = Number(quantity) || 0
+    if (held > 0) knownPositiveQuantity += held
+    if (Number(lot.is_active) !== 1) continue
+    let entry = lots.get(lot.id)
+    if (!entry) lots.set(lot.id, entry = { ...lot, quantity: 0, branches: [] })
+    if (branch_id == null) continue
+    entry.quantity += held
+    entry.branches.push({ branch_id, branch_name, quantity: held })
+  }
+  const batches = [...lots.values()].filter((lot) => !options.onlyAvailable || lot.quantity > 0)
+  return { batches, knownPositiveQuantity }
+}
+
 // Next per-product batch number -- stable once assigned (see migration
 // 0016's backfill comment), computed fresh from the existing max rather
 // than tracked as a separate counter row, matching the rest of this
@@ -662,6 +730,7 @@ export async function receiveBatchStock(db: D1Compat, input: {
   // month-first read here would contradict the screen that produced it.
   receivedDate?: string | null
   notes?: string | null
+  noteActor?: ReceiveBatchPlanInput['noteActor']
   // Explicit existing batch chosen by the person (Inventory's add-stock
   // batch picker) -- when given, this always wins over date matching;
   // must actually belong to productId (see validation below) so a caller
@@ -700,6 +769,9 @@ export async function receiveBatchStock(db: D1Compat, input: {
   wantResults?: boolean
 }): Promise<{ batchId: number; created: boolean; batchNumber: number | null; lotCode: string; results?: unknown[] }> {
   const receivedAt = normalizeTypedDate(input.receivedDate) || businessToday()
+  // Goods that have arrived are never dated ahead (one day for a fast clock). Imports and a replayed receipt do not pass here.
+  if (!input.historicalReceiptReplay && input.batchId == null && Date.parse(receivedAt) - Date.parse(businessToday()) > 86_400_000) throw new Error('The date cannot be after today. កាលបរិច្ឆេទមិនអាចនៅក្រោយថ្ងៃនេះទេ។')
+  if (!input.historicalReceiptReplay && input.expiryDate && !isStorableDate(input.expiryDate)) throw new Error('The expiry date cannot be read. មិនអាចអានកាលបរិច្ឆេទផុតកំណត់បានទេ។')
   let receiptLotTarget: ReceiptLotTarget | undefined
   if (input.historicalReceiptReplay && input.batchId == null) throw new Error('Historical receipt replay requires its recorded batch')
   if (!input.provenanceKey && !input.historicalReceiptReplay) receiptLotTarget = await prepareReceiptLotTarget(db, input)
@@ -755,24 +827,27 @@ export async function receiveBatchStock(db: D1Compat, input: {
 // A receipt may carry the selling price the operator typed for the product.
 // The latest entered price wins, even when lower (owner, 30 Sep 2026), and it
 // is rounded up to the cent like every selling price. KHR is optional: when it
-// is not sent the row keeps its own KHR price.
-export type ReceiptSellingPrice = { usd: number; khr: number | null }
+// is not sent the row keeps its own KHR price. The wholesale price rides by the
+// same rules, with the selling price or alone (owner, 30 Dec 2026).
+export type ReceiptSellingPrice = { usd: number | null; khr: number | null; wholesaleUsd: number | null }
 
 /** undefined when no price was sent, null when one was sent but is unreadable. */
-export function parseReceiptSellingPrice(usdValue: unknown, khrValue: unknown): ReceiptSellingPrice | null | undefined {
+export function parseReceiptSellingPrice(usdValue: unknown, khrValue: unknown, wholesaleValue?: unknown): ReceiptSellingPrice | null | undefined {
   const blank = (value: unknown) => value == null || (typeof value === 'string' && value.trim() === '')
-  if (blank(usdValue)) return blank(khrValue) ? undefined : null
+  if (blank(usdValue) && !blank(khrValue)) return null
+  if (blank(usdValue) && blank(wholesaleValue)) return undefined
   try {
-    const usd = sellingPriceCeilCent(usdValue as string | number)
+    const usd = blank(usdValue) ? null : sellingPriceCeilCent(usdValue as string | number)
+    const wholesaleUsd = blank(wholesaleValue) ? null : sellingPriceCeilCent(wholesaleValue as string | number)
     const khr = blank(khrValue) ? null : nullableMoney4(khrValue as string | number)
     if (khr != null && khr < 0) return null
-    return { usd, khr }
+    return { usd, khr, wholesaleUsd }
   } catch {
     return null
   }
 }
 
-export type ReceiptSellingPriceRow = { id: number; selling_price_usd: number | null; selling_price_khr: number | null }
+export type ReceiptSellingPriceRow = { id: number; selling_price_usd: number | null; selling_price_khr: number | null; wholesale_price_usd: number | null }
 
 /** The price write a receipt carries, or null when the row already sells at that price. */
 export function planReceiptSellingPrice(row: ReceiptSellingPriceRow, price: ReceiptSellingPrice): {
@@ -780,17 +855,16 @@ export function planReceiptSellingPrice(row: ReceiptSellingPriceRow, price: Rece
   before: Record<string, number | null>
   after: Record<string, number | null>
 } | null {
-  const usdChanged = Number(row.selling_price_usd ?? 0) !== price.usd
-  const khrChanged = price.khr != null && Number(row.selling_price_khr ?? 0) !== price.khr
-  if (!usdChanged && !khrChanged) return null
-  const before: Record<string, number | null> = { selling_price_usd: row.selling_price_usd }
-  const after: Record<string, number | null> = { selling_price_usd: price.usd }
-  if (price.khr != null) { before.selling_price_khr = row.selling_price_khr; after.selling_price_khr = price.khr }
+  const sent = ([['selling_price_usd', price.usd], ['selling_price_khr', price.khr], ['wholesale_price_usd', price.wholesaleUsd]] as const)
+    .flatMap(([column, value]) => (value == null ? [] : [{ column, value }]))
+  if (sent.every(({ column, value }) => Number(row[column] ?? 0) === value)) return null
+  const before: Record<string, number | null> = Object.fromEntries(sent.map(({ column }) => [column, row[column]]))
+  const after: Record<string, number | null> = Object.fromEntries(sent.map(({ column, value }) => [column, value]))
   return {
     statement: {
-      sql: `UPDATE products SET selling_price_usd = @sellingUsd${price.khr != null ? ', selling_price_khr = @sellingKhr' : ''},
-          updated_at = CURRENT_TIMESTAMP WHERE id = @productId`,
-      params: { productId: row.id, sellingUsd: price.usd, ...(price.khr != null ? { sellingKhr: price.khr } : {}) },
+      sql: `UPDATE products SET updated_at = CURRENT_TIMESTAMP${price.usd != null ? ', selling_price_usd = @selling_price_usd' : ''}${price.khr != null ? ', selling_price_khr = @selling_price_khr' : ''}${price.wholesaleUsd != null ? ', wholesale_price_usd = @wholesale_price_usd' : ''}
+          WHERE id = @productId`,
+      params: { productId: row.id, ...after },
     },
     before,
     after,

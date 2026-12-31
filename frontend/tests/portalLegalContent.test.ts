@@ -153,7 +153,8 @@ for (const key of enKeys) {
   const value = PORTAL_LEGAL_KM[key]
   assert.ok(value.trim().length > 0, `${key} has empty Khmer`)
   // Every Khmer string must contain Khmer script, and must not be the English
-  // string copied across.
+  // string copied across. The type cell reads "Cookie" in both (owner, 27 Dec 2026).
+  if (key === 'portal_legal_kind_cookie') { assert.equal(value, 'Cookie'); continue }
   assert.ok(KHMER.test(value), `${key} Khmer contains no Khmer script: ${value}`)
   assert.notEqual(value, PORTAL_LEGAL_EN[key], `${key} Khmer is the English string`)
 }
@@ -203,9 +204,10 @@ assert.match(
 // 7. day-first date, and a consent version tied to it
 assert.match(PORTAL_LEGAL_LAST_UPDATED_ISO, /^\d{4}-\d{2}-\d{2}$/)
 assert.equal(formatLegalLastUpdated('2026-09-07'), '07/09/2026')
-assert.equal(PORTAL_LEGAL_LAST_UPDATED_ISO, '2026-11-25', 'the 25 Nov 2026 wording (official-text notice naming the languages, measured rewordings, live map, Khmer check) moved the shown date')
-assert.equal(formatLegalLastUpdated(), '25/11/2026')
-assert.equal(PORTAL_LEGAL_CONSENT_VERSION, 'portal-legal-2026-10-20', 'the 21 Nov 2026 wording discloses more and asks nothing new of an account, so the consent version stays and nobody agrees again')
+// The day of the release stands in legalContent.ts alone: a release that moves changes that one line.
+assert.ok(PORTAL_LEGAL_LAST_UPDATED_ISO > '2026-12-28', 'the sentences about signing in with Telegram moved the shown date')
+assert.equal(formatLegalLastUpdated(), PORTAL_LEGAL_LAST_UPDATED_ISO.split('-').reverse().join('/'))
+assert.ok(PORTAL_LEGAL_CONSENT_VERSION > 'portal-legal-2026-10-20', 'owner, 28 Dec 2026: with the sentences about Telegram the consent version goes one step up')
 assert.ok(PORTAL_LEGAL_CONSENT_VERSION.slice('portal-legal-'.length) <= PORTAL_LEGAL_LAST_UPDATED_ISO, 'a consent version is never newer than the shown date')
 
 // 8. Owner, 30 Sep 2026: welcoming privacy and terms texts that stay safe for the shop.
@@ -247,7 +249,10 @@ assert.match(PORTAL_LEGAL_EN.portal_legal_terms_ip_b, /belong to their owners[\s
 assert.match(PORTAL_LEGAL_KM.portal_legal_terms_ip_b, /ម្ចាស់សិទ្ធិ[\s\S]*សូមទាក់ទងហាង/)
 // Short and plain: the text may not grow past the 30 Sep rewrite plus the picture-review disclosure, the 7-day returns section, the age-16 wording and the assistant provider section and the one sentence that says translation is paused while signed in. Owner, 21 Nov 2026: the translator-safe rewording says each fact in a full short sentence (no clause chains), which costs 145 words: 1,217 English words now, and the cap moved with it.
 const words = (text: string) => text.split(/\s+/).filter(Boolean).length
-assert.ok(words(privacyEn) + words(termsEn) <= 1217, `privacy + terms run ${words(privacyEn) + words(termsEn)} English words; keep them short`)
+// 1237 since 28 Dec 2026: plus the one sentence that says earlier contact details stay in the record of changes and on past purchases (20 words).
+// 1527 since release 47: the one sentence on Turso (17 words), shown only where the shop's records are at Turso, plus the sentences about signing in with Telegram, approved by the owner word for word (268 words, portalLegalTelegram.test.ts),
+// and "If you continue with Telegram," before the one on devices, which is not true for a shop without that button.
+assert.ok(words(privacyEn) + words(termsEn) <= 1527, `privacy + terms run ${words(privacyEn) + words(termsEn)} English words; keep them short`)
 
 // Page keys
 assert.equal(isLegalPageKey('privacy'), true)

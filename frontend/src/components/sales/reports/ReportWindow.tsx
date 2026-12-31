@@ -1,4 +1,4 @@
-// Below the two-sided width a report opens in this window over the Overview; closing returns to it.
+// On a phone a report opens in this window over the Overview; closing returns to it.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import Fold from '../../shared/kit/Fold.tsx'
 import { reportWindowShouldClose } from './reportWindowClose.ts'

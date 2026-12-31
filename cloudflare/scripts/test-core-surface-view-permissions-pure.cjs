@@ -73,7 +73,7 @@ async function reachesData(url, session, method = 'GET') {
 const catalog = ['/products', '/products/search', '/products/bootstrap']
 const detail = ['/products/1/detail-report', '/products/1/sales-detail?period=2026-09-01', '/products/1/supplier-purchases?supplierKey=1', '/products/stock-in-sessions', '/products/stock-ledger', '/products/stock-ledger/1/balance', '/products/auto-merges/1']
 const productReads = [...catalog, ...detail, '/products/stock-in-session-lines?key=invalid', '/products/filters', '/products/bulk-delete-jobs/job', '/products/lookups/usage']
-const inventoryReads = ['/inventory/products/search', '/inventory/bootstrap', '/inventory/summary', '/inventory/stats', '/inventory/movements', '/inventory/reasons', '/inventory/reasons/impact?from=old&to=new', '/inventory/rfid/status', '/inventory/rfid/tags/search', '/inventory/rfid/sessions/1/review']
+const inventoryReads = ['/inventory/products/search', '/inventory/bootstrap', '/inventory/summary', '/inventory/stats', '/inventory/movements', '/inventory/reasons/impact?from=old&to=new', '/inventory/rfid/status', '/inventory/rfid/tags/search', '/inventory/rfid/sessions/1/review']
 const branchReads = ['/branches/summary', '/branches/stock-integrity', '/branches/1/stock', '/branches/1/stock?page=1', '/transfers']
 const revoked = { 'products:view': false, 'inventory:view': false, 'branches:view': false, 'sales:view': false, 'promotions:view': false }
 async function main() {
@@ -85,6 +85,15 @@ async function main() {
     for (const malformed of [false, 'view', 'true', 'false', 1, {}, [], null]) for (const url of urls) await denied(url, staff({ [section]: malformed }))
     for (const url of urls) await denied(url, staff({ [section]: true }, { [section]: false }))
   }
+  // The one read of Inventory that stays open without its view: the reasons a person has to choose from to lower stock (labels, no figure). An Inventory writer and a person whose
+  // merge may write stock off read it; everybody else does not.
+  const reasons = '/inventory/reasons'
+  for (const writer of [staff({ inventory: true }, revoked), staff({ inventory: 'review' }, revoked), staff({ products: true }, revoked)]) {
+    await reachesData(reasons, writer)
+    await denied(reasons, writer, 'HEAD')
+  }
+  for (const other of [staff({}), staff({ inventory: true }, { inventory: false }), staff({ products: true }, { 'products:merge_duplicates': false }), staff({ products: 'review' }), staff({ pos: true, sales: true }),
+    ...['view', 'true', 1, {}, null].map(malformed => staff({ inventory: malformed }))]) await denied(reasons, other)
   for (const malformed of ['true', 'false', 'review', 'view', 1, {}, [], null, false]) {
     for (const url of ['/products', '/inventory/summary', '/branches/summary', '/branches/1/stock']) await denied(url, staff({ all: malformed }))
   }

@@ -94,7 +94,7 @@ test('session: a scoped Set names its lot and the count it read', () => {
 
 test('the tag choice is offered on a Set only once its preview lowers stock', () => {
   assert.match(fast, /tagDisabled=\{mode === 'set' && !setLowers\}/)
-  assert.match(fast, /conditionTag: mode === 'set' && !setLowers \? '' : conditionTag/)
+  assert.match(fast, /const entryTag = mode === 'set' && !setLowers \? '' : conditionTag[\s\S]*\n\s+conditionTag: entryTag,\r?\n/)
 })
 
 test('history and the ledger both offer a scoped Set replay with its generation', () => {

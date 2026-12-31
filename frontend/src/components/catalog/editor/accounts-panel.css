@@ -1,0 +1,32 @@
+/* One account is one line where the panel is wide enough, else two (name, then link). The panel's own width decides, not the screen's: the same
+   panel stands in a full page and in a narrow column beside the preview. */
+.portal-accounts { container-type: inline-size; }
+
+.portal-account-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  grid-template-areas: 'app name actions' '. link link' '. note note';
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 4px;
+  padding: 6px 0;
+}
+.portal-account-app { grid-area: app; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.portal-account-app-name { display: none; }
+.portal-account-name { grid-area: name; min-width: 0; }
+.portal-account-link { grid-area: link; position: relative; min-width: 0; }
+.portal-account-needed { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: #dc2626; pointer-events: none; }
+.portal-account-actions { grid-area: actions; display: flex; align-items: center; }
+.portal-account-note { grid-area: note; }
+.portal-account-wide { display: none; }
+
+@container (min-width: 38rem) {
+  .portal-account-row {
+    grid-template-columns: 104px minmax(0, 1fr) minmax(0, 1.8fr) auto;
+    grid-template-areas: 'app name link actions' '. . note note';
+    padding: 3px 0;
+  }
+  .portal-account-app-name { display: inline; }
+  .portal-account-wide { display: flex; align-items: center; }
+  .portal-account-narrow { display: none; }
+}

@@ -29,7 +29,7 @@
    "SELECT entity_id, details FROM audit_logs WHERE +user_id = CAST(?1 AS INTEGER) AND action=?2 AND json_valid(de"
   ],
   [
-   "821f7ff536ca",
+   "d6594ce2a7df",
    "SELECT (SELECT MAX(datetime(created_at)) FROM sales WHERE sales.created_at >= datetime(?1, '-12 hours') AND da"
   ],
   [
@@ -45,8 +45,8 @@
    "SELECT json_extract(after_json, '$.time_review') AS review FROM shift_session_amendments WHERE shift_session_i"
   ],
   [
-   "ce07f61b8855",
-   "SELECT json_array( (SELECT json_array(COUNT(*), TOTAL(sales.id), TOTAL(COALESCE(close_rev.revision, 0))) FROM "
+   "a99172779e85",
+   "SELECT json_array( (SELECT json_array(COUNT(*), TOTAL(sales.id), TOTAL(COALESCE(close_rev.revision, 0)), TOTAL"
   ],
   [
    "0655a3775cfb",
@@ -57,11 +57,11 @@
    "SELECT key, value FROM settings WHERE key IN ('pos_payment_methods', 'pos_payment_method_kinds')"
   ],
   [
-   "737d77cb58e3",
+   "061a05c9c102",
    "SELECT id, payments_version, payment_method, payment_details, amount_paid_usd, amount_paid_khr, change_usd, ch"
   ],
   [
-   "2c2dcb47a598",
+   "f53c59fc030b",
    "SELECT payment_method, payment_details, amount_paid_usd, amount_paid_khr, change_usd, change_khr, change_is_ac"
   ],
   [
@@ -69,19 +69,19 @@
    "SELECT COALESCE(NULLIF(TRIM(label), ''), fee_type, 'Expense') AS label, COALESCE(SUM(amount_usd), 0) AS usd, C"
   ],
   [
-   "c1e655d64902",
-   "SELECT COALESCE(SUM((CASE WHEN returns.refund_currency = 'KHR' THEN 0 ELSE (COALESCE(returns.total_refund_usd,"
+   "9fc4d00b6a67",
+   "SELECT COALESCE(SUM((CASE WHEN returns.refund_payments IS NOT NULL THEN returns.refund_cash_usd WHEN returns.r"
   ],
   [
    "0d9a7488daaf",
    "SELECT COALESCE(SUM(CASE WHEN EXISTS ( SELECT 1 FROM fees WHERE fees.sale_id = sales.id AND COALESCE(fees.fee_"
   ],
   [
-   "55ba572f8194",
+   "5f4a327e5831",
    "SELECT e.id, e.sale_id, e.direction, e.drawer_effect, e.payment_method, e.payment_details, e.amount_paid_usd, "
   ],
   [
-   "0e326a1225fb",
+   "ace4f6c40d00",
    "SELECT e.id, e.sale_id, e.direction, e.drawer_effect, e.payment_method, e.payment_details, e.amount_paid_usd, "
   ],
   [
@@ -101,7 +101,7 @@
    "B| INSERT INTO shift_close_figures (shift_session_id, closed_at, figures_json, created_at) SELECT id, closed_a"
   ],
   [
-   "9512431528d9",
+   "6166cdbd9fba",
    "B| SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM shift_sessions WHERE id=?1 AND revision=?2 AND closed_at=?3 AND "
   ],
   [
@@ -113,8 +113,8 @@
    "SELECT key, value FROM settings WHERE key IN (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
   ],
   [
-   "ce07f61b8855",
-   "SELECT json_array( (SELECT json_array(COUNT(*), TOTAL(sales.id), TOTAL(COALESCE(close_rev.revision, 0))) FROM "
+   "a99172779e85",
+   "SELECT json_array( (SELECT json_array(COUNT(*), TOTAL(sales.id), TOTAL(COALESCE(close_rev.revision, 0)), TOTAL"
   ],
   [
    "4aa07c556874",
@@ -125,7 +125,7 @@
    "INSERT OR IGNORE INTO telegram_scheduled_sends (send_key, kind, shift_id, due_at, created_at, dispatch) VALUES"
   ],
   [
-   "4f9b95dae864",
+   "ec87989d1097",
    "SELECT m.id AS id, m.created_at AS created_at, m.quantity AS quantity, m.unit_cost_usd AS unit_cost_usd, m.tot"
   ],
   [
@@ -145,7 +145,7 @@
    "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
   ],
   [
-   "10e9a23d24a3",
+   "fad4faf46eec",
    "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
   ],
   [
@@ -153,8 +153,8 @@
    "SELECT MIN(si.id) AS lo, MAX(si.id) AS hi FROM sale_items si WHERE si.sale_id IN (SELECT s.id FROM sales s WHE"
   ],
   [
-   "7ac512116327",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "c5d77f580b53",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "a221013759ff",
@@ -169,7 +169,7 @@
    "SELECT s.id,s.created_at,s.sale_status,s.status_before_return,s.branch_id,s.branch_name, s.cashier_id,s.cashie"
   ],
   [
-   "10e9a23d24a3",
+   "fad4faf46eec",
    "SELECT s.id,s.created_at,s.sale_status,s.branch_id,s.branch_name, s.cashier_id,s.cashier_name,s.customer_id,s."
   ],
   [
@@ -177,8 +177,8 @@
    "SELECT MIN(si.id) AS lo, MAX(si.id) AS hi FROM sale_items si WHERE si.sale_id IN (SELECT s.id FROM sales s WHE"
   ],
   [
-   "7ac512116327",
-   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.mone"
+   "c5d77f580b53",
+   "SELECT r.id,r.sale_id,r.total_refund_usd,r.status,r.return_scope,r.owed_reduction_usd,r.refund_currency,r.refu"
   ],
   [
    "a221013759ff",

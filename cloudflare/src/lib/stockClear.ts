@@ -12,6 +12,7 @@ import { BRANCH_EFFECT_COLUMNS_SQL, type BranchEffectRow } from './branchEffect'
 import { resolveMovementCostSnapshot } from './movementCostSnapshot'
 import { sendTelegramEvent } from './telegram'
 import type { SessionUser } from './auth'
+import type { RemovalKind } from './removalLosses'
 import type { StockWriteStatement } from './productBatches'
 import type { Env } from '../index'
 
@@ -108,16 +109,22 @@ const totalsStatement = (params: Record<string, unknown>): StockWriteStatement =
     WHERE id IN (SELECT value FROM json_each(@ids))`, params,
 })
 
-/** The removal movements of one generation, and for units on no date the record that they came from no date. */
-function removalMovements(snapshot: Snapshot, generation: number, stamp: string, actor: Actor): StockWriteStatement[] {
+/**
+ * The removal movements of one generation, and for units on no date the record that they came from no date. The first generation stores the group of the chosen reason; a Redo copies the one its
+ * row of the generation before the Undo has now, so a removal somebody sorted later keeps that.
+ */
+function removalMovements(snapshot: Snapshot, generation: number, stamp: string, actor: Actor, removalKind?: RemovalKind | null): StockWriteStatement[] {
   const prefix = removalPrefix(snapshot.operation, generation)
-  const params = { lines: JSON.stringify(snapshot.lines), ids: JSON.stringify(snapshot.ids), prefix, stamp, reason: snapshot.reason, userId: actor.userId, userName: actor.userName }
+  const params = { lines: JSON.stringify(snapshot.lines), ids: JSON.stringify(snapshot.ids), prefix, stamp, reason: snapshot.reason, userId: actor.userId, userName: actor.userName,
+    ...(removalKind === undefined ? { redoOf: removalPrefix(snapshot.operation, generation - 2) } : { removalKind }) }
+  const kindSql = removalKind === undefined
+    ? `(SELECT f.removal_kind FROM inventory_movements f WHERE f.reference_id=@redoOf || json_extract(value,'$.n') AND f.movement_type='remove' ORDER BY f.id DESC LIMIT 1)` : '@removalKind'
   return [
     { sql: `INSERT INTO inventory_movements(product_id,product_name,branch_id,branch_name,movement_type,quantity,
-        unit_cost_usd,unit_cost_khr,total_cost_usd,total_cost_khr,reason,reference_id,user_id,user_name,created_at,batch_id)
+        unit_cost_usd,unit_cost_khr,total_cost_usd,total_cost_khr,reason,reference_id,user_id,user_name,created_at,batch_id,removal_kind)
       SELECT json_extract(value,'$.p'),json_extract(value,'$.name'),json_extract(value,'$.b'),json_extract(value,'$.bname'),'remove',json_extract(value,'$.q'),
         json_extract(value,'$.unitCostUsd'),json_extract(value,'$.unitCostKhr'),json_extract(value,'$.totalCostUsd'),json_extract(value,'$.totalCostKhr'),
-        @reason,@prefix || json_extract(value,'$.n'),@userId,@userName,@stamp,json_extract(value,'$.l') FROM json_each(@lines)`, params },
+        @reason,@prefix || json_extract(value,'$.n'),@userId,@userName,@stamp,json_extract(value,'$.l'),${kindSql} FROM json_each(@lines)`, params },
     ...(snapshot.lines.some(line => line.l == null) ? [{ sql: `INSERT INTO dated_stock_count_batch_actions(movement_id,batch_id,quantity)
       SELECT m.id, (SELECT MAX(id) FROM product_batches WHERE variant_product_id=m.product_id), 0 FROM inventory_movements m
       WHERE m.product_id IN (SELECT value FROM json_each(@ids)) AND m.created_at=@stamp AND m.batch_id IS NULL AND substr(m.reference_id,1,length(@prefix))=@prefix
@@ -125,8 +132,8 @@ function removalMovements(snapshot: Snapshot, generation: number, stamp: string,
   ]
 }
 
-/** Writes the whole removal, its Undo entry, its audit line and its receipt in one batch. */
-export async function clearStock(env: Env, user: SessionUser, wanted: StockClearProduct[], reason: string, atomicMark: StockMutationAtomicMark): Promise<{ answer: StockClearAnswer; names: string[] }> {
+/** Writes the whole removal, its Undo entry, its audit line and its receipt in one batch. `reason` and `removalKind` are what the route's check answered (lib/stockKindRule.ts). */
+export async function clearStock(env: Env, user: SessionUser, wanted: StockClearProduct[], reason: string, removalKind: RemovalKind | null, atomicMark: StockMutationAtomicMark): Promise<{ answer: StockClearAnswer; names: string[] }> {
   const db = getDb(env)
   const actor = { userId: user.id ?? null, userName: actorSnapshot(user) }
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -153,7 +160,7 @@ export async function clearStock(env: Env, user: SessionUser, wanted: StockClear
       { sql: `UPDATE branch_batch_stock SET quantity=0, updated_at=datetime('now') WHERE (batch_id,branch_id) IN (SELECT l,b FROM (${DATED_LINES}))`, params },
       { sql: `UPDATE branch_stock SET quantity=0 WHERE (product_id,branch_id) IN (SELECT p,b FROM (${BRANCH_LINES}))`, params },
       totalsStatement(params),
-      ...removalMovements(snapshot, 0, snapshot.stamp, actor),
+      ...removalMovements(snapshot, 0, snapshot.stamp, actor, removalKind),
       guard(`NOT EXISTS(SELECT 1 FROM branch_stock WHERE product_id IN (SELECT value FROM json_each(@ids)) AND ABS(quantity)>0.000001)
         AND NOT EXISTS(SELECT 1 FROM product_batches d JOIN branch_batch_stock s ON s.batch_id=d.id WHERE d.variant_product_id IN (SELECT value FROM json_each(@ids)) AND ABS(s.quantity)>0.000001)`, params),
       { sql: `INSERT INTO undo_snapshots(kind,status,payload_json,created_by_id,created_by_name) VALUES(@kind,'applied',@payload,@userId,@userName)`,
@@ -165,7 +172,7 @@ export async function clearStock(env: Env, user: SessionUser, wanted: StockClear
         params: { operation: snapshot.operation, label, kind: STOCK_CLEAR_KIND, ...actor } },
       { sql: `UPDATE undo_snapshots SET payload_json=json_set(payload_json,'$.history_id',last_insert_rowid())
         WHERE id=(SELECT json_extract(undo_payload,'$.snapshot_id') FROM action_history WHERE id=last_insert_rowid())`, params: {} },
-      buildAuditStatement(actor.userId, actor.userName, 'stock_remove', 'inventory', snapshot.operation, { source: 'out_of_stock', reason, products: cleared.length, units }),
+      buildAuditStatement(actor.userId, actor.userName, 'stock_remove', 'inventory', snapshot.operation, { source: 'out_of_stock', reason, removal_kind: removalKind, products: cleared.length, units }),
     ]
     try {
       await executeStockMutationBatch(db, statements, atomicMark, { status: 200, body: answer })

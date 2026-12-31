@@ -24,6 +24,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import ts from 'typescript'
 import * as movementGroups from '../src/components/inventory/movementGroups.ts'
 import * as historyRowModel from '../src/utils/historyRowModel.ts'
+import * as movementWords from '../src/utils/movementWords.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const srcRoot = path.join(here, '..', 'src')
@@ -55,6 +56,7 @@ function renderFloat(movement: Record<string, unknown>, balanceState: unknown): 
     if (id.includes('StockLineChange')) return stockLineChange
     if (id.includes('movementGroups')) return movementGroups
     if (id.includes('historyRowModel')) return historyRowModel
+    if (id.includes('movementWords')) return movementWords
     if (id.includes('Modal')) return { default: ({ title, children }: { title: string; children: React.ReactNode }) => React.createElement('section', { 'data-title': title }, children) }
     throw new Error(`Unexpected dependency: ${id}`)
   })
@@ -194,10 +196,11 @@ function renderBalance(props: Record<string, unknown>, balanceState: unknown): s
     if (id.includes('StockLineChange')) return stockLineChange
     if (id.includes('movementGroups')) return movementGroups
     if (id.includes('historyRowModel')) return historyRowModel
+    if (id.includes('movementWords')) return movementWords
     if (id.includes('Modal')) return { default: ({ children }: { children: React.ReactNode }) => React.createElement('section', null, children) }
     throw new Error(`Unexpected dependency: ${id}`)
   })
-  return renderToStaticMarkup(React.createElement(exports.MovementBalance, { tr: (_key: string, fallback: string) => fallback, loadBalance: () => Promise.resolve(null), ...props }))
+  return renderToStaticMarkup(React.createElement(exports.MovementBalance,{ tr: (_key: string, fallback: string) => fallback, loadBalance: () => Promise.resolve(null), ...props }))
 }
 // a ledger row as the Stock Changes list carries it (quantity is a magnitude;
 // before_qty/after_qty are the row's own TOTAL pair, from the same walk)

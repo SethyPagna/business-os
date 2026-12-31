@@ -205,7 +205,7 @@ const salesAnalytics = {
   getProductSalesRanking: async (env, filters, limit) => { kernelCalls.push(['ranking', filters, limit]); return env.KERNEL.ranking.slice(0, limit).map((row) => ({ ...row })) },
 }
 const lowStockSettings = loadReal('lib/lowStockSettings.ts', { './db': dbModule })
-const shiftReconciliation = loadReal('lib/shiftReconciliation.ts', {
+const shiftReconciliation = loadReal('lib/shiftReconciliation.ts', { './saleStatusResolution': require('./harness/sale_status_resolution.cjs'),
   './db': dbModule, './salesAnalytics': salesAnalytics, './nativeSaleChange': nativeSaleChange, './paymentMethodRegistry': loadReal('lib/paymentMethodRegistry.ts'),
 })
 const telegram = loadReal('lib/telegram.ts', { './schemaObjectProbe': require('./harness/schema_object_probe.cjs'),

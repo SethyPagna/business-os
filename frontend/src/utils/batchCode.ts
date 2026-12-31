@@ -131,9 +131,20 @@ export function normalizeToIsoDate(value: string | null | undefined, order: Slas
  * spreadsheet columns that name no format and must keep the only meaning they
  * have ever had.
  */
+/** A date to be stored is a real calendar day written year-month-day, or nothing: anything else is never found again. */
+export function isStorableDate(value: unknown): boolean {
+  const text = String(value ?? '').trim()
+  if (!text) return true
+  const day = new Date(`${text}T00:00:00Z`)
+  return /^\d{4}-\d{2}-\d{2}$/.test(text) && !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === text
+}
+
 export function normalizeTypedDate(value: string | null | undefined): string | null {
   return normalizeToIsoDate(value, 'day-first')
 }
+
+/** What a save stores for a typed date: year-month-day when it is a day, else what was typed, for the caller to judge. */
+export const typedDateForStorage = <T>(value: T): T | string => (typeof value === 'string' && normalizeTypedDate(value)) || value
 
 // MMDDYYYY -- e.g. "08282026" for the 28th of August 2026. Format history,
 // kept honest: originally all-numeric MMDDYYYY; switched to

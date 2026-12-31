@@ -18,13 +18,14 @@
 
 import type { Env } from './index'
 import { getImportFencedDb, isImportMaintenanceFenceError } from './lib/importMaintenanceFence'
-import { runImportAnalyze, runImportApply, markJobFailed, isImportApplyAuthorizationError } from './lib/importEngine'
+import { runImportAnalyze, runImportApply, markJobFailed, isImportApplyAuthorizationError, isImportFileRefusal } from './lib/importEngine'
 import { runBulkDeleteJob } from './lib/bulkDeleteEngine'
 import { continueCloudflareBackupAssetCopy, type BackupQueueMessage } from './lib/backup'
 import { runQueuedDriveRestoreStage, runQueuedDriveSync, type DriveSyncQueueMessage } from './lib/driveSyncQueue'
 import { normalizeStoredImage } from './lib/imageAudit'
 import { registerInlineImportRunner, type ImportQueueMessage } from './lib/queueDispatch'
 import { purgeImportIncomingFiles } from './lib/importIncomingFiles'
+import { bumpVersion } from './lib/cache'
 import { planHasFeature } from './lib/productPlan'
 import type { DatabaseCopyMessage } from './lib/dbCopy'
 
@@ -46,6 +47,18 @@ registerInlineImportRunner(async (env, message) => {
   else if (message.kind === 'apply') await runImportApply(env, message.jobId)
   else await runBulkDeleteJob(env, message.jobId)
 })
+
+/** Says in Telegram that a queued job ended failed (lib/systemAlarm.ts: at most one message per job per hour, never throws). Loaded only then. */
+async function alarmJobFailed(env: Env, job: 'backup' | 'import' | 'bulk-delete'): Promise<void> {
+  const { raiseSystemAlarm } = await import('./lib/systemAlarm')
+  await raiseSystemAlarm(env, { kind: 'job', job })
+}
+
+async function importWasCancelled(env: Env, jobId: string): Promise<boolean> {
+  const db = await getImportFencedDb(env)
+  const row = await db.prepare('SELECT status FROM import_jobs WHERE id = @id').get<{ status: string }>({ id: jobId }).catch(() => undefined)
+  return row?.status === 'cancelled'
+}
 
 export async function handleImportQueue(batch: MessageBatch<ImportJobMessage>, env: Env): Promise<void> {
   for (const [index, message] of batch.messages.entries()) {
@@ -73,7 +86,10 @@ export async function handleImportQueue(batch: MessageBatch<ImportJobMessage>, e
       if (kind === 'analyze') {
         await runImportAnalyze(env, jobId, queueLatencyMs, attempt)
       } else if (kind === 'apply') {
-        await runImportApply(env, jobId, queueLatencyMs, attempt)
+        const done = await runImportApply(env, jobId, queueLatencyMs, attempt)
+        // Cancelled between two deliveries: what the first saved before it was cut off may never have been announced. A late message of a finished job, or of one that waits for
+        // its review, changes nothing at all.
+        if (attempt > 1 && !done?.applied && !done?.failed && await importWasCancelled(env, jobId)) await bumpVersion(env, 'products')
       } else {
         // bulk-delete jobs share this queue rather than a dedicated one --
         // see bulk_delete_jobs migration's header for why. No
@@ -91,6 +107,14 @@ export async function handleImportQueue(batch: MessageBatch<ImportJobMessage>, e
         // retrying the same approving actor would only repeat the denial
         // until DLQ. A user-triggered Retry stamps a currently authorized
         // actor and is the explicit recovery path.
+        message.ack()
+        continue
+      }
+      if (isImportFileRefusal(error)) {
+        // The reason stands on the job. The same file would get it at every try, and then the dead-letter consumer would write
+        // over it that the file is not the problem. (Without finished_at the sweeps go by updated_at.)
+        const db = await getImportFencedDb(env)
+        await db.prepare('UPDATE import_jobs SET finished_at = CURRENT_TIMESTAMP WHERE id = @id AND finished_at IS NULL').run({ id: message.body.jobId }).catch(() => {})
         message.ack()
         continue
       }
@@ -177,6 +201,10 @@ export async function handleImportDeadLetterQueue(batch: MessageBatch<ImportJobM
         // the maintenance fence, which retries this message).
         await purgeImportIncomingFiles(env, db, jobId)
       }
+      // What it saved before it was cut off may never have been announced: the kept product lists follow this version. Also when the job was closed before: a run after
+      // a Retry, or one the reaper gave up too early, may have saved more. bumpVersion never throws.
+      if (kind !== 'analyze') await bumpVersion(env, 'products')
+      await alarmJobFailed(env, kind === 'bulk-delete' ? 'bulk-delete' : 'import')
     } catch (error) {
       if (isImportMaintenanceFenceError(error)) {
         message.retry()
@@ -229,6 +257,9 @@ export async function handleMediaQueue(batch: MessageBatch<MediaJobMessage>, env
   }
 }
 
+/** 1 + max_retries of 'business-os-backup-assets' in wrangler.toml and wrangler.free.toml. */
+const BACKUP_QUEUE_DELIVERIES = 4
+
 // Consumer for 'business-os-backup-assets' (Part 122). Each message is one
 // continuation step of a single backup's full-asset-coverage copy --
 // continueCloudflareBackupAssetCopy does the actual work (read the small
@@ -261,12 +292,14 @@ export async function handleBackupQueue(batch: MessageBatch<BackupQueueMessage |
     }
     try {
       if (message.body.kind === 'drive-sync') {
-        await runQueuedDriveSync(env, message.body.jobId)
+        await runQueuedDriveSync(env, message.body.jobId, message.attempts >= BACKUP_QUEUE_DELIVERIES)
       } else if (message.body.kind === 'drive-restore-stage') {
         await runQueuedDriveRestoreStage(env, message.body.jobId)
       } else {
         const { backupName, nextIndex } = message.body
-        await continueCloudflareBackupAssetCopy(env, backupName, nextIndex)
+        const outcome = await continueCloudflareBackupAssetCopy(env, backupName, nextIndex)
+        // The slice that ends the set as failed is the one that says so; a set already closed is skipped above and says nothing again.
+        if (!outcome.skipped && outcome.status === 'failed') await alarmJobFailed(env, 'backup')
       }
       message.ack()
     } catch (error) {

@@ -72,7 +72,7 @@ export async function checkDeviceTrust(
   env: Env,
   userId: number,
   deviceId: string | null | undefined,
-  meta: { deviceName?: string | null; userAgent?: string | null; ip?: string | null; country?: string | null; cookieVerified?: boolean },
+  meta: { userName?: string | null; deviceName?: string | null; userAgent?: string | null; ip?: string | null; country?: string | null; cookieVerified?: boolean },
   waitUntil?: DeviceTrustWaitUntil,
 ): Promise<{ status: 'approved'; shopDeviceId?: number } | { status: 'pending'; created: boolean; replacedDeviceId?: string; claimedRowId?: number; heldByOther?: boolean } | { status: 'rejected' | 'missing_device_id' }> {
   if (!isValidDeviceId(deviceId)) {
@@ -180,7 +180,7 @@ export async function checkDeviceTrust(
     // cf-ipcountry) would otherwise fire on every request and drown out
     // real signal.
     if (incomingCountry && priorCountry && incomingCountry !== priorCountry) {
-      await audit(env, userId, null, 'device_login_new_country', 'user', userId, {
+      await audit(env, userId, meta.userName ?? null, 'device_login_new_country', 'user', userId, {
         deviceId,
         deviceName: existing.device_name,
         previousCountry: priorCountry,
@@ -220,12 +220,12 @@ async function recordShopSignIn(
   deviceId: string,
   shopDeviceId: number,
   shop: { shop_label: string | null; shop_last_seen_at: string | null; shop_last_ip: string | null; shop_last_country: string | null },
-  meta: { ip?: string | null; country?: string | null },
+  meta: { userName?: string | null; ip?: string | null; country?: string | null },
 ): Promise<void> {
   const country = meta.country || null
   const priorCountry = shop.shop_last_country || null
   if (country && priorCountry && country !== priorCountry) {
-    await audit(env, userId, null, 'device_login_new_country', 'user', userId, {
+    await audit(env, userId, meta.userName ?? null, 'device_login_new_country', 'user', userId, {
       // deviceName is what the bell shows (routes/notifications.ts): the till's label, not 'Device for user #12'.
       deviceId, deviceName: shop.shop_label || null, shopDeviceId, shopDevice: true, previousCountry: priorCountry, newCountry: country, ip: meta.ip || null,
     })

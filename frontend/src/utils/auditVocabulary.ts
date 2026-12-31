@@ -42,6 +42,8 @@ export const AUDIT_ACTION_LABELS: Record<string, [string, string]> = {
   sale: ['sale', 'Sale'],
   login: ['login', 'Login'],
   logout: ['logout', 'Logout'],
+  // Wrong passwords and codes, one line per account and hour (cloudflare/src/lib/signInFailureLog.ts).
+  login_failed: ['login_failed', 'Failed sign-in'],
   stock_add: ['stock_in', 'Stock Add'],
   stock_remove: ['stock_out', 'Stock Remove'],
   stock_adjust: ['adjust_stock', 'Adjust'],
@@ -62,12 +64,50 @@ export const AUDIT_ACTION_LABELS: Record<string, [string, string]> = {
   action_redo: ['redo', 'Redo'],
   // A protected action (restore, reset, retention change, forced maintenance clear) that the admin or password check refused.
   step_up_refused: ['step_up_refused', 'Protected action refused'],
+  discount_confirmed: ['discount_confirmed', 'Discount given'],
+  // The steps of a request for a discount (cloudflare/src/lib/discountApproval.ts).
+  discount_asked: ['audit_discount_asked', 'Discount asked for'],
+  discount_approved: ['audit_discount_approved', 'Discount approved'],
+  discount_changed: ['audit_discount_changed', 'Another price approved'],
+  discount_rejected: ['audit_discount_rejected', 'Discount rejected'],
+  discount_withdrawn: ['audit_discount_withdrawn', 'Request withdrawn'],
   // 6.0.992: a locked return's money details were updated (never "format" on screen, owner 27 Oct 2026).
   return_money_convert: ['return_convert_title', 'Update money details'],
   // 6.0.1041: a read-switch flip (PUT /api/runtime/read-switches) writes this action under the 'read_switch' entity.
   read_switch_set: ['read_switch_changed', 'Switch updated'],
   // 6.0.2085: an administrator's rebuild of a range of the stored daily sales totals (POST /api/system/sales-daily/rebuild) writes this action under the 'system' entity.
   sales_daily_rebuild: ['sales_daily_rebuilt', 'Daily sales totals rebuilt'],
+  // A return or a cancelled sale brought a removed product back; taking its units away again removed it again.
+  product_removal_undo: ['audit_product_back', 'Product back on the list'],
+  product_removal_redo: ['audit_product_removed_again', 'Product removed again'],
+  // The rest of what the server writes on a product (tests/stockRecordWords.test.ts reads the server for the list).
+  fold: ['audit_fold', 'Merged into this product'],
+  conflict_mark: ['audit_conflict_mark', 'Marked for review'],
+  conflict_unmark: ['audit_conflict_unmark', 'Review mark removed'],
+  fill_details: ['audit_fill_details', 'Details filled in'],
+  merge_brand_spellings: ['audit_merge_brand_spellings', 'Brand spelling merged'],
+  undo: ['undo', 'Undo'],
+  stock_revert: ['audit_stock_revert', 'Stock change undone'],
+  stock_movement_reason_edit: ['audit_reason_edit', 'Reason changed'],
+  stock_tagged_dispose: ['audit_tagged_dispose', 'Tagged stock discarded'],
+  stock_tagged_restore: ['audit_tagged_restore', 'Tagged stock restored'],
+  supplier_backfill: ['audit_supplier_backfill', 'Supplier added'],
+  load_product_proposals: ['audit_load_product_proposals', 'Proposals loaded'],
+  remove_product_proposals: ['audit_remove_product_proposals', 'Proposals removed'],
+  wire_images: ['audit_wire_images', 'Pictures added'],
+  unwire_images: ['audit_unwire_images', 'Pictures removed'],
+  merge_duplicate: ['audit_merge_duplicate', 'Duplicate merged'],
+  zero_quantity_delete: ['audit_zero_delete', 'Empty product removed'],
+  lookup_replace: ['audit_lookup_replace', 'Name replaced'],
+  cost_override: ['audit_cost_override', 'Cost changed by hand'],
+  stock_revert_repair_before: ['audit_stock_repair_before', 'Before stock repair'],
+  stock_revert_repair: ['audit_stock_repair', 'Stock repaired'],
+  branch_cutover_approved_fold: ['audit_branch_fold', 'Merged in the branch change'],
+  branch_cutover_inactive_fold: ['audit_branch_fold', 'Merged in the branch change'],
+  // An administrator said what an old removal counts as (cloudflare/src/lib/lossSorting.ts), took it back, or gave it again.
+  loss_sort: ['audit_old_losses_sorted', 'Old losses sorted'],
+  loss_sort_undo: ['undo', 'Undo'],
+  loss_sort_redo: ['redo', 'Redo'],
 }
 
 /**
@@ -103,6 +143,7 @@ export const AUDIT_ENTITY_LABELS: Record<string, [string, string]> = {
   return_reason: ['reason', 'Reason'],
   sale: ['sale', 'Sale'],
   sale_item: ['sale_item', 'Sale item'],
+  discount_request: ['discount_request', 'Discount request'],
   stock: ['stock', 'Stock'],
   stock_transfer: ['stock_transfer', 'Stock Transfer'],
   stock_session: ['stock_in_session', 'Stock-in session'],
@@ -114,6 +155,7 @@ export const AUDIT_ENTITY_LABELS: Record<string, [string, string]> = {
   backup: ['backup', 'Backup'],
   read_switch: ['read_switches_title', 'Read switches'],
   note: ['note', 'Note'],
+  portal_submission: ['customer_photo', 'Customer photo'],
   file: ['files', 'Library'],
   audit_log: ['audit_log', 'Audit Log'],
   system: ['system', 'System'],

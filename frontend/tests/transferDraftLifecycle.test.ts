@@ -17,7 +17,7 @@ for (const kind of ['branch_transfer', 'inventory_transfer'] as const) {
   assert.deepEqual(draft.readTransferDraft(kind, 7), form, 'minimize/navigation/reload read the serialized fields')
   const entry = draft.getMinimizedWork().find((item) => item.key === key)!
   assert.equal(entry.pageId, 'branches')
-  assert.equal(entry.anchor, kind === 'branch_transfer' ? 'hub:branches:transfers' : 'hub:branches:rfid')
+  assert.equal(entry.anchor, kind === 'branch_transfer' ? 'hub:branches:overview' : 'hub:branches:rfid')
   assert.equal(draft.canRestoreMinimizedWork(entry, () => false), false, 'permission revocation blocks restore')
   assert.equal(draft.canRestoreMinimizedWork(entry, (permission, action) => permission === (kind === 'branch_transfer' ? 'branches' : 'inventory') && action === 'transfer'), true)
   signIn(8)

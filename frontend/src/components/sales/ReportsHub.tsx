@@ -21,9 +21,10 @@ import SearchIcon from 'lucide-react/dist/esm/icons/search.js'
 import { useApp as useAppHook } from '../../AppContext.tsx'
 import { makeReportMoneyFormatter } from '../../utils/reportMoney.ts'
 import { useIsCompactViewport, useIsWideViewport } from '../../utils/useViewport.ts'
-import DateTimeRangePicker, { todayDateTimeRange, type DateTimeRange } from '../shared/DateTimeRangePicker.tsx'
+import { useTodayRange } from '../shared/useTodayRange.ts'
+import DateTimeRangePicker, { type DateTimeRange } from '../shared/DateTimeRangePicker.tsx'
 import { statsPresetRange, STATS_PRESETS, type StatsPresetKey } from '../shared/statsStripPresets.ts'
-import { Button, ControlRow, EmptyState, IconButton } from '../shared/kit'
+import { Button, EmptyState, IconButton } from '../shared/kit'
 import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
 import { ALL_STATUSES, getStatusLabel } from './StatusBadge.tsx'
 // Declares the `--ui-*` tokens the kit primitives read (they were ported onto
@@ -184,7 +185,7 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
   // ---- filters ----
   // An empty range left the Expenses report without an actionable initial
   // request. Today gives every report a concrete, business-time scope.
-  const [range, setRange] = useState<DateTimeRange>(() => todayDateTimeRange())
+  const [range, setRange] = useTodayRange()
   const [branchFilter, setBranchFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [paymentFilter, setPaymentFilter] = useState('')
@@ -314,7 +315,7 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
 
   // The one report list: the model's order and permission rules, each name the same as the report's title.
   const reportList = views.length ? (
-    <ChipRail label={trh('reports', 'Reports')} data-reports-list="">
+    <ChipRail label={trh('reports', 'Reports')} oneLine={!compact} data-reports-list="">
       {views.map((v) => (
         <RailChip key={v.id} selected={resolvedViewId === v.id} onClick={() => setViewId(v.id)}>
           {trh(v.labelKey, v.fallback)}
@@ -322,7 +323,6 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
       ))}
     </ChipRail>
   ) : null
-  const searchSlot = searchInput ? <div className="min-w-[9rem] flex-1 sm:max-w-[22rem]">{searchInput}</div> : null
 
   // One row per filter this report uses, then how it is drawn and in which currency.
   const pickRow = (id: string, label: string, current: string, options: Array<{ value: string; label: string }>, pick: (value: string) => void): ReportFilterRow => ({
@@ -417,14 +417,14 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
       continuous
       showQuickRanges={false}
       showCalendarIcon={false}
-      compactTriggerLabels={wide}
+      compactTriggerLabels={!compact}
       triggerClassName={compact ? 'reports-mobile-range flex w-full min-w-0 items-center gap-2 rounded-md px-3 py-2'
-        : wide ? 'reports-side-range flex w-full min-w-0 items-center justify-center gap-1 rounded-md px-1' : undefined}
+        : `reports-side-range flex ${wide ? 'w-full' : 'w-[15.5rem]'} min-w-0 items-center justify-center gap-1 rounded-md px-1`}
     />
   )
 
   const presetControls = (
-    <ChipRail label={trh('quick_range', 'Quick range')} data-reports-presets="">
+    <ChipRail label={trh('quick_range', 'Quick range')} oneLine={!compact} data-reports-presets="">
       {mobilePresets.map((preset) => (
         <RailChip key={preset.id} selected={selectedMobilePreset === preset.id}
           onClick={() => setRange(mobilePresetRange(preset.id))}>
@@ -447,10 +447,11 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
             : props.view.id === 'expenses' ? <ExpensesReport {...props} />
               : <GroupedReport key={props.view.id} {...props} />
 
-  // Below the two-sided width every other report opens in a window over the Overview. The Overview behind it keeps
+  // On a phone every other report opens in a window over the Overview; with more room it takes the Overview's place on the
+  // page, under the dates and the list of reports (owner, 30 Dec: on a tablet the window hid both). The Overview behind it keeps
   // the filters it was last shown with, so a change made in the window costs no second read, and one that was never
   // shown is not read until the window closes.
-  const windowed = !wide && !!view && view.id !== 'overview' && views.some((v) => v.id === 'overview')
+  const windowed = compact && !!view && view.id !== 'overview' && views.some((v) => v.id === 'overview')
   const overviewSeen = useRef(false)
   if (view?.id === 'overview') overviewSeen.current = true
   const overviewFilters = useRef(filters)
@@ -532,7 +533,8 @@ export default function ReportsHub(_props: { embedded?: boolean } = {}) {
         </section>
       )) : (
         <div className="reports-desktop-controls report-segment">
-          <ControlRow className="reports-desktop-primary" sticky search={searchSlot} range={rangePicker} filters={null} actions={null} overflow={null} />
+          {searchInput ? <div className="reports-desktop-search">{searchInput}</div> : null}
+          {rangePicker}
           {presetControls}
         </div>
       )}

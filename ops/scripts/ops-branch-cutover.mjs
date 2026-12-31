@@ -53,14 +53,14 @@ export function baseUrl(raw) {
 // The deterministic begin request id: one per workflow run, shared by its retries and by a re-run of the same run.
 export const beginRequestId = (run) => `cutover_begin_${/^\d{1,20}$/.test(String(run)) ? run : 'local'}`
 
-export function makeSend({ origin, token, fetchImpl = fetch, timeoutMs = REQUEST_TIMEOUT_MS }) {
+export function makeSend({ origin, token, fetchImpl = fetch, timeoutMs = REQUEST_TIMEOUT_MS, header = 'x-cutover-operator-token', endpoint = (action) => `${origin}/api/internal/branch-cutover/${action}` }) {
   return async (action, text) => {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     try {
-      const response = await fetchImpl(`${origin}/api/internal/branch-cutover/${action}`, {
+      const response = await fetchImpl(endpoint(action), {
         method: 'POST', redirect: 'error', signal: controller.signal, body: text,
-        headers: { 'content-type': 'application/json', 'x-cutover-operator-token': token, 'user-agent': 'business-os-ops' },
+        headers: { 'content-type': 'application/json', [header]: token, 'user-agent': 'business-os-ops' },
       })
       const raw = await response.text()
       let json = null

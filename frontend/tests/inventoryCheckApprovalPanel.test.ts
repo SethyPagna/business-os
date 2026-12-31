@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHarness, type MemoryNode, type MountedSurface } from './mountedComponentHarness.ts'
 import type { InventoryCheckApproval, InventoryCheckSessionItem, InventoryCheckSession } from '../src/api/inventoryChecksTransport.ts'
+import { reasonsDouble } from './stockReasonPick.ts'
 
 // Lane 6.0.1045 (P1.7): the decision on a submitted count. Where it stands, what approving will leave per product (the stock of now moved by what the
 // count found against what the counter saw, never below zero), and Approve / Reject only for someone who may decide and only while it is pending.
@@ -10,9 +11,10 @@ const pending: InventoryCheckApproval = { status: 'pending', lines: 2, applied: 
 const item = (id: number, name: string, counted: number, baseline: number, extra: Partial<InventoryCheckSessionItem> = {}): InventoryCheckSessionItem => ({
   product_id: id, state: counted === baseline ? 'done' : 'issue', counted_quantity: counted, reason: counted === baseline ? null : 'Broken box', revision: 1,
   baseline_quantity: baseline, current_quantity: baseline, product_snapshot: { id, name }, ...extra })
+// Both lines are fully explained by the counter (a received date for the extra units, a reason and a note for the missing ones): what a line still lacks is pinned by inventoryCheckApprovalCause.test.ts.
 const items = [
-  item(1, 'Serum A', 12, 7, { current_stock: { recorded_damaged_quantity: 2 }, current_quantity: 7 }),
-  item(2, 'Cream B', 3, 5, { current_quantity: 4 }),
+  item(1, 'Serum A', 12, 7, { current_stock: { recorded_damaged_quantity: 2 }, current_quantity: 7, found_batch_id: 11 }),
+  item(2, 'Cream B', 3, 5, { current_quantity: 4, stock_reason: 'Broken', note: 'Box torn' }),
   item(3, 'Soap C', 5, 5),
 ]
 
@@ -21,7 +23,8 @@ const calls: Call[] = []
 const base = { approval: pending, items, canDecide: true, busy: false, t: (key: string) => key, onApprove: () => { calls.push('approve') }, onReject: () => { calls.push('reject') } }
 const harness = await createHarness({})
 const live: MountedSurface[] = []
-const mount = async (props: Record<string, unknown> = {}) => { const surface = await harness.mount({ component: 'components/inventory/InventoryCheckApprovalPanel.tsx', props: { ...base, ...props }, app: {}, doubles: {} }); live.push(surface); return surface }
+const doubles = { ...reasonsDouble, 'api/batchesTransport.ts': { getProductBatches: async () => ({ batches: [{ id: 11, received_at: '2026-10-01', expiry_date: null, quantity: 7 }] }) } }
+const mount = async (props: Record<string, unknown> = {}) => { const surface = await harness.mount({ component: 'components/inventory/InventoryCheckApprovalPanel.tsx', props: { ...base, ...props }, app: {}, doubles }); live.push(surface); return surface }
 const action = (surface: MountedSurface, name: string) => surface.findAll(node => node.getAttribute('data-approval-action') === name)[0]
 const lineOf = (surface: MountedSurface, id: number) => surface.find(node => node.getAttribute('data-approval-line') === String(id), `line ${id}`)
 const disabled = (node: MemoryNode) => node.getAttribute('disabled') !== null || (node as unknown as { disabled?: boolean }).disabled === true
@@ -237,17 +240,15 @@ const cases: Array<[string, () => Promise<void>]> = [
     await panel.render({ ...base, approval: { ...decided, line_decisions: { 1: { decision: 'reject', at: '2026-11-02T02:00:00Z' } } }, canClose: true, onReopen: () => {} })
     assert.doesNotMatch(text(chip(1)), /@/, 'a viewer who may not see staff names gets no name')
   }],
-  ['modify a line that has no reason of the counter: the approver must give one; it goes with the figure', async () => {
+  ['modify asks nothing itself: a changed figure is asked on its line, and only when it lowers stock', async () => {
     const saved: unknown[] = []
     const panel = await mount({ items: [item(2, 'No words', 3, 5, { reason: 'Count differs from stock' })], approval: { ...pending, lines: 1, line_ids: [2] }, onModify: async (_id: number, figures: unknown) => { saved.push(figures); return true } })
     await panel.click(panel.findAll(node => node.getAttribute('data-approval-line-action') === 'modify')[0])
-    const confirm = () => panel.findAll(node => node.getAttribute('data-approval-line-action') === 'confirm')[0]
-    const reason = () => panel.find(node => node.getAttribute('data-approval-reason') === '2', 'reason box')
-    assert.equal(reason().getAttribute('aria-invalid'), null, 'not red before anything is pressed')
-    await panel.click(confirm())
-    assert.deepEqual(saved, []); assert.equal(reason().getAttribute('aria-invalid'), 'true')
-    await panel.type(reason(), 'Two broken'); await panel.click(confirm())
-    assert.deepEqual(saved, [{ counted: 3, note: 'Two broken' }])
+    const asks = () => panel.findAll(node => node.getAttribute('data-stock-kind-note') === 'reason-note').length
+    assert.equal(asks(), 0, 'one thing at a time: the figure')
+    await panel.click(panel.findAll(node => node.getAttribute('data-approval-line-action') === 'confirm')[0])
+    assert.deepEqual(saved, [{ counted: 3 }])
+    assert.equal(asks(), 1, 'then why it is lower')
   }],
   ['modify: the box opens at the counter figure, Set to follows what is typed, a figure the Worker would refuse says why and cannot be saved, and a good figure saves with its product id', async () => {
     const saved: Array<[number, unknown]> = []

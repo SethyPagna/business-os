@@ -253,6 +253,7 @@ async function main() {
     // test drives the CONSUMER, so the registration just has to not throw.
     './lib/queueDispatch': { registerInlineImportRunner: () => {} },
     './lib/importIncomingFiles': { purgeImportIncomingFiles: async () => ({ deleted: 0, errors: [] }) },
+    './lib/cache': { bumpVersion: async () => {} },
     './lib/db': { getDb: () => activeState.db },
     './lib/importEngine': {
       runImportAnalyze: async () => {},
@@ -284,12 +285,14 @@ async function main() {
     // Same registration-only stub as the permanent-failure queue above.
     './lib/queueDispatch': { registerInlineImportRunner: () => {} },
     './lib/importIncomingFiles': { purgeImportIncomingFiles: async () => ({ deleted: 0, errors: [] }) },
+    './lib/cache': { bumpVersion: async () => {} },
     './lib/db': { getDb: () => activeState.db },
     './lib/importEngine': {
       runImportAnalyze: async () => {},
       runImportApply: async () => { throw new Error('D1 unavailable') },
       markJobFailed: async () => {},
       isImportApplyAuthorizationError: () => false,
+      isImportFileRefusal: () => false,
     },
     './lib/bulkDeleteEngine': fallback,
     './lib/backup': fallback,

@@ -100,6 +100,7 @@ const shared = {
   '../lib/batchCode': batchCodeMod,
   '../lib/stockReceiptGate': gateMod,
   '../lib/stockReason': stockReasonMod,
+  '../lib/stockKindRule': require('./harness/stock-kind-rule.cjs'),
   '../lib/actorSnapshot': actorSnapshotMod,
   '../lib/stockMutationReceipt': stockMutationReceiptMod,
   '../lib/moneyPrecision': moneyMod,
@@ -169,7 +170,7 @@ async function run() {
     assert.equal(json.sellingPriceUsd, 5.51, `${label}: the answer reports the new price`)
     assert.deepEqual(price(db), { selling_price_usd: 5.51, selling_price_khr: 0 }, `${label}: $5.501 is stored rounded UP to $5.51; KHR untouched when not sent`)
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM products').get().n, 1, `${label}: no new row for a new price (child-row rule)`)
-    const together = batchLog.find((sqls) => sqls.some((sql) => /UPDATE products SET selling_price_usd/.test(sql)))
+    const together = batchLog.find((sqls) => sqls.some((sql) => /UPDATE products SET [^;]*, selling_price_usd = @/.test(sql)))
     assert.ok(together && together.some((sql) => /INSERT INTO branch_batch_stock/.test(sql)), `${label}: the price is written in the same D1 batch as the receipt`)
     const [entry] = priceAudits()
     assert.ok(entry, `${label}: audited like a product edit`)
@@ -232,6 +233,44 @@ async function run() {
   }
 }
 
+async function wholesale() {
+  // Owner, 30 Dec 2026: the wholesale price is typed on the receipt too, by the same rules as the selling price.
+  const both = (db) => db.prepare('SELECT selling_price_usd, wholesale_price_usd FROM products WHERE id = 1').get()
+  for (const [label, send, clerk] of [
+    ['adjust', (db, prices) => adjust(db, { quantity: 6, unitCostUsd: 3.5, ...prices }), (db) => callAs(inventoryMod.runAdjustAction, db, STOCK_CLERK, { client_request_id: 'fixture_whole_clerk_01', productId: 1, branchId: 1, type: 'add', reason: 'New arrival', supplierName: 'Bong Long', paymentStatus: 'paid', quantity: 2, unitCostUsd: 3.5, wholesalePriceUsd: 4 })],
+    ['receive', (db, prices) => receive(db, { quantity: 6, unit_cost_usd: 3.5, ...(prices.sellingPriceUsd != null ? { selling_price_usd: prices.sellingPriceUsd } : {}), wholesale_price_usd: prices.wholesalePriceUsd }), (db) => callAs(batchesMod.runReceiveBatchAction, db, STOCK_CLERK, { client_request_id: 'fixture_whole_clerk_02', product_id: 1, branch_id: 1, reason: 'New arrival', supplier_name: 'Bong Long', payment_status: 'paid', quantity: 2, unit_cost_usd: 3.5, wholesale_price_usd: 4 })],
+  ]) {
+    const db = freshDb()
+    auditCalls = []; batchLog = []
+    const alone = await send(db, { wholesalePriceUsd: 4.201 })
+    assert.equal(alone.status, 200, label + ': ' + JSON.stringify(alone.json))
+    assert.deepEqual(both(db), { selling_price_usd: 5, wholesale_price_usd: 4.21 }, label + ': rounded up to the cent, the selling price stays')
+    assert.equal(alone.json.sellingPriceUsd, null, label + ': no new selling price is reported')
+    assert.equal(alone.json.wholesalePriceUsd, 4.21, label)
+    assert.deepEqual(priceAudits()[0][7], { before: { wholesale_price_usd: 0 }, after: { wholesale_price_usd: 4.21 } }, label + ': in the Records of the product')
+    const together = batchLog.find((sqls) => sqls.some((sql) => /UPDATE products SET [^;]*, wholesale_price_usd = @/.test(sql)))
+    assert.ok(together && together.some((sql) => /INSERT INTO branch_batch_stock/.test(sql)), label + ': in the same D1 batch as the receipt')
+    auditCalls = []
+    assert.equal((await send(db, { wholesalePriceUsd: 4, sellingPriceUsd: 6 })).status, 200)
+    assert.deepEqual(both(db), { selling_price_usd: 6, wholesale_price_usd: 4 }, label + ': both together, the latest one counts')
+    assert.equal(priceAudits().length, 1, label + ': one entry for both')
+    auditCalls = []
+    assert.equal((await send(db, { wholesalePriceUsd: 4 })).status, 200)
+    assert.equal(priceAudits().length, 0, label + ': an unchanged price writes nothing')
+    for (const bad of ['four', -1]) { const refused = await send(db, { wholesalePriceUsd: bad }); assert.equal(refused.status, 400, label); assert.equal(refused.json.code, 'invalid_selling_price', label) }
+    const stockBefore = stock(db), denied = await clerk(freshDb())
+    assert.equal(denied.status, 403, label + ': ' + JSON.stringify(denied.json))
+    assert.equal(denied.json.code, 'price_edit_required', label)
+    assert.equal(stock(db), stockBefore)
+  }
+  const db = freshDb()
+  assert.equal((await adjust(db, { quantity: 5, unitCostUsd: 3.5 })).status, 200)
+  const removal = await adjust(db, { type: 'remove', quantity: 1, wholesalePriceUsd: 4, supplierName: undefined, paymentStatus: undefined })
+  assert.equal(removal.status, 400)
+  assert.equal(removal.json.code, 'selling_price_not_receipt')
+  console.log('PASS the wholesale price rides on a receipt by the rules of the selling price')
+}
+
 async function unlockedPricing() {
   // 6. Coordinator, 6 Oct 2026: the unlocked-pricing block is the same price edit as the single sellingPrice field. A changed
   // selling or wholesale price, or a changed product discount, needs Edit product and the price action; the prefilled
@@ -281,4 +320,4 @@ async function unlockedPricing() {
   console.log('PASS the unlocked pricing block needs the price action for a changed price or discount, and nothing extra when unchanged')
 }
 
-run().then(unlockedPricing).catch((error) => { console.error(error); process.exit(1) })
+run().then(wholesale).then(unlockedPricing).catch((error) => { console.error(error); process.exit(1) })

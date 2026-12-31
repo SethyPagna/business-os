@@ -123,7 +123,7 @@ const RECON = {
 const FIGURES = {
   opening: { usd: 0, khr: 100000 }, additional_cash: Z, closing: { usd: 0, khr: 240000 }, sales_usd: 40, cogs_usd: 20, profit_usd: 20,
   sales_without_not_paid_usd: 40, profit_without_not_paid_usd: 20, cost_missing_snapshot_lines: 0, delivery_fee_usd: 2, credit_usd: 0, refunds_usd: 0,
-  delivery_cost: Z, other_expenses: Z, removal_loss_usd: 0, revenue_after_losses_usd: 40, profit_after_losses_usd: 20, removal_loss_unvalued_rows: 0,
+  delivery_cost: Z, other_expenses: Z, removal_loss_usd: 0, revenue_after_losses_usd: 40, profit_after_losses_usd: 20, removal_loss_unvalued_qty: 0,
 }
 const RIEL = { opening_float_usd: 0, opening_float_khr: 100000, closing_counted_usd: 0, closing_counted_khr: 240000, closed_at: '2026-11-22T10:00:00.000Z' }
 const rielHistory = (patch: Record<string, unknown> = {}) => ({ shift: baseShift({ ...RIEL, ...patch }), amendments: [] })

@@ -62,13 +62,14 @@ function world() {
       VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,?,?)`)
     const L = (id, product, key, number, code, received, expiry, cost, supplier, pay, due, qty, money) =>
       lot.run(id, product, key, number, code, received, expiry, cost, supplier, supplier ? `Sup ${supplier === 1 ? 'K' : 'D'}` : null, pay, due, qty, money, 1, 'Shop')
-    L(101, K, 'K-KEY-1', 1, 'K-LOT-1', '2026-11-03', '2027-01-31', 2.0, 1, 'paid', null, 7, 14)
-    L(102, K, 'K-KEY-2', 2, 'K-LOT-2', '2026-11-10', '2027-04-30', 3.0, 1, 'paid', null, 4, 12)
+    L(101, K, 'K-KEY-1', 1, 'K-LOT-1', '2026-11-03', '2027-01-31', 2.0, 2, 'credit', '2026-12-03', 7, 14)
+    L(102, K, 'K-KEY-2', 2, 'K-LOT-2', '2026-11-10', '2027-04-30', 3.0, 2, 'paid', null, 4, 12)
     L(103, K, 'K-KEY-3', 3, 'K-LOT-3', '2026-11-10', null, 3.5, 1, 'credit', '2026-12-10', 6, 21)
-    L(104, K, 'K-KEY-4', 4, 'K-LOT-4', '2026-11-12', '2027-06-30', 5.0, 1, 'paid', null, 3, 15)
-    L(105, K, 'K-KEY-5', 5, 'K-LOT-5', '2026-11-04', null, 4.0, 1, 'paid', null, 3, 12)
+    L(104, K, 'K-KEY-4', 4, 'K-LOT-4', '2026-11-12', '2027-06-30', 5.0, 2, 'credit', '2026-12-12', 3, 15)
+    L(105, K, 'K-KEY-5', 5, 'K-LOT-5', '2026-11-04', null, 4.0, 2, 'paid', null, 3, 12)
+    // Owner, 27 Dec 2026: lots join only on one supplier, payment and due date, so each kept lot above has those of the lots folded into it.
     L(201, D, 'D-KEY-1', 1, 'D-LOT-1', '2026-11-03', '2027-03-31', 2.4, 2, 'credit', '2026-12-03', 5, 12)
-    L(207, D, 'D-KEY-7', 2, 'D-LOT-7', '2026-11-03', '2027-12-31', 2.4, 2, 'paid', null, 2, 4.8)
+    L(207, D, 'D-KEY-7', 2, 'D-LOT-7', '2026-11-03', '2027-12-31', 2.4, 2, 'credit', '2026-12-03', 2, 4.8)
     L(202, D, 'D-KEY-2', 3, 'D-LOT-2', '2026-11-10', null, 3.0, 2, 'paid', null, 4, 12)
     L(203, D, 'D-KEY-3', 4, 'D-LOT-3', '2026-11-12', '2027-02-28', 5.0, 2, 'credit', '2026-12-12', 1, 5)
     L(206, D, 'D-KEY-6', 5, 'D-LOT-6', '2026-11-03 23:30:00', '2027-05-31', 0, 2, 'paid', null, 1, 0)
@@ -207,8 +208,8 @@ async function main() {
   })
 
   await check('supplier, lot code, payment status and credit due date of a kept lot stay its own', () => {
-    for (const [id, expected] of [[101, ['K-LOT-1', 1, 'paid', null]], [102, ['K-LOT-2', 1, 'paid', null]], [103, ['K-LOT-3', 1, 'credit', '2026-12-10']],
-      [104, ['K-LOT-4', 1, 'paid', null]], [105, ['K-LOT-5', 1, 'paid', null]]]) {
+    for (const [id, expected] of [[101, ['K-LOT-1', 2, 'credit', '2026-12-03']], [102, ['K-LOT-2', 2, 'paid', null]], [103, ['K-LOT-3', 1, 'credit', '2026-12-10']],
+      [104, ['K-LOT-4', 2, 'credit', '2026-12-12']], [105, ['K-LOT-5', 2, 'paid', null]]]) {
       assert.deepEqual([byId(id).lot_code, byId(id).supplier_id, byId(id).payment_status, byId(id).credit_due_date], expected, `lot ${id}`)
     }
     for (const id of [101, 102, 103, 104, 105]) assert.deepEqual([byId(id).received_quantity, byId(id).received_cost_usd], [{ 101: 7, 102: 4, 103: 6, 104: 3, 105: 3 }[id], { 101: 14, 102: 12, 103: 21, 104: 15, 105: 12 }[id]], `received figures of ${id} are not summed`)
@@ -233,7 +234,7 @@ async function main() {
   })
 
   await check('every source lot is KEPT as an inactive record, empty, still its own supplier and money', () => {
-    for (const [id, expected] of [[201, ['D-LOT-1', 2, 'credit', '2026-12-03', 5, 12]], [207, ['D-LOT-7', 2, 'paid', null, 2, 4.8]], [202, ['D-LOT-2', 2, 'paid', null, 4, 12]],
+    for (const [id, expected] of [[201, ['D-LOT-1', 2, 'credit', '2026-12-03', 5, 12]], [207, ['D-LOT-7', 2, 'credit', '2026-12-03', 2, 4.8]], [202, ['D-LOT-2', 2, 'paid', null, 4, 12]],
       [203, ['D-LOT-3', 2, 'credit', '2026-12-12', 1, 5]], [206, ['D-LOT-6', 2, 'paid', null, 1, 0]]]) {
       const row = byId(id)
       assert.equal(row.is_active, 0, `lot ${id} inactive`)
@@ -326,9 +327,9 @@ async function main() {
       assert.equal(purchasesBefore[supplier].status, 200, JSON.stringify(purchasesBefore[supplier].json))
       const strip = (value) => JSON.parse(JSON.stringify(value, (key, v) => (key === 'remaining_quantity' || key === 'product_name' || key === 'products' ? undefined : v)))
       assert.deepEqual(strip(now.json.totals), strip(purchasesBefore[supplier].json.totals), `supplier ${supplier} totals (payables included) unchanged`)
-      // The one figure that moves: "products" counts DISTINCT product rows a supplier's lots hang off. Supplier 2 sold the
-      // twin; two of its lots were created on the keeper and five stay on the twin as inactive records, so it reads 2.
-      assert.equal(purchasesBefore[supplier].json.totals.products, 1)
+      // "products" counts DISTINCT product rows a supplier's lots hang off: supplier 1 has lot 103 alone; supplier 2 has lots on the
+      // keeper and on the twin (its emptied records stay there).
+      assert.equal(purchasesBefore[supplier].json.totals.products, supplier === 2 ? 2 : 1)
       assert.equal(now.json.totals.products, supplier === 2 ? 2 : 1)
       assert.equal(now.json.batches?.length ?? now.json.purchases?.length ?? 0, purchasesBefore[supplier].json.batches?.length ?? purchasesBefore[supplier].json.purchases?.length ?? 0)
     }
@@ -407,8 +408,9 @@ async function main() {
     // Lead ruling 16 Nov 2026 (M1): an archived kept lot on the same day is NOT a match target and is never reactivated; the source lot is created.
     ['same date as an archived kept lot (not a target: the source lot is created)', [204], (w) => {
       w.raw.db.exec(`INSERT INTO product_batches(id,variant_product_id,batch_key,batch_number,lot_code,received_at,expiry_date,unit_cost_usd,is_active,supplier_id,supplier_name,received_quantity)
-        VALUES(106,${K},'K-KEY-6',6,'K-LOT-6','2026-11-20','2027-08-31',6,0,1,'Sup K',0);
-        UPDATE product_batches SET expiry_date='2027-02-28' WHERE id=204;`)
+        VALUES(106,${K},'K-KEY-6',6,'K-LOT-6','2026-11-20','2027-08-31',6,0,2,'Sup D',0);
+        UPDATE product_batches SET expiry_date='2027-02-28' WHERE id=204;
+        UPDATE product_batches SET payment_status='paid' WHERE id=106;`)
     }],
   ]) {
     await check(`undo round trip, ${name}`, async () => {
@@ -443,7 +445,7 @@ async function main() {
   }
 
   // ---- supplier payables: a credit owed on a lot the merge deactivated still reminds, once --------------------------------
-  // Lots 103 (kept, credit), 201 and 203 (discarded, credit; both fold into kept lots) are the three open credits.
+  // Six open credits: kept lots 101, 103 and 104; discarded 201 and 207 (fold into 101) and 203 (folds into 104).
   const reminderIds = async (w, days) => {
     const app = w.load('routes/notifications.ts').default
     const response = await app.request('http://local/summary', {}, { DB: w.raw }, { waitUntil() {}, passThroughOnException() {} })
@@ -470,19 +472,19 @@ async function main() {
   })
   await check('payables: the credit reminder counts a credit on a merged-away lot, once, beside the kept lot (and undo does not double it)', async () => {
     const w = creditWorld()
-    assert.deepEqual(await reminderIds(w), { count: 3, ids: [103, 201, 203] }, 'before the merge')
+    assert.deepEqual(await reminderIds(w), { count: 6, ids: [101, 103, 104, 201, 203, 207] }, 'before the merge')
     assert.equal((await merge(w)).status, 200)
     assert.equal(lot(w, 201).is_active, 0)
     assert.equal(lot(w, 203).is_active, 0)
-    assert.deepEqual(await reminderIds(w), { count: 3, ids: [103, 201, 203] }, 'after the merge: the same three credits, each once, none lost')
+    assert.deepEqual(await reminderIds(w), { count: 6, ids: [101, 103, 104, 201, 203, 207] }, 'after the merge: the same six credits, each once, none lost')
     assert.equal((await historyAction(w, 'undo')).status, 200)
-    assert.deepEqual(await reminderIds(w), { count: 3, ids: [103, 201, 203] }, 'after undo')
+    assert.deepEqual(await reminderIds(w), { count: 6, ids: [101, 103, 104, 201, 203, 207] }, 'after undo')
   })
   await check('payables: a lot deactivated by something other than a merge keeps its own intent (control: not reminded)', async () => {
     const w = creditWorld()
     assert.equal((await merge(w)).status, 200)
     fixtureWrite(w, () => w.raw.db.exec('DELETE FROM branch_batch_stock WHERE batch_id=103; UPDATE product_batches SET is_active=0 WHERE id=103'))
-    assert.deepEqual(await reminderIds(w), { count: 2, ids: [201, 203] }, 'a manually deactivated kept lot drops out; the merge-deactivated ones stay')
+    assert.deepEqual(await reminderIds(w), { count: 5, ids: [101, 104, 201, 203, 207] }, 'a manually deactivated kept lot drops out; the merge-deactivated ones stay')
   })
 
   // ---- owner rules 5 and 6 Oct: cost = quantity-weighted average (a $0 or unknown cost not weighted), 4 places --------------
@@ -534,16 +536,16 @@ async function main() {
   })
 
   // ---- lead ruling 16 Nov: the kept lot NEVER takes a duplicate's supplier; the payable stays on the source lot -------------
-  // Payables are counted per receipt. Kept lot 105 has no supplier (paid, received 3 for $12). The lot added to it, 206, is on credit
-  // from supplier 2 (received 1 for $6, due in 3 days). Supplier 2's payable is exactly 206's $6, counted once, and 105's own
-  // $12 receipt is never attributed to supplier 2.
+  // Payables are counted per receipt. Kept lot 105 (received 3 for $12) and the lot added to it, 206 (received 1 for $6), are both on
+  // credit from supplier 2 with one due date. Each receipt is counted once, on its own lot.
   const supplierWorld = () => {
     const w = world()
-    fixtureWrite(w, () => w.raw.db.exec(`UPDATE product_batches SET supplier_id=NULL, supplier_name=NULL, payment_status='paid', credit_due_date=NULL WHERE id=105;
-      UPDATE product_batches SET payment_status='credit', received_quantity=1, received_cost_usd=6 WHERE id=206;
+    fixtureWrite(w, () => w.raw.db.exec(`UPDATE product_batches SET payment_status='credit' WHERE id IN (105,206);
+      UPDATE product_batches SET received_quantity=1, received_cost_usd=6 WHERE id=206;
       UPDATE product_batches SET credit_due_date=date('now','+3 day') WHERE payment_status='credit'`))
     return w
   }
+  const OPEN_CREDITS = [101, 103, 104, 105, 201, 203, 206, 207]
   const ownFields = (row) => ({ supplier_id: row.supplier_id, supplier_name: row.supplier_name, payment_status: row.payment_status, credit_due_date: row.credit_due_date })
   const supplierFigures = async (w) => {
     const invoices = await supplierReport(w)
@@ -553,54 +555,78 @@ async function main() {
     return { invoices: invoices.json, totals: bought.json.totals }
   }
   const strip = (value) => JSON.parse(JSON.stringify(value, (key, v) => (key === 'remaining_quantity' || key === 'product_name' || key === 'products' ? undefined : v)))
-  await check('supplier: the kept lot keeps its own supplier, payment status and due date (empty stays empty); the duplicate keeps its own on the inactive source lot', async () => {
+  await check('supplier: the kept lot and the folded lot each keep their own supplier, payment status, due date and receipt', async () => {
     const w = supplierWorld()
     const keptBefore = ownFields(lot(w, 105))
     const sourceBefore = ownFields(lot(w, 206))
-    assert.deepEqual(keptBefore, { supplier_id: null, supplier_name: null, payment_status: 'paid', credit_due_date: null })
-    assert.equal(sourceBefore.supplier_id, 2)
+    assert.deepEqual([keptBefore.supplier_id, keptBefore.payment_status], [2, 'credit'])
+    assert.deepEqual(sourceBefore, keptBefore)
     assert.equal((await merge(w)).status, 200)
-    assert.deepEqual(ownFields(lot(w, 105)), keptBefore, 'kept lot still has no supplier and is still paid')
+    assert.deepEqual(ownFields(lot(w, 105)), keptBefore)
     assert.equal(lot(w, 105).received_cost_usd, 12, 'its own receipt is untouched')
-    assert.deepEqual(ownFields(lot(w, 206)), sourceBefore, 'the source lot keeps supplier 2 and its credit')
+    assert.deepEqual(ownFields(lot(w, 206)), sourceBefore, 'the source lot keeps its credit')
+    assert.equal(lot(w, 206).received_cost_usd, 6)
     assert.equal(lot(w, 206).is_active, 0)
     assert.equal(lot(w, 206).merge_marked, 1)
-    // 101 already had supplier 1 and 201 (supplier 2, credit) folded into it: 101 keeps supplier 1, paid.
-    assert.equal(lot(w, 101).supplier_id, 1)
-    assert.equal(lot(w, 101).payment_status, 'paid')
+  })
+  await check('supplier: a lot on credit from a supplier is NOT added into a paid lot with no supplier: it stays its own lot with its own payable', async () => {
+    const w = supplierWorld()
+    fixtureWrite(w, () => w.raw.db.exec("UPDATE product_batches SET supplier_id=NULL, supplier_name=NULL, payment_status='paid', credit_due_date=NULL WHERE id=105"))
+    const keptBefore = ownFields(lot(w, 105))
+    const sourceBefore = ownFields(lot(w, 206))
+    const stockBefore = lotStock(w)[105]
+    assert.equal((await merge(w)).status, 200)
+    assert.deepEqual(ownFields(lot(w, 105)), keptBefore)
+    assert.deepEqual(lotStock(w)[105], stockBefore, 'the kept lot took nothing')
+    assert.deepEqual(ownFields(lot(w, 206)), sourceBefore)
+    assert.deepEqual([lot(w, 206).is_active, lot(w, 206).merge_marked, lot(w, 206).variant_product_id], [1, 0, K])
+    assert.deepEqual(await reminderIds(w), { count: 7, ids: [101, 103, 104, 201, 203, 206, 207] })
+  })
+  await check('two same-day lots with no supplier, payment or due date, entered together, are one: added into the kept lot', async () => {
+    const w = world()
+    fixtureWrite(w, () => {
+      w.raw.db.exec(`INSERT INTO product_batches(id,variant_product_id,batch_key,batch_number,lot_code,received_at,unit_cost_usd,is_active,received_quantity,received_cost_usd)
+        VALUES(108,${K},'K-KEY-8',8,'K-LOT-8','2026-03-11',2,1,0,0),(213,${D},'D-KEY-13',8,'D-LOT-13','2026-03-11',2,1,2,4);
+        INSERT INTO branch_batch_stock(batch_id,branch_id,quantity) VALUES(213,1,2);
+        UPDATE branch_stock SET quantity=quantity+2 WHERE product_id=${D} AND branch_id=1;
+        UPDATE products SET stock_quantity=stock_quantity+2 WHERE id=${D};`)
+    })
+    assert.equal((await merge(w)).status, 200)
+    assert.deepEqual(lotStock(w)[108], { 1: 2 })
+    assert.equal(lot(w, 213).is_active, 0)
   })
   await check('supplier: payables total, stock-in invoice report and credit reminder count the duplicate receipt exactly once, and the kept lot stays unattributed', async () => {
     const w = supplierWorld()
     const prior = state(w)
     const before = await supplierFigures(w)
-    // Supplier 2's open credit: lots 201 ($12), 203 ($5) and 206 ($6). Lot 105 ($12, no supplier) is not among them.
-    assert.equal(before.totals.credit_open_usd, 23)
-    assert.equal(before.totals.credit_batches, 3)
-    assert.deepEqual(await reminderIds(w), { count: 4, ids: [103, 201, 203, 206] })
+    // Supplier 2's open credit: 101 ($14), 104 ($15), 105 ($12), 201 ($12), 203 ($5), 206 ($6) and 207 ($4.80).
+    assert.equal(before.totals.credit_open_usd, 68.8)
+    assert.equal(before.totals.credit_batches, 7)
+    assert.deepEqual(await reminderIds(w), { count: 8, ids: OPEN_CREDITS })
     assert.equal((await merge(w)).status, 200)
     const after = await supplierFigures(w)
-    assert.equal(after.totals.credit_open_usd, 23, 'payables total: 206 counted once, 105 never added')
-    assert.equal(after.totals.credit_batches, 3)
+    assert.equal(after.totals.credit_open_usd, 68.8, 'payables total: every receipt counted once')
+    assert.equal(after.totals.credit_batches, 7)
     assert.deepEqual(strip(after.totals), strip(before.totals), 'every supplier 2 total is unchanged by the merge')
-    assert.deepEqual(after.invoices, before.invoices, 'the stock-in invoice report is unchanged: the kept lot is not a supplier 2 line')
+    assert.deepEqual(after.invoices, before.invoices, 'the stock-in invoice report is unchanged')
     const attributed = plain(w.raw.prepare("SELECT id FROM product_batches WHERE supplier_id = 2 AND payment_status = 'credit' ORDER BY id").all()).map((row) => row.id)
-    assert.deepEqual(attributed, [201, 203, 206], 'the credit lots of supplier 2 are the three source records; 105 is not one')
-    assert.deepEqual(await reminderIds(w), { count: 4, ids: [103, 201, 203, 206] }, 'the reminder counts 206 once through its marker; 105 never reminds')
+    assert.deepEqual(attributed, [101, 104, 105, 201, 203, 206, 207], 'the credit lots of supplier 2 are the same ones')
+    assert.deepEqual(await reminderIds(w), { count: 8, ids: OPEN_CREDITS }, 'the reminder counts 206 once through its marker, beside 105')
     assert.equal((await historyAction(w, 'undo')).status, 200)
     assert.equal(lot(w, 206).merge_marked, 0, 'undo clears the marker')
-    assert.deepEqual(ownFields(lot(w, 105)), { supplier_id: null, supplier_name: null, payment_status: 'paid', credit_due_date: null })
-    assert.deepEqual(await reminderIds(w), { count: 4, ids: [103, 201, 203, 206] }, 'after undo')
+    assert.deepEqual(await reminderIds(w), { count: 8, ids: OPEN_CREDITS }, 'after undo')
     assert.equal(state(w), prior, 'undo restores the exact prior state')
     assert.deepEqual(await supplierFigures(w), before)
   })
-  await check('supplier: merging the same world twice (double apply) never moves a payable onto the kept lot', async () => {
+  await check('supplier: merging the same world twice (double apply) never changes a payable', async () => {
     const w = supplierWorld()
     assert.equal((await merge(w)).status, 200)
     const once = state(w)
+    const kept = ownFields(lot(w, 105))
     const again = await merge(w)
     assert.notEqual(again.status, 500, JSON.stringify(again.json))
-    assert.deepEqual(ownFields(lot(w, 105)), { supplier_id: null, supplier_name: null, payment_status: 'paid', credit_due_date: null })
-    assert.deepEqual(await reminderIds(w), { count: 4, ids: [103, 201, 203, 206] })
+    assert.deepEqual(ownFields(lot(w, 105)), kept)
+    assert.deepEqual(await reminderIds(w), { count: 8, ids: OPEN_CREDITS })
     if (again.status !== 200) assert.equal(state(w), once, 'a refused second apply writes nothing')
   })
 
@@ -676,7 +702,7 @@ async function main() {
     const w = world()
     // Kept lot 107: empty, received 2026-11-25. Discarded lots 211 and 212 arrived the same day, each with stock: both fold into 107.
     fixtureWrite(w, () => w.raw.db.exec(`INSERT INTO product_batches(id,variant_product_id,batch_key,batch_number,lot_code,received_at,expiry_date,unit_cost_usd,is_active,supplier_id,supplier_name,payment_status,received_quantity,received_cost_usd)
-      VALUES(107,${K},'K-KEY-7',7,'K-LOT-7','2026-11-25',NULL,5,1,1,'Sup K','paid',0,0),
+      VALUES(107,${K},'K-KEY-7',7,'K-LOT-7','2026-11-25',NULL,5,1,2,'Sup D','paid',0,0),
             (211,${D},'D-KEY-11',8,'D-LOT-11','2026-11-25','2027-03-01',2,1,2,'Sup D','paid',1,2),
             (212,${D},'D-KEY-12',9,'D-LOT-12','2026-11-25','2027-04-01',4,1,2,'Sup D','paid',2,8);
       INSERT INTO branch_batch_stock(batch_id,branch_id,quantity) VALUES(211,1,1),(212,2,2);
@@ -706,7 +732,7 @@ async function main() {
   await check('M10: two same-day kept lots: the LOWEST BATCH NUMBER takes the stock, not the lowest id', async () => {
     const w = world()
     // Kept lots 102 (batch 2) and 103 (batch 3) both arrived 2026-11-10. Swap their numbers: 103 is now first by number, 102 first by id.
-    fixtureWrite(w, () => w.raw.db.exec('UPDATE product_batches SET batch_number=9 WHERE id=102; UPDATE product_batches SET batch_number=1 WHERE id=103'))
+    fixtureWrite(w, () => w.raw.db.exec('UPDATE product_batches SET batch_number=9 WHERE id=102; UPDATE product_batches SET batch_number=1, payment_status=\'paid\', credit_due_date=NULL, supplier_id=2, supplier_name=\'Sup D\' WHERE id=103'))
     assert.equal((await merge(w)).status, 200)
     assert.equal(lot(w, 202).is_active, 0)
     assert.deepEqual(lotStock(w)[103], { 1: 6, 2: 4 }, 'discarded lot 202 (2026-11-10, 4 at branch 2) was added into 103, the lowest batch number')
@@ -715,7 +741,7 @@ async function main() {
   await check('M17: a write-off merge marks exactly the lots it deactivated that were active, and undo clears it', async () => {
     const w = creditWorld()
     const prior = state(w)
-    const res = await w.request('POST', '/possible-duplicates/merge', { keepId: K, mergeId: D, stock: 'write_off' })
+    const res = await w.request('POST', '/possible-duplicates/merge', { keepId: K, mergeId: D, stock: 'write_off', stock_reason: 'Missing', reason: 'Not on the shelf' })
     assert.equal(res.status, 200, JSON.stringify(res.json))
     const writtenOff = lots(w).filter((row) => row.variant_product_id === D && row.is_active === 0)
     assert.ok(writtenOff.length >= 5, 'the discarded product lots are deactivated in place')

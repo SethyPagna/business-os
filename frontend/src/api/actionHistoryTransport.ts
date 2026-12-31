@@ -102,10 +102,13 @@ export function updateActionHistory(id: string | number, payload: ActionHistoryP
 // the pack cannot be loaded. tests/undoConflictMessages.test.ts pins these
 // codes to the Worker's.
 const REPLAY_REFUSAL_KEYS: Readonly<Record<string, { undo: string; redo: string }>> = {
+  removal_undo_twin: { undo: 'undo_refused_removal_twin', redo: 'undo_refused_removal_twin' },
+  product_in_open_sale: { undo: 'product_in_open_sale', redo: 'product_in_open_sale' },
   merge_group_redo_committed: { undo: 'merge_group_redo_committed', redo: 'merge_group_redo_committed' },
   undo_record_changed: { undo: 'undo_refused_record_changed', redo: 'redo_refused_record_changed' },
   undo_no_default_branch: { undo: 'undo_refused_no_default_branch', redo: 'redo_refused_no_default_branch' },
   undo_history_stale: { undo: 'undo_refused_history_stale', redo: 'redo_refused_history_stale' },
+  undo_record_grew: { undo: 'undo_refused_history_stale', redo: 'redo_refused_history_stale' },
   undo_already_done: { undo: 'undo_refused_already_done', redo: 'redo_refused_already_done' },
   undo_history_unusable: { undo: 'undo_refused_history_unusable', redo: 'redo_refused_history_unusable' },
   undo_preview_limit: { undo: 'movement_revert_history_required', redo: 'movement_revert_history_required' },
@@ -115,12 +118,15 @@ const REPLAY_REFUSAL_KEYS: Readonly<Record<string, { undo: string; redo: string 
   undo_closed_branch_cutover_move: { undo: 'undo_refused_closed_branch_cutover_move', redo: 'redo_refused_closed_branch_cutover_move' },
   undo_closed_branch_cutover_product_moved: { undo: 'undo_refused_closed_branch_cutover_product_moved', redo: 'redo_refused_closed_branch_cutover_product_moved' },
   merge_conflict_retry: { undo: 'undo_refused_merge_conflict_retry', redo: 'redo_refused_merge_conflict_retry' },
+  undo_sale_window_closed: { undo: 'undo_refused_sale_window_closed', redo: 'redo_refused_sale_window_closed' },
   undo_refused: { undo: 'undo_refused_generic', redo: 'redo_refused_generic' },
+  // A missing right (403); the price and supplier rights are restated by api/http.ts for every surface.
+  product_cost_edit_required: { undo: 'product_cost_edit_required', redo: 'product_cost_edit_required' },
 }
 
 async function localizeReplayRefusal(error: unknown, direction: 'undo' | 'redo'): Promise<never> {
   const refusal = error instanceof Error ? error as Error & { status?: unknown; code?: unknown } : null
-  const keys = refusal && refusal.status === 409 && typeof refusal.code === 'string' && Object.prototype.hasOwnProperty.call(REPLAY_REFUSAL_KEYS, refusal.code)
+  const keys = refusal && (refusal.status === 409 || refusal.status === 403) && typeof refusal.code === 'string' && Object.prototype.hasOwnProperty.call(REPLAY_REFUSAL_KEYS, refusal.code)
     ? REPLAY_REFUSAL_KEYS[refusal.code]
     : null
   // REVERT-SET: a stock Undo/Redo refused with a Stock Changes code (the units
@@ -148,6 +154,14 @@ async function localizeReplayRefusal(error: unknown, direction: 'undo' | 'redo')
     }
   }
   throw error
+}
+
+/** The sentence for an answer whose `kept` names products an Undo or Redo left as they are. */
+export async function keptNotice(names: string[]): Promise<string> {
+  const language = typeof document !== 'undefined' ? String(document.documentElement?.getAttribute('lang') || '').trim().toLowerCase() : ''
+  const pack = (language.startsWith('km') ? (await import('../lang/km.json')).default : (await import('../lang/en.json')).default) as Record<string, unknown>
+  const { keptSentence } = await import('../utils/productFillDetails.ts')
+  return keptSentence(names, (key) => (typeof pack[key] === 'string' ? pack[key] as string : undefined))
 }
 
 export function undoActionHistory(id: string | number, payload: ActionHistoryPayload = {}): Promise<unknown> {

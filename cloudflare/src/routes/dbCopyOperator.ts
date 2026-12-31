@@ -3,8 +3,12 @@
 // X-Database-Copy-Token header. No browser session is read; the acting user is named in the request and must hold
 // backup_restore. Answers carry ids, table names, counts and fixed codes only.
 //
-//   begin   lock writing on the database in use, start the job, queue it
-//   status  where the job is
+//   begin   lock writing on the database in use, start the job, queue it. Refused while a shift is open (shift_open) or
+//           anybody was seen lately (people_active), the acting user too, with the number and no name; no way to force it.
+//           Refused without a word to search for (search_terms_missing), and while the database holds a table the copy
+//           would leave behind (table_not_planned, with the names)
+//   status  where the job is, read only: tables passed, minutes of this job's lock, and whether its comparison began late
+//           enough after the lock for `unlock`; with no job to show while a move holds the lock, `unknown_job` names it
 //   resume  queue an interrupted job again
 //   verify  compare everything again
 //   abort   on the OLD database: stop the job and lift the lock
@@ -14,15 +18,16 @@
 import { Hono } from 'hono'
 import type { Env } from '../index'
 import { getDb } from '../lib/db'
+import { getPlanLimits } from '../lib/planTier'
 import { audit } from '../lib/audit'
 import type { SessionUser } from '../lib/auth'
 import { hasPermission } from '../lib/permissions'
 import { operatorTokenMatches, branchCutoverOperatorEnabled, parseOperatorBody } from '../lib/branchCutoverOperator'
 import { invalidateCachesAfterMaintenance } from '../lib/cache'
 import { rotateDataEpoch } from '../lib/dataEpoch'
-import { DATABASE_MOVE_JOB_ID, MaintenanceAdmissionConflictError, beginDatabaseMove, endDatabaseMove, getMaintenance } from '../lib/maintenance'
+import { DATABASE_MOVE_JOB_ID, MaintenanceAdmissionConflictError, beginDatabaseMove, endDatabaseMove, getMaintenance, type MaintenanceState } from '../lib/maintenance'
 import {
-  COPY_SETTLE_MS, CopyRefusal, abortCopyJob, copyEnds, copySummary, createCopyJob, holdsMove, leaveOldDatabase, markedLive, readCopyJob, resumeCopyJob, reverifyCopyJob, unmarkLive,
+  COPY_SETTLE_MS, CopyRefusal, abortCopyJob, copyEnds, copySummary, createCopyJob, holdsMove, leaveOldDatabase, markedLive, readCopyJob, resumeCopyJob, reverifyCopyJob, tablesLeftBehind, unmarkLive,
   type CopyDirection, type CopyJob,
 } from '../lib/dbCopy'
 import { COPY_JOB_TABLE } from '../lib/dbCopyCore'
@@ -32,8 +37,23 @@ export const DATABASE_COPY_TOKEN_HEADER = 'x-database-copy-token'
 const ACTIONS = ['begin', 'status', 'resume', 'verify', 'abort', 'unlock'] as const
 
 type Outcome = { status: number; body: Record<string, unknown> }
-const done = (job: CopyJob): Outcome => ({ status: 200, body: { ok: true, ...copySummary(job) } })
-const refused = (refusal: string): Outcome => ({ status: 409, body: { ok: false, code: 'refused', refusal } })
+const done = (job: CopyJob): Outcome => ({ status: 200, body: { ok: true, ...copySummary(job), tablesDone: job.at, tablesTotal: job.order.length } })
+
+/**
+ * A step that began before the lock may have written after an earlier comparison looked. A job verified by a version that
+ * compared no figures has none: `verify` on the release that still reads the old database adds them.
+ */
+export function comparisonLateEnough(job: Pick<CopyJob, 'figures' | 'verifyStartedAt'>, held: { startedAt: string }): boolean {
+  return !(!job.figures?.length || !((job.verifyStartedAt ?? 0) - Date.parse(held.startedAt) >= COPY_SETTLE_MS))
+}
+
+function statusOf(job: CopyJob, held: MaintenanceState | null): Outcome {
+  const mine = held?.mode === 'database-move' && held.jobId === job.id ? held : null
+  const minutes = mine ? Math.floor((Date.now() - Date.parse(mine.startedAt)) / 60000) : Number.NaN
+  const late = !!mine && job.state === 'verified' && comparisonLateEnough(job, mine)
+  return { status: 200, body: { ...done(job).body, comparisonLateEnough: late, ...(Number.isFinite(minutes) ? { lockMinutes: minutes } : {}) } }
+}
+const refused = (refusal: string, more: { count?: number; tables?: string[]; jobId?: string } = {}): Outcome => ({ status: 409, body: { ok: false, code: 'refused', refusal, ...more } })
 
 async function actorOf(env: Env, id: unknown): Promise<SessionUser | null> {
   if (!Number.isSafeInteger(id) || (id as number) < 1) return null
@@ -55,6 +75,36 @@ async function queueJob(env: Env, job: CopyJob): Promise<void> {
   await env.BACKUP_QUEUE.send({ kind: 'database-copy', jobId: job.id, direction: job.direction })
 }
 
+/** Added to the touch interval: a session is written as seen only once per interval (lib/auth.ts). */
+const QUIET_SECONDS = 10 * 60
+
+/** The short move starts only while the shop is closed and nobody is signed in and active. */
+async function shopInUse(env: Env): Promise<Outcome | null> {
+  const db = getDb(env)
+  const open = await db.prepare('SELECT COUNT(*) AS n FROM shift_sessions WHERE closed_at IS NULL AND cancelled_at IS NULL').get<{ n: number }>()
+  if (open?.n) return refused('shift_open', { count: open.n })
+  const seen = await db.prepare(`SELECT COUNT(DISTINCT user_id) AS n FROM user_sessions
+    WHERE revoked_at IS NULL AND expires_at > @now AND datetime(last_seen_at) >= datetime(@now, @window)`)
+    .get<{ n: number }>({ now: new Date().toISOString(), window: `-${getPlanLimits(env).sessionTouchIntervalSeconds + QUIET_SECONDS} seconds` })
+  return seen?.n ? refused('people_active', { count: seen.n }) : null
+}
+
+/** The job that holds writing on the database in use, if a move does: what `abort` takes. */
+async function holder(env: Env): Promise<{ jobId?: string }> {
+  const held = await getMaintenance(env)
+  return held?.mode === 'database-move' ? { jobId: held.jobId } : {}
+}
+
+/** Gives the lock of a move that did not start back. When that fails the shop stays locked, and the answer says by which job. */
+async function giveBack(env: Env, jobId: string): Promise<Outcome | null> {
+  try {
+    await endDatabaseMove(env, jobId)
+    return null
+  } catch {
+    return refused('lock_left', { jobId })
+  }
+}
+
 async function begin(env: Env, body: Record<string, unknown>): Promise<Outcome> {
   const direction = directionOf(body.direction)
   const actor = await actorOf(env, body.actorId)
@@ -62,17 +112,27 @@ async function begin(env: Env, body: Record<string, unknown>): Promise<Outcome> 
   const held = await getMaintenance(env)
   if (held) return held.mode === 'database-move' ? { status: 409, body: { ok: false, code: 'refused', refusal: 'move_already_started', jobId: held.jobId } } : refused('maintenance_active')
   if (!env.BACKUP_QUEUE) return refused('queue_missing')
+  // Without one the rebuilt search indexes are compared by nothing.
+  if (!Array.isArray(body.searchTerms) || !body.searchTerms.length) return refused('search_terms_missing')
   const ends = copyEnds(env, direction)
+  const behind = await tablesLeftBehind(ends)
+  if (behind.length) return refused('table_not_planned', { tables: behind })
+  const busy = await shopInUse(env)
+  if (busy) return busy
   const jobId = crypto.randomUUID()
   await beginDatabaseMove(env, { jobId, direction, startedBy: actor.username })
   let job: CopyJob
   try {
+    // Looked at again under the lock: a shift can be opened, or a till come back, between the first look and the lock.
+    const since = await shopInUse(env)
+    if (since) return await giveBack(env, jobId) ?? since
     // Before the job exists, so the copy includes the row.
     await audit(env, actor.id, actor.username, 'database_move_begin', 'system', jobId, { direction })
     job = await createCopyJob(ends, { jobId, pageRows: body.pageRows, searchTerms: body.searchTerms })
     await queueJob(env, job)
   } catch (error) {
-    await endDatabaseMove(env, jobId)
+    const left = await giveBack(env, jobId)
+    if (left) return left
     throw error
   }
   return done(job)
@@ -86,8 +146,7 @@ async function unlock(env: Env, jobId: string, body: Record<string, unknown>): P
   if (job.state !== 'verified') return refused('not_verified')
   const held = await getMaintenance(env)
   if (held?.mode !== 'database-move' || held.jobId !== jobId) return refused('not_locked')
-  // Run `verify` again: a step that began before the lock may have written after this comparison looked.
-  if (!((job.verifyStartedAt ?? 0) - Date.parse(held.startedAt) >= COPY_SETTLE_MS)) return refused('verify_again')
+  if (!comparisonLateEnough(job, held)) return refused('verify_again')
   // The cache marker moves before anything can be written: nothing cached from before the move is served afterwards.
   // It is also done before the old database is marked, so that a failure up to here leaves `abort` free.
   await rotateDataEpoch(env, { settle: true })
@@ -139,19 +198,25 @@ async function abort(env: Env, jobId: string, body: Record<string, unknown>): Pr
 async function act(env: Env, action: (typeof ACTIONS)[number], body: Record<string, unknown>): Promise<Outcome> {
   if (action === 'begin') return begin(env, body)
   const jobId = body.jobId
-  if (typeof jobId !== 'string' || !DATABASE_MOVE_JOB_ID.test(jobId)) return refused('bad_job_id')
+  if (typeof jobId !== 'string' || !DATABASE_MOVE_JOB_ID.test(jobId)) {
+    const lock = action === 'status' ? await holder(env) : {}
+    return lock.jobId ? refused('unknown_job', lock) : refused('bad_job_id')
+  }
   if (action === 'unlock') return unlock(env, jobId, body)
   if (action === 'abort') return abort(env, jobId, body)
+  // The lock names the direction, so the caller need not repeat it while the job holds it; `status` answers from it too.
+  const held = action === 'status' || body.direction === undefined ? await getMaintenance(env) : null
   if (action === 'status') {
     const here = await jobHere(env, jobId)
-    if (here) return done(here)
+    if (here) return statusOf(here, held)
+    // A lock can be left with no job behind it (lock_left): asked about any other job, the answer names that one.
+    const lock = await holder(env)
+    if (lock.jobId && lock.jobId !== jobId) return refused('unknown_job', lock)
   }
-  // The lock names the direction, so the caller need not repeat it while the job holds it.
-  const held = body.direction === undefined ? await getMaintenance(env) : null
-  const ends = copyEnds(env, directionOf(held?.mode === 'database-move' && held.jobId === jobId ? held.direction : body.direction))
+  const ends = copyEnds(env, directionOf(body.direction === undefined && held?.mode === 'database-move' && held.jobId === jobId ? held.direction : body.direction))
   if (action === 'status') {
     const there = await readCopyJob(ends.target, jobId)
-    return there ? done(there.job) : refused('unknown_job')
+    return there ? statusOf(there.job, held) : refused('unknown_job', await holder(env))
   }
   const job = action === 'resume' ? await resumeCopyJob(ends, jobId) : await reverifyCopyJob(ends, jobId)
   await queueJob(env, job)

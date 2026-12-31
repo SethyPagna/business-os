@@ -10,6 +10,7 @@ import Boxes from 'lucide-react/dist/esm/icons/boxes.js'
 import Download from 'lucide-react/dist/esm/icons/download.js'
 import Upload from 'lucide-react/dist/esm/icons/upload.js'
 import Settings2 from 'lucide-react/dist/esm/icons/settings-2.js'
+import ListChecks from 'lucide-react/dist/esm/icons/list-checks.js'
 import Tags from 'lucide-react/dist/esm/icons/tags.js'
 import { isBrokenLocalizedString, useApp, useSync } from '../../AppContext'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
@@ -19,6 +20,7 @@ import { fmtTime } from '../../utils/formatters'
 import { matchesSearchTermGroups } from '../../utils/searchMatch.ts'
 import { productSearchRequest, rankedSearchOverride, useProductSearchIndex } from '../../api/productSearchIndex.ts'
 import { useDebouncedValue } from '../../utils/useDebouncedValue.ts'
+import { productSearchDelay } from '../../utils/productSearchDelay.ts'
 import LazyPortalMenu from '../shared/LazyPortalMenu'
 import type { PortalMenuItem } from '../shared/PortalMenu'
 import FilterMenu from '../shared/FilterMenu'
@@ -50,6 +52,7 @@ import { scopedWorkDraftKey } from '../../utils/workDrafts.ts'
 import { registerDirtyWork } from '../../utils/dirtyWork.ts'
 const ExportOptionsDialog = lazyRetry(() => import('../shared/ExportOptionsDialog'), 'inventory-export-options') as any
 const ManageBatchesModal = lazyRetry(() => import('./ManageBatchesModal'), 'inventory-manage-batches-modal') as any
+const OldLossesModal = lazyRetry(() => import('./OldLossesModal'), 'inventory-old-losses')
 const StockReasonsManagerModal = lazyRetry(() => import('../shared/StockReasonsManagerModal'), 'inventory-stock-reasons-manager')
 const MovementDetailFloat = lazyRetry(() => import('./MovementDetailFloat'), 'inventory-movement-detail-float') as any
 const ProductHistoryPreviewModal = lazyRetry(() => import('./ProductHistoryPreviewModal'), 'inventory-product-history-preview-modal') as any
@@ -61,9 +64,10 @@ import { buildInventoryProductsSearchParams, buildInventorySalesFiguresScope } f
 import { inventoryChooserColumns, inventoryColumnsFor, inventoryColumnsSurfaceKey, nextSalesFiguresState, salesFiguresWanted, visibleInventoryColumns } from './config/inventoryTableColumns.ts'
 import ColumnChooser from '../shared/ColumnChooser.tsx'
 import { useColumnPreferences } from '../shared/useColumnPreferences.ts'
-import StatsStrip, { statsPresetRange, type StatCardDef } from '../shared/StatsStrip.tsx'
+import StatsStrip, { type StatCardDef } from '../shared/StatsStrip.tsx'
 import StatsRangeRow from '../shared/StatsRangeRow.tsx'
 import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
+import { useTodayRange } from '../shared/useTodayRange.ts'
 import { type DateTimeRange } from '../shared/DateTimeRangePicker'
 import { continuousRangeParams } from '../../utils/continuousRangeParams.ts'
 import type { ExportRange } from '../shared/ExportRangeDialog.tsx'
@@ -380,7 +384,7 @@ export default function Inventory({ hostSection, onHostSectionChange, embedded =
   // Dashboard and Reports for the same dates.
   type InventoryStripKernel = { totals?: Record<string, number> }
   type InventoryStripReturns = { totals?: { count?: number; refund_usd?: number; compensation_usd?: number | null; loss_usd?: number | null; loss_khr?: number | null; loss_usd_unknown_count?: number; loss_khr_unknown_count?: number }; by_type?: Array<{ return_type?: string; count?: number }> }
-  const [localStripRange, setLocalStripRange] = useState<DateTimeRange>(() => statsPresetRange('today'))
+  const [localStripRange, setLocalStripRange] = useTodayRange()
   const stripRange = dateRange ?? localStripRange
   const handleStripRangeChange = onDateRangeChange ?? setLocalStripRange
   const [stripKernel, setStripKernel] = useState<InventoryStripKernel | null>(null)
@@ -453,7 +457,7 @@ export default function Inventory({ hostSection, onHostSectionChange, embedded =
   // `search` itself stays undebounced for the input's own `value` so typing
   // still feels instant; only the value driving network effects/pagination
   // resets below waits out the pause.
-  const debouncedSearch = useDebouncedValue(search, 180)
+  const debouncedSearch = useDebouncedValue(search, productSearchDelay(search, 180))
   const deferredSearch = String(debouncedSearch || '').trim()
   // G37: product search (products tab + stats) matches on this device with
   // the shared search core and sends ranked ids; movements keep their own
@@ -524,6 +528,9 @@ export default function Inventory({ hostSection, onHostSectionChange, embedded =
   const [loading,       setLoading]       = useState(true)
   const [loadError,     setLoadError]     = useState<string | null>(null)
   const [transferSaving, setTransferSaving] = useState(false)
+  // Set by a refused Transfer; another product starts clean.
+  const [transferRefused, setTransferRefused] = useState(false)
+  useEffect(() => { setTransferRefused(false) }, [transferModal?.id])
   const [pendingTransfer, setPendingTransfer] = useState<PendingInventoryTransfer | null>(null)
   const [transferRetryError, setTransferRetryError] = useState('')
   const [transferRetryReady, setTransferRetryReady] = useState(false)
@@ -542,6 +549,7 @@ export default function Inventory({ hostSection, onHostSectionChange, embedded =
   }, [])
   // Manage > Reasons opens the one stock reasons manager (spec 9).
   const [reasonsManagerOpen, setReasonsManagerOpen] = useState(false)
+  const [oldLossesOpen, setOldLossesOpen] = useState(false)
   const canEditStockReasons = can('inventory', 'edit_reasons')
   const [historyReady, setHistoryReady] = useState(false)
   const movementSelectAllRef = useRef<HTMLInputElement | null>(null)
@@ -1408,6 +1416,7 @@ export default function Inventory({ hostSection, onHostSectionChange, embedded =
   const handleTransferStock = async () => {
     if (transferSaving || !transferModal || pendingTransfer || !transferRetryReady || !canTransferStock) return
     const quantity = Number(transferForm.quantity)
+    setTransferRefused(true)
     if (!transferForm.from_branch_id || !transferForm.to_branch_id) {
       notify(tr('select_transfer_branches', 'Choose both source and destination branches.'), 'error')
       return
@@ -1929,8 +1938,8 @@ ${inventoryFeesFormulaText}`,
   const [exportDialog, setExportDialog] = useState<{ rows: Array<Record<string, unknown>>; baseName: string; rememberKey: string } | null>(null)
   const exportMovementGroups = useCallback(async (groups: LegacyInventoryRecord[], filePrefix = 'inventory-movements') => {
     const exportModule = await loadInventoryExportModule()
-    setExportDialog({ rows: exportModule.collectInventoryMovementRows(groups), baseName: filePrefix, rememberKey: 'inventory-movements' })
-  }, [])
+    setExportDialog({ rows: exportModule.collectInventoryMovementRows(groups, canViewCosts), baseName: filePrefix, rememberKey: 'inventory-movements' })
+  }, [canViewCosts])
 
   // Ranged movement export (user, Aug 31: "do the date range for all the
   // exports... it will default shows that start/end date, but you can
@@ -2039,7 +2048,7 @@ ${inventoryFeesFormulaText}`,
   const inventoryFilterSections = useMemo(() => {
     if (tab === 'rfid') {
       return [
-        branches.length > 0 ? {
+        branches.length > 1 ? {
           id: 'branch',
           label: t('branch') || 'Branch',
           options: [
@@ -2057,7 +2066,7 @@ ${inventoryFeesFormulaText}`,
 
     if (tab === 'movements') {
       return [
-        branches.length > 0 ? {
+        branches.length > 1 ? {
           id: 'branch',
           label: t('branch') || 'Branch',
           options: [
@@ -2133,7 +2142,7 @@ ${inventoryFeesFormulaText}`,
     }
 
     if (tab === 'products') {
-      return branches.length > 0 ? [{
+      return branches.length > 1 ? [{
         id: 'branch',
         label: t('branch') || 'Branch',
         options: [
@@ -2386,8 +2395,9 @@ ${inventoryFeesFormulaText}`,
             // Import = Upload (data INTO the app), Export = Download -- same
             // icon convention as HeaderActions; these two were swapped.
             { label: tr('import', 'Import'), onClick: () => setShowImport(true), color: 'blue', icon: <Upload className="h-4 w-4 shrink-0" /> },
-            { label: tr('adjust', 'Adjust'), onClick: () => openFastStockIn(null), color: 'green', icon: <Boxes className="h-4 w-4 shrink-0" /> },
+            ...(canAdjustStock ? [{ label: tr('adjust', 'Adjust'), onClick: () => openFastStockIn(null), color: 'green', icon: <Boxes className="h-4 w-4 shrink-0" /> }] : []),
             ...(canEditStockReasons ? [{ label: tr('reasons', 'Reasons'), onClick: () => setReasonsManagerOpen(true), icon: <Tags className="h-4 w-4 shrink-0" /> }] : []),
+            ...(isAdmin ? [{ label: tr('old_losses', 'Old losses'), onClick: () => setOldLossesOpen(true), icon: <ListChecks className="h-4 w-4 shrink-0" /> }] : []),
           ] as PortalMenuItem[])}
         />
       </div>
@@ -2431,7 +2441,7 @@ ${inventoryFeesFormulaText}`,
               id="inventory-search"
               inputRef={searchInputRef}
               name="inventory_search"
-              ariaLabel="Inventory search"
+              ariaLabel={t('search_products') || 'Search products…'}
               value={search}
               onChange={handleSearchChange}
               placeholder={tab === 'rfid'
@@ -2502,6 +2512,7 @@ ${inventoryFeesFormulaText}`,
       {showMovementsSection ? (
         <Suspense fallback={<div className="rounded-2xl border border-slate-200 bg-white/90 px-4 py-8 text-center text-sm text-slate-500 shadow-sm dark:border-slate-700 dark:bg-slate-900/80 dark:text-slate-300">{tr('loading_inventory_movements', 'Loading inventory movements...', 'Loading inventory movements...')}</div>}>
           <InventoryMovementsSurface
+            canViewCosts={canViewCosts}
             actionHistory={actionHistory}
             collapsedMovementSections={collapsedMovementSections}
             movementColorClass={movementGroupColorClass}
@@ -2586,6 +2597,7 @@ ${inventoryFeesFormulaText}`,
             transferForm={transferForm}
             transferDestinationBranchOptions={transferDestinationBranchOptions}
             transferModal={transferModal}
+            transferRefused={transferRefused}
             transferSaving={transferSaving}
             transferSourceBranchOptions={transferSourceBranchOptions}
           />
@@ -2615,6 +2627,12 @@ ${inventoryFeesFormulaText}`,
       {reasonsManagerOpen ? (
         <Suspense fallback={null}>
           <StockReasonsManagerModal initialTab="adjust" onClose={() => setReasonsManagerOpen(false)} />
+        </Suspense>
+      ) : null}
+
+      {oldLossesOpen && isAdmin ? (
+        <Suspense fallback={null}>
+          <OldLossesModal tr={tr} onClose={() => setOldLossesOpen(false)} />
         </Suspense>
       ) : null}
 
@@ -2694,6 +2712,7 @@ ${inventoryFeesFormulaText}`,
       {detailProduct && (
         <Suspense fallback={null}>
           <ProductDetailModal
+            key={String((detailProduct as { id?: unknown }).id)}
             product={detailProduct}
             salesScope={detailSalesScope}
             onClose={() => setDetailProduct(null)}

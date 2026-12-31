@@ -34,7 +34,9 @@ assert.equal((html.match(/<dt/g) || []).length, 4, 'all labels use description-l
 assert.equal((html.match(/<dd/g) || []).length, 4, 'all values use description-list descriptions')
 assert.ok(html.indexOf('Invoices') < html.indexOf('Paid') && html.indexOf('Paid') < html.indexOf('Owed (2)'))
 assert.ok(html.indexOf('Owed (2)') < html.indexOf('Total billed'), 'the ruled total follows the compact facts')
-assert.match(html, /border-t[^"<]*border-gray-200[^"<]*pt-2/, 'the final total has a visible report rule')
+assert.match(html, /border-l[^"<]*border-gray-300[^"<]*pl-3/, 'the final total has a visible report rule')
+assert.equal((html.match(/<dl/g) || []).length, 1, 'facts and total stand on one line')
+assert.match(html, /<dl[^>]*class="[^"]*\bflex\b[^"]*\bflex-wrap\b/, 'the line wraps on a narrow screen instead of stacking')
 assert.ok((html.match(/tabular-nums/g) || []).length >= 2, 'summary facts and total align numeric glyphs')
 for (const value of ['12', '$90.00', '$30.00', '$120.00']) {
   const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -52,8 +54,8 @@ for (const [file, minimumWidth] of sections) {
   const text = source(file)
   assert.match(text, /import InvoiceLedgerSummary from '\.\/InvoiceLedgerSummary\.tsx'/, `${file}: uses the shared hierarchy`)
   assert.equal((text.match(/<InvoiceLedgerSummary/g) || []).length, 1, `${file}: renders one summary below its filters`)
-  assert.match(text, /pl-\[calc\(0\.75rem\+env\(safe-area-inset-left\)\)\]/, `${file}: keeps a 12px plus safe-area left gutter`)
-  assert.match(text, /pr-\[calc\(0\.75rem\+env\(safe-area-inset-right\)\)\]/, `${file}: keeps a 12px plus safe-area right gutter`)
+  // The room for an iPhone's island is left by the page's shell (sideInsets.test.ts), so the section keeps its own 12px only.
+  assert.match(text, /<div className="space-y-3 px-3 py-3">/, `${file}: keeps a 12px gutter at both sides`)
   assert.match(text, /data-invoice-ledger-scroll className="[^"]*max-w-full[^"]*overflow-x-auto[^"]*overscroll-x-contain/, `${file}: wide rows scroll inside their section`)
   assert.match(text, new RegExp(`min-w-\\[${minimumWidth}px\\][^\"]*tabular-nums`), `${file}: retains its full table width and tabular values`)
   assert.doesNotMatch(text, /grid grid-cols-2 gap-2 sm:grid-cols-4/, `${file}: removes the four disconnected stat cards`)

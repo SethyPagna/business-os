@@ -14,6 +14,7 @@ import { fmtDateOnly } from '../../utils/formatters.ts'
 import { registerDirtyWork } from '../../utils/dirtyWork.ts'
 import type { InventoryCheckId, InventoryCheckObservation, InventoryCheckPatch, InventoryCheckProduct, InventoryCheckTranslator } from '../../types/inventoryChecks.ts'
 import StockQty from './StockQty.tsx'
+import { countReasonWords } from './inventoryCheckStatus.ts'
 import { rowClickOpens } from './inventoryCheckRowClick.ts'
 import InventoryCheckCountEditor, { countMatchesStock, finiteQuantity, parseCount, signedDelta, stepCount } from './InventoryCheckCountEditor.tsx'
 
@@ -335,7 +336,7 @@ function CheckRow({ product, observation, pending, error, header, adornment, fro
   const expiryName = expiry ? expiry.tone === 'expired' ? tr('expired', 'Expired') : expiry.tone === 'soon' ? tr('expiring_soon', 'Expiring soon') : tr('expiry', 'Expiry') : ''
   const shownState = state
   const edge = shownState === 'done' ? 'border-l-emerald-500' : shownState === 'issue' ? 'border-l-amber-500' : 'border-l-transparent'
-  const note = state === 'issue' ? observation?.reason : null
+  const note = state === 'issue' ? countReasonWords(observation?.reason, tr) : ''
 
   // The whole row opens the detail, as on the list rows (owner, 17 Nov); not while this row's own count editor is open, and Enter works on the focused row itself.
   const openDetail = () => onOpenProduct(product)

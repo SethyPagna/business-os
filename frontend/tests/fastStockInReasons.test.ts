@@ -77,7 +77,7 @@ runTest('every queued line freezes its reason and every adjust write sends it', 
         const line = {
           key: 'line', requestId: 'req', product: { id: 7, name: 'Serum' }, productName: 'Serum', mode, conditionTag,
           quantity: 2, freeQuantity: 0, unitCost: '1.2345', sellingPrice: '', expiryDate: '', batchChoice: 'new',
-          batchLabel: '', freeGoods: false, reason, createdProduct: false, status: 'queued', detail: '',
+          batchLabel: '', freeGoods: false, savedReason: '', reason, createdProduct: false, status: 'queued', detail: '',
         } as unknown as StockSessionLine
         const request = buildStockLineRequest(line, {
           branchId: '1', receivedDate: '2026-09-20', supplier: { supplierId: 2, supplierName: 'Supplier' },
@@ -86,8 +86,9 @@ runTest('every queued line freezes its reason and every adjust write sends it', 
         const body = request.body as Record<string, unknown>
         const isPlainReceipt = mode === 'add' && !conditionTag
         assert.equal(request.wire, isPlainReceipt ? 'receive' : 'adjust')
-        // The plain add sends the text or null so the Worker keeps its lot label.
-        assert.equal(body.reason, isPlainReceipt ? reason.trim() || null : stockLineReason(line, tr))
+        // The plain add sends the text or null so the Worker keeps its lot label; a tagged add falls back to the session label. Remove and Set send the
+        // person's own Note and nothing else: a blank one is refused, never filled in (stockSessionKindNote.test.ts).
+        assert.equal(body.reason, isPlainReceipt ? reason.trim() || null : mode === 'add' ? stockLineReason(line, tr) : reason.trim() || undefined)
         assert.equal(body.productId, 7)
       }
     }
@@ -108,7 +109,7 @@ runTest('the Stock Session has ONE reason control, fed by the saved-reason catal
   assert.match(modal, /const \{ reasons: savedReasons, reload: reloadReasons \} = useSavedStockReasonCatalog\('adjust'\)/)
   // The catalog fetch + type filter + { id, label } mapping lives in ONE
   // place; no surface keeps its own copy of it.
-  assert.equal((loader.match(/item\?\.type === type/g) || []).length, 1, 'the adjust-type filter is written once')
+  assert.equal((loader.match(/item\?\.type !== type/g) || []).length, 1, 'the adjust-type filter is written once')
   assert.match(loader, /export function useSavedStockReasons\(type = 'adjust', enabled = true\)/, 'adjust is the default catalog')
   for (const surface of [modal, lineEntry]) {
     assert.doesNotMatch(surface, /getInventoryReasons\(\)/, 'no surface re-implements the catalog read')
@@ -137,7 +138,7 @@ runTest('the Stock Session has ONE reason control, fed by the saved-reason catal
 })
 
 runTest('the queued line and the sessions list show the reason where the line is', () => {
-  assert.match(items, /\{line\.reason \? <span className="block break-words[^"]*">\{line\.reason\}<\/span> : null\}/, 'a queued item shows its reason, wrapping rather than truncating')
+  assert.match(items, /\{line\.reason \? <span className="[^"]*break-words[^"]*">\{line\.reason\}<\/span> : null\}/, 'a queued item shows its reason, wrapping rather than truncating')
   assert.match(sessionsSection, /tr\('reason', 'Reason'\)/)
   // clicking a session line reveals its reason in the line detail panel
   assert.match(sessionsSection, /selectedLine\.reason/, 'the clicked line detail carries the reason')

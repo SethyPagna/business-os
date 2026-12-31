@@ -29,12 +29,20 @@ function rawD1(sqlite, calls) {
       return { bind(...values) {
         const numbered = [...sql.matchAll(/\?(\d+)/g)]
         const args = numbered.length ? [Object.fromEntries(numbered.map(match => [`?${match[1]}`, values[Number(match[1]) - 1]]))] : values
-        calls.push({ sql, bindings: values.length })
+        const call = { sql, bindings: values.length, batched: false }
+        calls.push(call)
         return {
+          call,
           async all() { return { results: statement.all(...args), meta: {} } },
           async run() { const result = statement.run(...args); return { meta: { changes: result.changes, last_row_id: Number(result.lastInsertRowid) } } },
         }
       } }
+    },
+    // A typed search finds its sales with one batch. Every statement in it was bound above, so its slots are counted like all others.
+    async batch(statements) {
+      const results = []
+      for (const statement of statements) { statement.call.batched = true; results.push(await statement.all()) }
+      return results
     },
   }
 }
@@ -70,6 +78,7 @@ async function main() {
     assert.equal(found.revenue_count, 0)
     assert.equal(found.revenue_usd, 0)
     assert.ok(calls.some(call => call.sql.includes('sale_items sis') && call.bindings >= 48))
+    assert.ok(calls.some(call => call.batched && call.sql.includes('sale_items sis') && call.bindings >= 48), 'the widest search went through the batch and was counted there')
     assert.ok(calls.every(call => call.bindings <= 100))
     console.log(`PASS real getDb/Hono widest ordinary+alias reports, date windows, result semantics at depth100/variableNumber100; maximum bound slots ${Math.max(...calls.map(call => call.bindings))}`)
   } finally {

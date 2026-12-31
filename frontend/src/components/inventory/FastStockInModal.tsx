@@ -18,11 +18,12 @@ import type { SupplierChoice } from '../shared/SupplierPickerField.tsx'
 import { receiveBatchStock, getProductBatches, getReceivingCostPreview, receivingCostPreviewBatches, type ReceivingCostPreviewLine, type ProductBatch } from '../../api/batchesTransport.ts'
 import { adjustStock, commitFastStockIn, isDeferredStockInResult, type FastStockInCommitLineResult, type FastStockInCommitSettled } from '../../api/inventoryWriteTransport.ts'
 import { getProductFilters, searchProducts } from '../../api/methods.ts'
-import { productSearchRequest, useProductSearchIndex } from '../../api/productSearchIndex.ts'
+import { productSearchSendParams, useProductSearchIndex } from '../../api/productSearchIndex.ts'
+import { productSearchDelay } from '../../utils/productSearchDelay.ts'
 import { readWorkDraft, scheduleWorkDraftWrite, clearWorkDraft, flushPendingWorkDraft, writeWorkDraft, scopedWorkDraftKey } from '../../utils/workDrafts.ts'
 import { createClientRequestId } from '../../api/requestIds.ts'
 import { stockFailureText, stockLineNeedsRemoval } from '../../utils/stockAdjustOutcome.ts'
-import { activeReceivingDestination, captureReceivingRequest, productCreationRefusal, receivingDestinationRefusal, receivingDetailsLocked, restoreReceivingSubmissions, retainReceivingSubmissions, type ReceivingSubmissions } from '../../utils/receivingDestination.ts'
+import { activeReceivingDestination, captureReceivingRequest, productCreationRefusal, receivingDestinationRefusal, receivingDetailsLocked, releaseReceivingRequest, restoreReceivingSubmissions, retainReceivingSubmissions, type ReceivingSubmissions } from '../../utils/receivingDestination.ts'
 import { assertReceivingProductAttemptDispatch, finishReceivingProductAttempt, overlayReceivingProductAttempts, registerReceivingProductAttempt, reserveReceivingProductAttempt } from '../../utils/receivingProductAttempt.ts'
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { refreshPendingReviewAfterWrite } from '../../utils/pendingReviewTargets.ts'
@@ -34,6 +35,7 @@ import ProductOptionSheet from '../shared/ProductOptionSheet.tsx'
 import { adjustBranchQuantity, STOCK_RECEIPT_GATE_FALLBACKS, STOCK_RECEIPT_GATE_KEYS } from '../../utils/stockReceiptFields.ts'
 import { useSavedStockReasonCatalog } from '../../utils/useSavedStockReasons.ts'
 import { stockLineReason } from '../../utils/stockLineReason.ts'
+import { stockKindNoteAsks, stockKindNoteRefusal, stockRuleAsk, withServerAsk } from '../../utils/stockKindNote.ts'
 import { findSessionProductDuplicate } from '../../utils/createProductsSession.ts'
 import { createFormSeed } from '../../utils/stockSessionCreateSeed.ts'
 import UnsavedChangesPrompt from '../shared/UnsavedChangesPrompt.tsx'
@@ -44,11 +46,13 @@ import { hasFinePointer } from '../../utils/pointerFocus.ts'
 import { stableSnapshot } from '../../utils/formDirty.ts'
 import {
   applyPaidToLines,
+  askedLine,
   buildStockLineRequest,
   catalogCostOf,
   commitSessionBlock,
   defaultLotChoice,
   emptyStockSessionDraft,
+  kindNoteLinesRefusal,
   lineEntryHasTypedValues,
   lineEntryRefusal,
   lineNeedsCreate,
@@ -79,7 +83,7 @@ import {
 } from '../../utils/stockSessionDraft.ts'
 import { convertLegacyStockDraft, type LegacyStockDraft } from '../../utils/legacyStockDrafts.ts'
 import { discardStockAdjustDraft, stockAdjustDraftKey } from '../../utils/stockAdjustDraft.ts'
-import StockSessionHeader, { StockSessionSteps, STOCK_MODE_KEYS } from '../stock-session/StockSessionHeader.tsx'
+import StockSessionHeader, { StockModeTabs, StockSessionSteps, STOCK_MODE_KEYS } from '../stock-session/StockSessionHeader.tsx'
 import StockSessionSharedDetails from '../stock-session/StockSessionSharedDetails.tsx'
 import { labelInactiveChoices } from '../../utils/branchScope.ts'
 import StockSessionLineEntry from '../stock-session/StockSessionLineEntry.tsx'
@@ -102,6 +106,9 @@ export type StockSessionInitialLine = {
   quantity: number
   mode?: StockMode
   batchId?: number | null
+  /** The saved Reason the person already chose in the host (a count that found less). Without one the line asks for it before it can go on. */
+  savedReason?: string
+  /** Remove and Set: the person's Note. Add: the reason. */
   reason?: string
   /** The line's stock request id, when its host needs the server to recognise it (Fix stock names the count it fixes). */
   requestId?: string
@@ -189,6 +196,10 @@ function withoutInlineImages(payload: Record<string, unknown>): Record<string, u
 }
 
 const priceText = (value: unknown): string => (value == null || String(value).trim() === '' ? '' : String(Number(value)))
+/** 0 is how a product without a wholesale price is stored. */
+const wholesaleText = (value: unknown): string => (Number(value) > 0 ? priceText(value) : '')
+const freeText = (line: Pick<StockSessionLine, 'freeQuantity'>): string => (line.freeQuantity > 0 ? String(line.freeQuantity) : '')
+const wholeUnits = (value: string): number => { const units = Math.floor(Number(value)); return Number.isSafeInteger(units) && units > 0 ? units : 0 }
 
 export default function FastStockInModal({
   branchOptions, receivingBranchOptions = branchOptions, defaultBranchId, tr, notify, onClose, onDone, onMinimize, initialHeader, initialMode, lockMode,
@@ -204,8 +215,9 @@ export default function FastStockInModal({
   const canViewCosts = canViewAcquisitionCosts(user)
   const canEditCosts = canEditAcquisitionCosts(user)
   const permissions = effectivePermissions(user)
-  const canEditPrice = permissions.getPermissionTier('products') === 'full' && permissions.can('products', 'edit')
+  const canEditPrice = permissions.getPermissionTier('products') === 'full' && permissions.can('products', 'edit') && permissions.can('products', 'price')
   const canReceive = permissions.can('inventory', 'adjust')
+  const canFree = canReceive && canEditCosts
   const canCreate = (canCreateProducts ?? true) && permissions.can('products', 'add')
   const canEditReasons = permissions.can('inventory', 'edit_reasons')
   const packLookup = (key: string): string | undefined => tr(key, '') || undefined
@@ -216,10 +228,15 @@ export default function FastStockInModal({
     const cost = catalogCostOf(product)
     return {
       query: String(product.name || ''), picked: product, quantity: mode === 'set' ? '' : '1',
-      unitCost: canViewCosts && cost != null ? String(cost) : '', sellingPrice: priceText(product.selling_price_usd),
+      unitCost: canViewCosts && cost != null ? String(cost) : '', sellingPrice: priceText(product.selling_price_usd), wholesalePrice: wholesaleText(product.wholesale_price_usd), freeUnits: '',
       expiryDate: '', batchChoice: mode === 'add' ? 'new' : 'none', createPayload: null, createRequestId: '', scannedBarcode: '',
     }
   }
+
+  const emptyEntry = (mode: StockMode): Partial<StockSessionDraft> => ({
+    query: '', picked: null, quantity: mode === 'set' ? '' : '1', unitCost: '', sellingPrice: '', wholesalePrice: '', freeUnits: '',
+    expiryDate: '', batchChoice: mode === 'add' ? 'new' : 'none', createPayload: null, createRequestId: '', scannedBarcode: '',
+  })
 
   // Resolved once per mount (S1): the draft, the mode it opens in, and the
   // pristine snapshot, all from the same resolution.
@@ -262,10 +279,10 @@ export default function FastStockInModal({
           key: `${entry.product.id}-${Date.now()}-${index}`, requestId: entry.requestId && /^[A-Za-z0-9_-]{8,120}$/.test(entry.requestId) ? entry.requestId : mintLineId(), product: entry.product,
           productName: String(entry.product.name || `#${entry.product.id}`), mode, quantity: Math.max(0, Math.floor(Number(entry.quantity) || 0)),
           freeQuantity: 0, unitCost: mode === 'add' && canViewCosts && cost != null ? String(cost) : '',
-          sellingPrice: mode === 'add' ? priceText(entry.product.selling_price_usd) : '', freeGoods: false, expiryDate: '',
+          sellingPrice: mode === 'add' ? priceText(entry.product.selling_price_usd) : '', wholesalePrice: mode === 'add' ? wholesaleText(entry.product.wholesale_price_usd) : '', freeGoods: false, expiryDate: '',
           batchChoice: entry.batchId != null && Number(entry.batchId) > 0 ? Number(entry.batchId) : (mode === 'add' ? 'new' : 'none'),
           batchLabel: '', ...(mode === 'set' && entry.batchId != null ? { setScope: 'lot' as const } : {}),
-          reason: String(entry.reason || ''), conditionTag: '', createdProduct: false, status: 'queued', detail: '',
+          savedReason: mode === 'add' ? '' : String(entry.savedReason || ''), reason: String(entry.reason || ''), conditionTag: '', createdProduct: false, status: 'queued', detail: '',
         }
       })
       opened = { ...opened, lines }
@@ -273,7 +290,7 @@ export default function FastStockInModal({
       rewrite = true
     }
     if (initialProduct) {
-      opened = { ...opened, ...entryFor(initialProduct, opened.mode) }
+      opened = { ...opened, ...entryFor(initialProduct, opened.mode), editingKey: '' }
       if (!stored) pristine = { ...pristine, ...entryFor(initialProduct, opened.mode) }
     }
     const submissions = restoreReceivingSubmissions(storedRaw, opened.lines)
@@ -317,9 +334,13 @@ export default function FastStockInModal({
   const unitCost = String(costEntry.value('unitCost', protectedUnitCost, ''))
   const setUnitCost = (next: string) => { costEntry.write('unitCost', next); setProtectedUnitCost(next) }
   const [sellingPrice, setSellingPrice] = useState(init.draft.sellingPrice)
+  const [wholesalePrice, setWholesalePrice] = useState(init.draft.wholesalePrice)
+  const [freeUnits, setFreeUnits] = useState(init.draft.freeUnits)
   const [expiryDate, setExpiryDate] = useState(init.draft.expiryDate)
-  // Sticky across lines: a five-product damaged removal types its reason and tag once.
+  // Add: sticky across lines, typed once. Remove and Set: this line's own Reason and Note, empty again for the next one (one tap takes the line above).
   const [reason, setReason] = useState(init.draft.reason)
+  const [savedReason, setSavedReason] = useState(init.draft.savedReason)
+  const [kindRefusals, setKindRefusals] = useState(0)
   const [conditionTag, setConditionTag] = useState(init.draft.conditionTag)
   const [batchChoice, setBatchChoice] = useState<LotChoice>(init.draft.batchChoice)
   const [createPayload, setCreatePayload] = useState<Record<string, unknown> | null>(init.draft.createPayload)
@@ -331,7 +352,7 @@ export default function FastStockInModal({
 
   // ---- the session's lines ----
   const [received, setReceived] = useState<StockSessionLine[]>(init.draft.lines)
-  const [editingKey, setEditingKey] = useState('')
+  const [editingKey, setEditingKey] = useState(init.draft.editingKey || '')
   const [freeEditKey, setFreeEditKey] = useState('')
   const [linesInvalidKey, setLinesInvalidKey] = useState('')
   const [supplierRefused, setSupplierRefused] = useState(false)
@@ -377,6 +398,9 @@ export default function FastStockInModal({
   const pendingLines = received.filter((line) => line.status !== 'saved')
   overlayReceivingProductAttempts(user?.id, submissionsRef.current, received)
   const detailsLocked = receivingDetailsLocked(submissionsRef.current, received)
+  const editedLine = editingKey ? received.find((line) => line.key === editingKey) : undefined
+  // Beside sent lines only one that the server let go again (stockRuleAsk) can be open in the row, and that one may be changed.
+  const entryLocked = detailsLocked && !(editedLine && !receivingDetailsLocked(submissionsRef.current, [editedLine]))
   const submissionLockCode = pendingLines.map(line => productCreationRefusal(submissionsRef.current, line)).find(Boolean) || 'receiving_submission_locked'
   const destinationInvalid = (mode === 'add' && !activeReceivingDestination(branchId, receivingBranchOptions))
     || receivingDestinationRefusal(branchId, receivingBranchOptions, pendingLines, submissionsRef.current) === 'receiving_branch_inactive'
@@ -396,6 +420,14 @@ export default function FastStockInModal({
     if (mode === 'add' && !activeReceivingDestination(next, receivingBranchOptions)) return
     setBranchId(next)
   }
+  // Opened before the branches were read: it takes the one it would have opened with.
+  useEffect(() => {
+    if (branchId || !receivingBranchOptions.length) return
+    const first = receivingBranchOptions.find((option) => String(option.value) === String(defaultBranchId ?? '')) || receivingBranchOptions[0]
+    init.pristine = { ...init.pristine, branchId: String(first.value) }
+    setBranchId(String(first.value))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [branchId, receivingBranchOptions])
   const currentStep: StockSessionStep = steps.includes(step) && (step === 'items' || pendingLines.length > 0) ? step : 'items'
 
   const currentDraft = (lines: StockSessionLine[] = received): StockSessionDraft & { receivingSubmissions?: ReceivingSubmissions } => {
@@ -403,8 +435,8 @@ export default function FastStockInModal({
     return {
       version: 2, sessionId: sessionIdRef.current, mode, step: currentStep, brand, branchId, receivedDate, supplier,
       paymentStatus, creditDueDate, paidAmount, query, picked, quantity, unitCost: protectedUnitCost,
-      sellingPrice, expiryDate, reason, conditionTag, batchChoice, createPayload, createRequestId, scannedBarcode,
-      createdProductIds, lines,
+      sellingPrice, wholesalePrice, freeUnits, expiryDate, savedReason, reason, conditionTag, batchChoice, createPayload, createRequestId, scannedBarcode,
+      createdProductIds, lines, ...(editingKey && picked ? { editingKey } : {}),
       ...(receivingDetailsLocked(submissionsRef.current, lines) || Object.keys(submissionsRef.current.products).length ? { receivingSubmissions: retainReceivingSubmissions(submissionsRef.current, lines) } : {}),
     }
   }
@@ -421,7 +453,7 @@ export default function FastStockInModal({
     if (current) autosaveCancelRef.current = scheduleWorkDraftWrite<StockSessionDraft>(fastStockInDraftKey, currentDraft())
   },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [mode, currentStep, brand, branchId, receivedDate, supplier, paymentStatus, creditDueDate, paidAmount, query, picked, quantity, protectedUnitCost, sellingPrice, expiryDate, reason, conditionTag, batchChoice, createPayload, createRequestId, scannedBarcode, createdProductIds, received, user])
+    [mode, currentStep, brand, branchId, receivedDate, supplier, paymentStatus, creditDueDate, paidAmount, query, picked, quantity, protectedUnitCost, sellingPrice, wholesalePrice, freeUnits, expiryDate, savedReason, reason, conditionTag, batchChoice, createPayload, createRequestId, scannedBarcode, createdProductIds, received, user])
   useEffect(() => () => autosaveCancelRef.current(), [])
 
   // A locked session (another tab signed in or out) shows the message; the same
@@ -458,7 +490,7 @@ export default function FastStockInModal({
   // server-side); until the index is ready the server text search answers.
   const searchIndexGeneration = useProductSearchIndex()
   const candidateRequest = (text: string, page: number) => ({
-    ...productSearchRequest(text).params,
+    ...productSearchSendParams(text),
     page,
     pageSize: CANDIDATE_PAGE_SIZE,
     ...(brand.trim() ? { brand: brand.trim() } : {}),
@@ -478,7 +510,7 @@ export default function FastStockInModal({
         setCandidateTotal(Number(payload?.total ?? items.length) || items.length)
         setSearchCompleteFor(text)
       } catch { /* suggestions only -- typing again retries */ }
-    }, 200)
+    }, productSearchDelay(text, 200))
     return () => window.clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, picked, selectedGroup, brand, searchIndexGeneration])
@@ -531,6 +563,9 @@ export default function FastStockInModal({
     return () => window.removeEventListener('keydown', onEscape, true)
   })
 
+  // A new received date carries a cost: on a higher Set it is offered only to a person who may add stock with cost (the server's rule too).
+  const newDateOffered = mode === 'add' || (mode === 'set' && canReceive && canEditCosts)
+
   // ---- received dates (lots) of the picked product at the session branch ----
   useEffect(() => {
     if (!lotsKey) { setBatchOptions([]); setLotsFailed(false); setLotsLoadedFor(''); return }
@@ -546,7 +581,7 @@ export default function FastStockInModal({
         pendingBatchRestoreRef.current = null
         const choices = sessionLotChoices(mode, lots, supplier)
         if (typeof restore === 'number' && choices.some((lot) => Number(lot.id) === restore)) setBatchChoice(restore)
-        else if (restore === 'new' && mode === 'add') setBatchChoice('new')
+        else if (restore === 'new' && newDateOffered) setBatchChoice('new')
         else setBatchChoice(defaultLotChoice({ mode, choices, sheetBatchId: sheetBatchRef.current, sharedDate: receivedDate }))
         sheetBatchRef.current = null
       })
@@ -566,7 +601,8 @@ export default function FastStockInModal({
   // The shared Supplier narrows Remove/Set lots; a lot it filters out is not kept.
   useEffect(() => {
     if (!lotsReady || !lotsKey || mode === 'add') return
-    const valid = typeof batchChoice === 'number' ? lotChoices.some((lot) => Number(lot.id) === batchChoice) : (batchChoice === 'none' && !lotChoices.length)
+    const valid = typeof batchChoice === 'number' ? lotChoices.some((lot) => Number(lot.id) === batchChoice)
+      : batchChoice === 'new' ? newDateOffered : !lotChoices.length
     if (!valid) setBatchChoice(defaultLotChoice({ mode, choices: lotChoices, sharedDate: receivedDate }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lotChoices, lotsReady])
@@ -601,6 +637,12 @@ export default function FastStockInModal({
   const setPreview = mode === 'set' && chosenLot ? scopedSetPreviewForLot(quantity, chosenLot, branchQuantity) : null
   // Loss rule (24 Sep): only a Set that LOWERS the received date may be tagged.
   const setLowers = Boolean(setPreview?.valid && setPreview.delta < 0)
+  const entryTag = mode === 'set' && !setLowers ? '' : conditionTag
+  // Reason and Note for this line. A Set without a figure, or before its received dates are here, shows the Note, which every changed figure needs.
+  const entryAsks = !picked ? null : withServerAsk(mode === 'set' && (quantity.trim() === '' || !lotsReady) ? 'note'
+    : stockKindNoteAsks({ mode, from: branchQuantity, to: setPreview ? setPreview.afterBranchQuantity : Number(quantity), conditionTag: entryTag }), editedLine?.asked)
+  const kindRefusal = stockKindNoteRefusal({ reason: savedReason, note: reason }, entryAsks)
+  const lineAbove = received.find((line) => line.key !== editingKey)
   const duplicateRows = useMemo(() => received.map((line) => ({ ...line, name: line.productName, barcode: line.product.barcode })), [received])
 
   let refusal: LineEntryRefusal | null = lineEntryRefusal({
@@ -610,38 +652,43 @@ export default function FastStockInModal({
   if (!refusal && picked && lotsKey && !lotsReady) refusal = { key: 'loading', fallback: 'Loading...', field: 'lot' }
   if (!refusal && picked && lotsKey && lotsFailed) refusal = { key: 'batches_load_failed', fallback: 'Could not load received dates.', field: 'lot' }
   if (!refusal && picked && mode === 'set' && batchChoice === 'none' && Number(quantity) > branchQuantity) {
-    // Without a dated lot a Set can only lower the branch; raising is a receipt (Add).
-    refusal = { key: 'no_batches_for_branch', fallback: 'No received dates for this branch', field: 'lot' }
+    // Without a dated lot a Set can only lower the branch; a higher figure needs a date for its units.
+    refusal = newDateOffered ? { key: 'stock_date_required', fallback: 'Choose the received date.', field: 'lot' }
+      : { key: 'no_batches_for_branch', fallback: 'No received dates for this branch', field: 'lot' }
   }
+  if (!refusal && editedLine?.asked?.includes('date') && batchChoice === 'none') refusal = { key: 'stock_date_required', fallback: 'Choose the received date.', field: 'lot' }
   const refusalMessage = refusal
     ? (refusal.gate
       ? tr(STOCK_RECEIPT_GATE_KEYS[refusal.gate], STOCK_RECEIPT_GATE_FALLBACKS[refusal.gate])
       : Object.entries(refusal.params || {}).reduce((text, [name, value]) => text.replace(`{${name}}`, String(value)), tr(refusal.key, refusal.fallback)))
     : ''
-  // Ring a control for the receipt gate (it names the control to fix) or after a refused Add.
-  const invalidField = refusal && (addAttempted || (picked && refusal.gate)) ? refusal.field : null
+  // Nothing is red before Add or Next was refused.
+  const invalidField = refusal && addAttempted ? refusal.field : null
 
   // What clearing the row would throw away: typed values, as opposed to what picking the product (or loading the line
   // being edited) filled in. A scan asks this before it clears a picked item.
-  const editedLine = editingKey ? received.find((line) => line.key === editingKey) : undefined
   const entryHasTypedValues = Boolean(picked) && lineEntryHasTypedValues(
-    { quantity, unitCost, sellingPrice, expiryDate, holdsNewProduct: !editedLine && Boolean(createPayload) },
+    { quantity, unitCost, sellingPrice, wholesalePrice, freeUnits, expiryDate, ...(mode === 'add' ? {} : { savedReason, note: reason }), holdsNewProduct: !editedLine && Boolean(createPayload) },
     editedLine
-      ? { quantity: String(editedLine.quantity), unitCost: canViewCosts ? editedLine.unitCost : '', sellingPrice: editedLine.sellingPrice, expiryDate: editedLine.expiryDate }
+      ? { quantity: String(editedLine.quantity), unitCost: canViewCosts ? editedLine.unitCost : '', sellingPrice: editedLine.sellingPrice, wholesalePrice: editedLine.wholesalePrice, freeUnits: freeText(editedLine), expiryDate: editedLine.expiryDate, ...(mode === 'add' ? {} : { savedReason: editedLine.savedReason, note: editedLine.reason }) }
       : picked ? entryFor(picked, mode) : {},
   )
 
+  const clearKindNote = () => { setSavedReason(''); setReason(''); setKindRefusals(0) }
   const resetLine = () => {
     setPicked(null)
     setQuery('')
     setQuantity(mode === 'set' ? '' : '1')
     setUnitCost('')
     setSellingPrice('')
+    setWholesalePrice('')
+    setFreeUnits('')
     setExpiryDate('')
     setScannedBarcode('')
     setCreatePayload(null)
     setCreateRequestId('')
     setAddAttempted(false)
+    if (mode !== 'add') clearKindNote()
     pendingBatchRestoreRef.current = null
     setBatchChoice(mode === 'add' ? 'new' : 'none')
     setSearchFocusRequest((count) => count + 1)
@@ -653,6 +700,8 @@ export default function FastStockInModal({
     if (entry.quantity !== undefined) setQuantity(entry.quantity)
     if (entry.unitCost !== undefined) setUnitCost(entry.unitCost)
     if (entry.sellingPrice !== undefined) setSellingPrice(entry.sellingPrice)
+    if (entry.wholesalePrice !== undefined) setWholesalePrice(entry.wholesalePrice)
+    if (entry.freeUnits !== undefined) setFreeUnits(entry.freeUnits)
     if (entry.expiryDate !== undefined) setExpiryDate(entry.expiryDate)
     if (entry.createPayload !== undefined) setCreatePayload(entry.createPayload)
     if (entry.createRequestId !== undefined) setCreateRequestId(entry.createRequestId)
@@ -668,10 +717,14 @@ export default function FastStockInModal({
     applyEntry({
       picked: line.product, query: line.productName, quantity: String(line.quantity),
       unitCost: canViewCosts ? line.unitCost : '',
-      sellingPrice: line.sellingPrice, expiryDate: line.expiryDate, createPayload: line.createPayload || null,
+      sellingPrice: line.sellingPrice, wholesalePrice: line.wholesalePrice ?? '', freeUnits: freeText(line), expiryDate: line.expiryDate, createPayload: line.createPayload || null,
       createRequestId: line.createRequestId || '', scannedBarcode: '',
     })
     setReason(line.reason)
+    setSavedReason(line.savedReason)
+    // A line stopped at Next opens with what is missing marked.
+    setKindRefusals(line.key === linesInvalidKey ? 1 : 0)
+    setAddAttempted(line.key === linesInvalidKey)
     setConditionTag(line.conditionTag || '')
     // Parked: the lots effect is about to re-key on this product.
     pendingBatchRestoreRef.current = line.batchChoice
@@ -710,8 +763,24 @@ export default function FastStockInModal({
     closeCandidateOptions()
   }
 
+  // One product under the name: its window opens at once. Several: they are chosen from first.
+  const openGroup = (key: string) => {
+    const group = candidateGroups.find((entry) => entry.key === key)
+    if (!group) return
+    const choices = group.sellableItems.length ? group.sellableItems : group.items
+    if (choices.length === 1) pick(choices[0] as unknown as ProductCandidate)
+    else setSelectedGroup(group)
+  }
+
+  const changeSupplier = (next: SupplierChoice) => {
+    setSupplier(next)
+    if (supplierRefused && next.supplierName.trim()) { setSupplierRefused(false); setLinesInvalidKey('') }
+  }
+
   const changeMode = (next: StockMode) => {
-    if (lockMode || saving || modeSwitchBlocked(received) || next === mode) return
+    if (lockMode || saving || ownerDiffers || modeSwitchBlocked(received) || next === mode) return
+    // The reason of a receipt is not the note of a removal, nor the other way round.
+    if (mode === 'add' || next === 'add') clearKindNote()
     setModeState(next)
     setStep('items')
     setQuantity(next === 'set' ? '' : '1')
@@ -732,7 +801,7 @@ export default function FastStockInModal({
 
   const addLine = () => {
     if (saving) return
-    if (detailsLocked) { notify(stockFailureText({ code: submissionLockCode }, tr, ''), 'error'); return }
+    if (entryLocked) { notify(stockFailureText({ code: submissionLockCode }, tr, ''), 'error'); return }
     if (refusal || !picked) {
       setAddAttempted(true)
       notify(refusalMessage || tr('fast_stockin_pick_product', 'Pick a product first'), 'error')
@@ -744,20 +813,23 @@ export default function FastStockInModal({
       if (duplicate.row.status !== 'saved') editLine(duplicate.row as unknown as StockSessionLine)
       return
     }
+    // The fields turn red, say what is missing and take the focus themselves.
+    if (kindRefusal) { setKindRefusals((count) => count + 1); return }
     const qty = Math.floor(Number(quantity.trim() || 0)) || 0
     const editingLine = editingKey ? received.find((line) => line.key === editingKey) : undefined
-    // The free row belongs to the item: an edit of the paid row keeps it.
-    const free = mode === 'add' ? editingLine?.freeQuantity || 0 : 0
+    const free = mode !== 'add' ? 0 : canFree ? wholeUnits(freeUnits) : editingLine?.freeQuantity || 0
     // Kept on a Qty 0 item too: its free row shows it; the wire sends 0 (lineWireUnitCost).
-    const lineCost = mode !== 'add' ? '' : unitCost.trim()
-    const linePrice = mode === 'add' ? sellingPrice.trim() : ''
+    const lineCost = mode === 'add' || (mode === 'set' && batchChoice === 'new') ? unitCost.trim() : ''
+    const linePrice = mode === 'add' ? sellingPrice.trim() : '', lineWholesale = mode === 'add' ? wholesalePrice.trim() : ''
     // A product made in this session is created with the price and cost the line shows.
     const heldPayload = createPayload ? {
       ...createPayload,
       ...(linePrice !== '' ? { selling_price_usd: Number(linePrice) } : {}),
+      ...(lineWholesale !== '' || createPayload.wholesale_price_usd ? { wholesale_price_usd: Number(lineWholesale) } : {}),
       ...(canEditCosts && lineCost !== '' && qty > 0 ? { cost_price_usd: Number(lineCost) } : {}),
     } : null
-    const product: ProductCandidate = heldPayload && linePrice !== '' ? { ...picked, selling_price_usd: Number(linePrice) } : picked
+    const product: ProductCandidate = !heldPayload ? picked : { ...picked,
+      ...(linePrice !== '' ? { selling_price_usd: Number(linePrice) } : {}), ...(lineWholesale !== '' ? { wholesale_price_usd: Number(lineWholesale) } : {}) }
     const next: StockSessionLine = {
       key: editingKey || `${picked.id || 'new'}-${Date.now()}`,
       requestId: (editingKey ? received.find((line) => line.key === editingKey)?.requestId : '') || createClientRequestId('stockline'),
@@ -768,17 +840,21 @@ export default function FastStockInModal({
       freeQuantity: free,
       unitCost: lineCost,
       sellingPrice: linePrice,
+      wholesalePrice: lineWholesale,
       freeGoods: false,
       expiryDate: mode === 'add' ? expiryDate : '',
       batchChoice,
       batchLabel: lotLabelFor(batchChoice),
       ...(mode === 'add' && String(chosenLot?.supplier_name || '').trim() ? { lotSupplierName: String(chosenLot?.supplier_name).trim() } : {}),
+      ...(mode === 'add' && chosenLot?.source_known === false ? { lotSourceKnown: false } : {}),
       ...(mode === 'set' && chosenLot ? { setScope: 'lot' as const } : {}),
       ...(mode !== 'add' && chosenLot ? { expectedLotQuantity: Number(chosenLot.quantity) || 0 } : {}),
+      savedReason: entryAsks === 'reason-note' ? savedReason : '',
       reason: reason.trim(),
-      conditionTag: mode === 'set' && !setLowers ? '' : conditionTag,
+      conditionTag: entryTag,
       createdProduct: Boolean(heldPayload) || createdProductIds.includes(String(picked.id)),
       ...(heldPayload ? { createPayload: heldPayload, createRequestId } : {}),
+      ...(editingLine?.asked ? { asked: editingLine.asked } : {}),
       status: 'queued',
       detail: '',
     }
@@ -849,7 +925,7 @@ export default function FastStockInModal({
     const openingQuantity = Math.max(0, Math.floor(Number(payload.stock_quantity) || 0))
     const product: ProductCandidate = {
       id: '', name, barcode: String(held.barcode || '') || null, brand: String(held.brand || brand || '') || null,
-      selling_price_usd: held.selling_price_usd as number | undefined, cost_price_usd: held.cost_price_usd as number | undefined,
+      selling_price_usd: held.selling_price_usd as number | undefined, wholesale_price_usd: held.wholesale_price_usd as number | undefined, cost_price_usd: held.cost_price_usd as number | undefined,
       stock_quantity: 0, branch_stock: [],
     }
     const requestId = createClientRequestId('product')
@@ -859,7 +935,7 @@ export default function FastStockInModal({
     assertReceivingOwner()
     applyEntry({
       picked: product, query: name, quantity: canReceive ? String(openingQuantity || 1) : '0',
-      unitCost: canViewCosts && held.cost_price_usd != null ? String(held.cost_price_usd) : '', sellingPrice: priceText(held.selling_price_usd),
+      unitCost: canViewCosts && held.cost_price_usd != null ? String(held.cost_price_usd) : '', sellingPrice: priceText(held.selling_price_usd), wholesalePrice: wholesaleText(held.wholesale_price_usd), freeUnits: '',
       expiryDate: String(held.expiry_date || ''), createPayload: held, createRequestId: requestId, scannedBarcode: '',
     })
     setBatchChoice('new')
@@ -951,6 +1027,14 @@ export default function FastStockInModal({
     return key ? tr(key, fallback) : actorGuardText(error) || stockFailureText(error, tr, fallback)
   }
 
+  // Refused by the stock rule, the line may be changed and sent again; after any other failure its request stays word for word, because it may have moved stock.
+  const refusedLine = (lines: StockSessionLine[], key: string, failure: unknown): StockSessionLine[] => {
+    const detail = failureText(failure, tr('error', 'Error')), ask = stockRuleAsk(failure)
+    if (!ask) return applyLineOutcome(lines, key, { status: 'error', detail, needsRemoval: stockLineNeedsRemoval(failure) })
+    releaseReceivingRequest(submissionsRef.current, key)
+    return lines.map((line) => (line.key === key ? askedLine(line, ask, detail) : line))
+  }
+
   // Fallback: one POST per line, reached only when the batched route 404s (old Worker).
   const performCommitSequential = async (pending: StockSessionLine[], start: StockSessionLine[]): Promise<{ failed: number; lines: StockSessionLine[] }> => {
     let failed = 0
@@ -969,11 +1053,7 @@ export default function FastStockInModal({
       } catch (error) {
         if (!isActorWriteIdentityCurrent(receivingIdentity)) return { failed, lines }
         failed += 1
-        lines = applyLineOutcome(lines, line.key, {
-          status: 'error',
-          detail: failureText(error, tr('error', 'Error')),
-          needsRemoval: stockLineNeedsRemoval(error),
-        })
+        lines = refusedLine(lines, line.key, error)
       }
       persistSessionDraft(lines)
       setReceived(lines)
@@ -1073,11 +1153,7 @@ export default function FastStockInModal({
             lines = applyLineOutcome(lines, line.key, { status: 'queued', detail: '' })
           } else {
             failed += 1
-            lines = applyLineOutcome(lines, line.key, {
-              detail: failureText(result, tr('error', 'Error')),
-              status: 'error',
-              needsRemoval: stockLineNeedsRemoval(result),
-            })
+            lines = refusedLine(lines, line.key, result)
           }
         }
         persistSessionDraft(lines)
@@ -1116,6 +1192,12 @@ export default function FastStockInModal({
     if (saved > 0) notify(tr('stock_session_completed', 'Received {count} stock-in line(s) successfully.').replace('{count}', String(saved)))
     if (failed) {
       onDone()
+      // The first line the server asked something of opens with that field marked.
+      const asked = lines.find((line) => line.status === 'queued' && line.detail && line.asked?.length)
+      if (asked) {
+        refuseLines({ key: asked.key, messageKey: '', fallback: asked.detail, field: asked.asked?.at(-1) === 'date' ? 'date' : 'words' }, lines)
+        return
+      }
       setStep(requestFailure === 'supplier_total_mismatch' ? 'payment' : 'items')
       notify(tr('stock_session_partial', '{n} line(s) could not be saved. Fix them and complete again.').replace('{n}', String(failed)), 'error')
       return
@@ -1158,26 +1240,31 @@ export default function FastStockInModal({
   const stepIndex = steps.indexOf(currentStep)
   const goBack = stepIndex > 0 ? () => setStep(steps[stepIndex - 1]) : undefined
   // The item to fix goes back to Items, marked; an empty item opens its free row.
-  const refuseLines = (linesRefusal: SessionLinesRefusal) => {
+  const refuseLines = (linesRefusal: SessionLinesRefusal, lines: readonly StockSessionLine[] = received) => {
     setLinesInvalidKey(linesRefusal.key)
     if (linesRefusal.field === 'qty') setFreeEditKey(linesRefusal.key)
     setSupplierRefused(linesRefusal.field === 'supplier')
+    // The item opens with what it lacks marked, unless that would drop something typed in the row.
+    const lacking = (linesRefusal.field === 'words' || linesRefusal.field === 'date') && !entryHasTypedValues ? lines.find((line) => line.key === linesRefusal.key) : undefined
+    if (lacking) { editLine(lacking); setKindRefusals(1); setAddAttempted(linesRefusal.field === 'date') }
     setStep('items')
-    notify(tr(linesRefusal.messageKey, linesRefusal.fallback), 'error')
+    notify(linesRefusal.messageKey ? tr(linesRefusal.messageKey, linesRefusal.fallback) : linesRefusal.fallback, 'error')
   }
+  const linesGate = () => kindNoteLinesRefusal(received, branchId, (key) => Boolean(submissionsRef.current.requests[key]))
+    ?? sessionLinesRefusal(received, { supplierName: supplier.supplierName, supplierHidden: !canViewSupplier(user) })
   const goNext = () => {
     if (saving) return
     if (refuseDestination(pendingLines)) return
     if (currentStep === 'items') {
       if (!pendingLines.length) { if (received.length) finishSession(); return }
       if (!(Number(branchId) > 0)) { notify(tr('fast_stockin_pick_branch', 'Pick a branch'), 'error'); return }
-      const linesRefusal = sessionLinesRefusal(received, { supplierName: supplier.supplierName })
+      const linesRefusal = linesGate()
       if (linesRefusal) { refuseLines(linesRefusal); return }
       setStep(steps[1])
       return
     }
     if (currentStep === 'payment') {
-      const linesRefusal = sessionLinesRefusal(received, { supplierName: supplier.supplierName })
+      const linesRefusal = linesGate()
       if (linesRefusal) { refuseLines(linesRefusal); return }
       if (paymentRefusal) {
         notify(paymentRefusal === 'fast_stockin_credit_due'
@@ -1188,6 +1275,9 @@ export default function FastStockInModal({
       setStep('review')
       return
     }
+    // A draft can open on this step with items from before Reason and Note were asked.
+    const linesRefusal = linesGate()
+    if (linesRefusal) { refuseLines(linesRefusal); return }
     void performCommit()
   }
 
@@ -1237,8 +1327,10 @@ export default function FastStockInModal({
       label: `${batchDisplayLabel(lot, tr('batch', 'Received date'))} · ${lot.quantity}${mode === 'add' && lot.supplier_name ? ` · ${lot.supplier_name}` : ''}`,
     })
     if (mode === 'add') return [{ value: 'new', label: newLabel }, ...lotChoices.map(lotRow)]
-    if (!lotChoices.length) return [{ value: 'none', label: `${tr('stock_set_branch_total', 'Branch total')} · ${branchQuantity}`, disabled: true }]
-    return lotChoices.map(lotRow)
+    // Dates that exist first: a new delivery goes in with Add, not with a count.
+    const newDate = newDateOffered ? [{ value: 'new', label: newLabel }] : []
+    if (!lotChoices.length) return [{ value: 'none', label: `${tr('stock_set_branch_total', 'Branch total')} · ${branchQuantity}`, disabled: true }, ...newDate]
+    return [...lotChoices.map(lotRow), ...newDate]
   })()
 
   const onLot = (value: string) => {
@@ -1392,11 +1484,9 @@ export default function FastStockInModal({
                 brandOptions={brandOptions || fallbackBrands || []}
                 onRequestBrands={ensureBrands}
                 supplier={supplier}
-                onSupplier={(next) => {
-                  setSupplier(next)
-                  if (supplierRefused && next.supplierName.trim()) { setSupplierRefused(false); setLinesInvalidKey('') }
-                }}
-                showSupplier={mode === 'add' || canViewSupplier(user)}
+                onSupplier={changeSupplier}
+                showSupplier={mode === 'add' || batchChoice === 'new' || canViewSupplier(user)}
+                supplierRequired={mode === 'add' || batchChoice === 'new'}
                 supplierInvalid={invalidField === 'supplier' || (supplierRefused && !supplier.supplierName.trim())}
                 branchId={branchId}
                 onBranch={changeBranch}
@@ -1412,7 +1502,7 @@ export default function FastStockInModal({
                 tr={tr}
                 packLookup={packLookup}
                 mode={mode}
-                busy={editLocked || detailsLocked}
+                busy={editLocked || entryLocked}
                 searchInputRef={searchInputRef}
                 query={query}
                 onQuery={(text) => { setQuery(text); setPicked(null); setScannedBarcode(''); setCreatePayload(null) }}
@@ -1420,7 +1510,7 @@ export default function FastStockInModal({
                 total={Math.max(candidateTotal, candidateGroups.length)}
                 onMore={candidateGroups.length < candidateTotal ? () => { void loadMoreCandidates() } : null}
                 moreBusy={candidateMoreBusy}
-                onOpenGroup={(key) => { const group = candidateGroups.find((entry) => entry.key === key); if (group) setSelectedGroup(group) }}
+                onOpenGroup={openGroup}
                 createText={createText}
                 onCreate={openCreate}
                 onScan={(value) => {
@@ -1433,10 +1523,18 @@ export default function FastStockInModal({
                 onScanMoved={() => notify(tr('scan_moved_to_search', 'Barcode moved to search'), 'info')}
                 hasTypedValues={entryHasTypedValues}
                 onScanKept={() => notify(tr('stock_session_scan_finish_item', 'Add or clear this item first'), 'warning')}
-                picked={picked}
+                // While sent lines hold the session, or another account signed in, the window would only stand over the page's own message and buttons.
+                picked={entryLocked || ownerDiffers ? null : picked}
+                covered={reasonsOpen}
+                onMinimize={onMinimize ? preserveAndMinimize : undefined}
+                modes={lockMode || createPayload || modeSwitchBlocked(received) ? null : <StockModeTabs mode={mode} onModeChange={changeMode} disabled={editLocked || !lotsReady} tr={tr} />}
+                receivedDate={receivedDate}
+                // One date holds for every new delivery of the session: with others in the list it is changed on the page, where that is said.
+                onReceivedDate={detailsLocked || received.some((line) => line.key !== editingKey && line.batchChoice === 'new') ? undefined : setReceivedDate}
                 pickedStock={branchQuantity}
+                pickedBranch={branchOptions.length > 1 ? String(branchOptions.find((option) => String(option.value) === branchId)?.label || '') : ''}
                 pickedIsNew={Boolean(createPayload) || (picked ? createdProductIds.includes(String(picked.id)) : false)}
-                onClearPick={() => { setEditingKey(''); resetLine() }}
+                onClearPick={() => { setEditingKey(''); resetLine(); init.pristine = { ...init.pristine, ...emptyEntry(mode) } }}
                 quantity={quantity}
                 onQuantity={setQuantity}
                 unitCost={unitCost}
@@ -1446,22 +1544,32 @@ export default function FastStockInModal({
                 canReceive={canReceive}
                 sellingPrice={sellingPrice}
                 onSellingPrice={setSellingPrice}
+                wholesalePrice={wholesalePrice}
+                onWholesalePrice={setWholesalePrice}
                 canEditPrice={canEditPrice || Boolean(createPayload)}
+                freeUnits={freeUnits}
+                onFreeUnits={canFree ? setFreeUnits : null}
                 expiryDate={expiryDate}
                 onExpiryDate={setExpiryDate}
                 lotOptions={lotOptions}
                 lotValue={String(batchChoice)}
+                lotNeeded={mode === 'add' || (mode === 'set' && quantity.trim() !== '' && (setPreview ? setPreview.delta : Number(quantity) - branchQuantity) > 0)}
                 onLot={onLot}
                 conditionTag={conditionTag}
                 onConditionTag={setConditionTag}
                 tagDisabled={mode === 'set' && !setLowers}
+                kindNote={entryAsks ? {
+                  asks: entryAsks, value: { reason: savedReason, note: reason }, refusals: kindRefusals, above: lineAbove ? { reason: lineAbove.savedReason, note: lineAbove.reason } : null,
+                  onChange: (next) => { setSavedReason(next.reason); setReason(next.note) },
+                } : null}
                 reason={reason}
                 onReason={setReason}
                 savedReasons={savedReasons}
                 onManageReasons={canEditReasons ? () => setReasonsOpen(true) : undefined}
+                supplier={mode === 'add' || batchChoice === 'new' ? { value: supplier, onChange: changeSupplier, invalid: invalidField === 'supplier' } : null}
                 onAdd={addLine}
                 editing={Boolean(editingKey)}
-                refusal={refusal ? refusalMessage : null}
+                refusal={refusal ? refusalMessage : kindRefusal ? tr(kindRefusal, kindRefusal) : null}
                 invalidField={invalidField}
               />
               <StockSessionItems
@@ -1473,7 +1581,7 @@ export default function FastStockInModal({
                 editingKey={editingKey}
                 freeEditKey={freeEditKey}
                 invalidKey={linesInvalidKey}
-                canFree={canReceive && canEditCosts}
+                canFree={canFree}
                 onEdit={editLine}
                 onRemove={removeLine}
                 onFree={(key) => setFreeEditKey(key || '')}

@@ -60,6 +60,33 @@
 #                 audit row and aborts if the swap matched nothing; then the row is read
 #                 back. The switch input is read from the run's event payload. The log
 #                 carries the switch name, the old and new state and the epochs only.
+#   admin-way-back
+#                 lets an administrator who is locked out back in. On your own computer,
+#                 ops/scripts/admin-way-back.mjs makes a private one-time link and its
+#                 fingerprint; this task takes the fingerprint only and records it as a
+#                 password reset link of one active administrator, good for 60 minutes.
+#                 fingerprint: 64 lower-case hex characters. admin_id: empty when there is
+#                 only one active administrator. two_step: turn-off also clears two-step
+#                 sign-in and signs the account out. A DRY RUN unless apply is ticked.
+#                 With apply, one D1 batch ends the account's older reset links, inserts
+#                 the new one and writes the audit row, or changes nothing. The inputs are
+#                 read from the run's event payload. The log carries the number of
+#                 administrators, PASS/FAIL and problem codes only. Approve only a run you
+#                 started yourself, with your own fingerprint.
+#   database-copy the database move to Turso or back, through the Worker's own token-gated endpoint
+#                 (/api/internal/database-copy/*, switched on by the Worker secret DATABASE_COPY_OPERATOR_TOKEN,
+#                 which this job also holds as an environment secret of the same name). copy_mode, one per run:
+#                 status (reads only; waits while a copy runs; job_id may be empty while a move holds the lock), begin (needs direction and
+#                 actor_user_id; then waits up to 100 minutes, and compares a second
+#                 time by itself at minute 17 after the lock), resume, verify (then waits), abort, unlock (both
+#                 need actor_user_id) and open-old. A waiting run holds the production-deploy group: cancel it
+#                 before starting another task; the copy goes on in Cloudflare, and a cancelled run leaves no report
+#                 (run status for one). open-old opens the old D1 database
+#                 by hand when Turso cannot be reached: it works only while the config on main names D1 and the
+#                 live version does too, for the job that holds D1, and writes only with apply. Runs only from
+#                 refs/heads/main. The public log carries the mode, the job id, phase names, numbers, table names,
+#                 fixed refusal codes, PASS or FAIL, and at the end whether the shop is open and the one next step; what the
+#                 Worker returned is only in the encrypted file.
 #   branch-cutover
 #                 the Shop -> LC Store consolidation, driven through the Worker's own
 #                 token-gated endpoint (/api/internal/branch-cutover/*, switched on by the
@@ -141,9 +168,11 @@ on:
           - secret-names
           - settings-upsert
           - read-switch
+          - admin-way-back
           - branch-cutover
           - d1-physical-export
           - consistency
+          - database-copy
       mode:
         description: r2-apac-copy - verify-only (default; compares, writes nothing). copy and topup are refused once production is bound to the apac bucket. Before the switch - copy (mirrors; its prune deletes only DESTINATION keys the old bucket lacks) or verify-only (compares, writes nothing). After the switch - topup (copies missing or older objects; never overwrites newer, never prunes or deletes). No mode writes or deletes the old bucket. r2-old-retire - plan, expire or delete-bucket.
         required: true
@@ -179,8 +208,26 @@ on:
         required: false
         default: ''
         type: string
+      fingerprint:
+        description: admin-way-back only - the fingerprint printed by ops/scripts/admin-way-back.mjs (64 characters). Never paste the private link here.
+        required: false
+        default: ''
+        type: string
+      admin_id:
+        description: admin-way-back only - the id of the administrator. Leave empty when there is only one active administrator.
+        required: false
+        default: ''
+        type: string
+      two_step:
+        description: admin-way-back only - keep (two-step sign-in stays) or turn-off (the authenticator is lost; also signs the account out)
+        required: true
+        default: keep
+        type: choice
+        options:
+          - keep
+          - turn-off
       apply:
-        description: settings-upsert and read-switch only - tick to write. Unticked is a dry run that reads the current values and records the plan, and writes nothing.
+        description: settings-upsert, read-switch, admin-way-back and database-copy open-old only - tick to write. Unticked is a dry run that reads the current values and records the plan, and writes nothing.
         required: true
         default: false
         type: boolean
@@ -204,8 +251,34 @@ on:
         required: false
         default: ''
         type: string
+      copy_mode:
+        description: database-copy only - status (reads only; waits while a copy runs), begin, resume, verify, abort, unlock or open-old
+        required: true
+        default: status
+        type: choice
+        options:
+          - status
+          - begin
+          - resume
+          - verify
+          - abort
+          - unlock
+          - open-old
+      direction:
+        description: database-copy only - to-turso (the move) or to-d1 (the way back)
+        required: true
+        default: to-turso
+        type: choice
+        options:
+          - to-turso
+          - to-d1
+      job_id:
+        description: database-copy only - the job id printed by begin. Leave empty for status to find the one that holds the lock.
+        required: false
+        default: ''
+        type: string
       actor_user_id:
-        description: branch-cutover only - the id of the administrator the run acts as (inspect and start). Later steps use the actor recorded in the journal.
+        description: branch-cutover (inspect and start) and database-copy (begin, abort, unlock) - the id of the administrator the run acts as.
         required: false
         default: ''
         type: string
@@ -293,6 +366,8 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TURSO_DB_URL: ${{ secrets.TURSO_DB_URL }}
+          TURSO_CHECK_TOKEN: ${{ secrets.TURSO_CHECK_TOKEN }}
           OPS_QUERY: ${{ inputs.query }}
           OPS_OUT_DIR: ${{ runner.temp }}/ops-out
         run: node ops/scripts/ops-d1-export.mjs
@@ -590,6 +665,9 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TURSO_DB_URL: ${{ secrets.TURSO_DB_URL }}
+          TURSO_CHECK_TOKEN: ${{ secrets.TURSO_CHECK_TOKEN }}
+          TURSO_MIGRATE_TOKEN: ${{ secrets.TURSO_MIGRATE_TOKEN }}
           OPS_APPLY: ${{ inputs.apply }}
           OPS_OUT_DIR: ${{ runner.temp }}/ops-out
         run: node ops/scripts/ops-settings-upsert.mjs
@@ -645,6 +723,9 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TURSO_DB_URL: ${{ secrets.TURSO_DB_URL }}
+          TURSO_CHECK_TOKEN: ${{ secrets.TURSO_CHECK_TOKEN }}
+          TURSO_MIGRATE_TOKEN: ${{ secrets.TURSO_MIGRATE_TOKEN }}
           OPS_APPLY: ${{ inputs.apply }}
           OPS_OUT_DIR: ${{ runner.temp }}/ops-out
         run: node ops/scripts/ops-read-switch.mjs
@@ -654,6 +735,65 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ops-read-switch
+          path: ${{ runner.temp }}/ops-out/*.enc.json
+          retention-days: 3
+          if-no-files-found: ignore
+
+  admin-way-back:
+    name: admin-way-back
+    needs: gate
+    if: inputs.task == 'admin-way-back'
+    runs-on: windows-latest
+    environment: production
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check the confirm word
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if (-not [string]::Equals($env:CONFIRM, 'admin-way-back', [System.StringComparison]::Ordinal)) {
+            Write-Output '::error::Type admin-way-back in the confirm box to run this job.'
+            exit 1
+          }
+
+      - name: Check out
+        id: checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: cloudflare/package-lock.json
+
+      - name: Install packages (cloudflare)
+        working-directory: cloudflare
+        run: npm ci --no-audit --no-fund
+
+      # Reads fingerprint, admin_id and two_step from the event payload file, so none of them is in this step's env or
+      # its log. Logs the number of administrators, PASS/FAIL, problem codes and the encrypted file's size.
+      - name: Record the one-time link (a dry run unless apply is ticked)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TURSO_DB_URL: ${{ secrets.TURSO_DB_URL }}
+          TURSO_CHECK_TOKEN: ${{ secrets.TURSO_CHECK_TOKEN }}
+          TURSO_MIGRATE_TOKEN: ${{ secrets.TURSO_MIGRATE_TOKEN }}
+          OPS_APPLY: ${{ inputs.apply }}
+          OPS_OUT_DIR: ${{ runner.temp }}/ops-out
+        run: node ops/scripts/ops-admin-way-back.mjs
+
+      - name: Upload the encrypted files
+        if: always() && steps.checkout.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ops-admin-way-back
           path: ${{ runner.temp }}/ops-out/*.enc.json
           retention-days: 3
           if-no-files-found: ignore
@@ -768,6 +908,8 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TURSO_DB_URL: ${{ secrets.TURSO_DB_URL }}
+          TURSO_CHECK_TOKEN: ${{ secrets.TURSO_CHECK_TOKEN }}
           OPS_OUT_DIR: ${{ runner.temp }}/ops-out
         run: node ops/scripts/ops-d1-physical-export.mjs
 
@@ -824,6 +966,8 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TURSO_DB_URL: ${{ secrets.TURSO_DB_URL }}
+          TURSO_CHECK_TOKEN: ${{ secrets.TURSO_CHECK_TOKEN }}
           OPS_PACK: ${{ inputs.pack }}
           OPS_OUT_DIR: ${{ runner.temp }}/ops-out
         run: node ops/scripts/ops-consistency.mjs
@@ -833,6 +977,68 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ops-consistency
+          path: ${{ runner.temp }}/ops-out/*.enc.json
+          retention-days: 3
+          if-no-files-found: ignore
+
+  database-copy:
+    name: database-copy
+    needs: gate
+    if: inputs.task == 'database-copy' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    environment: production
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check the confirm word
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if (-not [string]::Equals($env:CONFIRM, 'database-copy', [System.StringComparison]::Ordinal)) {
+            Write-Output '::error::Type database-copy in the confirm box to run this job.'
+            exit 1
+          }
+
+      - name: Check out
+        id: checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: cloudflare/package-lock.json
+
+      - name: Install packages (cloudflare)
+        working-directory: cloudflare
+        run: npm ci --no-audit --no-fund
+
+      # One mode per run. The step stops 30 minutes before the job so the upload below still runs.
+      - name: Run the copy mode (token-gated endpoint, encrypted report)
+        timeout-minutes: 120
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DATABASE_COPY_OPERATOR_TOKEN: ${{ secrets.DATABASE_COPY_OPERATOR_TOKEN }}
+          OPS_COPY_MODE: ${{ inputs.copy_mode }}
+          OPS_COPY_DIRECTION: ${{ inputs.direction }}
+          OPS_COPY_JOB_ID: ${{ inputs.job_id }}
+          OPS_ACTOR_USER_ID: ${{ inputs.actor_user_id }}
+          OPS_APPLY: ${{ inputs.apply }}
+          WRANGLER_WRITE_LOGS: 'false'
+          OPS_OUT_DIR: ${{ runner.temp }}/ops-out
+        run: node ops/scripts/ops-database-copy.mjs
+
+      - name: Upload the encrypted files
+        if: always() && steps.checkout.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ops-database-copy
           path: ${{ runner.temp }}/ops-out/*.enc.json
           retention-days: 3
           if-no-files-found: ignore

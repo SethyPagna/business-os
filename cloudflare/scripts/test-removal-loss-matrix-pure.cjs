@@ -97,6 +97,12 @@ const MATRIX = {
       '(bulkDeleteEngine.ts only logs an audit row); a row of this shape ' +
       'with no cost is unknown, never priced from the catalog.',
   },
+  reconciliation_remove: {
+    verdict: 'not-loss',
+    writer: '(the September 2026 import only; no current writer)',
+    costed: 'n/a',
+    note: 'a correction of the recorded quantity to a count, not a business event.',
+  },
   sale: {
     verdict: 'not-loss',
     writer: 'routes/sales.ts',
@@ -155,11 +161,10 @@ const MATRIX = {
   },
   adjustment: {
     verdict: 'excluded-by-type',
-    writer: 'routes/products.ts writeOffStock (duplicate-product merge cleanup)',
+    writer: 'duplicate-product merge write-offs recorded before 27 Dec 2026',
     costed: 'n/a',
-    note: 'a NEGATIVE-quantity row folding a phantom duplicate catalog row ' +
-      'into its survivor, not destroyed goods. Excluded twice over: wrong ' +
-      'type, and removalLossMovementWhere\'s `quantity > 0` guard.',
+    note: 'a NEGATIVE-quantity row left as recorded; the merge now writes ' +
+      'write_off, which is a loss.',
   },
 }
 

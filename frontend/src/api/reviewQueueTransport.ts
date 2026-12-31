@@ -9,7 +9,8 @@ import { appendQuery, buildQueryString, type QueryParams } from './query.ts'
 // a queued write isn't part of the POS checkout critical path, so a
 // failed request while offline just surfaces as a normal error.
 
-export type PendingActionStatus = 'open' | 'approved' | 'rejected'
+/** `ended`: nobody waits for the answer any more (a discount whose order was sold otherwise, changed or closed). */
+export type PendingActionStatus = 'open' | 'approved' | 'rejected' | 'ended'
 
 export type PendingActionRow = {
   id: number

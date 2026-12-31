@@ -32,6 +32,8 @@ import { startVisibleInterval } from '../../utils/visibilityPolling.ts'
 import { FOREGROUND_RESUME_REASON } from '../../utils/permissionRefreshAccumulator.ts'
 import { planThrottledSyncReload } from '../../api/syncRuntime.ts'
 import { IMPORT_JOBS_SHARED_LIMIT, onImportJobPush } from '../../utils/importJobRefresh.ts'
+import ApprovalCard from './ApprovalCard.tsx'
+import { bellShowsApprovals, useWaitingApprovals } from './waitingApprovals.ts'
 import PaginationControls from './PaginationControls'
 import ChipRail, { RailChip } from './kit/ChipRail.tsx'
 import { chipIdOfKind, chipsWithAlerts, sectionOfChip } from './notificationKinds.ts'
@@ -854,7 +856,8 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
     }
   }, [loadSummary, notify, saveSettings, savingKey, settings, tr])
 
-  const activeAlertCount = Number(summary.unreadCount || 0)
+  const { waiting: waitingApprovals } = useWaitingApprovals()
+  const activeAlertCount = Number(summary.unreadCount || 0) + waitingApprovals.length
   // "As of 14:05": the counts can be up to 5 minutes old (owner, 11 Nov). Left out when the Worker sent no time; the device clock is never a stand-in.
   const asOfLine = stockAsOfText(olderAsOf([summary.generatedAt, ...Object.entries(fullSectionGeneratedAt).filter(([id]) => id in fullSectionItems).map(([, at]) => at)]), tr('notification_as_of', 'As of {time}', 'ត្រឹម {time}'))
   const refreshNow = useCallback(() => {
@@ -1021,7 +1024,15 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
     return () => window.clearTimeout(timer)
   }, [open, realertMinutes, seenTails, unlistedTails])
 
-  const badgeCount = open ? 0 : badgeVisibleCount + tailBadgeCount
+  // A request somebody waits for keeps its place on the badge until it is answered (ApprovalPopups.tsx reads the list).
+  const badgeCount = open ? 0 : badgeVisibleCount + tailBadgeCount + waitingApprovals.length
+
+  const approvalsHere = open && visibilityActive
+  useEffect(() => {
+    if (!approvalsHere) return undefined
+    bellShowsApprovals(true)
+    return () => bellShowsApprovals(false)
+  }, [approvalsHere])
 
   useEffect(() => {
     if (!openRequestId || !visibilityActive) return
@@ -1081,7 +1092,7 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
         always win over the persistent background chip beneath it.
       */}
       {open && typeof document !== 'undefined' ? createPortal((
-        <div ref={panelRef} className="fixed left-2 right-2 top-[4.75rem] z-[1010] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900 sm:left-auto sm:right-4 sm:top-16 sm:w-[min(92vw,24rem)] sm:max-w-[calc(100vw-1rem)]">
+        <div ref={panelRef} className="fixed left-2 right-2 top-[4.75rem] z-[1010] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900 sm:left-auto sm:right-[calc(1rem+env(safe-area-inset-right))] sm:top-16 sm:w-[min(92vw,24rem)] sm:max-w-[calc(100vw-1rem)]">
           <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 py-3 dark:border-slate-700 sm:px-4">
             <div className="min-w-0">
               <div className="text-sm font-semibold text-slate-900 dark:text-white">{tr('notifications', 'Notifications', 'ការជូនដំណឹង')}</div>
@@ -1166,13 +1177,24 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
               </div>
             ) : null}
 
-            {!loading && !loadFailed && !effectiveSections.length ? (
+            {!loading && !loadFailed && !effectiveSections.length && !waitingApprovals.length ? (
               <div className="rounded-xl border border-dashed border-slate-200 px-4 py-8 text-center text-sm text-slate-400 dark:border-slate-700">
                 {tr('no_active_notifications', 'No active notifications.', 'មិនមានការជូនដំណឹងកំពុងដំណើរការ។')}
               </div>
             ) : null}
 
             <div className="space-y-2.5">
+              {waitingApprovals.length ? (
+                <section className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-50/70 dark:border-slate-700 dark:bg-slate-800/40" data-notification-approvals>
+                  <div className="flex items-center gap-3 px-2.5 py-2.5 sm:px-3">
+                    <span className="inline-flex rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-500 dark:bg-slate-900 dark:text-slate-300">{waitingApprovals.length}</span>
+                    <span className="text-sm font-semibold text-slate-900 dark:text-white">{t('approvals')}</span>
+                  </div>
+                  <div className="divide-y divide-slate-200 border-t border-slate-200 bg-white px-3 dark:divide-slate-700 dark:border-slate-700 dark:bg-slate-900/60">
+                    {waitingApprovals.map((request) => <div key={request.id} className="flex py-3"><ApprovalCard request={request} /></div>)}
+                  </div>
+                </section>
+              ) : null}
               {effectiveSections.map((section) => {
                 const isCollapsed = collapsed[section.id] ?? DEFAULT_COLLAPSED[section.id] ?? false
                 return (

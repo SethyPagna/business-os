@@ -99,7 +99,7 @@ export const inside = (node: MemoryNode, predicate: (parent: MemoryNode) => bool
   return false
 }
 export const isDialog = (node: MemoryNode): boolean => propsOf(node).role === 'dialog'
-export const listItems = (surface: MountedSurface): MemoryNode[] => surface.findAll((node) => node.tagName === 'BUTTON' && inside(node, (parent) => parent.hasAttribute('data-reports-list')))
+export const listItems = (surface: MountedSurface): MemoryNode[] => surface.findAll((node) => node.tagName === 'BUTTON' && inside(node, (parent) => parent.hasAttribute('data-reports-list')) && !inside(node, (parent) => parent.hasAttribute('data-rail-more')))
 export const nameOf = (node: MemoryNode): string => node.textContent.trim()
 /** The title of the report on top: the window's when one is open, else the page's. */
 export function reportTitle(surface: MountedSurface): string {

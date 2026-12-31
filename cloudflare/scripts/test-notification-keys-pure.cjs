@@ -9,9 +9,9 @@ const { seedStockFixture } = require('./harness/seed-stock-fixture.cjs')
 const { raw, summary, section, ADMIN } = require('./test-notifications-summary-trim-pure.cjs')
 
 const EXPECTED = {
-  security: ['notification_security_summary', { deviceCount: 1, countryCount: 1 }],
+  security: ['notification_security_summary', { deviceCount: 1, countryCount: 3 }],
   inventory: ['notification_inventory_summary', { outCount: 1, lowCount: 1 }],
-  expiry: ['notification_expiry_summary', { expiredCount: 1, expiringCount: 0, days: 30 }],
+  expiry: ['notification_expiry_summary', { expiredCount: 1, expiringCount: 0, unreadableCount: 0, days: 30 }],
   supplier_credit: ['notification_supplier_credit_summary', { overdueCount: 1, dueCount: 0, days: 7 }],
   sales: ['notification_sales_summary', { awaitingPaymentCount: 1, awaitingDeliveryCount: 0 }],
   loyalty: ['notification_loyalty_summary', { count: 1, threshold: 100 }],
@@ -35,6 +35,8 @@ async function main() {
     INSERT INTO users (id, username, name, password) VALUES (7003, 'staff1', 'Staff', 'x');
     INSERT INTO trusted_devices (user_id, device_id, status, requested_at) VALUES (7003, 'dev-1', 'pending', datetime('now'));
     INSERT INTO audit_logs (user_id, action, details, created_at) VALUES (7003, 'device_login_new_country', '{}', datetime('now'));
+    INSERT INTO audit_logs (user_id, user_name, action, details, created_at) VALUES (7003, 'staff1', 'device_login_new_country', '{"deviceName":"Till 1","previousCountry":"KH","newCountry":"US"}', datetime('now', '-1 minute'));
+    INSERT INTO audit_logs (user_id, user_name, action, details, created_at) VALUES (7003, 'staff1', 'device_login_new_country', '{}', datetime('now', '-2 minutes'));
   `))
 
   const res = await summary(ADMIN)
@@ -65,6 +67,8 @@ async function main() {
     assert.ok(itemOf(id, kind).labelParams, `${kind}: and its values`)
   }
   assert.equal(itemOf('security', 'security_device_pending').labelKey, undefined, 'a real name is not replaced')
+  const abroad = section(res, 'security').items.filter((item) => item.kind === 'security_device_new_country').slice(1)
+  assert.deepEqual(abroad.map((item) => [item.label, item.labelKey]), [['staff1 · Till 1', undefined], ['staff1', undefined]], 'a sign-in from another country says who it was, and on which device when that is known')
   console.log('PASS English stand-in names carry a label key')
 }
 

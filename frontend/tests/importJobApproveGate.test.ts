@@ -24,6 +24,19 @@ await runTest('the same job does not prompt again once its id is in reviewedJobI
   assert.equal(shouldPromptConflictReviewBeforeApprove(job, new Set(['job-1']), 'job-1'), false)
 })
 
+await runTest('a contacts job whose empty cells would empty saved values prompts, once', () => {
+  const job = { type: 'suppliers', summary: { warned: 0, emptied_values: 2 } }
+  assert.equal(shouldPromptConflictReviewBeforeApprove(job, new Set(), 'job-1'), true)
+  assert.equal(shouldPromptConflictReviewBeforeApprove(job, new Set(['job-1']), 'job-1'), false)
+})
+
+await runTest('a contacts job with rows that are left out, or dates that are not used, prompts once', () => {
+  for (const summary of [{ warned: 0, errored: 3 }, { warned: 0, unused_dates: 3 }]) {
+    assert.equal(shouldPromptConflictReviewBeforeApprove({ type: 'customers', summary }, new Set(), 'job-1'), true)
+    assert.equal(shouldPromptConflictReviewBeforeApprove({ type: 'customers', summary }, new Set(['job-1']), 'job-1'), false)
+  }
+})
+
 await runTest('a contacts job with zero warned rows never prompts', () => {
   const job = { type: 'suppliers', summary: { warned: 0 } }
   assert.equal(shouldPromptConflictReviewBeforeApprove(job, new Set(), 'job-2'), false)
@@ -72,7 +85,8 @@ await runTest('the product resolver persists explicit apply/skip decisions and e
   const source = fs.readFileSync(new URL('../src/components/products/import/ProductImportConflictsModal.tsx', import.meta.url), 'utf8')
   assert.match(source, /WARNING_KINDS = 'negative_stock,barcode_collision,sku_collision'/)
   assert.match(source, /updateImportJobDecisions\(jobId, \{ \[String\(rowNumber\)\]: \{ action \} \}\)/)
-  assert.match(source, /Use safe result[\s\S]*colliding identifier stays a separate product[\s\S]*negative stock becomes 0/)
+  assert.match(source, /Use safe result[\s\S]*colliding identifier stays a separate product/)
+  assert.doesNotMatch(source, /negative stock becomes 0/)
   assert.match(source, /unresolvedProductConflicts/)
 })
 
@@ -82,11 +96,12 @@ await runTest('the products modal uses one persisted server review instead of ad
   const analyzeBody = modal.slice(modal.indexOf('const analyzePickedCsv'), modal.indexOf('const handlePickCSV'))
   assert.doesNotMatch(analyzeBody, /setStep\(2\)/)
   assert.match(modal, /buildCsvForServerReview/)
-  assert.match(modal, /Object\.entries\(row \|\| \{\}\)\.filter\(\(\[key\]\) => !key\.startsWith\('_'\)\)/)
+  // The page's own `_...` notes stay behind: productImportServerRow leaves them out (tests/productImportPlanner.test.ts).
+  assert.match(modal, /const editedRow = productImportServerRow\(row \|\| \{\}\)/)
   assert.match(modal, /<ProductServerImportReviewScreen/)
   assert.match(screen, /getImportJobReview\(jobId, \{ page, pageSize: PAGE_SIZE/)
   assert.match(screen, /updateImportJobDecisions\(jobId, \{ \[String\(row\.rowNumber\)\]: decisionFor\(choice\) \}\)/)
-  assert.match(screen, /approveImportJob\(jobId, \{ source: 'products_modal' \}\)/)
+  assert.match(screen, /approveImportJob\(jobId, \{ source: 'products_modal', \.\.\.importApprovalAnswers\(plan, zeroConfirmed\), writeAgain \}\)/)
 })
 
 await runTest('serious product warnings require a visible durable choice and approval is fail-closed', () => {
@@ -95,12 +110,15 @@ await runTest('serious product warnings require a visible durable choice and app
   assert.match(screen, /if \(needsDecision && !row\.decision\) return 'needs_decision'/)
   // Cost-edit authority is additive: all three existing fail-closed blockers
   // still apply, and a denied edit grant must block even a fully loaded review.
-  const disabledExpression = screen.match(/disabled=\{(!canEditCosts \|\| approving \|\| loadingRows \|\| unresolved > 0)\}/)?.[1]
-  assert.ok(disabledExpression, 'approval retains permission, in-flight, loading and unresolved-row guards')
-  const disabled = new Function('canEditCosts', 'approving', 'loadingRows', 'unresolved', `return ${disabledExpression}`)
+  // So does a list of products that go to 0 and has no yes yet.
+  const disabledExpression = screen.match(/disabled=\{(!canEditCosts \|\| approving \|\| loadingRows \|\| unresolved > 0 \|\| zeroOpen \|\| \(replaceAll && !replacement\))\}/)?.[1]
+  assert.ok(disabledExpression, 'approval retains permission, in-flight, loading, unresolved-row and products-to-0 guards')
+  const disabled = new Function('canEditCosts', 'approving', 'loadingRows', 'unresolved', 'zeroOpen', 'replaceAll', 'replacement', `return ${disabledExpression}`)
   for (const canEditCosts of [false, true]) for (const approving of [false, true]) {
-    for (const loadingRows of [false, true]) for (const unresolved of [0, 1]) {
-      assert.equal(disabled(canEditCosts, approving, loadingRows, unresolved), !canEditCosts || approving || loadingRows || unresolved > 0)
+    for (const loadingRows of [false, true]) for (const unresolved of [0, 1]) for (const zeroOpen of [false, true]) {
+      assert.equal(disabled(canEditCosts, approving, loadingRows, unresolved, zeroOpen, false, null), !canEditCosts || approving || loadingRows || unresolved > 0 || zeroOpen)
+      // A replace-all import waits for the count of what it would remove.
+      assert.equal(disabled(canEditCosts, approving, loadingRows, unresolved, zeroOpen, true, null), true)
     }
   }
   assert.match(screen, /const confirm = async[^]*?if \(!canEditCosts\) return/,

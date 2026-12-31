@@ -99,6 +99,7 @@ const transferOperation = loadReal('lib/transferOperation.ts', {
   '../durable-objects/broadcastHub': { broadcast: async () => {} },
   './cache': { bumpVersion: async () => {} },
   './movementCostSnapshot': movementCostSnapshot,
+  './productMergeLots': require('./harness/load-pure.cjs')('lib/productMergeLots.ts'),
   './sqlBinding': sqlBinding,
 })
 assert.equal(typeof transferOperation.planTransferOperation, 'function', 'lib/transferOperation.ts must export planTransferOperation')
@@ -193,10 +194,10 @@ async function oldPlanTransferOperation(db, args) {
         key = (destination && destination.batch_key) || pendingLots.get(pendingKey) || lotCode || `transfer-${globalThis.crypto.randomUUID()}`
         if (!destination && !pendingLots.has(pendingKey)) {
           pendingLots.set(pendingKey, key)
-          statements.push({ sql: `INSERT INTO product_batches(variant_product_id,batch_key,lot_code,received_at,expiry_date,notes,is_active,batch_number,unit_cost_usd)
-            SELECT @product,@key,@lot,@received,@expiry,@notes,1,COALESCE(MAX(batch_number),0)+1,@usd FROM product_batches WHERE variant_product_id=@product`,
+          statements.push({ sql: `INSERT INTO product_batches(variant_product_id,batch_key,lot_code,received_at,expiry_date,notes,is_active,batch_number,unit_cost_usd,supplier_id,supplier_name)
+            SELECT @product,@key,@lot,@received,@expiry,@notes,1,COALESCE(MAX(batch_number),0)+1,@usd,@supplierId,@supplierName FROM product_batches WHERE variant_product_id=@product`,
           params: { product: line.destProductId, key, lot: lotCode, received: sourceLot.received_at, expiry: sourceLot.expiry_date, notes: sourceLot.notes,
-            usd: costSnapshot.unitCostUsd } })
+            usd: costSnapshot.unitCostUsd, supplierId: null, supplierName: null } })
         }
       }
       allocations.push({ source_batch_id: take.batchId, destination_batch_id: (destination && destination.id) ?? null, destination_batch_key: key, quantity: take.quantity, source_snapshot: sourceLot, destination_snapshot: destination, cost_snapshot: costSnapshot })
@@ -248,7 +249,7 @@ function seed(rawDb) {
     (2,'Source Product','W-2',1,1.0,4000,@createdAt), (3,'Dest Product Existing','W-3',1,1.5,6000,@createdAt)`).run({ createdAt: CREATED_AT }))
   seedStockFixture(rawDb, () => rawDb.prepare(`INSERT INTO product_batches (id, variant_product_id, batch_key, lot_code, received_at, is_active, batch_number, unit_cost_usd) VALUES
     (201,2,'0201','0201','2026-02-01',1,1,1.0),
-    (301,3,'0201','0201','2026-02-01',1,1,1.5)`).run({}))
+    (301,3,'0201','0201','2026-02-01',1,1,1.0)`).run({}))
   seedStockFixture(rawDb, () => rawDb.prepare(`INSERT INTO branch_batch_stock (batch_id, branch_id, quantity) VALUES (201,1,5)`).run({}))
   seedStockFixture(rawDb, () => rawDb.prepare(`INSERT INTO branch_stock (product_id, branch_id, quantity) VALUES (2,1,5)`).run({}))
 

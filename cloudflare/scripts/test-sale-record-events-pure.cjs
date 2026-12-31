@@ -165,11 +165,13 @@ assert.match(backupSource, /BACKUP_TABLES = \[[\s\S]*?'returns'[\s\S]*?'return_m
 assert.match(backupSource, /SALE_REPLAY_RESTORE_BUNDLE = \[[\s\S]*?'return_mutation_receipts'[\s\S]*?'sale_record_events'/)
 assert.match(backupSource, /createSectionBackup[\s\S]*?BACKUP_TABLES\.filter/)
 assert.match(coreSource, /FACTORY_RESET_TABLES = \[[\s\S]*?'sale_record_events'[\s\S]*?'return_mutation_receipts'[\s\S]*?'sales'/)
-assert.match(systemSource, /tablesToClear\.unshift\('sale_record_events'\)[\s\S]*?tablesToClear\.splice\(1, 0, 'return_mutation_receipts'\)/)
-assert.match(systemSource, /const statements:[\s\S]*?'DELETE FROM sale_record_events'[\s\S]*?'DELETE FROM return_mutation_receipts'[\s\S]*?'DELETE FROM returns'[\s\S]*?'DELETE FROM sales'/)
+assert.match(systemSource, /tablesToClear\.unshift\(\.\.\.RESET_LOCKED_SALE_TABLES, 'sale_record_events', 'return_mutation_receipts'/)
+assert.match(coreSource, /SALES_RESET_TABLES = \[[^\]]*?'sale_record_events',[^\]]*?'return_mutation_receipts',[^\]]*?'returns',[^\]]*?'sales',/)
+assert.match(systemSource, /const tables = await presentResetTables\(db, mode === 'all' \? \[\.\.\.SALES_RESET_TABLES, \.\.\.FULL_RESET_EXTRA_TABLES\] : SALES_RESET_TABLES\)[\s\S]*?resetDeleteStatements\(tables\)/)
 // The factory list passes through presentResetTables (a migration-gated table
 // such as 0193's is skipped only while absent) and stays inside the guard.
-assert.match(systemSource, /executeStockTransaction\(db, guardSaleRecordReset\(resetDeleteStatements\(await presentResetTables\(db, FACTORY_RESET_TABLES\)\), Number\(user\.id\)\), 'retry'\)/)
+assert.match(systemSource, /await runReset\(db, resetDeleteStatements\(await presentResetTables\(db, FACTORY_RESET_TABLES\)\), user, seen\.still\)/)
+assert.match(systemSource, /executeStockTransaction\(db, guardSaleRecordReset\(\[\.\.\.statements, mark\], actor, seen, token\), 'retry'\)/)
 
 db.close()
 console.log('PASS 0140 event/return receipt schema, byte bounds, identity, immutability, restore/reset guards, FK order, and lifecycle coverage')

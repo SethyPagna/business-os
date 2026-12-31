@@ -9,6 +9,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import tailwindcss from 'tailwindcss'
 import { neutralPrimitiveChunk } from './build/chunkBoundaries.ts'
+import { PAGE_POLICY_MODE, declaredPolicy, headersWithPolicy, htmlWithPolicy, strictPolicy } from './build/pagePolicy.ts'
 
 function readGitRevision(): string {
   if (process.env.BUSINESS_OS_BUILD_REVISION) return process.env.BUSINESS_OS_BUILD_REVISION
@@ -544,6 +545,27 @@ function deferRenderBlockingStylesheets(): Plugin {
   }
 }
 
+// Which code this build's own index.html may run (build/pagePolicy.ts). Last
+// in the list, so it sees every inline script the plugins above put in.
+function applyPagePolicy(): Plugin {
+  const readHeaders = () => readFileSync(path.join(__dirname, 'public', '_headers'), 'utf8')
+  return {
+    name: 'business-os-page-policy',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html: string): string {
+        return PAGE_POLICY_MODE === 'block' ? htmlWithPolicy(html, strictPolicy(declaredPolicy(readHeaders()), html)) : html
+      },
+    },
+    writeBundle(options): void {
+      const outDir = path.resolve(options.dir || 'dist')
+      const policy = strictPolicy(declaredPolicy(readHeaders()), readFileSync(path.join(outDir, 'index.html'), 'utf8'))
+      writeFileSync(path.join(outDir, '_headers'), headersWithPolicy(readHeaders(), policy, PAGE_POLICY_MODE), 'utf8')
+    },
+  }
+}
+
 const appShellIconNames = new Set([
   'arrow-down',
   'arrow-down-wide-narrow',
@@ -869,7 +891,8 @@ function manualChunks(id: string): string | undefined {
     // cycle noted elsewhere in this file). Same fix as every other case here:
     // give the widely-shared module its own chunk so no single consumer's
     // chunk absorbs it.
-    if (normalized.endsWith('/src/utils/lazyImport.ts')) {
+    // The keyboard's height for a window: it already rode here, and the shopper's account sheet (catalog-public, which loads this chunk) asks for it too.
+    if (normalized.endsWith('/src/utils/lazyImport.ts') || normalized.endsWith('/src/utils/useVisualViewportInset.ts')) {
       return 'lazy-import-utils'
     }
     if (normalized.includes('/src/components/auth/Login.tsx')) return 'auth-login'
@@ -898,6 +921,8 @@ function manualChunks(id: string): string | undefined {
       || normalized.includes('/src/components/catalog/catalogUi.tsx')
       || normalized.includes('/src/components/catalog/catalogAssetUrls.ts')
       || normalized.includes('/src/components/catalog/portalCatalogDisplay.ts')
+      // portalTillPrice.ts (the till's price of one piece) is imported by portalCatalogDisplay above and PortalPromoStrip (catalog-public-controls).
+      || normalized.includes('/src/components/catalog/portalTillPrice.ts')
       || normalized.includes('/src/components/catalog/portalEditorUtils.ts')
       // portalNavSearchSlot.ts (the tab bar's search slot context) is lent by CatalogPreviewSurface and
       // consumed by CatalogProductsSection (catalog-products), so it lives in the shared core chunk.
@@ -938,8 +963,8 @@ function manualChunks(id: string): string | undefined {
       // add a catalog <-> catalog-legal cycle.
       || normalized.includes('/src/components/catalog/legal/aiProviderDisclosure.ts')
       // BrandIcons.tsx lives under components/shared/ but is only ever imported by
-      // catalog surfaces (CatalogEditorSurface -> catalog-editor, PortalSocialRow
-      // -> catalog-public-core). Left to the generic
+      // PortalSocialRow (catalog-public-core), whose one icon map the footer, the
+      // Contact menu, About and the Website Editor all use. Left to the generic
       // '/src/components/shared/' catch-all further down, it lands in 'app-shared' --
       // and since PublicCatalogPage (catalog-public) statically imports it, that
       // creates a catalog-public -> app-shared back-edge with no corresponding
@@ -1026,6 +1051,8 @@ function manualChunks(id: string): string | undefined {
     }
     // Google Translate loader: its own chunk, fetched only when a visitor picks Chinese, French or Spanish.
     if (normalized.includes('/src/components/catalog/portalTranslateController.ts')) return 'portal-translate'
+    // Continue with Telegram: its own chunk, fetched only from the account sheet of a shop that has it on.
+    if (normalized.includes('/src/components/catalog/telegram/')) return 'portal-telegram'
     if (
       normalized.includes('/src/components/catalog/portalSubmissionHelpers.ts')
       || normalized.includes('/src/components/catalog/portalAssistantHelpers.ts')
@@ -1067,14 +1094,34 @@ function manualChunks(id: string): string | undefined {
     if (normalized.includes('/src/components/files/FilePickerModal')) {
       return 'file-picker-modal'
     }
+    // The tile the Files page and the picker share: its own chunk, so neither loads the other's.
+    if (normalized.includes('/src/components/files/FileTile')) return 'file-tile'
     // StockQty is used by three staff screens that load without the detail modals: its own tiny chunk keeps it out of
     // product-detail (which would load up front for them) and out of app-shared (the storefront closure).
     if (normalized.includes('/src/components/inventory/StockQty.tsx')) return 'stock-qty'
+    // Kind and Note, asked by the stock window and by the short confirms of several staff pages: out of app-shared for the same reason.
+    if (normalized.endsWith('/src/components/inventory/StockKindNote.tsx') || normalized.endsWith('/src/components/inventory/useStockKindNoteDialog.tsx')
+      || normalized.endsWith('/src/utils/stockKindNote.ts')) return 'stock-kind-note'
+    // Without a place of their own these three join stock-kind-note or the window below, and app-shared, which needs them too, closes a cycle.
+    // The first two are leaves that the storefront's phone field uses as well, and app-shared loads that chunk: so shared-ui, which loads neither.
+    if (normalized.endsWith('/src/utils/imeComposition.ts') || normalized.endsWith('/src/utils/scannerWedge.ts')) return 'shared-ui'
+    if (normalized.endsWith('/src/utils/pendingReviewTargets.ts')) return 'app-shared'
+    // Manage reasons, loaded on open: it uses stock-kind-note, which uses app-shared, so in the catch-all below it would close a cycle.
+    if (normalized.endsWith('/src/components/shared/StockReasonsManagerModal.tsx')) return 'stock-reasons-manager'
     if (
       normalized.includes('/src/components/products/surfaces/ProductDetailModal.tsx')
       || normalized.includes('/src/components/inventory/ProductDetailModal.tsx')
     ) {
       return 'product-detail'
+    }
+    // The branch choice and the pure helpers of the product windows: admin only, so never in app-shared (the storefront closure).
+    if (
+      normalized.endsWith('/src/components/shared/BranchPick.tsx')
+      || normalized.endsWith('/src/utils/productBranchChoice.ts')
+      || normalized.endsWith('/src/utils/stockRecords.ts')
+      || normalized.endsWith('/src/utils/receivedDatesView.ts')
+    ) {
+      return 'product-windows'
     }
     if (normalized.includes('/src/components/shared/NotificationCenter.tsx')) return 'notification-center'
     // Only the bell imports the announcer (which items pop up, and the memory of what did). Under the catch-all it rode app-shared, which the storefront loads.
@@ -1184,7 +1231,7 @@ function manualChunks(id: string): string | undefined {
 }
 
 export default defineConfig({
-  plugins: [react(), inlinePublicRuntimeScripts(), fixCrossorigin(), emitBuildManifest(), injectRouteAwareModulePreloads(), deferRenderBlockingStylesheets()],
+  plugins: [react(), inlinePublicRuntimeScripts(), fixCrossorigin(), emitBuildManifest(), injectRouteAwareModulePreloads(), deferRenderBlockingStylesheets(), applyPagePolicy()],
 
   build: {
     outDir: 'dist',

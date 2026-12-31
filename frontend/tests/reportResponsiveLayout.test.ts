@@ -36,22 +36,22 @@ for (const now of [new Date(2026, 0, 1), new Date(2026, 8, 5), new Date(2026, 3,
 // silently overwritten at >=1024 by an equally specific flat px. The Latin
 // value is unchanged -- the boost is 1 unless `body.lang-km` raises it.
 assert.match(css, /@media \(min-width: 1024px\)[\s\S]*?\[data-reports-hub\][\s\S]*?--ui-size-body: calc\(14px \* var\(--ui-km-boost, 1\)\)/)
-assert.match(css, /@media \(min-width: 768px\)\s*\{\s*\[data-reports-hub\]\s*\{\s*padding-inline: max\(clamp\(12px, 2vw, 24px\), env\(safe-area-inset-left, 0px\)\)/)
+assert.match(css, /@media \(min-width: 768px\)\s*\{\s*\[data-reports-hub\]\s*\{\s*padding-inline: clamp\(12px, 2vw, 24px\);/)
 assert.ok(css.indexOf('@media (min-width: 768px)') < css.indexOf('@media (min-width: 1024px)'), 'desktop gutter overrides tablet gutter; phones remain unchanged')
 assert.match(css, /\[data-reports-hub\] \.reports-overview-statement\s*\{[^}]*max-width: 34rem/)
 assert.match(overview, /className="reports-overview-statement"/)
 assert.match(css, /\.reports-filter-fold\s*\{[^}]*max-width:\s*calc\(100vw - 16px\)/, 'the portalled filter stays inside a phone viewport')
 assert.match(css, /\.reports-filter-grid\s*\{[^}]*overflow:\s*hidden/, 'the compact filter grid contains its controls')
 assert.doesNotMatch(css, /reports-overview-tabs|reports-frame-secondary-actions/, 'the two Reports-only chip scrollers are retired: every Reports chip row is the shared ChipRail')
-assert.match(hub, /<ChipRail label=\{trh\('reports', 'Reports'\)\} data-reports-list="">/, 'the report list is the shared ChipRail: one sideways row')
+assert.match(hub, /<ChipRail label=\{trh\('reports', 'Reports'\)\} oneLine=\{!compact\} data-reports-list="">/, 'the report list is the shared ChipRail: one sideways row')
 assert.match(hub, /showTime=\{supportsTime\}/)
 assert.match(hub, /showTime=\{supportsTime\}\s+continuous/)
 assert.equal((hub.match(/\{presetControls\}/g) || []).length, 3, 'both stacked layouts and the report window offer the same presets')
-assert.match(hub, /<ChipRail label=\{trh\('quick_range', 'Quick range'\)\} data-reports-presets="">\s*\{mobilePresets\.map/, 'preset labels stay readable in the shared horizontally scrolling ChipRail (nowrap, overflow-x auto: chipRail.test.ts)')
+assert.match(hub, /<ChipRail label=\{trh\('quick_range', 'Quick range'\)\} oneLine=\{!compact\} data-reports-presets="">\s*\{mobilePresets\.map/, 'preset labels stay readable in the shared horizontally scrolling ChipRail (nowrap, overflow-x auto: chipRail.test.ts)')
 assert.doesNotMatch(css, /reports-mobile-preset/, 'the Reports-only preset row styling is retired')
 assert.match(css, /\.reports-title-actions\s*\{[^}]*display:\s*flex[^}]*white-space:\s*nowrap/, 'Filters and Show share one non-wrapping row')
 assert.match(hub, /titleControl: wide \? undefined : reportControlRow/, 'the same compact action row reaches every report type')
-assert.match(css, /\.reports-desktop-primary\s*\{[^}]*flex-direction: row/)
+assert.match(css, /\.reports-desktop-controls\s*\{[^}]*position: sticky;[^}]*display: flex;/)
 const applySource = picker.slice(picker.indexOf('const apply ='), picker.indexOf('// Day clicks alternate'))
 const makeApply = new Function('value', 'continuous', 'setRangeInvalid', 'onChange', `${stripTypeScriptTypes(applySource)}; return apply`)
 const base = { startDate: '2026-09-05', endDate: '2026-09-05', startTime: '23:59', endTime: '23:59' }
@@ -103,8 +103,8 @@ for (const lang of ['en', 'km']) {
 // blocks (that would let a wide-screen rule lose to a narrower one at equal
 // specificity) and must never touch the tablet gutter (61237948) or the
 // rounding fix (c999e909) already on this line.
-assert.match(css, /@media \(min-width: 1280px\)\s*\{\s*\[data-reports-hub\]\s*\{\s*padding-inline: max\(clamp\(40px, 4vw, 64px\), env\(safe-area-inset-left, 0px\)\)/, '1280px gets its own, larger gutter, still floored by the safe-area inset')
-assert.match(css, /@media \(min-width: 1536px\)\s*\{\s*\[data-reports-hub\]\s*\{[\s\S]*?padding-inline: max\(clamp\(56px, 4vw, 80px\), env\(safe-area-inset-left, 0px\)\)/, '1536px+ keeps the last rung of the gutter ladder, still floored by the safe-area inset')
+assert.match(css, /@media \(min-width: 1280px\)\s*\{\s*\[data-reports-hub\]\s*\{\s*padding-inline: clamp\(40px, 4vw, 64px\);/, '1280px gets its own, larger gutter')
+assert.match(css, /@media \(min-width: 1536px\)\s*\{\s*\[data-reports-hub\]\s*\{[\s\S]*?padding-inline: clamp\(56px, 4vw, 80px\);/, '1536px+ keeps the last rung of the gutter ladder')
 // SUPERSEDED, Sep 6 (owner: "in small and large screens move them more to the
 // center...compact them"). The width cap and its auto margins used to live
 // HERE, at 96rem, so 1024-1535 ran the full content width and 1920 still
@@ -127,12 +127,11 @@ const gutterOrder = ['@media (min-width: 768px)', '@media (min-width: 1024px)', 
 for (let i = 1; i < gutterOrder.length; i += 1) {
   assert.ok(css.indexOf(gutterOrder[i - 1]) < css.indexOf(gutterOrder[i]), `${gutterOrder[i - 1]} must precede ${gutterOrder[i]} so wider screens win the cascade`)
 }
-// The 1024 desktop tier gains its own, larger gutter (O9 names >=1024): 3.5vw
-// with a 28px floor, handing over to the 1280 tier without a step down. The
-// old declaration must be gone as a declaration (a comment may still cite it).
-assert.match(tier1024, /\[data-reports-hub\]\s*\{[^}]*padding-inline: max\(clamp\(28px, 3\.5vw, 56px\), env\(safe-area-inset-left, 0px\)\)/, '1024px gets a larger gutter than the tablet tier')
+// From 1024 px the report takes the room: the same 12 px as the two sides from 1280 px (owner, 24 Dec: fewer and smaller margins; 30 Dec:
+// more space for the reports). It replaces the larger gutter of September.
+assert.match(tier1024, /\[data-reports-hub\]\s*\{[^}]*padding-inline: 12px;/, '1024px has the small gutter')
 assert.doesNotMatch(css, /padding-inline: clamp\(20px, 3vw, 48px\);/, 'the old 1024 gutter declaration is gone')
-assert.match(css, /@media \(min-width: 768px\)\s*\{\s*\[data-reports-hub\]\s*\{\s*padding-inline: max\(clamp\(12px, 2vw, 24px\), env\(safe-area-inset-left, 0px\)\)/, 'tablet gutter (61237948) is unchanged apart from the safe-area floor')
+assert.match(css, /@media \(min-width: 768px\)\s*\{\s*\[data-reports-hub\]\s*\{\s*padding-inline: clamp\(12px, 2vw, 24px\);/, 'tablet gutter (61237948) is unchanged')
 
 // The excel-style income statement must hug its own columns like every other
 // report table (ReportTable already asks DenseTable for `fit`); without it,

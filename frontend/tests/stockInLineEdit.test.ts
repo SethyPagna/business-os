@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import {
-  STOCK_IN_LINE_EDIT_ERRORS, STOCK_IN_LINE_REASON_MAX, STOCK_IN_LINE_MAX_QUANTITY, buildStockInLineEditBody, isStockInLineEditable,
+  STOCK_IN_LINE_EDIT_ERRORS, STOCK_IN_LINE_REASON_MAX, STOCK_IN_LINE_MAX_QUANTITY, buildStockInLineEditBody, buildStockInLineRevertBody, isKnownStockInLineEditRefusal, isStockInLineEditable, stockInLineAsks,
   newStockInLineEditRequestId, stockInLineDraft, stockInLineEditErrorText, stockInLineUnitCost,
 } from '../src/utils/stockInLineEdit.ts'
 
@@ -47,16 +47,31 @@ runTest('only the changed fields are sent; a cost is never sent by a non-adminis
   if (noCost.ok) assert.equal('unit_cost_usd' in noCost.body, false)
 })
 
+// It corrects what was received, so it is always a count: broken or lost goods leave through Remove, or their loss would be hidden in a smaller delivery.
+runTest('a lowered line asks a Note and no Operation; a raised one and a Revert ask for neither (owner, A258)', () => {
+  const edit = (over: Record<string, unknown>) => buildStockInLineEditBody(row, { ...stockInLineDraft(row), ...over } as never, 'sil-request-0005', true)
+  assert.deepEqual([stockInLineAsks(row, '9'), stockInLineAsks(row, '0'), stockInLineAsks(row, '10'), stockInLineAsks(row, '11'), stockInLineAsks(row, '')], ['note', 'note', null, null, null])
+  for (const reason of ['', ' ', '\u200B']) assert.deepEqual(edit({ quantity: '9', reason }), { ok: false, errorKey: 'stock_note_required', fallback: 'Write a note.', field: 'note' })
+  const lowered = edit({ quantity: '9', reason: ' Miscounted ' }), raised = edit({ quantity: '11', reason: 'Two more in the box' })
+  assert.deepEqual(lowered.ok && ['stock_reason' in lowered.body, lowered.body.reason, lowered.body.quantity], [false, 'Miscounted', 9], 'only the note: a loss is not written here')
+  assert.deepEqual(raised.ok && raised.body.reason, 'Two more in the box')
+  const revert = buildStockInLineRevertBody(row, 'sil-request-0006')
+  assert.deepEqual(revert.ok && revert.body, { client_request_id: 'sil-request-0006', quantity: 0, expected_quantity: 10, expected_batch_id: 7, expected_batch_revision: 4, revert: true }, 'the Revert of an edited line is told apart from an edit to 0')
+  assert.equal(isKnownStockInLineEditRefusal({ status: 400, code: 'stock_note_required' }), true, 'nothing was written, the line can be corrected')
+  const section = fs.readFileSync(new URL('../src/components/products/StockInSessionsSection.tsx', import.meta.url), 'utf8')
+  assert.match(section, /stockInLineAsks\(lineEdit\.row, lineEdit\.draft\.quantity\)[\s\S]{0,200}<StockKindNote asks="note"[\s\S]{0,400}stock_in_line_not_a_loss/, 'as soon as the figure is lower the editor asks the note and says where broken or lost goods go')
+})
+
 runTest('validation matches the Worker parser: quantity >= 0, cost >= 0, reason <= 512', () => {
   const base = stockInLineDraft(row)
   assert.deepEqual(buildStockInLineEditBody(row, { ...base, quantity: '-1' }, 'sil-request-0004', true), { ok: false, errorKey: 'stock_in_line_error_quantity', fallback: 'Enter a quantity between 0 and 1,000,000,000.' })
   assert.equal(buildStockInLineEditBody(row, { ...base, quantity: '' }, 'sil-request-0004', true).ok, false)
   assert.equal(buildStockInLineEditBody(row, { ...base, unitCostUsd: '-2' }, 'sil-request-0004', true).ok, false)
   assert.equal(buildStockInLineEditBody(row, { ...base, reason: 'x'.repeat(513) }, 'sil-request-0004', true).ok, false)
-  const zero = buildStockInLineEditBody(row, { ...base, quantity: '0' }, 'sil-request-0004', true)
-  assert.ok(zero.ok && zero.changed, 'quantity 0 is how an edited line is removed')
+  const zero = buildStockInLineEditBody(row, { ...base, quantity: '0', reason: 'Never came' }, 'sil-request-0004', true)
+  assert.ok(zero.ok && zero.changed, 'a line can be set to nothing')
   assert.equal(STOCK_IN_LINE_MAX_QUANTITY, 1_000_000_000)
-  for (const quantity of ['1.25', '1000000000']) assert.equal(buildStockInLineEditBody(row, { ...base, quantity }, 'sil-request-0004', true).ok, true)
+  for (const quantity of ['1.25', '1000000000']) assert.equal(buildStockInLineEditBody(row, { ...base, quantity, reason: 'Counted' }, 'sil-request-0004', true).ok, true)
   for (const quantity of ['1000000001', 'NaN', 'Infinity']) assert.equal(buildStockInLineEditBody(row, { ...base, quantity }, 'sil-request-0004', true).ok, false)
   for (const batch_revision of [undefined, null, -1, 0.1, Number.MAX_SAFE_INTEGER + 1]) assert.equal(buildStockInLineEditBody({ ...row, batch_revision }, base, 'sil-request-0004', true).ok, false)
   assert.equal(buildStockInLineEditBody({ ...row, batch_revision: 0 }, base, 'sil-request-0004', true).ok, true)
@@ -72,7 +87,8 @@ runTest('every refusal code the client translates is one the Worker actually sen
   // The writer's own codes, plus the receipt-gate kernel's it re-runs on a changed supplier/cost.
   const worker = fs.readFileSync(new URL('../../cloudflare/src/lib/stockInLineEdit.ts', import.meta.url), 'utf8')
     + fs.readFileSync(new URL('../../cloudflare/src/lib/stockReceiptGate.ts', import.meta.url), 'utf8')
-  for (const code of Object.keys(STOCK_IN_LINE_EDIT_ERRORS)) assert.ok(worker.includes(`'${code}'`), `Worker sends ${code}`)
+  // The Note's comes from the one rule every writer asks (cloudflare/src/lib/stockKindRule.ts), with its own test.
+  for (const code of Object.keys(STOCK_IN_LINE_EDIT_ERRORS)) assert.ok(code === 'stock_note_required' || worker.includes(`'${code}'`), `Worker sends ${code}`)
   const text = stockInLineEditErrorText({ code: 'below_consumed', message: '4 of these units were already sold or moved out of this received date. The lowest quantity allowed is 4.' }, tr)
   assert.equal(text, 'Some of these units were already sold or moved out. The lowest quantity allowed is 4.')
   assert.equal(stockInLineEditErrorText({ code: 'something_else', message: 'Server words' }, tr), 'Server words')
@@ -125,7 +141,7 @@ runTest('the session surface offers Edit on each received line, in the compact l
 runTest('both language packs carry every key the edit surface uses', () => {
   const en = JSON.parse(fs.readFileSync(new URL('../src/lang/en.json', import.meta.url), 'utf8'))
   const km = JSON.parse(fs.readFileSync(new URL('../src/lang/km.json', import.meta.url), 'utf8'))
-  const keys = ['stock_in_line_edit', 'stock_in_line_edited', 'stock_in_line_updated', 'stock_in_line_edit_action', 'stock_in_line_edit_hint',
+  const keys = ['stock_in_line_edit', 'stock_in_line_edited', 'stock_in_line_updated', 'stock_in_line_edit_action', 'stock_in_line_edit_hint', 'stock_in_line_not_a_loss',
     'stock_in_line_edit_reason_placeholder', 'stock_in_line_error_quantity', 'stock_in_line_error_cost', 'stock_in_line_error_reason',
     ...Object.values(STOCK_IN_LINE_EDIT_ERRORS).map(([key]) => key)]
   for (const key of keys) {

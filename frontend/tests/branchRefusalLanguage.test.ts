@@ -49,13 +49,16 @@ const lang = loadModule()
 const REDIRECT_CODES = ['branch_redirect_required', 'branch_redirect_target_invalid', 'branch_retired_no_successor', 'branch_retired_damaged_stock']
 const BULK_CODES = ['bulk_delete_queue_unavailable', 'bulk_delete_queue_resume_required']
 const PLAN_CODES = ["stock_session_query_budget_exceeded","customer_return_over_plan_budget","stock_import_unit_over_tier_budget","stock_import_reconcile_over_tier_budget","import_queue_required","import_apply_permission_revoked"]
-const CODES = [...PLAN_CODES,'branch_not_sellable', 'sale_branch_mismatch', 'sale_identity_conflict', 'unrecorded_stock_line_invalid', 'fee_branch_invalid', 'fee_sale_invalid', 'fee_sale_branch_mismatch', ...REDIRECT_CODES, 'product_has_stock', 'product_status_unsupported', 'product_replacement_incomplete', 'product_merge_permission_required', ...BULK_CODES, 'bulk_price_outcome_unknown']
+const CODES = [...PLAN_CODES,'branch_not_sellable', 'sale_branch_mismatch', 'sale_identity_conflict', 'unrecorded_stock_line_invalid', 'fee_branch_invalid', 'fee_sale_invalid', 'fee_sale_branch_mismatch', ...REDIRECT_CODES, 'product_has_stock', 'product_in_open_sale', 'product_in_stock_in', 'transfer_product_removed', 'product_removed_or_merged', 'product_status_unsupported', 'product_replacement_incomplete', 'product_merge_permission_required', ...BULK_CODES, 'bulk_price_outcome_unknown']
 const refusal = (code: unknown, message = 'Worker English', status = 400) => Object.assign(new Error(message), { status, code })
 const STOCK_ALIASES = { stock_schema_unavailable: 'stock_receipt_unavailable', stock_transaction_outcome_unknown: 'stock_request_outcome_unknown' }
 // Add product form codes whose own pack key is already a stock-line sentence.
 const FORM_ALIASES = { stock_request_in_flight: 'request_still_saving', product_create_outcome_unknown: 'product_save_result_unknown' }
 // A step-up refusal of a destructive system route (cloudflare/src/lib/destructiveStepUp.ts), restated like the branch rules.
 CODES.push('repair_integrity_restore_permission_required')
+CODES.push('reset_actor_changed')
+const RESET_REFUSALS = ['reset_backup_not_ready', 'reset_backup_not_restorable', 'reset_shift_open', 'reset_shop_changed']
+CODES.push(...RESET_REFUSALS, 'reset_outcome_unknown')
 CODES.push('loyalty_points_disabled')
 // A create that came without a usable request id: the pack tells the cashier to reload and try again.
 CODES.push('client_request_id_required', 'invalid_client_request_id')
@@ -68,6 +71,10 @@ const WORKER_SENTENCE_CODES: Record<string, [string, string] | [string, string, 
   product_already_saved: ['lib/stockMutationReceipt.ts', 'product_already_saved'],
   return_reopens_paid_sale_debt: ['lib/returnRefundSplit.ts', 'return_reopens_paid_sale_debt'],
   product_supplier_edit_required: ['lib/productSupplierGate.ts', 'product_supplier_edit_required'],
+  // Undo and Redo name the right that is missing.
+  product_supplier_view_required: ['lib/acquisitionCostAccess.ts', 'product_supplier_view_required', 403],
+  product_conflicts_access_required: ['lib/undoAppliers.ts', 'product_conflicts_access_required', 403],
+  zero_cost_rights_required: ['lib/productDataGaps.ts', 'zero_cost_rights_required', 409],
   // 6.0.926: a replacement line priced under the floor (403), and the two fixed texts that replaced the database's own message on a failed save (500).
   return_replacement_price_forbidden: ['lib/returnReplacementPrice.ts', 'return_replacement_price_forbidden', 403],
   // 6.0.958: PATCH /returns/:id that would leave a recorded replacement under its floor; the pack says to record the extra unit as a separate return.
@@ -91,6 +98,9 @@ const WORKER_SENTENCE_CODES: Record<string, [string, string] | [string, string, 
   product_price_edit_required: ['lib/productDiscountGate.ts', 'product_price_edit_required', 403],
   // 6.0.3704: a discount or promotion that ends before it starts (product form, stock session, review queue, website editor).
   date_window_reversed: ['lib/productDiscountGate.ts', 'date_window_reversed', 400],
+  promotion_rule_limit: ['routes/promotions.ts', 'promotion_rule_limit', 409],
+  promotion_rule_products: ['routes/promotions.ts', 'promotion_rule_products', 409],
+  request_rate_limited: ['lib/edgeLimit.ts', 'request_rate_limited', 429],
   // 6.0.1046: a phone that came back masked (the Worker's MASKED_PHONE_MESSAGE, word for word).
   masked_phone_input: ['lib/phoneWriteGuard.ts', 'masked_phone_input', 400],
   // 6.0.3602: the one refusal every plan-gated feature answers (planRefusalBody, always 403), word for word.
@@ -113,15 +123,42 @@ const WORKER_SENTENCE_CODES: Record<string, [string, string] | [string, string, 
   sale_line_required: ['routes/sales.ts', 'sale_line_required', 400],
   sale_line_not_found: ['routes/sales.ts', 'sale_line_not_found', 404],
   sale_use_remove: ['routes/sales.ts', 'sale_use_remove', 400],
+  discount_admin_only: ['lib/discountApproval.ts', 'discount_admin_only', 409],
   sale_units_add_required: ['routes/sales.ts', 'sale_units_add_required', 400],
   sale_units_remove_required: ['routes/sales.ts', 'sale_units_remove_required', 400],
   sale_replacement_required: ['routes/sales.ts', 'sale_replacement_required', 400],
   sale_replacement_qty_required: ['routes/sales.ts', 'sale_replacement_qty_required', 400],
+  // A sale line sold from damaged stock whose lot cannot give more, or can no longer take its units back.
+  damaged_stock_short: ['lib/saleTransitions.ts', 'damaged_stock_short', 409],
+  damaged_stock_no_room: ['lib/saleTransitions.ts', 'damaged_stock_no_room', 409],
 }
+// Units of a removed product that cannot bring it back: the sentence names the products, in both languages, from the refusal's params.
+const NAMING_CODES = ['removed_product_merged', 'removed_product_twin']
+await runTest('a removed product that cannot come back is refused by name in both languages', async () => {
+  const source = read(WORKER, 'lib', 'removedProducts.ts')
+  for (const code of NAMING_CODES) {
+    assert.ok(/[ក-៿]/.test(KM[code]) && KM[code].startsWith('{names} '), code + ' is a real pair')
+    const names = 'Clay Mask, Price $& Tint'
+    assert.ok(source.includes(EN[code].replace('{names} ', '')), code + ': the English pack text is the Worker sentence')
+    const english = EN[code].replace('{names}', () => names)
+    uiLanguage = 'km'; packServed = KM
+    const error = Object.assign(refusal(code, english, 409), { params: { names } })
+    await lang.restateBranchRefusal(error)
+    assert.equal(error.message, KM[code].replace('{names}', () => names))
+    assert.equal(localizeBranchRuleError(error, key => KM[key]), error.message, 'a t() surface keeps the filled sentence')
+    uiLanguage = 'en'
+    assert.equal((await lang.restateBranchRefusal(Object.assign(refusal(code, english, 409), { params: { names } }))).message, english)
+  }
+})
 // idempotency_conflict is the one restated code that is NOT one Worker sentence: about fifteen sentences across sales, returns, expenses,
 // transfers and stock carry it, so its pack text is a single operator-language sentence for the class (checked below).
 // return_export_range_invalid / return_export_ids_invalid: the Worker words each refusal differently (six range sentences, one ids sentence with the limit in it), so the pack carries one operator-language sentence per code.
-const SHARED_CODES = ['idempotency_conflict', 'money_precision_review_needed', 'return_export_range_invalid', 'return_export_ids_invalid']
+// loss_sorting_unknown / loss_sorting_changed: two sentences each on the Worker (sorting, and its Undo), one for the person.
+const SHARED_CODES = ['idempotency_conflict', 'money_precision_review_needed', 'return_export_range_invalid', 'return_export_ids_invalid', 'loss_sorting_unknown', 'loss_sorting_changed']
+// The reason of a dated count or a merge cannot be edited. The Worker half joins with the import lane of release 46; from then on its sentence and status are held
+// to the pack like those above, and the line can move into the table.
+if (read(WORKER, 'routes', 'inventory.ts').includes('movement_reason_locked')) WORKER_SENTENCE_CODES.movement_reason_locked = ['routes/inventory.ts', 'movement_reason_locked']
+else CODES.push('movement_reason_locked')
 CODES.push(...Object.keys(WORKER_SENTENCE_CODES), ...SHARED_CODES)
 
 await runTest('return money and supplier refusals carry the Worker sentence as English and a real Khmer pair', async () => {
@@ -155,7 +192,7 @@ await runTest('the failed-save and price-floor texts are the Worker fixed senten
   assert.ok(returns.includes(`unexpectedFailureBody('returns', error, '${EN.return_edit_failed}', 'return_edit_failed'), 500)`), 'PATCH /returns/:id answers a failed save with the fixed text, 500, detail to the log')
   const price = read(WORKER, 'lib', 'returnReplacementPrice.ts')
   assert.ok(price.includes(`error: '${EN.return_replacement_price_forbidden}',`) && price.includes("code: 'return_replacement_price_forbidden',"))
-  assert.ok(returns.includes('RETURN_REPLACEMENT_PRICE_REFUSAL, product_id: offender.productId }, 403)'), 'refused with 403 before anything is written')
+  assert.ok(returns.includes('RETURN_REPLACEMENT_PRICE_REFUSAL, product_id: replacementPrices.refused.productId }, 403)'), 'refused with 403 before anything is written')
   // The two failed-save texts replaced an interpolated (error as Error).message: no database text is put into either response any more.
   assert.ok(!returns.includes('Failed to record supplier return items'), 'the raw supplier failure text is gone')
   assert.ok(!returns.includes('Failed to update return:'), 'the raw return-edit failure text is gone')
@@ -282,7 +319,8 @@ await runTest('money_precision_review_needed: six Worker sites, one accurate cla
 })
 
 await runTest('the restated codes match the Worker refusals and their language pack keys', () => {
-  assert.deepEqual(Object.keys(lang.RESTATED_REFUSAL_KEYS).sort(), [...CODES, ...Object.keys(STOCK_ALIASES), ...Object.keys(FORM_ALIASES)].sort())
+  assert.deepEqual(Object.keys(lang.RESTATED_REFUSAL_KEYS).sort(), [...CODES, ...NAMING_CODES, ...Object.keys(STOCK_ALIASES), ...Object.keys(FORM_ALIASES)].sort())
+  for (const code of NAMING_CODES) assert.equal(BRANCH_RULE_CODE_KEYS[code], undefined, `${code}: t() alone would show {names}, so only api/http.ts restates it`)
   for (const code of CODES) {
     assert.equal(lang.RESTATED_REFUSAL_KEYS[code], code)
     assert.ok(EN[code] && KM[code] && EN[code] !== KM[code] && /[ក-៿]/.test(KM[code]), `${code} is a real pair`)
@@ -355,6 +393,9 @@ await runTest('every code is one the Worker really sends, with the pack English 
   }
   assert.equal((sales.match(/SALE_BRANCH_MISMATCH_BODY, 400\)/g) || []).length, 4, 'every header/line branch disagreement is the coded body')
   const stepUp = read(WORKER, 'lib', 'destructiveStepUp.ts')
+  assert.ok(read(WORKER, 'routes', 'system.ts').includes(`code: 'reset_actor_changed', error: '${EN.reset_actor_changed}'`), 'system.ts sends the pack English for a stopped reset')
+  for (const code of RESET_REFUSALS) assert.ok(read(WORKER, 'routes', 'system.ts').includes(`refuseReset(c, '${code}', '${EN[code]}'`), `system.ts sends the pack English for ${code}`)
+  assert.ok(read(WORKER, 'routes', 'system.ts').includes(`code: 'reset_outcome_unknown', error: '${EN.reset_outcome_unknown}'`))
   assert.ok(stepUp.includes("REPAIR_INTEGRITY_PERMISSION_CODE = 'repair_integrity_restore_permission_required'"), 'the data-repair permission refusal is destructiveStepUp.ts code')
   assert.ok(stepUp.includes("REPAIR_INTEGRITY_PERMISSION_ERROR = '" + EN.repair_integrity_restore_permission_required + "'"), 'destructiveStepUp.ts sends the pack English for it')
 })

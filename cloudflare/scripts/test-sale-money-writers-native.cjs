@@ -98,6 +98,8 @@ async function run() {
   assert.equal(f.raw.prepare('SELECT total_usd FROM sale_items WHERE sale_id=@id ORDER BY id DESC LIMIT 1').get({id:sale.id}).total_usd,.0001)
   assert.equal(f.raw.prepare('SELECT applied_price_khr FROM sale_items WHERE id=@id').get({id:sale.items[0].id}).applied_price_khr,sale.items[0].applied_price_khr)
   console.log('PASS actual add fractional exact4 and saved-rate preservation across Settings change')
+  // The sales below are new ones at 4000: a new sale uses the shop's own rate, so the shop goes back to it.
+  f.raw.prepare("UPDATE settings SET value='4000' WHERE key='exchange_rate'").run()
   const replay = async direction => {
     const history = f.raw.prepare('SELECT * FROM action_history WHERE id=@id').get({id:added.body.actionHistoryId})
     const payload = JSON.parse(history[direction==='undo'?'undo_payload':'redo_payload'])

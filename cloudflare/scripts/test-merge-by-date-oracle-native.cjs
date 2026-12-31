@@ -4,7 +4,7 @@
 //   exactly as it was (no fold, no marker, no activation) on both sides; M3 discarded lots of one date the keeper lacks end as ONE new lot
 //   (first created, the others folded in); after any merge there is at most one active lot per received date from the merge's own doing;
 //   stock is conserved; the second apply writes nothing; undo restores EVERY table exactly.
-// Run (from cloudflare/): node scripts/test-merge-by-date-oracle-native.cjs [from to]   (default seeds 1..N_DEFAULT)
+// Run (from cloudflare/): node scripts/test-merge-by-date-oracle-native.cjs [from to]   (default seeds 1 to 75; 76 to 150 run in test-merge-by-date-oracle-b-native.cjs)
 const { createProductsRouteHarness } = require('./harness/load_products_route.cjs')
 const ADMIN = { id: 7, username: 'admin', name: 'Admin', role_code: 'admin', permissions: JSON.stringify({ all: true }) }
 const K = 1, D = 2
@@ -125,15 +125,18 @@ async function historyAction(h, direction) {
   const response = await app.request('http://local/' + history.id + '/' + direction, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ require_applied: true, expected_generation: pointer && pointer.generation }) }, env, ctx)
   return { status: response.status, json: await response.json().catch(() => null) }
 }
+// Owner, 27 Dec 2026: two deliveries of one day join only when supplier, payment and due date agree too (time is in the lot key;
+// these worlds' keys carry none).
+const joinKey = (l) => { const d = bizDate(l.received); return d && JSON.stringify([d, l.sup || '', l.pay || '', l.due || '']) }
 function expected(lots) {
   const keeper = lots.filter((l) => l.product === K), dup = lots.filter((l) => l.product === D)
   const order = (a, b) => { const na = a.number == null ? Number.MAX_SAFE_INTEGER : a.number, nb = b.number == null ? Number.MAX_SAFE_INTEGER : b.number; return na !== nb ? na - nb : a.id - b.id }
   const byDate = new Map()
-  for (const l of [...keeper].filter((x) => x.active).sort(order)) { const d = bizDate(l.received); if (d && !byDate.has(d)) byDate.set(d, l) }
+  for (const l of [...keeper].filter((x) => x.active).sort(order)) { const d = joinKey(l); if (d && !byDate.has(d)) byDate.set(d, l) }
   const qty = (l) => Object.values(l.stock).reduce((a, b) => a + b, 0)
   const folds = new Map(), created = [], createdByDate = new Map(), untouched = lots.filter((l) => !l.active)
   for (const l of [...dup].filter((x) => x.active).sort(order)) {
-    const d = bizDate(l.received)
+    const d = joinKey(l)
     const t = d && (byDate.get(d) || createdByDate.get(d))
     if (t) { if (!folds.has(t.id)) folds.set(t.id, []); folds.get(t.id).push(l) } else { created.push(l); if (d) createdByDate.set(d, l) }
   }
@@ -226,9 +229,9 @@ async function checkRest(ctx) {
   for (const [b, q] of Object.entries(kLots)) if (q > (bsA[b] || 0)) issues.push('branch ' + b + ' lots ' + q + ' > branch_stock ' + bsA[b])
   for (const r of after.lotStock) { const l = lotA(r.batch_id); if (!l.is_active && r.quantity > 0) issues.push('stock ' + r.quantity + ' on inactive lot ' + l.id) }
   const activeByDate = {}
-  for (const l of after.lots.filter((x) => x.variant_product_id === K && x.is_active)) { const d = bizDate(l.received_at); if (d) (activeByDate[d] = activeByDate[d] || []).push(l.id) }
+  for (const l of after.lots.filter((x) => x.variant_product_id === K && x.is_active)) { const d = joinKey({ received: l.received_at, sup: l.supplier_id, pay: l.payment_status, due: l.credit_due_date }); if (d) (activeByDate[d] = activeByDate[d] || []).push(l.id) }
   const pre = {}
-  for (const l of lots.filter((x) => x.product === K && x.active)) { const d = bizDate(l.received); if (d) (pre[d] = pre[d] || []).push(l.id) }
+  for (const l of lots.filter((x) => x.product === K && x.active)) { const d = joinKey(l); if (d) (pre[d] = pre[d] || []).push(l.id) }
   ctx.newMulti = Object.entries(activeByDate).filter(([d, ids]) => ids.length > 1 && !((pre[d] || []).length > 1)).map(([d, ids]) => d + ':' + ids).join(' ')
   if (ctx.newMulti) issues.push('M3: more than one active lot per received date from the merge: ' + ctx.newMulti)
   const again = await h.request('POST', '/possible-duplicates/merge', { keepId: K, mergeId: D, stock: 'merge' })
@@ -242,20 +245,18 @@ async function checkRest(ctx) {
   else for (const k of Object.keys(before)) if (J(before[k]) !== J(afterUndo[k])) issues.push('undo inexact in ' + k + ': ' + diffRows(before[k], afterUndo[k]))
   return ctx
 }
-module.exports = { runSeed, checkRest, genWorld, build, snap, historyAction, bizDate, oracleCost, K, D, J }
-if (require.main === module) {
-  (async () => {
-    const [from, to] = process.argv.slice(2).length ? process.argv.slice(2).map(Number) : [1, Number(process.env.ORACLE_SEEDS || 40)]
-    let bad = 0, seeds = 0
-    for (let s = from; s <= to; s++) {
-      seeds += 1
-      try {
-        const ctx = await runSeed(s)
-        if (ctx.h) await checkRest(ctx)
-        if (ctx.issues.length) { bad++; console.log(J({ seed: s, issues: ctx.issues.slice(0, 4) })) }
-      } catch (e) { bad++; console.log(J({ seed: s, crash: String(e.stack).slice(0, 600) })) }
-    }
-    console.log('seeds ' + seeds + ', bad ' + bad)
-    if (bad) process.exitCode = 1
-  })()
+async function runSeeds(from, to) {
+  let bad = 0, seeds = 0
+  for (let s = from; s <= to; s++) {
+    seeds += 1
+    try {
+      const ctx = await runSeed(s)
+      if (ctx.h) await checkRest(ctx)
+      if (ctx.issues.length) { bad++; console.log(J({ seed: s, issues: ctx.issues.slice(0, 4) })) }
+    } catch (e) { bad++; console.log(J({ seed: s, crash: String(e.stack).slice(0, 600) })) }
+  }
+  console.log(`seeds ${from} to ${to}: ${seeds}, bad ${bad}`)
+  if (bad || !seeds) process.exitCode = 1
 }
+module.exports = { runSeeds, runSeed, checkRest, genWorld, build, snap, historyAction, bizDate, oracleCost, K, D, J }
+if (require.main === module) runSeeds(...(process.argv.length > 2 ? process.argv.slice(2).map(Number) : [1, 75]))

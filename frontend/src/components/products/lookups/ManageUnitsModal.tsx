@@ -65,6 +65,8 @@ interface UnitMutationResult {
   success?: boolean
   error?: string
   merged?: boolean
+  /** Products carried the new name before the rename, so renaming back would take them too. */
+  target_in_use?: boolean
 }
 
 interface UnitApi {
@@ -253,9 +255,10 @@ export default function ManageUnitsModal({ onClose, onReviewSelection, t }: Mana
       field: 'unit',
       snapshots,
       label: 'Unit product restore',
+      say: { t, notify },
       timeoutMs: PRODUCT_UNIT_PRODUCTS_TIMEOUT_MS,
     })
-  }, [])
+  }, [notify, t])
   const runUnitMutation = useCallback((loader: () => Promise<UnitMutationResult | undefined>, label: string) => (
     withLoaderTimeout(loader, label, PRODUCT_UNIT_MUTATION_TIMEOUT_MS)
   ), [])
@@ -351,7 +354,7 @@ export default function ManageUnitsModal({ onClose, onReviewSelection, t }: Mana
       }
       setEditing(null)
       await load()
-      if (previousSnapshot && !res?.merged) {
+      if (previousSnapshot && !res?.merged && !res?.target_in_use) {
         const nextLabel = String(payload.name || previousSnapshot.name || '').trim()
         actionHistory.pushAction({
           label: `Edit unit ${nextLabel}`.trim(),
