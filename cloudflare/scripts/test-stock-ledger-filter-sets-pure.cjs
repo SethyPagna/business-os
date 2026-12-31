@@ -71,6 +71,8 @@ const LOTS = [
 const GONE_LOT = 699
 stockWrite(() => {
   for (const [id, name, barcode, active] of PRODUCTS) db.prepare('INSERT INTO products (id, name, barcode, unit, stock_quantity, is_active) VALUES (@id, @name, @barcode, @unit, @stock, @active)').bind({ id, name, barcode, unit: 'pcs', stock: 0, active }).run()
+  db.prepare("UPDATE products SET sku = 'SHELF-77' WHERE id = 9201").bind({}).run()
+  db.prepare("UPDATE products SET barcode = 'Q\"9-207' WHERE id = 9207").bind({}).run()
   for (const [id, name] of SUPPLIERS) db.prepare('INSERT INTO suppliers (id, name) VALUES (@id, @name)').bind({ id, name }).run()
   for (const [id, product, supplier, name, received, active] of LOTS) {
     db.prepare(`INSERT INTO product_batches (id, variant_product_id, batch_key, lot_code, received_at, is_active, batch_number, supplier_id, supplier_name)
@@ -186,7 +188,7 @@ async function compare(modOn, filters, label) {
 const SEARCHES = {
   'name': 'Cream', 'name, two products': 'Fs ', 'barcode': '8802000000035', 'barcode part': '000005', 'barcode of an inactive product': '0000059', 'letters barcode': 'abc-lot',
   'snapshot name no longer on the product': 'Old Name', 'new name that no movement carries': 'New Name', 'deleted product name': 'Gone', 'khmer name': 'ក្រែម',
-  'khmer digits read as the barcode': '៨៨០២០០០០០០០៣៥', 'percent typed literally': '100%', 'underscore typed literally': 'Under_S', 'a lone percent': '%', 'one letter': 'a', 'matches nothing': 'zzzz-nothing',
+  'khmer digits read as the barcode': '៨៨០២០០០០០០០៣៥', 'percent typed literally': '100%', 'underscore typed literally': 'Under_S', 'a lone percent': '%', 'one letter': 'a', 'matches nothing': 'zzzz-nothing', 'two letters of a barcode': 'bc', 'text in a sku only, nothing': 'SHELF-77', 'a double quote in a barcode': 'Q"9',
 }
 const SUPPLIER_IDS = { 'wide supplier': 71, 'id and name-only lots': 72, 'same name, other id': 74, 'one lot': 73, 'no lots': 75, 'unknown supplier': 999 }
 const MATRIX = {}
@@ -293,12 +295,12 @@ async function main() {
     const hostile = "x') OR 1=1; DROP TABLE inventory_movements; --"
     const q = kernel.buildStockLedgerQuery({ search: hostile, supplierId: 71 }, ON)
     for (const sql of [q.countSql, q.rowsSql, q.summarySql, q.leanSummarySql]) assert.doesNotMatch(sql, /DROP TABLE|OR 1=1/)
-    assert.deepEqual(Object.keys(q.params).sort(), ['search', 'supplierId'])
+    assert.deepEqual(Object.keys(q.params).sort(), ['search', 'searchCodes', 'supplierId'])
     assert.equal(totalOf({ search: hostile }, ON), 0)
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM inventory_movements').get().n, TOTAL)
   })
 
-  await check('plans: the lot set is read through the supplier indexes and the movements by the lot index; the barcode set is a scan of products once per statement', async () => {
+  await check('plans: the lot set is read through the supplier indexes and the movements by the lot index; the barcode set is a scan of products once per statement for one or two letters, and comes from the code index from three on', async () => {
     const plan = (sql, params) => db.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(params).all().map((row) => row.detail).join('\n')
     const supplier = kernel.buildStockLedgerQuery({ supplierId: 71 }, ON)
     const text = plan(supplier.leanSummarySql, supplier.params)
@@ -310,6 +312,12 @@ async function main() {
     const searchPlan = plan(search.leanSummarySql, search.params)
     assert.equal((searchPlan.match(/MATERIALIZE ledger_codes/g) || []).length, 1, searchPlan)
     assert.doesNotMatch(searchPlan, /SEARCH (p|products)\b.*(?:PRIMARY KEY|rowid)/, 'no per-movement product lookup')
+    for (const typed of ['880', '៨៨០', 'a "b" c', '100%']) {
+      const coded = kernel.buildStockLedgerQuery({ search: typed }, ON)
+      const codedPlan = plan(coded.leanSummarySql, coded.params)
+      assert.match(codedPlan, /SEARCH products USING INTEGER PRIMARY KEY/, codedPlan)
+      assert.doesNotMatch(codedPlan, /SCAN products(\s|$)/, `${typed}: no pass over every product`)
+    }
     const pageParams = { limit: 25, offset: 0 }
     const supplierPage = plan(supplier.rowsSql, { ...supplier.params, ...pageParams })
     assert.equal((supplierPage.match(/MATERIALIZE ledger_lots/g) || []).length, 1, 'the lot set is built once for the page statement')
@@ -328,7 +336,10 @@ async function main() {
   })
 
   const MUTANTS = {
-    'the id set takes active products only': (t) => t.replace("(SELECT id FROM products WHERE ${barcodeMatches.join(' OR ')})", "(SELECT id FROM products WHERE is_active = 1 AND (${barcodeMatches.join(' OR ')}))"),
+    'the id set takes active products only': (t) => t.replace("(${barcodeMatches.join(' OR ')}))`)", "is_active = 1 AND (${barcodeMatches.join(' OR ')}))`)"),
+    'the code index alone answers (a hit in the sku counts too)': (t) => t.replace("MATCH @searchCodes) AND ' : ''}(${barcodeMatches.join(' OR ')})", "MATCH @searchCodes) ' : `(${barcodeMatches.join(' OR ')})`}"),
+    'the code index is asked for the typed digits only, not the ASCII ones': (t) => t.replace('codes.map((text)', '[search].map((text)'),
+    'the code index is asked for two letters, which it cannot answer': (t) => t.replace('[...text].length >= 3', '[...text].length >= 2'),
     'the supplier set misses a lot with no received date': (t) => t.replace('WHERE supplier_id = @supplierId\n', 'WHERE supplier_id = @supplierId AND received_at IS NOT NULL\n'),
     'the supplier set misses the lots attributed by name only': (t) => t.replace('AND lower(trim(supplier_name)) = (SELECT lower(trim(name)) FROM suppliers WHERE id = @supplierId))`)', 'AND lower(trim(supplier_name)) = (SELECT lower(trim(name)) FROM suppliers WHERE id = @supplierId) AND 0)`)'),
     'a movement with no lot is kept under the supplier filter': (t) => t.replace('base.push(LOT_MEMBER)', "base.push('(m.batch_id IN (SELECT id FROM ledger_lots) OR m.batch_id IS NULL)')"),
@@ -336,7 +347,7 @@ async function main() {
     'the page window walks every movement of the supplier lots (no unary plus)': (t) => t.replace('clause === LOT_MEMBER ? `+${LOT_MEMBER}` : clause', 'clause'),
     'a movement of a deleted product is dropped by the search': (t) => t.replace("OR m.product_id IN (SELECT id FROM ledger_codes))`)", "OR m.product_id IN (SELECT id FROM ledger_codes)) AND m.product_id IN (SELECT id FROM products)`)"),
     'the summary is computed from the newest page of movements, not the whole filtered set': (t) => t.replace("COUNT(*) AS total${joined ? LEDGER_FROM : MOVEMENT_ONLY_FROM}\n    ${baseWhereSql}", "COUNT(*) AS total${joined ? LEDGER_FROM : MOVEMENT_ONLY_FROM}\n    ${baseWhereSql ? baseWhereSql + ' AND' : 'WHERE'} m.id IN (SELECT id FROM inventory_movements ORDER BY id DESC LIMIT 25)"),
-    'the product set is capped': (t) => t.replace("(SELECT id FROM products WHERE ${barcodeMatches.join(' OR ')})", "(SELECT id FROM products WHERE ${barcodeMatches.join(' OR ')} ORDER BY id LIMIT 3)"),
+    'the product set is capped': (t) => t.replace("(${barcodeMatches.join(' OR ')}))`)", "(${barcodeMatches.join(' OR ')}) ORDER BY id LIMIT 3)`)"),
     'the lot set is capped': (t) => t.replace('ledger_lots AS MATERIALIZED (\n      SELECT id FROM product_batches', 'ledger_lots AS MATERIALIZED (SELECT id FROM (\n      SELECT id FROM product_batches').replace('WHERE id = @supplierId))`)', 'WHERE id = @supplierId)) ORDER BY id LIMIT 2)`)'),
     'the switch is ignored by the builder (the id sets are built with it OFF)': (t) => t.replaceAll('if (options.filterSets) {', 'if (true) {'),
     'the joins are kept in the walk (the lean form is lost)': (t) => t.replace('const from = bare ? MOVEMENT_ONLY_FROM : LEDGER_FROM', 'const from = LEDGER_FROM').replace('${lean ? MOVEMENT_ONLY_FROM : from}', '${from}'),

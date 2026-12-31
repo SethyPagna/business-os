@@ -447,7 +447,12 @@ export function buildStockLedgerQuery(filters: StockLedgerFilters = {}, options:
       params.codeSearch = likeParam(codeSearch)
     }
     if (options.filterSets) {
-      sets.push(`ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE ${barcodeMatches.join(' OR ')})`)
+      // The code index names the products whose barcode or sku holds the text, and the LIKE keeps those with it in the barcode: no pass over every product, in this statement and again in the
+      // summary. It answers no text under three characters.
+      const codes = codeSearch ? [search, codeSearch] : [search]
+      const indexed = codes.every((text) => [...text].length >= 3)
+      if (indexed) params.searchCodes = codes.map((text) => `"${text.replace(/"/g, '""')}"`).join(' OR ')
+      sets.push(`ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE ${indexed ? 'id IN (SELECT rowid FROM products_fts_code WHERE products_fts_code MATCH @searchCodes) AND ' : ''}(${barcodeMatches.join(' OR ')}))`)
       base.push(`(m.product_name LIKE @search ESCAPE '\\' OR m.product_id IN (SELECT id FROM ledger_codes))`)
     } else {
       base.push(`(${matches.join(' OR ')})`)
