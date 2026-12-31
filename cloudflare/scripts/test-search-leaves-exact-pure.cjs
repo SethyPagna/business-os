@@ -2,8 +2,8 @@
 // The brand, short-word and partial-word leaves of the search predicate (lib/searchMatch.ts) used to end in LIMIT 200 / 500 / 200 with no ORDER BY: each stopped at an arbitrary handful of products, so a
 // storefront or staff search whose leaf matched more than the cap returned a truncated list with a wrong total and wrong letter-rail counts. This test proves, on real SQLite with every migration applied
 // and the REAL routes/portal.ts, that the leaves are now EXACT: the answer equals the UNCAPPED predicate, not today's response.
-//   ORACLE  the route without a candidate list (the predicate tested on every product), with the brand leaf replaced by its old text minus the cap (`p.id IN (SELECT id FROM products p
-//           WHERE <visible> AND <brand_compact LIKE>)`, a scan of every product);
+//   ORACLE  the route with the brand leaf replaced by its old text minus the cap (`p.id IN (SELECT id FROM products p WHERE <visible> AND <brand_compact LIKE>)`, a scan of every product);
+//           for the first page of every text also without a candidate list (PREDICATE: every term tested on every product, slow);
 //           the short-word and partial-word leaves never had another meaning than their text, so their oracle is that text with the cap removed, which is the new source (checked leaf by leaf below
 //           against hand-written SQL that does not use the builders).
 //   TODAY   the route with the three caps put back (the form production runs now).
@@ -67,7 +67,8 @@ const withBrandCap = (cap) => BRAND_AS_PREDICATE.map((patch, index) => (index ==
 // The bare row test of the catalogue pass has no cap to put back: a capped leaf goes in as the whole term.
 const QUERY_FILE = 'lib/productSearchQuery.ts'
 const CAPPED_TERM = (name) => ({ file: QUERY_FILE, from: `${name}(null)`, to: `${name}(visibleProducts)` })
-const ORACLE = [...withBrandCap(''), { file: QUERY_FILE, from: 'candidates: titleOnly ? undefined', to: 'candidates: true ? undefined' }]
+const ORACLE = withBrandCap('')
+const PREDICATE = [...ORACLE, { file: QUERY_FILE, from: 'candidates: titleOnly ? undefined', to: 'candidates: true ? undefined' }]
 const SHORT_CAP = { file: FILE, from: 'AND (${combined}))`', to: 'AND (${combined}) LIMIT 500)`' }
 const PARTIAL_CAP = { file: FILE, from: 'WHERE ${productVisibilitySql} AND ${test})`', to: 'WHERE ${productVisibilitySql} AND ${test} LIMIT 200)`' }
 const TODAY_BY_LEAF = { brand: withBrandCap(' LIMIT 200'), short: [SHORT_CAP, CAPPED_TERM('shortWordTest')], partial: [PARTIAL_CAP, CAPPED_TERM('partialWordTest')] }
@@ -104,8 +105,8 @@ const QUERIES = {}
 for (const [base, text] of Object.entries(BASES)) for (const [suffix, qs] of Object.entries(SUFFIXES)) QUERIES[`${base}_${suffix}`] = `?q=${encodeURIComponent(text)}${qs}`
 async function runAll(patches, queries) {
   const out = {}
+  const route = world.loadPortal({ patches })
   for (const [name, qs] of Object.entries(queries)) {
-    const route = world.loadPortal({ patches })
     const res = await world.get(route, `/catalog/products/search${qs}`)
     out[name] = { status: res.status, body: res.body }
   }
@@ -185,6 +186,9 @@ async function main() {
 
   const wrong = differences(oracle, fresh)
   assert.deepEqual(wrong, [], `the new leaves answer differently from the uncapped predicate for: ${wrong.join(', ')}`)
+
+  const firstPages = Object.fromEntries(Object.entries(QUERIES).filter(([name]) => name.endsWith('_p1')))
+  assert.deepEqual(differences(await runAll(PREDICATE, firstPages), Object.fromEntries(Object.keys(firstPages).map((name) => [name, fresh[name]]))), [], 'the candidate list answers differently from the predicate')
 
   // The short-word and partial-word leaves have no other meaning than their text, so the body oracle above is the new source itself: pin their totals to hand-written SQL too.
   const families = (where) => raw.prepare(`SELECT COUNT(DISTINCT name_key) AS n FROM products WHERE is_active = 1 AND ${where}`).get().n

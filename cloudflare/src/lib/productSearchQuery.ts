@@ -476,7 +476,8 @@ function buildProductSearchQueryFromGroups(
   if (hybridMatch) {
     Object.assign(params, hybridMatch.params)
     matchClauses.push(hybridMatch.sql)
-    sources.push(`SELECT p.id AS id, NULL AS r FROM (${hybridMatch.outsideFtsIdsSql}) p WHERE${skippingFtsIds('p.id', `${prefix}ftsQuery`)} AND ${hybridMatch.sql}`)
+    // LIMIT -1 keeps the test outside this list: SQLite would copy it into both arms and read every word's own list twice.
+    sources.push(`SELECT p.id AS id, NULL AS r FROM (${hybridMatch.outsideFtsIdsSql} LIMIT -1) p WHERE${skippingFtsIds('p.id', `${prefix}ftsQuery`)} AND ${hybridMatch.sql}`)
   }
 
   // 5. Sub-3-character words (FTS5's trigram tokenizer emits nothing below

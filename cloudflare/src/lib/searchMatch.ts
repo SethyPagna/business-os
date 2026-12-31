@@ -941,9 +941,8 @@ export function buildHybridMatchClause(
   })
   const joiner = mode === 'OR' ? ' OR ' : ' AND '
   const sql = groupExprs.length > 1 ? groupExprs.map((expr) => `(${expr})`).join(joiner) : groupExprs[0]
-  // +rowid: SQLite copies the clause that tests these ids into this read, and an OR of tests on the bare rowid leaves its MATCH unusable.
   const outsideFts = [
-    codeParams.length ? `SELECT +rowid AS id FROM products_fts_code WHERE products_fts_code MATCH (${codeParams.join(" || ' OR ' || ")})` : '',
+    codeParams.length ? `SELECT rowid AS id FROM products_fts_code WHERE products_fts_code MATCH (${codeParams.join(" || ' OR ' || ")})` : '',
     brandTests.length ? `SELECT id FROM (${brandCompactIdsSql(brandTests.join(' OR '), productVisibilitySql)})` : '',
   ].filter(Boolean)
   return { sql: `(${sql})`, params, outsideFtsIdsSql: outsideFts.join(' UNION ALL ') || 'SELECT NULL AS id WHERE 0' }

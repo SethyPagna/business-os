@@ -3506,14 +3506,16 @@ function ProductsFullEditor() {
   // Gated by the same permission as the Duplicates tab and the merge tool.
   const [duplicateScanGeneration, setDuplicateScanGeneration] = useState(0)
   const duplicateScanRef = useRef<{ generation: number; ids: Set<number>; clusters: unknown[] } | null>(null)
+  // Asked through the state, so the answer is for the rows on screen then, also when the page was turned meanwhile.
+  const askForTwinsAgain = useCallback(() => setDuplicateScanGeneration((generation) => generation + 1), [])
   useEffect(() => {
     if (!syncChannelTs || syncChannelReason === 'cache-refresh' || syncChannelName !== 'products') return
-    setDuplicateScanGeneration((generation) => generation + 1)
-  }, [syncChannelName, syncChannelReason, syncChannelTs])
+    askForTwinsAgain()
+  }, [askForTwinsAgain, syncChannelName, syncChannelReason, syncChannelTs])
 
-  const refreshDuplicateClusters = useCallback(async (fresh = false) => {
+  const refreshDuplicateClusters = useCallback(async () => {
     if (!canMergeDuplicates) { duplicateScanRef.current = null; setDuplicateClusters([]); return }
-    if (fresh || duplicateScanRef.current?.generation !== duplicateScanGeneration) duplicateScanRef.current = { generation: duplicateScanGeneration, ids: new Set(), clusters: [] }
+    if (duplicateScanRef.current?.generation !== duplicateScanGeneration) duplicateScanRef.current = { generation: duplicateScanGeneration, ids: new Set(), clusters: [] }
     const scan = duplicateScanRef.current
     const ids = products.map((product) => toProductId(product.id)).filter((id) => id > 0 && !scan.ids.has(id))
     if (!ids.length) return
@@ -3524,6 +3526,7 @@ function ProductsFullEditor() {
       scan.clusters.push(...extractDuplicateClusters(payload))
       setDuplicateClusters([...scan.clusters])
     } catch {
+      for (const id of ids) scan.ids.delete(id)
       // Non-fatal: flags simply don't appear this pass. The Duplicates tab
       // stays the authoritative review surface and shows its own error.
     }
@@ -3562,13 +3565,13 @@ function ProductsFullEditor() {
       if (!merged) return
       notify(t('product_duplicate_merged') || 'Merged — stock, received-date records and images were carried onto the kept product')
       await load(true)
-      await refreshDuplicateClusters(true)
+      askForTwinsAgain()
     } catch (e) {
       notify(getErrorMessage(e, t('merge_duplicate_failed') || 'Could not merge these records'), 'error')
     } finally {
       setDupResolverBusyKey(null)
     }
-  }, [dupResolverBusyKey, load, mergeWithChoice, notify, refreshDuplicateClusters, t])
+  }, [askForTwinsAgain, dupResolverBusyKey, load, mergeWithChoice, notify, t])
 
   // "Keep both": dismiss the pair's barcode cluster (these are genuinely different items), the false-positive escape hatch, and nothing else: a name or leading-zero ruling is keyed
   // wider than the pair and would silence rows the person never chose (keepBothPlan). When a name or leading-zero cluster still lists two or more of the group, the toast says it is still
@@ -3579,13 +3582,13 @@ function ProductsFullEditor() {
     try {
       // The toast says whether another group still lists the pair, so this one needs every group.
       const clusters = extractDuplicateClusters(await getPossiblySameProducts())
-      await keepBothDuplicate(clusters, info, notify, t, () => refreshDuplicateClusters(true))
+      await keepBothDuplicate(clusters, info, notify, t, async () => askForTwinsAgain())
     } catch (e) {
       notify(getErrorMessage(e, t('dismiss_duplicate_failed') || 'Could not update this duplicate'), 'error')
     } finally {
       setDupResolverBusyKey(null)
     }
-  }, [dupResolverBusyKey, notify, refreshDuplicateClusters, t])
+  }, [askForTwinsAgain, dupResolverBusyKey, notify, t])
 
   // Review-before-delete cleanup for products that have sat at 0 stock
   // across every branch for a while (progress.md part 91's spec, built

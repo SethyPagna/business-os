@@ -28,9 +28,10 @@ async function check(name: string, run: () => Promise<void>): Promise<void> {
 
 interface Calls { search: Array<Record<string, unknown>>; duplicates: Array<readonly number[] | 'whole catalogue'>; tagged: Array<Array<number | string>> }
 type Twins = (ids: readonly number[], call: number) => Promise<unknown>
+type KeepBoth = () => Promise<unknown>
 const twinOf = (id: number) => ({ type: 'barcode', value: `88500${id}`, severity: 'same_barcode', products: [id, id + 100].map((one) => ({ id: one, name: pageRows(id > 2 ? 2 : 1).find((r) => r.id === id)?.name, barcode: `88500${id}` })) })
 
-async function mountProducts(options: { folded?: boolean; twins?: Twins } = {}) {
+async function mountProducts(options: { folded?: boolean; twins?: Twins; keepBoth?: KeepBoth } = {}) {
   const calls: Calls = { search: [], duplicates: [], tagged: [] }
   const folded = options.folded !== false
   const page = await harness.mount({
@@ -54,6 +55,7 @@ async function mountProducts(options: { folded?: boolean; twins?: Twins } = {}) 
           calls.duplicates.push(asked?.ids ?? 'whole catalogue')
           return options.twins && asked?.ids ? options.twins(asked.ids, calls.duplicates.length) : { clusters: [] }
         },
+        dismissProductDuplicateCluster: options.keepBoth ?? (async () => ({ success: true })),
       },
       'api/damagedLotsTransport.ts': {
         getTaggedLots: async (ids: Array<number | string>) => { calls.tagged.push(ids); return { items: ids.map((id) => held(Number(id))) } },
@@ -97,6 +99,29 @@ try {
     const { page, calls } = await mountProducts()
     await sync(page, 'products')
     assert.deepEqual(calls.duplicates, [[1, 2], [1, 2]], 'open + one for the sync')
+  })
+
+  await check('Keep both answered after a page turn asks for the rows on screen, whose marks stay', async () => {
+    let answer: (value: unknown) => void = () => {}
+    const { page, calls } = await mountProducts({ twins: async (ids) => ({ clusters: ids.filter((id) => id === 1 || id === 3).map(twinOf) }), keepBoth: () => new Promise((resolve) => { answer = resolve }) })
+    await page.click(page.findAll((node) => node.tagName === 'BUTTON' && /duplicate_keep_both|Keep both/.test(String(node.textContent).trim()))[0])
+    await page.click(nextPage(page))
+    const shown = marks(page)
+    assert.ok(shown > 0, 'Gamma toner is marked')
+    await act(async () => { answer({ success: true }) })
+    await page.settle()
+    assert.equal(marks(page), shown, 'and still is when the answer comes')
+    assert.deepEqual(calls.duplicates.at(-1), [3, 4], 'the rows of page 2 are asked again')
+  })
+
+  await check('a question that failed is asked again with the next list', async () => {
+    const { page, calls } = await mountProducts({ twins: async (ids, call) => { if (call === 2) throw new Error('offline'); return { clusters: ids.filter((id) => id === 1 || id === 3).map(twinOf) } } })
+    await page.click(nextPage(page))
+    assert.equal(marks(page), 0, 'page 2 has no answer yet')
+    await page.click(previousPage(page))
+    await page.click(nextPage(page))
+    assert.deepEqual(calls.duplicates, [[1, 2], [3, 4], [3, 4]])
+    assert.ok(marks(page) > 0, 'Gamma toner is marked')
   })
 
   await check('the marks of an earlier page stay when the next page brings its own', async () => {
