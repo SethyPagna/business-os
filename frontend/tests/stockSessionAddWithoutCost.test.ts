@@ -53,6 +53,7 @@ MemoryNode.prototype.getClientRects = function (): unknown[] { return this.isCon
 const harness = await createHarness()
 type Wire = { key: string; wire: string; body: Record<string, unknown> }
 const commits: Array<{ lines: Wire[]; session: unknown }> = [], notices: string[] = []
+let refusal: { code: string; error: string } | null = null
 let dates: unknown[] = [{ id: 11, quantity: 6, received_at: '2026-09-12T03:00:00.000Z', lot_code: '2026-09-12', batch_number: 1 }]
 // The default Manager's rights: adds stock, neither sees nor edits costs.
 const manager = { id: 4, username: 'fixture', role_code: 'manager', permissions: JSON.stringify({ inventory: true, products: true, product_cost_view: false, product_cost_edit: false }) }
@@ -66,7 +67,7 @@ async function open(props: Record<string, unknown>): Promise<MountedSurface> {
       'api/batchesTransport.ts': { getProductBatches: async () => ({ batches: dates }) },
       'api/inventoryWriteTransport.ts': {
         isDeferredStockInResult: () => false,
-        commitFastStockIn: async (lines: Wire[], settled: (value: unknown) => void, options: { session: unknown }) => { commits.push({ lines: structuredClone(lines), session: options.session }); const results = lines.map(item => ({ ok: true, key: item.key })); settled(results.map((result, index) => ({ index, result }))); return results },
+        commitFastStockIn: async (lines: Wire[], settled: (value: unknown) => void, options: { session: unknown }) => { commits.push({ lines: structuredClone(lines), session: options.session }); const results = lines.map(item => (refusal ? { ok: false, key: item.key, ...refusal } : { ok: true, key: item.key })); settled(results.map((result, index) => ({ index, result }))); return results },
       },
       'api/methods.ts': { getProductFilters: async () => ({ brands: [] }), searchProducts: async () => ({ items: [], total: 0 }) },
       'api/productSearchIndex.ts': { useProductSearchIndex: () => 0 },
@@ -115,6 +116,28 @@ try {
     await press(float, 'Add')
     assert.equal(items(float).length, 0)
     assert.equal(notices.at(-1), en.stock_add_no_date)
+    await float.unmount()
+  }
+  // Lines handed in by another page are quantity-only too. Held by a waiting count, such a line is never sent again: the approval
+  // may count the same units. It is removed and entered again.
+  {
+    localStorage.clear(); commits.length = 0; dates = [{ id: 11, quantity: 6, received_at: '2026-09-12T03:00:00.000Z', lot_code: '2026-09-12', batch_number: 1 }]
+    refusal = { code: 'inventory_check_count_pending', error: 'held' }
+    const float = await open({ initialMode: 'add', initialLines: [{ product, quantity: 2, batchId: 11, mode: 'add', reason: 'Found behind the shelf' }] })
+    await float.waitFor(() => items(float).length === 1, 'the handed line')
+    await press(float, 'Next')
+    await press(float, 'Complete Session')
+    await float.waitFor(() => commits.length === 1 && float.text().includes(en.inventoryCheckCountPending), 'the refusal')
+    const sent = commits[0].lines[0]
+    assert.deepEqual([sent.wire, sent.body.attribution, sent.body.unitCostUsd], ['adjust', 'correction', undefined])
+    const stored = () => Array.from({ length: localStorage.length }, (_, index) => String(localStorage.getItem(String(localStorage.key(index))))).join('')
+    await float.waitFor(() => stored().includes('"needsRemoval":true'), 'the draft keeps the mark')
+    refusal = null
+    await press(float, 'Next')
+    await press(float, 'Complete Session')
+    assert.deepEqual([commits.length, items(float).length], [1, 1], 'not sent again, and not dropped')
+    await float.click(float.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === 'Remove', 'the Remove of the line'))
+    assert.equal(items(float).length, 0)
     await float.unmount()
   }
   console.log('PASS the stock window of a person without the cost right')

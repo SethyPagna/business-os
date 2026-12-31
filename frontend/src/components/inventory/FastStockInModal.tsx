@@ -1044,10 +1044,14 @@ export default function FastStockInModal({
     return key ? tr(key, fallback) : actorGuardText(error) || stockFailureText(error, tr, fallback)
   }
 
+  // A quantity-only line that can only be removed is never sent again: the count it waited for may hold the same units.
+  const removeOnly = (line: StockSessionLine): boolean => line.quantityOnly === true && line.needsRemoval === true
+
   // Refused by the stock rule, the line may be changed and sent again; after any other failure its request stays word for word, because it may have moved stock.
   const refusedLine = (lines: StockSessionLine[], key: string, failure: unknown): StockSessionLine[] => {
     const detail = failureText(failure, tr('error', 'Error')), ask = stockRuleAsk(failure)
-    if (!ask) return applyLineOutcome(lines, key, { status: 'error', detail, needsRemoval: stockLineNeedsRemoval(failure) })
+    const counted = (failure as { code?: unknown } | null)?.code === 'inventory_check_count_pending' && lines.some((line) => line.key === key && line.quantityOnly)
+    if (!ask) return applyLineOutcome(lines, key, { status: 'error', detail, needsRemoval: counted || stockLineNeedsRemoval(failure) })
     releaseReceivingRequest(submissionsRef.current, key)
     return lines.map((line) => (line.key === key ? askedLine(line, ask, detail) : line))
   }
@@ -1143,7 +1147,8 @@ export default function FastStockInModal({
     }
 
     // 2. The stock lines, one request per round; answered rounds durable before the next.
-    const toCommit = lines.filter((line) => line.status !== 'saved')
+    const toCommit = lines.filter((line) => line.status !== 'saved' && !removeOnly(line))
+    failed += lines.filter((line) => line.status !== 'saved' && removeOnly(line)).length
     let requestFailure = ''
     if (toCommit.length) {
       if (refuseDestination(toCommit)) { persistSessionDraft(lines); setReceived(lines); setSaving(false); return }
