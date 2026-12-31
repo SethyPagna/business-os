@@ -5,6 +5,7 @@
 // The app's own restore leaves the marks alone. A new mark in a migration has to be decided here.
 // Run: node scripts/test-backup-load-marks-pure.cjs
 const assert = require('node:assert/strict')
+const fs = require('node:fs')
 const Module = require('node:module')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
@@ -123,15 +124,33 @@ async function load(tool, entry, bytes, apply = true) {
   }
 }
 
+/** The marks of a set, however many parts they are in. */
+const marksIn = (file) => Object.assign({}, ...Object.keys(file).filter((name) => /^marks\d*$/.test(name)).map((name) => file[name]))
+
+/**
+ * The characters a reader walks: the text once, and again whatever it still holds after a chunk, since it looks for the end of
+ * the value from its start. No clock.
+ */
+function walked(app, text, chunk) {
+  const scanner = new app.BackupDocumentScanner(true)
+  let seen = text.length
+  for (let at = 0; at < text.length; at += chunk) {
+    scanner.push(text.slice(at, at + chunk))
+    seen += scanner.buf.length - scanner.i
+  }
+  scanner.end()
+  return seen
+}
+
 /** 20,000 marks cost a backup no more database calls than 20,000 rows of a table, and every one is in the file. */
-async function manyMarks(lib) {
+async function manyMarks(lib, app, dryRun) {
   const MANY = 20_000
   const calls = async (world) => {
     world.meter.calls = 0
     const made = await lib.createCloudflareBackup(world.env, 'manual')
     const calls = world.meter.calls
-    const file = JSON.parse(await new Response((await world.env.ASSETS.get(made.key)).body).text())
-    return { calls, marks: Object.keys(file.marks).length }
+    const text = await new Response((await world.env.ASSETS.get(made.key)).body).text()
+    return { calls, marks: Object.keys(marksIn(JSON.parse(text))).length, text }
   }
   const none = await calls(openWorld())
   const marked = openWorld()
@@ -144,6 +163,76 @@ async function manyMarks(lib) {
   assert.equal(withMarks.marks, none.marks + MANY)
   assert.ok(withMarks.calls - none.calls <= withRows.calls - none.calls, `${withMarks.calls - none.calls} calls for the marks, ${withRows.calls - none.calls} for a table`)
   console.log(`PASS ${MANY} marks: ${withMarks.calls - none.calls} database calls, as many rows of a table: ${withRows.calls - none.calls}`)
+
+  // Reading them costs about what the same bytes cost as rows of a table.
+  const document = JSON.parse(withMarks.text)
+  const asRows = JSON.stringify({ format: document.format, tables: { t: { columns: ['key', 'value'], rows: Object.entries(marksIn(document)).map(([key, value]) => ({ key, value })) } } })
+  const marksOnly = JSON.stringify(Object.fromEntries(Object.entries(document).filter(([name]) => name === 'format' || /^marks\d*$/.test(name)).concat([['tables', {}]])))
+  const cost = [4096, 16384, 65536].map((chunk) => [chunk, walked(app, marksOnly, chunk), walked(app, asRows, chunk)])
+  console.log(cost.map(([chunk, marks, rows]) => `  chunks of ${chunk}: ${marks} characters walked for the marks, ${rows} for rows`).join('\n'))
+  const [, marks, table] = cost[1]
+  assert.ok(marks <= 3 * table, `reading the marks walks ${(marks / table).toFixed(1)} times what rows of the same bytes do`)
+  console.log('PASS reading the marks costs at most 3 times what rows do')
+
+  // The parts are joined; a null part, written when a page could not be read, means no marks at all.
+  const count = async (bytes) => (await dryRun(bytes)).said.find((line) => /^the file carries/.test(line))
+  assert.equal(await count(Buffer.from(withMarks.text)), `the file carries ${withMarks.marks} marks`)
+  const half = openWorld()
+  half.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1200) INSERT INTO system_flags(key, value) SELECT printf('loyalty_sale_earning:%d:00', i), 'earned' FROM n`)
+  const DB = half.env.DB
+  let pages = 0
+  half.env.DB = { ...DB, prepare: (sql) => { if (/SELECT key, value FROM system_flags WHERE key >/.test(sql) && ++pages === 2) throw new Error('D1_ERROR: made up'); return DB.prepare(sql) } }
+  const said = []
+  const real = console.error
+  console.error = (...args) => said.push(args.join(' '))
+  let made
+  try { made = await lib.createCloudflareBackup(half.env, 'manual') } finally { console.error = real }
+  const broken = Buffer.from(await new Response((await half.env.ASSETS.get(made.key)).body).arrayBuffer())
+  const none_ = 'the file carries no marks: turn the read switches on again (task read-switch)'
+  assert.equal(await count(broken), none_)
+  assert.deepEqual(said.length, 1, said.join('\n'))
+  assert.ok(!/made up|loyalty/.test(said[0]), said[0])
+  assert.equal(await count(edited(broken, (file) => { file.marks = null; file.marks2 = { plan_grant: 'x' } })), none_)
+  console.log('PASS a page that cannot be read leaves no marks at all, and one line in the log')
+}
+
+// Every statement of the Worker that writes system_flags, by file: how many there are, which keys travel in a backup, which
+// do not, and which live only inside one transaction and are never seen by a backup.
+const WRITERS = {
+  'lib/backup.ts': { writes: 1, left: ['restore_kept_user_aliases'] },
+  'lib/backupLoad.ts': { writes: 4, carried: ['loyalty_points_reset', 'cost_zero_watermark'], left: ['maintenance'] }, // the fourth writes the file's marks
+  'lib/branchCutoverJournal.ts': { writes: 1, left: ['maintenance'] },
+  'lib/branchCutoverOperator.ts': { writes: 1, left: ['branch_cutover_control_incarnation'] },
+  'lib/catalogCardStore.ts': { writes: 4, left: ['catalog_cards_state', 'catalog_cards_out_level'] },
+  'lib/coreDataInvariants.ts': { writes: 2, left: ['core_invariants_build'] },
+  'lib/dataEpochSql.ts': { writes: 1, left: ['data_epoch'] },
+  'lib/datasetOperationStore.ts': { writes: 1, carried: ['business_dataset_generation'] },
+  'lib/dbCopy.ts': { writes: 1, left: ['database_move_live'] },
+  'lib/maintenance.ts': { writes: 3, left: ['maintenance'] },
+  'lib/moveCapture.ts': { writes: 1, left: ['database_move_gen:sales'] },
+  'lib/productCostReview.ts': { writes: 1, inside: ['cost-review-edit:'] },
+  'lib/readSwitches.ts': { writes: 1, carried: ['read_switches'] },
+  'lib/removedProducts.ts': { writes: 2, inside: ['bring_back:', 'bring_back_out:'] },
+  'lib/salesDailyTotals.ts': { writes: 7, left: ['sales_daily_quarantine', 'sales_daily_reconcile_cursor', 'sales_daily_alert_mismatch', 'sales_daily_alert_poison', 'sales_daily_verify', 'sales_daily_coverage'] },
+  'lib/stockTransaction.ts': { writes: 1, left: ['stock_transaction_permit'] },
+  'lib/transferRunStore.ts': { writes: 1, carried: ['business_dataset_generation'] },
+  'routes/system.ts': { writes: 5, carried: ['reset_done'], left: ['maintenance', 'sale_record_events_reset_guard', 'sale_incident_recovery_reset_guard', 'sale_not_paid_stock_recovery_reset_guard'] },
+}
+
+function writersAreDecided(carriesMark) {
+  const src = path.join(ROOT, 'src')
+  const found = {}
+  for (const name of fs.readdirSync(src, { recursive: true }).map((entry) => String(entry).split(path.sep).join('/')).filter((entry) => entry.endsWith('.ts'))) {
+    const writes = (fs.readFileSync(path.join(src, name), 'utf8').match(/\b(INSERT(\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(\s+OR\s+\w+)?)\s+system_flags\b/gi) || []).length
+    if (writes) found[name] = writes
+  }
+  assert.deepEqual(found, Object.fromEntries(Object.entries(WRITERS).map(([name, entry]) => [name, entry.writes])),
+    'a writer of system_flags is new or gone: add its keys to WRITERS here, and to MARKS_NOT_CARRIED in lib/backup.ts when a backup must not carry them')
+  for (const [name, { carried = [], left = [] }] of Object.entries(WRITERS)) {
+    for (const key of carried) assert.equal(carriesMark(key), true, `${name}: ${key} is listed as carried`)
+    for (const key of left) assert.equal(carriesMark(key), false, `${name}: ${key} is listed as not carried`)
+  }
+  console.log('PASS every writer of system_flags is listed, and what travels is as listed')
 }
 
 /** A file as somebody changed it by hand: the scanner reads any order of the parts. */
@@ -160,7 +249,8 @@ async function main() {
     export { listProductDataGaps } from './src/lib/productDataGaps'
     export { parseReadSwitches } from './src/lib/readSwitches'
     export { applyMovementRevert } from './src/lib/stockRevert'
-    export { carriesMark } from './src/lib/backup'`)
+    export { carriesMark } from './src/lib/backup'
+    export { BackupDocumentScanner } from './src/lib/backupRestoreStream'`)
 
   const source = madeUpShop()
   const bytes = await backupBytes(lib, source)
@@ -217,7 +307,7 @@ async function main() {
   assert.deepEqual([kept.read_switches, kept.cost_zero_watermark, kept.plan_grant], ['since', '2', 'since'])
   console.log('PASS the app\'s own restore leaves the marks alone')
 
-  await manyMarks(lib)
+  await manyMarks(lib, app, (file) => load(tool, entry, file, false))
 
   const fresh = Object.keys(flags(migrated())).filter((key) => app.carriesMark(key)).sort()
   assert.deepEqual(fresh, CARRIED_WHEN_FRESH, 'a new mark: add it to MARKS_NOT_CARRIED in lib/backup.ts, or to this list')
@@ -226,6 +316,8 @@ async function main() {
     assert.equal(app.carriesMark(key), false, key)
   }
   console.log('PASS every mark of a fresh database is decided')
+
+  writersAreDecided(app.carriesMark)
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1 })

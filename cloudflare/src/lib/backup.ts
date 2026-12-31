@@ -168,6 +168,10 @@ export function selectAssetsToCopy(
 // file give it only the modules it already imports; test-backup-load-marks-pure.cjs holds them against the migrations.
 const MARKS_NOT_CARRIED: Readonly<Record<string, string>> = {
   maintenance: 'a lock', maintenance_mode: 'a lock', stock_transaction_permit: 'a lock', database_move_live: 'a move', 'database_move_gen:': 'a move',
+  sale_record_events_reset_guard: 'a lock', sale_incident_recovery_reset_guard: 'a lock', sale_not_paid_stock_recovery_reset_guard: 'a lock',
+  sales_daily_quarantine: 'the stored days are counted again', sales_daily_reconcile_cursor: 'the stored days are counted again', sales_daily_verify: 'the stored days are counted again',
+  sales_daily_alert_mismatch: 'the stored days are counted again', sales_daily_alert_poison: 'the stored days are counted again',
+  catalog_cards_state: 'the set holds no cards; they are built again', catalog_cards_out_level: 'the set holds no cards; they are built again',
   restore_kept_user_aliases: 'work of a restore', database_month: 'what this database used; task month-start',
   stock_schema_epoch: 'made by the migrations', data_epoch: 'made new', sales_daily_coverage: 'the stored days are counted again',
   product_list_stamp: 'made new', branch_cutover_control_incarnation: 'made when needed', core_invariants_build: 'checked again',
@@ -175,7 +179,11 @@ const MARKS_NOT_CARRIED: Readonly<Record<string, string>> = {
 export const carriesMark = (key: string): boolean =>
   !Object.keys(MARKS_NOT_CARRIED).some((name) => (name.endsWith(':') ? key.startsWith(name) : key === name))
 
-/** The `marks` part of a read set, without anything a set does not carry; null when the set has no such part. */
+/** The mark parts of a set as they are read; one that is null, or no object, means that the set has no marks at all. */
+const joinedMarks = (so: unknown, part: unknown): object | null =>
+  (so === null || !part || typeof part !== 'object' || Array.isArray(part) ? null : Object.assign(so ?? {}, part))
+
+/** The marks of a read set, without anything a set does not carry; null when the set has no such part. */
 function marksOfSet(part: unknown): Record<string, string> | null {
   if (!part || typeof part !== 'object' || Array.isArray(part)) return null
   return Object.fromEntries(Object.entries(part).filter((mark): mark is [string, string] => typeof mark[1] === 'string' && carriesMark(mark[0])))
@@ -999,6 +1007,31 @@ export async function createBackupForReset(env: Env): Promise<{ ready: boolean; 
 }
 
 /**
+ * The set's marks, read a page at a time like a table: a shop with points on has a mark for every sale. Each page is a part of
+ * its own, `marks`, `marks2`, ..., since a reader takes a top-level value in whole. A read that fails does not lose the backup:
+ * a last `"marks":null` says that the set has none.
+ */
+async function writeMarks(env: Env, writer: { write(text: string): Promise<void> }): Promise<void> {
+  let after = ''
+  for (let part = 1; ; part += 1) {
+    let rows: { key: string; value: string }[]
+    try {
+      const page = await env.DB.prepare('SELECT key, value FROM system_flags WHERE key > ? ORDER BY key LIMIT ?').bind(after, TABLE_PAGE_SIZE).all<{ key: string; value: string }>()
+      countRawRows(page)
+      rows = page.results || []
+    } catch {
+      console.error('[backup] the marks could not be read: this set has none')
+      if (part > 1) await writer.write('"marks":null,')
+      return
+    }
+    const marks = Object.fromEntries(rows.filter((row) => carriesMark(row.key)).map((row) => [row.key, row.value]))
+    await writer.write(`"marks${part > 1 ? part : ''}":${JSON.stringify(marks)},`)
+    if (rows.length < TABLE_PAGE_SIZE) return
+    after = rows[rows.length - 1].key
+  }
+}
+
+/**
  * The one backup writer. Streams the manifest straight to R2 a page at a
  * time, so no table is ever fully resident in the Worker's memory and the
  * document is never assembled as a single string.
@@ -1014,33 +1047,6 @@ export async function createBackupForReset(env: Env): Promise<{ ready: boolean; 
  * the 1-2 tiny tables it was written for, and would have reintroduced the
  * original out-of-memory failure the moment it was pointed at `products`.
  */
-/**
- * The set's `marks` part, read and written a page at a time like a table: a shop with points on has a mark for every sale.
- * A read that fails does not lose the backup: the set then has no marks, as a set without its schemaMigration.
- */
-async function writeMarks(env: Env, writer: { write(text: string): Promise<void> }): Promise<void> {
-  let after = '', written = 0, open = false
-  for (;;) {
-    let rows: { key: string; value: string }[]
-    try {
-      const page = await env.DB.prepare('SELECT key, value FROM system_flags WHERE key > ? ORDER BY key LIMIT ?').bind(after, TABLE_PAGE_SIZE).all<{ key: string; value: string }>()
-      countRawRows(page)
-      rows = page.results || []
-    } catch {
-      // The last of two equal names is the one a reader keeps, so the half-written part reads as absent.
-      if (open) await writer.write('},"marks":null,')
-      return
-    }
-    if (!open) await writer.write('"marks":{')
-    open = true
-    const part = rows.filter((row) => carriesMark(row.key)).map((row) => `${written++ ? ',' : ''}${JSON.stringify(row.key)}:${JSON.stringify(row.value)}`)
-    await writer.write(part.join(''))
-    if (rows.length < TABLE_PAGE_SIZE) break
-    after = rows[rows.length - 1].key
-  }
-  await writer.write('},')
-}
-
 async function writeBackupDocument(
   env: Env,
   options: { tables: readonly string[]; includeAssets: boolean; source: 'manual' | 'scheduled'; before?: 'reset' },
@@ -2193,7 +2199,7 @@ class SetReader {
     else if (event.key === 'format') contents.format = String(event.value ?? '')
     else if (event.key === 'formatVersion') contents.formatVersion = Number(event.value)
     else if (event.key === 'createdAt') contents.createdAt = String(event.value || '')
-    else if (event.key === 'marks' && this.unbounded) contents.marks = event.value // only the load into an empty database uses them
+    else if (/^marks\d*$/.test(event.key)) contents.marks = joinedMarks(contents.marks, event.value)
     else if (event.key === 'source') contents.source = String(event.value || '')
     else if (event.key === 'summary') contents.summary = event.value as BackupPayload['summary']
     else if (event.key === 'r2') contents.r2 = event.value as BackupPayload['r2']
@@ -2273,7 +2279,7 @@ type ExaminedSet = { reader: SetReader; lifecycle: BackupLifecycleState | null }
  */
 async function examineSet(env: Env, key: string, body: ReadableStream<Uint8Array>, options: { known?: RestoreRefusedError | null; toTheEnd?: boolean; unbounded?: boolean } = {}): Promise<ExaminedSet> {
   let reader: SetReader, lifecycle: BackupLifecycleState | null, live: LiveVersion
-  const events = streamBackupEvents(body)
+  const events = streamBackupEvents(body, options.unbounded) // only the load into an empty database reads the marks
   try {
     lifecycle = await getCloudflareBackupState(env, key.slice(CLOUDFLARE_BACKUP_PREFIX.length).replace(/\.json$/, ''))
     live = await readLiveVersion(env)
