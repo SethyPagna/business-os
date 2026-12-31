@@ -202,6 +202,14 @@ check('the load-bearing identities are byte-identical, not merely present', asyn
   assert.equal(routesBlock(freeText), routesBlock(paidText), 'the free config must serve the same hostnames')
 })
 
+check('both files upload small code, with the source maps that keep its errors readable', async () => {
+  for (const [label, pairs] of [['wrangler.toml', paidById], ['wrangler.free.toml', freeById]]) {
+    assert.equal(pairs.get('(root) :: minify')?.value, 'true', `${label}: every fresh copy of the Worker reads all of the uploaded code`)
+    assert.equal(pairs.get('(root) :: keep_names')?.value, 'false', `${label}: the default wraps every function in a call of its own`)
+    assert.equal(pairs.get('(root) :: upload_source_maps')?.value, 'true', label)
+  }
+})
+
 check('every route is on the leangbeauty.com zone (the deploy token cannot reach any other)', async () => {
   // Owner decision Sep 26 2026: leangcosmetics.dpdns.org is retired. The
   // deploy API token is scoped to the leangbeauty.com zone only, so a route

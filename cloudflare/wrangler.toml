@@ -3,6 +3,11 @@ main = "src/index.ts"
 compatibility_date = "2026-07-01"
 compatibility_flags = ["nodejs_compat"]
 account_id = "743e5b727d139e85ed11679097f6f99e"
+# A fresh copy of the Worker reads all of its code before it answers anything, so the code goes up small. The source maps
+# go up beside it for Cloudflare's own logs; a stack in an error report is read with scripts/read-stack.cjs.
+minify = true
+keep_names = false
+upload_source_maps = true
 # Off by request (Aug 26 2026) once the custom domain was restored.
 #
 # It was turned on during that day's outage: both leangcosmetics.dpdns.org

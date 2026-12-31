@@ -1,4 +1,5 @@
 import { Hono, type Context } from 'hono'
+import { TrieRouter } from 'hono/router/trie-router'
 import settingsRoute from './routes/settings'
 import productsRoute from './routes/products'
 import productCostRoute from './routes/productCost'
@@ -260,7 +261,9 @@ export type Env = {
   GOOGLE_DRIVE_REDIRECT_URI?: string
 }
 
-const app = new Hono<{ Bindings: Env }>()
+// The router is named: Hono's default first builds one that cannot hold these routes, throws it away and ends with this one,
+// in every fresh copy of the Worker (scripts/test-route-table-pure.cjs).
+const app = new Hono<{ Bindings: Env }>({ router: new TrieRouter() })
 
 // Before everything: unusable database settings (lib/sql/selectBackend.ts) refuse every request with a 503. On the other
 // backend a failure after a lost write is "outcome unknown" (lib/sql/lostAnswers.ts) and no answer carries database text

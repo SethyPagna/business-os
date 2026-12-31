@@ -236,6 +236,31 @@ async function main() {
     )
   })
 
+  await check('the stack of a report from the minified Worker is read back to file, line and name', async () => {
+    const { buildSync } = require('esbuild')
+    const { readStack } = require('./read-stack.cjs')
+    const probe = path.join(tmpDir, 'src', 'probe.ts')
+    fs.mkdirSync(path.dirname(probe))
+    fs.writeFileSync(probe, [
+      `import { reportError } from ${JSON.stringify(tsPath.replace(/\\/g, '/'))}`,
+      'function readSaleLine(line: { price?: { usd: number } }): number {',
+      '  return line.price!.usd',
+      '}',
+      "export async function run() { try { readSaleLine({}) } catch (error) { await reportError('https://abc@o1.ingest.us.sentry.io/2', error, { source: 'worker', location: '/api/probe' }) } }",
+    ].join('\n'))
+    const built = path.join(tmpDir, 'built')
+    buildSync({ entryPoints: { index: probe }, outdir: built, bundle: true, minify: true, keepNames: false, sourcemap: true, sourceRoot: built, format: 'cjs', platform: 'node', logLevel: 'error' })
+    const originalFetch = globalThis.fetch
+    let sent = ''
+    globalThis.fetch = (_url, init) => { sent = String(init.body); return Promise.resolve({ body: null }) }
+    try { await require(path.join(built, 'index.js')).run() } finally { globalThis.fetch = originalFetch }
+    const { stack } = JSON.parse(sent.trim().split('\n').at(-1)).extra
+    assert.doesNotMatch(stack, /readSaleLine|probe\.ts/, 'control: the names are gone from the report itself')
+    assert.match(stack, /index\.js:\d+:\d+/, 'the positions stay in the report; the scrubbing of long numbers must not take them')
+    assert.match(readStack(built, stack), /src\/probe\.ts:3\b/, `the first line names the source: ${readStack(built, stack)}`)
+    assert.equal(readStack(built, 'at x (other.js:1:2)'), 'at x (other.js:1:2)', 'a place without a map stays as it is')
+  })
+
   // ---- wiring ----
   await check('the app does not interpolate customer names into error messages', async () => {
     // The scrubber cannot catch a name in free text (see above), so the real
