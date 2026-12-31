@@ -27,8 +27,8 @@ const OPEN = [
 const READINGS = [
   { id: 'laterMoney', words: 'money for an older unpaid sale counts in the shift and on the day of the sale, not when it is taken' },
   { id: 'laterChange', words: 'change at a later payment is what was paid too much, not what the cashier says' },
-  { id: 'raisedLater', words: 'a sale that was paid in full and is raised later stays paid: what is missing is told nowhere, and counts as received' },
   { id: 'changeCovers', words: 'a sale that is raised later is measured against the money handed over, also the part that was given back as change' },
+  { id: 'raisedLater', words: 'a sale that was paid in full and is raised later stays paid: what is missing is told nowhere, and counts as received' },
   { id: 'grossAfterLines', words: 'gross sales are told after the discounts on lines, not before them' },
   { id: 'returnCancelledLater', words: 'a return that is cancelled later changes the shift of the return, not the shift of today' },
 ]
