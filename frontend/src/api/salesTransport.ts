@@ -3,7 +3,8 @@ import { getClientDeviceInfo } from '../utils/deviceInfo.ts'
 import { saleMoneyResponseFields } from '../utils/saleMoneyV1.ts'
 import type { SaleMutationHeaderQuote } from '../utils/saleMutationHeaderQuote.ts'
 import { apiFetch, cacheEvictValue, cacheInvalidate, confirmServerReachable, route } from './http.ts'
-import { captureActorReadScope, assertActorReadScope } from './actorReadScope.ts'
+import { captureActorReadScope, assertActorReadScope, isActorReadScopeCurrent } from './actorReadScope.ts'
+import type { ExportRequest } from '../utils/exportSteps.ts'
 import { requireSalesStatsResult, type SalesStatsResult } from './salesStatsContract.ts'
 import { getLocalDb } from './lazyLocalDb.ts'
 import { mirrorReadResult, mirrorTable } from './localMirrors.ts'
@@ -147,6 +148,22 @@ export function getSales(params: QueryParams = {}, options: SalesReadOptions = {
       signal: options.signal,
     },
   )
+}
+
+/** The export's read: every sale the filters match, from the server alone, never a cache or the local copy. */
+export async function getSalesExportList(
+  filters: Record<string, string | number | undefined>,
+  direction: 'asc' | 'desc',
+  options: Pick<ExportRequest, 'signal' | 'onProgress'>,
+) {
+  const { readSalesExportList } = await import('../utils/salesExportList.ts')
+  const scope = captureActorReadScope('sales')
+  const answer = await readSalesExportList(async (path, signal) => {
+    const data = await apiFetch('GET', path, undefined, SALES_LIST_REQUEST_TIMEOUT_MS, { signal })
+    assertActorReadScope(scope)
+    return data
+  }, filters, direction, options)
+  return { ...answer, stillCurrent: () => isActorReadScopeCurrent(scope) }
 }
 
 export type PreparedSaleStatusRequest = Record<string, unknown> & { client_request_id: string }

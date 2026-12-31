@@ -33,7 +33,7 @@ import { buildTimeActionSections, toggleIdSet } from '../../utils/groupedRecords
 import { beginKeyedAction, beginSingleAction, finishKeyedAction, finishSingleAction } from '../../utils/actionGuards.ts'
 import { isProductSearchTooShort } from '../../api/productSearchIndex.ts'
 import { SALES_PAGE_SYNC_SOURCE, createSalesReloadCoalescer, type SalesReloadPlan } from './salesReloadCoalescer.ts'
-import { buildBulkSaleCancelInput, getSales as fetchSales, getSalesStats as fetchSalesStats, getSalesStatsStrip, SALES_LIST_REQUEST_TIMEOUT_MS, previewSalesBulkField, updateSalesBulkField, updateSalesBulkStatus, type BulkSaleStatusItem, type BulkSaleStatusPayload, type BulkSaleUpdatePayload, type PreparedSaleStatusRequest, type SaleAmendmentRequest } from '../../api/salesTransport.ts'
+import { buildBulkSaleCancelInput, getSales as fetchSales, getSalesStats as fetchSalesStats, getSalesStatsStrip, getSalesExportList, SALES_LIST_REQUEST_TIMEOUT_MS, previewSalesBulkField, updateSalesBulkField, updateSalesBulkStatus, type BulkSaleStatusItem, type BulkSaleStatusPayload, type BulkSaleUpdatePayload, type PreparedSaleStatusRequest, type SaleAmendmentRequest } from '../../api/salesTransport.ts'
 import { getSalesCustomerPicker, getDeliveryContacts } from '../../api/contactReadTransport.ts'
 import { customerRequestIsCurrent, saleCustomerMode } from '../../utils/saleCustomerMode.ts'
 import StatsStrip, { type StatCardDef } from '../shared/StatsStrip.tsx'
@@ -67,6 +67,7 @@ const SaleStatusConfirmModal = lazyRetry(() => import('./SaleStatusConfirmModal'
 const ExportModal = lazyRetry(() => import('./ExportModal'), 'sales-export-modal')
 const SalesImportModal = lazyRetry(() => import('./SalesImportModal'), 'sales-import')
 const ExportOptionsDialog = lazyRetry(() => import('../shared/ExportOptionsDialog'), 'sales-export-options')
+const ExportStepsDialog = lazyRetry(() => import('../shared/ExportStepsDialog.tsx'), 'sales-export-steps')
 // The SAME component the Returns section opens for "Add Return" -- opened
 // here from a sale the user is already looking at, with the receipt number
 // prefilled. No forked return logic lives in Sales.
@@ -74,6 +75,7 @@ const NewReturnModal = lazyRetry(() => import('../returns/NewReturnModal'), 'sal
 import SalesListSurface from './SalesListSurface'
 import { buildSalesImportRows, SALES_IMPORT_COLUMNS } from '../../utils/salesImportContract.ts'
 import { exportColumnLabel } from '../../utils/exportOptions.ts'
+import { exportIsCut, exportRangeText, type ExportRequest } from '../../utils/exportSteps.ts'
 import BulkSaleChangeModal, { type BulkSaleChangeRow, type BulkSaleChoice, type BulkSaleField } from './BulkSaleChangeModal.tsx'
 import BulkSaleCancelModal, { type BulkSaleCancelDraft } from './BulkSaleCancelModal.tsx'
 import SectionExportAction from '../shared/SectionExportAction.tsx'
@@ -2260,6 +2262,21 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
     setExportDialog({ rows: buildSaleExportRows(scopeRows), baseName })
   }, [canExportSales, notify, t, translateOr])
 
+  // The filtered exports save every sale the filters match, not the page on screen: the window reads them all first.
+  const [wholeExport, setWholeExport] = useState<{ baseName: string; filters: Record<string, string | number | undefined>; range: typeof salesDateRange; direction: SortDirection } | null>(null)
+  const openWholeExport = (baseName: string) => {
+    if (!canExportSales) return
+    setWholeExport({ baseName, filters: salesFilterParams, range: salesDateRange, direction: salesSortDirection })
+  }
+  const readWholeExport = async ({ signal, onProgress }: ExportRequest) => {
+    if (!wholeExport) return { rows: [], total: 0, stopped: true }
+    const answer = await getSalesExportList(wholeExport.filters, wholeExport.direction, { signal, onProgress })
+    // A sale can be several rows of the file, so whether all arrived is judged on the sales, before they become rows.
+    if (exportIsCut(answer)) return answer
+    const rows = buildSaleExportRows(normalizeSaleRows(answer.rows))
+    return { ...answer, rows, total: rows.length }
+  }
+
   const handleExportSelected = useCallback(() => {
     openExportOptions(selectedSales, 'sales-selected')
   }, [openExportOptions, selectedSales])
@@ -2765,11 +2782,11 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
   const salesExportItems = useMemo<Array<PortalMenuItem | null | false>>(() => canExportSales ? ([
     { label: translateOr('export_visible_sales', 'Export visible sales', 'នាំចេញការលក់ដែលកំពុងបង្ហាញ'), onClick: () => exportVisibleSales(filtered, 'sales-visible') },
     selectedSales.length ? { label: translateOr('export_selected_sales', 'Export selected sales', 'នាំចេញការលក់ដែលបានជ្រើស'), onClick: handleExportSelected, color: 'blue' } : null,
-    statusFilter !== 'all' ? { label: translateOr('export_filtered_status', `Export ${getStatusLabel(statusFilter, t)}`, `នាំចេញតាមស្ថានភាព ${getStatusLabel(statusFilter, t)}`), onClick: () => exportVisibleSales(filtered, `sales-${statusFilter}`) } : null,
-    (stripRange.startDate || stripRange.endDate) ? { label: translateOr('export_filtered_time_range', 'Export filtered time range', 'នាំចេញតាមចន្លោះពេលដែលបានតម្រង'), onClick: () => exportVisibleSales(filtered, 'sales-filtered') } : null,
+    statusFilter !== 'all' ? { label: translateOr('export_filtered_status', `Export ${getStatusLabel(statusFilter, t)}`, `នាំចេញតាមស្ថានភាព ${getStatusLabel(statusFilter, t)}`), onClick: () => openWholeExport(`sales-${statusFilter}`) } : null,
+    (stripRange.startDate || stripRange.endDate) ? { label: translateOr('export_filtered_time_range', 'Export filtered time range', 'នាំចេញតាមចន្លោះពេលដែលបានតម្រង'), onClick: () => openWholeExport('sales-filtered') } : null,
     'divider',
     { label: translateOr('export_detailed_sales_report', 'Detailed sales report', 'របាយការណ៍លម្អិតការលក់'), onClick: () => setShowExport(true), color: 'green' },
-  ].filter(Boolean) as Array<PortalMenuItem | null | false>) : [], [canExportSales, exportVisibleSales, filtered, handleExportSelected, stripRange.startDate, stripRange.endDate, selectedSales.length, statusFilter, t, translateOr])
+  ].filter(Boolean) as Array<PortalMenuItem | null | false>) : [], [canExportSales, exportVisibleSales, filtered, handleExportSelected, stripRange.startDate, stripRange.endDate, selectedSales.length, statusFilter, t, translateOr, salesFilterParams, salesSortDirection])
 
   const salesFilterSections = useMemo(() => ([
     {
@@ -3124,6 +3141,31 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
             t={t}
             notify={notify}
             onClose={() => setExportDialog(null)}
+          />
+        </Suspense>
+      ) : null}
+      {wholeExport && canExportSales ? (
+        <Suspense fallback={null}>
+          <ExportStepsDialog
+            title={t('export_options_title') || 'Export options'}
+            fileBaseName={wholeExport.baseName}
+            sources={[{
+              id: 'matching',
+              label: translateOr('export_all_matching', 'All matching'),
+              detail: [
+                wholeExport.filters.status ? String(wholeExport.filters.status).split(',').map((status) => getStatusLabel(status, t)).join(', ') : '',
+                exportRangeText({ startDate: '', endDate: '', ...wholeExport.range }),
+                wholeExport.filters.search ? `"${wholeExport.filters.search}"` : '',
+              ].filter(Boolean).join(' · '),
+              fileRange: { startDate: '', endDate: '', startTime: '', endTime: '', ...wholeExport.range },
+              load: readWholeExport,
+            }]}
+            columns={SALES_IMPORT_COLUMNS.map((key) => ({ key, label: exportColumnLabel(key) }))}
+            rememberKey="sales"
+            t={t}
+            notify={notify}
+            canExport={() => canExportSales}
+            onClose={() => setWholeExport(null)}
           />
         </Suspense>
       ) : null}
