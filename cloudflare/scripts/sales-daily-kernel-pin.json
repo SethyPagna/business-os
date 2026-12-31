@@ -1,6 +1,6 @@
 {
  "version": 17,
- "aggregate": "9bec6726dbca3b2020df",
+ "aggregate": "a43509bc8b68265cbaf2",
  "history": [
   {
    "version": 1,
@@ -68,7 +68,7 @@
   },
   {
    "version": 17,
-   "aggregate": "9bec6726dbca3b2020df"
+   "aggregate": "a43509bc8b68265cbaf2"
   }
  ],
  "files": {
@@ -579,7 +579,7 @@
     "function reportRowsEqual": "40c69f340ff3f6555536",
     "function reportSnapshotScalars": "8d8e94c2cc15b3b7d2e8",
     "const REPORT_TOTALS_SALE_FIELDS": "13fdd0edaee9293460a9",
-    "const REPORT_TOTALS_ITEM_FIELDS": "a28dc9ca15e471e8c4d5",
+    "const REPORT_TOTALS_ITEM_FIELDS": "67f236a198dc7dc5f573",
     "const REPORT_TOTALS_VOID_FIELDS": "698f0e07af40a0b869cb",
     "function reportDashboardAllTimeProjectionEligible": "87781cc917aeaeb6fd39",
     "const REPORT_DASHBOARD_OMITTED_HEADER_FIELDS": "a5c07b3f91250f2cb398",
@@ -591,7 +591,7 @@
     "function reportDashboardProjectionContextEligible": "5171bbbce0efd1e46d8f",
     "function reportEmptyGroups": "ccc0fa88dadd127a44c1",
     "function reportSnapshotFromPlan": "4575748b5f43a8365632",
-    "function buildSalesReportReadPlan": "791d237e46791a3e2623",
+    "function buildSalesReportReadPlan": "adf4943a2d43726f3b0b",
     "function readSalesReportPass": "4d4310c20a2dd2208886",
     "const REPORT_TOTALS_POLICY": "01598576a4b91ab95f11",
     "const REPORT_TOTALS_FRAME_BYTES": "8b3375fece952a0edd06",
@@ -622,7 +622,7 @@
     "function validateReportReadOptions": "52794176ee6db099802d",
     "function readSalesReportSnapshotForPurpose": "8f32b6521700eea4886f",
     "function readSalesReportCapturedSnapshot": "60f0506743683d3d1237",
-    "function readSalesReportPassLegacy": "294361cb15e1ce6c597a",
+    "function readSalesReportPassLegacy": "a0d46695d04a208a65e1",
     "function readSalesReportSnapshotLegacy": "bb3eedb2b510d26ec31f",
     "function routeReportRead": "9137338e953ae2296fd4",
     "function reportPlainFilters": "affb5d2bcf22959995c8",
@@ -642,7 +642,8 @@
     "function reportStatus": "8ebddb6503e91b980b5a",
     "function reportAwaiting": "0fd868046de18e9f5bb3",
     "function reportHeaderAdjustment": "6370ae2729a00894b044",
-    "function reportLineDiscount": "8f755960d146a68742c3",
+    "const reportPriceBefore": "5835265a867100c940c2",
+    "function reportLineDiscount": "730c69ed05e3f03ebec9",
     "function reportRestocked": "670f5b79e3ef3118e274",
     "function reportV1RefundReversal": "719364a6cf17ca1ff270",
     "const reportQ4": "e273dca854e9ac979890",
@@ -721,8 +722,8 @@
     "function getProductSalesRanking": "79c11db645263e7ee17f",
     "function getBusinessSummaryPeriodRows": "69b2996d2562a784817d",
     "function getBusinessSummaryDayRows": "5b8c3e6ab5eb3342a197",
-    "ExportDeclaration #292": "4d271846e8df55814b4d",
-    "ExportDeclaration #293": "19aef09b15b02b2ac6ec"
+    "ExportDeclaration #293": "4d271846e8df55814b4d",
+    "ExportDeclaration #294": "19aef09b15b02b2ac6ec"
    }
   },
   "src/lib/salesDailyKernel.ts": {

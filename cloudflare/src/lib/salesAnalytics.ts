@@ -1531,7 +1531,7 @@ const REPORT_TOTALS_SALE_FIELDS = new Set([
 ])
 const REPORT_TOTALS_ITEM_FIELDS = new Set([
   'id', 'sale_id', 'quantity', 'total_usd', 'cost_price_usd', 'product_discount_usd', 'manual_discount_usd',
-  'applied_price_usd', 'base_price_usd',
+  'price_before_usd',
 ])
 const REPORT_TOTALS_VOID_FIELDS = new Set(['id'])
 
@@ -1666,7 +1666,7 @@ async function buildSalesReportReadPlan(
     id: 'si.id', sale_id: 'si.sale_id', product_id: itemColumn('product_id', 'NULL'), product_name: itemColumn('product_name', "''"),
     quantity: 'si.quantity', total_usd: itemColumn('total_usd', '0'), cost_price_usd: 'si.cost_price_usd',
     product_discount_usd: itemColumn('product_discount_usd', '0'), manual_discount_usd: itemColumn('manual_discount_usd', '0'),
-    applied_price_usd: itemColumn('applied_price_usd', '0'), base_price_usd: itemColumn('base_price_usd', 'NULL'),
+    price_before_usd: reportPriceBefore(itemColumns),
   }, purpose, REPORT_TOTALS_ITEM_FIELDS)
   groups.push({ kind: 'sales', sql: `SELECT ${saleSelect.sql}
     FROM sales s WHERE ${primary.sql}`, idExpr: 's.id', params: primary.params, columns: saleSelect.columns })
@@ -2190,7 +2190,7 @@ async function readSalesReportPassLegacy(
     FROM sales s WHERE ${voids.sql}`, reportVoidIdExpr(scalarScope), voids.params, rowBudget)
   const items = options.headerOnly ? [] : await readReportSaleItems(db, f, primary, rowBudget, `SELECT si.id,si.sale_id,${itemColumn('product_id','NULL')},${itemColumn('product_name',"''")},si.quantity,
       ${itemColumn('total_usd','0')},si.cost_price_usd,${itemColumn('product_discount_usd','0')},${itemColumn('manual_discount_usd','0')},
-      ${itemColumn('applied_price_usd','0')},${itemColumn('base_price_usd','NULL')}
+      ${reportPriceBefore(itemColumns)}
     FROM sale_items si NOT INDEXED CROSS JOIN sales s ON s.id=si.sale_id WHERE ${primary.sql}`)
   // The debt half of a refund (0260); absent columns read as a pre-0260 row.
   const returnDebt = returnColumns.has('owed_reduction_usd') && returnColumns.has('refund_currency') ? ',r.owed_reduction_usd,r.refund_currency' : ''
@@ -2484,18 +2484,21 @@ function reportHeaderAdjustment(row: ReportScalarRow, version: 0 | 1): ReportExa
   if (version === 0 && row.calculated_total_usd == null) return ReportExactDecimal.zero()
   return reportMoney(row, 'rounding_adjustment_usd', version, false)
 }
+/** The price of one unit before the line's own discounts, sent only for a line that has one: the base price with the promotion put back, or the line price where no base price was kept. */
+const reportPriceBefore = (columns: ReadonlySet<string>): string => (['applied_price_usd', 'base_price_usd', 'product_discount_usd', 'manual_discount_usd'].every((name) => columns.has(name))
+  ? `CASE WHEN COALESCE(si.product_discount_usd,0)+COALESCE(si.manual_discount_usd,0)>0
+      THEN COALESCE(NULLIF(si.base_price_usd,0)+COALESCE(si.product_discount_usd,0),si.applied_price_usd) END AS price_before_usd` : 'NULL AS price_before_usd')
 /**
- * What the line's own discounts took off all its units. The stored discount is for one unit and rounded, so the amount comes from the price before it:
- * that price times the units, less the line's total. A line whose prices do not show the discount (some imports) counts the stored one for each unit.
+ * What the line's own discounts took off all its units. The stored discount is for one unit and rounded, so the exact amount is the price before it, times the
+ * units, less the line's total. It counts when it fits the stored discount, for each unit or, on some old imports, for the whole line; if not, the stored one counts for each unit.
  */
 function reportLineDiscount(item: ReportScalarRow, version: 0 | 1, quantity: ReportExactDecimal, total: ReportExactDecimal): ReportExactDecimal {
-  const promotion = reportMoney(item, 'product_discount_usd', version)
-  const stored = promotion.add(reportMoney(item, 'manual_discount_usd', version))
-  if (!stored.isPositive()) return stored
-  const price = (key: string) => ReportExactDecimal.recorded(Number(item[key]) > 0 ? item[key] as string | number : 0)
-  const base = price('base_price_usd')
-  const given = (base.isPositive() ? base.add(promotion) : price('applied_price_usd')).multiply(quantity).subtract(total)
-  return given.isPositive() ? given : stored.multiply(quantity)
+  const stored = reportMoney(item, 'product_discount_usd', version).add(reportMoney(item, 'manual_discount_usd', version)), each = stored.multiply(quantity)
+  if (!stored.isPositive() || item.total_usd == null || !(Number(item.price_before_usd) > 0)) return each
+  const near = (a: ReportExactDecimal, b: ReportExactDecimal, room: number) => a.subtract(b).max(b.subtract(a)).compare(ReportExactDecimal.recorded(room)) <= 0
+  const kept = ReportExactDecimal.recorded(item.price_before_usd as string | number), cents = ReportExactDecimal.recorded(kept.toNumber(2))
+  const amount = (near(cents, kept, 0.0002) ? cents : kept).multiply(quantity).subtract(total) // base and promotion are each rounded; a price is whole cents
+  return [each, stored].some((said) => near(amount, said, 0.005 * Number(item.quantity))) ? amount : each
 }
 function reportRestocked(row: ReportScalarRow): boolean {
   const action = String(row.stock_action || '').trim().toLowerCase()
