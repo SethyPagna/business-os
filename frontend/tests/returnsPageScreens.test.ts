@@ -36,9 +36,9 @@ function appFor(can: (section: string, action: string) => boolean, went: unknown
   }
 }
 
-interface PageOptions { rows?: Rows; can?: (section: string, action: string) => boolean; statement?: (range: any, filters: any) => Promise<Rows> }
+interface PageOptions { rows?: Rows; can?: (section: string, action: string) => boolean; statement?: (range: any, filters: any) => Promise<Rows>; writes?: Sent[] }
 
-async function openReturns({ rows = [row(1)], can = () => true, statement }: PageOptions = {}) {
+async function openReturns({ rows = [row(1)], can = () => true, statement, writes }: PageOptions = {}) {
   const asked: Sent[] = []
   const statements: Array<{ range: any; filters: any }> = []
   const saved: Array<{ name: string; rows: Rows }> = []
@@ -63,6 +63,10 @@ async function openReturns({ rows = [row(1)], can = () => true, statement }: Pag
         },
       },
       'utils/csv.ts': { downloadCSV: (name: string, content: Rows) => { saved.push({ name, rows: content }) } },
+      ...(writes ? { 'api/returnsTransport.ts': {
+        getReturn: async () => ({ replacement_outstanding: null }),
+        bulkUpdateReturns: async (payload: Sent) => { writes.push(payload); return { operationId: 'x', changedIds: [1], unchangedIds: [], changedCount: 1, unchangedCount: 0 } },
+      } } : {}),
     } as never,
   })
   shown.push(surface)
@@ -249,7 +253,8 @@ test('a cancel that stopped half-way is marked in the list, said in the return, 
     await surface.waitFor(() => surface.text().includes('Toner'), 'the lines')
   }
   const rows = [row(1, half), row(2, { ...half, cancel_unfinished: 0 })]
-  const { surface } = await openReturns({ rows })
+  const writes: Sent[] = []
+  const { surface } = await openReturns({ rows, writes })
   const tags = surface.findAll((node) => node.getAttribute('data-tag') === 'cancel-unfinished').map((node) => node.textContent)
   assert.ok(tags.length > 0 && tags.every((text) => text === en.return_cancel_unfinished), tags.join('|'))
   for (const line of surface.findAll((node) => node.tagName === 'TR' && node.textContent.includes('RET-2'))) assert.equal(line.textContent.includes(en.return_cancel_unfinished), false)
@@ -262,6 +267,11 @@ test('a cancel that stopped half-way is marked in the list, said in the return, 
   await surface.click(surface.button(en.return_cancel_finish, notice))
   await surface.waitFor(() => surface.text().includes(en.return_bulk_action), 'the cancel of this return')
   assert.equal(surface.findAll((node) => node.hasAttribute('data-return-cancel-unfinished')).length, 0, 'the return gives way to its cancel')
+  await surface.waitFor(() => surface.button(en.apply).getAttribute('disabled') === null, 'Apply')
+  await surface.click(surface.button(en.apply))
+  await surface.waitFor(() => writes.some((sent) => !sent.dry_run), 'the cancel')
+  const sent = writes.find((body) => !body.dry_run) as { field: string; source: string; target: string; items: Array<{ id: number }> }
+  assert.deepEqual([sent.field, sent.source, sent.target, sent.items.map((item) => item.id)], ['status', 'completed', 'cancelled', [1]], 'one press cancels this return alone')
   await surface.unmount()
 
   const reader = await openReturns({ rows, can: (_section, action) => action !== 'bulk' })
