@@ -56,6 +56,7 @@ import {
 import { useMobileSectionNavMode, writeMobileSectionNavMode, MOBILE_SECTION_NAV_SETTINGS_KEY, type MobileSectionNavMode } from '../../utils/sectionNavPreference.ts'
 import { startVisibleInterval } from '../../utils/visibilityPolling.ts'
 import { useIsPageActive } from '../shared/pageActivity'
+import { registerDirtyWork } from '../../utils/dirtyWork.ts'
 import { beginKeyedAction, beginSingleAction, finishKeyedAction, finishSingleAction } from '../../utils/actionGuards.ts'
 import { pickFiles } from '../../utils/filePicker.ts'
 import { buildSettingsConflictState, diffSettingsConflictFields } from './settingsConflict.ts'
@@ -1121,6 +1122,30 @@ export default function Settings() {
       setSavingSettings(false)
     }
   }
+
+  // Typed and not saved: listed with the other pages' unsaved work, so leaving, closing and "Restart now" ask first.
+  const typedUnsaved = canEditSettings && formHydratedRef.current && (
+    Object.keys(diffSettings(withoutServerOwnedSettings(form), loadedSnapshotRef.current).changed).length > 0
+    || newPm.trim() !== ''
+    || (renameDraft !== null && renameDraft.to !== renameDraft.from)
+  )
+  const discardTypedRef = useRef(() => {})
+  discardTypedRef.current = () => {
+    setForm({ ...loadedSnapshotRef.current })
+    formDirtyRef.current = false
+    setNewPm('')
+    setRenameDraft(null)
+  }
+  useEffect(() => {
+    if (!typedUnsaved) return undefined
+    return registerDirtyWork({
+      key: 'settings:form',
+      pageId: 'settings',
+      label: t('settings') || 'Settings',
+      isDirty: () => true,
+      discard: () => discardTypedRef.current(),
+    })
+  }, [typedUnsaved, t])
 
   const runTelegramAction = async (action: 'test' | 'summary') => {
     if (!canEditSettings || telegramAction) return
