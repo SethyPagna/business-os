@@ -16,7 +16,7 @@
 //
 // A test that merely asserted "the handler exists" would pass against the
 // broken build too, since the broken build also served /assets/. So this runs
-// the real handler from src/index.ts against both shapes -- the fallback
+// the real handler from src/frontDoor.ts against both shapes -- the fallback
 // document and a genuine chunk -- where the right and wrong implementations
 // disagree.
 //
@@ -34,24 +34,24 @@ function check(label, cond) {
 }
 
 const root = path.join(__dirname, '..')
-const index = fs.readFileSync(path.join(root, 'src', 'index.ts'), 'utf8')
+const door = fs.readFileSync(path.join(root, 'src', 'frontDoor.ts'), 'utf8')
 
 // --- 1. Extract the real handler ------------------------------------------
-const marker = "app.on(['GET', 'HEAD'], '/assets/*', async (c) => {"
-const start = index.indexOf(marker)
-assert.ok(start >= 0, 'FAIL: no /assets/* handler in src/index.ts -- a deleted chunk would answer with the SPA document again')
-const bodyStart = index.indexOf('{', start + marker.length - 1)
+const marker = "frontDoor.on(['GET', 'HEAD'], '/assets/*', async (c) => {"
+const start = door.indexOf(marker)
+assert.ok(start >= 0, 'FAIL: no /assets/* handler in src/frontDoor.ts -- a deleted chunk would answer with the SPA document again')
+const bodyStart = door.indexOf('{', start + marker.length - 1)
 let depth = 0
 let end = -1
-for (let i = bodyStart; i < index.length; i++) {
-  if (index[i] === '{') depth++
-  else if (index[i] === '}') {
+for (let i = bodyStart; i < door.length; i++) {
+  if (door[i] === '{') depth++
+  else if (door[i] === '}') {
     depth--
     if (depth === 0) { end = i; break }
   }
 }
 assert.ok(end > bodyStart, 'FAIL: could not read the handler body')
-const handlerSource = index.slice(start + marker.indexOf('async (c) => {'), end + 1)
+const handlerSource = door.slice(start + marker.indexOf('async (c) => {'), end + 1)
 const handler = new Function(`return ${handlerSource}`)()
 
 // --- 2. A fake context, exactly as thin as the handler needs ---------------
@@ -118,12 +118,12 @@ function makeContext(assetResponse, { bound = true } = {}) {
   // redirections" -- a blank page that survives every reload, because the
   // poison is in the cache. serveAppDocument follows the hop so no client can
   // ever store one.
-  const followStart = index.indexOf('  let response = await assets.fetch(c.req.raw)')
+  const followStart = door.indexOf('  let response = await assets.fetch(c.req.raw)')
   assert.ok(followStart >= 0, 'FAIL: serveAppDocument no longer follows the asset layer\'s own redirect')
-  const followEnd = index.indexOf('  const shouldRewrite = shouldRewriteAdminDocument({', followStart)
+  const followEnd = door.indexOf('  const shouldRewrite = shouldRewriteAdminDocument({', followStart)
   assert.ok(followEnd > followStart, 'FAIL: could not read the redirect-following block')
   const follow = new Function('assets', 'c', 'URL', 'Request',
-    `return (async () => {${index.slice(followStart, followEnd)}; return response })()`)
+    `return (async () => {${door.slice(followStart, followEnd)}; return response })()`)
 
   const doc = makeResponse(200, 'text/html', '<!doctype html>')
   const redirect = { status: 301, ok: false, headers: { get: (k) => (String(k).toLowerCase() === 'location' ? '/' : null) } }

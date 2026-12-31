@@ -18,12 +18,12 @@ const { randomBytes } = require('node:crypto')
 const { bootWorld, createReporter, WORLD_BUILD_HASH } = require('./harness/real_worker_world.cjs')
 
 const PROBES = [
-  "app.get('/api/__routes', (c) => c.json(app.routes.map((route) => ({ method: route.method, path: route.path }))))",
+  "app.get('/api/__routes', async (c) => c.json((await areaOf(files)).routes.map((route) => ({ method: route.method, path: route.path }))))",
   "app.get('/api/__boom', () => { throw new Error('forced onError') })",
   "app.get('/api/__raw', () => new Response('raw'))",
   "app.get('/api/__redirect', () => Response.redirect('https://example.test/next', 302))",
 ].join('\n')
-const PROBE_ANCHOR = "app.route('/api/internal/branch-cutover'"
+const PROBE_ANCHOR = "late('/api/internal/branch-cutover'"
 
 function addProbeRoutes(source) {
   if (!source.includes(PROBE_ANCHOR)) throw new Error('src/index.ts no longer mounts the branch-cutover route where this test injects its probes')

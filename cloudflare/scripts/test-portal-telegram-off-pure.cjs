@@ -13,8 +13,8 @@ const { CONSENT_VERSION } = require('./harness/consent_version.cjs')
 
 const WITHOUT_SIGNIN = {
   'index.ts': [
-    ['app.use(PORTAL_TELEGRAM_WEBHOOK_PATH, portalTelegramWebhookGate)', ''],
-    ["app.route('/api/portal', portalTelegramRoute)", ''],
+    ["app.use('/api/portal/telegram/webhook', async (c, next) => (await import('./routes/portalTelegram')).portalTelegramWebhookGate(c, next))", ''],
+    ["late('/api/portal', () => import('./routes/portalTelegram'))", ''],
   ],
   'routes/portal.ts': [
     ['await withTelegramSignin(c.env, settings, buildPublicPortalConfig(settings, c.env))', 'buildPublicPortalConfig(settings, c.env)'],

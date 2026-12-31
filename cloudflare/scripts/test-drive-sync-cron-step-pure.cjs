@@ -59,8 +59,8 @@ async function exercise(impl) {
   assert.ok(caught, 'a Drive step without its nothing-new skip must fail this test')
 
   // The real wiring uses the module, so the behaviour above is the behaviour of the cron.
-  const indexSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.ts'), 'utf8').replace(/\r\n/g, '\n')
-  const step = indexSrc.slice(indexSrc.indexOf("step('drive-sync'"), indexSrc.indexOf("step('audit-log-retention'"))
+  const jobsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'jobs.ts'), 'utf8').replace(/\r\n/g, '\n')
+  const step = jobsSrc.slice(jobsSrc.indexOf("step('drive-sync'"), jobsSrc.indexOf("step('audit-log-retention'"))
   for (const needle of ['runScheduledDriveSyncStep({', 'driveSyncScheduleDue(env)', 'driveSyncHasNewBackup(env)', 'checkDriveSyncAuthorizer(env)', "enqueueDriveSyncJob(env, 'scheduled')"]) {
     assert.ok(step.includes(needle), `the rotation's drive-sync step wires ${needle}`)
   }

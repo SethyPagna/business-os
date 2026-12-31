@@ -247,9 +247,9 @@ async function main() {
   })
 
   await check('an import is counted like a timed job, and the 5-minute visit looks at the month', () => {
-    const index = fs.readFileSync(path.join(SRC, 'index.ts'), 'utf8')
-    assert.match(index, /await runBackground\(env, 'queue:import', \(\) => handleImportQueue\(/)
-    assert.match(index, /cron === CRON_TELEGRAM\) await alarmForMonth\(env, controller\.scheduledTime \?\? Date\.now\(\)\)/)
+    const jobs = fs.readFileSync(path.join(SRC, 'jobs.ts'), 'utf8')
+    assert.match(jobs, /await runBackground\(env, 'queue:import', \(\) => handleImportQueue\(/)
+    assert.match(jobs, /cron === CRON_TELEGRAM\) await alarmForMonth\(env, controller\.scheduledTime \?\? Date\.now\(\)\)/)
   })
   await Promise.all(waits)
   process.stdout.write(`${passed} passed\n`)

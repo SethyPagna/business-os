@@ -39,7 +39,7 @@ export const PLAN_GUARD_MAP = {
       handler('routes/compat.ts', 'POST /system/drive-sync/jobs', DRIVE),
       handler('routes/compat.ts', 'POST /system/drive-sync/restore-stage/jobs', DRIVE),
       handler('routes/compat.ts', 'GET /system/drive-sync/oauth/callback', "planGate(c, 'gdrive')"),
-      job('index.ts', "planHasFeature(env, 'gdrive')"),
+      job('jobs.ts', "planHasFeature(env, 'gdrive')"),
       job('queue.ts', "planHasFeature(env, 'gdrive')"),
     ],
     open: [

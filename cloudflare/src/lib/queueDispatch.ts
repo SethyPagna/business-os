@@ -46,10 +46,10 @@ export type ImportDispatchMode = 'queued' | 'inline'
 
 type InlineImportRunner = (env: Env, message: ImportQueueMessage) => Promise<void>
 
-// Registered by src/queue.ts at module load (index.ts imports queue.ts on
-// every isolate, so this is always wired in a real Worker). Registration
-// rather than a direct import because importEngine.ts and bulkDeleteEngine.ts
-// both import THIS module -- importing them from here would be a cycle.
+// Registered by src/queue.ts when it is loaded; dispatchImportWork loads it
+// when nothing has yet. Registration rather than a direct import because
+// importEngine.ts and bulkDeleteEngine.ts both import THIS module --
+// importing them from here would be a cycle.
 let inlineRunner: InlineImportRunner | null = null
 
 export function registerInlineImportRunner(runner: InlineImportRunner): void {
@@ -74,13 +74,7 @@ export async function dispatchImportWork(env: Env, message: ImportQueueMessage):
     return 'queued'
   }
 
-  if (!inlineRunner) {
-    // Only reachable if queue.ts never loaded (a harness that loads
-    // importEngine.ts standalone and hands it an env with no IMPORT_QUEUE).
-    // Loud on purpose: silently dropping the message would leave the job row
-    // stuck in 'queued' with nothing on its way to pick it up.
-    throw new Error('No IMPORT_QUEUE binding and no inline import runner registered; import work cannot be dispatched.')
-  }
+  if (!inlineRunner) await import('../queue')
 
   const inherited = env && inlineScopes.get(env)
   if (inherited) {
@@ -99,7 +93,7 @@ export async function dispatchImportWork(env: Env, message: ImportQueueMessage):
     get: (target, property) => Reflect.get(target, property, target),
   })
   inlineScopes.set(scopedEnv, scope)
-  const runner = inlineRunner
+  const runner = inlineRunner!
   try {
     while (scope.pending.length) {
       const next = scope.pending.shift() as ImportQueueMessage

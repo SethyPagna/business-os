@@ -65,7 +65,7 @@ async function main() {
     }
     assert.equal((route.match(/\bBRANCH_CUTOVER_OPERATOR_TOKEN\b/g) || []).length, 1, 'the route reads the secret once')
     const index = read('cloudflare', 'src', 'index.ts')
-    assert.ok(index.includes("app.route('/api/internal/branch-cutover', branchCutoverOperatorRoute)"))
+    assert.ok(index.includes("late('/api/internal/branch-cutover', () => import('./routes/branchCutoverOperator'))"))
     assert.ok(index.includes("const operatorStep = maintenance?.mode === 'branch-cutover' && isBranchCutoverOperatorPath(c.req.path)"), 'only during a branch-cutover run')
     assert.ok(index.includes('if (maintenance && !operatorStep && isMaintenanceGatedRequest('), 'every other write stays gated')
     assert.equal((index.match(/^\s+BRANCH_CUTOVER_OPERATOR_TOKEN\?: string$/gm) || []).length, 1, 'the secret is only a typed Env field there')

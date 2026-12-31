@@ -38,6 +38,7 @@ let passed = 0
 const tests = []
 function check(name, fn) { tests.push({ name, fn }) }
 
+let queueFile = null
 function loadQueueDispatch() {
   const sourcePath = path.join(srcRoot, 'lib', 'queueDispatch.ts')
   const { outputText } = ts.transpileModule(fs.readFileSync(sourcePath, 'utf8'), {
@@ -48,8 +49,9 @@ function loadQueueDispatch() {
   // queueDispatch.ts must stay runtime-dependency-free: it is imported by
   // importEngine.ts, bulkDeleteEngine.ts and routes/importJobs.ts, so a
   // runtime import here would need a new stub in every harness that loads any
-  // of the three.
+  // of the three. The one it may load, later, is the file that runs the work.
   const requireShim = (request) => {
+    if (request === '../queue' && queueFile) return queueFile()
     throw new Error(`queueDispatch.ts must have no runtime dependencies, but required ${request}`)
   }
   new Function('exports', 'require', 'module', '__filename', '__dirname', outputText)(
@@ -91,17 +93,15 @@ check('POSITIVE CONTROL: removing the binding flips the same call to inline', as
   assert.deepEqual(sent, [], 'nothing may be sent when there is no queue to send to')
 })
 
-check('a missing binding with no runner fails loudly, not with a TypeError', async () => {
+check('a missing binding before queue.ts was loaded loads it, and its runner does the work', async () => {
   __resetQueueDispatchForTests()
-  await assert.rejects(
-    dispatchImportWork({}, { jobId: 'job-1', kind: 'apply' }),
-    (error) => {
-      assert.match(error.message, /IMPORT_QUEUE/)
-      assert.doesNotMatch(String(error.message), /reading 'send'/,
-        'the pre-fix failure was exactly this TypeError -- it must not come back')
-      return true
-    },
-  )
+  const runs = []
+  let loads = 0
+  queueFile = () => { loads += 1; registerInlineImportRunner(async (_env, message) => { runs.push(message.jobId) }); return {} }
+  try {
+    for (const jobId of ['job-1', 'job-2']) assert.equal(await dispatchImportWork({}, { jobId, kind: 'apply' }), 'inline')
+  } finally { queueFile = null }
+  assert.deepEqual([runs, loads], [['job-1', 'job-2'], 1], 'both ran, and the file was loaded once')
 })
 
 check('an undefined env does not throw before the guard', async () => {

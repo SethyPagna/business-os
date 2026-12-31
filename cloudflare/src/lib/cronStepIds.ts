@@ -2,7 +2,7 @@
 // entry (which builds the steps) and GET /api/runtime/cron-health (which
 // reports on them) without dragging the whole entry module into the route.
 // scripts/test-cron-rotation-pure.cjs pins this list to cronRotationSteps()
-// in src/index.ts and to EPHEMERAL_RETENTION_GROUPS.
+// in src/jobs.ts and to EPHEMERAL_RETENTION_GROUPS.
 export const ROTATION_STEP_IDS: readonly string[] = [
   'drive-sync',
   'audit-log-retention',
@@ -19,7 +19,7 @@ export const ROTATION_STEP_IDS: readonly string[] = [
   'sales-daily-reconcile',
 ]
 
-/** The heavy trigger's steps (CRON_HEAVY), in order; see cronHeavySteps() in src/index.ts. */
+/** The heavy trigger's steps (CRON_HEAVY), in order; see cronHeavySteps() in src/jobs.ts. */
 export const HEAVY_STEP_IDS: readonly string[] = ['backup', 'image-audit']
 
 /** How often each heavy step is visited, where that is slower than the lane's 3 h tick: the backup is daily (cron-health starved limit). */

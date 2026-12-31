@@ -22,6 +22,7 @@ const cloudflareRoot = path.join(__dirname, '..')
 const pipeline = fs.readFileSync(path.join(cloudflareRoot, 'src', 'lib', 'imagePipeline.ts'), 'utf8')
 const audit = fs.readFileSync(path.join(cloudflareRoot, 'src', 'lib', 'imageAudit.ts'), 'utf8')
 const index = fs.readFileSync(path.join(cloudflareRoot, 'src', 'index.ts'), 'utf8')
+const jobs = fs.readFileSync(path.join(cloudflareRoot, 'src', 'jobs.ts'), 'utf8')
 const wrangler = fs.readFileSync(path.join(cloudflareRoot, 'wrangler.toml'), 'utf8')
 const MIGRATION_SQLS = loadAll()
 
@@ -217,8 +218,8 @@ check('the audit cannot break the backup chain', async () => {
   // The backup and the image audit now live on their own hourly-or-slower
   // trigger (cronHeavySteps), backup first, audit last; the retention
   // rotation holds neither.
-  const rotation = index.slice(index.indexOf('export function cronRotationSteps'), index.indexOf('export function cronHeavySteps'))
-  const heavy = index.slice(index.indexOf('export function cronHeavySteps'), index.indexOf('export default {'))
+  const rotation = jobs.slice(jobs.indexOf('export function cronRotationSteps'), jobs.indexOf('export function cronHeavySteps'))
+  const heavy = jobs.slice(jobs.indexOf('export function cronHeavySteps'), jobs.indexOf('export default {'))
   const backupAt = heavy.indexOf("step('backup', () => maybeRunScheduledBackup(env")
   const auditAt = heavy.indexOf("step('image-audit', () => maybeRunScheduledImageAudit(env)")
   assert.ok(backupAt >= 0, 'the backup must be in the heavy scheduled steps')

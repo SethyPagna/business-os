@@ -19,7 +19,7 @@ function load(relative, dependencies = {}) {
   } })
   new Function('require', 'module', 'exports', outputText)((name) => {
     if (name in dependencies) return dependencies[name]
-    if (name === 'hono') return { Hono }
+    if (name === 'hono' || name.startsWith('hono/')) return require(name)
     if (name === 'node:async_hooks') return require(name)
     return poisoned
   }, module, module.exports)
@@ -190,7 +190,7 @@ async function main() {
     calls.effect++
     return c.json({ ok: true })
   })
-  const routes = Object.fromEntries([...indexSource.matchAll(/import \w+ from '(\.\/routes\/[^']+)'/g)].map(([, name]) => [name, { __esModule: true, default: new Hono() }]))
+  const routes = Object.fromEntries([...indexSource.matchAll(/import\('(\.\/routes\/[^']+)'\)/g)].map(([, name]) => [name, { __esModule: true, default: new Hono() }]))
   const worker = load('index.ts', {
     './lib/productStockGuard': load('lib/productStockGuard.ts'),
     './lib/db': { guardEnvDatabases: (env) => env },
@@ -202,16 +202,12 @@ async function main() {
     './routes/system': { __esModule: true, default: system },
     './routes/sync': { createSyncRoute: () => new Hono() },
     './routes/portalTelegram': { __esModule: true, default: new Hono(), PORTAL_TELEGRAM_WEBHOOK_PATH: '/api/portal/telegram/webhook', portalTelegramWebhookGate: (_c, next) => next() },
-    // Real module, not a stub: index.ts iterates APP_DOCUMENT_ROUTES at module
-    // scope to register the admin-host document handler, and the poisoned proxy
-    // is not iterable.
-    './lib/adminDocumentIdentity': load('lib/adminDocumentIdentity.ts'),
+    // Real modules: the storefront-host gate runs ahead of everything, and the list of pages is read when the door is loaded.
+    './frontDoor': load('frontDoor.ts', { './lib/adminDocumentIdentity': load('lib/adminDocumentIdentity.ts'), './lib/publicHostGate': load('lib/publicHostGate.ts') }),
     // Real module too: the poisoned proxy would throw as middleware on every
     // /api request (F4 origin guard, mounted ahead of body admission).
     './lib/originGuard': load('lib/originGuard.ts'),
     './lib/plainQueryNames': load('lib/plainQueryNames.ts'),
-    // Real module too: G38 P0's storefront-host gate runs ahead of everything.
-    './lib/publicHostGate': load('lib/publicHostGate.ts'),
     // Real module too, for the same reason: A0's per-request metrics
     // middleware is mounted first on /api/* and must call next().
     './lib/requestMetrics': load('lib/requestMetrics.ts', { './analytics': load('lib/analytics.ts'), 'node:async_hooks': require('node:async_hooks') }),
@@ -228,7 +224,7 @@ async function main() {
     // Real modules too: the /api cache-header and read-switch-header middleware wrap the handler and must call next().
     './lib/apiCacheHygiene': load('lib/apiCacheHygiene.ts'),
     './lib/readSwitches': load('lib/readSwitches.ts', { './db': { getDb() { throw new Error('no database in this test') } }, './analytics': { recordAnalytics() {} } }),
-    './lib/reviewAlert': { installReviewAlerts() {} },
+    './lib/reviewAlertHook': { installReviewAlerts() {} },
     // With no PLAN_CONSOLE_URL it is `next()`.
     './lib/planPrime': { primePlan: async (_c, next) => next(), loadPlanGrant: async () => {} },
     // The daily allowance governor's /api middleware is `next()` with the switch off; it must not throw here.

@@ -253,10 +253,10 @@ async function main() {
   })
 
   await check('the Worker tries it at the 5-minute Telegram visit, by the time that visit was planned for, and does nothing else then', () => {
-    const index = fs.readFileSync(path.join(SRC, 'index.ts'), 'utf8').replace(/\r\n/g, '\n')
-    const call = index.indexOf('if (controller?.cron === CRON_TELEGRAM && await sendReadsLine(env, controller.scheduledTime ?? Date.now())) return\n')
-    assert.ok(call > 0 && call < index.indexOf('await dispatchCron(controller?.cron'), 'before the drain')
-    assert.equal(index.split('sendReadsLine(env').length, 2)
+    const jobs = fs.readFileSync(path.join(SRC, 'jobs.ts'), 'utf8').replace(/\r\n/g, '\n')
+    const call = jobs.indexOf('if (controller?.cron === CRON_TELEGRAM && await sendReadsLine(env, controller.scheduledTime ?? Date.now())) return\n')
+    assert.ok(call > 0 && call < jobs.indexOf('await dispatchCron(controller?.cron'), 'before the drain')
+    assert.equal(jobs.split('sendReadsLine(env').length, 2)
   })
   process.stdout.write(`${passed} passed\n`)
 }

@@ -30,7 +30,7 @@ const day = (ctx, back) => new Date(Date.parse(ctx.anchorDate + 'T00:00:00Z') - 
 //      waitUntil, and reads the due Telegram sends: 1 call. This is the +-1 that only the longest strips (the most wall clock per request) used to show.
 // excludeSwitchReads leaves exactly those two statements out of the counts, so calls and rows are exact (no allowance) and a real extra call still shows.
 // Everything else, the first request's cold probes included, is counted.
-const SWITCH_READ = /^(SELECT key, value FROM system_flags WHERE key IN \(\?1, \?2\)|SELECT send_key FROM telegram_scheduled_sends\s+WHERE status = 'pending' AND due_at <= \?1 AND \(dispatch = 'fallback' OR due_at <= \?2\)\s+ORDER BY due_at LIMIT \?3)\s*$/
+const SWITCH_READ = /^(SELECT key, value FROM system_flags WHERE key IN \(\?1, \?2\)|SELECT send_key FROM telegram_scheduled_sends WHERE status = 'pending' AND due_at <= \?1 LIMIT 1)\s*$/
 async function runUrls({ urls, patches = [], switches, tier = 'free', fixture = true, analyze = false, regimes = false, prepare, excludeSwitchReads = false }) {
   const world = await bootWorld({ tier, patches, ...(switches ? { switches } : {}) })
   const out = {}

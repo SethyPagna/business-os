@@ -555,7 +555,7 @@ check('completeness: every drive-sync and ai route is found and every one is req
 })
 
 check('wiring: the rotation step and the queue pass the plan through', () => {
-  assert.match(routeSource('index.ts'), /inPlan: \(\) => planHasFeature\(env, 'gdrive'\)/)
+  assert.match(routeSource('jobs.ts'), /inPlan: \(\) => planHasFeature\(env, 'gdrive'\)/)
   assert.match(routeSource('queue.ts'), /!planHasFeature\(env, 'gdrive'\)/)
 })
 

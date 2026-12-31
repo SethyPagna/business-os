@@ -101,8 +101,8 @@ async function main() {
   passed += 1
 
   // The production step list carries the flag.
-  const indexSrc = fs.readFileSync(path.join(SRC, 'index.ts'), 'utf8').replace(/\r\n/g, '\n')
-  assert.ok(/onClaim: \(info\) => \{ priorFailuresTonight = info\.windowFailures \},\n\s+requiresState: true,/.test(indexSrc), "index.ts: the backup step requires its state")
+  const jobsSrc = fs.readFileSync(path.join(SRC, 'jobs.ts'), 'utf8').replace(/\r\n/g, '\n')
+  assert.ok(/onClaim: \(info\) => \{ priorFailuresTonight = info\.windowFailures \},\n\s+requiresState: true,/.test(jobsSrc), "jobs.ts: the backup step requires its state")
   passed += 1
 
   console.log(`ALL ${passed} CHECK GROUPS PASSED`)

@@ -140,7 +140,7 @@ async function check(name, fn) {
     assert.match(indexSrc, /const operatorStep = maintenance\?\.mode === 'branch-cutover' && isBranchCutoverOperatorPath\(c\.req\.path\)\r?\n/)
     assert.match(indexSrc, /const copyStep = maintenance\?\.mode === 'database-move' && isDatabaseCopyOperatorPath\(c\.req\.path\)\r?\n/)
     assert.match(indexSrc, /if \(maintenance && !operatorStep && isMaintenanceGatedRequest\(c\.req\.method, c\.req\.path, maintenance\.mode\) && !copyStep\) \{/)
-    assert.match(indexSrc, /if \(await getMaintenance\(env\)\) return/)
+    assert.match(fs.readFileSync(path.join(cloudflareRoot, 'src', 'jobs.ts'), 'utf8'), /if \(await getMaintenance\(env\)\) return/)
   })
 
   await check('wiring: backups.ts wraps the restore (begin/progress/end, crash leaves the flag, active imports refuse)', () => {

@@ -1,8 +1,13 @@
 name = "business-os"
-main = "src/index.ts"
+main = "src/entry.ts"
 compatibility_date = "2026-07-01"
 compatibility_flags = ["nodejs_compat"]
 account_id = "743e5b727d139e85ed11679097f6f99e"
+# A fresh copy of the Worker reads all of its code before it answers anything, so the code goes up small. The source maps
+# go up beside it for Cloudflare's own logs; a stack in an error report is read with scripts/read-stack.cjs.
+minify = true
+keep_names = false
+upload_source_maps = true
 # Off by request (Aug 26 2026) once the custom domain was restored.
 #
 # It was turned on during that day's outage: both leangcosmetics.dpdns.org
@@ -44,7 +49,7 @@ routes = [
 directory = "../frontend/dist"
 not_found_handling = "single-page-application"
 # The built frontend, also bound so the Worker itself can read a document it
-# has been asked to serve (src/index.ts's serveAppDocument). The binding name
+# has been asked to serve (src/frontDoor.ts's serveAppDocument). The binding name
 # is STATIC_ASSETS because ASSETS is already taken by the R2 bucket holding
 # uploaded files.
 binding = "STATIC_ASSETS"
@@ -58,7 +63,7 @@ binding = "STATIC_ASSETS"
 run_worker_first = [
   "/api/*", "/uploads/*", "/health", "/health/ready", "/ws", "/robots.txt", "/sitemap.xml",
   # A deleted build chunk must 404 instead of being answered with the SPA
-  # document (src/index.ts's /assets/* handler says why).
+  # document (src/frontDoor.ts's /assets/* handler says why).
   "/assets/*",
   "/", "/index.html", "/admin", "/admin/*",
   "/app", "/app/*", "/login", "/login/*",

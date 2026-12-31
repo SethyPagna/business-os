@@ -117,7 +117,7 @@ async function main() {
     assert.ok(seeding > 0, 'the core-data seeding middleware exists')
     assert.ok(at < seeding, 'before core-data seeding')
     assert.ok(at < index.indexOf("smallBodyAccess(c.req.method, c.req.path) === 'public'"), 'before public body admission')
-    assert.ok(at < index.indexOf("app.route('/api/settings', settingsRoute)"), 'before every route')
+    assert.ok(at < index.indexOf("late('/api/settings', "), 'before every route')
   })
 
   if (failures.length) throw new Error(`${failures.length} check(s) failed`)

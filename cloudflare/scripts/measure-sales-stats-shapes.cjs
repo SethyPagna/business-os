@@ -88,7 +88,7 @@ async function run(switches) {
       const r = await world.send('GET', url, undefined, { miss: true })
       out[name] = { status: r.status, text: r.text, calls: r.calls, rr: r.rr }
       // the read-switch memo (15 s) and the Telegram fallback drain (20 s) are issued by the clock and land on whichever request is in flight; leave those two statements out so two runs compare exactly
-      const reads = ((await world.last()).stmts || []).filter((s) => /^(SELECT key, value FROM system_flags WHERE key IN \(\?1, \?2\)|SELECT send_key FROM telegram_scheduled_sends\s+WHERE status = 'pending' AND due_at <= \?1 AND \(dispatch = 'fallback' OR due_at <= \?2\)\s+ORDER BY due_at LIMIT \?3)\s*$/.test(String(s.raw)))
+      const reads = ((await world.last()).stmts || []).filter((s) => /^(SELECT key, value FROM system_flags WHERE key IN \(\?1, \?2\)|SELECT send_key FROM telegram_scheduled_sends WHERE status = 'pending' AND due_at <= \?1 LIMIT 1)\s*$/.test(String(s.raw)))
       out[name].calls -= reads.length
       out[name].rr -= reads.reduce((n, s) => n + s.rr, 0)
     }

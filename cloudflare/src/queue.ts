@@ -35,10 +35,8 @@ type MediaJobMessage = { assetKey: string; kind: 'optimize-video' | 'optimize-im
 // The same three runners the consumer below dispatches to, exposed to
 // lib/queueDispatch.ts for the no-binding fallback. Registered rather than
 // imported because importEngine.ts/bulkDeleteEngine.ts import queueDispatch
-// themselves, so a direct import there would be a cycle. index.ts imports
-// this module on every isolate, so a real Worker always has it wired; a pure
-// test that loads importEngine alone does not, and dispatchImportWork throws
-// loudly there instead of silently dropping the work.
+// themselves, so a direct import there would be a cycle. dispatchImportWork
+// loads this module when it needs the runner before anything else did.
 registerInlineImportRunner(async (env, message) => {
   // No queueLatencyMs: nothing sat in a queue, this IS the invocation that
   // produced the message. Passing 0 would record a real-looking zero-latency

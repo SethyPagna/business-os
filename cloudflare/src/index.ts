@@ -1,101 +1,34 @@
 import { Hono, type Context } from 'hono'
-import settingsRoute from './routes/settings'
-import productsRoute from './routes/products'
-import productCostRoute from './routes/productCost'
-import portalRoute from './routes/portal'
-import portalMembersRoute from './routes/portalMembers'
-import portalTelegramRoute, { PORTAL_TELEGRAM_WEBHOOK_PATH, portalTelegramWebhookGate } from './routes/portalTelegram'
-import portalTelegramSetupRoute from './routes/portalTelegramSetup'
-import salesRoute from './routes/sales'
-import authRoute from './routes/auth'
-import filesRoute from './routes/files'
-import branchesRoute from './routes/branches'
-import promotionsRoute from './routes/promotions'
-import backupsRoute from './routes/backups'
-import lookupsRoute from './routes/lookups'
-import contactsRoute from './routes/contacts'
-import inventoryRoute from './routes/inventory'
-import inventoryChecksRoute from './routes/inventoryChecks'
-import inventoryCheckProductsRoute from './routes/inventoryCheckProducts'
-import stockInCommitRoute from './routes/stockInCommit'
-import stockClearRoute from './routes/stockClear'
-import lossSortingRoute from './routes/lossSorting'
-import compatRoute from './routes/compat'
-import aiRoute from './routes/ai'
-import importJobsRoute from './routes/importJobs'
-import returnsRoute from './routes/returns'
-import systemRoute from './routes/system'
-import salesDailyRoute from './routes/salesDaily'
-import notificationsRoute from './routes/notifications'
-import organizationsRoute from './routes/organizations'
-import actionHistoryRoute from './routes/actionHistory'
-import runtimeRoute from './routes/runtime'
-import usersRoute from './routes/users'
-import devicesRoute from './routes/devices'
-import notesRoute from './routes/notes'
-import batchesRoute from './routes/batches'
-import shiftsRoute from './routes/shifts'
-import feesRoute from './routes/fees'
-import feesCatalogRoute from './routes/feesCatalog'
-import reportsRoute from './routes/reports'
-import telegramRoute from './routes/telegram'
-import reviewQueueRoute from './routes/reviewQueue'
-import posRoute from './routes/pos'
-import { createSyncRoute } from './routes/sync'
+import { TrieRouter } from 'hono/router/trie-router'
+import { frontDoor, hasAnswer } from './frontDoor'
 import { getSessionUser, liveTags } from './lib/auth'
 import { hasPermission, isAdminControlUser } from './lib/permissions'
 import { admitRequestBody, SMALL_BODY_BYTES, MIGRATION_FINALIZE_BODY_BYTES, smallBodyAccess } from './lib/requestBodyGuard'
 import { ensureCoreDataInvariantsForRequest } from './lib/coreInvariantsGate'
 import { DATABASE_MOVE_REFUSAL, getMaintenance, isBranchCutoverOperatorPath, isDatabaseCopyOperatorPath, isMaintenanceGatedRequest } from './lib/maintenance'
-import databaseCopyOperatorRoute from './routes/dbCopyOperator'
 import { stockTransactionRefusal } from './lib/stockTransaction'
-import branchCutoverOperatorRoute from './routes/branchCutoverOperator'
 import { reportError } from './lib/errorReporting'
 import { serveUpload } from './lib/imageVariants'
-import { handleImportQueue, handleImportDeadLetterQueue, handleMediaQueue, handleBackupQueue } from './queue'
-import { deliverTelegramShiftOverview, deliverTelegramShiftReport, drainDueTelegramShiftOverviews, isShiftOverviewQueueMessage, isShiftReportQueueMessage } from './lib/telegram'
-import { maybeRunScheduledBackup } from './lib/backup'
-import { pickHeavyStepIndex, scheduledBackupNightOf } from './lib/backupSchedule'
-import { getPlanLimits } from './lib/planTier'
-import { planHasFeature } from './lib/productPlan'
-import { driveSyncHasNewBackup, driveSyncScheduleDue, recordDriveSyncError } from './lib/googleDrive'
-import { checkDriveSyncAuthorizer } from './lib/driveSyncAuthority'
-import { enqueueDriveSyncJob } from './lib/driveSyncQueue'
-import { maybeRunScheduledAuditLogRetention } from './lib/audit'
-import { maybeRunScheduledImportRetention, cleanOrphanImportStaging } from './lib/importRetention'
-import { sweepStaleImportIncomingFiles } from './lib/importIncomingFiles'
-import { maybeRunScheduledImageAudit } from './lib/imageAudit'
-import { maybeRunScheduledEphemeralRetention, EPHEMERAL_RETENTION_GROUPS } from './lib/ephemeralRetention'
-import { runSalesDailyRecompute, runSalesDailyReconcile } from './lib/salesDailyCron'
-import { reapStalledImportJobs } from './routes/importJobs'
 import { ReportMoneyPrecisionError, reportMoneyHttpError } from './lib/reportMoneyPrecision'
 import { productStockGuardError } from './lib/productStockGuard'
-import { ADMIN_DOCUMENT_REWRITES, APP_DOCUMENT_ROUTES, shouldRewriteAdminDocument } from './lib/adminDocumentIdentity'
-import { robotsTxt, sitemapXml } from './lib/publicSeo'
 import { broadcastHubStub } from './durable-objects/broadcastHub'
 import { originGuard } from './lib/originGuard'
 import { plainQueryNames } from './lib/plainQueryNames'
 import { getBuildStamp } from './lib/buildStamp'
-import { isBlockedOnStorefrontHost } from './lib/publicHostGate'
 import { requestMetricsMiddleware, runBackground } from './lib/requestMetrics'
 import './lib/readBudgetCount'
-import { governorAllowsBackground, readBudgetAdmission } from './lib/readBudgetAdmission'
+import { readBudgetAdmission } from './lib/readBudgetAdmission'
 import { apiCacheHygiene } from './lib/apiCacheHygiene'
 import { readDataEpoch, readSwitchHeader } from './lib/readSwitches'
-import { loadPlanGrant, primePlan } from './lib/planPrime'
+import { primePlan } from './lib/planPrime'
 import { callCountingMiddleware } from './lib/callCounting'
 import { phoneMaskResponses } from './lib/phoneMaskMiddleware'
-import { CRON_HEAVY, CRON_ROTATION, CRON_STATE_KEY, CRON_TELEGRAM, UNGATED_STEP_MIN_INTERVAL_MS } from './lib/cronRotation'
-import type { RotationStep } from './lib/cronRotation'
-import { runScheduledDriveSyncStep } from './lib/driveSyncCron'
-import { dispatchCron } from './lib/cronDispatch'
-import { settingsRotationStore } from './lib/cronRotationStore'
+import { CRON_STATE_KEY } from './lib/cronRotation'
 import { deferRequestWork, runWithRequestDefer } from './lib/requestDefer'
-import { alarmForBackupVisit, alarmForCronVisit, alarmForDailyLimit, alarmForMonth, DAILY_JOB_QUIET_MINUTES, noteDatabaseUnreachable, noteServerError, raiseSystemAlarm, refreshAlarmTarget } from './lib/systemAlarm'
-import { sendReadsLine } from './lib/readsLine'
+import { noteDatabaseUnreachable, noteServerError, raiseSystemAlarm } from './lib/systemAlarm'
 // Installs the hook the storefront, Dashboard, core-data and stock-session code reach through (lib/buildShare.ts); nothing is imported from it.
 import './lib/buildShare'
-import { installReviewAlerts } from './lib/reviewAlert'
+import { installReviewAlerts } from './lib/reviewAlertHook'
 import { PendingActionIdempotencyError } from './lib/pendingActions'
 import { d1DailyLimitBody } from './lib/d1DailyLimit'
 import { databaseBlockedBody, databaseUnreachableBody } from './lib/d1DailyLimit'
@@ -260,7 +193,12 @@ export type Env = {
   GOOGLE_DRIVE_REDIRECT_URI?: string
 }
 
-const app = new Hono<{ Bindings: Env }>()
+// What every address goes through, and the few addresses answered here. The files behind /api are named at the end and loaded when they are asked for;
+// a request is answered by a copy of this app that also holds the files its address needs (appFor).
+//
+// The router is named: Hono's default first builds one that cannot hold these routes, throws it away and ends with this one,
+// in every fresh copy of the Worker (scripts/test-route-table-pure.cjs).
+const app = new Hono<{ Bindings: Env }>({ router: new TrieRouter() })
 
 // Before everything: unusable database settings (lib/sql/selectBackend.ts) refuse every request with a 503. On the other
 // backend a failure after a lost write is "outcome unknown" (lib/sql/lostAnswers.ts) and no answer carries database text
@@ -377,194 +315,13 @@ app.onError((error, c) => {
   }, 500)
 })
 
-// Baseline security headers on every response. Previously none of these
-// were set at all -- the app relied entirely on Cloudflare's own edge
-// defaults. These are conservative (won't break the SPA/API split this
-// Worker serves) rather than a maximally strict CSP, since a wrong CSP
-// directive here would silently break the admin app or public portal in
-// production with no easy local repro:
-// - X-Content-Type-Options: stops browsers from MIME-sniffing an
-//   uploaded/served asset into executing as something it isn't.
-// - Referrer-Policy: avoids leaking full internal URLs (which can contain
-//   membership numbers, org paths) to third-party origins on outbound
-//   links/images.
-// - Permissions-Policy: opts out of browser features this app never
-//   needs, at zero functional cost -- EXCEPT camera, which stays allowed
-//   for same-origin use only (`self`). This app's barcode/RFID scanning
-//   flow (cameraPolicy.ts, BarcodeScannerModal.tsx, cameraPermission.ts)
-//   genuinely calls getUserMedia for the camera; blocking it here would
-//   have silently broken that feature in production with no console error
-//   pointing at this file.
-// - Strict-Transport-Security: Cloudflare already terminates TLS and this
-//   app has no non-HTTPS routes, so HSTS is a safe, standard addition.
-// - X-Frame-Options is deliberately NOT set to DENY/SAMEORIGIN here for
-//   the admin app: `/uploads/*` also serves through this Worker and other
-//   deployments occasionally need to preview an uploaded receipt/image in
-//   a modal iframe from the same origin, which SAMEORIGIN would already
-//   allow anyway -- so it's set to SAMEORIGIN rather than left unset,
-//   which is the safe middle ground (blocks third-party framing/
-//   clickjacking, doesn't block the app's own same-origin usage).
-app.use('*', async (c, next) => {
-  await next()
-  c.header('X-Content-Type-Options', 'nosniff')
-  c.header('X-Frame-Options', 'SAMEORIGIN')
-  c.header('Referrer-Policy', 'strict-origin-when-cross-origin')
-  c.header('Permissions-Policy', 'geolocation=(), microphone=(), camera=(self), payment=(), usb=()')
-  c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
-})
-// G38 P0: the public site never shows admin -- on the shop host only the
-// storefront's own API answers; staff endpoints and the live-update socket are
-// 404 there (lib/publicHostGate.ts). Before any body, seeding or DB work.
-app.use('*', async (c, next) => {
-  if (isBlockedOnStorefrontHost(c.req.url)) return c.json({ error: 'Not found' }, 404)
-  return next()
-})
+// The security headers of every answer, the gate that keeps staff addresses off the shop host, and the pages, build files, robots.txt, sitemap.xml and
+// /health. Above everything that reads a body or the database.
+app.route('/', frontDoor)
 app.use('/api/*', originGuard) // F4: refuse cross-site writes before any body, seeding or DB work
 app.use('/api/*', plainQueryNames)
-app.use(PORTAL_TELEGRAM_WEBHOOK_PATH, portalTelegramWebhookGate) // only Telegram itself gets past, before any DB work
-
-// G4: the app document itself, for the SPA routes wrangler.toml's
-// run_worker_first sends here.
-//
-// One built index.html serves both hosts with a storefront-first <head> and
-// an inline script that swaps in the admin identity before first paint. On
-// iOS that script is not always early enough: Add to Home Screen can read the
-// raw HTML, so installing the ADMIN app could produce a home-screen icon
-// called Leang Beauty pointing at the storefront manifest. Rewriting the tags
-// here means the bytes iOS reads are already correct, on every SPA route
-// someone can be sitting on when they install, without touching index.html or
-// the storefront host.
-//
-// Registered ABOVE the body-guard/seeding middleware on purpose: a static
-// document must not carry a D1 bootstrap, and Hono runs matched handlers in
-// registration order, so this terminal handler keeps the security headers set
-// above and skips everything below. Anything it cannot rewrite -- a 304, a
-// non-HTML response, the storefront host -- is passed through untouched.
-const APP_DOCUMENT_CACHE_CONTROL = 'public, max-age=0, must-revalidate'
-
-async function serveAppDocument(c: Context<{ Bindings: Env }>): Promise<Response> {
-  const assets = c.env.STATIC_ASSETS
-  // Only reachable if run_worker_first routes a document here on a deployment
-  // whose [assets] block has no binding; say so instead of serving a 404 page.
-  if (!assets) return c.text('Static assets are not bound to this Worker deployment.', 503)
-
-  let response = await assets.fetch(c.req.raw)
-  // Workers Assets normalises an app document with a redirect of its own:
-  // /index.html answers 301 -> / (html_handling). Passing that redirect
-  // through is what blanked the app on Sep 17. The service worker
-  // precaches /index.html, the Cache API stores the response with its
-  // `redirected` flag set, and serving a redirected response to a
-  // NAVIGATION request is a network error by spec -- the owner saw "the
-  // response served by the service worker has redirections" and a blank
-  // page that survived every reload, because the poison was in the cache.
-  // Following it here means no client can store a redirected app document
-  // in the first place. One hop only, same origin only.
-  if (response.status >= 300 && response.status < 400) {
-    const location = response.headers.get('location')
-    const origin = new URL(c.req.url).origin
-    const target = location ? new URL(location, c.req.url) : null
-    if (target && target.origin === origin) {
-      response = await assets.fetch(new Request(target.toString(), c.req.raw))
-    }
-  }
-  const shouldRewrite = shouldRewriteAdminDocument({
-    hostname: new URL(c.req.url).hostname,
-    method: c.req.method,
-    accept: c.req.header('accept'),
-    contentType: response.headers.get('content-type'),
-    ok: response.ok,
-  })
-  // The storefront, a HEAD probe, a 304, an error page: returned exactly as
-  // the asset layer produced it, with no body handling at all.
-  if (!shouldRewrite) return response
-
-  // Everything from here on is best-effort identity polish. The document
-  // itself must never depend on it: before this handler existed the asset
-  // layer answered these routes on its own, and a throw here would turn the
-  // storefront's front page into Hono's JSON 500. So any failure in the
-  // rewrite set-up hands back the asset response exactly as produced.
-  try {
-    return rewriteAdminDocument(response)
-  } catch {
-    return response
-  }
-}
-
-function rewriteAdminDocument(response: Response): Response {
-  const headers = new Headers(response.headers)
-  // The rewritten body has a different length, and the asset layer already
-  // set one for the original.
-  headers.delete('content-length')
-  // Mirrors frontend/public/_headers for '/' and '/index.html'. Set here
-  // explicitly because this response is produced by the Worker rather than by
-  // the asset layer that applies that file; the pure test fails if the two
-  // ever disagree. It matters at deploy time: a client still running the old
-  // build revalidates its navigation instead of replaying a cached shell, and
-  // so picks up this rewritten document.
-  headers.set('Cache-Control', APP_DOCUMENT_CACHE_CONTROL)
-
-  // STREAMED, never buffered: on the free plan this handler has 10 ms of CPU,
-  // and HTMLRewriter parses the document as it passes through instead of
-  // materialising it. It also cannot touch the inline bootstrap script, which
-  // names the same URLs inside quoted selectors -- those are text, not tags.
-  let rewriter = new HTMLRewriter()
-  for (const rule of ADMIN_DOCUMENT_REWRITES) rewriter = rewriter.on(rule.selector, { element: rule.element })
-  return rewriter.transform(new Response(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers,
-  }))
-}
-
-// GET and HEAD: run_worker_first hands this Worker every method on these
-// paths, and a HEAD that fell through to Hono's 404 would report the app's
-// own pages as missing.
-for (const route of APP_DOCUMENT_ROUTES) app.on(['GET', 'HEAD'], route, serveAppDocument)
-
-// Sep 17 outage. [assets] sets not_found_handling = "single-page-application",
-// which is right for app ROUTES and catastrophic for hashed build chunks: a
-// deploy replaces /assets/*, and any client still holding an older shell --
-// a service worker serves its cached index.html, and iOS keeps a PWA shell
-// for days -- asks for a chunk that no longer exists and gets index.html back
-// with status 200. The browser refuses to parse HTML as a module, the page
-// stays blank, and every recovery path the app has (the worker's
-// recoverStaleShell, utils/chunkReloadGuard.ts) is written against a 404 that
-// never arrives. So this prefix is served by the Worker and a miss is an
-// honest 404. Costs one Worker invocation per uncached chunk; the asset
-// layer's own immutable Cache-Control is passed through untouched, so a
-// warm client still pays nothing.
-app.on(['GET', 'HEAD'], '/assets/*', async (c) => {
-  const assets = c.env.STATIC_ASSETS
-  if (!assets) return c.text('Static assets are not bound to this Worker deployment.', 503)
-  const response = await assets.fetch(c.req.raw)
-  const contentType = String(response.headers.get('content-type') || '').toLowerCase()
-  // The fallback document is the ONLY thing that arrives here as HTML: no
-  // real build asset is text/html. Anything else -- a 304, a range response,
-  // an error from the asset layer -- is passed through exactly as produced.
-  if (response.ok && contentType.includes('text/html')) {
-    return c.text('Not found', 404, { 'Cache-Control': 'no-store' })
-  }
-  return response
-})
-
-// P3-L3 (E): robots.txt and sitemap.xml, split by host (lib/publicSeo.ts).
-// The storefront is indexable and points at a minimal sitemap; the admin
-// host answers "Disallow: /" and has no sitemap. Registered here, above the
-// D1 middleware, for the same reason as the document handler: a crawler's
-// probe must never cost a database round trip. Both paths are in
-// run_worker_first (wrangler.toml and wrangler.free.toml) or the asset
-// layer would answer them with the SPA document instead.
-const PUBLIC_SEO_CACHE_CONTROL = 'public, max-age=3600'
-app.on(['GET', 'HEAD'], '/robots.txt', (c) => {
-  const url = new URL(c.req.url)
-  return c.text(robotsTxt(url.hostname, url.origin), 200, { 'Cache-Control': PUBLIC_SEO_CACHE_CONTROL })
-})
-app.on(['GET', 'HEAD'], '/sitemap.xml', (c) => {
-  const url = new URL(c.req.url)
-  const body = sitemapXml(url.hostname, url.origin)
-  if (body === null) return c.notFound()
-  return c.body(body, 200, { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': PUBLIC_SEO_CACHE_CONTROL })
-})
+// Only Telegram itself gets past (routes/portalTelegram.ts), before any DB work.
+app.use('/api/portal/telegram/webhook', async (c, next) => (await import('./routes/portalTelegram')).portalTelegramWebhookGate(c, next))
 
 // Security headers must wrap every early response. Public small envelopes are
 // admitted before even bootstrap/maintenance DB work. Other body classes are
@@ -641,6 +398,12 @@ app.use('/api/*', async (c, next) => {
 // after it falls due. Background work shares the invocation's D1 allowance,
 // so writes keep their budget for committing stock and recording receipts.
 // The every-5-minutes cron (CRON_TELEGRAM) is the backstop for a quiet shop.
+// Nearly every look finds nothing: the code that decides, writes and sends is loaded only when an overview is waiting.
+async function sendWaitingOverviews(env: Env, now: number): Promise<void> {
+  const waiting = await getDb(env).prepare("SELECT send_key FROM telegram_scheduled_sends WHERE status = 'pending' AND due_at <= @now LIMIT 1").get({ now: new Date(now).toISOString() })
+    .catch((error) => { if (!/no such table/i.test(String(error))) throw error }) // before migration 0194, as in lib/telegram.ts
+  if (waiting) await (await import('./lib/telegram')).drainDueTelegramShiftOverviews(env, now)
+}
 const SHIFT_OVERVIEW_DRAIN_INTERVAL_MS = 20_000
 let lastShiftOverviewDrainMs = 0
 app.use('/api/*', async (c, next) => {
@@ -652,12 +415,10 @@ app.use('/api/*', async (c, next) => {
   // Everything inside the async body, so no failure of the drain -- not even
   // a synchronous one -- can reach the response that has already been built.
   const drain = (async () => {
-    try { await runBackground(c.env, 'telegram-drain', () => drainDueTelegramShiftOverviews(c.env, now)) } catch (error) { console.error('[telegram] overview drain failed', error) }
+    try { await runBackground(c.env, 'telegram-drain', () => sendWaitingOverviews(c.env, now)) } catch (error) { console.error('[telegram] overview drain failed', error) }
   })()
   try { c.executionCtx.waitUntil(drain) } catch { void drain }
 })
-
-app.get('/health', (c) => c.json({ status: 'ok', version: 'cloudflare-portal-bootstrap-20260728', time: new Date().toISOString() }))
 
 // For a watcher outside: /health answers without the database, this one does not. One primary-key read of the row the
 // 15-minute cron writes on every visit, so its age says that the database answers and that the timed jobs run.
@@ -745,252 +506,96 @@ app.get('/uploads/*', async (c) => {
   return serveUpload(c.env, c.req.path, c.req.raw, c.executionCtx)
 })
 
-app.route('/api/internal/branch-cutover', branchCutoverOperatorRoute)
-app.route('/api/internal/database-copy', databaseCopyOperatorRoute)
-app.route('/api/settings', settingsRoute)
-app.route('/api/products', productsRoute)
-app.route('/api/products', productCostRoute)
-app.route('/api/portal', portalRoute)
-app.route('/api/portal', portalTelegramRoute) // after portalRoute: its credential guard and no-store rule run first
-app.route('/api/portal-members', portalMembersRoute)
-app.route('/api/portal-telegram', portalTelegramSetupRoute)
-app.route('/api/sales', salesRoute)
-app.route('/api/auth', authRoute)
-app.route('/api/auth/devices', devicesRoute)
-app.route('/api/files', filesRoute)
-app.route('/api/branches', branchesRoute)
-app.route('/api/promotions', promotionsRoute)
-app.route('/api/backups', backupsRoute)
-app.route('/api', lookupsRoute)
-app.route('/api', contactsRoute)
-app.route('/api/inventory', inventoryRoute)
-app.route('/api/inventory-checks/products', inventoryCheckProductsRoute)
-app.route('/api/inventory-checks', inventoryChecksRoute)
-app.route('/api/inventory/fast-stock-in', stockInCommitRoute)
-app.route('/api/inventory/clear', stockClearRoute)
-app.route('/api/inventory/unsorted-losses', lossSortingRoute)
-app.route('/api/ai', aiRoute)
-app.route('/api/import-jobs', importJobsRoute)
-app.route('/api/returns', returnsRoute)
-// Ahead of systemRoute: the stored daily sales totals rebuild is its own file (routes/salesDaily.ts); every other /api/system path falls through.
-app.route('/api/system/sales-daily', salesDailyRoute)
-app.route('/api/system', systemRoute)
-app.route('/api/notifications', notificationsRoute)
-app.route('/api/organizations', organizationsRoute)
-app.route('/api/action-history', actionHistoryRoute)
-app.route('/api/runtime', runtimeRoute)
-app.route('/api/notes', notesRoute)
-app.route('/api/batches', batchesRoute)
-app.route('/api/shifts', shiftsRoute)
-// Ahead of feesRoute: the label and type catalogs and the sale-linked list answer first; every other request falls through.
-app.route('/api/fees', feesCatalogRoute)
-app.route('/api/fees', feesRoute)
-app.route('/api/reports', reportsRoute)
-app.route('/api/telegram', telegramRoute)
-app.route('/api/review', reviewQueueRoute)
-app.route('/api/pos', posRoute)
-app.route('/api', usersRoute)
-app.route('/api', compatRoute)
-app.route('/api/sync', createSyncRoute())
+// The files behind /api, in the order they are asked. Each is loaded with the first request for an address below its own, so that a fresh copy of the
+// Worker reads only what is asked of it. A file that stands at /api itself also names the words it answers (/api/customers is contacts.ts).
+// A new file gets a line here, or is imported and mounted on `app` above. A word nobody named still works: it is looked for in every file at /api.
+type RouteFile = { at: string; words: string[]; load: () => Promise<Hono<any>> }
+const files: RouteFile[] = []
+const late = (at: string, load: () => Promise<{ default: Hono<any> }>, ...words: string[]) => { files.push({ at, words, load: async () => (await load()).default }) }
+
+late('/api/internal/branch-cutover', () => import('./routes/branchCutoverOperator'))
+late('/api/internal/database-copy', () => import('./routes/dbCopyOperator'))
+late('/api/settings', () => import('./routes/settings'))
+late('/api/products', () => import('./routes/products'))
+late('/api/products', () => import('./routes/productCost'))
+late('/api/portal', () => import('./routes/portal'))
+late('/api/portal', () => import('./routes/portalTelegram')) // after portal.ts: its credential guard and no-store rule run first
+late('/api/portal-members', () => import('./routes/portalMembers'))
+late('/api/portal-telegram', () => import('./routes/portalTelegramSetup'))
+late('/api/sales', () => import('./routes/sales'))
+late('/api/auth', () => import('./routes/auth'))
+late('/api/auth/devices', () => import('./routes/devices'))
+late('/api/files', () => import('./routes/files'))
+late('/api/branches', () => import('./routes/branches'))
+late('/api/promotions', () => import('./routes/promotions'))
+late('/api/backups', () => import('./routes/backups'))
+late('/api', () => import('./routes/lookups'), 'categories', 'units')
+late('/api', () => import('./routes/contacts'), 'customers', 'suppliers', 'delivery-contacts')
+late('/api/inventory', () => import('./routes/inventory'))
+late('/api/inventory-checks/products', () => import('./routes/inventoryCheckProducts'))
+late('/api/inventory-checks', () => import('./routes/inventoryChecks'))
+late('/api/inventory/fast-stock-in', () => import('./routes/stockInCommit'))
+late('/api/inventory/clear', () => import('./routes/stockClear'))
+late('/api/inventory/unsorted-losses', () => import('./routes/lossSorting'))
+late('/api/ai', () => import('./routes/ai'))
+late('/api/import-jobs', () => import('./routes/importJobs'))
+late('/api/returns', () => import('./routes/returns'))
+// Ahead of system.ts: the stored daily sales totals rebuild is its own file; every other /api/system path falls through.
+late('/api/system/sales-daily', () => import('./routes/salesDaily'))
+late('/api/system', () => import('./routes/system'))
+late('/api/notifications', () => import('./routes/notifications'))
+late('/api/organizations', () => import('./routes/organizations'))
+late('/api/action-history', () => import('./routes/actionHistory'))
+late('/api/runtime', () => import('./routes/runtime'))
+late('/api/notes', () => import('./routes/notes'))
+late('/api/batches', () => import('./routes/batches'))
+late('/api/shifts', () => import('./routes/shifts'))
+// Ahead of fees.ts: the label and type catalogs and the sale-linked list answer first; every other request falls through.
+late('/api/fees', () => import('./routes/feesCatalog'))
+late('/api/fees', () => import('./routes/fees'))
+late('/api/reports', () => import('./routes/reports'))
+late('/api/telegram', () => import('./routes/telegram'))
+late('/api/review', () => import('./routes/reviewQueue'))
+late('/api/pos', () => import('./routes/pos'))
+late('/api', () => import('./routes/users'), 'users', 'roles')
+late('/api', () => import('./routes/compat'), 'dashboard', 'analytics', 'system', 'transfers', 'categories', 'units', 'customers', 'suppliers', 'delivery-contacts', 'inventory', 'notifications', 'returns', 'import-jobs')
+late('/api/sync', async () => ({ default: (await import('./routes/sync')).createSyncRoute() }))
+
+// `app` with some of the files, once per copy of the Worker. Only the finished app is kept: a promise belongs to the request that made it, and one that
+// is cancelled would leave every later request waiting.
+const areas = new Map([['', app]])
+async function areaOf(wanted: RouteFile[]): Promise<typeof app> {
+  const key = wanted.map((file) => files.indexOf(file)).join()
+  const ready = areas.get(key)
+  if (ready) return ready
+  const area = new Hono<{ Bindings: Env }>({ router: new TrieRouter() })
+  for (const { method, path, handler } of app.routes) area.on(method, path, handler)
+  area.onError(app['errorHandler'])
+  try {
+    const loaded = await Promise.all(wanted.map((file) => file.load()))
+    loaded.forEach((routes, place) => area.route(wanted[place].at, routes))
+    areas.set(key, area)
+  } catch (error) {
+    // Answered and reported by onError, and not kept: the next request asks for the file again. A file whose own code fails goes on failing
+    // in this copy of the Worker, because the runtime and the bundle both remember that.
+    area.all('/api/:address{.+}', () => { throw error }) // not '*': hasAnswer takes that for a middleware
+  }
+  return area
+}
+
+async function appFor(request: Request): Promise<typeof app> {
+  const path = app.getPath(request), word = path.split('/')[2]
+  const near = files.filter(({ at }) => path === at || path.startsWith(`${at}/`))
+  const area = await areaOf(near.filter(({ words }) => !words.length || words.includes(word)))
+  return hasAnswer(area, request) ? area : areaOf(near)
+}
 
 export { SyncUploadSession } from './durable-objects/syncUploadSession'
 export { BroadcastHub } from './durable-objects/broadcastHub'
 
-/**
- * The rotation, in order. Order matters only where noted: stalled imports are
- * reaped before the import retention that prunes them. Each entry is one
- * bounded job; the heavy ones keep their own interval gates and answer
- * `{ skipped }` cheaply when not due. The ids are the health-row keys
- * (GET /api/runtime/cron-health) -- renaming one restarts its history.
- */
-export function cronRotationSteps(env: Env, label: (name: string, step: () => Promise<unknown>) => () => Promise<unknown>): RotationStep[] {
-  const step = (id: string, run: () => Promise<unknown>, minIntervalMs?: number): RotationStep => ({ id, run: label(id, run), ...(minIntervalMs ? { minIntervalMs } : {}) })
-  return [
-    step('drive-sync', () => runScheduledDriveSyncStep({
-      inPlan: () => planHasFeature(env, 'gdrive'),
-      scheduleDue: () => driveSyncScheduleDue(env),
-      hasNewBackup: () => driveSyncHasNewBackup(env),
-      authorize: () => checkDriveSyncAuthorizer(env),
-      recordError: async (message) => {
-        await recordDriveSyncError(env, message)
-        await raiseSystemAlarm(env, { kind: 'job', job: 'drive-copy' }, { quietMinutes: DAILY_JOB_QUIET_MINUTES })
-      },
-      enqueue: () => enqueueDriveSyncJob(env, 'scheduled'),
-    })),
-    step('audit-log-retention', () => maybeRunScheduledAuditLogRetention(env)),
-    step('reap-stalled-imports', () => reapStalledImportJobs(env), UNGATED_STEP_MIN_INTERVAL_MS),
-    step('import-retention', () => maybeRunScheduledImportRetention(env)),
-    step('import-incoming-sweep', () => sweepStaleImportIncomingFiles(env), UNGATED_STEP_MIN_INTERVAL_MS),
-    step('orphan-staging-cleanup', () => cleanOrphanImportStaging(env, { apply: true }), UNGATED_STEP_MIN_INTERVAL_MS),
-    ...EPHEMERAL_RETENTION_GROUPS.map((group) => step(`ephemeral-retention:${group}`, () => maybeRunScheduledEphemeralRetention(env, group))),
-    // The stored daily sales totals (read switch `sales_daily`; OFF answers { skipped } after one switch read): recompute the dirty past days, then the nightly
-    // reconcile against the raw records, which quarantines and alerts on a mismatch. Last in the rotation: both are optional to the business.
-    // The only background extras the daily allowance governor pauses so far (lib/readBudgetAdmission.ts governorAllowsBackground, the 70% stage).
-    step('sales-daily-recompute', async () => ((await governorAllowsBackground(env)) ? runSalesDailyRecompute(env) : { skipped: 'daily-limit' })),
-    step('sales-daily-reconcile', async () => ((await governorAllowsBackground(env)) ? runSalesDailyReconcile(env) : { skipped: 'daily-limit' }), getPlanLimits(env).salesDailyReconcileMinIntervalSeconds * 1000),
-  ]
-}
-
-/**
- * The CPU-heavy steps, on their OWN trigger (CRON_HEAVY, every 3 hours, i.e.
- * hourly-or-slower). Cloudflare gives a cron trigger up to 15 minutes of CPU
- * on Paid when its interval is 1 hour or more (in practice the [limits] cpu_ms
- * cap in wrangler.toml, 5 minutes), but only 30 seconds when it is more
- * frequent (wall time is 15 minutes either way); a full D1 backup and image
- * reprocessing must keep the larger budget, so they cannot ride the 15-minute
- * rotation. Same rule as the rotation: ONE step per invocation, cursor in
- * settings under its own key, so on Free (10 ms) they still never share an
- * invocation.
- *
- * Which step a tick runs is NOT the cursor's alternation any more: the backup
- * is daily after close (owner 12 Nov 2026), so lib/backupSchedule.ts's
- * pickHeavyStepIndex runs it on the first tick at or after the close hour of
- * each Cambodia business date (22:17 local, with the default close hour 21) and
- * every other tick runs the image audit, held to its old 6 h cadence by its own
- * minimum interval. Image audit last: it is the only one optional to the business.
- */
-export function cronHeavySteps(env: Env, label: (name: string, step: () => Promise<unknown>) => () => Promise<unknown>): RotationStep[] {
-  const step = (id: string, run: () => Promise<unknown>, minIntervalMs?: number): RotationStep => ({ id, run: label(id, run), ...(minIntervalMs ? { minIntervalMs } : {}) })
-  // Failed or killed visits already counted tonight, handed to the backup so it can add the failed sets it sees in R2.
-  let priorFailuresTonight = 0
-  const backup = step('backup', () => maybeRunScheduledBackup(env, Date.now(), undefined, priorFailuresTonight))
-  return [
-    // maybeRunScheduledBackup answers `incomplete: true` while tonight's set is still copying (or ended failed/partial):
-    // runRotationTick then keeps the visit healthy but does not record okAt, so the lane re-selects the backup step on the
-    // next heavy tick, which retries only if R2 shows no finalized set.
-    {
-      ...backup,
-      run: async () => {
-        const result = await backup.run()
-        await alarmForBackupVisit(env, result)
-        return result
-      },
-      attemptWindow: (nowMs) => scheduledBackupNightOf(nowMs, getPlanLimits(env).scheduledBackupAfterHourLocal),
-      onClaim: (info) => { priorFailuresTonight = info.windowFailures },
-      requiresState: true,
-    },
-    step('image-audit', () => maybeRunScheduledImageAudit(env), UNGATED_STEP_MIN_INTERVAL_MS),
-  ]
-}
-
 export default {
   // Every database the Worker touches is wrapped here, so no path (raw env.DB included) can send a statement that replaces a product_batches row (lib/db.ts guardD1).
-  fetch: (request: Request, env: Env, ctx: ExecutionContext) => app.fetch(request, guardEnvDatabases(env), ctx),
-  // Cloudflare routes a queue message batch here based on which queue it
-  // came from (wrangler.toml's [[queues.consumers]] entries), not by name
-  // collision -- both consumers are declared, so we dispatch on the queue's
-  // own name off the batch itself.
-  async queue(batch: MessageBatch<unknown>, rawEnv: Env): Promise<void> {
-    const env = guardEnvDatabases(rawEnv)
-    if (rawEnv.DB_BACKEND && databaseBackendRefusal(rawEnv)) {
-      console.error('[queue] the database settings are unusable; the batch is retried')
-      // Every refusal uses up one of the queue's few retries, so the wait grows (to the 12-hour maximum). After a bad
-      // setting is corrected, jobs still "queued" may need queuing again.
-      const attempts = Math.max(1, ...batch.messages.map((message) => message.attempts || 1))
-      batch.retryAll({ delaySeconds: Math.min(43200, 600 * 4 ** (attempts - 1)) })
-      return
-    }
-    await loadPlanGrant(env)
-    // Counted like a timed job (lib/requestMetrics.ts): an import writes more rows than a day of selling.
-    if (batch.queue === 'business-os-import') {
-      await runBackground(env, 'queue:import', () => handleImportQueue(batch as MessageBatch<{ jobId: string; kind: 'analyze' | 'apply' | 'bulk-delete' }>, env))
-    } else if (batch.queue === 'business-os-import-dlq') {
-      await handleImportDeadLetterQueue(batch as MessageBatch<{ jobId: string; kind: 'analyze' | 'apply' | 'bulk-delete' }>, env)
-    } else if (batch.queue === 'business-os-media') {
-      await handleMediaQueue(batch as MessageBatch<{ assetKey: string; kind: 'optimize-video' | 'optimize-image' }>, env)
-    } else if (batch.queue === 'business-os-backup-assets') {
-      // T10's delayed shift overview rides the backup queue (bound on both
-      // plans, so no new queue has to exist before a deploy). Its messages
-      // are taken out here; everything else goes to handleBackupQueue as
-      // before, which reads nothing off the batch but `messages`. A message
-      // is acknowledged whatever the outcome: the send row in D1 is the
-      // record, and a retry is the drain's job, never a second delivery.
-      const overviews = batch.messages.filter((message) => isShiftOverviewQueueMessage(message.body))
-      for (const message of overviews) {
-        try {
-          const outcome = await deliverTelegramShiftOverview(env, (message.body as { key: string }).key)
-          if (outcome === 'not-due') message.retry({ delaySeconds: 30 })
-          else message.ack()
-        } catch (error) {
-          console.error('[telegram] overview queue delivery failed; the drain will pick it up', error)
-          message.ack()
-        }
-      }
-      // The shift report (0305) is its own send, taken out the same way: it is delivered here, in an invocation of its own, so
-      // its ~40 reads never spend the 50 calls of the till's request that wrote the shift. Acknowledged whatever the outcome:
-      // the row in D1 is the record, and the cron drain picks up what never got claimed.
-      const reports = batch.messages.filter((message) => isShiftReportQueueMessage(message.body))
-      for (const message of reports) {
-        try { await deliverTelegramShiftReport(env, (message.body as { key: string }).key) } catch (error) {
-          console.error('[telegram] shift report queue delivery failed; the cron drain will pick it up', error)
-        }
-        message.ack()
-      }
-      if (overviews.length + reports.length === batch.messages.length) return
-      // Nothing of ours in the batch: the batch goes through untouched.
-      const backupBatch = overviews.length || reports.length
-        ? { queue: batch.queue, messages: batch.messages.filter((message) => !isShiftOverviewQueueMessage(message.body) && !isShiftReportQueueMessage(message.body)) } as unknown as MessageBatch<unknown>
-        : batch
-      await handleBackupQueue(backupBatch as MessageBatch<
-        | { kind: 'backup-continue'; backupName: string; nextIndex: number }
-        | { kind: 'drive-sync'; jobId: string }
-        | { kind: 'drive-restore-stage'; jobId: string }
-      >, env)
-    }
-  },
-  async scheduled(controller: ScheduledController, rawEnv: Env, ctx: ExecutionContext): Promise<void> {
-    const env = guardEnvDatabases(rawEnv)
-    if (rawEnv.DB_BACKEND && databaseBackendRefusal(rawEnv)) {
-      console.error('[scheduled] the database settings are unusable; nothing ran')
-      return
-    }
-    ctx.waitUntil((async () => {
-      // Restore maintenance: skip the whole tick. A scheduled backup taken
-      // DURING a restore would snapshot the half-restored database as if it
-      // were a good state; the sweeps behind it write too. The next tick runs
-      // normally once maintenance clears.
-      if (await getMaintenance(env)) return
-      await loadPlanGrant(env)
-
-      // ONE job per invocation (lib/cronRotation.ts). This handler used to run
-      // about ten steps in a single invocation; a cron invocation has the same
-      // CPU budget as a request (10 ms on Free) and a Worker killed for CPU
-      // cannot be caught, so everything behind the step that ran out -- the
-      // retention and pruning sweeps -- silently never ran. Now:
-      //   - CRON_TELEGRAM fires every few minutes and only drains due
-      //     Telegram shift overviews, so a scheduled summary is never waiting
-      //     behind retention or a backup;
-      //   - CRON_HEAVY runs the next CPU-heavy step (full backup, image audit)
-      //     from its own hourly-or-slower trigger, so Paid keeps the
-      //     CPU budget those need (up to the cpu_ms cap; a trigger under 1 hour
-      //     gets only 30 seconds);
-      //   - CRON_ROTATION (and any other expression, e.g. the old 6-hourly
-      //     trigger during a rollout) runs the NEXT rotation step, chosen by a
-      //     cursor saved in settings before the step starts.
-      const label = (name: string, step: () => Promise<unknown>) => async () => {
-        try {
-          return await runBackground(env, `cron:${name}`, step)
-        } catch (error) {
-          console.error(`[scheduled] ${name} failed`, (error as Error)?.message || error)
-          throw error
-        }
-      }
-      // Where to send an alarm on the day the database does not answer. Before the heavy step, which may be cut off.
-      if (controller?.cron === CRON_HEAVY) await refreshAlarmTarget(env)
-      if (controller?.cron === CRON_ROTATION) await alarmForDailyLimit(env)
-      // The visit that tries the daily line does nothing else (Free: 50 database calls a visit); a shift overview that is due waits for the next one, 5 minutes later.
-      if (controller?.cron === CRON_TELEGRAM && await sendReadsLine(env, controller.scheduledTime ?? Date.now())) return
-      if (controller?.cron === CRON_TELEGRAM) await alarmForMonth(env, controller.scheduledTime ?? Date.now())
-      const visit = await dispatchCron(controller?.cron, controller?.scheduledTime ?? Date.now(), {
-        // The backstop for a shift overview nothing else has sent (the request
-        // path drains too, but only while someone is using the app).
-        drainTelegram: label('telegram-shift-overview', () => drainDueTelegramShiftOverviews(env, Date.now(), { limit: 10, sweepStale: true })),
-        heavySteps: () => cronHeavySteps(env, label),
-        heavySelect: (steps, state, nowMs) => pickHeavyStepIndex(steps, state, nowMs, getPlanLimits(env).scheduledBackupAfterHourLocal, getPlanLimits(env).scheduledBackupMaxAttemptsPerDay, getPlanLimits(env).scheduledBackupCopyPollGapMinutes * 60 * 1000),
-        rotationSteps: () => cronRotationSteps(env, label),
-        storeFor: (key) => settingsRotationStore(env, key),
-      })
-      await alarmForCronVisit(env, visit)
-    })())
-  },
+  fetch: async (request: Request, env: Env, ctx: ExecutionContext) => (await appFor(request)).fetch(request, guardEnvDatabases(env), ctx),
+  queue: async (batch: MessageBatch<unknown>, env: Env) => (await import('./jobs')).default.queue(batch, env),
+  scheduled: async (controller: ScheduledController, env: Env, ctx: ExecutionContext) => (await import('./jobs')).default.scheduled(controller, env, ctx),
 }
