@@ -1213,7 +1213,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1 text-sm font-semibold text-green-700 dark:text-green-400"><Check className="h-4 w-4 shrink-0" aria-hidden="true" /> <span className="min-w-0 break-all">{foundSale.receipt_number}</span></div>
                   <div className="mt-0.5 text-xs text-green-600 dark:text-green-400">
-                    {fmtTime(foundSale.created_at)} · {foundSale.customer_name || T('no_data', '—')} · {fmtUSD(foundSale.total_usd || 0)}
+                    {fmtTime(foundSale.created_at)} · {foundSale.customer_name || T('walk_in', 'General')} · {fmtUSD(foundSale.total_usd || 0)}
                   </div>
                 </div>
                 <button

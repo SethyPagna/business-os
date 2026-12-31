@@ -221,7 +221,7 @@ export default function ImportHub({
                   {entry.status === 'planned' ? ''
                     : entry.status === 'creating' ? T('import_hub_creating', 'creating job…')
                     : entry.status === 'uploading' ? T('import_hub_uploading', 'uploading…')
-                    : entry.status === 'queued' ? T('import_hub_queued', 'queued for review')
+                    : entry.status === 'queued' ? T('import_hub_queued', 'importing…')
                     : (entry.error || T('import_failed', 'Import failed'))}
                 </span>
               </div>

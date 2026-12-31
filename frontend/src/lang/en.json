@@ -682,7 +682,7 @@
   "group_photos_on_this_row": "this row holds the group photos",
   "group_row_position": "row {n} of {total}",
   "history_load_failed": "History not loaded",
-  "images_screen_one_hint": "Choose the image folder or ZIP here on Screen 1. Screen 2 only reviews the CSV, image matches, and final actions.",
+  "images_screen_one_hint": "Choose the image folder or ZIP here on Screen 1. Screen 2 checks the CSV and image matches, then applies the import.",
   "import_analysis_stopped": "Import analysis stopped",
   "import_analyzing": "Analyzing on the server…",
   "import_analyzing_hint": "Screen 2 will open here as soon as the persisted review is ready.",

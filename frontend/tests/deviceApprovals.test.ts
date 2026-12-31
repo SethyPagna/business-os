@@ -33,7 +33,7 @@ assert.match(en.device_reapproval_reset_confirm, /sign in again/i, 'confirmation
 // Cap: the panel shows the Worker's `limit` and never a number of its own; the refusal is translated by its code.
 assert.match(transport, /export type DeviceListResponse = \{ devices: TrustedDeviceRecord\[\]; limit\?: number \}/, 'device list responses type the Worker limit')
 assert.match(panel, /limit: readLimit\(allRes, pendingRes\)/, 'the snapshot takes the limit from the API responses')
-assert.match(panel, /deviceLimit \? `\$\{group\.devices\.length\} \/ \$\{deviceLimit\}`/, 'each account shows n / limit from the response')
+assert.match(panel, /deviceLimit && group\.devices\.length \? `\$\{group\.devices\.length\} \/ \$\{deviceLimit\}`/, 'each account with approved devices shows n / limit from the response (an administrator has none and no limit)')
 assert.doesNotMatch(panel, /\/ 5\b|MAX_APPROVED|limit = 5|=== 5\b/, 'the panel never hard-codes the cap')
 assert.match(panel, /code === 'device_limit_reached'[\s\S]*?tr\(t, 'device_limit_reached'/, 'the cap refusal is translated by its machine code')
 assert.doesNotMatch(panel, /notify\(err instanceof Error \? err\.message/, 'no raw English Worker message reaches the toast')

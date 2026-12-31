@@ -67,6 +67,7 @@ import {
 } from './portalBrowse.ts'
 import { getKhmerTextProps } from '../../utils/scriptTypography.ts'
 import { PORTAL_MERCHANT_COLOR_DEFAULTS, ensureAccessibleSurface } from './portalContrast.ts'
+import { getPortalPromotions } from '../../api/portalPublicTransport.ts'
 
 // Same three-argument translator as everywhere else on the portal; the two
 // arity declarations silently dropped the Khmer fallback at the type level.
@@ -414,8 +415,22 @@ export default function CatalogProductsSection(props: CatalogProductsSectionProp
     promotionRules.some((rule) => rule.show_title)
     || (promotionRules.length > 0 && filteredProducts.some((product) => isProductPromoted(product, promotionRules)))
   )
+  // The banner shows nothing when the shop has posted no offer, so it alone must not open the area under its heading.
+  const [hasPostedOffers, setHasPostedOffers] = useState(false)
+  const hasBanner = !!promotionsBanner
+  useEffect(() => {
+    if (!hasBanner) return undefined
+    let current = true
+    getPortalPromotions()
+      .then((payload) => {
+        const items = (payload as { items?: unknown } | null)?.items ?? payload
+        if (current) setHasPostedOffers(Array.isArray(items) && items.some((item) => !!(item as { title?: unknown } | null)?.title))
+      })
+      .catch(() => {})
+    return () => { current = false }
+  }, [hasBanner])
   const showPromotionsArea = previewConfig.showPromotions !== false
-    && (showPromoStrip || visiblePromotionItems.length > 0 || !!promotionsBanner)
+    && (showPromoStrip || visiblePromotionItems.length > 0 || (!!promotionsBanner && hasPostedOffers))
   const promotionsHeading = promotionsTitle || copy('promotionsSectionFallback', 'Featured offers')
   const searchTerm = String(search || '').trim()
   const searchLabel = copy('searchProductsShort', 'Search products…', 'ស្វែងរកផលិតផល')
