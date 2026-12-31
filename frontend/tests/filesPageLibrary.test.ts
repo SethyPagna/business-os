@@ -26,7 +26,7 @@ const ROWS = [
   asset(4, { logical_name: 'clip.mp4', original_name: 'clip.mp4', public_path: '/uploads/clip.mp4', media_type: 'video', mime_type: 'video/mp4' }),
 ]
 
-async function mountPage(options: { manage?: boolean; ai?: boolean; total?: number } = {}) {
+async function mountPage(options: { manage?: boolean; ai?: boolean; total?: number; usageStatus?: number } = {}) {
   const { manage = true, ai = true, total = 74 } = options
   const asked: Query[] = []
   const renamed: unknown[][] = []
@@ -45,7 +45,7 @@ async function mountPage(options: { manage?: boolean; ai?: boolean; total?: numb
           const items = query.search ? ROWS.slice(1) : ROWS
           return { items, total, physicalStorage: { totalBytes: 980 * 1024 * 1024, fileCount: total, countsByType: { image: 70, video: 4, document: 0, file: 0 } } }
         },
-        getFileUsage: async () => ({ covers: [{ id: 5, name: 'Rose Serum' }], gallery: [], avatars: [], promotions: [], settings: [] }),
+        getFileUsage: async () => options.usageStatus ? Promise.reject(Object.assign(new Error('Refused by the server.'), { status: options.usageStatus })) : ({ covers: [{ id: 5, name: 'Rose Serum' }], gallery: [], avatars: [], promotions: [], settings: [] }),
         renameFileAsset: async (...args: unknown[]) => { renamed.push(args); return { success: true } },
       },
       'api/actionHistoryTransport.ts': { getActionHistory: async () => ({ items: [] }) },
@@ -135,6 +135,18 @@ try {
     assert.match(surface.text(), /20\/12\/2026/)
     assert.match(surface.text(), /image\/webp/)
     assert.ok(surface.find((n) => n.tagName === 'A' && /Rose Serum/.test(n.textContent), 'product link').getAttribute('href'))
+  })
+
+  await check('the details have no "Used by" for a person who may not see it, and say it when it could not be read', async () => {
+    for (const [status, shown] of [[403, false], [500, true]] as const) {
+      const { surface } = await mountPage({ manage: false, usageStatus: status })
+      await surface.click(tiles(surface)[0].querySelector('[data-file-open]')!)
+      await surface.waitFor(() => /photo-1\.webp/.test(surface.text()), 'the details')
+      await surface.settle()
+      assert.equal(/Used by/i.test(surface.text()), shown, `${status}: Used by`)
+      assert.equal(/Refused by the server/.test(surface.text()), shown, `${status}: the error`)
+      for (const one of mounted.splice(0)) await one.unmount()
+    }
   })
 
   await check('Rename from the menu opens a field on the tile; Enter saves the typed name', async () => {

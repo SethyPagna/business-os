@@ -221,7 +221,6 @@ anyone('POST /api/auth/otp/disable', [400], 'own second factor: a request naming
 anyone('POST /api/auth/otp/recover', [400], 'a request naming nobody is turned away')
 anyone('POST /api/auth/oauth/unlink', [], 'own Google link')
 anyone('GET /api/files', [200], 'every account may browse the picture library, where a picture is titled with the name of its product')
-anyone('GET /api/files/:id/usage', [200], 'and see how often a picture is used, without the names of products or staff')
 anyone('POST /api/inventory-checks/sessions/:id/approval', [400], 'a malformed request is turned away first')
 anyone('POST /api/inventory-checks/sessions/:id/approval/lines', [400], 'a malformed request is turned away first')
 anyone('GET /api/branches', [200], 'branch names, needed by every screen')

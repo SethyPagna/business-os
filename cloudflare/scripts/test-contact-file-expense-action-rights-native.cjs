@@ -226,9 +226,9 @@ async function main() {
       await world.run("UPDATE users SET avatar_path = '/uploads/a.png', name = 'Bopha Avatar' WHERE username IN ('noedit','editor')")
       const row = async (as) => (await world.api('GET', '/api/files?search=a.png&pageSize=100', undefined, { as })).json.items.find((item) => item.id === 900)
       for (const as of ['nothing', 'looker', 'worker', 'library', 'usersright']) {
-        const usage = await world.api('GET', '/api/files/900/usage', undefined, { as })
-        t.eq(`${as}: status`, usage.status, 200)
-        t.eq(`${as}: two nameless entries`, usage.json.avatars, [{ id: -1, name: '—', username: null }, { id: -2, name: '—', username: null }])
+        const usage = await world.api('GET', '/api/files/900/usage', undefined, { as }), mayAsk = !['nothing', 'usersright'].includes(as)
+        t.eq(`${as}: status`, usage.status, mayAsk ? 200 : 403)
+        t.eq(`${as}: two nameless entries, or none`, usage.json.avatars, mayAsk ? [{ id: -1, name: '—', username: null }, { id: -2, name: '—', username: null }] : undefined)
         t.ok(`${as}: no staff name anywhere`, !/Bopha|noedit|editor/.test(usage.text))
         const item = await row(as)
         t.eq(`${as}: the list names nobody`, [item.created_by_id, item.created_by_name, item.usage.avatars, item.canDelete], [null, null, 2, false])

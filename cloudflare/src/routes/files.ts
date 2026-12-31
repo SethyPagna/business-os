@@ -537,12 +537,11 @@ app.get('/:id/download', async (c) => {
 
 // 8.1 (Part 418): the drill-in behind the list's usage COUNTS -- which
 // products/rows/avatars/promotions/settings actually reference this asset, by NAME.
-// Read-only, so it follows the list's own rule: any authenticated user can
-// see it (no cost or money data lives here). Whose avatar it is stays with the
-// administrator, and product names with those who may see products: everyone
-// else gets one nameless entry for each, so the count and the "in use" answer
-// are the same for all.
+// Only for who may see products or keeps the pictures. Whose avatar it is stays
+// with the administrator: everyone else gets one nameless entry for each, so the
+// count is the same for all.
 app.get('/:id/usage', async (c) => {
+  if (!maySeeProducts(c.get('user'))) return c.json({ error: 'Seeing where a file is used requires a page that shows products, or Full Access to Library.' }, 403)
   const id = Number(c.req.param('id'))
   if (!Number.isInteger(id) || id <= 0) return c.json({ error: 'Invalid file id' }, 400)
   const db = getDb(c.env)
@@ -565,12 +564,11 @@ app.get('/:id/usage', async (c) => {
   const settingKeys = publicPath
     ? settingRows.filter((row) => String(row.value || '').includes(publicPath)).map((row) => row.key)
     : []
-  const seesProducts = maySeeProducts(c.get('user'))
   return c.json({
     id,
     public_path: publicPath,
-    covers: seesProducts ? covers : covers.map((row) => ({ ...row, name: null, barcode: null })),
-    gallery: seesProducts ? gallery : gallery.map((row) => ({ ...row, name: null })),
+    covers,
+    gallery,
     avatars: maySeeStaffNames(c.get('user')) ? avatars : avatars.map((_, index) => ({ id: -1 - index, name: '—', username: null })),
     promotions: (promotionReferences.get(publicPath) || []).map(({ id, title, is_active }) => ({ id, title, is_active })),
     settings: settingKeys,
