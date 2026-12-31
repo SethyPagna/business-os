@@ -68,7 +68,7 @@ function maySeeStaffNames(user: SessionUser): boolean {
 /** Product names belong to the pages that show products, and to who keeps the pictures. */
 function maySeeProducts(user: SessionUser): boolean {
   return hasFullLibraryAccess(user) || canWireProductImages(user) || hasPermission(user, 'pos')
-    || (['products', 'inventory', 'inventory_checks', 'sales', 'returns', 'branches'] as const).some((section) => getActionTier(user, section, 'view') !== 'none')
+    || (['dashboard', 'products', 'inventory', 'inventory_checks', 'sales', 'returns', 'branches'] as const).some((section) => getActionTier(user, section, 'view') !== 'none')
 }
 function withoutUploader<T extends object>(user: SessionUser, asset: T): T {
   return maySeeStaffNames(user) ? asset : { ...asset, created_by_id: null, created_by_name: null }
