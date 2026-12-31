@@ -440,6 +440,14 @@ export function hasSessionCookie<E extends { Bindings: Env } = { Bindings: Env }
   return !!getCookie(c, SESSION_COOKIE_NAME)
 }
 
+// The settings of the page start, reached through the row of the presented session, so that a made-up cookie reads none of them. Whether that session is
+// still good is for getSessionUser to say; both run side by side.
+export async function settingsThroughSession<E extends { Bindings: Env } = { Bindings: Env }>(c: Context<E>): Promise<Array<{ key: string; value: string | null }>> {
+  const token = getCookie(c, SESSION_COOKIE_NAME)
+  if (!token) return []
+  return getDb(c.env).prepare('SELECT st.key, st.value FROM user_sessions s CROSS JOIN settings st WHERE s.token_hash = @token_hash').all<{ key: string; value: string | null }>({ token_hash: await hashToken(token) })
+}
+
 export async function getSessionUser<E extends { Bindings: Env } = { Bindings: Env }>(c: Context<E>): Promise<SessionUser | null> {
   const token = getCookie(c, SESSION_COOKIE_NAME)
   if (!token) return null

@@ -111,6 +111,7 @@ const authLib = {
     return next()
   },
   hasSessionCookie: (c) => /(^|;\s*)bos_session=/.test(c.req.header('cookie') || ''),
+  settingsThroughSession: async () => fakeDb.prepare('SELECT key, value FROM settings').all(),
   createSession: () => {}, setSessionCookie: () => {}, clearSessionCookie: () => {}, revokeSession: () => {}, revokeUserSessions: () => {},
 }
 

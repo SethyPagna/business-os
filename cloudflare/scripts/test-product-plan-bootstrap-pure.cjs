@@ -21,6 +21,7 @@ function world({ plan, baseline = false }) {
     overrides: {
       '../lib/auth': {
         hasSessionCookie: () => true,
+        settingsThroughSession: async () => h.raw.prepare('SELECT key, value FROM settings').all(),
         getSessionUser: async () => current,
         requireAuth: async (c, next) => { c.set('user', current); return next() },
       },
