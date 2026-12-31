@@ -20,12 +20,14 @@ const OPEN = [
   { id: 'taxShown', question: 'The tax of a day after goods came back: what was charged at first, or what is left after the tax of the refund?', choices: ['left', 'charged'], taken: 'left' },
   { id: 'stockValue', question: 'The value of the goods on hand: each unit at the cost of its received date, or the units of a product times its rounded average cost?', choices: ['dates', 'average'], taken: 'dates' },
   { id: 'productsAfterReturns', question: 'The report by product: do units, cost and profit of goods that came back come off, as they do in every other report?', choices: ['yes', 'no'], taken: 'yes' },
+  { id: 'shiftSales', question: 'The number of sales a shift message tells beside its cancelled ones: without them, as the day message does, or with them?', choices: ['without', 'with'], taken: 'without' },
   { id: 'pointsOn', question: 'Does a member earn points on the delivery fee and the tax, or on the goods only?', choices: ['all', 'goods'], taken: 'all' },
 ]
 // Other ways of counting. The books never use them; books(acts, { id: true }) shows what the figures become, so that a difference can be named by its cause.
 const READINGS = [
   { id: 'laterMoney', words: 'money for an older unpaid sale counts in the shift of the sale, not in the shift that takes it' },
   { id: 'laterChange', words: 'change at a later payment is what was paid too much, not what the cashier says' },
+  { id: 'grossAfterLines', words: 'gross sales are told after the discounts on lines, not before them' },
   { id: 'returnCancelledLater', words: 'a return that is cancelled later changes the shift of the return, not the shift of today' },
 ]
 
@@ -621,8 +623,10 @@ function openBooks(choices = {}) {
     f.listed = of((sale) => sum(inSale(sale), (line) => line.listed)) // before any discount
     f.promotions = of((sale) => sum(inSale(sale), (line) => line.promoted)); f.lineDiscounts = of((sale) => sum(inSale(sale), (line) => line.off))
     f.itemDiscounts = f.promotions + f.lineDiscounts
+    f.beforeDiscounts = f.listed // what the goods would have brought at their prices
     f.discounts = f.itemDiscounts + of((sale) => sale.discount + sale.pointsOff)
     f.goods = of(goodsOf) // at the prices on the lines
+    if (choose.grossAfterLines) f.beforeDiscounts = f.goods
     f.saleDiscounts = of((sale) => sale.discount); f.pointsDiscounts = of((sale) => sale.pointsOff)
     f.tax = of((sale) => sale.tax - (choose.taxShown === 'left' ? backWorth(sale).tax : 0)) // tax is owed onward and never revenue; the tax of goods that came back went back with them
     f.charged = of((sale) => totals(sale).payable)
@@ -645,6 +649,7 @@ function openBooks(choices = {}) {
     f.notPaidProfitInCents = toCents(f.revenue - f.cost + f.delivery - f.courier) - toCents(f.revenue - f.cost + f.delivery - f.courier - f.notPaidProfit)
     f.returnedCost = sum(mine, (sale) => sum(inSale(sale), (line) => line.cost * line.units)) - f.cost
     f.cancelled = wanted.length - mine.length
+    f.shiftSales = choose.shiftSales === 'with' ? wanted.length : mine.length
     f.deliveries = mine.filter((sale) => sale.delivery).length
     f.profit = f.grossProfit + f.delivery - f.courier
     const lost = losses.filter((row) => asked(row) && within(row.at) && (!branch || row.place === branch) && (!span || choose.shiftLosses === 'every branch' || row.place === 'Shop') && !cashier)

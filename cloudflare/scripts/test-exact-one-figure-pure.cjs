@@ -3,17 +3,19 @@
 // and what the rules leave open). Synthetic data only.
 //
 //   node scripts/test-exact-one-figure-pure.cjs                 everything
-//   node scripts/test-exact-one-figure-pure.cjs --part=pages    one part: acts, pages, controls, back
+//   node scripts/test-exact-one-figure-pure.cjs --part=pages    one part: acts, pages, messages, controls, back
 //   node scripts/test-exact-one-figure-pure.cjs --all           also prints the figures that are counted another way
 //
 //   acts      after every act: units per product, branch and received date, and every price, discount, total and refund the shop stored for a sale
 //   pages     at the end: each day, two days across midnight, the months, all time, each shift, each cashier (the table PLACES: add a line to add a place)
+//   messages  what the shop's Telegram bot answers for each day and each shift
 //   controls  a wrong total, a sale counted in two days and a missing refund are each reported
 //   back      an act and its opposite leave every figure of every page as it was
 //
 // A difference is printed with the address, the field, the shop's figure, the books' figure and the acts it is made of, and and fails the test. A figure that follows another way of
 // counting (READINGS) or the other answer to a question that is still open (OPEN) is accepted: take the reading out when the shop no longer counts so.
 const assert = require('node:assert/strict')
+const { createHash } = require('node:crypto')
 const { createExactShop, SHOP } = require('./harness/exact-shop.cjs')
 const { ACTS, OPEN, READINGS, beginBooks, perform, openBooks, PLACE } = require('./harness/exact-books.cjs')
 
@@ -128,6 +130,57 @@ const PLACES = [
       .map(([name, ours]) => [['shift', 'figures', name], 'cents', IN_CENTS[name] || ours]),
     [['shift', 'figures', 'other_expenses', 'usd'], 'cents', (f) => f.expenses.usd], [['shift', 'figures', 'other_expenses', 'khr'], 'riel', (f) => f.expenses.khr]] },
 ]
+/** The figures of a Telegram message, read from its text: 'Closing cash' of 'Cash count' in dollars. A line the message leaves out counts as nothing. */
+const NUMBER = { usd: /([−-]?)\$([−-]?[\d,.]+)/, khr: /([−-]?)([\d,]+)៛/, first: /^()([\d,]+)/, cancelled: /Cancelled: ()([\d,]+)/ }
+const LINES_SEEN = new Set()
+function told(section, label, what, instead) {
+  const step = (message) => {
+    const line = message[section]?.[label] ?? message[section]?.[instead]
+    if (message[section]?.[label]) LINES_SEEN.add(`${section}: ${label}`)
+    const [, minus, digits] = NUMBER[what].exec(line ?? '') ?? []
+    return digits === undefined ? undefined : Number(digits.replace(/,/g, '')) * (minus ? -1 : 1)
+  }
+  step.line = `${section}: ${label}`; step.toString = () => `=> ${section}: ${label} (${what})`
+  return step
+}
+const SAME_IN_BOTH = [
+  [[told('Invoices', 'Total', 'cancelled')], 'count', (f) => f.cancelled], [[told('Sales', 'Revenue', 'usd')], 'cents', (f) => f.revenue], [[told('Sales', 'Revenue (paid only)', 'usd', 'Revenue')], 'cents', (f) => f.revenue - f.notPaidRevenue],
+  [[told('Sales', 'Profit', 'usd')], 'cents', (f) => f.profit], [[told('Sales', 'Profit (paid only)', 'usd', 'Profit')], 'cents', (f) => f.profit - f.notPaidProfit], [[told('Sales', 'Delivery fee', 'usd')], 'cents', (f) => f.delivery],
+  [[told('Sales', 'Refunds', 'usd')], 'cents', (f) => f.refunds], [[told('Sales', 'Loss', 'usd')], 'cents', (f) => f.losses],
+  [[told('Sales', 'Revenue incl. losses', 'usd', 'Revenue')], 'cents', IN_CENTS.revenue_after_losses_usd], [[told('Sales', 'Profit incl. losses', 'usd', 'Profit')], 'cents', IN_CENTS.profit_after_losses_usd],
+  [[told('Expenses', 'Total', 'usd')], 'cents', (f, own, w) => f.expenses.usd + (w.shift ? own.drawer(w.shift).courier.usd : f.courier)], [[told('Expenses', 'Total', 'khr')], 'riel', (f) => f.expenses.khr],
+]
+const dayBefore = (day) => new Date(Date.parse(day) - 864e5).toISOString().slice(0, 10)
+/** The bot's answers to a manager's commands. */
+const MESSAGES = [
+  { url: (w) => `/summary ${w.from}`, windows: ['days'], fields: [...SAME_IN_BOTH, [[told('Invoices', 'Total', 'first')], 'count', (f) => f.sales],
+    [[told('Sales', 'Total discount', 'usd')], 'cents', (f) => f.discounts], [[told('Sales', 'Still owed', 'usd')], 'cents', (f) => f.owed],
+    [[told('Returns', 'Total', 'first')], 'count', (f) => f.returns.count], [[told('Returns', 'Total', 'usd')], 'cents', (f) => f.returns.usd], [[told('Returns', 'Items returned', 'first')], 'count', (f) => f.returns.units],
+    ...each(['clerk', 'admin'], (cashier) => [[[told('Cashiers', cashier, 'first')], 'count', (f, own, w) => own.figures({ ...w, cashier }).sales], [[told('Cashiers', cashier, 'usd')], 'exact', (f, own, w) => own.figures({ ...w, cashier }).revenue]]),
+    [[told('Branches', 'Shop', 'usd')], 'exact', (f, own, w) => own.figures({ ...w, branch: 'Shop' }).revenue], [[told('Compare', 'Yesterday', 'usd')], 'cents', (f, own, w) => own.figures({ from: dayBefore(w.from), to: dayBefore(w.from) }).revenue]] },
+  { url: (w) => `/shift ${ACTS.find((a) => a.act === 'openShift' && a.name === w.shift).at.slice(0, 10)}`, windows: ['shifts'], fields: [...SAME_IN_BOTH, [[told('Invoices', 'Total', 'first')], 'count', (f) => f.shiftSales],
+    [[told('Sales', 'Gross sales', 'usd')], 'cents', (f) => (f.discounts ? f.beforeDiscounts : 0)],
+    [[told('Sales', 'Discount on items', 'usd')], 'cents', (f) => f.itemDiscounts], [[told('Sales', 'Discount on invoices', 'usd')], 'cents', (f) => f.saleDiscounts + f.pointsDiscounts],
+    ...each([['Opening cash', 'opening'], ['Added cash', 'added'], ['Closing cash', 'counted'], ['Expected cash', 'expected'], ['Difference', 'difference']], ([label, ours]) => ['usd', 'khr'].map((money) => [[told('Cash count', label, money)], money === 'usd' ? 'cents' : 'riel', (f, own, w) => own.drawer(w.shift)[ours]?.[money] ?? 0]))] },
+]
+const BOT = { token: '1:NOT-A-REAL-TOKEN', chat: '-100200300' }
+/** Asks the shop's bot as a manager does, through the address Telegram calls, and reads the text it sends back. */
+async function askBot(shop, text) {
+  const { world } = shop, sent = []
+  world.answerOutside = (url, init) => { if (url.endsWith('/sendMessage')) sent.push(JSON.parse(init.body).text); return new Response(JSON.stringify({ ok: true, result: { message_id: 1, username: 'shop_bot' } }), { headers: { 'content-type': 'application/json' } }) }
+  const secret = createHash('sha256').update(BOT.token).digest('hex')
+  const answer = await shop.call('POST', '/api/telegram/webhook', { update_id: 1, message: { text, chat: { id: BOT.chat }, from: { id: 5 } } }, { as: null, headers: { 'x-telegram-bot-api-secret-token': secret } })
+  world.answerOutside = null
+  if (!sent.length) return { status: answer.status === 200 ? 500 : answer.status, text: `no message: ${answer.text}`, json: null }
+  const message = {}; let section = ''
+  for (const line of sent.join('\n').split('\n')) {
+    const head = /^=+(.+?)=+$/.exec(line), [, label, rest] = /^\s*·?\s*([^:]+): (.*)$/.exec(line) ?? []
+    if (head) section = head[1]; else if (label) (message[section] ??= {})[label] ??= rest
+  }
+  return { status: 200, text: sent.join('\n'), json: message }
+}
+const withBot = (world) => { for (const [key, value] of [['telegram_chat_id', BOT.chat], ['telegram_language', 'en'], ...['sales', 'cashiers', 'products', 'returns', 'expenses', 'compare'].map((part) => [`telegram_summary_${part}_enabled`, 'true'])]) world.raw.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, value) }
+
 const DAYS = ['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02']
 const WINDOWS = {
   ever: [{ name: 'all time' }],
@@ -148,12 +201,12 @@ function read(answer, path, w) {
 const words = (path, w) => path.map((step) => (typeof step === 'function' ? String(step).replace(/.*=> /, '') : typeof step === 'object' ? `[${step.name} ${step.value === '$from' ? w.from : step.value}]` : step)).join('.').replace(/\.\[/g, '[')
 
 /** Asks every place and compares every field with the books. */
-async function comparePages(shop, acts, { only } = {}) {
+async function comparePages(shop, acts, { only, places = PLACES } = {}) {
   const { right, get } = library(acts), found = [], count = { places: 0, figures: 0 }
-  for (const place of PLACES) for (const plain of place.windows.flatMap((name) => WINDOWS[name])) {
+  for (const place of places) for (const plain of place.windows.flatMap((name) => WINDOWS[name])) {
     const w = asked(shop, plain), url = place.url(w)
     if (only && !only(plain, url)) continue
-    const answer = await shop.call('GET', url, undefined, { as: 'admin' })
+    const answer = await (places === MESSAGES ? askBot(shop, url) : shop.call('GET', url, undefined, { as: 'admin' }))
     if (answer.status !== 200) { found.push({ where: url, field: 'the answer', theirs: `${answer.status} ${answer.text.slice(0, 200)}`, ours: '200', made: [], cause: null }); continue }
     count.places += 1
     for (const [path, kind, ours] of place.fields) {
@@ -421,19 +474,24 @@ function report(found, all) {
   return { loud, seen: new Set(by.keys()) }
 }
 async function main(shop, { part, all, only } = {}) {
-  const started = Date.now(), wants = (name) => !part || part === name, found = [], told = []
+  const started = Date.now(), wants = (name) => !part || part === name, found = [], said = []
   const time = () => `${Math.round((Date.now() - started) / 1000)} s`
   await shop.world.run(async () => {
     const diary = await doTheDiary(shop, { compare: wants('acts') })
-    if (wants('acts')) { found.push(...diary.found); const sold = compareSales(shop, ACTS, [...diary.own.sales.keys()], ''); found.push(...sold.found, ...compareProducts(shop, ACTS, 'at the end', true)); told.push(`${ACTS.length} acts, ${diary.figures + sold.figures} stored figures`) }
-    if (wants('pages')) { const pages = await comparePages(shop, ACTS); found.push(...pages.found); told.push(`${pages.places} pages, ${pages.figures} figures`) }
-    if (wants('controls')) { await controls(shop); told.push(`${PLANTS.length} controls`) }
-    if (wants('back')) { const back = await thereAndBack(shop, only); found.push(...back.found); told.push(`${back.pairs} pairs there and back, ${back.figures} figures`) }
+    if (wants('acts')) { found.push(...diary.found); const sold = compareSales(shop, ACTS, [...diary.own.sales.keys()], ''); found.push(...sold.found, ...compareProducts(shop, ACTS, 'at the end', true)); said.push(`${ACTS.length} acts, ${diary.figures + sold.figures} stored figures`) }
+    if (wants('pages')) { const pages = await comparePages(shop, ACTS); found.push(...pages.found); said.push(`${pages.places} pages, ${pages.figures} figures`) }
+    if (wants('messages')) {
+      const messages = await aside(shop, async () => { withBot(shop.world); return comparePages(shop, ACTS, { places: MESSAGES }) })
+      found.push(...messages.found); said.push(`${messages.places} messages, ${messages.figures} figures`)
+      for (const { fields } of MESSAGES) for (const [[step]] of fields) assert.ok(LINES_SEEN.has(step.line), `no message says ${step.line}`)
+    }
+    if (wants('controls')) { await controls(shop); said.push(`${PLANTS.length} controls`) }
+    if (wants('back')) { const back = await thereAndBack(shop, only); found.push(...back.found); said.push(`${back.pairs} pairs there and back, ${back.figures} figures`) }
   })
   const { loud, seen } = report(found, all)
   if (!part && !only) for (const { id } of READINGS) if (!seen.has(id)) console.log(`The shop no longer counts as ${id} says: take it out of READINGS`)
   const failed = loud.length > 0
-  console.log(`\n${failed ? 'FAIL' : 'PASS'} one figure everywhere: ${told.join(', ')}; ${loud.length} differences, ${found.length - loud.length} figures counted another way, ${time()}`)
+  console.log(`\n${failed ? 'FAIL' : 'PASS'} one figure everywhere: ${said.join(', ')}; ${loud.length} differences, ${found.length - loud.length} figures counted another way, ${time()}`)
   return !failed
 }
 
@@ -450,7 +508,7 @@ async function keptTooLong() {
 module.exports = { main, PLACES, WINDOWS, comparePages, compareSales, compareStock, doTheDiary, thereAndBack, library, aside, minutes, PAIRS, END }
 if (require.main === module) {
   (async () => {
-    const shop = await createExactShop({ wholeClock: true })
+    const shop = await createExactShop({ wholeClock: true, bindings: { TELEGRAM_BOT_TOKEN: BOT.token } })
     const well = await main(shop, given)
     shop.world.dispose()
     if (!given.part || given.part === 'controls') { await keptTooLong(); console.log('PASS an answer that is kept too long is seen') }
