@@ -68,15 +68,6 @@ function keptOf(stored) {
   } catch { return {} }
 }
 
-/** One line with the names of the kept fields that differ from the job's own. */
-function keptLine(kept) {
-  const own = { marginPercent: MARGIN_PERCENT, eachMonth: EACH_MONTH }
-  const names = Object.keys(kept).filter((name) => JSON.stringify(kept[name]) !== JSON.stringify(own[name])).slice(0, 8)
-  if (!names.length) return null
-  const values = Object.fromEntries(names.map((name, at) => [`n${at}`, publicToken(/^[A-Za-z]{1,20}$/.test(name) ? name : 'unknown')]))
-  return [`kept from the row: ${names.map((_, at) => `{n${at}}`).join(', ')}`, values]
-}
-
 const sqlText = (value) => `'${String(value).replace(/'/g, "''")}'`
 export const READ_SQL = `SELECT value FROM system_flags WHERE key = '${KEY}'`
 
@@ -127,8 +118,9 @@ export async function runTask({ apply, inputs, d1, context, now = Date.now(), pl
   else if (report.stored === null) lines.push(['before: no figures'])
   else lines.push(['before: figures that cannot be read'])
   lines.push(['asked: from {from}, read {read}, written {written}', { from: day(start.from), read: start.read, written: start.written }])
-  const keeping = keptLine(kept)
-  if (keeping) lines.push(keeping)
+  // Said only when the row changes what the job would write by itself.
+  const has = (name) => Object.hasOwn(kept, name)
+  if (report.value !== monthValue(start)) lines.push(['kept from the row: rowsRead {reads}, rowsWritten {writes}, marginPercent {margin}, eachMonth {each}', { reads: has('rowsRead'), writes: has('rowsWritten'), margin: has('marginPercent'), each: has('eachMonth') }])
   if (report.stored === report.value) {
     lines.push(['nothing changed: these figures are already there'])
     return end(true)

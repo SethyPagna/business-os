@@ -129,7 +129,7 @@ async function main() {
   const own = await run({ month_read: '5', month_written: '7' })
   const allowed = app.monthAllowanceOf(stored(), app.PLAN_LIMITS_BY_TIER.free, '2027-01')
   assert.deepEqual([own.ok, allowed.limits.rowsRead, allowed.limits.rowsWritten, allowed.marginPercent, allowed.before], [true, 2_500_000_000, 90_000_000, 30, { read: 25_000_005, written: 7 }], text(own))
-  assert.ok(text(own).includes('kept from the row: rowsRead, rowsWritten, marginPercent'), text(own))
+  assert.ok(text(own).includes('kept from the row: rowsRead true, rowsWritten true, marginPercent true, eachMonth false'), text(own))
   assert.ok(!text(changed).includes('kept from the row'), 'a row with only the job\'s own figures keeps nothing to speak of')
   console.log('PASS other fields of the row are kept and named')
 

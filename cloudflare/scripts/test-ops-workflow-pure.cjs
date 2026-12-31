@@ -990,7 +990,6 @@ async function main() {
       'ops/scripts/ops-d1-physical-export.mjs: codesText(errorCodes)',
       'ops/scripts/ops-database-copy.mjs: shown',
       'ops/scripts/ops-month-start.mjs: from',
-      "ops/scripts/ops-month-start.mjs: /^[A-Za-z]{1,20}$/.test(name) ? name : 'unknown'",
       "ops/scripts/ops-read-switch.mjs: String(value).replace(':', '-')",
     ], 'publicToken() only for the query FILE name and Cloudflare error-code numbers')
     // secret-names prints counts only: no secret's name, not even an expected one.
