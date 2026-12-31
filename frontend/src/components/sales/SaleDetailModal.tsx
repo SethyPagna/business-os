@@ -1908,7 +1908,7 @@ export default function SaleDetailModal({
         return
       }
       setPayError('')
-      const bankChange = bankChangeQuestion({ rows: settlementRows.filter((row) => !row.refundCredit), totalUsd: payableUsd, changeGivenUsd, exchangeRate: settlementSession.exchangeRate, kinds: settlementMethodKinds }, t, fmtUSD)
+      const bankChange = bankChangeQuestion({ rows: settlementRows.map((row) => ({ ...row, recorded: row.refundCredit === true || (!paymentCorrection && row.id.startsWith('recorded-')) })), totalUsd: payableUsd, changeGivenUsd, exchangeRate: settlementSession.exchangeRate, kinds: settlementMethodKinds }, t, fmtUSD)
       if (bankChange && (!(await askToConfirm(bankChange)) || detailScopeRef.current !== requestScope)) return
       extra = {
         ...payload,

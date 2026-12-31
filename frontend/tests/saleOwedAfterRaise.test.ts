@@ -80,11 +80,26 @@ assert.match(read('../src/components/sales/SaleSettlementEditor.tsx'), /onChange
 
 // ---- change that a bank payment brings is asked about, never refused
 const { bankChangeQuestion } = await import('../src/utils/paymentMethodKind.ts')
-const asked = (rows: [string, number, number?][], totalUsd: number, changeGivenUsd = 0, words = packs.en) =>
-  bankChangeQuestion({ rows: rows.map(([method, usd, khr = 0]) => ({ method, usd: String(usd), khr: String(khr) })), totalUsd, changeGivenUsd, exchangeRate: 4080, kinds: {} }, (key) => words[key], (value) => `$${value.toFixed(2)}`)?.message ?? null
+type Row = [string, number, number?]
+const asked = (rows: Row[], totalUsd: number, changeGivenUsd = 0, words = packs.en, earlier: Row[] = []) =>
+  bankChangeQuestion({ rows: [...earlier, ...rows].map(([method, usd, khr = 0], index) => ({ method, usd: String(usd), khr: String(khr), recorded: index < earlier.length })), totalUsd, changeGivenUsd, exchangeRate: 4080, kinds: {} }, (key) => words[key], (value) => `$${value.toFixed(2)}`)?.message ?? null
 assert.equal(asked([['Cash', 100], ['ABA', 141]], 141), 'Paid $241.00 for $141.00: was $100.00 given back in cash?')
 assert.equal(asked([['ABA', 11405]], 1140.5), 'Paid $11405.00 for $1140.50: was $10264.50 given back in cash?')
 assert.match(String(asked([['ABA', 11405]], 1140.5, 0, packs.km)), /\$11405\.00[\s\S]*\$1140\.50[\s\S]*\$10264\.50/)
+// Only the money of this payment is compared: cash taken earlier is not what is handed back now.
+for (const [why, earlier, rows, total, given, paid, missing, back] of [
+  ['5.00 change typed, the whole 37.50 by bank for the missing 12.50', [['Cash', 30]], [['ABA', 37.5]], 37.5, 5, '37.50', '12.50', '25.00'],
+  ['5.00 change typed, 20.00 by bank', [['Cash', 30]], [['ABA', 20]], 37.5, 5, '20.00', '12.50', '7.50'],
+  ['a deposit, the whole total by bank', [['Cash', 100]], [['ABA', 141]], 141, 0, '141.00', '41.00', '100.00'],
+  ['a deposit, 100.00 by bank for 41.00', [['Cash', 100]], [['ABA', 100]], 141, 0, '100.00', '41.00', '59.00'],
+  ['new cash smaller than the change', [['Cash', 100]], [['Cash', 1], ['ABA', 100]], 141, 0, '101.00', '41.00', '60.00'],
+  ['more recorded than the sale costs', [['Cash', 150]], [['ABA', 20]], 141, 0, '20.00', '0.00', '20.00'],
+] as [string, Row[], Row[], number, number, string, string, string][]) assert.equal(asked(rows, total, given, packs.en, earlier), `Paid $${paid} for $${missing}: was $${back} given back in cash?`, why)
+for (const [why, earlier, rows, total, given] of [
+  ['the missing 12.50 by bank after typed change', [['Cash', 30]], [['ABA', 12.5]], 37.5, 5], ['the rest of a deposit by bank', [['Cash', 100]], [['ABA', 41]], 141, 0],
+  ['new cash on recorded bank money', [['ABA', 100]], [['Cash', 50]], 141, 0], ['new cash beside the bank gives the change', [['Cash', 100]], [['Cash', 20], ['ABA', 30]], 141, 0],
+  ['the rest in riel by bank, over by less than one note', [['Cash', 100]], [['ABA', 0, 167350]], 141, 0],
+] as [string, Row[], Row[], number, number][]) assert.equal(asked(rows, total, given, packs.en, earlier), null, why)
 for (const [why, rows, total, given] of [
   ['plain cash with a large note', [['Cash', 100]], 12.5], ['cash beside the bank gives the change', [['Cash', 50], ['ABA', 100]], 141], ['the exact amount by bank', [['ABA', 141]], 141],
   ['riel by bank over by less than one note', [['ABA', 0, 575300]], 141], ['the rest by bank after typed change', [['Cash', 30], ['ABA', 12.5]], 37.5, 5], ['too little', [['ABA', 20]], 141],

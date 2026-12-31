@@ -68,6 +68,9 @@ const TABLE = [
   ['20,000 riel change typed, raised, 12.50 paid', async (t) => { await t.sell([cash(30)], { change: [0, 20000] }); await t.add(SERUM); await t.payRest([cash(12.5)]) }, 'completed', 37.5, 0, [42.5, -20000]],
   ['20,000 riel change typed, raised, 60,000 riel for 51,000', async (t) => { await t.sell([cash(30)], { change: [0, 20000] }); await t.add(SERUM); await t.payRest([cash(0, 60000)]) }, 'completed', 37.5, 0, [30, 31200]],
   ['5.00 change typed, raised, 12.50 paid by bank', async (t) => { await t.sell([cash(30)], { change: [5, 0] }); await t.add(SERUM); await t.payRest([aba(12.5)]) }, 'completed', 37.5, 0, [25, 0]],
+  // Too much by bank counts as cash given back, so the window asks before it sends this (bankChangeQuestion).
+  ['5.00 change typed, raised, too much by bank: 37.50 for 12.50', async (t) => { await t.sell([cash(30)], { change: [5, 0] }); await t.add(SERUM); await t.payRest([aba(37.5)]) }, 'completed', 37.5, 0, [0, 0]],
+  ['5.00 change typed, raised, too much by bank: 20.00 for 12.50', async (t) => { await t.sell([cash(30)], { change: [5, 0] }); await t.add(SERUM); await t.payRest([aba(20)]) }, 'completed', 37.5, 0, [17.5, 0]],
   ['5.00 change typed, raised, 12.50 paid, Undo', async (t) => { await t.sell([cash(30)], { change: [5, 0] }); await t.add(SERUM); await t.payRest([cash(12.5)]); await t.undo() }, 'awaiting_payment', 37.5, 7.5, [25, 0]],
   ['5.00 change typed, raised, 12.50 paid, Undo, Redo', async (t) => { await t.sell([cash(30)], { change: [5, 0] }); await t.add(SERUM); await t.payRest([cash(12.5)]); await t.undo(); await t.redo() }, 'completed', 37.5, 0, [37.5, 0]],
   ['5.00 change typed, raised, paid, the payment corrected to 37.50', async (t) => { await t.sell([cash(30)], { change: [5, 0] }); await t.add(SERUM); await t.payRest([cash(12.5)]); await t.correct([cash(37.5)]) }, 'completed', 37.5, 0, [37.5, 0]],
