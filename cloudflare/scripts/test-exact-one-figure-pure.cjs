@@ -72,7 +72,14 @@ const TOTALS = [
 ]
 const LOSSES = [['removal_loss_usd', 'money', (f) => f.losses], ['removal_loss_qty', 'count', (f) => f.lossUnits], ['removal_loss_broken_usd', 'money', (f) => f.broken], ['removal_loss_lost_usd', 'money', (f) => f.lost],
   ['revenue_after_losses_usd', 'money', (f) => f.revenueAfterLosses], ['profit_after_losses_usd', 'money', (f) => f.profitAfterLosses]]
-const at = (root, money, rows) => rows.map(([field, kind, ours]) => [[...root, field], kind === 'money' ? money : kind, field === 'pending_profit_usd' && money === 'cents' ? (f) => f.notPaidProfitInCents : ours])
+/** On a page in cents the figures that stand beside each other add up as they are shown (20 Oct 2026): the difference is taken from the shown figures, and of two parts the larger takes the cent that is left. */
+const shown = (u4) => cent(u4) * 100
+const parts = (whole, one, other) => (one >= other ? shown(whole) - shown(other) : shown(one))
+const IN_CENTS = {
+  pending_profit_usd: (f) => f.notPaidProfitInCents, revenue_after_losses_usd: (f) => shown(f.revenue) - shown(f.losses), profit_after_losses_usd: (f) => shown(f.profit) - shown(f.losses),
+  removal_loss_broken_usd: (f) => parts(f.losses, f.broken, f.lost), removal_loss_lost_usd: (f) => parts(f.losses, f.lost, f.broken),
+}
+const at = (root, money, rows) => rows.map(([field, kind, ours]) => [[...root, field], kind === 'money' ? money : kind, (kind === 'money' && money === 'cents' && IN_CENTS[field]) || ours])
 const RETURNS = [['count', 'count', (f) => f.returns.count], ['refund_usd', 'cents', (f) => f.returns.usd], ['owed_reduction_usd', 'cents', (f) => f.returns.lowered], ['cash_refund_usd', 'cents', (f) => f.returns.cashUsd], ['cash_refund_khr', 'riel', (f) => f.returns.cashKhr]]
 const SPENT = [['count', 'count', (f) => f.expenses.count], ['amount_usd', 'cents', (f) => f.expenses.usd], ['amount_khr', 'riel', (f) => f.expenses.khr]]
 const row = (list, name, value) => [...list, { name, value }] // the row of a list whose field has this value; '$from' is the first day of the window
@@ -110,17 +117,17 @@ const PLACES = [
   { url: (w) => `/api/reports/business-summary/sales?intent=export&${range(w)}`, windows: ['days', 'spans', 'corners'], fields: at(['totals'], 'exact', TOTALS.filter(([name]) => name !== 'cancelled_tx_count')) },
   ...[701, 702].map((member) => ({ url: (w) => `/api/sales/customer-report?customerId=${member}&${range(w)}`, windows: ['days', 'whole'], fields: at(['totals'], 'cents',
     [['tx_count', 'count', (f) => f.sales], ['collected_usd', 'money', (f) => f.collected], ['discount_usd', 'money', (f) => f.saleDiscounts], ['membership_discount_usd', 'money', (f) => f.pointsDiscounts]]).map(([path, kind, ours]) => [path, kind, (f, own, w) => ours(own.figures({ ...w, member }))]) })),
-  { url: () => '/api/customers?page=1&pageSize=20&includePoints=1', windows: ['ever'], fields: each([701, 702], (id) => [['points_earned', 'earned'], ['points_redeemed', 'used'], ['points_balance', 'balance']].map(([name, ours]) => [[...row(['items'], 'id', id), name], 'points', (f, own) => own.points(id)[ours]])) },
+  { url: () => '/api/customers?page=1&pageSize=20&includePoints=1', windows: ['ever'], fields: each([701, 702], (id) => [[(member) => member.points_earned - member.points_deducted, 'earned'], ['points_redeemed', 'used'], ['points_balance', 'balance']].map(([name, ours]) => [[...row(['items'], 'id', id), name], 'points', (f, own) => own.points(id)[ours]])) },
   { url: () => '/api/branches/summary', windows: ['ever'], fields: [[['stock_value_usd'], 'exact', (f, own) => own.stockValue().cost]] },
   { url: (w) => `/api/fees/report?${range(w)}`, windows: ['days', 'spans', 'corners'], fields: at(['totals'], 'cents', SPENT) },
   { url: (w) => `/api/returns/report?${range(w)}`, windows: ['days', 'spans', 'corners'], fields: at(['totals'], 'cents', RETURNS) },
-  { url: () => '/api/customers/points-summary', windows: ['ever'], fields: each([701, 702], (id) => [['points_earned', 'earned'], ['points_redeemed', 'used'], ['points_balance', 'balance']].map(([name, ours]) => [[...row([], 'id', id), name], 'points', (f, own) => own.points(id)[ours]])) },
+  { url: () => '/api/customers/points-summary', windows: ['ever'], fields: each([701, 702], (id) => [[(member) => member.points_earned - member.points_deducted, 'earned'], ['points_redeemed', 'used'], ['points_balance', 'balance']].map(([name, ours]) => [[...row([], 'id', id), name], 'points', (f, own) => own.points(id)[ours]])) },
   { url: () => '/api/inventory/stats', windows: ['ever'], fields: [[['item', 'stock_quantity'], 'count', (f, own) => own.stockValue().units], [['item', 'stock_value_usd'], 'exact', (f, own) => own.stockValue().cost]] },
   { url: (w) => `/api/shifts/${w.id}/history`, windows: ['shifts'], fields: [
     ...each(['usd', 'khr'], (money) => [['opening', 'opening'], ['additional_cash', 'added'], ['cash_sales', 'cashIn'], ['refunds', 'refunds'], ['expenses', 'expenses'], ['courier', 'courier'], ['expected', 'expected'], ['counted', 'counted'], ['difference', 'difference']]
       .map(([name, ours]) => [['shift', 'reconciliation', name, money], money === 'usd' ? 'cents' : 'riel', (f, own, w) => own.drawer(w.shift)[ours]?.[money] ?? 0])),
     ...[['sales_usd', (f) => f.revenue], ['cogs_usd', (f) => f.cost], ['profit_usd', (f) => f.profit], ['sales_without_not_paid_usd', (f) => f.revenue - f.notPaidRevenue], ['delivery_fee_usd', (f) => f.delivery], ['credit_usd', (f) => f.owed], ['refunds_usd', (f) => f.refunds], ['removal_loss_usd', (f) => f.losses], ['profit_after_losses_usd', (f) => f.profitAfterLosses]]
-      .map(([name, ours]) => [['shift', 'figures', name], 'cents', ours]),
+      .map(([name, ours]) => [['shift', 'figures', name], 'cents', IN_CENTS[name] || ours]),
     [['shift', 'figures', 'other_expenses', 'usd'], 'cents', (f) => f.expenses.usd], [['shift', 'figures', 'other_expenses', 'khr'], 'riel', (f) => f.expenses.khr]] },
 ]
 const DAYS = ['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02']
@@ -137,10 +144,10 @@ const asked = (shop, w) => (w.shift ? { ...w, id: shop.diary.shift.get(w.shift) 
 const period = (w) => (w.shift ? { shift: w.shift } : w.from ? { from: w.from, to: w.to, ...(w.branch ? { branch: w.branch } : {}), ...(w.cashier ? { cashier: w.cashier } : {}) } : {})
 function read(answer, path, w) {
   let value = answer
-  for (const step of path) value = typeof step === 'object' ? value?.find?.((r) => r[step.name] === (step.value === '$from' ? w.from : step.value)) : value?.[step]
+  for (const step of path) value = typeof step === 'function' ? step(value) : typeof step === 'object' ? value?.find?.((r) => r[step.name] === (step.value === '$from' ? w.from : step.value)) : value?.[step]
   return value
 }
-const words = (path, w) => path.map((step) => (typeof step === 'object' ? `[${step.name} ${step.value === '$from' ? w.from : step.value}]` : step)).join('.').replace(/\.\[/g, '[')
+const words = (path, w) => path.map((step) => (typeof step === 'function' ? String(step).replace(/.*=> /, '') : typeof step === 'object' ? `[${step.name} ${step.value === '$from' ? w.from : step.value}]` : step)).join('.').replace(/\.\[/g, '[')
 
 /** Asks every place and compares every field with the books. */
 async function comparePages(shop, acts, { only } = {}) {
@@ -344,7 +351,7 @@ const PAIRS = [
   { name: 'moved from three lots, two of them of one date, moved back', there: [{ act: 'move', product: 101, from: 'Shop', to: 'Warehouse', units: 40 }],
     back: [[25, '2026-08-01', 5.3728], [10, '2026-08-01', 5.6], [5, '2026-09-15', 5.5]].map(([units, date, cost]) => ({ act: 'move', product: 101, from: 'Warehouse', to: 'Shop', units, date, cost })) },
   { name: 'moved, Undo', there: [{ act: 'move', name: 'zv', product: 101, from: 'Shop', to: 'Warehouse', units: 40 }], back: [{ act: 'undo', of: 'zv' }] },
-  { name: 'moved together, Undo', there: [{ act: 'moveTogether', name: 'zv', from: 'Shop', to: 'Warehouse', lines: [{ product: 101, units: 40 }, { product: 103, units: 30 }] }], back: [{ act: 'undo', of: 'zv' }] },
+  { name: 'moved together, Undo', there: [{ act: 'moveTogether', name: 'zv', from: 'Shop', to: 'Warehouse', lines: [{ product: 101, units: 40 }, { product: 105, units: 3 }] }], back: [{ act: 'undo', of: 'zv' }] },
   { name: 'a count approved, Undo', first: [{ by: 'clerk', act: 'count', name: 'zk', place: 'Shop', lines: [{ product: 105, dates: { '2026-09-05': [4, 2] } }, { product: 106, dates: { '2026-06-01': [48, 50] } }] }],
     there: [{ act: 'approveCount', name: 'zka', count: 'zk', why: { 105: 'Lost' } }], back: [{ act: 'undo', of: 'zka' }] },
   { name: 'two products made one, Undo', there: [{ act: 'merge', name: 'zg', keep: 103, gone: 202 }], back: [{ act: 'undo', of: 'zg' }] },
@@ -353,7 +360,7 @@ const PAIRS = [
   { name: 'another rate, the old rate', there: [{ act: 'rate', main: 4100, change: 4050 }], back: [{ act: 'rate', main: 4000, change: 4000 }] },
 ]
 /** The part of the pages that is read before and after a pair: all time, today, the oldest day, the oldest and the open shift. */
-const LOOK = (w, url) => !/\/(periods|stats-strip|daily-report|sales\/stats\?)/.test(url) && (['all time', 'both months', 'shift 1', 'shift 6'].includes(w.name) || (w.name === '2027-01-02' && /overview|day-report/.test(url)) || (w.name === '2026-12-28' && /overview/.test(url)))
+const LOOK = (w, url) => !/\/(periods|daily-report)/.test(url) && (['all time', 'both months', 'shift 1', 'shift 6'].includes(w.name) || (w.name === '2027-01-02' && /overview|day-report|sales\/stats|startup/.test(url)) || (w.name === '2026-12-28' && /overview/.test(url)))
 async function readAll(shop) {
   const values = new Map(), { world } = shop
   for (const place of PLACES) for (const plain of place.windows.flatMap((name) => WINDOWS[name])) {
@@ -369,16 +376,24 @@ async function readAll(shop) {
 const minutes = (acts, from) => acts.map((a, i) => ({ by: 'admin', ...a, at: `2027-01-02 12:${String(from + i).padStart(2, '0')}` }))
 async function thereAndBack(shop, only) {
   const found = []
-  let figures = 0, start = null
+  let figures = 0
   for (const pair of PAIRS.filter((p) => !only || p.name.includes(only))) await aside(shop, async () => {
     const say = (where, field, theirs, ours, cause = null) => found.push({ where: `there and back, ${pair.name}: ${where}`, field, theirs, ours, made: [], cause })
     const first = minutes(pair.first ?? [], 0), both = [...minutes(pair.there, 20), ...minutes(pair.back, 40)]
     for (const a of first) await perform(shop, a)
     shop.at(END)
-    const before = pair.first ? await readAll(shop) : (start ??= await readAll(shop))
-    try { for (const a of both) await perform(shop, a) } catch (error) { say('refused', 'the act', error.message.slice(0, 400), 'taken'); return }
-    shop.at(END)
-    const after = await readAll(shop), then = library([...ACTS, ...first]), now = library([...ACTS, ...first, ...both])
+    const before = await readAll(shop), then = library([...ACTS, ...first])
+    // Read before, between and after on one running shop: an answer that was kept and should have been made new shows as the figure of before.
+    const act = async (acts) => { try { for (const a of acts) await perform(shop, a); shop.at(END); return await readAll(shop) } catch (error) { say('refused', 'the act', error.message.slice(0, 400), 'taken'); return null } }
+    const between = await act(both.slice(0, pair.there.length)); if (!between) return
+    const half = library([...ACTS, ...first, ...both.slice(0, pair.there.length)])
+    for (const [url, field, how, ours, w, theirs] of [...between.values.values()].map((v) => [v.url, v.field, v.how, v.ours, v.w, v.value])) {
+      const figure = (list) => figureOf(half.get(list), w, ours, how)
+      figures += 1
+      if (theirs !== figure([])) say(`in between, ${url}`, field, how.show(theirs), how.show(figure([])), causesOf(theirs, figure)?.map((c) => c.id) ?? null)
+    }
+    const after = await act(both.slice(pair.there.length)); if (!after) return
+    const now = library([...ACTS, ...first, ...both])
     for (const [key, { url, field, how, ours, w, value }] of before.values) {
       const change = after.values.get(key).value - value, figure = (list) => figureOf(now.get(list), w, ours, how) - figureOf(then.get(list), w, ours, how)
       figures += 1
@@ -426,12 +441,23 @@ async function main(shop, { part, all, only, known: file } = {}) {
   return !failed
 }
 
+/** The control for answers that are kept: in a shop where no save makes them new, a sale and its cancellation must show as differences. */
+async function keptTooLong() {
+  const shop = await createExactShop({ wholeClock: true, sourceEdits: { bundle: [[/async function bumpVersions\(\w+, \w+\) \{/, (line) => `${line} return;`]] } })
+  await shop.world.run(async () => {
+    await doTheDiary(shop, {})
+    assert.ok((await thereAndBack(shop, 'a sale, cancelled')).found.some((d) => !d.cause), 'the comparison does not see an answer that is kept too long')
+  })
+  shop.world.dispose()
+}
+
 module.exports = { main, PLACES, WINDOWS, comparePages, compareSales, compareStock, doTheDiary, thereAndBack, library }
 if (require.main === module) {
   (async () => {
     const shop = await createExactShop({ wholeClock: true })
     const well = await main(shop, given)
     shop.world.dispose()
+    if (!given.part || given.part === 'controls') { await keptTooLong(); console.log('PASS an answer that is kept too long is seen') }
     if (!well) process.exitCode = 1
   })().catch((error) => { console.error(error); process.exitCode = 1 })
 }

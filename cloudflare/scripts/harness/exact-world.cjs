@@ -165,6 +165,7 @@ const ADMIN_PASSWORD = 'exact-world-first-password-1'
  * @param sourceEdits planted faults for a control: { bundle: [[from, to]] }
  */
 async function createExactWorld({ seed, accounts = {}, sourceEdits, bindings = {}, quiet = true, checkout = root, database, wholeClock = false } = {}) {
+  assert.ok(!sourceEdits || Array.isArray(sourceEdits.bundle), 'planted faults are given as { bundle: [[from, to]] }')
   const script = workerScript(sourceEdits?.bundle, checkout)
   const raw = new DatabaseSync(database?.file ?? ':memory:')
   raw.exec('PRAGMA foreign_keys = OFF')

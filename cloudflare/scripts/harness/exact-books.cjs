@@ -441,7 +441,7 @@ function openBooks(choices = {}) {
     if (!mine.length || choose.cancelInShift === 'nothing') return
     const usd = sum(mine, (row) => row.usd), khr = sum(mine, (row) => row.khr), given = sum(standing(sale), (back) => back.cash.usd + (back.cash.khr * 1e4) / sale.rate)
     const cross = usd < 0 || khr < 0 || given
-    const cost = Math.max(0, usd + (khr * 1e4) / sale.rate - given)
+    const cost = Math.max(0, Math.min(usd + (khr * 1e4) / sale.rate, totals(sale).payable) - given) // never more than the sale cost: change in riel is rounded
     const row = { at: now, shift: open, by: doing, kind: 'handedBack', sale, usd: cross ? -toCents(cost) : -usd, khr: cross ? 0 : -khr }
     cash.push(row); sale.cancelled.rows.push(row)
   }
