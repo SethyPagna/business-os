@@ -1,8 +1,9 @@
 'use strict'
 // Measures the speed Workers from outside: the same request in turn on Turso and on a D1 made for the run, on the same
-// made-up shop. Every time comes from the Worker itself, so the distance of this machine does not count. Only counts, times,
+// made-up shop; then, on Turso again, what a Worker with the limits of Cloudflare's Free plan still answers. Every time comes from the Worker itself, so the distance of this machine does not count. Only counts, times,
 // places, fixed codes and statement texts without their values are printed or written.
 //   SPEED_URL, SPEED_D1_URL, SPEED_KEY, SPEED_PASSWORD   the Workers of this run (made in the workflow)
+//   SPEED_FREE_URL                                       the one with the Free limits, when Cloudflare took it
 //   SPEED_RESULTS_DIR                                    where speed.json (every request) and speed.txt are written
 //   node scripts/speed/measure.cjs start     both Workers answer, only with this run's key, and reach their database
 //   node scripts/speed/measure.cjs copy      the filled shop goes from Turso to the D1, by the app's own way back
@@ -13,7 +14,7 @@ const { products, deviceOf, ADMIN_ID, CLERK_IDS, KHMER } = require('./shop.cjs')
 const { masked } = require('./deploy.cjs')
 
 /** How much of each is asked on each side. */
-const COUNTS = { ping: 100, chain: 20, sale: 100, rounds: 25, search: 100, stockIn: 5, afterStockIn: 2, rests: 2 }
+const COUNTS = { ping: 100, chain: 20, sale: 100, rounds: 25, search: 100, stockIn: 5, afterStockIn: 2, rests: 2, freeSale: 20, freeSearch: 20, freeStockIn: 2, freePage: 3, probe: 60 }
 /** Turso rows of one run, the filling and the copy to the D1 included. */
 const CAPS = { read: 1_900_000, written: 250_000 }
 /** Turso rows the copy to the D1 may read of these. */
@@ -30,6 +31,8 @@ const summary = (values) => { const sorted = [...values].sort((a, b) => a - b); 
 const whole = (value) => (value === null || value === undefined ? '-' : Math.round(value))
 /** A server's code is printed only when it looks like one. */
 const codeText = (code) => (typeof code === 'string' && /^[a-z0-9_]{1,60}$/.test(code) ? code : 'no code')
+/** Why a request was refused: the app's code, or Cloudflare's when the app never answered (1102: over its computing time). */
+const refusal = (answer) => `${answer.status} ${answer.json ? codeText(answer.json.code) : `Cloudflare ${/error(?: code:)?\s*(\d{4})/i.exec(answer.words ?? '')?.[1] ?? 'without a code'}`}`
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)))
 
 // A trip as entry.ts writes it.
@@ -37,37 +40,44 @@ const TRIP = { at: 0, ms: 1, database: 2, statements: 3, sql: 4, read: 5, writte
 
 /**
  * One side: its own accounts, shift and stock. send(method, path, { body, cookie, deviceId }) -> { status, json, speed, trips, copy, place }.
- * `origin` is the address the app sees (admin.<host>).
+ * `origin` is the address the app sees (admin.<host>). `beside` is a side on the same database: its accounts and shift are used,
+ * and signing in is only tried.
  */
-async function openSide({ name, send, origin, password, runId, records, began }) {
+async function openSide({ name, send, origin, password, runId, records, began, beside }) {
   let sequence = 0
   const key = (label) => `speed-${runId}-${label}-${++sequence}`
   const book = { sold: 0, received: 0, saved: [], refusals: {} }
+  const stockIns = []
 
   async function ask(label, method, url, options = {}) {
     const atMs = Date.now() - began
     const answer = await send(method, url, options)
     const [trips, read, written, databaseMs, ms] = answer.speed
     const ok = answer.status >= 200 && answer.status < 300
-    records.push({ side: name, label, at: atMs, ok, ...(ok ? {} : { code: `${answer.status} ${codeText(answer.json?.code)}` }), ms, trips, databaseMs, read, written, copy: answer.copy, place: answer.place, placement: answer.placement, trace: answer.trips })
+    records.push({ side: name, label, at: atMs, ok, ...(ok ? {} : { code: refusal(answer) }), ms, trips, databaseMs, read, written, copy: answer.copy, place: answer.place, placement: answer.placement, trace: answer.trips })
     return { ...answer, ok }
   }
 
-  const bootstrap = await ask('setup', 'GET', '/api/organizations/bootstrap', { cookie: '' })
-  const organization = bootstrap.json?.organization?.id ?? bootstrap.json?.id
-  if (!bootstrap.ok || !organization) throw new Error(`${name}: no organization: ${bootstrap.status}`)
+  const bootstrap = beside ? null : await ask('setup', 'GET', '/api/organizations/bootstrap', { cookie: '' })
+  const organization = beside?.organization ?? bootstrap.json?.organization?.id ?? bootstrap.json?.id
+  if (!organization) throw new Error(`${name}: no organization: ${bootstrap.status}`)
   const signIn = async (userId, deviceId) => {
     const answer = await ask('sign-in', 'POST', '/api/auth/login', { body: { username: `speed_${userId}`, password, organizationId: organization, deviceId, deviceName: 'Speed' }, cookie: '' })
+    if (beside) return null
     if (!answer.ok || !answer.cookies || answer.json?.deviceApprovalRequired) throw new Error(`${name}: an account could not sign in: ${answer.status} ${codeText(answer.json?.code)}`)
     return { id: userId, cookie: answer.cookies }
   }
-  const admin = await signIn(ADMIN_ID)
-  const clerks = []
-  for (const id of CLERK_IDS) clerks.push(await signIn(id, deviceOf(id)))
+  const signedIn = [await signIn(ADMIN_ID)]
+  for (const id of CLERK_IDS) signedIn.push(await signIn(id, deviceOf(id)))
+  const [admin, ...clerks] = beside ? [beside.admin, ...beside.clerks] : signedIn
   const totals = async () => (await ask('setup', 'GET', '/__speed/totals')).json
   const before = await totals()
-  const opened = await ask('shift open', 'POST', '/api/shifts/open', { cookie: clerks[0].cookie, body: { branch_id: 1, opening_float_usd: 10, opening_float_khr: 0 } })
-  if (!opened.ok) throw new Error(`${name}: no shift: ${opened.status} ${codeText(opened.json?.code)}`)
+  let shift = beside?.shift
+  if (!beside) {
+    const opened = await ask('shift open', 'POST', '/api/shifts/open', { cookie: clerks[0].cookie, body: { branch_id: 1, opening_float_usd: 10, opening_float_khr: 0 } })
+    if (!opened.ok) throw new Error(`${name}: no shift: ${refusal(opened)}`)
+    shift = opened.json.shift
+  }
   const all = products()
 
   /** A sale as the till sends it, paid in cash; `lines` products starting at `from`. */
@@ -85,24 +95,38 @@ async function openSide({ name, send, origin, password, runId, records, began })
     let answer = await ask(label, 'POST', '/api/sales', { cookie: clerk.cookie, body })
     if (answer.status === 409 && answer.json?.code === 'sale_header_quote_conflict') answer = await ask(label, 'POST', '/api/sales', { cookie: clerk.cookie, body: { ...body, expected_header_quote: answer.json.header_quote } })
     if (answer.ok) { book.saved.push(id); book.sold += lines } else {
-      const code = `${answer.status} ${codeText(answer.json?.code)}`
+      const code = refusal(answer)
       book.refusals[code] = (book.refusals[code] ?? 0) + 1
     }
     return answer
   }
 
+  /** 24 lines as the screen sends them: what the plan put off is sent again, until nothing is left or a request is refused. */
   async function stockIn(number) {
-    const lines = Array.from({ length: 24 }, (_, line) => ({ key: `k${line}`, wire: 'adjust', body: { productId: all[(number * 24 + line) % all.length].id, branchId: 1, quantity: 2, type: 'add', reason: 'Stock in', unitCostUsd: 2, supplierName: 'Speed supplier', client_request_id: key('stock-in') } }))
-    const answer = await ask('Fast Stock In, 24 lines', 'POST', '/api/inventory/fast-stock-in/commit', { cookie: admin.cookie, body: { lines } })
-    for (const result of answer.json?.results ?? []) {
-      if (result.ok) { book.received += 2; continue }
-      const code = `stock-in line ${codeText(result.code)}`
-      book.refusals[code] = (book.refusals[code] ?? 0) + 1
+    let lines = Array.from({ length: 24 }, (_, line) => ({ key: `k${line}`, wire: 'adjust', body: { productId: all[(number * 24 + line) % all.length].id, branchId: 1, quantity: 2, type: 'add', reason: 'Stock in', unitCostUsd: 2, supplierName: 'Speed supplier', client_request_id: key('stock-in') } }))
+    const all24 = { requests: 0, ms: 0, left: 24 }
+    while (all24.left) {
+      const answer = await ask('Fast Stock In, 24 lines', 'POST', '/api/inventory/fast-stock-in/commit', { cookie: admin.cookie, body: { lines } })
+      all24.requests += 1
+      all24.ms += answer.speed[4]
+      const results = answer.json?.results ?? []
+      for (const result of results) {
+        if (result.ok) book.received += 2
+        else if (result.code !== 'deferred') { const code = `stock-in line ${codeText(result.code)}`; book.refusals[code] = (book.refusals[code] ?? 0) + 1 }
+      }
+      const putOff = lines.filter((_, line) => results[line]?.code === 'deferred')
+      all24.left = answer.ok ? putOff.length : lines.length
+      if (!answer.ok || putOff.length === lines.length) break
+      lines = putOff
     }
+    stockIns.push(all24)
   }
 
   const search = (text) => ask('till search', 'GET', `/api/products/search?page=1&pageSize=30&query=${encodeURIComponent(text)}&searchMode=smart&sort=name_asc&include=branch_stock,images,family&metadata=0&surface=pos&branchId=1`, { cookie: clerks[0].cookie })
   const ping = (label, times = 1, together = 1) => ask(label, 'GET', `/__speed/ping?times=${times}&together=${together}`)
+  const closeShift = () => ask('shift close', 'POST', '/api/shifts/close', { cookie: clerks[0].cookie, body: { shift_id: shift.id, expected_revision: shift.revision, branch_id: 1, client_request_id: key('close'), closing_counted_usd: 100, closing_counted_khr: 40000 } })
+  const page = (label, url) => ask(label, 'GET', url, { cookie: admin.cookie })
+  const probe = async (way, times) => (await ask(`probe: ${way}`, 'GET', `/__speed/probe?way=${way}&times=${times}`)).json
 
   /** Every sale answered as saved is there once, and stock is what was there, less what was sold, plus what came in. */
   async function check() {
@@ -119,17 +143,21 @@ async function openSide({ name, send, origin, password, runId, records, began })
       stockOff: [after.branchStock - before.branchStock - moved, after.lotStock - before.lotStock - moved, after.productStock - before.productStock - moved].map((n) => Math.round(n * 1000) / 1000),
       productsApart: after.productsApart,
       refusals: book.refusals,
+      stockIns,
     }
   }
-  return { name, clerks, sell, stockIn, search, ping, check }
+  return { name, organization, admin, clerks, shift, closeShift, sell, stockIn, search, ping, page, probe, check }
 }
 
-/** `sides`: [{ name, send, origin }], Turso first; its rows alone count against the caps. */
-async function measure({ sides, password, counts = COUNTS, caps = CAPS, say = console.log, runId = Date.now().toString(36), restMs = REST_MS }) {
+/**
+ * `sides`: [{ name, send, origin }], Turso first; `free` is the one with the Free limits, on the same Turso. Only rows of Turso
+ * count against the caps.
+ */
+async function measure({ sides, free, password, counts = COUNTS, caps = CAPS, say = console.log, runId = Date.now().toString(36), restMs = REST_MS }) {
   const records = []
   const began = Date.now()
   const notMeasured = []
-  const spent = () => records.filter((one) => one.side === sides[0].name).reduce((sum, one) => ({ read: sum.read + one.read, written: sum.written + one.written }), { read: 0, written: 0 })
+  const spent = () => records.filter((one) => one.side === sides[0].name || one.side === free?.name).reduce((sum, one) => ({ read: sum.read + one.read, written: sum.written + one.written }), { read: 0, written: 0 })
   const capped = () => { const { read, written } = spent(); return read >= caps.read || written >= caps.written }
   const open = []
   for (const side of sides) open.push(await openSide({ ...side, password, runId, records, began }))
@@ -148,10 +176,11 @@ async function measure({ sides, password, counts = COUNTS, caps = CAPS, say = co
   // Every till sells at the same moment; the next round begins when all four have their answer.
   await inTurn('sale, four tills at once', counts.rounds, (side, i) => Promise.all(side.clerks.map((clerk, number) => side.sell('sale, four tills at once', clerk, number * 7 + i * 3, 1 + (i % 3)))))
   const all = products()
-  await inTurn('till search', counts.search, (side, i) => {
+  const searchText = (i) => {
     const item = all[(i * 7) % all.length]
-    return side.search(i % 3 === 0 ? `${KHMER[i % KHMER.length]} ${item.id}` : i % 3 === 1 ? item.barcode : `product ${item.id}`)
-  })
+    return i % 3 === 0 ? `${KHMER[i % KHMER.length]} ${item.id}` : i % 3 === 1 ? item.barcode : `product ${item.id}`
+  }
+  await inTurn('till search', counts.search, (side, i) => side.search(searchText(i)))
   await inTurn('Fast Stock In', counts.stockIn, async (side, i) => {
     await side.stockIn(i)
     for (let k = 0; k < counts.afterStockIn; k += 1) await side.sell('sale right after a Fast Stock In', side.clerks[0], i * 9 + k * 3, 3)
@@ -166,7 +195,27 @@ async function measure({ sides, password, counts = COUNTS, caps = CAPS, say = co
   }
   const checks = {}
   for (const side of open) checks[side.name] = await side.check()
-  const result = { sides: sides.map((one) => one.name), records, checks, rows: spent(), notMeasured }
+  const probes = {}
+  if (free && !capped()) {
+    const side = await openSide({ ...free, password, runId: `${runId}f`, records, began, beside: open[0] })
+    for (let i = 0; i < counts.freeSale; i += 1) await side.sell('sale, 3 lines', side.clerks[0], i * 3, 3)
+    for (let i = 0; i < counts.freeSearch; i += 1) await side.search(searchText(i))
+    for (let i = 0; i < counts.freeStockIn; i += 1) await side.stockIn(i)
+    const day = (back) => new Date(Date.now() + 7 * 3600e3 - back * 86400e3).toISOString().slice(0, 10)
+    for (let i = 0; i < counts.freePage; i += 1) {
+      await side.page('dashboard, today', `/api/dashboard?startDate=${day(0)}&endDate=${day(0)}`)
+      await side.page('dashboard, 365 days', `/api/dashboard?startDate=${day(364)}&endDate=${day(0)}`)
+      await side.page('sales list, 30 days', `/api/sales?page=1&limit=20&startDate=${day(29)}&endDate=${day(0)}`)
+      await side.page('report by product, 365 days', `/api/reports/grouped?startDate=${day(364)}&endDate=${day(0)}&by=product`)
+      await side.page('bell', '/api/notifications/summary')
+    }
+    for (const way of ['http', 'socket']) probes[way] = await side.probe(way, counts.probe)
+    // Last: of all measured requests of the app it makes the most calls.
+    await side.closeShift()
+    checks[side.name] = await side.check()
+  } else notMeasured.push('the Free limits')
+  const names = [...sides.map((one) => one.name), ...(checks[free?.name] ? [free.name] : [])]
+  const result = { sides: names, records, checks, probes, rows: spent(), notMeasured }
   say(textOf(result))
   return result
 }
@@ -188,6 +237,7 @@ function textOf(result) {
   const three = (values) => { const s = summary(values); return `${whole(s.median)} / ${whole(s.p95)} / ${whole(s.max)}` }
   lines.push('request | side | answered | Worker ms median / 95 / max | trips median / 95 / max | database ms median / 95 / max | outside the database, ms a trip | refused')
   for (const label of labels) for (const side of result.sides) {
+    if (!result.records.some((one) => one.side === side && one.label === label)) continue
     const some = good(side, label)
     const refused = {}
     for (const one of result.records) if (one.side === side && one.label === label && !one.ok) refused[one.code] = (refused[one.code] ?? 0) + 1
@@ -223,8 +273,10 @@ function textOf(result) {
     for (const one of sales) { const minute = Math.floor(one.at / 60000); minutes.set(minute, [...(minutes.get(minute) ?? []), one.ms]) }
     lines.push(`${side}: sales by minute, median / 95 / max: ${[...minutes].map(([minute, values]) => `${minute}: ${three(values)}`).join('; ')}`)
     const check = result.checks[side]
+    lines.push(`${side}: Fast Stock In of 24 lines: ${check.stockIns.map((one) => `${one.requests} requests, ${one.ms} ms in all${one.left ? `, ${one.left} lines NOT saved` : ''}`).join('; ')}`)
     lines.push(`${side}: ${check.saved} sales answered as saved, ${check.lost} lost, ${check.doubled} doubled, ${check.notAnswered} saved but not answered; stock off by ${check.stockOff.join(' / ')} (branch / lots / products); ${check.productsApart} products where branch and lots differ`)
   }
+  for (const [way, one] of Object.entries(result.probes)) lines.push(`Free limits, ${way === 'http' ? 'plain requests' : 'one kept WebSocket'}: ${one?.ms ? `${one.ms.length} of ${one.asked} questions answered in one request${one.stopped ? `, then: ${masked(one.stopped)}` : ''}; ms each ${three(one.ms)}` : 'the request itself was refused'}`)
   lines.push(`Turso rows of the measuring alone: ${result.rows.read} read, ${result.rows.written} written${result.notMeasured.length ? `; not measured: ${result.notMeasured.join('; ')}` : ''}`)
   return lines.join('\n')
 }
@@ -305,15 +357,17 @@ async function copyToD1(send, { say = console.log, tries = 400, readCap = COPY_R
 async function main() {
   const folder = process.env.SPEED_RESULTS_DIR
   const { SPEED_KEY: speedKey, SPEED_PASSWORD: password } = process.env
-  const sides = [['Turso', process.env.SPEED_URL], ['D1', process.env.SPEED_D1_URL]].map(([name, url]) => {
+  const [turso, d1, free] = [['Turso', process.env.SPEED_URL], ['D1', process.env.SPEED_D1_URL], ['Turso, Free limits', process.env.SPEED_FREE_URL]].map(([name, url]) => {
+    if (!url && name.endsWith('limits')) return undefined
     const base = String(url || '').replace(/\/+$/, '')
     if (!base || !speedKey || !password) throw new Error('SPEED_URL, SPEED_D1_URL, SPEED_KEY and SPEED_PASSWORD are needed')
     const host = new URL(base)
     const origin = `${host.protocol}//admin.${host.host}`
     return { name, base, origin, send: httpSend(base, speedKey, origin) }
   })
+  const sides = [turso, d1]
   if (process.argv[2] === 'start') {
-    for (const { name, base, origin } of sides) { console.log(name); await started((key) => httpSend(base, key, origin)('GET', '/__speed/ping'), speedKey) }
+    for (const { name, base, origin } of [...sides, free].filter(Boolean)) { console.log(name); await started((key) => httpSend(base, key, origin)('GET', '/__speed/ping'), speedKey) }
     return
   }
   const copied = path.join(folder, 'speed-copy.json')
@@ -325,7 +379,7 @@ async function main() {
   const caps = { read: CAPS.read - filled.rowsRead - filled.chargedRead - copyRows.read, written: CAPS.written - filled.rowsWritten - filled.chargedWritten - copyRows.written }
   console.log(`waiting ${Math.max(0, Math.round((filledAt + SETTLE_MS - Date.now()) / 1000))} s, until Turso has been left alone for 20 minutes`)
   await wait(filledAt + SETTLE_MS - Date.now())
-  const result = await measure({ sides, password, caps })
+  const result = await measure({ sides, free, password, caps })
   fs.writeFileSync(path.join(folder, 'speed.json'), JSON.stringify(result))
   fs.writeFileSync(path.join(folder, 'speed.txt'), `${textOf(result)}\n`)
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\`\`\`\n${textOf(result)}\n\`\`\`\n`)

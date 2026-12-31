@@ -1,7 +1,8 @@
 'use strict'
-// Makes, deploys and removes the two throw-away speed Workers and everything they need. Run only by the turso-speed workflow.
+// Makes, deploys and removes the three throw-away speed Workers and everything they need. Run only by the turso-speed workflow.
 //   node scripts/speed/deploy.cjs make      a KV namespace for each Worker, an R2 bucket, and an empty D1 of this run's own
-//   node scripts/speed/deploy.cjs deploy    the same code twice: on the Turso test database, and on that D1
+//   node scripts/speed/deploy.cjs deploy    the same code three times: on the Turso test database, on that D1, and on Turso
+//                                           again with the limits of Cloudflare's Free plan
 //   node scripts/speed/deploy.cjs remove    everything above; safe to run again, and alone
 // The D1 is deleted by the id Cloudflare gave this run when it made it, never by a name from a list. A run that lost the id
 // (its log says it) is cleaned up by pushing lane/turso-go-r4-clean-d1-<id>. An id of a shop is refused before anything else.
@@ -12,12 +13,12 @@ const path = require('node:path')
 const { spawnSync } = require('node:child_process')
 
 const NAME = 'business-os-turso-speed'
-/** The two Workers: the first on Turso, the second on the D1. Each keeps its own answers. */
-const WORKERS = { turso: NAME, d1: `${NAME}-d1` }
-const NAMES = { bucket: `${NAME}-files`, kvTurso: `${NAME}-cache`, kvD1: `${NAME}-d1-cache` }
+/** One Worker for each side. Each keeps its own answers. */
+const WORKERS = { turso: NAME, d1: `${NAME}-d1`, free: `${NAME}-free` }
+const NAMES = { bucket: `${NAME}-files`, kv: { turso: `${NAME}-cache`, d1: `${NAME}-d1-cache`, free: `${NAME}-free-cache` } }
 const HERE = __dirname
 const TEMPLATE = path.join(HERE, 'wrangler.speed.toml')
-const CONFIGS = { turso: path.join(HERE, 'wrangler.speed.generated.toml'), d1: path.join(HERE, 'wrangler.speed-d1.generated.toml') }
+const CONFIGS = { turso: path.join(HERE, 'wrangler.speed.generated.toml'), d1: path.join(HERE, 'wrangler.speed-d1.generated.toml'), free: path.join(HERE, 'wrangler.speed-free.generated.toml') }
 /** The D1 this run made: { id, name }. */
 const MADE_D1 = path.join(HERE, 'speed-d1.generated.json')
 
@@ -123,21 +124,23 @@ async function deleteD1(id, ask) {
   console.log(`removed: D1 ${found.name}`)
 }
 
-/** The template with a Worker's own cache; the D1 of this run is the shop's database of one and only the copy's target of the other. */
-const configOf = (template, side, kvId, d1) => `${template.replace('__NAME__', WORKERS[side]).replace('__KV_ID__', kvId)}
-[[d1_databases]]
-binding = "${side === 'd1' ? 'DB' : 'DB_COPY_TARGET'}"
-database_name = "${d1.name}"
-database_id = "${d1.id}"
-`
+/**
+ * The template with a Worker's own name and cache. The D1 of this run is the shop's database of one Worker and only the copy's
+ * target of another; the third has none, and the limits of Cloudflare's Free plan instead.
+ */
+function configOf(template, side, kvId, d1) {
+  const own = template.replace('__NAME__', WORKERS[side]).replace('__KV_ID__', kvId)
+  if (side === 'free') return `${own.replace('PLAN_TIER = "paid"', 'PLAN_TIER = "free"')}\n[limits]\ncpu_ms = 10\nsubrequests = 50\n`
+  return `${own}\n[[d1_databases]]\nbinding = "${side === 'd1' ? 'DB' : 'DB_COPY_TARGET'}"\ndatabase_name = "${d1.name}"\ndatabase_id = "${d1.id}"\n`
+}
 
 /** The publish names Turso; no config file of this repository does. */
-const publishArgs = (side) => ['deploy', '-c', CONFIGS[side], ...(side === 'turso' ? ['--var', 'DB_BACKEND:libsql'] : [])]
+const publishArgs = (side) => ['deploy', '-c', CONFIGS[side], ...(side === 'd1' ? [] : ['--var', 'DB_BACKEND:libsql'])]
 
 async function make() {
   const d1 = await makeD1(process.env.GITHUB_RUN_ID ?? '')
   const cache = (name) => found('cache', must('cache', ['kv', 'namespace', 'create', name]), /\bid"?\s*[=:]\s*"([0-9a-f]{32})"/i)
-  const kv = { turso: cache(NAMES.kvTurso), d1: cache(NAMES.kvD1) }
+  const kv = Object.fromEntries(Object.entries(NAMES.kv).map(([side, name]) => [side, cache(name)]))
   must('file bucket', ['r2', 'bucket', 'create', NAMES.bucket])
   for (const side of Object.keys(CONFIGS)) fs.writeFileSync(CONFIGS[side], configOf(fs.readFileSync(TEMPLATE, 'utf8'), side, kv[side], d1))
 }
@@ -145,14 +148,23 @@ async function make() {
 function deploy() {
   // The Worker on D1 gets no Turso key.
   const key = { SPEED_KEY: process.env.SPEED_KEY }
-  const secrets = { turso: { ...key, TURSO_DB_URL: process.env.TURSO_TEST_DB_URL, TURSO_AUTH_TOKEN: process.env.TURSO_TEST_AUTH_TOKEN }, d1: key }
-  if (Object.values(secrets.turso).some((value) => !value)) throw new Error('a secret of this run is missing')
-  for (const [side, variable] of [['turso', 'SPEED_URL'], ['d1', 'SPEED_D1_URL']]) {
+  const onTurso = { ...key, TURSO_DB_URL: process.env.TURSO_TEST_DB_URL, TURSO_AUTH_TOKEN: process.env.TURSO_TEST_AUTH_TOKEN }
+  const secrets = { turso: onTurso, d1: key, free: onTurso }
+  if (Object.values(onTurso).some((value) => !value)) throw new Error('a secret of this run is missing')
+  const publish = (side, variable) => {
     const url = found('publish', must('publish', publishArgs(side)), new RegExp(`(https://${WORKERS[side]}\\.[a-z0-9-]+\\.workers\\.dev)`, 'i'))
     console.log(`::add-mask::${url}`)
     // From standard input: no secret is ever a file or an argument.
     must('secrets', ['secret', 'bulk', '-c', CONFIGS[side]], JSON.stringify(secrets[side]))
     if (process.env.GITHUB_ENV) fs.appendFileSync(process.env.GITHUB_ENV, `${variable}=${url}\n`)
+  }
+  publish('turso', 'SPEED_URL')
+  publish('d1', 'SPEED_D1_URL')
+  // Whether an account may set limits this low is not documented: refused, the other two are measured without it.
+  try {
+    publish('free', 'SPEED_FREE_URL')
+  } catch (error) {
+    console.log(`::warning::no Worker with the Free limits: ${masked(error.message)}`)
   }
 }
 
@@ -202,7 +214,7 @@ async function remove() {
   const list = wrangler(['kv', 'namespace', 'list'])
   if (list.ok) {
     // Only namespaces of exactly these names: the account holds the shop's own too.
-    for (const space of jsonList(list.stdout).filter((one) => one.title === NAMES.kvTurso || one.title === NAMES.kvD1)) attempt('cache', ['kv', 'namespace', 'delete', '--namespace-id', space.id])
+    for (const space of jsonList(list.stdout).filter((one) => Object.values(NAMES.kv).includes(one.title))) attempt('cache', ['kv', 'namespace', 'delete', '--namespace-id', space.id])
   }
   attempt('file bucket', ['r2', 'bucket', 'delete', NAMES.bucket])
   for (const config of Object.values(CONFIGS)) fs.rmSync(config, { force: true })

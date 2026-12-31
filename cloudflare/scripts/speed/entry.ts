@@ -1,5 +1,5 @@
-// The throw-away speed Worker: the real app behind a random key, with every trip to its database timed. It is published twice
-// from this one code: on Turso, and on a D1 made for the run. Never deployed as the shop's Worker: deploy.cjs makes both configs.
+// The throw-away speed Worker: the real app behind a random key, with every trip to its database timed. It is published three
+// times from this one code: on Turso, on a D1 made for the run, and on Turso with the limits of Cloudflare's Free plan. Never deployed as the shop's Worker: deploy.cjs makes the configs.
 import { AsyncLocalStorage } from 'node:async_hooks'
 import app from '../../src/index'
 import { getDb, guardEnvDatabases } from '../../src/lib/db'
@@ -126,6 +126,61 @@ async function ping(env: SpeedEnv, url: URL): Promise<Response> {
   return Response.json({ ok: true })
 }
 
+const withoutAddress = (error: unknown) => String((error as Error)?.message ?? error).replace(/\S*\.turso\.io\S*/g, '[address]').slice(0, 120)
+
+/** One connection to Turso kept open, in its own protocol over WebSocket (hrana3): each question is a message, not a new request. */
+async function openSocket(host: string, jwt: string): Promise<(message: Record<string, unknown>) => Promise<void>> {
+  const answer = await realFetch(`https://${host}/`, { headers: { upgrade: 'websocket', 'sec-websocket-protocol': 'hrana3' } })
+  const socket = answer.webSocket
+  if (!socket) throw new Error(`no socket: ${answer.status}`)
+  socket.accept()
+  let settle: { resolve: () => void; reject: (error: Error) => void } | null = null
+  socket.addEventListener('message', (event) => {
+    const said = JSON.parse(String(event.data)) as { type: string; error?: { code?: string } }
+    if (said.type === 'hello_ok' || said.type === 'response_ok') settle?.resolve()
+    else settle?.reject(new Error(`refused: ${said.error?.code ?? said.type}`))
+  })
+  socket.addEventListener('close', (event) => settle?.reject(new Error(`closed: ${event.code}`)))
+  const ask = (message: Record<string, unknown>) => new Promise<void>((resolve, reject) => {
+    settle = { resolve, reject }
+    setTimeout(() => reject(new Error('no answer in 10 s')), 10_000)
+    socket.send(JSON.stringify(message))
+  })
+  await ask({ type: 'hello', jwt })
+  await ask({ type: 'request', request_id: 0, request: { type: 'open_stream', stream_id: 0 } })
+  return ask
+}
+
+/** `times` questions in one request, by plain requests or by one kept connection: how many are answered before a limit stops it. */
+async function probe(env: SpeedEnv, url: URL): Promise<Response> {
+  const times = Math.min(100, Number(url.searchParams.get('times')) || 1)
+  const { host } = new URL(String(env.TURSO_DB_URL).replace(/^\w+:/, 'https:'))
+  const jwt = String(env.TURSO_AUTH_TOKEN)
+  const stmt = { sql: 'SELECT 1', want_rows: true }
+  const ms: number[] = []
+  let stopped: string | null = null
+  try {
+    let one: (number: number) => Promise<void> = async () => {
+      const answer = await realFetch(`https://${host}/v3/pipeline`, { method: 'POST', headers: { authorization: `Bearer ${jwt}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ requests: [{ type: 'execute', stmt }, { type: 'close' }] }) })
+      await answer.text()
+      if (!answer.ok) throw new Error(`status ${answer.status}`)
+    }
+    if (url.searchParams.get('way') === 'socket') {
+      const ask = await openSocket(host, jwt)
+      one = (number) => ask({ type: 'request', request_id: number + 1, request: { type: 'execute', stream_id: 0, stmt } })
+    }
+    for (let i = 0; i < times; i += 1) {
+      const began = Date.now()
+      await one(i)
+      ms.push(Date.now() - began)
+    }
+  } catch (error) {
+    stopped = withoutAddress(error)
+  }
+  return Response.json({ asked: times, ms, stopped })
+}
+
 const JOB = 'speed-to-d1'
 const PERMIT = "INSERT OR REPLACE INTO system_flags(key, value) VALUES ('stock_transaction_permit', 'legacy-separate-pool-v1')"
 const PERMIT_ENDS = "DELETE FROM system_flags WHERE key = 'stock_transaction_permit'"
@@ -172,6 +227,7 @@ export default {
     return meters.run(meter, async () => {
       let response: Response
       if (url.pathname === '/__speed/ping') response = await ping(guardEnvDatabases(shop), url)
+      else if (url.pathname === '/__speed/probe') response = await probe(shop, url)
       else if (url.pathname === '/__speed/totals') response = Response.json(await totals(guardEnvDatabases(shop)))
       else if (url.pathname.startsWith('/__speed/copy/')) response = await copy(shop, url.pathname.slice('/__speed/copy/'.length)).catch((error) => Response.json({ code: String((error as { code?: unknown }).code ?? 'internal') }, { status: 500 }))
       else {

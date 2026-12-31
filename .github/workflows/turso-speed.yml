@@ -1,5 +1,6 @@
-# Speed of the app on Turso beside the same app on a D1 made for this run, through two throw-away Workers placed like the
-# shop's (cloudflare/scripts/speed/). It makes the Workers and what they need, sees each reach its database, and only then
+# Speed of the app on Turso beside the same app on a D1 made for this run, and what of it Cloudflare's Free limits let through,
+# by three throw-away Workers placed like the shop's (cloudflare/scripts/speed/). It makes the Workers and what they need, sees
+# each reach its database, and only then
 # fills the Turso TEST database with a made-up shop: a start that fails costs no rows. The shop goes on to the D1, both are
 # measured in turn, then all of it is removed and the test database emptied, whatever happened.
 # Starts by pushing a branch named lane/turso-go-r4-*; a branch named lane/turso-go-r4-clean-* only removes, and
@@ -99,7 +100,7 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           node scripts/speed/deploy.cjs deploy
           if ($LASTEXITCODE) { exit 1 }
-          foreach ($name in 'SPEED_URL', 'SPEED_D1_URL') {
+          foreach ($name in 'SPEED_URL', 'SPEED_D1_URL', 'SPEED_FREE_URL') {
             Get-Content $env:GITHUB_ENV | Where-Object { $_ -like "$name=*" } | Select-Object -Last 1 | ForEach-Object { [Environment]::SetEnvironmentVariable($name, $_.Substring($name.Length + 1)) }
           }
           node scripts/speed/measure.cjs start

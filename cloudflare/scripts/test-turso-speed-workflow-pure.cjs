@@ -71,7 +71,7 @@ check('the two copy steps have row caps of their own', () => {
 check('the config shares nothing with a shop: own names, no domain, no crons, no queues, no outside service', () => {
   const settings = code(CONFIG)
   assert.match(settings, /^name = "__NAME__"$/m)
-  assert.deepEqual(WORKERS, { turso: NAME, d1: `${NAME}-d1` })
+  assert.deepEqual(WORKERS, { turso: NAME, d1: `${NAME}-d1`, free: `${NAME}-free` })
   assert.doesNotMatch(settings, /account_id|routes|custom_domain|\[triggers\]|crons|queues|analytics|images|TELEGRAM|RESEND|GOOGLE|SENTRY|BUSINESS_OS_PUBLIC_URL|assets\]/i)
   assert.match(settings, /^region = "aws:ap-southeast-1"$/m)
   assert.ok(read('cloudflare', 'wrangler.toml').includes('region = "aws:ap-southeast-1"'), 'the shop is placed there')
@@ -79,7 +79,8 @@ check('the config shares nothing with a shop: own names, no domain, no crons, no
   const production = resources(read('cloudflare', 'wrangler.toml'))
   assert.ok(production.length >= 5)
   assert.deepEqual(resources(settings).filter((value) => production.includes(value)), [], 'a shop id or name is in the speed config')
-  for (const name of Object.values(NAMES)) assert.ok(name.startsWith(`${NAME}-`))
+  for (const name of [NAMES.bucket, ...Object.values(NAMES.kv)]) assert.ok(name.startsWith(`${NAME}-`))
+  assert.deepEqual(Object.keys(NAMES.kv), Object.keys(WORKERS), 'each Worker keeps its own answers')
 })
 
 check('each Worker gets its own cache and this run\'s D1; only the publish of the first names Turso', () => {
@@ -92,7 +93,12 @@ check('each Worker gets its own cache and this run\'s D1; only the publish of th
   }
   assert.match(turso, /binding = "DB_COPY_TARGET"\ndatabase_name = "NAME-D"\ndatabase_id = "ID-D"/)
   assert.match(onD1, /binding = "DB"\ndatabase_name = "NAME-D"\ndatabase_id = "ID-D"/)
-  assert.ok(publishArgs('turso').join(' ').endsWith('--var DB_BACKEND:libsql'))
+  const free = configOf(CONFIG, 'free', 'ID-free', d1)
+  assert.ok(free.includes(`name = "${WORKERS.free}"`) && free.includes('id = "ID-free"') && free.includes('PLAN_TIER = "free"'))
+  assert.match(free, /\n\[limits\]\ncpu_ms = 10\nsubrequests = 50\n$/)
+  assert.doesNotMatch(free, /__\w+__|DB_BACKEND|d1_databases|"paid"/)
+  assert.doesNotMatch(turso + onD1, /\[limits\]|"free"/)
+  for (const side of ['turso', 'free']) assert.ok(publishArgs(side).join(' ').endsWith('--var DB_BACKEND:libsql'))
   assert.doesNotMatch(publishArgs('d1').join(' '), /DB_BACKEND|--var/)
 })
 
@@ -177,7 +183,7 @@ checkLater('what is left is read from the account; an unreadable list is red', a
   assert.deepEqual(await leftovers(account([`${NAME}-x`]), noD1), [`cache ${NAME}-x`, `file bucket ${NAME}-x`])
   assert.deepEqual(await leftovers(account([]), d1Account({ list: [{ uuid: RUN_ID, name: `${NAME}-d1-7` }] })), [`D1 ${NAME}-d1-7, id ${RUN_ID}`])
   const refused = async () => ({ status: 403, ok: false, json: async () => ({ success: false }) })
-  assert.equal((await leftovers(() => ({ ok: false, stdout: '', out: 'Authentication error [code: 10000]' }), refused)).length, 6)
+  assert.equal((await leftovers(() => ({ ok: false, stdout: '', out: 'Authentication error [code: 10000]' }), refused)).length, 7)
   assert.equal((await leftovers(() => ({ ok: true, stdout: 'something else', out: '' }), refused)).filter((one) => one.endsWith('(list not read)')).length, 3)
 })
 

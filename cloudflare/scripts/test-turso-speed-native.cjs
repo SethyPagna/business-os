@@ -1,12 +1,12 @@
 'use strict'
-// The two speed Workers inside real workerd (Miniflare): one on the fake Turso, filled with the made-up shop, one on an empty
-// local D1 that gets the shop by the app's own way back. The measuring script asks both with small counts. It proves the
-// Workers' gate, the way to D1, the sales, receipts and checks of both sides and what is kept of each trip; it says nothing
-// about speed.
+// The three speed Workers inside real workerd (Miniflare): one on the fake Turso, filled with the made-up shop, one on an empty
+// local D1 that gets the shop by the app's own way back, and one on the fake Turso with the app's Free settings. The measuring
+// script asks them with small counts. It proves the Workers' gate, the way to D1, the sales, receipts and checks of every side,
+// what is kept of each trip and the two probes; it says nothing about speed, and workerd here holds nobody to the Free limits.
 // Run: node scripts/test-turso-speed-native.cjs
 const assert = require('node:assert/strict')
 const path = require('node:path')
-const { Miniflare, Log, LogLevel, Response: MiniflareResponse } = require('miniflare')
+const { Miniflare, Log, LogLevel, Response: MiniflareResponse, WebSocketPair } = require('miniflare')
 const { createFakeHranaServer } = require('./harness/fake_hrana_server.cjs')
 const { loadAll } = require('./harness/load_migrations.cjs')
 const { shopStatements, products } = require('./speed/shop.cjs')
@@ -16,7 +16,19 @@ const ROOT = path.resolve(__dirname, '..')
 const PASSWORD = 'made-up-speed-password'
 const KEY = 'made-up-speed-key'
 const TURSO = { url: 'libsql://fake-database-fake-org.turso.io', token: 'fake-token' }
-const COUNTS = { ping: 2, chain: 1, sale: 4, rounds: 2, search: 4, stockIn: 1, afterStockIn: 1, rests: 2 }
+const COUNTS = { ping: 2, chain: 1, sale: 4, rounds: 2, search: 4, stockIn: 1, afterStockIn: 1, rests: 2, freeSale: 2, freeSearch: 2, freeStockIn: 1, freePage: 1, probe: 4 }
+
+/** Turso's protocol over WebSocket, as far as the probe speaks it. */
+function socketAnswer() {
+  const { 0: client, 1: server } = new WebSocketPair()
+  server.accept()
+  server.addEventListener('message', (event) => {
+    const asked = JSON.parse(event.data)
+    if (asked.type === 'hello') return server.send(JSON.stringify({ type: asked.jwt === TURSO.token ? 'hello_ok' : 'hello_error' }))
+    server.send(JSON.stringify({ type: 'response_ok', request_id: asked.request_id, response: { type: asked.request.type } }))
+  })
+  return new MiniflareResponse(null, { status: 101, webSocket: client })
+}
 
 async function bundle() {
   const { build } = require('esbuild')
@@ -33,6 +45,7 @@ async function main() {
   const outbound = (count) => async (request) => {
     if (!request.url.startsWith('https://fake-database-fake-org.turso.io/')) return request.url.endsWith('/cdn-cgi/trace') ? new MiniflareResponse('fl=1\ncolo=SIN\n') : new MiniflareResponse('External network refused', { status: 503 })
     count()
+    if (request.headers.get('upgrade') === 'websocket') return socketAnswer()
     const answer = await server.fetch(request.url, { method: request.method, headers: Object.fromEntries(request.headers), body: await request.text() })
     return new MiniflareResponse(await answer.text(), { status: answer.status, headers: { 'content-type': 'application/json' } })
   }
@@ -44,6 +57,7 @@ async function main() {
   const mf = new Miniflare({ log: new Log(LogLevel.ERROR), workers: [
     { name: 'turso', routes: ['turso.example.workers.dev/*'], ...common, d1Databases: { DB_COPY_TARGET: 'speed-d1' }, bindings: { ...bindings, DB_BACKEND: 'libsql', TURSO_DB_URL: TURSO.url, TURSO_AUTH_TOKEN: TURSO.token }, outboundService: outbound(() => { toTurso += 1 }) },
     { name: 'd1', routes: ['d1.example.workers.dev/*'], ...common, d1Databases: { DB: 'speed-d1' }, bindings, outboundService: outbound(() => { fromD1Side += 1 }) },
+    { name: 'free', routes: ['free.example.workers.dev/*'], ...common, bindings: { ...bindings, PLAN_TIER: 'free', DB_BACKEND: 'libsql', TURSO_DB_URL: TURSO.url, TURSO_AUTH_TOKEN: TURSO.token }, outboundService: outbound(() => { toTurso += 1 }) },
   ] })
   try {
     const side = (name, worker) => {
@@ -55,8 +69,9 @@ async function main() {
       return { name, origin, send }
     }
     const sides = [side('Turso', 'turso'), side('D1', 'd1')]
+    const free = side('Turso, Free limits', 'free')
     // In the workflow's order: both Workers reach their empty databases first, then the shop is filled in.
-    for (const { send } of sides) {
+    for (const { send } of [...sides, free]) {
       await started((key) => send('GET', '/__speed/ping', { key }), KEY, { tries: 1 })
       for (const key of ['', 'wrong', `${KEY}x`]) assert.equal((await send('GET', '/api/organizations/bootstrap', { key })).status, 404, 'without the key there is nothing')
       for (const url of ['/__speed/totals', '/__speed/copy/create']) assert.equal((await send('POST', url, { key: 'wrong' })).status, 404)
@@ -74,7 +89,7 @@ async function main() {
     console.log('PASS the shop is on the D1 by the way back, every figure equal')
 
     const beforeTurso = toTurso
-    const result = await measure({ sides, password: PASSWORD, counts: COUNTS, restMs: 0 })
+    const result = await measure({ sides, free, password: PASSWORD, counts: COUNTS, restMs: 0 })
     assert.equal(fromD1Side, 0, 'the Worker on D1 never asks Turso')
     for (const name of ['Turso', 'D1']) {
       const mine = result.records.filter((one) => one.side === name)
@@ -95,6 +110,15 @@ async function main() {
       assert.equal(saving.length, 1, `${name}: a sale is saved in one trip`)
       assert.ok(mine.some((one) => one.place === 'SIN'), `${name}: the place of the Worker is known`)
     }
+    const onFree = result.records.filter((one) => one.side === free.name)
+    assert.deepEqual(onFree.filter((one) => !one.ok).map((one) => `${one.label} ${one.code}`), [], 'nothing is refused by the app itself on its Free settings')
+    for (const label of ['sign-in', 'sale, 3 lines', 'till search', 'dashboard, today', 'dashboard, 365 days', 'sales list, 30 days', 'report by product, 365 days', 'bell', 'shift close']) assert.ok(onFree.some((one) => one.label === label), label)
+    const freeCheck = result.checks[free.name]
+    assert.deepEqual([freeCheck.saved, freeCheck.lost, freeCheck.doubled, freeCheck.notAnswered, freeCheck.stockOff, freeCheck.productsApart, freeCheck.refusals], [2, 0, 0, 0, [0, 0, 0], 0, {}])
+    assert.equal(result.checks.Turso.stockIns[0].requests, 1)
+    assert.ok(freeCheck.stockIns[0].requests >= 12 && freeCheck.stockIns[0].left === 0, 'the Free settings save 24 lines in many requests, all of them')
+    for (const way of ['http', 'socket']) assert.deepEqual([result.probes[way].asked, result.probes[way].ms.length, result.probes[way].stopped], [4, 4, null], way)
+    console.log(`PASS with the app's Free settings: 24 lines in ${freeCheck.stockIns[0].requests} requests, most trips of a request ${Math.max(...onFree.map((one) => one.trips))}`)
     const turso = result.records.filter((one) => one.side === 'Turso')
     assert.equal(turso.find((one) => one.label === 'three questions in one trip').trace[0][3], 3)
     assert.ok(turso.reduce((sum, one) => sum + one.trips, 0) <= toTurso - beforeTurso, 'no trip is counted that was not made')
