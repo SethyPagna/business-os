@@ -106,7 +106,7 @@ check('the Worker answers 404 without this run\'s key, before the app', () => {
 
 check('the deploy tool passes secrets on standard input and prints of wrangler only the masked reason', () => {
   const tool = read('cloudflare', 'scripts', 'speed', 'deploy.cjs').replaceAll('reasonOf(result.out)', 'the reason')
-  assert.match(tool, /\['secret', 'bulk', '-c', CONFIG\], JSON\.stringify\(secrets\)/)
+  assert.match(tool, /\['secret', 'bulk', '-c', CONFIGS\[side\]\], JSON\.stringify\(secrets\[side\]\)/)
   assert.doesNotMatch(tool, /console\.log\([^)]*(?:\.out\b|secrets|SPEED_KEY|TOKEN)/)
   assert.doesNotMatch(tool, /new Error\([^)]*\.out\b/)
   const run = spawnSync(process.execPath, [path.join(__dirname, 'speed', 'deploy.cjs'), 'nothing'], { encoding: 'utf8' })
