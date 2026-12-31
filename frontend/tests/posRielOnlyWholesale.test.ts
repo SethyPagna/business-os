@@ -1,7 +1,7 @@
 // A wholesale price typed only in riel is no wholesale price: the line is sold at the selling price, never at $0.
 import assert from 'node:assert/strict'
 import type { PromotionRule } from '../src/utils/promotionRules.ts'
-import { addsNothingForWantOfDollars, quoteSaleCartLines, repricePromotionCartLines, resolveCartPriceValues } from '../src/components/pos/posCore.ts'
+import { addsNothingForWantOfDollars, applyWholesaleAutoPricing, quoteSaleCartLines, repricePromotionCartLines, resolveCartPriceValues } from '../src/components/pos/posCore.ts'
 
 const product = { selling_price_usd: 5, selling_price_khr: 20500, wholesale_price_usd: 0, wholesale_price_khr: 12000 }
 const values = resolveCartPriceValues(product, 'wholesale', 4100)
@@ -39,4 +39,18 @@ assert.equal(quoteSaleCartLines([{ ...onOffer, price_mode: 'selling' }], [], 410
   const two = fallen(7, 10, 2), shown = repricePromotionCartLines([two as any], [threeSaveSix], 4100, 1).cart[0]
   assert.equal(pays([{ ...shown, quantity: 3 }], [threeSaveSix]), 24, 'two in the basket, then the third that earns the promotion')
 }
+// Then nothing in the till offers that price any more: the chip on the line goes, and so does its mark; the rule for larger amounts leaves the line alone.
+for (const mark of [undefined, 'wholesale']) {
+  const reviewed = { ...inBasket, ...(mark ? { display_price_mode: mark } : {}), pricing_product: { id: 7, selling_price_usd: 10, wholesale_price_usd: 0 } }
+  const once = repricePromotionCartLines([reviewed], [], 4100, 1).cart, ruled = applyWholesaleAutoPricing(once, { enabled: true, minQuantity: 1 }, 4100, {}, 1), again = repricePromotionCartLines(ruled.cart, [], 4100, 1)
+  const line = again.cart[0] as Record<string, unknown>
+  assert.deepEqual([Number(line.wholesale_price_usd || 0) > 0, line.display_price_mode ?? line.price_mode, line.price_mode, line.total_usd], [false, 'selling', 'selling', 20], `marked ${mark ?? 'by its price'}`)
+  assert.deepEqual([ruled.changed, again.changed], [false, false], 'the basket is still')
+}
+// Free goods stay sellable: a retail price of 0, a promotion of all of the price, a discount of all of it by hand.
+for (const [name, free] of Object.entries({
+  'retail 0': { ...inBasket, price_mode: 'selling', pricing_product: { id: 7, selling_price_usd: 0, wholesale_price_usd: 0 } },
+  'promotion 100%': { ...onOffer, price_mode: 'promotion', pricing_product: { ...onOffer.pricing_product, discount_percent: 100 } },
+  'by hand 100%': { ...inBasket, price_mode: 'selling', manual_discount_type: 'percent', manual_discount_value: 100, pricing_product: { id: 7, selling_price_usd: 10, wholesale_price_usd: 0 } },
+})) assert.equal(quoteSaleCartLines([free as typeof inBasket], [], 4100).get('a')!.total_usd, 0, name)
 console.log('PASS a riel-only wholesale price never sells a line at $0')

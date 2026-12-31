@@ -662,8 +662,10 @@ export function repricePromotionCartLines(
         manual_discount_usd: divideMoney4(quote.manual_discount_usd, qty),
         manual_discount_khr: multiplyMoney4(divideMoney4(quote.manual_discount_usd, qty), exchangeRate),
         total_usd: quote.total_usd, total_khr: quote.total_khr,
-        // Its wholesale price was taken away: the line shows what it is sold at.
+        // Its wholesale price was taken away: the line shows what it is sold at, and no longer offers that price.
         ...(item?.price_mode === 'wholesale' && ['promotion', 'selling'].includes(quote.pricing_source) ? { price_mode: quote.pricing_source } : {}),
+        ...(hasWholesalePrice(item) && !hasWholesalePrice(((item as Record<string, unknown>).pricing_product ?? item) as ProductRecord)
+          ? { wholesale_price_usd: 0, wholesale_price_khr: 0, ...(quote.display_price_mode === 'wholesale' ? { display_price_mode: 'selling' } : {}) } : {}),
       }
       if (Object.entries(fields).every(([key, value]) => Object.is((item as Record<string, unknown>)[key], value))) return item
       changed = true
