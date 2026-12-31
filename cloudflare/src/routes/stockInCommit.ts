@@ -27,7 +27,7 @@ import { paidItemsTotal, supplierTotalMatches } from '../lib/stockSessionMath'
 // pre-parsed in this route's own request.
 //
 // What is NOT batched, on purpose: each kernel call still does its own
-// sequential D1 reads (resolve target product/variant, existing lot lookup)
+// sequential reads (resolve target product/variant, existing lot lookup)
 // interleaved with its own writes (mostly one env.DB.batch() per line inside
 // the kernel already -- see lib/productBatches.ts's receiveBatchStock and
 // planRemoveStockFromBatch). Combining N lines' reads
@@ -154,9 +154,8 @@ export function stockInCommitSessionRefusal(lines: StockInCommitLine[], raw: unk
 }
 
 // POST /api/inventory/fast-stock-in/commit -- body: { lines: StockInCommitLine[], session?: StockInCommitSession }.
-// Lines run in order, sequentially (each kernel call may read-then-write
-// against the same product/branch as its neighbours, so out-of-order or
-// concurrent execution could race two lines touching the same lot). A
+// Lines are saved in order, and two lines on the same product never overlap (each kernel call reads and then
+// writes). On Turso, neighbouring lines that cannot touch each other run at the same time (joinKeys below). A
 // failure on one line does not stop the rest -- exactly the old per-line
 // loop's behaviour, where each `await adjustStock(...)`/`await
 // receiveBatchStock(...)` sat in its own try/catch and the for-loop kept
@@ -171,21 +170,49 @@ export function stockInCommitSessionRefusal(lines: StockInCommitLine[], raw: unk
 // can call it directly with a fake Context, the same way runAdjustAction and
 // runReceiveBatchAction are tested -- no real Hono app.request() round trip
 // needed to exercise the ordering/permission/kernel-parity behaviour.
+// What two lines must not share to run at the same time: the product and the request id. null: the line runs alone.
+// Only receipts that write one product's stock once; a removal, a Set, a changed pricing block, a correction, a count
+// approval line and a tagged receipt (a second movement after the first) keep their place in the order.
+function joinKeys(line: StockInCommitLine): [number, unknown] | null {
+  const body = (line?.body ?? {}) as Record<string, unknown>
+  const plainAdd = line?.wire === 'adjust' && body.type === 'add' && !body.unlockPricing && body.attribution !== 'correction'
+    && !body.conditionTag && !body.condition_tag && body.approvalClaim === undefined
+  if (line?.wire !== 'receive' && !plainAdd) return null
+  const productId = Number(plainAdd ? body.productId : body.product_id)
+  return Number.isSafeInteger(productId) && productId > 0 ? [productId, body.client_request_id ?? body.clientRequestId] : null
+}
+
+/** Where the group starting at `from` ends: the first later line that may not join it. */
+function groupEnd(lines: StockInCommitLine[], from: number, limit: number): number {
+  const products = new Set<number>()
+  const requests = new Set<unknown>()
+  let end = from
+  for (; end < limit; end += 1) {
+    const keys = joinKeys(lines[end])
+    if (!keys || products.has(keys[0]) || (keys[1] != null && requests.has(keys[1]))) break
+    products.add(keys[0])
+    requests.add(keys[1])
+  }
+  return Math.max(end, from + 1)
+}
+
+type RunTogether = <T>(tasks: Array<() => Promise<T>>) => Promise<T[]>
+
 export async function runStockInCommit(c: InventoryContext, lines: StockInCommitLine[]): Promise<StockInCommitLineResult[]> {
   // call_counting ON raises the cap to the call-counted N (planTier.ts stockInLinesPerRequestByCalls); a context without the resolver keeps the old cap.
   const limits = getPlanLimits(c.env)
   const metrics = (c as unknown as { get(key: string): unknown }).get('requestMetrics') as { callCounting?: () => Promise<boolean> } | undefined
   const cap = (await metrics?.callCounting?.()) === true ? limits.stockInLinesPerRequestByCalls : limits.stockInLinesPerRequest
+  // Lines run together only where their reads and writes can share trips (lib/sql/coalesce.ts, Turso), on any plan.
+  const together = c.env.DB_BACKEND && cap > 1 ? (globalThis as unknown as Record<symbol, RunTogether | undefined>)[Symbol.for('business-os.write-trips.v1')] : undefined
+  const attempted = Math.min(cap, lines.length)
   const results: StockInCommitLineResult[] = []
   let deferred = false
-  for (const [index, line] of lines.entries()) {
-    if (deferred || index >= cap) {
-      results.push({ ok: false, key: line?.key, error: STOCK_IN_DEFERRED_ERROR, code: STOCK_IN_DEFERRED_CODE })
-      continue
-    }
+
+  // The work a line leaves after its answer is settled before the next line, or group of lines, starts.
+  const attempt = async (line: StockInCommitLine, settle: boolean): Promise<StockInCommitLineResult> => {
     const pending: Promise<unknown>[] = []
-    const settleBeforeNextLine = index + 1 < Math.min(cap, lines.length)
-    const lineContext = settleBeforeNextLine ? new Proxy(c, {
+    const lineContext = settle ? new Proxy(c, {
       get(target, key) {
         const value = Reflect.get(target, key, target)
         if (key === 'executionCtx') return new Proxy(value, {
@@ -202,11 +229,29 @@ export async function runStockInCommit(c: InventoryContext, lines: StockInCommit
       },
     }) : c
     const result = await runLine(lineContext, line)
-    if (settleBeforeNextLine) await Promise.allSettled(pending)
-    if (result.code === 'stock_request_query_budget_exceeded') {
-      deferred = true
-      results.push({ ok: false, key: line?.key, error: STOCK_IN_DEFERRED_ERROR, code: STOCK_IN_DEFERRED_CODE })
-    } else results.push(result)
+    if (settle) await Promise.allSettled(pending)
+    return result
+  }
+
+  for (let index = 0; index < lines.length;) {
+    if (deferred || index >= cap) {
+      results.push({ ok: false, key: lines[index]?.key, error: STOCK_IN_DEFERRED_ERROR, code: STOCK_IN_DEFERRED_CODE })
+      index += 1
+      continue
+    }
+    const end = together ? groupEnd(lines, index, attempted) : index + 1
+    const group = lines.slice(index, end)
+    const settle = end < attempted
+    const answers = together && group.length > 1
+      ? await together(group.map((line) => () => attempt(line, settle)))
+      : [await attempt(group[0], settle)]
+    for (const [position, result] of answers.entries()) {
+      if (result.code === 'stock_request_query_budget_exceeded') {
+        deferred = true
+        results.push({ ok: false, key: group[position]?.key, error: STOCK_IN_DEFERRED_ERROR, code: STOCK_IN_DEFERRED_CODE })
+      } else results.push(result)
+    }
+    index = end
   }
   return results
 }
