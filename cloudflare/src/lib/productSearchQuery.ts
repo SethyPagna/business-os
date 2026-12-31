@@ -91,8 +91,8 @@ export interface ProductSearchQueryOptions {
   // order (see parseRankedIds). When present the typed text is not matched
   // again here; these ids become the match set and their order the rank.
   rankedIds?: RankedIds
-  // A search no id source reproduces (a word the hybrid, short-word or partial-word term reads) gets a candidate list that evaluates the predicate ONCE per statement (ProductSearchCandidates.cteSql) instead of the
-  // predicate form's one scan per use. Off, such a search has no candidate list and the statement text is the one it always was.
+  // For a caller whose statement reads the match set more than once: a search with a hybrid, short-word or partial-word term gets its list as a CTE (ProductSearchCandidates.cteSql), so the
+  // costly sources run once.
   sharedCandidateList?: boolean
 }
 
@@ -444,10 +444,8 @@ function buildProductSearchQueryFromGroups(
   }
 
   const matchClauses: string[] = []
-  // One id source per term of matchClauses that names its set by an index (see ProductSearchCandidates). The hybrid, short-word and partial-word terms combine several lookups with AND / OR and
-  // brand scans (some capped by an unordered LIMIT), so no source reproduces them exactly: a search that carries one keeps its predicate form (unsourced).
+  // One id source per term of matchClauses (see ProductSearchCandidates).
   const sources: string[] = []
-  let unsourced = false
 
   // 1. FTS5 word/prefix match over name (+sku/barcode unless titleOnly).
   const ftsMatch = buildFtsMatchExpression(termGroups, mode, titleOnly ? 'name' : PRODUCT_SEARCH_COLUMNS)
@@ -478,22 +476,27 @@ function buildProductSearchQueryFromGroups(
   if (hybridMatch) {
     Object.assign(params, hybridMatch.params)
     matchClauses.push(hybridMatch.sql)
-    unsourced = true
+    // LIMIT -1 keeps the test outside this list: SQLite would copy it into both arms and read every word's own list twice.
+    sources.push(`SELECT p.id AS id, NULL AS r FROM (${hybridMatch.outsideFtsIdsSql} LIMIT -1) p WHERE${skippingFtsIds('p.id', `${prefix}ftsQuery`)} AND ${hybridMatch.sql}`)
   }
 
   // 5. Sub-3-character words (FTS5's trigram tokenizer emits nothing below
   // 3 chars), name only, on the precomputed normalized column.
-  const shortWordMatch = buildShortWordFallbackClause(termGroups, mode, [nameNormalizedColumn], params, `${prefix}shortw`, true, visibleProducts)
-  if (shortWordMatch) {
-    matchClauses.push(shortWordMatch)
-    unsourced = true
-  }
+  const shortWordTest = (visibility: string | null) => buildShortWordFallbackClause(termGroups, mode, [nameNormalizedColumn], params, `${prefix}shortw`, true, visibility)
+  const shortWordMatch = shortWordTest(visibleProducts)
+  if (shortWordMatch) matchClauses.push(shortWordMatch)
 
   // 6. Long (4+ word) queries, partial-word, name only.
-  const partialMatch = buildPartialWordMatchClause(termGroups, mode, [nameNormalizedColumn], params, `${prefix}partialw`, 4, true, visibleProducts)
-  if (partialMatch) {
-    matchClauses.push(partialMatch)
-    unsourced = true
+  const partialWordTest = (visibility: string | null) => buildPartialWordMatchClause(termGroups, mode, [nameNormalizedColumn], params, `${prefix}partialw`, 4, true, visibility)
+  const partialMatch = partialWordTest(visibleProducts)
+  if (partialMatch) matchClauses.push(partialMatch)
+
+  // 5 and 6 are answered by no index: one pass over the catalogue finds both. The CASE asks whether the FTS term has the product only for a product that passes: a plain AND is asked first
+  // (the id is in the index the pass walks) and counts a second row read for every product.
+  const catalogueTests = [shortWordTest(null), partialWordTest(null)].flatMap((test) => (test ? [`(${test})`] : []))
+  if (catalogueTests.length) {
+    const passes = catalogueTests.join(' OR ')
+    sources.push(`SELECT p.id AS id, NULL AS r FROM products p WHERE ${visibleProducts} AND ${ftsMatch ? `CASE WHEN ${passes} THEN${skippingFtsIds('p.id', `${prefix}ftsQuery`)} ELSE 0 END` : `(${passes})`}`)
   }
 
   // 7. Exact barcode with leading zeros folded on both sides (the
@@ -535,15 +538,8 @@ function buildProductSearchQueryFromGroups(
   }
 
   const whereClause = matchClauses.length > 1 ? `(${matchClauses.join(' OR ')})` : matchClauses[0]
-  // The predicate itself, evaluated once over the catalogue: the same text and the same unordered LIMITs as the predicate form, so the same ids; the bm25 is the rank CTE's own.
-  const sharedCandidates: ProductSearchCandidates | undefined = unsourced && !titleOnly && options.sharedCandidateList
-    ? {
-      idsSql: `SELECT id, r FROM ${PRODUCT_SEARCH_SHARED_CANDIDATES}`,
-      matchRankSql: candidateRankSql,
-      cteSql: [rankCteSql, `${PRODUCT_SEARCH_SHARED_CANDIDATES} AS MATERIALIZED (SELECT p.id AS id, ${rankCteSql ? `${FTS_RANK_CTE_NAME}.bm25_rank` : 'NULL'} AS r FROM products p${rankCteSql ? ` LEFT JOIN ${FTS_RANK_CTE_NAME} ON ${FTS_RANK_CTE_NAME}.id = p.id` : ''} WHERE ${whereClause})`].filter(Boolean).join(',\n    '),
-      memberWhereSql: `p.id IN (SELECT id FROM ${PRODUCT_SEARCH_SHARED_CANDIDATES})`,
-    }
-    : undefined
+  const idsSql = unionAllCandidates(sources)
+  const shared = Boolean(options.sharedCandidateList && (hybridMatch || catalogueTests.length))
 
   return {
     hasSearchTerm: true,
@@ -551,7 +547,12 @@ function buildProductSearchQueryFromGroups(
     whereClause,
     matchRankSql,
     // A title-only search has no catch-all to avoid, and its two sources overlap on nearly every hit: the predicate form already reads each id once (measured: the candidate form read more).
-    candidates: unsourced || titleOnly ? sharedCandidates : { idsSql: unionAllCandidates(sources), matchRankSql: candidateRankSql },
+    candidates: titleOnly ? undefined : !shared ? { idsSql, matchRankSql: candidateRankSql } : {
+      idsSql: `SELECT id, r FROM ${PRODUCT_SEARCH_SHARED_CANDIDATES}`,
+      matchRankSql: candidateRankSql,
+      cteSql: `${PRODUCT_SEARCH_SHARED_CANDIDATES} AS MATERIALIZED (${idsSql})`,
+      memberWhereSql: `p.id IN (SELECT id FROM ${PRODUCT_SEARCH_SHARED_CANDIDATES})`,
+    },
     rankCteSql,
     matchTierSql: buildMatchTierSql(rawSearchText, params, {
       prefix, nameNormalizedColumn, nameColumn, barcodeColumn, includeBarcodeTier: !titleOnly,

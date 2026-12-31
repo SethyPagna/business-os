@@ -74,6 +74,11 @@ function getEntries(ctx) {
     ['products/search Products branch 1 low stock', `/api/products/search?${P}&branchId=1&stockState=low&sort=created_desc&include=branch_stock,images,batches,tagged_lots`],
     ['products/search POS page (name_asc, family, metadata=0)', `/api/products/search?page=1&pageSize=48&sort=name_asc&include=branch_stock,images,family&metadata=0&surface=pos&branchId=1`],
     ['products/search POS text', `/api/products/search?page=1&pageSize=48&query=cream&sort=name_asc&include=branch_stock,images,family&metadata=0&surface=pos&branchId=1`],
+    // A text of more words: every word by its index (nothing found costs next to nothing), a short word and a text of four words with one pass over the names.
+    ['products/search POS two words nothing found', '/api/products/search?page=1&pageSize=48&query=lip%20balm&sort=name_asc&include=branch_stock,images,family&metadata=0&surface=pos&branchId=1'],
+    ['products/search POS two words', '/api/products/search?page=1&pageSize=48&query=cream%20product&sort=name_asc&include=branch_stock,images,family&metadata=0&surface=pos&branchId=1'],
+    ['products/search POS word and short word', '/api/products/search?page=1&pageSize=48&query=cream%2012&sort=name_asc&include=branch_stock,images,family&metadata=0&surface=pos&branchId=1'],
+    ['products/search POS four words', '/api/products/search?page=1&pageSize=48&query=product%2012%20serum%20balm&sort=name_asc&include=branch_stock,images,family&metadata=0&surface=pos&branchId=1'],
     ['products/search Promotions discounted', '/api/products/search?promo=discounted&pageSize=100'],
     ['products/search by ids (after-write refetch)', '/api/products/search?page=1&pageSize=3&ids=1000,1001,1002&include=branch_stock,images,batches'],
     ['products/bootstrap POS first load', `/api/products/bootstrap?page=1&pageSize=48&sort=name_asc&include=branch_stock,images,family&metadata=0&surface=pos&branchId=1`],
@@ -89,6 +94,7 @@ function getEntries(ctx) {
     ['products/auto-merges/:productId', '/api/products/auto-merges/1000'], ['products/rename-impact', '/api/products/rename-impact?name=Product%200%20Serum'],
     ['products/bulk-delete-jobs/:id', '/api/products/bulk-delete-jobs/1'], ['products/merge-duplicates/preview', '/api/products/merge-duplicates/preview'],
     ['products/possible-duplicates (Conflicts)', '/api/products/possible-duplicates'],
+    ['products/possible-duplicates of the rows of a list', `/api/products/possible-duplicates?ids=${Array.from({ length: 50 }, (_, i) => 1000 + i).join(',')}`],
     // The "Keep both" rulings every product list reads to decide which unmerged twins keep the Duplicate tag: one covering-index SELECT over product_duplicate_dismissals per cache miss.
     ['products/duplicate-dismissals (twin tag rulings)', '/api/products/duplicate-dismissals'],
     ['products/data-gaps/counts (Conflicts badges)', '/api/products/data-gaps/counts'],

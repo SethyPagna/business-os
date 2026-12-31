@@ -477,12 +477,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "d6e7cddac00e",
-   "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\'), raw_page AS ( SE"
+   "7aba4413f116",
+   "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE (barcode LIKE ?1 ESCAPE '\\')), raw_page AS ( "
   ],
   [
-   "a9464b8b0281",
-   "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\') SELECT SUM(CASE W"
+   "e40ee889c61b",
+   "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE (barcode LIKE ?1 ESCAPE '\\')) SELECT SUM(CASE"
   ]
  ],
  "products-stock-ledger-search-a-in-page-1-ledger-filter-sets-off": [
@@ -505,12 +505,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "a9464b8b0281",
-   "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\') SELECT SUM(CASE W"
+   "e40ee889c61b",
+   "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE (barcode LIKE ?1 ESCAPE '\\')) SELECT SUM(CASE"
   ],
   [
-   "0970be4e2e93",
-   "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\'), raw_page AS ( SE"
+   "638d376e8c07",
+   "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE (barcode LIKE ?1 ESCAPE '\\')), raw_page AS ( "
   ]
  ],
  "products-stock-ledger-search-a-out-page-1-ledger-filter-sets-off": [
@@ -533,12 +533,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "a9464b8b0281",
-   "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\') SELECT SUM(CASE W"
+   "e40ee889c61b",
+   "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE (barcode LIKE ?1 ESCAPE '\\')) SELECT SUM(CASE"
   ],
   [
-   "fad1e23fc66e",
-   "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\'), raw_page AS ( SE"
+   "238a9b95eda6",
+   "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE (barcode LIKE ?1 ESCAPE '\\')), raw_page AS ( "
   ]
  ],
  "products-stock-ledger-search-885-matches-every-movement-page-1-ledger-filter-sets-off": [
@@ -561,12 +561,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "d6e7cddac00e",
-   "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\'), raw_page AS ( SE"
+   "eb617954a27c",
+   "WITH ledger_codes AS MATERIALIZED (SELECT rowid AS id FROM products_fts_code WHERE products_fts_code MATCH ?1 "
   ],
   [
-   "a9464b8b0281",
-   "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\') SELECT SUM(CASE W"
+   "abf35d39289d",
+   "WITH ledger_codes AS MATERIALIZED (SELECT rowid AS id FROM products_fts_code WHERE products_fts_code MATCH ?1 "
   ]
  ],
  "products-stock-ledger-search-885-last-page-1341-ledger-filter-sets-off": [
@@ -589,12 +589,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "d6e7cddac00e",
-   "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\'), raw_page AS ( SE"
+   "eb617954a27c",
+   "WITH ledger_codes AS MATERIALIZED (SELECT rowid AS id FROM products_fts_code WHERE products_fts_code MATCH ?1 "
   ],
   [
-   "a9464b8b0281",
-   "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\') SELECT SUM(CASE W"
+   "abf35d39289d",
+   "WITH ledger_codes AS MATERIALIZED (SELECT rowid AS id FROM products_fts_code WHERE products_fts_code MATCH ?1 "
   ]
  ],
  "products-stock-ledger-search-0000001000-one-product-page-1-ledger-filter-sets-off": [
@@ -617,12 +617,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "d6e7cddac00e",
-   "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\'), raw_page AS ( SE"
+   "eb617954a27c",
+   "WITH ledger_codes AS MATERIALIZED (SELECT rowid AS id FROM products_fts_code WHERE products_fts_code MATCH ?1 "
   ],
   [
-   "a9464b8b0281",
-   "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\') SELECT SUM(CASE W"
+   "abf35d39289d",
+   "WITH ledger_codes AS MATERIALIZED (SELECT rowid AS id FROM products_fts_code WHERE products_fts_code MATCH ?1 "
   ]
  ],
  "products-stock-ledger-supplier-45-all-page-1-ledger-filter-sets-and-ledger-keyset-on": [
@@ -645,12 +645,12 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "ecd53692eae6",
-   "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\'), raw_page AS ( SE"
+   "44b85a55daeb",
+   "WITH ledger_codes AS MATERIALIZED (SELECT rowid AS id FROM products_fts_code WHERE products_fts_code MATCH ?1 "
   ],
   [
-   "a9464b8b0281",
-   "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE barcode LIKE ?1 ESCAPE '\\') SELECT SUM(CASE W"
+   "abf35d39289d",
+   "WITH ledger_codes AS MATERIALIZED (SELECT rowid AS id FROM products_fts_code WHERE products_fts_code MATCH ?1 "
   ]
  ],
  "products-stock-ledger-supplier-45-all-deep-cursor-page-8-ledger-filter-sets-and-ledger-key": [

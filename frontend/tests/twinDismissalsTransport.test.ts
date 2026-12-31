@@ -134,7 +134,7 @@ assert.deepEqual(clustersListingProducts([clusters[0], clusters[0]], [1, 2]), [{
 
 // ---- the callers --------------------------------------------------------------------------------------------------------------------------------------
 const products = read('components/products/Products.tsx')
-assert.match(products, /await keepBothDuplicate\(extractDuplicateClusters\(duplicateClusters\), info,/, "Products' Keep both goes through keepBothDuplicate (tests/keepBothNarrow.test.ts runs it over the real sweep)")
+assert.match(products, /const clusters = extractDuplicateClusters\(await getPossiblySameProducts\(\)\)\s+await keepBothDuplicate\(clusters, info,/, "Products' Keep both goes through keepBothDuplicate (tests/keepBothNarrow.test.ts runs it over the real sweep)")
 assert.match(read('components/shared/twinDismissalsTransport.ts'), /await dismissProductClustersAndRefresh\(rulings\)/, 'in one call, so the rulings are re-read once')
 assert.ok(!/dismissProductClusterAndRefresh\(/.test(products), 'and Products never goes through the one-ruling call')
 assert.ok(!/dismissProductDuplicateCluster\(/.test(products), 'nor the bare transport')

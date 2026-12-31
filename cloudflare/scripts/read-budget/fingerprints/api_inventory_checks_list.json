@@ -447,8 +447,8 @@
    "SELECT key, value FROM settings WHERE key IN (?,?,?)"
   ],
   [
-   "3bbf039df805",
-   "WITH __fts_rank AS MATERIALIZED (SELECT rowid AS id, bm25(products_fts, 10, 10, 10, 4, 3, 1, 1, 1) AS bm25_ran"
+   "8d0bb86e07b2",
+   "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
   ],
   [
    "afb8f50bbe0e",
@@ -483,7 +483,7 @@
    "SELECT stamp AS token FROM inventory_population_token WHERE id = 1 AND NOT EXISTS (SELECT 1 FROM system_flags "
   ],
   [
-   "1d515ae75d4a",
+   "b3571b85f261",
    "WITH latest AS ( SELECT i.product_id AS product_id, i.state AS state, i.updated_at AS updated_at, s.approval_s"
   ],
   [

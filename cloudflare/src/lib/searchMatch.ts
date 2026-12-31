@@ -874,6 +874,9 @@ export function buildTrigramMatchExpression(groups: readonly string[][], mode: '
 // other.
 export interface HybridMatchResult {
   sql: string
+  // The ids of the products in which at least one word matches by a code or by the brand. A product the clause matches is either in here or matched by buildFtsMatchExpression of the
+  // same groups, mode and columns (every word through products_fts), so testing the clause on these few ids finds every match the word index does not.
+  outsideFtsIdsSql: string
   params: Record<string, string>
 }
 
@@ -887,6 +890,8 @@ export function buildHybridMatchClause(
   if (!groups.some((words) => words.length > 1)) return undefined
   const colPrefix = Array.isArray(column) ? `{${column.join(' ')}}:` : (column ? `${column}:` : '')
   const params: Record<string, string> = {}
+  const codeParams: string[] = []
+  const brandTests: string[] = []
   const groupExprs = groups.map((words, groupIndex) => {
     const wordExprs = words.map((word, wordIndex) => {
       const candidateForms = expandAliasCandidatesForFts(word)
@@ -922,12 +927,13 @@ export function buildHybridMatchClause(
       // trigram branch (barcode/sku only) can resolve the brand word on
       // their own, and this function's whole purpose is letting each word
       // in a group resolve via whichever branch actually works for it.
-      const brandClause = word.length >= 2
-        ? buildBrandCompactLeaf(word, params, `${paramPrefix}_${groupIndex}_${wordIndex}_brand`, productVisibilitySql)
-        : undefined
+      const brandTest = word.length >= 2 ? brandCompactTest(word, params, `${paramPrefix}_${groupIndex}_${wordIndex}_brand`) : undefined
+      if (brandTest) brandTests.push(brandTest)
+      const brandClause = brandTest ? `p.id IN (${brandCompactIdsSql(brandTest, productVisibilitySql)})` : undefined
       if (word.length < 3) return brandClause ? `(${ftsClause} OR ${brandClause})` : `(${ftsClause})`
       const triParam = `${paramPrefix}_${groupIndex}_${wordIndex}_tri`
       params[triParam] = word
+      codeParams.push(`@${triParam}`)
       const triClause = `p.id IN (SELECT rowid FROM products_fts_code WHERE products_fts_code MATCH @${triParam})`
       return brandClause ? `(${ftsClause} OR ${triClause} OR ${brandClause})` : `(${ftsClause} OR ${triClause})`
     })
@@ -935,7 +941,11 @@ export function buildHybridMatchClause(
   })
   const joiner = mode === 'OR' ? ' OR ' : ' AND '
   const sql = groupExprs.length > 1 ? groupExprs.map((expr) => `(${expr})`).join(joiner) : groupExprs[0]
-  return { sql: `(${sql})`, params }
+  const outsideFts = [
+    codeParams.length ? `SELECT rowid AS id FROM products_fts_code WHERE products_fts_code MATCH (${codeParams.join(" || ' OR ' || ")})` : '',
+    brandTests.length ? `SELECT id FROM (${brandCompactIdsSql(brandTests.join(' OR '), productVisibilitySql)})` : '',
+  ].filter(Boolean)
+  return { sql: `(${sql})`, params, outsideFtsIdsSql: outsideFts.join(' UNION ALL ') || 'SELECT NULL AS id WHERE 0' }
 }
 
 // --- Alias-aware LIKE clause building (routes/sales.ts, routes/returns.ts) --
@@ -1035,17 +1045,13 @@ export function buildHybridMatchClause(
 // of products that match, never a scan of every product per word.
 const BRAND_COMPACT_INDEX = 'idx_products_brand_compact'
 
-function buildBrandCompactLeaf(
-  word: string,
-  params: Record<string, unknown>,
-  paramKey: string,
-  productVisibilitySql: string,
-): string {
-  const match = buildBoundSubstringClause(word, [compactHaystackSql('v', true)], params, paramKey)
+const brandCompactTest = (word: string, params: Record<string, unknown>, paramKey: string): string => buildBoundSubstringClause(word, [compactHaystackSql('v', true)], params, paramKey)
+
+function brandCompactIdsSql(match: string, productVisibilitySql: string): string {
   const nextBrand = (condition: string) => `(SELECT MIN(brand_compact) FROM products INDEXED BY ${BRAND_COMPACT_INDEX} WHERE ${condition})`
-  return `p.id IN (WITH RECURSIVE brand_walk(v) AS (SELECT ${nextBrand('brand_compact IS NOT NULL')} UNION ALL SELECT ${nextBrand('brand_compact > brand_walk.v')} FROM brand_walk WHERE brand_walk.v IS NOT NULL), `
-    + `brand_hit AS MATERIALIZED (SELECT v FROM brand_walk WHERE v IS NOT NULL AND ${match}) `
-    + `SELECT p.id FROM brand_hit CROSS JOIN products p INDEXED BY ${BRAND_COMPACT_INDEX} ON p.brand_compact = brand_hit.v WHERE ${productVisibilitySql})`
+  return `WITH RECURSIVE brand_walk(v) AS (SELECT ${nextBrand('brand_compact IS NOT NULL')} UNION ALL SELECT ${nextBrand('brand_compact > brand_walk.v')} FROM brand_walk WHERE brand_walk.v IS NOT NULL), `
+    + `brand_hit AS MATERIALIZED (SELECT v FROM brand_walk WHERE v IS NOT NULL AND (${match})) `
+    + `SELECT p.id FROM brand_hit CROSS JOIN products p INDEXED BY ${BRAND_COMPACT_INDEX} ON p.brand_compact = brand_hit.v WHERE ${productVisibilitySql}`
 }
 
 // Standalone top-level clause for the common single-word case (buildHybrid
@@ -1067,7 +1073,7 @@ export function buildCompactBrandMatchClause(
     .map((words) => words.filter((word) => word.length >= 2))
     .filter((words) => words.length > 0)
     .map((words) => {
-      const wordClauses = words.map((word) => buildBrandCompactLeaf(word, params, `${paramKeyBase}_${idx++}`, productVisibilitySql))
+      const wordClauses = words.map((word) => `p.id IN (${brandCompactIdsSql(brandCompactTest(word, params, `${paramKeyBase}_${idx++}`), productVisibilitySql)})`)
       return wordClauses.length > 1 ? `(${wordClauses.join(' AND ')})` : wordClauses[0]
     })
   if (!groupExprs.length) return undefined
@@ -1104,6 +1110,7 @@ export function buildCompactBrandMatchClause(
 // on keeping the common case cheap). Exact, not capped: the scan runs once
 // per statement and used to end in LIMIT 200 with no ORDER BY, which
 // dropped matches silently.
+// With productVisibilitySql null the result is the bare test on the row p, for a caller that makes one pass over the catalogue for several tests (also in the short-word clause below).
 export function buildPartialWordMatchClause(
   groups: readonly string[][],
   mode: 'AND' | 'OR' | string,
@@ -1112,7 +1119,7 @@ export function buildPartialWordMatchClause(
   paramKeyBase: string,
   minGroupWords = 4,
   alreadyNormalizedCols = false,
-  productVisibilitySql = 'p.is_active = 1',
+  productVisibilitySql: string | null = 'p.is_active = 1',
 ): string | undefined {
   const eligibleGroups = groups.filter((words) => words.length >= minGroupWords)
   if (!eligibleGroups.length) return undefined
@@ -1125,7 +1132,8 @@ export function buildPartialWordMatchClause(
       const match = buildBoundSubstringClause(word, normalizedCols, params, key)
       return `(CASE WHEN (${match}) THEN 1 ELSE 0 END)`
     })
-    return `p.id IN (SELECT id FROM products p WHERE ${productVisibilitySql} AND (${hitTerms.join(' + ')}) >= ${threshold})`
+    const test = `(${hitTerms.join(' + ')}) >= ${threshold}`
+    return productVisibilitySql === null ? test : `p.id IN (SELECT id FROM products p WHERE ${productVisibilitySql} AND ${test})`
   })
   const joiner = mode === 'OR' ? ' OR ' : ' AND '
   return groupExprs.length > 1 ? groupExprs.map((expr) => `(${expr})`).join(joiner) : groupExprs[0]
@@ -1197,7 +1205,7 @@ export function buildShortWordFallbackClause(
   params: Record<string, unknown>,
   paramKeyBase: string,
   alreadyNormalizedCols = false,
-  productVisibilitySql = 'p.is_active = 1',
+  productVisibilitySql: string | null = 'p.is_active = 1',
 ): string | undefined {
   if (!groups.some((words) => words.some((word) => word.length < 3))) return undefined
   let idx = 0
@@ -1212,7 +1220,7 @@ export function buildShortWordFallbackClause(
   // subquery's own 'p' is a fresh, non-correlated scope (a plain lookup,
   // not referencing the outer row), so it can safely reuse the same alias
   // name the way the FTS/trigram IN-subqueries above it already do.
-  return `p.id IN (SELECT id FROM products p WHERE ${productVisibilitySql} AND (${combined}))`
+  return productVisibilitySql === null ? combined : `p.id IN (SELECT id FROM products p WHERE ${productVisibilitySql} AND (${combined}))`
 }
 
 export function buildLikeAliasClause(

@@ -32,8 +32,6 @@ function world(sourceEdits = {}) {
   })
 }
 const TEXTS = ['serum', 'rose', 'ser', 'ro', 'ក្រែមលាបមុខ', 'ក្រែម', 'éclat', 'eclat', '885', '8850000012', '88500000124', 'SKU77', 'rose serum', 'serum, rose', 'care', 'kit 3', 'zzzz', 'rose 5']
-// Two letters, and two words where one is short: no index answers them, so there is no list of matches to start from.
-const BY_ROW = ['ro', 'rose serum', 'kit 3', 'rose 5']
 const VIEWS = ['page=1&pageSize=20', 'page=2&pageSize=7&sort=name_desc', 'page=1&pageSize=24&sort=name_asc&surface=pos&branchId=1&include=branch_stock,images&familyMetadata=0', 'page=1&pageSize=50&sort=created_desc&include=branch_stock,images,batches,tagged_lots',
   'page=1&pageSize=20&sort=created_asc&brand=Alpha', 'page=1&pageSize=20&stockState=low&branchId=1', 'page=1&pageSize=20&promo=discounted', 'page=9&pageSize=20', 'page=1&pageSize=20&searchMode=OR', 'page=1&pageSize=20&initial=R']
 const LISTS = [...TEXTS.flatMap((text) => VIEWS.map((view) => `search?${view}&query=${encodeURIComponent(text)}`)), ...TEXTS.slice(0, 6).map((text) => `bootstrap?page=1&pageSize=24&surface=pos&metadata=0&query=${encodeURIComponent(text)}`)]
@@ -61,7 +59,7 @@ async function main() {
     if (after.some((sql) => LEAN.test(sql))) lean += 1
     if (off.json.total) found += 1
   }
-  assert.equal(lean, LISTS.filter((list) => !BY_ROW.some((text) => list.endsWith(`query=${encodeURIComponent(text)}`))).length, 'every list whose text the index answers took the new read')
+  assert.equal(lean, LISTS.length, 'every typed list took the new read')
   assert.ok(found > LISTS.length / 2, `${found} lists show something`)
   console.log(`ok  ${LISTS.length} typed lists (${found} with products): same bytes with the switch on and off, ${lean} of them by the new read`)
 

@@ -138,7 +138,7 @@ const GOLDEN = {
   name_desc: ['5cfd7a316dd7324efb075f2c6bd6c7813bce685e001b013962c9e7a1f085a715', 19005, 9940],
   q_serum: ['d5dd98c1e013aa176c12599482b4d4079335231b19da686648c20dd7c0ce91a9', 22331, 9580],
   q_serum_p2: ['ec517d38e2ea8d2301ebed5e9ee7eaaa6b45fda0758a4e9657e00e22a11ed11d', 22319, 9550],
-  q_multiword: ['854c57cf8e8d6f862d6d2ed1381d5676de914bbcf7134ee13afe37832c26f54e', 25361, 11170],
+  q_multiword: ['854c57cf8e8d6f862d6d2ed1381d5676de914bbcf7134ee13afe37832c26f54e', 25361, 2650],
   q_barcode: ['936de0e211bdd96a5fb257cfa4316098194dc7aa97469caa7a259b5dced633b0', 8384, 60],
   q_title_only: ['34718a4fab2177b11857424e1692f112f4c19d793f71c70eadcfb038e153215c', 11206, 4268], // a title-only text search keeps the predicate form (the candidate form read more on a name that matches most of the catalogue: its two sources overlap on every hit); ceiling = the 4,268 rows it reads at 6e8eed496, exactly: this shape runs the base form, so it must not read one row more. The earlier 3,120 was the candidate form.
   q_nothing: ['fe057055e890dbe518aa0da78e08378dcea953539f70223b09ea3d9e6649fdf6', 6309, 40],
@@ -159,7 +159,7 @@ const GOLDEN = {
   q_blank_child: ['a16ae90401a94e4969d40ba64b9b16d448fb255bf0c30553336da4c738acdecb', 16732, 6670],
   browse_p2: ['5112ee1a887a09675668101584deffae8670fe747753db8aab013e45452bceaa', 19023, 9960],
   q_khmer: ['e00de30a4b91e9c5f8bea30a835763cdb4160d3768afa9380d6c41c85407037d', 8438, 120],
-  q_khmer_serum: ['4d8e3f7297ebd0c0a6e0c5445a76acf9ce7bd23693fae422d7fd5686e9203f08', 12496, 4380],
+  q_khmer_serum: ['4d8e3f7297ebd0c0a6e0c5445a76acf9ce7bd23693fae422d7fd5686e9203f08', 12496, 60],
   q_inactive_member: ['fe057055e890dbe518aa0da78e08378dcea953539f70223b09ea3d9e6649fdf6', 14583, 6550],
   q_inactive_parent_child: ['e0229781b88aa2d106998e6cbb9d960175c2005c2ecf1d37e76e307dff6b0bdb', 16790, 6770],
   by_ids_inactive: ['baa318bdadeea378fcf267bf681a8f57c6a38dc5d18aed55a4c6c417c79458b7', 4204, 110],
@@ -263,12 +263,12 @@ async function main() {
     console.log('PASS one family statement per page; count only when the page is past the end')
 
     // 2b. Typed text and long ranked-id lists rank from the ids the search names (__cand), so the catalogue is not walked to test the search predicate on every product: a search that
-    // matches little reads little (before, every typed search read every active product: ~2,000 rows here whatever the text matched). Searches with a hybrid, short-word or partial-word
-    // term (several words, one or two letters) keep the predicate form.
+    // matches little reads little (before, every typed search read every active product: ~2,000 rows here whatever the text matched), also with several words. A title-only search
+    // keeps the predicate form.
     const candidateStatements = log => log.filter(entry => /\b__cand\b/.test(entry.sql))
-    for (const label of ['q_serum', 'q_serum_p2', 'q_barcode', 'q_khmer', 'q_nothing', 'q_retired', 'q_page_past_end', 'rank_ids_320', 'q_substring', 'q_balm_promoted', 'q_100_discounted', 'pos_text_48', 'products_text_default', 'rank_ids_1500_p16', 'comma_or', 'q_upc_a', 'q_upc_e', 'q_upc_short'])
+    for (const label of ['q_multiword', 'q_child_sku', 'q_blank_child', 'q_khmer_serum', 'q_serum', 'q_serum_p2', 'q_barcode', 'q_khmer', 'q_nothing', 'q_retired', 'q_page_past_end', 'rank_ids_320', 'q_substring', 'q_balm_promoted', 'q_100_discounted', 'pos_text_48', 'products_text_default', 'rank_ids_1500_p16', 'comma_or', 'q_upc_a', 'q_upc_e', 'q_upc_short'])
       assert.ok(candidateStatements(out[label].log).length >= 1, `${label} ranks from its candidate ids`)
-    for (const label of ['q_title_only', 'q_multiword', 'q_child_sku', 'q_blank_child', 'q_khmer_serum', 'browse', 'by_ids', 'rank_ids'])
+    for (const label of ['q_title_only', 'browse', 'by_ids', 'rank_ids'])
       assert.equal(candidateStatements(out[label].log).length, 0, `${label} keeps the predicate form`)
     assert.ok(out.q_nothing.rows < 60 && out.q_barcode.rows < 100 && out.q_khmer.rows < 200, `a search that matches little reads little: ${out.q_nothing.rows}, ${out.q_barcode.rows}, ${out.q_khmer.rows}`)
     assert.ok(out.q_serum.rows < 0.8 * GOLDEN.q_serum[1], 'a common word reads far less than the 04ab054cb statement')

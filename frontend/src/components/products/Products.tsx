@@ -90,7 +90,7 @@ import { useIsPageActive } from '../shared/pageActivity'
 import PendingReviewSync from '../shared/PendingReviewSync'
 import PendingReviewTag from '../shared/PendingReviewTag'
 import { noteQueuedForReview } from '../../utils/pendingReviewTargets.ts'
-import { buildProductCategorySections } from '../../utils/productGrouping.ts'
+import { buildProductCategorySections, toProductId } from '../../utils/productGrouping.ts'
 import { useTwinDismissals } from '../shared/useTwinDismissalsLoader.ts'
 import { hideZeroStockGroupedChildRows, startsCollapsedGroup } from '../../utils/productGroupVisibility.ts'
 import { useActionHistory } from '../../utils/actionHistory.ts'
@@ -3497,39 +3497,44 @@ function ProductsFullEditor() {
   }
 
   // --- Exact-duplicate (same barcode + same name) flagging for list rows ---
-  // (user spec item #3). Reuses the SAME server sweep the Duplicates review
-  // tab renders (GET /api/products/possible-duplicates) as the single source
-  // of truth, refined to the members that also share a name. The sweep covers
-  // the WHOLE catalog, so a page turn, search or filter cannot change its
-  // answer: it runs once per products sync generation (a product edited,
-  // merged or deleted anywhere broadcasts 'products'), not once per loaded
-  // page. It waits for a non-empty list and for this page to be active.
+  // (user spec item #3). The server answers for the products of this list the
+  // same-barcode groups the Duplicates review tab lists (GET /api/products/
+  // possible-duplicates?ids=), refined here to the members that also share a
+  // name. Each product is asked once per products sync generation (a product
+  // edited, merged or deleted anywhere broadcasts 'products'), so a page turn or
+  // a search asks only for the rows it brings. It waits for this page to be active.
   // Gated by the same permission as the Duplicates tab and the merge tool.
   const [duplicateScanGeneration, setDuplicateScanGeneration] = useState(0)
-  const scannedDuplicateGenerationRef = useRef(-1)
+  const duplicateScanRef = useRef<{ generation: number; ids: Set<number>; clusters: unknown[] } | null>(null)
+  // Asked through the state, so the answer is for the rows on screen then, also when the page was turned meanwhile.
+  const askForTwinsAgain = useCallback(() => setDuplicateScanGeneration((generation) => generation + 1), [])
   useEffect(() => {
     if (!syncChannelTs || syncChannelReason === 'cache-refresh' || syncChannelName !== 'products') return
-    setDuplicateScanGeneration((generation) => generation + 1)
-  }, [syncChannelName, syncChannelReason, syncChannelTs])
+    askForTwinsAgain()
+  }, [askForTwinsAgain, syncChannelName, syncChannelReason, syncChannelTs])
 
-  const refreshDuplicateClusters = useCallback(async (fresh = false) => {
-    if (!canMergeDuplicates) { setDuplicateClusters([]); return }
+  const refreshDuplicateClusters = useCallback(async () => {
+    if (!canMergeDuplicates) { duplicateScanRef.current = null; setDuplicateClusters([]); return }
+    if (duplicateScanRef.current?.generation !== duplicateScanGeneration) duplicateScanRef.current = { generation: duplicateScanGeneration, ids: new Set(), clusters: [] }
+    const scan = duplicateScanRef.current
+    const ids = products.map((product) => toProductId(product.id)).filter((id) => id > 0 && !scan.ids.has(id))
+    if (!ids.length) return
+    for (const id of ids) scan.ids.add(id)
     try {
-      const payload = await getPossiblySameProducts({ fresh })
-      setDuplicateClusters(extractDuplicateClusters(payload))
+      const payload = await getPossiblySameProducts({ ids })
+      if (duplicateScanRef.current !== scan) return
+      scan.clusters.push(...extractDuplicateClusters(payload))
+      setDuplicateClusters([...scan.clusters])
     } catch {
+      for (const id of ids) scan.ids.delete(id)
       // Non-fatal: flags simply don't appear this pass. The Duplicates tab
       // stays the authoritative review surface and shows its own error.
     }
-  }, [canMergeDuplicates])
+  }, [canMergeDuplicates, duplicateScanGeneration, products])
 
-  const hasLoadedProducts = products.length > 0
   useEffect(() => {
-    if (!canMergeDuplicates) { scannedDuplicateGenerationRef.current = -1; setDuplicateClusters([]); return }
-    if (!isActive || !hasLoadedProducts || scannedDuplicateGenerationRef.current === duplicateScanGeneration) return
-    scannedDuplicateGenerationRef.current = duplicateScanGeneration
-    void refreshDuplicateClusters()
-  }, [canMergeDuplicates, duplicateScanGeneration, hasLoadedProducts, isActive, refreshDuplicateClusters])
+    if (isActive || !canMergeDuplicates) void refreshDuplicateClusters()
+  }, [canMergeDuplicates, isActive, refreshDuplicateClusters])
 
   const exactDuplicateIndex = useMemo(
     () => (canMergeDuplicates
@@ -3560,13 +3565,13 @@ function ProductsFullEditor() {
       if (!merged) return
       notify(t('product_duplicate_merged') || 'Merged — stock, received-date records and images were carried onto the kept product')
       await load(true)
-      await refreshDuplicateClusters(true)
+      askForTwinsAgain()
     } catch (e) {
       notify(getErrorMessage(e, t('merge_duplicate_failed') || 'Could not merge these records'), 'error')
     } finally {
       setDupResolverBusyKey(null)
     }
-  }, [dupResolverBusyKey, load, mergeWithChoice, notify, refreshDuplicateClusters, t])
+  }, [askForTwinsAgain, dupResolverBusyKey, load, mergeWithChoice, notify, t])
 
   // "Keep both": dismiss the pair's barcode cluster (these are genuinely different items), the false-positive escape hatch, and nothing else: a name or leading-zero ruling is keyed
   // wider than the pair and would silence rows the person never chose (keepBothPlan). When a name or leading-zero cluster still lists two or more of the group, the toast says it is still
@@ -3575,13 +3580,15 @@ function ProductsFullEditor() {
     if (dupResolverBusyKey) return
     setDupResolverBusyKey(info.key)
     try {
-      await keepBothDuplicate(extractDuplicateClusters(duplicateClusters), info, notify, t, () => refreshDuplicateClusters(true))
+      // The toast says whether another group still lists the pair, so this one needs every group.
+      const clusters = extractDuplicateClusters(await getPossiblySameProducts())
+      await keepBothDuplicate(clusters, info, notify, t, async () => askForTwinsAgain())
     } catch (e) {
       notify(getErrorMessage(e, t('dismiss_duplicate_failed') || 'Could not update this duplicate'), 'error')
     } finally {
       setDupResolverBusyKey(null)
     }
-  }, [dupResolverBusyKey, duplicateClusters, notify, refreshDuplicateClusters, t])
+  }, [askForTwinsAgain, dupResolverBusyKey, notify, t])
 
   // Review-before-delete cleanup for products that have sat at 0 stock
   // across every branch for a while (progress.md part 91's spec, built

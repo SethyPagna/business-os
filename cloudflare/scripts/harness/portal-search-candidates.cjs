@@ -65,18 +65,18 @@ const OLD = [
 ]
 const MUTANTS = {
   'a family keeps its non-matching rows (member rule = the search-free WHERE)': [{ file: 'routes/portal.ts', from: "familyMemberBaseWhereSql: candidateRead.memberWhere.join(' AND ')", to: "familyMemberBaseWhereSql: candidateRead.where.join(' AND ')" }],
-  'the shared list joins its words by OR (union) instead of AND': [{ file: 'lib/productSearchQuery.ts', from: 'WHERE ${whereClause})`]', to: 'WHERE ${whereClause.split(" AND ").join(" OR ")})`]' }],
+  'the shared list joins its words by OR (union) instead of AND': [{ file: 'lib/searchMatch.ts', from: "wordExprs.join(' AND ')})` : wordExprs[0]\n  })\n  const joiner = mode === 'OR' ? ' OR ' : ' AND '\n  const sql = ", to: "wordExprs.join(' OR ')})` : wordExprs[0]\n  })\n  const joiner = mode === 'OR' ? ' OR ' : ' AND '\n  const sql = " }],
   'the shared list is every product (page and rail not restricted to the candidates)': [{ file: 'lib/productSearchQuery.ts', from: 'idsSql: `SELECT id, r FROM ${PRODUCT_SEARCH_SHARED_CANDIDATES}`', to: 'idsSql: `SELECT id, NULL AS r FROM products`' }],
   'the page rows admit a family member the list does not name (member term = 1 = 1)': [{ file: 'lib/productSearchQuery.ts', from: 'memberWhereSql: `p.id IN (SELECT id FROM ${PRODUCT_SEARCH_SHARED_CANDIDATES})`', to: 'memberWhereSql: `1 = 1`' }],
-  'a cap is put back on the brand leaf (LIMIT 150): the leaf must not truncate its matches': [{ file: 'lib/searchMatch.ts', from: 'ON p.brand_compact = brand_hit.v WHERE ${productVisibilitySql})`', to: 'ON p.brand_compact = brand_hit.v WHERE ${productVisibilitySql} LIMIT 150)`' }],
-  'a cap is put back on the brand leaf, reordered (ORDER BY id DESC LIMIT 200)': [{ file: 'lib/searchMatch.ts', from: 'ON p.brand_compact = brand_hit.v WHERE ${productVisibilitySql})`', to: 'ON p.brand_compact = brand_hit.v WHERE ${productVisibilitySql} ORDER BY p.id DESC LIMIT 200)`' }],
+  'a cap is put back on the brand leaf (LIMIT 150): the leaf must not truncate its matches': [{ file: 'lib/searchMatch.ts', from: 'ON p.brand_compact = brand_hit.v WHERE ${productVisibilitySql}`', to: 'ON p.brand_compact = brand_hit.v WHERE ${productVisibilitySql} LIMIT 150`' }],
+  'a cap is put back on the brand leaf, reordered (ORDER BY id DESC LIMIT 200)': [{ file: 'lib/searchMatch.ts', from: 'ON p.brand_compact = brand_hit.v WHERE ${productVisibilitySql}`', to: 'ON p.brand_compact = brand_hit.v WHERE ${productVisibilitySql} ORDER BY p.id DESC LIMIT 200`' }],
   'the rail inside the page statement counts one per letter': [{ file: 'lib/familyPagination.ts', from: "json_object('value', value, 'count', count)", to: "json_object('value', value, 'count', 1)" }],
   'an empty page is taken to carry an empty rail even under a letter filter': [{ file: 'routes/portal.ts', from: "&& !postFilterClauses.length && where.join(' AND ') === initialsWhere.join(' AND ')", to: '' }],
   'the rail in the page statement reads a list of its own (every product)': [{ file: 'routes/portal.ts', from: "FROM ${initialsCandidates ? `(${initialsCandidates.idsSql}) ${PRODUCT_SEARCH_CANDIDATE_ALIAS} CROSS JOIN", to: "FROM ${initialsCandidates ? `(SELECT id, NULL AS r FROM products) ${PRODUCT_SEARCH_CANDIDATE_ALIAS} CROSS JOIN" }],
-  'the bm25 rank taken from a different full-text query': [{ file: 'lib/productSearchQuery.ts', from: 'bm25_rank FROM products_fts WHERE products_fts MATCH @${prefix}ftsQuery)`', to: "bm25_rank FROM products_fts WHERE products_fts MATCH 'serum')`" }],
+  'the bm25 rank taken from a different full-text query': [{ file: 'lib/productSearchQuery.ts', from: '} AS r FROM products_fts WHERE products_fts MATCH @${prefix}ftsQuery', to: "} + 100.0 * (rowid % 2) AS r FROM products_fts WHERE products_fts MATCH @${prefix}ftsQuery" }],
   'the ranking loses the bm25 rank': [{ file: 'routes/portal.ts', from: 'matchRankSql: candidateRead ? candidateRead.matchRankSql : filters.matchRankSql', to: 'matchRankSql: candidateRead ? "0" : filters.matchRankSql' }],
   'the candidate ranking drops the stock and brand filters': [{ file: 'routes/portal.ts', from: "whereSql: candidateRead ? `WHERE ${candidateRead.where.join(' AND ')}` : whereSql", to: "whereSql: candidateRead ? 'WHERE p.is_active = 1' : whereSql" }],
-  'the past-end flag ignored (the first family leaks as a page row)': [{ file: 'lib/familyPagination.ts', from: 'if (Number(rows[0]?.__past_end) === 1) rows = []', to: '' }],
+  'the past-end flag ignored (the first family leaks as a page row)': [{ file: 'lib/familyPagination.ts', from: 'if (answeredPastEnd) rows = []', to: '' }],
   'the family total taken from the page instead of the ranking': [{ file: 'lib/familyPagination.ts', from: 'let total = Number(rows[0]?.__family_total) || 0', to: 'let total = rows.length' }],
   'the facet rail drops the stock, brand and active filters': [{ file: 'routes/portal.ts', from: "(initialsCandidates ? initialsCandidates.where : initialsWhere).join(' AND ')", to: "(initialsCandidates ? ['1 = 1'] : initialsWhere).join(' AND ')" }],
   'the facet rail forgets the search (every active product counted)': [{ file: 'routes/portal.ts', from: "(initialsCandidates ? initialsCandidates.where : initialsWhere).join(' AND ')", to: "(initialsCandidates ? initialsWhere.filter((term) => term.includes('is_active')) : initialsWhere).join(' AND ')" }],
@@ -187,9 +187,10 @@ async function runAll(patches, queries = QUERIES, settings = SETTINGS) {
   for (const [settingName, rows] of Object.entries(settings)) {
     raw.exec("DELETE FROM settings WHERE key LIKE 'customer_portal_%'")
     for (const [key, value] of rows) raw.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(key, value)
+    const log = []
+    const route = world.loadPortal({ patches, log })
     for (const [name, qs] of Object.entries(queries)) {
-      const log = []
-      const route = world.loadPortal({ patches, log })
+      log.length = 0
       const res = await world.get(route, `/catalog/products/search${qs}`)
       out[`${settingName}/${name}`] = { status: res.status, body: res.body, candidateForm: log.some((sql) => sql.includes('page_candidates') && sql.includes('__cand')), railOnCandidates: log.some((sql) => sql.includes('GROUP BY value') && sql.includes('__cand')), counted: log.some((sql) => sql.includes('SELECT COUNT(*) AS count FROM families')), sentinel: log.some((sql) => sql.includes('__past_end')), sharedPage: log.some((sql) => sql.includes('page_candidates') && sql.includes('__search_cand')), sharedRail: log.some((sql) => sql.includes('GROUP BY value') && sql.includes('__search_cand') && !sql.includes('page_candidates')), railInPage: log.some((sql) => sql.includes('page_rail')) }
     }
@@ -302,7 +303,7 @@ async function mutantPart(labels) {
       const diff = differences(before, mutated)
       red = diff.length > 0
       note = `${diff.length} bodies differ`
-    } catch (error) { red = true; note = `throws: ${String(error && error.message).slice(0, 60)}` }
+    } catch (error) { red = !/^mutant anchor/.test(String(error && error.message)); note = `throws: ${String(error && error.message).slice(0, 60)}` }
     if (!red) survivors.push(label)
     console.log(`${red ? 'RED  ' : 'GREEN'} mutant: ${label} (${note})`)
   }

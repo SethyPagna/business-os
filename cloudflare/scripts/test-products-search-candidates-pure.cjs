@@ -98,8 +98,15 @@ add('Quill Pot', { sku: 'QUILL-5' }); add('Quill Plume Silk Feather Stand Large 
 add('Plume Ink', { sku: 'PLUME-9', barcode: 'PLUME-9' }); add('Plume', { sku: 'XP-1', barcode: '77700001' }); add('Plume Silk Feather Quill Set Large Gift', { sku: 'XP-2', barcode: 'PLUME-2' })
 const zeds = ['Zed Tonic Aa', 'Zed Tonic Ab', 'zed tonic ab', 'Zed Tonic Ac']; zeds.forEach((n) => add(n))   // equal bm25: only name and key decide
 for (let i = 0; i < 12; i += 1) add('', { id: i < 6 ? 9990 + i : 10001 + i, barcode: `88800${i}` })                    // blank-named ties; 'id:10001' sorts before 'id:9990' as text
+// Hits only a longer text's own sources find: one word by the brand alone (written with dots), by a code from its middle, or by neither index but as a part of the name.
+add('Velvet Blush Stick', { brand: 'e.l.f.' }); add('Velvet Blush Pot', { brand: 'e.l.f.', active: 0 }); add('Velvet Blush Duo', { brand: 'Elfin' }); add('Elf Velvet Blush', { brand: 'e.l.f.' })
+add('Mac Velvet Lipstick', { barcode: '6923644012345' }); add('Mac Velvet Pencil', { sku: 'QX-0129' }); add('Velvet Primer 012', { brand: 'M.A.C' }); add('Primer', { brand: 'M.A.C', barcode: '70120707012' })
+const KHMER = String.fromCodePoint(0x1780, 0x17d2, 0x179a, 0x17c2, 0x1798), KHMER_2 = String.fromCodePoint(0x179f, 0x17b6, 0x1794, 0x17ca, 0x17bc)
+add(`${KHMER} ${KHMER_2}`, { brand: 'e.l.f.' }); add(`${KHMER} 50ml`); add(`${KHMER}${KHMER_2} 100ml`, { brand: KHMER_2 }); add(`${KHMER_2}`, { barcode: '6923644012999' })
+add('Soft Night Repair Eye Balm 15ml'); add('Night Repair Balm 50ml', { brand: 'Soft' }); add('Softnight Repairing Eyebalm'); add('Repair Eye Night Lotion', { active: 0 }); add('Crème Brûlée Lip Oil 5ml'); add('Shade O8Y Lip Oil'); add("L'Oréal Night Oil")
 add('Dup Family', { barcode: '8851111111111' }); add('Dup Family', { barcode: '8851111111112', active: 0 })
 seedStockFixture(raw, () => raw.exec("UPDATE products SET name_key = lower(trim(name)) WHERE COALESCE(name_key, '') = ''"))
+for (const row of raw.prepare('SELECT id, brand FROM products').all()) raw.prepare('UPDATE products SET brand_compact = ? WHERE id = ?').run(base.searchMatch.compactSearchText(row.brand), row.id)
 const ACTIVE = raw.prepare('SELECT COUNT(*) AS n FROM products WHERE is_active = 1').get().n
 assert.ok(ACTIVE > 140, `fixture has ${ACTIVE} active products`)
 
@@ -130,7 +137,7 @@ async function run(mod, form, term, { page = 1, pageSize = 20, sort = 'name_asc'
 }
 
 const rankIdList = (n, step) => Array.from(new Set(Array.from({ length: n }, (_, i) => 1000 + ((i * step) % 140))))
-// [term, options]: single-token searches take the candidate form; the rest must keep the predicate form (and still agree).
+// [term, options]
 const QUERIES = [
   ['glow', {}], ['glow', { page: 2, pageSize: 7 }], ['glow', { sort: 'name_desc' }], ['glow', { sort: 'created_desc', pageSize: 5, page: 3 }], ['glow', { pageSize: 1, page: 4 }], ['glow', { page: 999 }], ['glow', { pageSize: 150 }],
   ['glow', { extraWhere: ["p.brand = 'GlowCo'"] }], ['glow', { extraWhere: ['p.discount_enabled = 1'] }], ['glow', { titleOnly: true }], ['glow', { mode: 'OR' }],
@@ -148,7 +155,12 @@ const QUERIES = [
   ['zorbit', { sort: 'created_desc' }], ['zorbit', { sort: 'created_desc', titleOnly: true }], ['zorbit', { sort: 'name_asc' }],     // a parent-keyed family against another, by newest row
   ['quill', {}], ['quill', { sort: 'created_desc' }], ['plume', {}], ['plume', { page: 2, pageSize: 2 }], ['xq', {}], ['quill plume', {}], ['quill,plume', { mode: 'OR' }], ['quill,plume', { mode: 'OR', pageSize: 3, page: 2 }], ['quill', { pageSize: 2 }],   // weights: hits in the name, the sku and the barcode compete
   ['dup', {}], ['family', {}], ['zzzqqq', {}], ['zzzqqq', { page: 3 }], ['0', {}],
-  ['glow lotion', {}], ['rose glow', {}], ['ro', {}], ['g', {}], ['ro ma', { mode: 'OR' }], ['glow rose item serum', {}],  // hybrid / short-word / partial-word: predicate form
+  ['glow lotion', {}], ['rose glow', {}], ['ro', {}], ['g', {}], ['ro ma', { mode: 'OR' }], ['glow rose item serum', {}],
+  ['elf blush', {}], ['blush elf', { sort: 'created_desc' }], ['elf velvet blush', {}], ['elf zzzqqq', {}], ['elf,mac', { mode: 'OR' }], ['velvet elf,mac pencil', { mode: 'OR' }], ['velvet elf,mac pencil', {}], ['elf blush,velvet', {}],   // the brand source
+  ['mac 012', {}], ['mac 0129', {}], ['012 velvet', {}], ['primer 012', {}], ['364401 lipstick', {}], ['velvet 3644,mac', {}],                                                        // the code source
+  ['ml', {}], ['ml', { pageSize: 2, page: 2 }], ['oil 5', {}], ['ip oil', {}], ['li oi', {}], ['oil ml', { mode: 'OR' }], ['50 ml', {}], ['08y', {}], ['o8y oil', {}], ['creme lip oil', {}], ["l'oreal oil", {}],
+  ['night repair eye balm', {}], ['night repair eye zzzq', {}], ['soft night repair ey', {}], ['soft night repair zq', {}], ['night repair eye balm,oil', { mode: 'OR' }], ['repair eye balm lotion night', { sort: 'created_desc' }], ['glow rose item serum', { pageSize: 5, page: 3 }],
+  [KHMER, {}], [`${KHMER} ${KHMER_2}`, {}], [`${KHMER_2} elf`, {}], [`${KHMER} 50`, {}], [`${KHMER} 100ml`, {}],
   ['', { rankIds: rankIdList(40, 7) }], ['', { rankIds: rankIdList(140, 3), pageSize: 10, page: 4 }], ['', { rankIds: [1011, 1012, 1013].concat(rankIdList(30, 11)), sort: 'name_desc' }],
 ]
 
@@ -175,11 +187,33 @@ const check = async (name, fn) => { await fn(); passed += 1; console.log(`PASS $
     candidates.forEach((json, index) => assert.equal(json, reference[index], `query ${JSON.stringify(QUERIES[index])} differs`))
   })
 
-  await check('the comparison is not vacuous: most queries return rows, the candidate form is used for the single-token searches, and ties and families are present', async () => {
+  await check('RANDOM TEXTS: 400 texts put together from parts of the catalogue answer alike in both forms', async () => {
+    let seed = 20261231
+    const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n }
+    const pieces = raw.prepare('SELECT name, brand, barcode, sku FROM products').all().flatMap((r) => [r.name, r.name, r.brand, r.barcode, r.sku]).filter(Boolean).flatMap((s) => String(s).split(/\s+/)).filter(Boolean)
+    const part = () => { const piece = [...pieces[rnd(pieces.length)]]; const from = rnd(3) ? 0 : rnd(piece.length); return piece.slice(from, from + 1 + rnd(rnd(2) ? piece.length : 4)).join('') }
+    let hits = 0, listed = 0
+    for (let i = 0; i < 400; i += 1) {
+      const text = Array.from({ length: 1 + rnd(5) }, part).join(rnd(6) ? ' ' : ',')
+      const o = { mode: rnd(5) ? 'AND' : 'OR', sort: Object.keys(TAILS)[rnd(3)], pageSize: 1 + rnd(12), page: 1 + rnd(3) }
+      const old = await run(base, 'predicate', text, o), now = await run(base, 'candidates', text, o)
+      assert.equal(JSON.stringify(now.result), JSON.stringify(old.result), `${JSON.stringify(text)} ${JSON.stringify(o)} differs`)
+      if (old.result.total) hits += 1
+      if (now.q.candidates) listed += 1
+    }
+    assert.ok(hits > 200 && listed > 380, `${hits} texts found something, ${listed} used a list`)
+  })
+
+  await check('the comparison is not vacuous: most queries return rows, the candidate form is used for every search but the title-only ones, and ties and families are present', async () => {
     const parsed = reference.map((json) => JSON.parse(json))
     assert.ok(parsed.filter((r) => r.items.length > 0).length >= QUERIES.length - 8, 'most probes return rows')
     assert.ok(used.length >= 35, `candidate form used for ${used.length} queries`)
-    for (const term of ['glow lotion', 'rose glow', 'ro', 'g', 'glow rose item serum']) assert.ok(unused.includes(term), `${term} keeps the predicate form`)
+    assert.deepEqual([...new Set(unused)].sort(), ['glow', 'zorbit', 'zzbarcode'], 'only the title-only searches keep the predicate form')
+    const found = (term) => JSON.parse(reference[QUERIES.findIndex(([t]) => t === term)]).items.map((r) => r.name).sort()
+    assert.deepEqual(found('elf blush'), ['Elf Velvet Blush', 'Velvet Blush Duo', 'Velvet Blush Stick'], 'a brand written with dots is found, its inactive product is not')
+    assert.deepEqual(found('mac 0129'), ['Mac Velvet Pencil'], 'a code from the middle of a sku is found together with a word')
+    assert.deepEqual(found('elf zzzqqq'), [], 'a word nothing holds finds nothing')
+    assert.ok(found('night repair eye zzzq').includes('Softnight Repairing Eyebalm'), 'three of four words as parts of a name are enough')
     const zed = JSON.parse(reference[QUERIES.findIndex(([t, o]) => t === 'zed' && !o.page)])
     assert.equal(zed.total, 3, '"zed": four rows, one family sharing a name key (zed tonic ab twice)')
     const mega = JSON.parse(reference[QUERIES.findIndex(([t]) => t === '8850005000002')])
@@ -222,10 +256,10 @@ const check = async (name, fn) => { await fn(); passed += 1; console.log(`PASS $
     }
   })
 
-  await check('SHAPE: compounds stay within 5 terms, the hybrid / short-word / partial-word searches have no candidate list, ranked ids are driven by json_each, the alias is pinned', async () => {
+  await check('SHAPE: compounds stay within 5 terms, also with a hybrid, a short word and a partial word, ranked ids are driven by json_each, the alias is pinned', async () => {
     assert.equal(base.PRODUCT_SEARCH_CANDIDATE_ALIAS, '__cand')
     assert.ok(/const CANDIDATE_ALIAS = '__cand'/.test(sources('src/lib/familyPagination.ts')), 'familyPagination spells the same alias')
-    for (const term of ['glow', '8850004001', '042100005264', 'cream', 'zzbarcode']) {
+    for (const term of ['glow', '8850004001', '042100005264', 'cream', 'zzbarcode', 'glow lotion', 'ro', 'g', 'rose glow item serum', 'ab', 'rose glow item 12', 'elf blush,mac 012']) {
       const q = base.buildProductSearchQuery(term, {}, { catalogOnly: true })
       assert.ok(q.candidates, `${term} has a candidate list`)
       assert.ok(!/__fts_rank/.test(q.candidates.idsSql) && !/__fts_rank/.test(q.candidates.matchRankSql || ''), 'no rank CTE in the candidate form')
@@ -233,7 +267,6 @@ const check = async (name, fn) => { await fn(); passed += 1; console.log(`PASS $
       const depthTerms = (sql) => { let max = 0; let depth = 0; const counts = [0]; for (const part of sql.split(/(\(|\)|\bUNION ALL\b|\bUNION\b)/i)) { if (part === '(') { depth += 1; counts[depth] = 0 } else if (part === ')') { max = Math.max(max, counts[depth] + 1); depth -= 1 } else if (/^UNION/i.test(part)) counts[depth] += 1 } return Math.max(max, counts[0] + 1) }
       assert.ok(depthTerms(q.candidates.idsSql) <= 5, `${term}: a compound has more than 5 terms`)
     }
-    for (const term of ['glow lotion', 'ro', 'g', 'rose glow item serum', 'ab']) assert.equal(base.buildProductSearchQuery(term, {}, { catalogOnly: true }).candidates, undefined, `${term}: unsourced`)
     const ranked = base.buildProductSearchQuery('', {}, { rankedIds: base.parseRankedIds('4,5,6', '013'), catalogOnly: true })
     assert.ok(/json_each\(@rankIdList\)/.test(ranked.candidates.idsSql) && ranked.candidates.matchRankSql === ranked.matchRankSql)
     assert.equal(base.buildProductSearchQuery('', {}, { rankedIds: { ids: [], tiers: [] }, catalogOnly: true }).candidates, undefined)
@@ -252,7 +285,7 @@ const check = async (name, fn) => { await fn(); passed += 1; console.log(`PASS $
     return { rows: raw.prepare(q.candidates.idsSql).all(bind), ftsIds }
   }
   await check('CANDIDATES: a product the FTS term matches is listed once, with its bm25; every other row has no bm25 (rank exact by construction)', async () => {
-    for (const term of ['glow', 'zzbarcode', 'quill', '88800', 'ream', '885000301', 'lowx']) {
+    for (const term of ['glow', 'zzbarcode', 'quill', '88800', 'ream', '885000301', 'lowx', 'elf blush', 'mac 012', 'glow lotion', 'ml', 'oil 5', 'night repair eye balm']) {
       const { rows, ftsIds } = candidateRows(base, term)
       assert.ok(rows.length > 0, `${term}: candidates exist`)
       for (const id of ftsIds) {
@@ -320,6 +353,14 @@ const check = async (name, fn) => { await fn(); passed += 1; console.log(`PASS $
     ['wrong count on a page past the end', [{ file: 'src/lib/familyPagination.ts', from: '${countCtes} SELECT COUNT(*) AS count FROM families', to: '${countCtes} SELECT COUNT(*) + 1 AS count FROM families', count: 2 }]],
     ['dropped code-trigram source', [{ file: 'src/lib/productSearchQuery.ts', from: "sources.push(`SELECT rowid AS id, NULL AS r FROM products_fts_code WHERE products_fts_code MATCH @${prefix}codeQuery${ftsMatch ? ` AND${skippingFtsIds('rowid', `${prefix}ftsQuery`)}` : ''}`)", to: '' }]],
     ['dropped name-trigram source', [{ file: 'src/lib/productSearchQuery.ts', from: "sources.push(`SELECT rowid AS id, NULL AS r FROM products_fts_name_trigram WHERE products_fts_name_trigram MATCH @${prefix}nameCodeQuery${ftsMatch ? ` AND${skippingFtsIds('rowid', `${prefix}ftsQuery`)}` : ''}`)", to: '' }]],
+    ['dropped hybrid source', [{ file: 'src/lib/productSearchQuery.ts', from: 'sources.push(`SELECT p.id AS id, NULL AS r FROM (${hybridMatch', to: 'void (`SELECT p.id AS id, NULL AS r FROM (${hybridMatch' }]],
+    ['the hybrid source forgets the words found by code', [{ file: 'src/lib/searchMatch.ts', from: "codeParams.length ? `SELECT rowid", to: "codeParams.length > 99 ? `SELECT rowid" }]],
+    ['the hybrid source forgets the words found by brand', [{ file: 'src/lib/searchMatch.ts', from: 'brandTests.length ? `SELECT id', to: 'brandTests.length > 99 ? `SELECT id' }]],
+    ['the hybrid source takes any word instead of all', [{ file: 'src/lib/productSearchQuery.ts', from: " AND ${hybridMatch.sql}`)", to: '`)' }]],
+    ['the brand part of the hybrid source looks for every word at once', [{ file: 'src/lib/searchMatch.ts', from: "brandCompactIdsSql(brandTests.join(' OR ')", to: "brandCompactIdsSql(brandTests.join(' AND ')" }]],
+    ['the catalogue pass forgets the short words', [{ file: 'src/lib/productSearchQuery.ts', from: 'const catalogueTests = [shortWordTest(null), partialWordTest(null)]', to: 'const catalogueTests = [partialWordTest(null)]' }]],
+    ['the catalogue pass forgets the partial words', [{ file: 'src/lib/productSearchQuery.ts', from: 'const catalogueTests = [shortWordTest(null), partialWordTest(null)]', to: 'const catalogueTests = [shortWordTest(null)]' }]],
+    ['the catalogue pass wants both tests at once', [{ file: 'src/lib/productSearchQuery.ts', from: "catalogueTests.join(' OR ')", to: "catalogueTests.join(' AND ')" }]],
     ['dropped normalized catch-all', [{ file: 'src/lib/productSearchQuery.ts', from: '@${paramName}Pair = 0 AND', to: '@${paramName}Pair = 7 AND' }]],
     ['UPC branch seeks the zero-preserving form', [{ file: 'src/lib/productSearchQuery.ts', from: "IN (ltrim(${upcA}, '0'), ltrim(${upcE}, '0'))", to: 'IN (${upcA}, ${upcE})' }]],
     ['lost bm25 rank', [{ file: 'src/lib/productSearchQuery.ts', from: 'candidateRankSql = `COALESCE(${PRODUCT_SEARCH_CANDIDATE_ALIAS}.r, 0)`', to: 'candidateRankSql = `0`' }]],
