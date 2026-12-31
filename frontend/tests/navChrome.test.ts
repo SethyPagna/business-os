@@ -436,9 +436,9 @@ runTest('every hub reaches the chip row through the one shared component', () =>
   }
   // Two call sites of one row is the standing exception, and both are the shared ChipRail (kit/ChipRail.tsx):
   // the chips, the scrolling and the selected state come from one rule set, not a fork.
-  assert.match(products, /<ChipRail label=\{tr\('product_sections', 'Product sections'\)\} className="hub-section-pills chip-rail-tall">/,
+  assert.match(products, /<ChipRail label=\{tr\('product_sections', 'Product sections'\)\} oneLine className="hub-section-pills chip-rail-tall">/,
     'the Products copy is the same row')
-  assert.match(hubNav, /<ChipRail label=\{[^\n]*\} className="hub-section-pills chip-rail-tall">/,
+  assert.match(hubNav, /<ChipRail label=\{[^\n]*\} oneLine className="hub-section-pills chip-rail-tall">/,
     'so is the shared one')
 })
 

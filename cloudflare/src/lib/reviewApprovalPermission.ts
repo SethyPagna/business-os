@@ -28,6 +28,7 @@ const REVIEW_ACTIONS: Readonly<Record<string, string>> = {
   'branches:create:branch': 'add',
   'branches:update:branch': 'edit',
   'branches:delete:branch': 'delete',
+  'pos:discount:sale': 'discount',
 }
 const PRICE_FIELDS = ['selling_price_usd', 'selling_price_khr', 'wholesale_price_usd', 'wholesale_price_khr'] as const
 const owns = (body: Record<string, unknown>, key: string) => Object.prototype.hasOwnProperty.call(body, key)
@@ -62,6 +63,8 @@ export async function reviewApprovalPermissionError(env: Env, user: SessionUser,
   const action = REVIEW_ACTIONS[`${row.section}:${row.action_type}:${row.entity_type}`]
   if (!action) return UNMAPPED
   if (getActionTier(user, row.section, action) !== 'full') return refusal(`${row.section}:${action}`)
+  // The price may be below cost, and whoever says yes must be able to see that.
+  if (row.section === 'pos') return canViewAcquisitionCosts(user) ? null : refusal('product_cost_view')
   if (row.action_type === 'conflict_mark') {
     // A $0 confirmation is cost data: the reviewer needs the same cost grants the direct route asks for.
     let mark: unknown

@@ -5,6 +5,7 @@ import { requireAuth, type SessionUser } from '../lib/auth'
 import { audit, changedFields, auditChangeColumns, isSecretShapedAuditKey, requestDeviceColumnSql, requestDeviceParams } from '../lib/audit'
 import { getPermissionTier, hasPermission, isAdminControlUser } from '../lib/permissions'
 import { firstChangedAdminOnlySettingKey } from '../lib/settingsAdminKeys'
+import { DISCOUNT_LIMIT_SETTING } from '../lib/discountLimit'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { bumpVersion, bumpVersions } from '../lib/cache'
 import { assertUpdatedAtMatch, getExpectedUpdatedAt, writeConflictResponse, WriteConflictError } from '../lib/conflictControl'
@@ -292,6 +293,8 @@ const SALES_POLICY_KEYS = new Set([
   // accrue, so a shop can hand someone sales policy without handing them the
   // whole settings table.
   'loyalty_points_enabled',
+  // From which discount at the till an administrator must confirm (lib/discountLimit.ts); only an administrator changes it.
+  'pos_discount_admin_percent',
 ])
 
 type PaymentMethodContext = Context<{ Bindings: Env; Variables: { user: SessionUser } }>
@@ -1166,6 +1169,13 @@ app.post('/', async (c) => {
       error: `"${retentionKey}" must be changed through its dedicated endpoint.`,
       code: 'dedicated_setting_endpoint_required',
     }, 400)
+  }
+
+  if (attemptedKeys.includes(DISCOUNT_LIMIT_SETTING)) {
+    const text = sentAsText[DISCOUNT_LIMIT_SETTING].trim()
+    if (text !== '' && !(Number(text) >= 0 && Number(text) <= 100)) {
+      return c.json({ error: 'Enter a discount from 0 to 100 percent.', code: 'invalid_discount_limit' }, 400)
+    }
   }
 
   // The website's accounts are one list. A changed list is checked and brings the older one-account fields along; a page from before the list

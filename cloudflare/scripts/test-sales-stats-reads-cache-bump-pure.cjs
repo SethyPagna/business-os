@@ -97,7 +97,7 @@ async function matrix(patch) {
   console.log('ok    7c: getSalesReadCacheVersion uses one getVersionsWithFallback and folds the same key text')
 
   // 8: the settings bump is awaited in the request, guarded so it cannot fail the sale, and no longer lives in waitUntil
-  const create = route.slice(route.indexOf("app.post('/', async (c)"), route.indexOf("app.post('/', async (c)") + 200000)
+  const create = route.slice(route.indexOf('const recordSale = async (c'), route.indexOf('const recordSale = async (c') + 200000)
   const at = create.indexOf('registerUsedPaymentMethods(c.env')
   assert.ok(at > 0)
   const block = create.slice(at - 80, at + 700)

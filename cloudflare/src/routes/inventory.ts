@@ -1616,7 +1616,7 @@ export async function runAdjustAction(c: InventoryContext, body: Record<string, 
       // One retry each: receipt2 + result2 + audit2 + cache6 + Telegram4.
       // A changed selling price can add a second audit (two attempts).
       return metrics?.invocation ? { used: () => callCounting ? metrics.invocation.attemptedCalls : metrics.invocation.attemptedStatements, limit: getPlanLimits(c.env).d1QueriesPerInvocation,
-        reserve: body.sellingPriceUsd != null || body.sellingPriceKhr != null ? 18 : 16, callCounting } : undefined
+        reserve: body.sellingPriceUsd != null || body.sellingPriceKhr != null || body.wholesalePriceUsd != null ? 18 : 16, callCounting } : undefined
     })() },
   )
 }
@@ -1719,7 +1719,8 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
   // without them takes the path it always took.
   const freeQuantity = body.freeQuantity == null ? 0 : parseFreeQuantity(body.freeQuantity)
   if (freeQuantity == null) return c.json({ error: 'Free units must be a whole number from 0', code: 'invalid_free_quantity' }, 400)
-  const sellingPrice = body.sellingPriceUsd == null && body.sellingPriceKhr == null ? undefined : parseReceiptSellingPrice(body.sellingPriceUsd, body.sellingPriceKhr)
+  const sellingPrice = body.sellingPriceUsd == null && body.sellingPriceKhr == null && body.wholesalePriceUsd == null ? undefined
+    : parseReceiptSellingPrice(body.sellingPriceUsd, body.sellingPriceKhr, body.wholesalePriceUsd)
   if (sellingPrice === null) return c.json({ error: 'The selling price is not a valid amount', code: 'invalid_selling_price' }, 400)
   // P3-L6: the condition tag chosen on the remove control ("Keep in group
   // as broken/damaged/...") or on a tagged restock. Absent means the
@@ -1865,7 +1866,7 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
   const [product, addressedBranchId] = await Promise.all([
     unlockPricing
       ? db.prepare(`SELECT ${STOCK_ROW_COLUMNS} FROM products WHERE id = @id`).get<StockRowFields>({ id: productId })
-      : db.prepare('SELECT id, name, selling_price_usd, selling_price_khr, cost_price_usd, cost_price_khr FROM products WHERE id = @id').get<{ id: number; name: string } & ReceiptSellingPriceRow & { cost_price_usd: number | null; cost_price_khr: number | null }>({ id: productId }),
+      : db.prepare('SELECT id, name, selling_price_usd, selling_price_khr, wholesale_price_usd, cost_price_usd, cost_price_khr FROM products WHERE id = @id').get<{ id: number; name: string } & ReceiptSellingPriceRow & { cost_price_usd: number | null; cost_price_khr: number | null }>({ id: productId }),
     requestedBranchId ? Promise.resolve(requestedBranchId) : defaultBranchId(c.env),
   ])
   if (!product) return c.json({ error: 'Product not found' }, 404)
@@ -2324,7 +2325,8 @@ async function runAdjustActionKernel(c: InventoryContext, body: Record<string, u
     lotCode,
     autoBatchDrainIds,
     freeQuantity,
-    sellingPriceUsd: sellingPricePlan ? sellingPricePlan.after.selling_price_usd : null,
+    sellingPriceUsd: sellingPricePlan?.after.selling_price_usd ?? null,
+    wholesalePriceUsd: sellingPricePlan?.after.wholesale_price_usd ?? null,
   })
   const movementRowStatement = (): { sql: string; params: Record<string, unknown> } => {
     let costComponents: MovementCostComponent[] = []

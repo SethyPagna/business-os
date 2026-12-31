@@ -1,4 +1,5 @@
 import Sentences from '../shared/Sentences.tsx'
+import { useNoApprovalPopups } from '../shared/waitingApprovals.ts'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import Minus from 'lucide-react/dist/esm/icons/minus.js'
 import Plus from 'lucide-react/dist/esm/icons/plus.js'
@@ -170,6 +171,7 @@ function isWriteConflict(error: unknown): boolean {
 
 export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLatest, onLegacyConverted, fmtUSD, notify }: EditReturnModalProps) {
   const { user, t } = useApp()
+  useNoApprovalPopups()
   const editLock = returnEditLock(ret)
   const T = (key: string, fallback: string): string => {
     const value = typeof t === 'function' ? t(key) : undefined

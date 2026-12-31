@@ -36,6 +36,7 @@ import Modal from '../shared/Modal'
 import { ProductImg, ProductImagePlaceholder } from './shared/primitives'
 import { lazyRetry } from '../../utils/lazyImport.ts'
 import { useDebouncedValue } from '../../utils/useDebouncedValue.ts'
+import { productSearchDelay } from '../../utils/productSearchDelay.ts'
 import { classifyScanMiss } from '../../utils/scanMiss.ts'
 import { fmtDateOnly } from '../../utils/formatters'
 import { batchDisplayLabel } from '../../utils/batchLabel.ts'
@@ -191,7 +192,7 @@ export default function ProductsImageOnlyView() {
   // keystroke used to send its own request (G39 5.1). G37 made the same fix
   // independently: one request per settled query, and the shared
   // products:search abort group drops a superseded one in flight.
-  const debouncedSearch = useDebouncedValue(search, 180)
+  const debouncedSearch = useDebouncedValue(search, productSearchDelay(search, 180))
   // Default scope: all time, every stock state, name A-Z. Nothing but the page is sent for it, so the unfiltered
   // list is the same request it always was.
   const [range, setRange] = useState<DateTimeRange>(() => statsPresetRange('all'))

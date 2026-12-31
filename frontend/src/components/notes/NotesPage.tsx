@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import StickyNote from 'lucide-react/dist/esm/icons/sticky-note.js'
 import Plus from 'lucide-react/dist/esm/icons/plus.js'
 import ArrowLeft from 'lucide-react/dist/esm/icons/arrow-left.js'
@@ -10,6 +10,21 @@ import GripVertical from 'lucide-react/dist/esm/icons/grip-vertical.js'
 import { noteDisplayTitle } from './useNotesController.ts'
 import { useNotes } from './NotesContext.tsx'
 import type { NoteRecord } from '../../api/notesTransport.ts'
+import { getWaitingRequestCount } from '../review/messageRequests.ts'
+import { useApp as useAppHook, useSync as useSyncHook } from '../../app/AppContextCore.tsx'
+import { lazyRetry } from '../../utils/lazyImport.ts'
+import HubSectionNav, { type HubSectionDef } from '../shared/HubSectionNav.tsx'
+import { getHubDestinations, useHubSection } from '../shared/hubNavigation.ts'
+import { useIsPageActive } from '../shared/pageActivity'
+import Skeleton from '../shared/kit/Skeleton.tsx'
+
+const MessagesSection = lazyRetry(() => import('../review/ReviewQueue.tsx'), 'notes-hub-messages')
+
+type HubApp = {
+  getPermissionTier: (key: string) => string
+  hasPermission: (key: string) => boolean
+  navigateTo: (page: string, anchor?: string) => void
+}
 
 // Personal, per-user autosaved notes -- full page version. Used to live
 // only behind a small floating button with an inline popup panel
@@ -25,6 +40,23 @@ import type { NoteRecord } from '../../api/notesTransport.ts'
 // its own drifting copy.
 
 export default function NotesPage() {
+  const { getPermissionTier, hasPermission, navigateTo } = useAppHook() as unknown as HubApp
+  const { syncChannel } = useSyncHook() as unknown as { syncChannel?: { channel?: string; ts?: unknown } | null }
+  const isActive = useIsPageActive('notes')
+  const destinations = getHubDestinations('notes', { getPermissionTier, hasPermission })
+  const [section, setSection] = useHubSection<string>('notes', 'notes', destinations.map((item) => item.id), navigateTo)
+  // What waits for this person's answer. Read on opening the page and when a request changes, never on a clock.
+  const answers = getPermissionTier('review') === 'full'
+  const [waiting, setWaiting] = useState(0)
+  const newsRef = useRef<unknown>(null)
+  if (syncChannel?.channel === 'pendingActions') newsRef.current = syncChannel.ts
+  const news = newsRef.current
+  useEffect(() => {
+    if (!isActive || !answers) return
+    let stopped = false
+    getWaitingRequestCount().then((response) => { if (!stopped) setWaiting(response?.count || 0) }, () => {})
+    return () => { stopped = true }
+  }, [isActive, answers, news])
   const {
     t,
     loading,
@@ -115,7 +147,12 @@ export default function NotesPage() {
     setMobileView('list')
   }
 
-  return (
+  const tabs: HubSectionDef[] = destinations.map((item) => {
+    const label = t(item.key)
+    return { id: item.id, label: label && label !== item.key ? label : item.label, badge: item.id === 'messages' && answers && waiting > 0 ? <span className="tabular-nums">({waiting})</span> : null }
+  })
+
+  const notes = (
     <div className="page-scroll flex flex-col p-3 sm:p-6">
       <div className="flex min-h-[calc(70*var(--app-vh))] flex-1 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900 sm:min-h-[calc(75*var(--app-vh))]">
         {/* List pane */}
@@ -289,6 +326,16 @@ export default function NotesPage() {
           )}
         </div>
       </div>
+    </div>
+  )
+
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <HubSectionNav sections={tabs} active={section} onChange={setSection} pageId="notes">
+        {section === 'messages'
+          ? <Suspense fallback={<div className="p-3"><Skeleton rows={6} /></div>}><MessagesSection messages /></Suspense>
+          : notes}
+      </HubSectionNav>
     </div>
   )
 }

@@ -33,9 +33,9 @@ assert.equal(canReadCost(false, canViewAcquisitionCosts, { permissions: { produc
 assert.equal(canReadCost(true, canViewAcquisitionCosts, { permissions: { product_cost_view: true } }), false, 'POS presentation still hides it')
 assert.equal(canReadCost(false, canViewAcquisitionCosts, { permissions: { product_cost_edit: true } }), false, 'edit alone does not show cost')
 assert.equal(canReadCost(false, canViewAcquisitionCosts, { role_code: 'admin' }), true, 'an administrator reads cost')
-assert.equal((sheet.match(/\{canReadCost \? \(/g) || []).length, 2, 'both flat and grouped cost rows use the gate')
+assert.equal((sheet.match(/\{canReadCost(?: && !onPick)? \? \(/g) || []).length, 2, 'both flat and grouped cost rows use the gate')
 assert.match(sheet, /\{canReadCost && costFloatTarget \? \(/)
-for (const amount of ['asNumber(product.selling_price_khr)', 'asNumber(product.wholesale_price_khr || 0)', '(promotion.applied_price_khr || 0)']) {
+for (const amount of ['asNumber(facts.selling_price_khr)', 'asNumber(facts.wholesale_price_khr || 0)', '(promotion.applied_price_khr || 0)']) {
   assert.ok(sheet.includes(`!posPresentation && ${amount} > 0`), `POS hides ${amount}`)
 }
 assert.match(pos, /\[&_\.input\]:min-h-9/)

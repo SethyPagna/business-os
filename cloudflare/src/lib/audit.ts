@@ -137,6 +137,8 @@ export const AUDIT_RETENTION_KEPT_WORDS_ENTITY_ACTIONS: Readonly<Record<string, 
   // Which file a deleted import had applied: without it the same file would be new again (lib/importSameFile.ts).
   import_job: ['import_file_kept'],
   product: ['delete', 'zero_quantity_delete'],
+  // Owner, 29 Dec 2026: who asked for a discount, for whom and why, and what the answer was (lib/discountApproval.ts).
+  discount_request: ['discount_asked', 'discount_approved', 'discount_changed', 'discount_rejected', 'discount_withdrawn'],
 }
 const AUDIT_RETENTION_KEPT_WORDS_SQL = Object.entries(AUDIT_RETENTION_KEPT_WORDS_ENTITY_ACTIONS)
   .map(([entity, actions]) => `(${AUDIT_ENTITY_KEY_SQL} = '${entity}' AND ${AUDIT_ACTION_SQL} IN (${sqlList(actions)}))`).join('\n        OR ')

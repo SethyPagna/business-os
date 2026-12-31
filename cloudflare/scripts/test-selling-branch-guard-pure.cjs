@@ -222,7 +222,7 @@ runTest('the guard runs before the write, not after it', () => {
   // Scoped to the CREATE route's body: the file also holds helpers (a read batch in authoritativeSaleSnapshot) and other routes whose
   // batches come earlier or later than the create route's guard and say nothing about it. The create route writes through
   // executeStockTransaction (or a plain db.batch); the first of them is the atomic write the guard must precede.
-  const routeStart = salesSource.indexOf("app.post('/', async (c) => {")
+  const routeStart = salesSource.indexOf('const recordSale = async (c')
   assert.ok(routeStart > 0, 'the create route was not found')
   const nextRoute = salesSource.slice(routeStart + 1).search(/\napp\.(get|post|put|patch|delete)\(/)
   assert.ok(nextRoute > 0, 'the end of the create route was not found')

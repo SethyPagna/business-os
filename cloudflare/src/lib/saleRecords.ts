@@ -105,6 +105,7 @@ export const SALE_RECORD_KINDS = [
   'cancelled',
   'sale_items_recovered',
   'sale_stock_corrected',
+  'discount_approved',
   'legacy_sale_change',
 ] as const
 export type SaleRecordKind = (typeof SALE_RECORD_KINDS)[number]
@@ -143,6 +144,13 @@ export const SALE_RECORD_FIELDS = [
   'item_count',
   'held_units',
   'stock_effect',
+  'discount_product',
+  'discount_price_usd',
+  'discount_percent',
+  'discount_reason',
+  'discount_note',
+  'approved_by',
+  'discount_request',
 ] as const
 export type SaleRecordField = (typeof SALE_RECORD_FIELDS)[number]
 
@@ -901,6 +909,28 @@ export function auditRecord(row: SaleRecordAuditRow): SaleRecord | null {
     }
   }
 
+  // Who asked is the record's own actor. That a price was below cost is not said here: whoever reads the sale may not see costs.
+  if (action === 'discount_confirmed') {
+    const product = text(details.product)
+    return {
+      ...base,
+      kind: 'discount_approved',
+      subject: null,
+      summary: 'Discount approved',
+      before: { discount_price_usd: numberOrNull(details.price_before_usd) },
+      after: {
+        // Several products already name their quantities (lib/discountApproval.ts).
+        discount_product: product && details.item_count === 1 ? `${product} × ${details.quantity}` : product,
+        discount_price_usd: numberOrNull(details.price_after_usd),
+        discount_percent: numberOrNull(details.percent),
+        discount_reason: text(details.reason),
+        discount_note: text(details.note),
+        approved_by: text(details.reviewed_by),
+        discount_request: numberOrNull(details.request_id),
+      },
+    }
+  }
+
   if (action === 'sale_settlement') {
     const beforeState = details.before && typeof details.before === 'object'
       ? details.before as Record<string, unknown> : {}
@@ -1490,6 +1520,10 @@ function publicRecord(record: SaleRecord): SaleRecord {
     }
   } else if (record.kind === 'cancelled') {
     for (const field of ['sale_status', 'cancel_reason', 'cancel_note'] as const) {
+      addChange(changes, field, fieldState(record, 'before', field), fieldState(record, 'after', field))
+    }
+  } else if (record.kind === 'discount_approved') {
+    for (const field of ['discount_product', 'discount_price_usd', 'discount_percent', 'discount_reason', 'discount_note', 'approved_by', 'discount_request'] as const) {
       addChange(changes, field, fieldState(record, 'before', field), fieldState(record, 'after', field))
     }
   } else if (record.kind === 'status_changed') {

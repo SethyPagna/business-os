@@ -72,6 +72,7 @@ const settingsRoute = loadReal('routes/settings.ts', {
   '../lib/planGuard': loadReal('lib/planGuard.ts', { './productPlan': loadReal('lib/productPlan.ts', { './planDefinition.generated': loadReal('lib/planDefinition.generated.ts'), './planGuardMap': loadReal('lib/planGuardMap.ts'), './planGrant': loadReal('lib/planGrant.ts') }) }),
   // The real P1-3 admin-only-key guard (pure, no imports of its own).
   '../lib/settingsAdminKeys': loadReal('lib/settingsAdminKeys.ts'),
+  '../lib/discountLimit': loadReal('lib/discountLimit.ts'),
   '../lib/safeLinkUrl': loadReal('lib/safeLinkUrl.ts'),
   '../lib/settingsVisibility': loadReal('lib/settingsVisibility.ts', { './permissions': permissions, './settingsSensitive': loadReal('lib/settingsSensitive.ts') }),
   '../lib/portalText': loadReal('lib/portalText.ts'),

@@ -361,7 +361,6 @@ const RAW_VH_ALLOWLIST = new Set([
   'components/shared/ImageGalleryLightbox.tsx',
   'components/shared/NotificationCenter.tsx',
   'components/shared/RenameCascadeModal.tsx',
-  'components/shared/SuggestionTextInput.tsx',
   'components/shared/kit/Fold.tsx',
   'components/shifts/ShiftHistoryModal.tsx',
 ])

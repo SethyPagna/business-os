@@ -101,7 +101,9 @@ async function attach(page: Page, world: World, approver: boolean): Promise<void
       const items = [world.session()]
       return route.fulfill({ json: { items, total: items.length, page: 1, pageSize: 20, totalPages: 1, ...(approver ? { count_approval: true } : {}) } })
     }
-    if (method === 'GET' && path === '/tasks') return route.fulfill({ json: { branchId: 1, version: 'v1', items: [], closed: { page: 1, pageSize: 5, more: false }, capabilities: { issue: false, work: true, approve: false, maxProducts: 500, maxOpenTasks: 30 } } })
+    // Like the Worker: several branches asked, several named in the answer. The page asks for all of them when it is opened before the list has chosen one.
+    const asked = (url.searchParams.get('branchId') || '1').split(',').map(Number)
+    if (method === 'GET' && path === '/tasks') return route.fulfill({ json: { branchId: asked[0], ...(asked.length > 1 ? { branchIds: asked } : {}), version: 'v1', items: [], closed: { page: 1, pageSize: 5, more: false }, capabilities: { issue: false, work: true, approve: false, maxProducts: 500, maxOpenTasks: 30 } } })
     if (method === 'GET' && (path === '/list' || path === '/products')) {
       if (path === '/products' && url.searchParams.get('sessionId')) {
         const items = PRODUCTS.map(id => ({ id, name: `Count product ${id}`, quantity: STOCK, check_status: 'checked' }))

@@ -1464,6 +1464,22 @@ export default function Settings() {
               <Sentences text={t('sale_amendment_window_minutes_desc') || '0 keeps employee sale edits open at all times. A positive value limits edits to that many minutes after the sale.'} />
             </p>
           </div>
+          <div className="mt-3 max-w-md">
+            <label htmlFor="settings-pos-discount-admin-percent" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{t('pos_discount_admin_percent')}</label>
+            <input
+              id="settings-pos-discount-admin-percent"
+              name="pos_discount_admin_percent"
+              className="input max-w-xs"
+              type="number"
+              min="0"
+              max="100"
+              step="any"
+              disabled={!isAdmin}
+              value={form.pos_discount_admin_percent ?? ''}
+              onChange={(event) => setValue('pos_discount_admin_percent', event.target.value)}
+            />
+            <p className="mt-1 text-xs text-gray-500 dark:text-gray-400"><Sentences text={t('pos_discount_admin_percent_desc')} /></p>
+          </div>
           {/* The "wholesale only > N" automation deferred by migration 0093.
               Note the ?? 'false' default -- every other toggle on this page
               defaults ON when unset, but an automation that changes what a

@@ -140,8 +140,8 @@ assert.deepEqual(fitRailItems(widths, 4, 240, [1, 4], 40), [false, true, false, 
 // handlers of Fold.tsx are run; both lists are portalled to <body>, outside the panel.
 {
   const fold = fs.readFileSync(new URL('../src/components/shared/kit/Fold.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
-  const start = fold.indexOf('const closeIfOutside =')
-  const code = transformSync(fold.slice(start, fold.indexOf("document.addEventListener('mousedown'", start)), { loader: 'ts' }).code
+  const start = fold.indexOf('const isOutside =')
+  const code = transformSync(fold.slice(start, fold.indexOf('if (docked) document', start)), { loader: 'ts' }).code
   const helper = fs.readFileSync(new URL('../src/components/shared/useDialogKeyboard.ts', import.meta.url), 'utf8')
   const keyboard = { exports: {} as any }
   new Function('require', 'module', 'exports', transformSync(helper, { loader: 'ts', format: 'cjs' }).code)(() => ({}), keyboard, keyboard.exports)

@@ -1132,7 +1132,7 @@ function CustomersTab({ t, notify, active = true, initialSearch, onLinkTaken, ac
   ]
 
   const sectionTabs = (
-    <ChipRail label={tr(t, 'sections', 'Sections')}>
+    <ChipRail label={tr(t, 'sections', 'Sections')} data-sub-sections="">
       {sectionChips.map((chip) => {
         const Icon = chip.icon
         return (

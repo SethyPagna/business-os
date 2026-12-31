@@ -1,4 +1,5 @@
 import CostValue from '../shared/CostValue.tsx'
+import { useNoApprovalPopups } from '../shared/waitingApprovals.ts'
 import { knownCost, costTotal } from '../../utils/costDisplay.ts'
 import { canViewAcquisitionCosts, canEditAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
 import Check from 'lucide-react/dist/esm/icons/check.js'
@@ -183,6 +184,7 @@ async function createSupplierReturnRequest(payload: SupplierReturnPayload): Prom
 
 export default function NewSupplierReturnModal({ onClose, onSuccess, notify, fmtUSD, fmtKHR }: NewSupplierReturnModalProps) {
   const { user, t } = useApp()
+  useNoApprovalPopups()
   const canViewCosts = canViewAcquisitionCosts(user)
   const canPriceReturn = canViewCosts && canEditAcquisitionCosts(user)
   const canViewInventory = effectivePermissions(user).can('inventory', 'view')

@@ -132,6 +132,7 @@ import {
   parseBrandColorMap,
   useDebouncedValue,
 } from './helpers/productPageHelpers.ts'
+import { productSearchDelay } from '../../utils/productSearchDelay.ts'
 import {
   buildProductLightboxGalleryInput,
   buildProductLightboxState,
@@ -1782,6 +1783,13 @@ function ProductsFullEditor() {
     return () => window.removeEventListener(RESTORE_WORK_EVENT, onRestore)
   }, [can, canAddProduct, notify])
   const [detailProduct,setDetailProduct]= useState<ProductRecord | null>(null)
+  // The window stands beside the list, so it shows what the list shows after a reload.
+  useEffect(() => {
+    setDetailProduct((current) => {
+      const fresh = current && products.find((row) => Number(row.id) === Number(current.id))
+      return fresh && fresh !== current ? { ...current, ...fresh } : current
+    })
+  }, [products])
   // The list's cost cell opens the cost calculation directly (owner, 25 Sep 2026).
   const [costFloatProduct, setCostFloatProduct] = useState<ProductRecord | null>(null)
   // An adjustment parked by the retired one-product form reopens as the
@@ -1997,7 +2005,7 @@ function ProductsFullEditor() {
     return created
   }, [])
   const actionHistory = useActionHistory({ limit: 10, notify, scope: 'products', enabled: historyReady, user })
-  const debouncedSearch = useDebouncedValue(search, 180)
+  const debouncedSearch = useDebouncedValue(search, productSearchDelay(search, 180))
   // "Searchable filter for special stock states" (progress.md backlog item
   // #2): a term like `stock:0` or `out of stock` inside the search box is
   // parsed out here and treated as if "Out of stock" had been picked from
@@ -2844,6 +2852,7 @@ function ProductsFullEditor() {
       // completion even if this component unmounts, since it's a server
       // job either way, not something that needs Products.tsx open.
       setPendingDelete(null)
+      setDetailProduct(null)
       notify(`Deleting ${totalCount.toLocaleString()} products in the background…`)
       let status = await productApi.getBulkDeleteJobStatus(jobId)
       while (status.status === 'pending' || status.status === 'processing') {
@@ -2893,6 +2902,7 @@ function ProductsFullEditor() {
       const deletedIds = deletionRun.successes
         .filter((entry) => entry.value?.pending !== true)
         .map((entry) => Number(entry.item))
+      setDetailProduct((current) => (current && deletedIds.includes(Number(current.id)) ? null : current))
       const serverReceiptIds = deletionRun.successes
         .filter((entry) => entry.value?.pending !== true && Number(entry.value?.action_history_id || 0) > 0)
         .map((entry) => Number(entry.item))
@@ -5217,14 +5227,14 @@ function ProductsFullEditor() {
             to the section ... remove that"). */}
         {/* Y15: section switcher (Products | Stock Changes | Stock-in
             Sessions | Duplicates), now the shared hub pill row. Owner choice
-            (5 Oct 2026): one row, never two. From 1024 px it scrolls sideways; below that (23 Dec 2026)
-            what does not fit folds into "...". It steps aside in compact "pages" mode, where the home sheet owns
+            (5 Oct 2026): one row, never two. What does not fit folds into "..."
+            (23 Dec 2026; from 1024 px too since 30 Dec). It steps aside in compact "pages" mode, where the home sheet owns
             section switching for every hub page. The list itself comes from
             getHubDestinations('products'), so this row and that sheet can
             never offer different sections. */}
         {layeredSectionNav || productSectionTabs.length <= 1 ? null : (
-          <div className="w-full min-w-0 max-w-full sm:w-auto sm:min-w-[20rem] sm:flex-1 lg:min-w-0">
-            <ChipRail label={tr('product_sections', 'Product sections')} className="hub-section-pills chip-rail-tall">
+          <div className="w-full min-w-0 max-w-full sm:w-auto sm:min-w-[20rem] sm:flex-1 lg:min-w-0" data-section-tabs="">
+            <ChipRail label={tr('product_sections', 'Product sections')} oneLine className="hub-section-pills chip-rail-tall">
               {productSectionTabs.map((section) => {
                 const isActive = activeProductSection === section.id
                 return (
@@ -5892,6 +5902,7 @@ function ProductsFullEditor() {
       {detailProduct && (
         <Suspense fallback={null}>
           <ProductDetailModal
+            key={Number(detailProduct.id) || 0}
             p={{
               ...detailProduct,
               name: String(detailProduct.name || ''),

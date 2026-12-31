@@ -1,4 +1,5 @@
-// Below 1280 px a report opens in a window over the Overview and closing returns to it (owner, 24 Dec).
+// On a phone a report opens in a window over the Overview and closing returns to it (owner, 24 Dec). With more room it takes the
+// Overview's place on the page (owner, 30 Dec: on a tablet the window hid the menu and the list of reports).
 // Run: node tests/reportWindow.test.ts
 import assert from 'node:assert/strict'
 import { REPORT_STORAGE_KEYS } from '../src/components/sales/reports/reportModel.ts'
@@ -11,7 +12,22 @@ const pageTitle = (surface: MountedSurface) => nameOf(surface.find((node) => nod
 const open = async (surface: MountedSurface, name: string) => surface.click(listItems(surface).find((node) => nameOf(node) === name)!)
 const count = (calls: string[], name: string) => calls.filter((call) => call === name).length
 
-for (const width of [360, 800, 1024, 1279]) {
+for (const width of [800, 1024, 1279]) {
+  const { harness, surface, calls } = await openReports(ACCOUNTS[0], width)
+  try {
+    await open(surface, en.rpt_payments)
+    assert.equal(dialogs(surface).length, 0, `${width}: no window`)
+    assert.equal(pageTitle(surface), en.rpt_payments, `${width}: the report stands on the page`)
+    assert.ok(listItems(surface).some((node) => nameOf(node) === en.rpt_overview), `${width}: the list of reports stays`)
+    assert.equal(count(calls, 'grouped'), 1, `${width}: the report is read once`)
+    await open(surface, en.rpt_overview)
+    assert.equal(pageTitle(surface), en.rpt_overview, `${width}: one press leads back`)
+  } finally {
+    await harness.close()
+  }
+}
+
+for (const width of [360, 767]) {
   const { harness, surface, calls } = await openReports(ACCOUNTS[0], width)
   try {
     assert.equal(dialogs(surface).length, 0, `${width}: no window at first`)
@@ -31,7 +47,7 @@ for (const width of [360, 800, 1024, 1279]) {
 
 // A report that can be searched keeps its search box and filters inside the window.
 {
-  const { harness, surface } = await openReports(ACCOUNTS[0], 800)
+  const { harness, surface } = await openReports(ACCOUNTS[0], 390)
   try {
     await open(surface, en.rpt_sales_list)
     const inWindow = (predicate: Parameters<MountedSurface['findAll']>[0]) => surface.findAll((node) => predicate(node) && inside(node, isDialog))
@@ -45,7 +61,7 @@ for (const width of [360, 800, 1024, 1279]) {
 
 // A stored report opens in the window; the Overview behind is read only once it is shown.
 {
-  const { harness, surface, calls } = await openReports(ACCOUNTS[0], 800, { localStorage: { [REPORT_STORAGE_KEYS.view]: JSON.stringify('returns') } })
+  const { harness, surface, calls } = await openReports(ACCOUNTS[0], 390, { localStorage: { [REPORT_STORAGE_KEYS.view]: JSON.stringify('returns') } })
   try {
     assert.equal(reportTitle(surface), en.returns)
     assert.equal(count(calls, 'overview'), 0, 'first paint reads what it read before: the stored report only')

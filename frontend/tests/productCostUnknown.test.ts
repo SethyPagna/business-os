@@ -159,7 +159,7 @@ await runTest('detail surfaces: a $0 cost has a margin, a NULL cost reads unknow
   assert.match(modal, /<CostValue value=\{costUsdValue\}/)
   assert.doesNotMatch(modal, /purchaseUsd/)
   const sheet = read('components/pos/ProductDetailSheet.tsx')
-  assert.match(sheet, /<CostValue value=\{product\.cost_price_usd\}/)
+  assert.match(sheet, /<CostValue value=\{facts\.cost_price_usd\}/)
   assert.match(sheet, /<CostValue value=\{effectiveVariant\.cost_price_usd\}/)
   assert.doesNotMatch(sheet, /fmtUSD\(asNumber\((product|effectiveVariant)\.cost_price_usd \|\| 0\)\)/)
 })

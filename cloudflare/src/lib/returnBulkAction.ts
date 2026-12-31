@@ -1,10 +1,10 @@
-import { stockTransactionStatementCount } from './stockTransaction'
+import { PRICE_NEEDS_OK, stockTransactionStatementCount, stoppedForPrice } from './stockTransaction'
 import { executeGoodsMove, goodsOrigins, type GoodsOrigin, type ProductNotes } from './removedProducts'
 import { productStockGuardStatement, productStockGuardError } from './productStockGuard'
 import { getDb, type D1Compat } from './db'
 import type { Env } from '../index'
 import type { SessionUser } from './auth'
-import { getActionTier } from './permissions'
+import { getActionTier, isAdminControlUser } from './permissions'
 import { getPlanLimits } from './planTier'
 import { bumpVersions } from './cache'
 import { RETURN_WRITE_CACHE_NAMESPACES } from './returnCacheVersions'
@@ -15,7 +15,8 @@ import { parseSaleItemPricing } from './saleItemPricing'
 import { validateCustomerReturnRestorationCohortV1, validateCustomerReturnRestorationMemberV1,
   type CustomerReturnRestorationV1 } from './customerReturnEntitlement'
 import { multiplyMoney4, sellingPriceCeilCent, subtractDecimalSum } from './moneyPrecision'
-import { canSetSalePrice, firstDisallowedReplacementPrice, RETURN_REPLACEMENT_PRICE_REFUSAL, type ReplacementPriceLine } from './returnReplacementPrice'
+import { knownCostUsd } from './discountLimit'
+import { judgeReplacementPrices, RETURN_REPLACEMENT_PRICE_REFUSAL, type ReplacementPriceLine } from './returnReplacementPrice'
 import {
   assertReturnCreateCapacity, ReturnCapacityError, type ReturnCapacityParams,
 } from './returnCreateAction'
@@ -930,7 +931,7 @@ type ExchangeSaleMoney = {
   // The sale's own money and every return on it, read by the same statement (no extra D1 query): what a take-back's debt/cash split is planned against.
   stored: SaleReturnMoney
 }
-type ReplacementInfo = Omit<ReplacementOutstanding, 'lines'> & { lines: Array<ReplacementOutstandingLine & { catalog_usd: number | null }>; money: ExchangeSaleMoney }
+type ReplacementInfo = Omit<ReplacementOutstanding, 'lines'> & { lines: Array<ReplacementOutstandingLine & { catalog_usd: number | null; cost_usd: number | null }>; money: ExchangeSaleMoney }
 
 function recordedCatalog(itemsJson: unknown, index: number): number | null {
   if (typeof itemsJson !== 'string' || itemsJson.length > 200_000) return null
@@ -950,7 +951,8 @@ async function readReplacementInfo(db: D1Compat, returnIds: number[]): Promise<M
       COALESCE(si.applied_price_usd,rri.applied_price_usd) AS applied_price_usd,COALESCE(si.applied_price_khr,rri.applied_price_khr) AS applied_price_khr,
       MAX(COALESCE(si.returned_quantity,0),0)+COALESCE((SELECT SUM(ri.quantity) FROM return_items ri JOIN returns r2 ON r2.id=ri.return_id
         WHERE ri.sale_item_id=rri.sale_item_id AND COALESCE(r2.status,'completed')<>'cancelled'),0) AS returned_quantity,
-      s.id AS sale_id,s.sale_status,s.receipt_number,s.exchange_rate,s.money_precision_version,p.selling_price_usd,s.items AS sale_items_json,
+      s.id AS sale_id,s.sale_status,s.receipt_number,s.exchange_rate,s.money_precision_version,CASE WHEN p.id IS NOT NULL THEN COALESCE(p.selling_price_usd,0) END AS selling_price_usd,
+      COALESCE(NULLIF(si.cost_price_usd,0),p.cost_price_usd) AS cost_price_usd,COALESCE(NULLIF(si.cost_price_khr,0),p.cost_price_khr) AS cost_price_khr,s.items AS sale_items_json,
       s.source_return_id,s.return_state,s.payment_method,s.payment_details,s.amount_paid_usd,s.amount_paid_khr,s.total_usd,s.change_usd,s.change_khr,
       r.total_refund_usd AS refund_usd,r.owed_reduction_usd AS refund_owed_usd,s.calculated_total_usd,s.status_before_return,
       ${saleReturnMoneySql('s')}
@@ -987,6 +989,7 @@ async function readReplacementInfo(db: D1Compat, returnIds: number[]): Promise<M
       // The catalog price the line was sold against, recorded on the sale when the exchange was made (release review P2-2: a catalog that moved since is not what
       // the floor holds the units to); today's catalog only for a sale that recorded none.
       catalog_usd: recordedCatalog(row.sale_items_json, info.lines.length) ?? (row.selling_price_usd == null ? null : Number(row.selling_price_usd)),
+      cost_usd: knownCostUsd(row, info.exchange_rate),
     })
     infos.set(returnId, info)
   }
@@ -1000,7 +1003,7 @@ async function readReplacementInfo(db: D1Compat, returnIds: number[]): Promise<M
 export async function readReplacementOutstanding(db: D1Compat, returnIds: number[]): Promise<ReplacementOutstanding[]> {
   const infos = await readReplacementInfo(db, returnIds)
   return [...infos.values()].flatMap(({ lines, money: _money, ...info }) => {
-    const left = lines.filter((line) => line.quantity > 0).map(({ catalog_usd: _catalog, ...line }) => line)
+    const left = lines.filter((line) => line.quantity > 0).map(({ catalog_usd: _catalog, cost_usd: _cost, ...line }) => line)
     return left.length ? [{ ...info, lines: left }] : []
   })
 }
@@ -1046,7 +1049,7 @@ async function withFoundTakeBacks(db: D1Compat, request: BulkRequest): Promise<B
   return { ...request, items }
 }
 
-async function planReplacementChoices(db: D1Compat, request: BulkRequest, returns: Row[], user: SessionUser | undefined): Promise<Map<number, ReplacementInfo>> {
+async function planReplacementChoices(db: D1Compat, request: BulkRequest, returns: Row[], user: SessionUser | undefined): Promise<{ infos: Map<number, ReplacementInfo>; belowCost: number | null }> {
   const cancelling = request.items.filter((item) => {
     const row = returns.find((candidate) => Number(candidate.id) === item.id)
     return !!row && normalize(row.status, 'completed') === request.source && normalize(row.return_scope, 'customer') !== 'supplier' && Number(row.replacement_sale_id) > 0
@@ -1072,12 +1075,13 @@ async function planReplacementChoices(db: D1Compat, request: BulkRequest, return
     fail('A return being cancelled has replacement items still with the customer. Say whether they are cancelled too.', 409, 'return_cancel_replacement_choice_required', undefined, {
       replacements: undecided.map(({ info, kept }) => ({
         return_id: info.return_id, sale_id: info.sale_id, receipt_number: info.receipt_number, money_precision_version: info.money_precision_version, exchange_rate: info.exchange_rate,
-        lines: kept.map(({ catalog_usd: _catalog, ...line }) => line),
+        lines: kept.map(({ catalog_usd: _catalog, cost_usd: _cost, ...line }) => line),
       })),
     })
   }
-  // The units that stay behind a cancelled return: priced like a sale of their own for a caller who may not set prices.
-  if (user && !canSetSalePrice(user)) {
+  // The units that stay behind a cancelled return: priced like a sale of their own. A price below cost is not answered here but last (PRICE_NEEDS_OK).
+  let belowCostId: number | null = null
+  if (user && !isAdminControlUser(user)) {
     for (const item of request.items) {
       const info = infos.get(item.id)
       const stay = info ? info.lines.filter((line) => line.quantity > 0 && line.product_id != null) : []
@@ -1086,14 +1090,19 @@ async function planReplacementChoices(db: D1Compat, request: BulkRequest, return
         const catalogUsd = sellingPriceCeilCent(line.catalog_usd ?? line.applied_price_usd)
         return {
           productId: line.product_id!, quantity: line.quantity, priceUsd: line.applied_price_usd, priceKhr: line.applied_price_khr,
-          catalogUsd, catalogKhr: multiplyMoney4(catalogUsd, info.exchange_rate), returned: [],
+          catalogUsd, catalogKhr: multiplyMoney4(catalogUsd, info.exchange_rate), returned: [], costUsd: line.cost_usd,
         }
       })
-      const offender = await firstDisallowedReplacementPrice(db, lines, info.exchange_rate)
-      if (offender) fail(RETURN_REPLACEMENT_PRICE_REFUSAL.error, 403, RETURN_REPLACEMENT_PRICE_REFUSAL.code, undefined, { product_id: offender.productId })
+      const { refused, belowCost } = await judgeReplacementPrices(db, user, lines, info.exchange_rate)
+      if (refused) refuseReplacementPrice(refused.productId)
+      belowCostId ??= belowCost?.productId ?? null
     }
   }
-  return infos
+  return { infos, belowCost: belowCostId }
+}
+
+function refuseReplacementPrice(productId: number): never {
+  fail(RETURN_REPLACEMENT_PRICE_REFUSAL.error, 403, RETURN_REPLACEMENT_PRICE_REFUSAL.code, undefined, { product_id: productId })
 }
 
 // ---- the refund credit of a cancelled exchange (6.0.963) -----------------------------------------------------------------------------------------
@@ -1275,7 +1284,7 @@ function reactivatedIds(members: Member[], toward: 'before' | 'after', applying:
     && member[toward].status === 'completed' && member[from].status === 'cancelled').map((member) => member.id)
 }
 
-async function buildMembers(db: D1Compat, sent: BulkRequest,redirectTarget: number | null = null, user?: SessionUser): Promise<{ members: Member[]; guards: Statement[]; replacement: Map<number, ReplacementInfo>; memberGuards: Map<number, Statement>; returns: Row[] }> {
+async function buildMembers(db: D1Compat, sent: BulkRequest,redirectTarget: number | null = null, user?: SessionUser): Promise<{ members: Member[]; guards: Statement[]; replacement: Map<number, ReplacementInfo>; replacementBelowCost: number | null; memberGuards: Map<number, Statement>; returns: Row[] }> {
   const request = await withFoundTakeBacks(db, sent)
   const ids = request.items.map((item) => item.id)
   // The returns the till made to take replacement units back are read, guarded and stocked together with the selected ones.
@@ -1284,9 +1293,9 @@ async function buildMembers(db: D1Compat, sent: BulkRequest,redirectTarget: numb
   if (ids.length + linkedIds.length > RETURN_BULK_LIMIT) fail(`Select between 1 and ${RETURN_BULK_LIMIT} returns including their replacement returns.`, 400)
   const returns = await rowsForIds<Row>(db, [...ids, ...linkedIds], (marks) => `SELECT r.*,COALESCE(v.revision,0) AS write_revision,${movementFingerprint('r.id')} AS movement_fingerprint FROM returns r LEFT JOIN return_write_revisions v ON v.return_id=r.id WHERE r.id IN (${marks})`)
   await refuseRestoreWithoutCredit(db, request, returns)
-  const replacement = request.field === 'status' && request.target === 'cancelled'
+  const { infos: replacement, belowCost: replacementBelowCost } = request.field === 'status' && request.target === 'cancelled'
     ? await planReplacementChoices(db, request, returns, user)
-    : new Map<number, ReplacementInfo>()
+    : { infos: new Map<number, ReplacementInfo>(), belowCost: null }
   for (const id of linkedIds) {
     if (!returns.some((candidate) => Number(candidate.id) === id)) fail(`Return ${id} changed. The entire group was rejected; refresh before retrying.`)
   }
@@ -1511,7 +1520,7 @@ async function buildMembers(db: D1Compat, sent: BulkRequest,redirectTarget: numb
   }
   const effectGuards = resolver.guards()
   if (effectGuards.length) guards.push(guard(branchEffectGuardPredicate('@effects'), { effects: JSON.stringify(effectGuards) }))
-  return { members, guards, replacement, memberGuards, returns }
+  return { members, guards, replacement, replacementBelowCost, memberGuards, returns }
 }
 
 // A route awaits the bump before its response and hands the announce to waitUntil afterwards (W3 Slice A); notifyReturnBulkAction keeps both for the History replay.
@@ -1583,7 +1592,7 @@ export async function applyReturnBulkActionOutcome(env: Env, user: SessionUser, 
     if (previous.request_json !== canonical) fail('Request id was already used with different data.')
     return { receipt: JSON.parse(String(previous.receipt_json)) as Row, wrote: false }
   }
-  const { members, guards, replacement, memberGuards, returns } = await buildMembers(db, request, redirectTarget, user)
+  const { members, guards, replacement, replacementBelowCost, memberGuards, returns } = await buildMembers(db, request, redirectTarget, user)
   if (request.field === 'status') await refuseReactivationAfterReprice(db, reactivatedIds(members, 'after', true))
   // What the operator selected is what the receipt, the counts and the Telegram alert speak of; the linked replacement returns ride in the snapshot.
   const selected = members.filter((member) => !member.linked)
@@ -1658,11 +1667,13 @@ export async function applyReturnBulkActionOutcome(env: Env, user: SessionUser, 
     // A take-back the till announces becomes a linked member of this action: its guard, its split update and its membership row ride in the statements above.
     const announced = request.items.filter((item) => item.replacement?.planned?.length).length
     if (queryBudget) assertReturnBulkBudget(env, queryBudget.statementsUsed(), queryBudget.callCounting ? 1 : members.some(member => member.stock.length > 0) ? stockTransactionStatementCount(statements.length + announced) : statements.length + announced, queryBudget.reserveStatements)
+    if (replacementBelowCost !== null) refuseReplacementPrice(replacementBelowCost)
     // takeBackPerLine tells the till how to make the take-backs it announced: one return per line on a plan this small, one return for all the lines otherwise.
     return { receipt: { dryRun: true, ok: true, statements: statements.length + announced, takeBackPerLine: takeBackPerLine(env, queryBudget?.callCounting === true, longestReplacement(request)) }, wrote: false }
   }
   if (queryBudget) assertReturnBulkBudget(env, queryBudget.statementsUsed(), queryBudget.callCounting ? 1 : members.some(member => member.stock.length > 0) ? stockTransactionStatementCount(statements.length) : statements.length, queryBudget.reserveStatements)
   const affordable = (count: number) => { if (queryBudget) assertReturnBulkBudget(env, queryBudget.statementsUsed(), queryBudget.callCounting ? 1 : stockTransactionStatementCount(count), queryBudget.reserveStatements) }
+  if (replacementBelowCost !== null) statements.push(PRICE_NEEDS_OK)
   try {
     const { results, notes } = members.some(member => member.stock.length > 0)
       ? await executeGoodsMove(db, statements, { user, policy: 'retry', ...goodsMoved(members, 1), again: affordable }) : { results: await db.batch(statements), notes: {} }
@@ -1676,6 +1687,7 @@ export async function applyReturnBulkActionOutcome(env: Env, user: SessionUser, 
       // Any other receipt was written by a concurrent call with the same id.
       return { receipt: stored, wrote: stored.operationId === operationId }
     }
+    if (replacementBelowCost !== null && stoppedForPrice(error)) refuseReplacementPrice(replacementBelowCost)
     const activeGuard = productStockGuardError(error)
 
     if (activeGuard) throw activeGuard

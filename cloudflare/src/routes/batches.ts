@@ -232,6 +232,7 @@ export type ReceiveBody = {
   /** UI-STOCK 5.2: the product's new selling price, typed on the receipt (latest wins). */
   selling_price_usd?: number | string | null
   selling_price_khr?: number | string | null
+  wholesale_price_usd?: number | string | null
   payment_status?: string | null
   credit_due_date?: string | null
   session_id?: number | null
@@ -273,7 +274,7 @@ export async function runReceiveBatchAction(c: BatchesContext, body: ReceiveBody
     { requireReceipt: true, budget: (() => {
       // Receipt2 + result2 + audit2 + cache6; a price audit adds two.
       return metrics?.invocation ? { used: () => callCounting ? metrics.invocation.attemptedCalls : metrics.invocation.attemptedStatements, limit: getPlanLimits(c.env).d1QueriesPerInvocation,
-        reserve: body.selling_price_usd != null || body.selling_price_khr != null ? 14 : 12, callCounting } : undefined
+        reserve: body.selling_price_usd != null || body.selling_price_khr != null || body.wholesale_price_usd != null ? 14 : 12, callCounting } : undefined
     })() },
   )
 }
@@ -291,7 +292,8 @@ async function runReceiveBatchActionKernel(c: BatchesContext, body: ReceiveBody,
   // A body without free units or a selling price takes the path it always took.
   const freeQuantity = body.free_quantity == null ? 0 : parseFreeQuantity(body.free_quantity)
   if (freeQuantity == null) return c.json({ error: 'Free units must be a whole number from 0', code: 'invalid_free_quantity' }, 400)
-  const sellingPrice = body.selling_price_usd == null && body.selling_price_khr == null ? undefined : parseReceiptSellingPrice(body.selling_price_usd, body.selling_price_khr)
+  const sellingPrice = body.selling_price_usd == null && body.selling_price_khr == null && body.wholesale_price_usd == null ? undefined
+    : parseReceiptSellingPrice(body.selling_price_usd, body.selling_price_khr, body.wholesale_price_usd)
   if (sellingPrice === null) return c.json({ error: 'The selling price is not a valid amount', code: 'invalid_selling_price' }, 400)
   if (!productId || !addressedBranchId) return c.json({ error: 'product_id and branch_id are required' }, 400)
   // A fully free receipt pays for nothing: 0 paid units plus its free units.
@@ -346,7 +348,7 @@ async function runReceiveBatchActionKernel(c: BatchesContext, body: ReceiveBody,
     totalCostUsd = paidQuantity === 0 ? 0 : totalCostUsd
   }
 
-  const product = await db.prepare('SELECT id, name, selling_price_usd, selling_price_khr FROM products WHERE id = ?').get<{ id: number; name: string } & ReceiptSellingPriceRow>([productId])
+  const product = await db.prepare('SELECT id, name, selling_price_usd, selling_price_khr, wholesale_price_usd FROM products WHERE id = ?').get<{ id: number; name: string } & ReceiptSellingPriceRow>([productId])
   if (!product) return c.json({ error: 'Product not found' }, 404)
   const sellingPricePlan = sellingPrice ? planReceiptSellingPrice(product, sellingPrice) : null
   // An unchanged price writes nothing and needs no price permission.
@@ -472,7 +474,7 @@ async function runReceiveBatchActionKernel(c: BatchesContext, body: ReceiveBody,
     broadcast(c.env, 'products', { action: 'update', id: productId }),
   ]))
 
-  return c.json({ success: true, batchId, batchNumber, lotCode, freeQuantity, sellingPriceUsd: sellingPricePlan ? sellingPricePlan.after.selling_price_usd : null })
+  return c.json({ success: true, batchId, batchNumber, lotCode, freeQuantity, sellingPriceUsd: sellingPricePlan?.after.selling_price_usd ?? null, wholesalePriceUsd: sellingPricePlan?.after.wholesale_price_usd ?? null })
 }
 
 app.post('/', async (c) => {

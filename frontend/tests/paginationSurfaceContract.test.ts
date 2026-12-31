@@ -71,6 +71,8 @@ const expectedConsumers = [
   'src/components/products/import/ProductServerImportReviewScreen.tsx',
   'src/components/returns/Returns.tsx',
   'src/components/review/LegacyDeletedSalesSection.tsx',
+  // Notes > Messages: no total is counted, the server says whether more follow; a page left empty by an answer steps back.
+  'src/components/review/ReviewQueue.tsx',
   'src/components/sales/Sales.tsx',
   // Only the shift-selection list is paged, not the report document.
   'src/components/sales/reports/ShiftReport.tsx',
@@ -83,7 +85,7 @@ check('every audited paginated consumer is inventoried', () => {
   assert.deepStrictEqual(pagerConsumers, expectedConsumers)
   for (const file of pagerConsumers) {
     const source = read(`frontend/${file}`)
-    assert.match(source, /<PaginationControls\b[\s\S]*?totalItems=\{/, `${file} must use an authoritative total`)
+    assert.match(source, /<PaginationControls\b[\s\S]*?(?:totalItems=\{|totalItemsKnown=\{false\}[\s\S]*?hasNext=\{)/, `${file} must use an authoritative total, or the server's own word that more follow`)
     assert.match(source, /<PaginationControls\b[\s\S]*?onPageChange=\{/, `${file} must wire page changes`)
   }
 })

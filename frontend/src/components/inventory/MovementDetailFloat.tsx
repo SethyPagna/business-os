@@ -119,7 +119,7 @@ export default function MovementDetailFloat({ movement, t, fmtTime, loadBalance,
     receipt ? [tr('receipt', 'Receipt'), receipt] : [tr('reference', 'Reference'), movement.reference_id == null || movement.reference_id === '' ? '—' : String(movement.reference_id)],
     [tr('reason', 'Reason'), movementReasonWords(model.reason, t)],
   ]
-  return <Modal title={movement.product_name || tr('movement', 'Movement')} onClose={onClose} size="md" unsavedChanges="read-only">
+  return <Modal title={movement.product_name || tr('movement', 'Movement')} onClose={onClose} size="md" beside unsavedChanges="read-only">
     <div className="space-y-3 text-xs">
       <MovementBalance movement={movement} tr={tr} loadBalance={loadBalance} />
       <dl className="grid grid-cols-2 gap-x-3 gap-y-2 rounded-xl bg-gray-50 px-3 py-2 dark:bg-gray-800/60">

@@ -22,7 +22,7 @@ const H = require('./harness/al_money_native.cjs')
 const FILE = 'src/lib/returnBulkAction.ts'
 const MUTANTS = {
   'choice-not-required': [{ file: FILE, from: 'return kept.length && !item.replacement ?', to: 'return false ?' }],
-  'floor-guard-off': [{ file: FILE, from: 'if (user && !canSetSalePrice(user)) {', to: 'if (false) {' }],
+  'floor-guard-off': [{ file: FILE, from: 'if (user && !isAdminControlUser(user)) {', to: 'if (false) {' }],
   'linked-not-undone': [{ file: FILE, from: 'if (applying && member.linked) {', to: 'if (member.linked) {' }],
   // 6.0.963: the refund credit of a cancelled exchange goes back to Not Paid.
   'credit-not-reversed': [{ file: FILE, from: 'member.credit = { saleId: info.sale_id, usd: credit, before, after }', to: 'void 0' }],

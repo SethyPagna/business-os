@@ -52,8 +52,10 @@ const boundaries: Array<[string, string]> = [
   ['components/catalog/portalBucket.ts', 'catalog-account-core'],
   ['components/catalog/legal/LegalPages.tsx', 'catalog-legal'],
   ['components/shared/modalCloseContext.ts', 'shared-modal'],
+  ['components/shared/besideWindow.ts', 'shared-modal'],
   ['components/shared/UnsavedChangesPrompt.tsx', 'shared-modal'],
   ['components/shared/useDialogKeyboard.ts', 'shared-ui'],
+  ['utils/useViewport.ts', 'shared-ui'],
   // The G37 client search index is admin-only; in app-api-methods it rode the storefront's boot closure.
   ['api/productSearchIndex.ts', 'product-search-index'],
   ['utils/searchCore.ts', 'product-search-index'],
@@ -233,6 +235,10 @@ for (const relative of ['api/shiftTransport.ts', 'api/saleSubmitErrors.ts', 'com
   for (const money of MONEY_CORE_SOURCES) {
     assert.equal(closure.has(path.join(frontend, 'src', money)), false, `${relative} must not import ${money}: it would put money-core on the storefront and index boot paths`)
   }
+}
+// One icon taken from the package itself brings all of them along, into the chunk of the file that asks (50 KB in app-shared, which the storefront loads). A type costs nothing.
+for (const file of fs.readdirSync(path.join(frontend, 'src'), { recursive: true, encoding: 'utf8' }).filter(name => /\.tsx?$/.test(name))) {
+  assert.doesNotMatch(fs.readFileSync(path.join(frontend, 'src', file), 'utf8'), /^import (?!type )[^\n]*from 'lucide-react'/m, `${file}: import the icon from lucide-react/dist/esm/icons/<name>.js`)
 }
 console.log('PASS neutral chunk policy, real config ordering, and source dependency boundaries')
 

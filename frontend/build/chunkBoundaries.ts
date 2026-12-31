@@ -34,6 +34,8 @@ const neutralChunks: ReadonlyArray<readonly [string, string]> = [
   ['/src/api/dataEpoch.ts', 'api-http-core'],
   ['/src/api/readBudgetShed.ts', 'api-http-core'],
   ['/src/api/productNotes.ts', 'api-http-core'],
+  // A leaf that AppContext.tsx and the transports read alike. In app-auth, next to AppContext.tsx, app-api-methods would import app-auth back: a static chunk cycle.
+  ['/src/utils/permissionRefreshAccumulator.ts', 'permissions-core'],
   ['/src/components/catalog/catalogPagination.tsx', 'catalog-public-utils'],
   ['/src/components/catalog/portalContrast.ts', 'catalog-public-utils'],
   // The one primary-button recipe and the category/brand name parser are read by the storefront surfaces, the page and the Products chunk alike.
@@ -66,12 +68,18 @@ const neutralChunks: ReadonlyArray<readonly [string, string]> = [
   ['/src/components/shared/UnsavedChangesPrompt.tsx', 'shared-modal'],
   ['/src/components/shared/MinimizeButton.tsx', 'shared-modal'],
   ['/src/components/shared/modalCloseContext.ts', 'shared-modal'],
+  ['/src/components/shared/besideWindow.ts', 'shared-modal'],
   // Modal and lazy recovery share this React-only hook. Keep recovery from
   // importing the modal implementation back through its keyboard contract.
   ['/src/components/shared/useDialogKeyboard.ts', 'shared-ui'],
+  // Used by AppSelect and by the text fields with suggestions, which are a chunk of their own.
+  ['/src/components/shared/listPlacement.ts', 'shared-ui'],
   // Unpinned, Rollup filed this 5-line hook inside the storefront page chunk (catalog-public), so POS, Sales,
   // Products, Inventory, Customers, Returns and Reports statically loaded the storefront and its legal pages.
   ['/src/utils/useDebouncedValue.ts', 'shared-ui'],
+  ['/src/utils/productSearchDelay.ts', 'shared-ui'],
+  // Modal reads the width through it; in 'app-shared', which imports Modal, that closes a cycle.
+  ['/src/utils/useViewport.ts', 'shared-ui'],
   // Dependency-free helpers shared by POS, Sales, Settings, Backup, the bell and the page host: unpinned, Rollup filed them in
   // the website editor chunk (catalog), which then loaded with the till and the sales page.
   ['/src/utils/visibilityPolling.ts', 'admin-shared-utils'],

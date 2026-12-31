@@ -61,7 +61,7 @@ import {
   type MinimizedWorkEntry,
 } from '../../utils/minimizedWork.ts'
 import { scopedWorkDraftKey } from '../../utils/workDrafts.ts'
-import { stockSessionHasItems } from '../../utils/stockSessionBusy.ts'
+import { stockSessionHasItems, stockSessionParkedMode } from '../../utils/stockSessionBusy.ts'
 import { fmtDate, fmtClock24, fmtDateTime24 } from '../../utils/formatters'
 import { batchDisplayLabel } from '../../utils/batchLabel.ts'
 import { branchHistoryLabel } from '../../utils/branchScope.ts'
@@ -378,7 +378,7 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
     }
     if (restoringFastStockInRef.current?.key === entry.key) return
     restoringFastStockInRef.current = entry
-    openFastStockIn('add')
+    openFastStockIn(stockSessionParkedMode())
   }, [app, canAdjust, openFastStockIn, t])
 
   useEffect(() => {
@@ -1306,7 +1306,7 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
       </div>
 
       {detail ? (
-        <Modal title={`${detail.product_name}`} onClose={closeDetail} closeDisabled={rowBusy && revertInFlightRef.current} unsavedChanges="read-only">
+        <Modal title={`${detail.product_name}`} onClose={closeDetail} beside={editingReason !== null || confirmRevert || reasonReview || rowBusy ? 'held' : true} closeDisabled={rowBusy && revertInFlightRef.current} unsavedChanges="read-only">
           <div className="space-y-3">
             {/* Identity belongs with the title. It is deliberately not another
                 fact card competing with the action summary below. */}

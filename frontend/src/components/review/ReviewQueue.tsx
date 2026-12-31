@@ -4,10 +4,19 @@ import EntityLink from '../shared/EntityLink.tsx'
 import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
 import ConfirmDialog from '../shared/ConfirmDialog'
 import ReviewMergeDialog from './ReviewMergeDialog.tsx'
+import { MessageChips } from './MessageControls.tsx'
+import PaginationControls, { TopPager } from '../shared/PaginationControls.tsx'
+import { getMessageRequests, type MessageScope } from './messageRequests.ts'
 import { getHubDestinations, hubAnchor } from '../shared/hubNavigation.ts'
 import { REVIEW_TIER_KEYS } from '../../utils/permissions.ts'
 import { entityFieldLabel, entityFieldValue } from '../../utils/entityRecords.ts'
 import { buildAuditFieldDiff } from '../../utils/auditLogFieldDiff.ts'
+import type { WaitingDiscount } from '../../api/discountRequestTransport.ts'
+import { discountOutcomeText } from '../../utils/discountRequestText.ts'
+import { priceText } from '../../utils/pricing.ts'
+import { saleLinkTarget } from '../sales/salesFocus.ts'
+import ApprovalCard from '../shared/ApprovalCard.tsx'
+import { useNoApprovalPopups } from '../shared/waitingApprovals.ts'
 import AuditFieldDiffLine from '../utils-settings/AuditFieldDiffLine.tsx'
 import { fmtDateTime24, parseServerTimestampMs } from '../../utils/formatters.ts'
 import CheckCircle2 from 'lucide-react/dist/esm/icons/check-circle-2.js'
@@ -114,17 +123,23 @@ function reviewDestination(row: PendingActionRow): { page: string; section: stri
 function statusBadgeClass(status: PendingActionStatus): string {
   if (status === 'approved') return 'bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300'
   if (status === 'rejected') return 'bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-300'
+  if (status === 'ended') return 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-300'
   return 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
 }
 
-export default function ReviewQueue() {
+const MESSAGES_A_PAGE = 30
+
+/** `messages` is Notes > Messages: the same cards and answers, over For me / Mine / All, 30 a page. */
+export default function ReviewQueue({ messages = false }: { messages?: boolean }) {
   const { t, notify, getPermissionTier, can, hasPermission, navigateTo, user, fmtUSD } = useApp()
   // Part 557 slice 5: 'review' is a view-tier section. A View-only grant reads
   // the pending queue but Approve/Reject are hidden here and refused by the
   // backend (both re-check strict hasPermission('review')). Full only.
   const canReview = getPermissionTier('review') === 'full'
   const { syncChannel } = useSync()
-  const isActive = useIsPageActive('review')
+  const isActive = useIsPageActive(messages ? 'notes' : 'review')
+  const canRead = getPermissionTier('review') !== 'none'
+  const scopes: MessageScope[] = !canRead ? ['mine'] : canReview ? ['for_me', 'mine', 'all'] : ['mine', 'all']
   const tr = useCallback((key: string, fallback: string): string => {
     const value = t(key)
     return value && value !== key ? value : fallback
@@ -136,6 +151,13 @@ export default function ReviewQueue() {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('open')
   const [sectionFilter, setSectionFilter] = useState('')
+  const [pickedScope, setScope] = useState<MessageScope | null>(null)
+  const scope = pickedScope && scopes.includes(pickedScope) ? pickedScope : canReview ? 'for_me' : canRead ? 'all' : 'mine'
+  const [pageNumber, setPageNumber] = useState(1)
+  const [hasMore, setHasMore] = useState(false)
+  // Where a new discount request stands in the list, no pop-up lies over it.
+  const showsNewRequests = messages ? scope === 'for_me' && pageNumber === 1 : ['open', 'all'].includes(statusFilter) && ['', 'pos'].includes(sectionFilter)
+  useNoApprovalPopups(showsNewRequests ? messages ? 'notes' : 'review' : null)
   const [expandedId, setExpandedId] = useState<number | null>(null)
   const [busyId, setBusyId] = useState<number | null>(null)
   const [rejectDraft, setRejectDraft] = useState<RejectDraft | null>(null)
@@ -155,7 +177,7 @@ export default function ReviewQueue() {
     setLoadError(null)
     try {
       const response = await withLoaderTimeout(
-        () => getPendingActionsRequest({
+        (): Promise<{ data: PendingActionRow[]; has_more?: boolean }> => messages ? getMessageRequests(scope, pageNumber) : getPendingActionsRequest({
           status: statusFilter,
           section: sectionFilter || undefined,
         }),
@@ -163,7 +185,9 @@ export default function ReviewQueue() {
         REVIEW_LOAD_TIMEOUT_MS,
       )
       if (!isTrackedRequestCurrent(loadRequestRef, requestId) || !isActorReadScopeCurrent(actorScope, false)) return
+      if (messages && pageNumber > 1 && !response?.data?.length) { setPageNumber(pageNumber - 1); return }
       setRows(response?.data || [])
+      setHasMore(response?.has_more === true)
     } catch (error) {
       if (!isTrackedRequestCurrent(loadRequestRef, requestId) || !isActorReadScopeCurrent(actorScope, false)) return
       setLoadError(error instanceof Error ? error.message : String(error || ''))
@@ -173,7 +197,11 @@ export default function ReviewQueue() {
         setHasLoadedOnce(true)
       }
     }
-  }, [statusFilter, sectionFilter])
+  }, [statusFilter, sectionFilter, messages, scope, pageNumber])
+  // After an answer: the list that is chosen by then, not the one the answer started from.
+  const loadRef = useRef(load)
+  loadRef.current = load
+  const reload = (fresh = false) => loadRef.current(true, fresh)
 
   useEffect(() => {
     if (!isActive) return
@@ -221,7 +249,7 @@ export default function ReviewQueue() {
       if (!current() || confirmed) return
       confirmed = true
       notify(status === 'approved' ? tr('pending_action_approved', 'Approved -- the change has been applied') : tr('pending_action_rejected', 'Rejected'), status === 'approved' ? 'success' : 'info')
-      await load(true)
+      await reload()
     }
     let reconciliation: Promise<void> | null = null
     const reconcile = (failure?: unknown): Promise<void> => {
@@ -238,7 +266,7 @@ export default function ReviewQueue() {
           notify(refusal ? refusal : (failure as { code?: string } | undefined)?.code === 'receiving_branch_inactive'
             ? tr('receiving_branch_inactive', 'This branch is inactive. Choose an active branch for new stock. Previously submitted lines keep their original branch.')
             : unconfirmed(), 'error')
-          await load(true)
+          await reload()
         }
       })().finally(() => { reconciliation = null })
       return reconciliation
@@ -290,7 +318,7 @@ export default function ReviewQueue() {
         const fields = unapplied.map((field) => entityFieldLabel(field, tr)).join(', ')
         notify(tr('review_merge_rest_unapplied', 'The products were merged, but these changes could not be saved on the kept product: {fields}. Edit the kept product to apply them.').replace('{fields}', fields), 'warning')
       }
-      await load(true)
+      await reload()
     } catch (error) {
       // The Worker merges only into a product the approver has confirmed: its refusal carries the merge to review, which
       // opens the dialog; confirming sends this approval again naming exactly that product.
@@ -304,7 +332,7 @@ export default function ReviewQueue() {
       const stale = reviewStaleDecision(error)
       if (stale) {
         notify(reviewStaleDecisionText(stale, (key) => tr(key, '')), 'warning')
-        await load(true, true)
+        await reload(true)
         return
       }
       // Every other refusal the Worker codes (self-approval, a missing grant and which one, no approval rule, ...) reads
@@ -342,7 +370,7 @@ export default function ReviewQueue() {
       )
       setRejectDraft(null)
       notify(tr('pending_action_rejected', 'Rejected'), 'success')
-      await load(true)
+      await reload()
     } catch (error) {
       // A reason the Worker refused leaves the request open -- keep the dialog and the typed text, and say why.
       const reasonRefusal = reviewRejectReasonRefusalText(error, (key) => tr(key, ''))
@@ -354,7 +382,7 @@ export default function ReviewQueue() {
       const stale = reviewStaleDecision(error)
       if (stale) {
         notify(reviewStaleDecisionText(stale, (key) => tr(key, '')), 'warning')
-        await load(true, true)
+        await reload(true)
         return
       }
       const detail = error as { code?: unknown; permission?: unknown } | null
@@ -365,11 +393,22 @@ export default function ReviewQueue() {
     }
   }
 
+  // A discount asked at the till: the server sends what people read of it (cloudflare/src/lib/discountApproval.ts reviewRowShown), and it is told and answered as in the pop-up.
+  const discountOf = (row: PendingActionRow): WaitingDiscount | null => {
+    const shown = row.section === 'pos' && row.action_type === 'discount' ? reviewPayload(row) as unknown as WaitingDiscount : null
+    return shown && typeof shown.product === 'string' ? { ...shown, id: row.id, requested_by: row.requested_by_name, created_at: row.created_at } : null
+  }
+  const discountWords = { t: (key: string) => tr(key, ''), fmtUSD: (amount: number) => fmtUSD ? fmtUSD(amount) : String(amount) }
   const rowTitle = (row: PendingActionRow): string => row.summary || `${entityFieldLabel(row.entity_type, tr)}${row.entity_id != null ? ` #${row.entity_id}` : ''}`
+
+  const pager = messages && (pageNumber > 1 || hasMore) ? (
+    <PaginationControls compact rangeAsPageSize totalItemsKnown={false} page={pageNumber} pageSize={MESSAGES_A_PAGE} pageItems={rows.length} hasNext={hasMore && !loading} onPageChange={setPageNumber} t={t} />
+  ) : null
 
   return (
     <div className="page-scroll flex min-w-0 flex-col p-3 sm:p-6">
       <div className="sticky top-2 z-30 mb-4 min-w-0 space-y-2 bg-gray-50 pb-2 dark:bg-gray-900">
+        {messages ? <MessageChips tr={tr} scopes={scopes} selected={scope} onPick={(picked) => { if (picked === scope) return; setScope(picked); setPageNumber(1); setRows([]); setHasLoadedOnce(false) }} /> : <>
         <ChipRail label={tr('sections', 'Sections')}>
           <span data-rail-label="" className="shrink-0 text-xs font-semibold text-slate-500">{tr('sections', 'Sections')}:</span>
           {sectionOptions.map((section) => (
@@ -386,6 +425,7 @@ export default function ReviewQueue() {
             </RailChip>
           ))}
         </ChipRail>
+        </>}
       </div>
 
       {loadError ? (
@@ -397,6 +437,7 @@ export default function ReviewQueue() {
         </div>
       ) : null}
 
+      {pager ? <TopPager>{pager}</TopPager> : null}
       {loading && !hasLoadedOnce ? (
         <div className="space-y-2">
           {Array.from({ length: 4 }).map((_, index) => (
@@ -414,11 +455,17 @@ export default function ReviewQueue() {
             const expanded = expandedId === row.id
             const isBusy = busyId === row.id
             const payload = reviewPayload(row)
-            const content = buildAuditFieldDiff(null, JSON.stringify(payload), key => entityFieldLabel(key, tr), (key, value) => entityFieldValue(key, value, tr))
+            const discount = discountOf(row)
+            const content = discount ? [] : buildAuditFieldDiff(null, JSON.stringify(payload), key => entityFieldLabel(key, tr), (key, value) => entityFieldValue(key, value, tr))
             const destination = reviewDestination(row)
             const canNavigate = destination && can(row.section, 'view') && getHubDestinations(destination.page, { getPermissionTier, hasPermission, can }).some(item => item.id === destination.section)
             const search = row.section === 'products' ? String(payload.barcode || payload.name || '') : row.section === 'contacts' ? String(payload.phone || payload.name || '') : undefined
             const approveRefusal = row.status === 'open' ? approveRefusalCode(row) : null
+            // Somebody who may answer it reads the customer; anybody else gets the refusal of the usual buttons.
+            const answersHere = discount?.outcome === 'open' && canReview && !approveRefusal && discount.customer_name !== undefined
+            // One that ran out of time has ended before the next request writes it down.
+            const status = discount?.outcome === 'expired' ? 'ended' : row.status
+            const outcome = discount ? discountOutcomeText(discount.outcome, discount.receipt_number, discountWords) : ''
             return (
               <div key={row.id} className="rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
                 <div className="flex flex-wrap items-start justify-between gap-2 p-3">
@@ -428,32 +475,38 @@ export default function ReviewQueue() {
                         {tr(row.section, row.section)}
                       </span>
                       <span className="text-xs text-slate-400">{tr(row.action_type, row.action_type)} / {entityFieldLabel(row.entity_type, tr)}</span>
-                      <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${statusBadgeClass(row.status)}`}>
-                        {tr(row.status, row.status)}
+                      <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${statusBadgeClass(status)}`}>
+                        {tr(status, status)}
                       </span>
                     </div>
-                    <p className="mt-1 detail-scroll-text text-sm font-medium text-slate-700 dark:text-slate-200">
+                    {discount ? <div className="mt-1"><ApprovalCard key={row.status} request={discount} canAnswer={answersHere} onAnswered={() => { void reload(true) }} /></div> : <p className="mt-1 detail-scroll-text text-sm font-medium text-slate-700 dark:text-slate-200">
                       {rowTitle(row)}
                       {canNavigate && destination ? <> · <EntityLink page={destination.page} anchor={hubAnchor(destination.page, destination.section)} search={search} navigate={navigateTo}>{tr('view_details', 'View details')}</EntityLink></> : null}
-                    </p>
-                    <p className="mt-0.5 text-xs text-slate-400">
+                    </p>}
+                    {discount ? null : <p className="mt-0.5 text-xs text-slate-400">
                       {tr('requested_by', 'Requested by')}: {row.requested_by_name || '--'} · {formatDateTime(row.created_at)}
-                    </p>
-                    {row.status !== 'open' ? (
+                    </p>}
+                    {(discount ? row.reviewed_by_name : row.status !== 'open') ? (
                       <p className="mt-0.5 text-xs text-slate-400">
                         {tr('reviewed_by', 'Reviewed by')}: {row.reviewed_by_name || '--'} · {formatDateTime(row.reviewed_at)}
                         {row.reject_reason ? ` — ${row.reject_reason}` : ''}
                       </p>
                     ) : null}
-                    <div className="mt-2 min-w-0 space-y-1 [overflow-wrap:anywhere]">
+                    {discount?.answer ? <p className="mt-0.5 text-xs font-medium text-slate-700 [overflow-wrap:anywhere] dark:text-slate-200">
+                      {[tr('approval_given_at', 'Approved at {price}').replace('{price}', () => priceText(discountWords.fmtUSD, discount.answer!.price_usd)), discount.answer.note].filter(Boolean).join(' · ')}
+                    </p> : null}
+                    {outcome ? <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                      {discount?.outcome === 'used' && can('sales', 'view') ? <EntityLink page="sales" anchor="hub:sales:sales" {...saleLinkTarget(row.entity_id, discount.receipt_number)} navigate={navigateTo}>{outcome}</EntityLink> : outcome}
+                    </p> : null}
+                    {discount ? null : <div className="mt-2 min-w-0 space-y-1 [overflow-wrap:anywhere]">
                       {(expanded ? content : content.slice(0, 3)).map(field => <AuditFieldDiffLine key={field.key} row={field} />)}
                       {!content.length ? <p className="text-xs text-slate-400">{tr('historical_details_unavailable', 'Historical details unavailable')}</p> : null}
-                    </div>
+                    </div>}
                     {content.length > 3 ? <button type="button" aria-expanded={expanded} className="mt-1 text-xs font-medium text-blue-600 underline dark:text-blue-400" onClick={() => setExpandedId(expanded ? null : row.id)}>
                       {expanded ? tr('hide_details', 'Hide details') : tr('view_details', 'View details')}
                     </button> : null}
                   </div>
-                  {row.status === 'open' && canReview ? (
+                  {row.status === 'open' && canReview && !answersHere && discount?.outcome !== 'expired' ? (
                     <div className="flex shrink-0 items-center gap-1">
                       {approveRefusal ? (
                         <span className="max-w-[16rem] text-xs text-slate-400">{refusalText(approveRefusal, row.section)}</span>
@@ -489,6 +542,8 @@ export default function ReviewQueue() {
           })}
         </div>
       )}
+
+      {pager}
 
       {mergeDraft ? (
         <ReviewMergeDialog

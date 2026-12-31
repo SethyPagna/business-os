@@ -1,5 +1,6 @@
 import Sentences from '../shared/Sentences.tsx'
 import { useApp } from '../../AppContext'
+import { useBesideWindow } from '../shared/besideWindow.ts'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
 import { canViewSupplier } from '../../utils/supplierAccess.ts'
 import ProductNameRail from '../shared/ProductNameRail'
@@ -113,6 +114,7 @@ export default function ProductDetailModal({ product: p, salesScope, onClose, on
   // unreachable from every current call site but a latent violation.
   const lowStockConfig = useLowStockConfig()
   const { user, getPermissionTier } = useApp() as { user: any; getPermissionTier: (key: string) => string }
+  useBesideWindow(Boolean(p), false, onClose)
   const canViewCosts = canViewAcquisitionCosts(user)
   // Same four copyable product fields as the Products-side detail modal
   // (name, brand, supplier, barcode), same shared float. Declared with the
@@ -242,7 +244,7 @@ export default function ProductDetailModal({ product: p, salesScope, onClose, on
 
   return createPortal(
     <>
-    <div className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center" onClick={onClose}>
+    <div className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center window-beside" onClick={onClose}>
       <div className="modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl dark:bg-gray-800 sm:max-w-lg sm:rounded-2xl" onClick={(event) => event.stopPropagation()}>
         <div className="flex flex-shrink-0 items-center justify-between border-b border-gray-200 p-4 dark:border-gray-700">
           <div className="min-w-0 flex-1">
@@ -374,7 +376,7 @@ export default function ProductDetailModal({ product: p, salesScope, onClose, on
             ) : null}
           </div>
 
-          <div className="grid gap-2 sm:grid-cols-2 sm:gap-x-4">
+          <div className="beside-stack grid gap-2 sm:grid-cols-2 sm:gap-x-4">
             {([
               // Brand + barcode now live in the header row next to the
               // category/unit line -- kept out of this list to avoid
@@ -410,7 +412,7 @@ export default function ProductDetailModal({ product: p, salesScope, onClose, on
               ) : figuresLoading || !figures ? (
                 <div className="rounded-xl bg-gray-50 px-3 py-2 text-center text-xs leading-relaxed text-gray-400 dark:bg-gray-800/40">{T('loading', 'Loading...')}</div>
               ) : (
-                <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
+                <div className="beside-pair grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
                   {[
                     { value: Math.max(0, Number(figures.qty_sold) || 0), label: T('net_sold', 'Net Sold'), className: 'text-blue-600', bg: 'bg-blue-50 dark:bg-blue-900/20' },
                     { value: fmtUSD(figureRevenue), label: T('revenue', 'Revenue'), className: 'text-green-600', bg: 'bg-green-50 dark:bg-green-900/20' },

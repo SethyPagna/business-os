@@ -36,6 +36,8 @@ export interface PaginationControlsProps {
   totalItems?: NumericInput
   totalItemsKnown?: boolean
   pageItems?: number
+  /** Without a known total: whether the server said that more follow. Left out, a full page means more. */
+  hasNext?: boolean
   onPageChange?: (page: number) => void
   onPageSizeChange?: (pageSize: number) => void
   pageSizeOptions?: number[]
@@ -113,6 +115,7 @@ export default function PaginationControls({
   totalItems = 0,
   totalItemsKnown = true,
   pageItems = 0,
+  hasNext,
   onPageChange,
   // onPageSizeChange, pageSizeOptions and editablePageSizeInput stay in
   // PaginationControlsProps (many callers still pass them) but P10-20
@@ -138,7 +141,8 @@ export default function PaginationControls({
   const state = unknownTotal
     ? unknownTotalPagerState(page, pageSize, pageItems, DEFAULT_PAGE_SIZE) : knownState
   const { total, totalPages } = knownState
-  const { start, end, backDisabled, nextDisabled } = state
+  const { start, end, backDisabled } = state
+  const nextDisabled = unknownTotal && hasNext != null ? !hasNext : state.nextDisabled
   const safePageSize = state.pageSize
   const safePage = state.page
   const pageLabel = typeof t === 'function' ? (t('page') || 'Page') : 'Page'

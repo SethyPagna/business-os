@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import { effectivePermissions } from '../src/utils/permissions.ts'
 import { canSearchProductText, productSearchRequest } from '../src/api/productSearchIndex.ts'
+import { productSearchDelay } from '../src/utils/productSearchDelay.ts'
 import {
   mergeSaleProductSearchCandidates,
   normalizeSaleProductSearchPage,
@@ -45,7 +46,7 @@ for (const [name, addAllowed, amendAllowed] of [
     detailAliveRef: { current: true }, addSearchSeqRef: { current: 0 }, sale: { branch_id: 2 }, stockBranchId: 2, addQuery: 'powder',
     trackedBatchReloadKey: 0, SALE_DETAIL_PRODUCT_PAGE_SIZE,
     searchProducts: async (params: Record<string, unknown>) => { reads.push(params); return { items: [{ id: 7 }], page: params.page, pageSize: 8, total: 9, totalPages: 2 } },
-    normalizeSaleProductSearchPage, mergeSaleProductSearchCandidates, canSearchProductText, productSearchRequest,
+    normalizeSaleProductSearchPage, mergeSaleProductSearchCandidates, canSearchProductText, productSearchRequest, productSearchDelay,
     setAddCandidates: (value: unknown) => { candidates = typeof value === 'function' ? value(candidates) : value as typeof candidates },
     setAddLoadingMore: () => {}, setAddSearching: () => {}, setAddSearchError: () => {}, setAddSearchPage: () => {}, setAddSearchFailedPage: () => {},
     useEffect: (effect: () => unknown) => effect(),

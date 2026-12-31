@@ -53,7 +53,7 @@ check('the three lists do not overlap and each key is written once', () => {
 
 check('owner stage 95: selling, payments, returns, shifts, sign-in, receipts, POS lookups and receiving stock are P', () => {
   const must = [
-    'POST /api/sales', 'PATCH /api/sales/:id/status', 'POST /api/sales/:id/amendments', 'POST /api/sales/:id/status-receipt', 'GET /api/sales/create-receipt',
+    'POST /api/sales', 'POST /api/sales/discount-requests', 'GET /api/sales/discount-requests/:id', 'PATCH /api/sales/:id/status', 'POST /api/sales/:id/amendments', 'POST /api/sales/:id/status-receipt', 'GET /api/sales/create-receipt',
     'POST /api/returns', 'POST /api/returns/quote', 'POST /api/shifts/open', 'POST /api/shifts/close', 'GET /api/shifts/current',
     'POST /api/auth/login', 'GET /api/auth/me', 'GET /api/auth/bootstrap', 'POST /api/auth/logout',
     'GET /api/products/search', 'GET /api/products/bootstrap', 'GET /api/customers', 'POST /api/customers', 'GET /api/batches/picker-lots',

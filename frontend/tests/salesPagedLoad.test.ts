@@ -167,6 +167,21 @@ await test('A -> B -> A before the aborted read settles: the abort is a hand-ove
   assert.equal(h.view.loading.at(-1), false, 'the spinner ends')
 })
 
+await test('a read cancelled by another call that shared it is read once more, and its raw words are never shown', async () => {
+  for (const cancelled of [1, 2]) {
+    const api = server(day('2026-10-01', 5))
+    let left = cancelled
+    const fetchSales: typeof api.fetchSales = async (params, options) => {
+      if (left > 0) { left -= 1; throw Object.assign(new Error('Request superseded by a newer search'), { name: 'AbortError' }) }
+      return api.fetchSales(params, options)
+    }
+    const h = harness({ ...api, fetchSales })
+    h.commit({ date: '2026-10-01' }); await settle()
+    assert.deepEqual([h.view.sales.length, h.view.errors], cancelled === 1 ? [5, []] : [0, ['Sales not loaded']])
+    assert.equal(h.view.loading.at(-1), false, 'the spinner ends')
+  }
+})
+
 await test('a closure kept from before a filter change reads the newest query, never its own', async () => {
   const api = server([...day('Y', 8, 1000), ...day('T', 30, 1)]); const h = harness(api)
   const loadY = h.commit({ date: 'Y' }); await settle()

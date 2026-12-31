@@ -27,7 +27,7 @@ fixture = fixture.replace('if (kind && options.tailRetries && !failures.has(kind
       if (kind && options.tailRetries && nth % 2 === 1) {`)
 // Failure injection stays at the actual binding dispatch. D1Compat must retry the real product
 // snapshot once per line; each failed and successful attempt is metered by the unchanged Worker.
-const preflightSql = 'SELECT id, name, selling_price_usd, selling_price_khr, cost_price_usd, cost_price_khr FROM products WHERE id = '
+const preflightSql = 'SELECT id, name, selling_price_usd, selling_price_khr, ' + (baseline ? '' : 'wholesale_price_usd, ') + 'cost_price_usd, cost_price_khr FROM products WHERE id = '
 assert.ok(fixture.includes('const kind = /SELECT namespace'), 'actual dispatch classifier remains present')
 const branchPreflightSql = 'SELECT id, name, role, is_active, successor_branch_id FROM branches'
 const lotPreflightSql = baseline ? 'SELECT id,batch_key,received_at,unit_cost_usd FROM product_batches WHERE variant_product_id=' : 'SELECT pb.id,pb.batch_key,pb.received_at,pb.unit_cost_usd,pb.received_cost_usd,'
@@ -96,7 +96,7 @@ async function lifecycleChecks() {
 ;(async () => {
   if (!baseline) await lifecycleChecks()
   assert.equal(load('lib/planTier.ts').getPlanLimits({ PLAN_TIER: 'paid' }).stockInLinesPerRequest, 24)
-  assert.match(fs.readFileSync(path.join(__dirname, '../src/routes/inventory.ts'), 'utf8'), /reserve: body\.sellingPriceUsd != null \|\| body\.sellingPriceKhr != null \? 18 : 16/, 'optional price receipt retains its 18-statement reserve')
+  assert.match(fs.readFileSync(path.join(__dirname, '../src/routes/inventory.ts'), 'utf8'), /reserve: body\.sellingPriceUsd != null \|\| body\.sellingPriceKhr != null \|\| body\.wholesalePriceUsd != null \? 18 : 16/, 'optional price receipt retains its 18-statement reserve')
   const options = { multiLine: true, tailRetries: true, delayedKv: true, releaseKvAfterResponse: baseline, enforceCap: !baseline, preflightRetries: baseline || pressureControl, branchPreflightRetries: (baseline || pressureControl) && pressureReads >= 2, lotPreflightRetries: (baseline || pressureControl) && pressureReads >= 3 }
   const f = await world('paid', 'optional-tagged', false, options)
   const before = f.effects()

@@ -1,4 +1,5 @@
 import Sentences from '../shared/Sentences.tsx'
+import { useNoApprovalPopups } from '../shared/waitingApprovals.ts'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { priceText } from '../../utils/pricing.ts'
 import { createPortal } from 'react-dom'
@@ -11,6 +12,7 @@ import UserX from 'lucide-react/dist/esm/icons/user-x.js'
 import Check from 'lucide-react/dist/esm/icons/check.js'
 import { searchProducts } from '../../api/methods.ts'
 import { canSearchProductText, productSearchRequest } from '../../api/productSearchIndex.ts'
+import { productSearchDelay } from '../../utils/productSearchDelay.ts'
 import { getSaleDeliveryOptions, getSaleLineReceipt } from '../../api/salesTransport.ts'
 import { captureActorReadScope, isActorReadScopeCurrent } from '../../api/actorReadScope.ts'
 import { getSyncServerUrl } from '../../api/httpState.ts'
@@ -90,6 +92,7 @@ import {
   type SettlementRow,
 } from './saleSettlement.ts'
 import { useCloseGuard } from '../../utils/useCloseGuard.ts'
+import { pageDialogOpen, useBesideWindow } from '../shared/besideWindow.ts'
 import { useVisualViewportInset } from '../../utils/useVisualViewportInset.ts'
 import { useInert } from '../shared/useInert.ts'
 import { contactDisplayAddress, deliveryOptionHint } from '../contacts/contactOptionUtils.ts'
@@ -472,6 +475,7 @@ export default function SaleDetailModal({
     return claimSyncProblemPresentation(statusRecoveryOwner)
   }, [pendingStatus, statusRecoveryOwner?.actorId, statusRecoveryOwner?.requestId, statusRecoveryOwner?.problem.errorId, statusRecoveryOwner?.problem.channel, statusRecoveryOwner?.problem.code])
   const { navigateTo, user, authReady, notify } = useApp() as { navigateTo?: (page: string, anchor?: string) => void; user?: SaleSecurityUser | null; authReady: boolean; notify?: (message: string, kind?: string) => void }
+  useNoApprovalPopups()
   const securityFingerprint = saleSecurityFingerprint(user, authReady)
   const moneyCapability = useSaleMoneyCapability(Boolean(sale && user && authReady), securityFingerprint, sale?.money_precision_version !== 1)
   const savedMoneyVersion = sale?.money_precision_version === 1 ? 1 : 0
@@ -899,7 +903,7 @@ export default function SaleDetailModal({
       return undefined
     }
     setAddCandidates([])
-    const timer = window.setTimeout(() => { void loadAddProductSearchPage(text, 1, false) }, 300)
+    const timer = window.setTimeout(() => { void loadAddProductSearchPage(text, 1, false) }, productSearchDelay(text, 300))
     return () => { window.clearTimeout(timer); ++addSearchSeqRef.current }
     // The request function deliberately belongs to this effect's render. Its
     // scope/query are captured and independently checked before publication.
@@ -1435,8 +1439,12 @@ export default function SaleDetailModal({
   const bodyLocked = pendingLineMutation?.actor === lineMutationActor || lineRefreshRequired
   const bodyRef = useRef<HTMLDivElement | null>(null)
   useInert(bodyRef, bodyLocked)
-  const baseCloseGuard = useCloseGuard({ dirty: settlementDirty || addLines.length > 0 || amendLineId !== null || feeEditing || actualCostEditing || deliveryAdding || driverChanging || !!statusNotes.trim() }, () => { if (!saleWriteBusy) onClose() })
+  const typedWork = settlementDirty || addLines.length > 0 || amendLineId !== null || feeEditing || actualCostEditing || deliveryAdding || driverChanging || !!statusNotes.trim()
+  const baseCloseGuard = useCloseGuard({ dirty: typedWork }, () => { if (!saleWriteBusy) onClose() })
   const closeGuard = { ...baseCloseGuard, requestClose: () => { if (!saleWriteBusy) baseCloseGuard.requestClose() } }
+  const holdsPage = typedWork || saleWriteBusy || covered
+  const pageFree = useBesideWindow(true, holdsPage, onClose)
+  const [takesFocus] = useState(!pageFree)
 
   // A committed edit that keeps this detail open moves the sale's version and
   // total. Payment that has not been opened yet starts from the new row, so
@@ -1458,9 +1466,13 @@ export default function SaleDetailModal({
   useEffect(() => {
     if (!saleId) return
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    requestAnimationFrame(() => closeButtonRef.current?.focus())
-    return () => previousFocus?.focus()
-  }, [saleId])
+    if (takesFocus) requestAnimationFrame(() => closeButtonRef.current?.focus())
+    // The list may have been scrolled meanwhile, or another row pressed: that one keeps the focus.
+    return () => {
+      const active = document.activeElement
+      if (!active || active === document.body || !active.isConnected || modalPanelRef.current?.contains(active)) previousFocus?.focus({ preventScroll: true })
+    }
+  }, [saleId, takesFocus])
 
   // The review dialogs drawn above this window; they do not take the keyboard themselves.
   const reviewOpen = addConfirmOpen || !!driverConfirm || !!amendConfirm || !!lineDiscardConfirm || (lineReviewConfirm?.actor === lineMutationActor && lineReviewConfirm.detail === detailScope && isActorReadScopeCurrent(lineReviewConfirm.scope))
@@ -1469,7 +1481,7 @@ export default function SaleDetailModal({
     if (!saleId || covered || addSheetGroup || replacePicking || closeGuard.promptOpen) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        if (listOwnsEscape()) return
+        if (listOwnsEscape() || (pageFree && !reviewOpen && pageDialogOpen())) return
         event.preventDefault()
         event.stopPropagation()
         if (reviewOpen) {
@@ -1480,7 +1492,7 @@ export default function SaleDetailModal({
         closeGuard.requestClose()
         return
       }
-      if (event.key !== 'Tab') return
+      if (event.key !== 'Tab' || pageFree) return
       const panel = modalPanelRef.current
       if (!panel) return
       const focusable = Array.from(panel.querySelectorAll<HTMLElement>(
@@ -1499,7 +1511,7 @@ export default function SaleDetailModal({
     }
     document.addEventListener('keydown', onKeyDown, true)
     return () => document.removeEventListener('keydown', onKeyDown, true)
-  }, [covered, addSheetGroup, replacePicking, closeGuard.promptOpen, closeGuard.requestClose, saleId, reviewOpen, saleWriteBusy])
+  }, [covered, addSheetGroup, replacePicking, closeGuard.promptOpen, closeGuard.requestClose, saleId, reviewOpen, saleWriteBusy, pageFree])
 
   if (!sale) return null
 
@@ -1915,7 +1927,7 @@ export default function SaleDetailModal({
 
   return createPortal(
     <div
-      className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center sm:p-4"
+      className={`modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center sm:p-4 window-beside ${holdsPage ? 'window-beside-held' : ''}`}
       onClick={addSheetGroup || replacePicking ? undefined : closeGuard.requestClose}
       ref={overlayRef}
       aria-hidden={addSheetGroup || replacePicking ? true : undefined}
@@ -1923,7 +1935,7 @@ export default function SaleDetailModal({
       <div
         ref={modalPanelRef}
         role="dialog"
-        aria-modal="true"
+        aria-modal={pageFree ? undefined : 'true'}
         aria-label={translateOr('sale_details', 'Sale details', 'ព័ត៌មានលម្អិតការលក់')}
         className="modal-panel-safe window-close-above flex w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:max-w-3xl sm:rounded-2xl dark:bg-gray-800"
         onClick={(event: MouseEvent<HTMLDivElement>) => event.stopPropagation()}
@@ -2014,7 +2026,7 @@ export default function SaleDetailModal({
         </div> : null}
         <div className="modal-scroll space-y-4 p-4" {...(bodyLocked ? { tabIndex: 0, role: 'region', 'aria-label': translateOr('sale_details', 'Sale details', 'ព័ត៌មានលម្អិតការលក់') } : {})}>
         <div ref={bodyRef} className="space-y-4">
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="beside-stack grid gap-4 md:grid-cols-2">
             <SectionCard title={t('sale') || 'Sale'}>
               <DetailRowGroup>
                 <div className="hidden sm:block"><DetailRow label={t('cashier') || 'Cashier'} value={sale.cashier_name} /></div>

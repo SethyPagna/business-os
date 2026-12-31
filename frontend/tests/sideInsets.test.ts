@@ -30,6 +30,7 @@ const ELSEWHERE = new Set([
   'components/navigation/Sidebar.tsx', // the menu and the phone's top bar
   'components/shared/AlphaIndexRail.tsx', // a fixed column
   'components/shared/AppUpdateBanner.tsx', // a fixed bar
+  'components/shared/kit/Fold.tsx', // the details beside the list: a fixed panel at the right edge
   'styles/main.css', // the shared windows, the phone's bottom bar
 ])
 assert.deepEqual(staff.filter(({ name, text }) => !ELSEWHERE.has(name) && paysInside(text).length > 0).map(({ name }) => name), [], 'inside the page nothing pays the side room a second time')

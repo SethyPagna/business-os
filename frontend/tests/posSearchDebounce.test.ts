@@ -8,6 +8,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useDebouncedValue } from '../src/utils/useDebouncedValue.ts'
 import { POS_SEARCH_DEBOUNCE_MS, posSearchDebounceMs } from '../src/utils/posSearchDebounce.ts'
+import { productSearchDelay, SHORT_TEXT_DELAY_MS } from '../src/utils/productSearchDelay.ts'
 import { isProductSearchTooShort } from '../src/api/productSearchIndex.ts'
 
 const g = globalThis as any
@@ -49,6 +50,13 @@ const type = (value: string) => { pendingScanOut.current = null; setSearchOut(va
 
 assert.equal(POS_SEARCH_DEBOUNCE_MS, 350)
 assert.equal(posSearchDebounceMs('lip', null), 350, 'typed text waits')
+for (const text of ['s', 'se', 'la ro', ' se ', 'ស្']) assert.equal(posSearchDebounceMs(text, null), SHORT_TEXT_DELAY_MS, `"${text}": a word still being typed waits longer`)
+for (const text of ['', 'ser', 'la roche', 'se cream', '12', 'a1', '3ce']) assert.equal(productSearchDelay(text, 200), 200, `"${text}" waits as usual`)
+assert.equal(productSearchDelay('se', 1000), 1000, 'never shorter than the page waits')
+assert.equal(posSearchDebounceMs('A1', 'A1'), 0, 'a short scanned code does not wait')
+for (const page of ['products/Products', 'products/ProductsImageOnlyView', 'inventory/Inventory', 'inventory/FastStockInModal', 'branches/TransferModal', 'promotions/PromotionsPage', 'sales/SaleDetailModal']) {
+  assert.match(readFileSync(new URL(`../src/components/${page}.tsx`, import.meta.url), 'utf8'), /productSearchDelay\((search|text|query), /, `${page} asks the server for a short text only after the longer pause`)
+}
 assert.equal(posSearchDebounceMs('6001234567890', '6001234567890'), 0, 'a scanned code does not wait')
 assert.equal(posSearchDebounceMs('600123456789', '6001234567890'), 350, 'text edited after a scan waits again')
 

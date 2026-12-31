@@ -233,9 +233,10 @@ async function replayWorkflow(language: 'en' | 'km', direction: 'undo' | 'redo')
   const readScope = captureActorReadScope('actionHistory')
   const actorScope = 'branch-editor-7'
   const actorScopeRef = { current: actorScope }
+  const owner = 'branch-editor-7 rights', ownerRef = { current: owner }
   const run = (action: 'undo' | 'redo') => load(historySource, 'runEntry', {
     useCallback: (fn: unknown) => fn, undoStack, redoStack, busy: '', limit: 10,
-    actorScope, actorScopeRef, readScope, isActorReadScopeCurrent,
+    actorScope, actorScopeRef, owner, ownerRef, readScope, isActorReadScopeCurrent,
     committedGroupRedo: load(historySource, 'committedGroupRedo', { pendingGroupRedo: load(historySource, 'pendingGroupRedo') }),
     isCommittedGroupRedo: load(historySource, 'isCommittedGroupRedo'),
     setBusy: () => {}, refreshServerItems: () => {}, resolveReplayAction,
@@ -247,7 +248,7 @@ async function replayWorkflow(language: 'en' | 'km', direction: 'undo' | 'redo')
   })(action)
   if (direction === 'redo') assert.equal(await run('undo'), true)
   return {
-    pack, notices, run, actorScopeRef, get row() { return row },
+    pack, notices, run, ownerRef, get row() { return row },
     get entry() { return (direction === 'undo' ? undoStack : redoStack)[0] },
     reject(error: Error) { rejection = error }, queue() { queued = true },
   }
@@ -258,7 +259,7 @@ await check('local branch replay refuses a changed actor or expired read session
       const flow = await replayWorkflow('en', direction)
       const before = { ...flow.row }
       const entry = flow.entry
-      if (boundary === 'actor') flow.actorScopeRef.current = 'branch-editor-8'
+      if (boundary === 'actor') flow.ownerRef.current = 'branch-editor-8 rights'
       else resetActorReadSession()
       assert.equal(await flow.run(direction), false)
       assert.deepEqual(flow.row, before)

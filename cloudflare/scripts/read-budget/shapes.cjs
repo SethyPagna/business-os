@@ -191,6 +191,7 @@ function getEntries(ctx) {
     ['import-jobs/queue/status', '/api/import-jobs/queue/status'], ['import-jobs', '/api/import-jobs'], ['import-jobs/:id', '/api/import-jobs/1'], ['import-jobs/:id/review', '/api/import-jobs/1/review'],
     ['import-jobs/:id/stock-plan', '/api/import-jobs/1/stock-plan'], ['import-jobs/:id/report', '/api/import-jobs/1/report'], ['import-jobs/:id/errors.csv', '/api/import-jobs/1/errors.csv'],
     ['review/mine', '/api/review/mine'], ['review', '/api/review?status=pending'], ['review/:id', '/api/review/1'],
+    ['review for me, a page', '/api/review?scope=for_me&page=1'], ['review/mine a page', '/api/review/mine?page=1'], ['review/waiting-count', '/api/review/waiting-count'], ['sales/discount-approvers', '/api/sales/discount-approvers'],
     ['action-history', '/api/action-history?page=1&pageSize=20'], ['action-history/movements/:id/revert-preview', '/api/action-history/movements/1/revert-preview'], ['action-history/:id/details', '/api/action-history/1/details'],
     ['system/audit-logs (Records)', '/api/system/audit-logs?page=1&pageSize=50'], ['system/audit-logs entity filter', '/api/system/audit-logs?page=1&pageSize=50&entity=sale&entityId=100005'],
     ['system/legacy-deleted-sales', '/api/system/legacy-deleted-sales'], ['system/integration-doctor', '/api/system/integration-doctor'], ['system/data-path', '/api/system/data-path'],

@@ -4,7 +4,7 @@
 //   exactly as it was (no fold, no marker, no activation) on both sides; M3 discarded lots of one date the keeper lacks end as ONE new lot
 //   (first created, the others folded in); after any merge there is at most one active lot per received date from the merge's own doing;
 //   stock is conserved; the second apply writes nothing; undo restores EVERY table exactly.
-// Run (from cloudflare/): node scripts/test-merge-by-date-oracle-native.cjs [from to]   (default seeds 1..N_DEFAULT)
+// Run (from cloudflare/): node scripts/test-merge-by-date-oracle-native.cjs [from to]   (default seeds 1 to 75; 76 to 150 run in test-merge-by-date-oracle-b-native.cjs)
 const { createProductsRouteHarness } = require('./harness/load_products_route.cjs')
 const ADMIN = { id: 7, username: 'admin', name: 'Admin', role_code: 'admin', permissions: JSON.stringify({ all: true }) }
 const K = 1, D = 2
@@ -245,20 +245,18 @@ async function checkRest(ctx) {
   else for (const k of Object.keys(before)) if (J(before[k]) !== J(afterUndo[k])) issues.push('undo inexact in ' + k + ': ' + diffRows(before[k], afterUndo[k]))
   return ctx
 }
-module.exports = { runSeed, checkRest, genWorld, build, snap, historyAction, bizDate, oracleCost, K, D, J }
-if (require.main === module) {
-  (async () => {
-    const [from, to] = process.argv.slice(2).length ? process.argv.slice(2).map(Number) : [1, Number(process.env.ORACLE_SEEDS || 150)]
-    let bad = 0, seeds = 0
-    for (let s = from; s <= to; s++) {
-      seeds += 1
-      try {
-        const ctx = await runSeed(s)
-        if (ctx.h) await checkRest(ctx)
-        if (ctx.issues.length) { bad++; console.log(J({ seed: s, issues: ctx.issues.slice(0, 4) })) }
-      } catch (e) { bad++; console.log(J({ seed: s, crash: String(e.stack).slice(0, 600) })) }
-    }
-    console.log('seeds ' + seeds + ', bad ' + bad)
-    if (bad) process.exitCode = 1
-  })()
+async function runSeeds(from, to) {
+  let bad = 0, seeds = 0
+  for (let s = from; s <= to; s++) {
+    seeds += 1
+    try {
+      const ctx = await runSeed(s)
+      if (ctx.h) await checkRest(ctx)
+      if (ctx.issues.length) { bad++; console.log(J({ seed: s, issues: ctx.issues.slice(0, 4) })) }
+    } catch (e) { bad++; console.log(J({ seed: s, crash: String(e.stack).slice(0, 600) })) }
+  }
+  console.log(`seeds ${from} to ${to}: ${seeds}, bad ${bad}`)
+  if (bad || !seeds) process.exitCode = 1
 }
+module.exports = { runSeeds, runSeed, checkRest, genWorld, build, snap, historyAction, bizDate, oracleCost, K, D, J }
+if (require.main === module) runSeeds(...(process.argv.length > 2 ? process.argv.slice(2).map(Number) : [1, 75]))

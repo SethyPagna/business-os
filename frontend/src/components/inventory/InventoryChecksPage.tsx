@@ -403,8 +403,8 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
   const errorNow = useRef(''); errorNow.current = writeError
   const [errorBefore, setErrorBefore] = useState('')
   useEffect(() => { if (!writeError) setErrorBefore('') }, [writeError])
-  const openDetail = useCallback((product: InventoryCheckProduct) => { setCountFocus(false); setErrorBefore(errorNow.current); setDetail(product) }, [])
-  const openCount = useCallback((product: InventoryCheckProduct) => { setCountFocus(true); setErrorBefore(errorNow.current); setDetail(product) }, [])
+  const openDetail = useCallback((product: InventoryCheckProduct) => { setCountFocus(false); setErrorBefore(errorNow.current); setDetailsId(''); setDetail(product) }, [])
+  const openCount = useCallback((product: InventoryCheckProduct) => { setCountFocus(true); setErrorBefore(errorNow.current); setDetailsId(''); setDetail(product) }, [])
   const [advanceRequest, setAdvanceRequest] = useState<{ id: InventoryCheckProduct['id']; token: number }>()
   const [fixStock, setFixStock] = useState<FixStockOpening | null>(null)
   const [costFor, setCostFor] = useState<InventoryCheckProduct | null>(null)
@@ -1645,11 +1645,13 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
       branchPick={sessionId || taskView || !wiredNow || branches.length < 2 ? undefined :<BranchPick applyOnClose branches={branches} value={chosenBranchIds(filters.branchId)} onChange={ids => changeFilters({ branchId: [...ids].sort((a, b) => a - b).join(',') })} t={t} className="max-w-[7.5rem] sm:max-w-none" />} />
   </fieldset>
   // A button of the task's sheet closes it, so the second tap of a double tap would land on the row underneath.
+  // Beside the list another row can be pressed: one sheet at a time.
+  const openSheet = (kind: 'task' | 'count', id: string) => { setDetailsId(kind === 'task' ? id : ''); setCountId(kind === 'count' ? id : '') }
   const leaveSheet = () => { setDetailsId(''); setCountId(''); swallowSecondTap('[data-inventory-check-task]', '[data-inventory-check-count]', '[data-inventory-check-row]') }
   // Inside a task: one bar with Back and "..." first, then the search; under it the task's own line (number, state, progress, who has it). Every task action is in the sheet "..." opens.
   const taskBar = <div className="flex min-w-0 flex-col gap-1" data-inventory-check-actions data-inventory-check-task-bar>
     {/* Below 1024 px the sales controls take their own row: beside Back and "..." they left the search no room on a phone. */}
-    <div className="flex min-w-0 flex-col gap-1 lg:flex-row lg:items-center">
+    <div className="flex min-w-0 flex-col gap-1 lg:flex-row lg:items-center" data-beside-rows="">
       <div className="flex min-w-0 items-center gap-1 lg:w-[32rem]" data-task-bar-row>
         <IconAction label={t('back')} touch disabled={controlsLocked || tasks.busy} onClick={leaveTask}><ArrowLeft className="h-5 w-5" aria-hidden="true" /></IconAction>
         {taskRow ? <TaskMoreButton task={taskRow} t={t} onMore={() => setDetailsId(taskRow.id)} /> : null}
@@ -1716,7 +1718,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
                 {statusChips.map(chip => <RailChip key={chip.value || 'all'} selected={chip.value ? isMultiActive(filters.checkState, chip.value) : filters.checkState === ''} disabled={controlsLocked} onClick={() => chooseCheckState(chip.value)}
                   badge={chip.count === undefined ? undefined : <span className="tabular-nums opacity-70">{chip.count}</span>}>{chip.label}</RailChip>)}
               </ChipRail> : null}
-              {taskView ? taskBar : <div className="flex min-w-0 flex-col gap-1 lg:flex-row lg:items-center lg:gap-2">
+              {taskView ? taskBar : <div className="flex min-w-0 flex-col gap-1 lg:flex-row lg:items-center lg:gap-2" data-beside-rows="">
                 {queryControls('lg:w-[26rem] lg:shrink-0')}
                 {headerRow ? salesControls : null}
                 <div className="flex min-w-0 items-center gap-1 lg:flex-1">{contextBar}{sessionId ? null : selectionBar}</div>
@@ -1766,8 +1768,8 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
           {branches.length > 1 ? <ChipRail label={t('branch')}>{branches.map(branch => <RailChip key={branch.id} selected={false} onClick={() => onSelect({ branchId: String(branch.id), sessionId: '', knownBranches: branches })}>{branch.name}</RailChip>)}</ChipRail> : null}
         </div>
           : tasks.board ? <><InventoryCheckTasksList board={tasks.board} t={t} deviceCounts={draftCountOfTask} canWork={access.canWorkTasks} busy={tasks.busy}
-            onPickup={task => { void pickupTask(task) }} onApprove={task => { void approveTask(task) }} onRelease={task => { void releaseTask(task) }} onRecount={task => { void recountTask(task) }} onDetails={task => setDetailsId(task.id)}
-            states={taskStates} branchName={severalBoards ? id => branches.find(branch => branch.id === id)?.name : undefined} countBranch={countBranchName} counts={outside}onCountOpen={count => setCountId(count.id)} onCountApprove={count => { void approveCount(count) }} />{!taskStates || isMultiActive(taskStates, 'closed') ? <InventoryCheckTasksPager board={{ closed: closedPages }} t={t} onPage={tasks.setClosedPage} /> : null}</>
+            onPickup={task => { void pickupTask(task) }} onApprove={task => { void approveTask(task) }} onRelease={task => { void releaseTask(task) }} onRecount={task => { void recountTask(task) }} onDetails={task => openSheet('task', task.id)}
+            states={taskStates} branchName={severalBoards ? id => branches.find(branch => branch.id === id)?.name : undefined} countBranch={countBranchName} counts={outside}onCountOpen={count => openSheet('count', count.id)} onCountApprove={count => { void approveCount(count) }} />{!taskStates || isMultiActive(taskStates, 'closed') ? <InventoryCheckTasksPager board={{ closed: closedPages }} t={t} onPage={tasks.setClosedPage} /> : null}</>
             : tasks.failed || tasks.off || tasks.refusal ? null : <ListSkeleton loadingText={t('loading')} />)
           : section === 'sessions' ? (fresh && sessions?.items.length ? <InventoryCheckSessionsList items={sessions.items} t={t} onOpen={item => {
             // A pickup holds no items: its row opens the task it is for, never a session sheet.

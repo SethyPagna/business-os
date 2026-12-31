@@ -1,6 +1,7 @@
 import { useMobileSectionNavMode } from './utils/sectionNavPreference.ts'
 import { getAuthStorage } from './utils/authStorage.ts'
 import { getHubPageFromLocation } from './components/shared/hubNavigation.ts'
+import { PageSlotId } from './components/shared/pageActivity.ts'
 import type { CSSProperties, FocusEvent, MouseEvent } from 'react'
 import { Component, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ComponentType, ErrorInfo, ReactNode } from 'react'
@@ -28,6 +29,7 @@ import { getScrollTarget, getScrollToPosition } from './components/shared/global
 import { NAV_ITEMS } from './components/shared/navigationConfig.ts'
 import { resolveRootLandingState } from './app/landingPage.ts'
 import { effectivePermissions } from './utils/permissions.ts'
+import { answersDiscounts } from './utils/discountApprover.ts'
 import { ensureTextAffordances } from './components/shared/textAffordances.ts'
 import IosInstallHint from './components/shared/IosInstallHint.tsx'
 import D1LimitBanner from './components/server/D1LimitBanner.tsx'
@@ -116,6 +118,7 @@ interface AppSettings {
   ui_app_favicon_position_x?: string | number
   ui_app_favicon_position_y?: string | number
   default_landing_page?: string
+  pos_discount_admin_percent?: unknown
 }
 
 interface AppNotification {
@@ -541,6 +544,7 @@ const ServerPage = lazyWithRetry(PAGE_IMPORTERS.server, 'server')
 const Login = lazyWithRetry(asPageModule(() => import('./components/auth/Login')), 'auth-login')
 const ForcedPasswordChange = lazyWithRetry(asPageModule(() => import('./components/auth/ForcedPasswordChange.tsx')), 'auth-forced-password-change')
 const NotificationCenter = lazyWithRetry(asPageModule(() => import('./components/shared/NotificationCenter')), 'notification-center')
+const ApprovalPopups = lazyWithRetry(asPageModule(() => import('./components/shared/ApprovalPopups.tsx')), 'approval-popups')
 const BackgroundImportTracker = lazyWithRetry(asPageModule(() => import('./components/shared/BackgroundImportTracker')), 'background-import-tracker')
 const NotesWidget = lazyWithRetry(asPageModule(() => import('./components/shared/NotesWidget')), 'notes-widget')
 const WriteConflictModal = lazyWithRetry(asPageModule(() => import('./components/shared/WriteConflictModal')), 'write-conflict-modal')
@@ -1333,7 +1337,7 @@ function SyncErrorBanner({ error, onDismiss, onGoToServer }: SyncErrorBannerProp
       {raised ? createPortal(
         <div ref={(node) => { if (node) setBarHeight(node.offsetHeight) }} className="pointer-events-auto fixed inset-x-0 top-0 z-[1500] bg-white pt-[env(safe-area-inset-top)] dark:bg-gray-900">
           {bar}
-          <style>{`body .fixed.inset-0 { top: ${barHeight}px; } body .modal-panel-safe { max-height: calc(100 * var(--app-vh) - 1.5rem - ${barHeight}px - env(safe-area-inset-bottom, 0px) - var(--kb-inset, 0px)); }`}</style>
+          <style>{`body { --old-app-bar: ${barHeight}px; } body .fixed.inset-0 { top: ${barHeight}px; } body .modal-panel-safe { max-height: calc(100 * var(--app-vh) - 1.5rem - ${barHeight}px - env(safe-area-inset-bottom, 0px) - var(--kb-inset, 0px)); }`}</style>
         </div>,
         document.body,
       ) : bar}
@@ -1630,7 +1634,7 @@ function PageSlot({ accessDenied, activePageId, canAccessPage, pageId }: PageSlo
     >
       <PageErrorBoundary key={`${pageId}-boundary`} pageId={pageId}>
         <Suspense fallback={<PageLoader />}>
-          {canAccessPage(pageId) ? <PageComponent /> : accessDenied}
+          <PageSlotId.Provider value={pageId}>{canAccessPage(pageId) ? <PageComponent /> : accessDenied}</PageSlotId.Provider>
         </Suspense>
       </PageErrorBoundary>
     </div>
@@ -2207,6 +2211,11 @@ export default function App() {
         accountKey={authReady && user ? `${user.id}:${signInEpoch}` : ''}
         enabled={Boolean(authReady && user) && ['products', 'inventory', 'branches', 'pos'].some((id) => canAccessPage(id))}
       />
+      {authReady && user && answersDiscounts(user, settings.pos_discount_admin_percent) ? (
+        <Suspense fallback={null}>
+          <ApprovalPopups key={`${user.id}:${signInEpoch}`} />
+        </Suspense>
+      ) : null}
       {branchRedirect ? (
         <Suspense fallback={null}>
           <BranchRedirectHost key={JSON.stringify(branchRedirect.request)} request={branchRedirect.request} onAnswer={branchRedirect.answer} />

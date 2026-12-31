@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import Gift from 'lucide-react/dist/esm/icons/gift.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import { stockReasonWords } from '../../utils/stockKindNote.ts'
@@ -15,7 +16,8 @@ const DOT: Record<StockSessionLine['status'], string> = {
 const ICON_BUTTON = 'flex h-8 w-8 shrink-0 items-center justify-center rounded-md disabled:opacity-50'
 
 /**
- * The session's lines (spec 3.5): one row each, tap to edit, x to remove.
+ * The session's lines (spec 3.5), tap to edit, x to remove: the name, and under it everything else in one row over the
+ * whole width, below the buttons too (owner, 30 Dec 2026).
  * An Add item's free units are its own row underneath (owner, 30 Sep), opened
  * from the item's Free action; only the quantity is typed there.
  */
@@ -39,8 +41,15 @@ export default function StockSessionItems({
   onFree: (key: string | null) => void
   onFreeQuantity: (key: string, value: string) => void
 }) {
+  // Not everybody knows the gift: pressed, it says its name for a moment.
+  const [named, setNamed] = useState('')
+  useEffect(() => {
+    if (!named) return undefined
+    const timer = window.setTimeout(() => setNamed(''), 2000)
+    return () => window.clearTimeout(timer)
+  }, [named])
   if (!lines.length) return null
-  const freeLabel = tr('stock_receipt_free_goods', 'Free')
+  const freeLabel = tr('stock_receipt_free_goods', 'Free'), giftName = tr('stock_free_units', 'Free units')
   return (
     <section aria-label={tr('items', 'Items')} className="min-w-0">
       <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
@@ -57,35 +66,36 @@ export default function StockSessionItems({
           const freeText = freeRowText(line, usdSymbol)
           return (
             <li key={line.key} className={`${editingKey === line.key ? 'bg-blue-50/70 dark:bg-blue-900/20' : ''} ${invalidKey === line.key ? 'ring-2 ring-inset ring-red-400' : ''}`}>
-              <div className="flex items-start gap-1 px-2 py-1.5 text-sm">
+              <div className="relative text-sm">
                 <button
                   type="button"
                   disabled={!editable}
                   onClick={() => onEdit(line)}
                   aria-label={`${tr('edit', 'Edit')}: ${line.productName}`}
-                  className="flex min-w-0 flex-1 items-start gap-2 text-left disabled:cursor-default"
+                  className="block w-full min-w-0 px-2 py-1.5 text-left disabled:cursor-default"
                 >
-                  <span aria-hidden="true" className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${DOT[line.status]}`} />
-                  <span className="min-w-0 flex-1">
-                    <span className="flex flex-wrap items-baseline gap-x-2">
-                      <span className="min-w-0 break-words text-gray-800 dark:text-gray-200">
-                        {line.productName}
-                        {line.createdProduct ? <span className="ml-1 inline-block rounded bg-emerald-100 px-1 align-middle text-[10px] font-semibold text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">{tr('stock_session_new_product', 'New')}</span> : null}
-                      </span>
-                      <span className="ml-auto whitespace-nowrap text-xs tabular-nums text-gray-500 dark:text-gray-400">
-                        <span className={`font-semibold ${tone}`}>{amount}</span>
-                        {line.batchLabel ? ` · ${line.batchLabel}` : ''}
-                        {line.savedReason ? ` · ${stockReasonWords(line.savedReason, tr)}` : ''}
-                        {cost ? ` · ${cost}` : ''}
-                      </span>
+                  <span className={`flex min-h-7 items-start gap-2 ${canAddFree ? 'pr-[4.25rem]' : 'pr-8'}`}>
+                    <span aria-hidden="true" className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${DOT[line.status]}`} />
+                    <span className="min-w-0 break-words text-gray-800 dark:text-gray-200">
+                      {line.productName}
+                      {line.createdProduct ? <span className="ml-1 inline-block rounded bg-emerald-100 px-1 align-middle text-[10px] font-semibold text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">{tr('stock_session_new_product', 'New')}</span> : null}
                     </span>
-                    {line.product.barcode ? <span className="block break-all dense-id text-[10px] text-gray-400">{line.product.barcode}</span> : null}
-                    {(line.status === 'error' || line.asked?.length) && line.detail ? <span className="ui-error-field block break-words">{line.detail}</span> : null}
-                    {line.reason ? <span className="block break-words text-[11px] text-gray-400">{line.reason}</span> : null}
                   </span>
+                  <span className="flex flex-wrap items-baseline gap-x-2 pl-4">
+                    {line.product.barcode ? <span className="break-all dense-id text-[10px] text-gray-400">{line.product.barcode}</span> : null}
+                    {line.reason ? <span className="min-w-0 break-words text-[11px] text-gray-400">{line.reason}</span> : null}
+                    <span className="ml-auto text-right text-xs tabular-nums text-gray-500 dark:text-gray-400">
+                      <span className={`font-semibold ${tone}`}>{amount}</span>
+                      {line.batchLabel ? ` · ${line.batchLabel}` : ''}
+                      {line.savedReason ? ` · ${stockReasonWords(line.savedReason, tr)}` : ''}
+                      {cost ? ` · ${cost}` : ''}
+                    </span>
+                  </span>
+                  {(line.status === 'error' || line.asked?.length) && line.detail ? <span className="ui-error-field block break-words pl-4">{line.detail}</span> : null}
                 </button>
+                <span className="absolute right-1 top-1 flex">
                 {canAddFree ? (
-                  <button type="button" onClick={() => onFree(line.key)} aria-label={tr('stock_receipt_free_goods', 'Free')} title={freeLabel} className={`${ICON_BUTTON} text-emerald-600 hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-900/20`}>
+                  <button type="button" onClick={() => { onFree(line.key); setNamed(line.key) }} aria-label={giftName} title={giftName} className={`${ICON_BUTTON} text-emerald-600 hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-900/20`}>
                     <Gift className="h-4 w-4" />
                   </button>
                 ) : null}
@@ -101,6 +111,8 @@ export default function StockSessionItems({
                     <X className="h-4 w-4" />
                   </button>
                 ) : null}
+                </span>
+                {named === line.key ? <span role="status" className="pointer-events-none absolute right-10 top-1.5 z-10 rounded-md bg-gray-900 px-2 py-1 text-xs font-medium text-white shadow-lg dark:bg-gray-100 dark:text-gray-900">{giftName}</span> : null}
               </div>
               {freeOpen ? (
                 <div className="flex items-center gap-1.5 pb-1.5 pl-6 pr-2 text-xs tabular-nums text-emerald-700 dark:text-emerald-300" data-stock-free-row>

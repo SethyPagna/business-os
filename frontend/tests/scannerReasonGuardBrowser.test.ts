@@ -186,7 +186,8 @@ try {
       try {
         await page.waitForFunction((want) => (window as any).__mounted === want, id, { timeout: 8000 })
         // The previous view is gone and this one is mounted: only now is a selector this view's element.
-        await page.waitForSelector(kind === 'session' ? '[data-stock-session-entry]' : kind === 'count' ? '#reason-1' : '#guarded', { timeout: 8000 })
+        await page.waitForSelector(kind === 'session' ? '[data-stock-session-line]' : kind === 'count' ? '#reason-1' : '#guarded', { timeout: 8000 })
+        if (kind === 'session') await page.locator('[data-stock-session-line]').getByRole('button', { name: /^More/ }).click()
         break
       } catch (error) {
         if (attempt > 0) throw error
@@ -271,7 +272,8 @@ try {
     await page.waitForSelector(SEARCH_SESSION, { timeout: 5000 })
     assert.equal(await page.inputValue(SEARCH_SESSION), CODE, 'the code is in the search')
     assert.equal(await lineAdded(), false, 'the burst\'s Enter did not run the Reason box\'s add')
-    assert.equal(await page.inputValue('input[aria-label="Reason"]'), 'Shelf', 'the Reason box is exactly as it was: no digit of the code stayed in it')
+    // The reason stays for the next product; its box went with the window, so the parked draft tells.
+    await page.waitForFunction(() => Object.keys(localStorage).some((key) => key.includes('fast_stockin') && JSON.parse(localStorage.getItem(key) || '{}').data?.reason === 'Shelf'), null, { timeout: 5000 })
     assert.deepEqual(await notices(), [['Barcode moved to search', 'info']])
   })
 

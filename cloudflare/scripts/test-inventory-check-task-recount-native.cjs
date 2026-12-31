@@ -11,6 +11,7 @@ const { person } = require('./harness/inv-app.cjs')
 const explained = require('./harness/explained-counts.cjs')
 
 const REASON = 'Stock changed since the count'
+const COST_CALLS = 8 // measured, on Free a request has 50
 const IC = '/api/inventory-checks'
 const ONLY = LOTTED[0] // counted by the handed back count alone
 const OLDER = 101 // has an older count behind the handed back one
@@ -87,7 +88,13 @@ async function handsBack(fixStock) {
 
   const request = { requestId: t.w.rid('recount') }
   announced.length = 0
+  let calls = 0
+  const DB = t.w.app.env.DB, own = Object.fromEntries(['prepare', 'batch', 'batchOnce'].map((name) => [name, DB[name]]))
+  for (const [name, run] of Object.entries(own)) DB[name] = (...args) => { calls++; return run.apply(DB, args) }
   const answer = t.ok(await t.recount('admin', request), 200, 'recount')
+  Object.assign(DB, own)
+  console.log('     cost of a recount:', calls, 'D1 calls')
+  assert.ok(calls <= COST_CALLS, `a recount: ${calls} D1 calls`)
   assert.equal(answer.item.approval_state, null)
   assert.deepEqual(announced.map((event) => [event.kind, event.reason, event.row.entity_id]), [['rejected', REASON, sent]], 'one notice, with the reason')
 

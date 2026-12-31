@@ -126,7 +126,9 @@ async function readPhoneNav(session: Session, access: RoleAccess): Promise<void>
     const wantSections = expectedHubSections(access, tile.id).map((section) => section.id)
     expect.soft(tile.expandable, `tile ${tile.id} unfolds sections iff the role is offered some (${wantSections.join(',') || 'none'})`).toBe(wantSections.length > 0)
     if (!wantSections.length || !tile.expandable) continue
-    await layer.locator(`[data-bos-nav-id="${tile.id}"]`).click()
+    // The menu opens with the current page's own parts unfolded (navLayerToggle); a tap would fold them away.
+    const button = layer.locator(`[data-bos-nav-id="${tile.id}"]`)
+    if (await button.getAttribute('aria-expanded') !== 'true') await button.click()
     await expect.poll(
       async () => sorted(await layer.locator(`[data-bos-section^="${tile.id}:"]`).evaluateAll((nodes) => nodes.map((node) => (node.getAttribute('data-bos-section') || '').split(':')[1]))),
       { message: `sections under ${tile.id}`, timeout: 10_000 },
@@ -183,11 +185,11 @@ for (const role of ROLES) {
         } else {
           expect.soft(shown.includes(text('access_denied', 'Access Denied')), `${where} does not show Access Denied to a role that may open it`).toBe(false)
           if (!session.phone && HUB_PAGES.includes(route.page)) {
-            // Desktop shows a hub's sections as a row of chips (R1: ChipRail + RailChip, <button class=chip-rail-item> inside .hub-section-pills), and only when there are two or more.
+            // Desktop shows a hub's sections as a row of chips (R1: ChipRail + RailChip, <button class=chip-rail-item> inside .hub-section-pills; the "..." of a folded row is not one), and only when there are two or more.
             const sections = expectedHubSections(access, route.page)
             const want = sections.length > 1 ? sorted(sections.map((section) => text(section.key, section.label))) : []
             await expect.poll(
-              async () => sorted((await slot.locator('.hub-section-pills .chip-rail-item').allInnerTexts()).map(squash)),
+              async () => sorted((await slot.locator('.hub-section-pills .chip-rail-item:not([aria-haspopup])').allInnerTexts()).map(squash)),
               { message: `${where}: hub section pills`, timeout: 10_000 },
             ).toEqual(want)
           }

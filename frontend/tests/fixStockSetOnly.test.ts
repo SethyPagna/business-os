@@ -36,6 +36,14 @@ async function mountFloat(extra: Record<string, unknown>, keepStorage = false): 
 const modeRadios = (float: MountedSurface): MemoryNode[] => float.findAll((node) => node.tagName === 'BUTTON' && node.getAttribute('role') === 'radio')
 const radioNamed = (float: MountedSurface, label: string): MemoryNode | undefined => modeRadios(float).find((node) => node.textContent.trim() === label)
 const costFields = (float: MountedSurface): MemoryNode[] => float.findAll((node) => /^Cost\*?$/.test(node.textContent.trim()) && (node.tagName === 'LABEL' || node.tagName === 'SPAN'))
+// The fields of a line stand in its window, which opens for a product.
+const pickProduct = async (float: MountedSurface): Promise<void> => {
+  await float.type(float.find((node) => node.tagName === 'INPUT' && node.getAttribute('aria-label') === 'Product or barcode', 'the search'), String(product.name))
+  await float.waitFor(() => float.findAll((node) => node.getAttribute('role') === 'option').length > 0, 'a result')
+  await float.click(float.find((node) => node.getAttribute('role') === 'option', 'the result'))
+  await float.settle()
+  assert.equal(float.findAll((node) => node.hasAttribute('data-stock-session-line')).length, 1, 'its window is open')
+}
 const trash = (float: MountedSurface): MemoryNode => float.find((node) => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === 'Remove', 'the line trash button')
 
 let failed = 0
@@ -51,6 +59,7 @@ try {
     const add = radioNamed(float, 'Add')
     assert.ok(add && add.getAttribute('aria-disabled') !== 'true' && !(add as unknown as { disabled?: boolean }).disabled, 'Add unlocks when the seeded line is gone')
     await float.click(add)
+    await pickProduct(float)
     assert.ok(costFields(float).length > 0, 'a cost viewer sees Cost in Add')
     await float.unmount()
   })
@@ -68,12 +77,14 @@ try {
     await float.click(trash(float))
     assert.equal(modeRadios(float).length, 0, 'still no mode tabs with Items empty')
     assert.equal(radioNamed(float, 'Add'), undefined)
-    assert.equal(costFields(float).length, 0, 'no Cost field in the empty entry row')
+    await pickProduct(float)
+    assert.equal(costFields(float).length, 0, 'no Cost field in the window of the product')
     await float.unmount()
   })
 
   await check('Fix stock: a parked Add draft in storage is not resumed into the locked session', async () => {
     const parked = await mountFloat({ initialMode: 'add', initialLines: [{ mode: 'add', quantity: 3, product }] })
+    await pickProduct(parked)
     assert.ok(costFields(parked).length > 0, 'the parked Add session shows Cost')
     await parked.unmount()
     const float = await mountFloat({ initialMode: 'set', lockMode: 'set', initialLines: undefined }, true)

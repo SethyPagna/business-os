@@ -173,7 +173,7 @@ const { hasPermission, hasAnyPermission, isAdminControlUser, getActionTier, getP
   // Anchored to the POST '/' handler's own slice. Matched against the whole
   // file this assertion is vacuous -- a dozen other handlers already bind the
   // session that way, so it would stay green if POST / stopped doing it.
-  const postSaleStart = salesSrc.indexOf("app.post('/', async (c)")
+  const postSaleStart = salesSrc.indexOf('const recordSale = async (c')
   assert.ok(postSaleStart > 0, "sales.ts no longer declares a POST '/' handler under that signature")
   const afterPostSale = salesSrc.slice(postSaleStart + 1).search(/\napp\.(get|post|put|patch|delete)\(/)
   assert.ok(afterPostSale > 0, "could not find the end of the POST '/' handler slice")

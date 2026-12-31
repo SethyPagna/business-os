@@ -11,7 +11,7 @@ const chooser = (surface: MountedSurface) => buttons(surface).filter((node) => n
 const exportButtons = (surface: MountedSurface) => buttons(surface).filter((node) => node.className.includes('reports-export-trigger'))
 const holds = (ancestor: MemoryNode, node: MemoryNode) => inside(node, (parent) => parent === ancestor)
 
-const { harness, surface } = await openReports(ACCOUNTS[0], 800)
+const { harness, surface } = await openReports(ACCOUNTS[0], 390)
 try {
   await surface.click(listItems(surface).find((node) => nameOf(node) === en.products)!)
   const header = closeButtons(surface)[0].parentNode!
@@ -29,7 +29,7 @@ try {
 
 // No export permission: no export button anywhere.
 {
-  const off = await openReports(ACCOUNTS[2], 800)
+  const off = await openReports(ACCOUNTS[2], 390)
   try {
     assert.equal(exportButtons(off.surface).length, 0, 'no export on the Overview')
     await off.surface.click(listItems(off.surface).find((node) => nameOf(node) === en.products)!)

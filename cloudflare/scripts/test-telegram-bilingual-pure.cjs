@@ -287,9 +287,10 @@ const REVIEW_PHRASE_PACK_KEYS = {
   'Edit branch': 'perm_act_branches_edit',
   'Count approval': 'inventory_check_approval',
   'Count task': 'inventory_check_tasks',
+  'Discount': 'discount',
 }
 assert.deepEqual(Object.keys(lang.TELEGRAM_REVIEW_REQUEST_PHRASES).sort(),
-  [...Object.keys(REVIEW_PHRASE_PACK_KEYS), 'Edit stock reasons', 'Confirm conflict'].sort(), 'exactly nine request phrases')
+  [...Object.keys(REVIEW_PHRASE_PACK_KEYS), 'Edit stock reasons', 'Confirm conflict'].sort(), 'exactly ten request phrases')
 for (const [english, key] of Object.entries(REVIEW_PHRASE_PACK_KEYS)) {
   assert.ok(kmPack[key], `${key} must exist in km.json`)
   assert.equal(lang.TELEGRAM_REVIEW_REQUEST_PHRASES[english], kmPack[key], `request phrase "${english}" must say what km.json ${key} says`)
