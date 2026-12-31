@@ -125,6 +125,14 @@ async function createExactShop(options = {}) {
     pricing_source: item.price != null ? 'manual' : item.wholesale ? 'wholesale' : 'selling', ...(item.price != null ? { selling_price_input_usd: item.price } : {}),
     ...(item.discount ? { manual_discount_type: item.discount.type, manual_discount_value: item.discount.value } : {}), pricing_quote: { ...NO_QUOTE },
   })
+  /** What a sale of these lines costs, without a promotion. */
+  shop.saleTotal = (items) => Number(items.reduce((sum, item) => {
+    const product = PRODUCTS.find((p) => p.id === item.product)
+    let total = BigInt(Math.round((item.price ?? (item.wholesale ? product.wholesale : product.usd)) * 1e4)) * BigInt(item.quantity)
+    if (item.discount?.type === 'fixed') total -= BigInt(Math.round(item.discount.value * 1e4))
+    if (item.discount?.type === 'percent') total -= total * BigInt(Math.round(item.discount.value * 100)) / 10000n
+    return sum + total
+  }, 0n)) / 1e4
   shop.saleRequest = ({ items, status = 'completed', payment = [], customer, key = shop.key('sale'), extra = {}, as = shop.as }) => {
     const usd = payment.reduce((sum, row) => sum + (row.amount_usd || 0), 0), khr = payment.reduce((sum, row) => sum + (row.amount_khr || 0), 0)
     return {
