@@ -23,6 +23,7 @@ import { BRANCH_REDIRECT_REQUIRED_CODE, askBranchRedirect, clientBranchRedirectD
 import { useBranchRows } from '../../utils/useBranchRows.ts'
 import { branchIsActive } from '../../utils/branchRoles.ts'
 import ConfirmDialog, { type ConfirmReviewItem } from '../shared/ConfirmDialog.tsx'
+import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import { listOwnsEscape } from '../shared/useDialogKeyboard.ts'
 import { fmtDateOnly, fmtDateTime24, fmtTime } from '../../utils/formatters.ts'
 import { getSaleReturnBlockReason } from '../../utils/saleReturnGuard.ts'
@@ -99,7 +100,7 @@ import { useInert } from '../shared/useInert.ts'
 import { contactDisplayAddress, deliveryOptionHint } from '../contacts/contactOptionUtils.ts'
 import UnsavedChangesPrompt from '../shared/UnsavedChangesPrompt.tsx'
 import { saleRecordsCount } from '../../utils/saleRecords.ts'
-import { parsePaymentMethodKinds } from '../../utils/paymentMethodKind.ts'
+import { bankChangeQuestion, parsePaymentMethodKinds } from '../../utils/paymentMethodKind.ts'
 import { typedChangeUsd } from '../../utils/salePayments.ts'
 import { isAnonymousCustomerIdentity } from '../../utils/customerIdentity.ts'
 import {
@@ -511,6 +512,7 @@ export default function SaleDetailModal({
     catch { return '' }
   })()
   useEffect(() => { detailAliveRef.current = true; return () => { detailAliveRef.current = false } }, [])
+  const { askToConfirm, confirmDialog } = useConfirmDialog(t)
   const [newStatus, setNewStatus] = useState(sale?.sale_status || 'completed')
   const [statusNotes, setStatusNotes] = useState('')
   const [statusSaving, setStatusSaving] = useState(false)
@@ -1906,6 +1908,8 @@ export default function SaleDetailModal({
         return
       }
       setPayError('')
+      const bankChange = bankChangeQuestion({ rows: settlementRows.filter((row) => !row.refundCredit), totalUsd: payableUsd, changeGivenUsd, exchangeRate: settlementSession.exchangeRate, kinds: settlementMethodKinds }, t, fmtUSD)
+      if (bankChange && (!(await askToConfirm(bankChange)) || detailScopeRef.current !== requestScope)) return
       extra = {
         ...payload,
         client_request_id: settlementRequestIdRef.current,
@@ -3360,6 +3364,7 @@ export default function SaleDetailModal({
               { label: t('total') || 'Total', value: fmtUSD(lineReviewConfirm.quote.total_usd) },
             ]} working={lineRecoveryBusy} onClose={() => { if (!lineRecoveryBusy) setLineReviewConfirm(null) }}
             onConfirm={() => { void retryLineMutationAndClose(lineReviewConfirm.kind, lineReviewConfirm.body, lineReviewConfirm) }} /> : null}
+          {confirmDialog}
           {lineDiscardConfirm ? <ConfirmDialog t={t} danger title={t('discard_retry')} message={t('expense_discard_retry_warning')} confirmLabel={t('discard')}
             onClose={() => setLineDiscardConfirm(null)} onConfirm={() => { void discardSavedLine() }} /> : null}
           {driverConfirm ? (

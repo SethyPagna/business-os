@@ -128,7 +128,7 @@ export default function ConfirmDialog({
           <dl className="divide-y divide-gray-100 rounded-lg border border-gray-200 dark:divide-gray-700/60 dark:border-gray-700">
             {items.map((item, index) => (
               <div key={index} className="flex items-start justify-between gap-3 px-3 py-2">
-                <dt className="min-w-0 max-w-[45%] break-words text-xs text-gray-500 dark:text-gray-400">{item.label}</dt>
+                <dt className="max-w-[45%] shrink-0 break-words text-xs text-gray-500 dark:text-gray-400">{item.label}</dt>
                 <dd className="min-w-0 break-words text-right font-medium text-gray-900 dark:text-gray-100">{item.value}</dd>
               </div>
             ))}

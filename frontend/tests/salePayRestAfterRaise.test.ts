@@ -1,5 +1,5 @@
 // The real sale window in a real browser. A paid sale of 185.00 gets a price of 205.00: "Paid now" opens its payment with 20.00 filled in, one tap moves that to the bank,
-// and "Owes" opens no payment. A sale of 25.00 with 30.00 handed over and 5.00 typed as change,
+// the whole total typed there by mistake is asked about before it is saved, and "Owes" opens no payment. A sale of 25.00 with 30.00 handed over and 5.00 typed as change,
 // raised to 37.50, asks for 12.50. The rows themselves are saleOwedAfterRaise.test.ts, the server is test-sale-owed-after-raise-pure.cjs.
 import assert from 'node:assert/strict'
 import { isDeepStrictEqual } from 'node:util'
@@ -70,12 +70,19 @@ const raise = async (width: number, answer: string, typed = '') => {
   await shows('Part paid')
 }
 
-await browser.run('PASS a raised sale: Paid now opens the payment with the rest, one tap pays it by bank, Owes opens no payment', async () => {
+await browser.run('PASS a raised sale: Paid now opens the payment with the rest, one tap pays it by bank, a wrong bank amount is asked about, Owes opens no payment', async () => {
   for (const width of [390, 1440]) {
     await raise(width, 'Paid now')
     await becomes(amounts, ['Cash USD 1=185', 'Cash USD 2=20.00'], `${width}px: the rest, never the whole total`)
     await press('ABA')
     await becomes(amounts, ['Cash USD 1=185', 'ABA USD 2=20.00'], `${width}px: the same rest by bank`)
+    await type('[aria-label="ABA USD 2"]', '205')
+    await press('Apply')
+    await shows('Paid $390.00 for $205.00: was $185.00 given back in cash?')
+    await press('Correct it')
+    assert.deepEqual([await paid(), await amounts()], [[], ['Cash USD 1=185', 'ABA USD 2=205']], `${width}px: nothing is saved, the amounts stay to be corrected`)
+    await press('Apply'); await press('Yes, given back')
+    await becomes(paid, [[185, 205]], `${width}px: a question, not a refusal`)
 
     await raise(width, 'Paid now', 'typed')
     await becomes(amounts, ['Cash USD 1=30', 'Cash USD 2=12.50'], `${width}px: the 5.00 that went back is asked for too`)

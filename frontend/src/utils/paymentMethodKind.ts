@@ -49,3 +49,31 @@ export function isCashPaymentMethod(method: unknown, kinds: PaymentMethodKindMap
 export function rielCashFieldInvalid(method: unknown, khr: unknown, kinds: PaymentMethodKindMap = {}): boolean {
   return !rielCashAmountValid(khr) && isCashPaymentMethod(method, kinds)
 }
+
+/**
+ * Asked before a payment is saved: a bank payment brings no change, so change as large as the cash part is mostly a wrong amount (the whole total typed on top of
+ * cash already received, or one digit too many). Some shops do hand cash back for it, so it is a question. Null when there is nothing to ask.
+ */
+export function bankChangeQuestion(
+  payment: { rows: readonly { method: string; usd: unknown; khr: unknown }[]; totalUsd: number; changeGivenUsd?: number; exchangeRate: number; kinds: PaymentMethodKindMap },
+  t: (key: string) => string | undefined,
+  fmtUSD: (value: number) => string,
+): { title: string; message: string; confirmLabel: string; cancelLabel: string; danger: true } | null {
+  let cash = 0, bank = 0
+  for (const { method, usd, khr } of payment.rows) {
+    const amount = (Number(usd) || 0) + (Number(khr) || 0) / payment.exchangeRate
+    if (isCashPaymentMethod(method, payment.kinds)) cash += amount
+    else bank += amount
+  }
+  const change = cash + bank - (payment.changeGivenUsd ?? 0) - payment.totalUsd
+  // Under one 100-riel note there is nothing to hand back.
+  if (!(bank > 0) || change * payment.exchangeRate < 100 || change < cash - 0.005) return null
+  return {
+    title: t('bank_change_title') || 'Check the payment',
+    message: (t('bank_change_question') || 'Paid {paid} for {total}: was {change} given back in cash?')
+      .replace('{paid}', fmtUSD(cash + bank)).replace('{total}', fmtUSD(payment.totalUsd)).replace('{change}', fmtUSD(change)),
+    confirmLabel: t('bank_change_given') || 'Yes, given back',
+    cancelLabel: t('bank_change_correct') || 'Correct it',
+    danger: true,
+  }
+}

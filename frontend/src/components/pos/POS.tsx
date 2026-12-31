@@ -92,7 +92,7 @@ import {
 import type { QueryParams } from '../../api/query.ts'
 import { normalizePriceValue } from '../../utils/pricing.ts'
 import { cashierCollectKhr, cashierChangeKhr } from '../../utils/rielRounding.ts'
-import { isCashPaymentMethod, parsePaymentMethodKinds } from '../../utils/paymentMethodKind.ts'
+import { bankChangeQuestion, isCashPaymentMethod, parsePaymentMethodKinds } from '../../utils/paymentMethodKind.ts'
 import { posExactRielTender, posRielCashRowIds } from './posRielCash.ts'
 import { beginCartDrag, cartDragSavedWidth, cartProductsMinPx, dragCartWidth, fitCartWidth, measurePanelsRow, moveCartDrag, viewportProductsMinPx } from './posCartFit.ts'
 import { aggregateInitialOptions } from '../../utils/initials.ts'
@@ -3485,6 +3485,14 @@ export default function POS() {
     setStatusPickerFor(resolvedActiveId)
   }
 
+  /** Asks about change that a bank payment brings, then saves what the page holds at the answer. Change typed in the boxes is already an answer, and a sale already sent was answered before. */
+  const latestCheckoutRef = useRef<(saleStatus: string, orderId: string | null) => Promise<void>>(async () => {})
+  const checkoutAfterQuestion = async (saleStatus: string, orderId: string | null) => {
+    const question = changeTyped || active.checkoutRequestId ? null : bankChangeQuestion({ rows: activePaymentDetails, totalUsd, exchangeRate, kinds: posMethodKinds }, t, fmtUSD)
+    if (question && !(await askToConfirm(question))) return
+    await latestCheckoutRef.current(saleStatus, orderId)
+  }
+
   const closeStatusPicker = useCallback(() => {
     if (loading || checkoutInFlightRef.current) return
     setStatusPickerFor(null)
@@ -3827,6 +3835,8 @@ export default function POS() {
       setLoading(false)
     }
   }
+
+  latestCheckoutRef.current = handleCheckout
 
   /** The customer box opens, where the line about the customer stays until another one is chosen. */
   const sayCustomerGone = (name: unknown): void => {
@@ -4834,7 +4844,7 @@ export default function POS() {
                 const unavailable = paidInFull || shiftBlocked || (status !== 'awaiting_payment' && !posTenderCovers)
                 return (
                 <button key={status}
-                  onClick={() => { if (posCashGate.kind === 'block') return notify(cashShiftNoteText(posCashGate, 'in', t), 'error'); closeStatusPicker(); void handleCheckout(status, statusPickerFor) }}
+                  onClick={() => { if (posCashGate.kind === 'block') return notify(cashShiftNoteText(posCashGate, 'in', t), 'error'); closeStatusPicker(); void checkoutAfterQuestion(status, statusPickerFor) }}
                   disabled={loading || unavailable || savingBlocked}
                   data-pos-status-option={status}
                   data-pos-status-records={resolved}

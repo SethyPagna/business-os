@@ -78,6 +78,42 @@ assert.deepEqual(split.map((row) => [row.id, row.method, row.usd]), [['recorded-
 assert.equal(settlement.rowsWithMethod(split, 'Cash', owes41, 'third').at(-1)?.usd, '')
 assert.match(read('../src/components/sales/SaleSettlementEditor.tsx'), /onChange\(rowsWithMethod\(rows, method, /)
 
+// ---- change that a bank payment brings is asked about, never refused
+const { bankChangeQuestion } = await import('../src/utils/paymentMethodKind.ts')
+const asked = (rows: [string, number, number?][], totalUsd: number, changeGivenUsd = 0, words = packs.en) =>
+  bankChangeQuestion({ rows: rows.map(([method, usd, khr = 0]) => ({ method, usd: String(usd), khr: String(khr) })), totalUsd, changeGivenUsd, exchangeRate: 4080, kinds: {} }, (key) => words[key], (value) => `$${value.toFixed(2)}`)?.message ?? null
+assert.equal(asked([['Cash', 100], ['ABA', 141]], 141), 'Paid $241.00 for $141.00: was $100.00 given back in cash?')
+assert.equal(asked([['ABA', 11405]], 1140.5), 'Paid $11405.00 for $1140.50: was $10264.50 given back in cash?')
+assert.match(String(asked([['ABA', 11405]], 1140.5, 0, packs.km)), /\$11405\.00[\s\S]*\$1140\.50[\s\S]*\$10264\.50/)
+for (const [why, rows, total, given] of [
+  ['plain cash with a large note', [['Cash', 100]], 12.5], ['cash beside the bank gives the change', [['Cash', 50], ['ABA', 100]], 141], ['the exact amount by bank', [['ABA', 141]], 141],
+  ['riel by bank over by less than one note', [['ABA', 0, 575300]], 141], ['the rest by bank after typed change', [['Cash', 30], ['ABA', 12.5]], 37.5, 5], ['too little', [['ABA', 20]], 141],
+] as [string, [string, number, number?][], number, number?][]) assert.equal(asked(rows, total, given), null, why)
+const till = read('../src/components/pos/POS.tsx')
+const tillSource = till.slice(till.indexOf('  const checkoutAfterQuestion = async'), till.indexOf('\n  const closeStatusPicker'))
+assert.match(till, /\n {2}latestCheckoutRef\.current = handleCheckout\n/)
+for (const [why, over, answer, expected] of [
+  ['corrected: nothing is sent', {}, false, [1, 0]], ['given back: sent', {}, true, [1, 1]], ['change typed: no question', { changeTyped: true }, false, [0, 1]],
+  ['a retry of a sent sale: no question', { active: { checkoutRequestId: 'r' } }, false, [0, 1]], ['the right amount: no question', { totalUsd: 241 }, false, [0, 1]],
+] as [string, Record<string, unknown>, boolean, number[]][]) {
+  const calls = [0, 0]
+  const env = { bankChangeQuestion, changeTyped: false, active: { checkoutRequestId: '' }, activePaymentDetails: [{ method: 'Cash', usd: '100', khr: '' }, { method: 'ABA', usd: '141', khr: '' }], totalUsd: 141, exchangeRate: 4080, posMethodKinds: {},
+    t: (key: string) => packs.en[key], fmtUSD: String, askToConfirm: async () => { calls[0] += 1; return answer }, latestCheckoutRef: { current: async () => { calls[1] += 1 } }, ...over }
+  await new Function('env', `with (env) { ${transformSync(tillSource, { loader: 'tsx' }).code}; return checkoutAfterQuestion('completed', '1') }`)(env)
+  assert.deepEqual(calls, expected, `the till, ${why}`)
+}
+
+// ---- typed change is out of the till: 30.00 in, 5.00 back, 37.50 to pay leaves 12.50, in the review and in the window
+const { typedChangeUsd, isImportedSale } = await import('../src/utils/salePayments.ts')
+assert.equal(typedChangeUsd({ change_usd: 5, change_khr: 0, change_is_actual: 1 }), 5)
+assert.equal(typedChangeUsd({ change_usd: 0, change_khr: 20000, change_is_actual: 1, change_exchange_rate: 4000, exchange_rate: 4080 }), 5)
+assert.equal(typedChangeUsd({ change_usd: 5, change_khr: 20400, change_is_actual: 0 }), 0, 'worked out by the app: not known to be handed over')
+const afterChange = settlement.initialSettlementRows({ totalUsd: 42.5, exchangeRate: 4080, moneyPrecisionVersion: 1, paymentDetails: [{ method: 'Cash', amount_usd: 30, amount_khr: 0 }], amountPaidUsd: 30, configuredMethods: ['Cash'] })
+assert.equal(afterChange.at(-1)?.usd, '12.50')
+const HEALTH = read('../../ops/queries/health-sale-money.sql')
+assert.ok(HEALTH.includes("COALESCE(x.legacy_receipt_number, '') <> '' OR (x.client_request_id >= 'sales-import:' AND x.client_request_id < 'sales-import;')"), 'the nightly query and isImportedSale leave out the same sales')
+assert.deepEqual([{ legacy_receipt_number: 'OLD-1' }, { client_request_id: 'sales-import:4:1' }, { legacy_receipt_number: '', client_request_id: 'sale-1' }, {}].map(isImportedSale), [true, true, false, false])
+
 // ---- the change that hides a raise
 const changed = (over: Record<string, unknown>) => sale({ sale_status: 'completed', total_usd: 25, calculated_total_usd: 25, amount_paid_usd: 30, change_usd: 5, change_khr: 20400, ...over })
 assert.deepEqual(raiseHiddenByChange(changed({}), 29.75, 0), { changeUsd: 5, hiddenUsd: 4.75 }, 'worked out by the app: one amount in both currencies')
