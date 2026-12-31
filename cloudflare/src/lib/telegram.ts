@@ -2716,7 +2716,7 @@ export async function drainDueTelegramShiftOverviews(env: Env, nowMs: number = D
 //
 // HOW. The route writes ONE row (telegram_shift_report_sends, key = shift id +
 // the revision the write produced + the action) and puts ONE message on
-// BACKUP_QUEUE with no delay. The queue consumer (index.ts) is its own
+// BACKUP_QUEUE with no delay. The queue consumer (jobs.ts) is its own
 // invocation: it claims the row (pending -> sending, the one conditional UPDATE
 // that makes a duplicate delivery, a retried request and the cron fallback
 // converge on a single send), builds the text from the clock reading and the

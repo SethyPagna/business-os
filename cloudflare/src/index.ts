@@ -401,6 +401,7 @@ app.use('/api/*', async (c, next) => {
 // Nearly every look finds nothing: the code that decides, writes and sends is loaded only when an overview is waiting.
 async function sendWaitingOverviews(env: Env, now: number): Promise<void> {
   const waiting = await getDb(env).prepare("SELECT send_key FROM telegram_scheduled_sends WHERE status = 'pending' AND due_at <= @now LIMIT 1").get({ now: new Date(now).toISOString() })
+    .catch((error) => { if (!/no such table/i.test(String(error))) throw error }) // before migration 0194, as in lib/telegram.ts
   if (waiting) await (await import('./lib/telegram')).drainDueTelegramShiftOverviews(env, now)
 }
 const SHIFT_OVERVIEW_DRAIN_INTERVAL_MS = 20_000
@@ -567,12 +568,18 @@ async function areaOf(wanted: RouteFile[]): Promise<typeof app> {
   const key = wanted.map((file) => files.indexOf(file)).join()
   const ready = areas.get(key)
   if (ready) return ready
-  const loaded = await Promise.all(wanted.map((file) => file.load()))
   const area = new Hono<{ Bindings: Env }>({ router: new TrieRouter() })
   for (const { method, path, handler } of app.routes) area.on(method, path, handler)
   area.onError(app['errorHandler'])
-  loaded.forEach((routes, place) => area.route(wanted[place].at, routes))
-  areas.set(key, area)
+  try {
+    const loaded = await Promise.all(wanted.map((file) => file.load()))
+    loaded.forEach((routes, place) => area.route(wanted[place].at, routes))
+    areas.set(key, area)
+  } catch (error) {
+    // Answered and reported by onError, and not kept: the next request asks for the file again. A file whose own code fails goes on failing
+    // in this copy of the Worker, because the runtime and the bundle both remember that.
+    area.all('/api/:address{.+}', () => { throw error }) // not '*': hasAnswer takes that for a middleware
+  }
   return area
 }
 
