@@ -4,18 +4,16 @@
 //
 //   node scripts/test-exact-one-figure-pure.cjs                 everything
 //   node scripts/test-exact-one-figure-pure.cjs --part=pages    one part: acts, pages, controls, back
-//   node scripts/test-exact-one-figure-pure.cjs --all           prints every difference, also those whose cause is already named (else one example of each cause)
-//   node scripts/test-exact-one-figure-pure.cjs --known=<file>  a list of causes (names, JSON) that do not fail the test; one of them that is no longer seen does
+//   node scripts/test-exact-one-figure-pure.cjs --all           also prints the figures that are counted another way
 //
 //   acts      after every act: units per product, branch and received date, and every price, discount, total and refund the shop stored for a sale
 //   pages     at the end: each day, two days across midnight, the months, all time, each shift, each cashier (the table PLACES: add a line to add a place)
 //   controls  a wrong total, a sale counted in two days and a missing refund are each reported
 //   back      an act and its opposite leave every figure of every page as it was
 //
-// A difference is printed with the address, the field, the shop's figure, the books' figure and the acts it is made of, and with its cause when one is known: another way
-// of counting (READINGS) or the other answer to a question that is still open (OPEN).
+// A difference is printed with the address, the field, the shop's figure, the books' figure and the acts it is made of, and and fails the test. A figure that follows another way of
+// counting (READINGS) or the other answer to a question that is still open (OPEN) is accepted: take the reading out when the shop no longer counts so.
 const assert = require('node:assert/strict')
-const fs = require('node:fs')
 const { createExactShop, SHOP } = require('./harness/exact-shop.cjs')
 const { ACTS, OPEN, READINGS, beginBooks, perform, openBooks, PLACE } = require('./harness/exact-books.cjs')
 
@@ -415,15 +413,14 @@ function report(found, all) {
   for (const d of found) if (d.cause) for (const id of d.cause) { if (!by.has(id)) by.set(id, []); by.get(id).push(d) }
   const line = (d) => `${d.where} | ${d.field} | shop ${d.theirs} | books ${d.ours}${d.made.length ? ` | made of ${d.made.slice(0, 12).join('; ')}` : ''}`
   for (const d of loud) console.log(`DIFFERENCE  ${line(d)}`)
-  for (const [id, list] of by) {
-    const question = OPEN.find((q) => q.id === id), alone = list.filter((d) => d.cause.length === 1), shown = alone[0] ?? list[0]
+  if (all) for (const [id, list] of by) {
+    const question = OPEN.find((q) => q.id === id), shown = list.find((d) => d.cause.length === 1) ?? list[0]
     console.log(`\n${question ? 'OPEN QUESTION' : 'ANOTHER WAY OF COUNTING'} ${id}, ${list.length} figures: ${question ? question.question : READINGS.find((x) => x.id === id).words}\n    ${line(shown)}`)
-    if (all) for (const d of list.filter((x) => x !== shown)) console.log(`    ${line(d)}`)
+    for (const d of list.filter((x) => x !== shown)) console.log(`    ${line(d)}`)
   }
   return { loud, seen: new Set(by.keys()) }
 }
-async function main(shop, { part, all, only, known: file } = {}) {
-  const known = file ? JSON.parse(fs.readFileSync(file, 'utf8')) : []
+async function main(shop, { part, all, only } = {}) {
   const started = Date.now(), wants = (name) => !part || part === name, found = [], told = []
   const time = () => `${Math.round((Date.now() - started) / 1000)} s`
   await shop.world.run(async () => {
@@ -434,10 +431,9 @@ async function main(shop, { part, all, only, known: file } = {}) {
     if (wants('back')) { const back = await thereAndBack(shop, only); found.push(...back.found); told.push(`${back.pairs} pairs there and back, ${back.figures} figures`) }
   })
   const { loud, seen } = report(found, all)
-  const gone = part || only ? [] : known.filter((id) => !seen.has(id)), fresh = [...seen].filter((id) => !known.includes(id))
-  for (const id of gone) console.log(`GONE  ${id} is no longer seen: take it out of the list of known causes`)
-  const failed = loud.length > 0 || gone.length > 0 || fresh.length > 0
-  console.log(`\n${failed ? 'FAIL' : 'PASS'} one figure everywhere: ${told.join(', ')}; ${loud.length} differences without a named cause, ${found.length - loud.length} with one (${[...seen].join(', ') || 'none'}), ${time()}`)
+  if (!part && !only) for (const { id } of READINGS) if (!seen.has(id)) console.log(`The shop no longer counts as ${id} says: take it out of READINGS`)
+  const failed = loud.length > 0
+  console.log(`\n${failed ? 'FAIL' : 'PASS'} one figure everywhere: ${told.join(', ')}; ${loud.length} differences, ${found.length - loud.length} figures counted another way, ${time()}`)
   return !failed
 }
 

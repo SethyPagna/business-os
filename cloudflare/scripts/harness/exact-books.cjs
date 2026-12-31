@@ -24,7 +24,6 @@ const OPEN = [
 ]
 // Other ways of counting. The books never use them; books(acts, { id: true }) shows what the figures become, so that a difference can be named by its cause.
 const READINGS = [
-  { id: 'discountOfOneUnit', words: 'a discount on a line counts for one unit, not for all units of the line' },
   { id: 'laterMoney', words: 'money for an older unpaid sale counts in the shift of the sale, not in the shift that takes it' },
   { id: 'laterChange', words: 'change at a later payment is what was paid too much, not what the cashier says' },
   { id: 'returnCancelledLater', words: 'a return that is cancelled later changes the shift of the return, not the shift of today' },
@@ -622,7 +621,6 @@ function openBooks(choices = {}) {
     f.listed = of((sale) => sum(inSale(sale), (line) => line.listed)) // before any discount
     f.promotions = of((sale) => sum(inSale(sale), (line) => line.promoted)); f.lineDiscounts = of((sale) => sum(inSale(sale), (line) => line.off))
     f.itemDiscounts = f.promotions + f.lineDiscounts
-    if (choose.discountOfOneUnit) f.itemDiscounts = of((sale) => sum(inSale(sale), (line) => nearest(line.promoted, line.units) + nearest(line.off, line.units)))
     f.discounts = f.itemDiscounts + of((sale) => sale.discount + sale.pointsOff)
     f.goods = of(goodsOf) // at the prices on the lines
     f.saleDiscounts = of((sale) => sale.discount); f.pointsDiscounts = of((sale) => sale.pointsOff)
@@ -641,7 +639,7 @@ function openBooks(choices = {}) {
     f.notPaidCost = sum(mine.filter((sale) => sale.notPaid), cost)
     const unpaid = mine.filter((sale) => sale.notPaid)
     f.notPaidGoods = sum(unpaid, goodsOf); f.notPaidDelivery = sum(unpaid, (sale) => totals(sale).fee); f.notPaidCourier = sum(unpaid, (sale) => sale.delivery?.courier ?? 0)
-    f.notPaidItemDiscounts = sum(unpaid, (sale) => sum(inSale(sale), (line) => (choose.discountOfOneUnit ? nearest(line.promoted, line.units) + nearest(line.off, line.units) : line.promoted + line.off)))
+    f.notPaidItemDiscounts = sum(unpaid, (sale) => sum(inSale(sale), (line) => line.promoted + line.off))
     f.notPaidProfit = f.notPaidRevenue - f.notPaidCost + f.notPaidDelivery - f.notPaidCourier
     // 20 Oct 2026: on a page in cents, profit without the unpaid sales and their part add up to the profit.
     f.notPaidProfitInCents = toCents(f.revenue - f.cost + f.delivery - f.courier) - toCents(f.revenue - f.cost + f.delivery - f.courier - f.notPaidProfit)
