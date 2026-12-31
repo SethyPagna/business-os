@@ -48,8 +48,10 @@ async function workerBundle() {
         telegram: `export const sendReturnTelegramEvent=async()=>{};export const sendReturnStatusTelegramEvents=async()=>{};export const sendTelegramEvent=async()=>{};
           export const formatSaleTelegramLines=()=>[];export const formatSaleStatusTelegramLines=()=>[]`,
       }
-      b.onResolve({ filter: /(?:lib\/(?:auth|cache|telegram)|durable-objects\/broadcastHub)$/ }, args => ({ path: args.path.split('/').pop(), namespace: 'mixed-fixture' }))
-      b.onLoad({ filter: /.*/, namespace: 'mixed-fixture' }, args => ({ contents: fixtures[args.path], loader: 'ts' }))
+      // Each fixture is the real file with only those functions replaced: whatever else a route file asks of it is the real thing.
+      const real = { auth: 'lib/auth', cache: 'lib/cache', telegram: 'lib/telegram', broadcastHub: 'durable-objects/broadcastHub' }
+      b.onResolve({ filter: /(?:lib\/(?:auth|cache|telegram)|durable-objects\/broadcastHub)$/ }, args => (args.namespace === 'mixed-fixture' ? undefined : { path: args.path.split('/').pop(), namespace: 'mixed-fixture' }))
+      b.onLoad({ filter: /.*/, namespace: 'mixed-fixture' }, args => ({ contents: `export * from './src/${real[args.path]}';\n${fixtures[args.path]}`, resolveDir: root, loader: 'ts' }))
     } }],
   })
 }

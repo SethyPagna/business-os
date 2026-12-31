@@ -20,7 +20,9 @@ function loadWorld(removeGuard) {
     return value
   }
   try {
-    const exported = new Function('require','__dirname',worldSource + ';return {world};')(require,__dirname)
+    const exported = new Function('require','__dirname',worldSource + ';return {world,load};')(require,__dirname)
+    // The route files load with the first request, when the real file is read again: this one is taken now, and they get it from the world's cache.
+    exported.load('lib/productBatches.ts')
     if (removeGuard) assert.equal(removed,1,'actual business module loaded once with one test-local guard mutation')
     return exported.world
   } finally { fs.readFileSync = originalRead }
