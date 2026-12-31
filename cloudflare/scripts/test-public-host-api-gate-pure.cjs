@@ -65,6 +65,7 @@ function check(name, fn) {
 
 const gateSource = readAt(`cloudflare/${GATE}`)
 const indexSource = readAt('cloudflare/src/index.ts')
+const doorSource = readAt('cloudflare/src/frontDoor.ts')
 
 const STAFF_ONLY = ['/api/auth/login', '/api/auth/bootstrap', '/api/products', '/api/products/search', '/api/settings', '/api/sales', '/api/customers', '/api/sync/owner', '/api/telegram/webhook', '/api/portal/submissions/review', '/api/portal/submissions/7/review', '/api/portal/submissions/7/screenshot/0', '/api', '/ws']
 const STOREFRONT = ['/api/portal/config', '/api/portal/bootstrap', '/api/portal/auth/signin', '/api/portal/auth/signup', '/api/portal/ai/chat', '/api/portal/catalog/products/search', '/api/portal/submissions', '/api/system/client-error', '/uploads/products/a.jpg', '/', '/login', '/products', '/admin', '/assets/index-abc.js', '/robots.txt', '/health', '/health/ready']
@@ -81,11 +82,13 @@ function gateSuite(gate) {
 
 check('the gate exists and is wired before every other API middleware and route', () => {
   assert.ok(gateSource, `${GATE} exists`)
-  assert.ok(indexSource.includes("import { isBlockedOnStorefrontHost } from './lib/publicHostGate'"), 'index.ts imports the gate')
-  const gateAt = indexSource.indexOf('if (isBlockedOnStorefrontHost(c.req.url)) return c.json({ error: \'Not found\' }, 404)')
-  assert.ok(gateAt > 0, 'index.ts answers 404 from the gate')
+  assert.ok(doorSource.includes("import { isBlockedOnStorefrontHost } from './lib/publicHostGate'"), 'frontDoor.ts imports the gate')
+  const inDoor = doorSource.indexOf('if (isBlockedOnStorefrontHost(c.req.url)) return c.json({ error: \'Not found\' }, 404)')
+  assert.ok(inDoor > 0 && inDoor < doorSource.indexOf('frontDoor.on('), 'frontDoor.ts answers 404 from the gate, before its own addresses')
+  const gateAt = indexSource.indexOf("app.route('/', frontDoor)")
+  assert.ok(gateAt > 0, 'the app carries the front door')
   // E3 (G39 item 3) renamed the invariants middleware call to ensureCoreDataInvariantsForRequest.
-  for (const later of ["app.use('/api/*', originGuard)", 'ensureCoreDataInvariantsForRequest(c.env)', "app.get('/ws'", "app.route('/api/auth', authRoute)", "app.route('/api/portal', portalRoute)"]) {
+  for (const later of ["app.use('/api/*', originGuard)", 'ensureCoreDataInvariantsForRequest(c.env)', "app.get('/ws'", "late('/api/auth', ", "late('/api/portal', "]) {
     const at = indexSource.indexOf(later)
     assert.ok(at > gateAt, `the gate runs before ${later}`)
   }

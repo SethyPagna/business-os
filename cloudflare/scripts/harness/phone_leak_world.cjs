@@ -48,10 +48,10 @@ const PRODUCT_CODE = '88512345678901'
 const PRODUCT_CODE_MASK = '885 *** 901'
 
 const PROBES = [
-  "app.get('/api/__routes', (c) => c.json(app.routes.map((route) => ({ method: route.method, path: route.path }))))",
+  "app.get('/api/__routes', async (c) => c.json((await areaOf(files)).routes.map((route) => ({ method: route.method, path: route.path }))))",
   "app.get('/api/__phone-probe', (c) => c.json({ customer_phone: '087 654 321', phone: '098 111 222', note: 'no session reads this masked' }))",
 ].join('\n')
-const PROBE_ANCHOR = "app.route('/api/internal/branch-cutover'"
+const PROBE_ANCHOR = "late('/api/internal/branch-cutover'"
 const addProbeRoutes = (source) => {
   if (!source.includes(PROBE_ANCHOR)) throw new Error('src/index.ts no longer mounts the branch-cutover route where this test injects its probe')
   return source.replace(PROBE_ANCHOR, () => `${PROBES}\n${PROBE_ANCHOR}`)

@@ -1,5 +1,5 @@
 'use strict'
-// The routes the bundled Worker registers: src/index.ts is bundled with `app` exported and Hono's own route table is read
+// The routes the bundled Worker registers: src/index.ts is bundled with the app that holds every file exported and Hono's own route table is read
 // back (middleware entries without a concrete path are dropped). No workerd, no D1.
 const fs = require('node:fs')
 const os = require('node:os')
@@ -12,7 +12,7 @@ async function registeredRoutes() {
   const exportApp = {
     name: 'export-app',
     setup(b) {
-      b.onLoad({ filter: /src[\\/]index\.ts$/ }, async (args) => ({ contents: fs.readFileSync(args.path, 'utf8') + '\nexport const __budgetApp = app\n', loader: 'ts', resolveDir: path.dirname(args.path) }))
+      b.onLoad({ filter: /src[\\/]index\.ts$/ }, async (args) => ({ contents: fs.readFileSync(args.path, 'utf8') + '\nexport const __budgetApp = await areaOf(files)\n', loader: 'ts', resolveDir: path.dirname(args.path) }))
     },
   }
   const out = await build({ entryPoints: [path.join(ROOT, 'src', 'index.ts')], bundle: true, write: false, platform: 'node', format: 'esm', target: 'es2022',

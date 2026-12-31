@@ -2,7 +2,7 @@
 // committed. At most once: a replay, a refusal or a 409 sends nothing, and neither does a committed decision whose reply
 // was lost. A message is a heading and up to four rows (Request, Merged, Reason, Lines, Requested by / By): usernames only,
 // never money, a phone, an email or the request summary. A count task's alert (waiting, approved) adds Branch, Products and a Next step: no stock or cost.
-// Reached through a global hook (installReviewAlerts, called from index.ts), not an import: reviewGate, reviewQueue and
+// Reached through a global hook (lib/reviewAlertHook.ts, installed by index.ts), not an import: reviewGate, reviewQueue and
 // the products route are loaded in isolation by many tests, and an absent hook is a no-op.
 
 import { getDb } from './db'
@@ -12,8 +12,6 @@ import { deferRequestWork } from './requestDefer'
 import { runBackground } from './requestMetrics'
 import type { PendingActionRow } from './pendingActions'
 import type { Env } from '../index'
-
-export const REVIEW_ALERT_HOOK_KEY = 'business-os.review-alert.v1'
 
 export type ReviewAlertKind = 'created' | 'approved' | 'rejected' | 'resubmitted'
 
@@ -207,10 +205,4 @@ export function announceReviewEvent(env: Env, event: ReviewAlertEvent): Promise<
 
 export async function reviewNameBeforeChange(env: Env, row: ReviewAlertRow): Promise<string | null> {
   return requestKey(row) === 'fees:delete:fee' ? readRecordName(env, row) : null
-}
-
-/** Registers the hook lib/reviewGate.ts and routes/reviewQueue.ts look up. Called once, from index.ts. */
-export function installReviewAlerts(): void {
-  const hook: ReviewAlertHook = { announce: announceReviewEvent, nameBeforeChange: reviewNameBeforeChange }
-  ;(globalThis as unknown as Record<symbol, ReviewAlertHook>)[Symbol.for(REVIEW_ALERT_HOOK_KEY)] = hook
 }

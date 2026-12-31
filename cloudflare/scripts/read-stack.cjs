@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// An error report holds positions in the minified Worker ("at xe (index.js:4711:123)"). This writes the source file, line and name beside each of them.
+// An error report holds positions in the minified Worker ("at xe (entry.js:4711:123)"). This writes the source file, line and name beside each of them.
 //   1. check out the commit the report names as its release
 //   2. in cloudflare/: node scripts/deploy.cjs --dry-run --outdir <folder>      (builds, uploads nothing)
 //   3. node scripts/read-stack.cjs <folder> < stack.txt

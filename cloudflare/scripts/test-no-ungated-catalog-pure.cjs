@@ -23,8 +23,8 @@ const routeFile = path.join(__dirname, '..', 'src', 'routes', 'catalog.ts')
 check('the ungated routes/catalog.ts file does not exist', !fs.existsSync(routeFile))
 
 const indexSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.ts'), 'utf8')
-check("index.ts has no import of './routes/catalog'", !/from '\.\/routes\/catalog'/.test(indexSrc))
-check("index.ts does not mount '/api/catalog'", !/app\.route\(\s*['"]\/api\/catalog['"]/.test(indexSrc))
+check("index.ts has no import of './routes/catalog'", !/'\.\/routes\/catalog'/.test(indexSrc))
+check("index.ts does not mount '/api/catalog'", !/(app\.route|late)\(\s*['"]\/api\/catalog['"]/.test(indexSrc))
 
 // The GATED, paginated storefront route must still be present -- removing the
 // duplicate must not have taken the real one with it.

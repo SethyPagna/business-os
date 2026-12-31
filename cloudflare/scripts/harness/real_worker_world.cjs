@@ -1,5 +1,5 @@
 'use strict'
-// Boots the REAL Worker (cloudflare/src/index.ts: every middleware, route and lib, bundled with esbuild) under
+// Boots the REAL Worker (cloudflare/src/entry.ts as Cloudflare starts it: every middleware, route and lib, bundled with esbuild) under
 // Miniflare on a D1 migrated with every file in cloudflare/migrations, with real KV, R2 and Durable Objects.
 // Nothing in src/ is changed. Only credential entry is shortcut: a session row is inserted directly with the same
 // SHA-256 token hash a real sign-in stores, so a test can hold an account with an exact role and permission set.
@@ -17,7 +17,7 @@ const sha256 = (text) => createHash('sha256').update(text).digest('hex')
 // `transformSources(file, source)` (path relative to src/, source text) may rewrite any other source file the same way, for a mutant.
 async function bundleWorker(transformEntry, transformSources) {
   const { build } = require('esbuild')
-  const entry = path.join(root, 'src', 'index.ts')
+  const app = path.join(root, 'src', 'index.ts')
   const srcDir = path.join(root, 'src') + path.sep
   const plugins = (transformEntry || transformSources) ? [{
     name: 'transform-sources',
@@ -25,13 +25,13 @@ async function bundleWorker(transformEntry, transformSources) {
       if (!args.path.startsWith(srcDir)) return undefined
       const original = fs.readFileSync(args.path, 'utf8')
       let source = original
-      if (transformEntry && args.path === entry) source = transformEntry(source)
+      if (transformEntry && args.path === app) source = transformEntry(source)
       if (transformSources) source = transformSources(path.relative(srcDir, args.path).split(path.sep).join('/'), source) ?? source
       return source === original ? undefined : { contents: source, loader: 'ts', resolveDir: path.dirname(args.path) }
     }),
   }] : []
   const result = await build({
-    entryPoints: [entry], plugins,
+    entryPoints: [path.join(root, 'src', 'entry.ts')], plugins,
     bundle: true, write: false, platform: 'browser', format: 'esm', target: 'es2022',
     conditions: ['workerd', 'worker', 'browser'], external: ['node:*', 'cloudflare:*'], logLevel: 'error',
   })
@@ -54,7 +54,7 @@ async function migrate(db) {
 }
 
 // `staticAssets: true` binds STATIC_ASSETS to a stub that serves only the build manifest the Worker reads for X-BOS-Build (lib/readSwitches.ts);
-// every other path is a 404. Off by default: a world without the binding answers 503 on a document route, as it always did.
+// every other path is a 404. Off by default: a world without the binding answers 503 on a document route, as it always did. A function answers in the stub's place.
 const WORLD_BUILD_HASH = 'worldbuild-1'
 const staticAssetsStub = async (request) => (new URL(request.url).pathname === '/business-os-build.json'
   ? Response.json({ revision: 'world', hash: WORLD_BUILD_HASH, builtAt: '2026-11-02T00:00:00.000Z' })
@@ -67,24 +67,27 @@ async function bootWorld({ adminPassword, transformEntry, transformSources, stat
   const { Miniflare, Log, LogLevel } = require('miniflare')
   const script = await bundleWorker(transformEntry, transformSources)
   console.log('world: Worker bundled')
-  const mf = new Miniflare({
+  const options = {
     modules: true, script, compatibilityDate: '2026-07-01', compatibilityFlags: ['nodejs_compat', 'no_handle_cross_request_promise_resolution'],
     d1Databases: ['DB'], kvNamespaces: ['CACHE'], r2Buckets: ['ASSETS'],
     durableObjects: { BROADCAST_HUB: 'BroadcastHub', SYNC_UPLOADS: 'SyncUploadSession' },
-    ...(staticAssets ? { serviceBindings: { STATIC_ASSETS: staticAssetsStub } } : {}),
+    ...(staticAssets ? { serviceBindings: { STATIC_ASSETS: staticAssets === true ? staticAssetsStub : staticAssets } } : {}),
     bindings: {
       PLAN_TIER: 'paid', BUSINESS_OS_PUBLIC_URL: 'https://leangbeauty.com', BUSINESS_OS_ADMIN_URL: 'https://admin.leangbeauty.com',
       BUSINESS_OS_ADMIN_PASSWORD: adminPassword, BUSINESS_OS_ORGANIZATION_SLUG: 'leangbeauty', EPOCH_SETTLE_MS: '0', ...extraBindings,
     },
     log: new Log(LogLevel.ERROR),
-  })
-  const db = await mf.getD1Database('DB')
+  }
+  const mf = new Miniflare(options)
+  let db = await mf.getD1Database('DB')
   await migrate(db)
   console.log('world: migrations applied')
   // The Worker seeds its organization, branches, roles and built-in admin on the first request it handles.
   await mf.dispatchFetch('http://localhost/api/settings')
 
   const world = { mf, db, tokens: {} }
+  /** A fresh copy of the Worker on the same data: nothing of the old one's memory is left. */
+  world.fresh = async () => { await mf.setOptions(options); db = world.db = await mf.getD1Database('DB') }
   world.query = async (sql, ...bind) => (await db.prepare(sql).bind(...bind).all()).results
   world.first = async (sql, ...bind) => db.prepare(sql).bind(...bind).first()
   world.run = async (sql, ...bind) => db.prepare(sql).bind(...bind).run()

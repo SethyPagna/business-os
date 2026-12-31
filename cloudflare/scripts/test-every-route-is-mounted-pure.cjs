@@ -21,14 +21,13 @@ const assert = require('assert')
 const root = path.join(__dirname, '..')
 const indexSource = fs.readFileSync(path.join(root, 'src', 'index.ts'), 'utf8')
 
-// Both import shapes index.ts uses: a default router import
+// Both shapes index.ts can use: a file loaded when it is asked for
+//   late('/api/sales', () => import('./routes/sales'))
+// and a router imported at the top
 //   import salesRoute from './routes/sales'
-// and a named factory/helper import
-//   import { createSyncRoute } from './routes/sync'
-//   import { reapStalledImportJobs } from './routes/importJobs'
 function importedRouteModules(source) {
   const found = new Set()
-  const pattern = /^import\s+(?:[^'"]*?)\s*from\s+'\.\/routes\/([A-Za-z0-9_-]+)'/gm
+  const pattern = /^(?:import\s+(?:[^'"]*?)\s*from\s+|late\('\/api[^']*', .*?\bimport\()'\.\/routes\/([A-Za-z0-9_-]+)'/gm
   let match
   while ((match = pattern.exec(source)) !== null) found.add(match[1])
   return found
@@ -42,7 +41,7 @@ const imported = importedRouteModules(indexSource)
 // before trusting the real answer: a router that IS imported must be found, and
 // a name that is not imported must be reported missing.
 assert.ok(imported.has('sales'), 'positive control: routes/sales is imported by index.ts and the extractor must see it')
-assert.ok(imported.has('sync'), 'positive control: the named-import shape (createSyncRoute) must be recognised too')
+assert.ok(imported.has('sync'), 'positive control: the shape that builds its router (createSyncRoute) must be recognised too')
 assert.ok(!imported.has('thisRouterDoesNotExist'), 'positive control: an unimported name must NOT be reported as imported')
 const controlSource = `${indexSource}\nimport ghostRoute from './routes/ghostRouter'\n`
 assert.ok(

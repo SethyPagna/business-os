@@ -30,8 +30,8 @@ test('legacy deleted-sales cashier vocabulary is not capped at 100', () => {
 
 test('dedicated import-jobs router is mounted before the compatibility router', () => {
   const src = worker('src/index.ts')
-  const dedicated = src.indexOf("app.route('/api/import-jobs', importJobsRoute)")
-  const compat = src.indexOf("app.route('/api', compatRoute)")
+  const dedicated = src.indexOf("late('/api/import-jobs', () => import('./routes/importJobs'))")
+  const compat = src.indexOf("late('/api', () => import('./routes/compat')")
   assert.ok(dedicated >= 0 && compat >= 0 && dedicated < compat, 'paginated import review must win route matching before the legacy compatibility fallback')
 })
 

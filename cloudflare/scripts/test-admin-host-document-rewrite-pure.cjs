@@ -42,6 +42,7 @@ function loadModule(relPath) {
 
 const identity = loadModule('lib/adminDocumentIdentity.ts')
 const workerIndex = read(path.join(CF, 'src', 'index.ts'))
+const frontDoor = read(path.join(CF, 'src', 'frontDoor.ts'))
 const wrangler = read(path.join(CF, 'wrangler.toml'))
 const headersFile = read(path.join(REPO, 'frontend', 'public', '_headers'))
 const pathRouting = read(path.join(REPO, 'frontend', 'src', 'app', 'pathRouting.ts'))
@@ -325,9 +326,9 @@ check('the document is streamed, never buffered', () => {
   // Free plan: 10 ms CPU per invocation. Buffering the document (await
   // response.text(), arrayBuffer(), a regex pass over the body) is exactly
   // what must not come back.
-  const handler = workerIndex.slice(
-    workerIndex.indexOf('async function serveAppDocument'),
-    workerIndex.indexOf('// GET and HEAD:'),
+  const handler = frontDoor.slice(
+    frontDoor.indexOf('async function serveAppDocument'),
+    frontDoor.indexOf('// GET and HEAD:'),
   )
   assert.ok(handler.length > 200, 'the handler was found, not an empty slice')
   assert.match(handler, /new HTMLRewriter\(\)/, 'HTMLRewriter streams the rewrite')
@@ -338,14 +339,14 @@ check('the document is streamed, never buffered', () => {
 })
 
 check('the rewritten body cannot carry a stale Content-Length', () => {
-  assert.match(workerIndex, /headers\.delete\('content-length'\)/)
+  assert.match(frontDoor, /headers\.delete\('content-length'\)/)
 })
 
 check('the static-asset binding the handler reads is declared', () => {
   assert.match(wrangler, /\nbinding = "STATIC_ASSETS"/, 'wrangler.toml binds the built frontend as STATIC_ASSETS')
   assert.match(workerIndex, /STATIC_ASSETS\?: Fetcher/, 'Env declares the binding')
-  assert.match(workerIndex, /const assets = c\.env\.STATIC_ASSETS/, 'the document handler reads it')
-  assert.match(workerIndex, /app\.on\(\['GET', 'HEAD'\], route, serveAppDocument\)/, 'GET and HEAD are both served')
+  assert.match(frontDoor, /const assets = c\.env\.STATIC_ASSETS/, 'the document handler reads it')
+  assert.match(frontDoor, /frontDoor\.on\(\['GET', 'HEAD'\], route, serveAppDocument\)/, 'GET and HEAD are both served')
 })
 
 // --- the wiring the rewrite depends on --------------------------------------
@@ -413,7 +414,7 @@ check('the document cache rule still matches _headers', () => {
   const rule = /\n\/index\.html\n\s+Cache-Control: ([^\n]+)/.exec(headersFile)
   assert.ok(rule, '_headers still declares a cache rule for /index.html')
   assert.match(
-    workerIndex,
+    frontDoor,
     new RegExp("APP_DOCUMENT_CACHE_CONTROL = '" + rule[1].trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + "'"),
     'the Worker must serve the document with the same Cache-Control as _headers',
   )

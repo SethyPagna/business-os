@@ -815,7 +815,8 @@ const MERGE_REPARENT_ALLOWED = new Set(MERGE_REPARENT_TABLES.map((t) => `${t.tab
 // The forward fold lives in routes/products.ts; rather than have this lib
 // import a route module (a lib->route dependency, and a require cycle since the
 // route imports MergeReversal from here), the route REGISTERS the fold at
-// module load and the redo path calls it through this seam.
+// module load and the redo path calls it through this seam. A redo loads the
+// route first when nothing has yet.
 export type MergeFoldFn = (
   env: Env,
   db: ReturnType<typeof getDb>,
@@ -2772,7 +2773,7 @@ async function redoBulkMergeFolds(
   user: SessionUser | null,
   reversals: MergeReversal[],
 ): Promise<MergeReversal[]> {
-  if (!mergeFoldFn) throw new Error('This merge cannot be redone in the current server build.')
+  if (!mergeFoldFn) await import('../routes/products')
   const db = getDb(env)
   const branchRows = await db.prepare('SELECT id, name FROM branches').all<{ id: number; name: string }>({})
   const branchNameById = new Map<number, string>(branchRows.map((b) => [b.id, b.name]))
@@ -3629,8 +3630,8 @@ async function replayProductMergeGroup(payload: Record<string, unknown>, ctx: Un
       throw error
     }
   } else {
-    if (!productMergeGroupRedoFn) throw new UndoConflictError('This group merge cannot be redone in the current server build.')
-    for (;;) try { await productMergeGroupRedoFn({
+    if (!productMergeGroupRedoFn) await import('../routes/products')
+    for (;;) try { await productMergeGroupRedoFn!({
       env: ctx.env, db, user: ctx.user, reversal: child.reversal,
       reviewId: association.review_id, groupOrdinal: Number(association.group_ordinal), groupKey: association.group_key,
       childSnapshotId: child.id, childOrdinal: targetIndex, historyId: Number(ctx.historyId), generation,
@@ -4060,12 +4061,13 @@ async function replayMergeCostReview(payload: Record<string, unknown>, ctx: Undo
         ...complete(reversal)], 'retry')
     } else {
       if (!state || state.generation !== generation || state.direction !== 'undo'
-        || !Number.isSafeInteger(state.keeper_revision) || !Number.isSafeInteger(state.duplicate_revision) || !mergeFoldFn) throw refuse()
+        || !Number.isSafeInteger(state.keeper_revision) || !Number.isSafeInteger(state.duplicate_revision)) throw refuse()
+      if (!mergeFoldFn) await import('../routes/products')
       const keeper = await db.prepare('SELECT id,name,is_active FROM products WHERE id=?').get<{ id: number; name: string | null; is_active: number }>([reversal.keeperId])
       const discarded = await db.prepare('SELECT id,name,image_path,is_active FROM products WHERE id=?').get<{ id: number; name: string | null; image_path: string | null; is_active: number }>([reversal.dupId])
       if (!keeper?.is_active || !discarded?.is_active) throw refuse()
       const branches = await db.prepare('SELECT id,name FROM branches').all<{ id: number; name: string }>()
-      await mergeFoldFn(ctx.env, db, ctx.user, keeper, discarded, new Map(branches.map(row => [row.id, row.name])),
+      await mergeFoldFn!(ctx.env, db, ctx.user, keeper, discarded, new Map(branches.map(row => [row.id, row.name])),
         reversal.mergeContext || 'redo merge', reversal.stockDisposition || 'merge', savedBulkClusterEconomics(reversal), reversal.keeperChoice,
         { outcome, operationId: String(reversal.operationId), generation: generation + 1, guards, complete: fresh => {
           preserveBulkClusterPlan(reversal, fresh)
@@ -4524,7 +4526,7 @@ const APPLIERS: Record<string, UndoApplierDef> = {
         await undoSavedMerge(ctx.env, snapshotId, [reversal], reversal.mergedStateFingerprint, canChangeImages)
       } else {
         if (String(snap.status) !== 'reversed') throw new UndoConflictError('This merge is already in place; there is nothing to redo.', UNDO_ALREADY_DONE_CODE)
-        if (!mergeFoldFn) throw new Error('This merge cannot be redone in the current server build.')
+        if (!mergeFoldFn) await import('../routes/products')
         const keeperId = Number(reversal.keeperId)
         const dupId = Number(reversal.dupId)
         const [keeper, dupRow] = await Promise.all([
@@ -4535,7 +4537,7 @@ const APPLIERS: Record<string, UndoApplierDef> = {
         if (!keeper.is_active || !dupRow.is_active) throw new Error('One of the two products is no longer active, so the merge cannot be redone.')
         const economicsOverride = savedBulkClusterEconomics(reversal)
         const branchRows = await db.prepare('SELECT id, name FROM branches').all<{ id: number; name: string }>({})
-        const { reversal: fresh } = await mergeFoldFn(
+        const { reversal: fresh } = await mergeFoldFn!(
           ctx.env, db, ctx.user,
           { id: keeperId, name: keeper.name },
           { id: dupId, name: dupRow.name, image_path: dupRow.image_path },

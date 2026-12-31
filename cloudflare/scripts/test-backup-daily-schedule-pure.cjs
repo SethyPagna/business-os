@@ -242,7 +242,7 @@ const localHour = (c) => sched.businessHourOf(c.at)
   const spacing = (r) => { const t = r.ran.filter((x) => x.step === 'image-audit').map((x) => x.at); return t.slice(1).map((x, i) => x - t[i]) }
   assert.ok(spacing(run).length > 0 && spacing(run).every((d) => d >= 5 * HOUR), 'consecutive image audits are at least 5 h apart')
   assert.strictEqual(real('lib/cronRotation.ts').UNGATED_STEP_MIN_INTERVAL_MS, 5 * HOUR)
-  assert.ok(read('index.ts').includes("step('image-audit', () => maybeRunScheduledImageAudit(env), UNGATED_STEP_MIN_INTERVAL_MS)"), 'the real heavy lane gates the audit with it')
+  assert.ok(read('jobs.ts').includes("step('image-audit', () => maybeRunScheduledImageAudit(env), UNGATED_STEP_MIN_INTERVAL_MS)"), 'the real heavy lane gates the audit with it')
   {
     // MUTANT: the minimum removed. The same simulation must catch it.
     const rotKey = path.normalize(path.join(SRC, 'lib/cronRotation.ts'))
@@ -360,7 +360,7 @@ const localHour = (c) => sched.businessHourOf(c.at)
     assert.strictEqual(sched.pickHeavyStepIndex(steps, killedRec, Z('2026-11-12T21:17:00Z'), AFTER, 2), 1, 'a visit started and never finished is a pending kill and counts now')
     assert.strictEqual(sched.pickHeavyStepIndex(steps, rec('2026-11-12T18:17:00Z', 2), Z('2026-11-13T15:17:00Z'), AFTER, 2), 0, 'next night: backup again')
     assert.ok(read('lib/planTier.ts').includes('scheduledBackupMaxAttemptsPerDay'), 'the allowance is a plan limit')
-    assert.ok(read('index.ts').includes('attemptWindow: (nowMs) => scheduledBackupNightOf(nowMs, getPlanLimits(env).scheduledBackupAfterHourLocal)') && read('index.ts').includes('onClaim: (info) => { priorFailuresTonight = info.windowFailures }'), 'the real backup step counts failures per night and hands them to the R2 bound')
+    assert.ok(read('jobs.ts').includes('attemptWindow: (nowMs) => scheduledBackupNightOf(nowMs, getPlanLimits(env).scheduledBackupAfterHourLocal)') && read('jobs.ts').includes('onClaim: (info) => { priorFailuresTonight = info.windowFailures }'), 'the real backup step counts failures per night and hands them to the R2 bound')
     ok()
   }
 
@@ -431,7 +431,7 @@ const localHour = (c) => sched.businessHourOf(c.at)
   assert.ok(backupSrc.includes('getPlanLimits(env).scheduledBackupAfterHourLocal'), 'close hour from getPlanLimits')
   assert.ok(!/SCHEDULED_BACKUP_MIN_INTERVAL_MS|scheduledBackupIsRecent/.test(backupSrc), 'the 5.5 h interval gate is gone')
   assert.ok(!/\b(?:2[0-3]|1\d)\s*\)?\s*\*?\s*HOUR/.test(read('lib/backupSchedule.ts')), 'no literal close hour in the schedule module')
-  const indexSrc = read('index.ts')
+  const indexSrc = read('jobs.ts')
   assert.ok(indexSrc.includes('heavySelect: (steps, state, nowMs) => pickHeavyStepIndex(steps, state, nowMs, getPlanLimits(env).scheduledBackupAfterHourLocal, getPlanLimits(env).scheduledBackupMaxAttemptsPerDay, getPlanLimits(env).scheduledBackupCopyPollGapMinutes * 60 * 1000)'))
   assert.ok(indexSrc.includes("step('backup', () => maybeRunScheduledBackup(env, Date.now(), undefined, priorFailuresTonight))") && !indexSrc.includes("throw new Error('backup already in progress"), 'an unfinished set is reported incomplete, not thrown')
   assert.ok(!/shift/i.test(read('lib/backupSchedule.ts').replace(/\/\/.*$/gm, '')), 'open shifts are never consulted by the schedule')

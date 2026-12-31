@@ -228,7 +228,7 @@ async function main() {
   assert.strictEqual(skipped.skipped, 'recent')
   for (let i = 0; i < 4; i += 1) await rot.runRotationTick(gsteps, gstore, at + (21 + i) * 15 * 60 * 1000 + 5 * 3600 * 1000)
   assert.ok(gated >= 2, 'after the interval it runs again')
-  const ungated = stepsSrcOf(read('src/index.ts'))
+  const ungated = stepsSrcOf(read('src/jobs.ts'))
   for (const id of ['reap-stalled-imports', 'import-incoming-sweep', 'orphan-staging-cleanup']) {
     const line = ungated.split('\n').find((l) => l.includes(`step('${id}'`))
     assert.ok(line && line.includes('UNGATED_STEP_MIN_INTERVAL_MS'), id + ' keeps a min interval')
@@ -363,7 +363,7 @@ async function main() {
     assert.deepStrictEqual(list, [...rot.CRON_SCHEDULES], `${file} crons match CRON_SCHEDULES`)
     assert.ok(list.length <= 5, 'Free allows 5 cron triggers per account')
   }
-  const index = read('src/index.ts')
+  const index = read('src/jobs.ts')
   const scheduled = index.slice(index.indexOf('async scheduled('))
   assert.ok(scheduled.includes('drainDueTelegramShiftOverviews(env, Date.now(), { limit: 10, sweepStale: true })'), 'the telegram lane drains with the cron limits')
   assert.strictEqual((scheduled.match(/dispatchCron\(/g) || []).length, 1, 'scheduled() hands every firing to the tested dispatcher')

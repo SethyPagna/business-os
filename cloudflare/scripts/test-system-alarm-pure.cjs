@@ -401,7 +401,7 @@ async function main() {
   await check('every message is in both languages, short, and has no blank line', async () => {
     const { formatSystemAlarm } = isolate().load('lib/telegram.ts')
     const jobs = ['backup', 'drive-copy', 'import', 'bulk-delete', 'pictures', 'cleanup', 'daily-totals'].map((job) => ({ kind: 'job', job }))
-    const areas = [...fs.readFileSync(path.join(SRC, 'index.ts'), 'utf8').matchAll(/app\.route\('\/api\/([a-z-]+)/g)].map((match) => isolate().alarm.alarmArea(`/api/${match[1]}`)).filter(Boolean)
+    const areas = [...fs.readFileSync(path.join(SRC, 'index.ts'), 'utf8').matchAll(/late\('\/api\/([a-z-]+)/g)].map((match) => isolate().alarm.alarmArea(`/api/${match[1]}`)).filter(Boolean)
     assert.ok(new Set(areas).size >= 14, 'the parts are read from the real addresses')
     for (const alarm of [...jobs, ...areas.map((area) => ({ kind: 'server-errors', count: 5, area })), { kind: 'server-errors', count: 9, area: null }, { kind: 'limit', what: 'cache', zone: 'warn', percent: 70.4, day: '2026-12-27' }, { kind: 'database-limit', daily: true }, { kind: 'database-limit', daily: false }, { kind: 'database-unreachable' }]) {
       const lines = formatSystemAlarm('Synthetic Shop', alarm).split('\n')
@@ -416,10 +416,12 @@ async function main() {
     assert.ok(index.indexOf('runWithRequestDefer(waitUntil') < index.indexOf('noteServerError(c.env'), 'inside the scope that owns waitUntil')
     assert.match(index, /raiseSystemAlarm\(c\.env, \{ kind: 'database-limit', daily \}\)\n  try \{ c\.executionCtx\.waitUntil\(announced\) \}/, 'kept alive on every road, /ws too')
     assert.deepEqual(index.match(/^ +announceDatabaseLimit\(c, (?:true|false)\)$/gm).map((line) => line.trim()), ['announceDatabaseLimit(c, true)', 'announceDatabaseLimit(c, false)'])
-    assert.match(index, /await alarmForCronVisit\(env, visit\)/)
-    assert.match(index, /=== CRON_ROTATION\) await alarmForDailyLimit\(env\)\n/)
-    assert.match(index, /const result = await backup\.run\(\)\n +await alarmForBackupVisit\(env, result\)\n +return result/)
-    assert.ok(index.indexOf('=== CRON_HEAVY) await refreshAlarmTarget(env)') < index.indexOf('await dispatchCron('), 'the chat is kept before the heavy step, which may be cut off')
+    const jobs = fs.readFileSync(path.join(SRC, 'jobs.ts'), 'utf8').replace(/\r\n/g, '\n')
+    assert.match(jobs, /await alarmForCronVisit\(env, visit\)/)
+    assert.match(jobs, /=== CRON_ROTATION\) await alarmForDailyLimit\(env\)\n/)
+    assert.match(jobs, /const result = await backup\.run\(\)\n +await alarmForBackupVisit\(env, result\)\n +return result/)
+    const kept = jobs.indexOf('=== CRON_HEAVY) await refreshAlarmTarget(env)')
+    assert.ok(kept > 0 && kept < jobs.indexOf('await dispatchCron('), 'the chat is kept before the heavy step, which may be cut off')
     for (const file of ['wrangler.toml', 'wrangler.free.toml']) {
       const toml = fs.readFileSync(path.join(SRC, '..', file), 'utf8')
       const consumer = toml.slice(toml.lastIndexOf('\nqueue = "business-os-backup-assets"')) // the first one is the producer

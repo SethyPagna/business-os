@@ -26,6 +26,7 @@ const read = (p) => fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n')
 const identity = load('lib/adminDocumentIdentity.ts')
 const seo = load('lib/publicSeo.ts', { './adminDocumentIdentity': identity })
 const workerIndex = read(path.join(CF, 'src', 'index.ts'))
+const frontDoor = read(path.join(CF, 'src', 'frontDoor.ts'))
 const indexHtml = read(path.join(REPO, 'frontend', 'index.html'))
 
 let checks = 0
@@ -73,13 +74,14 @@ check('the sitemap is the home page and the three legal pages, on the request or
 })
 
 check('the handlers are registered above the D1 middleware and never touch the database', () => {
-  const start = workerIndex.indexOf("app.on(['GET', 'HEAD'], '/robots.txt'")
-  const sitemap = workerIndex.indexOf("app.on(['GET', 'HEAD'], '/sitemap.xml'")
+  const start = frontDoor.indexOf("frontDoor.on(['GET', 'HEAD'], '/robots.txt'")
+  const sitemap = frontDoor.indexOf("frontDoor.on(['GET', 'HEAD'], '/sitemap.xml'")
+  const door = workerIndex.indexOf("app.route('/', frontDoor)")
   const dbMiddleware = workerIndex.indexOf('await ensureCoreDataInvariantsForRequest(c.env)')
   assert.ok(start > 0 && sitemap > 0, 'both handlers exist')
   assert.ok(dbMiddleware > 0, 'the seeding middleware exists (a renamed entry must fail here, not pass vacuously)')
-  assert.ok(start < dbMiddleware && sitemap < dbMiddleware, 'registered before the seeding middleware')
-  const handlers = workerIndex.slice(start, workerIndex.indexOf('\n\n', sitemap))
+  assert.ok(door > 0 && door < dbMiddleware, 'registered before the seeding middleware')
+  const handlers = frontDoor.slice(start, frontDoor.indexOf('\n\n', sitemap))
   assert.doesNotMatch(handlers, /getDb|c\.env\.DB|c\.env\.CACHE/, 'no D1 or KV on a crawler probe')
   assert.match(handlers, /if \(body === null\) return c\.notFound\(\)/, 'the admin sitemap is a 404')
   assert.match(handlers, /application\/xml/, 'the sitemap is served as XML')

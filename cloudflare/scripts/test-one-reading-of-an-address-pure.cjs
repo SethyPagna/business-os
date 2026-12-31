@@ -88,7 +88,7 @@ const HOST = 'https://admin.example.test'
     const index = read('src/index.ts')
     const at = index.indexOf("app.use('/api/*', plainQueryNames)")
     assert.ok(at > 0, 'mounted for every /api address')
-    for (const later of ["app.use('/api/*', primePlan)", "app.use('/api/*', readBudgetAdmission)", "app.use('/api/*', phoneMaskResponses)", "app.route('/api/"]) {
+    for (const later of ["app.use('/api/*', primePlan)", "app.use('/api/*', readBudgetAdmission)", "app.use('/api/*', phoneMaskResponses)", "late('/api/"]) {
       const place = index.indexOf(later)
       assert.ok(place > at, `${later} comes after it`)
     }

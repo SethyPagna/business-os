@@ -150,7 +150,7 @@ const SECRET_HEADER = 'X-Telegram-Bot-Api-Secret-Token'
     assert.equal(calls.length, 1); assert.equal(calls[0].method, 'setWebhook')
     const secret = calls[0].body.secret_token
     assert.equal(calls[0].body.url, `https://admin.example.test${WEBHOOK_PATH}`)
-    assert.match(fs.readFileSync(path.join(root, 'src', 'index.ts'), 'utf8'), /app\.route\('\/api\/telegram', telegramRoute\)/, 'the route is mounted where setWebhook points')
+    assert.match(fs.readFileSync(path.join(root, 'src', 'index.ts'), 'utf8'), /late\('\/api\/telegram', \(\) => import\('\.\/routes\/telegram'\)\)/, 'the route is mounted where setWebhook points')
     assert.equal(secret, sha256hex(TOKEN), 'the secret is sha256-hex of the bot token; changing it strands every connected webhook')
     assert.match(secret, /^[0-9a-f]{64}$/, "Telegram's allowed secret characters")
     pass(`setWebhook is given sha256-hex(token) as secret_token, for ${WEBHOOK_PATH}, where the route is mounted`)

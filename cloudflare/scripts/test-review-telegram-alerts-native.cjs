@@ -607,7 +607,7 @@ async function main() {
     t.ok('products.ts (removal requests are queued by its own insert) reads the hook key', read(PRODUCTS).includes(key))
     t.ok('inventoryChecks.ts (a count waiting for approval is announced from its two routes) reads the hook key', read(COUNTS).includes(key))
     t.ok('discountApproval.ts (a discount that waits for a yes) reads the hook key', read('src/lib/discountApproval.ts').includes(key))
-    t.ok('reviewAlert defines the same key', read(ALERT).includes("export const REVIEW_ALERT_HOOK_KEY = 'business-os.review-alert.v1'"))
+    t.ok('reviewAlertHook registers under the same key', read('src/lib/reviewAlertHook.ts').includes(key))
     t.ok('index.ts installs the alerts', /^installReviewAlerts\(\)$/m.test(read('src/index.ts')))
     t.ok('index.ts registers the request scope', read('src/index.ts').includes('runWithRequestDefer(waitUntil'))
     // The two route files must not import the alert module (they are loaded in isolation by many tests); a type import is erased.
