@@ -168,6 +168,17 @@ async function main() {
     assert.ok(trace.events.includes('epoch:start') && trace.events.indexOf('epoch:start') > sessionEnd, `the epoch read starts after the session lookup: ${trace.events.join(' > ')}`)
   })
 
+  await check('the row of the session changed between the two reads: the settings are read again, never an empty page start', async () => {
+    resetTrace(); sessionUser = USER
+    const through = authLib.settingsThroughSession
+    authLib.settingsThroughSession = async () => []
+    try {
+      const res = await authRoute.fetch(bootstrapRequest(), env, ctx)
+      assert.equal(res.status, 200)
+      assert.equal((await res.json()).settings.business_name, 'Leang')
+    } finally { authLib.settingsThroughSession = through }
+  })
+
   await check('unauthenticated bootstrap: bare 401 envelope, settings discarded', async () => {
     resetTrace(); sessionUser = null
     const res = await authRoute.fetch(bootstrapRequest(), env, ctx)

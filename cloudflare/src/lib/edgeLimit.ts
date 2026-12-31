@@ -44,7 +44,7 @@ export function publicTryOf(method: string, path: string, staffSession: boolean)
   return staffSession ? null : 'website'
 }
 
-// The staff's pages say it in their language, by its code (api/branchRefusalLanguage.ts); the website shows the sentence as it is.
+// The staff's pages restate it in Khmer by its code (api/http.ts); the website, and its editor, show this sentence or a general one of their own.
 const REFUSAL = { error: 'Too many requests. Please wait a moment and try again.', code: 'request_rate_limited' }
 const RETRY_AFTER_SECONDS = 60
 
