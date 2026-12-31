@@ -4,9 +4,9 @@
 //   node scripts/same-answers/page-reads.cjs [--tier=paid] [--switches=a,b]
 const { bootWorld } = require('../read-budget/world.cjs')
 const { writeShapes } = require('../read-budget/writes.cjs')
+const { LIVE } = require('./shops.cjs')
 
 const option = (name, otherwise) => (process.argv.find((arg) => arg.startsWith(`--${name}=`)) ?? `=${otherwise}`).split('=').slice(1).join('=')
-const LIVE = 'ic_simple,ic_wired,ic_fix_stock,ic_lot_counts,list_walk,web_list,ledger_filter_sets,report_atomic,report_atomic_long,expense_reads,dash_overview_5m'
 const SEARCH = 'searchMode=AND&sort=name_asc&include=branch_stock%2Cimages%2C'
 const sales = (from, to) => [`/api/sales/stats?startDate=${from}&endDate=${to}&startTime=00%3A00&endTime=23%3A59`, `/api/sales/stats-strip?startDate=${from}&endDate=${to}&startTime=00%3A00&endTime=23%3A59`,
   `/api/sales?startDate=${from}&endDate=${to}&startTime=00%3A00&endTime=23%3A59&page=1&limit=20&sortBy=date&sortDir=desc`, `/api/fees/report?startDate=${from}&endDate=${to}`]
@@ -33,7 +33,7 @@ const FILTERS = {
 }
 
 async function main() {
-  const world = await bootWorld({ tier: option('tier', 'paid'), seedTier: 'free', switches: Object.fromEntries(option('switches', LIVE).split(',').map((name) => [name, 'on'])) })
+  const world = await bootWorld({ tier: option('tier', 'paid'), seedTier: 'free', switches: Object.fromEntries(option('switches', LIVE.join()).split(',').map((name) => [name, 'on'])) })
   try {
     const before = (days) => new Date(Date.parse(`${world.ctx.today}T00:00:00Z`) - days * 86400000).toISOString().slice(0, 10)
     const real = (url) => url.replaceAll('{today}', world.ctx.today).replaceAll('{week}', before(6)).replaceAll('{month}', before(29))

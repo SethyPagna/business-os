@@ -40,6 +40,8 @@ function probe() {
   globalThis.__sameAnswers = { read, routes: [] }
   return { names, routes: listed }
 }
+/** The read switches that are on in the shop (28 December 2026). When one is turned on or off there, change it here. */
+const LIVE = ['catalog_ranked_scope', 'ic_lot_counts', 'ic_simple', 'ic_wired', 'ledger_filter_sets', 'products_typed_order_js', 'report_atomic', 'report_atomic_long']
 const switchNames = (checkout) => fs.readFileSync(path.join(checkout, 'src', 'lib', 'readSwitches.ts'), 'utf8').match(/KNOWN_READ_SWITCHES = \[([^\]]*)\]/)[1].match(/[a-z_0-9]+/g)
 
 // ---------------------------------------------------------------- the large shop
@@ -82,7 +84,7 @@ async function largeShop(checkout, file) {
   const passes = loadBudgets().passes, on = (map) => Object.entries(map ?? {}).filter(([, state]) => state === 'on').map(([name]) => name)
   const questions = []
   const every = known.filter((name) => !REFUSES.includes(name))
-  for (const [pass, base] of [['live', on(passes.live.switches)], ['free', on(passes.free.switches)], ['all', every]]) {
+  for (const [pass, base] of [['live', LIVE], ['free', on(passes.free.switches)], ['all', every]]) {
     for (const shape of getShapes(seedContext())) {
       const own = Boolean(shape.switches || shape.without)
       if (pass === 'all' ? own : false) continue
@@ -168,8 +170,8 @@ async function questionsOf(checkout, database, { mixes = 24, seed = 1 } = {}) {
   }
   world.dispose()
   const once = [...new Map(questions.map((q) => [q.url, q])).values()]
-  return { routes, questions: once.flatMap((q) => [{ ...q, switches: [], as: 'admin' }, { ...q, switches: every, as: 'admin' }]).concat(
-    once.filter((_, i) => i % 3 === 0).flatMap((q) => [{ ...q, switches: [], as: 'clerk' }, { ...q, switches: [], as: 'nobody' }]), once.filter((q) => q.address.startsWith('/api/portal')).map((q) => ({ ...q, switches: [], as: null }))) }
+  return { routes, questions: once.flatMap((q, i) => [{ ...q, switches: LIVE, as: 'admin' }, { ...q, switches: every, as: 'admin' }, ...(i % 3 === 1 ? [{ ...q, switches: [], as: 'admin' }] : [])]).concat(
+    once.filter((_, i) => i % 3 === 0).flatMap((q) => [{ ...q, switches: LIVE, as: 'clerk' }, { ...q, switches: LIVE, as: 'nobody' }]), once.filter((q) => q.address.startsWith('/api/portal')).map((q) => ({ ...q, switches: LIVE, as: null }))) }
 }
 
 /** What a walk does not do, once, over the real addresses: suppliers, couriers, expenses, notes, promotions, counts, a member's request, a file, somebody who asks first. */
@@ -214,4 +216,4 @@ async function livedShop(checkout, file, { seed = 1, length = 60, ...more } = {}
   return { database, failure, ...(await questionsOf(checkout, database, more)) }
 }
 
-module.exports = { furnish, ASKS_FIRST, largeShop, livedShop, LIST, listed, matchRoute }
+module.exports = { furnish, ASKS_FIRST, largeShop, livedShop, LIST, listed, LIVE, matchRoute }
