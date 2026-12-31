@@ -3,7 +3,7 @@ import { useEffect } from 'react'
 import Plus from 'lucide-react/dist/esm/icons/plus.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import type { SettlementRow } from './saleSettlement.ts'
-import { paymentMethodIdentity, settlementOutstandingUsd, settlementRowRielCashInvalid, settlementRowsIssue, settlementTotals } from './saleSettlement.ts'
+import { paymentMethodIdentity, rowsWithMethod, settlementOutstandingUsd, settlementRowRielCashInvalid, settlementRowsIssue, settlementTotals } from './saleSettlement.ts'
 import type { PaymentMethodKindMap } from '../../utils/paymentMethodKind.ts'
 import CashShiftNote, { useCashShiftGate } from '../shifts/CashShiftNote.tsx'
 import { cashShiftBlocksSave, settlementCashRows, settlementTakesCash } from './settlementCashShift.ts'
@@ -63,7 +63,7 @@ export default function SaleSettlementEditor({ rows, configuredMethods, exchange
           : ''
   const patchRow = (id: string, patch: Partial<SettlementRow>) => onChange(rows.map((row) => row.id === id ? { ...row, ...patch } : row))
   const addMethod = (method: string) => {
-    onChange([...rows, { id: `settlement-${Date.now()}-${rows.length}`, method, usd: '', khr: '' }])
+    onChange(rowsWithMethod(rows, method, { totalUsd, exchangeRate, moneyPrecisionVersion }, `settlement-${Date.now()}-${rows.length}`))
   }
 
   return (

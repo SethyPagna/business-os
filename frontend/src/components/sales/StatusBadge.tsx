@@ -1,4 +1,5 @@
 import { saleStatusChipWords } from '../../utils/saleStatusDisplay.ts'
+import { saleOwed, type SaleOwedRow } from '../../utils/saleOwed.ts'
 
 type SaleStatus = 'completed' | 'awaiting_payment' | 'awaiting_delivery' | 'cancelled' | 'partial_return' | 'returned'
 type TranslateFn = (key: string) => string
@@ -67,9 +68,14 @@ function saleStatusChips(sale: SaleStatusRow): SaleStatus[] {
   return saleStatusChipWords(sale).map((word) => isSaleStatus(word) ? word : 'completed')
 }
 
+function partPaidLabel(t?: TranslateFn) {
+  const text = t?.('part_paid')
+  return text && text !== 'part_paid' ? text : 'Part paid'
+}
+
 /** The badge as text, for a label or a detail row: "Completed · Returned". */
 export function getSaleStatusText(sale: SaleStatusRow, t?: TranslateFn) {
-  return saleStatusChips(sale).map((s) => getStatusBadgeLabel(s, t)).join(' · ')
+  return [...saleStatusChips(sale).map((s) => getStatusBadgeLabel(s, t)), ...(saleOwed(sale as SaleOwedRow).partPaid ? [partPaidLabel(t)] : [])].join(' · ')
 }
 
 function Chip({ s, t }: { s: SaleStatus; t?: TranslateFn }) {
@@ -80,12 +86,21 @@ function Chip({ s, t }: { s: SaleStatus; t?: TranslateFn }) {
   )
 }
 
+/** Under a sale's total: what the customer still owes, and nothing when nothing is owed. */
+export function StillOwed({ sale, t, fmtUSD }: { sale: SaleOwedRow; t: (key: string) => string | undefined; fmtUSD: (value: number) => string }) {
+  const { owedUsd } = saleOwed(sale)
+  return owedUsd > 0 ? <div className="whitespace-nowrap text-xs font-medium text-orange-700 dark:text-orange-300">{t('not_paid_owed') || 'Still owed'} {fmtUSD(owedUsd)}</div> : null
+}
+
 export default function StatusBadge({ sale, status, t }: StatusBadgeProps) {
   const chips = sale ? saleStatusChips(sale) : [isSaleStatus(status) ? status : 'completed']
-  if (chips.length === 1) return <Chip s={chips[0]} t={t} />
+  // Money was taken and some is still owed: Not Paid, or an old Completed sale that is short.
+  const partPaid = !!sale && saleOwed(sale as SaleOwedRow).partPaid
+  if (chips.length === 1 && !partPaid) return <Chip s={chips[0]} t={t} />
   return (
     <span className="inline-flex flex-nowrap items-center gap-1">
       {chips.map((s) => <Chip key={s} s={s} t={t} />)}
+      {partPaid ? <span className="rounded-full bg-orange-100 px-2 py-0.5 text-xs font-medium text-orange-800 dark:bg-orange-900/40 dark:text-orange-200">{partPaidLabel(t)}</span> : null}
     </span>
   )
 }

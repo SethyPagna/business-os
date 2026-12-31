@@ -285,7 +285,8 @@ assert.match(modalSource, /settlementOutstandingUsd\(settlementRows, \{ totalUsd
 assert.match(modalSource, /<SaleSettlementEditor[\s\S]*?totalUsd=\{payableUsd\}/)
 assert.match(modalSource, /moneyPrecisionVersion: savedRate \? 1 : 0,\s*configuredMethods,/, 'the prefill reads the sale on the basis settlement checks')
 // The add-items projection of what is still owed reads the same kernel answer.
-assert.match(modalSource, /recordedSaleOutstandingUsd\(\{ \.\.\.sale, total_usd: projectedTotalUsd, exchange_rate: totals\.exchangeRate \}\)/)
+assert.match(modalSource, /recordedSaleOutstandingUsd\(\{ \.\.\.sale, total_usd: total, exchange_rate: totals\.exchangeRate \}\)/)
+assert.match(modalSource, /projectedOutstandingUsd = projectedTotalUsd == null \? null : owedAtTotalUsd\(projectedTotalUsd\)/)
 assert.doesNotMatch(modalSource, /projectedTotalUsd - totals\.paidTotalUsd/, 'the float shortfall must not decide the projected balance')
 assert.deepEqual(settlementTotals([
   { id: 'precision', method: 'Cash', usd: '1.005', khr: '' },

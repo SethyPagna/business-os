@@ -40,6 +40,7 @@ import {
 } from '../../utils/saleAmendments.ts'
 import { receiptTotalsFigures, returnOwedReductionUsd } from '../../utils/receiptTotals.ts'
 import { recordedSaleOutstandingUsd, saleReadsNotPaid } from '../../utils/saleStatusResolution.ts'
+import { raiseHiddenByChange } from '../../utils/saleOwed.ts'
 import { saleStatusDestinations, saleStatusDisplay } from '../../utils/saleStatusDisplay.ts'
 import { saleOwnExchangeRate, saleUsesSavedExchangeRate } from '../../utils/saleMoneyV1.ts'
 import { CURRENCY } from '../../constants'
@@ -575,6 +576,8 @@ export default function SaleDetailModal({
     setStatusReviewRequestId((requestId) => requestId + 1)
     setTimeout(() => statusSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60)
   }
+  // "Paid now" on a change that raises the total: once the changed sale is here as Not Paid, its payment opens with the rest filled in.
+  const [payRest, setPayRest] = useState(false)
   const [membershipNumber, setMembershipNumber] = useState(sale?.customer_membership_number || '')
   const [membershipSaving, setMembershipSaving] = useState(false)
   // S4-24b: "add items to this sale". Staged locally, written in one request,
@@ -1183,9 +1186,10 @@ export default function SaleDetailModal({
     }) })
   }
 
-  const submitAmendment = async (review = amendConfirm): Promise<void> => {
+  const submitAmendment = async (review = amendConfirm, payAfter = false): Promise<void> => {
     if (!onAmend || !sale || !review || !lineDraftOwned(review.draft)) return
     const requestScope = detailScope
+    setPayRest(false)
     setAmendSaving(true)
     try {
       moneyCapability.assertReady()
@@ -1213,6 +1217,7 @@ export default function SaleDetailModal({
         setAmendDiscountText('')
         setAmendDiscountType(null)
         setAmendConfirm(null)
+        setPayRest(payAfter)
         setAmendReloadToken((token) => token + 1)
       }
     } catch (error) {
@@ -1463,6 +1468,11 @@ export default function SaleDetailModal({
     settlementBaselineRef.current = next.rows
     settlementRequestIdRef.current = createSettlementRequestId()
   }, [detailScope, sale?.updated_at, paymentEntryOpen, statusSaving, pendingStatus])
+  useEffect(() => {
+    if (!payRest || paymentEntryOpen || saleWriteBusy || pendingStatus || lineRefreshRequired || !sale || !saleReadsNotPaid(sale)) return
+    setPayRest(false)
+    startRecordPayment()
+  }, [payRest, sale?.updated_at, sale?.sale_status, paymentEntryOpen, saleWriteBusy, pendingStatus, lineRefreshRequired])
 
   useEffect(() => {
     if (!saleId) return
@@ -1742,15 +1752,31 @@ export default function SaleDetailModal({
   // paid, on the sale's own money basis and booked rate), so the projection
   // cannot disagree with the figure it is projecting from. Cents, as the
   // Worker's add-items response reports it.
-  const projectedOutstandingUsd = (() => {
-    if (projectedTotalUsd == null) return null
+  const owedAtTotalUsd = (total: number): number => {
     try {
-      const owed = recordedSaleOutstandingUsd({ ...sale, total_usd: projectedTotalUsd, exchange_rate: totals.exchangeRate })
+      const owed = recordedSaleOutstandingUsd({ ...sale, total_usd: total, exchange_rate: totals.exchangeRate })
       return Math.round(owed * 100 + Number.EPSILON) / 100
     } catch {
-      return Math.max(0, projectedTotalUsd)
+      return Math.max(0, total)
     }
-  })()
+  }
+  const projectedOutstandingUsd = projectedTotalUsd == null ? null : owedAtTotalUsd(projectedTotalUsd)
+  /** The review of a change that raises a sale with money on it above that money: what is owed then, and "Paid now" or "Owes". */
+  const raisedReview = (total: number | null | undefined, submit: (payAfter: boolean) => void) => {
+    const owed = total != null && total > totalUsd && (!saleNotPaid || amountPaidUsd > 0 || amountPaidKhr > 0) ? owedAtTotalUsd(total) : 0
+    const hidden = total == null ? null : raiseHiddenByChange(sale, total, owed)
+    return {
+      changeNote: hidden ? <p data-raise-change-note="" className="rounded-lg bg-amber-50 p-3 text-amber-900 dark:bg-amber-900/20 dark:text-amber-100"><Sentences text={translateOr('raise_change_note', 'This sale shows {change} change. If the change was given, collect {amount} more.', 'ការលក់នេះបង្ហាញប្រាក់អាប់ {change}។ បើបានឲ្យប្រាក់អាប់រួចហើយ ត្រូវយក {amount} ទៀត។')
+        .replace('{change}', fmtUSD(hidden.changeUsd)).replace('{amount}', fmtUSD(hidden.hiddenUsd))} /></p> : null,
+      items: owed > 0 ? [{ label: translateOr('add_items_new_due', 'New amount due', 'ចំនួនត្រូវបង់ថ្មី'), value: fmtUSD(owed) }] : [],
+      buttons: owed > 0 && onStatusChange ? {
+        otherConfirm: { label: translateOr('paid_now', 'Paid now', 'បង់ឥឡូវ'), onConfirm: () => submit(true) },
+        confirmLabel: translateOr('owes', 'Owes', 'ជំពាក់'),
+      } : {},
+    }
+  }
+  const addRaised = raisedReview(projectedTotalUsd, (payAfter) => { void submitAddItems(payAfter) })
+  const amendRaised = raisedReview(amendConfirm?.request.expected_header_quote?.total_usd, (payAfter) => { void submitAmendment(amendConfirm, payAfter) })
   // Every status accepted by POST /:id/items now holds stock (including
   // awaiting_payment); only the sticky migration flag keeps a sale outside
   // the stock ledger. A branchless stock_skipped sale is therefore valid,
@@ -1798,9 +1824,10 @@ export default function SaleDetailModal({
     } catch { setAddMutationError(t('money_precision_unavailable')) }
   }
 
-  const submitAddItems = async (): Promise<void> => {
+  const submitAddItems = async (payAfter = false): Promise<void> => {
     if (!onAddItems || !addReview || !lineDraftOwned(addReview.draft)) return
     const requestScope = detailScope
+    setPayRest(false)
     setAddSaving(true)
     try {
       moneyCapability.assertReady()
@@ -1818,7 +1845,8 @@ export default function SaleDetailModal({
       } else if (result !== false) {
         setAddLines([])
         setAddConfirmOpen(false)
-        onClose()
+        if (payAfter) setPayRest(true)
+        else onClose()
       }
     } catch (error) {
       if (detailAliveRef.current && detailScopeRef.current === requestScope) setAddMutationError(error instanceof Error && error.message === 'money_precision_unavailable' ? t('money_precision_unavailable') : String((error as Error)?.message || error))
@@ -3289,6 +3317,7 @@ export default function SaleDetailModal({
                   label: t('total') || 'Total',
                   value: projectedTotalUsd == null ? '—' : fmtUSD(projectedTotalUsd),
                 },
+                ...addRaised.items,
                 {
                   label: t('stock') || 'Stock',
                   value: addStockMoves
@@ -3303,10 +3332,11 @@ export default function SaleDetailModal({
               ]}
               note={translateOr('add_items_undo_note', 'You can undo this from the history bar right after.', 'អ្នកអាចត្រឡប់វិញភ្លាមៗបន្ទាប់ពីនេះ ពីរបារប្រវត្តិ។')}
               confirmLabel={translateOr('add_items_submit', 'Add to sale', 'បន្ថែមទៅការលក់')}
+              {...addRaised.buttons}
               working={addSaving}
-              onConfirm={submitAddItems}
+              onConfirm={() => { void submitAddItems() }}
               onClose={() => { if (!addSaving) setAddConfirmOpen(false) }}
-            />
+            >{addRaised.changeNote}</ConfirmDialog>
           ) : null}
 
           {/* Every amendment gets the same single review the addition does --
@@ -3353,6 +3383,7 @@ export default function SaleDetailModal({
                   { label: t('money_rounding_adjustment'), value: fmtUSD(amendConfirm.request.expected_header_quote.rounding_adjustment_usd) },
                   { label: t('total') || 'Total', value: fmtUSD(amendConfirm.request.expected_header_quote.total_usd) },
                 ] : []),
+                ...amendRaised.items,
                 {
                   label: t('stock') || 'Stock',
                   value: amendStockMoves
@@ -3367,10 +3398,11 @@ export default function SaleDetailModal({
               ]}
               note={translateOr('amend_confirm_note', 'The receipt keeps its number and prints the new total. This change stays in the sale history.', 'វិក្កយបត្ររក្សាលេខដដែល ហើយបោះពុម្ពសរុបថ្មី។ ការកែប្រែនេះនៅក្នុងប្រវត្តិការលក់។')}
               confirmLabel={translateOr('amend_confirm', 'Apply change', 'អនុវត្តការកែប្រែ')}
+              {...amendRaised.buttons}
               working={amendSaving}
               onConfirm={() => submitAmendment(amendConfirm)}
               onClose={() => { if (!amendSaving) setAmendConfirm(null) }}
-            />
+            >{amendRaised.changeNote}</ConfirmDialog>
           ) : null}
         </div>
       </div>

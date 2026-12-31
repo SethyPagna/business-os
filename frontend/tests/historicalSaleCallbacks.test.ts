@@ -207,7 +207,7 @@ for (const result of [{ committed: true }, { mutationError: 'timeout' }, { mutat
     addReviewedHeader: env.headerQuote(sumMoney4([header.subtotal_usd, 1.24])),
     executeLineMutation: async (_kind: unknown, body: unknown) => { bodies.push(body); return result },
     setAddMutationError: () => {}, localizeBranchRuleError: (text: string) => text,
-    setAddLines: (value: unknown) => cleared.push(value), setAddConfirmOpen: () => {}, onClose: () => cleared.push('closed'),
+    setAddLines: (value: unknown) => cleared.push(value), setAddConfirmOpen: () => {}, setPayRest: () => {}, onClose: () => cleared.push('closed'),
   })()
   assert.equal(bodies[0].money_precision_version, 1, 'new intent protocol never changes saved parentversion')
   assert.equal(bodies[0].expected_exchange_rate, 4020)

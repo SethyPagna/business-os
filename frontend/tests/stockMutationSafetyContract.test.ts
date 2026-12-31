@@ -137,7 +137,7 @@ runTest('adding items to a recorded sale reviews before the write and names what
 
   // one review before the request...
   assert.match(detail, /<ConfirmDialog/)
-  assert.match(detail, /onConfirm=\{submitAddItems\}/)
+  assert.match(detail, /onConfirm=\{\(\) => \{ void submitAddItems\(\) \}\}/)
   assert.match(detail, /add_items_submit/)
   // ...which says out loud whether these units leave stock now
   assert.match(detail, /add_items_moves_stock/)

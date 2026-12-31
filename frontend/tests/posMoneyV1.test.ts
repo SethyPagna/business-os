@@ -254,7 +254,7 @@ async function addProbe(result: unknown, stale = false) {
     addReviewedHeader: quoteSaleMutationHeader(capturedSale, 30.24, { tax_enabled: '0', tax_rate: '0' }),
     setAddMutationError: (value: string) => errors.push(value), localizeBranchRuleError: (value: string) => value,
     t: (key: string) => key, translateOr: (key: string) => key, setAddLines: (value: unknown) => cleared.push(value),
-    setAddConfirmOpen: () => {}, onClose: () => cleared.push('closed'),
+    setAddConfirmOpen: () => {}, setPayRest: () => {}, onClose: () => cleared.push('closed'),
   })
   await callback()
   return { calls, cleared, errors }

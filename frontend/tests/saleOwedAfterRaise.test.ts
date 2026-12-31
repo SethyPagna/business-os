@@ -1,0 +1,125 @@
+// What the Sales pages say about a sale that costs more than was paid: the tag "Part paid", the amount still owed, the choice "Paid now" / "Owes" before
+// saving, the rest (never the whole total) filled in for the payment, and the sentence about change.
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { transformSync } from 'esbuild'
+import { raiseHiddenByChange, saleOwed } from '../src/utils/saleOwed.ts'
+import { receiptTotalsFigures } from '../src/utils/receiptTotals.ts'
+import * as settlement from '../src/components/sales/saleSettlement.ts'
+
+const require = createRequire(import.meta.url)
+const React = require('react')
+const { renderToStaticMarkup } = require('react-dom/server') as typeof import('react-dom/server')
+const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+const packs = Object.fromEntries(['en', 'km'].map((lang) => [lang, JSON.parse(read(`../src/lang/${lang}.json`)) as Record<string, string>]))
+
+const sale = (over: Record<string, unknown> = {}) => ({
+  id: 1, sale_status: 'awaiting_payment', total_usd: 205, calculated_total_usd: 205, rounding_adjustment_usd: 0, total_khr: 205 * 4080, money_precision_version: 1, exchange_rate: 4080,
+  amount_paid_usd: 185, amount_paid_khr: 0, payment_method: 'ABA', payment_details: JSON.stringify([{ method: 'ABA', amount_usd: 185, amount_khr: 0 }]), ...over,
+})
+
+// ---- the figure and the tag, and the receipt says the same amount
+const CASES: Array<[string, Record<string, unknown>, number, boolean]> = [
+  ['raised after payment', {}, 20, true],
+  ['never paid', { amount_paid_usd: 0, payment_details: null }, 205, false],
+  ['paid in riel', { amount_paid_usd: 0, amount_paid_khr: 754800 }, 20, true],
+  ['Completed and covered', { sale_status: 'completed', amount_paid_usd: 205 }, 0, false],
+  ['an old Completed sale that is short', { sale_status: 'completed' }, 20, true],
+  ['a return took the debt off', { return_owed_reduction_usd: 20, refund_usd: 30 }, 0, false],
+  ['a return took a part of the debt off', { return_owed_reduction_usd: 5, refund_usd: 5 }, 15, true],
+  ['riel short by less than one note', { amount_paid_usd: 0, amount_paid_khr: 205 * 4080 - 99 }, 0, false],
+  ['half a cent short', { amount_paid_usd: 204.995 }, 0, false],
+]
+for (const [name, over, owedUsd, partPaid] of CASES) {
+  const row = sale(over)
+  assert.deepEqual(saleOwed(row), { owedUsd, partPaid }, name)
+  assert.equal(receiptTotalsFigures(row).outstandingUsd, owedUsd, `${name}: the receipt says the same`)
+}
+assert.deepEqual(saleOwed(sale({ sale_status: 'cancelled' })), { owedUsd: 0, partPaid: false }, 'cancelled')
+assert.deepEqual(saleOwed(sale({ sale_status: 'completed', legacy_receipt_number: 'OLD-1' })), { owedUsd: 0, partPaid: false }, 'history from the old system carries its own money')
+assert.deepEqual(saleOwed(sale({ exchange_rate: 0 })), { owedUsd: 0, partPaid: false }, 'money that cannot be read says nothing')
+
+// ---- the badge, in both languages
+const load = (rel: string, stubs: Record<string, unknown> = {}): Record<string, unknown> => {
+  const mod = { exports: {} as Record<string, unknown> }
+  const code = transformSync(read(rel), { loader: 'tsx', format: 'cjs', jsx: 'automatic' }).code
+  new Function('require', 'module', 'exports', code)((id: string) => {
+    const stub = Object.keys(stubs).find((key) => id.includes(key))
+    if (stub) return stubs[stub]
+    if (id.startsWith('../../utils/')) return require(`../src/utils/${id.slice('../../utils/'.length)}`)
+    return require(id)
+  }, mod, mod.exports)
+  return mod.exports
+}
+const badge = load('../src/components/sales/StatusBadge.tsx')
+const StatusBadge = badge.default as React.ComponentType<Record<string, unknown>>
+const textOf = (row: object, lang: string) => renderToStaticMarkup(React.createElement(StatusBadge, { sale: row, t: (key: string) => packs[lang][key] ?? key })).replace(/<[^>]+>/g, '|')
+assert.match(textOf(sale(), 'en'), /Not Paid\|.*\|Part paid/)
+assert.match(textOf(sale(), 'km'), /ប្រាក់ជំពាក់\|.*\|បង់ខ្លះ/)
+assert.match(textOf(sale({ sale_status: 'completed' }), 'en'), /Completed\|.*\|Part paid/, 'an old short sale is marked and stays Completed')
+assert.doesNotMatch(textOf(sale({ sale_status: 'completed', amount_paid_usd: 205 }), 'en'), /Part paid/)
+
+// ---- the payment offers the rest, and what was received stays as it is
+const rows = settlement.initialSettlementRows({ paymentDetails: sale().payment_details, amountPaidUsd: 185, amountPaidKhr: 0, totalUsd: 205, exchangeRate: 4080, moneyPrecisionVersion: 1, configuredMethods: ['Cash', 'ABA'] })
+assert.deepEqual(rows.map((row) => [row.id, row.method, row.usd]), [['recorded-0', 'ABA', '185'], ['settlement-new', 'Cash', '20.00']])
+assert.deepEqual(settlement.buildSettlementPayload(rows, ['Cash', 'ABA'])?.payment_details, [{ method: 'ABA', amount_usd: 185, amount_khr: 0 }, { method: 'Cash', amount_usd: 20, amount_khr: 0 }])
+
+// A sale of 141.00 with 100.00 in cash received, one tap on a bank method: 141.00 received, never 241.00.
+const owes41 = { totalUsd: 141, exchangeRate: 4080, moneyPrecisionVersion: 1 as const }
+const opened = settlement.initialSettlementRows({ ...owes41, paymentDetails: [{ method: 'Cash', amount_usd: 100, amount_khr: 0 }], amountPaidUsd: 100, configuredMethods: ['Cash', 'ABA'] })
+const tapped = settlement.rowsWithMethod(opened, 'ABA', owes41, 'second')
+assert.deepEqual(settlement.buildSettlementPayload(tapped, ['Cash', 'ABA'])?.payment_details, [{ method: 'Cash', amount_usd: 100, amount_khr: 0 }, { method: 'ABA', amount_usd: 41, amount_khr: 0 }])
+assert.equal(settlement.settlementTotals(tapped, 4080).amountPaidUsd, 141)
+assert.deepEqual(settlement.rowsWithMethod(tapped, 'Cash', owes41, 'x'), opened, 'and back')
+// Paid in two ways: the amount typed in the first row stays, the second gets what is left; nothing left leaves it empty.
+const split = settlement.rowsWithMethod(opened.map((row) => row.id === 'settlement-new' ? { ...row, usd: '20' } : row), 'ABA', owes41, 'second')
+assert.deepEqual(split.map((row) => [row.id, row.method, row.usd]), [['recorded-0', 'Cash', '100'], ['settlement-new', 'Cash', '20'], ['second', 'ABA', '21.00']])
+assert.equal(settlement.rowsWithMethod(split, 'Cash', owes41, 'third').at(-1)?.usd, '')
+assert.match(read('../src/components/sales/SaleSettlementEditor.tsx'), /onChange\(rowsWithMethod\(rows, method, /)
+
+// ---- the change that hides a raise
+const changed = (over: Record<string, unknown>) => sale({ sale_status: 'completed', total_usd: 25, calculated_total_usd: 25, amount_paid_usd: 30, change_usd: 5, change_khr: 20400, ...over })
+assert.deepEqual(raiseHiddenByChange(changed({}), 29.75, 0), { changeUsd: 5, hiddenUsd: 4.75 }, 'worked out by the app: one amount in both currencies')
+assert.deepEqual(raiseHiddenByChange(changed({ change_is_actual: 1, change_khr: 0 }), 29.75, 0), { changeUsd: 5, hiddenUsd: 4.75 }, 'typed in dollars')
+assert.deepEqual(raiseHiddenByChange(changed({ change_is_actual: 1, change_usd: 0, change_khr: 20000, change_exchange_rate: 4000 }), 29.75, 0), { changeUsd: 5, hiddenUsd: 4.75 }, 'typed in riel, at the rate it was given')
+assert.deepEqual(raiseHiddenByChange(changed({}), 32, 2), { changeUsd: 5, hiddenUsd: 5 }, 'raised above the money handed over: the window asks 2.00, the change is the other 5.00')
+assert.equal(raiseHiddenByChange(changed({}), 20, 0), null, 'made smaller')
+assert.equal(raiseHiddenByChange(changed({ amount_paid_usd: 25, change_usd: 0, change_khr: 0 }), 29.75, 4.75), null, 'no change')
+for (const lang of ['en', 'km']) for (const part of ['{change}', '{amount}']) assert.ok(packs[lang].raise_change_note.includes(part), `${lang} ${part}`)
+
+// ---- two buttons, neither chosen
+const Dialog = load('../src/components/shared/ConfirmDialog.tsx', {
+  './Modal': { __esModule: true, default: ({ children }: { children?: unknown }) => React.createElement('div', null, children) },
+  './Sentences': { __esModule: true, default: ({ text }: { text: unknown }) => text },
+  'lucide-react': { __esModule: true, default: () => null },
+}).default as React.ComponentType<Record<string, unknown>>
+const dialog = (props: Record<string, unknown>) => renderToStaticMarkup(React.createElement(Dialog, { title: 'x', confirmLabel: 'Owes', onConfirm() {}, onClose() {}, ...props }))
+const buttons = (html: string) => [...html.matchAll(/<button[^>]*class="([^"]*)"[^>]*>([^<]*)<\/button>/g)].map((m) => [m[2], m[1]])
+const two = buttons(dialog({ otherConfirm: { label: 'Paid now', onConfirm() {} } }))
+assert.deepEqual(two.map(([label]) => label), ['Paid now', 'Owes', 'Cancel'])
+assert.equal(two[0][1], two[1][1], 'both look the same')
+assert.doesNotMatch(dialog({ otherConfirm: { label: 'Paid now', onConfirm() {} } }), /autofocus/i)
+assert.deepEqual(buttons(dialog({})).map(([label]) => label), ['Owes', 'Cancel'], 'every other review keeps its two buttons')
+
+// ---- the window: both reviews ask, and "Paid now" opens the existing payment only after the change was saved
+const modal = read('../src/components/sales/SaleDetailModal.tsx')
+for (const name of ['addRaised', 'amendRaised']) for (const use of ['items', 'buttons', 'changeNote']) assert.ok(modal.includes(`${name}.${use}`), `${name}.${use}`)
+// The window's own function: "Paid now" keeps the window and asks for the payment, "Owes" closes it, a refused change does neither.
+const submitSource = modal.slice(modal.indexOf('const submitAddItems = async'), modal.indexOf('\n  const handleStatusUpdate'))
+const submit = transformSync(submitSource, { loader: 'ts' }).code
+for (const [payAfter, result, expected] of [[true, { committed: true }, ['pay false', 'pay true']], [false, { committed: true }, ['pay false', 'closed']], [true, { mutationError: 'refused' }, ['pay false']]] as const) {
+  const log: string[] = []
+  const env = {
+    onAddItems: true, addReview: { draft: {}, body: {} }, lineDraftOwned: () => true, detailScope: 'd', detailScopeRef: { current: 'd' }, detailAliveRef: { current: true }, t: (key: string) => key,
+    setAddSaving() {}, setAddLines() {}, setAddConfirmOpen() {}, setAddMutationError() {}, saleLineRefusalText: () => '', translateOr: () => '', moneyCapability: { assertReady() {} },
+    executeLineMutation: async () => result, setPayRest: (value: boolean) => log.push(`pay ${value}`), onClose: () => log.push('closed'),
+  }
+  await new Function('env', `with (env) { ${submit}; return submitAddItems(${payAfter}) }`)(env)
+  assert.deepEqual(log, expected, JSON.stringify([payAfter, result]))
+}
+assert.match(modal, /if \(!payRest \|\| paymentEntryOpen \|\| saleWriteBusy \|\| pendingStatus \|\| lineRefreshRequired \|\| !sale \|\| !saleReadsNotPaid\(sale\)\) return\n\s+setPayRest\(false\)\n\s+startRecordPayment\(\)/)
+assert.equal(read('../src/components/sales/SalesListSurface.tsx').split('<StillOwed sale={sale}').length, 3, 'the table row and the phone card show the amount')
+const customer = read('../src/components/contacts/CustomerPurchasesReportModal.tsx')
+assert.deepEqual([customer.split('{badge(sale)}').length, customer.split('{owed(sale)}').length], [3, 3], "the customer's sales show the same in the table and on the phone")
+console.log('PASS a sale that costs more than was paid: tag, amount, choice, rest and change')

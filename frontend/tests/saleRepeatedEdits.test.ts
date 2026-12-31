@@ -44,7 +44,7 @@ function fixture() {
     saleBranchDisabled: false, stockRedirectFields: () => ({}),
     stagedLinePricingIntent: (line: any, rate: number) => ({ pricing_quote: { total_usd: line.unitPriceUsd * line.quantity, total_khr: line.unitPriceUsd * line.quantity * rate } }),
   }
-  for (const name of ['AmendSaving', 'AmendLineId', 'ReplaceLineId', 'FeeEditing', 'ActualCostEditing', 'DeliveryAdding', 'DeliveryContact', 'DeliverySearch', 'AmendQtyText', 'AmendPriceText', 'AmendDiscountText', 'AmendDiscountType', 'AmendReloadToken', 'AddSaving', 'AddConfirmOpen', 'AddLines', 'AmendMutationError', 'AddMutationError']) {
+  for (const name of ['AmendSaving', 'AmendLineId', 'ReplaceLineId', 'FeeEditing', 'ActualCostEditing', 'DeliveryAdding', 'DeliveryContact', 'DeliverySearch', 'AmendQtyText', 'AmendPriceText', 'AmendDiscountText', 'AmendDiscountType', 'AmendReloadToken', 'PayRest','AddSaving', 'AddConfirmOpen', 'AddLines', 'AmendMutationError', 'AddMutationError']) {
     env['set' + name] = (value: any) => { env[name] = typeof value === 'function' ? value(env[name] || 0) : value }
   }
   env.setAmendConfirm = (value: any) => { env.amendConfirm = value }
