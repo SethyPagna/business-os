@@ -301,7 +301,11 @@ async function assertRefused(fixtureOptions, expectedCode, label) {
       money_precision_version: 0,
       calculated_total_usd: null,
       rounding_adjustment_usd: 0,
+      // 10.00 was paid, 12.00 is asked: a paid sale owes the rest, and its record says what it was.
+      ...(status === 'awaiting_payment' ? {} : { sale_status: 'completed' }),
     })
+    assert.deepEqual({ ...get(db, 'SELECT sale_status, delivery_pending FROM sales WHERE id=101') }, { sale_status: 'awaiting_payment', delivery_pending: status === 'awaiting_delivery' ? 1 : 0 })
+    assert.equal(first.body.saleStatus, status === 'awaiting_payment' ? undefined : 'awaiting_payment')
     assert.equal(JSON.parse(ledger.after_json).delivery_contact_name, 'Dara Driver')
     const receipt = get(db, `SELECT actor_id,request_id,request_json,before_json,after_json,response_json
       FROM sale_mutation_receipts WHERE sale_id=101`)

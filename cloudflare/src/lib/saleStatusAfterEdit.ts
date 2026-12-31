@@ -28,7 +28,8 @@ function statusForTotal(sale: SaleRow, after: MoneySnapshot): string | null {
 export function moveStatusWithTotal(sale: SaleRow, before: MoneySnapshot, after: MoneySnapshot): string | null {
   const status = statusForTotal(sale, after)
   if (!status) return null
-  Object.assign(before, { sale_status: String(sale.sale_status || 'completed'), delivery_pending: Number(sale.delivery_pending) === 1 ? 1 : 0 })
-  Object.assign(after, { sale_status: status, delivery_pending: saleStoredState(sale).deliveryPending ? 1 : 0 })
+  const { saleStatus, deliveryPending } = saleStoredState(sale)
+  Object.assign(before, { sale_status: saleStatus, delivery_pending: deliveryPending ? 1 : 0 })
+  Object.assign(after, { sale_status: status, delivery_pending: deliveryPending ? 1 : 0 })
   return status
 }
