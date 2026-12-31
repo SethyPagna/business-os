@@ -552,7 +552,9 @@ const STEPS = {
   /** A file, one row per product and branch; now and then it is stopped part way and started again with Retry. */
   async file(shop, books, r) {
     const kind = r.pick(['add', 'add', 'remove', 'set', 'set', 'prices', 'new', 'direct', 'direct', 'reconcile', 'day', ...(shop.allows('rows') ? ['rows', 'rows', 'rows'] : []), ...(shop.allows('again') ? ['again', 'again', 'again'] : []), ...(shop.allows('long') ? ['long'] : [])])
-    const chosen = [...new Set(Array.from({ length: r.int(1, 4) }, () => r.pick(shop.goods)))]
+    // A file finds a product by its name and barcode, so it refuses a row that fits two of them: the twins and their originals stay out of files.
+    const alone = shop.goods.filter((p) => !p.of && !shop.goods.some((other) => other.of === p.id))
+    const chosen = [...new Set(Array.from({ length: r.int(1, 4) }, () => r.pick(alone)))]
     const rows = chosen.map((p) => { const branch = r.pick([SHOP, SHOP, STORE]); return { product: p.id, branch, have: shop.stock(p.id, branch), cost: r.pick([p.cost, 1.2345]) } })
     const options = r.chance(0.3) ? { stopAt: r.int(1, 3), whenStopped: async () => {
       // Half a file: whatever is saved by now must hang together, and Retry must bring the rest once.
@@ -850,7 +852,7 @@ async function runWalk(shop, steps, tally = new Map(), conditions = {}) {
       return null
     } catch (error) {
       return { rule: error instanceof WalkFailure ? error.rule : 'the test itself', message: error instanceof WalkFailure ? error.message : error.stack, at: index, step: steps[index], last: shop.last, logs: shop.world.logs.slice(-3) }
-    }
+    } finally { await conditions.atEnd?.() }
   }, { bindings: { PLAN_TIER: conditions.plan ?? 'paid', ...(conditions.files ? { IMPORT_QUEUE: queue.binding } : {}) } })
 }
 

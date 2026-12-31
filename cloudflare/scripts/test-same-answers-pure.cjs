@@ -1,0 +1,63 @@
+'use strict'
+// The tool that asks two versions the same questions (scripts/same-answers) notices what it is there for: a wrong figure, a missing row, a changed order, a refusal and an
+// answer that was kept too long, each by its address and field; and one version asked twice, with its clock a minute further, gives no difference at all. Synthetic data.
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { askBoth, here } = require('./same-answers/run.cjs')
+const { differences } = require('./same-answers/compare.cjs')
+const { livedShop } = require('./same-answers/shops.cjs')
+
+const kinds = (before, after) => { const out = []; differences(before, after, (d) => out.push(`${d.kind} ${d.path}`)); return out }
+
+function rules() {
+  const row = (id, total) => ({ id, total })
+  assert.deepEqual(kinds({ items: [row(1, 5), row(2, 6)] }, { items: [row(1, 5), row(2, 6)] }), [])
+  assert.deepEqual(kinds({ items: [row(1, 5), row(2, 6)] }, { items: [row(2, 6), row(1, 5)] }), ['order items[]'])
+  assert.deepEqual(kinds({ items: [row(1, 5), row(2, 6)] }, { items: [row(1, 5)] }), ['row missing items[]'])
+  assert.deepEqual(kinds({ items: [row(1, 5)] }, { items: [row(1, 5), row(2, 6)] }), ['row too many items[]'])
+  assert.deepEqual(kinds({ items: [row(1, 5), row(2, 6)] }, { items: [row(1, 5), row(2, 6.01)] }), ['value items[].total'])
+  assert.deepEqual(kinds({ total: 5 }, { total: '5' }), ['type total'])
+  assert.deepEqual(kinds({ total: 0 }, { total: null }), ['type total'])
+  assert.deepEqual(kinds({ total: 5, page: 1 }, { total: 5 }), ['field missing page'])
+  assert.deepEqual(kinds({ total: 5 }, { total: 5, page: 1 }), ['field added page'])
+  // Rows without a name of their own: the same row twice is two rows.
+  assert.deepEqual(kinds([['a', 1], ['a', 1], ['b', 2]], [['a', 1], ['b', 2]]), ['row missing []'])
+  assert.deepEqual(kinds(['a,1', 'b,2'], ['b,2', 'a,1']), ['order []'])
+  // A moment may differ; no moment, or a moment on one side only, may not.
+  assert.deepEqual(kinds({ generated_at: '2026-12-31T10:00:00Z' }, { generated_at: '2026-12-31T10:01:00Z' }), ['moment generated_at'])
+  assert.deepEqual(kinds({ generated_at: '2026-12-31T10:00:00Z' }, { generated_at: null }), ['type generated_at'])
+  assert.deepEqual(kinds({ created_at: '2026-12-31T10:00:00Z' }, { created_at: '2026-12-31T10:01:00Z' }), ['value created_at'])
+  console.log('PASS the comparison names a value, a type, a missing and an extra row, an order and a missing field')
+}
+
+const told = (result) => result.between.faults().map((line) => `${line.kind} ${line.address} ${line.path}`)
+
+async function main() {
+  rules()
+  const folder = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'same-answers-test-'))
+  try {
+    const { database, questions, failure, routes } = await livedShop(here, path.join(folder, 'shop.sqlite'), { seed: 2, length: 40, mixes: 4 })
+    assert.equal(failure, null, failure?.message)
+    const asked = new Set(questions.map((q) => q.address))
+    assert.deepEqual(routes.filter((route) => !asked.has(route)), [], 'every GET address of the Worker is asked')
+    const same = { old: here, now: here, database, folder }
+    // Every address with few questions each; the whole list is for scripts/same-answers/run.cjs.
+    const seen = new Map(), few = questions.filter((q) => { const key = `${q.address} ${q.as} ${q.switches.length > 0}`, n = (seen.get(key) ?? 0) + 1; seen.set(key, n); return n <= 3 })
+    const later = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10) === new Date(Date.now() + 7 * 3600e3 + 120e3).toISOString().slice(0, 10) ? 61e3 : -61e3
+    const clean = await askBoth({ ...same, questions: few, spoil: (world) => { world.clockMs = later } })
+    assert.deepEqual(told(clean), [], 'one version asked twice')
+    assert.deepEqual(clean.forgetful.map((line) => `${line.address} ${line.path}`), [], 'and it answers its own question the same way again')
+    assert.ok((clean.statuses.get(200) ?? 0) > few.length / 2, `most questions have an answer: ${[...clean.statuses].join(' | ')}`)
+
+    const sales = few.filter((q) => q.address === '/api/sales' && q.as === 'admin')
+    const found = async (what, wanted, more) => { const lines = told(await askBoth({ ...same, questions: sales, again: false, ...more })); assert.ok(lines.some((line) => wanted.test(line)), `${what}: ${lines.join('; ') || 'nothing'}`) }
+    const last = 'id=(SELECT MAX(id) FROM sales)'
+    await found('a wrong figure', /^value \/api\/sales .*\btotal_usd$/, { spoil: (world) => world.exec(`UPDATE sales SET total_usd=total_usd+0.01 WHERE ${last}`) })
+    await found('a missing row', /^row missing \/api\/sales /, { spoil: (world) => { world.exec('PRAGMA foreign_keys=OFF'); world.exec(`DELETE FROM sales WHERE ${last}`) } })
+    await found('a changed order', /^order \/api\/sales /, { spoil: (world) => world.exec("UPDATE sales SET created_at=datetime(created_at,'-1 day') WHERE id=(SELECT MAX(id) FROM sales WHERE sale_status='completed')") })
+    console.log(`PASS ${routes.length} addresses, ${few.length} of ${questions.length} questions: one version asked twice differs in nothing (moments: ${[...clean.between.moments].sort().join(', ') || 'none'}); a wrong figure, a missing row and a changed order are found`)
+  } finally { fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }) }
+}
+main().catch((error) => { console.error(error); process.exitCode = 1 })

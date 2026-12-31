@@ -5,6 +5,7 @@
 //
 // One database serves many runs: `run(fn)` opens a transaction, gives `fn` a fresh Worker instance on it, and rolls everything back, so a run costs milliseconds.
 const assert = require('node:assert/strict')
+const fs = require('node:fs')
 const path = require('node:path')
 const vm = require('node:vm')
 const { createHash } = require('node:crypto')
@@ -16,23 +17,26 @@ const root = path.resolve(__dirname, '..', '..')
 const sha256 = (text) => createHash('sha256').update(text).digest('hex')
 const D1_MAX_BOUND = 100
 
-let bundleText = null
-let compiled = null
+const bundles = new Map(), compiled = new Map()
 const compile = (text, filename) => new vm.Script(`(function(exports,require,module,setTimeout,caches,fetch,console,Date){${text}\n})`, { filename })
-/** The Worker as one script. `edits`: planted faults for a control, [[from, to], ...] on the bundled text, each `from` exactly once. */
-function workerScript(edits) {
-  bundleText ||= require('esbuild').buildSync({
-    entryPoints: [path.join(root, 'src', 'index.ts')], bundle: true, write: false, platform: 'node', format: 'cjs', target: 'es2022',
-    conditions: ['workerd', 'worker', 'browser'], external: ['node:*'], logLevel: 'error',
-  }).outputFiles[0].text
-  if (!edits?.length) return (compiled ||= compile(bundleText, 'worker-bundle.cjs'))
-  let text = bundleText
+/**
+ * The Worker as one script. `edits`: planted faults for a control, [[from, to], ...] on the bundled text, each `from` (a text or a pattern) exactly once.
+ * `checkout`: the cloudflare folder whose Worker it is, for a test that runs two versions beside each other.
+ */
+function workerScript(edits, checkout = root) {
+  if (!bundles.has(checkout)) bundles.set(checkout, require('esbuild').buildSync({
+    entryPoints: [path.join(checkout, 'src', 'index.ts')], bundle: true, write: false, platform: 'node', format: 'cjs', target: 'es2022',
+    conditions: ['workerd', 'worker', 'browser'], external: ['node:*'], nodePaths: [path.join(root, 'node_modules')], logLevel: 'error',
+  }).outputFiles[0].text)
+  let text = bundles.get(checkout)
+  if (!edits?.length) { if (!compiled.has(checkout)) compiled.set(checkout, compile(text, 'worker-bundle.cjs')); return compiled.get(checkout) }
   for (const [from, to] of edits) {
-    assert.equal(text.split(from).length, 2, `a planted fault must match the bundle once: ${from.slice(0, 80)}`)
-    text = text.replace(from, () => to)
+    assert.equal(typeof from === 'string' ? text.split(from).length - 1 : [...text.matchAll(new RegExp(from, 'g'))].length, 1, `a planted fault must match the bundle once: ${String(from).slice(0, 80)}`)
+    text = text.replace(from, typeof to === 'function' ? to : () => to)
   }
   return compile(text, 'worker-bundle-planted.cjs')
 }
+const migrationsOf = (checkout) => fs.readdirSync(path.join(checkout, 'migrations')).filter((name) => name.endsWith('.sql')).sort()
 
 // ---------------------------------------------------------------- D1 over node:sqlite
 const bindable = (value) => {
@@ -143,11 +147,13 @@ const ADMIN_PASSWORD = 'exact-world-first-password-1'
  * @param accounts   { name: { role, permissions } }: signed-in accounts besides `admin`
  * @param sourceEdits planted faults for a control: { bundle: [[from, to]] }
  */
-async function createExactWorld({ seed, accounts = {}, sourceEdits, bindings = {}, quiet = true } = {}) {
-  const script = workerScript(sourceEdits?.bundle)
-  const raw = new DatabaseSync(':memory:')
+async function createExactWorld({ seed, accounts = {}, sourceEdits, bindings = {}, quiet = true, checkout = root, database } = {}) {
+  const script = workerScript(sourceEdits?.bundle, checkout)
+  const raw = new DatabaseSync(database?.file ?? ':memory:')
   raw.exec('PRAGMA foreign_keys = OFF')
-  for (const sql of loadAll()) raw.exec(sql)
+  // A shop saved by world.save opens with its rows; the database updates this version has and the saved shop had not yet are applied, as a release does.
+  if (database) for (const name of migrationsOf(checkout).filter((n) => !database.migrations.includes(n))) raw.exec(fs.readFileSync(path.join(checkout, 'migrations', name), 'utf8'))
+  else for (const sql of checkout === root ? loadAll() : migrationsOf(checkout).map((name) => fs.readFileSync(path.join(checkout, 'migrations', name), 'utf8'))) raw.exec(sql)
   raw.limits.exprDepth = 100
   const statementCache = new Map()
   const logs = []
@@ -207,28 +213,32 @@ async function createExactWorld({ seed, accounts = {}, sourceEdits, bindings = {
   world.live = () => live
   /** `fn` against a second Worker that remembers nothing (empty caches), on the same rows. */
   world.withoutMemory = async (fn) => { const remembered = live; live = instance(); try { return await fn() } finally { live = remembered } }
+  const tokenOf = (name) => `tok-${name}-${sha256(name).slice(0, 12)}`
   world.signIn = (name, userId) => {
-    const token = `tok-${name}-${sha256(name).slice(0, 12)}`
+    const token = tokenOf(name)
     world.tokens[name] = token
     world.users[name] = userId
     raw.prepare("INSERT INTO user_sessions(user_id,token_hash,device_name,device_tz,expires_at,last_seen_at) VALUES(?,?,'Test Device','Asia/Phnom_Penh','2099-01-01T00:00:00.000Z',datetime('now'))").run(userId, sha256(token))
   }
 
-  // The Worker seeds its organization, branches, roles and first administrator on the first request.
-  const first = await send('GET', '/api/settings', undefined, { as: null })
-  assert.ok(first.status < 500, `the Worker did not start: ${first.status} ${first.text.slice(0, 300)} ${logs.map((l) => l[1]).join('\n').slice(0, 2000)}`)
-  const admin = world.row("SELECT id FROM users WHERE username='admin'")
-  assert.ok(admin, 'the Worker seeds the first administrator')
-  raw.prepare('UPDATE users SET must_change_password=0 WHERE id=?').run(admin.id)
-  world.signIn('admin', admin.id)
-  const organization = world.row('SELECT id FROM organizations ORDER BY id LIMIT 1')
-  for (const [name, { role = `r_${name}`, permissions = {} }] of Object.entries(accounts)) {
-    let roleRow = world.row('SELECT id FROM roles WHERE code=?', role)
-    if (!roleRow) { raw.prepare('INSERT INTO roles(name,code,permissions) VALUES(?,?,?)').run(role, role, JSON.stringify(permissions)); roleRow = world.row('SELECT id FROM roles WHERE code=?', role) }
-    raw.prepare("INSERT INTO users(username,name,password,role_id,permissions,is_active,organization_id) VALUES(?,?,'x',?,'{}',1,?)").run(name, name, roleRow.id, organization?.id ?? null)
-    world.signIn(name, world.row('SELECT id FROM users WHERE username=?', name).id)
+  if (database) for (const { username, id } of world.rows("SELECT DISTINCT u.username, u.id FROM users u JOIN user_sessions s ON s.user_id=u.id WHERE s.device_name='Test Device'")) { world.tokens[username] = tokenOf(username); world.users[username] = id }
+  else {
+    // The Worker seeds its organization, branches, roles and first administrator on the first request.
+    const first = await send('GET', '/api/settings', undefined, { as: null })
+    assert.ok(first.status < 500, `the Worker did not start: ${first.status} ${first.text.slice(0, 300)} ${logs.map((l) => l[1]).join('\n').slice(0, 2000)}`)
+    const admin = world.row("SELECT id FROM users WHERE username='admin'")
+    assert.ok(admin, 'the Worker seeds the first administrator')
+    raw.prepare('UPDATE users SET must_change_password=0 WHERE id=?').run(admin.id)
+    world.signIn('admin', admin.id)
+    const organization = world.row('SELECT id FROM organizations ORDER BY id LIMIT 1')
+    for (const [name, { role = `r_${name}`, permissions = {} }] of Object.entries(accounts)) {
+      let roleRow = world.row('SELECT id FROM roles WHERE code=?', role)
+      if (!roleRow) { raw.prepare('INSERT INTO roles(name,code,permissions) VALUES(?,?,?)').run(role, role, JSON.stringify(permissions)); roleRow = world.row('SELECT id FROM roles WHERE code=?', role) }
+      raw.prepare("INSERT INTO users(username,name,password,role_id,permissions,is_active,organization_id) VALUES(?,?,'x',?,'{}',1,?)").run(name, name, roleRow.id, organization?.id ?? null)
+      world.signIn(name, world.row('SELECT id FROM users WHERE username=?', name).id)
+    }
+    if (seed) seedStockFixture(raw, () => seed(world))
   }
-  if (seed) seedStockFixture(raw, () => seed(world))
   raw.exec('PRAGMA foreign_keys = ON') // as on D1
   world.fresh()
 
@@ -244,6 +254,14 @@ async function createExactWorld({ seed, accounts = {}, sourceEdits, bindings = {
     logs.length = 0
     world.clockMs = 0
     try { return await fn(world) } finally { raw.exec('ROLLBACK') }
+  }
+  /** Writes the shop as it stands to a file and says how to open it again (`database`). Inside a run, its rows are kept first. */
+  world.save = (file) => {
+    const inRun = raw.isTransaction
+    if (inRun) raw.exec('COMMIT')
+    raw.prepare('VACUUM INTO ?').run(file)
+    if (inRun) raw.exec('BEGIN')
+    return { file, migrations: migrationsOf(checkout) }
   }
   world.dispose = () => { statementCache.clear(); raw.close() }
   return world

@@ -53,7 +53,7 @@ async function createExactShop(options = {}) {
     shift_scope_mode: 'shop_wide', shift_admin_exempt: 'true', ...(options.settings || {}),
   }
   const world = await createExactWorld({
-    sourceEdits: options.sourceEdits, bindings: options.bindings, accounts: { clerk: { permissions: CLERK_RIGHTS }, nobody: { permissions: {} }, importer: { permissions: { ...CLERK_RIGHTS, 'inventory:adjust': false } }, ...(options.accounts || {}) },
+    checkout: options.checkout, sourceEdits: options.sourceEdits, bindings: options.bindings, accounts: { clerk: { permissions: CLERK_RIGHTS }, nobody: { permissions: {} }, importer: { permissions: { ...CLERK_RIGHTS, 'inventory:adjust': false } }, ...(options.accounts || {}) },
     seed(w) {
       const run = (sql, ...v) => w.raw.prepare(sql).run(...v)
       for (const [key, value] of Object.entries(settings)) run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', key, value)
