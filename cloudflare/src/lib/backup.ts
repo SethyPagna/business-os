@@ -159,9 +159,28 @@ export function selectAssetsToCopy(
 // the five sales_day_* tables (0333 -- the same stored days as rows, derived from sales_daily_totals.payload by the same cron step: excluded for the same reason),
 // system_flags (0089 -- the restore MAINTENANCE flag lives there precisely
 // so the restore that sets it cannot delete it; backing it up would restore
-// a stale "maintenance on" state), and the per-custom-table data tables
+// a stale "maintenance on" state; the shop's marks in it travel in a part of the set of their own, see MARKS_NOT_CARRIED), and the per-custom-table data tables
 // (dynamic DDL -- flagged in progress.md, not silently coverable by a
 // static list).
+// The rows of system_flags that a set does not carry, each with its reason; a key ending in ':' stands for every key that
+// begins with it. Every other row goes into the set's `marks` part. A restore in the app leaves that part alone; the load
+// into an empty database (lib/backupLoad.ts) writes it. The keys are spelled out here because the tests that compile this
+// file give it only the modules it already imports; test-backup-load-marks-pure.cjs holds them against the migrations.
+const MARKS_NOT_CARRIED: Readonly<Record<string, string>> = {
+  maintenance: 'a lock', maintenance_mode: 'a lock', stock_transaction_permit: 'a lock', database_move_live: 'a move', 'database_move_gen:': 'a move',
+  restore_kept_user_aliases: 'work of a restore', database_month: 'what this database used; task month-start',
+  stock_schema_epoch: 'made by the migrations', data_epoch: 'made new', sales_daily_coverage: 'the stored days are counted again',
+  product_list_stamp: 'made new', branch_cutover_control_incarnation: 'made when needed', core_invariants_build: 'checked again',
+}
+export const carriesMark = (key: string): boolean =>
+  !Object.keys(MARKS_NOT_CARRIED).some((name) => (name.endsWith(':') ? key.startsWith(name) : key === name))
+
+/** The `marks` part of a read set, without anything a set does not carry; null when the set has no such part. */
+function marksOfSet(part: unknown): Record<string, string> | null {
+  if (!part || typeof part !== 'object' || Array.isArray(part)) return null
+  return Object.fromEntries(Object.entries(part).filter((mark): mark is [string, string] => typeof mark[1] === 'string' && carriesMark(mark[0])))
+}
+
 export const BACKUP_TABLES = [
   'settings',
   'roles',
@@ -995,6 +1014,33 @@ export async function createBackupForReset(env: Env): Promise<{ ready: boolean; 
  * the 1-2 tiny tables it was written for, and would have reintroduced the
  * original out-of-memory failure the moment it was pointed at `products`.
  */
+/**
+ * The set's `marks` part, read and written a page at a time like a table: a shop with points on has a mark for every sale.
+ * A read that fails does not lose the backup: the set then has no marks, as a set without its schemaMigration.
+ */
+async function writeMarks(env: Env, writer: { write(text: string): Promise<void> }): Promise<void> {
+  let after = '', written = 0, open = false
+  for (;;) {
+    let rows: { key: string; value: string }[]
+    try {
+      const page = await env.DB.prepare('SELECT key, value FROM system_flags WHERE key > ? ORDER BY key LIMIT ?').bind(after, TABLE_PAGE_SIZE).all<{ key: string; value: string }>()
+      countRawRows(page)
+      rows = page.results || []
+    } catch {
+      // The last of two equal names is the one a reader keeps, so the half-written part reads as absent.
+      if (open) await writer.write('},"marks":null,')
+      return
+    }
+    if (!open) await writer.write('"marks":{')
+    open = true
+    const part = rows.filter((row) => carriesMark(row.key)).map((row) => `${written++ ? ',' : ''}${JSON.stringify(row.key)}:${JSON.stringify(row.value)}`)
+    await writer.write(part.join(''))
+    if (rows.length < TABLE_PAGE_SIZE) break
+    after = rows[rows.length - 1].key
+  }
+  await writer.write('},')
+}
+
 async function writeBackupDocument(
   env: Env,
   options: { tables: readonly string[]; includeAssets: boolean; source: 'manual' | 'scheduled'; before?: 'reset' },
@@ -1099,6 +1145,7 @@ async function writeBackupDocument(
     // Same document as before, emitted in order rather than assembled.
     await writer.write(`{"format":${JSON.stringify(format)},"formatVersion":1,`)
     await writer.write(`"createdAt":${JSON.stringify(createdAt)},`)
+    await writeMarks(env, writer)
     await writer.write(`"source":${JSON.stringify(source)},`)
     await writer.write('"runtime":"cloudflare-workers","tables":{')
 
@@ -1860,7 +1907,7 @@ const holdsNul = (values: readonly unknown[]): boolean => values.some((value) =>
 /** A row in a statement of its own weighs so much that a transaction never has more than 250 of them (RESTORE_TRANSACTION_MAX_STATEMENTS). */
 const rowChars = (values: readonly unknown[]): number => Math.max(holdsNul(values) ? RESTORE_CHARS_PER_BATCH / 250 : 0,
   values.reduce<number>((sum, value) => sum + (typeof value === 'string' ? value.length : 8), 0))
-const batchIsFull = (rows: number, chars: number): boolean => rows >= RESTORE_ROWS_PER_BATCH || chars >= RESTORE_CHARS_PER_BATCH
+export const batchIsFull = (rows: number, chars: number): boolean => rows >= RESTORE_ROWS_PER_BATCH || chars >= RESTORE_CHARS_PER_BATCH
 
 /** SQLite reads a number of up to 15 digits from a text exactly, a longer one not always. Then it goes as two numbers whose sum is that number. */
 const asTwo = (value: unknown): [number, number] | null => {
@@ -2028,7 +2075,7 @@ async function savePresentData(env: Env, tables: readonly string[]): Promise<Sav
 }
 
 /** What a set says about itself and what it really holds. */
-type SetContents = { format: string; formatVersion: number; createdAt: string; source: string; summary: BackupPayload['summary'] | null; r2: BackupPayload['r2'] | null; columns: Map<string, string[]>; rows: number }
+type SetContents = { format: string; formatVersion: number; createdAt: string; source: string; summary: BackupPayload['summary'] | null; r2: BackupPayload['r2'] | null; columns: Map<string, string[]>; rows: number; marks?: unknown }
 
 /** Why this set is not complete, or null. Complete means: the tables and rows it holds are the ones it was closed with. */
 function incompleteSet(set: SetContents): RestoreRefusedError | null {
@@ -2146,6 +2193,7 @@ class SetReader {
     else if (event.key === 'format') contents.format = String(event.value ?? '')
     else if (event.key === 'formatVersion') contents.formatVersion = Number(event.value)
     else if (event.key === 'createdAt') contents.createdAt = String(event.value || '')
+    else if (event.key === 'marks' && this.unbounded) contents.marks = event.value // only the load into an empty database uses them
     else if (event.key === 'source') contents.source = String(event.value || '')
     else if (event.key === 'summary') contents.summary = event.value as BackupPayload['summary']
     else if (event.key === 'r2') contents.r2 = event.value as BackupPayload['r2']
@@ -2286,7 +2334,7 @@ export async function examineSetForLoad(env: Env, key: string) {
   const lacking = whole ? BACKUP_TABLES.filter((table) => !held.has(table)) : []
   const live = lacking.length ? (await discoverRestoreSchema(env)).tables : new Set<string>()
   const named = (column: string) => [...new Set(reader.accountRows.get('users')?.rows.map((user) => user[column]).filter((id) => id != null))]
-  return { createdAt: reader.contents.createdAt, tables: Object.fromEntries(reader.tableRows), restored: plan?.tables ?? [], lacking: lacking.filter((table) => live.has(table)), organizations: named('organization_id'), organizationGroups: named('organization_group_id'),
+  return { createdAt: reader.contents.createdAt, marks: marksOfSet(reader.contents.marks), tables: Object.fromEntries(reader.tableRows), restored: plan?.tables ?? [], lacking: lacking.filter((table) => live.has(table)), organizations: named('organization_id'), organizationGroups: named('organization_group_id'),
     refusal: refusal ?? (whole ? null : new RestoreRefusedError(RESTORE_PARTS_MISSING_CODE, RESTORE_PARTS_MISSING_TEXT, { detail: 'settings, users' })) }
 }
 

@@ -23,12 +23,12 @@
 // mis-restore. That property is what the tests pin.
 //
 // The document shape (see writeBackupDocument):
-//   {"format":..,"formatVersion":1,"createdAt":..,"source":..,
+//   {"format":..,"formatVersion":1,"createdAt":..,"marks":{..},"source":..,
 //    "runtime":..,"tables":{
 //       "<name>":{"columns":[..],"rows":[{..},{..},..]},
 //       ...
 //    },"r2":{..},"summary":{..}}
-// Restore only needs `tables`; everything after it is ignored.
+// Restore only needs `tables`; everything after it is ignored. A part a reader does not know is skipped.
 
 export type BackupStreamEvent =
   | { type: 'table'; table: string; columns: string[] }
@@ -154,7 +154,7 @@ export class BackupDocumentScanner {
         // optional asset metadata, but the full streamed validator requires a
         // valid summary and a clean top-level close. Row parsing above stays
         // strict -- that is the data that must never be silently mangled.
-        if (['format', 'formatVersion', 'createdAt', 'source', 'runtime', 'r2', 'summary'].includes(this.outerKey)) {
+        if (['format', 'formatVersion', 'createdAt', 'marks', 'source', 'runtime', 'r2', 'summary'].includes(this.outerKey)) {
           try {
             events.push({ type: 'meta', key: this.outerKey, value: JSON.parse(tok.raw) })
           } catch (_) {

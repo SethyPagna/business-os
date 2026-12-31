@@ -194,6 +194,14 @@ export async function loadBackup({ world, readFile, apply, now = Date.now, pause
   out.lines.push(['tables {tables}, rows {rows}', { tables: names.length, rows: records }])
   for (const name of read.lacking || []) out.lines.push(['the file lacks table {name}', { name: tableName(name) }])
   if (read.refusal) return refuse(read.refusal)
+  if (read.marks) {
+    out.lines.push(['the file carries {count} marks', { count: read.marks.count }])
+    for (const name of read.marks.names) out.lines.push(['carries the mark {name}', { name: tableName(name) }])
+    const perSale = read.marks.count - read.marks.names.length
+    if (perSale) out.lines.push(['and {count} marks of single sales', { count: perSale }])
+  } else {
+    out.lines.push(['the file carries no marks: turn the read switches on again (task read-switch)'])
+  }
   if (read.organizations.length > 1 || read.organizationGroups.length > 1) return refuse({ error: 'organization_ids_differ' })
   if (!apply) {
     out.ok = true

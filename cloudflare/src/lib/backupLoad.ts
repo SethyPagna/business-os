@@ -6,7 +6,7 @@
 // Turso by the app's own database copy. Answers hold table names, counts and fixed codes; nothing here logs a row.
 
 import type { Env } from '../index'
-import { examineSetForLoad, restoreCloudflareBackup, RestoreRefusedError, CLOUDFLARE_BACKUP_PREFIX } from './backup'
+import { batchIsFull, examineSetForLoad, restoreCloudflareBackup, RestoreRefusedError, CLOUDFLARE_BACKUP_PREFIX } from './backup'
 import { beginMaintenance, endDatabaseMove, endMaintenance, updateMaintenance, type DatabaseMoveMaintenanceState } from './maintenance'
 import { executeRawStockTransaction } from './stockTransaction'
 import { COPY_REQUEST_MS, CopyRefusal, copyEnds, copySummary, createCopyJob, isEmptyDatabase, readCopyJob, runCopyStep } from './dbCopy'
@@ -19,9 +19,10 @@ import './sql/selectBackend'
 // A Worker's entry may export handlers only: nothing else is exported from here, or workerd does not start.
 const LOAD_KEY = `${CLOUDFLARE_BACKUP_PREFIX}load.json`
 
-// What a database fresh from the migrations holds that a backup does not carry, put right after the restore:
+// What a database fresh from the migrations holds that the tables of a backup do not, put right after the restore:
 //  - the organisation and its group, which the accounts name by id: they take the file's id (the tool stops on two);
-//  - three marks in system_flags, which a new database has as if it had never held anything. The points checkpoint is in the
+//  - three marks in system_flags, which a new database has as if it had never held anything. The file's own `marks` part is
+//    written over them; these lines decide for a file without it. The points checkpoint is then taken from the
 //    file's own audit row (0251). The other two go to their safe side: without the revert mark a removal is judged by
 //    times alone (0250), and every old $0 cost is asked about again (0273).
 const AFTER_LOAD_SQL = [
@@ -47,8 +48,16 @@ async function load(env: Env): Promise<Record<string, unknown>> {
   // Counted before the lines below, which change no count of a restored table.
   const local: Record<string, number> = {}
   for (const table of read.restored) local[table] = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM "${table}"`).first<{ n: number }>())!.n
+  const write = env.DB.prepare('INSERT INTO system_flags (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP')
   await env.DB.batch(AFTER_LOAD_SQL.map((sql) => env.DB.prepare(sql)))
-  return { ...read, refusal: undefined, local }
+  // The file's marks, over what the lines above and the triggers of the restored sales wrote, in batches of the restore's size.
+  let batch: D1PreparedStatement[] = []
+  for (const mark of Object.entries(read.marks ?? {})) {
+    batch.push(write.bind(...mark))
+    if (batchIsFull(batch.length, 0)) { await env.DB.batch(batch); batch = [] }
+  }
+  if (batch.length) await env.DB.batch(batch)
+  return { ...read, marks: undefined, refusal: undefined, local }
 }
 
 /** The bucket the app's restore reads from: the one file, held by the runner and asked for again at each reading. */
@@ -92,7 +101,10 @@ export default {
       if (ask.action === 'load') return Response.json(await load(env))
       if (ask.action === 'read') {
         const { refusal, ...read } = await examineSetForLoad(env, LOAD_KEY)
-        return Response.json({ ...read, refusal: refusal ? failure(refusal) : null })
+        // How many marks, and the names of all but the one per sale: their values stay in this Worker.
+        const names = read.marks && Object.keys(read.marks)
+        const marks = names && { count: names.length, names: names.filter((name) => !name.startsWith('loyalty_sale_earning:')).sort() }
+        return Response.json({ ...read, marks, refusal: refusal ? failure(refusal) : null })
       }
       const ends = copyEnds(env, 'to-turso', undefined, COPY_REQUEST_MS)
       if (ask.action === 'target') return Response.json({ empty: await isEmptyDatabase(ends.target) })
