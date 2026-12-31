@@ -187,9 +187,10 @@ async function runAll(patches, queries = QUERIES, settings = SETTINGS) {
   for (const [settingName, rows] of Object.entries(settings)) {
     raw.exec("DELETE FROM settings WHERE key LIKE 'customer_portal_%'")
     for (const [key, value] of rows) raw.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(key, value)
+    const log = []
+    const route = world.loadPortal({ patches, log })
     for (const [name, qs] of Object.entries(queries)) {
-      const log = []
-      const route = world.loadPortal({ patches, log })
+      log.length = 0
       const res = await world.get(route, `/catalog/products/search${qs}`)
       out[`${settingName}/${name}`] = { status: res.status, body: res.body, candidateForm: log.some((sql) => sql.includes('page_candidates') && sql.includes('__cand')), railOnCandidates: log.some((sql) => sql.includes('GROUP BY value') && sql.includes('__cand')), counted: log.some((sql) => sql.includes('SELECT COUNT(*) AS count FROM families')), sentinel: log.some((sql) => sql.includes('__past_end')), sharedPage: log.some((sql) => sql.includes('page_candidates') && sql.includes('__search_cand')), sharedRail: log.some((sql) => sql.includes('GROUP BY value') && sql.includes('__search_cand') && !sql.includes('page_candidates')), railInPage: log.some((sql) => sql.includes('page_rail')) }
     }
