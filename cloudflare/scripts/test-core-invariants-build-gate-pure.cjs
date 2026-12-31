@@ -216,6 +216,13 @@ async function main() {
     w.log.length = 0
     assert.equal(await isolate().ensureCoreDataInvariantsForBuildOnce(w.env, opts()), 'repaired')
     assert.equal(stockRows(w, 200), 1, 'backfilled exactly as the per-isolate check did')
+    const told = () => w.raw.prepare('SELECT product_name,branch_name,movement_type,quantity,batch_id,unit_cost_usd,reason,user_name FROM inventory_movements WHERE product_id IN (200,202)').all().map((r) => ({ ...r }))
+    const placed = [{ product_name: 'New uncovered', branch_name: w.raw.prepare('SELECT name FROM branches WHERE is_default=1').get().name, movement_type: 'adjustment', quantity: 4,
+      batch_id: null, unit_cost_usd: null, reason: 'Stock placed in this branch: the product had stock and no branch', user_name: 'System' }]
+    assert.deepEqual(told(), placed, 'the units that reach the branch leave a movement with its reason')
+    seedStockFixture(w.raw, () => w.raw.exec("INSERT INTO products(id,name,is_active,stock_quantity) VALUES(202,'New empty',1,0)"))
+    assert.equal(await isolate().ensureCoreDataInvariantsForBuildOnce(w.env, opts()), 'repaired')
+    assert.equal(stockRows(w, 202), 1); assert.deepEqual(told(), placed, 'a product without stock moves nothing, and no repair is told twice')
     assert.equal(flag(w).status, 'verified', 'the build stays verified; its watermark is still true')
     // Positive control for the bounded probe: a NEW product WITH stock costs no repair.
     seedStockFixture(w.raw, () => w.raw.exec("INSERT INTO products(id,name,is_active,stock_quantity) VALUES(201,'New covered',1,2); INSERT INTO branch_stock(product_id,branch_id,quantity) SELECT 201,id,2 FROM branches WHERE is_default=1"))
