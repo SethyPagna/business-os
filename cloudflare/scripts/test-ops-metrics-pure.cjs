@@ -387,13 +387,26 @@ function fakeAnalytics(answers) {
     assert.strictEqual((await metrics.readPlanRoom({ fetchImpl: async () => { throw new Error('down') }, accountId: ACCOUNT, token: TOKEN, databaseId: 'd', scriptName: 's' })).cpu.error, 'no answer')
   })
 
-  await check('ops-metrics.mjs prints only through the public-log formatter, fetches at three places, imports only ops-common and node built-ins', () => {
+  await check('computing time per page: ids and typed words never reach the report; a refusal leaves the part out', async () => {
+    assert.strictEqual(metrics.pageOf('GET /api/sales/12345/items?search=lip%20balm'), 'GET /api/sales/:id/items')
+    assert.strictEqual(metrics.pageOf('GET /api/customers/%E1%9E%80'), 'GET /api/customers/:id')
+    let sent = null
+    const answer = { result: { calculations: [{ alias: 'requests', aggregates: [{ value: 7, count: 7, groups: [{ value: 'GET /api/sales/9' }] }] }, { alias: 'p95', aggregates: [{ value: 41, count: 7, groups: [{ value: 'GET /api/sales/9' }] }] }] } }
+    const good = await metrics.readCpuByPage({ fetchImpl: async (url, init) => { sent = { url, body: JSON.parse(init.body) }; return { ok: true, status: 200, text: async () => JSON.stringify(answer) } }, accountId: ACCOUNT, token: TOKEN, scriptName: 'shop', now: 100 * 3600000 })
+    assert.deepStrictEqual(good.pages, [{ page: 'GET /api/sales/:id', parts: [['requests', 7, 7], ['p95', 41, 7]] }])
+    assert.deepStrictEqual([sent.body.timeframe.from, sent.body.timeframe.to, sent.body.parameters.filters[0].value], [76 * 3600000, 100 * 3600000, 'shop'])
+    const refused = await metrics.readCpuByPage({ fetchImpl: async () => ({ ok: false, status: 403, text: async () => JSON.stringify({ errors: [{ message: 'no' }] }) }), accountId: ACCOUNT, token: TOKEN, scriptName: 'shop' })
+    assert.ok(refused.ok === false && refused.status === 403 && refused.pages.length === 0)
+  })
+
+  await check('ops-metrics.mjs prints only through the public-log formatter, fetches at four places, imports only ops-common and node built-ins', () => {
     const source = read('ops', 'scripts', 'ops-metrics.mjs')
     const count = (re) => (source.match(re) || []).length
     assert.strictEqual(count(/process\.stdout\.write\(|console\.\w+\(/g), 0, 'no direct printing')
     assert.strictEqual(count(/\bspawn|child_process|execSync|execFile/g), 0, 'no child process')
-    assert.strictEqual(count(/\bfetchImpl\(/g), 3, 'three outbound call sites')
-    assert.strictEqual(count(/fetchImpl\(`\$\{API_BASE\}\/graphql`/g), 2, 'the other two go to Cloudflare\'s own analytics')
+    assert.strictEqual(count(/\bfetchImpl\(/g), 4, 'four outbound call sites')
+    assert.ok(source.includes('`${API_BASE}/accounts/${accountId}/workers/observability/telemetry/query`'), 'the fourth asks the request log')
+    assert.strictEqual(count(/fetchImpl\(`\$\{API_BASE\}\/graphql`/g), 2, 'two more go to Cloudflare\'s own analytics')
     assert.strictEqual(count(/https?:/g), 0, 'no address of its own')
     assert.ok(source.includes('`${API_BASE}/accounts/${accountId}/analytics_engine/sql`'), 'the first URL is the SQL API of the account')
     assert.deepStrictEqual([...source.matchAll(/\bfrom '([^']+)'/g)].map((m) => m[1]).sort(), ['./ops-common.mjs', 'node:fs', 'node:path', 'node:url'])

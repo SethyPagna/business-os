@@ -271,6 +271,45 @@ export async function readPlanRoom({ fetchImpl = fetch, accountId, token, databa
   return out
 }
 
+/** A path without its ids: the report names pages, never a sale, a customer or a word somebody typed. */
+export const pageOf = (trigger) => String(trigger || '').split('?')[0].split('/').map((part) => (/\d|%|@/.test(part) || part.length > 40 ? ':id' : part)).join('/')
+
+// Which pages compute long: the Worker's own request log, summed up at Cloudflare. A token without that right leaves it out.
+export async function readCpuByPage({ fetchImpl = fetch, accountId, token, scriptName, now = Date.now(), hours = 24, timeoutMs = 45000 }) {
+  const cpu = { key: '$workers.cpuTimeMs', keyType: 'number' }
+  const body = {
+    queryId: 'ops-cpu-by-page', view: 'calculations', limit: 400, timeframe: { from: now - hours * 3600000, to: now },
+    parameters: {
+      datasets: ['cloudflare-workers'], filterCombination: 'and',
+      filters: [{ key: '$metadata.service', operation: 'eq', type: 'string', value: scriptName }, { key: '$workers.cpuTimeMs', operation: 'exists', type: 'number' }],
+      calculations: [{ operator: 'count', alias: 'requests' }, ...['median', 'p75', 'p90', 'p95', 'sum'].map((operator) => ({ operator, alias: operator, ...cpu }))],
+      groupBys: [{ type: 'string', value: '$metadata.trigger' }], limit: 400,
+    },
+  }
+  try {
+    const res = await fetchImpl(`${API_BASE}/accounts/${accountId}/workers/observability/telemetry/query`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'user-agent': 'business-os-ops' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    let json = null
+    try { json = JSON.parse(await res.text()) } catch { /* not JSON */ }
+    const calculations = json?.result?.calculations
+    if (!res.ok || !Array.isArray(calculations)) return { ok: false, status: res.status, error: truncate(JSON.stringify(json?.errors ?? null), 500), pages: [] }
+    const pages = new Map()
+    for (const calculation of calculations) for (const row of calculation.aggregates || []) {
+      const page = pageOf(row.groups?.[0]?.value)
+      const at = pages.get(page) || { page, parts: [] }
+      at.parts.push([calculation.alias || calculation.calculation, row.value, row.count])
+      pages.set(page, at)
+    }
+    return { ok: true, status: res.status, error: null, pages: [...pages.values()] }
+  } catch (err) {
+    return { ok: false, status: 0, error: err && err.name === 'TimeoutError' ? 'timed out' : 'no answer', pages: [] }
+  }
+}
+
 /** The id of the shop's own database (binding DB) in the Worker's config. */
 export function databaseIdOf(toml) {
   const block = toml.split(/^\[\[/m).find((part) => part.startsWith('d1_databases]]') && /^binding\s*=\s*"DB"/m.test(part))
@@ -371,7 +410,9 @@ export async function runMetrics({ env, fetchImpl = fetch }) {
   const toml = fs.readFileSync(path.join(METRICS_DIR, '../../../cloudflare/wrangler.toml'), 'utf8')
   const databaseId = databaseIdOf(toml)
   payload.d1Days = databaseId ? await readD1Days({ fetchImpl, accountId: get('CLOUDFLARE_ACCOUNT_ID'), token: get('CLOUDFLARE_API_TOKEN'), databaseId }) : { ok: false, status: 0, error: 'no database in the config', days: [] }
-  if (databaseId) payload.planRoom = await readPlanRoom({ fetchImpl, accountId: get('CLOUDFLARE_ACCOUNT_ID'), token: get('CLOUDFLARE_API_TOKEN'), databaseId, scriptName: /^name\s*=\s*"([^"]+)"/m.exec(toml)?.[1] || '' })
+  const cloudflare = { fetchImpl, accountId: get('CLOUDFLARE_ACCOUNT_ID'), token: get('CLOUDFLARE_API_TOKEN'), scriptName: /^name\s*=\s*"([^"]+)"/m.exec(toml)?.[1] || '' }
+  if (databaseId) payload.planRoom = await readPlanRoom({ ...cloudflare, databaseId })
+  payload.cpuByPage = await readCpuByPage(cloudflare)
   const report = writeEncryptedReport(outDir, `metrics-${run}`, payload, { kind: 'metrics', name: 'request-metrics', commit, runId: run, createdAt: payload.finishedAt })
   return { result, report, lines: publicLines({ result, bytes: report.bytes, d1Days: payload.d1Days }) }
 }
