@@ -3,11 +3,12 @@
 // and what the rules leave open). Synthetic data only.
 //
 //   node scripts/test-exact-one-figure-pure.cjs                 everything
-//   node scripts/test-exact-one-figure-pure.cjs --part=pages    one part: acts, pages, messages, controls, back
+//   node scripts/test-exact-one-figure-pure.cjs --part=pages    one part: acts, pages, receipts, messages, controls, back
 //   node scripts/test-exact-one-figure-pure.cjs --all           also prints the figures that are counted another way
 //
 //   acts      after every act: units per product, branch and received date, and every price, discount, total and refund the shop stored for a sale
 //   pages     at the end: each day, two days across midnight, the months, all time, each shift, each cashier (the table PLACES: add a line to add a place)
+//   receipts  the totals the page prints for each sale
 //   messages  what the shop's Telegram bot answers for each day and each shift
 //   controls  a wrong total, a sale counted in two days and a missing refund are each reported
 //   back      an act and its opposite leave every figure of every page as it was
@@ -305,6 +306,28 @@ function compareSales(shop, acts, names, label, own) {
   return { found, figures }
 }
 
+// ---------------------------------------------------------------- the receipt: the page works its totals out itself (frontend/src/utils/receiptTotals.ts)
+const RECEIPT = [
+  ['subtotalUsd', 'exact', (f) => f.goods], ['itemDiscountUsd', 'exact', (f) => f.itemDiscounts], ['discountUsd', 'exact', (f) => f.saleDiscounts], ['membershipDiscountUsd', 'exact', (f) => f.pointsDiscounts], ['totalDiscountUsd', 'exact', (f) => f.discounts],
+  ['taxUsd', 'exact', (f, sale) => sale.tax], ['totalUsd', 'cents', (f) => f.charged], ['refundUsd', 'cents', (f) => f.refundsWithTax], ['netTotalUsd', 'cents', (f) => f.charged - f.refundsWithTax], ['outstandingUsd', 'cents', (f) => f.owed],
+]
+async function compareReceipts(shop, acts) {
+  const { receiptTotalsFigures, receiptTotalsFootingErrorUsd } = await import('../../frontend/src/utils/receiptTotals.ts')
+  const { right, get } = library(acts), found = [], live = [...right.sales].filter(([, sale]) => !sale.cancelled)
+  const answer = await shop.call('GET', '/api/sales?page=1&pageSize=100', undefined, { as: 'admin' }) // the page prints from the rows of its list
+  assert.equal(answer.status, 200, answer.text.slice(0, 200))
+  const rows = new Map((answer.json.items ?? answer.json.sales ?? answer.json).map((row) => [row.id, row]))
+  for (const [name] of live) {
+    const paper = receiptTotalsFigures(rows.get(shop.diary.sale.get(name).id))
+    for (const [field, kind, ours] of [...RECEIPT, ['rows add up to the total', 'exact', () => 0]]) {
+      const how = KIND[kind], figure = (list) => { const own = get(list); return how.ours(ours(own.figures({ only: name }), own.sales.get(name))) }
+      const theirs = how.theirs(field in paper ? paper[field] : receiptTotalsFootingErrorUsd(paper))
+      if (theirs !== figure([])) found.push(difference(`receipt of ${name}`, field, how, theirs, figure([]), [], causesOf(theirs, figure)))
+    }
+  }
+  return { found, figures: live.length * (RECEIPT.length + 1), receipts: live.length }
+}
+
 // ---------------------------------------------------------------- the parts
 async function doTheDiary(shop, { compare = true } = {}) {
   beginBooks(shop)
@@ -480,6 +503,7 @@ async function main(shop, { part, all, only } = {}) {
     const diary = await doTheDiary(shop, { compare: wants('acts') })
     if (wants('acts')) { found.push(...diary.found); const sold = compareSales(shop, ACTS, [...diary.own.sales.keys()], ''); found.push(...sold.found, ...compareProducts(shop, ACTS, 'at the end', true)); said.push(`${ACTS.length} acts, ${diary.figures + sold.figures} stored figures`) }
     if (wants('pages')) { const pages = await comparePages(shop, ACTS); found.push(...pages.found); said.push(`${pages.places} pages, ${pages.figures} figures`) }
+    if (wants('receipts')) { const paper = await compareReceipts(shop, ACTS); found.push(...paper.found); said.push(`${paper.receipts} receipts, ${paper.figures} figures`) }
     if (wants('messages')) {
       const messages = await aside(shop, async () => { withBot(shop.world); return comparePages(shop, ACTS, { places: MESSAGES }) })
       found.push(...messages.found); said.push(`${messages.places} messages, ${messages.figures} figures`)
