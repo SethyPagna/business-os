@@ -15,6 +15,11 @@ const scalar = (value) => value === null || typeof value !== 'object'
 const kindOf = (value) => (Array.isArray(value) ? 'list' : value === null ? 'empty' : typeof value)
 const moment = (value) => (typeof value === 'number' ? value : typeof value === 'string' && /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d/.test(value) ? Date.parse(value) : NaN)
 const sameTime = (a, b) => typeof a === typeof b && Math.abs(moment(a) - moment(b)) <= 600e3
+// A line written while the versions were asked (the shop is older than this process) carries the second of its own version.
+const STARTED = Date.now() - performance.now()
+const writtenNow = (value) => typeof value === 'string' && /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?Z?$/.test(value) && Date.parse(`${value.replace(' ', 'T').replace('Z', '')}Z`) >= STARTED - 1000
+/** The mark of the next page, opened: it holds the place where this page ended. */
+const opened = (value) => { try { return typeof value === 'string' && /^[\w-]{12,}$/.test(value) ? JSON.parse(Buffer.from(value, 'base64url').toString()) : null } catch { return null } }
 const show = (value) => { const text = value === undefined ? '(not there)' : JSON.stringify(value); return text.length > 160 ? text.slice(0, 157) + '...' : text }
 
 /** A name that tells the rows of both lists apart, or null when the rows are only known by what they hold. */
@@ -29,7 +34,9 @@ function differences(before, after, found, path = '') {
   if (scalar(before) || scalar(after)) {
     if (Object.is(before, after)) return
     const name = path.slice(path.lastIndexOf('.') + 1)
-    if (MOMENTS.has(name) && sameTime(before, after)) return found({ path, kind: 'moment', before, after })
+    const marks = [opened(before), opened(after)], inside = []
+    if (marks.every((mark) => mark && typeof mark === 'object')) differences(...marks, (one) => inside.push(one.kind))
+    if ((MOMENTS.has(name) || (writtenNow(before) && writtenNow(after))) && sameTime(before, after) || (inside.length && inside.every((kind) => kind === 'moment'))) return found({ path, kind: 'moment', before, after })
     return found({ path, kind: kindOf(before) === kindOf(after) ? 'value' : 'type', before, after })
   }
   if (Array.isArray(before) !== Array.isArray(after)) return found({ path, kind: 'type', before, after })

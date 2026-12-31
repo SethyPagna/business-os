@@ -30,6 +30,11 @@ function rules() {
   assert.deepEqual(kinds({ generatedAt: '2026-12-31T10:00:00Z' }, { generatedAt: null }), ['type generatedAt'])
   assert.deepEqual(kinds({ generatedAt: '2026-12-31T10:00:00Z' }, { generatedAt: '2026-12-31T10:11:00Z' }), ['value generatedAt'])
   assert.deepEqual(kinds({ created_at: '2026-12-31T10:00:00Z' }, { created_at: '2026-12-31T10:01:00Z' }), ['value created_at'])
+  // A line that both versions wrote while they were asked carries its own second, also inside the mark of the next page; an older one must be the same.
+  const [first, second] = [0, 1000].map((ms) => new Date(Date.now() + ms).toISOString().slice(0, 19).replace('T', ' ')), page = (...parts) => Buffer.from(JSON.stringify(parts)).toString('base64url')
+  assert.deepEqual(kinds({ created_at: first, nextCursor: page(first, 94) }, { created_at: second, nextCursor: page(second, 94) }), ['moment created_at', 'moment nextCursor'])
+  assert.deepEqual(kinds({ nextCursor: page(first, 94) }, { nextCursor: page(second, 95) }), ['value nextCursor'])
+  assert.deepEqual(kinds({ nextCursor: page('2026-12-31 10:00:00', 94) }, { nextCursor: page('2026-12-31 10:00:01', 94) }), ['value nextCursor'])
   console.log('PASS the comparison names a value, a type, a missing and an extra row, an order and a missing field')
 }
 
