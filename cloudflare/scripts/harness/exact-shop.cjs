@@ -53,7 +53,7 @@ async function createExactShop(options = {}) {
     shift_scope_mode: 'shop_wide', shift_admin_exempt: 'true', ...(options.settings || {}),
   }
   const world = await createExactWorld({
-    checkout: options.checkout, sourceEdits: options.sourceEdits, bindings: options.bindings, accounts: { clerk: { permissions: CLERK_RIGHTS }, nobody: { permissions: {} }, importer: { permissions: { ...CLERK_RIGHTS, 'inventory:adjust': false } }, ...(options.accounts || {}) },
+    checkout: options.checkout, wholeClock: options.wholeClock, sourceEdits: options.sourceEdits, bindings: options.bindings, accounts: { clerk: { permissions: CLERK_RIGHTS }, nobody: { permissions: {} }, importer: { permissions: { ...CLERK_RIGHTS, 'inventory:adjust': false } }, ...(options.accounts || {}) },
     seed(w) {
       const run = (sql, ...v) => w.raw.prepare(sql).run(...v)
       for (const [key, value] of Object.entries(settings)) run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', key, value)
@@ -81,6 +81,9 @@ async function createExactShop(options = {}) {
     world.setSwitches(switches)
     world.fresh()
   }
+
+  /** Sets the clock of the shop to this moment in Cambodia ('2026-12-30 23:58'); it runs on from there. Needs a shop made with `wholeClock`, inside world.run. */
+  shop.at = (local) => { assert.ok(options.wholeClock, 'shop.at needs { wholeClock: true }'); world.clockMs = Date.parse(`${local.replace(' ', 'T')}${local.length === 16 ? ':00' : ''}+07:00`) - Date.now() }
 
   // ---------------------------------------------------------------- one request, remembered for a failure report
   shop.call = async (method, url, body, options2 = {}) => {

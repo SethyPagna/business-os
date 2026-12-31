@@ -104,6 +104,23 @@ class D1Database {
   withSession() { return this }
 }
 
+/** SQLite's own clock follows `now()` as well: every date function that means "now", and the column defaults. For a test whose acts lie on several days. */
+function moveSqlClock(raw, now) {
+  const plain = new DatabaseSync(':memory:'), prepared = new Map()
+  const ask = (name, args) => {
+    const key = `${name}${args.length}`
+    if (!prepared.has(key)) prepared.set(key, plain.prepare(`SELECT ${name}(${args.map(() => '?').join(',')}) AS v`))
+    return prepared.get(key).get(...args).v
+  }
+  const moment = () => new Date(now()).toISOString().replace('T', ' ').replace('Z', '')
+  const dated = (args) => (!args.length || args[0] === 'now' ? [moment(), ...args.slice(1)] : args)
+  const options = { varargs: true, deterministic: true }
+  for (const name of ['datetime', 'date', 'time', 'julianday', 'unixepoch']) raw.function(name, options, (...args) => ask(name, dated(args)))
+  raw.function('strftime', options, (format, ...args) => ask('strftime', [format, ...dated(args)]))
+  raw.function('current_timestamp', () => moment().slice(0, 19))
+  raw.function('current_date', () => moment().slice(0, 10))
+}
+
 // ---------------------------------------------------------------- the other bindings
 function memoryKv() {
   const store = new Map()
@@ -147,7 +164,7 @@ const ADMIN_PASSWORD = 'exact-world-first-password-1'
  * @param accounts   { name: { role, permissions } }: signed-in accounts besides `admin`
  * @param sourceEdits planted faults for a control: { bundle: [[from, to]] }
  */
-async function createExactWorld({ seed, accounts = {}, sourceEdits, bindings = {}, quiet = true, checkout = root, database } = {}) {
+async function createExactWorld({ seed, accounts = {}, sourceEdits, bindings = {}, quiet = true, checkout = root, database, wholeClock = false } = {}) {
   const script = workerScript(sourceEdits?.bundle, checkout)
   const raw = new DatabaseSync(database?.file ?? ':memory:')
   raw.exec('PRAGMA foreign_keys = OFF')
@@ -160,12 +177,14 @@ async function createExactWorld({ seed, accounts = {}, sourceEdits, bindings = {
   const sink = quiet ? { log() {}, info() {}, warn: (...a) => logs.push(['warn', a.map(String).join(' ')]), error: (...a) => logs.push(['error', a.map((x) => (x && x.stack) || String(x)).join(' ')]), debug() {} } : console
   const outside = []
 
-  // `clockMs` moves the Worker's own clock (Date) forward or back; SQLite's datetime('now') keeps the real time.
+  // `clockMs` moves the Worker's own clock (Date) forward or back; with `wholeClock` SQLite's datetime('now') goes with it, without it that keeps the real time (faster).
   const world = { raw, logs, outside, tokens: {}, users: {}, clockMs: 0 }
   class WorldDate extends Date {
     constructor(...args) { if (args.length) super(...args); else super(Date.now() + world.clockMs) }
     static now() { return Date.now() + world.clockMs }
   }
+
+  if (wholeClock) moveSqlClock(raw, () => Date.now() + world.clockMs)
 
   let runBindings = {}
   function instance() {
