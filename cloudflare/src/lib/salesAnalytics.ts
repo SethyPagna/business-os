@@ -1662,10 +1662,12 @@ async function buildSalesReportReadPlan(
     cashier_id: 's.cashier_id', cashier_name: 's.cashier_name', customer_id: 's.customer_id', customer_name: 's.customer_name',
     customer_phone: 's.customer_phone', payment_method: 's.payment_method', customer_is_anonymous: `${customerAnonymous} AS customer_is_anonymous`,
   }, purpose, REPORT_TOTALS_VOID_FIELDS, REPORT_DASHBOARD_OMITTED_HEADER_FIELDS)
+  const noDiscountAsNull = (name: string) => `${itemColumns.has(name) ? `NULLIF(si.${name},0)` : 'NULL'} AS ${name}`
   const itemSelect = reportSelectForPurpose({
     id: 'si.id', sale_id: 'si.sale_id', product_id: itemColumn('product_id', 'NULL'), product_name: itemColumn('product_name', "''"),
     quantity: 'si.quantity', total_usd: itemColumn('total_usd', '0'), cost_price_usd: 'si.cost_price_usd',
-    product_discount_usd: itemColumn('product_discount_usd', '0'), manual_discount_usd: itemColumn('manual_discount_usd', '0'),
+    // No discount goes as NULL, which reads as 0: that keeps a long report small enough for one read.
+    product_discount_usd: noDiscountAsNull('product_discount_usd'), manual_discount_usd: noDiscountAsNull('manual_discount_usd'),
     before_usd: reportPriceBefore(itemColumns),
   }, purpose, REPORT_TOTALS_ITEM_FIELDS)
   groups.push({ kind: 'sales', sql: `SELECT ${saleSelect.sql}
