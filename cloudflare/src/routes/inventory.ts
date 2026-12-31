@@ -1562,7 +1562,8 @@ export async function runAdjustAction(c: InventoryContext, body: Record<string, 
   // count (icfix_..., Fix stock) is held for that count on any /adjust. The approval's own writes carry their approvalClaim and step over that approval only. Loaded only for such a request,
   // like the lot writer below, so every other /adjust stays byte-identical. Ahead of the receipt claim: a held request opens none.
   // Units put on an existing date by count (no purchase) are held like a Set: the waiting count may already hold them.
-  const scopedSet = body.type === 'set' || (body.type === 'add' && body.attribution === 'correction' && body.batchId != null)
+  const sentType = String(body.type || '') // as the save reads it
+  const scopedSet = sentType === 'set' || (sentType === 'add' && body.attribution === 'correction' && body.batchId != null)
   const namesCount = typeof body.client_request_id === 'string' && body.client_request_id.startsWith('icfix_')
   // An approval's own variance line (a valid claim) is not asked: queue-first supersedes every older count of the product and refuses a newer one while an approval applies, so no other count of it
   // can wait, and the claim itself is checked inside the stock batch. That is one hold query fewer for every line of every approval.

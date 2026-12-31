@@ -160,18 +160,23 @@ async function heldWhileACountWaits(backend) {
       assert.equal(held.ok, false, `the waiting count holds the Add: ${JSON.stringify(held)}`)
       assert.equal(held.code, 'inventory_check_count_pending')
       assert.deepEqual([held.error, held.code], [set.error, set.code], 'the same refusal and sentence as a Set')
+      // A type sent as a list is read by the save as its word, so it is held the same way.
+      for (const odd of [body(pick, { type: ['add'] }), { productId: pick.product, type: ['set'], quantity: before.branch + 5, setScope: 'lot', batchId: pick.batch, expectedLotQuantity: before.date, branchId: 1, reason: 'Counted', client_request_id: `set-list-${index}-000001` }]) {
+        const answer = await send(odd)
+        assert.equal(answer.code, 'inventory_check_count_pending', `type ${JSON.stringify(odd.type)}: ${JSON.stringify(answer)}`)
+      }
       assert.deepEqual(await figures(pick), before)
       assert.equal((await movements(pick)).length, 0)
       const decided = await world.send('POST', `/api/inventory-checks/sessions/${counted.json.item.id}/approval`, { requestId: `decide-request-${index}0`, decision, ...(decision === 'approve' ? { choices: [{ productId: pick.product, found_batch_id: pick.batch }] } : {}) })
       assert.equal(decided.status, 200, decided.text.slice(0, 300))
       const settled = await figures(pick)
       assert.equal(settled.branch, before.branch + (decision === 'approve' ? 3 : 0))
-      // The same line, sent again after the decision, goes through, once.
+      // The server takes the same request after the decision, once. The stock window never sends a held line again.
       for (const turn of [1, 2]) assert.equal((await send(request)).ok, true, `turn ${turn}`)
       assert.equal((await figures(pick)).branch, settled.branch + 5)
       assert.equal((await movements(pick)).filter((row) => row.batch_id === pick.batch && row.movement_type === 'adjustment' && Number(row.quantity) === 5).length, 1)
     }
-    console.log(`PASS ${backend}: while a count waits the Add is held like a Set, and the units are never added twice`)
+    console.log(`PASS ${backend}: while a count waits the Add is held like a Set, and one request is saved once`)
   } finally {
     world.close()
   }
