@@ -1991,7 +1991,7 @@ export async function sendTelegramGovernorAlert(env: Env, input: GovernorAlertIn
 // A failed job, repeated server errors, a daily limit nearly used, a database that refuses. Like the two owner alerts above they have no switch of their
 // own. They go to the System alarms topic, or to the summary topic while none is set. No error text, no figure of money, no name: only what happened,
 // where, and what to do.
-export type SystemJob = 'backup' | 'drive-copy' | 'import' | 'bulk-delete' | 'pictures' | 'cleanup' | 'daily-totals'
+export type SystemJob = 'backup' | 'backup-settings' | 'drive-copy' | 'import' | 'bulk-delete' | 'pictures' | 'cleanup' | 'daily-totals'
 export type SystemArea = 'sales' | 'returns' | 'products' | 'inventory' | 'reports' | 'dashboard' | 'contacts' | 'branches' | 'settings' | 'website'
   | 'sign-in' | 'users' | 'backup' | 'import' | 'library' | 'shift' | 'expenses' | 'promotions' | 'bell' | 'jobs'
 export type MonthStage = 'half' | 'amber' | 'red' | 'black' | 'off' | 'start'
@@ -2011,6 +2011,8 @@ type Words = { en: string; km: string }
 const RETRIES_ALONE: Words = { en: 'It tries again by itself.', km: 'វានឹងព្យាយាមម្ដងទៀតដោយខ្លួនឯង។' }
 const SYSTEM_JOB_WORDS: Record<SystemJob, { name: Words; next: Words }> = {
   backup: { name: { en: 'Backup', km: 'បម្រុងទុក' }, next: { en: 'It tries again by itself. The last good backup is kept.', km: 'វានឹងព្យាយាមម្ដងទៀតដោយខ្លួនឯង។ ការបម្រុងទុកល្អចុងក្រោយនៅរក្សាទុក។' } },
+  // Not a failed job: its name is the message's first line.
+  'backup-settings': { name: { en: 'Backup lacks some settings', km: 'ការបម្រុងទុកខ្វះការកំណត់មួយចំនួន' }, next: { en: 'Sales, stock and customers are in it. Open Backup and make one more.', km: 'ការលក់ ស្តុក និងអតិថិជនមាននៅក្នុងនោះ។ បើក បម្រុងទុក ហើយបង្កើតម្ដងទៀត។' } },
   'drive-copy': { name: { en: 'Google Drive copy', km: 'ការចម្លងទៅ Google Drive' }, next: { en: 'Open Backup and check Google Drive.', km: 'បើក បម្រុងទុក ហើយពិនិត្យ Google Drive។' } },
   import: { name: { en: 'Import', km: 'នាំចូល' }, next: { en: 'Open the import and try again.', km: 'បើកការនាំចូល ហើយព្យាយាមម្ដងទៀត។' } },
   'bulk-delete': { name: { en: 'Deleting many products', km: 'ការលុបផលិតផលច្រើន' }, next: { en: 'The rest was not deleted. Try again.', km: 'អ្វីដែលនៅសល់មិនត្រូវបានលុបទេ។ សូមព្យាយាមម្ដងទៀត។' } },
@@ -2036,7 +2038,8 @@ export function formatSystemAlarm(shopLabel: string, alarm: SystemAlarm): string
   const shop = labeled('shop', cleanLine(shopLabel || 'Business OS', 80))
   if (alarm.kind === 'job') {
     const job = SYSTEM_JOB_WORDS[alarm.job]
-    return [`⚠️ ${bi('A job failed', 'ការងារមួយបរាជ័យ')}`, shop, words(job.name), words(job.next)].join('\n')
+    const head = alarm.job === 'backup-settings' ? [`⚠️ ${words(job.name)}`, shop] : [`⚠️ ${bi('A job failed', 'ការងារមួយបរាជ័យ')}`, shop, words(job.name)]
+    return [...head, words(job.next)].join('\n')
   }
   if (alarm.kind === 'server-errors') {
     return [

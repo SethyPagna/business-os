@@ -255,11 +255,13 @@ export async function alarmForCronVisit(env: Env, visit: CronVisit): Promise<voi
 /**
  * After the nightly backup step (lib/backup.ts maybeRunScheduledBackup): a set that ended without being complete, or one whose
  * picture copy stopped half way without a word. Neither is an error of the visit, so alarmForCronVisit does not cover them.
+ * Also a set whose marks could not be read (summary.marks null): it stays a good backup.
  */
 export async function alarmForBackupVisit(env: Env, result: unknown): Promise<void> {
-  const visit = (result ?? {}) as { backup?: { status?: string }; reason?: string; latest?: { uploaded?: string | null } }
+  const visit = (result ?? {}) as { backup?: { status?: string; summary?: { marks?: number | null } }; reason?: string; latest?: { uploaded?: string | null } }
   const status = visit.backup?.status
   if (status === 'failed' || status === 'partial') await raiseSystemAlarm(env, { kind: 'job', job: 'backup' })
+  if (visit.backup?.summary?.marks === null) await raiseSystemAlarm(env, { kind: 'job', job: 'backup-settings' })
   const copyingSince = visit.reason === 'backup-in-progress' ? Date.parse(String(visit.latest?.uploaded)) : NaN
   if (Date.now() - copyingSince > BACKUP_COPY_STUCK_MS) {
     await raiseSystemAlarm(env, { kind: 'job', job: 'backup' }, { quietMinutes: DAILY_JOB_QUIET_MINUTES })

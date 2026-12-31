@@ -159,25 +159,25 @@ export function selectAssetsToCopy(
 // the five sales_day_* tables (0333 -- the same stored days as rows, derived from sales_daily_totals.payload by the same cron step: excluded for the same reason),
 // system_flags (0089 -- the restore MAINTENANCE flag lives there precisely
 // so the restore that sets it cannot delete it; backing it up would restore
-// a stale "maintenance on" state; the shop's marks in it travel in a part of the set of their own, see MARKS_NOT_CARRIED), and the per-custom-table data tables
+// a stale "maintenance on" state; a few marks in it travel in parts of the set of their own, see MARKS_CARRIED), and the per-custom-table data tables
 // (dynamic DDL -- flagged in progress.md, not silently coverable by a
 // static list).
-// The rows of system_flags that a set does not carry, each with its reason; a key ending in ':' stands for every key that
-// begins with it. Every other row goes into the set's `marks` part. A restore in the app leaves that part alone; the load
-// into an empty database (lib/backupLoad.ts) writes it. The keys are spelled out here because the tests that compile this
-// file give it only the modules it already imports; test-backup-load-marks-pure.cjs holds them against the migrations.
-const MARKS_NOT_CARRIED: Readonly<Record<string, string>> = {
-  maintenance: 'a lock', maintenance_mode: 'a lock', stock_transaction_permit: 'a lock', database_move_live: 'a move', 'database_move_gen:': 'a move',
-  sale_record_events_reset_guard: 'a lock', sale_incident_recovery_reset_guard: 'a lock', sale_not_paid_stock_recovery_reset_guard: 'a lock',
-  sales_daily_quarantine: 'the stored days are counted again', sales_daily_reconcile_cursor: 'the stored days are counted again', sales_daily_verify: 'the stored days are counted again',
-  sales_daily_alert_mismatch: 'the stored days are counted again', sales_daily_alert_poison: 'the stored days are counted again',
-  catalog_cards_state: 'the set holds no cards; they are built again', catalog_cards_out_level: 'the set holds no cards; they are built again',
-  restore_kept_user_aliases: 'work of a restore', database_month: 'what this database used; task month-start',
-  stock_schema_epoch: 'made by the migrations', data_epoch: 'made new', sales_daily_coverage: 'the stored days are counted again',
-  product_list_stamp: 'made new', branch_cutover_control_incarnation: 'made when needed', core_invariants_build: 'checked again',
+// The only rows of system_flags that travel, each with what it says: a set carries them in its `marks` parts and the load into
+// an empty database (lib/backupLoad.ts) writes them. Nothing else goes into a file or is taken from one, and a restore in the
+// app touches none. test-backup-load-marks-pure.cjs asks that every key in the code is listed there as travelling or staying.
+const SALE_MARKS = 'loyalty_sale_earning:' // every key that begins with it: how one sale was judged for points
+const MARKS_CARRIED: Readonly<Record<string, string>> = {
+  read_switches: 'the read switches that are on',
+  loyalty_points_reset: 'from when on sales earn points',
+  cost_zero_watermark: 'which old $0 costs are unproven',
+  multilot_revert_watermark: 'which old removals cannot be taken back exactly',
+  stock_schema_receipt_boundary: 'the last stock receipt before the stock rules',
+  plan_grant: 'the plan given to the shop',
 }
-export const carriesMark = (key: string): boolean =>
-  !Object.keys(MARKS_NOT_CARRIED).some((name) => (name.endsWith(':') ? key.startsWith(name) : key === name))
+export const carriesMark = (key: string): boolean => key.startsWith(SALE_MARKS) || Object.prototype.hasOwnProperty.call(MARKS_CARRIED, key)
+// Seeks those keys alone. ';' is the character after ':'.
+const MARKS_PAGE_SQL = `SELECT key, value FROM system_flags WHERE key > ? AND key IN (${Object.keys(MARKS_CARRIED).map((key) => `'${key}'`).join(', ')})
+  UNION ALL SELECT key, value FROM system_flags WHERE key > max(?, '${SALE_MARKS}') AND key < '${SALE_MARKS.slice(0, -1)};' ORDER BY key LIMIT ?`
 
 /** The mark parts of a set as they are read; one that is null, or no object, means that the set has no marks at all. */
 const joinedMarks = (so: unknown, part: unknown): object | null =>
@@ -438,6 +438,8 @@ type BackupPayload = {
     // database -- the column-intersection insert below would otherwise
     // silently drop the newer columns' data. Absent on older backups.
     schemaMigration?: string | null
+    // How many marks the set holds; null when they could not be read. Absent on older backups and on a set of a few tables.
+    marks?: number | null
   }
 }
 
@@ -1008,25 +1010,26 @@ export async function createBackupForReset(env: Env): Promise<{ ready: boolean; 
 
 /**
  * The set's marks, read a page at a time like a table: a shop with points on has a mark for every sale. Each page is a part of
- * its own, `marks`, `marks2`, ..., since a reader takes a top-level value in whole. A read that fails does not lose the backup:
- * a last `"marks":null` says that the set has none.
+ * its own, `marks`, `marks2`, ..., since a reader takes a top-level value in whole. Returns how many the set holds. A page that
+ * fails does not lose the backup: a last `"marks":null` says that the set has none, and the answer is null.
  */
-async function writeMarks(env: Env, writer: { write(text: string): Promise<void> }): Promise<void> {
-  let after = ''
+async function writeMarks(env: Env, writer: { write(text: string): Promise<void> }): Promise<number | null> {
+  let after = '', count = 0
   for (let part = 1; ; part += 1) {
-    let rows: { key: string; value: string }[]
+    let rows: { key: string; value: string }[], text: string
     try {
-      const page = await env.DB.prepare('SELECT key, value FROM system_flags WHERE key > ? ORDER BY key LIMIT ?').bind(after, TABLE_PAGE_SIZE).all<{ key: string; value: string }>()
+      const page = await env.DB.prepare(MARKS_PAGE_SQL).bind(after, after, TABLE_PAGE_SIZE).all<{ key: string; value: string }>()
       countRawRows(page)
       rows = page.results || []
+      text = `"marks${part > 1 ? part : ''}":${JSON.stringify(Object.fromEntries(rows.map((row) => [row.key, row.value])))},`
     } catch {
       console.error('[backup] the marks could not be read: this set has none')
       if (part > 1) await writer.write('"marks":null,')
-      return
+      return null
     }
-    const marks = Object.fromEntries(rows.filter((row) => carriesMark(row.key)).map((row) => [row.key, row.value]))
-    await writer.write(`"marks${part > 1 ? part : ''}":${JSON.stringify(marks)},`)
-    if (rows.length < TABLE_PAGE_SIZE) return
+    await writer.write(text)
+    count += rows.length
+    if (rows.length < TABLE_PAGE_SIZE) return count
     after = rows[rows.length - 1].key
   }
 }
@@ -1055,6 +1058,7 @@ async function writeBackupDocument(
   const createdAt = new Date().toISOString()
   let rowCount = 0
   let tableCount = 0
+  let marks: number | null | undefined
 
   const assets = includeAssets ? await listAssets(env) : []
   const backupName = `business-os-cloudflare-${stamp(new Date(createdAt))}`
@@ -1151,7 +1155,7 @@ async function writeBackupDocument(
     // Same document as before, emitted in order rather than assembled.
     await writer.write(`{"format":${JSON.stringify(format)},"formatVersion":1,`)
     await writer.write(`"createdAt":${JSON.stringify(createdAt)},`)
-    await writeMarks(env, writer)
+    if (isWholeSet(new Set(tables))) marks = await writeMarks(env, writer)
     await writer.write(`"source":${JSON.stringify(source)},`)
     await writer.write('"runtime":"cloudflare-workers","tables":{')
 
@@ -1204,6 +1208,7 @@ async function writeBackupDocument(
       assetsBackedUp: copiedKeys.length,
       assetsSkipped: Math.max(0, assets.length - copiedKeys.length),
       schemaMigration: await latestAppliedMigration(env, existing),
+      marks,
     }))
     await writer.write('}')
     await writer.finish()
@@ -1260,6 +1265,7 @@ async function writeBackupDocument(
     assetCount: assets.length,
     assetsBackedUp: copiedKeys.length,
     assetsSkipped: Math.max(0, assets.length - copiedKeys.length),
+    marks,
   }
   return { key, name: key.slice(CLOUDFLARE_BACKUP_PREFIX.length), createdAt, status, summary }
 }
@@ -1973,7 +1979,9 @@ export function restoreRunNeed(env: Env, tableRows: ReadonlyMap<string, number>,
   const allowedWrittenRows = share(d1DailyRowsWritten)
   // Never fewer than the set holds: when a restore stops, its own rows are the ones that are here, and running it again must not be too large then.
   const presentRows = Math.max(present ?? rows, rows)
-  const serviceCalls = databaseCalls + 2 * pictures + presentBackupCalls(tableRows.size, presentRows)
+  // A whole-database set carries marks too: at most one for each sale, and a few.
+  const markPages = isWholeSet(tableRows) ? 1 + Math.ceil((tableRows.get('sales') ?? 0) / TABLE_PAGE_SIZE) : 0
+  const serviceCalls = databaseCalls + 2 * pictures + presentBackupCalls(tableRows.size, presentRows) + markPages
   // Deleted and put back, by the larger of the two: the backup of what is here now must fit into one run as well, or nothing could bring it back.
   const writtenRows = 2 * ROWS_WRITTEN_PER_ROW * presentRows
   const fits = Math.max(rows, presentRows) <= RESTORE_RUN_MAX_ROWS && writtenRows <= allowedWrittenRows && databaseCalls <= allowedDatabaseCalls
@@ -2002,6 +2010,8 @@ export const RESTORE_NOT_FOUND_CODE = 'restore_not_found'
 export const RESTORE_NOT_FOUND_TEXT = 'There is no backup with this name. Nothing was changed. Check the name.'
 export const RESTORE_PARTS_MISSING_CODE = 'restore_parts_missing'
 export const RESTORE_PARTS_MISSING_TEXT = 'This backup lacks tables that belong with the others. Nothing was changed. Choose a complete backup.'
+export const RESTORE_MARKS_DIFFER_CODE = 'restore_marks_differ'
+export const RESTORE_MARKS_DIFFER_TEXT = 'This backup does not hold all the settings it was made with. Nothing was changed. Choose another backup.'
 export const RESTORE_ROWS_REFUSED_CODE = 'restore_rows_refused'
 export const RESTORE_ROWS_REFUSED_TEXT = 'This backup holds rows that the system no longer accepts. Nothing was changed. Choose another backup.'
 
@@ -2340,8 +2350,12 @@ export async function examineSetForLoad(env: Env, key: string) {
   const lacking = whole ? BACKUP_TABLES.filter((table) => !held.has(table)) : []
   const live = lacking.length ? (await discoverRestoreSchema(env)).tables : new Set<string>()
   const named = (column: string) => [...new Set(reader.accountRows.get('users')?.rows.map((user) => user[column]).filter((id) => id != null))]
-  return { createdAt: reader.contents.createdAt, marks: marksOfSet(reader.contents.marks), tables: Object.fromEntries(reader.tableRows), restored: plan?.tables ?? [], lacking: lacking.filter((table) => live.has(table)), organizations: named('organization_id'), organizationGroups: named('organization_group_id'),
-    refusal: refusal ?? (whole ? null : new RestoreRefusedError(RESTORE_PARTS_MISSING_CODE, RESTORE_PARTS_MISSING_TEXT, { detail: 'settings, users' })) }
+  // The summary's number against what the file really holds, before any filter. A part that could not be read is missing here.
+  const counted = reader.contents.summary?.marks, found = Object.keys(reader.contents.marks ?? {}).length
+  const lost = typeof counted === 'number' && counted !== found
+    ? new RestoreRefusedError(RESTORE_MARKS_DIFFER_CODE, RESTORE_MARKS_DIFFER_TEXT, { detail: `${found} of ${counted}` }) : null
+  return { createdAt: reader.contents.createdAt, marks: counted === null ? null : marksOfSet(reader.contents.marks), tables: Object.fromEntries(reader.tableRows), restored: plan?.tables ?? [], lacking: lacking.filter((table) => live.has(table)), organizations: named('organization_id'), organizationGroups: named('organization_group_id'),
+    refusal: refusal ?? (whole ? lost : new RestoreRefusedError(RESTORE_PARTS_MISSING_CODE, RESTORE_PARTS_MISSING_TEXT, { detail: 'settings, users' })) }
 }
 
 export const RESET_TOO_LARGE_CODE = 'reset_too_large'

@@ -360,6 +360,20 @@ async function main() {
     assert.match(fs.readFileSync(path.join(SRC, 'lib/backup.ts'), 'utf8'), /reason: 'backup-in-progress', incomplete: true, pollOnly: true, latest: activeCopy/, 'the words the backup answers with')
   })
 
+  await check('a backup whose marks could not be read is said once, and is not a failed job; an older answer says nothing', async () => {
+    const env = newEnv()
+    const visit = (result) => isolate().alarm.alarmForBackupVisit(env, result)
+    for (const quiet of [{ backup: { status: 'finalized', summary: { marks: 7 } } }, { backup: { status: 'finalized', summary: {} } }, { skipped: true, reason: 'recent-backup-exists', latest: {} }]) await visit(quiet)
+    assert.equal(sent.length, 0)
+    await visit({ backup: { status: 'finalized', summary: { marks: null } } })
+    await visit({ skipped: true, reason: 'recent-backup-exists', latest: {} })
+    assert.equal(sent.length, 1)
+    assert.match(sent[0].text, /Backup lacks some settings[^]*Sales, stock and customers are in it\. Open Backup and make one more\./)
+    assert.doesNotMatch(sent[0].text, /failed/)
+    await visit({ backup: { status: 'failed', summary: { marks: 7 } } })
+    assert.equal(sent.length, 2, 'its own cause: a failed backup is still said')
+  })
+
   await check('the daily clean-up jobs share one message a day', async () => {
     const env = newEnv()
     const visit = (stepId) => isolate().alarm.alarmForCronVisit(env, { lane: 'rotation', tick: { stepId, ok: false } })
@@ -400,7 +414,7 @@ async function main() {
 
   await check('every message is in both languages, short, and has no blank line', async () => {
     const { formatSystemAlarm } = isolate().load('lib/telegram.ts')
-    const jobs = ['backup', 'drive-copy', 'import', 'bulk-delete', 'pictures', 'cleanup', 'daily-totals'].map((job) => ({ kind: 'job', job }))
+    const jobs = ['backup', 'backup-settings', 'drive-copy', 'import', 'bulk-delete', 'pictures', 'cleanup', 'daily-totals'].map((job) => ({ kind: 'job', job }))
     const areas = [...fs.readFileSync(path.join(SRC, 'index.ts'), 'utf8').matchAll(/app\.route\('\/api\/([a-z-]+)/g)].map((match) => isolate().alarm.alarmArea(`/api/${match[1]}`)).filter(Boolean)
     assert.ok(new Set(areas).size >= 14, 'the parts are read from the real addresses')
     for (const alarm of [...jobs, ...areas.map((area) => ({ kind: 'server-errors', count: 5, area })), { kind: 'server-errors', count: 9, area: null }, { kind: 'limit', what: 'cache', zone: 'warn', percent: 70.4, day: '2026-12-27' }, { kind: 'database-limit', daily: true }, { kind: 'database-limit', daily: false }, { kind: 'database-unreachable' }]) {

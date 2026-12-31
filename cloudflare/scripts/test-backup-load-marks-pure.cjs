@@ -2,7 +2,7 @@
 // The shop's marks (system_flags) travel in a part of a backup of their own, and backup-load writes them into the new
 // database. A made-up shop with marks that matter is backed up by the app, loaded by the tool (its Worker file in plain
 // Node over node:sqlite and the stand-in Turso) and both shops are asked the same questions through the app's own code.
-// The app's own restore leaves the marks alone. A new mark in a migration has to be decided here.
+// The app's own restore leaves the marks alone. A new key of system_flags in the code has to be decided here.
 // Run: node scripts/test-backup-load-marks-pure.cjs
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -16,10 +16,22 @@ const { bundleRoutes, openWorld, PASSWORD } = require('./harness/restore_world.c
 
 const ROOT = path.resolve(__dirname, '..')
 const ACTOR = { userId: 901, userName: 'copy_admin' }
-// What a fresh database holds that goes into a backup. A mark that is not here and not left out by carriesMark is new:
-// decide which of the two it is.
-const CARRIED_WHEN_FRESH = ['cost_zero_watermark', 'dashboard_staff_roles_0310_changed', 'dashboard_staff_roles_0310_users_with_own_keys',
-  'loyalty_points_reset', 'multilot_revert_watermark', 'shift_close_forgotten_0323_changed', 'stock_schema_receipt_boundary']
+// Every key of system_flags that the code writes or reads is on one of these two lists. A key ending in ':' stands for every key
+// that begins with it.
+const TRAVELS = ['read_switches', 'loyalty_points_reset', 'cost_zero_watermark', 'multilot_revert_watermark', 'stock_schema_receipt_boundary', 'plan_grant', 'loyalty_sale_earning:']
+const STAYS = {
+  'a lock': ['maintenance', 'maintenance_mode', 'stock_transaction_permit', 'sale_record_events_reset_guard', 'sale_incident_recovery_reset_guard', 'sale_not_paid_stock_recovery_reset_guard'],
+  'a move': ['database_move_live', 'database_move_gen:'],
+  'work in progress': ['restore_kept_user_aliases', 'bring_back', 'reset_done'],
+  'counted again': ['sales_daily_coverage', 'sales_daily_quarantine', 'sales_daily_reconcile_cursor', 'sales_daily_verify', 'sales_daily_alert_mismatch', 'sales_daily_alert_poison'],
+  'built again': ['catalog_cards_state', 'catalog_cards_out_level'],
+  'made new': ['data_epoch', 'product_list_stamp', 'stock_schema_epoch', 'branch_cutover_control_incarnation', 'core_invariants_build'],
+  'this database only': ['database_month', 'business_dataset_generation'],
+  'informational note': ['dashboard_staff_roles_0310_changed', 'dashboard_staff_roles_0310_users_with_own_keys', 'shift_close_forgotten_0323_changed'],
+  'not a mark': ['asset', 'batch', 'branch', 'branch_batch_stock', 'branch_stock', 'product', 'product_image', 'supplier', 'loyalty_points_enabled', 'return_reason_presets',
+    'drive_sync_authorized_by', 'system-cursor:backup-asset-copy', 'system-cursor:image-audit-sweep', 'business-os.request-device.v1', 'sessionDeviceAdoptable',
+    'f72:shared-general-membership:24969:v1', 'f72:shared-general:24969:v1'],
+}
 const SWITCHES = JSON.stringify({ epoch: 3, switches: { list_walk: 'on', ledger_keyset: 'on', sales_daily: 'off' } })
 
 function bundle(contents, format = 'cjs') {
@@ -71,6 +83,8 @@ function madeUpShop() {
   mark.run('read_switches', SWITCHES)
   mark.run('plan_grant', '{"plan":"made-up"}')
   mark.run('database_month', '{"start":{"from":"2026-12-01","read":1,"written":1}}')
+  for (const key of ['price_change_lock', 'telegram_link_code:12', 'business_dataset_generation', 'reset_done']) mark.run(key, 'made-up')
+  mark.run(Buffer.from('made-up'), 'made-up')
   return db
 }
 
@@ -101,7 +115,7 @@ async function backupBytes(lib, db, failMarks = false) {
 }
 
 /** The tool's whole run: its Worker file in this process, the new shop on the stand-in Turso. */
-async function load(tool, entry, bytes, apply = true) {
+async function load(tool, entry, bytes, apply = true, refused) {
   const server = createFakeHranaServer({ token: TOKEN })
   const env = { DB: d1Over(migrated()), FILE: { fetch: async () => new Response(bytes, { headers: { 'x-size': String(bytes.length) } }) }, TURSO_DB_URL: TURSO_URL, TURSO_AUTH_TOKEN: TOKEN }
   const real = globalThis.fetch
@@ -117,7 +131,8 @@ async function load(tool, entry, bytes, apply = true) {
       const value = values[name]
       return value && typeof value === 'object' ? Object.getOwnPropertySymbols(value).map((symbol) => value[symbol]).join('') : String(value)
     }))
-    assert.equal(out.ok, true, JSON.stringify(out.detail.refusal))
+    assert.equal(out.detail.refusal?.code, refused, JSON.stringify(out.detail.refusal))
+    assert.equal(out.ok, !refused)
     return { said, db: server.db }
   } finally {
     globalThis.fetch = real
@@ -194,45 +209,76 @@ async function manyMarks(lib, app, dryRun) {
   assert.ok(!/made up|loyalty/.test(said[0]), said[0])
   assert.equal(await count(edited(broken, (file) => { file.marks = null; file.marks2 = { plan_grant: 'x' } })), none_)
   console.log('PASS a page that cannot be read leaves no marks at all, and one line in the log')
+
+  // What the file holds against what it was made with: a part lost, or one that cannot be read, is refused.
+  const differ = 'restore_marks_differ'
+  await dryRun(edited(Buffer.from(withMarks.text), (file) => { delete file.marks2 }), differ)
+  const spoiled = withMarks.text.replace('"marks2":{"', '"marks2":{x"')
+  assert.notEqual(spoiled, withMarks.text)
+  await dryRun(Buffer.from(spoiled), differ)
+  console.log('PASS a set that lost a part of its marks, or has one that cannot be read, is refused')
+  assert.match(withMarks.text, /"summary":\{[^{}]*"marks":\d+\}\}$/, 'flat, so the last bytes still give the summary')
 }
 
-// Every statement of the Worker that writes system_flags, by file: how many there are, which keys travel in a backup, which
-// do not, and which live only inside one transaction and are never seen by a backup.
-const WRITERS = {
-  'lib/backup.ts': { writes: 1, left: ['restore_kept_user_aliases'] },
-  'lib/backupLoad.ts': { writes: 4, carried: ['loyalty_points_reset', 'cost_zero_watermark'], left: ['maintenance'] }, // the fourth writes the file's marks
-  'lib/branchCutoverJournal.ts': { writes: 1, left: ['maintenance'] },
-  'lib/branchCutoverOperator.ts': { writes: 1, left: ['branch_cutover_control_incarnation'] },
-  'lib/catalogCardStore.ts': { writes: 4, left: ['catalog_cards_state', 'catalog_cards_out_level'] },
-  'lib/coreDataInvariants.ts': { writes: 2, left: ['core_invariants_build'] },
-  'lib/dataEpochSql.ts': { writes: 1, left: ['data_epoch'] },
-  'lib/datasetOperationStore.ts': { writes: 1, carried: ['business_dataset_generation'] },
-  'lib/dbCopy.ts': { writes: 1, left: ['database_move_live'] },
-  'lib/maintenance.ts': { writes: 3, left: ['maintenance'] },
-  'lib/moveCapture.ts': { writes: 1, left: ['database_move_gen:sales'] },
-  'lib/productCostReview.ts': { writes: 1, inside: ['cost-review-edit:'] },
-  'lib/readSwitches.ts': { writes: 1, carried: ['read_switches'] },
-  'lib/removedProducts.ts': { writes: 2, inside: ['bring_back:', 'bring_back_out:'] },
-  'lib/salesDailyTotals.ts': { writes: 7, left: ['sales_daily_quarantine', 'sales_daily_reconcile_cursor', 'sales_daily_alert_mismatch', 'sales_daily_alert_poison', 'sales_daily_verify', 'sales_daily_coverage'] },
-  'lib/stockTransaction.ts': { writes: 1, left: ['stock_transaction_permit'] },
-  'lib/transferRunStore.ts': { writes: 1, carried: ['business_dataset_generation'] },
-  'routes/system.ts': { writes: 5, carried: ['reset_done'], left: ['maintenance', 'sale_record_events_reset_guard', 'sale_incident_recovery_reset_guard', 'sale_not_paid_stock_recovery_reset_guard'] },
+/** The keys a file that names system_flags spells: in its statements, and in the constants that hold a key. */
+function keysOf(text) {
+  const code = text.replace(/^\s*(\/\/|--|\*|\/\*).*$/gm, '')
+  const keys = [], unspelled = []
+  if (!code.includes('system_flags')) return { keys, unspelled: 0 }
+  const add = (key) => { if (/^[a-z]/i.test(key)) keys.push(key) }
+  const quoted = (list) => [...list.matchAll(/'([^'$]+)'/g)].forEach((match) => add(match[1]))
+  for (const [, key] of code.matchAll(/\bconst\s+(?:[A-Z0-9_]*_)?(?:KEY|FLAG)(?:_PREFIX)?\s*=\s*['"]([\w.:-]+)['"]/g)) add(key)
+  for (const [, object] of code.matchAll(/_KEYS\s*=\s*Object\.freeze\(\{([^}]*)\}/g)) quoted(object)
+  for (const match of code.matchAll(/\bsystem_flags\b/g)) {
+    const statement = code.slice(match.index, match.index + 300).split(/;|`/)[0]
+    for (const [, key] of statement.matchAll(/\bkey\s*(?:=|>=?|<|LIKE)\s*(?:printf\()?'([^'$]+)'/gi)) add(key)
+    for (const [, list] of statement.matchAll(/\bkey\s+(?:NOT\s+)?IN\s*\(([^)]*)\)/gi)) quoted(list)
+  }
+  for (const match of code.matchAll(/\b(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?)\s+system_flags\b/gi)) {
+    const statement = code.slice(match.index, match.index + 400).split(/;|`/)[0]
+    const written = [...statement.matchAll(/(?:VALUES\s*\(|SELECT)\s*'([^'$]+)'\s*,/gi)]
+    written.forEach(([, key]) => add(key))
+    if (!written.length && !/(?:VALUES\s*\(|SELECT)\s*'|\bkey\s*=\s*'/i.test(statement)) unspelled.push(match.index)
+  }
+  return { keys, unspelled: unspelled.length }
 }
 
-function writersAreDecided(carriesMark) {
-  const src = path.join(ROOT, 'src')
-  const found = {}
-  for (const name of fs.readdirSync(src, { recursive: true }).map((entry) => String(entry).split(path.sep).join('/')).filter((entry) => entry.endsWith('.ts'))) {
-    const writes = (fs.readFileSync(path.join(src, name), 'utf8').match(/\b(INSERT(\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(\s+OR\s+\w+)?)\s+system_flags\b/gi) || []).length
-    if (writes) found[name] = writes
+// Writes whose statement does not spell the key, by file: the key is a parameter, or is built from parts.
+const UNSPELLED = {
+  'cloudflare/src/lib/backupLoad.ts': 1, // the file's marks, through carriesMark
+  'cloudflare/src/lib/branchCutoverOperator.ts': 1,
+  'cloudflare/src/lib/coreDataInvariants.ts': 2,
+  'cloudflare/src/lib/maintenance.ts': 3,
+  'cloudflare/src/lib/moveCapture.ts': 1, // database_move_gen:<table>
+  'cloudflare/src/lib/productCostReview.ts': 1, // cost-review-edit:<id>, inside one transaction
+  'cloudflare/src/lib/removedProducts.ts': 2, // bring_back:<id>, bring_back_out:<id>, inside one transaction
+  'cloudflare/src/lib/salesDailyTotals.ts': 1,
+  'cloudflare/src/routes/system.ts': 4,
+  'cloudflare/migrations/0251_loyalty_points_watermark.sql': 1, // loyalty_sale_earning:<sale>
+}
+
+function keysAreDecided(carriesMark) {
+  const repo = path.join(ROOT, '..')
+  const stays = new Set(Object.values(STAYS).flat())
+  const unspelled = {}
+  for (const dir of ['cloudflare/src', 'cloudflare/migrations', 'ops/scripts']) {
+    for (const name of fs.readdirSync(path.join(repo, dir), { recursive: true }).map((entry) => String(entry).split(path.sep).join('/')).filter((entry) => /\.(ts|sql|mjs|cjs)$/.test(entry))) {
+      const file = `${dir}/${name}`
+      const found = keysOf(fs.readFileSync(path.join(repo, file), 'utf8'))
+      if (found.unspelled) unspelled[file] = found.unspelled
+      for (const key of found.keys) {
+        const travels = TRAVELS.some((entry) => (entry.endsWith(':') ? key.startsWith(entry) : key === entry))
+        assert.ok(travels || stays.has(key), `${file} has the system_flags key ${key}: decide whether a backup carries it (TRAVELS here and MARKS_CARRIED in lib/backup.ts) or it stays (STAYS here).`)
+      }
+    }
   }
-  assert.deepEqual(found, Object.fromEntries(Object.entries(WRITERS).map(([name, entry]) => [name, entry.writes])),
-    'a writer of system_flags is new or gone: add its keys to WRITERS here, and to MARKS_NOT_CARRIED in lib/backup.ts when a backup must not carry them')
-  for (const [name, { carried = [], left = [] }] of Object.entries(WRITERS)) {
-    for (const key of carried) assert.equal(carriesMark(key), true, `${name}: ${key} is listed as carried`)
-    for (const key of left) assert.equal(carriesMark(key), false, `${name}: ${key} is listed as not carried`)
-  }
-  console.log('PASS every writer of system_flags is listed, and what travels is as listed')
+  assert.deepEqual(unspelled, UNSPELLED, 'a write of system_flags whose statement does not spell its key is new or gone: decide the key as above, then count it in UNSPELLED')
+  for (const key of TRAVELS) assert.equal(carriesMark(key), true, `${key} travels`)
+  for (const key of stays) assert.equal(carriesMark(key), false, `${key} stays`)
+  // The finder itself: a lock a new trigger writes, and a lease under a new name.
+  assert.deepEqual(keysOf("CREATE TRIGGER t AFTER UPDATE ON sales BEGIN INSERT INTO system_flags(key,value)\n VALUES ('price_change_lock', '1'); END;").keys, ['price_change_lock'])
+  assert.deepEqual(keysOf("export const CORE_INVARIANTS_BUILD_FLAG_KEY = 'core_invariants_lease'\nconst sql = 'SELECT value FROM system_flags WHERE key=?'").keys, ['core_invariants_lease'])
+  console.log('PASS every key of system_flags in the code travels or stays')
 }
 
 /** A file as somebody changed it by hand: the scanner reads any order of the parts. */
@@ -249,14 +295,15 @@ async function main() {
     export { listProductDataGaps } from './src/lib/productDataGaps'
     export { parseReadSwitches } from './src/lib/readSwitches'
     export { applyMovementRevert } from './src/lib/stockRevert'
-    export { carriesMark } from './src/lib/backup'
+    export { carriesMark, restoreRunNeed } from './src/lib/backup'
     export { BackupDocumentScanner } from './src/lib/backupRestoreStream'`)
 
   const source = madeUpShop()
   const bytes = await backupBytes(lib, source)
   const withMore = edited(bytes, (document) => { if (document.marks) Object.assign(document.marks, {
-    maintenance: '{"mode":"restore","token":"made-up"}', stock_transaction_permit: 'made-up', database_month: 'made-up', data_epoch: 'f'.repeat(32), 'loyalty_sale_earning:1:00': 'skipped' }) })
-  const loaded = await load(tool, entry, withMore)
+    maintenance: '{"mode":"restore","token":"made-up"}', price_change_lock: 'made-up', business_dataset_generation: 'made-up', stock_transaction_permit: 'made-up', database_month: 'made-up', data_epoch: 'f'.repeat(32), 'loyalty_sale_earning:1:00': 'skipped' }) })
+  // Six names more than the file was made with, so its number goes: an older file has none.
+  const loaded = await load(tool, entry, edited(withMore, (document) => { delete document.summary.marks }))
   const newShop = loaded.db
 
   const [old, now] = [await answers(app, source), await answers(app, newShop)]
@@ -276,16 +323,17 @@ async function main() {
 
   const inFile = Object.keys(JSON.parse(bytes.toString('utf8')).marks).sort()
   const names = inFile.filter((name) => !name.startsWith('loyalty_sale_earning:'))
-  assert.deepEqual(names, [...CARRIED_WHEN_FRESH, 'plan_grant', 'read_switches'].sort(), 'the file holds these marks and no other')
+  assert.deepEqual(names, TRAVELS.filter((name) => !name.endsWith(':')).sort(), 'the file holds these marks and no other')
+  assert.equal(JSON.parse(bytes.toString('utf8')).summary.marks, inFile.length)
   assert.ok(loaded.said.includes(`the file carries ${inFile.length + 1} marks`) && loaded.said.includes(`and ${inFile.length - names.length + 1} marks of single sales`) && names.every((name) => loaded.said.includes(`carries the mark ${name}`)), loaded.said.join('\n'))
   assert.ok(!loaded.said.join('\n').includes('made-up') && !loaded.said.some((line) => line.includes('carries no marks')), 'names only')
   const after = flags(newShop)
-  assert.deepEqual([after.maintenance, after.stock_transaction_permit, after.database_month], [undefined, undefined, undefined])
+  assert.deepEqual([after.maintenance, after.stock_transaction_permit, after.database_month, after.price_change_lock, after.business_dataset_generation], [undefined, undefined, undefined, undefined, undefined])
   assert.equal(after['loyalty_sale_earning:1:00'], 'skipped', 'a sale mark of the file is written')
   assert.notEqual(after.data_epoch, 'f'.repeat(32))
-  console.log('PASS the job names the marks; a lock, the permit and the month named by a file are not written')
+  console.log('PASS the job names the marks; nothing but the named marks is written from a file')
 
-  const older = edited(bytes, (document) => { delete document.marks })
+  const older = edited(bytes, (document) => { delete document.marks; delete document.summary.marks })
   const plain = await load(tool, entry, older)
   assert.ok(plain.said.includes('the file carries no marks: turn the read switches on again (task read-switch)'), plain.said.join('\n'))
   const safe = flags(plain.db)
@@ -293,7 +341,17 @@ async function main() {
   console.log('PASS a file without marks loads as before and says what to do')
 
   const unread = JSON.parse((await backupBytes(lib, source, true)).toString('utf8'))
-  assert.deepEqual([unread.marks, unread.tables.sales.rows.length], [undefined, 6])
+  assert.deepEqual([unread.marks, unread.summary.marks, unread.tables.sales.rows.length], [undefined, null, 6])
+  // A value that cannot be written as text is like a page that cannot be read.
+  const odd = openWorld()
+  const oddDb = odd.env.DB
+  odd.env.DB = { ...oddDb, prepare: (sql) => (/FROM system_flags WHERE key >/.test(sql) ? { bind: () => ({ all: async () => ({ results: [{ key: 'plan_grant', value: 1n }] }) }) } : oddDb.prepare(sql)) }
+  const real = console.error
+  console.error = () => {}
+  try {
+    const made = await lib.createCloudflareBackup(odd.env, 'manual')
+    assert.deepEqual([made.status, made.summary.marks], ['finalized', null])
+  } finally { console.error = real }
   console.log('PASS marks that cannot be read do not lose the backup: it is written without the part')
 
   // The app's own restore into a shop: the marks there stay as they are.
@@ -307,17 +365,23 @@ async function main() {
   assert.deepEqual([kept.read_switches, kept.cost_zero_watermark, kept.plan_grant], ['since', '2', 'since'])
   console.log('PASS the app\'s own restore leaves the marks alone')
 
-  await manyMarks(lib, app, (file) => load(tool, entry, file, false))
+  // A set of a few tables carries no marks and no number.
+  const few = openWorld()
+  const section = await lib.createSectionBackup(few.env, ['products'])
+  const part = JSON.parse(await new Response((await few.env.ASSETS.get(section.key)).body).text())
+  assert.deepEqual([Object.keys(marksIn(part)), 'marks' in part, 'marks' in part.summary], [[], false, false])
+  console.log('PASS a backup of a few tables carries no marks')
 
-  const fresh = Object.keys(flags(migrated())).filter((key) => app.carriesMark(key)).sort()
-  assert.deepEqual(fresh, CARRIED_WHEN_FRESH, 'a new mark: add it to MARKS_NOT_CARRIED in lib/backup.ts, or to this list')
-  for (const key of ['maintenance', 'stock_transaction_permit', 'database_move_live', 'database_move_gen:sales', 'restore_kept_user_aliases', 'database_month',
-    'data_epoch', 'stock_schema_epoch', 'sales_daily_coverage', 'product_list_stamp', 'branch_cutover_control_incarnation', 'core_invariants_build']) {
-    assert.equal(app.carriesMark(key), false, key)
-  }
-  console.log('PASS every mark of a fresh database is decided')
+  // The estimate before a restore counts the pages of a whole set's marks: one, and one for each 500 sales.
+  const calls = (names) => app.restoreRunNeed({ PLAN_TIER: 'paid' }, new Map(names.map((name) => [name, name === 'sales' ? 1000 : 0]))).serviceCalls
+  assert.equal(calls(['settings', 'users', 'sales']) - calls(['settings', 'other', 'sales']), 3)
+  console.log('PASS the estimate before a restore counts the pages of the marks')
 
-  writersAreDecided(app.carriesMark)
+  await manyMarks(lib, app, (file, refused) => load(tool, entry, file, false, refused))
+
+  assert.deepEqual(Object.keys(flags(migrated())).filter((key) => app.carriesMark(key)).sort(),
+    ['cost_zero_watermark', 'loyalty_points_reset', 'multilot_revert_watermark', 'stock_schema_receipt_boundary'])
+  keysAreDecided(app.carriesMark)
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1 })

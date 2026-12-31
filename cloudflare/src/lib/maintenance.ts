@@ -12,7 +12,7 @@
 //
 // The flag lives in `system_flags` (migration 0089), NOT `settings`:
 // settings is itself in BACKUP_TABLES, so the restore would delete the very
-// flag guarding it. system_flags is deliberately excluded from backups.
+// flag guarding it. A restore leaves it alone, and a backup carries only the marks named in lib/backup.ts.
 //
 // Fail-open on a missing table: peers' local databases that haven't applied
 // 0089 yet (and any environment mid-rollout) must not have every write 500.
