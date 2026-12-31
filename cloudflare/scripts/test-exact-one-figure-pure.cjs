@@ -391,7 +391,12 @@ async function controls(shop) {
 // Each pair starts from the finished shop, on Saturday 2 January 2027 with shift 6 open. `first` prepares; then come the act and its opposite.
 const FROM_NINE = [{ product: 101, units: 2 }, { product: 104, units: 3 }]
 const Z = { by: 'clerk', act: 'sell', name: 'Z', lines: FROM_NINE, paid: [['Cash', 27.05, 0]] }
+const DEAL = { act: 'promotion', name: 'deal', product: 101, from: '2027-01-02', to: '2027-01-02' }
+const dealt = (words, rule, units, paid) => ({ name: `${words}, sold and cancelled`, first: [{ ...DEAL, ...rule }], there: [{ act: 'sell', name: 'ZP', lines: [{ product: 101, units, promotion: true }, { product: 103, units: 2 }], paid: [['Cash', paid, 0]] }], back: [{ act: 'cancel', sale: 'ZP' }] })
 const PAIRS = [
+  dealt('7% off', { percent: 7 }, 3, 60), dealt('1.15 off each', { kind: 'fixed_off', usd: 1.15 }, 3, 60), dealt('3 or more, 2 off', { kind: 'quantity_save', units: 3, usd: 2 }, 3, 60),
+  dealt('2 of 3 needed, nothing off', { kind: 'quantity_save', units: 3, usd: 2 }, 2, 60), dealt('3 or more, 15% off', { kind: 'quantity_percent', units: 3, percent: 15 }, 7, 100),
+  dealt('for 30 or more, 1 off', { kind: 'spend_save', spend: 30, usd: 1 }, 7, 100), dealt('buy 2, the next one free', { kind: 'next_item', units: 2, percent: 100 }, 7, 100),
   { name: 'a sale, cancelled', there: [Z], back: [{ act: 'cancel', sale: 'Z' }] },
   { name: 'a sale by a member with a discount, points and delivery, paid by bank, cancelled', there: [{ ...Z, member: 701, discount: 0.4, points: 10, delivery: { fee: 1.5, paidBy: 'customer', courier: 1.25 }, paid: [['ABA', 27.15, 0]] }], back: [{ act: 'cancel', sale: 'Z' }] },
   { name: 'a sale with change in riel, cancelled', there: [{ ...Z, paid: [['Cash', 30, 0]], change: [2, 3800] }], back: [{ act: 'cancel', sale: 'Z' }] },

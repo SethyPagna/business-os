@@ -171,7 +171,7 @@ const bulkUpdate = (shop, name, action) => { const { id } = shop.diary.sale.get(
 const DO = {
   openShift: (shop, a) => shop.call('POST', '/api/shifts/open', { branch_id: SHOP, opening_float_usd: a.usd, opening_float_khr: a.khr }),
   closeShift: (shop, a) => { const id = shop.diary.shift.get(a.name); return shop.call('POST', '/api/shifts/close', { shift_id: id, branch_id: SHOP, expected_revision: shop.world.row('SELECT revision AS n FROM shift_sessions WHERE id=?', id).n, closing_counted_usd: a.usd, closing_counted_khr: a.khr, additional_cash_usd: a.addedUsd ?? 0, additional_cash_khr: a.addedKhr ?? 0, client_request_id: `books-${shop.key('shift-close')}` }) },
-  promotion: (shop, a) => shop.call('POST', '/api/promotions/rules', { title: a.name, rule_type: 'percent_off', percent_off: a.percent, scope_type: 'products', product_ids: [a.product], starts_at: a.from, ends_at: a.to, is_active: true, client_request_id: shop.key('promo') }),
+  promotion: (shop, a) => shop.call('POST', '/api/promotions/rules', { title: a.name, rule_type: a.kind ?? 'percent_off', percent_off: a.percent ?? 0, save_usd: a.usd ?? 0, min_quantity: a.units ?? 1, min_spend_usd: a.spend ?? 0, scope_type: 'products', product_ids: [a.product], starts_at: a.from, ends_at: a.to, is_active: true, client_request_id: shop.key('promo') }),
   sell(shop, a) {
     const extra = { ...handed(a.change), ...(a.discount ? { discount_usd: a.discount } : {}), ...(a.tax ? { tax_usd: a.tax } : {}), ...(a.points ? { membership_points_redeemed: a.points, membership_discount_usd: a.points / 10 } : {}),
       ...(a.delivery ? { is_delivery: true, delivery_contact_id: COURIER.id, delivery_fee_usd: a.delivery.fee, delivery_fee_paid_by: a.delivery.paidBy === 'shop' ? 'store' : 'customer', delivery_actual_cost_usd: a.delivery.courier } : {}) }
@@ -333,7 +333,7 @@ function openBooks(choices = {}) {
     const base = line.price != null ? priceUp(u4(line.price)) : line.wholesale ? p.wholesale : line.base ?? p.price
     line.base = base
     line.listed = base * line.units
-    line.promoted = rule ? nearest(line.listed * rule.percent * 100, 10000) : 0
+    line.promoted = rule ? PROMOTED[rule.kind](rule, line) : 0
     line.off = line.percentOff ? nearest((line.listed - line.promoted) * line.percentOff * 100, 10000) : line.amountOff ? u4(line.amountOff) * line.units : 0
     line.total = line.listed - line.promoted - line.off
     return line
@@ -467,7 +467,7 @@ function openBooks(choices = {}) {
   const WRITE = {
     openShift(a) { shifts.set(a.name, { name: a.name, from: now, to: null, opening: { usd: u4(a.usd), khr: a.khr }, added: { usd: 0, khr: 0 }, counted: null }); open = a.name },
     closeShift(a) { Object.assign(shifts.get(a.name), { to: now, added: { usd: u4(a.addedUsd ?? 0), khr: a.addedKhr ?? 0 }, counted: { usd: u4(a.usd), khr: a.khr } }); open = null },
-    promotion(a) { promotions.push({ product: a.product, percent: a.percent, from: a.from, to: a.to }) },
+    promotion(a) { promotions.push({ kind: 'percent_off', ...a, usd: u4(a.usd ?? 0) }) },
     taxSetting() {},
     rate(a) { rate = a.main; changeRate = a.change },
     sell(a) { newSale(a, a.lines) },
@@ -714,6 +714,16 @@ function openBooks(choices = {}) {
     return { earned, used, balance: earned - used }
   }
   return { write, figures, stock, stockValue, points, drawer: drawerOf, drawerRows, costNow, totals: (name) => totals(sales.get(name)), sales, backs, shifts, losses, products, shelf, owed: (name) => owed(sales.get(name)), backWorth: (name) => backWorth(sales.get(name)), choose, parcels, rate: () => ({ rate, changeRate }) }
+}
+/** What a promotion takes off a line of its product: a part of the price or an amount, for each unit, for the line, or for one unit of every full group ("buy 2, get the next for less"). */
+const partOf = (amount, percent) => nearest(amount * percent * 100, 10000)
+const PROMOTED = {
+  percent_off: (rule, line) => partOf(line.listed, rule.percent),
+  fixed_off: (rule, line) => rule.usd * line.units,
+  quantity_save: (rule, line) => (line.units >= rule.units ? rule.usd : 0),
+  quantity_percent: (rule, line) => (line.units >= rule.units ? partOf(line.listed, rule.percent) : 0),
+  spend_save: (rule, line) => (line.listed >= u4(rule.spend) ? rule.usd : 0),
+  next_item: (rule, line) => { const groups = Math.floor(line.units / (rule.units + 1)); return rule.percent ? groups * partOf(line.listed / line.units, rule.percent) : groups * rule.usd },
 }
 /** The books of a whole diary. */
 function books(acts = ACTS, choices) { const own = openBooks(choices); for (const a of acts) own.write(a); return own }
