@@ -8,6 +8,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const clock = require('./harness/set-clock.cjs')
 const { createExactShop, SHOP, COURIER, assert } = require('./harness/exact-shop.cjs')
+const { createImportShop } = require('./harness/exact-import.cjs')
 
 const RATE = 4080, CHANGE_RATE = 4000
 const SERUM = 101, BALM = 102, MASK = 103, SOAP = 104, CREAM = 105 // 12.50, 4.75, 3.68, 0.35, 21.99
@@ -327,6 +328,29 @@ async function main() {
     }
   })
   world.dispose()
+
+  // A Completed sale from an import file carries the old system's money: a correction of a line makes no debtor, whichever way the total goes.
+  if (!only || 'imported'.includes(only)) {
+    const old = await createImportShop({ rate: RATE, changeRate: CHANGE_RATE, loyalty: false })
+    const HEAD = 'receipt_number,created_at,product_name,quantity,unit_price_usd,exchange_rate,branch_name,sale_status,amount_paid_usd,is_delivery,delivery_fee_usd'
+    for (const [name, line, price, total] of [
+      ['paid 0 in the file, dearer', 'OLD-1,2026-11-20,Mint Balm,4,4.5,4000,Shop,completed,0,,', 4.51, 18.04],
+      ['paid 15.00 of 18.00 in the file, dearer', 'OLD-2,2026-11-20,Mint Balm,4,4.5,4000,Shop,completed,15,,', 4.51, 18.04],
+      ['a delivery fee beside the total, cheaper', 'OLD-3,2026-11-20,Mint Balm,4,4.5,4000,Shop,completed,,1,2', 4.4, 19.6],
+    ]) await old.world.run(async () => {
+      await old.imports.run({ type: 'sales', csv: `${HEAD}\n${line}\n` })
+      const id = old.world.row('SELECT MAX(id) AS id FROM sales').id
+      const correct = (pricing_quote) => old.amend(id, { kind: 'line_updated', sale_item_id: old.saleItems(id)[0].id, selling_price_input_usd: price, pricing_quote })
+      const answer = await correct((await correct({ gross_usd: 0, product_discount_usd: 0, manual_discount_usd: 0, total_usd: 0, total_khr: 0 })).json.pricing_quote)
+      assert.ok(answer.status < 300, `${name}: ${answer.text.slice(0, 300)}`)
+      const sale = old.saleRow(id)
+      assert.deepEqual([sale.sale_status, sale.total_usd], ['completed', total], `imported, ${name}`)
+      const found = old.world.row(HEALTH)
+      assert.deepEqual([found.completed_short, found.not_paid_but_covered].map(Number), [0, 0], `imported, ${name}: the nightly query leaves the same sales out`)
+    })
+    old.world.dispose()
+    console.log('PASS a corrected line on an imported sale leaves it Completed')
+  }
   if (seeds.length) console.log(`PASS ${seeds.length} random mixes, ${Object.values(did).reduce((a, b) => a + b, 0)} acts: ${Object.entries(did).map(([k, n]) => `${k} ${n}`).join(', ')}`)
 }
 main().catch((error) => { console.error(error); process.exit(1) })
