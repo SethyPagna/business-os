@@ -1,4 +1,4 @@
-import { type SqlDriver, type SqlValue, type StmtMeta, type StmtResult, isWriteSql, toSqlValue } from './driver'
+import { type AtomicOptions, type SqlDriver, type SqlValue, type Stmt, type StmtMeta, type StmtResult, isWriteSql, toSqlValue } from './driver'
 import { SqlError, type SqlErrorCode, guardCodeOf } from './errors'
 import {
   ATOMIC_FIRST_STATEMENT,
@@ -11,6 +11,7 @@ import {
   type HranaStmtResult,
   atomicBatchRequest,
   decodeRows,
+  groupedBatchRequest,
   independentBatchRequest,
   parsePipelineResponse,
   pipelineBody,
@@ -86,7 +87,25 @@ const sameFailure = (error: SqlError): Failure => ({ forWrite: error, forRead: e
 
 type Sent = { ok: HranaPipelineResponse } | { failed: Failure }
 
-export function createLibsqlDriver(config: LibsqlConfig): SqlDriver {
+export interface AtomicBatch {
+  stmts: Stmt[]
+  options?: AtomicOptions
+}
+
+// Turso ends a transaction after 5 s, and other tills wait meanwhile.
+const MAX_STATEMENTS_TOGETHER = 150
+
+interface Held {
+  index: number
+  encoded: Array<{ sql: string; args: SqlValue[] }>
+  writes: boolean
+  options: AtomicOptions | undefined
+}
+
+/** A libSQL driver can also save several writes in one request and transaction (lib/sql/coalesce.ts, inside a route's write scope only). */
+export type LibsqlDriver = SqlDriver & { atomicEach(batches: AtomicBatch[]): Promise<Array<StmtResult[] | SqlError>> }
+
+export function createLibsqlDriver(config: LibsqlConfig): LibsqlDriver {
   return connect(config, true)
 }
 
@@ -95,7 +114,7 @@ export function createLibsqlLoader(config: LibsqlConfig): SqlDriver {
   return connect(config, false)
 }
 
-function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
+function connect(config: LibsqlConfig, foreignKeys: boolean): LibsqlDriver {
   const { authToken, location = 'unknown', timeoutMs = LIBSQL_DEFAULT_TIMEOUT_MS, protocol = 'v3' } = config
   if (protocol !== 'v2' && protocol !== 'v3') throw new Error('libsql protocol must be v2 or v3')
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error('libsql timeoutMs must be a positive number of milliseconds')
@@ -251,42 +270,131 @@ function connect(config: LibsqlConfig, foreignKeys: boolean): SqlDriver {
     },
 
     async atomic(stmts, options) {
-      if (stmts.length === 0) return []
-      const encoded = stmts.map((one, index) => {
-        try {
-          return { sql: one.sql, args: one.args.map(toSqlValue) }
-        } catch (error) {
-          throw refusal(error).atStep(index)
-        }
-      })
-      const writes = stmts.some((one) => isWriteSql(one.sql))
-      const sent = await send([atomicBatchRequest(encoded, options?.readOnly === true, foreignKeys)], options?.timeoutMs)
-      if ('failed' in sent) throw writes ? sent.failed.forWrite : sent.failed.forRead
-      const answer = batchOf(sent.ok.results[0], writes)
-      if (answer instanceof SqlError) throw answer
-      const { step_results: stepResults, step_errors: stepErrors } = answer
-      const count = stmts.length
-      const commit = ATOMIC_FIRST_STATEMENT + count
-      if (stepResults.length !== count + 4) throw undecodable(writes)
-      const prelude = pragmaFailure(answer)
-      if (prelude) throw prelude
-      const rolledBack = stepResults[commit + 1] !== null && stepErrors[commit + 1] === null
-      for (let slot = 1; slot <= commit; slot += 1) {
-        const failure = stepErrors[slot]
-        if (!failure) continue
-        // A failed COMMIT that left no transaction to roll back may have committed.
-        if (slot === commit && !rolledBack) throw undecodable(writes)
-        throw fromHrana(failure, slot >= ATOMIC_FIRST_STATEMENT && slot < commit ? slot - ATOMIC_FIRST_STATEMENT : undefined)
-      }
-      if (stepResults[commit] === null) {
-        throw rolledBack ? new SqlError({ code: 'unknown', retryable: false, raw: 'libsql: the server skipped the commit step; the batch was rolled back and nothing was saved' }) : undecodable(writes)
-      }
-      try {
-        return stepResults.slice(ATOMIC_FIRST_STATEMENT, commit).map((result) => toResult(result as HranaStmtResult))
-      } catch {
-        throw undecodable(writes)
-      }
+      const [out] = await atomicEach([{ stmts, options }])
+      if (out instanceof SqlError) throw out
+      return out
     },
   }
-  return driver
+
+  // Several writes in the order given, as few transactions as the size limit allows, one request each; inside a shared
+  // transaction every write has its own savepoint, so one that is refused does not touch the others. A request without an
+  // answer leaves every write in it unknown; nothing is sent again.
+  async function atomicEach(batches: AtomicBatch[]): Promise<Array<StmtResult[] | SqlError>> {
+    const out: Array<StmtResult[] | SqlError> = new Array(batches.length)
+    const sendable: Held[] = []
+    batches.forEach(({ stmts, options }, index) => {
+      if (stmts.length === 0) {
+        out[index] = []
+        return
+      }
+      try {
+        const encoded = stmts.map((one, step) => {
+          try {
+            return { sql: one.sql, args: one.args.map(toSqlValue) }
+          } catch (error) {
+            throw refusal(error).atStep(step)
+          }
+        })
+        sendable.push({ index, encoded, writes: stmts.some((one) => isWriteSql(one.sql)), options })
+      } catch (error) {
+        out[index] = error as SqlError
+      }
+    })
+    for (let from = 0; from < sendable.length;) {
+      let to = from + 1
+      let size = sendable[from].encoded.length
+      while (to < sendable.length && size + sendable[to].encoded.length <= MAX_STATEMENTS_TOGETHER) size += sendable[to++].encoded.length
+      await transaction(sendable.slice(from, to), out)
+      from = to
+    }
+    return out
+  }
+
+  // One request, one transaction. A write alone is sent without a savepoint.
+  async function transaction(held: Held[], out: Array<StmtResult[] | SqlError>): Promise<void> {
+    const grouped = held.length > 1 ? groupedBatchRequest(held.map((one) => one.encoded), foreignKeys) : undefined
+    const request = grouped?.request ?? atomicBatchRequest(held[0].encoded, held[0].options?.readOnly === true, foreignKeys)
+    // Every caller's limit holds, so the shortest one does.
+    const limits = held.map((one) => one.options?.timeoutMs).filter((limit): limit is number => limit !== undefined)
+    const sent = await send([request], limits.length ? Math.min(...limits) : undefined)
+    if ('failed' in sent) {
+      for (const { index, writes } of held) out[index] = writes ? sent.failed.forWrite : sent.failed.forRead
+      return
+    }
+    const attempt = (index: number, read: () => StmtResult[]) => {
+      try {
+        out[index] = read()
+      } catch (error) {
+        out[index] = error as SqlError
+      }
+    }
+    const result = sent.ok.results[0]
+    if (grouped) each(result, held, grouped.starts, attempt)
+    else attempt(held[0].index, () => committed(result, held[0].encoded.length, held[0].writes))
+  }
+
+  const nothingSaved = () => new SqlError({ code: 'unknown', retryable: false, raw: 'libsql: the server skipped the commit step; the batch was rolled back and nothing was saved' })
+  const rows = (results: Array<HranaStmtResult | null>, writes: boolean): StmtResult[] => {
+    try {
+      return results.map((result) => toResult(result as HranaStmtResult))
+    } catch {
+      throw undecodable(writes)
+    }
+  }
+
+  // What each write of a shared transaction is told (the steps: groupedBatchRequest, hrana.ts).
+  function each(result: HranaPipelineResult, held: Held[], starts: number[], attempt: (index: number, read: () => StmtResult[]) => void): void {
+    const all = (error: () => SqlError) => held.forEach(({ index }) => attempt(index, () => { throw error() }))
+    const answer = batchOf(result, true)
+    if (answer instanceof SqlError) return all(() => answer)
+    const { step_results: stepResults, step_errors: stepErrors } = answer
+    const commit = held.reduce((sum, one) => sum + one.encoded.length + 4, ATOMIC_FIRST_STATEMENT)
+    if (stepResults.length !== commit + 2) return all(() => undecodable(true))
+    const prelude = pragmaFailure(answer)
+    if (prelude) return all(() => prelude)
+    const begin = stepErrors[1]
+    if (begin) return all(() => fromHrana(begin))
+    const committedAll = stepResults[commit] !== null && !stepErrors[commit]
+    const rolledBack = stepResults[commit + 1] !== null && stepErrors[commit + 1] === null
+    const settled = held.every(({ encoded }, position) => {
+      const release = starts[position] + encoded.length + 1
+      return stepResults[release] !== null || stepResults[release + 1] !== null
+    })
+    // A COMMIT that failed, or was skipped with every write settled, and left nothing to roll back may have committed.
+    if (!committedAll && !rolledBack && (stepErrors[commit] || settled)) return all(() => undecodable(true))
+    held.forEach(({ index, encoded, writes }, position) => attempt(index, () => {
+      const start = starts[position]
+      const release = start + encoded.length + 1
+      for (let slot = start; slot <= release; slot += 1) {
+        const failure = stepErrors[slot]
+        if (failure) throw fromHrana(failure, slot > start && slot < release ? slot - start - 1 : undefined)
+      }
+      if (!committedAll || stepResults[release] === null) throw nothingSaved()
+      return rows(stepResults.slice(start + 1, release), writes)
+    }))
+  }
+
+  function committed(result: HranaPipelineResult, count: number, writes: boolean): StmtResult[] {
+    const answer = batchOf(result, writes)
+    if (answer instanceof SqlError) throw answer
+    const { step_results: stepResults, step_errors: stepErrors } = answer
+    const commit = ATOMIC_FIRST_STATEMENT + count
+    if (stepResults.length !== count + 4) throw undecodable(writes)
+    const prelude = pragmaFailure(answer)
+    if (prelude) throw prelude
+    const rolledBack = stepResults[commit + 1] !== null && stepErrors[commit + 1] === null
+    for (let slot = 1; slot <= commit; slot += 1) {
+      const failure = stepErrors[slot]
+      if (!failure) continue
+      // A failed COMMIT that left no transaction to roll back may have committed.
+      if (slot === commit && !rolledBack) throw undecodable(writes)
+      throw fromHrana(failure, slot >= ATOMIC_FIRST_STATEMENT && slot < commit ? slot - ATOMIC_FIRST_STATEMENT : undefined)
+    }
+    if (stepResults[commit] === null) {
+      throw rolledBack ? nothingSaved() : undecodable(writes)
+    }
+    return rows(stepResults.slice(ATOMIC_FIRST_STATEMENT, commit), writes)
+  }
+
+  return Object.assign(driver, { atomicEach })
 }
