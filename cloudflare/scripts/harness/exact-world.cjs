@@ -89,10 +89,10 @@ class D1Database {
     return statement
   }
   prepare(sql) { return new D1Statement(this, sql) }
-  /** One call to the database. `cut: { at, done }` ends the line at that call, for a test: before the call does anything, or, with `done`, after it was done and before the answer arrives. */
+  /** One call to the database. `cut: { at, done, once }` ends the line at that call, for a test: before the call does anything, or, with `done`, after it was done and before the answer arrives; with `once` only that call fails. */
   line(work) {
     this.calls += 1
-    if (!this.cut || this.calls < this.cut.at) return work()
+    if (!this.cut || this.calls < this.cut.at || (this.cut.once && this.calls > this.cut.at)) return work()
     if (this.calls === this.cut.at && this.cut.done) work()
     throw new Error('D1_ERROR: Network connection lost.')
   }
