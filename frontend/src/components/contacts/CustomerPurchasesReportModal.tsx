@@ -7,7 +7,8 @@ import { fmtDateTime24 } from '../../utils/formatters'
 import EntityLink, { type EntityNavigate } from '../shared/EntityLink.tsx'
 import { saleLinkTarget } from '../sales/salesFocus.ts'
 import { useApp } from '../../AppContext.tsx'
-import StatusBadge from '../sales/StatusBadge.tsx'
+import StatusBadge, { StillOwed } from '../sales/StatusBadge.tsx'
+import type { SaleOwedRow } from '../../utils/saleOwed.ts'
 import { getCustomerSalesReport } from '../../api/salesTransport.ts'
 import ReceiptCopyButton from './ReceiptCopyButton.tsx'
 
@@ -41,7 +42,7 @@ interface CustomerSalesTotals {
   last_sale_at: string | null
 }
 
-interface CustomerSaleRow {
+interface CustomerSaleRow extends SaleOwedRow {
   id: number
   receipt_number: string | null
   created_at: string
@@ -74,6 +75,9 @@ function tr(t: TranslateFn, key: string, fallback: string): string {
 export default function CustomerPurchasesReportModal({ customerId, customerName, t, onClose, navigate }: CustomerPurchasesReportModalProps) {
   const { fmtUSD, notify } = useApp() as { fmtUSD: (value: unknown) => string; notify: (message: string, tone?: string) => void }
   const money = (value: unknown): string => fmtUSD(Number(value) || 0)
+  // An answer from before the money columns were sent carries the status word alone.
+  const badge = (sale: CustomerSaleRow) => <StatusBadge {...(sale.exchange_rate === undefined ? { status: sale.status } : { sale })} t={(key) => t(key) || key} />
+  const owed = (sale: CustomerSaleRow) => sale.exchange_rate === undefined ? null : <StillOwed sale={sale} t={t} fmtUSD={money} />
   const receipt = (sale: CustomerSaleRow) => {
     if (!sale.receipt_number) return '--'
     return (
@@ -226,8 +230,8 @@ export default function CustomerPurchasesReportModal({ customerId, customerName,
                           <td className="px-3 py-2 leading-6 text-gray-800 dark:text-gray-100">{receipt(sale)}</td>
                           <td className="px-3 py-2 leading-6 text-gray-500">{fmtDateTime24(sale.created_at)}</td>
                           <td className="px-3 py-2 leading-6 text-gray-500">{sale.branch_name || '--'}</td>
-                          <td className="px-3 py-2 leading-6"><StatusBadge status={sale.status} t={(key) => t(key) || key} /></td>
-                          <td className="px-3 py-2 text-right leading-6 font-semibold text-gray-900 dark:text-white">{money(sale.total_usd)}</td>
+                          <td className="px-3 py-2 leading-6">{badge(sale)}</td>
+                          <td className="px-3 py-2 text-right leading-6 font-semibold text-gray-900 dark:text-white">{money(sale.total_usd)}{owed(sale)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -243,7 +247,8 @@ export default function CustomerPurchasesReportModal({ customerId, customerName,
                       <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                         <span className="text-xs leading-5 text-gray-400">{fmtDateTime24(sale.created_at)}</span>
                         <span className="text-xs leading-5 text-gray-400">{sale.branch_name || '--'}</span>
-                        <span className="ml-auto"><StatusBadge status={sale.status} t={(key) => t(key) || key} /></span>
+                        <span className="ml-auto">{badge(sale)}</span>
+                        {owed(sale)}
                       </div>
                     </div>
                   ))}

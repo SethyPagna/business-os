@@ -88,6 +88,7 @@ import {
   saleMoneyUpdateStatement,
   saleStatusDeductsStock,
 } from '../lib/saleLineAddition'
+import { moveStatusWithTotal } from '../lib/saleStatusAfterEdit'
 // S4-30: amending a recorded sale, as an append-only ledger. Same discipline
 // as S4-24b above -- every rule about who may amend, for how long, what moves
 // stock, and what happens to the money lives in the pure module, and this file
@@ -2845,6 +2846,7 @@ app.patch('/:id/status', async (c) => {
     if (reviewedRate !== latestRate) {
       return c.json({ error: 'The exchange rate changed. Review the payment again.', code: 'exchange_rate_changed', current_exchange_rate: latestRate, current: { exchange_rate: latestRate } }, 409)
     }
+    const payableUsd = Number(saleMoney.refund_usd) > 0 ? subtractMoney4(sale.total_usd as number | string, saleMoney.refund_usd as string) : sale.total_usd
     let settlementPlan
     try {
       settlementPlan = planSaleSettlement({
@@ -2857,7 +2859,7 @@ app.patch('/:id/status', async (c) => {
         existingPaymentDetailsRaw: paymentCorrection ? null : sale.payment_details,
         existingPaymentMethodRaw: paymentCorrection ? null : sale.payment_method,
         recordedRefundCreditRaw: paymentCorrection ? sale.payment_details : undefined,
-        totalUsd: Number(saleMoney.refund_usd) > 0 ? subtractMoney4(sale.total_usd as number | string, saleMoney.refund_usd as string) : sale.total_usd,
+        totalUsd: payableUsd,
         exchangeRate: latestRate,
         changeExchangeRateRaw: settingMap.change_exchange_rate,
       })
@@ -2882,7 +2884,7 @@ app.patch('/:id/status', async (c) => {
     }
     const before = await readSaleSettlementState(db, Number(id))
     if (!before) return c.json({ error: 'Sale not found' }, 404)
-    const after = buildSaleSettlementAfterState(before, sale, target, settlementPlan)
+    const after = buildSaleSettlementAfterState(before, sale, target, settlementPlan, { payableUsd: Number(payableUsd), correction: paymentCorrection })
     updates.push(
       'exchange_rate = @exchange_rate',
       'subtotal_khr = @subtotal_khr',
@@ -3977,6 +3979,7 @@ app.post('/:id/items', async (c) => {
     taxPlan.outcome.taxUsd,
     Number(sale.delivery_fee_usd) || 0,
   )
+  const statusAfter = moveStatusWithTotal(sale, moneyBefore, moneyAfter)
   const addHeaderConflict=reviewSaleHeaderQuote(body,sale,moneyAfter,moneySettings,taxPlan.outcome.taxUsd)
   if(addHeaderConflict)return c.json(addHeaderConflict,409)
   const finalAllocation={version:1 as const,lines:[...existingPricing.map(line=>({line_key:line.line_key,amount:line.amounts.total_usd})),...provisionalAllocation.lines],
@@ -4040,7 +4043,7 @@ app.post('/:id/items', async (c) => {
   const baseResponse: Record<string, unknown> = {
     id: saleId,
     receiptNumber: sale.receipt_number || null,
-    saleStatus,
+    saleStatus: statusAfter ?? saleStatus,
     addedLines: plan.lines.length,
     unitsDeducted: plan.deductedUnits,
     stockMoved: deductsStock,
@@ -4104,7 +4107,7 @@ app.post('/:id/items', async (c) => {
   const lineCount = plan.lines.length
   const auditDetails = JSON.stringify({
     action: 'add_items', operation_id: addItemsOperationId,
-    receipt_number: sale.receipt_number || null, sale_status: saleStatus,
+    receipt_number: sale.receipt_number || null, sale_status: saleStatus, ...(statusAfter ? { sale_status_after: statusAfter } : {}),
     lines: lineCount, units_deducted: plan.deductedUnits,
     subtotal_before: moneyBefore.subtotal_usd, subtotal_after: moneyAfter.subtotal_usd,
     total_before: moneyBefore.total_usd, total_after: moneyAfter.total_usd,
@@ -4735,6 +4738,7 @@ app.post('/:id/amendments', async (c) => {
     const moneyAfterSnapshot = amendmentMoneyAfter(
       sale, money, exchangeRate, mutationStamp, taxPlan.outcome.taxUsd, feeParsed.usd,
     )
+    const statusAfter = moveStatusWithTotal(sale, moneyBeforeSnapshot, moneyAfterSnapshot)
     const headerConflict=reviewSaleHeaderQuote(body,sale,moneyAfterSnapshot,moneySettings,taxPlan.outcome.taxUsd,{is_delivery:true,delivery_fee_usd:feeParsed.usd,delivery_fee_paid_by:'customer'})
     if(headerConflict)return c.json(headerConflict,409)
     const recordBefore = {
@@ -4750,7 +4754,7 @@ app.post('/:id/amendments', async (c) => {
     const response = {
       ...buildAmendmentResponsePayload({
         saleId, sale, money, exchangeRate, stockMoved: false, unitsMoved: 0,
-        stockSkipped, tax: taxPlan.outcome,
+        stockSkipped, tax: taxPlan.outcome, statusAfter,
       }, mutationStamp),
       isDelivery: 1,
       deliveryContactId: contactRow.id,
@@ -5006,6 +5010,7 @@ app.post('/:id/amendments', async (c) => {
       feeTaxPlan.outcome.taxUsd,
       feePlan.feeAfterUsd,
     )
+    const statusAfter = moveStatusWithTotal(sale, moneyBeforeSnapshot, moneyAfterSnapshot)
     const headerConflict=reviewSaleHeaderQuote(body,sale,moneyAfterSnapshot,moneySettings,feeTaxPlan.outcome.taxUsd,{delivery_fee_usd:feePlan.feeAfterUsd,delivery_fee_paid_by:feePlan.payerAfter as 'customer'|'store'})
     if(headerConflict)return c.json(headerConflict,409)
     // The delivery header travels back with the money, exactly as the
@@ -5015,7 +5020,7 @@ app.post('/:id/amendments', async (c) => {
     // -- until something else forced a refetch.
     const response = {
       ...buildAmendmentResponsePayload({
-        saleId, sale, money, exchangeRate, stockMoved: false, unitsMoved: 0, stockSkipped, tax: feeTaxPlan.outcome,
+        saleId, sale, money, exchangeRate, stockMoved: false, unitsMoved: 0, stockSkipped, tax: feeTaxPlan.outcome, statusAfter,
       }, mutationStamp),
       deliveryFeeUsd: feePlan.feeAfterUsd,
       deliveryFeeKhr: receiptKhrFromUsd(feePlan.feeAfterUsd, exchangeRate),
@@ -5525,6 +5530,7 @@ app.post('/:id/amendments', async (c) => {
     taxPlan.outcome.taxUsd,
     Number(sale.delivery_fee_usd) || 0,
   )
+  const statusAfter = moveStatusWithTotal(sale, moneyBeforeSnapshot, moneyAfterSnapshot)
   const headerConflict=reviewSaleHeaderQuote(body,sale,moneyAfterSnapshot,moneySettings,taxPlan.outcome.taxUsd)
   if(headerConflict)return c.json(headerConflict,409)
   if (isLineUpdate || kind==='line_removed' || kind==='line_replaced') {
@@ -5569,7 +5575,7 @@ app.post('/:id/amendments', async (c) => {
   }
 
   const response = buildAmendmentResponsePayload({
-    saleId, sale, money, exchangeRate, stockMoved: movesStock, unitsMoved, stockSkipped, tax: taxPlan.outcome,
+    saleId, sale, money, exchangeRate, stockMoved: movesStock, unitsMoved, stockSkipped, tax: taxPlan.outcome, statusAfter,
   }, mutationStamp)
 
   // ---- One atomic batch: the line change, its stock, the sale's money, and
@@ -5750,7 +5756,7 @@ async function capturePrecisionBasket(db: ReturnType<typeof getDb>, sale: Record
 }
 
 function precisionRecordMoney(value: Record<string,unknown>): Record<string,unknown> {
-  return Object.fromEntries(['money_precision_version','calculated_total_usd','rounding_adjustment_usd']
+  return Object.fromEntries(['money_precision_version','calculated_total_usd','rounding_adjustment_usd','sale_status']
     .filter(key => Object.prototype.hasOwnProperty.call(value,key)).map(key => [key,value[key]]))
 }
 
@@ -6053,6 +6059,8 @@ function buildAmendmentResponsePayload(
     unitsMoved: number
     stockSkipped: boolean
     tax: AmendedTaxResult
+    /** Set only when the change moved the sale between Completed and Not Paid. */
+    statusAfter?: string | null
   },
   updatedAt: string | null,
 ): Record<string, unknown> {
@@ -6062,6 +6070,7 @@ function buildAmendmentResponsePayload(
     // reprint is a reprint -- settled by the owner on 2026-09-04. One sale,
     // one number, so no revenue report can count it twice.
     receiptNumber: input.sale.receipt_number ?? null,
+    ...(input.statusAfter ? { saleStatus: input.statusAfter } : {}),
     subtotalUsd: input.money.subtotalUsd,
     totalUsd: input.money.totalUsd,
     totalKhr: input.money.totalKhr,
@@ -7049,7 +7058,11 @@ app.get('/customer-report', async (c) => {
     db.prepare(`SELECT COUNT(*) AS total FROM sales s WHERE ${rowsWhere}`).get<{ total: number }>(rowsParams),
     db.prepare(`
       SELECT s.id, s.receipt_number, s.created_at, s.branch_name, ${saleStatusExpr('s.')} AS status,
-             COALESCE(s.total_usd, 0) AS total_usd
+             COALESCE(s.total_usd, 0) AS total_usd,
+             s.sale_status, s.status_before_return, s.return_state, s.delivery_pending, s.amount_paid_usd, s.amount_paid_khr, s.exchange_rate, s.money_precision_version,
+             s.calculated_total_usd, s.legacy_receipt_number, substr(s.client_request_id, 1, 13) AS client_request_id,
+             CASE WHEN s.return_state IS NOT NULL OR s.sale_status IN ('partial_return', 'returned') THEN (SELECT COALESCE(SUM(${returnDebtLoweredSql('r')}), 0) FROM returns r
+               WHERE r.sale_id = s.id AND COALESCE(r.status, 'completed') <> 'cancelled' AND COALESCE(r.return_scope, 'customer') = 'customer') ELSE 0 END AS return_owed_reduction_usd
       FROM sales s
       WHERE ${rowsWhere}
       ORDER BY s.created_at DESC, s.id DESC

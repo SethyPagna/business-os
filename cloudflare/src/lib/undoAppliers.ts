@@ -34,6 +34,7 @@ import {
   plannedLineFromRecord,
   saleLineKhrSnapshotStatement,
   saleMoneyUpdateStatement,
+  statusBeforeReplay,
   type SaleAddItemsReversal,
 } from './saleLineAddition'
 // S4-30: an undo/redo of an addition appends a compensating entry to the sale's
@@ -1833,7 +1834,7 @@ function saleAddItemsAuditStatement(
 }
 
 function salePrecisionLedgerFields(value: Record<string,unknown>): Record<string,unknown> {
-  return Object.fromEntries(['money_precision_version','calculated_total_usd','rounding_adjustment_usd']
+  return Object.fromEntries(['money_precision_version','calculated_total_usd','rounding_adjustment_usd','sale_status']
     .filter(key => Object.prototype.hasOwnProperty.call(value,key)).map(key => [key,value[key]]))
 }
 
@@ -1926,7 +1927,7 @@ async function replayAtomicSaleAddItems(
     snapshot: snapshotId,
     snapshotStatus: ctx.direction === 'undo' ? 'applied' : 'reversed',
     historyStatus: ctx.direction === 'undo' ? 'undoable' : 'redoable',
-    saleStatus: reversal.saleStatus,
+    saleStatus: statusBeforeReplay(ctx.direction, reversal),
     replaySale:currentHeaderJson,...(inlineBasket?{replayLines:currentLinesJson}:{replayLineCount:currentLines.length}),...lineage.params,
   }
   const memberGuards: string[] = []
@@ -4263,7 +4264,7 @@ const APPLIERS: Record<string, UndoApplierDef> = {
       // status the sale was in when the line was added -- a sale that has
       // since been cancelled has already had these units restored by the
       // cancellation, and undoing here would add them a second time.
-      if (String(sale.sale_status || 'completed') !== String(reversal.saleStatus)) {
+      if (String(sale.sale_status || 'completed') !== statusBeforeReplay(ctx.direction, reversal)) {
         throw new UndoConflictError("This sale's status changed after the items were added, so this can no longer be undone safely. Adjust the sale directly instead.", UNDO_RECORD_CHANGED_CODE)
       }
 

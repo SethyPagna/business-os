@@ -33,7 +33,8 @@ import { transformSync } from 'esbuild'
 
 import { saleStatusDestinations, saleStatusDisplay, saleStatusWords } from '../src/utils/saleStatusDisplay.ts'
 import { receiptTotalsFigures, returnOwedReductionUsd } from '../src/utils/receiptTotals.ts'
-import { subtractMoney4 } from '../src/utils/moneyPrecision.ts'
+import { subtractMoney4, sumMoney4 } from '../src/utils/moneyPrecision.ts'
+import { typedChangeUsd } from '../src/utils/salePayments.ts'
 import { configuredSettlementMethods, initialSettlementRows, recordedSettlementIssue } from '../src/components/sales/saleSettlement.ts'
 import { saleOwnExchangeRate, saleUsesSavedExchangeRate } from '../src/utils/saleMoneyV1.ts'
 import { CURRENCY } from '../src/constants.ts'
@@ -283,9 +284,9 @@ await check('the receipt and the sale detail owe $2, not $1', () => {
 await check('Record payment prefills the $2 still owed', () => {
   const start = detail.indexOf('  const settlementSnapshot = (selectedSale')
   const code = transformSync(detail.slice(start, detail.indexOf('  const [settlementSession, setSettlementSession]', start)), { loader: 'ts' }).code
-  const snapshot = new Function('settings', 'configuredSettlementMethods', 'saleUsesSavedExchangeRate', 'saleOwnExchangeRate', 'CURRENCY', 'initialSettlementRows', 'returnOwedReductionUsd', 'toNumber', 'subtractMoney4', 'recordedSettlementIssue', `${code}; return settlementSnapshot`)(
+  const snapshot = new Function('settings', 'configuredSettlementMethods', 'saleUsesSavedExchangeRate', 'saleOwnExchangeRate', 'CURRENCY', 'initialSettlementRows', 'returnOwedReductionUsd', 'toNumber', 'subtractMoney4', 'recordedSettlementIssue', 'sumMoney4', 'keptChangeUsd', `${code}; return settlementSnapshot`)(
     { pos_payment_methods: '["Cash"]' }, configuredSettlementMethods, saleUsesSavedExchangeRate, saleOwnExchangeRate, CURRENCY, initialSettlementRows, returnOwedReductionUsd,
-    (value: unknown) => Number.isFinite(Number(value)) ? Number(value) : 0, subtractMoney4, recordedSettlementIssue)
+    (value: unknown) => Number.isFinite(Number(value)) ? Number(value) : 0, subtractMoney4, recordedSettlementIssue, sumMoney4, typedChangeUsd)
   const rows = snapshot({ ...probe, payment_details: [{ method: 'Cash', amount_usd: 7, amount_khr: 0 }], payment_method: 'Cash' }).rows as Array<{ usd: string }>
   assert.equal(rows.at(-1)!.usd, '2.00', 'base: 1.00 -- settling it would leave the sale owing')
 })

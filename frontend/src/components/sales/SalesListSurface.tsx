@@ -1,6 +1,6 @@
 import { Fragment, Children, isValidElement, useEffect, type ReactNode, type ComponentProps, type RefObject } from 'react'
 import Printer from 'lucide-react/dist/esm/icons/printer.js'
-import StatusBadge from './StatusBadge.tsx'
+import StatusBadge, { StillOwed } from './StatusBadge.tsx'
 import { consumeLongPressClick, createLongPressHandlers, type LongPressState } from '../../utils/longPress.ts'
 import ColumnChooser from '../shared/ColumnChooser.tsx'
 import DayGroupHeader from '../shared/DayGroupHeader.tsx'
@@ -380,6 +380,7 @@ export default function SalesListSurface({
                               <td className="px-3 py-1.5 text-right">
                                 <div className={`font-semibold ${status === 'cancelled' ? 'line-through text-gray-400' : 'text-gray-900 dark:text-white'}`}>{fmtUSD(totalUsd)}</div>
                                 {totalKhr > 0 ? <div className="text-xs text-gray-400">{fmtKHR(totalKhr)}</div> : null}
+                                <StillOwed sale={sale} t={t} fmtUSD={fmtUSD} />
                               </td>
                               {cols.isVisible('items') ? <td className="hidden px-3 py-1.5 text-center text-gray-500 md:table-cell">{items.length}</td> : null}
                               <td className="w-10 px-1 py-1.5 text-right" onClick={(event) => event.stopPropagation()}>
@@ -570,6 +571,7 @@ export default function SalesListSurface({
                           <div className="flex-shrink-0 text-right">
                             <div className={`font-semibold ${status === 'cancelled' ? 'line-through text-gray-400' : 'text-gray-900 dark:text-white'}`}>{fmtUSD(totalUsd)}</div>
                             {totalKhr > 0 ? <div className="text-xs text-gray-400">{fmtKHR(totalKhr)}</div> : null}
+                            <StillOwed sale={sale} t={t} fmtUSD={fmtUSD} />
                             <button type="button" className="ml-auto mt-0.5 flex h-9 w-9 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-blue-600 dark:hover:bg-slate-800" aria-label={t('print') || 'Print'} title={t('print') || 'Print'} onClick={(event) => { event.stopPropagation(); setSelectedSale(sale) }}>
                               <Printer className="h-4 w-4" aria-hidden="true" />
                             </button>

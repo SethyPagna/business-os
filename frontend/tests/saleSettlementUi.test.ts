@@ -275,17 +275,18 @@ const pastBand = initialSettlementRows({
 })
 assert.equal(pastBand[1]?.usd, '0.03', 'past the riel rule the shortfall is prefilled, rounded up to a whole cent')
 // The editor's Outstanding row and the completion gate read the same answer.
-assert.match(editorSource, /const remaining = settlementOutstandingUsd\(rows, \{ totalUsd, exchangeRate, moneyPrecisionVersion \}\)/)
+assert.match(editorSource, /const due = \{ totalUsd: sumMoney4\(\[totalUsd, changeGivenUsd\]\), exchangeRate, moneyPrecisionVersion \}\s+const remaining = settlementOutstandingUsd\(rows, due\)/)
 assert.doesNotMatch(editorSource, /totalUsd - totals\.paidEquivalentUsd/, 'the float shortfall must not decide Outstanding')
 assert.match(modalSource, /<SaleSettlementEditor[\s\S]*?moneyPrecisionVersion=\{usesSavedExchangeRate \? 1 : 0\}/)
 // A return lowers what is owed by its debt part (owner, 29 Sep / 5-6 Oct 2026): the gate and the editor settle the
 // total less that part, as the Worker's settlement does (saleStatusTagsDisplay.test.ts runs it).
 assert.match(modalSource, /const payableUsd = totals\.owedReductionUsd > 0 \? subtractMoney4\(totalUsd, totals\.owedReductionUsd\) : totalUsd/)
-assert.match(modalSource, /settlementOutstandingUsd\(settlementRows, \{ totalUsd: payableUsd, exchangeRate: settlementSession\.exchangeRate, moneyPrecisionVersion: usesSavedExchangeRate \? 1 : 0 \}\) > 0/)
+assert.match(modalSource, /settlementOutstandingUsd\(settlementRows, \{ totalUsd: sumMoney4\(\[payableUsd, changeGivenUsd\]\), exchangeRate: settlementSession\.exchangeRate, moneyPrecisionVersion: usesSavedExchangeRate \? 1 : 0 \}\) > 0/)
 assert.match(modalSource, /<SaleSettlementEditor[\s\S]*?totalUsd=\{payableUsd\}/)
 assert.match(modalSource, /moneyPrecisionVersion: savedRate \? 1 : 0,\s*configuredMethods,/, 'the prefill reads the sale on the basis settlement checks')
 // The add-items projection of what is still owed reads the same kernel answer.
-assert.match(modalSource, /recordedSaleOutstandingUsd\(\{ \.\.\.sale, total_usd: projectedTotalUsd, exchange_rate: totals\.exchangeRate \}\)/)
+assert.match(modalSource, /recordedSaleOutstandingUsd\(\{ \.\.\.sale, total_usd: total, exchange_rate: totals\.exchangeRate \}\)/)
+assert.match(modalSource, /projectedOutstandingUsd = projectedTotalUsd == null \? null : owedAtTotalUsd\(projectedTotalUsd\)/)
 assert.doesNotMatch(modalSource, /projectedTotalUsd - totals\.paidTotalUsd/, 'the float shortfall must not decide the projected balance')
 assert.deepEqual(settlementTotals([
   { id: 'precision', method: 'Cash', usd: '1.005', khr: '' },

@@ -13,7 +13,7 @@
    "SELECT COUNT(*) AS total FROM sales s WHERE date(s.created_at, '+7 hours') >= ?1 AND s.created_at >= date(?1, "
   ],
   [
-   "6b9cb793385a",
+   "60c7869b685f",
    "SELECT s.id, s.receipt_number, s.created_at, s.branch_name, COALESCE(NULLIF(s.sale_status, ''), 'completed') A"
   ],
   [

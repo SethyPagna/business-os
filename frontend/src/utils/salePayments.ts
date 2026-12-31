@@ -6,7 +6,7 @@
 // that and drives BOTH copies through the same fixtures; cloudflare/scripts/test-sale-payments-pure.cjs
 // pins the answers themselves.
 //
-// INERT. Nothing imports this yet: no route writes an event (slices S3-S5 wire the readers and writers).
+// No route writes an event yet (slices S3-S5). In use: deriveSalePaymentState, when an edit moves a sale's total (Worker, lib/saleStatusAfterEdit.ts).
 //
 // Owner rulings (24 Oct 2026) this encodes:
 //   1. A part-paid sale stays Not Paid with a "Part paid" tag. There is no third status.
@@ -345,6 +345,18 @@ export function netPaymentTotals(events: readonly PaymentEventMoney[]): { paidUs
 export function salePartPaid(saleStatus: string, paidUsd: unknown, paidKhr: unknown): boolean {
   if (saleStatus !== NOT_PAID_STATUS) return false
   return financialCalculationUnits(Number(paidUsd) || 0) > 0n || financialCalculationUnits(Number(paidKhr) || 0) > 0n
+}
+
+/** A sale from the old system, by its receipt or the sales import's own request id. Its money is the old system's: the nightly query (ops/queries/health-sale-money.sql) leaves it out too. */
+export function isImportedSale(sale: { legacy_receipt_number?: unknown; client_request_id?: unknown }): boolean {
+  return !!sale.legacy_receipt_number || String(sale.client_request_id ?? '').startsWith('sales-import:')
+}
+
+/** Change the cashier typed, in dollars: it is known to have been handed over. Change the app worked out is 0 here. */
+export function typedChangeUsd(sale: { change_is_actual?: unknown; change_usd?: unknown; change_khr?: unknown; change_exchange_rate?: unknown; exchange_rate?: unknown }): number {
+  if (Number(sale.change_is_actual) !== 1) return 0
+  const khr = Number(sale.change_khr) || 0
+  return (Number(sale.change_usd) || 0) + (khr ? khr / (Number(sale.change_exchange_rate) || Number(sale.exchange_rate)) : 0)
 }
 
 export type PaymentStatusCause = 'creation' | 'payment' | 'amendment' | 'return'

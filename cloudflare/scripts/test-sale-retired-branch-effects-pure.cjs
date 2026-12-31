@@ -646,6 +646,12 @@ async function amend(world, w, body, redirect = null) {
         assert.ok(fees.changes > 0, `${name}: the historical fee is the one that differs`)
         expectedLedger = legacyCostLedger(scrub(ledgerSnapshot(historical.db)))
       }
+      if (/^add items|^amend increase$/.test(name)) {
+        // Declared difference (lib/saleStatusAfterEdit.ts): a paid sale that costs more afterwards is Not Paid for the rest.
+        const moved = historical.db.prepare("UPDATE sales SET sale_status='awaiting_payment' WHERE id=? AND sale_status='completed'").run([historical.saleId])
+        assert.equal(moved.changes, 1, `${name}: the historical status is the one that differs`)
+        expectedLedger = legacyCostLedger(scrub(ledgerSnapshot(historical.db)))
+      }
       assert.equal(legacyCostLedger(scrub(ledgerSnapshot(a.db, historical.db))), expectedLedger, `${name}: current route preserves the historical business ledger`)
       assert.equal(a.db.prepare("SELECT COUNT(*) n FROM inventory_movements WHERE addressed_branch_name IS NOT NULL").get().n, 0, `${name}: no provenance column is written`)
     }

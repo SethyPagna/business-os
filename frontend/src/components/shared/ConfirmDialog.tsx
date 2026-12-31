@@ -40,6 +40,8 @@ type ConfirmDialogProps = {
   /** Optional footnote (e.g. "You can undo this immediately after"). */
   note?: ReactNode
   confirmLabel?: ReactNode
+  /** A second way to confirm, before the first and as strong: both are one tap and neither is chosen for the person. */
+  otherConfirm?: { label: ReactNode; onConfirm: () => void }
   cancelLabel?: ReactNode
   /** Red banner + red confirm button, for destructive actions. */
   danger?: boolean
@@ -76,6 +78,7 @@ export default function ConfirmDialog({
   children,
   note,
   confirmLabel,
+  otherConfirm,
   cancelLabel,
   danger = false,
   working = false,
@@ -125,7 +128,7 @@ export default function ConfirmDialog({
           <dl className="divide-y divide-gray-100 rounded-lg border border-gray-200 dark:divide-gray-700/60 dark:border-gray-700">
             {items.map((item, index) => (
               <div key={index} className="flex items-start justify-between gap-3 px-3 py-2">
-                <dt className="min-w-0 max-w-[45%] break-words text-xs text-gray-500 dark:text-gray-400">{item.label}</dt>
+                <dt className="max-w-[45%] shrink-0 break-words text-xs text-gray-500 dark:text-gray-400">{item.label}</dt>
                 <dd className="min-w-0 break-words text-right font-medium text-gray-900 dark:text-gray-100">{item.value}</dd>
               </div>
             ))}
@@ -137,6 +140,9 @@ export default function ConfirmDialog({
         {note ? <p className="text-xs text-gray-500 dark:text-gray-400"><Sentences text={note} /></p> : null}
 
         <div className="sticky bottom-0 -mx-3 -mb-3 flex gap-3 border-t border-gray-200 bg-white px-3 pb-3 pt-4 sm:-mx-4 sm:-mb-4 sm:px-4 sm:pb-4 dark:border-gray-700 dark:bg-gray-800">
+          {otherConfirm ? (
+            <button type="button" onClick={otherConfirm.onConfirm} disabled={working || confirmDisabled} className={`${primaryActionClass} min-w-0 flex-1 break-words`}>{otherConfirm.label}</button>
+          ) : null}
           <button
             type="button"
             onClick={onConfirm}

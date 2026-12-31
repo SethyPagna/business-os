@@ -196,6 +196,26 @@ export function settlementOutstandingUsd(rows: readonly SettlementRow[], sale: {
   }
 }
 
+type SettledSale = Parameters<typeof settlementOutstandingUsd>[1]
+
+/** The dollars the rows still leave, as a payment field shows them: rounded UP to a cent, '' when nothing is left. */
+function restText(rows: readonly SettlementRow[], sale: SettledSale): string {
+  const rest = Math.ceil(settlementOutstandingUsd(rows, sale) * 100 - Number.EPSILON) / 100
+  return rest > 0 ? rest.toFixed(2) : ''
+}
+
+/**
+ * A tap on a payment method. The rest that was filled in and not touched moves to that method, so one tap pays it by bank; otherwise a row is added
+ * with what is still left. Before, the tap added an empty row beside the filled one, and the whole total was typed there on top of money already received.
+ */
+export function rowsWithMethod(rows: readonly SettlementRow[], method: string, sale: SettledSale, newId: string): SettlementRow[] {
+  const filled = rows.find((row) => row.id === 'settlement-new')
+  if (filled && filled.usd && !filled.khr && filled.usd === restText(rows.filter((row) => row !== filled), sale)) {
+    return rows.map((row) => row === filled ? { ...row, method } : row)
+  }
+  return [...rows, { id: newId, method, usd: restText(rows, sale), khr: '' }]
+}
+
 export function initialSettlementRows(input: {
   paymentDetails: unknown
   paymentMethod?: unknown
@@ -225,15 +245,9 @@ export function initialSettlementRows(input: {
   })
   // A tender inside the half-cent band owes nothing, so it gets no "$0.01"
   // row; a real shortfall is prefilled rounded UP to a whole cent.
-  const owed = settlementOutstandingUsd(rows, input)
-  const outstandingUsd = Math.ceil(owed * 100 - Number.EPSILON) / 100
-  if (outstandingUsd > 0 || rows.length === 0) {
-    rows.push({
-      id: 'settlement-new',
-      method: input.configuredMethods[0] || '',
-      usd: outstandingUsd > 0 ? outstandingUsd.toFixed(2) : '',
-      khr: '',
-    })
+  const rest = restText(rows, input)
+  if (rest || rows.length === 0) {
+    rows.push({ id: 'settlement-new', method: input.configuredMethods[0] || '', usd: rest, khr: '' })
   }
   return rows
 }

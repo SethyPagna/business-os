@@ -64,7 +64,7 @@ runTest('exchange payment: the same rows give the same answer before the money i
 })
 
 runTest('the settlement editor marks the riel field inline, translated, and only on the cash row', () => {
-  const editor = load('../src/components/sales/SaleSettlementEditor.tsx', { saleSettlement: require('../src/components/sales/saleSettlement.ts') }).default
+  const editor = load('../src/components/sales/SaleSettlementEditor.tsx', { saleSettlement: require('../src/components/sales/saleSettlement.ts'), moneyPrecision: require('../src/utils/moneyPrecision.ts') }).default
   const props = { configuredMethods: ['Cash', 'ABA'], exchangeRate: 4000, totalUsd: 9.99, moneyPrecisionVersion: 1, saving: false, error: '', recordedIssue: null,
     translate: (key: string, english: string, khmer?: string) => key === 'riel_cash_not_hundreds' ? `KM:${khmer}` : english, fmtUSD: String, fmtKHR: String, onChange: () => {} }
   const html = (rows: SettlementRow[], extra = {}) => render(React.createElement(editor, { ...props, rows, ...extra }))

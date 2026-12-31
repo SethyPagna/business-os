@@ -19,7 +19,7 @@ const cache = new Map()
 const actual = new Set(['schemaObjectProbe','loyaltyEligibility','businessMaintenanceGuard','offlineSaleOwnership','acquisitionCostAccess','courierCostAccess','actorSnapshot','movementBranchName',
   'db','permissions','saleBulkStatus','saleBulkUpdate','saleTransitions','saleTotals','sqlBinding',
   'productBatches','batchCode','salesStatus','saleStatusResolution','returnRefundSplit','conflictControl','searchMatch','financialPrecision',
-  'paymentMethodRegistry','paymentSettlement','saleSettlementAction','saleLineAddition','saleAmendments',
+  'paymentMethodRegistry','paymentSettlement','saleSettlementAction','saleLineAddition','saleStatusAfterEdit','salePayments','saleAmendments',
   'nativeSaleChange','deliveryAmounts','saleRecords','saleRecordEvents','saleCreationSnapshot',
   'moneyPrecision','saleMoneyPrecision','saleItemPricing','promotionRules','productMergeLineage','saleMutationHeaderQuote',
   'anonymousCustomer',
@@ -251,7 +251,7 @@ async function run() {
       delivery_fee_usd: 0, membership_discount_usd: 0, receipt_number: 'S-FX' },
     'completed', { ...request(), ...applied.body, exchangeRate: 4200, paymentMethod: 'ABA Bank',
       paymentDetailsJson: '[]', paymentCurrency: 'USD', amountPaidUsd: 2, amountPaidKhr: 0,
-      changeUsd: 0, changeKhr: 0, changeExchangeRate: 4000 },
+      changeUsd: 0, changeKhr: 0, changeExchangeRate: 4000 }, { payableUsd: 1.2346, correction: false },
   )
   assert.deepEqual(
     [preserved.exchange_rate,preserved.subtotal_khr,preserved.discount_khr,preserved.tax_khr,preserved.total_khr,
