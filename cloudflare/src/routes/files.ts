@@ -65,10 +65,10 @@ export function canWireProductImages(user: SessionUser): boolean {
 function maySeeStaffNames(user: SessionUser): boolean {
   return isAdminControlUser(user)
 }
-/** Product names belong to the pages that show products: Products, Inventory, Sales and the till. */
+/** Product names belong to the pages that show products, and to who keeps the pictures. */
 function maySeeProducts(user: SessionUser): boolean {
-  return canWireProductImages(user) || hasPermission(user, 'pos')
-    || (['products', 'inventory', 'sales'] as const).some((section) => getActionTier(user, section, 'view') !== 'none')
+  return hasFullLibraryAccess(user) || canWireProductImages(user) || hasPermission(user, 'pos')
+    || (['products', 'inventory', 'inventory_checks', 'sales', 'returns', 'branches'] as const).some((section) => getActionTier(user, section, 'view') !== 'none')
 }
 function withoutUploader<T extends object>(user: SessionUser, asset: T): T {
   return maySeeStaffNames(user) ? asset : { ...asset, created_by_id: null, created_by_name: null }
