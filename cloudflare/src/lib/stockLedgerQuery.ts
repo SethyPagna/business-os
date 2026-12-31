@@ -448,11 +448,11 @@ export function buildStockLedgerQuery(filters: StockLedgerFilters = {}, options:
     }
     if (options.filterSets) {
       // The code index names the products whose barcode or sku holds the text, and the LIKE keeps those with it in the barcode: no pass over every product, in this statement and again in the
-      // summary. It answers no text under three characters.
+      // summary. It answers no text under three characters and none with a NUL. Read from the index itself: a lookup of every hit in products would cost more than the pass for a common code.
       const codes = codeSearch ? [search, codeSearch] : [search]
-      const indexed = codes.every((text) => [...text].length >= 3)
+      const indexed = codes.every((text) => [...text].length >= 3 && !text.includes('\0'))
       if (indexed) params.searchCodes = codes.map((text) => `"${text.replace(/"/g, '""')}"`).join(' OR ')
-      sets.push(`ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE ${indexed ? 'id IN (SELECT rowid FROM products_fts_code WHERE products_fts_code MATCH @searchCodes) AND ' : ''}(${barcodeMatches.join(' OR ')}))`)
+      sets.push(`ledger_codes AS MATERIALIZED (SELECT ${indexed ? 'rowid AS id FROM products_fts_code WHERE products_fts_code MATCH @searchCodes AND ' : 'id FROM products WHERE '}(${barcodeMatches.join(' OR ')}))`)
       base.push(`(m.product_name LIKE @search ESCAPE '\\' OR m.product_id IN (SELECT id FROM ledger_codes))`)
     } else {
       base.push(`(${matches.join(' OR ')})`)

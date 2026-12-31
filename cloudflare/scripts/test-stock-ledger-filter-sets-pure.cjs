@@ -188,7 +188,7 @@ async function compare(modOn, filters, label) {
 const SEARCHES = {
   'name': 'Cream', 'name, two products': 'Fs ', 'barcode': '8802000000035', 'barcode part': '000005', 'barcode of an inactive product': '0000059', 'letters barcode': 'abc-lot',
   'snapshot name no longer on the product': 'Old Name', 'new name that no movement carries': 'New Name', 'deleted product name': 'Gone', 'khmer name': 'ក្រែម',
-  'khmer digits read as the barcode': '៨៨០២០០០០០០០៣៥', 'percent typed literally': '100%', 'underscore typed literally': 'Under_S', 'a lone percent': '%', 'one letter': 'a', 'matches nothing': 'zzzz-nothing', 'two letters of a barcode': 'bc', 'text in a sku only, nothing': 'SHELF-77', 'a double quote in a barcode': 'Q"9',
+  'khmer digits read as the barcode': '៨៨០២០០០០០០០៣៥', 'percent typed literally': '100%', 'underscore typed literally': 'Under_S', 'a lone percent': '%', 'one letter': 'a', 'matches nothing': 'zzzz-nothing', 'two letters of a barcode': 'bc', 'text in a sku only, nothing': 'SHELF-77', 'a double quote in a barcode': 'Q"9', 'a NUL inside, nothing': '880\u0000200',
 }
 const SUPPLIER_IDS = { 'wide supplier': 71, 'id and name-only lots': 72, 'same name, other id': 74, 'one lot': 73, 'no lots': 75, 'unknown supplier': 999 }
 const MATRIX = {}
@@ -315,8 +315,8 @@ async function main() {
     for (const typed of ['880', '៨៨០', 'a "b" c', '100%']) {
       const coded = kernel.buildStockLedgerQuery({ search: typed }, ON)
       const codedPlan = plan(coded.leanSummarySql, coded.params)
-      assert.match(codedPlan, /SEARCH products USING INTEGER PRIMARY KEY/, codedPlan)
-      assert.doesNotMatch(codedPlan, /SCAN products(\s|$)/, `${typed}: no pass over every product`)
+      assert.match(codedPlan, /SCAN products_fts_code VIRTUAL TABLE INDEX \d+:M/, codedPlan)
+      assert.doesNotMatch(codedPlan, /(SCAN|SEARCH) products(\s|$)/, `${typed}: neither a pass over every product nor a lookup of each hit`)
     }
     const pageParams = { limit: 25, offset: 0 }
     const supplierPage = plan(supplier.rowsSql, { ...supplier.params, ...pageParams })
@@ -336,8 +336,8 @@ async function main() {
   })
 
   const MUTANTS = {
-    'the id set takes active products only': (t) => t.replace("(${barcodeMatches.join(' OR ')}))`)", "is_active = 1 AND (${barcodeMatches.join(' OR ')}))`)"),
-    'the code index alone answers (a hit in the sku counts too)': (t) => t.replace("MATCH @searchCodes) AND ' : ''}(${barcodeMatches.join(' OR ')})", "MATCH @searchCodes) ' : `(${barcodeMatches.join(' OR ')})`}"),
+    'the id set takes active products only': (t) => t.replace("(${barcodeMatches.join(' OR ')}))`)", "rowid IN (SELECT id FROM products WHERE is_active = 1) AND (${barcodeMatches.join(' OR ')}))`)"),
+    'the code index alone answers (a hit in the sku counts too)': (t) => t.replace("MATCH @searchCodes AND ' : 'id FROM products WHERE '}(${barcodeMatches.join(' OR ')})", "MATCH @searchCodes' : `id FROM products WHERE (${barcodeMatches.join(' OR ')})`}"),
     'the code index is asked for the typed digits only, not the ASCII ones': (t) => t.replace('codes.map((text)', '[search].map((text)'),
     'the code index is asked for two letters, which it cannot answer': (t) => t.replace('[...text].length >= 3', '[...text].length >= 2'),
     'the supplier set misses a lot with no received date': (t) => t.replace('WHERE supplier_id = @supplierId\n', 'WHERE supplier_id = @supplierId AND received_at IS NOT NULL\n'),
