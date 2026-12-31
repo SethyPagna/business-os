@@ -25,8 +25,10 @@ const OPEN = [
 ]
 // Other ways of counting. The books never use them; books(acts, { id: true }) shows what the figures become, so that a difference can be named by its cause.
 const READINGS = [
-  { id: 'laterMoney', words: 'money for an older unpaid sale counts in the shift of the sale, not in the shift that takes it' },
+  { id: 'laterMoney', words: 'money for an older unpaid sale counts in the shift and on the day of the sale, not when it is taken' },
   { id: 'laterChange', words: 'change at a later payment is what was paid too much, not what the cashier says' },
+  { id: 'raisedLater', words: 'a sale that was paid in full and is raised later stays paid: what is missing is told nowhere, and counts as received' },
+  { id: 'changeCovers', words: 'a sale that is raised later is measured against the money handed over, also the part that was given back as change' },
   { id: 'grossAfterLines', words: 'gross sales are told after the discounts on lines, not before them' },
   { id: 'returnCancelledLater', words: 'a return that is cancelled later changes the shift of the return, not the shift of today' },
 ]
@@ -368,8 +370,18 @@ function openBooks(choices = {}) {
   /** Not paid: what the sale costs less what came back and what was paid; half a cent short is paid (paid-within-half-cent, unpaid-returns-and-riel-refunds). */
   function owed(sale) {
     if (sale.cancelled || !sale.notPaid) return 0
-    const left = totals(sale).payable - refunded(sale) - inUsd(sale.paid, sale.rate)
+    const left = missing(sale)
     return left <= 50 ? 0 : Math.round(left)
+  }
+  /** `settled`: what the sale cost when it was last paid in full. That much was taken and kept, whatever went back as change. */
+  const missing = (sale) => (sale.settled == null ? totals(sale).payable - refunded(sale) - inUsd(sale.paid, sale.rate) : totals(sale).payable - covering(sale) - sum(standing(sale), (back) => back.lowered))
+  const covering = (sale) => (sale.settled != null && choose.raisedLater ? totals(sale).payable : sale.settled == null || choose.changeCovers ? Math.max(sale.settled ?? 0, inUsd(sale.paid, sale.rate)) : sale.settled)
+  /** A sale is either not paid or completed (owner-answers-24-oct): raised above what was taken it is not paid for the rest, lowered to it it is paid again. */
+  const followTotal = (sale) => { if (sale.settled != null && !sale.cancelled) sale.notPaid = !choose.raisedLater && missing(sale) > 50 }
+  /** What the shop took for a sale above what it costs now: money that is the customer's. Five cents: change in riel is rounded to notes, at its own rate. */
+  function tooMuch(sale) {
+    const over = sum(takings.filter((row) => row.sale === sale && row.what !== 'refund'), (row) => row.usd + (row.khr * 1e4) / sale.rate) - totals(sale).payable
+    return sale.cancelled || over <= 500 ? 0 : Math.round(over)
   }
 
   // ------------------------------------------------ the drawer
@@ -400,6 +412,7 @@ function openBooks(choices = {}) {
     sale.lines = lines.map(newLine)
     sales.set(a.name, sale)
     if (sale.paid.length) takeMoney(sale, sale.paid, sale.change)
+    if (sale.paid.length && !sale.notPaid) sale.settled = totals(sale).payable
     if (sale.delivery) box('courier', -sale.delivery.courier, 0, { sale })
     return sale
   }
@@ -453,10 +466,10 @@ function openBooks(choices = {}) {
     sale.cancelled = null
   }
   /** What an Undo of a payment, a method or a customer gives back. */
-  const remember = (sale) => ({ member: sale.member, paid: [...sale.paid], change: sale.change, notPaid: sale.notPaid, cash: cash.filter((r) => r.sale === sale), takings: takings.filter((r) => r.sale === sale) })
+  const remember = (sale) => ({ member: sale.member, paid: [...sale.paid], change: sale.change, notPaid: sale.notPaid, settled: sale.settled, cash: cash.filter((r) => r.sale === sale), takings: takings.filter((r) => r.sale === sale) })
   function recall(sale, was) {
     for (const [list, rows] of [[cash, was.cash], [takings, was.takings]]) { for (const row of list.filter((r) => r.sale === sale)) list.splice(list.indexOf(row), 1); list.push(...rows) }
-    Object.assign(sale, { member: was.member, paid: was.paid, change: was.change, notPaid: was.notPaid })
+    Object.assign(sale, { member: was.member, paid: was.paid, change: was.change, notPaid: was.notPaid, settled: was.settled })
   }
   function loss(a, product, place, moves, why, name) {
     const units = -sum(moves, (m) => m.units)
@@ -471,8 +484,8 @@ function openBooks(choices = {}) {
     taxSetting() {},
     rate(a) { rate = a.main; changeRate = a.change },
     sell(a) { newSale(a, a.lines) },
-    pay(a) { const sale = saleOf(a.sale), before = remember(sale); sale.paid.push(...a.paid); sale.change = a.change ?? null; sale.notPaid = false; const today = sale.shift === open; if (choose.laterChange) sale.change = a.change = null; takeMoney(sale, a.paid, a.change); if (!today && choose.laterMoney) cash.pop(); return { before } }, // owner-answers-21-oct: the shift that takes the money
-    correctPayment(a) { const sale = saleOf(a.sale); forgetMoney(sale); sale.paid = [...a.paid]; sale.change = a.change ?? null; takeMoney(sale, a.paid, a.change) },
+    pay(a) { const sale = saleOf(a.sale), before = remember(sale); sale.paid.push(...a.paid); sale.change = a.change ?? null; sale.notPaid = false; sale.settled = totals(sale).payable; const today = sale.shift === open; if (choose.laterChange) sale.change = a.change = null; takeMoney(sale, a.paid, a.change); if (!today && choose.laterMoney) cash.pop(); return { before } }, // owner-answers-21-oct: the shift that takes the money
+    correctPayment(a) { const sale = saleOf(a.sale); forgetMoney(sale); sale.paid = [...a.paid]; sale.change = a.change ?? null; sale.settled = totals(sale).payable; takeMoney(sale, a.paid, a.change) },
     changeMethod(a) { const sale = saleOf(a.sale), before = remember(sale), old = sale.paid; sale.paid = old.map((row) => (row[0] === a.from ? [a.to, ...row.slice(1)] : row)); forgetMoney(sale); takeMoney(sale, sale.paid, sale.change); return { before } },
     changeMember(a) { const sale = saleOf(a.sale), before = remember(sale); sale.member = a.to; return { before } },
     correct(a) {
@@ -501,7 +514,7 @@ function openBooks(choices = {}) {
       const back = goodsBack(a), sale = newSale({ name: a.name, by: a.by, member: back.sale.member }, a.takes, { rate: back.sale.rate }) // decided: the return and the sale that comes out of it have one rate
       const cost = totals(sale).payable, paid = sum(a.paid ?? [], (row) => u4(row[1]))
       takings.push({ at: now, sale, what: 'Cash', usd: cost, khr: 0 })
-      sale.paid = [['Cash', cost / 1e4, 0]]; sale.exchangeOf = back
+      sale.paid = [['Cash', cost / 1e4, 0]]; sale.exchangeOf = back; sale.settled = cost
       box('sales', cost, 0, { sale })
       if (cost - back.usd + back.lowered !== paid - (a.refund ? back.usd - cost : 0)) throw new Error(`${a.name}: the diary pays ${paid / 1e4} for a difference of ${(cost - back.usd) / 1e4}`)
     },
@@ -517,7 +530,7 @@ function openBooks(choices = {}) {
       const taken = [...sales.values()].find((sale) => sale.exchangeOf === back)
       if (taken) { // the credit of the goods that came back was never money: the goods taken for it are not paid to that part (owner-answers-22-oct item 6)
         const credit = back.usd - back.lowered, own = (list, what) => list.find((r) => r.sale === taken && what(r))
-        taken.paid = [['Cash', (totals(taken).payable - credit) / 1e4, 0]]; taken.notPaid = true
+        taken.paid = [['Cash', (totals(taken).payable - credit) / 1e4, 0]]; taken.notPaid = true; taken.settled = null
         own(cash, (r) => r.kind === 'sales').usd -= credit; own(takings, (r) => r.what === 'Cash').usd -= credit
         for (const later of standing(taken)) { const less = Math.min(credit, later.cash.usd); later.lowered += less; later.cash.usd -= less; own(cash, (r) => r.kind === 'refund').usd += less; own(takings, (r) => r.what === 'refund').usd += less }
         const paidOut = cash.find((r) => r.sale === back.sale && r.kind === 'refund' && r.by === back.name)
@@ -605,6 +618,7 @@ function openBooks(choices = {}) {
     doing = a.name ?? `${a.act} ${a.sale ?? ''}`.trim()
     if (a.at) now = a.at.length === 16 ? `${a.at}:00` : a.at
     const kept = WRITE[a.act](a) ?? {}
+    for (const sale of sales.values()) followTotal(sale)
     if (a.name && !['openShift', 'closeShift'].includes(a.act)) done.set(a.name, { ...a, ...kept, kept: a.kept })
   }
 
@@ -659,14 +673,14 @@ function openBooks(choices = {}) {
     // An expense belongs to the day written on it; in a shift it is the money that left the drawer then. Dollars and riel are never mixed (money-exchange-rates-and-rounding).
     const spent = here && !cashier ? expenses.filter((row) => asked(row) && (span ? within(row.at) : row.day >= from && row.day <= to)) : []
     f.expenses = { count: spent.length, usd: sum(spent, (row) => row.usd), khr: sum(spent, (row) => row.khr) }
-    f.owed = of(owed)
+    f.owed = of(owed); f.tooMuch = of(tooMuch)
     f.owedBy = Object.fromEntries([MEMBER_ONE, MEMBER_TWO].map((member) => [member, sum(mine.filter((sale) => sale.member === member), owed)]))
     // What the sales of the period brought in: paid less change and less money given back, in dollars at the rate of each sale.
-    const kept = (sale) => Math.min(inUsd(sale.paid, sale.rate), totals(sale).payable) - sum(standing(sale), (back) => back.usd - back.lowered)
+    const kept = (sale) => Math.min(covering(sale), totals(sale).payable) - sum(standing(sale), (back) => back.usd - back.lowered)
     f.collected = Math.round(of(kept))
     // The money itself on the day it changed hands, dollars and riel apart (owner-answers-27-oct item 16); the money of a cancelled sale was handed back.
     f.received = {}
-    for (const row of takings) if (here && asked(row.sale) && !row.sale.cancelled && !row.back?.cancelled && within(row.at) && (!cashier || row.sale.cashier === cashier)) { const r = (f.received[row.what] ??= { usd: 0, khr: 0 }); r.usd += row.usd; r.khr += row.khr }
+    for (const row of takings) if (here && asked(row.sale) && !row.sale.cancelled && !row.back?.cancelled && (choose.laterMoney ? mine.includes(row.sale) : within(row.at)) && (!cashier || row.sale.cashier === cashier)) { const r = (f.received[row.what] ??= { usd: 0, khr: 0 }); r.usd += row.usd; r.khr += row.khr }
     if (choose.collectedDay === 'paid') f.collected = Math.round(sum(takings.filter((row) => here && asked(row.sale) && !row.sale.cancelled && !row.back?.cancelled && within(row.at) && (!cashier || row.sale.cashier === cashier)), (row) => row.usd + (row.khr * 1e4) / row.sale.rate))
     f.byMethod = {}
     for (const sale of mine) for (const [method, share] of methodShares(sale)) { const m = (f.byMethod[method] ??= { sales: 0, revenue: 0, collected: 0 }); m.sales += 1; m.collected += Math.round(kept(sale) * share); m.revenue += Math.round(revenue(sale) * share) }
@@ -713,7 +727,7 @@ function openBooks(choices = {}) {
     }
     return { earned, used, balance: earned - used }
   }
-  return { write, figures, stock, stockValue, points, drawer: drawerOf, drawerRows, costNow, totals: (name) => totals(sales.get(name)), sales, backs, shifts, losses, products, shelf, owed: (name) => owed(sales.get(name)), backWorth: (name) => backWorth(sales.get(name)), choose, parcels, rate: () => ({ rate, changeRate }) }
+  return { write, figures, stock, stockValue, points, drawer: drawerOf, drawerRows, costNow, totals: (name) => totals(sales.get(name)), sales, backs, shifts, losses, products, shelf, owed: (name) => owed(sales.get(name)), tooMuch: (name) => tooMuch(sales.get(name)), backWorth: (name) => backWorth(sales.get(name)), choose, parcels, rate: () => ({ rate, changeRate }) }
 }
 /** What a promotion takes off a line of its product: a part of the price or an amount, for each unit, for the line, or for one unit of every full group ("buy 2, get the next for less"). */
 const partOf = (amount, percent) => nearest(amount * percent * 100, 10000)

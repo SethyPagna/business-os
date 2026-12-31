@@ -3,13 +3,14 @@
 // and what the rules leave open). Synthetic data only.
 //
 //   node scripts/test-exact-one-figure-pure.cjs                 everything
-//   node scripts/test-exact-one-figure-pure.cjs --part=pages    one part: acts, pages, receipts, messages, controls, back
+//   node scripts/test-exact-one-figure-pure.cjs --part=pages    one part: acts, pages, receipts, messages, later, controls, back
 //   node scripts/test-exact-one-figure-pure.cjs --all           also prints the figures that are counted another way
 //
 //   acts      after every act: units per product, branch and received date, and every price, discount, total and refund the shop stored for a sale
 //   pages     at the end: each day, two days across midnight, the months, all time, each shift, each cashier (the table PLACES: add a line to add a place)
 //   receipts  the totals the page prints for each sale
 //   messages  what the shop's Telegram bot answers for each day and each shift
+//   later     a paid sale that is raised, lowered or paid too much afterwards: what is owed, what the shop holds too much, and what came into the drawer and the bank
 //   controls  a wrong total, a sale counted in two days and a missing refund are each reported
 //   back      an act and its opposite leave every figure of every page as it was
 //
@@ -44,7 +45,7 @@ function library(acts, right = null) {
 function causesOf(theirs, figure) {
   const plain = figure([]), lead = OTHERS.filter((o) => figure([o]) !== plain)
   for (const o of lead) if (figure([o]) === theirs) return [o]
-  for (const [i, a] of lead.entries()) for (const b of lead.slice(i + 1)) if (figure([a, b]) === theirs) return [a, b]
+  for (const a of lead) for (const b of OTHERS) if (b !== a && figure([a, b]) === theirs) return [a, b] // b may show only once a is taken
   return lead.length > 2 && figure(lead) === theirs ? lead : null
 }
 const difference = (where, field, how, theirs, ours, made, cause) => ({ where, field, theirs: how.show(theirs), ours: how.show(ours), made, cause: cause?.map((c) => c.id) ?? null })
@@ -144,6 +145,8 @@ function told(section, label, what, instead) {
   step.line = `${section}: ${label}`; step.toString = () => `=> ${section}: ${label} (${what})`
   return step
 }
+/** What came in on the days it changed hands: notes less change (money given back has its own line), and what came by bank as it was written down. */
+const CASH = ['Cash', 'change'], BANK = ['ABA'], came = (f, money, rows) => rows.reduce((n, row) => n + (f.received[row]?.[money] ?? 0), 0)
 const SAME_IN_BOTH = [
   [[told('Invoices', 'Total', 'cancelled')], 'count', (f) => f.cancelled], [[told('Sales', 'Revenue', 'usd')], 'cents', (f) => f.revenue], [[told('Sales', 'Revenue (paid only)', 'usd', 'Revenue')], 'cents', (f) => f.revenue - f.notPaidRevenue],
   [[told('Sales', 'Profit', 'usd')], 'cents', (f) => f.profit], [[told('Sales', 'Profit (paid only)', 'usd', 'Profit')], 'cents', (f) => f.profit - f.notPaidProfit], [[told('Sales', 'Delivery fee', 'usd')], 'cents', (f) => f.delivery],
@@ -158,6 +161,7 @@ const MESSAGES = [
     [[told('Sales', 'Total discount', 'usd')], 'cents', (f) => f.discounts], [[told('Sales', 'Still owed', 'usd')], 'cents', (f) => f.owed],
     [[told('Returns', 'Total', 'first')], 'count', (f) => f.returns.count], [[told('Returns', 'Total', 'usd')], 'cents', (f) => f.returns.usd], [[told('Returns', 'Items returned', 'first')], 'count', (f) => f.returns.units],
     ...each(['clerk', 'admin'], (cashier) => [[[told('Cashiers', cashier, 'first')], 'count', (f, own, w) => own.figures({ ...w, cashier }).sales], [[told('Cashiers', cashier, 'usd')], 'exact', (f, own, w) => own.figures({ ...w, cashier }).revenue]]),
+    [[told('Received', 'Dollars', 'usd')], 'cents', (f) => came(f, 'usd', CASH)], [[told('Received', 'Riel', 'khr')], 'riel', (f) => came(f, 'khr', CASH)], [[told('Received', 'Bank', 'usd')], 'cents', (f) => came(f, 'usd', BANK)],
     [[told('Branches', 'Shop', 'usd')], 'exact', (f, own, w) => own.figures({ ...w, branch: 'Shop' }).revenue], [[told('Compare', 'Yesterday', 'usd')], 'cents', (f, own, w) => own.figures({ from: dayBefore(w.from), to: dayBefore(w.from) }).revenue]] },
   { url: (w) => `/shift ${ACTS.find((a) => a.act === 'openShift' && a.name === w.shift).at.slice(0, 10)}`, windows: ['shifts'], fields: [...SAME_IN_BOTH, [[told('Invoices', 'Total', 'first')], 'count', (f) => f.shiftSales],
     [[told('Sales', 'Gross sales', 'usd')], 'cents', (f) => (f.discounts ? f.beforeDiscounts : 0)],
@@ -488,6 +492,31 @@ async function thereAndBack(shop, only) {
   return { found, figures, pairs: PAIRS.length }
 }
 
+// ---------------------------------------------------------------- a sale that was paid, and what is changed afterwards
+// Each starts from the finished shop, on Saturday 2 January 2027 with shift 6 open. The sale is Z: 2 at 13.00 and 3 at 0.35, together 27.05; `owed` and `tooMuch` are worked out by hand here, a check of the books themselves.
+const LATER = [
+  { name: 'paid, then raised', acts: [Z, { act: 'correct', sale: 'Z', line: 2, price: 5 }], owed: 13.95, tooMuch: 0 },
+  { name: 'paid with change, then raised by less than the change', acts: [{ ...Z, paid: [['Cash', 40, 0]], change: [12.95, 0] }, { act: 'correct', sale: 'Z', line: 2, price: 4 }], owed: 10.95, tooMuch: 0 },
+  { name: 'paid, raised and lowered again', acts: [Z, { act: 'correct', sale: 'Z', line: 2, price: 5 }, { act: 'correct', sale: 'Z', line: 2, price: 0.35 }], owed: 0, tooMuch: 0 },
+  { name: 'paid, then lowered', acts: [Z, { act: 'correct', sale: 'Z', line: 1, fewer: 1 }], owed: 0, tooMuch: 13 },
+  { name: 'ten times the total by bank', acts: [{ ...Z, paid: [['ABA', 270.5, 0]] }], owed: 0, tooMuch: 243.45 },
+  { name: 'more by bank, the rest given back in cash', acts: [{ ...Z, paid: [['ABA', 30, 0]], change: [2.95, 0] }], owed: 0, tooMuch: 0 },
+]
+async function changedLater(shop) {
+  const found = [], here = (w) => w.name === '2027-01-02' || w.name === 'shift 6'
+  let figures = 0
+  for (const { name, acts, ...hand } of LATER) await aside(shop, async () => {
+    const more = minutes(acts, 0), all = [...ACTS, ...more], own = library(all).right
+    for (const act of more) await perform(shop, act)
+    shop.at(END); withBot(shop.world)
+    for (const [what, usd] of Object.entries(hand)) assert.ok(Math.abs(own[what]('Z') - usd * 1e4) <= 1, `${name}: the books say ${own[what]('Z') / 1e4} ${what}, by hand it is ${usd}`)
+    const stored = compareSales(shop, all, ['Z'], ''), pages = await comparePages(shop, all, { only: here }), messages = await comparePages(shop, all, { only: here, places: MESSAGES })
+    figures += stored.figures + pages.figures + messages.figures
+    for (const d of [...stored.found, ...pages.found, ...messages.found]) found.push({ ...d, where: `${name}: ${d.where}` })
+  })
+  return { found, figures, cases: LATER.length }
+}
+
 // ---------------------------------------------------------------- the report
 function report(found, all) {
   const loud = found.filter((d) => !d.cause), by = new Map()
@@ -514,6 +543,7 @@ async function main(shop, { part, all, only } = {}) {
       found.push(...messages.found); said.push(`${messages.places} messages, ${messages.figures} figures`)
       for (const { fields } of MESSAGES) for (const [[step]] of fields) assert.ok(LINES_SEEN.has(step.line), `no message says ${step.line}`)
     }
+    if (wants('later')) { const later = await changedLater(shop); found.push(...later.found); said.push(`${later.cases} changes after payment, ${later.figures} figures`) }
     if (wants('controls')) { await controls(shop); said.push(`${PLANTS.length} controls`) }
     if (wants('back')) { const back = await thereAndBack(shop, only); found.push(...back.found); said.push(`${back.pairs} pairs there and back, ${back.figures} figures`) }
   })
