@@ -124,6 +124,25 @@ function seedLot(sqlite, { supplierName = null, supplierId = null } = {}) {
   const retry = await subject.applyUnifiedStockAdd(db, input)
   assert.strictEqual(first.alreadyApplied, false)
   assert.strictEqual(retry.alreadyApplied, true)
+  // Two lots of one day and one cost: the row that names one of them lands on that one, and brings its supplier.
+  const named = setup()
+  for (const [key, code, number, supplier, day, cost] of [[' receipt:first', 'LOT A', 1, 'Bong Long', '2026-08-27', 5], [' receipt:second', 'LOT B', 2, 'Srey Now', '2026-08-27', 5], ['lot d', 'LOT D', 3, 'Srey Now', '2026-08-20', 5], ['lot e', 'LOT E', 4, 'Srey Now', '2026-08-27', 7]]) {
+    named.sqlite.prepare(`INSERT INTO product_batches (variant_product_id, batch_key, lot_code, received_at, is_active, batch_number, supplier_name, unit_cost_usd) VALUES (10, ?, ?, ?, 1, ?, ?, ?)`).run(key, code, day, number, supplier, cost)
+  }
+  const landed = async (rowNumber, extra) => {
+    const before = named.sqlite.prepare('SELECT batch_id, quantity FROM branch_batch_stock').all()
+    await subject.applyUnifiedStockAdd(named.db, { ...input, rowNumber, ...extra })
+    const changed = named.sqlite.prepare('SELECT s.batch_id, s.quantity, b.lot_code FROM branch_batch_stock s JOIN product_batches b ON b.id = s.batch_id').all()
+      .filter((row) => (before.find((old) => old.batch_id === row.batch_id)?.quantity ?? 0) !== row.quantity)
+    assert.equal(changed.length, 1); assert.equal(named.sqlite.prepare('SELECT batch_id FROM inventory_movements ORDER BY id DESC').get().batch_id, changed[0].batch_id)
+    return changed[0].lot_code
+  }
+  assert.equal(await landed(1, { batchLabel: 'LOT B' }), 'LOT B', 'the named lot is meant, not the first of its day and cost')
+  assert.equal(await landed(2, { batchLabel: ' lot   b ', supplierName: '' }), 'LOT B', 'however it is spelled, and its own supplier answers for the row')
+  assert.equal(await landed(3, { batchLabel: 'LOT A' }), 'LOT A')
+  for (const [row, batchLabel] of [[4, 'LOT C'], [5, null], [6, ''], [7, 'LOT D'], [8, 'LOT E']]) {
+    assert.equal(await landed(row, { batchLabel }), 'LOT A', `${batchLabel}: no such lot on this day at this cost, so the day and the cost choose as before`)
+  }
   const concurrent = setup()
   await Promise.all([subject.applyUnifiedStockAdd(concurrent.db, input),
     subject.applyUnifiedStockAdd(concurrent.db, { ...input, rowNumber: 3, costPriceUsd: 7 })])
