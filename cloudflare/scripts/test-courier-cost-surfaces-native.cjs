@@ -308,6 +308,11 @@ async function main() {
     wrote('amend (fee change)', 'admin', await H.amendSale(h, idC, { ...feeChange2, client_request_id: 'ccs-c-fee-admin' }))
     wrote('amend (fee change)', 'amender', await H.amendSale(h, idC, { ...feeChange2, delivery_fee_usd: 2.75, client_request_id: 'ccs-c-fee-amender' }, 'amender fee change', amender))
     const staffAmend = await H.amendSale(h, idC, { ...feeChange2, delivery_fee_usd: 3, client_request_id: 'ccs-c-fee-staff' }, 'staff fee change', staff)
+    // The added items made the paid sale Not Paid (owner, 24 Oct 2026); its status moves on once the rest is paid.
+    const raised = await h.db.prepare('SELECT sale_status, total_usd FROM sales WHERE id=?').bind(idC).first()
+    assert.equal(raised.sale_status, 'awaiting_payment')
+    wrote('pay the rest', 'staff', await h.call('PATCH', `/api/sales/${idC}/status`, { sale_status: 'completed', client_request_id: 'ccs-c-pay-staff', expected_exchange_rate: 4000,
+      payment_details: [12, Math.round((raised.total_usd - 12) * 100) / 100].map(amount_usd => ({ method: 'Cash', amount_usd, amount_khr: 0 })) }, 'staff pays the rest', { cookie: staff }))
     wrote('status change', 'staff', await h.call('PATCH', `/api/sales/${idC}/status`, { sale_status: 'awaiting_delivery', client_request_id: 'ccs-c-status-staff' }, 'staff status', { cookie: staff }))
     const writeOf = (path, who) => writes.find(entry => entry.path === path && entry.who === who)
 
@@ -323,7 +328,7 @@ async function main() {
       assert.equal(got.status, 200, `staff-on create answered ${got.status}`)
       assert.ok(got.hits.length > 0)
     })
-    for (const path of ['create', 'create replay', 'create-receipt (GET)', 'add items', 'status change']) {
+    for (const path of ['create', 'create replay', 'create-receipt (GET)', 'add items', 'pay the rest', 'status change']) {
       r.check(`a staff account with the permission off cannot read the courier cost on the ${path} response`, () => {
         const got = writeOf(path, 'staff')
         assert.equal(got.status, 200, `staff ${path} answered ${got.status}`)
