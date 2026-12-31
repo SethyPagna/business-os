@@ -65,6 +65,11 @@ export function getAuditLogs(params: AuditLogParams = {}): Promise<unknown> {
   )
 }
 
+/** One page for an export: the server's answer alone, never the rows this device happens to hold. */
+export function readAuditLogPage(params: AuditLogParams, signal: AbortSignal): Promise<unknown> {
+  return apiFetch('GET', appendQuery('/api/system/audit-logs', buildQueryString(params)), undefined, undefined, { signal })
+}
+
 /**
  * ONE record's own audit trail -- the rows for this product, this customer,
  * this supplier -- for the per-record Records / Field history floats.
