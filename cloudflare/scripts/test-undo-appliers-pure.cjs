@@ -213,6 +213,7 @@ const undoAppliers = loadModule('lib/undoAppliers.ts', (id) => {
       restoredUnits: lines[0].heldUnits,
     }) : ({ statements: [], restoredUnits: 0 }),
     plannedLineFromRecord: (record) => record,
+    statusBeforeReplay: (_direction, reversal) => reversal.saleStatus,
     saleMoneyUpdateStatement: (saleId, money) => exerciseAtomicSaleItems
       ? { sql: 'UPDATE sales SET total_usd=@total WHERE id=@saleId', params: { saleId, total: money.total_usd } }
       : { sql: 'SELECT 1', params: {} },

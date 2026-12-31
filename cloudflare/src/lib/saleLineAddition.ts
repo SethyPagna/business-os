@@ -595,6 +595,11 @@ export type SaleAddItemsReversal = {
   lines: AddedSaleLineRecord[]
 }
 
+/** The status a replay must find: Undo what the addition left, Redo what Undo put back. A snapshot without one never moved the status. */
+export function statusBeforeReplay(direction: 'undo' | 'redo', reversal: Pick<SaleAddItemsReversal, 'saleStatus' | 'moneyBefore' | 'moneyAfter'>): string {
+  return (direction === 'undo' ? reversal.moneyAfter : reversal.moneyBefore).sale_status ?? reversal.saleStatus
+}
+
 /** The one UPDATE that writes a money snapshot back onto the sale row. */
 export function saleMoneyUpdateStatement(saleId: number | string, money: SaleMoneySnapshot): StockStatement {
   const hasPrecision = Object.prototype.hasOwnProperty.call(money, 'money_precision_version')

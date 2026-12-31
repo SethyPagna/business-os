@@ -19,7 +19,7 @@ const cache = new Map()
 const actual = new Set(['schemaObjectProbe','loyaltyEligibility','businessMaintenanceGuard','offlineSaleOwnership','acquisitionCostAccess','courierCostAccess','actorSnapshot','movementBranchName',
   'db','permissions','saleBulkStatus','saleBulkUpdate','saleTransitions','saleTotals','sqlBinding',
   'productBatches','batchCode','salesStatus','saleStatusResolution','returnRefundSplit','conflictControl','searchMatch','financialPrecision',
-  'paymentMethodRegistry','paymentSettlement','saleSettlementAction','saleLineAddition','saleAmendments',
+  'paymentMethodRegistry','paymentSettlement','saleSettlementAction','saleLineAddition','saleStatusAfterEdit','salePayments','saleAmendments',
   'nativeSaleChange','deliveryAmounts','saleRecords','saleRecordEvents','saleCreationSnapshot',
   'moneyPrecision','saleMoneyPrecision','saleItemPricing','promotionRules','productMergeLineage','saleMutationHeaderQuote',
   'anonymousCustomer',

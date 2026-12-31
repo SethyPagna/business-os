@@ -5,8 +5,7 @@ import { deriveSalePaymentState } from './salePayments'
 import { NOT_PAID_STATUS, saleStoredState } from './saleStatusResolution'
 
 type SaleRow = Parameters<typeof deriveSalePaymentState>[0]['sale'] & { amount_paid_usd?: unknown; amount_paid_khr?: unknown }
-export type SaleStatusSnapshot = { sale_status?: string; delivery_pending?: 0 | 1 }
-type MoneySnapshot = SaleStatusSnapshot & { total_usd: number; exchange_rate?: number | null }
+type MoneySnapshot = { sale_status?: string; delivery_pending?: 0 | 1; total_usd: number; exchange_rate?: number | null }
 
 /** The status the sale takes with `total`, or null when it keeps its own. Money that cannot be read moves nothing. */
 function statusForTotal(sale: SaleRow, after: MoneySnapshot): string | null {
@@ -32,12 +31,4 @@ export function moveStatusWithTotal(sale: SaleRow, before: MoneySnapshot, after:
   Object.assign(before, { sale_status: String(sale.sale_status || 'completed'), delivery_pending: Number(sale.delivery_pending) === 1 ? 1 : 0 })
   Object.assign(after, { sale_status: status, delivery_pending: saleStoredState(sale).deliveryPending ? 1 : 0 })
   return status
-}
-
-/** The status a replay must find: Undo what the edit left, Redo what Undo put back. A snapshot without one never moved the status. */
-export function statusBeforeReplay(
-  direction: 'undo' | 'redo',
-  reversal: { saleStatus: string; moneyBefore: SaleStatusSnapshot; moneyAfter: SaleStatusSnapshot },
-): string {
-  return (direction === 'undo' ? reversal.moneyAfter : reversal.moneyBefore).sale_status ?? reversal.saleStatus
 }
