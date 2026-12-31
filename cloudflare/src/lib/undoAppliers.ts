@@ -41,6 +41,7 @@ import {
 // it rather than around it. Never a rewrite -- migration 0115's triggers refuse
 // that outright.
 import { amendmentEntryStatement } from './saleAmendments'
+import { statusBeforeReplay } from './saleStatusAfterEdit'
 import { replaySaleBulkStatus } from './saleBulkStatus'
 import { BULK_CUSTOMER_UPDATE_KIND, BULK_UPDATE_KIND, MULTI_CUSTOMER_UPDATE_KIND, SINGLE_CUSTOMER_UPDATE_KIND, SINGLE_DELIVERY_UPDATE_KIND, UNDO_SALE_WINDOW_CLOSED_CODE, closedSaleEditWindow, replaySaleBulkUpdate } from './saleBulkUpdate'
 import { RETURN_BULK_ACTION_KIND, replayReturnBulkAction, type ReturnBulkQueryBudget } from './returnBulkAction'
@@ -1832,7 +1833,7 @@ function saleAddItemsAuditStatement(
 }
 
 function salePrecisionLedgerFields(value: Record<string,unknown>): Record<string,unknown> {
-  return Object.fromEntries(['money_precision_version','calculated_total_usd','rounding_adjustment_usd']
+  return Object.fromEntries(['money_precision_version','calculated_total_usd','rounding_adjustment_usd','sale_status']
     .filter(key => Object.prototype.hasOwnProperty.call(value,key)).map(key => [key,value[key]]))
 }
 
@@ -1925,7 +1926,7 @@ async function replayAtomicSaleAddItems(
     snapshot: snapshotId,
     snapshotStatus: ctx.direction === 'undo' ? 'applied' : 'reversed',
     historyStatus: ctx.direction === 'undo' ? 'undoable' : 'redoable',
-    saleStatus: reversal.saleStatus,
+    saleStatus: statusBeforeReplay(ctx.direction, reversal),
     replaySale:currentHeaderJson,...(inlineBasket?{replayLines:currentLinesJson}:{replayLineCount:currentLines.length}),...lineage.params,
   }
   const memberGuards: string[] = []
@@ -4261,7 +4262,7 @@ const APPLIERS: Record<string, UndoApplierDef> = {
       // status the sale was in when the line was added -- a sale that has
       // since been cancelled has already had these units restored by the
       // cancellation, and undoing here would add them a second time.
-      if (String(sale.sale_status || 'completed') !== String(reversal.saleStatus)) {
+      if (String(sale.sale_status || 'completed') !== statusBeforeReplay(ctx.direction, reversal)) {
         throw new UndoConflictError("This sale's status changed after the items were added, so this can no longer be undone safely. Adjust the sale directly instead.", UNDO_RECORD_CHANGED_CODE)
       }
 

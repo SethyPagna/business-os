@@ -6,7 +6,7 @@
 // that and drives BOTH copies through the same fixtures; cloudflare/scripts/test-sale-payments-pure.cjs
 // pins the answers themselves.
 //
-// INERT. Nothing imports this yet: no route writes an event (slices S3-S5 wire the readers and writers).
+// No route writes an event yet (slices S3-S5). In use: deriveSalePaymentState, when an edit moves a sale's total (Worker, lib/saleStatusAfterEdit.ts).
 //
 // Owner rulings (24 Oct 2026) this encodes:
 //   1. A part-paid sale stays Not Paid with a "Part paid" tag. There is no third status.

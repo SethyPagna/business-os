@@ -777,6 +777,11 @@ export function ledgerRecord(row: SaleRecordLedgerRow): SaleRecord {
   after.total_usd = numberOrNull(row.total_after_usd)
   Object.assign(before,precisionRecordFields(beforeSnapshot))
   Object.assign(after,precisionRecordFields(afterSnapshot))
+  // Only a change that moved the sale between Completed and Not Paid carries it.
+  if (hasSnapshotField(afterSnapshot, 'sale_status')) {
+    before.sale_status = text(beforeSnapshot?.sale_status)
+    after.sale_status = text(afterSnapshot?.sale_status)
+  }
   return {
     id: `amendment:${row.id}`,
     source: 'ledger',

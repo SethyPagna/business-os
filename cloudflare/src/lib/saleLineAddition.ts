@@ -551,6 +551,9 @@ export function plannedLineFromRecord(record: AddedSaleLineRecord): PlannedSaleL
 }
 
 export type SaleMoneySnapshot = {
+  /** Both only when the edit moved the status (lib/saleStatusAfterEdit.ts); without them the status stays. */
+  sale_status?: string
+  delivery_pending?: 0 | 1
   money_precision_version?: 0 | 1
   calculated_total_usd?: number | null
   rounding_adjustment_usd?: number
@@ -613,11 +616,13 @@ export function saleMoneyUpdateStatement(saleId: number | string, money: SaleMon
             tax_usd = CASE WHEN @has_tax_usd=1 THEN @tax_usd ELSE tax_usd END,
             tax_khr = CASE WHEN @has_tax_khr=1 THEN @tax_khr ELSE tax_khr END,
             delivery_fee_khr = CASE WHEN @has_delivery_fee_khr=1 THEN @delivery_fee_khr ELSE delivery_fee_khr END,
-            membership_discount_khr = CASE WHEN @has_membership_discount_khr=1 THEN @membership_discount_khr ELSE membership_discount_khr END,
+            membership_discount_khr = CASE WHEN @has_membership_discount_khr=1 THEN @membership_discount_khr ELSE membership_discount_khr END,${money.sale_status ? `
+            sale_status = @sale_status, delivery_pending = @delivery_pending,` : ''}
             updated_at = COALESCE(@updated_at, CURRENT_TIMESTAMP)
           WHERE id = @sale_id`,
     params: {
       sale_id: saleId,
+      ...(money.sale_status ? { sale_status: money.sale_status, delivery_pending: money.delivery_pending ?? 0 } : {}),
       has_precision: hasPrecision ? 1 : 0,
       money_precision_version: money.money_precision_version ?? 0,
       calculated_total_usd: money.calculated_total_usd ?? null,
@@ -872,9 +877,8 @@ export function planSaleLineRemoval(input: {
 // edits the discount deliberately, as its own act.
 //
 // Amount paid is FROZEN too -- adding a line does not make the customer hand
-// over more money. The consequence is the correct one and it is already
-// rendered: total rises, so `outstanding = total - paid` becomes positive
-// and SaleDetailModal shows the "Outstanding (on credit)" row. Change is
+// over more money. When the total rises above it, the sale becomes Not Paid
+// for the rest in the same write (lib/saleStatusAfterEdit.ts). Change is
 // re-derived by computeSaleTotals from the same (frozen) tender, which is
 // the same function POST / uses -- one definition of the money math, so an
 // added line can never round differently from a checkout.
