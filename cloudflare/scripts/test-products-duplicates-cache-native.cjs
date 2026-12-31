@@ -68,7 +68,9 @@ async function main() {
     assert.ok(first.clusters.length > 100, 'the seed has many groups')
     const second = await dups(world)
     assert.equal(second.cache, 'hit', 'the groups are served from the cache')
-    assert.ok(second.rr < first.rr * 0.6, `a hit reads far fewer rows than the miss (${second.rr} vs ${first.rr})`)
+    const active = Number((await world.all('SELECT COUNT(*) AS n FROM products WHERE is_active = 1 AND COALESCE(is_group, 0) = 0'))[0].n)
+    assert.ok(active > 5000 && first.rr - second.rr >= active, `a hit reads the members alone, the miss every product too (${second.rr} vs ${first.rr}, ${active} products)`)
+    assert.ok(first.rr - second.rr < active * 1.5, `and the miss reads each product once (${first.rr - second.rr} rows for ${active})`)
     assert.ok(second.calls <= 6, `a hit is a few calls whatever the number of members (${second.calls})`)
     assert.deepEqual(second.clusters.map((c) => c.value), first.clusters.map((c) => c.value), 'same groups')
 

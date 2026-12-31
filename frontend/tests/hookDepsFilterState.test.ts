@@ -100,7 +100,7 @@ export const ALLOWLIST: AllowEntry[] = [
   {
     file: 'components/products/Products.tsx',
     names: ['stockFilter'],
-    line: 3818,
+    line: 3880,
     reason:
       'False-positive class 3. `stockFilter:` here is an OBJECT KEY -- the value read is '
       + 'effectiveStockState, which IS in the deps. Nothing to fix. Re-verified and '
@@ -116,7 +116,7 @@ export const ALLOWLIST: AllowEntry[] = [
       + 'this site) moved it to :3649; the object key and the effectiveStockState '
       + 'dependency are unchanged. RE-VERIFIED 2026-10-20 after 6.0.873 moved it to :3733; unchanged. '
       + 'RE-VERIFIED 2026-10-22 after 6.0.940 (scan-miss state above it) moved it to :3744; the object key and the '
-      + 'effectiveStockState dependency are unchanged.',
+      + 'effectiveStockState dependency are unchanged. RE-VERIFIED 2027-01-01 after 6.0.5073 moved it to :3880; unchanged.',
   },
 ]
 
