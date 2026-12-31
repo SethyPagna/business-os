@@ -212,7 +212,11 @@ const ROADS = {
 
   async 1() {
     for (const [name, { run, conditions }] of Object.entries(SALES)) {
-      await same(`road 1, ${name}: no sale against sale then cancel`, async () => {}, async () => { ok('cancel', await shop.cancel(await run())) }, { conditions })
+      // Change given in the other currency was given and stays given (owner's rule, lib/shiftReconciliation.ts): the drawer then holds the same money in other notes.
+      const other = /change/.test(name) ? { leaveOut: ['drawer'] } : {}
+      const a = await way(async () => {}, conditions), b = await way(async () => { ok('cancel', await shop.cancel(await run())) }, conditions)
+      compare(`road 1, ${name}: no sale against sale then cancel`, a, b, other.leaveOut)
+      if (other.leaveOut) assert.ok(Math.abs((Number(b.drawer.usd) - Number(a.drawer.usd)) * shop.rate + Number(b.drawer.khr) - Number(a.drawer.khr)) < 100, `road 1, ${name}: the drawer keeps its worth: ${JSON.stringify([a.drawer, b.drawer])}`)
     }
     return 'sale then cancel leaves stock, received dates, drawer, debt, revenue and points as before'
   },

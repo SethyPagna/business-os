@@ -119,10 +119,10 @@ async function recount(shop, books, { drawer = false, revenue = false } = {}) {
   const written = new Set()
   for (const row of world.rows('SELECT product_id,branch_id,movement_type AS type,quantity,reference_id AS reference,reason FROM inventory_movements ORDER BY id')) {
     // A merge hands the movements over and writes the units once more; its removal carries its sign in the figure.
-    const merge = !shop.allows('merge') && row.type === 'adjustment' ? /\[merge:([^\]]+)\]/.exec(row.reason ?? '') : null
+    const merge = row.type === 'adjustment' ? /\[merge:([^\]]+)\]/.exec(row.reason ?? '') : null
     if (merge && (row.quantity > 0 || !standing.has(merge[1]) || written.has(`${merge[1]}:${row.branch_id}`))) continue
     if (merge) written.add(`${merge[1]}:${row.branch_id}`)
-    const [good, damaged] = !shop.allows('merge') && row.type === 'adjustment' && row.quantity < 0 ? [row.quantity, 0] : effect(row)
+    const [good, damaged] = row.type === 'adjustment' && row.quantity < 0 ? [row.quantity, 0] : effect(row)
     for (const [key, units] of [[`${row.product_id}:${row.branch_id}`, good], [`${row.product_id}:${TORN}`, damaged]]) if (units) signed.set(key, (signed.get(key) ?? 0) + units)
   }
   for (const [key, expected] of books.stock) {
@@ -535,7 +535,7 @@ const STEPS = {
   async merge(shop, books, r) {
     const pair = shop.goods.filter((p) => p.of); if (!pair.length) return null
     const twin = r.pick(pair), [keep, gone] = r.chance(0.6) ? [twin.of, twin.id] : [twin.id, twin.of], remove = r.chance(0.25)
-    const answer = await shop.call('POST', '/api/products/possible-duplicates/merge', { keepId: keep, mergeId: gone, stock: remove ? 'write_off' : 'merge' })
+    const answer = await shop.call('POST', '/api/products/possible-duplicates/merge', { keepId: keep, mergeId: gone, stock: remove ? 'write_off' : 'merge', ...(remove ? { stock_reason: 'Missing', reason: 'Exact walk' } : {}) })
     if (done(answer)) for (const place of [SHOP, STORE, TORN]) { if (!remove || place === TORN) move(books, keep, place, books.stock.get(`${gone}:${place}`)); books.stock.set(`${gone}:${place}`, 0) }
     return answer
   },
@@ -549,7 +549,7 @@ const STEPS = {
     const batch = parts.filter((part) => effect({ type: part.movement_type, quantity: part.quantity, reference: part.reference_id })[0] > 0).at(-1)?.batch_id ?? root.batch_id
     const quantity = r.chance(0.3) ? units : r.int(0, units + 5)
     const answer = await shop.call('POST', `/api/inventory/stock-in-lines/${root.id}/edit`, {
-      client_request_id: shop.key('line-edit'), quantity, expected_quantity: units, expected_batch_id: batch, expected_batch_revision: Number(world.row("SELECT revision AS n FROM stock_session_revisions WHERE entity_type='batch' AND entity_key=?", String(batch))?.n ?? 0),
+      client_request_id: shop.key('line-edit'), reason: 'Exact walk', quantity, expected_quantity: units, expected_batch_id: batch, expected_batch_revision: Number(world.row("SELECT revision AS n FROM stock_session_revisions WHERE entity_type='batch' AND entity_key=?", String(batch))?.n ?? 0),
       ...(r.chance(0.3) ? { unit_cost_usd: r.pick([1.1, 2.3456, 7]) } : {}), ...(r.chance(0.35) ? { received_date: r.pick(['2026-09-01', '2026-10-01', '2026-11-20']) } : {}),
     })
     if (done(answer) && !answer.json?.unchanged) move(books, root.product_id, root.branch_id, quantity - units)
@@ -623,7 +623,7 @@ const STEPS = {
       answer = await shop.stockSheet('direct', list, options); expected.splice(0, expected.length, ...oneReceipt(expected))
     } else if (kind === 'reconcile') {
       const list = rows.map((row) => { if ((spoiled = spoil())) return { product: row.product, ...column(row, spoiled.cell), cost: row.cost }; const count = r.int(0, 40); expected.push([row.product, row.branch, count - row.have]); return { product: row.product, ...column(row, count), ...(count > row.have ? { cost: row.cost } : {}) } })
-      answer = await shop.stockSheet('reconcile', list, options); expected.splice(0, expected.length, ...oneReceipt(expected))
+      answer = await shop.stockSheet('reconcile', list, options) // a sheet of counts sells nothing: only a row on which a person wrote "sale" is a sale
     } else {
       for (const row of rows) { if ((spoiled = spoil())) { row.count = spoiled.cell; continue } row.count = r.int(0, 40); expected.push([row.product, row.branch, row.count - row.have]) }
       answer = await shop.dayCount(rows)
@@ -806,11 +806,11 @@ async function takeStep(shop, books, step, tally) {
   if (dates) judgeDates(shop, step.kind, dates, answer)
   books.lastDone = { ...shop.last, as: shop.as }
   if (books.begins) { before = books.begins; delete books.begins }
-  const history = shop.world.rows('SELECT id,label,reversible,status FROM action_history WHERE id>? ORDER BY id', historyBefore).at(-1)
+  const made = shop.world.rows('SELECT id,label,reversible,status FROM action_history WHERE id>? ORDER BY id', historyBefore), history = made.at(-1)
   const nowCounted = photograph(world, true)
   books.redo.length = 0
-  // An approval that landed in parts has one Undo for each part.
-  const byHand = answer.parts > 1 || (step.kind === 'stockIn' && !shop.allows('stockin')) || (step.kind === 'addItems' && shop.tax && !shop.allows('tax'))
+  // An approval that landed in parts has one Undo for each part, and one of several received dates one for each date.
+  const byHand = answer.parts > 1 || (step.kind === 'count' && made.length > 1) || (step.kind === 'stockIn' && !shop.allows('stockin')) || (step.kind === 'addItems' && shop.tax && !shop.allows('tax'))
   if (!byHand && history && history.reversible && history.status === 'undoable') books.undo = [{ kind: step.kind, label: history.label, history: history.id, before, after: { photo: photograph(world), stock: new Map(books.stock), notes: new Map(books.notes) }, standing: nowCounted }]
   else books.undo.length = 0
   if (!byHand && history && history.reversible) (books.log ??= []).push({ kind: step.kind, label: history.label, history: history.id, notes: [...books.notes].filter(([id, note]) => before.notes.get(id) !== note).map(([id, note]) => [id, before.notes.get(id), note]), delta: [...books.stock].map(([key, units]) => [key, units - (before.stock.get(key) ?? 0)]).filter(([, units]) => units) })

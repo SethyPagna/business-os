@@ -18,11 +18,16 @@ const PICTURES_ONLY = { products_image_only: true, products_image_only_show_bran
 // The finishes of the walk (harness/exact-walk.cjs); the two left out are rules for its own books, not for what is in the shop.
 const WIDE = ['torn', 'stockin', 'tax', 'points', 'sheet', 'cells', 'note', 'rows', 'again', 'long', 'dates', 'free', 'ownrow']
 const ASKS_FIRST = { products: 'review', inventory: 'review', contacts: 'review' }
+// Google comes back to these with a page that closes itself; it holds the time and nothing of the shop.
+const OUTSIDE = new Set(['/api/auth/oauth/callback', '/api/system/drive-sync/oauth/callback'])
 const REFUSES = ['governor', 'call_counting'] // these two count and refuse requests; they answer nothing themselves
 
-/** The Worker's own list of addresses, and the names of the parameters a request reads while it is answered. */
+/** The Worker's own list of addresses. */
+const LIST = [/(app\d*)\.route\("\/api\/sync", createSyncRoute\(\)\);/, (whole, app) => `${whole} globalThis.__sameAnswers.routes = ${app}.routes;`]
+const listed = () => { const seen = new Map(); for (const r of globalThis.__sameAnswers.routes) if (r.method !== 'ALL' && r.method !== 'HEAD') seen.set(`${r.method} ${r.path}`, { method: r.method, route: r.path }); return [...seen.values()] }
+/** The same, and the names of the parameters a request reads while it is answered. */
 const PROBE = [
-  [/(app\d*)\.route\("\/api\/sync", createSyncRoute\(\)\);/, (whole, app) => `${whole} globalThis.__sameAnswers.routes = ${app}.routes;`],
+  LIST,
   [/return (getQueryParam\(this\.url, (key\d*)\));/, (whole, call, key) => `return globalThis.__sameAnswers.read(${call}, ${key});`],
   [/return (getQueryParams\(this\.url, (key\d*)\));/, (whole, call, key) => `return globalThis.__sameAnswers.read(${call}, ${key});`],
 ]
@@ -33,7 +38,7 @@ function probe() {
     return new Proxy(value ?? {}, { get(target, name) { if (typeof name === 'string') names.add(name); return target[name] }, has(target, name) { if (typeof name === 'string') names.add(name); return name in target } })
   }
   globalThis.__sameAnswers = { read, routes: [] }
-  return { names, routes: () => { const seen = new Map(); for (const r of globalThis.__sameAnswers.routes) if (r.method !== 'ALL' && r.method !== 'HEAD') seen.set(`${r.method} ${r.path}`, { method: r.method, route: r.path }); return [...seen.values()] } }
+  return { names, routes: listed }
 }
 const switchNames = (checkout) => fs.readFileSync(path.join(checkout, 'src', 'lib', 'readSwitches.ts'), 'utf8').match(/KNOWN_READ_SWITCHES = \[([^\]]*)\]/)[1].match(/[a-z_0-9]+/g)
 
@@ -137,7 +142,7 @@ async function questionsOf(checkout, database, { mixes = 24, seed = 1 } = {}) {
   const book = dictionary(world), next = random(seed), anyOf = (list) => list[Math.floor(next() * list.length)]
   const every = switchNames(checkout).filter((name) => !REFUSES.includes(name))
   const questions = [], left = []
-  const routes = seen.routes().filter((r) => r.method === 'GET' && r.route.startsWith('/api/')).map((r) => r.route)
+  const routes = seen.routes().filter((r) => r.method === 'GET' && r.route.startsWith('/api/') && !OUTSIDE.has(r.route)).map((r) => r.route)
   world.setSwitches(every); world.fresh()
   for (const route of routes) {
     const known = book.records[route.slice(0, route.indexOf(':'))], records = !/:/.test(route) ? [null] : known?.length ? known : ['1']
@@ -209,4 +214,4 @@ async function livedShop(checkout, file, { seed = 1, length = 60, ...more } = {}
   return { database, failure, ...(await questionsOf(checkout, database, more)) }
 }
 
-module.exports = { furnish, ASKS_FIRST, largeShop, livedShop, questionsOf, switchNames, matchRoute }
+module.exports = { furnish, ASKS_FIRST, largeShop, livedShop, LIST, listed, matchRoute }

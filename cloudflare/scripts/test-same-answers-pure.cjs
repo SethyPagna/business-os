@@ -5,7 +5,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { askBoth, here } = require('./same-answers/run.cjs')
+const { askBoth, forget, here } = require('./same-answers/run.cjs')
 const { differences } = require('./same-answers/compare.cjs')
 const { livedShop } = require('./same-answers/shops.cjs')
 
@@ -26,8 +26,9 @@ function rules() {
   assert.deepEqual(kinds([['a', 1], ['a', 1], ['b', 2]], [['a', 1], ['b', 2]]), ['row missing []'])
   assert.deepEqual(kinds(['a,1', 'b,2'], ['b,2', 'a,1']), ['order []'])
   // A moment may differ; no moment, or a moment on one side only, may not.
-  assert.deepEqual(kinds({ generated_at: '2026-12-31T10:00:00Z' }, { generated_at: '2026-12-31T10:01:00Z' }), ['moment generated_at'])
-  assert.deepEqual(kinds({ generated_at: '2026-12-31T10:00:00Z' }, { generated_at: null }), ['type generated_at'])
+  assert.deepEqual(kinds({ generatedAt: '2026-12-31T10:00:00Z' }, { generatedAt: '2026-12-31T10:01:00Z' }), ['moment generatedAt'])
+  assert.deepEqual(kinds({ generatedAt: '2026-12-31T10:00:00Z' }, { generatedAt: null }), ['type generatedAt'])
+  assert.deepEqual(kinds({ generatedAt: '2026-12-31T10:00:00Z' }, { generatedAt: '2026-12-31T10:11:00Z' }), ['value generatedAt'])
   assert.deepEqual(kinds({ created_at: '2026-12-31T10:00:00Z' }, { created_at: '2026-12-31T10:01:00Z' }), ['value created_at'])
   console.log('PASS the comparison names a value, a type, a missing and an extra row, an order and a missing field')
 }
@@ -58,6 +59,6 @@ async function main() {
     await found('a missing row', /^row missing \/api\/sales /, { spoil: (world) => { world.exec('PRAGMA foreign_keys=OFF'); world.exec(`DELETE FROM sales WHERE ${last}`) } })
     await found('a changed order', /^order \/api\/sales /, { spoil: (world) => world.exec("UPDATE sales SET created_at=datetime(created_at,'-1 day') WHERE id=(SELECT MAX(id) FROM sales WHERE sale_status='completed')") })
     console.log(`PASS ${routes.length} addresses, ${few.length} of ${questions.length} questions: one version asked twice differs in nothing (moments: ${[...clean.between.moments].sort().join(', ') || 'none'}); a wrong figure, a missing row and a changed order are found`)
-  } finally { fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }) }
+  } finally { forget(folder) }
 }
 main().catch((error) => { console.error(error); process.exitCode = 1 })

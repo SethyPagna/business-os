@@ -2,19 +2,19 @@
 // Two answers to the same question, compared whole: status, headers that carry meaning, every field, every row, the order of the rows. A difference is named by its field.
 
 // Left out, by name: moments the Worker takes from its own clock while it answers. The value must still be a moment on both sides (or empty on both): a name on this list
-// that holds something else, or is filled on one side only, is a difference like any other. scripts/test-same-answers-pure.cjs asks one version twice, the
+// that holds something else, is filled on one side only or lies more than ten minutes apart is a difference like any other. scripts/test-same-answers-pure.cjs asks one version twice, the
 // second time with its clock a minute further, and fails when a field moves that is not named here.
 const MOMENTS = new Map([
-  ['generated_at', 'when a report was made'], ['generatedAt', 'when a report was made'], ['computed_at', 'when a kept figure was worked out'], ['computedAt', 'when a kept figure was worked out'],
-  ['as_of', 'the moment figures stand for'], ['asOf', 'the moment figures stand for'], ['server_time', "the server's clock"], ['serverTime', "the server's clock"], ['now', "the server's clock"],
-  ['checked_at', 'when a check ran'], ['checkedAt', 'when a check ran'], ['timestamp', "the server's clock"], ['last_seen_at', 'when a device last asked'], ['duration_ms', 'how long a check took'],
+  ['generatedAt', 'when a report was made'], ['stock_as_of', 'the moment the stock figures stand for'], ['bootedAt', 'when this copy of the Worker started'],
+  ['now', "the server's clock"], ['timestamp', "the server's clock"],
 ])
 const HEADERS = ['content-type', 'content-disposition', 'cache-control', 'location', 'x-total-count']
 const KEYS = ['id', 'key', 'session_key', 'line_id', 'code', 'receipt_number', 'return_number', 'batch_id', 'product_id', 'productId', 'customer_id', 'branch_id', 'date', 'day', 'period', 'business_date', 'label', 'value', 'name']
 
 const scalar = (value) => value === null || typeof value !== 'object'
 const kindOf = (value) => (Array.isArray(value) ? 'list' : value === null ? 'empty' : typeof value)
-const isMoment = (value) => (typeof value === 'number' ? value > 1e9 || Number.isInteger(value) : typeof value === 'string' && /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d/.test(value))
+const moment = (value) => (typeof value === 'number' ? value : typeof value === 'string' && /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d/.test(value) ? Date.parse(value) : NaN)
+const sameTime = (a, b) => typeof a === typeof b && Math.abs(moment(a) - moment(b)) <= 600e3
 const show = (value) => { const text = value === undefined ? '(not there)' : JSON.stringify(value); return text.length > 160 ? text.slice(0, 157) + '...' : text }
 
 /** A name that tells the rows of both lists apart, or null when the rows are only known by what they hold. */
@@ -29,7 +29,7 @@ function differences(before, after, found, path = '') {
   if (scalar(before) || scalar(after)) {
     if (Object.is(before, after)) return
     const name = path.slice(path.lastIndexOf('.') + 1)
-    if (MOMENTS.has(name) && isMoment(before) && isMoment(after) && typeof before === typeof after) return found({ path, kind: 'moment', before, after })
+    if (MOMENTS.has(name) && sameTime(before, after)) return found({ path, kind: 'moment', before, after })
     return found({ path, kind: kindOf(before) === kindOf(after) ? 'value' : 'type', before, after })
   }
   if (Array.isArray(before) !== Array.isArray(after)) return found({ path, kind: 'type', before, after })

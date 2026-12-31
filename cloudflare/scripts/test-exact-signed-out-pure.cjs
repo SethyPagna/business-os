@@ -154,6 +154,10 @@ open('GET /assets/*', [404], 'built files of the app; a missing one is a plain 4
 open('GET /robots.txt', [200], 'for search engines')
 open('GET /sitemap.xml', [404], 'for search engines; the staff host has none')
 open('GET /health', [200], 'is the server up: a fixed word and the time')
+open('GET /health/ready', [200, 503], 'can the server read its database: two fixed words')
+for (const address of ['POST /api/portal/auth/telegram/start', 'POST /api/portal/auth/telegram/poll', 'GET /api/portal/account/devices', 'POST /api/portal/account/devices/sign-out-others', 'POST /api/portal/telegram/webhook',
+  'GET /api/portal-members', 'GET /api/portal-members/:id/history', 'POST /api/portal-members/:id/actions', 'GET /api/portal-telegram', 'POST /api/portal-telegram/connect']) open(address, [404], 'customer sign-in through Telegram: not there until the shop turns it on')
+open('POST /api/system/client-error', [200], 'the app reports its own crash: nothing is kept without a place to report to')
 open('GET /ws', [426], 'live updates; without an upgrade there is nothing to say')
 open('GET /uploads/*', [404], 'product and post pictures shown on the public shop')
 open('POST /api/internal/branch-cutover/:action', [404], 'operator steps: hidden without the operator secret')
@@ -189,6 +193,7 @@ open('GET /api/runtime/version', [200], 'build and plan tier, so the app knows w
 const SIGNED_OUT_WRITES = {
   rate_limit_events: 'counts attempts, so guessing is slowed down',
   login_lockouts: 'counts wrong staff passwords',
+  audit_logs: 'a wrong staff sign-in is written down',
   portal_auth_lockouts: 'counts wrong customer passwords',
 }
 // Addresses that must never reach a private stored file, however the path is spelled.
@@ -248,6 +253,9 @@ anyone('PUT /api/notes/:id', [404], 'another person\'s note is not found')
 anyone('DELETE /api/notes/:id', [404], 'another person\'s note is not found')
 anyone('PATCH /api/notes/reorder', [400], 'own notes')
 anyone('GET /api/review/mine', [200], 'own requests')
+anyone('GET /api/sales/discount-requests', [200], 'own requests for a discount, and those the account may answer')
+anyone('GET /api/sales/discount-requests/:id', [404], 'own requests only')
+anyone('POST /api/sales/discount-requests/:id/end', [200], 'own requests only: another one is not ended')
 anyone('POST /api/review/:id/resubmit', [404], 'own requests only')
 anyone('POST /api/users/avatar-upload', [400], 'own picture; nothing was sent', ['rate_limit_events'])
 anyone('PUT /api/users/:id/profile', [400], 'a request without a user name is turned away first')
@@ -256,6 +264,7 @@ anyone('POST /api/users/:id/reset-password', [400], 'a request without a new pas
 
 // What the look-only account gets besides, on addresses that could save. Each entry: the codes, why, and the tables it may change (none of these changes any).
 const LOOK_ONLY_WRITES = {
+  'POST /api/sales/:id/line-receipt/:kind': { status: [200, 400], why: 'asks whether a change of a sale was saved; saves nothing', writes: [] },
   'POST /api/branches': { status: [409], why: 'branches are fixed: nobody can add one', writes: [] },
   'DELETE /api/branches/:id': { status: [409], why: 'branches are fixed: nobody can remove one', writes: [] },
   'POST /api/inventory/sessions': { status: [400], why: 'a malformed request is turned away first', writes: [] },

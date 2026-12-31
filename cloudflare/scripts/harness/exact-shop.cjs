@@ -167,13 +167,15 @@ async function createExactShop(options = {}) {
   shop.adjust = (body, key = shop.key('adjust')) => shop.call('POST', '/api/inventory/adjust', { reason: 'Exact walk', stock_reason: 'Missing', client_request_id: key, ...body })
   shop.setLot = (product, branch, batch, quantity, key) => shop.adjust({ productId: product, branchId: branch, type: 'set', setScope: 'lot', batchId: batch, quantity, expectedLotQuantity: shop.lot(batch, branch), expectedBranchQuantity: shop.stock(product, branch) }, key)
   shop.setBranch = (product, branch, quantity, key) => shop.adjust({ productId: product, branchId: branch, type: 'set', setScope: 'branch', quantity, expectedBranchQuantity: shop.stock(product, branch) }, key)
-  shop.clear = (products, key = shop.key('clear')) => shop.call('POST', '/api/inventory/clear', { client_request_id: key, reason: 'Exact walk', products: products.map((id) => ({ productId: id, shown: shop.stock(id, SHOP) + shop.stock(id, STORE) })) })
+  shop.clear = (products, key = shop.key('clear')) => shop.call('POST', '/api/inventory/clear', { client_request_id: key, stock_reason: 'Missing', reason: 'Exact walk', products: products.map((id) => ({ productId: id, shown: shop.stock(id, SHOP) + shop.stock(id, STORE) })) })
   shop.stockIn = (lines, key = shop.key('session')) => shop.call('POST', '/api/inventory/sessions', { client_request_id: key, mode: 'stock_in', items: lines.map((l, i) => ({
     line_id: `line-${String(i + 1).padStart(4, '0')}`, kind: 'receive', product_id: l.product, branch_id: l.branch, quantity: l.quantity, received_date: l.date, unit_cost_usd: l.cost, supplier_name: 'Supplier One', payment_status: 'paid' })) })
   shop.transferBulk = ({ from, to, items, key = shop.key('trb') }) => shop.call('POST', '/api/branches/transfer-bulk', { transfer_provenance_version: 1, fromBranchId: from, toBranchId: to, reason: 'Exact walk', client_request_id: key, items: items.map((i) => ({ productId: i.product, quantity: i.quantity, ...(i.batch ? { batchId: i.batch } : {}) })) })
   shop.bulkStatus = (ids, target, extra = {}, key = shop.key('bulkst')) => shop.call('POST', '/api/sales/bulk-status', { client_request_id: key, target_status: target, ...(target === 'cancelled' ? { cancel_reason: 'mistake' } : {}), ...extra,
     items: ids.map((id) => { const row = shop.saleRow(id); return { id, expected_status: row.sale_status, expected_updated_at: row.updated_at } }) })
-  shop.count = (branch, lines, key = shop.key('count')) => shop.call('POST', '/api/inventory-checks/submissions', { branchId: branch, requestId: key, lines })
+  shop.count = (branch, lines, key = shop.key('count')) => shop.call('POST', '/api/inventory-checks/submissions', { branchId: branch, requestId: key,
+    // Fewer than the shop has is a loss or a correction: the person says which.
+    lines: lines.map((line) => (line.countedQuantity < line.seenQuantity ? { stock_reason: 'Missing', ...line } : line)) })
   /** The approval of a long count lands in parts: the window asks again with the same request until nothing is left. */
   shop.approveCount = async (id, productIds, key = shop.key('approve')) => {
     let answer

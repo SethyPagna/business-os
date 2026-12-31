@@ -35,8 +35,17 @@ function addFiles(shop, queue) {
   }
 
   const approve = async (id, as) => {
+    // A row that an earlier file wrote already is left out and shown. Here it is new goods that look the same, so the person answers "write again" before confirming.
+    if (shop.jobRows(id).some((row) => /^Already written by the import of/.test(row.message ?? ''))) {
+      const answer = await shop.call('POST', `/api/import-jobs/${id}/approve`, { confirm_stock_actions: true, write_again: true }, { as })
+      if (answer.status !== 409) return answer
+      await shop.drain()
+    }
     for (let turn = 0; turn < 3 && shop.job(id).status === 'awaiting_review'; turn += 1) {
-      const answer = await shop.call('POST', `/api/import-jobs/${id}/approve`, { confirm_stock_actions: true }, { as })
+      const press = (more) => shop.call('POST', `/api/import-jobs/${id}/approve`, { confirm_stock_actions: true, ...more }, { as })
+      let answer = await press()
+      // Products that will have none left are listed, and the person confirms that list.
+      if (answer.json?.code === 'import_stock_to_zero') answer = await press(answer.json.confirm)
       if (answer.status !== 200) return answer
       await shop.drain()
     }
