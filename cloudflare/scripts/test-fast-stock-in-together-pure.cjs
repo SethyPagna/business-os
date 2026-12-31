@@ -124,6 +124,80 @@ async function comparison() {
   }
 }
 
+/** The work a line leaves after its answer (waitUntil) ends before the next line or group starts. The route alone, kernels stubbed. */
+async function settledBetweenGroups() {
+  const events = []
+  const kernel = async (c, body) => {
+    const id = body.product_id ?? body.productId
+    events.push(`start ${id}`)
+    c.executionCtx.waitUntil(new Promise((resolve) => setTimeout(() => { events.push(`done ${id}`); resolve() }, 20)))
+    return new Response('{"success":true}')
+  }
+  class Hono { use() {} post() {} }
+  const stubs = {
+    hono: { Hono }, './inventory': { runAdjustAction: kernel }, './batches': { runReceiveBatchAction: kernel },
+    '../lib/permissions': { hasPermission: () => true, isActionBlocked: () => false },
+    '../lib/planTier': { getPlanLimits: () => ({ stockInLinesPerRequest: 24, stockInLinesPerRequestByCalls: 24 }) },
+  }
+  const mod = { exports: {} }
+  const text = sources[ROUTE] ?? fs.readFileSync(path.join(ROOT, 'src', ROUTE), 'utf8')
+  const js = ts.transpileModule(text, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+  new Function('require', 'module', 'exports', js)((id) => stubs[id] ?? {}, mod, mod.exports)
+  const hook = Symbol.for('business-os.write-trips.v1')
+  const real = globalThis[hook]
+  globalThis[hook] = (tasks) => Promise.all(tasks.map((task) => task()))
+  try {
+    const c = { env: { DB_BACKEND: 'libsql' }, executionCtx: { waitUntil() {} }, get: () => undefined }
+    const line = (id) => ({ wire: 'receive', body: { product_id: id } })
+    await mod.exports.runStockInCommit(c, [line(1), line(2), { wire: 'adjust', body: { productId: 3, type: 'remove' } }, line(4), line(5), line(6)])
+    // The last group is not waited for, as the last line was not before.
+    assert.deepEqual(events, ['start 1', 'start 2', 'done 1', 'done 2', 'start 3', 'done 3', 'start 4', 'start 5', 'start 6'])
+  } finally {
+    globalThis[hook] = real
+  }
+}
+
+/** Which lines are handed to run together, and that every saved line has its audit row when the next group starts. */
+async function grouping() {
+  const world = await boot('turso')
+  const hook = Symbol.for('business-os.write-trips.v1')
+  const real = globalThis[hook]
+  const groups = []
+  const count = (sql) => Number(world.data.prepare(sql).get().n)
+  globalThis[hook] = (tasks) => {
+    groups.push(tasks.length)
+    assert.equal(count("SELECT COUNT(*) AS n FROM audit_logs WHERE action IN ('stock_add','stock_remove','stock_set','batch_receive')"),
+      count('SELECT COUNT(*) AS n FROM stock_mutation_receipts WHERE response_status=200'), 'every saved line has its audit row when the next group starts')
+    return real(tasks)
+  }
+  try {
+    const p = await products(world, 20, 160)
+    const receiptOnly = { unitCostUsd: undefined, supplierName: undefined }
+    const lines = [
+      receive(p[0], 'g0'), adjust(p[1], 'g1'),
+      adjust(p[2], 'g2', { type: 'remove', quantity: 1, stock_reason: 'Correction', reason: 'Counted', ...receiptOnly }),
+      adjust(p[3], 'g3'), adjust(p[4], 'g4'),
+      adjust(p[5], 'g5', { type: 'set', quantity: 40, stock_reason: 'Correction', reason: 'Counted' }),
+      adjust(p[6], 'g6'), adjust(p[7], 'g7'),
+      adjust(p[8], 'g8', { attribution: 'correction', ...receiptOnly }),
+      adjust(p[9], 'g9'), adjust(p[10], 'g10'),
+      adjust(p[11], 'g11', { unlockPricing: true, pricing: {} }),
+      adjust(p[12], 'g12'), adjust(p[13], 'g13'),
+      adjust(p[14], 'g14', { conditionTag: 'damaged' }),
+      adjust(p[15], 'g15'), receive(p[16], 'g16'),
+      // The same product again, then the same request id again: each starts a group of its own.
+      adjust(p[15], 'g17'), adjust(p[17], 'g18'),
+      adjust(p[18], 'g18'),
+    ]
+    const answer = await world.send('POST', URL_COMMIT, { lines })
+    assert.equal(answer.status, 200, answer.text.slice(0, 300))
+    assert.deepEqual(groups, [2, 2, 2, 2, 2, 2, 2], JSON.stringify(answer.json.results.filter((r) => !r.ok)))
+  } finally {
+    globalThis[hook] = real
+    world.close()
+  }
+}
+
 const many = (n, mix = 'adjust') => async (world) => (await products(world, n, 30)).map((pid, i) => ((mix === 'receive' || (mix === 'both' && i % 2)) ? receive(pid, `m${i}`) : adjust(pid, `m${i}`)))
 
 async function trips() {
@@ -451,11 +525,15 @@ async function sizeLimit() {
 }
 
 async function main() {
-  for (const [name, check] of Object.entries({ outsideTheScope, insideTheScope, refusedInTheMiddle, theWholeTransactionUndone, commitFails, lostWrites, sizeLimit, comparison, trips, freePlan, lostAnswer, twoPeople })) {
+  // A check that waits for ever leaves Node with nothing to do, which would end as success.
+  let finished = false
+  process.on('exit', () => { if (!finished) { console.error('a check never ended'); process.exitCode = 1 } })
+  for (const [name, check] of Object.entries({ outsideTheScope, insideTheScope, refusedInTheMiddle, theWholeTransactionUndone, commitFails, lostWrites, sizeLimit, settledBetweenGroups, grouping, comparison, trips, freePlan, lostAnswer, twoPeople })) {
     if (process.env.ONLY && !process.env.ONLY.split(',').includes(name)) continue
     await check()
     console.log(`ok ${name}`)
   }
+  finished = true
   console.log('PASS fast stock-in together')
 }
 
