@@ -36,7 +36,7 @@ app.use('*', async (c, next) => {
 })
 app.get('/api/__cap_failures', (c) => c.json({ failures: __capFailures }))
 `
-const ANCHOR = 'const app = new Hono<{ Bindings: Env }>()'
+const ANCHOR = 'const app = new Hono<{ Bindings: Env }>({ router: new TrieRouter() })'
 
 function inject(source) {
   if (!source.includes(ANCHOR)) throw new Error('src/index.ts no longer declares the app where this test injects its D1 proxy')
