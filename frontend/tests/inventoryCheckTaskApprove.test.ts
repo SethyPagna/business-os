@@ -209,7 +209,7 @@ for (const code of ['stock_conflict', 'stock_changed']) { // refused because sto
   }
 }
 for (const [code, sentence] of [
-  ['inventory_check_count_pending', 'Set is blocked while a count of this product is waiting for approval. Approve or reject that count first.'],
+  ['inventory_check_count_pending', 'This is blocked while a count of this product is waiting for approval. Approve or reject that count first.'],
 ]) { // the writer refused one unit for its own reason: that line says it; the product is not counted as set; the other units still go through
   const { log, result } = run({ setStock: async body => { log.sets.push(body); if (body.productId === 11) throw Object.assign(new Error('x'), { code, status: 409 }); return {} } })
   await result
