@@ -220,7 +220,8 @@ anyone('POST /api/auth/otp/confirm', [400], 'own second factor: a request withou
 anyone('POST /api/auth/otp/disable', [400], 'own second factor: a request naming nobody is turned away')
 anyone('POST /api/auth/otp/recover', [400], 'a request naming nobody is turned away')
 anyone('POST /api/auth/oauth/unlink', [], 'own Google link')
-anyone('GET /api/files', [200], 'every account may browse the picture library')
+anyone('GET /api/files', [200], 'every account may browse the picture library, where a picture is titled with the name of its product')
+anyone('GET /api/files/:id/usage', [200], 'and see how often a picture is used, without the names of products or staff')
 anyone('POST /api/inventory-checks/sessions/:id/approval', [400], 'a malformed request is turned away first')
 anyone('POST /api/inventory-checks/sessions/:id/approval/lines', [400], 'a malformed request is turned away first')
 anyone('GET /api/branches', [200], 'branch names, needed by every screen')
@@ -339,6 +340,7 @@ async function signedInPass(world, routes, saleId, as, { lists, sees, viewer }) 
       const said = `${answer.status}: ${answer.text.slice(0, 160)}`
       const leaked = markersIn(answer.text).filter((name) => !sees[name])
       if (leaked.length) failures.push(`${key}: the answer holds ${leaked.join(', ')}: ${said}`)
+      if (!viewer && !PUBLIC[key] && key !== 'GET /api/files' && /Marked Toner|8850000901/.test(answer.text)) failures.push(`${key}: the answer names a product: ${said}`)
       const refusal = answer.status === 401 || answer.status === 403
       if (!refusal) everyAnswerRefused = false
       const entry = lists.map((list) => list[key]).find(Boolean)

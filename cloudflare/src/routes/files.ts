@@ -65,6 +65,11 @@ export function canWireProductImages(user: SessionUser): boolean {
 function maySeeStaffNames(user: SessionUser): boolean {
   return isAdminControlUser(user)
 }
+/** Product names belong to the pages that show products: Products, Inventory, Sales and the till. */
+function maySeeProducts(user: SessionUser): boolean {
+  return canWireProductImages(user) || hasPermission(user, 'pos')
+    || (['products', 'inventory', 'sales'] as const).some((section) => getActionTier(user, section, 'view') !== 'none')
+}
 function withoutUploader<T extends object>(user: SessionUser, asset: T): T {
   return maySeeStaffNames(user) ? asset : { ...asset, created_by_id: null, created_by_name: null }
 }
@@ -534,8 +539,9 @@ app.get('/:id/download', async (c) => {
 // products/rows/avatars/promotions/settings actually reference this asset, by NAME.
 // Read-only, so it follows the list's own rule: any authenticated user can
 // see it (no cost or money data lives here). Whose avatar it is stays with the
-// administrator: everyone else gets one nameless entry for each, so the count
-// and the "in use" answer are the same for all.
+// administrator, and product names with those who may see products: everyone
+// else gets one nameless entry for each, so the count and the "in use" answer
+// are the same for all.
 app.get('/:id/usage', async (c) => {
   const id = Number(c.req.param('id'))
   if (!Number.isInteger(id) || id <= 0) return c.json({ error: 'Invalid file id' }, 400)
@@ -559,11 +565,12 @@ app.get('/:id/usage', async (c) => {
   const settingKeys = publicPath
     ? settingRows.filter((row) => String(row.value || '').includes(publicPath)).map((row) => row.key)
     : []
+  const seesProducts = maySeeProducts(c.get('user'))
   return c.json({
     id,
     public_path: publicPath,
-    covers,
-    gallery,
+    covers: seesProducts ? covers : covers.map((row) => ({ ...row, name: null, barcode: null })),
+    gallery: seesProducts ? gallery : gallery.map((row) => ({ ...row, name: null })),
     avatars: maySeeStaffNames(c.get('user')) ? avatars : avatars.map((_, index) => ({ id: -1 - index, name: '—', username: null })),
     promotions: (promotionReferences.get(publicPath) || []).map(({ id, title, is_active }) => ({ id, title, is_active })),
     settings: settingKeys,
