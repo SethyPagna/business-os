@@ -38,6 +38,8 @@ function madeUpShop() {
     UPDATE users SET organization_id = 7, organization_group_id = 9;
     UPDATE audit_logs SET new_value = json_set(new_value, '$.sales', 3) WHERE table_name = 'system_flags' AND record_id = 'loyalty_points_reset';
     UPDATE system_flags SET value = json_set(value, '$.sales', 3) WHERE key = 'loyalty_points_reset';
+    UPDATE system_flags SET value = '123' WHERE key = 'multilot_revert_watermark';
+    UPDATE system_flags SET value = '5' WHERE key = 'cost_zero_watermark';
     UPDATE branches SET role = 'shop' WHERE id = 990001;
     UPDATE products SET selling_price_usd = 5, selling_price_khr = 20000 WHERE id BETWEEN 991001 AND 991003;
   `))
@@ -161,8 +163,7 @@ async function main() {
     assert.deepEqual(turso('SELECT id FROM organizations'), [{ id: 7 }])
     assert.deepEqual(turso('SELECT id, organization_id FROM organization_groups'), [{ id: 9, organization_id: 7 }])
     assert.equal(turso("SELECT json_extract(value, '$.sales') AS n FROM system_flags WHERE key = 'loyalty_points_reset'")[0].n, 3, 'the points checkpoint of the file')
-    assert.equal(turso("SELECT COUNT(*) AS n FROM system_flags WHERE key = 'multilot_revert_watermark'")[0].n, 0)
-    assert.equal(turso("SELECT value FROM system_flags WHERE key = 'cost_zero_watermark'")[0].value, String(source.prepare('SELECT MAX(id) AS id FROM products').get().id))
+    assert.deepEqual(['multilot_revert_watermark', 'cost_zero_watermark'].map((key) => turso(`SELECT value FROM system_flags WHERE key = '${key}'`)[0].value), ['123', '5'], 'the marks of the file')
     console.log('PASS the load: counts equal, the lock lifted, a new epoch, the ledger, the organisation and the marks')
 
     // The money figures of the copy tool, between the shop that was backed up and the loaded one.
