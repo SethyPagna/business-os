@@ -1531,7 +1531,7 @@ const REPORT_TOTALS_SALE_FIELDS = new Set([
 ])
 const REPORT_TOTALS_ITEM_FIELDS = new Set([
   'id', 'sale_id', 'quantity', 'total_usd', 'cost_price_usd', 'product_discount_usd', 'manual_discount_usd',
-  'price_before_usd',
+  'before_usd',
 ])
 const REPORT_TOTALS_VOID_FIELDS = new Set(['id'])
 
@@ -1666,7 +1666,7 @@ async function buildSalesReportReadPlan(
     id: 'si.id', sale_id: 'si.sale_id', product_id: itemColumn('product_id', 'NULL'), product_name: itemColumn('product_name', "''"),
     quantity: 'si.quantity', total_usd: itemColumn('total_usd', '0'), cost_price_usd: 'si.cost_price_usd',
     product_discount_usd: itemColumn('product_discount_usd', '0'), manual_discount_usd: itemColumn('manual_discount_usd', '0'),
-    price_before_usd: reportPriceBefore(itemColumns),
+    before_usd: reportPriceBefore(itemColumns),
   }, purpose, REPORT_TOTALS_ITEM_FIELDS)
   groups.push({ kind: 'sales', sql: `SELECT ${saleSelect.sql}
     FROM sales s WHERE ${primary.sql}`, idExpr: 's.id', params: primary.params, columns: saleSelect.columns })
@@ -2487,18 +2487,19 @@ function reportHeaderAdjustment(row: ReportScalarRow, version: 0 | 1): ReportExa
 /** The price of one unit before the line's own discounts, sent only for a line that has one: the base price with the promotion put back, or the line price where no base price was kept. */
 const reportPriceBefore = (columns: ReadonlySet<string>): string => (['applied_price_usd', 'base_price_usd', 'product_discount_usd', 'manual_discount_usd'].every((name) => columns.has(name))
   ? `CASE WHEN COALESCE(si.product_discount_usd,0)+COALESCE(si.manual_discount_usd,0)>0
-      THEN COALESCE(NULLIF(si.base_price_usd,0)+COALESCE(si.product_discount_usd,0),si.applied_price_usd) END AS price_before_usd` : 'NULL AS price_before_usd')
+      THEN COALESCE(NULLIF(si.base_price_usd,0)+COALESCE(si.product_discount_usd,0),si.applied_price_usd) END AS before_usd` : 'NULL AS before_usd')
 /**
  * What the line's own discounts took off all its units. The stored discount is for one unit and rounded, so the exact amount is the price before it, times the
- * units, less the line's total. It counts when it fits the stored discount, for each unit or, on some old imports, for the whole line; if not, the stored one counts for each unit.
+ * units, less the line's total. It counts when it fits the stored discount, for each unit or, on some old imports, for the whole line. If not, the stored one counts
+ * for each unit: some imports keep only the price that was paid, and the amount is then nothing or a trace of rounding.
  */
 function reportLineDiscount(item: ReportScalarRow, version: 0 | 1, quantity: ReportExactDecimal, total: ReportExactDecimal): ReportExactDecimal {
   const stored = reportMoney(item, 'product_discount_usd', version).add(reportMoney(item, 'manual_discount_usd', version)), each = stored.multiply(quantity)
-  if (!stored.isPositive() || item.total_usd == null || !(Number(item.price_before_usd) > 0)) return each
+  if (!stored.isPositive() || item.total_usd == null || !(Number(item.before_usd) > 0)) return each
   const near = (a: ReportExactDecimal, b: ReportExactDecimal, room: number) => a.subtract(b).max(b.subtract(a)).compare(ReportExactDecimal.recorded(room)) <= 0
-  const kept = ReportExactDecimal.recorded(item.price_before_usd as string | number), cents = ReportExactDecimal.recorded(kept.toNumber(2))
+  const kept = ReportExactDecimal.recorded(item.before_usd as string | number), cents = ReportExactDecimal.recorded(kept.toNumber(2))
   const amount = (near(cents, kept, 0.0002) ? cents : kept).multiply(quantity).subtract(total) // base and promotion are each rounded; a price is whole cents
-  return [each, stored].some((said) => near(amount, said, 0.005 * Number(item.quantity))) ? amount : each
+  return [each, stored].some((said) => near(amount, said, 0.005 * Number(item.quantity)) && amount.add(amount).compare(said) > 0) ? amount : each
 }
 function reportRestocked(row: ReportScalarRow): boolean {
   const action = String(row.stock_action || '').trim().toLowerCase()
