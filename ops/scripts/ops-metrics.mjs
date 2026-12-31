@@ -310,6 +310,13 @@ export async function readCpuByPage({ fetchImpl = fetch, accountId, token, scrip
   }
 }
 
+// The most database calls one request of each route made in four weeks: Cloudflare Free lets 50 through to a database outside.
+export const CALLS_MAX_SQL = `SELECT blob2 AS route, blob3 AS method, SUM(_sample_interval * double6) AS requests,
+  max(double9) AS calls_max, quantileExactWeighted(0.99)(double9, _sample_interval) AS calls_p99, max(double5) AS statements_max
+FROM Business_OS_Analytics
+WHERE index1 = 'req_metrics' AND blob1 = 'api' AND timestamp > NOW() - INTERVAL '28' DAY
+GROUP BY route, method ORDER BY calls_max DESC LIMIT 500`
+
 /** The id of the shop's own database (binding DB) in the Worker's config. */
 export function databaseIdOf(toml) {
   const block = toml.split(/^\[\[/m).find((part) => part.startsWith('d1_databases]]') && /^binding\s*=\s*"DB"/m.test(part))
@@ -413,6 +420,7 @@ export async function runMetrics({ env, fetchImpl = fetch }) {
   const cloudflare = { fetchImpl, accountId: get('CLOUDFLARE_ACCOUNT_ID'), token: get('CLOUDFLARE_API_TOKEN'), scriptName: /^name\s*=\s*"([^"]+)"/m.exec(toml)?.[1] || '' }
   if (databaseId) payload.planRoom = await readPlanRoom({ ...cloudflare, databaseId })
   payload.cpuByPage = await readCpuByPage(cloudflare)
+  payload.callsMax = await queryAnalytics({ fetchImpl, accountId: cloudflare.accountId, token: cloudflare.token, sql: CALLS_MAX_SQL })
   const report = writeEncryptedReport(outDir, `metrics-${run}`, payload, { kind: 'metrics', name: 'request-metrics', commit, runId: run, createdAt: payload.finishedAt })
   return { result, report, lines: publicLines({ result, bytes: report.bytes, d1Days: payload.d1Days }) }
 }
