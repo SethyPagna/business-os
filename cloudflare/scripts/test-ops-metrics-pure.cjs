@@ -371,13 +371,29 @@ function fakeAnalytics(answers) {
     assert.ok(text.includes('database rows a day: read yes, 1 days') && !/7654321|43210/.test(text), text)
   })
 
-  await check('ops-metrics.mjs prints only through the public-log formatter, fetches at two places, imports only ops-common and node built-ins', () => {
+  await check('room on the free plan: computing time and database size, each asked alone; a refusal leaves only its own part out', async () => {
+    const calls = []
+    const fetchImpl = async (url, init) => {
+      const body = JSON.parse(init.body)
+      calls.push({ url, body })
+      const cpu = body.query.includes('workersInvocationsAdaptive')
+      return { ok: true, status: 200, text: async () => JSON.stringify(cpu ? { data: { viewer: { accounts: [{ rows: [{ quantiles: { cpuTimeP50: 4321 } }] }] } }, errors: null } : { data: null, errors: [{ message: 'unknown field' }] }) }
+    }
+    const room = await metrics.readPlanRoom({ fetchImpl, accountId: ACCOUNT, token: TOKEN, databaseId: 'db-1', scriptName: 'shop', today: new Date('2026-12-31T10:00:00Z') })
+    assert.deepStrictEqual(room.cpu, { ok: true, status: 200, error: null, rows: [{ quantiles: { cpuTimeP50: 4321 } }] })
+    assert.ok(room.size.ok === false && room.size.rows.length === 0 && room.size.error.includes('unknown field'))
+    assert.deepStrictEqual(calls.map((call) => call.body.variables), [
+      { account: ACCOUNT, script: 'shop', from: '2026-12-25', to: '2026-12-31' }, { account: ACCOUNT, database: 'db-1', from: '2026-12-25', to: '2026-12-31' }])
+    assert.strictEqual((await metrics.readPlanRoom({ fetchImpl: async () => { throw new Error('down') }, accountId: ACCOUNT, token: TOKEN, databaseId: 'd', scriptName: 's' })).cpu.error, 'no answer')
+  })
+
+  await check('ops-metrics.mjs prints only through the public-log formatter, fetches at three places, imports only ops-common and node built-ins', () => {
     const source = read('ops', 'scripts', 'ops-metrics.mjs')
     const count = (re) => (source.match(re) || []).length
     assert.strictEqual(count(/process\.stdout\.write\(|console\.\w+\(/g), 0, 'no direct printing')
     assert.strictEqual(count(/\bspawn|child_process|execSync|execFile/g), 0, 'no child process')
-    assert.strictEqual(count(/\bfetchImpl\(/g), 2, 'two outbound call sites')
-    assert.ok(source.includes('`${API_BASE}/graphql`'), 'the second URL is Cloudflare\'s own analytics')
+    assert.strictEqual(count(/\bfetchImpl\(/g), 3, 'three outbound call sites')
+    assert.strictEqual(count(/fetchImpl\(`\$\{API_BASE\}\/graphql`/g), 2, 'the other two go to Cloudflare\'s own analytics')
     assert.strictEqual(count(/https?:/g), 0, 'no address of its own')
     assert.ok(source.includes('`${API_BASE}/accounts/${accountId}/analytics_engine/sql`'), 'the first URL is the SQL API of the account')
     assert.deepStrictEqual([...source.matchAll(/\bfrom '([^']+)'/g)].map((m) => m[1]).sort(), ['./ops-common.mjs', 'node:fs', 'node:path', 'node:url'])

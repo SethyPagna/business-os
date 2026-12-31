@@ -236,6 +236,41 @@ export async function readD1Days({ fetchImpl = fetch, accountId, token, database
   }
 }
 
+// What Cloudflare's free plan would allow: the computing time of a request (10 ms there) and the size of the database (500 MB there).
+// Asked apart from the days above, so that a field Cloudflare does not know leaves only its own part out.
+export async function readPlanRoom({ fetchImpl = fetch, accountId, token, databaseId, scriptName, today = new Date(), timeoutMs = 30000 }) {
+  const day = (back) => new Date(today.getTime() - back * 86400000).toISOString().slice(0, 10)
+  const parts = {
+    cpu: `query Cpu($account: string!, $script: string!, $from: Date!, $to: Date!) { viewer { accounts(filter: { accountTag: $account }) {
+      rows: workersInvocationsAdaptive(limit: 400, filter: { scriptName: $script, date_geq: $from, date_leq: $to }, orderBy: [date_ASC]) {
+        dimensions { date status } sum { requests errors subrequests } quantiles { cpuTimeP50 cpuTimeP75 cpuTimeP90 cpuTimeP95 cpuTimeP99 cpuTimeP999 } } } } }`,
+    size: `query Size($account: string!, $database: string!, $from: Date!, $to: Date!) { viewer { accounts(filter: { accountTag: $account }) {
+      rows: d1StorageAdaptiveGroups(limit: 100, filter: { databaseId: $database, date_geq: $from, date_leq: $to }, orderBy: [date_ASC]) {
+        dimensions { date } max { databaseSizeBytes } } } } }`,
+  }
+  const all = { account: accountId, script: scriptName, database: databaseId, from: day(D1_STATEMENT_DAYS), to: day(0) }
+  const out = {}
+  for (const [name, query] of Object.entries(parts)) {
+    const variables = Object.fromEntries(Object.entries(all).filter(([key]) => query.includes('$' + key)))
+    try {
+      const res = await fetchImpl(`${API_BASE}/graphql`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'user-agent': 'business-os-ops' },
+        body: JSON.stringify({ query, variables }),
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      let json = null
+      try { json = JSON.parse(await res.text()) } catch { /* not JSON */ }
+      const rows = json?.data?.viewer?.accounts?.[0]?.rows
+      const ok = res.ok && !json?.errors?.length && Array.isArray(rows)
+      out[name] = { ok, status: res.status, error: ok ? null : truncate(JSON.stringify(json?.errors ?? null), 500), rows: ok ? rows : [] }
+    } catch (err) {
+      out[name] = { ok: false, status: 0, error: err && err.name === 'TimeoutError' ? 'timed out' : 'no answer', rows: [] }
+    }
+  }
+  return out
+}
+
 /** The id of the shop's own database (binding DB) in the Worker's config. */
 export function databaseIdOf(toml) {
   const block = toml.split(/^\[\[/m).find((part) => part.startsWith('d1_databases]]') && /^binding\s*=\s*"DB"/m.test(part))
@@ -333,8 +368,10 @@ export async function runMetrics({ env, fetchImpl = fetch }) {
   const commit = commitId()
   const run = runId()
   const payload = { kind: 'metrics', commit, runId: run, startedAt, finishedAt: new Date().toISOString(), minRowsForP95: MIN_ROWS_FOR_P95, ...result }
-  const databaseId = databaseIdOf(fs.readFileSync(path.join(METRICS_DIR, '../../../cloudflare/wrangler.toml'), 'utf8'))
+  const toml = fs.readFileSync(path.join(METRICS_DIR, '../../../cloudflare/wrangler.toml'), 'utf8')
+  const databaseId = databaseIdOf(toml)
   payload.d1Days = databaseId ? await readD1Days({ fetchImpl, accountId: get('CLOUDFLARE_ACCOUNT_ID'), token: get('CLOUDFLARE_API_TOKEN'), databaseId }) : { ok: false, status: 0, error: 'no database in the config', days: [] }
+  if (databaseId) payload.planRoom = await readPlanRoom({ fetchImpl, accountId: get('CLOUDFLARE_ACCOUNT_ID'), token: get('CLOUDFLARE_API_TOKEN'), databaseId, scriptName: /^name\s*=\s*"([^"]+)"/m.exec(toml)?.[1] || '' })
   const report = writeEncryptedReport(outDir, `metrics-${run}`, payload, { kind: 'metrics', name: 'request-metrics', commit, runId: run, createdAt: payload.finishedAt })
   return { result, report, lines: publicLines({ result, bytes: report.bytes, d1Days: payload.d1Days }) }
 }
