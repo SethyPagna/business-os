@@ -9,13 +9,13 @@
 // end up with a home-screen app named after the shop, wearing the storefront
 // icon and pointed at the storefront manifest.
 //
-// src/index.ts streams the document through HTMLRewriter with the rules in
+// src/frontDoor.ts streams the document through HTMLRewriter with the rules in
 // src/lib/adminDocumentIdentity.ts, for admin hosts only. HTMLRewriter does
 // not exist outside workerd, so these checks run the REAL rule handlers on a
 // stub element, drive the REAL gate function across the request shapes that
 // must and must not be rewritten, and pin the wiring the rewrite depends on:
 // wrangler.toml's run_worker_first (a document route that never reaches the
-// Worker is never rewritten), src/index.ts (a route the Worker receives
+// Worker is never rewritten), src/frontDoor.ts (a route the Worker receives
 // without a handler 404s a whole page) and frontend/public/_headers (the
 // Worker now produces the document, so it owns that cache rule).
 'use strict'
@@ -366,9 +366,9 @@ check('every document route the Worker handles is routed to the Worker', () => {
 })
 
 check('no route is sent to the Worker without a handler', () => {
-  // /robots.txt and /sitemap.xml: src/index.ts's public SEO handlers
+  // /robots.txt and /sitemap.xml: src/frontDoor.ts's public SEO handlers
   // (test-public-seo-pure.cjs).
-  // /assets/*: src/index.ts's build-asset handler, which turns a chunk the
+  // /assets/*: src/frontDoor.ts's build-asset handler, which turns a chunk the
   // deploy deleted into an honest 404 instead of the SPA document (the Sep 17
   // blank-page outage; test-stale-build-asset-404-pure.cjs).
   const handled = new Set([...identity.APP_DOCUMENT_ROUTES, '/api/*', '/uploads/*', '/health', '/health/ready', '/ws', '/robots.txt', '/sitemap.xml', '/assets/*'])
