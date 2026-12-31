@@ -75,6 +75,19 @@ function noteCacheOutcome(outcome: 'hit' | 'miss'): void {
   if (hook) hook.cache(outcome)
 }
 
+// The JSON text of a cached answer, by the object its caller got (keepText below). lib/phoneMaskMiddleware.ts, the last step of every
+// c.json, sends this text when that same object reaches it; a wall that builds another object on the way has it turned into text again.
+const answerTexts = new WeakMap<object, string>()
+
+export function answerTextOf(value: unknown): string | undefined {
+  return typeof value === 'object' && value !== null ? answerTexts.get(value) : undefined
+}
+
+function remembered<T>(value: T, text: string, keepText: boolean): T {
+  if (keepText && typeof value === 'object' && value !== null) answerTexts.set(value, text)
+  return value
+}
+
 // cachedJsonResponse: for HIGH-CARDINALITY data keyed by request parameters
 // (product search with arbitrary query/filter/page combinations, catalog
 // listings, anything where a real customer's query string becomes the cache
@@ -96,6 +109,8 @@ function noteCacheOutcome(outcome: 'hit' | 'miss'): void {
 // The key is built by lib/cacheKey.ts from the deployment, the organisation, the database's data epoch, the request's canonical
 // parameters and `version`; `identity` carries what only the caller knows (cacheIdentity(c)). When any part cannot be read -- no
 // identity, an unreadable version, no epoch -- there is no safe key: the producer runs and nothing is matched or stored.
+//
+// `keepText`: only for a caller that never changes the object it gets.
 export async function cachedJsonResponse<T>(
   request: Request,
   ctx: { waitUntil(promise: Promise<unknown>): void },
@@ -103,6 +118,7 @@ export async function cachedJsonResponse<T>(
   ttlSeconds: number,
   producer: () => Promise<T> | T,
   identity?: CacheIdentity,
+  keepText = false,
 ): Promise<T> {
   const cache = caches.default
   const cacheKey = await cacheKeyRequest(request.url, version, identity)
@@ -114,12 +130,15 @@ export async function cachedJsonResponse<T>(
   const cached = await cache.match(cacheKey)
   if (cached) {
     noteCacheOutcome('hit')
-    return cached.json<T>()
+    if (!keepText) return cached.json<T>()
+    const text = await cached.text()
+    return remembered(JSON.parse(text) as T, text, true)
   }
 
   noteCacheOutcome('miss')
   const value = await producer()
-  const response = new Response(JSON.stringify(value), {
+  const text = JSON.stringify(value)
+  const response = new Response(text, {
     headers: { 'content-type': 'application/json', 'cache-control': `public, max-age=${ttlSeconds}` },
   })
   // Don't make the caller wait for the cache write -- same non-blocking
@@ -127,7 +146,7 @@ export async function cachedJsonResponse<T>(
   // Workers requires ctx.waitUntil() to guarantee a background write
   // actually completes after the response is already sent.
   ctx.waitUntil(cache.put(cacheKey, response))
-  return value
+  return remembered(value, text, keepText)
 }
 
 // Namespace-versioned key builder. Call bumpVersion(kv, 'products') after any

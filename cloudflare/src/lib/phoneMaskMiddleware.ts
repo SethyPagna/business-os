@@ -1,5 +1,6 @@
 import type { Context, MiddlewareHandler } from 'hono'
 import { getSessionUser, hasSessionCookie } from './auth'
+import { answerTextOf } from './cache'
 import { projectPhones, scrubMaskedRequestText, type PhoneActor } from './phoneAccess'
 
 // Installed once for the whole /api surface (index.ts), ahead of every route, so a route that answers with c.json
@@ -51,7 +52,8 @@ export const phoneMaskResponses: MiddlewareHandler = async (c, next) => {
     c.json = ((...args: Parameters<Context['json']>) => {
       const actor = ((c as unknown as { get(key: string): PhoneActor }).get('user') ?? sessionActor) as PhoneActor
       args[0] = projectPhones(args[0], actor) as typeof args[0]
-      return Reflect.apply(json, c, args)
+      const text = args.length === 1 ? answerTextOf(args[0]) : undefined
+      return text === undefined ? Reflect.apply(json, c, args) : c.body(text, 200, { 'Content-Type': 'application/json' })
     }) as Context['json']
   }
   await next()

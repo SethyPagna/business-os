@@ -6576,9 +6576,10 @@ app.get('/', async (c) => {
         net_total_khr: stripMoney(sale,'total_khr').subtract(refundKhr).toNumber(4),
       }
     }))
-  }, cacheIdentity(c))
+  }, cacheIdentity(c), true)
 
-  return c.json(payload.map(row=>projectOperationalSaleCosts(row as Record<string,unknown>,c.get('user'))))
+  // An administrator reads every field: the stored text goes out as it is.
+  return c.json(isAdminControlUser(user) ? payload : payload.map(row=>projectOperationalSaleCosts(row as Record<string,unknown>,user)))
 })
 
 /** Cache entries are actor-neutral. Apply current authority only after read. */
