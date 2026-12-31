@@ -21,11 +21,11 @@ const LIMITS = { door: 90, app: 300 }
 
 const settings = {
   absWorkingDir: ROOT, bundle: true, format: 'esm', target: 'es2024', minify: true, keepNames: false, write: false, metafile: true, logLevel: 'error',
-  conditions: ['workerd', 'worker', 'browser'],
+  conditions: ['workerd', 'worker', 'browser'], external: ['node:*', 'cloudflare:*', 'crypto'],
 }
 
 async function sizes() {
-  const { metafile: { outputs } } = await build({ ...settings, entryPoints: { index: 'src/entry.ts' }, splitting: true, outdir: 'nowhere', external: ['node:*', 'cloudflare:*', 'crypto'] })
+  const { metafile: { outputs } } = await build({ ...settings, entryPoints: { index: 'src/entry.ts' }, splitting: true, outdir: 'nowhere' })
   const partOf = (file) => Object.keys(outputs).find((name) => outputs[name].entryPoint === file)
   const reached = (names) => {
     const seen = new Set()
@@ -40,7 +40,7 @@ async function sizes() {
 }
 
 async function worker() {
-  const out = await build({ ...settings, minify: false, platform: 'node', stdin: { contents: "export { default as entry } from './src/entry'\nexport { default as app } from './src/index'", resolveDir: ROOT, loader: 'ts' },
+  const out = await build({ ...settings, minify: false, platform: 'node', external: ['node:*'], stdin: { contents: "export { default as entry } from './src/entry'\nexport { default as app } from './src/index'", resolveDir: ROOT, loader: 'ts' },
     alias: { 'cloudflare:workers': path.join(__dirname, 'read-budget', 'cloudflare-workers-stub.mjs') },
     plugins: [{ name: 'count-app-requests', setup: (b) => b.onLoad({ filter: /src[\\/]index\.ts$/ }, (args) => ({ contents: fs.readFileSync(args.path, 'utf8').replace(/\r\n/g, '\n').replace('  fetch: async (request: Request, env: Env, ctx: ExecutionContext) =>', (found) => `${found} (globalThis.appRequests = (globalThis.appRequests || 0) + 1) &&`), loader: 'ts' })) }] })
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'light-start-'))
