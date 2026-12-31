@@ -227,6 +227,15 @@ check('a corrupted row (invalid JSON in a bracket-balanced region) throws', () =
   assert.ok(threw, 'an unparseable row must throw, never be silently dropped')
 })
 
+// A reader of an earlier version meets a part it has no name for, before the tables: the set reads as it did.
+check('a top-level part the scanner does not know is skipped', () => {
+  const tables = [{ name: 't', columns: ['a'], rows: [{ a: 1 }] }]
+  const plain = buildDoc(tables)
+  const more = plain.replace('"source":', '"a_later_part":{"x":"}{][","tables":{"u":1}},"source":')
+  assert.notEqual(more, plain)
+  assert.deepEqual(scanChunks(more, 5), scanChunks(plain, 5))
+})
+
 check('empty tables object yields identity metadata and ends clean', () => {
   const doc = '{"format":"x","tables":{}}'
   const events = scanChunks(doc, 2)

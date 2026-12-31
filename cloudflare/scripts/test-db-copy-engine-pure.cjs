@@ -14,7 +14,7 @@
 const assert = require('node:assert/strict')
 const util = require('node:util')
 const { DatabaseSync } = require('./harness/db_copy_rewind.cjs')
-const { world, migrated, lock, drive, dump, objects, TOKEN, TURSO_URL, SEARCH_TERMS } = require('./harness/db_copy_world.cjs')
+const { world, migrated, lock, permitted, drive, dump, objects, TOKEN, TURSO_URL, SEARCH_TERMS } = require('./harness/db_copy_world.cjs')
 const { d1Over } = require('./harness/db_backend_world.cjs')
 const { createFakeHranaServer } = require('./harness/fake_hrana_server.cjs')
 
@@ -252,6 +252,46 @@ async function atVerify() {
   return kept.w
 }
 
+// The fourteen marks of a shop that has been running: the move takes each but the start-up check's note.
+async function everyMark() {
+  const w = world({ jobId: 'every-mark-job' })
+  const names = ['read_switches', 'loyalty_points_reset', 'cost_zero_watermark', 'multilot_revert_watermark', 'stock_schema_epoch', 'stock_schema_receipt_boundary',
+    'branch_cutover_control_incarnation', 'sales_daily_coverage', 'product_list_stamp', 'data_epoch', 'core_invariants_build',
+    'dashboard_staff_roles_0310_changed', 'dashboard_staff_roles_0310_users_with_own_keys', 'shift_close_forgotten_0323_changed']
+  const set = w.data.prepare('INSERT OR REPLACE INTO system_flags(key, value) VALUES (?, ?)')
+  for (const name of names) if (name !== 'stock_schema_epoch' && name !== 'data_epoch') set.run(name, `{"made_up":"${name}"}`)
+  // The whole lock, as the lift reads it.
+  permitted(w.data, () => set.run('maintenance', JSON.stringify({ mode: 'database-move', token: 'lock-token', jobId: w.jobId, direction: 'to-turso', startedBy: 'test', startedAt: '2026-01-01T00:00:00.000Z' })))
+  const marks = (db) => Object.fromEntries(db.prepare('SELECT key, value FROM system_flags WHERE key IN (SELECT value FROM json_each(?))').all(JSON.stringify(names)).map((row) => [row.key, row.value]))
+  const old = marks(w.data)
+  assert.equal(Object.keys(old).length, names.length, 'control: the old database holds all of them')
+  delete old.core_invariants_build
+  await started(w)
+  const { outcome, job } = await finished(w)
+  assert.equal(outcome, 'verified', JSON.stringify(job.failure))
+  assert.deepEqual(marks(w.target), old, 'each arrives with its value')
+
+  // The lock is lifted by the app's own two steps (the loading tool's Worker file asks for them the same way).
+  const built = require('esbuild').buildSync({ entryPoints: [require('node:path').resolve(__dirname, '..', 'src', 'lib', 'backupLoad.ts')], bundle: true, write: false, platform: 'node', format: 'cjs', logLevel: 'silent', alias: { 'cloudflare:workers': require('node:path').resolve(__dirname, 'read-budget/cloudflare-workers-stub.mjs') } })
+  const module_ = new (require('node:module'))(require('node:path').resolve(__dirname, '..', 'marks-lift.cjs'))
+  module_.filename = module_.id
+  module_.paths = require('node:module')._nodeModulePaths(require('node:path').resolve(__dirname, '..'))
+  module_._compile(built.outputFiles[0].text, module_.filename)
+  const real = globalThis.fetch
+  globalThis.fetch = (input, init) => w.server.fetch(String(input?.url ?? input), init)
+  try {
+    const answer = await module_.exports.default.fetch(new Request('http://x.local/', { method: 'POST', body: JSON.stringify({ action: 'lift', jobId: w.jobId }) }), w.env)
+    assert.equal(answer.status, 200, await answer.text())
+  } finally {
+    globalThis.fetch = real
+  }
+  const lifted = marks(w.target)
+  assert.deepEqual(names.filter((name) => lifted[name] !== old[name]), ['data_epoch'], 'after the lift only the data epoch differs')
+  assert.equal(w.target.prepare("SELECT COUNT(*) AS n FROM system_flags WHERE key = 'maintenance'").get().n, 0)
+  w.server.close()
+  console.log('PASS every mark of a running shop arrives; after the lift only the data epoch is new')
+}
+
 async function skippedTables() {
   const w = await atVerify()
   const names = Object.entries((await jobOf(w)).tables).filter(([, progress]) => progress.cls === 'skip').map(([name]) => name)
@@ -471,7 +511,7 @@ async function wayBack() {
 }
 
 ;(async () => {
-  const all = [fullCopy, longKhmerRows, searchFindsNothing, interrupted, verifierControls, skippedTables, redaction, refusals, wayBack]
+  const all = [fullCopy, longKhmerRows, searchFindsNothing, interrupted, verifierControls, everyMark, skippedTables, redaction, refusals, wayBack]
   // Names as arguments run those alone, so that a busy laptop can take the file in parts.
   const named = process.argv.slice(2)
   for (const check of all) if (!named.length || named.includes(check.name)) await check()

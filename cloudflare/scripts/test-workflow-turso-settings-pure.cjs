@@ -20,11 +20,14 @@ const STEPS = {
   'ops-d1-physical-export': READ,
   'ops-settings-upsert': WRITE,
   'ops-read-switch': WRITE,
+  'ops-month-start': WRITE,
   'ops-admin-way-back': WRITE,
   // Time Travel bookmark only, which Turso does not have: refused there.
   'ops-branch-cutover': D1_ONLY,
   // open-old writes the old D1 database, and only under a config that names D1.
   'ops-database-copy': D1_ONLY,
+  // Loads a backup into an empty Turso: the shop's pair or the rehearsal's own, the other one empty.
+  'ops-backup-load': ['TURSO_DB_URL', 'TURSO_MIGRATE_TOKEN', 'TURSO_TEST_DB_URL', 'TURSO_TEST_AUTH_TOKEN'],
   'ops-r2': NONE,
   'ops-r2-inventory': NONE,
   'ops-r2-retire': NONE,

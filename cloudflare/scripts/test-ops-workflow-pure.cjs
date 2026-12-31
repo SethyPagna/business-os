@@ -242,12 +242,12 @@ function strings(node, at = [], out = []) {
 
 const CUTOVER_TOKEN_ENV = { BRANCH_CUTOVER_OPERATOR_TOKEN: '${{ secrets.BRANCH_CUTOVER_OPERATOR_TOKEN }}' }
 const COPY_TOKEN_ENV = { DATABASE_COPY_OPERATOR_TOKEN: '${{ secrets.DATABASE_COPY_OPERATOR_TOKEN }}' }
-const TASKS = ['d1-export', 'r2-apac-copy', 'r2-inventory', 'r2-old-retire', 'secret-names', 'settings-upsert', 'read-switch', 'admin-way-back', 'branch-cutover', 'd1-physical-export', 'consistency', 'database-copy']
+const TASKS = ['d1-export', 'r2-apac-copy', 'r2-inventory', 'r2-old-retire', 'secret-names', 'settings-upsert', 'read-switch', 'month-start', 'admin-way-back', 'branch-cutover', 'd1-physical-export', 'consistency', 'database-copy', 'backup-load']
 const OUT_DIR = '${{ runner.temp }}/ops-out'
 const UPLOAD_PATH = '${{ runner.temp }}/ops-out/*.enc.json'
 // The only job allowed to run from any ref other than main is none: d1-physical-export reads production wholesale,
 // branch-cutover moves stock and database-copy moves the database, so they run only from refs/heads/main (their job `if`, repeated by the script).
-const MAIN_ONLY = new Set(['branch-cutover', 'd1-physical-export', 'r2-old-retire', 'database-copy'])
+const MAIN_ONLY = new Set(['branch-cutover', 'd1-physical-export', 'r2-old-retire', 'database-copy', 'backup-load', 'month-start'])
 const jobCondition = (task) => (MAIN_ONLY.has(task) ? `inputs.task == '${task}' && github.ref == 'refs/heads/main'` : `inputs.task == '${task}'`)
 const AFTER_CHECKOUT = "always() && steps.checkout.outcome == 'success'"
 const SECRET_ENV = {
@@ -256,21 +256,36 @@ const SECRET_ENV = {
 }
 const JOB_KEYS = new Set(['name', 'needs', 'if', 'runs-on', 'environment', 'timeout-minutes', 'defaults', 'steps'])
 
-const GATE_SCRIPT = [
-  'if ([string]::IsNullOrEmpty($env:CONFIRM) -or -not [string]::Equals($env:CONFIRM, $env:TASK, [System.StringComparison]::Ordinal)) {',
+const GATE_SCRIPT = () => [
+  '$word = $env:TASK',
+  SHOP_WORD_GATE,
+  'if ([string]::IsNullOrEmpty($env:CONFIRM) -or -not [string]::Equals($env:CONFIRM, $word, [System.StringComparison]::Ordinal)) {',
   "  Write-Output '::error::Type the task name, exactly as chosen, in the confirm box.'",
   '  exit 1',
   '}',
   '',
 ].join('\n')
 
-const confirmScript = (task) => [
+// backup-load into the shop's own database takes another word than a rehearsal.
+const SHOP_WORD_GATE = "if ([string]::Equals($env:TASK, 'backup-load', [System.StringComparison]::Ordinal) -and [string]::Equals($env:INTO, 'shop', [System.StringComparison]::Ordinal)) { $word = 'backup-load-shop' }"
+const BACKUP_LOAD_CONFIRM = [
+  "$word = 'backup-load'",
+  "if ([string]::Equals($env:INTO, 'shop', [System.StringComparison]::Ordinal)) { $word = 'backup-load-shop' }",
+  'if (-not [string]::Equals($env:CONFIRM, $word, [System.StringComparison]::Ordinal)) {',
+  '  Write-Output "::error::Type $word in the confirm box to run this job."',
+  '  exit 1',
+  '}',
+  '',
+].join('\n')
+const INTO_ENV = { INTO: '${{ inputs.backup_load_into }}' }
+
+const confirmScript = (task) => (task === 'backup-load' ? BACKUP_LOAD_CONFIRM : [
   `if (-not [string]::Equals($env:CONFIRM, '${task}', [System.StringComparison]::Ordinal)) {`,
   `  Write-Output '::error::Type ${task} in the confirm box to run this job.'`,
   '  exit 1',
   '}',
   '',
-].join('\n')
+].join('\n'))
 
 const scriptStep = (run, env = {}, extra = {}) => ({ kind: 'script', run, env: { ...SECRET_ENV, OPS_OUT_DIR: OUT_DIR, ...env }, ...extra })
 const PRELUDE = [{ kind: 'confirm' }, { kind: 'checkout' }, { kind: 'setup-node' }, { kind: 'npm-ci' }]
@@ -279,6 +294,10 @@ const secretExpression = (name) => [name, `\${{ secrets.${name} }}`]
 const TURSO_CHECK = Object.fromEntries(['TURSO_DB_URL', 'TURSO_CHECK_TOKEN'].map(secretExpression))
 const TURSO_WRITE = { ...TURSO_CHECK, ...Object.fromEntries([secretExpression('TURSO_MIGRATE_TOKEN')]) }
 const databaseStep = (turso, run, env = {}, extra = {}) => scriptStep(run, { ...turso, ...env }, { ...extra, secrets: Object.keys(turso) })
+
+const chosenPair = (into, names) => names.map((name) => [name, `\${{ inputs.backup_load_into == '${into}' && secrets.${name} || '' }}`])
+const SHOP_PAIR = chosenPair('shop', ['TURSO_DB_URL', 'TURSO_MIGRATE_TOKEN'])
+const TEST_PAIR = chosenPair('test', ['TURSO_TEST_DB_URL', 'TURSO_TEST_AUTH_TOKEN'])
 
 // Each task job, step by step. The delete step and the uploads carry
 // AFTER_CHECKOUT; everything else has no `if`, so it runs only while every
@@ -331,6 +350,12 @@ const TASK_STEPS = {
     databaseStep(TURSO_WRITE, 'node ops/scripts/ops-read-switch.mjs', { OPS_APPLY: '${{ inputs.apply }}' }),
     { kind: 'upload' },
   ],
+  // Same shape: the day and the two numbers are read from the event payload file.
+  'month-start': [
+    ...PRELUDE,
+    databaseStep(TURSO_WRITE, 'node ops/scripts/ops-month-start.mjs', { OPS_APPLY: '${{ inputs.apply }}' }),
+    { kind: 'upload' },
+  ],
   // Same shape: the fingerprint, the administrator id and the two-step choice are read from the event payload file.
   'admin-way-back': [
     ...PRELUDE,
@@ -368,10 +393,17 @@ const TASK_STEPS = {
     }, { stepTimeout: true, secrets: Object.keys(COPY_TOKEN_ENV) }),
     { kind: 'upload' },
   ],
+  // The one task that writes a whole database: the step holds the address and key of the chosen one, the other pair is empty.
+  'backup-load': [
+    ...PRELUDE,
+    databaseStep(Object.fromEntries([...SHOP_PAIR, ...TEST_PAIR]), 'node ops/scripts/ops-backup-load.mjs',
+      { OPS_LOAD_INTO: '${{ inputs.backup_load_into }}', OPS_BACKUP_FILE: '${{ inputs.backup_file }}', OPS_APPLY: '${{ inputs.apply }}', WRANGLER_WRITE_LOGS: 'false', WRANGLER_SEND_METRICS: 'false' }, { stepTimeout: true }),
+    { kind: 'upload' },
+  ],
 }
 
 // The scripts the workflow runs, and everything they import.
-const ENTRY_SCRIPTS = ['ops/scripts/ops-d1-export.mjs', 'ops/scripts/ops-r2.mjs', 'ops/scripts/ops-r2-inventory.mjs', 'ops/scripts/ops-r2-retire.mjs', 'ops/scripts/ops-secret-names.mjs', 'ops/scripts/ops-settings-upsert.mjs', 'ops/scripts/ops-read-switch.mjs', 'ops/scripts/ops-admin-way-back.mjs', 'ops/scripts/ops-branch-cutover.mjs', 'ops/scripts/ops-d1-physical-export.mjs', 'ops/scripts/ops-consistency.mjs', 'ops/scripts/ops-database-copy.mjs']
+const ENTRY_SCRIPTS = ['ops/scripts/ops-d1-export.mjs', 'ops/scripts/ops-r2.mjs', 'ops/scripts/ops-r2-inventory.mjs', 'ops/scripts/ops-r2-retire.mjs', 'ops/scripts/ops-secret-names.mjs', 'ops/scripts/ops-settings-upsert.mjs', 'ops/scripts/ops-read-switch.mjs', 'ops/scripts/ops-admin-way-back.mjs', 'ops/scripts/ops-branch-cutover.mjs', 'ops/scripts/ops-d1-physical-export.mjs', 'ops/scripts/ops-consistency.mjs', 'ops/scripts/ops-database-copy.mjs', 'ops/scripts/ops-backup-load.mjs', 'ops/scripts/ops-month-start.mjs']
 const RUNNER_SCRIPTS = [
   'ops/scripts/ops-common.mjs',
   'ops/scripts/ops-crypto.mjs',
@@ -391,6 +423,8 @@ const RUNNER_SCRIPTS = [
   'ops/scripts/branch-cutover-loop.mjs',
   'ops/scripts/ops-consistency.mjs',
   'ops/scripts/ops-database-copy.mjs',
+  'ops/scripts/ops-backup-load.mjs',
+  'ops/scripts/ops-month-start.mjs',
   'ops/scripts/metrics/storage-alarm.mjs',
   'ops/scripts/deploy-kit/libsql.cjs',
 ]
@@ -401,7 +435,7 @@ function checkStep(task, job, step, spec, where) {
   const keys = Object.keys(step).sort()
   if (spec.kind === 'confirm') {
     assert.deepStrictEqual(keys, ['env', 'name', 'run'], `${where}: keys`)
-    assert.deepStrictEqual(step.env, { CONFIRM: '${{ inputs.confirm }}' }, `${where}: env`)
+    assert.deepStrictEqual(step.env, { CONFIRM: '${{ inputs.confirm }}', ...(task === 'backup-load' ? INTO_ENV : {}) }, `${where}: env`)
     assert.strictEqual(step.run, confirmScript(task), `${where}: must be exactly the ordinal compare against '${task}'`)
   } else if (spec.kind === 'checkout') {
     assert.deepStrictEqual(keys, ['id', 'name', 'uses', 'with'], `${where}: keys`)
@@ -466,7 +500,7 @@ function runStepScript(shell, script, env) {
   if (process.platform === 'win32') args.push('-ExecutionPolicy', 'Bypass')
   args.push('-Command', `. '${file.replace(/'/g, "''")}'`)
   const childEnv = {}
-  for (const [k, v] of Object.entries(process.env)) if (!/^(CONFIRM|TASK)$/i.test(k)) childEnv[k] = v
+  for (const [k, v] of Object.entries(process.env)) if (!/^(CONFIRM|TASK|INTO)$/i.test(k)) childEnv[k] = v
   for (const [k, v] of Object.entries(env)) if (v !== undefined) childEnv[k] = v
   return new Promise((resolve) => {
     const done = (result) => {
@@ -549,7 +583,7 @@ async function main() {
 
   await check('ops.yml: the task choices are the task jobs; confirm is required and has no default', () => {
     const inputs = WF.on.workflow_dispatch.inputs
-    assert.deepStrictEqual(Object.keys(inputs).sort(), ['actor_user_id', 'admin_id', 'apply', 'approved_folds', 'confirm', 'copy_mode', 'cutover_mode', 'direction', 'fingerprint', 'job_id', 'mode', 'operation_id', 'pack', 'query', 'settings', 'switch', 'task', 'two_step'])
+    assert.deepStrictEqual(Object.keys(inputs).sort(), ['actor_user_id', 'admin_id', 'apply', 'approved_folds', 'backup_file', 'backup_load_into', 'confirm', 'copy_mode', 'cutover_mode', 'direction', 'fingerprint', 'job_id', 'mode', 'month_from', 'month_read', 'month_written', 'operation_id', 'pack', 'query', 'settings', 'switch', 'task', 'two_step'])
     assert.deepStrictEqual(inputs.copy_mode.options, copy.MODES, 'the workflow offers exactly the modes the script runs')
     assert.strictEqual(inputs.copy_mode.default, 'status', 'the default mode only reads')
     assert.deepStrictEqual(inputs.direction.options, copy.DIRECTIONS)
@@ -591,14 +625,21 @@ async function main() {
     assert.ok(!('default' in inputs.confirm), 'a default confirm word would confirm by itself')
   })
 
+  await check('a main-only script refuses another branch by itself', () => {
+    for (const script of ['ops-backup-load.mjs', 'ops-month-start.mjs']) {
+      const r = spawnSync(process.execPath, [path.join(ROOT, 'ops', 'scripts', script)], { env: { ...process.env, GITHUB_REF: 'refs/heads/other', GITHUB_STEP_SUMMARY: '' }, encoding: 'utf8', timeout: 120000 })
+      assert.ok(r.status !== 0 && `${r.stdout}${r.stderr}`.includes('not-main'), `${script}: ${r.status} ${r.stdout} ${r.stderr}`)
+    }
+  })
+
   await check('ops.yml: a wrong confirm word stops the run before approval, and every job re-checks its own name first', () => {
     const gate = WF.jobs.gate
     for (const k of ['environment', 'needs', 'if']) assert.ok(!(k in gate), `the gate job must not have ${k}`)
     assert.deepStrictEqual(gate.defaults, { run: { shell: 'pwsh' } })
     assert.strictEqual(gate.steps.length, 1)
     assert.deepStrictEqual(Object.keys(gate.steps[0]).sort(), ['env', 'name', 'run'])
-    assert.deepStrictEqual(gate.steps[0].env, { TASK: '${{ inputs.task }}', CONFIRM: '${{ inputs.confirm }}' })
-    assert.strictEqual(gate.steps[0].run, GATE_SCRIPT, 'the gate must be exactly the ordinal compare of confirm with task')
+    assert.deepStrictEqual(gate.steps[0].env, { TASK: '${{ inputs.task }}', CONFIRM: '${{ inputs.confirm }}', ...INTO_ENV })
+    assert.strictEqual(gate.steps[0].run, GATE_SCRIPT(), 'the gate must be exactly the ordinal compare of confirm with task')
     for (const task of TASKS) {
       const job = WF.jobs[task]
       assert.strictEqual(job.needs, 'gate', `${task}: needs gate`)
@@ -633,6 +674,11 @@ async function main() {
       ]) cases.push({ label: `${task} job, confirm ${JSON.stringify(confirm)}`, script, env: { CONFIRM: confirm }, want })
     }
     const gate = WF.jobs.gate.steps[0].run
+    for (const [into, confirm, want] of [['shop', 'backup-load-shop', 0], ['shop', 'backup-load', 1], ['test', 'backup-load', 0], ['test', 'backup-load-shop', 1]]) {
+      cases.push({ label: `gate, into ${into}, confirm ${confirm}`, script: gate, env: { TASK: 'backup-load', INTO: into, CONFIRM: confirm }, want })
+      cases.push({ label: `backup-load job, into ${into}, confirm ${confirm}`, script: WF.jobs['backup-load'].steps[0].run, env: { INTO: into, CONFIRM: confirm }, want })
+    }
+    cases.push({ label: 'gate, another task with shop chosen', script: gate, env: { TASK: 'd1-export', INTO: 'shop', CONFIRM: 'd1-export' }, want: 0 })
     for (const task of TASKS) {
       const other = TASKS.find((t) => t !== task)
       for (const [confirm, want] of [[task, 0], [task.toUpperCase(), 1], [other, 1], [`${task}${SOFT_HYPHEN}`, 1], [` ${task}`, 1]]) {
@@ -745,7 +791,7 @@ async function main() {
   await check('ops.yml: only the ops script steps get the Cloudflare secrets, through env, under their own names', () => {
     for (const [n, line] of WF_TEXT.split('\n').entries()) {
       if (/^\s*#/.test(line)) continue
-      if (/secrets/.test(line)) {
+      if (/secrets/.test(line) && ![...SHOP_PAIR, ...TEST_PAIR].some(([name, value]) => line.trim() === `${name}: ${value}`)) {
         assert.ok(/^\s+(CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID|BRANCH_CUTOVER_OPERATOR_TOKEN|DATABASE_COPY_OPERATOR_TOKEN|TURSO_DB_URL|TURSO_CHECK_TOKEN|TURSO_MIGRATE_TOKEN): \$\{\{ secrets\.\1 \}\}$/.test(line), `line ${n + 1}: secrets only as env, named after themselves: ${line.trim()}`)
       }
       assert.ok(!/github\.token|GITHUB_TOKEN|ACTIONS_(STEP|RUNNER)_DEBUG|Set-PSDebug|set -x|DebugPreference|VerbosePreference|add-mask|GITHUB_ENV|GITHUB_OUTPUT|GITHUB_PATH|toJSON/i.test(line), `line ${n + 1}: ${line.trim()}`)
@@ -766,6 +812,7 @@ async function main() {
       '${{ inputs.pack }}', '${{ inputs.cutover_mode }}', '${{ inputs.operation_id }}', '${{ inputs.actor_user_id }}', '${{ inputs.approved_folds }}', CUTOVER_TOKEN_ENV.BRANCH_CUTOVER_OPERATOR_TOKEN,
       SECRET_ENV.CLOUDFLARE_API_TOKEN, SECRET_ENV.CLOUDFLARE_ACCOUNT_ID, OUT_DIR, UPLOAD_PATH, ...Object.values(TURSO_WRITE),
       '${{ inputs.copy_mode }}', '${{ inputs.direction }}', '${{ inputs.job_id }}', COPY_TOKEN_ENV.DATABASE_COPY_OPERATOR_TOKEN,
+      '${{ inputs.backup_file }}', '${{ inputs.backup_load_into }}', ...[...SHOP_PAIR, ...TEST_PAIR].map(([, value]) => value),
     ])
     for (const [where, value] of strings(WF)) {
       if (!value.includes('${{')) continue
@@ -778,7 +825,12 @@ async function main() {
     assert.deepStrictEqual(where('${{ inputs.confirm }}'), ['jobs.gate.steps.N.env.CONFIRM', ...TASKS.flatMap((t) => (t === 'r2-old-retire' ? [`jobs.${t}.steps.N.env.CONFIRM`, `jobs.${t}.steps.N.env.CONFIRM`] : [`jobs.${t}.steps.N.env.CONFIRM`]))])
     assert.deepStrictEqual(where('${{ inputs.query }}'), ['jobs.d1-export.steps.N.env.OPS_QUERY'])
     assert.deepStrictEqual(where('${{ inputs.mode }}'), ['jobs.r2-apac-copy.steps.N.env.OPS_R2_MODE', 'jobs.r2-apac-copy.steps.N.env.OPS_R2_MODE', 'jobs.r2-apac-copy.steps.N.env.OPS_R2_MODE', 'jobs.r2-old-retire.steps.N.env.OPS_R2_RETIRE_MODE'])
-    assert.deepStrictEqual(where('${{ inputs.apply }}'), ['jobs.settings-upsert.steps.N.env.OPS_APPLY', 'jobs.read-switch.steps.N.env.OPS_APPLY', 'jobs.admin-way-back.steps.N.env.OPS_APPLY', 'jobs.database-copy.steps.N.env.OPS_APPLY'])
+    assert.deepStrictEqual(where('${{ inputs.apply }}'), ['jobs.settings-upsert.steps.N.env.OPS_APPLY', 'jobs.read-switch.steps.N.env.OPS_APPLY', 'jobs.month-start.steps.N.env.OPS_APPLY', 'jobs.admin-way-back.steps.N.env.OPS_APPLY', 'jobs.database-copy.steps.N.env.OPS_APPLY', 'jobs.backup-load.steps.N.env.OPS_APPLY'])
+    assert.deepStrictEqual(where('${{ inputs.backup_file }}'), ['jobs.backup-load.steps.N.env.OPS_BACKUP_FILE'])
+    assert.deepStrictEqual(where('${{ inputs.backup_load_into }}'), ['jobs.gate.steps.N.env.INTO', 'jobs.backup-load.steps.N.env.INTO', 'jobs.backup-load.steps.N.env.OPS_LOAD_INTO'])
+    for (const [name, value] of [...SHOP_PAIR, ...TEST_PAIR]) assert.deepStrictEqual(where(value), [`jobs.backup-load.steps.N.env.${name}`])
+    const intoInput = inputs => ({ options: inputs.options, default: inputs.default })
+    assert.deepStrictEqual(intoInput(WF.on.workflow_dispatch.inputs.backup_load_into), { options: ['test', 'shop'], default: 'test' })
     assert.deepStrictEqual(where(COPY_TOKEN_ENV.DATABASE_COPY_OPERATOR_TOKEN), ['jobs.database-copy.steps.N.env.DATABASE_COPY_OPERATOR_TOKEN'], 'the copy key reaches one step only')
     assert.deepStrictEqual(where('${{ inputs.pack }}'), ['jobs.consistency.steps.N.env.OPS_PACK'])
     assert.deepStrictEqual(where('${{ inputs.cutover_mode }}'), ['jobs.branch-cutover.steps.N.env.OPS_CUTOVER_MODE'])
@@ -926,6 +978,9 @@ async function main() {
     const tokens = []
     for (const [file, text] of Object.entries(code)) for (const m of text.matchAll(/publicToken\(((?:[^()]|\([^()]*\))*)\)/g)) tokens.push(`${file}: ${m[1]}`)
     assert.deepStrictEqual(tokens.sort(), [
+      'ops/scripts/ops-backup-load.mjs: dayOf(read.createdAt)',
+      'ops/scripts/ops-backup-load.mjs: shown',
+      'ops/scripts/ops-backup-load.mjs: shown',
       'ops/scripts/ops-branch-cutover.mjs: text',
       'ops/scripts/ops-common.mjs: value',
       'ops/scripts/ops-consistency.mjs: codesText(result.errorCodes)',
@@ -934,6 +989,7 @@ async function main() {
       'ops/scripts/ops-d1-export.mjs: name',
       'ops/scripts/ops-d1-physical-export.mjs: codesText(errorCodes)',
       'ops/scripts/ops-database-copy.mjs: shown',
+      'ops/scripts/ops-month-start.mjs: from',
       "ops/scripts/ops-read-switch.mjs: String(value).replace(':', '-')",
     ], 'publicToken() only for the query FILE name and Cloudflare error-code numbers')
     // secret-names prints counts only: no secret's name, not even an expected one.
@@ -993,6 +1049,7 @@ async function main() {
       "ops/scripts/ops-r2.mjs: ['r2', 'bucket', 'create', DEST_BUCKET, '--location', DEST_LOCATION]",
       "ops/scripts/ops-r2.mjs: ['secret', 'put', 'COPY_TOKEN', ...config]",
       'ops/scripts/ops-admin-way-back.mjs: wranglerArgs(sql)',
+      'ops/scripts/ops-month-start.mjs: wranglerArgs(sql)',
       'ops/scripts/ops-read-switch.mjs: wranglerArgs(sql)',
       'ops/scripts/ops-settings-upsert.mjs: wranglerArgs(sql)',
     ].sort())
@@ -1071,6 +1128,12 @@ async function main() {
     for (const [file, text] of Object.entries(code)) {
       for (const m of text.matchAll(/\bfrom '([^']+)'/g)) {
         const spec = m[1]
+        // backup-load alone runs the Worker code on the runner: it loads exactly three installed packages of cloudflare/.
+        if (spec === 'node:module' && file === 'ops/scripts/ops-backup-load.mjs') {
+          assert.deepStrictEqual([...text.matchAll(/\bload\('([^']*)'\)/g)].map((one) => one[1]), ['miniflare', 'esbuild', 'wrangler'])
+          assert.ok(count(text, /\bload\(/g) === 3 && text.includes("const load = createRequire(path.join(CLOUDFLARE_DIR, 'package.json'))"), 'nothing else is loaded through createRequire')
+          continue
+        }
         if (spec.startsWith('node:')) {
           assert.ok(BUILTINS.has(spec), `${file}: ${spec}`)
           if (spec === 'node:child_process') assert.strictEqual(file, 'ops/scripts/ops-common.mjs', `${file}: child_process`)

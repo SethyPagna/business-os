@@ -159,9 +159,36 @@ export function selectAssetsToCopy(
 // the five sales_day_* tables (0333 -- the same stored days as rows, derived from sales_daily_totals.payload by the same cron step: excluded for the same reason),
 // system_flags (0089 -- the restore MAINTENANCE flag lives there precisely
 // so the restore that sets it cannot delete it; backing it up would restore
-// a stale "maintenance on" state), and the per-custom-table data tables
+// a stale "maintenance on" state; a few marks in it travel in parts of the set of their own, see MARKS_CARRIED), and the per-custom-table data tables
 // (dynamic DDL -- flagged in progress.md, not silently coverable by a
 // static list).
+// The only rows of system_flags that travel, each with what it says: a set carries them in its `marks` parts and the load into
+// an empty database (lib/backupLoad.ts) writes them. Nothing else goes into a file or is taken from one, and a restore in the
+// app touches none. test-backup-load-marks-pure.cjs asks that every key in the code is listed there as travelling or staying.
+const SALE_MARKS = 'loyalty_sale_earning:' // every key that begins with it: how one sale was judged for points
+const MARKS_CARRIED: Readonly<Record<string, string>> = {
+  read_switches: 'the read switches that are on',
+  loyalty_points_reset: 'from when on sales earn points',
+  cost_zero_watermark: 'which old $0 costs are unproven',
+  multilot_revert_watermark: 'which old removals cannot be taken back exactly',
+  stock_schema_receipt_boundary: 'the last stock receipt before the stock rules',
+  plan_grant: 'the plan given to the shop',
+}
+export const carriesMark = (key: string): boolean => key.startsWith(SALE_MARKS) || Object.prototype.hasOwnProperty.call(MARKS_CARRIED, key)
+// Seeks those keys alone. ';' is the character after ':'.
+const MARKS_PAGE_SQL = `SELECT key, value FROM system_flags WHERE key > ? AND key IN (${Object.keys(MARKS_CARRIED).map((key) => `'${key}'`).join(', ')})
+  UNION ALL SELECT key, value FROM system_flags WHERE key > max(?, '${SALE_MARKS}') AND key < '${SALE_MARKS.slice(0, -1)};' ORDER BY key LIMIT ?`
+
+/** The mark parts of a set as they are read; one that is null, or no object, means that the set has no marks at all. */
+const joinedMarks = (so: unknown, part: unknown): object | null =>
+  (so === null || !part || typeof part !== 'object' || Array.isArray(part) ? null : Object.assign(so ?? {}, part))
+
+/** The marks of a read set, without anything a set does not carry; null when the set has no such part. */
+function marksOfSet(part: unknown): Record<string, string> | null {
+  if (!part || typeof part !== 'object' || Array.isArray(part)) return null
+  return Object.fromEntries(Object.entries(part).filter((mark): mark is [string, string] => typeof mark[1] === 'string' && carriesMark(mark[0])))
+}
+
 export const BACKUP_TABLES = [
   'settings',
   'roles',
@@ -411,6 +438,8 @@ type BackupPayload = {
     // database -- the column-intersection insert below would otherwise
     // silently drop the newer columns' data. Absent on older backups.
     schemaMigration?: string | null
+    // How many marks the set holds; null when they could not be read. Absent on older backups and on a set of a few tables.
+    marks?: number | null
   }
 }
 
@@ -980,6 +1009,32 @@ export async function createBackupForReset(env: Env): Promise<{ ready: boolean; 
 }
 
 /**
+ * The set's marks, read a page at a time like a table: a shop with points on has a mark for every sale. Each page is a part of
+ * its own, `marks`, `marks2`, ..., since a reader takes a top-level value in whole. Returns how many the set holds. A page that
+ * fails does not lose the backup: a last `"marks":null` says that the set has none, and the answer is null.
+ */
+async function writeMarks(env: Env, writer: { write(text: string): Promise<void> }): Promise<number | null> {
+  let after = '', count = 0
+  for (let part = 1; ; part += 1) {
+    let rows: { key: string; value: string }[], text: string
+    try {
+      const page = await env.DB.prepare(MARKS_PAGE_SQL).bind(after, after, TABLE_PAGE_SIZE).all<{ key: string; value: string }>()
+      countRawRows(page)
+      rows = page.results || []
+      text = `"marks${part > 1 ? part : ''}":${JSON.stringify(Object.fromEntries(rows.map((row) => [row.key, row.value])))},`
+    } catch {
+      console.error('[backup] the marks could not be read: this set has none')
+      if (part > 1) await writer.write('"marks":null,')
+      return null
+    }
+    await writer.write(text)
+    count += rows.length
+    if (rows.length < TABLE_PAGE_SIZE) return count
+    after = rows[rows.length - 1].key
+  }
+}
+
+/**
  * The one backup writer. Streams the manifest straight to R2 a page at a
  * time, so no table is ever fully resident in the Worker's memory and the
  * document is never assembled as a single string.
@@ -1003,6 +1058,7 @@ async function writeBackupDocument(
   const createdAt = new Date().toISOString()
   let rowCount = 0
   let tableCount = 0
+  let marks: number | null | undefined
 
   const assets = includeAssets ? await listAssets(env) : []
   const backupName = `business-os-cloudflare-${stamp(new Date(createdAt))}`
@@ -1099,6 +1155,7 @@ async function writeBackupDocument(
     // Same document as before, emitted in order rather than assembled.
     await writer.write(`{"format":${JSON.stringify(format)},"formatVersion":1,`)
     await writer.write(`"createdAt":${JSON.stringify(createdAt)},`)
+    if (isWholeSet(new Set(tables))) marks = await writeMarks(env, writer)
     await writer.write(`"source":${JSON.stringify(source)},`)
     await writer.write('"runtime":"cloudflare-workers","tables":{')
 
@@ -1151,6 +1208,7 @@ async function writeBackupDocument(
       assetsBackedUp: copiedKeys.length,
       assetsSkipped: Math.max(0, assets.length - copiedKeys.length),
       schemaMigration: await latestAppliedMigration(env, existing),
+      marks,
     }))
     await writer.write('}')
     await writer.finish()
@@ -1207,6 +1265,7 @@ async function writeBackupDocument(
     assetCount: assets.length,
     assetsBackedUp: copiedKeys.length,
     assetsSkipped: Math.max(0, assets.length - copiedKeys.length),
+    marks,
   }
   return { key, name: key.slice(CLOUDFLARE_BACKUP_PREFIX.length), createdAt, status, summary }
 }
@@ -1860,7 +1919,7 @@ const holdsNul = (values: readonly unknown[]): boolean => values.some((value) =>
 /** A row in a statement of its own weighs so much that a transaction never has more than 250 of them (RESTORE_TRANSACTION_MAX_STATEMENTS). */
 const rowChars = (values: readonly unknown[]): number => Math.max(holdsNul(values) ? RESTORE_CHARS_PER_BATCH / 250 : 0,
   values.reduce<number>((sum, value) => sum + (typeof value === 'string' ? value.length : 8), 0))
-const batchIsFull = (rows: number, chars: number): boolean => rows >= RESTORE_ROWS_PER_BATCH || chars >= RESTORE_CHARS_PER_BATCH
+export const batchIsFull = (rows: number, chars: number): boolean => rows >= RESTORE_ROWS_PER_BATCH || chars >= RESTORE_CHARS_PER_BATCH
 
 /** SQLite reads a number of up to 15 digits from a text exactly, a longer one not always. Then it goes as two numbers whose sum is that number. */
 const asTwo = (value: unknown): [number, number] | null => {
@@ -1920,7 +1979,9 @@ export function restoreRunNeed(env: Env, tableRows: ReadonlyMap<string, number>,
   const allowedWrittenRows = share(d1DailyRowsWritten)
   // Never fewer than the set holds: when a restore stops, its own rows are the ones that are here, and running it again must not be too large then.
   const presentRows = Math.max(present ?? rows, rows)
-  const serviceCalls = databaseCalls + 2 * pictures + presentBackupCalls(tableRows.size, presentRows)
+  // A whole-database set carries marks too: at most one for each sale, and a few.
+  const markPages = isWholeSet(tableRows) ? 1 + Math.ceil((tableRows.get('sales') ?? 0) / TABLE_PAGE_SIZE) : 0
+  const serviceCalls = databaseCalls + 2 * pictures + presentBackupCalls(tableRows.size, presentRows) + markPages
   // Deleted and put back, by the larger of the two: the backup of what is here now must fit into one run as well, or nothing could bring it back.
   const writtenRows = 2 * ROWS_WRITTEN_PER_ROW * presentRows
   const fits = Math.max(rows, presentRows) <= RESTORE_RUN_MAX_ROWS && writtenRows <= allowedWrittenRows && databaseCalls <= allowedDatabaseCalls
@@ -1949,6 +2010,8 @@ export const RESTORE_NOT_FOUND_CODE = 'restore_not_found'
 export const RESTORE_NOT_FOUND_TEXT = 'There is no backup with this name. Nothing was changed. Check the name.'
 export const RESTORE_PARTS_MISSING_CODE = 'restore_parts_missing'
 export const RESTORE_PARTS_MISSING_TEXT = 'This backup lacks tables that belong with the others. Nothing was changed. Choose a complete backup.'
+export const RESTORE_MARKS_DIFFER_CODE = 'restore_marks_differ'
+export const RESTORE_MARKS_DIFFER_TEXT = 'This backup does not hold all the settings it was made with. Nothing was changed. Choose another backup.'
 export const RESTORE_ROWS_REFUSED_CODE = 'restore_rows_refused'
 export const RESTORE_ROWS_REFUSED_TEXT = 'This backup holds rows that the system no longer accepts. Nothing was changed. Choose another backup.'
 
@@ -2028,7 +2091,7 @@ async function savePresentData(env: Env, tables: readonly string[]): Promise<Sav
 }
 
 /** What a set says about itself and what it really holds. */
-type SetContents = { format: string; formatVersion: number; createdAt: string; source: string; summary: BackupPayload['summary'] | null; r2: BackupPayload['r2'] | null; columns: Map<string, string[]>; rows: number }
+type SetContents = { format: string; formatVersion: number; createdAt: string; source: string; summary: BackupPayload['summary'] | null; r2: BackupPayload['r2'] | null; columns: Map<string, string[]>; rows: number; marks?: unknown }
 
 /** Why this set is not complete, or null. Complete means: the tables and rows it holds are the ones it was closed with. */
 function incompleteSet(set: SetContents): RestoreRefusedError | null {
@@ -2134,7 +2197,8 @@ class SetReader {
   private readonly lotsOfOffProducts = new Set<number>()
   private readonly offLots = new Set<number>()
 
-  constructor(private readonly env: Env, private readonly guards: InsertGuards, private readonly pictures: number | null) {}
+  /** `unbounded`: the set is loaded by a tool outside a Worker run, so how much one run may do does not apply. No route asks for it. */
+  constructor(private readonly env: Env, private readonly guards: InsertGuards, private readonly pictures: number | null, private readonly unbounded = false) {}
 
   refuse(refusal: RestoreRefusedError | null): void { this.refusal ??= refusal }
 
@@ -2145,6 +2209,7 @@ class SetReader {
     else if (event.key === 'format') contents.format = String(event.value ?? '')
     else if (event.key === 'formatVersion') contents.formatVersion = Number(event.value)
     else if (event.key === 'createdAt') contents.createdAt = String(event.value || '')
+    else if (/^marks\d*$/.test(event.key)) contents.marks = joinedMarks(contents.marks, event.value)
     else if (event.key === 'source') contents.source = String(event.value || '')
     else if (event.key === 'summary') contents.summary = event.value as BackupPayload['summary']
     else if (event.key === 'r2') contents.r2 = event.value as BackupPayload['r2']
@@ -2168,7 +2233,7 @@ class SetReader {
       this.batch = { table, rows: 0, chars: 0 }
       this.batches.set(table, (this.batches.get(table) ?? 0) + 1)
       const need = restoreRunNeed(this.env, this.tableRows, this.pictures ?? 0, this.batches, 0)
-      if (!need.fits) return this.refuse(new RestoreTooLargeError(need))
+      if (!need.fits && !this.unbounded) return this.refuse(new RestoreTooLargeError(need))
     }
     this.batch.rows += 1
     this.batch.chars += rowChars(Object.values(row))
@@ -2222,14 +2287,14 @@ type ExaminedSet = { reader: SetReader; lifecycle: BackupLifecycleState | null }
  * columns take their defaults, and what later migrations did to the rows is done again after the inserts. `known`: a refusal the caller has already
  * found. `toTheEnd`: read on after a refusal, for a caller that describes the set or counts its rows.
  */
-async function examineSet(env: Env, key: string, body: ReadableStream<Uint8Array>, options: { known?: RestoreRefusedError | null; toTheEnd?: boolean } = {}): Promise<ExaminedSet> {
+async function examineSet(env: Env, key: string, body: ReadableStream<Uint8Array>, options: { known?: RestoreRefusedError | null; toTheEnd?: boolean; unbounded?: boolean } = {}): Promise<ExaminedSet> {
   let reader: SetReader, lifecycle: BackupLifecycleState | null, live: LiveVersion
-  const events = streamBackupEvents(body)
+  const events = streamBackupEvents(body, options.unbounded) // only the load into an empty database reads the marks
   try {
     lifecycle = await getCloudflareBackupState(env, key.slice(CLOUDFLARE_BACKUP_PREFIX.length).replace(/\.json$/, ''))
     live = await readLiveVersion(env)
     const guards = await readInsertGuards(env)
-    reader = new SetReader(env, guards, lifecycle?.copiedKeys.length ?? null)
+    reader = new SetReader(env, guards, lifecycle?.copiedKeys.length ?? null, options.unbounded)
     reader.refuse(options.known ?? null)
     const showGuards = async () => {
       const { waiting } = reader
@@ -2271,8 +2336,26 @@ async function examineSet(env: Env, key: string, body: ReadableStream<Uint8Array
   const present = [...(await countTableRows(env, [...new Set([...tables, ...emptied.all])])).values()].reduce((sum, count) => sum + count, 0)
   const need = restoreRunNeed(env, new Map(tables.map((table) => [table, reader.tableRows.get(table) ?? 0])),
     lifecycle?.copiedKeys.length ?? reader.contents.r2?.copiedKeys?.length ?? 0, reader.batches, present)
-  if (!need.fits) return { reader, lifecycle, refusal: new RestoreTooLargeError(need), plan: null }
+  if (!need.fits && !options.unbounded) return { reader, lifecycle, refusal: new RestoreTooLargeError(need), plan: null }
   return { reader, lifecycle, refusal: null, plan: { schema, live, setMigration, tables, emptied, later: laterAddedHandling(schema, held, emptied.all), need } }
+}
+
+/**
+ * For lib/backupLoad.ts, before it writes anything: the rows per table, the ids the accounts name, and why the set would be
+ * refused. It takes a whole-database set only; `lacking` names the backed-up tables of this database that such a set lacks.
+ */
+export async function examineSetForLoad(env: Env, key: string) {
+  const { reader, refusal, plan } = await examineSet(env, key, await openBackupStream(env, key), { toTheEnd: true, unbounded: true })
+  const held = reader.contents.columns, whole = isWholeSet(held)
+  const lacking = whole ? BACKUP_TABLES.filter((table) => !held.has(table)) : []
+  const live = lacking.length ? (await discoverRestoreSchema(env)).tables : new Set<string>()
+  const named = (column: string) => [...new Set(reader.accountRows.get('users')?.rows.map((user) => user[column]).filter((id) => id != null))]
+  // The summary's number against what the file really holds, before any filter. A part that could not be read is missing here.
+  const counted = reader.contents.summary?.marks, found = Object.keys(reader.contents.marks ?? {}).length
+  const lost = typeof counted === 'number' && counted !== found
+    ? new RestoreRefusedError(RESTORE_MARKS_DIFFER_CODE, RESTORE_MARKS_DIFFER_TEXT, { detail: `${found} of ${counted}` }) : null
+  return { createdAt: reader.contents.createdAt, marks: counted === null ? null : marksOfSet(reader.contents.marks), tables: Object.fromEntries(reader.tableRows), restored: plan?.tables ?? [], lacking: lacking.filter((table) => live.has(table)), organizations: named('organization_id'), organizationGroups: named('organization_group_id'),
+    refusal: refusal ?? (whole ? lost : new RestoreRefusedError(RESTORE_PARTS_MISSING_CODE, RESTORE_PARTS_MISSING_TEXT, { detail: 'settings, users' })) }
 }
 
 export const RESET_TOO_LARGE_CODE = 'reset_too_large'
@@ -2378,6 +2461,9 @@ async function discoverRestoreSchema(env: Env): Promise<RestoreSchema> {
   return { tables: new Set(references.map(row => row.table_name)), references }
 }
 
+/** The app's sign of a whole-database set. */
+const isWholeSet = (tables: { has(table: string): boolean }): boolean => tables.has('settings') && tables.has('users')
+
 /**
  * Live tables a set could not hold because they did not exist when it was made (`newer`), and the ones of them its restore
  * empties. A whole-database set empties them all; a smaller one only those whose rows hang on what it restores.
@@ -2385,7 +2471,7 @@ async function discoverRestoreSchema(env: Env): Promise<RestoreSchema> {
 function tablesNewerThanSet(schema: RestoreSchema, documentTables: ReadonlySet<string>, setMigration: number | null) {
   const newer = new Set<string>(setMigration == null ? [] : BACKUP_TABLES.filter((table) =>
     schema.tables.has(table) && !documentTables.has(table) && BACKUP_TABLE_BORN[table] > setMigration))
-  if (documentTables.has('settings') && documentTables.has('users')) return { newer, emptied: newer }
+  if (isWholeSet(documentTables)) return { newer, emptied: newer }
   const restoresBundle = SALE_REPLAY_RESTORE_BUNDLE.some((table) => documentTables.has(table))
   const emptied = new Set([...newer].filter((table) => restoresBundle && (SALE_REPLAY_RESTORE_BUNDLE as readonly string[]).includes(table)))
   let size = -1
@@ -2612,7 +2698,8 @@ async function restoreBackedUpAsset(env: Env, backedUpKey: string, originalKey: 
   }
 }
 
-export async function restoreCloudflareBackup(env: Env, source: string, onProgress?: (progress: RestoreProgress) => Promise<void>, restoreToken?: string, presentData: PresentData = 'leave') {
+/** `unbounded`: see SetReader. Only lib/backupLoad.ts, which runs in a local Worker on a runner, passes it. */
+export async function restoreCloudflareBackup(env: Env, source: string, onProgress?: (progress: RestoreProgress) => Promise<void>, restoreToken?: string, presentData: PresentData = 'leave', unbounded = false) {
   const key = resolveBackupKey(source)
 
   // Streaming restore (10.1). The old path called object.json() -- the ENTIRE
@@ -2630,7 +2717,7 @@ export async function restoreCloudflareBackup(env: Env, source: string, onProgre
 
   // The caller asked the same before it took its hold (planCloudflareRestore); this asks about the bytes that are really about to be restored.
   const validatedSource = await openPinnedBackupSource(env, key)
-  const { reader, lifecycle, refusal, plan } = await examineSet(env, key, validatedSource.body)
+  const { reader, lifecycle, refusal, plan } = await examineSet(env, key, validatedSource.body, { unbounded })
   if (refusal) throw refusal
   const { contents, accountRows } = reader
   const { live, setMigration: backupMigrationNumber, tables: orderedTables, emptied, later } = plan

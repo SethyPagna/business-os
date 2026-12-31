@@ -23,12 +23,12 @@
 // mis-restore. That property is what the tests pin.
 //
 // The document shape (see writeBackupDocument):
-//   {"format":..,"formatVersion":1,"createdAt":..,"source":..,
+//   {"format":..,"formatVersion":1,"createdAt":..,"marks":{..},"marks2":{..},"source":..,
 //    "runtime":..,"tables":{
 //       "<name>":{"columns":[..],"rows":[{..},{..},..]},
 //       ...
 //    },"r2":{..},"summary":{..}}
-// Restore only needs `tables`; everything after it is ignored.
+// Restore only needs `tables`; everything after it is ignored. A part a reader does not know is skipped.
 
 export type BackupStreamEvent =
   | { type: 'table'; table: string; columns: string[] }
@@ -74,6 +74,9 @@ export class BackupDocumentScanner {
   private pendingColumns: string[] | null = null
   private emittedTableFor = ''
   private outerKey = ''
+
+  /** `marks`: also emit the parts `marks`, `marks2`, ...; without it they are skipped unparsed. */
+  constructor(private readonly marks = false) {}
 
   push(text: string): BackupStreamEvent[] {
     // Drop already-consumed prefix so the buffer never grows without bound.
@@ -154,7 +157,7 @@ export class BackupDocumentScanner {
         // optional asset metadata, but the full streamed validator requires a
         // valid summary and a clean top-level close. Row parsing above stays
         // strict -- that is the data that must never be silently mangled.
-        if (['format', 'formatVersion', 'createdAt', 'source', 'runtime', 'r2', 'summary'].includes(this.outerKey)) {
+        if (['format', 'formatVersion', 'createdAt', 'source', 'runtime', 'r2', 'summary'].includes(this.outerKey) || (this.marks && /^marks\d*$/.test(this.outerKey))) {
           try {
             events.push({ type: 'meta', key: this.outerKey, value: JSON.parse(tok.raw) })
           } catch (_) {
@@ -427,8 +430,9 @@ export async function gunzipIfCompressed(body: ReadableStream<Uint8Array>): Prom
  */
 export async function* streamBackupEvents(
   body: ReadableStream<Uint8Array>,
+  marks = false,
 ): AsyncGenerator<BackupStreamEvent> {
-  const scanner = new BackupDocumentScanner()
+  const scanner = new BackupDocumentScanner(marks)
   const decoder = new TextDecoder('utf-8')
   const reader = (await gunzipIfCompressed(body)).getReader()
   try {
