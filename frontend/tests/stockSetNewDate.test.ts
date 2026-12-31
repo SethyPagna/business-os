@@ -59,8 +59,8 @@ const openDates = async (float: MountedSurface): Promise<string[]> => {
   return float.findAll((node) => node.getAttribute('role') === 'option').map((node) => node.textContent)
 }
 const press = async (float: MountedSurface, label: string) => { await float.click(float.button(label)); await float.settle() }
-const row = (float: MountedSurface) => float.find((node) => node.hasAttribute('data-stock-session-entry'), 'the entry row')
-const add = async (float: MountedSurface) => { await float.click(float.button(en.add, row(float))); await float.settle() }
+const row = (float: MountedSurface) => float.find((node) => node.hasAttribute('data-stock-session-line'), 'the window of the line')
+const add = async (float: MountedSurface) => { await float.click(float.find((node) => node.tagName === 'BUTTON' && /btn-primary/.test(node.className) && node.textContent === en.add && row(float).contains(node), 'the Add of the window')); await float.settle() }
 const admin = { id: 3, username: 'fixture', role_code: 'admin' }
 // May correct stock, holds neither cost right.
 const employee = { id: 4, username: 'fixture', role_code: 'staff', role_permissions: { inventory: true, products: true, product_cost_view: false, product_cost_edit: false } }
@@ -72,7 +72,7 @@ try {
     assert.deepEqual([labelled(float, en.cost), supplierMark()], [[], 0], 'an existing date asks no cost and no supplier')
     assert.deepEqual((await openDates(float)).length, 2, 'the existing date, and a new one')
     await float.click(float.findAll((node) => node.getAttribute('role') === 'option').at(-1)!); await float.settle()
-    assert.deepEqual([labelled(float, en.cost).length, supplierMark()], [1, 1], 'a new date asks its cost and its supplier, both with the asterisk')
+    assert.deepEqual([labelled(float, en.cost).length, supplierMark()], [1, 2], 'a new date asks its cost and its supplier, both with the asterisk: in its window too, while the page has none')
     const red = () => float.findAll((node) => node.tagName === 'INPUT' && /ring-red|border-red/.test(String(propsOf(node).className))).map((node) => node.getAttribute('aria-label'))
     await float.type(labelled(float, en.set_to)[0], '8')
     assert.deepEqual(red(), [], 'nothing is red before Add is pressed')
@@ -83,7 +83,7 @@ try {
     await float.type(labelled(float, en.set_to)[0], '8')
     await add(float)
     assert.equal(notices.pop(), en.stock_receipt_supplier_required, 'without a supplier the line is not taken')
-    assert.deepEqual(red(), [en.supplier], 'and the supplier is red')
+    assert.deepEqual(red(), [en.supplier, en.supplier], 'and the supplier is red, on the page and in the window')
     await float.type(float.find((node) => node.tagName === 'INPUT' && node.getAttribute('aria-label') === en.supplier, 'the supplier'), 'Glow Supply'); await float.settle()
     await float.type(labelled(float, en.cost)[0], '3.5')
     await add(float)

@@ -138,7 +138,7 @@ runTest('the Stock Session has ONE reason control, fed by the saved-reason catal
 })
 
 runTest('the queued line and the sessions list show the reason where the line is', () => {
-  assert.match(items, /\{line\.reason \? <span className="block break-words[^"]*">\{line\.reason\}<\/span> : null\}/, 'a queued item shows its reason, wrapping rather than truncating')
+  assert.match(items, /\{line\.reason \? <span className="[^"]*break-words[^"]*">\{line\.reason\}<\/span> : null\}/, 'a queued item shows its reason, wrapping rather than truncating')
   assert.match(sessionsSection, /tr\('reason', 'Reason'\)/)
   // clicking a session line reveals its reason in the line detail panel
   assert.match(sessionsSection, /selectedLine\.reason/, 'the clicked line detail carries the reason')

@@ -21,6 +21,8 @@
 //  * customer_state_conflict - the customer changed (deleted, or made anonymous) between the sale's read and its write (409): nothing was recorded; review the customer.
 //  * insufficient_stock_for_item - an item is short of stock (409, before anything was written). The text names the product and what is left from the Worker's params, on every screen,
 //    and the received date (or damaged stock) it was picked from when only that ran short. stock_conflict, the same shortage met in the write, names no item.
+//  * discount_ok_required / discount_ok_waiting - a discount above the shop's limit or a price below cost without an OK, or with one still asked for (409, nothing recorded). The till opens
+//    the window that asks for the first; it is never told which of the two reasons it was.
 //  * invalid_actual_change_total - the change typed at the till is not what is owed (400, nothing recorded). The till says the amounts before it sends; this restates it for an order sent earlier.
 // One code uses a different key: sale_created_at_too_old, a queued sale older than the Worker's window (B1-R) refused and kept on the device for the
 // owner (server_sale_kept_on_device).
@@ -41,6 +43,8 @@ const SALE_SUBMIT_REFUSAL_OWN_KEY: readonly string[] = [
   'membership_points_not_whole_units',
   'membership_discount_above_points_value',
   'invalid_actual_change_total',
+  'discount_ok_required',
+  'discount_ok_waiting',
 ]
 
 /**

@@ -64,7 +64,8 @@ type RouteFn<T = any> = (signal?: AbortSignal) => T | Promise<T>
 const ACTOR_RECOVERY_READ = Symbol('actor-recovery-read')
 // `branchRedirect`: the active branch the operator confirmed for a change addressed to a disabled branch, sent as
 // X-Branch-Redirect (api/branchRedirect.ts). Set by apiFetch's own retry, or by a caller that asked up front.
-type ApiFetchOptions = { skipWriteDedupe?: boolean; signal?: AbortSignal; actorRecovery?: symbol; signoutRecovery?: string; branchRedirect?: number }
+/** `changesNoRecord`: a POST that only asks or answers (a request for an OK), so every read this device holds stays right. */
+type ApiFetchOptions = { skipWriteDedupe?: boolean; signal?: AbortSignal; actorRecovery?: symbol; signoutRecovery?: string; branchRedirect?: number; changesNoRecord?: boolean }
 
 /** The sole quarantine exception: no shared route cache, local fallback,
  * embedded bootstrap, mutation or general private-read bypass. */
@@ -419,7 +420,8 @@ export function cacheInvalidateWithDerived(prefix: string): void {
   for (const derived of invalidationsForChannelFamily(prefix)) cacheInvalidate(derived)
 }
 
-function invalidateAfterMutation(path: string): void {
+function invalidateAfterMutation(path: string, options: ApiFetchOptions): void {
+  if (options.changesNoRecord) return
   const prefixes = invalidationsForWritePath(path)
   // The bell may be 5 minutes old for everyone but the writer: its next read asks the Worker for a fresh answer.
   noteOwnWriteForBell(prefixes, path)
@@ -1330,7 +1332,7 @@ async function apiFetchOnce(method: unknown, path: string, body?: unknown, timeo
     // Any API answer proves the database is serving again.
     if ((_databaseRefusal || _unansweredSince) && path.startsWith('/api/')) noteDatabaseAnswer()
     const result = await res.json().catch((error: unknown) => sayUnreadableAnswer(error, isMutation))
-    if (isMutation) { invalidateAfterMutation(path); announceProductNotes(result) }
+    if (isMutation) { invalidateAfterMutation(path, options); announceProductNotes(result) }
     if (establishesActor) {
       cookieUser = result?.user && typeof result.user === 'object' ? result.user : undefined
       ownerReconciliation = !!cookieUser
@@ -1354,13 +1356,13 @@ async function apiFetchOnce(method: unknown, path: string, body?: unknown, timeo
       const timeoutError = new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s`) as ApiRuntimeError
       timeoutError.code = 'request_timeout'
       timeoutError.timeoutMs = timeoutMs
-      if (isMutation) { timeoutError.outcome = 'unknown'; invalidateAfterMutation(path) }
+      if (isMutation) { timeoutError.outcome = 'unknown'; invalidateAfterMutation(path, options) }
       throw timeoutError
     }
     // A missing response cannot prove a dispatched write was rolled back.
     // Preserve the error for callers that can reconcile their operation ID.
     if (isMutation && (isConnectivityError(e) || Number(e?.status) >= 500 || e instanceof SyntaxError)) {
-      invalidateAfterMutation(path)
+      invalidateAfterMutation(path, options)
       e.outcome = 'unknown'
       e.code = e.code || 'write_outcome_unknown'
     }

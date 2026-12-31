@@ -59,7 +59,7 @@ function fixture(language: 'en' | 'km', response: unknown, error?: Error) {
     withLoaderTimeout: (loader: () => unknown) => loader(), REVIEW_MUTATION_TIMEOUT_MS: 12000,
     notify: (...args: unknown[]) => effects.notices.push(args),
     tr: (key: string, fallback: string) => pack[key] || fallback,
-    load: async () => { effects.loads++ }, ...branchErrors,
+    reload: async () => { effects.loads++ }, ...branchErrors,
   })
   return { run, effects, pack, setOutcome(nextResponse: unknown, nextError?: Error) { response = nextResponse; error = nextError } }
 }

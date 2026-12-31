@@ -1,6 +1,7 @@
 import { getDb } from './db'
 import { auditRefusalOnce } from './audit'
 import { actorSnapshot } from './actorSnapshot'
+import { isAdminControlUser } from './permissions'
 
 // The checks a route that wipes, rolls back or releases data asks for besides
 // its own permission gate. Each leaves a step_up_refused audit row when it
@@ -64,4 +65,30 @@ export async function denyUnlessCurrentPassword(c: any, body: { currentPassword?
   }
   if (!verdict.ok) return refuse(c, refusalStatus, 'incorrect_password', 'Current password is incorrect. No data was changed.')
   return null
+}
+
+export type ConfirmingAdmin = { id: number; username: string | null }
+
+// An administrator confirms something the signed-in account may not do alone (lib/discountApproval.ts): the cashier hands the device over, and the administrator types their
+// user name and password. The attempts count against the signed-in account and that administrator together, so wrong ones lock nobody else out. An unknown name, an account
+// without administrator control and a wrong password get one answer.
+export async function confirmByAdmin(c: any, body: { admin_username?: unknown; currentPassword?: unknown }): Promise<{ admin: ConfirmingAdmin } | { refusal: Response }> {
+  const actorId = Number(c.get('user')?.id) || 0
+  const password = typeof body.currentPassword === 'string' ? body.currentPassword : ''
+  const typedName = typeof body.admin_username === 'string' ? body.admin_username.trim() : ''
+  if (!password || !typedName) {
+    return { refusal: await refuse(c, 403, 'admin_confirmation_required', "Enter an admin's username and password.") }
+  }
+  const account = await getDb(c.env).prepare(`SELECT u.id, u.username, u.password, u.permissions, r.code AS role_code, r.permissions AS role_permissions
+      FROM users u LEFT JOIN roles r ON r.id = u.role_id
+      WHERE lower(trim(u.username)) = lower(@who) AND u.is_active = 1 AND u.deleted_at IS NULL LIMIT 1`)
+    .get<{ id: number; username: string | null; password: string | null; permissions: string | null; role_code: string | null; role_permissions: string | null }>({ who: typedName })
+  const admin = account && isAdminControlUser(account) ? account : null
+  const guard = await import('./currentPasswordGuard')
+  const verdict = await guard.verifyCurrentPassword(c, { actorId, targetId: admin?.id ?? 0 }, password, String(admin?.password || ''))
+  if (!verdict.ok && verdict.rateLimited) {
+    return { refusal: await refuse(c, 429, 'current_password_rate_limited', guard.CURRENT_PASSWORD_RATE_LIMITED_ERROR, { retryAfterSeconds: verdict.retryAfterSeconds }) }
+  }
+  if (!verdict.ok || !admin) return { refusal: await refuse(c, 403, 'admin_confirmation_refused', 'This is not the username and password of an admin.') }
+  return { admin: { id: Number(admin.id), username: admin.username } }
 }

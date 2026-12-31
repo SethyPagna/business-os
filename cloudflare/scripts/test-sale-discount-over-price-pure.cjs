@@ -65,10 +65,12 @@ const manualLine = (key, value, extra = {}) => ({ product_id: 10, quantity: 1, b
   pricing_quote: { gross_usd: 21, product_discount_usd: 0, manual_discount_usd: Math.min(value, 21), total_usd: Math.max(0, 21 - value), total_khr: Math.max(0, 21 - value) * 4000 } })
 const plain = key => ({ product_id: 10, quantity: 1, branch_id: 1, batch_id: 500, client_line_key: key, pricing_source: 'selling', pricing_quote: { gross_usd: 9.5, product_discount_usd: 0, manual_discount_usd: 0, total_usd: 9.5, total_khr: 38000 } })
 const counts = raw => ({ sales: raw.prepare('SELECT COUNT(*) n FROM sales').get().n, items: raw.prepare('SELECT COUNT(*) n FROM sale_items').get().n })
+// These sales are given away on purpose, so the shop here has no limit above which an administrator must confirm (test-sale-discount-admin-pure.cjs has it).
+const shopWithoutLimit = () => { const f = h.fixture(); f.raw.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('pos_discount_admin_percent','0')").run(); return f }
 ;(async () => {
   h.setUser({ ...h.USER, permissions: '{"all":true}' })
   {
-    const f = h.fixture()
+    const f = shopWithoutLimit()
     // The quote below is the clamped one the old server happily accepted, so only the refusal can stop it.
     const over = await h.postSale(f.route, { ...h.request('over-price'), items: [manualLine('over', 30)], amount_paid_usd: 0 })
     assert.equal(over.status, 400, JSON.stringify(over.body)); assert.equal(over.body.code, EXCEEDS_PRICE)
@@ -79,7 +81,7 @@ const counts = raw => ({ sales: raw.prepare('SELECT COUNT(*) n FROM sales').get(
     console.log('PASS POST /sales refuses a fixed line discount over the price (400 + code) and still takes one equal to it')
   }
   {
-    const f = h.fixture()
+    const f = shopWithoutLimit()
     const over = await h.postSale(f.route, { ...h.request('over-subtotal'), discount_usd: 9.51 })
     assert.equal(over.status, 400, JSON.stringify(over.body)); assert.equal(over.body.code, EXCEEDS_SUBTOTAL)
     assert.deepEqual(counts(f.raw), { sales: 0, items: 0 })

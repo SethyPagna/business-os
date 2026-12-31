@@ -34,8 +34,8 @@ export type LegalPageKey = 'privacy' | 'terms' | 'cookies'
 // account that agreed to an earlier one (the last step: signing in with
 // Telegram) agrees again through the re-consent prompt (ConsentRenewalPrompt).
 // If the release moves to a later day, only the next line changes: the version is a name and stays.
-export const PORTAL_LEGAL_LAST_UPDATED_ISO = '2026-12-31'
-export const PORTAL_LEGAL_CONSENT_VERSION = 'portal-legal-2026-12-31'
+export const PORTAL_LEGAL_LAST_UPDATED_ISO = '2026-12-30'
+export const PORTAL_LEGAL_CONSENT_VERSION = 'portal-legal-2026-12-30'
 // The day the sentence on Turso (portal_legal_privacy_sharing_turso) began, on a site that shows it.
 export const LEGAL_TURSO_ISO = '2026-12-31'
 

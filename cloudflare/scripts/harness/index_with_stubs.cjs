@@ -46,6 +46,7 @@ function loadWorker({ routes = {}, libs = {} } = {}) {
   Module._load = function (request, parent, isMain) {
     if (parent?.filename !== INDEX || !request.startsWith('.')) return originalLoad.call(this, request, parent, isMain)
     if (request === './routes/sync') return { createSyncRoute: () => new Hono() }
+    if (request === './routes/portalTelegram') return { __esModule: true, default: new Hono(), PORTAL_TELEGRAM_WEBHOOK_PATH: '/api/portal/telegram/webhook', portalTelegramWebhookGate: pass }
     if (request.startsWith('./routes/')) return { __esModule: true, default: routes[request.slice('./routes/'.length)] || new Hono() }
     if (REAL.has(request)) return originalLoad.call(this, path.join(SRC, `${request.slice(2)}.ts`), parent, isMain)
     return new Proxy({ __esModule: true, ...stubs[request] }, { get: (target, key) => (key in target ? target[key] : harmless) })

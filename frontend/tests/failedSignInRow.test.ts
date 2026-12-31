@@ -62,7 +62,7 @@ assert.equal(parseFailedSignIn('login_failed', null), null)
 
 // The page uses it in the list, the opened row and the export.
 const page = read('../src/components/utils-settings/AuditLog.tsx')
-assert.equal((page.match(/readableSummary\([a-zA-Z]+, vocab\)/g) || []).length, 3)
+assert.equal((page.match(/readableSummary\([a-zA-Z]+, vocab, fmtUSD\)/g) || []).length, 3)
 assert.ok(page.includes('<FailedSignInLines record={failedSignIn}'))
 
 console.log('PASS failed sign-in row')

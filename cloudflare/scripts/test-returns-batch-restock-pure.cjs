@@ -285,9 +285,10 @@ const returnsRoute = loadReal('routes/returns.ts', {
   // 6.0.925's failure text (it imports nothing): the route's two fixed-text 500s, a failed supplier return and a failed return edit, answer through it.
   '../lib/failureText': loadReal('lib/failureText.ts'),
   // Security follow-up B: the replacement-price floor and the supplier-return receipt the route now imports, REAL over the same kernels.
+  '../lib/discountLimit': loadReal('lib/discountLimit.ts'),
   '../lib/returnReplacementPrice': loadReal('lib/returnReplacementPrice.ts', {
     './permissions': permissions, './moneyPrecision': moneyPrecisionKernel, './promotionRules': promotionRulesKernel,
-    './saleItemPricing': saleItemPricingKernel, './sqlBinding': loadReal('lib/sqlBinding.ts'),
+    './saleItemPricing': saleItemPricingKernel, './sqlBinding': loadReal('lib/sqlBinding.ts'), './discountLimit': loadReal('lib/discountLimit.ts'),
   }),
   '../lib/supplierReturnReceipt': loadReal('lib/supplierReturnReceipt.ts', { './saleRecordEvents': saleRecordEventsKernel }),
   // routes/returns.ts counts imported returned units through saleTransitions (N1 / finding C).

@@ -48,6 +48,7 @@ for (const language of ['en', 'km'] as const) {
     await expect(choices.nth(2)).toContainText('02/01/2025')
     await page.keyboard.press('Escape')
     await expect(page.locator('[data-app-select-menu]')).toHaveCount(0)
+    await dialog.getByRole('button', { name: labels.more }).click()
     await dialog.getByRole('textbox', { name: labels.received_date, exact: true }).fill('9032026')
     await page.keyboard.press('Enter')
     await expect(dialog.getByRole('textbox', { name: labels.received_date, exact: true })).toHaveValue('09/03/2026')

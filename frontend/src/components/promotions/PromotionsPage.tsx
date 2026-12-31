@@ -41,6 +41,7 @@ import {
 } from '../../api/promotionsTransport.ts'
 import { searchProducts, getProductFilters, updateProduct } from '../../api/methods.ts'
 import { productSearchSendParams, useProductSearchIndex } from '../../api/productSearchIndex.ts'
+import { productSearchDelay } from '../../utils/productSearchDelay.ts'
 import { promotionAutoLabel, normalizePromotionRule } from '../../utils/promotionRules.ts'
 import { calculateProductDiscount, isProductDiscountActive, priceText } from '../../utils/pricing.ts'
 import KeyboardRoom from '../shared/KeyboardRoom.tsx'
@@ -321,7 +322,7 @@ export default function PromotionsPage() {
         if (draft) setPickerResults(items)
         else setProductResults(items)
       } catch { /* stale/failed search -- keep previous list */ }
-    }, 300)
+    }, productSearchDelay(query, 300))
     return () => window.clearTimeout(timer)
   }, [pickerQuery, productQuery, draft, searchIndexGeneration])
 

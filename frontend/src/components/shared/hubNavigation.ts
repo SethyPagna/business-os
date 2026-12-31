@@ -65,6 +65,10 @@ export function getHubDestinations(page: string, access: HubAccess): HubDestinat
     ['stock_changes', 'stock_change_ledger', 'Stock Changes', can('products') && act('products', 'history')],
     ['stock_in_sessions', 'stock_in_sessions', 'Stock-in Sessions', can('products') && act('products', 'history') && act('inventory', 'adjust')],
     ['duplicates', 'product_duplicates_section', 'Conflicts', can('products') && act('products', 'merge_duplicates')],
+  ] : page === 'notes' ? [
+    // Messages holds the requests a person asked, and those they may answer (30 Dec 2026).
+    ['notes', 'notes', 'Notes', true],
+    ['messages', 'notes_messages', 'Messages', true],
   ] : page === 'review' ? [
     ['review', 'review_queue', 'Review queue', can('review')],
     ['audit', 'audit_log', 'Audit Log', can('audit_log')],
@@ -79,7 +83,7 @@ export const hubAnchor = (page: string, section: string): string => `hub:${page}
 export function getHubPageFromLocation(pathname: string, hash: string): string {
   const page = getAdminPageFromPath(pathname)
   if (page) return page
-  return pathname === '/' ? (hash.match(/^#hub:(branches|inventory|sales|contacts|promotions|settings|review):/)?.[1] || '') : ''
+  return pathname === '/' ? (hash.match(/^#hub:(branches|inventory|sales|contacts|promotions|settings|review|notes):/)?.[1] || '') : ''
 }
 
 /** The root landing page has no route identity until its visible host publishes

@@ -20,13 +20,13 @@ export function isValidDeviceId(value: unknown): value is string {
   return typeof value === 'string' && DEVICE_ID_PATTERN.test(value)
 }
 
-function toBase64Url(bytes: Uint8Array): string {
+export function toBase64Url(bytes: Uint8Array): string {
   let binary = ''
   for (const byte of bytes) binary += String.fromCharCode(byte)
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
-function fromBase64Url(value: string): Uint8Array | null {
+export function fromBase64Url(value: string): Uint8Array | null {
   if (!/^[A-Za-z0-9_-]+$/.test(value)) return null
   try {
     const binary = atob(value.replace(/-/g, '+').replace(/_/g, '/'))
@@ -42,7 +42,7 @@ const TICKET_PURPOSE = 'bos-device-ticket-v1'
 // Keyed from the existing APP_ENCRYPTION_KEY with a purpose prefix, so no new
 // secret is needed and a cookie can never pass as a ticket. Without the key no
 // cookie or ticket is issued or trusted and the body id alone decides, as before.
-function signingKey(env: Env, purpose: string): Promise<CryptoKey> | null {
+export function signingKey(env: Env, purpose: string): Promise<CryptoKey> | null {
   const secret = env.APP_ENCRYPTION_KEY
   if (!secret) return null
   return crypto.subtle.importKey('raw', encoder.encode(`${purpose}:${secret}`), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify'])

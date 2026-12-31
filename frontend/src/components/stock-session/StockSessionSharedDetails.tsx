@@ -76,7 +76,8 @@ export function InsetNumberField({ label, required = false, value, onChange, dis
  * read and the exact-name resolver are SupplierPickerField's own hook; the
  * box lives here so components/shared (the catalog's app-shared) stays as it was.
  */
-function CompactSupplierField({ value, onChange, tr, required, disabled, invalid }: {
+export function CompactSupplierField({ id = 'stock-session-supplier', value, onChange, tr, required, disabled, invalid }: {
+  id?: string
   value: SupplierChoice
   onChange: (next: SupplierChoice) => void
   tr: Translate
@@ -91,7 +92,7 @@ function CompactSupplierField({ value, onChange, tr, required, disabled, invalid
   return (
     <IconField icon={Factory} title={shown ? `${label}: ${shown}` : label}>
       <SuggestionTextInput
-        id="stock-session-supplier"
+        id={id}
         value={value.supplierName}
         options={options}
         limit={8}

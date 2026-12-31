@@ -100,7 +100,7 @@ function controller(id: string, response: (payload: Record<string, unknown>) => 
   const draftDeps = { ...deps, receivingDetailsLocked, retainReceivingSubmissions, received: [entry], sessionIdRef: { current: 123 },
     mode: 'add', currentStep: 'items', brand: '', receivedDate: '2026-09-03', supplier: { supplierId: 7, supplierName: 'Supplier' },
     paymentStatus: 'credit', creditDueDate: '2026-10-10', paidAmount: '13', query: '', picked: null, quantity: '2', protectedUnitCost: '3.25',
-    sellingPrice: '5', expiryDate: '2027-01-01', savedReason: '', reason: '', conditionTag: '', batchChoice: 'new', createPayload: null, createRequestId: '', scannedBarcode: '', createdProductIds: [] }
+    sellingPrice: '5', wholesalePrice: '', freeUnits: '', editingKey: '', expiryDate: '2027-01-01', savedReason: '', reason: '', conditionTag: '', batchChoice: 'new', createPayload: null, createRequestId: '', scannedBarcode: '', createdProductIds: [] }
   const snapshot = new Function(...Object.keys(draftDeps), js(draftSource) + ';return currentDraft')(...Object.values(draftDeps)) as () => { receivingSubmissions?: typeof submissionsRef.current; receivedDate: string; paidAmount: string }
   return { entry, api, submissionsRef, destinationRef, create: () => create(entry), calls: () => calls, failDraft: (value: boolean) => { failDraft = value },
     snapshot,

@@ -51,13 +51,15 @@ export type ChipRailProps = Omit<HTMLAttributes<HTMLDivElement>, 'role'> & {
   role?: 'group' | 'tablist' | 'toolbar'
   /** Chips share the row equally while it fits (the phone tab strip); it still scrolls when it does not. */
   stretch?: boolean
+  /** One line at every width: what does not fit goes into "..." on a large screen too, where the row shares its line with other controls. */
+  oneLine?: boolean
   /** Several chips can be on at once (filters). */
   multiple?: boolean
   children: ReactNode
 }
 
-export default function ChipRail({ label, role = 'group', stretch = false, multiple = false, className = '', children, onKeyDown, ...rest }: ChipRailProps) {
-  const { rowRef: ref, moreRef, hidden, folds } = useRailFold('chip-rail-item')
+export default function ChipRail({ label, role = 'group', stretch = false, oneLine = false, multiple = false, className = '', children, onKeyDown, ...rest }: ChipRailProps) {
+  const { rowRef: ref, moreRef, hidden, folds } = useRailFold('chip-rail-item', oneLine)
   const revealedRef = useRef<Element | null>(null)
 
   useEffect(() => {

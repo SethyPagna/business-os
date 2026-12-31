@@ -128,6 +128,8 @@ function mismatches(files: { worker: Record<string, string>; browser: Record<str
   const drawn = readBrowser(files.browser)
   const problems: string[] = []
   for (const [wanted, where] of queued) {
+    // A discount waits for a sale that is not recorded yet, so there is no record to tag: the till shows it above Complete Sale, the approver in a pop-up and the bell.
+    if (wanted === 'pos:sale:record') continue
     if (!drawn.has(wanted)) problems.push(`the Worker can queue ${wanted} (${where}) but no tag draws it`)
   }
   for (const [shown, where] of drawn) {
@@ -148,6 +150,7 @@ test('the parser sees every queue site the Worker has (a positive control, so an
     'branches:branch:record',
     'fees:fee:record',
     'inventory:inventory_reason:creates',
+    'pos:sale:record',
     'products:product:creates',
     'products:product:record',
   ])

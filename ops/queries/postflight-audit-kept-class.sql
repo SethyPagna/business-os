@@ -37,7 +37,7 @@
 --                        delivery_contact edits and deletes with their undo and redo, supplier
 --                        renames, branch edits and deletes, every other approval, rejection and
 --                        resubmission, customer photo reviews, product deletes; and which file
---                        a deleted import had applied
+--                        a deleted import had applied; and every step of a request for a discount (owner, 29 Dec 2026)
 --   follows_retention    everything else: the sweep deletes these once past the setting
 -- ops:min-rows 1
 -- ops:max-rows-read 25581
@@ -88,7 +88,8 @@ WITH old AS (
         OR (e = 'pending_action' AND a IN ('approve', 'reject', 'resubmit'))
         OR (e = 'portal_submission' AND a = 'review')
         OR (e = 'import_job' AND a = 'import_file_kept')
-        OR (e = 'product' AND a IN ('delete', 'zero_quantity_delete')) THEN 'kept_words'
+        OR (e = 'product' AND a IN ('delete', 'zero_quantity_delete'))
+        OR (e = 'discount_request' AND a IN ('discount_asked', 'discount_approved', 'discount_changed', 'discount_rejected', 'discount_withdrawn')) THEN 'kept_words'
       ELSE 'follows_retention'
     END AS class,
     created_at

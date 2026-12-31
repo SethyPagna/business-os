@@ -30,9 +30,35 @@ type HeaderProps = {
   onClose: () => void
 }
 
+/** Add | Remove | Set: the head of the session, and of a product's window while the mode can still change. */
+export function StockModeTabs({ mode, onModeChange, modeLocked = false, disabled = false, tr }: Pick<HeaderProps, 'mode' | 'onModeChange' | 'disabled' | 'tr'> & { modeLocked?: boolean }) {
+  const blockedTitle = tr('stock_session_switch_blocked', 'Complete or clear Items to switch')
+  return (
+    <div role="radiogroup" aria-label={tr('stock_session', 'Session')} className="grid h-10 min-w-0 flex-1 grid-cols-3 gap-0.5 rounded-xl bg-gray-100 p-0.5 dark:bg-gray-900/60" data-stock-session-modes>
+      {(['add', 'remove', 'set'] as const).map((option) => {
+        const active = option === mode
+        const blocked = modeLocked && !active
+        return (
+          <button
+            key={option}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            disabled={disabled || blocked}
+            title={blocked ? blockedTitle : undefined}
+            onClick={() => { if (!active) onModeChange(option) }}
+            className={`min-w-0 truncate rounded-[0.6rem] px-1 text-sm font-semibold transition-colors disabled:cursor-not-allowed ${active ? MODE_ON[option] : 'text-gray-600 hover:bg-white disabled:opacity-40 dark:text-gray-300 dark:hover:bg-gray-800'}`}
+          >
+            {tr(STOCK_MODE_KEYS[option].key, STOCK_MODE_KEYS[option].fallback)}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 /** The mode IS the title (S6): one row of Add | Remove | Set, then minimize and close. */
 export default function StockSessionHeader({ mode, onModeChange, modeLocked, fixedMode = null, disabled = false, tr, onMinimize, onClose }: HeaderProps) {
-  const blockedTitle = tr('stock_session_switch_blocked', 'Complete or clear Items to switch')
   return (
     <div className="flex flex-shrink-0 items-center gap-1 px-3 pt-3 sm:px-4 sm:pt-4">
       {fixedMode ? (
@@ -40,26 +66,7 @@ export default function StockSessionHeader({ mode, onModeChange, modeLocked, fix
           {tr(STOCK_MODE_KEYS[fixedMode].key, STOCK_MODE_KEYS[fixedMode].fallback)}
         </div>
       ) : (
-      <div role="radiogroup" aria-label={tr('stock_session', 'Session')} className="grid h-10 min-w-0 flex-1 grid-cols-3 gap-0.5 rounded-xl bg-gray-100 p-0.5 dark:bg-gray-900/60" data-stock-session-modes>
-        {(['add', 'remove', 'set'] as const).map((option) => {
-          const active = option === mode
-          const blocked = modeLocked && !active
-          return (
-            <button
-              key={option}
-              type="button"
-              role="radio"
-              aria-checked={active}
-              disabled={disabled || blocked}
-              title={blocked ? blockedTitle : undefined}
-              onClick={() => { if (!active) onModeChange(option) }}
-              className={`min-w-0 truncate rounded-[0.6rem] px-1 text-sm font-semibold transition-colors disabled:cursor-not-allowed ${active ? MODE_ON[option] : 'text-gray-600 hover:bg-white disabled:opacity-40 dark:text-gray-300 dark:hover:bg-gray-800'}`}
-            >
-              {tr(STOCK_MODE_KEYS[option].key, STOCK_MODE_KEYS[option].fallback)}
-            </button>
-          )
-        })}
-      </div>
+        <StockModeTabs mode={mode} onModeChange={onModeChange} modeLocked={modeLocked} disabled={disabled} tr={tr} />
       )}
       {onMinimize ? <MinimizeButton disabled={disabled} tr={(key, en, km) => tr(key, en, km)} onMinimize={onMinimize} /> : null}
       <button

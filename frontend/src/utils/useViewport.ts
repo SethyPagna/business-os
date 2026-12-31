@@ -11,6 +11,8 @@ import { useEffect, useState } from 'react'
 const COMPACT_MEDIA_QUERY = '(max-width: 767px)'
 // From this width a page may put its controls at one side of the report they make (owner, 24 Dec).
 const WIDE_MEDIA_QUERY = '(min-width: 1280px)'
+// From this width the details of a row stand beside the list (styles/main.css, .window-beside).
+const BESIDE_MEDIA_QUERY = '(min-width: 1024px)'
 
 function readMatches(query: string): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
@@ -47,4 +49,8 @@ export function useIsCompactViewport(): boolean {
 
 export function useIsWideViewport(): boolean {
   return useMediaQuery(WIDE_MEDIA_QUERY)
+}
+
+export function useRoomBeside(): boolean {
+  return useMediaQuery(BESIDE_MEDIA_QUERY)
 }

@@ -66,6 +66,7 @@ const KIND_FALLBACKS: Record<string, string> = {
   record_kind_cancelled: 'Sale cancelled',
   record_kind_sale_items_recovered: 'Recovered missing sale products',
   record_kind_sale_stock_corrected: 'Corrected stock for Not Paid sale',
+  record_kind_discount_approved: 'Discount approved',
   record_kind_legacy_sale_change: 'Earlier sale change',
 }
 
@@ -104,6 +105,8 @@ const FIELD_FALLBACKS: Record<string, string> = {
   product_lines: 'Product lines',
   held_units: 'Stock units',
   recovery_stock_action: 'Stock action',
+  record_discount_percent: 'Discount (%)',
+  record_approved_by: 'Approved by',
   membership: 'Membership',
   delivery: 'Delivery',
   id: 'ID',

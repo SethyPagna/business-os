@@ -6,7 +6,7 @@ type Translate = (key: string, fallbackEn?: string, fallbackKm?: string) => stri
 function Change({ label, before, after }: { label: string; before: string; after: string }) {
   return (
     <span className="inline-flex min-w-0 max-w-full flex-wrap items-baseline">
-      {label ? <span className="text-gray-400">{label} </span> : null}
+      {label ? <span className="mr-1 text-gray-400">{label}</span> : null}
       <span className="tabular-nums">{before}</span>
       <span aria-hidden="true" className="px-0.5 text-gray-400">→</span>
       <span className="min-w-0 max-w-full break-words font-semibold tabular-nums text-gray-900 dark:text-gray-100">{after}</span>
@@ -48,8 +48,8 @@ export default function StockSessionReviewStep({ tr, usdSymbol, canViewCosts, su
                 {review.name}
                 {review.mode === 'add' && review.freeQuantity > 0 ? <span className="ml-1.5 text-xs font-normal text-emerald-700 dark:text-emerald-300">{tr('stock_free_suffix', '{n} free').replace('{n}', String(review.freeQuantity))}</span> : null}
               </div>
-              {review.barcode ? <span className="block break-all dense-id text-[10px] text-gray-400">{review.barcode}</span> : null}
-              <div className="flex flex-wrap gap-x-2 gap-y-0.5 text-xs text-gray-600 dark:text-gray-300">
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-gray-600 dark:text-gray-300">
+                {review.barcode ? <span className="break-all dense-id text-[10px] text-gray-400">{review.barcode}</span> : null}
                 {review.mode === 'set' ? <>{lot}{lot ? <span aria-hidden="true">·</span> : null}{stock}{review.newUnitCost != null ? <><span aria-hidden="true">·</span><span>{tr('received_date_new', 'New · {date}').replace('{date}', review.lotLabel)}</span>{canViewCosts ? <><span aria-hidden="true">·</span><span>{tr('cost', 'Cost')} {cost4(review.newUnitCost)}</span></> : null}</> : null}{review.savedReason ? <><span aria-hidden="true">·</span><span>{why(review)}</span></> : null}</> : null}
                 {review.mode === 'remove' ? <>{stock}{lot ? <><span aria-hidden="true">·</span>{lot}</> : null}<span aria-hidden="true">·</span><span>{review.tag || why(review) || tr('stock_remove_entirely', 'Remove entirely')}</span></> : null}
                 {review.mode === 'add' ? (
@@ -58,11 +58,12 @@ export default function StockSessionReviewStep({ tr, usdSymbol, canViewCosts, su
                     {stock}
                     {canViewCosts ? <><span aria-hidden="true">·</span><span aria-live="polite"><Change label={tr('stock_cost_estimate', 'Cost estimate')} before={cost4(review.costBefore)} after={review.costPreview?.status === 'ready' ? cost4(review.costAfter) : review.costPreview?.status === 'calculating' ? tr('stock_cost_estimate_calculating', 'Calculating…') : tr('stock_cost_estimate_unavailable', 'Estimate unavailable')} /></span></> : null}
                     {review.priceAfter != null ? <><span aria-hidden="true">·</span><Change label={tr('price', 'Price')} before={money2(review.priceBefore)} after={money2(review.priceAfter)} /></> : null}
+                    {review.wholesaleAfter != null ? <><span aria-hidden="true">·</span><Change label={tr('wholesale_short', 'Wholesale')} before={money2(review.wholesaleBefore)} after={money2(review.wholesaleAfter)} /></> : null}
                     {review.tag ? <><span aria-hidden="true">·</span><span>{review.tag}</span></> : null}
                   </>
                 ) : null}
+                {review.reason ? <span className="min-w-0 break-words text-[11px] text-gray-400">{review.reason}</span> : null}
               </div>
-              {review.reason ? <div className="break-words text-[11px] text-gray-400">{review.reason}</div> : null}
             </li>
           )
         })}

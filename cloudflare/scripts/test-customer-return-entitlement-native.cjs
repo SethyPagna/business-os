@@ -28,7 +28,7 @@ async function loadReturnHttpRoute() {
     plugins: [{ name: 'quote-route-boundary', setup(buildApi) {
       const virtual = new Map([
         ['../lib/auth', `export const requireAuth=async(c,next)=>{const user=globalThis.__customerReturnQuoteUser;if(!user)return c.json({error:'Unauthorized'},401);c.set('user',user);return next()}`],
-        ['../lib/permissions', `export const getPermissionTier=(user,resource)=>user?.permissions?.[resource]||'none';export const getActionTier=(user,resource,action)=>user?.actions?.[resource+'.'+action]||'none'`],
+        ['../lib/permissions', `export const getPermissionTier=(user,resource)=>user?.permissions?.[resource]||'none';export const getActionTier=(user,resource,action)=>user?.actions?.[resource+'.'+action]||'none';export const isAdminControlUser=(user)=>user?.role_code==='admin'`],
         ['../lib/db', `export const getDb=()=>globalThis.__customerReturnQuoteDb`],
       ])
       buildApi.onResolve({ filter: /^\.\.\/lib\/(auth|permissions|db)$/ }, args => ({ path: args.path, namespace: 'quote-boundary' }))

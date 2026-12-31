@@ -1,6 +1,7 @@
 import type { D1Compat } from './db'
+import { DISCOUNT_LIMIT_SETTING, discountLimitPercent } from './discountLimit'
 import { MoneyPrecisionError, sellingPriceCeilCent } from './moneyPrecision'
-import { hasAnyPermission, type PermissionUser } from './permissions'
+import { hasAnyPermission, isAdminControlUser, type PermissionUser } from './permissions'
 import { normalizePromotionRule } from './promotionRules'
 import type { ReturnedSoldLine } from './returnsStock'
 import { capturePricingProduct, capturePricingRule,evaluateCapturedPricingPool, LIVE_RULES_SQL, liveRulesSince, MAX_PRICING_RULES, SaleItemPricingError, type CapturedPricingPool } from './saleItemPricing'
@@ -10,7 +11,8 @@ import { selectInChunks } from './sqlBinding'
 // POST /api/sales: the server prices a line from the catalog, with the active promotions and the product's own
 // discount (routes/sales.ts, evaluateCapturedPricingPool over source 'promotion'), and the only thing that lets a
 // caller sell at any other price is the grant POST /api/sales itself asks for -- `pos` or `sales` (the till's per-sale
-// price edit has no separate permission). A caller without that grant may therefore not sell a replacement under:
+// price edit has no separate permission), up to the shop's discount limit (judgeReplacementPrices below).
+// A caller without that grant may therefore not sell a replacement under:
 //   - for the units a returned unit of the same product covers (the straight swap, which the refund already pays at
 //     the price on the sale being returned): the lowest of the catalog price, the promotion price and the price of the
 //     sale line that unit was returned from. The covered units pair with their OWN recorded lines, highest recorded
@@ -23,6 +25,13 @@ import { selectInChunks } from './sqlBinding'
 export const RETURN_REPLACEMENT_PRICE_REFUSAL = {
   error: 'You do not have permission to change the price of a replacement item. It is sold at the catalog price, its promotion price, or the price on the original sale.',
   code: 'return_replacement_price_forbidden',
+} as const
+
+// The same refusal for a reviewed exchange. The page has saved its request before it sends it, and a page of an earlier release gives it up, with everything typed, only for this code;
+// it has no words of its own for it and shows the sentence as it stands. Today's page goes by `params.refusal`.
+export const REVIEWED_REPLACEMENT_PRICE_REFUSAL = {
+  error: `${RETURN_REPLACEMENT_PRICE_REFUSAL.error} អ្នកគ្មានសិទ្ធិប្ដូរតម្លៃទំនិញជំនួសទេ។ ទំនិញនេះត្រូវលក់តាមតម្លៃកាតាឡុក តម្លៃប្រូម៉ូសិនរបស់វា ឬតម្លៃក្នុងការលក់ដើម។`,
+  code: 'customer_return_quote_stale', action: 'review_required', params: { refusal: RETURN_REPLACEMENT_PRICE_REFUSAL.code },
 } as const
 
 // PATCH /api/returns/:id, same floor, different cause: the edit takes returned units away from a recorded replacement (or points the covering
@@ -52,6 +61,8 @@ export type ReplacementPriceLine = {
    * figure). Empty when the return hands back none of it. Every replacement line of one product carries the same list.
    */
   returned: readonly ReturnedSoldLine[]
+  /** What one piece cost the shop, when it is known. */
+  costUsd?: number | null
 }
 
 type Leg = 'usd' | 'khr'
@@ -105,12 +116,12 @@ function floorTotal(lines: ReadonlyArray<{ quantity: number; base: number }>, co
   }, 0)
 }
 
-/** Is this product's group posted under its floor in one currency? Base = the catalog price, or the lower promotion price once `usePromo`. */
-function groupUnder(group: readonly Entry[], leg: Leg, usePromo: boolean): boolean {
+/** Is this product's group posted under its floor in one currency? Base = the catalog price, or the lower promotion price once `usePromo`, less what `lowered` takes off it. */
+function groupUnder(group: readonly Entry[], leg: Leg, usePromo: boolean, lowered: (base: number, line: ReplacementPriceLine) => number = (base) => base): boolean {
   const units = group.reduce((sum, { line }) => sum + line.quantity, 0)
   const posted = group.reduce((sum, { line }) => sum + postedPrice(line, leg) * line.quantity, 0)
   const floor = floorTotal(group.map(({ line, promo }) => ({
-    quantity: line.quantity, base: lowest(catalogPrice(line, leg), usePromo ? promo?.[leg] ?? null : null),
+    quantity: line.quantity, base: lowered(lowest(catalogPrice(line, leg), usePromo ? promo?.[leg] ?? null : null), line),
   })), coveringUnits(group[0].line.returned, leg))
   return posted < floor - TOLERANCE_PER_UNIT * units
 }
@@ -166,15 +177,60 @@ export async function firstDisallowedReplacementPrice(
   lines: readonly ReplacementPriceLine[],
   exchangeRate: number,
 ): Promise<ReplacementPriceLine | null> {
+  return (await underPromotion(db, underCatalog(lines), lines, exchangeRate))[0]?.[0].line ?? null
+}
+
+/**
+ * What this caller may not sell a replacement at. Without the grant: anything under the floor. With it, a cashier may go under the floor by the discount a cashier may give alone
+ * (lib/discountLimit.ts) and never below cost; an administrator, and everybody with the grant in a shop without a limit, as far as they want. The discount counts from the catalog or
+ * promotion price, so a second exchange takes off nothing more.
+ * A price for a product that the shop has set none for is off from nothing: it is only held to the cost.
+ * `belowCost` stays in the server: a quote does not say it, and a save says it last (PRICE_NEEDS_OK) and in the words of the other refusal, so that nobody learns a cost by trying prices.
+ */
+export async function judgeReplacementPrices(
+  db: D1Compat,
+  user: PermissionUser,
+  lines: readonly ReplacementPriceLine[],
+  exchangeRate: number,
+): Promise<{ refused: ReplacementPriceLine | null; belowCost: ReplacementPriceLine | null }> {
+  const suspects = isAdminControlUser(user) ? [] : underCatalog(lines)
+  const unpriced = isAdminControlUser(user) || !canSetSalePrice(user) ? [] : productGroups(lines).filter((group) => group.some(({ line }) => hasNoShopPrice(line)))
+  if (!suspects.length && !unpriced.length) return { refused: null, belowCost: null }
+  if (!canSetSalePrice(user)) return { refused: (await underPromotion(db, suspects, lines, exchangeRate))[0]?.[0].line ?? null, belowCost: null }
+  const setting = await db.prepare('SELECT value FROM settings WHERE key = @key').get<{ value: string | null }>({ key: DISCOUNT_LIMIT_SETTING })
+  const limit = discountLimitPercent(setting?.value)
+  if (!(limit > 0)) return { refused: null, belowCost: null }
+  const under = [...await underPromotion(db, suspects, lines, exchangeRate), ...unpriced]
+  const rate = { usd: 1, khr: exchangeRate }, halfCent = 0.005
+  const first = (lowered: (base: number, line: ReplacementPriceLine, leg: Leg) => number) =>
+    under.find((group) => LEGS.some((leg) => groupUnder(group, leg, true, (base, line) => lowered(base, line, leg))))?.[0].line ?? null
+  return {
+    refused: first((base, _line, leg) => base * (1 - limit / 100) - halfCent * rate[leg]),
+    belowCost: first((base, line, leg) => {
+      const cost = Number(line.costUsd) > 0 ? (Number(line.costUsd) - halfCent) * rate[leg] : 0
+      // Such a price is given in dollars; the riel beside it may be the catalog's 0.
+      return hasNoShopPrice(line) ? (leg === 'usd' ? cost : 0) : Math.min(base, cost)
+    }),
+  }
+}
+
+const hasNoShopPrice = (line: ReplacementPriceLine): boolean => !(line.catalogUsd > 0) && line.priceUsd > 0
+
+const isUnder = (group: readonly Entry[], usePromo: boolean): boolean => LEGS.some((leg) => groupUnder(group, leg, usePromo))
+
+function productGroups(lines: readonly ReplacementPriceLine[]): Entry[][] {
   const groups = new Map<number, Entry[]>()
   lines.forEach((line, index) => groups.set(line.productId, [...(groups.get(line.productId) ?? []), { line, index, promo: null }]))
-  const under = (group: readonly Entry[], usePromo: boolean) => LEGS.some((leg) => groupUnder(group, leg, usePromo))
-  const suspects = [...groups.values()].filter((group) => under(group, false))
-  if (!suspects.length) return null
+  return [...groups.values()]
+}
+
+/** The products whose lines are posted under the catalog price, or under the price of the old sale for the units that came back. Reads nothing. */
+const underCatalog = (lines: readonly ReplacementPriceLine[]): Entry[][] => productGroups(lines).filter((group) => isUnder(group, false))
+
+/** Those of them that are under the promotion price as well. */
+async function underPromotion(db: D1Compat, suspects: Entry[][], lines: readonly ReplacementPriceLine[], exchangeRate: number): Promise<Entry[][]> {
+  if (!suspects.length) return []
   const promoted = await promotionUnitPrices(db, lines, exchangeRate)
-  for (const group of suspects) {
-    for (const entry of group) entry.promo = promoted?.[entry.index] ?? null
-    if (under(group, true)) return group[0].line
-  }
-  return null
+  for (const entry of suspects.flat()) entry.promo = promoted?.[entry.index] ?? null
+  return suspects.filter((group) => isUnder(group, true))
 }

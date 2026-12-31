@@ -23,6 +23,12 @@ const ROWS = [
   ['sale_creation', 'sale_refused', KEPT],
   ['sale', 'update', KEPT],
   ['sale', 'sale_settlement', KEPT],
+  ['sale', 'discount_confirmed', KEPT],
+  ['discount_request', 'discount_asked', KEPT],
+  ['discount_request', 'discount_approved', KEPT],
+  ['discount_request', 'discount_changed', KEPT],
+  ['discount_request', 'discount_rejected', KEPT],
+  ['discount_request', 'discount_withdrawn', KEPT],
   ['sale', 'sale_payment_correction_opened', KEPT],
   ['sale', 'correct_awaiting_payment_stock_hold', KEPT],
   ['sale', 'repair_subtotal_usd', KEPT],
@@ -330,6 +336,9 @@ const OWNER_KEPT = [
   ['pending_action', 'resubmit', '{"section":"products"}'], ['portal_submission', 'review'], ['product', 'delete'],
   // Owner, 27 Oct 2026: every backup made and every refused restore or reset.
   ['backup', 'create'], ['system', 'step_up_refused'],
+  // Owner, 29 Dec 2026: every step of a request for a discount, and the sale it was used for.
+  ['discount_request', 'discount_asked'], ['discount_request', 'discount_approved'], ['discount_request', 'discount_changed'], ['discount_request', 'discount_rejected'],
+  ['discount_request', 'discount_withdrawn'], ['sale', 'discount_confirmed'],
 ]
 const OWNER_PRUNED = [
   ['user', 'login'], ['user', 'device_approved'], ['user', 'device_rejected'], ['user', 'session_revoked'],
@@ -384,6 +393,8 @@ const DYNAMIC_WRITERS = [
   { file: 'lib/stockInLineEdit.ts', entity: "'product'", action: '@action', cls: 'undo/redo of a stock change', kept: true, pairs: [['product', 'action_undo'], ['product', 'action_redo']] },
   { file: 'lib/undoAppliers.ts', entity: "'product'", action: '@action', cls: 'undo/redo of a product', kept: true, pairs: [['product', 'action_undo'], ['product', 'action_redo']] },
   { file: 'lib/undoAppliers.ts', entity: "'sale'", action: '@action', cls: 'undo/redo of a sale', kept: true, pairs: [['sale', 'action_undo'], ['sale', 'action_redo']] },
+  { file: 'lib/discountApproval.ts', entity: "'discount_request'", action: '`discount_${step}`', cls: 'money decisions', kept: true,
+    pairs: ['asked', 'approved', 'changed', 'rejected', 'withdrawn'].map((step) => ['discount_request', `discount_${step}`]) },
   { file: 'lib/undoAppliers.ts', entity: "'stock_session'", action: '@closeAction', cls: 'stock changes', kept: true, pairs: [['stock_session', 'stock_session_undo_closed']] },
   { file: 'lib/stockSession.ts', entity: "'stock_session'", action: '@action', cls: 'undo/redo of a stock session', kept: true, pairs: [['stock_session', 'stock_session_undo'], ['stock_session', 'stock_session_redo']] },
   { file: 'lib/transferOperation.ts', entity: "'stock_transfer'", action: '@action', cls: 'undo/redo of a stock transfer', kept: true, pairs: [['stock_transfer', 'action_undo'], ['stock_transfer', 'action_redo']] },

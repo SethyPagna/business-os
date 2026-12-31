@@ -1189,7 +1189,7 @@ function SuppliersTab({ t, notify, active = true, initialSearch, onLinkTaken, ac
     { key: 'ap', label: tr('supplier_bills', 'Supplier bills', 'វិក្កយបត្រជំពាក់'), icon: Receipt },
   ]
   const sectionTabs = (
-    <ChipRail label={tr('sections', 'Sections')}>
+    <ChipRail label={tr('sections', 'Sections')} data-sub-sections="">
       {sectionChips.map((chip) => {
         const Icon = chip.icon
         return (

@@ -62,7 +62,7 @@ const inView = async (selector: string): Promise<Box> => {
   await browser.pause(60)
   return (await boxes(selector))[0]
 }
-const PRESS = { window: '[data-stock-session-entry] .btn-primary', question: '[role=dialog] .bg-red-600', dates: '[data-received-date] .btn-primary' }
+const PRESS = { window: '[data-stock-session-line] .btn-primary', question: '[role=dialog] .bg-red-600', dates: '[data-received-date] .btn-primary' }
 const REASON = '[data-stock-kind-note] [data-app-select-button]', READY = `document.querySelector('${REASON}:not([disabled])')`
 const picture = async (label: string, width: number) => {
   if (!shots || (width !== 390 && width !== 1440)) return
@@ -74,7 +74,7 @@ const typeNumber = async (scope: string, value: string) => {
   await browser.evaluate(`(() => { const box = document.querySelector(${JSON.stringify(`${scope} input[type=number]`)}); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(box, ${JSON.stringify(value)}); box.dispatchEvent(new Event('input', { bubbles: true })); return true })()`)
   await browser.pause(120)
 }
-const tooWide = () => browser.evaluate<string[]>("[document.scrollingElement, ...document.querySelectorAll('.modal-scroll, [data-stock-session-entry], [data-stock-session-entry] *, [data-stock-kind-note], [data-stock-kind-note] *, [data-old-losses] *, [data-reason-list-editor], [data-reason-row]')].filter(node => node.scrollWidth > node.clientWidth + 1 && node.clientWidth > 0 && !node.matches('input, .sr-only, .truncate, .detail-scroll-text, .stock-qty-word')).map(node => node.tagName + '.' + node.className)")
+const tooWide = () => browser.evaluate<string[]>("[document.scrollingElement, ...document.querySelectorAll('.modal-scroll, [data-stock-session-line], [data-stock-session-line] *, [data-stock-kind-note], [data-stock-kind-note] *, [data-old-losses] *, [data-reason-list-editor], [data-reason-row]')].filter(node => node.scrollWidth > node.clientWidth + 1 && node.clientWidth > 0 && !node.matches('input, .sr-only, .truncate, .detail-scroll-text, .stock-qty-word')).map(node => node.tagName + '.' + node.className)")
 
 await browser.run('PASS Reason and Note in both languages: 320 px, a phone sideways, a PC and text at twice its size', async () => {
   for (const scene of ['window', 'dates', 'question'] as const) for (const lang of ['en', 'km']) for (const [width, height, large] of [[320, 568, false], [390, 844, false], [844, 390, false], [1440, 900, false], [390, 844, true]] as const) {
@@ -122,24 +122,24 @@ await browser.run('PASS Reason and Note in both languages: 320 px, a phone sidew
   for (const lang of ['en', 'km']) for (const [width, height] of [[320, 568], [390, 844], [1440, 900]] as const) {
     const words = packs[lang], at = `${lang} ${width}x${height}`
     // A higher Set with a new received date: the date and the cost say that they are needed, and only the Note is asked.
-    await openCold(browser, width, `mode=set&lang=${lang}`, "document.querySelector('[data-stock-session-entry] input[type=number]')", height)
-    await typeNumber('[data-stock-session-entry]', '9')
-    await browser.mouseClick('[data-stock-session-entry] [data-app-select-button]'); await browser.pause(120)
+    await openCold(browser, width, `mode=set&lang=${lang}`, "document.querySelector('[data-stock-session-line] input[type=number]')", height)
+    await typeNumber('[data-stock-session-line]', '9')
+    await browser.mouseClick('[data-stock-session-line] [data-app-select-button]'); await browser.pause(120)
     await browser.mouseClick('[data-app-select-option=new]'); await browser.pause(150)
-    const marked = await browser.evaluate<string[]>("[...document.querySelectorAll('[data-stock-session-entry] [data-required-mark]')].map(mark => mark.parentElement.textContent)")
-    assert.deepEqual(marked, [words.received_date, words.set_to, words.cost, words.stock_note].map((name) => `${name}*`), `raise ${at}: what is needed has the asterisk`)
+    const marked = await browser.evaluate<string[]>("[...document.querySelectorAll('[data-stock-session-line] [data-required-mark]')].map(mark => mark.parentElement.textContent)")
+    assert.deepEqual(marked, [words.supplier, words.received_date, words.set_to, words.cost, words.stock_note].map((name) => `${name}*`), `raise ${at}: what is needed has the asterisk`)
     const [supplier] = await boxes('[data-stock-session-shared] [data-required-mark]'), [supplierBox] = await boxes('#stock-session-supplier')
     assert.ok(supplier.left > supplierBox.left + 60 && supplier.right < supplierBox.right && supplier.top >= supplierBox.top && supplier.bottom <= supplierBox.bottom, `raise ${at}: so has the supplier, after its name ${JSON.stringify([supplier, supplierBox])}`)
     const [markSize, nameSize] = await browser.evaluate<string[]>("['[data-stock-session-shared] [data-required-mark]', '#stock-session-supplier'].map(selector => getComputedStyle(document.querySelector(selector)).fontSize)")
     assert.equal(markSize, nameSize, `raise ${at}: in the size of the name, so it does not touch it`)
     assert.equal(await browser.evaluate("document.querySelectorAll('.ring-red-400').length"), 0, `raise ${at}: nothing is red before Add is pressed`)
     assert.deepEqual(await tooWide(), [], `raise ${at}: nothing is wider than its place`)
-    if (lang === 'km') await browser.khmerRoom(`raise ${at}`, '[data-stock-session-entry]', 3)
+    if (lang === 'km') await browser.khmerRoom(`raise ${at}`, '[data-stock-session-line]', 3)
     await picture(`raise ${at}`, width)
 
     // A person without the right to a cost: no cost, not even an empty box.
-    await openCold(browser, width, `mode=add&staff&lang=${lang}`, "document.querySelector('[data-stock-session-entry] input[type=number]')", height)
-    assert.equal(await browser.evaluate(`document.querySelector('[data-stock-session-entry]').textContent.includes(${JSON.stringify(words.cost)})`), false, `staff ${at}`)
+    await openCold(browser, width, `mode=add&staff&lang=${lang}`, "document.querySelector('[data-stock-session-line] input[type=number]')", height)
+    assert.equal(await browser.evaluate(`document.querySelector('[data-stock-session-line]').textContent.includes(${JSON.stringify(words.cost)})`), false, `staff ${at}`)
     assert.deepEqual(await tooWide(), [], `staff ${at}: nothing is wider than its place`)
 
     // Old losses: one tap for each text.

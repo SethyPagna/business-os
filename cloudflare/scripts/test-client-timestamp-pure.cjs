@@ -155,7 +155,7 @@ check('wiring: the sales INSERT stamps the server clock and binds no client crea
 
 check('wiring: an old claim is refused after the owner fence, the duplicate lookup and the precision check, before any other work, and leaves one audit row', () => {
   const salesRoute = fs.readFileSync(path.join(cloudflareRoot, 'src', 'routes', 'sales.ts'), 'utf8')
-  const create = salesRoute.slice(salesRoute.indexOf("app.post('/', async (c) => {"))
+  const create = salesRoute.slice(salesRoute.indexOf('const recordSale = async (c'))
   const at = needle => { const index = create.indexOf(needle); assert.ok(index > 0, 'missing ' + needle); return index }
   const owner = at('offlineSaleOwnerError(body.offline_owner, offlineOwner)')
   const duplicate = at('duplicate: true, offline_owner: offlineOwner')

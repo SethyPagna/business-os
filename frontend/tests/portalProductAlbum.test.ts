@@ -23,7 +23,7 @@ assert.equal(swipeDirection(3, 2), 0, 'a tap')
 
 // 2. The immersive viewer.
 const lightbox = read('src/components/shared/ImageGalleryLightbox.tsx')
-const immersive = lightbox.slice(lightbox.indexOf('if (immersive) {'), lightbox.indexOf('  return createPortal(\n    <div className="fixed inset-0 z-[90] flex items-center'))
+const immersive = lightbox.slice(lightbox.indexOf('if (immersive) {'), lightbox.indexOf('  return createPortal(\n    <div role="dialog" aria-modal="true" aria-label={title || undefined} className="fixed inset-0 z-[1060] flex items-center'))
 assert.ok(immersive.length > 200, 'the immersive branch exists')
 assert.match(immersive, /fixed inset-0 z-\[90\] flex flex-col bg-neutral-950/, 'a solid dark full-screen backdrop, not a translucent blur')
 assert.doesNotMatch(immersive, /backdrop-blur/)

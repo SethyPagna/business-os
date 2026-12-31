@@ -116,10 +116,11 @@ const fits = async (label: string, scope: string) => {
   })()`)
   assert.deepEqual(faults, [], label)
 }
-/** From 640 px on Reason and Note stand in one row, equally wide; on a phone the Note is below. */
+/** From 640 px on Reason and Note stand in one row, equally wide; on a phone, and in the narrower window beside the list, the Note is below. */
 const placed = async (label: string, scope: string, width: number) => {
   const [reason, note] = await browser.evaluate<Array<{ top: number; bottom: number; left: number; right: number }>>(`[...document.querySelectorAll(${JSON.stringify(`${scope} [data-app-select-button], ${scope} input[type=text]`)})].slice(0, 2).map(node => { const r = node.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right } })`)
-  if (width < 640) assert.ok(note.top > reason.bottom && Math.abs(note.left - reason.left) < 1, `${label}: the note is below the reason ${JSON.stringify([reason, note])}`)
+  const beside = width >= 1024 && await browser.evaluate<boolean>(`Boolean(document.querySelector(${JSON.stringify(scope)})?.closest('.window-beside'))`)
+  if (width < 640 || beside) assert.ok(note.top > reason.bottom && Math.abs(note.left - reason.left) < 1, `${label}: the note is below the reason ${JSON.stringify([reason, note])}`)
   else assert.ok(Math.abs(note.top - reason.top) < 1 && note.left > reason.right && Math.abs((note.right - note.left) - (reason.right - reason.left)) < 1, `${label}: both in one row ${JSON.stringify([reason, note])}`)
 }
 const SIZES =[[320, 568], [390, 844], [820, 1180], [1280, 800]] as const

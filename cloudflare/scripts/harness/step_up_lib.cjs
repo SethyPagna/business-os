@@ -13,6 +13,7 @@ const LIB_REQUESTS = {
   './audit': '../lib/audit',
   './actorSnapshot': '../lib/actorSnapshot',
   './currentPasswordGuard': '../lib/currentPasswordGuard',
+  './permissions': '../lib/permissions',
 }
 
 function loadStepUp(resolveStub) {

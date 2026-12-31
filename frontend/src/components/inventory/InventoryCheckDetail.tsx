@@ -153,7 +153,7 @@ export default function InventoryCheckDetail({ product, observation, unavailable
   }, [product.id])
 
   return <ProductDetailModal p={detailRecord(product, fields)} visible={detailVisibility(product, fields)} report={false} fmtUSD={fmtUSD} fmtKHR={fmtKHR} navigateTo={navigateTo} t={key => t(key) ?? undefined} onClose={onClose}
-    covered={covered}
+    covered={covered} holdsPage={Boolean(count)}
     renderStock={stock => <div ref={anchorRef} className="min-w-0">{count ? <InventoryCheckCountPanel key={String(product.id)} product={product} stockLine={stock} draft={draft} byBatch={lotCounts === true && fields.stock && !!loadLots && !oneTotal} loadLots={loadLots} canViewStock={fields.stock} t={t} onClose={onClose} {...counting as Omit<InventoryCheckDetailCount, 'draft' | 'lotCounts' | 'loadLots'>} /> : stock}</div>}
     fold={shown.length || unavailable ? <>
       {/* Each fact is its word and its value side by side; short ones share a line. */}

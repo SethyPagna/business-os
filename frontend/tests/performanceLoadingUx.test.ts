@@ -1280,7 +1280,7 @@ assert.match(
 )
 assert.match(
   actionHistory,
-  /if \(!enabled \|\| !serverItemsRequested\) return\s+if \(!isAdmin\) return[\s\S]*getActionHistoryUsers/,
+  /if \(!enabled \|\| !serverItemsRequested\) return\s+if \(!isAdmin \|\| usersOwnerRef\.current === owner\) return[\s\S]*getActionHistoryUsers/,
   'the admin user lookup waits for the history UI to ask',
 )
 assert.match(

@@ -36,7 +36,7 @@ const priceText = evaluate(extract(fast, 'priceText'), {})
 const product = { id: 7, name: 'Same product', barcode: '123', cost_price_usd: 1.2345, selling_price_usd: 5 }
 for (const canViewCosts of [false, true]) {
   for (const canonical of [1.2345, 0, undefined]) {
-    const entryFor = evaluate(extract(fast, 'entryFor'), { catalogCostOf, canViewCosts, priceText })
+    const entryFor = evaluate(extract(fast, 'entryFor'), { catalogCostOf, canViewCosts, priceText, wholesaleText: priceText })
     for (const mode of ['add', 'remove', 'set']) {
       const entry = entryFor({ ...product, cost_price_usd: canonical }, mode)
       const expected = canViewCosts && canonical != null ? String(canonical) : ''

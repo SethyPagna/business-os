@@ -186,6 +186,7 @@ export const BRANCH_RULE_CODE_KEYS: Readonly<Record<string, string>> = {
   sale_line_required: 'sale_line_required',
   sale_line_not_found: 'sale_line_not_found',
   sale_use_remove: 'sale_use_remove',
+  discount_admin_only: 'discount_admin_only',
   sale_units_add_required: 'sale_units_add_required',
   sale_units_remove_required: 'sale_units_remove_required',
   sale_replacement_required: 'sale_replacement_required',
@@ -340,6 +341,7 @@ export function reviewApprovalRefusalText(code: unknown, section: unknown, t: (k
     return t('conflict_refusal_confirmed_value_changed') || 'Cost or barcode changed; nothing applied. Reject or re-request.'
   }
   if (code === 'review_already_decided') return reviewStaleDecisionText('already_decided', t)
+  if (code === 'discount_request_ended') return t('discount_request_ended') || 'This request has ended. The cashier can ask again.'
   if (code === 'reason_too_long') {
     return (t('reason_too_long') || 'The reason is too long. Use {max} characters or fewer.').replace('{max}', String(REVIEW_REASON_MAX_LENGTH))
   }

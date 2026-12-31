@@ -535,7 +535,8 @@ const REVIEW_REQUEST_PHRASES = {
   'Delete expense': 'លុបចំណាយ',                // km.json perm_act_fees_delete
   'Edit stock reasons': 'កែប្រែមូលហេតុស្តុក',   // កែប្រែ (shift_action_edit) + មូលហេតុ (reason) + ស្តុក (stock)
   'Edit branch': 'កែប្រែសាខា',                 // km.json perm_act_branches_edit
-  'Count approval': 'ការអនុម័តការរាប់',            // km.json inventory_check_approval
+  'Discount': 'បញ្ចុះតម្លៃ',                       // km.json discount
+  'Count approval': 'ការអនុម័តការរាប់',           // km.json inventory_check_approval
   'Count task': 'កិច្ចការរាប់',                    // km.json inventory_check_tasks
 } as const
 // The one next step a waiting count task's alert names (the `Next` row), translated whole.

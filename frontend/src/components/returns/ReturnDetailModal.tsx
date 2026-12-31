@@ -192,6 +192,7 @@ export default function ReturnDetailModal({ ret, onClose, onMinimize, onEdit, on
         </span>
       )}
       onClose={onClose}
+      beside
       unsavedChanges="read-only"
       headerExtra={(
         <>

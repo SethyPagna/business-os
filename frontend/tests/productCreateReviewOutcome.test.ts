@@ -63,7 +63,7 @@ function fixture(send: () => Promise<unknown>, get: () => Promise<unknown> = asy
     approveProductCreatePendingAction,reconcileProductCreatePendingAction,cacheInvalidate,captureActorReadScope,
     isActorReadScopeCurrent:(scope:any)=>process.env.PRODUCT_REVIEW_WRONG==='skip_effect_guard'||scope.authority===String(version),
     withLoaderTimeout, REVIEW_MUTATION_TIMEOUT_MS:5,
-    notify:(...args:unknown[])=>effects.notices.push(args), tr:(key:string)=>key, load:async()=>{effects.loads++}, ...branchErrors,...outcomes,
+    notify:(...args:unknown[])=>effects.notices.push(args), tr:(key:string)=>key, reload:async()=>{effects.loads++}, ...branchErrors,...outcomes,
     ...(process.env.PRODUCT_REVIEW_WRONG==='weak_approval'?{isConfirmedProductCreateApproval:(_id:number,response:any)=>response?.success===true}:{}),
   }
   const handleProductCreateApprove=extract(source,'handleProductCreateApprove',shared)
@@ -147,7 +147,7 @@ await check('generic and branch approval paths retain existing response policy',
 await check('actual review load ignores response after actor authority changes',async()=>{
   const pending=deferred();let version=1;const effects: string[]=[]
   const run=extract(source,'load',{useCallback:(fn:any)=>fn,captureActorReadScope:()=>({authority:version}),isActorReadScopeCurrent:(scope:any)=>scope.authority===version,
-    beginTrackedRequest,isTrackedRequestCurrent,loadRequestRef:{current:0},statusFilter:'open',sectionFilter:'',withLoaderTimeout,REVIEW_LOAD_TIMEOUT_MS:100,
+    beginTrackedRequest,isTrackedRequestCurrent,loadRequestRef:{current:0},statusFilter:'open',sectionFilter:'',messages:false,scope:'all',pageNumber:1,setHasMore:()=>{},withLoaderTimeout,REVIEW_LOAD_TIMEOUT_MS:100,
     getPendingActionsRequest:()=>pending.promise,setLoading:()=>effects.push('loading'),setLoadError:()=>effects.push('error'),setRows:()=>effects.push('rows'),setHasLoadedOnce:()=>effects.push('loaded')})
   const result=run();effects.length=0;version++;pending.resolve({data:[row]});await result;assert.deepEqual(effects,[])
 })

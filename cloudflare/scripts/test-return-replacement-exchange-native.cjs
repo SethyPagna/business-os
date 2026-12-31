@@ -31,12 +31,12 @@ const H = require('./harness/al_money_native.cjs')
 const MUTANTS = {
   'refund-shift-check-off': { file: 'src/routes/returns.ts', from: 'if (refundShiftRefused) return c.json(refundShiftRefused, 409)', to: 'if (refundShiftRefused && false) return c.json(refundShiftRefused, 409)' },
   'replacement-shift-check-off': { file: 'src/routes/returns.ts', from: 'if (replacementShiftRefused) return c.json(replacementShiftRefused, 409)', to: 'if (replacementShiftRefused && false) return c.json(replacementShiftRefused, 409)' },
-  'edit-guard-off': { file: 'src/routes/returns.ts', from: 'if (Array.isArray(body.items) && !canSetSalePrice(user)) {', to: 'if (false) {' },
-  'edit-refuses-already-under': { file: 'src/routes/returns.ts', from: 'if (await firstDisallowedReplacementPrice(db, linesFor(input.before), input.exchangeRate)) return null', to: '' },
+  'edit-guard-off': { file: 'src/routes/returns.ts', from: 'if (Array.isArray(body.items) && !isAdminControlUser(user)) {', to: 'if (false) {' },
+  'edit-refuses-already-under': { file: 'src/routes/returns.ts', from: 'return await offender(input.before) ? null : ', to: 'return ' },
   // 6.0.958 (P3-B): an unposted legacy line takes the catalog price read now; a mutant that takes a remembered figure is the stale-snapshot defect.
   'v0-unposted-stale': { file: 'src/routes/returns.ts', from: 'const priceUsd = input.applied_price_usd != null ? toNumber(input.applied_price_usd) : toNumber(meta.selling_price_usd)', to: 'const priceUsd = input.applied_price_usd != null ? toNumber(input.applied_price_usd) : 3' },
   'edit-uses-price-code': { file: 'src/routes/returns.ts', from: '...RETURN_EDIT_REPLACEMENT_FLOOR_REFUSAL, product_id: offending', to: '...RETURN_REPLACEMENT_PRICE_REFUSAL, product_id: offending' },
-  'edit-guard-ignores-after': { file: 'src/routes/returns.ts', from: 'return (await firstDisallowedReplacementPrice(db, linesFor(input.after), input.exchangeRate))?.productId ?? null', to: 'return null' },
+  'edit-guard-ignores-after': { file: 'src/routes/returns.ts', from: '(await offender(input.after))?.productId ?? null', to: 'null' },
 }
 
 async function main() {

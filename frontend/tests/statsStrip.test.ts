@@ -377,9 +377,9 @@ test('Part 552: report headers keep exactly four controls; hub tabs fit; branch 
   // are in the one filter menu at every width (user: "the various options
   // into filtermenu"), which is what gave the search box back its room. The
   // invariant that still matters is that they reach the user through the
-  // shared ControlRow's menu rather than being dropped; reportsHub.test.ts
+  // control row's menu rather than being dropped; reportsHub.test.ts
   // pins the "nothing is dropped at any tier" side of it.
-  assert.ok(hub.includes('<ControlRow'), 'the hub renders the shared ControlRow')
+  assert.ok(hub.includes('reports-desktop-controls'), 'the hub renders its control row')
   assert.ok(/rows=\{filterRows\}/.test(hub), 'the branch/status/method choices reach the user through the filter menu')
 
   // The hub tab row fits one row on phones: equal grid cells with complete,

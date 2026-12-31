@@ -118,6 +118,7 @@ const Modal = load('components/shared/Modal.tsx', {
   './modalCloseContext.ts': { ModalCloseContext: { Provider: 'provider' } },
   './UnsavedChangesPrompt.tsx': 'prompt',
   './useDialogKeyboard.ts': { useDialogKeyboard: (_: unknown, options: any) => keyboardCalls.push(options) },
+  './besideWindow.ts': { useBesideWindow() {} },
 }).default
 delete (globalThis as any).document
 function render(props: Record<string, unknown>) {

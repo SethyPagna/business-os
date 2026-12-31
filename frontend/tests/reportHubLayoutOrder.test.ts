@@ -64,8 +64,8 @@ assert.match(frameSource, /const exportButton = menuAction \? <span className="r
 assert.match(frameSource, /secondaryActions \? <ChipRail label=\{secondaryLabel\}>\{secondaryActions\}<\/ChipRail> : null/, 'mode chips and Shift History move to the secondary rail, which is the shared ChipRail')
 assert.match(frameSource, /title=\{title\}/)
 
-// The desktop tier is untouched: sticky ControlRow plus the preset row.
-assert.match(hub, /<ControlRow className="reports-desktop-primary" sticky/)
+// Between a phone and 1280 px: search, dates and quick ranges in one short row that stays in sight (owner, 30 Dec: more room for the report).
+assert.match(hub, /reports-desktop-controls report-segment">\s*\{searchInput \? <div className="reports-desktop-search">\{searchInput\}<\/div> : null\}\s*\{rangePicker\}\s*\{presetControls\}\s*<\/div>/)
 assert.equal((hub.match(/\{presetControls\}/g) || []).length, 3, 'both stacked tiers and the report window offer the same presets')
 assert.match(hub, /showQuickRanges=\{false\}/, 'the picker does not repeat the external preset rail')
 

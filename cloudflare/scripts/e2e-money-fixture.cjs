@@ -43,10 +43,10 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const http = require('node:http')
-const { createHash } = require('node:crypto')
+const { createHash, randomBytes } = require('node:crypto')
 const { execFileSync } = require('node:child_process')
 const { build } = require('esbuild')
-const { Miniflare, Log, LogLevel } = require('miniflare')
+const { Miniflare, Log, LogLevel, coupleWebSocket } = require('miniflare')
 const { unstable_splitSqlQuery: splitSql } = require('wrangler')
 const bcrypt = require('bcryptjs')
 
@@ -135,7 +135,7 @@ async function startMoneyFixture(options = {}) {
     modules: true, script: bundle.outputFiles[0].text, compatibilityDate: '2026-07-01', compatibilityFlags: ['nodejs_compat'],
     d1Databases: ['DB'], r2Buckets: ['ASSETS'], kvNamespaces: ['CACHE'],
     durableObjects: { BROADCAST_HUB: 'BroadcastHub', SYNC_UPLOADS: 'SyncUploadSession' },
-    bindings: { PLAN_TIER: 'paid', BUSINESS_OS_LOCAL_DEV: '1', BUSINESS_OS_PUBLIC_URL: origin, BUSINESS_OS_ADMIN_URL: origin, BUSINESS_OS_ORGANIZATION_SLUG: 'leang-cosmetics', BUSINESS_OS_ORGANIZATION_NAME: SEED.organizationName },
+    bindings: { PLAN_TIER: 'paid', BUSINESS_OS_LOCAL_DEV: '1', BUSINESS_OS_PUBLIC_URL: origin, BUSINESS_OS_ADMIN_URL: origin, BUSINESS_OS_ORGANIZATION_SLUG: 'leang-cosmetics', BUSINESS_OS_ORGANIZATION_NAME: SEED.organizationName, PORTAL_ABUSE_HMAC_SECRET: randomBytes(32).toString('hex') },
     outboundService: request => { info.outboundRefusals.push({ method: request.method, url: request.url }); return new Response('External network refused by local fixture', { status: 503 }) },
     log: new Log(LogLevel.ERROR),
   })
@@ -317,6 +317,19 @@ async function startMoneyFixture(options = {}) {
     })
     // Node closes an idle keep-alive socket after 5 s; a client that reuses it in that instant is answered ECONNRESET (seen in the
     // first desktop run, on a read of /__fixture/state between two slow gestures). Hold idle sockets far longer than any gap a case leaves.
+    // The live connection (/ws), for a spec with two people: E2E_MONEY_LIVE=1. Without it the page works as when that connection is down.
+    if (process.env.E2E_MONEY_LIVE === '1') {
+      const { WebSocketServer } = require(require.resolve('ws', { paths: [require.resolve('miniflare')] }))
+      const sockets = new WebSocketServer({ noServer: true })
+      server.on('upgrade', async (req, socket, head) => {
+        try {
+          const headers = Object.fromEntries(Object.entries(req.headers).filter(([name]) => !name.startsWith('sec-websocket-')))
+          const response = await mf.dispatchFetch(new URL(req.url, origin).href, { headers })
+          if (!response.webSocket) { socket.end(`HTTP/1.1 ${response.status} Refused\r\nConnection: close\r\n\r\n`); return }
+          sockets.handleUpgrade(req, socket, head, client => { void coupleWebSocket(client, response.webSocket) })
+        } catch (error) { console.error(error); socket.destroy() }
+      })
+    }
     server.keepAliveTimeout = 120_000
     server.headersTimeout = 125_000
     await new Promise(resolve => server.listen(port, '127.0.0.1', resolve))

@@ -120,6 +120,7 @@ export const RESTATED_REFUSAL_KEYS: Readonly<Record<string, string>> = {
   sale_line_required: 'sale_line_required',
   sale_line_not_found: 'sale_line_not_found',
   sale_use_remove: 'sale_use_remove',
+  discount_admin_only: 'discount_admin_only',
   sale_units_add_required: 'sale_units_add_required',
   sale_units_remove_required: 'sale_units_remove_required',
   sale_replacement_required: 'sale_replacement_required',
