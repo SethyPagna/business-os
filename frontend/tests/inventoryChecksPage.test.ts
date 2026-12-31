@@ -704,7 +704,7 @@ try {
   const answerOf = (applied: number, remaining: number, over: Partial<InventoryCheckApproval> = {}): InventoryCheckApprovalDecision =>
     ({ approval: { ...pendingApproval, status: remaining === 0 ? 'approved' : 'pending', applied: 2 - remaining, ...(remaining === 0 ? { decided_at: '2026-10-19T03:00:00Z', decided_by_name: 'boss' } : {}), ...over }, applied, remaining, done: remaining === 0 })
   const submittedItems: InventoryCheckSessionItem[] = [
-    { product_id: 12, state: 'issue', revision: 1, counted_quantity: 12, reason: 'Broken box', found_batch_id: 7, baseline_quantity: 7, current_quantity: 7, current_stock: { recorded_damaged_quantity: 2 }, product_snapshot: { ...product, id: 12, name: 'Serum A' } },
+    { product_id: 12, state: 'issue', revision: 1, counted_quantity: 12, reason: 'Broken box', note: 'Broken box', found_batch_id: 7, baseline_quantity: 7, current_quantity: 7, current_stock: { recorded_damaged_quantity: 2 }, product_snapshot: { ...product, id: 12, name: 'Serum A' } },
     { product_id: 13, state: 'issue', revision: 1, counted_quantity: 3, reason: 'Broken: Box torn', stock_reason: 'Broken', note: 'Box torn', baseline_quantity: 5, current_quantity: 5, product_snapshot: { ...product, id: 13, name: 'Cream B' } },
     { product_id: 14, state: 'done', revision: 1, counted_quantity: 5, reason: null, baseline_quantity: 5, current_quantity: 5, product_snapshot: { ...product, id: 14, name: 'Soap C' } },
   ]

@@ -70,10 +70,21 @@ const withoutId = ({ client_request_id: _id, ...rest }: Sent) => rest
   const { log, result } = run({ differences: [lotUnit(11, 'Soap', 31, '2026-10-01', 4, 6), lotUnit(11, 'Soap', 32, '2026-11-01', 9, 3)] })
   await result
   assert.deepEqual(log.sets.map(withoutId), [
-    { type: 'set', setScope: 'lot', productId: 11, branchId: TASK_BRANCH, lots: [{ batchId: 31, quantity: 4, expectedLotQuantity: 6 }, { batchId: 32, quantity: 9, expectedLotQuantity: 3 }], expectedBranchQuantity: 16, reason: 'Inventory check' }])
+    { type: 'set', setScope: 'lot', productId: 11, branchId: TASK_BRANCH, lots: [{ batchId: 31, quantity: 4, expectedLotQuantity: 6 }, { batchId: 32, quantity: 9, expectedLotQuantity: 3 }], expectedBranchQuantity: 16, reason: 'Inventory check: Recount' }])
   assert.ok(log.sets[0].client_request_id.length >= 8)
   assert.equal(log.requests[0].message, '1 product will be set. Cancel changes no stock.', 'products are counted, not units')
   assert.deepEqual(log.notes, ['Task approved', 'Stock set for 1 products'])
+}
+{ // a figure above stock is asked its note where the counter gave no words (owner, 31 Dec 2026); a counter's note or reason is enough, and nothing is sent when the person goes back
+  const up = (product_id: number, more: object) => ({ ...branchUnit(product_id, `Item ${product_id}`, 9, 7), ...more })
+  const asked: unknown[] = [], differences = [up(11, { note: null }), up(12, { note: 'Two boxes' }), up(13, { stock_reason: 'Correction', note: null })]
+  const { log, result } = run({ differences, askCauses: async lines => { asked.push(...lines.map(({ id, asks }) => [id, asks])); return new Map([[11, { reason: '', note: 'Behind the shelf' }]]) } })
+  await result
+  assert.deepEqual(asked, [[11, 'note']])
+  assert.deepEqual(log.sets.map(body => [body.productId, (body as { reason?: string }).reason, 'stock_reason' in body]), [[12, 'Inventory check: Two boxes', false], [13, 'Inventory check: Correction', false], [11, 'Inventory check: Behind the shelf', false]])
+  const back = run({ differences: [differences[0]], askCauses: async () => null })
+  await back.result
+  assert.deepEqual(back.log.sets, [])
 }
 { // one date of a product has a single request, as before
   const { log, result } = run({ differences: [lotUnit(11, 'Soap', 31, '2026-10-01', 4, 6)] })
@@ -365,17 +376,17 @@ const lines = (request: ConfirmRequest) => (request.items ?? []).map(item => [St
 const wrote = (sets: readonly unknown[]) => (sets as Array<Record<string, unknown>>).map(body => [body.productId, body.stock_reason, body.reason])
 { // stock that goes down with no reason: one question for all of them, each starting from its counter's note; what needs none is set first
   const questions: Array<Parameters<ApproveFlowDeps['askCauses']>[0]> = []
-  const { log, result } = run({ differences: [{ ...branchUnit(72, 'Tea', 3, 9), note: 'Box empty' }, branchUnit(73, 'Rice', 1, 4), branchUnit(74, 'Salt', 9, 4)],
+  const { log, result } = run({ differences: [{ ...branchUnit(72, 'Tea', 3, 9), note: 'Box empty' }, branchUnit(73, 'Rice', 1, 4), { ...branchUnit(74, 'Salt', 9, 4), note: 'Behind the shelf' }],
     askCauses: async asked => { questions.push(asked); return new Map([[72, { reason: 'Missing', note: ' Not on the shelf ' }], [73, { reason: 'Broken', note: 'Bag torn' }]]) } })
   await result
-  assert.deepEqual(questions, [[{ id: 72, rows: [{ label: 'Tea · Branch total', value: '9 → 3' }], says: { reason: '', note: 'Box empty' }, refusals: 0 }, { id: 73, rows: [{ label: 'Rice · Branch total', value: '4 → 1' }], says: { reason: '', note: '' }, refusals: 0 }]], 'a raised product is not asked')
-  assert.deepEqual(wrote(log.sets), [[74, undefined, 'Inventory check'], [72, 'Missing', 'Inventory check: Not on the shelf'], [73, 'Broken', 'Inventory check: Bag torn']])
+  assert.deepEqual(questions, [[{ id: 72, asks: 'reason-note', rows: [{ label: 'Tea · Branch total', value: '9 → 3' }], says: { reason: '', note: 'Box empty' }, refusals: 0 }, { id: 73, asks: 'reason-note', rows: [{ label: 'Rice · Branch total', value: '4 → 1' }], says: { reason: '', note: '' }, refusals: 0 }]], 'a raised product with a note is not asked')
+  assert.deepEqual(wrote(log.sets), [[74, undefined, 'Inventory check: Behind the shelf'], [72, 'Missing', 'Inventory check: Not on the shelf'], [73, 'Broken', 'Inventory check: Bag torn']])
   assert.equal(log.notes.at(-1), 'Stock set for 3 products')
 }
 { // going back from that question: what is set stays set, and the result names what is still open
-  const { log, result } = run({ differences: [branchUnit(78, 'Fish', 1, 4), branchUnit(79, 'Nuts', 9, 4)], askCauses: async () => null })
+  const { log, result } = run({ differences: [branchUnit(78, 'Fish', 1, 4), { ...branchUnit(79, 'Nuts', 9, 4), note: 'Two bags' }], askCauses: async () => null })
   await result
-  assert.deepEqual(wrote(log.sets), [[79, undefined, 'Inventory check']])
+  assert.deepEqual(wrote(log.sets), [[79, undefined, 'Inventory check: Two bags']])
   assert.equal(log.notes.at(-1), 'Stock set for 1 products. 1 not set.')
   assert.ok(lines(log.requests.at(-1)!).some(([name]) => name.startsWith('Fish')), JSON.stringify(log.requests.at(-1)))
 }
@@ -390,15 +401,15 @@ const wrote = (sets: readonly unknown[]) => (sets as Array<Record<string, unknow
   assert.notEqual(sent[1].client_request_id, sent[2].client_request_id)
   assert.equal(log.notes.at(-1), 'Stock set for 2 products')
 }
-{ // the sentence the server records when a counter gave no note is not a note
+{ // the sentence the server recorded when a counter gave no note is not a note, so it is asked
   const { log, result } = run({ differences: [{ ...branchUnit(75, 'Oil', 9, 4), note: 'Count differs from stock' }] })
   await result
-  assert.equal((log.sets[0] as unknown as { reason: string }).reason, 'Inventory check')
+  assert.equal((log.sets[0] as unknown as { reason: string }).reason, 'Inventory check: Recount')
 }
 { // one date holds the whole difference: the same shape
   const { log, result } = run({ differences: [spreadUnit(62, 'Tea', 19, 16, [[91, '2026-09-01', 2, 5]])] })
   await result
-  assert.deepEqual(log.sets.map(withoutId), [{ type: 'set', setScope: 'lot', productId: 62, branchId: TASK_BRANCH, total: 19, expectedBranchQuantity: 16, lots: [{ batchId: 91, quantity: 5, expectedLotQuantity: 2 }], reason: 'Inventory check' }])
+  assert.deepEqual(log.sets.map(withoutId), [{ type: 'set', setScope: 'lot', productId: 62, branchId: TASK_BRANCH, total: 19, expectedBranchQuantity: 16, lots: [{ batchId: 91, quantity: 5, expectedLotQuantity: 2 }], reason: 'Inventory check: Recount' }])
 }
 { // the listed-products limit never cuts a product's dates
   const several = Array.from({ length: SET_REVIEW_ROWS + 1 }, (_, index) => spreadUnit(100 + index, `Q${index}`, 1, 5, [[1000 + index * 2, '2026-09-01', 2, 0], [1001 + index * 2, '2026-10-01', 3, 1]]))

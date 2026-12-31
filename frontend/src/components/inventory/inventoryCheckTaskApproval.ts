@@ -183,8 +183,7 @@ export async function sendSetAgain<T>(send: () => Promise<T>): Promise<T> {
 export const OWN_REFUSALS: Record<string, { key: string; fallback: string }> = {
   selected_lot_unavailable: { key: 'inventory_check_error_lot_unavailable', fallback: 'This received date no longer has that stock. Nothing was changed.' },
   inventory_check_count_pending: { key: 'inventoryCheckCountPending', fallback: 'Set is blocked while a count of this product is waiting for approval. Approve or reject that count first.' },
-  stock_set_too_many_dates: { key: 'inventory_check_error_too_many_dates', fallback: 'Too many dates. Set them on Products.' },
-}
+  stock_set_too_many_dates: { key: 'inventory_check_error_too_many_dates', fallback: 'Too many dates. Set them on Products.' },}
 // A one-total Set without a spread puts the whole difference on one received date, so "no longer has that stock" means that date is smaller than the shortage.
 const NEWEST_DATE_TOO_SMALL = { key: 'inventory_check_error_newest_date_small', fallback: 'Newest date is too small. Set the dates on Products.' }
 const ownRefusal = (row: InventoryCheckStockDifference, code: string | null) => {
@@ -211,13 +210,14 @@ export function stockSetResultReview(t: Translator, tally: SetTally, moved: read
 /** Products by outcome: set, need a new count, not set, result unknown. One product is one request, so there is no "partly". */
 export type SetTally = { done: number; recount: number; failed: number; unknown: number }
 
-/** What the units of one product are Set with: whether its stock goes down, and the Reason and Note the counter gave (the server's own words for no note are none). */
+/**
+ * What the units of one product are Set with: whether its stock goes down, and the Reason and Note the counter gave (the server's own words for no note are none). Only a lowered
+ * product is Set with a Reason, so for any other one the Reason alone is its note.
+ */
 export function setSays(rows: readonly InventoryCheckStockDifference[]): StockKindNoteValue & { lowers: boolean } {
-  return {
-    lowers: rows.reduce((sum, row) => sum + row.counted - row.stock_now, 0) < -1e-9,
-    reason: rows.find(row => row.stock_reason)?.stock_reason ?? '',
-    note: rows.find(row => row.note && row.note !== DEFAULT_COUNT_NOTE)?.note ?? '',
-  }
+  const lowers = rows.reduce((sum, row) => sum + row.counted - row.stock_now, 0) < -1e-9
+  const reason = rows.find(row => row.stock_reason)?.stock_reason ?? '', note = rows.find(row => row.note && row.note !== DEFAULT_COUNT_NOTE)?.note ?? ''
+  return { lowers, reason, note: note || (lowers ? '' : reason) }
 }
 /** The reason of the Set: what it came from, then the note, within what the writer and its undo accept. */
 export const setReason = (reason: string, note: string): string => note ? `${reason}: ${note}`.slice(0, 500).replace(/[\uD800-\uDBFF]$/, '') : reason

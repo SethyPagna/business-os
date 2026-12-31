@@ -162,7 +162,9 @@ const ordinary = id => db.prepare('SELECT quantity FROM branch_stock WHERE produ
 const seenOf = (json) => { const { since, ...seen } = JSON.parse(json); assert.ok(Number.isSafeInteger(since?.movement), 'the movement mark is recorded at submit'); return seen }
 /** Stock moves outside the count (a sale or a correction): every ledger together, as the real writers keep them. */
 const moveStock = (id, quantity) => { for (const sql of [`UPDATE branch_stock SET quantity=${quantity} WHERE product_id=${id} AND branch_id=1`, `UPDATE branch_batch_stock SET quantity=${quantity} WHERE batch_id=${id} AND branch_id=1`, `UPDATE products SET stock_quantity=${quantity} WHERE id=${id}`]) db.exec(sql) }
-const line = (productId, countedQuantity, extra = {}) => ({ productId, countedQuantity, ...extra })
+// A count above stock says why itself: explained-counts.cjs cannot tell it without the figure seen.
+const line = (productId, countedQuantity, extra = {}) => ({ productId, countedQuantity, ...(countedQuantity > stockOf(productId) ? { note: 'Counted twice' } : {}), ...extra })
+const stockOf = id => db.prepare('SELECT COALESCE(SUM(quantity),0) AS q FROM branch_stock WHERE product_id=? AND branch_id=1').get(id).q
 let groups = 0
 // ONLY=<text> runs the groups whose name contains it (diagnosis only; the gate runs them all).
 // FROM=<n> skips the first n groups (diagnosis only, after fixing group n).
@@ -173,7 +175,7 @@ const check = async (name, run) => { if (process.env.ONLY && !name.includes(proc
 /** A pending approval for one product created behind the API's back, as data from before a rule existed (or a racing submission) would be. */
 const injectPending = (sessionId, productId, { submittedAt = new Date().toISOString(), counted = 3, seen = 5, branchId = 1, organizationId = 1 } = {}) => {
   db.prepare("INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,revision,scope_json,started_at,updated_at,closed_at) VALUES(?,?,?,?,'','closed',0,'{\"membership\":\"submission\"}',?,?,?)").run(sessionId, organizationId, branchId, COUNTER, submittedAt, submittedAt, submittedAt)
-  db.prepare("INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,reason,revision,updated_by,updated_at) VALUES(?,?,?,'{}',?,'{}','issue',?,'Count differs from stock',1,?,?)").run(sessionId, productId, branchId, seen, counted, COUNTER, submittedAt)
+  db.prepare("INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,reason,revision,updated_by,updated_at) VALUES(?,?,?,'{}',?,'{}','issue',?,?,1,?,?)").run(sessionId, productId, branchId, seen, counted, counted > seen ? 'Counted twice' : 'Count differs from stock', COUNTER, submittedAt)
   db.prepare("INSERT INTO inventory_check_approvals(session_id,organization_id,branch_id,status,lines,submitted_by,submitted_at,baselines_json) VALUES(?,?,?,'pending',1,?,?,?)").run(sessionId, organizationId, branchId, COUNTER, submittedAt, JSON.stringify({ [productId]: seen }))
 }
 /** A stock movement of the products ledger (the real writers record one for every change); the double writer records none, so a test adds the ones it needs. */
@@ -360,7 +362,7 @@ async function main() {
     const bodies = Object.fromEntries(writer.calls.map(call => [call.productId, call]))
     assert.deepEqual({ type: bodies[910002].type, setScope: bodies[910002].setScope, batchId: bodies[910002].batchId, variance: bodies[910002].variance, quantity: bodies[910002].quantity }, { type: 'set', setScope: 'branch', batchId: 910002, variance: { counted: 3, seen: 5 }, quantity: undefined }, 'a line is told what the count found, never the figure to write')
     assert.deepEqual({ setScope: bodies[910003].setScope, batchId: bodies[910003].batchId, variance: bodies[910003].variance, expected: bodies[910003].expectedBranchQuantity }, { setScope: 'branch', batchId: 910003, variance: { counted: 12, seen: 7 }, expected: undefined })
-    assert.equal(bodies[910002].client_request_id, 'approve-request-01-910002'); assert.match(bodies[910003].reason, /^Inventory check approved: counted 12$/)
+    assert.equal(bodies[910002].client_request_id, 'approve-request-01-910002'); assert.match(bodies[910003].reason, /^Inventory check approved: counted 12\. Counted twice$/)
     const row = approvalRow()
     assert.deepEqual({ status: row.status, decided_by: row.decided_by, decided_by_name: row.decided_by_name, decision_note: row.decision_note, decision_request_id: row.decision_request_id }, { status: 'approved', decided_by: ADMIN, decided_by_name: 'admin-one', decision_note: 'Counted twice', decision_request_id: 'approve-request-01' })
     assert.match(row.decided_at, /^\d{4}-\d{2}-\d{2}T/)
@@ -716,7 +718,9 @@ async function main() {
     reset(); setSwitches('on', 'on')
     const blind = await submit([line(910002, 6, { seenQuantity: 0 })], { requestId: 'n3-blind-0001' }, BLIND)
     assert.equal(blind.status, 201, JSON.stringify(blind.body)); assert.deepEqual(seenOf(approvalRow().baselines_json), { 910002: 5 }, 'the stock at submit, not the figure the blind client made up')
-    assert.equal((await decide(blind.body.item.id, { requestId: 'n3-blind-appr1' })).status, 200); assert.equal(ordinary(910002), 6, 'the true shelf, not 11')
+    // A blind counter's words are not kept on the line, so the approver says them.
+    assert.equal((await decide(blind.body.item.id, { requestId: 'n3-blind-appr1' })).body.code, 'stock_note_required')
+    assert.equal((await decide(blind.body.item.id, { requestId: 'n3-blind-appr1', choices: [{ productId: 910002, note: 'Counted twice' }] })).status, 200); assert.equal(ordinary(910002), 6, 'the true shelf, not 11')
     // Without ic_fix_stock nothing is applied, so a stale seen changes nothing about the old behaviour.
     reset(); setSwitches('on', undefined)
     assert.equal((await submit([line(910002, 6, { seenQuantity: 0 })], { requestId: 'n3-off-000001' })).status, 201)

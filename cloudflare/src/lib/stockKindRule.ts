@@ -43,7 +43,7 @@ export function chosenKind(value: unknown): RemovalKind | StockCorrectionRefusal
 }
 
 /** Invisible characters (Khmer typing leaves zero-width spaces) are not a note. */
-const isBlank = (text: string): boolean => text.replace(/[\s\u200B-\u200D\u2060\uFEFF]/g, '') === ''
+export const isBlank = (text: string): boolean => text.replace(/[\s\u200B-\u200D\u2060\uFEFF]/g, '') === ''
 
 /** A new received date carries a cost, so it belongs to a person who may add stock with cost. */
 export function mayAddReceivedDate(user: PermissionUser): boolean {

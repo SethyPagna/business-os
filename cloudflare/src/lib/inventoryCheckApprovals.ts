@@ -1,4 +1,5 @@
 import { readReasons, reasonNamed, splitCountReason, type InventoryReason } from './stockReason'
+import { isBlank } from './stockKindRule'
 import type { D1Compat } from './db'
 import { canApproveInventoryCounts } from './inventoryCheckAccess'
 import { getActionTier } from './permissions'
@@ -576,7 +577,7 @@ function parseChoices(value: unknown, decision: ApprovalDecision): Map<number, C
     if (choices.has(productId)) invalid()
     const stockReason = entry.stock_reason === undefined ? undefined : typeof entry.stock_reason === 'string' && entry.stock_reason.length <= 500 ? entry.stock_reason.trim() : invalid()
     const note = entry.note === undefined ? undefined : typeof entry.note === 'string' && entry.note.length <= 500 ? entry.note.trim() : fail(400, 'inventory_check_invalid_note')
-    choices.set(productId, { ...(stockReason ? { stockReason } : {}), ...(entry.found_batch_id === undefined ? {} : { foundBatchId: id(entry.found_batch_id) }), ...(note ? { note } : {}) })
+    choices.set(productId, { ...(stockReason ? { stockReason } : {}), ...(entry.found_batch_id === undefined ? {} : { foundBatchId: id(entry.found_batch_id) }), ...(note && !isBlank(note) ? { note } : {}) })
   }
   return choices
 }
@@ -584,8 +585,8 @@ function parseChoices(value: unknown, decision: ApprovalDecision): Map<number, C
 /**
  * Plan the lines of these products. A product the approval cannot do safely is REFUSED ON ITS OWN, with its reason, and left out of the plans; the other products are planned normally, so one bad line
  * never keeps the rest of a count from being applied. A line is planned from the count's own figures: the received date it lands on, what was counted and what was seen.
- * A line below what was seen needs a saved reason and a Note, the counter's or the approver's, and a total above it the received date a person named: the system chooses
- * neither. Units that only moved between received dates were not lost and need no reason.
+ * A line below what was seen needs a saved reason and a Note, the counter's or the approver's; every other line needs one of the two (owner, 31 Dec 2026), and a total above it
+ * the received date a person named: the system chooses none of them. Units that only moved between received dates were not lost.
  */
 function planProducts(facts: Facts, products: ItemFacts[], choices: ReadonlyMap<number, Choice>, reasons: readonly InventoryReason[]): { plans: Map<string, Plan>; refused: Refusal[] } {
   const since = (kind: string): number[] => (facts.since ?? []).filter(value => value.kind === kind).map(value => Number(value.product_id))
@@ -601,7 +602,8 @@ function planProducts(facts: Facts, products: ItemFacts[], choices: ReadonlyMap<
     if (adjusted.includes(item.product_id)) { refuse('inventory_check_stock_adjusted'); continue }
     if (totalOnly.includes(item.product_id)) { refuse('inventory_check_total_only'); continue }
     const choice = choices.get(item.product_id)
-    const counter = splitCountReason(reasons, item.reason !== DEFAULT_COUNT_NOTE ? item.reason : null)
+    const own = item.reason && item.reason !== DEFAULT_COUNT_NOTE && !isBlank(item.reason) ? item.reason : undefined
+    const counter = splitCountReason(reasons, own)
     const chosen = choice?.stockReason !== undefined ? reasonNamed(reasons, choice.stockReason)?.label : counter.stock_reason ?? undefined
     const found = choice?.foundBatchId ?? item.found_batch_id ?? undefined
     const note = choice?.note ?? counter.note ?? undefined
@@ -609,7 +611,7 @@ function planProducts(facts: Facts, products: ItemFacts[], choices: ReadonlyMap<
     const raisesTotal = (unit: Unit): boolean => unit.scope === 'branch' && unit.counted > (unit.seen as number)
     const lost = units.some(unit => lowers(unit) && !unit.kind && !unit.whole)
     if (lost && !chosen) { refuse('stock_reason_required'); continue }
-    if (lost && !note) { refuse('stock_note_required'); continue }
+    if (!note && (lost || (!chosen && units.some(unit => !unit.whole)))) { refuse('stock_note_required'); continue }
     const newest = facts.newest.get(item.product_id)
     if (units.some(unit => unit.scope === 'branch') && newest === undefined) { refuse('inventory_check_no_lot'); continue }
     if (found === undefined && units.some(raisesTotal)) { refuse('stock_date_required'); continue }
@@ -618,7 +620,7 @@ function planProducts(facts: Facts, products: ItemFacts[], choices: ReadonlyMap<
       const kind = lowers(unit) ? unit.kind : undefined
       const why = lowers(unit) && !unit.kind ? chosen : undefined
       // A line that loses nothing keeps the words as they were written.
-      const said = why ? `${why}: ${note}` : choice?.note ?? (item.reason && item.reason !== DEFAULT_COUNT_NOTE ? item.reason : undefined)
+      const said = why ? `${why}: ${note}` : choice?.note ?? own ?? chosen
       plans.set(unit.key, { lot: unit.scope === 'lot' ? unit.batchId : (raisesTotal(unit) ? found : newest) as number, scope: unit.scope, counted: unit.counted, seen: unit.seen as number,
         ...(unit.was !== undefined ? { was: unit.was } : {}), ...(unit.said !== undefined ? { said: unit.said } : {}), ...(kind ? { kind } : {}), ...(why ? { stockReason: why } : {}), ...(said ? { note: said } : {}) })
     }
