@@ -2,7 +2,7 @@
 // Two answers to the same question, compared whole: status, headers that carry meaning, every field, every row, the order of the rows. A difference is named by its field.
 
 // Left out, by name: moments the Worker takes from its own clock while it answers. The value must still be a moment on both sides (or empty on both): a name on this list
-// that holds something else, is filled on one side only or lies more than ten minutes apart is a difference like any other. scripts/test-same-answers-pure.cjs asks one version twice, the
+// that holds something else, is filled on one side only or lies more than ten minutes (and the time of the run) apart is a difference like any other. scripts/test-same-answers-pure.cjs asks one version twice, the
 // second time with its clock a minute further, and fails when a field moves that is not named here.
 const MOMENTS = new Map([
   ['generatedAt', 'when a report was made'], ['stock_as_of', 'the moment the stock figures stand for'], ['bootedAt', 'when this copy of the Worker started'],
@@ -14,7 +14,7 @@ const KEYS = ['id', 'key', 'session_key', 'line_id', 'code', 'receipt_number', '
 const scalar = (value) => value === null || typeof value !== 'object'
 const kindOf = (value) => (Array.isArray(value) ? 'list' : value === null ? 'empty' : typeof value)
 const moment = (value) => (typeof value === 'number' ? value : typeof value === 'string' && /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d/.test(value) ? Date.parse(value) : NaN)
-const sameTime = (a, b) => typeof a === typeof b && Math.abs(moment(a) - moment(b)) <= 600e3
+const sameTime = (a, b) => typeof a === typeof b && Math.abs(moment(a) - moment(b)) <= 600e3 + performance.now() // a question may be asked again at the very end of a long run
 // A line written while the versions were asked (the shop is older than this process) carries the second of its own version.
 const STARTED = Date.now() - performance.now()
 const writtenNow = (value) => typeof value === 'string' && /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?Z?$/.test(value) && Date.parse(`${value.replace(' ', 'T').replace('Z', '')}Z`) >= STARTED - 1000
