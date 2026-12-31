@@ -72,7 +72,7 @@ const TOTALS = [
 ]
 const LOSSES = [['removal_loss_usd', 'money', (f) => f.losses], ['removal_loss_qty', 'count', (f) => f.lossUnits], ['removal_loss_broken_usd', 'money', (f) => f.broken], ['removal_loss_lost_usd', 'money', (f) => f.lost],
   ['revenue_after_losses_usd', 'money', (f) => f.revenueAfterLosses], ['profit_after_losses_usd', 'money', (f) => f.profitAfterLosses]]
-const at = (root, money, rows) => rows.map(([field, kind, ours]) => [[...root, field], kind === 'money' ? money : kind, ours])
+const at = (root, money, rows) => rows.map(([field, kind, ours]) => [[...root, field], kind === 'money' ? money : kind, field === 'pending_profit_usd' && money === 'cents' ? (f) => f.notPaidProfitInCents : ours])
 const RETURNS = [['count', 'count', (f) => f.returns.count], ['refund_usd', 'cents', (f) => f.returns.usd], ['owed_reduction_usd', 'cents', (f) => f.returns.lowered], ['cash_refund_usd', 'cents', (f) => f.returns.cashUsd], ['cash_refund_khr', 'riel', (f) => f.returns.cashKhr]]
 const SPENT = [['count', 'count', (f) => f.expenses.count], ['amount_usd', 'cents', (f) => f.expenses.usd], ['amount_khr', 'riel', (f) => f.expenses.khr]]
 const row = (list, name, value) => [...list, { name, value }] // the row of a list whose field has this value; '$from' is the first day of the window
@@ -102,6 +102,16 @@ const PLACES = [
   { url: (w) => `/api/reports/grouped?by=hour&${range(w)}`, windows: ['whole'], fields: grouped(['00', '06', '09', '23'].map((hour) => [hour, { hour }])) },
   { url: (w) => `/api/reports/grouped?by=product&${range(w)}`, windows: ['spans'], fields: each(SOLD, (id) => [['sale_count', 'count', (p) => p.sales], ['qty', 'count', (p) => p.sold], ['line_sales_usd', 'exact', (p) => p.goods], ['cost_usd', 'exact', (p) => p.cost], ['profit_usd', 'exact', (p) => p.goods - p.cost]]
     .map(([name, kind, ours]) => [[...row(['rows'], 'product_id', id), name], kind, (f) => (f.byProduct[id] ? ours(f.byProduct[id]) : 0)])) },
+  { url: (w) => `/api/sales/export?${range(w)}`, windows: ['days', 'spans', 'corners'], fields: [...at(['summary'], 'cents', [['total_transactions', 'count', (f) => f.sales + f.cancelled], ['completed_transactions', 'count', (f) => f.sales - f.notPaidSales],
+    ['revenue_usd', 'money', (f) => f.netSales], ['cogs_usd', 'money', (f) => f.cost], ['gross_profit_usd', 'money', (f) => f.profit], ['total_discounts_usd', 'money', (f) => f.saleDiscounts + f.pointsDiscounts], ['total_tax_usd', 'money', (f) => f.tax],
+    ['total_delivery_usd', 'money', (f) => f.delivery], ['total_refunds_usd', 'money', (f) => f.refunds], ['net_revenue_usd', 'money', (f) => f.revenue], ['net_revenue_without_not_paid_usd', 'money', (f) => f.revenue - f.notPaidRevenue],
+    ['not_paid_owed_usd', 'money', (f) => f.owed], ['avg_order_usd', 'money', (f) => (f.sales ? f.revenue / f.sales : 0)]]),
+    [[...row(['by_status'], 'status', 'completed'), 'revenue'], 'exact', (f) => f.revenue - f.notPaidRevenue], [[...row(['by_status'], 'status', 'awaiting_payment'), 'revenue'], 'exact', (f) => f.notPaidRevenue]] },
+  { url: (w) => `/api/reports/business-summary/sales?intent=export&${range(w)}`, windows: ['days', 'spans', 'corners'], fields: at(['totals'], 'exact', TOTALS.filter(([name]) => name !== 'cancelled_tx_count')) },
+  ...[701, 702].map((member) => ({ url: (w) => `/api/sales/customer-report?customerId=${member}&${range(w)}`, windows: ['days', 'whole'], fields: at(['totals'], 'cents',
+    [['tx_count', 'count', (f) => f.sales], ['collected_usd', 'money', (f) => f.collected], ['discount_usd', 'money', (f) => f.saleDiscounts], ['membership_discount_usd', 'money', (f) => f.pointsDiscounts]]).map(([path, kind, ours]) => [path, kind, (f, own, w) => ours(own.figures({ ...w, member }))]) })),
+  { url: () => '/api/customers?page=1&pageSize=20&includePoints=1', windows: ['ever'], fields: each([701, 702], (id) => [['points_earned', 'earned'], ['points_redeemed', 'used'], ['points_balance', 'balance']].map(([name, ours]) => [[...row(['items'], 'id', id), name], 'points', (f, own) => own.points(id)[ours]])) },
+  { url: () => '/api/branches/summary', windows: ['ever'], fields: [[['stock_value_usd'], 'exact', (f, own) => own.stockValue().cost]] },
   { url: (w) => `/api/fees/report?${range(w)}`, windows: ['days', 'spans', 'corners'], fields: at(['totals'], 'cents', SPENT) },
   { url: (w) => `/api/returns/report?${range(w)}`, windows: ['days', 'spans', 'corners'], fields: at(['totals'], 'cents', RETURNS) },
   { url: () => '/api/customers/points-summary', windows: ['ever'], fields: each([701, 702], (id) => [['points_earned', 'earned'], ['points_redeemed', 'used'], ['points_balance', 'balance']].map(([name, ours]) => [[...row([], 'id', id), name], 'points', (f, own) => own.points(id)[ours]])) },
@@ -161,9 +171,9 @@ function madeOf(own, w, ours, how) {
 }
 
 // ---------------------------------------------------------------- after every act: the stock, and what was stored for the sales
-/** Prices of a product and whether it is still sold, in ten-thousandths; no wholesale price is 'none', which is not 0. */
-const productOf = (own, id) => { const p = own.products.get(id); return { selling_price_usd: p.price, wholesale_price_usd: p.wholesale ?? 'none', is_active: Number(p.live) } }
-const productRow = (r) => ({ selling_price_usd: Math.round(r.selling_price_usd * 1e4), wholesale_price_usd: r.wholesale_price_usd === null ? 'none' : Math.round(r.wholesale_price_usd * 1e4), is_active: r.is_active })
+/** Prices of a product and whether it is still sold, in ten-thousandths; no wholesale price is 0. */
+const productOf = (own, id) => { const p = own.products.get(id); return { selling_price_usd: p.price, wholesale_price_usd: p.wholesale, is_active: Number(p.live) } }
+const productRow = (r) => ({ selling_price_usd: Math.round(r.selling_price_usd * 1e4), wholesale_price_usd: Math.round(r.wholesale_price_usd * 1e4), is_active: r.is_active })
 function compareProducts(shop, acts, where, costs = false) {
   const { get } = library(acts), found = []
   for (const r of shop.world.rows('SELECT * FROM products')) {

@@ -28,7 +28,7 @@ const TWINS = [
 function seedProduct(run, p, rate) {
   const total = p.lots.reduce((sum, lot) => sum + lot[3], 0)
   run(`INSERT INTO products(id,name,sku,barcode,category,unit,stock_quantity,selling_price_usd,selling_price_khr,wholesale_price_usd,cost_price_usd,cost_price_khr,is_active) VALUES(?,?,?,?,'Skin','pcs',?,?,?,?,?,?,1)`,
-    p.id, p.name, `SKU-${p.id}`, `8850000${p.of ?? p.id}`, total, p.usd, Math.round(p.usd * rate), p.wholesale ?? null, p.cost, Math.round(p.cost * rate))
+    p.id, p.name, `SKU-${p.id}`, `8850000${p.of ?? p.id}`, total, p.usd, Math.round(p.usd * rate), p.wholesale ?? 0, p.cost, Math.round(p.cost * rate))
   const branches = new Map([[SHOP, 0], [STORE, 0]])
   const seen = new Set()
   let ordinal = 0

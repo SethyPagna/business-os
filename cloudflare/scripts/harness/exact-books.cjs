@@ -25,13 +25,9 @@ const OPEN = [
 // Other ways of counting. The books never use them; books(acts, { id: true }) shows what the figures become, so that a difference can be named by its cause.
 const READINGS = [
   { id: 'discountOfOneUnit', words: 'a discount on a line counts for one unit, not for all units of the line' },
-  { id: 'wholesaleZero', words: 'an empty wholesale price counts as 0.00 when two products are made one, also after Undo' },
   { id: 'laterMoney', words: 'money for an older unpaid sale counts in the shift of the sale, not in the shift that takes it' },
   { id: 'laterChange', words: 'change at a later payment is what was paid too much, not what the cashier says' },
   { id: 'returnCancelledLater', words: 'a return that is cancelled later changes the shift of the return, not the shift of today' },
-  { id: 'refundBeforeRounding', words: 'a refund counts with four decimals, not as it is paid out' },
-  { id: 'notPaidByRest', words: 'the profit of unpaid sales is the difference of two rounded figures' },
-  { id: 'exchangeOldRate', words: 'the goods taken in an exchange have the exchange rate of the old sale' },
 ]
 
 // ---------------------------------------------------------------- the diary
@@ -293,7 +289,7 @@ const sum = (list, of = (x) => x) => list.reduce((n, x) => n + of(x), 0)
 
 function openBooks(choices = {}) {
   const choose = Object.fromEntries([...OPEN.map((question) => [question.id, choices[question.id] ?? question.taken]), ...READINGS.map((reading) => [reading.id, choices[reading.id] ?? false])])
-  const products = new Map([...PRODUCTS, ...TWINS].map((p) => [p.id, { id: p.id, price: priceUp(u4(p.usd)), wholesale: p.wholesale ? priceUp(u4(p.wholesale)) : null, live: true }]))
+  const products = new Map([...PRODUCTS, ...TWINS].map((p) => [p.id, { id: p.id, price: priceUp(u4(p.usd)), wholesale: priceUp(u4(p.wholesale ?? 0)), live: true }]))
   const parcels = [] // goods received together: product, received date, unit cost, units per place, in the order they came
   const shelf = new Map() // broken goods kept apart: product -> units
   const sales = new Map(), backs = new Map(), shifts = new Map(), promotions = [], losses = [], expenses = [], done = new Map(), flow = []
@@ -501,7 +497,7 @@ function openBooks(choices = {}) {
     bringBackGoods(a) { goodsBack(a) },
     exchange(a) {
       // returns-flow-conventions item 3: what the customer takes instead is a sale of its own, made now; owner-answers-22-oct: only the difference is paid.
-      const back = goodsBack(a), sale = newSale({ name: a.name, by: a.by, member: back.sale.member }, a.takes, choose.exchangeOldRate ? { rate: back.sale.rate } : {})
+      const back = goodsBack(a), sale = newSale({ name: a.name, by: a.by, member: back.sale.member }, a.takes, { rate: back.sale.rate }) // decided: the return and the sale that comes out of it have one rate
       const cost = totals(sale).payable, paid = sum(a.paid ?? [], (row) => u4(row[1]))
       takings.push({ at: now, sale, what: 'Cash', usd: cost, khr: 0 })
       sale.paid = [['Cash', cost / 1e4, 0]]; sale.exchangeOf = back
@@ -572,7 +568,7 @@ function openBooks(choices = {}) {
       note('merged', a.keep, units); note('merged', a.gone, -units)
       const undo = { keep: { ...keep }, gone: { ...gone }, parcels: parcels.map((p) => [p, { ...p, units: { ...p.units } }]), shelf: new Map(shelf) }
       gone.live = false
-      keep.price = Math.max(keep.price, gone.price); keep.wholesale = Math.max(keep.wholesale ?? 0, gone.wholesale ?? 0) || (choose.wholesaleZero ? 0 : null)
+      keep.price = Math.max(keep.price, gone.price); keep.wholesale = Math.max(keep.wholesale, gone.wholesale) // 0 is no wholesale price
       for (const p of parcels.filter((x) => x.product === a.gone)) {
         const same = parcels.find((x) => x.product === a.keep && x.date === p.date)
         if (!same) { p.product = a.keep; continue }
@@ -587,7 +583,7 @@ function openBooks(choices = {}) {
       const was = done.get(a.of)
       if (was.act === 'cancelTogether') { for (const name of was.sales) restoreSale(saleOf(name)); return }
       if (was.undo) { // straight after the merge: both products and their goods as they were
-        Object.assign(products.get(was.keep), was.undo.keep, choose.wholesaleZero && was.undo.keep.wholesale === null ? { wholesale: 0 } : {}); Object.assign(products.get(was.gone), was.undo.gone)
+        Object.assign(products.get(was.keep), was.undo.keep); Object.assign(products.get(was.gone), was.undo.gone)
         for (const [p, old] of was.undo.parcels) Object.assign(p, old, { units: old.units })
         shelf.clear(); for (const [id, n] of was.undo.shelf) shelf.set(id, n)
         return
@@ -635,7 +631,7 @@ function openBooks(choices = {}) {
     f.delivery = of((sale) => totals(sale).fee); f.courier = of((sale) => sale.delivery?.courier ?? 0) // shop-paid-delivery-cancels-out: only the courier cost is a cost
     f.shopPaidDelivery = of((sale) => (sale.delivery?.paidBy === 'shop' ? sale.delivery.fee : 0))
     const net = (sale) => (choose.centsOfRounding === 'in' ? totals(sale).payable - sale.tax - totals(sale).fee : goodsOf(sale) - sale.discount - sale.pointsOff)
-    const less = (sale) => (choose.refundBeforeRounding && backWorth(sale).exact ? backWorth(sale).exact : refunded(sale) - sum(standing(sale), (back) => back.tax))
+    const less = (sale) => backWorth(sale).exact || refunded(sale) - sum(standing(sale), (back) => back.tax) // 13 Oct 2026: a report takes the exact refund off, only what is paid out is rounded
     f.netSales = of(net); f.refunds = of(less); f.refundsWithTax = of(refunded)
     const revenue = (sale) => net(sale) - less(sale)
     f.revenue = of(revenue); f.notPaidRevenue = sum(mine.filter((sale) => sale.notPaid), revenue)
@@ -647,7 +643,8 @@ function openBooks(choices = {}) {
     f.notPaidGoods = sum(unpaid, goodsOf); f.notPaidDelivery = sum(unpaid, (sale) => totals(sale).fee); f.notPaidCourier = sum(unpaid, (sale) => sale.delivery?.courier ?? 0)
     f.notPaidItemDiscounts = sum(unpaid, (sale) => sum(inSale(sale), (line) => (choose.discountOfOneUnit ? nearest(line.promoted, line.units) + nearest(line.off, line.units) : line.promoted + line.off)))
     f.notPaidProfit = f.notPaidRevenue - f.notPaidCost + f.notPaidDelivery - f.notPaidCourier
-    if (choose.notPaidByRest) f.notPaidProfit = toCents(f.revenue - f.cost + f.delivery - f.courier) - toCents(f.revenue - f.cost + f.delivery - f.courier - f.notPaidProfit)
+    // 20 Oct 2026: on a page in cents, profit without the unpaid sales and their part add up to the profit.
+    f.notPaidProfitInCents = toCents(f.revenue - f.cost + f.delivery - f.courier) - toCents(f.revenue - f.cost + f.delivery - f.courier - f.notPaidProfit)
     f.returnedCost = sum(mine, (sale) => sum(inSale(sale), (line) => line.cost * line.units)) - f.cost
     f.cancelled = wanted.length - mine.length
     f.deliveries = mine.filter((sale) => sale.delivery).length

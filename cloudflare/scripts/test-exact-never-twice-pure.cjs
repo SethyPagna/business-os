@@ -51,7 +51,7 @@ const EXPORTS = [
 ]
 // ---------------------------------------------------------------- the parts of a figure (couriers and products hold a part of the sales only)
 const SUMS = ['tx_count', 'gross_sales_usd', 'store_discount_usd', 'membership_discount_usd', 'item_discount_usd', 'net_sales_usd', 'tax_usd', 'delivery_usd', 'refund_usd', 'revenue_usd', 'pending_revenue_usd', 'not_paid_owed_usd', 'collected_total_usd', 'cost_usd', 'profit_usd']
-const PARTS = ['branch', 'cashier', 'customer', 'payment_method', 'hour', 'weekday'].map((by) => `/api/reports/grouped?by=${by}`).concat(['day', 'week', 'month'].map((g) => `/api/reports/periods?granularity=${g}`))
+const PARTS = ['branch', 'cashier', 'customer', 'payment_method', 'hour', 'weekday'].map((by) => `/api/reports/grouped?limit=1000&by=${by}`).concat(['day', 'week', 'month'].map((g) => `/api/reports/periods?granularity=${g}`))
 
 const said = [], problem = (text) => said.push(text)
 const repeated = (list) => { const seen = new Set(), twice = new Set(); for (const one of list) { if (seen.has(one)) twice.add(one); seen.add(one) } return [...twice] }
@@ -99,10 +99,11 @@ async function parts(world) {
   for (const [name, range] of [['one day', 'startDate=2026-12-30&endDate=2026-12-30'], ['a month', MONTH], ['a month, one branch', `${MONTH}&branchId=1`]]) {
     const whole = (await world.get(`/api/reports/overview?${range}`)).sales.totals
     for (const url of PARTS) {
-      const { rows } = await world.get(`${url}&${range}`)
+      const { rows, total_groups: groups, truncated, totals } = await world.get(`${url}&${range}`)
+      if (groups > rows.length && !truncated) problem(`${url}, ${name}: ${rows.length} of ${groups} parts, and it is not said`)
       for (const field of SUMS) {
         if (!rows.length || !(field in rows[0])) continue
-        const sum = rows.reduce((all, row) => all + units(row[field]), 0)
+        const sum = truncated ? units(totals[field]) : rows.reduce((all, row) => all + units(row[field]), 0) // a list that is cut short tells the whole beside it
         if (Math.abs(sum - units(whole[field])) > 50) problem(`${url}, ${name}: the parts of ${field} add up to ${sum / 1e4}, the whole is ${whole[field]}`)
         counts.sums += 1
       }
