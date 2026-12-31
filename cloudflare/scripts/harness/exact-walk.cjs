@@ -270,14 +270,20 @@ async function recountDrawer(shop, books) {
     if (Number(sale.change_is_actual) === 1) { usd -= cents(sale.change_usd); khr -= Number(sale.change_khr) }
     if (sale.delivery_actual_cost_usd > 0) usd -= cents(sale.delivery_actual_cost_usd)
   }
-  // A cancelled sale gives back what is left of its money. What its refunds had already paid out before stays paid out of the cash that sale brought in, as far as that goes.
+  // A cancelled sale hands back what it cost, less what its refunds had already paid out. Change given in the other currency was given and stays given; what is handed back comes
+  // out of the last money first, riel in whole notes of 100.
   for (const sale of world.rows("SELECT * FROM sales WHERE sale_status='cancelled' AND id>?", from.sales)) {
     const paidBack = world.rows("SELECT * FROM returns WHERE sale_id=? AND COALESCE(status,'completed')<>'cancelled'", sale.id).reduce((sum, row) => sum + units4(row.total_refund_usd) - units4(row.owed_reduction_usd), 0)
-    if (paidBack <= 0) continue
-    const cash = (JSON.parse(sale.payment_details || '[]') || []).filter((row) => row.method === 'Cash')
-    if (cash.some((row) => Number(row.amount_khr)) || Number(sale.change_khr)) return // riel in the payment: which of the two boxes keeps it is not settled
-    const took = cash.reduce((sum, row) => sum + cents(row.amount_usd || 0), 0) - (Number(sale.change_is_actual) === 1 ? cents(sale.change_usd) : 0)
-    if (took > 0) { plain = false; usd += Math.min(took, halfUpCents(paidBack)) }
+    const cash = (JSON.parse(sale.payment_details || '[]') || []).filter((row) => row.method === 'Cash'), changed = Number(sale.change_is_actual) === 1
+    const inKhr = cash.reduce((sum, row) => sum + Number(row.amount_khr || 0), 0), outKhr = changed ? Number(sale.change_khr) : 0
+    let boxUsd = cash.reduce((sum, row) => sum + cents(row.amount_usd || 0), 0) - (changed ? cents(sale.change_usd) : 0), boxKhr = inKhr - outKhr
+    if (paidBack <= 0 && !(changed && (outKhr > 0 || (sale.change_usd > 0 && inKhr > 0)))) continue
+    let due = Math.max(0, boxUsd / 100 + inKhr / sale.exchange_rate - outKhr / (sale.change_exchange_rate || sale.exchange_rate) - Math.max(0, paidBack) / 1e4)
+    for (const riel of cash[0] && !cash[0].amount_usd ? [false, true] : [true, false]) {
+      if (riel) { const notes = Math.floor((due * sale.exchange_rate) / 100 + 1e-6) * 100, given = Math.min(Math.max(0, boxKhr), notes); boxKhr -= given; due = given < notes ? due - given / sale.exchange_rate : given ? 0 : due }
+      else { const given = Math.min(Math.max(0, boxUsd), due * 100); boxUsd -= given; due -= given / 100 }
+    }
+    if (boxUsd || boxKhr) { plain = false; usd += halfUpCents(Math.round(boxUsd * 100)); khr += boxKhr }
   }
   for (const row of world.rows("SELECT * FROM returns WHERE COALESCE(status,'completed')<>'cancelled' AND id>?", from.returns)) {
     const cash = units4(row.total_refund_usd) - units4(row.owed_reduction_usd)

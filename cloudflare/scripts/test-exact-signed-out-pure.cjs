@@ -43,10 +43,10 @@ function savingRegistrationsInSource() {
 const MARK = {
   cost: '7777.31', costKhr: '31886971', stock: '987123', staffName: 'Zzmarker Staffname', staffUsername: 'zzmarkerstaff', staffEmail: 'zzmarker.staff@example.test',
   staffPhone: '012999870', passwordHash: 'zzmarker-password-hash', customerName: 'Zzmarker Customer', customerPhone: '012999871', customerEmail: 'zzmarker.customer@example.test',
-  supplierName: 'Zzmarker Supplier', supplierPhone: '012999872', courierPhone: '012999873', driveToken: 'zzmarker-drive-token', providerKey: 'zzmarker-provider-key',
-  providerEmail: 'zzmarker.provider@example.test', chatId: '-100999888777', botToken: '111222333:zzmarker-bot-token', cutoverToken: 'zzmarker-cutover-operator-token-000000000000',
-  copyToken: 'zzmarker-copy-operator-token-000000000000000', encryptionKey: 'zzmarker-app-encryption-key-000000000000', backupBody: 'zzmarker-backup-body', screenshot: 'zzmarker-private-screenshot',
-  noteText: 'zzmarker-private-note', abuseKey: 'zzmarker-portal-abuse-secret-0000000000000000',
+  supplierName: 'Zzmarker Supplier', supplierPhone: '012999872', courierPhone: '012999873', driveToken: 'zzmarker-NOT-A-REAL-drive-token', providerKey: 'zzmarker-NOT-A-REAL-provider-key',
+  providerEmail: 'zzmarker.provider@example.test', chatId: '-100999888777', botToken: '111222333:zzmarker-NOT-A-REAL-bot-token', cutoverToken: 'zzmarker-NOT-A-REAL-cutover-operator-token-000000000000',
+  copyToken: 'zzmarker-NOT-A-REAL-copy-operator-token-000000000000000', encryptionKey: 'zzmarker-NOT-A-REAL-app-encryption-key-000000000000', backupBody: 'zzmarker-backup-body', screenshot: 'zzmarker-private-screenshot',
+  noteText: 'zzmarker-private-note', abuseKey: 'zzmarker-NOT-A-REAL-portal-abuse-secret-0000000000000000',
 }
 const PRIVATE_SETTINGS = { drive_sync_refresh_token: MARK.driveToken, zz_provider_api_key: MARK.providerKey, telegram_chat_id: MARK.chatId }
 const BINDINGS = {
@@ -68,7 +68,7 @@ function seedMarkers(world) {
     MARK.staffUsername, MARK.staffName, MARK.passwordHash, MARK.staffPhone, MARK.staffEmail)
   run(`INSERT INTO file_assets(id,public_path,original_name,stored_name,media_type) VALUES(1,'/uploads/zz-plain.png','zz-plain.png','zz-plain.png','image')`)
   run(`INSERT INTO customers(id,name,phone,email,membership_number) VALUES(903,?,?,?,'M9-0903')`, MARK.customerName, MARK.customerPhone, MARK.customerEmail)
-  run(`INSERT INTO portal_accounts(id,contact_id,name,phone,password_hash,membership_id) VALUES(1,903,'Plain member','+85512999871',?,'M9-0903')`, MARK.passwordHash)
+  run(`INSERT INTO portal_accounts(id,contact_id,name,phone,password_hash,membership_id) VALUES(1,903,'Plain member','+85512000871',?,'M9-0903')`, MARK.passwordHash)
   run('INSERT INTO suppliers(id,name,phone) VALUES(904,?,?)', MARK.supplierName, MARK.supplierPhone)
   run(`INSERT INTO delivery_contacts(id,name,phone,area) VALUES(905,'Plain Courier',?,'Plain area')`, MARK.courierPhone)
   run(`INSERT INTO ai_provider_configs(id,name,provider,account_email,api_key_encrypted) VALUES(906,'Plain provider','openai',?,?)`, MARK.providerEmail, MARK.providerKey)
@@ -300,7 +300,7 @@ async function signedOutPass(world, routes, saleId) {
     const key = `${method} ${route}`
     const entry = PUBLIC[key]
     for (const body of SAVING.has(method) ? [{}, PLAUSIBLE] : [undefined]) {
-      for (const cookie of [{ as: null }, { as: 'admin', token: 'made-up-session-token' }]) {
+      for (const cookie of [{ as: null }, { as: 'admin', token: 'NOT-A-REAL-session' }]) {
         const answer = await ask(world, base, { method, url: fill(route, saleId), body, ...cookie }, asked++)
         const said = `${answer.status}: ${answer.text.slice(0, 160)}`
         if (entry ? !entry.status.includes(answer.status) : answer.status !== 401) failures.push(`${key}: signed out answered ${said}`)
@@ -364,7 +364,7 @@ async function refusedSocket(world) {
   env.BROADCAST_HUB = { ...hub, get: () => { reached += 1; return hub.get() } }
   try {
     await world.send('GET', '/ws', undefined, { as: null, headers: { Upgrade: 'websocket' } })
-    await world.send('GET', '/ws', undefined, { as: 'admin', token: 'made-up-session-token', headers: { Upgrade: 'websocket' } })
+    await world.send('GET', '/ws', undefined, { as: 'admin', token: 'NOT-A-REAL-session', headers: { Upgrade: 'websocket' } })
   } finally {
     globalThis.Response = Real
     delete globalThis.WebSocketPair
