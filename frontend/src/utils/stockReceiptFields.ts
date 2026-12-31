@@ -163,13 +163,17 @@ export type ScopedSetPreview = {
   delta: number
   afterLotQuantity: number
   afterBranchQuantity: number
+  /** What the other received dates hold, where all dates together hold more than the branch: the branch then ends at the sum of its dates. Null: it follows the date as always. */
+  otherDates: number | null
+  /** The figure that says whether a reason or a note is asked: the date, or the branch where the date stays and the branch is brought to it. */
+  asks: { from: number; to: number }
   valid: boolean
 }
 
 /**
  * Pure mirror of cloudflare/src/lib/stockLotAdjustment.ts snapshotAfter, for
  * the review dialog and early validation (the Worker re-checks it):
- *   lot     d = q - L   L' = q      B' = B + d   (invalid when B + d < 0: the dates hold more than the branch)
+ *   lot     d = q - L   L' = q      B' = max(B, all received dates) + d: dates that hold more than the branch bring it with them
  *   branch  d = q - B   L' = L + d  B' = q       (invalid when L + d < 0)
  */
 export function scopedSetPreview(input: {
@@ -177,6 +181,8 @@ export function scopedSetPreview(input: {
   targetQuantity: unknown
   lotQuantity: unknown
   branchQuantity: unknown
+  /** What all received dates of the product hold at the branch. */
+  datesQuantity?: number
 }): ScopedSetPreview {
   const scope = normalizeStockSetScope(input.scope)
   const targetQuantity = Number(input.targetQuantity)
@@ -185,9 +191,13 @@ export function scopedSetPreview(input: {
   const finite = [targetQuantity, beforeLotQuantity, beforeBranchQuantity].every(Number.isFinite)
   const delta = scope === 'lot' ? targetQuantity - beforeLotQuantity : targetQuantity - beforeBranchQuantity
   const afterLotQuantity = beforeLotQuantity + delta
-  const afterBranchQuantity = scope === 'lot' ? beforeBranchQuantity + delta : targetQuantity
+  const datesQuantity = Math.max(beforeLotQuantity, input.datesQuantity ?? 0)
+  const over = scope === 'lot' && datesQuantity > beforeBranchQuantity
+  const afterBranchQuantity = scope === 'lot' ? (over ? datesQuantity : beforeBranchQuantity) + delta : targetQuantity
   return {
     scope, targetQuantity, beforeLotQuantity, beforeBranchQuantity, delta, afterLotQuantity, afterBranchQuantity,
+    otherDates: over ? datesQuantity - beforeLotQuantity : null,
+    asks: scope === 'lot' && delta !== 0 ? { from: beforeLotQuantity, to: targetQuantity } : { from: beforeBranchQuantity, to: afterBranchQuantity },
     valid: finite && targetQuantity >= 0 && afterLotQuantity >= 0 && afterBranchQuantity >= 0,
   }
 }

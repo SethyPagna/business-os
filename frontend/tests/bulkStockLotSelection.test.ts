@@ -34,18 +34,21 @@ function test(name: string, run: () => void): void {
 test('scoped Set preview matches the Worker lot and branch arithmetic', () => {
   assert.deepEqual(
     scopedSetPreview({ scope: 'lot', targetQuantity: 7, lotQuantity: 3, branchQuantity: 20 }),
-    { scope: 'lot', targetQuantity: 7, valid: true, delta: 4, beforeLotQuantity: 3, afterLotQuantity: 7, beforeBranchQuantity: 20, afterBranchQuantity: 24 },
+    { scope: 'lot', targetQuantity: 7, valid: true, delta: 4, beforeLotQuantity: 3, afterLotQuantity: 7, beforeBranchQuantity: 20, afterBranchQuantity: 24, otherDates: null, asks: { from: 3, to: 7 } },
   )
   assert.deepEqual(
     scopedSetPreview({ scope: 'branch', targetQuantity: 25, lotQuantity: 3, branchQuantity: 20 }),
-    { scope: 'branch', targetQuantity: 25, valid: true, delta: 5, beforeLotQuantity: 3, afterLotQuantity: 8, beforeBranchQuantity: 20, afterBranchQuantity: 25 },
+    { scope: 'branch', targetQuantity: 25, valid: true, delta: 5, beforeLotQuantity: 3, afterLotQuantity: 8, beforeBranchQuantity: 20, afterBranchQuantity: 25, otherDates: null, asks: { from: 20, to: 25 } },
   )
   assert.equal(scopedSetPreview({ scope: 'branch', targetQuantity: 10, lotQuantity: 3, branchQuantity: 20 }).valid, false,
     'a branch-total Set cannot drain more than the selected lot holds')
-  assert.equal(scopedSetPreview({ scope: 'lot', targetQuantity: 0, lotQuantity: 10, branchQuantity: 4 }).valid, false,
-    'a date cannot give more than the branch holds')
-  assert.equal(scopedSetPreview({ scope: 'lot', targetQuantity: 6, lotQuantity: 10, branchQuantity: 4 }).valid, true)
-  assert.match(worker, /request\.setScope === 'lot' \? before\.branchQuantity \+ lotDelta : request\.quantity/, 'the Worker reads the same figure')
+  // Dates that hold more than the branch bring it with them: it ends at the sum of its dates.
+  const over = (to: number, dates: number) => { const p = scopedSetPreview({ scope: 'lot', targetQuantity: to, lotQuantity: 12, branchQuantity: 2, datesQuantity: dates }); return [p.valid, p.afterBranchQuantity, p.otherDates, p.asks] }
+  assert.deepEqual(over(5, 12), [true, 5, 0, { from: 12, to: 5 }])
+  assert.deepEqual(over(5, 15), [true, 8, 3, { from: 12, to: 5 }])
+  assert.deepEqual(over(0, 12), [true, 0, 0, { from: 12, to: 0 }])
+  assert.deepEqual(over(12, 15), [true, 15, 3, { from: 2, to: 15 }], 'the date stays and the branch rises: a note')
+  assert.match(worker, /request\.setScope === 'lot' \? before\.branchQuantity \+ excess \+ lotDelta : request\.quantity/, 'the Worker reads the same figure')
   assert.equal(normalizeStockSetScope(undefined), 'lot', 'the selected received date is the default')
 })
 

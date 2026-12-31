@@ -131,8 +131,6 @@ const WORKER_SENTENCE_CODES: Record<string, [string, string] | [string, string, 
   // A sale line sold from damaged stock whose lot cannot give more, or can no longer take its units back.
   damaged_stock_short: ['lib/saleTransitions.ts', 'damaged_stock_short', 409],
   damaged_stock_no_room: ['lib/saleTransitions.ts', 'damaged_stock_no_room', 409],
-  // A Set by received date that takes more than the branch holds.
-  stock_dates_over_branch: ['lib/stockLotAdjustment.ts', 'stock_dates_over_branch', 409],
 }
 // Units of a removed product that cannot bring it back: the sentence names the products, in both languages, from the refusal's params.
 const NAMING_CODES = ['removed_product_merged', 'removed_product_twin']

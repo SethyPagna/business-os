@@ -14,11 +14,14 @@ const exact = (value: number): number => Math.round(value * 1e9) / 1e9
 /**
  * `dates` are the received dates of one product at one branch, in the till's order (TILL_LOT_ORDER_SQL). Answers only the dates whose figure changes, and `uncovered`, the part
  * of a shortage the dates cannot hold (the caller then writes nothing). A surplus with no stocked date answers no line: the caller keeps its own choice of date.
+ * Where the dates hold more than the branch they are brought to the total, and the Set brings the branch with them (lib/stockLotAdjustment.ts). Dates that hold the total already: the first of
+ * them is named with its own figure, for the Set to stand on.
  */
 export function spreadTotal(dates: ReadonlyArray<{ batchId: number; quantity: number }>, branchNow: number, total: number): { lines: SpreadLine[]; uncovered: number } {
   const stocked = dates.filter(date => date.quantity > EPSILON)
-  const short = exact(branchNow - total)
-  if (Math.abs(short) <= EPSILON) return { lines: [], uncovered: 0 }
+  const inDates = exact(stocked.reduce((sum, date) => sum + date.quantity, 0)), over = inDates - branchNow > EPSILON
+  const short = exact((over ? inDates : branchNow) - total)
+  if (Math.abs(short) <= EPSILON) return { lines: over ? [{ batchId: stocked[0].batchId, from: stocked[0].quantity, to: stocked[0].quantity }] : [], uncovered: 0 }
   if (short < 0) {
     const first = stocked[0]
     return { lines: first ? [{ batchId: first.batchId, from: first.quantity, to: exact(first.quantity - short) }] : [], uncovered: 0 }

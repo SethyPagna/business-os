@@ -8,7 +8,6 @@ export const REFUSAL_MESSAGES: Record<string, { key: string; fallback: string }>
   branch_redirect_required: { key: 'branch_redirect_required', fallback: 'This change is addressed to a disabled branch. Choose the active branch it should go to. Nothing was changed.' },
   maintenance_active: { key: 'inventory_check_error_maintenance', fallback: 'Maintenance is in progress. Nothing was changed; try again shortly.' },
   selected_lot_unavailable: { key: 'inventory_check_error_lot_unavailable', fallback: 'This received date no longer has that stock. Nothing was changed.' },
-  stock_dates_over_branch: { key: 'stock_dates_over_branch', fallback: 'The received dates of this product hold more than the branch. Nothing was changed. Ask an administrator to correct its stock with a product import.' },
   inventory_check_baseline_changed: { key: 'inventory_check_error_baseline_changed', fallback: 'Stock or products changed. Reload and try again.' },
   inventory_check_owner_required: { key: 'inventory_check_error_owner_required', fallback: 'Only the session creator or an administrator can change this check.' },
   inventory_check_product_not_eligible: { key: 'inventory_check_error_product_not_eligible', fallback: 'A product on this page cannot be checked. Reload and try again.' },

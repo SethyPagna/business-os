@@ -59,11 +59,13 @@ type EffectRow = {
 export async function revertEffect(db: D1Compat, movementId: number, revert: StockMovementRevertPreview): Promise<StockRevertEffect | null> {
   // Several received dates set together are described by their line count, like a session: one date's change would not be the whole Revert.
   if (revert.kind === 'stock_session' || (revert.kind === 'stock_set' && revert.lineCount > 1)) return null
-  const row = await db.prepare(`SELECT m.movement_type, m.quantity, m.batch_id, m.branch_id, b.received_at, b.lot_code,
+  // The row that matched a branch to its received dates names no date: the Set it belongs to does.
+  const row = await db.prepare(`SELECT m.movement_type, m.quantity, COALESCE(m.batch_id, b.id) AS batch_id, m.branch_id, b.received_at, b.lot_code,
       (SELECT name FROM branches WHERE id = m.branch_id) AS branch_name,
       (SELECT quantity FROM branch_stock WHERE product_id = m.product_id AND branch_id = m.branch_id) AS branch_quantity
-    FROM inventory_movements m LEFT JOIN product_batches b ON b.id = m.batch_id
-    WHERE m.id = @id`).get<EffectRow>({ id: movementId })
+    FROM inventory_movements m LEFT JOIN product_batches b ON b.id = ${revert.kind === 'stock_set'
+      ? "COALESCE(m.batch_id, (SELECT json_extract(before_json, '$.batchId') FROM stock_lot_adjustment_operations WHERE id = @operation))" : 'm.batch_id'}
+    WHERE m.id = @id`).get<EffectRow>({ id: movementId, ...(revert.kind === 'stock_set' ? { operation: String(revert.operationId ?? '') } : {}) })
   if (!row || row.branch_id == null) return null
   let quantity: number
   let branchChange: number
@@ -103,7 +105,7 @@ export async function laterOpenSets(db: D1Compat, movementIds: number[]): Promis
     JOIN inventory_movements m ON m.id = src.value
     JOIN inventory_movements s ON s.product_id = m.product_id
       AND s.created_at >= COALESCE(substr(m.created_at, 1, 10), '') AND s.id > m.id AND s.branch_id = m.branch_id
-      AND s.reference_id >= 'stock-set:' AND s.reference_id < 'stock-set;'
+      AND s.reference_id >= 'stock-set:' AND s.reference_id < 'stock-set;' AND s.batch_id IS NOT NULL
     LEFT JOIN product_batches b ON b.id = s.batch_id
     WHERE NOT EXISTS (SELECT 1 FROM inventory_movements r WHERE r.reference_id = 'revert:' || CAST(s.id AS TEXT))
     ORDER BY m.id, s.id DESC
@@ -114,7 +116,7 @@ export async function laterOpenSets(db: D1Compat, movementIds: number[]): Promis
     const magnitude = Math.abs(Number(row.quantity) || 0)
     list.push({
       movementId: Number(row.id),
-      quantity: OUT_TYPES.has(row.movement_type) ? -magnitude : magnitude,
+      quantity: OUT_TYPES.has(row.movement_type) || Number(row.quantity) < 0 ? -magnitude : magnitude,
       batchId: row.batch_id ?? null, receivedAt: row.received_at ?? null, createdAt: row.created_at ?? null,
     })
     found.set(Number(row.origin_id), list)

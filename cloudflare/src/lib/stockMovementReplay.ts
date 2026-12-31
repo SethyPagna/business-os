@@ -91,7 +91,8 @@ export async function stockMovementRevertPreview(db: D1Compat, movementId: numbe
     const operation = await db.prepare('SELECT history_id,before_json,revision_json FROM stock_lot_adjustment_operations WHERE id=@id').get<{ history_id: number; before_json: string; revision_json: string }>({ id: operationId })
     if (!operation) throw unavailable()
     const before = JSON.parse(operation.before_json)
-    if (before.productId !== movement.product_id || before.branchId !== movement.branch_id || before.batchId !== movement.batch_id) throw unavailable()
+    // The row that matched the branch to its received dates names no date; its Revert is the Set's own Undo, like that of any other of its rows.
+    if (before.productId !== movement.product_id || before.branchId !== movement.branch_id || (movement.batch_id !== null && before.batchId !== movement.batch_id)) throw unavailable()
     historyId = operation.history_id
     // A Set of several received dates is one Undo: name it by its first operation and count its dates.
     const group = String((JSON.parse(operation.revision_json || '{}') as { group?: unknown }).group ?? '')

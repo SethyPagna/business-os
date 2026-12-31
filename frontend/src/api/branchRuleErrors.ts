@@ -102,7 +102,6 @@ export const BRANCH_RULE_CODE_KEYS: Readonly<Record<string, string>> = {
   product_in_open_sale: 'product_in_open_sale',
   transfer_product_removed: 'transfer_product_removed',
   product_removed_or_merged: 'product_removed_or_merged',
-  stock_dates_over_branch: 'stock_dates_over_branch',
   date_window_reversed: 'date_window_reversed',
   movement_reason_locked: 'movement_reason_locked',
   loss_sorting_unknown: 'loss_sorting_unknown',

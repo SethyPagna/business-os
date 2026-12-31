@@ -184,7 +184,6 @@ export const OWN_REFUSALS: Record<string, { key: string; fallback: string }> = {
   selected_lot_unavailable: { key: 'inventory_check_error_lot_unavailable', fallback: 'This received date no longer has that stock. Nothing was changed.' },
   inventory_check_count_pending: { key: 'inventoryCheckCountPending', fallback: 'Set is blocked while a count of this product is waiting for approval. Approve or reject that count first.' },
   stock_set_too_many_dates: { key: 'inventory_check_error_too_many_dates', fallback: 'Too many dates. Set them on Products.' },
-  stock_dates_over_branch: { key: 'stock_dates_over_branch', fallback: 'The received dates of this product hold more than the branch. Nothing was changed. Ask an administrator to correct its stock with a product import.' },
 }
 // A one-total Set without a spread puts the whole difference on one received date, so "no longer has that stock" means that date is smaller than the shortage.
 const NEWEST_DATE_TOO_SMALL = { key: 'inventory_check_error_newest_date_small', fallback: 'Newest date is too small. Set the dates on Products.' }

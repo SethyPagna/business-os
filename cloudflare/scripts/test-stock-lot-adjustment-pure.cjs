@@ -518,42 +518,138 @@ async function main() {
     assert.equal(movements(f).length, before + 1, 'the retried PATCH is applied once')
   })
 
-  // Until 31 Dec 2026 the branch stopped at zero while the date lost all its units, so the movement told more units than the branch gave.
-  await check('received dates that hold more than the branch: a Set the branch cannot give is refused by every road, and nothing is written', async () => {
+  // RECEIVED DATES THAT HOLD MORE THAN THE BRANCH. The person's figure for a date puts the branch right with it: afterwards the branch is the sum of its dates.
+  const digest = load('lib/telegram.ts')
+  const over = (lot10, lot11, branch) => {
     const f = seeded()
-    seedFixture(f.sql, () => f.sql.exec('UPDATE branch_stock SET quantity=2 WHERE product_id=1 AND branch_id=1; UPDATE products SET stock_quantity=2 WHERE id=1'))
-    const before = stock(f)
-    assert.deepEqual(before, { lot10: 3, lot11: 7, branch: 2, product: 2, held: 0 }, 'the dates hold 10, the branch 2')
-    const refusal = { status: 409, code: 'stock_dates_over_branch' }
-    const roads = {
-      'one date, the received-date window': () => send(f, 'PATCH', '/api/batches/11/branches/1', { quantity: 0, ...LOST }),
-      'one date, the stock window': () => send(f, 'POST', '/api/inventory/adjust', setLot('over-branch-one-1', 0)),
-      'one date, set aside as damaged': () => send(f, 'POST', '/api/inventory/adjust', setLot('over-branch-tag-1', 0, { conditionTag: 'broken' })),
-      'several dates': () => send(f, 'POST', '/api/inventory/adjust', { type: 'set', setScope: 'lot', productId: 1, branchId: 1, lots: [{ batchId: 10, quantity: 2, expectedLotQuantity: 3 }, { batchId: 11, quantity: 0, expectedLotQuantity: 7 }],
-        expectedBranchQuantity: 2, ...LOST, client_request_id: 'over-branch-many1' }),
+    seedFixture(f.sql, () => f.sql.exec(`UPDATE branch_batch_stock SET quantity=${lot10} WHERE batch_id=10; UPDATE branch_batch_stock SET quantity=${lot11} WHERE batch_id=11;
+      UPDATE branch_stock SET quantity=${branch} WHERE product_id=1 AND branch_id=1; UPDATE products SET stock_quantity=${branch} WHERE id=1`))
+    return f
+  }
+  const health = (f, name) => f.sql.prepare(fs.readFileSync(path.join(__dirname, '..', '..', 'ops', 'queries', `${name}.sql`), 'utf8')).get()
+  // What was paid for the goods: no Set may touch it. (The product's average cost follows what its dates hold, after every Set.)
+  const paid = f => JSON.stringify(f.sql.prepare('SELECT id,unit_cost_usd,received_quantity,received_cost_usd FROM product_batches ORDER BY id').all())
+  const figures = f => { const s = stock(f); return [s.lot10, s.lot11, s.branch, s.product] }
+  const told = f => movements(f).map(m => [m.movement_type, m.quantity, m.batch_id, m.total_cost_usd, f.sql.prepare('SELECT removal_kind k FROM inventory_movements WHERE id=?').get(m.id).k])
+  const digestOf = f => ['In', 'Out'].map(way => Number(f.sql.prepare(`SELECT COALESCE(SUM(quantity),0) q FROM inventory_movements WHERE ${digest[`stockDigest${way}Where`]()}`).get().q))
+  const several = (id, lots, branch, extra = {}) => ({ type: 'set', setScope: 'lot', productId: 1, branchId: 1, lots, expectedBranchQuantity: branch, ...LOST, client_request_id: id, ...extra })
+  const roads = {
+    'the received-date window': (f, to) => send(f, 'PATCH', '/api/batches/10/branches/1', { quantity: to, ...LOST }),
+    'the stock window': (f, to) => send(f, 'POST', '/api/inventory/adjust', setLot(`over-one-${to}`, to)),
+    'several dates': (f, to) => send(f, 'POST', '/api/inventory/adjust', several(`over-many-${to}`, [{ batchId: 10, quantity: to, expectedLotQuantity: 12 }, { batchId: 11, quantity: stock(f).lot11, expectedLotQuantity: stock(f).lot11 }], stock(f).branch)),
+  }
+  const MATCHED = ['adjustment', 10, null, null, null], ONLY_DATE = units => ['adjustment', -units, 10, null, 'count']
+  // The branch holds 2, the date of 12 is set: [the other date, the figure, the branch after, the rows, the loss at $3 a unit].
+  const cases = [
+    [0, 2, 2, [MATCHED, ONLY_DATE(10)], 0],
+    [0, 0, 0, [MATCHED, ONLY_DATE(10), ['remove', 2, 10, 6, 'lost']], 6],
+    [0, 5, 5, [MATCHED, ONLY_DATE(7)], 0],
+    [0, 14, 14, [MATCHED, ['adjustment', 2, 10, 6, null]], 0],
+    [0, 12, 12, [MATCHED], 0],
+    [3, 5, 8, [['adjustment', 13, null, null, null], ONLY_DATE(7)], 0],
+    [3, 0, 3, [['adjustment', 13, null, null, null], ONLY_DATE(12)], 0],
+  ]
+  // Every figure by one road; the other two, which share its writer or its rows, by the three that differ most.
+  for (const [road, press] of Object.entries(roads)) for (const [other, to, branchAfter, rows, lost] of road === 'the stock window' ? cases : [cases[1], cases[4], cases[5]]) {
+    await check(`dates over the branch, ${road}: 12 to ${to} with ${other} on the other date`, async () => {
+      const f = over(12, other, 2), start = figures(f), cost = paid(f), before = health(f, 'health-movement-balance')
+      assert.equal(health(f, 'health-stock-ledgers').pairs_lots_exceed_branch, 1)
+      const res = await press(f, to)
+      assert.equal(res.status, 200, JSON.stringify(res.json))
+      const after = [to, other, branchAfter, branchAfter]
+      const sound = (at, expected) => {
+        assert.deepEqual(figures(f), expected, at)
+        const now = health(f, 'health-movement-balance')
+        assert.deepEqual([now.pair_checksum, now.product_checksum], [before.pair_checksum, before.product_checksum], `${at}: the movements tell exactly what each ledger moved`)
+        assert.equal(paid(f), cost, at)
+      }
+      sound('set', after)
+      assert.deepEqual(told(f), rows)
+      assert.deepEqual({ ...health(f, 'health-stock-ledgers'), active_products_without_branch_row: 0 }.pairs_lots_exceed_branch, 0)
+      assert.equal(loss(f).removal_loss_usd, lost, 'only the units the branch had are a loss')
+      assert.deepEqual(digestOf(f), [0, lost / 3], 'the day report counts no unit that was only on paper')
+      const said = f.sql.prepare('SELECT reason,user_name FROM inventory_movements ORDER BY id').all()
+      assert.equal(said[0].reason, 'Physical count', 'the first line has the note'); assert.ok(said.every(line => line.user_name === said[0].user_name && line.user_name))
+      if (rows[1]?.[4] === 'count') assert.match(said[1].reason, new RegExp(`^Count: Physical count \\(Set received 2026-09-02 from 12 to ${to}\\)$`))
+      // Undo, Redo and the Revert of any of its lines lead back to exactly the state before, and forth again.
+      const id = res.json.action_history_id
+      assert.equal((await undo(f, id, 0)).status, 200); sound('undone', start)
+      assert.equal(loss(f).removal_loss_usd, 0); assert.deepEqual(digestOf(f), [0, 0])
+      assert.equal((await redo(f, id, 1)).status, 200); sound('again', after)
+      assert.deepEqual(told(f).slice(-rows.length), rows, 'the Redo writes the same lines'); assert.equal(loss(f).removal_loss_usd, lost)
+      for (const line of movements(f).slice(-rows.length)) {
+        const preview = await send(f, 'GET', `/api/action-history/movements/${line.id}/revert-preview`)
+        assert.deepEqual([preview.status, preview.json.revert?.historyId, preview.json.revert?.direction], [200, id, 'undo'], JSON.stringify(preview.json))
+        const { quantity, batchId, branchBefore, branchAfter: back } = preview.json.effect
+        assert.deepEqual([quantity, batchId, branchBefore, back], [12 - to, 10, branchAfter, 2], 'every one of its lines says what the whole Revert does')
+      }
+      assert.equal((await undo(f, id, 2)).status, 200); sound('undone again', start)
+    })
+  }
+
+  await check('dates over the branch: units set aside as damaged are only those the branch had, and none is refused with a way on', async () => {
+    const f = over(12, 0, 2)
+    const none = await send(f, 'POST', '/api/inventory/adjust', setLot('over-tag-none-1', 2, { conditionTag: 'broken' }))
+    assert.deepEqual([none.status, none.json.code], [400, 'set_tag_requires_decrease']); assert.match(none.json.error, /Save it without a condition\. .*[ក-៿]/); assert.equal(movements(f).length, 0)
+    const set = await send(f, 'POST', '/api/inventory/adjust', setLot('over-tag-some-1', 0, { conditionTag: 'broken' }))
+    assert.equal(set.status, 200, JSON.stringify(set.json))
+    assert.deepEqual(stock(f), { lot10: 0, lot11: 0, branch: 0, product: 0, held: 2 }); assert.equal(loss(f).removal_loss_usd, 0)
+    assert.equal((await undo(f, set.json.action_history_id, 0)).status, 200)
+    assert.deepEqual(stock(f), { lot10: 12, lot11: 0, branch: 2, product: 2, held: 0 })
+    assert.equal((await redo(f, set.json.action_history_id, 1)).status, 200)
+    assert.deepEqual(stock(f), { lot10: 0, lot11: 0, branch: 0, product: 0, held: 2 })
+  })
+
+  await check('dates over the branch: a lost answer, a change in between and a branch that sold the units since', async () => {
+    for (const body of [setLot('over-lost-answer-1', 0), several('over-lost-answer-2', [{ batchId: 10, quantity: 0, expectedLotQuantity: 12 }], 2)]) {
+      const f = over(12, 3, 2), whole = f.env.DB.batch.bind(f.env.DB)
+      let cut = 0
+      f.env.DB.batch = async statements => { const made = await whole(statements); if (!cut++) throw new Error('Network connection lost.'); return made }
+      const first = await send(f, 'POST', '/api/inventory/adjust', body)
+      const again = await send(f, 'POST', '/api/inventory/adjust', body)
+      assert.ok(cut > 0); assert.equal(again.status, 200, JSON.stringify([first, again]))
+      assert.deepEqual(figures(f), [0, 3, 3, 3]); assert.equal(movements(f).length, 2, 'both lines once')
+      // Another date changes between the read and the write: nothing at all is written.
+      const g = over(12, 3, 2), run = g.env.DB.batch.bind(g.env.DB)
+      g.env.DB.batch = async statements => { seedFixture(g.sql, () => g.sql.exec('UPDATE branch_batch_stock SET quantity=4 WHERE batch_id=11')); return run(statements) }
+      const raced = await send(g, 'POST', '/api/inventory/adjust', body)
+      assert.deepEqual([raced.status, raced.json.code], [409, 'stock_conflict'], JSON.stringify(raced.json)); assert.deepEqual([movements(g).length, stock(g).branch], [0, 2])
     }
-    for (const [road, press] of Object.entries(roads)) {
-      const res = await press()
-      assert.deepEqual({ status: res.status, code: res.json.code }, refusal, `${road}: ${JSON.stringify(res.json)}`)
-      assert.match(res.json.error, /^The received dates of this product hold more than the branch\. Nothing was changed\. /, road)
-      assert.deepEqual(stock(f), before, road)
-      assert.equal(movements(f).length, 0, road)
-      assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM action_history').get().n + f.sql.prepare('SELECT COUNT(*) n FROM stock_lot_adjustment_operations').get().n, 0, road)
+    const f = over(12, 0, 2), set = await send(f, 'PATCH', '/api/batches/10/branches/1', { quantity: 5, ...LOST })
+    seedFixture(f.sql, () => f.sql.exec('UPDATE branch_stock SET quantity=1 WHERE product_id=1; UPDATE products SET stock_quantity=1 WHERE id=1; UPDATE branch_batch_stock SET quantity=1 WHERE batch_id=10'))
+    const back = await undo(f, set.json.action_history_id, 0)
+    assert.equal(back.status, 409); assert.match(back.json.error, /only 1 in stock at .*, 3 needed\. Nothing was changed\./); assert.deepEqual(figures(f), [1, 0, 1, 1])
+    // A branch that was switched off gets nothing, also not by being brought up to its dates.
+    const off = over(12, 0, 2)
+    seedFixture(off.sql, () => off.sql.exec('UPDATE branches SET is_active=0 WHERE id=1'))
+    const closed = await send(off, 'PATCH', '/api/batches/10/branches/1', { quantity: 5, ...LOST })
+    assert.equal(closed.status, 409, JSON.stringify(closed.json)); assert.deepEqual([movements(off).length, stock(off).branch], [0, 2])
+    const note = await send(over(12, 0, 2), 'PATCH', '/api/batches/10/branches/1', { quantity: 12 })
+    assert.deepEqual([note.status, note.json.code], [400, 'stock_note_required'], 'the branch changes, so somebody says why')
+  })
+
+  await check('dates over the branch: an approved count is applied to the figures of that moment, and every line keeps the words its readers know it by', async () => {
+    // Counted 5 where the counter saw 12; one was sold before the yes (date 11, branch 1): the date goes to 4, the branch to 4 + 3.
+    const f = over(11, 3, 1), { D1Compat } = load('lib/db.ts'), { executeStockTransaction } = load('lib/stockTransaction.ts'), { applyStockLotSet } = load('lib/stockLotAdjustment.ts')
+    const said = 'Inventory check approved: counted 5. Missing: Recount'
+    const set = await applyStockLotSet(new D1Compat(f.env.DB), user, 'over-approved-01', { productId: 1, branchId: 1, batchId: 10, quantity: 0, setScope: 'lot', reason: said, stock_reason: 'Missing', conditionTag: null, variance: { counted: 5, seen: 12 } },
+      async () => {}, null, { execute: (db, statements) => executeStockTransaction(db, statements, 'retry') })
+    assert.equal(set.status, 200, JSON.stringify(set.body))
+    assert.deepEqual(figures(f), [4, 3, 7, 7]); assert.deepEqual(told(f), [['adjustment', 13, null, null, null], ONLY_DATE(7)]); assert.equal(loss(f).removal_loss_usd, 0)
+    for (const line of f.sql.prepare('SELECT reason FROM inventory_movements').all()) assert.ok(line.reason.startsWith(said), line.reason)
+    assert.equal((await undo(f, set.body.action_history_id, 0)).status, 200); assert.deepEqual(figures(f), [11, 3, 1, 1])
+  })
+
+  await check('dates over the branch: a count typed as one total ends with the branch and its dates at that total', async () => {
+    const { spreadTotal } = load('lib/countSpread.ts')
+    for (const total of [0, 2, 5, 15, 20]) {
+      const f = over(12, 3, 2), { lines, uncovered } = spreadTotal([{ batchId: 10, quantity: 12 }, { batchId: 11, quantity: 3 }], 2, total)
+      assert.equal(uncovered, 0)
+      const res = await send(f, 'POST', '/api/inventory/adjust', several(`over-total-${total}`, lines.map(line => ({ batchId: line.batchId, quantity: line.to, expectedLotQuantity: line.from })), 2, { total }))
+      assert.equal(res.status, 200, JSON.stringify(res.json))
+      const s = stock(f); assert.deepEqual([s.lot10 + s.lot11, s.branch, s.product], [total, total, total]); assert.equal(loss(f).removal_loss_usd, total ? 0 : 6 + 0, `total ${total}`)
+      assert.equal((await undo(f, res.json.action_history_id, 0)).status, 200); assert.deepEqual(figures(f), [12, 3, 2, 2])
     }
-    // What the branch can give is still given, and a raised date needs nothing from it.
-    const lowered = await send(f, 'PATCH', '/api/batches/11/branches/1', { quantity: 5, ...LOST })
-    assert.equal(lowered.status, 200, JSON.stringify(lowered.json))
-    assert.deepEqual(stock(f), { lot10: 3, lot11: 5, branch: 0, product: 0, held: 0 })
-    assert.equal((await undo(f, lowered.json.action_history_id, 0)).status, 200)
-    assert.deepEqual(stock(f), before)
-    assert.equal((await send(f, 'PATCH', '/api/batches/10/branches/1', { quantity: 4, ...LOST })).status, 200)
-    assert.deepEqual(stock(f), { lot10: 4, lot11: 7, branch: 3, product: 3, held: 0 })
-    // What the sentence tells to do: a product import that gives the branch's own figure fits the dates to it, and the Set then goes through.
-    await load('lib/stockTransaction.ts').executeStockTransaction(new (load('lib/db.ts').D1Compat)(f.env.DB),
-      load('lib/productBatches.ts').planReconcileBranchSnapshot({ productId: 1, branchId: 1, quantity: 3, receivedDate: '2026-12-31' }), 'retry')
-    assert.deepEqual(stock(f), { lot10: 3, lot11: 0, branch: 3, product: 3, held: 0 })
-    assert.equal((await send(f, 'PATCH', '/api/batches/10/branches/1', { quantity: 0, ...LOST })).status, 200)
-    assert.deepEqual(stock(f), { lot10: 0, lot11: 0, branch: 0, product: 0, held: 0 })
   })
 
   await check('the stock ledger refuses to revert a scoped Set or its undo counter', async () => {
