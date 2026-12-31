@@ -121,6 +121,8 @@ jobs:
         if: ${{ env.MEASURE == 'yes' }}
         working-directory: cloudflare
         timeout-minutes: 20
+        env:
+          SPEED_RESULTS_DIR: ${{ runner.temp }}/speed-results
         run: node scripts/speed/measure.cjs copy
 
       - name: Measure

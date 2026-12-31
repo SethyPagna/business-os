@@ -66,9 +66,11 @@ async function main() {
     for (const sql of shopStatements(PASSWORD)) server.db.exec(sql)
 
     assert.notEqual((await sides[1].send('POST', '/__speed/copy/create')).status, 200, 'the Worker on D1 knows no Turso and copies nothing')
+    await assert.rejects(copyToD1(sides[0].send, { readCap: 0 }), /its row cap is reached/)
     const job = await copyToD1(sides[0].send)
     assert.ok(job.figures.length > 100 && job.figures.every((figure) => figure.same))
     assert.equal(job.tables.find((table) => table.name === 'products').rows, products().length)
+    assert.ok(job.rows.read > 0, 'the rows of the copy count against the cap')
     console.log('PASS the shop is on the D1 by the way back, every figure equal')
 
     const beforeTurso = toTurso

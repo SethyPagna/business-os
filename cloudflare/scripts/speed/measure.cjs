@@ -14,8 +14,10 @@ const { masked } = require('./deploy.cjs')
 
 /** How much of each is asked on each side. */
 const COUNTS = { ping: 100, chain: 20, sale: 100, rounds: 25, search: 100, stockIn: 5, afterStockIn: 2, rests: 2 }
-/** Turso rows of one run, filling included. */
+/** Turso rows of one run, the filling and the copy to the D1 included. */
 const CAPS = { read: 1_900_000, written: 250_000 }
+/** Turso rows the copy to the D1 may read of these. */
+const COPY_READ_CAP = 400_000
 /** Turso is left alone this long after the shop was filled in, and before each request "after a rest". */
 const SETTLE_MS = 20 * 60_000
 const REST_MS = 5 * 60_000
@@ -170,7 +172,7 @@ async function measure({ sides, password, counts = COUNTS, caps = CAPS, say = co
 }
 
 const outside = (record) => record.trace.map((trip) => trip[TRIP.ms] - trip[TRIP.database])
-/** What a sale would take with its first three reads in one trip and what comes after the saving behind the answer, but for the one question whether it was saved. */
+/** Reckoned, not measured, and for Turso only (on D1 the reads overlap): what a sale would take with its first three reads in one trip and what comes after the saving behind the answer, but for the one question whether it was saved. */
 function shorterSale(record) {
   const trace = record.trace
   const saving = trace.findIndex((trip) => trip[TRIP.written] > 20)
@@ -212,8 +214,8 @@ function textOf(result) {
     for (const one of longer) for (const trip of one.trace) if (!normal.has(trip[TRIP.sql])) extra.set(trip[TRIP.sql], (extra.get(trip[TRIP.sql]) ?? 0) + 1)
     lines.push(`${side}: sales with more than ${usual === null ? '-' : usual + 1} trips: ${longer.length}, of them the first request of a copy: ${longer.filter((one) => one.copy?.request === 1).length}`)
     for (const [sql, n] of [...extra].sort((a, b) => b[1] - a[1]).slice(0, 12)) lines.push(`  extra ${n} x ${sql}`)
-    const short = sales.map(shorterSale).filter(Boolean)
-    lines.push(`${side}: sale with the first three reads together and the last ones after the answer, reckoned from ${short.length} sales: ms ${three(short.map((one) => one.ms))}, trips ${three(short.map((one) => one.trips))}`)
+    const short = side === result.sides[0] ? sales.map(shorterSale).filter(Boolean) : []
+    if (short.length) lines.push(`${side}: sale with the first three reads together and the last ones after the answer, reckoned from ${short.length} sales: ms ${three(short.map((one) => one.ms))}, trips ${three(short.map((one) => one.trips))}`)
     for (const one of [...sales].sort((a, b) => b.ms - a.ms).slice(0, 10)) {
       lines.push(`${side}: slow sale at minute ${(one.at / 60000).toFixed(1)}: ${one.ms} ms, copy ${one.copy?.id} request ${one.copy?.request}, trips (begins, ms, of it database, statements): ${one.trace.map((trip) => `${trip[TRIP.at]}:${trip[TRIP.ms]}/${Math.round(trip[TRIP.database])}/${trip[TRIP.statements]}`).join(' ')}`)
     }
@@ -223,7 +225,7 @@ function textOf(result) {
     const check = result.checks[side]
     lines.push(`${side}: ${check.saved} sales answered as saved, ${check.lost} lost, ${check.doubled} doubled, ${check.notAnswered} saved but not answered; stock off by ${check.stockOff.join(' / ')} (branch / lots / products); ${check.productsApart} products where branch and lots differ`)
   }
-  lines.push(`Turso rows: ${result.rows.read} read, ${result.rows.written} written${result.notMeasured.length ? `; not measured: ${result.notMeasured.join('; ')}` : ''}`)
+  lines.push(`Turso rows of the measuring alone: ${result.rows.read} read, ${result.rows.written} written${result.notMeasured.length ? `; not measured: ${result.notMeasured.join('; ')}` : ''}`)
   return lines.join('\n')
 }
 
@@ -279,9 +281,13 @@ async function answerOf(response) {
 }
 
 /** The filled shop to the D1, step by step; the Worker on Turso does it with the app's own way back. */
-async function copyToD1(send, { say = console.log, tries = 400 } = {}) {
+async function copyToD1(send, { say = console.log, tries = 400, readCap = COPY_READ_CAP } = {}) {
+  const rows = { read: 0, written: 0 }
   const ask = async (action) => {
+    if (rows.read >= readCap) throw new Error(`the copy to D1 stopped at ${action}: its row cap is reached`)
     const answer = await send('POST', `/__speed/copy/${action}`)
+    rows.read += answer.speed[1]
+    rows.written += answer.speed[2]
     if (answer.status !== 200) throw new Error(`the copy to D1 stopped at ${action}: ${answer.status} ${codeText(answer.json?.code)}`)
     return answer.json
   }
@@ -292,8 +298,8 @@ async function copyToD1(send, { say = console.log, tries = 400 } = {}) {
   const job = await ask('job')
   if (outcome !== 'verified') throw new Error(`the copy to D1 ended as ${codeText(outcome)}: ${codeText(job.failure?.code)}`)
   await ask('open')
-  say(`the shop is on D1: ${job.tables.length} tables, ${job.tables.reduce((sum, table) => sum + table.rows, 0)} rows, ${job.figures.filter((figure) => figure.same).length} of ${job.figures.length} figures equal, ${Math.round((Date.now() - began) / 1000)} s`)
-  return job
+  say(`the shop is on D1: ${job.tables.length} tables, ${job.tables.reduce((sum, table) => sum + table.rows, 0)} rows, ${job.figures.filter((figure) => figure.same).length} of ${job.figures.length} figures equal, ${Math.round((Date.now() - began) / 1000)} s; ${rows.read} rows read and ${rows.written} written on Turso`)
+  return { ...job, rows }
 }
 
 async function main() {
@@ -310,19 +316,18 @@ async function main() {
     for (const { name, base, origin } of sides) { console.log(name); await started((key) => httpSend(base, key, origin)('GET', '/__speed/ping'), speedKey) }
     return
   }
-  if (process.argv[2] === 'copy') return void await copyToD1(sides[0].send)
+  const copied = path.join(folder, 'speed-copy.json')
+  if (process.argv[2] === 'copy') return fs.writeFileSync(copied, JSON.stringify((await copyToD1(sides[0].send)).rows))
   const filledAt = fs.statSync(process.env.SPEED_FILLED).mtimeMs
-  // The run's caps cover filling the test database too: what that wrote is taken off.
+  // The run's caps cover filling the test database and the copy too: what those read and wrote is taken off.
+  const copyRows = JSON.parse(fs.readFileSync(copied, 'utf8'))
   const filled = JSON.parse(fs.readFileSync(process.env.SPEED_FILLED, 'utf8')).report.totals
-  const caps = { read: CAPS.read - filled.rowsRead - filled.chargedRead, written: CAPS.written - filled.rowsWritten - filled.chargedWritten }
+  const caps = { read: CAPS.read - filled.rowsRead - filled.chargedRead - copyRows.read, written: CAPS.written - filled.rowsWritten - filled.chargedWritten - copyRows.written }
   console.log(`waiting ${Math.max(0, Math.round((filledAt + SETTLE_MS - Date.now()) / 1000))} s, until Turso has been left alone for 20 minutes`)
   await wait(filledAt + SETTLE_MS - Date.now())
   const result = await measure({ sides, password, caps })
-  if (folder) {
-    fs.mkdirSync(folder, { recursive: true })
-    fs.writeFileSync(path.join(folder, 'speed.json'), JSON.stringify(result))
-    fs.writeFileSync(path.join(folder, 'speed.txt'), `${textOf(result)}\n`)
-  }
+  fs.writeFileSync(path.join(folder, 'speed.json'), JSON.stringify(result))
+  fs.writeFileSync(path.join(folder, 'speed.txt'), `${textOf(result)}\n`)
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\`\`\`\n${textOf(result)}\n\`\`\`\n`)
 }
 
