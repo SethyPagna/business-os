@@ -296,7 +296,7 @@ const TURSO_WRITE = { ...TURSO_CHECK, ...Object.fromEntries([secretExpression('T
 const databaseStep = (turso, run, env = {}, extra = {}) => scriptStep(run, { ...turso, ...env }, { ...extra, secrets: Object.keys(turso) })
 
 const chosenPair = (into, names) => names.map((name) => [name, `\${{ inputs.backup_load_into == '${into}' && secrets.${name} || '' }}`])
-const SHOP_PAIR = chosenPair('shop', ['TURSO_DB_URL', 'TURSO_AUTH_TOKEN'])
+const SHOP_PAIR = chosenPair('shop', ['TURSO_DB_URL', 'TURSO_MIGRATE_TOKEN'])
 const TEST_PAIR = chosenPair('test', ['TURSO_TEST_DB_URL', 'TURSO_TEST_AUTH_TOKEN'])
 
 // Each task job, step by step. The delete step and the uploads carry

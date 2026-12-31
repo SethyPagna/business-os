@@ -117,7 +117,7 @@ async function main() {
   assert.deepEqual([stopped.out.ok, stopped.failure.message], [false, 'first'])
   console.log('PASS a failed clean-up is one line; the result stays')
 
-  Object.assign(process.env, { TURSO_DB_URL: 'libsql://shop', TURSO_AUTH_TOKEN: 'shop-key', TURSO_TEST_DB_URL: 'libsql://test', TURSO_TEST_AUTH_TOKEN: 'test-key' })
+  Object.assign(process.env, { TURSO_DB_URL: 'libsql://shop', TURSO_MIGRATE_TOKEN: 'shop-key', TURSO_TEST_DB_URL: 'libsql://test', TURSO_TEST_AUTH_TOKEN: 'test-key' })
   assert.deepEqual(tool.tursoFor('test'), { url: 'libsql://test', token: 'test-key' })
   assert.deepEqual(tool.tursoFor('shop'), { url: 'libsql://shop', token: 'shop-key' })
   assert.throws(() => tool.tursoFor(''), (error) => error.code === 'bad-target')

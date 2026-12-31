@@ -12,7 +12,7 @@
 //   OPS_OUT_DIR      where backup-load-<run>.enc.json goes
 //   CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID  to read the file from R2 (GET only)
 //   TURSO_TEST_DB_URL / TURSO_TEST_AUTH_TOKEN     the new, empty database for 'test'
-//   TURSO_DB_URL / TURSO_AUTH_TOKEN               the new, empty database for 'shop'
+//   TURSO_DB_URL / TURSO_MIGRATE_TOKEN            the new, empty database for 'shop'
 //
 // Public log: fixed words, numbers, table names and PASS/FAIL. Never a row, a name, an amount, an address or a server's words.
 
@@ -44,7 +44,7 @@ const WRITTEN_PER_RECORD = 6.1
 /** The address and key of the chosen database; never the other pair. */
 export function tursoFor(into) {
   if (into === 'test') return { url: requireEnv('TURSO_TEST_DB_URL'), token: requireEnv('TURSO_TEST_AUTH_TOKEN') }
-  if (into === 'shop') return { url: requireEnv('TURSO_DB_URL'), token: requireEnv('TURSO_AUTH_TOKEN') }
+  if (into === 'shop') return { url: requireEnv('TURSO_DB_URL'), token: requireEnv('TURSO_MIGRATE_TOKEN') }
   throw new OpsError('bad-target', 'The target is test or shop.')
 }
 

@@ -1195,7 +1195,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           TURSO_DB_URL: ${{ inputs.backup_load_into == 'shop' && secrets.TURSO_DB_URL || '' }}
-          TURSO_AUTH_TOKEN: ${{ inputs.backup_load_into == 'shop' && secrets.TURSO_AUTH_TOKEN || '' }}
+          TURSO_MIGRATE_TOKEN: ${{ inputs.backup_load_into == 'shop' && secrets.TURSO_MIGRATE_TOKEN || '' }}
           TURSO_TEST_DB_URL: ${{ inputs.backup_load_into == 'test' && secrets.TURSO_TEST_DB_URL || '' }}
           TURSO_TEST_AUTH_TOKEN: ${{ inputs.backup_load_into == 'test' && secrets.TURSO_TEST_AUTH_TOKEN || '' }}
           OPS_LOAD_INTO: ${{ inputs.backup_load_into }}
