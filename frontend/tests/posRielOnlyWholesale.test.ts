@@ -47,6 +47,15 @@ for (const mark of [undefined, 'wholesale']) {
   assert.deepEqual([Number(line.wholesale_price_usd || 0) > 0, line.display_price_mode ?? line.price_mode, line.price_mode, line.total_usd], [false, 'selling', 'selling', 20], `marked ${mark ?? 'by its price'}`)
   assert.deepEqual([ruled.changed, again.changed], [false, false], 'the basket is still')
 }
+// A line that the rule for larger amounts had put at the wholesale price falls to the price that runs today as well, whichever of the two looks at the basket next.
+{
+  const rule = { enabled: true, minQuantity: 10 }
+  let cart: any[] = applyWholesaleAutoPricing([{ ...inBasket, quantity: 12, price_mode: 'selling', applied_price_usd: 10 }], rule, 4100, {}, 1).cart
+  assert.deepEqual([cart[0].price_mode, cart[0].wholesale_auto], ['wholesale', true])
+  cart = cart.map((line) => ({ ...line, pricing_product: onOffer.pricing_product }))
+  for (let drawing = 0; drawing < 4; drawing += 1) { cart = repricePromotionCartLines(cart, [], 4100, 1).cart; cart = applyWholesaleAutoPricing(cart, rule, 4100, {}, 1).cart }
+  assert.deepEqual([cart[0].price_mode, quoteSaleCartLines(cart, [], 4100).get('a')!.total_usd], ['promotion', 96], 'the promotion of today, not the full price')
+}
 // Free goods stay sellable: a retail price of 0, a promotion of all of the price, a discount of all of it by hand.
 for (const [name, free] of Object.entries({
   'retail 0': { ...inBasket, price_mode: 'selling', pricing_product: { id: 7, selling_price_usd: 0, wholesale_price_usd: 0 } },
