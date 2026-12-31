@@ -231,6 +231,15 @@ const DYNAMIC_SITES = [
     reach: () => quoted(textOf('routes/promotions.ts'), WRAPPERS.requireAction.literal).map((m) => `${m[1]}:${m[2]}`),
   },
   {
+    file: 'routes/files.ts',
+    needle: "getActionTier(user, section, 'view')",
+    reach: () => {
+      const sections = /\[([^\]]*)\]\)?\.some\(\(section\)/.exec(textOf('routes/files.ts'))
+      assert.ok(sections, 'routes/files.ts no longer lists the sections that show products')
+      return quoted(sections[1], /'([a-z_]+)'/g).map((m) => `${m[1]}:view`)
+    },
+  },
+  {
     file: 'routes/reports.ts',
     needle: "getActionTier(user, kind === 'expenses' ? 'fees' : kind, 'export')",
     reach: () => {
