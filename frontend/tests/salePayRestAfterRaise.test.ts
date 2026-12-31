@@ -1,6 +1,8 @@
-// The real sale window in a real browser: a paid sale of 185.00 gets a price of 205.00. "Paid now" opens its payment with 20.00 filled in, one tap moves that to the bank,
-// and "Owes" opens no payment. The rows themselves are saleOwedAfterRaise.test.ts, the server is test-sale-owed-after-raise-pure.cjs.
+// The real sale window in a real browser. A paid sale of 185.00 gets a price of 205.00: "Paid now" opens its payment with 20.00 filled in, one tap moves that to the bank,
+// and "Owes" opens no payment. A sale of 25.00 with 30.00 handed over and 5.00 typed as change,
+// raised to 37.50, asks for 12.50. The rows themselves are saleOwedAfterRaise.test.ts, the server is test-sale-owed-after-raise-pure.cjs.
 import assert from 'node:assert/strict'
+import { isDeepStrictEqual } from 'node:util'
 import { launchResolveFixture, openCold } from './resolveBrowserFixture.ts'
 
 const fixture = String.raw`
@@ -17,14 +19,18 @@ const fixture = String.raw`
   localStorage.clear()
   const { default: SaleDetailModal } = await import('/src/components/sales/SaleDetailModal.tsx')
   const t = key => en[key] || key
+  const typed = new URL(location.href).searchParams.get('typed'), [first, paid, raised] = typed ? [25, 30, 37.5] : [185, 185, 205]
   const sale = (total, status, updated_at) => ({ id: 7, receipt_number: 'R-7', sale_status: status, branch_id: 1, money_precision_version: 0, exchange_rate: 4000, subtotal_usd: total, total_usd: total, total_khr: total * 4000,
-    discount_usd: 0, amount_paid_usd: 185, amount_paid_khr: 0, payment_method: 'Cash', payment_details: [{ method: 'Cash', amount_usd: 185, amount_khr: 0 }], created_at: '2026-10-20 03:00:00', updated_at,
+    discount_usd: 0, amount_paid_usd: paid, amount_paid_khr: 0, change_usd: paid - first, change_khr: 0, change_is_actual: typed ? 1 : 0, payment_method: 'Cash', payment_details: [{ method: 'Cash', amount_usd: paid, amount_khr: 0 }],
+    created_at: '2026-10-20 03:00:00', updated_at,
     items: [{ id: 70, sale_id: 7, product_id: 100, product_name: 'Product', quantity: 1, applied_price_usd: total, applied_price_khr: total * 4000, total_usd: total, total_khr: total * 4000, branch_id: 1 }] })
   const app = { ...FALLBACK_APP_CONTEXT, t, user: { id: 3, role_code: 'admin', permissions: { all: true } }, authReady: true, can: () => true, hasPermission: () => true, getPermissionTier: () => 'full', settings: {}, notify: () => {} }
+  window.__paid = []
   function Fixture() {
-    const [shown, setShown] = useState(sale(185, 'completed', '2026-10-20T03:00:00.000Z'))
-    return <SaleDetailModal sale={shown} settings={{ pos_payment_methods: JSON.stringify(['Cash', 'ABA']) }} t={t} fmtUSD={value => '$' + Number(value).toFixed(2)} fmtKHR={String} onClose={() => {}} onStatusChange={async () => true} onAddItems={async () => true}
-      onAmend={async () => { setShown(sale(205, 'awaiting_payment', '2026-10-20T04:00:00.000Z')); return { committed: true } }} />
+    const [shown, setShown] = useState(sale(first, 'completed', '2026-10-20T03:00:00.000Z'))
+    return <SaleDetailModal sale={shown} settings={{ pos_payment_methods: JSON.stringify(['Cash', 'ABA']) }} t={t} fmtUSD={value => '$' + Number(value).toFixed(2)} fmtKHR={String} onClose={() => {}} onAddItems={async () => true}
+      onStatusChange={async (...args) => { window.__paid.push(args[4].payment_details); return true }}
+      onAmend={async () => { setShown(sale(raised, 'awaiting_payment', '2026-10-20T04:00:00.000Z')); return { committed: true } }} />
   }
   createRoot(document.getElementById('root')).render(<AppContext.Provider value={app}><Fixture /></AppContext.Provider>)
 `
@@ -32,25 +38,51 @@ const browser = await launchResolveFixture('sale-pay-rest', fixture)
 const { evaluate, pause, mouseClick, waitFor } = browser
 const press = async (label: string) => {
   await waitFor(`the button ${label}`, async () => await evaluate(`(() => { const node = [...document.querySelectorAll('button')].filter(n => n.textContent.trim() === ${JSON.stringify(label)}).at(-1); if (!node) return false
-    document.querySelectorAll('[data-pressed]').forEach(old => old.removeAttribute('data-pressed')); node.setAttribute('data-pressed', ''); return true })()`) || null)
+    document.querySelectorAll('[data-pressed]').forEach(old => old.removeAttribute('data-pressed')); node.setAttribute('data-pressed', ''); node.scrollIntoView({ block: 'nearest' }); return true })()`) || null)
+  // The window scrolls to the payment: a click aimed at a button on the move lands beside it.
+  let last = ''
+  await waitFor(`${label} stands still`, async () => {
+    const now = await evaluate<string>("(() => { const node = document.querySelector('[data-pressed]'), r = node.getBoundingClientRect(); return node.disabled ? 'disabled' : r.left + ',' + r.top })()")
+    await pause(120)
+    return now === last && now !== 'disabled' ? true : (last = now, null)
+  })
   await mouseClick('[data-pressed]'); await pause(200)
 }
+const becomes = async (read: () => Promise<unknown>, expected: unknown, why: string) => {
+  let seen = await read()
+  for (let tries = 0; tries < 40 && !isDeepStrictEqual(seen, expected); tries += 1) { await pause(100); seen = await read() }
+  assert.deepEqual(seen, expected, why)
+}
+const paid = () => evaluate('window.__paid.map(rows => rows.map(row => row.amount_usd))')
+const type = async (selector: string, value: string) => {
+  await evaluate(`(() => { const node = document.querySelector(${JSON.stringify(selector)}); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(node, ${JSON.stringify(value)}); node.dispatchEvent(new Event('input', { bubbles: true })); return true })()`)
+  await pause(150)
+}
 const amounts = () => evaluate<string[]>("[...document.querySelectorAll('input')].filter(node => / USD \\d+$/.test(node.getAttribute('aria-label') || '')).map(node => node.getAttribute('aria-label') + '=' + node.value)")
-const raise = async (width: number, answer: string) => {
-  await openCold(browser, width, `answer=${answer}&w=${width}`, "document.querySelector('[data-sale-line-edit] button')", 844)
+const shows = (text: string) => waitFor(text, async () => await evaluate(`document.body.innerText.includes(${JSON.stringify(text)})`) || null)
+const raise = async (width: number, answer: string, typed = '') => {
+  await openCold(browser, width, `answer=${answer}&typed=${typed}&w=${width}`, "document.querySelector('[data-sale-line-edit] button')", 844)
   await press('Edit')
-  await evaluate("(() => { const node = document.querySelector('[id^=amend-price-]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(node, '205'); node.dispatchEvent(new Event('input', { bubbles: true })); return true })()")
-  await pause(150); await press('Apply'); await press(answer)
-  await waitFor('the sale is Not Paid, part paid', async () => await evaluate("document.body.innerText.includes('Part paid')") || null)
+  await type('[id^=amend-price-]', typed ? '37.5' : '205')
+  await press('Apply')
+  if (typed) await shows('$12.50')
+  await press(answer)
+  await shows('Part paid')
 }
 
 await browser.run('PASS a raised sale: Paid now opens the payment with the rest, one tap pays it by bank, Owes opens no payment', async () => {
   for (const width of [390, 1440]) {
     await raise(width, 'Paid now')
-    await waitFor('the payment opens', async () => (await amounts()).length ? true : null)
-    assert.deepEqual(await amounts(), ['Cash USD 1=185', 'Cash USD 2=20.00'], `${width}px: the rest, never the whole total`)
+    await becomes(amounts, ['Cash USD 1=185', 'Cash USD 2=20.00'], `${width}px: the rest, never the whole total`)
     await press('ABA')
-    assert.deepEqual(await amounts(), ['Cash USD 1=185', 'ABA USD 2=20.00'], `${width}px: the same rest by bank`)
+    await becomes(amounts, ['Cash USD 1=185', 'ABA USD 2=20.00'], `${width}px: the same rest by bank`)
+
+    await raise(width, 'Paid now', 'typed')
+    await becomes(amounts, ['Cash USD 1=30', 'Cash USD 2=12.50'], `${width}px: the 5.00 that went back is asked for too`)
+    assert.match(await evaluate<string>("document.querySelector('[data-change-given]').textContent"), /Change given−\$5\.00/)
+    await press('ABA'); await press('Apply')
+    await becomes(paid, [[30, 12.5]], `${width}px: the right rest is not asked about`)
+
     await raise(width, 'Owes')
     await pause(500)
     assert.deepEqual(await amounts(), [], `${width}px: nothing asks for money`)

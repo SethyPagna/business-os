@@ -58,6 +58,19 @@ const TABLE = [
   ['OPEN 30.00 handed over, change not typed, a product added', async (t) => { await t.sell([cash(30)]); await t.add(BALM) }, 'completed', 29.75, 0, [30, 0]],
   ['OPEN 5.00 change typed, a product added', async (t) => { await t.sell([cash(30)], { change: [5, 0] }); await t.add(BALM) }, 'completed', 29.75, 0, [25, 0]],
   ['OPEN 20,000 riel change typed, a product added', async (t) => { await t.sell([cash(30)], { change: [0, 20000] }); await t.add(BALM) }, 'completed', 29.75, 0, [30, -20000]],
+  // Raised above the money handed over. Typed change is known to have gone back, so it stays when the rest is paid: the drawer is what came in minus what went out.
+  // "Owed" is the shop's one figure (7.50); the window asks for the 12.50 that is really missing (frontend saleOwedAfterRaise.test.ts).
+  ['5.00 change typed, raised above 30.00', async (t) => { await t.sell([cash(30)], { change: [5, 0] }); await t.add(SERUM) }, 'awaiting_payment', 37.5, 7.5, [25, 0]],
+  ['5.00 change typed, raised, 12.50 paid', async (t) => { await t.sell([cash(30)], { change: [5, 0] }); await t.add(SERUM); await t.payRest([cash(12.5)]) }, 'completed', 37.5, 0, [37.5, 0]],
+  ['5.00 change typed, raised, only 7.50 paid (an older page)', async (t) => { await t.sell([cash(30)], { change: [5, 0] }); await t.add(SERUM); await t.payRest([cash(7.5)]) }, 'completed', 37.5, 0, [32.5, 0]],
+  ['5.00 change typed, raised, 20.00 handed over for 12.50', async (t) => { await t.sell([cash(30)], { change: [5, 0] }); await t.add(SERUM); await t.payRest([cash(20)]) }, 'completed', 37.5, 0, [37.5, 0]],
+  ['20,000 riel change typed, raised, 12.50 paid', async (t) => { await t.sell([cash(30)], { change: [0, 20000] }); await t.add(SERUM); await t.payRest([cash(12.5)]) }, 'completed', 37.5, 0, [42.5, -20000]],
+  ['20,000 riel change typed, raised, 60,000 riel for 51,000', async (t) => { await t.sell([cash(30)], { change: [0, 20000] }); await t.add(SERUM); await t.payRest([cash(0, 60000)]) }, 'completed', 37.5, 0, [30, 31200]],
+  ['5.00 change typed, raised, 12.50 paid by bank', async (t) => { await t.sell([cash(30)], { change: [5, 0] }); await t.add(SERUM); await t.payRest([aba(12.5)]) }, 'completed', 37.5, 0, [25, 0]],
+  ['5.00 change typed, raised, 12.50 paid, Undo', async (t) => { await t.sell([cash(30)], { change: [5, 0] }); await t.add(SERUM); await t.payRest([cash(12.5)]); await t.undo() }, 'awaiting_payment', 37.5, 7.5, [25, 0]],
+  ['5.00 change typed, raised, 12.50 paid, Undo, Redo', async (t) => { await t.sell([cash(30)], { change: [5, 0] }); await t.add(SERUM); await t.payRest([cash(12.5)]); await t.undo(); await t.redo() }, 'completed', 37.5, 0, [37.5, 0]],
+  ['5.00 change typed, raised, paid, the payment corrected to 37.50', async (t) => { await t.sell([cash(30)], { change: [5, 0] }); await t.add(SERUM); await t.payRest([cash(12.5)]); await t.correct([cash(37.5)]) }, 'completed', 37.5, 0, [37.5, 0]],
+  ['5.00 change typed, raised, paid, corrected, the correction undone', async (t) => { await t.sell([cash(30)], { change: [5, 0] }); await t.add(SERUM); await t.payRest([cash(12.5)]); await t.reopen(); const before = t.money(); await t.correct([aba(37.5)], { open: true }); await t.undo(); assert.deepEqual(t.money(), before, 'exactly the state before the correction') }, 'awaiting_payment', 37.5, 0, [37.5, 0]],
   ['5.00 change typed, raised, Undo', async (t) => { await t.sell([cash(30)], { change: [5, 0] }); await t.add(BALM); await t.undo() }, 'completed', 25, 0, [25, 0]],
 ]
 
@@ -81,7 +94,7 @@ async function main() {
     const row = world.row('SELECT id,revision FROM shift_sessions WHERE id=?', id)
     return ok(await shop.call('POST', `/api/shifts/${row.id}/close`, { expected_revision: row.revision, closing_counted_usd: 100, closing_counted_khr: 0, closed_at: clock.iso(), reason: 'evening' }, { as: 'admin' }), 'close the shift').shift
   }
-  const shiftOf = async (id) => { reread();return ok(await shop.call('GET', `/api/shifts/${id}/history`, undefined, { as: 'admin' }), 'the shift').shift }
+  const shiftOf = async (id) => { reread(); return ok(await shop.call('GET', `/api/shifts/${id}/history`, undefined, { as: 'admin' }), 'the shift').shift }
   /** The cash a shift expects without its opening money, as the shift page counts it now. */
   const drawer = async (id) => {
     const shift = await shiftOf(id)
@@ -106,6 +119,9 @@ async function main() {
       redo: async () => ok(await shop.step(shop.lastHistory().id, 'redo'), 'Redo'),
       // As the window sends it: the recorded rows as they are, and the new one.
       payRest: async (rows) => ok(await shop.settle(t.id, [...JSON.parse(shop.saleRow(t.id).payment_details || '[]'), ...rows]), 'pay the rest'),
+      reopen: async () => ok(await shop.status(t.id, 'awaiting_payment'), 'reopen the payment'),
+      correct: async (rows, { open } = {}) => { if (!open) await t.reopen(); return ok(await shop.settle(t.id, rows, { replace_existing_payment: true }), 'correct the payment') },
+      money: () => { const s = shop.saleRow(t.id); return [s.sale_status, s.total_usd, s.payment_details, s.amount_paid_usd, s.amount_paid_khr, s.change_usd, s.change_khr, s.change_is_actual, s.change_exchange_rate] },
       cancel: async () => ok(await shop.cancel(t.id), 'cancel'),
       bringBack: async () => ok(await shop.bringBack(t.id), 'bring back'),
       method: async (source, target) => ok(await shop.call('POST', '/api/sales/bulk-update', { client_request_id: shop.key('bu'), items: [{ id: t.id, expected_updated_at: shop.saleRow(t.id).updated_at }], action: { kind: 'payment_method', source, target } }), 'correct the method'),
@@ -116,8 +132,8 @@ async function main() {
   }
 
   /** What every screen reads: the list row, the header figures and the nightly query. */
-  const listRow = async (id) => { reread();const { json } = await shop.call('GET', `/api/sales?id=${id}`); return json[0] }
-  const stats = async () => { reread();return ok(await shop.call('GET', '/api/sales/stats'), 'the figures') }
+  const listRow = async (id) => { reread(); const { json } = await shop.call('GET', `/api/sales?id=${id}`); return json[0] }
+  const stats = async () => { reread(); return ok(await shop.call('GET', '/api/sales/stats'), 'the figures') }
   const health = () => { const row = world.row(HEALTH); return Object.fromEntries(HEALTH_ZERO.filter((key) => Number(row[key]) !== 0).map((key) => [key, row[key]])) }
 
   const wrong = []
@@ -135,6 +151,7 @@ async function main() {
       const right = { status, total, owed, drawer: box, row: status }
       if (JSON.stringify(shown) !== JSON.stringify(right)) wrong.push(`${name}: ${JSON.stringify(shown)}, right ${JSON.stringify(right)}`)
       if (name.includes('returned')) delete found.not_paid_but_covered // a return that lowers the debt to nothing leaves the sale Not Paid (owner, 20 Oct)
+      if (name.includes('correction undone')) delete found.not_paid_but_covered // opened to correct its payment
       if (Object.keys(found).length) wrong.push(`${name}: the nightly query finds ${JSON.stringify(found)}`)
     })
   }

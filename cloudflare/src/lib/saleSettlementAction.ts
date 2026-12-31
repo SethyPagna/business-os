@@ -13,7 +13,8 @@ import {
 } from './saleRecordEvents'
 import type { SaleRecordChange, SaleRecordValueState } from './saleRecords'
 import { SALE_STATE_SET_SQL, saleStateParams, saleStatusWord } from './salesStatus'
-import { saleStoredState, type SaleStoredState } from './saleStatusResolution'
+import { typedChangeUsd } from './salePayments'
+import { RIEL_CASH_STEP_KHR, rielCashFloor, saleStoredState, type SaleStoredState } from './saleStatusResolution'
 
 export const SALE_SETTLEMENT_ACTION_KIND = 'sale.settlement'
 
@@ -228,6 +229,22 @@ function comparableState(state: SaleSettlementState): object {
   return { ...money, lines, state: saleStoredState(state) }
 }
 
+type SettledChange = Pick<SaleSettlementState, 'change_usd' | 'change_khr' | 'change_is_actual' | 'change_exchange_rate'>
+
+/**
+ * The change of a sale after its payment. Change the cashier typed went out of the drawer, so paying the rest keeps it: the drawer is what came in minus what went
+ * out. Money handed over above the rest goes back too, in the currency it came in, and is added to it. A correction replaces the payment and its change.
+ */
+function changeAfterPayment(before: SaleSettlementState, plan: SettlementPlan, due: { payableUsd: number; correction: boolean }): SettledChange {
+  if (due.correction || !(typedChangeUsd({ ...before, exchange_rate: plan.exchangeRate }) > 0)) return { change_usd: plan.changeUsd, change_khr: plan.changeKhr, change_is_actual: 0, change_exchange_rate: null }
+  const kept = { change_usd: n(before.change_usd), change_khr: n(before.change_khr), change_is_actual: 1, change_exchange_rate: before.change_exchange_rate ?? plan.changeExchangeRate }
+  const overUsd = plan.amountPaidUsd + plan.amountPaidKhr / plan.exchangeRate - typedChangeUsd({ ...kept, exchange_rate: plan.exchangeRate }) - due.payableUsd
+  if (overUsd * plan.exchangeRate < RIEL_CASH_STEP_KHR) return kept
+  return plan.amountPaidUsd > n(before.amount_paid_usd)
+    ? { ...kept, change_usd: Math.round((kept.change_usd + overUsd) * 100) / 100 }
+    : { ...kept, change_khr: kept.change_khr + rielCashFloor(overUsd * kept.change_exchange_rate) }
+}
+
 /**
  * Settling records a payment; it never re-rates the sale. The exchange rate
  * and every riel column stay exactly as booked, legacy (precision v0) sales
@@ -238,6 +255,7 @@ export function buildSaleSettlementAfterState(
   sale: Record<string, unknown>,
   target: SaleStoredState,
   plan: SettlementPlan,
+  due: { payableUsd: number; correction: boolean },
 ): SaleSettlementState {
   return {
     ...(before.money_precision_version === undefined ? {} : {
@@ -261,10 +279,7 @@ export function buildSaleSettlementAfterState(
     payment_currency: plan.paymentCurrency,
     amount_paid_usd: plan.amountPaidUsd,
     amount_paid_khr: plan.amountPaidKhr,
-    change_usd: plan.changeUsd,
-    change_khr: plan.changeKhr,
-    change_is_actual: 0,
-    change_exchange_rate: null,
+    ...changeAfterPayment(before, plan, due),
     search_normalized: normalizeSearchText([
       sale.receipt_number,
       sale.cashier_name,

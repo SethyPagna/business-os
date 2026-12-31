@@ -5,6 +5,7 @@ import X from 'lucide-react/dist/esm/icons/x.js'
 import type { SettlementRow } from './saleSettlement.ts'
 import { paymentMethodIdentity, rowsWithMethod, settlementOutstandingUsd, settlementRowRielCashInvalid, settlementRowsIssue, settlementTotals } from './saleSettlement.ts'
 import type { PaymentMethodKindMap } from '../../utils/paymentMethodKind.ts'
+import { sumMoney4 } from '../../utils/moneyPrecision.ts'
 import CashShiftNote, { useCashShiftGate } from '../shifts/CashShiftNote.tsx'
 import { cashShiftBlocksSave, settlementCashRows, settlementTakesCash } from './settlementCashShift.ts'
 
@@ -13,6 +14,8 @@ type Props = {
   configuredMethods: string[]
   exchangeRate: number
   totalUsd: number
+  /** Change typed when the sale was made: it went back out of the recorded money, so the rest is that much larger. */
+  changeGivenUsd?: number
   /** The sale's money basis, the one the Worker's settlement checks coverage on. */
   moneyPrecisionVersion: 0 | 1
   saving: boolean
@@ -34,13 +37,14 @@ type Props = {
 export const MAX_SETTLEMENT_ROWS = 12
 const noop = () => {}
 
-export default function SaleSettlementEditor({ rows, configuredMethods, exchangeRate, totalUsd, moneyPrecisionVersion, saving, error, recordedIssue, allowRecordedEdits = false, methodKinds = {}, cashShift = null, onCashShiftBlockedChange, translate, fmtUSD, fmtKHR, onChange }: Props) {
+export default function SaleSettlementEditor({ rows, configuredMethods, exchangeRate, totalUsd, changeGivenUsd = 0, moneyPrecisionVersion, saving, error, recordedIssue, allowRecordedEdits = false, methodKinds = {}, cashShift = null, onCashShiftBlockedChange, translate, fmtUSD, fmtKHR, onChange }: Props) {
   const totals = settlementTotals(rows, exchangeRate)
   // Outstanding is the one definition of paid read as an amount: a tender
   // inside the half-cent band owes nothing (it completes the sale), so it is
   // never shown as a red fraction-of-a-cent balance.
-  const remaining = settlementOutstandingUsd(rows, { totalUsd, exchangeRate, moneyPrecisionVersion })
-  const change = Math.max(0, totals.paidEquivalentUsd - totalUsd)
+  const due = { totalUsd: sumMoney4([totalUsd, changeGivenUsd]), exchangeRate, moneyPrecisionVersion }
+  const remaining = settlementOutstandingUsd(rows, due)
+  const change = Math.max(0, totals.paidEquivalentUsd - due.totalUsd)
   const balance = remaining > 0 ? remaining : change
   const balanceText = balance > 0 && balance < 0.01 ? `${balance.toFixed(4)} USD` : fmtUSD(balance)
   const rowIssue = settlementRowsIssue(rows, configuredMethods, allowRecordedEdits, methodKinds)
@@ -63,7 +67,7 @@ export default function SaleSettlementEditor({ rows, configuredMethods, exchange
           : ''
   const patchRow = (id: string, patch: Partial<SettlementRow>) => onChange(rows.map((row) => row.id === id ? { ...row, ...patch } : row))
   const addMethod = (method: string) => {
-    onChange(rowsWithMethod(rows, method, { totalUsd, exchangeRate, moneyPrecisionVersion }, `settlement-${Date.now()}-${rows.length}`))
+    onChange(rowsWithMethod(rows, method, due, `settlement-${Date.now()}-${rows.length}`))
   }
 
   return (
@@ -157,6 +161,7 @@ export default function SaleSettlementEditor({ rows, configuredMethods, exchange
 
       <dl className="mt-3 grid gap-1 rounded-lg bg-white/80 p-3 text-xs dark:bg-gray-900/40">
         <div className="flex items-center justify-between gap-3"><dt>{translate('amount_paid', 'Amount paid', 'ចំនួនទូទាត់')}</dt><dd className="text-right font-semibold">{fmtUSD(totals.amountPaidUsd)} · {fmtKHR(totals.amountPaidKhr)}</dd></div>
+        {changeGivenUsd > 0 ? <div data-change-given="" className="flex items-center justify-between gap-3"><dt>{translate('change_given', 'Change given', 'ប្រាក់អាប់ដែលឲ្យ')}</dt><dd className="text-right font-semibold">−{fmtUSD(changeGivenUsd)}</dd></div> : null}
         <div className="flex items-center justify-between gap-3"><dt>{translate('total', 'Total', 'សរុប')}</dt><dd className="text-right font-semibold">{fmtUSD(totalUsd)}</dd></div>
         <div className="flex items-center justify-between gap-3"><dt>{remaining > 0 ? translate('outstanding_balance', 'Outstanding', 'នៅជំពាក់') : translate('change', 'Change', 'ប្រាក់អាប់')}</dt><dd className={`text-right font-semibold ${remaining > 0 ? 'text-red-600' : 'text-emerald-700 dark:text-emerald-300'}`}>{balanceText}</dd></div>
       </dl>

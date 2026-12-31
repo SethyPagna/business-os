@@ -48,7 +48,7 @@ import { receiptLineFigures } from '../../utils/receiptLineMath.ts'
 import { saleLineEditPreview, saleRemovalSubtotal } from '../../utils/saleLineEditor.ts'
 import { quoteSaleMutationHeader, compareSaleHeaderQuote, type SaleMutationHeaderQuote } from '../../utils/saleMutationHeaderQuote.ts'
 import { useSaleMoneyCapability } from './useSaleMoneyCapability.ts'
-import { multiplyMoney4, sellingPriceCeilCent, subtractMoney4, sumMoney4 } from '../../utils/moneyPrecision.ts'
+import { multiplyMoney4, roundMoney4, sellingPriceCeilCent, subtractMoney4, sumMoney4 } from '../../utils/moneyPrecision.ts'
 import { promotionLabelText, saleEditorInputWidth } from '../../utils/saleItemNameLayout.ts'
 import ProductNameRail from '../shared/ProductNameRail.tsx'
 import CopyableId from '../shared/CopyableId.tsx'
@@ -100,6 +100,7 @@ import { contactDisplayAddress, deliveryOptionHint } from '../contacts/contactOp
 import UnsavedChangesPrompt from '../shared/UnsavedChangesPrompt.tsx'
 import { saleRecordsCount } from '../../utils/saleRecords.ts'
 import { parsePaymentMethodKinds } from '../../utils/paymentMethodKind.ts'
+import { typedChangeUsd } from '../../utils/salePayments.ts'
 import { isAnonymousCustomerIdentity } from '../../utils/customerIdentity.ts'
 import {
   mergeSaleProductSearchCandidates,
@@ -177,6 +178,8 @@ interface SaleDetail {
   amount_paid_usd?: number | string | null
   amount_paid_khr?: number | string | null
   change_usd?: number | string | null
+  change_is_actual?: number | null
+  change_exchange_rate?: number | string | null
   cashier_name?: string | null
   payment_method?: string | null
   branch_name?: string | null
@@ -418,6 +421,11 @@ function toNumber(value: number | string | null | undefined): number {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
+/** Typed change stays on the sale when the rest is paid, so the payment asks for it too: 30.00 in, 5.00 back, 37.50 to pay leaves 12.50. A correction starts anew. */
+function keptChangeUsd(sale: SaleDetail | null | undefined): number {
+  return sale && !Number(sale.payment_correction_allowed || 0) ? roundMoney4(typedChangeUsd(sale)) : 0
+}
+
 // Every card in this modal wears the same shell, so "Sale", "Customer",
 // "Delivery" and the items/money block are visibly one family instead of the
 // four different treatments they used to be.
@@ -526,9 +534,9 @@ export default function SaleDetailModal({
       amountPaidUsd: selectedSale?.amount_paid_usd,
       amountPaidKhr: selectedSale?.amount_paid_khr,
       // A return lowers what is owed by its debt part (returnOwedReductionUsd): settle the total less that.
-      totalUsd: owedReductionUsd > 0
+      totalUsd: sumMoney4([owedReductionUsd > 0
         ? subtractMoney4(toNumber(selectedSale?.total_usd || selectedSale?.total), owedReductionUsd)
-        : toNumber(selectedSale?.total_usd || selectedSale?.total),
+        : toNumber(selectedSale?.total_usd || selectedSale?.total), keptChangeUsd(selectedSale)]),
       exchangeRate,
       moneyPrecisionVersion: savedRate ? 1 : 0,
       configuredMethods,
@@ -1557,6 +1565,7 @@ export default function SaleDetailModal({
   const refundUsd = totals.refundUsd
   // What the tender must cover: the total less the debt the returns lowered, as the Worker's settlement.
   const payableUsd = totals.owedReductionUsd > 0 ? subtractMoney4(totalUsd, totals.owedReductionUsd) : totalUsd
+  const changeGivenUsd = keptChangeUsd(sale)
   const refundKhr = totals.refundKhr
   const membershipDiscountUsd = totals.membershipDiscountUsd
   const baseDiscountUsd = totals.discountUsd
@@ -1755,7 +1764,7 @@ export default function SaleDetailModal({
   const owedAtTotalUsd = (total: number): number => {
     try {
       const owed = recordedSaleOutstandingUsd({ ...sale, total_usd: total, exchange_rate: totals.exchangeRate })
-      return Math.round(owed * 100 + Number.EPSILON) / 100
+      return owed > 0 ? Math.round((owed + changeGivenUsd) * 100 + Number.EPSILON) / 100 : 0
     } catch {
       return Math.max(0, total)
     }
@@ -1892,7 +1901,7 @@ export default function SaleDetailModal({
       }
       // The one definition of paid, on the basis the Worker's settlement uses:
       // a tender inside the half-cent band completes the sale here and there.
-      if (settlementOutstandingUsd(settlementRows, { totalUsd: payableUsd, exchangeRate: settlementSession.exchangeRate, moneyPrecisionVersion: usesSavedExchangeRate ? 1 : 0 }) > 0) {
+      if (settlementOutstandingUsd(settlementRows, { totalUsd: sumMoney4([payableUsd, changeGivenUsd]), exchangeRate: settlementSession.exchangeRate, moneyPrecisionVersion: usesSavedExchangeRate ? 1 : 0 }) > 0) {
         setPayError(translateOr('sale_settlement_full_required', 'The full sale balance must be covered before completing it.', 'ត្រូវទូទាត់គ្រប់ចំនួនសរុប មុនបញ្ចប់ការលក់។'))
         return
       }
@@ -3205,6 +3214,7 @@ export default function SaleDetailModal({
                   configuredMethods={settlementSession.configuredMethods}
                   exchangeRate={settlementSession.exchangeRate}
                   totalUsd={payableUsd}
+                  changeGivenUsd={changeGivenUsd}
                   moneyPrecisionVersion={usesSavedExchangeRate ? 1 : 0}
                   saving={statusSaving || !paymentConfigReady}
                   error={payError}

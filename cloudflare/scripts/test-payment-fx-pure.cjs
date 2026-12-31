@@ -251,7 +251,7 @@ async function run() {
       delivery_fee_usd: 0, membership_discount_usd: 0, receipt_number: 'S-FX' },
     'completed', { ...request(), ...applied.body, exchangeRate: 4200, paymentMethod: 'ABA Bank',
       paymentDetailsJson: '[]', paymentCurrency: 'USD', amountPaidUsd: 2, amountPaidKhr: 0,
-      changeUsd: 0, changeKhr: 0, changeExchangeRate: 4000 },
+      changeUsd: 0, changeKhr: 0, changeExchangeRate: 4000 }, { payableUsd: 1.2346, correction: false },
   )
   assert.deepEqual(
     [preserved.exchange_rate,preserved.subtotal_khr,preserved.discount_khr,preserved.tax_khr,preserved.total_khr,

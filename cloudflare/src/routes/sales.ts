@@ -2846,6 +2846,7 @@ app.patch('/:id/status', async (c) => {
     if (reviewedRate !== latestRate) {
       return c.json({ error: 'The exchange rate changed. Review the payment again.', code: 'exchange_rate_changed', current_exchange_rate: latestRate, current: { exchange_rate: latestRate } }, 409)
     }
+    const payableUsd = Number(saleMoney.refund_usd) > 0 ? subtractMoney4(sale.total_usd as number | string, saleMoney.refund_usd as string) : sale.total_usd
     let settlementPlan
     try {
       settlementPlan = planSaleSettlement({
@@ -2858,7 +2859,7 @@ app.patch('/:id/status', async (c) => {
         existingPaymentDetailsRaw: paymentCorrection ? null : sale.payment_details,
         existingPaymentMethodRaw: paymentCorrection ? null : sale.payment_method,
         recordedRefundCreditRaw: paymentCorrection ? sale.payment_details : undefined,
-        totalUsd: Number(saleMoney.refund_usd) > 0 ? subtractMoney4(sale.total_usd as number | string, saleMoney.refund_usd as string) : sale.total_usd,
+        totalUsd: payableUsd,
         exchangeRate: latestRate,
         changeExchangeRateRaw: settingMap.change_exchange_rate,
       })
@@ -2883,7 +2884,7 @@ app.patch('/:id/status', async (c) => {
     }
     const before = await readSaleSettlementState(db, Number(id))
     if (!before) return c.json({ error: 'Sale not found' }, 404)
-    const after = buildSaleSettlementAfterState(before, sale, target, settlementPlan)
+    const after = buildSaleSettlementAfterState(before, sale, target, settlementPlan, { payableUsd: Number(payableUsd), correction: paymentCorrection })
     updates.push(
       'exchange_rate = @exchange_rate',
       'subtotal_khr = @subtotal_khr',
