@@ -625,6 +625,12 @@ const DAMAGED_ITEM_COUNT_SQL = `(
       WHERE dri.return_id = r.id AND lower(COALESCE(dri.stock_action, '')) = 'damaged'
     ) AS damaged_item_count`
 
+// The cancel of an exchange stopped half-way: a take-back of it stands (its mark 'rtb-<exchange return id>_', see POST / below and lib/returnBulkAction.ts
+// withFoundTakeBacks) and the exchange is still completed. The cancel, pressed again, finds the take-back itself. Read for exchanges alone.
+const CANCEL_UNFINISHED_SQL = `(CASE WHEN r.replacement_sale_id IS NULL OR COALESCE(r.status,'completed')<>'completed' THEN 0 ELSE EXISTS (
+      SELECT 1 FROM returns tb WHERE tb.sale_id = r.replacement_sale_id AND COALESCE(tb.status,'completed')='completed'
+        AND substr(tb.client_request_id,1,length('rtb-'||r.id||'_')) = 'rtb-'||r.id||'_') END) AS cancel_unfinished`
+
 /** Shared list/statistics cohort. Exact bounds are continuous entry timestamps,
  * not a recurring clock window; full days retain the business-date predicate. */
 export function returnRangePredicate(query: Record<string, string>, column: 'r.created_at' | 'created_at'): { sql: string; params: Record<string, unknown> } {
@@ -791,7 +797,7 @@ app.get('/', async (c) => {
     SELECT r.*, EXISTS (SELECT 1 FROM customers ic WHERE ic.id=r.customer_id AND ic.is_anonymous=1) AS customer_is_anonymous, replacement_sale.receipt_number AS replacement_receipt_number,
       replacement_sale.total_usd AS replacement_total_usd,
       list_origin_sale.money_precision_version AS sale_money_precision_version, COALESCE(list_origin_sale.sale_status = 'cancelled', 0) AS sale_cancelled,
-      ${DAMAGED_ITEM_COUNT_SQL}
+      ${DAMAGED_ITEM_COUNT_SQL}, ${CANCEL_UNFINISHED_SQL}
     FROM returns r
     LEFT JOIN sales replacement_sale ON replacement_sale.id = r.replacement_sale_id
     LEFT JOIN sales list_origin_sale ON list_origin_sale.id = r.sale_id
@@ -1355,7 +1361,7 @@ app.get('/:id', async (c) => {
     SELECT r.*, EXISTS (SELECT 1 FROM customers ic WHERE ic.id=r.customer_id AND ic.is_anonymous=1) AS customer_is_anonymous, replacement_sale.receipt_number AS replacement_receipt_number,
       replacement_sale.total_usd AS replacement_total_usd,
       origin_sale.money_precision_version AS sale_money_precision_version,
-      ${DAMAGED_ITEM_COUNT_SQL}
+      ${DAMAGED_ITEM_COUNT_SQL}, ${CANCEL_UNFINISHED_SQL}
     FROM returns r
     LEFT JOIN sales replacement_sale ON replacement_sale.id = r.replacement_sale_id
     LEFT JOIN sales origin_sale ON origin_sale.id = r.sale_id

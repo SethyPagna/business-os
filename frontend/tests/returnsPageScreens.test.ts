@@ -241,6 +241,36 @@ test('the detail links the same things, and its tables take the shared heading b
   assert.equal(surface.findAll((node) => node.getAttribute('role') === 'dialog').length, 0, 'the window closes before the page changes')
 })
 
+test('a cancel that stopped half-way is marked in the list, said in the return, and finished from there by whoever may cancel returns', async () => {
+  const half = { replacement_receipt_number: 'R-90', replacement_sale_id: 90, cancel_unfinished: 1 }
+  const openRow = async (surface: MountedSurface, id: number) => {
+    const target = surface.findAll((node) => node.tagName === 'TR' && node.getAttribute('data-clickable') === 'true').find((node) => node.textContent.includes(`RET-${id}`))!
+    await surface.call(target, 'onKeyDown', [{ key: 'Enter', target, currentTarget: target, preventDefault() {} }])
+    await surface.waitFor(() => surface.text().includes('Toner'), 'the lines')
+  }
+  const rows = [row(1, half), row(2, { ...half, cancel_unfinished: 0 })]
+  const { surface } = await openReturns({ rows })
+  const tags = surface.findAll((node) => node.getAttribute('data-tag') === 'cancel-unfinished').map((node) => node.textContent)
+  assert.ok(tags.length > 0 && tags.every((text) => text === en.return_cancel_unfinished), tags.join('|'))
+  for (const line of surface.findAll((node) => node.tagName === 'TR' && node.textContent.includes('RET-2'))) assert.equal(line.textContent.includes(en.return_cancel_unfinished), false)
+  await openRow(surface, 2)
+  assert.equal(surface.findAll((node) => node.hasAttribute('data-return-cancel-unfinished')).length, 0, 'an exchange nobody cancels says nothing')
+  await surface.click(closeButtons(surface)[0])
+  await openRow(surface, 1)
+  const notice = one(surface, 'data-return-cancel-unfinished')
+  assert.ok(notice.textContent.includes(en.return_cancel_unfinished) && notice.textContent.includes(en.return_cancel_unfinished_detail))
+  await surface.click(surface.button(en.return_cancel_finish, notice))
+  await surface.waitFor(() => surface.text().includes(en.return_bulk_action), 'the cancel of this return')
+  assert.equal(surface.findAll((node) => node.hasAttribute('data-return-cancel-unfinished')).length, 0, 'the return gives way to its cancel')
+  await surface.unmount()
+
+  const reader = await openReturns({ rows, can: (_section, action) => action !== 'bulk' })
+  await openRow(reader.surface, 1)
+  const plain = one(reader.surface, 'data-return-cancel-unfinished')
+  assert.equal(plain.querySelectorAll('button').length, 0, 'without the right it is said, not offered')
+  for (const key of ['return_cancel_unfinished', 'return_cancel_unfinished_detail', 'return_cancel_finish']) assert.match(km[key], /[ក-៿]/)
+})
+
 // ---- the windows ----
 const windowApp = appFor(() => true, [])
 const closeButtons = (surface: MountedSurface) => surface.findAll((node) => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === en.close)
