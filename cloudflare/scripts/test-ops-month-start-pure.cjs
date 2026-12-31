@@ -9,6 +9,7 @@ const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { openDb } = require('./harness/d1compat.cjs')
 const { loadAll } = require('./harness/load_migrations.cjs')
+const { permitted } = require('./harness/db_copy_world.cjs')
 
 const ROOT = path.resolve(__dirname, '..', '..')
 const load = (rel) => import(pathToFileURL(path.join(ROOT, rel)).href)
@@ -123,15 +124,23 @@ async function main() {
   assert.deepEqual([app.monthAllowanceOf(stored(), app.PLAN_LIMITS_BY_TIER.free, '2027-01').before, audits().length], [{ read: 25_000_005, written: 7 }, 2])
   console.log('PASS other figures replace the old ones, which the log names')
 
+  // Figures of the shop's own that a person set in the row stay, and are named once.
+  permitted(db.db, () => db.db.prepare("UPDATE system_flags SET value = ? WHERE key = 'database_month'").run(JSON.stringify({ rowsRead: 2_500_000_000, rowsWritten: 90_000_000, marginPercent: 30, start: { from: '2027-01-05', read: 1, written: 1 } })))
+  const own = await run({ month_read: '5', month_written: '7' })
+  const allowed = app.monthAllowanceOf(stored(), app.PLAN_LIMITS_BY_TIER.free, '2027-01')
+  assert.deepEqual([own.ok, allowed.limits.rowsRead, allowed.limits.rowsWritten, allowed.marginPercent, allowed.before], [true, 2_500_000_000, 90_000_000, 30, { read: 25_000_005, written: 7 }], text(own))
+  assert.ok(text(own).includes('kept from the row: rowsRead, rowsWritten, marginPercent'), text(own))
+  assert.ok(!text(changed).includes('kept from the row'), 'a row with only the job\'s own figures keeps nothing to speak of')
+  console.log('PASS other fields of the row are kept and named')
+
   // Writes held, and a row that changed since it was read: nothing written, FAIL.
-  const { permitted } = require('./harness/db_copy_world.cjs')
   permitted(db.db, () => db.db.exec("INSERT INTO system_flags(key, value) VALUES ('maintenance', '{}')"))
   const held = await run({ month_read: '9' })
-  assert.deepEqual([held.ok, audits().length, stored().includes('"read":5,')], [false, 2, true], text(held))
+  assert.deepEqual([held.ok, audits().length, stored().includes('"read":5,')], [false, 3, true], text(held))
   permitted(db.db, () => db.db.exec("DELETE FROM system_flags WHERE key = 'maintenance'"))
   const batch = tool.buildBatch({ stored: 'what nobody stored', value: tool.monthValue({ from: '2027-01-07', read: 1, written: 1 }), context })
   assert.equal((await d1(batch)).code, 1, 'a swap that matches nothing aborts')
-  assert.equal(audits().length, 2)
+  assert.equal(audits().length, 3)
   console.log('PASS while writes are held, or when the row moved, nothing is written')
 }
 

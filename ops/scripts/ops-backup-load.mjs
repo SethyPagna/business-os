@@ -8,9 +8,11 @@
 //
 //   OPS_BACKUP_FILE  business-os-cloudflare-<YYYYMMDD>-<HHMMSS>Z, with or without .json
 //   OPS_APPLY        'true' loads; anything else is a dry run that reads the file and writes nothing
+//   OPS_LOAD_INTO    'test' (a rehearsal's own database) or 'shop'
 //   OPS_OUT_DIR      where backup-load-<run>.enc.json goes
 //   CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID  to read the file from R2 (GET only)
-//   TURSO_DB_URL / TURSO_MIGRATE_TOKEN            the new, empty database
+//   TURSO_TEST_DB_URL / TURSO_TEST_AUTH_TOKEN     the new, empty database for 'test'
+//   TURSO_DB_URL / TURSO_AUTH_TOKEN               the new, empty database for 'shop'
 //
 // Public log: fixed words, numbers, table names and PASS/FAIL. Never a row, a name, an amount, an address or a server's words.
 
@@ -23,6 +25,7 @@ import {
   API_BASE, CLOUDFLARE_DIR, OpsError, commitId, errorRecord, isMain, publicToken, requireEnv, runId, runMain, say, sleep, summary, writeEncryptedReport,
 } from './ops-common.mjs'
 import { PAGE_ROWS, SEARCH_TERMS } from './ops-database-copy.mjs'
+import { planMonth } from './ops-month-start.mjs'
 import { parseApplyFlag } from './ops-settings-upsert.mjs'
 
 export const TASK = 'backup-load'
@@ -35,6 +38,15 @@ const RETRIES = 30
 const STEP_BUDGET = 100
 const PROGRESS_MS = 60_000
 const CAMBODIA_MS = 7 * 3600_000
+// Measured: 457,209 records of a set took 2.75 million written rows on Turso.
+const WRITTEN_PER_RECORD = 6.1
+
+/** The address and key of the chosen database; never the other pair. */
+export function tursoFor(into) {
+  if (into === 'test') return { url: requireEnv('TURSO_TEST_DB_URL'), token: requireEnv('TURSO_TEST_AUTH_TOKEN') }
+  if (into === 'shop') return { url: requireEnv('TURSO_DB_URL'), token: requireEnv('TURSO_AUTH_TOKEN') }
+  throw new OpsError('bad-target', 'The target is test or shop.')
+}
 
 const load = createRequire(path.join(CLOUDFLARE_DIR, 'package.json'))
 
@@ -106,7 +118,7 @@ export async function bootWorld({ turso, outbound, parent = os.tmpdir(), entry =
   try {
     await migrate(await mf.getD1Database('DB'), split)
   } catch (error) {
-    await dispose()
+    await dispose().catch(() => {})
     throw error
   }
   const send = async (body) => mf.dispatchFetch('http://backup-load.local/', { method: 'POST', body: JSON.stringify(body) })
@@ -118,16 +130,6 @@ export async function bootWorld({ turso, outbound, parent = os.tmpdir(), entry =
       const response = await send({ action, ...more })
       const json = await response.json()
       return response.status === 200 ? json : { ...json, failed: true }
-    },
-    /** The last line of a long answer; `beat` lines only keep the connection open. */
-    async askLong(action) {
-      const response = await send({ action })
-      let text = ''
-      const decoder = new TextDecoder()
-      for await (const chunk of response.body) text = `${text}${decoder.decode(chunk, { stream: true })}`.split('\n').slice(-2).join('\n')
-      const last = text.trim().split('\n').pop()
-      const json = JSON.parse(last || '{}')
-      return json.done ? json.done : { ...json, failed: true }
     },
     dispose,
   }
@@ -188,17 +190,20 @@ export async function loadBackup({ world, readFile, apply, now = Date.now, pause
   const names = Object.keys(read.tables).sort()
   out.lines.push(['date of the backup, in Cambodia: {date}', { date: publicToken(dayOf(read.createdAt)) }])
   for (const name of names) out.lines.push(['table {name}: {rows} rows', { name: tableName(name), rows: read.tables[name] }])
-  out.lines.push(['tables {tables}, rows {rows}', { tables: names.length, rows: names.reduce((sum, name) => sum + read.tables[name], 0) }])
+  const records = names.reduce((sum, name) => sum + read.tables[name], 0)
+  out.lines.push(['tables {tables}, rows {rows}', { tables: names.length, rows: records }])
+  for (const name of read.lacking || []) out.lines.push(['the file lacks table {name}', { name: tableName(name) }])
   if (read.refusal) return refuse(read.refusal)
   if (read.organizations.length > 1 || read.organizationGroups.length > 1) return refuse({ error: 'organization_ids_differ' })
   if (!apply) {
     out.ok = true
+    out.lines.push(['a load writes about {rows} rows on Turso; the free month holds {month}', { rows: Math.round(records * WRITTEN_PER_RECORD), month: planMonth().written }])
     out.lines.push(['dry run: nothing was written'])
     return out
   }
 
   const started = now()
-  const loaded = await world.askLong('load')
+  const loaded = await world.ask('load')
   if (loaded.failed) return refuse(loaded)
   out.detail.load = loaded
   progress('the file is in the local database, minutes {minutes}', { minutes: Math.round((now() - started) / 60000) })
@@ -217,11 +222,19 @@ export async function loadBackup({ world, readFile, apply, now = Date.now, pause
   const created = await retried('create', { jobId, searchTerms: SEARCH_TERMS, pageRows: PAGE_ROWS })
   if (created.failed) return refuse(created)
   let outcome = 'more'
+  let stale = 0
   let told = now()
   while (outcome === 'more') {
     const step = await retried('step', { jobId, budget: STEP_BUDGET })
     if (step.failed) return refuse(step)
     outcome = step.outcome
+    // A write whose answer was given up can land before the next one. The app's runner looks again a minute later (lib/dbCopy.ts).
+    if (outcome === 'stale' && stale < RETRIES) {
+      stale += 1
+      progress('asked again after {code}, attempt {attempt}', { code: codeWord(outcome), attempt: stale })
+      await pause(60_000)
+      outcome = 'more'
+    }
     if (now() - told >= PROGRESS_MS && outcome === 'more') {
       told = now()
       const job = await world.ask('job', { jobId })
@@ -246,6 +259,26 @@ export async function loadBackup({ world, readFile, apply, now = Date.now, pause
   return out
 }
 
+/** Boots the world, runs, and deletes the local database's folder; a failed deletion is one line and changes no result. */
+export async function runInWorld(boot, run) {
+  let world = null
+  let out
+  let failure = null
+  try {
+    world = await boot()
+    out = await run(world)
+  } catch (err) {
+    failure = err
+    out = { ok: false, lines: [['stopped: {code}', { code: err instanceof OpsError ? err : 'unknown' }]], detail: {} }
+  }
+  try {
+    await world?.dispose()
+  } catch {
+    out.lines.push(['the folder of the local database was not deleted'])
+  }
+  return { out, failure }
+}
+
 /** Prints the end of a run and answers its exit code. */
 export function publish(out) {
   const end = out.lines.concat([['backup-load verdict: {verdict}', { verdict: out.ok ? 'PASS' : 'FAIL' }]])
@@ -260,23 +293,16 @@ async function main() {
   const outDir = requireEnv('OPS_OUT_DIR')
   const token = requireEnv('CLOUDFLARE_API_TOKEN')
   const accountId = requireEnv('CLOUDFLARE_ACCOUNT_ID')
-  const turso = { url: requireEnv('TURSO_DB_URL'), token: requireEnv('TURSO_MIGRATE_TOKEN') }
+  const into = requireEnv('OPS_LOAD_INTO')
+  const turso = tursoFor(into)
+  const target = into === 'shop' ? 'into the database of the shop' : 'into the test database'
   const startedAt = new Date().toISOString()
-  say('backup-load: apply {apply}', { apply })
-  let out
-  let failure = null
-  let world = null
-  try {
-    world = await bootWorld({ turso })
-    out = await loadBackup({ world, readFile: () => downloadBackup({ accountId, token, key }), apply, say })
-  } catch (err) {
-    failure = err
-    out = { ok: false, lines: [['stopped: {code}', { code: err instanceof OpsError ? err : 'unknown' }]], detail: {} }
-  } finally {
-    await world?.dispose()
-  }
+  if (into === 'shop') say('backup-load: apply {apply}, into the database of the shop', { apply })
+  else say('backup-load: apply {apply}, into the test database', { apply })
+  const { out, failure } = await runInWorld(() => bootWorld({ turso }), (world) => loadBackup({ world, readFile: () => downloadBackup({ accountId, token, key }), apply, say }))
+  out.lines.unshift([target])
   const id = runId()
-  const payload = { kind: TASK, apply, commit: commitId(), runId: id, startedAt, finishedAt: new Date().toISOString(), ok: out.ok, stop: failure ? errorRecord(failure) : null, ...out.detail }
+  const payload = { kind: TASK, apply, into, commit: commitId(), runId: id, startedAt, finishedAt: new Date().toISOString(), ok: out.ok, stop: failure ? errorRecord(failure) : null, ...out.detail }
   const report = writeEncryptedReport(outDir, `backup-load-${id}`, payload, { kind: TASK, name: apply ? 'load' : 'dry-run', commit: commitId(), runId: id, createdAt: payload.finishedAt })
   out.lines.push(['encrypted file: {bytes} bytes', { bytes: report.bytes }])
   return publish(out)

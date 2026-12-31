@@ -2276,11 +2276,18 @@ async function examineSet(env: Env, key: string, body: ReadableStream<Uint8Array
   return { reader, lifecycle, refusal: null, plan: { schema, live, setMigration, tables, emptied, later: laterAddedHandling(schema, held, emptied.all), need } }
 }
 
-/** For lib/backupLoad.ts, before it writes anything: the rows per table, the ids the accounts name, and why the set would be refused. */
+/**
+ * For lib/backupLoad.ts, before it writes anything: the rows per table, the ids the accounts name, and why the set would be
+ * refused. It takes a whole-database set only; `lacking` names the backed-up tables of this database that such a set lacks.
+ */
 export async function examineSetForLoad(env: Env, key: string) {
   const { reader, refusal, plan } = await examineSet(env, key, await openBackupStream(env, key), { toTheEnd: true, unbounded: true })
+  const held = reader.contents.columns, whole = isWholeSet(held)
+  const lacking = whole ? BACKUP_TABLES.filter((table) => !held.has(table)) : []
+  const live = lacking.length ? (await discoverRestoreSchema(env)).tables : new Set<string>()
   const named = (column: string) => [...new Set(reader.accountRows.get('users')?.rows.map((user) => user[column]).filter((id) => id != null))]
-  return { createdAt: reader.contents.createdAt, tables: Object.fromEntries(reader.tableRows), restored: plan?.tables ?? [], organizations: named('organization_id'), organizationGroups: named('organization_group_id'), refusal }
+  return { createdAt: reader.contents.createdAt, tables: Object.fromEntries(reader.tableRows), restored: plan?.tables ?? [], lacking: lacking.filter((table) => live.has(table)), organizations: named('organization_id'), organizationGroups: named('organization_group_id'),
+    refusal: refusal ?? (whole ? null : new RestoreRefusedError(RESTORE_PARTS_MISSING_CODE, RESTORE_PARTS_MISSING_TEXT, { detail: 'settings, users' })) }
 }
 
 export const RESET_TOO_LARGE_CODE = 'reset_too_large'
@@ -2386,6 +2393,9 @@ async function discoverRestoreSchema(env: Env): Promise<RestoreSchema> {
   return { tables: new Set(references.map(row => row.table_name)), references }
 }
 
+/** The app's sign of a whole-database set. */
+const isWholeSet = (tables: { has(table: string): boolean }): boolean => tables.has('settings') && tables.has('users')
+
 /**
  * Live tables a set could not hold because they did not exist when it was made (`newer`), and the ones of them its restore
  * empties. A whole-database set empties them all; a smaller one only those whose rows hang on what it restores.
@@ -2393,7 +2403,7 @@ async function discoverRestoreSchema(env: Env): Promise<RestoreSchema> {
 function tablesNewerThanSet(schema: RestoreSchema, documentTables: ReadonlySet<string>, setMigration: number | null) {
   const newer = new Set<string>(setMigration == null ? [] : BACKUP_TABLES.filter((table) =>
     schema.tables.has(table) && !documentTables.has(table) && BACKUP_TABLE_BORN[table] > setMigration))
-  if (documentTables.has('settings') && documentTables.has('users')) return { newer, emptied: newer }
+  if (isWholeSet(documentTables)) return { newer, emptied: newer }
   const restoresBundle = SALE_REPLAY_RESTORE_BUNDLE.some((table) => documentTables.has(table))
   const emptied = new Set([...newer].filter((table) => restoresBundle && (SALE_REPLAY_RESTORE_BUNDLE as readonly string[]).includes(table)))
   let size = -1

@@ -87,9 +87,10 @@
 #                 refs/heads/main. The public log carries the mode, the job id, phase names, numbers, table names,
 #                 fixed refusal codes, PASS or FAIL, and at the end whether the shop is open and the one next step; what the
 #                 Worker returned is only in the encrypted file.
-#   backup-load   a backup the app made goes into an EMPTY Turso database (TURSO_DB_URL), when Turso's own
+#   backup-load   a backup the app made goes into an EMPTY Turso database, when Turso's own
 #                 history no longer reaches back far enough and the file is too large for the Restore page.
-#                 backup_file: its name, business-os-cloudflare-<date>-<time>Z. A DRY RUN unless apply is ticked:
+#                 backup_file: its name, business-os-cloudflare-<date>-<time>Z. backup_load_into: test (a rehearsal;
+#                 TURSO_TEST_DB_URL) or shop (TURSO_DB_URL, confirm word backup-load-shop). A DRY RUN unless apply is ticked:
 #                 it reads the file and says its date and rows per table, and writes nothing. With apply, on the
 #                 runner: the app's own restore puts the file into a throw-away local D1 and the app's own copy
 #                 takes that to Turso, compares it and lifts the lock. Runs only from refs/heads/main. The public
@@ -307,6 +308,14 @@ on:
         required: false
         default: ''
         type: string
+      backup_load_into:
+        description: backup-load only - test (a rehearsal, TURSO_TEST_DB_URL) or shop (TURSO_DB_URL; the confirm word is then backup-load-shop)
+        required: true
+        default: test
+        type: choice
+        options:
+          - test
+          - shop
       month_from:
         description: month-start only - the UTC day the shop starts on Turso, YYYY-MM-DD (this week or the next)
         required: false
@@ -352,8 +361,11 @@ jobs:
         env:
           TASK: ${{ inputs.task }}
           CONFIRM: ${{ inputs.confirm }}
+          INTO: ${{ inputs.backup_load_into }}
         run: |
-          if ([string]::IsNullOrEmpty($env:CONFIRM) -or -not [string]::Equals($env:CONFIRM, $env:TASK, [System.StringComparison]::Ordinal)) {
+          $word = $env:TASK
+          if ([string]::Equals($env:TASK, 'backup-load', [System.StringComparison]::Ordinal) -and [string]::Equals($env:INTO, 'shop', [System.StringComparison]::Ordinal)) { $word = 'backup-load-shop' }
+          if ([string]::IsNullOrEmpty($env:CONFIRM) -or -not [string]::Equals($env:CONFIRM, $word, [System.StringComparison]::Ordinal)) {
             Write-Output '::error::Type the task name, exactly as chosen, in the confirm box.'
             exit 1
           }
@@ -1150,9 +1162,12 @@ jobs:
       - name: Check the confirm word
         env:
           CONFIRM: ${{ inputs.confirm }}
+          INTO: ${{ inputs.backup_load_into }}
         run: |
-          if (-not [string]::Equals($env:CONFIRM, 'backup-load', [System.StringComparison]::Ordinal)) {
-            Write-Output '::error::Type backup-load in the confirm box to run this job.'
+          $word = 'backup-load'
+          if ([string]::Equals($env:INTO, 'shop', [System.StringComparison]::Ordinal)) { $word = 'backup-load-shop' }
+          if (-not [string]::Equals($env:CONFIRM, $word, [System.StringComparison]::Ordinal)) {
+            Write-Output "::error::Type $word in the confirm box to run this job."
             exit 1
           }
 
@@ -1179,8 +1194,11 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          TURSO_DB_URL: ${{ secrets.TURSO_DB_URL }}
-          TURSO_MIGRATE_TOKEN: ${{ secrets.TURSO_MIGRATE_TOKEN }}
+          TURSO_DB_URL: ${{ inputs.backup_load_into == 'shop' && secrets.TURSO_DB_URL || '' }}
+          TURSO_AUTH_TOKEN: ${{ inputs.backup_load_into == 'shop' && secrets.TURSO_AUTH_TOKEN || '' }}
+          TURSO_TEST_DB_URL: ${{ inputs.backup_load_into == 'test' && secrets.TURSO_TEST_DB_URL || '' }}
+          TURSO_TEST_AUTH_TOKEN: ${{ inputs.backup_load_into == 'test' && secrets.TURSO_TEST_AUTH_TOKEN || '' }}
+          OPS_LOAD_INTO: ${{ inputs.backup_load_into }}
           OPS_BACKUP_FILE: ${{ inputs.backup_file }}
           OPS_APPLY: ${{ inputs.apply }}
           WRANGLER_WRITE_LOGS: 'false'

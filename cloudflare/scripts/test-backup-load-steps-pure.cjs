@@ -8,7 +8,10 @@ const fs = require('node:fs')
 const Module = require('node:module')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
-const { migrated, permitted } = require('./harness/db_copy_world.cjs')
+const { migrated, permitted, TOKEN, TURSO_URL } = require('./harness/db_copy_world.cjs')
+const { createFakeHranaServer } = require('./harness/fake_hrana_server.cjs')
+const { d1Over } = require('./harness/db_backend_world.cjs')
+const { bundleRoutes, openWorld } = require('./harness/restore_world.cjs')
 
 const ROOT = path.resolve(__dirname, '..')
 const READ = { createdAt: '2026-12-28T18:30:00.000Z', tables: { customers: 3, sales: 2 }, restored: ['customers', 'sales'], organizations: [1], organizationGroups: [1], refusal: null }
@@ -27,11 +30,11 @@ function fake({ read = READ, local = READ.tables, empty = [true, true], steps = 
       if (answers[action]?.length) return answers[action].shift()
       if (action === 'target') return { empty: emptiness.shift() }
       if (action === 'read') return read
+      if (action === 'load') return { ...read, local }
       if (action === 'step') return { outcome: outcomes.shift() }
       if (action === 'job') return finished
       return {}
     },
-    async askLong() { asked.push('load'); return { ...read, local } },
   }
 }
 
@@ -87,6 +90,41 @@ async function main() {
   assert.deepEqual([broken.out.ok, broken.code, broken.asked.includes('lift')], [false, 'internal', false])
   console.log('PASS a lost answer is asked again; any other error stops')
 
+  // A write that lands late makes one step answer stale: look again a minute later, as the app's runner does, not for ever.
+  const waited = []
+  const later = fake({ steps: ['more', 'stale', 'stale', 'verified'] })
+  const went = await tool.loadBackup({ world: later, apply: true, pause: async (ms) => { waited.push(ms) }, readFile: async () => new Uint8Array(3) })
+  assert.deepEqual([went.ok, waited], [true, [60_000, 60_000]], JSON.stringify(went.detail.refusal))
+  const always = fake({ steps: Array(40).fill('stale') })
+  const gave = await run(always)
+  assert.deepEqual([gave.out.ok, gave.code, always.asked.filter((action) => action === 'step').length], [false, 'stale', 31])
+  console.log('PASS a stale step waits and goes on, at most 30 times')
+
+  const lines = (out) => out.lines.map(([template, values = {}]) => template.replace(/\{(\w+)\}/g, (_, name) => {
+    const value = values[name]
+    return value && typeof value === 'object' ? Object.getOwnPropertySymbols(value).map((symbol) => value[symbol]).join('') : String(value)
+  }))
+  const estimate = 'a load writes about 31 rows on Turso; the free month holds 10000000'
+  assert.ok(lines((await run(fake(), false)).out).includes(estimate), 'a dry run says what a load will write: records x 6.1')
+  console.log('PASS a dry run says the rows a load writes on Turso')
+
+  // The folder of the local database that cannot be deleted does not replace the result.
+  for (const ok of [true, false]) {
+    const done = await tool.runInWorld(async () => ({ dispose: async () => { throw new Error('EBUSY') } }), async () => ({ ok, lines: [['done']], detail: {} }))
+    assert.deepEqual([done.out.ok, done.failure, lines(done.out)], [ok, null, ['done', 'the folder of the local database was not deleted']])
+  }
+  const stopped = await tool.runInWorld(async () => ({ dispose: async () => { throw new Error('EBUSY') } }), async () => { throw new Error('first') })
+  assert.deepEqual([stopped.out.ok, stopped.failure.message], [false, 'first'])
+  console.log('PASS a failed clean-up is one line; the result stays')
+
+  Object.assign(process.env, { TURSO_DB_URL: 'libsql://shop', TURSO_AUTH_TOKEN: 'shop-key', TURSO_TEST_DB_URL: 'libsql://test', TURSO_TEST_AUTH_TOKEN: 'test-key' })
+  assert.deepEqual(tool.tursoFor('test'), { url: 'libsql://test', token: 'test-key' })
+  assert.deepEqual(tool.tursoFor('shop'), { url: 'libsql://shop', token: 'shop-key' })
+  assert.throws(() => tool.tursoFor(''), (error) => error.code === 'bad-target')
+  delete process.env.TURSO_TEST_DB_URL
+  assert.throws(() => tool.tursoFor('test'), (error) => error.code === 'missing-environment', 'a rehearsal never takes the shop\'s pair')
+  console.log('PASS test and shop each take their own pair')
+
   assert.equal(tool.dayOf('2026-12-28T18:30:00.000Z'), '2026-12-29')
   assert.equal(tool.backupKeyOf('business-os-cloudflare-20261229-183000Z.json'), 'backups/cloudflare/business-os-cloudflare-20261229-183000Z.json')
   for (const bad of ['', '../x', 'backups/cloudflare/business-os-cloudflare-20261229-183000Z', 'business-os-cloudflare-20261229-183000Z/state']) assert.throws(() => tool.backupKeyOf(bad), bad)
@@ -129,7 +167,69 @@ async function main() {
     .filter((table) => !/^CREATE VIRTUAL/i.test(table.sql) && !/_fts/.test(table.name) && fresh.prepare(`SELECT 1 FROM "${table.name}" LIMIT 1`).get()).map((table) => table.name).sort()
   assert.deepEqual(holding, ['audit_logs', 'd1_migrations', 'imported_sale_stock_skip_guard_0235', 'inventory_population_token', 'loyalty_points_reset_log', 'organization_groups', 'organizations', 'settings', 'system_flags'])
   console.log('PASS the tables a fresh database seeds are the ones looked at for a loaded shop')
-  assert.ok(fs.existsSync(path.join(ROOT, 'src', 'lib', 'backupLoad.ts')))
+
+  await wholeSets(tool, module_.exports.default, lines)
+  await liftedBefore(module_.exports.default)
+}
+
+/** The tool's own Worker file over node:sqlite, given one file. */
+const entryWorld = (entry, db, bytes) => {
+  const env = { DB: d1Over(db), FILE: { fetch: async () => new Response(bytes, { headers: { 'x-size': String(bytes.length) } }) } }
+  return { put() {}, async ask(action) { return (await entry.fetch(new Request('http://x.local/', { method: 'POST', body: JSON.stringify({ action }) }), env)).json() } }
+}
+
+/** Sets the app itself writes: only a whole one is loaded, and a whole one that lacks a table says so. */
+async function wholeSets(tool, entry, lines) {
+  const lib = (await bundleRoutes()).backupLib
+  const world = openWorld({ planTier: 'free' })
+  const local = migrated()
+  const bytesOf = async (made) => Buffer.from(await new Response((await world.env.ASSETS.get(made.key)).body).arrayBuffer())
+  const tryOut = async (bytes, apply) => {
+    const asked = entryWorld(entry, local, bytes)
+    const out = await tool.loadBackup({ world: { ...asked, ask: async (action) => (action === 'target' ? { empty: true } : asked.ask(action)) }, apply, readFile: async () => bytes })
+    return { out, said: lines(out) }
+  }
+  const lacks = (said) => said.filter((line) => line.startsWith('the file lacks table '))
+
+  for (const tables of [['customers', 'action_history', 'audit_logs'], ['settings'], ['users']]) {
+    const bytes = await bytesOf(await lib.createSectionBackup(world.env, tables, 'manual'))
+    for (const apply of [true, false]) {
+      const { out } = await tryOut(bytes, apply)
+      assert.deepEqual([out.ok, out.detail.refusal?.code], [false, 'restore_parts_missing'], `${tables} apply ${apply}`)
+    }
+  }
+  console.log('PASS a file without settings and users is refused, in the dry run too')
+
+  const full = await bytesOf(await lib.createCloudflareBackup(world.env, 'manual'))
+  const whole = await tryOut(full, false)
+  assert.deepEqual([whole.out.ok, lacks(whole.said)], [true, []], JSON.stringify(whole.out.detail.refusal))
+  const document = JSON.parse(full.toString('utf8'))
+  assert.equal(document.tables.ai_provider_configs.rows.length, 0)
+  delete document.tables.ai_provider_configs
+  document.summary.tableCount -= 1
+  const { r2, summary, ...rest } = document
+  const older = await tryOut(Buffer.from(JSON.stringify({ ...rest, r2, summary })), false)
+  assert.deepEqual([older.out.ok, lacks(older.said)], [true, ['the file lacks table ai_provider_configs']], JSON.stringify(older.out.detail.refusal))
+  console.log('PASS a whole set that lacks a table is taken, and the table is named')
+}
+
+/** The lock's removal was saved and its answer lost: asked again, there is no lock left and that counts as lifted. */
+async function liftedBefore(entry) {
+  const server = createFakeHranaServer({ token: TOKEN })
+  server.db.exec('CREATE TABLE system_flags(key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)')
+  const env = { DB: d1Over(migrated()), TURSO_DB_URL: TURSO_URL, TURSO_AUTH_TOKEN: TOKEN }
+  const real = globalThis.fetch
+  globalThis.fetch = (input, init) => server.fetch(String(input?.url ?? input), init)
+  const lift = async () => (await entry.fetch(new Request('http://x.local/', { method: 'POST', body: JSON.stringify({ action: 'lift', jobId: 'job-1' }) }), env)).json()
+  try {
+    assert.deepEqual(await lift(), {})
+    server.db.prepare("INSERT INTO system_flags(key, value) VALUES ('maintenance', ?)").run(JSON.stringify({ mode: 'database-move', token: 't', jobId: 'another', direction: 'to-turso' }))
+    assert.equal((await lift()).error, 'not_locked', 'a lock that stays is not lifted')
+  } finally {
+    globalThis.fetch = real
+    server.close()
+  }
+  console.log('PASS a lift asked again after a lost answer is done; a lock of another job is not')
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1 })

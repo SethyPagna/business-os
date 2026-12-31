@@ -56,7 +56,26 @@ export function parseMonthInput({ month_from: from, month_read: read, month_writ
   return { from, read: r, written: w }
 }
 
-export const monthValue = (start) => JSON.stringify({ marginPercent: MARGIN_PERCENT, start: { from: start.from, read: start.read, written: start.written }, eachMonth: EACH_MONTH })
+/** The new row; `kept` is what the stored one holds besides the start, and it wins over the job's own figures. */
+export const monthValue = (start, kept = {}) => JSON.stringify({ marginPercent: MARGIN_PERCENT, start: { from: start.from, read: start.read, written: start.written }, eachMonth: EACH_MONTH, ...kept })
+
+function keptOf(stored) {
+  try {
+    const row = JSON.parse(stored)
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return {}
+    const { start, ...kept } = row
+    return kept
+  } catch { return {} }
+}
+
+/** One line with the names of the kept fields that differ from the job's own. */
+function keptLine(kept) {
+  const own = { marginPercent: MARGIN_PERCENT, eachMonth: EACH_MONTH }
+  const names = Object.keys(kept).filter((name) => JSON.stringify(kept[name]) !== JSON.stringify(own[name])).slice(0, 8)
+  if (!names.length) return null
+  const values = Object.fromEntries(names.map((name, at) => [`n${at}`, publicToken(/^[A-Za-z]{1,20}$/.test(name) ? name : 'unknown')]))
+  return [`kept from the row: ${names.map((_, at) => `{n${at}}`).join(', ')}`, values]
+}
 
 const sqlText = (value) => `'${String(value).replace(/'/g, "''")}'`
 export const READ_SQL = `SELECT value FROM system_flags WHERE key = '${KEY}'`
@@ -65,7 +84,7 @@ export function buildBatch({ stored, value, context }) {
   const details = sqlText(JSON.stringify({ source: 'ops', task: TASK, run_id: context.runId, commit: context.commit }))
   const open = "NOT EXISTS (SELECT 1 FROM system_flags WHERE key = 'maintenance')"
   return [
-    `INSERT INTO system_flags (key, value, updated_at) SELECT '${KEY}', ${sqlText(value)}, CURRENT_TIMESTAMP WHERE ${open} ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP WHERE system_flags.value = ${stored === null ? 'NULL' : sqlText(stored)} AND ${open}`,
+    `INSERT INTO system_flags (key, value, updated_at) SELECT '${KEY}', ${sqlText(value)}, CURRENT_TIMESTAMP WHERE ${open} ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP WHERE system_flags.value = ${stored === null ? 'NULL' : sqlText(stored)}`,
     `INSERT INTO audit_logs (user_id, user_name, action, entity, entity_id, details, table_name, record_id, old_value, new_value, device_name, device_tz) SELECT NULL, ${sqlText(ACTOR)}, 'database_month_set', '${KEY}', '${KEY}', ${details}, '${KEY}', '${KEY}', ${stored === null ? 'NULL' : sqlText(stored)}, ${sqlText(value)}, NULL, NULL WHERE changes() = 1`,
     "SELECT CASE WHEN changes() = 1 THEN 1 ELSE json_extract('[1]', '$[month_start_conflict]') END",
   ].map((statement) => `${statement};`).join('\n')
@@ -101,12 +120,15 @@ export async function runTask({ apply, inputs, d1, context, now = Date.now(), pl
     return v.rows[0]?.value ?? null
   }
   report.stored = await read()
-  report.value = monthValue(start)
+  const kept = keptOf(report.stored)
+  report.value = monthValue(start, kept)
   const old = startOf(report.stored)
   if (old) lines.push(['before: from {from}, read {read}, written {written}', { from: day(old.from), read: old.read, written: old.written }])
   else if (report.stored === null) lines.push(['before: no figures'])
   else lines.push(['before: figures that cannot be read'])
   lines.push(['asked: from {from}, read {read}, written {written}', { from: day(start.from), read: start.read, written: start.written }])
+  const keeping = keptLine(kept)
+  if (keeping) lines.push(keeping)
   if (report.stored === report.value) {
     lines.push(['nothing changed: these figures are already there'])
     return end(true)

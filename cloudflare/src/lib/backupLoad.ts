@@ -72,24 +72,13 @@ async function lockLocal(env: Env, jobId: string): Promise<void> {
 async function lift(env: Env, jobId: string): Promise<void> {
   const turso = guardEnvDatabases({ ...env, DB_BACKEND: 'libsql' }) as Env
   await rotateDataEpoch(turso)
-  if (!await endDatabaseMove(turso, jobId, COPY_JOB_TABLE)) throw new CopyRefusal('not_locked')
+  if (await endDatabaseMove(turso, jobId, COPY_JOB_TABLE)) return
+  // No lock row is left when an earlier ask lifted it and its answer was lost.
+  if (await turso.DB.prepare("SELECT 1 FROM system_flags WHERE key = 'maintenance'").first()) throw new CopyRefusal('not_locked')
 }
 
 const codeOf = (error: unknown): string => (error instanceof CopyRefusal || error instanceof RestoreRefusedError || error instanceof SqlError ? error.code : 'internal')
 const failure = (error: unknown) => ({ error: codeOf(error), detail: error instanceof Error ? error.message : String(error) })
-
-/** A load can take longer than the caller waits for the first byte, so it answers in lines and shows a sign of life. */
-function inLines(work: () => Promise<Record<string, unknown>>): Response {
-  const encoder = new TextEncoder()
-  return new Response(new ReadableStream({
-    async start(controller) {
-      const line = (value: unknown) => controller.enqueue(encoder.encode(`${JSON.stringify(value)}\n`))
-      const beat = setInterval(() => line({ beat: true }), 20_000)
-      try { line({ done: await work() }) } catch (error) { line(failure(error)) } finally { clearInterval(beat) }
-      controller.close()
-    },
-  }))
-}
 
 interface Ask { action: string; jobId?: string; searchTerms?: string[]; pageRows?: number; budget?: number }
 
@@ -100,7 +89,7 @@ export default {
     const env: Env = { ...bindings, ASSETS: fileBucket(bindings.FILE) }
     const ask = await request.json<Ask>()
     try {
-      if (ask.action === 'load') return inLines(() => load(env))
+      if (ask.action === 'load') return Response.json(await load(env))
       if (ask.action === 'read') {
         const { refusal, ...read } = await examineSetForLoad(env, LOAD_KEY)
         return Response.json({ ...read, refusal: refusal ? failure(refusal) : null })

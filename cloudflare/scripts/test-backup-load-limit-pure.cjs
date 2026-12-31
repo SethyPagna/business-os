@@ -5,6 +5,7 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
+const ts = require('typescript')
 const { bundleRoutes, openWorld, PASSWORD } = require('./harness/restore_world.cjs')
 
 const SRC = path.resolve(__dirname, '..', 'src')
@@ -12,6 +13,17 @@ const customerNumber = (id) => `INSERT INTO customers(id,name,phone) VALUES(${id
 
 const sources = (folder) => fs.readdirSync(folder, { withFileTypes: true }).flatMap((entry) =>
   (entry.isDirectory() ? sources(path.join(folder, entry.name)) : entry.name.endsWith('.ts') ? [path.join(folder, entry.name)] : []))
+
+/** True when the file passes restoreCloudflareBackup its sixth argument, the one past the limit, however the call is laid out. */
+function passesUnbounded(file, text) {
+  let found = false
+  const visit = (node) => {
+    if (ts.isCallExpression(node) && /(^|\.)restoreCloudflareBackup$/.test(node.expression.getText()) && node.arguments.length > 5) found = true
+    ts.forEachChild(node, visit)
+  }
+  visit(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true))
+  return found
+}
 
 async function main() {
   const routes = await bundleRoutes()
@@ -38,7 +50,7 @@ async function main() {
     const name = path.relative(SRC, file).split(path.sep).join('/')
     const text = fs.readFileSync(file, 'utf8')
     // The last argument of a restore, and the reading that has no limit.
-    if (name !== 'lib/backup.ts' && (/\bexamineSetForLoad\b/.test(text) || /(?<!function )\brestoreCloudflareBackup\([^\n]*,\s*true\s*\)/.test(text))) callers.push(name)
+    if (name !== 'lib/backup.ts' && (/\bexamineSetForLoad\b/.test(text) || passesUnbounded(file, text))) callers.push(name)
     if (name !== 'lib/backupLoad.ts') assert.ok(!/from '\.+\/(lib\/)?backupLoad'/.test(text), `${name} imports the tool`)
   }
   assert.deepEqual(callers, ['lib/backupLoad.ts'])
