@@ -13,6 +13,10 @@ const ONLY_WHILE_IT_RUNS = {
   restore_backup_failed: 'the store refused the backup of the present data (test-restore-saves-present-data-pure.cjs)',
   restore_data_changed: 'somebody saved between that backup and the delete (test-restore-saves-present-data-pure.cjs)',
 }
+/** Said only by the load into an empty database: the page leaves a set's marks alone. */
+const ONLY_THE_LOAD = {
+  restore_marks_differ: 'a part of the marks is lost or unreadable (test-backup-load-marks-pure.cjs)',
+}
 const FOLDER = 'backups/cloudflare/'
 
 async function main() {
@@ -78,7 +82,7 @@ async function main() {
 
   const known = [...fs.readFileSync(path.join(__dirname, '..', 'src/lib/backup.ts'), 'utf8').matchAll(/export const RESTORE_\w+_CODE = '(\w+)'/g)].map((match) => match[1])
   assert.ok(known.length > 8)
-  assert.deepEqual(known.filter((code) => !CASES[code] && !ONLY_WHILE_IT_RUNS[code]), [], 'a reason without a case here')
+  assert.deepEqual(known.filter((code) => !CASES[code] && !ONLY_WHILE_IT_RUNS[code] && !ONLY_THE_LOAD[code]), [], 'a reason without a case here')
 
   const packs = ['en', 'km'].map((lang) => JSON.parse(fs.readFileSync(path.join(__dirname, '../../frontend/src/lang', `${lang}.json`), 'utf8')))
   const ask = (sourceDir, extra) => world.request(routes.backups, 'POST', '/', { type: 'import-folder', sourceDir, currentPassword: PASSWORD, ...extra }, { limit: 1000 })
