@@ -21,4 +21,10 @@ for (const gone of [0, null]) {
   const [line] = repricePromotionCartLines([reviewed], [], 4100, 1).cart
   assert.deepEqual([line.price_mode, line.applied_price_usd, line.total_usd], ['selling', 10, 20], 'the basket shows it as sold at the selling price')
 }
+// A price that runs today comes before the selling price, as everywhere in the till.
+const onOffer = { ...inBasket, pricing_product: { id: 7, selling_price_usd: 10, wholesale_price_usd: 0, discount_enabled: 1, discount_type: 'percent', discount_percent: 20 } }
+const offered = quoteSaleCartLines([onOffer], [], 4100).get('a')!
+assert.deepEqual([offered.pricing_source, offered.total_usd], ['promotion', 16])
+assert.equal(repricePromotionCartLines([onOffer], [], 4100, 1).cart[0].price_mode, 'promotion')
+assert.equal(quoteSaleCartLines([{ ...onOffer, price_mode: 'selling' }], [], 4100).get('a')!.total_usd, 20, 'a line the cashier put at the selling price stays there')
 console.log('PASS a riel-only wholesale price never sells a line at $0')

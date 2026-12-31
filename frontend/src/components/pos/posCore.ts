@@ -615,7 +615,7 @@ export function quoteSaleCartLines(cart: readonly ProductRecord[], rules: readon
     const record = item as Record<string, unknown>
     const product = record.pricing_product && typeof record.pricing_product === 'object' ? record.pricing_product as Record<string, unknown> : record
     const explicit = record.selling_price_input_usd
-    const source: PricingSource = explicit != null ? 'manual' : record.price_mode === 'promotion' ? 'promotion' : record.price_mode === 'wholesale' && hasWholesalePrice(product as ProductRecord) ? 'wholesale' : 'selling'
+    const source: PricingSource = explicit != null ? 'manual' : record.price_mode === 'promotion' ? 'promotion' : record.price_mode === 'wholesale' ? 'wholesale' : 'selling'
     return { line_key: getCartLineId(item), source, product: { ...capturePricingProduct({ ...product, id: Number(record.id) }),
       selling_price_usd: sellingPriceCeilCent(Number(product.selling_price_usd)),
       wholesale_price_usd: product.wholesale_price_usd == null ? null : sellingPriceCeilCent(Number(product.wholesale_price_usd)) },
@@ -626,6 +626,13 @@ export function quoteSaleCartLines(cart: readonly ProductRecord[], rules: readon
   const pool: CapturedPricingPool = { version: 1, pool_key: 'client-quote', evaluation_time: new Date(now instanceof Date ? now.getTime() : now).toISOString(), exchange_rate: exchangeRate, rules: rules.map(capturePricingRule), lines }
   // A new basket: a fixed discount over a line's price is refused here, as the Worker will on save.
   const quantities = Object.fromEntries(cart.map(item => [getCartLineId(item), Number((item as Record<string, unknown>).quantity)]))
+  // A wholesale price that was taken away: the line goes to the price of today's promotion, or to the selling price when none runs.
+  const withoutPrice = lines.filter(line => line.source === 'wholesale' && !hasWholesalePrice(line.product as ProductRecord))
+  if (withoutPrice.length) {
+    for (const line of withoutPrice) line.source = 'promotion'
+    const promoted = evaluateCapturedPricingPool(pool, quantities, { refuseOversizedFixed: true })
+    for (const line of withoutPrice) if (!promoted.get(line.line_key)!.product_discount_usd) line.source = 'selling'
+  }
   const amounts = evaluateCapturedPricingPool(pool, quantities, { refuseOversizedFixed: true })
   const offByHand = takenOffByHand(pool, quantities, amounts)
   return new Map(lines.map(line => {
@@ -661,7 +668,7 @@ export function repricePromotionCartLines(
         manual_discount_khr: multiplyMoney4(divideMoney4(quote.manual_discount_usd, qty), exchangeRate),
         total_usd: quote.total_usd, total_khr: quote.total_khr,
         // Its wholesale price was taken away: the line shows what it is sold at.
-        ...(quote.pricing_source === 'selling' && item?.price_mode === 'wholesale' ? { price_mode: 'selling' } : {}),
+        ...(item?.price_mode === 'wholesale' && ['promotion', 'selling'].includes(quote.pricing_source) ? { price_mode: quote.pricing_source } : {}),
       }
       if (Object.entries(fields).every(([key, value]) => Object.is((item as Record<string, unknown>)[key], value))) return item
       changed = true
