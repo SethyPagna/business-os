@@ -10,6 +10,8 @@ const HISTORY = 60
 const CUSTOMERS = 40
 const ADMIN_ID = 901
 const CLERK_IDS = [902, 903, 904, 905]
+/** The read switches of the live shop. */
+const SWITCHES = { ic_simple: 'on', ic_wired: 'on', ic_lot_counts: 'on', report_atomic: 'on', report_atomic_long: 'on', catalog_ranked_scope: 'on', products_typed_order_js: 'on', ledger_filter_sets: 'on', web_list: 'on', list_walk: 'on', governor: 'shadow:0.1' }
 const KHMER = ['ក្រែម', 'ម្សៅ', 'សាប៊ូ', 'ទឹកអប់']
 
 const KINDS = ['Cream', 'Powder', 'Soap', 'Perfume']
@@ -58,6 +60,7 @@ function shopSql({ passwordHash, permissionKeys, today = new Date() }) {
       sales.map((s) => `(${s.id}, ${s.item.id}, ${text(s.item.name)}, ${s.quantity}, ${s.item.price}, ${s.item.price * 4000}, 2, ${s.item.price * s.quantity}, ${s.item.price * s.quantity * 4000}, 1, ${s.item.batch})`)),
     ...rows("INSERT INTO sale_payment_events(event_id, sale_id, direction, origin, payment_method, payment_details, amount_paid_usd, exchange_rate, received_at, branch_id, cashier_id, cashier_name)",
       sales.map((s) => `('speed-${s.id}', ${s.id}, 'in', 'checkout', 'Cash', '[]', ${s.item.price * s.quantity}, 4000, '${at(s.back)}', 1, ${ADMIN_ID}, 'Speed ${ADMIN_ID}')`)),
+    `INSERT OR REPLACE INTO system_flags(key, value) VALUES ('read_switches', ${text(JSON.stringify({ epoch: 1, switches: SWITCHES }))})`,
     "DELETE FROM system_flags WHERE key = 'core_invariants_build'",
     "DELETE FROM system_flags WHERE key = 'stock_transaction_permit'",
   ]
@@ -72,4 +75,4 @@ function shopStatements(password) {
   return shopSql({ passwordHash: require('bcryptjs').hashSync(password, 10), permissionKeys: CLERK_KEYS })
 }
 
-module.exports = { shopSql, shopStatements, products, deviceOf, CLERK_KEYS, ADMIN_ID, CLERK_IDS, STOCK, PRODUCTS, KHMER }
+module.exports = { SWITCHES, shopSql, shopStatements, products, deviceOf, CLERK_KEYS, ADMIN_ID, CLERK_IDS, STOCK, PRODUCTS, KHMER }

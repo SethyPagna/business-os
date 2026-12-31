@@ -1,8 +1,9 @@
-# Speed of the app on Turso through a throw-away Worker placed like the shop's (cloudflare/scripts/speed/).
-# It makes the Worker and what it needs, sees it reach the Turso TEST database, and only then fills that database with a
-# made-up shop: a start that fails costs no rows. It measures, then removes all of it and empties the test database, whatever
-# happened.
-# Starts by pushing a branch named lane/turso-go-r4-*; a branch named lane/turso-go-r4-clean-* only removes.
+# Speed of the app on Turso beside the same app on a D1 made for this run, through two throw-away Workers placed like the
+# shop's (cloudflare/scripts/speed/). It makes the Workers and what they need, sees each reach its database, and only then
+# fills the Turso TEST database with a made-up shop: a start that fails costs no rows. The shop goes on to the D1, both are
+# measured in turn, then all of it is removed and the test database emptied, whatever happened.
+# Starts by pushing a branch named lane/turso-go-r4-*; a branch named lane/turso-go-r4-clean-* only removes, and
+# lane/turso-go-r4-clean-d1-<id> also removes the D1 with that id when a run could not (its log says the id).
 # Held to these rules by cloudflare/scripts/test-turso-speed-workflow-pure.cjs.
 name: Turso speed
 
@@ -32,7 +33,7 @@ jobs:
     runs-on: windows-latest
     # The Cloudflare token and account are secrets of this environment; its reviewer starts the run.
     environment: production
-    timeout-minutes: 90
+    timeout-minutes: 150
     defaults:
       run:
         shell: pwsh
@@ -85,7 +86,7 @@ jobs:
             "$name=$value" >> $env:GITHUB_ENV
           }
 
-      - name: Make the Worker and see it reach the empty test database
+      - name: Make the Workers and see them reach their empty databases
         if: ${{ env.MEASURE == 'yes' }}
         working-directory: cloudflare
         env:
@@ -98,7 +99,9 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           node scripts/speed/deploy.cjs deploy
           if ($LASTEXITCODE) { exit 1 }
-          Get-Content $env:GITHUB_ENV | Where-Object { $_ -like 'SPEED_URL=*' } | Select-Object -Last 1 | ForEach-Object { $env:SPEED_URL = $_.Substring(10) }
+          foreach ($name in 'SPEED_URL', 'SPEED_D1_URL') {
+            Get-Content $env:GITHUB_ENV | Where-Object { $_ -like "$name=*" } | Select-Object -Last 1 | ForEach-Object { [Environment]::SetEnvironmentVariable($name, $_.Substring($name.Length + 1)) }
+          }
           node scripts/speed/measure.cjs start
 
       - name: Fill the test database with the made-up shop
@@ -107,22 +110,29 @@ jobs:
         env:
           COPY_TARGET: real
           COPY_RUN: fill
-          REHEARSAL_MAX_ROWS_READ: 1500000
+          REHEARSAL_MAX_ROWS_READ: 600000
           REHEARSAL_MAX_ROWS_WRITTEN: 30000
           REHEARSAL_RESULTS_DIR: ${{ runner.temp }}/speed-results
           TURSO_TEST_DB_URL: ${{ secrets.TURSO_TEST_DB_URL }}
           TURSO_TEST_AUTH_TOKEN: ${{ secrets.TURSO_TEST_AUTH_TOKEN }}
         run: node scripts/test-db-copy-native.cjs
 
+      - name: Bring the made-up shop to the D1
+        if: ${{ env.MEASURE == 'yes' }}
+        working-directory: cloudflare
+        timeout-minutes: 20
+        run: node scripts/speed/measure.cjs copy
+
       - name: Measure
         if: ${{ env.MEASURE == 'yes' }}
         working-directory: cloudflare
+        timeout-minutes: 80
         env:
           SPEED_RESULTS_DIR: ${{ runner.temp }}/speed-results
           SPEED_FILLED: ${{ runner.temp }}/speed-results/rehearsal-fill.json
         run: node scripts/speed/measure.cjs
 
-      - name: Remove the Worker and everything it made
+      - name: Remove the Workers and everything the run made
         if: ${{ always() }}
         working-directory: cloudflare
         env:
@@ -136,7 +146,7 @@ jobs:
         env:
           COPY_TARGET: real
           COPY_RUN: empty
-          REHEARSAL_MAX_ROWS_READ: 1500000
+          REHEARSAL_MAX_ROWS_READ: 600000
           REHEARSAL_MAX_ROWS_WRITTEN: 30000
           REHEARSAL_RESULTS_DIR: ${{ runner.temp }}/speed-results
           TURSO_TEST_DB_URL: ${{ secrets.TURSO_TEST_DB_URL }}

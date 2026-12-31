@@ -1,8 +1,10 @@
 'use strict'
-// Makes, deploys and removes the throw-away speed Worker and everything it needs. Run only by the turso-speed workflow.
-//   node scripts/speed/deploy.cjs make      a KV namespace and an R2 bucket
-//   node scripts/speed/deploy.cjs deploy    the Worker, on the Turso test database
+// Makes, deploys and removes the two throw-away speed Workers and everything they need. Run only by the turso-speed workflow.
+//   node scripts/speed/deploy.cjs make      a KV namespace for each Worker, an R2 bucket, and an empty D1 of this run's own
+//   node scripts/speed/deploy.cjs deploy    the same code twice: on the Turso test database, and on that D1
 //   node scripts/speed/deploy.cjs remove    everything above; safe to run again, and alone
+// The D1 is deleted by the id Cloudflare gave this run when it made it, never by a name from a list. A run that lost the id
+// (its log says it) is cleaned up by pushing lane/turso-go-r4-clean-d1-<id>. An id of a shop is refused before anything else.
 // Of wrangler's own output only the reason of a failure is printed, masked: the rest carries ids and the account's address.
 const fs = require('node:fs')
 const os = require('node:os')
@@ -10,10 +12,14 @@ const path = require('node:path')
 const { spawnSync } = require('node:child_process')
 
 const NAME = 'business-os-turso-speed'
-const NAMES = { bucket: `${NAME}-files`, kv: `${NAME}-cache` }
+/** The two Workers: the first on Turso, the second on the D1. Each keeps its own answers. */
+const WORKERS = { turso: NAME, d1: `${NAME}-d1` }
+const NAMES = { bucket: `${NAME}-files`, kvTurso: `${NAME}-cache`, kvD1: `${NAME}-d1-cache` }
 const HERE = __dirname
 const TEMPLATE = path.join(HERE, 'wrangler.speed.toml')
-const CONFIG = path.join(HERE, 'wrangler.speed.generated.toml')
+const CONFIGS = { turso: path.join(HERE, 'wrangler.speed.generated.toml'), d1: path.join(HERE, 'wrangler.speed-d1.generated.toml') }
+/** The D1 this run made: { id, name }. */
+const MADE_D1 = path.join(HERE, 'speed-d1.generated.json')
 
 /**
  * Every run starts in an empty folder outside the repository: started inside it, a command without `-c` would look
@@ -66,33 +72,101 @@ const found = (step, out, pattern) => {
   return value
 }
 
-/** The template with this run's cache. */
-const configOf = (template, kvId) => template.replace('__KV_ID__', kvId)
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+const D1_NAME = new RegExp(`^${NAME}-d1-\\d+$`)
 
-/** The publish names the database; no config file of this repository does. */
-const publishArgs = () => ['deploy', '-c', CONFIG, '--var', 'DB_BACKEND:libsql']
+/** Every D1 id a config of the repository names: the shops' own. */
+function shopDatabases() {
+  const root = path.join(HERE, '..', '..')
+  const ids = fs.readdirSync(root).filter((name) => /^wrangler.*\.toml$/.test(name))
+    .flatMap((name) => [...fs.readFileSync(path.join(root, name), 'utf8').matchAll(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi)].map((match) => match[0].toLowerCase()))
+  if (!ids.length) throw new Error('the shop database ids could not be read: nothing is done to any D1')
+  return new Set(ids)
+}
 
-function make() {
-  const kvId = found('cache', must('cache', ['kv', 'namespace', 'create', NAMES.kv]), /\bid"?\s*[=:]\s*"([0-9a-f]{32})"/i)
+function refuseShopDatabase(id) {
+  if (!UUID.test(id)) throw new Error('this is not the id of a D1: nothing is done')
+  if (shopDatabases().has(id)) throw new Error('this id belongs to a shop: nothing is done')
+}
+
+/** One question to Cloudflare's D1 address. 404 is an answer, every other refusal ends the run with its reason. */
+async function d1Api(method, rest, body, ask = fetch) {
+  const response = await ask(`https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/d1/database${rest}`, {
+    method, signal: AbortSignal.timeout(60_000), headers: { authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}`, 'content-type': 'application/json' },
+    ...(body ? { body: JSON.stringify(body) } : {}) })
+  const answer = await response.json().catch(() => null)
+  if (response.status === 404) return null
+  if (!response.ok || !answer?.success) throw new Error(`D1 ${method} refused: ${response.status} ${masked(String(answer?.errors?.[0]?.message ?? 'no reason')).slice(0, 200)}`)
+  return answer.result
+}
+
+async function makeD1(run, ask) {
+  const name = `${WORKERS.d1}-${run}`
+  if (!D1_NAME.test(name)) throw new Error('the D1 of a run is named with the number of the run')
+  const made = await d1Api('POST', '', { name, primary_location_hint: 'apac' }, ask)
+  const id = String(made?.uuid ?? '')
+  refuseShopDatabase(id)
+  if (made.name !== name) throw new Error('Cloudflare answered with another D1: nothing is done to it')
+  fs.writeFileSync(MADE_D1, JSON.stringify({ id, name }))
+  console.log(`D1 made: ${name}, id ${id}`)
+  return { id, name }
+}
+
+/** Deletes one D1 by its id, after Cloudflare says that this id carries the name of a speed run. */
+async function deleteD1(id, ask) {
+  refuseShopDatabase(id)
+  const found = await d1Api('GET', `/${id}`, undefined, ask)
+  if (!found) return console.log('D1: not there')
+  if (found.uuid !== id || !D1_NAME.test(found.name)) throw new Error('this D1 is not of a speed run: it is left alone')
+  await d1Api('DELETE', `/${id}`, undefined, ask)
+  if (await d1Api('GET', `/${id}`, undefined, ask)) throw new Error(`D1 ${found.name} is still there, delete it by hand`)
+  console.log(`removed: D1 ${found.name}`)
+}
+
+/** The template with a Worker's own cache; the D1 of this run is the shop's database of one and only the copy's target of the other. */
+const configOf = (template, side, kvId, d1) => `${template.replace('__NAME__', WORKERS[side]).replace('__KV_ID__', kvId)}
+[[d1_databases]]
+binding = "${side === 'd1' ? 'DB' : 'DB_COPY_TARGET'}"
+database_name = "${d1.name}"
+database_id = "${d1.id}"
+`
+
+/** The publish names Turso; no config file of this repository does. */
+const publishArgs = (side) => ['deploy', '-c', CONFIGS[side], ...(side === 'turso' ? ['--var', 'DB_BACKEND:libsql'] : [])]
+
+async function make() {
+  const d1 = await makeD1(process.env.GITHUB_RUN_ID ?? '')
+  const cache = (name) => found('cache', must('cache', ['kv', 'namespace', 'create', name]), /\bid"?\s*[=:]\s*"([0-9a-f]{32})"/i)
+  const kv = { turso: cache(NAMES.kvTurso), d1: cache(NAMES.kvD1) }
   must('file bucket', ['r2', 'bucket', 'create', NAMES.bucket])
-  fs.writeFileSync(CONFIG, configOf(fs.readFileSync(TEMPLATE, 'utf8'), kvId))
+  for (const side of Object.keys(CONFIGS)) fs.writeFileSync(CONFIGS[side], configOf(fs.readFileSync(TEMPLATE, 'utf8'), side, kv[side], d1))
 }
 
 function deploy() {
-  const secrets = { SPEED_KEY: process.env.SPEED_KEY, TURSO_DB_URL: process.env.TURSO_TEST_DB_URL, TURSO_AUTH_TOKEN: process.env.TURSO_TEST_AUTH_TOKEN }
-  if (Object.values(secrets).some((value) => !value)) throw new Error('a secret of this run is missing')
-  const url = found('publish', must('publish', publishArgs()), /(https:\/\/business-os-turso-speed\.[a-z0-9-]+\.workers\.dev)/i)
-  console.log(`::add-mask::${url}`)
-  // From standard input: no secret is ever a file or an argument.
-  must('secrets', ['secret', 'bulk', '-c', CONFIG], JSON.stringify(secrets))
-  if (process.env.GITHUB_ENV) fs.appendFileSync(process.env.GITHUB_ENV, `SPEED_URL=${url}\n`)
+  // The Worker on D1 gets no Turso key.
+  const key = { SPEED_KEY: process.env.SPEED_KEY }
+  const secrets = { turso: { ...key, TURSO_DB_URL: process.env.TURSO_TEST_DB_URL, TURSO_AUTH_TOKEN: process.env.TURSO_TEST_AUTH_TOKEN }, d1: key }
+  if (Object.values(secrets.turso).some((value) => !value)) throw new Error('a secret of this run is missing')
+  for (const [side, variable] of [['turso', 'SPEED_URL'], ['d1', 'SPEED_D1_URL']]) {
+    const url = found('publish', must('publish', publishArgs(side)), new RegExp(`(https://${WORKERS[side]}\\.[a-z0-9-]+\\.workers\\.dev)`, 'i'))
+    console.log(`::add-mask::${url}`)
+    // From standard input: no secret is ever a file or an argument.
+    must('secrets', ['secret', 'bulk', '-c', CONFIGS[side]], JSON.stringify(secrets[side]))
+    if (process.env.GITHUB_ENV) fs.appendFileSync(process.env.GITHUB_ENV, `${variable}=${url}\n`)
+  }
 }
 
 const jsonList = (text) => JSON.parse(text.slice(text.indexOf('['), text.lastIndexOf(']') + 1))
 
 /** What of ours is still on the account, by looking. What cannot be read counts as still there. */
-function leftovers(run = wrangler) {
+async function leftovers(run = wrangler, ask = fetch) {
   const left = []
+  // Only looked at: a D1 is never deleted because it stands in this list.
+  try {
+    left.push(...(await d1Api('GET', `?name=${NAME}&per_page=100`, undefined, ask)).filter((one) => one.name.startsWith(NAME)).map((one) => `D1 ${one.name}, id ${one.uuid}`))
+  } catch {
+    left.push('D1 (list not read)')
+  }
   const listed = (what, args, namesIn) => {
     const result = run(args)
     try {
@@ -114,40 +188,41 @@ function leftovers(run = wrangler) {
     else if (!saysAbsent.test(result.out)) left.push(`${what} (not read)`)
   }
   absent(`file bucket ${NAMES.bucket}`, ['r2', 'bucket', 'info', NAMES.bucket], /code: 10006|bucket does not exist/i)
-  absent(`the Worker ${NAME}`, ['deployments', 'list', '--name', NAME, '--json'], /code: 10007|Worker does not exist/i)
+  for (const name of Object.values(WORKERS)) absent(`the Worker ${name}`, ['deployments', 'list', '--name', name, '--json'], /code: 10007|Worker does not exist/i)
   return [...new Set(left)]
 }
 
 /** Every step is tried, whatever the one before did; then the account is read, and what is still there is named. */
-function remove() {
+async function remove() {
   const attempt = (what, args) => {
     const result = wrangler(args)
     console.log(result.ok ? `removed: ${what}` : `not removed: ${what} (${reasonOf(result.out)})`)
   }
-  attempt('the Worker', ['delete', '--name', NAME, '--force'])
+  for (const name of Object.values(WORKERS)) attempt(`the Worker ${name}`, ['delete', '--name', name, '--force'])
   const list = wrangler(['kv', 'namespace', 'list'])
   if (list.ok) {
-    // Only a namespace of exactly this name: the account holds the shop's own too.
-    for (const space of jsonList(list.stdout).filter((one) => one.title === NAMES.kv)) attempt('cache', ['kv', 'namespace', 'delete', '--namespace-id', space.id])
+    // Only namespaces of exactly these names: the account holds the shop's own too.
+    for (const space of jsonList(list.stdout).filter((one) => one.title === NAMES.kvTurso || one.title === NAMES.kvD1)) attempt('cache', ['kv', 'namespace', 'delete', '--namespace-id', space.id])
   }
   attempt('file bucket', ['r2', 'bucket', 'delete', NAMES.bucket])
-  fs.rmSync(CONFIG, { force: true })
-  const left = leftovers()
+  for (const config of Object.values(CONFIGS)) fs.rmSync(config, { force: true })
+  // The id this run got back when it made the D1, or the one a person named in the branch of a clean-up.
+  const d1 = fs.existsSync(MADE_D1) ? JSON.parse(fs.readFileSync(MADE_D1, 'utf8')).id : /^lane\/turso-go-r4-clean-d1-(.+)$/.exec(process.env.GITHUB_REF_NAME ?? '')?.[1]
+  if (d1) await deleteD1(d1).catch((error) => console.log(`not removed: D1 (${masked(error.message)})`))
+  const left = await leftovers()
   if (left.length) throw new Error(`still there, remove by hand: ${left.join(', ')}`)
   console.log('nothing of this run is left')
 }
 
-module.exports = { configOf, publishArgs, wrangler, leftovers, masked, reasonOf, NAME, NAMES }
+module.exports = { configOf, publishArgs, wrangler, leftovers, makeD1, deleteD1, shopDatabases, masked, reasonOf, NAME, NAMES, WORKERS, MADE_D1 }
 
 if (require.main === module) {
-  const command = process.argv[2]
-  try {
-    if (command === 'make') make()
-    else if (command === 'deploy') deploy()
-    else if (command === 'remove') remove()
-    else throw new Error('make, deploy or remove')
-  } catch (error) {
+  const run = { make, deploy, remove }[process.argv[2]]
+  Promise.resolve().then(() => {
+    if (!run) throw new Error('make, deploy or remove')
+    return run()
+  }).catch((error) => {
     console.log(`::error::${masked(String(error.message).split('\n')[0])}`)
     process.exitCode = 1
-  }
+  })
 }

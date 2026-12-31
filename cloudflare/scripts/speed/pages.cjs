@@ -9,6 +9,7 @@ const { Miniflare, Log, LogLevel, Response: MiniflareResponse } = require('minif
 const { getShapes } = require('../read-budget/shapes.cjs')
 const { writeShapes } = require('../read-budget/writes.cjs')
 const { answerOf } = require('./measure.cjs')
+const { SWITCHES } = require('./shop.cjs')
 
 const ROOT = path.resolve(__dirname, '..', '..')
 
@@ -17,7 +18,6 @@ const LIMITS = { till: 1000, page: 2000, report: 8000 }
 const TRIP_MS = 5
 
 /** The read switches the shop runs with. */
-const SWITCHES = { ic_simple: 'on', ic_wired: 'on', ic_lot_counts: 'on', report_atomic: 'on', report_atomic_long: 'on', catalog_ranked_scope: 'on', products_typed_order_js: 'on', ledger_filter_sets: 'on', web_list: 'on', list_walk: 'on', governor: 'shadow:0.1' }
 
 /** Ids of read-budget/shapes.cjs, in the order asked: what the shop needs most comes first, what reads most comes last. */
 const PAGES = {

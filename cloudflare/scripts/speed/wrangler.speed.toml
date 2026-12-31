@@ -1,7 +1,7 @@
-# The throw-away Worker of the speed measurement (.github/workflows/turso-speed.yml). It is made and removed by
-# scripts/speed/deploy.cjs, which fills the id in; nothing here belongs to any shop. No domain, no crons, no queues, no D1:
-# with Turso in use the app asks for none.
-name = "business-os-turso-speed"
+# The two throw-away Workers of the speed measurement (.github/workflows/turso-speed.yml). They are made and removed by
+# scripts/speed/deploy.cjs, which fills in the name, the cache and this run's own D1; nothing here belongs to any shop.
+# No domain, no crons, no queues.
+name = "__NAME__"
 main = "entry.ts"
 compatibility_date = "2026-07-01"
 compatibility_flags = ["nodejs_compat"]

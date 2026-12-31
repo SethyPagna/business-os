@@ -1,11 +1,12 @@
 // Safety of .github/workflows/turso-speed.yml and what it runs (scripts/speed/): who can start it, that the throw-away
-// Worker shares nothing with any shop, that it is always removed, and that no key or address is printed.
+// Workers share nothing with any shop, that they and the D1 of the run are always removed and no other D1 ever is, and that no
+// key or address is printed.
 // Run: node scripts/test-turso-speed-workflow-pure.cjs
 const assert = require('node:assert/strict')
 const { spawnSync } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
-const { configOf, publishArgs, wrangler, leftovers, reasonOf, NAME, NAMES } = require('./speed/deploy.cjs')
+const { configOf, publishArgs, wrangler, leftovers, makeD1, deleteD1, shopDatabases, reasonOf, NAME, NAMES, WORKERS, MADE_D1 } = require('./speed/deploy.cjs')
 const { started } = require('./speed/measure.cjs')
 
 const ROOT = path.join(__dirname, '../..')
@@ -47,14 +48,14 @@ check('four secrets, only as env of a step; keys of the run are masked before th
 })
 
 check('the Worker is removed and the test database emptied whatever happened', () => {
-  assert.match(step('Remove the Worker and everything it made'), /\n {8}if: \$\{\{ always\(\) \}\}\n/)
+  assert.match(step('Remove the Workers and everything the run made'), /\n {8}if: \$\{\{ always\(\) \}\}\n/)
   assert.match(step('Empty the test database'), /\n {8}if: \$\{\{ always\(\) && env\.MEASURE == 'yes' \}\}\n/)
   assert.match(step('Measure or only remove'), /lane\/turso-go-r4-clean-\*/)
   for (const one of steps.filter((text) => /deploy\.cjs (?:make|deploy)|COPY_RUN: fill|measure\.cjs/.test(text))) assert.match(one, /if: \$\{\{ env\.MEASURE == 'yes' \}\}/)
 })
 
-check('nothing is written to Turso before the Worker stands and reaches it', () => {
-  const order = ['Make the Worker and see it reach the empty test database', 'Fill the test database with the made-up shop', 'Measure', 'Remove the Worker and everything it made', 'Empty the test database']
+check('nothing is written to Turso before both Workers stand and reach their databases', () => {
+  const order = ['Make the Workers and see them reach their empty databases', 'Fill the test database with the made-up shop', 'Bring the made-up shop to the D1', 'Measure', 'Remove the Workers and everything the run made', 'Empty the test database']
   assert.deepEqual(steps.map((one) => one.split('\n')[0]).filter((name) => order.includes(name)), order)
   assert.match(step(order[0]), /deploy\.cjs make\n[\s\S]*deploy\.cjs deploy\n[\s\S]*measure\.cjs start\n/)
   assert.equal(step(order[0]).split('if ($LASTEXITCODE) { exit 1 }').length, 3)
@@ -62,14 +63,15 @@ check('nothing is written to Turso before the Worker stands and reaches it', () 
 
 check('the two copy steps have row caps of their own', () => {
   for (const name of ['Fill the test database with the made-up shop', 'Empty the test database']) {
-    assert.match(step(name), /REHEARSAL_MAX_ROWS_READ: 1500000\n {10}REHEARSAL_MAX_ROWS_WRITTEN: 30000\n/)
+    assert.match(step(name), /REHEARSAL_MAX_ROWS_READ: 600000\n {10}REHEARSAL_MAX_ROWS_WRITTEN: 30000\n/)
     assert.match(step(name), /COPY_TARGET: real\n/)
   }
 })
 
 check('the config shares nothing with a shop: own names, no domain, no crons, no queues, no outside service', () => {
   const settings = code(CONFIG)
-  assert.match(settings, new RegExp(`^name = "${NAME}"$`, 'm'))
+  assert.match(settings, /^name = "__NAME__"$/m)
+  assert.deepEqual(WORKERS, { turso: NAME, d1: `${NAME}-d1` })
   assert.doesNotMatch(settings, /account_id|routes|custom_domain|\[triggers\]|crons|queues|analytics|images|TELEGRAM|RESEND|GOOGLE|SENTRY|BUSINESS_OS_PUBLIC_URL|assets\]/i)
   assert.match(settings, /^region = "aws:ap-southeast-1"$/m)
   assert.ok(read('cloudflare', 'wrangler.toml').includes('region = "aws:ap-southeast-1"'), 'the shop is placed there')
@@ -80,18 +82,25 @@ check('the config shares nothing with a shop: own names, no domain, no crons, no
   for (const name of Object.values(NAMES)) assert.ok(name.startsWith(`${NAME}-`))
 })
 
-check('the cache id is filled in; there is no D1, and only the publish names a database', () => {
-  const filled = configOf(CONFIG, 'ID-C')
-  assert.ok(filled.includes('id = "ID-C"'))
-  assert.doesNotMatch(filled, /__\w+__|DB_BACKEND|d1_databases/)
-  assert.ok(publishArgs().join(' ').endsWith('--var DB_BACKEND:libsql'))
+check('each Worker gets its own cache and this run\'s D1; only the publish of the first names Turso', () => {
+  const d1 = { id: 'ID-D', name: 'NAME-D' }
+  const [turso, onD1] = ['turso', 'd1'].map((side) => configOf(CONFIG, side, `ID-${side}`, d1))
+  for (const [side, filled] of Object.entries({ turso, d1: onD1 })) {
+    assert.ok(filled.includes(`name = "${WORKERS[side]}"`) && filled.includes(`id = "ID-${side}"`))
+    assert.doesNotMatch(filled, /__\w+__|DB_BACKEND/)
+    assert.equal(filled.split('[[d1_databases]]').length, 2)
+  }
+  assert.match(turso, /binding = "DB_COPY_TARGET"\ndatabase_name = "NAME-D"\ndatabase_id = "ID-D"/)
+  assert.match(onD1, /binding = "DB"\ndatabase_name = "NAME-D"\ndatabase_id = "ID-D"/)
+  assert.ok(publishArgs('turso').join(' ').endsWith('--var DB_BACKEND:libsql'))
+  assert.doesNotMatch(publishArgs('d1').join(' '), /DB_BACKEND|--var/)
 })
 
 check('the Worker answers 404 without this run\'s key, before the app', () => {
   const entry = read('cloudflare', 'scripts', 'speed', 'entry.ts')
   const handler = entry.slice(entry.indexOf('async fetch('))
   assert.ok(handler.indexOf("status: 404") > 0 && handler.indexOf("status: 404") < handler.indexOf('app.fetch('))
-  assert.match(handler, /!env\.SPEED_KEY \|\| !sameText\(/)
+  assert.match(handler, /!bindings\.SPEED_KEY \|\| !sameText\(/)
   assert.doesNotMatch(entry, /console\./)
 })
 
@@ -139,17 +148,77 @@ check('a wrangler run never starts inside the repository, and its folder is remo
   assert.equal(read('cloudflare', 'scripts', 'speed', 'deploy.cjs').split('spawn(').length, 2, 'one place starts wrangler')
 })
 
-check('what is left is read from the account; an unreadable list is red', () => {
+const later = []
+const checkLater = (name, fn) => later.push(async () => { await fn(); passed += 1; console.log(`PASS ${name}`) })
+const quiet = async (run) => { const said = [], log = console.log; console.log = (line) => said.push(line); try { await run() } finally { console.log = log } return said }
+/** Cloudflare's D1 address, made up: `has` is what the account holds; every call is kept. */
+const d1Account = (has, calls = []) => Object.assign(async (url, init) => {
+  const rest = String(url).split('/d1/database')[1]
+  calls.push(`${init.method} ${rest}`)
+  const say = (status, result) => ({ status, ok: status < 300, json: async () => ({ success: status < 300, result, errors: [{ message: 'no' }] }) })
+  if (init.method === 'POST') { const made = { uuid: has.next, name: JSON.parse(init.body).name }; has.list.push(made); return say(200, made) }
+  if (rest.startsWith('?')) return say(200, has.list)
+  const at = has.list.findIndex((one) => `/${one.uuid}` === rest)
+  if (at < 0) return say(404)
+  if (init.method === 'DELETE') { has.list.splice(at, 1); return say(200, null) }
+  return say(200, has.list[at])
+}, { calls })
+const RUN_ID = '0a1b2c3d-0000-4000-8000-00000000000a', OTHER_ID = '0a1b2c3d-0000-4000-8000-00000000000b'
+
+checkLater('what is left is read from the account; an unreadable list is red', async () => {
   const absent = (args) => ({ ok: false, stdout: '', out: args[0] === 'r2' ? 'no [code: 10006]' : 'no [code: 10007]' })
   const account = (names) => (args) => {
     if (args.includes('info') || args[0] === 'deployments') return absent(args)
     if (args[0] === 'r2') return { ok: true, stdout: `Listing buckets...\n${names.map((name) => `name:           ${name}`).join('\n')}`, out: '' }
     return { ok: true, stdout: JSON.stringify(names.map((name) => ({ name, title: name }))), out: '' }
   }
-  assert.deepEqual(leftovers(account(['a-shop-of-its-own'])), [])
-  assert.deepEqual(leftovers(account([`${NAME}-x`])), [`cache ${NAME}-x`, `file bucket ${NAME}-x`])
-  assert.equal(leftovers(() => ({ ok: false, stdout: '', out: 'Authentication error [code: 10000]' })).length, 4)
-  assert.equal(leftovers(() => ({ ok: true, stdout: 'something else', out: '' })).filter((one) => one.endsWith('(list not read)')).length, 2)
+  const noD1 = d1Account({ list: [{ uuid: OTHER_ID, name: 'a-shop-of-its-own' }] })
+  assert.deepEqual(await leftovers(account(['a-shop-of-its-own']), noD1), [])
+  assert.deepEqual(await leftovers(account([`${NAME}-x`]), noD1), [`cache ${NAME}-x`, `file bucket ${NAME}-x`])
+  assert.deepEqual(await leftovers(account([]), d1Account({ list: [{ uuid: RUN_ID, name: `${NAME}-d1-7` }] })), [`D1 ${NAME}-d1-7, id ${RUN_ID}`])
+  const refused = async () => ({ status: 403, ok: false, json: async () => ({ success: false }) })
+  assert.equal((await leftovers(() => ({ ok: false, stdout: '', out: 'Authentication error [code: 10000]' }), refused)).length, 6)
+  assert.equal((await leftovers(() => ({ ok: true, stdout: 'something else', out: '' }), refused)).filter((one) => one.endsWith('(list not read)')).length, 3)
+})
+
+checkLater('the D1 of a run is made under the number of the run, its id is said and kept', async () => {
+  const has = { next: RUN_ID, list: [] }
+  const said = await quiet(() => makeD1('123', d1Account(has)))
+  assert.deepEqual(said, [`D1 made: ${NAME}-d1-123, id ${RUN_ID}`])
+  assert.deepEqual(JSON.parse(fs.readFileSync(MADE_D1, 'utf8')), { id: RUN_ID, name: `${NAME}-d1-123` })
+  fs.rmSync(MADE_D1)
+  await assert.rejects(makeD1('', d1Account(has)), /named with the number of the run/)
+})
+
+checkLater('a shop database is refused before Cloudflare is asked anything, and any D1 that is not of a speed run is left alone', async () => {
+  const production = [...read('cloudflare', 'wrangler.toml').matchAll(/^database_id = "([^"]+)"$/gm)].map((found) => found[1])
+  assert.equal(production.length, 2)
+  for (const id of production) {
+    assert.ok(shopDatabases().has(id))
+    const account = d1Account({ list: [{ uuid: id, name: `${NAME}-d1-1` }] })
+    await assert.rejects(deleteD1(id, account), /belongs to a shop: nothing is done/)
+    assert.deepEqual(account.calls, [], 'not even asked')
+    await assert.rejects(makeD1('5', d1Account({ next: id, list: [] })), /belongs to a shop/)
+    assert.ok(!fs.existsSync(MADE_D1), 'an id of a shop is never kept')
+  }
+  for (const id of ['', 'x', `${NAME}-d1-1`, `${RUN_ID}/..`, RUN_ID.toUpperCase()]) await assert.rejects(deleteD1(id, d1Account({ list: [] })), /not the id of a D1/)
+  for (const name of ['business-os', `${NAME}-d1`, `${NAME}-d1-7-x`, `x-${NAME}-d1-7`]) {
+    const account = d1Account({ list: [{ uuid: RUN_ID, name }] })
+    await assert.rejects(deleteD1(RUN_ID, account), /not of a speed run: it is left alone/)
+    assert.deepEqual(account.calls, [`GET /${RUN_ID}`])
+  }
+})
+
+checkLater('a D1 is deleted by its id alone, and looked for afterwards', async () => {
+  const has = { list: [{ uuid: OTHER_ID, name: `${NAME}-d1-8` }, { uuid: RUN_ID, name: `${NAME}-d1-7` }] }
+  const account = d1Account(has)
+  assert.deepEqual(await quiet(() => deleteD1(RUN_ID, account)), [`removed: D1 ${NAME}-d1-7`])
+  assert.deepEqual(account.calls, [`GET /${RUN_ID}`, `DELETE /${RUN_ID}`, `GET /${RUN_ID}`])
+  assert.deepEqual(has.list.map((one) => one.uuid), [OTHER_ID], 'the D1 of another run stays')
+  assert.deepEqual(await quiet(() => deleteD1(RUN_ID, account)), ['D1: not there'])
+  const tool = read('cloudflare', 'scripts', 'speed', 'deploy.cjs')
+  assert.equal(tool.split("'DELETE'").length, 2, 'one place deletes a D1')
+  assert.doesNotMatch(tool, /'d1', '(?:delete|execute|create)'/)
 })
 
 /** started() waits, so it is checked after the others. */
@@ -168,4 +237,4 @@ async function start() {
   console.log('PASS the start waits for the address, says why it fails, and refuses an open door')
 }
 
-start().then(() => console.log(`\n${passed} checks passed`), (error) => { console.error(error); process.exitCode = 1 })
+later.reduce((before, run) => before.then(run), start()).then(() => console.log(`\n${passed} checks passed`), (error) => { console.error(error); process.exitCode = 1 })

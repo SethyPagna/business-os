@@ -1,37 +1,97 @@
-// The throw-away speed Worker: the real app behind a random key, with each request timed and its Turso trips counted.
-// Never deployed as the shop's Worker: scripts/speed/wrangler.speed.toml is its only config.
+// The throw-away speed Worker: the real app behind a random key, with every trip to its database timed. It is published twice
+// from this one code: on Turso, and on a D1 made for the run. Never deployed as the shop's Worker: deploy.cjs makes both configs.
 import { AsyncLocalStorage } from 'node:async_hooks'
 import app from '../../src/index'
 import { getDb, guardEnvDatabases } from '../../src/lib/db'
+import { COPY_REQUEST_MS, copyEnds, copySummary, createCopyJob, readCopyJob, runCopyStep, type CopyEnv } from '../../src/lib/dbCopy'
+import { withReadTrips } from '../../src/lib/sql/coalesce'
 
 export { SyncUploadSession, BroadcastHub } from '../../src/index'
 
-interface Meter { trips: number; rowsRead: number; rowsWritten: number; databaseMs: number }
+/** One trip: when it began after the request did, how long it took, the database's own time, its statements, the first of them, rows read and written. */
+type Trip = [at: number, ms: number, databaseMs: number, statements: number, sql: string, read: number, written: number]
+interface Meter { started: number; trips: Trip[] }
 const meters = new AsyncLocalStorage<Meter>()
 const realFetch = globalThis.fetch
 
 const PIPELINE = /^https:\/\/[^/]+\.turso\.io\/v[23]\/pipeline$/
+const FRAME = /^\s*(?:PRAGMA|BEGIN|COMMIT|ROLLBACK)\b/i
+const shortSql = (sql: string) => sql.replace(/\s+/g, ' ').trim().slice(0, 110)
+const sum = (steps: Array<Record<string, unknown> | null | undefined>, key: string) => steps.reduce((total, step) => total + Number(step?.[key] ?? 0), 0)
+
+async function timed<T>(sqls: string[], run: () => Promise<T>, figures: (answer: T) => { databaseMs: number; read: number; written: number }): Promise<T> {
+  const meter = meters.getStore()
+  if (!meter) return run()
+  const own = sqls.filter((sql) => !FRAME.test(sql))
+  const trip: Trip = [Date.now() - meter.started, 0, 0, own.length, shortSql(own[0] ?? sqls[0] ?? ''), 0, 0]
+  meter.trips.push(trip)
+  try {
+    const answer = await run()
+    const { databaseMs, read, written } = figures(answer)
+    trip[2] = Math.round(databaseMs * 100) / 100
+    trip[5] = read
+    trip[6] = written
+    return answer
+  } finally {
+    trip[1] = Date.now() - meter.started - trip[0]
+  }
+}
+
+interface Pipeline {
+  requests?: Array<{ stmt?: { sql: string }; batch?: { steps: Array<{ stmt: { sql: string } }> } }>
+  results?: Array<{ response?: { result?: Record<string, unknown> & { step_results?: Array<Record<string, unknown> | null> } } }>
+}
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-  const meter = meters.getStore()
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-  if (!meter || !PIPELINE.test(url)) return realFetch(input, init)
-  meter.trips += 1
-  const response = await realFetch(input, init)
-  const body = await response.clone().json().catch(() => null) as { results?: Array<{ response?: { result?: Record<string, unknown> } }> } | null
-  for (const one of body?.results ?? []) {
-    const result = one.response?.result
-    for (const step of (result?.step_results ?? [result]) as Array<Record<string, unknown> | null>) {
-      if (!step) continue
-      meter.rowsRead += Number(step.rows_read ?? 0)
-      meter.rowsWritten += Number(step.rows_written ?? 0)
-      meter.databaseMs += Number(step.query_duration_ms ?? 0)
-    }
-  }
-  return response
+  if (!PIPELINE.test(url)) return realFetch(input, init)
+  const asked = JSON.parse(String(init?.body)) as Pipeline
+  const sqls = (asked.requests ?? []).flatMap((one) => (one.batch ? one.batch.steps.map((step) => step.stmt.sql) : one.stmt ? [one.stmt.sql] : []))
+  let body = ''
+  const answer = await timed(sqls, async () => {
+    const response = await realFetch(input, init)
+    body = await response.text()
+    return response
+  }, () => {
+    let answered: Pipeline = {}
+    try { answered = JSON.parse(body) as Pipeline } catch { /* counted as nothing */ }
+    const steps = (answered.results ?? []).flatMap((one) => one.response?.result?.step_results ?? [one.response?.result])
+    return { databaseMs: sum(steps, 'query_duration_ms'), read: sum(steps, 'rows_read'), written: sum(steps, 'rows_written') }
+  })
+  return new Response(body, answer)
 }) as typeof fetch
 
-type SpeedEnv = Parameters<typeof app.fetch>[1] & { SPEED_KEY?: string }
+const metaFigures = (results: Array<{ meta?: Record<string, unknown> } | null | undefined>) => {
+  const metas = results.map((one) => one?.meta)
+  return { databaseMs: sum(metas, 'duration'), read: sum(metas, 'rows_read'), written: sum(metas, 'rows_written') }
+}
+const none = () => ({ databaseMs: 0, read: 0, written: 0 })
+const bare = new WeakMap<object, { sql: string; statement: D1PreparedStatement }>()
+
+/** The D1 binding with each call timed: one statement or one batch is one trip. `first` and `raw` give no figures of their own. */
+function meteredD1(db: D1Database): D1Database {
+  const wrap = (statement: D1PreparedStatement, sql: string): D1PreparedStatement => {
+    const one = {
+      bind: (...values: unknown[]) => wrap(statement.bind(...values), sql),
+      all: () => timed([sql], () => statement.all(), (answer) => metaFigures([answer])),
+      run: () => timed([sql], () => statement.run(), (answer) => metaFigures([answer])),
+      first: (column?: string) => timed([sql], () => (column === undefined ? statement.first() : statement.first(column)), none),
+      raw: (options?: { columnNames: true }) => timed([sql], () => statement.raw(options as { columnNames: true }), none),
+    } as unknown as D1PreparedStatement
+    bare.set(one, { sql, statement })
+    return one
+  }
+  return {
+    prepare: (sql: string) => wrap(db.prepare(sql), sql),
+    batch: (statements: D1PreparedStatement[]) => {
+      const inner = statements.map((one) => bare.get(one)!)
+      return timed(inner.map((one) => one.sql), () => db.batch(inner.map((one) => one.statement)), metaFigures)
+    },
+    exec: (sql: string) => db.exec(sql),
+  } as unknown as D1Database
+}
+
+type SpeedEnv = Parameters<typeof app.fetch>[1] & CopyEnv & { SPEED_KEY?: string }
 
 const sameText = (a: string, b: string): boolean => {
   if (a.length !== b.length) return false
@@ -42,7 +102,7 @@ const sameText = (a: string, b: string): boolean => {
 
 /** What must hold after sales and receipts: counts and sums only, of the made-up shop. */
 async function totals(env: SpeedEnv): Promise<unknown> {
-  const db = getDb(guardEnvDatabases(env))
+  const db = getDb(env)
   const one = (sql: string) => db.prepare(sql).all()
   const [sales, stock, lots, products, apart] = await Promise.all([
     one("SELECT client_request_id AS id, sale_status AS status FROM sales WHERE client_request_id LIKE 'speed-%'"),
@@ -56,33 +116,85 @@ async function totals(env: SpeedEnv): Promise<unknown> {
   return { sales: rowsOf(sales), branchStock: rowsOf(stock)[0].n, lotStock: rowsOf(lots)[0].n, productStock: rowsOf(products)[0].n, productsApart: rowsOf(apart)[0].n }
 }
 
+/** `times` trips of SELECT 1 one after the other in this one request, each with `together` statements asked at once. */
+async function ping(env: SpeedEnv, url: URL): Promise<Response> {
+  const count = (name: string) => Math.min(20, Math.max(1, Number(url.searchParams.get(name)) || 1))
+  const db = getDb(env)
+  await withReadTrips(async () => {
+    for (let i = 0; i < count('times'); i += 1) await Promise.all(Array.from({ length: count('together') }, (_, k) => db.prepare(`SELECT ${k + 1} AS one`).all()))
+  })
+  return Response.json({ ok: true })
+}
+
+const JOB = 'speed-to-d1'
+const PERMIT = "INSERT OR REPLACE INTO system_flags(key, value) VALUES ('stock_transaction_permit', 'legacy-separate-pool-v1')"
+const PERMIT_ENDS = "DELETE FROM system_flags WHERE key = 'stock_transaction_permit'"
+
+/** The filled shop from Turso to the empty D1 of this run, by the app's own way back (lib/dbCopy.ts), one step a request. */
+async function copy(env: SpeedEnv, action: string): Promise<Response> {
+  const ends = copyEnds(env, 'to-d1', undefined, COPY_REQUEST_MS)
+  const both = async (sql: string) => {
+    for (const end of [ends.source, ends.target]) await end.atomic([PERMIT, sql, PERMIT_ENDS].map((one) => ({ sql: one, args: [] })))
+  }
+  if (action === 'create') {
+    await ends.source.atomic([PERMIT, `INSERT INTO system_flags(key, value) VALUES ('maintenance', '{"mode":"database-move","jobId":"${JOB}","token":"t"}')`, PERMIT_ENDS].map((one) => ({ sql: one, args: [] })))
+    await createCopyJob(ends, { jobId: JOB, pageRows: 200, searchTerms: ['product', 'speed'] })
+    return Response.json({ ok: true })
+  }
+  if (action === 'step') return Response.json({ outcome: await runCopyStep(ends, JOB, 200) })
+  if (action === 'job') return Response.json(copySummary((await readCopyJob(ends.target, JOB))!.job))
+  // action 'open': both databases can sell again.
+  await both("DELETE FROM system_flags WHERE key = 'maintenance'")
+  return Response.json({ ok: true })
+}
+
+// This copy of the Worker: how old it is, how many requests it has had, and where it stands by Cloudflare's own word.
+const here = { id: '', born: 0, requests: 0, place: '' }
+let env: SpeedEnv | null = null
+async function findPlace(): Promise<void> {
+  const text = await realFetch('https://www.cloudflare.com/cdn-cgi/trace').then((response) => response.text()).catch(() => '')
+  here.place = /^colo=([A-Z]{3})$/m.exec(text)?.[1] ?? 'not known'
+}
+
 export default {
-  async fetch(request: Request, env: SpeedEnv, ctx: ExecutionContext): Promise<Response> {
+  async fetch(request: Request, bindings: SpeedEnv, ctx: ExecutionContext): Promise<Response> {
     // No key set, or a wrong one: there is nothing here.
-    if (!env.SPEED_KEY || !sameText(request.headers.get('x-speed-key') ?? '', env.SPEED_KEY)) return new Response('Not found', { status: 404 })
+    if (!bindings.SPEED_KEY || !sameText(request.headers.get('x-speed-key') ?? '', bindings.SPEED_KEY)) return new Response('Not found', { status: 404 })
+    // One object for the life of this copy, as Cloudflare hands out its own: the app keeps what it knows beside it.
+    env ??= bindings.DB ? { ...bindings, DB: meteredD1(bindings.DB) } : bindings
+    const shop = env
+    const started = Date.now()
+    if (!here.id) Object.assign(here, { id: crypto.randomUUID().slice(0, 4), born: started })
+    here.requests += 1
+    const copyOf = { id: here.id, request: here.requests, age: started - here.born }
     const url = new URL(request.url)
-    const meter: Meter = { trips: 0, rowsRead: 0, rowsWritten: 0, databaseMs: 0 }
+    const meter: Meter = { started, trips: [] }
     return meters.run(meter, async () => {
-      const started = Date.now()
       let response: Response
-      if (url.pathname === '/__speed/ping') {
-        await getDb(guardEnvDatabases(env)).prepare('SELECT 1 AS one').all()
-        response = Response.json({ ok: true })
-      } else if (url.pathname === '/__speed/totals') {
-        response = Response.json(await totals(env))
-      } else {
+      if (url.pathname === '/__speed/ping') response = await ping(guardEnvDatabases(shop), url)
+      else if (url.pathname === '/__speed/totals') response = Response.json(await totals(guardEnvDatabases(shop)))
+      else if (url.pathname.startsWith('/__speed/copy/')) response = await copy(shop, url.pathname.slice('/__speed/copy/'.length)).catch((error) => Response.json({ code: String((error as { code?: unknown }).code ?? 'internal') }, { status: 500 }))
+      else {
         // The staff app answers only on a name that starts with "admin." (lib/publicHostGate.ts); a workers.dev name is the shop's site.
         url.hostname = `admin.${url.hostname}`
         const inner = new Request(url.toString(), request)
         inner.headers.delete('x-speed-key')
         if (inner.headers.has('origin')) inner.headers.set('origin', url.origin)
-        response = await app.fetch(inner, env, ctx)
+        response = await app.fetch(inner, shop, ctx)
       }
       // The whole answer is read before the clock is, so that the time covers all the database work behind it.
       const body = await response.arrayBuffer()
+      const ms = Date.now() - started
+      const trips = meter.trips.slice()
+      if (!here.place) ctx.waitUntil(findPlace())
       const headers = new Headers(response.headers)
-      headers.set('x-speed', [meter.trips, meter.rowsRead, meter.rowsWritten, Math.round(meter.databaseMs * 100) / 100, Date.now() - started].join(','))
-      return new Response(response.status === 204 || response.status === 304 ? null : body, { status: response.status, headers })
+      const total = (figure: 2 | 5 | 6) => trips.reduce((all, trip) => all + trip[figure], 0)
+      headers.set('x-speed', [trips.length, total(5), total(6), Math.round(total(2) * 100) / 100, ms].join(','))
+      if (request.headers.get('x-speed-trips') !== 'yes') return new Response(response.status === 204 || response.status === 304 ? null : body, { status: response.status, headers })
+      // Too long for a header: the trips go around the answer.
+      headers.delete('content-length')
+      headers.set('content-type', 'application/json')
+      return new Response(JSON.stringify({ answer: new TextDecoder().decode(body), trips, copy: copyOf, place: here.place }), { status: response.status === 204 || response.status === 304 ? 200 : response.status, headers })
     })
   },
 }

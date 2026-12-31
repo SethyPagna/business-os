@@ -1,21 +1,22 @@
 'use strict'
-// The speed Worker inside real workerd (Miniflare) on the fake Turso, filled with the made-up shop and asked by the
-// measuring script with small counts. It proves the Worker's gate, the sales, receipts and checks, and
-// that the script's requests are accepted; it says nothing about speed.
+// The two speed Workers inside real workerd (Miniflare): one on the fake Turso, filled with the made-up shop, one on an empty
+// local D1 that gets the shop by the app's own way back. The measuring script asks both with small counts. It proves the
+// Workers' gate, the way to D1, the sales, receipts and checks of both sides and what is kept of each trip; it says nothing
+// about speed.
 // Run: node scripts/test-turso-speed-native.cjs
 const assert = require('node:assert/strict')
 const path = require('node:path')
 const { Miniflare, Log, LogLevel, Response: MiniflareResponse } = require('miniflare')
 const { createFakeHranaServer } = require('./harness/fake_hrana_server.cjs')
 const { loadAll } = require('./harness/load_migrations.cjs')
-const { shopStatements } = require('./speed/shop.cjs')
-const { measure, started, answerOf } = require('./speed/measure.cjs')
+const { shopStatements, products } = require('./speed/shop.cjs')
+const { measure, copyToD1, started, answerOf } = require('./speed/measure.cjs')
 
 const ROOT = path.resolve(__dirname, '..')
 const PASSWORD = 'made-up-speed-password'
 const KEY = 'made-up-speed-key'
 const TURSO = { url: 'libsql://fake-database-fake-org.turso.io', token: 'fake-token' }
-const COUNTS = { ping: 3, sale: 3, stockIn: 1, tillSeconds: 4, salesPerTill: 2, search: 4, stockSession: 1, shiftClose: 2, dashboard: 1, report: 1 }
+const COUNTS = { ping: 2, chain: 1, sale: 4, rounds: 2, search: 4, stockIn: 1, afterStockIn: 1, rests: 2 }
 
 async function bundle() {
   const { build } = require('esbuild')
@@ -27,48 +28,76 @@ async function bundle() {
 
 async function main() {
   const server = createFakeHranaServer({ token: TURSO.token })
-  // As scripts/speed/wrangler.speed.toml has it: no D1.
-  const mf = new Miniflare({ modules: true, script: await bundle(), compatibilityDate: '2026-07-01', compatibilityFlags: ['nodejs_compat'],
-    kvNamespaces: ['CACHE'], r2Buckets: ['ASSETS'],
-    durableObjects: { SYNC_UPLOADS: { className: 'SyncUploadSession', useSQLite: true }, BROADCAST_HUB: { className: 'BroadcastHub', useSQLite: true } },
-    bindings: { PLAN_TIER: 'paid', SPEED_KEY: KEY, BUSINESS_OS_ORGANIZATION_SLUG: 'business-os', BUSINESS_OS_ORGANIZATION_NAME: 'Business OS',
-      DB_BACKEND: 'libsql', TURSO_DB_URL: TURSO.url, TURSO_AUTH_TOKEN: TURSO.token },
-    log: new Log(LogLevel.ERROR),
-    outboundService: async (request) => {
-      if (!request.url.startsWith('https://fake-database-fake-org.turso.io/')) return new MiniflareResponse('External network refused', { status: 503 })
-      const answer = await server.fetch(request.url, { method: request.method, headers: Object.fromEntries(request.headers), body: await request.text() })
-      return new MiniflareResponse(await answer.text(), { status: answer.status, headers: { 'content-type': 'application/json' } })
-    } })
+  let toTurso = 0
+  let fromD1Side = 0
+  const outbound = (count) => async (request) => {
+    if (!request.url.startsWith('https://fake-database-fake-org.turso.io/')) return request.url.endsWith('/cdn-cgi/trace') ? new MiniflareResponse('fl=1\ncolo=SIN\n') : new MiniflareResponse('External network refused', { status: 503 })
+    count()
+    const answer = await server.fetch(request.url, { method: request.method, headers: Object.fromEntries(request.headers), body: await request.text() })
+    return new MiniflareResponse(await answer.text(), { status: answer.status, headers: { 'content-type': 'application/json' } })
+  }
+  const script = await bundle()
+  const common = { modules: true, script, compatibilityDate: '2026-07-01', compatibilityFlags: ['nodejs_compat'], kvNamespaces: ['CACHE'], r2Buckets: ['ASSETS'],
+    durableObjects: { SYNC_UPLOADS: { className: 'SyncUploadSession', useSQLite: true }, BROADCAST_HUB: { className: 'BroadcastHub', useSQLite: true } } }
+  const bindings = { PLAN_TIER: 'paid', SPEED_KEY: KEY, BUSINESS_OS_ORGANIZATION_SLUG: 'business-os', BUSINESS_OS_ORGANIZATION_NAME: 'Business OS' }
+  // As scripts/speed/deploy.cjs publishes them: the D1 is the target of the first one's copy and the database of the second.
+  const mf = new Miniflare({ log: new Log(LogLevel.ERROR), workers: [
+    { name: 'turso', ...common, d1Databases: { DB_COPY_TARGET: 'speed-d1' }, bindings: { ...bindings, DB_BACKEND: 'libsql', TURSO_DB_URL: TURSO.url, TURSO_AUTH_TOKEN: TURSO.token }, outboundService: outbound(() => { toTurso += 1 }) },
+    { name: 'd1', ...common, d1Databases: { DB: 'speed-d1' }, bindings, outboundService: outbound(() => { fromD1Side += 1 }) },
+  ] })
   try {
-    const host = 'speed.example.workers.dev'
-    const origin = `https://admin.${host}`
-    const send = async (method, url, { body, cookie, key = KEY } = {}) => answerOf(await mf.dispatchFetch(`https://${host}${url}`, {
-      method, headers: { 'x-speed-key': key, 'content-type': 'application/json', 'sec-fetch-site': 'same-origin', origin, ...(cookie ? { cookie } : {}) },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }) }))
-    // In the workflow's order: the Worker reaches the empty database first, then the shop is filled in.
-    await started((key) => send('GET', '/__speed/ping', { key }), KEY, { tries: 1 })
-    for (const key of ['', 'wrong', `${KEY}x`]) assert.equal((await send('GET', '/api/organizations/bootstrap', { key })).status, 404, 'without the key there is nothing')
-    assert.equal((await send('GET', '/__speed/totals', { key: 'wrong' })).status, 404)
-    console.log('PASS on the empty database: the Worker reaches it, and without the key every path answers 404')
+    const side = async (name, worker) => {
+      const fetcher = await mf.getWorker(worker)
+      const host = `${worker}.example.workers.dev`
+      const origin = `https://admin.${host}`
+      const send = async (method, url, { body, cookie, key = KEY } = {}) => answerOf(await fetcher.fetch(`https://${host}${url}`, {
+        method, headers: { 'x-speed-key': key, 'x-speed-trips': 'yes', 'content-type': 'application/json', 'sec-fetch-site': 'same-origin', origin, ...(cookie ? { cookie } : {}) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }) }))
+      return { name, origin, send }
+    }
+    const sides = [await side('Turso', 'turso'), await side('D1', 'd1')]
+    // In the workflow's order: both Workers reach their empty databases first, then the shop is filled in.
+    for (const { send } of sides) {
+      await started((key) => send('GET', '/__speed/ping', { key }), KEY, { tries: 1 })
+      for (const key of ['', 'wrong', `${KEY}x`]) assert.equal((await send('GET', '/api/organizations/bootstrap', { key })).status, 404, 'without the key there is nothing')
+      for (const url of ['/__speed/totals', '/__speed/copy/create']) assert.equal((await send('POST', url, { key: 'wrong' })).status, 404)
+    }
+    console.log('PASS on the empty databases: each Worker reaches its own, and without the key every path answers 404')
     for (const sql of loadAll()) server.db.exec(sql)
     for (const sql of shopStatements(PASSWORD)) server.db.exec(sql)
 
-    const result = await measure({ send, origin, password: PASSWORD, counts: COUNTS })
-    // A stock session saved while tills sell the same products may be refused as stale and has to be sent again: the
-    // script lists it. Nothing else may be refused.
-    for (const one of result.requests) {
-      const { '409 stale_state': stale, ...others } = one.refused
-      assert.deepEqual(one.label === 'stock session beside the tills' ? others : one.refused, {}, one.label)
+    assert.notEqual((await sides[1].send('POST', '/__speed/copy/create')).status, 200, 'the Worker on D1 knows no Turso and copies nothing')
+    const job = await copyToD1(sides[0].send)
+    assert.ok(job.figures.length > 100 && job.figures.every((figure) => figure.same))
+    assert.equal(job.tables.find((table) => table.name === 'products').rows, products().length)
+    console.log('PASS the shop is on the D1 by the way back, every figure equal')
+
+    const beforeTurso = toTurso
+    const result = await measure({ sides, password: PASSWORD, counts: COUNTS, restMs: 0 })
+    assert.equal(fromD1Side, 0, 'the Worker on D1 never asks Turso')
+    for (const name of ['Turso', 'D1']) {
+      const mine = result.records.filter((one) => one.side === name)
+      const of = (label) => mine.filter((one) => one.label === label)
+      assert.deepEqual(mine.filter((one) => !one.ok).map((one) => `${one.label} ${one.code}`), [], `${name}: nothing is refused`)
+      for (const [label, n] of [['one trip', 2], ['sale, 3 lines', 4], ['sale, four tills at once', 8], ['till search', 4], ['Fast Stock In, 24 lines', 1], ['sale right after a Fast Stock In', 1], ['sale, first request after a rest', 1], ['first trip after a rest', 1]]) assert.equal(of(label).length, n, `${name}: ${label}`)
+      const check = result.checks[name]
+      assert.equal(check.saved, 4 + 8 + 1 + 2)
+      assert.deepEqual([check.lost, check.doubled, check.notAnswered, check.stockOff, check.productsApart, check.refusals], [0, 0, 0, [0, 0, 0], 0, {}], name)
+      assert.ok(of('one trip').every((one) => one.trips === 1 && one.trace.length === 1 && one.trace[0][3] === 1 && one.trace[0][4] === 'SELECT 1 AS one'), `${name}: SELECT 1 is one trip of one statement`)
+      assert.equal(of('ten trips in one request')[0].trace.length, 10)
+      for (const one of mine.filter((record) => record.label !== 'setup')) {
+        assert.equal(one.trace.length, one.trips, `${name}: every trip of ${one.label} is kept`)
+        assert.ok(one.copy.id && one.copy.request >= 1)
+        assert.ok(one.trace.every((trip) => trip.length === 7 && trip[4].length <= 110))
+      }
+      const saving = of('sale, 3 lines')[0].trace.filter((trip) => trip[6] > 20)
+      assert.equal(saving.length, 1, `${name}: a sale is saved in one trip`)
+      assert.ok(mine.some((one) => one.place === 'SIN'), `${name}: the place of the Worker is known`)
     }
-    assert.equal(result.devices.known, 4)
-    assert.equal(result.devices.unknownWaits, true, 'an unknown device waits')
-    assert.equal(result.check.saved, 3 + result.tills.sold)
-    assert.ok(result.tills.sold >= 4, 'each till sold')
-    assert.deepEqual([result.check.lost, result.check.doubled, result.check.notAnswered, result.check.stockOff, result.check.productsApart], [0, 0, 0, [0, 0, 0], 0])
-    const tripsOf = (label) => result.requests.find((one) => one.label === label).trips.median
-    assert.equal(tripsOf('SELECT 1 (one trip)'), 1, 'SELECT 1 is one trip')
-    assert.ok(tripsOf('sale, 3 lines') > 1)
-    console.log(`PASS every request answered, ${result.check.saved} sales there once, stock fits`)
+    const turso = result.records.filter((one) => one.side === 'Turso')
+    assert.equal(turso.find((one) => one.label === 'three questions in one trip').trace[0][3], 3)
+    assert.ok(turso.reduce((sum, one) => sum + one.trips, 0) <= toTurso - beforeTurso, 'no trip is counted that was not made')
+    console.log(`PASS both sides sold ${result.checks.D1.saved} times, every sale is there once, stock fits`)
   } finally {
     await mf.dispose()
     server.close()
