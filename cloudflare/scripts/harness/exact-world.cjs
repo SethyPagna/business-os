@@ -67,17 +67,19 @@ class D1Statement {
       return { success: true, results, meta: { changes: after.n - before, last_row_id: Number(after.id), changed_db: after.n !== before, rows_read: 0, rows_written: after.n - before, duration: 0 } }
     } catch (error) { throw d1Error(error) }
   }
-  async all() { this.d1.count += 1; return this.execute() }
-  async run() { this.d1.count += 1; return this.execute() }
-  async first(column) { this.d1.count += 1; const row = this.execute().results[0] ?? null; return column === undefined || row === null ? row : row[column] }
-  async raw() { this.d1.count += 1; return this.execute().results.map((row) => Object.values(row)) }
+  one() { this.d1.count += 1; return this.d1.line(() => this.execute()) }
+  async all() { return this.one() }
+  async run() { return this.one() }
+  async first(column) { const row = this.one().results[0] ?? null; return column === undefined || row === null ? row : row[column] }
+  async raw() { return this.one().results.map((row) => Object.values(row)) }
 }
 class D1Database {
   constructor(raw, cache) {
     this.raw = raw
     this.cache = cache
     this.count = 0
-    this.failBatch = null
+    this.calls = 0
+    this.cut = null
     this.totalChanges = raw.prepare('SELECT total_changes() AS n')
     this.lastInsert = raw.prepare('SELECT total_changes() AS n, last_insert_rowid() AS id')
   }
@@ -87,18 +89,27 @@ class D1Database {
     return statement
   }
   prepare(sql) { return new D1Statement(this, sql) }
+  /** One call to the database. `cut: { at, done }` ends the line at that call, for a test: before the call does anything, or, with `done`, after it was done and before the answer arrives. */
+  line(work) {
+    this.calls += 1
+    if (!this.cut || this.calls < this.cut.at) return work()
+    if (this.calls === this.cut.at && this.cut.done) work()
+    throw new Error('D1_ERROR: Network connection lost.')
+  }
   // D1's batch is one transaction. A run already sits in one, so a savepoint gives the same whole-or-nothing answer.
   async batch(statements) {
     this.count += statements.length
-    this.raw.exec('SAVEPOINT d1_batch')
-    try {
-      const results = statements.map((statement) => statement.execute())
-      this.raw.exec('RELEASE d1_batch')
-      return results
-    } catch (error) {
-      if (this.raw.isTransaction) { this.raw.exec('ROLLBACK TO d1_batch'); this.raw.exec('RELEASE d1_batch') }
-      throw error
-    }
+    return this.line(() => {
+      this.raw.exec('SAVEPOINT d1_batch')
+      try {
+        const results = statements.map((statement) => statement.execute())
+        this.raw.exec('RELEASE d1_batch')
+        return results
+      } catch (error) {
+        if (this.raw.isTransaction) { this.raw.exec('ROLLBACK TO d1_batch'); this.raw.exec('RELEASE d1_batch') }
+        throw error
+      }
+    })
   }
   async exec(sql) { this.raw.exec(sql); return { count: 1, duration: 0 } }
   withSession() { return this }

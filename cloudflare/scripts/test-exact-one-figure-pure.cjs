@@ -277,12 +277,12 @@ async function doTheDiary(shop, { compare = true } = {}) {
   shop.at(END)
   return { found, figures, own }
 }
-/** What `fn` does to the database is taken back; the Worker forgets what it kept of it. */
-async function aside(shop, fn) {
+/** What `fn` does to the database is taken back; the Worker forgets what it kept of it, unless `sameWorker`. */
+async function aside(shop, fn, sameWorker = false) {
   const { world, diary } = shop
   const kept = Object.fromEntries(Object.entries(diary).map(([name, map]) => [name, new Map([...map].map(([k, v]) => [k, v?.lines ? { ...v } : v]))]))
-  world.exec('SAVEPOINT aside'); world.fresh()
-  try { return await fn() } finally { world.exec('ROLLBACK TO aside'); world.exec('RELEASE aside'); world.fresh(); shop.diary = kept; shop.at(END) }
+  world.exec('SAVEPOINT aside'); if (!sameWorker) world.fresh()
+  try { return await fn() } finally { world.exec('ROLLBACK TO aside'); world.exec('RELEASE aside'); if (!sameWorker) world.fresh(); shop.diary = kept; shop.at(END) }
 }
 
 // Three faults put into the finished shop: the comparison has to tell each of them, at a page, with both figures.
@@ -451,7 +451,7 @@ async function keptTooLong() {
   shop.world.dispose()
 }
 
-module.exports = { main, PLACES, WINDOWS, comparePages, compareSales, compareStock, doTheDiary, thereAndBack, library }
+module.exports = { main, PLACES, WINDOWS, comparePages, compareSales, compareStock, doTheDiary, thereAndBack, library, aside, minutes, PAIRS, END }
 if (require.main === module) {
   (async () => {
     const shop = await createExactShop({ wholeClock: true })
