@@ -519,7 +519,7 @@ export function resetCoreDataInvariantsMemo(): void {
 // next isolate another scan. Nothing here ever skips a check because a write
 // failed.
 //
-// system_flags (0089) is excluded from backups and every reader filters by
+// A backup carries only the system_flags rows named in lib/backup.ts MARKS_CARRIED, and every reader filters by
 // key, so one more key is invisible to them.
 export const CORE_INVARIANTS_BUILD_FLAG_KEY = 'core_invariants_build'
 export const CORE_INVARIANTS_LEASE_MS = 30_000

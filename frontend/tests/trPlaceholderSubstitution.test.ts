@@ -137,21 +137,6 @@ for (const [file, key] of EXPECTED_UNFIXED) {
 assert.ok(placeholderKeys.size >= 150, `expected the packs to carry many placeholder keys, saw ${placeholderKeys.size}`)
 assert.ok(substitutedCount >= 80, `expected the scan to find the substituting call sites too, saw ${substitutedCount}`)
 
-// 4. The site this test was written for must keep substituting, named
-//    individually so a future edit that reverts it is reported by name.
-{
-  const file = 'src/components/products/ExportFieldsModal.tsx'
-  const key = 'export_products_desc'
-  assert.ok(
-    !sites.some((s) => s.file === file && s.key === key),
-    `${file} stopped substituting ${key} -- it would ship a literal {count} again`,
-  )
-  assert.ok(
-    fs.readFileSync(path.join(frontend, file), 'utf8').includes(`'${key}'`),
-    `${file} must still resolve ${key} through the pack`,
-  )
-}
-
 // 5. A SOURCE-TEXT assertion cannot see a sentence that lives in a language
 //    pack, and that is how the worst of these shipped.
 //

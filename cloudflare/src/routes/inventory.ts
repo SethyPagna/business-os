@@ -28,7 +28,7 @@ async function operationWritesReady(db: ReturnType<typeof getDb>): Promise<boole
     return false
   }
 }
-import { businessToday, localDateAtOrAfter, localDateAtOrBefore } from '../lib/businessDateWindow'
+import { businessToday, localDateAtOrAfter, localDateAtOrBefore, walksByIdThroughTable } from '../lib/businessDateWindow'
 import { continuousReadWindowSql, parseContinuousReadWindow } from '../lib/continuousReadWindow'
 import { attachBatchCounts } from '../lib/productBatches'
 import { INTRA_FAMILY_NAME_BARCODE_SQL, paginateProductFamilies } from '../lib/familyPagination'
@@ -1111,6 +1111,11 @@ app.get('/movements', async (c) => {
     where.push(localDateAtOrBefore('created_at'))
   }
 
+  // The export walks the range by id, so a movement made while it reads cannot push another between two steps. It counts once, at the first step.
+  const byId = query.afterId !== undefined
+  if (byId) { params.afterId = Number.parseInt(String(query.afterId), 10) || 0; where.push('id > @afterId') }
+  const walkTable = byId && walksByIdThroughTable(startDate, endDate)
+
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : ''
   // N13 (round 2): the COUNT and the page SELECT are independent reads over
   // the same WHERE/params -- no data dependency on each other -- so they go
@@ -1130,24 +1135,26 @@ app.get('/movements', async (c) => {
   // N13: and the RECORD the row belongs to -- reference_id alone identifies
   // nothing to a person, so the receipt it names is resolved here too. These
   // two are new column names, so they need no fold.
-  const [totalResult, itemsResult] = await db.batch([
-    { sql: `SELECT COUNT(*) AS count FROM inventory_movements ${whereSql}`, params },
-    {
-      sql: `
+  const pageStatement = {
+    sql: `
         SELECT *, ${movementBranchNameSql('inventory_movements')} AS ${RESOLVED_BRANCH_NAME_COLUMN},
           ${movementActorNameSql('inventory_movements')} AS ${RESOLVED_ACTOR_NAME_COLUMN},
           ${movementReferenceSelectSql('inventory_movements')}
-        FROM inventory_movements
+        FROM inventory_movements${walkTable ? ' NOT INDEXED' : ''}
         ${whereSql}
-        ORDER BY created_at DESC, id DESC
+        ORDER BY ${byId ? 'id ASC' : 'created_at DESC, id DESC'}
         LIMIT @pageSize OFFSET @offset
       `,
-      params: { ...params, pageSize, offset },
-    },
+    params: { ...params, pageSize, offset: byId ? 0 : offset },
+  }
+  const counted = !byId || params.afterId === 0
+  const [totalResult, itemsResult] = await db.batch([
+    { sql: counted ? `SELECT COUNT(*) AS count FROM inventory_movements ${whereSql}` : 'SELECT NULL AS count', params },
+    pageStatement,
   ])
-  const total = (totalResult?.results?.[0] as { count?: number } | undefined)?.count || 0
+  const total = counted ? (totalResult?.results?.[0] as { count?: number } | undefined)?.count || 0 : null
   const items = (itemsResult?.results ?? []) as Record<string, unknown>[]
-  return c.json({ items: (items || []).map((row) => withResolvedActorName(withResolvedBranchName(row))), total, page, pageSize, totalPages: Math.max(1, Math.ceil(total / pageSize)) })
+  return c.json({ items: (items || []).map((row) => withResolvedActorName(withResolvedBranchName(row))), total, page, pageSize, totalPages: Math.max(1, Math.ceil(Number(total) / pageSize)) })
 })
 
 // U-records: ONE movement's stock before -> after, for the Movements tab's

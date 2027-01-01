@@ -11,7 +11,7 @@ import { enqueueImageNormalization } from '../lib/imageAudit'
 import { getDb } from '../lib/db'
 import { collectMergeProductIds, describeMergeFailure } from '../lib/mergeRouteLog'
 import { getImportFencedDb, isImportMaintenanceFenceError } from '../lib/importMaintenanceFence'
-import { INTRA_FAMILY_NAME_BARCODE_SQL, PRODUCT_LIST_MAX_PAGE_SIZE, pageFamiliesByKeys, paginateProductFamilies, paginateRankedIdFamilies, paginateTextFamilies, rankProductFamilies, typedOrderDrivenRead, typedOrderEligible, type FamilyGroupTotals, type FamilyPaginationOptions } from '../lib/familyPagination'
+import { INTRA_FAMILY_NAME_BARCODE_SQL, intraFamilyNameBarcodeSql,PRODUCT_LIST_MAX_PAGE_SIZE, pageFamiliesByKeys, paginateProductFamilies, paginateRankedIdFamilies, paginateTextFamilies, rankProductFamilies, typedOrderDrivenRead, typedOrderEligible, type FamilyGroupTotals, type FamilyPaginationOptions } from '../lib/familyPagination'
 import { groupingPlan, type InventoryCheckGrouping } from '../lib/inventoryCheckGrouping'
 import { nextPromotionEdge, readPromotionEdge, readRankedScope, type RankedScope } from '../lib/rankedScope'
 import { listOrderIsStamped, listOrderRequest, readListProof, readStoredListOrder, STAMPED_ORDER, storedListOrder, type ListOrderRead } from '../lib/productListOrder'
@@ -778,6 +778,8 @@ type ProductSearchOptions = {
   // Image-only reads only (see loadImageOnlyList). Adds the received-window
   // predicate and the brand/category option lists; absent for every other reader.
   imageOnly?: { received: ImageOnlyReceivedWindow; facets: { brand: boolean; category: boolean }; facetCache?: ImageOnlyFacetCacheContext }
+  // The export's first question (GET /search?exportIds=1): which rows do all the pages of this list hold together.
+  exportIds?: boolean
 }
 
 // Brand/category options over the same filtered cohort the list shows, each
@@ -1294,6 +1296,8 @@ async function searchProductsPayload(env: Env, query: Record<string, string>, op
     // products_parent_seek: the seek page looks a family's child rows up by an explicit index seek (same rows; see familyPagination.pageCandidatesSql).
     parentSeek: seekPageRead && await readSwitch(env, 'products_parent_seek'),
   }
+  // No page: the answer keeps the list's shape and carries the ids beside an empty page.
+  if (options.exportIds) return { items: [] as Array<Record<string, unknown>>, total: 0, page, pageSize, totalPages: 1, promotion_rules: promotionRules, facets: undefined, ids: await readExportIds(familyOptions,sort, hasSearchTerm) }
   // catalog_ranked_scope: the ranking of the page's WINDOW comes from the shared cache (one ranking serves every page of the window and both pages that read this scope), and
   // only the page's rows are read, by key. The same families, order, rows and total as the seek-page statement; a read that is not a seek-page read keeps its own path.
   // products_typed_order_js: a typed ranked-id read (the till's keystroke, any length) orders its families in the Worker (paginateRankedIdFamilies); every other read, and any read whose
@@ -1373,6 +1377,30 @@ async function searchProductsPayload(env: Env, query: Record<string, string>, op
     // a second fetch -- and inherit it offline with the cached response.
     promotion_rules: promotionRules,
   }
+}
+
+// The order of the pages: name then barcode, or the date a sort asks for.
+function exportOrderSql(sort: string): string {
+  if (sort === 'created_desc') return 'p.created_at DESC, p.id DESC'
+  if (sort === 'created_asc') return 'p.created_at ASC, p.id ASC'
+  const byName = `${intraFamilyNameBarcodeSql('p.name', 'p.barcode')}, p.id ASC`
+  return sort === 'name_desc' ? `lower(trim(p.name)) DESC, ${byName}` : byName
+}
+
+// A list without typed text is its matching rows: one walk of them. A typed list also shows the rest of each matched family,
+// so it is ranked and read as its pages are. No name sibling is looked up with a statement per page of names.
+async function readExportIds(opts: FamilyPaginationOptions,sort: string, hasSearchTerm: boolean): Promise<number[]> {
+  const { db, params } = opts
+  if (!hasSearchTerm) {
+    const rows = await db.prepare(`SELECT p.id FROM products p ${opts.joinSql} ${opts.whereSql} ORDER BY ${exportOrderSql(sort)}`)
+      .all<{ id: number }>(params)
+    return rows.map((row) => Number(row.id))
+  }
+  const listed = await pageFamiliesByKeys<{ id: number; name: unknown }>({ ...opts, selectColumns: 'p.id, p.name, p.barcode, p.created_at' }, (await rankProductFamilies(opts)).keys)
+  const names = [...new Set(listed.map((row) => String(row.name || '').trim().replace(/\s+/g, ' ')).filter(Boolean).map(sqliteNameKey))]
+  const siblings = await db.prepare(`SELECT p.id FROM products p INDEXED BY idx_products_name_key_pg
+    WHERE ${catalogProductSql()} AND p.name_key IN (SELECT value FROM json_each(@exportNames))`).all<{ id: number }>({ exportNames: JSON.stringify(names) })
+  return [...new Set([...listed, ...siblings].map((row) => Number(row.id)))]
 }
 
 // A join is kept only when some finished SQL fragment reads its alias. The selected-branch stock join is read by the stock and
@@ -1653,7 +1681,7 @@ async function searchProductsWithIndexFallback(env: Env, query: Record<string, s
 
 // The Inventory Check twin: the same index-unavailable fallback with the server-only id restriction. Separate so the shared reader's source (pinned by
 // test-worker-perf-2-round-trips-pure.cjs) stays untouched.
-async function searchRestrictedProductsWithIndexFallback(env: Env, query: Record<string, string>, restriction: Pick<ProductSearchOptions, 'restrictIdsJson' | 'excludeIdsJson' | 'leafOnly' | 'ranked' | 'grouping' | 'lowStock'>) {
+async function searchRestrictedProductsWithIndexFallback(env: Env, query: Record<string, string>, restriction: Pick<ProductSearchOptions, 'restrictIdsJson' | 'excludeIdsJson' | 'leafOnly' | 'ranked' | 'grouping' | 'lowStock' | 'exportIds'>) {
   try {
     return await searchProductsPayload(env, query, restriction)
   } catch (error) {
@@ -1874,6 +1902,8 @@ app.get('/search', async (c) => {
   }
   if (query.money_precision_version!==undefined && !['0','1'].includes(query.money_precision_version))
     return c.json({error:'Unsupported product pricing read version.',code:'money_precision_version_invalid'},400)
+  // Live, never cached: the export asks again at the end to see whether the list changed meanwhile.
+  if (query.exportIds === '1') return c.json(await searchRestrictedProductsWithIndexFallback(c.env, query, { exportIds: true }))
 
   return c.json(await readProductSearchList(c, query))
 })

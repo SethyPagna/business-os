@@ -38,6 +38,8 @@ interface ExportStepsDialogProps {
   fileBaseName: string
   sources: ExportSource[]
   columns: ExportColumn[]
+  /** For a window whose choices each stand for several columns of the file: what is left of the rows. */
+  project?: (rows: Array<Record<string, unknown>>, picked: ReadonlySet<string>) => Array<Record<string, unknown>>
   rememberKey: string
   /** The dates the page shows; the dates step starts there. */
   pageRange?: ExportRange
@@ -78,7 +80,7 @@ const choiceTone = (on: boolean) => (on
  * the file. When fewer rows arrive than the server counted, no file is saved.
  */
 export default function ExportStepsDialog({
-  title, fileBaseName, sources, columns: givenColumns, rememberKey, pageRange, showTime = false, continuous = false, t, onClose, notify, canExport,
+  title, fileBaseName, sources, columns: givenColumns, project, rememberKey,pageRange, showTime = false, continuous = false, t, onClose, notify, canExport,
 }: ExportStepsDialogProps) {
   const tr = (key: string, fallback: string): string => {
     const value = t(key)
@@ -154,7 +156,9 @@ export default function ExportStepsDialog({
       setRead({ key, state: exportIsCut(answer) ? 'cut' : 'ready', rows: answer.rows, total: answer.total, at: Date.now(), stillCurrent: answer.stillCurrent })
     } catch (error) {
       if (controller.signal.aborted) return
-      setRead({ key, state: 'failed', message: error instanceof Error ? error.message : '' })
+      const { wordsKey, wordsTime } = (error || {}) as { wordsKey?: string; wordsTime?: string }
+      const words = wordsKey ? tr(wordsKey, '').replace('{time}', wordsTime || '') : ''
+      setRead({ key, state: 'failed', message: words || (error instanceof Error ? error.message : '') })
     }
   }
 
@@ -187,7 +191,7 @@ export default function ExportStepsDialog({
     savingRef.current = true
     setSaving(true)
     try {
-      const rows = projectExportRows(current.rows, columns, picked)
+      const rows = project ? project(current.rows, picked) : projectExportRows(current.rows, columns, picked)
       const filename = `${source?.fileName || fileBaseName}-${exportRangeSuffix(source?.dated ? range : source?.fileRange ?? null)}`
       if (format === 'csv') {
         const { downloadCSV } = await import('../../utils/csv.ts')
@@ -202,7 +206,7 @@ export default function ExportStepsDialog({
         const opened = openPrintExport({
           title,
           subtitle: [source?.dated ? rangeText : '', source?.detail || '', recordCount(rows.length)].filter(Boolean).join(' · '),
-          headers: pickedColumns.map((column) => column.label),
+          headers: project ? Object.keys(rows[0]) : pickedColumns.map((column) => column.label),
           rows,
         }, () => canExportRef.current() && (stillCurrent?.() ?? true))
         if (!opened) {

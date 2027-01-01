@@ -27,7 +27,10 @@ import {
 } from '../../utils/loaders.ts'
 import {
   getAuditLogs as getAuditLogsRequest,
+  readAuditLogPage,
 } from '../../api/auditLogTransport.ts'
+import { AUDIT_EXPORT_MAX_ROWS, readAllAuditRows } from '../../utils/auditLogExport.ts'
+import { exportRangeText, type ExportRequest } from '../../utils/exportSteps.ts'
 import { buildAuditFieldDiff } from '../../utils/auditLogFieldDiff.ts'
 import { entityFieldLabel, entityFieldValue } from '../../utils/entityRecords.ts'
 import {
@@ -36,6 +39,7 @@ import {
   AUDIT_SECTION_IDS,
   AUDIT_TIME_PRESETS,
   auditFilterKey,
+  auditWindowFor,
   auditWindowWasCut,
   buildAuditRequestParams,
   initialAuditViewState,
@@ -122,6 +126,7 @@ interface DetailRowProps {
 
 type AuditFallback = string | { en?: string; km?: string }
 const ExportOptionsDialog = lazyRetry(() => import('../shared/ExportOptionsDialog'), 'audit-export-options')
+const ExportStepsDialog = lazyRetry(() => import('../shared/ExportStepsDialog.tsx'), 'audit-export-steps')
 
 interface ExportItem {
   label: string
@@ -607,21 +612,36 @@ export default function AuditLog() {
   const AUDIT_EXPORT_COLUMNS = useMemo(() => (
     ['entry', 'time', 'entity', 'user', 'action', 'device', 'timezone', 'summary'] as const
   ).map((key) => ({ key, label: key.charAt(0).toUpperCase() + key.slice(1) })), [])
+  const toExportRows = useCallback((rows: AuditLogRow[]) => rows.map((log) => ({
+    entry: `#${Number(log?.id || 0)}`,
+    time: formatLogTime(log),
+    entity: formatEntityName(log, vocab),
+    user: historyExportField(log.user_name),
+    action: actionLabel(log.action),
+    device: auditDeviceLabel(log, copy),
+    timezone: auditTimezoneLabel(log),
+    summary: readableSummary(log, vocab, fmtUSD) || '',
+  })), [actionLabel, copy, vocab, fmtUSD])
   const exportRows = useCallback(async (rows: AuditLogRow[], prefix = 'audit-log') => {
-    setExportDialog({
-      baseName: prefix,
-      rows: rows.map((log) => ({
-        entry: `#${Number(log?.id || 0)}`,
-        time: formatLogTime(log),
-        entity: formatEntityName(log, vocab),
-        user: historyExportField(log.user_name),
-        action: actionLabel(log.action),
-        device: auditDeviceLabel(log, copy),
-        timezone: auditTimezoneLabel(log),
-        summary: readableSummary(log, vocab, fmtUSD) || '',
-      })),
+    setExportDialog({ baseName: prefix, rows: toExportRows(rows) })
+  }, [toExportRows])
+
+  // "Export <action>" saves every entry the filters match, not the entries the page has loaded: the window reads them all first.
+  const [actionExport, setActionExport] = useState<{ view: AuditViewState; today: string } | null>(null)
+  const exportWindowOf = ({ view: asked, today: day }: { view: AuditViewState; today: string }) => ({
+    ...auditWindowFor(asked, day), startTime: asked.rangeStartTime || '', endTime: asked.rangeEndTime || '',
+  })
+  const readActionExport = async ({ signal, onProgress }: ExportRequest) => {
+    if (!actionExport) return { rows: [], total: 0, stopped: true }
+    const answer = await readAllAuditRows<AuditLogRow>(async (cursor, stop) => await readAuditLogPage({
+      ...buildAuditRequestParams(actionExport.view, { today: actionExport.today, cursor: cursor || undefined, pageSize: 100 }),
+      counts: undefined,
+    }, stop) as AuditLogResponse, { signal, onProgress }, {
+      overLimit: vocab('audit_export_too_many', 'More than {max} entries. Choose a shorter time or more filters.').replace('{max}', AUDIT_EXPORT_MAX_ROWS.toLocaleString('en-US')),
     })
-  }, [actionLabel, copy, vocab, fmtUSD])
+    const rows = toExportRows(answer.rows)
+    return { ...answer, rows }
+  }
 
   const handleRefresh = useCallback(() => {
     void load(false)
@@ -630,10 +650,10 @@ export default function AuditLog() {
   const exportItems = useMemo<ExportItem[]>(() => {
     const items: Array<ExportItem | null> = [
       { label: copy('export_visible_logs', 'Export visible logs', 'នាំចេញកំណត់ហេតុដែលកំពុងបង្ហាញ'), onClick: () => exportRows(logs, 'audit-log-visible') },
-      view.action !== 'all' ? { label: copy('export_filtered_action', `Export ${actionLabel(view.action)}`, `នាំចេញតាមសកម្មភាព ${actionLabel(view.action)}`), onClick: () => exportRows(logs, `audit-log-${view.action}`) } : null,
+      view.action !== 'all' ? { label: copy('export_filtered_action', `Export ${actionLabel(view.action)}`, `នាំចេញតាមសកម្មភាព ${actionLabel(view.action)}`), onClick: () => setActionExport({ view, today }) } : null,
     ]
     return items.filter((item): item is ExportItem => Boolean(item))
-  }, [actionLabel, copy, exportRows, logs, view.action])
+  }, [actionLabel, copy, exportRows, logs, today, view])
 
   const filterSections = useMemo(() => ([
     {
@@ -786,6 +806,34 @@ export default function AuditLog() {
 
   return (
     <div className="page-scroll flex flex-col p-3 sm:p-6">
+      {actionExport ? (
+        <Suspense fallback={null}>
+          <ExportStepsDialog
+            title={t('export_options_title') || 'Export options'}
+            fileBaseName={`audit-log-${actionExport.view.action}`}
+            sources={[{
+              id: 'matching',
+              label: actionExport.view.action.split(',').map((action) => actionLabel(action)).join(', '),
+              // Every filter in force, so the file of one day or one person never reads as the whole log.
+              detail: [
+                exportRangeText(exportWindowOf(actionExport)),
+                actionExport.view.search.trim() ? `"${actionExport.view.search.trim()}"` : '',
+                actionExport.view.scope === 'section' && actionExport.view.section !== 'all' ? actionExport.view.section.split(',').map(sectionLabel).join(', ') : '',
+                actionExport.view.scope === 'user' && actionExport.view.userId !== 'all'
+                  ? actionExport.view.userId.split(',').map((id) => userChips.find((chip) => chip.id === id)?.label || `#${id}`).join(', ') : '',
+                windowCut ? vocab('audit_window_clamped', 'Showing the newest 92 days') : '',
+              ].filter(Boolean).join(' · '),
+              fileRange: exportWindowOf(actionExport),
+              load: readActionExport,
+            }]}
+            columns={AUDIT_EXPORT_COLUMNS}
+            rememberKey="audit-log"
+            t={t}
+            canExport={() => true}
+            onClose={() => setActionExport(null)}
+          />
+        </Suspense>
+      ) : null}
       {exportDialog ? (
         <Suspense fallback={null}>
           <ExportOptionsDialog

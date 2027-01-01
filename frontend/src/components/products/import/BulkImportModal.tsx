@@ -2750,7 +2750,7 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
               {isImageDragActive ? T('zip_drop_file', 'Drop the .zip here') : T('images_optional', 'Product images')}
             </p>
             <p className="mb-2 text-xs text-gray-500 dark:text-gray-400">
-              <Sentences text={T('images_screen_one_hint', 'Choose the image folder or ZIP here on Screen 1. Screen 2 only reviews the CSV, image matches, and final actions.')} />
+              <Sentences text={T('images_screen_one_hint', 'Choose the image folder or ZIP here on Screen 1. Screen 2 checks the CSV and image matches, then applies the import.')} />
             </p>
             <div className="flex flex-wrap gap-2">
               <div className="input min-w-0 flex-1 detail-scroll-text text-xs text-gray-500">{imageDir || zipFile?.name || T('no_folder', 'No images selected')}</div>

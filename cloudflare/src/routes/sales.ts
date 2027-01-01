@@ -184,7 +184,7 @@ import { quoteSaleMutationHeader, compareSaleHeaderQuote, SaleHeaderQuoteError }
 import { planNativeSaleChange, NativeSaleChangeValidationError } from '../lib/nativeSaleChange'
 import { normalizeClientReceiptNumber, uniqueBusinessDateTimeNumber } from '../lib/receiptNumber'
 import { resolveClientCreatedAt } from '../lib/clientTimestamp'
-import { localRangeClockError, isLocalRangeClock, businessToday, localDateAtOrAfter, localDateAtOrBefore, localDateRangeClause, localTimeRangeClause } from '../lib/businessDateWindow'
+import { localRangeClockError, isLocalRangeClock, businessToday, localDateAtOrAfter, localDateAtOrBefore, localDateRangeClause, localTimeRangeClause, walksByIdThroughTable } from '../lib/businessDateWindow'
 import { getPlanLimits } from '../lib/planTier'
 import { resolveDailyReportRange } from '../lib/dailyReportRange'
 import { continuousReadWindowSql, parseContinuousReadWindow } from '../lib/continuousReadWindow'
@@ -6357,6 +6357,10 @@ app.get('/', async (c) => {
   const baseParams = { ...params }
   const searchClause = buildSalesSearchWhere(query, params, phoneSearchAccessOf(user))
   if (searchClause) where.push(searchClause)
+  // The export walks the whole filtered list by id, so a sale made or changed while it reads cannot push another between two steps.
+  const byId = query.afterId !== undefined
+  if (byId) { where.push('s.id > @afterId'); params.afterId = Number.parseInt(String(query.afterId), 10) || 0 }
+  const walkTable = byId && walksByIdThroughTable(query.startDate, query.endDate)
 
   const limit = Math.max(1, Math.min(Number.parseInt(String(query.limit || '100'), 10) || 100, 200))
   const page = Math.max(1, Number.parseInt(String(query.page || '1'), 10) || 1)
@@ -6374,7 +6378,7 @@ app.get('/', async (c) => {
   }
   const sortExpression = sortExpressions[String(query.sortBy || 'date')] || sortExpressions.date
   const sortDirection = String(query.sortDir || 'desc').toLowerCase() === 'asc' ? 'ASC' : 'DESC'
-  const orderSql = `${sortExpression} ${sortDirection}, s.id ${sortDirection}`
+  const orderSql = byId ? 's.id ASC' : `${sortExpression} ${sortDirection}, s.id ${sortDirection}`
 
   const cacheVersion = await getSalesReadCacheVersion(c.env)
   const payload = await cachedPhoneJson(c.req.raw, c.executionCtx, user, cacheVersion, SALES_READ_CACHE_TTL_SECONDS, async () => {
@@ -6404,7 +6408,7 @@ app.get('/', async (c) => {
               )
             ORDER BY a.id DESC LIMIT 1
           ),0)=1 THEN 1 ELSE 0 END AS payment_correction_allowed
-      FROM sales s
+      FROM sales s${walkTable ? ' NOT INDEXED' : ''}
       LEFT JOIN customers c ON c.id = s.customer_id
       LEFT JOIN delivery_contacts dc ON dc.id = s.delivery_contact_id AND COALESCE(s.is_delivery, 0) <> 0
       WHERE ${conditions.join(' AND ')}
@@ -6423,7 +6427,7 @@ app.get('/', async (c) => {
       const values: Record<string, unknown> = { ...baseParams, limit, offset }
       return readPage(['1=1', String(buildSalesSearchWhere(query, values, phoneSearchAccessOf(user), true))], values)
     }
-    const sales = searchClause && everySale ? await readSearchOfEverySale() : await readPage(where, params)
+    const sales = searchClause && everySale && !byId ? await readSearchOfEverySale() : await readPage(where, params)
 
     if (sales.length === 0) return []
 

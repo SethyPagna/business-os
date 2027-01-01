@@ -547,7 +547,7 @@ export default function DeviceApprovals({ t, notify }: DeviceApprovalsProps) {
                   <div className="min-w-0">
                     <span className="text-sm font-semibold text-gray-900 dark:text-white">{group.label}</span>
                     <span className="ml-2 text-xs text-gray-400">
-                      {deviceLimit ? `${group.devices.length} / ${deviceLimit}` : group.devices.length} {tr(t, 'devices_word', 'devices')} · {group.sessions.length} {tr(t, 'live_sessions_word', 'live sessions')}
+                      {deviceLimit && group.devices.length ? `${group.devices.length} / ${deviceLimit}` : group.devices.length} {tr(t, 'devices_word', 'devices')} · {group.sessions.length} {tr(t, 'live_sessions_word', 'live sessions')}
                     </span>
                   </div>
                   {group.sessions.length ? (

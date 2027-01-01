@@ -56,6 +56,7 @@ import {
 import { useMobileSectionNavMode, writeMobileSectionNavMode, MOBILE_SECTION_NAV_SETTINGS_KEY, type MobileSectionNavMode } from '../../utils/sectionNavPreference.ts'
 import { startVisibleInterval } from '../../utils/visibilityPolling.ts'
 import { useIsPageActive } from '../shared/pageActivity'
+import { registerDirtyWork } from '../../utils/dirtyWork.ts'
 import { beginKeyedAction, beginSingleAction, finishKeyedAction, finishSingleAction } from '../../utils/actionGuards.ts'
 import { pickFiles } from '../../utils/filePicker.ts'
 import { buildSettingsConflictState, diffSettingsConflictFields } from './settingsConflict.ts'
@@ -442,6 +443,7 @@ function SwatchPicker({
   onAddCustomColor,
   onRemoveCustomColor,
 }: SwatchPickerProps) {
+  const colorBefore = useRef('')
   return (
     <div className="sm:col-span-2">
       <label htmlFor={fieldId} className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
@@ -472,7 +474,9 @@ function SwatchPicker({
           title={customColorTitle}
           className="w-8 h-8 rounded-lg border border-gray-300 cursor-pointer"
           style={{ padding: '1px' }}
-          onBlur={(event) => onAddCustomColor?.(event.target.value)}
+          // Only a colour that was picked joins the own list: stepping through the box changes nothing.
+          onFocus={(event) => { colorBefore.current = event.target.value }}
+          onBlur={(event) => { if (event.target.value !== colorBefore.current) onAddCustomColor?.(event.target.value) }}
         />
       </div>
       {customColors.length ? (
@@ -576,6 +580,7 @@ export default function Settings() {
   const [uploadStates, setUploadStates] = useState<UploadStateMap>(() => ({}))
   const [telegramStatus, setTelegramStatus] = useState<TelegramStatus | null>(null)
   const [telegramAction, setTelegramAction] = useState<'test' | 'summary' | null>(null)
+  const accentBefore = useRef('')
   const settingsSaveInFlightRef = useRef(false)
   const uploadInFlightKeysRef = useRef<Set<string>>(new Set())
   const lateUploadFilesRef = useRef<Map<string, File>>(new Map())
@@ -1121,6 +1126,34 @@ export default function Settings() {
       setSavingSettings(false)
     }
   }
+
+  // Typed and not saved: listed with the other pages' unsaved work, so leaving, closing and "Restart now" ask first.
+  const typedUnsaved = canEditSettings && formHydratedRef.current && (
+    // A box that never had a value, typed into and emptied again, holds nothing.
+    Object.entries(diffSettings(withoutServerOwnedSettings(form), loadedSnapshotRef.current).changed)
+      .some(([key, value]) => !(value === '' && loadedSnapshotRef.current[key] === undefined))
+    || newPm.trim() !== ''
+    || (renameDraft !== null && renameDraft.to !== renameDraft.from)
+  )
+  const discardTypedRef = useRef(() => {})
+  discardTypedRef.current = () => {
+    // What is saved now: another person may have changed a box while the typed text held the form back.
+    if (settings && Object.keys(settings).length) loadedSnapshotRef.current = { ...settings }
+    setForm({ ...loadedSnapshotRef.current })
+    formDirtyRef.current = false
+    setNewPm('')
+    setRenameDraft(null)
+  }
+  useEffect(() => {
+    if (!typedUnsaved) return undefined
+    return registerDirtyWork({
+      key: 'settings:form',
+      pageId: 'settings',
+      label: t('settings') || 'Settings',
+      isDirty: () => true,
+      discard: () => discardTypedRef.current(),
+    })
+  }, [typedUnsaved, t])
 
   const runTelegramAction = async (action: 'test' | 'summary') => {
     if (!canEditSettings || telegramAction) return
@@ -1802,7 +1835,8 @@ export default function Settings() {
                   type="color"
                   value={form.ui_accent_color || '#9c7a3c'}
                   onChange={(event) => setValue('ui_accent_color', event.target.value)}
-                  onBlur={(event) => addStoredColor('ui_custom_accent_colors', event.target.value)}
+                  onFocus={(event) => { accentBefore.current = event.target.value }}
+                  onBlur={(event) => { if (event.target.value !== accentBefore.current) addStoredColor('ui_custom_accent_colors', event.target.value) }}
                   title={copy('customColor', 'Custom color')}
                   className="w-7 h-7 rounded-full border border-gray-300 cursor-pointer p-0"
                   style={{ padding: 0 }}
@@ -2458,7 +2492,7 @@ export default function Settings() {
                 <Sentences text={t('telegram_help_paragraph')} />
               </p>
               <div className="sm:col-span-2 rounded-xl bg-gray-50 px-3 py-2 text-xs text-gray-600 dark:bg-gray-800/70 dark:text-gray-300">
-                <span className="font-medium">{t('telegram_help_commands_label')}</span> {t('telegram_help_commands_desc')} <code>/today</code>, <code>/sales</code>, <code>/fees</code>, <code>/inventory</code>, <code>/stock</code>, {t('telegram_help_commands_and')} <code>/help</code>. {t('telegram_help_commands_note')}
+                <span className="font-medium">{t('telegram_help_commands_label')}</span> {t('telegram_help_commands_desc')} <code>/report</code>, <code>/sales</code>, <code>/shift</code>, <code>/fees</code>, <code>/stock</code>, <code>/inventory</code>, <code>/settopic</code>, <code>/topics</code>, {t('telegram_help_commands_and')} <code>/help</code>. {t('telegram_help_commands_note')}
               </div>
             </div>
           </SettingsSection>

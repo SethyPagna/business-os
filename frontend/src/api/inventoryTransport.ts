@@ -1,4 +1,6 @@
 import { apiFetch, route } from './http.ts'
+import { captureActorReadScope, isActorReadScopeCurrent } from './actorReadScope.ts'
+import type { ExportRequest } from '../utils/exportSteps.ts'
 import { appendQuery, buildQueryString, type QueryParams } from './query.ts'
 
 type InventoryMovementParams = {
@@ -183,6 +185,24 @@ export function getInventoryMovements({
 
 export function getInventoryReasons(): Promise<unknown> {
   return route('inventory:reasons:get', () => apiFetch('GET', '/api/inventory/reasons'), () => ({ items: [] }))
+}
+
+/** The export's read: every movement of the range, from the server alone, never a cache or the local copy. */
+export async function getInventoryMovementExportList(
+  filters: Record<string, string | number | undefined>,
+  options: Pick<ExportRequest, 'signal' | 'onProgress'>,
+) {
+  const { readMovementExportList } = await import('../utils/movementExportList.ts')
+  const { exportStepError } = await import('../utils/exportSteps.ts')
+  // The account alone: a movement made meanwhile on any till must not end the reading or drop the file.
+  const scope = captureActorReadScope('inventory')
+  const stillCurrent = () => isActorReadScopeCurrent(scope, false)
+  const answer = await readMovementExportList(async (path, signal) => {
+    const data = await apiFetch('GET', path, undefined, 30_000, { signal }).catch((error) => { throw exportStepError(error) })
+    if (!stillCurrent()) throw new Error('')
+    return data
+  }, filters, options)
+  return { ...answer, stillCurrent }
 }
 
 export function getInventoryReasonImpact(type: string, from: string, to: string): Promise<unknown> {
