@@ -29,6 +29,8 @@ type InvoiceDetailFloatProps = {
   t: TranslateFn
   wide?: boolean
   layer?: 'default' | 'nested'
+  /** Opened by a row of the page's list, not from another window. */
+  beside?: boolean
   /** Set by a surface that takes input here: closing with work not saved asks first. */
   dirty?: boolean
 }
@@ -45,11 +47,11 @@ type InvoiceDetailFloatProps = {
 //
 // One close affordance only: the shared Modal's header X. No footer Close.
 export default function InvoiceDetailFloat({
-  title, idLabel, idValue, badge, sections, onClose, t, wide = false, layer, dirty,
+  title, idLabel, idValue, badge, sections, onClose, t, wide = false, layer, beside = false, dirty,
 }: InvoiceDetailFloatProps) {
   const tr = (key: string, fallback: string): string => t(key) || fallback
   return (
-    <Modal title={title} onClose={onClose} wide={wide} layer={layer} unsavedChanges={dirty === undefined ? 'read-only' : { dirty }}>
+    <Modal title={title} onClose={onClose} wide={wide} layer={layer} beside={beside} unsavedChanges={dirty === undefined ? 'read-only' : { dirty }}>
       <div className="space-y-3">
         {idValue || badge ? (
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -74,7 +76,7 @@ export default function InvoiceDetailFloat({
               // leading-5 / leading-6 rather than the tighter defaults: Khmer
               // labels carry sub- and superscript marks that a Latin-sized line
               // box clips.
-              <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 px-3 py-2 sm:grid-cols-3 lg:grid-cols-4">
+              <dl className="beside-pair grid grid-cols-2 gap-x-3 gap-y-1.5 px-3 py-2 sm:grid-cols-3 lg:grid-cols-4">
                 {section.facts.map((fact) => (
                   <div key={fact.key} className="min-w-0">
                     <dt className="truncate text-[11px] leading-5 text-gray-400">{fact.label}</dt>

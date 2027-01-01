@@ -227,3 +227,54 @@ test('the details of a sale, a product and a customer stand beside the list', as
   await expect(page.getByText('Discard unsaved changes?').first()).toBeVisible()
   await expect(panel).toBeVisible()
 })
+
+test('the other pages open their details beside the list too, and under it where there is no room', async ({ page, request, isMobile }) => {
+  test.skip(isMobile, 'the widths are set here')
+  const today = new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10)
+  await call(request, '/api/suppliers', 'POST', { name: 'Beside Supplier', phone: '012777009' })
+  const supplier = (await selectRows(request, "SELECT id FROM suppliers WHERE name='Beside Supplier'"))[0]
+  await call(request, '/api/promotions/rules', 'POST', { title: 'Beside three percent', rule_type: 'percent_off', percent_off: 3, applies_to: 'products', product_ids: [seed.products[0].id], is_active: 1 })
+  await call(request, '/api/inventory/fast-stock-in/commit', 'POST', { lines: [{ key: 'b1', wire: 'receive', body: {
+    product_id: seed.products[0].id, branch_id: 1, quantity: 5, unit_cost_usd: 2, received_at: today, supplier_id: supplier.id, supplier_name: 'Beside Supplier', payment_status: 'paid', reason: 'Beside stock in',
+  } }] })
+  await call(request, '/api/branches/transfer', 'POST', { transfer_provenance_version: 1, productId: seed.products[0].id, fromBranchId: 1, toBranchId: 2, quantity: 1, batchId: seed.products[0].lots[0].id, reason: 'Beside move' })
+  await signInAs(page, 'admin', seed)
+  const main = page.locator('main')
+  const row = (text: string) => main.getByText(text).filter({ visible: true }).first().click()
+  const places: Array<[string, string, string, () => Promise<void>]> = [
+    ['promotions', '/promotions', 'Edit promotion', () => row('Beside three percent')],
+    ['users', '/settings#hub:settings:users', seed.actors.cashier.name, () => row(seed.actors.cashier.name)],
+    ['audit', '/review#hub:review:audit', 'Client Time', () => main.locator('li button[aria-expanded]').first().click()],
+    ['transfers', '/branches#hub:branches:transfers', 'Beside move', () => main.locator('tr.table-row').filter({ visible: true }).first().click({ position: { x: 20, y: 12 } })],
+    ['stock-in sessions', '/products#hub:products:stock_in_sessions', 'Beside Supplier', async () => {
+      await main.getByRole('button', { name: /^Stock-in sessions$/i }).filter({ visible: true }).first().click()
+      await row('Beside Supplier')
+    }],
+  ]
+  for (const width of [1024, 1440, 1920, 820]) {
+    await page.setViewportSize({ width, height: width < 1100 ? 768 : 900 })
+    for (const [name, url, shows, open] of places) {
+      await page.goto('about:blank')
+      await page.goto(`${MONEY_ORIGIN}${url}`)
+      await main.waitFor()
+      await open()
+      const panel = page.locator('.window-beside > *').filter({ visible: true })
+      if (width < 1024 && name === 'audit') { // its details stay under the row
+        await expect(main.getByText(shows).first(), `${width} ${name}`).toBeVisible({ timeout: 15_000 })
+        await expect(panel).toHaveCount(0)
+        continue
+      }
+      await expect(panel.getByText(shows).first(), `${width} ${name}`).toBeVisible({ timeout: 15_000 })
+      if (width < 1024) continue
+      await page.waitForTimeout(400)
+      const seen = await page.evaluate(() => {
+        const win = document.querySelector('.window-beside')!, box = win.firstElementChild!.getBoundingClientRect(), list = document.querySelector('main')!
+        const edge = list.getBoundingClientRect().right - Number.parseFloat(getComputedStyle(list).paddingRight)
+        const searches = [...list.querySelectorAll('input')].filter((input) => /search/i.test(`${input.id} ${input.placeholder}`) && input.getClientRects().length).map((input) => Math.round(input.getBoundingClientRect().width))
+        return { covered: box.left < edge, dimmed: getComputedStyle(win).backgroundColor, inside: win.firstElementChild!.scrollWidth - win.firstElementChild!.clientWidth, sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth, narrowSearch: searches.filter((size) => size < 110) }
+      })
+      expect(seen, `${width} ${name}`).toEqual({ covered: false, dimmed: 'rgba(0, 0, 0, 0)', inside: 0, sideways: 0, narrowSearch: [] })
+      await shot(page, `beside-${width}-${name.replaceAll(' ', '-')}`)
+    }
+  }
+})

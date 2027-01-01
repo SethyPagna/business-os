@@ -126,7 +126,7 @@ runTest('the session surface offers Edit on each received line, in the compact l
   assert.equal((source.match(/aria-label=\{tr\('stock_in_line_edit', 'Edit line'\)\}/g) || []).length, 2, 'desktop table and phone card')
   assert.match(source, /onClick=\{\(\) => startLineEdit\(row\)\}/)
   assert.match(source, /data-testid="stock-in-line-editor"[^>]*>/)
-  assert.match(source, /className="grid grid-cols-2 gap-1\.5 sm:grid-cols-4"/, 'two columns on a phone, one row of four on desktop')
+  assert.match(source, /className="beside-pair grid grid-cols-2 gap-1\.5 sm:grid-cols-4"/, 'two columns on a phone, one row of four on desktop')
   assert.match(source, /idPrefix="stock-in-line-edit"/)
   assert.match(source, /\{canEditCosts \? <InsetNumberField label=\{tr\('unit_cost'/, 'the cost field is offered only to an administrator')
   assert.match(source, /Number\(row\.edit_count\) > 0 && row\.id != null\s*\? editStockInLine\(/, 'an edited line is removed as an edit to 0, not a ledger revert')

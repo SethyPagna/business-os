@@ -394,6 +394,7 @@ export default function ApInvoicesSection({ t, leading, note, onSupplier }: ApIn
       {detail ? (
         <InvoiceDetailFloat
           t={t}
+          beside
           onClose={() => setDetail(null)}
           title={`${tr('invoice_details', 'Invoice details')} -- ${supplierDisplay(detail.supplier_name, tr)}`}
           idLabel={tr('invoice_no', 'Invoice #')}

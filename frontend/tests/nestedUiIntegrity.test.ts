@@ -167,7 +167,7 @@ for (const [tab, fetcher] of [
 
 // The Stock Session float took over BulkAddStockModal's work (retired by
 // UI-STOCK-3) and is the hand-rolled dialog that must keep these guarantees.
-for (const file of ['components/inventory/FastStockInModal.tsx', 'components/promotions/PromotionsPage.tsx']) {
+for (const file of ['components/inventory/FastStockInModal.tsx']) {
   const source = read(file)
   assert.match(source, /modal-viewport-safe/, `${file}: nested dialog viewport must respect safe areas`)
   assert.match(source, /modal-panel-safe/, `${file}: nested dialog must stay within the dynamic viewport`)

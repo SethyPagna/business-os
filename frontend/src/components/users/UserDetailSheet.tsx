@@ -1,7 +1,7 @@
 import KeyRound from 'lucide-react/dist/esm/icons/key-round.js'
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
 import ShieldOff from 'lucide-react/dist/esm/icons/shield-off.js'
-import X from 'lucide-react/dist/esm/icons/x.js'
+import Modal from '../shared/Modal'
 import { fmtDate } from '../../utils/formatters'
 import { normalizePermissionState } from '../../utils/permissions.ts'
 import PermissionSummaryList from './PermissionSummaryList.tsx'
@@ -37,7 +37,7 @@ type UserDetailSheetProps = {
   onEdit?: () => void
   onResetPw?: () => void
   onRecoverOtp?: () => void
-  onClose?: () => void
+  onClose: () => void
   t?: TranslateFunction
 }
 
@@ -68,60 +68,54 @@ export default function UserDetailSheet({ user, roles, canManage, canRecoverOtp,
   const rowData = buildRowData(user, role, t)
 
   return (
-    <div className="window-close-room fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4" onClick={onClose}>
-      <div className="window-close-above flex max-h-modal-85 w-full max-w-md flex-col rounded-t-2xl bg-white shadow-2xl dark:bg-gray-800 sm:rounded-2xl pb-[env(safe-area-inset-bottom)] sm:pb-0" onClick={(event) => event.stopPropagation()}>
-        <div className="flex items-center justify-between border-b border-gray-200 p-4 dark:border-gray-700">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full bg-blue-100 text-lg font-bold text-blue-600 dark:bg-blue-900/40 dark:text-blue-300">
-              <UserAvatarImage src={user.avatar_path} alt={user.name || 'Avatar'} className="h-10 w-10 object-cover" fallback={(user.name?.[0]?.toUpperCase() || 'U')} />
-            </div>
-            <div>
-              <div className="font-bold text-gray-900 dark:text-white">{user.name}</div>
-              <div className="text-xs text-gray-400">@{user.username}</div>
-            </div>
+    <Modal
+      title={(
+        <span className="flex min-w-0 items-center gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-blue-100 text-lg font-bold text-blue-600 dark:bg-blue-900/40 dark:text-blue-300">
+            <UserAvatarImage src={user.avatar_path} alt={user.name || 'Avatar'} className="h-10 w-10 object-cover" fallback={(user.name?.[0]?.toUpperCase() || 'U')} />
+          </span>
+          <span className="min-w-0">
+            <span className="block">{user.name}</span>
+            <span className="block text-xs font-normal text-gray-500 dark:text-gray-400">{user.username}</span>
+          </span>
+        </span>
+      )}
+      onClose={onClose}
+      size="sm"
+      beside
+      unsavedChanges="read-only"
+    >
+      <div className="space-y-3">
+        {rowData.map(([label, value]) => (
+          <div key={label} className="flex gap-3">
+            <span className="w-28 flex-shrink-0 pt-0.5 text-xs text-gray-400">{label}</span>
+            <span className="text-sm text-gray-800 dark:text-gray-200">{value}</span>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="window-close"
-            aria-label={translateLabel(t, 'close', 'Close')}
-          >
-            <X className="h-4 w-4" />
-          </button>
+        ))}
+
+        <div className="flex gap-3">
+          <span className="w-28 flex-shrink-0 pt-0.5 text-xs text-gray-400">{translateLabel(t, 'permissions', 'Permissions')}</span>
+          <div className="min-w-0 flex-1">
+            <PermissionSummaryList permissions={role?.permissions} mode="role" tr={tr} />
+          </div>
         </div>
 
-        <div className="modal-scroll flex-1 space-y-3 overflow-auto p-4">
-          {rowData.map(([label, value]) => (
-            <div key={label} className="flex gap-3">
-              <span className="w-28 flex-shrink-0 pt-0.5 text-xs text-gray-400">{label}</span>
-              <span className="text-sm text-gray-800 dark:text-gray-200">{value}</span>
-            </div>
-          ))}
-
+        {exceptionCount > 0 ? (
           <div className="flex gap-3">
-            <span className="w-28 flex-shrink-0 pt-0.5 text-xs text-gray-400">{translateLabel(t, 'permissions', 'Permissions')}</span>
+            <span className="w-28 flex-shrink-0 pt-0.5 text-xs text-gray-400">{translateLabel(t, 'perm_user_exceptions_heading', 'Individual exceptions')}</span>
             <div className="min-w-0 flex-1">
-              <PermissionSummaryList permissions={role?.permissions} mode="role" tr={tr} />
+              <div className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+                {exceptionCount === 1
+                  ? translateLabel(t, 'perm_user_exceptions_one', '1 individual exception')
+                  : translateLabel(t, 'perm_user_exceptions_other', '{n} individual exceptions').replace('{n}', String(exceptionCount))}
+              </div>
+              <PermissionSummaryList permissions={user.permissions} mode="exceptions" tr={tr} />
             </div>
           </div>
-
-          {exceptionCount > 0 ? (
-            <div className="flex gap-3">
-              <span className="w-28 flex-shrink-0 pt-0.5 text-xs text-gray-400">{translateLabel(t, 'perm_user_exceptions_heading', 'Individual exceptions')}</span>
-              <div className="min-w-0 flex-1">
-                <div className="mb-1 text-xs text-gray-500 dark:text-gray-400">
-                  {exceptionCount === 1
-                    ? translateLabel(t, 'perm_user_exceptions_one', '1 individual exception')
-                    : translateLabel(t, 'perm_user_exceptions_other', '{n} individual exceptions').replace('{n}', String(exceptionCount))}
-                </div>
-                <PermissionSummaryList permissions={user.permissions} mode="exceptions" tr={tr} />
-              </div>
-            </div>
-          ) : null}
-        </div>
+        ) : null}
 
         {canManage ? (
-          <div className="flex items-center gap-2 border-t border-gray-200 p-4 dark:border-gray-700">
+          <div className="sticky bottom-0 z-10 -mx-3 -mb-3 flex items-center gap-2 border-t border-gray-200 bg-white p-3 dark:border-gray-700 dark:bg-gray-800 sm:-mx-4 sm:-mb-4 sm:px-4">
             <button type="button" className="btn-primary inline-flex flex-1 items-center justify-center gap-1.5 [@media(pointer:coarse)]:h-11" onClick={onEdit}>
               <Pencil className="h-4 w-4" aria-hidden="true" />
               {translateLabel(t, 'edit', 'Edit')}
@@ -149,6 +143,6 @@ export default function UserDetailSheet({ user, roles, canManage, canRecoverOtp,
           </div>
         ) : null}
       </div>
-    </div>
+    </Modal>
   )
 }

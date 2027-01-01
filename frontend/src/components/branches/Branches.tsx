@@ -1411,7 +1411,7 @@ export default function Branches({ embedded = false, view, onViewChange, showSec
           />
         ) : null}
         {onViewChange || showSectionNavigation ? (
-          <ChipRail label={tr('sections', 'Sections')} stretch className="sm:max-w-md">
+          <ChipRail label={tr('sections', 'Sections')} stretch className="sm:max-w-md" data-sub-sections="">
             {([['branches', tr('branches', 'Branches')], ['transfers', tr('transfer_records', 'Transfer records')]] as Array<[BranchTab, string]>).map(([id, label]) => (
               <RailChip key={id} data-branch-view={id} selected={tab === id} onClick={() => setTab(id)} className="min-h-10">{label}</RailChip>
             ))}
@@ -1940,7 +1940,7 @@ export default function Branches({ embedded = false, view, onViewChange, showSec
         </Suspense>
       ) : null}
       {transferDetail ? (
-        <Modal title={`${tr('transfer_history', 'Transfer History')} · ${formatTransferReference(transferDetail.id)}`} onClose={() => setTransferDetail(null)} unsavedChanges="read-only">
+        <Modal title={`${tr('transfer_history', 'Transfer History')} · ${formatTransferReference(transferDetail.id)}`} onClose={() => setTransferDetail(null)} beside unsavedChanges="read-only">
           <div className="space-y-3 text-sm">
             <dl className="divide-y divide-slate-100 rounded-lg border border-slate-200 dark:divide-slate-700 dark:border-slate-700">
               {([
@@ -1997,7 +1997,7 @@ export default function Branches({ embedded = false, view, onViewChange, showSec
       ) : null}
 
       {statDetail ? (
-        <Modal title={statDetail.title} onClose={() => setStatDetail(null)} unsavedChanges="read-only">
+        <Modal title={statDetail.title} onClose={() => setStatDetail(null)} beside unsavedChanges="read-only">
           <div className="space-y-3">
             <div className="rounded-xl bg-slate-50 px-4 py-3 dark:bg-slate-800/70">
               <div className="text-xs font-semibold uppercase text-slate-400">{statDetail.title}</div>

@@ -64,7 +64,7 @@ runTest('the header edit is two compact rows with the names inside the controls'
 
 runTest('the saved-line editor has no captions: Qty | Cost | Received date | Supplier, then Reason', () => {
   assert.ok(lineEditorIsCompact(source))
-  assert.match(lineEditor(source), /className="grid grid-cols-2 gap-1\.5 sm:grid-cols-4"/, 'two columns on a phone, one row of four on desktop')
+  assert.match(lineEditor(source), /className="beside-pair grid grid-cols-2 gap-1\.5 sm:grid-cols-4"/, 'two columns on a phone, one row of four on desktop')
 })
 
 runTest('the controls come from the Stock Session so every stock surface looks the same', () => {
