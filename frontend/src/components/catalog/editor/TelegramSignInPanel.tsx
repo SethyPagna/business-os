@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { connectPortalTelegram, getPortalTelegramSetup, getPortalTelegramTry, startPortalTelegramTry, type PortalTelegramSetup, type PortalTelegramTry } from '../../../api/portalTransport.ts'
 import { useApp as useAppHook } from '../../../app/AppContextCore.tsx'
 import { fmtDateTime24 } from '../../../utils/formatters'
+import { startVisibleInterval } from '../../../utils/visibilityPolling.ts'
 import { isAdminControlUser, type PermissionUser } from '../../../utils/permissions.ts'
 import Sentences from '../../shared/Sentences.tsx'
 import { PhoneCode } from '../telegram/PortalTelegramSignIn.tsx'
@@ -40,14 +41,14 @@ export default function TelegramSignInPanel() {
 
   useEffect(() => {
     if (!trial) return undefined
-    const timer = window.setInterval(() => {
-      if (Date.now() >= trial.until) { setTrial(null); return }
+    // Paused while the tab is hidden, as it is while the person is in Telegram. A try that ran out meanwhile is read once more before the waiting ends.
+    return startVisibleInterval(() => {
+      const over = Date.now() >= trial.until
       getPortalTelegramTry().then((answer) => {
         setProof(answer)
-        if (FINAL_STEPS.includes(answer.step)) setTrial(null)
-      }, () => {})
+        if (over || FINAL_STEPS.includes(answer.step)) setTrial(null)
+      }, () => { if (over) setTrial(null) })
     }, ASK_MS)
-    return () => window.clearInterval(timer)
   }, [trial])
 
   if (!admin || !setup) return null
