@@ -228,7 +228,7 @@ async function main() {
   })
 
   await check('C. a cachedPhoneJson that forgets the grant is caught by the same assertions', async () => {
-    const { seen, identity, ask } = phoneCacheWith(['phoneCacheIdentity(identity, user))', 'identity)'])
+    const { seen, identity, ask } = phoneCacheWith(['phoneCacheIdentity(identity, user), keepText)', 'identity, keepText)'])
     await ask({ full: true }, identity())
     await ask({ full: false }, identity())
     const keys = await phoneKeys(seen)

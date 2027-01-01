@@ -32,6 +32,7 @@ export function cachedPhoneJson<T>(
   ttlSeconds: number,
   producer: () => Promise<T> | T,
   identity?: CacheIdentity,
+  keepText = false,
 ): Promise<T> {
-  return cachedJsonResponse(request, ctx, version, ttlSeconds, async () => projectPhones(await producer(), user), phoneCacheIdentity(identity, user))
+  return cachedJsonResponse(request, ctx, version, ttlSeconds, async () => projectPhones(await producer(), user), phoneCacheIdentity(identity, user), keepText)
 }

@@ -94,7 +94,7 @@ const helper = read('lib/phoneCache.ts')
 if (!/phone-full/.test(helper) || !/phone-masked/.test(helper)) fail('phoneCache.ts: the two variants are gone')
 if (!/projectPhones\(await producer\(\), user\)/.test(helper)) fail('phoneCache.ts: the producer result is no longer projected for the account')
 // The variant joins the Cache API key through the identity: phoneCache.ts folds it into the identity's scope and the one builder hashes the scope.
-if (!/phoneCacheIdentity\(identity, user\)\)/.test(helper)) fail('phoneCache.ts: the producer is no longer cached under the identity with the variant folded in')
+if (!/phoneCacheIdentity\(identity, user\), keepText\)/.test(helper)) fail('phoneCache.ts: the producer is no longer cached under the identity with the variant folded in')
 if (!/scope: identity\.scope === 'neutral' \? variant : `\$\{identity\.scope\}\|\$\{variant\}`/.test(helper)) fail('phoneCache.ts: the variant no longer joins the identity scope')
 const cacheLib = read('lib/cache.ts')
 if (!/cacheKeyRequest\(request\.url, version, identity\)/.test(cacheLib)) fail('cache.ts: the identity (with the variant in its scope) no longer reaches the one key builder')

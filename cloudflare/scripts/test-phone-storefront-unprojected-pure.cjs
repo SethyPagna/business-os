@@ -31,6 +31,7 @@ function load(mutateMiddleware) {
     const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText
     new Function('require', 'module', 'exports', output)((id) => {
       if (id === './auth') return auth
+      if (id === './cache') return { answerTextOf: () => undefined } // no answer here comes from the cache
       if (id.startsWith('./')) return load1(id.slice(2))
       throw new Error(`unexpected import ${id}`)
     }, module, module.exports)
