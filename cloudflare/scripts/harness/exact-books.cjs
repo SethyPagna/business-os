@@ -28,7 +28,6 @@ const READINGS = [
   { id: 'laterMoney', fault: true, words: 'money for an older unpaid sale counts in the shift and on the day of the sale, not when it is taken' },
   { id: 'laterChange', words: 'change at a later payment is what was paid too much, not what the cashier says' },
   { id: 'changeCovers', fault: true, words: 'a sale that is raised later is measured against the money handed over, also the part that was given back as change' },
-  { id: 'raisedLater', fault: true, words: 'a sale that was paid in full and is raised later stays paid: what is missing is told nowhere, and counts as received' },
   { id: 'grossAfterLines', words: 'gross sales are told after the discounts on lines, not before them' },
   { id: 'returnCancelledLater', words: 'a return that is cancelled later changes the shift of the return, not the shift of today' },
 ]
@@ -376,9 +375,9 @@ function openBooks(choices = {}) {
   /** `settled`: what was to be paid for the sale when it was last paid in full (goods brought back before that lowered it). That much was taken and kept, whatever went back as change. */
   const costsNow = (sale) => totals(sale).payable - sum(standing(sale), (back) => back.lowered)
   const missing = (sale) => (sale.settled == null ? totals(sale).payable - refunded(sale) - inUsd(sale.paid, sale.rate) : totals(sale).payable - covering(sale) - sum(standing(sale), (back) => back.lowered))
-  const covering = (sale) => (sale.settled != null && choose.raisedLater ? totals(sale).payable : sale.settled == null || choose.changeCovers ? Math.max(sale.settled ?? 0, inUsd(sale.paid, sale.rate)) : sale.settled)
+  const covering = (sale) => (sale.settled == null || choose.changeCovers ? Math.max(sale.settled ?? 0, inUsd(sale.paid, sale.rate)) : sale.settled)
   /** A sale is either not paid or completed (owner-answers-24-oct): raised above what was taken it is not paid for the rest, lowered to it it is paid again. */
-  const followTotal = (sale) => { if (sale.settled != null && !sale.cancelled) sale.notPaid = !choose.raisedLater && missing(sale) > 50 }
+  const followTotal = (sale) => { if (sale.settled != null && !sale.cancelled) sale.notPaid = missing(sale) > 50 }
   /** What the shop took for a sale above what it costs now: money that is the customer's. Change in riel counts at the rate for change; five cents, because it is rounded to notes. */
   function tooMuch(sale) {
     const over = sum(takings.filter((row) => row.sale === sale && row.what !== 'refund'), (row) => row.usd + (row.khr * 1e4) / (row.rate ?? sale.rate)) - costsNow(sale)

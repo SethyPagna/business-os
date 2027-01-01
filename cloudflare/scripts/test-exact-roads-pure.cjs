@@ -266,7 +266,13 @@ const ROADS = {
       await same(`road 5, Completed, ${name}: edit against cancel and enter again`, async () => {
         ok('cancel', await shop.cancel(await sellPaid(BASKET, { customer: 701 })))
         await sellPaid(right.items, { customer: 701, extra: right.extra })
-      }, async () => { const id = await sellPaid(BASKET, { customer: 701 }); ok(name, await edit(id)) }, { leaveOut: paidLeaveOut })
+      }, async () => {
+        const id = await sellPaid(BASKET, { customer: 701 }), before = Number(shop.saleRow(id).total_usd)
+        ok(name, await edit(id))
+        const { total_usd: total, sale_status: status } = shop.saleRow(id), raised = Number(total) > before
+        assert.equal(status, raised ? 'awaiting_payment' : 'completed', `${name}: a paid sale that is raised is not paid for the rest`)
+        if (raised) ok('pay the rest', await shop.settle(id, [before, money(total - before)].map((usd) => ({ method: 'Cash', amount_usd: usd }))))
+      }, { leaveOut: paidLeaveOut })
     }
     async function sellNotPaidAgain(right) {
       ok('cancel', await shop.cancel(await sellNotPaid(BASKET, { customer: 701 })))
