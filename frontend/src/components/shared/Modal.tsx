@@ -8,6 +8,7 @@ import type { DraftPreservingMinimize, UnsavedChangesDeclaration } from '../../u
 import { ModalCloseContext } from './modalCloseContext.ts'
 import UnsavedChangesPrompt from './UnsavedChangesPrompt.tsx'
 import { useDialogKeyboard } from './useDialogKeyboard.ts'
+import BesideDivider from './BesideDivider.tsx'
 import { useBesideWindow } from './besideWindow.ts'
 import { useRoomBeside } from '../../utils/useViewport.ts'
 
@@ -253,6 +254,7 @@ export default function Modal({ title, onClose, children, wide, size, draggable,
           <div className={bare ? 'modal-scroll' : 'modal-scroll p-3 sm:p-4'}>{children}</div>
         </ModalCloseContext.Provider>
       </div>
+      {beside ? <BesideDivider /> : null}
       <UnsavedChangesPrompt guard={closeGuard} />
     </div>
   )

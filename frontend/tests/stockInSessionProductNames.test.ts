@@ -51,7 +51,7 @@ const CLIPPED_NAME = /className="[^"]*\b(?:truncate|dense-cell-truncate)\b[^"]*"
 const DENSE_TRUNCATED_NAME = /dense-cell-truncate[^>]*>\{row\.product_name\}/
 
 runTest('the receipt shows the full product name, wrapped, with the barcode under it', () => {
-  const receipt = sectionSource.slice(sectionSource.indexOf('<table className="dense-data-table min-w-[720px]">'), sectionSource.indexOf('<div className="mobile-cards-only space-y-1">'))
+  const receipt = sectionSource.slice(sectionSource.indexOf('<table className="dense-data-table min-w-[720px] lg:min-w-0">'), sectionSource.indexOf('<div className="mobile-cards-only space-y-1">'))
   assert.ok(receipt.length > 0, 'receipt table located')
   assert.doesNotMatch(receipt, CLIPPED_NAME)
   assert.doesNotMatch(receipt, DENSE_TRUNCATED_NAME)

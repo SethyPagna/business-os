@@ -181,40 +181,42 @@ function mergedEntries(tasks: readonly InventoryCheckTask[], counts?: OutsideCou
 const RowBranch = ({ name }: { name?: string }) => name ? <span data-row-branch className="ml-auto min-w-0 max-w-[7rem] truncate pl-1 text-[11px] font-normal leading-relaxed text-gray-500 dark:text-gray-400">{name}</span> : null
 
 /** A count made outside a task: the task row's design, with "Count" in the number's place. */
-function CountRow({ count, t, busy, branch, onOpen, onApprove, onRecount }: { count: InventoryCheckSession; t: Translator; busy: boolean; branch?: string; onOpen: () => void; onApprove: () => void; onRecount: () => void }) {
+function CountRow({ count, t, busy, branch, onOpen, onApprove, onRecount, open }: { count: InventoryCheckSession; t: Translator; busy: boolean; open: boolean; branch?: string; onOpen: () => void; onApprove: () => void; onRecount: () => void }) {
   const waiting = countWaiting(count)
   const word = label(t, 'inventory_check_count', 'Count')
   const name = [word, fmtDate(count.started_at)].join(' · ')
   const more = `${label(t, 'more_actions', 'More actions')}: ${name}`
   const progress = count.progress
   const checked = progress ? Math.min(progress.total, progress.done + progress.issue) : 0
-  return <li data-inventory-check-count={count.id} data-task-status={count.status} data-task-attention={waiting ? '' : undefined} className={cardClass(waiting)}>
+  return <li aria-current={open ? 'true' : undefined} data-inventory-check-count={count.id} data-task-status={count.status} data-task-attention={waiting ? '' : undefined} className={cardClass(waiting)}>
     <div data-task-open className={`flex w-full min-w-0 cursor-pointer flex-wrap items-center gap-x-2 gap-y-0.5 max-[389px]:gap-x-1.5 py-[3px] text-left text-xs ${rowPad(waiting)}`} onClick={onOpen}>
-      <span className="shrink-0 xl:w-14"><span data-count-word className="inline-flex shrink-0 items-center rounded bg-gray-100 px-1.5 py-0.5 text-[11px] font-semibold leading-relaxed text-gray-700 dark:bg-zinc-800 dark:text-gray-200">{word}</span></span>
-      <span className="shrink-0 xl:w-28"><TaskStateChip task={waiting ? { status: 'open', approval_state: 'waiting' } : { status: count.status, approval_state: null }} t={t} /></span>
+      <span className="shrink-0 roomy:w-14"><span data-count-word className="inline-flex shrink-0 items-center rounded bg-gray-100 px-1.5 py-0.5 text-[11px] font-semibold leading-relaxed text-gray-700 dark:bg-zinc-800 dark:text-gray-200">{word}</span></span>
+      <span className="shrink-0 roomy:w-28"><TaskStateChip task={waiting ? { status: 'open', approval_state: 'waiting' } : { status: count.status, approval_state: null }} t={t} /></span>
       <button type="button" data-task-name title={name} aria-label={name} className="flex min-h-11 min-w-0 flex-1 items-center border-0 bg-transparent p-0 text-left text-xs lg:min-h-10">
         {/* Rejected, approved or replaced: "Closed" alone does not say which. */}
         {!waiting && count.approval ? <ApprovalChip status={approvalChipStatus(count.approval)} t={t} /> : null}
         {progress ? <span className="hidden min-w-0 md:block"><SessionCounts progress={progress} t={t} /></span> : null}
         <RowBranch name={branch} />
       </button>
-      <span className="shrink-0 xl:order-last xl:flex xl:w-60 xl:justify-end"><span className="inline-flex shrink-0 items-center gap-0.5" data-task-actions>
+      <span className="shrink-0 roomy:order-last roomy:flex roomy:w-60 roomy:justify-end"><span className="inline-flex shrink-0 items-center gap-0.5" data-task-actions>
         {countApprovable(count) ? <button type="button" data-task-action="approve" className={MAIN_CLASS} disabled={busy} onClick={event => { event.stopPropagation(); onApprove() }}><Check className="h-4 w-4" aria-hidden="true" />{label(t, 'inventory_check_task_approve', 'Approve')}</button> : null}
         {countRecountable(count) ? <HandBackButton action="recount" t={t} busy={busy} iconOnPhone={countApprovable(count)} onPress={onRecount} /> : null}
         <button type="button" data-task-action="more" className={MORE_CLASS} aria-label={more} title={more} onClick={event => { event.stopPropagation(); onOpen() }}><MoreVertical className="h-5 w-5" aria-hidden="true" /></button>
       </span></span>
-      <div className="flex min-w-0 basis-full flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] leading-relaxed text-gray-600 xl:contents xl:text-xs dark:text-gray-300">
-        <span className="inline-flex shrink-0 items-center gap-1 xl:w-24" data-task-progress>
+      <div className="flex min-w-0 basis-full flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] leading-relaxed text-gray-600 roomy:contents roomy:text-xs dark:text-gray-300">
+        <span className="inline-flex shrink-0 items-center gap-1 roomy:w-24" data-task-progress>
           {progress ? <><ProgressRing figure={false} progress={progress} t={t} /><span className="tabular-nums">{checked}/{progress.total}</span></> : null}
         </span>
-        <span className="shrink-0 xl:w-28" data-task-issued title={fmtDateTime24(count.started_at)}><span className="xl:hidden">{fmtDate(count.started_at)}</span><span className="hidden xl:inline">{wideDateTime(count.started_at)}</span></span>
-        {count.creator_name ? <TaskPicker name={count.creator_name} mine={false} t={t} className="xl:w-40 xl:shrink-0" /> : <span aria-hidden="true" className="hidden xl:block xl:w-40 xl:shrink-0" />}
+        <span className="shrink-0 roomy:w-28" data-task-issued title={fmtDateTime24(count.started_at)}><span className="roomy:hidden">{fmtDate(count.started_at)}</span><span className="hidden roomy:inline">{wideDateTime(count.started_at)}</span></span>
+        {count.creator_name ? <TaskPicker name={count.creator_name} mine={false} t={t} className="roomy:w-40 roomy:shrink-0" /> : <span aria-hidden="true" className="hidden roomy:block roomy:w-40 roomy:shrink-0" />}
       </div>
     </div>
   </li>
 }
 
-export default function InventoryCheckTasksList({ board, t, canWork, busy, onPickup, onApprove, onRelease, onRecount, onDetails, deviceCounts, counts, onCountOpen, onCountApprove, onCountRecount, states = '', branchName, countBranch }: {
+export default function InventoryCheckTasksList({ board, t, canWork, busy, onPickup, onApprove, onRelease, onRecount, onDetails, deviceCounts, counts, onCountOpen, onCountApprove, onCountRecount, states = '', branchName, countBranch, openId }: {
+  /** The task or count whose details are open. */
+  openId?: string
   /** The chosen list states, a comma list ('' is All). */
   states?: string
   /** Given when several branches are shown: the name of each row's branch. */
@@ -252,7 +254,7 @@ export default function InventoryCheckTasksList({ board, t, canWork, busy, onPic
   return <ul className="min-w-0 space-y-2" aria-label={label(t, 'inventory_check_tasks', 'Tasks')} data-inventory-check-tasks>
     {entries.map(entry => {
       if (entry.kind === 'failed') return <li key="counts-failed" data-counts-failed className="min-w-0 py-1"><TasksReadError text={label(t, 'inventory_check_counts_load_failed', 'Counts not loaded. Try again.')} retry={label(t, 'retry', 'Retry')} onRetry={() => counts?.retry()} /></li>
-      if (entry.kind === 'count') return <CountRow key={`count-${entry.count.id}`} count={entry.count} t={t} busy={busy} branch={countBranch?.(entry.count)} onOpen={() => onCountOpen?.(entry.count)} onApprove={() => onCountApprove?.(entry.count)} onRecount={() => onCountRecount?.(entry.count)} />
+      if (entry.kind === 'count') return <CountRow key={`count-${entry.count.id}`} open={openId === entry.count.id} count={entry.count} t={t} busy={busy} branch={countBranch?.(entry.count)} onOpen={() => onCountOpen?.(entry.count)} onApprove={() => onCountApprove?.(entry.count)} onRecount={() => onCountRecount?.(entry.count)} />
       const task = entry.task
       const name = taskName(t, task)
       const number = taskNumberText(task)
@@ -262,30 +264,30 @@ export default function InventoryCheckTasksList({ board, t, canWork, busy, onPic
       const typed = task.status === 'open' && deviceCounts ? deviceCounts(task) : 0
       // Only a Worker that sends the field draws the line; today's sends nothing.
       const reopened = task.reopened
-      return <li key={task.id} data-inventory-check-task={task.id} data-task-status={task.status} data-task-mine={task.mine ? '' : undefined} data-task-attention={attention ? '' : undefined} className={cardClass(attention)}>
+      return <li key={task.id} aria-current={openId === task.id ? 'true' : undefined} data-inventory-check-task={task.id} data-task-status={task.status} data-task-mine={task.mine ? '' : undefined} data-task-attention={attention ? '' : undefined} className={cardClass(attention)}>
         {/* The whole row opens the task's sheet (a tap anywhere). The name is a real button (on a phone it is the free space between the state and the action), so the keyboard and screen readers have a control named by the task. */}
         <div data-task-open className={`flex w-full min-w-0 cursor-pointer flex-wrap items-center gap-x-2 gap-y-0.5 max-[389px]:gap-x-1.5 py-[3px] text-left text-xs ${rowPad(attention)}`} onClick={() => onDetails(task)}>
-          {number ? <span className="shrink-0 xl:w-14"><TaskNumber task={task} /></span> : null}
-          <span className="shrink-0 xl:w-28"><TaskStateChip task={task} t={t} /></span>
-          <button type="button" data-task-name title={name} aria-label={[number, name].filter(Boolean).join(' · ')} className="flex min-h-11 min-w-0 flex-1 items-center border-0 bg-transparent p-0 text-left text-inherit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 xl:basis-20">
+          {number ? <span className="shrink-0 roomy:w-14"><TaskNumber task={task} /></span> : null}
+          <span className="shrink-0 roomy:w-28"><TaskStateChip task={task} t={t} /></span>
+          <button type="button" data-task-name title={name} aria-label={[number, name].filter(Boolean).join(' · ')} className="flex min-h-11 min-w-0 flex-1 items-center border-0 bg-transparent p-0 text-left text-inherit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 roomy:basis-20">
             <span className="hidden min-w-0 flex-1 truncate font-semibold leading-relaxed md:block">{name}</span>
             <RowBranch name={branchName?.(task.branch_id)} />
           </button>
-          <span className="shrink-0 xl:order-last xl:flex xl:w-60 xl:justify-end"><TaskRowActions task={task} t={t} busy={busy} canWork={canWork} onApprove={() => onApprove(task)} onPickup={() => onPickup(task)} onRelease={() => onRelease(task)} onRecount={() => onRecount(task)} onMore={() => onDetails(task)} /></span>
-          <div className="flex min-w-0 basis-full flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] leading-relaxed text-gray-600 xl:contents xl:text-xs dark:text-gray-300">
+          <span className="shrink-0 roomy:order-last roomy:flex roomy:w-60 roomy:justify-end"><TaskRowActions task={task} t={t} busy={busy} canWork={canWork} onApprove={() => onApprove(task)} onPickup={() => onPickup(task)} onRelease={() => onRelease(task)} onRecount={() => onRecount(task)} onMore={() => onDetails(task)} /></span>
+          <div className="flex min-w-0 basis-full flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] leading-relaxed text-gray-600 roomy:contents roomy:text-xs dark:text-gray-300">
             {/* Before the progress in the one-line row, so the name gives up the room and no column moves; last on the two-line row. */}
-            {typed > 0 ? <span data-task-device-counts title={deviceCountsText(t, typed)} className="order-last inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-100 px-1 text-amber-800 xl:order-none dark:bg-amber-900/40 dark:text-amber-200">
+            {typed > 0 ? <span data-task-device-counts title={deviceCountsText(t, typed)} className="order-last inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-100 px-1 text-amber-800 roomy:order-none dark:bg-amber-900/40 dark:text-amber-200">
               <Smartphone className="h-3 w-3" aria-hidden="true" /><span aria-hidden="true" className="tabular-nums">{typed}</span><span className="sr-only">{deviceCountsText(t, typed)}</span>
             </span> : null}
-            <span className="inline-flex shrink-0 items-center gap-1 xl:w-24" data-task-progress role="group" aria-label={progressName} title={progressName}>
+            <span className="inline-flex shrink-0 items-center gap-1 roomy:w-24" data-task-progress role="group" aria-label={progressName} title={progressName}>
               <ProgressRing figure={false} progress={{ total: task.total, done: task.done, issue: 0, unstarted: Math.max(0, task.total - task.done) }} t={t} />
               <span aria-hidden="true" className="tabular-nums">{task.done}/{task.total}</span>
               {task.removed > 0 ? <span data-task-removed aria-hidden="true" className="tabular-nums text-amber-800 dark:text-amber-200">−{task.removed}</span> : null}
             </span>
             {task.status === 'closed' && task.closed_at
-              ? <span className="shrink-0 text-gray-500 xl:w-28" data-task-closed title={`${label(t, 'shift_status_closed', 'Closed')} ${fmtDateTime24(task.closed_at)}`}><span className="xl:hidden">{fmtDate(task.closed_at)}</span><span className="hidden xl:inline">{wideDateTime(task.closed_at)}</span></span>
-              : <span className="shrink-0 xl:w-28" data-task-issued title={fmtDateTime24(task.issued_at)}><span className="xl:hidden">{fmtDate(task.issued_at)}</span><span className="hidden xl:inline">{wideDateTime(task.issued_at)}</span></span>}
-            {task.picked_up_by ? <TaskPicker name={task.picked_up_by} mine={task.mine} t={t} className="xl:w-40 xl:shrink-0" /> : <span aria-hidden="true" className="hidden xl:block xl:w-40 xl:shrink-0" />}
+              ? <span className="shrink-0 text-gray-500 roomy:w-28" data-task-closed title={`${label(t, 'shift_status_closed', 'Closed')} ${fmtDateTime24(task.closed_at)}`}><span className="roomy:hidden">{fmtDate(task.closed_at)}</span><span className="hidden roomy:inline">{wideDateTime(task.closed_at)}</span></span>
+              : <span className="shrink-0 roomy:w-28" data-task-issued title={fmtDateTime24(task.issued_at)}><span className="roomy:hidden">{fmtDate(task.issued_at)}</span><span className="hidden roomy:inline">{wideDateTime(task.issued_at)}</span></span>}
+            {task.picked_up_by ? <TaskPicker name={task.picked_up_by} mine={task.mine} t={t} className="roomy:w-40 roomy:shrink-0" /> : <span aria-hidden="true" className="hidden roomy:block roomy:w-40 roomy:shrink-0" />}
           </div>
         </div>
         {reopened ? <p data-task-reopened className={`cursor-pointer pb-2 text-[11px] leading-relaxed text-amber-700 dark:text-amber-300 ${rowPad(attention)}`} onClick={() => onDetails(task)}>{reopenedText(t, reopened)}</p> : null}

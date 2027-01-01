@@ -217,10 +217,6 @@ body.lang-km .section-title {
   line-height: var(--km-line-height, 1.6);
 }
 
-/* The details of a row stand at the right (kit/Fold.tsx): the page keeps clear of them, so nothing is covered. */
-body[data-fold-docked='md'] main { padding-right: calc(368px + env(safe-area-inset-right, 0px)); }
-body[data-fold-docked='lg'] main { padding-right: calc(400px + env(safe-area-inset-right, 0px)); }
-
 /* `.page-scroll > h1` further down sets 1.1 for the 28px page title -- display
    leading that works for Latin and cuts Khmer in half. Same specificity as
    `body.lang-km h1` and it wins on source order, so the km floor has to be
@@ -1467,8 +1463,8 @@ body.lang-km .price-strip { line-height: var(--km-line-height, 1.6); }
 /* One table look for every staff list (owner A231, 26 Dec 2026): a grey heading band with a darker line under it, one row line and one frame.
    A list takes it by class (.list-table, .table-bordered, .dense-data-table; .list-head and .list-row where it is not a table) and never paints its own.
    The colour a few single headings carry (data-tone) stays. */
-:root { --list-head-bg:#f1f5f9; --list-head-line:#cbd5e1; --list-head-ink:#475569; --list-row-line:#e5e7eb; }
-.dark { --list-head-bg:#1f1f23; --list-head-line:#52525b; --list-head-ink:#a1a1aa; --list-row-line:#3f3f46; }
+:root { --list-open-bg:#dbeafe; --list-head-bg:#f1f5f9; --list-head-line:#cbd5e1; --list-head-ink:#475569; --list-row-line:#e5e7eb; }
+.dark { --list-open-bg:#172554; --list-head-bg:#1f1f23; --list-head-line:#52525b; --list-head-ink:#a1a1aa; --list-row-line:#3f3f46; }
 /* Inventory pins its heading with the controls: the list below joins it, as in a table. */
 @media (min-width:1024px) { [data-inventory-check-pinned]:has(.list-head) ~ * .list-frame, [data-inventory-check-pinned]:has(.list-head) ~ .list-frame { border-top:0; border-top-left-radius:0; border-top-right-radius:0; } }
 .list-table { border-collapse:collapse; }
@@ -1939,37 +1935,73 @@ body.lang-km .chip-rail-item { line-height: var(--km-line-height, 1.6); }
 
 /* THE DETAILS OF A ROW BESIDE THE LIST (owner, 30 Dec: so many empty spaces to utilize, no need to blur or darken, not blocked).
    From 1024 px a window that shows one row of the page's list stands at the right; the page makes room, stays usable and is not
-   dimmed. Typed work in the window (.window-beside-held) holds the page: a press on it asks first. Twice the class: utilities lose. */
+   dimmed. Typed work in the window (.window-beside-held) holds the page: a press on it asks first. Twice the class: utilities lose.
+   The details take the larger part and the list keeps its leading columns (owner, 1 Jan 2027: minimize the columns, give the details
+   more space, a border one can move). components/shared/besideSplit.ts sets --beside-width and body[data-beside]. */
 @media (min-width: 1024px) {
-  body { --beside-width: clamp(24rem, 37vw, 28rem); }
   .window-beside.window-beside { align-items: flex-start; justify-content: flex-end; padding: 3.5rem calc(8px + env(safe-area-inset-right, 0px)) 8px 8px !important; overflow: hidden; background: transparent; pointer-events: none; }
-  .window-beside.window-beside > * { width: var(--beside-width); max-width: var(--beside-width); max-height: calc(100 * var(--app-vh, 1vh) - 4rem - var(--kb-inset, 0px) - var(--old-app-bar, 0px)); margin: 0; border: 1px solid var(--ui-line-2); border-radius: var(--ui-radius-lg); pointer-events: auto; }
+  .window-beside.window-beside > :not(.beside-divider) { width: var(--beside-width); max-width: var(--beside-width); max-height: calc(100 * var(--app-vh, 1vh) - 4rem - var(--kb-inset, 0px) - var(--old-app-bar, 0px)); margin: 0; border: 1px solid var(--ui-line-2); border-radius: var(--ui-radius-lg); pointer-events: auto; }
   /* A free page keeps the bell and what it opens above the window. */
   .window-beside.window-beside:not(.window-beside-held) { z-index: 1005; }
   .window-beside.window-beside-held { pointer-events: auto; }
-  /* Two columns of a wide window stand below each other here, or words break in the middle. */
-  .window-beside .beside-stack { grid-template-columns: minmax(0, 1fr); }
-  .window-beside .beside-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .window-beside .beside-stack[class*='divide-x'] > * { border-left-width: 0 !important; }
-  .window-beside .beside-pair > [class*='sm:col-span-4'] { grid-column: 1 / -1; }
-  /* A wide table would scroll sideways here: its rows stand as on a phone, or as cards with the name first. */
-  .window-beside .desktop-dense-only { display: none !important; }
-  .window-beside .mobile-cards-only { display: block !important; }
-  .window-beside .beside-cards, .window-beside .beside-cards tbody { display: block; min-width: 0; }
-  .window-beside .beside-cards thead { display: none; }
-  .window-beside .beside-cards tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.75rem; padding: 0.375rem 0.75rem; }
-  .window-beside .beside-cards td { padding: 0; border: 0; text-align: left; }
-  .window-beside .beside-cards td[data-card-name] { flex: 1 0 70%; font-weight: 600; }
-  .window-beside .beside-cards td[data-label]::before { content: attr(data-label) ' '; color: var(--ui-ink-2); font-weight: 400; }
+  body[data-beside] main { padding-right: calc(var(--beside-width) + 24px + env(safe-area-inset-right, 0px)); }
+  .beside-divider { position: fixed; top: 3.5rem; bottom: 8px; right: calc(var(--beside-width) + 8px + env(safe-area-inset-right, 0px)); z-index: var(--z-fold); width: 16px; cursor: col-resize; touch-action: none; user-select: none; -webkit-user-select: none; pointer-events: auto; outline: none; }
+  .beside-divider::before { content: ''; position: absolute; inset: 0 7px; border-radius: 2px; background: linear-gradient(var(--ui-line-2), var(--ui-line-2)) center / 2px 3rem no-repeat; }
+  .beside-divider:hover::before, .beside-divider:active::before, .beside-divider:focus-visible::before { background: var(--ui-accent, #9c7a3c); }
+  /* A finger needs more than the line. */
+  @media (pointer: coarse) { .beside-divider::after { content: ''; position: absolute; inset: 0 -8px; } }
+
+  /* The open row is marked. The list keeps its leading columns (class beside:hidden on the others); they come back when the details close. */
+  body[data-beside] main [aria-current='true']:not(tr), body[data-beside] main tr[aria-current='true'] > td { background-color: var(--list-open-bg) !important; }
+  body[data-beside] main [aria-current='true']:not(tr), body[data-beside] main tr[aria-current='true'] > :is(td, th):first-child { box-shadow: inset 3px 0 0 var(--ui-accent, #9c7a3c); }
+  body[data-beside~='short'] main .beside-table { min-width: 0 !important; }
+  /* Widths a person dragged are for the whole table. */
+  body[data-beside~='short'] main .beside-table th[style] { width: auto !important; }
+  body[data-beside~='short'] main .beside-table :is(th, td) { left: 0 !important; }
+  body[data-beside~='short'] main .beside-table :is(th, td):not(.px-0) { padding-left: .5rem; padding-right: .5rem; }
+  body[data-beside~='tight'] main .beside-table :is(th, td):not(.px-0) { padding-left: .25rem; padding-right: .25rem; }
+  /* A long name takes two lines instead of pushing the others out. */
+  body[data-beside~='short'] main .beside-table .detail-scroll-text:not(.font-mono) { white-space: normal; overflow-wrap: break-word; }
+  body[data-beside~='short'] main .page-scroll:not([data-inventory-check-page]) { padding-right: .25rem; }
   /* The section tabs keep a row of their own when the page is this narrow. */
-  body:has(> .window-beside) [data-section-tabs] { flex: 1 0 100%; }
+  body[data-beside~='short'] [data-section-tabs] { flex: 1 0 100%; }
   /* Inventory's search and its buttons stand below each other, as they do under 1024 px, or the last button is pushed under the window. */
-  body:has(> .window-beside) [data-beside-rows] { flex-direction: column; align-items: stretch; }
-  body:has(> .window-beside) [data-beside-rows] > *, body:has(> .window-beside) [data-inventory-check-query-lock] { width: auto; min-width: 0; }
-  body:has(> .window-beside) main { padding-right: calc(var(--beside-width) + 16px + env(safe-area-inset-right, 0px)); }
+  body[data-beside~='short'] [data-beside-rows] { flex-direction: column; align-items: stretch; }
+  body[data-beside~='short'] [data-beside-rows] > *, body[data-beside~='short'] [data-inventory-check-query-lock] { width: auto; min-width: 0; }
+  /* A tool row in one line leaves its search no width here: it breaks as it does on a phone. */
+  body[data-beside~='short'] [data-beside-wrap] { flex-wrap: wrap; }
+  body[data-beside~='short'] [data-beside-wrap] > [data-beside-line] { flex: 1 0 100%; order: 3; }
+
+  /* The pager takes its own line under the buttons, as on a phone (ToolbarPagerRow). */
+  body[data-beside~='tight'] [data-toolbar-pager-row] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  body[data-beside~='tight'] [data-row-pager] { grid-area: 2 / 1 / auto / -1; }
+  body[data-beside~='tight'] [data-row-trailing] { grid-column: 2; }
+
+  /* While the details are narrower than a tablet, two columns stand below each other, or words break in the middle. */
+  .window-beside .modal-scroll, .beside-body { container: beside / inline-size; }
 }
-/* A tool row in one line leaves its search no width beside a window on a small laptop: it breaks as it does on a phone. */
-@media (min-width: 1024px) and (max-width: 1279px) {
-  body:has(> .window-beside) [data-beside-wrap] { flex-wrap: wrap; }
-  body:has(> .window-beside) [data-beside-wrap] > [data-beside-line] { flex: 1 0 100%; order: 3; }
+@container beside (max-width: 36rem) {
+  .beside-stack.beside-stack { grid-template-columns: minmax(0, 1fr); }
+  .beside-pair.beside-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .beside-stack.beside-stack[class*='divide-x'] > * { border-left-width: 0 !important; }
+  .beside-pair.beside-pair > [class*='sm:col-span-4'] { grid-column: 1 / -1; }
+}
+/* Short rows of one window stand in two columns where there is room. */
+@container beside (min-width: 36rem) {
+  .beside-rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 1.5rem; }
+  .beside-rows > * { margin-top: 0 !important; }
+  .beside-rows > :nth-child(2) { border-top-width: 0 !important; }
+}
+/* A table too wide for the window would scroll sideways: its rows stand as on a phone, or as cards with the name first. */
+@container beside (max-width: 42rem) {
+  .desktop-dense-only { display: none !important; }
+  .mobile-cards-only { display: block !important; }
+}
+@container beside (max-width: 54rem) {
+  .beside-cards.beside-cards, .beside-cards.beside-cards tbody { display: block; min-width: 0; }
+  .beside-cards.beside-cards thead { display: none; }
+  .beside-cards.beside-cards tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.75rem; padding: 0.375rem 0.75rem; }
+  .beside-cards.beside-cards td { padding: 0; border: 0; text-align: left; }
+  .beside-cards.beside-cards td[data-card-name] { flex: 1 0 70%; font-weight: 600; }
+  .beside-cards.beside-cards td[data-label]::before { content: attr(data-label) ' '; color: var(--ui-ink-2); font-weight: 400; }
 }

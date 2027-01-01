@@ -26,6 +26,7 @@ import {
   isClipped,
   nextFloatState,
   resolveAffordanceTarget,
+  surfacePress,
 } from '../src/components/shared/textAffordances.ts'
 import { LONG_PRESS_THRESHOLD_MS, createLongPressHandlers, createLongPressState } from '../src/utils/longPress.ts'
 import { buildClickableRow, buildPlainBlock, installAffordanceDom, wait, type StubElement } from './affordanceDomStub.ts'
@@ -237,6 +238,28 @@ await wait(300)
 assert.equal(deferredActions, 1, 'a single click still runs its row action after the double-click window')
 assert.equal((productsPage.match(/deferCopySurfaceAction\(copyTarget/g) || []).length, 4,
   'desktop/mobile open and selection actions all defer on copy triggers')
+
+// A sale, a return: a press anywhere on the card opens it, also on the number, the name or the payment, which can be copied.
+const copyField = {}
+let opens = 0
+const pressed = (onCopyField: boolean) => ({ closest: (selector: string) => onCopyField && selector === COPY_SELECTOR ? copyField : null }) as unknown as EventTarget
+surfacePress(pressed(false), () => { opens += 1 })
+assert.equal(opens, 1, 'plain text opens the row at once')
+surfacePress(pressed(true), () => { opens += 1 })
+assert.equal(opens, 1, 'a copy field waits for a second click')
+await wait(300)
+assert.equal(opens, 2, 'and then opens the row')
+surfacePress(pressed(true), () => { opens += 1 })
+cancelDeferredCopySurfaceAction(copyField)
+await wait(300)
+assert.equal(opens, 2, 'a double click copies and opens nothing')
+// Without data-clickable the controller above keeps the mouse press on a copy field, and nothing opens.
+for (const [file, rows] of [['components/sales/SalesListSurface.tsx', 2], ['components/returns/ReturnsListSurface.tsx', 2]] as const) {
+  const source = read(file)
+  assert.equal((source.match(/onClick: \(target\) => surfacePress\(target,/g) || []).length, rows, `${file}: every press of a row goes through surfacePress`)
+  assert.equal((source.match(/data-clickable="true"/g) || []).length, rows, `${file}: every row says that the press is its own`)
+}
+assert.match(read('components/sales/reports/ReportTable.tsx'), /data-clickable=\{onRowClick \? 'true' : undefined\}/)
 
 /* ---------------------------------------------------------------- *
  * 5. The ownership rule, driven for real.

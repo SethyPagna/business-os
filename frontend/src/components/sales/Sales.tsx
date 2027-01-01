@@ -3145,6 +3145,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
 
 
       <SalesListSurface
+        openSaleId={detailSale?.id}
         collapsedSalesSections={collapsedSalesSections}
         filtered={filtered}
         filteredIds={filteredIds}

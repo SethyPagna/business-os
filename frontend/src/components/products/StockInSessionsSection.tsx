@@ -1,3 +1,4 @@
+import HiddenColumns from '../shared/HiddenColumns.tsx'
 import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supplierDisplay } from '../../utils/supplierDisplay.ts'
@@ -630,23 +631,23 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
     {loading ? <div className="py-10 text-center text-sm text-gray-400">{tr('loading', 'Loading')}…</div> : loadError ? <div role="alert" className="ui-error py-4 text-center"><p><Sentences text={loadError} /></p><button type="button" className="btn-secondary mt-3 h-9 px-3 text-xs" onClick={() => void load()}>{tr('retry', 'Retry')}</button></div> : !sessions.length ? <div className="rounded-xl border border-dashed border-gray-200 py-10 text-center text-sm text-gray-400 dark:border-gray-700">{tr('no_stock_sessions', 'No stock-in sessions found')}</div> : (<>
       <div className="desktop-dense-only dense-data-shell">
         <div className="scroll-x">
-          <table className="dense-data-table min-w-[900px]" aria-label={tr('stock_in_sessions', 'Stock-in Sessions')}>
-            <colgroup><col className="w-[8rem]" />{seesSupplier ? <col className="w-[18%]" /> : null}<col className="w-[15%]" /><col className="w-[14%]" /><col className="w-[12%]" /><col className="w-[4.5rem]" /><col className="w-[7rem]" />{canViewCosts ? <col className="w-[7rem]" /> : null}<col /></colgroup>
-            <thead><tr><th>{tr('session_id', 'Session ID')}</th>{seesSupplier ? <th data-tone="blue">{tr('supplier', 'Supplier')}</th> : null}<th>{tr('branch', 'Branch')}</th><th>{tr('cashier_user', 'User')}</th><th data-tone="violet">{tr('payment', 'Payment')}</th><th className="text-right">{tr('items', 'Items')}</th><th data-tone="emerald" className="text-right">{tr('quantity', 'Quantity')}</th>{canViewCosts ? <th data-tone="amber" className="text-right">{tr('total_cost', 'Total cost')}</th> : null}<th>{tr('time', 'Time')}</th></tr></thead>
+          <table className="dense-data-table min-w-[900px] beside-table" aria-label={tr('stock_in_sessions', 'Stock-in Sessions')}>
+            <colgroup><col className="w-[8rem] beside:!w-28" />{seesSupplier ? <col className="w-[18%] beside:!w-auto" /> : null}<col className="beside:hidden w-[15%]" /><col className="beside:hidden w-[14%]" /><col className="w-[12%] beside:!w-[5.5rem]" /><col className="beside:hidden w-[4.5rem]" /><col className="w-[7rem] beside:!w-[4.5rem]" />{canViewCosts ? <col className="beside:hidden w-[7rem]" /> : null}<col className="beside:hidden" /><HiddenColumns count={canViewCosts ? 5 : 4} /></colgroup>
+            <thead><tr><th>{tr('session_id', 'Session ID')}</th>{seesSupplier ? <th data-tone="blue">{tr('supplier', 'Supplier')}</th> : null}<th className="beside:hidden">{tr('branch', 'Branch')}</th><th className="beside:hidden">{tr('cashier_user', 'User')}</th><th data-tone="violet">{tr('payment', 'Payment')}</th><th className="beside:hidden text-right">{tr('items', 'Items')}</th><th data-tone="emerald" className="text-right">{tr('quantity', 'Quantity')}</th>{canViewCosts ? <th data-tone="amber" className="beside:hidden text-right">{tr('total_cost', 'Total cost')}</th> : null}<th className="beside:hidden">{tr('time', 'Time')}</th></tr></thead>
             <tbody>{dayGroups.flatMap((group) => [
               <tr key={`day-${group.key}`} className="dense-day-row"><td colSpan={(canViewCosts ? 9 : 8) - (seesSupplier ? 0 : 1)}>{group.key} · {group.rows.length}</td></tr>,
-              ...group.rows.map((session) => <tr key={session.key} data-clickable="true" tabIndex={0} onClick={() => void open(session)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); void open(session) } }} aria-label={`${seesSupplier ? session.supplier.supplierName || tr('no_supplier_recorded', 'No supplier') : stockSessionId(session.createdAt) || session.key}, ${session.quantity}`}>
+              ...group.rows.map((session) => <tr key={session.key} aria-current={selected?.key === session.key ? 'true' : undefined} data-clickable="true" tabIndex={0} onClick={() => void open(session)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); void open(session) } }} aria-label={`${seesSupplier ? session.supplier.supplierName || tr('no_supplier_recorded', 'No supplier') : stockSessionId(session.createdAt) || session.key}, ${session.quantity}`}>
               <td><span className="dense-cell-truncate dense-id font-semibold text-blue-700 dark:text-blue-300" title={session.key}>{stockSessionId(session.createdAt) || session.key}</span><SessionRevertTag session={session} tr={tr} /></td>
               {seesSupplier ? <td><span className="detail-scroll-text font-semibold">{session.supplier.supplierName || tr('no_supplier_recorded', 'No supplier')}</span></td> : null}
-              <td><span className="detail-scroll-text">{session.branchName || '—'}</span></td>
-              <td><span className="detail-scroll-text">{session.userName || tr('unknown_user', 'Unknown user')}</span></td>
+              <td className="beside:hidden"><span className="detail-scroll-text">{session.branchName || '—'}</span></td>
+              <td className="beside:hidden"><span className="detail-scroll-text">{session.userName || tr('unknown_user', 'Unknown user')}</span></td>
               <td><span className={`inline-flex rounded px-1.5 py-0.5 font-semibold ${session.paymentStatus === 'credit' ? 'bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-300' : session.paymentStatus === 'paid' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-300' : 'bg-gray-100 text-gray-500 dark:bg-gray-800'}`}>{session.paymentStatus === 'credit' ? tr('on_credit', 'Not Yet Paid') : session.paymentStatus === 'paid' ? tr('paid', 'Paid') : tr('not_recorded', 'Not recorded')}</span></td>
-              <td className="text-right tabular-nums text-gray-500">{session.lineCount}</td>
+              <td className="beside:hidden text-right tabular-nums text-gray-500">{session.lineCount}</td>
               <td className="text-right font-bold tabular-nums text-emerald-600">+{session.quantity}</td>
-              {canViewCosts ? <td className="text-right font-semibold tabular-nums">{session.costUsd == null ? '—' : `$${session.costUsd.toFixed(2)}`}</td> : null}
+              {canViewCosts ? <td className="beside:hidden text-right font-semibold tabular-nums">{session.costUsd == null ? '—' : `$${session.costUsd.toFixed(2)}`}</td> : null}
               {/* Time only -- the day divider above carries the date, and the
                   full stamp stays revealable on hover (truncated-text rule). */}
-              <td><span className="dense-cell-truncate tabular-nums" title={fmtDateTime24(session.createdAt)}>{fmtClock24(session.createdAt)}</span></td>
+              <td className="beside:hidden"><span className="dense-cell-truncate tabular-nums" title={fmtDateTime24(session.createdAt)}>{fmtClock24(session.createdAt)}</span></td>
             </tr>),
             ])}</tbody>
           </table>
@@ -724,7 +725,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
               not need, and the name WRAPS inside it -- "did not show the
               products full name, got cut by elipses". The barcode sits under
               the name instead of competing with it for width. */}
-          <div className="scroll-x"><table className="dense-data-table min-w-[720px]">
+          <div className="scroll-x"><table className="dense-data-table min-w-[720px] lg:min-w-0">
             <colgroup><col /><col className="w-[7rem]" /><col className="w-[22%]" /><col className="w-[6rem]" />{canViewCosts ? <col className="w-[7rem]" /> : null}<col className="w-16" /></colgroup>
             <thead><tr><th data-tone="blue"><span className="inline-flex items-center gap-1">{tr('product', 'Product')}<InfoHint label={tr('product', 'Product')} text={tr('stock_session_origin_hint', 'New means this session created the product; Existing means it received into a product already in the catalogue. Receipts recorded outside an Add-products session carry no marker.')} /></span></th><th>{tr('batch', 'Received date')}</th><th>{tr('reason', 'Reason')}</th><th data-tone="emerald" className="text-right">{tr('quantity', 'Quantity')}</th>{canViewCosts ? <th data-tone="amber" className="text-right">{tr('cost_price', 'Cost price')}</th> : null}<th aria-label={tr('actions', 'Actions')} /></tr></thead>
             <tbody>{selected.rows.map((row) => {

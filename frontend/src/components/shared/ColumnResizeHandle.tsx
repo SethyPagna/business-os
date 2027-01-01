@@ -39,7 +39,7 @@ export default function ColumnResizeHandle({ label, edge, onResize, onReset }: P
       aria-label={label}
       tabIndex={0}
       data-column-resize={edge}
-      className={`absolute inset-y-0 z-10 hidden w-2 cursor-col-resize select-none hover:bg-blue-400/50 focus-visible:bg-blue-500/70 focus-visible:outline-none lg:block [@media(pointer:coarse)]:!hidden ${edge === 'left' ? 'left-0' : 'right-0'}`}
+      className={`absolute inset-y-0 z-10 hidden w-2 cursor-col-resize beside:!hidden select-none hover:bg-blue-400/50 focus-visible:bg-blue-500/70 focus-visible:outline-none lg:block [@media(pointer:coarse)]:!hidden ${edge === 'left' ? 'left-0' : 'right-0'}`}
       onPointerDown={drag}
       onKeyDown={step}
       onDoubleClick={onReset}

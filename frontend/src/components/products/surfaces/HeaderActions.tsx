@@ -157,7 +157,7 @@ export default function ProductsHeaderActions({
   // the rest of the row. A word that cannot fit is dropped whole, never cut: the
   // breakpoints below come from the English and Khmer widths of this row.
   return (
-    <div className="flex min-w-0 items-stretch gap-1.5">
+    <div className="flex min-w-0 items-stretch gap-1.5 beside:flex-wrap beside:justify-end">
       {/* Guide icon before History, History before Manage -- per explicit
           user direction, the icon explaining what this row's buttons do
           sits on the left, immediately before History (which itself reads

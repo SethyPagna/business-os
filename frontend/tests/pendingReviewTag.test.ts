@@ -322,7 +322,7 @@ const onlyOffsets = (tokens: string[], where: string) => {
 test('Products table row: the tag is in the image cell (the name cell is untouched) and the memo boundaries are intact', () => {
   const desktop = products_tsx.slice(products_tsx.indexOf('function ProductDesktopRowComponent'), products_tsx.indexOf('const ProductDesktopRow = memo'))
   // 6.0.873: the image cell is a pinned (sticky) column; sticky positions the tag exactly as relative did.
-  const imageCellOpen = '<td className={`px-2 py-2 ${pinClass}`} style={{ left: pinnedLeft(\'image\', selectionModeActive) }}>'
+  const imageCellOpen = '<td className={`px-2 py-2 ${pinClass} beside:!z-[6]`} style={{ left: pinnedLeft(\'image\', selectionModeActive) }}>'
   assert.ok(desktop.includes(imageCellOpen), 'the image cell is pinned')
   const imageCell = desktop.slice(desktop.indexOf(imageCellOpen), desktop.indexOf('{/* Name rail (col 3)'))
   assert.ok(imageCell.length > 0, 'the image cell is positioned (sticky) so the tag has a container')

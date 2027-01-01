@@ -1,4 +1,5 @@
 import type { Config } from 'tailwindcss'
+import plugin from 'tailwindcss/plugin.js'
 
 export default {
   content: ['./index.html', './src/**/*.{js,jsx,ts,tsx}'],
@@ -20,5 +21,10 @@ export default {
       },
     },
   },
-  plugins: [],
+  // beside: = while a row's details stand beside the list and the list keeps its leading columns only (components/shared/besideSplit.ts).
+  // roomy: = the list has the page for itself on a wide screen (xl: only asks the screen).
+  plugins: [plugin(({ addVariant }) => {
+    addVariant('beside', "body[data-beside~='short'] &")
+    addVariant('roomy', "@media (min-width: 1280px) { body:not([data-beside~='short']) & }")
+  })],
 } satisfies Config

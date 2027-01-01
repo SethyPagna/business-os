@@ -41,6 +41,7 @@ export default function DenseTable({ children, columnChooser, fit = false, class
       <div className="overflow-x-auto rounded-[var(--ui-radius)] border border-[var(--ui-line)]">
         <table
           className={[
+            'beside-table',
             // Cell padding is a token so a surface can tune its own density
             // without forking DenseTable (reports-surface.css sets 6px; the
             // 12px fallback preserves the previous look for any other caller).

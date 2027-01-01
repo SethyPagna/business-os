@@ -47,7 +47,7 @@ runTest('the leading columns are sized from the shared constants, not hand-writt
   // SELECT_COL_WIDTH while selecting, and the image column stays fixed.
   assert.match(
     surface,
-    /<col style=\{\{ width: selectColWidth \}\} \/>\s*<col style=\{\{ width: IMAGE_COL_WIDTH \}\} \/>/,
+    /<col style=\{\{ width: selectColWidth \}\} \/>\s*<col className="beside:!w-0" style=\{\{ width: IMAGE_COL_WIDTH \}\} \/>/,
     'the colgroup checkbox col must read selectColWidth (which is SELECT_COL_WIDTH in select mode, 0 otherwise) and the image col the constant',
   )
   assert.match(surface, /const selectColWidth = selectionModeActive \? SELECT_COL_WIDTH : '0px'/, 'the checkbox column collapses to 0 out of select mode')
@@ -106,7 +106,7 @@ runTest('desktop columns fit the available width and overflow remains reachable'
   // Name stays the ONE auto column; every data column is a bounded rem width
   // from config/productTableColumns.ts, rendered by one <col> per column, and
   // the table declares its own minimum width from that same list.
-  assert.match(colgroup, /<col \/>\s*\{sizedColumns\.map\(\(column\) => <col key=\{column\.key\} style=\{\{ width: `\$\{column\.widthRem\}rem` \}\} \/>\)\}/)
+  assert.match(colgroup, /<col \/>\s*\{sizedColumns\.map\(\(column\) => <col key=\{column\.key\} className=\{besideClass\(column\.key\)\} style=\{\{ width: `\$\{column\.widthRem\}rem` \}\} \/>\)\}/)
   assert.strictEqual((colgroup.match(/<col\b/g) || []).length, 4, 'select, image, name and the one mapped data <col>')
   assert.match(surface, /<div className="relative overflow-x-auto">/)
   assert.match(surface, /<table className="w-full table-fixed[^"]*" style=\{\{ minWidth: `\$\{productTableMinWidthRem\(sizedColumns\)\}rem` \}\}/)

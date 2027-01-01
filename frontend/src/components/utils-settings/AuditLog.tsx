@@ -711,7 +711,7 @@ export default function AuditLog() {
     const hasRawData = Boolean(detailLog.old_value || detailLog.new_value)
     return (
       <div className={roomBeside ? 'space-y-3' : 'space-y-3 border-t border-gray-100 bg-gray-50/70 px-3 py-3 dark:border-gray-700/60 dark:bg-gray-900/30'}>
-        <div className="grid gap-3 rounded-xl border border-gray-200 bg-white p-3 dark:border-gray-700 dark:bg-gray-900/40">
+        <div className="beside-rows grid gap-3 rounded-xl border border-gray-200 bg-white p-3 dark:border-gray-700 dark:bg-gray-900/40">
           <div className="flex items-start gap-2">
             <Clock3 className="mt-0.5 h-4 w-4 shrink-0 text-blue-500" />
             <div className="min-w-0 space-y-2">
@@ -726,7 +726,7 @@ export default function AuditLog() {
               <DetailRow label={t('timezone') || 'Timezone'} value={auditTimezoneLabel(detailLog)} mono />
             </div>
           </div>
-          <div className="flex items-start gap-2">
+          <div className="col-[1/-1] flex items-start gap-2">
             <User2 className="mt-0.5 h-4 w-4 shrink-0 text-blue-500" />
             <div className="min-w-0 space-y-2">
               <DetailRow label={t('user') || 'User'} value={historyActor(detailLog.user_name)} />
@@ -984,7 +984,7 @@ export default function AuditLog() {
                     const open = expandedId === rowId
                     const summary = readableSummary(log, vocab, fmtUSD)
                     return (
-                      <li key={rowId}>
+                      <li key={rowId} aria-current={open ? 'true' : undefined}>
                         <button
                           type="button"
                           aria-expanded={open}
@@ -992,7 +992,7 @@ export default function AuditLog() {
                             setExpandedId(open ? null : rowId)
                             setShowRawAuditJson(false)
                           }}
-                          className={`flex w-full min-w-0 items-center gap-1.5 px-2 py-1.5 text-left text-xs hover:bg-blue-50 dark:hover:bg-blue-900/10 ${open && roomBeside ? 'bg-blue-50 dark:bg-blue-900/20' : ''}`}
+                          className={`flex w-full min-w-0 items-center gap-1.5 px-2 py-1.5 text-left text-xs hover:bg-blue-50 dark:hover:bg-blue-900/10`}
                           title={formatLogTime(log)}
                         >
                           <ChevronRight className={`h-3.5 w-3.5 shrink-0 text-gray-300 transition-transform ${open && !roomBeside ? 'rotate-90' : ''}`} />

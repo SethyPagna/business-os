@@ -1858,6 +1858,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
         <p data-returns-capped="" role="status" className="mb-2 text-center text-xs font-medium leading-relaxed text-amber-800 dark:text-amber-200">{cappedText}</p>
       ) : null}
       <ReturnsListSurface
+        openReturnId={detailRet?.id}
         collapsedReturnSections={collapsedReturnSections}
         filtered={filtered as ReturnsListSurfaceProps['filtered']}
         fmtTime={fmtClock24}

@@ -48,6 +48,10 @@ export interface ReportColumn<Row> {
   sortDir?: 'asc' | 'desc'
 }
 
+/** What tells two rows apart beside open details: the name, how many, and the figure the report is about. */
+const LEAD_COLUMNS: ReadonlySet<string> = new Set(['customer', 'status', 'tx_count', 'qty', 'deliveries', 'charged_fee_usd', 'count', 'label', 'fee_type'])
+const besideClass = (column: { key: string; primary?: boolean; emphasis?: boolean }): string => column.primary || column.emphasis || LEAD_COLUMNS.has(column.key) ? '' : 'beside:hidden'
+
 export interface ReportTableLabels {
   columns: string
   reset: string
@@ -256,7 +260,7 @@ function ReportTableOfColumns<Row>({
       </span>
     )
     return (
-      <th key={c.key} className={[numeric ? '!text-right' : '!text-left', 'whitespace-nowrap'].join(' ').trim()} aria-sort={active ? (sort?.dir === 'asc' ? 'ascending' : 'descending') : undefined}>
+      <th key={c.key} className={[besideClass(c), numeric ? '!text-right' : '!text-left', 'whitespace-nowrap'].join(' ').trim()} aria-sort={active ? (sort?.dir === 'asc' ? 'ascending' : 'descending') : undefined}>
         {onSortChange ? (
           <button type="button" className="h-[var(--ui-row-h)] w-full cursor-pointer text-inherit hover:text-[var(--ui-ink)]" style={{ textAlign: numeric ? 'right' : 'left' }} onClick={() => onSortChange(toggleSort(sort, c.key, c.sortDir || (numeric ? 'desc' : 'asc')))}>
             {content}
@@ -285,6 +289,8 @@ function ReportTableOfColumns<Row>({
             return (
               <tr
                 key={key}
+                aria-current={selected ? 'true' : undefined}
+                data-clickable={onRowClick ? 'true' : undefined}
                 className={[onRowClick ? 'cursor-pointer hover:!bg-[var(--ui-accent-soft)]' : '', selected ? '!bg-[var(--ui-accent-soft)]' : ''].join(' ').trim()}
                 onClick={onRowClick ? (e) => onRowClick(row, e.currentTarget) : undefined}
               >
@@ -302,7 +308,7 @@ function ReportTableOfColumns<Row>({
                     // `.detail-scroll-text` (styles/main.css) keeps the
                     // whole name on one line and scrolls it sideways, so
                     // nothing is hidden and nothing has to be hovered.
-                    <td key={c.key} className={[numeric ? 'text-right whitespace-nowrap' : 'max-w-[200px] !text-left', c.emphasis ? 'font-medium' : '', !c.emphasis && isCountKind(c.kind) ? 'text-[var(--ui-ink-2)]' : ''].join(' ').trim()}>
+                    <td key={c.key} className={[besideClass(c), numeric ? 'text-right whitespace-nowrap' : 'max-w-[200px] !text-left', c.emphasis ? 'font-medium' : '', !c.emphasis && isCountKind(c.kind) ? 'text-[var(--ui-ink-2)]' : ''].join(' ').trim()}>
                       {numeric ? formatCell(c, row, fmtMoney) : <span className="detail-scroll-text">{formatCell(c, row, fmtMoney)}</span>}
                     </td>
                   )
@@ -315,7 +321,7 @@ function ReportTableOfColumns<Row>({
           <tfoot>
             <tr className="h-[var(--ui-row-h)] bg-[var(--ui-surface-2)] font-semibold">
               {visibleColumns.map((c, i) => (
-                <td key={c.key} className={['px-[var(--ui-cell-px,12px)] border-t border-[var(--ui-line-2)]', isNumericKind(c.kind) ? 'text-right whitespace-nowrap' : ''].join(' ').trim()}>
+                <td key={c.key} className={[besideClass(c), 'px-[var(--ui-cell-px,12px)] border-t border-[var(--ui-line-2)]', isNumericKind(c.kind) ? 'text-right whitespace-nowrap' : ''].join(' ').trim()}>
                   {i === 0 ? labels.total : isNumericKind(c.kind) ? formatCell(c, totalsRow, fmtMoney) : ''}
                 </td>
               ))}

@@ -1,3 +1,4 @@
+import HiddenColumns from '../shared/HiddenColumns.tsx'
 import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FeeBranchOption } from './FeeForm.tsx'
@@ -252,7 +253,7 @@ export const feeRowKey = (fee: Pick<FeeRecord, 'id' | 'kind'>): string => `${fee
 
 // Details takes the spare width. Category is the shorter one below 1280px.
 // On a small tablet beside the menu (about 498 px) the amount must still be in view.
-const FEE_COLUMN_CLASS = { time: 'w-[4.5rem] lg:w-[5.5rem]', type: 'w-[8rem]', category: 'w-[9rem] lg:w-[11rem] xl:w-[12rem]', amount: 'w-[9rem]' } as const
+const FEE_COLUMN_CLASS = { time: 'w-[4.5rem] lg:w-[5.5rem] beside:!w-14', type: 'w-[8rem] beside:!w-[6.25rem]', category: 'w-[9rem] lg:w-[11rem] xl:w-[12rem] beside:!w-auto', amount: 'w-[9rem] beside:!w-[6.25rem]' } as const
 type FeeColumn = keyof typeof FEE_COLUMN_CLASS
 const FEE_COLUMNS = Object.keys(FEE_COLUMN_CLASS) as FeeColumn[]
 
@@ -1021,15 +1022,15 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
           {/* Rows open a single read-only detail surface. Mutating actions live
               there rather than competing with the record facts in this list. */}
           <div className="dense-data-shell hidden overflow-x-auto md:block">
-            <table className="dense-data-table min-w-[720px] table-fixed">
-              <colgroup>{FEE_COLUMNS.map((column) => <col key={column} className={FEE_COLUMN_CLASS[column]} style={widths[column] ? { width: `${widths[column]}rem` } : undefined} />)}<col /></colgroup>
+            <table className="dense-data-table min-w-[720px] table-fixed beside-table">
+              <colgroup>{FEE_COLUMNS.map((column) => <col key={column} className={FEE_COLUMN_CLASS[column]} style={widths[column] ? { width: `${widths[column]}rem` } : undefined} />)}<col className="beside:hidden" /><HiddenColumns count={1} /></colgroup>
               <thead>
                 <tr>
                   <th aria-label={tr('time', 'Time')} className="relative">{tr('time', 'Time')}{columnHandle('time', tr('time', 'Time'))}</th>
                   <th aria-label={tr('type', 'Type')} data-tone="violet" className="relative">{tr('type', 'Type')}{columnHandle('type', tr('type', 'Type'))}</th>
                   <th aria-label={tr('expense_category', 'Category')} data-tone="blue" className="relative">{tr('expense_category', 'Category')}{columnHandle('category', tr('expense_category', 'Category'))}</th>
                   <th aria-label={tr('amount', 'Amount')} className="relative !text-right">{tr('amount', 'Amount')}{columnHandle('amount', tr('amount', 'Amount'))}</th>
-                  <th>{tr('details', 'Details')}</th>
+                  <th className="beside:hidden">{tr('details', 'Details')}</th>
                 </tr>
               </thead>
               {feeDayGroups.map((group) => (
@@ -1038,7 +1039,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
                     <td colSpan={5} className="!py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-200">{formatFeeDate(group.date)}</td>
                   </tr>
                   {group.rows.map((fee) => (
-                  <tr key={feeRowKey(fee)} data-clickable="true" tabIndex={0} onClick={() => openDetail(fee)} onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openDetail(fee) } }}>
+                  <tr key={feeRowKey(fee)} aria-current={modal === 'detail' && selected && feeRowKey(selected) === feeRowKey(fee) ? 'true' : undefined} data-clickable="true" tabIndex={0} onClick={() => openDetail(fee)} onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openDetail(fee) } }}>
                     <td className="relative whitespace-nowrap text-slate-500 dark:text-slate-400"><PendingReviewTag section="fees" entityType="fee" ids={[fee.id]} className="-left-px top-1" />{fmtClock24(fee.created_at)}</td>
                     <td className="whitespace-nowrap">
                       <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${feeTypeToneClass(fee.fee_type)}`} title={fee.kind === 'sale_delivery' ? tr('expense_from_sale', 'From a sale') : undefined}>
@@ -1050,7 +1051,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
                     <td data-expense-amount-cell="" className="bg-red-500/5 text-right font-semibold !text-red-600 dark:!text-red-400">
                       {fmtMoney(Number(fee.amount_usd) || 0, Number(fee.amount_khr) || 0)}
                     </td>
-                    <td>
+                    <td className="beside:hidden">
                       <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
                         {fee.sale_receipt_number || fee.sale_id ? (
                           <span className="inline-flex min-w-0 items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">

@@ -53,7 +53,7 @@ test('a return on a Not Paid sale, a full return to confirm, and a sale without 
     JOIN sale_items si ON si.id=ri.sale_item_id WHERE si.sale_id>${before} GROUP BY si.sale_id ORDER BY si.sale_id`)).map((row) => `$${Number(row.usd).toFixed(2)}`)
   const [part, whole] = sales.map((sale) => String(sale.receipt_number))
 
-  const main = page.locator('main'), panel = page.locator('.window-beside > *')
+  const main = page.locator('main'), panel = page.locator('.window-beside > :not(.beside-divider)')
   const open = async () => { await page.goto('about:blank'); await page.goto(`${MONEY_ORIGIN}/#hub:sales:sales`); await expect(main.getByText(part).filter({ visible: true }).first()).toBeVisible({ timeout: 60_000 }) }
   const switchLanguage = async () => { await page.setViewportSize({ width: 1440, height: 900 }); await page.locator('button').filter({ hasText: /^(EN|KM)$/ }).filter({ visible: true }).first().click(); await page.waitForTimeout(1500) }
   const shot = async (name: string) => { if (process.env.E2E_WALK_SHOTS) await page.screenshot({ path: `${process.env.E2E_WALK_SHOTS}/marks-${name}.png` }) }

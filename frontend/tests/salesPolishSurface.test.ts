@@ -80,8 +80,8 @@ assert.match(statusBadge, /returned: 'bg-blue-200 text-blue-900 dark:bg-blue-900
 // mobile keeps its separate card layout below md.
 assert.match(salesSurface, /const columnCount = 8 \+ cols\.visibleCount/)
 assert.doesNotMatch(salesSurface, /t\('actions'\) \|\| 'Actions'/)
-assert.match(salesSurface, /<th className="w-10 px-1 py-2 text-right">\s*<ColumnChooser className="hidden lg:inline-block"/)
-assert.match(salesSurface, /<td className="w-10 px-1 py-1\.5 text-right"[\s\S]*?<Printer className="h-3\.5 w-3\.5"/)
+assert.match(salesSurface, /<th className="beside:hidden w-10 px-1 py-2 text-right">\s*<ColumnChooser className="hidden lg:inline-block"/)
+assert.match(salesSurface, /<td className="beside:hidden w-10 px-1 py-1\.5 text-right"[\s\S]*?<Printer className="h-3\.5 w-3\.5"/)
 assert.doesNotMatch(salesSurface, /<td className="hidden lg:table-cell"\s*\/>/, 'each rendered sale row has no orphan chooser cell after the print cell')
 assert.doesNotMatch(salesPage, /CurrentShiftSummary/, 'the full current-shift block no longer occupies the space above sales stats')
 assert.equal((salesPage.match(/<ShiftHistoryModal/g) || []).length, 1, 'the compact header exposes one Shift action')

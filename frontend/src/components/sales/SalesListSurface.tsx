@@ -10,7 +10,7 @@ import { SALES_COLUMNS_SURFACE_KEY, SALES_OPTIONAL_COLUMNS } from './salesListCo
 import { useApp as useAppHook } from '../../AppContext.tsx'
 import type OriginalEntityLink from '../shared/EntityLink.tsx'
 import CopyableId from '../shared/CopyableId.tsx'
-import { ensureTextAffordances } from '../shared/textAffordances.ts'
+import { ensureTextAffordances, surfacePress } from '../shared/textAffordances.ts'
 
 function copyText(node: ReactNode): string {
   return Children.toArray(node).map((child) => typeof child === 'string' || typeof child === 'number'
@@ -154,6 +154,8 @@ interface SalesListSurfaceProps {
   // desktop column-header checkbox is the select-all control.
   selectionModeActive: boolean
   getSaleLongPressState: (rowId: number) => LongPressState
+  /** The sale whose details are open. */
+  openSaleId?: SaleRecord['id']
   setDetailSale: (sale: SaleRecord) => void
   setSelectedSale: (sale: SaleRecord) => void
   showSalesActionGroups: boolean
@@ -189,6 +191,7 @@ export default function SalesListSurface({
   selectedIds,
   selectionModeActive,
   getSaleLongPressState,
+  openSaleId,
   setDetailSale,
   setSelectedSale,
   showSalesActionGroups,
@@ -217,7 +220,7 @@ export default function SalesListSurface({
     <>
       <div className="card hidden overflow-hidden md:block">
         <div className="overflow-x-auto">
-          <table className="list-table w-full text-xs" style={{ minWidth: 760 }}>
+          <table className="list-table w-full text-xs beside-table" style={{ minWidth: 760 }}>
             <thead>
               <tr>
                 <th className={`${selectionModeActive ? 'w-10' : 'w-0'} ${selectCellPad} py-3`}>
@@ -233,16 +236,16 @@ export default function SalesListSurface({
                   ) : null}
                 </th>
                 <th className="px-3 py-2 text-left font-semibold">{t('receipt_number')}</th>
-                <th className="px-3 py-2 text-left font-semibold">{t('date')}</th>
+                <th className="beside:hidden px-3 py-2 text-left font-semibold">{t('date')}</th>
                 <th className="px-3 py-2 text-left font-semibold">{t('customer')}</th>
                 <th className="px-3 py-2 text-left font-semibold">{t('status')}</th>
-                {cols.isVisible('cashier') ? <th className="hidden px-3 py-2 text-left font-semibold lg:table-cell">{t('cashier')}</th> : null}
-                <th className="px-3 py-2 text-left font-semibold">{t('payment_method')}</th>
-                {cols.isVisible('branch') ? <th className="hidden px-3 py-2 text-left font-semibold md:table-cell">{t('branch')}</th> : null}
-                {cols.isVisible('driver') ? <th className="hidden px-3 py-2 text-left font-semibold md:table-cell">{t('driver')}</th> : null}
+                {cols.isVisible('cashier') ? <th className="beside:hidden hidden px-3 py-2 text-left font-semibold lg:table-cell">{t('cashier')}</th> : null}
+                <th className="beside:hidden px-3 py-2 text-left font-semibold">{t('payment_method')}</th>
+                {cols.isVisible('branch') ? <th className="beside:hidden hidden px-3 py-2 text-left font-semibold md:table-cell">{t('branch')}</th> : null}
+                {cols.isVisible('driver') ? <th className="beside:hidden hidden px-3 py-2 text-left font-semibold md:table-cell">{t('driver')}</th> : null}
                 <th className="px-3 py-2 text-right font-semibold">{t('total')}</th>
-                {cols.isVisible('items') ? <th className="hidden px-3 py-2 text-center font-semibold md:table-cell">{t('items')}</th> : null}
-                <th className="w-10 px-1 py-2 text-right">
+                {cols.isVisible('items') ? <th className="beside:hidden hidden px-3 py-2 text-center font-semibold md:table-cell">{t('items')}</th> : null}
+                <th className="beside:hidden w-10 px-1 py-2 text-right">
                   <ColumnChooser className="hidden lg:inline-block" columns={chooserColumns} isVisible={cols.isVisible} toggle={cols.toggle} reset={cols.reset} label={t('columns') || 'Columns'} resetLabel={t('reset') || 'Reset'} />
                 </th>
               </tr>
@@ -253,16 +256,16 @@ export default function SalesListSurface({
                   <tr key={`sale-skeleton-${row}`} className="animate-pulse">
                     <td className={`${selectCellPad} py-3`} />
                     <td className="px-4 py-3"><div className="h-4 w-40 rounded bg-slate-200 dark:bg-slate-700" /></td>
-                    <td className="px-4 py-3"><div className="h-3 w-24 rounded bg-slate-200 dark:bg-slate-700" /></td>
+                    <td className="beside:hidden px-4 py-3"><div className="h-3 w-24 rounded bg-slate-200 dark:bg-slate-700" /></td>
                     <td className="px-4 py-3"><div className="h-4 w-28 rounded bg-slate-200 dark:bg-slate-700" /></td>
                     <td className="px-4 py-3"><div className="h-5 w-20 rounded-full bg-slate-200 dark:bg-slate-700" /></td>
-                    {cols.isVisible('cashier') ? <td className="hidden px-4 py-3 lg:table-cell"><div className="h-3 w-24 rounded bg-slate-200 dark:bg-slate-700" /></td> : null}
-                    <td className="px-4 py-3"><div className="h-5 w-16 rounded-full bg-slate-200 dark:bg-slate-700" /></td>
-                    {cols.isVisible('branch') ? <td className="hidden px-4 py-3 md:table-cell"><div className="h-3 w-20 rounded bg-slate-200 dark:bg-slate-700" /></td> : null}
-                    {cols.isVisible('driver') ? <td className="hidden px-4 py-3 md:table-cell"><div className="h-3 w-20 rounded bg-slate-200 dark:bg-slate-700" /></td> : null}
+                    {cols.isVisible('cashier') ? <td className="beside:hidden hidden px-4 py-3 lg:table-cell"><div className="h-3 w-24 rounded bg-slate-200 dark:bg-slate-700" /></td> : null}
+                    <td className="beside:hidden px-4 py-3"><div className="h-5 w-16 rounded-full bg-slate-200 dark:bg-slate-700" /></td>
+                    {cols.isVisible('branch') ? <td className="beside:hidden hidden px-4 py-3 md:table-cell"><div className="h-3 w-20 rounded bg-slate-200 dark:bg-slate-700" /></td> : null}
+                    {cols.isVisible('driver') ? <td className="beside:hidden hidden px-4 py-3 md:table-cell"><div className="h-3 w-20 rounded bg-slate-200 dark:bg-slate-700" /></td> : null}
                     <td className="px-4 py-3"><div className="ml-auto h-4 w-16 rounded bg-slate-200 dark:bg-slate-700" /></td>
-                    {cols.isVisible('items') ? <td className="hidden px-4 py-3 md:table-cell"><div className="mx-auto h-4 w-8 rounded bg-slate-200 dark:bg-slate-700" /></td> : null}
-                    <td className="w-10 px-1 py-3"><div className="ml-auto h-7 w-7 rounded bg-slate-200 dark:bg-slate-700" /></td>
+                    {cols.isVisible('items') ? <td className="beside:hidden hidden px-4 py-3 md:table-cell"><div className="mx-auto h-4 w-8 rounded bg-slate-200 dark:bg-slate-700" /></td> : null}
+                    <td className="beside:hidden w-10 px-1 py-3"><div className="ml-auto h-7 w-7 rounded bg-slate-200 dark:bg-slate-700" /></td>
                   </tr>
                 ))
               ) : filtered.length === 0 ? (
@@ -334,7 +337,7 @@ export default function SalesListSurface({
                           const longPress = createLongPressHandlers(rowLongPressState, {
                             disabled: selectionModeActive,
                             onLongPress: () => toggleSelected(sale.id),
-                            onClick: () => setDetailSale(sale),
+                            onClick: (target) => surfacePress(target, () => setDetailSale(sale)),
                           })
                           const handleRowClick = () => {
                             if (consumeLongPressClick(rowLongPressState)) return
@@ -343,6 +346,8 @@ export default function SalesListSurface({
                           return (
                             <Fragment key={sale.id}>
                             <tr
+                              aria-current={openSaleId === sale.id ? 'true' : undefined}
+                              data-clickable="true"
                               className={`table-row cursor-pointer select-none hover:bg-blue-50 dark:hover:bg-blue-900/10 ${rowSelected ? 'bg-blue-50 dark:bg-blue-900/20' : ''} ${status === 'cancelled' ? 'opacity-60' : ''}`}
                               onClick={selectionModeActive ? handleRowClick : undefined}
                               {...(selectionModeActive ? {} : longPress)}
@@ -360,8 +365,9 @@ export default function SalesListSurface({
                               </td>
                               <td className="max-w-[11rem] px-3 py-1.5">
                                 <button type="button" className="block max-w-full detail-scroll-text font-mono font-semibold text-blue-600 hover:underline dark:text-blue-400" title={sale.receipt_number} onClick={(event) => { event.stopPropagation(); setDetailSale(sale) }}>{sale.receipt_number}</button>
+                                <span className="hidden beside:block text-[11px] text-gray-500">{fmtTime(sale.created_at)}</span>
                               </td>
-                              <td className="whitespace-nowrap px-3 py-1.5 text-[11px] text-gray-500">{fmtTime(sale.created_at)}</td>
+                              <td className="beside:hidden whitespace-nowrap px-3 py-1.5 text-[11px] text-gray-500">{fmtTime(sale.created_at)}</td>
                               <td className="px-3 py-1.5">
                                 {/* Y17: name + phone folded into one column; the
                                     row click opens the full detail (membership,
@@ -372,18 +378,18 @@ export default function SalesListSurface({
                                 </div>
                               </td>
                               <td className="px-3 py-1.5"><StatusBadge sale={sale} t={t} /><SaleMarks sale={sale} t={t} fmtUSD={fmtUSD} /></td>
-                              {cols.isVisible('cashier') ? <td className="hidden px-3 py-1.5 text-gray-700 dark:text-gray-300 lg:table-cell">{sale.cashier_name || 'N/A'}</td> : null}
-                              <td className="px-3 py-1.5">{sale.payment_method ? <EntityLink page="settings" anchor="hub:settings:settings" navigate={navigateTo}><span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">{sale.payment_method}</span></EntityLink> : <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">N/A</span>}</td>
-                              {cols.isVisible('branch') ? <td className="hidden px-3 py-1.5 text-[11px] text-gray-500 md:table-cell">{branchLabel ? <EntityLink page="branches" anchor="hub:branches:overview" navigate={navigateTo}>{branchLabel}</EntityLink> : 'N/A'}</td> : null}
+                              {cols.isVisible('cashier') ? <td className="beside:hidden hidden px-3 py-1.5 text-gray-700 dark:text-gray-300 lg:table-cell">{sale.cashier_name || 'N/A'}</td> : null}
+                              <td className="beside:hidden px-3 py-1.5">{sale.payment_method ? <EntityLink page="settings" anchor="hub:settings:settings" navigate={navigateTo}><span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">{sale.payment_method}</span></EntityLink> : <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">N/A</span>}</td>
+                              {cols.isVisible('branch') ? <td className="beside:hidden hidden px-3 py-1.5 text-[11px] text-gray-500 md:table-cell">{branchLabel ? <EntityLink page="branches" anchor="hub:branches:overview" navigate={navigateTo}>{branchLabel}</EntityLink> : 'N/A'}</td> : null}
                               {/* Driver empty-state contract: {driverLabel || 'N/A'} */}
-                              {cols.isVisible('driver') ? <td className={`hidden px-3 py-1.5 text-[11px] text-gray-500 md:table-cell${driverFree ? ' line-through' : ''}`}>{driverLabel ? <EntityLink page="contacts" anchor="hub:contacts:delivery" search={driverLabel} navigate={navigateTo}>{driverLabel}</EntityLink> : 'N/A'}</td> : null}
+                              {cols.isVisible('driver') ? <td className={`beside:hidden hidden px-3 py-1.5 text-[11px] text-gray-500 md:table-cell${driverFree ? ' line-through' : ''}`}>{driverLabel ? <EntityLink page="contacts" anchor="hub:contacts:delivery" search={driverLabel} navigate={navigateTo}>{driverLabel}</EntityLink> : 'N/A'}</td> : null}
                               <td className="px-3 py-1.5 text-right">
                                 <div className={`font-semibold ${status === 'cancelled' ? 'line-through text-gray-400' : 'text-gray-900 dark:text-white'}`}>{fmtUSD(totalUsd)}</div>
                                 {totalKhr > 0 ? <div className="text-xs text-gray-400">{fmtKHR(totalKhr)}</div> : null}
                                 <StillOwed sale={sale} t={t} fmtUSD={fmtUSD} />
                               </td>
-                              {cols.isVisible('items') ? <td className="hidden px-3 py-1.5 text-center text-gray-500 md:table-cell">{items.length}</td> : null}
-                              <td className="w-10 px-1 py-1.5 text-right" onClick={(event) => event.stopPropagation()}>
+                              {cols.isVisible('items') ? <td className="beside:hidden hidden px-3 py-1.5 text-center text-gray-500 md:table-cell">{items.length}</td> : null}
+                              <td className="beside:hidden w-10 px-1 py-1.5 text-right" onClick={(event) => event.stopPropagation()}>
                                 <div className="flex flex-nowrap items-center justify-end gap-0.5">
                                   <button type="button" onClick={() => setSelectedSale(sale)} className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-blue-600 dark:hover:bg-slate-800" aria-label={t('print') || 'Print'} title={t('print') || 'Print'}><Printer className="h-3.5 w-3.5" /></button>
                                 </div>
@@ -502,7 +508,7 @@ export default function SalesListSurface({
                     const cardLongPress = createLongPressHandlers(cardLongPressState, {
                       disabled: selectionModeActive,
                       onLongPress: () => toggleSelected(sale.id),
-                      onClick: () => setDetailSale(sale),
+                      onClick: (target) => surfacePress(target, () => setDetailSale(sale)),
                     })
                     const handleCardClick = () => {
                       if (consumeLongPressClick(cardLongPressState)) return
@@ -511,6 +517,7 @@ export default function SalesListSurface({
                     return (
                       <div
                         key={sale.id}
+                        data-clickable="true"
                         className={`card cursor-pointer select-none p-3 active:bg-blue-50 dark:active:bg-blue-900/10 ${cardSelected ? 'ring-1 ring-blue-300 bg-blue-50/60 dark:ring-blue-700 dark:bg-blue-900/20' : ''}`}
                         onClick={selectionModeActive ? handleCardClick : undefined}
                         {...(selectionModeActive ? {} : cardLongPress)}

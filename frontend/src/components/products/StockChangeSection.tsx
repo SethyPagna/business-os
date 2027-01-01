@@ -1,3 +1,4 @@
+import HiddenColumns from '../shared/HiddenColumns.tsx'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supplierDisplay } from '../../utils/supplierDisplay.ts'
 import { useApp } from '../../AppContext'
@@ -911,7 +912,7 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
   const renderDesktopRows = () => (
     <div className="desktop-dense-only dense-data-shell">
       <div className="scroll-x">
-        <table className="dense-data-table min-w-[980px]" aria-label={tr(t, 'stock_change_ledger', 'Stock Changes')}>
+        <table className="dense-data-table min-w-[980px] beside-table" aria-label={tr(t, 'stock_change_ledger', 'Stock Changes')}>
           {/* O3 (owner, Sep 6 2026: "barcode still placed very ugly in large
               screens"). The column budget, not the barcode line, was the
               problem: Product held 18% -- about 180px of a 1005px content
@@ -941,15 +942,16 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
               section 3 with floors AND ceilings; a ceiling alone passed a
               1rem Type column that wraps its own chip. */}
           <colgroup>
-            <col className="w-[4.25rem]" />
-            <col className="w-[24%]" />
-            <col className="w-[7.5rem]" />
-            <col className="w-[5rem]" />
-            <col className="w-[5.75rem]" />
-            <col className="w-[8%]" />
-            <col className="w-[9.5%]" />
-            <col className="w-[7%]" />
-            <col />
+            <col className="w-[4.25rem] beside:!w-14" />
+            <col className="w-[24%] beside:!w-auto" />
+            <col className="w-[7.5rem] beside:!w-[6.25rem]" />
+            <col className="w-[5rem] beside:!w-[4.5rem]" />
+            <col className="beside:hidden w-[5.75rem]" />
+            <col className="beside:hidden w-[8%]" />
+            <col className="beside:hidden w-[9.5%]" />
+            <col className="beside:hidden w-[7%]" />
+            <col className="beside:hidden" />
+            <HiddenColumns count={5} />
           </colgroup>
           <thead>
             <tr>
@@ -957,11 +959,11 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
               <th data-tone="blue">{tr(t, 'product', 'Product')}</th>
               <th data-tone="violet">{tr(t, 'type', 'Type')}</th>
               <th data-tone="emerald" className="text-center">{tr(t, 'quantity', 'Quantity')}</th>
-              <th className="dense-th-wrap text-center">{beforeLabel} → {afterLabel}</th>
-              <th>{tr(t, 'branch', 'Branch')}</th>
-              <th>{canViewSupplier(app.user) ? tr(t, 'supplier', 'Supplier') : tr(t, 'batch', 'Received date')}</th>
-              <th>{tr(t, 'cashier_user', 'User')}</th>
-              <th>{tr(t, 'reason', 'Reason')}</th>
+              <th className="beside:hidden dense-th-wrap text-center">{beforeLabel} → {afterLabel}</th>
+              <th className="beside:hidden">{tr(t, 'branch', 'Branch')}</th>
+              <th className="beside:hidden">{canViewSupplier(app.user) ? tr(t, 'supplier', 'Supplier') : tr(t, 'batch', 'Received date')}</th>
+              <th className="beside:hidden">{tr(t, 'cashier_user', 'User')}</th>
+              <th className="beside:hidden">{tr(t, 'reason', 'Reason')}</th>
             </tr>
           </thead>
           <tbody>
@@ -975,6 +977,7 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
                 return (
                   <tr
                     key={row.id}
+                    aria-current={detail?.id === row.id ? 'true' : undefined}
                     data-clickable="true"
                     tabIndex={0}
                     onClick={() => openDetail(row)}
@@ -1005,9 +1008,9 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
                     </td>
                     <td><span className={`inline-flex max-w-full items-center gap-1 rounded px-1.5 py-0.5 font-semibold ${movementColorClass(row.movement_type, row.signed_quantity)}`}><span className="dense-cell-truncate" title={translateMovementRowType(row, t)}>{translateMovementRowType(row, t)}</span>{revertTag(row)}</span></td>
                     <td className={`text-center font-bold tabular-nums ${row.signed_quantity >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{signedLabel(row)}</td>
-                    <td className="text-center tabular-nums text-gray-500">{row.before_qty} → <b className="text-gray-800 dark:text-gray-100">{row.after_qty}</b></td>
-                    <td><span className="detail-scroll-text">{model.branch}</span></td>
-                    <td>
+                    <td className="beside:hidden text-center tabular-nums text-gray-500">{row.before_qty} → <b className="text-gray-800 dark:text-gray-100">{row.after_qty}</b></td>
+                    <td className="beside:hidden"><span className="detail-scroll-text">{model.branch}</span></td>
+                    <td className="beside:hidden">
                       {canViewSupplier(app.user) ? <span className="detail-scroll-text">{supplierDisplay(row.batch_supplier_name, (key, fallback) => tr(t, key, fallback))}</span> : null}
                       {row.batch_id ? (
                         // The lot label is the batch's own name, so it scrolls with
@@ -1020,7 +1023,7 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
                         </span>
                       ) : null}
                     </td>
-                    <td><span className="detail-scroll-text">{model.actor}</span></td>
+                    <td className="beside:hidden"><span className="detail-scroll-text">{model.actor}</span></td>
                     {/* N13: WHICH RECORD leads, the free text follows. A sale
                         row used to show only its reason -- "Old-system sale
                         004419@2026-09-01" on imported rows, nothing at all on
@@ -1029,7 +1032,7 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
                         the legacy "@date" text stays in the reason line under
                         it, where it belongs, and is never printed as a
                         receipt number. */}
-                    <td>
+                    <td className="beside:hidden">
                       {/* Owner ruling (Sep 6 2026): a receipt id is shown in
                           FULL, never truncated, and is one tap to copy. So it
                           renders through CopyableId -- the same component the

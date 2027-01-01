@@ -1,5 +1,6 @@
 import Sentences from '../shared/Sentences.tsx'
 import { useApp } from '../../AppContext'
+import BesideDivider from '../shared/BesideDivider.tsx'
 import { useBesideWindow } from '../shared/besideWindow.ts'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
 import { canViewSupplier } from '../../utils/supplierAccess.ts'
@@ -538,6 +539,7 @@ export default function ProductDetailModal({ product: p, salesScope, onClose, on
           ) : null}
         </div>
       </div>
+      <BesideDivider />
     </div>
     {canViewCosts && costFloatOpen ? (
       <CostCalculationFloat

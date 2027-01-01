@@ -120,6 +120,7 @@ const Modal = load('components/shared/Modal.tsx', {
   './UnsavedChangesPrompt.tsx': 'prompt',
   './useDialogKeyboard.ts': { useDialogKeyboard: (_: unknown, options: any) => keyboardCalls.push(options) },
   './besideWindow.ts': { useBesideWindow() {} },
+  './BesideDivider.tsx': 'divider',
   '../../utils/useViewport.ts': { useRoomBeside: () => roomBeside },
 }).default
 delete (globalThis as any).document

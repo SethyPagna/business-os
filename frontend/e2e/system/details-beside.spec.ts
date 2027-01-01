@@ -41,6 +41,19 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: path.join(dir, `${name}.png`) })
 }
 
+/** Beside open details the list marks the one open row, and its rows show the same columns as its heading, all inside the list's own part. */
+const listBeside = (page: Page) => page.evaluate(() => {
+  const main = document.querySelector('main')!, edge = main.getBoundingClientRect().right - Number.parseFloat(getComputedStyle(main).paddingRight)
+  const shown = (nodes: Iterable<Element>) => [...nodes].filter((node) => node.getClientRects().length > 0)
+  const table = shown(main.querySelectorAll('table'))[0], heads = table ? shown(table.querySelectorAll('thead th')) : []
+  const rows = table ? shown(table.querySelectorAll('tbody tr')).filter((row) => !row.querySelector('td[colspan]') && row.querySelectorAll('td').length > 2) : []
+  return {
+    open: shown(main.querySelectorAll('[aria-current="true"]')).length,
+    uneven: rows.filter((row) => shown(row.querySelectorAll('td')).length !== heads.length).length,
+    cut: shown(table?.querySelectorAll('th, td') ?? []).filter((cell) => cell.getBoundingClientRect().right > edge + 1).map((cell) => (cell.textContent || '').slice(0, 20)),
+  }
+})
+
 type Request = Parameters<typeof adminCall>[0]
 
 async function call(request: Request, url: string, method: 'POST' | 'PUT', body: unknown): Promise<any> {
@@ -120,7 +133,7 @@ test('the details of a sale, a product and a customer stand beside the list', as
     for (const [name, path_, first, second] of pages) {
       await page.goto(`${MONEY_ORIGIN}${path_}`)
       const list = page.locator('main')
-      const panel = page.locator('body > .window-beside > *')
+      const panel = page.locator('body > .window-beside > :not(.beside-divider)')
       for (const row of [first, second]) {
         await list.getByText(row).filter({ visible: true }).first().click()
         await expect(panel, `${width} ${name} ${row}`).toBeVisible({ timeout: 15_000 })
@@ -140,6 +153,7 @@ test('the details of a sale, a product and a customer stand beside the list', as
         }).map((button) => (button.getAttribute('aria-label') || button.textContent || '').trim().slice(0, 40))
       })
       expect(cut, `${width} ${name}: nothing of the page is under the window`).toEqual([])
+      expect(await listBeside(page), `${width} ${name}: the list`).toEqual({ open: 1, uneven: 0, cut: [] })
       await page.screenshot({ path: `${process.env.E2E_WALK_SHOTS || test.info().outputDir}/beside-${width}-${name}.png` })
       expect(box.x, `${width} ${name}`).toBeGreaterThanOrEqual(main)
       expect(box.y + box.height).toBeLessThanOrEqual(height)
@@ -150,7 +164,7 @@ test('the details of a sale, a product and a customer stand beside the list', as
   console.log('BESIDE', JSON.stringify(seen))
 
   // Leaving the page or its section closes the details; they never stand over the next page.
-  const panel = page.locator('body > .window-beside > *')
+  const panel = page.locator('body > .window-beside > :not(.beside-divider)')
   const main = page.locator('main')
   const open = async (path_: string, row: string) => {
     await page.goto(`${MONEY_ORIGIN}${path_}`)
@@ -263,7 +277,7 @@ test('the other pages open their details beside the list too, and under it where
       await page.goto(`${MONEY_ORIGIN}${url}`)
       await main.waitFor()
       await open()
-      const panel = page.locator('.window-beside > *').filter({ visible: true })
+      const panel = page.locator('.window-beside > :not(.beside-divider)').filter({ visible: true })
       if (width < 1024 && name === 'audit') { // its details stay under the row
         await expect(main.getByText(shows).first(), `${width} ${name}`).toBeVisible({ timeout: 15_000 })
         await expect(panel).toHaveCount(0)
@@ -279,12 +293,13 @@ test('the other pages open their details beside the list too, and under it where
         return { covered: box.left < edge, dimmed: getComputedStyle(win).backgroundColor, inside: win.firstElementChild!.scrollWidth - win.firstElementChild!.clientWidth, sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth, narrowSearch: searches.filter((size) => size < 110) }
       })
       expect(seen, `${width} ${name}`).toEqual({ covered: false, dimmed: 'rgba(0, 0, 0, 0)', inside: 0, sideways: 0, narrowSearch: [] })
+      expect(await listBeside(page), `${width} ${name}: the list`).toEqual({ open: 1, uneven: 0, cut: [] })
       await shot(page, `beside-${width}-${name.replaceAll(' ', '-')}`)
     }
   }
 
   // Another row takes the window over; the product names that arrive later are not typed work; typed work holds the list and a press on it asks.
-  const panel = page.locator('.window-beside > *').filter({ visible: true }), held = page.locator('.window-beside-held')
+  const panel = page.locator('.window-beside > :not(.beside-divider)').filter({ visible: true }), held = page.locator('.window-beside-held')
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(`${MONEY_ORIGIN}/promotions`)
   await row('Beside three percent')

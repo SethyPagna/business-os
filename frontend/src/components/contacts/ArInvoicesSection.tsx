@@ -25,6 +25,9 @@ import EntityLink from '../shared/EntityLink.tsx'
 import ReceiptCopyButton from './ReceiptCopyButton.tsx'
 import { saleLinkTarget } from '../sales/salesFocus.ts'
 
+/** What tells two invoices apart beside open details. */
+const LEAD_COLUMNS: ReadonlySet<string> = new Set(['date', 'customer', 'owed'])
+
 type TranslateFn = (key: string) => string | undefined
 
 // The customer accounts-receivable ledger (migration 0094): who owes the shop,
@@ -92,7 +95,7 @@ export default function ArInvoicesSection({ t, leading, onCustomer }: ArInvoices
   const tr = (key: string, fallback: string): string => t(key) || fallback
   const sizing = useContactColumns('contacts_customer_invoices')
   const head = (key: string, label: string, align = '') => (
-    <th data-column={key} style={sizing.style(key)} className={`relative px-3 py-2 ${align}`}>{label}{sizing.grip(key, label)}</th>
+    <th data-column={key} style={sizing.style(key)} className={`${LEAD_COLUMNS.has(key) ? '' : 'beside:hidden '}relative px-3 py-2 ${align}`}>{label}{sizing.grip(key, label)}</th>
   )
   // Several of each; an empty list is All.
   const [customerPicks, setCustomerPicks] = useState<string[]>([])
@@ -302,7 +305,7 @@ export default function ArInvoicesSection({ t, leading, onCustomer }: ArInvoices
                 an 820px table it has to drag sideways -- the same split the
                 Sales list uses. */}
             <div data-invoice-ledger-scroll className="list-frame hidden max-w-full overflow-x-auto overscroll-x-contain md:block">
-              <table className={`list-table w-full min-w-[820px] text-left text-xs tabular-nums ${sizing.tableClass}`}>
+              <table className={`list-table w-full min-w-[820px] text-left text-xs tabular-nums ${sizing.tableClass} beside-table`}>
                 <thead>
                   <tr ref={sizing.rowRef}>
                     {head('date', tr('invoice_date', 'Invoice date'))}
@@ -322,21 +325,22 @@ export default function ArInvoicesSection({ t, leading, onCustomer }: ArInvoices
                     return (
                       <tr
                         key={row.id}
+                        aria-current={detail?.id === row.id ? 'true' : undefined}
                         className="cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/40"
                         onClick={() => setDetail(row)}
                       >
                         <td className="whitespace-nowrap px-3 py-2 text-gray-800 dark:text-gray-100"><time dateTime={row.invoice_date}>{fmtDate(row.invoice_date)}</time></td>
                         <td className="px-3 py-2 text-gray-800 dark:text-gray-100">{customerName(row)}</td>
                         {cols.isVisible('invoice_no') ? (
-                          <td className="whitespace-nowrap px-3 py-2 text-gray-500">
+                          <td className="beside:hidden whitespace-nowrap px-3 py-2 text-gray-500">
                             {row.invoice_no || '--'}
                             <span className="ml-1 text-[10px] text-gray-400">#{row.legacy_id}</span>
                           </td>
                         ) : null}
-                        {cols.isVisible('taxable') ? <td className="px-3 py-2 text-right text-gray-500">{money(row.taxable_amount_usd)}</td> : null}
-                        {cols.isVisible('vat') ? <td className="px-3 py-2 text-right text-gray-500">{money(row.vat_amount_usd)}</td> : null}
-                        <td className="px-3 py-2 text-right font-medium text-gray-800 dark:text-gray-100">{money(row.total_amount_usd)}</td>
-                        <td className="px-3 py-2 text-right text-gray-800 dark:text-gray-100">{money(row.amount_paid_usd)}</td>
+                        {cols.isVisible('taxable') ? <td className="beside:hidden px-3 py-2 text-right text-gray-500">{money(row.taxable_amount_usd)}</td> : null}
+                        {cols.isVisible('vat') ? <td className="beside:hidden px-3 py-2 text-right text-gray-500">{money(row.vat_amount_usd)}</td> : null}
+                        <td className="beside:hidden px-3 py-2 text-right font-medium text-gray-800 dark:text-gray-100">{money(row.total_amount_usd)}</td>
+                        <td className="beside:hidden px-3 py-2 text-right text-gray-800 dark:text-gray-100">{money(row.amount_paid_usd)}</td>
                         <td className={`px-3 py-2 text-right font-medium ${outstanding > 0 ? 'text-amber-700 dark:text-amber-300' : outstanding < 0 ? 'text-sky-700 dark:text-sky-300' : 'text-gray-500'}`}>{money(outstanding)}</td>
                         <td className="px-3 py-2">{statusChip(row)}</td>
                       </tr>

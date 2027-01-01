@@ -78,8 +78,8 @@ for (const language of ['en', 'km'] as const) {
   const issued = surface.find(node => node.getAttribute('data-task-issued') !== null && first.contains(node), 'issued cell')
   const parts = issued.querySelectorAll('span')
   assert.equal(parts.length, 2, `${language}: the issued cell has a phone part and a wide part`)
-  assert.match(parts[0].textContent, /^\d\d\/\d\d\/\d{4}$/, `${language}: the phone part is the day only`); assert.ok(String(parts[0].getAttribute('class')).includes('xl:hidden'))
-  assert.match(parts[1].textContent, /^\d\d\/\d\d(\/\d{4})? \d\d:\d\d$/, `${language}: the wide part is the date and time (no year in the current year)`); assert.ok(String(parts[1].getAttribute('class')).includes('hidden xl:inline'))
+  assert.match(parts[0].textContent, /^\d\d\/\d\d\/\d{4}$/, `${language}: the phone part is the day only`); assert.ok(String(parts[0].getAttribute('class')).includes('roomy:hidden'))
+  assert.match(parts[1].textContent, /^\d\d\/\d\d(\/\d{4})? \d\d:\d\d$/, `${language}: the wide part is the date and time (no year in the current year)`); assert.ok(String(parts[1].getAttribute('class')).includes('hidden roomy:inline'))
   const closedCell = surface.find(node => node.getAttribute('data-task-closed') !== null && taskRowOf(surface, 't6').contains(node), 'closed date')
   const closedParts = closedCell.querySelectorAll('span')
   assert.equal(closedParts[0].textContent, '18/11/2026', `${language}: a closed row carries the closed day`); assert.match(closedParts[1].textContent, /^18\/11(\/2026)? 16:00$/, `${language}: and from xl the closed date-time`)
@@ -232,7 +232,7 @@ assert.ok(/<label className="inline-flex h-11 w-11 shrink-0 cursor-pointer items
 // ---- the board row starts its one-line layout at xl, where its columns fit ----
 const layout = board.replace(/lg:(h|min-h|w)-1\d/g, '')
 assert.ok(!/\blg:(w-|flex-nowrap|contents|order-|ml-0|shrink-0|block|text-xs)/.test(layout), 'no column or wrap rule of the board row starts at lg')
-assert.ok(/xl:contents/.test(board) && /shrink-0 xl:w-28" data-task-issued/.test(board) && !/xl:flex-nowrap/.test(board), 'the row is one line from xl when it fits and wraps when it does not')
+assert.ok(/roomy:contents/.test(board) && /shrink-0 roomy:w-28" data-task-issued/.test(board) && !/roomy:flex-nowrap/.test(board), 'the row is one line from xl when it fits and wraps when it does not')
 
 // ---- the copy: same placeholders in both packs, nothing English in Khmer, the review's own wording ----
 const en = pack('en'), km = pack('km')

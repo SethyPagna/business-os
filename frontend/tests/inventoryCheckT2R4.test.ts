@@ -13,7 +13,7 @@ const km = JSON.parse(read('../src/lang/km.json')) as Record<string, string>
 const KHMER = /[ក-៿]/
 
 // 1. PC columns: the action area has one fixed width from xl, so every row's columns start at the same x (measured in a browser by inventoryCheckTasksLayoutBrowser).
-assert.ok(list.includes('xl:order-last xl:flex xl:w-60 xl:justify-end'), 'the action area (the main action, Hand back and "...") has a fixed width from xl')
+assert.ok(list.includes('roomy:order-last roomy:flex roomy:w-60 roomy:justify-end'), 'the action area (the main action, Hand back and "...") has a fixed width from xl, while the list has the page for itself')
 
 // 2. Who created a task is in its sheet, labelled, not on the row (owner, 25 Dec 2026).
 // The header's "Created by" filter names the key; the rows (from the count row on) do not.

@@ -530,6 +530,7 @@ export default function ProductsImageOnlyView() {
               // of just losing pointer events with no visual change.
               <div
                 key={product.id}
+                aria-current={detailsProduct?.id === product.id ? 'true' : undefined}
                 className={`card flex flex-wrap items-center gap-3 p-3 transition-shadow ${
                   isSaving ? 'ring-2 ring-blue-400/60 dark:ring-blue-500/50' : 'hover:shadow-md'
                 }`}
