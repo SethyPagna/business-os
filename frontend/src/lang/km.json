@@ -2388,6 +2388,7 @@
   "export_defaults": "លំនាំដើម",
   "export_step_dates": "កាលបរិច្ឆេទ",
   "export_step_check": "ពិនិត្យ",
+  "export_step_timeout": "ម៉ាស៊ីនមេឆ្លើយតបយូរពេក។",
   "export_reading_count": "កំពុងអាន {loaded} ក្នុង {total}",
   "export_record_one": "កំណត់ត្រា 1",
   "export_record_count": "កំណត់ត្រា {count}",

@@ -11,7 +11,13 @@ const page = all.slice(0, 100)
 
 {
   const plain = buildProductExportScopes({ filtered: page, morePages: true, tr })
-  assert.deepEqual(plain.map((scope) => [scope.id, Boolean(scope.whole), scope.rows.length]), [['visible', false, 100], ['full', true, 0]], '"visible" is the page; "full" holds no page rows, it is read whole')
+  assert.deepEqual(plain.map((scope) => [scope.id, Boolean(scope.whole), scope.rows.length]), [['full', true, 0], ['visible', false, 100]], 'with no filter "full" is the first choice and is read whole; "visible" is the page')
+  const ticked = buildProductExportScopes({ filtered: page, selectedProducts: page.slice(0, 2), selectedIds: [1, 2], morePages: true, tr })
+  assert.deepEqual(ticked.map((scope) => scope.id), ['selected', 'full', 'visible'], 'ticked rows stay first')
+  assert.deepEqual([ticked[0].rows.length, Boolean(ticked[0].whole)], [2, false])
+  const over = buildProductExportScopes({ filtered: page, selectedProducts: page.slice(0, 2), selectedIds: [1, 2, 150, 220], morePages: true, tr })
+  assert.deepEqual([over[0].id, over[0].whole, over[0].ids], ['selected', true, [1, 2, 150, 220]], 'a product ticked on another page is read too')
+  assert.deepEqual(buildProductExportScopes({ filtered: page, selectedIds: [220], morePages: true, tr })[0].ids, [220], 'also when no ticked product is on this page')
   const filtered = buildProductExportScopes({ filtered: page, stockFilter: 'low', tr })
   assert.deepEqual(filtered.map((scope) => [scope.id, Boolean(scope.whole), scope.filePrefix]), [['filtered', true, 'products-filtered'], ['full', true, 'products-all']], 'a choice that names a filter is read whole')
   assert.deepEqual(buildProductExportScopes({ filtered: page, otherFiltersActive: true, tr }).map((scope) => scope.id), ['filtered', 'full'], 'a search or an issue filter is a filter too')
@@ -76,4 +82,12 @@ assert.equal(exportIsCut(await read(server({ lose: 150 }))), true, 'a product me
   assert.equal(world.asked.length, 2, 'nothing more is asked after cancel')
 }
 assert.deepEqual((await read(server({ ids: [] }))).rows, [])
+{
+  const picked = [240, 5, 130]
+  const world = server()
+  const answer = await readProductExportList(world.get, {}, 'changed', options(), picked)
+  assert.deepEqual([exportIsCut(answer), answer.rows.map((row) => Number(row.id))], [false, picked], 'the ticked products, and only they')
+  assert.equal(world.asked.some((query) => query.has('exportIds')), false)
+  assert.equal(exportIsCut(await readProductExportList(server({ lose: 130 }).get, {}, 'changed', options(), picked)), true, 'a ticked product that is gone gives no file')
+}
 console.log('productExportWholeList: ok')

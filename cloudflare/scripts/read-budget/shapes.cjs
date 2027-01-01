@@ -125,6 +125,10 @@ function getEntries(ctx) {
     ['sales list search all-time', '/api/sales?page=1&limit=20&search=Customer%2012'], ['sales list receipt search', '/api/sales?page=1&limit=20&search=R0100005'],
     // One step of the whole export with a status chosen: it must walk by id, not read every sale of that status again.
     ['sales export step by status', '/api/sales?status=completed&afterId=0&limit=100'],
+    ['sales export step of a week', `/api/sales?status=awaiting_payment&afterId=0&limit=100&${R(W, T)}`],
+    // The products export: the question that names every product (asked twice), and one of its parts of 100.
+    ['products export ids', '/api/products/search?exportIds=1&sort=name_asc'],
+    ['products export part', `/api/products/search?page=1&pageSize=100&include=branch_stock,images&ids=${Array.from({ length: 100 }, (_, n) => 1000 + n).join(',')}`],
     ['sales/stats today', `/api/sales/stats?${R(T, T)}`], ['sales/stats 30d', `/api/sales/stats?${R(M, T)}`], ['sales/stats all-time', '/api/sales/stats'], ['sales/stats search', '/api/sales/stats?search=Customer%2012'],
     ['sales/stats-strip today', `/api/sales/stats-strip?${R(T, T)}`], ['sales/stats-strip 30d', `/api/sales/stats-strip?${R(M, T)}`],
     ['sales/stats stored 1d', H(T), stored], ['sales/stats stored 7d', H(W), stored], ['sales/stats stored 30d', H(M), stored], ['sales/stats stored 90d', H(D90), stored],

@@ -2022,5 +2022,31 @@
    "ba64420cf995",
    "SELECT id,sale_id,total_refund_usd,total_refund_khr,(CASE WHEN returns.refund_currency IS NULL THEN CASE WHEN "
   ]
+ ],
+ "sales-export-step-of-a-week": [
+  [
+   "88c34ec15c17",
+   "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
+  ],
+  [
+   "9d58aa10b960",
+   "SELECT namespace, version FROM cache_versions WHERE namespace IN (?,?,?,?,?)"
+  ],
+  [
+   "3c4b1d1b1d6b",
+   "SELECT s.*, CASE WHEN COALESCE(c.is_anonymous,0)=1 THEN NULL ELSE c.membership_number END AS customer_membersh"
+  ],
+  [
+   "b41503d5f5b5",
+   "SELECT si.*, CASE WHEN trim(COALESCE(CASE WHEN si.branch_id IS ss.branch_id THEN ss.branch_name END,''),char(9"
+  ],
+  [
+   "a0309399c1c6",
+   "SELECT s.id AS sale_id, (SELECT COUNT(*) FROM sale_amendments sa WHERE sa.sale_id = s.id AND NOT ( sa.group_id"
+  ],
+  [
+   "733f4fe647da",
+   "SELECT id,sale_id,total_refund_usd,total_refund_khr,(CASE WHEN returns.refund_currency IS NULL THEN CASE WHEN "
+  ]
  ]
 }

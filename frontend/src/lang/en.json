@@ -2388,6 +2388,7 @@
   "export_defaults": "Defaults",
   "export_step_dates": "Dates",
   "export_step_check": "Check",
+  "export_step_timeout": "The server took too long to answer.",
   "export_reading_count": "Reading {loaded} of {total}",
   "export_record_one": "1 record",
   "export_record_count": "{count} records",

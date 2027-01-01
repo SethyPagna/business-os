@@ -16,6 +16,7 @@ export async function readProductExportList(
   filters: Query,
   changedMessage: string,
   options: Pick<ExportRequest, 'signal' | 'onProgress'>,
+  picked?: number[],
 ): Promise<{ rows: Row[]; total: number; stopped: boolean }> {
   const path = (query: Query) => `/api/products/search?${new URLSearchParams(Object.entries(query)
     .filter(([, value]) => value !== undefined && value !== '').map(([key, value]) => [key, String(value)]))}`
@@ -32,13 +33,14 @@ export async function readProductExportList(
     return wanted.flatMap((id) => found.get(id) ?? [])
   }
   options.signal.throwIfAborted()
-  const ids = await readIds(options.signal)
+  const ids = picked ?? await readIds(options.signal)
   const answer = await readAllByCursor<Row>(async (after, signal) => {
     const start = after === null ? 0 : Number(after)
     const end = Math.min(start + STEP, ids.length)
     return { rows: await readPart(ids.slice(start, end), signal), next: end < ids.length ? String(end) : null, total: ids.length }
   }, (row) => Number(row.id), options)
-  if (answer.stopped || answer.rows.length < ids.length) return answer
+  // Ticked products are these ids: nothing joins them, and one that is gone shows as a short count.
+  if (picked || answer.stopped || answer.rows.length < ids.length) return answer
   const held = new Set(ids)
   const now = await readIds(options.signal)
   const listed = new Set(now)

@@ -24,6 +24,7 @@ const sale = (id: number) => ({
 })
 const all = Array.from({ length: 250 }, (_, i) => sale(i + 1))
 let onStep: (after: number) => void = () => {}
+let refuse = 0
 g.fetch = async (input: unknown) => {
   const url = new URL(String((input as { url?: string })?.url ?? input), 'http://localhost')
   const reply = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -31,6 +32,7 @@ g.fetch = async (input: unknown) => {
     const after = url.searchParams.get('afterId')
     if (after === null) return reply([...all].reverse().slice(0, 20))
     onStep(Number(after))
+    if (refuse && Number(after) === 100) return new Response(JSON.stringify({ error: 'Forbidden' }), { status: refuse, headers: { 'content-type': 'application/json' } })
     return reply(all.filter((s) => s.id > Number(after)).slice(0, Number(url.searchParams.get('limit'))))
   }
   if (url.pathname === '/api/sales/stats') return reply({ total_count: all.length, revenue_count: all.length, revenue_usd: 500, truncated_in_list: true })
@@ -78,5 +80,10 @@ try {
   assert.ok(gone.notices.includes(words.export_stopped), 'and says so')
   const stopped = await run({ between: () => g.__otherAccount() })
   assert.ok(stopped.check.includes(words.export_stopped) && !/[A-Za-z]{4}/.test(stopped.check.split(words.export_stopped)[0]), `no English sentence: ${stopped.check}`)
+  for (const [status, key] of [[403, 'permission_denied'], [429, 'request_rate_limited']] as const) {
+    refuse = status
+    const refused = await run({})
+    assert.ok(refused.rows === 0 && refused.check.includes(words[key]), `a ${status} says why in the page's language: ${refused.check}`)
+  }
   console.log('salesExportOtherTill: ok')
 } finally { await harness.close() }

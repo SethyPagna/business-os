@@ -62,6 +62,16 @@ test('typing registers the work; typing the saved value back releases it; so doe
   registered[0].discard!()
   await surface.settle()
   assert.equal(registered.length, 0)
+  // The accent colour box, stepped through with Tab.
+  let accent = surface.findAll((node) => node.tagName === 'INPUT' && propsOf(node).name === 'ui_accent_color')[0]
+  if (!accent) {
+    await surface.click(surface.find((node) => node.tagName === 'BUTTON' && /^design_typography/.test(node.textContent), 'the design section'))
+    accent = surface.find((node) => node.tagName === 'INPUT' && propsOf(node).name === 'ui_accent_color', 'the accent colour box')
+  }
+  const colour = String(propsOf(accent).value)
+  if (propsOf(accent).onFocus) await surface.call(accent, 'onFocus', [{ target: { value: colour } }])
+  await surface.call(accent, 'onBlur', [{ target: { value: colour } }])
+  assert.equal(registered.length, 0, 'stepping through the accent colour is not a change')
   await surface.type(name, 'Kept')
   await surface.unmount()
   assert.equal(registered.length, 0, 'leaving releases it')

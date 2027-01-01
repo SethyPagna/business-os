@@ -32,7 +32,7 @@ export default function ProductExportDialog({ scopes, filters, branchId, canView
       return { rows, total: rows.length, stopped: false }
     }
     const changed = t('export_products_changed') || 'Products changed while they were being read.'
-    const answer = await getProductExportList(scope.id === 'full' ? { sort: filters.sort } : filters, changed, { signal, onProgress })
+    const answer = await getProductExportList(scope.id === 'full' ? { sort: filters.sort } : filters, changed, { signal, onProgress }, scope.ids)
     const stillCurrent = () => {
       if (answer.stillCurrent()) return true
       notify(t('export_stopped') || 'Export stopped. No file was saved.', 'error')
@@ -48,7 +48,7 @@ export default function ProductExportDialog({ scopes, filters, branchId, canView
     <ExportStepsDialog
       title={t('export_products_title') || 'Export products'}
       fileBaseName="products"
-      sources={scopes.map((scope) => ({ id: scope.id, label: scope.label, count: scope.whole ? null : scope.rows.length, fileName: scope.filePrefix, load: load(scope) }))}
+      sources={scopes.map((scope) => ({ id: scope.id, label: scope.label, count: scope.whole ? scope.ids?.length ?? null : scope.rows.length, fileName: scope.filePrefix, load: load(scope) }))}
       columns={groups.map((group: { key: ExportFieldGroup }) => ({ key: group.key, label: t(`export_field_group_${group.key}`) || group.key }))}
       project={project}
       rememberKey="products"

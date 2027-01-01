@@ -206,17 +206,19 @@ export async function getProductExportList(
   filters: Record<string, string | number | undefined>,
   changedMessage: string,
   options: Pick<ExportRequest, 'signal' | 'onProgress'>,
+  picked?: number[],
 ) {
   const { readProductExportList } = await import('../utils/productExportList.ts')
+  const { exportStepError } = await import('../utils/exportSteps.ts')
   // The account alone: a sale or an edit made meanwhile on any till must not end the reading or drop the file.
   const scope = captureActorReadScope('products')
   const stillCurrent = () => isActorReadScopeCurrent(scope, false)
   const answer = await readProductExportList(async (path, signal) => {
     // A failed step is said in the window's own words, never in the transport's English.
-    const data = await apiFetch('GET', path, undefined, 30_000, { signal }).catch(() => { throw new Error('') })
+    const data = await apiFetch('GET', path, undefined, 30_000, { signal }).catch((error) => { throw exportStepError(error) })
     if (!stillCurrent()) throw new Error('')
     return data
-  }, filters, changedMessage, options)
+  }, filters, changedMessage, options, picked)
   return { ...answer, stillCurrent }
 }
 

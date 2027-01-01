@@ -22,6 +22,20 @@ export interface ExportAnswer {
   stillCurrent?: () => boolean
 }
 
+/**
+ * A step the server or the line refused, as a reason the window has words for in both languages. The transport's own English is
+ * never shown; a failure without words leaves the window's general sentence alone.
+ */
+export function exportStepError(error: unknown): Error & { wordsKey?: string; wordsTime?: string } {
+  const failure = (error || {}) as { status?: number; code?: string; messageKey?: string; pausedUntilText?: string; name?: string }
+  const wordsKey = failure.messageKey
+    || (failure.status === 403 ? 'permission_denied'
+      : failure.status === 429 ? 'request_rate_limited'
+        : failure.code === 'request_timeout' ? 'export_step_timeout'
+          : failure.name === 'TypeError' ? 'resolve_refusal_network' : undefined)
+  return Object.assign(new Error(''), { wordsKey, wordsTime: failure.pausedUntilText })
+}
+
 /** Rows that cannot be shown to be all of them never become a file. */
 export function exportIsCut({ rows, total, stopped }: ExportAnswer): boolean {
   return stopped || !Number.isFinite(total) || rows.length < total

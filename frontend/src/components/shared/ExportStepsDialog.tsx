@@ -156,7 +156,9 @@ export default function ExportStepsDialog({
       setRead({ key, state: exportIsCut(answer) ? 'cut' : 'ready', rows: answer.rows, total: answer.total, at: Date.now(), stillCurrent: answer.stillCurrent })
     } catch (error) {
       if (controller.signal.aborted) return
-      setRead({ key, state: 'failed', message: error instanceof Error ? error.message : '' })
+      const { wordsKey, wordsTime } = (error || {}) as { wordsKey?: string; wordsTime?: string }
+      const words = wordsKey ? tr(wordsKey, '').replace('{time}', wordsTime || '') : ''
+      setRead({ key, state: 'failed', message: words || (error instanceof Error ? error.message : '') })
     }
   }
 

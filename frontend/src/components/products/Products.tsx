@@ -2050,6 +2050,56 @@ function ProductsFullEditor() {
   const load = useCallback(async (silent = false) => {
     pendingClearRef.current.clear()
     pendingMovesRef.current.clear()
+    // Built before the wait below: an export pressed while an earlier choice still loads reads this one.
+    const productQuery = {
+      page: productPage,
+      pageSize: productPageSize,
+      ...(JSON.parse(productSearchParamsKey) as Record<string, string>),
+      ...searchLabelRef.current,
+      searchMode,
+      // No searchFields override here (was hard-coded to 'name', which
+      // forced the server into a name-only LIKE clause and silently
+      // dropped barcode/sku/brand/category/supplier/description/unit
+      // matches -- see buildSearchFilters in cloudflare/src/routes/
+      // products.ts). Omitting it lets the server do the same
+      // multi-field match POS.tsx's query already gets by never
+      // setting this param either.
+      category: catFilter.size ? [...catFilter].join(',') : '',
+      brand: brandFilter.size ? [...brandFilter].join(',') : '',
+      supplier: supplierFilter.size ? [...supplierFilter].join(',') : '',
+      // Exact-match unit filter -- see unitFilter's own declaration
+      // comment for why this exists (the ManageUnitsModal "which
+      // products use this unit" review flow no longer piggybacks on
+      // free-text search).
+      unit: unitFilter || '',
+      branchId: branchFilter === 'all' ? '' : branchFilter,
+      // Was forcing 'positive' (in-stock + low-stock, excluding
+      // out-of-stock) here whenever a branch was selected and the
+      // person hadn't actively picked a stock-status filter -- i.e.
+      // "no filter" silently became "in-stock/low-stock only" the
+      // moment a branch was chosen, even though 'all' is supposed to
+      // mean everything. No such override exists for the pageSize/
+      // sort/etc params, and Inventory.tsx's equivalent query passes
+      // stockFilter straight through -- there's no reason branch
+      // selection alone should change what "all" means here.
+      stockState: effectiveStockState === 'all' ? '' : effectiveStockState,
+      groupState: groupFilter === 'all' ? '' : groupFilter,
+      initial: initialFilter === 'all' ? '' : initialFilter,
+      // "Issues" quick filter -- see buildIssueStateClauses in
+      // cloudflare/src/lib/searchMatch.ts. Multi-value, OR'd.
+      issueState: issueFilter === 'all' ? '' : issueFilter,
+      // G1 promo filter -- server-side, so it holds across pagination.
+      promo: promoFilter === 'all' ? '' : promoFilter,
+      // 9.2 auto-merged facet -- same server-side contract as promo.
+      merged: mergedFilter === 'all' ? '' : mergedFilter,
+      sort: productSortDirection === 'asc' ? 'created_asc'
+        : productSortDirection === 'name_asc' ? 'name_asc'
+        : productSortDirection === 'name_desc' ? 'name_desc'
+        : 'created_desc',
+      // tagged_lots folds the held-stock groups for this page into the answer (no second request).
+      include: 'branch_stock,images,batches,tagged_lots',
+    }
+    listQueryRef.current = productQuery
     if (loadPromiseRef.current) {
       const currentPending = pendingLoadRef.current || { silent: true }
       currentPending.silent = currentPending.silent && silent
@@ -2073,55 +2123,6 @@ function ProductsFullEditor() {
         setRefreshingProducts(true)
       }
       try {
-        const productQuery = {
-          page: productPage,
-          pageSize: productPageSize,
-          ...(JSON.parse(productSearchParamsKey) as Record<string, string>),
-          ...searchLabelRef.current,
-          searchMode,
-          // No searchFields override here (was hard-coded to 'name', which
-          // forced the server into a name-only LIKE clause and silently
-          // dropped barcode/sku/brand/category/supplier/description/unit
-          // matches -- see buildSearchFilters in cloudflare/src/routes/
-          // products.ts). Omitting it lets the server do the same
-          // multi-field match POS.tsx's query already gets by never
-          // setting this param either.
-          category: catFilter.size ? [...catFilter].join(',') : '',
-          brand: brandFilter.size ? [...brandFilter].join(',') : '',
-          supplier: supplierFilter.size ? [...supplierFilter].join(',') : '',
-          // Exact-match unit filter -- see unitFilter's own declaration
-          // comment for why this exists (the ManageUnitsModal "which
-          // products use this unit" review flow no longer piggybacks on
-          // free-text search).
-          unit: unitFilter || '',
-          branchId: branchFilter === 'all' ? '' : branchFilter,
-          // Was forcing 'positive' (in-stock + low-stock, excluding
-          // out-of-stock) here whenever a branch was selected and the
-          // person hadn't actively picked a stock-status filter -- i.e.
-          // "no filter" silently became "in-stock/low-stock only" the
-          // moment a branch was chosen, even though 'all' is supposed to
-          // mean everything. No such override exists for the pageSize/
-          // sort/etc params, and Inventory.tsx's equivalent query passes
-          // stockFilter straight through -- there's no reason branch
-          // selection alone should change what "all" means here.
-          stockState: effectiveStockState === 'all' ? '' : effectiveStockState,
-          groupState: groupFilter === 'all' ? '' : groupFilter,
-          initial: initialFilter === 'all' ? '' : initialFilter,
-          // "Issues" quick filter -- see buildIssueStateClauses in
-          // cloudflare/src/lib/searchMatch.ts. Multi-value, OR'd.
-          issueState: issueFilter === 'all' ? '' : issueFilter,
-          // G1 promo filter -- server-side, so it holds across pagination.
-          promo: promoFilter === 'all' ? '' : promoFilter,
-          // 9.2 auto-merged facet -- same server-side contract as promo.
-          merged: mergedFilter === 'all' ? '' : mergedFilter,
-          sort: productSortDirection === 'asc' ? 'created_asc'
-            : productSortDirection === 'name_asc' ? 'name_asc'
-            : productSortDirection === 'name_desc' ? 'name_desc'
-            : 'created_desc',
-          // tagged_lots folds the held-stock groups for this page into the answer (no second request).
-          include: 'branch_stock,images,batches,tagged_lots',
-        }
-        listQueryRef.current = productQuery
         const result = await settleLoaderMap({
           products: () => productApi.searchProducts(productQuery),
         })
@@ -4139,13 +4140,14 @@ function ProductsFullEditor() {
     catFilter,
     filtered,
     selectedProducts,
+    selectedIds: [...selectedIds],
     stockFilter: effectiveStockState,
     supplierFilter,
     otherFiltersActive: Boolean(cleanedSearchQuery || unitFilter)
       || [groupFilter, initialFilter, issueFilter, promoFilter, mergedFilter].some((value) => value !== 'all'),
     morePages: productTotalPages > 1,
     tr,
-  }), [brandFilter, branchFilter, catFilter, cleanedSearchQuery, effectiveStockState, filtered, groupFilter, initialFilter, issueFilter, mergedFilter, productTotalPages, promoFilter, selectedProducts, stockFilter, supplierFilter, tr, unitFilter])
+  }), [brandFilter, branchFilter, catFilter, cleanedSearchQuery, effectiveStockState, filtered, groupFilter, initialFilter, issueFilter, mergedFilter, productTotalPages, promoFilter, selectedIds, selectedProducts, stockFilter, supplierFilter, tr, unitFilter])
 
   const suppliers = useMemo(
     () => buildProductSupplierOptions(productFilterMeta.suppliers),

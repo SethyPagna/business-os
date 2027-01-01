@@ -21,10 +21,14 @@ export interface ProductExportScope {
   rows: ProductRow[]
   /** Every product of the choice is read from the server; `rows` holds none of them. */
   whole?: boolean
+  /** The ticked products of a `whole` selection: exactly these are read. */
+  ids?: number[]
   filePrefix: string
 }
 
 interface BuildProductExportItemsOptions {
+  /** Every ticked id, on any page. */
+  selectedIds?: number[]
   brandFilter?: MultiFilterValue
   branchFilter?: unknown
   catFilter?: MultiFilterValue
@@ -220,6 +224,7 @@ export function buildProductExportScopes({
   createdDateTo = '',
   filtered = [],
   selectedProducts = [],
+  selectedIds = [],
   stockFilter = 'all',
   supplierFilter = 'all',
   otherFiltersActive = false,
@@ -235,15 +240,17 @@ export function buildProductExportScopes({
     || otherFiltersActive
 
   const scopes: ProductExportScope[] = []
-  if (selectedProducts.length) {
-    scopes.push({ id: 'selected', label: tr('export_scope_selected', 'Selected products'), rows: selectedProducts, filePrefix: 'products-selected' })
+  const offPage = selectedIds.length > selectedProducts.length
+  if (offPage || selectedProducts.length) {
+    scopes.push({ id: 'selected', label: tr('export_scope_selected', 'Selected products'), filePrefix: 'products-selected', ...(offPage ? { rows: [], whole: true, ids: selectedIds } : { rows: selectedProducts }) })
   }
-  scopes.push(filtersActive
-    ? { id: 'filtered', label: tr('export_scope_filtered', 'Current filtered results'), rows: [], whole: true, filePrefix: 'products-filtered' }
-    : { id: 'visible', label: tr('export_scope_visible', 'All visible products'), rows: filtered, filePrefix: 'products-visible' })
-  // An unfiltered list on one page is already the full list.
-  if (filtersActive || morePages) {
-    scopes.push({ id: 'full', label: tr('export_scope_full', 'Full product list (ignore filters)'), rows: [], whole: true, filePrefix: 'products-all' })
+  const full: ProductExportScope = { id: 'full', label: tr('export_scope_full', 'Full product list (ignore filters)'), rows: [], whole: true, filePrefix: 'products-all' }
+  if (filtersActive) {
+    scopes.push({ id: 'filtered', label: tr('export_scope_filtered', 'Current filtered results'), rows: [], whole: true, filePrefix: 'products-filtered' }, full)
+  } else {
+    // An unfiltered list on one page is already the full list.
+    if (morePages) scopes.push(full)
+    scopes.push({ id: 'visible', label: tr('export_scope_visible', 'All visible products'), rows: filtered, filePrefix: 'products-visible' })
   }
   return scopes
 }

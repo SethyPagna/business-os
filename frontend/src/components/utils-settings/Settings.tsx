@@ -580,6 +580,7 @@ export default function Settings() {
   const [uploadStates, setUploadStates] = useState<UploadStateMap>(() => ({}))
   const [telegramStatus, setTelegramStatus] = useState<TelegramStatus | null>(null)
   const [telegramAction, setTelegramAction] = useState<'test' | 'summary' | null>(null)
+  const accentBefore = useRef('')
   const settingsSaveInFlightRef = useRef(false)
   const uploadInFlightKeysRef = useRef<Set<string>>(new Set())
   const lateUploadFilesRef = useRef<Map<string, File>>(new Map())
@@ -1834,7 +1835,8 @@ export default function Settings() {
                   type="color"
                   value={form.ui_accent_color || '#9c7a3c'}
                   onChange={(event) => setValue('ui_accent_color', event.target.value)}
-                  onBlur={(event) => addStoredColor('ui_custom_accent_colors', event.target.value)}
+                  onFocus={(event) => { accentBefore.current = event.target.value }}
+                  onBlur={(event) => { if (event.target.value !== accentBefore.current) addStoredColor('ui_custom_accent_colors', event.target.value) }}
                   title={copy('customColor', 'Custom color')}
                   className="w-7 h-7 rounded-full border border-gray-300 cursor-pointer p-0"
                   style={{ padding: 0 }}
