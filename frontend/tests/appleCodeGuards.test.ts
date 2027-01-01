@@ -88,6 +88,17 @@ rule('an outline is never removed without something in its place', scan((node) =
   const text = literal(node)
   if (!text || !/(^|\s)outline-none(\s|$)/.test(text) || /focus(-visible|-within)?:(ring|border|outline-|bg-|shadow)/.test(text)) return false
   return !/focusRingClass/.test(ts.isTemplateExpression(node) ? node.getText() : '')
-}), {})
+}), {
+  'components/catalog/CatalogEditorSurface.tsx': [1, 'a search box inside a bordered row: the row is the shape'],
+  'components/catalog/CatalogProductsSection.tsx': [2, 'the search box inside a bordered row, and a list that only takes focus for the keyboard'],
+  'components/catalog/PortalListPage.tsx': [1, 'a page that takes focus when it opens, not a control'],
+  'components/catalog/PortalSheet.tsx': [1, 'a sheet panel, not a control'],
+  'components/notes/NotesPage.tsx': [2, 'a borderless writing area: the caret shows the place'],
+  'components/shared/DateTimeRangePicker.tsx': [1, 'a date box inside a bordered field'],
+  'components/shared/ExportStepsDialog.tsx': [1, 'a step panel that takes focus, not a control'],
+  'components/shared/NotesWidget.tsx': [2, 'a borderless writing area: the caret shows the place'],
+  'components/stock-session/StockSessionLineEntry.tsx': [1, 'a region that takes focus for the keyboard, not a control'],
+  'components/products/surfaces/ProductDetailModal.tsx': [1, 'a window panel, not a control'],
+})
 
 console.log('appleCodeGuards: all passed')

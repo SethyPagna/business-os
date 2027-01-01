@@ -1973,3 +1973,41 @@ body.lang-km .chip-rail-item { line-height: var(--km-line-height, 1.6); }
   body:has(> .window-beside) [data-beside-wrap] { flex-wrap: wrap; }
   body:has(> .window-beside) [data-beside-wrap] > [data-beside-line] { flex: 1 0 100%; order: 3; }
 }
+
+/* A control is seen by its edge or its fill: 3:1 against the page in both themes (owner, 2 Jan 2027). One rule for the
+   shared classes and for the grey borders written in place; e2e/every-page-apple.spec.ts measures it. */
+:root { --ui-control-line: #858b96; }
+.dark { --ui-control-line: #7c7c7c; }
+body :is(button, [role='button'], input:not([type='checkbox'], [type='radio'], [type='range']), select, textarea, .btn-secondary, .input):is(.btn-secondary, .input, select, [class*='border-gray-'], [class*='border-slate-'], [class*='border-zinc-'], [class*='border-neutral-'], [class*='border-stone-']):not([class*='border-transparent'], [class*='border-0'], [aria-invalid='true'], :focus),
+body :is(div, label):is(.rounded-md, .rounded-lg, .rounded-xl, .rounded-full):is([class*='border-gray-'], [class*='border-slate-']):not(.card):has(> input, > button) {
+  border-color: var(--ui-control-line) !important;
+}
+.chip-rail-item:not(.chip-rail-item-on, [aria-pressed='true'], [aria-selected='true']) { border-color: var(--ui-control-line); }
+.chip-rail-item:is(.chip-rail-item-on, [aria-pressed='true'], [aria-selected='true']) { border-color: var(--chip-open-rule, #9c7a3c); }
+.section-switcher button { box-shadow: inset 0 0 0 1px var(--ui-control-line); }
+
+label[for='portal-product-search']:not(:focus-within) { border: 1px solid var(--ui-control-line) !important; }
+
+/* Grey, blue and red words that fell under 4.5:1 on their own ground. */
+html:not(.dark) button:is(.text-slate-500, .text-gray-500) { color: #526077; }
+html:not(.dark) button:is(.text-slate-400, .text-gray-400), html:not(.dark) button > .text-slate-400 { color: #64748b; }
+html:not(.dark) button.text-red-600 { color: #b91c1c; }
+.dark :is(button, a).text-blue-600:not([class*='dark:text-']) { color: #60a5fa; }
+.dark button.text-red-600:not([class*='dark:text-']) { color: #f87171; }
+/* A chip that stays light in the dark theme keeps its light ground under its dark words. */
+.dark :is([class*='dark:text-slate-950'], [class*='dark:text-neutral-950']):is([class*='dark:bg-white'], [class*='dark:bg-slate-100'], [class*='dark:bg-neutral-100']) { background-color: #f1f5f9 !important; }
+html:not(.dark) button.text-blue-500 { color: #2563eb; }
+.dark button.text-blue-500 { color: #60a5fa; }
+/* The chosen accent may be a dark colour: in the dark theme its button keeps a lighter edge and its words a lighter tone. */
+.dark .btn-primary { border-color: color-mix(in srgb, var(--ui-accent, #9c7a3c) 55%, #fff) !important; }
+.dark .bos-nav-avatar { color: color-mix(in srgb, var(--ui-accent, #9c7a3c) 55%, #fff) !important; }
+
+/* An iPhone or iPad zooms the page when a field under 16px is tapped, also when the screen is wider than a phone. */
+@media (pointer: coarse) {
+  input:is([type='text'], [type='search'], [type='email'], [type='url'], [type='tel'], [type='number'], [type='password'], :not([type])),
+  select:not([multiple]),
+  textarea:not([hidden]),
+  [contenteditable='true']:not([hidden]) {
+    font-size: max(16px, 1em) !important;
+  }
+}
