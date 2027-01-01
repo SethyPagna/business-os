@@ -130,35 +130,9 @@ test.describe('iPhone layout', () => {
     })
   }
 
-  test.fixme('every text field is at least 16px, so Safari never zooms the till', async ({ page }) => {
-    // EXPECTED RED ON THIS SOURCE, and it is a shared component, so it is the
-    // same defect on every paginated surface at once.
-    //
-    // MEASURED on /pos at 390px: two `input[type=text]` with aria-label "Page"
-    // computing to 12px.
-    //
-    //   frontend/src/components/shared/PaginationControls.tsx:264
-    //       className={`h-10 min-w-10 border-0 bg-transparent px-0 text-center
-    //                   text-xs ...`}            <- text-xs = 12px
-    //   PaginationControls.tsx:352   `... ${compactCentered
-    //       ? 'min-w-7 shrink-0 text-[10px]' : 'w-8 text-xs'}`  <- 10px / 12px
-    //   PaginationControls.tsx:419   the compact variant, same story
-    //
-    // WHY IT MATTERS: Safari on iOS zooms the whole page when a field with a
-    // font-size below 16px receives focus, and it does NOT zoom back out on
-    // blur. A cashier who taps the page number to jump ahead is left with a
-    // magnified till in the middle of a sale and no obvious way back.
-    //
-    // THE FIX is font-size, not a viewport meta hack: `maximum-scale=1` would
-    // suppress the zoom by disabling pinch-zoom for everyone, which is an
-    // accessibility regression. Give the input >= 16px (text-base) and keep
-    // the visual size with width/padding.
-    //
-    // The rest of the app already passes this at 390px, so when the three
-    // lines above are fixed this test goes green as it stands.
-    //
-    // Deliberately measures the COMPUTED size, because the offending value
-    // comes from a utility class, not from the element's own styles.
+  test('every text field is at least 16px, so Safari never zooms the till', async ({ page }) => {
+    // Safari zooms the whole page when a field under 16px takes focus and does not zoom back. The cure is the font size
+    // (styles/main.css), never a viewport cap. iPad widths are measured by every-page-apple.spec.ts.
     const health = collectPageHealth(page)
     await page.setViewportSize({ width: 390, height: 664 })
     await signIn(page, E2E_ACCOUNTS.cashierA)
