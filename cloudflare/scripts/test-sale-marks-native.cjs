@@ -1,6 +1,7 @@
 'use strict'
 // The marks on a sale, on the real Worker and database. They show; they change no amount, no status and no stock.
 //   1. A full return waits until a person confirms it (owner, 20 Oct 2026). Filter, confirmation, rights, pressed twice.
+//   2. The amount a return lowered the debt by, as the sales list answers it, against the same amount worked out from the raw rows.
 // MUTANT=<name> bundles one deliberate fault; BASE_COMMIT=<sha> bundles the Worker as that commit had it.
 const assert = require('node:assert/strict')
 const H = require('./harness/al_money_native.cjs')
@@ -9,6 +10,7 @@ const MUTANTS = {
   'confirm-without-right': { file: 'src/routes/sales.ts', from: "if (getActionTier(user, 'sales', 'status') !== 'full' && getActionTier(user, 'returns', 'add') === 'none') {", to: 'if (false) {' },
   'second-person-overwrites': { file: 'src/routes/sales.ts', from: "WHERE id=@id AND return_review_state='pending' AND COALESCE(sale_status,'')<>'cancelled'", to: "WHERE id=@id AND return_review_state IN ('pending','confirmed')" },
   'filter-shows-confirmed': { file: 'src/lib/salesStatus.ts', from: "AND ${alias}.return_review_state = 'pending' ", to: '' },
+  'refund-instead-of-debt': { file: 'src/routes/sales.ts', from: 'return_owed_reduction_usd: Number(sumRefundsUsd((refund?.debtLowered??[]) as Array<number|string>)),', to: 'return_owed_reduction_usd: refundUsd.toNumber(4),' },
 }
 
 const MARK_COLUMNS = ['return_review_state', 'return_reviewed_at', 'return_reviewed_by_id', 'return_reviewed_by_name', 'updated_at']
@@ -71,6 +73,45 @@ async function main() {
     const kinds = (await h.call('GET', `/api/sales/${whole.id}/records`, undefined, 'records', { observe: true })).body
     const rows = Array.isArray(kinds) ? kinds : kinds.records ?? kinds.items ?? []
     r.check('the records of the sale name the confirmation', () => assert.equal(rows.filter((row) => row.kind === 'return_confirmed').length, 1, JSON.stringify(rows.map((row) => row.kind))))
+
+    // ---- 2. what the debt really moved by ---------------------------------------------------------------
+    // The second way: what was still owed before and after, from the prices of the sale's lines, the units back, and the money taken.
+    const owedFromRows = async (id) => {
+      const sale = await raw(id)
+      const lines = await h.all(`SELECT si.quantity,si.total_usd,COALESCE((SELECT SUM(ri.quantity) FROM return_items ri JOIN returns x ON x.id=ri.return_id
+        WHERE ri.sale_item_id=si.id AND COALESCE(x.status,'completed')<>'cancelled'),0) AS back FROM sale_items si WHERE si.sale_id=?`, id)
+      const kept = lines.reduce((sum, line) => sum + Number(line.total_usd) * (1 - Number(line.back) / Number(line.quantity)), 0)
+      return Math.max(0, Math.round((kept - Number(sale.amount_paid_usd)) * 100) / 100)
+    }
+    const debts = []
+    let nothingOwed = 0
+    for (const [key, quantity, fixedDiscount, paid, back, total, expected] of [
+      ['sm-owed-part', 3, 0, 0, 1, 30, 10],
+      ['sm-owed-discount', 3, 6, 0, 1, 12, 4], // 6 off every piece of 10
+      ['sm-owed-all', 2, 0, 0, 2, 20, 20],
+      // 30 sold, 5 paid, all 3 back: only the 25 still owed can go away; the 5 is money back, not debt.
+      ['sm-owed-partpaid', 3, 0, 5, 3, 30, 25],
+    ]) {
+      const sale = await made(await H.createSale(h, { key, status: 'awaiting_payment', lines: [{ productId: 9801, quantity, fixedDiscount }], ...(paid ? { paymentDetails: cash(paid) } : {}) }))
+      const owedBefore = await owedFromRows(sale.id)
+      await giveBack(`${key}-back`, sale, back)
+      const owedAfter = await owedFromRows(sale.id)
+      const row = await listed(sale.id)
+      if (key === 'sm-owed-all') nothingOwed = sale.id
+      debts.push({ key, total, expected, sold: Number(row.total_usd), moved: Math.round((owedBefore - owedAfter) * 100) / 100, shown: row.return_owed_reduction_usd, status: row.sale_status })
+    }
+    r.check(`the amount shown is the amount the debt moved by -- ${JSON.stringify(debts)}`, () => {
+      for (const debt of debts) assert.deepEqual([debt.sold, debt.moved, Number(debt.shown), debt.status], [debt.total, debt.expected, debt.expected, 'awaiting_payment'], debt.key)
+    })
+    // Owner, 27 Oct 2026: with nothing left to pay a person may set it to Completed, $0 paid; it never happens by itself.
+    const closed = await h.call('PATCH', `/api/sales/${nothingOwed}/status`, { sale_status: 'completed', client_request_id: 'sm-zero-debt', expected_exchange_rate: 4000 }, 'nothing owed to Completed')
+    const zero = await raw(nothingOwed)
+    r.check(`a sale with nothing left to pay can be set to Completed by hand, and no money is written -- ${closed.status}`, () => {
+      assert.equal(closed.status, 200, JSON.stringify(closed.body).slice(0, 300))
+      assert.deepEqual([zero.sale_status, Number(zero.amount_paid_usd), Number(zero.amount_paid_khr), zero.return_review_state], ['completed', 0, 0, 'pending'])
+    })
+    const settled = await listed(whole.id)
+    r.check('a return on a paid sale lowered no debt', () => assert.equal(Number(settled.return_owed_reduction_usd), 0))
 
   } finally {
     await h.mf.dispose()

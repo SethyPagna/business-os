@@ -1,5 +1,5 @@
-import { returnWaitsForConfirmation, saleStatusChipWords } from '../../utils/saleStatusDisplay.ts'
-import { saleOwed, type SaleOwedRow } from '../../utils/saleOwed.ts'
+import { returnWaitsForConfirmation, saleStatusChipWords, saleStatusDisplay } from '../../utils/saleStatusDisplay.ts'
+import { debtLoweredByReturnUsd, saleOwed, type SaleOwedRow } from '../../utils/saleOwed.ts'
 
 type SaleStatus = 'completed' | 'awaiting_payment' | 'awaiting_delivery' | 'cancelled' | 'partial_return' | 'returned'
 type TranslateFn = (key: string) => string
@@ -94,16 +94,20 @@ export function StillOwed({ sale, t, fmtUSD }: { sale: SaleOwedRow; t: (key: str
 
 export type SaleMarksRow = SaleOwedRow & { return_review_state?: unknown }
 
-/** Beside every StatusBadge of a sale: a full return still to be confirmed. */
+/** Beside every StatusBadge of a sale: a return that lowered the debt and by how much and a full return still to be confirmed. */
 export function SaleMarks({ sale, t, fmtUSD }: { sale: SaleMarksRow; t: (key: string) => string | undefined; fmtUSD: (value: number) => string }) {
+  const lowered = debtLoweredByReturnUsd(sale)
   const marks = [
+    ...(lowered > 0 ? [['debt', STATUS_COLORS.returned, (t('return_debt_lowered') || '{status}, debt lowered by {amount}.')
+      .replace('{status}', () => getStatusBadgeLabel(saleStatusDisplay(sale).returnTag, (key) => t(key) || key)).replace('{amount}', () => fmtUSD(lowered))]] : []),
     ...(returnWaitsForConfirmation(sale) ? [['confirm', 'bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200', t('return_to_confirm') || 'To confirm']] : []),
   ]
   return marks.length ? <span className="mt-1 flex flex-wrap gap-1">{marks.map(([mark, tone, text]) => <span key={mark} data-sale-mark={mark} className={`rounded px-1.5 py-0.5 text-xs font-medium ${tone}`}>{text}</span>)}</span> : null
 }
 
 export default function StatusBadge({ sale, status, t }: StatusBadgeProps) {
-  const chips = sale ? saleStatusChips(sale) : [isSaleStatus(status) ? status : 'completed']
+  // SaleMarks names the return together with the debt it lowered.
+  const chips = sale ? saleStatusChips(sale).filter((word) => !(debtLoweredByReturnUsd(sale as SaleOwedRow) > 0 && (word === 'returned' || word === 'partial_return'))) : [isSaleStatus(status) ? status : 'completed']
   // Money was taken and some is still owed: Not Paid, or an old Completed sale that is short.
   const partPaid = !!sale && saleOwed(sale as SaleOwedRow).partPaid
   if (chips.length === 1 && !partPaid) return <Chip s={chips[0]} t={t} />

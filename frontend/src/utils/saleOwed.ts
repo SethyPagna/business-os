@@ -9,6 +9,13 @@ export type SaleOwedRow = ReceiptTotalsSale & {
 }
 export type SaleOwed = { owedUsd: number; partPaid: boolean }
 
+/** What the returns of a Not Paid sale took off its debt: the server's own amount, never worked out here. 0 on any other sale. */
+export function debtLoweredByReturnUsd(sale: SaleOwedRow): number {
+  const { saleStatus, returnState } = saleStoredState(sale)
+  const lowered = Number(sale.return_owed_reduction_usd)
+  return saleStatus === NOT_PAID_STATUS && returnState && lowered > 0 ? lowered : 0
+}
+
 const NOTHING: SaleOwed = { owedUsd: 0, partPaid: false }
 
 /**
