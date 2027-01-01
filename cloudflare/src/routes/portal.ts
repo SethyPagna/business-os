@@ -3151,9 +3151,7 @@ export function buildPortalProductFilters(query: Record<string, string>, allowSt
 // cachedJsonResponse's own docstring says the Cache API suits and KV does not.
 // `query` is canonicalPortalQuery's output -- the object the cache key was
 // built from -- never the raw request.
-// What the letter bar counts: the distinct names under each brand initial.
 const PORTAL_LETTER_SQL = 'upper(substr(trim(p.brand), 1, 1))'
-const PORTAL_CARD_SQL = "COALESCE(NULLIF(p.name_key, ''), CAST(p.id AS TEXT))"
 
 async function runPortalProductSearch(env: Env, query: Record<string, string>, keep: PortalKeep): Promise<PortalBodyResult> {
   const db = getDb(env)
@@ -3293,7 +3291,7 @@ async function runPortalProductSearch(env: Env, query: Record<string, string>, k
   const { where: initialsWhere, joins: initialsJoins, params: initialsParams } = initialsFilters
   const initialsCandidates = searchCandidateRead(initialsFilters, initialsWhere)
   const railSelectSql = `SELECT ${PORTAL_LETTER_SQL} AS value,
-             COUNT(DISTINCT ${PORTAL_CARD_SQL}) AS count
+             COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id AS TEXT))) AS count
       FROM ${initialsCandidates ? `(${initialsCandidates.idsSql}) ${PRODUCT_SEARCH_CANDIDATE_ALIAS} CROSS JOIN products p ON p.id = ${PRODUCT_SEARCH_CANDIDATE_ALIAS}.id` : 'products p'}
       ${initialsJoins.join('\n')}
       WHERE ${(initialsCandidates ? initialsCandidates.where : initialsWhere).join(' AND ')} AND trim(COALESCE(p.brand, '')) <> ''
@@ -3342,7 +3340,7 @@ async function runPortalProductSearch(env: Env, query: Record<string, string>, k
   // A rail that cannot be answered inside the page statement never fails the page: the statement runs again without it and the rail is read on its own below.
   // web_list: the finds of a typed text are read once. Their letters are the bar's only while nothing narrows the page (a letter, a promotion, one product).
   const found = candidateRead && await readSwitch(env, 'web_list')
-    ? await paginateFoundFamilies<Record<string, unknown>>({ ...listOptions, candidateSql: candidateRead.idsSql, foundOnce: { letterSql: PORTAL_LETTER_SQL, cardSql: PORTAL_CARD_SQL } })
+    ? await paginateFoundFamilies<Record<string, unknown>>({ ...listOptions, candidateSql: candidateRead.idsSql, foundOnce: { letterSql: PORTAL_LETTER_SQL } })
       .then(({ rail, ...rest }) => (railIsPage ? { ...rest, rail } : { ...rest, rail: undefined })).catch((error: unknown) => {
         console.error('[portal] the one pass over the finds failed, using the default statements', error instanceof Error ? error.message.slice(0, 200) : 'non-error throw')
         return null

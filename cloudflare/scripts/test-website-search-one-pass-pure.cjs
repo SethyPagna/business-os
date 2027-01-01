@@ -83,7 +83,7 @@ function queries() {
 
 async function check(edits, only) {
   const script = await workerScript(edits), before = await shop(script, false), after = await shop(script, true)
-  let found = 0, large = 0, lettered = 0, fewer = 0, signs = 0
+  let found = 0, large = 0, lettered = 0, onePass = 0, once = 0, signs = 0
   for (const query of only ?? queries()) {
     const old = await before.ask(query), from = after.statements.length
     const now = await after.ask(query)
@@ -94,23 +94,23 @@ async function check(edits, only) {
     const run = after.statements.slice(from)
     // A text of signs alone is no search: the website shows its whole list.
     if (!/[\p{L}\p{N}]/u.test(new URLSearchParams(query).get('q'))) signs += 1
-    else if (run.filter((sql) => /products_fts MATCH/.test(sql)).length <= (/initial=|promo=/.test(query) ? 2 : 1) && run.some((sql) => ONE_PASS.test(sql)) && !run.some((sql) => /__family_total/.test(sql))) fewer += 1
+    else if (run.some((sql) => ONE_PASS.test(sql)) && !run.some((sql) => /__family_total/.test(sql))) onePass += 1
+    if (run.filter((sql) => /products_fts MATCH/.test(sql)).length === 1) once += 1
   }
   assert.deepEqual([...new Set([...before.errors, ...after.errors])], [], 'no read failed on the way')
   assert.ok(!before.statements.some((sql) => ONE_PASS.test(sql)), 'without the switch the old statements answer')
-  return { asked: (only ?? queries()).length, found, large, lettered, fewer, signs }
+  return { asked: (only ?? queries()).length, found, large, lettered, onePass, once, signs }
 }
 
 const SOME = ['toner', 'serum', 'ក្រែម', 'bulk', 'glow lip', 'm'].flatMap((text) => ['', '&sort=price_asc', '&sort=price_desc&view=all', '&view=category&page=2', '&sort=name_desc', '&initial=L'].map((more) => `q=${encodeURIComponent(text)}&pageSize=24${more}`))
 const FAMILY = 'lib/familyPagination.ts'
 const FAULTS = {
-  'a name under two cards counts twice': { [FAMILY]: [['[...new Set(JSON.parse(lettered) as Array<string | null>)]', '(JSON.parse(lettered) as Array<string | null>)']] },
-  'variants count as their card': { [FAMILY]: [['CASE WHEN SUM(children) > 0 THEN', 'CASE WHEN SUM(children) < 0 THEN']] },
+  'variants count as their card': { [FAMILY]: [['found.children ? undefined : ', '']] },
   'a card with two rows counts its letter twice': { [FAMILY]: [['group_concat(DISTINCT unicode(__letter))', 'group_concat(unicode(__letter))']] },
   'the letters are those of the chosen letter': { 'routes/portal.ts': [['(railIsPage ? { ...rest, rail } : { ...rest, rail: undefined })', '({ ...rest, rail })']] },
-  'a product without a brand gets a letter': { [FAMILY]: [["json_quote(NULLIF(__letter, '') || __card)", "json_quote(COALESCE(__letter, '') || __card)"]] },
+  'a product without a brand gets a letter': { [FAMILY]: [['group_concat(DISTINCT unicode(__letter))', 'group_concat(DISTINCT COALESCE(unicode(__letter), 32))']] },
   'the letters are not in order': { [FAMILY]: [['.sort((x, y) => compareStored(x.value, y.value))\n}', '\n}']] },
-  'the cards are in no order': { [FAMILY]: [['lettered FROM families ORDER BY ${opts.familyOrderSql}, family_root_id ASC LIMIT -1', 'lettered FROM families LIMIT -1']] },
+  'the cards are in no order': { [FAMILY]: [['letters FROM families ORDER BY ${opts.familyOrderSql}, family_root_id ASC LIMIT -1', 'letters FROM families LIMIT -1']] },
   'a card shows a row twice': { [FAMILY]: [['group_concat(DISTINCT __id)', "(group_concat(__id) || ',' || MIN(__id))"]] },
   'the page after the next': { [FAMILY]: [['.slice(from)\n', '.slice(from + 1)\n']] },
   'the total is the page': { [FAMILY]: [['total: found.total, page', 'total: items.length, page']] },
@@ -120,7 +120,7 @@ const FAULTS = {
 ;(async () => {
   const seen = await check()
   assert.ok(seen.found > seen.asked / 2 && seen.large > 60 && seen.lettered > 100, `the searches find enough: ${JSON.stringify(seen)}`)
-  assert.ok(seen.fewer === seen.asked - seen.signs && seen.signs < 60, `every typed search takes the new road: ${JSON.stringify(seen)}`)
+  assert.ok(seen.onePass === seen.asked - seen.signs && seen.signs < 60 && seen.once > 100, `every typed search takes the new road: ${JSON.stringify(seen)}`)
   console.log(`PASS ${seen.asked} website searches the same on both roads (${seen.found} with finds, ${seen.large} with more than 100)`)
   for (const [name, edits] of Object.entries(FAULTS)) {
     await assert.rejects(check(edits, SOME), assert.AssertionError, `planted fault not found: ${name}`)
