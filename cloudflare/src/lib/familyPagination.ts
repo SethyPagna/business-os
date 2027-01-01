@@ -165,6 +165,8 @@ export interface FamilyPaginationOptions {
   // order by the number the shopper actually sees. Same additive pattern as
   // familySortValueSql: omitted = identical query shape as before.
   familyNumericSortSql?: string
+  // paginateFoundFamilies only: the letter a find stands under in the letter bar, carried beside its family so nothing is searched again for it.
+  foundOnce?: { letterSql: string }
   // Opt-in fix for "a family matches by one row's field (e.g. one
   // variant's barcode) but its sibling rows -- different branch, price,
   // barcode -- silently never came back at all", reported against POS's
@@ -275,7 +277,7 @@ function narrowRead<T extends { candidateSql?: string; familyMemberBaseWhereSql?
   return opts
 }
 
-function buildCtes(opts: Pick<FamilyPaginationOptions, 'selectColumns' | 'joinSql' | 'whereSql' | 'matchRankSql' | 'rankCteSql' | 'matchTierSql' | 'familyMemberBaseWhereSql' | 'promotedRankSql' | 'familySortValueSql' | 'familyNumericSortSql' | 'candidateSql' | 'candidateCteSql' | 'familyGroupSql' | 'cohortRows' | 'familyAggregateSql'> & { inlineFamilies?: boolean; drivenByListParam?: string; narrow?: boolean }) {
+function buildCtes(opts: Pick<FamilyPaginationOptions, 'selectColumns' | 'joinSql' | 'whereSql' | 'matchRankSql' | 'rankCteSql' | 'matchTierSql' | 'familyMemberBaseWhereSql' | 'promotedRankSql' | 'familySortValueSql' | 'familyNumericSortSql' | 'candidateSql' | 'candidateCteSql' | 'familyGroupSql' | 'foundOnce' | 'cohortRows' | 'familyAggregateSql'> & { inlineFamilies?: boolean; drivenByListParam?: string; narrow?: boolean }) {
   // A grouped read with a per-row sort expression computes it once per row: the page statement reads `matched` twice and would otherwise evaluate the expression for each read.
   const matchRankSelect = opts.matchRankSql ? `, (${opts.matchRankSql}) AS __match_rank` : ''
   // __fts_rank is productSearchQuery's FTS_RANK_CTE_NAME (not imported: keeps
@@ -312,13 +314,16 @@ function buildCtes(opts: Pick<FamilyPaginationOptions, 'selectColumns' | 'joinSq
       WHERE ${opts.familyMemberBaseWhereSql}
     )`
     : ''
+  const found = opts.foundOnce
+  const foundSelect = found ? `, p.id AS __id, p.parent_id IS NOT NULL AS __child, ${found.letterSql} AS __letter` : ''
+  const foundAgg = found ? ", group_concat(DISTINCT __id) AS ids, SUM(__child) AS children, group_concat(DISTINCT unicode(__letter)) AS letters" : ''
   if (opts.candidateSql && !opts.drivenByListParam) {
     return `
     WITH ${opts.candidateCteSql ? `${opts.candidateCteSql},` : ''}
     matched AS (
       SELECT ${FAMILY_ROOT_KEY_SQL} AS __family_root_id,
              lower(trim(COALESCE(parent.name, p.name))) AS __family_name,
-             p.created_at AS __created_at${matchRankSelect}${matchTierSelect}${promotedSelect}${sortValueSelect}${numericSortSelect}${memberSelect}
+             p.created_at AS __created_at${matchRankSelect}${matchTierSelect}${promotedSelect}${sortValueSelect}${numericSortSelect}${memberSelect}${foundSelect}
       FROM (${opts.candidateSql}) ${CANDIDATE_ALIAS}
       CROSS JOIN products p ON p.id = ${CANDIDATE_ALIAS}.id
       LEFT JOIN products parent ON parent.id = p.parent_id
@@ -328,7 +333,7 @@ function buildCtes(opts: Pick<FamilyPaginationOptions, 'selectColumns' | 'joinSq
     families AS ${opts.inlineFamilies ? 'NOT MATERIALIZED ' : ''}(
       SELECT __family_root_id AS family_root_id,
              MIN(__family_name) AS family_name,
-             MAX(__created_at) AS latest_created_at${matchRankAgg}${matchTierAgg}${promotedAgg}${sortValueAgg}${numericSortAgg}${membersAgg}
+             MAX(__created_at) AS latest_created_at${matchRankAgg}${matchTierAgg}${promotedAgg}${sortValueAgg}${numericSortAgg}${membersAgg}${foundAgg}
       FROM matched
       GROUP BY __family_root_id
     )
@@ -684,6 +689,39 @@ export async function pageFamiliesByKeys<T = Record<string, unknown>>(opts: Fami
     const { __family_root_id, ...rest } = row
     return rest as unknown as T
   })
+}
+
+/** One page of a typed text whose finds are read once. The database groups, orders and counts the cards in that one run, by the text every other read uses (buildCtes, familyOrderSql), and hands over plain
+ * lists: the ids of each card in order, and the letters. Here only the page's ids are unpacked, and its rows are read by them. A broad text finds thousands of products and the plan's computing time per request is
+ * small, so nothing is built per find. */
+export async function paginateFoundFamilies<T = Record<string, unknown>>(opts: FamilyPaginationOptions & { foundOnce: NonNullable<FamilyPaginationOptions['foundOnce']>; candidateSql: string }): Promise<FamilyPaginationResult<T>> {
+  const { db, params, page, pageSize } = opts
+  // LIMIT -1 keeps the order of the inner select: an ORDER BY under an aggregate may be left out otherwise.
+  const found = await db.prepare(`${buildCtes({ ...opts, familyMemberBaseWhereSql: undefined, inlineFamilies: true, narrow: true })}
+    SELECT COUNT(*) AS total, group_concat(ids, ';') AS ids, SUM(children) AS children, group_concat(letters) AS letters
+    FROM (SELECT ids, children, letters FROM families ORDER BY ${opts.familyOrderSql}, family_root_id ASC LIMIT -1)
+  `).get<{ total: number; ids: string | null; children: number | null; letters: string | null }>(params)
+  if (!found) throw new Error('the finds came back without an answer')
+  const from = (page - 1) * pageSize
+  const shown = found.ids === null ? [] : found.ids.split(';', from + pageSize).slice(from)
+  const rows = !shown.length ? [] : await db.prepare(`
+    SELECT * FROM (SELECT ${opts.selectColumns}, card.key AS __card_pos
+      FROM json_each(@__pageCards) card CROSS JOIN json_each(card.value) find CROSS JOIN products p ON p.id = find.value
+      LEFT JOIN products parent ON parent.id = p.parent_id
+      ${opts.joinSql}
+      ${opts.whereSql})
+    ORDER BY __card_pos ASC, ${opts.intraFamilyOrderSql}
+  `).all<Record<string, unknown>>({ ...params, __pageCards: `[${shown.map((ids) => `[${ids}]`).join()}]` })
+  const items = rows.map(({ __card_pos, ...row }) => row as unknown as T)
+  return { items, total: found.total, page, pageSize, totalPages: Math.max(1, Math.ceil(found.total / pageSize)), rail: found.children ? undefined : lettersOf(found.letters) }
+}
+
+/** The letter bar: how many cards stand under each letter. A card is one name and lists each of its letters once, as character codes. A variant under a parent has a name of its own, which another card may have
+ * too: with one among the finds the bar is left to its own statement. */
+function lettersOf(letters: string | null): Array<{ value: string; count: number }> {
+  const counts = new Map<string, number>()
+  for (const code of letters === null ? [] : letters.split(',')) counts.set(code, (counts.get(code) ?? 0) + 1)
+  return [...counts].map(([code, count]) => ({ value: String.fromCodePoint(Number(code)), count })).sort((x, y) => compareStored(x.value, y.value))
 }
 
 // ---- Typed search order in JS (read switch products_typed_order_js) ----------------------------------------------------------------------------------------------------
