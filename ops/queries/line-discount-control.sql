@@ -1,4 +1,7 @@
 -- Read only. The 994 lines: the discount as one unit (before), as units x stored, and as the report counts it now.
+-- ops:min-rows 0
+-- ops:max-rows 200
+-- ops:max-rows-read 400000
 WITH d AS (SELECT si.id,si.quantity q,COALESCE(si.product_discount_usd,0)+COALESCE(si.manual_discount_usd,0) one,si.total_usd t,
     COALESCE(NULLIF(si.base_price_usd,0)+COALESCE(si.product_discount_usd,0),si.applied_price_usd) was,substr(datetime(s.created_at,'+7 hours'),1,7) month
   FROM sale_items si JOIN sales s ON s.id=si.sale_id
