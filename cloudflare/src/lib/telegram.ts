@@ -2019,7 +2019,7 @@ const SYSTEM_JOB_WORDS: Record<SystemJob, { name: Words; next: Words }> = {
   pictures: { name: { en: 'Picture check', km: 'ការពិនិត្យរូបភាព' }, next: RETRIES_ALONE },
   cleanup: { name: { en: 'Clean-up of old records', km: 'ការសម្អាតកំណត់ត្រាចាស់' }, next: RETRIES_ALONE },
   'daily-totals': { name: { en: 'Daily sales totals', km: 'សរុបការលក់ប្រចាំថ្ងៃ' }, next: RETRIES_ALONE },
-  'audit-log': { name: { en: 'Audit Log', km: 'កំណត់ហេតុ' }, next: { en: 'A change may be missing there.', km: 'ការផ្លាស់ប្ដូរមួយអាចខ្វះនៅទីនោះ។' } },
+  'audit-log': { name: { en: 'Audit Log', km: 'កំណត់ហេតុ' }, next: { en: 'An entry may be missing there.', km: 'កំណត់ត្រាមួយអាចខ្វះនៅទីនោះ។' } },
 }
 const SYSTEM_AREA_WORDS: Record<SystemArea, Words> = {
   sales: { en: 'Sales', km: 'ការលក់' }, returns: { en: 'Returns', km: 'ការប្រគល់មកវិញ' }, products: { en: 'Products', km: 'ផលិតផល' },

@@ -427,6 +427,8 @@ export async function audit(
 async function tellLineLost(env: Env, action: string, entity: string, error: unknown): Promise<void> {
   try {
     console.error('[audit] a line could not be written', action, entity, String((error as Error)?.message || error).slice(0, 200))
+    // At the daily limit nothing can be changed either, and that has its own message.
+    if ((await import('./d1DailyLimit')).d1DailyLimitOf(error)) return
     const { raiseSystemAlarmLater } = await import('./systemAlarm')
     await raiseSystemAlarmLater(env, { kind: 'job', job: 'audit-log' })
   } catch { /* an alarm never makes a failure worse */ }

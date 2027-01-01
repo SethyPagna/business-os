@@ -417,7 +417,11 @@ async function main() {
     const { audit, auditRefusalOnce } = one.load('lib/audit.ts')
     await audit(env, null, 'Synthetic', 'update', 'product', 1, { name: 'x' })
     assert.equal(sent.length, 0, 'a line that was written says nothing')
-    rawDb.exec("CREATE TRIGGER fixture_audit_refuses BEFORE INSERT ON audit_logs BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+    const refuse = (words) => rawDb.exec(`CREATE TRIGGER fixture_audit_refuses BEFORE INSERT ON audit_logs BEGIN SELECT RAISE(ABORT, '${words}'); END`)
+    refuse('Your account has exceeded D1_s free tier daily row write limit')
+    try { await audit(env, null, 'Synthetic', 'update', 'product', 1, { name: 'x' }) } finally { rawDb.exec('DROP TRIGGER fixture_audit_refuses') }
+    assert.equal(sent.length, 0, 'the daily limit has its own message, and nothing was changed')
+    refuse('fixture')
     try {
       for (let i = 0; i < 3; i += 1) await audit(env, null, 'Synthetic', 'update', 'product', 1, { name: 'x' })
       await auditRefusalOnce(env, null, 'Synthetic', '/api/system/reset-data', 'incorrect_password')
