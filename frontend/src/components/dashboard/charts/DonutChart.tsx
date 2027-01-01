@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { fmtShort } from '../../../utils/formatters'
+import { formatHintMoney } from '../../../utils/displayMoney.ts'
 import NoData from './NoData'
 
 type DonutDatum = Record<string, unknown>
@@ -83,7 +83,7 @@ export default function DonutChart({ data, valueKey, showLegend = true }: DonutC
       {hovered && (
         <div className="pointer-events-none absolute left-1/2 top-1 z-20 -translate-x-1/2 whitespace-nowrap rounded-lg bg-gray-900 px-2.5 py-1.5 text-center text-xs text-white shadow-xl">
           <div className="font-semibold">{String(hovered.raw.payment_method || hovered.raw.name || '')}</div>
-          <div>{fmtShort(hovered.val)} - {(hovered.pct * 100).toFixed(1)}%</div>
+          <div>{formatHintMoney(hovered.val)} - {(hovered.pct * 100).toFixed(1)}%</div>
         </div>
       )}
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ height: H }}>

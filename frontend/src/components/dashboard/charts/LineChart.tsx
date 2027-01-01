@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { fmtShort } from '../../../utils/formatters'
+import { formatHintMoney } from '../../../utils/displayMoney.ts'
 import NoData from './NoData'
 
 type ChartDatum = Record<string, unknown>
@@ -174,10 +175,10 @@ export default function LineChart({ data, lines }: LineChartProps) {
             <div key={line.key}>
               <div className="flex items-center gap-1.5">
                 <div className="h-2.5 w-2.5 flex-shrink-0 rounded-full" style={{ background: line.color || CHART_COLORS[index] }} />
-                <span className="font-medium">{line.label || line.key}: {fmtShort(Number(tooltip.data[line.key]) || 0)}</span>
+                <span className="font-medium">{line.label || line.key}: {formatHintMoney(Number(tooltip.data[line.key]) || 0)}</span>
               </div>
               {line.parts?.filter((part) => Number(tooltip.data[part.key])).map((part) => (
-                <div key={part.key} data-chart-hint-part={part.key} className="pl-4 text-xs text-gray-300">{part.label}: {fmtShort(Number(tooltip.data[part.key]))}</div>
+                <div key={part.key} data-chart-hint-part={part.key} className="pl-4 text-xs text-gray-300">{part.label}: {formatHintMoney(Number(tooltip.data[part.key]))}</div>
               ))}
             </div>
           ))}
