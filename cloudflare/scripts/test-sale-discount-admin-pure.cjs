@@ -379,7 +379,7 @@ async function check(name, run) {
       assert.deepEqual([...said(answer), answer.body.params?.percent], [409, 'discount_ok_required', percent], `${name}: ${JSON.stringify(answer.body)}`)
     }
     await refused('typed on a line marked wholesale, of a product without a wholesale price', line({ product: COMB, typed: 0.5, tag: 'wholesale' }), 95)
-    await refused('sold at a wholesale price that the shop does not have', line({ product: COMB, price: 0, source: 'wholesale' }), 100)
+    assert.deepEqual(said(await now.ring(order([line({ product: COMB, price: 0, source: 'wholesale' })]))), [409, 'sale_pricing_quote_conflict'], 'at a wholesale price that the shop does not have: nobody can say yes to it')
     assert.equal((await now.ring(order([line({ product: COMB, typed: 8, tag: 'wholesale' })]))).status, 200, '20% off the selling price')
     await refused('typed for a product without a price, below its cost', line({ product: GIFT, typed: 1 }), null)
     assert.equal((await now.ring(order([line({ product: GIFT, typed: 6 })]))).status, 200, 'at its cost')
@@ -391,7 +391,8 @@ async function check(name, run) {
     assert.equal((await now.ring({ ...body, discount_request_id: id })).status, 200, 'with a yes')
     await as(seller, async () => {
       assert.equal((await now.ring({ ...order([line({ product: GIFT, price: 0 })]), ...unpaid })).status, 200, 'the price the shop has, which is none')
-      for (const [name, item] of [['wholesale', line({ product: COMB, price: 0, source: 'wholesale' })], ['marked wholesale', line({ product: COMB, typed: 0.5, tag: 'wholesale' })], ['without a price', line({ product: GIFT, typed: 1 })], ['cost in riel', line({ product: BRUSH, typed: 8.5 })]]) {
+      assert.deepEqual(said(await send(now, 'items', { items: [line({ product: COMB, price: 0, source: 'wholesale' })] })), [409, 'sale_pricing_quote_conflict'], 'added later, wholesale')
+      for (const [name, item] of [['marked wholesale', line({ product: COMB, typed: 0.5, tag: 'wholesale' })], ['without a price', line({ product: GIFT, typed: 1 })], ['cost in riel', line({ product: BRUSH, typed: 8.5 })]]) {
         assert.deepEqual(said(await send(now, 'items', { items: [item] })), [409, 'discount_admin_only'], `added later, ${name}`)
       }
       const typed = line({ product: GIFT, typed: 1 })

@@ -86,7 +86,7 @@ const customerScope = (customerId) => (alias) => ({
 // The old statement, verbatim shape: every line in the window walked from sale_items, customer filtered after the join.
 function oldItems(f, customerId) {
   const primary = lib.whereActiveSales('s', f)
-  return active.prepare(`SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,si.product_discount_usd,si.manual_discount_usd
+  return active.prepare(`SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,NULLIF(si.product_discount_usd,0) AS product_discount_usd,NULLIF(si.manual_discount_usd,0) AS manual_discount_usd,NULL AS before_usd
     FROM sale_items si NOT INDEXED CROSS JOIN sales s ON s.id=si.sale_id WHERE (${primary.sql}) AND (s.customer_id = @reportScope_customerId) ORDER BY si.id`)
     .all({ ...primary.params, reportScope_customerId: customerId })
 }
@@ -220,7 +220,7 @@ async function check(name, fn) {
     if (band.lo != null) {
       let after = band.lo - 1
       for (;;) {
-        const page = run(`SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,si.product_discount_usd,si.manual_discount_usd
+        const page = run(`SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,NULLIF(si.product_discount_usd,0) AS product_discount_usd,NULLIF(si.manual_discount_usd,0) AS manual_discount_usd,NULL AS before_usd
           ${from} WHERE (${where.sql}) AND (s.customer_id = @reportScope_customerId) AND si.id <= @reportItemIdMax AND si.id > @reportAfterId ORDER BY si.id LIMIT @reportPageSize`,
         { ...where.params, reportScope_customerId: customerId, reportItemIdMax: band.hi, reportAfterId: after, reportPageSize: 2000 })
         rows.push(...page)

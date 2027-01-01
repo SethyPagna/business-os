@@ -1,6 +1,6 @@
 import { normalizePriceValue, priceText } from '../../utils/pricing.ts'
 import { divideMoney4, multiplyMoney4, percentageMoney4, roundMoney2, roundMoney4, sellingPriceCeilCent, settlementRounding4, subtractMoney4, sumMoney4 } from '../../utils/moneyPrecision.ts'
-import { evaluatePromotionPricing, evaluateCartPromotionAdjustments, type PromotionRule } from '../../utils/promotionRules.ts'
+import { evaluatePromotionPricing, evaluateCartPromotionAdjustments, isProductPromoted, type PromotionRule } from '../../utils/promotionRules.ts'
 import { capturePricingProduct, capturePricingRule,evaluateCapturedPricingPool, SaleDiscountRefusedError, type CapturedPricingLine, type CapturedPricingPool, type ExactLinePricing, type PricingSource } from '../../utils/saleItemPricing.ts'
 import { buildProductGroups, compareProductsByNameBranchPriceBarcode } from '../../utils/productGrouping.ts'
 import type { ProductRecord as ProductGroupRecord } from '../../utils/productGrouping.ts'
@@ -626,6 +626,8 @@ export function quoteSaleCartLines(cart: readonly ProductRecord[], rules: readon
   const pool: CapturedPricingPool = { version: 1, pool_key: 'client-quote', evaluation_time: new Date(now instanceof Date ? now.getTime() : now).toISOString(), exchange_rate: exchangeRate, rules: rules.map(capturePricingRule), lines }
   // A new basket: a fixed discount over a line's price is refused here, as the Worker will on save.
   const quantities = Object.fromEntries(cart.map(item => [getCartLineId(item), Number((item as Record<string, unknown>).quantity)]))
+  // A wholesale price that was taken away: the line joins a promotion that runs for the product, also while it earns nothing itself; else it is at the selling price.
+  for (const line of lines) if (line.source === 'wholesale' && !hasWholesalePrice(line.product as ProductRecord)) line.source = isProductPromoted(line.product, rules, now) ? 'promotion' : 'selling'
   const amounts = evaluateCapturedPricingPool(pool, quantities, { refuseOversizedFixed: true })
   const offByHand = takenOffByHand(pool, quantities, amounts)
   return new Map(lines.map(line => {
@@ -660,6 +662,10 @@ export function repricePromotionCartLines(
         manual_discount_usd: divideMoney4(quote.manual_discount_usd, qty),
         manual_discount_khr: multiplyMoney4(divideMoney4(quote.manual_discount_usd, qty), exchangeRate),
         total_usd: quote.total_usd, total_khr: quote.total_khr,
+        // Its wholesale price was taken away: the line shows what it is sold at, and no longer offers that price.
+        ...(item?.price_mode === 'wholesale' && ['promotion', 'selling'].includes(quote.pricing_source) ? { price_mode: quote.pricing_source } : {}),
+        ...(hasWholesalePrice(item) && !hasWholesalePrice(((item as Record<string, unknown>).pricing_product ?? item) as ProductRecord)
+          ? { wholesale_price_usd: 0, wholesale_price_khr: 0, wholesale_auto: false, ...(quote.display_price_mode === 'wholesale' ? { display_price_mode: 'selling' } : {}) } : {}),
       }
       if (Object.entries(fields).every(([key, value]) => Object.is((item as Record<string, unknown>)[key], value))) return item
       changed = true

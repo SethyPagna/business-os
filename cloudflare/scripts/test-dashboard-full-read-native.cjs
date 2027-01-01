@@ -207,7 +207,7 @@ async function main() {
   assert.ok(omittedSalesFields.every(key => fullSalesFields.includes(key)), 'Actual FULL authority retains all six declared metadata fields')
   assert.deepEqual(tinyMain.detail_groups[0].columns, fullSalesFields.filter(key => !omittedSalesFields.includes(key)), 'Dashboard native sales fields must omit only the six unused FULL metadata fields after complete financial parity')
   const fullItemFields = Object.keys(tinyAuthority.value.snapshot.items[0])
-  assert.equal(fullItemFields.length, 9); assert.deepEqual(tinyMain.detail_groups[2].columns, fullItemFields, 'Dashboard native items retain all nine FULL fields')
+  assert.equal(fullItemFields.length, 10); assert.deepEqual(tinyMain.detail_groups[2].columns, fullItemFields, 'Dashboard native items retain all ten FULL fields')
   const nativeSalesBytes = tinyMain.results[2].result_array_utf8_bytes, fullSalesBytes = Buffer.byteLength(JSON.stringify(tinyAuthority.value.snapshot.sales), 'utf8')
   assert.equal(typeof nativeSalesBytes, 'number'); assert.ok(nativeSalesBytes < fullSalesBytes, 'Dashboard native sales result array must shrink against the actual complete FULL authority')
   const emptyVoidParts = tinyMain.sqls[3].split(/\bFROM sales s WHERE\b/); assert.equal(emptyVoidParts.length, 2)

@@ -342,6 +342,7 @@ function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewi
   )
   const [usage, setUsage] = useState<FileUsageDetail | null>(null)
   const [usageError, setUsageError] = useState('')
+  const [usageRefused, setUsageRefused] = useState(false)
   const [rewireOpen, setRewireOpen] = useState(false)
   const [rewireSearch, setRewireSearch] = useState('')
   const [rewireCandidates, setRewireCandidates] = useState<FileAsset[]>([])
@@ -353,10 +354,15 @@ function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewi
     let cancelled = false
     setUsage(null)
     setUsageError('')
+    setUsageRefused(false)
     filesApi.getFileUsage(asset.id).then((detail) => {
       if (!cancelled) setUsage(detail)
     }).catch((error) => {
-      if (!cancelled) setUsageError(getErrorMessage(error, tr('files_usage_failed', 'Could not load where it is used', 'មិនអាចផ្ទុកកន្លែងប្រើបានទេ')))
+      if (cancelled) return
+      // Not for this person: the details then have no "Used by" at all.
+      const refusal = error as { status?: number; code?: string }
+      if (refusal?.status === 403 && refusal.code !== 'edge_interference') setUsageRefused(true)
+      else setUsageError(getErrorMessage(error, tr('files_usage_failed', 'Could not load where it is used', 'មិនអាចផ្ទុកកន្លែងប្រើបានទេ')))
     })
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -443,7 +449,7 @@ function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewi
           ) : null}
         </dl>
 
-        <div className="rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700">
+        {usageRefused ? null : <div className="rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700">
           <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">{tr('used_by', 'Used by', 'ប្រើដោយ')}</div>
           {usageError ? (
             <div className="ui-error-field"><Sentences text={usageError} /></div>
@@ -503,7 +509,7 @@ function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewi
               ) : null}
             </div>
           )}
-        </div>
+        </div>}
 
         {canManage && asset.media_type === 'image' ? (
           <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-700">

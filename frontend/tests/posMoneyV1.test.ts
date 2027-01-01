@@ -7,7 +7,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { getCartLineId, isSaleRecorded, quoteSaleCartLines, posV1BasketTotals, posV1Tender, frozenPosPreview, parsePosInternalAmount } from '../src/components/pos/posCore.ts'
 import { canonicalSaleReceipt, frozenSaleCheckoutBody, SaleCheckoutRecoveryRequiredError } from '../src/utils/saleMoneyV1.ts'
-import { materializeCapturedPricingRow, serializeSaleItemPricing } from '../src/utils/saleItemPricing.ts'
+import { materializeCapturedPricingRow, SaleDiscountRefusedError, serializeSaleItemPricing } from '../src/utils/saleItemPricing.ts'
 import { normalizePromotionRule } from '../src/utils/promotionRules.ts'
 import { capturedSaleLineEdit, saleLineEditPreview, saleRemovalSubtotal } from '../src/utils/saleLineEditor.ts'
 import { quoteSaleMutationHeader } from '../src/utils/saleMutationHeaderQuote.ts'
@@ -399,7 +399,7 @@ console.log('PASS actual v1 add/amend transport: exact repeated bodies, no devic
 const reviewStart = posSource.indexOf('  const reviewCheckoutPrices = async')
 const reviewEnd = posSource.indexOf('\n  }\n', reviewStart) + 4
 const reviewCode = keepCode + transformSync(posSource.slice(reviewStart, reviewEnd).replace("import('../../api/productReadTransport.ts')", 'loadProductTransport()'), { loader: 'tsx' }).code
-async function reviewProbe(options: { proof?: unknown; marker?: boolean; denied?: boolean; stale?: boolean; refusedRate?: number; readRate?: unknown; presses?: number } = {}) {
+async function reviewProbe(options: { proof?: unknown; items?: unknown[]; marker?: boolean; denied?: boolean; stale?: boolean; refusedRate?: number; readRate?: unknown; presses?: number } = {}) {
   const initial = { id: 'order1', checkoutRequestId: 'request-1', checkoutPayload: frozen, checkoutReviewRequestId: options.marker === false ? undefined : 'request-1', checkoutReviewRate: options.refusedRate, cart: [{ ...cart[0], batch_id: 9, branch_id: 2, manual_discount_type: 'fixed', manual_discount_value: 0.1234 }] }
   const ordersRef = { current: [initial] }
   const calls: string[] = [], notices: string[] = [], stored = new Map<string, string>()
@@ -412,8 +412,8 @@ async function reviewProbe(options: { proof?: unknown; marker?: boolean; denied?
     setLoading: () => {}, moneyCapability: { assertReady: () => {} }, canonicalSaleReceipt, SaleCheckoutRecoveryRequiredError,
     getSaleWriteTransport: async () => ({ recoverSaleCreateReceipt: async () => { calls.push('receipt'); return options.proof ?? { committed: false } } }),
     loadSettings: async (settingsOptions: { force?: boolean }) => { calls.push(settingsOptions?.force === true ? 'settings' : 'settings from the cache'); return { exchange_rate: options.readRate ?? '4000' } },
-    loadProductTransport: async () => ({ getProductsByIds: async () => { calls.push('products'); if (options.denied) throw new Error('403'); if (options.stale) generation++; return { items: [{ id: 7, selling_price_usd: 12 }], promotion_rules: capturedPool.rules } } }),
-    savedSaleIsSent, savedSalePaidOtherwise, saleStatusDisplay, getStatusBadgeLabel: (status: string) => status, fmtUSD: String, fmtKHR: String, newSaleRequestId, quoteSaleCartLines, exchangeRate: 4000, checkoutRequestIdsRef: { current: new Map([['order1', 'request-1']]) },
+    loadProductTransport: async () => ({ getProductsByIds: async () => { calls.push('products'); if (options.denied) throw new Error('403'); if (options.stale) generation++; return { items: options.items ?? [{ id: 7, selling_price_usd: 12 }], promotion_rules: capturedPool.rules } } }),
+    SaleDiscountRefusedError, savedSaleIsSent, savedSalePaidOtherwise, saleStatusDisplay, getStatusBadgeLabel: (status: string) => status, fmtUSD: String, fmtKHR: String, newSaleRequestId, quoteSaleCartLines, exchangeRate: 4000, checkoutRequestIdsRef: { current: new Map([['order1', 'request-1']]) },
     posOrdersStorageKey: 'actor-scoped-draft', writePosDraft: (key: string, value: string) => { calls.push('persist'); stored.set(key, value) },
     // The draft read-back goes through POS.tsx's guarded readPosStorage now:
     // touching window.localStorage throws outright on an iOS device with site
@@ -443,6 +443,11 @@ for (const options of [{ denied: true }, { stale: true }]) {
 assert.deepEqual((await reviewProbe({ proof: { committed: true, response: { id: 17, sale: saved } } })).calls, ['receipt', 'print', 'close'])
 const landedEarlier = await reviewProbe({ proof: { committed: true, response: { id: 17, duplicate: true, sale: { ...saved, customer_name: 'Another buyer' } } } })
 assert.deepEqual([landedEarlier.calls, landedEarlier.ordersRef.current[0].checkoutRequestId, landedEarlier.notices], [['receipt', 'print', 'kept'], '', ['pos_earlier_press_saved']], 'a sale of an earlier press does not close the changed order')
+{
+  // The price fell below the discount given by hand: the order opens, and there the cashier can lower the discount.
+  const cheaper = await reviewProbe({ items: [{ id: 7, selling_price_usd: 0.05 }] })
+  assert.deepEqual([cheaper.notices, cheaper.ordersRef.current[0].checkoutRequestId], [[], ''], 'the order is not locked')
+}
 console.log('PASS actual explicit price Review: proof-first, no auto submit, intent preserved, uncertainty/denial/stale actor frozen')
 
 // The shop's rate changed (27 Dec 2026): the server names it when it refuses, and a settings read that fails answers the settings on the screen without a word.
