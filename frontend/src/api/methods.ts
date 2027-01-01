@@ -343,6 +343,8 @@ export const getVerificationCapabilities = async () => {
   const { getVerificationCapabilities: getVerificationCapabilitiesRequest } = await loadAuthTransport()
   return getVerificationCapabilitiesRequest()
 }
+export const getResetFigures = () =>
+  callSystemRuntimeMethod('getResetFigures')
 export const getSystemConfig = () =>
   callSystemRuntimeMethod('getSystemConfig')
 export const getSystemBootstrap = () =>

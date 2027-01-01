@@ -137,20 +137,21 @@ export type StorefrontLoadOptions = {
   fetchConfig: (() => Promise<unknown>) | null
   onConfig: (config: unknown) => void
   onBootstrap: (payload: unknown) => void
-  onBootstrapFailed: () => void
-  onFailed: () => void
+  onBootstrapFailed: (error: unknown) => void
+  onFailed: (error: unknown) => void
 }
 
 export function startStorefrontLoad(options: StorefrontLoadOptions): () => void {
   let active = true
   let bootstrapSettled = false
   let bootstrapFailed = false
+  let bootstrapError: unknown = null
   let configInHand = options.fetchConfig === null
   let configFailed = false
 
   const reportBootstrapFailure = () => {
-    if (configInHand) options.onBootstrapFailed()
-    else if (configFailed) options.onFailed()
+    if (configInHand) options.onBootstrapFailed(bootstrapError)
+    else if (configFailed) options.onFailed(bootstrapError)
   }
 
   withLoaderTimeout(options.fetchBootstrap, 'Portal bootstrap', PUBLIC_PORTAL_BOOTSTRAP_TIMEOUT_MS).then(
@@ -158,9 +159,10 @@ export function startStorefrontLoad(options: StorefrontLoadOptions): () => void 
       bootstrapSettled = true
       if (active) options.onBootstrap(payload)
     },
-    () => {
+    (error) => {
       bootstrapSettled = true
       bootstrapFailed = true
+      bootstrapError = error
       if (active) reportBootstrapFailure()
     },
   )
@@ -171,11 +173,11 @@ export function startStorefrontLoad(options: StorefrontLoadOptions): () => void 
         if (!active || (bootstrapSettled && !bootstrapFailed)) return
         configInHand = true
         options.onConfig(config)
-        if (bootstrapFailed) options.onBootstrapFailed()
+        if (bootstrapFailed) options.onBootstrapFailed(bootstrapError)
       },
       () => {
         configFailed = true
-        if (active && bootstrapFailed) options.onFailed()
+        if (active && bootstrapFailed) options.onFailed(bootstrapError)
       },
     )
   }

@@ -418,9 +418,20 @@ export async function audit(
 ): Promise<void> {
   try {
     await auditOrThrow(env, userId, userName, action, entity, entityId, details, change)
-  } catch (_) {
-    // Swallow -- see comment above.
+  } catch (error) {
+    await tellLineLost(env, action, entity, error)
   }
+}
+
+// The change stands without its line, so the caller never fails for it; the shop is told once an hour (lib/systemAlarm.ts).
+async function tellLineLost(env: Env, action: string, entity: string, error: unknown, refusal = false): Promise<void> {
+  try {
+    console.error('[audit] a line could not be written', action, entity, String((error as Error)?.message || error).slice(0, 200))
+    // A refusal changed nothing, and the day that used up its writes has its own message.
+    if (refusal && (await import('./d1DailyLimit')).d1DailyLimitOf(error)) return
+    const { raiseSystemAlarmLater } = await import('./systemAlarm')
+    await raiseSystemAlarmLater(env, { kind: 'job', job: 'audit-log' })
+  } catch { /* an alarm never makes a failure worse */ }
 }
 
 // A refusal is recorded once per account, route and reason per window, whatever number of times it is retried: a refusal needs no permission to
@@ -435,8 +446,9 @@ export async function auditRefusalOnce(env: Env, userId: number | null, userName
   try {
     const statement = buildAuditStatement(userId, userName, 'step_up_refused', 'system', route, { route, reason }, undefined, { skipIfSameWithinMinutes: REFUSAL_AUDIT_WINDOW_MINUTES })
     await getDb(env).prepare(statement.sql).run(statement.params)
-  } catch (_) {
+  } catch (error) {
     // Like audit(): a record that cannot be written never changes the refusal the caller sends.
+    await tellLineLost(env, 'step_up_refused', route, error, true)
   }
 }
 

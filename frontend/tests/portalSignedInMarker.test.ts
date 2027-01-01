@@ -122,6 +122,16 @@ await check('a session found on load sets the marker', async () => {
   await view.unmount()
 })
 
+await check('a sign-in refused because the network used its minute up is said in words of the page; any other refusal in the words of the Worker', async () => {
+  useStore()
+  for (const [code, words] of [['request_rate_limited', 'The website is busy. Try again in one minute.'], ['locked', 'refused']]) {
+    const view = await mount({ getPortalAccountMe: async () => ({ account: null }), signinPortalAccount: async () => { throw refusal(429, code) } })
+    await act(async () => { assert.equal(await latest.signIn({}), false) })
+    assert.equal(latest.error, words)
+    await view.unmount()
+  }
+})
+
 await check('a real "signed out" answer clears an OLD marker, but only when it is unchanged since the check was sent', async () => {
   useStore({ [KEY]: '1000' })
   const view = await mount({ getPortalAccountMe: async () => ({ account: null }) })

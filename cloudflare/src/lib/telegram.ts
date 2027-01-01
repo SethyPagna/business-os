@@ -1991,7 +1991,7 @@ export async function sendTelegramGovernorAlert(env: Env, input: GovernorAlertIn
 // A failed job, repeated server errors, a daily limit nearly used, a database that refuses. Like the two owner alerts above they have no switch of their
 // own. They go to the System alarms topic, or to the summary topic while none is set. No error text, no figure of money, no name: only what happened,
 // where, and what to do.
-export type SystemJob = 'backup' | 'backup-settings' | 'drive-copy' | 'import' | 'bulk-delete' | 'pictures' | 'cleanup' | 'daily-totals'
+export type SystemJob = 'backup' | 'backup-settings' | 'drive-copy' | 'import' | 'bulk-delete' | 'pictures' | 'cleanup' | 'daily-totals' | 'audit-log'
 export type SystemArea = 'sales' | 'returns' | 'products' | 'inventory' | 'reports' | 'dashboard' | 'contacts' | 'branches' | 'settings' | 'website'
   | 'sign-in' | 'users' | 'backup' | 'import' | 'library' | 'shift' | 'expenses' | 'promotions' | 'bell' | 'jobs'
 export type MonthStage = 'half' | 'amber' | 'red' | 'black' | 'off' | 'start'
@@ -2019,6 +2019,7 @@ const SYSTEM_JOB_WORDS: Record<SystemJob, { name: Words; next: Words }> = {
   pictures: { name: { en: 'Picture check', km: 'ការពិនិត្យរូបភាព' }, next: RETRIES_ALONE },
   cleanup: { name: { en: 'Clean-up of old records', km: 'ការសម្អាតកំណត់ត្រាចាស់' }, next: RETRIES_ALONE },
   'daily-totals': { name: { en: 'Daily sales totals', km: 'សរុបការលក់ប្រចាំថ្ងៃ' }, next: RETRIES_ALONE },
+  'audit-log': { name: { en: 'Audit Log', km: 'កំណត់ហេតុ' }, next: { en: 'An entry may be missing there.', km: 'កំណត់ត្រាមួយអាចខ្វះនៅទីនោះ។' } },
 }
 const SYSTEM_AREA_WORDS: Record<SystemArea, Words> = {
   sales: { en: 'Sales', km: 'ការលក់' }, returns: { en: 'Returns', km: 'ការប្រគល់មកវិញ' }, products: { en: 'Products', km: 'ផលិតផល' },

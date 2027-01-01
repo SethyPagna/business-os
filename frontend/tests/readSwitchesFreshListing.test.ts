@@ -53,6 +53,7 @@ async function withServer(run: (server: { epoch: number; gets: number; flipElsew
   http.setSyncServerUrl('https://admin.example.test'); http.setSyncToken('')
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
     const method = String(init?.method || 'GET').toUpperCase()
+    if (String(url).endsWith('/api/system/reset-figures')) return json(200, { success: true, figures: { sales: server.epoch } })
     if (!String(url).endsWith('/api/runtime/read-switches')) return json(404, { success: false })
     if (method === 'GET') {
       server.gets += 1
@@ -99,6 +100,12 @@ await runTest('POSITIVE CONTROL: a listing read through the 20 s client cache st
   assert.deepEqual(result.outcomes, ['stale', 'stale', 'stale'], 'the old read shape keeps being refused')
   assert.equal(result.listingEpoch, 4, 'and keeps showing the pre-flip epoch')
   assert.equal(server.gets, 1, 'because only the first read ever reached the server')
+}))
+
+await runTest('the window of a reset says the sale of a moment ago too', () => withServer(async (server) => {
+  assert.deepEqual(await runtime.getResetFigures(), { success: true, figures: { sales: 4 } })
+  server.flipElsewhere()
+  assert.deepEqual(await runtime.getResetFigures(), { success: true, figures: { sales: 5 } })
 }))
 
 await runTest('the panel\'s own listing read bypasses the client cache: one refusal, then the retry carries the current epoch and lands', () => withServer(async (server) => {

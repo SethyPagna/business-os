@@ -15,6 +15,7 @@ import { useApp as useAppFromContext } from '../../AppContext.tsx'
 import { beginSingleAction, finishSingleAction } from '../../utils/actionGuards.ts'
 import { refreshAppData } from '../../utils/appRefresh'
 import { withLoaderTimeout } from '../../utils/loaders.ts'
+import { resetFigureLines, type ResetFigure, type ResetFigures as ResetFigureCounts } from '../../utils/resetFigures.ts'
 import { isAdminControlUser, type PermissionUser } from '../../utils/permissions.ts'
 import LegacySubtotalRepair from './LegacySubtotalRepair.tsx'
 import GeneralCustomerRepair from './GeneralCustomerRepair.tsx'
@@ -71,7 +72,27 @@ type ActionHistory = {
   }) => void
 }
 
+/** Counted when the window asks. Without an answer the words around it stand alone. */
+function ResetFigures({ goes, t }: { goes: readonly ResetFigure[]; t?: Translate }) {
+  const [figures, setFigures] = useState<ResetFigureCounts | null>(null)
+  useEffect(() => {
+    let live = true
+    void (getResetApi() as SectionResetApi).getResetFigures?.().then((answer) => { if (live) setFigures(answer?.figures || null) }, () => {})
+    return () => { live = false }
+  }, [])
+  if (!figures) return null
+  const word = (key: string, fallback: string) => t?.(key, fallback) || fallback
+  const { gone, kept } = resetFigureLines(figures, goes, word)
+  return (
+    <div data-reset-figures="true" className="mt-2 space-y-0.5 text-xs">
+      {gone ? <p className="font-semibold">{gone}</p> : null}
+      {kept ? <p>{word('reset_kept', 'Kept')}: {kept}</p> : null}
+    </div>
+  )
+}
+
 type ConfirmResetProps = {
+  goes?: readonly ResetFigure[]
   allowed?: boolean
   title: string
   description: string
@@ -103,6 +124,7 @@ type ResetPanelProps = {
 
 type ResetOption = {
   id: ResetMode
+  goes: readonly ResetFigure[]
   label: string
   desc: string
   deleted: string
@@ -136,6 +158,7 @@ function ConfirmReset({
   description,
   whatDeleted,
   whatKept,
+  goes,
   confirmWord,
   onConfirm,
   requirePassword = false,
@@ -213,6 +236,7 @@ function ConfirmReset({
               {whatHeader || T('reset_will_delete', 'This will permanently delete:')}
             </p>
             <p className="text-xs">{whatDeleted}</p>
+            {goes ? <ResetFigures goes={goes} t={t} /> : null}
           </div>
           <div className="flex gap-3">
             <button onClick={() => { setAcknowledged(true); setStep(2) }} className={`rounded-lg px-4 py-2 text-sm text-white ${btnCls}`}>{T('reset_yes_continue', 'Yes, continue')}</button>
@@ -381,6 +405,7 @@ function ResetData({ actionHistory = null }: ResetPanelProps) {
   const MODES: ResetOption[] = [
     {
       id: 'sales',
+      goes: ['sales', 'returns'],
       label: T('reset_sales_label', 'Sales Only Reset'),
       desc: T('reset_sales_desc', 'Deletes all sales and returns history and zeros all stock quantities. Products, customers, and suppliers are kept.'),
       deleted: T('reset_sales_deleted', 'All sales, all returns, all inventory movements, all stock quantities (zeroed)'),
@@ -390,6 +415,7 @@ function ResetData({ actionHistory = null }: ResetPanelProps) {
     },
     {
       id: 'all',
+      goes: ['sales', 'returns', 'products', 'customers', 'suppliers'],
       label: T('reset_all_label', 'Full Data Reset'),
       desc: T('reset_all_desc', 'Deletes everything: sales, returns, products, customers, suppliers, stock movements. Settings, users, and branches are kept.'),
       deleted: T('reset_all_deleted', 'All sales, returns, products, stock, stock counts, customers, suppliers, customer debts, supplier invoices, delivery contacts, inventory movements'),
@@ -481,6 +507,7 @@ function ResetData({ actionHistory = null }: ResetPanelProps) {
         description={selected.desc}
         whatDeleted={selected.deleted}
         whatKept={selected.kept}
+        goes={selected.goes}
         confirmWord={selected.word}
         onConfirm={doReset}
         requirePassword
@@ -518,6 +545,7 @@ type PageResetOptionId = Extract<ResetMode, 'products'> | SectionMode
 type PageResetOption = Omit<ResetOption, 'id'> & { id: PageResetOptionId; kind: PageResetKind }
 
 type SectionResetApi = {
+  getResetFigures?: () => Promise<{ figures?: ResetFigureCounts } | null>
   resetSection?: (section: SectionMode, confirmation: ResetConfirmation & { currentPassword: string }) => Promise<ResetApiResult>
 }
 
@@ -546,6 +574,7 @@ function SectionReset({ actionHistory = null }: ResetPanelProps) {
   const SECTIONS: PageResetOption[] = [
     {
       id: 'products',
+      goes: productToggles.includeSales ? ['products', 'sales', 'returns'] : ['products'],
       kind: 'data',
       label: T('reset_products_label', 'Products Only Reset'),
       desc: T('reset_products_desc', 'Deletes all products, their received dates, branch stock, and image links. Stored image files are kept by default; choose below only if you also want to permanently delete them. Sales, returns, movements, customers, and suppliers are kept by default. Takes a fresh backup first.'),
@@ -556,6 +585,7 @@ function SectionReset({ actionHistory = null }: ResetPanelProps) {
     },
     {
       id: 'customers',
+      goes: ['customers'],
       kind: 'section',
       label: T('reset_customers_label', 'Customers'),
       desc: T('reset_customers_desc', 'Deletes all customers. Their past sales and returns keep their own record of the name/phone/address, so old receipts and history still read fine. Takes a fresh backup first.'),
@@ -566,6 +596,7 @@ function SectionReset({ actionHistory = null }: ResetPanelProps) {
     },
     {
       id: 'suppliers',
+      goes: ['suppliers'],
       kind: 'section',
       label: T('reset_suppliers_label', 'Suppliers'),
       desc: T('reset_suppliers_desc', 'Deletes all suppliers. Past returns keep their own record of the supplier name, so old history still reads fine. Takes a fresh backup first.'),
@@ -576,6 +607,7 @@ function SectionReset({ actionHistory = null }: ResetPanelProps) {
     },
     {
       id: 'delivery_contacts',
+      goes: ['delivery_contacts'],
       kind: 'section',
       label: T('reset_delivery_contacts_label', 'Delivery Contacts'),
       desc: T('reset_delivery_contacts_desc', 'Deletes delivery contacts that no sale or fee names. Drivers on sales or fees stay. Takes a fresh backup first.'),
@@ -685,6 +717,7 @@ function SectionReset({ actionHistory = null }: ResetPanelProps) {
         description={selected.desc}
         whatDeleted={whatDeleted}
         whatKept={whatKept}
+        goes={selected.goes}
         confirmWord={selected.word}
         onConfirm={doReset}
         requirePassword
@@ -791,6 +824,7 @@ function FactoryReset({ actionHistory = null }: ResetPanelProps) {
               <li>{T('factory_item5', 'All settings and audit logs')}</li>
               <li>{T('factory_item6', 'All uploaded images')}</li>
             </ul>
+            <ResetFigures goes={['sales', 'returns', 'products', 'customers', 'suppliers', 'fees']} t={t} />
           </div>
           <div className="flex gap-3">
             <button onClick={() => { setAcknowledged(true); setStep(2) }} className="rounded-lg bg-red-700 px-4 py-2 text-sm font-bold text-white hover:bg-red-800">{T('yes_continue', 'Yes, I understand - continue')}</button>

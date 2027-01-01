@@ -1,6 +1,7 @@
 import Sentences from '../shared/Sentences.tsx'
 import type { ChangeEvent, ComponentProps, ComponentType, ReactNode } from 'react'
 import { lazyRetry } from '../../utils/lazyImport.ts'
+import { loadErrorClass, pausedUntilOf, readBudgetSentence } from '../../api/readBudgetShed.ts'
 import { fmtDateTime24, parseServerTimestampMs } from '../../utils/formatters.ts'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import CheckSquare from 'lucide-react/dist/esm/icons/check-square.js'
@@ -669,6 +670,7 @@ export default function FilesPage() {
   const [totalFiles, setTotalFiles] = useState(0)
   const [physicalStorage, setPhysicalStorage] = useState<NonNullable<FilesResponse['physicalStorage']> | null>(null)
   const [loadingFiles, setLoadingFiles] = useState(true)
+  const [filesError, setFilesError] = useState('')
   // A write changes physical usage even when the next accepted list request
   // is a search. Keep this latch until an accepted metadata response arrives;
   // a stale/search response must never acknowledge the refresh for us.
@@ -921,13 +923,19 @@ export default function FilesPage() {
         storageMetaRefreshNeededRef.current = false
       }
       filesLoadedOnceRef.current = true
+      setFilesError('')
       setSelectedAssetIds((current) => {
         const validIds = new Set(nextFiles.map(logicalAssetKey))
         return new Set([...current].filter((id) => validIds.has(id)))
       })
     } catch (error) {
       if (!isTrackedRequestCurrent(fileLoadRequestRef, requestId)) return
-      notify(getErrorMessage(error, tr('files_load_failed', 'Failed to load files', 'មិនអាចផ្ទុកឯកសារបានទេ')), 'error')
+      const pausedUntil = pausedUntilOf(error)
+      const said = pausedUntil ? readBudgetSentence(tr('read_budget_paused', 'Paused until {time}'), pausedUntil)
+        : getErrorMessage(error, tr('files_load_failed', 'Failed to load files', 'មិនអាចផ្ទុកឯកសារបានទេ'))
+      // Files that were never read are not "no files": the page says so in their place.
+      if (filesLoadedOnceRef.current) notify(said, 'error')
+      else setFilesError(said)
     } finally {
       if (isTrackedRequestCurrent(fileLoadRequestRef, requestId)) setLoadingFiles(false)
     }
@@ -1725,7 +1733,8 @@ export default function FilesPage() {
               ))}
             </div>
           ) : null}
-          {!loadingFiles && !shownFiles.length ? <div className="card px-4 py-10 text-center text-sm text-slate-500">{tr('no_files_yet', 'No files yet.')}</div> : null}
+          {!loadingFiles && filesError ? <p role="alert" className={loadErrorClass(filesError)}>{filesError}</p>
+            : !loadingFiles && !shownFiles.length ? <div className="card px-4 py-10 text-center text-sm text-slate-500">{tr('no_files_yet', 'No files yet.')}</div> : null}
 
           {shownFiles.length ? (
             <div className={FILE_GRID_CLASS}>

@@ -134,7 +134,7 @@ await check('an old sign-in, no connection, too many tries and the pause each sa
   assert.match(old.words(), /This sign-in has ended\. Press the button again\./)
   assert.deepEqual([polls(old), old.adopted()], [2, 0], 'a dropped connection is not an answer')
   await old.unmount()
-  for (const [error, words] of [[refusal(429, 'rate_limited'), /Too many tries\. Wait one minute\./], [refusal(503, 'portal_telegram_paused'), /paused until 07:00/], [refusal(500), /Something went wrong/]] as const) {
+  for (const [error, words] of [[refusal(429, 'rate_limited'), /Too many tries\. Wait one minute\./], [refusal(429, 'request_rate_limited'), /The website is busy\. Try again in one minute\./], [refusal(503, 'portal_telegram_paused'), /paused until 07:00/], [refusal(500), /Something went wrong/]] as const) {
     const sheet = await open({ start: () => { throw error } })
     await sheet.press('Continue with Telegram')
     assert.match(sheet.words(), words)

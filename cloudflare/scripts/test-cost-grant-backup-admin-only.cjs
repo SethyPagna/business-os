@@ -21,6 +21,8 @@ function load(file) {
   new Function('require', 'module', 'exports', code)(name => {
     if (name === '../lib/auth') return { ...load(path.join(root, 'lib/auth.ts')), requireAuth: async (c, next) => { c.set('user', user); return next() } }
     if (name === '../lib/db' || name === './db') return { ...load(path.join(root, 'lib/db.ts')), getDb: () => { dbOpens++; return tripwireDb } }
+    // The tripwire refuses the audit row too, and the shop is told of that (lib/audit.ts) after the answer: a call of its own, not the refusal's.
+    if (name === './systemAlarm') return { raiseSystemAlarmLater: async () => undefined }
     if (name.startsWith('.')) return load(path.resolve(path.dirname(file), name.endsWith('.ts') ? name : name + '.ts'))
     return require(name)
   }, mod, mod.exports)

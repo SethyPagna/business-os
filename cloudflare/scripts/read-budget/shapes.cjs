@@ -206,7 +206,7 @@ function getEntries(ctx) {
     ['review for me, a page', '/api/review?scope=for_me&page=1'], ['review/mine a page', '/api/review/mine?page=1'], ['review/waiting-count', '/api/review/waiting-count'], ['sales/discount-approvers', '/api/sales/discount-approvers'],
     ['action-history', '/api/action-history?page=1&pageSize=20'], ['action-history/movements/:id/revert-preview', '/api/action-history/movements/1/revert-preview'], ['action-history/:id/details', '/api/action-history/1/details'],
     ['system/audit-logs (Records)', '/api/system/audit-logs?page=1&pageSize=50'], ['system/audit-logs entity filter', '/api/system/audit-logs?page=1&pageSize=50&entity=sale&entityId=100005'],
-    ['system/legacy-deleted-sales', '/api/system/legacy-deleted-sales'], ['system/integration-doctor', '/api/system/integration-doctor'], ['system/data-path', '/api/system/data-path'],
+    ['system/legacy-deleted-sales', '/api/system/legacy-deleted-sales'], ['system/integration-doctor', '/api/system/integration-doctor'], ['system/data-path', '/api/system/data-path'], ['system/reset-figures', '/api/system/reset-figures'],
     ['system/scale-migration/status', '/api/system/scale-migration/status'], ['system/drive-sync/status', '/api/system/drive-sync/status'], ['system/jobs', '/api/system/jobs'], ['system/jobs/:id', '/api/system/jobs/1'],
     ['system/debug/log', '/api/system/debug/log'], ['system/verify-integrity', '/api/system/verify-integrity'],
     // The rest of the integrity walk on the seeded world at the Free chunk sizes (7,000 sales, 7,000 products): each answer's `next` names the following request. The cursors are the 7,000th and 14,000th sale id and the 7,000th product id.

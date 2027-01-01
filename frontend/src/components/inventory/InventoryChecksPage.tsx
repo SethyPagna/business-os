@@ -13,7 +13,7 @@ import Unlock from 'lucide-react/dist/esm/icons/unlock.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import { useApp, type AppContextCoreValue } from '../../app/AppContextCore.tsx'
 import { claimSyncProblemPresentation } from '../../utils/syncProblemLifecycle.ts'
-import { loadErrorClass } from '../../api/readBudgetShed.ts'
+import { loadErrorClass, pausedUntilOf, readBudgetSentence } from '../../api/readBudgetShed.ts'
 import { captureActorReadScope, captureActorWriteIdentity, isActorReadScopeCurrent, isActorWriteIdentityCurrent } from '../../api/actorReadScope.ts'
 import { captureInventoryCheckWriteScope, changeInventoryCheckSession, createInventoryCheckSession, readInventoryCheckHistory, readInventoryCheckList, readInventoryCheckLots, readInventoryCheckOverlay, readInventoryCheckProducts, readInventoryCheckSession, readInventoryCheckSessions, saveInventoryCheckObservation, submitInventoryCheckCounts, type InventoryCheckApproval, type InventoryCheckSession, type InventoryCheckSessionItem, type InventoryCheckTask } from '../../api/inventoryChecksTransport.ts'
 import type { QueryParams } from '../../api/query.ts'
@@ -704,7 +704,9 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
         }
         // A task view says what the server said about the task (it no longer exists, or this account may not work tasks), in that refusal's own sentence; any other failure is the generic line.
         const taskSentence = publish() && taskView && typeof refusal?.code === 'string' && refusal.code.startsWith('inventory_check_task') ? await knownRefusal(cause) : undefined
-        if (publish()) setError(taskSentence ? tr(taskSentence.key, taskSentence.fallback) : tr('inventory_check_load_failed', 'Inventory not loaded. Try again.'))
+        const pausedUntil = pausedUntilOf(cause)
+        if (publish()) setError(pausedUntil ? readBudgetSentence(tr('read_budget_paused', 'Paused until {time}'), pausedUntil)
+          : taskSentence ? tr(taskSentence.key, taskSentence.fallback) : tr('inventory_check_load_failed', 'Inventory not loaded. Try again.'))
       } finally { if (publish()) setLoading(false) }
     }
     void load()

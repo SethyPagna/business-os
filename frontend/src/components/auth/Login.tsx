@@ -475,6 +475,17 @@ export default function Login() {
       try {
         remembered = JSON.parse(localStorage.getItem(STORAGE_KEYS.ORGANIZATION) || 'null') as OrganizationMatch | null
       } catch (_) {}
+      const rememberedUsable = remembered && (remembered.public_id || remembered.slug || remembered.id)
+        ? remembered
+        : null
+      const choose = (shop: OrganizationMatch) => {
+        setOrganizationSearch(shop.name || shop.slug || '')
+        setOrganizationId(shop.public_id || shop.slug || '')
+        setOrganizationMatches([shop])
+        setOrganizationExpanded(false)
+      }
+      // The shop of the last sign-in is enough to sign in again, so a slow, refused or failed lookup stops nobody. An answer of the server wins.
+      if (rememberedUsable) choose(rememberedUsable)
       try {
         const boot = await withLoaderTimeout(
           () => authApi.getOrganizationBootstrap?.(),
@@ -482,24 +493,18 @@ export default function Login() {
         )
         if (!isTrackedRequestCurrent(organizationBootstrapRequestRef, requestId)) return
         const serverOrg = boot?.organization || null
-        const rememberedUsable = remembered && (remembered.public_id || remembered.slug || remembered.id)
-          ? remembered
-          : null
         const fallbackOrg = serverOrg && !boot?.organizationCreationEnabled
           ? serverOrg
           : (rememberedUsable || serverOrg || null)
         if (fallbackOrg) {
-          setOrganizationSearch(fallbackOrg.name || fallbackOrg.slug || '')
-          setOrganizationId(fallbackOrg.public_id || fallbackOrg.slug || '')
-          setOrganizationMatches(fallbackOrg ? [fallbackOrg] : [])
-          setOrganizationExpanded(false)
+          choose(fallbackOrg)
           rememberOrganization(fallbackOrg)
           if (boot?.organization && !boot.organizationCreationEnabled) {
             setOrganizationLocked(true)
           }
         }
       } catch (_) {
-        if (isTrackedRequestCurrent(organizationBootstrapRequestRef, requestId)) {
+        if (!rememberedUsable && isTrackedRequestCurrent(organizationBootstrapRequestRef, requestId)) {
           setOrganizationBootstrapFailed(true)
           setOrganizationExpanded(true)
         }
@@ -1153,7 +1158,7 @@ export default function Login() {
                     className="shrink-0 text-[11px] font-semibold text-primary-700 hover:text-primary-800 dark:text-primary-300"
                     onClick={() => setOrganizationExpanded(true)}
                   >
-                    {tr('change', 'Change')}
+                    {tr('transfer_change_product', 'Change')}
                   </button>
                 ) : null}
               </div>

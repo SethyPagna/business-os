@@ -412,9 +412,26 @@ async function main() {
     assert.equal(sent.length, 2); assert.match(sent[1].text, /Import/); assert.equal(dead.acked, 1)
   })
 
+  await check('a line of the Audit Log that cannot be written: the change stands, the shop is told once an hour', async () => {
+    const env = newEnv(), one = isolate()
+    const { audit, auditRefusalOnce } = one.load('lib/audit.ts')
+    await audit(env, null, 'Synthetic', 'update', 'product', 1, { name: 'x' })
+    assert.equal(sent.length, 0, 'a line that was written says nothing')
+    const refuse = (words) => rawDb.exec(`CREATE TRIGGER fixture_audit_refuses BEFORE INSERT ON audit_logs BEGIN SELECT RAISE(ABORT, '${words}'); END`)
+    refuse('Your account has exceeded D1_s free tier daily row write limit')
+    try { await auditRefusalOnce(env, null, 'Synthetic', '/api/system/factory-reset', 'incorrect_password') } finally { rawDb.exec('DROP TRIGGER fixture_audit_refuses') }
+    assert.equal(sent.length, 0, 'the daily limit has its own message, and a refusal changed nothing')
+    refuse('fixture')
+    try {
+      for (let i = 0; i < 3; i += 1) await audit(env, null, 'Synthetic', 'update', 'product', 1, { name: 'x' })
+      await auditRefusalOnce(env, null, 'Synthetic', '/api/system/reset-data', 'incorrect_password')
+    } finally { rawDb.exec('DROP TRIGGER fixture_audit_refuses') }
+    assert.equal(sent.length, 1); assert.match(sent[0].text, /Audit Log/); assert.match(sent[0].text, KHMER)
+  })
+
   await check('every message is in both languages, short, and has no blank line', async () => {
     const { formatSystemAlarm } = isolate().load('lib/telegram.ts')
-    const jobs = ['backup', 'backup-settings', 'drive-copy', 'import', 'bulk-delete', 'pictures', 'cleanup', 'daily-totals'].map((job) => ({ kind: 'job', job }))
+    const jobs = ['backup', 'backup-settings', 'drive-copy', 'import', 'bulk-delete', 'pictures', 'cleanup', 'daily-totals', 'audit-log'].map((job) => ({ kind: 'job', job }))
     const areas = [...fs.readFileSync(path.join(SRC, 'index.ts'), 'utf8').matchAll(/late\('\/api\/([a-z-]+)/g)].map((match) => isolate().alarm.alarmArea(`/api/${match[1]}`)).filter(Boolean)
     assert.ok(new Set(areas).size >= 14, 'the parts are read from the real addresses')
     for (const alarm of [...jobs, ...areas.map((area) => ({ kind: 'server-errors', count: 5, area })), { kind: 'server-errors', count: 9, area: null }, { kind: 'limit', what: 'cache', zone: 'warn', percent: 70.4, day: '2026-12-27' }, { kind: 'database-limit', daily: true }, { kind: 'database-limit', daily: false }, { kind: 'database-unreachable' }]) {

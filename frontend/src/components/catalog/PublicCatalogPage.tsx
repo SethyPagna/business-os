@@ -35,7 +35,7 @@ import { normalizeGoogleMapsEmbed } from './portalEditorUtils.ts'
 import { portalScrollBehavior } from './portalMotion.ts'
 import { resolveCatalogAssetUrl } from './catalogAssetUrls'
 import { usePortalBucket, usePortalWishlist, formatPortalBucketText, downloadPortalBucketFile } from './portalBucket.ts'
-import { usePortalAccount } from './portalAccount.ts'
+import { isWebsiteBusy, usePortalAccount, websiteBusyText } from './portalAccount.ts'
 import PortalListPage from './PortalListPage.tsx'
 import type { PortalListSegment } from './PortalListPage.tsx'
 import { usePortalListImages } from './portalListImages.ts'
@@ -495,6 +495,7 @@ export default function PublicCatalogPage() {
   const [config, setConfig] = useState<PortalConfig>(() => ({ ...DEFAULT_PUBLIC_CONFIG, ...paintConfigRef.current }) as PortalConfig)
   const [realConfigInHand, setRealConfigInHand] = useState(() => paintConfigRef.current !== null)
   const [loadFailed, setLoadFailed] = useState(false)
+  const [websiteBusy, setWebsiteBusy] = useState(false)
   const [productsFailed, setProductsFailed] = useState(false)
   const [tabContentMounted, setTabContentMounted] = useState(false)
   const markTabContentMounted = useCallback(() => setTabContentMounted(true), [])
@@ -873,13 +874,15 @@ export default function PublicCatalogPage() {
         skipNextProductSearchRef.current = bootstrapMatchesViewer
         setLoading(false)
       },
-      onBootstrapFailed: () => {
+      onBootstrapFailed: (error) => {
+        setWebsiteBusy(isWebsiteBusy(error))
         // The follow-up product search decides the grid; a grid already on
         // screen (pull-to-refresh) keeps showing with the failure above it.
         if (products.length > 0) setProductsFailed(true)
         setLoading(false)
       },
-      onFailed: () => {
+      onFailed: (error) => {
+        setWebsiteBusy(isWebsiteBusy(error))
         setLoadFailed(true)
         setLoading(false)
       },
@@ -988,9 +991,10 @@ export default function PublicCatalogPage() {
         }
         setProductsFailed(false)
       })
-      .catch(() => {
+      .catch((error) => {
         if (!aliveRef.current || !isTrackedRequestCurrent(productRequestRef, requestId)) return
         setAwaitingViewerSizedProducts(false)
+        setWebsiteBusy(isWebsiteBusy(error))
         setProductsFailed(true)
       })
       .finally(() => {
@@ -1138,7 +1142,7 @@ export default function PublicCatalogPage() {
         }
         setAssistantError(code === 'portal_ai_budget_exhausted'
           ? copy('assistantDailyLimit', 'The assistant has reached today\'s limit. Please try again tomorrow.', 'ជំនួយការបានដល់ចំនួនកំណត់សម្រាប់ថ្ងៃនេះហើយ។ សូមព្យាយាមម្តងទៀតនៅថ្ងៃស្អែក។')
-          : getErrorMessage(error, 'AI assistant failed'))
+          : isWebsiteBusy(error) ? websiteBusyText(copy) : getErrorMessage(error, 'AI assistant failed'))
       })
       .finally(() => setAssistantLoading(false))
   }
@@ -1280,7 +1284,7 @@ export default function PublicCatalogPage() {
   }
 
   const storefrontSkeleton = <PublicStorefrontSkeleton label={copy('loadingPortal', 'Loading website...')} />
-  const loadFailedText = copy('portalLoadFailed', "We couldn't open the shop. Check your connection and try again.", 'យើងមិនអាចបើកហាងបានទេ។ សូមពិនិត្យការតភ្ជាប់អ៊ីនធឺណិត ហើយព្យាយាមម្ដងទៀត។')
+  const loadFailedText = websiteBusy ? websiteBusyText(copy) : copy('portalLoadFailed', "We couldn't open the shop. Check your connection and try again.", 'យើងមិនអាចបើកហាងបានទេ។ សូមពិនិត្យការតភ្ជាប់អ៊ីនធឺណិត ហើយព្យាយាមម្ដងទៀត។')
   const loadFailedPanel = (
     <div role="alert" data-portal-load-failed="true" className="mx-auto my-8 flex max-w-md flex-col items-center gap-4 rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm leading-6 text-slate-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200">
       <p><Sentences text={loadFailedText} /></p>

@@ -272,6 +272,14 @@ export const ENTITY_RECORDS_ADAPTER: RecordsAdapter = {
  * Title Case beats a key nobody translated.
  */
 const ENTITY_FIELD_LABEL_KEYS: Record<string, [string, string]> = {
+  // What a reset deleted (routes/system.ts figuresGone).
+  sales: ['sales', 'Sales'],
+  returns: ['returns', 'Returns'],
+  products: ['products', 'Products'],
+  customers: ['customers', 'Customers'],
+  suppliers: ['suppliers', 'Suppliers'],
+  delivery_contacts: ['reset_delivery_contacts_label', 'Delivery Contacts'],
+  fees: ['fees', 'Expenses'],
   name: ['name', 'Name'],
   // Products an Undo or Redo left out, on its own line (cloudflare/src/routes/actionHistory.ts).
   kept: ['audit_field_kept', 'Left as they were'],
