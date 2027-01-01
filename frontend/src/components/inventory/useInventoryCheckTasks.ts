@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { approveInventoryCheckCount, approveInventoryCheckTask, closeInventoryCheckTask, issueInventoryCheckTask, pickupInventoryCheckTask, readInventoryCheckTasks, recountInventoryCheckTask, releaseInventoryCheckTask, type InventoryCheckListScope, type InventoryCheckTask, type InventoryCheckTaskScope, type InventoryCheckTasksAnswer, type InventoryCheckWriteScope } from '../../api/inventoryChecksTransport.ts'
+import { approveInventoryCheckCount, approveInventoryCheckTask, closeInventoryCheckTask, issueInventoryCheckTask, pickupInventoryCheckTask, readInventoryCheckTasks, recountInventoryCheckCount, recountInventoryCheckTask, releaseInventoryCheckTask, type InventoryCheckListScope, type InventoryCheckTask, type InventoryCheckTaskScope, type InventoryCheckTasksAnswer, type InventoryCheckWriteScope } from '../../api/inventoryChecksTransport.ts'
 import { createClientRequestId } from '../../api/requestIds.ts'
 import { startVisibleInterval } from '../../utils/visibilityPolling.ts'
 import type { ConfirmRequest } from '../shared/useConfirmDialog.tsx'
@@ -186,15 +186,17 @@ export function useInventoryCheckTasks(args: Args) {
     return outcome
   }
   /** Hand a sent count back for a recount. `ask` answers why (null goes back); a retry after an unknown outcome sends the same words under the same request id. */
-  async function recount(task: InventoryCheckTask, ask: () => Promise<string | null>): Promise<TaskOutcome> {
-    const attemptKey = `recount:${task.id}`
+  const recount = (task: InventoryCheckTask, ask: () => Promise<string | null>) => handBack(`recount:${task.id}`, ask, (id, reason) => recountInventoryCheckTask(args.writeScope, task.id, id, reason))
+  /** The same for a count made without a task. */
+  const recountCount = (sessionId: string, ask: () => Promise<string | null>) => handBack(`recount-count:${sessionId}`, ask, (id, reason) => recountInventoryCheckCount(args.writeScope, sessionId, id, reason))
+  async function handBack(attemptKey: string, ask: () => Promise<string | null>, send: (requestId: string, reason: string) => Promise<unknown>): Promise<TaskOutcome> {
     let reason = attempts.current.get(attemptKey)?.reason
     if (reason === undefined) {
       const answer = await ask()
       if (answer === null || !live.current || !args.current()) return { kind: 'cancelled' }
       reason = answer
     }
-    const outcome = await perform(attemptKey, null, undefined, attempt => recountInventoryCheckTask(args.writeScope, task.id, attempt.requestId, attempt.reason!), () => ({ reason }))
+    const outcome = await perform(attemptKey, null, undefined, attempt => send(attempt.requestId, attempt.reason!), () => ({ reason }))
     if (outcome.kind === 'done' || (outcome.kind === 'refused' && outcome.code !== 'offline')) void refresh()
     return outcome
   }
@@ -213,5 +215,5 @@ export function useInventoryCheckTasks(args: Args) {
     if (outcome.kind === 'done' || (outcome.kind === 'refused' && outcome.code !== 'offline')) void refresh()
     return outcome
   }
-  return { closedPage, setClosedPage, board: drawnFor.current === `${boundary}:${listed}` ? board : held.get(key) ?? null, loading, failed, answered, refusal, off, handedBack, busy, retrying, refresh, issue, pickup, release, recount, close, approve, approveCount }
+  return { closedPage, setClosedPage, board: drawnFor.current === `${boundary}:${listed}` ? board : held.get(key) ?? null, loading, failed, answered, refusal, off, handedBack, busy, retrying, refresh, issue, pickup, release, recount, recountCount, close, approve, approveCount }
 }

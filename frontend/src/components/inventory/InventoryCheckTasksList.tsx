@@ -95,8 +95,8 @@ export function TaskPicker({ name, mine, t, className = '' }: { name: string; mi
 }
 
 const MORE_CLASS = 'inline-flex h-11 min-h-11 w-11 shrink-0 items-center justify-center rounded-lg border-0 bg-transparent text-gray-600 hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 lg:h-10 lg:min-h-10 lg:w-10 dark:text-gray-300 dark:hover:bg-zinc-800'
-const MAIN_CLASS = 'btn-primary inline-flex min-h-11 shrink-0 items-center gap-1 px-3 text-xs aria-disabled:cursor-not-allowed aria-disabled:opacity-50 lg:min-h-10'
-const SECOND_CLASS = 'btn-secondary inline-flex min-h-11 shrink-0 items-center gap-1 px-3 text-xs disabled:opacity-50 lg:min-h-10'
+const MAIN_CLASS = 'btn-primary inline-flex min-h-11 shrink-0 items-center gap-1 px-3 text-xs max-[389px]:px-2 max-[389px]:[&>svg]:hidden aria-disabled:cursor-not-allowed aria-disabled:opacity-50 lg:min-h-10'
+const SECOND_CLASS = 'btn-secondary inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 px-3 text-xs disabled:opacity-50 lg:min-h-10'
 
 // One row, one card. `!p-0` keeps the density setting's card padding off: the row inside sets its own, or it would grow taller and move the columns from xl.
 // The amber of a waiting row is `!` in the dark theme because main.css gives `.dark .card` its background and border with !important.
@@ -108,6 +108,12 @@ const rowPad = (waiting: boolean) => waiting ? 'pl-2 pr-1' : 'pl-[11px] pr-1'
 export function TaskMoreButton({ task, t, onMore }: { task: Pick<InventoryCheckTask, 'task_no' | 'title' | 'issued_at' | 'selection' | 'total'>; t: Translator; onMore: () => void }) {
   const name = `${label(t, 'more_actions', 'More actions')}: ${taskNumberText(task) || taskName(t, task)}`
   return <button type="button" data-task-action="more" className={MORE_CLASS} aria-label={name} title={name} onClick={event => { event.stopPropagation(); onMore() }}><MoreVertical className="h-5 w-5" aria-hidden="true" /></button>
+}
+
+/** Beside Approve on a narrow phone only the icon fits; the word is its name and tooltip. */
+function HandBackButton({ action, t, busy, iconOnPhone, onPress }: { action: 'recount' | 'release'; t: Translator; busy: boolean; iconOnPhone: boolean; onPress: () => void }) {
+  const handBack = label(t, 'inventory_check_task_release', 'Hand back')
+  return <button type="button" data-task-action={action} className={SECOND_CLASS} disabled={busy} aria-label={handBack} title={handBack} onClick={event => { event.stopPropagation(); onPress() }}><Undo2 className="h-4 w-4" aria-hidden="true" /><span className={iconOnPhone ? 'hidden sm:inline' : undefined}>{handBack}</span></button>
 }
 
 /**
@@ -127,13 +133,11 @@ function TaskRowActions({ task, t, busy, canWork, onApprove, onPickup, onRelease
 }) {
   const blocked = task.approve_blocked === 'own_count'
   const approve = task.can_approve === true || blocked
-  const handBack = label(t, 'inventory_check_task_release', 'Hand back')
-  const back = task.can_recount === true ? { action: 'recount', press: onRecount } : task.can_release && !isWaitingForApproval(task) ? { action: 'release', press: onRelease } : null
+  const back = task.can_recount === true ? { action: 'recount' as const, press: onRecount } : task.can_release && !isWaitingForApproval(task) ? { action: 'release' as const, press: onRelease } : null
   return <span className="inline-flex shrink-0 items-center gap-0.5" data-task-actions>
     {approve ? <button type="button" data-task-action="approve" className={MAIN_CLASS} disabled={busy} aria-disabled={blocked ? true : undefined} onClick={event => { event.stopPropagation(); if (blocked) onMore(); else onApprove() }}><Check className="h-4 w-4" aria-hidden="true" />{label(t, 'inventory_check_task_approve', 'Approve')}</button>
       : task.can_pickup && canWork ? <button type="button" data-task-action="pickup" className={MAIN_CLASS} disabled={busy} onClick={event => { event.stopPropagation(); onPickup() }}><Hand className="h-4 w-4" aria-hidden="true" />{label(t, 'inventory_check_task_pickup', 'Pick up')}</button> : null}
-    {/* Beside Approve on a narrow phone only the icon fits; the word is its name and tooltip. */}
-    {back ? <button type="button" data-task-action={back.action} className={SECOND_CLASS} disabled={busy} aria-label={handBack} title={handBack} onClick={event => { event.stopPropagation(); back.press() }}><Undo2 className="h-4 w-4" aria-hidden="true" /><span className={approve ? 'hidden sm:inline' : undefined}>{handBack}</span></button> : null}
+    {back ? <HandBackButton action={back.action} t={t} busy={busy} iconOnPhone={approve} onPress={back.press} /> : null}
     <TaskMoreButton task={task} t={t} onMore={onMore} />
   </span>
 }
@@ -141,6 +145,9 @@ function TaskRowActions({ task, t, busy, canWork, onApprove, onPickup, onRelease
 /** Whether this viewer may approve the waiting count now. */
 // A count with a stock approval is approved inside the count, where its lines are: the plain approve would leave that approval pending.
 export const countApprovable = (count: InventoryCheckSession) => countWaiting(count) && !count.approval && count.review?.can_approve === true
+
+/** Whether this viewer may hand the waiting count back; not once an approval has set stock from it. */
+export const countRecountable = ({ approval, review }: { approval?: InventoryCheckSession['approval'] | null; review?: InventoryCheckSession['review'] }) => countWaiting({ approval: approval ?? undefined, review }) && !approval?.applied && review?.can_recount === true
 
 type Entry = { kind: 'task'; task: InventoryCheckTask } | { kind: 'count'; count: InventoryCheckSession } | { kind: 'failed' }
 const closedAt = (entry: Entry) => entry.kind === 'task' ? entry.task.closed_at ?? entry.task.issued_at : entry.kind === 'count' ? entry.count.closed_at ?? entry.count.updated_at : ''
@@ -174,7 +181,7 @@ function mergedEntries(tasks: readonly InventoryCheckTask[], counts?: OutsideCou
 const RowBranch = ({ name }: { name?: string }) => name ? <span data-row-branch className="ml-auto min-w-0 max-w-[7rem] truncate pl-1 text-[11px] font-normal leading-relaxed text-gray-500 dark:text-gray-400">{name}</span> : null
 
 /** A count made outside a task: the task row's design, with "Count" in the number's place. */
-function CountRow({ count, t, busy, branch, onOpen, onApprove }: { count: InventoryCheckSession; t: Translator; busy: boolean; branch?: string; onOpen: () => void; onApprove: () => void }) {
+function CountRow({ count, t, busy, branch, onOpen, onApprove, onRecount }: { count: InventoryCheckSession; t: Translator; busy: boolean; branch?: string; onOpen: () => void; onApprove: () => void; onRecount: () => void }) {
   const waiting = countWaiting(count)
   const word = label(t, 'inventory_check_count', 'Count')
   const name = [word, fmtDate(count.started_at)].join(' · ')
@@ -182,7 +189,7 @@ function CountRow({ count, t, busy, branch, onOpen, onApprove }: { count: Invent
   const progress = count.progress
   const checked = progress ? Math.min(progress.total, progress.done + progress.issue) : 0
   return <li data-inventory-check-count={count.id} data-task-status={count.status} data-task-attention={waiting ? '' : undefined} className={cardClass(waiting)}>
-    <div data-task-open className={`flex w-full min-w-0 cursor-pointer flex-wrap items-center gap-x-2 gap-y-0.5 py-[3px] text-left text-xs ${rowPad(waiting)}`} onClick={onOpen}>
+    <div data-task-open className={`flex w-full min-w-0 cursor-pointer flex-wrap items-center gap-x-2 gap-y-0.5 max-[389px]:gap-x-1.5 py-[3px] text-left text-xs ${rowPad(waiting)}`} onClick={onOpen}>
       <span className="shrink-0 xl:w-14"><span data-count-word className="inline-flex shrink-0 items-center rounded bg-gray-100 px-1.5 py-0.5 text-[11px] font-semibold leading-relaxed text-gray-700 dark:bg-zinc-800 dark:text-gray-200">{word}</span></span>
       <span className="shrink-0 xl:w-28"><TaskStateChip task={waiting ? { status: 'open', approval_state: 'waiting' } : { status: count.status, approval_state: null }} t={t} /></span>
       <button type="button" data-task-name title={name} aria-label={name} className="flex min-h-11 min-w-0 flex-1 items-center border-0 bg-transparent p-0 text-left text-xs lg:min-h-10">
@@ -193,6 +200,7 @@ function CountRow({ count, t, busy, branch, onOpen, onApprove }: { count: Invent
       </button>
       <span className="shrink-0 xl:order-last xl:flex xl:w-60 xl:justify-end"><span className="inline-flex shrink-0 items-center gap-0.5" data-task-actions>
         {countApprovable(count) ? <button type="button" data-task-action="approve" className={MAIN_CLASS} disabled={busy} onClick={event => { event.stopPropagation(); onApprove() }}><Check className="h-4 w-4" aria-hidden="true" />{label(t, 'inventory_check_task_approve', 'Approve')}</button> : null}
+        {countRecountable(count) ? <HandBackButton action="recount" t={t} busy={busy} iconOnPhone={countApprovable(count)} onPress={onRecount} /> : null}
         <button type="button" data-task-action="more" className={MORE_CLASS} aria-label={more} title={more} onClick={event => { event.stopPropagation(); onOpen() }}><MoreVertical className="h-5 w-5" aria-hidden="true" /></button>
       </span></span>
       <div className="flex min-w-0 basis-full flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] leading-relaxed text-gray-600 xl:contents xl:text-xs dark:text-gray-300">
@@ -206,7 +214,7 @@ function CountRow({ count, t, busy, branch, onOpen, onApprove }: { count: Invent
   </li>
 }
 
-export default function InventoryCheckTasksList({ board, t, canWork, busy, onPickup, onApprove, onRelease, onRecount, onDetails, deviceCounts, counts, onCountOpen, onCountApprove, states = '', branchName, countBranch }: {
+export default function InventoryCheckTasksList({ board, t, canWork, busy, onPickup, onApprove, onRelease, onRecount, onDetails, deviceCounts, counts, onCountOpen, onCountApprove, onCountRecount, states = '', branchName, countBranch }: {
   /** The chosen list states, a comma list ('' is All). */
   states?: string
   /** Given when several branches are shown: the name of each row's branch. */
@@ -231,6 +239,7 @@ export default function InventoryCheckTasksList({ board, t, canWork, busy, onPic
   counts?: OutsideCounts | null
   onCountOpen?: (count: InventoryCheckSession) => void
   onCountApprove?: (count: InventoryCheckSession) => void
+  onCountRecount?: (count: InventoryCheckSession) => void
 }) {
   const entries = listEntries(board.items, counts, states)
   if (!entries.length) {
@@ -243,7 +252,7 @@ export default function InventoryCheckTasksList({ board, t, canWork, busy, onPic
   return <ul className="min-w-0 space-y-2" aria-label={label(t, 'inventory_check_tasks', 'Tasks')} data-inventory-check-tasks>
     {entries.map(entry => {
       if (entry.kind === 'failed') return <li key="counts-failed" data-counts-failed className="min-w-0 py-1"><TasksReadError text={label(t, 'inventory_check_counts_load_failed', 'Counts not loaded. Try again.')} retry={label(t, 'retry', 'Retry')} onRetry={() => counts?.retry()} /></li>
-      if (entry.kind === 'count') return <CountRow key={`count-${entry.count.id}`} count={entry.count} t={t} busy={busy} branch={countBranch?.(entry.count)} onOpen={() => onCountOpen?.(entry.count)} onApprove={() => onCountApprove?.(entry.count)} />
+      if (entry.kind === 'count') return <CountRow key={`count-${entry.count.id}`} count={entry.count} t={t} busy={busy} branch={countBranch?.(entry.count)} onOpen={() => onCountOpen?.(entry.count)} onApprove={() => onCountApprove?.(entry.count)} onRecount={() => onCountRecount?.(entry.count)} />
       const task = entry.task
       const name = taskName(t, task)
       const number = taskNumberText(task)
@@ -255,7 +264,7 @@ export default function InventoryCheckTasksList({ board, t, canWork, busy, onPic
       const reopened = task.reopened
       return <li key={task.id} data-inventory-check-task={task.id} data-task-status={task.status} data-task-mine={task.mine ? '' : undefined} data-task-attention={attention ? '' : undefined} className={cardClass(attention)}>
         {/* The whole row opens the task's sheet (a tap anywhere). The name is a real button (on a phone it is the free space between the state and the action), so the keyboard and screen readers have a control named by the task. */}
-        <div data-task-open className={`flex w-full min-w-0 cursor-pointer flex-wrap items-center gap-x-2 gap-y-0.5 py-[3px] text-left text-xs ${rowPad(attention)}`} onClick={() => onDetails(task)}>
+        <div data-task-open className={`flex w-full min-w-0 cursor-pointer flex-wrap items-center gap-x-2 gap-y-0.5 max-[389px]:gap-x-1.5 py-[3px] text-left text-xs ${rowPad(attention)}`} onClick={() => onDetails(task)}>
           {number ? <span className="shrink-0 xl:w-14"><TaskNumber task={task} /></span> : null}
           <span className="shrink-0 xl:w-28"><TaskStateChip task={task} t={t} /></span>
           <button type="button" data-task-name title={name} aria-label={[number, name].filter(Boolean).join(' · ')} className="flex min-h-11 min-w-0 flex-1 items-center border-0 bg-transparent p-0 text-left text-inherit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 xl:basis-20">

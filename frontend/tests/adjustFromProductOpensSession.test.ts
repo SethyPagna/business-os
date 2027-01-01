@@ -49,12 +49,12 @@ function productsDetailOpensSession(source: string): boolean {
 }
 
 // Inventory (the Branches hub products section and its detail): openAdjust
-// opens the same session with the row's product, in Add.
+// opens the same session with the row's product, in Set (owner, 1 Jan 2027: Inventory is for counting; Add and Remove stay in the window).
 function inventoryAdjustOpensSession(source: string): boolean {
   if (!/const openAdjust = \(p: InventoryProduct\) => openFastStockIn\(p\)/.test(source)) return false
   const mount = source.slice(source.indexOf('{showFastStockIn ? ('))
   const modal = jsxBlock(mount, 'FastStockInModal')
-  return /initialProduct=\{fastStockInProduct\}/.test(modal) && /initialMode="add"/.test(modal)
+  return /initialProduct=\{fastStockInProduct\}/.test(modal) && /initialMode="set"/.test(modal) && !/lockMode/.test(modal)
 }
 
 // Branches: a product card's Receive opens the session with the product and

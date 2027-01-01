@@ -1,20 +1,21 @@
 import Check from 'lucide-react/dist/esm/icons/check.js'
 import Eye from 'lucide-react/dist/esm/icons/eye.js'
 import History from 'lucide-react/dist/esm/icons/history.js'
+import Undo2 from 'lucide-react/dist/esm/icons/undo-2.js'
 import type { ReactNode } from 'react'
 import type { InventoryCheckSession } from '../../api/inventoryChecksTransport.ts'
 import { fmtDateTime24 } from '../../utils/formatters.ts'
 import Fold from '../shared/kit/Fold.tsx'
 import Modal from '../shared/Modal.tsx'
-import { countApprovable, TaskStateChip } from './InventoryCheckTasksList.tsx'
+import { countApprovable, countRecountable, TaskStateChip } from './InventoryCheckTasksList.tsx'
 import { countWaiting } from './useInventoryCheckOutsideCounts.ts'
 import { ApprovalChip, approvalChipStatus } from './InventoryCheckSessionsList.tsx'
 
 type Translator = (key: string) => string | null | undefined
 const label = (t: Translator, key: string, fallback: string) => { const value = t(key); return value && value !== key ? value : fallback }
 
-/** The sheet of one count made outside a task: its facts, then Approve, Details (the count itself) and History. */
-export default function InventoryCheckCountDetailsSheet({ count, t, compact, busy, onClose, onOpen, onApprove, onHistory }: {
+/** The sheet of one count made outside a task: its facts, then Approve, Details (the count itself), Hand back and History. */
+export default function InventoryCheckCountDetailsSheet({ count, t, compact, busy, onClose, onOpen, onApprove, onRecount, onHistory }: {
   count: InventoryCheckSession
   t: Translator
   compact: boolean
@@ -22,6 +23,7 @@ export default function InventoryCheckCountDetailsSheet({ count, t, compact, bus
   onClose: () => void
   onOpen: () => void
   onApprove: () => void
+  onRecount: () => void
   onHistory: () => void
 }) {
   const waiting = countWaiting(count)
@@ -45,7 +47,8 @@ export default function InventoryCheckCountDetailsSheet({ count, t, compact, bus
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" data-task-sheet-actions>
       {countApprovable(count) ? button('approve', label(t, 'inventory_check_task_approve', 'Approve'), <Check className={icon} aria-hidden="true" />, onApprove, true) : null}
       {button('details', label(t, 'details', 'Details'), <Eye className={icon} aria-hidden="true" />, onOpen)}
-      {button('history', label(t, 'history', 'History'), <History className={icon} aria-hidden="true" />, onHistory)}
+      {countRecountable(count) ? button('recount', label(t, 'inventory_check_task_release', 'Hand back'), <Undo2 className={icon} aria-hidden="true" />, onRecount) : null}
+      {button('history',label(t, 'history', 'History'), <History className={icon} aria-hidden="true" />, onHistory)}
     </div>
   </div>
   const title = `${label(t, 'inventory_check_count', 'Count')} · ${fmtDateTime24(count.started_at)}`

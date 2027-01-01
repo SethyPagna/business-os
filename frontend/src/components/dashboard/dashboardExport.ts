@@ -100,7 +100,7 @@ export interface DashboardExportContext {
   translateOr: (key: string, fallback: string) => string
   profitLabel: string
   profitLines: LossChartLine[]
-  revenueLine: LossChartLine
+  revenueLines: LossChartLine[]
 }
 
 // Report figures are displayed money: the nearest cent (owner, 24 Sep 2026), not the selling-price round-up.
@@ -464,14 +464,10 @@ export async function exportDashboardPackage(ctx: DashboardExportContext): Promi
       {
         type: 'line',
         title: 'Revenue flow over time',
-        subtitle: 'Gross sales, refunds, and net revenue',
+        subtitle: ctx.revenueLines.some((line) => line.key === 'removal_loss_usd') ? 'Gross sales, refunds, net revenue, and losses (stock removed)' : 'Gross sales, refunds, and net revenue',
         props: {
           data: ctx.chartData,
-          lines: [
-            { key: 'gross_sales_usd', color: '#0891b2', label: ctx.grossSalesLabel },
-            { key: 'refund_usd', color: '#f97316', label: ctx.refundsLabel },
-            ctx.revenueLine,
-          ],
+          lines: ctx.revenueLines,
         },
       },
       ...(ctx.chartData.some((row) => typeof row.profit_usd === 'number') ? [{

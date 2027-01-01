@@ -128,7 +128,7 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
     'api/branchTransport.ts': { getBranches: async () => { record('branches'); fail('branches'); return world.branches.map(branch => ({ is_active: 1, ...branch })) } },
     'api/inventoryChecksTransport.ts': {
       captureInventoryCheckWriteScope: (context: unknown, isCurrent: unknown) => ({ context, readScope: {}, writeIdentity: {}, isCurrent }),
-      readInventoryCheckProducts: async (params: Record<string, unknown>) => { record('products-old', params); throw Object.assign(new Error('the older list must not be read'), { status: 500 }) },
+      readInventoryCheckProducts: async (params: Record<string, unknown>) => { record('products-old', params); if (world.failures.olderList) return { items: [], total: 0, page: 1, pageSize: 20, totalPages: 1 }; throw Object.assign(new Error('the older list must not be read'), { status: 500 }) },
       readInventoryCheckList: async (params: Record<string, unknown>) => {
         record('list', params); fail('list')
         if (world.holdList) await world.holdList
@@ -183,6 +183,14 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
         mark(id, { approval_state: null, done: 0, can_approve: false, can_recount: false })
         return { item: { id } }
       },
+      recountInventoryCheckCount: async (_scope: unknown, sessionId: string, requestId: string, reason: string) => {
+        record('recount-count', { sessionId, requestId, reason }); fail('recount-count')
+        // The Worker's answer: the count leaves the list and an open task of the counter stands for it.
+        world.outside.active = world.outside.active.filter(count => count.id !== sessionId)
+        world.board.unshift(task('back', { task_no: 9, picked_up_by: 'dara', can_pickup: false, can_release: true, reopened: { at: '2027-01-01T02:00:00.000Z', reason: 'recount', note: reason } } as never))
+        return { item: { id: 'back' } }
+      },
+      readInventoryCheckSessionUnits: async (id: string) => { record('units', { id }); return { units: (world.details.get(id)?.stock_differences ?? []) } },
       releaseInventoryCheckTask: async (_scope: unknown, id: string, requestId: string) => {
         record('release', { id, requestId }); fail('release')
         mark(id, { picked_up_by: null, mine: false, can_pickup: true, can_release: false })
