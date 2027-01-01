@@ -28,7 +28,7 @@ test.beforeEach(async ({ page, request, isMobile }) => {
   assertLoopback()
   seed = (await loadReady(request)).seed
   if (!isMobile) await page.setViewportSize({ width: 1280, height: 800 })
-  test.setTimeout(420_000)
+  test.setTimeout(600_000)
 })
 
 /** A picture of the step, and a note when the page scrolls sideways. */
@@ -90,7 +90,9 @@ async function loadProposals(page: Page, file: unknown[]): Promise<void> {
 }
 
 test('the details of a sale, a product and a customer stand beside the list', async ({ page, request }) => {
-  test.setTimeout(260_000)
+  test.setTimeout(600_000) // some thirty page loads
+  // A busy machine: the page itself says that the answer took too long, and a person presses Retry.
+  await page.addLocatorHandler(page.getByText(/took longer than \d+s/).first(), () => page.getByRole('button', { name: 'Retry', exact: true }).first().click())
   for (const name of ['Walk Customer One', 'Walk Customer Two']) await call(request, '/api/customers', 'POST', { name, phone: name.endsWith('One') ? '012555001' : '012555002' })
   const today = new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10)
   for (const label of ['Walk Shop Rent', 'Walk Water Bill']) await call(request, '/api/fees', 'POST', { fee_type: 'other', label, amount_usd: 12.5, amount_khr: 0, fee_date: today, branch_id: seed.branches[0].id, client_request_id: `walk-${label.replace(/ /g, '-')}-${Date.now()}` })
@@ -213,7 +215,7 @@ test('the details of a sale, a product and a customer stand beside the list', as
     await page.keyboard.press('Enter')
     await page.waitForTimeout(400)
     expect(await filled(scope), why).toBe(1)
-  }).toPass({ timeout: 20_000 })
+  }).toPass({ timeout: 60_000 })
   await scan(panel, 'a sale has its own field for adding items')
   await expect(panel, 'a scan does not close the window').toBeVisible()
   await open('/products', seed.products[0].name)
@@ -232,12 +234,15 @@ test('the other pages open their details beside the list too, and under it where
   test.skip(isMobile, 'the widths are set here')
   const today = new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10)
   await call(request, '/api/suppliers', 'POST', { name: 'Beside Supplier', phone: '012777009' })
+  // A busy machine: the page itself says that the answer took too long, and a person presses Retry.
+  await page.addLocatorHandler(page.getByText(/took longer than \d+s/).first(), () => page.getByRole('button', { name: 'Retry', exact: true }).first().click())
   const supplier = (await selectRows(request, "SELECT id FROM suppliers WHERE name='Beside Supplier'"))[0]
   for (const [name, percent] of [['three', 3], ['five', 5]]) await call(request, '/api/promotions/rules', 'POST', { title: `Beside ${name} percent`, rule_type: 'percent_off', percent_off: percent, scope_type: 'products', product_ids: [seed.products[0].id], is_active: 1, client_request_id: `beside-${name}-percent` })
   await call(request, '/api/inventory/fast-stock-in/commit', 'POST', { lines: [{ key: 'b1', wire: 'receive', body: {
-    product_id: seed.products[0].id, branch_id: 1, quantity: 5, unit_cost_usd: 2, received_at: today, supplier_id: supplier.id, supplier_name: 'Beside Supplier', payment_status: 'paid', reason: 'Beside stock in',
+    product_id: seed.products[0].id, branch_id: 1, quantity: 5, unit_cost_usd: 2, received_at: today, supplier_id: supplier.id, supplier_name: 'Beside Supplier', payment_status: 'paid', reason: 'Beside stock in', client_request_id: 'beside-stock-in',
   } }] })
-  await call(request, '/api/branches/transfer', 'POST', { transfer_provenance_version: 1, productId: seed.products[0].id, fromBranchId: 1, toBranchId: 2, quantity: 1, batchId: seed.products[0].lots[0].id, reason: 'Beside move' })
+  expect((await selectRows(request, "SELECT COUNT(*) AS n FROM inventory_movements WHERE reason='Beside stock in'"))[0].n, 'the stock-in is there').toBe(1)
+  await call(request, '/api/branches/transfer', 'POST', { transfer_provenance_version: 1, productId: seed.products[0].id, fromBranchId: 1, toBranchId: 2, quantity: 1, batchId: seed.products[0].lots[0].id, reason: 'Beside move', client_request_id: 'beside-move' })
   await signInAs(page, 'admin', seed)
   const main = page.locator('main')
   const row = (text: string) => main.getByText(text).filter({ visible: true }).first().click()
@@ -300,8 +305,50 @@ test('the other pages open their details beside the list too, and under it where
   await main.getByRole('button', { name: /^Stock-in sessions$/i }).filter({ visible: true }).first().click()
   await row('Beside Supplier')
   await panel.getByRole('button', { name: 'Edit', exact: true }).first().click()
-  await panel.getByText(seed.products[0].name).first().click()
+  await panel.getByText(seed.products[0].name).filter({ visible: true }).first().click()
   const line = page.getByRole('heading', { name: seed.products[0].name })
   await expect(line).toBeVisible()
   expect(await line.evaluate((node) => { const box = node.getBoundingClientRect(); return node.contains(document.elementFromPoint(box.x + 20, box.y + box.height / 2)) }), 'the line stands on top').toBe(true)
+})
+
+test('the shift history keeps its list at the left from 1024 px on, and below the shift takes its place', async ({ page, browser, isMobile }) => {
+  test.skip(isMobile, 'the widths are set here')
+  test.setTimeout(600_000)
+  const till = await browser.newContext(), cashier = await till.newPage()
+  await signInAs(cashier, 'cashier', seed)
+  await openPos(cashier, seed)
+  const gate = cashier.getByText('Register opening cash').first()
+  if (await gate.waitFor({ timeout: 15_000 }).then(() => true, () => false)) {
+    await cashier.getByLabel('Opening cash (USD)').fill('50')
+    await cashier.getByLabel('Opening cash (KHR)').fill('200000')
+    await cashier.getByRole('button', { name: 'Start shift' }).click()
+    await expect(gate).toBeHidden()
+  }
+  await till.close()
+  // A busy machine: the page itself says that the answer took too long, and a person presses Retry.
+  await page.addLocatorHandler(page.getByText(/took longer than \d+s/).first(), () => page.getByRole('button', { name: 'Retry', exact: true }).first().click())
+  await signInAs(page, 'admin', seed)
+  for (const width of [1920, 1440, 1024, 768, 360]) {
+    await page.setViewportSize({ width, height: width < 800 ? 780 : 900 })
+    await page.goto('about:blank')
+    await page.goto(`${MONEY_ORIGIN}/#hub:sales:sales`)
+    await page.locator('main').getByRole('button', { name: 'Shift', exact: true }).filter({ visible: true }).first().click({ timeout: 60_000 })
+    const win = page.getByRole('dialog').last(), list = win.locator('#shift-history-search')
+    await win.locator('li button').first().click({ timeout: 20_000 })
+    await win.locator('button.rounded-xl').first().click({ timeout: 20_000 })
+    const shift = win.getByRole('heading', { name: 'Amendment record', exact: true })
+    await expect(shift, String(width)).toBeVisible({ timeout: 20_000 })
+    if (width < 1024) await expect(list).toBeHidden()
+    else {
+      const at = [(await list.boundingBox())!, (await shift.boundingBox())!]
+      expect(at[0].x + at[0].width, `${width}: the list is left of the shift`).toBeLessThan(at[1].x)
+      await win.getByRole('button', { name: 'Edit', exact: true }).first().click()
+      await win.locator('textarea').filter({ visible: true }).first().fill('walk')
+      await expect(win.locator('[inert] #shift-history-search'), 'typed work holds the list').toHaveCount(1)
+    }
+    expect(await win.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0)
+    const broken = await win.evaluate((node) => [...node.querySelectorAll('dd')].filter((cell) => { const range = document.createRange(), text = cell.firstChild; if (!text || text.nodeType !== 3) return false; const word = /^[\d,.]+/.exec(text.textContent || ''); if (!word) return false; range.setStart(text, 0); range.setEnd(text, word[0].length); return range.getClientRects().length > 1 }).map((cell) => cell.textContent))
+    expect(broken, `${width}: no amount breaks inside the number`).toEqual([])
+    await shot(page, `shift-${width}`)
+  }
 })

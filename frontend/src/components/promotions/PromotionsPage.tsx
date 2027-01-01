@@ -548,12 +548,11 @@ export default function PromotionsPage() {
   ]
 
   return (
-    // page-scroll (full-width) is the scroll container; the inner wrapper keeps
-    // the old max-w-5xl centering. Without page-scroll here the whole page sat
+    // page-scroll is the scroll container. Without it the whole page sat
     // inside PageSlot's overflow-hidden box and anything below the fold was
     // unreachable (reported: Promotions/Loyalty could not scroll).
     <div className="page-scroll p-4">
-      <div className="mx-auto max-w-5xl space-y-4">
+      <div className="space-y-4">
         {/* No page title (user, Sep 3 2026). Promotions used to be the one
             hub that kept an always-visible "Promotions" heading above its
             switcher; the other four show none, and the sidebar already says
