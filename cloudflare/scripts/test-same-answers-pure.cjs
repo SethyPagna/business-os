@@ -1,12 +1,12 @@
 'use strict'
 // The tool that asks two versions the same questions (scripts/same-answers) notices what it is there for: a wrong figure, a missing row, a changed order, a refusal and an
-// answer that was kept too long, each by its address and field; and one version asked twice, with its clock a minute further, gives no difference at all. Synthetic data.
+// answer that was kept too long, each by its address and field; what the administrator is shown and a manager or cashier is not; and one version asked twice, with its clock a minute further, gives no difference at all. Synthetic data.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { askBoth, forget, here } = require('./same-answers/run.cjs')
-const { differences } = require('./same-answers/compare.cjs')
+const { differences, emptied } = require('./same-answers/compare.cjs')
 const { livedShop } = require('./same-answers/shops.cjs')
 
 const kinds = (before, after) => { const out = []; differences(before, after, (d) => out.push(`${d.kind} ${d.path}`)); return out }
@@ -35,9 +35,18 @@ function rules() {
   assert.deepEqual(kinds({ created_at: first, nextCursor: page(first, 94) }, { created_at: second, nextCursor: page(second, 94) }), ['moment created_at', 'moment nextCursor'])
   assert.deepEqual(kinds({ nextCursor: page(first, 94) }, { nextCursor: page(second, 95) }), ['value nextCursor'])
   assert.deepEqual(kinds({ nextCursor: page('2026-12-31 10:00:00', 94) }, { nextCursor: page('2026-12-31 10:00:01', 94) }), ['value nextCursor'])
+  // Two people and one version: a text one of them does not get is named, by its place; another text, a number or an empty one on both sides is not.
+  const lost = (full, less) => { const list = []; emptied(full, less, (d) => list.push(`${d.kind} ${d.path}`)); return list }
+  assert.deepEqual(lost({ rows: [[101, 'Rose Serum', '', '885'], [102, 'Oat Soap', 'Plain', '']] }, { rows: [[101, null, '', null], [102, null, null, '']] }), ['empty rows[][1]', 'empty rows[][3]', 'empty rows[][1]', 'empty rows[][2]'], 'rows that are known by the places of their values')
+  assert.deepEqual(lost({ items: [{ id: 1, name: 'A', cost: 2 }, { id: 2, name: 'B' }] }, { items: [{ id: 2, name: '' }, { id: 1, name: 'A' }] }), ['empty items[].name'])
+  assert.deepEqual(lost({ item: { brand: 'X', note: null }, tags: ['a', 'b'] }, { item: null, tags: ['b'] }), ['not there item.brand', 'row missing tags[]'])
+  assert.deepEqual(lost({ items: [{ id: 1, name: 'A' }, { id: 2, name: 'B' }] }, { items: [{ id: 2, name: 'B' }] }), ['row missing items[]'])
+  assert.deepEqual(lost({ old_value: '{"name":"A","cost":2}' }, { old_value: '{"name":null}' }), ['empty old_value{}.name'], 'also inside a text that holds a record')
+  assert.deepEqual(lost({ phone: '012000111', n: 3, empty: '' }, { phone: '012***111', n: null }), [])
   console.log('PASS the comparison names a value, a type, a missing and an extra row, an order and a missing field')
 }
 
+const missed = (result) => result.rights.lines.map((line) => `${line.as}: ${line.kind} ${line.address} ${line.path}`)
 const told = (result) => result.between.faults().map((line) => `${line.kind} ${line.address} ${line.path}`)
 
 async function main() {
@@ -65,7 +74,11 @@ async function main() {
     await found('a wrong figure', /^value \/api\/sales .*\btotal_usd$/, { spoil: spoiled(`UPDATE sales SET total_usd=total_usd+0.01 WHERE ${last}`) })
     await found('a missing row', /^row missing \/api\/sales /, { spoil: spoiled(`DELETE FROM sales WHERE ${last}`) })
     await found('a changed order', /^order \/api\/sales /, { spoil: spoiled(`UPDATE sales SET created_at=datetime(created_at,'-1 day') WHERE ${last}`) })
-    console.log(`PASS ${routes.length} addresses, ${few.length} of ${questions.length} questions: one version asked twice differs in nothing (moments: ${[...clean.between.moments].sort().join(', ') || 'none'}); a wrong figure, a missing row and a changed order are found`)
+    // A name that the Worker takes for a cost: the manager and the cashier still get their list, without a name in it.
+    const list = few.filter((q) => q.address === '/api/products/search'), staff = (more) => askBoth({ ...same, questions: list, again: false, ...more }), before = missed(await staff())
+    const planted = missed(await staff({ edits: [[/function isAcquisitionCostKey\d*\(key\d*\) \{/, (line) => `${line} if (arguments[0] === "name") return true;`]] }))
+    for (const who of ['manager', 'cashier']) assert.ok(!before.some((line) => line.startsWith(`${who}: `) && line.endsWith('items[].name')) && planted.includes(`${who}: not there /api/products/search items[].name`), `a name emptied for the ${who}: ${planted.slice(0, 8).join('; ') || 'nothing'}`)
+    console.log(`PASS ${routes.length} addresses, ${few.length} of ${questions.length} questions: one version asked twice differs in nothing (moments: ${[...clean.between.moments].sort().join(', ') || 'none'}); a wrong figure, a missing row, a changed order and a name that the manager and the cashier no longer get are found`)
   } finally { forget(folder) }
 }
 main().catch((error) => { console.error(error); process.exitCode = 1 })

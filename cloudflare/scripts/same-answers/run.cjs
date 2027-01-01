@@ -11,8 +11,9 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { createExactWorld } = require('../harness/exact-world.cjs')
-const { report } = require('./compare.cjs')
-const { LIST, listed, matchRoute, largeShop, livedShop } = require('./shops.cjs')
+const { emptied, report, show } = require('./compare.cjs')
+const { STAFF, ADMINS, LIST, listed, matchRoute, largeShop, livedShop } = require('./shops.cjs')
+const { WANTED, CHANGED } = require('./wanted.cjs')
 
 const here = path.resolve(__dirname, '..', '..')
 
@@ -59,24 +60,48 @@ async function askBoth({ old, now, database, questions, folder, edits, spoil, ag
     // An address the old version does not have has no answer to compare with.
     const place = (name, q) => matchRoute(routes[name], q.method ?? 'GET', q.url.split('?')[0])?.route, had = new Set(routes.old.map((r) => r.route)), added = new Set()
     const known = (q) => { const route = place('new', q); if (!route || had.has(route)) return true; added.add(route); return false }
-    const ordered = questions.filter(known).sort((a, b) => a.switches.join().localeCompare(b.switches.join()))
+    // One question is asked by all its people right after each other, the administrator first: a line written in between (a refusal is written down) would look like a hidden one.
+    const staff = (q) => Object.keys(STAFF).indexOf(q.as)
+    const ordered = questions.filter(known).sort((a, b) => a.switches.join().localeCompare(b.switches.join()) || (a.url < b.url ? -1 : a.url > b.url ? 1 : staff(a) - staff(b)))
     for (const q of ordered) {
       ready(q)
       const one = await ask(before, q, 'old')
       const two = await ask(after, q, 'new')
       statuses.set(one.status, (statuses.get(one.status) ?? 0) + 1)
-      between.add(q.address, text(q), one, two)
-      if (again) { kept.old.add(q.address, text(q), one, await ask(before, q, 'old')); kept.new.add(q.address, text(q), two, await ask(after, q, 'new')); firsts.push([q, one, two]) }
+      const address = place('new', q) ?? q.address
+      between.add(address, text(q), one, two)
+      if (again) { kept.old.add(address, text(q), one, await ask(before, q, 'old')); kept.new.add(address, text(q), two, await ask(after, q, 'new')) }
+      firsts.push([{ ...q, address }, one, two])
     }
     // The same questions once more in another order, on Workers that still hold what they kept.
     if (again) for (const [q, one, two] of firsts.map((entry, i) => [(i * 7919) % 104729, entry]).sort((a, b) => a[1][0].switches.join().localeCompare(b[1][0].switches.join()) || a[0] - b[0]).map(([, entry]) => entry)) {
       ready(q)
       kept.old.add(q.address, `${text(q)}, later`, one, await ask(before, q, 'old')); kept.new.add(q.address, `${text(q)}, later`, two, await ask(after, q, 'new'))
     }
+    const rights = rightsReport(firsts.map(([q, , two]) => [q, two]), text)
     // What the old version answers differently the second time as well is not the new version's doing.
     const oldToo = new Set(kept.old.faults().map((line) => `${line.address}|${line.path}`))
-    return { between, statuses, slow, statements, added: [...added], forgetful: kept.new.faults().filter((line) => !oldToo.has(`${line.address}|${line.path}`)) }
+    return { between, rights, statuses, slow, statements, added: [...added], forgetful: kept.new.faults().filter((line) => !oldToo.has(`${line.address}|${line.path}`)) }
   } finally { before.dispose(); after.dispose() }
+}
+
+/** One version, one question, two people: each text the administrator is shown and the manager or the cashier is not, though the page opens for them. By person, address and field. */
+function rightsReport(answers, text) {
+  const full = new Map(), lines = new Map(), count = { compared: 0, refused: 0 }, place = (q) => `${q.url} ${q.switches.join()}`
+  for (const [q, answer] of answers) if (ADMINS.includes(q.as) && answer.status === 200 && answer.json && !full.has(place(q))) full.set(place(q), answer)
+  for (const [q, answer] of answers) {
+    const whole = q.as in STAFF && full.get(place(q))
+    if (!whole) continue
+    if (answer.status === 403) { count.refused += 1; continue }
+    count.compared += 1
+    const add = (d) => {
+      const key = `${q.as}|${q.address}|${d.path}|${d.kind}`, line = lines.get(key) ?? { as: q.as, address: q.address, path: d.path, kind: d.kind, times: 0, example: { question: text(q), before: show(d.before), after: show(d.after) } }
+      line.times += 1; lines.set(key, line)
+    }
+    if (answer.status !== 200) add({ path: '', kind: `answered ${answer.status}`, before: whole.status, after: answer.status })
+    else emptied(whole.json, answer.json, add)
+  }
+  return { ...count, lines: [...lines.values()] }
 }
 
 /** A file somebody still holds must not hide what went wrong before. */
@@ -87,22 +112,30 @@ async function part({ old, now, folder, kind, index, parts, only }) {
   const { database, questions } = JSON.parse(fs.readFileSync(path.join(folder, `${kind}.json`), 'utf8'))
   const own = path.join(folder, `${kind}-${index}`)
   fs.mkdirSync(own)
-  const wanted = questions.filter((q) => !only || new RegExp(only).test(q.address)).filter((_, i) => i % parts === index)
-  const { between, forgetful, statuses, slow, statements, added } = await askBoth({ old, now, database, questions: wanted, folder: own })
-  fs.writeFileSync(path.join(folder, `${kind}-${index}.json`), JSON.stringify({ asked: between.asked, equal: between.equal, moments: [...between.moments], lines: between.lines(), forgetful, statuses: [...statuses], slow, statements, added }))
+  // The same question of several people stays together: their answers are held against each other.
+  const urls = new Map(), wanted = questions.filter((q) => !only || new RegExp(only).test(q.address)).filter(({ url }) => { if (!urls.has(url)) urls.set(url, urls.size); return urls.get(url) % parts === index })
+  const { between, rights, forgetful, statuses, slow, statements, added } = await askBoth({ old, now, database, questions: wanted, folder: own })
+  fs.writeFileSync(path.join(folder, `${kind}-${index}.json`), JSON.stringify({ asked: between.asked, equal: between.equal, moments: [...between.moments], lines: between.lines(), rights, forgetful, statuses: [...statuses], slow, statements, added }))
 }
 
 const print = (kind, results) => {
   const joined = (name) => { const all = new Map(); for (const result of results) for (const line of result[name]) { const key = `${line.address}|${line.path}|${line.kind}`, one = all.get(key); if (one) { one.times += line.times; one.questions += line.questions } else all.set(key, { ...line }) } return [...all.values()].sort((x, y) => (y.kind === 'field added') - (x.kind === 'field added') || x.address.localeCompare(y.address)) }
   const lines = joined('lines'), forgetful = joined('forgetful'), sum = (of) => results.reduce((all, result) => all + of(result), 0), statuses = new Map()
   for (const result of results) for (const [status, n] of result.statuses) statuses.set(status, (statuses.get(status) ?? 0) + n)
-  for (const line of lines) console.log(`${line.kind === 'field added' ? 'note' : 'DIFF'} ${line.address}  ${line.path || '(whole answer)'}  ${line.kind}, ${line.times} times in ${line.questions} questions | ${line.example.question} | before ${line.example.before} | after ${line.example.after}`)
+  const meant = (line) => (line.kind === 'value' ? CHANGED[line.address]?.[line.path] : undefined)
+  for (const line of lines) console.log(`${meant(line) ? 'WANT' : line.kind === 'field added' ? 'note' : 'DIFF'} ${line.address}  ${line.path || '(whole answer)'}  ${line.kind}, ${line.times} times in ${line.questions} questions | ${line.example.question} | before ${line.example.before} | after ${line.example.after}`)
   for (const line of forgetful) console.log(`KEPT ${line.address}  ${line.path}  ${line.kind}, ${line.times} times: the new version answers its own question differently the next time | ${line.example.question} | first ${line.example.before} | then ${line.example.after}`)
   if (!sum((r) => r.asked)) throw new Error(`the ${kind} shop was asked nothing`)
-  const asked = sum((r) => r.asked), equal = sum((r) => r.equal), faults = lines.filter((line) => line.kind !== 'field added').length + forgetful.length
+  const asked = sum((r) => r.asked), equal = sum((r) => r.equal), wanted = lines.filter(meant), faults = lines.filter((line) => line.kind !== 'field added' && !meant(line)).length + forgetful.length
+  for (const why of new Set(wanted.map(meant))) console.log(`${kind} shop: ${wanted.filter((line) => meant(line) === why).length} fields changed on purpose: ${why}`)
   console.log(`${kind} shop: ${asked} questions, ${equal} answered the same, ${asked - equal} not; answers of the old version ${[...statuses].sort().map(([status, n]) => `${status}: ${n}`).join(', ')}`)
   console.log(`${kind} shop: statements ${sum((r) => r.statements.old)} before and ${sum((r) => r.statements.new)} after; moments left out: ${[...new Set(results.flatMap((r) => r.moments))].sort().join(', ') || 'none'}; only in the new version, not asked: ${[...new Set(results.flatMap((r) => r.added))].sort().join(', ') || 'nothing'}`)
-  return faults
+  const met = new Map(), people = new Map()
+  for (const { rights } of results) for (const line of rights.lines) { const key = `${line.as}|${line.address}|${line.path}|${line.kind}`, one = people.get(key); if (one) one.times += line.times; else people.set(key, line) }
+  const unwanted = [...people.values()].filter((line) => { const why = WANTED[line.address]?.[line.path]; if (why) met.set(`${line.address} ${line.path}`, why); return !why })
+  for (const line of unwanted) console.log(`RIGHT ${line.address}  ${line.path || '(whole answer)'}  ${line.kind} for the ${line.as}, ${line.times} times | ${line.example.question} | administrator ${line.example.before} | ${line.as} ${line.example.after}`)
+  console.log(`${kind} shop: ${sum((r) => r.rights.compared)} answers of manager and cashier held against the administrator's, ${sum((r) => r.rights.refused)} refused; ${met.size} fields left out on purpose, each named in wanted.cjs; ${unwanted.length} not named`)
+  return faults + unwanted.length
 }
 
 async function main() {
@@ -132,4 +165,4 @@ async function main() {
 }
 
 if (require.main === module) main().catch((error) => { console.error(error); process.exitCode = 2 })
-module.exports = { askBoth, checkoutOf, forget, here }
+module.exports = { askBoth, rightsReport, checkoutOf, forget, here }
