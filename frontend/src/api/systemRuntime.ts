@@ -181,8 +181,9 @@ export async function setDataPath(dir: string): Promise<unknown> {
   )
 }
 
+// What a reset is about to delete is read fresh: a sale of the last seconds counts.
 export function getResetFigures(): Promise<unknown> {
-  return route('data:resetFigures', () => apiFetch('GET', '/api/system/reset-figures'), null)
+  return route('data:resetFigures', () => apiFetch('GET', '/api/system/reset-figures'), null, { bypassCache: true })
 }
 
 export async function resetDataPath(): Promise<unknown> {

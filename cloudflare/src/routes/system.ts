@@ -244,8 +244,8 @@ function resetDeleteStatements(tables: readonly string[]): ResetStatement[] {
   ]
 }
 
-/** What the shop held before the backup: `still` stops a delete when it is no longer so, `counted` is what the backup must hold. */
-type SeenShop = { still: ResetStatement[]; counted: TableRows }
+/** What the shop held before the backup: `still` stops a delete when it is no longer so, `counted` is what the backup must hold, `figures` is what the history says. */
+type SeenShop = { still: ResetStatement[]; counted: TableRows; figures: Record<string, number> }
 
 /**
  * What the tables hold before the backup begins, as statements that stop the reset when it is no longer so: a sale made meanwhile would be deleted and be in
@@ -265,9 +265,9 @@ async function seenBeforeBackup(c: any, db: ReturnType<typeof getDb>, tables: re
   const shifts: ResetStatement[] = !tables.includes('sales') || tables.includes('shift_sessions') ? [] : [{
     sql: `SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM shift_sessions WHERE closed_at IS NULL AND cancelled_at IS NULL) THEN 1 ELSE json_extract('[1]','$[reset_shift_open]') END`,
   }]
-  let answers: Array<{ results?: Array<{ seen: string }> }>
+  let answers: Array<{ results?: Array<Record<string, unknown>> }>
   try {
-    answers = await db.batch([...groups.map((group) => ({ sql: `SELECT ${group} AS seen` })), ...shifts]) as typeof answers
+    answers = await db.batch([...groups.map((group) => ({ sql: `SELECT ${group} AS seen` })), { sql: RESET_FIGURES_SQL }, ...shifts]) as typeof answers
   } catch (error) {
     return resetFailed(c, error, 'Reset failed')
   }
@@ -279,25 +279,28 @@ async function seenBeforeBackup(c: any, db: ReturnType<typeof getDb>, tables: re
       params: { seen: texts[nth] },
     }))],
     counted: new Map(found.map(({ name }, nth) => [name, Number(facts[nth]?.split('/')[0])])),
+    figures: (answers[groups.length]?.results?.[0] || {}) as Record<string, number>,
   }
 }
 
 /** What the window of a reset says in figures before, and its line in the history after. */
 const RESET_FIGURES = ['sales', 'returns', 'products', 'customers', 'suppliers', 'delivery_contacts', 'fees'] as const
+/** As the pages count: a removed product keeps its row, and the general customer is nobody's. Of the drivers, those that no sale and no expense names. */
+const RESET_FIGURES_SQL = `SELECT ${RESET_FIGURES.map((table) => `(${
+  table === 'delivery_contacts' ? RESET_UNUSED_DELIVERY_CONTACTS_SQL.replace(/^\s*DELETE/, 'SELECT COUNT(*)') : `SELECT COUNT(*) FROM ${table}${
+    table === 'products' ? ' WHERE is_active = 1' : table === 'customers' ? ' WHERE COALESCE(is_anonymous, 0) = 0' : ''}`
+}) AS ${table}`).join(', ')}`
 
 app.get('/reset-figures', async (c) => {
   const denied = await denyUnlessRestorePermission(c)
   if (denied) return denied
-  const figures = await getDb(c.env).prepare(`SELECT ${RESET_FIGURES.map((table) => `(${
-    // Drivers that a sale or an expense names stay: only the others are counted, by the rule that deletes them.
-    table === 'delivery_contacts' ? RESET_UNUSED_DELIVERY_CONTACTS_SQL.replace(/^\s*DELETE/, 'SELECT COUNT(*)') : `SELECT COUNT(*) FROM ${table}`
-  }) AS ${table}`).join(', ')}`).get<Record<string, number>>()
+  const figures = await getDb(c.env).prepare(RESET_FIGURES_SQL).get<Record<string, number>>()
   return c.json({ success: true, figures })
 })
 
-/** Drivers that a sale or an expense still names stay (lib/contactDeleteGuard.ts). */
-const figuresGone = ({ counted }: SeenShop, keptDrivers = 0): Record<string, number> => Object.fromEntries(RESET_FIGURES
-  .map((table): [string, number] => [table, (counted.get(table) || 0) - (table === 'delivery_contacts' ? keptDrivers : 0)]).filter(([, rows]) => rows > 0))
+/** The tables this reset clears, in figures. Of the drivers all that are gone: those an expense still names stay (lib/contactDeleteGuard.ts). */
+const figuresGone = ({ counted, figures }: SeenShop, keptDrivers = 0): Record<string, number> => Object.fromEntries(RESET_FIGURES.filter((table) => counted.has(table))
+  .map((table): [string, number] => [table, table === 'delivery_contacts' ? Number(counted.get(table)) - keptDrivers : Number(figures[table])]).filter(([, rows]) => rows > 0))
 
 const RESET_DONE_KEY = 'reset_done'
 
@@ -651,8 +654,8 @@ app.post('/reset-data', async (c) => {
       if (includeImages) productResetLabelParts.push(`${imagesDeleted} image file(s) deleted`)
 
       await audit(c.env, user?.id ?? null, actorSnapshot(user), 'reset_data', 'system', null, {
-        ...figuresGone(seen),
         label: `Products reset - ${productResetLabelParts.join('; ')}`,
+        ...figuresGone(seen),
         mode,
         includeMovements,
         includeSales,
@@ -1556,8 +1559,8 @@ app.post('/factory-reset', async (c) => {
     }
 
     await audit(c.env, user?.id ?? null, actorSnapshot(user), 'factory_reset', 'system', null, {
-      ...figuresGone(seen),
       label: 'Factory reset completed',
+      ...figuresGone(seen),
       droppedCustomTables: droppedCustomTables.length,
       deletedObjectCount,
       r2Errors: r2Errors.length || undefined,

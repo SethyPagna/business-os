@@ -51,7 +51,7 @@ const GONE_TOO = { full: ['delivery_contacts: 0 of 1', 'file_assets: 0 of 1', 'p
   const shop = await createExactShop(), w = shop.world
   w.exec('PRAGMA foreign_keys = ON')
   const tables = w.rows("SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%_fts%' ORDER BY name")
-  const count = (table) => Number(w.raw.prepare(`SELECT COUNT(*) AS n FROM "${table}"`).get().n)
+  const count = (table, where = '1') => Number(w.raw.prepare(`SELECT COUNT(*) AS n FROM "${table}" WHERE ${where}`).get().n)
 
   // 1. the lists
   const undecided = tables.map((t) => t.name).filter((t) => !FACTORY_RESET_TABLES.includes(t) && !(t in KEPT))
@@ -308,13 +308,17 @@ const GONE_TOO = { full: ['delivery_contacts: 0 of 1', 'file_assets: 0 of 1', 'p
 
   // 6. The window says in figures what goes and stays; what is gone afterwards is that, and the history says the same.
   const DRIVERS = ['reset-section', { section: 'delivery_contacts', confirm: 'RESET DELIVERY CONTACTS' }]
-  for (const [name, gone] of [['sales only', ['sales']], ['products', ['products']], ['full', ['sales', 'products', 'customers', 'suppliers']], ['factory', ['sales', 'products', 'customers', 'suppliers', 'fees']], ['drivers', ['delivery_contacts']]]) await w.run(async () => {
+  for (const [name, gone] of [['sales only', ['sales', 'returns']], ['products', ['products']], ['full', ['sales', 'returns', 'products', 'customers', 'suppliers']], ['factory', ['sales', 'returns', 'products', 'customers', 'suppliers', 'fees']], ['drivers', ['delivery_contacts']]]) await w.run(async () => {
     await sale(); await sale()
     w.exec("INSERT INTO suppliers(name) VALUES('Synthetic'); INSERT INTO delivery_contacts(name) VALUES('Named'), ('Free'); INSERT INTO fees(amount_usd, fee_date) VALUES(3, '2026-12-28')")
-    w.exec("UPDATE fees SET delivery_contact_id = (SELECT id FROM delivery_contacts WHERE name = 'Named')")
+    w.exec("UPDATE fees SET delivery_contact_id = (SELECT id FROM delivery_contacts WHERE name = 'Named'); INSERT INTO returns(sale_id) SELECT MAX(id) FROM sales")
+    // Neither is on a page: a removed product keeps its row, and the general customer is nobody's.
+    w.stockWrite(() => w.exec("INSERT INTO products(name, is_active) VALUES('Removed', 0); INSERT INTO customers(name, is_anonymous) VALUES('General', 1)"))
+    const shown = { products: count('products', 'is_active = 1'), customers: count('customers', 'COALESCE(is_anonymous, 0) = 0') }
+    for (const table in shown) assert.ok(shown[table] < count(table), table)
     const asked = await shop.call('GET', '/api/system/reset-figures'), drivers = count('delivery_contacts')
     assert.equal(asked.status, 200, asked.text)
-    for (const table of ['sales', 'returns', 'products', 'customers', 'suppliers', 'fees']) assert.equal(asked.json.figures[table], count(table), table)
+    for (const table of ['sales', 'returns', 'products', 'customers', 'suppliers', 'fees']) assert.equal(asked.json.figures[table], shown[table] ?? count(table), table)
     w.live().env.ASSETS = makeFakeR2()
     const answer = name === 'drivers' ? await shop.call('POST', `/api/system/${DRIVERS[0]}`, { ...DRIVERS[1], acknowledged: true, currentPassword: ADMIN_PASSWORD }) : await ask(name)
     assert.equal(answer.status, 200, `${name}: ${answer.text}`)
