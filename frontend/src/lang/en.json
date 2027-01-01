@@ -9309,5 +9309,11 @@
   "review_withdrawn": "Withdrawn",
   "audit_send_back": "Request sent back",
   "review_counts_waiting": "Counts waiting for approval",
-  "review_count_since": "Waiting since {date}"
+  "review_count_since": "Waiting since {date}",
+  "stock_held_set_good": "Good, set to",
+  "stock_held_thrown": "Thrown away",
+  "stock_held_failed": "Could not load the damaged pieces.",
+  "stock_held_number": "{tag}: enter a whole number.",
+  "stock_held_choose": "{tag}: choose Thrown away or Back to stock.",
+  "stock_held_too_many": "{tag}: this date has only {n} to add."
 }

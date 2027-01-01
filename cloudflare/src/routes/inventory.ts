@@ -3457,11 +3457,15 @@ app.get('/tagged-lots', async (c) => {
 // batch carries the write mark, so the in-batch held-lot guard's 409 releases
 // the claim and the same id can be retried.
 async function runTaggedLotAction(c: InventoryContext, action: 'dispose' | 'restore') {
+  return runTaggedLotActionBody(c, action, (await c.req.json<Record<string, unknown>>().catch(() => ({}))) as Record<string, unknown>)
+}
+
+// The stock session calls this too (routes/stockInCommit.ts): a Set that changes the held figure.
+export async function runTaggedLotActionBody(c: InventoryContext, action: 'dispose' | 'restore', body: Record<string, unknown>) {
   const user = c.get('user')
   if (getActionTier(user, 'inventory', 'adjust') !== 'full') {
     return c.json({ error: 'Changing tagged stock requires Full Access to Inventory.' }, 403)
   }
-  const body = (await c.req.json<Record<string, unknown>>().catch(() => ({}))) as Record<string, unknown>
   // N13: same rule as POST /adjust -- the frontend always mints one (damagedLotsTransport).
   if (stockMutationRequestIdMissing(body)) return c.json(STOCK_MUTATION_REQUEST_ID_REQUIRED, 400)
   return withStockMutationReceipt(

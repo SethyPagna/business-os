@@ -4,7 +4,7 @@ import { requireAuth, type SessionUser } from '../lib/auth'
 import { hasPermission, isActionBlocked } from '../lib/permissions'
 import { getPlanLimits } from '../lib/planTier'
 import type { Env } from '../index'
-import { runAdjustAction, type InventoryContext } from './inventory'
+import { runAdjustAction, runTaggedLotActionBody, type InventoryContext } from './inventory'
 import { runReceiveBatchAction, type ReceiveBody } from './batches'
 import { paidItemsTotal, supplierTotalMatches } from '../lib/stockSessionMath'
 
@@ -61,6 +61,8 @@ app.use('*', acquisitionCostResponses)
 export type StockInCommitLine =
   | { key?: string; wire: 'adjust'; body: Record<string, unknown> }
   | { key?: string; wire: 'receive'; body: ReceiveBody }
+  // Held (damaged) pieces thrown away or put back on sale, sent before the Set that counts the good ones: POST /tagged-lots/dispose|restore.
+  | { key?: string; wire: 'tagged'; body: Record<string, unknown> }
 
 // A line this request did not attempt. Stable, so a client can tell "never
 // touched, send it again" from a real refusal; the English sentence is what a
@@ -104,6 +106,15 @@ async function runLine(c: InventoryContext, line: StockInCommitLine): Promise<St
       // envelope, or FastStockInModal cannot tell a replay refusal (remove
       // this line) from an ordinary validation failure (fix and retry).
       return { ok: false, key: line.key, error: String(json.error || 'Failed to receive stock'), code: json.code ?? null, ...lineRedirect(json) }
+    }
+    if (line.wire === 'tagged') {
+      const action = line.body.action
+      if (action !== 'dispose' && action !== 'restore') return { ok: false, key: line.key, error: 'Unknown held stock action' }
+      const { action: _, ...body } = line.body
+      const res = await runTaggedLotActionBody(c, action, body)
+      const json = (await res.json().catch(() => ({}))) as Record<string, unknown>
+      if (res.status >= 200 && res.status < 300) return { ok: true, key: line.key, ...json }
+      return { ok: false, key: line.key, error: String(json.error || 'Failed to change held stock'), code: json.code ?? null, ...lineRedirect(json) }
     }
     const res = await runAdjustAction(c, line.body)
     const json = (await res.json().catch(() => ({}))) as Record<string, unknown>

@@ -9309,5 +9309,11 @@
   "review_withdrawn": "បានដកសំណើ",
   "audit_send_back": "បានផ្ញើសំណើត្រឡប់វិញ",
   "review_counts_waiting": "ការរាប់ស្តុករង់ចាំការអនុម័ត",
-  "review_count_since": "រង់ចាំតាំងពី {date}"
+  "review_count_since": "រង់ចាំតាំងពី {date}",
+  "stock_held_set_good": "ទំនិញល្អ កំណត់ជា",
+  "stock_held_thrown": "បានបោះចោល",
+  "stock_held_failed": "មិនអាចទាញទំនិញខូចបានទេ។",
+  "stock_held_number": "{tag}៖ សូមបញ្ចូលចំនួនគត់។",
+  "stock_held_choose": "{tag}៖ ជ្រើស បានបោះចោល ឬ ត្រឡប់ទៅស្តុក។",
+  "stock_held_too_many": "{tag}៖ ថ្ងៃនេះអាចបន្ថែមបានតែ {n} ប៉ុណ្ណោះ។"
 }

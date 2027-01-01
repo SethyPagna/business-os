@@ -9,6 +9,7 @@ import { batchReceivedInstant, sortLotsForDisplay } from './lotDisplayOrder.ts'
 import type { ProductRecord } from './productGrouping.ts'
 import { stockKindNoteAsks, stockKindNoteRefusal, stockKindNoteWire, withServerAsk, type StockKindNoteAsks, type StockRuleAsk } from './stockKindNote.ts'
 import type { FastStockInCommitLine } from '../api/inventoryWriteTransport.ts'
+import type { HeldStep } from './heldStock.ts'
 
 export type StockMode = 'add' | 'remove' | 'set'
 export const STOCK_MODES: readonly StockMode[] = ['add', 'remove', 'set']
@@ -68,6 +69,8 @@ export type StockSessionLine = {
   expectedLotQuantity?: number
   /** Set: what all received dates of the product held at the branch then. */
   datesQuantity?: number
+  /** Set: changes of the held (damaged) figure, sent just before the Set. expectedLotQuantity, datesQuantity and branchShift describe the stock after them; lotBefore is the date as it is now. */
+  held?: { steps: HeldStep[]; lotBefore: number; branchShift: number }
   /** Remove, and a Set that lowers: the saved Reason, by its label. '' on a line queued before it was asked: it stays, but cannot be sent until one is chosen. */
   savedReason: string
   /** Remove and Set: the Note. Add: the reason, which may be blank. */
@@ -160,6 +163,7 @@ function normalizeLine(raw: unknown, mintRequestId: () => string): StockSessionL
     ...(line.setScope === 'lot' || line.setScope === 'branch' ? { setScope: line.setScope } : {}),
     ...(Number.isFinite(Number(line.expectedLotQuantity)) && line.expectedLotQuantity != null ? { expectedLotQuantity: Number(line.expectedLotQuantity) } : {}),
     ...(line.datesQuantity != null && Number.isFinite(Number(line.datesQuantity)) ? { datesQuantity: Number(line.datesQuantity) } : {}),
+    ...(mode === 'set' && line.held && Array.isArray(line.held.steps) && line.held.steps.length ? { held: line.held } : {}),
     savedReason: mode === 'add' ? '' : asString(line.savedReason),
     reason: asString(line.reason),
     conditionTag: asString(line.conditionTag),
@@ -368,7 +372,23 @@ export type LineRequestContext = {
 /** What this line has to say about itself: Reason and Note, only the Note, or neither. Read from the same before and after as its review. */
 export function stockLineAsks(line: StockSessionLine, branchId: string): StockKindNoteAsks | null {
   const { stockBefore, stockAfter, asks } = reviewStockLine(line, branchId)
-  return withServerAsk(stockKindNoteAsks({ mode: line.mode, ...(asks ?? { from: stockBefore, to: stockAfter }), conditionTag: line.conditionTag }), line.asked)
+  // A change of the held figure is written with the Note, even where the Set itself changes nothing.
+  return withServerAsk(stockKindNoteAsks({ mode: line.mode, ...(asks ?? { from: stockBefore, to: stockAfter }), conditionTag: line.conditionTag }), line.held ? ['note', ...(line.asked || [])] : line.asked)
+}
+
+/** The requests a Set sends before itself, one per changed held figure (utils/heldStock.ts). Each has its own saved id, so a repeat of the save answers it again. */
+export function buildHeldStepRequests(line: StockSessionLine, ctx: Pick<LineRequestContext, 'branchId' | 'sessionId'>): FastStockInCommitLine[] {
+  if (line.mode !== 'set' || !line.held) return []
+  const productId = Number(line.product.id)
+  const branchId = Number(ctx.branchId)
+  const reason = line.reason.trim()
+  return line.held.steps.map((step, index) => {
+    const key = `${line.key}#held${index}`
+    const client_request_id = `${line.requestId}-${step.action}${index}-${step.quantity}`
+    return step.action === 'hold'
+      ? { key, wire: 'adjust', body: { productId, type: 'remove', quantity: step.quantity, conditionTag: step.tag, reason, branchId, batchId: line.batchChoice, sessionId: ctx.sessionId, client_request_id } }
+      : { key, wire: 'tagged', body: { action: step.action, productId, branchId, quantity: step.quantity, conditionTag: step.tag, reason, client_request_id } }
+  })
 }
 
 /**
@@ -646,7 +666,7 @@ export function scopedSetPreviewForLot(quantity: string, lot: SessionLot, branch
 
 // ---- line entry ----
 
-export type LineEntryField = 'product' | 'branch' | 'qty' | 'cost' | 'supplier' | 'lot' | 'price'
+export type LineEntryField = 'product' | 'branch' | 'qty' | 'cost' | 'supplier' | 'lot' | 'price' | 'held'
 export type LineEntryRefusal = { key: string; fallback: string; field: LineEntryField; gate?: StockReceiptGateCode; params?: Record<string, string | number> }
 
 /**
@@ -818,6 +838,8 @@ export type StockLineReview = {
   /** A Set of one received date (utils/stockReceiptFields.ts ScopedSetPreview). */
   otherDates?: number | null
   asks?: { from: number; to: number }
+  /** A Set that changes the held (damaged) figure. */
+  held?: HeldStep[]
 }
 
 export type ReceivingCostEstimate =
@@ -867,6 +889,7 @@ export function reviewStockLine(line: StockSessionLine, branchId: string, costPr
     }
   }
   if (lotBefore == null) return { ...base, stockAfter: line.quantity, lotBefore: null, lotAfter: null }
-  const preview = scopedSetPreview({ scope: 'lot', targetQuantity: line.quantity, lotQuantity: lotBefore, branchQuantity: stockBefore, datesQuantity: line.datesQuantity })
-  return { ...base, stockAfter: preview.afterBranchQuantity, lotBefore, lotAfter: preview.afterLotQuantity, otherDates: preview.otherDates, asks: preview.asks }
+  const preview = scopedSetPreview({ scope: 'lot', targetQuantity: line.quantity, lotQuantity: lotBefore, branchQuantity: stockBefore + (line.held?.branchShift || 0), datesQuantity: line.datesQuantity })
+  // With a held change the row reads from the figures as they are now, not from those the Set will find.
+  return { ...base, stockAfter: preview.afterBranchQuantity, lotBefore: line.held ? line.held.lotBefore : lotBefore, lotAfter: preview.afterLotQuantity, otherDates: preview.otherDates, asks: preview.asks, ...(line.held ? { held: line.held.steps } : {}) }
 }

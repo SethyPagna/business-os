@@ -156,6 +156,8 @@ export function clearStock(payload: InventoryPayload): Promise<unknown> {
 export type FastStockInCommitLine =
   | { key: string; wire: 'adjust'; body: InventoryPayload }
   | { key: string; wire: 'receive'; body: ReceiveBatchPayload }
+  // Held (damaged) pieces thrown away or put back on sale, sent before the Set that counts the good ones.
+  | { key: string; wire: 'tagged'; body: InventoryPayload }
 
 export type FastStockInCommitLineResult = {
   ok: boolean

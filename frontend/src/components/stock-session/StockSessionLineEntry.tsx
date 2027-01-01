@@ -101,6 +101,12 @@ type LineEntryProps = {
   conditionTag: string
   onConditionTag: (next: string) => void
   tagDisabled: boolean
+  /** Set only: the damaged (or other held) pieces at the branch, one figure per condition; null when there are none. */
+  held?: {
+    rows: Array<{ tag: string; quantity: number; text: string; away: '' | 'dispose' | 'restore'; lowered: boolean }>
+    onText: (tag: string, text: string) => void
+    onAway: (tag: string, away: 'dispose' | 'restore') => void
+  } | null
   // E4: Remove and Set ask Reason and Note once a product is picked; Add has its own reason, which may stay blank.
   kindNote: Pick<StockKindNoteProps, 'value' | 'onChange' | 'asks' | 'refusals' | 'above'> | null
   reason: string
@@ -126,7 +132,7 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
     tr, packLookup, mode, busy, searchInputRef, query, onQuery, groups, total = 0, onMore = null, moreBusy = false, onOpenGroup, createText, onCreate, onScan, onScanMoved, hasTypedValues, onScanKept,
     picked, pickedStock, pickedBranch = '', covered = false, onMinimize, modes = null, receivedDate = '', onReceivedDate, pickedIsNew, onClearPick, quantity, onQuantity,
     unitCost, onUnitCost, canViewCosts, canEditCosts, canReceive, sellingPrice, onSellingPrice, wholesalePrice, onWholesalePrice, canEditPrice, freeUnits, onFreeUnits,
-    expiryDate, onExpiryDate, lotOptions, lotValue, lotNeeded, onLot, conditionTag, onConditionTag, tagDisabled,
+    expiryDate, onExpiryDate, lotOptions, lotValue, lotNeeded, onLot, conditionTag, onConditionTag, tagDisabled, held = null,
     kindNote, reason, onReason, savedReasons, onManageReasons, supplier, onAdd, editing, refusal, invalidField,
   } = props
   const ring = (field: LineEntryField): boolean => invalidField === field
@@ -205,6 +211,7 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
   useEffect(() => { if (asksSupplier) setSupplierAskedFor(pickedKey) }, [asksSupplier, pickedKey])
 
   const newDate = lotValue === 'new' ? onReceivedDate : undefined
+  const heldRows = mode === 'set' && held ? held.rows : []
 
   // More stays as it was left, for every product of the session.
   const [more, setMore] = useState(false)
@@ -399,12 +406,12 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
               </>
             ) : (
               <>
-                <div className="grid grid-cols-[minmax(0,0.7fr)_minmax(0,1.3fr)] gap-2 sm:grid-cols-[minmax(0,1.5fr)_minmax(0,0.8fr)_minmax(0,1.2fr)]">
+                <div className={heldRows.length ? 'grid grid-cols-2 gap-2 sm:grid-cols-[minmax(0,1.5fr)_minmax(0,0.8fr)_minmax(0,1.2fr)]' : 'grid grid-cols-[minmax(0,0.7fr)_minmax(0,1.3fr)] gap-2 sm:grid-cols-[minmax(0,1.5fr)_minmax(0,0.8fr)_minmax(0,1.2fr)]'}>
                   <div className="col-span-2 sm:col-span-1">{lotSelect}</div>
                   <InsetNumberField
                     id={QTY_ID}
                     required
-                    label={mode === 'set' ? tr('set_to', 'Set to') : tr('stock_line_qty', 'Qty')}
+                    label={heldRows.length ? tr('stock_held_set_good', 'Good, set to') : mode === 'set' ? tr('set_to', 'Set to') : tr('stock_line_qty', 'Qty')}
                     value={quantity}
                     onChange={onQuantity}
                     disabled={busy}
@@ -412,10 +419,26 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
                     onEnter={onAdd}
                   />
                   {/* A new date: its cost, as on Add, in the place of the condition, which only units that go can have. */}
-                  {mode === 'set' && lotValue === 'new' ? (
+                  {heldRows.length ? heldRows.map((row) => (
+                    <InsetNumberField key={row.tag} label={stockConditionLabel(row.tag)} value={row.text} onChange={(text) => held?.onText(row.tag, text)} disabled={busy} invalid={ring('held')} onEnter={onAdd} />
+                  )) : mode === 'set' && lotValue === 'new' ? (
                     <InsetNumberField required label={tr('cost', 'Cost')} value={unitCost} onChange={onUnitCost} step="0.0001" disabled={busy || !canEditCosts} invalid={ring('cost')} onEnter={onAdd} />
                   ) : tagSelect}
                 </div>
+                {/* Fewer than are held: say what happened to them. */}
+                {heldRows.filter((row) => row.lowered).map((row) => (
+                  <div key={row.tag} role="group" aria-label={stockConditionLabel(row.tag)} className="flex flex-wrap items-center gap-1.5">
+                    <span className="mr-auto text-xs font-medium tabular-nums text-gray-600 dark:text-gray-300">{stockConditionLabel(row.tag)} −{row.quantity - Number(row.text)}</span>
+                    {([['dispose', tr('stock_held_thrown', 'Thrown away'), 'border-red-500 bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-200'], ['restore', tr('back_to_stock', 'Back to stock'), 'border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-200']] as const).map(([away, label, chosen]) => (
+                      <button key={away} type="button" disabled={busy} aria-pressed={row.away === away} onClick={() => held?.onAway(row.tag, away)}
+                        className={`h-10 rounded-lg border px-3 text-xs font-medium ${row.away === away ? chosen : 'border-gray-200 text-gray-600 dark:border-gray-600 dark:text-gray-300'} ${ring('held') && !row.away ? INVALID_RING : ''}`}>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                ))}
+                {/* Another condition can still be given to units a lower figure takes, while the held figures are as they were. */}
+                {heldRows.length && !tagDisabled && heldRows.every((row) => row.text.trim() === String(row.quantity)) ? tagSelect : null}
                 {kindNote ? <StockKindNote {...kindNote} tr={tr} disabled={busy} onEnter={onAdd} /> : null}
               </>
             )}
