@@ -5,7 +5,7 @@ import type { SessionUser } from './auth'
 import { resolveLowStockConfig, type LowStockConfig } from './lowStockSettings'
 import { canApproveInventoryCounts, canApproveInventoryCountTasks, ownCountBars, canIssueInventoryCountTasks, canWorkInventoryCountTasks, getInventoryCheckAccess, INVENTORY_CHECK_MAX_BOARD_BRANCHES, pickedBranchIds, projectInventoryCheckProduct, validateInventoryCheckQuery } from './inventoryCheckAccess'
 import { unitsForViewer } from './countSpread'
-import { autoCloseParams, autoCloseTaskStatements, CHECKABLE_SQL, newerCountSql, readSessionCountedUnits, type StockUnit, closedTaskIds, closePickupsStatements, kindOf, OPEN_PICKUP_SQL, OPEN_TASK_COUNT_SQL, PICKUP_MEMBERSHIP, reopenParams, reopenTaskStatements, readTaskLeftToCount, reopenedTaskIds, TASK_COUNTABLE_SQL, taskItemCountableSql, taskItemDoneSql, taskLeftSql, TASK_MEMBERSHIP, taskCloseEventSql, taskOf, tasksCountedBy, taskCountedByActorSql, type TaskBoardFilter } from './inventoryCheckTasks'
+import { autoCloseParams, autoCloseTaskStatements, CHECKABLE_SQL, newerCountSql, readSessionCountedUnits, type StockUnit, closedTaskIds, finalCountSql, closePickupsStatements, kindOf, OPEN_PICKUP_SQL, OPEN_TASK_COUNT_SQL, PICKUP_MEMBERSHIP, reopenParams, reopenTaskStatements, readTaskLeftToCount, reopenedTaskIds, TASK_COUNTABLE_SQL, taskItemCountableSql, taskItemDoneSql, taskLeftSql, TASK_MEMBERSHIP, taskCloseEventSql, taskOf, tasksCountedBy, taskCountedByActorSql, type TaskBoardFilter } from './inventoryCheckTasks'
 import { buildInventoryCheckStockQuery, readInventoryCheckStock, resetInventoryCheckStockSchemaMemo, type InventoryCheckStockRow } from './inventoryCheckStock'
 import { buildInventoryCheckProductMembershipQuery } from './inventoryCheckProducts'
 import { hasPermission, isAdminControlUser } from './permissions'
@@ -353,12 +353,22 @@ async function withStockApproval(db: D1Compat, organization: number | null, ids:
   const rows = await db.prepare('SELECT session_id FROM inventory_check_approvals WHERE organization_id IS @organization AND session_id IN (SELECT value FROM json_each(@ids))').all<{ session_id: string }>({ organization, ids: JSON.stringify(ids) })
   return new Set(rows.map((row) => row.session_id))
 }
+/** The never-counted items of the tasks that hold the product of count item `i` at its branch (the 0285 prefix (product, branch, NULL)), their task as `t`. */
+const taskOfItemSql = (i: string): string => `inventory_check_items n INDEXED BY inventory_check_items_product_latest CROSS JOIN inventory_check_sessions t ON t.id=n.session_id
+      WHERE n.product_id=${i}.product_id AND n.branch_id=${i}.branch_id AND n.updated_at IS NULL AND t.organization_id IS @org AND ${kindOf('t')}='${TASK_MEMBERSHIP}'`
+/** Was count item `i` one of the figures an approved task was approved with? Parameter: @org. */
+const approvedRestSql = (i: string): string => `${i}.state IN ('done','issue') AND EXISTS(SELECT 1 FROM ${taskOfItemSql(i)} AND t.status='closed' AND t.approval_state='approved' AND t.started_at<=${i}.updated_at AND t.closed_at>=${i}.updated_at)`
+/** Which of these counts an approved task rests on: such a count cannot be handed back. */
+async function countsUnderApprovedTask(db: D1Compat, organization: number | null, ids: string[]): Promise<Set<string>> {
+  const rows = await db.prepare(`SELECT DISTINCT i.session_id AS id FROM inventory_check_items i WHERE i.session_id IN (SELECT value FROM json_each(@ids)) AND ${approvedRestSql('i')}`).all<{ id: string }>({ org: organization, ids: JSON.stringify(ids) })
+  return new Set(rows.map((row) => row.id))
+}
 /** The review of a submitted count as a viewer sees it (never for a task or a pickup, nor a count stored before the rule). `another`: whether another approver exists, read only for a holder who made this count. */
-async function countReview(actor: Actor, row: SessionRow, taskOpen: boolean, another: () => Promise<boolean>): Promise<InventoryCheckCountReview | undefined> {
+async function countReview(actor: Actor, row: SessionRow, taskOpen: boolean, another: () => Promise<boolean>, approvedRest: () => Promise<boolean>): Promise<InventoryCheckCountReview | undefined> {
   const state = row.approval_state
   if ((state !== 'waiting' && state !== 'approved') || [TASK_MEMBERSHIP, PICKUP_MEMBERSHIP].includes(membershipOf(row))) return undefined
   const canApprove = state === 'waiting' && !taskOpen && canApproveInventoryCountTasks(actor) && !(row.created_by === actor.id && ownCountBars(actor) && await another())
-  const canRecount = state === 'waiting' && !taskOpen && (canApprove || canIssueInventoryCountTasks(actor))
+  const canRecount = state === 'waiting' && !taskOpen && (canApprove || canIssueInventoryCountTasks(actor)) && !await approvedRest()
   return { state, waiting_at: row.waiting_at ?? null, approved_at: state === 'approved' ? row.approved_at ?? null : null,
     ...(state === 'approved' && row.approved_by != null && row.approved_by_name && canSeeStaffIdentity(actor, row.approved_by) ? { approved_by_name: row.approved_by_name } : {}),
     can_approve: canApprove, ...(canRecount ? { can_recount: true as const } : {}), ...(taskOpen ? { task_open: true as const } : {}) }
@@ -393,7 +403,8 @@ export async function getInventoryCheckSession(db: D1Compat, principal: Inventor
   const owner = reviewing ? parse(session.scope_json).task : null
   const taskOpen = session.approval_state === 'waiting' && typeof owner === 'string'
     && (await db.prepare(`SELECT 1 AS open FROM inventory_check_sessions WHERE id=@task AND organization_id IS @organization AND status='open'`).get<{ open: number }>({ task: owner, organization: session.organization_id })) != null
-  const found = await countReview(actor, session, taskOpen, () => anotherTaskApproverExists(db, actor))
+  const found = await countReview(actor, session, taskOpen, () => anotherTaskApproverExists(db, actor),
+    async () => (await countsUnderApprovedTask(db, actor.organization_id, [session.id])).size > 0)
   const review = found?.can_approve && ('approval' in approval || (await withStockApproval(db, session.organization_id, [session.id])).size) ? { ...found, can_approve: false } : found
   const reasons = items.some(item => item.reason) ? await readReasons(db) : []
   return { item: await projectSession(db, actor, session), items: items.map(item => ({ ...projectObservation(actor, item, ownSession, reasons, byId.get(item.product_id)), ...(item.state !== 'unstarted' && linesOf.has(item.product_id) ? { lot_lines: linesOf.get(item.product_id) } : {}) })), ...approval, ...(review ? { review } : {}) }
@@ -534,10 +545,12 @@ async function sessionListItems(db: D1Compat, actor: Actor, organization: number
     }
   }
   // A submitted count's approval (owner, 10 Dec 2026): a count that belongs to an open task shows the task's state instead (task_open), so there is never a second waiting chip.
-  let another: Promise<boolean> | undefined
+  let another: Promise<boolean> | undefined, approved: Promise<Set<string>> | undefined
+  const waitingIds = rows.filter((row) => row.approval_state === 'waiting').map((row) => row.id)
   for (const [index, row] of rows.entries()) {
     const task = parse(row.scope_json).task
-    const review = await countReview(actor, row, typeof task === 'string' && openTasks.has(task), () => another ??= anotherTaskApproverExists(db, actor))
+    const review = await countReview(actor, row, typeof task === 'string' && openTasks.has(task), () => another ??= anotherTaskApproverExists(db, actor),
+      async () => (await (approved ??= countsUnderApprovedTask(db, actor.organization_id, waitingIds))).has(row.id))
     if (review) items[index].review = review
   }
   if (showsApprovals) {
@@ -1614,11 +1627,26 @@ export async function recountInventoryCheckCount(db: D1Compat, principal: Invent
   const approvals = await approvalsAvailable(db)
   const ids = JSON.stringify([sessionId]), setFrom = stockSetFromSql(approvals)
   if ((await db.prepare(`SELECT (${setFrom}) AS taken`).get<{ taken: number }>({ org: actor.organization_id, all: ids }))?.taken) fail(409, 'inventory_check_count_recount_set')
+  // Per product: is a figure of it under an approved task, has it been counted since, and does an open task already ask for it.
+  const products = await db.prepare(`SELECT p.product,p.approved,p.newer,p.task,t.revision,t.approval_state,${OPEN_PICKUP_SQL('p.task', '@org')} AS picked FROM (
+      SELECT i.product_id AS product, (${approvedRestSql('i')}) AS approved,
+        EXISTS(SELECT 1 FROM inventory_check_items x INDEXED BY inventory_check_items_product_latest CROSS JOIN inventory_check_sessions xs ON xs.id=x.session_id
+          WHERE x.product_id=i.product_id AND x.branch_id=i.branch_id AND x.updated_at>=i.updated_at AND x.session_id<>i.session_id AND ${finalCountSql('x', 'xs', '@org')}) AS newer,
+        (SELECT t.id FROM ${taskOfItemSql('i')} AND t.status='open' ORDER BY t.started_at LIMIT 1) AS task
+      FROM inventory_check_items i WHERE i.session_id=@id) p LEFT JOIN inventory_check_sessions t ON t.id=p.task`)
+    .all<{ product: number; approved: number | null; newer: number; task: string | null; revision: number | null; approval_state: string | null; picked: number }>({ id: sessionId, org: actor.organization_id })
+  if (products.some((row) => row.approved)) fail(409, 'inventory_check_count_task_approved')
+  // A product counted since is not asked for again, and one an open task asks for stays with that task: never a second open task for it.
+  const live = products.filter((row) => !row.newer), need = live.filter((row) => !row.task).map((row) => row.product), standing = live.find((row) => row.task)
+  if (!need.length && !standing) fail(409, 'inventory_check_recount_nothing')
   const counterWorks = await counterWhoMayWork(db, actor.organization_id, session.created_by)
   const owner = parse(session.scope_json).task
-  const now = new Date().toISOString(), name = actorSnapshot(actor), task = crypto.randomUUID(), pickup = crypto.randomUUID()
+  const now = new Date().toISOString(), name = actorSnapshot(actor), task = need.length ? crypto.randomUUID() : standing!.task!, pickup = crypto.randomUUID()
+  const pickedUp = counterWorks && (need.length > 0 || !standing!.picked)
+  // The reopen below moves a task that waits one revision on.
+  const revision = need.length ? 0 : Number(standing!.revision) + (standing!.approval_state === 'waiting' ? 1 : 0)
   const params = { id: sessionId, org: actor.organization_id, rev: session.revision, now, all: ids, ids, actorId: actor.id, actorName: name, reason, key, hash,
-    owner: typeof owner === 'string' ? owner : null, task, branchId: session.branch_id, title: session.title, counter: session.created_by,
+    owner: typeof owner === 'string' ? owner : null, task, need: JSON.stringify(need), branchId: session.branch_id, title: session.title, counter: session.created_by,
     taskScope: JSON.stringify({ membership: TASK_MEMBERSHIP, selection: { kind: 'ids' } }), pickup, pickupScope: JSON.stringify({ membership: PICKUP_MEMBERSHIP, task }) }
   const waiting = "id=@id AND organization_id IS @org AND status='closed' AND approval_state='waiting' AND revision=@rev"
   const reopening = reopenTaskStatements()
@@ -1629,26 +1657,27 @@ export async function recountInventoryCheckCount(db: D1Compat, principal: Invent
     guard(`NOT EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@owner AND organization_id IS @org AND status='open')`, 'inventory_check_task_open', params),
     ...(approvals ? [notBeingAppliedGuard(params)] : []),
     guard(`NOT (${setFrom})`, 'inventory_check_count_recount_set', params),
+    guard(`NOT EXISTS(SELECT 1 FROM inventory_check_items i WHERE i.session_id=@id AND ${approvedRestSql('i')})`, 'inventory_check_count_task_approved', params),
     ...takeBackStatements(approvals, params),
     // updated_at stays until the reopen and the new task have read what the count covered.
     { sql: `UPDATE inventory_check_items SET state='unstarted',counted_quantity=NULL,reason=NULL,revision=revision+1 WHERE session_id=@id AND state<>'unstarted'`, params },
     ...reopening.statements.map(({ sql }) => ({ sql, params: reopen })),
+    { sql: `UPDATE inventory_check_items SET updated_by=NULL,updated_at=NULL WHERE session_id=@id`, params },
     { sql: `UPDATE inventory_check_sessions SET approval_state=NULL,waiting_at=NULL,closed_at=NULL,revision=revision+1,updated_at=@now WHERE ${waiting}`, params },
     guard('changes()=1', 'inventory_check_count_not_waiting', {}),
-    { sql: `${insertSession} VALUES(@task,@org,@branchId,@actorId,@title,'open',0,@taskScope,@now,@now)`, params },
-    { sql: `INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json)
-      SELECT @task,o.product_id,o.branch_id,o.product_snapshot_json,NULL,'{}' FROM inventory_check_items o
-      WHERE o.session_id=@id AND NOT ${taskItemDoneSql('o', 'o.branch_id', 'o.updated_at', '@org')}`, params },
-    // A product counted again since needs no recount; the count's own times are cleared once that is read.
-    { sql: `UPDATE inventory_check_items SET updated_by=NULL,updated_at=NULL WHERE session_id=@id`, params },
-    guard(`EXISTS(SELECT 1 FROM inventory_check_items n WHERE n.session_id=@task AND ${taskItemCountableSql('n')})`, 'inventory_check_recount_nothing', params),
-    eventStatement(actor, { sessionId: task, action: 'create', key: `${key}-task`, hash, before: null, after: { status: 'open', revision: 0, task: true }, result: { sessionRevision: 0 }, now }),
-    ...(counterWorks ? [
+    ...(need.length ? [
+      { sql: `${insertSession} VALUES(@task,@org,@branchId,@actorId,@title,'open',0,@taskScope,@now,@now)`, params },
+      { sql: `INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json)
+        SELECT @task,product_id,branch_id,product_snapshot_json,NULL,'{}' FROM inventory_check_items WHERE session_id=@id AND product_id IN (SELECT value FROM json_each(@need))`, params },
+      guard(`EXISTS(SELECT 1 FROM inventory_check_items n WHERE n.session_id=@task AND ${taskItemCountableSql('n')})`, 'inventory_check_recount_nothing', params),
+      eventStatement(actor, { sessionId: task, action: 'create', key: `${key}-task`, hash, before: null, after: { status: 'open', revision: 0, task: true }, result: { sessionRevision: 0 }, now }),
+    ] : [guard(`EXISTS(SELECT 1 FROM inventory_check_sessions WHERE id=@task AND organization_id IS @org AND status='open')`, 'inventory_check_count_not_waiting', params)]),
+    ...(pickedUp ? [
       { sql: `${insertSession} VALUES(@pickup,@org,@branchId,@counter,@title,'open',0,@pickupScope,@now,@now)`, params },
       eventStatement(actor, { sessionId: pickup, action: 'create', key: `${key}-pickup`, hash, before: null, after: { status: 'open', revision: 0, members: 0, task }, result: { sessionRevision: 0 }, now }),
     ] : []),
     // The newest event of the task: the board reads why it is to be counted from it, and its receipt answers a repeat.
-    eventStatement(actor, { sessionId: task, action: 'resume', key, hash, before: { status: 'open', revision: 0 }, after: { status: 'open', revision: 0, reopened: 1, cause: 'recount', note: reason, counts: [sessionId] }, result: { sessionRevision: 0 }, now }),
+    eventStatement(actor, { sessionId: task, action: 'resume', key, hash, before: { status: 'open', revision }, after: { status: 'open', revision, reopened: 1, cause: 'recount', note: reason, counts: [sessionId] }, result: { sessionRevision: revision }, now }),
   ]
   const saved = await commit(db, principal, actor, statements, key, hash)
   return { item: { id: saved.event.session_id, branch_id: session.branch_id }, receipt: receiptResponse(saved.event, saved.replayed), returned: saved.replayed ? [] as string[] : [sessionId] }

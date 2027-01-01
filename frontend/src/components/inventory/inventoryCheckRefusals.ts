@@ -86,6 +86,7 @@ export const REFUSAL_MESSAGES: Record<string, { key: string; fallback: string }>
   inventory_check_recount_nothing: { key: 'inventory_check_error_recount_nothing', fallback: 'Nothing to count again.' },
   inventory_check_recount_set: { key: 'inventory_check_error_recount_set', fallback: 'Stock was already set from this count. Approve the task to finish it.' },
   inventory_check_count_recount_set: { key: 'inventory_check_error_count_recount_set', fallback: 'Stock was already set from this count. Approve the count to finish it.' },
+  inventory_check_count_task_approved: { key: 'inventory_check_error_count_task_approved', fallback: 'That task is approved. Count again instead.' },
   inventory_check_recount_no_count:{ key: 'inventory_check_error_recount_no_count', fallback: 'This task has no sent count to hand back.' },
   inventory_check_recount_closed: { key: 'inventory_check_error_recount_closed', fallback: 'This task was approved or closed meanwhile.' },
 }

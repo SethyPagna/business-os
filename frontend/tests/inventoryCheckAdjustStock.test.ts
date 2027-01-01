@@ -2,6 +2,7 @@
 // stock window for that product and branch on Set, with Add and Remove one tap away, whatever the Fix stock switch says.
 // Run: node tests/inventoryCheckAdjustStock.test.ts
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { createHarness, type MountedSurface } from './mountedComponentHarness.ts'
 
 const harness = await createHarness({ observe: ['api/actorReadScope.ts'] })
@@ -23,6 +24,7 @@ const row = { id: 12, name: 'Test variant', quantity: 14, unit: 'pcs', damaged_q
 const stored = { ...row, stock_quantity: 14, selling_price_usd: 5, branch_stock: [{ branch_id: 1, branch_name: 'Test branch', quantity: 12 }] }
 const read: unknown[][] = []
 let listReads = 0
+let lots: number[] = []
 const permissions = { inventory: true, inventory_checks: true, inventory_check_show_barcode: true, inventory_check_show_stock: true }
 const app = {
   user: {} as Record<string, unknown>, page: 'inventory', authReady: true, canWriteToServer: true, t: (key: string) => key, getPermissionTier: () => 'none', can: () => false,
@@ -41,7 +43,7 @@ const doubles = {
     readInventoryCheckSessions: async () => ({ items: [], total: 0, page: 1, pageSize: 20 }),
   },
   'api/productReadTransport.ts': { getProductsByIds: async (...args: unknown[]) => { read.push(args); return { items: [stored] } } },
-  'api/batchesTransport.ts': { getProductBatches: async () => ({ batches: [] }) },
+  'api/batchesTransport.ts': { getProductBatches: async () => ({ batches: lots.map((quantity, index) => ({ id: 20 + index, quantity, received_at: `2026-09-1${index}T03:00:00.000Z` })) }) },
   'api/methods.ts': { getProductFilters: async () => ({ brands: [] }), searchProducts: async () => ({ items: [stored], total: 1 }) },
   'api/productSearchIndex.ts': { useProductSearchIndex: () => 0 },
   'api/inventoryWriteTransport.ts': { getInventoryReasons: async () => ({}) },
@@ -82,6 +84,28 @@ try {
   const cashier = await open({ id: 8, username: 'cashier', role_code: 'employee', permissions: { ...permissions, inventory: false, 'inventory:view': true } })
   assert.equal(buttons(cashier, 'data-check-adjust-stock').length, 0, 'without the right there is no button')
   await cashier.unmount()
+  // A Set writes one received date: while typing, the window says what that date and the branch will hold.
+  for (const language of ['en', 'km']) {
+    const words = JSON.parse(readFileSync(new URL(`../src/lang/${language}.json`, import.meta.url), 'utf8')) as Record<string, string>
+    Object.assign(app, { language, t: (key: string) => words[key] || key })
+    for (const [dates, said] of [
+      [[3, 9], `${words.stock_set_this_date} 9 → 66 · ${words.stock} 12 → 69`],
+      [[12], `${words.stock} 12 → 66`],
+    ] as Array<[number[], string]>) {
+      lots = dates
+      const surface = await open({ id: 1, username: 'owner', role_code: 'admin', permissions })
+      await surface.waitFor(() => buttons(surface, 'data-check-adjust-stock').length > 0, 'Adjust stock')
+      await surface.click(buttons(surface, 'data-check-adjust-stock')[0])
+      const figures = () => surface.findAll((node) => node.getAttribute('data-set-figures') !== null)
+      await surface.waitFor(() => surface.findAll((node) => node.getAttribute('id') === 'stock-session-qty').length === 1, 'the quantity box')
+      await surface.settle()
+      assert.equal(figures().length, 0, 'nothing is typed yet')
+      await surface.type(surface.find((node) => node.getAttribute('id') === 'stock-session-qty', 'Set to'), '66')
+      await surface.settle()
+      assert.deepEqual(figures().map((node) => node.textContent), [said], `${language}, ${dates.length} date(s)`)
+      await surface.unmount()
+    }
+  }
   console.log('PASS inventoryCheckAdjustStock')
 } finally {
   await harness.close()

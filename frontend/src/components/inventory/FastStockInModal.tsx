@@ -1532,6 +1532,7 @@ export default function FastStockInModal({
                 // One date holds for every new delivery of the session: with others in the list it is changed on the page, where that is said.
                 onReceivedDate={detailsLocked || received.some((line) => line.key !== editingKey && line.batchChoice === 'new') ? undefined : setReceivedDate}
                 pickedStock={branchQuantity}
+                setFigures={setPreview?.valid && chosenLot ? { date: [Number(chosenLot.quantity), setPreview.afterLotQuantity], branch: [branchQuantity, setPreview.afterBranchQuantity] } : null}
                 pickedBranch={branchOptions.length > 1 ? String(branchOptions.find((option) => String(option.value) === branchId)?.label || '') : ''}
                 pickedIsNew={Boolean(createPayload) || (picked ? createdProductIds.includes(String(picked.id)) : false)}
                 onClearPick={() => { setEditingKey(''); resetLine(); init.pristine = { ...init.pristine, ...emptyEntry(mode) } }}

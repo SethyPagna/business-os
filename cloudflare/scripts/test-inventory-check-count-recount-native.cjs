@@ -205,7 +205,8 @@ async function openTaskCovered() {
   const after = (await t.board()).find((row) => row.id === covered)
   assert.deepEqual([after.status, after.approval_state, after.done], ['open', null, 0], 'the covered task is open again')
   assert.deepEqual(t.w.rows('SELECT approval_state FROM inventory_check_sessions WHERE id=?', covered).map((row) => row.approval_state), [null])
-  assert.notEqual(answer.item.id, covered)
+  assert.equal(answer.item.id, covered, 'the standing task is used again, never a second one')
+  assert.equal(t.tasks(), 1)
 
   await t.refused(covered, 'admin', 'inventory_check_count_not_waiting')
 }
@@ -231,8 +232,52 @@ async function emptiedStaysClosed() {
   const resumed = await t.w.call('emp1', 'PATCH', `${IC}/sessions/${open}`, { expectedRevision: revision(), requestId: t.w.rid('r'), action: 'resume' })
   assert.deepEqual([resumed.status, resumed.json.code], [409, 'inventory_check_session_final'], JSON.stringify(resumed.json))
 }
+async function fourRounds() {
+  const t = await world()
+  const line = (countedQuantity) => [{ productId: ONE, countedQuantity, seenQuantity: 10 }]
+  const counts = [await t.send('emp1', line(7))]
+  const task = ok(await t.back(counts[0]), 200, 'first hand back').item.id
+  for (const figure of [6, 5, 4]) {
+    await pause()
+    counts.push(await t.send('emp1', line(figure)))
+    assert.equal(ok(await t.back(counts.at(-1)), 200, 'next hand back').item.id, task, 'the same task')
+    await pause()
+    const open = (await t.board()).filter((row) => row.status === 'open')
+    assert.deepEqual(open.map((row) => [row.id, row.approval_state, row.done, row.total]), [[task, null, 0, 1]], 'one open task, to be counted')
+  }
+  await pause()
+  const last = await t.send('emp1', line(3))
+  const board = (await t.board()).filter((row) => row.status === 'open')
+  assert.deepEqual(board.map((row) => [row.id, row.approval_state]), [[task, 'waiting']])
+  assert.deepEqual((await t.listed()).filter((row) => row.review?.can_approve).map((row) => row.id), [], 'the task is the one row to approve')
+  assert.equal((await t.listed()).some((row) => counts.includes(row.id)), false)
+  for (const [index, id] of counts.entries()) {
+    const history = ok(await t.w.call('admin', 'GET', `${IC}/sessions/${id}/history?pageSize=100`), 200, 'history').items
+    assert.deepEqual(history.filter((event) => event.after?.cause === 'recount' && event.before?.counted_quantity != null).map((event) => event.before.counted_quantity), [[7, 6, 5, 4][index]], 'every earlier figure is kept')
+  }
+  assert.ok(last)
+}
+
+async function approvedTaskKeepsItsCounts() {
+  const t = await world()
+  const task = ok(await t.w.call('admin', 'POST', `${IC}/tasks`, { branchId: 1, requestId: t.w.rid('issue'), productIds: [ONE, TWO] }), 201, 'issue')
+  const id = task.item?.id ?? task.task?.id ?? task.id
+  await pause()
+  const first = await t.send('emp1', [{ productId: ONE, countedQuantity: 7, seenQuantity: 10 }])
+  await pause()
+  await t.send('emp2', [{ productId: TWO, countedQuantity: 9, seenQuantity: 10 }])
+  ok(await t.w.call('admin', 'POST', `${IC}/tasks/${id}/approve`, { requestId: t.w.rid('approve') }), 200, 'approve the task')
+  assert.equal((await t.listed()).find((row) => row.id === first).review.can_recount, undefined, 'the list offers no hand back')
+  assert.equal((await t.review(first, 'admin')).can_recount, undefined, 'nor does the opened count')
+  const held = t.lines(first)
+  await t.refused(first, 'admin', 'inventory_check_count_task_approved')
+  assert.deepEqual(t.lines(first), held, 'nothing is taken back')
+  await pause()
+  const again = await t.send('emp1', [{ productId: ONE, countedQuantity: 8, seenQuantity: 10 }])
+  assert.equal((await t.review(again, 'admin')).can_recount, true, 'a count made after the approval can be handed back')
+}
 ;(async () => {
-  for (const [name, scene] of Object.entries({ 'hand back, ic_fix_stock on': () => handsBack(true), 'hand back, ic_fix_stock off': () => handsBack(false), whoMay, counterWithoutTasks, meanwhile, stockSet, openTaskCovered, countedAgain, emptiedStaysClosed })) {
+  for (const [name, scene] of Object.entries({ 'hand back, ic_fix_stock on': () => handsBack(true), 'hand back, ic_fix_stock off': () => handsBack(false), whoMay, counterWithoutTasks, meanwhile, stockSet, openTaskCovered, countedAgain, emptiedStaysClosed, fourRounds, approvedTaskKeepsItsCounts })) {
     await scene()
     console.log(`ok ${name}`)
   }
